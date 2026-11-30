@@ -19,7 +19,7 @@ The `.wgt` package bundles the following third-party software. Each part keeps i
 
 The bundled Lampa build is version **3.4.9** (`src/app.js`, the version is in its `app_version`; the build served by
 lampa.byskaz.ru, i.e. Lampa with the byskaz server addresses). Its source code is
-[yumata/lampa-source, version 3.4.9](https://github.com/yumata/lampa-source/tree/96be3c50c44ed4fb7dae677821d1a8814cc78bd1)
+[yumata/lampa-source, version 3.4.9](https://github.com/yumata/lampa-source/tree/d5e729f76a37d440aabb2964300da93c3fc67336)
 (GPL-2.0). `src/app.js` and Lampa's resources are included as served by lampa.byskaz.ru,
 without changes by this project; `src/index.html` is based on Lampa's page with the package's loader added. If a link
 stops working, ask in the [Telegram group](https://t.me/sunicapps) or open an issue — the matching source will be
