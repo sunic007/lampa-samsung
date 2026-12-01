@@ -2400,6 +2400,9 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('M3: длина ещё не известна — решения нет, отметку не трогаем', S.played(0) === '' && unplayed === 0);
     t('M3: 3 мин при фильме на 2 ч — подделка, отметка bsfix снята, плеер закрыт', S.played(180) === 'fake' && unplayed === 1 && closed === 1);
     S.veilOff();
+    t('L6: постер заставки без TMDB.image — прямой адрес', S._posterUrl('/p.jpg') === 'https://image.tmdb.org/t/p/w300/p.jpg');
+    Lampa.TMDB = { image: u => 'http://proxy/' + u };
+    t('L6: постер заставки через Lampa.TMDB.image (прокси и запасной адрес)', S._posterUrl('/p.jpg') === 'http://proxy/t/p/w300/p.jpg');
 }
 /* ---- ядро Lampa: имена событий, которые слушают наши модули (lampa-source #411 переименовывает опечатки) ---- */
 {

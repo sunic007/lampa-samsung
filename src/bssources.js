@@ -410,6 +410,11 @@ var BSSources = (function () {
             '.bs-veil__fill{height:100%;width:0;background:#fff;-webkit-transition:width .4s;transition:width .4s}';
         document.head.appendChild(st);
     }
+    /** Постер через Lampa.TMDB.image — как у карточек: прокси Lampa и наш запасной адрес картинок (bsfeatures.js). */
+    function posterUrl(path) {
+        try { var u = Lampa.TMDB.image('t/p/w300' + path); if (u) return u; } catch (e) {}
+        return 'https://image.tmdb.org/t/p/w300' + path;
+    }
     function veilOn(card) {
         veilOff();
         if (!veilWanted(card)) return false;
@@ -420,7 +425,7 @@ var BSSources = (function () {
                 '<div class="bs-veil__hint">Назад — отменить</div></div></div>');
             el.find('.bs-veil__title').text(card.title || card.name || '');
             el.find('.bs-veil__text').text('Подбираю, где посмотреть…');
-            if (card.poster_path) el.find('.bs-veil__box').prepend($('<img class="bs-veil__img">').attr('src', 'https://image.tmdb.org/t/p/w300' + card.poster_path));
+            if (card.poster_path) el.find('.bs-veil__box').prepend($('<img class="bs-veil__img">').attr('src', posterUrl(card.poster_path)));
             $('body').append(el);
             var down = {};
             var keys = function (e) {
@@ -707,5 +712,5 @@ var BSSources = (function () {
         startSearch: startSearch, giveUp: giveUp, fallback: fallback,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
         played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, step: veilStep, veilOn: veilOn, veilOff: veilOff, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
-        _skazUser: skazUser, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
+        _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();
