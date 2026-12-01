@@ -169,6 +169,22 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     SF._sleepNext(); SF._sleepNext(); t('сон: четвёртое — 90 мин', SF._sleepMode() === 'timer' && /90/.test(SF._sleepLabel()));
     SF._sleepNext(); t('сон: по кругу — выключен', SF._sleepMode() === '0');
 }
+{
+    // перехваты XMLHttpRequest.open и appendChild: один раз, и наша часть не ломает сам вызов
+    const opened = [], appended = [];
+    const w = { localStorage: { getItem: () => null, setItem() {} } };
+    const ctx = { window: w, XMLHttpRequest: function () {}, Node: function () {}, document: {}, console: { log() {} }, setTimeout, clearTimeout, setInterval, clearInterval, Date, Math, JSON, Lampa: {} };
+    ctx.XMLHttpRequest.prototype = { open(m, u) { opened.push(u); } }; ctx.Node.prototype = { appendChild(n) { appended.push(n); return n; } }; w.window = w; vm.createContext(ctx);
+    const code = fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8') + ';this.M=BSFeatures;';
+    vm.runInContext(code, ctx); const open1 = ctx.XMLHttpRequest.prototype.open, ac1 = ctx.Node.prototype.appendChild;
+    vm.runInContext(code, ctx);
+    t('перехваты сети: файл загружен второй раз — не оборачиваем повторно', ctx.XMLHttpRequest.prototype.open === open1 && ctx.Node.prototype.appendChild === ac1 && open1.__bs);
+    new ctx.XMLHttpRequest().open('GET', 'http://x/personal1.lampa?x=1');
+    t('перехваты сети: без «Без рекламы» адрес personal1 подменяется, как раньше', opened[0] === 'http://x/bs-ads-on.lampa?x=1');
+    const bad = { tagName: 'SCRIPT', src: 'x', getAttribute() { throw new Error('boom'); } };
+    let res = null; try { res = ctx.Node.prototype.appendChild.call({}, bad); } catch (e) { res = 'throw'; }
+    t('перехваты сети: ошибка в нашей части — appendChild всё равно выполнен', res === bad && appended[0] === bad);
+}
 
 {
     // громкость: память по карточке, ночной предел
