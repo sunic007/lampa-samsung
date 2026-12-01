@@ -2326,6 +2326,29 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         now += 600000; ctx.M._load(z, cb);
         t('подключение: подключённый плагин второй раз не грузим', tried.length === 3 && calls === 5);
     }
+    {   // L1: адрес молчит («чёрная дыра») — свой срок 12 с вместо 60 с Lampa; поздний скрипт уже зарегистрировал плагин — дальше не грузим
+        const tried = [], cbs = [], timers = [], comps = {}, store = { bs_src_z01: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'false' };
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem() {} };
+        const Lampa = { Storage: { get: (k, d) => d, set() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] },
+            Component: { get: n => comps[n] }, Utils: { putScriptAsync: (urls, done, bad, ok) => { tried.push(urls[0]); cbs.push({ bad, ok }); } } };
+        const ctx = { window: { localStorage: ls }, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, JSON, String, Object, Array,
+            setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].f = null; } };
+        ctx.window.window = ctx.window; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        const om = ctx.M.list.filter(s => s.id === 'online_mod')[0]; let calls = 0;
+        ctx.M._load(om, () => { calls++; });
+        t('L1: свой срок на адрес — 12 с, а не 60 с Lampa', timers.length === 1 && timers[0].ms === 12000 && tried.length === 1);
+        timers[0].f();
+        t('L1: первый адрес молчит 12 с — пробуем следующий', tried.length === 2 && tried[1] === 'http://nb557.github.io/plugins/online_mod.js' && calls === 0);
+        cbs[0].ok();                                                      // брошенный адрес ответил позже — не считаем
+        t('L1: поздний ответ брошенного адреса не засчитан', calls === 0);
+        comps.online_mod = function () {};                                // его скрипт выполнился и зарегистрировал плагин
+        timers[1].f();
+        t('L1: плагин уже зарегистрировался — следующий адрес не грузим (без второй кнопки)', tried.length === 2 && calls === 1);
+        ctx.M._load(om, () => { calls++; });
+        t('L1: дальше считается подключённым', tried.length === 2 && calls === 2);
+        cbs[1].bad(); t('L1: поздняя ошибка второго адреса ничего не меняет', calls === 2 && tried.length === 2);
+    }
     // поиск по всем источникам: «Смотреть» начинает с главного, сдавшийся источник — следующий включённый
     let s1 = mk({});
     t('поиск: порядок по умолчанию — Skaz, Z01, Online Mod, Lordfilm, Showy без регистрации', s1.S.order().join() === 'skaz,z01,online_mod,lordfilm,showy');

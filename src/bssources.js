@@ -209,8 +209,23 @@ var BSSources = (function () {
         var out = list.filter(function (u, k) { return list.indexOf(u) === k && (k === 0 || !tls || /^https:/.test(u)); });
         return out.length ? out : list.slice(0, 1);
     }
+    /* L1: Lampa ждёт скрипт 60 с — «чёрная дыра» https задерживала запасной адрес на минуту. Ждём сами LOAD_MS и идём
+     * дальше; поздний ответ брошенного адреса не считаем (fin). */
+    var LOAD_MS = 12000;
     function put(url, ok, bad) {
-        try { Lampa.Utils.putScriptAsync([url], null, bad, ok, false); } catch (e) { log('не подключён', url + ' ' + e.message); bad(); }
+        var fin = false, t = null;
+        var end = function (good) { if (fin) return; fin = true; if (t !== null) clearTimeout(t); (good ? ok : bad)(); };
+        if (typeof setTimeout === 'function') t = setTimeout(function () { log('не ответил за ' + LOAD_MS / 1000 + ' с', url); end(false); }, LOAD_MS);
+        try { Lampa.Utils.putScriptAsync([url], null, function () { end(false); }, function () { end(true); }, false); } catch (e) { log('не подключён', url + ' ' + e.message); end(false); }
+    }
+    /** Плагин уже зарегистрировал свой компонент (поздний <script> брошенного адреса всё же выполнился)? */
+    function registered(s) {
+        try {
+            var C = Lampa.Component;
+            if (!C || typeof C.get !== 'function') return false;
+            for (var i = 0; i < s.comp.length; i++) if (C.get(s.comp[i])) return true;
+        } catch (e) {}
+        return false;
     }
     /** Подключить плагин s (один раз); cb() — когда загружен или все адреса не открылись. */
     function load(s, cb) {
@@ -223,6 +238,8 @@ var BSSources = (function () {
         if (typeof st === 'number') log('повтор', s.id);
         done[s.id] = 'busy';
         (function next(k) {
+            // прежний адрес всё-таки выполнился позже нашего срока — второй раз плагин не грузим (две кнопки)
+            if (k > 0 && registered(s)) { done[s.id] = 'ok'; log('подключился с опозданием', urls[k - 1]); return end(); }
             if (k >= urls.length) { done[s.id] = Date.now(); return end(); }
             if (k > 0) log('не открылся ' + urls[k - 1] + ' — пробую', urls[k]);
             put(urls[k], function () {
