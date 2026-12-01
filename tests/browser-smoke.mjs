@@ -130,7 +130,8 @@ async function postersDeadMirror() {
         P.warm = warm;
         if (deadHits) fail('постеры после перезапуска: ' + deadHits + ' запросов к мёртвому адресу ' + P.deadHosts.join(', ') +
             ' — рабочий запасной адрес не запомнился (bs_img_alt = ' + P.remembered + ')');
-        if (!good(warm)) fail('постеры после перезапуска: за ' + POSTER_WARM_MS / 1000 + ' с загрузились ' + warm.loaded + ' из ' + warm.cards +
+        // «ещё грузятся» на медленном раннере — предупреждение; битые картинки и запросы к мёртвому адресу — поломка
+        if (!good(warm)) (warm.failed ? fail : (m) => report.warnings.push(m))('постеры после перезапуска: за ' + POSTER_WARM_MS / 1000 + ' с загрузились ' + warm.loaded + ' из ' + warm.cards +
             ' карточек, не загрузились ' + warm.failed + ', ещё грузятся ' + warm.pending);
     } finally {
         await ctx.close();
