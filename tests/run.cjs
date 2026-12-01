@@ -220,6 +220,14 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     t('люди по каналу: куски собраны в запись', JSON.parse(store.bs_tg_users)['77'].name === 'Аня');
     U._onUserPart({ t: 'u', id: '77', rev: 100, i: 0, n: 1, d: JSON.stringify({ name: 'старое', rev: 100 }) });
     t('люди по каналу: старая версия новую не затирает', JSON.parse(store.bs_tg_users)['77'].name === 'Аня');
+    // память бота не растёт без конца: данные TMDB о сериалах и отметки чужих чатов
+    for (let i = 0; i < 150; i++) U._tvPut(i, { id: i, at: 1000 + i });
+    const tc = U._tvCache();
+    t('бот: данные TMDB в памяти — не больше 100, выкинуты самые старые', Object.keys(tc).length === 100 && !tc[0] && !!tc[149] && !!tc[50]);
+    for (let i = 0; i < 260; i++) U._strangerOnce('c' + i);
+    const sa = U._strangerAt(); Object.keys(sa).forEach(k => { sa[k] -= 11 * 60000; });
+    for (let i = 0; i < 210; i++) U._strangerOnce('d' + i);
+    t('бот: отметки чужих чатов старше 10 минут убираются', Object.keys(sa).filter(k => k[0] === 'c').length === 0 && Object.keys(sa).length < 260 + 210);
 }
 
 {
@@ -3293,13 +3301,15 @@ async function serviceTests() {
     await ask('POST', '/secret', { name: 'ai.groq', value: KEYS.og }); await ask('POST', '/secret', { name: 'aiu.gemini.2', value: KEYS.gm });
     const sel = [], lampa8 = Object.assign({}, tz.Lampa, { Select: { show: o => sel.push(o) }, Controller: { enabled: () => ({ name: 'settings_component' }), toggle() {} }, Noty: { show() {} } });
     const st8 = { bs_tg_svc: '1', bs_tg_chat: '', bs_ai_svc: JSON.stringify({ groq: { h: legacy._fnv(KEYS.og, 2166136261), l: KEYS.og.slice(-4) }, 'gemini.2': { h: legacy._fnv(KEYS.gm, 2166136261), l: KEYS.gm.slice(-4) } }),
-        bs_ai_openrouter_u: JSON.stringify({ 3: KEYS.oo }), bs_tg_offset: '5', bs_tg_tvs: '{}' };
+        bs_ai_openrouter_u: JSON.stringify({ 3: KEYS.oo }), bs_tg_offset: '5', bs_tg_tvs: '{}', bs_tg_users: JSON.stringify({ 7: { name: 'Гость' } }), bs_tg_owner: 'Владелец',
+        bs_tg_bot: 'old_bot', bs_tg_lang: '{"7":"en"}', bs_tg_lang_at: '{"7":1}', bs_tg_invite_salt: 'abc', bs_tg_muted: '[1]', bs_tg_later: '[]', bs_tg_today: '[]', bs_tg_told: '[]' };
     const P8 = page(st8, mkXHR(), Object.assign({}, tz, { Lampa: lampa8 }));
     P8._svcStart();
     await until(() => P8._svc.up && P8._svc.d && st8.bs_ai_openrouter_u === '{}');
     st8.bs_tg_chat = '1';
     P8._tgOffAsk();
-    t('«Отключить Telegram»: сначала вопрос — «Отключить» / «Отмена»', sel.length === 1 && sel[0].items.length === 2 && sel[0].items[0].title === 'Отключить' && sel[0].items[1].title === 'Отмена');
+    t('«Отключить Telegram»: сначала вопрос — «Отключить» / «Отмена»', sel.length === 1 && sel[0].items.length === 2 && sel[0].items[0].title === 'Отключить' && sel[0].items[1].title === 'Отмена' &&
+        /список подключённых людей/.test(sel[0].items[0].subtitle));
     sel[0].onSelect(sel[0].items[1]);
     await sleep(200);
     r = await ask('GET', '/health');
@@ -3310,6 +3320,8 @@ async function serviceTests() {
     r = await ask('GET', '/health');
     t('«Отключить»: в службе пусто; у страницы — ни токена, ни чата, ни меток, ни ключей (свои и гостей)', !r.j.has.tg && !r.j.has.ai.length && !Object.keys(r.j.has.aiu).length &&
         ['bs_tg_token', 'bs_tg_chat', 'bs_tg_svc', 'bs_ai_svc', 'bs_ai_openrouter_u', 'bs_tg_offset', 'bs_tg_tvs'].every(k => !(k in st8)) && !st8.bs_tg_forget && !P8._svc.d && P8._busTopic() === '');
+    t('«Отключить»: стёрты и люди этого бота (гости, имя владельца, языки, приглашение, отложенное)',
+        ['bs_tg_users', 'bs_tg_owner', 'bs_tg_bot', 'bs_tg_lang', 'bs_tg_lang_at', 'bs_tg_invite_salt', 'bs_tg_muted', 'bs_tg_later', 'bs_tg_today', 'bs_tg_told'].every(k => !(k in st8)));
     t('«Отключить»: службе — «главный не я» (/alive), опрашивать бота она не будет', SV._test.state().bot.cfg && SV._test.state().bot.cfg.leader === false);
     // служба не ответила — у себя стёрли, а стереть в службе — когда ответит
     await ask('POST', '/secret', { name: 'tg', value: TOKEN });
