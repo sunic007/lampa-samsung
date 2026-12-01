@@ -93,7 +93,8 @@ var BSFix = (function () {
                 var short = shortUrl(u), key = short.replace(/\?.*$/, '');
                 var done = function (kind) {
                     return function () {
-                        var head = ''; try { head = (x.responseText || '').replace(/\s+/g, ' ').slice(0, 90); } catch (e) {}
+                        // начало ответа для журнала: режем до разбора (ответ бывает в сотни КБ — не гоняем regexp по всему)
+                        var head = ''; if (kind === 'ok') try { head = String(x.responseText || '').slice(0, 400).replace(/\s+/g, ' ').slice(0, 90); } catch (e) {}
                         diagAdd(kind + ' ' + x.status + ' ' + (Date.now() - t) + 'мс ' + short + (kind === 'ok' ? ' → ' + head : ''), kind + key);
                     };
                 };
