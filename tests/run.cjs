@@ -5181,6 +5181,107 @@ async function serviceTests() {
     T._t.get().panel = ''; T._t.openEpg();
     t('ТВ EPG: ответ вовремя — программа открыта', T._t.get().panel === 'epg' && o.toggles.indexOf('bstv_epg') >= 0);
 }
+/* ---- ряды на главной (Lampa.ContentRows): «Продолжить с места» и «Новые серии ваших сериалов» ---- */
+{
+    const mk = (opt) => {
+        opt = opt || {};
+        const store = Object.assign({}, opt.store || {}), pushes = [], rows = [];
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const ctx = { $: () => ({}), document: { addEventListener() {} }, console: { log() {}, warn() {} }, setTimeout: () => 0, setInterval: () => 0, clearInterval() {},
+            Date, Math, JSON, String, Object, Array, parseInt, isNaN, isFinite, localStorage: ls,
+            Lampa: { Noty: { show() {} }, Utils: { hash: x => 'h:' + x }, Activity: { active: () => ({}), push: o => pushes.push(o) },
+                Storage: { get: (k, d) => d, field: () => undefined, cache: () => ({}) } } };
+        if (!opt.noRows) ctx.Lampa.ContentRows = { add: r => rows.push(r) };
+        if (opt.tg) ctx.BSTelegram = opt.tg;
+        ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bscontinue.js'), 'utf8') + ';this.M=BSContinue;', ctx);
+        return { M: ctx.M, store, pushes, rows, ctx };
+    };
+    // ряд по номеру: 0 — «Продолжить», 1 — новые серии (Lampa ставит их наверх в порядке index и регистрации)
+    const byNo = (e, i) => e.rows.filter(r => r.name === (i ? 'bs_home_news' : 'bs_home_continue'))[0];
+    const rowOf = (e, i, screen) => { const r = byNo(e, i); if (!r) return null; const f = r.call({}, screen || 'main'); if (typeof f !== 'function') return null; let got = null; f(x => { got = x; }); return got; };
+    const tv = { id: 7, name: 'Сериал', original_name: 'Show', poster_path: '/p.jpg', first_air_date: '2024-01-01' };
+    const film = { id: 9, title: 'Фильм', original_title: 'Film', poster_path: '/f.jpg', release_date: '2020-01-01' };
+    const rec = (card, s, e, pos, dur, extra) => Object.assign({ card, mt: card.name ? 'tv' : 'movie', s, e, pos, dur, at: 1, done: pos / dur >= 0.92 }, extra || {});
+    const hr = e => { try { return typeof e.M.homeRows === 'function' ? e.M.homeRows() : 'нет homeRows'; } catch (x) { return 'throw'; } };
+
+    let e = mk();
+    const ok = hr(e);
+    // как call$1 в app.js: ряды по очереди регистрации, каждый — Arrays.insert(calls, index, ряд)
+    const order = e => { const calls = ['tmdb1', 'tmdb2']; e.rows.forEach(r => { const f = r.call({}, 'main'); if (f) calls.splice(r.index || 0, 0, r.name); }); return calls.join(); };
+    t('главная: есть Lampa.ContentRows — два ряда наверху главной', ok === true && e.rows.length === 2 && !!byNo(e, 0) && !!byNo(e, 1) &&
+        e.rows.every(r => r.name && r.title && typeof r.call === 'function' && (r.screen || []).indexOf('main') >= 0));
+    hr(e);
+    t('главная: повторная регистрация рядов не удваивает', e.rows.length === 2);
+    t('главная: названия рядов', !!byNo(e, 1) && byNo(e, 0).title === 'Продолжить с места' && byNo(e, 1).title === 'Новые серии ваших сериалов');
+    t('главная: пусто — рядов нет (call ничего не отдаёт)', !!byNo(e, 1) && rowOf(e, 0) === null && rowOf(e, 1) === null);
+
+    const e2 = mk({ noRows: true });
+    t('главная: старая Lampa без ContentRows — ничего не делаем и не падаем', hr(e2) === false);
+
+    e = mk({ store: { bs_resume: JSON.stringify([rec(tv, 2, 5, 600, 2400), rec(film, 0, 0, 3000, 7200)]) } });
+    hr(e);
+    let c = rowOf(e, 0);
+    t('продолжить на главной: карточки из записей bs_resume, свежие первыми', !!c && c.results.length === 2 && c.results[0].id === 7 && c.results[1].id === 9 && c.title === 'Продолжить с места');
+    t('продолжить на главной: карточка как у TMDB (постер, имя) и подпись серии', !!c && c.results[0].poster_path === '/p.jpg' && c.results[0].original_name === 'Show' && c.results[0].bs_label === 'S2 E5 · осталось 30 мин' && c.results[1].bs_label === 'осталось 1 ч 10 мин');
+    try { c.results[1].params.emit.onlyEnter(); } catch (x) {}
+    t('продолжить на главной: ОК — открывает карточку Lampa и продолжает (как плитка панели ТВ)', e.pushes.length === 1 && e.pushes[0].component === 'full' && e.pushes[0].id === 9 && e.pushes[0].method === 'movie');
+    t('продолжить на главной: новых серий нет — второго ряда нет', !!byNo(e, 1) && rowOf(e, 1) === null);
+
+    // новая серия у досмотренного сериала (bs_resume.news) — во втором ряду, а не в первом
+    e = mk({ store: { bs_resume: JSON.stringify([rec(tv, 2, 5, 2300, 2400, { news: { s: 2, e: 6 } }), rec(film, 0, 0, 3000, 7200)]) } });
+    hr(e);
+    let n = rowOf(e, 1);
+    c = rowOf(e, 0);
+    t('новые серии на главной: из записи с вышедшей серией', !!n && n.results.length === 1 && n.results[0].id === 7 && n.results[0].bs_label === 'Новая серия S2 E6' && n.title === 'Новые серии ваших сериалов');
+    t('новые серии на главной: этот сериал не повторяется в «Продолжить»', !!c && c.results.length === 1 && c.results[0].id === 9);
+    try { n.results[0].params.emit.onlyEnter(); } catch (x) {}
+    t('главная: порядок — «Продолжить», новые серии, потом ряды Lampa', order(e) === 'bs_home_continue,bs_home_news,tmdb1,tmdb2');
+    t('главная: «Продолжить» пуст — новые серии всё равно первыми', (x => { hr(x); return order(x) === 'bs_home_news,tmdb1,tmdb2'; })(mk({ store: { bs_resume: JSON.stringify([rec(tv, 2, 5, 2300, 2400, { news: { s: 2, e: 6 } })]) } })));
+    t('новые серии на главной: ОК — карточка сериала (method tv)', e.pushes.length === 1 && e.pushes[0].component === 'full' && e.pushes[0].id === 7 && e.pushes[0].method === 'tv');
+
+    // новую серию уже начали смотреть — она в «Продолжить», не в новых
+    e = mk({ store: { bs_resume: JSON.stringify([rec(tv, 2, 6, 600, 2400, { news: { s: 2, e: 6 } })]) } });
+    hr(e);
+    t('новые серии на главной: новую серию уже начали — только в «Продолжить»', !!byNo(e, 1) && rowOf(e, 1) === null && (rowOf(e, 0) || { results: [] }).results.length === 1);
+
+    // сериалы из закладок/подписок с новой серией (колокольчик bstg.js) — тоже во втором ряду
+    const other = { id: 77, name: 'Другой', original_name: 'Other', poster_path: '/o.jpg', source: 'tmdb' };
+    e = mk({ tg: { homeNews: () => [{ card: other, s: 1, e: 3 }, { card: tv, s: 2, e: 6 }] }, store: { bs_resume: JSON.stringify([rec(tv, 2, 5, 2300, 2400, { news: { s: 2, e: 6 } })]) } });
+    hr(e);
+    n = rowOf(e, 1);
+    t('новые серии на главной: и сериалы из закладок/подписок (bstg), без повторов', !!n && n.results.length === 2 && n.results.map(x => x.id).join() === '7,77' && n.results[1].bs_label === 'Новая серия S1 E3');
+
+    // выключено в «Sunic Apps → Интерфейс»
+    e = mk({ store: { bs_home_rows: 'false', bs_resume: JSON.stringify([rec(tv, 2, 5, 2300, 2400, { news: { s: 2, e: 6 } }), rec(film, 0, 0, 3000, 7200)]) } });
+    hr(e);
+    t('главная: «Ряды на главной» выключены — рядов нет', !!byNo(e, 1) && rowOf(e, 0) === null && rowOf(e, 1) === null);
+}
+/* ---- bstg.js: сериалы с новой серией для ряда на главной (из колокольчика, без сети) ---- */
+{
+    const mk = (opt) => {
+        const store = Object.assign({}, opt.store || {});
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const ctx = { console: { log() {} }, Date, Math, JSON, String, Object, Array, parseInt, setTimeout: () => 0, setInterval: () => 0, localStorage: ls,
+            BSContinue: { _load: () => opt.resume || [] },
+            Lampa: { Favorite: { get: q => q.type === 'book' ? opt.fav || [] : [] },
+                Timeline: opt.seen ? { link: (c, s, e) => ({ card: 'tv_' + c.id, season: s, episode: e }), view: (h, m) => (opt.seen[m.card + ':' + m.season + ':' + m.episode] ? { percent: 30 } : { percent: 0 }) } : undefined } };
+        ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bstg.js'), 'utf8') + ';this.M=BSTelegram;', ctx);
+        return ctx.M;
+    };
+    const hn = T => { try { return typeof T.homeNews === 'function' ? T.homeNews() : null; } catch (x) { return null; } };
+    const S = { id: 5, name: 'Сериал', original_name: 'Show', poster_path: '/s.jpg', source: 'tmdb' };
+    const bells = JSON.stringify(['ep:5:1:4', 'ep:6:1:1', 'ep:5:1:3', 'q:5']);
+    let h = hn(mk({ fav: [S], store: { bs_bell_seen: bells } }));
+    t('новые серии (bstg): из колокольчика — только отслеживаемые, последняя серия', !!h && h.length === 1 && h[0].card.id === 5 && h[0].s === 1 && h[0].e === 4);
+    h = hn(mk({ fav: [S], store: { bs_bell_seen: bells }, resume: [{ card: { id: 5 }, s: 1, e: 4 }] }));
+    t('новые серии (bstg): серию уже смотрели на ТВ — нет', !!h && h.length === 0);
+    h = hn(mk({ fav: [S], store: { bs_bell_seen: bells }, seen: { 'tv_5:1:4': 1 } }));
+    t('новые серии (bstg): серию начали в Lampa (CUB) — нет', !!h && h.length === 0);
+    h = hn(mk({ fav: [S], store: { bs_bell_seen: bells, bs_tg_muted: '["5"]' } }));
+    t('новые серии (bstg): отписались — нет', !!h && h.length === 0);
+    h = hn(mk({ fav: [], store: {} }));
+    t('новые серии (bstg): ничего нет — пусто', !!h && h.length === 0);
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);
