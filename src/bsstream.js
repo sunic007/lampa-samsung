@@ -86,7 +86,7 @@ var BSStream = (function () {
     function daysFrom(s) { var t = Date.parse(String(s || '').slice(0, 10)); return isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000); }
 
     var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1 };   // экраны без шапки Lampa (как у Netflix)
-    var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null,
+    var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null, imgFollow: null,
         rows: null, prev: '', ranks: {}, logos: {}, comps: false, src: false, railT: 0 };
 
     /* ---------- что нужно от ядра ---------- */
@@ -135,6 +135,8 @@ var BSStream = (function () {
                 S.storeFollow = function (e) { if (e && /^(menu_always|animation|mask|light_version|interface_size|glass_style|black_style|advanced_animation|keyboard_type|card_interfice_poster|card_interfice_cover|glass_opacity)$/.test(e.name)) setTimeout(rail, 0); };
                 Lampa.Storage.listener.follow('change', S.storeFollow);
             }
+            S.imgFollow = function (e) { onImg(e); };
+            if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
             addCss();
             bodyClass('bs-stream', true);
             S.on = true;
@@ -165,7 +167,8 @@ var BSStream = (function () {
         try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
         try { if (S.toggleFollow) L.Controller.listener.remove('toggle', S.toggleFollow); } catch (e) {}
         try { if (S.storeFollow) L.Storage.listener.remove('change', S.storeFollow); } catch (e) {}
-        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = null;
+        try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
+        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = null;
         clearTimeout(S.railT);
         var was = S.on;
         S.on = false;
@@ -175,6 +178,7 @@ var BSStream = (function () {
         bodyClass('bs-stream-home', false);
         bodyClass('bs-stream-nohead', false);
         bodyClass('bs-stream-list', false);
+        bodyClass('bs-stream-cont', false);
         bodyClass('bs-stream-all', false);
         if (was || $('body').hasClass('bs-stream-rail')) unrail();
         removeCss();
@@ -301,14 +305,37 @@ var BSStream = (function () {
         try {
             if (e.type === 'init' && e.component === 'main') decorate(e.object && e.object.activity && e.object.activity.component, e.object || {});
             if (e.type === 'start') {
-                var o = e.object || {}, list = e.component === 'favorite' && o.type === 'book' && !!o.bs_stream;   // «Мой список» с полосы
+                // «Мой список» с полосы и «Продолжить просмотр» (bsstyle.js) — сетка Lampa в виде «Стрима»
+                var o = e.object || {}, cont = e.component === 'bs_continue', list = cont || (e.component === 'favorite' && o.type === 'book' && !!o.bs_stream);
                 bodyClass('bs-stream-home', e.component === 'main');
                 bodyClass('bs-stream-list', list);
+                bodyClass('bs-stream-cont', cont);
                 bodyClass('bs-stream-nohead', NOHEAD.hasOwnProperty(e.component) || list);
                 layer();
                 railMark(e.object);
             }
         } catch (x) { fallback('главная: ' + (x && x.message)); }
+    }
+
+    /** Заглушка на месте постера: значок и название (видна с классом bs-img-fail). */
+    function placeholder(view, text) {
+        if (!view || view.querySelector('.bs-ph')) return;
+        var ph = div('bs-ph'), im = view.querySelector('.card__img');
+        ph.innerHTML = ICONS.film;
+        div('bs-ph__t', ph, text || '');
+        view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
+    }
+    /** Постер не загрузился (или ядро поставило свою «битую» картинку с адресом) — заглушка с названием, на любом экране
+     *  «Стрима» (главная, «Мой список», «Продолжить просмотр»). Событие картинок не всплывает — ловим на погружении. */
+    function onImg(e) {
+        var t = e && e.target;
+        if (!S.on || !t || t.tagName !== 'IMG' || !/(^|\s)card__img(\s|$)/.test(t.className || '') || !t.parentNode) return;
+        var view = t.parentNode, bad = e.type === 'error' || /img_broken\.svg/.test(t.src || '');
+        if (bad) {
+            var c = view.parentNode, ti = c && c.querySelector ? c.querySelector('.card__title') : null;
+            placeholder(view, ti ? ti.textContent : '');
+        }
+        $(view).toggleClass('bs-img-fail', bad);
     }
 
     /* ---------- данные ---------- */
@@ -514,7 +541,7 @@ var BSStream = (function () {
     }
 
     function homeModule(comp, kind) {
-        var h = { dead: false, mode: kind === 'home' ? 'bill' : 'rows', bill: null, data: null, timer: 0, want: '', loader: null,
+        var h = { dead: false, mode: kind === 'home' ? 'bill' : 'rows', bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
             layers: [], front: 0, lastBtn: null, root: null, panel: null };
 
         function build() {
@@ -539,7 +566,6 @@ var BSStream = (function () {
             }
             root.insertBefore(h.panel, ground.nextSibling);
             comp.scroll.minus(h.panel);
-            if (fn(root, 'addEventListener')) { root.addEventListener('error', onImg, true); root.addEventListener('load', onImg, true); }
             mode(h.mode);
             $(info).addClass('bs-sh__info--empty');
             if (kind === 'home') billboard();
@@ -552,13 +578,6 @@ var BSStream = (function () {
                 .on('hover:focus', function () { h.lastBtn = b; });
             return b;
         }
-        /** Постер не загрузился (или ядро поставило свою «битую» картинку с адресом) — заглушка с названием. Событие картинок
-         *  не всплывает — ловим на погружении. */
-        function onImg(e) {
-            var t = e && e.target;
-            if (!t || t.tagName !== 'IMG' || !/(^|\s)card__img(\s|$)/.test(t.className || '') || !t.parentNode) return;
-            $(t.parentNode).toggleClass('bs-img-fail', e.type === 'error' || /img_broken\.svg/.test(t.src || ''));
-        }
         function mode(m) {
             h.mode = m;
             $(h.root).toggleClass('bs-sh--bill', m === 'bill').toggleClass('bs-sh--rows', m !== 'bill');
@@ -569,6 +588,9 @@ var BSStream = (function () {
                 if (h.dead || h.bill) return;
                 for (var i = 0; i < r.length; i++) if (r[i] && r[i].backdrop_path) { h.bill = about(r[i]); break; }
                 if (!h.bill) return;
+                // главная открылась раньше афиши (стиль сменили в настройках, медленная сеть) — фокус ушёл в ряды; человек не
+                // двигался — на афишу, как при обычном старте
+                if (h.waitBill) { h.waitBill = false; if (untouched() && toBill()) return; }
                 if (h.mode === 'bill') paint(h.bill, true);
             };
             top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
@@ -599,6 +621,15 @@ var BSStream = (function () {
             });
             C.toggle(BILL);
             return true;
+        }
+        /** Фокус всё ещё там, куда его поставил старт главной: первая карточка первого ряда этой главной. */
+        function untouched() {
+            try {
+                var a = Lampa.Activity.active(), en = Lampa.Controller.enabled() || {};
+                if (!a || !a.activity || a.activity.component !== comp || (en.name !== 'items_line' && en.name !== 'content') || (comp.active || 0) !== 0) return false;
+                var it = comp.items && comp.items[0], r = it && fn(it, 'render') ? it.render(true) : null, f = r && r.querySelector ? r.querySelector('.card') : null;
+                return !!f && /(^|\s)focus(\s|$)/.test(f.className || '');
+            } catch (e) { return false; }
         }
         function toRows() {
             var it = comp.items && comp.items[comp.active || 0];
@@ -685,12 +716,7 @@ var BSStream = (function () {
             var r = item && fn(item, 'render') ? item.render(true) : null;
             if (!r || !r.appendChild) return;
             var view = r.querySelector ? r.querySelector('.card__view') : null;
-            if (view && !view.querySelector('.bs-ph')) {
-                var ph = div('bs-ph'), im = view.querySelector('.card__img');
-                ph.innerHTML = ICONS.film;
-                div('bs-ph__t', ph, el.title || el.name || '');
-                view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
-            }
+            if (view) placeholder(view, el.title || el.name || '');
             if (data.bs_mark === 'top') {
                 var n = data.results.indexOf(el) + 1;
                 if (n < 1 || n > 10) return;
@@ -724,7 +750,13 @@ var BSStream = (function () {
                 if (h.dead || !ctrl || kind !== 'home') return;
                 var t = ctrl.toggle;
                 // главная открылась или вернулись на неё — на афише (как у Netflix), если были на ней
-                ctrl.toggle = function () { if (h.mode === 'bill' && h.bill && toBill()) return; return t.apply(this, arguments); };
+                ctrl.toggle = function () {
+                    if (h.mode === 'bill') {
+                        if (h.bill && toBill()) return;
+                        if (!h.bill) h.waitBill = true;                   // афиши ещё нет — ряды; афиша заберёт фокус, когда придёт
+                    }
+                    return t.apply(this, arguments);
+                };
             },
             onInstance: function (item, data) {
                 if (h.dead || !data) return;
@@ -1001,6 +1033,7 @@ var BSStream = (function () {
 
     /* ---------- «Поиск»: клавиатура слева, результаты справа ---------- */
 
+    var Q_MAX = 100, VOICE = 'Сказать голосом';
     var KEYS = {
         ru: 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя-'.split(''),
         en: 'abcdefghijklmnopqrstuvwxyz-'.split(''),
@@ -1025,20 +1058,21 @@ var BSStream = (function () {
 
     function SearchScreen(object) {
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
-        var q = '', layout = 'ru', timer = 0, dead = false, seq = 0, last = null, lastKey = null, lastRes = null, grid, row, qEl, rTitle, rGrid, chips;
+        var q = '', layout = 'ru', letters = 'ru', fullAt = 0, timer = 0, dead = false, seq = 0, last = null, lastKey = null, lastRes = null, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
         this.create = function () {
             div('bs-ss__label', kb, 'Поиск фильмов, сериалов, актёров');
             qEl = div('bs-ss__q', kb);
+            qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
             grid = div('bs-ss__keys', kb);
             row = div('bs-ss__row', kb);
             key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); });
             key(row, 'Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); });
-            self.abc = key(row, 'ABC', 'bs-ss__key--wide', function () { layout = layout === 'ru' ? 'en' : 'ru'; keys(); });
-            key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? 'ru' : 'num'; keys(); });
+            self.abc = key(row, 'ABC', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; keys(); });
+            self.num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); });
             if (voiceOk()) {
                 var v = key(kb, '', 'bs-ss__voice', voice);
                 v.innerHTML = ICONS.mic;
-                span(v, 'Сказать голосом');
+                vLabel = span(v, VOICE);
             }
             rTitle = div('bs-ss__title', res, 'Популярное сегодня');
             rGrid = div('bs-ss__grid', res);
@@ -1055,14 +1089,23 @@ var BSStream = (function () {
         function keys() {
             grid.innerHTML = '';
             KEYS[layout].forEach(function (c) { key(grid, c, '', function () { type(c); }); });
-            self.abc.textContent = layout === 'en' ? 'АБВ' : 'ABC';
+            // на клавише — куда она переключит: «ABC» / «АБВ»; в цифрах «123» — путь обратно к буквам
+            self.abc.textContent = letters === 'en' ? 'АБВ' : 'ABC';
+            self.num.textContent = layout === 'num' ? (letters === 'en' ? 'ABC' : 'АБВ') : '123';
             refresh();
         }
-        function type(c) { if (q.length < 60) { q += c; changed(); } }
+        function type(c) {
+            if (q.length >= Q_MAX) {                                        // не молча; подсказка — не чаще раза в 3 с
+                if (Date.now() - fullAt > 3000) { fullAt = Date.now(); try { Lampa.Noty.show('В запросе не больше ' + Q_MAX + ' букв'); } catch (e) {} }
+                return;
+            }
+            q += c;
+            changed();
+        }
         function changed(first) {
-            qEl.textContent = q || '';
+            qIn.textContent = q || '';
             $(qEl).toggleClass('bs-ss__q--empty', !q);
-            try { qEl.scrollLeft = qEl.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
+            try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
             clearTimeout(timer);
             if (first || q.replace(/\s/g, '').length < 2) return popular();
             timer = setTimeout(find, 500);
@@ -1082,6 +1125,8 @@ var BSStream = (function () {
             });
         }
         function tiles(list) {
+            // фокус был в результатах (на плитке или «Во всех источниках») — после новых результатов он там же, а не на клавише
+            var was = sel(rGrid).indexOf(last), wasChip = sel(chips).indexOf(last) >= 0;
             rGrid.innerHTML = '';
             list.forEach(function (c) {
                 var t = div('bs-ss__tile selector', rGrid), pic = c.backdrop_path ? img(c.backdrop_path, 'w300') : c.poster_path ? img(c.poster_path, 'w300') : '';
@@ -1094,25 +1139,41 @@ var BSStream = (function () {
                 var all = div('bs-ss__chip selector', chips, 'Во всех источниках Lampa: «' + q + '»');
                 $(all).on('hover:enter', function () { Lampa.Search.open({ input: q }); }).on('hover:focus', function () { last = lastRes = all; });
             }
+            if (was >= 0 || wasChip) {
+                var tl = sel(rGrid), ch = sel(chips);
+                last = (wasChip && ch[0]) || tl[Math.min(Math.max(was, 0), tl.length - 1)] || ch[0] || alive(lastKey) || null;
+                if (last && last !== lastKey) lastRes = last;
+            }
             refresh();
         }
+        /** Голос: на кнопке «Говорите…», пока слушаем; не расслышали или нет микрофона — кнопка как была и короткая подсказка. */
         function voice() {
             var R = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!R) return;
+            var got = false, err = '', done = false;
+            var fin = function () {
+                if (done) return;
+                done = true;
+                if (vLabel) vLabel.textContent = VOICE;
+                if (got || dead) return;
+                try { Lampa.Noty.show(/not-allowed|service-not-allowed|audio-capture/.test(err) ? 'Нет доступа к микрофону' : 'Не расслышали — попробуйте ещё раз'); } catch (x) {}
+            };
             try {
                 var r = new R();
                 r.lang = 'ru-RU';
-                r.onresult = function (e) { try { q = String(e.results[0][0].transcript || '').slice(0, 60); changed(); } catch (x) {} };
+                r.onresult = function (e) { try { var s = String(e.results[0][0].transcript || ''); if (s) { got = true; q = s.slice(0, Q_MAX); changed(); } } catch (x) {} };
+                r.onerror = function (e) { err = String((e && e.error) || 'error'); };
+                r.onend = fin;
                 r.start();
-                Lampa.Noty.show('Говорите…');
-            } catch (e) { log('голос', e && e.message); }
+                if (vLabel) vLabel.textContent = 'Говорите…';
+            } catch (e) { log('голос', e && e.message); err = 'error'; fin(); }
         }
         function refresh() {
             try {
                 var C = Lampa.Controller;
                 if (C.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return;
                 C.collectionSet(html);
-                C.collectionFocus(alive(last) || $(grid).find('.bs-ss__key')[0] || false, html);
+                C.collectionFocus(alive(last) || alive(lastKey) || $(grid).find('.bs-ss__key')[0] || false, html);
             } catch (e) {}
         }
         function alive(el) { return el && document.body.contains(el) ? el : null; }
@@ -1310,6 +1371,13 @@ var BSStream = (function () {
             /* полоса просмотра, дата выхода */
             '.bs-sp{position:absolute;left:.7em;right:.7em;bottom:.6em;height:.28em;border-radius:.14em;background:rgba(255,255,255,.35);z-index:3;overflow:hidden}',
             '.bs-sp>div{height:100%;background:' + A + '}',
+            // подписи Lampa и плагинов на карточке — внутри кадра и не на рейтинге / названии: «TV» и «4K» вверху слева
+            // (у сериала «4K» правее «TV»); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
+            '.bs-sh .card__type{left:.4em;top:.45em}',
+            '.bs-sh .card__quality{left:.4em;top:.45em;bottom:auto}',
+            '.bs-sh .card--tv .card__quality{left:3em}',
+            '.bs-sh .card__badge--next-episode{bottom:3.4em;left:.4em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em);box-sizing:border-box;white-space:nowrap;overflow:hidden}',
+            '.bs-sh .card--wide .card__badge--next-episode{top:.45em;right:.45em;left:auto;bottom:auto}',
             '.bs-ssoon{position:absolute;left:.5em;top:.5em;z-index:3;background:rgba(0,0,0,.78);color:#fff;padding:.25em .6em;border-radius:.25em;font-weight:700;font-size:.9em}',
 
             /* карточка фильма */
@@ -1387,8 +1455,9 @@ var BSStream = (function () {
             '.bs-ss{' + flex + ';height:100%;color:#fff;background:#000;padding:2.6em 0 0 2.4em;box-sizing:border-box}',
             '.bs-ss__kb{width:20em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2.4em}',
             '.bs-ss__label{color:#A3A3A3;font-size:.95em;margin-bottom:.6em}',
-            '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:#1A1A1A;border-bottom:.18em solid ' + A + ';font-size:1.3em;font-weight:600;overflow:hidden;white-space:nowrap;margin-bottom:.8em}',
-            '.bs-ss__q--empty:before{content:"Начните вводить";color:#6D6D6D;font-weight:400}',
+            '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:#1A1A1A;border-bottom:.18em solid ' + A + ';font-size:1.3em;font-weight:600;margin-bottom:.8em}',
+            '.bs-ss__qt{height:100%;overflow:hidden;white-space:nowrap}',
+            '.bs-ss__q--empty .bs-ss__qt:before{content:"Начните вводить";color:#6D6D6D;font-weight:400}',
             '.bs-ss__keys{overflow:hidden}',
             '.bs-ss__key{float:left;width:15.4%;margin:0 1.5% 1.5% 0;height:2.3em;line-height:2.3em;text-align:center;border-radius:.25em;background:#262626;font-size:1.1em;font-weight:600;box-sizing:border-box}',
             '.bs-ss__keys .bs-ss__key:nth-child(6n){margin-right:0}',
@@ -1412,6 +1481,11 @@ var BSStream = (function () {
 
             /* «Мой список»: без шапки Lampa, свой заголовок; тема не увеличивает карточку на соседнюю */
             'body.bs-stream-list .activity--active .activity__body:before{content:"' + T.list + '";display:block;padding:1.3em 0 .2em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            'body.bs-stream-list.bs-stream-cont .activity--active .activity__body:before{content:"' + T.cont + '"}',
+            // постер не загрузился — заглушка (название и так под карточкой); под карточкой место для рамки фокуса (тема — 1,2)
+            'body.bs-stream-list .card__img-broken{display:none}',
+            'body.bs-stream-list .bs-ph__t{display:none}',
+            'body.bs-stream-list .activity--active .card__title{margin-top:1.1em}',
             'body.bs-stream-list .activity--active .card.focus,body.bs-stream-list .activity--active .card.hover{' + tr('transform', 'none') + '!important}',
             'body.bs-stream-list .activity--active .card .card__view{' + tr('transition', 'transform .2s') + ';' + tr('transform-origin', '50% 0') + '}',
             'body.bs-stream-list .activity--active .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}'

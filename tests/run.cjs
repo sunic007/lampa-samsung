@@ -6192,7 +6192,7 @@ async function serviceTests() {
         has(go(keysEl()[30], 'down').parentNode, 'bs-ss__row') && has(go(wide()[0], 'down'), 'bs-ss__voice') && has(go(SR.querySelector('.bs-ss__voice'), 'up').parentNode, 'bs-ss__row'));
     const tiles = SR.querySelectorAll('.bs-ss__tile');
     t('поиск #16: из результатов влево — на клавиатуру, вниз с последнего ряда — «Во всех источниках»', !isRes(go(tiles[0], 'left')) && go(tiles[tiles.length - 1], 'down') === chip() && !isRes(go(chip(), 'left')));
-    const qEl = SR.querySelector('.bs-ss__q'); qEl.scrollWidth = 959; ss._type('а');
+    const qEl = SR.querySelector('.bs-ss__qt'); qEl.scrollWidth = 959; ss._type('а');
     t('поиск #15: длинный запрос — поле прокручено к концу', qEl.scrollLeft === 959);
 
     // Оформление (#5, #6, #8, #10, #14, #18–#21): правила в стилях
@@ -6216,6 +6216,109 @@ async function serviceTests() {
     t('«Мой список» #20: без шапки Lampa, класс bs-stream-list, в полосе отмечен', has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-list') && has(li(s, 'bs_stream_list'), 'bs-sn--on'));
     s.M._onActivity({ type: 'start', component: 'favorite', object: { component: 'favorite', type: 'history' } });
     t('«Мой список» #20: «История» из меню Lampa — как была (с шапкой)', !has(s.body, 'bs-stream-nohead') && !has(s.body, 'bs-stream-list'));
+
+    // Проверка тестировщика №2 (2026-12-02)
+    // N1 «Продолжить просмотр» с полосы — вид «Стрима»: без шапки, тёмный фон, свой заголовок, заглушка вместо битого постера
+    s = mkStream({ net, store: { bs_home_style: 'stream' } });
+    const capt = {}; s.document.addEventListener = (n, f, c) => { if (c) capt[n] = f; };
+    s.tick(); s.Y.start(); s.flush();
+    s.M._onActivity({ type: 'start', component: 'bs_continue', object: { component: 'bs_continue', url: '' } });
+    t('N1 «Продолжить просмотр»: без шапки Lampa, вид списка «Стрима», в полосе отмечен',
+        has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-list') && has(s.body, 'bs-stream-cont') && has(li(s, 'bs_stream_cont'), 'bs-sn--on'));
+    const cssN = s.M._css();
+    t('N1 «Продолжить просмотр»: свой заголовок, битый постер Lampa спрятан, заглушка без повтора названия',
+        /body\.bs-stream-list\.bs-stream-cont [^{]*:before\{content:"Продолжить просмотр"/.test(cssN) && /body\.bs-stream-list \.card__img-broken\{display:none\}/.test(cssN) &&
+        /body\.bs-stream-list \.bs-ph__t\{display:none\}/.test(cssN));
+    const nCard = s.document.createElement('div'), nView = s.document.createElement('div'), nImg = s.document.createElement('img'), nTitle = s.document.createElement('div');
+    nCard.className = 'card selector'; nView.className = 'card__view'; nImg.className = 'card__img'; nTitle.className = 'card__title'; nTitle.textContent = 'Длинное';
+    nCard.appendChild(nView); nView.appendChild(nImg); nCard.appendChild(nTitle); s.body.appendChild(nCard);
+    if (capt.error) capt.error({ type: 'error', target: nImg });
+    t('N1 постер не загрузился (любой экран «Стрима») — заглушка, а не значок битой картинки', !!capt.error && has(nView, 'bs-img-fail') && !!nView.querySelector('.bs-ph'));
+    s.M._onActivity({ type: 'start', component: 'favorite', object: { component: 'favorite', type: 'history' } });
+    t('N1 ушли с «Продолжить» — класс снят', !has(s.body, 'bs-stream-cont') && !has(s.body, 'bs-stream-list'));
+    s.M.disable();
+    t('N1 выключили «Стрим» — слушатель картинок снят', !!s.calls && s.M._state.imgFollow === null);
+
+    // N2, N3 подписи Lampa/Skaz на карточках: «Через 4 дн.» не на рейтинге и названии, «4K» не за краем и не на названии
+    t('N2 «Через N дн.» / «Завтра»: у постера — над рейтингом, у кадра 16:9 — вверху справа (не на названии)',
+        /\.bs-sh \.card__badge--next-episode\{[^}]*bottom:3\.4em[^}]*left:\.4em[^}]*transform:none/.test(cssN) &&
+        /\.bs-sh \.card--wide \.card__badge--next-episode\{[^}]*top:\.45em[^}]*right:\.45em[^}]*bottom:auto/.test(cssN));
+    t('N3 «4K» и «TV» — внутри карточки вверху слева, у сериала «4K» правее «TV»',
+        /\.bs-sh \.card__quality\{[^}]*left:\.4em[^}]*top:\.45em[^}]*bottom:auto/.test(cssN) && /\.bs-sh \.card__type\{[^}]*left:\.4em[^}]*top:\.45em/.test(cssN) &&
+        /\.bs-sh \.card--tv \.card__quality\{[^}]*left:3em/.test(cssN));
+    t('N8 «Мой список»: под карточкой место для рамки фокуса — название не закрыто', /body\.bs-stream-list \.activity--active \.card__title\{[^}]*margin-top:/.test(cssN));
+
+    // N4–N7 Поиск: фокус в результатах при их смене, голос, раскладка цифр, длинный запрос
+    const R4 = rec(); let pend = [], noty = [], recog = null;
+    s = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: R4.C, Search: { open() {} }, Noty: { show: m => noty.push(m) },
+        Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {}, search: (q, cb) => pend.push(() => cb({ movie: { results: many(950, 6) } })) } } });
+    s.tick(); s.Y.start(); s.flush();
+    s.ctx.BSDevice = { voice: () => true };
+    s.ctx.SpeechRecognition = function () { recog = this; this.start = () => { this.started = true; }; };
+    const s4 = new s.M._Search({});
+    s.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: s4 } });
+    s4.create(); s.body.appendChild(s4.render(true)); s4.start(); s.flush();
+    const S4 = s4.render(true), at4 = () => R4.focus.slice(-1)[0];
+    const t4 = S4.querySelectorAll('.bs-ss__tile');
+    R4.C.collectionFocus(t4[2]);
+    s4._type('дюна'); s.flush(); pend.splice(0).forEach(f => f());
+    t('N4 поиск: перешли в плитки до результатов — после результатов фокус на плитке (не на клавише «а»)', has(at4(), 'bs-ss__tile') && at4() === S4.querySelectorAll('.bs-ss__tile')[2]);
+    R4.C.collectionFocus(S4.querySelector('.bs-ss__chip')); s4._type('2'); s.flush(); pend.splice(0).forEach(f => f());
+    t('N4 поиск: фокус был на «Во всех источниках» — остаётся на нём после новых результатов', has(at4(), 'bs-ss__chip'));
+    const voiceB = S4.querySelector('.bs-ss__voice'), vText = () => voiceB.querySelector('span').textContent;
+    s.$(voiceB).trigger('hover:enter');
+    t('N5 голос: слушаем — на кнопке «Говорите…»', !!recog && recog.started && vText() === 'Говорите…');
+    recog.onerror({ error: 'no-speech' }); recog.onend();
+    t('N5 голос: ничего не услышали — кнопка снова «Сказать голосом» и короткая подсказка', vText() === 'Сказать голосом' && /не расслышали/i.test(noty.slice(-1)[0] || ''));
+    s.$(voiceB).trigger('hover:enter'); recog.onerror({ error: 'not-allowed' }); recog.onend();
+    t('N5 голос: нет доступа к микрофону — так и сказали', /микрофон/i.test(noty.slice(-1)[0] || '') && vText() === 'Сказать голосом');
+    const wide4 = [...S4.querySelectorAll('.bs-ss__row .bs-ss__key')], numKey = wide4[3], abcKey = wide4[2];
+    s.$(numKey).trigger('hover:enter');
+    t('N6 цифры: на клавише раскладки — путь обратно «АБВ», «ABC» — на английские', numKey.textContent === 'АБВ' && abcKey.textContent === 'ABC' && S4.querySelector('.bs-ss__keys .bs-ss__key').textContent === '1');
+    s.$(numKey).trigger('hover:enter');
+    t('N6 цифры → «АБВ»: снова русские буквы, клавиша снова «123»', numKey.textContent === '123' && S4.querySelector('.bs-ss__keys .bs-ss__key').textContent === 'а');
+    s.$(abcKey).trigger('hover:enter'); s.$(numKey).trigger('hover:enter');
+    t('N6 с английских в цифры — обратно на английские («ABC»)', numKey.textContent === 'ABC' && abcKey.textContent === 'АБВ');
+    s.$(numKey).trigger('hover:enter');
+    t('N6 … и назад — английские буквы', S4.querySelector('.bs-ss__keys .bs-ss__key').textContent === 'a');
+    while (s4._query()) s.$(wide4[1]).trigger('hover:enter');
+    const qIn = S4.querySelector('.bs-ss__qt');
+    t('N7 поле: текст в своей коробке (отступы поля не уезжают при прокрутке)', !!qIn && /\.bs-ss__qt\{[^}]*overflow:hidden/.test(cssN) && /\.bs-ss__q\{[^}]*padding:0 \.8em/.test(cssN));
+    if (qIn) { qIn.scrollWidth = 777; s4._type('б'); }
+    t('N7 длинный запрос — прокручена коробка текста', !!qIn && qIn.scrollLeft === 777);
+    noty.length = 0; s4._type('x'.repeat(130));
+    t('N7 лимит: 100 букв, дальше — подсказка, а не молча', s4._query().length === 100 && noty.length === 1 && /100/.test(noty[0]));
+
+    // K1 стиль сменили в настройках: главная открылась раньше афиши — афиша пришла, а человек не двигался — фокус на афишу
+    let held = [];
+    function SlowReq() { this.timeout = () => {}; this.silent = (u, ok, err) => { held.push(() => { const r = net(u); if (r) ok(Array.isArray(r) ? { results: r } : r); else err(); }); }; }
+    s = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Reguest: SlowReq } }); s.tick(); s.Y.start(); s.flush();
+    const kc = mkComp(), kRow = s.document.createElement('div'), kCard = s.document.createElement('div');
+    kCard.className = 'card selector focus'; kRow.appendChild(kCard);
+    kc.items = [{ render: () => kRow, toggle() {} }];
+    s.ctx.Lampa.Activity.active = () => ({ component: 'main', activity: { component: kc } });
+    s.ctx.Lampa.Controller.enabled = () => ({ name: 'items_line' });
+    s.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: kc } } }); kc.mods[0].onCreate.call(kc);
+    const kl = mkLine(), kd = { title: 'Топ 10 фильмов сегодня', results: many(100, 3) };
+    kc.mods[0].onInstance(kl, kd);
+    const kctl = { toggle: () => { kl.mods[0].onActive({ render: () => kCard }, kd.results[0]); return 'rows'; } };
+    kc.mods[0].onController(kctl); kctl.toggle();
+    const kt0 = s.calls.toggles.length;
+    held.splice(0).forEach(f => f()); s.flush(); held.splice(0).forEach(f => f()); s.flush();
+    t('K1 афиша пришла позже старта главной, человек не двигался — фокус на афише «Смотреть»', s.calls.toggles.slice(kt0).indexOf('bs_stream_bill') >= 0 && has(kc.html, 'bs-sh--bill'));
+    s = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Reguest: SlowReq } }); held = []; s.tick(); s.Y.start(); s.flush();
+    const kc2 = mkComp(), kRow2 = s.document.createElement('div'), kA = s.document.createElement('div'), kB = s.document.createElement('div');
+    kA.className = 'card selector'; kB.className = 'card selector focus'; kRow2.appendChild(kA); kRow2.appendChild(kB);
+    kc2.items = [{ render: () => kRow2, toggle() {} }];
+    s.ctx.Lampa.Activity.active = () => ({ component: 'main', activity: { component: kc2 } });
+    s.ctx.Lampa.Controller.enabled = () => ({ name: 'items_line' });
+    s.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: kc2 } } }); kc2.mods[0].onCreate.call(kc2);
+    const kl2 = mkLine(), kd2 = { title: 'Топ 10', results: many(100, 3) };
+    kc2.mods[0].onInstance(kl2, kd2);
+    const kctl2 = { toggle: () => 'rows' }; kc2.mods[0].onController(kctl2); kctl2.toggle();
+    const kt2 = s.calls.toggles.length;
+    held.splice(0).forEach(f => f()); s.flush(); held.splice(0).forEach(f => f()); s.flush();
+    t('K1 человек уже ушёл со своей первой карточки — фокус не дёргаем', s.calls.toggles.slice(kt2).indexOf('bs_stream_bill') < 0);
 }
 /* ---- loader.js / update.js: модуль «Стиль главной» на месте ---- */
 {

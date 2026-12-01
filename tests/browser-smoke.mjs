@@ -519,17 +519,50 @@ async function streamQa(width) {
         if (edge && edge.card) fail(name + ' #21: карточки ряда уходят под полосу слева (у края содержимого видна карточка)');
 
         // #17 ряды Lampa («Огонь!», «Топ 100») — тоже кадры 16:9
+        // N2, N3: подписи на карточках («Через 4 дн.» Skaz, «4K», «TV») — внутри карточки, не на рейтинге и не на названии.
+        // Подписи Skaz приходят не всегда — ставим такие же сами (тот же класс и стиль, что у Skaz), если их нет.
+        const badges = () => page.evaluate(() => {
+            if (!document.getElementById('qa-skaz-badge')) { const st = document.createElement('style'); st.id = 'qa-skaz-badge';
+                st.textContent = '.card__badge--next-episode{position:absolute;z-index:15;bottom:.3em;left:50%;transform:translateX(-50%);padding:.2em .5em;font-size:.72em;font-weight:bold;color:#fff;background:rgba(0,0,0,.75);border-radius:.3em;text-align:center}';
+                document.head.appendChild(st); }
+            const bad = [], hit = (a, b) => a && b && a.width > 0 && b.width > 0 && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+            const textRects = el => { if (!el || !el.offsetParent || !el.textContent.trim()) return []; const r = document.createRange(); r.selectNodeContents(el); return [...r.getClientRects()]; };
+            document.querySelectorAll('.activity--active .bs-sh .card').forEach(c => {
+                const v = c.querySelector('.card__view'); if (!v) return;
+                const vb = v.getBoundingClientRect(); if (vb.bottom < 0 || vb.top > innerHeight || vb.right < 0 || vb.left > innerWidth) return;
+                if (!v.querySelector('.card__badge--next-episode')) { const b = document.createElement('div'); b.className = 'card__badge card__badge--next-episode'; b.textContent = 'Через 4 дн.'; v.appendChild(b); }
+                if (c.classList.contains('card--wide') && !v.querySelector('.card__quality')) { const q = document.createElement('div'); q.className = 'card__quality'; q.innerHTML = '<div>4K</div>'; v.appendChild(q); }
+                const name = ((c.querySelector('.card__promo-title') || c.querySelector('.card__title') || {}).textContent || '').trim().slice(0, 24);
+                const badge = v.querySelector('.card__badge--next-episode').getBoundingClientRect(), vote = (v.querySelector('.card__vote') || { getBoundingClientRect: () => null }).getBoundingClientRect();
+                const q = v.querySelector('.card__quality'), qb = q && q.offsetParent ? q.getBoundingClientRect() : null, ty = v.querySelector('.card__type'), tb = ty && ty.offsetParent ? ty.getBoundingClientRect() : null;
+                const title = textRects(c.querySelector('.card--wide .card__promo-title') || (c.classList.contains('card--wide') ? c.querySelector('.card__promo-title') : null));
+                if (hit(badge, vote)) bad.push('N2 «Через…» на рейтинге: ' + name);
+                if (title.some(r => hit(badge, r))) bad.push('N2 «Через…» на названии: ' + name);
+                if (badge.left < vb.left - 1 || badge.right > vb.right + 1) bad.push('N2 «Через…» за краем карточки: ' + name);
+                if (qb && qb.left < vb.left - 1) bad.push('N3 «4K» за левым краем карточки: ' + name);
+                if (qb && title.some(r => hit(qb, r))) bad.push('N3 «4K» на названии: ' + name);
+                if (qb && hit(qb, tb)) bad.push('N3 «4K» на «TV»: ' + name);
+                if (qb && hit(qb, badge)) bad.push('N3 «4K» на «Через…»: ' + name);
+                if (tb && tb.left < vb.left - 1) bad.push('N3 «TV» за левым краем карточки: ' + name);
+            });
+            return bad;
+        });
+        const badgeBad = new Set();
+        (await badges()).forEach(x => badgeBad.add(x));
         await key('Escape', 1200);
         const deep = {};
         await key('ArrowDown', 900);
         for (let i = 0; i < 14; i++) {
             await key('ArrowDown', 900);
+            (await badges()).forEach(x => badgeBad.add(x));
             Object.assign(deep, await page.evaluate(() => { const o = {}; document.querySelectorAll('.activity--active .bs-sh .items-line').forEach(l => {
                 const t = ((l.querySelector('.items-line__title') || {}).textContent || '').trim(), cs = l.querySelectorAll('.card');
                 if (/^(Огонь|Топ 100)/.test(t) && cs.length) o[t] = [...cs].filter(c => !c.classList.contains('card--wide')).length; }); return o; }));
         }
         qa.deep = deep;
+        qa.badges = [...badgeBad];
         await shot('deep');
+        if (badgeBad.size) fail(name + ' подписи на карточках: ' + [...badgeBad].slice(0, 6).join('; '));
         if (!Object.keys(deep).length) report.warnings.push(name + ': рядов «Огонь!» / «Топ 100» нет (CUB?) — #17 не проверено');
         Object.keys(deep).forEach(t => { if (deep[t]) fail(name + ' #17: в ряду «' + t + '» постеры, а не кадры 16:9 (' + deep[t] + ')'); });
 
@@ -595,12 +628,31 @@ async function streamQa(width) {
         await keyAt(yi); o = await key('ArrowDown', 400);
         if (!(['э', 'ю', 'я', '-'].indexOf(o.text) >= 0 || /bs-ss__key--wide/.test(o.cls))) deadR.push('ы↓ (' + o.text + ')');
         if (deadR.length) fail(name + ' #16: мёртвые места клавиатуры: ' + deadR.join(', '));
+        // N4 ушли в плитки до результатов — после результатов фокус там же, а не на клавише «а»
+        await clearQ(); await page.waitForTimeout(1500); await typeQ('дюн');
+        await focusOn('.bs-ss__tile:nth-child(2)');
+        await page.waitForTimeout(4000);
+        o = await st();
+        qa.tileFocus = o;
+        if (!/bs-ss__tile|bs-ss__chip/.test(o.cls)) fail(name + ' N4: перешли в результаты до ответа поиска — фокус ушёл на «' + o.text + '»');
+        // N6 цифры: на клавише раскладки — путь обратно
+        const lay = await page.evaluate(() => { const w = [...document.querySelectorAll('.activity--active .bs-ss__row .bs-ss__key')], n = w.find(x => x.textContent === '123');
+            if (!n) return null; Lampa.Utils.trigger(n, 'hover:enter'); const o = { num: n.textContent, first: document.querySelector('.activity--active .bs-ss__keys .bs-ss__key').textContent };
+            Lampa.Utils.trigger(n, 'hover:enter'); o.back = document.querySelector('.activity--active .bs-ss__keys .bs-ss__key').textContent; return o; });
+        qa.layout = lay;
+        if (!lay || lay.first !== '1' || lay.num === '123' || lay.back !== 'а') fail(name + ' N6: в цифрах клавиша раскладки не ведёт обратно к буквам (' + JSON.stringify(lay) + ')');
         await clearQ(); await typeQ('очень длинный запрос для проверки поля ввода с прокруткой текст');
         await page.waitForTimeout(500);
-        const fld = await page.evaluate(() => { const q = document.querySelector('.activity--active .bs-ss__q'); return { sl: q.scrollLeft, cw: q.clientWidth, sw: q.scrollWidth }; });
+        const fld = await page.evaluate(() => { const box = document.querySelector('.activity--active .bs-ss__q'), q = box.querySelector('.bs-ss__qt') || box;
+            const r = document.createRange(); r.selectNodeContents(q); const vis = [...r.getClientRects()].map(x => Math.max(x.left, q.getBoundingClientRect().left));
+            return { sl: q.scrollLeft, cw: q.clientWidth, sw: q.scrollWidth, pad: Math.round(Math.min(...vis) - box.getBoundingClientRect().left) }; });
         qa.field = fld;
         await shot('search');
         if (fld.sl + fld.cw < fld.sw - 2) fail(name + ' #15: длинный запрос — конец текста не виден (' + JSON.stringify(fld) + ')');
+        if (fld.pad < 8) fail(name + ' N7: длинный запрос прижат к левому краю поля (' + fld.pad + ' px)');
+        const lim = await page.evaluate(() => { const c = Lampa.Activity.active().activity.component; c._type('я'.repeat(120)); return c._query().length; });
+        qa.limit = lim;
+        if (lim < 100) fail(name + ' N7: запрос обрезан на ' + lim + ' буквах');
         await key('Escape', 1500);
 
         // Сериал: #18 кнопки в один ряд и описание один раз; #11 «Трейлер» → Назад; «Эпизоды»: #19, #2, #3, #13, #12
@@ -662,16 +714,66 @@ async function streamQa(width) {
         await page.waitForTimeout(3500);
         const list = await page.evaluate(() => { const cs = [...document.querySelectorAll('.activity--active .card')], f = document.querySelector('.activity--active .card.focus');
             const v = c => c.querySelector('.card__view').getBoundingClientRect();
-            const o = { head: getComputedStyle(document.querySelector('.head')).display, n: cs.length, focusTop: f ? Math.round(v(f).top) : null, overlap: 0 };
+            const o = { head: getComputedStyle(document.querySelector('.head')).display, n: cs.length, focusTop: f ? Math.round(v(f).top) : null, overlap: 0, ringOverTitle: null };
             if (f) { const i = cs.indexOf(f), nx = cs[i + 1]; if (nx && Math.abs(v(nx).top - v(f).top) < 40) o.overlap = Math.round(v(f).right - v(nx).left); }
+            if (f) { const vw = f.querySelector('.card__view'), a = getComputedStyle(vw, '::after'), k = v(f).height / (vw.offsetHeight || v(f).height), t = f.querySelector('.card__title');
+                const ring = (a.content && a.content !== 'none' ? Math.max(0, -parseFloat(a.bottom) || 0) : 0) * k;
+                if (t) o.ringOverTitle = Math.round(v(f).bottom + ring - t.getBoundingClientRect().top); }
             return o; });
         qa.list = list;
         await shot('list');
         if (list.head !== 'none') fail(name + ' #20: «Мой список» — с шапкой Lampa');
         if (list.focusTop !== null && list.focusTop < 0) fail(name + ' #20: карточка в фокусе уходит за верх экрана');
         if (list.overlap > 0) fail(name + ' #20: карточка в фокусе налезает на соседнюю (' + list.overlap + ' px)');
+        if (list.ringOverTitle !== null && list.ringOverTitle > 0) fail(name + ' N8: рамка фокуса в «Моём списке» закрывает название (' + list.ringOverTitle + ' px)');
+
+        // N1 «Продолжить просмотр» с полосы — вид «Стрима»: без шапки, тёмная полоса, свой заголовок, заглушка вместо битого постера
+        await page.evaluate(() => { const now = Date.now(), old = JSON.parse(localStorage.getItem('bs_resume') || '[]');
+            localStorage.setItem('bs_resume', JSON.stringify(old.concat([
+                { card: { id: 157336, title: 'Интерстеллар', original_title: 'Interstellar', poster_path: '/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg', backdrop_path: '/xJHokMbljvjADYdit5fK5VQsXEG.jpg', release_date: '2014-11-05', source: 'tmdb' }, mt: 'movie', s: 0, e: 0, pos: 3000, dur: 10140, at: now - 7200e3, done: false },
+                { card: { id: 999999901, title: 'Очень длинное название фильма для проверки', original_title: 'Long', poster_path: '/nonexistent.jpg', release_date: '2023-01-01', source: 'tmdb' }, mt: 'movie', s: 0, e: 0, pos: 600, dur: 6000, at: now - 9000e3, done: false }])));
+            const m = document.querySelector('.menu [data-action="bs_stream_cont"]'); if (m) Lampa.Utils.trigger(m, 'hover:enter'); });
+        await page.waitForTimeout(5000);
+        const cont = await page.evaluate(() => { const a = document.querySelector('.activity--active'), cs = [...a.querySelectorAll('.card')], f = a.querySelector('.card.focus');
+            const broken = cs.filter(c => { const i = c.querySelector('.card__img'); return i && i.complete && !i.naturalWidth && getComputedStyle(i).visibility !== 'hidden'; }).length;
+            const ph = cs.filter(c => { const p = c.querySelector('.bs-ph'); return p && p.offsetParent; }).length;
+            return { comp: Lampa.Activity.active().component, head: getComputedStyle(document.querySelector('.head')).display, n: cs.length, broken, ph,
+                title: getComputedStyle(a.querySelector('.activity__body'), '::before').content, focusTop: f ? Math.round(f.querySelector('.card__view').getBoundingClientRect().top) : null }; });
+        qa.cont = cont;
+        qa.railCont = await railDark();
+        await shot('continue');
+        if (cont.comp !== 'bs_continue') report.warnings.push(name + ': «Продолжить просмотр» не открылся с полосы (' + cont.comp + ') — N1 не проверено');
+        else {
+            if (cont.head !== 'none') fail(name + ' N1: «Продолжить просмотр» — с шапкой Lampa');
+            if (qa.railCont > 40) fail(name + ' N1: «Продолжить просмотр» — светлый фон Lampa (полоса слева, яркость ' + qa.railCont + ')');
+            if (!/Продолжить просмотр/.test(cont.title)) fail(name + ' N1: «Продолжить просмотр» — нет своего заголовка');
+            if (cont.broken) fail(name + ' N1: «Продолжить просмотр» — значок битой картинки вместо заглушки (' + cont.broken + ')');
+            if (!cont.ph) fail(name + ' N1: «Продолжить просмотр» — у карточки без постера нет заглушки');
+            if (cont.focusTop !== null && cont.focusTop < 0) fail(name + ' N1: карточка в фокусе уходит за верх экрана');
+        }
     } finally {
         await bctx.close();
+    }
+    // K1 афиша приходит позже, чем главная поставила фокус (стиль сменили в настройках, медленный TMDB): фокус — на афише
+    const c3 = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    try {
+        await c3.route(/trending\/movie\/day/, async r => { await new Promise(x => setTimeout(x, 7000)); try { await r.continue(); } catch (e) {} });
+        const p3 = await c3.newPage();
+        await p3.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
+        await p3.goto(base + 'index.html');
+        const up = await p3.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) report.warnings.push(name + ': K1 — карточки главной не появились — не проверено');
+        else {
+            const early = await p3.evaluate(() => (Lampa.Controller.enabled() || {}).name);
+            await p3.waitForFunction(() => !!document.querySelector('.activity--active .bs-sh__info:not(.bs-sh__info--empty)') && (Lampa.Controller.enabled() || {}).name === 'bs_stream_bill', null, { timeout: 20000 }).catch(() => {});
+            const k1 = await p3.evaluate(() => ({ ctrl: (Lampa.Controller.enabled() || {}).name, text: ((document.querySelector('.selector.focus') || {}).textContent || '').trim().slice(0, 30) }));
+            qa.k1 = Object.assign({ early }, k1);
+            if (SHOTS) await p3.screenshot({ path: path.join(SHOTS, 'qa-k1-' + width + '.png') });
+            if (early === 'bs_stream_bill') report.warnings.push(name + ': K1 — афиша успела раньше главной (задержка не сработала) — не проверено');
+            else if (k1.ctrl !== 'bs_stream_bill' || k1.text !== 'Смотреть') fail(name + ' K1: афиша пришла позже главной — фокус не на «Смотреть» (' + k1.ctrl + ', «' + k1.text + '»)');
+        }
+    } finally {
+        await c3.close();
     }
     // #7 постеры не грузятся: заглушка с названием, а не адрес картинки
     const c2 = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
