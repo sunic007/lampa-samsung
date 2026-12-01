@@ -52,6 +52,10 @@ jobs:
           loader = open('src/loader.js', encoding='utf-8').read()
           have_v = re.search(r"var BS_BUNDLED_VERSION = '([^']*)'", loader).group(1)
           have_h = re.search(r"var BS_BUNDLED_HASH = '([^']*)'", loader).group(1)
+          # значения с byskaz (http) идут в GITHUB_OUTPUT и дальше в loader.js — только ожидаемый формат (ревью 2026-12-01, M1)
+          if not (isinstance(a.get('app_version'), str) and re.fullmatch(r'\d+\.\d+\.\d+', a['app_version'])
+                  and isinstance(a.get('hash'), str) and re.fullmatch(r'[0-9a-f]{32}', a['hash'])):
+              raise SystemExit('assembly.json в неожиданном формате: %r' % (str(a)[:200],))
           new = a['hash'] != have_h
           print('Skaz:', a['app_version'], a['hash'], '| в пакете:', have_v, have_h, '| новая:', new)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
