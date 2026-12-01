@@ -803,8 +803,10 @@ function bsUpdateDialog(gh, info, lampaV, onYes) {
 /** Последняя вышедшая версия Sunic Apps (version.json на GitHub, затем jsDelivr) — чтобы честно сказать «у вас
  *  последняя» или «GitHub не ответил». BSUpdate.check (update.js в пакете) этого не различает: и нет связи, и нет
  *  новой версии у него — пустой ответ. cb(версия | ''). */
+// последний — свой хостинг (правило «запасной адрес в обе стороны»): GitHub и jsDelivr бывают закрыты
 var BS_LATEST_URLS = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/main/version.json',
-    'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@main/version.json'];
+    'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@main/version.json',
+    'https://sunic.stream/gh/sunic007/lampa-samsung@main/version.json'];
 function bsLatestVersion(cb, urls) {
     urls = (urls || BS_LATEST_URLS).slice();
     var url = urls.shift();

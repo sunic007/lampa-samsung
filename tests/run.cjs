@@ -1088,6 +1088,16 @@ t('проверить и обновить: согласились — «плох
     t('проверка: обновление с GitHub выключено — подсказываем, где включить', /включите «Автообновление Sunic Apps»/.test(ctx.f('2.2.5', true, '2.2.4', '3.3.7', true)));
 }
 
+/* ---- loader.js: «Проверить и обновить» — последняя версия и с sunic.stream, когда GitHub и jsDelivr закрыты ---- */
+{
+    const src = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    const fn = src.slice(src.indexOf('var BS_LATEST_URLS'), src.indexOf('function bsFnRunning('));
+    const asked = [], got = [];
+    const ctx = { Date, JSON, String, checkConnection: (u, ok, err) => { asked.push(u); if (/sunic\.stream\/gh\//.test(u)) ok({ responseText: '{"version":"2.4.7"}' }); else err(); } };
+    vm.createContext(ctx); vm.runInContext(fn + ';bsLatestVersion(function (v) { got.push(v); });', Object.assign(ctx, { got }));
+    t('проверка: GitHub и jsDelivr не ответили — версия с sunic.stream/gh', got.join() === '2.4.7' && asked.length === 3);
+}
+
 /* ---- loader.js: обновления не ставятся на глазах — одним перезапуском, когда Lampa ушла в фон ---- */
 function applyEnv(opt) {
     const src = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
