@@ -4503,6 +4503,36 @@ async function serviceTests() {
         t('ядро: сервер завис — через 20 с один ответ «не уложился», дальше пакет', timers.length === 1 && timers[0][1] === 20000 && got.length === 1 && got[0][0] === null && /20 с/.test(got[0][1]));
         t('ядро: на старте общий срок ~20 с, а не 3 запроса по 30 с', /BS_CORE_DEADLINE = 20000/.test(src) && /BS_CORE_DEADLINE, BS_CORE_DEADLINE\)/.test(src));
     }
+    {   // L14: новая сборка на сервере — перезапуск только после сохранённой проверенной копии; подмена — сутки мимо
+        const keep = src.slice(src.indexOf('/** Сборка с этим hash'), src.indexOf('/* SHA-256'));
+        const chk = src.slice(src.indexOf('function bsUpdateCheck('), src.indexOf('function bsStartAutoUpdate('));
+        const run = (res, store, can) => {
+            const ls = Object.assign({}, store || {}), log = [];
+            const c3 = { window: { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); } } }, Date, parseInt, String, console: { log() {} },
+                BS_HTTPS_PAGE: false, BS_BUNDLED_HASH: H, bsCore: null, bsCoreSaving: '', bsSource: 'local', bsRunningHash: H,
+                bsGhCheck() {}, bsAutoUpdateOn: () => true, bsCheckNow: cb => cb({ hash: 'ffffffffffffffffffffffffffffffff', app_version: '3.5.0' }),
+                bsHasUpdate: a => a.hash !== H, bsCoreCan: () => can !== false,
+                bsCoreFetch: (a, cb, t1, t2, saved) => { log.push('fetch'); cb.apply(null, res[0]); if (res[1] !== undefined) saved(res[1]); },
+                bsApplyUpdate: a => log.push('apply:' + a.hash.slice(0, 2)) };
+            vm.createContext(c3); vm.runInContext(keep + chk + ';bsUpdateCheck();', c3);
+            return { log, ls };
+        };
+        const REC = [{ hash: 'ffffffffffffffffffffffffffffffff' }];
+        let r = run([REC, true]);
+        t('ядро: новая сборка проверена и сохранена — тогда перезапуск', r.log.join() === 'fetch,apply:ff');
+        r = run([REC, false]);
+        t('ядро: проверена, но не сохранилась — не перезапускаем (иначе снова качать)', r.log.join() === 'fetch');
+        r = run([[null, 'сверка недоступна']]);
+        t('ядро: сверка недоступна — не перезапускаем ради неё', r.log.join() === 'fetch');
+        r = run([[null, 'sha256 не совпал', true]]);
+        t('ядро: сверка не сошлась — не перезапускаем, hash запомнен на сутки', r.log.join() === 'fetch' && /^f{32}\|\d+$/.test(r.ls.bs_core_skip));
+        r = run([REC, true], { bs_core_skip: 'ffffffffffffffffffffffffffffffff|' + Date.now() });
+        t('ядро: несовпавшую сборку сутки не качаем и не ставим', r.log.join() === '');
+        r = run([REC, true], { bs_core_skip: 'ffffffffffffffffffffffffffffffff|' + (Date.now() - 90000000) });
+        t('ядро: через сутки — снова пробуем', r.log.join() === 'fetch,apply:ff');
+        r = run([[null, 'старый ТВ']], {}, false);
+        t('ядро: старый ТВ без TextDecoder — как раньше, обновление без своей копии', r.log.join() === 'apply:ff');
+    }
     // копия не подняла Lampa — стирается, дальше сервер
     e = env({ remote: { hash: H2 }, runs: false }); e.api.ready({ hash: H2, js: big(H2), sha: S, version: '3.4.5' }); e.api.start();
     t('ядро: копия не запустилась — стёрта, Lampa с сервера', e.api.get().src === 'server' && e.api.get().core === null && /app\.min\.js/.test(e.log.join()));

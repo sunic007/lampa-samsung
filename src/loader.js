@@ -376,7 +376,7 @@ function bsCoreGet(url, cb, bin, timeout) {
 function bsCoreCan() { return typeof Uint8Array !== 'undefined' && typeof Int32Array !== 'undefined' && typeof window.TextDecoder !== 'undefined'; }
 /* total — общий срок на всё (сверка, ядро, стили): не уложились — cb(null, …) сразу, а начатая загрузка доходит фоном и
  * сохраняется своей копией (следующий запуск поднимет её без сети). */
-function bsCoreFetch(a, cb, timeout, total) {
+function bsCoreFetch(a, cb, timeout, total, saved) {
     if (!bsCoreCan()) return cb(null, 'старый ТВ');
     var h = a.hash, out = cb;
     cb = function (rec, why, attack) { if (out) { var c = out; out = null; c(rec, why, attack); } };
@@ -398,6 +398,7 @@ function bsCoreFetch(a, cb, timeout, total) {
                     var save = { hash: h, sha: sha, version: String(a.app_version || ''), js: js, css: css, at: Date.now() };
                     bsCoreTx('readwrite', function (st) { return st.put(save, 'app'); }, function (r, ok) {
                         console.log('BS core: сборка Lampa ' + save.version + ' ' + h + ' проверена' + (ok ? ' и сохранена' : ', но не сохранена (нет места)'));
+                        if (saved) saved(!!ok);
                     });
                     // запуску — свой объект: bsCoreRun обнуляет в нём текст, а запись в базу идёт со своим
                     cb({ hash: h, sha: sha, version: save.version, js: js, css: css, at: save.at });
@@ -421,16 +422,23 @@ function bsCoreSkipped(hash) {
     var p = v.split('|');
     return p[0] === hash && Date.now() - (parseInt(p[1], 10) || 0) < BS_CORE_SKIP_MS;
 }
-/** Сохранить сборку a своей копией заранее (фоном), если её ещё нет: перезапуск поднимет её без загрузки. */
-function bsCoreKeep(a) {
-    if (!a || !a.hash || BS_HTTPS_PAGE || bsCoreSaving === a.hash || (bsCore && bsCore.hash === a.hash)) return;
-    if (a.hash === BS_BUNDLED_HASH) return;                                 // та же сборка, что в пакете, — копия не нужна
+/** Сохранить сборку a своей копией заранее (фоном), если её ещё нет: перезапуск поднимет её без загрузки.
+ * done(true) — проверенная копия этой сборки есть (или это сборка пакета): перезапуск ради неё безопасен и без сети. */
+function bsCoreKeep(a, done) {
+    var fin = function (ok) { if (done) { var d = done; done = null; d(ok); } };
+    if (!a || !a.hash || BS_HTTPS_PAGE) return fin(false);
+    if (a.hash === BS_BUNDLED_HASH || (bsCore && bsCore.hash === a.hash)) return fin(true);   // пакет или уже есть
+    if (bsCoreSaving === a.hash || bsCoreSkipped(a.hash)) return fin(false);    // уже качается / сутки назад не сошлась
     bsCoreSaving = a.hash;
-    bsCoreFetch(a, function (rec, why) {
-        bsCoreSaving = '';
-        if (!rec) return console.log('BS core: копию не сохраняю — ' + why);
+    bsCoreFetch(a, function (rec, why, attack) {
+        if (!rec) {
+            bsCoreSaving = '';
+            if (attack) bsCoreMismatch(a.hash);
+            console.log('BS core: копию не сохраняю — ' + why);
+            return fin(false);
+        }
         if (bsSource !== 'cache') bsCore = rec;                             // запущенную копию не подменяем
-    });
+    }, 0, 0, function (ok) { bsCoreSaving = ''; fin(ok); });
 }
 
 /* SHA-256 (ES5, без crypto.subtle: на ТВ страница пакета не «защищённая», subtle там нет). Считает кусками по 4096
@@ -910,10 +918,11 @@ function bsUpdateCheck() {
     bsCheckNow(function (a) {
         if (!a) return;
         if (!bsRunningHash) { bsRunningHash = a.hash; return; }   // запущены без данных о сборке — запоминаем текущую
-        if (bsHasUpdate(a) && !bsRecentlyFailed(a.hash)) {
-            bsCoreKeep(a);                                        // новую сборку — сразу своей копией: перезапуск без загрузки
-            bsApplyUpdate(a);
-        }
+        if (!bsHasUpdate(a) || bsRecentlyFailed(a.hash) || bsCoreSkipped(a.hash)) return;
+        if (!bsCoreCan()) return bsApplyUpdate(a);                // старый ТВ: ядро с сервера и так без сверки — как раньше
+        // новую сборку — сначала своей проверенной копией; перезапуск — только когда она сохранена. Иначе каждые
+        // 30 мин «Домой» перезапускал Lampa, качал 2,3 МБ, сверка не сходилась — и снова пакет.
+        bsCoreKeep(a, function (ok) { if (ok) bsApplyUpdate(a); });
     });
 }
 
