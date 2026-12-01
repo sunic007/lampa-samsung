@@ -169,6 +169,22 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     SF._sleepNext(); SF._sleepNext(); t('сон: четвёртое — 90 мин', SF._sleepMode() === 'timer' && /90/.test(SF._sleepLabel()));
     SF._sleepNext(); t('сон: по кругу — выключен', SF._sleepMode() === '0');
 }
+{
+    // перехваты XMLHttpRequest.open и appendChild: один раз, и наша часть не ломает сам вызов
+    const opened = [], appended = [];
+    const w = { localStorage: { getItem: () => null, setItem() {} } };
+    const ctx = { window: w, XMLHttpRequest: function () {}, Node: function () {}, document: {}, console: { log() {} }, setTimeout, clearTimeout, setInterval, clearInterval, Date, Math, JSON, Lampa: {} };
+    ctx.XMLHttpRequest.prototype = { open(m, u) { opened.push(u); } }; ctx.Node.prototype = { appendChild(n) { appended.push(n); return n; } }; w.window = w; vm.createContext(ctx);
+    const code = fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8') + ';this.M=BSFeatures;';
+    vm.runInContext(code, ctx); const open1 = ctx.XMLHttpRequest.prototype.open, ac1 = ctx.Node.prototype.appendChild;
+    vm.runInContext(code, ctx);
+    t('перехваты сети: файл загружен второй раз — не оборачиваем повторно', ctx.XMLHttpRequest.prototype.open === open1 && ctx.Node.prototype.appendChild === ac1 && open1.__bs);
+    new ctx.XMLHttpRequest().open('GET', 'http://x/personal1.lampa?x=1');
+    t('перехваты сети: без «Без рекламы» адрес personal1 подменяется, как раньше', opened[0] === 'http://x/bs-ads-on.lampa?x=1');
+    const bad = { tagName: 'SCRIPT', src: 'x', getAttribute() { throw new Error('boom'); } };
+    let res = null; try { res = ctx.Node.prototype.appendChild.call({}, bad); } catch (e) { res = 'throw'; }
+    t('перехваты сети: ошибка в нашей части — appendChild всё равно выполнен', res === bad && appended[0] === bad);
+}
 
 {
     // громкость: память по карточке, ночной предел
@@ -204,6 +220,14 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     t('люди по каналу: куски собраны в запись', JSON.parse(store.bs_tg_users)['77'].name === 'Аня');
     U._onUserPart({ t: 'u', id: '77', rev: 100, i: 0, n: 1, d: JSON.stringify({ name: 'старое', rev: 100 }) });
     t('люди по каналу: старая версия новую не затирает', JSON.parse(store.bs_tg_users)['77'].name === 'Аня');
+    // память бота не растёт без конца: данные TMDB о сериалах и отметки чужих чатов
+    for (let i = 0; i < 150; i++) U._tvPut(i, { id: i, at: 1000 + i });
+    const tc = U._tvCache();
+    t('бот: данные TMDB в памяти — не больше 100, выкинуты самые старые', Object.keys(tc).length === 100 && !tc[0] && !!tc[149] && !!tc[50]);
+    for (let i = 0; i < 260; i++) U._strangerOnce('c' + i);
+    const sa = U._strangerAt(); Object.keys(sa).forEach(k => { sa[k] -= 11 * 60000; });
+    for (let i = 0; i < 210; i++) U._strangerOnce('d' + i);
+    t('бот: отметки чужих чатов старше 10 минут убираются', Object.keys(sa).filter(k => k[0] === 'c').length === 0 && Object.keys(sa).length < 260 + 210);
 }
 
 {
@@ -1762,59 +1786,22 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
 
 /* ---- bshub.js: панель Smart Hub ---- */
 {
-    const H = load('bshub.js', 'BSHub').M, now = Date.parse('2026-10-11');
-    const tile = (c, extra) => Object.assign({ title: c.title || c.name, subtitle: '', image_ratio: '1by1', image_url: 'http://imagetmdb.com/t/p/w300/' + c.poster_path, action_data: JSON.stringify(c), is_playable: false }, extra || {});
-    const gang = { id: 247718, name: 'Гангстерленд', original_name: 'MobLand', poster_path: '/g.jpg', backdrop_path: '/gb.jpg', original_language: 'en', first_air_date: '2025-03-30' };
-    const spider = { id: 557, title: 'Человек-паук', poster_path: '/s.jpg', backdrop_path: '/sb.jpg', release_date: '2026-07-01' };
-    const noBack = { id: 5, title: 'Без кадра', poster_path: '/n.jpg' };
-    const turk = [{ id: 274556, name: 'Далекий город', original_name: 'Uzak Şehir', poster_path: '/u.jpg', backdrop_path: '/ub.jpg', first_air_date: '2024-11-11', original_language: 'tr' }];
-    const popular = []; for (let i = 0; i < 12; i++) popular.push(tile(Object.assign({}, spider, { id: 600 + i }), { subtitle: '2026' }));
-    const hub = JSON.stringify({ sections: [
-        { title: 'Уведомления', position: 0, tiles: [tile(gang, { subtitle: 'Новая серия' })] },
-        { title: 'Продолжить', position: 1, tiles: [tile(gang)] },
-        { title: 'Популярное', position: 2, tiles: [tile(spider)].concat(popular, [tile(noBack)]) }] });
-    const mineItems = [{ card: Object.assign({ bs_resume: 1 }, gang), subtitle: 'S1 E3 · осталось 20 мин' }];
-    let r = H._rewrite(hub, mineItems, turk, {}, now, true), out = JSON.parse(r.json);
-    t('панель ТВ: порядок — продолжить, уведомления, турецкие, популярное', out.sections.map(x => x.title).join('|') === 'Продолжить с места|Уведомления|Турецкие сериалы|Популярное' && out.sections.every((x, i) => x.position === i));
-    const mine = out.sections[0];
-    t('панель ТВ: плитка «Продолжить» ведёт на продолжение', JSON.parse(mine.tiles[0].action_data).bs_resume === 1 && mine.tiles[0].is_playable === true && mine.tiles[0].subtitle === 'S1 E3 · осталось 20 мин');
-    t('панель ТВ: раздел виден в подписи плитки', out.sections[2].tiles[0].subtitle === 'Турецкий сериал · 2024' && out.sections[3].tiles[0].subtitle === 'Популярное · 2026' && out.sections[1].tiles[0].subtitle === 'Новая серия');
-    t('панель ТВ: популярного не больше 8', out.sections[3].tiles.length === 8);
-    t('панель ТВ: все плитки широкие, кадр без надписей пока не узнали', out.sections.every(s => s.tiles.every(x => x.image_ratio === '16by9')) && mine.tiles[0].image_url === 'http://imagetmdb.com/t/p/w780/gb.jpg');
-    t('панель ТВ: плитка без кадра выпадает', !JSON.stringify(out).includes('Без кадра'));
-    t('панель ТВ: кадры спрашиваем у TMDB по одному разу', r.missing.indexOf('tv:247718') === 0 && r.missing.indexOf('tv:274556') > 0 && r.missing.filter(k => k === 'tv:247718').length === 1 && r.cards['tv:274556'].id === 274556);
-    const cache = {}; r.missing.forEach(k => { cache[k] = { p: '', t: now }; }); cache['tv:247718'] = { p: '/gang_ru.jpg', t: now };
-    r = H._rewrite(hub, mineItems, turk, cache, now, true); out = JSON.parse(r.json);
-    t('панель ТВ: узнанный кадр с названием', out.sections[0].tiles[0].image_url === 'http://imagetmdb.com/t/p/w780/gang_ru.jpg' && r.missing.length === 0);
-    t('панель ТВ: старый кадр (>30 дней) переспрашиваем', H._rewrite(hub, [], [], { 'tv:247718': { p: '/x.jpg', t: now - 40 * 86400000 } }, now, true).missing.indexOf('tv:247718') === 0);
-    t('панель ТВ: та же подмена — тот же результат', H._rewrite(hub, mineItems, turk, cache, now, true).json === r.json);
-    out = JSON.parse(H._rewrite(hub, [], [], {}, now, true).json);
-    t('панель ТВ: «Продолжить» пусто — ряд Lampa первым', out.sections[0].title === 'Продолжить' && out.sections.length === 3);
-    out = JSON.parse(H._rewrite('', mineItems, turk, {}, now, true).json);
-    t('панель ТВ: Lampa ещё не прислала — наши разделы', out.sections.map(x => x.title).join('|') === 'Продолжить с места|Турецкие сериалы');
-    t('панель ТВ: испорченные данные не ломают', H._rewrite('{oops', [], [], {}, now, true).json === '{oops');
-    t('панель ТВ: не чаще раза в 10 минут', H._waitFor(0, now) === 0 && H._waitFor(now - 4 * 60000, now) === 6 * 60000 && H._waitFor(now - 11 * 60000, now) === 0);
-    // постеры (по умолчанию): форма данных как у Lampa — ТВ 2022 так значок не стирает
-    out = JSON.parse(H._rewrite(hub, mineItems, turk, {}, now).json);
-    const allTiles = [].concat.apply([], out.sections.map(x => x.tiles));
-    t('постеры: все плитки 1:1 с постером w300, как у Lampa', allTiles.every(x => x.image_ratio === '1by1' && /^http:\/\/imagetmdb\.com\/t\/p\/w300\//.test(x.image_url)));
-    t('постеры: без «Play» и без своих полей', allTiles.every(x => x.is_playable === false) && !/"bs"/.test(H._rewrite(hub, mineItems, turk, {}, now).json));
-    t('постеры: не больше 3 разделов (при уведомлениях — без турецких)', out.sections.map(x => x.title).join('|') === 'Продолжить с места|Уведомления|Популярное');
-    const hubNoNotice = JSON.stringify({ sections: JSON.parse(hub).sections.filter(x => x.position !== 0) });
-    t('постеры: нет уведомлений — турецкие на их месте', JSON.parse(H._rewrite(hubNoNotice, mineItems, turk, {}, now).json).sections.map(x => x.title).join('|') === 'Продолжить с места|Турецкие сериалы|Популярное');
-    t('постеры: «Продолжить» по-прежнему продолжает просмотр', JSON.parse(out.sections[0].tiles[0].action_data).bs_resume === 1 && out.sections[0].tiles[0].subtitle === 'S1 E3 · осталось 20 мин');
-    t('постеры: кадры у TMDB не спрашиваем', H._rewrite(hub, mineItems, turk, {}, now).missing.length === 0);
-    const imgs = { backdrops: [
-        { file_path: '/plain.jpg', iso_639_1: null, width: 3840, vote_average: 9 },
-        { file_path: '/en.jpg', iso_639_1: 'en', width: 1920, vote_average: 5 },
-        { file_path: '/ru_small.jpg', iso_639_1: 'ru', width: 500, vote_average: 9 },
-        { file_path: '/ru.jpg', iso_639_1: 'ru', width: 1920, vote_average: 1 },
-        { file_path: '/tr.jpg', iso_639_1: 'tr', width: 1920, vote_average: 8 }] };
-    t('кадр: с русским названием', H._pickArt(imgs, { original_language: 'tr' }) === '/ru.jpg');
-    t('кадр: нет русского — английский', H._pickArt({ backdrops: imgs.backdrops.filter(b => b.iso_639_1 !== 'ru') }, { original_language: 'tr' }) === '/en.jpg');
-    t('кадр: турецкий сериал — турецкое название', H._pickArt({ backdrops: imgs.backdrops.filter(b => b.iso_639_1 === 'tr' || !b.iso_639_1) }, { original_language: 'tr' }) === '/tr.jpg');
-    t('кадр: без надписей — кадр карточки', H._pickArt({ backdrops: [{ file_path: '/plain.jpg', iso_639_1: null, width: 3840 }] }, { backdrop_path: '/card.jpg' }) === '/card.jpg');
-    t('кадр: ничего нет', H._pickArt({ backdrops: [] }, {}) === '' && H._pickArt(null, {}) === '');
+    // ряды Lampa для панели не отправляем (служба превью стёрла бы значок Lampa); другие app control — как есть
+    const store = { bs_hub_art: '{"tv:1":{"p":"/x.jpg","t":1}}', bs_hub_turk: '{}', bs_hub_sent: '1', bs_hub_mode: 'off', bs_hub_mode_v: '2' };
+    const calls = [];
+    const app = { launchAppControl(ctrl, id) { calls.push(ctrl.operation); } };
+    const ctx = { window: {}, console: { log() {} }, JSON, tizen: { application: app } };
+    ctx.window = ctx; ctx.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+    vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bshub.js'), 'utf8') + ';this.M=BSHub;', ctx);
+    const H = ctx.M;
+    app.launchAppControl({ operation: 'http://tizen.org/appcontrol/operation/pick', data: [{ key: 'caller', value: ['ForegroundApp', '{"sections":[]}'] }] }, 'x.service');
+    app.launchAppControl({ operation: 'http://tizen.org/appcontrol/operation/view', data: [] }, 'x.other');
+    t('панель ТВ: ряд Lampa для службы превью не уходит, другие запуски — как есть', calls.join() === 'http://tizen.org/appcontrol/operation/view');
+    t('панель ТВ: старые данные рядов стёрты один раз', !('bs_hub_art' in store) && !('bs_hub_turk' in store) && !('bs_hub_sent' in store) && store.bs_hub_mode_v === '3');
+    t('панель ТВ: start и push на месте (их зовут loader.js и bscontinue.js)', typeof H.start === 'function' && typeof H.push === 'function' && H.start() === undefined && H.push() === undefined);
+    const f1 = app.launchAppControl;
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'bshub.js'), 'utf8') + ';this.M=BSHub;', ctx);
+    t('панель ТВ: файл загружен второй раз — перехват не двойной', app.launchAppControl === f1);
 }
 
 /* ---- bsprobe.js: вердикт потока и поиск серии ---- */
@@ -3277,13 +3264,15 @@ async function serviceTests() {
     await ask('POST', '/secret', { name: 'ai.groq', value: KEYS.og }); await ask('POST', '/secret', { name: 'aiu.gemini.2', value: KEYS.gm });
     const sel = [], lampa8 = Object.assign({}, tz.Lampa, { Select: { show: o => sel.push(o) }, Controller: { enabled: () => ({ name: 'settings_component' }), toggle() {} }, Noty: { show() {} } });
     const st8 = { bs_tg_svc: '1', bs_tg_chat: '', bs_ai_svc: JSON.stringify({ groq: { h: legacy._fnv(KEYS.og, 2166136261), l: KEYS.og.slice(-4) }, 'gemini.2': { h: legacy._fnv(KEYS.gm, 2166136261), l: KEYS.gm.slice(-4) } }),
-        bs_ai_openrouter_u: JSON.stringify({ 3: KEYS.oo }), bs_tg_offset: '5', bs_tg_tvs: '{}' };
+        bs_ai_openrouter_u: JSON.stringify({ 3: KEYS.oo }), bs_tg_offset: '5', bs_tg_tvs: '{}', bs_tg_users: JSON.stringify({ 7: { name: 'Гость' } }), bs_tg_owner: 'Владелец',
+        bs_tg_bot: 'old_bot', bs_tg_lang: '{"7":"en"}', bs_tg_lang_at: '{"7":1}', bs_tg_invite_salt: 'abc', bs_tg_muted: '[1]', bs_tg_later: '[]', bs_tg_today: '[]', bs_tg_told: '[]' };
     const P8 = page(st8, mkXHR(), Object.assign({}, tz, { Lampa: lampa8 }));
     P8._svcStart();
     await until(() => P8._svc.up && P8._svc.d && st8.bs_ai_openrouter_u === '{}');
     st8.bs_tg_chat = '1';
     P8._tgOffAsk();
-    t('«Отключить Telegram»: сначала вопрос — «Отключить» / «Отмена»', sel.length === 1 && sel[0].items.length === 2 && sel[0].items[0].title === 'Отключить' && sel[0].items[1].title === 'Отмена');
+    t('«Отключить Telegram»: сначала вопрос — «Отключить» / «Отмена»', sel.length === 1 && sel[0].items.length === 2 && sel[0].items[0].title === 'Отключить' && sel[0].items[1].title === 'Отмена' &&
+        /список подключённых людей/.test(sel[0].items[0].subtitle));
     sel[0].onSelect(sel[0].items[1]);
     await sleep(200);
     r = await ask('GET', '/health');
@@ -3294,6 +3283,8 @@ async function serviceTests() {
     r = await ask('GET', '/health');
     t('«Отключить»: в службе пусто; у страницы — ни токена, ни чата, ни меток, ни ключей (свои и гостей)', !r.j.has.tg && !r.j.has.ai.length && !Object.keys(r.j.has.aiu).length &&
         ['bs_tg_token', 'bs_tg_chat', 'bs_tg_svc', 'bs_ai_svc', 'bs_ai_openrouter_u', 'bs_tg_offset', 'bs_tg_tvs'].every(k => !(k in st8)) && !st8.bs_tg_forget && !P8._svc.d && P8._busTopic() === '');
+    t('«Отключить»: стёрты и люди этого бота (гости, имя владельца, языки, приглашение, отложенное)',
+        ['bs_tg_users', 'bs_tg_owner', 'bs_tg_bot', 'bs_tg_lang', 'bs_tg_lang_at', 'bs_tg_invite_salt', 'bs_tg_muted', 'bs_tg_later', 'bs_tg_today', 'bs_tg_told'].every(k => !(k in st8)));
     t('«Отключить»: службе — «главный не я» (/alive), опрашивать бота она не будет', SV._test.state().bot.cfg && SV._test.state().bot.cfg.leader === false);
     // служба не ответила — у себя стёрли, а стереть в службе — когда ответит
     await ask('POST', '/secret', { name: 'tg', value: TOKEN });
@@ -3680,6 +3671,21 @@ async function serviceTests() {
     const kq = Q().filter(i => i.u.update_id >= 45), bj2 = fs.readFileSync(path.join(dir2, 'bot.json'), 'utf8');
     t('ключ ИИ, пока Lampa закрыта: в очереди вместо текста — заглушка и _k, в bot.json ключа нет', kq.length === 2 && kq.every(i => i.u.message._k === 1 && i.u.message.text === '🔑') &&
         bj2.indexOf(KEYS.og) < 0 && bj2.indexOf(KEYS.gm) < 0 && SV._test.looksKey(KEYS.oo) && SV._test.looksKey('AQ.' + 'Ab1'.repeat(12)) && !SV._test.looksKey('Матрица 1999') && !SV._test.looksKey(TOKEN));
+    {
+        const it = { u: { update_id: 1, message: { message_id: 3, chat: { id: 1 }, photo: [{}], caption: KEYS.og, caption_entities: [{}] } } };
+        SV._test.hideKey(it);
+        const it2 = { u: { update_id: 2, message: { message_id: 4, chat: { id: 1 }, photo: [{}], caption: 'Матрица 1999' } } };
+        SV._test.hideKey(it2);
+        t('ключ ИИ подписью к картинке (caption) — тоже не на диск', it.u.message.caption === '🔑' && it.u.message._k === 1 && !it.u.message.caption_entities &&
+            JSON.stringify(it).indexOf(KEYS.og) < 0 && it2.u.message.caption === 'Матрица 1999' && !it2.u.message._k);
+        const bs = SV._test.state().bus, h0 = bs.heard;
+        bs.heard = SV._test.mono();
+        const now1 = SV._test.busHeard();
+        bs.heard = SV._test.mono() - SV._test.BUS.heard - 1;
+        const old1 = SV._test.busHeard();
+        bs.heard = h0;
+        t('канал ТВ: «другие ТВ есть» — пока они здороваются; молчат три раза подряд — уже нет', now1 === true && old1 === false);
+    }
     // часы ТВ прыгнули: страница «на связи» по монотонным часам, очередь не «стареет» (возраст — по часам Telegram)
     await ask('POST', '/alive', { offset: 42, cfg: CFG() });
     const qn = Q().length, realNow = Date.now;
@@ -3903,6 +3909,8 @@ async function serviceTests() {
             res.setHeader('Access-Control-Allow-Origin', '*');
             if (req.method === 'POST') {
                 relay.posts.push({ i, topic: m[2], b });
+                // 'abort' — начали отвечать и оборвали соединение (у ответа 'aborted', 'end' не будет)
+                if (relay.mode[i] === 'abort') { res.writeHead(200, { 'Content-Length': '100' }); res.write('{'); return setTimeout(() => res.socket.destroy(), 20); }
                 if (relay.mode[i] !== 200) { res.writeHead(relay.mode[i], { 'Content-Type': 'application/json' }); return res.end('{"code":42901,"error":"limit reached"}'); }
                 (relay.msgs[key] = relay.msgs[key] || []).push({ id: 'm' + (++relay.n), b });
                 res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"id":"x"}');
@@ -4075,6 +4083,16 @@ async function serviceTests() {
     r = await ask('POST', '/join', { code: 'K2M3N4P5Q6R7', chat: '1' });
     t('служба /join: ntfy.sh — 429, токен ушёл в запасной сервер (зашифрован)', r.st === 200 && r.j.ok && r.j.relay === 1 && relay.posts.map(x => x.i).join() === '0,1' &&
         relay.posts[1].topic === legacy._joinTopic('K2M3N4P5Q6R7') && relay.posts[1].b.indexOf(TOKEN) < 0);
+    // ответы серверов оборвались — /join не висит, а код остаётся: можно повторить; доставлено — код стёрт
+    updates = [{ update_id: 51, message: { message_id: 11, chat: { id: 1, type: 'private' }, text: 'M2N3 P4Q5 R6S7', date: 1 } }];
+    await ask('POST', '/tg/getUpdates', 'offset=1&timeout=0', { 'Content-Type': 'application/x-www-form-urlencoded' });
+    updates = [];
+    resetRelay(); relay.mode = ['abort', 'abort', 'abort', 'abort'];
+    r = await ask('POST', '/join', { code: 'M2N3P4Q5R6S7', chat: '1' });
+    t('служба /join: ответы оборвались — 502, а не тишина; код не стёрт', r.st === 502 && !r.j.ok && !!SV._test.codes()['M2N3P4Q5R6S7'] && !SV._test.codes()['M2N3P4Q5R6S7'].busy);
+    resetRelay();
+    r = await ask('POST', '/join', { code: 'M2N3P4Q5R6S7', chat: '1' });
+    t('служба /join: повтор доставлен — теперь код стёрт', r.st === 200 && r.j.ok && !SV._test.codes()['M2N3P4Q5R6S7']);
 
     // страница: relayPost — 429 и 5xx — дальше; принявший — в ответе
     resetRelay(); relay.mode = [429, 500, 200, 200];
@@ -4233,6 +4251,21 @@ async function serviceTests() {
     t('отчёт: вид, модель ТВ, журнал', b.kind === 'video' && b.meta.tv === 'QE55Q60BAU' && /зависание/.test(b.log) && /×2/.test(b.log));
     t('отчёт: в настройках нет токена и чата', !/tg_token|tg_chat|AAHd/.test(b.meta.settings) && !/AAHd/.test(JSON.stringify(b)));
     t('отчёт: id устройства постоянный, не токен', /^[a-z0-9]{16}$/.test(b.device) && R.M._build('other', 'x').device === b.device);
+    {
+        // настройки в отчёте: личное (имя бота, языки по id чатов, id ТВ, список ТВ) и непростые значения — мимо
+        const st = { bs_guard: 'true', bs_fast_start: 'false', bs_src_main: 'z01', bs_tg_bot: 'my_home_bot', bs_tg_lang: '{"2354412":"en"}', bs_uid: 'a1b2c3d4e5f6a7b8',
+            bs_tg_tvs: '{"x":1}', bs_note: 'Иван Петров', bs_volume_max: '80', other: 'x', bs_tg_owner: 'Иван' };
+        const R2 = load('bsreport.js', 'BSReport', st), keys = Object.keys(st);
+        R2.w.localStorage = { getItem: k => (k in st ? st[k] : null), setItem() {}, key: i => keys[i], length: keys.length };
+        const s2 = R2.M._build('other', 'x').meta.settings;
+        t('отчёт: в настройках — простые переключатели', s2 === 'fast_start=false, guard=true, src_main=z01, volume_max=80');
+        t('отчёт: в настройках нет имени бота, языков по чатам, id ТВ, имён', !/my_home_bot|2354412|a1b2c3|Иван|tvs/.test(JSON.stringify(R2.M._build('other', 'x'))));
+    }
+    {
+        // имена гостей в журнал не пишем (журнал уходит в отчёт о проблеме)
+        const src = fs.readFileSync(path.join(SRC, 'bstg.js'), 'utf8');
+        t('бот: в журнале нет имён гостей и ТВ', !/log\('(просит подключиться|подключился)', name\)/.test(src) && !/log\([^)]*tvName\(\)/.test(src));
+    }
     for (let i = 0; i < 300; i++) R.M._add('', ['строка ' + i + ' ' + 'x'.repeat(400)]);
     t('отчёт: журнал ограничен по строкам и длине', R.M._lines().length === 250 && R.M._lines()[249].text.length <= 301);
 }
@@ -4717,6 +4750,100 @@ async function serviceTests() {
     t('ТВ: m3u без строки #EXTM3U — тоже m3u', got && got.length === 2 && got[1].name === 'B');
     got = null; T._parse('#EXTM3U\n#EXTINF:-1 group-title="News",Channel "X", HD\nhttps://x/a\n#EXTINF:-1 tvg-name="A, B" tvg-logo="l",Name "Q"\nhttps://x/b\n', r => { got = r; });
     t('ТВ: кавычки в имени канала — имя целиком', got && got[0].name === 'Channel "X", HD' && got[1].name === 'Name "Q"');
+}
+{
+    // «Телеканалы»: заголовки меню экранированы, ссылка #bstv=… проверяется, поздние ответы не переключают, EPG помнит адрес
+    const mk = () => {
+        const o = { ls: {}, sel: [], reqs: [], noties: [], played: [], toggles: [], custom: [] };
+        const chain = new Proxy(function () {}, { get: (x, k) => (k === 'length' ? 0 : () => chain), apply: () => chain });
+        function Reguest() { this.w = 0; }
+        Reguest.prototype = { timeout(w) { this.w = w; }, silent(u, ok, fail) { o.reqs.push({ u, ok, fail, w: this.w }); } };
+        const Lampa = { Storage: { get: () => JSON.parse(JSON.stringify(o.custom)), set: (k, v) => { o.custom = v; } }, Select: { show: s => o.sel.push(s) },
+            Noty: { show: s => o.noties.push(s) }, Controller: { toggle: n => o.toggles.push(n), enabled: () => ({ name: 'bstv' }) }, Reguest,
+            PlayerIPTV: { listener: { send: (n, d) => o.played.push(d.channel.url) } }, PlayerVideo: { pause() {} } };
+        const ctx = { console: { log() {} }, JSON, Math, Date, String, Object, Array, RegExp, parseInt, isNaN, setTimeout: () => 0, clearTimeout() {},
+            Lampa, $: () => chain, decodeURIComponent, encodeURIComponent };
+        ctx.window = ctx; ctx.location = { protocol: 'http:', hash: '', pathname: '/lampa/', search: '' }; ctx.history = { replaceState() {} };
+        ctx.localStorage = { getItem: k => (k in o.ls ? o.ls[k] : null), setItem: (k, v) => { if (o.full) throw new Error('QuotaExceededError'); o.ls[k] = String(v); }, removeItem: k => { delete o.ls[k]; } };
+        vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bstv.js'), 'utf8') + ';this.M=BSTv;', ctx);
+        o.T = ctx.M; o.ctx = ctx; o.chain = chain;
+        o.S = extra => Object.assign({ root: chain, panel: '', num: '', zap: -1, info: false, focus: 0, cfocus: 0, playing: true, view: { list: [], type: 'all', title: 'Все каналы' } }, extra || {});
+        return o;
+    };
+    const XSS = '<img src=x onerror=alert(1)>';
+    let o = mk(), T = o.T;
+    let h = T._t.hashData({ pl: 'x1', name: XSS, url: 'http://a/b.m3u', ch: { name: '<b>K</b>', url: 'http://c/1.m3u8', logo: 'javascript:alert(1)' } });
+    t('ТВ #bstv: название плейлиста и канала — без разметки, логотип только http(s)', h && !/[<>]/.test(h.pl.name) && !/[<>]/.test(h.ch.name) && h.ch.logo === '' && h.pl.url === 'http://a/b.m3u');
+    t('ТВ #bstv: адрес не http(s) или с кавычкой — не принимаем',
+        T._t.hashData({ pl: 'x1', url: 'javascript:alert(1)', ch: { url: 'http://c/1' } }) === null && T._t.hashData({ pl: 'x1', url: 'http://a/', ch: { url: 'http://c/"onerror="1' } }) === null &&
+        T._t.hashData({ pl: '<x>', url: 'http://a/', ch: { url: 'http://c/1' } }) === null);
+    h = T._t.hashData({ pl: 'sunic-iptv-uz', name: XSS, url: 'http://evil/list.m3u', ch: { name: 'A', url: 'https://c/1' } });
+    t('ТВ #bstv: наш список — наш адрес и наше название, что бы ни было в ссылке', h.pl.url === 'https://sunic.stream/iptv/uz.m3u' && h.pl.name === 'Узбекистан' && h.pl.key === 'uz');
+    o.ctx.location.hash = '#bstv=' + encodeURIComponent(JSON.stringify({ pl: 'x1', name: XSS, url: 'http://a/b.m3u', ch: { name: 'A', url: 'http://c/1' } }));
+    t('ТВ #bstv: ссылка принята — сохранено уже очищенное', T._t.fromHash() === true && !/[<>]/.test(o.ls.bs_tv_extra) && JSON.parse(o.ls.bs_tv_last).pl === 'x1');
+    o.ls.bs_tv_extra = JSON.stringify({ id: 'old', name: XSS, url: 'http://a/old.m3u' });
+    t('ТВ: старая запись bs_tv_extra с разметкой — в списке без неё', (p => p.some(x => x.id === 'old') && p.every(x => !/[<>]/.test(x.name)))(T._playlists()));
+    o.ls.bs_tv_extra = JSON.stringify({ id: 'old', name: 'Old', url: 'javascript:alert(1)' });
+    t('ТВ: старая запись bs_tv_extra с плохим адресом — не показываем', !T._playlists().some(x => x.id === 'old'));
+    // меню «Плейлист»: названия экранированы; пришедший ссылкой — можно убрать
+    o.custom = [{ id: 'm1', url: 'http://m/1.m3u', name: '<i>Мой</i>' }];
+    o.ls.bs_tv_extra = JSON.stringify({ id: 'ex', name: 'Из ссылки', url: 'http://e/1.m3u' });
+    T._t.set(o.S({ pl: { id: 'ex', name: 'Из ссылки', url: 'http://e/1.m3u', key: '' } }));
+    T._t.choosePlaylist('bstv');
+    let s1 = o.sel[o.sel.length - 1];
+    t('ТВ: меню «Плейлист» — названия экранированы (Lampa.Select вставляет HTML)', s1.items[0].title === '&lt;i&gt;Мой&lt;/i&gt;' && s1.items.every(i => !/<i>/.test(i.title)));
+    const del = s1.items.filter(i => i.act === 'del')[0];
+    t('ТВ: плейлист из ссылки #bstv=… можно убрать', !!del && del.title === 'Убрать «Из ссылки»');
+    s1.onSelect(del);
+    t('ТВ: убрали плейлист из ссылки — bs_tv_extra стёрт, свои плейлисты на месте', !('bs_tv_extra' in o.ls) && o.custom.length === 1 && !T._playlists().some(x => x.id === 'ex'));
+    // действия с каналом: заголовок экранирован; избранное не записалось — так и говорим
+    T._t.set(o.S({ pl: { id: 'm1', name: 'M', url: 'http://m/1.m3u', key: '' }, cur: { name: '<b>X</b>', url: 'http://x/1' } }));
+    T._t.actions();
+    s1 = o.sel[o.sel.length - 1];
+    t('ТВ: меню действий — название канала экранировано', s1.title === '&lt;b&gt;X&lt;/b&gt;');
+    o.full = true; s1.onSelect({ act: 'fav' }); o.full = false;
+    t('ТВ: избранное не записалось (память полна) — «Добавлено» не говорим', /Не сохранилось/.test(o.noties[o.noties.length - 1]));
+    s1.onSelect({ act: 'fav' });
+    t('ТВ: избранное записалось — «Добавлено в избранное»', o.noties[o.noties.length - 1] === 'Добавлено в избранное');
+    // выбрали A (медленный), потом B: поздний ответ A не переключает обратно
+    o = mk(); T = o.T;
+    o.custom = [{ id: 'a', url: 'http://a/1.m3u', name: 'A' }, { id: 'b', url: 'http://b/1.m3u', name: 'B' }];
+    T._t.set(o.S({ pl: { id: 'a', name: 'A', url: 'http://a/1.m3u', key: '' } }));
+    T._t.switchPlaylist('a'); T._t.switchPlaylist('b');
+    const ra = o.reqs.find(r => r.u === 'http://a/1.m3u'), rb = o.reqs.find(r => r.u === 'http://b/1.m3u');
+    rb.ok('#EXTM3U\n#EXTINF:-1,B1\nhttp://b/ch1\n'); ra.ok('#EXTM3U\n#EXTINF:-1,A1\nhttp://a/ch1\n');
+    t('ТВ: поздний ответ прежнего плейлиста не переключает обратно', T._t.get().pl.id === 'b' && o.played.join() === 'http://b/ch1');
+    T._t.reload(); const rr = o.reqs[o.reqs.length - 1]; T._t.switchPlaylist('a');      // «A» уже в памяти — сразу
+    rr.ok('#EXTM3U\n#EXTINF:-1,B1\nhttp://b/ch1\n#EXTINF:-1,B2\nhttp://b/ch2\n');
+    t('ТВ: поздний ответ «Обновить список» после смены плейлиста — не применяется', T._t.get().pl.id === 'a' && T._t.get().data.channels[0].name === 'A1' && !o.noties.some(n => /Каналов: 2/.test(n)));
+    // программа передач: первая попытка ~8 с, рабочий адрес запоминается, неудачи — 5 минут не спрашиваем
+    o = mk(); T = o.T;
+    let got1 = 'none'; T._t.epgGet({ name: 'Первый канал', tid: '' }, p => { got1 = p; });
+    t('ТВ EPG: первая попытка — не дольше 8 с', o.reqs.length === 1 && /raw\.githubusercontent/.test(o.reqs[0].u) && o.reqs[0].w === 8000);
+    o.reqs[0].fail();
+    t('ТВ EPG: не ответил — следующий адрес, ему обычное время', o.reqs.length === 2 && /jsdelivr/.test(o.reqs[1].u) && o.reqs[1].w === 25000);
+    o.reqs[1].ok(JSON.stringify({ ids: { x2: 'k2' }, names: { pervy: 'k1' } }));
+    t('ТВ EPG: передачи канала — сразу с адреса, который ответил', o.reqs.length === 3 && /jsdelivr.*c\/k1\.json$/.test(o.reqs[2].u) && o.reqs[2].w === 8000);
+    o.reqs[2].ok(JSON.stringify({ p: [[1, 2, 'A', '']] }));
+    t('ТВ EPG: передачи пришли', got1 && got1[0][2] === 'A');
+    let got2 = 'none'; T._t.epgGet({ name: 'zz', tid: 'x2' }, p => { got2 = p; });
+    const n2 = o.reqs.length; o.reqs[n2 - 1].fail(); o.reqs[o.reqs.length - 1].fail(); o.reqs[o.reqs.length - 1].fail();
+    const n3 = o.reqs.length; let got3 = 'none'; T._t.epgGet({ name: 'zz', tid: 'x2' }, p => { got3 = p; });
+    t('ТВ EPG: канал нигде не нашёлся — 5 минут не спрашиваем снова', got2 === null && got3 === null && o.reqs.length === n3 && n3 === n2 + 2);
+    o = mk(); T = o.T;
+    let gi = 'none'; T._t.epgGet({ name: 'A' }, p => { gi = p; });
+    o.reqs[0].fail(); o.reqs[1].fail(); o.reqs[2].fail();
+    let gi2 = 'none'; T._t.epgGet({ name: 'A' }, p => { gi2 = p; });
+    t('ТВ EPG: список каналов программы нигде не открылся — 5 минут не спрашиваем', gi === null && gi2 === null && o.reqs.length === 3);
+    // программа пришла поздно, а человек уже открыл список каналов — пульт не забираем
+    o = mk(); T = o.T;
+    const ch1 = { name: 'Первый канал', url: 'http://x/1' };
+    T._t.set(o.S({ pl: { id: 'a', name: 'A', url: 'http://a/1.m3u', key: '' }, cur: ch1 }));
+    T._t.openEpg(); T._t.get().panel = 'list';
+    o.reqs[0].ok(JSON.stringify({ ids: {}, names: { pervy: 'k1' } })); o.reqs[1].ok(JSON.stringify({ p: [[1, 2, 'A', '']] }));
+    t('ТВ EPG: поздний ответ — список не прячем и пульт не забираем', T._t.get().panel === 'list' && !T._t.get().epg && o.toggles.indexOf('bstv_epg') < 0);
+    T._t.get().panel = ''; T._t.openEpg();
+    t('ТВ EPG: ответ вовремя — программа открыта', T._t.get().panel === 'epg' && o.toggles.indexOf('bstv_epg') >= 0);
 }
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');

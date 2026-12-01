@@ -538,39 +538,54 @@ function join(req, res) {
         var code = joinFrom(j.code), chat = String(j.chat || ''), rec = code ? joinCodes[code] : null, t = S().tg;
         if (!t) return json(res, 503, { ok: false, error: 'no token' });
         if (!rec || mono() - rec.at > JOIN_TTL || rec.chat !== chat) return json(res, 403, { ok: false, error: 'code was not sent to the bot from this chat' });
-        delete joinCodes[code];                                        // код — на одно подключение
+        if (rec.busy) return json(res, 409, { ok: false, error: 'busy' });
+        // код — на одно подключение, но стираем его, только когда токен доставлен: сервер не ответил или новый ТВ ещё не
+        // слушает — код остаётся, можно повторить; пока идёт отправка, второй /join с тем же кодом — 409
+        rec.busy = true;
+        var sent = function (ok) { if (ok) { if (joinCodes[code] === rec) delete joinCodes[code]; } else rec.busy = false; };
         var msg = JSON.stringify({ t: 'join', token: t, chat: chat, ts: +j.ts || Date.now() });
-        if (code.length === JOIN4_LEN) return join4(res, code, msg);
+        if (code.length === JOIN4_LEN) return join4(res, code, msg, sent);
         var jk = joinKeys(code);
-        relayPost(res, jk.topic, buf(JSON.stringify(seal(jk.key, msg)), 'utf8'));
+        relayPost(res, jk.topic, buf(JSON.stringify(seal(jk.key, msg)), 'utf8'), sent);
     });
 }
 /** В тему на первый сервер, который примет: ntfy не принял (429 — суточный лимит на IP, 5xx, нет связи) — следующий;
- *  новый ТВ слушает тему на всех. */
-function relayPost(res, topic, body) {
-    var list = relays(), i = 0;
+ *  новый ТВ слушает тему на всех. Ответ оборвался ('aborted') — как «не принял»: без этого запрос висел бы без ответа.
+ *  sent(ok) — один раз: доставлено или нет. */
+function relayPost(res, topic, body, sent) {
+    var list = relays(), i = 0, told = false;
+    var tell = function (ok) { if (!told) { told = true; if (sent) sent(ok); } };
     (function next() {
+        var over = false;
         upstream('POST', list[i] + topic, {}, body, NTFY_WAIT, function (e, x) {
-            if (e) { if (++i < list.length) return next(); return upFail(res, e); }
+            if (e) { if (++i < list.length) return next(); tell(false); return upFail(res, e); }
+            var fin = function (code) {
+                if (over) return;
+                over = true;
+                if ((!code || code === 429 || code >= 500) && i + 1 < list.length) { i++; return next(); }
+                if (!code) { tell(false); return json(res, 502, { ok: false, error: 'relay aborted', relay: i }); }
+                tell(code < 300);
+                json(res, code, { ok: code < 300, status: code, relay: i });
+            };
             x.resume();
-            x.on('end', function () {
-                if ((x.statusCode === 429 || x.statusCode >= 500) && i + 1 < list.length) { i++; return next(); }
-                json(res, x.statusCode, { ok: x.statusCode < 300, status: x.statusCode, relay: i });
-            });
+            x.on('end', function () { fin(x.statusCode); });
+            x.on('aborted', function () { fin(0); });
+            x.on('error', function () { fin(0); });
         });
     })();
 }
 /** v4: тема кода на всех серверах сразу; ровно один ключ нового ТВ — подключение туда. */
-function join4(res, code, msg) {
+function join4(res, code, msg, sent) {
     var topic = join4Topic(code), list = relays(), texts = [], answered = 0, left = list.length;
+    var no = function (st, err) { if (sent) sent(false); return json(res, st, { ok: false, error: err }); };
     var go = function () {
-        if (!answered) return json(res, 502, { ok: false, error: 'no relay answered' });
+        if (!answered) return no(502, 'no relay answered');
         var pks = join4Hellos(texts);
-        if (!pks.length) return json(res, 404, { ok: false, error: 'no tv with this code' });
-        if (pks.length > 1) return json(res, 409, { ok: false, error: 'several tvs answered this code' });
+        if (!pks.length) return no(404, 'no tv with this code');
+        if (pks.length > 1) return no(409, 'several tvs answered this code');
         var box = join4Box(code, pks[0], msg);
-        if (!box) return json(res, 409, { ok: false, error: 'bad key' });
-        relayPost(res, topic, buf(JSON.stringify(box), 'utf8'));
+        if (!box) return no(409, 'bad key');
+        relayPost(res, topic, buf(JSON.stringify(box), 'utf8'), sent);
     };
     list.forEach(function (r) {
         var ended = false, fin = function () { if (ended) return; ended = true; if (--left === 0) go(); };
@@ -580,6 +595,7 @@ function join4(res, code, msg) {
             x.on('data', function (d) { parts.push(d); });
             x.on('end', function () { if (x.statusCode === 200) { answered++; texts.push(Buffer.concat(parts).toString('utf8')); } fin(); });
             x.on('error', fin);
+            x.on('aborted', fin);                                       // оборвался — этот сервер не ответил (иначе /join висел бы)
         });
     });
 }
@@ -961,14 +977,14 @@ function shouldPoll() {
     var b = BT(), c = b.cfg;
     // «ТВ один» — со слов страницы (others = 0) и если в канале ТВ (v5) мы никого не слышали: иначе после перезагрузки ТВ
     // служба отнимала бы бота у живого главного (он — «занято», уступал), и бот отвечал «Lampa закрыта» с этого ТВ
-    var lead = !!c && ((c.leader && !(c.peers > 0) && (pg.seen || (c.others === 0 && !bus.heard))) || loop.takeover);
+    var lead = !!c && ((c.leader && !(c.peers > 0) && (pg.seen || (c.others === 0 && !busHeard()))) || loop.takeover);
     return !!server && !!S().tg && lead && pageGone() && !loop.yielded && b.q.length < B('qMax');
 }
 /** Смотреть в Telegram, не пропал ли главный: ТВ на боте не один (или бота у нас взяли — 409), своя страница ушла, сами не опрашиваем, после 409 —
  *  не раньше takeCool. ТВ один — не нужно (бота и так ведёт эта служба, см. shouldPoll). */
 function watchWanted() {
     var b = BT(), c = b.cfg;
-    return !!server && !!S().tg && !!c && (c.others > 0 || c.peers > 0 || bus.heard || loop.yielded) && pageGone() && !loop.takeover && !loop.on && !shouldPoll() &&
+    return !!server && !!S().tg && !!c && (c.others > 0 || c.peers > 0 || busHeard() || loop.yielded) && pageGone() && !loop.takeover && !loop.on && !shouldPoll() &&
         mono() >= loop.coolUntil && b.q.length < B('qMax');
 }
 function botWatch() {
@@ -1062,7 +1078,7 @@ function botAnswer(x, text) {
         loop.c409 = (loop.c409 | 0) + 1;
         // «занято» от своей страницы бывает только сразу после её ухода (её длинный запрос — до 35 с); позже — это другой ТВ
         var tail = mono() - pg.at < 90000;
-        if (!loop.takeover && !(c9.peers > 0) && c9.others === 0 && !bus.heard && tail && loop.c409 < 5) { log('бот занят (409) — повтор через минуту', ''); return botWait(60000); }
+        if (!loop.takeover && !(c9.peers > 0) && c9.others === 0 && !busHeard() && tail && loop.c409 < 5) { log('бот занят (409) — повтор через минуту', ''); return botWait(60000); }
         loop.yielded = true; loop.takeover = false; loop.wSince = 0; loop.coolUntil = mono() + B('takeCool');
         log('бота опрашивает другой — уступаю до возвращения страницы', ''); return;
     }
@@ -1107,11 +1123,13 @@ function looksKey(t) {
         t.indexOf('/') < 0 && !/^\d{6,}:[\w-]{30,}$/.test(t);
 }
 function hideKey(it) {
-    var m = it.u.message, u = {}, mm = {}, k;
-    if (!m || typeof m.text !== 'string' || !looksKey(m.text)) return;
+    var m = it.u.message, u = {}, mm = {}, k, f;
+    // ключ бывает и подписью к картинке или файлу (caption) — его тоже на диск не пишем
+    f = m && typeof m.text === 'string' && looksKey(m.text) ? 'text' : m && typeof m.caption === 'string' && looksKey(m.caption) ? 'caption' : '';
+    if (!f) return;
     for (k in it.u) if (it.u.hasOwnProperty(k)) u[k] = it.u[k];
-    for (k in m) if (m.hasOwnProperty(k) && k !== 'text' && k !== 'entities') mm[k] = m[k];
-    mm.text = '🔑'; mm._k = 1;
+    for (k in m) if (m.hasOwnProperty(k) && k !== f && k !== (f === 'text' ? 'entities' : 'caption_entities')) mm[k] = m[k];
+    mm[f] = '🔑'; mm._k = 1;
     u.message = mm; it.u = u;
 }
 function inList(a, x) { return !!a && a.indexOf(x) >= 0; }
@@ -1324,7 +1342,10 @@ function pageGot(text, gen, off) {
  *    главному «⏳ открываю Lampa» (ack с wait) — окончательный ответ даст сама страница, когда выполнит.
  * Вернулась своя страница — канал снова её (служба замолкает). Сообщения — тем же шифром, что у страницы (seal/unseal).
  */
-var BUS = { every: 20 * 60000, first: 8000, cmdAge: 5 * 60000, cmdMax: 20, reconnect: 15000, life: 30 * 60000, idle: 120000 };
+var BUS = { every: 20 * 60000, first: 8000, cmdAge: 5 * 60000, cmdMax: 20, reconnect: 15000, life: 30 * 60000, idle: 120000, heard: 3 * 20 * 60000 };
+/** Слышали ли в канале другие ТВ недавно: они здороваются раз в BUS.every; три раза подряд молчат — их больше нет
+ *  (ТВ продали, бота сменили), и считать «ТВ на боте не один» до перезапуска службы нельзя. */
+function busHeard() { return bus.heard !== false && mono() - bus.heard < BUS.heard; }
 var bus = { on: false, gen: 0, reqs: [], since: {}, seen: {}, seenN: 0, helloAt: 0, firstAt: 0, heard: false, cmds: [], topic: '', k: null };
 function busMe() { var c = BT().cfg; return c && c.me && c.me.id ? c.me : null; }
 function busWanted() { return !!server && !!S().tg && pageGone() && !!busMe(); }
@@ -1410,7 +1431,7 @@ function busLine(i, line) {
 function busOn(m) {
     var me = busMe();
     if (!me || m.from === me.id || !busWanted()) return;
-    if (m.t === 'hello' || m.t === 'who') bus.heard = true;                     // на боте есть и другие ТВ
+    if (m.t === 'hello' || m.t === 'who') bus.heard = mono();                   // на боте есть и другие ТВ (когда слышали)
     if ((m.t === 'hello' && m.ask) || m.t === 'who') return busHello();
     if (m.to !== me.id) return;
     if ((m.t === 'open' || m.t === 'type') && Date.now() - (m.ts || 0) < 60000) {
@@ -1452,7 +1473,7 @@ function busSend(obj) {
 function busTick() {
     if (!busWanted()) return busStop();
     if (!bus.on) return busStart();
-    var c = BT().cfg || {}, many = c.others > 0 || c.peers > 0 || bus.heard;
+    var c = BT().cfg || {}, many = c.others > 0 || c.peers > 0 || busHeard();
     if (!many) return;
     if (bus.firstAt && mono() >= bus.firstAt) { bus.firstAt = 0; return busHello(); }   // страница сказала «bye» — список у главного без нас
     if (!bus.firstAt && mono() - bus.helloAt >= BUS.every) busHello();
@@ -1494,7 +1515,7 @@ function handle(req, res) {
             leader: dc ? !!dc.leader : null, peers: dc ? dc.peers : null, others: dc ? dc.others : null,
             seen: !!pg.seen, gone: pageGone(), away: !!pg.away, busy: pg.busy, sincePage: Math.round((mono() - pg.at) / 1000),
             yielded: !!loop.yielded, on: !!loop.on, takeover: !!loop.takeover, coolS: Math.max(0, Math.round((loop.coolUntil - mono()) / 1000)), watchN: loop.wN, waitS: Math.max(0, Math.round((loop.wait - mono()) / 1000)),
-            backoff: loop.backoff, q: db.q.length, bus: bus.on, busHeard: bus.heard, busCmds: bus.cmds.length, me: !!(dc && dc.me) };
+            backoff: loop.backoff, q: db.q.length, bus: bus.on, busHeard: busHeard(), busCmds: bus.cmds.length, me: !!(dc && dc.me) };
         if (authed) { dj.offset = db.offset; dj.pageOff = pg.off; dj.trusted = pgTrusted(); }
         return json(res, 200, dj);
     }
@@ -1624,7 +1645,7 @@ module.exports._test = {
     start: function (cb) { load(); keyInit(); botLoad(); listen(cb); },
     stop: stop, key: function () { return accessKey; },
     tick: botTick, state: function () { return { bot: BT(), pg: pg, loop: loop, typing: typing, bus: bus }; },
-    unseal: unseal, seal: seal, busOn: busOn, BUS: BUS,
+    unseal: unseal, seal: seal, busOn: busOn, BUS: BUS, busHeard: busHeard, hideKey: hideKey,
     tvMatch: function (s, isCb) { var c = BT().cfg || {}; return isCb ? tvCb(c.tv || {}, s) : isTv(c, { message: { text: s } }, ''); },
     looksKey: looksKey, mono: mono, upstream: upstream, pollDeadline: pollDeadline,
     fnv: fnv, derive: derive, joinTopic: joinTopic, codes: function () { return joinCodes; }, PORT: PORT, VERSION: VERSION,

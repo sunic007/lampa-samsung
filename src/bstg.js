@@ -126,7 +126,7 @@ var BSTelegram = (function () {
     /* ---------- язык бота: у каждого человека свой (ru / en / uz) ----------
      * Выбор хранится в bs_tg_lang ({чат: язык}) и ходит по каналу на другие ТВ. Кто не выбирал — русский, как раньше;
      * чужому (ещё не подключённому) отвечаем на языке его Telegram (language_code). Тексты на ТВ (Lampa) не трогаем. */
-    var LANGS = ['ru', 'en', 'uz'], langHint = {};
+    var LANGS = ['ru', 'en', 'uz'], langHint = {}, langHintN = 0;
     function langMap() { var m = lsJson('bs_tg_lang', {}); return m && typeof m === 'object' ? m : {}; }
     function codeLang(code) {
         code = String(code || '').toLowerCase().slice(0, 2);
@@ -1562,10 +1562,12 @@ var BSTelegram = (function () {
 
     /* Чужим отвечаем не чаще раза в 10 минут на чат: кто шлёт боту сообщения пачками, не съест лимит Telegram на
      * отправку (и не завалит владельца запросами). Только в памяти — после перезапуска Lampa можно снова. */
-    var STRANGER_GAP = 10 * 60000, strangerAt = {};
+    var STRANGER_GAP = 10 * 60000, strangerAt = {}, strangerN = 0;
     function strangerOnce(c) {
-        var now = Date.now();
+        var now = Date.now(), k;
         if (strangerAt[c] && now - strangerAt[c] < STRANGER_GAP) return false;
+        // чатов, что пишут боту, может быть сколько угодно — старые отметки (старше 10 минут) убираем
+        if (++strangerN > 200) { strangerN = 0; for (k in strangerAt) if (strangerAt.hasOwnProperty(k) && now - strangerAt[k] >= STRANGER_GAP) delete strangerAt[k]; }
         strangerAt[c] = now;
         return true;
     }
@@ -1596,7 +1598,7 @@ var BSTelegram = (function () {
                     reply(L('👤 ' + name + ' хочет подключиться к Lampa (через QR в поиске).', '👤 ' + name + ' wants to connect to Lampa (via the QR code in search).', "👤 " + name + " Lampa'ga ulanmoqchi (qidiruvdagi QR orqali)."),
                         [[allow(), { text: L('🚫 Отклонить', '🚫 Decline', '🚫 Rad etish'), callback_data: 'ku:' + c }]]);
                 });
-                log('просит подключиться', name);
+                log('просит подключиться гость');                // без имени: журнал уходит в отчёт о проблеме
                 return;
             }
             all[c] = { name: name, at: Date.now(), want: [], subs: [], muted: [], later: [] };
@@ -1608,7 +1610,7 @@ var BSTelegram = (function () {
                 langAskOnce();
             });
             as('', function () { reply(L('👤 Новый пользователь: ' + name + ' (через QR-код в поиске Lampa). У него свои списки и уведомления.', '👤 New user: ' + name + ' (via the QR code in Lampa search). They have their own lists and notifications.', "👤 Yangi foydalanuvchi: " + name + " (Lampa qidiruvidagi QR-kod orqali). Uning o'z ro'yxatlari va bildirishnomalari bor."), [[{ text: L('🚫 Отключить', '🚫 Disconnect', '🚫 Uzish'), callback_data: 'ku:' + c }]]); });
-            log('подключился', name);
+            log('подключился гость');
             return;
         }
         if (!strangerOnce(c)) return;
@@ -2612,7 +2614,7 @@ var BSTelegram = (function () {
         call('getUpdates', { offset: off, timeout: LONG_POLL }, function (updates) {
             polling = false; conflictRetry = false; yieldHold = false;
             if (!isLeader) {
-                isLeader = true; leader = { id: tvId, at: Date.now() }; busHello(false); log('главный ТВ', tvName());
+                isLeader = true; leader = { id: tvId, at: Date.now() }; busHello(false); log('этот ТВ теперь главный');
                 svc.aliveAt = 0;                                     // службе — сразу: этот ТВ теперь главный
                 busSend({ t: 'who', users: true });                  // люди со всех ТВ: вдруг гостя разрешили на другом
             }
@@ -3517,7 +3519,10 @@ var BSTelegram = (function () {
     /** Кто не выбирал язык: подключённым — русский (как раньше), чужим — язык их Telegram. */
     function hintLang(u, c) {
         var from = u.callback_query ? u.callback_query.from : u.message && u.message.from;
-        if (from && from.language_code && !langMap()[c]) langHint[c] = allowed(c) ? 'ru' : codeLang(from.language_code);
+        if (from && from.language_code && !langMap()[c]) {
+            if (!langHint.hasOwnProperty(c) && ++langHintN > 300) { langHint = {}; langHintN = 1; }   // только подсказка — не жалко
+            langHint[c] = allowed(c) ? 'ru' : codeLang(from.language_code);
+        }
     }
     function handle(u) {
         var c = chatOf(u);
@@ -3790,7 +3795,16 @@ var BSTelegram = (function () {
     /** Последняя ли вышедшая серия смотрится. */
     function isLatest(s, e, last) { return !!last && (s | 0) === (last.season_number | 0) && (e | 0) === (last.episode_number | 0); }
 
-    var tvInfo = null, tvCache = {};
+    var tvInfo = null, tvCache = {}, TV_CACHE_MAX = 100;
+    /** Запись в tvCache: больше TV_CACHE_MAX — выкидываем самые старые (в нём целые ответы TMDB). */
+    function tvPut(k, v) {
+        tvCache[k] = v;
+        var keys = Object.keys(tvCache), i;
+        if (keys.length <= TV_CACHE_MAX) return v;
+        keys.sort(function (a, b) { return (tvCache[a].at || 0) - (tvCache[b].at || 0); });
+        for (i = 0; i < keys.length - TV_CACHE_MAX; i++) if (keys[i] !== k) delete tvCache[keys[i]];
+        return v;
+    }
     function playerCard(data) {
         var c = (data && (data.card || data.movie)) || null;
         if (!c) { try { var a = Lampa.Activity.active() || {}; c = a.movie || a.card || null; } catch (e) {} }
@@ -3816,8 +3830,7 @@ var BSTelegram = (function () {
         if (c && Date.now() - c.at < 3600000) return cb(c);
         new Lampa.Reguest().silent(Lampa.TMDB.api('tv/' + id + '?api_key=' + Lampa.TMDB.key() + '&language=ru'), function (json) {
             if (!json || !json.id) return cb(null);
-            tvCache[id] = { id: json.id, last: json.last_episode_to_air, next: json.next_episode_to_air, ongoing: ongoing(json), json: json, at: Date.now() };
-            cb(tvCache[id]);
+            cb(tvPut(id, { id: json.id, last: json.last_episode_to_air, next: json.next_episode_to_air, ongoing: ongoing(json), json: json, at: Date.now() }));
         }, function () { cb(null); });
     }
     /** Подписаться / отписаться (карточка, бот): TMDB — дата следующей серии, подтверждение в Telegram. */
@@ -4573,7 +4586,7 @@ var BSTelegram = (function () {
             if (sc && Date.now() - sc.at < 3600000) return fin(sc.eps);
             new Lampa.Reguest().silent(Lampa.TMDB.api('tv/' + card.id + '/season/' + s + '?api_key=' + Lampa.TMDB.key() + '&language=ru'), function (json) {
                 var eps = (json && json.episodes) || [];
-                tvCache[card.id + ':' + s] = { eps: eps, at: Date.now() };
+                tvPut(card.id + ':' + s, { eps: eps, at: Date.now() });
                 fin(eps);
             }, function () { fin([]); });
         };
@@ -4582,8 +4595,7 @@ var BSTelegram = (function () {
         var url = Lampa.TMDB.api('tv/' + card.id + '?api_key=' + Lampa.TMDB.key() + '&language=ru');
         new Lampa.Reguest().silent(url, function (json) {
             if (!json) return;
-            tvCache[card.id] = { id: card.id, last: json.last_episode_to_air, next: json.next_episode_to_air, ongoing: ongoing(json), at: Date.now() };
-            show(tvCache[card.id]);
+            show(tvPut(card.id, { id: card.id, last: json.last_episode_to_air, next: json.next_episode_to_air, ongoing: ongoing(json), at: Date.now() }));
         }, function () {});
     }
 
@@ -4595,6 +4607,11 @@ var BSTelegram = (function () {
             if (!ok && (hasSvcMarks() || svc.up)) lsSet('bs_tg_forget', '1');
             tokenDel();
             ['bs_tg_token', 'bs_tg_secret', 'bs_tg_chat', 'bs_tg_svc', 'bs_ai_svc', 'bs_ai_forget', 'bs_tg_offset', 'bs_tg_tvs'].forEach(lsDel);
+            // и люди этого бота: id личных чатов Telegram одинаковы для всех ботов — со старым списком гости прежнего
+            // владельца могли бы искать и включать видео через новый бот; имя владельца, языки, приглашение, отложенное
+            ['bs_tg_users', 'bs_tg_owner', 'bs_tg_bot', 'bs_tg_lang', 'bs_tg_lang_at', 'bs_tg_invite_salt', 'bs_tg_muted', 'bs_tg_later',
+                'bs_tg_today', 'bs_tg_told'].forEach(lsDel);
+            langHint = {}; strangerAt = {};
             AI_LIST.forEach(function (p) { lsDel(lsKeyName(p)); lsDel(lsMapName(p)); });
             svc.d = null; svc.pend = 0; busStop();
             if (isLeader) { isLeader = false; leader = { id: '', at: 0 }; }
@@ -4615,7 +4632,7 @@ var BSTelegram = (function () {
         try {
             Lampa.Select.show({
                 title: esc('Отключить Telegram-бота на этом ТВ?'),
-                items: [{ title: esc('Отключить'), subtitle: esc('Токен, чат и ключи ИИ будут стёрты с этого ТВ'), off: true }, { title: esc('Отмена') }],
+                items: [{ title: esc('Отключить'), subtitle: esc('Токен, чат, ключи ИИ и список подключённых людей будут стёрты с этого ТВ'), off: true }, { title: esc('Отмена') }],
                 onSelect: function (a) { back(); if (!a.off) { if (cancel) cancel(); return; } tgOff(function () { noty('Telegram отключён', 3000); }); },
                 onBack: function () { back(); if (cancel) cancel(); }
             });
@@ -4836,5 +4853,6 @@ var BSTelegram = (function () {
         _svcStart: svcStart, _svcMove: svcMove, _svcWanted: svcWanted, _svcCheck: svcCheck, _svcForget: svcForget, _tgOff: tgOff, _tgOffAsk: tgOffAsk, _svcSeen: svcSeen, _tvRules: tvRules, _addSettings: addSettings, _aiRun: aiRun, _aiSlot: aiSlot, _setAiKey: setAiKey,
         _poll: poll, _takeUpdate: takeUpdate, _pairPhone: pairPhone, _pairJoin: pairJoin, _pairStop: pairStop, _pairNow: function () { return pair; }, _modalOpen: modalOpen, _modalClose: modalClose, _tvBell: tvBell, _bellCard: bellCard, _relays: RELAYS, _relayPost: relayPost, _busRelay: busRelay, _busSend: busSend, _busStart: busStart, _busStop: busStop, _busStreams: function () { return busS; },
         _svcAlive: svcAlive, _svcAway: svcAway, _svcBack: svcBack, _svcWake: svcWake, _svcCfg: svcCfg, _svcBot: svcBot,
-        _watchTick: watchTick, _lead: function () { return { isLeader: isLeader, held: held(), polling: polling, watch: watch }; } };
+        _watchTick: watchTick, _lead: function () { return { isLeader: isLeader, held: held(), polling: polling, watch: watch }; },
+        _tvPut: tvPut, _tvCache: function () { return tvCache; }, _strangerOnce: strangerOnce, _strangerAt: function () { return strangerAt; } };
 })();

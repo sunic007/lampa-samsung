@@ -55,24 +55,36 @@ var BSFeatures = (function () {
         return src === 'local' || src === 'bundled' ? 'vender/' + m[1] : '';
     }
 
+    /* Глобальные перехваты: ставим один раз (файл могут загрузить повторно — двойная обёртка), только если есть что
+     * перехватывать, и наша часть никогда не ломает сам вызов: ошибка в ней — вызов идёт как есть. */
     (function installNetHooks() {
-        var XO = XMLHttpRequest.prototype.open;
-        XMLHttpRequest.prototype.open = function (m, u) {
-            if (/personal1\.lampa(\?|#|$)/.test(String(u)) && !on('bs_noads', false)) {
-                arguments[1] = String(u).replace('personal1.lampa', 'bs-ads-on.lampa');   // такого файла нет — реклама включена
-            }
-            return XO.apply(this, arguments);
-        };
-        var AC = Node.prototype.appendChild;
-        Node.prototype.appendChild = function (n) {
-            if (n && n.tagName === 'SCRIPT' && n.src) {
-                var local = localVender(n.getAttribute('src'));
-                if (local) n.setAttribute('src', local);
-                var bust = freshUrl(n.getAttribute('src'));
-                if (bust) n.setAttribute('src', bust);
-            }
-            return AC.apply(this, arguments);
-        };
+        var XP = typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype, XO = XP && XP.open;
+        if (typeof XO === 'function' && !XO.__bs) {
+            XP.open = function (m, u) {
+                try {
+                    if (/personal1\.lampa(\?|#|$)/.test(String(u)) && !on('bs_noads', false)) {
+                        arguments[1] = String(u).replace('personal1.lampa', 'bs-ads-on.lampa');   // такого файла нет — реклама включена
+                    }
+                } catch (e) {}
+                return XO.apply(this, arguments);
+            };
+            XP.open.__bs = true;
+        }
+        var NP = typeof Node !== 'undefined' && Node.prototype, AC = NP && NP.appendChild;
+        if (typeof AC === 'function' && !AC.__bs) {
+            NP.appendChild = function (n) {
+                try {
+                    if (n && n.tagName === 'SCRIPT' && n.src) {
+                        var local = localVender(n.getAttribute('src'));
+                        if (local) n.setAttribute('src', local);
+                        var bust = freshUrl(n.getAttribute('src'));
+                        if (bust) n.setAttribute('src', bust);
+                    }
+                } catch (e) {}
+                return AC.apply(this, arguments);
+            };
+            NP.appendChild.__bs = true;
+        }
     })();
 
     /* ---------- 1. Быстрый старт ---------- */
@@ -319,7 +331,6 @@ var BSFeatures = (function () {
      * телевизор свободен) и кладём готовое в базу расширения — оно открывает плейлист мгновенно. */
     var IPTV_ORG = 'https://iptv-org.github.io/iptv/';
     var IPTV_MIRROR = 'https://sunic.stream/iptv/';
-    var IPTV_MIRRORS = ['cub.red', 'cub.best'];             // запасные домены, если основной не отвечает
     // [ключ, название, зеркало, подпись на плитке, оригинал (запасной адрес)]
     var IPTV_LISTS = [
         ['uz', 'Узбекистан', IPTV_MIRROR + 'uz.m3u', 'Каналы страны', IPTV_ORG + 'countries/uz.m3u'],
@@ -481,8 +492,11 @@ var BSFeatures = (function () {
      * расширения: {name:'', playlist:{menu, channels}, secuses:true}. */
 
     function iptvValidUrl(u) { return /^https?:\/\/\S+$/i.test(String(u || '')); }
+    // RegExp на каждое имя — один раз (без флага g: у общего RegExp с g exec начинал бы с lastIndex прошлой строки)
+    var IPTV_ATTR_RE = {};
     function iptvAttr(line, name) {
-        var m = new RegExp(name + '="(.*?)"', 'gi').exec(line);
+        var re = IPTV_ATTR_RE[name] || (IPTV_ATTR_RE[name] = new RegExp(name + '="(.*?)"', 'i'));
+        var m = re.exec(line);
         return m && m[1] ? m[1] : '';
     }
     function iptvCatchup(line) {

@@ -110,13 +110,17 @@ var BSReport = (function () {
     function screen() {
         try { var a = Lampa.Activity.active(); return (a.component || (a.activity && a.activity.component) || '') + (a.movie ? ' · ' + (a.movie.name || a.movie.title || '') : ''); } catch (e) { return ''; }
     }
-    /** Только наши настройки-переключатели и выбор (без токенов, ключей, имён). */
+    /** Только наши настройки-переключатели и выбор (без токенов, ключей, имён). Отчёт уходит в открытый issue:
+     *  ключи с личным (имя бота bs_tg_bot, языки по id чатов bs_tg_lang, id ТВ bs_uid, список ТВ bs_tg_tvs) — мимо,
+     *  а значение — только простое (true/false, число, короткое слово латиницей) и ещё через clean(). */
     function settings() {
-        var out = [], skip = /report|checked|token|key|chat|owner|name|users|pin|invite|join|relay|seen|qwait|today|_at$|_id$|devname|model|ai_|hub_art|hub_turk|cache|upd|bw$|learn|forced|sent|subs|news/i;
+        var out = [], skip = /report|checked|token|key|chat|owner|name|users|pin|invite|join|relay|seen|qwait|today|_at$|_id$|devname|model|ai_|hub_art|hub_turk|cache|upd|bw$|learn|forced|sent|subs|news|bot|lang|uid|tvs/i;
         try {
             for (var i = 0; i < window.localStorage.length; i++) {
                 var k = window.localStorage.key(i), v = lsGet(k);
-                if (!/^bs_/.test(k) || skip.test(k) || v === null || v.length > 20) continue;
+                if (!/^bs_/.test(k) || skip.test(k) || v === null || !/^[\w.:-]{1,20}$/.test(v)) continue;
+                v = clean(v);
+                if (v.length > 20) continue;
                 out.push(k.replace(/^bs_/, '') + '=' + v);
             }
         } catch (e) {}
