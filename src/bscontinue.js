@@ -462,8 +462,8 @@ var BSContinue = (function () {
     /* Два ряда наверху главной: «Продолжить с места» (наши записи bs_resume — фильмы и сериалы, ОК продолжает, как плитка
      * панели ТВ) и «Новые серии ваших сериалов» (досмотренный сериал, у которого вышла серия, — r.news из checkNews; и
      * сериалы из закладок и подписок, о которых звонил колокольчик, — BSTelegram.homeNews). Только сохранённые данные:
-     * ни одного запроса при запуске (постеры грузит сама Lampa, как у любой карточки). Нет записей — ряда нет. Выключить —
-     * «Sunic Apps → Интерфейс → Ряды на главной» (bs_home_rows). Нет ContentRows (старая Lampa) — ничего не делаем.
+     * ни одного запроса при запуске (постеры грузит сама Lampa, как у любой карточки). Нет записей — ряда нет. По умолчанию
+     * ВЫКЛЮЧЕНО (владелец 2026-12-01: главная как у Lampa); включить — «Sunic Apps → Интерфейс → Ряды на главной» (bs_home_rows). Нет ContentRows (старая Lampa) — ничего не делаем.
      * Название не «Продолжить просмотр»: так называется родной ряд Lampa (только сериалы из истории) — он идёт следом.
      * Ряды регистрируем как можно раньше (early ниже): главная строится до appready, позже — ряд появился бы только со
      * второго открытия главной. */
@@ -522,7 +522,7 @@ var BSContinue = (function () {
     }
     function rowCall(build) {
         return function (params, screen) {
-            if (!on('bs_home_rows', true) || screen !== 'main') return;
+            if (!on('bs_home_rows', false) || screen !== 'main') return;
             var list = [];
             try { list = build(); } catch (e) { log('ряд', e.message); }
             if (!list.length) return;
@@ -618,7 +618,7 @@ var BSContinue = (function () {
         });
         Lampa.SettingsApi.addParam({
             component: 'bs_update',
-            param: { name: 'bs_home_rows', type: 'trigger', 'default': true },
+            param: { name: 'bs_home_rows', type: 'trigger', 'default': false },
             field: { name: 'Ряды на главной', description: '«Продолжить с места» и новые серии ваших сериалов — первыми на главной' },
             onChange: function (v) { lsSet('bs_home_rows', String(v === true || v === 'true')); }
         });

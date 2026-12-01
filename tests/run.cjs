@@ -5280,7 +5280,8 @@ async function serviceTests() {
 {
     const mk = (opt) => {
         opt = opt || {};
-        const store = Object.assign({}, opt.store || {}), pushes = [], rows = [];
+        // ряды включены вручную (по умолчанию выключены — главная как у Lampa, владелец 2026-12-01); opt.fresh — чистый запуск
+        const store = Object.assign(opt.fresh ? {} : { bs_home_rows: 'true' }, opt.store || {}), pushes = [], rows = [];
         const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
         const ctx = { $: () => ({}), document: { addEventListener() {} }, console: { log() {}, warn() {} }, setTimeout: () => 0, setInterval: () => 0, clearInterval() {},
             Date, Math, JSON, String, Object, Array, parseInt, isNaN, isFinite, localStorage: ls,
@@ -5350,6 +5351,11 @@ async function serviceTests() {
     e = mk({ store: { bs_home_rows: 'false', bs_resume: JSON.stringify([rec(tv, 2, 5, 2300, 2400, { news: { s: 2, e: 6 } }), rec(film, 0, 0, 3000, 7200)]) } });
     hr(e);
     t('главная: «Ряды на главной» выключены — рядов нет', !!byNo(e, 1) && rowOf(e, 0) === null && rowOf(e, 1) === null);
+
+    // владелец 2026-12-01: «главный экран испортил — верни как у оригинальной Lampa»: по умолчанию наших рядов нет
+    e = mk({ fresh: true, store: { bs_resume: JSON.stringify([rec(tv, 2, 5, 2300, 2400, { news: { s: 2, e: 6 } }), rec(film, 0, 0, 3000, 7200)]) } });
+    hr(e);
+    t('главная: чистый запуск — рядов Sunic Apps нет, главная как у Lampa', rowOf(e, 0) === null && rowOf(e, 1) === null && order(e) === 'tmdb1,tmdb2');
 }
 /* ---- bstg.js: сериалы с новой серией для ряда на главной (из колокольчика, без сети) ---- */
 {
