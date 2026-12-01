@@ -30,7 +30,7 @@ $type = $types[$ext] ?? 'application/octet-stream';
 
 function send($body, $type, $ref) {
     header('Content-Type: ' . $type . (strpos($type, 'image/') === 0 || strpos($type, 'font/') === 0 ? '' : '; charset=utf-8'));
-    header('Access-Control-Allow-Origin: *');
+    // CORS ставит .htaccess для всего сайта; второй Access-Control-Allow-Origin браузер отвергает (curl 2026-12-01: было два)
     header($ref === 'main' || $ref === 'epg' ? 'Cache-Control: no-cache' : 'Cache-Control: public, max-age=31536000, immutable');
     header('Content-Length: ' . strlen($body));
     echo $body;
