@@ -2349,8 +2349,8 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('не экран источника — fallback ничего не делает', S.fallback('noanswer') === false);
     // сбой связи (noConnectToServer без accsdb) — не «нет доступа» на 7 дней
     delete store.bs_src_denied_skaz; comp = 'lampacskaz'; S.startSearch(5, 'skaz');
-    S.giveUp('lampacskaz', 'noconnect');
-    t('сбой связи со Skaz — 7 дней не помним', !S._denied('skaz'));
+    notes.length = 0; S.giveUp('lampacskaz', 'noconnect');
+    t('сбой связи со Skaz — 7 дней не помним, на экране «нет связи», а не «нет доступа»', !S._denied('skaz') && /С «Skaz» нет связи — ищу в других источниках/.test(notes[0]));
     // «назад» Lampa не сделала (плеер закрывался в тот же миг) — повторяем, а не стоим молча
     comp = 'lampac_z'; backs = 0; stuckBack = 1; pressed.length = 0; S.startSearch(5, 'z01');
     S.giveUp('lampac_z', 'noanswer');
