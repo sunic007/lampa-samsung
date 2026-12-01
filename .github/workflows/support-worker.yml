@@ -26,4 +26,5 @@ jobs:
         env:
           KEY: ${{ secrets.WORKER_SETUP_KEY }}
         # ключ — заголовком, не в адресе: адрес запроса попадает в журнал Workers Logs
-        run: curl -s -m 30 -H "X-Setup-Key: $KEY" "https://sunicapps-support.sunic007.workers.dev/setup"; echo
+        run: |
+          curl -s -m 30 -H "X-Setup-Key: $KEY" "https://sunicapps-support.sunic007.workers.dev/setup"; echo
