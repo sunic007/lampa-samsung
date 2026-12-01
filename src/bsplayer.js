@@ -290,7 +290,7 @@ var BSPlayer = (function () {
                     for (var k = 0; k < tracks.length; k++) tracks[k].selected = false;
                     hit.selected = true;
                     hit.enabled = true;
-                    noty('Озвучка как в прошлый раз: ' + esc(saved.lang || '№' + saved.index), 3000);
+                    noty('Озвучка как в прошлый раз: ' + (saved.lang || '№' + saved.index), 3000);   // noty экранирует сам
                 } catch (err) {}
             }
         }, 1500);
