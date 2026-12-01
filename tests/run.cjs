@@ -2346,6 +2346,34 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('подделка у Online Mod — и у VOD той же группы (одна кнопка)', S._isFake(9, 'vod_llpp') && S._isFake(9, 'online_mod') && !S._isFake(9, 'z01') && !S._isFake(10, 'online_mod'));
     delete store.bs_src_fake;
 }
+/* ---- M3: «подделка» на первой картинке не останавливает поиск на 3 часа ---- */
+{
+    // bsfix: сторож сказал «пошло» → другой плагин запрещён; подделка (unplayed) снимает запрет
+    const F = fixCtx(), calls = [];
+    F.ctx.Lampa.Activity.active = () => ({ movie: { id: 77 }, activity: { component: null } });
+    F.ctx.window.BSSources = { fallback: why => { calls.push(why); return true; } }; F.ctx.BSSources = F.ctx.window.BSSources;
+    F.M.played();
+    t('M3: после «видео пошло» другой плагин для этого фильма — нет', F.M.otherPlugin('noanswer') === false && calls.length === 0);
+    F.M.unplayed();
+    t('M3: подделка сняла отметку — следующий плагин можно', F.M.otherPlugin('noanswer') === true && calls.join() === 'noanswer');
+    // bssources: заставка признала подделку — зовёт BSFix.unplayed
+    const store = {}, ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+    const el = () => { const o = { find: () => o, text: () => o, prepend: () => o, attr: () => o, css: () => o, remove() {}, append: () => o }; return o; };
+    const $ = () => el(); $.trim = x => String(x).trim();
+    let unplayed = 0, closed = 0;
+    const Lampa = { Storage: { get: (k, d) => d, set() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] },
+        Player: { opened: () => false, close: () => { closed++; } }, Activity: { active: () => ({ component: 'lampac_z', movie: { id: 5 } }), backward() {} } };
+    const doc = { getElementById: () => ({}), createElement: () => ({}), head: { appendChild() {} } };
+    const w = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSFix: { unplayed: () => { unplayed++; } } };
+    const ctx = { window: w, Lampa, $, document: doc, console: { log() {} }, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, JSON, String, Object, Array, Date, BSFix: w.BSFix };
+    w.window = w; vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+    const S = ctx.M;
+    t('M3: заставка поставлена', S.veilOn({ id: 5, title: 'X', runtime: 120 }) === true);
+    t('M3: длина ещё не известна — решения нет, отметку не трогаем', S.played(0) === '' && unplayed === 0);
+    t('M3: 3 мин при фильме на 2 ч — подделка, отметка bsfix снята, плеер закрыт', S.played(180) === 'fake' && unplayed === 1 && closed === 1);
+    S.veilOff();
+}
 /* ---- ядро Lampa: имена событий, которые слушают наши модули (lampa-source #411 переименовывает опечатки) ---- */
 {
     const core = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');

@@ -551,6 +551,8 @@ var BSSources = (function () {
             log('подделка', who + ' ' + Math.round(dur) + ' с при ' + v.card.runtime + ' мин');
             veilSay('В «' + labelOf(who) + '» под этим названием другое видео — ищу дальше');
             v.playing = false;
+            // сторож уже сказал bsfix «видео пошло» (на первой картинке) — подделка не в счёт, иначе 3 часа без поиска
+            try { if (window.BSFix && BSFix.unplayed) BSFix.unplayed(); } catch (e) {}
             try { Lampa.Player.close(); } catch (e) {}
             setTimeout(function () { if (veil === v && !fallback('fake')) veilGiveUp('Рабочий источник не найден — выберите вручную'); }, 900);
             return 'fake';
