@@ -5,6 +5,8 @@
 // Постеры при мёртвом адресе картинок ядра (2.4.8): чистый браузер, все запросы постеров к адресу ядра (imagetmdb.cubnotrip.top
 // и т. п.) обрываются — (а) за 8 с карточки главной показывают постеры с запасного адреса (src/bsfeatures.js IMG_ALT);
 // (б) перезапуск с тем же localStorage — постеры за 3 с и ни одного запроса к мёртвому адресу (запасной запомнен, bs_img_alt).
+// (в) первый запуск быстрый (2.4.9): все постеры (а) — не позже 2 с после появления карточек (одна проверка адреса ядра, а не
+// 3 ошибки карточек и их 2-секундный повтор). Опоздание только по времени — в CI предупреждение (медленный раннер), локально — поломка.
 // Запасные адреса отсюда не отвечают — предупреждение, не поломка.
 //
 //   npm i --no-save playwright@1.48.2 && npx playwright install chromium
@@ -31,7 +33,7 @@ const IMG_ALT_HOSTS = (() => {
     const m = /var IMG_ALT = \[([\s\S]*?)\],/.exec(fs.readFileSync(path.join(ROOT, 'bsfeatures.js'), 'utf8'));
     return m ? [...m[1].matchAll(/h: '([^']+)'/g)].map(x => x[1]) : [];
 })();
-const POSTER_FIRST_MS = 8000, POSTER_WARM_MS = 3000;
+const POSTER_FIRST_MS = 8000, POSTER_WARM_MS = 3000, POSTER_COLD_MS = 2000;
 
 const TYPES = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png',
     '.svg': 'image/svg+xml', '.woff': 'font/woff', '.woff2': 'font/woff2', '.lampa': 'application/json' };
@@ -119,6 +121,8 @@ async function postersDeadMirror() {
             ') не ответил отсюда — сценарий не проверен');
         if (!good(cold)) fail('постеры при мёртвом адресе ядра (' + P.deadHosts.join(', ') + '): за ' + POSTER_FIRST_MS / 1000 + ' с загрузились ' +
             cold.loaded + ' из ' + cold.cards + ' карточек, не загрузились ' + cold.failed + ', ещё грузятся ' + cold.pending);
+        else if (cold.ms > POSTER_COLD_MS) (process.env.CI ? (m) => report.warnings.push(m) : fail)('постеры при первом запуске (мёртвый адрес ядра ' +
+            P.deadHosts.join(', ') + '): все ' + cold.cards + ' загрузились только за ' + cold.ms + ' мс после появления карточек, нужно не дольше ' + POSTER_COLD_MS + ' мс');
         P.remembered = await page.evaluate(() => localStorage.getItem('bs_img_alt'));
 
         // тот же браузер, тот же localStorage: рабочий запасной адрес должен быть известен с первой карточки

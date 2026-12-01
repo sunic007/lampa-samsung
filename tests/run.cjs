@@ -4922,6 +4922,57 @@ async function serviceTests() {
         const o2 = T2.image; T2.image = (u) => o2(u) + '+b';
         t('Постеры: две плагин-обёртки подряд — вся цепочка, наша поправка один раз', T2.image('z') === 'core/z+a+b#bs');
     }
+    {   // первый запуск (2.4.9): ничего не запомнено — одна маленькая проверка адреса ядра, не ждём 3 ошибок карточек
+        const U = 'http://imagetmdb.cubnotrip.top/t/p/w300/a.jpg?email=';
+        const mk = (ls, imgs) => {
+            const probes = [], timers = [];
+            const c = { console: { log() {} }, JSON, Math, Date, String, Object, Array, RegExp,
+                setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].f = null; },
+                setInterval: () => 0, navigator: { userAgent: 'x' },
+                XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {}, send() {} } }), Node: Object.assign(function () {}, { prototype: { appendChild() {} } }),
+                Image: function () { probes.push(this); },
+                document: { querySelectorAll: () => [], getElementsByTagName: (n) => (n.toLowerCase() === 'img' ? imgs || [] : []), documentElement: {}, addEventListener() {} },
+                Lampa: { Storage: { get: (k, d) => JSON.parse(d || 'null'), set() {} }, Noty: { show() {} } } };
+            c.window = c;
+            c.localStorage = { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } };
+            vm.createContext(c); vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8') + ';this.M=BSFeatures;', c);
+            c.M._imgLoad();
+            return { F: c.M, probes, timers };
+        };
+        {   // адрес ядра не отвечает
+            const ls = {}, img = { tagName: 'IMG', src: U }, other = { tagName: 'IMG', src: 'http://site/logo.png' }, k = mk(ls, [img, other]);
+            const first = k.F._imgAltUrl(U);
+            t('Постеры, первый запуск: пока проверка идёт — адрес ядра, проверка одна и маленькая',
+                first === U && k.probes.length === 1 && /^http:\/\/imagetmdb\.cubnotrip\.top\/t\/p\/w92\/a\.jpg/.test(k.probes[0].src || ''));
+            k.F._imgAltUrl(U); k.F._imgAltUrl('http://imagetmdb.cubnotrip.top/t/p/w300/b.jpg');
+            t('Постеры, первый запуск: повторные вызовы не плодят проверок', k.probes.length === 1);
+            if (k.probes[0] && k.probes[0].onerror) k.probes[0].onerror();
+            t('Постеры, первый запуск: проверка не прошла — сразу оригинал TMDB', k.F._imgAltUrl(U) === 'http://image.tmdb.org/t/p/w300/a.jpg');
+            let s = null; try { s = JSON.parse(ls.bs_img_alt); } catch (e) {}
+            t('Постеры, первый запуск: выбранный адрес запомнен', !!s && s.i === 0 && s.u > Date.now());
+            t('Постеры, первый запуск: уже нарисованные карточки с мёртвого адреса — сразу с запасного, чужие картинки не трогаем',
+                img.src === 'http://image.tmdb.org/t/p/w300/a.jpg' && other.src === 'http://site/logo.png');
+        }
+        {   // адрес ядра молчит дольше 2 с — тоже не отвечает
+            const ls = {}, k = mk(ls);
+            k.F._imgAltUrl(U);
+            const tm = k.timers.filter(x => x.f && x.ms > 0 && x.ms <= 2500);
+            tm.forEach(x => x.f());
+            t('Постеры, первый запуск: адрес ядра молчит — по таймеру тоже на запасной', tm.length === 1 && k.F._imgAltUrl(U) === 'http://image.tmdb.org/t/p/w300/a.jpg');
+        }
+        {   // адрес ядра работает — ничего не меняем
+            const ls = {}, k = mk(ls);
+            k.F._imgAltUrl(U);
+            if (k.probes[0] && k.probes[0].onload) k.probes[0].onload();
+            k.timers.forEach(x => x.f && x.f());
+            t('Постеры, первый запуск: адрес ядра отвечает — остаёмся на нём, ничего не запоминаем',
+                k.probes.length === 1 && k.F._imgAltUrl(U) === U && !ls.bs_img_alt && k.probes.length === 1);
+        }
+        {   // запасной уже запомнен — проверок нет
+            const ls = { bs_img_alt: JSON.stringify({ i: 1, u: Date.now() + 60000 }) }, k = mk(ls);
+            t('Постеры: запомненный адрес — без проверки адреса ядра', k.F._imgAltUrl(U) === 'http://nl.imagetmdb.com/t/p/w300/a.jpg' && k.probes.length === 0);
+        }
+    }
     t('IPTV: разбор — разделы по каналам, последний #EXTINF без ссылки тоже в списке',
         p.playlist.channels.length === 3 && p.playlist.channels[2].url === undefined &&
         p.playlist.menu.some(m => m.name === 'Uzbekistan' && m.count === 2) && p.playlist.menu.some(m => m.name === 'Новости' && m.count === 1));
