@@ -119,6 +119,19 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
     t('дорожка: другие ошибки и ошибки видео — не повод менять звук', h3.audioTrack === 1);
 }
 const st = load('skazauto.js', 'BSSkaz').M._stats([100, 140, 100], 4); t('серверы: медиана/джиттер/потери', st.median === 100 && st.jitter === 40 && st.loss === 0.25);
+{   /* L2: смена сервера Skaz — перезапуск Lampa не посреди поиска под заставкой и не на экране источника */
+    const K = load('skazauto.js', 'BSSkaz'), q = []; let reloads = 0, veil = true, comp = 'full';
+    K.ctx.setTimeout = f => { q.push(f); return q.length; }; K.ctx.location = { reload() { reloads++; } };
+    K.ctx.Lampa = { Player: { opened: () => false }, Activity: { active: () => ({ component: comp }) } };
+    K.w.BSSources = { _veil: () => (veil ? {} : null), _compOwner: c => (c === 'lampac_z' ? 'z01' : '') }; K.ctx.BSSources = K.w.BSSources;
+    K.M._reloadWhenFree('test', 1000);
+    q.shift()();
+    t('L2: заставка на экране — Lampa не перезапускаем, ждём', reloads === 0 && q.length === 1);
+    veil = false; comp = 'lampac_z'; q.shift()();
+    t('L2: экран онлайн-источника — тоже ждём', reloads === 0 && q.length === 1);
+    comp = 'full'; q.shift()();
+    t('L2: человек свободен — перезапуск', reloads === 1 && K.store.bs_srv_reload_at);
+}
 {   /* уведомления: имена источников с чужих серверов — экранируем один раз (toast, quiet в bsfix/bscontinue, noty в bssources) */
     const shown = [], Noty = { show: t => shown.push(t) };
     const K = load('skazauto.js', 'BSSkaz'); K.w.appready = true; K.w.Lampa = { Noty }; K.ctx.Lampa = K.w.Lampa;
