@@ -1,5 +1,5 @@
 {
- "version": "2.3.100",
+ "version": "2.4.5",
  "files": [
   "bsdevice.js",
   "bsreport.js",
@@ -19,36 +19,5 @@
   "bsvolume.js",
   "bstv.js",
   "loader.js"
- ],
- "notes": {
-  "title": "Lampa 3.4.7 внутри пакета",
-  "items": [
-   "Запасная копия Lampa внутри пакета обновлена до свежей сборки 3.4.7 (как на сервере Skaz): Lampa запускается из пакета, без загрузки ядра из сети.",
-   "Сделано автоматически: новая Lampa на сервере Skaz → тесты → выпуск."
-  ]
- },
- "next": {
-  "version": "2.4.5",
-  "files": [
-   "bsdevice.js",
-   "bsreport.js",
-   "skazauto.js",
-   "playerguard.js",
-   "bsfeatures.js",
-   "bsplayer.js",
-   "bsrch.js",
-   "bsprobe.js",
-   "bsfix.js",
-   "bssources.js",
-   "bsmenu.js",
-   "bscontinue.js",
-   "bswatch.js",
-   "bshub.js",
-   "bstg.js",
-   "bsvolume.js",
-   "bstv.js",
-   "loader.js"
-  ],
-  "pct": 0
- }
+ ]
 }
