@@ -5795,6 +5795,7 @@ async function serviceTests() {
     El.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
     El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
     El.prototype.all = function () { const out = []; const walk = e => e.children.forEach(c => { if (c instanceof El) { out.push(c); walk(c); } }); walk(this); return out; };
+    El.prototype.contains = function (x) { for (let p = x; p; p = p.parentNode) if (p === this) return true; return false; };
     const cls = e => (e.className || '').split(/\s+/).filter(Boolean);
     const one = (e, part) => {
         const m = part.match(/^([a-z]+)?((?:\.[\w-]+)*)((?:\[[\w-]+\^?="[^"]*"\])*)$/i);
@@ -6089,6 +6090,132 @@ async function serviceTests() {
     const pu = s.calls.push.slice(-3);
     t('полоса: «Мой список» — закладки Lampa (favorite/book), «Новое и популярное» — main со своим источником, «Поиск» — свой экран',
         pu[0].component === 'favorite' && pu[0].type === 'book' && pu[1].component === 'main' && pu[1].source === 'bs_stream_np' && pu[2].component === 'bs_stream_search');
+
+    // 9. После проверки тестировщика (2026-12-02): пульт, фокус, заглушки, ряды Lampa 16:9, оформление
+    //    Контроллер-«запись»: collectionSet — что было в наборе, collectionFocus — куда фокус (и hover:focus, как Navigator.focus).
+    const rec = () => {
+        const r = { sets: [], focus: [], toggles: [], adds: {} };
+        r.C = { add: (n, c) => { r.adds[n] = c; }, toggle: n => r.toggles.push(n), enabled: () => ({ name: 'content' }),
+            collectionSet: html => r.sets.push(html.querySelectorAll('.selector')),
+            collectionFocus: (el) => { r.focus.push(el); if (el && el.h) (el.h['hover:focus'] || []).forEach(f => f.call(el)); }, collectionAppend() {},
+            listener: { follow() {}, remove() {} } };
+        return r;
+    };
+    // #1 Настройки с полосы → Назад: ядро уходит в шапку (её нет) — закрыть настройки, а не вернуться в них
+    s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
+    s.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
+    s.M._onToggle({ name: 'menu' }); s.M._onToggle({ name: 'settings' });
+    let tb = s.calls.toggles.length;
+    s.M._onToggle({ name: 'head' }); s.flush();
+    t('стрим #1: Назад из настроек (без шапки) — настройки закрыты, фокус на экране, а не снова в настройках', s.calls.toggles.slice(tb).join() === 'content');
+    s.M._onToggle({ name: 'settings_component' }); tb = s.calls.toggles.length; s.M._onToggle({ name: 'head' }); s.flush();
+    t('стрим #1: Назад из раздела настроек — тоже на экран', s.calls.toggles.slice(tb).join() === 'content');
+
+    // #2, #13, #3 «Эпизоды»: сменили сезон — вправо доходит до его серий; полоса → вправо — тот же сезон без перезагрузки
+    const R = rec(), loads = [];
+    const epsOf = n => ({ episodes: [1, 2, 3].map(i => ({ episode_number: i, name: 'С' + n + 'Е' + i, overview: '', still_path: i === 2 ? '' : '/s' + n + i + '.jpg', air_date: '2011-01-01' })) });
+    let es = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: R.C, Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {}, seasons: (c, ns, cb) => { loads.push(ns[0]); cb({ [ns[0]]: epsOf(ns[0]) }); } } } });
+    es.tick(); es.Y.start(); es.flush();
+    const scr = new es.M._Episodes({ card: { id: 1399, name: 'Игра престолов', seasons: [1, 2, 3].map(n => ({ season_number: n, name: 'Сезон ' + n, episode_count: 3 })) } });
+    es.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_episodes', activity: { component: scr } });
+    scr.create(); es.body.appendChild(scr.render(true)); scr.start(); es.flush();
+    const seasonsEl = () => scr.render(true).querySelectorAll('.bs-se__season'), epsEl = () => scr.render(true).querySelectorAll('.bs-se__ep');
+    R.adds.content.toggle();
+    es.$(seasonsEl()[1]).trigger('hover:focus'); es.flush();
+    const lastSet = R.sets[R.sets.length - 1].map(x => x.textContent).join('|');
+    t('эпизоды #2: сезон 2 загрузился — его серии в наборе пульта (вправо до них доходит)', /С2Е1/.test(lastSet) && !/С1Е1/.test(lastSet) && R.focus.slice(-1)[0] === seasonsEl()[1]);
+    // на серию сезона 2, назад на сезоны, вниз на сезон 3 (серии сезона 2 ушли из DOM), в полосу и обратно
+    es.$(epsEl()[0]).trigger('hover:focus');
+    es.$(seasonsEl()[2]).trigger('hover:focus'); es.flush();
+    const l0 = loads.length;
+    R.adds.content.toggle();
+    t('эпизоды #13: полоса → вправо — фокус на «Сезон 3», сезон не перезагружен', R.focus.slice(-1)[0] === seasonsEl()[2] && loads.length === l0 &&
+        has(seasonsEl()[2], 'bs-se__season--on'));
+    t('эпизоды #14: серия без кадра — заглушка (класс bs-se__thumb--none), с кадром — без неё',
+        has(epsEl()[1].querySelector('.bs-se__thumb'), 'bs-se__thumb--none') && !has(epsEl()[0].querySelector('.bs-se__thumb'), 'bs-se__thumb--none'));
+
+    // #11, #12 Карточка: «Трейлер» / «Эпизоды» → Назад — фокус на ту же кнопку (ядро помнит только свои кнопки)
+    const R2 = rec();
+    s = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: R2.C } }); s.tick(); s.Y.start(); s.flush();
+    fp = mkFull(s);
+    s.ctx.Lampa.Activity.active = () => ({ component: 'full', activity: { render: () => s.$(fp.body) } });
+    s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: { id: 1399, name: 'Игра престолов', first_air_date: '2011-04-17', number_of_seasons: 8 } } });
+    const epsBtn = fp.btns.querySelector('.bs-sf-eps'), trBtn = fp.btns.querySelector('.bs-sf-trailer');
+    s.$(epsBtn).trigger('hover:enter');
+    s.M._onToggle({ name: 'full_start' });
+    t('карточка #12: «Эпизоды» → Назад — фокус на «Эпизоды»', R2.focus.slice(-1)[0] === epsBtn);
+    s.$(trBtn).trigger('hover:enter');
+    s.M._onToggle({ name: 'full_start' });
+    t('карточка #11: «Трейлер» → Назад — фокус на «Трейлер»', R2.focus.slice(-1)[0] === trBtn);
+    const nf = R2.focus.length; s.M._onToggle({ name: 'full_start' });
+    t('карточка: возврат один раз — следующий раз фокус ведёт ядро', R2.focus.length === nf);
+    s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter'); s.M._onToggle({ name: 'menu' }); s.M._onToggle({ name: 'full_start' });
+    t('карточка: «Нравится» экрана не открывает — из полосы обратно фокус ведёт ядро (не на «Нравится»)', R2.focus.length === nf);
+
+    // #7, #9, #17 Главная: заглушка с названием; «10» на своей карточке; ряды Lampa (module ряда) — кадры 16:9
+    s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
+    const comp9 = mkComp(); s.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: comp9 } } }); comp9.mods[0].onCreate.call(comp9); s.flush();
+    const tl = mkLine(), td = { title: 'Топ 10 фильмов сегодня', results: [], bs_mark: 'top' };
+    s.M._top10('movie', r => { td.results = r; }); comp9.mods[0].onInstance(tl, td);
+    const tc = td.results.map(() => mkCard()); td.results.forEach((el, i) => tl.mods[0].onAppend(tc[i], el));
+    t('топ 10 #7: в карточке заглушка с названием (видна, если постер не загрузился)', tc.every((x, i) => { const p = x.v.querySelector('.bs-ph'); return p && p.textContent === td.results[i].title; }));
+    t('топ 10 #9: у десятой карточки свой класс — место под «10»', has(tc[9].r, 'bs-st-card--10') && !has(tc[8].r, 'bs-st-card--10'));
+    const ml = mkLine(), md = { title: 'Огонь!', params: { module: 5 }, results: many(600, 6) };
+    comp9.mods[0].onInstance(ml, md);
+    t('ряды #17: ряд Lampa со своим module («Огонь!», «Топ 100», подборки) — тоже кадры 16:9', ((md.results[0].params || {}).style || {}).name === 'wide');
+    t('ряды #17: для стилей bsstyle такой ряд по-прежнему не трогаем', s.Y._widen({ params: { module: 5 }, results: many(700, 6) }) === false);
+    const sh = mkLine(), sd = { title: 'Shots', params: { module: 5 }, results: many(800, 6).map(c => Object.assign(c, { params: { createInstance() {} } })) };
+    comp9.mods[0].onInstance(sh, sd);
+    t('ряды #17: ряд со своими карточками (createInstance, Shots) — как в Lampa', !sd.results[0].params.style);
+
+    // #4, #16, #15 Поиск: клавиатура и результаты — пульт без мёртвых мест
+    const R3 = rec();
+    s = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: R3.C, Search: { open() {} }, Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {}, search: (q, cb) => cb(/щ/.test(q.query) ? {} : { movie: { results: many(900, 6) } }) } } });
+    s.tick(); s.Y.start(); s.flush();
+    s.ctx.BSDevice = { voice: () => true };
+    const ss = new s.M._Search({});
+    s.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: ss } });
+    ss.create(); s.body.appendChild(ss.render(true)); ss.start(); s.flush();
+    const SR = ss.render(true), keysEl = () => SR.querySelectorAll('.bs-ss__keys .bs-ss__key'), wide = () => SR.querySelectorAll('.bs-ss__row .bs-ss__key');
+    const at = () => R3.focus.slice(-1)[0], go = (el, k) => { R3.C.collectionFocus(el); R3.adds.content[k](); return at(); };
+    const isRes = el => !!el && (has(el, 'bs-ss__tile') || has(el, 'bs-ss__chip'));
+    ss._type('щщщъъъ'); s.flush();
+    const chip = () => SR.querySelector('.bs-ss__chip');
+    t('поиск #4: ничего не нашли — «Во всех источниках Lampa» есть и вправо с любой клавиши доходит до него',
+        !!chip() && [0, 5, 11, 17, 23, 29, 33].every(i => go(keysEl()[i], 'right') === chip() || (i % 6 !== 5 && i !== 33)) && go(keysEl()[33], 'right') === chip());
+    ss._type('\b'); while (ss._query()) { R3.C.collectionFocus(wide()[1]); s.$(wide()[1]).trigger('hover:enter'); }
+    ss._type('аркейн'); s.flush();
+    t('поиск #16: с результатами — вправо с конца каждого ряда клавиш (и с нижнего ряда, и с голоса) — в результаты',
+        [5, 11, 17, 23, 29, 33].every(i => isRes(go(keysEl()[i], 'right'))) && isRes(go(wide()[3], 'right')) && isRes(go(SR.querySelector('.bs-ss__voice'), 'right')));
+    t('поиск #16: «ы» вниз — не мимо: на последний ряд клавиш или ряд «Пробел/Стереть»', (el => el === keysEl()[33] || has(el.parentNode, 'bs-ss__row'))(go(keysEl()[28], 'down')));
+    t('поиск #16: последний ряд букв вниз — «Пробел/Стереть/ABC/123», оттуда вниз — голос, с голоса вверх — обратно',
+        has(go(keysEl()[30], 'down').parentNode, 'bs-ss__row') && has(go(wide()[0], 'down'), 'bs-ss__voice') && has(go(SR.querySelector('.bs-ss__voice'), 'up').parentNode, 'bs-ss__row'));
+    const tiles = SR.querySelectorAll('.bs-ss__tile');
+    t('поиск #16: из результатов влево — на клавиатуру, вниз с последнего ряда — «Во всех источниках»', !isRes(go(tiles[0], 'left')) && go(tiles[tiles.length - 1], 'down') === chip() && !isRes(go(chip(), 'left')));
+    const qEl = SR.querySelector('.bs-ss__q'); qEl.scrollWidth = 959; ss._type('а');
+    t('поиск #15: длинный запрос — поле прокручено к концу', qEl.scrollLeft === 959);
+
+    // Оформление (#5, #6, #8, #10, #14, #18–#21): правила в стилях
+    const css9 = s.M._css();
+    t('карточка #5: кадр на весь экран — под полосой слева и до низа', /\.bs-sf \.full-start__background\{[^}]*left:-5em[^}]*top:0[^}]*height:100%/.test(css9));
+    t('карточка #6: затемнение слева и снизу под текстом; «В ролях» светлее (#BCBCBC)', /\.bs-sf:after\{[^}]*linear-gradient\(0deg[^}]*linear-gradient\(90deg/.test(css9) && /\.bs-sf__more\{[^}]*color:#BCBCBC/.test(css9));
+    t('карточка #18: кнопки в один ряд (колонка без max-width 54em), описание Lampa «Подробно» не повторяется',
+        !/full-start-new__right\{max-width:54em/.test(css9) && /\.bs-sf \.full-descr__text\{display:none\}/.test(css9));
+    t('ряды #10: название широкой карточки не заходит под рейтинг', /\.card--wide \.card__promo-title\{[^}]*padding-right:3\.3em/.test(css9));
+    t('ряды #21: ряд обрезан по краю содержимого, а не под значками полосы', /\.items-line__body>\.scroll\{[^}]*clip-path:inset\(/.test(css9));
+    t('полоса #8: подписи не обрезаны, градиент плотный', /\.wrap__left>\.scroll\{width:22em\}/.test(css9) && /\.wrap__left:before\{[^}]*rgba\(0,0,0,\.9\) 40%/.test(css9));
+    t('#19: на экранах без шапки фон Lampa не просвечивает в полосе', /body\.bs-stream-nohead \.background\{opacity:0\}/.test(css9));
+    t('#7: адрес битой картинки Lampa не показываем — заглушка', /\.bs-sh \.card__img-broken\{display:none\}/.test(css9) && /\.bs-img-fail \.bs-ph\{display:block\}/.test(css9));
+    t('эпизоды #14: текущий сезон отмечен полоской акцента; кадр серии виден и в фокусе', /\.bs-se__season--on\{[^}]*box-shadow:inset/.test(css9) && /\.bs-se__ep\.focus \.bs-se__thumb\{/.test(css9));
+
+    // #20 «Мой список» — вид «Стрима»: без шапки Lampa, свой заголовок
+    s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
+    s.M.openList();
+    const lo = s.calls.push.slice(-1)[0];
+    s.M._onActivity({ type: 'start', component: 'favorite', object: lo });
+    t('«Мой список» #20: без шапки Lampa, класс bs-stream-list, в полосе отмечен', has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-list') && has(li(s, 'bs_stream_list'), 'bs-sn--on'));
+    s.M._onActivity({ type: 'start', component: 'favorite', object: { component: 'favorite', type: 'history' } });
+    t('«Мой список» #20: «История» из меню Lampa — как была (с шапкой)', !has(s.body, 'bs-stream-nohead') && !has(s.body, 'bs-stream-list'));
 }
 /* ---- loader.js / update.js: модуль «Стиль главной» на месте ---- */
 {

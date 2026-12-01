@@ -480,9 +480,10 @@ var BSStyle = (function () {
     }
 
     /** Ряд обычных карточек фильмов, у большинства есть кадр (backdrop) — показать широкими (родной стиль 'wide'). */
-    function widen(data) {
+    function widen(data, lineModule) {
         if (!data || !isArr(data.results) || !data.results.length || data.bs_wide) return false;
-        if (data.line_type || data.cardClass || (data.params && (data.params.createInstance || data.params.module))) return false;
+        // lineModule — «Стрим»: ряд со своим module (CUB: «Огонь!», «Топ 100», подборки) тоже в кадры, если карточки обычные
+        if (data.line_type || data.cardClass || (data.params && (data.params.createInstance || (data.params.module && !lineModule)))) return false;
         var r, i, has = 0;
         for (i = 0; i < data.results.length; i++) {
             r = data.results[i];
