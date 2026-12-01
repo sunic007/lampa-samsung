@@ -83,14 +83,36 @@ var BSSources = (function () {
     }
     function markDenied(id) { if (id && id.indexOf('x:') !== 0) lsSet('bs_src_denied_' + id, String(Date.now())); }
     function clearDenied(id) { try { window.localStorage.removeItem('bs_src_denied_' + id); } catch (e) {} }
-    /** Главный источник: выбранный, если он включён и доступен; нет доступа — первый доступный включённый; иначе Skaz. */
-    function mainId() {
-        var id = lsGet('bs_src_main') || 'skaz', s = byId(id);
-        if (!(s && enabled(s))) id = 'skaz';
-        if (!denied(id)) return id;
-        if (id !== 'skaz' && !denied('skaz')) return 'skaz';        // подписка Skaz есть — он раньше бесплатных
+    /* Skaz — по подписке Skaz (владелец, 2026-12-01): без входа «Смотреть» по умолчанию идёт не через Skaz, а через
+     * бесплатный источник. Пользователь Skaz — тот, кого узнаёт сам плагин Skaz: SkazUI.loggedIn() в skaz.tv/onlines.js
+     * = непустой account_email (вход в CUB или активация устройства Skaz, там же пишется skaz_account_key), — или тот,
+     * кто сам добавил плагин Skaz в «Расширения» Lampa (ключ plugins; плагины Skaz, что грузит byskaz, туда не пишутся). */
+    var SKAZ_PLUGIN = /^(https?:)?\/\/([a-z0-9-]+\.)*(skaz\.tv|skaztv\.online|skaztv\.top|skaz\.team)\//i;
+    function lsFilled(k) { var v = lsGet(k); return !!v && v !== '""' && v !== 'null' && v !== 'false'; }
+    function ownSkazPlugin() {
+        var list = null;
+        try { list = JSON.parse(lsGet('plugins') || '[]'); } catch (e) { return false; }
+        if (Object.prototype.toString.call(list) !== '[object Array]') return false;
+        for (var i = 0; i < list.length; i++) {
+            var p = list[i], url = typeof p === 'string' ? p : p && (p.url || p.link);
+            if (url && SKAZ_PLUGIN.test(String(url)) && (typeof p === 'string' || p.status === undefined || +p.status)) return true;
+        }
+        return false;
+    }
+    function skazUser() { return lsFilled('account_email') || lsFilled('skaz_account_key') || ownSkazPlugin(); }
+    /** Первый включённый бесплатный источник с доступом — по порядку LIST (Z01, Online Mod, Lordfilm, Showy…) или ''. */
+    function firstFree() {
         for (var i = 0; i < LIST.length; i++) if (enabled(LIST[i]) && !denied(LIST[i].id)) return LIST[i].id;
-        return id;
+        return '';
+    }
+    /** Главный источник: выбранный человеком (bs_src_main), если он включён и доступен; не выбирал — Skaz у пользователя
+     *  Skaz, иначе первый бесплатный. Нет доступа — Skaz (у пользователя Skaz), потом первый доступный бесплатный. */
+    function mainId() {
+        var sk = skazUser(), id = lsGet('bs_src_main') || (sk ? 'skaz' : firstFree() || 'skaz'), s = byId(id);
+        if (id !== 'skaz' && !(s && enabled(s))) id = sk ? 'skaz' : firstFree() || 'skaz';
+        if (!denied(id)) return id;
+        if (id !== 'skaz' && sk && !denied('skaz')) return 'skaz';   // подписка Skaz есть — он раньше бесплатных
+        return firstFree() || id;
     }
     function isMain(btn) {
         var who = owner(btn), main = mainId();
@@ -231,7 +253,8 @@ var BSSources = (function () {
         var api = Lampa.SettingsApi, C = 'bs_update', names = { skaz: 'Skaz' }, i;
         for (i = 0; i < LIST.length; i++) names[LIST[i].id] = LIST[i].name;
         api.addParam({
-            component: C, param: { name: 'bs_src_main', type: 'select', values: names, 'default': 'skaz' },
+            // по умолчанию показываем тот, что работает сейчас (без входа в Skaz — бесплатный), а не всегда «Skaz»
+            component: C, param: { name: 'bs_src_main', type: 'select', values: names, 'default': mainId() },
             field: { name: 'Главный источник для «Смотреть»', description: 'Первая кнопка на карточке' },
             onChange: function (v) { lsSet('bs_src_main', String(v || 'skaz')); clearDenied(String(v || 'skaz')); }
         });
@@ -275,14 +298,15 @@ var BSSources = (function () {
     var SEARCH_LIFE = 180000;
     var search = null;   // {id: фильм, tried: [id источника], until}
     function order() {
-        var main = mainId(), ids = [main];
-        if (main !== 'skaz') ids.push('skaz');
+        var main = mainId(), ids = [main], sk = skazUser();
+        if (main !== 'skaz' && sk) ids.push('skaz');
         var groups = {};
         LIST.forEach(function (s) {
             if (!enabled(s) || (s.group && groups[s.group])) return;
             if (s.group) groups[s.group] = true;
             if (ids.indexOf(s.id) < 0) ids.push(s.id);
         });
+        if (ids.indexOf('skaz') < 0) ids.push('skaz');            // без входа в Skaz — он последним, после бесплатных
         return sortDenied(ids, Date.now());
     }
     /** Источники без доступа — в конец (порядок остальных не меняется). */
@@ -683,5 +707,5 @@ var BSSources = (function () {
         startSearch: startSearch, giveUp: giveUp, fallback: fallback,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
         played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, step: veilStep, veilOn: veilOn, veilOff: veilOff, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
-        _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
+        _skazUser: skazUser, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();

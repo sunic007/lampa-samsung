@@ -2131,7 +2131,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
 }
 /* ---- bssources.js: источники на выбор, главная кнопка, ключи Skaz ---- */
 {
-    const store = {}, mem = {};
+    const store = { account_email: "u@x" }, mem = {};   // вошёл в Skaz — Skaz главный по умолчанию
     const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
     const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : (d === undefined ? '' : d)), set: (k, v) => { mem[k] = v; } },
         Utils: { protocol: () => 'http://', putScriptAsync() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] } };
@@ -2180,7 +2180,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
 /* ---- bssources.js: выбор кнопки «Смотреть» и подключение плагинов ---- */
 {
     const mk = (store, plugins, httpsFails) => {
-        const mem = {}, loaded = [];
+        const mem = {}, loaded = []; if (!("account_email" in store)) store.account_email = "u@x";   // пользователь Skaz
         const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
         const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : (d === undefined ? '' : d)), set: (k, v) => { mem[k] = v; } },
             Utils: { protocol: () => 'http://', putScriptAsync: (urls, done, bad, ok) => { loaded.push.apply(loaded, urls); if (httpsFails && /^https:/.test(urls[0])) { if (bad) bad(urls[0]); } else if (ok) ok(urls[0]); if (done) done(); } }, Noty: { show() {} },
@@ -2277,10 +2277,24 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('поиск: порядок по умолчанию — Skaz, Z01, Online Mod, Lordfilm, Showy без регистрации', s1.S.order().join() === 'skaz,z01,online_mod,lordfilm,showy');
     t('поиск: главный Z01 — с него, потом Skaz', mk({ bs_src_main: 'z01' }).S.order().join() === 'z01,skaz,online_mod,lordfilm,showy');
     t('поиск: без «Смотреть» — сдавшийся источник ничего не переключает', s1.S.giveUp('lampacskaz', 'denied') === false);
+    // владелец, 2026-12-01: без входа в Skaz «Смотреть» по умолчанию не через Skaz
+    const anon = mk({ account_email: '' });
+    t('без входа в Skaz: главный — Z01, Skaz в поиске последним', anon.S.mainId() === 'z01' && anon.S.order().join() === 'z01,online_mod,lordfilm,showy,skaz' && !anon.S._skazUser());
+    t('без входа в Skaz: «Смотреть» берёт кнопку Z01, не Skaz', anon.S.pick([skaz, z01], false) === z01);
+    t('вошёл в Skaz (account_email, как SkazUI.loggedIn) — Skaz главный', mk({}).S.mainId() === 'skaz');
+    t('активировал устройство Skaz (skaz_account_key) — Skaz главный', mk({ account_email: '', skaz_account_key: 'k1' }).S.mainId() === 'skaz');
+    t('сам добавил плагин Skaz в «Расширения» — Skaz главный', mk({ account_email: '', plugins: JSON.stringify([{ url: 'http://skaz.tv/onlines.js', status: 1 }]) }).S.mainId() === 'skaz' &&
+        mk({ account_email: '', plugins: JSON.stringify(['http://skaztv.online/onlines.js']) }).S.mainId() === 'skaz');
+    t('плагин Skaz выключен или чужой плагин (byskaz, Z01) — не пользователь Skaz', mk({ account_email: '', plugins: JSON.stringify([{ url: 'http://skaz.tv/onlines.js', status: 0 },
+        { url: 'http://lampa.byskaz.ru/plugins/p.js', status: 1 }, { url: 'http://z01.online/live', status: 1 }]) }).S.mainId() === 'z01');
+    t('без входа: Z01 без доступа — следующий бесплатный (Online Mod), не Skaz', mk({ account_email: '', bs_src_denied_z01: String(Date.now()) }).S.mainId() === 'online_mod' &&
+        mk({ account_email: '', bs_src_z01: 'false' }).S.mainId() === 'online_mod');
+    t('без входа: выбор человека важнее — выбрал Skaz, значит Skaz', mk({ account_email: '', bs_src_main: 'skaz' }).S.mainId() === 'skaz');
+    t('вошёл в Skaz, но выбрал Lordfilm — Lordfilm', mk({ bs_src_main: 'lordfilm' }).S.mainId() === 'lordfilm');
 }
 /* ---- bssources.js: поиск по всем источникам (giveUp) ---- */
 {
-    const store = {}, notes = [], acts = [];
+    const store = { account_email: "u@x" }, notes = [], acts = [];
     const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
     const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: t2 => notes.push(t2) },
         Listener: { follow() {} }, Plugins: { get: () => [] },
@@ -2309,7 +2323,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
 }
 /* ---- bssources.js: Skaz без подписки — бесплатный источник сразу и главным ---- */
 {
-    const store = {}, notes = [], pressed = [];
+    const store = { account_email: "u@x" }, notes = [], pressed = [];
     const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
     const b = (cls, subtitle, text) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => text || '',
         trigger: e => pressed.push(subtitle + ':' + e) });
