@@ -5615,13 +5615,164 @@ async function serviceTests() {
     // 9. Раскладка (владелец, ТВ, 2.4.12): нет пустой полосы между афишей и рядом; карточка в фокусе (её может
     //    увеличить тема или плагин) не наезжает на название ряда
     const css = o.M._css();
-    t('раскладка: у прокрутки главной сверху маленький отступ и нет затухания сверху (было 2,5em и маска — пустая полоса)',
-        /\.bs-home>\.scroll>\.scroll__content\{padding-top:\.8em\}/.test(css) && /\.bs-home>\.scroll\.scroll--mask\{-webkit-mask-image:-webkit-linear-gradient\(top,#fff 0%/.test(css));
+    t('раскладка: у прокрутки главной сверху нет отступа (он у панели) и нет затухания сверху (было 2,5em и маска — пустая полоса)',
+        /\.bs-home>\.scroll>\.scroll__content\{padding-top:0\}/.test(css) && /\.bs-home>\.scroll\.scroll--mask\{-webkit-mask-image:-webkit-linear-gradient\(top,#fff 0%/.test(css));
     t('раскладка (Кинозал): текст афиши прижат к низу, а не к верху', /\.bs-home--kinozal \.bs-hero__info\{[^}]*bottom:1\.2em/.test(css) && !/\.bs-home--kinozal \.bs-hero__info\{[^}]*top:/.test(css));
     t('раскладка: карточка в фокусе растёт вниз (transform-origin сверху), не на название ряда',
         /\.bs-home \.card\.focus,[^{]*\.bs-home \.card\.focus \.card__view[^{]*\{-webkit-transform-origin:50% 0 !important;transform-origin:50% 0 !important\}/.test(css));
     t('раскладка (Витрина): над подъёмом карточки место — отступ под названием ряда не меньше 1em', /\.bs-home--vitrina \.items-line__head\{margin-bottom:1\.1em\}/.test(css));
     t('раскладка: без blur и backdrop-filter (слабые ТВ)', !/blur|backdrop-filter/.test(css));
+
+    // 10. Независимая проверка стилей (2026-12-02). Главная со всем, что нужно пульту: кнопки и разделы с обработчиками,
+    //     контроллеры, Lampa.Utils.trigger (родное событие, как у пульта), картинки афиши.
+    const mkHome = (style, extra) => {
+        const x = mkStyle({ store: { bs_home_style: style }, net: answers }); x.tick(); x.M.start();
+        const q = [], els = [], ctrls = {}, fired = [], jq = [], follows = [], imgs = [];
+        x.ctx.setTimeout = (f, ms) => { q.push({ f, ms }); return q.length; };
+        const flush = () => q.splice(0).forEach(tm => { if (tm.ms === 300) tm.f(); });
+        x.document.createElement = () => { const e = { style: {}, appendChild() {}, setAttribute(k, v) { this[k] = v; }, getAttribute(k) { return this[k]; }, parentNode: null, className: '' }; els.push(e); return e; };
+        x.document.body.contains = () => true;
+        x.ctx.Lampa.Controller.add = (n, c) => { ctrls[n] = c; };
+        x.ctx.Lampa.Controller.listener = { follow: (n, f) => follows.push(f), remove() {} };
+        x.ctx.Lampa.Utils = { trigger: (el, name) => fired.push({ el, name }) };
+        x.ctx.Image = function () { imgs.push(this); };
+        const base$ = x.ctx.$;
+        x.ctx.$ = sel => {
+            const w = base$(sel), f = w.find;
+            w.on = (ev, fn2) => { w.els.forEach(e => { (e.__on = e.__on || {})[ev] = fn2; }); return w; };
+            w.trigger = n => { jq.push(n); return w; };
+            w.find = s2 => (s2 === '.selector' ? base$(els.filter(e => /\bselector\b/.test(e.className))) : s2 === '.bs-hero__btn' ? base$(els.filter(e => /\bbs-hero__btn\b/.test(e.className))) : f(s2));
+            return w;
+        };
+        x.ctx.$.trim = base$.trim;
+        const cmp = Object.assign({ mods: [], use(m) { this.mods.push(m); }, html: { insertBefore() {}, firstChild: null, className: '', addEventListener() {} },
+            scroll: { minus() {}, restorePosition() {} }, items: [] }, extra || {});
+        x.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: cmp } } });
+        const m = cmp.mods[0];
+        m.onCreate();
+        const byText = s => els.find(e => e.textContent === s);
+        const press = s => byText(s).__on['hover:enter']();
+        // карточка в ряду: элемент с размерами (getBoundingClientRect — с увеличением темы) внутри .items-line
+        const mkLine = () => ({ className: 'items-line', style: {}, parentNode: { children: [] } });
+        const mkCard = (line, o) => Object.assign({ className: 'card selector', parentNode: line, offsetHeight: 100, getBoundingClientRect: () => ({ height: 100 }) }, o || {});
+        const focus = (cardEl, data, rowTitle) => {
+            const line = { params: { items: {} }, use(u) { this.u = u; } };
+            m.onInstance(line, { title: rowTitle || 'Ряд', results: many(600, 5) });
+            line.u.onActive({ render: () => cardEl }, data);
+            flush();
+        };
+        return { x, m, cmp, els, ctrls, fired, jq, follows, imgs, flush, byText, press, mkLine, mkCard, focus, toggles: x.calls.toggles };
+    };
+
+    // (1) БЛОКЕР 2.4.12: Кинозал — «Подробнее»/«Смотреть» для карточки из ряда открывали ничего: $(el).trigger('hover:enter')
+    //     не доходит до обработчика ядра (addEventListener) — нужно родное событие, как у пульта (Lampa.Utils.trigger)
+    {
+        const k = mkHome('kinozal');
+        const ln = k.mkLine(), el = k.mkCard(ln);
+        k.focus(el, card(42, { title: 'Слово пацана' }));
+        k.press('Подробнее');
+        t('Кинозал: «Подробнее» для карточки из ряда — родное событие hover:enter на карточке (Lampa.Utils.trigger), не jQuery',
+            k.fired.length === 1 && k.fired[0].el === el && k.fired[0].name === 'hover:enter' && k.jq.indexOf('hover:enter') < 0);
+        k.press('Смотреть');
+        t('Кинозал: «Смотреть» для карточки из ряда — тоже открывает карточку (родное событие)', k.fired.length === 2 && k.fired[1].el === el);
+    }
+    // (5)(6)(11) Пульт: был на панели (раздел, кнопка афиши) — Назад с другого экрана, вниз из шапки, вправо из меню — снова
+    //     на панель; был в рядах — в ряды, как в Lampa
+    ['kinozal', 'podborki', 'vitrina'].forEach(st => {
+        const k = mkHome(st);
+        let orig = 0;
+        const content = { toggle() { orig++; } };
+        t('«' + st + '»: главная получает контроллер рядов ядра (onController)', typeof k.m.onController === 'function');
+        if (typeof k.m.onController !== 'function') return;
+        k.m.onController(content);
+        k.m.onlyUp.call({ active: 0, items: [] });             // с первого ряда вверх — на панель
+        k.ctrls.bs_home_panel.toggle();
+        k.follows.forEach(f => f({ name: 'bs_home_panel' }));
+        const before = k.toggles.length;
+        content.toggle();                                       // Назад с экрана раздела / «Подробнее»
+        t('«' + st + '»: Назад на главную, когда был на панели, — снова панель, не первый ряд',
+            orig === 0 && k.toggles.slice(before).indexOf('bs_home_panel') >= 0);
+        k.follows.forEach(f => f({ name: 'menu' }));
+        content.toggle();                                       // вправо из меню
+        t('«' + st + '»: вправо из меню (ушли туда с панели) — снова панель', orig === 0);
+        const ln = k.mkLine();
+        k.focus(k.mkCard(ln), card(7));
+        k.follows.forEach(f => f({ name: 'items_line' }));
+        content.toggle();
+        t('«' + st + '»: был в рядах — Назад в ряды, как в Lampa', orig === 1);
+        k.follows.forEach(f => f({ name: 'head' }));
+        content.toggle();                                       // вниз из шапки — панель прямо под ней
+        t('«' + st + '»: вниз из шапки — на панель (она под шапкой), а не мимо неё в ряды', orig === 1);
+    });
+    // (2) ряд постеров в фокусе — афиша низкая (Кинозал, Витрина), иначе постер с названием уходит за нижний край
+    ['kinozal', 'vitrina', 'podborki'].forEach(st => {
+        const k = mkHome(st);
+        const ln = k.mkLine();
+        k.focus(k.mkCard(ln, { className: 'card selector' }), card(1));
+        const poster = /bs-home--compact/.test(k.cmp.html.className);
+        k.focus(k.mkCard(ln, { className: 'card selector card--wide' }), card(2));
+        const wide = /bs-home--compact/.test(k.cmp.html.className);
+        k.m.onlyUp.call({ active: 0, items: [] }); k.ctrls.bs_home_panel && k.ctrls.bs_home_panel.toggle();
+        const panel = /bs-home--compact/.test(k.cmp.html.className);
+        t('«' + st + '»: ряд постеров — низкая афиша' + (st === 'podborki' ? ' не нужна (ряды мельче)' : '') + ', широкий ряд и панель — обычная',
+            poster === (st !== 'podborki') && !wide && !panel);
+    });
+    // (4) карточку увеличивает тема (scale 1.2, растёт вниз) — под рядом в фокусе место на рост, название следующего ряда видно
+    {
+        const k = mkHome('podborki');
+        const ln = k.mkLine(), ln2 = k.mkLine();
+        k.focus(k.mkCard(ln, { offsetHeight: 100, getBoundingClientRect: () => ({ height: 120 }) }), card(1));
+        const pad = parseInt(ln.style.paddingBottom, 10);
+        k.focus(k.mkCard(ln2, { offsetHeight: 100, getBoundingClientRect: () => ({ height: 120 }) }), card(2));
+        t('рост карточки темой: под рядом в фокусе — место на рост (20 px из 100), у прошлого ряда — снято', pad >= 20 && ln.style.paddingBottom === '' && parseInt(ln2.style.paddingBottom, 10) >= 20);
+        const n = mkHome('kinozal'), l3 = n.mkLine();
+        n.focus(n.mkCard(l3), card(3));
+        t('без увеличения темой — лишнего места под рядом нет', !l3.style.paddingBottom);
+    }
+    // (3) ряды выше ряда в фокусе спрятаны (их хвост не виднеется под афишей)
+    {
+        const k = mkHome('kinozal');
+        const rows = [k.mkLine(), k.mkLine(), k.mkLine()], parent = { children: rows };
+        rows.forEach(r => { r.parentNode = parent; });
+        k.focus(k.mkCard(rows[1]), card(1));
+        t('ряды выше ряда в фокусе — спрятаны, ниже — нет', /bs-line--above/.test(rows[0].className) && !/bs-line--above/.test(rows[1].className) && !/bs-line--above/.test(rows[2].className));
+        k.focus(k.mkCard(rows[0]), card(2));
+        t('вернулись вверх — ряд снова виден', !/bs-line--above/.test(rows[0].className));
+    }
+    // (10) нет кадра — постер; нет и его — заставка (класс bs-home--noimg), не чёрные две трети афиши
+    {
+        const k = mkHome('kinozal');
+        k.focus(k.mkCard(k.mkLine()), card(5));
+        const first = k.imgs[k.imgs.length - 1];
+        t('афиша: сначала кадр w780', !!first && first.src === 'https://img/w780/b5.jpg');
+        first.onerror();
+        const second = k.imgs[k.imgs.length - 1];
+        t('афиша: кадр не загрузился — постер w500', second !== first && second.src === 'https://img/w500/p5.jpg');
+        second.onerror();
+        t('афиша: нет ни кадра, ни постера — заставка (bs-home--noimg)', /bs-home--noimg/.test(k.cmp.html.className));
+        let cap = null;
+        const k2 = mkHome('vitrina', { html: { insertBefore() {}, firstChild: null, className: '', addEventListener(n, f, c) { if (n === 'error' && c) cap = f; } } });
+        const view = { className: 'card__view' }, img = { tagName: 'IMG', className: 'card__img', parentNode: view, src: 'https://img/w780/x.jpg' };
+        if (cap) cap({ type: 'error', target: img });
+        t('карточка: постер не загрузился — заставка (bs-img-fail) вместо значка битой картинки', !!cap && /bs-img-fail/.test(view.className));
+    }
+    // (12) «Поиск» — и в Подборках
+    {
+        const k = mkHome('podborki');
+        t('Подборки: есть раздел «Поиск» (открывает поиск Lampa)', !!k.byText('Поиск') && k.byText('Поиск')['data-bs-target'] === 'search');
+    }
+    // (7)(8)(9)(2)(3) раскладка: шрифт не меньше 20 px на 1920 (.9em от 22,8), точки вне 5% зоны, запас справа у ряда,
+    //     отступ над рядом — у панели, не в прокрутке; запас снизу у прокрутки (ряд у конца списка — тоже вверху)
+    t('шрифт: подпись и строка о фильме в афише — не меньше .9em (20 px на 1920)',
+        /\.bs-hero__label\{font-size:\.9em/.test(css) && /\.bs-hero__meta\{[^}]*font-size:\.9em/.test(css) && !/\.bs-hero__(label|meta)\{[^}]*font-size:\.[0-8]\d*em/.test(css));
+    t('точки афиши — вне 5% безопасной зоны справа', /\.bs-hero__dots\{[^}]*right:6%/.test(css));
+    t('ряд: запас справа (последняя карточка в фокусе не обрезана краем)', /\.bs-home \.items-line \.scroll--horizontal \.scroll__body:after\{content:"";[^}]*flex:0 0 2\.5em/.test(css));
+    t('над рядом в фокусе: отступ у панели, у прокрутки — 0 (в нём виднелся хвост прошлого ряда)',
+        /\.bs-home>\.scroll>\.scroll__content\{padding-top:0\}/.test(css) && /\.bs-home__panel\{padding-bottom:\.8em\}/.test(css) && /\.bs-line--above\{visibility:hidden\}/.test(css));
+    t('прокрутка: запас снизу 8em (ряд у конца списка — вверху; догрузка рядов ядром не ломается)', /\.bs-home>\.scroll>\.scroll__content>\.scroll__body\{padding-bottom:8em\}/.test(css));
+    t('низкая афиша: Кинозал и Витрина, без кнопок и описания', /\.bs-home--kinozal\.bs-home--compact \.bs-hero\{height:8em\}/.test(css) &&
+        /\.bs-home--vitrina\.bs-home--compact \.bs-hero\{height:6\.5em\}/.test(css) && /\.bs-home--compact [^{]*\.bs-hero__btns[^{]*\{display:none\}/.test(css));
+    t('раскладка (после правок): без blur и backdrop-filter', !/blur|backdrop-filter/.test(o.M._css()));
 }
 /* ---- loader.js / update.js: модуль «Стиль главной» на месте ---- */
 {

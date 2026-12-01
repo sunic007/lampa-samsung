@@ -50,8 +50,8 @@ const report = { time: new Date().toISOString(), ok: false, problems: [], warnin
 const fail = t => report.problems.push(t);
 const browser = await chromium.launch();
 
-async function newPage() {
-    const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'ru-RU' })).newPage();
+async function newPage(vw, vh) {
+    const page = await (await browser.newContext({ viewport: { width: vw || 1280, height: vh || 720 }, locale: 'ru-RU' })).newPage();
     // модули — из src/, а не опубликованные с jsDelivr
     await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); } catch (e) {} });
     page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
@@ -143,37 +143,63 @@ async function postersDeadMirror() {
 }
 
 // «Стиль главной» (bsstyle.js): холодный старт с каждым стилем — афиша и наши ряды на месте, класс на странице; пульт
-// (стрелки, как на ТВ): вверх с первого ряда — на панель. Поверх — «тема» стороннего плагина, которая увеличивает карточку
-// в фокусе (так на ТВ владельца, 2.4.12). Проверяем то, что видел владелец:
-//  (1) между афишей и рядом в фокусе нет пустой полосы (не больше 3em) и над рядом не торчат карточки соседнего ряда;
-//  (2) Кинозал и Витрина: в афише — карточка в фокусе (наши ряды и ряды Lampa); Кинозал: вверх с карточки на кнопки —
-//      афиша остаётся на ней («Смотреть» — для неё, а не для «Рекомендуем»);
-//  (3) увеличенная карточка в фокусе (с рамкой) не наезжает на название своего ряда.
+// (стрелки, как на ТВ). Поверх — «тема» стороннего плагина, которая увеличивает карточку в фокусе (так на ТВ владельца,
+// 2.4.12). Экран 1920×1080 и 1280×720. Проверяем то, что видел владелец и независимая проверка 2026-12-02:
+//  (1) между афишей и рядом в фокусе нет пустой полосы (не больше 3em) и над рядом не видно ни карточек, ни названий и
+//      годов соседнего ряда;
+//  (2) Кинозал и Витрина: в афише — карточка в фокусе; Кинозал: вверх с карточки на кнопки — афиша остаётся на ней;
+//  (3) увеличенная карточка в фокусе (с рамкой) не наезжает ни на название своего ряда, ни на название следующего;
+//  (4) ряд постеров в фокусе — карточка с названием и годом целиком на экране (снизу не обрезана);
+//  (5) последняя карточка ряда в фокусе не обрезана правым краем;
+//  (6) Кинозал: «Подробнее» для карточки из ряда открывает её (2.4.12: не открывал ничего), Назад — снова на «Подробнее»;
+//      Подборки и Витрина: раздел «Фильмы» → Назад — снова на разделе; вниз из шапки — на панель;
+//  (7) на 1920 текст панели не мельче 20 px; точки афиши — вне 5% зоны у правого края.
 // По умолчанию («Как в Lampa») класса и афиши нет — это проверяет основной запуск.
 const PLUGIN_SCALE = '.card.focus{-webkit-transform:scale(1.2)!important;transform:scale(1.2)!important}';
-async function homeStyle(style) {
-    const page = await newPage(), ctx = page.context(), name = 'стиль главной «' + style + '»';
+async function homeStyle(style, vw, vh) {
+    const page = await newPage(vw, vh), ctx = page.context(), name = 'стиль главной «' + style + '» ' + vw + '×' + vh;
     const look = () => page.evaluate(() => {
         const act = document.querySelector('.activity--active'), q = s => act && act.querySelector(s);
-        const foc = q('.selector.focus'), hero = q('.bs-hero'), inf = q('.bs-hero__info'), sc = q('.scroll');
-        const o = { ctrl: (Lampa.Controller.enabled() || {}).name, hero: ((q('.bs-hero__title') || {}).textContent || '').trim(), focused: '', row: '' };
+        const foc = document.querySelector('.selector.focus'), hero = q('.bs-hero'), inf = q('.bs-hero__info'), sc = q('.scroll'), panel = q('.bs-home__panel');
+        const o = { ctrl: (Lampa.Controller.enabled() || {}).name, comp: (Lampa.Activity.active() || {}).component,
+            hero: ((q('.bs-hero__title') || {}).textContent || '').trim(), focused: '', row: '' };
         if (!foc) return o;
         const t = foc.querySelector('.card__title, .card__promo-title');
         o.focused = (t ? t.textContent : foc.textContent).trim();
+        o.wide = foc.classList.contains('card--wide');
         const line = foc.closest('.items-line');
         if (!line || !hero || !inf || !sc) return o;
         const em = parseFloat(getComputedStyle(hero).fontSize), head = line.querySelector('.items-line__head') || line, ti = line.querySelector('.items-line__title');
-        const v = foc.querySelector('.card__view') || foc, vb = v.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+        const v = foc.querySelector('.card__view') || foc, vb = v.getBoundingClientRect(), sr = sc.getBoundingClientRect(), fr = foc.getBoundingClientRect();
         const ring = Math.max(0, -parseFloat(getComputedStyle(v, '::after').top) || 0) * (vb.height / (v.offsetHeight || vb.height));
         o.row = ti ? ti.textContent.trim() : '';
         o.gapEm = +((head.getBoundingClientRect().top - inf.getBoundingClientRect().bottom) / em).toFixed(1);
         o.overPx = ti ? Math.round(ti.getBoundingClientRect().bottom - (vb.top - ring)) : -1;
+        // низ карточки: рамка и текст под постером (название, год) — с увеличением темой
+        let bottom = vb.bottom + ring;
+        foc.querySelectorAll('.card__title, .card__age').forEach(e => { const r = e.getBoundingClientRect(); if (r.height && e.textContent.trim()) bottom = Math.max(bottom, r.bottom); });
+        o.bottomOut = Math.round(bottom - innerHeight);
+        o.rightOut = Math.round(Math.max(vb.right + ring, fr.right) - innerWidth);
+        const lines = [...act.querySelectorAll('.items-line')], next = lines[lines.indexOf(line) + 1], nt = next && next.querySelector('.items-line__title');
+        const ntr = nt && nt.getBoundingClientRect();
+        o.overNext = ntr && ntr.height && ntr.top < innerHeight ? Math.round(bottom - ntr.top) : -1;
         o.peek = 0;
-        act.querySelectorAll('.items-line').forEach(r => { if (r !== line) r.querySelectorAll('.card').forEach(c => { const b = c.getBoundingClientRect();
-            if (b.height && b.bottom > sr.top + 1 && b.top < line.getBoundingClientRect().top) o.peek = Math.max(o.peek, Math.round(b.bottom - sr.top)); }); });
+        const lt = line.getBoundingClientRect().top;
+        lines.forEach(r => { if (r !== line) r.querySelectorAll('.card, .card__title, .card__age, .card__promo-title, .items-line__title').forEach(c => { const b = c.getBoundingClientRect();
+            if (b.height && b.bottom > sr.top + 1 && b.top < lt - 1 && getComputedStyle(c).visibility !== 'hidden' && (c.classList.contains('card') || c.textContent.trim())) o.peek = Math.max(o.peek, Math.round(b.bottom - sr.top)); }); });
         return o;
     });
-    const key = async k => { await page.keyboard.press(k); await page.waitForTimeout(1000); return look(); };
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 1000); return look(); };
+    const check = (o, where) => {
+        if (!o.row) return;
+        if (!o.hero) fail(name + ': афиша пустая (' + where + ')');
+        if (style !== 'podborki' && o.hero !== o.focused) fail(name + ': в афише «' + o.hero + '», а в фокусе «' + o.focused + '» (' + o.row + ')');
+        if (o.gapEm > 3) fail(name + ': пустая полоса ' + o.gapEm + 'em между афишей и рядом «' + o.row + '» в фокусе');
+        if (o.peek > 0) fail(name + ': над рядом «' + o.row + '» видна полоска соседнего ряда — карточки, названия или годы (' + o.peek + ' px)');
+        if (o.overPx > 0) fail(name + ': увеличенная карточка в фокусе наезжает на название ряда «' + o.row + '» (' + o.overPx + ' px)');
+        if (o.overNext > 0) fail(name + ': увеличенная карточка в фокусе закрывает название следующего ряда под «' + o.row + '» (' + o.overNext + ' px)');
+        if (o.bottomOut > 0) fail(name + ': карточка в фокусе в ряду «' + o.row + '» обрезана снизу на ' + o.bottomOut + ' px (не видно названия или года)');
+    };
     try {
         await page.addInitScript(st => { try { if (!sessionStorage.getItem('bs_style_init')) { sessionStorage.setItem('bs_style_init', '1'); localStorage.setItem('bs_home_style', st); } } catch (e) {} }, style);
         await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
@@ -184,29 +210,77 @@ async function homeStyle(style) {
         const st = await page.evaluate(st => {
             const a = Lampa.Activity.active(), c = a && a.activity && a.activity.component;
             if (c && c.items && c.items[0]) c.items[0].toggle();
+            const act = document.querySelector('.activity--active'), fonts = [];
+            act.querySelectorAll('.bs-home__panel *').forEach(e => {
+                if (![...e.childNodes].some(x => x.nodeType === 3 && x.textContent.trim())) return;
+                const r = e.getBoundingClientRect();
+                if (!r.width) return;
+                fonts.push({ t: e.textContent.trim().slice(0, 20), px: +parseFloat(getComputedStyle(e).fontSize).toFixed(1) });
+            });
+            const d = act.querySelector('.bs-hero__dots i:last-child');
             return { body: document.body.className.split(/\s+/).indexOf('bs-style-' + st) >= 0, home: !!document.querySelector('.activity--active .bs-home--' + st + ' .bs-hero'),
-                rows: [...document.querySelectorAll('.activity--active .items-line__title')].map(e => e.textContent.trim()).slice(0, 3) };
+                rows: [...document.querySelectorAll('.activity--active .items-line__title')].map(e => e.textContent.trim()).slice(0, 3),
+                small: fonts.filter(f => f.px < 20 * innerWidth / 1920 - 0.05), dotsRight: d ? Math.round(d.getBoundingClientRect().right) : 0 };
         }, style);
-        report['homeStyle_' + style] = st;
+        const rep = report['homeStyle_' + style + '_' + vw] = st;
         if (!st.body || !st.home) return fail(name + ': нет класса или афиши (' + JSON.stringify(st) + ')');
         if (st.rows[0] !== 'Рекомендуем вам') report.warnings.push(name + ': первый ряд «' + st.rows[0] + '», а не «Рекомендуем вам» (TMDB не ответил?)');
+        if (st.small.length) fail(name + ': мелкий текст на панели (меньше 20 px на 1920): ' + st.small.map(f => '«' + f.t + '» ' + f.px + ' px').join(', '));
+        if (st.dotsRight > vw * 0.95) fail(name + ': точки афиши в 5% зоне у правого края (' + st.dotsRight + ' px из ' + vw + ')');
         const steps = [['ArrowRight', 'наш ряд'], ['ArrowDown', 'второй ряд'], ['ArrowDown', 'ряд Lampa'], ['ArrowRight', 'ряд Lampa']];
         const seen = [];
-        for (const [k, where] of steps) {
-            const o = await key(k);
-            seen.push(o);
-            if (!o.row) continue;
-            if (!o.hero) fail(name + ': афиша пустая (' + where + ')');
-            if (style !== 'podborki' && o.hero !== o.focused) fail(name + ': в афише «' + o.hero + '», а в фокусе «' + o.focused + '» (' + o.row + ')');
-            if (o.gapEm > 3) fail(name + ': пустая полоса ' + o.gapEm + 'em между афишей и рядом «' + o.row + '» в фокусе');
-            if (o.peek > 0) fail(name + ': над рядом «' + o.row + '» видна полоска карточек соседнего ряда (' + o.peek + ' px)');
-            if (o.overPx > 0) fail(name + ': увеличенная карточка в фокусе наезжает на название ряда «' + o.row + '» (' + o.overPx + ' px)');
+        for (const [k, where] of steps) { const o = await key(k); seen.push(o); check(o, where); }
+        // последняя карточка ряда — не обрезана справа
+        let o = seen[seen.length - 1], prev = '';
+        for (let i = 0; i < 30; i++) { o = await key('ArrowRight', 300); if (o.focused + o.rightOut === prev) break; prev = o.focused + o.rightOut; }
+        await page.waitForTimeout(600);
+        o = await look();
+        if (o.rightOut > 0) fail(name + ': последняя карточка ряда «' + o.row + '» в фокусе обрезана правым краем на ' + o.rightOut + ' px');
+        for (let i = 0; i < 30 && o.ctrl !== 'menu'; i++) o = await key('ArrowLeft', 200);
+        o = await key('ArrowRight', 600);
+        // вниз до ряда постеров (ряды Lampa «Огонь!», «Топ 100»): он целиком на экране
+        let posters = false;
+        for (let i = 0; i < 6 && !posters; i++) { o = await key('ArrowDown', 1300); check(o, 'вниз'); if (o.row && !o.wide) posters = true; }
+        if (!posters) report.warnings.push(name + ': не нашёлся ряд постеров — низ карточки постера не проверен');
+        for (let i = 0; i < 12 && o.ctrl !== 'bs_home_panel'; i++) o = await key('ArrowUp', 700);
+        rep.steps = seen.concat([o]);
+        if (o.ctrl !== 'bs_home_panel') return fail(name + ': вверх с первого ряда не попадает на панель (' + o.ctrl + ')');
+        if (style === 'kinozal') {
+            // с карточки вверх — на «Смотреть»; афиша — эта карточка; «Подробнее» открывает её; Назад — снова «Подробнее»
+            await key('ArrowDown', 900);
+            const c = await key('ArrowRight', 900);
+            o = await key('ArrowUp', 900);
+            if (o.hero !== c.focused) fail(name + ': вверх на кнопки — в афише «' + o.hero + '», а выбрана карточка «' + c.focused + '»');
+            o = await key('ArrowRight', 500);
+            o = await key('Enter', 3500);
+            if (o.comp !== 'full') fail(name + ': «Подробнее» для карточки «' + c.focused + '» ничего не открыл (на экране ' + o.comp + ')');
+            else {
+                const t = await page.evaluate(() => ((document.querySelector('.activity--active .full-start-new__title, .activity--active .full-start__title') || {}).textContent || '').trim());
+                if (t && t !== c.focused) fail(name + ': «Подробнее» открыл «' + t + '», а в афише «' + c.focused + '»');
+                o = await key('Backspace', 2500);
+                if (o.ctrl !== 'bs_home_panel' || o.focused !== 'Подробнее') fail(name + ': Назад из карточки — фокус на «' + o.focused + '» (' + o.ctrl + '), а не на «Подробнее»');
+            }
+        } else {
+            // раздел «Фильмы» → Назад — снова на разделе; вверх в шапку, вниз — снова на панель
+            for (let i = 0; i < 4; i++) {
+                const tab = await page.evaluate(() => /bs-tab/.test((document.querySelector('.selector.focus') || {}).className || ''));
+                if (tab) break;
+                o = await key('ArrowUp', 600);
+            }
+            for (let i = 0; i < 10 && o.focused !== 'Фильмы'; i++) o = await key('ArrowRight', 300);
+            if (o.focused !== 'Фильмы') fail(name + ': раздел «Фильмы» не найден на панели (' + o.focused + ')');
+            else {
+                o = await key('Enter', 3500);
+                if (o.comp === 'main') fail(name + ': раздел «Фильмы» ничего не открыл');
+                else {
+                    o = await key('Backspace', 2500);
+                    if (o.ctrl !== 'bs_home_panel' || o.focused !== 'Фильмы') fail(name + ': Назад из «Фильмов» — фокус на «' + o.focused + '» (' + o.ctrl + '), а не на разделе');
+                }
+            }
+            for (let i = 0; i < 4 && o.ctrl !== 'head'; i++) o = await key('ArrowUp', 600);
+            o = await key('ArrowDown', 900);
+            if (o.ctrl !== 'bs_home_panel') fail(name + ': вниз из шапки — мимо панели (' + o.ctrl + ' «' + o.focused + '»)');
         }
-        let o = seen[seen.length - 1];
-        for (let i = 0; i < 6 && o.ctrl !== 'bs_home_panel'; i++) o = await key('ArrowUp');
-        report['homeStyle_' + style].steps = seen.concat([o]);
-        if (o.ctrl !== 'bs_home_panel') fail(name + ': вверх с первого ряда не попадает на панель (' + o.ctrl + ')');
-        else if (style === 'kinozal' && o.hero !== seen[0].focused) fail(name + ': вверх на кнопки — в афише «' + o.hero + '», а выбрана карточка «' + seen[0].focused + '»');
     } finally {
         await ctx.close();
     }
@@ -272,7 +346,9 @@ try {
         if (!sk.patched) fail('наша обёртка bsfix.js не встала на экран источников Skaz');
         if (sk.missing.length) fail('в плагине Skaz нет функций, которыми пользуется наш код: ' + sk.missing.join(', '));
     }
-    for (const st of ['kinozal', 'podborki', 'vitrina']) { try { await homeStyle(st); } catch (e) { fail('стиль главной «' + st + '»: проверка упала: ' + e.message); } }
+    for (const st of ['kinozal', 'podborki', 'vitrina']) for (const [vw, vh] of [[1920, 1080], [1280, 720]]) {
+        try { await homeStyle(st, vw, vh); } catch (e) { fail('стиль главной «' + st + '» ' + vw + '×' + vh + ': проверка упала: ' + e.message); }
+    }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
 } catch (e) {
