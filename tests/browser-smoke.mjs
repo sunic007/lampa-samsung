@@ -27,7 +27,7 @@ const OURS = /\/(bs\w*|playerguard|skazauto|loader|update|polyfills)\.js/;
 const SKAZ_API = ['setDefaultQuality', 'find', 'getFileUrl', 'nextSource', 'switchSource', 'getChoice', 'saveChoice', 'requestParams',
     'seasonMemory', 'seasonIndexByMemory', 'uiSwitch', 'uiDraw', 'uiSourceMenu', 'sourceState', 'sourceOrder', 'doesNotAnswer', 'destroy'];
 const MODULES = ['BSUpdate', 'BSSkaz', 'BSGuard', 'BSFeatures', 'BSPlayer', 'BSRch', 'BSProbe', 'BSFix', 'BSSources', 'BSMenu',
-    'BSContinue', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
+    'BSContinue', 'BSStyle', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
 // запасные адреса постеров — из самого bsfeatures.js (IMG_ALT), чтобы проверка не расходилась с кодом
 const IMG_ALT_HOSTS = (() => {
     const m = /var IMG_ALT = \[([\s\S]*?)\],/.exec(fs.readFileSync(path.join(ROOT, 'bsfeatures.js'), 'utf8'));
@@ -142,6 +142,35 @@ async function postersDeadMirror() {
     }
 }
 
+// «Стиль главной» (bsstyle.js): холодный старт со стилем «Кинозал» — афиша и наши ряды на месте, класс на странице,
+// пульт: вверх с первого ряда — на кнопки афиши. По умолчанию («Как в Lampa») класса и афиши нет — это проверяет основной запуск.
+async function homeStyle() {
+    const page = await newPage(), ctx = page.context();
+    try {
+        await page.addInitScript(() => { try { if (!sessionStorage.getItem('bs_style_init')) { sessionStorage.setItem('bs_style_init', '1'); localStorage.setItem('bs_home_style', 'kinozal'); } } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push('стиль главной: карточки главной не появились за 90 с (TMDB/CUB не ответил?) — не проверено');
+        await page.waitForTimeout(4000);
+        const st = await page.evaluate(() => {
+            const a = Lampa.Activity.active(), c = a && a.activity && a.activity.component;
+            if (c && c.items && c.items[0]) c.items[0].toggle();
+            Lampa.Controller.move('up');
+            return { body: /\bbs-style-kinozal\b/.test(document.body.className), home: !!document.querySelector('.activity--active .bs-home--kinozal .bs-hero'),
+                title: ((document.querySelector('.activity--active .bs-hero__title') || {}).textContent || '').trim(),
+                rows: [...document.querySelectorAll('.activity--active .items-line__title')].map(e => e.textContent.trim()).slice(0, 3),
+                ctrl: (Lampa.Controller.enabled() || {}).name };
+        });
+        report.homeStyle = st;
+        if (!st.body || !st.home) return fail('стиль главной «Кинозал»: нет класса или афиши (' + JSON.stringify(st) + ')');
+        if (!st.title) fail('стиль главной «Кинозал»: афиша пустая');
+        if (st.ctrl !== 'bs_home_panel') fail('стиль главной «Кинозал»: вверх с первого ряда не попадает на афишу (' + st.ctrl + ')');
+        if (st.rows[0] !== 'Рекомендуем вам') report.warnings.push('стиль главной: первый ряд «' + st.rows[0] + '», а не «Рекомендуем вам» (TMDB не ответил?)');
+    } finally {
+        await ctx.close();
+    }
+}
+
 try {
     const page = await newPage();
     // отпечатки сторонних скриптов (Skaz, byskaz): изменились — видно в отчёте
@@ -202,6 +231,7 @@ try {
         if (!sk.patched) fail('наша обёртка bsfix.js не встала на экран источников Skaz');
         if (sk.missing.length) fail('в плагине Skaz нет функций, которыми пользуется наш код: ' + sk.missing.join(', '));
     }
+    try { await homeStyle(); } catch (e) { fail('стиль главной: проверка упала: ' + e.message); }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
 } catch (e) {

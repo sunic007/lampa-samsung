@@ -4868,7 +4868,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 14 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 15 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
@@ -5382,6 +5382,212 @@ async function serviceTests() {
     t('новые серии (bstg): отписались — нет', !!h && h.length === 0);
     h = hn(mk({ fav: [], store: {} }));
     t('новые серии (bstg): ничего нет — пусто', !!h && h.length === 0);
+}
+/* ---- bsstyle.js: «Стиль главной» — по умолчанию как в Lampa, стили включаются целиком или не включаются совсем ---- */
+{
+    // маленький jQuery для проверок: элементы с className; строковые селекторы — пустой набор (меню и шапки в тестах нет)
+    const wrap = (els) => {
+        const w = { length: els.length, els };
+        els.forEach((e, i) => { w[i] = e; });
+        const cls = e => (e.className || '').split(/\s+/).filter(Boolean);
+        w.addClass = c => { els.forEach(e => { const l = cls(e); c.split(/\s+/).forEach(x => { if (x && l.indexOf(x) < 0) l.push(x); }); e.className = l.join(' '); }); return w; };
+        w.removeClass = c => { els.forEach(e => { const rm = c.split(/\s+/); e.className = cls(e).filter(x => rm.indexOf(x) < 0).join(' '); }); return w; };
+        w.hasClass = c => els.some(e => cls(e).indexOf(c) >= 0);
+        w.toggleClass = (c, on) => (on ? w.addClass(c) : w.removeClass(c));
+        w.on = () => w; w.trigger = () => w; w.remove = () => w; w.first = () => wrap(els.slice(0, 1)); w.attr = () => w; w.insertAfter = () => w;
+        w.find = () => wrap([]); w.children = () => wrap([]); w.each = f => { els.forEach((e, i) => f.call(e, i, e)); return w; };
+        w.filter = () => wrap([]); w.not = () => w; w.text = () => '';
+        return w;
+    };
+    const $ = s => (typeof s === 'string' ? wrap([]) : Array.isArray(s) ? wrap(s) : wrap(s ? [s] : []));
+    $.trim = s => String(s).trim();
+    const mkStyle = (opt) => {
+        opt = opt || {};
+        const store = Object.assign({}, opt.store || {});
+        const calls = { follow: [], remove: [], rows: [], rowsRemoved: [], menu: 0, comp: [], push: [], toggles: [], reqs: [], noty: [], select: 0, settings: [], intervals: [] };
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const headEls = [];
+        const addHead = e => { e.parentNode = { removeChild: x => { const i = headEls.indexOf(x); if (i >= 0) headEls.splice(i, 1); } }; headEls.push(e); };
+        const document = { hidden: false, body: { className: 'platform--browser' }, head: { appendChild: addHead },
+            getElementById: id => headEls.find(e => e.id === id) || null, getElementsByTagName: () => [],
+            createElement: () => ({ style: {}, appendChild() {}, setAttribute() {}, parentNode: null }), createTextNode: x => ({ x }),
+            addEventListener() {}, removeEventListener() {} };
+        const MainMap = { Items: { onUp() {}, onAppend() {} }, Create: { onCreateAndAppend() {} } };
+        const snapMain = () => JSON.stringify(Object.keys(MainMap.Items)) + String(MainMap.Items.onUp) + String(MainMap.Items.onAppend);
+        const snap0 = snapMain();
+        const net = opt.net || (() => null);
+        function Reguest() { this.timeout = () => {}; this.silent = (u, ok, err) => { calls.reqs.push(u); const r = net(u); if (r) ok({ results: r }); else err(); }; }
+        const Lampa = opt.lampa === null ? undefined : Object.assign({
+            Listener: { follow: (n) => calls.follow.push(n), remove: (n) => calls.remove.push(n) },
+            Controller: { add() {}, toggle: n => calls.toggles.push(n), collectionSet() {}, collectionFocus() {}, listener: { follow() {}, remove() {} }, enabled: () => ({ name: 'content' }) },
+            Activity: { active: () => ({ component: 'main' }), push: o => calls.push.push(o), replace() {} },
+            ContentRows: { add: r => calls.rows.push(r), remove: r => calls.rowsRemoved.push(r) },
+            Maker: { map: n => (n === 'Main' ? MainMap : {}), make: (n, obj) => { const c = { obj, built: null, emptied: 0, mods: [], use(m) { this.mods.push(m); },
+                build(d) { this.built = d; }, empty() { this.emptied++; } }; return c; } },
+            Component: { add: (n) => calls.comp.push(n), get: () => undefined },
+            Menu: { addButton: () => { calls.menu++; return $([{}]); } },
+            SettingsApi: { addParam: p => calls.settings.push(p) },
+            TMDB: { api: p => 'https://tmdb/' + p, key: () => 'K' }, Reguest,
+            Favorite: { get: q => (opt.fav && opt.fav[q.type]) || [] },
+            Api: { img: (p, sz) => 'https://img/' + sz + p },
+            Noty: { show: x => calls.noty.push(x) }, Select: { show: () => { calls.select++; } }
+        }, opt.lampa || {});
+        const ctx = { console: { log() {} }, Date, Math, JSON, String, Object, Array, Number, parseInt, isNaN, Image: function () {},
+            setTimeout: () => 0, clearTimeout() {}, setInterval: f => { calls.intervals.push(f); return calls.intervals.length; }, clearInterval() {},
+            localStorage: ls, document, $, Navigator: { canmove: () => false, move() {} }, Lampa, BSContinue: opt.cont };
+        ctx.window = ctx; ctx.appready = opt.appready !== false;
+        vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsstyle.js'), 'utf8') + ';this.M=BSStyle;', ctx);
+        const tick = () => { calls.intervals.slice().forEach(f => f()); };
+        return { M: ctx.M, ctx, store, calls, document, headEls, snapMain, snap0, tick };
+    };
+    const card = (id, o) => Object.assign({ id, title: 'Фильм ' + id, poster_path: '/p' + id + '.jpg', backdrop_path: '/b' + id + '.jpg', release_date: '2026-01-01', vote_average: 7 }, o || {});
+    const many = (from, n) => Array.from({ length: n }, (_, i) => card(from + i));
+
+    // 1. «Как в Lampa» (по умолчанию, холодный старт): ничего не трогаем
+    let s = mkStyle();
+    s.tick(); s.M.start();
+    t('стиль главной: по умолчанию «Как в Lampa» — без класса, слушателей, рядов, стилей, пункта меню и запросов',
+        s.M.current() === 'lampa' && s.calls.intervals.length === 0 && !/bs-style/.test(s.document.body.className) && s.calls.follow.length === 0 &&
+        s.calls.rows.length === 0 && s.calls.menu === 0 && s.headEls.length === 0 && s.calls.reqs.length === 0 && !s.M._state.on);
+    t('стиль главной: по умолчанию ядро Lampa не тронуто (Maker.map(Main))', s.snapMain() === s.snap0);
+    const prm = s.calls.settings.find(p => p.param && p.param.name === 'bs_home_style');
+    t('стиль главной: пункт «Стиль главной» — выбор из 4, по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
+        Object.keys(prm.param.values).join() === 'lampa,kinozal,podborki,vitrina' && prm.param.values.lampa === 'Как в Lampa');
+    s = mkStyle({ store: { bs_home_style: 'что-то старое' } }); s.tick(); s.M.start();
+    t('стиль главной: непонятное значение — как в Lampa', s.M.current() === 'lampa' && s.calls.follow.length === 0);
+
+    // 2. Каждый стиль: класс и слушатели — по одному разу; «Как в Lampa» убирает всё
+    ['kinozal', 'podborki', 'vitrina'].forEach(st => {
+        const x = mkStyle({ store: { bs_home_style: st } });
+        x.tick(); x.M.start(); x.M.start(); x.M.apply(st);
+        const acts = x.calls.follow.filter(n => n === 'activity').length;
+        t('стиль главной «' + st + '»: класс bs-style-' + st + ', слушатель activity один, ряды по разу, стили один раз',
+            new RegExp('\\bbs-style-' + st + '\\b').test(x.document.body.className) && acts === 1 && x.calls.rows.length === 2 &&
+            x.headEls.filter(e => e.id === 'bs-style-css').length === 1 && x.M._state.on);
+        t('стиль главной «' + st + '»: «Продолжить просмотр» в меню — только у Кинозала', (x.calls.menu > 0) === (st === 'kinozal'));
+        t('стиль главной «' + st + '»: ядро не подменено (Maker.map(Main))', x.snapMain() === x.snap0);
+        x.M.apply('lampa');
+        t('стиль главной «' + st + '» → «Как в Lampa»: класс, стили, слушатель и ряды убраны',
+            !/bs-style/.test(x.document.body.className) && x.calls.remove.indexOf('activity') >= 0 && x.calls.rowsRemoved.length === 2 &&
+            x.headEls.length === 0 && !x.M._state.on);
+    });
+    const order = mkStyle({ store: { bs_home_style: 'kinozal' } }); order.tick(); order.M.start();
+    t('стиль главной: ряды — «Рекомендуем вам» первым, «Новинки месяца» вторым, только на главной',
+        order.calls.rows[0].title === 'Рекомендуем вам' && order.calls.rows[0].index === 0 && order.calls.rows[1].title === 'Новинки месяца' &&
+        order.calls.rows[1].index === 1 && order.calls.rows.every(r => r.screen.join() === 'main'));
+    const late = mkStyle({ store: { bs_home_style: 'vitrina' }, appready: false }); late.tick();
+    t('стиль главной: Lampa ещё не готова — ряды ждут события app ready (после рядов самой Lampa)', late.M._state.on && late.calls.rows.length === 0 && late.calls.follow.indexOf('app') >= 0);
+
+    // 3. Нет API ядра — обычная Lampa без ошибок
+    let thrown = false;
+    try {
+        const a = mkStyle({ store: { bs_home_style: 'kinozal' }, lampa: { Listener: { follow: undefined } } }); a.tick(); a.M.start();
+        t('стиль главной: нет Lampa.Listener — вид Lampa, класса нет', !/bs-style/.test(a.document.body.className) && !a.M._state.on && a.M._state.failed);
+        const b = mkStyle({ store: { bs_home_style: 'vitrina' }, lampa: { Controller: {} } }); b.tick(); b.M.start();
+        t('стиль главной: нет Lampa.Controller — вид Lampa, класса нет', !/bs-style/.test(b.document.body.className) && !b.M._state.on);
+        const c = mkStyle({ store: { bs_home_style: 'podborki' }, lampa: { ContentRows: undefined, Maker: undefined, Menu: undefined } }); c.tick(); c.M.start();
+        t('стиль главной: нет ContentRows/Maker — стиль без своих рядов, без ошибок', c.M._state.on && c.calls.rows.length === 0);
+        const d = mkStyle({ store: { bs_home_style: 'kinozal' } }); d.tick(); d.M.start();
+        d.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: { use() {}, html: {} } } } });   // нет scroll.minus
+        t('стиль главной: у главной нет нужного API — откат на вид Lampa (класс снят)', !/bs-style/.test(d.document.body.className) && !d.M._state.on);
+        const e = mkStyle({ store: { bs_home_style: 'kinozal' }, lampa: null }); e.tick();
+        t('стиль главной: Lampa ещё нет — ждём, ничего не ломаем', !e.M._state.on && !e.M._state.failed);
+    } catch (x) { thrown = x; }
+    t('стиль главной: без API ядра — без исключений' + (thrown ? ' (' + thrown.message + ')' : ''), !thrown);
+
+    // 4. Главная: наш модуль ставится один раз; стрелка вверх — как у Lampa, если панели нет
+    const g = mkStyle({ store: { bs_home_style: 'kinozal' } }); g.tick(); g.M.start();
+    const comp = { mods: [], use(m) { this.mods.push(m); }, html: {}, scroll: { minus() {} } };
+    g.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: comp } } });
+    g.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: comp } } });
+    g.M._onActivity({ type: 'init', component: 'category', object: { activity: { component: { use() { throw new Error('не наша'); } } } } });
+    t('главная (стиль): модуль добавлен один раз, другие экраны не трогаем', comp.mods.length === 1 && comp.__bsStyle === 'kinozal' && g.M._state.on);
+    const mod = comp.mods[0];
+    const toggled = [];
+    const c2 = { active: 2, items: [0, 1, 2].map(i => ({ toggle: () => toggled.push(i) })) };
+    mod.onlyUp.call(c2);
+    t('главная (стиль): вверх с третьего ряда — на второй, как в Lampa', c2.active === 1 && toggled.join() === '1');
+    mod.onDestroy();
+    c2.active = 0; mod.onlyUp.call(c2);
+    t('главная (стиль): вверх с первого ряда без панели — в шапку, как в Lampa', c2.active === 0 && g.calls.toggles.slice(-1)[0] === 'head');
+
+    // 5. Широкие карточки: копии, кеш Lampa не меняется; ряды людей и особые — как есть
+    const row = { title: 'Ряд', results: many(1, 5) };
+    const orig = row.results;
+    t('широкие карточки: обычный ряд с кадрами — стиль wide на копиях', g.M._widen(row) === true && row.results[0].params.style.name === 'wide' &&
+        row.results[0] !== orig[0] && !orig[0].params && row.results[0].title === 'Фильм 1');
+    t('широкие карточки: ряд людей, особых карточек или без кадров — не трогаем',
+        g.M._widen({ results: [{ id: 1, name: 'Актёр', profile_path: '/a.jpg' }] }) === false &&
+        g.M._widen({ results: many(1, 3).map(c => Object.assign(c, { params: { createInstance() {} } })) }) === false &&
+        g.M._widen({ results: many(1, 4).map(c => Object.assign(c, { backdrop_path: '' })) }) === false);
+    const inf = g.M._info(card(7, { genre_ids: [878], overview: 'Описание' }));
+    t('афиша: тип, год, жанр, рейтинг и кадр w780', inf.meta.join(' · ') === 'Фильм · 2026 · Фантастика · ★ 7.0' && inf.img === 'https://img/w780/b7.jpg' && inf.descr === 'Описание');
+
+    // 6. Ряды: новый человек (истории нет) — популярное; пустых рядов нет; второй запуск — из кеша без сети
+    const pop = many(100, 20), rec = many(200, 12), fresh = many(300, 15);
+    const answers = u => (/movie\/popular/.test(u) ? pop : /recommendations/.test(u) ? rec : /discover\/movie/.test(u) ? fresh : /now_playing/.test(u) ? many(400, 10) : /trending/.test(u) ? many(500, 10) : null);
+    const n = mkStyle({ store: { bs_home_style: 'kinozal' }, net: answers }); n.tick(); n.M.start();
+    let got = null;
+    n.M._recRow(r => { got = r; });
+    t('ряды: новый человек — «Рекомендуем вам» из популярного TMDB', !!got && got.length === 20 && got[0].id === 100 && n.calls.reqs.some(u => /movie\/popular\?api_key=K&language=ru/.test(u)));
+    t('ряды: карточки маленькие (для кеша), с постером, источник tmdb', got.every(c => c.poster_path && c.title && c.source === 'tmdb' && !('popularity' in c)));
+    const before = n.calls.reqs.length;
+    n.M._recRow(r => { got = r; });
+    t('ряды: второй запуск — из кеша (6 ч), без запросов', n.calls.reqs.length === before && got.length === 20);
+    let nw = null; n.M._newRow(r => { nw = r; });
+    t('ряды: «Новинки месяца» — фильмы за 30 дней по популярности', !!nw && nw.length === 15 &&
+        n.calls.reqs.some(u => /discover\/movie\?sort_by=popularity\.desc.*primary_release_date\.gte=\d{4}-\d\d-\d\d&primary_release_date\.lte=/.test(u)));
+    const few = mkStyle({ store: { bs_home_style: 'kinozal' }, net: u => (/discover/.test(u) ? many(1, 2) : /now_playing/.test(u) ? many(50, 9) : null) });
+    few.tick(); few.M.start(); few.M._newRow(r => { nw = r; });
+    t('ряды: новинок мало — «сейчас в кино»', nw.length === 9 && nw[0].id === 50);
+    let hs = mkStyle({ store: { bs_home_style: 'podborki' }, net: answers, fav: { history: [card(9), card(900, { name: 'Сериал', title: undefined })] } }); hs.tick(); hs.M.start();
+    hs.M._recRow(r => { got = r; });
+    t('ряды: есть история — рекомендации TMDB по последним (фильм и сериал), без них самих',
+        hs.calls.reqs.some(u => /movie\/9\/recommendations/.test(u)) && hs.calls.reqs.some(u => /tv\/900\/recommendations/.test(u)) &&
+        got[0].id === 200 && !got.some(c => c.id === 9) && got.length >= 8);
+    hs = mkStyle({ store: { bs_home_style: 'podborki' }, net: u => (/recommendations/.test(u) ? many(200, 3) : answers(u)), fav: { book: [card(9)] } }); hs.tick(); hs.M.start();
+    hs.M._recRow(r => { got = r; });
+    t('ряды: рекомендаций мало (по закладкам) — добор популярным, ряд полный', got.length === 20 && got[0].id === 200 && got[3].id === 100);
+    const dead = mkStyle({ store: { bs_home_style: 'vitrina' }, net: () => null }); dead.tick(); dead.M.start();
+    const rc = dead.M._rowCall(dead.M._recRow, 'Рекомендуем вам')({}, 'main');
+    let sent = null; rc(j => { sent = j; });
+    t('ряды: сети и кеша нет — пустой список (Lampa такой ряд не рисует), без ошибок', !!sent && Array.isArray(sent.results) && sent.results.length === 0);
+    t('ряды: на других экранах и в «Как в Lampa» — ряда нет', dead.M._rowCall(dead.M._recRow, 'x')({}, 'category') === undefined &&
+        (dead.M.apply('lampa'), dead.M._rowCall(dead.M._recRow, 'x')({}, 'main') === undefined));
+    const old = JSON.stringify({ popular: { t: Date.now() - 2 * 86400000, r: many(700, 5) } });
+    const st2 = mkStyle({ store: { bs_home_style: 'kinozal', bs_style_cache: old }, net: () => null }); st2.tick(); st2.M.start();
+    st2.M._recRow(r => { got = r; });
+    t('ряды: сети нет — прошлый список из кеша (до 7 дней)', got.length === 5 && got[0].id === 700);
+    const big = mkStyle({ store: { bs_home_style: 'kinozal' }, net: u => many(1, 20).map(c => Object.assign(c, { overview: 'x'.repeat(3000) })) }); big.tick(); big.M.start();
+    ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].forEach(k => big.M._recRow(() => {}));
+    big.M._trending(() => {}); big.M._newRow(() => {});
+    t('ряды: кеш маленький (описания обрезаны, не больше 8 списков)', (big.store.bs_style_cache || '').length < 80000 && Object.keys(JSON.parse(big.store.bs_style_cache)).length <= 8);
+
+    // 7. «Продолжить просмотр» — отдельный экран; пусто — подсказка
+    const cont = (list) => ({ _homeContinue: () => list });
+    const o = mkStyle({ store: { bs_home_style: 'kinozal' }, cont: cont([]) }); o.tick(); o.M.start();
+    o.M.openContinue();
+    t('продолжить: кнопка открывает свой экран (компонент bs_continue)', o.calls.comp.indexOf('bs_continue') >= 0 && o.calls.push.slice(-1)[0].component === 'bs_continue');
+    let cc = o.M._continueComponent({});
+    cc.mods.forEach(m => m.onCreate && m.onCreate.call(cc));
+    t('продолжить: записей нет — понятная подсказка, а не пустой экран', cc.emptied === 1 && cc.obj.params.empty.descr === 'Здесь появятся фильмы, которые вы начали смотреть');
+    const o2 = mkStyle({ store: { bs_home_style: 'podborki' }, cont: cont([card(1), card(2)]) }); o2.tick(); o2.M.start();
+    cc = o2.M._continueComponent({});
+    cc.mods.forEach(m => m.onCreate && m.onCreate.call(cc));
+    t('продолжить: записи bscontinue — сеткой карточек', cc.emptied === 0 && !!cc.built && cc.built.results.length === 2);
+    const o3 = mkStyle({ store: { bs_home_style: 'vitrina' }, cont: cont([]), lampa: { Maker: undefined } }); o3.tick(); o3.M.start();
+    t('продолжить: нет класса ядра и записей — подсказка уведомлением', o3.M.openContinue() === 'empty' && o3.calls.noty[0] === 'Здесь появятся фильмы, которые вы начали смотреть');
+}
+/* ---- loader.js / update.js: модуль «Стиль главной» на месте ---- */
+{
+    const L = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), U = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');
+    const lay = L.slice(L.indexOf('var BS_SETTINGS_LAYOUT'), L.indexOf('var BS_SETTINGS_HIDDEN'));
+    t('стиль главной: пункт в «Sunic Apps → Интерфейс»', /\['bs_iface', \[[^\]]*'bs_home_style'/.test(lay));
+    const local = (U.match(/var LOCAL = \[([^\]]*)\]/) || [])[1] || '';
+    t('стиль главной: bsstyle.js в списке модулей update.js — после bscontinue.js, до loader.js',
+        local.indexOf("'bsstyle.js'") > local.indexOf("'bscontinue.js'") && local.indexOf("'bsstyle.js'") < local.indexOf("'loader.js'"));
+    t('стиль главной: loader.js запускает BSStyle после BSContinue', L.indexOf('BSStyle.start()') > L.indexOf('BSContinue.start()'));
 }
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');

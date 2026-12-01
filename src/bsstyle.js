@@ -1,0 +1,962 @@
+/*
+ * «Стиль главной» — три вида главного экрана на выбор: «Кинозал», «Подборки», «Витрина». По умолчанию «Как в Lampa» —
+ * тогда этот модуль ничего не делает: ни класса на странице, ни стилей, ни слушателей, ни запросов, главная — обычная Lampa.
+ *
+ *  Что видит человек (все три стиля):
+ *   — сверху крупная афиша «Рекомендуем» — популярное за неделю (TMDB trending/all/week); листается только по пульту
+ *     (вправо с последней кнопки) или раз в 15 с, пока экран виден. В «Кинозале» и «Витрине», пока человек листает
+ *     ряды, афиша показывает карточку в фокусе;
+ *   — первые ряды: «Рекомендуем вам» (TMDB recommendations по 1–3 последним фильмам из истории и закладок Lampa; у нового
+ *     человека — популярное, TMDB movie/popular) и «Новинки месяца» (фильмы, вышедшие за 30 дней, по популярности); дальше —
+ *     ряды самой Lampa как есть. Пустых рядов и пустой афиши не бывает: нет ответа — запасной список или ряда нет;
+ *   — «Продолжить просмотр» — отдельная кнопка (пункт бокового меню в «Кинозале», раздел сверху в «Подборках» и «Витрине»):
+ *     экран с начатыми фильмами и сериалами Sunic Apps (bscontinue.js), пусто — понятная подсказка.
+ *  Ответы TMDB храним 6 часов (bs_style_cache, маленький) — второй запуск без ожидания; нет сети — старые (до 7 дней).
+ *
+ *  Как сделано. Только родными средствами ядра Lampa 3.x, без подмены его функций:
+ *   — главная — компонент 'main' (класс Main: модули Items/Create/Next…, Emit.use). Lampa шлёт событие 'activity' с type
+ *     'init' ДО create() компонента — в этот момент добавляем ему свой модуль через comp.use({...}): onCreate (панель
+ *     над рядами; высоту рядов ядро считает само — scroll.minus(панель)), onInstance (ряд → его карточки), onBuild,
+ *     onEmpty, onDestroy и onlyUp (стрелка вверх с первого ряда — на нашу панель, а не сразу в шапку);
+ *   — ряды — Lampa.ContentRows (как ряды самой Lampa и bscontinue.js), запросы — Lampa.TMDB.api/key + Lampa.Reguest;
+ *   — фокус карточки — событие ряда 'active' (Items: hover:focus → emit('active', карточка, данные)) — так же его
+ *     слушает сама главная; для всех видов карточек, в том числе чужих;
+ *   — широкие карточки — родной стиль карточки ядра params.style = {name: 'wide'} (картинка backdrop w780), как ряды
+ *     «В высоком качестве» самой Lampa; данные ряда копируем, кеш Lampa не меняем;
+ *   — экран «Продолжить просмотр» — родной класс ядра 'Category' (Lampa.Maker.make), сетка карточек как в разделах;
+ *   — пульт — только Lampa.Controller и Navigator (как в шапке и меню Lampa): вверх/вниз/влево/вправо/ОК/Назад;
+ *   — кнопки разделов сверху нажимают СУЩЕСТВУЮЩИЕ пункты бокового меню ('hover:enter', как пульт), пункты меню не
+ *     переименовываем и не убираем (их ищут по тексту bsfeatures.js, bsmenu.js, bstv.js). Нет пункта — нет кнопки.
+ *  Чего не делаем: не меняем настройки Lampa (размер, фон), не трогаем карточку фильма, нет setInterval и
+ *  MutationObserver; кадр афиши — одна загрузка через 300 мс после остановки фокуса (листание не грузит десятки).
+ *  Что-то из API ядра пропало или упало — пишем в журнал и возвращаем обычный вид Lampa (класс снимаем).
+ *  Меняется стиль в настройках — главная перестраивается, как только закрыли настройки (Activity.replace()).
+ *
+ *  Всё здесь — свой код (MIT). Раскладка — по макетам владельца (Кинозал, Подборки, Витрина).
+ */
+var BSStyle = (function () {
+    var KEY = 'bs_home_style';
+    var STYLES = { lampa: 'Как в Lampa', kinozal: 'Кинозал', podborki: 'Подборки', vitrina: 'Витрина' };
+    var ORDER = ['lampa', 'kinozal', 'podborki', 'vitrina'];
+    var CSS_ID = 'bs-style-css', PANEL_CTRL = 'bs_home_panel', IMG_DELAY = 300, ROTATE_MS = 15000;
+    var CONT_COMP = 'bs_continue', CONT_TITLE = 'Продолжить просмотр', CONT_EMPTY = 'Здесь появятся фильмы, которые вы начали смотреть';
+
+    function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+    function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
+    function log(a, b) { try { console.log('BS style', a, b === undefined ? '' : b); } catch (e) {} }
+    function isArr(a) { return Object.prototype.toString.call(a) === '[object Array]'; }
+    function fn(o, k) { return !!o && typeof o[k] === 'function'; }
+    function isTv(c) { return !!(c && (c.name || c.original_name || c.first_air_date || c.number_of_seasons || c.media_type === 'tv')); }
+
+    /** Выбранный стиль; неизвестное значение — «Как в Lampa». */
+    function current() {
+        var v = lsGet(KEY);
+        if (v && v.charAt(0) === '"') v = v.slice(1, -1);       // Lampa.Storage может записать строку в кавычках
+        return STYLES.hasOwnProperty(v) ? v : 'lampa';
+    }
+
+    var state = { style: 'lampa', on: false, failed: false, follow: null, rebuild: null, rows: null, appFollow: null };
+
+    /* ---------- что нужно от ядра ---------- */
+
+    /** Чего не хватает в Lampa для стилей ('' — всё есть). */
+    function missing() {
+        var L = window.Lampa;
+        if (!L) return 'Lampa';
+        if (!L.Listener || !fn(L.Listener, 'follow') || !fn(L.Listener, 'remove')) return 'Listener';
+        if (!L.Controller || !fn(L.Controller, 'add') || !fn(L.Controller, 'toggle') || !fn(L.Controller, 'collectionSet') || !fn(L.Controller, 'collectionFocus')) return 'Controller';
+        if (!L.Activity || !fn(L.Activity, 'active')) return 'Activity';
+        if (!window.Navigator || !fn(window.Navigator, 'canmove') || !fn(window.Navigator, 'move')) return 'Navigator';
+        if (typeof window.$ !== 'function') return 'jQuery';
+        return '';
+    }
+
+    /* ---------- включить / выключить ---------- */
+
+    function bodyClass(style, on) {
+        try {
+            var b = document.body;
+            if (!b) return;
+            for (var i = 0; i < ORDER.length; i++) $(b).removeClass('bs-style-' + ORDER[i]);
+            if (on && style !== 'lampa') $(b).addClass('bs-style-' + style);
+        } catch (e) {}
+    }
+
+    function addCss() {
+        if (document.getElementById(CSS_ID)) return;
+        var s = document.createElement('style');
+        s.id = CSS_ID;
+        s.type = 'text/css';
+        s.appendChild(document.createTextNode(CSS));
+        (document.head || document.getElementsByTagName('head')[0] || document.body).appendChild(s);
+    }
+    function removeCss() { var s = document.getElementById(CSS_ID); if (s && s.parentNode) s.parentNode.removeChild(s); }
+
+    /** Включить стиль: класс на body, стили и один слушатель 'activity'. false — не получилось (вид Lampa). */
+    function install(style) {
+        if (style === 'lampa' || !STYLES.hasOwnProperty(style)) { uninstall(); return false; }
+        if (state.failed) return false;
+        var miss = missing();
+        if (miss) return fallback('нет ' + miss);
+        try {
+            state.style = style;
+            if (!state.follow) {
+                state.follow = function (e) { onActivity(e); };
+                Lampa.Listener.follow('activity', state.follow);
+            }
+            addCss();
+            bodyClass(style, true);
+            state.on = true;
+            return true;
+        } catch (e) { return fallback(e && e.message); }
+    }
+
+    /** Выключить всё: класс, стили, слушатели, наши ряды и пункт меню. Нарисованная главная перестроится при выходе
+     *  из настроек. */
+    function uninstall() {
+        try { if (state.follow && window.Lampa && Lampa.Listener && fn(Lampa.Listener, 'remove')) Lampa.Listener.remove('activity', state.follow); } catch (e) {}
+        try { if (state.appFollow && window.Lampa && Lampa.Listener && fn(Lampa.Listener, 'remove')) Lampa.Listener.remove('app', state.appFollow); } catch (e) {}
+        state.follow = state.appFollow = null;
+        state.on = false;
+        state.style = 'lampa';
+        bodyClass('', false);
+        try { removeCss(); } catch (e) {}
+        removeRows();
+        menuButton(false);
+    }
+
+    /** Не вышло — обычный вид Lampa до перезапуска (настройку человека не меняем). */
+    function fallback(why) {
+        log('вид Lampa:', why || 'ошибка');
+        uninstall();
+        state.failed = true;
+        return false;
+    }
+
+    /** То, что можно сделать только с готовой Lampa: ряды на главной и пункт меню «Продолжить просмотр» (Кинозал). */
+    function extras() {
+        if (!state.on) return;
+        try { addRows(); } catch (e) { log('ряды', e && e.message); }
+        try { menuButton(state.style === 'kinozal'); } catch (e) { log('меню', e && e.message); }
+    }
+
+    function onActivity(e) {
+        if (!e || e.type !== 'init' || e.component !== 'main' || !state.on) return;
+        try {
+            var comp = e.object && e.object.activity && e.object.activity.component;
+            decorate(comp, state.style);
+        } catch (x) { fallback('главная: ' + (x && x.message)); }
+    }
+
+    /* ---------- данные TMDB: кеш 6 ч ---------- */
+
+    var CACHE_KEY = 'bs_style_cache', FRESH = 6 * 3600000, STALE = 7 * 86400000, CACHE_MAX = 8, NET_MS = 6000, LIST_MAX = 20;
+    var CARD_FIELDS = ['id', 'title', 'name', 'original_title', 'original_name', 'poster_path', 'backdrop_path', 'release_date',
+        'first_air_date', 'vote_average', 'genre_ids', 'original_language'];
+
+    function cacheAll() {
+        var o = null;
+        try { o = JSON.parse(lsGet(CACHE_KEY) || 'null'); } catch (e) {}
+        return o && typeof o === 'object' && !isArr(o) ? o : {};
+    }
+    /** Список из кеша: fresh — только свежий (6 ч), иначе — не старше недели. null — нет. */
+    function cacheGet(k, fresh, now) {
+        var e = cacheAll()[k], age;
+        if (!e || !isArr(e.r)) return null;
+        age = (now || Date.now()) - (+e.t || 0);
+        if (age < 0 || age > (fresh ? FRESH : STALE)) return null;
+        return e.r;
+    }
+    function cachePut(k, r) {
+        var all = cacheAll(), keys;
+        all[k] = { t: Date.now(), r: r };
+        keys = Object.keys(all).sort(function (a, b) { return (+all[b].t || 0) - (+all[a].t || 0); });
+        for (var i = CACHE_MAX; i < keys.length; i++) delete all[keys[i]];
+        lsSet(CACHE_KEY, JSON.stringify(all));
+    }
+
+    /** Карточка из ответа TMDB — только нужные поля (кеш маленький); люди и взрослое — нет. */
+    function slim(x) {
+        if (!x || typeof x !== 'object' || !(x.id > 0) || x.adult || x.media_type === 'person' || !(x.title || x.name) || !x.poster_path) return null;
+        var c = { source: 'tmdb' };
+        for (var i = 0; i < CARD_FIELDS.length; i++) if (x[CARD_FIELDS[i]] !== undefined && x[CARD_FIELDS[i]] !== null) c[CARD_FIELDS[i]] = x[CARD_FIELDS[i]];
+        if (x.overview) c.overview = String(x.overview).slice(0, 400);
+        if (x.media_type === 'tv' && !c.name) c.name = c.title;
+        return c;
+    }
+    function slimAll(list) {
+        var out = [], have = {}, c;
+        for (var i = 0; i < (list || []).length && out.length < LIST_MAX; i++) {
+            c = slim(list[i]);
+            if (!c || have[(isTv(c) ? 't' : 'm') + c.id]) continue;
+            have[(isTv(c) ? 't' : 'm') + c.id] = 1;
+            out.push(c);
+        }
+        return out;
+    }
+
+    /** Запрос к TMDB родными средствами Lampa: ok(results[]) / err(). */
+    function tmdb(path, ok, err) {
+        var L = window.Lampa;
+        if (!L || !L.TMDB || !fn(L.TMDB, 'api') || !fn(L.TMDB, 'key') || typeof L.Reguest !== 'function') return err();
+        var url = L.TMDB.api(path + (path.indexOf('?') < 0 ? '?' : '&') + 'api_key=' + L.TMDB.key() + '&language=ru');
+        var net = new L.Reguest();
+        if (fn(net, 'timeout')) net.timeout(NET_MS);
+        net.silent(url, function (j) { ok(j && isArr(j.results) ? j.results : []); }, function () { err(); });
+    }
+
+    /** Список по ключу: свежий кеш — сразу; иначе сеть; нет ответа — старый кеш или []. cb зовётся ровно один раз. */
+    function list(k, path, cb) {
+        var fresh = cacheGet(k, true), done = false, timer = 0;
+        if (fresh) return cb(fresh);
+        var fin = function (r) { if (done) return; done = true; clearTimeout(timer); cb(r); };
+        var stale = function () { fin(cacheGet(k, false) || []); };
+        timer = setTimeout(stale, NET_MS + 1500);
+        try {
+            tmdb(path, function (res) {
+                var r = slimAll(res);
+                if (r.length) { cachePut(k, r); fin(r); } else stale();
+            }, stale);
+        } catch (e) { stale(); }
+    }
+
+    function day(off) {
+        var d = new Date(Date.now() + off * 86400000), m = d.getMonth() + 1, dd = d.getDate();
+        return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd;
+    }
+
+    function popular(cb) { list('popular', 'movie/popular', cb); }
+    function trending(cb) { list('trend', 'trending/all/week', cb); }
+
+    /** Новинки месяца: фильмы, вышедшие за 30 дней, по популярности; мало — «сейчас в кино». */
+    function newRow(cb) {
+        list('new', 'discover/movie?sort_by=popularity.desc&include_adult=false&vote_count.gte=3&primary_release_date.gte=' + day(-30) +
+            '&primary_release_date.lte=' + day(0), function (r) {
+            if (r.length >= 6) return cb(r);
+            list('now', 'movie/now_playing', function (n) { cb(n.length > r.length ? n : r); });
+        });
+    }
+
+    /** От чего рекомендовать: 1–3 последних из истории Lampa, потом закладки (смотрю, нравится, позже). */
+    function seeds() {
+        var out = [], have = {}, F = window.Lampa && Lampa.Favorite, types = ['history', 'book', 'like', 'wath'];
+        if (!F || !fn(F, 'get')) return out;
+        for (var t = 0; t < types.length && out.length < 3; t++) {
+            var l = [];
+            try { l = F.get({ type: types[t] }) || []; } catch (e) {}
+            for (var i = 0; i < l.length && out.length < 3; i++) {
+                var c = l[i];
+                if (!c || !(c.id > 0) || (c.source && c.source !== 'tmdb' && c.source !== 'cub')) continue;
+                var k = (isTv(c) ? 't' : 'm') + c.id;
+                if (have[k]) continue;
+                have[k] = 1;
+                out.push({ id: c.id, tv: isTv(c) });
+            }
+        }
+        return out;
+    }
+    function historyIds() {
+        var ids = {};
+        try { (Lampa.Favorite.get({ type: 'history' }) || []).forEach(function (c) { if (c && c.id) ids[(isTv(c) ? 't' : 'm') + c.id] = 1; }); } catch (e) {}
+        return ids;
+    }
+
+    /** «Рекомендуем вам»: рекомендации TMDB по 1–3 последним; новый человек или мало — популярное. */
+    function recRow(cb) {
+        var s = seeds();
+        if (!s.length) return popular(cb);
+        var got = [], left = s.length;
+        s.forEach(function (x, n) {
+            list('rec:' + (x.tv ? 't' : 'm') + x.id, (x.tv ? 'tv/' : 'movie/') + x.id + '/recommendations', function (r) {
+                got[n] = r;
+                if (--left) return;
+                var seen = historyIds(), out = [], have = {}, i, j, c, k;
+                for (i = 0; i < s.length; i++) seen[(s[i].tv ? 't' : 'm') + s[i].id] = 1;
+                for (j = 0; j < LIST_MAX; j++) for (i = 0; i < got.length; i++) {      // по очереди из каждого списка
+                    c = got[i] && got[i][j];
+                    if (!c) continue;
+                    k = (isTv(c) ? 't' : 'm') + c.id;
+                    if (seen[k] || have[k]) continue;
+                    have[k] = 1;
+                    out.push(c);
+                }
+                if (out.length >= 8) return cb(out.slice(0, LIST_MAX));
+                popular(function (p) {
+                    for (i = 0; i < p.length && out.length < LIST_MAX; i++) {
+                        k = (isTv(p[i]) ? 't' : 'm') + p[i].id;
+                        if (!have[k] && !seen[k]) { have[k] = 1; out.push(p[i]); }
+                    }
+                    cb(out);
+                });
+            });
+        });
+    }
+
+    /* ---------- ряды на главной (Lampa.ContentRows) ---------- */
+
+    var ROW_REC = 'Рекомендуем вам', ROW_NEW = 'Новинки месяца';
+    function rowCall(load, title) {
+        return function (params, screen) {
+            if (!state.on || screen !== 'main') return;
+            return function (call) {
+                var done = false;
+                var fin = function (r) {
+                    if (done) return;
+                    done = true;
+                    call({ results: isArr(r) ? r.slice(0, LIST_MAX) : [], title: title });   // пустой ряд Lampa сама не рисует
+                };
+                setTimeout(function () { fin([]); }, NET_MS + 2000);   // главная не ждёт нас дольше 8 с (холодный старт без сети)
+                try { load(fin); } catch (e) { log('ряд', e && e.message); fin([]); }
+            };
+        };
+    }
+    /** Зарегистрировать наши ряды (один раз). Порядок: «Рекомендуем вам», «Новинки месяца», дальше ряды Lampa. */
+    function addRows() {
+        if (state.rows) return true;
+        var CR = window.Lampa && Lampa.ContentRows;
+        if (!CR || !fn(CR, 'add')) return false;
+        state.rows = [
+            { name: 'bs_style_rec', title: ROW_REC, index: 0, screen: ['main'], call: rowCall(recRow, ROW_REC) },
+            { name: 'bs_style_new', title: ROW_NEW, index: 1, screen: ['main'], call: rowCall(newRow, ROW_NEW) }
+        ];
+        for (var i = 0; i < state.rows.length; i++) CR.add(state.rows[i]);
+        return true;
+    }
+    function removeRows() {
+        if (!state.rows) return;
+        try { for (var i = 0; i < state.rows.length; i++) Lampa.ContentRows.remove(state.rows[i]); } catch (e) {}
+        state.rows = null;
+    }
+
+    /* ---------- «Продолжить просмотр»: отдельный экран ---------- */
+
+    var CONT_ICON = '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M10 8.5v7l5.5-3.5z" fill="currentColor"/></svg>';
+
+    /** Карточки начатого — записи bscontinue.js (ОК продолжает с места). */
+    function continueCards() {
+        try { return window.BSContinue && fn(BSContinue, '_homeContinue') ? BSContinue._homeContinue() || [] : []; } catch (e) { return []; }
+    }
+    /** Экран: сетка карточек родным классом ядра 'Category'; пусто — подсказка. */
+    function continueComponent(object) {
+        var cards = continueCards();
+        object.params = object.params || {};
+        object.params.empty = { title: CONT_TITLE, descr: CONT_EMPTY };
+        var comp = Lampa.Maker.make('Category', object);
+        comp.use({
+            onCreate: function () {
+                if (cards.length) this.build({ results: cards, total_pages: 1 }); else this.empty();
+            },
+            onInstance: function (item, data) {
+                if (item && fn(item, 'use')) item.use({
+                    onFocus: function () { try { Lampa.Background.change(Lampa.Utils.cardImgBackground(data)); } catch (e) {} }
+                });
+            }
+        });
+        return comp;
+    }
+    function registerContinue() {
+        var L = window.Lampa;
+        if (!L || !L.Component || !fn(L.Component, 'add') || !L.Maker || !fn(L.Maker, 'make')) return false;
+        if (!fn(L.Component, 'get') || L.Component.get(CONT_COMP) !== continueComponent) L.Component.add(CONT_COMP, continueComponent);
+        return true;
+    }
+    /** Открыть «Продолжить просмотр»; нет класса ядра — простой список; пусто — подсказка. */
+    function openContinue() {
+        if (registerContinue()) return Lampa.Activity.push({ url: '', title: CONT_TITLE, component: CONT_COMP, page: 1 });
+        var cards = continueCards();
+        if (!cards.length || !Lampa.Select) { try { Lampa.Noty.show(CONT_EMPTY); } catch (e) {} return 'empty'; }
+        Lampa.Select.show({
+            title: CONT_TITLE,
+            items: cards.map(function (c) { return { title: c.title || c.name || '', subtitle: c.bs_label || '', card: c }; }),
+            onSelect: function (a) { try { a.card.params.emit.onlyEnter(); } catch (e) {} },
+            onBack: function () { Lampa.Controller.toggle('content'); }
+        });
+        return 'select';
+    }
+    function menuButton(on) {
+        try {
+            var have = $('.menu [data-action="' + CONT_COMP + '"]');
+            if (!on) { have.remove(); return; }
+            if (have.length || !window.Lampa || !Lampa.Menu || !fn(Lampa.Menu, 'addButton')) return;
+            var el = Lampa.Menu.addButton(CONT_ICON, CONT_TITLE, openContinue);
+            el.attr('data-action', CONT_COMP);
+            var main = $('.menu .menu__list:eq(0) [data-action="main"]');
+            if (main.length) el.insertAfter(main);
+        } catch (e) {}
+    }
+
+    /* ---------- главная ---------- */
+
+    /** Добавить главной наш модуль. Бросает исключение, если у компонента нет нужного. */
+    function decorate(comp, style) {
+        if (!comp || !fn(comp, 'use') || !comp.html || !comp.scroll || !fn(comp.scroll, 'minus')) throw new Error('у главной нет use/html/scroll.minus');
+        if (comp.__bsStyle) return;
+        comp.__bsStyle = style;
+        comp.use(homeModule(comp, style));
+    }
+
+    var TABS = {
+        podborki: [['Для вас', 'home'], [CONT_TITLE, 'continue'], ['Фильмы', 'a:movie'], ['Сериалы', 'a:tv'], ['Мультики', 'kids'], ['ТВ-каналы', 't:Телеканалы'], ['Моё', 'a:favorite']],
+        vitrina: [['Главная', 'home'], ['Продолжить', 'continue'], ['Фильмы', 'a:movie'], ['Сериалы', 'a:tv'], ['Мультики', 'kids'], ['Поиск', 'search']]
+    };
+
+    /** Существующий пункт меню (или кнопка шапки) для кнопки раздела; пустой набор — такого нет. */
+    function target(t) {
+        try {
+            if (t === 'search') return $('.head .open--search').first();
+            if (t === 'kids') {
+                var k = $('.menu .menu__item[data-action="bs_kids"]').first();   // «Мультики» Sunic Apps (bsmenu.js)
+                return k.length ? k : $('.menu .menu__item[data-action="cartoon"]').first();
+            }
+            if (t.indexOf('a:') === 0) return $('.menu .menu__item[data-action="' + t.slice(2) + '"]').first();
+            if (t.indexOf('t:') === 0) {
+                var name = t.slice(2);
+                return $('.menu .menu__item').filter(function () { return $.trim($(this).find('.menu__text').text()) === name; }).first();
+            }
+        } catch (e) {}
+        return $([]);
+    }
+
+    var GENRES = { 28: 'Боевик', 12: 'Приключения', 16: 'Мультфильм', 35: 'Комедия', 80: 'Криминал', 99: 'Документальный', 18: 'Драма',
+        10751: 'Семейный', 14: 'Фэнтези', 36: 'История', 27: 'Ужасы', 10402: 'Музыка', 9648: 'Детектив', 10749: 'Мелодрама',
+        878: 'Фантастика', 10770: 'Телефильм', 53: 'Триллер', 10752: 'Военный', 37: 'Вестерн', 10759: 'Боевик', 10762: 'Детский',
+        10764: 'Реалити-шоу', 10765: 'Фантастика', 10766: 'Мыльная опера', 10767: 'Ток-шоу', 10768: 'Военный' };
+
+    /** Что показать о карточке: {title, meta[], descr, img}. null — не карточка фильма. */
+    function info(el) {
+        if (!el || typeof el !== 'object') return null;
+        var d = el;
+        if (!d.title && !d.name && d.card && typeof d.card === 'object') d = d.card;   // серия из расписания — её сериал
+        var title = d.title || d.name || '';
+        if (!title) return null;
+        var tv = isTv(d);
+        var year = String(d.release_date || d.first_air_date || '').slice(0, 4);
+        var g = isArr(d.genre_ids) && d.genre_ids.length ? GENRES[d.genre_ids[0]] : (isArr(d.genres) && d.genres[0] && d.genres[0].name) || '';
+        var meta = [tv ? 'Сериал' : 'Фильм'];
+        if (/^\d{4}$/.test(year)) meta.push(year);
+        if (g) meta.push(g);
+        if (+d.vote_average > 0) meta.push('★ ' + (+d.vote_average).toFixed(1));
+        var img = '';
+        try {
+            if (d.backdrop_path) img = Lampa.Api.img(d.backdrop_path, 'w780');
+            else if (d.poster_path) img = Lampa.Api.img(d.poster_path, 'w500');
+            else if (typeof d.background_image === 'string') img = d.background_image;
+        } catch (e) {}
+        return { title: String(title), meta: meta, descr: String(d.overview || d.description || ''), img: img || '', card: d, tv: tv };
+    }
+
+    /** Ряд обычных карточек фильмов, у большинства есть кадр (backdrop) — показать широкими (родной стиль 'wide'). */
+    function widen(data) {
+        if (!data || !isArr(data.results) || !data.results.length || data.bs_wide) return false;
+        if (data.line_type || data.cardClass || (data.params && (data.params.createInstance || data.params.module))) return false;
+        var r, i, has = 0;
+        for (i = 0; i < data.results.length; i++) {
+            r = data.results[i];
+            if (!r || typeof r !== 'object' || r.profile_path || !(r.title || r.name)) return false;
+            if (r.params && (r.params.createInstance || r.params.module || (r.params.style && r.params.style.name && r.params.style.name !== 'default'))) return false;
+            if (r.backdrop_path) has++;
+        }
+        if (has < data.results.length * 0.7) return false;
+        // копии: данные главной Lampa держит в кеше — после смены стиля ряды должны быть прежними
+        data.results = data.results.map(function (x) {
+            var c = {}, p = {}, k;
+            for (k in x) if (Object.prototype.hasOwnProperty.call(x, k)) c[k] = x[k];
+            if (x.params) for (k in x.params) if (Object.prototype.hasOwnProperty.call(x.params, k)) p[k] = x.params[k];
+            p.style = { name: 'wide' };
+            c.params = p;
+            return c;
+        });
+        data.bs_wide = true;
+        return true;
+    }
+
+    /* «Смотреть» с главной: когда карточка откроется — нажать на ней «Смотреть» Sunic Apps (bsmenu.js, .bs-watch) или
+     * «Онлайн», как это делает «▶️ Смотреть» из бота (bstg.js). Слушатель — на одну карточку и не дольше минуты. */
+    var watching = null;
+    function watchFor(id) {
+        var L = window.Lampa;
+        if (!L || !L.Listener || !fn(L.Listener, 'follow')) return;
+        if (watching) watching.stop();
+        var w = { id: id }, t = 0;
+        w.stop = function () { try { L.Listener.remove('full', w.f); } catch (x) {} clearTimeout(t); if (watching === w) watching = null; };
+        w.f = function (e) {
+            if (!e || (e.type !== 'complite' && e.type !== 'complete') || !e.body) return;
+            var card = (e.data && e.data.movie) || (e.object && e.object.card);
+            w.stop();
+            if (!card || card.id != id) return;
+            var tries = 0;
+            (function press() {
+                var b = e.body.find('.bs-watch').first();
+                if (!b.length) e.body.find('.full-start__button').each(function () {
+                    var x = $(this);
+                    if (!b.length && (x.hasClass('lampac--button') || /^(Онлайн|Online)$/i.test($.trim(x.text())))) b = x;
+                });
+                if (b.length) return b.trigger('hover:enter');
+                if (++tries < 20) setTimeout(press, 300);
+            })();
+        };
+        t = setTimeout(w.stop, 60000);
+        watching = w;
+        L.Listener.follow('full', w.f);
+    }
+
+    function homeModule(comp, style) {
+        var h = { panel: null, hero: null, layers: [], front: 0, timer: 0, rot: 0, want: '', loader: null,
+            data: null, el: null, lastPanel: null, dead: false, featured: [], fi: 0, mode: 'featured', row: '' };
+        var follows = style !== 'podborki';             // Кинозал и Витрина: афиша — карточка в фокусе
+
+        function div(cls, parent, text) {
+            var d = document.createElement('div');
+            d.className = cls;
+            if (text) d.textContent = text;
+            if (parent) parent.appendChild(d);
+            return d;
+        }
+
+        /* --- панель: разделы, афиша, кнопки --- */
+        function build() {
+            var root = comp.html, panel, inf, btns, ground, i;
+            $(root).addClass('bs-home bs-home--' + style);
+            ground = div('bs-home__ground');
+            root.insertBefore(ground, root.firstChild);
+            if (style === 'vitrina') h.layers = [div('bs-home__img', ground), div('bs-home__img', ground)];
+            div('bs-home__shade', ground);
+
+            panel = div('bs-home__panel');
+            if (TABS[style]) {
+                var tabs = div('bs-tabs'), box = div('bs-tabs__box', tabs);
+                for (i = 0; i < TABS[style].length; i++) tab(box, TABS[style][i]);
+                panel.appendChild(tabs);
+            }
+            var hero = div('bs-hero', panel);
+            if (style !== 'vitrina') {
+                var bg = div('bs-hero__bg', hero);
+                h.layers = [div('bs-hero__img', bg), div('bs-hero__img', bg)];
+                div('bs-hero__shade', bg);
+            }
+            inf = div('bs-hero__info', hero);
+            // порядок строк — как в макетах: Кинозал — тип/год над названием; Подборки — подпись; Витрина — название
+            h.label = div('bs-hero__label', inf);
+            if (style === 'kinozal') h.meta = div('bs-hero__meta', inf);
+            h.title = div('bs-hero__title', inf);
+            if (style !== 'kinozal') h.meta = div('bs-hero__meta', inf);
+            if (style !== 'podborki') h.descr = div('bs-hero__descr', inf);
+            if (style !== 'vitrina') {
+                btns = div('bs-hero__btns', inf);
+                button(btns, 'Смотреть', 'bs-hero__btn--main', watch);
+                button(btns, 'Подробнее', '', open);
+                if (style === 'kinozal') h.later = button(btns, 'Позже', 'bs-hero__btn--later', later);
+            }
+            h.dots = div('bs-hero__dots', hero);
+            h.hero = hero;
+            h.panel = panel;
+            root.insertBefore(panel, ground.nextSibling);
+            comp.scroll.minus(panel);                    // высоту рядов ядро считает само: экран − шапка − панель
+            $(hero).addClass('bs-hero--empty');
+            checkTabs();
+            trending(function (r) {                      // свежий кеш — сразу, ещё до рядов
+                if (h.dead) return;
+                h.featured = r.filter(function (c) { return c.backdrop_path; }).slice(0, 8);
+                if (h.featured.length && (h.mode === 'featured' || !h.data)) feature(0, true);
+                rotateLater();
+            });
+        }
+
+        function tab(box, t) {
+            var b = div('bs-tab selector' + (t[1] === 'home' ? ' bs-tab--active' : ''), box, t[0]);
+            b.setAttribute('data-bs-target', t[1]);
+            $(b).on('hover:enter', function () { press(t[1]); }).on('hover:focus', function () { h.lastPanel = b; });
+        }
+        function button(box, text, cls, act) {
+            var b = div('bs-hero__btn selector ' + cls, box, text);
+            $(b).on('hover:enter', function () { try { act(); } catch (e) { log('кнопка', e && e.message); } })
+                .on('hover:focus', function () { h.lastPanel = b; });
+            return b;
+        }
+        /** Кнопки разделов без пункта в меню — прячем (пункт выключили в настройках или его ещё нет). */
+        function checkTabs() {
+            if (!h.panel) return;
+            $(h.panel).find('.bs-tab').each(function () {
+                var t = this.getAttribute('data-bs-target');
+                $(this).toggleClass('hide', t !== 'home' && t !== 'continue' && !target(t).length);
+            });
+        }
+        function press(t) {
+            if (t === 'home') return toRows();
+            if (t === 'continue') return openContinue();
+            var el = target(t);
+            if (!el.length) { checkTabs(); return; }
+            el.trigger('hover:enter');                   // как ОК на пункте меню: ядро и модули делают своё
+        }
+
+        /* --- действия кнопок --- */
+        function cardEl() {
+            var e = h.mode === 'focus' ? h.el : null;
+            return e && e.parentNode && document.body.contains(e) ? e : null;
+        }
+        /** «Подробнее» — то же, что ОК на карточке (у рядов Sunic Apps ОК продолжает с места). */
+        function open() {
+            var e = cardEl();
+            if (e) return $(e).trigger('hover:enter');
+            var d = h.data && h.data.card;
+            if (!d || !d.id) return;
+            if (Lampa.Router && fn(Lampa.Router, 'call')) Lampa.Router.call('full', d);
+            else Lampa.Activity.push({ url: '', component: 'full', id: d.id, method: h.data.tv ? 'tv' : 'movie', card: d, source: d.source || 'tmdb' });
+        }
+        /** «Смотреть» — открыть карточку и нажать на ней «Смотреть» (кнопка Sunic Apps или «Онлайн»), как бот. */
+        function watch() {
+            var d = h.data && h.data.card;
+            if (!d || !d.id) return;
+            var own = d.params && d.params.emit && (d.params.emit.onlyEnter || d.params.emit.onEnter);
+            if (!own) watchFor(d.id);                    // у рядов Sunic Apps ОК сам продолжает с места
+            open();
+        }
+        function later() {
+            var d = h.data && h.data.card;
+            if (!d || !d.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return;
+            Lampa.Favorite.toggle('wath', d);
+            laterLabel();
+        }
+        function laterLabel() {
+            if (!h.later) return;
+            var on = false;
+            try { on = !!(h.data && h.data.card && Lampa.Favorite.check(h.data.card).wath); } catch (e) {}
+            h.later.textContent = on ? '✓ Позже' : 'Позже';
+        }
+
+        /* --- фокус: панель ↔ ряды --- */
+        function focusables() { return h.panel ? $(h.panel).find('.selector').not('.hide') : $([]); }
+        function toPanel() {
+            if (!focusables().length) return false;
+            var C = Lampa.Controller;
+            C.add(PANEL_CTRL, {
+                link: comp,
+                toggle: function () {
+                    checkTabs();
+                    if (h.featured.length && h.mode !== 'featured') feature(h.fi, false);   // на афише — снова «Рекомендуем»
+                    C.collectionSet(h.panel);
+                    var last = h.lastPanel && !$(h.lastPanel).hasClass('hide') ? h.lastPanel : null;
+                    if (!last && style !== 'vitrina') last = $(h.panel).find('.bs-hero__btn').first()[0];
+                    if (!last) last = $(h.panel).find('.bs-tab--active').not('.hide')[0];
+                    C.collectionFocus(last || false, h.panel);
+                },
+                up: function () { if (Navigator.canmove('up')) Navigator.move('up'); else C.toggle('head'); },
+                down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
+                left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu'); },
+                right: function () {
+                    if (Navigator.canmove('right')) return Navigator.move('right');
+                    if (h.featured.length > 1 && $(h.lastPanel).hasClass('bs-hero__btn')) feature(h.fi + 1, false);   // следующая афиша
+                },
+                back: function () { comp.emit('back'); }   // как «Назад» на рядах главной
+            });
+            C.toggle(PANEL_CTRL);
+            return true;
+        }
+        function toRows() {
+            var it = comp.items && comp.items[comp.active || 0];
+            if (it && fn(it, 'toggle')) it.toggle(); else Lampa.Controller.toggle('content');
+        }
+
+        /* --- афиша --- */
+        function feature(i, instant) {
+            if (!h.featured.length) return;
+            h.fi = (i + h.featured.length) % h.featured.length;
+            h.mode = 'featured';
+            show(h.featured[h.fi], instant);
+            dots();
+        }
+        function dots() {
+            if (!h.dots) return;
+            var html = '';
+            if (h.mode === 'featured' && h.featured.length > 1) for (var i = 0; i < h.featured.length; i++) html += '<i' + (i === h.fi ? ' class="bs-on"' : '') + '></i>';
+            h.dots.innerHTML = html;
+        }
+        /** Афиша сама сменяется раз в 15 с — только пока она «Рекомендуем», главная на экране и ТВ не спит. */
+        function rotateLater() {
+            clearTimeout(h.rot);
+            if (h.dead || h.featured.length < 2) return;
+            h.rot = setTimeout(function () {
+                if (h.dead) return;
+                var visible = !document.hidden, mine = false, onPanel = false;
+                try { var a = Lampa.Activity.active(); mine = !!(a && a.activity && a.activity.component === comp); } catch (e) {}
+                try { onPanel = Lampa.Controller.enabled().name === PANEL_CTRL; } catch (e) {}
+                if (!visible) return;                    // спит — следующий раз при visibilitychange
+                if (mine && h.mode === 'featured' && !onPanel) feature(h.fi + 1, false);
+                rotateLater();
+            }, ROTATE_MS);
+        }
+        function onVisible() { if (!document.hidden) rotateLater(); }
+        try { document.addEventListener('visibilitychange', onVisible); } catch (e) {}
+
+        function show(el, instant) {
+            var i = info(el);
+            if (!i || h.dead) return;
+            h.data = i;
+            clearTimeout(h.timer);
+            if (instant) return paint(i);
+            h.timer = setTimeout(function () { paint(i); }, IMG_DELAY);   // листают — не перерисовываем каждую карточку
+        }
+        function paint(i) {
+            if (h.dead || !h.hero) return;
+            $(h.hero).removeClass('bs-hero--empty');
+            var feat = h.mode === 'featured';
+            h.label.textContent = feat ? 'Рекомендуем' : (style === 'podborki' ? h.row : '');
+            $(h.label).toggleClass('hide', !h.label.textContent);
+            h.title.textContent = i.title;
+            h.meta.textContent = style === 'kinozal' ? i.meta.join(' · ').toUpperCase() : i.meta.join(' · ');
+            if (h.descr) h.descr.textContent = i.descr;
+            laterLabel();
+            dots();
+            picture(i.img);
+        }
+        /** Кадр — одна загрузка; готов — плавно сменяет прежний (только opacity). */
+        function picture(url) {
+            if (url === h.want) return;
+            h.want = url;
+            if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
+            if (!url) return swap('');
+            var img = new Image();
+            h.loader = img;
+            img.onload = function () { if (h.loader === img) { h.loader = null; swap(url); } };
+            img.onerror = function () { if (h.loader === img) { h.loader = null; swap(''); } };
+            img.src = url;
+        }
+        function swap(url) {
+            if (h.dead || h.layers.length < 2) return;
+            var next = h.layers[1 - h.front], prev = h.layers[h.front];
+            next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
+            $(next).addClass('bs-on');
+            $(prev).removeClass('bs-on');
+            h.front = 1 - h.front;
+        }
+
+        /** Что-то пошло не так на этой главной — убираем своё, остаётся обычная Lampa. */
+        function plain(e) {
+            if (e) log('главная', e && e.message);
+            stop();
+            try {
+                $(comp.html).removeClass('bs-home bs-home--' + style).children('.bs-home__panel, .bs-home__ground').remove();
+                comp.scroll.minus();
+            } catch (x) {}
+            if (e) fallback('главная: ' + (e && e.message));
+        }
+        function stop() {
+            h.dead = true;
+            clearTimeout(h.timer);
+            clearTimeout(h.rot);
+            try { document.removeEventListener('visibilitychange', onVisible); } catch (e) {}
+            if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
+        }
+
+        return {
+            onCreate: function () {
+                try { build(); } catch (e) { plain(e); }
+            },
+            onInstance: function (item, data) {
+                if (h.dead) return;
+                try {
+                    if ((style === 'kinozal' || style === 'vitrina') && widen(data) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 6);
+                    if (item && fn(item, 'use')) item.use({
+                        onActive: function (card, el) {
+                            h.el = card && fn(card, 'render') ? card.render(true) : null;
+                            h.row = data && data.title ? String(data.title) : '';
+                            if (!follows && h.featured.length) return;           // Подборки: «Подборка дня» — своя
+                            h.mode = 'focus';
+                            show(el);
+                        }
+                    });
+                } catch (e) { log('ряд', e && e.message); }
+            },
+            onBuild: function (data) {
+                if (h.dead || h.data || !isArr(data)) return;
+                // «Рекомендуем» ещё не пришло (нет кеша и сети) — первая карточка первого ряда, афиша не пустая
+                for (var i = 0; i < data.length; i++) {
+                    var r = data[i] && data[i].results;
+                    if (isArr(r) && r.length && info(r[0])) { h.row = data[i].title ? String(data[i].title) : ''; h.mode = 'focus'; show(r[0], true); break; }
+                }
+                setTimeout(checkTabs, 2000);             // «Мультики», «Телеканалы» модули добавляют в меню чуть позже
+            },
+            onEmpty: function () { plain(null); },
+            onlyUp: function () {
+                // как у Lampa (Items.onUp), только с первого ряда — сначала на нашу панель, потом в шапку
+                var c = this;
+                c.active--;
+                if (c.active < 0) {
+                    c.active = 0;
+                    if (h.dead || !toPanel()) Lampa.Controller.toggle('head');
+                } else c.items[c.active].toggle();
+            },
+            onDestroy: function () {
+                stop();
+                h.el = h.data = h.panel = h.hero = null;
+                h.layers = [];
+                h.featured = [];
+            }
+        };
+    }
+
+    /* Смена стиля в настройках: главная перестраивается, когда человек вышел из настроек (фокус вернулся на главную).
+     * Слушатель ставим только после смены и снимаем, как только перестроили. */
+    function scheduleRebuild() {
+        var L = window.Lampa;
+        if (state.rebuild || !L || !L.Controller || !L.Controller.listener || !fn(L.Controller.listener, 'follow')) return;
+        state.rebuild = function (e) {
+            if (!e || ['content', 'head', 'menu', 'items_line', PANEL_CTRL].indexOf(e.name) < 0) return;
+            var a = null;
+            try { a = Lampa.Activity.active(); } catch (x) {}
+            if (!a || a.component !== 'main') return;
+            var built = (a.activity && a.activity.component && a.activity.component.__bsStyle) || 'lampa';
+            var want = state.on ? state.style : 'lampa';
+            try { Lampa.Controller.listener.remove('toggle', state.rebuild); } catch (x) {}
+            state.rebuild = null;
+            if (built === want) return;
+            setTimeout(function () { try { Lampa.Activity.replace(); } catch (x) { log('перестроить', x && x.message); } }, 0);
+        };
+        L.Controller.listener.follow('toggle', state.rebuild);
+    }
+
+    /** Применить стиль сейчас (из настроек). */
+    function apply(style) {
+        if (!STYLES.hasOwnProperty(style)) style = 'lampa';
+        state.failed = false;
+        if (style === 'lampa') uninstall();
+        else if (install(style)) extras();
+        scheduleRebuild();
+    }
+
+    function addSettings() {
+        if (!window.Lampa || !Lampa.SettingsApi) return;
+        Lampa.SettingsApi.addParam({
+            component: 'bs_update',
+            param: { name: KEY, type: 'select', values: STYLES, 'default': 'lampa' },
+            field: { name: 'Стиль главной', description: 'Как выглядит главный экран. Меняется, когда закроете настройки' },
+            onChange: function (v) { v = STYLES.hasOwnProperty(v) ? v : 'lampa'; lsSet(KEY, v); apply(v); }
+        });
+    }
+
+    function start() {
+        try { addSettings(); } catch (e) { log('настройки', e && e.message); }
+        try { registerContinue(); } catch (e) { log('экран', e && e.message); }   // экран мог открыться из истории Lampa
+        if (current() !== 'lampa' && !state.on && !state.failed) install(current());
+        extras();
+    }
+
+    /* Главная строится через ~500 мс после готовности Lampa — раньше, чем до нас доходит очередь в loader.js. Поэтому
+     * слушатель ставим сразу, как появится Lampa.Listener, а ряды — на событии Lampa 'app' ready (после рядов самой Lampa,
+     * до первой главной), как bscontinue.js. Только если стиль выбран — по умолчанию ничего. */
+    (function early() {
+        if (current() === 'lampa') return;
+        var t0 = Date.now(), timer = setInterval(function () {
+            var stop = false;
+            try {
+                if (state.on || state.failed) stop = true;
+                else if (window.Lampa && Lampa.Listener && fn(Lampa.Listener, 'follow') && Lampa.Controller && document.body) {
+                    if (install(current())) {
+                        if (window.appready) extras();
+                        else {
+                            state.appFollow = function (e) { if (e && e.type === 'ready') { try { extras(); } catch (x) {} } };
+                            Lampa.Listener.follow('app', state.appFollow);
+                        }
+                    }
+                    stop = true;
+                }
+            } catch (e) { stop = true; }
+            if (stop || Date.now() - t0 > 60000) clearInterval(timer);
+        }, 50);
+    })();
+
+    /* ---------- оформление (анимации — только transform и opacity; без blur и backdrop-filter: слабые ТВ) ---------- */
+    var CSS = [
+        '.bs-home{position:relative;z-index:0}',
+        '.bs-home>.scroll{position:relative;z-index:1}',
+        '.bs-home__ground{position:absolute;top:-8em;left:-16em;right:0;bottom:0;z-index:-1;overflow:hidden}',
+        '.bs-home__panel{position:relative;z-index:1}',
+        '.bs-hero{position:relative;overflow:hidden}',
+        '.bs-hero__bg{position:absolute;top:0;bottom:0;right:0;width:68%}',
+        '.bs-hero__img,.bs-home__img{position:absolute;top:0;left:0;right:0;bottom:0;background-size:cover;background-position:50% 25%;background-repeat:no-repeat;opacity:0;-webkit-transition:opacity .45s;transition:opacity .45s}',
+        '.bs-hero__img.bs-on,.bs-home__img.bs-on{opacity:1}',
+        '.bs-hero__info{position:relative;z-index:1}',
+        '.bs-hero__label{font-size:.8em;font-weight:800;letter-spacing:.15em;text-transform:uppercase;margin-bottom:.5em}',
+        '.bs-hero__meta{font-weight:600;letter-spacing:.12em;font-size:.85em}',
+        '.bs-hero__title{font-weight:800;line-height:1.1;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
+        '.bs-hero__descr{line-height:1.45;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}',
+        '.bs-hero--empty .bs-hero__info,.bs-hero--empty .bs-hero__dots{opacity:0}',
+        '.bs-hero__btns{display:-webkit-box;display:-webkit-flex;display:flex;margin-top:1em}',
+        '.bs-hero__btn{height:2.6em;line-height:2.6em;padding:0 1.4em;margin-right:.8em;border-radius:.6em;font-weight:600;background:rgba(244,241,234,.16);color:#F4F1EA;-webkit-transition:-webkit-transform .15s;transition:transform .15s}',
+        '.bs-hero__btn.focus{-webkit-transform:scale(1.06);transform:scale(1.06)}',
+        '.bs-hero__dots{position:absolute;right:1.6em;bottom:1.2em;z-index:1;line-height:0}',
+        '.bs-hero__dots i{display:inline-block;width:.8em;height:.25em;margin-left:.45em;border-radius:.2em;background:rgba(255,255,255,.3)}',
+        '.bs-hero__dots i.bs-on{width:1.8em;background:#fff}',
+        '.bs-tabs__box{display:-webkit-box;display:-webkit-flex;display:flex}',
+        '.bs-tab{padding:.5em 1.3em;margin-right:.35em;border-radius:2em;font-weight:600;white-space:nowrap}',
+        '.bs-home .card--wide .card__promo-text{display:none}',
+
+        /* Кинозал: тёмный зал, крупная афиша, широкие кадры, акцент янтарный */
+        '.bs-home--kinozal .bs-home__ground{background:#0B0B0E}',
+        '.bs-home--kinozal .bs-hero{height:20em}',
+        '.bs-home--kinozal .bs-hero__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:-webkit-linear-gradient(left,#0B0B0E 0%,rgba(11,11,14,.6) 30%,rgba(11,11,14,0) 65%);background:linear-gradient(90deg,#0B0B0E 0%,rgba(11,11,14,.6) 30%,rgba(11,11,14,0) 65%)}',
+        '.bs-home--kinozal .bs-hero__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:35%;background:-webkit-linear-gradient(bottom,#0B0B0E,rgba(11,11,14,0));background:linear-gradient(0deg,#0B0B0E,rgba(11,11,14,0))}',
+        '.bs-home--kinozal .bs-hero__info{position:absolute;left:1.5em;top:1.2em;width:30em;color:#F4F1EA}',
+        '.bs-home--kinozal .bs-hero__label{color:#0B0B0E;background:#F2A93B;display:inline-block;padding:.2em .6em;border-radius:.3em}',
+        '.bs-home--kinozal .bs-hero__meta{color:#F2A93B;margin-bottom:.6em}',
+        '.bs-home--kinozal .bs-hero__title{font-size:2.7em;margin-bottom:.25em}',
+        '.bs-home--kinozal .bs-hero__descr{color:#C9C4BA;font-size:1.05em;-webkit-line-clamp:2}',
+        '.bs-home--kinozal .bs-hero__btn--main{background:#F4F1EA;color:#0B0B0E;font-weight:800}',
+        '.bs-home--kinozal .bs-hero__btn.focus{box-shadow:0 0 0 .2em #F2A93B}',
+        '.bs-home--kinozal .card--wide{width:16em}',
+        '.bs-home--kinozal .card--wide .card__promo{padding:2em .8em .7em}',
+        '.bs-home--kinozal .card--wide .card__promo-title{font-size:1.15em}',
+        '.bs-home--kinozal .card.focus .card__view:after,.bs-home--kinozal .card.hover .card__view:after{border-color:#F2A93B}',
+        '.bs-home--kinozal .items-line__title{font-size:1.25em}',
+
+        /* Подборки: разделы-«таблетки», «Подборка дня» со скруглением, компактные ряды; акцент мятный */
+        '.bs-home--podborki .bs-home__ground{background:#12161C}',
+        '.bs-home--podborki .bs-home__panel{padding:.4em 1.5em 0}',
+        '.bs-home--podborki .bs-tab{color:#AEB7C2}',
+        '.bs-home--podborki .bs-tab--active{background:#E8EDF2;color:#12161C;font-weight:800}',
+        '.bs-home--podborki .bs-tab.focus{background:#5BC8AF;color:#0D1A17}',
+        '.bs-home--podborki .bs-hero{height:13.5em;margin-top:.9em;border-radius:1.2em;background:#1D2430}',
+        '.bs-home--podborki .bs-hero__bg{width:62%}',
+        '.bs-home--podborki .bs-hero__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:-webkit-linear-gradient(left,#1D2430 0%,rgba(29,36,48,.55) 35%,rgba(29,36,48,0) 75%);background:linear-gradient(90deg,#1D2430 0%,rgba(29,36,48,.55) 35%,rgba(29,36,48,0) 75%)}',
+        '.bs-home--podborki .bs-hero__info{position:absolute;left:1.8em;bottom:1.3em;width:28em;color:#E8EDF2}',
+        '.bs-home--podborki .bs-hero__label{color:#5BC8AF}',
+        '.bs-home--podborki .bs-hero__title{font-size:2.1em}',
+        '.bs-home--podborki .bs-hero__meta{color:#C3CBD5;letter-spacing:0;font-size:.95em;margin-top:.4em}',
+        '.bs-home--podborki .bs-hero__btns{margin-top:.8em}',
+        '.bs-home--podborki .bs-hero__btn{border-radius:2em;height:2.4em;line-height:2.4em;background:rgba(232,237,242,.16);color:#E8EDF2}',
+        '.bs-home--podborki .bs-hero__btn--main{background:#5BC8AF;color:#0D1A17;font-weight:800}',
+        '.bs-home--podborki .bs-hero__btn.focus{box-shadow:0 0 0 .2em #E8EDF2}',
+        '.bs-home--podborki .items-line{font-size:.8em}',
+        '.bs-home--podborki .card.focus .card__view:after,.bs-home--podborki .card.hover .card__view:after{border-color:#E8EDF2}',
+
+        /* Витрина: весь экран — кадр карточки, разделы по центру, большие плитки 16:9 поднимаются в фокусе */
+        '.bs-home--vitrina .bs-home__ground{background:#101412}',
+        '.bs-home--vitrina .bs-home__img{background-position:50% 20%}',
+        '.bs-home--vitrina .bs-home__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:-webkit-linear-gradient(bottom,rgba(10,14,12,.96) 0%,rgba(10,14,12,.8) 42%,rgba(10,14,12,.15) 75%,rgba(10,14,12,.45) 100%);background:linear-gradient(0deg,rgba(10,14,12,.96) 0%,rgba(10,14,12,.8) 42%,rgba(10,14,12,.15) 75%,rgba(10,14,12,.45) 100%)}',
+        '.bs-home--vitrina .bs-tabs{text-align:center;padding-top:.3em}',
+        '.bs-home--vitrina .bs-tabs__box{display:inline-block;padding:.3em;border-radius:2em;background:rgba(255,255,255,.14);white-space:nowrap}',
+        '.bs-home--vitrina .bs-tab{display:inline-block;color:#fff;margin:0 .1em}',
+        '.bs-home--vitrina .bs-tab--active{background:rgba(255,255,255,.92);color:#101412;font-weight:800}',
+        '.bs-home--vitrina .bs-tab.focus{background:#fff;color:#101412;box-shadow:0 0 0 .15em rgba(255,255,255,.6)}',
+        '.bs-home--vitrina .bs-hero{height:16em}',
+        '.bs-home--vitrina .bs-hero__info{position:absolute;left:1.5em;bottom:.6em;width:34em;color:#fff}',
+        '.bs-home--vitrina .bs-hero__label{color:#DDE3EA}',
+        '.bs-home--vitrina .bs-hero__title{font-size:2.8em}',
+        '.bs-home--vitrina .bs-hero__meta{color:#DDE3EA;letter-spacing:0;font-size:1em;margin-top:.5em}',
+        '.bs-home--vitrina .bs-hero__descr{color:#C8D0C9;margin-top:.5em;-webkit-line-clamp:2}',
+        '.bs-home--vitrina .card--wide{width:19em}',
+        '.bs-home--vitrina .card--wide .card__promo{padding:2em .9em .8em}',
+        '.bs-home--vitrina .card--wide .card__promo-title{font-size:1.2em}',
+        '.bs-home--vitrina .card .card__view{-webkit-transition:-webkit-transform .2s;transition:transform .2s;-webkit-transform-origin:50% 50%;transform-origin:50% 50%}',
+        '.bs-home--vitrina .card--wide.focus .card__view{-webkit-transform:translateY(-.25em) scale(1.05);transform:translateY(-.25em) scale(1.05)}',
+        '.bs-home--vitrina .items-line__head{margin-bottom:.5em}',
+        '.bs-home--vitrina .bs-hero__info{text-shadow:0 .08em .4em rgba(0,0,0,.55)}',
+        '.bs-home--vitrina .items-line__title{font-size:1.15em;color:#DDE3EA}'
+    ].join('\n');
+
+    return { start: start, current: current, apply: apply, openContinue: openContinue, STYLES: STYLES,
+        _state: state, _install: install, _uninstall: uninstall, _extras: extras, _decorate: decorate, _homeModule: homeModule,
+        _info: info, _widen: widen, _target: target, _missing: missing, _onActivity: onActivity, _recRow: recRow, _newRow: newRow,
+        _trending: trending, _seeds: seeds, _cacheGet: cacheGet, _slim: slim, _rowCall: rowCall, _continueComponent: continueComponent,
+        _registerContinue: registerContinue, _menuButton: menuButton, _css: function () { return CSS; } };
+})();
