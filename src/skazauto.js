@@ -173,9 +173,12 @@ var BSSkaz = (function () {
      * в нижнем углу: не перекрывает картинку, не забирает пульт, гаснет сама. Ответы на действия человека
      * («Проверить и выбрать сервер») — обычной плашкой Lampa: их он ждёт. */
     var toastEl = null, toastTimer = null;
+    function escHtml(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function toast(text, time) {
-        // один вид для всех уведомлений — карточка Lampa.Noty (оформление в bs.css); своя строка — только до запуска Lampa
-        try { if (window.appready && window.Lampa && Lampa.Noty) return Lampa.Noty.show(text, { time: time || 5000 }); } catch (e) {}
+        // один вид для всех уведомлений — карточка Lampa.Noty (оформление в bs.css); своя строка — только до запуска Lampa.
+        // Noty вставляет HTML, а в текст попадают имена источников с чужих серверов (Skaz по http) — экранируем здесь,
+        // вызывающие передают простой текст; своя строка пишется через textContent — там экранировать не нужно
+        try { if (window.appready && window.Lampa && Lampa.Noty) return Lampa.Noty.show(escHtml(text), { time: time || 5000 }); } catch (e) {}
         try {
             if (!toastEl) {
                 var st = document.createElement('style');
@@ -200,7 +203,7 @@ var BSSkaz = (function () {
     }
 
     function say(text) {
-        try { Lampa.Noty.show(text, { time: 7000 }); } catch (e) { toast(text); }
+        try { Lampa.Noty.show(escHtml(text), { time: 7000 }); } catch (e) { toast(text); }
     }
 
     /** true — переключаться сразу (текущий не работает); 'later' — только со следующего запуска. */

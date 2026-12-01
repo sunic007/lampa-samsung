@@ -485,9 +485,11 @@ var BSFix = (function () {
      * AUTO_MAX источников подряд; найти серию не удалось — оставляем список и подсказываем. */
     var lastPlay = null, auto = null, AUTO_MAX = 3;
     function log(a, b) { try { console.log('BS fix', a, b || ''); } catch (e) {} }
+    function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    /* Простой текст: BSSkaz.toast экранирует сам (имена источников приходят с чужих серверов), запасной путь — здесь. */
     function quiet(t) {
         try { if (window.BSSkaz && BSSkaz.toast) return BSSkaz.toast(t, 6000); } catch (e) {}
-        try { Lampa.Noty.show(String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')); } catch (e) {}
+        try { Lampa.Noty.show(esc(t)); } catch (e) {}
     }
 
     function sourceName() {

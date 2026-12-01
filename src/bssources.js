@@ -24,8 +24,10 @@ var BSSources = (function () {
     function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
     function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
     function on(k, def) { var v = lsGet(k); return v === null ? def : v === 'true'; }
-    function noty(t) { if (veil) return veilSay(t); try { Lampa.Noty.show(t, { time: 5000 }); } catch (e) {} }
-    function notyOut(t) { try { Lampa.Noty.show(t, { time: 6000 }); } catch (e) {} }   // мимо заставки
+    // Noty вставляет HTML, а в тексте — имена источников (подпись кнопки чужого плагина): экранируем
+    function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    function noty(t) { if (veil) return veilSay(t); try { Lampa.Noty.show(esc(t), { time: 5000 }); } catch (e) {} }
+    function notyOut(t) { try { Lampa.Noty.show(esc(t), { time: 6000 }); } catch (e) {} }   // мимо заставки
     function log(a, b) { try { console.log('BS sources', a, b === undefined ? '' : b); } catch (e) {} }
     function sub(btn) { return String(btn.attr('data-subtitle') || btn.data('subtitle') || ''); }
     function hasCls(c) { return function (btn) { return btn.hasClass(c); }; }

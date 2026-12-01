@@ -133,6 +133,16 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
     t('дорожка: другие ошибки и ошибки видео — не повод менять звук', h3.audioTrack === 1);
 }
 const st = load('skazauto.js', 'BSSkaz').M._stats([100, 140, 100], 4); t('серверы: медиана/джиттер/потери', st.median === 100 && st.jitter === 40 && st.loss === 0.25);
+{   /* уведомления: имена источников с чужих серверов — экранируем один раз (toast, quiet в bsfix/bscontinue, noty в bssources) */
+    const shown = [], Noty = { show: t => shown.push(t) };
+    const K = load('skazauto.js', 'BSSkaz'); K.w.appready = true; K.w.Lampa = { Noty }; K.ctx.Lampa = K.w.Lampa;
+    K.M.toast('«<img src=x onerror=alert(1)>» & Co');
+    t('toast: HTML в тексте экранирован', shown[0] === '«&lt;img src=x onerror=alert(1)&gt;» &amp; Co');
+    const F = fixCtx(); F.ctx.window.BSSkaz = K.M; F.ctx.BSSkaz = K.M; shown.length = 0;
+    const fc = fakeComp(F, ['b']); F.env.bal = '<b>&</b>'; fc.getFileUrl({ url: 'http://x', episode: 1 }, () => {});
+    F.M.autoNext();
+    t('quiet (bsfix): через toast экранирован один раз', shown.some(s => s.indexOf('&lt;b&gt;&amp;&lt;/b&gt;') >= 0) && !shown.some(s => s.indexOf('&amp;lt;') >= 0));
+}
 
 /* ---- bsplayer.js: метки и главы ---- */
 const P = load('bsplayer.js', 'BSPlayer').M;
