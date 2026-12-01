@@ -50,6 +50,25 @@ def retell(items):
     return '\n'.join(l if l.startswith('•') else '• ' + l.lstrip('-* ') for l in lines[:6]) or None
 
 
+def rollout_note(pkg, env):
+    """Последний абзац: всем сразу или только в next (поэтапная выкатка). Переменные из lampa-watch.yml:
+    STAGED — выпуск ушёл в next; MODS — что кроме копии Lampa изменилось в src/ (H5 ревью 2026-12-01);
+    REPLACED — «<версия> <процент>» прежней недовыкаченной версии в next, которую этот выпуск заменил (L17)."""
+    if not env.get('STAGED'):
+        return 'Проверено автотестами, ТВ, Android и сайт обновятся сами.'
+    out = ['Проверено автотестами, но всем не выпущено: %s — только в «next» на 0%% (поэтапная выкатка). '
+           'Сейчас её получат ТВ с «Получать новые версии первым»; проверьте на своём ТВ, потом tools/rollout.py.' % pkg]
+    mods = (env.get('MODS') or '').strip()
+    if mods:
+        out.append('Причина: в main есть невыпущенные изменения модулей — %s.' % mods)
+    rep = (env.get('REPLACED') or '').split()
+    if rep:
+        pct = rep[1] if len(rep) > 1 else '?'
+        out.append('⚠️ В «next» была %s на %s%% — её заменила %s на 0%%: выкатку надо проходить заново (tools/rollout.py).'
+                   % (rep[0], pct, pkg))
+    return '\n'.join(out)
+
+
 def main():
     pkg, lampa = sys.argv[1], sys.argv[2]
     items = titles()
@@ -57,7 +76,7 @@ def main():
     text = 'Lampa обновилась сама: %s (Sunic Apps %s)\n' % (lampa, pkg)
     if what:
         text += '\nЧто нового:\n' + what + '\n'
-    text += '\nПроверено автотестами, ТВ, Android и сайт обновятся сами.'
+    text += '\n' + rollout_note(pkg, os.environ)
     d = urllib.parse.urlencode({'chat_id': os.environ['TG_CHAT'], 'text': text[:4000], 'disable_web_page_preview': 'true'}).encode()
     try:
         print('telegram', urllib.request.urlopen('https://api.telegram.org/bot%s/sendMessage' % os.environ['TG_TOKEN'], d, timeout=20).status)
