@@ -98,20 +98,6 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
     t('шестерёнка: «Сон», «День», «Ночь» и выбор кнопок панели', gi === '#,sleep,day,night,btns');
     t('кнопки плеера: кнопки Lampa тоже (качество, картинка в картинке)', /player-panel__quality/.test(P.M._panelCss(['quality'])) && /player-panel__pip/.test(P.M._panelCss(['pip'])) && !/settings/.test(P.M._panelCss(['quality', 'pip', 'tracks', 'subs', 'flow', 'volume', 'fullscreen', 'sleep', 'day', 'night'])));
 }
-{   /* bsplayer: баннер перед фильмом (концерт 13 ноября 2026) — когда показывать */
-    const store = {};
-    const P = load('bsplayer.js', 'BSPlayer', store), M = P.M;
-    const T = Date.UTC(2026, 10, 10, 10, 0), film = { url: 'http://x/film.m3u8', title: 'Фильм' };
-    t('баннер: картинка не загрузилась — без баннера', M._promoDue(film, T) === false);
-    M._promoSetImg({ src: 'x.jpg' });
-    t('баннер: обычный фильм до концерта — показываем', M._promoDue(film, T) === true);
-    t('баннер: телеканал и трейлер — нет', M._promoDue({ url: 'http://x/ch.m3u8', iptv: true }, T) === false && M._promoDue({ url: 'https://www.youtube.com/watch?v=1' }, T) === false);
-    t('баннер: после 13 ноября 18:30 (Ташкент) — больше нет', M._promoDue(film, Date.UTC(2026, 10, 13, 13, 31)) === false && M._promoDue(film, Date.UTC(2026, 10, 13, 13, 29)) === true);
-    M._promoMark(T);
-    t('баннер: показали — следующий фильм в течение часа без него, через час — снова', M._promoDue(film, T + 30 * 60000) === false && M._promoDue(film, T + 61 * 60000) === true);
-    M._promoMark(T + 61 * 60000); M._promoMark(T + 122 * 60000);
-    t('баннер: не больше 3 раз в день, на следующий день — снова', M._promoDue(film, T + 300 * 60000) === false && M._promoDue(film, T + 24 * 3600000) === true);
-}
 {   /* bsplayer: дорожку, которую hls.js не разбирает (AC3 под видом AAC), — назад на прежнюю */
     const P = load('bsplayer.js', 'BSPlayer', {});
     const notes = []; P.w.Lampa = undefined;
@@ -133,6 +119,29 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
     t('дорожка: другие ошибки и ошибки видео — не повод менять звук', h3.audioTrack === 1);
 }
 const st = load('skazauto.js', 'BSSkaz').M._stats([100, 140, 100], 4); t('серверы: медиана/джиттер/потери', st.median === 100 && st.jitter === 40 && st.loss === 0.25);
+{   /* L2: смена сервера Skaz — перезапуск Lampa не посреди поиска под заставкой и не на экране источника */
+    const K = load('skazauto.js', 'BSSkaz'), q = []; let reloads = 0, veil = true, comp = 'full';
+    K.ctx.setTimeout = f => { q.push(f); return q.length; }; K.ctx.location = { reload() { reloads++; } };
+    K.ctx.Lampa = { Player: { opened: () => false }, Activity: { active: () => ({ component: comp }) } };
+    K.w.BSSources = { _veil: () => (veil ? {} : null), _compOwner: c => (c === 'lampac_z' ? 'z01' : '') }; K.ctx.BSSources = K.w.BSSources;
+    K.M._reloadWhenFree('test', 1000);
+    q.shift()();
+    t('L2: заставка на экране — Lampa не перезапускаем, ждём', reloads === 0 && q.length === 1);
+    veil = false; comp = 'lampac_z'; q.shift()();
+    t('L2: экран онлайн-источника — тоже ждём', reloads === 0 && q.length === 1);
+    comp = 'full'; q.shift()();
+    t('L2: человек свободен — перезапуск', reloads === 1 && K.store.bs_srv_reload_at);
+}
+{   /* уведомления: имена источников с чужих серверов — экранируем один раз (toast, quiet в bsfix/bscontinue, noty в bssources) */
+    const shown = [], Noty = { show: t => shown.push(t) };
+    const K = load('skazauto.js', 'BSSkaz'); K.w.appready = true; K.w.Lampa = { Noty }; K.ctx.Lampa = K.w.Lampa;
+    K.M.toast('«<img src=x onerror=alert(1)>» & Co');
+    t('toast: HTML в тексте экранирован', shown[0] === '«&lt;img src=x onerror=alert(1)&gt;» &amp; Co');
+    const F = fixCtx(); F.ctx.window.BSSkaz = K.M; F.ctx.BSSkaz = K.M; shown.length = 0;
+    const fc = fakeComp(F, ['b']); F.env.bal = '<b>&</b>'; fc.getFileUrl({ url: 'http://x', episode: 1 }, () => {});
+    F.M.autoNext();
+    t('quiet (bsfix): через toast экранирован один раз', shown.some(s => s.indexOf('&lt;b&gt;&amp;&lt;/b&gt;') >= 0) && !shown.some(s => s.indexOf('&amp;lt;') >= 0));
+}
 
 /* ---- bsplayer.js: метки и главы ---- */
 const P = load('bsplayer.js', 'BSPlayer').M;
@@ -373,6 +382,21 @@ t('rch: тот же клиент подключается снова (следу
 R = rchEnv(); rc = R.client(); rc.connect(); rc._emit('Connected', ['id']); rc._emit('RchRegistry', ['ip']);
 R.Lampa.Player = { opened: () => true }; rc.connect(); R.clock.run(20000);
 t('rch: переподключение во время видео — не трогаем (источник посреди фильма не меняем)', R.comp.calls.length === 0);
+// M8: плагин заменил Loading.start своей функцией — после перепроверки «Загрузку» снова видим
+R = rchEnv(); R.Lampa.Loading.start = function () { R.loading.on = true; }; R.M._recheck();
+rc = R.client(); rc.connect(); R.Lampa.Loading.start(); R.clock.run(20000);
+t('rch M8: Loading.start заменён плагином — перехват снова наш, «Загрузку» снимаем', R.Lampa.Loading.start.__bsRch === true && R.loading.on === false && R.comp.calls.length === 0);
+// M8: глобальное `function NativeWsClient` заменило перехват присвоения — клиент оборачиваем при загрузке
+{
+    R = rchEnv();
+    function C2() { this.socket = null; this.handlers = {}; }
+    C2.prototype.connect = function () { this.socket = { onclose: null, close() {} }; this.connects = (this.connects || 0) + 1; };
+    C2.prototype._emit = function () {}; C2.prototype.close = function () { this.closed = true; };
+    Object.defineProperty(R.w, 'NativeWsClient', { value: C2, writable: true, configurable: true });
+    let ok = null; R.M._loadClient(v => { ok = v; });
+    const c2 = new C2(); R.w.nwsClient = { h: c2 }; c2.connect(); R.clock.run(20000);
+    t('rch M8: клиент без перехвата присвоения — обёрнут в loadClient, зависшее подключение не вечно', ok === true && C2.__bs === true && R.comp.calls.length === 1);
+}
 
 /* ---- bsfix.js: качество объектом не роняет плагин Skaz ---- */
 const X = load('bsfix.js', 'BSFix').M;
@@ -479,6 +503,7 @@ t('библиотеки: Lampa с сервера -> hls с сервера', feat
 const PT = load('bsplayer.js', 'BSPlayer');
 for (let i = 1; i <= 105; i++) { PT.store['bs_track_' + i] = '{}'; PT.M._trimTracks('bs_track_' + i); }
 t('дорожки: хранится не больше 100 сериалов', !('bs_track_5' in PT.store) && ('bs_track_6' in PT.store) && JSON.parse(PT.store.bs_track_index).length === 100);
+t('метки: другое качество (длина на секунды другая) — заново не спрашиваем; другое видео — спрашиваем', !PT.M._otherVideo(0, 3600) && !PT.M._otherVideo(3600, 3604) && PT.M._otherVideo(3600, 1500));
 
 
 /* ---- bsfix.js: автоподбор источника ---- */
@@ -545,6 +570,19 @@ t('автоподбор: выключен в настройках — не тр�
     t('загрузка: «Назад» на загрузке по-прежнему доходит до плагина', cancels === 1 && body.length === 0);
     L.stop(); L.start(() => {}); L.stop();
     t('загрузка: лишний stop ничего не ломает', body.length === 0);
+    // M13: «Загрузка» не на экране — stopLoading ничего не зовёт (stop Lampa переключил бы пульт)
+    let stops = 0; const sp0 = L.stop; L.stop = function () { stops++; return sp0.apply(this, arguments); };
+    t('загрузка: stopLoading без слоя — ничего', A2.M.stopLoading() === false && stops === 0);
+    // поздний ответ после отмены выбора, а «Загрузка» того выбора ещё висит (плагин ждал ответ) — убираем
+    const gl = { pend: [], setDefaultQuality() {}, getFileUrl(f, call) { this.pend.push(call); } };
+    A2.M._patch(gl); const ran = [];
+    L.start(); gl.getFileUrl({ url: 'http://x/a' }, j => ran.push(j.url));
+    A2.M._dropSelection(); gl.pend[0]({ url: 'v' }, {});
+    t('M13: поздний ответ отброшен и его «Загрузка» убрана', ran.length === 0 && body.length === 0 && stops === 1);
+    // новый выбор успел поставить свою «Загрузку» — поздний ответ старого её не трогает
+    gl.getFileUrl({ url: 'http://x/b' }, () => {}); A2.M._dropSelection(); L.start(); gl.pend[1]({ url: 'v' }, {});
+    t('M13: «Загрузку» нового выбора поздний ответ старого не убирает', body.length === 1);
+    L.stop();
 }
 
 /* ---- гонка источников (bsprobe.js) в автоподборе ---- */
@@ -949,6 +987,13 @@ t('сторож: стоит и буфер не растёт — вмешивае
     g2.av.setListener({ onerror: x => seen.push(x) }); g2.fire('player:start', { url: 'http://cdn/1080.m3u8' });
     g2.av.l.onerror('E'); g2.av.prepareAsync(() => {}, () => seen.push('p')); g2.av.fail({ name: 'X' });
     t('сторож: повторный hookAvplay — слушатель и prepareAsync обёрнуты один раз', seen.join() === 'E,p' && g2.av.setListener.__bsGuard && g2.av.prepareAsync.__bsGuard);
+    // M8: чужой скрипт обернул наш setListener — на 'start' плеера обёртка снова наша, остановка считается один раз
+    const g3 = guardEnv(), o3 = g3.av.setListener, op3 = g3.av.prepareAsync;
+    g3.av.setListener = function (l) { return o3.call(this, l); }; g3.av.prepareAsync = function (ok, fail) { return op3.call(this, ok, fail); };
+    g3.fire('player:start', { url: 'http://cdn/1080.m3u8' }); g3.clock.run(1000);
+    for (let k = 1; k <= 10; k++) { g3.fire('video:timeupdate', { current: k }); g3.clock.run(500); }
+    const st3 = g3.M.stalls(); g3.av.setListener({ onbufferingstart() {} }); g3.av.l.onbufferingstart();
+    t('M8: setListener/prepareAsync заменены — на start плеера снова наши, логика один раз', g3.av.setListener.__bsGuard && g3.av.prepareAsync.__bsGuard && g3.M.stalls() === st3 + 1);
 }
 
 /* ---- index.html: плитки Smart Hub не отправляются — первым скриптом, до Lampa (служба превью убрана: её запуск
@@ -1472,6 +1517,38 @@ let pl = playlistWith(bw(8e6), false);
 t('следующая серия (адрес строкой): 1080p при 8 Мбит/с', pl.got[0] === 'u1080' && pl.L.Storage.field('video_quality_default') === '2160');
 pl = playlistWith(bw(8e6), true);
 t('следующая серия (адрес добывается позже): 1080p при 8 Мбит/с', pl.got[0] === 'u1080' && pl.L.Storage.field('video_quality_default') === '2160');
+{   /* M8: чужой плагин заменил наши перехваты — на 'start' плеера и смене экрана ставим заново, логика один раз, без круга */
+    const pw2 = playWith(bw(8e6)), L = pw2.L, M = pw2.A.M, seen = [];
+    const old = L.Player.play;
+    L.Player.play = function (d) { seen.push('plugin'); return old.apply(this, arguments); };   // плагин сохранил нашу обёртку
+    M._recheck();
+    t('M8: Player.play заменён плагином — перехват снова сверху', L.Player.play.__bs === true && L.Player.play !== old);
+    pw2.got.length = 0; L.Player.play({ url: 'u4k', quality: Object.assign({}, QS) });
+    t('M8: после перепроверки — плагин и наша логика по одному разу, без круга', seen.join() === 'plugin' && pw2.got.length === 1 && pw2.got[0] === 'u1080');
+    const top = L.Player.play; M._recheck();
+    t('M8: повторная перепроверка ничего не меняет', L.Player.play === top);
+    // «Загрузка»: двойной прогон нашей логики снял бы слой лишним stop
+    const A3 = fixCtx(); let starts = 0, stops = 0;
+    A3.ctx.Lampa.Loading = { start() { starts++; }, stop() { stops++; } };
+    A3.M._hookLoading();
+    const LD = A3.ctx.Lampa.Loading, ost = LD.start, osp = LD.stop;
+    LD.start = function () { return ost.apply(this, arguments); }; LD.stop = function () { return osp.apply(this, arguments); };
+    A3.M._recheck();
+    LD.start(() => {});
+    t('M8: Loading.start заменён плагином — снова наш, и лишнего stop нет', LD.start.__bs === true && LD.stop.__bsStop === true && starts === 1 && stops === 0);
+    LD.stop(); LD.start(() => {});
+    t('M8: после stop следующий start тоже без лишнего stop', starts === 2 && stops === 1 && A3.M.stopLoading() === true && stops === 2);
+    // уведомления: плагин поставил свою функцию, нашу не зовёт — длинную ошибку всё равно сокращаем
+    const shown = []; A3.ctx.Lampa.Noty.show = (x) => shown.push(x); A3.M._recheck();
+    A3.ctx.Lampa.Noty.show('Ошибка сети: ' + '<div>x</div>'.repeat(200));
+    t('M8: Noty.show заменён плагином — длинная ошибка снова короткая', A3.ctx.Lampa.Noty.show.__bsShort === true && shown[0] === 'Ошибка сети — источник не ответил');
+    // Component.create: плагин обернул нашу — после перепроверки компонент патчится (patch повторно безвреден)
+    const comp = { setDefaultQuality() {} }; A3.ctx.Lampa.Component = { create: () => comp };
+    A3.M._recheck();
+    const oc = A3.ctx.Lampa.Component.create; A3.ctx.Lampa.Component.create = function () { return oc.apply(this, arguments); };
+    A3.M._recheck();
+    t('M8: Component.create заменён — снова наш, компонент патчится', A3.ctx.Lampa.Component.create.__bs === true && A3.ctx.Lampa.Component.create() === comp && comp.__bsFix === true);
+}
 t('следующая серия: без замеров — как раньше', playlistWith({}, true).got[0] === 'u4k');
 
 
@@ -2128,7 +2205,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
 }
 /* ---- bssources.js: источники на выбор, главная кнопка, ключи Skaz ---- */
 {
-    const store = {}, mem = {};
+    const store = { account_email: "u@x" }, mem = {};   // вошёл в Skaz — Skaz главный по умолчанию
     const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
     const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : (d === undefined ? '' : d)), set: (k, v) => { mem[k] = v; } },
         Utils: { protocol: () => 'http://', putScriptAsync() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] } };
@@ -2177,7 +2254,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
 /* ---- bssources.js: выбор кнопки «Смотреть» и подключение плагинов ---- */
 {
     const mk = (store, plugins, httpsFails) => {
-        const mem = {}, loaded = [];
+        const mem = {}, loaded = []; if (!("account_email" in store)) store.account_email = "u@x";   // пользователь Skaz
         const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
         const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : (d === undefined ? '' : d)), set: (k, v) => { mem[k] = v; } },
             Utils: { protocol: () => 'http://', putScriptAsync: (urls, done, bad, ok) => { loaded.push.apply(loaded, urls); if (httpsFails && /^https:/.test(urls[0])) { if (bad) bad(urls[0]); } else if (ok) ok(urls[0]); if (done) done(); } }, Noty: { show() {} },
@@ -2269,15 +2346,52 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         now += 600000; ctx.M._load(z, cb);
         t('подключение: подключённый плагин второй раз не грузим', tried.length === 3 && calls === 5);
     }
+    {   // L1: адрес молчит («чёрная дыра») — свой срок 12 с вместо 60 с Lampa; поздний скрипт уже зарегистрировал плагин — дальше не грузим
+        const tried = [], cbs = [], timers = [], comps = {}, store = { bs_src_z01: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'false' };
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem() {} };
+        const Lampa = { Storage: { get: (k, d) => d, set() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] },
+            Component: { get: n => comps[n] }, Utils: { putScriptAsync: (urls, done, bad, ok) => { tried.push(urls[0]); cbs.push({ bad, ok }); } } };
+        const ctx = { window: { localStorage: ls }, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, JSON, String, Object, Array,
+            setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].f = null; } };
+        ctx.window.window = ctx.window; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        const om = ctx.M.list.filter(s => s.id === 'online_mod')[0]; let calls = 0;
+        ctx.M._load(om, () => { calls++; });
+        t('L1: свой срок на адрес — 12 с, а не 60 с Lampa', timers.length === 1 && timers[0].ms === 12000 && tried.length === 1);
+        timers[0].f();
+        t('L1: первый адрес молчит 12 с — пробуем следующий', tried.length === 2 && tried[1] === 'http://nb557.github.io/plugins/online_mod.js' && calls === 0);
+        cbs[0].ok();                                                      // брошенный адрес ответил позже — не считаем
+        t('L1: поздний ответ брошенного адреса не засчитан', calls === 0);
+        comps.online_mod = function () {};                                // его скрипт выполнился и зарегистрировал плагин
+        timers[1].f();
+        t('L1: плагин уже зарегистрировался — следующий адрес не грузим (без второй кнопки)', tried.length === 2 && calls === 1);
+        ctx.M._load(om, () => { calls++; });
+        t('L1: дальше считается подключённым', tried.length === 2 && calls === 2);
+        cbs[1].bad(); t('L1: поздняя ошибка второго адреса ничего не меняет', calls === 2 && tried.length === 2);
+    }
     // поиск по всем источникам: «Смотреть» начинает с главного, сдавшийся источник — следующий включённый
     let s1 = mk({});
     t('поиск: порядок по умолчанию — Skaz, Z01, Online Mod, Lordfilm, Showy без регистрации', s1.S.order().join() === 'skaz,z01,online_mod,lordfilm,showy');
     t('поиск: главный Z01 — с него, потом Skaz', mk({ bs_src_main: 'z01' }).S.order().join() === 'z01,skaz,online_mod,lordfilm,showy');
     t('поиск: без «Смотреть» — сдавшийся источник ничего не переключает', s1.S.giveUp('lampacskaz', 'denied') === false);
+    // владелец, 2026-12-01: без входа в Skaz «Смотреть» по умолчанию не через Skaz
+    const anon = mk({ account_email: '' });
+    t('без входа в Skaz: главный — Z01, Skaz в поиске последним', anon.S.mainId() === 'z01' && anon.S.order().join() === 'z01,online_mod,lordfilm,showy,skaz' && !anon.S._skazUser());
+    t('без входа в Skaz: «Смотреть» берёт кнопку Z01, не Skaz', anon.S.pick([skaz, z01], false) === z01);
+    t('вошёл в Skaz (account_email, как SkazUI.loggedIn) — Skaz главный', mk({}).S.mainId() === 'skaz');
+    t('активировал устройство Skaz (skaz_account_key) — Skaz главный', mk({ account_email: '', skaz_account_key: 'k1' }).S.mainId() === 'skaz');
+    t('сам добавил плагин Skaz в «Расширения» — Skaz главный', mk({ account_email: '', plugins: JSON.stringify([{ url: 'http://skaz.tv/onlines.js', status: 1 }]) }).S.mainId() === 'skaz' &&
+        mk({ account_email: '', plugins: JSON.stringify(['http://skaztv.online/onlines.js']) }).S.mainId() === 'skaz');
+    t('плагин Skaz выключен или чужой плагин (byskaz, Z01) — не пользователь Skaz', mk({ account_email: '', plugins: JSON.stringify([{ url: 'http://skaz.tv/onlines.js', status: 0 },
+        { url: 'http://lampa.byskaz.ru/plugins/p.js', status: 1 }, { url: 'http://z01.online/live', status: 1 }]) }).S.mainId() === 'z01');
+    t('без входа: Z01 без доступа — следующий бесплатный (Online Mod), не Skaz', mk({ account_email: '', bs_src_denied_z01: String(Date.now()) }).S.mainId() === 'online_mod' &&
+        mk({ account_email: '', bs_src_z01: 'false' }).S.mainId() === 'online_mod');
+    t('без входа: выбор человека важнее — выбрал Skaz, значит Skaz', mk({ account_email: '', bs_src_main: 'skaz' }).S.mainId() === 'skaz');
+    t('вошёл в Skaz, но выбрал Lordfilm — Lordfilm', mk({ bs_src_main: 'lordfilm' }).S.mainId() === 'lordfilm');
 }
 /* ---- bssources.js: поиск по всем источникам (giveUp) ---- */
 {
-    const store = {}, notes = [], acts = [];
+    const store = { account_email: "u@x" }, notes = [], acts = [];
     const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
     const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: t2 => notes.push(t2) },
         Listener: { follow() {} }, Plugins: { get: () => [] },
@@ -2306,7 +2420,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
 }
 /* ---- bssources.js: Skaz без подписки — бесплатный источник сразу и главным ---- */
 {
-    const store = {}, notes = [], pressed = [];
+    const store = { account_email: "u@x" }, notes = [], pressed = [];
     const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
     const b = (cls, subtitle, text) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => text || '',
         trigger: e => pressed.push(subtitle + ':' + e) });
@@ -2332,8 +2446,8 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('не экран источника — fallback ничего не делает', S.fallback('noanswer') === false);
     // сбой связи (noConnectToServer без accsdb) — не «нет доступа» на 7 дней
     delete store.bs_src_denied_skaz; comp = 'lampacskaz'; S.startSearch(5, 'skaz');
-    S.giveUp('lampacskaz', 'noconnect');
-    t('сбой связи со Skaz — 7 дней не помним', !S._denied('skaz'));
+    notes.length = 0; S.giveUp('lampacskaz', 'noconnect');
+    t('сбой связи со Skaz — 7 дней не помним, на экране «нет связи», а не «нет доступа»', !S._denied('skaz') && /С «Skaz» нет связи — ищу в других источниках/.test(notes[0]));
     // «назад» Lampa не сделала (плеер закрывался в тот же миг) — повторяем, а не стоим молча
     comp = 'lampac_z'; backs = 0; stuckBack = 1; pressed.length = 0; S.startSearch(5, 'z01');
     S.giveUp('lampac_z', 'noanswer');
@@ -2355,6 +2469,37 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     store.bs_src_fake = JSON.stringify({ '9:online_mod': Date.now() });
     t('подделка у Online Mod — и у VOD той же группы (одна кнопка)', S._isFake(9, 'vod_llpp') && S._isFake(9, 'online_mod') && !S._isFake(9, 'z01') && !S._isFake(10, 'online_mod'));
     delete store.bs_src_fake;
+}
+/* ---- M3: «подделка» на первой картинке не останавливает поиск на 3 часа ---- */
+{
+    // bsfix: сторож сказал «пошло» → другой плагин запрещён; подделка (unplayed) снимает запрет
+    const F = fixCtx(), calls = [];
+    F.ctx.Lampa.Activity.active = () => ({ movie: { id: 77 }, activity: { component: null } });
+    F.ctx.window.BSSources = { fallback: why => { calls.push(why); return true; } }; F.ctx.BSSources = F.ctx.window.BSSources;
+    F.M.played();
+    t('M3: после «видео пошло» другой плагин для этого фильма — нет', F.M.otherPlugin('noanswer') === false && calls.length === 0);
+    F.M.unplayed();
+    t('M3: подделка сняла отметку — следующий плагин можно', F.M.otherPlugin('noanswer') === true && calls.join() === 'noanswer');
+    // bssources: заставка признала подделку — зовёт BSFix.unplayed
+    const store = {}, ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+    const el = () => { const o = { find: () => o, text: () => o, prepend: () => o, attr: () => o, css: () => o, remove() {}, append: () => o }; return o; };
+    const $ = () => el(); $.trim = x => String(x).trim();
+    let unplayed = 0, closed = 0;
+    const Lampa = { Storage: { get: (k, d) => d, set() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] },
+        Player: { opened: () => false, close: () => { closed++; } }, Activity: { active: () => ({ component: 'lampac_z', movie: { id: 5 } }), backward() {} } };
+    const doc = { getElementById: () => ({}), createElement: () => ({}), head: { appendChild() {} } };
+    const w = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSFix: { unplayed: () => { unplayed++; } } };
+    const ctx = { window: w, Lampa, $, document: doc, console: { log() {} }, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, JSON, String, Object, Array, Date, BSFix: w.BSFix };
+    w.window = w; vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+    const S = ctx.M;
+    t('M3: заставка поставлена', S.veilOn({ id: 5, title: 'X', runtime: 120 }) === true);
+    t('M3: длина ещё не известна — решения нет, отметку не трогаем', S.played(0) === '' && unplayed === 0);
+    t('M3: 3 мин при фильме на 2 ч — подделка, отметка bsfix снята, плеер закрыт', S.played(180) === 'fake' && unplayed === 1 && closed === 1);
+    S.veilOff();
+    t('L6: постер заставки без TMDB.image — прямой адрес', S._posterUrl('/p.jpg') === 'https://image.tmdb.org/t/p/w300/p.jpg');
+    Lampa.TMDB = { image: u => 'http://proxy/' + u };
+    t('L6: постер заставки через Lampa.TMDB.image (прокси и запасной адрес)', S._posterUrl('/p.jpg') === 'http://proxy/t/p/w300/p.jpg');
 }
 /* ---- ядро Lampa: имена событий, которые слушают наши модули (lampa-source #411 переименовывает опечатки) ---- */
 {

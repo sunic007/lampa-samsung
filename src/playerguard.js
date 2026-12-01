@@ -537,7 +537,7 @@ var BSGuard = (function () {
 
     function start() {
         try {
-            Lampa.Player.listener.follow('start', function (data) { beforeStart(data); begin(data); });
+            Lampa.Player.listener.follow('start', function (data) { try { hookAvplay(); } catch (e) {} beforeStart(data); begin(data); });
             Lampa.Player.listener.follow('destroy', function () {
                 // не дождался: плеер ТВ так и не запустил .m3u8 — с этого сервера в следующий раз сразу встроенный
                 if (s && s.avplay && s.hls && !s.everPlayed && !s.closing && Date.now() - s.startedAt > 5000) {
@@ -598,12 +598,21 @@ var BSGuard = (function () {
     function avError(what) {
         if (s && !s.closing && !s.errorAt) { s.errorAt = Date.now(); log('AVPlay: ' + what); }
     }
+    /* M8: hookAvplay зовётся и на каждом 'start' плеера — чужой скрипт мог заменить наши обёртки. Плагин, сохранивший нашу
+     * прежнюю обёртку и зовущий её из своей, второй раз в нашу логику не попадёт (avBusy): счёт остановок не удвоится. */
+    var avBusy = { l: 0, p: 0 };
     function hookAvplay() {
         var av = window.webapis && window.webapis.avplay;
-        if (!av || !av.setListener || av.setListener.__bsGuard) return;
+        if (!av) return;
         var setListener = av.setListener, prepareAsync = av.prepareAsync;
-        if (prepareAsync && prepareAsync.__bsGuard) prepareAsync = null;      // уже обёрнут — второй раз не оборачиваем
-        av.setListener = function (l) {
+        if (typeof setListener !== 'function' || setListener.__bsGuard) setListener = null;
+        if (typeof prepareAsync !== 'function' || prepareAsync.__bsGuard) prepareAsync = null;      // уже обёрнут — второй раз не оборачиваем
+        if (setListener) av.setListener = function (l) {
+            if (avBusy.l) return setListener.apply(av, arguments);
+            avBusy.l = 1;
+            try { return listen.apply(this, arguments); } finally { avBusy.l = 0; }
+        };
+        function listen(l) {
             if (l && typeof l === 'object') {
                 var copy = {}, k;
                 for (k in l) copy[k] = l[k];
@@ -616,13 +625,17 @@ var BSGuard = (function () {
                 return setListener.call(av, copy);
             }
             return setListener.apply(av, arguments);
-        };
-        av.setListener.__bsGuard = true;
+        }
+        if (setListener) av.setListener.__bsGuard = true;
         // play() не перехватываем: PLAYER_ERROR_INVALID_STATE бывает и у рабочих каналов (Lampa зовёт play() до конца
         // подготовки, поток потом идёт сам — проверено на ТВ, TV Skaz 1.7.59). Ошибкой её считать нельзя.
         if (prepareAsync) {
             av.prepareAsync = function (ok, fail) {
-                return prepareAsync.call(av, ok, function (e) { avError('prepare ' + (e && (e.name || e.message) || '')); if (fail) return fail.apply(this, arguments); });
+                if (avBusy.p) return prepareAsync.apply(av, arguments);
+                avBusy.p = 1;
+                try {
+                    return prepareAsync.call(av, ok, function (e) { avError('prepare ' + (e && (e.name || e.message) || '')); if (fail) return fail.apply(this, arguments); });
+                } finally { avBusy.p = 0; }
             };
             av.prepareAsync.__bsGuard = true;
         }

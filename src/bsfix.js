@@ -93,7 +93,8 @@ var BSFix = (function () {
                 var short = shortUrl(u), key = short.replace(/\?.*$/, '');
                 var done = function (kind) {
                     return function () {
-                        var head = ''; try { head = (x.responseText || '').replace(/\s+/g, ' ').slice(0, 90); } catch (e) {}
+                        // начало ответа для журнала: режем до разбора (ответ бывает в сотни КБ — не гоняем regexp по всему)
+                        var head = ''; if (kind === 'ok') try { head = String(x.responseText || '').slice(0, 400).replace(/\s+/g, ' ').slice(0, 90); } catch (e) {}
                         diagAdd(kind + ' ' + x.status + ' ' + (Date.now() - t) + 'мс ' + short + (kind === 'ok' ? ' → ' + head : ''), kind + key);
                     };
                 };
@@ -203,20 +204,32 @@ var BSFix = (function () {
         } catch (e) {}
         try { return fn(); } finally { if (undo) undo(); }
     }
+    /* M8: перехват, который можно поставить заново. Чужой плагин может заменить нашу обёртку своей (как Skaz с
+     * TMDB.image) — тогда на 'start' плеера и смене экрана (recheck) оборачиваем то, что стоит сейчас. Плагин обычно
+     * зовёт сохранённую «старую» функцию, а это наша прежняя обёртка: повторный вход в тот же перехват (busy) идёт мимо
+     * нашей логики прямо к сохранённой функции — наша логика один раз, и круга нет. Метки других обёрток копируем. */
+    var hookBusy = {};
+    function wrapFn(T, name, mark, body, key) {
+        var prev = T && T[name];
+        if (typeof prev !== 'function' || prev[mark]) return false;
+        var w = function () {
+            if (key && hookBusy[key]) return prev.apply(this, arguments);
+            if (key) hookBusy[key] = 1;
+            try { return body.call(this, prev, arguments); } finally { if (key) hookBusy[key] = 0; }
+        };
+        for (var k in prev) if (Object.prototype.hasOwnProperty.call(prev, k)) w[k] = prev[k];
+        w[mark] = true;
+        T[name] = w;
+        return true;
+    }
     function hookPlay() {
-        var P = Lampa.Player, play = P && P.play;
-        if (play && !play.__bs) {
-            P.play = function (data) {
-                var self = this, args = arguments;
-                return affordable(data, function () { return play.apply(self, args); });
-            };
-            P.play.__bs = true;
-        }
+        wrapFn(Lampa.Player, 'play', '__bs', function (play, args) {
+            var self = this;
+            return affordable(args[0], function () { return play.apply(self, args); });
+        }, 'play');
         // Плейлист: адрес серии бывает строкой (запуск сразу) или функцией, которая добудет его и вызовет колбэк.
-        var L = Lampa.PlayerPlaylist && Lampa.PlayerPlaylist.listener, send = L && L.send;
-        if (send && !send.__bs) {
-            L.send = function (type, e) {
-                var self = this, args = arguments;
+        wrapFn(Lampa.PlayerPlaylist && Lampa.PlayerPlaylist.listener, 'send', '__bs', function (send, args) {
+                var self = this, type = args[0], e = args[1];
                 if (type !== 'select' || !e || !e.item) return send.apply(self, args);
                 var item = e.item, getUrl = item.url;
                 try { nextInList(item); } catch (x) { log('next', x.message); }
@@ -229,9 +242,7 @@ var BSFix = (function () {
                     return send.apply(self, args);
                 }
                 return affordable(item, function () { return send.apply(self, args); });
-            };
-            L.send.__bs = true;
-        }
+        }, 'send');
     }
 
     /* Online Mod и другие плагины со своими балансерами (не Lampac): открывается последний балансер; пусто — «Видео не
@@ -400,7 +411,12 @@ var BSFix = (function () {
                     if (!(json && json.url) && --pending > 0) return;   // другой запрос ещё может ответить
                     settled = true; if (hedge) clearTimeout(hedge);
                     // отменили, ушли с экрана или выбрали другую серию — поздний ответ старого выбора не запускаем
-                    if (gen !== selGen) { log('поздний ответ прежнего выбора — пропускаю', shortUrl(file.url || '')); return; }
+                    if (gen !== selGen) {
+                        log('поздний ответ прежнего выбора — пропускаю', shortUrl(file.url || ''));
+                        // плагин ждал этот ответ, чтобы убрать «Загрузку»: не дождётся — убираем сами (только слой того выбора)
+                        stopLoading(gen);
+                        return;
+                    }
                     call(json, extra);
                 };
                 if (!file.__bsRetry && file.url && String(file.url).indexOf('/lite/rhsprem/movie') > 0) {
@@ -450,7 +466,14 @@ var BSFix = (function () {
      * только последний, прежний висит навсегда, в том числе поверх фильма, и пульт остаётся у слоя загрузки. Так было при
      * параллельном запросе Rezka (HDRezka молчит 6 с — второй getFileUrl плагина, ТВ 2026-10-11). Перед новым start
      * убираем прежний слой. */
-    var loadingOn = false, slowTimer = null, SLOW_MS = 5000;
+    var loadingOn = false, loadGen = -1, slowTimer = null, SLOW_MS = 5000;
+    /* Убрать «Загрузку», если она на экране (gen — только если её поставили при этом поколении выбора). Lampa.Loading.stop
+     * без слоя нельзя: он переключает пульт на запомненный при start контроллер. true — убрали. */
+    function stopLoading(gen) {
+        if (!loadingOn || (gen !== undefined && gen !== loadGen)) return false;
+        try { Lampa.Loading.stop(); } catch (e) { loadingOn = false; }
+        return true;
+    }
     /* Источник молчит дольше 5 с — под «Загрузка» подсказка, что это ждём источник и как отменить: пульт на это время у
      * слоя загрузки (стрелки и «Назад» отменяют, OK — нет), и казалось, что ТВ завис. */
     function slowHint() {
@@ -462,20 +485,20 @@ var BSFix = (function () {
             box.append($('<span class="bs-load-hint"></span>').text('Источник отвечает долго · ' + how));
         } catch (e) {}
     }
+    var rawStop = null;     // stop до наших обёрток: им снимаем потерянный прежний слой, как раньше
     function hookLoading() {
-        var L = Lampa.Loading, st = L.start, sp = L.stop;
-        if (st.__bs) return;
-        L.start = function (onCancel) {
-            var args = [].slice.call(arguments);
+        var L = Lampa.Loading;
+        if (!rawStop && L && typeof L.stop === 'function') rawStop = L.stop;
+        wrapFn(L, 'start', '__bs', function (st, a) {
+            var args = [].slice.call(a), onCancel = args[0];
             if (typeof onCancel === 'function') args[0] = function () { lastCancel = Date.now(); dropSelection(); return onCancel.apply(this, arguments); };
-            if (loadingOn) { try { sp.call(L); } catch (e) {} }
-            loadingOn = true;
+            if (loadingOn) { try { rawStop.call(L); } catch (e) {} }
+            loadingOn = true; loadGen = selGen;
             clearTimeout(slowTimer);
             slowTimer = setTimeout(function () { if (loadingOn) slowHint(); }, SLOW_MS);
             return st.apply(this, args);
-        };
-        L.start.__bs = true;
-        L.stop = function () { loadingOn = false; clearTimeout(slowTimer); return sp.apply(this, arguments); };
+        }, 'loadStart');
+        wrapFn(L, 'stop', '__bsStop', function (sp, args) { loadingOn = false; clearTimeout(slowTimer); return sp.apply(this, args); });
     }
 
     /* ---------- источник текущего видео и автоподбор рабочего ----------
@@ -485,9 +508,11 @@ var BSFix = (function () {
      * AUTO_MAX источников подряд; найти серию не удалось — оставляем список и подсказываем. */
     var lastPlay = null, auto = null, AUTO_MAX = 3;
     function log(a, b) { try { console.log('BS fix', a, b || ''); } catch (e) {} }
+    function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    /* Простой текст: BSSkaz.toast экранирует сам (имена источников приходят с чужих серверов), запасной путь — здесь. */
     function quiet(t) {
         try { if (window.BSSkaz && BSSkaz.toast) return BSSkaz.toast(t, 6000); } catch (e) {}
-        try { Lampa.Noty.show(String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')); } catch (e) {}
+        try { Lampa.Noty.show(esc(t)); } catch (e) {}
     }
 
     function sourceName() {
@@ -537,6 +562,10 @@ var BSFix = (function () {
     var watched = { id: 0, at: 0 };
     function movieNow() { try { var a = Lampa.Activity.active(); return (a.movie || a.card || {}).id || 0; } catch (e) { return 0; } }
     function played() { auto = null; watched = { id: movieNow(), at: Date.now() }; }
+    /* Сторож зовёт played() на первой картинке, а длина видео тогда ещё не известна: «подделку» (заглушка короче фильма)
+     * заставка признаёт позже (bssources.js). Такое «пошло» не считается — иначе следующий плагин, если и он не
+     * сработает, упрётся в отметку и поиск встанет на 3 часа. */
+    function unplayed() { watched = { id: 0, at: 0 }; }
 
     function autoNext() {
         if (lsGetFix('bs_auto_source') === 'false') return false;
@@ -801,11 +830,8 @@ var BSFix = (function () {
         return first.length > NOTY_MAX ? first.slice(0, NOTY_MAX - 1) + '…' : first;
     }
     function hookNoty() {
-        var N = Lampa.Noty;
-        if (!N || typeof N.show !== 'function' || N.show.__bsShort) return;
-        var show = N.show;
-        N.show = function (text, params) {
-            var a = [].slice.call(arguments), s = null;
+        wrapFn(Lampa.Noty, 'show', '__bsShort', function (show, args) {
+            var a = [].slice.call(args), s = null, text = a[0], params = a[1];
             try { s = shortError(text); } catch (e) {}
             if (s) {
                 a[0] = s;
@@ -817,9 +843,18 @@ var BSFix = (function () {
                 }
             }
             return show.apply(this, a);
-        };
-        for (var k in show) if (Object.prototype.hasOwnProperty.call(show, k)) N.show[k] = show[k];   // метки других обёрток (__bs)
-        N.show.__bsShort = true;
+        }, 'noty');
+    }
+    // Component.create без busy: patch() повторно ничего не делает, а вложенное создание компонента должно пройти через нас.
+    function hookCreate() {
+        return wrapFn(Lampa.Component, 'create', '__bs', function (create, args) { return patch(create.apply(this, args)); });
+    }
+    /** M8: наши перехваты на месте? Нет — ставим заново поверх того, что стоит сейчас. */
+    function recheck() {
+        try { hookNoty(); } catch (e) {}
+        try { hookLoading(); } catch (e) {}
+        try { hookPlay(); } catch (e) {}
+        try { if (hookCreate()) log('перехват', 'Component.create поставлен заново'); } catch (e) {}
     }
 
     function start() {
@@ -828,18 +863,16 @@ var BSFix = (function () {
         try { hookLoading(); } catch (e) {}
         try { hookPlay(); } catch (e) {}
         try { Lampa.Player.listener.follow('start', onPlayerStart); } catch (e) {}
+        try { Lampa.Player.listener.follow('start', recheck); } catch (e) {}
         try { Lampa.Player.listener.follow('destroy', afterPlayer); } catch (e) {}
-        // новый экран или закрытый экран — выбор на прежнем больше не в силе
-        try { Lampa.Listener.follow('activity', function (e) { if (e && (e.type === 'init' || e.type === 'destroy')) dropSelection(); }); } catch (e) {}
+        // новый экран или закрытый экран — выбор на прежнем больше не в силе; заодно проверяем наши перехваты (M8)
+        try { Lampa.Listener.follow('activity', function (e) { if (e && (e.type === 'init' || e.type === 'destroy')) dropSelection(); recheck(); }); } catch (e) {}
         try {
-            var C = Lampa.Component, create = C.create;
-            if (create.__bs) return;
-            C.create = function () { return patch(create.apply(this, arguments)); };
-            C.create.__bs = true;
+            if (!hookCreate()) return;
         } catch (e) { console.log('BS fix', e); }
         // экран, открытый до установки обёртки
         try { patch(Lampa.Activity.active().activity.component); } catch (e) {}
     }
 
-    return { start: start, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, _dropSelection: dropSelection, current: current, played: played, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
+    return { start: start, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
 })();

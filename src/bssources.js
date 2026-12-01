@@ -24,8 +24,10 @@ var BSSources = (function () {
     function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
     function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
     function on(k, def) { var v = lsGet(k); return v === null ? def : v === 'true'; }
-    function noty(t) { if (veil) return veilSay(t); try { Lampa.Noty.show(t, { time: 5000 }); } catch (e) {} }
-    function notyOut(t) { try { Lampa.Noty.show(t, { time: 6000 }); } catch (e) {} }   // мимо заставки
+    // Noty вставляет HTML, а в тексте — имена источников (подпись кнопки чужого плагина): экранируем
+    function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    function noty(t) { if (veil) return veilSay(t); try { Lampa.Noty.show(esc(t), { time: 5000 }); } catch (e) {} }
+    function notyOut(t) { try { Lampa.Noty.show(esc(t), { time: 6000 }); } catch (e) {} }   // мимо заставки
     function log(a, b) { try { console.log('BS sources', a, b === undefined ? '' : b); } catch (e) {} }
     function sub(btn) { return String(btn.attr('data-subtitle') || btn.data('subtitle') || ''); }
     function hasCls(c) { return function (btn) { return btn.hasClass(c); }; }
@@ -81,14 +83,36 @@ var BSSources = (function () {
     }
     function markDenied(id) { if (id && id.indexOf('x:') !== 0) lsSet('bs_src_denied_' + id, String(Date.now())); }
     function clearDenied(id) { try { window.localStorage.removeItem('bs_src_denied_' + id); } catch (e) {} }
-    /** Главный источник: выбранный, если он включён и доступен; нет доступа — первый доступный включённый; иначе Skaz. */
-    function mainId() {
-        var id = lsGet('bs_src_main') || 'skaz', s = byId(id);
-        if (!(s && enabled(s))) id = 'skaz';
-        if (!denied(id)) return id;
-        if (id !== 'skaz' && !denied('skaz')) return 'skaz';        // подписка Skaz есть — он раньше бесплатных
+    /* Skaz — по подписке Skaz (владелец, 2026-12-01): без входа «Смотреть» по умолчанию идёт не через Skaz, а через
+     * бесплатный источник. Пользователь Skaz — тот, кого узнаёт сам плагин Skaz: SkazUI.loggedIn() в skaz.tv/onlines.js
+     * = непустой account_email (вход в CUB или активация устройства Skaz, там же пишется skaz_account_key), — или тот,
+     * кто сам добавил плагин Skaz в «Расширения» Lampa (ключ plugins; плагины Skaz, что грузит byskaz, туда не пишутся). */
+    var SKAZ_PLUGIN = /^(https?:)?\/\/([a-z0-9-]+\.)*(skaz\.tv|skaztv\.online|skaztv\.top|skaz\.team)\//i;
+    function lsFilled(k) { var v = lsGet(k); return !!v && v !== '""' && v !== 'null' && v !== 'false'; }
+    function ownSkazPlugin() {
+        var list = null;
+        try { list = JSON.parse(lsGet('plugins') || '[]'); } catch (e) { return false; }
+        if (Object.prototype.toString.call(list) !== '[object Array]') return false;
+        for (var i = 0; i < list.length; i++) {
+            var p = list[i], url = typeof p === 'string' ? p : p && (p.url || p.link);
+            if (url && SKAZ_PLUGIN.test(String(url)) && (typeof p === 'string' || p.status === undefined || +p.status)) return true;
+        }
+        return false;
+    }
+    function skazUser() { return lsFilled('account_email') || lsFilled('skaz_account_key') || ownSkazPlugin(); }
+    /** Первый включённый бесплатный источник с доступом — по порядку LIST (Z01, Online Mod, Lordfilm, Showy…) или ''. */
+    function firstFree() {
         for (var i = 0; i < LIST.length; i++) if (enabled(LIST[i]) && !denied(LIST[i].id)) return LIST[i].id;
-        return id;
+        return '';
+    }
+    /** Главный источник: выбранный человеком (bs_src_main), если он включён и доступен; не выбирал — Skaz у пользователя
+     *  Skaz, иначе первый бесплатный. Нет доступа — Skaz (у пользователя Skaz), потом первый доступный бесплатный. */
+    function mainId() {
+        var sk = skazUser(), id = lsGet('bs_src_main') || (sk ? 'skaz' : firstFree() || 'skaz'), s = byId(id);
+        if (id !== 'skaz' && !(s && enabled(s))) id = sk ? 'skaz' : firstFree() || 'skaz';
+        if (!denied(id)) return id;
+        if (id !== 'skaz' && sk && !denied('skaz')) return 'skaz';   // подписка Skaz есть — он раньше бесплатных
+        return firstFree() || id;
     }
     function isMain(btn) {
         var who = owner(btn), main = mainId();
@@ -185,8 +209,23 @@ var BSSources = (function () {
         var out = list.filter(function (u, k) { return list.indexOf(u) === k && (k === 0 || !tls || /^https:/.test(u)); });
         return out.length ? out : list.slice(0, 1);
     }
+    /* L1: Lampa ждёт скрипт 60 с — «чёрная дыра» https задерживала запасной адрес на минуту. Ждём сами LOAD_MS и идём
+     * дальше; поздний ответ брошенного адреса не считаем (fin). */
+    var LOAD_MS = 12000;
     function put(url, ok, bad) {
-        try { Lampa.Utils.putScriptAsync([url], null, bad, ok, false); } catch (e) { log('не подключён', url + ' ' + e.message); bad(); }
+        var fin = false, t = null;
+        var end = function (good) { if (fin) return; fin = true; if (t !== null) clearTimeout(t); (good ? ok : bad)(); };
+        if (typeof setTimeout === 'function') t = setTimeout(function () { log('не ответил за ' + LOAD_MS / 1000 + ' с', url); end(false); }, LOAD_MS);
+        try { Lampa.Utils.putScriptAsync([url], null, function () { end(false); }, function () { end(true); }, false); } catch (e) { log('не подключён', url + ' ' + e.message); end(false); }
+    }
+    /** Плагин уже зарегистрировал свой компонент (поздний <script> брошенного адреса всё же выполнился)? */
+    function registered(s) {
+        try {
+            var C = Lampa.Component;
+            if (!C || typeof C.get !== 'function') return false;
+            for (var i = 0; i < s.comp.length; i++) if (C.get(s.comp[i])) return true;
+        } catch (e) {}
+        return false;
     }
     /** Подключить плагин s (один раз); cb() — когда загружен или все адреса не открылись. */
     function load(s, cb) {
@@ -199,6 +238,8 @@ var BSSources = (function () {
         if (typeof st === 'number') log('повтор', s.id);
         done[s.id] = 'busy';
         (function next(k) {
+            // прежний адрес всё-таки выполнился позже нашего срока — второй раз плагин не грузим (две кнопки)
+            if (k > 0 && registered(s)) { done[s.id] = 'ok'; log('подключился с опозданием', urls[k - 1]); return end(); }
             if (k >= urls.length) { done[s.id] = Date.now(); return end(); }
             if (k > 0) log('не открылся ' + urls[k - 1] + ' — пробую', urls[k]);
             put(urls[k], function () {
@@ -229,7 +270,8 @@ var BSSources = (function () {
         var api = Lampa.SettingsApi, C = 'bs_update', names = { skaz: 'Skaz' }, i;
         for (i = 0; i < LIST.length; i++) names[LIST[i].id] = LIST[i].name;
         api.addParam({
-            component: C, param: { name: 'bs_src_main', type: 'select', values: names, 'default': 'skaz' },
+            // по умолчанию показываем тот, что работает сейчас (без входа в Skaz — бесплатный), а не всегда «Skaz»
+            component: C, param: { name: 'bs_src_main', type: 'select', values: names, 'default': mainId() },
             field: { name: 'Главный источник для «Смотреть»', description: 'Первая кнопка на карточке' },
             onChange: function (v) { lsSet('bs_src_main', String(v || 'skaz')); clearDenied(String(v || 'skaz')); }
         });
@@ -273,14 +315,15 @@ var BSSources = (function () {
     var SEARCH_LIFE = 180000;
     var search = null;   // {id: фильм, tried: [id источника], until}
     function order() {
-        var main = mainId(), ids = [main];
-        if (main !== 'skaz') ids.push('skaz');
+        var main = mainId(), ids = [main], sk = skazUser();
+        if (main !== 'skaz' && sk) ids.push('skaz');
         var groups = {};
         LIST.forEach(function (s) {
             if (!enabled(s) || (s.group && groups[s.group])) return;
             if (s.group) groups[s.group] = true;
             if (ids.indexOf(s.id) < 0) ids.push(s.id);
         });
+        if (ids.indexOf('skaz') < 0) ids.push('skaz');            // без входа в Skaz — он последним, после бесплатных
         return sortDenied(ids, Date.now());
     }
     /** Источники без доступа — в конец (порядок остальных не меняется). */
@@ -384,6 +427,11 @@ var BSSources = (function () {
             '.bs-veil__fill{height:100%;width:0;background:#fff;-webkit-transition:width .4s;transition:width .4s}';
         document.head.appendChild(st);
     }
+    /** Постер через Lampa.TMDB.image — как у карточек: прокси Lampa и наш запасной адрес картинок (bsfeatures.js). */
+    function posterUrl(path) {
+        try { var u = Lampa.TMDB.image('t/p/w300' + path); if (u) return u; } catch (e) {}
+        return 'https://image.tmdb.org/t/p/w300' + path;
+    }
     function veilOn(card) {
         veilOff();
         if (!veilWanted(card)) return false;
@@ -394,7 +442,7 @@ var BSSources = (function () {
                 '<div class="bs-veil__hint">Назад — отменить</div></div></div>');
             el.find('.bs-veil__title').text(card.title || card.name || '');
             el.find('.bs-veil__text').text('Подбираю, где посмотреть…');
-            if (card.poster_path) el.find('.bs-veil__box').prepend($('<img class="bs-veil__img">').attr('src', 'https://image.tmdb.org/t/p/w300' + card.poster_path));
+            if (card.poster_path) el.find('.bs-veil__box').prepend($('<img class="bs-veil__img">').attr('src', posterUrl(card.poster_path)));
             $('body').append(el);
             var down = {};
             var keys = function (e) {
@@ -490,6 +538,8 @@ var BSSources = (function () {
         try { cancelled = { id: veil && veil.card ? veil.card.id : 0, at: Date.now() }; } catch (e) {}
         veilOff();
         search = null;
+        // заставка проглотила «Назад», отмена «Загрузки» Lampa не сработала — слой убираем сами, иначе висит над карточкой
+        try { if (window.BSFix && BSFix.stopLoading) BSFix.stopLoading(); } catch (e) {}
         try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
         setTimeout(function () { try { if (compOwner(Lampa.Activity.active().component)) Lampa.Activity.backward(); } catch (e) {} }, 300);
     }
@@ -549,6 +599,8 @@ var BSSources = (function () {
             log('подделка', who + ' ' + Math.round(dur) + ' с при ' + v.card.runtime + ' мин');
             veilSay('В «' + labelOf(who) + '» под этим названием другое видео — ищу дальше');
             v.playing = false;
+            // сторож уже сказал bsfix «видео пошло» (на первой картинке) — подделка не в счёт, иначе 3 часа без поиска
+            try { if (window.BSFix && BSFix.unplayed) BSFix.unplayed(); } catch (e) {}
             try { Lampa.Player.close(); } catch (e) {}
             setTimeout(function () { if (veil === v && !fallback('fake')) veilGiveUp('Рабочий источник не найден — выберите вручную'); }, 900);
             return 'fake';
@@ -581,7 +633,7 @@ var BSSources = (function () {
         var skazOff = why === 'denied' && sameSource(who, mainWas);   // главный без доступа — дальше главным бесплатный
         if (why === 'denied') markDenied(who);                     // кнопка без экрана (search.current)
         noty(skazOff ? (who === 'skaz' ? 'Skaz — по подписке, её нет' : 'В «' + cur + '» нет доступа') + '. Включаю бесплатный источник' :
-            (closed ? 'В «' + cur + '» нет доступа' : why === 'fake' ? 'В «' + cur + '» не тот фильм' : why === 'noanswer' ? '«' + cur + '» не отвечает' : 'В «' + cur + '» нет') +
+            (why === 'noconnect' ? 'С «' + cur + '» нет связи' : closed ? 'В «' + cur + '» нет доступа' : why === 'fake' ? 'В «' + cur + '» не тот фильм' : why === 'noanswer' ? '«' + cur + '» не отвечает' : 'В «' + cur + '» нет') +
             ' — ищу в других источниках');
         log('поиск: ' + who + ' сдался', why);
         try { Lampa.Activity.backward(); } catch (e) {}
@@ -677,5 +729,5 @@ var BSSources = (function () {
         startSearch: startSearch, giveUp: giveUp, fallback: fallback,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
         played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, step: veilStep, veilOn: veilOn, veilOff: veilOff, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
-        _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
+        _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();

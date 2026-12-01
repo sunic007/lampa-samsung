@@ -173,9 +173,12 @@ var BSSkaz = (function () {
      * в нижнем углу: не перекрывает картинку, не забирает пульт, гаснет сама. Ответы на действия человека
      * («Проверить и выбрать сервер») — обычной плашкой Lampa: их он ждёт. */
     var toastEl = null, toastTimer = null;
+    function escHtml(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function toast(text, time) {
-        // один вид для всех уведомлений — карточка Lampa.Noty (оформление в bs.css); своя строка — только до запуска Lampa
-        try { if (window.appready && window.Lampa && Lampa.Noty) return Lampa.Noty.show(text, { time: time || 5000 }); } catch (e) {}
+        // один вид для всех уведомлений — карточка Lampa.Noty (оформление в bs.css); своя строка — только до запуска Lampa.
+        // Noty вставляет HTML, а в текст попадают имена источников с чужих серверов (Skaz по http) — экранируем здесь,
+        // вызывающие передают простой текст; своя строка пишется через textContent — там экранировать не нужно
+        try { if (window.appready && window.Lampa && Lampa.Noty) return Lampa.Noty.show(escHtml(text), { time: time || 5000 }); } catch (e) {}
         try {
             if (!toastEl) {
                 var st = document.createElement('style');
@@ -200,7 +203,7 @@ var BSSkaz = (function () {
     }
 
     function say(text) {
-        try { Lampa.Noty.show(text, { time: 7000 }); } catch (e) { toast(text); }
+        try { Lampa.Noty.show(escHtml(text), { time: 7000 }); } catch (e) { toast(text); }
     }
 
     /** true — переключаться сразу (текущий не работает); 'later' — только со следующего запуска. */
@@ -265,11 +268,30 @@ var BSSkaz = (function () {
             pendingReload = reason;
             return;
         }
-        setTimeout(function () {
-            if (playerOpen()) { pendingReload = reason; return; }
+        reloadWhenFree(reason, 4000);
+    }
+    /* Занят ли человек: плеер, заставка «Подбираю, где посмотреть» или экран онлайн-источника (поиск по источникам
+     * открывает и закрывает плеер — перезапуск посреди него сбросил бы поиск и выбор серии). */
+    function busy() {
+        if (playerOpen()) return true;
+        try {
+            var B = window.BSSources;
+            if (B && B._veil && B._veil()) return true;
+            if (B && B._compOwner && B._compOwner(activeComp())) return true;
+        } catch (e) {}
+        return activeComp() === SKAZ_COMP;
+    }
+    /** Перезапуск, как только человек не занят (проверка раз в 5 с); delay — первая пауза. */
+    var reloadTimer = null;
+    function reloadWhenFree(reason, delay) {
+        pendingReload = reason;
+        if (reloadTimer) return;
+        reloadTimer = setTimeout(function tick() {
+            if (busy()) { reloadTimer = setTimeout(tick, 5000); return; }
+            reloadTimer = null;
             lsSet('bs_srv_reload_at', String(Date.now()));
             location.reload();
-        }, 4000);
+        }, delay);
     }
 
     /* ---------- публичное ---------- */
@@ -374,7 +396,7 @@ var BSSkaz = (function () {
         try { addSettings(); } catch (e) {}
         try {
             Lampa.Player.listener.follow('destroy', function () {
-                if (pendingReload) setTimeout(function () { lsSet('bs_srv_reload_at', String(Date.now())); location.reload(); }, 1000);
+                if (pendingReload) reloadWhenFree(pendingReload, 1000);   // не посреди поиска под заставкой
             });
         } catch (e) {}
         /* Во время просмотра не меряем: канал забит видео, очередь в роутере раздувает задержки (bufferbloat) — замер
@@ -416,5 +438,5 @@ var BSSkaz = (function () {
     function activeComp() { try { return Lampa.Activity.active().component; } catch (e) { return ''; } }
 
     return { prepare: prepare, start: start, check: check, showPicker: showPicker, toast: toast, _decide: decide, _stats: stats,
-        _used: used, _dueWatch: dueWatch, _cleanLast: cleanLast };
+        _used: used, _dueWatch: dueWatch, _cleanLast: cleanLast, _busy: busy, _reloadWhenFree: reloadWhenFree };
 })();
