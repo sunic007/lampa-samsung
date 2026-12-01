@@ -358,6 +358,21 @@ t('rch: тот же клиент подключается снова (следу
 R = rchEnv(); rc = R.client(); rc.connect(); rc._emit('Connected', ['id']); rc._emit('RchRegistry', ['ip']);
 R.Lampa.Player = { opened: () => true }; rc.connect(); R.clock.run(20000);
 t('rch: переподключение во время видео — не трогаем (источник посреди фильма не меняем)', R.comp.calls.length === 0);
+// M8: плагин заменил Loading.start своей функцией — после перепроверки «Загрузку» снова видим
+R = rchEnv(); R.Lampa.Loading.start = function () { R.loading.on = true; }; R.M._recheck();
+rc = R.client(); rc.connect(); R.Lampa.Loading.start(); R.clock.run(20000);
+t('rch M8: Loading.start заменён плагином — перехват снова наш, «Загрузку» снимаем', R.Lampa.Loading.start.__bsRch === true && R.loading.on === false && R.comp.calls.length === 0);
+// M8: глобальное `function NativeWsClient` заменило перехват присвоения — клиент оборачиваем при загрузке
+{
+    R = rchEnv();
+    function C2() { this.socket = null; this.handlers = {}; }
+    C2.prototype.connect = function () { this.socket = { onclose: null, close() {} }; this.connects = (this.connects || 0) + 1; };
+    C2.prototype._emit = function () {}; C2.prototype.close = function () { this.closed = true; };
+    Object.defineProperty(R.w, 'NativeWsClient', { value: C2, writable: true, configurable: true });
+    let ok = null; R.M._loadClient(v => { ok = v; });
+    const c2 = new C2(); R.w.nwsClient = { h: c2 }; c2.connect(); R.clock.run(20000);
+    t('rch M8: клиент без перехвата присвоения — обёрнут в loadClient, зависшее подключение не вечно', ok === true && C2.__bs === true && R.comp.calls.length === 1);
+}
 
 /* ---- bsfix.js: качество объектом не роняет плагин Skaz ---- */
 const X = load('bsfix.js', 'BSFix').M;
@@ -948,6 +963,13 @@ t('сторож: стоит и буфер не растёт — вмешивае
     g2.av.setListener({ onerror: x => seen.push(x) }); g2.fire('player:start', { url: 'http://cdn/1080.m3u8' });
     g2.av.l.onerror('E'); g2.av.prepareAsync(() => {}, () => seen.push('p')); g2.av.fail({ name: 'X' });
     t('сторож: повторный hookAvplay — слушатель и prepareAsync обёрнуты один раз', seen.join() === 'E,p' && g2.av.setListener.__bsGuard && g2.av.prepareAsync.__bsGuard);
+    // M8: чужой скрипт обернул наш setListener — на 'start' плеера обёртка снова наша, остановка считается один раз
+    const g3 = guardEnv(), o3 = g3.av.setListener, op3 = g3.av.prepareAsync;
+    g3.av.setListener = function (l) { return o3.call(this, l); }; g3.av.prepareAsync = function (ok, fail) { return op3.call(this, ok, fail); };
+    g3.fire('player:start', { url: 'http://cdn/1080.m3u8' }); g3.clock.run(1000);
+    for (let k = 1; k <= 10; k++) { g3.fire('video:timeupdate', { current: k }); g3.clock.run(500); }
+    const st3 = g3.M.stalls(); g3.av.setListener({ onbufferingstart() {} }); g3.av.l.onbufferingstart();
+    t('M8: setListener/prepareAsync заменены — на start плеера снова наши, логика один раз', g3.av.setListener.__bsGuard && g3.av.prepareAsync.__bsGuard && g3.M.stalls() === st3 + 1);
 }
 
 /* ---- index.html: плитки Smart Hub не отправляются — первым скриптом, до Lampa (служба превью убрана: её запуск
@@ -1438,6 +1460,38 @@ let pl = playlistWith(bw(8e6), false);
 t('следующая серия (адрес строкой): 1080p при 8 Мбит/с', pl.got[0] === 'u1080' && pl.L.Storage.field('video_quality_default') === '2160');
 pl = playlistWith(bw(8e6), true);
 t('следующая серия (адрес добывается позже): 1080p при 8 Мбит/с', pl.got[0] === 'u1080' && pl.L.Storage.field('video_quality_default') === '2160');
+{   /* M8: чужой плагин заменил наши перехваты — на 'start' плеера и смене экрана ставим заново, логика один раз, без круга */
+    const pw2 = playWith(bw(8e6)), L = pw2.L, M = pw2.A.M, seen = [];
+    const old = L.Player.play;
+    L.Player.play = function (d) { seen.push('plugin'); return old.apply(this, arguments); };   // плагин сохранил нашу обёртку
+    M._recheck();
+    t('M8: Player.play заменён плагином — перехват снова сверху', L.Player.play.__bs === true && L.Player.play !== old);
+    pw2.got.length = 0; L.Player.play({ url: 'u4k', quality: Object.assign({}, QS) });
+    t('M8: после перепроверки — плагин и наша логика по одному разу, без круга', seen.join() === 'plugin' && pw2.got.length === 1 && pw2.got[0] === 'u1080');
+    const top = L.Player.play; M._recheck();
+    t('M8: повторная перепроверка ничего не меняет', L.Player.play === top);
+    // «Загрузка»: двойной прогон нашей логики снял бы слой лишним stop
+    const A3 = fixCtx(); let starts = 0, stops = 0;
+    A3.ctx.Lampa.Loading = { start() { starts++; }, stop() { stops++; } };
+    A3.M._hookLoading();
+    const LD = A3.ctx.Lampa.Loading, ost = LD.start, osp = LD.stop;
+    LD.start = function () { return ost.apply(this, arguments); }; LD.stop = function () { return osp.apply(this, arguments); };
+    A3.M._recheck();
+    LD.start(() => {});
+    t('M8: Loading.start заменён плагином — снова наш, и лишнего stop нет', LD.start.__bs === true && LD.stop.__bsStop === true && starts === 1 && stops === 0);
+    LD.stop(); LD.start(() => {});
+    t('M8: после stop следующий start тоже без лишнего stop', starts === 2 && stops === 1 && A3.M.stopLoading() === true && stops === 2);
+    // уведомления: плагин поставил свою функцию, нашу не зовёт — длинную ошибку всё равно сокращаем
+    const shown = []; A3.ctx.Lampa.Noty.show = (x) => shown.push(x); A3.M._recheck();
+    A3.ctx.Lampa.Noty.show('Ошибка сети: ' + '<div>x</div>'.repeat(200));
+    t('M8: Noty.show заменён плагином — длинная ошибка снова короткая', A3.ctx.Lampa.Noty.show.__bsShort === true && shown[0] === 'Ошибка сети — источник не ответил');
+    // Component.create: плагин обернул нашу — после перепроверки компонент патчится (patch повторно безвреден)
+    const comp = { setDefaultQuality() {} }; A3.ctx.Lampa.Component = { create: () => comp };
+    A3.M._recheck();
+    const oc = A3.ctx.Lampa.Component.create; A3.ctx.Lampa.Component.create = function () { return oc.apply(this, arguments); };
+    A3.M._recheck();
+    t('M8: Component.create заменён — снова наш, компонент патчится', A3.ctx.Lampa.Component.create.__bs === true && A3.ctx.Lampa.Component.create() === comp && comp.__bsFix === true);
+}
 t('следующая серия: без замеров — как раньше', playlistWith({}, true).got[0] === 'u4k');
 
 

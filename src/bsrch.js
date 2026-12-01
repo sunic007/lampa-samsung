@@ -168,17 +168,26 @@ var BSRch = (function () {
         return [3, 4, 5, 7].map(function (n) { return 'http://' + p + n + '.skaz.tv' + NWS_PATH; });
     }
 
+    /* Клиент уже есть? Заодно оборачиваем его (M8): глобальное `function NativeWsClient(){}` в чужом скрипте заменяет
+     * наш перехват присвоения обычным значением — без этого клиент остался бы без сторожа. */
+    function haveClient() {
+        var C = window.NativeWsClient;
+        if (typeof C !== 'function') return false;
+        wrapClient(C);
+        return true;
+    }
+
     /** Загрузить клиент Skaz по очереди с серверов; done(true/false). */
     function loadClient(done) {
-        if (typeof window.NativeWsClient === 'function') return done(true);
+        if (haveClient()) return done(true);
         var list = servers(), i = 0;
         (function next() {
-            if (typeof window.NativeWsClient === 'function') return done(true);
+            if (haveClient()) return done(true);
             if (i >= list.length) return done(false);
             var s = document.createElement('script'), fin = false;
             var end = function (ok) {
                 if (fin) return; fin = true; clearTimeout(t);
-                if (ok && typeof window.NativeWsClient === 'function') return done(true);
+                if (ok && haveClient()) return done(true);
                 try { s.parentNode && s.parentNode.removeChild(s); } catch (e) {}
                 next();
             };
@@ -190,13 +199,31 @@ var BSRch = (function () {
         })();
     }
 
+    /* «Загрузка» поверх экрана — признак, что ждут ссылку на видео. Метка __bsRch: чужой плагин заменил обёртку —
+     * при перепроверке (M8) ставим заново; флаг ставится повторно без вреда, так что двойной вход не страшен. */
+    function wrapMark(T, name, mark, fn) {
+        var prev = T && T[name];
+        if (typeof prev !== 'function' || prev[mark]) return;
+        var w = fn(prev);
+        for (var k in prev) if (Object.prototype.hasOwnProperty.call(prev, k)) w[k] = prev[k];   // метки других обёрток
+        w[mark] = true;
+        T[name] = w;
+    }
+    function hookLoading() {
+        var L = Lampa.Loading;
+        wrapMark(L, 'start', '__bsRch', function (st) { return function () { loadingActive = true; return st.apply(this, arguments); }; });
+        wrapMark(L, 'stop', '__bsRch', function (sp) { return function () { loadingActive = false; return sp.apply(this, arguments); }; });
+    }
+    /** M8: на 'start' плеера и смене экрана — наши перехваты на месте? */
+    function recheck() {
+        try { hookLoading(); } catch (e) {}
+        try { haveClient(); } catch (e) {}
+    }
+
     function hookLampa() {
-        // «Загрузка» поверх экрана — признак, что ждут ссылку на видео
-        try {
-            var L = Lampa.Loading, st = L.start, sp = L.stop;
-            L.start = function () { loadingActive = true; return st.apply(this, arguments); };
-            L.stop = function () { loadingActive = false; return sp.apply(this, arguments); };
-        } catch (e) {}
+        try { hookLoading(); } catch (e) {}
+        try { Lampa.Player.listener.follow('start', recheck); } catch (e) {}
+        try { Lampa.Listener.follow('activity', recheck); } catch (e) {}
         // если плагин всё же грузит клиент сам (наш не загрузился) — с других серверов и с ошибкой
         try {
             var U = Lampa.Utils, put = U.putScript;
@@ -223,5 +250,5 @@ var BSRch = (function () {
         setTimeout(function () { loadClient(function (ok) { log('client', ok); }); }, 3000);
     }
 
-    return { start: start, cfg: cfg, stats: stats, _wrapClient: wrapClient, _loadClient: loadClient };
+    return { start: start, cfg: cfg, stats: stats, _wrapClient: wrapClient, _loadClient: loadClient, _recheck: recheck };
 })();
