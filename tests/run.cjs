@@ -4533,6 +4533,9 @@ async function serviceTests() {
         r = run([[null, 'старый ТВ']], {}, false);
         t('ядро: старый ТВ без TextDecoder — как раньше, обновление без своей копии', r.log.join() === 'apply:ff');
     }
+    t('возврат в Lampa: одна проверка обновлений (BSUpdate.check зовёт только bsGhCheck), не две разом',
+        (src.match(/BSUpdate\.check\(/g) || []).length === 1 && src.indexOf('BSUpdate.check(') > src.indexOf('function bsGhCheck(') &&
+        (src.match(/addEventListener\('visibilitychange'/g) || []).length === 2);
     // копия не подняла Lampa — стирается, дальше сервер
     e = env({ remote: { hash: H2 }, runs: false }); e.api.ready({ hash: H2, js: big(H2), sha: S, version: '3.4.5' }); e.api.start();
     t('ядро: копия не запустилась — стёрта, Lampa с сервера', e.api.get().src === 'server' && e.api.get().core === null && /app\.min\.js/.test(e.log.join()));

@@ -944,6 +944,9 @@ function bsStartAutoUpdate() {
     document.addEventListener('visibilitychange', function () {
         if (document.hidden) { bsReloadForUpdate(); return; }               // ушли из Lampa — ставим готовое
         bsOfferLater();
+        // Tizen по Home держит Lampa в памяти, «следующий запуск» бывает через недели: при возврате смотрим и сборку
+        // Lampa, и version.json (bsGhCheck → BSUpdate.check). Это единственная проверка при возврате — раньше рядом был
+        // второй обработчик со своим BSUpdate.check, и обе шли разом (до ~76 HEAD-запросов).
         if (Date.now() - bsLastUpdateCheck > BS_UPDATE_ON_RESUME) bsUpdateCheck();
     });
     window.addEventListener('online', function () { setTimeout(bsUpdateCheck, 3000); });
@@ -1345,19 +1348,6 @@ function bsAddSettings() {
         field: { name: 'Данные о фильмах: TMDB', description: 'Этот продукт использует API TMDB, но не одобрен и не сертифицирован TMDB.' }
     });
 }
-
-/* Обновление функций с GitHub: Tizen по Home держит Lampa в памяти, «следующий запуск» может быть через недели —
- * при возврате в приложение смотрим version.json (не чаще раза в 30 минут); новое применится при запуске. */
-(function () {
-    var last = Date.now();
-    try {
-        document.addEventListener('visibilitychange', function () {
-            if (document.hidden || Date.now() - last < 30 * 60000) return;
-            last = Date.now();
-            try { if (window.BSUpdate && BSUpdate.check) BSUpdate.check(); } catch (e) {}
-        });
-    } catch (e) {}
-})();
 
 /* Поддержка проекта: на ТВ ссылку не откроешь — показываем QR-код для телефона. */
 var BS_SPONSORS_URL = 'https://github.com/sponsors/sunic007';
