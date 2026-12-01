@@ -37,7 +37,8 @@
 
     var EP = window.Element && Element.prototype;
     if (EP) {
-        def(EP, 'matches', EP.webkitMatchesSelector || EP.msMatchesSelector);
+        var mat = EP.webkitMatchesSelector || EP.msMatchesSelector;   // нет ни одного — не ставим undefined
+        if (mat) def(EP, 'matches', mat);
         def(EP, 'closest', function (sel) {
             var el = this;
             while (el && el.nodeType === 1) { if (el.matches(sel)) return el; el = el.parentElement || el.parentNode; }
@@ -243,7 +244,7 @@
                     done = true; fake.readyState = 'done'; fake.error = real.error;
                     emit('error', ev);
                 };
-                real.onblocked = function (ev) { emit('blocked', ev); };
+                real.onblocked = function (ev) { if (!done) emit('blocked', ev); };   // после таймаута 6 с запрос уже «ошибка»
                 setTimeout(function () {
                     if (done || upgrading) return;
                     done = true; fake.readyState = 'done';

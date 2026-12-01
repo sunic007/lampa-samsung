@@ -37,7 +37,9 @@ var BS_UPD_FORGIVE = 2;
 // заново с телефона. Остальное («кеш и данные» — полный сброс) стирается как раньше.
 // С пакета со службой Tizen сами токен и ключи ИИ лежат в её файле (service/service.js) — очистка localStorage их не
 // трогает; здесь остаются метки «секрет в службе» (bs_tg_svc, bs_ai_svc) — их тоже бережём, иначе бот «отключится».
-var BS_KEEP_ON_CLEAR = /^bs_(upd|tg_|subs$|gemini_|ai_|tv_name$|tv_id$)/;
+// Номер ТВ (bs_uid — корзина поэтапной выкатки) и «Получать новые версии первым» (bs_beta) — тоже: иначе очистка меняла
+// ТВ группу выкатки и снимала у владельца раннюю версию.
+var BS_KEEP_ON_CLEAR = /^bs_(upd|tg_|subs$|gemini_|ai_|tv_name$|tv_id$|uid$|beta$)/;
 function bsKeepUpdatesOnClear(S) {
     var clear = S && S.clear;
     if (!clear || clear.__bs) return;
@@ -374,9 +376,13 @@ function bsCoreGet(url, cb, bin, timeout) {
  * byskaz → sha256 здесь → совпало — cb(rec) и запись своей копией. Иначе cb(null, почему, подмена). timeout — на каждый
  * запрос. Старый ТВ без Uint8Array/TextDecoder — cb(null, 'старый ТВ'). */
 function bsCoreCan() { return typeof Uint8Array !== 'undefined' && typeof Int32Array !== 'undefined' && typeof window.TextDecoder !== 'undefined'; }
-function bsCoreFetch(a, cb, timeout) {
+/* total — общий срок на всё (сверка, ядро, стили): не уложились — cb(null, …) сразу, а начатая загрузка доходит фоном и
+ * сохраняется своей копией (следующий запуск поднимет её без сети). */
+function bsCoreFetch(a, cb, timeout, total, saved) {
     if (!bsCoreCan()) return cb(null, 'старый ТВ');
-    var h = a.hash;
+    var h = a.hash, out = cb;
+    cb = function (rec, why, attack) { if (out) { var c = out; out = null; c(rec, why, attack); } };
+    if (total) setTimeout(function () { cb(null, 'сервер не уложился в ' + Math.round(total / 1000) + ' с'); }, total);
     bsCoreGet(BS_VERIFY + h, function (vt) {
         var v = null;
         try { v = JSON.parse(vt || 'null'); } catch (e) {}
@@ -394,6 +400,7 @@ function bsCoreFetch(a, cb, timeout) {
                     var save = { hash: h, sha: sha, version: String(a.app_version || ''), js: js, css: css, at: Date.now() };
                     bsCoreTx('readwrite', function (st) { return st.put(save, 'app'); }, function (r, ok) {
                         console.log('BS core: сборка Lampa ' + save.version + ' ' + h + ' проверена' + (ok ? ' и сохранена' : ', но не сохранена (нет места)'));
+                        if (saved) saved(!!ok);
                     });
                     // запуску — свой объект: bsCoreRun обнуляет в нём текст, а запись в базу идёт со своим
                     cb({ hash: h, sha: sha, version: save.version, js: js, css: css, at: save.at });
@@ -402,16 +409,38 @@ function bsCoreFetch(a, cb, timeout) {
         }, true, timeout);
     }, false, timeout);
 }
-/** Сохранить сборку a своей копией заранее (фоном), если её ещё нет: перезапуск поднимет её без загрузки. */
-function bsCoreKeep(a) {
-    if (!a || !a.hash || BS_HTTPS_PAGE || bsCoreSaving === a.hash || (bsCore && bsCore.hash === a.hash)) return;
-    if (a.hash === BS_BUNDLED_HASH) return;                                 // та же сборка, что в пакете, — копия не нужна
+/** Сборка с этим hash не прошла сверку (подмена по дороге?): запоминаем, сутки её не качаем и не ставим. */
+var BS_CORE_SKIP_MS = 86400000;
+function bsCoreMismatch(hash) {
+    try {
+        window.localStorage.setItem('bs_core_mismatch', String(Date.now()));
+        window.localStorage.setItem('bs_core_skip', hash + '|' + Date.now());
+    } catch (e) {}
+}
+function bsCoreSkipped(hash) {
+    var v = null;
+    try { v = window.localStorage.getItem('bs_core_skip'); } catch (e) {}
+    if (!v) return false;
+    var p = v.split('|');
+    return p[0] === hash && Date.now() - (parseInt(p[1], 10) || 0) < BS_CORE_SKIP_MS;
+}
+/** Сохранить сборку a своей копией заранее (фоном), если её ещё нет: перезапуск поднимет её без загрузки.
+ * done(true) — проверенная копия этой сборки есть (или это сборка пакета): перезапуск ради неё безопасен и без сети. */
+function bsCoreKeep(a, done) {
+    var fin = function (ok) { if (done) { var d = done; done = null; d(ok); } };
+    if (!a || !a.hash || BS_HTTPS_PAGE) return fin(false);
+    if (a.hash === BS_BUNDLED_HASH || (bsCore && bsCore.hash === a.hash)) return fin(true);   // пакет или уже есть
+    if (bsCoreSaving === a.hash || bsCoreSkipped(a.hash)) return fin(false);    // уже качается / сутки назад не сошлась
     bsCoreSaving = a.hash;
-    bsCoreFetch(a, function (rec, why) {
-        bsCoreSaving = '';
-        if (!rec) return console.log('BS core: копию не сохраняю — ' + why);
+    bsCoreFetch(a, function (rec, why, attack) {
+        if (!rec) {
+            bsCoreSaving = '';
+            if (attack) bsCoreMismatch(a.hash);
+            console.log('BS core: копию не сохраняю — ' + why);
+            return fin(false);
+        }
         if (bsSource !== 'cache') bsCore = rec;                             // запущенную копию не подменяем
-    });
+    }, 0, 0, function (ok) { bsCoreSaving = ''; fin(ok); });
 }
 
 /* SHA-256 (ES5, без crypto.subtle: на ТВ страница пакета не «защищённая», subtle там нет). Считает кусками по 4096
@@ -508,36 +537,44 @@ function startAppWithDeepLink(){
         bsCssKeep(null, function () {
             createScript('app.js', function () {
                 console.log('Local copy error');
-                bsSource = 'server';
-                createScript(BS_SERVER + 'app.min.js?v' + Math.random(), function () { loadFromLocal(); });
+                bsServerCore(function () { loadFromLocal(); });     // та же сборка с сервера — тоже только после сверки
             });
         });
         return;
     }
     // своя копия той же сборки, что на сервере (или сервер молчит, а копия новее пакета) — без 2 МБ по сети
     if (localFirst && bsCoreFits() && bsCoreRun()) return;
-    bsSource = 'server';
+    bsServerCore(function () { loadFromLocal(); });
+}
 
-    /* Ядро с сервера byskaz идёт по открытому http (https у byskaz нет) — подменить его может кто угодно на пути
-     * (чужой Wi-Fi, провайдер). Поэтому запускаем его только после сверки: sha256 совпал с тем, что независимо
-     * посчитал наш хостинг (verify.php, https). Не совпал или сверка недоступна — Lampa из пакета (её сверили при
-     * выпуске). Проверенная сборка тут же сохраняется своей копией: следующий запуск — без загрузки. */
-    if (bsRemote && bsRemote.hash && !BS_HTTPS_PAGE && bsCoreCan()) {
+/* Ядро с сервера byskaz идёт по открытому http (https у byskaz нет) — подменить его может кто угодно на пути
+ * (чужой Wi-Fi, провайдер). Поэтому запускаем его только после сверки: sha256 совпал с тем, что независимо
+ * посчитал наш хостинг (verify.php, https). Не совпал или сверка недоступна — Lampa из пакета (её сверили при
+ * выпуске). Проверенная сборка тут же сохраняется своей копией: следующий запуск — без загрузки.
+ * Без сверки (старым <script> по http) — только старый ТВ без TextDecoder: посчитать sha256 он не может, а сервер
+ * ответил сборкой с hash. Всё остальное — пакет: assembly.json без hash (подменённый или новый формат byskaz),
+ * сервер молчит (копия не новее пакета — ждать его ещё 30 с незачем), https-страница. fail() — запуск из пакета. */
+var BS_CORE_DEADLINE = 20000;      // сверка + загрузка ядра с сервера целиком; дольше — пакет (раньше до 3 × 30 с)
+function bsServerCore(fail) {
+    if (!bsRemote || !/^[0-9a-f]{16,64}$/.test(String(bsRemote.hash || '')) || BS_HTTPS_PAGE) {
+        console.log('BS core: нет проверенных данных о сборке на сервере — Lampa из пакета');
+        return fail();
+    }
+    bsSource = 'server';
+    if (bsCoreCan()) {
         bsCoreFetch(bsRemote, function (rec, why, attack) {
             if (window.Lampa) return;                                 // Lampa уже поднялась другим путём
             if (rec) { bsCore = rec; if (bsCoreRun()) return; }
             console.log('BS core: сборка с сервера не запущена — ' + (why || 'не поднялась') + '; Lampa из пакета');
-            if (attack) { try { window.localStorage.setItem('bs_core_mismatch', String(Date.now())); } catch (e) {} }
-            loadFromLocal();
-        }, 30000);
+            if (attack) bsCoreMismatch(bsRemote.hash);
+            fail();
+        }, BS_CORE_DEADLINE, BS_CORE_DEADLINE);
         return;
     }
-
-    createScript(BS_SERVER + 'app.min.js?v' + Math.random(), function(){
+    createScript(BS_SERVER + 'app.min.js?v' + Math.random(), function () {
         console.log('Server app.min.js failed — bundled copy');
-
-        loadFromLocal()
-    })
+        fail();
+    });
 }
 
 function bsDropOldCopy(){
@@ -766,8 +803,10 @@ function bsUpdateDialog(gh, info, lampaV, onYes) {
 /** Последняя вышедшая версия Sunic Apps (version.json на GitHub, затем jsDelivr) — чтобы честно сказать «у вас
  *  последняя» или «GitHub не ответил». BSUpdate.check (update.js в пакете) этого не различает: и нет связи, и нет
  *  новой версии у него — пустой ответ. cb(версия | ''). */
+// последний — свой хостинг (правило «запасной адрес в обе стороны»): GitHub и jsDelivr бывают закрыты
 var BS_LATEST_URLS = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/main/version.json',
-    'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@main/version.json'];
+    'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@main/version.json',
+    'https://sunic.stream/gh/sunic007/lampa-samsung@main/version.json'];
 function bsLatestVersion(cb, urls) {
     urls = (urls || BS_LATEST_URLS).slice();
     var url = urls.shift();
@@ -883,10 +922,11 @@ function bsUpdateCheck() {
     bsCheckNow(function (a) {
         if (!a) return;
         if (!bsRunningHash) { bsRunningHash = a.hash; return; }   // запущены без данных о сборке — запоминаем текущую
-        if (bsHasUpdate(a) && !bsRecentlyFailed(a.hash)) {
-            bsCoreKeep(a);                                        // новую сборку — сразу своей копией: перезапуск без загрузки
-            bsApplyUpdate(a);
-        }
+        if (!bsHasUpdate(a) || bsRecentlyFailed(a.hash) || bsCoreSkipped(a.hash)) return;
+        if (!bsCoreCan()) return bsApplyUpdate(a);                // старый ТВ: ядро с сервера и так без сверки — как раньше
+        // новую сборку — сначала своей проверенной копией; перезапуск — только когда она сохранена. Иначе каждые
+        // 30 мин «Домой» перезапускал Lampa, качал 2,3 МБ, сверка не сходилась — и снова пакет.
+        bsCoreKeep(a, function (ok) { if (ok) bsApplyUpdate(a); });
     });
 }
 
@@ -908,6 +948,9 @@ function bsStartAutoUpdate() {
     document.addEventListener('visibilitychange', function () {
         if (document.hidden) { bsReloadForUpdate(); return; }               // ушли из Lampa — ставим готовое
         bsOfferLater();
+        // Tizen по Home держит Lampa в памяти, «следующий запуск» бывает через недели: при возврате смотрим и сборку
+        // Lampa, и version.json (bsGhCheck → BSUpdate.check). Это единственная проверка при возврате — раньше рядом был
+        // второй обработчик со своим BSUpdate.check, и обе шли разом (до ~76 HEAD-запросов).
         if (Date.now() - bsLastUpdateCheck > BS_UPDATE_ON_RESUME) bsUpdateCheck();
     });
     window.addEventListener('online', function () { setTimeout(bsUpdateCheck, 3000); });
@@ -1310,19 +1353,6 @@ function bsAddSettings() {
     });
 }
 
-/* Обновление функций с GitHub: Tizen по Home держит Lampa в памяти, «следующий запуск» может быть через недели —
- * при возврате в приложение смотрим version.json (не чаще раза в 30 минут); новое применится при запуске. */
-(function () {
-    var last = Date.now();
-    try {
-        document.addEventListener('visibilitychange', function () {
-            if (document.hidden || Date.now() - last < 30 * 60000) return;
-            last = Date.now();
-            try { if (window.BSUpdate && BSUpdate.check) BSUpdate.check(); } catch (e) {}
-        });
-    } catch (e) {}
-})();
-
 /* Поддержка проекта: на ТВ ссылку не откроешь — показываем QR-код для телефона. */
 var BS_SPONSORS_URL = 'https://github.com/sponsors/sunic007';
 function bsSupportQr() {
@@ -1370,6 +1400,24 @@ var bsStageTimer = setInterval(function () {
     }
 }, 500);
 
+/* Модули, без которых версия функций не годится: упал их start() — версия с GitHub считается плохой (bs_upd_try
+ * остаётся, следующий запуск — на модулях пакета, как при «Lampa не поднялась»). Раньше хватало того, что поднялась
+ * сама Lampa: например, удалённый bsplayer.js падал в start() на старом ТВ — и такие ТВ жили без функций плеера. */
+var BS_START_VITAL = ['BS features', 'BS player', 'BS fix', 'BS sources', 'BS autoupdate'];
+function bsStartFailed(fails) {
+    window.BS_START_FAILS = fails;
+    if (!fails.length) return false;
+    console.log('BS start', 'не запустились: ' + fails.join(', '));
+    var v = window.BS_REMOTE_VERSION, vital = false;
+    for (var i = 0; i < fails.length; i++) if (BS_START_VITAL.indexOf(fails[i]) >= 0) vital = true;
+    if (!vital || !v) return false;
+    // update.js снимает bs_upd_try, как только Lampa поднялась (раз в 2 с) — ставим и сейчас, и после него
+    var keep = function () { try { window.localStorage.setItem('bs_upd_try', v); } catch (e) {} };
+    keep();
+    setTimeout(keep, 2500);
+    return true;
+}
+
 var bsReadyTimer = setInterval(function () {
     if (!window.appready || !window.Lampa) return;
     clearInterval(bsReadyTimer);
@@ -1399,9 +1447,10 @@ var bsReadyTimer = setInterval(function () {
         ['BS settings flush', function () { bsFlushSettings(); }],
         ['BS autoupdate', function () { bsStartAutoUpdate(); }]
     ];
+    var fails = [];
     (function next(i) {
-        if (i >= steps.length) { setTimeout(bsAnnounce, 2500); return; }
-        try { steps[i][1](); } catch (e) { console.log(steps[i][0], e); }
+        if (i >= steps.length) { bsStartFailed(fails); setTimeout(bsAnnounce, 2500); return; }
+        try { steps[i][1](); } catch (e) { console.log(steps[i][0], e); fails.push(steps[i][0]); }
         setTimeout(function () { next(i + 1); }, 0);
     })(0);
 }, 300);

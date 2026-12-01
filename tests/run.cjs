@@ -1041,6 +1041,29 @@ t('обновление: при запуске берём зеркало, где
     t('остановка (hold): новую не ставим никому, даже владельцу, — проверенная; список запомнен', u.v === '1.7.45' && JSON.parse(u.ls.bs_upd_hold).join() === '1.7.46');
     u = updCheck(null, () => 200, { bs_upd: JSON.stringify({ v: '1.7.46', files: ['loader.js'], ok: 1 }), bs_upd_hold: JSON.stringify(['1.7.46']) });
     t('остановка: запуск на остановленной версии — сразу пакет, не CDN', u.U._remote === false && u.U._base === '');
+    // M4: старая копия version.json с зеркала (без hold) список не сокращает; GitHub — сокращает
+    const fromMirror = u2 => /raw\.githubusercontent/.test(u2);
+    u = updCheck({ version: '1.7.45', files: ['loader.js'] }, () => 200, { bs_upd_hold: JSON.stringify(['1.7.46']) }, fromMirror);
+    t('остановка: старая копия с зеркала без hold — список не стёрт', JSON.parse(u.ls.bs_upd_hold).join() === '1.7.46');
+    u = updCheck({ version: '1.7.46', files: ['loader.js'] }, () => 200, { bs_upd_hold: JSON.stringify(['1.7.46']) }, fromMirror);
+    t('остановка: старая копия с зеркала предлагает остановленную — не берём', u.v === '' && !u.ls.bs_upd);
+    u = updCheck({ version: '1.7.45', files: ['loader.js'] }, () => 200, { bs_upd_hold: JSON.stringify(['1.7.46']) });
+    t('остановка: GitHub снял hold — список пуст', JSON.parse(u.ls.bs_upd_hold).length === 0);
+    u = updCheck({ version: '1.7.45', files: ['loader.js'] }, () => 200, { bs_upd_hold: JSON.stringify(['1.7.46']), bs_upd_hold_at: JSON.stringify({ '1.7.46': Date.now() - 4 * 86400000 }) }, fromMirror);
+    t('остановка: hold, которого нет даже на зеркалах 3 дня, — забыт', JSON.parse(u.ls.bs_upd_hold).length === 0);
+    {   // ТВ на остановленной версии, одобренная не новее пакета: запись версии стёрта и версия помечена плохой
+        const ls = { bs_upd: JSON.stringify({ v: '1.7.46', files: ['loader.js'], ok: 1 }) }, got = [];
+        function X() { this.open = (m2, u2) => { this.u = u2; }; this.send = () => { this.status = 200; this.responseText = JSON.stringify({ version: '1.7.40', files: ['loader.js'], hold: ['1.7.46'] }); this.onload(); }; }
+        const w = { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } }, location: { reload() {} } };
+        const ctx = { window: w, XMLHttpRequest: X, document: { write() {}, createElement: () => ({ style: {} }), body: { appendChild() {} } },
+            tizen: { application: { getCurrentApplication: () => ({ appInfo: { version: '1.7.40' } }) } },
+            setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, JSON, Date, Math, String, Number, console: { log() {} } };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'update.js'), 'utf8'), ctx);
+        w.BSUpdate.check(v => got.push(v));
+        t('остановка: вернуться некуда — bs_upd стёрт, версия плохая (старый ответ зеркала её не вернёт)',
+            got[0] === '' && !('bs_upd' in ls) && /^1\.7\.46\|\d+$/.test(ls.bs_upd_bad) && JSON.parse(ls.bs_upd_hold).join() === '1.7.46');
+    }
     // старый update.js (из пакета на ТВ) читает только version/files — получает проверенную, а не новую
     const m = R(0);
     t('старые ТВ: в version/files — проверенная, новая только в next', m.version === '1.7.45' && m.files.join() === 'loader.js');
@@ -1110,6 +1133,16 @@ t('проверить и обновить: согласились — «плох
     t('проверка: ничего не ответило — про интернет', /не ответил — проверьте интернет/.test(ctx.f('', false, '2.2.4', '3.3.7')));
     t('проверка: вышла новее, файлы ещё не готовы — встанет сама', /Вышла новая версия Sunic Apps 2.2.5.*установится сама/.test(ctx.f('2.2.5', true, '2.2.4', '3.3.7')));
     t('проверка: обновление с GitHub выключено — подсказываем, где включить', /включите «Автообновление Sunic Apps»/.test(ctx.f('2.2.5', true, '2.2.4', '3.3.7', true)));
+}
+
+/* ---- loader.js: «Проверить и обновить» — последняя версия и с sunic.stream, когда GitHub и jsDelivr закрыты ---- */
+{
+    const src = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    const fn = src.slice(src.indexOf('var BS_LATEST_URLS'), src.indexOf('function bsFnRunning('));
+    const asked = [], got = [];
+    const ctx = { Date, JSON, String, checkConnection: (u, ok, err) => { asked.push(u); if (/sunic\.stream\/gh\//.test(u)) ok({ responseText: '{"version":"2.4.7"}' }); else err(); } };
+    vm.createContext(ctx); vm.runInContext(fn + ';bsLatestVersion(function (v) { got.push(v); });', Object.assign(ctx, { got }));
+    t('проверка: GitHub и jsDelivr не ответили — версия с sunic.stream/gh', got.join() === '2.4.7' && asked.length === 3);
 }
 
 /* ---- loader.js: обновления не ставятся на глазах — одним перезапуском, когда Lampa ушла в фон ---- */
@@ -2347,15 +2380,23 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('обновление: по умолчанию — основной jsDelivr', /https:\/\/cdn\.jsdelivr\.net\/gh\/sunic007\/lampa-samsung@v9\.9\.9\/src\/loader\.js/.test(r.written()));
     r.w.bsUpdFail();
     t('обновление: файл не пришёл — следующее зеркало, без часа на пакете и без метки «плохая версия»',
-        r.store.bs_upd_mirror === '1' && !r.store.bs_upd_skip && !('bs_upd_try' in r.store) && r.reloaded() === 1);
-    r = mk({ bs_upd: upd, bs_upd_mirror: '1' });
+        /^1\|\d+$/.test(r.store.bs_upd_mirror) && !r.store.bs_upd_skip && !('bs_upd_try' in r.store) && r.reloaded() === 1);
+    r = mk({ bs_upd: upd, bs_upd_mirror: '1|' + Date.now() });
     t('обновление: второе зеркало — fastly', /https:\/\/fastly\.jsdelivr\.net\/gh\/sunic007\/lampa-samsung@v9\.9\.9\/src\//.test(r.written()));
-    r = mk({ bs_upd: upd, bs_upd_mirror: '3' });
+    r = mk({ bs_upd: upd, bs_upd_mirror: '3|' + Date.now() });
     t('обновление: последнее зеркало — свой хостинг sunic.stream (те же адреса, что у jsDelivr)', /https:\/\/sunic\.stream\/gh\/sunic007\/lampa-samsung@v9\.9\.9\/src\/loader\.js/.test(r.written()));
     r.w.bsUpdFail();
     t('обновление: все зеркала не ответили — час на пакете, потом снова с первого', !!r.store.bs_upd_skip && !('bs_upd_mirror' in r.store));
-    r = mk({ bs_upd: upd, bs_upd_mirror: '7' });
+    r = mk({ bs_upd: upd, bs_upd_mirror: '7|' + Date.now() });
     t('обновление: испорченный номер зеркала — основной', /cdn\.jsdelivr\.net/.test(r.written()));
+    // L12: запасное зеркало — на 6 часов, потом снова то, где check() нашёл файлы
+    r = mk({ bs_upd: upd, bs_upd_mirror: '2|' + (Date.now() - 7 * 3600000) });
+    t('обновление: запасное зеркало через 6 часов забывается — снова основной jsDelivr', /cdn\.jsdelivr\.net/.test(r.written()) && !('bs_upd_mirror' in r.store));
+    r = mk({ bs_upd: JSON.stringify({ v: '9.9.9', files: ['loader.js'], m: 1 }), bs_upd_mirror: '3' });
+    t('обновление: старая запись зеркала без времени — забыта, зеркало проверки (fastly)', /fastly\.jsdelivr\.net/.test(r.written()) && !('bs_upd_mirror' in r.store));
+    r = mk({ bs_upd: upd, bs_upd_mirror: '2|' + (Date.now() - 3600000) });
+    t('обновление: свежий сбой (час назад) — запасное зеркало держится', /gcore\.jsdelivr\.net/.test(r.written()));
+    t('обновление: файл «завис» — 75 с без нового файла, не 30 (медленная сеть)', /STALL_MS = 75000/.test(fs.readFileSync(path.join(SRC, 'update.js'), 'utf8')));
 }
 /* ---- bstg.js: качество фильма в поиске бота и «Сообщить о качестве» ---- */
 {
@@ -2494,7 +2535,8 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const L = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
     const fn = L.slice(L.indexOf('var BS_KEEP_ON_CLEAR'), L.indexOf('try { bsKeepUpdatesOnClear('));
     const data = { bs_upd: '{"v":"2.0.0"}', bs_upd_ran: '2.0.0', bs_upd_mirror: '1', bs_tg_token: 'x', bs_tg_chat: '1', bs_tg_users: '{}', bs_subs: '[]', bs_gemini_keys: '{}',
-        bs_tv_name: 'Зал', bs_tv_id: 'a1', bs_ai_groq: 'k', bs_tg_svc: '1', bs_ai_svc: '{}', bs_subscribed_x: '1', bs_player_default: '1', menu_always: 'true', online_view: '[]' };
+        bs_tv_name: 'Зал', bs_tv_id: 'a1', bs_ai_groq: 'k', bs_tg_svc: '1', bs_ai_svc: '{}', bs_subscribed_x: '1', bs_player_default: '1', menu_always: 'true', online_view: '[]',
+        bs_uid: '0123456789abcdef', bs_beta: 'true', bs_uid_x: '1', bs_beta_y: '1' };
     function FakeStorage() {}
     FakeStorage.prototype = {
         get length() { return Object.keys(data).length; }, key: i => Object.keys(data)[i], getItem: k => (k in data ? data[k] : null),
@@ -2507,6 +2549,8 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         !('bs_player_default' in data) && !('bs_subscribed_x' in data) && !('menu_always' in data) && !('online_view' in data));
     t('очистка данных: Telegram-бот остаётся подключённым (токен, чат, люди, подписки, ключи ИИ, ТВ)',
         ['bs_tg_token', 'bs_tg_chat', 'bs_tg_users', 'bs_subs', 'bs_gemini_keys', 'bs_ai_groq', 'bs_tv_name', 'bs_tv_id', 'bs_tg_svc', 'bs_ai_svc'].every(k => k in data));
+    t('очистка данных: номер ТВ (группа выкатки) и «Получать новые версии первым» остаются', data.bs_uid === '0123456789abcdef' && data.bs_beta === 'true' &&
+        !('bs_uid_x' in data) && !('bs_beta_y' in data));
     t('очистка данных: перехват ставится один раз', FakeStorage.prototype.clear.__bs === true);
 }
 {
@@ -4505,6 +4549,70 @@ async function serviceTests() {
     t('ядро: сборка с сервера не прошла сверку — Lampa из пакета, отметка о подмене', e.log.indexOf('bundled') >= 0 && e.log.indexOf('ls:bs_core_mismatch') >= 0 && !e.log.some(l => /script:http/.test(l)));
     e = verified([null, 'сверка недоступна']);
     t('ядро: сверка недоступна — Lampa из пакета (не непроверенная с сервера)', e.log.indexOf('bundled') >= 0 && !e.log.some(l => /script:http/.test(l)));
+    // H1 (2026-12-01): ядро с сервера без сверки — только старый ТВ без TextDecoder
+    const modern = (o) => {
+        const v = env(o);
+        v.ctx.window.TextDecoder = function () {}; v.ctx.Uint8Array = Uint8Array; v.ctx.Int32Array = Int32Array;
+        v.ctx.bsCoreFetch = (a, cb) => { v.log.push('fetch:' + a.hash); cb(null, 'сверка недоступна'); };
+        return v;
+    };
+    e = modern({ remote: { app_version: '3.5.0' } }); e.api.ready(null); e.api.start();
+    t('ядро: assembly.json без hash — Lampa из пакета, не app.min.js по http', e.log.join() === 'bundled');
+    e = modern({ remote: { hash: '<script>' } }); e.api.ready(null); e.api.start();
+    t('ядро: hash в assembly.json не похож на hash — пакет', e.log.join() === 'bundled');
+    e = modern(); e.api.ready({ hash: H2, js: big(H2), sha: S, version: '3.4.4' }); e.api.noServer(); e.api.start();
+    t('ядро: сервер молчит, своя копия не новее пакета — сразу пакет (без нового ожидания сервера)', e.log.join() === 'bundled');
+    e = env(); e.api.ready(null); e.api.start();
+    t('ядро: старый ТВ, сервер не ответил — пакет, не app.min.js', e.log.join() === 'bundled');
+    {   // app.js из пакета не загрузился — серверная сборка тоже только после сверки
+        e = modern({ remote: { hash: H }, noLink: true });
+        e.ctx.createScript = (s, err) => { e.log.push('script:' + s); if (s === 'app.js' && err) err(); };
+        e.api.ready(null); e.api.start();
+        t('ядро: app.js пакета не загрузился — сборка с сервера через сверку, не по http', e.log.indexOf('fetch:' + H) >= 0 && !e.log.some(l => /script:http/.test(l)) && e.log.indexOf('bundled') >= 0);
+    }
+    {   // L13: сверка и загрузка ядра — один общий срок, потом пакет
+        const src2 = src.slice(src.indexOf('function bsCoreCan('), src.indexOf('/** Сборка с этим hash'));
+        const timers = [], got = [];
+        const c2 = { window: { TextDecoder: function () {} }, Uint8Array, Int32Array, setTimeout: (f, ms) => timers.push([f, ms]), BS_VERIFY: 'v?h=', BS_SERVER: 's/',
+            bsCoreGet: () => {}, Math, console: { log() {} } };
+        vm.createContext(c2); vm.runInContext(src2 + ';bsCoreFetch({hash:"ff"}, function(r,w){ got.push([r,w]); }, 20000, 20000);', Object.assign(c2, { got }));
+        timers.forEach(x => x[0]()); timers.forEach(x => x[0]());
+        t('ядро: сервер завис — через 20 с один ответ «не уложился», дальше пакет', timers.length === 1 && timers[0][1] === 20000 && got.length === 1 && got[0][0] === null && /20 с/.test(got[0][1]));
+        t('ядро: на старте общий срок ~20 с, а не 3 запроса по 30 с', /BS_CORE_DEADLINE = 20000/.test(src) && /BS_CORE_DEADLINE, BS_CORE_DEADLINE\)/.test(src));
+    }
+    {   // L14: новая сборка на сервере — перезапуск только после сохранённой проверенной копии; подмена — сутки мимо
+        const keep = src.slice(src.indexOf('/** Сборка с этим hash'), src.indexOf('/* SHA-256'));
+        const chk = src.slice(src.indexOf('function bsUpdateCheck('), src.indexOf('function bsStartAutoUpdate('));
+        const run = (res, store, can) => {
+            const ls = Object.assign({}, store || {}), log = [];
+            const c3 = { window: { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); } } }, Date, parseInt, String, console: { log() {} },
+                BS_HTTPS_PAGE: false, BS_BUNDLED_HASH: H, bsCore: null, bsCoreSaving: '', bsSource: 'local', bsRunningHash: H,
+                bsGhCheck() {}, bsAutoUpdateOn: () => true, bsCheckNow: cb => cb({ hash: 'ffffffffffffffffffffffffffffffff', app_version: '3.5.0' }),
+                bsHasUpdate: a => a.hash !== H, bsCoreCan: () => can !== false,
+                bsCoreFetch: (a, cb, t1, t2, saved) => { log.push('fetch'); cb.apply(null, res[0]); if (res[1] !== undefined) saved(res[1]); },
+                bsApplyUpdate: a => log.push('apply:' + a.hash.slice(0, 2)) };
+            vm.createContext(c3); vm.runInContext(keep + chk + ';bsUpdateCheck();', c3);
+            return { log, ls };
+        };
+        const REC = [{ hash: 'ffffffffffffffffffffffffffffffff' }];
+        let r = run([REC, true]);
+        t('ядро: новая сборка проверена и сохранена — тогда перезапуск', r.log.join() === 'fetch,apply:ff');
+        r = run([REC, false]);
+        t('ядро: проверена, но не сохранилась — не перезапускаем (иначе снова качать)', r.log.join() === 'fetch');
+        r = run([[null, 'сверка недоступна']]);
+        t('ядро: сверка недоступна — не перезапускаем ради неё', r.log.join() === 'fetch');
+        r = run([[null, 'sha256 не совпал', true]]);
+        t('ядро: сверка не сошлась — не перезапускаем, hash запомнен на сутки', r.log.join() === 'fetch' && /^f{32}\|\d+$/.test(r.ls.bs_core_skip));
+        r = run([REC, true], { bs_core_skip: 'ffffffffffffffffffffffffffffffff|' + Date.now() });
+        t('ядро: несовпавшую сборку сутки не качаем и не ставим', r.log.join() === '');
+        r = run([REC, true], { bs_core_skip: 'ffffffffffffffffffffffffffffffff|' + (Date.now() - 90000000) });
+        t('ядро: через сутки — снова пробуем', r.log.join() === 'fetch,apply:ff');
+        r = run([[null, 'старый ТВ']], {}, false);
+        t('ядро: старый ТВ без TextDecoder — как раньше, обновление без своей копии', r.log.join() === 'apply:ff');
+    }
+    t('возврат в Lampa: одна проверка обновлений (BSUpdate.check зовёт только bsGhCheck), не две разом',
+        (src.match(/BSUpdate\.check\(/g) || []).length === 1 && src.indexOf('BSUpdate.check(') > src.indexOf('function bsGhCheck(') &&
+        (src.match(/addEventListener\('visibilitychange'/g) || []).length === 2);
     // копия не подняла Lampa — стирается, дальше сервер
     e = env({ remote: { hash: H2 }, runs: false }); e.api.ready({ hash: H2, js: big(H2), sha: S, version: '3.4.5' }); e.api.start();
     t('ядро: копия не запустилась — стёрта, Lampa с сервера', e.api.get().src === 'server' && e.api.get().core === null && /app\.min\.js/.test(e.log.join()));
@@ -4522,6 +4630,30 @@ async function serviceTests() {
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
         /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 14 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
+}
+/* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
+{
+    const src = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    const fn = src.slice(src.indexOf('var BS_START_VITAL'), src.indexOf('var bsReadyTimer'));
+    const run = (fails, remote) => {
+        const ls = {}, later = [];
+        const ctx = { window: { BS_REMOTE_VERSION: remote, localStorage: { setItem: (k, v) => { ls[k] = String(v); } } }, console: { log() {} }, setTimeout: f => later.push(f) };
+        vm.createContext(ctx); vm.runInContext(fn + ';this.r = bsStartFailed(' + JSON.stringify(fails) + ');', ctx);
+        const first = ls.bs_upd_try; delete ls.bs_upd_try;              // update.js снял метку, когда Lampa поднялась
+        later.forEach(f => f());
+        return { r: ctx.r, first, ls, fails: ctx.window.BS_START_FAILS };
+    };
+    let x = run(['BS player'], '2.4.7');
+    t('старт: упал bsplayer на версии с GitHub — метка попытки остаётся (версия станет плохой)', x.r === true && x.first === '2.4.7' && x.ls.bs_upd_try === '2.4.7' && x.fails.join() === 'BS player');
+    x = run(['BS hub'], '2.4.7');
+    t('старт: упал неважный модуль — версия годится, только в журнал', x.r === false && !x.ls.bs_upd_try);
+    x = run(['BS sources'], undefined);
+    t('старт: модули из пакета — откатываться некуда, метку не ставим', x.r === false && !x.ls.bs_upd_try);
+    x = run([], '2.4.7');
+    t('старт: всё запустилось — ничего', x.r === false && !x.ls.bs_upd_try && x.fails.length === 0);
+    const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
+    t('старт: упавшие шаги считаются и разбираются после всех', /catch \(e\) \{ console\.log\(steps\[i\]\[0\], e\); fails\.push\(steps\[i\]\[0\]\); \}/.test(ready) && /bsStartFailed\(fails\)/.test(ready) &&
+        JSON.parse(src.match(/var BS_START_VITAL = (\[[^\]]*\])/)[1].replace(/'/g, '"')).every(n => ready.indexOf("['" + n + "'") >= 0));
 }
 /* ---- bsfeatures.js: IPTV — зеркало каталогов, подсадка списка, запасные адреса ---- */
 {
