@@ -14,7 +14,7 @@ const MAX_AGE = 2 * 24 * 3600;
 const ANSWER_MAX = 600, TITLE_MAX = 80;
 const TG_SERVICE_USER = 777000;
 const TG_ANON_ADMIN = 1087968824;   // GroupAnonymousBot: администратор пишет «от имени группы» — это человек
-const SAFE_MENTIONS = new Set(['sunicapps', 'sunicapps_uzb', 'helpiptv', 'sunicapps_news_bot']);
+const SAFE_MENTIONS = new Set(['sunicapps', 'helpiptv', 'sunicapps_news_bot'])   // канал @sunicapps_uzb удалён — имя может занять чужой;
 const NW = '[^\\p{L}\\p{N}_]';   // «не буква-цифра» для любых алфавитов (\W в JS — только латиница)
 
 export const TEXTS = {
@@ -271,7 +271,7 @@ const BAD_MIME = /(android\.package-archive|x-msdownload|x-msi|x-executable|zip|
 const OK_HOSTS = [/^(www\.)?(sunic\.stream|sunic007\.github\.io|skaz\.tv|byskaz\.ru|lampa\.mx|themoviedb\.org|youtube\.com|youtu\.be|m\.youtube\.com)$/i,
     /\.(skaz\.tv|byskaz\.ru)$/i];
 const OK_PATHS = [[/^(www\.)?github\.com$/i, /^\/(sunic007|yumata)(\/|$)/i], [/^raw\.githubusercontent\.com$/i, /^\/sunic007\//i],
-    [/^(www\.)?(t\.me|telegram\.me)$/i, /^\/(sunicapps|sunicapps_uzb|helpiptv|sunicapps_news_bot)\/?(\d+\/?)?$/i]];
+    [/^(www\.)?(t\.me|telegram\.me)$/i, /^\/(sunicapps|helpiptv|sunicapps_news_bot)\/?(\d+\/?)?$/i]];
 const SPAM_WORDS = /(заработ\S* (от|до|в день|в неделю|без вложен)|пассивн\S* доход|инвестиц|криптовалют|\busdt\b|binance|казино|букмекер|ставк\S* на спорт|интим|18\+|пиши(те)? (мне )?в (лс|личк)|в личные сообщения|подписывайтесь на (мой|наш) канал|pul ishla|daromad|kripto|passive income|crypto signals?|\bdm me\b)/i;
 export function linksOf(m) {
     const text = m.text || m.caption || '', out = [];

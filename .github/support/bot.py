@@ -65,7 +65,7 @@ TITLE_MAX = 80
 KB_LIMIT = int(os.environ.get('KB_LIMIT') or 10000)
 TG_SERVICE_USER = 777000   # «Telegram»: автопересылки постов канала в группу обсуждений
 TG_ANON_ADMIN = 1087968824   # GroupAnonymousBot: администратор пишет «от имени группы» — это человек
-SAFE_MENTIONS = {'sunicapps', 'sunicapps_uzb', 'helpiptv', 'sunicapps_news_bot'}
+SAFE_MENTIONS = {'sunicapps', 'helpiptv', 'sunicapps_news_bot'}   # канал @sunicapps_uzb удалён 2026-10-21 — имя может занять чужой
 
 
 def log(*a):

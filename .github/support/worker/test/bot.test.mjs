@@ -265,9 +265,9 @@ test('защита: администратор и анонимный админ�
     assert.equal(e2.calls('deleteMessage').length + e2.calls('getChatMember').length, 0);
 });
 test('защита: ссылки — свои и известные можно, чужие и спрятанные под текстом нельзя', () => {
-    for (const ok of ['https://sunic.stream', 'https://sunic.stream/sunic.js', 'www.sunic.stream/lampa/', 'https://github.com/sunic007/tvinstaller', 'https://sunic007.github.io/lampa-android/sunic.js', 'https://t.me/sunicapps', 't.me/sunicapps_uzb/24',
+    for (const ok of ['https://sunic.stream', 'https://sunic.stream/sunic.js', 'www.sunic.stream/lampa/', 'https://github.com/sunic007/tvinstaller', 'https://sunic007.github.io/lampa-android/sunic.js', 'https://t.me/sunicapps',
         'https://skaz.tv', 'http://online3.skaz.tv/x', 'https://youtu.be/abc', 'https://github.com/yumata/lampa']) assert.equal(B.linkAllowed(ok), true, ok);
-    for (const bad of ['https://github.com/evil/tvinstaller-mod/releases/x.apk', 'https://t.me/joinchat/AAAA', 'https://t.me/other_channel', 'bit.ly/abc',
+    for (const bad of ['https://github.com/evil/tvinstaller-mod/releases/x.apk', 'https://t.me/joinchat/AAAA', 'https://t.me/other_channel', 't.me/sunicapps_uzb/24', 'bit.ly/abc',
         'https://sunic007-github.io.evil.com/x', 'https://sunic.stream.evil.com/x', 'https://evilsunic.stream/x', 'https://mega.nz/file/x', 'javascript:alert(1)']) assert.equal(B.linkAllowed(bad), false, bad);
     const hidden = msg('Скачать новую версию', { entities: [{ type: 'text_link', offset: 0, length: 7, url: 'https://evil.example/tvi.apk' }] });
     assert.equal(B.violation(hidden), 'link');
