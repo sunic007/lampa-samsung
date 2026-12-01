@@ -109,7 +109,8 @@ jobs:
           git config user.name sunic007
           git config user.email 199752350+sunic007@users.noreply.github.com
           SRC_SHA=$(cat src_sha.txt)
-          # следующая версия пакета (patch) — и запись в CHANGELOG до сборки: из неё берутся заметки для окна на ТВ
+          # следующая версия пакета (patch) — и запись в CHANGELOG до сборки: из неё берутся заметки для окна на ТВ,
+          # а pack.py без раздела «## <версия>» остановится
           NEXT=$(python3 -c "import re;v=re.search(r'<widget[^>]*\sversion=\"(\d+)\.(\d+)\.(\d+)\"',open('src/config.xml',encoding='utf-8').read()).groups();print('%s.%s.%d'%(v[0],v[1],int(v[2])+1))")
           python3 - "$NEXT" "$VERSION" "$SRC_SHA" <<'PY'
           import io, re, sys

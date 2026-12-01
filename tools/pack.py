@@ -6,6 +6,10 @@
 #   python tools/pack.py --bump --rollout 0 новая версия сначала только на ТВ «первым» (владелец); дальше tools/rollout.py
 #   python tools/pack.py --debug <IP>       отладочная сборка: журнал уходит на ПК с этим IP (tools/debug/logserver.py)
 #   python tools/pack.py --force            пересобрать уже выпущенную версию (перезаписать dist/)
+#   python tools/pack.py --selftest         проверить саму проверку CHANGELOG (ничего не собирает)
+#
+# Перед сборкой версии в .github/CHANGELOG.md должен быть раздел «## X.Y.Z» этой версии (для --bump — НОВОЙ):
+# сначала пишем, что изменилось, потом собираем. Без раздела сборка останавливается, config.xml не трогается.
 #
 # Результат:
 #   dist/samsung-<версия>.wgt   — архив выпуска (не перезаписывается без --force)
@@ -56,18 +60,23 @@ def read_version():
     return cfg, [int(x) for x in m.groups()]
 
 
-def bump(kind):
-    cfg, v = read_version()
+def next_version(kind):
+    _, v = read_version()
     if kind == 'minor':
         v = [v[0], v[1] + 1, 0]
     elif kind == 'major':
         v = [v[0] + 1, 0, 0]
     else:
         v = [v[0], v[1], v[2] + 1]
-    new = '.'.join(map(str, v))
+    return '.'.join(map(str, v))
+
+
+def bump(kind):
+    cfg, _ = read_version()
+    new = next_version(kind)
     cfg = re.sub(r'(<widget[^>]*\sversion=")\d+\.\d+\.\d+(")', r'\g<1>' + new + r'\g<2>', cfg, count=1)
     open(CONFIG, 'w', encoding='utf-8').write(cfg)
-    print('Версия поднята до', new, '— допишите .github/CHANGELOG.md')
+    print('Версия поднята до', new)
     return new
 
 
@@ -165,6 +174,34 @@ def write_manifest(version):
         f.write('\n')
 
 
+def has_changelog_section(text, version):
+    """Есть ли в тексте CHANGELOG раздел «## X.Y.Z» (с заголовком после тире или без). 2.4.1 не совпадает с 2.4.10."""
+    return bool(re.search(r'^##\s+' + re.escape(version) + r'(?![\w.])', text.replace('\r\n', '\n'), re.M))
+
+
+def require_changelog(version):
+    """Сборка версии без раздела в CHANGELOG — остановка до bump и сборки: из раздела берутся заметки для окна
+    «Что нового» на ТВ (version.json notes) и текст релиза; без него ТВ показали бы пустое окно."""
+    path = os.path.join(ROOT, '.github', 'CHANGELOG.md')
+    text = open(path, encoding='utf-8').read() if os.path.exists(path) else ''
+    if not has_changelog_section(text, version):
+        die('в .github/CHANGELOG.md нет раздела «## %s» — сначала напишите, что изменилось в этой версии '
+            '(«## %s — коротко о главном» и пункты «- …»), потом запускайте сборку. config.xml не тронут.' % (version, version))
+
+
+def selftest():
+    t = '# История\n\n## 2.4.10 — что-то\n- пункт\n\n## 2.4.8\n- x\n'
+    cases = [('2.4.10', True), ('2.4.8', True), ('2.4.1', False), ('2.4.9', False), ('2.4', False), ('4.10', False)]
+    bad = [(v, want) for v, want in cases if has_changelog_section(t, v) != want]
+    if not has_changelog_section(t.replace('\n', '\r\n'), '2.4.8'):
+        bad.append(('CRLF', True))
+    if has_changelog_section('### 2.4.8\n', '2.4.8') or has_changelog_section('текст ## 2.4.8\n', '2.4.8'):
+        bad.append(('не заголовок', False))
+    if bad:
+        die('selftest: неверно для %s' % bad)
+    print('selftest: проверка CHANGELOG — OK (%d случаев)' % (len(cases) + 3))
+
+
 def changelog_notes(version):
     """«Что нового» для окна обновления на ТВ: заголовок и пункты раздела этой версии из CHANGELOG.md.
     Без разметки Markdown, коротко: окно на телевизоре, а не страница релиза."""
@@ -260,7 +297,15 @@ if __name__ == '__main__':
     if '--debug' in sys.argv and not debug_host:
         die('укажите IP компьютера: python tools/pack.py --debug 192.168.1.10')
     # сначала проверки, потом версия: иначе упавшие тесты «съедают» номер (1.6.6 поднята, но не выпущена)
+    if '--selftest' in sys.argv:
+        selftest()
+        sys.exit(0)
     rollout_arg()                                    # неверный --rollout — до bump, пока config.xml не тронут
+    # раздел CHANGELOG собираемой версии (для --bump — новой) — до тестов и bump; отладочной сборке он не нужен
+    if '--bump' in sys.argv:
+        require_changelog(next_version(arg('--bump', 'patch')))
+    elif not debug_host:
+        require_changelog('.'.join(map(str, read_version()[1])))
     check_sources()
     if '--bump' in sys.argv:
         bump(arg('--bump', 'patch'))

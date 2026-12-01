@@ -2,6 +2,10 @@
 // из src/. Что сверяем — то, на чём держатся наши функции: модули загрузились, раздел «Sunic Apps» и пункты меню на месте,
 // экран источников Skaz (компонент lampacskaz) открывается, наша обёртка bsfix.js на нём стоит и все функции плагина,
 // которые мы вызываем, есть. Плюс — нет ошибок из наших файлов.
+// Постеры при мёртвом адресе картинок ядра (2.4.8): чистый браузер, все запросы постеров к адресу ядра (imagetmdb.cubnotrip.top
+// и т. п.) обрываются — (а) за 8 с карточки главной показывают постеры с запасного адреса (src/bsfeatures.js IMG_ALT);
+// (б) перезапуск с тем же localStorage — постеры за 3 с и ни одного запроса к мёртвому адресу (запасной запомнен, bs_img_alt).
+// Запасные адреса отсюда не отвечают — предупреждение, не поломка.
 //
 //   npm i --no-save playwright@1.48.2 && npx playwright install chromium
 //   node tests/browser-smoke.mjs [--report smoke-report.json]
@@ -22,6 +26,12 @@ const SKAZ_API = ['setDefaultQuality', 'find', 'getFileUrl', 'nextSource', 'swit
     'seasonMemory', 'seasonIndexByMemory', 'uiSwitch', 'uiDraw', 'uiSourceMenu', 'sourceState', 'sourceOrder', 'doesNotAnswer', 'destroy'];
 const MODULES = ['BSUpdate', 'BSSkaz', 'BSGuard', 'BSFeatures', 'BSPlayer', 'BSRch', 'BSProbe', 'BSFix', 'BSSources', 'BSMenu',
     'BSContinue', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
+// запасные адреса постеров — из самого bsfeatures.js (IMG_ALT), чтобы проверка не расходилась с кодом
+const IMG_ALT_HOSTS = (() => {
+    const m = /var IMG_ALT = \[([\s\S]*?)\],/.exec(fs.readFileSync(path.join(ROOT, 'bsfeatures.js'), 'utf8'));
+    return m ? [...m[1].matchAll(/h: '([^']+)'/g)].map(x => x[1]) : [];
+})();
+const POSTER_FIRST_MS = 8000, POSTER_WARM_MS = 3000;
 
 const TYPES = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png',
     '.svg': 'image/svg+xml', '.woff': 'font/woff', '.woff2': 'font/woff2', '.lampa': 'application/json' };
@@ -34,15 +44,102 @@ const server = http.createServer((req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}/`;
 
-const report = { time: new Date().toISOString(), ok: false, problems: [], warnings: [], lampa: '', skazScripts: {}, ourErrors: [] };
+const report = { time: new Date().toISOString(), ok: false, problems: [], warnings: [], lampa: '', skazScripts: {}, ourErrors: [], posters: {} };
 const fail = t => report.problems.push(t);
 const browser = await chromium.launch();
-try {
+
+async function newPage() {
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'ru-RU' })).newPage();
     // модули — из src/, а не опубликованные с jsDelivr
     await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); } catch (e) {} });
     page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
     page.on('console', m => { if (m.type() === 'error' && OURS.test((m.location() || {}).url || '')) report.ourErrors.push(m.text().slice(0, 300)); });
+    return page;
+}
+
+// Видимые карточки главной: постер загружен (и с какого адреса) / не загрузился (битая картинка или адрес текстом) / ещё грузится
+const posterState = page => page.evaluate(() => {
+    const vis = [...document.querySelectorAll('.card')].filter(c => {
+        const r = c.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+    });
+    const o = { cards: vis.length, loaded: 0, failed: 0, pending: 0, hosts: {} };
+    vis.forEach(c => {
+        const img = c.querySelector('img.card__img') || c.querySelector('img');
+        const src = img ? img.currentSrc || img.src || '' : '';
+        const asText = /\/t\/p\//.test((c.querySelector('.card__view') || c).textContent || '');
+        if (img && img.complete && img.naturalWidth > 0 && /\/t\/p\//.test(src)) {
+            o.loaded++;
+            const h = new URL(src).host;
+            o.hosts[h] = (o.hosts[h] || 0) + 1;
+        } else if (!img || asText || (img.complete && img.getAttribute('src'))) o.failed++;
+        else o.pending++;
+    });
+    return o;
+});
+
+// Ждём карточки, потом до limit мс — пока все видимые постеры не загрузятся. Время (ms) — от появления карточек.
+async function waitPosters(page, limit) {
+    const up = await page.waitForFunction(() => document.querySelectorAll('.card').length > 0, null, { timeout: 60000 }).then(() => true, () => false);
+    if (!up) return null;
+    const t = Date.now();
+    for (;;) {
+        const st = await posterState(page);
+        st.ms = Date.now() - t;
+        if ((st.cards && st.loaded === st.cards) || st.ms >= limit) return st;
+        await page.waitForTimeout(250);
+    }
+}
+
+async function postersDeadMirror() {
+    const P = report.posters;
+    P.altHosts = IMG_ALT_HOSTS;
+    if (!IMG_ALT_HOSTS.length) return fail('постеры: в src/bsfeatures.js не найден список IMG_ALT — проверка не знает запасных адресов');
+    const page = await newPage(), ctx = page.context(), dead = {}, altOk = {};
+    let deadHits = 0;
+    // адрес картинок ядра — любой адрес постеров (/t/p/), которого нет среди наших запасных: все такие запросы обрываем
+    await ctx.route(/\/t\/p\//, route => {
+        const h = new URL(route.request().url()).host;
+        if (IMG_ALT_HOSTS.includes(h)) return route.continue();
+        dead[h] = (dead[h] || 0) + 1;
+        deadHits++;
+        return route.abort('connectionrefused');
+    });
+    page.on('response', r => { try { const h = new URL(r.url()).host; if (IMG_ALT_HOSTS.includes(h) && r.ok()) altOk[h] = (altOk[h] || 0) + 1; } catch (e) {} });
+    const good = st => st.cards > 0 && st.loaded === st.cards && !P.deadHosts.some(h => st.hosts[h]);
+    try {
+        await page.goto(base + 'index.html');
+        const cold = await waitPosters(page, POSTER_FIRST_MS);
+        P.deadHosts = Object.keys(dead);
+        if (!cold) return report.warnings.push('постеры: карточки главной не появились за минуту (сервер TMDB/CUB не ответил?) — сценарий не проверен');
+        P.cold = cold;
+        if (!P.deadHosts.length) return report.warnings.push('постеры: ядро не обращалось к своему адресу картинок (сразу ' +
+            Object.keys(cold.hosts).join(', ') + '?) — сценарий мёртвого адреса не проверен');
+        if (!Object.keys(altOk).length) return report.warnings.push('постеры: ни один запасной адрес (' + IMG_ALT_HOSTS.join(', ') +
+            ') не ответил отсюда — сценарий не проверен');
+        if (!good(cold)) fail('постеры при мёртвом адресе ядра (' + P.deadHosts.join(', ') + '): за ' + POSTER_FIRST_MS / 1000 + ' с загрузились ' +
+            cold.loaded + ' из ' + cold.cards + ' карточек, не загрузились ' + cold.failed + ', ещё грузятся ' + cold.pending);
+        P.remembered = await page.evaluate(() => localStorage.getItem('bs_img_alt'));
+
+        // тот же браузер, тот же localStorage: рабочий запасной адрес должен быть известен с первой карточки
+        deadHits = 0;
+        await page.reload();
+        const warm = await waitPosters(page, POSTER_WARM_MS);
+        if (!warm) return report.warnings.push('постеры: после перезапуска карточки главной не появились за минуту — перезапуск не проверен');
+        warm.deadRequests = deadHits;
+        P.warm = warm;
+        if (deadHits) fail('постеры после перезапуска: ' + deadHits + ' запросов к мёртвому адресу ' + P.deadHosts.join(', ') +
+            ' — рабочий запасной адрес не запомнился (bs_img_alt = ' + P.remembered + ')');
+        // «ещё грузятся» на медленном раннере — предупреждение; битые картинки и запросы к мёртвому адресу — поломка
+        if (!good(warm)) (warm.failed ? fail : (m) => report.warnings.push(m))('постеры после перезапуска: за ' + POSTER_WARM_MS / 1000 + ' с загрузились ' + warm.loaded + ' из ' + warm.cards +
+            ' карточек, не загрузились ' + warm.failed + ', ещё грузятся ' + warm.pending);
+    } finally {
+        await ctx.close();
+    }
+}
+
+try {
+    const page = await newPage();
     // отпечатки сторонних скриптов (Skaz, byskaz): изменились — видно в отчёте
     page.on('response', async r => {
         const u = r.url();
@@ -101,6 +198,7 @@ try {
         if (!sk.patched) fail('наша обёртка bsfix.js не встала на экран источников Skaz');
         if (sk.missing.length) fail('в плагине Skaz нет функций, которыми пользуется наш код: ' + sk.missing.join(', '));
     }
+    try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
 } catch (e) {
     if (!report.problems.length) fail('проверка упала: ' + e.message);
