@@ -45,6 +45,24 @@
     function okVer(v) { return /^\d+\.\d+\.\d+$/.test(String(v)); }
     function okFiles(l) { return isArr(l) && l.length > 0 && l.every(okName); }
     function holdList() { var h = null; try { h = JSON.parse(get('bs_upd_hold') || 'null'); } catch (e) {} return isArr(h) ? h : []; }
+    /* Список остановленных версий (hold) по ответу version.json. Копии с jsDelivr @main и sunic.stream/gh бывают на
+     * часы старше и без hold — раньше такой ответ стирал список, и следующий запуск снова грузил остановленную версию.
+     * Теперь список сокращает только GitHub (fresh); зеркала только добавляют, а их «нет в списке» верим через
+     * HOLD_KEEP после последнего подтверждения. bs_upd_hold — сам список (его читает запуск), bs_upd_hold_at —
+     * {версия: когда последний раз видели в hold}. */
+    var HOLD_KEEP = 3 * 86400000;
+    function holdMerge(list, fresh) {
+        var at = null, now = Date.now(), next = {}, out = [], k, i, old = holdList();
+        try { at = JSON.parse(get('bs_upd_hold_at') || 'null'); } catch (e) {}
+        if (!at || typeof at !== 'object' || isArr(at)) at = {};
+        for (i = 0; i < old.length; i++) if (okVer(old[i]) && !at.hasOwnProperty(old[i])) at[old[i]] = now;   // записи до 2.4.7 — без времени
+        for (i = 0; i < list.length; i++) next[list[i]] = now;
+        if (!fresh) for (k in at) if (at.hasOwnProperty(k) && okVer(k) && !next.hasOwnProperty(k) && now - (+at[k] || 0) < HOLD_KEEP) next[k] = +at[k];
+        for (k in next) if (next.hasOwnProperty(k)) out.push(k);
+        set('bs_upd_hold', JSON.stringify(out));
+        set('bs_upd_hold_at', JSON.stringify(next));
+        return out;
+    }
     /** Корзина ТВ 0..99 для версии v: тот же номер ТВ (bs_uid, его ставит и bsfeatures), у разных версий — разные ТВ первыми. */
     function bucket(v) {
         var id = get('bs_uid');
@@ -61,8 +79,8 @@
         return h % 100;
     }
     /** Какую версию ставить этому ТВ по version.json m: {v, files} или null (ничего). */
-    function target(m) {
-        var hold = isArr(m.hold) ? m.hold : [], nx = m.next;
+    function target(m, held) {
+        var hold = held || (isArr(m.hold) ? m.hold : []), nx = m.next;
         if (nx && typeof nx === 'object' && okVer(nx.version) && okFiles(nx.files) && hold.indexOf(nx.version) < 0 &&
             (get('bs_beta') === 'true' || bucket(nx.version) < (typeof nx.pct === 'number' ? nx.pct : 0))) return { v: nx.version, files: nx.files, notes: nx.notes };
         if (hold.indexOf(m.version) < 0) return { v: m.version, files: m.files, notes: m.notes };
@@ -187,13 +205,13 @@
      * запуске или когда Lampa уйдёт в фон (loader.js). cb(версия | '', manifest) — версия, только если готова.
      */
     /* version.json: GitHub, а если он в этой стране или сети закрыт — с jsDelivr (те же три сети, ветка main).
-     * cb(manifest | null). */
+     * cb(manifest | null, номер источника: 0 — сам GitHub, дальше — копии на CDN, бывают старее). */
     var MANIFESTS = [MANIFEST].concat(MIRRORS.map(function (m) { return m + REPO + '@main/version.json'; }));
     function manifest(cb) {
         (function next(i) {
             if (i >= MANIFESTS.length) return cb(null);
             var x = new XMLHttpRequest(), done = false;
-            var fin = function (m) { if (done) return; done = true; if (m) cb(m); else next(i + 1); };
+            var fin = function (m) { if (done) return; done = true; if (m) cb(m, i); else next(i + 1); };
             try {
                 x.open('GET', MANIFESTS[i] + '?t=' + Date.now(), true);
                 x.timeout = 15000;
@@ -211,13 +229,16 @@
         var fin = function (v, m) { if (!cb) return; var c = cb; cb = null; c(v || '', m || null); };
         if (get('bs_gh_update') === 'false') return fin('');
         try {
-            manifest(function (m) {
+            manifest(function (m, src) {
                 if (!m) return fin('');
-                var hold = isArr(m.hold) ? m.hold.filter(okVer) : [];
-                set('bs_upd_hold', JSON.stringify(hold));
-                var now = window.BS_REMOTE_VERSION || pkg, tg = target(m);
+                var hold = holdMerge(isArr(m.hold) ? m.hold.filter(okVer) : [], src === 0);
+                var now = window.BS_REMOTE_VERSION || pkg, tg = target(m, hold);
                 var back = !!window.BS_REMOTE_VERSION && hold.indexOf(window.BS_REMOTE_VERSION) >= 0;   // работаем на остановленной
                 if (back && (!tg || num(tg.v) <= num(pkg))) {                          // некуда — следующий запуск с пакета
+                    // не только список hold: сама запись версии стёрта и версия помечена плохой — запуск уйдёт на пакет,
+                    // даже если список hold потом потеряется (очистка, старый ответ)
+                    if (upd && upd.v === window.BS_REMOTE_VERSION) { upd = null; set('bs_upd', null); }
+                    set('bs_upd_bad', window.BS_REMOTE_VERSION + '|' + Date.now());
                     try { Lampa.Noty.show('Sunic Apps вернётся к версии из пакета при следующем запуске', { time: 5000 }); } catch (e) {}
                     return fin('');
                 }
@@ -254,5 +275,5 @@
         // позже — try всё равно снимем, иначе хорошая версия попала бы в «плохие» на сутки. Не поднимется — try останется.
         else if (++waits === 90) { try { console.log('BS update', 'Lampa поднимается дольше 3 минут — жду'); } catch (e) {} }
     }, 2000);
-    window.BSUpdate = { local: LOCAL, check: check, _num: num, _base: base, _mirror: mirror, _verify: verify, _manifest: manifest, _bucket: bucket, _target: target, _remote: remote };
+    window.BSUpdate = { local: LOCAL, check: check, _num: num, _base: base, _mirror: mirror, _verify: verify, _manifest: manifest, _bucket: bucket, _target: target, _remote: remote, _holdMerge: holdMerge };
 })();

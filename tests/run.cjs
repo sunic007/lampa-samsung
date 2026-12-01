@@ -1017,6 +1017,29 @@ t('обновление: при запуске берём зеркало, где
     t('остановка (hold): новую не ставим никому, даже владельцу, — проверенная; список запомнен', u.v === '1.7.45' && JSON.parse(u.ls.bs_upd_hold).join() === '1.7.46');
     u = updCheck(null, () => 200, { bs_upd: JSON.stringify({ v: '1.7.46', files: ['loader.js'], ok: 1 }), bs_upd_hold: JSON.stringify(['1.7.46']) });
     t('остановка: запуск на остановленной версии — сразу пакет, не CDN', u.U._remote === false && u.U._base === '');
+    // M4: старая копия version.json с зеркала (без hold) список не сокращает; GitHub — сокращает
+    const fromMirror = u2 => /raw\.githubusercontent/.test(u2);
+    u = updCheck({ version: '1.7.45', files: ['loader.js'] }, () => 200, { bs_upd_hold: JSON.stringify(['1.7.46']) }, fromMirror);
+    t('остановка: старая копия с зеркала без hold — список не стёрт', JSON.parse(u.ls.bs_upd_hold).join() === '1.7.46');
+    u = updCheck({ version: '1.7.46', files: ['loader.js'] }, () => 200, { bs_upd_hold: JSON.stringify(['1.7.46']) }, fromMirror);
+    t('остановка: старая копия с зеркала предлагает остановленную — не берём', u.v === '' && !u.ls.bs_upd);
+    u = updCheck({ version: '1.7.45', files: ['loader.js'] }, () => 200, { bs_upd_hold: JSON.stringify(['1.7.46']) });
+    t('остановка: GitHub снял hold — список пуст', JSON.parse(u.ls.bs_upd_hold).length === 0);
+    u = updCheck({ version: '1.7.45', files: ['loader.js'] }, () => 200, { bs_upd_hold: JSON.stringify(['1.7.46']), bs_upd_hold_at: JSON.stringify({ '1.7.46': Date.now() - 4 * 86400000 }) }, fromMirror);
+    t('остановка: hold, которого нет даже на зеркалах 3 дня, — забыт', JSON.parse(u.ls.bs_upd_hold).length === 0);
+    {   // ТВ на остановленной версии, одобренная не новее пакета: запись версии стёрта и версия помечена плохой
+        const ls = { bs_upd: JSON.stringify({ v: '1.7.46', files: ['loader.js'], ok: 1 }) }, got = [];
+        function X() { this.open = (m2, u2) => { this.u = u2; }; this.send = () => { this.status = 200; this.responseText = JSON.stringify({ version: '1.7.40', files: ['loader.js'], hold: ['1.7.46'] }); this.onload(); }; }
+        const w = { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } }, location: { reload() {} } };
+        const ctx = { window: w, XMLHttpRequest: X, document: { write() {}, createElement: () => ({ style: {} }), body: { appendChild() {} } },
+            tizen: { application: { getCurrentApplication: () => ({ appInfo: { version: '1.7.40' } }) } },
+            setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, JSON, Date, Math, String, Number, console: { log() {} } };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'update.js'), 'utf8'), ctx);
+        w.BSUpdate.check(v => got.push(v));
+        t('остановка: вернуться некуда — bs_upd стёрт, версия плохая (старый ответ зеркала её не вернёт)',
+            got[0] === '' && !('bs_upd' in ls) && /^1\.7\.46\|\d+$/.test(ls.bs_upd_bad) && JSON.parse(ls.bs_upd_hold).join() === '1.7.46');
+    }
     // старый update.js (из пакета на ТВ) читает только version/files — получает проверенную, а не новую
     const m = R(0);
     t('старые ТВ: в version/files — проверенная, новая только в next', m.version === '1.7.45' && m.files.join() === 'loader.js');
