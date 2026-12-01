@@ -3708,6 +3708,21 @@ async function serviceTests() {
     const kq = Q().filter(i => i.u.update_id >= 45), bj2 = fs.readFileSync(path.join(dir2, 'bot.json'), 'utf8');
     t('ключ ИИ, пока Lampa закрыта: в очереди вместо текста — заглушка и _k, в bot.json ключа нет', kq.length === 2 && kq.every(i => i.u.message._k === 1 && i.u.message.text === '🔑') &&
         bj2.indexOf(KEYS.og) < 0 && bj2.indexOf(KEYS.gm) < 0 && SV._test.looksKey(KEYS.oo) && SV._test.looksKey('AQ.' + 'Ab1'.repeat(12)) && !SV._test.looksKey('Матрица 1999') && !SV._test.looksKey(TOKEN));
+    {
+        const it = { u: { update_id: 1, message: { message_id: 3, chat: { id: 1 }, photo: [{}], caption: KEYS.og, caption_entities: [{}] } } };
+        SV._test.hideKey(it);
+        const it2 = { u: { update_id: 2, message: { message_id: 4, chat: { id: 1 }, photo: [{}], caption: 'Матрица 1999' } } };
+        SV._test.hideKey(it2);
+        t('ключ ИИ подписью к картинке (caption) — тоже не на диск', it.u.message.caption === '🔑' && it.u.message._k === 1 && !it.u.message.caption_entities &&
+            JSON.stringify(it).indexOf(KEYS.og) < 0 && it2.u.message.caption === 'Матрица 1999' && !it2.u.message._k);
+        const bs = SV._test.state().bus, h0 = bs.heard;
+        bs.heard = SV._test.mono();
+        const now1 = SV._test.busHeard();
+        bs.heard = SV._test.mono() - SV._test.BUS.heard - 1;
+        const old1 = SV._test.busHeard();
+        bs.heard = h0;
+        t('канал ТВ: «другие ТВ есть» — пока они здороваются; молчат три раза подряд — уже нет', now1 === true && old1 === false);
+    }
     // часы ТВ прыгнули: страница «на связи» по монотонным часам, очередь не «стареет» (возраст — по часам Telegram)
     await ask('POST', '/alive', { offset: 42, cfg: CFG() });
     const qn = Q().length, realNow = Date.now;
@@ -3931,6 +3946,8 @@ async function serviceTests() {
             res.setHeader('Access-Control-Allow-Origin', '*');
             if (req.method === 'POST') {
                 relay.posts.push({ i, topic: m[2], b });
+                // 'abort' — начали отвечать и оборвали соединение (у ответа 'aborted', 'end' не будет)
+                if (relay.mode[i] === 'abort') { res.writeHead(200, { 'Content-Length': '100' }); res.write('{'); return setTimeout(() => res.socket.destroy(), 20); }
                 if (relay.mode[i] !== 200) { res.writeHead(relay.mode[i], { 'Content-Type': 'application/json' }); return res.end('{"code":42901,"error":"limit reached"}'); }
                 (relay.msgs[key] = relay.msgs[key] || []).push({ id: 'm' + (++relay.n), b });
                 res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"id":"x"}');
@@ -4103,6 +4120,16 @@ async function serviceTests() {
     r = await ask('POST', '/join', { code: 'K2M3N4P5Q6R7', chat: '1' });
     t('служба /join: ntfy.sh — 429, токен ушёл в запасной сервер (зашифрован)', r.st === 200 && r.j.ok && r.j.relay === 1 && relay.posts.map(x => x.i).join() === '0,1' &&
         relay.posts[1].topic === legacy._joinTopic('K2M3N4P5Q6R7') && relay.posts[1].b.indexOf(TOKEN) < 0);
+    // ответы серверов оборвались — /join не висит, а код остаётся: можно повторить; доставлено — код стёрт
+    updates = [{ update_id: 51, message: { message_id: 11, chat: { id: 1, type: 'private' }, text: 'M2N3 P4Q5 R6S7', date: 1 } }];
+    await ask('POST', '/tg/getUpdates', 'offset=1&timeout=0', { 'Content-Type': 'application/x-www-form-urlencoded' });
+    updates = [];
+    resetRelay(); relay.mode = ['abort', 'abort', 'abort', 'abort'];
+    r = await ask('POST', '/join', { code: 'M2N3P4Q5R6S7', chat: '1' });
+    t('служба /join: ответы оборвались — 502, а не тишина; код не стёрт', r.st === 502 && !r.j.ok && !!SV._test.codes()['M2N3P4Q5R6S7'] && !SV._test.codes()['M2N3P4Q5R6S7'].busy);
+    resetRelay();
+    r = await ask('POST', '/join', { code: 'M2N3P4Q5R6S7', chat: '1' });
+    t('служба /join: повтор доставлен — теперь код стёрт', r.st === 200 && r.j.ok && !SV._test.codes()['M2N3P4Q5R6S7']);
 
     // страница: relayPost — 429 и 5xx — дальше; принявший — в ответе
     resetRelay(); relay.mode = [429, 500, 200, 200];
