@@ -3,12 +3,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as B from '../src/bot.js';
-import worker from '../src/index.js';
+import worker, { resetHealthCache } from '../src/index.js';
 
 test('/health exposes rejected GitHub credentials without secrets', async t => {
     const token = 'test-support-secret';
     for (const status of [200, 401, 403]) {
         for (const rejectedRepo of ['lampa-samsung', 'tvinstaller']) {
+            resetHealthCache();
             t.mock.method(globalThis, 'fetch', async url => {
                 if (String(url).startsWith('https://api.github.com/')) {
                     return new Response('[]', { status: String(url).includes('/' + rejectedRepo + '/') ? status : 200 });
@@ -27,6 +28,39 @@ test('/health exposes rejected GitHub credentials without secrets', async t => {
             t.mock.restoreAll();
         }
     }
+});
+test('/health: второй вызов за 5 минут — из памяти, без запросов к Telegram и GitHub (M15)', async t => {
+    resetHealthCache();
+    let calls = 0;
+    t.mock.method(globalThis, 'fetch', async url => {
+        calls++;
+        if (String(url).startsWith('https://api.github.com/')) return new Response('[]', { status: 200 });
+        return Response.json({ ok: true, result: { id: 1, status: 'administrator' } });
+    });
+    const envH = { SUPPORT_TOKEN: 'x', TELEGRAM_BOT_TOKEN: 'y' };
+    const a = await (await worker.fetch(new Request('https://worker.test/health'), envH)).json();
+    const first = calls;
+    assert.ok(first > 0);
+    const b = await (await worker.fetch(new Request('https://worker.test/health'), envH)).json();
+    assert.equal(calls, first);
+    assert.equal(a.at, b.at);
+    t.mock.restoreAll();
+    resetHealthCache();
+});
+test('/setup: ключ в заголовке X-Setup-Key, чужой ключ — 403 (L24)', async t => {
+    const seen = [];
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+        seen.push(String(url));
+        return Response.json({ ok: true, result: { url: 'https://worker.test/tg', pending_update_count: 0 } });
+    });
+    const envS = { WEBHOOK_SECRET: 'hook-secret-123', TELEGRAM_BOT_TOKEN: 'tok' };
+    const bad = await worker.fetch(new Request('https://worker.test/setup', { headers: { 'X-Setup-Key': 'wrong' } }), envS);
+    assert.equal(bad.status, 403);
+    assert.equal(seen.length, 0);
+    const ok = await worker.fetch(new Request('https://worker.test/setup', { headers: { 'X-Setup-Key': 'hook-secret-123' } }), envS);
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).ok, true);
+    t.mock.restoreAll();
 });
 
 const NOW = 1800000000;

@@ -3,7 +3,8 @@
 // SUPPORT_TOKEN (GitHub: Issues r/w на lampa-samsung и tvinstaller), LLM_API_KEY (Gemini), WEBHOOK_SECRET (проверка, что
 // пишет именно Telegram, и ключ для /setup). KV «STATE» — суточные счётчики и справочная база.
 //   POST /tg            — обновления Telegram (заголовок X-Telegram-Bot-Api-Secret-Token = WEBHOOK_SECRET)
-//   GET  /setup?key=…   — подключить webhook (key = WEBHOOK_SECRET)
+//   GET  /setup         — подключить webhook (заголовок X-Setup-Key = WEBHOOK_SECRET; старый ?key=… ещё принимается,
+//                         но адрес с ним попадает в журнал Workers Logs — ревью 2026-12-01, L24)
 //   GET  /health        — жив ли (без секретов)
 //   POST /report        — отчёт о проблеме с ТВ (report.js); раз в 10 минут — отчёты, пришедшие через ntfy
 import { Bot } from './bot.js';
@@ -132,7 +133,8 @@ async function handleTelegram(request, env) {
 
 async function setup(request, env) {
     const url = new URL(request.url);
-    if (!sameSecret(url.searchParams.get('key') || '', env.WEBHOOK_SECRET)) return new Response('forbidden', { status: 403 });
+    const key = request.headers.get('X-Setup-Key') || url.searchParams.get('key') || '';
+    if (!sameSecret(key, env.WEBHOOK_SECRET)) return new Response('forbidden', { status: 403 });
     const tg = telegram(env);
     await tg('setWebhook', { url: url.origin + '/tg', secret_token: env.WEBHOOK_SECRET, allowed_updates: ['message', 'edited_message', 'callback_query'], max_connections: 5 });
     const info = await tg('getWebhookInfo');
@@ -157,19 +159,23 @@ async function health(env) {
             if (env.SUPPORT_TOKEN && (r.status === 401 || r.status === 403)) out.github = 'token rejected';
         } catch (e) { out.issues[repo.split('/')[1]] = 'error'; }
     }
-    return Response.json(out);
+    out.at = Math.floor(Date.now() / 1000);                 // когда проверено — видно, что ответ из памяти
+    return out;
 }
 
 /* /health открыт всем, а каждый вызов — 3 запроса к Telegram и 2 к GitHub: в цикле им выедали лимит GitHub (задачи
- * переставали открываться). Ответ держим 5 минут в кеше Cloudflare — без записей KV. */
+ * переставали открываться). caches.default на *.workers.dev ничего не хранит (ревью 2026-12-01, M15), записи KV
+ * дефицитны (1000 в сутки) — держим готовый ответ 5 минут в памяти экземпляра Worker. Храним строку, не Promise:
+ * ждать обещание чужого запроса Workers не дают. */
+export const HEALTH_LIFE = 300000;
+let healthMemo = null;                                       // { at: мс, body: строка JSON }
+export function resetHealthCache() { healthMemo = null; }
 async function cachedHealth(request, env) {
-    const cache = typeof caches !== 'undefined' ? caches.default : null;
-    const key = new Request(new URL(request.url).origin + '/health');
-    if (cache) { const hit = await cache.match(key).catch(() => null); if (hit) return hit; }
-    const res = await health(env);
-    const out = new Response(res.body, { status: res.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' } });
-    if (cache) await cache.put(key, out.clone()).catch(() => {});
-    return out;
+    const now = Date.now();
+    if (!healthMemo || now - healthMemo.at >= HEALTH_LIFE || now < healthMemo.at) {
+        healthMemo = { at: now, body: JSON.stringify(await health(env)) };
+    }
+    return new Response(healthMemo.body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' } });
 }
 
 function kvStore(env) {
