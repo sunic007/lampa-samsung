@@ -37,6 +37,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Package guard self-test (CHANGELOG section)
+        run: python tools/pack.py --selftest
+
       - name: Package builds
         run: python tools/pack.py && git diff --exit-code version.json
 

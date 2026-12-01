@@ -4,7 +4,7 @@
 #   python tools/update_bundled.py
 #
 # Список файлов берётся из репозитория github.com/yumata/lampa, сами файлы — с сервера byskaz
-# (там та же Lampa с патчем byskaz). После обновления: python tools/pack.py --bump
+# (там та же Lampa с патчем byskaz). После обновления: раздел «## X.Y.Z» в CHANGELOG, затем python tools/pack.py --bump
 import os, re, json, urllib.request, concurrent.futures as cf, sys
 for _s in (sys.stdout, sys.stderr):
     try: _s.reconfigure(encoding='utf-8')
@@ -101,7 +101,8 @@ def main():
     loader = re.sub(r"var BS_BUNDLED_HASH = '[^']*';", "var BS_BUNDLED_HASH = '%s';" % h, loader, count=1)
     open(loader_path, 'w', encoding='utf-8', newline='').write(loader)
     print('Обновлено файлов:', len(jobs) - len(fails), '— встроенная копия теперь', version)
-    print('Дальше: допишите .github/CHANGELOG.md и выполните python tools/pack.py --bump')
+    print('Дальше: напишите в .github/CHANGELOG.md раздел «## X.Y.Z» следующей версии и выполните python tools/pack.py --bump'
+          ' (без раздела pack.py остановится)')
 
 
 if __name__ == '__main__':
