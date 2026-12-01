@@ -368,6 +368,7 @@ var BSPlayer = (function () {
     }
 
     var dayCheckAt = 0;
+    function otherVideo(prev, d) { return !!prev && Math.abs(d - prev) > Math.max(30, prev * 0.05); }
     function onTime(e) {
         if (!s) return;
         try { sampleBandwidth(); } catch (err) {}
@@ -375,7 +376,9 @@ var BSPlayer = (function () {
         if (Date.now() - dayCheckAt > 2000) { dayCheckAt = Date.now(); dayApply(); }
         var d = e && typeof e.duration === 'number' ? e.duration : 0;
         if (d > 60 && Math.abs(d - s.duration) > 2) {           // длительность пришла или сменилось качество
-            if (s.duration) { s.asked = false; }
+            // другое качество того же видео отличается на секунды — метки не спрашиваем заново (второй запрос, второе
+            // уведомление); заново — только если это явно другое видео (разница больше 5% и 30 с)
+            if (otherVideo(s.duration, d)) { s.asked = false; }
             s.duration = d;
             ask();
         }
@@ -616,5 +619,5 @@ var BSPlayer = (function () {
 
     function hasEndMark() { return !!(s && s.endMark); }
 
-    return { start: start, hasEndMark: hasEndMark, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText };
+    return { start: start, hasEndMark: hasEndMark, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo };
 })();

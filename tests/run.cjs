@@ -451,6 +451,7 @@ t('библиотеки: Lampa с сервера -> hls с сервера', feat
 const PT = load('bsplayer.js', 'BSPlayer');
 for (let i = 1; i <= 105; i++) { PT.store['bs_track_' + i] = '{}'; PT.M._trimTracks('bs_track_' + i); }
 t('дорожки: хранится не больше 100 сериалов', !('bs_track_5' in PT.store) && ('bs_track_6' in PT.store) && JSON.parse(PT.store.bs_track_index).length === 100);
+t('метки: другое качество (длина на секунды другая) — заново не спрашиваем; другое видео — спрашиваем', !PT.M._otherVideo(0, 3600) && !PT.M._otherVideo(3600, 3604) && PT.M._otherVideo(3600, 1500));
 
 
 /* ---- bsfix.js: автоподбор источника ---- */
