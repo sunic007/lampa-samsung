@@ -39,8 +39,7 @@ TV Installer — самый простой способ поставить Lampa
 ## Где работает
 Lampa с Sunic Apps работает на любой платформе. Подробнее — sunic.stream (https://sunic.stream).
 - Samsung Smart TV — приложение samsung.wgt (ставится через TV Installer или Tizen, см. ниже). Самая полная версия: память громкости ТВ, панель Smart Hub, сон с закрытием приложения, плеер ТВ (AVPlay).
-- Любой Smart TV — Samsung, LG, Android TV и другие — через приложение Media Station X: Settings → Start Parameter → Setup → sunic.stream. Без режима разработчика.
-- Android — ТВ, приставки, телефоны: плагин https://sunic.stream/sunic.js в Lampa (наприм
+- Любой Smart TV — Samsung, LG, Android TV и другие — через приложение Media Station X: Settings
 
 ### ЛАМПА ДЛЯ SAMSUNG — последние версии
 ## 2.4.8 — постеры сразу при запуске
@@ -95,5 +94,5 @@ Lampa для Android с мостом приложения — например, 
 Плагин не добавляет рекламы, разработчик не получает ваших ли
 
 ### SUNIC APPS ДЛЯ LAMPA НА ANDROID — последние версии
-## 2.4.6 — как в Lampa для Samsung 2.4.6
-- Функции Lampa для Samsung 2.4.6
+## 2.4.8 — постеры сразу при запуске
+- Если основной адрес постеров не отвечает, Lampa запоминает рабочий запасной адрес на 6 часов. Раньше каждый запуск начинался с неработающего адреса, и первые секунды карточки были без постеров
