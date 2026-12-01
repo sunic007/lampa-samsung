@@ -31,7 +31,9 @@ var BSTv = (function () {
         '<path d="M8 21h8M9 2l3 3 3-3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
-    function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
+    // false — не записалось (память ТВ заполнена, QuotaExceeded): «Добавлено» тогда не говорим
+    function lsSet(k, v) { try { window.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+    function lsDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
     function lsJson(k, def) { try { var v = JSON.parse(lsGet(k) || 'null'); return v == null ? def : v; } catch (e) { return def; } }
     function log() { try { console.log.apply(console, ['BS tv'].concat([].slice.call(arguments))); } catch (e) {} }
     // Lampa.Noty вставляет текст как HTML, а названия каналов и передач приходят из чужих списков — экранируем
@@ -40,6 +42,12 @@ var BSTv = (function () {
     function isArr(a) { return Object.prototype.toString.call(a) === '[object Array]'; }
     function pad(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
     function clock() { var d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+    /* Название и адрес из чужих рук (ссылка #bstv=…, старая запись bs_tv_extra) — только простой текст и обычный адрес:
+     * без < > " ' ` & и управляющих знаков. Ссылку мог прислать кто угодно, а сохранённое показывается в меню Lampa. */
+    function safeText(s, max) {
+        return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f<>"'`&\\]/g, '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '').slice(0, max || 60);
+    }
+    function safeUrl(u) { u = String(u == null ? '' : u); return u.length <= 2000 && /^https?:\/\/[^\s<>"'`\\]+$/i.test(u) ? u : ''; }
 
     /* ---------- плейлисты ---------- */
 
@@ -61,12 +69,30 @@ var BSTv = (function () {
         }
         if (!out.length) for (i = 0; i < DEFAULT.length; i++) out.push({ id: 'sunic-iptv-' + DEFAULT[i][0], name: DEFAULT[i][1], url: ourUrl(DEFAULT[i][0]), key: DEFAULT[i][0] });
         // плейлист, с которым пришли со страницы по https (#bstv=…), если его тут нет
-        var ex = lsJson('bs_tv_extra', null), has = false;
-        if (ex && ex.id && /^https?:\/\//i.test(String(ex.url || ''))) {
+        var ex = extra(), has = false;
+        if (ex) {
             for (i = 0; i < out.length; i++) if (out[i].id === ex.id) has = true;
-            if (!has) out.push({ id: String(ex.id), name: String(ex.name || 'Плейлист'), url: String(ex.url), key: ex.key || '' });
+            if (!has) out.push(ex);
         }
         return out;
+    }
+    /** Плейлист из ссылки #bstv=… (bs_tv_extra) — проверенный заново: запись могла остаться от старой версии. */
+    function extra() {
+        var ex = lsJson('bs_tv_extra', null), url, id, key;
+        if (!ex || typeof ex !== 'object') return null;
+        url = safeUrl(ex.url);
+        id = String(ex.id || '');
+        if (!url || !/^[\w.:\/-]{1,200}$/.test(id)) return null;
+        key = /^sunic-iptv-(\w{1,20})$/.exec(id);
+        if (key && url === ourUrl(key[1])) return { id: id, name: ourName(key[1]) || safeText(ex.name) || 'Плейлист', url: url, key: key[1] };
+        return { id: id, name: safeText(ex.name) || 'Плейлист', url: url, key: '' };
+    }
+    function isExtra(id) { var ex = extra(); return !!ex && ex.id === id; }
+    /** Название нашего списка по ключу — из каталога (или списков по умолчанию). */
+    function ourName(key) {
+        var l = catalog(), i;
+        for (i = 0; i < l.length; i++) if (l[i].key === key) return safeText(l[i].name);
+        return '';
     }
     function playlistById(id) {
         var l = playlists(), i;
@@ -81,20 +107,23 @@ var BSTv = (function () {
         return u;
     }
 
-    function fetchText(url, ok, fail) {
+    function fetchText(url, ok, fail, wait) {
         var req, done = false;
         var end = function (f, a) { if (!done) { done = true; f(a); } };
+        wait = wait || 25000;
         try {
             req = new Lampa.Reguest();
-            req.timeout(25000);
+            req.timeout(wait);
             req.silent(url, function (t) { end(ok, String(t == null ? '' : t)); }, function () { end(fail); }, false, { dataType: 'text' });
-            setTimeout(function () { end(fail); }, 30000);
+            setTimeout(function () { end(fail); }, wait + 5000);
         } catch (e) { end(fail); }
     }
 
     /** Значение атрибута #EXTINF: name="…", name='…' или name=слово (у провайдеров встречается всё). */
+    var ATTR_RE = {};       // RegExp на каждое имя атрибута — один раз, а не заново на каждую строку списка (тысячи за такт)
     function attr(line, name) {
-        var m = new RegExp('(?:^|[\\s:])' + name + '=(?:"([^"]*)"|\'([^\']*)\'|([^\\s,"\']+))', 'i').exec(line);
+        var re = ATTR_RE[name] || (ATTR_RE[name] = new RegExp('(?:^|[\\s:])' + name + '=(?:"([^"]*)"|\'([^\']*)\'|([^\\s,"\']+))', 'i'));
+        var m = re.exec(line);
         return m ? m[1] || m[2] || m[3] || '' : '';
     }
     /** Имя канала — после запятой, что идёт за атрибутами (в самих атрибутах тоже бывают запятые). */
@@ -213,7 +242,7 @@ var BSTv = (function () {
     function toggleFav(ch) {
         var f = favs(), at = isFav(ch);
         if (at >= 0) f.splice(at, 1); else f.unshift(short(ch));
-        lsSet('bs_tv_fav', JSON.stringify(f.slice(0, FAV_MAX)));
+        if (!lsSet('bs_tv_fav', JSON.stringify(f.slice(0, FAV_MAX)))) return null;     // не записалось
         return at < 0;
     }
     function recents() { var r = lsJson('bs_tv_recent', []); return isArr(r) ? r : []; }
@@ -254,15 +283,27 @@ var BSTv = (function () {
         if (!keep && /^\d*$/.test(out)) return tvNorm(raw, true);            // «ТВ-3» — без «ТВ» осталась бы одна цифра
         return out;
     }
+    /* Где GitHub медленный или закрыт, ждать его каждый раз по 25-30 с нельзя: начинаем с адреса, который ответил
+     * в прошлый раз (epgBase), первая попытка — не дольше EPG_FIRST, а то, чего не нашлось нигде, EPG_MISS не
+     * спрашиваем снова (иначе каждая ▲▼ по списку — снова медленная цепочка). */
+    var EPG_FIRST = 8000, EPG_MISS = 5 * 60000, epgBase = 0, epgMiss = {}, epgMissN = 0;
+    function epgMissed(path) { return !!epgMiss[path] && Date.now() - epgMiss[path] < EPG_MISS; }
+    function epgMissSet(path) {
+        if (++epgMissN > 300) { epgMiss = {}; epgMissN = 1; }
+        epgMiss[path] = Date.now();
+    }
     function fetchJson(path, ok, fail) {
-        var n = 0;
+        if (epgMissed(path)) return fail();
+        var n = 0, from = epgBase;
         var next = function () {
-            if (n >= EPG_BASES.length) return fail();
-            fetchText(EPG_BASES[n++] + path, function (t) {
+            if (n >= EPG_BASES.length) { epgMissSet(path); return fail(); }
+            var b = (from + n) % EPG_BASES.length, wait = n === 0 ? EPG_FIRST : 0;
+            n++;
+            fetchText(EPG_BASES[b] + path, function (t) {
                 var j = null;
                 try { j = JSON.parse(t); } catch (e) {}
-                if (j) ok(j); else next();
-            }, next);
+                if (j) { epgBase = b; ok(j); } else next();
+            }, next, wait);
         };
         next();
     }
@@ -304,7 +345,11 @@ var BSTv = (function () {
                 }
                 for (var i = 0; i < w.length; i++) w[i](p);
             };
-            fetchJson('c/' + key + '.json', function (j) { fin(j && isArr(j.p) && j.p.length ? j.p : null); }, function () { fin(null); });
+            fetchJson('c/' + key + '.json', function (j) {
+                var p = j && isArr(j.p) && j.p.length ? j.p : null;
+                if (!p) epgMissSet('c/' + key + '.json');               // передач нет — тоже не спрашиваем каждый раз
+                fin(p);
+            }, function () { fin(null); });
         });
     }
     function nowMin() { return Date.now() / 60000; }
@@ -439,7 +484,11 @@ var BSTv = (function () {
             '.bstv-shop{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:#141518;color:#fff;overflow-y:auto;padding:2.2em 3em 3em}' +
             '.bstv-shop__head{font-size:2.2em;font-weight:700;margin-bottom:.6em}' +
             '.bstv-shop__title{font-size:1.15em;opacity:.6;margin:1.4em 0 .8em}' +
-            '.bstv-shop__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(15em,1fr));grid-gap:1em}' +
+            // Tizen 2.4-4.0 (Chromium 38-56) не знает grid — там плитки рядами на flex, иначе встали бы в один столбец
+            '.bstv-shop__grid{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap}' +
+            '.bstv-shop__grid>.bstv-tile{width:15em;-webkit-box-flex:1;-webkit-flex:1 1 15em;flex:1 1 15em;margin:0 1em 1em 0}' +
+            '@supports (display:grid){.bstv-shop__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(15em,1fr));grid-gap:1em}' +
+                '.bstv-shop__grid>.bstv-tile{width:auto;margin:0}}' +
             '.bstv-tile{background:rgba(255,255,255,.07);border-radius:1em;padding:1.2em 1.3em;min-height:5.2em;cursor:pointer;display:flex;flex-direction:column;justify-content:center}' +
             '.bstv-tile__t{font-size:1.3em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
             '.bstv-tile__s{opacity:.55;margin-top:.35em;font-size:.95em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
@@ -676,9 +725,12 @@ var BSTv = (function () {
         zapCancel();
         info(false);
         showLoad('Загружаю программу…');
+        // ответ может прийти через полминуты: человек уже открыл список или переключил канал — тогда пульт не забираем
+        var me = S, req = S.epgReq = (S.epgReq || 0) + 1, panel = S.panel, was = S.cur ? chKey(S.cur) : '';
         epgGet(ch, function (p) {
-            if (!S) return;
+            if (S !== me || S.epgReq !== req) return;
             showLoad('');
+            if (S.panel !== panel || (S.cur ? chKey(S.cur) : '') !== was) return;
             if (!p) { noty('Программы для этого канала нет'); return Lampa.Controller.toggle(ctrlName()); }
             var days = [], seen = {}, i, ds, today = dayStart(nowMin()), di = 0;
             for (i = 0; i < p.length; i++) { ds = dayStart(p[i][0]); if (!seen[ds]) { seen[ds] = 1; days.push(ds); } }
@@ -956,13 +1008,15 @@ var BSTv = (function () {
             { title: 'Обновить список каналов', act: 'reload' },
             { title: 'Выйти из телеканалов', act: 'exit' }
         ];
+        // Lampa.Select вставляет заголовки как HTML, а названия каналов — из чужих списков
         Lampa.Select.show({
-            title: ch.name,
+            title: esc(ch.name),
             items: items,
             onBack: function () { Lampa.Controller.toggle(back); },
             onSelect: function (a) {
                 if (a.act === 'fav') {
-                    noty(toggleFav(ch) ? 'Добавлено в избранное' : 'Убрано из избранного');
+                    var fv = toggleFav(ch);
+                    noty(fv === null ? 'Не сохранилось: память телевизора заполнена' : fv ? 'Добавлено в избранное' : 'Убрано из избранного');
                     if (S.view.type === 'fav') setView(viewOf('fav'));
                     if (S.panel === 'list') drawList();
                     Lampa.Controller.toggle(back);
@@ -1014,18 +1068,23 @@ var BSTv = (function () {
     function mine(id) { var l = customList(), i; for (i = 0; i < l.length; i++) if (l[i] && String(l[i].id || l[i].url) === id) return true; return false; }
     function removePlaylist(pl, back) {
         var l = customList(), out = [], i;
-        for (i = 0; i < l.length; i++) if (!(l[i] && String(l[i].id || l[i].url) === pl.id)) out.push(l[i]);
-        try { Lampa.Storage.set('iptv_playlist_custom', out); } catch (e) {}
+        if (isExtra(pl.id)) lsDel('bs_tv_extra');               // пришёл ссылкой #bstv=… — убираем и его
+        if (mine(pl.id)) {
+            for (i = 0; i < l.length; i++) if (!(l[i] && String(l[i].id || l[i].url) === pl.id)) out.push(l[i]);
+            try { Lampa.Storage.set('iptv_playlist_custom', out); } catch (e) {}
+        }
         noty('Плейлист «' + pl.name + '» убран');
         Lampa.Controller.toggle(back);
         switchPlaylist(playlists()[0].id);
     }
     function choosePlaylist(back) {
         var pls = playlists(), items = [], i;
-        for (i = 0; i < pls.length; i++) items.push({ title: pls[i].name, id: pls[i].id, selected: pls[i].id === S.pl.id });
+        // заголовки — через esc: Lampa.Select вставляет их как HTML, а названия плейлистов вводят люди (и приходят ссылкой)
+        for (i = 0; i < pls.length; i++) items.push({ title: esc(pls[i].name), id: pls[i].id, selected: pls[i].id === S.pl.id });
         if (skazItem().length) items.push({ title: 'TV Skaz', act: 'skaz' });
         items.push({ title: '+ Добавить свой плейлист', act: 'add' });
-        if (!S.pl.key && mine(S.pl.id)) items.push({ title: 'Убрать «' + S.pl.name + '»', act: 'del' });
+        // свой — убрать можно; пришедший ссылкой #bstv=… (в списке IPTV его нет) — тоже
+        if ((!S.pl.key && mine(S.pl.id)) || (isExtra(S.pl.id) && !mine(S.pl.id))) items.push({ title: 'Убрать «' + esc(S.pl.name) + '»', act: 'del' });
         Lampa.Select.show({
             title: 'Плейлист',
             items: items,
@@ -1042,8 +1101,10 @@ var BSTv = (function () {
         var pl = playlistById(id);
         if (S.panel) closeSide();
         showLoad('Загружаю «' + pl.name + '»…');
+        // выбрали A (медленный), потом B: поздний ответ A не должен переключить обратно
+        var me = S, req = S.plReq = (S.plReq || 0) + 1;
         load(pl, function (data) {
-            if (!S) return;
+            if (S !== me || S.plReq !== req) return;
             showLoad('');
             if (!data) return noty('Плейлист «' + pl.name + '» не загрузился');
             S.pl = pl;
@@ -1054,10 +1115,10 @@ var BSTv = (function () {
         });
     }
     function reload() {
-        var id = S.pl.id;
+        var id = S.pl.id, me = S, req = S.plReq = (S.plReq || 0) + 1;
         showLoad('Обновляю список…');
         load(S.pl, function (data) {
-            if (!S) return;
+            if (S !== me || S.plReq !== req) return;
             showLoad('');
             if (!data || S.pl.id !== id) return noty('Список не обновился');
             S.data = data;
@@ -1342,12 +1403,29 @@ var BSTv = (function () {
         if (!m) return false;
         try { d = JSON.parse(decodeURIComponent(m[1])); } catch (e) {}
         try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
-        if (!d || !d.pl || !d.ch || !/^https?:\/\//i.test(String(d.url || '')) || !/^https?:\/\//i.test(String(d.ch.url || ''))) return false;
-        lsSet('bs_tv_extra', JSON.stringify({ id: d.pl, name: d.name, url: d.url, key: /^\w+$/.test(String(d.key || '')) ? d.key : '' }));
-        lsSet('bs_tv_pl', String(d.pl));
-        lsSet('bs_tv_last', JSON.stringify({ pl: d.pl, ch: d.ch }));
+        var v = hashData(d);
+        if (!v) return false;
+        lsSet('bs_tv_extra', JSON.stringify(v.pl));
+        lsSet('bs_tv_pl', v.pl.id);
+        lsSet('bs_tv_last', JSON.stringify({ pl: v.pl.id, ch: v.ch }));
         lsSet('bs_tv_view', JSON.stringify({ type: 'all', name: '' }));
         return true;
+    }
+    /* Данные из #bstv=… — их мог собрать кто угодно, поэтому берём только нужное и только простое: наш список
+     * (sunic-iptv-<ключ>) — по ключу, с нашим адресом и названием; свой — адрес http(s) и название без разметки. */
+    function hashData(d) {
+        if (!d || typeof d !== 'object' || !d.ch || typeof d.ch !== 'object') return null;
+        var id = String(d.pl || ''), key = /^sunic-iptv-(\w{1,20})$/.exec(id), pl, c = d.ch, a = c.arc, ch;
+        if (key) pl = { id: id, name: ourName(key[1]) || safeText(d.name) || 'Плейлист', url: ourUrl(key[1]), key: key[1] };
+        else {
+            if (!/^[\w.:\/-]{1,200}$/.test(id) || !safeUrl(d.url)) return null;
+            pl = { id: id, name: safeText(d.name) || 'Плейлист', url: safeUrl(d.url), key: '' };
+        }
+        ch = { name: safeText(c.name, 100) || 'Канал', logo: safeUrl(c.logo), group: safeText(c.group), url: safeUrl(c.url), tid: safeText(c.tid, 100) };
+        if (!ch.url) return null;
+        if (a && typeof a === 'object' && /^[a-z-]{1,20}$/.test(String(a.t || '')) && +a.d > 0 && +a.d <= 60 && /^[^\s<>"'`\\]{0,500}$/.test(String(a.s || '')))
+            ch.arc = { t: String(a.t), d: +a.d, s: String(a.s || '') };
+        return { pl: pl, ch: ch };
     }
     function start() {
         if (!window.Lampa || !Lampa.Menu || !Lampa.Player || !Lampa.Player.iptv) return;
@@ -1355,5 +1433,7 @@ var BSTv = (function () {
         if (fromHash()) setTimeout(function () { openPlaylist(); }, 800);   // с канала из ссылки — сразу канал, без витрины
     }
 
-    return { start: start, open: open, _parse: parse, _playlists: playlists, _norm: tvNorm, _arcUrl: arcUrl, _epgNow: epgNow };
+    return { start: start, open: open, _parse: parse, _playlists: playlists, _norm: tvNorm, _arcUrl: arcUrl, _epgNow: epgNow,
+        _t: { get: function () { return S; }, set: function (s) { S = s; }, hashData: hashData, fromHash: fromHash, choosePlaylist: choosePlaylist,
+            switchPlaylist: switchPlaylist, reload: reload, openEpg: openEpg, actions: actions, epgGet: epgGet } };
 })();

@@ -4718,6 +4718,100 @@ async function serviceTests() {
     got = null; T._parse('#EXTM3U\n#EXTINF:-1 group-title="News",Channel "X", HD\nhttps://x/a\n#EXTINF:-1 tvg-name="A, B" tvg-logo="l",Name "Q"\nhttps://x/b\n', r => { got = r; });
     t('ТВ: кавычки в имени канала — имя целиком', got && got[0].name === 'Channel "X", HD' && got[1].name === 'Name "Q"');
 }
+{
+    // «Телеканалы»: заголовки меню экранированы, ссылка #bstv=… проверяется, поздние ответы не переключают, EPG помнит адрес
+    const mk = () => {
+        const o = { ls: {}, sel: [], reqs: [], noties: [], played: [], toggles: [], custom: [] };
+        const chain = new Proxy(function () {}, { get: (x, k) => (k === 'length' ? 0 : () => chain), apply: () => chain });
+        function Reguest() { this.w = 0; }
+        Reguest.prototype = { timeout(w) { this.w = w; }, silent(u, ok, fail) { o.reqs.push({ u, ok, fail, w: this.w }); } };
+        const Lampa = { Storage: { get: () => JSON.parse(JSON.stringify(o.custom)), set: (k, v) => { o.custom = v; } }, Select: { show: s => o.sel.push(s) },
+            Noty: { show: s => o.noties.push(s) }, Controller: { toggle: n => o.toggles.push(n), enabled: () => ({ name: 'bstv' }) }, Reguest,
+            PlayerIPTV: { listener: { send: (n, d) => o.played.push(d.channel.url) } }, PlayerVideo: { pause() {} } };
+        const ctx = { console: { log() {} }, JSON, Math, Date, String, Object, Array, RegExp, parseInt, isNaN, setTimeout: () => 0, clearTimeout() {},
+            Lampa, $: () => chain, decodeURIComponent, encodeURIComponent };
+        ctx.window = ctx; ctx.location = { protocol: 'http:', hash: '', pathname: '/lampa/', search: '' }; ctx.history = { replaceState() {} };
+        ctx.localStorage = { getItem: k => (k in o.ls ? o.ls[k] : null), setItem: (k, v) => { if (o.full) throw new Error('QuotaExceededError'); o.ls[k] = String(v); }, removeItem: k => { delete o.ls[k]; } };
+        vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bstv.js'), 'utf8') + ';this.M=BSTv;', ctx);
+        o.T = ctx.M; o.ctx = ctx; o.chain = chain;
+        o.S = extra => Object.assign({ root: chain, panel: '', num: '', zap: -1, info: false, focus: 0, cfocus: 0, playing: true, view: { list: [], type: 'all', title: 'Все каналы' } }, extra || {});
+        return o;
+    };
+    const XSS = '<img src=x onerror=alert(1)>';
+    let o = mk(), T = o.T;
+    let h = T._t.hashData({ pl: 'x1', name: XSS, url: 'http://a/b.m3u', ch: { name: '<b>K</b>', url: 'http://c/1.m3u8', logo: 'javascript:alert(1)' } });
+    t('ТВ #bstv: название плейлиста и канала — без разметки, логотип только http(s)', h && !/[<>]/.test(h.pl.name) && !/[<>]/.test(h.ch.name) && h.ch.logo === '' && h.pl.url === 'http://a/b.m3u');
+    t('ТВ #bstv: адрес не http(s) или с кавычкой — не принимаем',
+        T._t.hashData({ pl: 'x1', url: 'javascript:alert(1)', ch: { url: 'http://c/1' } }) === null && T._t.hashData({ pl: 'x1', url: 'http://a/', ch: { url: 'http://c/"onerror="1' } }) === null &&
+        T._t.hashData({ pl: '<x>', url: 'http://a/', ch: { url: 'http://c/1' } }) === null);
+    h = T._t.hashData({ pl: 'sunic-iptv-uz', name: XSS, url: 'http://evil/list.m3u', ch: { name: 'A', url: 'https://c/1' } });
+    t('ТВ #bstv: наш список — наш адрес и наше название, что бы ни было в ссылке', h.pl.url === 'https://sunic.stream/iptv/uz.m3u' && h.pl.name === 'Узбекистан' && h.pl.key === 'uz');
+    o.ctx.location.hash = '#bstv=' + encodeURIComponent(JSON.stringify({ pl: 'x1', name: XSS, url: 'http://a/b.m3u', ch: { name: 'A', url: 'http://c/1' } }));
+    t('ТВ #bstv: ссылка принята — сохранено уже очищенное', T._t.fromHash() === true && !/[<>]/.test(o.ls.bs_tv_extra) && JSON.parse(o.ls.bs_tv_last).pl === 'x1');
+    o.ls.bs_tv_extra = JSON.stringify({ id: 'old', name: XSS, url: 'http://a/old.m3u' });
+    t('ТВ: старая запись bs_tv_extra с разметкой — в списке без неё', (p => p.some(x => x.id === 'old') && p.every(x => !/[<>]/.test(x.name)))(T._playlists()));
+    o.ls.bs_tv_extra = JSON.stringify({ id: 'old', name: 'Old', url: 'javascript:alert(1)' });
+    t('ТВ: старая запись bs_tv_extra с плохим адресом — не показываем', !T._playlists().some(x => x.id === 'old'));
+    // меню «Плейлист»: названия экранированы; пришедший ссылкой — можно убрать
+    o.custom = [{ id: 'm1', url: 'http://m/1.m3u', name: '<i>Мой</i>' }];
+    o.ls.bs_tv_extra = JSON.stringify({ id: 'ex', name: 'Из ссылки', url: 'http://e/1.m3u' });
+    T._t.set(o.S({ pl: { id: 'ex', name: 'Из ссылки', url: 'http://e/1.m3u', key: '' } }));
+    T._t.choosePlaylist('bstv');
+    let s1 = o.sel[o.sel.length - 1];
+    t('ТВ: меню «Плейлист» — названия экранированы (Lampa.Select вставляет HTML)', s1.items[0].title === '&lt;i&gt;Мой&lt;/i&gt;' && s1.items.every(i => !/<i>/.test(i.title)));
+    const del = s1.items.filter(i => i.act === 'del')[0];
+    t('ТВ: плейлист из ссылки #bstv=… можно убрать', !!del && del.title === 'Убрать «Из ссылки»');
+    s1.onSelect(del);
+    t('ТВ: убрали плейлист из ссылки — bs_tv_extra стёрт, свои плейлисты на месте', !('bs_tv_extra' in o.ls) && o.custom.length === 1 && !T._playlists().some(x => x.id === 'ex'));
+    // действия с каналом: заголовок экранирован; избранное не записалось — так и говорим
+    T._t.set(o.S({ pl: { id: 'm1', name: 'M', url: 'http://m/1.m3u', key: '' }, cur: { name: '<b>X</b>', url: 'http://x/1' } }));
+    T._t.actions();
+    s1 = o.sel[o.sel.length - 1];
+    t('ТВ: меню действий — название канала экранировано', s1.title === '&lt;b&gt;X&lt;/b&gt;');
+    o.full = true; s1.onSelect({ act: 'fav' }); o.full = false;
+    t('ТВ: избранное не записалось (память полна) — «Добавлено» не говорим', /Не сохранилось/.test(o.noties[o.noties.length - 1]));
+    s1.onSelect({ act: 'fav' });
+    t('ТВ: избранное записалось — «Добавлено в избранное»', o.noties[o.noties.length - 1] === 'Добавлено в избранное');
+    // выбрали A (медленный), потом B: поздний ответ A не переключает обратно
+    o = mk(); T = o.T;
+    o.custom = [{ id: 'a', url: 'http://a/1.m3u', name: 'A' }, { id: 'b', url: 'http://b/1.m3u', name: 'B' }];
+    T._t.set(o.S({ pl: { id: 'a', name: 'A', url: 'http://a/1.m3u', key: '' } }));
+    T._t.switchPlaylist('a'); T._t.switchPlaylist('b');
+    const ra = o.reqs.find(r => r.u === 'http://a/1.m3u'), rb = o.reqs.find(r => r.u === 'http://b/1.m3u');
+    rb.ok('#EXTM3U\n#EXTINF:-1,B1\nhttp://b/ch1\n'); ra.ok('#EXTM3U\n#EXTINF:-1,A1\nhttp://a/ch1\n');
+    t('ТВ: поздний ответ прежнего плейлиста не переключает обратно', T._t.get().pl.id === 'b' && o.played.join() === 'http://b/ch1');
+    T._t.reload(); const rr = o.reqs[o.reqs.length - 1]; T._t.switchPlaylist('a');      // «A» уже в памяти — сразу
+    rr.ok('#EXTM3U\n#EXTINF:-1,B1\nhttp://b/ch1\n#EXTINF:-1,B2\nhttp://b/ch2\n');
+    t('ТВ: поздний ответ «Обновить список» после смены плейлиста — не применяется', T._t.get().pl.id === 'a' && T._t.get().data.channels[0].name === 'A1' && !o.noties.some(n => /Каналов: 2/.test(n)));
+    // программа передач: первая попытка ~8 с, рабочий адрес запоминается, неудачи — 5 минут не спрашиваем
+    o = mk(); T = o.T;
+    let got1 = 'none'; T._t.epgGet({ name: 'Первый канал', tid: '' }, p => { got1 = p; });
+    t('ТВ EPG: первая попытка — не дольше 8 с', o.reqs.length === 1 && /raw\.githubusercontent/.test(o.reqs[0].u) && o.reqs[0].w === 8000);
+    o.reqs[0].fail();
+    t('ТВ EPG: не ответил — следующий адрес, ему обычное время', o.reqs.length === 2 && /jsdelivr/.test(o.reqs[1].u) && o.reqs[1].w === 25000);
+    o.reqs[1].ok(JSON.stringify({ ids: { x2: 'k2' }, names: { pervy: 'k1' } }));
+    t('ТВ EPG: передачи канала — сразу с адреса, который ответил', o.reqs.length === 3 && /jsdelivr.*c\/k1\.json$/.test(o.reqs[2].u) && o.reqs[2].w === 8000);
+    o.reqs[2].ok(JSON.stringify({ p: [[1, 2, 'A', '']] }));
+    t('ТВ EPG: передачи пришли', got1 && got1[0][2] === 'A');
+    let got2 = 'none'; T._t.epgGet({ name: 'zz', tid: 'x2' }, p => { got2 = p; });
+    const n2 = o.reqs.length; o.reqs[n2 - 1].fail(); o.reqs[o.reqs.length - 1].fail(); o.reqs[o.reqs.length - 1].fail();
+    const n3 = o.reqs.length; let got3 = 'none'; T._t.epgGet({ name: 'zz', tid: 'x2' }, p => { got3 = p; });
+    t('ТВ EPG: канал нигде не нашёлся — 5 минут не спрашиваем снова', got2 === null && got3 === null && o.reqs.length === n3 && n3 === n2 + 2);
+    o = mk(); T = o.T;
+    let gi = 'none'; T._t.epgGet({ name: 'A' }, p => { gi = p; });
+    o.reqs[0].fail(); o.reqs[1].fail(); o.reqs[2].fail();
+    let gi2 = 'none'; T._t.epgGet({ name: 'A' }, p => { gi2 = p; });
+    t('ТВ EPG: список каналов программы нигде не открылся — 5 минут не спрашиваем', gi === null && gi2 === null && o.reqs.length === 3);
+    // программа пришла поздно, а человек уже открыл список каналов — пульт не забираем
+    o = mk(); T = o.T;
+    const ch1 = { name: 'Первый канал', url: 'http://x/1' };
+    T._t.set(o.S({ pl: { id: 'a', name: 'A', url: 'http://a/1.m3u', key: '' }, cur: ch1 }));
+    T._t.openEpg(); T._t.get().panel = 'list';
+    o.reqs[0].ok(JSON.stringify({ ids: {}, names: { pervy: 'k1' } })); o.reqs[1].ok(JSON.stringify({ p: [[1, 2, 'A', '']] }));
+    t('ТВ EPG: поздний ответ — список не прячем и пульт не забираем', T._t.get().panel === 'list' && !T._t.get().epg && o.toggles.indexOf('bstv_epg') < 0);
+    T._t.get().panel = ''; T._t.openEpg();
+    t('ТВ EPG: ответ вовремя — программа открыта', T._t.get().panel === 'epg' && o.toggles.indexOf('bstv_epg') >= 0);
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);
