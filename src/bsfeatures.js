@@ -1165,12 +1165,21 @@ var BSFeatures = (function () {
 
     /* Запасные адреса постеров (2.3.101). Ядро меняет зеркало картинок только после 20 ошибок за 10 с, а карточка после
      * 4 неудач рисует вместо постера адрес картинки (на устройстве владельца 19.11.2026 так было у большинства
-     * карточек главной). 3 ошибки загрузки картинки за 30 с — на 15 минут идём через следующий адрес: оригинал TMDB,
+     * карточек главной). 3 ошибки загрузки картинки за 30 с — на 6 часов идём через следующий адрес: оригинал TMDB,
      * nl.imagetmdb.com, общий прокси images.weserv.nl; не отвечают и они — снова адрес ядра. Проверяем «картинка не
      * загрузилась» своим слушателем (error не всплывает — ловим на захвате), от ядра не зависим. */
     var IMG_ALT = [{ h: 'image.tmdb.org', p: 'image.tmdb.org/' }, { h: 'nl.imagetmdb.com', p: 'nl.imagetmdb.com/' },
                    { h: 'images.weserv.nl', p: 'images.weserv.nl/?url=image.tmdb.org/' }],
-        imgAlt = -1, imgAltUntil = 0, imgErr = [], imgSwitchAt = 0, IMG_GRACE = 3000;
+        imgAlt = -1, imgAltUntil = 0, imgErr = [], imgSwitchAt = 0, IMG_GRACE = 3000, IMG_HOLD = 6 * 3600000;
+    /* Рабочий запасной адрес помним 6 часов и между запусками (2.4.8): раньше каждый запуск начинался с мёртвого
+     * адреса ядра, и первые ~2 с карточки были без постеров, пока не набирались 3 ошибки. */
+    function imgSave() { lsSet('bs_img_alt', imgAlt < 0 ? '' : JSON.stringify({ i: imgAlt, u: imgAltUntil })); }
+    function imgLoad() {
+        try {
+            var o = JSON.parse(lsGet('bs_img_alt') || 'null');
+            if (o && o.i >= 0 && o.i < IMG_ALT.length && o.u > Date.now()) { imgAlt = o.i; imgAltUntil = o.u; }
+        } catch (e) {}
+    }
     function imgAltUrl(u) {
         u = String(u);
         if (imgAlt >= 0 && Date.now() > imgAltUntil) imgAlt = -1;
@@ -1193,12 +1202,14 @@ var BSFeatures = (function () {
         var from = imgAlt;
         if (from < 0) { from = -1; for (i = 0; i < IMG_ALT.length; i++) if (src.indexOf(IMG_ALT[i].h) < 0) { from = i - 1; break; } }
         imgAlt = from + 1 < IMG_ALT.length ? from + 1 : -1;
-        if (imgAlt >= 0) imgAltUntil = now + 15 * 60000;
+        if (imgAlt >= 0) imgAltUntil = now + IMG_HOLD;
+        imgSave();
         console.log('BS img', imgAlt < 0 ? 'запасные адреса картинок не отвечают — снова адрес ядра' : 'постеры не грузятся — через ' + IMG_ALT[imgAlt].h);
     }
     function installImgFallback() {
         var T = Lampa.TMDB;
         if (!T || typeof T.image !== 'function' || T.image.__bs) return;
+        imgLoad();
         stickyWrap(T, 'image', imgAltUrl);
         document.addEventListener('error', function (e) {
             var t = e && e.target;
@@ -1236,6 +1247,6 @@ var BSFeatures = (function () {
 
     return {
         _iptvToggle: iptvToggle, _iptvLists: IPTV_LISTS, _iptvFix: iptvFix, _iptvInstalled: iptvInstalled, _iptvAuto: iptvAuto, _iptvMenuOff: iptvMenuOff, _iptvGroup: iptvGroup, _iptvChannel: iptvChannel, _iptvLook: iptvLook,
-        _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _stickyWrap: stickyWrap, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
+        _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _stickyWrap: stickyWrap, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _imgLoad: imgLoad, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
         start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
 })();

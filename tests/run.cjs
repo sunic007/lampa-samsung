@@ -4897,6 +4897,14 @@ async function serviceTests() {
         // ядро уже на оригинале: первый запасной — не он же
         const O2 = 'https://image.tmdb.org/t/p/w300/b.jpg'; err(O2); err(O2); err(O2);
         t('Постеры: ядро на оригинале — переходим сразу на nl', F._imgAltUrl(O2) === 'https://nl.imagetmdb.com/t/p/w300/b.jpg');
+        let saved = null; try { saved = JSON.parse(ctx.localStorage.getItem('bs_img_alt')); } catch (e) {}
+        t('Постеры: рабочий запасной адрес запомнен на 6 часов', !!saved && saved.i === 1 && saved.u - Date.now() > 5 * 3600000);
+        ctx.localStorage.setItem('bs_img_alt', JSON.stringify({ i: 2, u: Date.now() + 60000 })); F._imgLoad();
+        t('Постеры: новый запуск сразу идёт через запомненный адрес', F._imgAltUrl(U) === 'https://images.weserv.nl/?url=image.tmdb.org/t/p/w300/a.jpg');
+        ctx.localStorage.setItem('bs_img_alt', JSON.stringify({ i: 0, u: Date.now() - 1 })); F._imgLoad();
+        t('Постеры: просроченная запись не мешает', F._imgAltUrl(U) === 'https://images.weserv.nl/?url=image.tmdb.org/t/p/w300/a.jpg');
+        ctx.localStorage.setItem('bs_img_alt', '{bad'); F._imgLoad();
+        t('Постеры: битая запись не ломает', F._imgAltUrl(U).indexOf('https://') === 0);
     }
     {   // плагин Skaz t.js переприсваивает TMDB.image позже нас — наша обёртка остаётся сверху (2.4.5)
         const T = { image: (u) => 'https://core/' + u };
