@@ -176,6 +176,11 @@ export function similar(a, b) {
 export const makeMarker = (chat, msg, lang, thread) => `<!-- tg:chat=${Math.trunc(chat)};msg=${Math.trunc(msg)};lang=${lang}${thread ? ';thr=' + thread : ''} -->`;
 const RATE_RE = /^rate:(lampa-samsung|tvinstaller):(\d{1,7}):([1-5])$/;
 export function parseRate(data) { const m = RATE_RE.exec(data || ''); return m ? [m[1], +m[2], +m[3]] : null; }
+/** Есть ли кнопка с таким callback_data в клавиатуре самого сообщения (Telegram присылает её вместе с нажатием). */
+export function buttonOnMessage(msg, data) {
+    const rows = ((msg || {}).reply_markup || {}).inline_keyboard;
+    return Array.isArray(rows) && rows.some(row => Array.isArray(row) && row.some(b => b && b.callback_data === data));
+}
 export async function rateMarker(secret, repo, issue, user) {
     const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret || 'x'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${repo}#${issue}#${user}`)));
@@ -562,7 +567,10 @@ export class Bot {
     }
     async handleCallback(q) {
         const msg = q.message || {}, lang = msg.text ? detectLang(msg.text) : langOfUser(q.from), parsed = parseRate(q.data);
-        if (!parsed || !this.isGroup(msg.chat)) { await this.answerCb(q, null); return null; }
+        // кнопка должна правда быть на этом сообщении нашего бота: изменённый клиент Telegram может прислать любой
+        // callback_data к любому сообщению с кнопками — и «оценить» чужую задачу (ревью 2026-12-01, L24)
+        if (!parsed || !this.isGroup(msg.chat) || !buttonOnMessage(msg, q.data)
+            || (this.me && msg.from && msg.from.id !== this.me.id)) { await this.answerCb(q, null); return null; }
         const [short, n, k] = parsed, repo = REPOS[short], user = (q.from || {}).id || 0;
         const mark = await rateMarker(this.cfg.secret, repo, n, user);
         if (this.hasGh) {

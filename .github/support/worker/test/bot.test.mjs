@@ -191,7 +191,8 @@ test('ИИ упал — правила по словам, суточный сч�
     assert.equal(e.bot.state.llm, 3);
 });
 test('оценка ⭐ — комментарий с подписью, повторно — «уже оценили»', async () => {
-    const q = { id: 'q1', data: 'rate:lampa-samsung:3:5', from: { id: 42 }, message: { message_id: 77, chat: GROUP, text: '✅ Готово' } };
+    const kb = { inline_keyboard: [[1, 2, 3, 4, 5].map(k => ({ text: '⭐' + k, callback_data: 'rate:lampa-samsung:3:' + k }))] };
+    const q = { id: 'q1', data: 'rate:lampa-samsung:3:5', from: { id: 42 }, message: { message_id: 77, chat: GROUP, text: '✅ Готово', reply_markup: kb } };
     const e = env(null);
     assert.equal(await e.bot.handleCallback(q), 5);
     const c = e.ghCalls.find(x => x[0] === 'POST' && /issues\/3\/comments$/.test(x[1]));
@@ -199,6 +200,19 @@ test('оценка ⭐ — комментарий с подписью, повт�
     const mark = /<!-- tg-rate:[0-9a-f]{16} -->/.exec(c[2].body)[0];
     const e2 = env(null, { comments: [{ body: 'x ' + mark }] });
     assert.equal(await e2.bot.handleCallback(q), 'again');
+});
+test('оценка ⭐: подделанный callback_data (кнопки нет на сообщении) — ничего не пишем (L24)', async () => {
+    const kb = { inline_keyboard: [[{ text: '⭐5', callback_data: 'rate:lampa-samsung:3:5' }]] };
+    const base = { id: 'q2', from: { id: 42 }, message: { message_id: 77, chat: GROUP, text: '✅ Готово', reply_markup: kb } };
+    for (const q of [
+        { ...base, data: 'rate:lampa-samsung:4:5' },                                   // чужая задача
+        { ...base, data: 'rate:lampa-samsung:3:5', message: { ...base.message, reply_markup: undefined } },   // без кнопок
+        { ...base, data: 'rate:lampa-samsung:3:5', message: { ...base.message, from: { id: 7 } } },          // не наш бот
+    ]) {
+        const e = env(null);
+        assert.equal(await e.bot.handleCallback(q), null);
+        assert.ok(!e.ghCalls.length);
+    }
 });
 test('новые сутки — счётчики с нуля', () => {
     const e = env(null, { state: { day: '2000-01-01', llm: 500, u: { 1: 3 }, t: {} } });
