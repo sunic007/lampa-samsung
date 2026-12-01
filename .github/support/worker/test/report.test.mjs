@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseReport, reportBody, reportTitle, handleReport, pollNtfy, REPORT_PER_DEVICE } from '../src/report.js';
+import { parseReport, reportBody, reportTitle, handleReport, pollNtfy, REPORT_PER_DEVICE, REPORT_PER_NTFY } from '../src/report.js';
 
 test('ntfy: unchanged since does not write KV', async () => {
     for (const text of ['', JSON.stringify({ event: 'open' }), JSON.stringify({ event: 'message', id: 'm1', message: 'invalid report' })]) {
@@ -136,4 +136,25 @@ test('отчёт: общий суточный предел проверяетс�
     const r = await handleReport(rep(), { gh: e.gh, store, ip: '9.9.9.9' });
     assert.equal(r.error, 'limit');
     assert.equal(writes.length, 0);
+});
+test('отчёт: лимит ТВ отказывает раньше записи счётчика IP (M7)', async () => {
+    const e = env(), day = new Date().toISOString().slice(0, 10);
+    const writes = [];
+    const store = { get: e.store.get, put: async (k, v) => { writes.push(k); e.kv.set(k, v); } };
+    for (let i = 0; i < REPORT_PER_DEVICE; i++) await handleReport(rep({ kind: ['video', 'stall', 'missing'][i] }), { gh: e.gh, store, ip: '7.7.7.7' });
+    writes.length = 0;
+    const r = await handleReport(rep({ kind: 'bot' }), { gh: e.gh, store, ip: '7.7.7.7' });
+    assert.equal(r.error, 'limit');
+    assert.deepEqual(writes, []);
+    assert.equal(e.kv.get(`rep:ip:7.7.7.7:${day}`), String(REPORT_PER_DEVICE));
+});
+test('ntfy: свой малый суточный предел, прямые отчёты его не тратят (M7)', async () => {
+    const e = env();
+    const lines = Array.from({ length: REPORT_PER_NTFY + 3 }, (_, i) =>
+        JSON.stringify({ event: 'message', id: 'm' + i, message: rep({ device: 'ntfydevice' + i + 'xx' }) })).join('\n');
+    await pollNtfy({ gh: e.gh, store: e.store }, async () => lines, 100);
+    assert.equal(e.issues().length, REPORT_PER_NTFY);
+    const direct = await handleReport(rep({ device: 'directdevice1' }), { gh: e.gh, store: e.store, ip: '1.1.1.1' });
+    assert.ok(direct.ok);
+    assert.equal(e.kv.get('rep:since'), 'm' + (REPORT_PER_NTFY + 2));   // отказанные по лимиту не застревают в очереди
 });

@@ -3,12 +3,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as B from '../src/bot.js';
-import worker from '../src/index.js';
+import worker, { resetHealthCache } from '../src/index.js';
 
 test('/health exposes rejected GitHub credentials without secrets', async t => {
     const token = 'test-support-secret';
     for (const status of [200, 401, 403]) {
         for (const rejectedRepo of ['lampa-samsung', 'tvinstaller']) {
+            resetHealthCache();
             t.mock.method(globalThis, 'fetch', async url => {
                 if (String(url).startsWith('https://api.github.com/')) {
                     return new Response('[]', { status: String(url).includes('/' + rejectedRepo + '/') ? status : 200 });
@@ -27,6 +28,39 @@ test('/health exposes rejected GitHub credentials without secrets', async t => {
             t.mock.restoreAll();
         }
     }
+});
+test('/health: второй вызов за 5 минут — из памяти, без запросов к Telegram и GitHub (M15)', async t => {
+    resetHealthCache();
+    let calls = 0;
+    t.mock.method(globalThis, 'fetch', async url => {
+        calls++;
+        if (String(url).startsWith('https://api.github.com/')) return new Response('[]', { status: 200 });
+        return Response.json({ ok: true, result: { id: 1, status: 'administrator' } });
+    });
+    const envH = { SUPPORT_TOKEN: 'x', TELEGRAM_BOT_TOKEN: 'y' };
+    const a = await (await worker.fetch(new Request('https://worker.test/health'), envH)).json();
+    const first = calls;
+    assert.ok(first > 0);
+    const b = await (await worker.fetch(new Request('https://worker.test/health'), envH)).json();
+    assert.equal(calls, first);
+    assert.equal(a.at, b.at);
+    t.mock.restoreAll();
+    resetHealthCache();
+});
+test('/setup: ключ в заголовке X-Setup-Key, чужой ключ — 403 (L24)', async t => {
+    const seen = [];
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+        seen.push(String(url));
+        return Response.json({ ok: true, result: { url: 'https://worker.test/tg', pending_update_count: 0 } });
+    });
+    const envS = { WEBHOOK_SECRET: 'hook-secret-123', TELEGRAM_BOT_TOKEN: 'tok' };
+    const bad = await worker.fetch(new Request('https://worker.test/setup', { headers: { 'X-Setup-Key': 'wrong' } }), envS);
+    assert.equal(bad.status, 403);
+    assert.equal(seen.length, 0);
+    const ok = await worker.fetch(new Request('https://worker.test/setup', { headers: { 'X-Setup-Key': 'hook-secret-123' } }), envS);
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).ok, true);
+    t.mock.restoreAll();
 });
 
 const NOW = 1800000000;
@@ -157,7 +191,8 @@ test('ИИ упал — правила по словам, суточный сч�
     assert.equal(e.bot.state.llm, 3);
 });
 test('оценка ⭐ — комментарий с подписью, повторно — «уже оценили»', async () => {
-    const q = { id: 'q1', data: 'rate:lampa-samsung:3:5', from: { id: 42 }, message: { message_id: 77, chat: GROUP, text: '✅ Готово' } };
+    const kb = { inline_keyboard: [[1, 2, 3, 4, 5].map(k => ({ text: '⭐' + k, callback_data: 'rate:lampa-samsung:3:' + k }))] };
+    const q = { id: 'q1', data: 'rate:lampa-samsung:3:5', from: { id: 42 }, message: { message_id: 77, chat: GROUP, text: '✅ Готово', reply_markup: kb } };
     const e = env(null);
     assert.equal(await e.bot.handleCallback(q), 5);
     const c = e.ghCalls.find(x => x[0] === 'POST' && /issues\/3\/comments$/.test(x[1]));
@@ -165,6 +200,19 @@ test('оценка ⭐ — комментарий с подписью, повт�
     const mark = /<!-- tg-rate:[0-9a-f]{16} -->/.exec(c[2].body)[0];
     const e2 = env(null, { comments: [{ body: 'x ' + mark }] });
     assert.equal(await e2.bot.handleCallback(q), 'again');
+});
+test('оценка ⭐: подделанный callback_data (кнопки нет на сообщении) — ничего не пишем (L24)', async () => {
+    const kb = { inline_keyboard: [[{ text: '⭐5', callback_data: 'rate:lampa-samsung:3:5' }]] };
+    const base = { id: 'q2', from: { id: 42 }, message: { message_id: 77, chat: GROUP, text: '✅ Готово', reply_markup: kb } };
+    for (const q of [
+        { ...base, data: 'rate:lampa-samsung:4:5' },                                   // чужая задача
+        { ...base, data: 'rate:lampa-samsung:3:5', message: { ...base.message, reply_markup: undefined } },   // без кнопок
+        { ...base, data: 'rate:lampa-samsung:3:5', message: { ...base.message, from: { id: 7 } } },          // не наш бот
+    ]) {
+        const e = env(null);
+        assert.equal(await e.bot.handleCallback(q), null);
+        assert.ok(!e.ghCalls.length);
+    }
 });
 test('новые сутки — счётчики с нуля', () => {
     const e = env(null, { state: { day: '2000-01-01', llm: 500, u: { 1: 3 }, t: {} } });

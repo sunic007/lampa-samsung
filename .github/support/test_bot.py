@@ -359,9 +359,24 @@ class Markers(unittest.TestCase):
 
 
 class Rating(unittest.TestCase):
-    def cb(self, data='rate:tvinstaller:12:4', user=42, chat=GROUP):
+    def cb(self, data='rate:tvinstaller:12:4', user=42, chat=GROUP, buttons='rate:tvinstaller:12:'):
+        kb = {'inline_keyboard': [[{'text': '⭐%d' % k, 'callback_data': '%s%d' % (buttons, k)} for k in range(1, 6)]]}
         return {'id': 'cb1', 'data': data, 'from': {'id': user, 'language_code': 'ru'},
-                'message': {'message_id': 50, 'chat': chat, 'text': '✅ Готово: x. Проверьте, пожалуйста, и оцените:'}}
+                'message': {'message_id': 50, 'chat': chat, 'text': '✅ Готово: x. Проверьте, пожалуйста, и оцените:',
+                            'reply_markup': kb}}
+
+    def test_forged_callback(self):
+        tg, gh = FakeTG(), self.gh()
+        b = make_bot(tg, gh)
+        self.assertIsNone(b.handle_callback(self.cb(buttons='rate:tvinstaller:99:')))   # кнопки другой задачи
+        q = self.cb()
+        del q['message']['reply_markup']
+        self.assertIsNone(b.handle_callback(q))                                        # сообщение без кнопок
+        b.me = {'id': 999}
+        q = self.cb()
+        q['message']['from'] = {'id': 7}
+        self.assertIsNone(b.handle_callback(q))                                        # сообщение не нашего бота
+        self.assertEqual(gh.calls, [])
 
     def gh(self, comments=()):
         return FakeGH(routes={('GET', '/repos/sunic007/tvinstaller/issues/12'): {'labels': [{'name': 'from-telegram'}]},

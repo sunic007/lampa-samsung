@@ -2,7 +2,9 @@
 // sunic007/lampa-samsung. Приходит напрямую (POST /report) или через ntfy (ТВ не достучался до *.workers.dev — Worker
 // забирает по расписанию, pollNtfy). Задача открытая — всё ещё раз чистим sanitize(), как сообщения из группы.
 // Лимиты (бесплатный KV — 1000 записей в сутки): с одного ТВ — REPORT_PER_DEVICE в сутки, с одного IP — REPORT_PER_IP,
-// всего — REPORT_PER_DAY; тот же ТВ с той же проблемой за сутки — комментарий в ту же задачу, а не новая.
+// всего — REPORT_PER_DAY, из них через ntfy (открытый топик, IP нет) — REPORT_PER_NTFY; тот же ТВ с той же проблемой за
+// сутки — комментарий в ту же задачу, а не новая. Все лимиты сначала только читаем и пишем счётчики, лишь когда отчёт
+// проходит все: отказ не тратит записи KV (ревью 2026-12-01, M7).
 import { REPOS, sanitize, cut } from './bot.js';
 
 export const REPORT_LABEL = 'from-tv';
@@ -11,7 +13,7 @@ export const REPORT_KINDS = {
     video: 'Видео не запускается', stall: 'Видео зависает или обрывается', missing: 'Нет фильма, серии или озвучки',
     bot: 'Не работает Telegram-бот', update: 'Не обновляется', other: 'Другое',
 };
-export const REPORT_PER_DEVICE = 3, REPORT_PER_IP = 6, REPORT_PER_DAY = 40;
+export const REPORT_PER_DEVICE = 3, REPORT_PER_IP = 6, REPORT_PER_DAY = 40, REPORT_PER_NTFY = 10;
 const LOG_MAX = 24000;
 const META = { tv: 'ТВ', tizen: 'Tizen', sunic: 'Sunic Apps', pkg: 'Пакет', lampa: 'Lampa', screen: 'Экран', player: 'Плеер', settings: 'Настройки', online: 'Сеть', net: 'Связь', uptime: 'Lampa работает' };
 
@@ -46,6 +48,10 @@ export function reportTitle(rep) {
     return cut(`[ТВ] ${REPORT_KINDS[rep.kind]}` + (rep.meta.tv ? ' — ' + rep.meta.tv : '') + (rep.meta.sunic ? ', Sunic Apps ' + rep.meta.sunic : ''), 120);
 }
 
+/** Счётчик без записи; KV не ответил — 0 (отчёт важнее счётчика). */
+async function peek(store, key) {
+    try { return +(await store.get(key) || 0); } catch (e) { return 0; }
+}
 async function bump(store, key, max, ttl) {
     let n = 0;
     try { n = +(await store.get(key) || 0); } catch (e) { return true; }   // KV не ответил — отчёт важнее счётчика
@@ -71,9 +77,17 @@ export async function handleReport(raw, deps) {
     let prev = null;
     const dupKey = `rep:last:${hash}:${rep.kind}`;
     try { prev = await store.get(dupKey); } catch (e) { /* без KV — новая задача */ }
-    if (deps.ip && !(await bump(store, `rep:ip:${deps.ip}:${day}`, REPORT_PER_IP, DAY))) return { ok: false, error: 'limit' };
-    // дополнения тоже не бесконечны: свой лимит на ТВ в сутки (через ntfy IP нет — держит только он)
-    if (prev && !(await bump(store, `rep:more:${hash}:${day}`, REPORT_PER_DEVICE * 2, DAY))) return { ok: false, error: 'limit' };
+    // сначала все лимиты чтением: отчёт, которому откажет лимит ТВ, не должен тратить запись счётчика IP
+    const ntfy = deps.via === 'ntfy';
+    const ipK = deps.ip ? `rep:ip:${deps.ip}:${day}` : '', moreK = `rep:more:${hash}:${day}`, devK = `rep:dev:${hash}:${day}`, ntfyK = `rep:ntfy:${day}`;
+    if (ipK && await peek(store, ipK) >= REPORT_PER_IP) return { ok: false, error: 'limit' };
+    if (prev ? await peek(store, moreK) >= REPORT_PER_DEVICE * 2 : await peek(store, devK) >= REPORT_PER_DEVICE) return { ok: false, error: 'limit' };
+    // через ntfy IP нет, а топик открыт любому — свой малый суточный предел, чтобы мусор оттуда не съел общий
+    if (ntfy && await peek(store, ntfyK) >= REPORT_PER_NTFY) return { ok: false, error: 'limit' };
+    if (ipK && !(await bump(store, ipK, REPORT_PER_IP, DAY))) return { ok: false, error: 'limit' };
+    if (ntfy && !(await bump(store, ntfyK, REPORT_PER_NTFY, DAY))) return { ok: false, error: 'limit' };
+    // дополнения тоже не бесконечны: свой лимит на ТВ в сутки
+    if (prev && !(await bump(store, moreK, REPORT_PER_DEVICE * 2, DAY))) return { ok: false, error: 'limit' };
     if (prev) {
         try {
             const [number, url] = prev.split('|');
@@ -82,7 +96,7 @@ export async function handleReport(raw, deps) {
             return { ok: true, number: +number, url, dup: true };
         } catch (e) { log('report comment: ' + e.message); }
     }
-    if (!(await bump(store, `rep:dev:${hash}:${day}`, REPORT_PER_DEVICE, DAY))) return { ok: false, error: 'limit' };
+    if (!(await bump(store, devK, REPORT_PER_DEVICE, DAY))) return { ok: false, error: 'limit' };
     if (!(await bump(store, `rep:all:${day}`, REPORT_PER_DAY, DAY))) return { ok: false, error: 'limit' };
     try { await gh('POST', `/repos/${repo}/labels`, { name: REPORT_LABEL, color: '1d76db', description: 'Отчёт с ТВ — кнопка «Сообщить о проблеме»' }, [201]); } catch (e) { /* 422 — уже есть */ }
     let issue;
@@ -117,7 +131,7 @@ export async function pollNtfy(deps, fetchText, max = 10) {
         }
         if (!parseReport(body)) { last = ev.id; continue; }     // не отчёт — не считаем в лимит
         done++;
-        const r = await handleReport(body, { ...deps, ip: '' });
+        const r = await handleReport(body, { ...deps, ip: '', via: 'ntfy' });
         if (r && r.error === 'github') break;                    // GitHub не принял — этот и дальше в следующий раз
         last = ev.id;
     }

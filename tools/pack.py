@@ -37,6 +37,17 @@ def arg(name, default=None):
     return sys.argv[i + 1] if i + 1 < len(sys.argv) and not sys.argv[i + 1].startswith('--') else default
 
 
+def rollout_arg():
+    """--rollout N: 0..100. Без значения или не число — ошибка (раньше «--rollout» без числа значило «всем сразу»,
+    а «--rollout abc» падал уже после bump config.xml). None — флага нет."""
+    if '--rollout' not in sys.argv:
+        return None
+    v = arg('--rollout', None)
+    if v is None or not re.fullmatch(r'\d{1,3}', v) or int(v) > 100:
+        die('--rollout ждёт число 0..100 (например --rollout 0), а получил: %r' % v)
+    return int(v)
+
+
 def read_version():
     cfg = open(CONFIG, encoding='utf-8').read()
     m = re.search(r'<widget[^>]*\sversion="(\d+)\.(\d+)\.(\d+)"', cfg)
@@ -135,13 +146,13 @@ def write_manifest(version):
     # новая — в "next" с долей pct. --rollout N (N < 100) кладёт выпуск в next, не трогая version; без флага — всем
     # сразу, как раньше. Пересборка той же версии поля не меняет (CI сверяет version.json).
     nx = old.get('next') if isinstance(old.get('next'), dict) else None
-    pct = arg('--rollout', None)
+    pct = rollout_arg()
     # пока в next недопроверенная версия — и любой следующий выпуск (в том числе автоматический lampa-watch) идёт в next:
     # иначе её код ушёл бы всем; всем сразу — только --rollout 100 или tools/rollout.py 100
-    staged = (pct is not None and int(pct) < 100) or (pct is None and bool(nx))
+    staged = (pct is not None and pct < 100) or (pct is None and bool(nx))
     if staged and old.get('version') and old.get('files') and old.get('version') != version:
         data = {k: old[k] for k in ('version', 'files', 'notes', 'site') if k in old}
-        keep = nx.get('pct', 0) if nx and nx.get('version') == version else max(0, int(pct or 0))
+        keep = nx.get('pct', 0) if nx and nx.get('version') == version else (pct or 0)
         data['next'] = {'version': version, 'files': update_modules(), 'pct': keep}
         if notes:
             data['next']['notes'] = notes
@@ -249,6 +260,7 @@ if __name__ == '__main__':
     if '--debug' in sys.argv and not debug_host:
         die('укажите IP компьютера: python tools/pack.py --debug 192.168.1.10')
     # сначала проверки, потом версия: иначе упавшие тесты «съедают» номер (1.6.6 поднята, но не выпущена)
+    rollout_arg()                                    # неверный --rollout — до bump, пока config.xml не тронут
     check_sources()
     if '--bump' in sys.argv:
         bump(arg('--bump', 'patch'))

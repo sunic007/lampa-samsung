@@ -52,6 +52,10 @@ jobs:
           loader = open('src/loader.js', encoding='utf-8').read()
           have_v = re.search(r"var BS_BUNDLED_VERSION = '([^']*)'", loader).group(1)
           have_h = re.search(r"var BS_BUNDLED_HASH = '([^']*)'", loader).group(1)
+          # значения с byskaz (http) идут в GITHUB_OUTPUT и дальше в loader.js — только ожидаемый формат (ревью 2026-12-01, M1)
+          if not (isinstance(a.get('app_version'), str) and re.fullmatch(r'\d+\.\d+\.\d+', a['app_version'])
+                  and isinstance(a.get('hash'), str) and re.fullmatch(r'[0-9a-f]{32}', a['hash'])):
+              raise SystemExit('assembly.json в неожиданном формате: %r' % (str(a)[:200],))
           new = a['hash'] != have_h
           print('Skaz:', a['app_version'], a['hash'], '| в пакете:', have_v, have_h, '| новая:', new)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
@@ -93,6 +97,7 @@ jobs:
           fi
 
       - name: Release automatically
+        id: rel
         if: steps.cmp.outputs.new && steps.upd.outputs.ok && !steps.thr.outputs.skip && (github.event_name == 'schedule' || inputs.release)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -123,15 +128,46 @@ jobs:
                          '[yumata/lampa-source, version %s](https://github.com/yumata/lampa-source/tree/%s)' % (ver, sha), s)
               io.open(p, 'w', encoding='utf-8', newline='').write(s)
           PY
-          python3 tools/pack.py --bump patch
+          # H5 (ревью 2026-12-01): на main бывают невыпущенные правки наших модулей. Сравниваем src/ с тегом версии,
+          # которая сейчас у всех (version.json "version"): изменилось что-то кроме копии Lampa (app.js, css/, vender/,
+          # img/, sound/ и двух строк BS_BUNDLED_* в loader.js) — выпуск только в next на 0% (поэтапная выкатка),
+          # всем — после проверки владельцем (tools/rollout.py)
+          CUR=$(python3 -c "import json;print(json.load(open('version.json',encoding='utf-8'))['version'])")
+          OLDNEXT=$(python3 -c "import json;n=json.load(open('version.json',encoding='utf-8')).get('next') or {};print('%s %s'%(n.get('version',''),n.get('pct',0)) if n else '')")
+          MODS=""
+          if git rev-parse -q --verify "refs/tags/v$CUR" >/dev/null; then
+            MODS=$(git diff --name-only "v$CUR" -- src | grep -v -E '^src/(app\.js|css/|vender/|img/|sound/|loader\.js$|config\.xml$)' | tr '\n' ' ' || true)
+            # без grep -q: при pipefail ранний выход grep -q даёт SIGPIPE выше по трубе и «ложь»
+            EXTRA=$(git diff -U0 "v$CUR" -- src/loader.js | grep -E '^[+-]' | grep -v -E '^(\+\+\+|---) ' \
+                 | grep -v -E "^[+-]var BS_BUNDLED_(VERSION|HASH) = '" || true)
+            if [ -n "$EXTRA" ]; then MODS="$MODS src/loader.js"; fi
+            # config.xml: номер версии меняется при каждом выпуске (и только для сайта) — его не считаем
+            NORM='s/(<widget[^>]*[[:space:]]version=")[0-9.]+"/\1"/'
+            if [ "$(git show "v$CUR:src/config.xml" | sed -E "$NORM")" != "$(sed -E "$NORM" src/config.xml)" ]; then MODS="$MODS src/config.xml"; fi
+          else
+            MODS="(нет тега v$CUR)"
+          fi
+          MODS=$(echo "$MODS" | xargs)
+          if [ -n "$MODS" ]; then
+            echo "Кроме копии Lampa изменились: $MODS — выпуск только в next на 0%" | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 tools/pack.py --bump patch --rollout 0
+          else
+            python3 tools/pack.py --bump patch
+          fi
           # поэтапная выкатка (tools/rollout.py): пока в version.json есть next, выпуск идёт туда — номер этого выпуска там
           V=$(python3 -c "import json;m=json.load(open('version.json',encoding='utf-8'));print((m.get('next') or m)['version'])")
           STAGED=$(python3 -c "import json;print('1' if json.load(open('version.json',encoding='utf-8')).get('next') else '')")
           [ "$V" = "$NEXT" ] || { echo "версия $V, ожидалась $NEXT"; exit 1; }
+          # для уведомления владельцу: выпуск в next, правки модулей, и не заменил ли он недовыкаченную версию (L17)
+          REPLACED=""
+          set -- $OLDNEXT
+          if [ -n "${1:-}" ] && [ "$1" != "$V" ]; then REPLACED="$1 $2"; fi
+          { echo "staged=$STAGED"; echo "mods=${MODS:0:300}"; echo "replaced=$REPLACED"; } >> "$GITHUB_OUTPUT"
           git add -A src .github/CHANGELOG.md licenses version.json
           git commit -m "$V: Lampa $VERSION внутри пакета (автоматически, Skaz $HASH)"
           git tag "v$V"
-          git push origin HEAD:main "v$V"
+          # ветка и тег — одним атомарным push: не бывает тега без коммита на main или наоборот (L22)
+          git push --atomic origin HEAD:main "v$V"
           PREV=$(gh release list -R "$REPO" --limit 1 --json tagName -q '.[0].tagName' || true)
           {
             echo "**RU**"
@@ -174,6 +210,9 @@ jobs:
           TG_CHAT: ${{ vars.OWNER_TG_CHAT }}
           LLM_KEY: ${{ secrets.SUPPORT_LLM_KEY }}
           VERSION: ${{ steps.cmp.outputs.version }}
+          STAGED: ${{ steps.rel.outputs.staged }}
+          MODS: ${{ steps.rel.outputs.mods }}
+          REPLACED: ${{ steps.rel.outputs.replaced }}
         run: |
           [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] || { echo "нет TELEGRAM_BOT_TOKEN или vars.OWNER_TG_CHAT — пропускаю"; exit 0; }
           V=$(python3 -c "import json;m=json.load(open('version.json',encoding='utf-8'));print((m.get('next') or m)['version'])")

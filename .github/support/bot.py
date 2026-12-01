@@ -272,6 +272,13 @@ def parse_rate(data):
     return (m.group(1), int(m.group(2)), int(m.group(3))) if m else None
 
 
+def button_on_message(msg, data):
+    """Есть ли кнопка с таким callback_data в клавиатуре самого сообщения (как buttonOnMessage в worker/src/bot.js)."""
+    rows = ((msg or {}).get('reply_markup') or {}).get('inline_keyboard')
+    return isinstance(rows, list) and any(
+        isinstance(row, list) and any(isinstance(b, dict) and b.get('callback_data') == data for b in row) for row in rows)
+
+
 def cut(s, n):
     s = re.sub(r'\s+', ' ', s or '').strip()
     if len(s) <= n:
@@ -998,7 +1005,10 @@ class Bot:
         msg = q.get('message') or {}
         lang = detect_lang(msg.get('text') or '') if msg.get('text') else lang_of_user(q.get('from'))
         parsed = parse_rate(data)
-        if not parsed or not self.is_group(msg.get('chat')):
+        # кнопка должна правда быть на этом сообщении нашего бота: изменённый клиент может прислать любой callback_data
+        me_id, from_id = (self.me or {}).get('id'), (msg.get('from') or {}).get('id')
+        if not parsed or not self.is_group(msg.get('chat')) or not button_on_message(msg, data) \
+                or (me_id and from_id and from_id != me_id):
             self.answer_cb(q, None)
             return None
         short, n, k = parsed
