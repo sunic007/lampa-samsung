@@ -492,6 +492,8 @@ var BSSources = (function () {
         try { cancelled = { id: veil && veil.card ? veil.card.id : 0, at: Date.now() }; } catch (e) {}
         veilOff();
         search = null;
+        // заставка проглотила «Назад», отмена «Загрузки» Lampa не сработала — слой убираем сами, иначе висит над карточкой
+        try { if (window.BSFix && BSFix.stopLoading) BSFix.stopLoading(); } catch (e) {}
         try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
         setTimeout(function () { try { if (compOwner(Lampa.Activity.active().component)) Lampa.Activity.backward(); } catch (e) {} }, 300);
     }

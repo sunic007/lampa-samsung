@@ -531,6 +531,19 @@ t('автоподбор: выключен в настройках — не тр�
     t('загрузка: «Назад» на загрузке по-прежнему доходит до плагина', cancels === 1 && body.length === 0);
     L.stop(); L.start(() => {}); L.stop();
     t('загрузка: лишний stop ничего не ломает', body.length === 0);
+    // M13: «Загрузка» не на экране — stopLoading ничего не зовёт (stop Lampa переключил бы пульт)
+    let stops = 0; const sp0 = L.stop; L.stop = function () { stops++; return sp0.apply(this, arguments); };
+    t('загрузка: stopLoading без слоя — ничего', A2.M.stopLoading() === false && stops === 0);
+    // поздний ответ после отмены выбора, а «Загрузка» того выбора ещё висит (плагин ждал ответ) — убираем
+    const gl = { pend: [], setDefaultQuality() {}, getFileUrl(f, call) { this.pend.push(call); } };
+    A2.M._patch(gl); const ran = [];
+    L.start(); gl.getFileUrl({ url: 'http://x/a' }, j => ran.push(j.url));
+    A2.M._dropSelection(); gl.pend[0]({ url: 'v' }, {});
+    t('M13: поздний ответ отброшен и его «Загрузка» убрана', ran.length === 0 && body.length === 0 && stops === 1);
+    // новый выбор успел поставить свою «Загрузку» — поздний ответ старого её не трогает
+    gl.getFileUrl({ url: 'http://x/b' }, () => {}); A2.M._dropSelection(); L.start(); gl.pend[1]({ url: 'v' }, {});
+    t('M13: «Загрузку» нового выбора поздний ответ старого не убирает', body.length === 1);
+    L.stop();
 }
 
 /* ---- гонка источников (bsprobe.js) в автоподборе ---- */

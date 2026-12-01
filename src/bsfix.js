@@ -400,7 +400,12 @@ var BSFix = (function () {
                     if (!(json && json.url) && --pending > 0) return;   // другой запрос ещё может ответить
                     settled = true; if (hedge) clearTimeout(hedge);
                     // отменили, ушли с экрана или выбрали другую серию — поздний ответ старого выбора не запускаем
-                    if (gen !== selGen) { log('поздний ответ прежнего выбора — пропускаю', shortUrl(file.url || '')); return; }
+                    if (gen !== selGen) {
+                        log('поздний ответ прежнего выбора — пропускаю', shortUrl(file.url || ''));
+                        // плагин ждал этот ответ, чтобы убрать «Загрузку»: не дождётся — убираем сами (только слой того выбора)
+                        stopLoading(gen);
+                        return;
+                    }
                     call(json, extra);
                 };
                 if (!file.__bsRetry && file.url && String(file.url).indexOf('/lite/rhsprem/movie') > 0) {
@@ -450,7 +455,14 @@ var BSFix = (function () {
      * только последний, прежний висит навсегда, в том числе поверх фильма, и пульт остаётся у слоя загрузки. Так было при
      * параллельном запросе Rezka (HDRezka молчит 6 с — второй getFileUrl плагина, ТВ 2026-10-11). Перед новым start
      * убираем прежний слой. */
-    var loadingOn = false, slowTimer = null, SLOW_MS = 5000;
+    var loadingOn = false, loadGen = -1, slowTimer = null, SLOW_MS = 5000;
+    /* Убрать «Загрузку», если она на экране (gen — только если её поставили при этом поколении выбора). Lampa.Loading.stop
+     * без слоя нельзя: он переключает пульт на запомненный при start контроллер. true — убрали. */
+    function stopLoading(gen) {
+        if (!loadingOn || (gen !== undefined && gen !== loadGen)) return false;
+        try { Lampa.Loading.stop(); } catch (e) { loadingOn = false; }
+        return true;
+    }
     /* Источник молчит дольше 5 с — под «Загрузка» подсказка, что это ждём источник и как отменить: пульт на это время у
      * слоя загрузки (стрелки и «Назад» отменяют, OK — нет), и казалось, что ТВ завис. */
     function slowHint() {
@@ -469,7 +481,7 @@ var BSFix = (function () {
             var args = [].slice.call(arguments);
             if (typeof onCancel === 'function') args[0] = function () { lastCancel = Date.now(); dropSelection(); return onCancel.apply(this, arguments); };
             if (loadingOn) { try { sp.call(L); } catch (e) {} }
-            loadingOn = true;
+            loadingOn = true; loadGen = selGen;
             clearTimeout(slowTimer);
             slowTimer = setTimeout(function () { if (loadingOn) slowHint(); }, SLOW_MS);
             return st.apply(this, args);
@@ -847,5 +859,5 @@ var BSFix = (function () {
         try { patch(Lampa.Activity.active().activity.component); } catch (e) {}
     }
 
-    return { start: start, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
+    return { start: start, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
 })();
