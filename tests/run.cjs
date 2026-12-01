@@ -2393,15 +2393,22 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('обновление: по умолчанию — основной jsDelivr', /https:\/\/cdn\.jsdelivr\.net\/gh\/sunic007\/lampa-samsung@v9\.9\.9\/src\/loader\.js/.test(r.written()));
     r.w.bsUpdFail();
     t('обновление: файл не пришёл — следующее зеркало, без часа на пакете и без метки «плохая версия»',
-        r.store.bs_upd_mirror === '1' && !r.store.bs_upd_skip && !('bs_upd_try' in r.store) && r.reloaded() === 1);
-    r = mk({ bs_upd: upd, bs_upd_mirror: '1' });
+        /^1\|\d+$/.test(r.store.bs_upd_mirror) && !r.store.bs_upd_skip && !('bs_upd_try' in r.store) && r.reloaded() === 1);
+    r = mk({ bs_upd: upd, bs_upd_mirror: '1|' + Date.now() });
     t('обновление: второе зеркало — fastly', /https:\/\/fastly\.jsdelivr\.net\/gh\/sunic007\/lampa-samsung@v9\.9\.9\/src\//.test(r.written()));
-    r = mk({ bs_upd: upd, bs_upd_mirror: '3' });
+    r = mk({ bs_upd: upd, bs_upd_mirror: '3|' + Date.now() });
     t('обновление: последнее зеркало — свой хостинг sunic.stream (те же адреса, что у jsDelivr)', /https:\/\/sunic\.stream\/gh\/sunic007\/lampa-samsung@v9\.9\.9\/src\/loader\.js/.test(r.written()));
     r.w.bsUpdFail();
     t('обновление: все зеркала не ответили — час на пакете, потом снова с первого', !!r.store.bs_upd_skip && !('bs_upd_mirror' in r.store));
-    r = mk({ bs_upd: upd, bs_upd_mirror: '7' });
+    r = mk({ bs_upd: upd, bs_upd_mirror: '7|' + Date.now() });
     t('обновление: испорченный номер зеркала — основной', /cdn\.jsdelivr\.net/.test(r.written()));
+    // L12: запасное зеркало — на 6 часов, потом снова то, где check() нашёл файлы
+    r = mk({ bs_upd: upd, bs_upd_mirror: '2|' + (Date.now() - 7 * 3600000) });
+    t('обновление: запасное зеркало через 6 часов забывается — снова основной jsDelivr', /cdn\.jsdelivr\.net/.test(r.written()) && !('bs_upd_mirror' in r.store));
+    r = mk({ bs_upd: JSON.stringify({ v: '9.9.9', files: ['loader.js'], m: 1 }), bs_upd_mirror: '3' });
+    t('обновление: старая запись зеркала без времени — забыта, зеркало проверки (fastly)', /fastly\.jsdelivr\.net/.test(r.written()) && !('bs_upd_mirror' in r.store));
+    r = mk({ bs_upd: upd, bs_upd_mirror: '2|' + (Date.now() - 3600000) });
+    t('обновление: свежий сбой (час назад) — запасное зеркало держится', /gcore\.jsdelivr\.net/.test(r.written()));
 }
 /* ---- bstg.js: качество фильма в поиске бота и «Сообщить о качестве» ---- */
 {

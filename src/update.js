@@ -31,8 +31,18 @@
     // час на пакете. raw.githubusercontent не годится: text/plain + nosniff, такой скрипт ТВ не выполнит.
     // последний — свой хостинг (sunic.stream/gh/ — те же адреса): выручает, когда у человека закрыты GitHub и jsDelivr
     var MIRRORS = ['https://cdn.jsdelivr.net/gh/', 'https://fastly.jsdelivr.net/gh/', 'https://gcore.jsdelivr.net/gh/', 'https://sunic.stream/gh/'];
-    var mirror = +(get('bs_upd_mirror') || 0);
-    if (!(mirror >= 0 && mirror < MIRRORS.length)) mirror = 0;
+    /* bs_upd_mirror «номер|время»: один сбой jsDelivr уводил ТВ на запасное зеркало (вплоть до sunic.stream) до
+     * следующего выпуска. Теперь запасное — на MIRROR_KEEP, потом снова с зеркала, где check() нашёл файлы (обычно
+     * основной jsDelivr). Старая запись без времени — тоже устарела. */
+    var MIRROR_KEEP = 6 * 3600000;
+    var mirror = (function () {
+        var raw = get('bs_upd_mirror');
+        if (raw === null) return 0;
+        var p = String(raw).split('|'), i = +p[0], at = +(p[1] || 0);
+        if (/^\d+$/.test(p[0]) && i < MIRRORS.length && at && Date.now() - at < MIRROR_KEEP) return i;
+        set('bs_upd_mirror', null);
+        return 0;
+    })();
     var CDN = MIRRORS[mirror] + REPO + '@v';
     // порядок важен: loader.js — последним (запускает остальное)
     var LOCAL = ['bsdevice.js', 'bsreport.js', 'skazauto.js', 'playerguard.js', 'bsfeatures.js', 'bsplayer.js', 'bsrch.js', 'bsprobe.js', 'bsfix.js', 'bssources.js', 'bsmenu.js',
@@ -112,7 +122,7 @@
         if (!remote || window.bsUpdFailed) return;
         window.bsUpdFailed = true;
         set('bs_upd_try', null);                            // это сбой сети, а не плохая версия
-        if (mirror + 1 < MIRRORS.length) set('bs_upd_mirror', String(mirror + 1));
+        if (mirror + 1 < MIRRORS.length) set('bs_upd_mirror', (mirror + 1) + '|' + Date.now());
         else { set('bs_upd_mirror', null); set('bs_upd_skip', String(Date.now() + 3600000)); }
         try { window.location.reload(); } catch (e) {}
     };
