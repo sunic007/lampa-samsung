@@ -1170,7 +1170,8 @@ var BSFeatures = (function () {
      * загрузилась» своим слушателем (error не всплывает — ловим на захвате), от ядра не зависим. */
     var IMG_ALT = [{ h: 'image.tmdb.org', p: 'image.tmdb.org/' }, { h: 'nl.imagetmdb.com', p: 'nl.imagetmdb.com/' },
                    { h: 'images.weserv.nl', p: 'images.weserv.nl/?url=image.tmdb.org/' }],
-        imgAlt = -1, imgAltUntil = 0, imgErr = [], imgSwitchAt = 0, IMG_GRACE = 3000, IMG_HOLD = 6 * 3600000;
+        imgAlt = -1, imgAltUntil = 0, imgErr = [], imgSwitchAt = 0, IMG_GRACE = 3000, IMG_HOLD = 6 * 3600000,
+        imgProbed = {}, IMG_PROBE_MS = 2000;
     /* Рабочий запасной адрес помним 6 часов и между запусками (2.4.8): раньше каждый запуск начинался с мёртвого
      * адреса ядра, и первые ~2 с карточки были без постеров, пока не набирались 3 ошибки. */
     function imgSave() { lsSet('bs_img_alt', imgAlt < 0 ? '' : JSON.stringify({ i: imgAlt, u: imgAltUntil })); }
@@ -1183,7 +1184,7 @@ var BSFeatures = (function () {
     function imgAltUrl(u) {
         u = String(u);
         if (imgAlt >= 0 && Date.now() > imgAltUntil) imgAlt = -1;
-        if (imgAlt < 0) return u;
+        if (imgAlt < 0) { imgProbe(u); return u; }
         var m = /^(https?:\/\/)[^?#]*?\/(t\/p\/[^?#]*)/.exec(u);
         return m ? m[1] + IMG_ALT[imgAlt].p + m[2] : u;
     }
@@ -1198,13 +1199,59 @@ var BSFeatures = (function () {
         imgErr = keep;
         if (imgErr.length < 3) return;
         imgErr = [];
+        imgSwitch(src, now);
+    }
+    function imgSwitch(src, now) {
+        var i, from = imgAlt;
         imgSwitchAt = now;
-        var from = imgAlt;
         if (from < 0) { from = -1; for (i = 0; i < IMG_ALT.length; i++) if (src.indexOf(IMG_ALT[i].h) < 0) { from = i - 1; break; } }
         imgAlt = from + 1 < IMG_ALT.length ? from + 1 : -1;
         if (imgAlt >= 0) imgAltUntil = now + IMG_HOLD;
         imgSave();
         console.log('BS img', imgAlt < 0 ? 'запасные адреса картинок не отвечают — снова адрес ядра' : 'постеры не грузятся — через ' + IMG_ALT[imgAlt].h);
+        if (imgAlt >= 0) imgRetry(imgHost(src));
+    }
+    function imgHost(u) { var m = /^https?:\/\/([^\/?#]+)/.exec(String(u || '')); return m ? m[1] : ''; }
+    /* Уже нарисованные постеры с отказавшего адреса (не загрузились или ещё ждут ответа) — сразу с нового адреса, не
+     * дожидаясь, пока карточка сама повторит через 2 с или до неё долистают. Чужие картинки не трогаем. */
+    function imgRetry(host) {
+        if (!host) return;
+        try {
+            var all = document.getElementsByTagName('img'), i, s, n;
+            for (i = 0; i < all.length; i++) {
+                s = String(all[i].src || '');
+                if (s.indexOf('/t/p/') < 0 || imgHost(s) !== host) continue;
+                n = imgAltUrl(s);
+                if (n !== s) all[i].src = n;
+            }
+        } catch (e) {}
+    }
+    /* Первый запуск (2.4.9): запасной адрес ещё не запомнен — на первом же постере один раз проверяем адрес ядра
+     * маленькой картинкой (w92). Не загрузилась или молчит 2 с — сразу на запасной, без ожидания 3 ошибок карточек
+     * (было ~3 с без постеров). Загрузилась — ничего не меняем. Каждый адрес — одна проверка за запуск; общий путь
+     * «3 ошибки за 30 с» остаётся. */
+    function imgProbe(u) {
+        if (u.indexOf('/t/p/') < 0 || typeof Image === 'undefined') return;
+        var host = imgHost(u);
+        if (!host || imgProbed[host]) return;
+        imgProbed[host] = 1;
+        var img, timer, done = false;
+        function end(ok) {
+            if (done) return;
+            done = true;
+            try { clearTimeout(timer); } catch (e) {}
+            img.onload = img.onerror = null;
+            if (ok || imgAlt >= 0) return;                 // работает — или уже переключились по ошибкам карточек
+            imgErr = [];
+            imgSwitch(u, Date.now());
+        }
+        try {
+            img = new Image();
+            img.onload = function () { end(true); };
+            img.onerror = function () { end(false); };
+            timer = setTimeout(function () { end(false); }, IMG_PROBE_MS);
+            img.src = u.replace(/\/t\/p\/[^\/?#]+\//, '/t/p/w92/');
+        } catch (e) { done = true; }
     }
     function installImgFallback() {
         var T = Lampa.TMDB;
