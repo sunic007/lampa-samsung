@@ -1786,59 +1786,22 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
 
 /* ---- bshub.js: панель Smart Hub ---- */
 {
-    const H = load('bshub.js', 'BSHub').M, now = Date.parse('2026-10-11');
-    const tile = (c, extra) => Object.assign({ title: c.title || c.name, subtitle: '', image_ratio: '1by1', image_url: 'http://imagetmdb.com/t/p/w300/' + c.poster_path, action_data: JSON.stringify(c), is_playable: false }, extra || {});
-    const gang = { id: 247718, name: 'Гангстерленд', original_name: 'MobLand', poster_path: '/g.jpg', backdrop_path: '/gb.jpg', original_language: 'en', first_air_date: '2025-03-30' };
-    const spider = { id: 557, title: 'Человек-паук', poster_path: '/s.jpg', backdrop_path: '/sb.jpg', release_date: '2026-07-01' };
-    const noBack = { id: 5, title: 'Без кадра', poster_path: '/n.jpg' };
-    const turk = [{ id: 274556, name: 'Далекий город', original_name: 'Uzak Şehir', poster_path: '/u.jpg', backdrop_path: '/ub.jpg', first_air_date: '2024-11-11', original_language: 'tr' }];
-    const popular = []; for (let i = 0; i < 12; i++) popular.push(tile(Object.assign({}, spider, { id: 600 + i }), { subtitle: '2026' }));
-    const hub = JSON.stringify({ sections: [
-        { title: 'Уведомления', position: 0, tiles: [tile(gang, { subtitle: 'Новая серия' })] },
-        { title: 'Продолжить', position: 1, tiles: [tile(gang)] },
-        { title: 'Популярное', position: 2, tiles: [tile(spider)].concat(popular, [tile(noBack)]) }] });
-    const mineItems = [{ card: Object.assign({ bs_resume: 1 }, gang), subtitle: 'S1 E3 · осталось 20 мин' }];
-    let r = H._rewrite(hub, mineItems, turk, {}, now, true), out = JSON.parse(r.json);
-    t('панель ТВ: порядок — продолжить, уведомления, турецкие, популярное', out.sections.map(x => x.title).join('|') === 'Продолжить с места|Уведомления|Турецкие сериалы|Популярное' && out.sections.every((x, i) => x.position === i));
-    const mine = out.sections[0];
-    t('панель ТВ: плитка «Продолжить» ведёт на продолжение', JSON.parse(mine.tiles[0].action_data).bs_resume === 1 && mine.tiles[0].is_playable === true && mine.tiles[0].subtitle === 'S1 E3 · осталось 20 мин');
-    t('панель ТВ: раздел виден в подписи плитки', out.sections[2].tiles[0].subtitle === 'Турецкий сериал · 2024' && out.sections[3].tiles[0].subtitle === 'Популярное · 2026' && out.sections[1].tiles[0].subtitle === 'Новая серия');
-    t('панель ТВ: популярного не больше 8', out.sections[3].tiles.length === 8);
-    t('панель ТВ: все плитки широкие, кадр без надписей пока не узнали', out.sections.every(s => s.tiles.every(x => x.image_ratio === '16by9')) && mine.tiles[0].image_url === 'http://imagetmdb.com/t/p/w780/gb.jpg');
-    t('панель ТВ: плитка без кадра выпадает', !JSON.stringify(out).includes('Без кадра'));
-    t('панель ТВ: кадры спрашиваем у TMDB по одному разу', r.missing.indexOf('tv:247718') === 0 && r.missing.indexOf('tv:274556') > 0 && r.missing.filter(k => k === 'tv:247718').length === 1 && r.cards['tv:274556'].id === 274556);
-    const cache = {}; r.missing.forEach(k => { cache[k] = { p: '', t: now }; }); cache['tv:247718'] = { p: '/gang_ru.jpg', t: now };
-    r = H._rewrite(hub, mineItems, turk, cache, now, true); out = JSON.parse(r.json);
-    t('панель ТВ: узнанный кадр с названием', out.sections[0].tiles[0].image_url === 'http://imagetmdb.com/t/p/w780/gang_ru.jpg' && r.missing.length === 0);
-    t('панель ТВ: старый кадр (>30 дней) переспрашиваем', H._rewrite(hub, [], [], { 'tv:247718': { p: '/x.jpg', t: now - 40 * 86400000 } }, now, true).missing.indexOf('tv:247718') === 0);
-    t('панель ТВ: та же подмена — тот же результат', H._rewrite(hub, mineItems, turk, cache, now, true).json === r.json);
-    out = JSON.parse(H._rewrite(hub, [], [], {}, now, true).json);
-    t('панель ТВ: «Продолжить» пусто — ряд Lampa первым', out.sections[0].title === 'Продолжить' && out.sections.length === 3);
-    out = JSON.parse(H._rewrite('', mineItems, turk, {}, now, true).json);
-    t('панель ТВ: Lampa ещё не прислала — наши разделы', out.sections.map(x => x.title).join('|') === 'Продолжить с места|Турецкие сериалы');
-    t('панель ТВ: испорченные данные не ломают', H._rewrite('{oops', [], [], {}, now, true).json === '{oops');
-    t('панель ТВ: не чаще раза в 10 минут', H._waitFor(0, now) === 0 && H._waitFor(now - 4 * 60000, now) === 6 * 60000 && H._waitFor(now - 11 * 60000, now) === 0);
-    // постеры (по умолчанию): форма данных как у Lampa — ТВ 2022 так значок не стирает
-    out = JSON.parse(H._rewrite(hub, mineItems, turk, {}, now).json);
-    const allTiles = [].concat.apply([], out.sections.map(x => x.tiles));
-    t('постеры: все плитки 1:1 с постером w300, как у Lampa', allTiles.every(x => x.image_ratio === '1by1' && /^http:\/\/imagetmdb\.com\/t\/p\/w300\//.test(x.image_url)));
-    t('постеры: без «Play» и без своих полей', allTiles.every(x => x.is_playable === false) && !/"bs"/.test(H._rewrite(hub, mineItems, turk, {}, now).json));
-    t('постеры: не больше 3 разделов (при уведомлениях — без турецких)', out.sections.map(x => x.title).join('|') === 'Продолжить с места|Уведомления|Популярное');
-    const hubNoNotice = JSON.stringify({ sections: JSON.parse(hub).sections.filter(x => x.position !== 0) });
-    t('постеры: нет уведомлений — турецкие на их месте', JSON.parse(H._rewrite(hubNoNotice, mineItems, turk, {}, now).json).sections.map(x => x.title).join('|') === 'Продолжить с места|Турецкие сериалы|Популярное');
-    t('постеры: «Продолжить» по-прежнему продолжает просмотр', JSON.parse(out.sections[0].tiles[0].action_data).bs_resume === 1 && out.sections[0].tiles[0].subtitle === 'S1 E3 · осталось 20 мин');
-    t('постеры: кадры у TMDB не спрашиваем', H._rewrite(hub, mineItems, turk, {}, now).missing.length === 0);
-    const imgs = { backdrops: [
-        { file_path: '/plain.jpg', iso_639_1: null, width: 3840, vote_average: 9 },
-        { file_path: '/en.jpg', iso_639_1: 'en', width: 1920, vote_average: 5 },
-        { file_path: '/ru_small.jpg', iso_639_1: 'ru', width: 500, vote_average: 9 },
-        { file_path: '/ru.jpg', iso_639_1: 'ru', width: 1920, vote_average: 1 },
-        { file_path: '/tr.jpg', iso_639_1: 'tr', width: 1920, vote_average: 8 }] };
-    t('кадр: с русским названием', H._pickArt(imgs, { original_language: 'tr' }) === '/ru.jpg');
-    t('кадр: нет русского — английский', H._pickArt({ backdrops: imgs.backdrops.filter(b => b.iso_639_1 !== 'ru') }, { original_language: 'tr' }) === '/en.jpg');
-    t('кадр: турецкий сериал — турецкое название', H._pickArt({ backdrops: imgs.backdrops.filter(b => b.iso_639_1 === 'tr' || !b.iso_639_1) }, { original_language: 'tr' }) === '/tr.jpg');
-    t('кадр: без надписей — кадр карточки', H._pickArt({ backdrops: [{ file_path: '/plain.jpg', iso_639_1: null, width: 3840 }] }, { backdrop_path: '/card.jpg' }) === '/card.jpg');
-    t('кадр: ничего нет', H._pickArt({ backdrops: [] }, {}) === '' && H._pickArt(null, {}) === '');
+    // ряды Lampa для панели не отправляем (служба превью стёрла бы значок Lampa); другие app control — как есть
+    const store = { bs_hub_art: '{"tv:1":{"p":"/x.jpg","t":1}}', bs_hub_turk: '{}', bs_hub_sent: '1', bs_hub_mode: 'off', bs_hub_mode_v: '2' };
+    const calls = [];
+    const app = { launchAppControl(ctrl, id) { calls.push(ctrl.operation); } };
+    const ctx = { window: {}, console: { log() {} }, JSON, tizen: { application: app } };
+    ctx.window = ctx; ctx.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+    vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bshub.js'), 'utf8') + ';this.M=BSHub;', ctx);
+    const H = ctx.M;
+    app.launchAppControl({ operation: 'http://tizen.org/appcontrol/operation/pick', data: [{ key: 'caller', value: ['ForegroundApp', '{"sections":[]}'] }] }, 'x.service');
+    app.launchAppControl({ operation: 'http://tizen.org/appcontrol/operation/view', data: [] }, 'x.other');
+    t('панель ТВ: ряд Lampa для службы превью не уходит, другие запуски — как есть', calls.join() === 'http://tizen.org/appcontrol/operation/view');
+    t('панель ТВ: старые данные рядов стёрты один раз', !('bs_hub_art' in store) && !('bs_hub_turk' in store) && !('bs_hub_sent' in store) && store.bs_hub_mode_v === '3');
+    t('панель ТВ: start и push на месте (их зовут loader.js и bscontinue.js)', typeof H.start === 'function' && typeof H.push === 'function' && H.start() === undefined && H.push() === undefined);
+    const f1 = app.launchAppControl;
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'bshub.js'), 'utf8') + ';this.M=BSHub;', ctx);
+    t('панель ТВ: файл загружен второй раз — перехват не двойной', app.launchAppControl === f1);
 }
 
 /* ---- bsprobe.js: вердикт потока и поиск серии ---- */
