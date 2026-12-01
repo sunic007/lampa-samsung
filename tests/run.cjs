@@ -4588,6 +4588,14 @@ async function serviceTests() {
         const O2 = 'https://image.tmdb.org/t/p/w300/b.jpg'; err(O2); err(O2); err(O2);
         t('Постеры: ядро на оригинале — переходим сразу на nl', F._imgAltUrl(O2) === 'https://nl.imagetmdb.com/t/p/w300/b.jpg');
     }
+    {   // плагин Skaz t.js переприсваивает TMDB.image позже нас — наша обёртка остаётся сверху (2.4.5)
+        const T = { image: (u) => 'https://core/' + u };
+        F._stickyWrap(T, 'image', (u) => u + '#bs');
+        T.image = function (u) { return 'https://imagetmdb.cubnotrip.top/' + u; };
+        t('Постеры: чужое присваивание TMDB.image не снимает нашу обёртку', T.image('t/p/a.jpg') === 'https://imagetmdb.cubnotrip.top/t/p/a.jpg#bs' && T.image.__bs === true);
+        T.image = T.image;
+        t('Постеры: присваивание самой обёртки не зацикливает', T.image('x') === 'https://imagetmdb.cubnotrip.top/x#bs');
+    }
     t('IPTV: разбор — разделы по каналам, последний #EXTINF без ссылки тоже в списке',
         p.playlist.channels.length === 3 && p.playlist.channels[2].url === undefined &&
         p.playlist.menu.some(m => m.name === 'Uzbekistan' && m.count === 2) && p.playlist.menu.some(m => m.name === 'Новости' && m.count === 1));

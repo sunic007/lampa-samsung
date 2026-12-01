@@ -1113,14 +1113,27 @@ var BSFeatures = (function () {
         else tmdbAlt = -1;
         console.log('BS tmdb', tmdbAlt < 0 ? 'запасные не отвечают — снова основной адрес' : 'основной не отвечает — данные TMDB через ' + TMDB_ALT[tmdbAlt]);
     }
+    /* Обёртка, которую не затереть (2.4.5). Плагин Skaz plugins/t.js грузится после нас и просто присваивает
+     * Lampa.TMDB.image/api свои функции с зашитым cubnotrip.top — 01.12.2026 этот домен лёг целиком, а наша обёртка
+     * оказывалась под ним, и постеры не показывались вовсе. Теперь новое присваивание меняет только «внутреннюю»
+     * функцию, а наша остаётся сверху. */
+    function stickyWrap(T, name, conv) {
+        var inner = T[name];
+        var outer = function () { return conv(inner.apply(this, arguments)); };
+        outer.__bs = true;
+        try {
+            Object.defineProperty(T, name, {
+                configurable: true, enumerable: true,
+                get: function () { return outer; },
+                set: function (f) { if (typeof f === 'function' && !f.__bs) inner = f; }
+            });
+        } catch (e) { T[name] = outer; }
+    }
     function installTmdbFallback() {
         var T = Lampa.TMDB;
         if (!T || typeof T.api !== 'function' || T.api.__bs) return;
         try { if (window.location.protocol === 'https:') return; } catch (e) {}
-        var orig = T.api;
-        var wrap = function () { return tmdbAltUrl(orig.apply(this, arguments)); };
-        wrap.__bs = true;
-        T.api = wrap;
+        stickyWrap(T, 'api', tmdbAltUrl);
         Lampa.Listener.follow('request_error', tmdbNetError);
     }
 
@@ -1160,10 +1173,7 @@ var BSFeatures = (function () {
     function installImgFallback() {
         var T = Lampa.TMDB;
         if (!T || typeof T.image !== 'function' || T.image.__bs) return;
-        var orig = T.image;
-        var wrap = function () { return imgAltUrl(orig.apply(this, arguments)); };
-        wrap.__bs = true;
-        T.image = wrap;
+        stickyWrap(T, 'image', imgAltUrl);
         document.addEventListener('error', function (e) {
             var t = e && e.target;
             if (t && t.tagName === 'IMG') imgNetError(t.src);
@@ -1200,6 +1210,6 @@ var BSFeatures = (function () {
 
     return {
         _iptvToggle: iptvToggle, _iptvLists: IPTV_LISTS, _iptvFix: iptvFix, _iptvInstalled: iptvInstalled, _iptvAuto: iptvAuto, _iptvMenuOff: iptvMenuOff, _iptvGroup: iptvGroup, _iptvChannel: iptvChannel, _iptvLook: iptvLook,
-        _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
+        _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _stickyWrap: stickyWrap, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
         start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
 })();
