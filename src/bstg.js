@@ -2355,6 +2355,25 @@ var BSTelegram = (function () {
         return out.filter(function (c) { return muted.indexOf(String(c.id)) < 0; });
     }
 
+    /** Ряд «Новые серии ваших сериалов» на главной (bscontinue.js): серии, о которых уже звонил колокольчик
+     *  (bs_bell_seen, ключи 'ep:<id>:<сезон>:<серия>', свежие первыми), у сериалов, что отслеживаем сейчас (tracked:
+     *  закладки, просмотренные, подписки, без отписанных). Серию уже смотрели на ТВ (bs_resume) или начали в Lampa (CUB) —
+     *  не новость. Без сети: только то, что уже сохранено. → [{card, s, e}], не больше 20. */
+    function homeNews() {
+        var byId = {}, have = {}, out = [];
+        tracked().forEach(function (c) { byId[c.id] = c; });
+        var keys = bellSeen();
+        for (var i = 0; i < keys.length && out.length < 20; i++) {
+            var m = /^ep:(\d+):(\d+):(\d+)$/.exec(String(keys[i]));
+            if (!m || have[m[1]] || !byId[m[1]]) continue;
+            have[m[1]] = 1;                                       // самая свежая серия сериала — первая в списке
+            var s = +m[2], e = +m[3];
+            if (epKnown(s, e, null, watchedEp(m[1])) || lampaSeen(+m[1], s, e)) continue;
+            out.push({ card: byId[m[1]], s: s, e: e });
+        }
+        return out;
+    }
+
     /** Не больше 300 сериалов: самые давние (по at) выбрасываем. */
     function trimSeen(all) {
         var ids = Object.keys(all || {});
@@ -4847,6 +4866,7 @@ var BSTelegram = (function () {
         /** 'own' — свой бот подключён, 'none' — не подключено. */
         state: state, refresh: function () { try { refreshSettings(); } catch (e) {} },
         tvName: tvName,
+        homeNews: homeNews,
         _chatFrom: chatFrom, _isNew: isNew, _nextText: nextText, _isLatest: isLatest, _tokenFrom: tokenFrom, _weekLines: weekLines, _weekKey: weekKey, _caption: resultCaption, _slideButtons: slideButtons, _fnv: fnv, _parseQuery: parseQuery, _fromGemini: fromGemini, _isGeminiKey: isGeminiKey, _rankModels: rankModels, _cleanDevName: cleanDevName, _joinFrom: joinFrom, _shotCaption: shotCaption, _clock: clock, _verNum: verNum, _keyKind: keyKind, _groqPick: groqPick, _oaContent: oaContent, _ongoing: ongoing, _pushCard: pushCard, _tvSubscribe: tvSubscribe, _fromGeminiList: fromGeminiList, _geminiBody: geminiBody, _as: as, _geminiRun: geminiRun, _isDescription: isDescription, _chatFrom2: chatFrom, _onUserPart: onUserPart, _guestTracked: guestTracked, _ownerList: ownerList, _nextAfter: nextAfter, _epKnown: epKnown, _lampaSeen: lampaSeen, _mini: mini, _joinMsg: joinMsg, _join4: { code: join4Code, show: join4Show, topic: join4Topic, hellos: join4Hellos, box: join4Box, open: join4Open, send: join4Send, BASE9: BASE9 }, _joinTopic: joinTopic, _joinShow: joinShow, _joinKeys: joinKeys, _aiForget: aiForget, _relaySet: relaySet, _svcSync: svcSync, _tvLabels: tvLabels, _geminiError: geminiError, _geminiSummary: geminiSummary, _menuRows: menuRows, _typedText: typedText, _typeHere: typeHere, _whenVideoEnds: whenVideoEnds, _onVideoClosed: onVideoClosed, _tvPlaying: tvPlaying, _onVideoStarted: onVideoStarted, _askDuringVideo: askDuringVideo, _stopVideo: stopVideo, _leaderStale: leaderStale, _leaderOnScreen: leaderOnScreen, _watchTick: watchTick, _takeoverRank: takeoverRank, _onBus: onBus, _qualityLine: qualityLine, _waitable: waitable, _qualityName: qualityName, _qualityLow: qualityLow, _lateCommand: lateCommand, _botDesc: function (l, s) { return [botDesc(l || 'ru', s), botShort(l || 'ru', s)]; }, _newsSeen: newsSeen, _newsDue: newsDue, _newsPkgFlag: newsPkgFlag, _shotsMigrate: shotsMigrate, _onShot: onShot, _onConflict: onConflict, _cubCards: cubCards, _commands: commands('ru'), _commandsFor: commands, _L: L, _plainOf: plainOf, _isWord: isWord, _kbWords: KB_WORDS, _help: helpText, _tmdbLang: tmdbLang, _tmdbGet: tmdbGet, _blockParse: blockParse, _blockReset: function () { blockIds = null; blockAt = 0; }, _crypt: Crypt, _busOpen: busOpen, _busKey: busKey, _inviteCode: inviteCode, _inviteReset: inviteReset, _active: active, _handle: handle, _tmp: tmp, _sent: sent, _delTick: delTick, _noteServerTime: noteServerTime, _serverNow: serverNow,
         _call: call, _check: check, _remind: remind, _joinCode: joinCode, _randomTopic: randomTopic,
         _busTopic: busTopic, _svc: svc, _svcKey: function (k) { if (window.BS_TEST_HOOKS !== true) return undefined; if (typeof k === 'string') svcKey = k; return svcKey; },

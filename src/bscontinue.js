@@ -13,8 +13,9 @@
  *  то место, что свежее (наше или Lampa/CUB), досмотренную в Lampa серию считаем досмотренной; нет timeline у
  *  плеера — пишем место в Lampa сами (Timeline.update). Нет API (старая Lampa) — только наша память.
  *
- *  Своего ряда на главной Lampa нет (1.7.0–1.7.11 был «Продолжить с места» — дублировал родной «Продолжить просмотр»
- *  Lampa; убран в 1.7.12): продолжение — плитками панели ТВ (bshub.js).
+ *  Ряды на главной (Lampa.ContentRows ядра 3.x): «Продолжить с места» и «Новые серии ваших сериалов» — см.
+ *  «ряды на главной» ниже. (1.7.0–1.7.11 был свой ряд «Продолжить с места» в обход API — дублировал родной ряд Lampa,
+ *  убран в 1.7.12; теперь в нём и фильмы, ОК продолжает с места.) Продолжение — ещё и плитками панели ТВ (bshub.js).
  *  Панель ТВ (Smart Hub) — bshub.js: берёт отсюда hubItems(); нажатие плитки (bs_resume в action_data) ловит noteResume.
  *  Новые серии: для досмотренных до конца сериалов раз в 12 часов спрашиваем TMDB о последней вышедшей серии; вышла
  *  новая — метка «Новая серия» на карточке и тихое уведомление при запуске (один раз на серию).
@@ -457,6 +458,114 @@ var BSContinue = (function () {
         });
     }
 
+    /* ---------- ряды на главной Lampa (Lampa.ContentRows, ядро 3.x) ---------- */
+    /* Два ряда наверху главной: «Продолжить с места» (наши записи bs_resume — фильмы и сериалы, ОК продолжает, как плитка
+     * панели ТВ) и «Новые серии ваших сериалов» (досмотренный сериал, у которого вышла серия, — r.news из checkNews; и
+     * сериалы из закладок и подписок, о которых звонил колокольчик, — BSTelegram.homeNews). Только сохранённые данные:
+     * ни одного запроса при запуске (постеры грузит сама Lampa, как у любой карточки). Нет записей — ряда нет. Выключить —
+     * «Sunic Apps → Интерфейс → Ряды на главной» (bs_home_rows). Нет ContentRows (старая Lampa) — ничего не делаем.
+     * Название не «Продолжить просмотр»: так называется родной ряд Lampa (только сериалы из истории) — он идёт следом.
+     * Ряды регистрируем как можно раньше (early ниже): главная строится до appready, позже — ряд появился бы только со
+     * второго открытия главной. */
+    var ROW_CONT = 'Продолжить с места', ROW_NEWS = 'Новые серии ваших сериалов', ROWS_MAX = 20;
+    function epKey(s, e) { return (s | 0) * 10000 + (e | 0); }
+
+    /** Карточка для ряда: поля карточки TMDB, подпись bs_label (вместо года) и ОК — своё (enter). */
+    function rowCard(card, label, enter) {
+        var c = slim(card);
+        if (!c.title && c.name) c.title = c.name;              // Lampa пишет под постером card.title
+        c.bs_label = label;
+        c.params = { emit: {
+            onlyEnter: enter,
+            onCreate: function () {
+                try {
+                    var h = this.html && (this.html[0] || this.html), age = h && h.querySelector ? h.querySelector('.card__age') : null;
+                    if (!h || !h.querySelector) return;
+                    if (!age) { age = document.createElement('div'); age.className = 'card__age'; h.appendChild(age); }
+                    age.textContent = label;
+                } catch (e) {}
+            }
+        } };
+        return c;
+    }
+    function openCard(card) {
+        var c = slim(card);
+        try { Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: isTv(c) ? 'tv' : 'movie', card: c, source: c.source || 'tmdb' }); } catch (e) { log('push', e.message); }
+    }
+    /** Новые серии: [{card, s, e}] — наши записи с r.news (новую серию ещё не начали), потом колокольчик bstg. */
+    function newsList() {
+        var out = [], have = {};
+        var add = function (card, s, e) {
+            if (!card || !(card.id > 0) || have[card.id] || out.length >= ROWS_MAX) return;
+            have[card.id] = 1;
+            out.push({ card: card, s: s, e: e });
+        };
+        load().forEach(function (r) {
+            if (!r.news || !isTv(r.card) || epKey(r.s, r.e) >= epKey(r.news.s, r.news.e)) return;
+            var tl = lampaView(r.card, r.news.s, r.news.e);
+            if (tl && (tl.percent > 0 || tl.time > 0)) return;  // новую серию уже начали в Lampa (CUB)
+            add(r.card, r.news.s, r.news.e);
+        });
+        try { if (window.BSTelegram && typeof BSTelegram.homeNews === 'function') (BSTelegram.homeNews() || []).forEach(function (x) { if (x) add(x.card, x.s | 0, x.e | 0); }); } catch (e) { log('новые серии', e.message); }
+        return out;
+    }
+    function homeNews() {
+        return newsList().map(function (x) {
+            return rowCard(x.card, 'Новая серия S' + x.s + ' E' + x.e, function () { openCard(x.card); });
+        });
+    }
+    function homeContinue(skip) {
+        skip = skip || {};
+        return load().filter(function (r) { return !skip[r.card.id] || !isTv(r.card); }).slice(0, ROWS_MAX).map(function (r) {
+            return rowCard(r.card, label(r), function () { resume(r); });
+        });
+    }
+    function rowCall(build) {
+        return function (params, screen) {
+            if (!on('bs_home_rows', true) || screen !== 'main') return;
+            var list = [];
+            try { list = build(); } catch (e) { log('ряд', e.message); }
+            if (!list.length) return;
+            return function (call) { call({ results: list, title: list.title }); };
+        };
+    }
+    var rowsAdded = false;
+    /** Зарегистрировать ряды в Lampa.ContentRows. true — есть (или уже были), false — API нет. */
+    function homeRows() {
+        if (rowsAdded) return true;
+        var CR = window.Lampa && Lampa.ContentRows;
+        if (!CR || typeof CR.add !== 'function') return false;
+        var cont = function () {
+            var skip = {};
+            newsList().forEach(function (x) { skip[x.card.id] = 1; });   // сериал с новой серией — в своём ряду
+            var l = homeContinue(skip); l.title = ROW_CONT; return l;
+        };
+        var news = function () { var l = homeNews(); l.title = ROW_NEWS; return l; };
+        // Lampa вставляет ряды по очереди регистрации: новые серии на 0, затем «Продолжить» на 0 — выше них;
+        // «Продолжить» пуст — новые серии всё равно первые
+        CR.add({ name: 'bs_home_news', title: ROW_NEWS, index: 0, screen: ['main'], call: rowCall(news) });
+        CR.add({ name: 'bs_home_continue', title: ROW_CONT, index: 0, screen: ['main'], call: rowCall(cont) });
+        rowsAdded = true;
+        return true;
+    }
+    /* Когда регистрировать: после рядов самой Lampa (она добавляет свои в startApp; ряды идут по очереди регистрации,
+     * и наш index 0 должен вставляться последним, иначе её ряд с index 1 встал бы между нашими) и до того, как
+     * строится главная (Activity.init откладывает её на 500 мс после appready). Поэтому — на событии Lampa 'app' ready
+     * (оно идёт сразу за window.appready = true); Lampa уже готова — сразу. */
+    (function early() {
+        var t0 = Date.now(), heard = false, timer = setInterval(function () {
+            var stop = false;
+            try {
+                if (window.appready) stop = homeRows() || true;
+                else if (!heard && window.Lampa && Lampa.Listener && typeof Lampa.Listener.follow === 'function') {
+                    heard = true;
+                    Lampa.Listener.follow('app', function (e) { if (e && e.type === 'ready') { try { homeRows(); } catch (x) {} } });
+                }
+            } catch (e) { stop = true; }
+            if (stop || Date.now() - t0 > 120000) clearInterval(timer);
+        }, 100);
+    })();
+
     /* ---------- новые серии ---------- */
 
     /** Вышла ли серия новее досмотренной: last — {season_number, episode_number, air_date} из TMDB. */
@@ -509,6 +618,12 @@ var BSContinue = (function () {
         });
         Lampa.SettingsApi.addParam({
             component: 'bs_update',
+            param: { name: 'bs_home_rows', type: 'trigger', 'default': true },
+            field: { name: 'Ряды на главной', description: '«Продолжить с места» и новые серии ваших сериалов — первыми на главной' },
+            onChange: function (v) { lsSet('bs_home_rows', String(v === true || v === 'true')); }
+        });
+        Lampa.SettingsApi.addParam({
+            component: 'bs_update',
             param: { name: 'bs_ru_auto', type: 'trigger', 'default': true },
             field: { name: 'Фильм — сразу по-русски', description: 'В русской озвучке, без выбора' },
             onChange: function (v) { lsSet('bs_ru_auto', String(v === true || v === 'true')); }
@@ -524,6 +639,7 @@ var BSContinue = (function () {
     function start() {
         try { addSettings(); } catch (e) {}
         try { hookPush(); } catch (e) { log('hook', e.message); }
+        try { homeRows(); } catch (e) { log('ряды', e.message); }
         try {
             Lampa.Player.listener.follow('start', onStart);
             Lampa.Player.listener.follow('destroy', onStop);
@@ -544,6 +660,6 @@ var BSContinue = (function () {
         return (r.s | 0) === (s | 0) && (r.e | 0) === (e | 0) ? r : null;
     }
 
-    return { start: start, onDraw: onDraw, _ruScore: ruScore, _pickRu: pickRu, resume: resume, last: last, _record: record, _load: load, _label: label, _newer: newer, hubItems: hubItems, _targetEpisode: targetEpisode, _autoResume: autoResume, _sourceScreen: lampacScreen,
+    return { start: start, onDraw: onDraw, homeRows: homeRows, _homeContinue: homeContinue, _homeNews: homeNews, _ruScore: ruScore, _pickRu: pickRu, resume: resume, last: last, _record: record, _load: load, _label: label, _newer: newer, hubItems: hubItems, _targetEpisode: targetEpisode, _autoResume: autoResume, _sourceScreen: lampacScreen,
         _pickLater: pickLater, _mergeTimeline: mergeTimeline, _lampaKey: lampaKey, _lampaView: lampaView, _lampaSave: lampaSave, _onStart: onStart, _onTime: onTime, _onStop: onStop };
 })();
