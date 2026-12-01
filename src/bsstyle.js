@@ -5,7 +5,9 @@
  *  Что видит человек (все три стиля):
  *   — сверху крупная афиша «Рекомендуем» — популярное за неделю (TMDB trending/all/week); листается только по пульту
  *     (вправо с последней кнопки) или раз в 15 с, пока экран виден. В «Кинозале» и «Витрине», пока человек листает
- *     ряды, афиша показывает карточку в фокусе;
+ *     ряды, афиша показывает карточку в фокусе; в «Кинозале» с карточки вверх на кнопки афиша остаётся на ней («Смотреть»,
+ *     «Подробнее», «Позже» — для неё), вправо с последней кнопки — снова «Рекомендуем»;
+ *   — ряд в фокусе — сразу под афишей (без пустой полосы); карточка в фокусе растёт вниз, не на название ряда;
  *   — первые ряды: «Рекомендуем вам» (TMDB recommendations по 1–3 последним фильмам из истории и закладок Lampa; у нового
  *     человека — популярное, TMDB movie/popular) и «Новинки месяца» (фильмы, вышедшие за 30 дней, по популярности); дальше —
  *     ряды самой Lampa как есть. Пустых рядов и пустой афиши не бывает: нет ответа — запасной список или ряда нет;
@@ -633,7 +635,9 @@ var BSStyle = (function () {
                 link: comp,
                 toggle: function () {
                     checkTabs();
-                    if (h.featured.length && h.mode !== 'featured') feature(h.fi, false);   // на афише — снова «Рекомендуем»
+                    // Кинозал: вверх с карточки — афиша остаётся на ней («Смотреть», «Подробнее», «Позже» — для неё);
+                    // Подборки и Витрина (на панели только разделы) — снова «Рекомендуем»
+                    if (h.featured.length && h.mode !== 'featured' && !keepCard()) feature(h.fi, false);
                     C.collectionSet(h.panel);
                     var last = h.lastPanel && !$(h.lastPanel).hasClass('hide') ? h.lastPanel : null;
                     if (!last && style !== 'vitrina') last = $(h.panel).find('.bs-hero__btn').first()[0];
@@ -645,13 +649,17 @@ var BSStyle = (function () {
                 left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu'); },
                 right: function () {
                     if (Navigator.canmove('right')) return Navigator.move('right');
-                    if (h.featured.length > 1 && $(h.lastPanel).hasClass('bs-hero__btn')) feature(h.fi + 1, false);   // следующая афиша
+                    if (!$(h.lastPanel).hasClass('bs-hero__btn')) return;
+                    if (h.mode !== 'featured') feature(h.fi, false);              // с карточки — снова «Рекомендуем»
+                    else if (h.featured.length > 1) feature(h.fi + 1, false);     // следующая афиша
                 },
                 back: function () { comp.emit('back'); }   // как «Назад» на рядах главной
             });
             C.toggle(PANEL_CTRL);
             return true;
         }
+        /** Афиша на карточке из рядов и на панели есть кнопки для неё — только Кинозал. */
+        function keepCard() { return style === 'kinozal' && h.mode === 'focus' && !!h.data; }
         function toRows() {
             var it = comp.items && comp.items[comp.active || 0];
             if (it && fn(it, 'toggle')) it.toggle(); else Lampa.Controller.toggle('content');
@@ -869,6 +877,10 @@ var BSStyle = (function () {
     var CSS = [
         '.bs-home{position:relative;z-index:0}',
         '.bs-home>.scroll{position:relative;z-index:1}',
+        // ряд в фокусе — сразу под панелью: у прокрутки главной Lampa сверху отступ 2,5em и маска-затухание — под афишей
+        // это пустая полоса; оставляем отступ .8em и затухание только снизу (маска — не blur, слабым ТВ по силам)
+        '.bs-home>.scroll>.scroll__content{padding-top:.8em}',
+        '.bs-home>.scroll.scroll--mask{-webkit-mask-image:-webkit-linear-gradient(top,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%);mask-image:linear-gradient(to bottom,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%)}',
         '.bs-home__ground{position:absolute;top:-8em;left:-16em;right:0;bottom:0;z-index:-1;overflow:hidden}',
         '.bs-home__panel{position:relative;z-index:1}',
         '.bs-hero{position:relative;overflow:hidden}',
@@ -890,13 +902,17 @@ var BSStyle = (function () {
         '.bs-tabs__box{display:-webkit-box;display:-webkit-flex;display:flex}',
         '.bs-tab{padding:.5em 1.3em;margin-right:.35em;border-radius:2em;font-weight:600;white-space:nowrap}',
         '.bs-home .card--wide .card__promo-text{display:none}',
+        // карточка в фокусе растёт только вниз и в стороны: если её увеличивает тема или плагин (на ТВ — до 1,2), край и
+        // рамка не наезжают на название ряда над ней
+        '.bs-home .card.focus,.bs-home .card.hover,.bs-home .card.focus .card__view,.bs-home .card.hover .card__view{-webkit-transform-origin:50% 0 !important;transform-origin:50% 0 !important}',
 
         /* Кинозал: тёмный зал, крупная афиша, широкие кадры, акцент янтарный */
         '.bs-home--kinozal .bs-home__ground{background:#0B0B0E}',
         '.bs-home--kinozal .bs-hero{height:20em}',
         '.bs-home--kinozal .bs-hero__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:-webkit-linear-gradient(left,#0B0B0E 0%,rgba(11,11,14,.6) 30%,rgba(11,11,14,0) 65%);background:linear-gradient(90deg,#0B0B0E 0%,rgba(11,11,14,.6) 30%,rgba(11,11,14,0) 65%)}',
         '.bs-home--kinozal .bs-hero__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:35%;background:-webkit-linear-gradient(bottom,#0B0B0E,rgba(11,11,14,0));background:linear-gradient(0deg,#0B0B0E,rgba(11,11,14,0))}',
-        '.bs-home--kinozal .bs-hero__info{position:absolute;left:1.5em;top:1.2em;width:30em;color:#F4F1EA}',
+        // текст афиши прижат к низу: короче он (одна строка названия, без подписи) — свободно сверху, на кадре, а не над рядами
+        '.bs-home--kinozal .bs-hero__info{position:absolute;left:1.5em;bottom:1.2em;width:30em;color:#F4F1EA}',
         '.bs-home--kinozal .bs-hero__label{color:#0B0B0E;background:#F2A93B;display:inline-block;padding:.2em .6em;border-radius:.3em}',
         '.bs-home--kinozal .bs-hero__meta{color:#F2A93B;margin-bottom:.6em}',
         '.bs-home--kinozal .bs-hero__title{font-size:2.7em;margin-bottom:.25em}',
@@ -949,7 +965,7 @@ var BSStyle = (function () {
         '.bs-home--vitrina .card--wide .card__promo-title{font-size:1.2em}',
         '.bs-home--vitrina .card .card__view{-webkit-transition:-webkit-transform .2s;transition:transform .2s;-webkit-transform-origin:50% 50%;transform-origin:50% 50%}',
         '.bs-home--vitrina .card--wide.focus .card__view{-webkit-transform:translateY(-.25em) scale(1.05);transform:translateY(-.25em) scale(1.05)}',
-        '.bs-home--vitrina .items-line__head{margin-bottom:.5em}',
+        '.bs-home--vitrina .items-line__head{margin-bottom:1.1em}',   // место для подъёма карточки в фокусе
         '.bs-home--vitrina .bs-hero__info{text-shadow:0 .08em .4em rgba(0,0,0,.55)}',
         '.bs-home--vitrina .items-line__title{font-size:1.15em;color:#DDE3EA}'
     ].join('\n');
