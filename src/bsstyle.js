@@ -38,8 +38,9 @@
  */
 var BSStyle = (function () {
     var KEY = 'bs_home_style';
-    var STYLES = { lampa: 'Как в Lampa', kinozal: 'Кинозал', podborki: 'Подборки', vitrina: 'Витрина' };
-    var ORDER = ['lampa', 'kinozal', 'podborki', 'vitrina'];
+    var STYLES = { lampa: 'Как в Lampa', kinozal: 'Кинозал', podborki: 'Подборки', vitrina: 'Витрина', stream: 'Стрим (как Netflix)' };
+    var ORDER = ['lampa', 'kinozal', 'podborki', 'vitrina', 'stream'];
+    var STREAM = 'stream';      // «Стрим» — свой модуль bsstream.js: стили этого модуля выключены, вид ведёт BSStream
     var CSS_ID = 'bs-style-css', PANEL_CTRL = 'bs_home_panel', IMG_DELAY = 300, ROTATE_MS = 15000;
     var CONT_COMP = 'bs_continue', CONT_TITLE = 'Продолжить просмотр', CONT_EMPTY = 'Здесь появятся фильмы, которые вы начали смотреть';
 
@@ -94,8 +95,20 @@ var BSStyle = (function () {
     }
     function removeCss() { var s = document.getElementById(CSS_ID); if (s && s.parentNode) s.parentNode.removeChild(s); }
 
+    /** «Стрим» (bsstream.js) включить / выключить. true — включён. */
+    function stream(on) {
+        try {
+            if (!window.BSStream) return false;
+            if (on) return !!BSStream.enable();
+            BSStream.disable();
+        } catch (e) { log('стрим', e && e.message); }
+        return false;
+    }
+    function streamOn() { try { return !!(window.BSStream && BSStream.on()); } catch (e) { return false; } }
+
     /** Включить стиль: класс на body, стили и один слушатель 'activity'. false — не получилось (вид Lampa). */
     function install(style) {
+        if (style === STREAM) { uninstall(); return stream(true); }
         if (style === 'lampa' || !STYLES.hasOwnProperty(style)) { uninstall(); return false; }
         if (state.failed) return false;
         var miss = missing();
@@ -809,12 +822,12 @@ var BSStyle = (function () {
         var L = window.Lampa;
         if (state.rebuild || !L || !L.Controller || !L.Controller.listener || !fn(L.Controller.listener, 'follow')) return;
         state.rebuild = function (e) {
-            if (!e || ['content', 'head', 'menu', 'items_line', PANEL_CTRL].indexOf(e.name) < 0) return;
+            if (!e || ['content', 'head', 'menu', 'items_line', PANEL_CTRL, 'bs_stream_bill'].indexOf(e.name) < 0) return;
             var a = null;
             try { a = Lampa.Activity.active(); } catch (x) {}
             if (!a || a.component !== 'main') return;
             var built = (a.activity && a.activity.component && a.activity.component.__bsStyle) || 'lampa';
-            var want = state.on ? state.style : 'lampa';
+            var want = state.on ? state.style : streamOn() ? STREAM : 'lampa';
             try { Lampa.Controller.listener.remove('toggle', state.rebuild); } catch (x) {}
             state.rebuild = null;
             if (built === want) return;
@@ -827,6 +840,7 @@ var BSStyle = (function () {
     function apply(style) {
         if (!STYLES.hasOwnProperty(style)) style = 'lampa';
         state.failed = false;
+        if (style !== STREAM) stream(false);
         if (style === 'lampa') uninstall();
         else if (install(style)) extras();
         scheduleRebuild();
@@ -974,5 +988,6 @@ var BSStyle = (function () {
         _state: state, _install: install, _uninstall: uninstall, _extras: extras, _decorate: decorate, _homeModule: homeModule,
         _info: info, _widen: widen, _target: target, _missing: missing, _onActivity: onActivity, _recRow: recRow, _newRow: newRow,
         _trending: trending, _seeds: seeds, _cacheGet: cacheGet, _slim: slim, _rowCall: rowCall, _continueComponent: continueComponent,
-        _registerContinue: registerContinue, _menuButton: menuButton, _css: function () { return CSS; } };
+        _registerContinue: registerContinue, _menuButton: menuButton, _css: function () { return CSS; },
+        _list: list, _day: day, _watchFor: watchFor };
 })();

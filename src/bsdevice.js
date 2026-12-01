@@ -7,7 +7,9 @@
  *  - tv():         телевизор или приставка, которыми управляют пультом (Samsung, LG webOS, Android TV, Fire TV, VIDAA…):
  *    «пульт», цветные кнопки;
  *  - tvPlayer():   играет плеер ТВ Samsung (AVPlay) — буфер, быстрый старт;
- *  - kind():       'samsung-app' | 'tv' | 'android' | 'browser' — для отчёта и журнала.
+ *  - kind():       'samsung-app' | 'tv' | 'android' | 'browser' — для отчёта и журнала;
+ *  - voice():      можно сказать запрос голосом (Web Speech API в браузере / WebView). Приложение на ТВ Samsung — нет:
+ *    голос Samsung (webapis.voiceinteraction) только для партнёров — там голос даёт клавиатура ТВ.
  * Всё считается при вызове: Android-плагин ставит BS_ANDROID до запуска модулей, игрок меняется в настройках Lampa.
  */
 var BSDevice = (function () {
@@ -27,5 +29,10 @@ var BSDevice = (function () {
     }
     function kind() { return samsungApp() ? 'samsung-app' : tv() ? 'tv' : window.BS_ANDROID ? 'android' : 'browser'; }
 
-    return { samsungApp: samsungApp, samsung: samsung, tv: tv, tvPlayer: tvPlayer, kind: kind };
+    function voice() {
+        if (samsungApp()) return false;
+        try { return typeof (window.SpeechRecognition || window.webkitSpeechRecognition) === 'function'; } catch (e) { return false; }
+    }
+
+    return { samsungApp: samsungApp, samsung: samsung, tv: tv, tvPlayer: tvPlayer, kind: kind, voice: voice };
 })();
