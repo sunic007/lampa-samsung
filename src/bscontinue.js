@@ -439,7 +439,7 @@ var BSContinue = (function () {
         var t0 = Date.now(), timer = setInterval(function () {
             try { if (window.start_deep_link) noteResume(window.start_deep_link); } catch (e) {}
             if (window.appready || Date.now() - t0 > 120000) clearInterval(timer);
-        }, 50);
+        }, 250);                                                // start_deep_link Lampa не стирает — 4 раза в секунду хватает
     })();
 
     /* ---------- для панели ТВ (bshub.js) ---------- */
