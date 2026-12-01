@@ -44,6 +44,9 @@ if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) { http_response_code(503); exit(
 if (is_file($cache) && filesize($cache) > 50) { readfile($cache); exit; }    // пока ждали замок, сверил другой запрос
 $body = fetch_url('http://lampa.byskaz.ru/lampa-main/app.min.js?t=' . $h, 25);
 if ($body === null || strlen($body) < 100000) { http_response_code(502); exit('{"ok":false,"error":"fetch"}'); }
+// сборка пишет свой hash в тело (экран «О приложении»). Пока мы качали, byskaz мог выложить новую сборку — тогда
+// её sha256 лёг бы под старым h; такой ответ не сохраняем (ревью 2026-12-01, L23)
+if (strpos($body, $h) === false) { http_response_code(409); exit('{"ok":false,"error":"changed"}'); }
 $out = json_encode(['ok' => true, 'hash' => $h, 'sha256' => hash('sha256', $body), 'size' => strlen($body)]);
 @file_put_contents($cache, $out);
 $old = array_values(array_filter(glob($dir . '/verify-*.json') ?: [], function ($f) { return preg_match('/verify-[0-9a-f]{32}\.json$/', $f); }));

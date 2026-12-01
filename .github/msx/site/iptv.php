@@ -35,9 +35,15 @@ $LISTS = [
 $l = is_string($_GET['l'] ?? '') ? ($_GET['l'] ?? '') : '';
 if (!isset($LISTS[$l])) { http_response_code(404); exit; }
 
+/* Общий срок на все источники одного запроса — 25 с: три адреса по 20 с не влезали в 30 с PHP (ревью 2026-12-01, L23). */
+const BUDGET = 25;
+$GLOBALS['deadline'] = time() + BUDGET;
+
 function fetch_upstream($url) {
+    $left = $GLOBALS['deadline'] - time();
+    if ($left < 3) return null;                          // срок вышел — дальше не ждём
     $h = curl_init($url);
-    curl_setopt_array($h, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CONNECTTIMEOUT => 5,
+    curl_setopt_array($h, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => min(20, $left), CURLOPT_CONNECTTIMEOUT => min(5, $left),
         CURLOPT_FOLLOWLOCATION => true, CURLOPT_USERAGENT => 'sunic.stream mirror']);
     $b = curl_exec($h);
     $code = curl_getinfo($h, CURLINFO_HTTP_CODE);
@@ -140,8 +146,15 @@ if (!is_file($cache) || time() - filemtime($cache) >= LIFE) {
     @mkdir($dir, 0755, true);
     $lock = @fopen($base . '.lock', 'c');
     if (!is_file($cache)) {
-        // копии нет совсем — ждём того, кто уже качает (или качаем сами)
-        if ($lock && flock($lock, LOCK_EX)) {
+        // копии нет совсем: качаем сами под замком; если качает другой — не висим в очереди (каждый ждал бы до
+        // минуты и держал процесс PHP), а сразу просим повторить через несколько секунд
+        if ($lock && !flock($lock, LOCK_EX | LOCK_NB)) {
+            @fclose($lock);
+            header('Retry-After: 5');
+            http_response_code(503);
+            exit;
+        }
+        if ($lock) {
             clearstatcache();
             if (!is_file($cache)) {
                 $b = fetch_list($l, $LISTS[$l]);
@@ -217,6 +230,7 @@ if ($refresh) {
     elseif (function_exists('lsapi_finish_request')) lsapi_finish_request();
     elseif (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
     else { while (ob_get_level() > 0) { if (!@ob_end_flush()) break; } @flush(); }
+    $GLOBALS['deadline'] = time() + BUDGET;              // ответ ушёл — свой срок на обновление
     $b = fetch_list($l, $LISTS[$l]);
     if ($b !== null) {
         if (!store($base, $b)) @touch($cache);           // не записалось — старый ещё 6 часов
