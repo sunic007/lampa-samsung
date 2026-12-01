@@ -4567,6 +4567,30 @@ async function serviceTests() {
         /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 14 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
+/* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
+{
+    const src = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    const fn = src.slice(src.indexOf('var BS_START_VITAL'), src.indexOf('var bsReadyTimer'));
+    const run = (fails, remote) => {
+        const ls = {}, later = [];
+        const ctx = { window: { BS_REMOTE_VERSION: remote, localStorage: { setItem: (k, v) => { ls[k] = String(v); } } }, console: { log() {} }, setTimeout: f => later.push(f) };
+        vm.createContext(ctx); vm.runInContext(fn + ';this.r = bsStartFailed(' + JSON.stringify(fails) + ');', ctx);
+        const first = ls.bs_upd_try; delete ls.bs_upd_try;              // update.js снял метку, когда Lampa поднялась
+        later.forEach(f => f());
+        return { r: ctx.r, first, ls, fails: ctx.window.BS_START_FAILS };
+    };
+    let x = run(['BS player'], '2.4.7');
+    t('старт: упал bsplayer на версии с GitHub — метка попытки остаётся (версия станет плохой)', x.r === true && x.first === '2.4.7' && x.ls.bs_upd_try === '2.4.7' && x.fails.join() === 'BS player');
+    x = run(['BS hub'], '2.4.7');
+    t('старт: упал неважный модуль — версия годится, только в журнал', x.r === false && !x.ls.bs_upd_try);
+    x = run(['BS sources'], undefined);
+    t('старт: модули из пакета — откатываться некуда, метку не ставим', x.r === false && !x.ls.bs_upd_try);
+    x = run([], '2.4.7');
+    t('старт: всё запустилось — ничего', x.r === false && !x.ls.bs_upd_try && x.fails.length === 0);
+    const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
+    t('старт: упавшие шаги считаются и разбираются после всех', /catch \(e\) \{ console\.log\(steps\[i\]\[0\], e\); fails\.push\(steps\[i\]\[0\]\); \}/.test(ready) && /bsStartFailed\(fails\)/.test(ready) &&
+        JSON.parse(src.match(/var BS_START_VITAL = (\[[^\]]*\])/)[1].replace(/'/g, '"')).every(n => ready.indexOf("['" + n + "'") >= 0));
+}
 /* ---- bsfeatures.js: IPTV — зеркало каталогов, подсадка списка, запасные адреса ---- */
 {
     let saved = [{ id: 'mine', custom: true, url: 'http://x/my.m3u', name: 'Мой' }];

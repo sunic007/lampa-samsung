@@ -1400,6 +1400,24 @@ var bsStageTimer = setInterval(function () {
     }
 }, 500);
 
+/* Модули, без которых версия функций не годится: упал их start() — версия с GitHub считается плохой (bs_upd_try
+ * остаётся, следующий запуск — на модулях пакета, как при «Lampa не поднялась»). Раньше хватало того, что поднялась
+ * сама Lampa: например, удалённый bsplayer.js падал в start() на старом ТВ — и такие ТВ жили без функций плеера. */
+var BS_START_VITAL = ['BS features', 'BS player', 'BS fix', 'BS sources', 'BS autoupdate'];
+function bsStartFailed(fails) {
+    window.BS_START_FAILS = fails;
+    if (!fails.length) return false;
+    console.log('BS start', 'не запустились: ' + fails.join(', '));
+    var v = window.BS_REMOTE_VERSION, vital = false;
+    for (var i = 0; i < fails.length; i++) if (BS_START_VITAL.indexOf(fails[i]) >= 0) vital = true;
+    if (!vital || !v) return false;
+    // update.js снимает bs_upd_try, как только Lampa поднялась (раз в 2 с) — ставим и сейчас, и после него
+    var keep = function () { try { window.localStorage.setItem('bs_upd_try', v); } catch (e) {} };
+    keep();
+    setTimeout(keep, 2500);
+    return true;
+}
+
 var bsReadyTimer = setInterval(function () {
     if (!window.appready || !window.Lampa) return;
     clearInterval(bsReadyTimer);
@@ -1429,9 +1447,10 @@ var bsReadyTimer = setInterval(function () {
         ['BS settings flush', function () { bsFlushSettings(); }],
         ['BS autoupdate', function () { bsStartAutoUpdate(); }]
     ];
+    var fails = [];
     (function next(i) {
-        if (i >= steps.length) { setTimeout(bsAnnounce, 2500); return; }
-        try { steps[i][1](); } catch (e) { console.log(steps[i][0], e); }
+        if (i >= steps.length) { bsStartFailed(fails); setTimeout(bsAnnounce, 2500); return; }
+        try { steps[i][1](); } catch (e) { console.log(steps[i][0], e); fails.push(steps[i][0]); }
         setTimeout(function () { next(i + 1); }, 0);
     })(0);
 }, 300);
