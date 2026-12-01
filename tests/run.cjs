@@ -4595,6 +4595,14 @@ async function serviceTests() {
         t('Постеры: чужое присваивание TMDB.image не снимает нашу обёртку', T.image('t/p/a.jpg') === 'https://imagetmdb.cubnotrip.top/t/p/a.jpg#bs' && T.image.__bs === true);
         T.image = T.image;
         t('Постеры: присваивание самой обёртки не зацикливает', T.image('x') === 'https://imagetmdb.cubnotrip.top/x#bs');
+        const old = T.image;
+        T.image = function (u) { return old(u) + '?p2'; };
+        t('Постеры: плагин-обёртка над нашей (зовёт старую) — без бесконечного круга', T.image('y') === 'https://imagetmdb.cubnotrip.top/y?p2#bs');
+        const T2 = { image: (u) => 'core/' + u };
+        F._stickyWrap(T2, 'image', (u) => u + '#bs');
+        const o1 = T2.image; T2.image = (u) => o1(u) + '+a';
+        const o2 = T2.image; T2.image = (u) => o2(u) + '+b';
+        t('Постеры: две плагин-обёртки подряд — вся цепочка, наша поправка один раз', T2.image('z') === 'core/z+a+b#bs');
     }
     t('IPTV: разбор — разделы по каналам, последний #EXTINF без ссылки тоже в списке',
         p.playlist.channels.length === 3 && p.playlist.channels[2].url === undefined &&

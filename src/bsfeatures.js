@@ -1118,14 +1118,26 @@ var BSFeatures = (function () {
      * оказывалась под ним, и постеры не показывались вовсе. Теперь новое присваивание меняет только «внутреннюю»
      * функцию, а наша остаётся сверху. */
     function stickyWrap(T, name, conv) {
-        var inner = T[name];
-        var outer = function () { return conv(inner.apply(this, arguments)); };
+        // Цепочка: [ядро, плагин1, плагин2…]. Плагин часто сохраняет «старую» функцию (а это наша обёртка) и зовёт
+        // её из своей — тогда при повторном входе идём на ступень ниже, а не снова к нему (иначе бесконечный круг).
+        var chain = [T[name]], depth = 0;
+        var outer = function () {
+            var i = chain.length - 1 - depth, r;
+            if (i < 0) i = 0;
+            depth++;
+            try { r = chain[i].apply(this, arguments); } finally { depth--; }
+            return depth ? r : conv(r);
+        };
         outer.__bs = true;
         try {
             Object.defineProperty(T, name, {
                 configurable: true, enumerable: true,
                 get: function () { return outer; },
-                set: function (f) { if (typeof f === 'function' && !f.__bs) inner = f; }
+                set: function (f) {
+                    if (typeof f !== 'function' || f.__bs) return;
+                    chain.push(f);
+                    if (chain.length > 8) chain.splice(1, 1);
+                }
             });
         } catch (e) { T[name] = outer; }
     }

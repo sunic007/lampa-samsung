@@ -19,5 +19,29 @@
   "bsvolume.js",
   "bstv.js",
   "loader.js"
- ]
+ ],
+ "next": {
+  "version": "2.4.6",
+  "files": [
+   "bsdevice.js",
+   "bsreport.js",
+   "skazauto.js",
+   "playerguard.js",
+   "bsfeatures.js",
+   "bsplayer.js",
+   "bsrch.js",
+   "bsprobe.js",
+   "bsfix.js",
+   "bssources.js",
+   "bsmenu.js",
+   "bscontinue.js",
+   "bswatch.js",
+   "bshub.js",
+   "bstg.js",
+   "bsvolume.js",
+   "bstv.js",
+   "loader.js"
+  ],
+  "pct": 0
+ }
 }
