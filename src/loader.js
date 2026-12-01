@@ -37,7 +37,9 @@ var BS_UPD_FORGIVE = 2;
 // заново с телефона. Остальное («кеш и данные» — полный сброс) стирается как раньше.
 // С пакета со службой Tizen сами токен и ключи ИИ лежат в её файле (service/service.js) — очистка localStorage их не
 // трогает; здесь остаются метки «секрет в службе» (bs_tg_svc, bs_ai_svc) — их тоже бережём, иначе бот «отключится».
-var BS_KEEP_ON_CLEAR = /^bs_(upd|tg_|subs$|gemini_|ai_|tv_name$|tv_id$)/;
+// Номер ТВ (bs_uid — корзина поэтапной выкатки) и «Получать новые версии первым» (bs_beta) — тоже: иначе очистка меняла
+// ТВ группу выкатки и снимала у владельца раннюю версию.
+var BS_KEEP_ON_CLEAR = /^bs_(upd|tg_|subs$|gemini_|ai_|tv_name$|tv_id$|uid$|beta$)/;
 function bsKeepUpdatesOnClear(S) {
     var clear = S && S.clear;
     if (!clear || clear.__bs) return;

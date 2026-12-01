@@ -2507,7 +2507,8 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const L = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
     const fn = L.slice(L.indexOf('var BS_KEEP_ON_CLEAR'), L.indexOf('try { bsKeepUpdatesOnClear('));
     const data = { bs_upd: '{"v":"2.0.0"}', bs_upd_ran: '2.0.0', bs_upd_mirror: '1', bs_tg_token: 'x', bs_tg_chat: '1', bs_tg_users: '{}', bs_subs: '[]', bs_gemini_keys: '{}',
-        bs_tv_name: 'Зал', bs_tv_id: 'a1', bs_ai_groq: 'k', bs_tg_svc: '1', bs_ai_svc: '{}', bs_subscribed_x: '1', bs_player_default: '1', menu_always: 'true', online_view: '[]' };
+        bs_tv_name: 'Зал', bs_tv_id: 'a1', bs_ai_groq: 'k', bs_tg_svc: '1', bs_ai_svc: '{}', bs_subscribed_x: '1', bs_player_default: '1', menu_always: 'true', online_view: '[]',
+        bs_uid: '0123456789abcdef', bs_beta: 'true', bs_uid_x: '1', bs_beta_y: '1' };
     function FakeStorage() {}
     FakeStorage.prototype = {
         get length() { return Object.keys(data).length; }, key: i => Object.keys(data)[i], getItem: k => (k in data ? data[k] : null),
@@ -2520,6 +2521,8 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         !('bs_player_default' in data) && !('bs_subscribed_x' in data) && !('menu_always' in data) && !('online_view' in data));
     t('очистка данных: Telegram-бот остаётся подключённым (токен, чат, люди, подписки, ключи ИИ, ТВ)',
         ['bs_tg_token', 'bs_tg_chat', 'bs_tg_users', 'bs_subs', 'bs_gemini_keys', 'bs_ai_groq', 'bs_tv_name', 'bs_tv_id', 'bs_tg_svc', 'bs_ai_svc'].every(k => k in data));
+    t('очистка данных: номер ТВ (группа выкатки) и «Получать новые версии первым» остаются', data.bs_uid === '0123456789abcdef' && data.bs_beta === 'true' &&
+        !('bs_uid_x' in data) && !('bs_beta_y' in data));
     t('очистка данных: перехват ставится один раз', FakeStorage.prototype.clear.__bs === true);
 }
 {
