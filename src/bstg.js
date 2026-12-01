@@ -1596,7 +1596,7 @@ var BSTelegram = (function () {
                     reply(L('👤 ' + name + ' хочет подключиться к Lampa (через QR в поиске).', '👤 ' + name + ' wants to connect to Lampa (via the QR code in search).', "👤 " + name + " Lampa'ga ulanmoqchi (qidiruvdagi QR orqali)."),
                         [[allow(), { text: L('🚫 Отклонить', '🚫 Decline', '🚫 Rad etish'), callback_data: 'ku:' + c }]]);
                 });
-                log('просит подключиться', name);
+                log('просит подключиться гость');                // без имени: журнал уходит в отчёт о проблеме
                 return;
             }
             all[c] = { name: name, at: Date.now(), want: [], subs: [], muted: [], later: [] };
@@ -1608,7 +1608,7 @@ var BSTelegram = (function () {
                 langAskOnce();
             });
             as('', function () { reply(L('👤 Новый пользователь: ' + name + ' (через QR-код в поиске Lampa). У него свои списки и уведомления.', '👤 New user: ' + name + ' (via the QR code in Lampa search). They have their own lists and notifications.', "👤 Yangi foydalanuvchi: " + name + " (Lampa qidiruvidagi QR-kod orqali). Uning o'z ro'yxatlari va bildirishnomalari bor."), [[{ text: L('🚫 Отключить', '🚫 Disconnect', '🚫 Uzish'), callback_data: 'ku:' + c }]]); });
-            log('подключился', name);
+            log('подключился гость');
             return;
         }
         if (!strangerOnce(c)) return;
@@ -2612,7 +2612,7 @@ var BSTelegram = (function () {
         call('getUpdates', { offset: off, timeout: LONG_POLL }, function (updates) {
             polling = false; conflictRetry = false; yieldHold = false;
             if (!isLeader) {
-                isLeader = true; leader = { id: tvId, at: Date.now() }; busHello(false); log('главный ТВ', tvName());
+                isLeader = true; leader = { id: tvId, at: Date.now() }; busHello(false); log('этот ТВ теперь главный');
                 svc.aliveAt = 0;                                     // службе — сразу: этот ТВ теперь главный
                 busSend({ t: 'who', users: true });                  // люди со всех ТВ: вдруг гостя разрешили на другом
             }

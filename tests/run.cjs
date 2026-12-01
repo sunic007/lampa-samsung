@@ -4249,6 +4249,21 @@ async function serviceTests() {
     t('отчёт: вид, модель ТВ, журнал', b.kind === 'video' && b.meta.tv === 'QE55Q60BAU' && /зависание/.test(b.log) && /×2/.test(b.log));
     t('отчёт: в настройках нет токена и чата', !/tg_token|tg_chat|AAHd/.test(b.meta.settings) && !/AAHd/.test(JSON.stringify(b)));
     t('отчёт: id устройства постоянный, не токен', /^[a-z0-9]{16}$/.test(b.device) && R.M._build('other', 'x').device === b.device);
+    {
+        // настройки в отчёте: личное (имя бота, языки по id чатов, id ТВ, список ТВ) и непростые значения — мимо
+        const st = { bs_guard: 'true', bs_fast_start: 'false', bs_src_main: 'z01', bs_tg_bot: 'my_home_bot', bs_tg_lang: '{"2354412":"en"}', bs_uid: 'a1b2c3d4e5f6a7b8',
+            bs_tg_tvs: '{"x":1}', bs_note: 'Иван Петров', bs_volume_max: '80', other: 'x', bs_tg_owner: 'Иван' };
+        const R2 = load('bsreport.js', 'BSReport', st), keys = Object.keys(st);
+        R2.w.localStorage = { getItem: k => (k in st ? st[k] : null), setItem() {}, key: i => keys[i], length: keys.length };
+        const s2 = R2.M._build('other', 'x').meta.settings;
+        t('отчёт: в настройках — простые переключатели', s2 === 'fast_start=false, guard=true, src_main=z01, volume_max=80');
+        t('отчёт: в настройках нет имени бота, языков по чатам, id ТВ, имён', !/my_home_bot|2354412|a1b2c3|Иван|tvs/.test(JSON.stringify(R2.M._build('other', 'x'))));
+    }
+    {
+        // имена гостей в журнал не пишем (журнал уходит в отчёт о проблеме)
+        const src = fs.readFileSync(path.join(SRC, 'bstg.js'), 'utf8');
+        t('бот: в журнале нет имён гостей и ТВ', !/log\('(просит подключиться|подключился)', name\)/.test(src) && !/log\([^)]*tvName\(\)/.test(src));
+    }
     for (let i = 0; i < 300; i++) R.M._add('', ['строка ' + i + ' ' + 'x'.repeat(400)]);
     t('отчёт: журнал ограничен по строкам и длине', R.M._lines().length === 250 && R.M._lines()[249].text.length <= 301);
 }
