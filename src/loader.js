@@ -374,9 +374,13 @@ function bsCoreGet(url, cb, bin, timeout) {
  * byskaz → sha256 здесь → совпало — cb(rec) и запись своей копией. Иначе cb(null, почему, подмена). timeout — на каждый
  * запрос. Старый ТВ без Uint8Array/TextDecoder — cb(null, 'старый ТВ'). */
 function bsCoreCan() { return typeof Uint8Array !== 'undefined' && typeof Int32Array !== 'undefined' && typeof window.TextDecoder !== 'undefined'; }
-function bsCoreFetch(a, cb, timeout) {
+/* total — общий срок на всё (сверка, ядро, стили): не уложились — cb(null, …) сразу, а начатая загрузка доходит фоном и
+ * сохраняется своей копией (следующий запуск поднимет её без сети). */
+function bsCoreFetch(a, cb, timeout, total) {
     if (!bsCoreCan()) return cb(null, 'старый ТВ');
-    var h = a.hash;
+    var h = a.hash, out = cb;
+    cb = function (rec, why, attack) { if (out) { var c = out; out = null; c(rec, why, attack); } };
+    if (total) setTimeout(function () { cb(null, 'сервер не уложился в ' + Math.round(total / 1000) + ' с'); }, total);
     bsCoreGet(BS_VERIFY + h, function (vt) {
         var v = null;
         try { v = JSON.parse(vt || 'null'); } catch (e) {}
@@ -401,6 +405,21 @@ function bsCoreFetch(a, cb, timeout) {
             });
         }, true, timeout);
     }, false, timeout);
+}
+/** Сборка с этим hash не прошла сверку (подмена по дороге?): запоминаем, сутки её не качаем и не ставим. */
+var BS_CORE_SKIP_MS = 86400000;
+function bsCoreMismatch(hash) {
+    try {
+        window.localStorage.setItem('bs_core_mismatch', String(Date.now()));
+        window.localStorage.setItem('bs_core_skip', hash + '|' + Date.now());
+    } catch (e) {}
+}
+function bsCoreSkipped(hash) {
+    var v = null;
+    try { v = window.localStorage.getItem('bs_core_skip'); } catch (e) {}
+    if (!v) return false;
+    var p = v.split('|');
+    return p[0] === hash && Date.now() - (parseInt(p[1], 10) || 0) < BS_CORE_SKIP_MS;
 }
 /** Сохранить сборку a своей копией заранее (фоном), если её ещё нет: перезапуск поднимет её без загрузки. */
 function bsCoreKeep(a) {
@@ -508,36 +527,44 @@ function startAppWithDeepLink(){
         bsCssKeep(null, function () {
             createScript('app.js', function () {
                 console.log('Local copy error');
-                bsSource = 'server';
-                createScript(BS_SERVER + 'app.min.js?v' + Math.random(), function () { loadFromLocal(); });
+                bsServerCore(function () { loadFromLocal(); });     // та же сборка с сервера — тоже только после сверки
             });
         });
         return;
     }
     // своя копия той же сборки, что на сервере (или сервер молчит, а копия новее пакета) — без 2 МБ по сети
     if (localFirst && bsCoreFits() && bsCoreRun()) return;
-    bsSource = 'server';
+    bsServerCore(function () { loadFromLocal(); });
+}
 
-    /* Ядро с сервера byskaz идёт по открытому http (https у byskaz нет) — подменить его может кто угодно на пути
-     * (чужой Wi-Fi, провайдер). Поэтому запускаем его только после сверки: sha256 совпал с тем, что независимо
-     * посчитал наш хостинг (verify.php, https). Не совпал или сверка недоступна — Lampa из пакета (её сверили при
-     * выпуске). Проверенная сборка тут же сохраняется своей копией: следующий запуск — без загрузки. */
-    if (bsRemote && bsRemote.hash && !BS_HTTPS_PAGE && bsCoreCan()) {
+/* Ядро с сервера byskaz идёт по открытому http (https у byskaz нет) — подменить его может кто угодно на пути
+ * (чужой Wi-Fi, провайдер). Поэтому запускаем его только после сверки: sha256 совпал с тем, что независимо
+ * посчитал наш хостинг (verify.php, https). Не совпал или сверка недоступна — Lampa из пакета (её сверили при
+ * выпуске). Проверенная сборка тут же сохраняется своей копией: следующий запуск — без загрузки.
+ * Без сверки (старым <script> по http) — только старый ТВ без TextDecoder: посчитать sha256 он не может, а сервер
+ * ответил сборкой с hash. Всё остальное — пакет: assembly.json без hash (подменённый или новый формат byskaz),
+ * сервер молчит (копия не новее пакета — ждать его ещё 30 с незачем), https-страница. fail() — запуск из пакета. */
+var BS_CORE_DEADLINE = 20000;      // сверка + загрузка ядра с сервера целиком; дольше — пакет (раньше до 3 × 30 с)
+function bsServerCore(fail) {
+    if (!bsRemote || !/^[0-9a-f]{16,64}$/.test(String(bsRemote.hash || '')) || BS_HTTPS_PAGE) {
+        console.log('BS core: нет проверенных данных о сборке на сервере — Lampa из пакета');
+        return fail();
+    }
+    bsSource = 'server';
+    if (bsCoreCan()) {
         bsCoreFetch(bsRemote, function (rec, why, attack) {
             if (window.Lampa) return;                                 // Lampa уже поднялась другим путём
             if (rec) { bsCore = rec; if (bsCoreRun()) return; }
             console.log('BS core: сборка с сервера не запущена — ' + (why || 'не поднялась') + '; Lampa из пакета');
-            if (attack) { try { window.localStorage.setItem('bs_core_mismatch', String(Date.now())); } catch (e) {} }
-            loadFromLocal();
-        }, 30000);
+            if (attack) bsCoreMismatch(bsRemote.hash);
+            fail();
+        }, BS_CORE_DEADLINE, BS_CORE_DEADLINE);
         return;
     }
-
-    createScript(BS_SERVER + 'app.min.js?v' + Math.random(), function(){
+    createScript(BS_SERVER + 'app.min.js?v' + Math.random(), function () {
         console.log('Server app.min.js failed — bundled copy');
-
-        loadFromLocal()
-    })
+        fail();
+    });
 }
 
 function bsDropOldCopy(){

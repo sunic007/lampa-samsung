@@ -4472,6 +4472,37 @@ async function serviceTests() {
     t('ядро: сборка с сервера не прошла сверку — Lampa из пакета, отметка о подмене', e.log.indexOf('bundled') >= 0 && e.log.indexOf('ls:bs_core_mismatch') >= 0 && !e.log.some(l => /script:http/.test(l)));
     e = verified([null, 'сверка недоступна']);
     t('ядро: сверка недоступна — Lampa из пакета (не непроверенная с сервера)', e.log.indexOf('bundled') >= 0 && !e.log.some(l => /script:http/.test(l)));
+    // H1 (2026-12-01): ядро с сервера без сверки — только старый ТВ без TextDecoder
+    const modern = (o) => {
+        const v = env(o);
+        v.ctx.window.TextDecoder = function () {}; v.ctx.Uint8Array = Uint8Array; v.ctx.Int32Array = Int32Array;
+        v.ctx.bsCoreFetch = (a, cb) => { v.log.push('fetch:' + a.hash); cb(null, 'сверка недоступна'); };
+        return v;
+    };
+    e = modern({ remote: { app_version: '3.5.0' } }); e.api.ready(null); e.api.start();
+    t('ядро: assembly.json без hash — Lampa из пакета, не app.min.js по http', e.log.join() === 'bundled');
+    e = modern({ remote: { hash: '<script>' } }); e.api.ready(null); e.api.start();
+    t('ядро: hash в assembly.json не похож на hash — пакет', e.log.join() === 'bundled');
+    e = modern(); e.api.ready({ hash: H2, js: big(H2), sha: S, version: '3.4.4' }); e.api.noServer(); e.api.start();
+    t('ядро: сервер молчит, своя копия не новее пакета — сразу пакет (без нового ожидания сервера)', e.log.join() === 'bundled');
+    e = env(); e.api.ready(null); e.api.start();
+    t('ядро: старый ТВ, сервер не ответил — пакет, не app.min.js', e.log.join() === 'bundled');
+    {   // app.js из пакета не загрузился — серверная сборка тоже только после сверки
+        e = modern({ remote: { hash: H }, noLink: true });
+        e.ctx.createScript = (s, err) => { e.log.push('script:' + s); if (s === 'app.js' && err) err(); };
+        e.api.ready(null); e.api.start();
+        t('ядро: app.js пакета не загрузился — сборка с сервера через сверку, не по http', e.log.indexOf('fetch:' + H) >= 0 && !e.log.some(l => /script:http/.test(l)) && e.log.indexOf('bundled') >= 0);
+    }
+    {   // L13: сверка и загрузка ядра — один общий срок, потом пакет
+        const src2 = src.slice(src.indexOf('function bsCoreCan('), src.indexOf('/** Сборка с этим hash'));
+        const timers = [], got = [];
+        const c2 = { window: { TextDecoder: function () {} }, Uint8Array, Int32Array, setTimeout: (f, ms) => timers.push([f, ms]), BS_VERIFY: 'v?h=', BS_SERVER: 's/',
+            bsCoreGet: () => {}, Math, console: { log() {} } };
+        vm.createContext(c2); vm.runInContext(src2 + ';bsCoreFetch({hash:"ff"}, function(r,w){ got.push([r,w]); }, 20000, 20000);', Object.assign(c2, { got }));
+        timers.forEach(x => x[0]()); timers.forEach(x => x[0]());
+        t('ядро: сервер завис — через 20 с один ответ «не уложился», дальше пакет', timers.length === 1 && timers[0][1] === 20000 && got.length === 1 && got[0][0] === null && /20 с/.test(got[0][1]));
+        t('ядро: на старте общий срок ~20 с, а не 3 запроса по 30 с', /BS_CORE_DEADLINE = 20000/.test(src) && /BS_CORE_DEADLINE, BS_CORE_DEADLINE\)/.test(src));
+    }
     // копия не подняла Lampa — стирается, дальше сервер
     e = env({ remote: { hash: H2 }, runs: false }); e.api.ready({ hash: H2, js: big(H2), sha: S, version: '3.4.5' }); e.api.start();
     t('ядро: копия не запустилась — стёрта, Lampa с сервера', e.api.get().src === 'server' && e.api.get().core === null && /app\.min\.js/.test(e.log.join()));
