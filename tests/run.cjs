@@ -2409,6 +2409,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('обновление: старая запись зеркала без времени — забыта, зеркало проверки (fastly)', /fastly\.jsdelivr\.net/.test(r.written()) && !('bs_upd_mirror' in r.store));
     r = mk({ bs_upd: upd, bs_upd_mirror: '2|' + (Date.now() - 3600000) });
     t('обновление: свежий сбой (час назад) — запасное зеркало держится', /gcore\.jsdelivr\.net/.test(r.written()));
+    t('обновление: файл «завис» — 75 с без нового файла, не 30 (медленная сеть)', /STALL_MS = 75000/.test(fs.readFileSync(path.join(SRC, 'update.js'), 'utf8')));
 }
 /* ---- bstg.js: качество фильма в поиске бота и «Сообщить о качестве» ---- */
 {

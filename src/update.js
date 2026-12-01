@@ -178,7 +178,9 @@
         window.BSBoot.set('Обновляю Sunic Apps до ' + upd.v, 'загружено ' + statLoaded + ' из ' + files.length + ' · ' + sec + ' с', statLoaded / files.length);
     }
     function statHide() { statOn = false; clearInterval(statTimer); }
-    var lastFileAt = Date.now(), STALL_MS = 30000;
+    // 75 с без нового файла: скрипт с CDN не показывает, сколько байт пришло, а на ~100 кбит/с bstg.js (~380 КБ) идёт
+    // дольше 30 с — раньше ТВ на медленной сети прыгал по зеркалам и уходил на час на пакет
+    var lastFileAt = Date.now(), STALL_MS = 75000;
     window.bsUpdLoaded = function () { statLoaded++; lastFileAt = Date.now(); statDraw(); if (statLoaded >= files.length) statHide(); };
 
     var html = remote ? '<link rel="stylesheet" href="' + base + 'bs.css">' : '';
