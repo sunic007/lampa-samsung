@@ -7,6 +7,7 @@
  *  Lampa: кнопка «Пропустить», отметки на шкале, автопропуск и «Следующая серия» на титрах;
  *  режим (сами/кнопкой) — в меню плеера Lampa «Сегменты». Модуль меток в Lampa наружу не
  *  выведен и читает их только при старте, поэтому вызываем ровно его обработчик старта.
+ *  У Skaz меток нет или он молчит — спрашиваем открытые базы TheIntroDB и IntroDB (openMarks, ниже).
  *  Главы (от ИИ CUB, раздаёт Skaz) — кнопка «Главы» в панели плеера, если они есть.
  *  Ночной режим — затемнение картинки поверх видео (30/50/70 %), кнопка в панели плеера.
  *  Звуковая дорожка — выбранная в серии дорожка (по названию) ставится в следующих сериях.
@@ -37,7 +38,8 @@ var BSPlayer = (function () {
         if (!c || !(c.id > 0)) return null;
         var src = String(c.source || 'tmdb');
         if (src !== 'tmdb' && src !== 'cub') return null;      // id других каталогов — не TMDB
-        return { id: c.id, tv: !!(c.name || c.number_of_seasons || c.first_air_date), source: src };
+        var imdb = c.imdb_id || (c.external_ids && c.external_ids.imdb_id) || '';   // для IntroDB, если карточка его знает
+        return { id: c.id, tv: !!(c.name || c.number_of_seasons || c.first_air_date), source: src, imdb: String(imdb) };
     }
 
     function fmtTime(sec) {
@@ -107,6 +109,21 @@ var BSPlayer = (function () {
         return false;
     }
 
+    /** Отдать метки (формат Skaz: [{kind,start,end,trusted}]) механизму Lampa и сказать, какие. */
+    function showMarks(list, from) {
+        var seg = toLampa(list, s.duration);
+        var n = seg.skip.length + seg.ad.length;
+        if (n && on('bs_segments', true) && feedLampa({ skip: seg.skip, ad: seg.ad })) {
+            // метка титров в конце — Lampa сама покажет «Следующая серия», отсчёт bswatch.js не нужен
+            s.endMark = seg.skip.some(function (x) { return x.kind === 'credits' || x.start >= s.duration * 0.7; });
+            var kinds = [];
+            for (var i = 0; i < seg.skip.length; i++) kinds.push({ intro: 'заставка', credits: 'титры', recap: '«ранее»' }[seg.skip[i].kind] || 'фрагмент');
+            if (seg.ad.length) kinds.push('реклама');
+            noty('Метки пропуска: ' + kinds.join(', '));
+        }
+        log('метки', from, n, seg.dropped ? '(непроверенных не взято: ' + seg.dropped + ')' : '');
+    }
+
     function ask() {
         if (!s || s.asked || !s.card || !(s.duration > 60)) return;
         s.asked = true;
@@ -114,21 +131,153 @@ var BSPlayer = (function () {
         var query = 'segments=' + encodeURIComponent(s.card.id) + '&season=' + (s.season | 0) + '&episode=' + (s.episode | 0) +
             '&duration=' + Math.floor(s.duration) + '&chapters=1&type=' + ((s.season | 0) > 0 || s.card.tv ? 'tv' : 'movie');
         request(query, function (d) {
-            if (session !== s || !d) return;
-            var seg = toLampa(d.segments, s.duration);
-            var n = seg.skip.length + seg.ad.length;
-            if (n && on('bs_segments', true) && feedLampa({ skip: seg.skip, ad: seg.ad })) {
-                // метка титров в конце — Lampa сама покажет «Следующая серия», отсчёт bswatch.js не нужен
-                s.endMark = seg.skip.some(function (x) { return x.kind === 'credits' || x.start >= s.duration * 0.7; });
-                var kinds = [];
-                for (var i = 0; i < seg.skip.length; i++) kinds.push({ intro: 'заставка', credits: 'титры', recap: '«ранее»' }[seg.skip[i].kind] || 'фрагмент');
-                if (seg.ad.length) kinds.push('реклама');
-                noty('Метки пропуска: ' + kinds.join(', '));
+            if (session !== s) return;
+            var raw = d && d.segments;
+            if (raw && raw.length) showMarks(raw, 'Skaz');
+            else if (on('bs_segments', true)) {
+                // у Skaz меток нет или он не ответил — открытые базы (запрос в фоне, плеер не ждёт)
+                openMarks(session, function (list, from) { if (session === s && list.length) showMarks(list, from); });
             }
+            if (!d) return;
             s.chapters = parseChapters(d.chapters);
             if (s.chapters.length) addPanelButton('chapters', 'Главы', showChapters);
-            log('метки', n, 'глав', s.chapters.length, seg.dropped ? '(непроверенных не взято: ' + seg.dropped + ')' : '');
+            log('глав', s.chapters.length);
         });
+    }
+
+    /* ---------- метки из открытых баз, когда у Skaz их нет ----------
+     * Порядок: Skaz (выше) → TheIntroDB → IntroDB. Наружу уходят только id карточки (TMDB, для IntroDB — IMDb), сезон,
+     * серия и длина файла; ничего о человеке. Один запрос на серию: ответ (и «меток нет») запоминаем в bs_skip_*.
+     * Ответы проверены curl 2026-12-01:
+     *  TheIntroDB (без ключа; ~30 запросов за 10 с и 5000 в день с одного IP; CORS отвечает любому Origin):
+     *   GET https://api.theintrodb.org/v4/media?tmdb_id=1396&season=1&episode=1&duration_ms=3482000&details=true →
+     *   200 {"tvdb_id":81189,"type":"tv","season":1,"episode":1,"group_duration_ms":3500000,
+     *        "intro":[{"start_ms":228632,"end_ms":246528,"confidence":0.85,"submission_count":31}],
+     *        "credits":[{"start_ms":3432873,"end_ms":null,"confidence":0.85,"submission_count":16}]}
+     *   Фильм — без season/episode: {"type":"movie","group_duration_ms":8887968,"intro":[{"start_ms":null,"end_ms":38000,…}]}.
+     *   start_ms null — с начала файла, end_ms null — до конца. Списки бывают intro, recap, credits, preview.
+     *   Без details=true нет confidence/submission_count/group_duration_ms. Нет данных: 404
+     *   {"error":"media not found for provided season/episode","code":"episode_not_found"} (ещё media_not_found, no_submissions).
+     *  IntroDB (по IMDb id — только если он есть в карточке):
+     *   GET https://api.introdb.app/segments?imdb_id=tt0903747&season=1&episode=1 (фильм: &is_movie=true) →
+     *   200 {"imdb_id":"tt0903747","media_type":"tv","is_movie":false,"season":1,"episode":1,"intro":null,"recap":null,
+     *        "outro":{"start_sec":3431,"end_sec":3500,"start_ms":3431000,"end_ms":3500000,"confidence":1,"submission_count":1,
+     *        "updated_at":"…"},"post_credits":null,"no_intro":true,"no_recap":true,"no_outro":false}
+     *   Неизвестное — тоже 200 со всеми null. CORS разрешён только сайту introdb.app: в браузере запрос не пройдёт,
+     *   ошибка молча.
+     * Aniskip не берём: нужен id MyAnimeList, а надёжного перевода TMDB → MAL без ещё одного чужого сервера нет.
+     * Доверие: метка с одним подтверждением или снятая с файла заметно другой длины — trusted:false: при автопропуске
+     * её не берём, кнопкой — да (toLampa). Заставка позже max(10 мин, 40 % файла) и титры раньше половины — мусор. */
+    var SKIP_TIMEOUT = 4000, SKIP_MAX = 60, SKIP_DAY = 86400000;
+
+    function getJson(url, cb) {
+        var xhr, done = false;
+        var fin = function (st, d) { if (done) return; done = true; try { cb(st, d); } catch (e) { log('метки из баз', e.message); } };
+        try {
+            xhr = new XMLHttpRequest();
+            xhr.open('GET', url, true);
+            xhr.timeout = SKIP_TIMEOUT;
+            xhr.onload = function () {
+                var d = null;
+                try { d = JSON.parse(xhr.responseText); } catch (e) {}
+                fin(xhr.status | 0, d && typeof d === 'object' ? d : null);
+            };
+            xhr.onerror = xhr.ontimeout = function () { fin(0, null); };
+            xhr.send();
+        } catch (e) { fin(0, null); }
+    }
+
+    /** Одна метка из базы -> формат Skaz, или null, если похожа на мусор. */
+    function dbMark(kind, st, en, n, conf, dur, sameFile) {
+        st = st === null || st === undefined ? 0 : +st;
+        en = en === null || en === undefined ? dur : +en;
+        if (!(st >= 0) || !(en > st)) return null;
+        var head = kind === 'intro' || kind === 'recap';
+        if (head ? st > Math.max(600, dur * 0.4) || en - st > (kind === 'recap' ? 600 : 300) : st < dur * 0.5) return null;
+        return { kind: kind, start: Math.round(st * 10) / 10, end: Math.round(en * 10) / 10, trusted: sameFile && n >= 2 && !(conf < 0.5) };
+    }
+
+    var SKIP_DBS = [
+        { name: 'TheIntroDB',
+            url: function (x) {
+                return 'https://api.theintrodb.org/v4/media?tmdb_id=' + encodeURIComponent(x.card.id) +
+                    (x.tv ? '&season=' + x.season + '&episode=' + x.episode : '') + '&duration_ms=' + Math.round(x.duration * 1000) + '&details=true';
+            },
+            parse: function (d, dur) {
+                var out = [], kinds = ['intro', 'recap', 'credits', 'preview'];
+                var g = +d.group_duration_ms / 1000, same = !(g > 0) || !otherVideo(g, dur);
+                for (var k = 0; k < kinds.length; k++) {
+                    var list = d[kinds[k]];
+                    for (var i = 0; list && i < list.length; i++) {
+                        var m = list[i] || {};
+                        if (m.end_ms === 0) continue;
+                        var mk = dbMark(kinds[k], m.start_ms === null || m.start_ms === undefined ? null : m.start_ms / 1000,
+                            m.end_ms === null || m.end_ms === undefined ? null : m.end_ms / 1000, m.submission_count | 0, m.confidence, dur, same);
+                        if (mk) out.push(mk);
+                    }
+                }
+                return out;
+            } },
+        { name: 'IntroDB',
+            url: function (x) {
+                if (!/^tt\d{7,9}$/.test(x.card.imdb || '')) return '';
+                return 'https://api.introdb.app/segments?imdb_id=' + x.card.imdb + (x.tv ? '&season=' + x.season + '&episode=' + x.episode : '&is_movie=true');
+            },
+            parse: function (d, dur) {
+                var out = [], map = { intro: 'intro', recap: 'recap', outro: 'credits' };
+                for (var f in map) {
+                    var m = d[f];
+                    if (!map.hasOwnProperty(f) || !m || typeof m !== 'object') continue;
+                    var mk = dbMark(map[f], m.start_sec, m.end_sec, m.submission_count | 0, m.confidence, dur, true);
+                    if (mk) out.push(mk);
+                }
+                return out;
+            } }
+    ];
+
+    /* Кеш на серию: bs_skip_<id>_<сезон>_<серия> = {at, ttl, d (длина файла), m (метки), from}. Ключей не больше SKIP_MAX. */
+    function skipKey(x) { return 'bs_skip_' + x.card.id + '_' + x.season + '_' + x.episode; }
+    function skipCacheGet(key, dur) {
+        var c = null;
+        try { c = JSON.parse(lsGet(key) || 'null'); } catch (e) {}
+        if (!c || !(Date.now() - c.at < c.ttl) || otherVideo(c.d, dur)) return null;
+        return c;
+    }
+    function skipCacheSet(key, dur, list, from, ttl) {
+        lsSet(key, JSON.stringify({ at: Date.now(), ttl: ttl, d: Math.round(dur), m: list, from: from }));
+        var idx = [];
+        try { idx = JSON.parse(lsGet('bs_skip_index') || '[]') || []; } catch (e) {}
+        var i = idx.indexOf(key);
+        if (i >= 0) idx.splice(i, 1);
+        idx.push(key);
+        while (idx.length > SKIP_MAX) { var old = idx.shift(); try { window.localStorage.removeItem(old); } catch (e) {} }
+        lsSet('bs_skip_index', JSON.stringify(idx));
+    }
+
+    /** Метки из открытых баз для сеанса sess: cb(список в формате Skaz, имя базы). Молча, без исключений. */
+    function openMarks(sess, cb) {
+        var tv = (sess.season | 0) > 0 || sess.card.tv;
+        var x = { card: sess.card, tv: tv, season: sess.season | 0, episode: sess.episode | 0, duration: sess.duration };
+        if (tv && !(x.season > 0 && x.episode > 0)) return;          // серия неизвестна — спрашивать нечего
+        if (!tv) { x.season = 0; x.episode = 0; }
+        var key = skipKey(x), c = skipCacheGet(key, x.duration);
+        if (c) return cb(c.m || [], c.from + ' (кеш)');
+        var i = 0, failed = false;
+        (function next() {
+            if (i >= SKIP_DBS.length) {
+                // «меток нет» помним 3 дня; если базы не ответили — час (не долбим их, но и не теряем надолго)
+                skipCacheSet(key, x.duration, [], '', failed ? 3600000 : 3 * SKIP_DAY);
+                return cb([], '');
+            }
+            var db = SKIP_DBS[i++], url = db.url(x);
+            if (!url) return next();
+            getJson(url, function (st, d) {
+                var list = st === 200 && d ? db.parse(d, x.duration) : [];
+                if (!(st === 200 || st === 404)) failed = true;
+                if (list.length) { skipCacheSet(key, x.duration, list, db.name, 30 * SKIP_DAY); return cb(list, db.name); }
+                next();
+            });
+        })();
     }
 
     /* Шаблоны Lampa (Template.get → Select) вставляют {title} как HTML, а названия глав — чужой текст
@@ -619,5 +768,5 @@ var BSPlayer = (function () {
 
     function hasEndMark() { return !!(s && s.endMark); }
 
-    return { start: start, hasEndMark: hasEndMark, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo };
+    return { start: start, hasEndMark: hasEndMark, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo };
 })();

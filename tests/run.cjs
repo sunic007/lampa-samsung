@@ -504,6 +504,101 @@ const PT = load('bsplayer.js', 'BSPlayer');
 for (let i = 1; i <= 105; i++) { PT.store['bs_track_' + i] = '{}'; PT.M._trimTracks('bs_track_' + i); }
 t('дорожки: хранится не больше 100 сериалов', !('bs_track_5' in PT.store) && ('bs_track_6' in PT.store) && JSON.parse(PT.store.bs_track_index).length === 100);
 t('метки: другое качество (длина на секунды другая) — заново не спрашиваем; другое видео — спрашиваем', !PT.M._otherVideo(0, 3600) && !PT.M._otherVideo(3600, 3604) && PT.M._otherVideo(3600, 1500));
+{   /* bsplayer: метки из открытых баз (TheIntroDB, IntroDB), когда у Skaz их нет */
+    // routes: подстрока адреса -> {status, body} | 'timeout' | 'error' | 'hang'
+    function skipEnv(routes, store, opt) {
+        opt = opt || {};
+        const m = load('bsplayer.js', 'BSPlayer', store || {});
+        const reqs = [], fed = [], notes = [];
+        function XHR() {}
+        XHR.prototype = { open(meth, u) { this.url = u; }, setRequestHeader() {}, send() {
+            reqs.push(this.url);
+            const key = Object.keys(routes).find(k => this.url.indexOf(k) >= 0);
+            const r = key ? routes[key] : { status: 404, body: '' };
+            if (r === 'timeout') return this.ontimeout && this.ontimeout();
+            if (r === 'error') return this.onerror && this.onerror();
+            if (r === 'hang') return;
+            this.status = r.status; this.responseText = typeof r.body === 'string' ? r.body : JSON.stringify(r.body);
+            this.onload();
+        } };
+        m.ctx.XMLHttpRequest = XHR;
+        m.ctx.Lampa = { Storage: { get: (k, d) => (opt.mode && k.indexOf('player_segments_') === 0 ? opt.mode : d) }, Noty: { show: x => notes.push(x) },
+            Player: { listener: { _listeners: { start: [function (data) { fed.push(data.segments); }] } } } };
+        return { m, M: m.M, reqs, fed, notes, store: m.store };
+    }
+    const sess = o => Object.assign({ card: { id: 1396, tv: true, source: 'tmdb' }, season: 1, episode: 1, duration: 3482, asked: false, chapters: [] }, o || {});
+    const TIDB = { status: 200, body: { tvdb_id: 81189, type: 'tv', season: 1, episode: 1, group_duration_ms: 3500000,
+        intro: [{ start_ms: 228632, end_ms: 246528, confidence: 0.85, submission_count: 31 }],
+        credits: [{ start_ms: 3432873, end_ms: null, confidence: 0.85, submission_count: 16 }] } };
+    const NOTFOUND = { status: 404, body: { error: 'media not found for provided season/episode', code: 'episode_not_found' } };
+    const IDB = { status: 200, body: { imdb_id: 'tt0903747', media_type: 'tv', is_movie: false, season: 1, episode: 1, intro: null, recap: null,
+        outro: { start_sec: 3431, end_sec: 3500, start_ms: 3431000, end_ms: 3500000, confidence: 1, submission_count: 3 }, post_credits: null, no_intro: true, no_recap: true, no_outro: false } };
+    const SKAZ_EMPTY = { status: 200, body: { segments: [], chapters: [] } };
+    const ext = u => /theintrodb|introdb\.app/.test(u);
+    const BB = { card: { id: 1396, tv: true, source: 'tmdb', imdb: 'tt0903747' } };
+
+    let E = skipEnv({ 'report.php': { status: 200, body: { segments: [{ kind: 'intro', start: 10, end: 70, trusted: true }] } }, 'theintrodb': TIDB });
+    E.M._session(sess()); E.M._ask();
+    t('метки из баз: у Skaz есть — в TheIntroDB не ходим', E.fed.length === 1 && E.fed[0].skip[0].start === 10 && !E.reqs.some(ext));
+
+    E = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': TIDB });
+    E.M._session(sess()); E.M._ask();
+    const tu = E.reqs.find(u => u.indexOf('theintrodb') >= 0) || '';
+    t('метки из баз: у Skaz пусто — спросили TheIntroDB по TMDB id, серии и длине файла', /^https:\/\/api\.theintrodb\.org\/v4\/media\?/.test(tu) && /tmdb_id=1396/.test(tu) && /season=1/.test(tu) && /episode=1(&|$)/.test(tu) && /duration_ms=3482000/.test(tu));
+    t('метки из баз: TheIntroDB -> заставка и титры до конца файла', E.fed.length === 1 && J(E.fed[0].skip.map(x => [x.kind, Math.round(x.start), Math.round(x.end)])) === J([['intro', 229, 247], ['credits', 3433, 3482]]));
+    t('метки из баз: Lampa сама покажет «Следующая серия» (метка титров)', E.M.hasEndMark() === true && /заставка, титры/.test(E.notes[0] || ''));
+    t('метки из баз: ответ запомнен для серии', Object.keys(E.store).some(k => /^bs_skip_/.test(k) && k !== 'bs_skip_index'));
+
+    // кеш: та же серия ещё раз — без запросов в базы
+    const E2 = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': TIDB }, E.store);
+    E2.M._session(sess()); E2.M._ask();
+    t('метки из баз: из кеша — без запроса', !E2.reqs.some(ext) && E2.fed.length === 1 && E2.fed[0].skip.length === 2);
+
+    E = skipEnv({ 'report.php': 'error', 'theintrodb': NOTFOUND, 'introdb.app': IDB });
+    E.M._session(sess(BB)); E.M._ask();
+    const iu = E.reqs.find(u => u.indexOf('introdb.app') >= 0) || '';
+    t('метки из баз: Skaz не ответил, в TheIntroDB нет -> IntroDB по IMDb id', /imdb_id=tt0903747/.test(iu) && /season=1/.test(iu) && E.fed.length === 1 && J(E.fed[0].skip.map(x => [x.kind, x.start, x.end])) === J([['credits', 3431, 3482]]));
+
+    E = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': 'error', 'introdb.app': IDB });
+    E.M._session(sess(BB)); E.M._ask();
+    t('метки из баз: TheIntroDB с ошибкой -> IntroDB', E.fed.length === 1 && E.fed[0].skip[0].kind === 'credits');
+
+    E = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': NOTFOUND });
+    E.M._session(sess()); E.M._ask();
+    t('метки из баз: нет IMDb id — IntroDB не спрашиваем, меток нет', !E.reqs.some(u => u.indexOf('introdb.app') >= 0) && E.fed.length === 0);
+    const E3 = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': TIDB }, E.store);
+    E3.M._session(sess()); E3.M._ask();
+    t('метки из баз: «нет меток» тоже запомнено — повторно не спрашиваем', !E3.reqs.some(ext) && E3.fed.length === 0);
+
+    let threw = null;
+    E = skipEnv({ 'report.php': 'timeout', 'theintrodb': 'timeout', 'introdb.app': 'timeout' });
+    try { E.M._session(sess(BB)); E.M._ask(); } catch (e) { threw = e; }
+    t('метки из баз: всё молчит (таймаут) — без ошибок и без меток', threw === null && E.fed.length === 0 && E.notes.length === 0);
+    const tx = E.reqs.length; E.M._ask();
+    t('метки из баз: после таймаута в той же серии не долбим базы', E.reqs.length === tx);
+
+    E = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': 'hang' });
+    E.M._session(sess()); E.M._ask();
+    t('метки из баз: ответа ещё нет — плеер не ждёт (ничего не скормлено)', E.fed.length === 0 && E.reqs.some(ext));
+
+    const MOVIE = { status: 200, body: { tvdb_id: 113, type: 'movie', group_duration_ms: 8887968, intro: [{ start_ms: null, end_ms: 38000, confidence: 0.6, submission_count: 1 }] } };
+    const INCEPTION = { card: { id: 27205, tv: false, source: 'tmdb' }, season: 0, episode: 0, duration: 8888 };
+    E = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': MOVIE });
+    E.M._session(sess(INCEPTION)); E.M._ask();
+    const mu = E.reqs.find(u => u.indexOf('theintrodb') >= 0) || '';
+    t('метки из баз: фильм — без сезона и серии; одно подтверждение — при автопропуске не берём', /tmdb_id=27205/.test(mu) && !/season=/.test(mu) && E.fed.length === 0);
+    E = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': MOVIE }, {}, { mode: 'user' });
+    E.M._session(sess(INCEPTION)); E.M._ask();
+    t('метки из баз: пропуск кнопкой — и неподтверждённую заставку даём (с начала файла)', E.fed.length === 1 && E.fed[0].skip[0].start === 0 && E.fed[0].skip[0].end === 38);
+
+    E = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': { status: 200, body: { intro: [{ start_ms: 2000000, end_ms: 2100000, submission_count: 9 }], credits: [{ start_ms: 60000, end_ms: null, submission_count: 9 }] } } });
+    E.M._session(sess()); E.M._ask();
+    t('метки из баз: «заставка» в середине и «титры» в начале — мусор, не берём', E.fed.length === 0);
+
+    E = skipEnv({ 'report.php': SKAZ_EMPTY, 'theintrodb': TIDB }, { bs_segments: 'false' });
+    E.M._session(sess()); E.M._ask();
+    t('метки из баз: метки выключены в настройках — в базы не ходим', !E.reqs.some(ext));
+}
 
 
 /* ---- bsfix.js: автоподбор источника ---- */
