@@ -4868,7 +4868,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 15 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 16 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
@@ -5452,8 +5452,8 @@ async function serviceTests() {
         s.calls.rows.length === 0 && s.calls.menu === 0 && s.headEls.length === 0 && s.calls.reqs.length === 0 && !s.M._state.on);
     t('стиль главной: по умолчанию ядро Lampa не тронуто (Maker.map(Main))', s.snapMain() === s.snap0);
     const prm = s.calls.settings.find(p => p.param && p.param.name === 'bs_home_style');
-    t('стиль главной: пункт «Стиль главной» — выбор из 4, по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
-        Object.keys(prm.param.values).join() === 'lampa,kinozal,podborki,vitrina' && prm.param.values.lampa === 'Как в Lampa');
+    t('стиль главной: пункт «Стиль главной» — выбор из 5 (и «Стрим»), по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
+        Object.keys(prm.param.values).join() === 'lampa,kinozal,podborki,vitrina,stream' && prm.param.values.lampa === 'Как в Lampa' && prm.param.values.stream === 'Стрим (как Netflix)');
     s = mkStyle({ store: { bs_home_style: 'что-то старое' } }); s.tick(); s.M.start();
     t('стиль главной: непонятное значение — как в Lampa', s.M.current() === 'lampa' && s.calls.follow.length === 0);
 
@@ -5774,6 +5774,316 @@ async function serviceTests() {
         /\.bs-home--vitrina\.bs-home--compact \.bs-hero\{height:6\.5em\}/.test(css) && /\.bs-home--compact [^{]*\.bs-hero__btns[^{]*\{display:none\}/.test(css));
     t('раскладка (после правок): без blur и backdrop-filter', !/blur|backdrop-filter/.test(o.M._css()));
 }
+/* ---- bsstream.js: «Стрим (как Netflix)» — по умолчанию ничего; выбран — класс и слушатели по разу, ряды, полоса, афиша ---- */
+{
+    // маленький DOM и jQuery: классы, потомки, атрибуты, события; селекторы — «.a.b», «tag», «[attr="v"]», «[attr^="v"]» через пробел
+    function El(tag) { this.tagName = String(tag || 'div').toUpperCase(); this.className = ''; this.children = []; this.style = {}; this.attrs = {}; this.parentNode = null; this._t = ''; this.h = {}; }
+    Object.defineProperty(El.prototype, 'firstChild', { get() { return this.children[0] || null; } });
+    Object.defineProperty(El.prototype, 'lastChild', { get() { return this.children[this.children.length - 1] || null; } });
+    Object.defineProperty(El.prototype, 'nextSibling', { get() { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null; } });
+    Object.defineProperty(El.prototype, 'textContent', { get() { return this._t + this.children.map(c => c.textContent).join(''); }, set(v) { this.children = []; this._t = String(v); } });
+    Object.defineProperty(El.prototype, 'innerHTML', { get() { return this._html || ''; }, set(v) { this.children = []; this._t = ''; this._html = String(v); } });
+    El.prototype.appendChild = function (c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.children.push(c); return c; };
+    El.prototype.insertBefore = function (c, ref) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); return c; };
+    El.prototype.removeChild = function (c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c; };
+    El.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+    El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
+    El.prototype.all = function () { const out = []; const walk = e => e.children.forEach(c => { if (c instanceof El) { out.push(c); walk(c); } }); walk(this); return out; };
+    const cls = e => (e.className || '').split(/\s+/).filter(Boolean);
+    const one = (e, part) => {
+        const m = part.match(/^([a-z]+)?((?:\.[\w-]+)*)((?:\[[\w-]+\^?="[^"]*"\])*)$/i);
+        if (!m) return false;
+        if (m[1] && e.tagName !== m[1].toUpperCase()) return false;
+        if (m[2] && m[2].split('.').filter(Boolean).some(c => cls(e).indexOf(c) < 0)) return false;
+        const at = [...m[3].matchAll(/\[([\w-]+)(\^?)="([^"]*)"\]/g)];
+        return at.every(a => { const v = e.getAttribute(a[1]); return v !== null && (a[2] ? v.indexOf(a[3]) === 0 : v === a[3]); });
+    };
+    const matches = (e, sel) => sel.split(',').some(s => {
+        const parts = s.trim().split(/\s+/);
+        if (!one(e, parts[parts.length - 1])) return false;
+        let p = e.parentNode, i = parts.length - 2;
+        while (i >= 0 && p) { if (p instanceof El && one(p, parts[i])) i--; p = p.parentNode; }
+        return i < 0;
+    });
+    El.prototype.querySelectorAll = function (sel) { return this.all().filter(e => matches(e, sel)); };
+    El.prototype.querySelector = function (sel) { return this.querySelectorAll(sel)[0] || null; };
+    const mkJq = (document) => {
+        const wrap = (els) => {
+            els = els.filter(Boolean);
+            const w = { length: els.length, els };
+            els.forEach((e, i) => { w[i] = e; });
+            w.addClass = c => { els.forEach(e => { const l = cls(e); c.split(/\s+/).forEach(x => { if (x && l.indexOf(x) < 0) l.push(x); }); e.className = l.join(' '); }); return w; };
+            w.removeClass = c => { els.forEach(e => { const rm = c.split(/\s+/); e.className = cls(e).filter(x => rm.indexOf(x) < 0).join(' '); }); return w; };
+            w.hasClass = c => els.some(e => cls(e).indexOf(c) >= 0);
+            w.toggleClass = (c, on) => (on === undefined ? (w.hasClass(c) ? w.removeClass(c) : w.addClass(c)) : on ? w.addClass(c) : w.removeClass(c));
+            w.on = (n, f) => { els.forEach(e => { n.split(/\s+/).forEach(k => { (e.h[k] = e.h[k] || []).push(f); }); }); return w; };
+            w.trigger = n => { els.forEach(e => (e.h[n] || []).forEach(f => f.call(e))); return w; };
+            w.find = s => wrap([].concat(...els.map(e => e.querySelectorAll(s))));
+            w.children = s => wrap([].concat(...els.map(e => e.children.filter(c => !s || matches(c, s)))));
+            w.first = () => wrap(els.slice(0, 1)); w.eq = i => wrap(els.slice(i, i + 1));
+            w.remove = () => { els.forEach(e => e.parentNode && e.parentNode.removeChild(e)); return w; };
+            w.attr = (k, v) => { if (v === undefined) return els[0] ? els[0].getAttribute(k) : undefined; els.forEach(e => e.setAttribute(k, v)); return w; };
+            w.text = () => els.map(e => e.textContent).join('');
+            w.each = f => { els.forEach((e, i) => f.call(e, i, e)); return w; };
+            w.not = () => w; w.filter = f => wrap(els.filter((e, i) => (typeof f === 'function' ? f.call(e, i, e) : true)));
+            return w;
+        };
+        const $ = s => (typeof s === 'string' ? (s === 'body' ? wrap([document.body]) : wrap(document.documentElement.querySelectorAll(s))) :
+            Array.isArray(s) ? wrap(s) : s && s.els ? s : wrap(s ? [s] : []));
+        $.trim = s => String(s).trim(); $.contains = (a, b) => { for (let p = b && b.parentNode; p; p = p.parentNode) if (p === a) return true; return false; };
+        return $;
+    };
+    const mkStream = (opt) => {
+        opt = opt || {};
+        const store = Object.assign({}, opt.store || {});
+        const calls = { follow: [], remove: [], rows: [], rowsRemoved: [], comp: [], push: [], toggles: [], adds: [], reqs: [], settings: [], intervals: [], ctrlFollow: 0, ctrlFns: [], ctrlRemove: 0, back: 0, fav: [], addButton: [], layer: 0 };
+        const timers = [];
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const root = new El('html'), body = new El('body'), head = new El('head');
+        root.appendChild(head); root.appendChild(body);
+        body.className = 'platform--browser';
+        const menu = new El('div'); menu.className = 'menu'; body.appendChild(menu);
+        const list = new El('ul'); list.className = 'menu__list'; menu.appendChild(list);
+        ['main', 'movie', 'tv', 'favorite', 'settings'].forEach(a => { const li = new El('li'); li.className = 'menu__item selector'; li.setAttribute('data-action', a); list.appendChild(li); });
+        const hd = new El('div'); hd.className = 'head'; body.appendChild(hd);
+        const prof = new El('div'); prof.className = 'head__action open--profile'; hd.appendChild(prof);
+        const document = { hidden: false, body, head, documentElement: root,
+            getElementById: id => root.all().find(e => e.id === id) || null, getElementsByTagName: () => [head],
+            createElement: t => new El(t), createTextNode: x => { const t = new El('#text'); t._t = String(x); return t; },
+            addEventListener() {}, removeEventListener() {} };
+        const $ = mkJq(document);
+        const net = opt.net || (() => null);
+        function Reguest() { this.timeout = () => {}; this.silent = (u, ok, err) => { calls.reqs.push(u); const r = net(u); if (r) ok(Array.isArray(r) ? { results: r } : r); else err(); }; }
+        const Lampa = opt.lampa === null ? undefined : Object.assign({
+            Listener: { follow: (n) => calls.follow.push(n), remove: (n) => calls.remove.push(n) },
+            Controller: { add: (n, c) => calls.adds.push([n, c]), toggle: n => calls.toggles.push(n), collectionSet() {}, collectionFocus() {}, collectionAppend() {},
+                listener: { follow: (n, f) => { calls.ctrlFollow++; calls.ctrlFns.push(f); }, remove: () => calls.ctrlRemove++ }, enabled: () => ({ name: 'content' }) },
+            Activity: { active: () => ({ component: 'main' }), push: o => calls.push.push(o), replace() {}, backward: () => calls.back++ },
+            ContentRows: { add: r => calls.rows.push(r), remove: r => calls.rowsRemoved.push(r) },
+            Maker: { map: () => ({}), make: () => ({ use() {} }) },
+            Component: { add: (n, f) => calls.comp.push(n), get: n => (calls.comp.indexOf(n) >= 0 ? function () {} : undefined) },
+            Menu: { addButton: (ic, title, act) => { const li = new El('li'); li.className = 'menu__item selector'; li.h['hover:enter'] = [act]; list.appendChild(li); calls.addButton.push(title); return $(li); } },
+            SettingsApi: { addParam: p => calls.settings.push(p) },
+            Storage: { listener: { follow() {}, remove() {} }, field: k => (k === 'menu_always' ? !!opt.always : null) },
+            Platform: { screen: () => true },
+            Layer: { update: () => calls.layer++ },
+            TMDB: { api: p => 'https://tmdb/' + p, key: () => 'K' }, Reguest,
+            Favorite: { get: q => (opt.fav && opt.fav[q.type]) || [], toggle: (t, c) => calls.fav.push(t), check: () => ({}) },
+            Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {} },
+            Noty: { show() {} }, Select: { show() {} }
+        }, opt.lampa || {});
+        const ctx = { console: process.env.DBG ? console : { log() {} }, Date, Math, JSON, String, Object, Array, Number, parseInt, isNaN, Image: function () { this.src = ''; },
+            setTimeout: (f, ms) => { timers.push(f); return timers.length; }, clearTimeout() {}, setInterval: f => { calls.intervals.push(f); return calls.intervals.length; }, clearInterval() {},
+            localStorage: ls, document, $, Navigator: { canmove: () => false, move() {} }, Lampa, BSContinue: opt.cont };
+        ctx.window = ctx; ctx.appready = opt.appready !== false;
+        vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8') + ';' + fs.readFileSync(path.join(SRC, 'bsstyle.js'), 'utf8') + ';this.M=BSStream;this.Y=BSStyle;', ctx);
+        const tick = () => { calls.intervals.slice().forEach(f => f()); };
+        const flush = () => { for (let i = 0; i < 20 && timers.length; i++) timers.splice(0).forEach(f => f()); };
+        return { M: ctx.M, Y: ctx.Y, ctx, store, calls, document, body, menu, list, $, tick, flush };
+    };
+    const card = (id, o) => Object.assign({ id, title: 'Фильм ' + id, poster_path: '/p' + id + '.jpg', backdrop_path: '/b' + id + '.jpg', release_date: '2026-01-01', vote_average: 7.4, overview: 'О фильме ' + id }, o || {});
+    const many = (from, n, o) => Array.from({ length: n }, (_, i) => card(from + i, o));
+    const net = u => (/trending\/movie\/day/.test(u) ? many(100, 12) : /trending\/tv\/day/.test(u) ? many(200, 12).map(c => Object.assign(c, { name: 'Сериал ' + c.id, title: undefined })) :
+        /\/images/.test(u) ? { logos: [{ iso_639_1: 'en', file_path: '/en.png' }, { iso_639_1: 'ru', file_path: '/ru.svg' }, { iso_639_1: 'ru', file_path: '/ru.png' }] } :
+        /trending\/all\/week/.test(u) ? many(300, 10) : /popular|discover|now_playing|recommendations|upcoming/.test(u) ? many(400, 12) : null);
+    const has = (el, c) => !!el && (el.className || '').split(/\s+/).indexOf(c) >= 0;
+    const li = (s, a) => s.list.children.find(x => x.getAttribute('data-action') === a);
+    const cssEl = s => s.document.head.children.filter(e => e.id === 'bs-stream-css');
+
+    // 1. По умолчанию («Как в Lampa», холодный старт): модуль ничего не ставит
+    let s = mkStream({ net });
+    s.tick(); s.M.start(); s.Y.start();
+    t('стрим: по умолчанию — ни класса, ни стилей, ни слушателей, ни рядов, ни пунктов меню, ни запросов',
+        !s.M.on() && !/bs-stream/.test(s.body.className) && s.calls.follow.length === 0 && s.calls.ctrlFollow === 0 && s.calls.rows.length === 0 &&
+        s.calls.addButton.length === 0 && s.calls.reqs.length === 0 && cssEl(s).length === 0 && !/menu--always/.test(s.body.className));
+    const acc = s.calls.settings.find(p => p.param && p.param.name === 'bs_stream_accent');
+    t('стрим: пункт «Цвет акцента» — красный по умолчанию (#D93A3A), не красный Netflix и без его названия', !!acc && acc.param['default'] === 'red' &&
+        /#D93A3A/.test(s.M._css()) && !/#E50914/i.test(s.M._css()) && !/netflix/i.test(s.M._css()));
+
+    // 2. «Стрим» выбран: класс, стили и слушатели — по одному разу; стили bsstyle выключены; «Как в Lampa» убирает всё
+    s = mkStream({ net, store: { bs_home_style: 'stream' } });
+    s.tick(); s.Y.start(); s.M.start(); s.Y.start(); s.Y.apply('stream');
+    const fol = n => s.calls.follow.filter(x => x === n).length;
+    t('стрим: класс bs-stream, слушатели activity/full/toggle по одному, 5 рядов, стили один раз',
+        s.M.on() && has(s.body, 'bs-stream') && fol('activity') === 1 && fol('full') === 1 && s.calls.ctrlFns.filter(f => f === s.M._state.toggleFollow).length === 1 && s.calls.rows.length === 5 && cssEl(s).length === 1);
+    t('стрим: свои стили bsstyle выключены (нет bs-style-*, bsstyle не включён)', !/bs-style-/.test(s.body.className) && !s.Y._state.on);
+    t('стрим: ряды — «Продолжить», «Топ 10 фильмов», «Рекомендуем вам», «Топ 10 сериалов», «Новинки» (с конца, index 0, только главная)',
+        s.calls.rows.map(r => r.title).reverse().join('|') === 'Продолжить просмотр|Топ 10 фильмов сегодня|Рекомендуем вам|Топ 10 сериалов сегодня|Новинки' &&
+        s.calls.rows.every(r => r.index === 0 && r.screen.join() === 'main'));
+    t('стрим: полоса — menu--always только классом (настройку Lampa не трогаем)', has(s.body, 'menu--always') && has(s.body, 'bs-stream-rail') && !('menu_always' in s.store));
+    const acts = s.list.children.map(x => x.getAttribute('data-action'));
+    t('стрим: полоса — свои пункты (Профиль, Поиск, Новое и популярное, Мой список, Продолжить, Ещё) + пункты Lampa, по порядку',
+        ['bs_stream_profile', 'bs_stream_search', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont', 'bs_stream_more'].every(a => acts.indexOf(a) >= 0) &&
+        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-9') && has(li(s, 'bs_stream_profile'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
+    s.M.start(); s.Y.apply('stream'); s.flush();
+    t('стрим: повторный запуск — пункты полосы не дублируются', s.calls.addButton.length === 6);
+    s.Y.apply('lampa');
+    t('стрим → «Как в Lampa»: класс, стили, слушатели, ряды, свои пункты и menu--always убраны',
+        !s.M.on() && !/bs-stream/.test(s.body.className) && !/menu--always/.test(s.body.className) && s.calls.remove.indexOf('activity') >= 0 &&
+        s.calls.remove.indexOf('full') >= 0 && s.calls.ctrlRemove >= 1 && !s.M._state.toggleFollow && s.calls.rowsRemoved.length === 5 && cssEl(s).length === 0 &&
+        !s.list.children.some(x => /^bs_stream_/.test(x.getAttribute('data-action') || '') || has(x, 'bs-sn')));
+    let a2 = mkStream({ net, store: { bs_home_style: 'stream' }, always: true }); a2.tick(); a2.Y.start(); a2.Y.apply('lampa');
+    t('стрим: у человека «Всегда показывать левое меню» — menu--always остаётся', has(a2.body, 'menu--always'));
+    a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
+    t('стрим → «Кинозал»: стрим выключен, Кинозал включён', !a2.M.on() && a2.Y._state.on && has(a2.body, 'bs-style-kinozal') && !has(a2.body, 'bs-stream'));
+    const late = mkStream({ net, store: { bs_home_style: 'stream' }, appready: false }); late.tick();
+    t('стрим: Lampa ещё не готова — ряды ждут app ready', late.M.on() && late.calls.rows.length === 0 && late.calls.follow.indexOf('app') >= 0);
+
+    // 3. Нет API ядра — обычная Lampa без ошибок
+    let thrown = false;
+    try {
+        const f1 = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: { add() {}, toggle() {}, collectionSet() {}, collectionFocus() {} } } }); f1.tick(); f1.Y.start();
+        t('стрим: нет Controller.listener — вид Lampa (класса нет)', !f1.M.on() && !has(f1.body, 'bs-stream') && f1.M._state.failed);
+        const f2 = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Listener: { follow: undefined } } }); f2.tick(); f2.Y.start();
+        t('стрим: нет Lampa.Listener — вид Lampa', !f2.M.on() && !has(f2.body, 'bs-stream'));
+        const f3 = mkStream({ net, store: { bs_home_style: 'stream' } }); f3.tick(); f3.Y.start();
+        f3.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: { use() {}, html: {} } } } });
+        t('стрим: у главной нет нужного API — откат на вид Lampa', !f3.M.on() && !has(f3.body, 'bs-stream'));
+        const f4 = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { ContentRows: undefined, Menu: undefined } }); f4.tick(); f4.Y.start();
+        t('стрим: нет ContentRows/Menu.addButton — без своих рядов и пунктов, без ошибок', f4.M.on() && f4.calls.rows.length === 0);
+    } catch (x) { thrown = x; }
+    t('стрим: без API ядра — без исключений' + (thrown ? ' (' + thrown.message + ')' : ''), !thrown);
+
+    // 4. Полоса: «Ещё», раскрытие по Controller, шапки на главной нет
+    s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
+    s.$(li(s, 'bs_stream_more')).trigger('hover:enter');
+    t('полоса: «Ещё» — всё меню Lampa (класс bs-stream-all) и фокус в меню', has(s.body, 'bs-stream-all') && s.calls.toggles.slice(-1)[0] === 'menu');
+    s.M._onToggle({ name: 'menu' });
+    t('полоса: пока фокус в меню — «Ещё» открыто', has(s.body, 'bs-stream-all'));
+    s.M._onToggle({ name: 'items_line' });
+    t('полоса: ушли из меню вправо — снова узкая полоса', !has(s.body, 'bs-stream-all'));
+    const cssText = s.M._css();
+    t('полоса: раскрывается в фокусе (menu--open — подписи и градиент), в узкой — только значки и свои пункты',
+        /body\.bs-stream\.menu--open \.wrap__left:before\{[^}]*linear-gradient/.test(cssText) && /:not\(\.bs-stream-all\) \.menu \.menu__item:not\(\.bs-sn\)[^{]*\{display:none\}/.test(cssText) &&
+        /\.bs-sn-2\{[^}]*order:2\}/.test(cssText));
+    t('оформление: переходы только transform/opacity, без blur и backdrop-filter', !/backdrop-filter|blur\(/.test(cssText) &&
+        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:(transform|opacity) [^,]*(,(transform|opacity) [^,]*)*$/.test(x.replace(/!important/, ''))));
+    s.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
+    s.M._onToggle({ name: 'items_line' });
+    const before = s.calls.toggles.length;
+    s.M._onToggle({ name: 'head' }); s.flush();
+    t('главная без шапки Lampa: вверх с края в шапку — фокус остаётся, где был', has(s.body, 'bs-stream-nohead') && s.calls.toggles.slice(before).join() === 'items_line');
+    s.M._onActivity({ type: 'start', component: 'category', object: { component: 'category', url: 'movie' } });
+    t('другие экраны — шапка Lampa на месте, в полосе отмечены «Фильмы»', !has(s.body, 'bs-stream-nohead') && has(li(s, 'movie'), 'bs-sn--on') && !has(li(s, 'main'), 'bs-sn--on'));
+
+    // 5. Главная: модуль один раз, афиша — № 1 топа, ряды, фокус → афиша, вверх/назад
+    s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
+    const El0 = s.document.createElement;
+    const mkComp = () => { const html = El0('div'), sc = El0('div'); sc.className = 'scroll'; html.appendChild(sc); return { html, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 }; };
+    const comp = mkComp();
+    s.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: comp } } });
+    s.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: comp } } });
+    t('главная (стрим): модуль добавлен один раз', comp.mods.length === 1 && comp.__bsStyle === 'stream');
+    const mod = comp.mods[0];
+    mod.onCreate.call(comp); s.flush();
+    const q = c => comp.html.querySelector(c);
+    t('афиша: № 1 топа фильмов дня, «ТОП 10 · № 1 среди фильмов сегодня», кнопки «Смотреть» / «Подробнее»',
+        q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 100' && /№ 1 среди фильмов сегодня/.test(q('.bs-sh__badge').textContent) &&
+        !has(q('.bs-sh__badge'), 'hide') && q('.bs-sh__top').textContent === 'ТОП10' && comp.html.querySelectorAll('.bs-sh__btn').map(b => b.textContent).join('|') === 'Смотреть|Подробнее' &&
+        has(comp.html, 'bs-sh--bill'));
+    t('афиша: логотип названия из TMDB (русский png лучше svg и английского)', s.M._pickLogo([{ iso_639_1: 'en', file_path: '/en.png' }, { iso_639_1: 'ru', file_path: '/ru.svg' }, { iso_639_1: 'ru', file_path: '/ru.png' }]) === '/ru.png' &&
+        s.calls.reqs.some(u => /movie\/100\/images\?include_image_language=ru,en,null/.test(u)) && /ru\.png/.test(s.store.bs_stream_logos || ''));
+    const mkLine = () => ({ params: { items: { view: 7 } }, mods: [], use(m) { this.mods.push(m); } });
+    const mkCard = () => { const r = El0('div'), v = El0('div'); r.className = 'card selector'; v.className = 'card__view'; r.appendChild(v); return { render: () => r, r, v }; };
+    const line = mkLine(), rowData = { title: 'Рекомендуем вам', results: many(500, 6) };
+    mod.onInstance(line, rowData);
+    t('ряды: обычный ряд — кадры 16:9 (родной стиль wide)', rowData.results[0].params.style.name === 'wide');
+    const c1 = mkCard();
+    line.mods[0].onActive(c1, rowData.results[2]);
+    t('афиша следует за фокусом: название = карточка в фокусе, панель сжата (ряды)', q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 502' && has(comp.html, 'bs-sh--rows') && !has(comp.html, 'bs-sh--bill'));
+    t('афиша: строка — рейтинг, год, тип', q('.bs-sh__meta').textContent.indexOf('74% рейтинг') === 0 && /2026Фильм/.test(q('.bs-sh__meta').textContent));
+    const topLine = mkLine(), topData = { title: 'Топ 10 фильмов сегодня', results: [], bs_mark: 'top' };
+    s.M._top10('movie', r => { topData.results = r; });
+    mod.onInstance(topLine, topData);
+    const tops = topData.results.map(() => mkCard());
+    topData.results.forEach((el, i) => topLine.mods[0].onAppend(tops[i], el));
+    t('топ 10: ровно 10 карточек, цифры 1…10 слева от постера, постеры не широкие', topData.results.length === 10 &&
+        tops.map(x => x.r.firstChild.textContent).join() === '1,2,3,4,5,6,7,8,9,10' && tops.every(x => has(x.r, 'bs-st-card') && has(x.r.firstChild, 'bs-st-num')) &&
+        has(tops[9].r.firstChild, 'bs-st-num--10') && !topData.results[0].params);
+    topLine.mods[0].onActive(tops[2], topData.results[2]);
+    t('топ 10: в афише «№ 3 среди фильмов сегодня»', /№ 3 среди фильмов сегодня/.test(q('.bs-sh__badge').textContent));
+    const tg = [];
+    const c3 = { active: 0, items: [{ toggle: () => tg.push(0) }, { toggle: () => tg.push(1) }] };
+    mod.onlyUp.call(c3);
+    t('пульт: вверх с первого ряда — на афишу (свой контроллер), панель большая', s.calls.toggles.slice(-1)[0] === 'bs_stream_bill' && has(comp.html, 'bs-sh--bill') && tg.length === 0);
+    line.mods[0].onActive(c1, rowData.results[1]);
+    const back0 = s.calls.back, tg0 = s.calls.toggles.length;
+    comp.active = 3; comp.items = [0, 1, 2, 3].map(() => ({ render: () => null, toggle() {} }));
+    mod.onlyBack.call(comp);
+    t('пульт: Назад с рядов — на афишу, не выход; ряды снова с первого', s.calls.back === back0 && has(comp.html, 'bs-sh--bill') && s.calls.toggles.slice(tg0).join() === 'bs_stream_bill' && comp.active === 0);
+    mod.onlyBack.call(comp);
+    t('пульт: Назад с афиши — как в Lampa (Activity.backward → выход)', s.calls.back === back0 + 1);
+    c3.active = 1; mod.onlyUp.call(c3);
+    t('пульт: вверх со второго ряда — на первый, как в Lampa', c3.active === 0 && tg.join() === '0');
+    const ctl = { toggle: () => 'rows' };
+    mod.onController(ctl);
+    t('старт главной — на афише (как у Netflix)', ctl.toggle() === undefined && s.calls.toggles.slice(-1)[0] === 'bs_stream_bill');
+    mod.onDestroy();
+
+    // 6. «Продолжить просмотр»: только если есть, с полосой просмотра
+    const contOf = l => ({ _homeContinue: () => l.map(c => Object.assign({}, c, { bs_label: 'S1 E2 · осталось 20 мин', params: { emit: { onlyEnter() {} } } })), _load: () => l.map(c => ({ card: c, pos: 600, dur: 2400 })) });
+    let cs = mkStream({ net, store: { bs_home_style: 'stream' }, cont: contOf([]) }); cs.tick(); cs.Y.start();
+    t('продолжить: пусто — ряда нет совсем', cs.M._rowCall(null, 'Продолжить просмотр', 'cont')({}, 'main') === undefined);
+    cs = mkStream({ net, store: { bs_home_style: 'stream' }, cont: contOf([card(7), card(8)]) }); cs.tick(); cs.Y.start();
+    let sent = null; cs.M._rowCall(null, 'Продолжить просмотр', 'cont')({}, 'main')(j => { sent = j; });
+    t('продолжить: есть начатое — ряд с картами bscontinue (ОК продолжает), доля просмотра 25%', !!sent && sent.results.length === 2 && sent.results[0].bs_progress === 0.25 &&
+        typeof sent.results[0].params.emit.onlyEnter === 'function' && sent.bs_mark === 'cont');
+    const ccEl = cs.document.createElement;
+    const cc = (() => { const html = ccEl('div'), sc = ccEl('div'); html.appendChild(sc); return { html, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 }; })();
+    cs.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: cc } } }); cc.mods[0].onCreate.call(cc);
+    const cl = mkLine(), cr = ccEl('div'), cv = ccEl('div'); cv.className = 'card__view'; cr.appendChild(cv);
+    cc.mods[0].onInstance(cl, sent); cl.mods[0].onAppend({ render: () => cr }, sent.results[0]);
+    t('продолжить: на карточке полоса просмотра 25%', !!cv.querySelector('.bs-sp') && cv.querySelector('.bs-sp').firstChild.style.width === '25%');
+    cl.mods[0].onActive({ render: () => cr }, sent.results[0]);
+    t('продолжить: в афише подпись «S1 E2 · осталось 20 мин»', cc.html.querySelector('.bs-sh__label').textContent === 'S1 E2 · осталось 20 мин');
+    t('ряды: на других экранах — нет', cs.M._rowCall(null, 'x', 'cont')({}, 'category') === undefined);
+
+    // 7. Карточка фильма: родная «Смотреть» остаётся тем же элементом; свои кнопки рядом
+    const mkFull = (S0) => {
+        const E = S0.document.createElement, body = E('div'), st = E('div'), right = E('div'), title = E('div'), btns = E('div'), hidden = E('div');
+        st.className = 'full-start-new'; right.className = 'full-start-new__right'; title.className = 'full-start-new__title'; btns.className = 'full-start-new__buttons';
+        hidden.className = 'buttons--container hide';
+        body.appendChild(st); st.appendChild(right); right.appendChild(title); right.appendChild(btns); body.appendChild(hidden);
+        const watchB = E('div'); watchB.className = 'full-start__button selector view--online lampac--button button--priority bs-watch focus'; btns.appendChild(watchB);
+        ['button--play', 'button--book', 'button--reaction', 'button--options'].forEach(c => { const b = E('div'); b.className = 'full-start__button selector ' + c; btns.appendChild(b); });
+        const tr = E('div'); tr.className = 'full-start__button selector view--trailer'; hidden.appendChild(tr);
+        return { body, btns, watchB, tr };
+    };
+    s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
+    let fp = mkFull(s);
+    s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550, { runtime: 139, genres: [{ name: 'драма' }, { name: 'триллер' }], vote_average: 8.4 }), persons: { cast: [{ name: 'Эдвард Нортон' }, { name: 'Брэд Питт' }] } } });
+    t('карточка: родная «Смотреть» — тот же элемент, первой в ряду кнопок; родные кнопки на месте', fp.btns.children[0] === fp.watchB &&
+        ['button--play', 'button--book', 'button--reaction', 'button--options'].every(c => fp.btns.querySelector('.' + c)));
+    t('карточка: свои кнопки «Трейлер» и «Нравится» (без «Эпизодов» у фильма)', !!fp.btns.querySelector('.bs-sf-trailer') && !!fp.btns.querySelector('.bs-sf-like') && !fp.btns.querySelector('.bs-sf-eps'));
+    t('карточка: строка «84% рейтинг · 2026 · 2 ч 19 мин», в ролях и жанр', has(fp.body, 'bs-sf') && /^84% рейтинг2026.*2 ч 19 мин/.test(fp.body.querySelector('.bs-sf__meta').textContent) &&
+        /В ролях: Эдвард Нортон, Брэд Питт/.test(fp.body.querySelector('.bs-sf__more').textContent) && /Жанр: драма, триллер/.test(fp.body.querySelector('.bs-sf__more').textContent));
+    let trig = 0; fp.tr.h['hover:enter'] = [() => trig++];
+    s.$(fp.btns.querySelector('.bs-sf-trailer')).trigger('hover:enter');
+    s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter');
+    t('карточка: «Трейлер» нажимает родную кнопку трейлеров, «Нравится» — закладка Lampa like', trig === 1 && s.calls.fav.join() === 'like');
+    s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550) } }); s.flush();
+    t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-trailer').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
+    fp = mkFull(s);
+    s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: { id: 1399, name: 'Игра престолов', first_air_date: '2011-04-17', number_of_seasons: 8, seasons: [] } } });
+    t('сериал: «Эпизоды» и «8 сезонов» в строке', !!fp.btns.querySelector('.bs-sf-eps') && /8 сезонов/.test(fp.body.querySelector('.bs-sf__meta').textContent));
+    s.$(fp.btns.querySelector('.bs-sf-eps')).trigger('hover:enter');
+    t('сериал: «Эпизоды» открывают свой экран с карточкой', s.calls.push.slice(-1)[0].component === 'bs_stream_episodes' && s.calls.push.slice(-1)[0].card.id === 1399);
+    t('сериал: длительность — сезоны по-русски', s.M._runtime({ name: 'x', number_of_seasons: 1 }) === '1 сезон' && s.M._runtime({ name: 'x', number_of_seasons: 3 }) === '3 сезона' &&
+        s.M._runtime({ name: 'x', number_of_seasons: 11 }) === '11 сезонов' && s.M._runtime({ title: 'x', runtime: 95 }) === '1 ч 35 мин');
+    const off = mkStream({ net }); off.tick(); off.Y.start(); const fo = mkFull(off);
+    off.M._onFull({ type: 'complite', body: off.$(fo.body), data: { movie: card(1) } });
+    t('карточка: «Стрим» выключен — карточка не тронута', !has(fo.body, 'bs-sf') && !fo.btns.querySelector('.bs-sf-btn'));
+
+    // 8. «Новое и популярное» — главная со своим источником; «Мой список» — закладки Lampa
+    s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
+    let np = null; s.ctx.Lampa.Api.sources.bs_stream_np.main({}, r => { np = r; }, () => { np = 'err'; });
+    t('новое и популярное: «Скоро», «Все смотрят», топ 10 сериалов и фильмов', Array.isArray(np) && np.map(x => x.title).join('|') === 'Скоро|Все смотрят|Топ 10 сериалов сегодня|Топ 10 фильмов сегодня');
+    s.M.openList(); s.M.openNp(); s.M.openSearch();
+    const pu = s.calls.push.slice(-3);
+    t('полоса: «Мой список» — закладки Lampa (favorite/book), «Новое и популярное» — main со своим источником, «Поиск» — свой экран',
+        pu[0].component === 'favorite' && pu[0].type === 'book' && pu[1].component === 'main' && pu[1].source === 'bs_stream_np' && pu[2].component === 'bs_stream_search');
+}
 /* ---- loader.js / update.js: модуль «Стиль главной» на месте ---- */
 {
     const L = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), U = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');
@@ -5783,6 +6093,10 @@ async function serviceTests() {
     t('стиль главной: bsstyle.js в списке модулей update.js — после bscontinue.js, до loader.js',
         local.indexOf("'bsstyle.js'") > local.indexOf("'bscontinue.js'") && local.indexOf("'bsstyle.js'") < local.indexOf("'loader.js'"));
     t('стиль главной: loader.js запускает BSStyle после BSContinue', L.indexOf('BSStyle.start()') > L.indexOf('BSContinue.start()'));
+    t('стрим: bsstream.js в update.js — до bsstyle.js; loader.js запускает BSStream перед BSStyle (простой вид строки для Android)',
+        local.indexOf("'bsstream.js'") > 0 && local.indexOf("'bsstream.js'") < local.indexOf("'bsstyle.js'") &&
+        /\['BS stream', function \(\) \{ BSStream\.start\(\); \}\]/.test(L) && L.indexOf('BSStream.start()') < L.indexOf('BSStyle.start()'));
+    t('стрим: «Цвет акцента» в «Sunic Apps → Интерфейс» после «Стиля главной»', /'bs_home_style', 'bs_stream_accent'/.test(lay));
 }
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');

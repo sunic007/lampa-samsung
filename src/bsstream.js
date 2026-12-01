@@ -1,0 +1,1304 @@
+/*
+ * «Стрим» — вид Sunic Apps Lampa как у Netflix на телевизоре (2024–2026): «Sunic Apps → Интерфейс → Стиль главной →
+ * Стрим (как Netflix)» (bs_home_style = 'stream'). По умолчанию выключен — тогда модуль ничего не делает: ни класса, ни
+ * стилей, ни слушателей, ни запросов. Включает его bsstyle.js (BSStyle.apply / start) — свои стили bsstyle тогда выключены.
+ *
+ *  Что видит человек:
+ *   — слева узкая полоса значков (меню Lampa в виде полосы): Профиль, Поиск, Главная, Сериалы, Фильмы, Новое и популярное,
+ *     Мой список, Продолжить просмотр, Ещё (всё меню Lampa), Настройки. Фокус на полосе — она раскрывается с подписями
+ *     и тёмным градиентом поверх экрана; вправо — обратно;
+ *   — главная: большая афиша на весь экран (кадр, логотип названия из TMDB, «ТОП 10 · № N среди фильмов сегодня»,
+ *     описание, «Смотреть» / «Подробнее»), под ней ряды кадров 16:9. Вниз — афиша сжимается и показывает карточку в фокусе
+ *     (логотип, год, жанр, описание, кадр), ряд в фокусе — сразу под ней. Ряды: «Продолжить просмотр» (только если есть,
+ *     с полосой просмотра), «Топ 10 фильмов сегодня», «Рекомендуем вам», «Топ 10 сериалов сегодня» (большие цифры),
+ *     «Новинки», дальше ряды самой Lampa в том же виде. Назад с рядов — на афишу, с афиши — как в Lampa (выход);
+ *   — карточка фильма: кадр на весь экран, логотип, строка «рейтинг · год · возраст · длительность», описание, в ролях и
+ *     жанр, кнопки «Смотреть» (та же кнопка Lampa / Sunic Apps — не заменяем), «Трейлер», «Источник и озвучка»,
+ *     «Мой список» (закладка Lampa), «Нравится»; у сериала — «Эпизоды»: сезоны слева, серии справа (кадр, описание,
+ *     длительность, полоса просмотра и «просмотрено» / «продолжить» / «новая» / «выйдет …»);
+ *   — «Поиск»: клавиатура слева (русские буквы, цифры, ABC, пробел, стереть; голос — если устройство умеет), результаты
+ *     справа (поиск Lampa по текущему источнику), «Во всех источниках» — обычный поиск Lampa со всеми источниками;
+ *   — «Мой список» — закладки Lampa; «Новое и популярное» — «Скоро» (с датами), «Все смотрят», топ 10 сериалов и фильмов.
+ *  Плеер, экраны источников и настройки — как были.
+ *
+ *  Как сделано. Только родными средствами ядра Lampa 3.x, без подмены его функций:
+ *   — главная — компонент 'main': на событии 'activity' init — comp.use({...}) (как bsstyle.js): панель над рядами
+ *     (scroll.minus), onInstance (ряд → кадры 16:9, цифры топа, полосы просмотра), onlyUp / onlyBack, onController
+ *     (старт — на афише);
+ *   — ряды — Lampa.ContentRows, данные — общие с bsstyle.js (BSStyle._list: TMDB + кеш 6 ч bs_style_cache);
+ *   — полоса — само меню Lampa: класс menu--always (как настройка «Всегда показывать левое меню», саму настройку не
+ *     меняем), лишние пункты прячутся классом, свои — Lampa.Menu.addButton; пункты меню не переименовываем и не убираем;
+ *   — карточка фильма — событие Lampa 'full': класс и порядок кнопок через CSS, свои кнопки рядом с родными;
+ *   — пульт — Lampa.Controller и Navigator. Анимации — только transform и opacity, без blur и backdrop-filter; кадр —
+ *     одна загрузка через 300 мс после остановки фокуса; нет setInterval и MutationObserver.
+ *  Что-то из API ядра пропало или упало — журнал и обычный вид Lampa до перезапуска.
+ *
+ *  Всё здесь — свой код (MIT). Раскладка — по открытым описаниям интерфейса Netflix для ТВ и макетам владельца; товарных
+ *  знаков Netflix нет (ни названия, ни логотипа, ни шрифта Netflix Sans, свой цвет акцента).
+ */
+var BSStream = (function () {
+    var KEY_ACCENT = 'bs_stream_accent', CSS_ID = 'bs-stream-css', BILL = 'bs_stream_bill';
+    var C_SEARCH = 'bs_stream_search', C_EPS = 'bs_stream_episodes', NP = 'bs_stream_np';
+    var ACCENTS = { red: 'Красный', amber: 'Янтарный', mint: 'Мятный', blue: 'Синий' };
+    var ACCENT_HEX = { red: '#D93A3A', amber: '#F2A93B', mint: '#5BC8AF', blue: '#7AA7FF' };
+    var IMG_DELAY = 300, NET_MS = 6000;
+    var T = { cont: 'Продолжить просмотр', topm: 'Топ 10 фильмов сегодня', topt: 'Топ 10 сериалов сегодня', rec: 'Рекомендуем вам',
+        fresh: 'Новинки', soon: 'Скоро', hot: 'Все смотрят', np: 'Новое и популярное', list: 'Мой список', search: 'Поиск' };
+    var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+    function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+    function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
+    function log(a, b) { try { console.log('BS stream', a, b === undefined ? '' : b); } catch (e) {} }
+    function isArr(a) { return Object.prototype.toString.call(a) === '[object Array]'; }
+    function fn(o, k) { return !!o && typeof o[k] === 'function'; }
+    function isTv(c) { return !!(c && (c.name || c.original_name || c.first_air_date || c.number_of_seasons || c.media_type === 'tv')); }
+    function kid(c) { return (isTv(c) ? 't' : 'm') + (c && c.id); }
+    function div(cls, parent, text) {
+        var d = document.createElement('div');
+        d.className = cls;
+        if (text) d.textContent = text;
+        if (parent) parent.appendChild(d);
+        return d;
+    }
+    /** «ОК» на элементе так, как это делает ядро (родное событие hover:enter): его ловят и обработчики jQuery, и
+     *  addEventListener ядра — $.trigger до вторых не доходит. */
+    function press(el) {
+        el = el && (el.jquery || el.els) ? el[0] : el;
+        if (!el) return false;
+        try { if (Lampa.Utils && fn(Lampa.Utils, 'trigger') && el.dispatchEvent) { Lampa.Utils.trigger(el, 'hover:enter'); return true; } } catch (e) {}
+        try {
+            if (el.dispatchEvent && document.createEvent) { var ev = document.createEvent('Event'); ev.initEvent('hover:enter', false, true); el.dispatchEvent(ev); return true; }
+        } catch (e) {}
+        try { $(el).trigger('hover:enter'); } catch (e) {}
+        return true;
+    }
+    function accent() { var a = lsGet(KEY_ACCENT); return ACCENT_HEX[a] || ACCENT_HEX.red; }
+    function S2() { return window.BSStyle; }
+    function img(path, size) { try { return path ? Lampa.Api.img(path, size) : ''; } catch (e) { return ''; } }
+    function dateRu(s) {
+        var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(s || ''));
+        return m ? (+m[3]) + ' ' + MONTHS[+m[2] - 1] : '';
+    }
+    function today() { var d = new Date(), m = d.getMonth() + 1, dd = d.getDate(); return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd; }
+    function daysFrom(s) { var t = Date.parse(String(s || '').slice(0, 10)); return isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000); }
+
+    var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1 };   // экраны без шапки Lampa (как у Netflix)
+    var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null,
+        rows: null, prev: '', ranks: {}, logos: {}, comps: false, src: false, railT: 0 };
+
+    /* ---------- что нужно от ядра ---------- */
+
+    function missing() {
+        var B = S2();
+        if (!B || !fn(B, '_info') || !fn(B, '_widen') || !fn(B, '_list') || !fn(B, '_recRow') || !fn(B, '_newRow')) return 'BSStyle';
+        var m = fn(B, '_missing') ? B._missing() : 'BSStyle';
+        if (m) return m;
+        if (!Lampa.Controller.listener || !fn(Lampa.Controller.listener, 'follow')) return 'Controller.listener';
+        if (!fn(Lampa.Activity, 'push')) return 'Activity.push';
+        return '';
+    }
+
+    /* ---------- включить / выключить ---------- */
+
+    function addCss() {
+        var old = document.getElementById(CSS_ID);
+        if (old && old.getAttribute('data-accent') === accent()) return;
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+        var s = document.createElement('style');
+        s.id = CSS_ID;
+        s.type = 'text/css';
+        s.setAttribute('data-accent', accent());
+        s.appendChild(document.createTextNode(css(accent())));
+        (document.head || document.getElementsByTagName('head')[0] || document.body).appendChild(s);
+    }
+    function removeCss() { var s = document.getElementById(CSS_ID); if (s && s.parentNode) s.parentNode.removeChild(s); }
+    function bodyClass(cls, on) { try { if (document.body) $(document.body).toggleClass(cls, !!on); } catch (e) {} }
+    function layer() { try { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); } catch (e) {} }
+
+    /** Включить «Стрим». false — не получилось (вид Lampa). Повторный вызов — ничего не делает. */
+    function enable() {
+        if (S.on) return true;
+        if (S.failed) return false;
+        var miss = missing();
+        if (miss) return fallback('нет ' + miss);
+        try {
+            S.follow = function (e) { onActivity(e); };
+            S.fullFollow = function (e) { onFull(e); };
+            Lampa.Listener.follow('activity', S.follow);
+            Lampa.Listener.follow('full', S.fullFollow);
+            S.toggleFollow = function (e) { onToggle(e); };
+            Lampa.Controller.listener.follow('toggle', S.toggleFollow);
+            if (Lampa.Storage && Lampa.Storage.listener && fn(Lampa.Storage.listener, 'follow')) {
+                S.storeFollow = function (e) { if (e && /^(menu_always|animation|mask|light_version|interface_size|glass_style|black_style|advanced_animation|keyboard_type|card_interfice_poster|card_interfice_cover|glass_opacity)$/.test(e.name)) setTimeout(rail, 0); };
+                Lampa.Storage.listener.follow('change', S.storeFollow);
+            }
+            addCss();
+            bodyClass('bs-stream', true);
+            S.on = true;
+            registerAll();
+            rail();
+            if (window.appready) ready();
+            else {
+                S.appFollow = function (e) { if (e && e.type === 'ready') { try { ready(); } catch (x) { log('готово', x && x.message); } } };
+                Lampa.Listener.follow('app', S.appFollow);
+            }
+            return true;
+        } catch (e) { return fallback(e && e.message); }
+    }
+    /** То, что можно только с готовой Lampa: ряды и пункты полосы. */
+    function ready() {
+        if (!S.on) return;
+        try { addRows(); } catch (e) { log('ряды', e && e.message); }
+        try { railItems(); } catch (e) { log('полоса', e && e.message); }
+        clearTimeout(S.railT);
+        S.railT = setTimeout(function () { try { if (S.on) railItems(); } catch (e) {} }, 2500);   // пункты других модулей появляются позже
+    }
+
+    /** Выключить всё: классы, стили, слушатели, ряды, свои пункты меню. Нарисованная главная перестроится (bsstyle.js). */
+    function disable() {
+        var L = window.Lampa;
+        try { if (S.follow) L.Listener.remove('activity', S.follow); } catch (e) {}
+        try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
+        try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
+        try { if (S.toggleFollow) L.Controller.listener.remove('toggle', S.toggleFollow); } catch (e) {}
+        try { if (S.storeFollow) L.Storage.listener.remove('change', S.storeFollow); } catch (e) {}
+        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = null;
+        clearTimeout(S.railT);
+        var was = S.on;
+        S.on = false;
+        removeRows();
+        try { $('.menu [data-action^="bs_stream_"]').remove(); $('.menu .bs-sn').removeClass('bs-sn bs-sn--on ' + snClasses()); } catch (e) {}
+        bodyClass('bs-stream', false);
+        bodyClass('bs-stream-home', false);
+        bodyClass('bs-stream-nohead', false);
+        bodyClass('bs-stream-all', false);
+        if (was || $('body').hasClass('bs-stream-rail')) unrail();
+        removeCss();
+    }
+    function fallback(why) {
+        log('вид Lampa:', why || 'ошибка');
+        disable();
+        S.failed = true;
+        return false;
+    }
+    function isOn() { return S.on; }
+
+    /* ---------- полоса слева: меню Lampa ---------- */
+
+    var ICONS = {
+        profile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="10" r=".8"/><circle cx="15" cy="10" r=".8"/><path d="M8.5 14.5c2 1.8 5 1.8 7 0"/></svg>',
+        search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+        np: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c3 4 6 6 6 10a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-3 0-5 1-7z"/></svg>',
+        list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>',
+        cont: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/></svg>',
+        more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+        play: '<svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentColor"/></svg>',
+        info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
+        like: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3v3h5c1 0 2 1 2 2l-2 7c0 1-1 2-2 2H7"/></svg>',
+        film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>',
+        eps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+        mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>'
+    };
+    // порядок полосы: [data-action, свой пункт: название, значок, действие]
+    var RAIL = [
+        ['bs_stream_profile', 'Профиль', 'profile', function () { headAction('open--profile'); }],
+        ['bs_stream_search', T.search, 'search', function () { openSearch(); }],
+        ['main'], ['tv'], ['movie'],
+        ['bs_stream_np', T.np, 'np', function () { openNp(); }],
+        ['bs_stream_list', T.list, 'list', function () { openList(); }],
+        ['bs_stream_cont', T.cont, 'cont', function () { openCont(); }],
+        ['bs_stream_more', 'Ещё', 'more', function () { more(); }],
+        ['settings']
+    ];
+    function snClasses() { var a = []; for (var i = 0; i < RAIL.length; i++) a.push('bs-sn-' + i); return a.join(' '); }
+
+    /** Пункт меню Lampa в полосу; своих нет — добавить (Lampa.Menu.addButton). */
+    function railItems() {
+        var M = Lampa.Menu, have;
+        for (var i = 0; i < RAIL.length; i++) {
+            var r = RAIL[i];
+            have = $('.menu .menu__item[data-action="' + r[0] + '"]').first();
+            if (!have.length && r[1] && M && fn(M, 'addButton')) {
+                if (r[0] === 'bs_stream_profile' && !$('.head .open--profile').length) continue;
+                have = M.addButton(ICONS[r[2]], r[1], r[3]);
+                if (have && have.attr) have.attr('data-action', r[0]);
+            }
+            if (have && have.length) have.addClass('bs-sn bs-sn-' + i);
+        }
+    }
+    /** Полоса видна всегда (класс menu--always — как настройка Lampa «Всегда показывать левое меню»; саму настройку не
+     *  трогаем). Только на ТВ-экране: на телефоне меню Lampa — своё окно. */
+    function rail() {
+        if (!S.on) return;
+        var tv = true;
+        try { if (Lampa.Platform && fn(Lampa.Platform, 'screen')) tv = !!Lampa.Platform.screen('tv'); } catch (e) {}
+        if (!tv) return;
+        if (!$('body').hasClass('menu--always') || !$('body').hasClass('bs-stream-rail')) {
+            $('body').addClass('menu--always bs-stream-rail');
+            layer();
+        }
+    }
+    function unrail() {
+        var always = false;
+        try { always = !!(Lampa.Platform.screen('tv') && Lampa.Storage.field('menu_always')); } catch (e) {}
+        $('body').removeClass('bs-stream-rail');
+        if (!always) $('body').removeClass('menu--always');
+        layer();
+    }
+    /** «Ещё» — всё меню Lampa (пока фокус в меню). */
+    function more() {
+        bodyClass('bs-stream-all', !$('body').hasClass('bs-stream-all'));
+        try { Lampa.Controller.toggle('menu'); } catch (e) {}
+    }
+    function headAction(cls) {
+        var b = $('.head .' + cls).first();
+        if (b.length) press(b);
+    }
+    /** Пункт полосы текущего экрана — белый, с полоской акцента. */
+    function railMark(o) {
+        var a = '';
+        if (o) {
+            if (o.component === 'main') a = o.source === NP ? 'bs_stream_np' : 'main';
+            else if (o.component === 'category' || o.component === 'category_full') a = o.url === 'tv' ? 'tv' : o.url === 'movie' ? 'movie' : '';
+            else if (o.component === 'favorite' && o.type === 'book') a = 'bs_stream_list';
+            else if (o.component === 'bs_continue') a = 'bs_stream_cont';
+            else if (o.component === C_SEARCH) a = 'bs_stream_search';
+        }
+        try { $('.menu .bs-sn--on').removeClass('bs-sn--on'); if (a) $('.menu .menu__item[data-action="' + a + '"]').addClass('bs-sn--on'); } catch (e) {}
+    }
+
+    function onToggle(e) {
+        var name = e && e.name;
+        if (!S.on || !name) return;
+        // на главной шапки Lampa нет (как у Netflix): вверх с края — остаёмся, где были
+        if (name === 'head' && $('body').hasClass('bs-stream-nohead') && S.prev && S.prev !== 'head') {
+            var back = S.prev;
+            setTimeout(function () { try { Lampa.Controller.toggle(back); } catch (x) {} }, 0);
+            return;
+        }
+        if (name !== 'menu') bodyClass('bs-stream-all', false);
+        S.prev = name;
+    }
+
+    function onActivity(e) {
+        if (!e || !S.on) return;
+        try {
+            if (e.type === 'init' && e.component === 'main') decorate(e.object && e.object.activity && e.object.activity.component, e.object || {});
+            if (e.type === 'start') {
+                bodyClass('bs-stream-home', e.component === 'main');
+                bodyClass('bs-stream-nohead', NOHEAD.hasOwnProperty(e.component));
+                layer();
+                railMark(e.object);
+            }
+        } catch (x) { fallback('главная: ' + (x && x.message)); }
+    }
+
+    /* ---------- данные ---------- */
+
+    /** Топ 10 за день (TMDB trending/{movie|tv}/day, кеш bsstyle 6 ч); номер — в карточке (bs_rank). */
+    function top10(type, cb) {
+        S2()._list(type === 'tv' ? 'top_t' : 'top_m', 'trending/' + type + '/day', function (r) {
+            var out = [];
+            for (var i = 0; i < r.length && out.length < 10; i++) {
+                var c = r[i];
+                if (type === 'tv' && !c.name) c.name = c.title;
+                S.ranks[(type === 'tv' ? 't' : 'm') + c.id] = { n: out.length + 1, tv: type === 'tv' };
+                out.push(c);
+            }
+            cb(out);
+        });
+    }
+    /** Скоро: фильмы, которые выходят (TMDB movie/upcoming), по дате. */
+    function soon(cb) {
+        S2()._list('soon', 'movie/upcoming?region=RU', function (r) {
+            var t = today(), out = r.filter(function (c) { return String(c.release_date || '') > t; });
+            out.sort(function (a, b) { return a.release_date < b.release_date ? -1 : 1; });
+            cb(out.length >= 4 ? out : r);
+        });
+    }
+    function hot(cb) { if (fn(S2(), '_trending')) S2()._trending(cb); else cb([]); }
+
+    /** Начатое: карточки bscontinue.js (ОК продолжает с места) + доля просмотра. */
+    function contCards() {
+        var B = window.BSContinue, cards = [], recs = [], by = {};
+        try { cards = fn(B, '_homeContinue') ? B._homeContinue() || [] : []; } catch (e) { cards = []; }
+        try { recs = fn(B, '_load') ? B._load() || [] : []; } catch (e) { recs = []; }
+        for (var i = 0; i < recs.length; i++) if (recs[i] && recs[i].card && !by[recs[i].card.id]) by[recs[i].card.id] = recs[i];
+        return cards.map(function (c) {
+            var r = by[c.id], p = r && r.dur > 0 ? Math.max(0.03, Math.min(1, r.pos / r.dur)) : 0;
+            if (r && r.done) p = 1;
+            c.bs_progress = p;
+            return c;
+        });
+    }
+
+    /** Логотип названия: TMDB {tv|movie}/{id}/images (ru, en, без языка). cb(url|''); кеш в памяти и маленький в localStorage. */
+    var LOGO_KEY = 'bs_stream_logos', LOGO_MAX = 120;
+    function logoCache() { var o = null; try { o = JSON.parse(lsGet(LOGO_KEY) || 'null'); } catch (e) {} return o && typeof o === 'object' && !isArr(o) ? o : {}; }
+    function logoKnown(c) {
+        var k = kid(c);
+        if (S.logos.hasOwnProperty(k)) return S.logos[k];
+        var all = logoCache();
+        if (all[k] && Date.now() - (+all[k].t || 0) < 14 * 86400000) return (S.logos[k] = all[k].p ? img(all[k].p, 'w500') : '');
+        return null;
+    }
+    function logoSave(c, path) {
+        var all = logoCache(), keys, k = kid(c);
+        all[k] = { p: path || '', t: Date.now() };
+        keys = Object.keys(all);
+        if (keys.length > LOGO_MAX) {
+            keys.sort(function (a, b) { return (+all[a].t || 0) - (+all[b].t || 0); });
+            for (var i = 0; i < keys.length - LOGO_MAX; i++) delete all[keys[i]];
+        }
+        lsSet(LOGO_KEY, JSON.stringify(all));
+        S.logos[k] = path ? img(path, 'w500') : '';
+    }
+    function pickLogo(list) {
+        var best = null, rank = function (l) { return l.iso_639_1 === 'ru' ? 3 : l.iso_639_1 === 'en' ? 2 : !l.iso_639_1 ? 1 : 0; };
+        for (var i = 0; i < (list || []).length; i++) {
+            var l = list[i];
+            if (!l || !l.file_path || !rank(l)) continue;
+            if (!best || rank(l) > rank(best) || (rank(l) === rank(best) && /\.png$/i.test(l.file_path) && !/\.png$/i.test(best.file_path))) best = l;
+        }
+        return best ? best.file_path : '';
+    }
+    function logo(c, cb) {
+        var have = logoKnown(c);
+        if (have !== null) return cb(have);
+        var L = window.Lampa;
+        if (!c || !c.id || !L.TMDB || !fn(L.TMDB, 'api') || !fn(L.TMDB, 'key') || typeof L.Reguest !== 'function') return cb('');
+        var done = false, fin = function (p) { if (done) return; done = true; logoSave(c, p); cb(S.logos[kid(c)] || ''); };
+        try {
+            var net = new L.Reguest();
+            if (fn(net, 'timeout')) net.timeout(NET_MS);
+            net.silent(L.TMDB.api((isTv(c) ? 'tv/' : 'movie/') + c.id + '/images?include_image_language=ru,en,null&api_key=' + L.TMDB.key()),
+                function (j) { fin(pickLogo(j && j.logos)); }, function () { done = true; cb(''); });
+        } catch (e) { cb(''); }
+    }
+
+    /* ---------- ряды на главной (Lampa.ContentRows) ---------- */
+
+    function rowCall(load, title, mark) {
+        return function (params, screen) {
+            if (!S.on || screen !== 'main') return;
+            if (mark === 'cont') {
+                var cards = contCards();
+                if (!cards.length) return;                       // нечего продолжать — ряда нет
+                return function (call) { call({ results: cards, title: title, bs_mark: 'cont' }); };
+            }
+            return function (call) {
+                var done = false, fin = function (r) {
+                    if (done) return;
+                    done = true;
+                    call({ results: isArr(r) ? r.slice(0, 20) : [], title: title, bs_mark: mark || '' });   // пустой ряд Lampa не рисует
+                };
+                setTimeout(function () { fin([]); }, NET_MS + 2000);
+                try { load(fin); } catch (e) { log('ряд', e && e.message); fin([]); }
+            };
+        };
+    }
+    function addRows() {
+        if (S.rows) return true;
+        var CR = Lampa.ContentRows, B = S2();
+        if (!CR || !fn(CR, 'add')) return false;
+        // Lampa вставляет ряды с index 0 по очереди регистрации — регистрируем с конца, первым встанет «Продолжить»
+        S.rows = [
+            { name: 'bs_stream_new', title: T.fresh, index: 0, screen: ['main'], call: rowCall(B._newRow, T.fresh) },
+            { name: 'bs_stream_top_t', title: T.topt, index: 0, screen: ['main'], call: rowCall(function (cb) { top10('tv', cb); }, T.topt, 'top') },
+            { name: 'bs_stream_rec', title: T.rec, index: 0, screen: ['main'], call: rowCall(B._recRow, T.rec) },
+            { name: 'bs_stream_top_m', title: T.topm, index: 0, screen: ['main'], call: rowCall(function (cb) { top10('movie', cb); }, T.topm, 'top') },
+            { name: 'bs_stream_cont', title: T.cont, index: 0, screen: ['main'], call: rowCall(null, T.cont, 'cont') }
+        ];
+        for (var i = 0; i < S.rows.length; i++) CR.add(S.rows[i]);
+        return true;
+    }
+    function removeRows() {
+        if (!S.rows) return;
+        try { for (var i = 0; i < S.rows.length; i++) Lampa.ContentRows.remove(S.rows[i]); } catch (e) {}
+        S.rows = null;
+    }
+
+    /* ---------- «Новое и популярное»: главная Lampa со своим источником ---------- */
+
+    function npSource() {
+        return {
+            main: function (params, oncomplete, onerror) {
+                var parts = [
+                    function (call) { soon(function (r) { call({ results: r, title: T.soon, bs_mark: 'soon' }); }); },
+                    function (call) { hot(function (r) { call({ results: r, title: T.hot }); }); },
+                    function (call) { top10('tv', function (r) { call({ results: r, title: T.topt, bs_mark: 'top' }); }); },
+                    function (call) { top10('movie', function (r) { call({ results: r, title: T.topm, bs_mark: 'top' }); }); }
+                ];
+                if (Lampa.Api && fn(Lampa.Api, 'partNext')) {
+                    var load = function (ok, err) { Lampa.Api.partNext(parts, 4, ok, err); };
+                    load(oncomplete, onerror);
+                    return load;
+                }
+                var got = [], left = parts.length;
+                parts.forEach(function (p, i) { p(function (j) { got[i] = j; if (--left) return; got = got.filter(function (x) { return x && x.results && x.results.length; }); if (got.length) oncomplete(got); else onerror(); }); });
+                return function () {};
+            }
+        };
+    }
+
+    /* ---------- свои экраны ---------- */
+
+    function registerAll() {
+        var L = Lampa;
+        if (L.Component && fn(L.Component, 'add')) {
+            L.Component.add(C_SEARCH, SearchScreen);
+            L.Component.add(C_EPS, EpisodesScreen);
+        }
+        if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
+    }
+    function openSearch() { Lampa.Activity.push({ url: '', title: T.search, component: C_SEARCH, page: 1 }); }
+    function openNp() { Lampa.Activity.push({ url: '', title: T.np, component: 'main', source: NP, page: 1 }); }
+    function openList() { Lampa.Activity.push({ url: '', title: T.list, component: 'favorite', type: 'book', page: 1 }); }
+    function openCont() {
+        if (fn(S2(), 'openContinue')) return S2().openContinue();
+        try { Lampa.Noty.show('Здесь появятся фильмы, которые вы начали смотреть'); } catch (e) {}
+    }
+    function openFull(c) {
+        if (!c || !c.id) return;
+        if (Lampa.Router && fn(Lampa.Router, 'call')) Lampa.Router.call('full', c);
+        else Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: isTv(c) ? 'tv' : 'movie', card: c, source: c.source || 'tmdb' });
+    }
+    /** «Смотреть» с афиши: открыть карточку и нажать на ней «Смотреть» (как бот и bsstyle.js) — источник выбирает Sunic Apps. */
+    function watch(c) {
+        if (!c || !c.id) return;
+        var own = c.params && c.params.emit && (c.params.emit.onlyEnter || c.params.emit.onEnter);
+        if (own) return own();                       // «Продолжить просмотр» — с места
+        if (fn(S2(), '_watchFor')) S2()._watchFor(c.id);
+        openFull(c);
+    }
+
+    /* ---------- главная ---------- */
+
+    function decorate(comp, object) {
+        if (!comp || !fn(comp, 'use') || !comp.html || !comp.scroll || !fn(comp.scroll, 'minus')) throw new Error('у главной нет use/html/scroll.minus');
+        if (comp.__bsStyle) return;
+        comp.__bsStyle = 'stream';
+        comp.use(homeModule(comp, object.source === NP ? 'np' : 'home'));
+    }
+
+    /** Что показать о карточке: info bsstyle.js + рейтинг, логотип, место в топе, подпись «продолжить». */
+    function about(el) {
+        var i = S2()._info(el);
+        if (!i) return null;
+        var d = i.card, r = S.ranks[kid(d)], meta = [];
+        if (+d.vote_average > 0) meta.push({ t: Math.round(+d.vote_average * 10) + '% рейтинг', c: 'bs-sh__match' });
+        var year = String(d.release_date || d.first_air_date || '').slice(0, 4);
+        if (d.release_date && String(d.release_date) > today()) meta.push({ t: 'Выйдет ' + dateRu(d.release_date), c: 'bs-sh__soon' });
+        else if (/^\d{4}$/.test(year)) meta.push({ t: year });
+        meta.push({ t: i.tv ? 'Сериал' : 'Фильм' });
+        for (var k = 1; k < i.meta.length; k++) if (!/^★|^\d{4}$/.test(i.meta[k])) meta.push({ t: i.meta[k] });
+        return { title: i.title, descr: i.descr, img: i.img, card: d, tv: i.tv, rank: r || null, meta: meta, label: el.bs_label || d.bs_label || '' };
+    }
+
+    function homeModule(comp, kind) {
+        var h = { dead: false, mode: kind === 'home' ? 'bill' : 'rows', bill: null, data: null, timer: 0, want: '', loader: null,
+            layers: [], front: 0, lastBtn: null, root: null, panel: null };
+
+        function build() {
+            var root = comp.html, ground, info, btns;
+            h.root = root;
+            $(root).addClass('bs-sh bs-sh--' + kind);
+            ground = div('bs-sh__ground');
+            root.insertBefore(ground, root.firstChild);
+            h.layers = [div('bs-sh__img', ground), div('bs-sh__img', ground)];
+            div('bs-sh__shade', ground);
+            h.panel = div('bs-sh__panel');
+            info = div('bs-sh__info', h.panel);
+            h.logo = div('bs-sh__logo', info);
+            h.badge = div('bs-sh__badge hide', info);
+            h.meta = div('bs-sh__meta', info);
+            h.label = div('bs-sh__label hide', info);
+            h.descr = div('bs-sh__descr', info);
+            if (kind === 'home') {
+                btns = div('bs-sh__btns', info);
+                h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(h.bill && h.bill.card); });
+                button(btns, 'Подробнее', 'info', '', function () { openFull(h.bill && h.bill.card); });
+            }
+            root.insertBefore(h.panel, ground.nextSibling);
+            comp.scroll.minus(h.panel);
+            mode(h.mode);
+            $(info).addClass('bs-sh__info--empty');
+            if (kind === 'home') billboard();
+        }
+        function button(box, text, icon, cls, act) {
+            var b = div('bs-sh__btn selector ' + cls, box);
+            b.innerHTML = ICONS[icon];
+            span(b, text);
+            $(b).on('hover:enter', function () { try { act(); } catch (e) { log('кнопка', e && e.message); } })
+                .on('hover:focus', function () { h.lastBtn = b; });
+            return b;
+        }
+        function mode(m) {
+            h.mode = m;
+            $(h.root).toggleClass('bs-sh--bill', m === 'bill').toggleClass('bs-sh--rows', m !== 'bill');
+        }
+        /** Афиша: № 1 топа фильмов дня с кадром; нет — популярное за неделю. */
+        function billboard() {
+            var set = function (r) {
+                if (h.dead || h.bill) return;
+                for (var i = 0; i < r.length; i++) if (r[i] && r[i].backdrop_path) { h.bill = about(r[i]); break; }
+                if (!h.bill) return;
+                if (h.mode === 'bill') paint(h.bill, true);
+            };
+            top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
+        }
+
+        /* --- фокус --- */
+        function toBill() {
+            if (kind !== 'home' || !h.bill || h.dead) return false;
+            var C = Lampa.Controller;
+            mode('bill');
+            paint(h.bill, true);
+            // как у Netflix: на афише ряды снова с начала — вниз попадёт в первый ряд
+            if (comp.active && comp.items && comp.items[0]) {
+                comp.active = 0;
+                try { if (fn(comp.scroll, 'update') && fn(comp.items[0], 'render')) comp.scroll.update(comp.items[0].render(true), true); } catch (e) {}
+            }
+            C.add(BILL, {
+                link: comp,
+                toggle: function () {
+                    C.collectionSet(h.panel);
+                    C.collectionFocus(h.lastBtn || h.btnMain || false, h.panel);
+                },
+                up: function () { if (Navigator.canmove('up')) Navigator.move('up'); },
+                down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
+                left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu'); },
+                right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
+                back: function () { comp.emit('back'); }
+            });
+            C.toggle(BILL);
+            return true;
+        }
+        function toRows() {
+            var it = comp.items && comp.items[comp.active || 0];
+            if (it && fn(it, 'toggle')) it.toggle(); else Lampa.Controller.toggle('content');
+        }
+
+        /* --- афиша / сведения о карточке в фокусе --- */
+        function show(el) {
+            var a = about(el);
+            if (!a || h.dead) return;
+            paint(a, false);
+        }
+        function paint(a, instant) {
+            if (h.dead || !h.panel) return;
+            h.data = a;
+            $(h.panel).find('.bs-sh__info').removeClass('bs-sh__info--empty');
+            title(a);
+            var r = a.rank;
+            h.badge.innerHTML = '';
+            if (r) {
+                var top = div('bs-sh__top', h.badge, 'ТОП');
+                top.appendChild(document.createElement('br'));
+                top.appendChild(document.createTextNode('10'));
+                div('bs-sh__rank', h.badge, '№ ' + r.n + ' среди ' + (r.tv ? 'сериалов' : 'фильмов') + ' сегодня');
+            }
+            $(h.badge).toggleClass('hide', !r);
+            h.meta.innerHTML = '';
+            for (var i = 0; i < a.meta.length; i++) { var s = document.createElement('span'); s.className = a.meta[i].c || ''; s.textContent = a.meta[i].t; h.meta.appendChild(s); }
+            h.label.textContent = a.label;
+            $(h.label).toggleClass('hide', !a.label);
+            h.descr.textContent = a.descr;
+            clearTimeout(h.timer);
+            if (instant) picture(a.img); else h.timer = setTimeout(function () { if (h.data === a) picture(a.img); }, IMG_DELAY);
+        }
+        /** Логотип названия, если знаем; нет — крупный текст, логотип придёт позже (только для той же карточки). */
+        function title(a) {
+            var known = logoKnown(a.card);
+            setTitle(a, known);
+            if (known !== null) return;
+            setTimeout(function () {
+                if (h.dead || h.data !== a) return;
+                logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
+            }, IMG_DELAY);
+        }
+        /** Название текстом; логотип — когда картинка загрузилась (без пустого места, пока грузится). */
+        function setTitle(a, url) {
+            if (!url || h.logo.getAttribute('data-title') !== a.title || !$(h.logo).find('img').length) {
+                h.logo.innerHTML = '';
+                div('bs-sh__name', h.logo, a.title);
+                h.logo.setAttribute('data-title', a.title);
+            }
+            if (!url) return;
+            var im = new Image();
+            im.className = 'bs-sh__logoimg';
+            im.onload = function () {
+                if (h.dead || h.data !== a) return;
+                h.logo.innerHTML = '';
+                h.logo.appendChild(im);
+            };
+            im.src = url;
+        }
+        function picture(url) {
+            if (url === h.want) return;
+            h.want = url;
+            if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
+            if (!url) return swap('');
+            var im = new Image();
+            h.loader = im;
+            im.onload = function () { if (h.loader === im) { h.loader = null; swap(url); } };
+            im.onerror = function () { if (h.loader === im) { h.loader = null; swap(''); } };
+            im.src = url;
+        }
+        function swap(url) {
+            if (h.dead || h.layers.length < 2) return;
+            var next = h.layers[1 - h.front], prev = h.layers[h.front];
+            next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
+            $(next).addClass('bs-on');
+            $(prev).removeClass('bs-on');
+            h.front = 1 - h.front;
+        }
+
+        /* --- карточки в рядах: топ, начатое, скоро --- */
+        function card(item, el, data) {
+            var r = item && fn(item, 'render') ? item.render(true) : null;
+            if (!r || !r.appendChild) return;
+            var view = r.querySelector ? r.querySelector('.card__view') : null;
+            if (data.bs_mark === 'top') {
+                var n = data.results.indexOf(el) + 1;
+                if (n < 1 || n > 10) return;
+                $(r).addClass('bs-st-card');
+                var num = div('bs-st-num' + (n === 10 ? ' bs-st-num--10' : ''), null, String(n));
+                r.insertBefore(num, r.firstChild);
+            } else if (data.bs_mark === 'cont' && view && el.bs_progress > 0) {
+                var bar = div('bs-sp', view), fill = div('', bar);
+                fill.style.width = Math.round(el.bs_progress * 100) + '%';
+            } else if (data.bs_mark === 'soon' && view && el.release_date && String(el.release_date) > today()) {
+                div('bs-ssoon', view, dateRu(el.release_date));
+            }
+        }
+        function stop() {
+            h.dead = true;
+            clearTimeout(h.timer);
+            if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
+        }
+        function plain(e) {
+            log('главная', e && e.message);
+            stop();
+            try {
+                $(comp.html).removeClass('bs-sh bs-sh--home bs-sh--np bs-sh--bill bs-sh--rows').children('.bs-sh__panel, .bs-sh__ground').remove();
+                comp.scroll.minus();
+            } catch (x) {}
+        }
+
+        return {
+            onCreate: function () { try { build(); } catch (e) { plain(e); } },
+            onController: function (ctrl) {
+                if (h.dead || !ctrl || kind !== 'home') return;
+                var t = ctrl.toggle;
+                // главная открылась или вернулись на неё — на афише (как у Netflix), если были на ней
+                ctrl.toggle = function () { if (h.mode === 'bill' && h.bill && toBill()) return; return t.apply(this, arguments); };
+            },
+            onInstance: function (item, data) {
+                if (h.dead || !data) return;
+                try {
+                    if (data.bs_mark !== 'top' && S2()._widen(data) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
+                    if (item && fn(item, 'use')) item.use({
+                        onActive: function (c, el) { if (h.mode !== 'rows') mode('rows'); show(el); },
+                        onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} }
+                    });
+                } catch (e) { log('ряд', e && e.message); }
+            },
+            onBuild: function (data) {
+                if (h.dead || h.data || kind === 'home' || !isArr(data)) return;
+                for (var i = 0; i < data.length; i++) {
+                    var r = data[i] && data[i].results;
+                    if (isArr(r) && r.length && about(r[0])) { paint(about(r[0]), true); break; }
+                }
+            },
+            onEmpty: function () { plain(null); },
+            onlyUp: function () {
+                var c = this;
+                c.active--;
+                if (c.active < 0) {
+                    c.active = 0;
+                    if (!toBill() && c.items[0]) c.items[0].toggle();    // выше некуда — остаёмся (шапки на главной нет)
+                } else c.items[c.active].toggle();
+            },
+            onlyBack: function () {
+                // Назад с рядов — на афишу; с афиши (и в «Новое и популярное») — как в Lampa
+                if (kind === 'home' && h.mode !== 'bill' && toBill()) return;
+                Lampa.Activity.backward();
+            },
+            onDestroy: function () {
+                stop();
+                h.panel = h.data = h.bill = null;
+                h.layers = [];
+            }
+        };
+    }
+
+    /* ---------- карточка фильма / сериала (событие Lampa 'full') ---------- */
+
+    function onFull(e) {
+        if (!S.on || !e || !e.body || (e.type !== 'complite' && e.type !== 'complete')) return;
+        try { fullPage(e); } catch (x) { log('карточка', x && x.message); }
+    }
+    function runtime(m) {
+        var t = +m.runtime || (isArr(m.episode_run_time) && +m.episode_run_time[0]) || 0;
+        if (isTv(m)) {
+            var n = +m.number_of_seasons || 0;
+            return n ? n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'сезон' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'сезона' : 'сезонов') : '';
+        }
+        return t ? (t >= 60 ? Math.floor(t / 60) + ' ч ' : '') + (t % 60 ? (t % 60) + ' мин' : '') : '';
+    }
+    function span(box, text, cls) { var x = document.createElement('span'); x.className = cls || ''; x.textContent = text; box.appendChild(x); return x; }
+    function fullPage(e) {
+        var body = e.body, start = body.find('.full-start-new').first(), d = e.data || {}, m = d.movie || {};
+        if (!start.length || body.hasClass('bs-sf')) return;           // старая раскладка карточки — как есть
+        body.addClass('bs-sf' + (isTv(m) ? ' bs-sf--tv' : ''));
+        var right = start.find('.full-start-new__right').first(), titleEl = start.find('.full-start-new__title').first();
+        // строка: рейтинг · год · возраст · длительность / сезоны · качество
+        var box = div('bs-sf__info'), line = div('bs-sf__meta', box), add = function (t, c) { if (t) span(line, t, c); };
+        if (+m.vote_average > 0) add(Math.round(+m.vote_average * 10) + '% рейтинг', 'bs-sf__match');
+        add(String(m.release_date || m.first_air_date || '').slice(0, 4));
+        add($.trim(start.find('.full-start__pg').first().text() || ''), 'bs-sf__box');
+        add(runtime(m));
+        if (m.release_quality || m.quality) add(String(m.release_quality || m.quality).toUpperCase().slice(0, 6), 'bs-sf__box');
+        div('bs-sf__descr', box, String(m.overview || '').slice(0, 600));
+        var cast = [], persons = (d.persons && d.persons.cast) || [], more = div('bs-sf__more', box);
+        for (var i = 0; i < persons.length && cast.length < 4; i++) if (persons[i] && persons[i].name) cast.push(persons[i].name);
+        var genres = (m.genres || []).map(function (g) { return g && g.name; }).filter(Boolean).slice(0, 3);
+        if (cast.length) div('', more, 'В ролях: ' + cast.join(', '));
+        if (genres.length) div('', more, 'Жанр: ' + genres.join(', '));
+        var t0 = titleEl[0], r0 = right[0];
+        if (t0 && t0.parentNode) t0.parentNode.insertBefore(box, t0.nextSibling);
+        else if (r0) r0.insertBefore(box, r0.firstChild);
+        if (t0 && !titleEl.find('img').length && m.id) logo(m, function (url) {        // логотипа у Lampa нет — свой из TMDB
+            if (!url || titleEl.find('img').length) return;
+            var im = new Image();
+            im.onload = function () { t0.innerHTML = ''; titleEl.addClass('bs-sf__logo'); t0.appendChild(im); };
+            im.src = url;
+        });
+        buttons(e, m);
+        setTimeout(function () { try { buttons(e, m); } catch (x) {} }, 1500);   // кнопки плагинов появляются позже
+    }
+    /** Свои кнопки рядом с родными (родные не заменяем: на них держатся bsmenu/bssources/bstg). */
+    function buttons(e, m) {
+        var body = e.body, cont = body.find('.full-start-new__buttons').first();
+        if (!cont.length) return;
+        var add = function (cls, text, icon, act, round) {
+            if (cont.find('.' + cls).length) return null;
+            var b = div('bs-sf-btn selector ' + cls + (round ? ' bs-sf-btn--round' : ''));
+            b.innerHTML = ICONS[icon];
+            if (!round) span(b, text);
+            b.setAttribute('data-bs-title', text);
+            $(b).on('hover:enter', function () { try { act($(b)); } catch (x) { log('кнопка', x && x.message); } });
+            cont[0].appendChild(b);
+            try {
+                if (cont.find('.focus').length && fn(Lampa.Controller, 'collectionAppend')) Lampa.Controller.collectionAppend(b);
+            } catch (x) {}
+            return $(b);
+        };
+        if (body.find('.view--trailer').length) add('bs-sf-trailer', 'Трейлер', 'film', function () { press(body.find('.view--trailer').first()); });
+        if (isTv(m) && Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(C_EPS)) add('bs-sf-eps', 'Эпизоды', 'eps', function () {
+            Lampa.Activity.push({ url: '', title: m.name || m.title || 'Эпизоды', component: C_EPS, card: m, page: 1 });
+        });
+        if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
+            var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); }, true);
+            if (like) mark(like);
+        }
+        function mark(b) { var on = false; try { on = !!Lampa.Favorite.check(m).like; } catch (x) {} b.toggleClass('bs-sf-btn--on', on); }
+    }
+
+    /* ---------- «Эпизоды»: сезоны слева, серии справа ---------- */
+
+    function EpisodesScreen(object) {
+        var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
+        var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSeason = null, shift = 0;
+        this.create = function () {
+            var hd = div('bs-se__title', left, card.name || card.title || '');
+            hd.setAttribute('data-id', card.id || '');
+            self.sub = div('bs-se__sub', left);
+            self.seasonsBox = div('bs-se__seasons', left);
+            div('bs-se__hint', left, 'ОК на серии — смотреть: Sunic Apps откроет источник');
+            if (isArr(card.seasons) && card.seasons.length) draw(card.seasons);
+            else load();
+            return this.render();
+        };
+        function load() {
+            var L = Lampa;
+            try {
+                var net = new L.Reguest();
+                net.silent(L.TMDB.api('tv/' + card.id + '?api_key=' + L.TMDB.key() + '&language=ru'), function (j) { draw((j && j.seasons) || []); }, function () { draw([]); });
+            } catch (e) { draw([]); }
+        }
+        function draw(list0) {
+            if (dead) return;
+            seasons = list0.filter(function (s) { return s && s.season_number > 0 && (s.episode_count > 0 || s.air_date); });
+            if (!seasons.length) seasons = list0.filter(function (s) { return s && s.season_number >= 0; });
+            var n = seasons.length;
+            self.sub.textContent = [n ? n + ' ' + (n === 1 ? 'сезон' : n < 5 ? 'сезона' : 'сезонов') : '', String(card.first_air_date || '').slice(0, 4)].filter(Boolean).join(' · ');
+            self.seasonsBox.innerHTML = '';
+            var want = 0, rec = null;
+            try { rec = fn(window.BSContinue, 'last') ? BSContinue.last(card) : null; } catch (e) {}
+            seasons.forEach(function (s, i) {
+                var b = div('bs-se__season selector', self.seasonsBox, s.name || ('Сезон ' + s.season_number));
+                b.setAttribute('data-n', s.season_number);
+                if (rec && rec.s === s.season_number) want = i;
+                $(b).on('hover:focus', function () { lastSeason = b; clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
+                    .on('hover:enter', function () { pick(i); });
+            });
+            if (seasons.length) pick(want, true);
+            else list.innerHTML = '<div class="bs-se__empty">Серий пока нет</div>';
+            refresh();
+        }
+        function pick(i, first) {
+            if (dead || i === cur || !seasons[i]) return;
+            cur = i;
+            $(self.seasonsBox).find('.bs-se__season').removeClass('bs-se__season--on').eq(i).addClass('bs-se__season--on');
+            var n = seasons[i].season_number;
+            list.innerHTML = '<div class="bs-se__empty">Загрузка…</div>';
+            shift = 0; list.style.webkitTransform = list.style.transform = '';
+            var done = function (json) {
+                if (dead || cur !== i) return;
+                episodes((json && json.episodes) || [], n);
+                if (first) refresh();
+            };
+            try {
+                if (Lampa.Api && fn(Lampa.Api, 'seasons')) Lampa.Api.seasons(card, [n], function (r) { done(r && r[String(n)]); });
+                else throw new Error('нет Api.seasons');
+            } catch (e) {
+                var net = new Lampa.Reguest();
+                net.silent(Lampa.TMDB.api('tv/' + card.id + '/season/' + n + '?api_key=' + Lampa.TMDB.key() + '&language=ru'), done, function () { done(null); });
+            }
+        }
+        function episodes(eps, sn) {
+            list.innerHTML = '';
+            if (!eps.length) { list.innerHTML = '<div class="bs-se__empty">Серий пока нет</div>'; return; }
+            var t = today();
+            eps.forEach(function (ep) {
+                var row = div('bs-se__ep selector', list), num = div('bs-se__num', row, String(ep.episode_number));
+                var th = div('bs-se__thumb', row), body = div('bs-se__body', row), top = div('bs-se__top', body);
+                if (ep.still_path) th.style.backgroundImage = 'url("' + img(ep.still_path, 'w300') + '")';
+                div('bs-se__name', top, ep.name || ('Серия ' + ep.episode_number));
+                if (ep.runtime) div('bs-se__dur', top, ep.runtime + ' мин');
+                div('bs-se__text', body, ep.overview || '');
+                var p = 0;
+                try { if (Lampa.Timeline && fn(Lampa.Timeline, 'watchedEpisode')) p = +Lampa.Timeline.watchedEpisode(card, sn, ep.episode_number) || 0; } catch (x) {}
+                var note = '', ago = daysFrom(ep.air_date);
+                if (ep.air_date && String(ep.air_date) > t) { note = 'Выйдет ' + dateRu(ep.air_date); $(row).addClass('bs-se__ep--soon'); }
+                else if (p >= 90) note = 'Просмотрено';
+                else if (p > 0) note = 'Продолжить · ' + Math.round(p) + '%';
+                else if (ago !== null && ago <= 14) note = 'Новая серия';
+                if (note) div('bs-se__note', body, note);
+                if (p > 0) { var bar = div('bs-sp', th), f = div('', bar); f.style.width = Math.min(100, Math.round(p)) + '%'; }
+                $(row).on('hover:focus', function () { last = row; follow(row); }).on('hover:enter', function () {
+                    if ($(row).hasClass('bs-se__ep--soon')) { try { Lampa.Noty.show(note); } catch (x) {} return; }
+                    play();
+                });
+            });
+        }
+        /** Серия в фокусе всегда видна: список сдвигается (только transform). */
+        function follow(row) {
+            var top = row.offsetTop, hgt = row.offsetHeight, view = right.offsetHeight || 600;
+            if (top + hgt - shift > view - 20) shift = top + hgt - view + 20;
+            if (top - shift < 0) shift = top;
+            list.style.webkitTransform = list.style.transform = 'translateY(' + (-shift) + 'px)';
+        }
+        /** ОК на серии: обратно на карточку и «Смотреть» (Sunic Apps выбирает источник, rule 22). */
+        function play() {
+            Lampa.Activity.backward();
+            setTimeout(function () {
+                try {
+                    var a = Lampa.Activity.active(), r = a && a.activity && $(a.activity.render());
+                    var b = r ? r.find('.bs-watch').first() : $([]);
+                    if (!b.length && r) b = r.find('.full-start__button.button--play').first();
+                    if (b.length) press(b);
+                } catch (x) { log('серия', x && x.message); }
+            }, 400);
+        }
+        function refresh() {
+            try {
+                var C = Lampa.Controller;
+                if (C.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return;
+                C.collectionSet(html);
+                C.collectionFocus(last && document.body.contains(last) ? last : lastSeason || $(self.seasonsBox).find('.bs-se__season--on')[0] || false, html);
+            } catch (e) {}
+        }
+        this.start = function () {
+            if (dead) return;
+            var C = Lampa.Controller;
+            C.add('content', {
+                link: self,
+                toggle: function () {
+                    C.collectionSet(html);
+                    C.collectionFocus(last || lastSeason || $(self.seasonsBox).find('.bs-se__season--on')[0] || false, html);
+                },
+                up: function () { if (Navigator.canmove('up')) Navigator.move('up'); },
+                down: function () { if (Navigator.canmove('down')) Navigator.move('down'); },
+                left: function () {
+                    if ($(last).hasClass('focus') && lastSeason) return C.collectionFocus(lastSeason, html);
+                    if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu');
+                },
+                right: function () {
+                    var on = $(html).find('.bs-se__season.focus').length;
+                    if (on) { var f = last && $.contains(list, last) ? last : $(list).find('.bs-se__ep')[0]; if (f) return C.collectionFocus(f, html); }
+                    if (Navigator.canmove('right')) Navigator.move('right');
+                },
+                back: function () { Lampa.Activity.backward(); }
+            });
+            C.toggle('content');
+        };
+        this.pause = function () {};
+        this.stop = function () {};
+        this.render = function (js) { return js ? html : $(html); };
+        this.destroy = function () { dead = true; clearTimeout(timer); if (html.parentNode) html.parentNode.removeChild(html); };
+    }
+
+    /* ---------- «Поиск»: клавиатура слева, результаты справа ---------- */
+
+    var KEYS = {
+        ru: 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя-'.split(''),
+        en: 'abcdefghijklmnopqrstuvwxyz-'.split(''),
+        num: '1234567890:-'.split('')
+    };
+    function voiceOk() {
+        try { if (window.BSDevice && fn(BSDevice, 'voice')) return !!BSDevice.voice(); } catch (e) {}
+        return false;
+    }
+    function searchApi(q, cb) {
+        var A = Lampa.Api, fin = function (r) {
+            var out = [];
+            ['movie', 'tv'].forEach(function (k) { if (r && r[k] && isArr(r[k].results)) r[k].results.forEach(function (c) { if (c && c.id && (c.title || c.name)) { if (!c.source) c.source = 'tmdb'; out.push(c); } }); });
+            out.sort(function (a, b) { return (+b.popularity || 0) - (+a.popularity || 0); });
+            cb(out.slice(0, 16));
+        };
+        try {
+            if (A && fn(A, 'search')) return A.search({ query: q }, fin);
+        } catch (e) {}
+        cb([]);
+    }
+
+    function SearchScreen(object) {
+        var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
+        var q = '', layout = 'ru', timer = 0, dead = false, seq = 0, last = null, grid, qEl, rTitle, rGrid, chips;
+        this.create = function () {
+            div('bs-ss__label', kb, 'Поиск фильмов, сериалов, актёров');
+            qEl = div('bs-ss__q', kb);
+            grid = div('bs-ss__keys', kb);
+            var row = div('bs-ss__row', kb);
+            key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); });
+            key(row, 'Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); });
+            self.abc = key(row, 'ABC', 'bs-ss__key--wide', function () { layout = layout === 'ru' ? 'en' : 'ru'; keys(); });
+            key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? 'ru' : 'num'; keys(); });
+            if (voiceOk()) {
+                var v = key(kb, '', 'bs-ss__voice', voice);
+                v.innerHTML = ICONS.mic;
+                span(v, 'Сказать голосом');
+            }
+            rTitle = div('bs-ss__title', res, 'Популярное сегодня');
+            rGrid = div('bs-ss__grid', res);
+            chips = div('bs-ss__chips', res);
+            keys();
+            changed(true);
+            return this.render();
+        };
+        function key(box, text, cls, act) {
+            var b = div('bs-ss__key selector ' + (cls || ''), box, text);
+            $(b).on('hover:enter', function () { act(b); }).on('hover:focus', function () { last = b; });
+            return b;
+        }
+        function keys() {
+            grid.innerHTML = '';
+            KEYS[layout].forEach(function (c) { key(grid, c, '', function () { type(c); }); });
+            self.abc.textContent = layout === 'en' ? 'АБВ' : 'ABC';
+            refresh();
+        }
+        function type(c) { if (q.length < 60) { q += c; changed(); } }
+        function changed(first) {
+            qEl.textContent = q || '';
+            $(qEl).toggleClass('bs-ss__q--empty', !q);
+            clearTimeout(timer);
+            if (first || q.replace(/\s/g, '').length < 2) return popular();
+            timer = setTimeout(find, 500);
+        }
+        function popular() {
+            var my = ++seq;
+            rTitle.textContent = 'Популярное сегодня';
+            hot(function (r) { if (my === seq && !dead) tiles(r.slice(0, 12)); });
+        }
+        function find() {
+            var my = ++seq, text = q;
+            rTitle.textContent = 'Ищем «' + text + '»…';
+            searchApi(text, function (r) {
+                if (my !== seq || dead) return;
+                rTitle.textContent = r.length ? 'Лучшие результаты' : 'Ничего не нашли по «' + text + '»';
+                tiles(r);
+            });
+        }
+        function tiles(list) {
+            rGrid.innerHTML = '';
+            list.forEach(function (c) {
+                var t = div('bs-ss__tile selector', rGrid), pic = c.backdrop_path ? img(c.backdrop_path, 'w300') : c.poster_path ? img(c.poster_path, 'w300') : '';
+                if (pic) t.style.backgroundImage = 'url("' + pic + '")';
+                div('bs-ss__name', t, c.title || c.name || '');
+                $(t).on('hover:enter', function () { openFull(c); }).on('hover:focus', function () { last = t; });
+            });
+            chips.innerHTML = '';
+            if (q && Lampa.Search && fn(Lampa.Search, 'open')) {
+                var all = div('bs-ss__chip selector', chips, 'Во всех источниках Lampa: «' + q + '»');
+                $(all).on('hover:enter', function () { Lampa.Search.open({ input: q }); }).on('hover:focus', function () { last = all; });
+            }
+            refresh();
+        }
+        function voice() {
+            var R = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!R) return;
+            try {
+                var r = new R();
+                r.lang = 'ru-RU';
+                r.onresult = function (e) { try { q = String(e.results[0][0].transcript || '').slice(0, 60); changed(); } catch (x) {} };
+                r.start();
+                Lampa.Noty.show('Говорите…');
+            } catch (e) { log('голос', e && e.message); }
+        }
+        function refresh() {
+            try {
+                var C = Lampa.Controller;
+                if (C.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return;
+                C.collectionSet(html);
+                C.collectionFocus(last && document.body.contains(last) ? last : $(grid).find('.bs-ss__key')[0] || false, html);
+            } catch (e) {}
+        }
+        this.start = function () {
+            if (dead) return;
+            var C = Lampa.Controller;
+            C.add('content', {
+                link: self,
+                toggle: function () {
+                    C.collectionSet(html);
+                    C.collectionFocus(last && document.body.contains(last) ? last : $(grid).find('.bs-ss__key')[0] || false, html);
+                },
+                up: function () { if (Navigator.canmove('up')) Navigator.move('up'); },
+                down: function () { if (Navigator.canmove('down')) Navigator.move('down'); },
+                left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu'); },
+                right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
+                back: function () { Lampa.Activity.backward(); }
+            });
+            C.toggle('content');
+        };
+        this.pause = function () {};
+        this.stop = function () {};
+        this.render = function (js) { return js ? html : $(html); };
+        this.destroy = function () { dead = true; clearTimeout(timer); if (html.parentNode) html.parentNode.removeChild(html); };
+        this._type = function (s) { for (var i = 0; i < s.length; i++) type(s.charAt(i)); };
+        this._query = function () { return q; };
+    }
+
+    /* ---------- настройки ---------- */
+
+    function addSettings() {
+        if (!window.Lampa || !Lampa.SettingsApi) return;
+        Lampa.SettingsApi.addParam({
+            component: 'bs_update',
+            param: { name: KEY_ACCENT, type: 'select', values: ACCENTS, 'default': 'red' },
+            field: { name: 'Цвет акцента «Стрима»', description: 'Для стиля главной «Стрим (как Netflix)»' },
+            onChange: function (v) { lsSet(KEY_ACCENT, ACCENTS.hasOwnProperty(v) ? v : 'red'); if (S.on) addCss(); }
+        });
+    }
+    function start() {
+        try { addSettings(); } catch (e) { log('настройки', e && e.message); }
+    }
+
+    /* ---------- оформление: только transform и opacity, без blur и backdrop-filter (слабые ТВ) ---------- */
+    function css(A) {
+        var tr = function (p, v) { return '-webkit-' + p + ':' + v + ';' + p + ':' + v; };
+        var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', row = flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center';
+        var grad = function (dir, wdir, stops) { return 'background:-webkit-linear-gradient(' + wdir + ',' + stops + ');background:linear-gradient(' + dir + ',' + stops + ')'; };
+        var clamp = function (n) { return 'overflow:hidden;display:-webkit-box;-webkit-line-clamp:' + n + ';-webkit-box-orient:vertical'; };
+        var out = [
+            /* полоса слева — меню Lampa */
+            'body.bs-stream-rail .wrap__left--hidden{visibility:visible}',
+            'body.bs-stream .wrap__left{z-index:20}',
+            'body.bs-stream:not(.bs-stream-all) .menu .menu__item:not(.bs-sn),body.bs-stream:not(.bs-stream-all) .menu__split{display:none}',
+            'body.bs-stream .menu .menu__list{' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
+            'body.bs-stream .menu .menu__item{-webkit-box-ordinal-group:51;-webkit-order:50;order:50;background:transparent;color:#8C8C8C}',
+            'body.bs-stream:not(.bs-stream-all) .menu{padding-top:6em}',
+            'body.bs-stream .menu .menu__item.focus,body.bs-stream .menu .menu__item.hover{background:transparent;color:#fff;' + tr('transform', 'none') + '}',
+            'body.bs-stream .menu .menu__item.focus .menu__text{font-weight:700}',
+            'body.bs-stream .menu .menu__item.focus .menu__ico [stroke],body.bs-stream .menu .menu__item.hover .menu__ico [stroke]{stroke:#fff}',
+            'body.bs-stream .menu .menu__item.focus .menu__ico path[fill]:not([fill="none"]),body.bs-stream .menu .menu__item.hover .menu__ico path[fill]:not([fill="none"]){fill:#fff}',
+            'body.bs-stream .menu .menu__item.focus .menu__ico img{-webkit-filter:none;filter:none}',
+            'body.bs-stream .menu .bs-sn--on{color:#fff}',
+            'body.bs-stream .menu .bs-sn--on:after{content:"";position:absolute;left:.25em;top:30%;bottom:30%;width:.22em;border-radius:.11em;background:' + A + '}',
+            'body.bs-stream .menu .menu__item[data-action^="bs_stream_"] .menu__ico svg{width:1.6em;height:1.6em}',
+            'body.bs-stream.menu--open .wrap__left:before{content:"";position:fixed;left:0;top:0;bottom:0;width:44em;z-index:-1;pointer-events:none;' + grad('90deg', 'left', 'rgba(0,0,0,.94) 0%,rgba(0,0,0,.8) 45%,rgba(0,0,0,0) 100%') + '}',
+            'body.bs-stream.menu--open .wrap__content{' + tr('transform', 'none') + '!important}',
+            'body.bs-stream.menu--open .wrap__left .menu__text{color:inherit;white-space:nowrap}',
+            'body.bs-stream.menu--always.menu--open .wrap__left>.scroll{width:18em}'
+        ];
+        for (var i = 0; i < RAIL.length; i++) out.push('body.bs-stream .menu .bs-sn-' + i + '{-webkit-box-ordinal-group:' + (i + 1) + ';-webkit-order:' + i + ';order:' + i + '}');
+        out = out.concat([
+            /* главная без шапки Lampa, фон — свой */
+            'body.bs-stream-nohead .head{display:none}',
+            'body.bs-stream-nohead .wrap__content,body.bs-stream-nohead .wrap__left{padding-top:0}',
+            'body.bs-stream-home .background{opacity:0}',
+            'body.bs-stream{background:#000}',
+            '.bs-sh{position:relative;z-index:0;color:#fff}',
+            '.bs-sh__ground{position:absolute;top:0;left:-6em;right:0;bottom:0;z-index:-1;overflow:hidden;background:#000}',
+            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transition', 'opacity .45s') + '}',
+            '.bs-sh__img.bs-on{opacity:1}',
+            '.bs-sh__shade{position:absolute;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', '#000 0%,rgba(0,0,0,.55) 22%,rgba(0,0,0,0) 55%') + '}',
+            '.bs-sh__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;' + grad('0deg', 'bottom', '#000 0%,rgba(0,0,0,.6) 45%,rgba(0,0,0,0) 100%') + '}',
+            '.bs-sh--np .bs-sh__img,.bs-sh--np .bs-sh__shade{height:62%}',
+            '.bs-sh__panel{position:relative;z-index:2;height:20em}',
+            '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:34em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
+            '.bs-sh__info--empty{opacity:0}',
+            '.bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(10.6em)') + '}',
+            '.bs-sh__logo{height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
+            '.bs-sh--rows .bs-sh__logo{' + tr('transform', 'scale(.66)') + '}',
+            '.bs-sh__logoimg{max-height:100%;max-width:24em;display:block}',
+            '.bs-sh__name{font-size:3.3em;font-weight:800;line-height:1.02;letter-spacing:-.01em;' + clamp(2) + '}',
+            '.bs-sh--rows .bs-sh__logo .bs-sh__name{font-size:3.6em}',
+            '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.1em}',
+            '.bs-sh__top{display:inline-block;background:' + A + ';color:#fff;font-size:.9em;font-weight:800;line-height:1;padding:.2em .25em;margin-right:.6em;text-align:center;border-radius:.15em}',
+            '.bs-sh__meta{margin-top:.7em;color:#E5E5E5;font-size:1em}',
+            '.bs-sh__meta span{margin-right:.9em}',
+            '.bs-sh__match{color:#46D369;font-weight:700}',
+            '.bs-sh__soon{color:' + A + ';font-weight:700}',
+            '.bs-sh__label{margin-top:.5em;color:' + A + ';font-weight:700}',
+            '.bs-sh__descr{margin-top:.6em;color:#D2D2D2;line-height:1.45;font-size:1.05em;' + clamp(2) + '}',
+            '.bs-sh--bill .bs-sh__descr{-webkit-line-clamp:3}',
+            '.bs-sh__btns{display:none;margin-top:1.3em}',
+            '.bs-sh--bill .bs-sh__btns{' + flex + '}',
+            '.bs-sh__btn{' + row + ';height:2.7em;padding:0 1.5em 0 1.2em;margin-right:.8em;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.05em;text-shadow:none;' + tr('transition', 'transform .15s') + '}',
+            '.bs-sh__btn svg{width:1.3em;height:1.3em;margin-right:.6em}',
+            '.bs-sh__btn--main{background:#fff;color:#000}',
+            '.bs-sh__btn.focus{background:#fff;color:#000;box-shadow:0 0 0 .16em #000,0 0 0 .34em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            /* ряды: ряд в фокусе сразу под панелью; афиша — прокрутка ниже (transform) */
+            '.bs-sh>.scroll{position:relative;z-index:1;' + tr('transition', 'transform .35s') + '}',
+            '.bs-sh--bill>.scroll{' + tr('transform', 'translateY(11.6em)') + '}',
+            '.bs-sh>.scroll>.scroll__content{padding-top:.8em}',
+            '.bs-sh>.scroll.scroll--mask{-webkit-mask-image:-webkit-linear-gradient(top,#fff 0%,#fff 90%,rgba(255,255,255,0) 100%);mask-image:linear-gradient(to bottom,#fff 0%,#fff 90%,rgba(255,255,255,0) 100%)}',
+            '.bs-sh .items-line{padding-bottom:1.4em}',
+            '.bs-sh .items-line__head{margin-bottom:.7em;padding-left:2.4em}',
+            '.bs-sh .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+            '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:2.4em;padding-right:3em}',
+            // последний ряд тоже встаёт под панель (иначе он внизу, и карточка в фокусе уходит за край экрана)
+            '.bs-sh>.scroll>.scroll__content>.scroll__body{padding-bottom:16em}',
+            '.bs-sh .card__title,.bs-sh .card__age,.bs-sh .card--wide .card__promo-text{display:none}',
+            '.bs-sh .card--wide{width:14.2em}',
+            '.bs-sh .card--wide .card__promo{padding:1.6em .8em .7em}',
+            '.bs-sh .card--wide .card__promo-title{font-size:1.05em;font-weight:800;line-height:1.2;' + clamp(2) + '}',
+            '.bs-sh .card .card__view{border-radius:.35em}',
+            '.bs-sh .card.focus,.bs-sh .card.hover,.bs-sh .card.focus .card__view,.bs-sh .card.hover .card__view{' + tr('transform-origin', '50% 0') + '!important}',
+            // тема или плагин, которые увеличивают карточку в фокусе (на ТВ владельца — до 1,2), здесь не нужны: рост задаём сами
+            // (иначе карточка наезжает на название следующего ряда)
+            'body .bs-sh .card.focus,body .bs-sh .card.hover{' + tr('transform', 'none') + '!important}',
+            '.bs-sh .card .card__view{' + tr('transition', 'transform .2s') + '}',
+            '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.06)') + '}',
+            '.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{border-color:#fff}',
+            /* топ 10: большая цифра с обводкой и постер */
+            '.bs-sh .bs-st-card{width:12.6em;padding-left:4.9em;position:relative;box-sizing:border-box}',
+            '.bs-st-num{position:absolute;left:-.04em;bottom:0;z-index:0;font-size:10.5em;font-weight:900;line-height:.8;color:#000;letter-spacing:-.06em;-webkit-text-stroke:.025em #8C8C8C;text-shadow:none}',
+            '.bs-st-num--10{font-size:8.2em;letter-spacing:-.12em;left:-.12em}',
+            '.bs-st-card .card__view{position:relative;z-index:1}',
+            '.bs-st-card.focus .bs-st-num{-webkit-text-stroke-color:#fff}',
+            /* полоса просмотра, дата выхода */
+            '.bs-sp{position:absolute;left:.7em;right:.7em;bottom:.6em;height:.28em;border-radius:.14em;background:rgba(255,255,255,.35);z-index:3;overflow:hidden}',
+            '.bs-sp>div{height:100%;background:' + A + '}',
+            '.bs-ssoon{position:absolute;left:.5em;top:.5em;z-index:3;background:rgba(0,0,0,.78);color:#fff;padding:.25em .6em;border-radius:.25em;font-weight:700;font-size:.9em}',
+
+            /* карточка фильма */
+            'body.bs-stream .bs-sf .full-start-new__left,body.bs-stream .bs-sf .full-start-new__head,body.bs-stream .bs-sf .full-start-new__tagline,body.bs-stream .bs-sf .full-start-new__rate-line,body.bs-stream .bs-sf .full-start-new__details,body.bs-stream .bs-sf .full-start-new__reactions{display:none}',
+            'body.bs-stream .bs-sf .full-start-new__body{padding-left:2.4em}',
+            'body.bs-stream .bs-sf .full-start-new__right{max-width:54em;padding-top:5em;text-shadow:0 .06em .5em rgba(0,0,0,.7)}',
+            '.bs-sf__info{max-width:40em}',
+            'body.bs-stream .bs-sf .full-start-new__title{font-size:3.6em;font-weight:800;line-height:1.02;margin-bottom:.15em}',
+            'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:2.4em;max-width:7em;display:block}',
+            '.bs-sf__meta{margin-top:.9em;color:#D2D2D2;font-size:1.05em}',
+            '.bs-sf__meta span{margin-right:.9em;display:inline-block}',
+            '.bs-sf__match{color:#46D369;font-weight:700}',
+            '.bs-sf__box{border:.07em solid #8C8C8C;padding:0 .35em;border-radius:.15em;font-size:.9em;font-weight:700}',
+            '.bs-sf__descr{margin-top:.8em;color:#E5E5E5;font-size:1.1em;line-height:1.5;' + clamp(4) + '}',
+            '.bs-sf__more{margin-top:.8em;color:#A3A3A3;line-height:1.6;font-size:.95em}',
+            'body.bs-stream .bs-sf .full-start-new__buttons{' + flex + ';-webkit-flex-wrap:wrap;flex-wrap:wrap;margin-top:1.4em}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>*{-webkit-box-ordinal-group:9;-webkit-order:8;order:8}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--priority,body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch{-webkit-box-ordinal-group:1;-webkit-order:0;order:0}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-eps{-webkit-box-ordinal-group:2;-webkit-order:1;order:1}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-trailer{-webkit-box-ordinal-group:3;-webkit-order:2;order:2}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--play{-webkit-box-ordinal-group:4;-webkit-order:3;order:3}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-like{-webkit-box-ordinal-group:6;-webkit-order:5;order:5}',
+            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.8em;padding:0 1.3em;margin:0 .7em .7em 0;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1em;box-shadow:none;text-shadow:none;' + tr('transition', 'transform .15s') + '}',
+            '.bs-sf-btn svg{width:1.4em;height:1.4em}',
+            '.bs-sf-btn span{margin-left:.55em}',
+            'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{background:#fff;color:#000}',
+            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus{background:#fff;color:#000;box-shadow:0 0 0 .16em #000,0 0 0 .34em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            'body.bs-stream .bs-sf .full-start__button.button--play>span{display:none}',
+            'body.bs-stream .bs-sf .full-start__button.button--play:after{content:"Источник и озвучка";margin-left:.55em}',
+            'body.bs-stream .bs-sf .full-start__button.button--book>span,body.bs-stream .bs-sf .full-start__button.button--reaction>span,body.bs-stream .bs-sf .full-start__button.button--subscribe>span{display:none}',
+            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.8em;padding:0;border-radius:50%;background:rgba(0,0,0,.4);border:.12em solid #B3B3B3;box-sizing:border-box;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
+            '.bs-sf-btn--on{border-color:' + A + '!important;color:' + A + '}',
+            'body.bs-stream .bs-sf .full-start__button svg{width:1.4em;height:1.4em;margin:0}',
+            'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',
+            'body.bs-stream .bs-sf .full-start__background{opacity:1!important;' + tr('mask-image', 'none') + '}',
+            'body.bs-stream .bs-sf .items-line__title{font-size:1.3em;font-weight:700}',
+            'body.bs-stream .bs-sf .card.focus .card__view:after{border-color:#fff}',
+
+            /* эпизоды */
+            '.bs-se{' + flex + ';height:100%;color:#fff;background:#0A0A0A}',
+            '.bs-se__left{width:19em;-webkit-flex-shrink:0;flex-shrink:0;padding:3em 1.2em 0 2.4em;background:#000;box-sizing:border-box}',
+            '.bs-se__title{font-size:1.9em;font-weight:800;line-height:1.1}',
+            '.bs-se__sub{color:#A3A3A3;margin:.4em 0 1.4em}',
+            '.bs-se__season{padding:.7em 1em;border-radius:.3em;color:#A3A3A3;font-size:1.15em;font-weight:600;margin-bottom:.3em}',
+            '.bs-se__season--on{color:#fff;font-weight:800}',
+            '.bs-se__season.focus{background:#fff;color:#000}',
+            '.bs-se__hint{margin-top:1.6em;color:#8C8C8C;font-size:.9em;line-height:1.4}',
+            '.bs-se__right{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;overflow:hidden;padding:3em 3em 0 1.6em;position:relative}',
+            '.bs-se__list{' + tr('transition', 'transform .25s') + '}',
+            '.bs-se__ep{' + flex + ';padding:.8em;border-radius:.4em;margin-bottom:.4em;background:transparent}',
+            '.bs-se__ep.focus{background:#262626;box-shadow:0 0 0 .18em #fff}',
+            '.bs-se__ep--soon{opacity:.6}',
+            '.bs-se__num{width:2em;font-size:1.6em;font-weight:800;color:#8C8C8C;text-align:center;-webkit-flex-shrink:0;flex-shrink:0;-webkit-align-self:center;align-self:center}',
+            '.bs-se__thumb{position:relative;width:12em;height:6.75em;-webkit-flex-shrink:0;flex-shrink:0;border-radius:.3em;background:#262626 center/cover no-repeat;margin:0 1.2em 0 .6em;overflow:hidden}',
+            '.bs-se__body{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0}',
+            '.bs-se__top{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}',
+            '.bs-se__name{font-size:1.15em;font-weight:800;' + clamp(1) + '}',
+            '.bs-se__dur{color:#A3A3A3;margin-left:1em;-webkit-flex-shrink:0;flex-shrink:0}',
+            '.bs-se__text{color:#B3B3B3;line-height:1.45;margin-top:.35em;font-size:.95em;' + clamp(2) + '}',
+            '.bs-se__note{margin-top:.35em;color:' + A + ';font-weight:700;font-size:.9em}',
+            '.bs-se__empty{color:#8C8C8C;padding:1em}',
+
+            /* поиск */
+            '.bs-ss{' + flex + ';height:100%;color:#fff;background:#000;padding:2.6em 0 0 2.4em;box-sizing:border-box}',
+            '.bs-ss__kb{width:20em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2.4em}',
+            '.bs-ss__label{color:#A3A3A3;font-size:.95em;margin-bottom:.6em}',
+            '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:#1A1A1A;border-bottom:.18em solid ' + A + ';font-size:1.3em;font-weight:600;overflow:hidden;white-space:nowrap;margin-bottom:.8em}',
+            '.bs-ss__q--empty:before{content:"Начните вводить";color:#6D6D6D;font-weight:400}',
+            '.bs-ss__keys{overflow:hidden}',
+            '.bs-ss__key{float:left;width:15.4%;margin:0 1.5% 1.5% 0;height:2.3em;line-height:2.3em;text-align:center;border-radius:.25em;background:#262626;font-size:1.1em;font-weight:600;box-sizing:border-box}',
+            '.bs-ss__keys .bs-ss__key:nth-child(6n){margin-right:0}',
+            '.bs-ss__row{overflow:hidden;margin-top:.3em}',
+            '.bs-ss__key--wide{width:23.8%;font-size:.95em}',
+            '.bs-ss__row .bs-ss__key--wide:nth-child(4n){margin-right:0}',
+            '.bs-ss__key.focus{background:#fff;color:#000}',
+            '.bs-ss__voice{float:none;width:auto;' + row + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-top:.8em;height:2.6em}',
+            '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',
+            '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:2.4em}',
+            '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.8em}',
+            '.bs-ss__grid{overflow:hidden}',
+            '.bs-ss__tile{float:left;position:relative;width:23.5%;margin:0 2% 2% 0;padding-bottom:13.2%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
+            '.bs-ss__tile:nth-child(4n){margin-right:0}',
+            '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
+            '.bs-ss__name{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:.95em;' + clamp(2) + '}',
+            '.bs-ss__tile.focus{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            '.bs-ss__chips{margin-top:.6em}',
+            '.bs-ss__chip{display:inline-block;padding:.5em 1em;border-radius:2em;background:#262626;color:#fff;font-weight:600}',
+            '.bs-ss__chip.focus{background:#fff;color:#000}'
+        ]);
+        return out.join('\n');
+    }
+
+    return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
+        _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
+        _contCards: contCards, _pickLogo: pickLogo, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle,
+        _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
+        _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
+})();
