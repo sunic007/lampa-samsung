@@ -18,6 +18,15 @@ VERIFY = 'https://sunic.stream/lampa/verify.php?h='   # независимая �
 UA = {'User-Agent': 'Mozilla/5.0'}
 
 
+VERSION_RE = re.compile(r'^\d+\.\d+\.\d+$')
+HASH_RE = re.compile(r'^[0-9a-f]{32}$')
+
+
+def git_blob_sha(data):
+    import hashlib
+    return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+
+
 def get(url, timeout=60):
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
         return r.read()
@@ -25,13 +34,19 @@ def get(url, timeout=60):
 
 def main():
     assembly = json.loads(get(MIRROR + 'assembly.json?t=1'))
-    version, h = assembly['app_version'], assembly['hash']
+    version, h = assembly.get('app_version'), assembly.get('hash')
+    # оба значения вписываются в наш loader.js (и в GITHUB_OUTPUT в lampa-watch) — только ожидаемый формат, иначе
+    # подменённый assembly.json (byskaz отдаёт его по http) вставил бы свой код в loader.js (ревью 2026-12-01, M1)
+    if not (isinstance(version, str) and VERSION_RE.fullmatch(version) and isinstance(h, str) and HASH_RE.fullmatch(h)):
+        raise SystemExit('ОШИБКА: assembly.json в неожиданном формате (app_version=%r, hash=%r) — ничего не записано'
+                         % (str(version)[:40], str(h)[:40]))
     print('На сервере Lampa', version, h)
 
     tree = json.loads(get(TREE))
     if tree.get('truncated'):
         raise SystemExit('ОШИБКА: GitHub отдал неполный список файлов (truncated) — повторите позже')
-    want = [x['path'] for x in tree['tree'] if x['type'] == 'blob' and x['path'].split('/')[0] in ('img', 'vender', 'sound', 'css')]
+    blobs = {x['path']: x['sha'] for x in tree['tree'] if x['type'] == 'blob' and x['path'].split('/')[0] in ('img', 'vender', 'sound', 'css')}
+    want = list(blobs)
     jobs = [(p, p) for p in want] + [('app.min.js', 'app.js')]
 
     def fetch(job):
@@ -51,6 +66,13 @@ def main():
     if fails and '--allow-missing' not in sys.argv:
         raise SystemExit('ОШИБКА: не скачались %d файлов (%s) — ничего не записано. Повторите или --allow-missing'
                          % (len(fails), ', '.join(fails[:5])))
+    # css/, vender/ (JS, исполняется на ТВ), img/, sound/ приходят с byskaz тоже по http. Сверка с GitHub: у Skaz эти
+    # файлы байт в байт как у yumata (проверено 2026-12-01: 114 из 114) — git blob sha каждого = sha из дерева yumata
+    # (оно получено по https). Не совпало — ничего не пишем (M16 ревью 2026-12-01).
+    odd = [dst for dst, data in got.items() if dst in blobs and git_blob_sha(data) != blobs[dst]]
+    if odd:
+        raise SystemExit('ОШИБКА: %d файлов с byskaz не совпали с yumata/lampa (%s) — возможна подмена по дороге или Skaz '
+                         'поменял их сам; ничего не записано, нужна проверка человеком' % (len(odd), ', '.join(sorted(odd)[:5])))
     app = got.get('app.js', b'').decode('utf-8', 'ignore')
     if h not in app:
         raise SystemExit('ОШИБКА: скачанный app.js не содержит hash %s — сервер отдал другую сборку, повторите позже' % h)
