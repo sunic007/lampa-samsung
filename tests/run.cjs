@@ -5578,6 +5578,50 @@ async function serviceTests() {
     t('продолжить: записи bscontinue — сеткой карточек', cc.emptied === 0 && !!cc.built && cc.built.results.length === 2);
     const o3 = mkStyle({ store: { bs_home_style: 'vitrina' }, cont: cont([]), lampa: { Maker: undefined } }); o3.tick(); o3.M.start();
     t('продолжить: нет класса ядра и записей — подсказка уведомлением', o3.M.openContinue() === 'empty' && o3.calls.noty[0] === 'Здесь появятся фильмы, которые вы начали смотреть');
+
+    // 8. Афиша и пульт (владелец, ТВ, 2.4.12): Кинозал — с карточки вверх на «Смотреть» афиша остаётся на карточке
+    //    (раньше возвращалась на «Рекомендуем»: «Смотреть» запускал не то); Витрина и Подборки — снова «Рекомендуем»
+    const heroAfterUp = (style) => {
+        const x = mkStyle({ store: { bs_home_style: style }, net: answers }); x.tick(); x.M.start();
+        const q = [], els = [];
+        x.ctx.setTimeout = (f, ms) => { q.push({ f, ms }); return q.length; };
+        const flush = () => q.splice(0).forEach(tm => { if (tm.ms === 300) tm.f(); });   // только задержка афиши, не смена раз в 15 с
+        x.document.createElement = () => { const e = { style: {}, appendChild() {}, setAttribute() {}, parentNode: null, className: '' }; els.push(e); return e; };
+        let ctrl = null;
+        x.ctx.Lampa.Controller.add = (n, c) => { ctrl = c; };
+        const base$ = x.ctx.$;
+        x.ctx.$ = sel => { const w = base$(sel), f = w.find; w.find = s2 => (s2 === '.selector' ? base$([{ className: 'selector bs-hero__btn' }]) : f(s2)); return w; };
+        const cmp = { mods: [], use(m) { this.mods.push(m); }, html: { insertBefore() {}, firstChild: null, className: '' }, scroll: { minus() {} }, items: [] };
+        x.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: cmp } } });
+        const m = cmp.mods[0];
+        m.onCreate();
+        const title = () => (els.find(e => e.className === 'bs-hero__title') || {}).textContent;
+        const first = title();
+        const line = { params: { items: {} }, use(u) { this.u = u; } };
+        m.onInstance(line, { title: 'Рекомендуем вам', results: many(600, 5) });
+        line.u.onActive({ render: () => null }, card(42, { title: 'Слово пацана', name: 'Слово пацана' }));
+        flush();
+        const onCard = title();
+        m.onlyUp.call({ active: 0, items: [] });
+        if (ctrl) ctrl.toggle();
+        flush();
+        return { first, onCard, up: title(), panel: !!ctrl };
+    };
+    const hk = heroAfterUp('kinozal'), hv = heroAfterUp('vitrina');
+    t('афиша: «Рекомендуем» при запуске, карточка в фокусе — в афише', hk.first === 'Фильм 500' && hk.onCard === 'Слово пацана' && hv.onCard === 'Слово пацана');
+    t('афиша (Кинозал): вверх с карточки на кнопки — афиша остаётся на карточке', hk.panel && hk.up === 'Слово пацана');
+    t('афиша (Витрина): вверх на разделы — снова «Рекомендуем»', hv.panel && hv.up === 'Фильм 500');
+
+    // 9. Раскладка (владелец, ТВ, 2.4.12): нет пустой полосы между афишей и рядом; карточка в фокусе (её может
+    //    увеличить тема или плагин) не наезжает на название ряда
+    const css = o.M._css();
+    t('раскладка: у прокрутки главной сверху маленький отступ и нет затухания сверху (было 2,5em и маска — пустая полоса)',
+        /\.bs-home>\.scroll>\.scroll__content\{padding-top:\.8em\}/.test(css) && /\.bs-home>\.scroll\.scroll--mask\{-webkit-mask-image:-webkit-linear-gradient\(top,#fff 0%/.test(css));
+    t('раскладка (Кинозал): текст афиши прижат к низу, а не к верху', /\.bs-home--kinozal \.bs-hero__info\{[^}]*bottom:1\.2em/.test(css) && !/\.bs-home--kinozal \.bs-hero__info\{[^}]*top:/.test(css));
+    t('раскладка: карточка в фокусе растёт вниз (transform-origin сверху), не на название ряда',
+        /\.bs-home \.card\.focus,[^{]*\.bs-home \.card\.focus \.card__view[^{]*\{-webkit-transform-origin:50% 0 !important;transform-origin:50% 0 !important\}/.test(css));
+    t('раскладка (Витрина): над подъёмом карточки место — отступ под названием ряда не меньше 1em', /\.bs-home--vitrina \.items-line__head\{margin-bottom:1\.1em\}/.test(css));
+    t('раскладка: без blur и backdrop-filter (слабые ТВ)', !/blur|backdrop-filter/.test(css));
 }
 /* ---- loader.js / update.js: модуль «Стиль главной» на месте ---- */
 {

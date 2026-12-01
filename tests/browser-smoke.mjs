@@ -142,30 +142,71 @@ async function postersDeadMirror() {
     }
 }
 
-// «Стиль главной» (bsstyle.js): холодный старт со стилем «Кинозал» — афиша и наши ряды на месте, класс на странице,
-// пульт: вверх с первого ряда — на кнопки афиши. По умолчанию («Как в Lampa») класса и афиши нет — это проверяет основной запуск.
-async function homeStyle() {
-    const page = await newPage(), ctx = page.context();
+// «Стиль главной» (bsstyle.js): холодный старт с каждым стилем — афиша и наши ряды на месте, класс на странице; пульт
+// (стрелки, как на ТВ): вверх с первого ряда — на панель. Поверх — «тема» стороннего плагина, которая увеличивает карточку
+// в фокусе (так на ТВ владельца, 2.4.12). Проверяем то, что видел владелец:
+//  (1) между афишей и рядом в фокусе нет пустой полосы (не больше 3em) и над рядом не торчат карточки соседнего ряда;
+//  (2) Кинозал и Витрина: в афише — карточка в фокусе (наши ряды и ряды Lampa); Кинозал: вверх с карточки на кнопки —
+//      афиша остаётся на ней («Смотреть» — для неё, а не для «Рекомендуем»);
+//  (3) увеличенная карточка в фокусе (с рамкой) не наезжает на название своего ряда.
+// По умолчанию («Как в Lampa») класса и афиши нет — это проверяет основной запуск.
+const PLUGIN_SCALE = '.card.focus{-webkit-transform:scale(1.2)!important;transform:scale(1.2)!important}';
+async function homeStyle(style) {
+    const page = await newPage(), ctx = page.context(), name = 'стиль главной «' + style + '»';
+    const look = () => page.evaluate(() => {
+        const act = document.querySelector('.activity--active'), q = s => act && act.querySelector(s);
+        const foc = q('.selector.focus'), hero = q('.bs-hero'), inf = q('.bs-hero__info'), sc = q('.scroll');
+        const o = { ctrl: (Lampa.Controller.enabled() || {}).name, hero: ((q('.bs-hero__title') || {}).textContent || '').trim(), focused: '', row: '' };
+        if (!foc) return o;
+        const t = foc.querySelector('.card__title, .card__promo-title');
+        o.focused = (t ? t.textContent : foc.textContent).trim();
+        const line = foc.closest('.items-line');
+        if (!line || !hero || !inf || !sc) return o;
+        const em = parseFloat(getComputedStyle(hero).fontSize), head = line.querySelector('.items-line__head') || line, ti = line.querySelector('.items-line__title');
+        const v = foc.querySelector('.card__view') || foc, vb = v.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+        const ring = Math.max(0, -parseFloat(getComputedStyle(v, '::after').top) || 0) * (vb.height / (v.offsetHeight || vb.height));
+        o.row = ti ? ti.textContent.trim() : '';
+        o.gapEm = +((head.getBoundingClientRect().top - inf.getBoundingClientRect().bottom) / em).toFixed(1);
+        o.overPx = ti ? Math.round(ti.getBoundingClientRect().bottom - (vb.top - ring)) : -1;
+        o.peek = 0;
+        act.querySelectorAll('.items-line').forEach(r => { if (r !== line) r.querySelectorAll('.card').forEach(c => { const b = c.getBoundingClientRect();
+            if (b.height && b.bottom > sr.top + 1 && b.top < line.getBoundingClientRect().top) o.peek = Math.max(o.peek, Math.round(b.bottom - sr.top)); }); });
+        return o;
+    });
+    const key = async k => { await page.keyboard.press(k); await page.waitForTimeout(1000); return look(); };
     try {
-        await page.addInitScript(() => { try { if (!sessionStorage.getItem('bs_style_init')) { sessionStorage.setItem('bs_style_init', '1'); localStorage.setItem('bs_home_style', 'kinozal'); } } catch (e) {} });
+        await page.addInitScript(st => { try { if (!sessionStorage.getItem('bs_style_init')) { sessionStorage.setItem('bs_style_init', '1'); localStorage.setItem('bs_home_style', st); } } catch (e) {} }, style);
+        await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
-        if (!up) return report.warnings.push('стиль главной: карточки главной не появились за 90 с (TMDB/CUB не ответил?) — не проверено');
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с (TMDB/CUB не ответил?) — не проверено');
         await page.waitForTimeout(4000);
-        const st = await page.evaluate(() => {
+        const st = await page.evaluate(st => {
             const a = Lampa.Activity.active(), c = a && a.activity && a.activity.component;
             if (c && c.items && c.items[0]) c.items[0].toggle();
-            Lampa.Controller.move('up');
-            return { body: /\bbs-style-kinozal\b/.test(document.body.className), home: !!document.querySelector('.activity--active .bs-home--kinozal .bs-hero'),
-                title: ((document.querySelector('.activity--active .bs-hero__title') || {}).textContent || '').trim(),
-                rows: [...document.querySelectorAll('.activity--active .items-line__title')].map(e => e.textContent.trim()).slice(0, 3),
-                ctrl: (Lampa.Controller.enabled() || {}).name };
-        });
-        report.homeStyle = st;
-        if (!st.body || !st.home) return fail('стиль главной «Кинозал»: нет класса или афиши (' + JSON.stringify(st) + ')');
-        if (!st.title) fail('стиль главной «Кинозал»: афиша пустая');
-        if (st.ctrl !== 'bs_home_panel') fail('стиль главной «Кинозал»: вверх с первого ряда не попадает на афишу (' + st.ctrl + ')');
-        if (st.rows[0] !== 'Рекомендуем вам') report.warnings.push('стиль главной: первый ряд «' + st.rows[0] + '», а не «Рекомендуем вам» (TMDB не ответил?)');
+            return { body: document.body.className.split(/\s+/).indexOf('bs-style-' + st) >= 0, home: !!document.querySelector('.activity--active .bs-home--' + st + ' .bs-hero'),
+                rows: [...document.querySelectorAll('.activity--active .items-line__title')].map(e => e.textContent.trim()).slice(0, 3) };
+        }, style);
+        report['homeStyle_' + style] = st;
+        if (!st.body || !st.home) return fail(name + ': нет класса или афиши (' + JSON.stringify(st) + ')');
+        if (st.rows[0] !== 'Рекомендуем вам') report.warnings.push(name + ': первый ряд «' + st.rows[0] + '», а не «Рекомендуем вам» (TMDB не ответил?)');
+        const steps = [['ArrowRight', 'наш ряд'], ['ArrowDown', 'второй ряд'], ['ArrowDown', 'ряд Lampa'], ['ArrowRight', 'ряд Lampa']];
+        const seen = [];
+        for (const [k, where] of steps) {
+            const o = await key(k);
+            seen.push(o);
+            if (!o.row) continue;
+            if (!o.hero) fail(name + ': афиша пустая (' + where + ')');
+            if (style !== 'podborki' && o.hero !== o.focused) fail(name + ': в афише «' + o.hero + '», а в фокусе «' + o.focused + '» (' + o.row + ')');
+            if (o.gapEm > 3) fail(name + ': пустая полоса ' + o.gapEm + 'em между афишей и рядом «' + o.row + '» в фокусе');
+            if (o.peek > 0) fail(name + ': над рядом «' + o.row + '» видна полоска карточек соседнего ряда (' + o.peek + ' px)');
+            if (o.overPx > 0) fail(name + ': увеличенная карточка в фокусе наезжает на название ряда «' + o.row + '» (' + o.overPx + ' px)');
+        }
+        let o = seen[seen.length - 1];
+        for (let i = 0; i < 6 && o.ctrl !== 'bs_home_panel'; i++) o = await key('ArrowUp');
+        report['homeStyle_' + style].steps = seen.concat([o]);
+        if (o.ctrl !== 'bs_home_panel') fail(name + ': вверх с первого ряда не попадает на панель (' + o.ctrl + ')');
+        else if (style === 'kinozal' && o.hero !== seen[0].focused) fail(name + ': вверх на кнопки — в афише «' + o.hero + '», а выбрана карточка «' + seen[0].focused + '»');
     } finally {
         await ctx.close();
     }
@@ -231,7 +272,7 @@ try {
         if (!sk.patched) fail('наша обёртка bsfix.js не встала на экран источников Skaz');
         if (sk.missing.length) fail('в плагине Skaz нет функций, которыми пользуется наш код: ' + sk.missing.join(', '));
     }
-    try { await homeStyle(); } catch (e) { fail('стиль главной: проверка упала: ' + e.message); }
+    for (const st of ['kinozal', 'podborki', 'vitrina']) { try { await homeStyle(st); } catch (e) { fail('стиль главной «' + st + '»: проверка упала: ' + e.message); } }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
 } catch (e) {
