@@ -116,6 +116,12 @@ var BSStyle = (function () {
         } catch (e) { log('стрим', e && e.message); }
         return false;
     }
+    /** Варианты в настройках. «Стрим» пока в доработке — только ТВ с «Получать новые версии первым» (bs_beta). */
+    function shown() {
+        var out = {}, beta = lsGet('bs_beta') === 'true';
+        for (var i = 0; i < ORDER.length; i++) if (ORDER[i] !== STREAM || beta) out[ORDER[i]] = STYLES[ORDER[i]];
+        return out;
+    }
     function streamOn() { try { return !!(window.BSStream && BSStream.on()); } catch (e) { return false; } }
 
     /** Включить стиль: класс на body, стили и один слушатель 'activity'. false — не получилось (вид Lampa). */
@@ -965,7 +971,7 @@ var BSStyle = (function () {
         if (!window.Lampa || !Lampa.SettingsApi) return;
         Lampa.SettingsApi.addParam({
             component: 'bs_update',
-            param: { name: KEY, type: 'select', values: STYLES, 'default': 'lampa' },
+            param: { name: KEY, type: 'select', values: shown(), 'default': 'lampa' },
             field: { name: 'Стиль главной', description: 'Как выглядит главный экран. Меняется, когда закроете настройки' },
             onChange: function (v) { v = STYLES.hasOwnProperty(v) ? v : 'lampa'; lsSet(KEY, v); apply(v); }
         });

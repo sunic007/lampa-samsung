@@ -5452,8 +5452,14 @@ async function serviceTests() {
         s.calls.rows.length === 0 && s.calls.menu === 0 && s.headEls.length === 0 && s.calls.reqs.length === 0 && !s.M._state.on);
     t('стиль главной: по умолчанию ядро Lampa не тронуто (Maker.map(Main))', s.snapMain() === s.snap0);
     const prm = s.calls.settings.find(p => p.param && p.param.name === 'bs_home_style');
-    t('стиль главной: пункт «Стиль главной» — выбор из 5 (и «Стрим»), по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
-        Object.keys(prm.param.values).join() === 'lampa,kinozal,podborki,vitrina,stream' && prm.param.values.lampa === 'Как в Lampa' && prm.param.values.stream === 'Стрим (как Netflix)');
+    // «Стрим» пока в доработке: виден только ТВ с «Получать новые версии первым» (bs_beta), владелец 2026-12-02
+    t('стиль главной: пункт «Стиль главной» — 4 варианта без «Стрима» у обычного ТВ, по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
+        Object.keys(prm.param.values).join() === 'lampa,kinozal,podborki,vitrina' && prm.param.values.lampa === 'Как в Lampa');
+    {
+        const sb = mkStyle({ store: { bs_beta: 'true' } }); sb.tick(); sb.M.start();
+        const pb = sb.calls.settings.find(p => p.param && p.param.name === 'bs_home_style');
+        t('стиль главной: ТВ «новые версии первым» видит и «Стрим»', !!pb && Object.keys(pb.param.values).join() === 'lampa,kinozal,podborki,vitrina,stream' && pb.param.values.stream === 'Стрим (как Netflix)');
+    }
     s = mkStyle({ store: { bs_home_style: 'что-то старое' } }); s.tick(); s.M.start();
     t('стиль главной: непонятное значение — как в Lampa', s.M.current() === 'lampa' && s.calls.follow.length === 0);
 
