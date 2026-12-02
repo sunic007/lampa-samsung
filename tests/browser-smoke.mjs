@@ -9,8 +9,9 @@
 // 3 ошибки карточек и их 2-секундный повтор). Опоздание только по времени — в CI предупреждение (медленный раннер), локально — поломка.
 // Запасные адреса отсюда не отвечают — предупреждение, не поломка.
 // «Стрим» (bsstream.js) — 1280×720 и 1920×1080: афиша, ряды под ней без пустой полосы и наездов, топ 10, полоса, карточка фильма;
-// и замечания тестировщика 2026-12-02 (streamQa: Назад из настроек, сезоны, поиск пультом, кадр и контраст карточки, заглушки)
-// (node tests/browser-smoke.mjs --stream-only [--shots <папка>] — только он).
+// и замечания тестировщика 2026-12-02 (streamQa: Назад из настроек, сезоны, поиск пультом, кадр и контраст карточки, заглушки);
+// прочие экраны в новом виде (streamScreens, 2.4.19: источники, торренты, закладки, история, актёр, релизы, окна — Назад и пульт)
+// (node tests/browser-smoke.mjs --stream-only [--shots <папка>] — только он; --screens-only — только прочие экраны).
 // «Хронология» (bschrono.js) — «Как в Lampa» и «Стрим», 1280×720 и 1920×1080: кнопка на карточке, экран, пульт, Назад
 // (node tests/browser-smoke.mjs --chrono-only [--shots <папка>] — только она).
 //
@@ -1216,10 +1217,121 @@ if (process.argv.includes('--chrono-only')) {
     process.exit(report.ok ? 0 : 1);
 }
 
+// «Стрим» 2.4.19: прочие экраны в новом виде (правило владельца: в «Стриме» весь интерфейс новый, вид Lampa — только в
+// настройках). Каждый экран открываем с главной: нет шапки Lampa, её фон не виден, есть заголовок «Стрима» (кроме окна),
+// надписи жирные; Назад — снова главная, и пульт работает (стрелка двигает фокус). Сторонние плагины не загрузились —
+// предупреждение, не поломка. Снимки (--shots) — с именами аудита (52-online-mod-list-1920.png и т. д.).
+async function streamScreens(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» экраны ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const out = report['streamScreens_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, n + '-' + width + '.png') }); };
+    const movie = { id: 550, title: 'Бойцовский клуб', original_title: 'Fight Club', release_date: '1999-10-15', source: 'tmdb', imdb_id: 'tt0137523',
+        poster_path: '/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg', backdrop_path: '/hZkgoQYus5vegHoetLkCJzb17zJ.jpg', vote_average: 8.4 };
+    const serial = { id: 1399, title: 'Игра престолов', name: 'Игра престолов', original_title: 'Game of Thrones', original_name: 'Game of Thrones',
+        first_air_date: '2011-04-17', number_of_seasons: 8, source: 'tmdb', imdb_id: 'tt0944947' };
+    const src = (c, m) => ({ url: '', title: c === 'torrents' ? 'Торренты' : 'Онлайн', component: c, search: m.title, search_one: m.title, search_two: m.original_title, movie: m, page: 1 });
+    // [снимок, что открыть, ждать мс, заголовок обязателен, нужен компонент плагина]
+    const SCREENS = [
+        ['07-mylist', { url: '', title: 'Мой список', component: 'favorite', type: 'book', page: 1, bs_stream: 1 }, 5000, true, '', true],
+        ['52-online-mod-list', src('online_mod', movie), 12000, true, 'online_mod'],
+        ['53-lordfilm-list', src('lordfilm', serial), 12000, true, 'lordfilm'],
+        ['64-torrents', src('torrents', movie), 9000, true, 'torrents'],
+        ['71-bookmarks-data', { url: '', title: 'Избранное', component: 'bookmarks', page: 1 }, 6000, true],
+        ['72-history-data', { url: '', title: 'История', component: 'favorite', type: 'history', page: 1 }, 5000, true],
+        ['21-want', { url: '', title: 'Позже', component: 'favorite', type: 'wath', page: 1 }, 5000, true],
+        ['54-person', { url: '', title: 'Персона', component: 'actor', id: 287, source: 'tmdb' }, 8000, true],
+        ['22-hd', { url: 'movie/popular', title: 'Популярные фильмы', component: 'category_full', source: 'tmdb', card_type: true, page: 1 }, 8000, true],
+        ['16-releases', { url: '', title: 'Цифровые релизы', component: 'relise', page: 1 }, 8000, true],
+        ['30-tv-channels', { url: '', title: 'ТВ-каналы', component: 'bstv_shop', page: 1 }, 8000, true, 'bstv_shop']
+    ];
+    const state = () => page.evaluate(() => {
+        const a = Lampa.Activity.active() || {}, act = document.querySelector('.activity--active'), head = document.querySelector('.head'), bg = document.querySelector('.background');
+        const titleOf = el => { if (!el) return ''; const c = getComputedStyle(el, '::before').content; return c && c !== 'none' && c !== 'normal' ? c.replace(/^"|"$/g, '') : ''; };
+        const f = document.querySelector('.selector.focus'), body = act && act.querySelector('.activity__body'), left = act && act.querySelector('.explorer__left[data-bs-title]');
+        const empty = act && act.querySelector('.empty__title');
+        return { comp: a.component, ctrl: (Lampa.Controller.enabled() || {}).name, head: head ? getComputedStyle(head).display : 'none',
+            bg: bg ? +getComputedStyle(bg).opacity : 0, title: titleOf(left) || titleOf(body), empty: empty && empty.offsetParent ? +getComputedStyle(empty).fontWeight : 0,
+            focus: f ? (f.className + '|' + f.textContent.trim().slice(0, 40)) : '', fy: f ? Math.round(f.getBoundingClientRect().top) + ':' + Math.round(f.getBoundingClientRect().left) : '' };
+    });
+    try {
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_sc_init')) { sessionStorage.setItem('bs_sc_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(5000);
+        for (const [shotName, obj, ms, needTitle, plugin, empty] of SCREENS) {
+            if (shotName === '71-bookmarks-data') await page.evaluate(m => { ['book', 'like', 'wath', 'history'].forEach(t => { try { Lampa.Favorite.add(t, m); } catch (e) {} }); }, movie);
+            if (plugin && !(await page.evaluate(c => { try { return !!Lampa.Component.get(c); } catch (e) { return false; } }, plugin))) {
+                report.warnings.push(name + ': нет компонента ' + plugin + ' (плагин не загрузился) — экран «' + shotName + '» не проверен');
+                continue;
+            }
+            await page.evaluate(o => Lampa.Activity.push(o), obj);
+            await page.waitForTimeout(ms);
+            const s = out[shotName] = await state();
+            await shot(shotName);
+            const where = name + ' «' + shotName + '» (' + obj.component + ')';
+            if (s.comp !== obj.component) { fail(where + ': экран не открылся (' + s.comp + ')'); continue; }
+            if (s.head !== 'none') fail(where + ': видна шапка Lampa');
+            if (s.bg > 0.01) fail(where + ': виден фон Lampa (.background, opacity ' + s.bg + ')');
+            if (needTitle && !s.title) fail(where + ': нет заголовка «Стрима»');
+            if (empty && s.empty && s.empty < 700) fail(where + ': пустой экран — тонкий заголовок (' + s.empty + ')');
+            // Назад — главная, пульт работает
+            await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
+            const b = await state();
+            if (b.comp !== 'main') { fail(where + ': Назад — не на главную (' + b.comp + ', ' + b.ctrl + ')'); continue; }
+            let moved = false;
+            for (const k of ['ArrowDown', 'ArrowRight', 'ArrowUp']) {
+                await page.keyboard.press(k); await page.waitForTimeout(900);
+                const n = await state();
+                if (n.focus !== b.focus || n.fy !== b.fy || n.ctrl !== b.ctrl) { moved = true; break; }
+            }
+            if (!moved) fail(where + ': после Назад стрелки не двигают фокус (' + b.ctrl + ')');
+            await page.keyboard.press('ArrowUp'); await page.waitForTimeout(600);
+        }
+        // окно ядра (как «Еще нет аккаунта?» в профиле): тёмное, жирный заголовок, Назад закрывает, пульт на главной
+        await page.evaluate(() => Lampa.Modal.open({ title: 'Еще нет аккаунта?', html: $('<div class="about">Откройте больше возможностей с аккаунтом CUB.</div>'),
+            buttons: [{ name: 'Выполнить вход', onSelect() {} }], onBack() { Lampa.Modal.close(); Lampa.Controller.toggle('content'); } }));
+        await page.waitForTimeout(1000);
+        const m = out.modal = await page.evaluate(() => { const c = document.querySelector('.modal__content'), t = document.querySelector('.modal__title');
+            return c ? { bg: getComputedStyle(c).backgroundColor, w: +getComputedStyle(t).fontWeight } : null; });
+        await shot('09-profile');
+        if (!m) fail(name + ': окно (Lampa.Modal) не открылось');
+        else {
+            if (m.bg !== 'rgb(24, 24, 24)') fail(name + ': окно в старом виде (фон ' + m.bg + ')');
+            if (m.w < 700) fail(name + ': заголовок окна тонкий (' + m.w + ')');
+            await page.keyboard.press('Escape'); await page.waitForTimeout(1000);
+            const a = await state();
+            if (await page.evaluate(() => !!document.querySelector('.modal'))) fail(name + ': Назад не закрыл окно');
+            await page.keyboard.press('ArrowDown'); await page.waitForTimeout(900);
+            const z = await state();
+            if (z.focus === a.focus && z.fy === a.fy && z.ctrl === a.ctrl) fail(name + ': после закрытия окна стрелки не двигают фокус (' + a.ctrl + ')');
+        }
+        // в настройках окна — в виде Lampa (правило владельца)
+        const inSettings = await page.evaluate(() => { document.body.classList.add('settings--open'); Lampa.Modal.open({ title: 'T', html: $('<div>x</div>'), onBack() { Lampa.Modal.close(); } });
+            const bg = getComputedStyle(document.querySelector('.modal__content')).backgroundColor; Lampa.Modal.close(); document.body.classList.remove('settings--open'); return bg; });
+        if (inSettings === 'rgb(24, 24, 24)') fail(name + ': окно в настройках тоже перекрашено (там должен остаться вид Lampa)');
+    } finally {
+        await bctx.close();
+    }
+}
+
+// --screens-only — только прочие экраны «Стрима» (streamScreens)
+if (process.argv.includes('--screens-only')) {
+    for (const w of [1280, 1920]) { try { await streamScreens(w); } catch (e) { fail('«Стрим» экраны ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close();
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    report.ok = !report.problems.length;
+    console.log(JSON.stringify({ ok: report.ok, problems: report.problems, warnings: report.warnings, ourErrors: report.ourErrors }, null, 1));
+    process.exit(report.ok ? 0 : 1);
+}
 // --stream-only — только «Стрим» (быстрая проверка вида)
 if (process.argv.includes('--stream-only')) {
     try { for (const w of [1280, 1920]) await streamStyle(w); } catch (e) { fail('стиль «Стрим»: проверка упала: ' + e.message); }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamScreens(w); } catch (e) { fail('«Стрим» экраны ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();
     report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1));
@@ -1291,6 +1403,7 @@ try {
     }
     for (const w of [1280, 1920]) { try { await streamStyle(w); } catch (e) { fail('стиль «Стрим» ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamScreens(w); } catch (e) { fail('«Стрим» экраны ' + w + ': проверка упала: ' + e.message); } }
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);

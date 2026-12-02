@@ -6120,7 +6120,13 @@ async function serviceTests() {
     s.M._onToggle({ name: 'head' }); s.flush();
     t('главная без шапки Lampa: вверх с края в шапку — фокус остаётся, где был', has(s.body, 'bs-stream-nohead') && s.calls.toggles.slice(before).join() === 'items_line');
     s.M._onActivity({ type: 'start', component: 'actor', object: { component: 'actor' } });
-    t('другие экраны (актёр) — шапка Lampa на месте', !has(s.body, 'bs-stream-nohead'));
+    t('актёр (2.4.19) — без шапки Lampa, вид «Стрима» как у «Фильмов»', has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-cat'));
+    s.M._onActivity({ type: 'start', component: 'bs_unknown_plugin', object: { component: 'bs_unknown_plugin' } });
+    t('незнакомый экран плагина — шапка Lampa на месте', !has(s.body, 'bs-stream-nohead') && !has(s.body, 'bs-stream-page') && !has(s.body, 'bs-stream-src'));
+    s.M._onActivity({ type: 'start', component: 'online_mod', object: { component: 'online_mod', title: 'Онлайн' } });
+    t('источник после «Смотреть» (online_mod, 2.4.19) — без шапки, класс bs-stream-src', has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-src') && !has(s.body, 'bs-stream-page'));
+    s.M._onActivity({ type: 'start', component: 'tvskaz', object: { component: 'tvskaz' } });
+    t('экран стороннего плагина (tvskaz) — только без шапки и фона: bs-stream-bare, без других классов', has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-bare') && !has(s.body, 'bs-stream-src'));
     s.M._onActivity({ type: 'start', component: 'category', object: { component: 'category', url: 'movie' } });
     t('«Фильмы» с полосы — без шапки (вид «Стрима»), в полосе отмечены «Фильмы»', has(s.body, 'bs-stream-nohead') && has(li(s, 'movie'), 'bs-sn--on') && !has(li(s, 'main'), 'bs-sn--on'));
 
@@ -6369,7 +6375,9 @@ async function serviceTests() {
     s.M._onActivity({ type: 'start', component: 'favorite', object: lo });
     t('«Мой список» #20: без шапки Lampa, класс bs-stream-list, в полосе отмечен', has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-list') && has(li(s, 'bs_stream_list'), 'bs-sn--on'));
     s.M._onActivity({ type: 'start', component: 'favorite', object: { component: 'favorite', type: 'history' } });
-    t('«Мой список» #20: «История» из меню Lampa — как была (с шапкой)', !has(s.body, 'bs-stream-nohead') && !has(s.body, 'bs-stream-list'));
+    t('«История» из меню Lampa (2.4.19) — без шапки, вид «Стрима» (bs-stream-page), но не «Мой список»', has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-page') && !has(s.body, 'bs-stream-list'));
+    s.M._onActivity({ type: 'start', component: 'favorite', object: lo });
+    t('снова «Мой список» — класс прочих экранов снят', has(s.body, 'bs-stream-list') && !has(s.body, 'bs-stream-page'));
 
     // Проверка тестировщика №2 (2026-12-02)
     // N1 «Продолжить просмотр» с полосы — вид «Стрима»: без шапки, тёмный фон, свой заголовок, заглушка вместо битого постера

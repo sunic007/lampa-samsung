@@ -384,7 +384,7 @@ var BSStream = (function () {
                 bodyClass('bs-stream-nohead', NOHEAD.hasOwnProperty(c) || list || cat || !!page);
             });
             if (cat) step('заголовок', function () { catTitle(o); });
-            if (page) step('заголовок', function () { pageTitle(o, c); });
+            if (page && page !== 'bare') step('заголовок', function () { pageTitle(o, c); });
             step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
             step('полоса', function () { railMark(o); });
         }
@@ -712,9 +712,9 @@ var BSStream = (function () {
      * экраны сторонних плагинов — без шапки Lampa и её размытого фона, свой заголовок; вид — CSS ниже (pagesCss). ---------- */
     var SRC_COMP = { online_mod: 'Online Mod', lampac: 'Lampac', lampac_z: 'Z01', lampacskaz: 'Skaz', lordfilm: 'Lordfilm', smotret24: 'Showy',
         smotret24_ru: 'Showy', smotret24_com: 'Showy', modss: "MODS's", mods: "MODS's", online: 'Онлайн', torrents: 'Торренты' };
-    var PAGE_COMP = { favorite: 1, bookmarks: 1, relise: 1, bstv_shop: 1, radiovera: 1, tvskaz: 1, cub_sport: 1 };
-    var PAGE_CLS = { src: 'bs-stream-src', page: 'bs-stream-page' };
-    function pageKind(c) { return SRC_COMP.hasOwnProperty(c) ? 'src' : PAGE_COMP.hasOwnProperty(c) ? 'page' : ''; }
+    var PAGE_COMP = { favorite: 'page', bookmarks: 'page', relise: 'page', bstv_shop: 'page', radiovera: 'bare', tvskaz: 'bare', cub_sport: 'bare' };
+    var PAGE_CLS = { src: 'bs-stream-src', page: 'bs-stream-page', bare: 'bs-stream-bare' };   // bare — экраны сторонних плагинов: свой вид, только без шапки и фона
+    function pageKind(c) { return SRC_COMP.hasOwnProperty(c) ? 'src' : PAGE_COMP.hasOwnProperty(c) ? PAGE_COMP[c] : ''; }
     function pageClass(kind) { for (var k in PAGE_CLS) if (PAGE_CLS.hasOwnProperty(k)) bodyClass(PAGE_CLS[k], k === kind); }
     /** Заголовок такого экрана: название экрана ядра (без « - CUB»); пустое или имя компонента — понятное имя источника. */
     function pageTitle(o, c) {
@@ -1944,7 +1944,7 @@ var BSStream = (function () {
             'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left{position:relative}',
             'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left[data-bs-title]:before{content:attr(data-bs-title);position:absolute;z-index:2;left:.75em;top:.75em;right:.5em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:2em;font-weight:800;color:#fff;pointer-events:none}',
             'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left[data-bs-title] .scroll__body{padding-top:4.4em}',
-            'body.bs-stream-page .background,body.bs-stream-src .background{opacity:0}',
+            'body.bs-stream-page .background,body.bs-stream-src .background,body.bs-stream-bare .background{opacity:0}',
             // списки без затухания сверху (как на главной): строка в фокусе у верхнего края не бледнеет
             P + ' .scroll--mask,' + R + ' .scroll--mask{-webkit-mask-image:-webkit-linear-gradient(top,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%);mask-image:linear-gradient(to bottom,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%)}',
 
@@ -2010,7 +2010,7 @@ var BSStream = (function () {
             F(E + '__footer .simple-button') + '{background:#fff;color:#000}',
 
             /* окна ядра (профиль, «О приложении»…) и ввод PIN — не в настройках */
-            NS + '.modal{background-color:rgba(0,0,0,.75);-webkit-backdrop-filter:none;backdrop-filter:none}',
+            NS + '.modal{background-color:rgba(0,0,0,.75)}',
             NS + '.modal__content{background:#181818;border-radius:.6em;box-shadow:0 0 0 .08em #2A2A2A}',
             NS + '.modal__title{font-weight:800;font-size:1.9em}',
             NS + '.modal__button{background:#262626;border-radius:.3em;font-weight:700}',
