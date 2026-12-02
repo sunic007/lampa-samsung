@@ -6123,6 +6123,44 @@ async function serviceTests() {
         x2.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
         t('полоса: пункт «Турецкие сериалы» включили позже — на полосе со следующего экрана', has(tl3, 'bs-sn-4'));
     }
+    // 2.4.19 (владелец 2026-12-02): главная «Стрима» без рядов ядра, которые повторяют наши: «Огонь!», «Топ 100 — Фильмы»,
+    // «Топ 100 — Сериалы», «В высоком качестве», «Трейлеры — Новинки». Узнаём по адресу запроса ядра (json.url) и у трейлеров —
+    // по названию из переводов ядра, а не по русскому тексту. Остальные виды главной не трогаем.
+    {
+        const LANG = { title_trailers: 'Трейлеры', title_new: 'Новинки' };
+        const R = (url, title) => Object.assign({ title, results: [{ id: 1 }], source: 'cub' }, url === null ? {} : { url });
+        const B1 = [R('?sort=now_playing', 'Сейчас смотрят'), R('?sort=latest', 'Последние поступления'), R('top/fire/movie', 'Огонь!'),
+            R('?cat=&sort=latest&uhd=true', 'В высоком качестве'), R('top/hundred/movie', 'Топ 100 - Фильмы'), R('top/hundred/tv', 'Топ 100 - Сериалы')];
+        const B2 = [R(null, 'Трейлеры - Новинки')], B3 = [R('?sort=top&genre=28', 'Боевики'), R(null, 'Своя подборка'), R('collections/5', 'Подборка')];
+        const mkA = (style) => {
+            const log = { main: 0, errs: 0 };
+            const main = function (params, ok, err) {
+                log.main++;
+                const q = [B2, B3]; ok(B1.slice());
+                return function (ok2, err2) { const b = q.shift(); if (b) ok2(b.slice()); else err2(); };
+            };
+            const x = mkStream({ net, store: { bs_home_style: style }, lampa: { Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {}, main }, Lang: { translate: k => LANG[k] || k } } });
+            x.tick(); x.Y.start(); x.M.start();
+            const run = (obj) => {
+                const got = [];
+                const nx = x.ctx.Lampa.Api.main(obj, d => got.push(d.map(j => j.title)), () => log.errs++);
+                if (typeof nx === 'function') { nx(d => got.push(d.map(j => j.title)), () => log.errs++); nx(d => got.push(d.map(j => j.title)), () => log.errs++); }
+                return got;
+            };
+            return { x, main, log, run };
+        };
+        const A1 = mkA('stream'), g1 = A1.run({ component: 'main', source: 'cub', url: '' });
+        t('«Стрим», главная: ряды ядра «Огонь!», «Топ 100», «В высоком качестве» убраны, остальные на месте',
+            JSON.stringify(g1[0]) === JSON.stringify(['Сейчас смотрят', 'Последние поступления']));
+        t('«Стрим», главная: «Трейлеры — Новинки» убраны; пачка из одних повторов — сразу следующая (подгрузка не встаёт)',
+            JSON.stringify(g1[1]) === JSON.stringify(['Боевики', 'Своя подборка', 'Подборка']) && A1.log.errs === 1);
+        const gn = A1.run({ component: 'main', source: 'bs_stream_np', url: '' });
+        t('«Новое и популярное» не трогаем', gn[0].length === 6 && gn[1].length === 1);
+        A1.x.Y.apply('lampa');
+        t('«Стрим» выключили — Lampa.Api.main снова ядра', A1.x.ctx.Lampa.Api.main === A1.main);
+        const A2 = mkA('lampa'), g2 = A2.run({ component: 'main', source: 'cub', url: '' });
+        t('«Как в Lampa» — главная ядра целиком (все ряды, и «Огонь!», и «Топ 100»)', A2.x.ctx.Lampa.Api.main === A2.main && g2[0].length === 6 && g2[1].length === 1);
+    }
     a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
     t('стрим → «Кинозал»: стрим выключен, Кинозал включён', !a2.M.on() && a2.Y._state.on && has(a2.body, 'bs-style-kinozal') && !has(a2.body, 'bs-stream'));
     const late = mkStream({ net, store: { bs_home_style: 'stream' }, appready: false }); late.tick();

@@ -1330,7 +1330,7 @@ async function streamBudget(width) {
         // 30 нажатий подряд — потом DOM, картинки, куча
         await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
         // анимации: самое большое число одновременно идущих (CSS-переходы) — в каждом кадре этой серии
-        await page.evaluate(() => { window.__bd = { max: 0, on: true }; const loop = () => { if (!__bd.on) return; try { const n = document.getAnimations().filter(a => a.playState === 'running').length; if (n > __bd.max) __bd.max = n; } catch (e) {} requestAnimationFrame(loop); }; requestAnimationFrame(loop); });
+        await page.evaluate(() => { window.__bd = { max: 0, on: true }; window.__bdT = new Set(); const loop = () => { if (!__bd.on) return; document.querySelectorAll('.activity--active .items-line__title').forEach(t => __bdT.add(t.textContent.trim())); try { const n = document.getAnimations().filter(a => a.playState === 'running').length; if (n > __bd.max) __bd.max = n; } catch (e) {} requestAnimationFrame(loop); }; requestAnimationFrame(loop); });
         fly.on = true;
         await series(30, 250);
         fly.on = false;
@@ -1344,12 +1344,17 @@ async function streamBudget(width) {
             const imgs = [...act.querySelectorAll('img')].filter(i => i.complete && i.naturalWidth > 0);
             const bd = [...act.querySelectorAll('.bs-sh__img')].filter(l => (l.style.backgroundImage || 'none') !== 'none');
             const bdUrl = bd.map(l => (/url\("?([^")]+)/.exec(l.style.backgroundImage) || [])[1] || '');
-            return { dom: document.getElementsByTagName('*').length, domHome: act.getElementsByTagName('*').length, rows: lines.length,
+            const T = k => Lampa.Lang.translate(k), dup = [T('title_fire'), T('title_in_high_quality'), T('title_top_100') + ' - ' + T('menu_movies'), T('title_top_100') + ' - ' + T('menu_tv'), T('title_trailers') + ' - ' + T('title_new')];
+            const seen = [...(window.__bdT || [])];
+            return { dupRows: seen.filter(x => dup.indexOf(x) >= 0), seenRows: seen.length,
+                dom: document.getElementsByTagName('*').length, domHome: act.getElementsByTagName('*').length, rows: lines.length,
                 cardsRow: Math.max(0, ...lines.map(l => l.querySelectorAll('.card').length)), posters: imgs.length,
                 posterPx: Math.max(0, ...imgs.map(i => i.naturalWidth)), backdrops: bd.length, backdropSize: bdUrl.map(u => (/\/t\/p\/(\w+)\//.exec(u) || [])[1] || u.slice(-20)) };
         }));
         B.maxImg = fly.maxImg; B.maxApi = fly.maxApi;
         // свои пределы — поломка; пределы ядра Lampa — предупреждение с числом
+        // владелец 2026-12-02: на главной «Стрима» нет рядов ядра, которые повторяют наши («Огонь!», «Топ 100», «В высоком качестве», «Трейлеры — Новинки»)
+        if (B.dupRows.length) fail(name + ': на главной ряды ядра-повторы: ' + B.dupRows.join(', '));
         over('узлов DOM', B.dom, BUDGET.dom, true);
         over('рядов в DOM', B.rows, BUDGET.rows, true);
         over('карточек в ряду в DOM', B.cardsRow, BUDGET.cardsRow, true);

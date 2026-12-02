@@ -182,6 +182,7 @@ var BSStream = (function () {
             bodyClass('bs-stream-lite', lite());
             S.on = true;
             registerAll();
+            homeMain();
             rail();
             if (window.appready) ready();
             else {
@@ -219,6 +220,7 @@ var BSStream = (function () {
         var was = S.on;
         S.on = false;
         removeRows();
+        unHomeMain();
         try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; } catch (e) {}
         unFull();
         unCategory();
@@ -681,6 +683,44 @@ var BSStream = (function () {
         ];
         for (var i = 0; i < S.rows.length; i++) CR.add(S.rows[i]);
         return true;
+    }
+    /* Главная «Стрима» без рядов ядра, которые повторяют наши (2.4.19, владелец 2026-12-02): источник CUB ставит «Огонь!»,
+     * «Топ 100 — Фильмы», «Топ 100 — Сериалы», «В высоком качестве» и «Трейлеры — Новинки», а у «Стрима» уже свои «Топ 10»,
+     * «Новинки» и кадры 16:9. Ряд узнаём по адресу запроса ядра (json.url: top/fire/…, top/hundred/…, …uhd=true), трейлеры
+     * (адреса у них нет) — по названию из переводов ядра, не по русскому тексту. Только главная «Стрима»: «Новое и
+     * популярное», другие экраны и виды главной — как было. Меньше рядов — меньше узлов, картинок и памяти на слабом ТВ. */
+    var DUP_URL = /^top\/(fire|hundred)\/|[?&]uhd=true(&|$)/;
+    function dupRow(j) {
+        if (!j || typeof j !== 'object') return false;
+        if (typeof j.url === 'string') return DUP_URL.test(j.url);
+        var tr = '';
+        try { tr = Lampa.Lang.translate('title_trailers') + ' - ' + Lampa.Lang.translate('title_new'); } catch (e) {}
+        return !!tr && j.title === tr;
+    }
+    function homeMain() {
+        var A = Lampa.Api;
+        if (!A || !fn(A, 'main') || S.mainOrig) return;
+        var orig = S.mainOrig = A.main;
+        S.mainWrap = A.main = function (params, ok, err) {
+            if (!S.on || !params || params.component !== 'main' || params.source === NP || typeof ok !== 'function') return orig.apply(this, arguments);
+            var more = null;
+            var keep = function (cb, eb) {
+                return function (data) {
+                    if (!isArr(data)) return cb.apply(this, arguments);
+                    var d = data.filter(function (j) { return !dupRow(j); });
+                    if (data.length && !d.length && more) return more(keep(cb, eb), eb);   // пачка из одних повторов — сразу следующая
+                    return cb.call(this, d);
+                };
+            };
+            var r = orig.call(this, params, keep(ok, err), err);
+            if (typeof r !== 'function') return r;
+            more = r;
+            return function (ok2, err2) { return r.call(this, typeof ok2 === 'function' ? keep(ok2, err2) : ok2, err2); };
+        };
+    }
+    function unHomeMain() {
+        try { if (S.mainOrig && Lampa.Api.main === S.mainWrap) Lampa.Api.main = S.mainOrig; } catch (e) {}
+        S.mainOrig = S.mainWrap = null;
     }
     function removeRows() {
         if (!S.rows) return;
