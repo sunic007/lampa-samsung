@@ -1400,7 +1400,10 @@ async function streamMenu(width) {
         await page.waitForTimeout(1500);
         const inSet = await page.evaluate(() => document.body.classList.contains('settings--open'));
         if (!inSet) return report.warnings.push(name + ': «Настройки» не открылись — старый вид в них не проверен');
-        await page.evaluate(() => Lampa.Select.show({ title: 'QA настройки', items: [{ title: 'Один', selected: true }, { title: 'Два' }], onSelect: function () {}, onBack: function () { Lampa.Controller.toggle('settings'); } }));
+        await key('Enter', 1200);   // первый раздел «Настроек» — как в жизни, выбор открывается из раздела (пульт settings_component)
+        const inComp = await page.evaluate(() => (Lampa.Controller.enabled() || {}).name === 'settings_component' && document.body.classList.contains('settings--open'));
+        if (!inComp) return report.warnings.push(name + ': раздел «Настроек» не открылся пультом — старый вид в нём не проверен');
+        await page.evaluate(() => Lampa.Select.show({ title: 'QA настройки', items: [{ title: 'Один', selected: true }, { title: 'Два' }], onSelect: function () {}, onBack: function () { Lampa.Controller.toggle('settings_component'); } }));
         await page.waitForTimeout(800);
         o = await look(); rep.settings = o;
         await shot('settings');

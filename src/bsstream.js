@@ -1648,6 +1648,7 @@ var BSStream = (function () {
         var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', row = flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center';
         var grad = function (dir, wdir, stops) { return 'background:-webkit-linear-gradient(' + wdir + ',' + stops + ');background:linear-gradient(' + dir + ',' + stops + ')'; };
         var clamp = function (n) { return 'overflow:hidden;display:-webkit-box;-webkit-line-clamp:' + n + ';-webkit-box-orient:vertical'; };
+        var SB = 'body.bs-stream:not(.settings--open) ';
         var out = [
             /* полоса слева — меню Lampa */
             'body.bs-stream-rail .wrap__left--hidden{visibility:visible}',
@@ -1813,6 +1814,33 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start__button.bs-watch>span{display:none}',
             'body.bs-stream .bs-sf .full-start__button.bs-watch:after{content:"Смотреть";margin-left:.55em;white-space:nowrap}',
             'body.bs-stream .bs-sf .full-start__button.button--priority:not(.bs-watch)>span{display:inline;margin-left:.55em;white-space:nowrap}',
+            // Меню выбора Lampa (Lampa.Select: «⋯», «Источник», «Озвучка», «Качество», сортировка, фильтр) — в стиле «Стрима»:
+            // тёмная скруглённая панель справа с мягкой тенью, крупные строки (читаются с 3 м), фокус — белая плашка и чёрный текст
+            // (не одним оттенком серого, как у ядра: tvOS HIG https://developer.apple.com/design/human-interface-guidelines/focus-and-selection),
+            // выбранное — галочка цветом текста (на белой плашке не пропадает), чекбоксы и заголовки разделов в том же виде.
+            // Только оформление: разметка и пульт ядра не тронуты. В «Настройках» (body.settings--open) остаётся вид Lampa.
+            // Движение — только transform и opacity (ядро двигает панель transform 0.2 с; затемнение — opacity), без blur и теней,
+            // что анимируются: слабым ТВ тяжело. Мышь и касание: ядро ставит .focus и при наведении, отдельный .hover — тоже.
+            SB + '.selectbox__content{background:rgba(20,20,20,.97);border-radius:.9em 0 0 .9em;box-shadow:-.4em 0 2.4em rgba(0,0,0,.55);-webkit-backdrop-filter:none;backdrop-filter:none}',
+            '@media screen and (max-width:480px){' + SB + '.selectbox__content{border-radius:1.4em 1.4em 0 0}}',
+            SB + '.selectbox__layer{background:rgba(0,0,0,.55);-webkit-backdrop-filter:none;backdrop-filter:none;-webkit-animation:bs-sb-fade .2s;animation:bs-sb-fade .2s}',
+            '@-webkit-keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}@keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}',
+            SB + '.selectbox__head{padding:1.4em 1.8em .5em}',
+            SB + '.selectbox__title{font-size:1.9em;font-weight:800;color:#fff}',
+            SB + '.selectbox-item{margin:.12em .7em;padding:.95em 1.1em;border-radius:.45em;color:#E5E5E5}',
+            SB + '.selectbox-item__title{font-size:1.45em;font-weight:600;line-height:1.3}',
+            SB + '.selectbox-item__subtitle{margin-top:.25em;font-size:1.05em;color:#B3B3B3}',
+            SB + '.selectbox-item.focus,' + SB + '.selectbox-item.hover{background:#fff;color:#000}',
+            SB + '.selectbox-item.focus .selectbox-item__subtitle,' + SB + '.selectbox-item.hover .selectbox-item__subtitle{color:#444}',
+            SB + '.selectbox-item__icon svg{color:inherit}',
+            SB + '.selectbox-item.selected:not(.nomark),' + SB + '.selectbox-item.picked{padding-right:3.4em}',
+            SB + '.selectbox-item.selected:not(.nomark)::after,' + SB + '.selectbox-item.picked::after{right:1.5em;border-color:currentColor}',
+            SB + '.selectbox-item--checkbox{padding-right:3.4em}',
+            SB + '.selectbox-item__checkbox{top:50%;right:1.2em;margin-top:-.7em;border-color:#8C8C8C}',
+            SB + '.selectbox-item--checked .selectbox-item__checkbox{border-color:currentColor}',
+            SB + '.selectbox-item--checked .selectbox-item__checkbox::after{border-color:currentColor}',
+            SB + '.selectbox .settings-param-title{padding:1.1em 1.8em .3em}',
+            SB + '.selectbox .settings-param-title>span{font-size:1em;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#B3B3B3}',
             // Кнопки карточки (владелец 2026-12-02: «Избранное» тёмное, значка не видно). Одна схема на все кнопки — свои, ядра
             // и плагинов (.full-start__button, любые .button--* / .view--*): без фокуса полупрозрачная тёмная плашка и БЕЛЫЕ значок
             // и подпись, в фокусе БЕЛАЯ плашка и ЧЁРНЫЕ значок и подпись; значки рисуются цветом текста (currentColor).
