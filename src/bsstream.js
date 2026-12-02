@@ -983,7 +983,7 @@ var BSStream = (function () {
      * экраны сторонних плагинов — без шапки Lampa и её размытого фона, свой заголовок; вид — CSS ниже (pagesCss). ---------- */
     var SRC_COMP = { online_mod: 'Online Mod', lampac: 'Lampac', lampac_z: 'Z01', lampacskaz: 'Skaz', lordfilm: 'Lordfilm', smotret24: 'Showy',
         smotret24_ru: 'Showy', smotret24_com: 'Showy', modss: "MODS's", mods: "MODS's", online: 'Онлайн', torrents: 'Торренты' };
-    var PAGE_COMP = { favorite: 'page', bookmarks: 'page', relise: 'page', bstv_shop: 'page', radiovera: 'bare', tvskaz: 'bare', cub_sport: 'bare' };
+    var PAGE_COMP = { favorite: 'page', bookmarks: 'page', relise: 'page', timetable: 'page', mytorrents: 'page', bstv_shop: 'page', radiovera: 'bare', tvskaz: 'bare', cub_sport: 'bare' };
     var PAGE_CLS = { src: 'bs-stream-src', page: 'bs-stream-page', bare: 'bs-stream-bare' };   // bare — экраны сторонних плагинов: свой вид, только без шапки и фона
     function pageKind(c) { return SRC_COMP.hasOwnProperty(c) ? 'src' : PAGE_COMP.hasOwnProperty(c) ? PAGE_COMP[c] : ''; }
     function pageClass(kind) { for (var k in PAGE_CLS) if (PAGE_CLS.hasOwnProperty(k)) bodyClass(PAGE_CLS[k], k === kind); }

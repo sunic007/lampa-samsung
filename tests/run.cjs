@@ -6609,6 +6609,9 @@ async function serviceTests() {
     t('«История» из меню Lampa (2.4.19) — без шапки, вид «Стрима» (bs-stream-page), но не «Мой список»', has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-page') && !has(s.body, 'bs-stream-list'));
     s.M._onActivity({ type: 'start', component: 'favorite', object: lo });
     t('снова «Мой список» — класс прочих экранов снят', has(s.body, 'bs-stream-list') && !has(s.body, 'bs-stream-page'));
+    // тестировщик 2.4.19 A: «Расписание» (timetable) и «Мои торренты» (mytorrents) — тоже вид «Стрима», без шапки и серого фона
+    const pg = ['timetable', 'mytorrents'].map(c => { s.M._onActivity({ type: 'start', component: c, object: { component: c } }); return has(s.body, 'bs-stream-nohead') && has(s.body, 'bs-stream-page'); });
+    t('тестировщик A: timetable и mytorrents — без шапки, класс bs-stream-page', pg.every(Boolean));
 
     // Проверка тестировщика №2 (2026-12-02)
     // N1 «Продолжить просмотр» с полосы — вид «Стрима»: без шапки, тёмный фон, свой заголовок, заглушка вместо битого постера
