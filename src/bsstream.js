@@ -50,6 +50,14 @@ var BSStream = (function () {
     var ACCENTS = { red: 'Красный', amber: 'Янтарный', mint: 'Мятный', blue: 'Синий' };
     var ACCENT_HEX = { red: '#D93A3A', amber: '#F2A93B', mint: '#5BC8AF', blue: '#7AA7FF' };
     var IMG_DELAY = 300, NET_MS = 6000;
+    /* Плавность (жалоба 2026-12-02, Samsung Q60B, Tizen 6.5: «карточки и постеры дёргаются, название отстаёт»):
+     *  кадр афиши — через HERO_MS после остановки фокуса (не декодировать каждый промежуточный кадр при удержании пульта),
+     *  смена — новый слой поверх старого за FADE_MS (без провала в чёрное); на слабом ТВ (bs-stream-lite) — реже и короче.
+     *  Источники: анимировать только transform / opacity — https://web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count ;
+     *  translateZ(0) для анимируемого, мало DOM-работы — https://developer.samsung.com/smarttv/develop/guides/application-performance-improvement/launch-time-optimization.html ;
+     *  классы устройств и урезание эффектов на слабых — https://netflixtechblog.com/bringing-rich-experiences-to-memory-constrained-tv-devices-6de771eabb16 ;
+     *  предзагрузка соседей по фокусу, не трогать тяжёлое при быстром повторе — https://www.diagnal.com/optimising-lightning-js-webtv-applications-for-smart-tvs/ */
+    var HERO_MS = 220, HERO_LITE_MS = 400, FADE_MS = 300, FADE_LITE_MS = 160;
     var T = { cont: 'Продолжить просмотр', topm: 'Топ 10 фильмов сегодня', topt: 'Топ 10 сериалов сегодня', rec: 'Рекомендуем вам',
         fresh: 'Новинки', soon: 'Скоро', hot: 'Все смотрят', np: 'Новое и популярное', list: 'Мой список', search: 'Поиск' };
     var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -122,6 +130,14 @@ var BSStream = (function () {
     function removeCss() { var s = document.getElementById(CSS_ID); if (s && s.parentNode) s.parentNode.removeChild(s); }
     function bodyClass(cls, on) { try { if (document.body) $(document.body).toggleClass(cls, !!on); } catch (e) {} }
     function layer() { try { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); } catch (e) {} }
+    /** Слабое устройство (BSDevice.weak: старые Tizen / webOS / MSX на старом движке, «Плавный режим») — короче переходы,
+     *  реже смена кадра афиши, карточка в фокусе без анимации роста (класс bs-stream-lite). */
+    function lite() {
+        try { if (window.BSDevice && fn(window.BSDevice, 'weak')) return !!window.BSDevice.weak(); } catch (e) {}
+        return lsGet('bs_smooth') === 'true';
+    }
+    /** Анимации Lampa выключены (настройка «Анимация» / «Плавный режим») — переходы без ожидания. */
+    function noAnim() { return !!document.body && /(^|\s)no--animation(\s|$)/.test(document.body.className || ''); }
 
     /** Включить «Стрим». false — не получилось (вид Lampa). Повторный вызов — ничего не делает. */
     function enable() {
@@ -150,6 +166,7 @@ var BSStream = (function () {
             if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
             addCss();
             bodyClass('bs-stream', true);
+            bodyClass('bs-stream-lite', lite());
             S.on = true;
             registerAll();
             rail();
@@ -191,6 +208,7 @@ var BSStream = (function () {
         unCategory();
         try { $('.menu [data-action^="bs_stream_"]').remove(); $('.menu .bs-sn').removeClass('bs-sn bs-sn--on ' + snClasses()); } catch (e) {}
         bodyClass('bs-stream', false);
+        bodyClass('bs-stream-lite', false);
         bodyClass('bs-stream-home', false);
         bodyClass('bs-stream-nohead', false);
         bodyClass('bs-stream-list', false);
@@ -642,6 +660,7 @@ var BSStream = (function () {
         if (!comp || !fn(comp, 'use') || !comp.html || !comp.scroll || !fn(comp.scroll, 'minus')) throw new Error('у главной нет use/html/scroll.minus');
         if (comp.__bsStyle) return;
         comp.__bsStyle = 'stream';
+        bodyClass('bs-stream-lite', lite());                              // «Плавный режим» могли включить после старта
         comp.use(homeModule(comp, object.source === NP ? 'np' : 'home'));
     }
 
@@ -703,9 +722,68 @@ var BSStream = (function () {
         if (r && r.length) r.attr('data-bs-title', String(o.title || '').replace(/\s+-\s+[A-Za-z0-9_ ]+$/, ''));
     }
 
+    /** Картинки логотипов в памяти (до LOGO_IMGS): логотип, который уже грузили, встаёт в том же кадре, что и фокус. */
+    var LOGO_IMGS = 40;
+    function logoImg(url) {
+        var c = S.logoImg || (S.logoImg = { map: {}, keys: [] }), im = c.map[url];
+        if (im) return im;
+        im = new Image();
+        im.className = 'bs-sh__logoimg';
+        im.bsUrl = url;
+        im.bsReady = false;
+        im.bsWait = [];
+        var fin = function (ok) {
+            im.onload = im.onerror = null;
+            im.bsReady = ok;
+            if (!ok) { delete c.map[url]; c.keys = c.keys.filter(function (k) { return k !== url; }); }
+            var w = im.bsWait;
+            im.bsWait = [];
+            for (var i = 0; i < w.length; i++) { try { w[i](ok); } catch (e) {} }
+        };
+        im.onload = function () { fin(true); };
+        im.onerror = function () { fin(false); };
+        c.map[url] = im;
+        c.keys.push(url);
+        while (c.keys.length > LOGO_IMGS) { var old = c.keys.shift(), o = c.map[old]; delete c.map[old]; if (o && !o.parentNode) o.src = ''; }
+        im.src = url;
+        return im;
+    }
+    /** Следующий кадр (старые WebKit без requestAnimationFrame — через 16 мс). */
+    function frame(f) {
+        var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
+        if (typeof raf === 'function') raf.call(window, f); else setTimeout(f, 16);
+    }
+    /** Фон Lampa (размытый кадр на трёх холстах во весь экран) на главной «Стрима» не виден (свой кадр афиши), но ядро
+     *  перерисовывает его через секунду после каждой остановки фокуса: загрузка, размытие, переход на холстах в каждом
+     *  кадре — на ТВ это рывок при следующем нажатии. Карточке ряда (модули Lampa: card.use) — свой onlyFocus: вызывает
+     *  все onFocus карточки, кроме того, что главная Lampa добавила ради фона (объект ровно { onEnter, onFocus }), — пока
+     *  фон Lampa скрыт (главная «Стрима»). Чей-то onlyFocus уже есть — не трогаем. Замер (browser-smoke streamSmooth,
+     *  CPU ×6): задачи ядра фона по 100–200 мс и перерисовка экрана в каждом кадре перехода холстов. Не делать невидимую
+     *  работу на ТВ — https://www.oxagile.com/article/samsung-tizen-tv-apps-for-all-tips-for-low-end-tvs/ */
+    function quietBg(card) {
+        var cs = card && card.components, bg = null;
+        if (!isArr(cs)) return;
+        for (var i = cs.length - 1; i >= 0; i--) {
+            var c = cs[i];
+            if (!c || typeof c !== 'object') continue;
+            if (typeof c.onlyFocus === 'function') return;
+            var k = Object.keys(c);
+            if (!bg && k.length === 2 && typeof c.onFocus === 'function' && typeof c.onEnter === 'function') bg = c;
+        }
+        if (!bg || !fn(card, 'use')) return;
+        card.use({
+            onlyFocus: function () {
+                var self = this, args = arguments, hidden = S.on && /(^|\s)bs-stream-(home|nohead)(\s|$)/.test(document.body.className || '');
+                (self.components || []).forEach(function (c) {
+                    if (c && typeof c.onFocus === 'function' && (c !== bg || !hidden)) { try { c.onFocus.apply(self, args); } catch (e) { log('карточка', e && e.message); } }
+                });
+            }
+        });
+    }
+
     function homeModule(comp, kind) {
         var h = { dead: false, mode: kind === 'home' ? 'bill' : 'rows', bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
-            layers: [], front: 0, lastBtn: null, root: null, panel: null };
+            layers: [], front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
         function build() {
             var root = comp.html, ground, info, btns;
@@ -716,8 +794,9 @@ var BSStream = (function () {
             h.layers = [div('bs-sh__img', ground), div('bs-sh__img', ground)];
             div('bs-sh__shade', ground);
             h.panel = div('bs-sh__panel');
-            info = div('bs-sh__info', h.panel);
+            info = h.info = div('bs-sh__info', h.panel);
             h.logo = div('bs-sh__logo', info);
+            h.name = div('bs-sh__name', h.logo);
             h.badge = div('bs-sh__badge hide', info);
             h.meta = div('bs-sh__meta', info);
             h.label = div('bs-sh__label hide', info);
@@ -731,6 +810,7 @@ var BSStream = (function () {
             comp.scroll.minus(h.panel);
             mode(h.mode);
             $(info).addClass('bs-sh__info--empty');
+            h.empty = true;
             if (kind === 'home') billboard();
         }
         function button(box, text, icon, cls, act) {
@@ -800,17 +880,28 @@ var BSStream = (function () {
             if (it && fn(it, 'toggle')) it.toggle(); else Lampa.Controller.toggle('content');
         }
 
-        /* --- афиша / сведения о карточке в фокусе --- */
-        function show(el) {
+        /* --- афиша / сведения о карточке в фокусе ---
+         *  Текст (название, значок топа, строка сведений, описание) — сразу, в том же кадре, что и фокус. Кадр и логотип —
+         *  после остановки фокуса (HERO_MS): при удержании пульта ТВ не грузит и не декодирует каждый промежуточный кадр. */
+        function show(el, data) {
             var a = about(el);
             if (!a || h.dead) return;
+            a.near = near(el, data);
             paint(a, false);
+        }
+        /** Соседи карточки в ряду — их логотипы загрузим заранее (следующее нажатие покажет логотип сразу). */
+        function near(el, data) {
+            var r = data && isArr(data.results) ? data.results : null, i = r ? r.indexOf(el) : -1, out = [];
+            if (i < 0) return out;
+            if (r[i + 1]) out.push(r[i + 1]);
+            if (i > 0 && r[i - 1]) out.push(r[i - 1]);
+            return out;
         }
         function paint(a, instant) {
             if (h.dead || !h.panel) return;
             h.data = a;
-            $(h.panel).find('.bs-sh__info').removeClass('bs-sh__info--empty');
-            title(a);
+            if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
+            setTitle(a, logoKnown(a.card));
             var r = a.rank;
             h.badge.innerHTML = '';
             if (r) {
@@ -826,34 +917,39 @@ var BSStream = (function () {
             $(h.label).toggleClass('hide', !a.label);
             h.descr.textContent = a.descr;
             clearTimeout(h.timer);
-            if (instant) picture(a.img); else h.timer = setTimeout(function () { if (h.data === a) picture(a.img); }, IMG_DELAY);
+            if (instant) settle(a);
+            else h.timer = setTimeout(function () { if (h.data === a) settle(a); }, $('body').hasClass('bs-stream-lite') ? HERO_LITE_MS : HERO_MS);
         }
-        /** Логотип названия, если знаем; нет — крупный текст, логотип придёт позже (только для той же карточки). */
-        function title(a) {
-            var known = logoKnown(a.card);
-            setTitle(a, known);
-            if (known !== null) return;
-            setTimeout(function () {
-                if (h.dead || h.data !== a) return;
-                logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
-            }, IMG_DELAY);
+        /** Фокус остановился: кадр, логотип (не знаем — запрос TMDB), логотипы соседей — заранее. */
+        function settle(a) {
+            picture(a.img);
+            if (logoKnown(a.card) === null) logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
+            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead) logoImg(url); }); });
         }
-        /** Название текстом; логотип — когда картинка загрузилась (без пустого места, пока грузится). */
+        /** Название: текст — сразу; логотип — поверх текста, когда картинка готова (из памяти — в том же кадре, иначе
+         *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
         function setTitle(a, url) {
-            if (!url || h.logo.getAttribute('data-title') !== a.title || !$(h.logo).find('img').length) {
-                h.logo.innerHTML = '';
-                div('bs-sh__name', h.logo, a.title);
-                h.logo.setAttribute('data-title', a.title);
+            var lg = h.logo, cur = h.logoImg;
+            if (lg.getAttribute('data-title') !== a.title) {
+                lg.setAttribute('data-title', a.title);
+                h.name.textContent = a.title;
+                if (cur && cur.parentNode) cur.parentNode.removeChild(cur);
+                h.logoImg = cur = null;
+                $(lg).removeClass('bs-sh__logo--img');
             }
-            if (!url) return;
-            var im = new Image();
-            im.className = 'bs-sh__logoimg';
-            im.onload = function () {
-                if (h.dead || h.data !== a) return;
-                h.logo.innerHTML = '';
-                h.logo.appendChild(im);
+            if (!url || (cur && cur.bsUrl === url)) return;
+            var im = logoImg(url), put = function (now) {
+                if (h.dead || h.data !== a || lg.getAttribute('data-title') !== a.title) return;
+                if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
+                h.logoImg = im;
+                lg.appendChild(im);
+                $(lg).toggleClass('bs-sh__logo--now', !!now);
+                if (now) { $(lg).addClass('bs-sh__logo--img'); return; }
+                // картинка уже в блоке (прозрачная) — проявить в следующем кадре, иначе переход не сработает
+                frame(function () { if (h.logoImg === im) $(lg).addClass('bs-sh__logo--img'); });
             };
-            im.src = url;
+            if (im.bsReady) put(true);
+            else im.bsWait.push(function (ok) { if (ok) put(false); });
         }
         function picture(url) {
             if (url === h.want) return;
@@ -866,13 +962,28 @@ var BSStream = (function () {
             im.onerror = function () { if (h.loader === im) { h.loader = null; swap(''); } };
             im.src = url;
         }
+        /** Новый кадр — верхний слой проявляется поверх старого (старый остаётся целиком под ним: провала в чёрное нет);
+         *  после перехода старый слой убираем и освобождаем его картинку (память ТВ). Пока идёт переход, следующий кадр
+         *  ждёт его конца. */
         function swap(url) {
             if (h.dead || h.layers.length < 2) return;
-            var next = h.layers[1 - h.front], prev = h.layers[h.front];
+            if (h.fading) { h.pend = { url: url }; return; }
+            var next = h.layers[1 - h.front], prev = h.layers[h.front], ms = noAnim() ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
             next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
-            $(next).addClass('bs-on');
-            $(prev).removeClass('bs-on');
+            $(prev).removeClass('bs-top');
+            $(next).addClass('bs-top bs-on');
             h.front = 1 - h.front;
+            h.fading = true;
+            clearTimeout(h.fadeT);
+            h.fadeT = setTimeout(function () {
+                h.fading = false;
+                if (h.dead) return;
+                $(prev).removeClass('bs-on');
+                prev.style.backgroundImage = 'none';
+                var p = h.pend;
+                h.pend = null;
+                if (p) swap(p.url);
+            }, ms + 40);
         }
 
         /* --- карточки в рядах: топ, начатое, скоро --- */
@@ -897,6 +1008,7 @@ var BSStream = (function () {
         function stop() {
             h.dead = true;
             clearTimeout(h.timer);
+            clearTimeout(h.fadeT);
             if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
         }
         function plain(e) {
@@ -927,7 +1039,8 @@ var BSStream = (function () {
                 try {
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
                     if (item && fn(item, 'use')) item.use({
-                        onActive: function (c, el) { if (h.mode !== 'rows') mode('rows'); show(el); },
+                        onActive: function (c, el) { if (h.mode !== 'rows') mode('rows'); show(el, data); },
+                        onInstance: function (c) { try { quietBg(c); } catch (e) {} },
                         onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} }
                     });
                 } catch (e) { log('ряд', e && e.message); }
@@ -955,7 +1068,7 @@ var BSStream = (function () {
             },
             onDestroy: function () {
                 stop();
-                h.panel = h.data = h.bill = null;
+                h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = null;
                 h.layers = [];
             }
         };
@@ -1673,19 +1786,26 @@ var BSStream = (function () {
             'body.bs-stream{background:#000}',
             '.bs-sh{position:relative;z-index:0;color:#fff}',
             '.bs-sh__ground{position:absolute;top:0;left:-6em;right:0;bottom:0;z-index:-1;overflow:hidden;background:#000}',
-            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transition', 'opacity .45s') + '}',
+            // два слоя кадра — свои слои видеокарты (translateZ), новый проявляется поверх старого (bs-top), только opacity
+            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + ';' + tr('transition', 'opacity .3s') + '}',
             '.bs-sh__img.bs-on{opacity:1}',
-            '.bs-sh__shade{position:absolute;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', '#000 0%,rgba(0,0,0,.55) 22%,rgba(0,0,0,0) 55%') + '}',
+            '.bs-sh__img.bs-top{z-index:1}',
+            'body.bs-stream-lite .bs-sh__img{' + tr('transition', 'opacity .16s') + '}',
+            '.bs-sh__shade{position:absolute;z-index:2;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', '#000 0%,rgba(0,0,0,.55) 22%,rgba(0,0,0,0) 55%') + '}',
             '.bs-sh__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;' + grad('0deg', 'bottom', '#000 0%,rgba(0,0,0,.6) 45%,rgba(0,0,0,0) 100%') + '}',
             '.bs-sh--np .bs-sh__img,.bs-sh--np .bs-sh__shade{height:62%}',
             '.bs-sh__panel{position:relative;z-index:2;height:20em}',
             '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:34em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
             '.bs-sh__info--empty{opacity:0}',
             '.bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(10.6em)') + '}',
-            '.bs-sh__logo{height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
+            '.bs-sh__logo{position:relative;height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
             '.bs-sh--rows .bs-sh__logo{' + tr('transform', 'scale(.66)') + '}',
-            '.bs-sh__logoimg{max-height:100%;max-width:24em;display:block}',
-            '.bs-sh__name{font-size:3.3em;font-weight:800;line-height:1.02;letter-spacing:-.01em;' + clamp(2) + '}',
+            // название текстом — сразу; логотип — поверх него (снизу слева), проявляется; блок той же высоты — ничего не прыгает
+            '.bs-sh__logoimg{position:absolute;left:0;bottom:0;max-height:100%;max-width:24em;display:block;opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-sh__name{font-size:3.3em;font-weight:800;line-height:1.02;letter-spacing:-.01em;' + clamp(2) + ';' + tr('transition', 'opacity .2s') + '}',
+            '.bs-sh__logo--img .bs-sh__logoimg{opacity:1}',
+            '.bs-sh__logo--img .bs-sh__name{opacity:0}',
+            '.bs-sh__logo--now .bs-sh__logoimg,.bs-sh__logo--now .bs-sh__name,body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sh__name{' + tr('transition', 'none') + '}',
             '.bs-sh--rows .bs-sh__logo .bs-sh__name{font-size:3.6em}',
             '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.1em}',
             '.bs-sh__top{display:inline-block;background:' + A + ';color:#fff;font-size:.9em;font-weight:800;line-height:1;padding:.2em .25em;margin-right:.6em;text-align:center;border-radius:.15em}',
@@ -1706,11 +1826,15 @@ var BSStream = (function () {
             '.bs-sh>.scroll{position:relative;z-index:1;' + tr('transition', 'transform .35s') + '}',
             '.bs-sh--bill>.scroll{' + tr('transform', 'translateY(11.6em)') + '}',
             '.bs-sh>.scroll>.scroll__content{padding-top:.8em}',
-            '.bs-sh>.scroll.scroll--mask{-webkit-mask-image:-webkit-linear-gradient(top,#fff 0%,#fff 90%,rgba(255,255,255,0) 100%);mask-image:linear-gradient(to bottom,#fff 0%,#fff 90%,rgba(255,255,255,0) 100%)}',
+            // без маски (mask-image над движущимися рядами — не compositor-only: смешивание всего экрана с маской в каждом
+            // кадре; https://web.dev/articles/simplify-paint-complexity-and-reduce-paint-areas ): низ уходит в чёрный
+            // неподвижной полосой градиента поверх рядов (фон там и так чёрный)
+            '.bs-sh>.scroll.scroll--mask{-webkit-mask-image:none;mask-image:none}',
+            '.bs-sh>.scroll:after{content:"";position:absolute;left:0;right:0;bottom:0;height:10%;z-index:2;pointer-events:none;' + grad('180deg', 'top', 'rgba(0,0,0,0) 0%,#000 100%') + '}',
             '.bs-sh .items-line{padding-bottom:1.4em}',
             '.bs-sh .items-line__head{margin-bottom:.7em;padding-left:2.4em}',
             '.bs-sh .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
-            '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:2.4em;padding-right:3em}',
+            '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:1.8em;padding-right:3em}',
             // последний ряд тоже встаёт под панель (иначе он внизу, и карточка в фокусе уходит за край экрана)
             '.bs-sh>.scroll>.scroll__content>.scroll__body{padding-bottom:16em}',
             '.bs-sh .card__title,.bs-sh .card__age,.bs-sh .card--wide .card__promo-text{display:none}',
@@ -1718,8 +1842,11 @@ var BSStream = (function () {
             '.bs-sh .card--wide .card__promo{padding:1.6em .8em .7em}',
             // название — до рейтинга (справа внизу), длинное — «…»
             '.bs-sh .card--wide .card__promo-title{font-size:1.05em;font-weight:800;line-height:1.2;padding-right:3.3em;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;' + clamp(2) + '}',
-            // ряд прокручен — карточки обрезаются по краю содержимого (где названия рядов), а не уходят под значки полосы
-            '.bs-sh .items-line__body>.scroll{-webkit-clip-path:inset(-3em -3em -3em 1.3em);clip-path:inset(-3em -3em -3em 1.3em)}',
+            // ряд прокручен — карточки обрезаются у края содержимого, а не уходят под значки полосы. Прямоугольная обрезка
+            // (overflow) вместо clip-path: clip-path над движущимся рядом на старых Chromium/WebKit — маска в каждом кадре.
+            // Сверху и снизу — запас под увеличенную карточку и рамку фокуса; слева край на .6em — первая карточка в фокусе
+            // (с рамкой и ростом) целиком видна правее полосы
+            '.bs-sh .items-line__body>.scroll{overflow:hidden;margin:-1.6em 0 -1.6em .6em;padding:1.6em 0}',
             /* постер не загрузился — заглушка с названием вместо адреса картинки Lampa */
             '.bs-sh .card__img-broken{display:none}',
             '.bs-ph{display:none;position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;overflow:hidden;' + grad('135deg', '315deg', '#303030 0%,#141414 100%') + '}',
@@ -1734,6 +1861,9 @@ var BSStream = (function () {
             // (иначе карточка наезжает на название следующего ряда)
             'body .bs-sh .card.focus,body .bs-sh .card.hover{' + tr('transform', 'none') + '!important}',
             '.bs-sh .card .card__view{' + tr('transition', 'transform .2s') + '}',
+            // первая карточка ряда растёт вправо (не к полосе слева)
+            '.bs-sh .items-line .scroll__body>.card:first-child.focus,.bs-sh .items-line .scroll__body>.card:first-child.focus .card__view{' + tr('transform-origin', '0 0') + '!important}',
+            'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
             '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.06)') + '}',
             '.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{border-color:#fff}',
             /* топ 10: большая цифра с обводкой и постер */

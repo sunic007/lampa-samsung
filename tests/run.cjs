@@ -4712,6 +4712,13 @@ async function serviceTests() {
     t('устройство: браузер на компьютере — не ТВ', !d.tv() && !d.samsung() && !d.tvPlayer() && d.kind() === 'browser');
     d = dev('x', { tizen, Lampa: { Platform: { is: p => p === 'tizen' }, Storage: { field: () => 'tizen' } } });
     t('устройство: плеер ТВ Samsung — только когда выбран «Tizen»', d.tvPlayer());
+    // слабое устройство (меньше эффектов в «Стриме»): старые Tizen / webOS / MSX на старом движке, «Плавный режим»
+    t('устройство: Tizen 4 — слабое, Tizen 6.5 — нет', dev('Mozilla/5.0 (SMART-TV; Linux; Tizen 4.0) AppleWebKit/537.36 Chrome/56').weak() &&
+        !dev('Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 Chrome/85').weak());
+    t('устройство: webOS на Chrome 53 (MSX) — слабое, на Chrome 79 — нет', dev('Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/53').weak() &&
+        !dev('Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/79').weak());
+    t('устройство: браузер на компьютере — не слабое; «Плавный режим» — слабое', !dev('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0').weak() &&
+        dev('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0', { window: { localStorage: { getItem: k => k === 'bs_smooth' ? 'true' : null } } }).weak());
 }
 /* ---- loader.js: страница по https — копия из пакета сразу, без 15 с ожидания и «Нет связи с сервером» ---- */
 {
@@ -6113,7 +6120,8 @@ async function serviceTests() {
         /body\.bs-stream\.menu--open \.wrap__left:before\{[^}]*linear-gradient/.test(cssText) && /:not\(\.bs-stream-all\) \.menu \.menu__item:not\(\.bs-sn\)[^{]*\{display:none\}/.test(cssText) &&
         /\.bs-sn-2\{[^}]*order:2\}/.test(cssText));
     t('оформление: переходы только transform/opacity, без blur и backdrop-filter', !/backdrop-filter|blur\(/.test(cssText) &&
-        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:(transform|opacity) [^,]*(,(transform|opacity) [^,]*)*$/.test(x.replace(/!important/, ''))));
+        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:((transform|opacity) [^,]*(,(transform|opacity) [^,]*)*|none)$/.test(x.replace(/!important/, ''))) &&
+        !/\.bs-sh>\.scroll[^{]*\{[^}]*mask-image:(?!none)/.test(cssText));
     s.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
     s.M._onToggle({ name: 'items_line' });
     const before = s.calls.toggles.length;
@@ -6150,6 +6158,25 @@ async function serviceTests() {
     line.mods[0].onActive(c1, rowData.results[2]);
     t('афиша следует за фокусом: название = карточка в фокусе, панель сжата (ряды)', q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 502' && has(comp.html, 'bs-sh--rows') && !has(comp.html, 'bs-sh--bill'));
     t('афиша: строка — рейтинг, год, тип', q('.bs-sh__meta').textContent.indexOf('74% рейтинг') === 0 && /2026Фильм/.test(q('.bs-sh__meta').textContent));
+    t('плавность: название текстом — сразу при фокусе (не ждёт кадр и логотип), блок названия тот же', q('.bs-sh__name').textContent === 'Фильм 502' &&
+        q('.bs-sh__logo').querySelectorAll('.bs-sh__name').length === 1);
+    {
+        // фон Lampa (скрыт на главной «Стрима») не пересчитывается на каждой карточке: свой onlyFocus без onFocus фона ядра
+        const calls = [], bgMod = { onEnter() {}, onFocus() { calls.push('bg'); } }, other = { onCreate() {}, onFocus() { calls.push('card'); } };
+        const cardObj = { components: [other, bgMod], use(m) { this.components.push(m); } };
+        line.mods[0].onInstance(cardObj, rowData.results[0]);
+        const only = cardObj.components.find(c => typeof c.onlyFocus === 'function');
+        const b0 = s.body.className; s.body.className = (b0 || '') + ' bs-stream-home';
+        if (only) only.onlyFocus.call(cardObj);
+        const hiddenCalls = calls.join();
+        s.body.className = b0; calls.length = 0;
+        if (only) only.onlyFocus.call(cardObj);
+        t('плавность: на главной «Стрима» фокус карточки не будит фон Lampa, остальные onFocus работают; вне главной — как в Lampa',
+            !!only && hiddenCalls === 'card' && calls.join() === 'card,bg');
+        const own = { components: [{ onlyFocus() {} }, bgMod], use(m) { this.components.push(m); } };
+        line.mods[0].onInstance(own, rowData.results[0]);
+        t('плавность: у карточки уже есть чей-то onlyFocus — не трогаем', own.components.length === 2);
+    }
     const topLine = mkLine(), topData = { title: 'Топ 10 фильмов сегодня', results: [], bs_mark: 'top' };
     s.M._top10('movie', r => { topData.results = r; });
     mod.onInstance(topLine, topData);
@@ -6352,7 +6379,8 @@ async function serviceTests() {
     t('карточка #18: кнопки в один ряд (колонка без max-width 54em), описание Lampa «Подробно» не повторяется',
         !/full-start-new__right\{max-width:54em/.test(css9) && /\.bs-sf \.full-descr__text\{display:none\}/.test(css9));
     t('ряды #10: название широкой карточки не заходит под рейтинг', /\.card--wide \.card__promo-title\{[^}]*padding-right:3\.3em/.test(css9));
-    t('ряды #21: ряд обрезан по краю содержимого, а не под значками полосы', /\.items-line__body>\.scroll\{[^}]*clip-path:inset\(/.test(css9));
+    t('ряды #21: ряд обрезан по краю содержимого, а не под значками полосы (прямоугольником overflow, не clip-path — плавность)',
+        /\.items-line__body>\.scroll\{[^}]*overflow:hidden[^}]*margin:[^;}]*\.6em/.test(css9) && !/clip-path/.test(css9));
     // QA 2.4.17 C: правило Lampa «body.menu--always.menu--open:not(.light--version) .wrap__left > .scroll{width:15em}» той же силы,
     // что и наше без :not — наше не действовало (полоса 15 em: «Продолжить просмотр» жирным — 116 + 363 px на 1920 — обрезан)
     t('полоса #8: подписи не обрезаны (правило сильнее Lampa, ширина ≥ 22 em), градиент плотный',
