@@ -1031,7 +1031,7 @@ var BSStream = (function () {
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
         // выходили огромными, QA7)
         setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
-            try { if (S.on && onScreen(body)) { buttons(e, m); if (titleEl.find('img').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}
+            try { if (S.on && onScreen(body)) { buttons(e, m); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
         }, 1500);
     }
     /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
@@ -1093,11 +1093,23 @@ var BSStream = (function () {
                     var out = t.apply(this, arguments);
                     if (!r || !S.on) return out;
                     r.find('.selector').each(function () { if (this.offsetWidth || this.offsetHeight) vis = true; });
-                    if (!vis) setTimeout(function () { try { if (fn(item, 'emit')) item.emit(from === 'full_start' ? 'down' : 'up'); } catch (x) { log('подробно:', x && x.message); } }, 0);
+                    // вниз некуда («Подробно» — последний блок) — пульт остался бы на невидимом: тогда обратно (и наоборот)
+                    if (!vis) setTimeout(function () {
+                        try {
+                            if (!fn(item, 'emit')) return;
+                            var dir = from === 'full_start' ? 'down' : 'up';
+                            item.emit(dir);
+                            if (stuck()) item.emit(dir === 'down' ? 'up' : 'down');
+                        } catch (x) { log('подробно:', x && x.message); }
+                    }, 0);
                     return out;
                 };
             }
         });
+    }
+    /** Пульт всё ещё у «Подробно» (ядро не нашло блок в ту сторону). */
+    function stuck() {
+        try { var en = fn(Lampa.Controller, 'enabled') ? Lampa.Controller.enabled() : null; return !!en && en.name === 'full_descr'; } catch (x) { return false; }
     }
     /** Карточка, с которой сняли раскладку (выключали «Стрим»), снова на экране — оформить заново. */
     function refull(o) {
@@ -1443,6 +1455,7 @@ var BSStream = (function () {
         }
         function changed(first) {
             qIn.textContent = q || '';
+            if (chip()) refresh();                                         // «Во всех источниках» — сразу с новым запросом
             $(qEl).toggleClass('bs-ss__q--empty', !q);
             try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
             clearTimeout(timer);
@@ -1474,16 +1487,23 @@ var BSStream = (function () {
                 $(t).on('hover:enter', function () { openFull(c); }).on('hover:focus', function () { last = lastRes = t; });
             });
             chips.innerHTML = '';
-            if (q && Lampa.Search && fn(Lampa.Search, 'open')) {
-                var all = div('bs-ss__chip selector', chips, 'Во всех источниках Lampa: «' + q + '»');
-                $(all).on('hover:enter', function () { Lampa.Search.open({ input: q }); }).on('hover:focus', function () { last = lastRes = all; });
-            }
+            chip();
             if (was >= 0 || wasChip) {
                 var tl = sel(rGrid), ch = sel(chips);
                 last = (wasChip && ch[0]) || tl[Math.min(Math.max(was, 0), tl.length - 1)] || ch[0] || alive(lastKey) || null;
                 if (last && last !== lastKey) lastRes = last;
             }
             refresh();
+        }
+        /** «Во всех источниках Lampa: «запрос»» — с тем запросом, что в поле (и пока ищем, а не с прошлого). Появилась или
+         *  пропала — true (набор пульта обновить). */
+        function chip() {
+            var all = chips.firstChild, can = !!(Lampa.Search && fn(Lampa.Search, 'open'));
+            if (!q || !can) { if (all) chips.innerHTML = ''; return !!all; }
+            if (all) { all.textContent = 'Во всех источниках Lampa: «' + q + '»'; return false; }
+            all = div('bs-ss__chip selector', chips, 'Во всех источниках Lampa: «' + q + '»');
+            $(all).on('hover:enter', function () { Lampa.Search.open({ input: q }); }).on('hover:focus', function () { last = lastRes = all; });
+            return true;
         }
         /** Голос: на кнопке «Говорите…», пока слушаем; не расслышали или нет микрофона — кнопка как была и короткая подсказка. */
         function voice() {
@@ -1639,7 +1659,8 @@ var BSStream = (function () {
             'body.bs-stream.menu--open .wrap__left:before{content:"";position:fixed;left:0;top:0;bottom:0;width:60em;z-index:-1;pointer-events:none;' + grad('90deg', 'left', 'rgba(0,0,0,.97) 0%,rgba(0,0,0,.9) 40%,rgba(0,0,0,.6) 70%,rgba(0,0,0,0) 100%') + '}',
             'body.bs-stream.menu--open .wrap__content{' + tr('transform', 'none') + '!important}',
             'body.bs-stream.menu--open .wrap__left .menu__text{color:inherit;white-space:nowrap}',
-            'body.bs-stream.menu--always.menu--open .wrap__left>.scroll{width:22em}'
+            // «Продолжить просмотр» жирным — целиком (QA 2.4.17); :not(.light--version) — иначе правило Lampa (15em) той же силы
+            'body.bs-stream.menu--always.menu--open:not(.light--version) .wrap__left>.scroll{width:24em}'
         ];
         for (var i = 0; i < RAIL.length; i++) out.push('body.bs-stream .menu .bs-sn-' + i + '{-webkit-box-ordinal-group:' + (i + 1) + ';-webkit-order:' + i + ';order:' + i + '}');
         out = out.concat([

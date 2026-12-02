@@ -31,15 +31,15 @@
 var BSChrono = (function () {
     var KEY_BTN = 'bs_chrono_btn', KEY_MODE = 'bs_chrono_mode', CACHE = 'bs_chrono_cache', COMP = 'bs_chrono', CSS_ID = 'bs-chrono-css';
     var TTL = 7 * 86400000, NEG_TTL = 86400000, CACHE_MAX = 40, CACHE_CHARS = 150000;
-    var NET_MS = 8000, DEADLINE = 8000, DET_MAX = 12, DET_PAR = 4, NODES_MAX = 60, SHORT_MIN = 40;
+    var NET_MS = 8000, RAW_MS = 3000, DEADLINE = 8000, DET_MAX = 12, DET_PAR = 4, NODES_MAX = 60, SHORT_MIN = 40;
     var WD_URLS = ['https://query.wikidata.org/sparql?format=json&query=', 'https://qlever.dev/api/wikidata?query='];
     var WD_COOL = 30 * 60000, KEY_WD_COOL = 'bs_chrono_wdcool';
     // готовый индекс франшиз (tools/chrono_build.py, раз в неделю — ветка chrono-data); адреса по очереди (rule 16)
-    var IDX_KEY = 'bs_chrono_idx', IDX_FAIL = 'bs_chrono_idxfail', IDX_TTL = 7 * 86400000, IDX_COOL = 30 * 60000, IDX_LS_MAX = 150000;
+    var IDX_KEY = 'bs_chrono_idx', IDX_FAIL = 'bs_chrono_idxfail', KEY_MIRROR = 'bs_chrono_mirror', IDX_TTL = 7 * 86400000, IDX_COOL = 30 * 60000, IDX_LS_MAX = 150000;
     var DATA = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/chrono-data/', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/',
         'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/', 'https://gcore.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/',
         'https://sunic.stream/gh/sunic007/lampa-samsung@chrono-data/'];
-    var IMG_NEAR = 4, IMG_FAR = 8;                                    // кадры грузим в ±4 колонках от фокуса, дальше ±8 — убираем
+    var IMG_NEAR = 2, IMG_FAR = 6;                                    // кадры — на видимых колонках и ещё 2 по краям; дальше 6 — убираем
     var COLORS = { pre: '#7AA7FF', spin: '#F2A93B', here: '#D93A3A' };
     var ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
         '<path d="M2 12h20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
@@ -133,7 +133,8 @@ var BSChrono = (function () {
                 end(!!j, j);
             };
             x.onerror = function () { end(false); };
-            timer = setTimeout(function () { try { x.abort(); } catch (e) {} end(false); }, NET_MS);
+            // raw.githubusercontent из некоторых сетей «висит» — его ждём недолго, дальше зеркала jsDelivr
+            timer = setTimeout(function () { try { x.abort(); } catch (e) {} end(false); }, /^https:\/\/raw\.githubusercontent\.com\//.test(url) ? RAW_MS : NET_MS);
             x.send();
         } catch (e) { end(false); }
     };
@@ -167,19 +168,34 @@ var BSChrono = (function () {
 
     /* ---------- готовый индекс франшиз ---------- */
 
-    var idx = null, idxWait = null, idxFailAt = 0, dataBase = 0;
-    /** Файл индекса с первого ответившего зеркала; рабочее зеркало помним. */
-    function dataGet(file, ok, fail) {
-        var urls = DATA.slice(dataBase).concat(DATA.slice(0, dataBase)), b = dataBase;
-        first(urls.map(function (u) { return u + file; }), '', function (j, n) { dataBase = (n + b) % DATA.length; ok(j); }, fail);
+    /** Рабочее зеркало — и между запусками (bs_chrono_mirror): первое нажатие после запуска не ждёт лежащий адрес. */
+    function mirrorSaved() { var n = parseInt(lsGet(KEY_MIRROR), 10); return n >= 0 && n < DATA.length ? n : 0; }
+    var idx = null, idxWait = null, idxFailAt = 0, dataBase = mirrorSaved();
+    /** Файл индекса с первого зеркала, чей ответ годится (want; нет want — любой JSON); рабочее зеркало помним.
+     *  Не годится ни один — fail(последний ответ не того вида или null). */
+    function dataGet(file, ok, fail, want) {
+        var b = dataBase, urls = DATA.slice(b).concat(DATA.slice(0, b)), i = 0, other = null;
+        (function next() {
+            if (i >= urls.length) return fail(other);
+            var n = i++;
+            net(urls[n] + file, '', function (j) {
+                if (want && !want(j)) { if (j) other = j; return next(); }
+                var nb = (n + b) % DATA.length;
+                if (nb !== dataBase) { dataBase = nb; lsSet(KEY_MIRROR, String(nb)); }
+                try { ok(j); } catch (e) { log('ответ', e && e.message); }
+            }, next);
+        })();
     }
     /** Индекс v2: { b: номер сборки, s: частей, g: { номер франшизы: [id…] } }; номер франшизы постоянный между сборками. */
     function idxBuild(o) {
         if (!o || o.v !== 2 || typeof o.b !== 'string' || !o.b || !o.g || typeof o.g !== 'object' || isArr(o.g) || !(o.s > 0)) return null;
-        var map = {};
+        var map = {}, size = {};
+        // фильм в нескольких франшизах (старые сборки) — ведёт в ту, где фильмов больше
         Object.keys(o.g).forEach(function (fid) {
             var ids = o.g[fid];
-            if (+fid > 0 && isArr(ids)) for (var i = 0; i < ids.length; i++) map[ids[i]] = +fid;
+            if (+fid > 0 && isArr(ids)) for (var i = 0; i < ids.length; i++) {
+                if (!own(map, ids[i]) || ids.length > size[ids[i]]) { map[ids[i]] = +fid; size[ids[i]] = ids.length; }
+            }
         });
         return { map: map, s: o.s, b: o.b, t: String(o.t || '') };
     }
@@ -207,32 +223,40 @@ var BSChrono = (function () {
                 if (txt.length <= IDX_LS_MAX) lsSet(IDX_KEY, txt); else lsDel(IDX_KEY);
             } else if (!fresh) idxFailed();
             done();
-        }, function () { if (!fresh) idxFailed(); done(); });
+        }, function () { if (!fresh) idxFailed(); done(); }, function (j) { return !!idxBuild(j); });
         function done() { var w = idxWait; idxWait = null; for (var i = 0; i < w.length; i++) { try { w[i](idx); } catch (e) { log('индекс', e && e.message); } } }
     }
     function inIndex(id) { return !!idx && own(idx.map, id) ? idx.map[id] : -1; }
     /**
-     * Франшиза из индекса (общая для всех её фильмов; «Вы здесь» считает экран): cb(model|null). Файл другой сборки
-     * (индекс в памяти старше или новее) — один раз берём свежий индекс; не совпало и тогда — null (живой путь).
-     * Франшиза без текущего фильма — тоже null: не та схема.
+     * Франшиза из индекса (общая для всех её фильмов; «Вы здесь» считает экран): cb(model|null). Файл другой сборки на
+     * зеркале (jsDelivr ещё отдаёт старую) — берём с другого зеркала; ни на одном нет нашей — один раз свежий индекс;
+     * не совпало и тогда — null (живой путь). Франшиза без текущего фильма — тоже null: не та схема.
      */
     function franchise(fid, curId, cb, again) {
-        var k = 'F' + idx.b + ':' + fid, c = cacheGet(k);
-        if (c !== undefined) return cb(c && c.nodes[curId] ? c : null);
+        var b = idx.b, k = 'F' + b + ':' + fid, c = cacheGet(k);
+        if (c !== undefined && okModel(c)) return cb(c.nodes[curId] ? c : null);   // битая запись кеша — как нет
         dataGet('f' + (fid % idx.s) + '.json', function (j) {
-            if (!j || j.b !== idx.b) {
-                if (again) return cb(null);
-                var was = idx.b;
-                return indexReady(function (ix) {
-                    var nf = ix && ix.b !== was ? inIndex(curId) : -1;
-                    if (nf < 0) return cb(null);
-                    franchise(nf, curId, cb, true);
-                }, true);
-            }
-            var m = fromIndex(j.f && j.f[fid]);
+            var m = fromIndex(j.f[fid]);
             if (m) cachePut(k, m);
             cb(m && m.nodes[curId] ? m : null);
-        }, function () { cb(null); });
+        }, function (other) {
+            if (!other || again) return cb(null);
+            indexReady(function (ix) {
+                var nf = ix && ix.b !== b ? inIndex(curId) : -1;
+                if (nf < 0) return cb(null);
+                franchise(nf, curId, cb, true);
+            }, true);
+        }, function (j) { return !!j && j.b === b && !!j.f && typeof j.f === 'object'; });
+    }
+    /** Схема годится для экрана: линия из узлов, «по сюжету» — те же фильмы (иначе раскладка упадёт на пустом узле). */
+    function okModel(c) {
+        if (!c || typeof c !== 'object' || !c.nodes || typeof c.nodes !== 'object' || !isArr(c.main) || !c.main.length) return false;
+        var i;
+        for (i = 0; i < c.main.length; i++) if (!c.nodes[c.main[i]]) return false;
+        if (c.story === null || c.story === undefined) return true;
+        if (!isArr(c.story) || c.story.length !== c.main.length) return false;
+        for (i = 0; i < c.story.length; i++) if (c.main.indexOf(c.story[i]) < 0) return false;
+        return true;
     }
     /** Запись индекса → схема { title, main, story, nodes } (как у merge). */
     function fromIndex(f) {
@@ -241,11 +265,14 @@ var BSChrono = (function () {
         Object.keys(f.x).forEach(function (id) {
             var a = f.x[id];
             if (!isArr(a) || !(+id > 0)) return;
-            nodes[id] = { id: +id, t: str(a[0], 120), o: '', d: okDate(a[1]), b: okPath(a[2]), p: okPath(a[3]), kind: kinds[a[4]] || 'spin', at: +a[5] || +f.m[0] };
+            // a[6] — оригинальное название (сборки с 2.4.18; '' — то же, что русское): по нему Lampa хранит просмотр
+            nodes[id] = { id: +id, t: str(a[0], 120), o: a.length > 6 ? str(a[6], 120) : '', d: okDate(a[1]), b: okPath(a[2]), p: okPath(a[3]), kind: kinds[a[4]] || 'spin', at: +a[5] || +f.m[0] };
         });
         var main = f.m.filter(function (id) { return nodes[id] && nodes[id].kind === 'main'; }).map(Number);
         if (main.length < 1 || Object.keys(nodes).length < 2) return null;
-        var story = isArr(f.o) && f.o.length === main.length ? f.o.map(Number) : null;
+        var story = isArr(f.o) && f.o.length === main.length ? f.o.map(Number) : null, seen = {};
+        // «по сюжету» — ровно фильмы линии, без повторов; иначе переключателя нет
+        for (var i = 0; story && i < story.length; i++) { if (main.indexOf(story[i]) < 0 || seen[story[i]]) story = null; else seen[story[i]] = 1; }
         Object.keys(nodes).forEach(function (id) { if (nodes[id].kind !== 'main' && main.indexOf(nodes[id].at) < 0) nodes[id].at = main[0]; });
         return { title: str(f.n, 120), main: main, story: story, nodes: nodes };
     }
@@ -588,7 +615,7 @@ var BSChrono = (function () {
     }
     function live(cur, cb) {
         var k = 'm' + cur.id, c = cacheGet(k);
-        if (c !== undefined) return cb(c, '');
+        if (c !== undefined && (c === null || okModel(c))) return cb(c, '');
         if (!cur.c) return cb(null, '');
         var coll = null, wd = null, wait = 2, failed = 0, over = false, timer = setTimeout(function () { finish({}, true); }, DEADLINE);
         function finish(det, late) {
@@ -697,10 +724,12 @@ var BSChrono = (function () {
 
     function Screen(object) {
         var self = this, card = object.card || {}, html = div('bs-chr layer--wheight'), dead = false, model = null, mode = 'story';
-        var head = div('bs-chr__head', html), kick = div('bs-chr__kick', head, 'Хронология · как связаны фильмы'), h1 = div('bs-chr__title', head, card.title || '');
+        var head = div('bs-chr__head', html), kick = div('bs-chr__kick', head), h1 = div('bs-chr__title', head, card.title || '');
         var tog = div('bs-chr__toggle', html), map = div('bs-chr__map', html), track = div('bs-chr__track', map), info = div('bs-chr__info', html), legend = div('bs-chr__legend', html);
         var msg = div('bs-chr__msg', map, 'Загрузка…'), lay = null, cellEls = {}, focus = null, shift = 0, btns = [];
         kick.setAttribute('aria-hidden', 'true');
+        div('bs-chr__kw', kick, 'Хронология · ');                     // в шапке Lampa «Хронология» уже есть — слово только в «Стриме»
+        kick.appendChild(document.createTextNode('как связаны фильмы'));
         this.create = function () {
             load(card, function (m, err) {
                 if (dead) return;
@@ -851,23 +880,26 @@ var BSChrono = (function () {
             track.style.webkitTransform = track.style.transform = 'translateX(' + (-shift) + 'px)';
             pics();
         }
-        /** Кадры — только рядом с фокусом (±IMG_NEAR колонок); далеко ушедшие (дальше IMG_FAR) — убираем: память ТВ. */
+        /** Кадры — на видимых колонках и ещё IMG_NEAR по краям; ушедшие дальше IMG_FAR — убираем: память ТВ. Кадр — под ✓ и
+         *  полоской просмотра; загрузился — надпись-заглушка под ним прячется (сквозь притушенный кадр не видна). */
         function pics() {
-            var at = focus ? focus.col : 0;
+            var em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16, col = PITCH * em;
+            var view = map.offsetWidth || 1200, from = Math.floor(shift / col), to = Math.ceil((shift + view) / col);
             Object.keys(cellEls).forEach(function (id) {
-                var ce = cellEls[id], d = Math.abs(ce.cell.col - at), n = ce.n, pic = n.b || n.p;
+                var ce = cellEls[id], c = ce.cell.col, d = c < from ? from - c : c > to ? c - to : 0, n = ce.n, pic = n.b || n.p;
                 if (d <= IMG_NEAR && !ce.im && pic) {
-                    var im = document.createElement('img');
+                    var im = document.createElement('img'), th = ce.th;
                     im.className = 'bs-chr__img';
-                    im.onload = function () { $(im).addClass('bs-chr__img--on'); };
+                    im.onload = function () { $(im).addClass('bs-chr__img--on'); $(th).addClass('bs-chr__thumb--pic'); };
                     im.onerror = function () { if (im.parentNode) im.parentNode.removeChild(im); };
                     im.src = img(pic, n.b ? 'w300' : 'w200');
-                    ce.th.appendChild(im);
+                    th.insertBefore(im, th.firstChild);
                     ce.im = im;
                 } else if (d > IMG_FAR && ce.im) {
                     ce.im.onload = ce.im.onerror = null;
                     try { ce.im.removeAttribute('src'); } catch (e) {}
                     if (ce.im.parentNode) ce.im.parentNode.removeChild(ce.im);
+                    $(ce.th).removeClass('bs-chr__thumb--pic');
                     ce.im = null;
                 }
             });
@@ -944,7 +976,8 @@ var BSChrono = (function () {
             var C = Lampa.Controller;
             C.add('content', {
                 link: self,
-                toggle: function () { C.collectionSet(html); var t = target(); if (t) C.collectionFocus(t, html); follow(); },
+                // схема из кеша рисуется ещё до показа экрана (высота 0) — размер и середину считаем, когда он на экране
+                toggle: function () { fit(); C.collectionSet(html); var t = target(); if (t) C.collectionFocus(t, html); follow(); },
                 up: function () { move('up'); },
                 down: function () { move('down'); },
                 left: function () { move('left'); },
@@ -967,6 +1000,8 @@ var BSChrono = (function () {
             '.bs-chr{position:relative;overflow:hidden;background:#0B0B0C;color:#fff;font-size:' + BASE_PX + 'px}',
             '.bs-chr__head{position:absolute;left:2.6em;top:1em;right:18em}',
             '.bs-chr__kick{font-size:.91em;font-weight:800;letter-spacing:.12em;color:#9A9A9A;text-transform:uppercase}',
+            '.bs-chr__kw{display:none}',
+            'body.bs-stream .bs-chr__kw{display:inline}',
             '.bs-chr__title{margin-top:.15em;font-size:1.8em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__toggle{position:absolute;right:2.6em;top:1.5em;white-space:nowrap}',
             '.bs-chr__mode{display:inline-block;margin-left:.5em;padding:.45em 1em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#DDD;font-size:1em;font-weight:600;' + tr('transition', 'transform .15s') + '}',
@@ -990,9 +1025,10 @@ var BSChrono = (function () {
             '.bs-chr__node--br .bs-chr__ph{max-height:1.2em;white-space:nowrap;text-overflow:ellipsis}',
             '.bs-chr__img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;' + tr('transition', 'opacity .2s') + '}',
             '.bs-chr__img--on{opacity:1}',
+            '.bs-chr__thumb--pic .bs-chr__ph{display:none}',
             '.bs-chr__node--done .bs-chr__img--on{opacity:.65}',
-            '.bs-chr__check{position:absolute;left:.35em;bottom:.35em;width:1.3em;height:1.3em;line-height:1.3em;text-align:center;border-radius:50%;background:#46D369;color:#000;font-size:.91em;font-weight:800}',
-            '.bs-chr__bar{position:absolute;left:0;right:0;bottom:0;height:.25em;background:rgba(255,255,255,.25)}',
+            '.bs-chr__check{position:absolute;z-index:1;left:.35em;bottom:.35em;width:1.3em;height:1.3em;line-height:1.3em;text-align:center;border-radius:50%;background:#46D369;color:#000;font-size:.91em;font-weight:800}',
+            '.bs-chr__bar{position:absolute;z-index:1;left:0;right:0;bottom:0;height:.25em;background:rgba(255,255,255,.25)}',
             '.bs-chr__bar>div{height:100%;background:' + COLORS.here + '}',
             '.bs-chr__text{padding:.35em .5em .4em}',
             '.bs-chr__tag{font-size:.91em;line-height:1.2;font-weight:800;color:#9A9A9A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
@@ -1052,5 +1088,5 @@ var BSChrono = (function () {
     return { start: start, probe: probe, load: load, open: open,
         _sparql: sparql, _commonPrefix: commonPrefix, _soon: soonOf, _fromIndex: fromIndex, _idxBuild: idxBuild, _indexReady: indexReady, DATA: DATA, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
         _collName: collName, _tmdbUrls: tmdbUrls, _cacheGet: cacheGet, _cachePut: cachePut, _onFull: onFull, _curOf: curOf,
-        _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; }, _idx: function () { return idx; }, WD_URLS: WD_URLS };
+        _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; dataBase = mirrorSaved(); }, _idx: function () { return idx; }, WD_URLS: WD_URLS };
 })();
