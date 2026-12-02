@@ -1419,7 +1419,8 @@ t('обновления: непроверенная версия функций 
     fs.readdirSync(SRC).filter(f => /^(bs.*|skazauto|playerguard)\.js$/.test(f)).forEach(f => {
         const s = fs.readFileSync(path.join(SRC, f), 'utf8'), re = /param:\s*\{\s*name:\s*'([a-z_0-9]+)'/g;
         let m;
-        while ((m = re.exec(s))) if (lay.indexOf("'" + m[1] + "'") < 0) lost.push(f + ':' + m[1]);
+        // пункт прямо в корне «Sunic Apps» (component: APPS / 'bs_apps', как «Профиль» «Стрима») — вне раскладки разделов по задумке
+        while ((m = re.exec(s))) if (lay.indexOf("'" + m[1] + "'") < 0 && !/component:\s*(APPS|'bs_apps'),\s*$/.test(s.slice(Math.max(0, m.index - 80), m.index))) lost.push(f + ':' + m[1]);
     });
     t('настройки: все пункты модулей разложены по разделам' + (lost.length ? ' (вне раскладки: ' + lost.join(', ') + ')' : ''), lost.length === 0);
 }
@@ -6075,9 +6076,9 @@ async function serviceTests() {
         s.calls.rows.every(r => r.index === 0 && r.screen.join() === 'main'));
     t('стрим: полоса — menu--always только классом (настройку Lampa не трогаем)', has(s.body, 'menu--always') && has(s.body, 'bs-stream-rail') && !('menu_always' in s.store));
     const acts = s.list.children.map(x => x.getAttribute('data-action'));
-    t('стрим: полоса — свои пункты (Профиль, Поиск, Новое и популярное, Мой список, Продолжить, Ещё) + пункты Lampa, по порядку',
-        ['bs_stream_profile', 'bs_stream_search', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont', 'bs_stream_more'].every(a => acts.indexOf(a) >= 0) &&
-        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-9') && has(li(s, 'bs_stream_profile'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
+    t('стрим: полоса — свои пункты (Sunic Apps, Поиск, Новое и популярное, Мой список, Продолжить, Ещё) + пункты Lampa, по порядку',
+        ['bs_stream_apps', 'bs_stream_search', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont', 'bs_stream_more'].every(a => acts.indexOf(a) >= 0) &&
+        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-9') && has(li(s, 'bs_stream_apps'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
     s.M.start(); s.Y.apply('stream'); s.flush();
     t('стрим: повторный запуск — пункты полосы не дублируются', s.calls.addButton.length === 6);
     s.Y.apply('lampa');
@@ -6525,6 +6526,31 @@ async function serviceTests() {
     t('ревью #1: «Профиль» с полосы → окно → Назад (ядро уходит в шапку) — на ряды, а не снова в закрытое окно', s.calls.toggles.slice(rb).join() === 'items_line');
     s.M._onToggle({ name: 'menu' }); rb = s.calls.toggles.length; s.M._onToggle({ name: 'head' }); s.flush();
     t('ревью #1: вверх с края полосы — остаёмся в полосе', s.calls.toggles.slice(rb).join() === 'menu');
+    {
+        // «Sunic Apps» на полосе (вместо «Профиль»): настройки Lampa сразу на нашем разделе, Назад — на полосу;
+        // «Профиль» — первым в разделе, делает то же, что делал пункт полосы (значок профиля шапки Lampa)
+        const created = [], setL = mkL(), mixed = [];
+        const sa = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Settings: { create: (n, p) => created.push([n, p]), listener: setL }, Activity: { active: () => ({ component: 'main' }), push() {}, replace() {}, backward() {}, mixState: () => mixed.push(1) } } });
+        sa.tick(); sa.M.start(); sa.Y.start(); sa.flush();
+        const appsLi = li(sa, 'bs_stream_apps');
+        let r0 = sa.calls.toggles.length;
+        sa.$(appsLi).trigger('hover:enter');
+        t('полоса: «Sunic Apps» — настройки Lampa сразу на разделе «Sunic Apps» (bs_apps)', !!appsLi && sa.calls.toggles.slice(r0).join() === 'settings' &&
+            created.length === 1 && created[0][0] === 'bs_apps' && typeof created[0][1].onBack === 'function');
+        // подраздел → Назад → снова «Sunic Apps» (loader создаёт его без onBack) — Назад всё равно на полосу
+        const again = {}; setL.send('open', { name: 'bs_apps', params: again, body: null });
+        t('полоса: «Sunic Apps» после подраздела — Назад тоже на полосу', again.onBack === created[0][1].onBack);
+        r0 = sa.calls.toggles.length; created[0][1].onBack();
+        t('полоса: Назад из «Sunic Apps» — настройки закрыты, как их закрывает Lampa, фокус на полосе', sa.calls.toggles.slice(r0).join() === 'settings,menu' && mixed.length === 1);
+        const other = {}; setL.send('open', { name: 'bs_apps', params: other, body: null });
+        t('полоса: «Sunic Apps» из обычных настроек Lampa — Назад как в Lampa', other.onBack === undefined);
+        const pr = sa.calls.settings.find(x => x.param && x.param.name === 'bs_stream_profile');
+        t('настройки: «Профиль» в корне «Sunic Apps»', !!pr && pr.component === 'bs_apps' && pr.param.type === 'button');
+        const pressed = []; sa.document.body.all().find(e => /open--profile/.test(e.className || '')).h['hover:enter'] = [() => pressed.push(1)];
+        sa.M._onToggle({ name: 'items_line' }); r0 = sa.calls.toggles.length;
+        if (pr) pr.onChange();
+        t('настройки: «Профиль» — закрыть настройки и то же, что значок профиля шапки (выбор профиля)', sa.calls.toggles.slice(r0).join() === 'settings,items_line' && pressed.length === 1);
+    }
     s.M._onActivity({ type: 'init', component: 'full', object: { component: 'full' } }); s.M._onActivity({ type: 'start', component: 'full', object: { component: 'full' } });
     s.M._onToggle({ name: 'select' }); rb = s.calls.toggles.length; s.M._onToggle({ name: 'head' }); s.flush();
     t('ревью #1: окно на новом экране, его контроллер ещё не известен — content (не окно)', s.calls.toggles.slice(rb).join() === 'content');

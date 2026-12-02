@@ -4,8 +4,9 @@
  * стилей, ни слушателей, ни запросов. Включает его bsstyle.js (BSStyle.apply / start) — свои стили bsstyle тогда выключены.
  *
  *  Что видит человек:
- *   — слева узкая полоса значков (меню Lampa в виде полосы): Профиль, Поиск, Главная, Сериалы, Фильмы, Новое и популярное,
- *     Мой список, Продолжить просмотр, Ещё (всё меню Lampa), Настройки. Фокус на полосе — она раскрывается с подписями
+ *   — слева узкая полоса значков (меню Lampa в виде полосы): Sunic Apps (наш раздел настроек; в нём первым — «Профиль»
+ *     Lampa), Поиск, Главная, Сериалы, Фильмы, Новое и популярное, Мой список, Продолжить просмотр, Ещё (всё меню
+ *     Lampa), Настройки. Фокус на полосе — она раскрывается с подписями
  *     и тёмным градиентом поверх экрана; вправо — обратно;
  *   — главная: большая афиша на весь экран (кадр, логотип названия из TMDB, «ТОП 10 · № N среди фильмов сегодня»,
  *     описание, «Смотреть» / «Подробнее»), под ней ряды кадров 16:9. Вниз — афиша сжимается и показывает карточку в фокусе
@@ -160,6 +161,10 @@ var BSStream = (function () {
             // «Поиск» из всего меню Lampa («Ещё») — свой экран поиска (ядро разрешает отменить пункт: abort)
             S.menuFollow = function (e) { step('поиск', function () { onMenu(e); }); };
             Lampa.Listener.follow('menu', S.menuFollow);
+            if (Lampa.Settings && Lampa.Settings.listener && fn(Lampa.Settings.listener, 'follow')) {
+                S.setFollow = function (e) { step('настройки', function () { onSettings(e); }); };
+                Lampa.Settings.listener.follow('open', S.setFollow);
+            }
             // значок поиска в шапке Lampa (на экранах, где шапка есть) — тоже свой экран
             S.headFollow = function (e) { try { onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
             if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
@@ -194,11 +199,13 @@ var BSStream = (function () {
         try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
         try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
         try { if (S.menuFollow) L.Listener.remove('menu', S.menuFollow); } catch (e) {}
+        try { if (S.setFollow) L.Settings.listener.remove('open', S.setFollow); } catch (e) {}
         try { if (S.headFollow) document.removeEventListener('hover:enter', S.headFollow, true); } catch (e) {}
         try { if (S.toggleFollow) L.Controller.listener.remove('toggle', S.toggleFollow); } catch (e) {}
         try { if (S.storeFollow) L.Storage.listener.remove('change', S.storeFollow); } catch (e) {}
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
-        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = null;
+        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
+        S.apps = false;
         clearTimeout(S.railT);
         var was = S.on;
         S.on = false;
@@ -230,7 +237,7 @@ var BSStream = (function () {
     /* ---------- полоса слева: меню Lampa ---------- */
 
     var ICONS = {
-        profile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="10" r=".8"/><circle cx="15" cy="10" r=".8"/><path d="M8.5 14.5c2 1.8 5 1.8 7 0"/></svg>',
+        apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2" fill="currentColor"/></svg>',
         search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
         np: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c3 4 6 6 6 10a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-3 0-5 1-7z"/></svg>',
         list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>',
@@ -245,7 +252,7 @@ var BSStream = (function () {
     };
     // порядок полосы: [data-action, свой пункт: название, значок, действие]
     var RAIL = [
-        ['bs_stream_profile', 'Профиль', 'profile', function () { headAction('open--profile'); }],
+        ['bs_stream_apps', 'Sunic Apps', 'apps', function () { openApps(); }],
         ['bs_stream_search', T.search, 'search', function () { openSearch(); }],
         ['main'], ['tv'], ['movie'],
         ['bs_stream_np', T.np, 'np', function () { openNp(); }],
@@ -263,7 +270,6 @@ var BSStream = (function () {
             var r = RAIL[i];
             have = $('.menu .menu__item[data-action="' + r[0] + '"]').first();
             if (!have.length && r[1] && M && fn(M, 'addButton')) {
-                if (r[0] === 'bs_stream_profile' && !$('.head .open--profile').length) continue;
                 have = M.addButton(ICONS[r[2]], r[1], r[3]);
                 if (have && have.attr) have.attr('data-action', r[0]);
             }
@@ -315,6 +321,36 @@ var BSStream = (function () {
         var b = $('.head .' + cls).first();
         if (b.length) press(b);
     }
+    /** «Sunic Apps» с полосы — настройки Lampa сразу на нашем разделе (loader.js BS_ROOT); Назад — снова на этот пункт
+     *  полосы (и из подразделов: «Назад» подраздела ведёт в «Sunic Apps», а оттуда — на полосу). */
+    var APPS = 'bs_apps';
+    function openApps() {
+        var C = Lampa.Controller, St = Lampa.Settings;
+        S.apps = true;
+        C.toggle('settings');
+        if (St && fn(St, 'create')) St.create(APPS, { onBack: appsBack });
+    }
+    function appsBack() { leaveSettings('menu'); }
+    /** Закрыть настройки, как их закрывает сама Lampa: уход с её контроллера 'settings' убирает панель (его gone). */
+    function leaveSettings(to) {
+        var C = Lampa.Controller;
+        S.apps = false;
+        try { C.toggle('settings'); } catch (e) {}
+        C.toggle(to);
+        try { if (Lampa.Activity && fn(Lampa.Activity, 'mixState')) Lampa.Activity.mixState(); } catch (e) {}
+    }
+    /** Раздел «Sunic Apps» открылся (и после подраздела): пока пришли с полосы — Назад на полосу; «Профиль» — первым. */
+    function onSettings(e) {
+        if (!S.on || !e || e.name !== APPS) return;
+        if (S.apps && e.params && !e.params.onBack) e.params.onBack = appsBack;
+        var b = e.body && fn(e.body, 'find') ? e.body.find('[data-name="bs_stream_profile"]') : null;
+        if (b && b.length && b.prev().length) b.parent().prepend(b);
+    }
+    /** «Профиль» (раньше — пункт полосы): то же, что значок профиля в шапке Lampa (её на главной «Стрима» нет). */
+    function profile() {
+        leaveSettings(S.live || 'content');
+        headAction('open--profile');
+    }
     /** Пункт полосы текущего экрана — белый, с полоской акцента. */
     function railMark(o) {
         var a = '';
@@ -342,6 +378,7 @@ var BSStream = (function () {
             return;
         }
         if (name !== 'menu') bodyClass('bs-stream-all', false);
+        if (LIVE[name]) S.apps = false;                                   // настройки закрыли не через Назад
         if (name === 'full_start') restoreFull();
         if (LIVE[name] && name !== 'menu') S.live = name;
         S.prev = name;
@@ -1741,6 +1778,14 @@ var BSStream = (function () {
             param: { name: KEY_ACCENT, type: 'select', values: ACCENTS, 'default': 'red' },
             field: { name: 'Цвет акцента «Стрима»', description: 'Для стиля главной «Стрим (как Netflix)»' },
             onChange: function (v) { lsSet(KEY_ACCENT, ACCENTS.hasOwnProperty(v) ? v : 'red'); if (S.on) addCss(); }
+        });
+        // «Профиль» — первым в разделе «Sunic Apps» (вместо пункта полосы «Профиль»), только в «Стриме» и если у Lampa он есть
+        Lampa.SettingsApi.addParam({
+            component: APPS,
+            param: { name: 'bs_stream_profile', type: 'button' },
+            field: { name: 'Профиль', description: 'Сменить профиль Lampa' },
+            onRender: function (item) { try { item.toggleClass('hide', !(S.on && $('.head .open--profile').length)); } catch (e) {} },
+            onChange: function () { step('профиль', profile); }
         });
     }
     function start() {

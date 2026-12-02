@@ -1279,6 +1279,103 @@ async function streamBudget(width) {
     }
 }
 
+// «Стрим»: полоса и первая карточка (владелец 2026-12-02). (а) первая карточка ряда в фокусе (увеличенная, с рамкой) видна
+// целиком: не под значками полосы и не обрезана краем ряда; (б) первый пункт полосы — «Sunic Apps»: ОК — настройки Lampa
+// сразу на разделе «Sunic Apps», в нём первым «Профиль» (делает то же, что значок профиля Lampa), Назад — снова на этом пункте.
+async function streamRail(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» полоса ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const R = report['streamRail_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, n + '-' + width + '.png') }); };
+    const st = () => page.evaluate(() => {
+        const f = document.querySelector('.selector.focus');
+        return { ctrl: (Lampa.Controller.enabled() || {}).name, settings: document.body.classList.contains('settings--open'), open: document.body.classList.contains('menu--open'),
+            act: f ? f.getAttribute('data-action') || '' : '', name: f ? f.getAttribute('data-name') || '' : '', text: f ? f.textContent.trim().replace(/\s+/g, ' ').slice(0, 40) : '' };
+    });
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 700); return st(); };
+    // первая карточка в фокусе: рамка (::after) и рост — внутри обрезки ряда и правее значков полосы
+    const first = () => page.evaluate(() => {
+        const f = document.querySelector('.activity--active .card.focus'), v = f && f.querySelector('.card__view');
+        if (!v) return null;
+        const b = v.getBoundingClientRect(), a = getComputedStyle(v, '::after'), k = b.width / (v.offsetWidth || b.width);
+        const px = s => (parseFloat(s) || 0) * k, bw = px(a.borderLeftWidth);
+        const ring = { l: b.left + Math.min(0, px(a.left)), t: b.top + Math.min(0, px(a.top)), r: b.right - Math.min(0, px(a.right)), b: b.bottom - Math.min(0, px(a.bottom)) };
+        let clip = null; for (let e = v.parentElement; e && e !== document.body; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.overflowX !== 'visible' || cs.clipPath !== 'none') { clip = e.getBoundingClientRect(); break; } }
+        const icons = [...document.querySelectorAll('.menu .menu__item .menu__ico')].filter(i => i.offsetParent).map(i => i.getBoundingClientRect().right);
+        const railR = icons.length ? Math.max(...icons) : 0, line = f.closest('.items-line'), ti = line && line.querySelector('.items-line__title');
+        return { row: ti ? ti.textContent.trim() : '', first: !f.previousElementSibling || !f.previousElementSibling.classList.contains('card'), bw: Math.round(bw),
+            ring: [Math.round(ring.l), Math.round(ring.t), Math.round(ring.r), Math.round(ring.b)], clip: clip && [Math.round(clip.left), Math.round(clip.top), Math.round(clip.right), Math.round(clip.bottom)], railR: Math.round(railR) };
+    });
+    try {
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_rl_init')) { sessionStorage.setItem('bs_rl_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(5000);
+
+        // (а) первая карточка первых двух рядов (топ 10 и кадры 16:9)
+        R.first = [];
+        for (let i = 0; i < 2; i++) {
+            await key('ArrowDown', 1100);
+            const g = await first();
+            R.first.push(g);
+            if (!g || !g.first) { report.warnings.push(name + ': фокус не на первой карточке ряда — не проверено'); continue; }
+            if (g.ring[0] <= g.railR) fail(name + ': первая карточка ряда «' + g.row + '» в фокусе заходит под значки полосы (рамка ' + g.ring[0] + ' px, значки до ' + g.railR + ' px)');
+            if (g.clip && (g.ring[0] < g.clip[0] || g.ring[1] < g.clip[1] || g.ring[3] > g.clip[3])) fail(name + ': первая карточка ряда «' + g.row + '» в фокусе обрезана краем ряда (рамка ' + g.ring.join(',') + ', обрезка ' + g.clip.join(',') + ')');
+            await shot('firstcard-row' + (i + 1));
+        }
+        await key('Escape', 1200);
+
+        // (б) полоса: первый пункт — «Sunic Apps»
+        let o = await key('ArrowLeft', 900);
+        for (let i = 0; i < 12 && o.ctrl === 'menu' && o.act !== 'bs_stream_apps'; i++) o = await key('ArrowUp', 250);
+        // порядок на экране (полоса упорядочена CSS order, не порядком в DOM)
+        const items = await page.evaluate(() => [...document.querySelectorAll('.menu .menu__item')].filter(e => e.offsetParent)
+            .sort((x, y) => x.getBoundingClientRect().top - y.getBoundingClientRect().top).map(e => (e.querySelector('.menu__text') || e).textContent.trim()));
+        R.rail = items;
+        if (items[0] !== 'Sunic Apps') fail(name + ': первый пункт полосы не «Sunic Apps» (' + items.slice(0, 3).join(', ') + ')');
+        if (items.indexOf('Профиль') >= 0) fail(name + ': на полосе остался «Профиль»');
+        await shot('rail');
+        if (o.act !== 'bs_stream_apps') { fail(name + ': пультом не дойти до «Sunic Apps» на полосе (' + JSON.stringify(o) + ')'); return; }
+        o = await key('Enter', 1200);
+        const sect = await page.evaluate(() => { const b = document.querySelector('.settings__body'), sel = b ? [...b.querySelectorAll('.selector')].filter(e => !e.classList.contains('hide')) : [];
+            return { names: sel.map(e => e.getAttribute('data-name') || e.getAttribute('data-component') || ''), profile: !!(b && b.querySelector('[data-name="bs_stream_profile"]')), head: !!document.querySelector('.head .open--profile') }; });
+        R.section = sect; R.opened = o;
+        await shot('rail-settings');
+        if (!o.settings || o.ctrl !== 'settings_component' || sect.names.indexOf('bs_go_bs_player') < 0) fail(name + ': ОК на «Sunic Apps» не открыл раздел «Sunic Apps» (' + JSON.stringify(o) + ' ' + sect.names.slice(0, 4).join(',') + ')');
+        if (sect.head && sect.names[0] !== 'bs_stream_profile') fail(name + ': в разделе «Sunic Apps» первым не «Профиль» (' + sect.names.slice(0, 3).join(',') + ')');
+        if (!sect.head) report.warnings.push(name + ': у Lampa нет значка профиля — «Профиль» скрыт, не проверен');
+        o = await key('Escape', 1000);
+        R.back = o;
+        if (o.settings || o.ctrl !== 'menu' || o.act !== 'bs_stream_apps') fail(name + ': Назад из «Sunic Apps» — не на пункте полосы «Sunic Apps» (' + JSON.stringify(o) + ')');
+        // подраздел → Назад → «Sunic Apps» → Назад — снова на полосе
+        o = await key('Enter', 1200);
+        const sub = await page.evaluate(() => { const b = document.querySelector('.settings__body [data-name="bs_go_bs_iface"]'); if (b) Lampa.Controller.collectionFocus(b, b.parentNode); return !!b; });
+        if (sub) {
+            o = await key('Enter', 1000); o = await key('Escape', 1000); o = await key('Escape', 1000);
+            R.subBack = o;
+            if (o.settings || o.ctrl !== 'menu' || o.act !== 'bs_stream_apps') fail(name + ': подраздел → Назад → Назад — не на пункте полосы «Sunic Apps» (' + JSON.stringify(o) + ')');
+        }
+        // «Профиль» — то же, что значок профиля Lampa: окно выбора профиля
+        if (sect.head) {
+            o = await key('Enter', 1200);
+            o = await st();
+            if (o.name !== 'bs_stream_profile') await page.evaluate(() => { const b = document.querySelector('.settings__body [data-name="bs_stream_profile"]'); if (b) Lampa.Controller.collectionFocus(b, b.parentNode); });
+            o = await key('Enter', 1500);
+            R.profile = o;
+            if (o.settings) fail(name + ': «Профиль» в «Sunic Apps» не закрыл настройки (' + JSON.stringify(o) + ')');
+            else if (o.ctrl === 'items_line' || o.ctrl === 'content' || o.ctrl === 'bs_stream_bill') report.warnings.push(name + ': «Профиль» — окно выбора профиля не открылось (нет профилей CUB?) (' + o.ctrl + ')');
+            await shot('rail-profile');
+            await key('Escape', 900);
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+
 // «Хронология» (bschrono.js) — «Как в Lampa» и «Стрим», 1280×720 и 1920×1080: карточка «Звёздных войн IV» — кнопка «Хронология»
 // сразу за «Смотреть»; ОК — экран: «Вы здесь», линия, «По сюжету / По выходу», легенда; узлы на экране и не наезжают друг на
 // друга; ←→ по линии (фокус всегда виден, и на длинной франшизе — MCU, 20+ фильмов), ↑↓ на ответвления; ОК на фильме — его
@@ -1483,6 +1580,15 @@ if (process.argv.includes('--chrono-only')) {
     process.exit(report.ok ? 0 : 1);
 }
 
+// --rail-only — только полоса «Стрима» и первая карточка ряда
+if (process.argv.includes('--rail-only')) {
+    for (const w of [1280, 1920]) { try { await streamRail(w); } catch (e) { fail('«Стрим» полоса ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close();
+    report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1));
+    process.exit(report.ok ? 0 : 1);
+}
+
 // --budget-only — только бюджет «Стрима» для слабого ТВ
 if (process.argv.includes('--budget-only')) {
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
@@ -1496,7 +1602,6 @@ if (process.argv.includes('--budget-only')) {
 if (process.argv.includes('--smooth-only')) {
     for (const w of [1280, 1920]) { try { await streamSmooth(w); } catch (e) { fail('«Стрим» плавно ' + w + ': проверка упала: ' + e.message); } }
     try { await streamSmooth(1280, true); } catch (e) { fail('«Стрим» плавно 1280 (слабый ТВ): проверка упала: ' + e.message); }
-    for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();
     report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1));
@@ -1510,6 +1615,7 @@ if (process.argv.includes('--stream-only')) {
     for (const w of [1280, 1920]) { try { await streamSmooth(w); } catch (e) { fail('«Стрим» плавно ' + w + ': проверка упала: ' + e.message); } }
     try { await streamSmooth(1280, true); } catch (e) { fail('«Стрим» плавно 1280 (слабый ТВ): проверка упала: ' + e.message); }
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamRail(w); } catch (e) { fail('«Стрим» полоса ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();
     report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1));
@@ -1584,6 +1690,7 @@ try {
     for (const w of [1280, 1920]) { try { await streamSmooth(w); } catch (e) { fail('«Стрим» плавно ' + w + ': проверка упала: ' + e.message); } }
     try { await streamSmooth(1280, true); } catch (e) { fail('«Стрим» плавно 1280 (слабый ТВ): проверка упала: ' + e.message); }
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamRail(w); } catch (e) { fail('«Стрим» полоса ' + w + ': проверка упала: ' + e.message); } }
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
