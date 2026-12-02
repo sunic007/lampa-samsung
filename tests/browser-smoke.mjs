@@ -2424,6 +2424,8 @@ async function streamScreens(width) {
         ['54-person', { url: '', title: 'Персона', component: 'actor', id: 287, source: 'tmdb' }, 8000, true],
         ['22-hd', { url: 'movie/popular', title: 'Популярные фильмы', component: 'category_full', source: 'tmdb', card_type: true, page: 1 }, 8000, true],
         ['16-releases', { url: '', title: 'Цифровые релизы', component: 'relise', page: 1 }, 8000, true],
+        ['17-timetable', { url: '', title: 'Расписание', component: 'timetable', page: 1 }, 5000, true],            // тестировщик 2.4.19 A
+        ['18-mytorrents', { url: '', title: 'Торренты', component: 'mytorrents', page: 1 }, 5000, true],
         ['30-tv-channels', { url: '', title: 'ТВ-каналы', component: 'bstv_shop', page: 1 }, 8000, true, 'bstv_shop']
     ];
     const state = () => page.evaluate(() => {
@@ -2432,7 +2434,7 @@ async function streamScreens(width) {
         const f = document.querySelector('.selector.focus'), body = act && act.querySelector('.activity__body'), left = act && act.querySelector('.explorer__left[data-bs-title]');
         const empty = act && act.querySelector('.empty__title');
         return { comp: a.component, ctrl: (Lampa.Controller.enabled() || {}).name, head: head ? getComputedStyle(head).display : 'none',
-            bg: bg ? +getComputedStyle(bg).opacity : 0, title: titleOf(left) || titleOf(body), empty: empty && empty.offsetParent ? +getComputedStyle(empty).fontWeight : 0,
+            bg: bg ? +getComputedStyle(bg).opacity : 0, title: titleOf(left) || titleOf(body), empty: empty && empty.offsetParent ? +getComputedStyle(empty).fontWeight : 0, emptyText: empty ? empty.textContent.trim() : '',
             focus: f ? (f.className + '|' + f.textContent.trim().slice(0, 40)) : '', fy: f ? Math.round(f.getBoundingClientRect().top) + ':' + Math.round(f.getBoundingClientRect().left) : '' };
     });
     try {
@@ -2457,6 +2459,7 @@ async function streamScreens(width) {
             if (s.bg > 0.01) fail(where + ': виден фон Lampa (.background, opacity ' + s.bg + ')');
             if (needTitle && !s.title) fail(where + ': нет заголовка «Стрима»');
             if (empty && s.empty && s.empty < 700) fail(where + ': пустой экран — тонкий заголовок (' + s.empty + ')');
+            if (shotName === '07-mylist' && s.emptyText && s.emptyText !== 'Мой список пуст') fail(where + ': пустой «Мой список» — текст ядра «' + s.emptyText + '» (тестировщик 2.4.19 D)');
             // Назад — главная, пульт работает
             await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
             const b = await state();

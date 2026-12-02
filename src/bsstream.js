@@ -523,6 +523,7 @@ var BSStream = (function () {
                 }
             }
             if (c === 'category' || c === 'actor') step('категория', function () { category(o.activity && o.activity.component); });
+            if (c === 'favorite' && o.type === 'book' && o.bs_stream) step('мой список', function () { listEmpty(o.activity && o.activity.component); });
         }
         if (e.type === 'archive') step('полоса', function () { railReturn(o); });
         if (e.type === 'start') {
@@ -546,6 +547,20 @@ var BSStream = (function () {
         }
     }
 
+    /** Пустой «Мой список» (тестировщик 2.4.19): вместо «Ваше избранное / Добавляйте в избранное…» ядра — по-простому. Модуль
+     *  сразу за Router ядра (он ставит текст в onEmpty), до Empty (рисует по params.empty). */
+    var LIST_EMPTY = { title: 'Мой список пуст', descr: 'Добавляйте фильмы и сериалы кнопкой «Избранное» на карточке' };
+    function listEmpty(comp) {
+        if (!comp || !fn(comp, 'use') || comp.__bsEmpty) return;
+        comp.__bsEmpty = true;
+        comp.use({
+            onEmpty: function () {
+                if (!S.on) return;
+                var p = this.params && this.params.empty;
+                if (p) { p.title = LIST_EMPTY.title; p.descr = LIST_EMPTY.descr; }
+            }
+        }, 1);
+    }
     /** Заглушка на месте постера: значок и название (видна с классом bs-img-fail). */
     function placeholder(view, text) {
         if (!view || view.querySelector('.bs-ph')) return;
