@@ -431,6 +431,8 @@ var BSMenu = (function () {
             })
                 .on('hover:focus', function () { try { e.link.items[0].last = clon[0]; } catch (err) {} });
             cont.prepend(clon);
+            // своя «Смотреть» встала — модули с кнопками рядом (bschrono.js) переставляют свои за неё
+            try { Lampa.Listener.send('bs_watch', { type: 'add', body: body, button: clon }); } catch (err) {}
             // Фокус на новую кнопку, если он стоял на «Смотреть» (карточка только открылась)
             if (hadFocus || !cont.find('.focus').length) {
                 try { e.link.items[0].last = clon[0]; } catch (err) {}
