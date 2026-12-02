@@ -174,7 +174,7 @@ var BSStream = (function () {
                 Lampa.Settings.listener.follow('open', S.setFollow);
             }
             // значок поиска в шапке Lampa (на экранах, где шапка есть) — тоже свой экран
-            S.headFollow = function (e) { try { onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
+            S.headFollow = function (e) { try { onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
             if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
             if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
             addCss();
@@ -385,6 +385,38 @@ var BSStream = (function () {
         leaveSettings(S.live || 'content');
         headAction('open--profile');
     }
+    /** Назад на пункт полосы (тестировщик 2.4.19): экран, открытый с полосы, закрыли — фокус на том пункте, а не на
+     *  «Смотреть» афиши. Помним на экране, с которого нажали (Activity.active()), — вернулись на него (событие ядра
+     *  'archive' бывает только при «Назад») — меню ядра с фокусом на пункте. «Настройки» — панель, не экран: закрыли
+     *  (пульт ушёл из settings*) — так же. «Sunic Apps» и «Ещё» возвращаются на полосу сами. */
+    var RAIL_SELF = { bs_stream_apps: 1, bs_stream_more: 1 };
+    function onEnter(e) {
+        var t = e && e.target;
+        if (!S.on || !t || !$('body').hasClass('bs-stream-rail')) return;
+        var it = up(t, 'bs-sn'), a = it && up(it, 'menu') ? it.getAttribute('data-action') : '';
+        if (!a || RAIL_SELF[a]) return;
+        if (a === 'settings') { S.railSet = { el: it, armed: false }; return; }
+        S.railSet = null;
+        try { var cur = Lampa.Activity.active(); if (cur && typeof cur === 'object') cur.bsRailFrom = it; } catch (x) {}
+    }
+    /** Сам элемент или ближайший родитель с классом cls (без jQuery: ядро шлёт события и с не-jQuery целями). */
+    function up(el, cls) {
+        var re = new RegExp('(^|\\s)' + cls + '(\\s|$)');
+        for (var i = 0; el && i < 8; i++, el = el.parentNode) if (el.className && re.test(String(el.className))) return el;
+        return null;
+    }
+    function railFocus(el) {
+        if (!el || !el.parentNode || !S.on) return;
+        var C = Lampa.Controller;
+        C.toggle('menu');
+        if (fn(C, 'collectionFocus')) C.collectionFocus(el, up(el, 'menu') || el.parentNode);
+    }
+    function railReturn(o) {
+        var el = o && o.bsRailFrom;
+        if (!el) return;
+        o.bsRailFrom = null;
+        setTimeout(function () { try { if (Lampa.Activity.active() === o) railFocus(el); } catch (x) {} }, 0);
+    }
     /** Пункт полосы текущего экрана — белый, с полоской акцента. */
     function railMark(o) {
         var a = '';
@@ -411,6 +443,14 @@ var BSStream = (function () {
             var back = LIVE[S.prev] ? S.prev : S.live || 'content';
             setTimeout(function () { try { Lampa.Controller.toggle(back); } catch (x) {} }, 0);
             return;
+        }
+        if (S.railSet) {                                                  // «Настройки» с полосы: открылись — закрылись
+            if (/^settings/.test(name)) S.railSet.armed = true;
+            else if (name !== 'menu') {
+                var rs = S.railSet;
+                S.railSet = null;
+                if (rs.armed) { setTimeout(function () { try { railFocus(rs.el); } catch (x) {} }, 0); return; }
+            }
         }
         if (name !== 'menu') bodyClass('bs-stream-all', false);
         if (name === 'content') stuckCheck();
@@ -484,6 +524,7 @@ var BSStream = (function () {
             }
             if (c === 'category' || c === 'actor') step('категория', function () { category(o.activity && o.activity.component); });
         }
+        if (e.type === 'archive') step('полоса', function () { railReturn(o); });
         if (e.type === 'start') {
             step('серия', function () { episodeLeft(o); });
             if (c === 'full') step('карточка', function () { refull(o); });
@@ -2733,7 +2774,7 @@ var BSStream = (function () {
 
     return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
-        _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
+        _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();

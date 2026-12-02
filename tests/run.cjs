@@ -6238,6 +6238,35 @@ async function serviceTests() {
         const realL = mk('category_full'); realL.set({ invisible: true, link: { toggle() {} } }); realL.st.M._onToggle({ name: 'content' }); realL.st.flush();
         t('стрим: сетка ядра (Base: invisible, но есть link/down) — это не заглушка, экран не перезапускаем', real.every(x => x.act.n === 0) && realL.act.n === 0);
     }
+    // тестировщик 2.4.19 B: экран, открытый с полосы, — Назад возвращает фокус на тот пункт полосы (не на «Смотреть» афиши)
+    {
+        const z = mkStream({ net, store: { bs_home_style: 'stream' } }); z.tick(); z.Y.start(); z.flush();
+        const home = { component: 'main' }; let act = home, focused = null;
+        z.ctx.Lampa.Activity.active = () => act;
+        z.ctx.Lampa.Controller.collectionFocus = t => { focused = t; };
+        const trip = a => {
+            const el = li(z, a); focused = null; act = home;
+            z.M._onEnter({ target: el });
+            const scr = { component: a === 'tv' || a === 'movie' ? 'category' : 'bs_x_' + a, url: a };
+            act = scr; z.M._onActivity({ type: 'start', component: scr.component, object: scr }); z.flush();
+            act = home; z.M._onActivity({ type: 'start', component: 'main', object: home }); z.M._onToggle({ name: 'bs_stream_bill' });
+            z.M._onActivity({ type: 'archive', component: 'main', object: home }); z.flush();
+            return z.calls.toggles.slice(-1)[0] === 'menu' && focused === el;
+        };
+        const acts = ['bs_stream_search', 'main', 'tv', 'movie', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont'];
+        const okAll = acts.map(trip);
+        t('тестировщик B: Назад с экрана, открытого с полосы, — фокус на том же пункте полосы (' + acts.filter((a, i) => !okAll[i]).join() + ')', okAll.every(Boolean));
+        // «Настройки» с полосы — не экран, а панель: закрыли — фокус на «Настройки» полосы
+        const set = li(z, 'settings'); focused = null; act = home;
+        z.M._onEnter({ target: set });
+        z.M._onToggle({ name: 'settings' }); z.M._onToggle({ name: 'settings_component' }); z.M._onToggle({ name: 'content' }); z.flush();
+        t('тестировщик B: «Настройки» с полосы закрыли — фокус на «Настройки» полосы', z.calls.toggles.slice(-1)[0] === 'menu' && focused === set);
+        // открыли не с полосы (карточка с афиши) — Назад как раньше, полосу не трогаем
+        const n0 = z.calls.toggles.length;
+        const card = { component: 'full' }; act = card; z.M._onActivity({ type: 'start', component: 'full', object: card });
+        act = home; z.M._onActivity({ type: 'start', component: 'main', object: home }); z.M._onActivity({ type: 'archive', component: 'main', object: home }); z.flush();
+        t('тестировщик B: экран открыт не с полосы — Назад полосу не трогает', z.calls.toggles.slice(n0).indexOf('menu') < 0);
+    }
     s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
     s.$(li(s, 'bs_stream_more')).trigger('hover:enter');
     t('полоса: «Ещё» — всё меню Lampa (класс bs-stream-all) и фокус в меню', has(s.body, 'bs-stream-all') && s.calls.toggles.slice(-1)[0] === 'menu');

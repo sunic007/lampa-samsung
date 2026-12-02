@@ -1473,6 +1473,24 @@ async function streamRail(width) {
             await shot('rail-profile');
             await key('Escape', 900);
         }
+        // тестировщик 2.4.19 B: каждый пункт полосы — ОК → Назад — фокус снова на этом пункте (не на «Смотреть» афиши); стрелки работают
+        R.railBack = [];
+        const acts = ['bs_stream_search', 'tv', 'bs_turk', 'movie', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont', 'settings'];
+        for (const a of acts) {
+            await page.evaluate(() => { if (document.body.classList.contains('settings--open')) Lampa.Controller.toggle('content'); });
+            const at = await page.evaluate(a => { const el = document.querySelector('.menu .menu__item[data-action="' + a + '"]'); if (!el || !el.offsetParent) return false; Lampa.Controller.toggle('menu'); Lampa.Controller.collectionFocus(el, document.querySelector('.menu')); return true; }, a);
+            if (!at) { R.railBack.push(a + ': нет на полосе'); continue; }
+            await page.waitForTimeout(400);
+            let s0 = await st();
+            if (s0.act !== a) { R.railBack.push(a + ': фокус не встал'); continue; }
+            await key('Enter', 3000);
+            let s1 = await key('Escape', 2000);
+            if (s1.ctrl !== 'menu' && s1.act !== a) s1 = await key('Escape', 2000);       // окно поверх экрана (если было) — второй Назад
+            R.railBack.push(a + ' → ' + s1.ctrl + '/' + s1.act + '/' + s1.text);
+            if (s1.ctrl !== 'menu' || s1.act !== a) { fail(name + ': ОК на пункте полосы «' + a + '» → Назад — фокус не на этом пункте (' + JSON.stringify(s1) + ')'); continue; }
+            const s2 = await key('ArrowRight', 900);
+            if (s2.ctrl === 'menu') fail(name + ': после Назад на пункт «' + a + '» стрелка вправо не уводит из полосы (' + JSON.stringify(s2) + ')');
+        }
     } finally {
         await bctx.close();
     }
