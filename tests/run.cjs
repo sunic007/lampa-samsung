@@ -5942,6 +5942,8 @@ async function serviceTests() {
     El.prototype.contains = function (x) { for (let p = x; p; p = p.parentNode) if (p === this) return true; return false; };
     const cls = e => (e.className || '').split(/\s+/).filter(Boolean);
     const one = (e, part) => {
+        const nt = part.match(/^(.*):not\(\.([\w-]+)\)$/);                    // «img:not(.x)»
+        if (nt) return one(e, nt[1]) && cls(e).indexOf(nt[2]) < 0;
         const m = part.match(/^([a-z]+)?((?:\.[\w-]+)*)((?:\[[\w-]+\^?="[^"]*"\])*)$/i);
         if (!m) return false;
         if (m[1] && e.tagName !== m[1].toUpperCase()) return false;
@@ -6770,6 +6772,12 @@ async function serviceTests() {
             c1.done === 1 && !has(d1.txt, 'selector') && d1.item.emitted.join() === 'down');
         const d2 = mkDescr(false); run(d2, 'items_line');
         t('QA7 #2: и вверх снизу — тоже мимо (на кнопки)', d2.item.emitted.join() === 'up');
+        // ревью 2.4.17 #9: «Подробно» — последний блок карточки: вниз некуда, пульт остался у него — обратно вверх
+        const ctl0 = x.ctx.Lampa.Controller.enabled;
+        x.ctx.Lampa.Controller.enabled = () => ({ name: 'full_descr' });
+        const d5 = mkDescr(false); run(d5, 'full_start');
+        x.ctx.Lampa.Controller.enabled = ctl0;
+        t('ревью 2.4.17 #9: «Подробно» последний и без пунктов — вниз некуда, фокус не теряется: обратно вверх', d5.item.emitted.join() === 'down,up');
         const d3 = mkDescr(true); run(d3, 'full_start');
         t('QA7 #2: есть «Жанр / Теги» — фокус на них, спрятанное описание не в наборе пульта', !has(d3.txt, 'selector') && has(d3.tg, 'selector') && d3.item.emitted.length === 0);
         x.body.appendChild(d3.html); x.M.disable();
@@ -6809,6 +6817,17 @@ async function serviceTests() {
             const ti9 = f9.body.querySelector('.full-start-new__title'), big = y.document.createElement('img'); big.naturalWidth = 600; big.naturalHeight = 160; ti9.appendChild(big);
             cap.load({ type: 'load', target: big });
             t('QA8: крупный логотип плагина — как есть', has(ti9, 'bs-sf__logo') && !has(big, 'bs-sf__logo-off'));
+            // ревью 2.4.17 #8: через 1,5 с (кнопки плагинов) спрятанный мелкий логотип не делает название «логотипом» снова
+            const fa = mkFull(y); y.body.appendChild(fa.body);
+            const act0 = y.ctx.Lampa.Activity.active;
+            y.ctx.Lampa.Activity.active = () => ({ activity: { render: () => fa.body } });
+            y.M._onFull({ type: 'complite', body: y.$(fa.body), data: { movie: card(882, { title: 'Мелкий' }) } });
+            const tia = fa.body.querySelector('.full-start-new__title'), sm = y.document.createElement('img'); sm.naturalWidth = 300; sm.naturalHeight = 28; tia.appendChild(sm);
+            cap.load({ type: 'load', target: sm });
+            y.flush();
+            y.ctx.Lampa.Activity.active = act0;
+            t('ревью 2.4.17 #8: мелкий логотип спрятан — через 1,5 с название так и остаётся текстом (без bs-sf__logo)',
+                has(sm, 'bs-sf__logo-off') && !has(tia, 'bs-sf__logo') && !!tia.querySelector('.bs-sf__tname'));
             t('QA8: TMDB — из логотипов одного языка берём самый широкий', y.M._pickLogo([{ iso_639_1: 'ru', file_path: '/a.png', width: 300 }, { iso_639_1: 'ru', file_path: '/b.png', width: 1200 }, { iso_639_1: 'en', file_path: '/c.png', width: 2000 }]) === '/b.png');
             const c8 = y.M._css();
             t('QA8: логотип не растягивается и не левее текста', /\.full-start-new__title img,\.bs-sf__logo img\{[^}]*width:auto;height:auto/.test(c8) &&

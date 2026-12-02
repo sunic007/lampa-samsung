@@ -1031,7 +1031,7 @@ var BSStream = (function () {
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
         // выходили огромными, QA7)
         setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
-            try { if (S.on && onScreen(body)) { buttons(e, m); if (titleEl.find('img').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}
+            try { if (S.on && onScreen(body)) { buttons(e, m); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
         }, 1500);
     }
     /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
@@ -1093,11 +1093,23 @@ var BSStream = (function () {
                     var out = t.apply(this, arguments);
                     if (!r || !S.on) return out;
                     r.find('.selector').each(function () { if (this.offsetWidth || this.offsetHeight) vis = true; });
-                    if (!vis) setTimeout(function () { try { if (fn(item, 'emit')) item.emit(from === 'full_start' ? 'down' : 'up'); } catch (x) { log('подробно:', x && x.message); } }, 0);
+                    // вниз некуда («Подробно» — последний блок) — пульт остался бы на невидимом: тогда обратно (и наоборот)
+                    if (!vis) setTimeout(function () {
+                        try {
+                            if (!fn(item, 'emit')) return;
+                            var dir = from === 'full_start' ? 'down' : 'up';
+                            item.emit(dir);
+                            if (stuck()) item.emit(dir === 'down' ? 'up' : 'down');
+                        } catch (x) { log('подробно:', x && x.message); }
+                    }, 0);
                     return out;
                 };
             }
         });
+    }
+    /** Пульт всё ещё у «Подробно» (ядро не нашло блок в ту сторону). */
+    function stuck() {
+        try { var en = fn(Lampa.Controller, 'enabled') ? Lampa.Controller.enabled() : null; return !!en && en.name === 'full_descr'; } catch (x) { return false; }
     }
     /** Карточка, с которой сняли раскладку (выключали «Стрим»), снова на экране — оформить заново. */
     function refull(o) {
