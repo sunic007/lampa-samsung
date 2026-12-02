@@ -1426,6 +1426,15 @@ async function streamRail(width) {
         R.rail = items;
         if (items[0] !== 'Sunic Apps') fail(name + ': первый пункт полосы не «Sunic Apps» (' + items.slice(0, 3).join(', ') + ')');
         if (items.indexOf('Профиль') >= 0) fail(name + ': на полосе остался «Профиль»');
+        // «Турецкие сериалы» (владелец 2026-12-02) — сразу после «Сериалов»; все подписи открытой полосы помещаются целиком
+        const ti = items.indexOf('Турецкие сериалы');
+        if (ti < 0 || items[ti - 1] !== 'Сериалы') fail(name + ': «Турецкие сериалы» не сразу после «Сериалов» (' + items.join(', ') + ')');
+        R.cut = await page.evaluate(() => [...document.querySelectorAll('.menu .menu__item')].filter(e => e.offsetParent).map(e => {
+            const t = e.querySelector('.menu__text'); if (!t) return null;
+            const r = t.getBoundingClientRect(), m = (e.closest('.menu') || e).getBoundingClientRect();
+            return { t: t.textContent.trim(), cut: t.scrollWidth > t.clientWidth + 1 || r.right > m.right + 1 || r.right > innerWidth };
+        }).filter(x => x && x.cut).map(x => x.t));
+        if (R.cut.length) fail(name + ': подписи полосы не помещаются: ' + R.cut.join(', '));
         await shot('rail');
         if (o.act !== 'bs_stream_apps') { fail(name + ': пультом не дойти до «Sunic Apps» на полосе (' + JSON.stringify(o) + ')'); return; }
         o = await key('Enter', 1200);

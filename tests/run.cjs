@@ -6078,7 +6078,7 @@ async function serviceTests() {
     const acts = s.list.children.map(x => x.getAttribute('data-action'));
     t('стрим: полоса — свои пункты (Sunic Apps, Поиск, Новое и популярное, Мой список, Продолжить, Ещё) + пункты Lampa, по порядку',
         ['bs_stream_apps', 'bs_stream_search', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont', 'bs_stream_more'].every(a => acts.indexOf(a) >= 0) &&
-        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-9') && has(li(s, 'bs_stream_apps'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
+        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-10') && has(li(s, 'bs_stream_apps'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
     s.M.start(); s.Y.apply('stream'); s.flush();
     t('стрим: повторный запуск — пункты полосы не дублируются', s.calls.addButton.length === 6);
     s.Y.apply('lampa');
@@ -6088,6 +6088,41 @@ async function serviceTests() {
         !s.list.children.some(x => /^bs_stream_/.test(x.getAttribute('data-action') || '') || has(x, 'bs-sn')));
     let a2 = mkStream({ net, store: { bs_home_style: 'stream' }, always: true }); a2.tick(); a2.Y.start(); a2.Y.apply('lampa');
     t('стрим: у человека «Всегда показывать левое меню» — menu--always остаётся', has(a2.body, 'menu--always'));
+    // 2.4.19 (владелец 2026-12-02): «Турецкие сериалы» на полосе — сразу после «Сериалов», пункт меню bsmenu.js (его настройка
+    // «Sunic Apps → Интерфейс» прячет и на полосе); значок на полосе — нейтральный (без полумесяца со звездой), вне «Стрима» — прежний
+    {
+        const CRES = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a9 9 0 1 0 6.4 15.4"/></svg>';
+        const mkT = withTurk => {
+            const x = mkStream({ net, store: { bs_home_style: 'stream' } });
+            let tli = null, ico = null;
+            if (withTurk) {
+                tli = new El('li'); tli.className = 'menu__item selector'; tli.setAttribute('data-action', 'bs_turk');
+                ico = new El('div'); ico.className = 'menu__ico'; ico.innerHTML = CRES; tli.appendChild(ico);
+                x.list.insertBefore(tli, x.list.children[3]);
+            }
+            x.tick(); x.Y.start(); x.M.start();
+            return { x, tli, ico };
+        };
+        const T1 = mkT(true), x1 = T1.x;
+        t('полоса: «Турецкие сериалы» — сразу после «Сериалов» (bs-sn-4), «Настройки» — последними (bs-sn-10)',
+            has(li(x1, 'tv'), 'bs-sn-3') && has(T1.tli, 'bs-sn') && has(T1.tli, 'bs-sn-4') && has(li(x1, 'movie'), 'bs-sn-5') && has(li(x1, 'settings'), 'bs-sn-10'));
+        t('полоса: «Турецкие сериалы» — пункт bsmenu.js (свой второй не добавляем), значок нейтральный, без полумесяца',
+            x1.calls.addButton.indexOf('Турецкие сериалы') < 0 && /<svg/.test(T1.ico.innerHTML) && T1.ico.innerHTML !== CRES && !/M10\.5 3a9/.test(T1.ico.innerHTML));
+        t('полоса: порядок «Турецких сериалов» — CSS order 4', /\.bs-sn-4\{[^}]*order:4\}/.test(x1.M._css()));
+        x1.M._onActivity({ type: 'start', component: 'bs_turk', object: { component: 'bs_turk' } });
+        const onTurk = has(T1.tli, 'bs-sn--on') && !has(li(x1, 'tv'), 'bs-sn--on');
+        x1.M._onActivity({ type: 'start', component: 'bs_turk_grid', object: { component: 'bs_turk_grid' } });
+        t('полоса: на экране и в сетке «Турецких сериалов» отмечен их пункт', onTurk && has(T1.tli, 'bs-sn--on'));
+        x1.Y.apply('lampa');
+        t('«Стрим» выключили — у пункта «Турецкие сериалы» прежний значок и нет классов полосы', T1.ico.innerHTML === CRES && !has(T1.tli, 'bs-sn') && !!li(x1, 'bs_turk'));
+        const T2 = mkT(false), x2 = T2.x;
+        t('полоса: пункт «Турецкие сериалы» выключен в «Sunic Apps → Интерфейс» (его нет в меню) — на полосе его тоже нет',
+            !li(x2, 'bs_turk') && x2.calls.addButton.indexOf('Турецкие сериалы') < 0 && has(li(x2, 'settings'), 'bs-sn-10'));
+        // включили пункт, пока «Стрим» на экране: полоса подхватывает его на следующем экране
+        const tl3 = new El('li'); tl3.className = 'menu__item selector'; tl3.setAttribute('data-action', 'bs_turk'); x2.list.appendChild(tl3);
+        x2.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
+        t('полоса: пункт «Турецкие сериалы» включили позже — на полосе со следующего экрана', has(tl3, 'bs-sn-4'));
+    }
     a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
     t('стрим → «Кинозал»: стрим выключен, Кинозал включён', !a2.M.on() && a2.Y._state.on && has(a2.body, 'bs-style-kinozal') && !has(a2.body, 'bs-stream'));
     const late = mkStream({ net, store: { bs_home_style: 'stream' }, appready: false }); late.tick();

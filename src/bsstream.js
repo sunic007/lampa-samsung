@@ -5,7 +5,7 @@
  *
  *  Что видит человек:
  *   — слева узкая полоса значков (меню Lampa в виде полосы): Sunic Apps (наш раздел настроек; в нём первым — «Профиль»
- *     Lampa), Поиск, Главная, Сериалы, Фильмы, Новое и популярное, Мой список, Продолжить просмотр, Ещё (всё меню
+ *     Lampa), Поиск, Главная, Сериалы, Турецкие сериалы (пункт bsmenu.js, если включён), Фильмы, Новое и популярное, Мой список, Продолжить просмотр, Ещё (всё меню
  *     Lampa), Настройки. Фокус на полосе — она раскрывается с подписями
  *     и тёмным градиентом поверх экрана; вправо — обратно;
  *   — главная: большая афиша на весь экран (кадр, логотип названия из TMDB, «ТОП 10 · № N среди фильмов сегодня»,
@@ -222,7 +222,7 @@ var BSStream = (function () {
         try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; } catch (e) {}
         unFull();
         unCategory();
-        try { $('.menu [data-action^="bs_stream_"]').remove(); $('.menu .bs-sn').removeClass('bs-sn bs-sn--on ' + snClasses()); } catch (e) {}
+        try { unrailIcons(); $('.menu [data-action^="bs_stream_"]').remove(); $('.menu .bs-sn').removeClass('bs-sn bs-sn--on ' + snClasses()); } catch (e) {}
         bodyClass('bs-stream', false);
         bodyClass('bs-stream-lite', false);
         bodyClass('bs-stream-home', false);
@@ -259,13 +259,17 @@ var BSStream = (function () {
         film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>',
         eps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
         clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
-        mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>'
+        mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+        // «Турецкие сериалы» на полосе: просто телевизор — без флагов и символов (в меню Lampa у пункта свой значок, bsmenu.js)
+        turk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 3l4 4 4-4"/></svg>'
     };
-    // порядок полосы: [data-action, свой пункт: название, значок, действие]
+    // порядок полосы: [data-action, свой пункт: название, значок, действие]; без названия, но со значком — пункт другого
+    // модуля со своим значком на полосе (bs_turk — «Турецкие сериалы» из bsmenu.js, владелец 2026-12-02: сразу после
+    // «Сериалов»; пункт выключен в «Sunic Apps → Интерфейс» — его нет в меню, нет и на полосе)
     var RAIL = [
         ['bs_stream_apps', 'Sunic Apps', 'apps', function () { openApps(); }],
         ['bs_stream_search', T.search, 'search', function () { openSearch(); }],
-        ['main'], ['tv'], ['movie'],
+        ['main'], ['tv'], ['bs_turk', '', 'turk'], ['movie'],
         ['bs_stream_np', T.np, 'np', function () { openNp(); }],
         ['bs_stream_list', T.list, 'list', function () { openList(); }],
         ['bs_stream_cont', T.cont, 'cont', function () { openCont(); }],
@@ -284,8 +288,24 @@ var BSStream = (function () {
                 have = M.addButton(ICONS[r[2]], r[1], r[3]);
                 if (have && have.attr) have.attr('data-action', r[0]);
             }
-            if (have && have.length) have.addClass('bs-sn bs-sn-' + i);
+            if (have && have.length) {
+                have.addClass('bs-sn bs-sn-' + i);
+                if (!r[1] && r[2]) railIcon(have[0], ICONS[r[2]]);
+            }
         }
+    }
+    /** Значок чужого пункта на полосе — свой; прежний вернёт unrailIcons(), когда «Стрим» выключат. */
+    function railIcon(el, svg) {
+        var ico = el && fn(el, 'querySelector') ? el.querySelector('.menu__ico') : null;
+        if (!ico || typeof ico.bsIco === 'string') return;
+        ico.bsIco = ico.innerHTML;
+        ico.innerHTML = svg;
+    }
+    function unrailIcons() {
+        $('.menu .bs-sn').each(function () {
+            var ico = fn(this, 'querySelector') ? this.querySelector('.menu__ico') : null;
+            if (ico && typeof ico.bsIco === 'string') { ico.innerHTML = ico.bsIco; ico.bsIco = null; }
+        });
     }
     /** Полоса видна всегда (класс menu--always — как настройка Lampa «Всегда показывать левое меню»; саму настройку не
      *  трогаем). Только на ТВ-экране: на телефоне меню Lampa — своё окно, а без полосы нужны и шапка Lampa, и всё меню
@@ -371,6 +391,7 @@ var BSStream = (function () {
             else if (o.component === 'favorite' && o.type === 'book') a = 'bs_stream_list';
             else if (o.component === 'bs_continue') a = 'bs_stream_cont';
             else if (o.component === C_SEARCH) a = 'bs_stream_search';
+            else if (o.component === 'bs_turk' || o.component === 'bs_turk_grid') a = 'bs_turk';
         }
         try { $('.menu .bs-sn--on').removeClass('bs-sn--on'); if (a) $('.menu .menu__item[data-action="' + a + '"]').addClass('bs-sn--on'); } catch (e) {}
     }
@@ -476,7 +497,7 @@ var BSStream = (function () {
             if (cat) step('заголовок', function () { catTitle(o); });
             if (page && page !== 'bare') step('заголовок', function () { pageTitle(o, c); });
             step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
-            step('полоса', function () { railMark(o); });
+            step('полоса', function () { railItems(); railMark(o); });
         }
     }
 
