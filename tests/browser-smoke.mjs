@@ -587,6 +587,50 @@ async function streamQa(width) {
         await shot('movie');
         qa.contrast = { more: await contrast('.bs-sf__more'), descr: await contrast('.bs-sf__descr'), meta: await contrast('.bs-sf__meta') };
         Object.keys(qa.contrast).forEach(k => { if (qa.contrast[k] !== null && qa.contrast[k] < 4.5) fail(name + ' #6: текст карточки (' + k + ') плохо читается: контраст ' + qa.contrast[k] + ':1'); });
+        // карточка по макету (владелец 2026-12-02): «Смотреть» с подписью и без фокуса (было: один значок Z), кнопки 52 px при
+        // 1280×720, «Подробно» Lampa не на первом экране, внизу «Похожее» — пультом вниз, ОК открывает, Назад — обратно
+        const card1 = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), w = a.querySelector('.full-start-new__buttons .bs-watch, .full-start-new__buttons .button--priority');
+            const sim = a.querySelector('.bs-sf__sim'), d = a.querySelector('.full-descr'), t = a.querySelector('.bs-sf__tile');
+            const r = w ? w.getBoundingClientRect() : null, tr = t ? t.getBoundingClientRect() : null;
+            return { id: (Lampa.Activity.active().card || {}).id || Lampa.Activity.active().id, watch: w ? (getComputedStyle(w, '::after').content || '') + '|' + [...w.querySelectorAll('span')].filter(x => x.offsetParent).length : null,
+                h: r ? Math.round(r.height) : 0, sim: sim ? sim.querySelectorAll('.bs-sf__tile').length : 0, simBottom: sim ? Math.round(sim.getBoundingClientRect().bottom) : 0,
+                tile: tr ? { w: Math.round(tr.width), h: Math.round(tr.height) } : null, descrTop: d ? Math.round(d.getBoundingClientRect().top) : null, foc: (a.querySelector('.selector.focus') || {}).className || '' };
+        });
+        qa.card = card1;
+        if (card1.watch === null) report.warnings.push(name + ': на карточке нет «Смотреть» Sunic Apps (источники не ответили?) — подпись не проверена');
+        else {
+            if (!/Смотреть/.test(card1.watch)) fail(name + ': главная кнопка карточки без подписи «Смотреть» (' + card1.watch + ')');
+            if (/bs-watch|button--priority/.test(card1.foc)) { await key('ArrowRight', 500); }
+            const unf = await page.evaluate(() => { const w = document.querySelector('.activity--active .full-start-new__buttons .bs-watch, .activity--active .full-start-new__buttons .button--priority');
+                return w && !w.classList.contains('focus') ? getComputedStyle(w, '::after').content : 'focus'; });
+            if (unf !== 'focus' && !/Смотреть/.test(unf)) fail(name + ': «Смотреть» без фокуса — без подписи (только значок)');
+        }
+        const want = 52 * width / 1280;
+        if (card1.h && Math.abs(card1.h - want) > want * 0.12) fail(name + ': высота кнопок карточки ' + card1.h + ' px (макет: ' + Math.round(want) + ')');
+        if (card1.descrTop !== null && card1.descrTop < height - 4) fail(name + ': «Подробно» Lampa на первом экране карточки (верх ' + card1.descrTop + ' px)');
+        if (!card1.sim) report.warnings.push(name + ': у карточки нет «Похожего» (TMDB?) — не проверено');
+        else {
+            if (card1.simBottom > height || card1.simBottom < height * 0.85) fail(name + ': «Похожее» не внизу первого экрана (низ ' + card1.simBottom + ' px)');
+            if (!card1.tile || Math.abs(card1.tile.w / card1.tile.h - 16 / 9) > 0.08) fail(name + ': «Похожее» — не кадры 16:9 (' + JSON.stringify(card1.tile) + ')');
+            for (let i = 0; i < 3 && !/bs-sf__tile/.test(o.cls); i++) o = await key('ArrowDown', 700);
+            await shot('movie-similar');
+            if (!/bs-sf__tile/.test(o.cls)) fail(name + ': вниз с кнопок карточки — не на «Похожее» (' + o.ctrl + ', ' + o.cls.slice(0, 40) + ')');
+            else {
+                o = await key('ArrowRight', 600);
+                const vis = await page.evaluate(() => { const f = document.querySelector('.activity--active .bs-sf__tile.focus'); if (!f) return null; const r = f.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; });
+                if (vis === false) fail(name + ': плитка «Похожего» в фокусе за краем экрана');
+                await key('Enter', 6000);
+                const other = await page.evaluate(() => ({ comp: (Lampa.Activity.active() || {}).component, id: (Lampa.Activity.active().card || {}).id || Lampa.Activity.active().id, sf: !!document.querySelector('.activity--active .bs-sf') }));
+                qa.similarOpen = other;
+                if (other.comp !== 'full' || other.id === card1.id) fail(name + ': ОК на «Похожем» не открыл другую карточку (' + JSON.stringify(other) + ')');
+                else if (!other.sf) fail(name + ': карточка из «Похожего» — не в виде «Стрима»');
+                o = await key('Escape', 2500);
+                const backId = await page.evaluate(() => (Lampa.Activity.active().card || {}).id || Lampa.Activity.active().id);
+                if (backId !== card1.id || o.comp !== 'full') fail(name + ': Назад с карточки из «Похожего» — не на прежнюю карточку (' + o.comp + ')');
+                else if (!/bs-sf__tile/.test(o.cls)) fail(name + ': Назад с карточки из «Похожего» — фокус не на той плитке («' + o.text + '»)');
+            }
+        }
         await key('Escape', 2500);
 
         // #8 полоса: подписи целиком; #1 «Настройки» → Назад закрывает
@@ -759,6 +803,57 @@ async function streamQa(width) {
             if (!cont.ph) fail(name + ' N1: «Продолжить просмотр» — у карточки без постера нет заглушки');
             if (cont.focusTop !== null && cont.focusTop < 0) fail(name + ' N1: карточка в фокусе уходит за верх экрана');
         }
+
+        // Владелец 2026-12-02 (Tizen 6.5): главная — «Стрим», а карточка и другие экраны — как в Lampa. Ошибка одного шага
+        // обработчика экранов выключала «Стрим» целиком. Ломаем шаги: «Новое и популярное» не оформляется, Layer.update ядра
+        // бросает — карточка, полоса, «Фильмы» и поиск всё равно в виде «Стрима», в журнале — «BS stream <шаг>: …».
+        const logs = [];
+        const onLog = m => { const t = m.text(); if (/BS stream/.test(t)) logs.push(t); };
+        page.on('console', onLog);
+        await page.evaluate(() => {
+            window.__qaLayer = Lampa.Layer.update;
+            // бросает только нашему модулю: сама Lampa зовёт Layer.update на каждом переходе
+            Lampa.Layer.update = function () { if (/bsstream\.js/.test(String(new Error().stack))) throw new Error('qa layer'); return window.__qaLayer.apply(this, arguments); };
+            BSStream._onActivity({ type: 'init', component: 'main', object: { source: 'bs_stream_np', activity: { component: { html: document.createElement('div'), scroll: { minus() {} }, use() { throw new Error('qa np'); } } } } });
+        });
+        await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 157336, method: 'movie', card: { id: 157336, title: 'Интерстеллар', source: 'tmdb' }, source: 'tmdb' }));
+        await page.waitForTimeout(8000);
+        const res = await page.evaluate(() => ({ on: BSStream.on(), sf: !!document.querySelector('.activity--active .bs-sf'), rail: document.body.classList.contains('bs-stream-rail'),
+            head: getComputedStyle(document.querySelector('.head')).display, full: !!document.querySelector('.activity--active .full-start-new') }));
+        qa.resilience = res;
+        await shot('resilience-card');
+        if (!res.on || !res.rail) fail(name + ': ошибка шага (Layer.update, «Новое и популярное») выключила «Стрим» целиком (' + JSON.stringify(res) + ')');
+        else if (!res.full) report.warnings.push(name + ': устойчивость — карточка не открылась (TMDB?) — не проверено');
+        else if (!res.sf || res.head !== 'none') fail(name + ': после ошибки шага карточка как в Lampa (' + JSON.stringify(res) + ')');
+        if (!logs.some(l => /BS stream\]? главная:/.test(l)) || !logs.some(l => /BS stream\]? слой:.*qa layer/.test(l))) fail(name + ': упавший шаг не в журнале «BS stream <шаг>: …» (' + logs.slice(0, 4).join(' / ') + ')');
+        // «Фильмы» с полосы — вид «Стрима»: без шапки, кадры 16:9, свой заголовок
+        await page.evaluate(() => { const m = document.querySelector('.menu [data-action="movie"]'); if (m) Lampa.Utils.trigger(m, 'hover:enter'); });
+        await page.waitForTimeout(6000);
+        const cat = await page.evaluate(() => { const a = document.querySelector('.activity--active'), b = a && a.querySelector('.activity__body');
+            return { comp: (Lampa.Activity.active() || {}).component, cls: document.body.classList.contains('bs-stream-cat'), head: getComputedStyle(document.querySelector('.head')).display,
+                wide: a ? a.querySelectorAll('.card--wide').length : 0, cards: a ? a.querySelectorAll('.card').length : 0, title: b ? getComputedStyle(b, '::before').content : '' }; });
+        qa.category = cat;
+        qa.railCat = await railDark();
+        await shot('category');
+        if (cat.comp !== 'category') report.warnings.push(name + ': «Фильмы» с полосы не открылись (' + cat.comp + ') — не проверено');
+        else {
+            if (!cat.cls || cat.head !== 'none') fail(name + ': «Фильмы» с полосы — с шапкой Lampa (' + JSON.stringify(cat) + ')');
+            if (!/Фильмы/.test(cat.title)) fail(name + ': «Фильмы» — нет своего заголовка (' + cat.title + ')');
+            if (cat.cards && cat.wide < cat.cards * 0.5) fail(name + ': «Фильмы» — постеры, а не кадры 16:9 (' + cat.wide + ' из ' + cat.cards + ')');
+            if (qa.railCat > 40) fail(name + ': «Фильмы» — светлый фон Lampa в полосе (яркость ' + qa.railCat + ')');
+        }
+        // поиск Lampa из меню («Ещё» → «Поиск», если он там есть) или значком шапки — экран поиска «Стрима», а не поиск Lampa
+        const how = await page.evaluate(() => { const m = document.querySelector('.menu [data-action="search"]') || document.querySelector('.head .open--search');
+            if (!m) return ''; Lampa.Utils.trigger(m, 'hover:enter'); return m.className; });
+        await page.waitForTimeout(3000);
+        const ms = await page.evaluate(() => ({ comp: (Lampa.Activity.active() || {}).component, lampa: document.body.classList.contains('search--open') }));
+        ms.item = how;
+        qa.menuSearch = ms;
+        if (!ms.item) report.warnings.push(name + ': ни «Поиска» в меню Lampa, ни значка поиска в шапке — не проверено');
+        else if (ms.comp !== 'bs_stream_search' || ms.lampa) fail(name + ': «Поиск» из меню Lampa открыл поиск Lampa, а не «Стрима» (' + JSON.stringify(ms) + ')');
+        await page.evaluate(() => { Lampa.Layer.update = window.__qaLayer; });
+        page.off('console', onLog);
+        await key('Escape', 1500);
 
         // ревью #2: «Эпизоды» → ОК на 2-й серии 2-го сезона — источник открывается на сезоне 2 и сам включает серию 2
         // (последним: дальше может пойти видео)

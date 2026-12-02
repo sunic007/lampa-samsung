@@ -6117,8 +6117,10 @@ async function serviceTests() {
     const before = s.calls.toggles.length;
     s.M._onToggle({ name: 'head' }); s.flush();
     t('главная без шапки Lampa: вверх с края в шапку — фокус остаётся, где был', has(s.body, 'bs-stream-nohead') && s.calls.toggles.slice(before).join() === 'items_line');
+    s.M._onActivity({ type: 'start', component: 'actor', object: { component: 'actor' } });
+    t('другие экраны (актёр) — шапка Lampa на месте', !has(s.body, 'bs-stream-nohead'));
     s.M._onActivity({ type: 'start', component: 'category', object: { component: 'category', url: 'movie' } });
-    t('другие экраны — шапка Lampa на месте, в полосе отмечены «Фильмы»', !has(s.body, 'bs-stream-nohead') && has(li(s, 'movie'), 'bs-sn--on') && !has(li(s, 'main'), 'bs-sn--on'));
+    t('«Фильмы» с полосы — без шапки (вид «Стрима»), в полосе отмечены «Фильмы»', has(s.body, 'bs-stream-nohead') && has(li(s, 'movie'), 'bs-sn--on') && !has(li(s, 'main'), 'bs-sn--on'));
 
     // 5. Главная: модуль один раз, афиша — № 1 топа, ряды, фокус → афиша, вверх/назад
     s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
@@ -6663,6 +6665,104 @@ async function serviceTests() {
         const stub = { _homeContinue: skip => [card(7), card(8)].filter(c => !(skip || {})[c.id]), _homeNews: () => [card(7)], _load: () => [] };
         const ids = st => { const x = mkStream({ net, store: Object.assign({ bs_home_style: 'stream' }, st), cont: stub }); x.tick(); x.Y.start(); return x.M._contCards().map(c => c.id).join(); };
         t('ревью #16: с рядами bscontinue сериал с новой серией — только в «Новых сериях»', ids({ bs_home_rows: 'true' }) === '8' && ids({}) === '7,8');
+    }
+
+    // Владелец 2026-12-02 (Tizen 6.5): главная — «Стрим», а карточка, поиск и другие экраны — как в Lampa. Любая ошибка в
+    // обработчике экранов выключала «Стрим» целиком до перезапуска. Теперь упавший шаг — только журнал «BS stream <шаг>: …».
+    {
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } }); x.tick(); x.Y.start(); x.flush();
+        const logs = []; x.ctx.console = { log: (...a) => logs.push(a.join(' ')) };
+        const home = mkComp();
+        x.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: home } } });
+        x.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
+        // «Новое и популярное»: у главной ядра нет scroll.minus (оформить не выйдет)
+        const np = mkComp(); np.scroll = { render: np.scroll.render };
+        x.M._onActivity({ type: 'init', component: 'main', object: { source: 'bs_stream_np', activity: { component: np } } });
+        // шаг экрана падает: Layer.update ядра бросает
+        x.ctx.Lampa.Layer.update = () => { throw new Error('qa layer'); };
+        x.M._onActivity({ type: 'start', component: 'full', object: { component: 'full' } });
+        const fp1 = mkFull(x);
+        x.M._onFull({ type: 'complite', body: x.$(fp1.body), data: { movie: card(560) } });
+        t('устойчивость: «Новое и популярное» не оформилось и Layer.update падает — «Стрим» включён, карточка в его виде',
+            x.M.on() && !x.M._state.failed && has(fp1.body, 'bs-sf') && has(x.body, 'bs-stream') && has(x.body, 'bs-stream-rail') && has(x.body, 'bs-stream-nohead'));
+        t('устойчивость: упавший шаг — в журнале «BS stream <шаг>: …» (видно в «Сообщить о проблеме»)',
+            logs.some(l => /^BS stream главная: /.test(l)) && logs.some(l => /^BS stream слой: qa layer/.test(l)) && !logs.some(l => /вид Lampa/.test(l)));
+        x.M._onActivity({ type: 'start', component: 'favorite', object: { component: 'favorite', type: 'book', bs_stream: 1 } });
+        t('устойчивость: после ошибки следующие экраны тоже в виде «Стрима» (полоса отмечена)', has(x.body, 'bs-stream-list') && has(li(x, 'bs_stream_list'), 'bs-sn--on'));
+        let thrown = null;
+        try { x.M._state.toggleFollow({ name: 'full_start' }); x.ctx.Lampa.Activity.active = () => { throw new Error('qa active'); }; x.M._state.toggleFollow({ name: 'full_start' }); } catch (e) { thrown = e; }
+        t('устойчивость: ошибка в слушателе пульта не уходит в Controller ядра', !thrown && x.M.on());
+        // домашняя главная не оформилась — по-прежнему весь вид Lampa (и это в журнале)
+        const y = mkStream({ net, store: { bs_home_style: 'stream' } }); y.tick(); y.Y.start(); y.flush();
+        const ylog = []; y.ctx.console = { log: (...a) => ylog.push(a.join(' ')) };
+        y.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: { html: {} } } } });
+        t('устойчивость: домашняя главная не оформилась — вид Lampa, журнал «BS stream вид Lampa: главная: …»', !y.M.on() && ylog.some(l => /^BS stream вид Lampa: главная: /.test(l)));
+    }
+
+    // Карточка по макету (Stream-Movie): «Похожее» внизу первого экрана, качество, строка сериала, «Смотреть» всегда с подписью
+    {
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } }); x.tick(); x.Y.start(); x.flush();
+        const fp2 = mkFull(x); x.body.appendChild(fp2.body);
+        const rec = { results: many(800, 15) }, sim = { results: many(900, 4) };
+        x.M._onFull({ type: 'complite', body: x.$(fp2.body), data: { movie: card(570, { release_quality: 'WEB-DL 2160p' }), recomend: rec, simular: sim } });
+        const tiles = fp2.body.querySelectorAll('.bs-sf__tile'), simBox = fp2.body.querySelector('.bs-sf__sim');
+        t('карточка: «Похожее» — до 12 кадров 16:9 из рекомендаций, внутри .full-start-new (в наборе пульта кнопок)',
+            !!simBox && simBox.parentNode === fp2.body.querySelector('.full-start-new') && tiles.length === 12 && /Похожее/.test(simBox.querySelector('.bs-sf__simtitle').textContent) &&
+            /w300\/b800\.jpg/.test(tiles[0].style.backgroundImage) && has(tiles[0], 'selector') && tiles[0].querySelector('.bs-sf__tilename').textContent === 'Фильм 800');
+        x.$(tiles[1]).trigger('hover:enter');
+        const op = x.calls.push.slice(-1)[0] || {};
+        t('карточка: ОК на «Похожем» — открывает ту карточку', op.component === 'full' && op.id === 801);
+        t('карточка: качество с карточки Lampa — «4K»', /4K/.test(fp2.body.querySelector('.bs-sf__meta').textContent) && !/WEB-DL/.test(fp2.body.querySelector('.bs-sf__meta').textContent));
+        t('карточка: ряды Lampa ниже («Рекомендации», «Похожие») — кадры 16:9', rec.bs_wide === true && sim.bs_wide === true);
+        const fp3 = mkFull(x);
+        x.M._onFull({ type: 'complite', body: x.$(fp3.body), data: { movie: { id: 1400, name: 'Сериал', first_air_date: '2019-05-01', number_of_seasons: 3, vote_average: 8 } } });
+        t('сериал: строка «N сезонов · год · возраст»; без данных «Похожего» его нет', /^80% рейтинг3 сезона2019/.test(fp3.body.querySelector('.bs-sf__meta').textContent) && !fp3.body.querySelector('.bs-sf__sim'));
+        const cssF = x.M._css();
+        t('карточка: главная кнопка всегда «Смотреть» (Lampa прячет подписи без фокуса — был один значок Z)',
+            /\.full-start__button\.bs-watch:after,[^{]*\.button--priority:after\{content:"Смотреть"/.test(cssF) && /\.full-start__button\.bs-watch>span,[^{]*\{display:none\}/.test(cssF));
+        t('карточка: кнопки 52 px при 1280×720 (2,95em × 1,15em), первый экран на всю высоту, «Похожее» прижато к низу',
+            /\.bs-sf \.full-start__button,\.bs-sf-btn\{[^}]*height:2\.95em[^}]*font-size:1\.15em/.test(cssF) && /\.bs-sf \.full-start-new\{[^}]*min-height:44em;min-height:-webkit-calc\(100vh/.test(cssF) &&
+            /\.bs-sf__sim\{position:absolute;[^}]*bottom:/.test(cssF));
+        t('карточка: затемнение слева плотное (#000 → .92 на 35%), снизу — чёрное под «Похожим»', /\.bs-sf:after\{[^}]*linear-gradient\(90deg,#000 0%,rgba\(0,0,0,\.92\) 35%/.test(cssF) &&
+            /\.bs-sf:after\{[^}]*linear-gradient\(0deg,#000 0%,rgba\(0,0,0,\.92\) 22%/.test(cssF));
+        x.M.disable();
+        t('карточка: выключили «Стрим» — «Похожего» нет', !fp2.body.querySelector('.bs-sf__sim') && !has(fp2.body, 'bs-sf'));
+    }
+
+    // «Фильмы» / «Сериалы» с полосы (экран Lampa 'category') — вид «Стрима»: кадры 16:9, без шапки, свой заголовок
+    {
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } }); x.tick(); x.Y.start(); x.flush();
+        const cat = mkComp(), body0 = x.document.createElement('div'), act0 = x.document.createElement('div');
+        act0.className = 'activity'; body0.className = 'activity__body'; act0.appendChild(body0);
+        const o = { component: 'category', url: 'movie', title: 'Фильмы - CUB', activity: { component: cat, render: () => x.$(act0) } };
+        x.M._onActivity({ type: 'init', component: 'category', object: o });
+        x.M._onActivity({ type: 'init', component: 'category', object: o });
+        const line = { results: many(700, 8) }, item = { params: { items: { view: 9 } } };
+        cat.mods[0].onInstance(item, line);
+        x.M._onActivity({ type: 'start', component: 'category', object: o });
+        t('категория: один модуль, ряды — кадры 16:9 (стиль wide), не больше 7 в ряд', cat.mods.length === 1 && line.bs_wide === true &&
+            line.results.every(c => c.params.style.name === 'wide') && item.params.items.view === 7 && has(cat.html, 'bs-sh'));
+        t('категория: без шапки Lampa, заголовок «Фильмы» (без « - CUB»), в полосе отмечены «Фильмы»', has(x.body, 'bs-stream-cat') && has(x.body, 'bs-stream-nohead') &&
+            body0.getAttribute('data-bs-title') === 'Фильмы' && has(li(x, 'movie'), 'bs-sn--on'));
+        const cssC = x.M._css();
+        t('категория: тёмный фон и заголовок из data-bs-title', /body\.bs-stream-rail\.bs-stream-cat [^{]*\.activity__body:before\{content:attr\(data-bs-title\)/.test(cssC));
+        x.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
+        t('категория: ушли — класс снят', !has(x.body, 'bs-stream-cat'));
+    }
+
+    // Поиск Lampa из всего меню («Ещё» → «Поиск») — экран поиска «Стрима»; на телефоне — как в Lampa
+    {
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } }); x.tick(); x.Y.start(); x.flush();
+        const menuFn = () => x.calls.follow.indexOf('menu') >= 0;
+        let ab = 0;
+        x.M._state.menuFollow({ type: 'action', action: 'search', abort: () => ab++ });
+        const pushed = x.calls.push.slice(-1)[0] || {};
+        t('поиск из меню Lampa: пункт отменён (abort), открыт свой экран поиска', menuFn() && ab === 1 && pushed.component === 'bs_stream_search');
+        x.M._state.menuFollow({ type: 'action', action: 'movie', abort: () => ab++ });
+        t('поиск из меню Lampa: другие пункты — как были', ab === 1);
+        const ph = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Platform: { screen: () => false } } }); ph.tick(); ph.Y.start(); ph.flush();
+        let ab2 = 0; ph.M._state.menuFollow({ type: 'action', action: 'search', abort: () => ab2++ });
+        t('поиск из меню Lampa: телефон (без полосы) — поиск Lampa', ab2 === 0);
     }
 }
 /* ---- loader.js / update.js: модуль «Стиль главной» на месте ---- */

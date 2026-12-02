@@ -14,13 +14,16 @@
  *     «Новинки», дальше ряды самой Lampa в том же виде (и «Огонь!», «Топ 100», подборки; как в Lampa — только ряды со своими
  *     карточками: «Shots», актёры). Постер не загрузился — заглушка с названием. Назад с рядов — на афишу, с афиши — как в
  *     Lampa (выход);
- *   — карточка фильма: кадр на весь экран, логотип, строка «рейтинг · год · возраст · длительность», описание, в ролях и
- *     жанр, кнопки «Смотреть» (та же кнопка Lampa / Sunic Apps — не заменяем), «Трейлер», «Источник и озвучка»,
- *     «Мой список» (закладка Lampa), «Нравится»; у сериала — «Эпизоды»: сезоны слева, серии справа (кадр, описание,
- *     длительность, полоса просмотра и «просмотрено» / «продолжить» / «новая» / «выйдет …»);
+ *   — карточка фильма: кадр на весь экран с плотным затемнением слева и снизу, логотип, строка «рейтинг · год · возраст ·
+ *     длительность · 4K/HD» (у сериала «N сезонов · год · возраст»), описание, в ролях и жанр, кнопки «Смотреть» (та же
+ *     кнопка Lampa / Sunic Apps — не заменяем, подпись всегда «Смотреть»), «Трейлер», «Источник и озвучка», «Мой список»
+ *     (закладка Lampa), «Нравится»; внизу первого экрана — «Похожее» (кадры 16:9 из рекомендаций, что Lampa уже
+ *     загрузила); «Подробно» и ряды Lampa — ниже, ряды тоже кадрами. У сериала — «Эпизоды»: сезоны слева, серии справа
+ *     (кадр, описание, длительность, полоса просмотра и «просмотрено» / «продолжить» / «новая» / «выйдет …»);
+ *   — «Фильмы» и «Сериалы» с полосы — экраны Lampa без шапки, со своим заголовком, ряды кадрами 16:9;
  *   — «Поиск»: клавиатура слева (русские буквы, цифры, ABC, пробел, стереть; голос — если устройство умеет), результаты
  *     справа (поиск TMDB: Lampa.Api.search ищет там, какой бы источник ни был выбран), «Во всех источниках» — обычный
- *     поиск Lampa со всеми источниками;
+ *     поиск Lampa со всеми источниками; «Поиск» из всего меню Lampa («Ещё») и значок поиска шапки ведут сюда же;
  *   — «Мой список» — закладки Lampa (без шапки Lampa, свой заголовок); «Новое и популярное» — «Скоро» (с датами), «Все
  *     смотрят», топ 10 сериалов и фильмов.
  *  Плеер, экраны источников и настройки — как были.
@@ -35,7 +38,8 @@
  *   — карточка фильма — событие Lampa 'full': класс и порядок кнопок через CSS, свои кнопки рядом с родными;
  *   — пульт — Lampa.Controller и Navigator. Анимации — только transform и opacity, без blur и backdrop-filter; кадр —
  *     одна загрузка через 300 мс после остановки фокуса; нет setInterval и MutationObserver.
- *  Что-то из API ядра пропало или упало — журнал и обычный вид Lampa до перезапуска.
+ *  Нет нужного API ядра (или не вышло оформить домашнюю главную) — журнал «BS stream вид Lampa: …» и обычный вид Lampa до
+ *  перезапуска. Упал один шаг на другом экране — только этот шаг (журнал «BS stream <шаг>: …»), «Стрим» работает дальше.
  *
  *  Всё здесь — свой код (MIT). Раскладка — по открытым описаниям интерфейса Netflix для ТВ и макетам владельца; товарных
  *  знаков Netflix нет (ни названия, ни логотипа, ни шрифта Netflix Sans, свой цвет акцента).
@@ -88,7 +92,7 @@ var BSStream = (function () {
 
     var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1 };   // экраны без шапки Lampa (как у Netflix)
     var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null, imgFollow: null,
-        rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0 };
+        rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, home: false, menuFollow: null, headFollow: null };
 
     /* ---------- что нужно от ядра ---------- */
 
@@ -126,17 +130,23 @@ var BSStream = (function () {
         var miss = missing();
         if (miss) return fallback('нет ' + miss);
         try {
-            S.follow = function (e) { onActivity(e); };
+            S.follow = function (e) { try { onActivity(e); } catch (x) { log('экран:', x && x.message); } };
             S.fullFollow = function (e) { onFull(e); };
             Lampa.Listener.follow('activity', S.follow);
             Lampa.Listener.follow('full', S.fullFollow);
-            S.toggleFollow = function (e) { onToggle(e); };
+            S.toggleFollow = function (e) { step('пульт', function () { onToggle(e); }); };
             Lampa.Controller.listener.follow('toggle', S.toggleFollow);
             if (Lampa.Storage && Lampa.Storage.listener && fn(Lampa.Storage.listener, 'follow')) {
-                S.storeFollow = function (e) { if (e && /^(menu_always|animation|mask|light_version|interface_size|glass_style|black_style|advanced_animation|keyboard_type|card_interfice_poster|card_interfice_cover|glass_opacity)$/.test(e.name)) setTimeout(rail, 0); };
+                S.storeFollow = function (e) { if (e && /^(menu_always|animation|mask|light_version|interface_size|glass_style|black_style|advanced_animation|keyboard_type|card_interfice_poster|card_interfice_cover|glass_opacity)$/.test(e.name)) setTimeout(function () { step('полоса', rail); }, 0); };
                 Lampa.Storage.listener.follow('change', S.storeFollow);
             }
-            S.imgFollow = function (e) { onImg(e); };
+            S.imgFollow = function (e) { try { onImg(e); } catch (x) {} };
+            // «Поиск» из всего меню Lampa («Ещё») — свой экран поиска (ядро разрешает отменить пункт: abort)
+            S.menuFollow = function (e) { step('поиск', function () { onMenu(e); }); };
+            Lampa.Listener.follow('menu', S.menuFollow);
+            // значок поиска в шапке Lampa (на экранах, где шапка есть) — тоже свой экран
+            S.headFollow = function (e) { try { onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
+            if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
             if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
             addCss();
             bodyClass('bs-stream', true);
@@ -166,10 +176,12 @@ var BSStream = (function () {
         try { if (S.follow) L.Listener.remove('activity', S.follow); } catch (e) {}
         try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
         try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
+        try { if (S.menuFollow) L.Listener.remove('menu', S.menuFollow); } catch (e) {}
+        try { if (S.headFollow) document.removeEventListener('hover:enter', S.headFollow, true); } catch (e) {}
         try { if (S.toggleFollow) L.Controller.listener.remove('toggle', S.toggleFollow); } catch (e) {}
         try { if (S.storeFollow) L.Storage.listener.remove('change', S.storeFollow); } catch (e) {}
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
-        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = null;
+        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = null;
         clearTimeout(S.railT);
         var was = S.on;
         S.on = false;
@@ -183,6 +195,8 @@ var BSStream = (function () {
         bodyClass('bs-stream-list', false);
         bodyClass('bs-stream-cont', false);
         bodyClass('bs-stream-all', false);
+        bodyClass('bs-stream-cat', false);
+        S.home = false;
         if (was || $('body').hasClass('bs-stream-rail')) unrail();
         removeCss();
     }
@@ -262,6 +276,22 @@ var BSStream = (function () {
         bodyClass('bs-stream-all', !$('body').hasClass('bs-stream-all'));
         try { Lampa.Controller.toggle('menu'); } catch (e) {}
     }
+    /** Поиск Lampa открыли с полосы «Ещё» (всё меню) или значком шапки — экран поиска «Стрима» (только на ТВ с полосой:
+     *  на телефоне — как в Lampa). «Во всех источниках Lampa» на нём открывает обычный поиск Lampa — его не трогаем. */
+    function streamSearch() { return S.on && $('body').hasClass('bs-stream-rail'); }
+    function onMenu(e) {
+        if (!e || e.type !== 'action' || e.action !== 'search' || !fn(e, 'abort') || !streamSearch()) return;
+        e.abort();
+        bodyClass('bs-stream-all', false);
+        openSearch();
+    }
+    function onHeadSearch(e) {
+        var t = e && e.target;
+        if (!t || !t.className || !/(^|\s)open--search(\s|$)/.test(String(t.className)) || !streamSearch() || !$(t).closest('.head').length) return;
+        if (fn(e, 'stopPropagation')) e.stopPropagation();
+        if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation();
+        openSearch();
+    }
     function headAction(cls) {
         var b = $('.head .' + cls).first();
         if (b.length) press(b);
@@ -301,34 +331,55 @@ var BSStream = (function () {
     function restoreFull() {
         try {
             var a = Lampa.Activity.active(), r = a && a.activity && fn(a.activity, 'render') ? $(a.activity.render()) : null;
-            var cont = r ? r.find('.full-start-new__buttons')[0] : null, b = cont && cont.bsPressed;
+            var cont = r ? r.find('.full-start-new__buttons')[0] : null, b = cont && cont.bsPressed, st = r ? r.find('.full-start-new')[0] : null, t = st && st.bsSim;
+            if (t) {                                            // открывали карточку из «Похожего» — фокус на ту плитку
+                st.bsSim = null;
+                if (st.contains(t)) return Lampa.Controller.collectionFocus(t, st);
+            }
             if (!b) return;
             cont.bsPressed = null;
             if (b.parentNode === cont) Lampa.Controller.collectionFocus(b, cont);
         } catch (e) {}
     }
 
+    /** Один шаг обработчика: упал — только журнал «BS stream <шаг>: …», остальные шаги и весь «Стрим» работают дальше
+     *  (раньше любая ошибка выключала «Стрим» целиком до перезапуска, хотя главная уже была нарисована). */
+    function step(name, f) {
+        try { f(); return true; } catch (x) { log(name + ':', (x && x.message) || String(x)); return false; }
+    }
     function onActivity(e) {
         if (!e || !S.on) return;
-        try {
-            if (e.type === 'init') {
-                S.live = '';                                       // новый экран: его контроллер ещё не включался
-                episodeSeed(e.object);
+        var o = e.object || {}, c = e.component;
+        if (e.type === 'init') {
+            S.live = '';                                           // новый экран: его контроллер ещё не включался
+            step('серия', function () { episodeSeed(o); });
+            if (c === 'main') {
+                var comp = o.activity && o.activity.component;
+                // не вышло оформить домашнюю главную — нужного API ядра нет: весь вид Lampa (журнал «BS stream вид Lampa: …»);
+                // «Новое и популярное» и вторая главная — только этот экран как в Lampa
+                if (o.source === NP || S.home) step('главная', function () { decorate(comp, o); });
+                else {
+                    try { decorate(comp, o); S.home = true; } catch (x) { fallback('главная: ' + (x && x.message)); return; }
+                }
             }
-            if (e.type === 'init' && e.component === 'main') decorate(e.object && e.object.activity && e.object.activity.component, e.object || {});
-            if (e.type === 'start') {
-                episodeLeft(e.object);
-                if (e.component === 'full') refull(e.object);
-                // «Мой список» с полосы и «Продолжить просмотр» (bsstyle.js) — сетка Lampa в виде «Стрима»
-                var o = e.object || {}, cont = e.component === 'bs_continue', list = cont || (e.component === 'favorite' && o.type === 'book' && !!o.bs_stream);
-                bodyClass('bs-stream-home', e.component === 'main');
+            if (c === 'category') step('категория', function () { category(o.activity && o.activity.component); });
+        }
+        if (e.type === 'start') {
+            step('серия', function () { episodeLeft(o); });
+            if (c === 'full') step('карточка', function () { refull(o); });
+            // «Мой список» с полосы и «Продолжить просмотр» (bsstyle.js) — сетка Lampa в виде «Стрима»
+            var cont = c === 'bs_continue', list = cont || (c === 'favorite' && o.type === 'book' && !!o.bs_stream), cat = c === 'category' || c === 'category_full';
+            step('классы', function () {
+                bodyClass('bs-stream-home', c === 'main');
                 bodyClass('bs-stream-list', list);
                 bodyClass('bs-stream-cont', cont);
-                bodyClass('bs-stream-nohead', NOHEAD.hasOwnProperty(e.component) || list);
-                layer();
-                railMark(e.object);
-            }
-        } catch (x) { fallback('главная: ' + (x && x.message)); }
+                bodyClass('bs-stream-cat', cat);
+                bodyClass('bs-stream-nohead', NOHEAD.hasOwnProperty(c) || list || cat);
+            });
+            if (cat) step('заголовок', function () { catTitle(o); });
+            step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
+            step('полоса', function () { railMark(o); });
+        }
     }
 
     /** Заглушка на месте постера: значок и название (видна с классом bs-img-fail). */
@@ -564,6 +615,26 @@ var BSStream = (function () {
         meta.push({ t: i.tv ? 'Сериал' : 'Фильм' });
         for (var k = 1; k < i.meta.length; k++) if (!/^★|^\d{4}$/.test(i.meta[k])) meta.push({ t: i.meta[k] });
         return { title: i.title, descr: i.descr, img: i.img, card: d, tv: i.tv, rank: r || null, meta: meta, label: el.bs_label || d.bs_label || '' };
+    }
+
+    /** «Фильмы» / «Сериалы» с полосы (экран Lampa 'category'): те же ряды кадров 16:9, что на главной, — только вид карточек
+     *  (стиль 'wide' Lampa), что открывается и как ходит пульт — как в Lampa. */
+    function category(comp) {
+        if (!comp || !fn(comp, 'use') || !comp.html || comp.__bsStyle) return;
+        comp.__bsStyle = 'stream';
+        $(comp.html).addClass('bs-sh bs-sh--cat');
+        comp.use({
+            onInstance: function (item, data) {
+                try {
+                    if (data && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
+                } catch (e) { log('категория', e && e.message); }
+            }
+        });
+    }
+    /** Заголовок экрана без шапки Lampa («Фильмы», «Сериалы»): название экрана ядра без « - CUB». */
+    function catTitle(o) {
+        var r = o && o.activity && fn(o.activity, 'render') ? $(o.activity.render()).find('.activity__body').first() : null;
+        if (r && r.length) r.attr('data-bs-title', String(o.title || '').replace(/\s+-\s+[A-Za-z0-9_ ]+$/, ''));
     }
 
     function homeModule(comp, kind) {
@@ -839,40 +910,87 @@ var BSStream = (function () {
         return t ? (t >= 60 ? Math.floor(t / 60) + ' ч ' : '') + (t % 60 ? (t % 60) + ' мин' : '') : '';
     }
     function span(box, text, cls) { var x = document.createElement('span'); x.className = cls || ''; x.textContent = text; box.appendChild(x); return x; }
+    /** Качество с карточки Lampa: «4K» / «HD», иное — как есть (TS, CAM…), коротко. */
+    function quality(m) {
+        var q = String((m && (m.release_quality || m.quality)) || '').toUpperCase();
+        if (!q) return '';
+        if (/4K|2160|UHD/.test(q)) return '4K';
+        if (/1080|720|HD|WEB|BD|BLU|DVD/.test(q)) return 'HD';
+        return q.slice(0, 6);
+    }
     function fullPage(e) {
         var body = e.body, start = body.find('.full-start-new').first(), d = e.data || {}, m = d.movie || {};
         if (!start.length || body.hasClass('bs-sf')) return;           // старая раскладка карточки — как есть
         start[0].bsFull = e;                                            // выключат и снова включат «Стрим» — оформим заново
         body.addClass('bs-sf' + (isTv(m) ? ' bs-sf--tv' : ''));
         var right = start.find('.full-start-new__right').first(), titleEl = start.find('.full-start-new__title').first();
-        // строка: рейтинг · год · возраст · длительность / сезоны · качество
-        var box = div('bs-sf__info'), line = div('bs-sf__meta', box), add = function (t, c) { if (t) span(line, t, c); };
-        if (+m.vote_average > 0) add(Math.round(+m.vote_average * 10) + '% рейтинг', 'bs-sf__match');
-        add(String(m.release_date || m.first_air_date || '').slice(0, 4));
-        add($.trim(start.find('.full-start__pg').first().text() || ''), 'bs-sf__box');
-        add(runtime(m));
-        if (m.release_quality || m.quality) add(String(m.release_quality || m.quality).toUpperCase().slice(0, 6), 'bs-sf__box');
-        div('bs-sf__descr', box, String(m.overview || '').slice(0, 600));
-        var cast = [], persons = (d.persons && d.persons.cast) || [], more = div('bs-sf__more', box);
-        for (var i = 0; i < persons.length && cast.length < 4; i++) if (persons[i] && persons[i].name) cast.push(persons[i].name);
-        var genres = (m.genres || []).map(function (g) { return g && g.name; }).filter(Boolean).slice(0, 3);
-        if (cast.length) div('', more, 'В ролях: ' + cast.join(', '));
-        if (genres.length) div('', more, 'Жанр: ' + genres.join(', '));
-        var t0 = titleEl[0], r0 = right[0];
-        if (t0 && t0.parentNode) t0.parentNode.insertBefore(box, t0.nextSibling);
-        else if (r0) r0.insertBefore(box, r0.firstChild);
-        if (t0 && !titleEl.find('img').length && m.id) logo(m, function (url) {        // логотипа у Lampa нет — свой из TMDB
-            if (!url || titleEl.find('img').length) return;
-            var im = new Image();
-            im.onload = function () {
-                if (!S.on) return;
-                if (t0.bsText === undefined) t0.bsText = t0.textContent;    // выключат «Стрим» — вернём название текстом
-                t0.innerHTML = ''; titleEl.addClass('bs-sf__logo'); t0.appendChild(im);
-            };
-            im.src = url;
+        // каждая часть — своим шагом: не вышла одна (данные плагина, другое ядро) — остальные на месте
+        step('карточка: сведения', function () {
+            // строка: рейтинг · год · возраст · длительность · качество; у сериала — «N сезонов · год · возраст»
+            var box = div('bs-sf__info'), line = div('bs-sf__meta', box), add = function (t, c) { if (t) span(line, t, c); };
+            var year = String(m.release_date || m.first_air_date || '').slice(0, 4), pg = $.trim(start.find('.full-start__pg').first().text() || '');
+            if (+m.vote_average > 0) add(Math.round(+m.vote_average * 10) + '% рейтинг', 'bs-sf__match');
+            if (isTv(m)) add(runtime(m));
+            add(year);
+            add(pg, 'bs-sf__box');
+            if (!isTv(m)) add(runtime(m));
+            add(quality(m), 'bs-sf__box bs-sf__q');
+            div('bs-sf__descr', box, String(m.overview || '').slice(0, 600));
+            var cast = [], persons = (d.persons && d.persons.cast) || [], more = div('bs-sf__more', box);
+            for (var i = 0; i < persons.length && cast.length < 4; i++) if (persons[i] && persons[i].name) cast.push(persons[i].name);
+            var genres = (m.genres || []).map(function (g) { return g && g.name; }).filter(Boolean).slice(0, 3);
+            if (cast.length) div('', more, 'В ролях: ' + cast.join(', '));
+            if (genres.length) div('', more, 'Жанр: ' + genres.join(', '));
+            var t0 = titleEl[0], r0 = right[0];
+            if (t0 && t0.parentNode) t0.parentNode.insertBefore(box, t0.nextSibling);
+            else if (r0) r0.insertBefore(box, r0.firstChild);
         });
-        buttons(e, m);
+        step('карточка: логотип', function () {
+            var t0 = titleEl[0];
+            if (t0 && !titleEl.find('img').length && m.id) logo(m, function (url) {        // логотипа у Lampa нет — свой из TMDB
+                if (!url || titleEl.find('img').length) return;
+                var im = new Image();
+                im.onload = function () {
+                    if (!S.on) return;
+                    if (t0.bsText === undefined) t0.bsText = t0.textContent;    // выключат «Стрим» — вернём название текстом
+                    t0.innerHTML = ''; titleEl.addClass('bs-sf__logo'); t0.appendChild(im);
+                };
+                im.src = url;
+            });
+        });
+        step('карточка: кнопки', function () { buttons(e, m); });
+        step('карточка: похожее', function () { similar(start, d); });
+        // ряды Lampa ниже («Рекомендации», «Похожие») — кадры 16:9, как на главной (ряды, что ещё не нарисованы)
+        step('карточка: ряды', function () { if (fn(S2(), '_widen')) { S2()._widen(d.simular, true); S2()._widen(d.recomend, true); } });
         setTimeout(function () { try { if (S.on && onScreen(body)) buttons(e, m); } catch (x) {} }, 1500);   // кнопки плагинов появляются позже
+    }
+    /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
+     *  иначе похожие — у TMDB они хуже). Внутри .full-start-new — в наборе пульта кнопок: вниз с кнопок — сюда, вниз отсюда — дальше
+     *  по карточке (ядро). ОК — открыть ту карточку. */
+    var SIM_MAX = 12;
+    function similar(start, d) {
+        if (start.find('.bs-sf__sim').length) return;
+        var src = (d.recomend && isArr(d.recomend.results) && d.recomend.results.length ? d.recomend : d.simular) || {}, list = [];
+        (isArr(src.results) ? src.results : []).forEach(function (c) { if (c && c.id && (c.title || c.name) && (c.backdrop_path || c.poster_path) && list.length < SIM_MAX) list.push(c); });
+        if (!list.length) return;
+        var box = div('bs-sf__sim'), shift = 0, row;
+        div('bs-sf__simtitle', box, 'Похожее');
+        row = div('bs-sf__simrow', box);
+        list.forEach(function (c) {
+            var t = div('bs-sf__tile selector', row), pic = c.backdrop_path ? img(c.backdrop_path, 'w300') : img(c.poster_path, 'w300');
+            if (pic) t.style.backgroundImage = 'url("' + pic.replace(/"/g, '%22') + '")';
+            if (!c.source) c.source = (d.movie && d.movie.source) || 'tmdb';
+            div('bs-sf__tilename', t, c.title || c.name || '');
+            $(t).on('hover:enter', function () { start[0].bsSim = t; openFull(c); }).on('hover:focus', function () {
+                // плитка в фокусе всегда видна: ряд сдвигается (только transform)
+                var vw = box.offsetWidth || 0, l = t.offsetLeft || 0, w = t.offsetWidth || 0;
+                if (!vw) return;
+                if (l + w - shift > vw - 16) shift = l + w - vw + 16;
+                if (l - shift < 0) shift = Math.max(0, l);
+                row.style.webkitTransform = row.style.transform = shift ? 'translateX(' + (-shift) + 'px)' : '';
+            });
+        });
+        start[0].appendChild(box);
     }
     /** Карточка, с которой сняли раскладку (выключали «Стрим»), снова на экране — оформить заново. */
     function refull(o) {
@@ -896,7 +1014,7 @@ var BSStream = (function () {
         try { (Lampa.Activity.all() || []).forEach(function (a) { if (a && a.activity && fn(a.activity, 'render')) roots.push($(a.activity.render())); }); } catch (e) {}
         roots.forEach(function (r) {
             try {
-                r.find('.bs-sf__info, .bs-sf-btn').remove();
+                r.find('.bs-sf__info, .bs-sf-btn, .bs-sf__sim').remove();
                 r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv');
                 if (r.hasClass('bs-sf')) r.removeClass('bs-sf bs-sf--tv');
@@ -978,6 +1096,10 @@ var BSStream = (function () {
         var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
         var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSeason = null, here = null, shift = 0;
         this.create = function () {
+            try { build(); } catch (e) { log('эпизоды:', e && e.message); }        // экран всё равно открывается: Назад работает
+            return this.render();
+        };
+        function build() {
             var hd = div('bs-se__title', left, card.name || card.title || '');
             hd.setAttribute('data-id', card.id || '');
             self.sub = div('bs-se__sub', left);
@@ -985,8 +1107,7 @@ var BSStream = (function () {
             div('bs-se__hint', left, 'ОК на серии — смотреть: Sunic Apps откроет источник');
             if (isArr(card.seasons) && card.seasons.length) draw(card.seasons);
             else load();
-            return this.render();
-        };
+        }
         function load() {
             var L = Lampa;
             try {
@@ -1165,6 +1286,10 @@ var BSStream = (function () {
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
         var q = '', layout = 'ru', letters = 'ru', fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
         this.create = function () {
+            try { build(); } catch (e) { log('поиск:', e && e.message); }
+            return this.render();
+        };
+        function build() {
             div('bs-ss__label', kb, 'Поиск фильмов, сериалов, актёров');
             qEl = div('bs-ss__q', kb);
             qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
@@ -1184,8 +1309,7 @@ var BSStream = (function () {
             chips = div('bs-ss__chips', res);
             keys();
             changed(true);
-            return this.render();
-        };
+        }
         function key(box, text, cls, act) {
             var b = div('bs-ss__key selector ' + (cls || ''), box, text);
             $(b).on('hover:enter', function () { act(b); }).on('hover:focus', function () { last = lastKey = b; });
@@ -1501,22 +1625,25 @@ var BSStream = (function () {
             '.bs-sh .card--wide .card__badge--next-episode{top:.45em;right:.45em;left:auto;bottom:auto}',
             '.bs-ssoon{position:absolute;left:.5em;top:.5em;z-index:3;background:rgba(0,0,0,.78);color:#fff;padding:.25em .6em;border-radius:.25em;font-weight:700;font-size:.9em}',
 
-            /* карточка фильма */
+            /* карточка фильма: первый экран — кадр, сведения, кнопки, внизу «Похожее»; «Подробно» Lampa и ряды — ниже */
             'body.bs-stream .bs-sf .full-start-new__left,body.bs-stream .bs-sf .full-start-new__head,body.bs-stream .bs-sf .full-start-new__tagline,body.bs-stream .bs-sf .full-start-new__rate-line,body.bs-stream .bs-sf .full-start-new__details,body.bs-stream .bs-sf .full-start-new__reactions{display:none}',
+            // первый экран — на всю высоту (сначала em для старых движков без vh), «Похожее» прижато к низу
+            'body.bs-stream .bs-sf .full-start-new{position:relative;box-sizing:border-box;padding-bottom:14em;min-height:44em;min-height:-webkit-calc(100vh - 2.6em);min-height:calc(100vh - 2.6em)}',
             'body.bs-stream .bs-sf .full-start-new__body{padding-left:2.4em}',
-            'body.bs-stream .bs-sf .full-start-new__right{padding-top:5em;text-shadow:0 .06em .5em rgba(0,0,0,.7)}',
+            'body.bs-stream .bs-sf .full-start-new__right{padding-top:2em;text-shadow:0 .06em .5em rgba(0,0,0,.7)}',
             '.bs-sf__info{max-width:40em}',
-            'body.bs-stream .bs-sf .full-start-new__title{font-size:3.6em;font-weight:800;line-height:1.02;margin-bottom:.15em}',
-            'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:2.4em;max-width:7em;display:block}',
-            '.bs-sf__meta{margin-top:.9em;color:#D2D2D2;font-size:1.05em}',
-            '.bs-sf__meta span{margin-right:.9em;display:inline-block}',
-            '.bs-sf__match{color:#46D369;font-weight:700}',
-            '.bs-sf__box{border:.07em solid #8C8C8C;padding:0 .35em;border-radius:.15em;font-size:.9em;font-weight:700}',
-            '.bs-sf__descr{margin-top:.8em;color:#E5E5E5;font-size:1.1em;line-height:1.5;' + clamp(4) + '}',
-            '.bs-sf__more{margin-top:.8em;color:#BCBCBC;line-height:1.6;font-size:.95em}',
+            'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.02;letter-spacing:-.01em;margin-bottom:.1em;-webkit-line-clamp:2;max-width:10em}',
+            'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:1.4em;max-width:6.5em;display:block}',
+            '.bs-sf__meta{margin-top:.8em;color:#D2D2D2;font-size:1.1em}',
+            '.bs-sf__meta span{margin-right:.9em;display:inline-block;vertical-align:middle}',
+            '.bs-sf__match{color:#46D369;font-weight:800}',
+            '.bs-sf__box{border:.07em solid #8C8C8C;padding:0 .4em;border-radius:.15em;font-size:.85em;font-weight:800;line-height:1.4}',
+            '.bs-sf__descr{margin-top:.7em;color:#E5E5E5;font-size:1.18em;line-height:1.5;' + clamp(3) + '}',
+            '.bs-sf__more{margin-top:.7em;color:#BCBCBC;line-height:1.6;font-size:1em}',
+            '.bs-sf__more>div{' + clamp(1) + '}',
             // описание уже в шапке карточки — в «Подробно» Lampa не повторяем (остальные сведения там остаются)
             'body.bs-stream .bs-sf .full-descr__text{display:none}',
-            'body.bs-stream .bs-sf .full-start-new__buttons{' + flex + ';-webkit-flex-wrap:wrap;flex-wrap:wrap;margin-top:1.4em}',
+            'body.bs-stream .bs-sf .full-start-new__buttons{' + flex + ';-webkit-flex-wrap:wrap;flex-wrap:wrap;margin-top:1.2em}',
             'body.bs-stream .bs-sf .full-start-new__buttons>*{-webkit-box-ordinal-group:9;-webkit-order:8;order:8}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--priority,body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch{-webkit-box-ordinal-group:1;-webkit-order:0;order:0}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-eps{-webkit-box-ordinal-group:2;-webkit-order:1;order:1}',
@@ -1524,26 +1651,51 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--play{-webkit-box-ordinal-group:4;-webkit-order:3;order:3}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-like{-webkit-box-ordinal-group:6;-webkit-order:5;order:5}',
-            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.8em;padding:0 1.2em;margin:0 .6em .7em 0;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1em;box-shadow:none;text-shadow:none;' + tr('transition', 'transform .15s') + '}',
-            '.bs-sf-btn svg{width:1.4em;height:1.4em}',
+            // кнопки как в макете: 52 px при 1280×720 (3,4em от размера Lampa: ширина экрана / 84)
+            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.95em;padding:0 1.3em;margin:0 .55em .6em 0;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.15em;box-shadow:none;text-shadow:none;box-sizing:border-box;' + tr('transition', 'transform .15s') + '}',
+            '.bs-sf-btn svg{width:1.3em;height:1.3em}',
             '.bs-sf-btn span{margin-left:.55em}',
-            'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{background:#fff;color:#000}',
-            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus{background:#fff;color:#000;box-shadow:0 0 0 .16em #000,0 0 0 .34em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{background:#fff;color:#000;font-weight:800}',
+            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus{background:#fff;color:#000;box-shadow:0 0 0 .14em #000,0 0 0 .3em #fff;' + tr('transform', 'scale(1.05)') + '}',
             'body.bs-stream .bs-sf .full-start__button.button--play>span{display:none}',
             'body.bs-stream .bs-sf .full-start__button.button--play:after{content:"Источник и озвучка";margin-left:.55em}',
             'body.bs-stream .bs-sf .full-start__button.button--book>span,body.bs-stream .bs-sf .full-start__button.button--reaction>span,body.bs-stream .bs-sf .full-start__button.button--subscribe>span{display:none}',
-            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.8em;padding:0;border-radius:50%;background:rgba(0,0,0,.4);border:.12em solid #B3B3B3;box-sizing:border-box;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
+            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:50%;background:rgba(0,0,0,.4);border:.12em solid #B3B3B3;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
+            // главная кнопка всегда с подписью «Смотреть» (Lampa прячет подписи кнопок без фокуса — оставался один значок Z / Skaz)
+            'body.bs-stream .bs-sf .full-start__button.bs-watch>span,body.bs-stream .bs-sf .full-start__button.button--priority>span{display:none}',
+            'body.bs-stream .bs-sf .full-start__button.bs-watch:after,body.bs-stream .bs-sf .full-start__button.button--priority:after{content:"Смотреть";margin-left:.55em;white-space:nowrap}',
             '.bs-sf-btn--on{border-color:' + A + '!important;color:' + A + '}',
-            'body.bs-stream .bs-sf .full-start__button svg{width:1.4em;height:1.4em;margin:0}',
+            'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',
-            // кадр — на весь экран, под полосой слева и до низа (у Lampa он сдвинут вправо на 8em и поднят на 6em)
-            'body.bs-stream .bs-sf .full-start__background{left:-5em;top:0;width:-webkit-calc(100% + 5em);width:calc(100% + 5em);height:100%;max-width:none;object-fit:cover;object-position:50% 20%;opacity:1!important;' + tr('mask-image', 'none') + '}',
-            // затемнение слева и снизу (как у Netflix): текст читается на светлом кадре
+            // «Похожее»: ряд кадров 16:9 внизу первого экрана (220×124 при 1280×720)
+            '.bs-sf__sim{position:absolute;left:3.9em;right:0;bottom:1.4em;overflow:hidden;padding:.5em 0 .6em .3em}',
+            '.bs-sf__simtitle{font-size:1.3em;font-weight:800;margin-bottom:.5em;color:#fff}',
+            '.bs-sf__simrow{white-space:nowrap;' + tr('transition', 'transform .25s') + '}',
+            '.bs-sf__tile{display:inline-block;vertical-align:top;position:relative;width:14.4em;height:8.1em;margin-right:.8em;border-radius:.4em;background:#262626 center/cover no-repeat;overflow:hidden;white-space:normal;' + tr('transition', 'transform .2s') + '}',
+            '.bs-sf__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
+            '.bs-sf__tilename{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:1em;line-height:1.2;text-shadow:0 .06em .3em rgba(0,0,0,.8);' + clamp(2) + '}',
+            '.bs-sf__tile.focus{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            // кадр — на весь экран, под полосой слева и до низа (у Lampa он сдвинут вправо на 8em и поднят на 6em);
+            // ниже первого экрана (прокрутка) ядро ставит .dim — кадр тусклее, ряды на тёмном
+            'body.bs-stream .bs-sf .full-start__background{left:-5em;top:0;width:-webkit-calc(100% + 5em);width:calc(100% + 5em);height:100%;max-width:none;object-fit:cover;object-position:50% 20%;opacity:1!important;' + tr('mask-image', 'none') + ';' + tr('transition', 'opacity .4s') + '}',
+            'body.bs-stream .bs-sf .full-start__background.dim{opacity:.25!important}',
+            // затемнение слева и снизу (как в макете): текст и «Похожее» — на тёмном даже на светлом кадре
             'body.bs-stream .bs-sf:after{content:"";position:absolute;left:-5em;top:0;right:0;bottom:0;z-index:-1;pointer-events:none;' +
-                'background:-webkit-linear-gradient(bottom,#000 0%,rgba(0,0,0,.55) 22%,rgba(0,0,0,0) 45%),-webkit-linear-gradient(left,rgba(0,0,0,.95) 0%,rgba(0,0,0,.88) 32%,rgba(0,0,0,.6) 55%,rgba(0,0,0,0) 78%);' +
-                'background:linear-gradient(0deg,#000 0%,rgba(0,0,0,.55) 22%,rgba(0,0,0,0) 45%),linear-gradient(90deg,rgba(0,0,0,.95) 0%,rgba(0,0,0,.88) 32%,rgba(0,0,0,.6) 55%,rgba(0,0,0,0) 78%)}',
-            'body.bs-stream .bs-sf .items-line__title{font-size:1.3em;font-weight:700}',
+                'background:-webkit-linear-gradient(bottom,#000 0%,rgba(0,0,0,.92) 22%,rgba(0,0,0,.5) 38%,rgba(0,0,0,0) 55%),-webkit-linear-gradient(left,#000 0%,rgba(0,0,0,.92) 35%,rgba(0,0,0,.55) 58%,rgba(0,0,0,.2) 78%,rgba(0,0,0,.1) 100%);' +
+                'background:linear-gradient(0deg,#000 0%,rgba(0,0,0,.92) 22%,rgba(0,0,0,.5) 38%,rgba(0,0,0,0) 55%),linear-gradient(90deg,#000 0%,rgba(0,0,0,.92) 35%,rgba(0,0,0,.55) 58%,rgba(0,0,0,.2) 78%,rgba(0,0,0,.1) 100%)}',
+            // ниже первого экрана: ряды Lampa (актёры, рекомендации) — тёмные, заголовки как на главной
+            'body.bs-stream .bs-sf .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
             'body.bs-stream .bs-sf .card.focus .card__view:after{border-color:#fff}',
+            'body.bs-stream .bs-sf .card .card__view{border-radius:.35em}',
+
+            /* «Фильмы», «Сериалы» с полосы (экран Lampa 'category'): без шапки, свой заголовок, тёмный фон, кадры 16:9 */
+            'body.bs-stream-cat .background{opacity:0}',
+            'body.bs-stream-cat .activity--active .activity__body{background:#000}',
+            'body.bs-stream-rail.bs-stream-cat .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            '.bs-sh--cat>.scroll>.scroll__content>.scroll__body{padding-bottom:4em}',
+            'body.bs-stream-cat .activity--active .items-line__more{background:#262626;color:#fff}',
+            'body.bs-stream-cat .activity--active .items-line__more.focus{background:#fff;color:#000}',
+            'body.bs-stream-cat .activity--active .card__img-broken{display:none}',
 
             /* эпизоды */
             '.bs-se{' + flex + ';height:100%;color:#fff;background:#0A0A0A}',
