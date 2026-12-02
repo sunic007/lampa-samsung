@@ -629,6 +629,33 @@ async function streamQa(width) {
                 const backId = await page.evaluate(() => (Lampa.Activity.active().card || {}).id || Lampa.Activity.active().id);
                 if (backId !== card1.id || o.comp !== 'full') fail(name + ': Назад с карточки из «Похожего» — не на прежнюю карточку (' + o.comp + ')');
                 else if (!/bs-sf__tile/.test(o.cls)) fail(name + ': Назад с карточки из «Похожего» — фокус не на той плитке («' + o.text + '»)');
+                // ревью #2: высокий первый экран — длинное название в две строки, много кнопок плагинов (два ряда) и
+                // закреплённая человеком кнопка ядра («Торренты», button--priority без bs-watch, ревью #1)
+                await page.evaluate(() => {
+                    const a = document.querySelector('.activity--active'), t = a.querySelector('.full-start-new__title'), b = a.querySelector('.full-start-new__buttons');
+                    t.classList.remove('bs-sf__logo'); t.textContent = 'Очень длинное название фильма для проверки двух строк заголовка';
+                    for (let i = 0; i < 6; i++) { const x = document.createElement('div'); x.className = 'full-start__button selector qa-plugin'; x.innerHTML = '<svg viewBox="0 0 24 24"></svg><span>Плагин ' + i + '</span>'; b.appendChild(x); }
+                    const p = document.createElement('div'); p.className = 'full-start__button selector button--priority qa-prio'; p.innerHTML = '<svg viewBox="0 0 24 24"></svg><span>Торренты</span>'; b.appendChild(p);
+                    Lampa.Controller.toggle('full_start');
+                    const f = b.querySelector('.selector'); Lampa.Controller.collectionFocus(f, a.querySelector('.full-start-new'));
+                });
+                await page.waitForTimeout(800);
+                o = await st();
+                const prio = await page.evaluate(() => { const p = document.querySelector('.activity--active .qa-prio'), sp = p && p.querySelector('span');
+                    return { span: !!(sp && sp.offsetParent), after: p ? getComputedStyle(p, '::after').content : '' }; });
+                qa.foreignPriority = prio;
+                if (!prio.span || /Смотреть/.test(prio.after)) fail(name + ' ревью #1: закреплённая кнопка ядра («Торренты») подписана «Смотреть» или без подписи (' + JSON.stringify(prio) + ')');
+                for (let i = 0; i < 4 && !/bs-sf__tile/.test(o.cls); i++) o = await key('ArrowDown', 700);
+                const tall = await page.evaluate(() => { const f = document.querySelector('.activity--active .bs-sf__tile.focus'), b = document.querySelector('.activity--active .full-start-new__buttons');
+                    const rows = new Set([...b.children].filter(x => x.offsetParent).map(x => Math.round(x.getBoundingClientRect().top))).size;
+                    return { tile: f ? Math.round(f.getBoundingClientRect().bottom) : null, rows }; });
+                await shot('movie-tall');
+                o = await key('ArrowUp', 900);
+                const top = await page.evaluate(() => { const f = document.querySelector('.activity--active .full-start-new__buttons .focus'); return f ? Math.round(f.getBoundingClientRect().top) : null; });
+                qa.tall = Object.assign(tall, { btnTop: top });
+                if (tall.tile === null) fail(name + ' ревью #2: высокий первый экран — вниз с кнопок не на «Похожее»');
+                else if (tall.tile > height) fail(name + ' ревью #2: высокий первый экран — плитка «Похожего» в фокусе за нижним краем (' + tall.tile + ' px)');
+                if (top === null || top < 0) fail(name + ' ревью #2: с «Похожего» вверх — кнопки за верхним краем (' + top + ')');
             }
         }
         await key('Escape', 2500);
