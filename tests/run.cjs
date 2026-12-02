@@ -6718,15 +6718,32 @@ async function serviceTests() {
         x.M._onFull({ type: 'complite', body: x.$(fp3.body), data: { movie: { id: 1400, name: 'Сериал', first_air_date: '2019-05-01', number_of_seasons: 3, vote_average: 8 } } });
         t('сериал: строка «N сезонов · год · возраст»; без данных «Похожего» его нет', /^80% рейтинг3 сезона2019/.test(fp3.body.querySelector('.bs-sf__meta').textContent) && !fp3.body.querySelector('.bs-sf__sim'));
         const cssF = x.M._css();
-        t('карточка: главная кнопка всегда «Смотреть» (Lampa прячет подписи без фокуса — был один значок Z)',
-            /\.full-start__button\.bs-watch:after,[^{]*\.button--priority:after\{content:"Смотреть"/.test(cssF) && /\.full-start__button\.bs-watch>span,[^{]*\{display:none\}/.test(cssF));
+        t('карточка: «Смотреть» Sunic Apps всегда с подписью (Lampa прячет подписи без фокуса — был один значок Z)',
+            /\.full-start__button\.bs-watch:after\{content:"Смотреть"/.test(cssF) && /\.full-start__button\.bs-watch>span\{display:none\}/.test(cssF));
+        // ревью 2026-12-02 #1: закреплённая человеком кнопка ядра (button--priority без bs-watch, например «Торренты») — своя подпись
+        t('ревью карточки #1: чужая главная кнопка (button--priority) — своя подпись видна, не «Смотреть»',
+            !/button--priority:after\{content:"Смотреть"/.test(cssF) && !/button--priority>span\{display:none\}/.test(cssF) &&
+            /\.full-start__button\.button--priority:not\(\.bs-watch\)>span\{display:inline/.test(cssF));
         t('карточка: кнопки 52 px при 1280×720 (2,95em × 1,15em), первый экран на всю высоту, «Похожее» прижато к низу',
             /\.bs-sf \.full-start__button,\.bs-sf-btn\{[^}]*height:2\.95em[^}]*font-size:1\.15em/.test(cssF) && /\.bs-sf \.full-start-new\{[^}]*min-height:44em;min-height:-webkit-calc\(100vh/.test(cssF) &&
             /\.bs-sf__sim\{position:absolute;[^}]*bottom:/.test(cssF));
         t('карточка: затемнение слева плотное (#000 → .92 на 35%), снизу — чёрное под «Похожим»', /\.bs-sf:after\{[^}]*linear-gradient\(90deg,#000 0%,rgba\(0,0,0,\.92\) 35%/.test(cssF) &&
             /\.bs-sf:after\{[^}]*linear-gradient\(0deg,#000 0%,rgba\(0,0,0,\.92\) 22%/.test(cssF));
+        // ревью #2: высокий первый экран (длинное название, кнопки в два ряда при 1280×720) — «Похожее» ниже края экрана:
+        // фокус на плитке прокручивает карточку ядра ровно настолько, чтобы ряд был виден
+        {
+            const fp4 = mkFull(x), shifts = [];
+            x.ctx.innerHeight = 720;
+            x.M._onFull({ type: 'complite', body: x.$(fp4.body), link: { scroll: { shift: v => shifts.push(v), update() {} } }, data: { movie: card(571), recomend: { results: many(820, 5) } } });
+            const box4 = fp4.body.querySelector('.bs-sf__sim'), t4 = fp4.body.querySelectorAll('.bs-sf__tile')[0];
+            box4.getBoundingClientRect = () => ({ top: 700, bottom: 900 });
+            x.$(t4).trigger('hover:focus');
+            t('ревью карточки #2: «Похожее» ниже края экрана — фокус на плитке прокручивает карточку (Scroll.shift)', shifts.length === 1 && Math.round(shifts[0]) === 188);
+        }
         x.M.disable();
         t('карточка: выключили «Стрим» — «Похожего» нет', !fp2.body.querySelector('.bs-sf__sim') && !has(fp2.body, 'bs-sf'));
+        t('ревью карточки #6: выключили «Стрим» — ряды «Рекомендации»/«Похожие» снова постерами (ещё не нарисованные)',
+            !rec.bs_wide && !sim.bs_wide && rec.results.every(c => !(c.params && c.params.style)));
     }
 
     // «Фильмы» / «Сериалы» с полосы (экран Lampa 'category') — вид «Стрима»: кадры 16:9, без шапки, свой заголовок
@@ -6748,6 +6765,12 @@ async function serviceTests() {
         t('категория: тёмный фон и заголовок из data-bs-title', /body\.bs-stream-rail\.bs-stream-cat [^{]*\.activity__body:before\{content:attr\(data-bs-title\)/.test(cssC));
         x.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
         t('категория: ушли — класс снят', !has(x.body, 'bs-stream-cat'));
+        x.ctx.Lampa.Activity.all = () => [o];
+        x.M.disable();
+        const line2 = { results: many(750, 8) };
+        cat.mods[0].onInstance({ params: { items: { view: 9 } } }, line2);
+        t('ревью карточки #4: выключили «Стрим» — экраны категорий в истории без вида «Стрима», ряды снова постерами',
+            !has(cat.html, 'bs-sh') && !has(cat.html, 'bs-sh--cat') && !cat.__bsStyle && !line.bs_wide && line.results.every(c => !(c.params && c.params.style)) && !line2.bs_wide);
     }
 
     // Поиск Lampa из всего меню («Ещё» → «Поиск») — экран поиска «Стрима»; на телефоне — как в Lampa
@@ -6763,6 +6786,22 @@ async function serviceTests() {
         const ph = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Platform: { screen: () => false } } }); ph.tick(); ph.Y.start(); ph.flush();
         let ab2 = 0; ph.M._state.menuFollow({ type: 'action', action: 'search', abort: () => ab2++ });
         t('поиск из меню Lampa: телефон (без полосы) — поиск Lampa', ab2 === 0);
+        // ревью #5: поиск «Стрима» уже открыт — второй такой экран не открываем
+        const n0 = x.calls.push.length;
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search' });
+        x.M._state.menuFollow({ type: 'action', action: 'search', abort: () => ab++ });
+        x.M.openSearch();
+        t('ревью карточки #5: поиск «Стрима» уже на экране — второй не открывается', x.calls.push.length === n0 && ab === 2);
+    }
+
+    // ревью #3: «Новое и популярное» / вторая главная не оформились — помечены, bsstyle не перестраивает их по кругу
+    {
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } }); x.tick(); x.Y.start(); x.flush();
+        x.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: mkComp() } } });
+        const np = { html: x.document.createElement('div'), mods: [] };
+        const o = { component: 'main', source: 'bs_stream_np', activity: { component: np } };
+        x.M._onActivity({ type: 'init', component: 'main', object: o });
+        t('ревью карточки #3: не оформилась вторая главная — помечена «stream» (bsstyle не зовёт Activity.replace по кругу)', np.__bsStyle === 'stream' && x.M.on());
     }
 }
 /* ---- loader.js / update.js: модуль «Стиль главной» на месте ---- */
