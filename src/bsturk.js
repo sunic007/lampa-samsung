@@ -31,7 +31,7 @@
  */
 var BSTurk = (function () {
     var COMP = 'bs_turk', GRID = 'bs_turk_grid', CSS_ID = 'bs-turk-css', KEY_F = 'bs_turk_filter', TITLE = 'Турецкие сериалы';
-    var TTL = 30 * 60000, CACHE_MAX = 80, PAR = 2, NET_MS = 12000, IMG_DELAY = 300, NEAR = 2, FAR = 5, ROW_MAX = 20, FIRST_YEAR = 2010;
+    var TTL = 30 * 60000, CACHE_MAX = 80, PAR = 2, NET_MS = 12000, IMG_DELAY = 300, NEAR = 2, ROW_MAX = 20, FIRST_YEAR = 2010;
     var BASE_PX = 22;                                                  // шрифт экрана при высоте 1080 (как «Хронология»)
     var BAD = [16, 10763, 10764, 10767];                               // мультфильмы, новости, реалити, ток-шоу
     var GENRES = [[18, 'Драма'], [10766, 'Мелодрама'], [35, 'Комедия'], [80, 'Криминал'], [9648, 'Детектив'], [10751, 'Семейный'],
@@ -306,6 +306,14 @@ var BSTurk = (function () {
 
     /* ---------- общие части экранов ---------- */
 
+    /* Бюджет слабого ТВ (_docs/standards-agents-tv-ui-2026-12-02.md, часть C): рядов с карточками в DOM — не больше LIVE_UP +
+     * LIVE_DOWN + 1 (6), карточек в ряду — не больше WIN (10), картинок сразу — кадры рядов PIC_ROWS (3 ряда × 10) или постеры
+     * сетки (4 ряда), афиша — не больше 2 (текущая и уходящая), грузятся не больше IMG_PAR сразу. Карточки стоят по своим
+     * местам (left / top в em), окно двигается вместе с фокусом. */
+    var LIVE_UP = 1, LIVE_DOWN = 4, WIN = 10, PIC_ROWS = 3, IMG_PAR = 3;
+    var CW = 13, CH = 7.3, CP = 13.9;                                   // кадр ряда: ширина, высота, шаг (em)
+    var GW = 8.4, GPX = 9.5, GPY = 18, GTOP = 0.6;                      // постер сетки: ширина, шаг по x и y (em)
+
     function div(cls, parent, text) {
         var d = document.createElement('div');
         if (cls) d.className = cls;
@@ -325,25 +333,48 @@ var BSTurk = (function () {
         if (c.vote_average && c.vote_count >= 5) p.push('★ ' + (+c.vote_average).toFixed(1));
         return p.join(' · ');
     }
+
+    /* картинки: очередь, не больше IMG_PAR загрузок сразу; убранная из DOM — из очереди и без адреса (загрузка отменяется) */
+    var IQ = [], iRun = 0;
     function setImg(box, url, cls) {
+        if (!url || !box) return;
         var im = box.querySelector('img');
-        if (!url) { if (im) unImg(im); return; }
         if (im && im.getAttribute('data-src') === url) return;
-        if (!im) { im = document.createElement('img'); im.className = cls; box.insertBefore(im, box.firstChild); }
+        if (im) unImg(im);
+        im = document.createElement('img');
+        im.className = cls;
         im.setAttribute('data-src', url);
-        im.onload = function () { $(im).addClass('bs-tk--on'); $(box).addClass('bs-tk--pic'); };
-        im.onerror = function () { unImg(im); };
-        im.src = url;
+        im.onload = function () { $(im).addClass('bs-tk--on'); $(box).addClass('bs-tk--pic'); idone(im); };
+        im.onerror = function () { idone(im); unImg(im); };
+        box.insertBefore(im, box.firstChild);
+        IQ.push(im);
+        ipump();
     }
+    function ipump() {
+        while (iRun < IMG_PAR && IQ.length) {
+            var im = IQ.shift();
+            if (!im.parentNode) continue;
+            iRun++;
+            im.bsRun = 1;
+            im.src = im.getAttribute('data-src');
+        }
+    }
+    function idone(im) { if (im.bsRun) { im.bsRun = 0; iRun--; } ipump(); }
     function unImg(im) {
+        var k = IQ.indexOf(im);
+        if (k >= 0) IQ.splice(k, 1);
         im.onload = im.onerror = null;
+        if (im.bsRun) { im.bsRun = 0; iRun--; }
         try { im.removeAttribute('src'); } catch (e) {}
         var p = im.parentNode;
         if (p) { $(p).removeClass('bs-tk--pic'); p.removeChild(im); }
+        ipump();
     }
+    function unAll(root) { var ims = root.querySelectorAll('img'); for (var i = 0; i < ims.length; i++) unImg(ims[i]); }
     function fit(html) {
         try { html.style.fontSize = (BASE_PX * (window.innerHeight || 720) / 1080).toFixed(2) + 'px'; } catch (e) {}
     }
+    function emPx(html) { return parseFloat(html.style.fontSize) || BASE_PX; }
     function mine(self) {
         try {
             var C = Lampa.Controller, a = Lampa.Activity.active(), en = fn(C, 'enabled') ? C.enabled() : null;
@@ -352,27 +383,25 @@ var BSTurk = (function () {
     }
     function toMenu() { try { Lampa.Controller.toggle('menu'); } catch (e) {} }
     function toHead() { if (!stream()) { try { Lampa.Controller.toggle('head'); } catch (e) {} } }
-
-    /** Карточка ряда — кадр 16:9 с названием (o.label — подпись, o.prog — доля просмотра, o.soon — дата премьеры). */
-    function wideCard(c, o) {
-        var el = div('bs-tk__card selector'), th = div('bs-tk__th', el);
-        div('bs-tk__ph', th, c.name || c.original_name || '');
-        var cap = div('bs-tk__cap', th);
-        div('bs-tk__ct', cap, c.name || c.original_name || '');
-        if (o && o.label) div('bs-tk__cs', cap, o.label);
-        if (o && o.soon && c.first_air_date) div('bs-tk__badge', th, 'с ' + dateRu(c.first_air_date));
-        if (o && o.prog > 0) { var bar = div('bs-tk__bar', th), b = div('', bar); b.style.width = Math.round(o.prog * 100) + '%'; }
-        el.setAttribute('data-pic', c.backdrop_path ? img(c.backdrop_path, 'w300') : img(c.poster_path, 'w300'));
-        if (!c.backdrop_path) $(el).addClass('bs-tk__card--poster');
-        return el;
+    function move3d(el, x, y) { el.style.webkitTransform = el.style.transform = 'translate(' + x + ',' + y + ')'; }
+    /** Окно из n (WIN) номеров вокруг i: [lo, hi]. */
+    function win(i, len, n) {
+        var lo = Math.max(0, i - 2), hi = Math.min(len - 1, lo + n - 1);
+        return [Math.max(0, Math.min(lo, hi - n + 1)), hi];
     }
-    function pics(cells, on) {
-        for (var i = 0; i < cells.length; i++) {
-            var th = cells[i].firstChild, url = cells[i].getAttribute('data-pic');
-            if (!th || !url) continue;
-            if (on) setImg(th, url, 'bs-tk__img');
-            else { var im = th.querySelector('img'); if (im) unImg(im); }
-        }
+
+    /** Карточка ряда — кадр 16:9 с названием (it.label — подпись, it.prog — доля просмотра, it.soon — дата премьеры). */
+    function wideCard(it) {
+        var c = it.card, el = div('bs-tk__card selector'), th = div('bs-tk__th', el), nm = c.name || c.original_name || '';
+        div('bs-tk__ph', th, nm);
+        var cap = div('bs-tk__cap', th);
+        div('bs-tk__ct', cap, nm);
+        if (it.label) div('bs-tk__cs', cap, it.label);
+        else if (it.soon && c.first_air_date) div('bs-tk__cs', cap, 'с ' + dateRu(c.first_air_date));
+        if (it.prog > 0) { var bar = div('bs-tk__bar', th), b = div('', bar); b.style.width = Math.round(it.prog * 100) + '%'; }
+        el.setAttribute('data-pic', c.backdrop_path ? img(c.backdrop_path, 'w300') : img(c.poster_path, 'w300'));
+        if (!c.backdrop_path) el.className += ' bs-tk__card--poster';
+        return el;
     }
 
     /* ---------- экран раздела ---------- */
@@ -383,7 +412,7 @@ var BSTurk = (function () {
         var panel = div('bs-tk__panel', html), kick = div('bs-tk__kick', panel, TITLE), name = div('bs-tk__name', panel, ' ');
         var metaEl = div('bs-tk__meta', panel), descr = div('bs-tk__descr', panel), btns = div('bs-tk__btns', panel);
         var list = div('bs-tk__list', html), lines = div('bs-tk__lines', list);
-        var L = [], cur = 0, bill = null, imgT = 0, dirty = true, shown = null;
+        var L = [], cur = 0, bill = null, imgT = 0, dirty = true, shown = null, away = false;
         kick.setAttribute('aria-hidden', 'true');
         shade.setAttribute('aria-hidden', 'true');
 
@@ -393,72 +422,95 @@ var BSTurk = (function () {
             var s = document.createElement('span');
             s.textContent = text;
             b.appendChild(s);
+            b.setAttribute('data-l', '0');
+            b.setAttribute('data-i', String(hero ? hero.cells.length : 0));
             $(b).on('hover:enter', function () { try { act(); } catch (e) { log('кнопка', e && e.message); } }).on('hover:focus', onFocus);
             return b;
         }
-        var hero = { kind: 'hero', el: btns, cells: [
-            button('Смотреть', ICON_PLAY, 'bs-tk__btn--main', function () { watch(bill); }),
-            button('Подробнее', ICON_INFO, '', function () { openFull(bill); }),
-            button('Поиск', ICON_FIND, '', askSearch)
-        ], idx: 0, ready: true };
+        var hero = null;
+        hero = { kind: 'hero', cells: [], data: [], idx: 0, ready: true };
+        hero.cells.push(button('Смотреть', ICON_PLAY, 'bs-tk__btn--main', function () { watch(bill); }));
+        hero.cells.push(button('Подробнее', ICON_INFO, '', function () { openFull(bill); }));
+        hero.cells.push(button('Поиск', ICON_FIND, '', askSearch));
+        hero.n = 3;
         L.push(hero);
 
+        /** Ряд: оболочка постоянной высоты (места рядов не прыгают), карточки — только в окне у фокуса. */
         function line(title, kind) {
-            var el = div('bs-tk__line', lines), t = div('bs-tk__lt', el, title), rv = div('bs-tk__rv', el), track = div('bs-tk__track', rv);
-            for (var i = 0; i < 6; i++) div('bs-tk__card bs-tk__card--sk', track);
-            var o = { kind: kind || 'row', el: el, track: track, rv: rv, title: t, cells: [], data: [], idx: 0, asked: false, ready: false, empty: false, pics: false, shift: 0 };
+            var el = div('bs-tk__line' + (kind === 'chips' ? ' bs-tk__line--chips' : ''), lines);
+            div('bs-tk__lt', el, title);
+            var rv = div('bs-tk__rv', el), track = div('bs-tk__track', rv);
+            var o = { kind: kind || 'row', el: el, track: track, rv: rv, cells: {}, data: [], n: 0, idx: 0, asked: false, ready: false, empty: false, live: false, pic: false, shift: 0, sk: null };
+            if (kind !== 'chips') { o.sk = div('bs-tk__sk', track); for (var i = 0; i < 5; i++) div('bs-tk__card bs-tk__card--sk', o.sk).style.left = (i * CP) + 'em'; }
+            o.at = L.length;
             L.push(o);
             return o;
         }
         function fill(o, items, more) {
-            o.track.innerHTML = '';
-            o.cells = [];
-            o.data = [];
-            items.forEach(function (it) {
-                var el = wideCard(it.card, it);
-                o.track.appendChild(el);
-                o.cells.push(el);
-                o.data.push(it);
-                $(el).on('hover:enter', function () { if (it.rec && window.BSContinue && fn(BSContinue, 'resume')) BSContinue.resume(it.rec); else openFull(it.card); })
-                    .on('hover:focus', onFocus);
-            });
-            if (more) {
-                var all = div('bs-tk__card bs-tk__all selector', o.track);
-                div('bs-tk__allt', all, 'Смотреть все');
-                $(all).on('hover:enter', more).on('hover:focus', onFocus);
-                o.cells.push(all);
-                o.data.push(null);
-            }
+            o.data = items.slice();
+            if (more) o.data.push({ all: more });
+            o.n = o.data.length;
             o.ready = true;
             o.empty = !items.length;
+            if (o.sk && o.sk.parentNode) o.sk.parentNode.removeChild(o.sk);
+            o.sk = null;
             if (o.empty) o.el.style.display = 'none';
-            o.pics = false;
-            dirty = true;
-            layout();
+            draw(o);
+            place();
+        }
+        /** Карточки ряда в окне: рисуем недостающие, убираем ушедшие (с картинками). */
+        function draw(o) {
+            if (o.kind === 'chips' || !o.ready) return;
+            var w = o.live ? win(o.idx, o.n, WIN) : [0, -1], k, i;
+            for (k in o.cells) if (o.cells.hasOwnProperty(k) && (+k < w[0] || +k > w[1])) {
+                unAll(o.cells[k]);
+                o.track.removeChild(o.cells[k]);
+                delete o.cells[k];
+                dirty = true;
+            }
+            for (i = w[0]; i <= w[1]; i++) if (!o.cells[i]) {
+                var it = o.data[i], el;
+                if (it.all) { el = div('bs-tk__card bs-tk__all selector'); div('bs-tk__allt', el, 'Смотреть все'); }
+                else el = wideCard(it);
+                el.style.left = (i * CP) + 'em';
+                el.setAttribute('data-l', String(o.at));
+                el.setAttribute('data-i', String(i));
+                (function (it) {
+                    $(el).on('hover:enter', function () {
+                        if (it.all) return it.all();
+                        if (it.rec && window.BSContinue && fn(BSContinue, 'resume')) BSContinue.resume(it.rec); else openFull(it.card);
+                    }).on('hover:focus', onFocus);
+                })(it);
+                o.track.appendChild(el);
+                o.cells[i] = el;
+                dirty = true;
+            }
+            for (k in o.cells) if (o.cells.hasOwnProperty(k)) {
+                var th = o.cells[k].firstChild;
+                if (o.pic && !o.data[k].all) setImg(th, o.cells[k].getAttribute('data-pic'), 'bs-tk__img');
+                else if (!o.pic) unAll(o.cells[k]);
+            }
         }
 
         /* ряды */
         var cont = contCards();
-        if (cont.length) {
-            var lc = line('Продолжить просмотр');
-            lc.asked = true;
-            fill(lc, cont, null);
-        }
+        if (cont.length) fill(line('Продолжить просмотр'), cont, null);
         var years = line('По годам', 'chips');
-        years.asked = true;
-        years.track.innerHTML = '';
-        [{ t: 'Все сериалы', y: '', all: true }].concat(yearChips(+day.slice(0, 4))).forEach(function (ch) {
+        [{ t: 'Все сериалы', y: '', all: true }].concat(yearChips(+day.slice(0, 4))).forEach(function (ch, i) {
             var el = div('bs-tk__chip selector' + (ch.all ? ' bs-tk__chip--all' : ''), years.track, ch.t);
+            el.setAttribute('data-l', String(years.at));
+            el.setAttribute('data-i', String(i));
             $(el).on('hover:focus', onFocus).on('hover:enter', function () {
                 if (ch.all) return openGrid(loadFilter());
                 var f = loadFilter();
                 openGrid({ year: ch.y, genre: f.genre, status: f.status, sort: 'pop' });
             });
-            years.cells.push(el);
+            years.cells[i] = el;
             years.data.push(ch);
         });
-        years.ready = true;
-        rowsFor(day).forEach(function (r) { var o = line(r.t); o.row = r; });
+        years.n = years.data.length;
+        years.ready = years.asked = true;
+        rowsFor(day).forEach(function (r) { line(r.t).row = r; });
 
         function load(o, front) {
             if (o.asked || !o.row) return;
@@ -469,7 +521,7 @@ var BSTurk = (function () {
                 var more = j && items.length >= 12 && (j.total_pages || 1) > 1 ? function () { openGrid(gridOf(o.row)); } : null;
                 fill(o, items, more);
                 if (o.row.id === 'air' || (o.row.id === 'pop' && !bill)) feature(items);
-                after();
+                if (!away) { after(); place(); }
             }, owner, front);
         }
         /** Сетка «Смотреть все» ряда — тот же запрос, фильтры можно менять. */
@@ -489,11 +541,12 @@ var BSTurk = (function () {
             if (bill && cur === 0) show(null);
         }
 
-        /** Сверху — сведения: на афише — её сериал, на рядах — сериал в фокусе. */
+        /** Сверху — сведения: на афише — её сериал, на рядах — сериал в фокусе, на «По годам» — что там. */
         function show(it) {
-            var c = it ? it.card : bill, chip = it && it.t !== undefined && !it.card;
-            if (shown === (chip ? 'chips' : c) && it !== null) return;
-            shown = chip ? 'chips' : c;
+            var chip = !!it && !it.card && !it.all, c = it && it.card ? it.card : bill;
+            var key = chip ? 'chips' : c;
+            if (shown === key && it) return;
+            shown = key;
             if (chip) {
                 name.textContent = 'По годам';
                 metaEl.textContent = 'Все турецкие сериалы года — популярные, новые или с лучшими оценками';
@@ -502,103 +555,126 @@ var BSTurk = (function () {
             }
             if (!c) { name.textContent = TITLE; metaEl.textContent = 'Загрузка…'; descr.textContent = ''; return; }
             name.textContent = c.name || c.original_name || '';
-            metaEl.textContent = meta(c, !it ? 'Сейчас выходит' : it.soon && c.first_air_date ? 'Премьера ' + dateRu(c.first_air_date) : it.label || '');
+            metaEl.textContent = meta(c, !it || !it.card ? 'Сейчас выходит' : it.soon && c.first_air_date ? 'Премьера ' + dateRu(c.first_air_date) : it.label || '');
             descr.textContent = c.overview || '';
             clearTimeout(imgT);
             var url = img(c.backdrop_path, 'w780');
-            imgT = setTimeout(function () { if (!dead) backdrop(url); }, it ? IMG_DELAY : 0);
+            imgT = setTimeout(function () { if (!dead && !away) backdrop(url); }, it ? IMG_DELAY : 0);
         }
+        /** Кадр афиши: новый поверх (opacity), прежний убирается; недогруженные — сразу (не больше 2 в памяти). */
         function backdrop(url) {
-            var old = bg.querySelector('.bs-tk__bgimg.bs-tk--on');
-            if (old && old.getAttribute('data-src') === url) return;
+            var all = bg.querySelectorAll('.bs-tk__bgimg'), i, on = null;
+            for (i = 0; i < all.length; i++) {
+                if (all[i].getAttribute('data-src') === url) return;
+                if (/bs-tk--on/.test(all[i].className) && !on) on = all[i];
+                else unImg(all[i]);
+            }
+            if (!url) { if (on) { $(on).removeClass('bs-tk--on'); setTimeout(function () { if (on.parentNode) unImg(on); }, 500); } return; }
             var im = document.createElement('img');
             im.className = 'bs-tk__bgimg';
             im.setAttribute('data-src', url);
             im.onload = function () {
+                im.onload = im.onerror = null;
                 if (dead) return;
                 $(im).addClass('bs-tk--on');
-                var all = bg.querySelectorAll('.bs-tk__bgimg');
-                for (var i = 0; i < all.length; i++) if (all[i] !== im) (function (x) { $(x).removeClass('bs-tk--on'); setTimeout(function () { if (x.parentNode) unImg(x); }, 500); })(all[i]);
+                if (on) { $(on).removeClass('bs-tk--on'); setTimeout(function () { if (on.parentNode) unImg(on); }, 500); }
             };
             im.onerror = function () { unImg(im); };
-            if (!url) return;
             bg.appendChild(im);
             im.src = url;
         }
 
-        /** Ряды рядом с фокусом — грузим (ближние — первыми), кадры — рядом, далёкие — убираем. */
+        /** Окно рядов: с карточками — от LIVE_UP выше фокуса до LIVE_DOWN ниже; с кадрами — ряд в фокусе и PIC_ROWS-1 ниже;
+         *  данные — для рядов в NEAR+1 от фокуса (ближние — вперёд очереди). */
         function after() {
-            for (var i = 1; i < L.length; i++) {
-                var o = L[i], d = Math.abs(i - Math.max(cur, 1));
-                if (d <= NEAR + 1) load(o, d <= 1);
-                if (!o.ready || o.empty) continue;
-                if (d <= NEAR && !o.pics) { pics(o.cells, true); o.pics = true; }
-                else if (d > FAR && o.pics) { pics(o.cells, false); o.pics = false; }
+            var c = Math.max(cur, 1), seen = 0, i, o;
+            for (i = 1; i < L.length; i++) {
+                o = L[i];
+                var d = i - c;
+                if (d >= -1 && d <= NEAR + 1) load(o, d >= 0 && d <= 1);
             }
+            // считаем по видимым рядам (пустые спрятаны)
+            var pos = {}, n = 0;
+            for (i = 1; i < L.length; i++) if (!L[i].empty) pos[i] = n++;
+            var pc = pos[c] !== undefined ? pos[c] : 0;
+            for (i = 1; i < L.length; i++) {
+                o = L[i];
+                if (o.kind === 'chips' || o.empty) continue;
+                var p = pos[i] - pc, live = !away && p >= -LIVE_UP && p <= LIVE_DOWN, pic = live && p >= 0 && p < PIC_ROWS;
+                if (live !== o.live || pic !== o.pic || live) { o.live = live; o.pic = pic; draw(o); }
+                if (live) seen++;
+            }
+            return seen;
         }
-        function usable(o) { return o.ready && !o.empty && o.cells.length > 0; }
-        /** Ряд в фокусе — сразу под сведениями; на афише — ряды ниже (только transform). */
-        function layout() {
-            var y = 0;
-            if (cur > 0 && L[cur]) y = L[cur].el.offsetTop - (L[1] ? L[1].el.offsetTop : 0);
-            lines.style.webkitTransform = lines.style.transform = 'translateY(' + (-y) + 'px)';
-            var o = L[cur];
-            if (o && o.track && o.cells[o.idx]) {
-                var el = o.cells[o.idx], last = o.cells[o.cells.length - 1], view = o.rv.offsetWidth || 1200;
+        function usable(o) { return o.ready && !o.empty && o.n > 0; }
+        /** Ряд в фокусе — сразу под сведениями; карточка в фокусе — слева, у конца ряда — последняя у края (только transform). */
+        function place() {
+            var y = 0, o = L[cur], first = null;
+            for (var i = 1; i < L.length && !first; i++) if (!L[i].empty) first = L[i];
+            if (cur > 0 && o && first) y = o.el.offsetTop - first.el.offsetTop;
+            move3d(lines, '0', (-y) + 'px');
+            if (!o || o.kind === 'hero') return;
+            if (o.kind === 'chips') {
+                var el = o.cells[o.idx], last = o.cells[o.n - 1], view = o.rv.offsetWidth || 1200;
+                if (!el || !last) return;
                 var max = Math.max(0, last.offsetLeft + last.offsetWidth - view + 40);
-                o.shift = Math.max(0, Math.min(el.offsetLeft - (o.cells[0] ? o.cells[0].offsetLeft : 0), max));
-                o.track.style.webkitTransform = o.track.style.transform = 'translateX(' + (-o.shift) + 'px)';
+                o.shift = Math.max(0, Math.min(el.offsetLeft - o.cells[0].offsetLeft, max));
+                move3d(o.track, (-o.shift) + 'px', '0');
+                return;
             }
+            var em = emPx(html), viewEm = (o.rv.offsetWidth || 1200) / em - 2.4;
+            o.shift = Math.max(0, Math.min(o.idx * CP, o.n * CP - (CP - CW) - viewEm + 1));
+            move3d(o.track, (-o.shift) + 'em', '0');
         }
-        function target() { var o = L[cur]; return o && o.cells.length ? o.cells[Math.min(o.idx, o.cells.length - 1)] : null; }
+        function target() { var o = L[cur]; return o ? o.cells[Math.min(o.idx, o.n - 1)] || null : null; }
         function focus() {
-            var t = target();
-            if (!t) { cur = 0; t = target(); }
+            if (!usable(L[cur]) && cur !== 0) cur = 0;
             $(html).toggleClass('bs-tk--rows', cur > 0);
-            var C = Lampa.Controller;
-            if (dirty) { C.collectionSet(html); dirty = false; }
-            layout();
-            C.collectionFocus(t, html);
-            var o = L[cur];
-            show(cur === 0 ? null : o.data[o.idx] || (o.kind === 'chips' ? { t: '' } : null));
             after();
+            place();
+            var C = Lampa.Controller, t = target();
+            if (dirty) { C.collectionSet(html); dirty = false; }
+            if (t) C.collectionFocus(t, html);
+            var o = L[cur];
+            show(cur === 0 ? null : o.data[o.idx] || null);
         }
         function move(dir) {
             var o = L[cur], i;
             if (dir === 'left') { if (o.idx > 0) { o.idx--; focus(); } else toMenu(); return; }
-            if (dir === 'right') { if (o.idx < o.cells.length - 1) { o.idx++; focus(); } return; }
-            if (dir === 'down') {
-                for (i = cur + 1; i < L.length; i++) if (usable(L[i])) { cur = i; return focus(); }
-                // ниже ещё грузится — подождём его
-                after();
-                return;
+            if (dir === 'right') { if (o.idx < o.n - 1) { o.idx++; focus(); } return; }
+            // пустые ряды пропускаем; ряд ещё грузится — ждём его (не перепрыгиваем)
+            var step = dir === 'down' ? 1 : -1;
+            for (i = cur + step; i >= 0 && i < L.length; i += step) {
+                if (i === 0 || usable(L[i])) { cur = i; return focus(); }
+                if (!L[i].empty) { after(); return; }
             }
-            for (i = cur - 1; i >= 0; i--) if (i === 0 || usable(L[i])) { cur = i; return focus(); }
-            toHead();
+            if (dir === 'up') toHead();
         }
-        /** Фокус поставила сама Lampa (мышь, пульт с указкой; события hover:* ядра не всплывают — на каждом элементе). */
+        /** Фокус поставила сама Lampa (мышь, указка; события hover:* ядра не всплывают — слушаем на каждом элементе). */
         function onFocus() {
-            for (var i = 0; i < L.length; i++) {
-                var k = L[i].cells.indexOf(this);
-                if (k >= 0 && (i !== cur || k !== L[i].idx)) { cur = i; L[i].idx = k; $(html).toggleClass('bs-tk--rows', cur > 0); layout(); var o = L[cur]; show(cur === 0 ? null : o.data[k] || (o.kind === 'chips' ? { t: '' } : null)); after(); return; }
-            }
+            var l = +this.getAttribute('data-l'), i = +this.getAttribute('data-i');
+            if (!L[l] || (l === cur && i === L[l].idx)) return;
+            cur = l;
+            L[l].idx = i;
+            focus();
         }
 
         this.create = function () {
             fit(html);
             show(null);
-            after();
             // афиша — из «Сейчас выходят»: этот ряд — первым в очереди
             for (var i = 1; i < L.length; i++) if (L[i].row && L[i].row.id === 'air') load(L[i], true);
+            after();
             return this.render();
         };
         this.start = function () {
             if (dead) return;
             var C = Lampa.Controller;
+            away = false;
             body(true);
             C.add('content', {
                 link: self,
-                toggle: function () { fit(html); dirty = true; focus(); },
+                toggle: function () { fit(html); dirty = true; focus(); if (cur === 0 && bill) show(null); },
                 up: function () { move('up'); },
                 down: function () { move('down'); },
                 left: function () { move('left'); },
@@ -610,21 +686,25 @@ var BSTurk = (function () {
             });
             C.toggle('content');
         };
-        this.pause = function () {};
-        this.stop = function () {};
+        /** Ушли на карточку или сетку — картинки рядов и афиши отпускаем (память ТВ), вернулись — грузятся снова. */
+        function release() {
+            away = true;
+            clearTimeout(imgT);
+            after();
+            unAll(bg);
+            shown = null;
+        }
+        this.pause = release;
+        this.stop = release;
         this.render = function (js) { return js ? html : $(html); };
         this.destroy = function () {
             dead = true;
             clearTimeout(imgT);
             drop(owner);
-            $(html).off();
-            var ims = html.querySelectorAll('img');
-            for (var i = 0; i < ims.length; i++) unImg(ims[i]);
+            unAll(html);
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         this._lines = function () { return L; };
-        this._cur = function () { return cur; };
-        this._mine = function () { return mine(self); };
     }
 
     /* ---------- сетка: год, жанр, статус, сортировка; поиск ---------- */
@@ -634,11 +714,12 @@ var BSTurk = (function () {
         var html = div('bs-tk bs-tk--grid layer--wheight'), head = div('bs-tk__ghead', html);
         var kick = div('bs-tk__kick', head, TITLE), title = div('bs-tk__gtitle', head), sub = div('bs-tk__gsub', head);
         var bar = div('bs-tk__fbar', html), wrap = div('bs-tk__gwrap', html), grid = div('bs-tk__grid', wrap), msg = div('bs-tk__msg', wrap);
-        var cells = [], data = [], seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, shift = 0, dirty = true, gen = 0;
+        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, dirty = true, gen = 0, away = false;
         kick.setAttribute('aria-hidden', 'true');
 
         function chip(text, on, act) {
             var b = div('bs-tk__chip bs-tk__fchip selector' + (on ? ' bs-tk__chip--on' : ''), bar, text);
+            b.setAttribute('data-b', String(bars.length));
             $(b).on('hover:enter', function () { try { act(); } catch (e) { log('фильтр', e && e.message); } }).on('hover:focus', onFocus);
             bars.push(b);
             return b;
@@ -646,6 +727,7 @@ var BSTurk = (function () {
         function drawBar() {
             bar.innerHTML = '';
             bars = [];
+            dirty = true;
             if (q) {
                 chip('Искать во всех источниках', false, function () {
                     try { if (Lampa.Search && fn(Lampa.Search, 'open')) Lampa.Search.open({ input: q }); } catch (e) { log('поиск Lampa', e && e.message); }
@@ -680,29 +762,25 @@ var BSTurk = (function () {
             var n = {}, x;
             for (x in f) if (f.hasOwnProperty(x)) n[x] = f[x];
             n[k] = v;
-            // свой год вместо границ ряда («Новинки 2026»)
-            if (k === 'year') { delete n.from; delete n.to; }
+            if (k === 'year') { delete n.from; delete n.to; }          // свой год вместо границ ряда («Новинки 2026»)
             delete n.title;
             f = n;
             saveFilter(f);
-            var keepB = bidx;
+            var keep = bidx;
             drawBar();
-            bidx = Math.min(keepB, bars.length - 1);
+            bidx = Math.min(keep, bars.length - 1);
             reset();
-        }
-        function heading() {
-            title.textContent = q ? 'Поиск: ' + q : f.title || filterTitle(f);
+            if (mine(self)) focus();
         }
         function reset() {
             gen++;
             drop(owner);
             owner = {};
-            var ims = grid.querySelectorAll('img');
-            for (var i = 0; i < ims.length; i++) unImg(ims[i]);
+            unAll(grid);
             grid.innerHTML = '';
-            cells = []; data = []; seen = {}; page = 0; pages = 1; busy = false; idx = 0; shift = 0;
-            grid.style.webkitTransform = grid.style.transform = 'translateY(0px)';
-            heading();
+            data = []; cells = {}; seen = {}; page = 0; pages = 1; busy = false; idx = 0;
+            move3d(grid, '0', '0');
+            title.textContent = q ? 'Поиск: ' + q : f.title || filterTitle(f);
             sub.textContent = '';
             msg.textContent = 'Загрузка…';
             dirty = true;
@@ -740,81 +818,89 @@ var BSTurk = (function () {
         }
         function done(res, err) {
             busy = false;
-            res.forEach(function (c) {
-                var el = div('bs-tk__pcard selector', grid), th = div('bs-tk__pth', el);
-                div('bs-tk__ph', th, c.name || c.original_name || '');
-                div('bs-tk__pt', el, c.name || c.original_name || '');
-                div('bs-tk__ps', el, [year(c), c.vote_average && c.vote_count >= 5 ? '★ ' + (+c.vote_average).toFixed(1) : ''].filter(Boolean).join(' · '));
-                el.setAttribute('data-pic', img(c.poster_path, 'w300'));
-                $(el).on('hover:enter', function () { openFull(c); }).on('hover:focus', onFocus);
-                cells.push(el);
-                data.push(c);
-            });
-            msg.textContent = cells.length ? '' : err ? 'Не удалось загрузить. Проверьте интернет и попробуйте ещё раз.' :
+            data = data.concat(res);
+            msg.textContent = data.length ? '' : err ? 'Не удалось загрузить. Проверьте интернет и попробуйте ещё раз.' :
                 q ? 'Турецких сериалов «' + q + '» не нашлось' : 'Ничего не нашлось — выберите другой год, жанр или статус.';
-            sub.textContent = cells.length ? (q ? 'Найдено: ' + cells.length : '') : '';
-            dirty = true;
+            sub.textContent = q && data.length ? 'Найдено: ' + data.length : '';
             measure();
-            vis();
+            draw();
             if (mine(self)) {
-                if (area === 'grid' && !cells.length && bars.length) area = 'bar';
+                if (area === 'grid' && !data.length && bars.length) area = 'bar';
                 focus();
             }
         }
+        /** Столбцов — сколько постеров помещается; рядов над фокусом — 1, если два ряда помещаются по высоте. */
         function measure() {
-            if (cells.length < 2) return;
-            var top = cells[0].offsetTop, n = 1;
-            while (n < cells.length && cells[n].offsetTop === top) n++;
-            cols = Math.max(1, n);
+            var em = emPx(html), w = (wrap.offsetWidth || 1200) / em - 3.4, h = (wrap.offsetHeight || 600) / em;
+            cols = Math.max(3, Math.floor((w + (GPX - GW)) / GPX));
+            rowsUp = h >= GPY * 2 + GTOP ? 1 : 0;
         }
-        /** Постеры — на видимых рядах и ещё 2 ниже; далёкие — убираем. */
-        function vis() {
-            var row = Math.floor(idx / cols);
-            for (var i = 0; i < cells.length; i++) {
-                var d = Math.abs(Math.floor(i / cols) - row), th = cells[i].firstChild, im = th.querySelector('img');
-                if (d <= 3) { if (!im) setImg(th, cells[i].getAttribute('data-pic'), 'bs-tk__img'); }
-                else if (d > 7 && im) unImg(im);
+        function card(i) {
+            var c = data[i], el = div('bs-tk__pcard selector'), th = div('bs-tk__pth', el), nm = c.name || c.original_name || '';
+            div('bs-tk__ph', th, nm);
+            div('bs-tk__pt', el, nm);
+            div('bs-tk__ps', el, [year(c), c.vote_average && c.vote_count >= 5 ? '★ ' + (+c.vote_average).toFixed(1) : ''].filter(Boolean).join(' · '));
+            el.setAttribute('data-pic', img(c.poster_path, 'w300'));
+            el.setAttribute('data-i', String(i));
+            $(el).on('hover:enter', function () { openFull(c); }).on('hover:focus', onFocus);
+            return el;
+        }
+        /** Постеры в окне: ряды от 2 выше фокуса до 3 ниже (≤ 6 рядов в DOM), картинки — на 1 выше и 2 ниже. */
+        function draw() {
+            var row = Math.floor(idx / cols), lo = Math.max(0, (row - 2) * cols), hi = away ? -1 : Math.min(data.length - 1, (row + 4) * cols - 1), k, i;
+            for (k in cells) if (cells.hasOwnProperty(k) && (+k < lo || +k > hi)) {
+                unAll(cells[k]);
+                grid.removeChild(cells[k]);
+                delete cells[k];
+                dirty = true;
             }
-        }
-        function follow() {
-            var el = cells[idx];
-            if (!el) return;
-            var rowH = el.offsetHeight + (cells[cols] ? cells[cols].offsetTop - cells[0].offsetTop - el.offsetHeight : 0);
-            var y = el.offsetTop, view = wrap.offsetHeight || 600;
-            if (y - shift + el.offsetHeight > view - 10) shift = y + el.offsetHeight - view + 20;
-            if (y - shift < 10) shift = Math.max(0, y - Math.round(rowH * 0.1));
-            grid.style.webkitTransform = grid.style.transform = 'translateY(' + (-shift) + 'px)';
+            for (i = lo; i <= hi; i++) {
+                if (!cells[i]) {
+                    cells[i] = card(i);
+                    grid.appendChild(cells[i]);
+                    dirty = true;
+                }
+                var el = cells[i], r = Math.floor(i / cols);
+                el.style.left = ((i % cols) * GPX) + 'em';
+                el.style.top = (GTOP + r * GPY) + 'em';
+                if (r >= row - 1 && r <= row + 2) setImg(el.firstChild, el.getAttribute('data-pic'), 'bs-tk__img');
+                else unAll(el);
+            }
+            var shift = Math.max(0, row - rowsUp) * GPY;
+            move3d(grid, '0', (-shift) + 'em');
         }
         function focus() {
             var C = Lampa.Controller;
+            if (area === 'grid' && !data.length) area = bars.length ? 'bar' : 'grid';
+            if (area === 'grid') { draw(); if (idx >= data.length - cols * 2) more(); }
             if (dirty) { C.collectionSet(html); dirty = false; }
-            if (area === 'grid' && !cells.length) area = bars.length ? 'bar' : 'grid';
             var t = area === 'bar' ? bars[bidx] : cells[idx];
-            if (!t) return;
-            C.collectionFocus(t, html);
-            if (area === 'grid') { follow(); vis(); if (idx >= cells.length - cols * 2) more(); }
+            if (t) C.collectionFocus(t, html);
         }
         function move(dir) {
             if (area === 'bar') {
                 if (dir === 'left') { if (bidx > 0) { bidx--; focus(); } else toMenu(); }
                 else if (dir === 'right') { if (bidx < bars.length - 1) { bidx++; focus(); } }
-                else if (dir === 'down') { if (cells.length) { area = 'grid'; focus(); } }
+                else if (dir === 'down') { if (data.length) { area = 'grid'; focus(); } }
                 else toHead();
                 return;
             }
             var col = idx % cols;
             if (dir === 'left') { if (col > 0) { idx--; focus(); } else toMenu(); }
-            else if (dir === 'right') { if (col < cols - 1 && idx < cells.length - 1) { idx++; focus(); } }
-            else if (dir === 'down') { if (idx + cols < cells.length) { idx += cols; focus(); } else if (Math.floor(idx / cols) < Math.floor((cells.length - 1) / cols)) { idx = cells.length - 1; focus(); } else more(); }
+            else if (dir === 'right') { if (col < cols - 1 && idx < data.length - 1) { idx++; focus(); } }
+            else if (dir === 'down') {
+                if (idx + cols < data.length) { idx += cols; focus(); }
+                else if (Math.floor(idx / cols) < Math.floor((data.length - 1) / cols)) { idx = data.length - 1; focus(); }
+                else more();
+            }
             else if (idx - cols >= 0) { idx -= cols; focus(); }
             else if (bars.length) { area = 'bar'; focus(); }
             else toHead();
         }
         function onFocus() {
-            var k = cells.indexOf(this);
-            if (k >= 0) { area = 'grid'; idx = k; follow(); vis(); return; }
-            k = bars.indexOf(this);
-            if (k >= 0) { area = 'bar'; bidx = k; }
+            var i = this.getAttribute('data-i'), b = this.getAttribute('data-b');
+            if (i !== null && +i !== idx) { area = 'grid'; idx = +i; draw(); return; }
+            if (b !== null) { area = 'bar'; bidx = +b; }
         }
 
         this.create = function () {
@@ -826,10 +912,11 @@ var BSTurk = (function () {
         this.start = function () {
             if (dead) return;
             var C = Lampa.Controller;
+            away = false;
             body(true);
             C.add('content', {
                 link: self,
-                toggle: function () { fit(html); dirty = true; measure(); focus(); },
+                toggle: function () { fit(html); measure(); dirty = true; focus(); },
                 up: function () { move('up'); },
                 down: function () { move('down'); },
                 left: function () { move('left'); },
@@ -838,18 +925,16 @@ var BSTurk = (function () {
             });
             C.toggle('content');
         };
-        this.pause = function () {};
-        this.stop = function () {};
+        function release() { away = true; draw(); }
+        this.pause = release;
+        this.stop = release;
         this.render = function (js) { return js ? html : $(html); };
         this.destroy = function () {
             dead = true;
             drop(owner);
-            $(html).off();
-            var ims = html.querySelectorAll('img');
-            for (var i = 0; i < ims.length; i++) unImg(ims[i]);
+            unAll(html);
             if (html.parentNode) html.parentNode.removeChild(html);
         };
-        this._state = function () { return { area: area, idx: idx, bidx: bidx, cols: cols, n: cells.length, f: f, page: page, pages: pages }; };
     }
 
     /* ---------- «Стрим»: без шапки Lampa на этих экранах ---------- */
@@ -893,10 +978,13 @@ var BSTurk = (function () {
             '.bs-tk__list{position:absolute;left:0;right:0;top:55%;bottom:0;overflow:hidden}',
             '.bs-tk__lines{' + tr('transition', 'transform .3s ease-out') + '}',
             '.bs-tk__line{padding-bottom:.6em}',
-            '.bs-tk__lt{padding-left:2.4em;font-size:1.3em;font-weight:700;color:#E5E5E5;margin-bottom:.1em}',
+            '.bs-tk__track{position:relative;height:' + CH + 'em}',
+            '.bs-tk__line--chips .bs-tk__track{height:auto}',
+            '.bs-tk__sk{position:absolute;left:0;top:0}',
+            '.bs-tk__lt{padding-left:1.85em;font-size:1.3em;font-weight:700;color:#E5E5E5;line-height:1.2;height:1.2em;margin-bottom:.1em;white-space:nowrap;overflow:hidden}',
             '.bs-tk__rv{overflow:hidden;padding:.55em 0 .55em 2.4em}',
             '.bs-tk__track{white-space:nowrap;' + tr('transition', 'transform .25s ease-out') + '}',
-            '.bs-tk__card{position:relative;display:inline-block;vertical-align:top;width:13em;height:7.3em;margin-right:.9em;border-radius:.35em;background:#1C1C1C;white-space:normal;' + tr('transition', 'transform .2s') + '}',
+            '.bs-tk__card{position:absolute;top:0;width:' + CW + 'em;height:' + CH + 'em;border-radius:.35em;background:#1C1C1C;white-space:normal;' + tr('transition', 'transform .2s') + '}',
             '.bs-tk__card--sk{background:#141414}',
             '.bs-tk__card.focus{' + ring + ';' + tr('transform', 'scale(1.06)') + ';z-index:2}',
             '.bs-tk__th{position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;overflow:hidden;' + grad('135deg', '315deg', '#303030 0%,#141414 100%') + '}',
@@ -928,8 +1016,8 @@ var BSTurk = (function () {
             '.bs-tk__fsep{display:inline-block;vertical-align:middle;width:.12em;height:1.6em;margin:0 .9em 0 .3em;background:#444}',
             '.bs-tk__gwrap{position:absolute;left:0;right:0;top:9.2em;bottom:0;overflow:hidden;padding:0 1em 0 2.4em}',
             'body.bs-stream .bs-tk--grid .bs-tk__gwrap{top:10.6em}',
-            '.bs-tk__grid{padding-top:.6em;' + tr('transition', 'transform .3s ease-out') + '}',
-            '.bs-tk__pcard{position:relative;display:inline-block;vertical-align:top;width:8.4em;margin:0 1.1em 1.3em 0;' + tr('transition', 'transform .2s') + '}',
+            '.bs-tk__grid{position:relative;' + tr('transition', 'transform .3s ease-out') + '}',
+            '.bs-tk__pcard{position:absolute;width:' + GW + 'em;' + tr('transition', 'transform .2s') + '}',
             '.bs-tk__pth{position:relative;height:12.6em;border-radius:.35em;overflow:hidden;' + grad('135deg', '315deg', '#303030 0%,#141414 100%') + '}',
             '.bs-tk__pcard.focus{' + tr('transform', 'scale(1.06)') + ';z-index:2}',
             '.bs-tk__pcard.focus .bs-tk__pth{' + ring + '}',

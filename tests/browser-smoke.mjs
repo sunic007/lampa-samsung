@@ -13,6 +13,9 @@
 // (node tests/browser-smoke.mjs --stream-only [--shots <папка>] — только он).
 // «Хронология» (bschrono.js) — «Как в Lampa» и «Стрим», 1280×720 и 1920×1080: кнопка на карточке, экран, пульт, Назад
 // (node tests/browser-smoke.mjs --chrono-only [--shots <папка>] — только она).
+// «Турецкие сериалы» (bsturk.js) — оба вида, оба размера, TMDB подменён: экран раздела, ряды, годы, сетка, фильтры, поиск,
+// Назад; бюджет слабого ТВ (DOM, картинки, запросы, время на нажатие при процессоре ×6, куча)
+// (node tests/browser-smoke.mjs --turk-only [--shots <папка>] — только он).
 //
 //   npm i --no-save playwright@1.48.2 && npx playwright install chromium
 //   node tests/browser-smoke.mjs [--report smoke-report.json]
@@ -33,7 +36,7 @@ const OURS = /\/(bs\w*|playerguard|skazauto|loader|update|polyfills)\.js/;
 const SKAZ_API = ['setDefaultQuality', 'find', 'getFileUrl', 'nextSource', 'switchSource', 'getChoice', 'saveChoice', 'requestParams',
     'seasonMemory', 'seasonIndexByMemory', 'uiSwitch', 'uiDraw', 'uiSourceMenu', 'sourceState', 'sourceOrder', 'doesNotAnswer', 'destroy'];
 const MODULES = ['BSUpdate', 'BSSkaz', 'BSGuard', 'BSFeatures', 'BSPlayer', 'BSRch', 'BSProbe', 'BSFix', 'BSSources', 'BSMenu',
-    'BSContinue', 'BSStream', 'BSStyle', 'BSChrono', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
+    'BSContinue', 'BSStream', 'BSStyle', 'BSChrono', 'BSTurk', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
 // запасные адреса постеров — из самого bsfeatures.js (IMG_ALT), чтобы проверка не расходилась с кодом
 const IMG_ALT_HOSTS = (() => {
     const m = /var IMG_ALT = \[([\s\S]*?)\],/.exec(fs.readFileSync(path.join(ROOT, 'bsfeatures.js'), 'utf8'));
@@ -1206,6 +1209,265 @@ async function chronoCheck(style, width) {
     }
 }
 
+// «Турецкие сериалы» (bsturk.js) — «Как в Lampa» и «Стрим», 1280×720 и 1920×1080, холодный старт. TMDB подменён (свои
+// сериалы, кадры — однотонные PNG): пункт меню открывает экран сразу; афиша с кадром, «Смотреть» в фокусе; вниз — «По годам»,
+// ряд, вправо; сведения сверху — о сериале в фокусе; Назад — на афишу; год → сетка этого года; вверх — сортировка, «Новые»
+// (новый запрос, фильтр запомнен), «Жанр» — окно выбора; Назад — снова тот же год; Назад, Назад — вон из раздела.
+// Нет ошибок из наших файлов. --turk-only — только он.
+const TK_CRC = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function tkPng(w, h, rgb) {
+    const crc = b => { let c = 0xFFFFFFFF; for (const x of b) c = TK_CRC[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+    const chunk = (type, data) => { const l = Buffer.alloc(4); l.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+    const row = Buffer.alloc(1 + w * 3); for (let x = 0; x < w; x++) { row[1 + x * 3] = rgb[0]; row[2 + x * 3] = rgb[1]; row[3 + x * 3] = rgb[2]; }
+    const raw = Buffer.concat(Array.from({ length: h }, () => row));
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const TK_NAMES = ['Постучись в мою дверь', 'Зимородок', 'Великолепный век', 'Чёрная любовь', 'Ветреный', 'Клюквенный щербет', 'Основание: Осман',
+    'Невеста из Стамбула', 'Любовь напрокат', 'Запретный плод', 'Ранняя пташка', 'Песни ветра', 'Дочь посла', 'Маленькие тайны', 'Дорога домой',
+    'Голубка', 'Жестокий Стамбул', 'Сила любви', 'Тысяча и одна ночь', 'Тайна старого дома', 'Лист жизни', 'Сердце города'];
+/** Ответ TMDB-заглушки: discover — 20 сериалов на страницу (годы — из запроса), search — 5. */
+function tkFake(url) {
+    const u = new URL(url), p = u.searchParams, page = +(p.get('page') || 1), search = /search\/tv/.test(u.pathname);
+    const from = p.get('first_air_date.gte'), to = p.get('first_air_date.lte');
+    const y0 = from ? +from.slice(0, 4) : to ? +to.slice(0, 4) - 3 : 2018, y1 = to ? +to.slice(0, 4) : y0 + 6;
+    const seed = [...(u.pathname + u.search)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 900;
+    const n = search ? 5 : 20, results = [];
+    for (let i = 0; i < n; i++) {
+        const id = 70000 + seed * 40 + (page - 1) * 20 + i, y = y0 + (i % Math.max(1, y1 - y0 + 1)), future = from && from > '2026-12-02';
+        results.push({ id, name: TK_NAMES[(seed + i) % TK_NAMES.length] + (i > 10 ? ' ' + (i - 9) : ''), original_name: 'Dizi ' + id, original_language: 'tr', origin_country: ['TR'],
+            overview: 'Тестовое описание турецкого сериала: семья, любовь и тайны большого города. Сезон за сезоном история становится сложнее.',
+            first_air_date: future ? from.slice(0, 8) + String(10 + i % 18) : y + '-0' + (1 + i % 9) + '-15', genre_ids: [18, i % 2 ? 10766 : 35],
+            vote_average: 6 + (i % 30) / 10, vote_count: 40 + i * 7, popularity: 300 - i, poster_path: '/tkp' + id + '.jpg', backdrop_path: i % 7 === 6 ? null : '/tkb' + id + '.jpg' });
+    }
+    if (search) results.push({ id: 1399, name: 'Не турецкий', original_language: 'en', origin_country: ['US'], poster_path: '/tkp1.jpg', genre_ids: [18] });
+    return { page, results, total_pages: search ? 1 : 3, total_results: search ? 6 : 60 };
+}
+async function turkCheck(style, width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Турецкие сериалы» (' + (style || 'как в Lampa') + ') ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    const rep = report['turk_' + (style || 'lampa') + '_' + width] = { steps: [] }, errs = [], reqs = [];
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) { errs.push(s.split('\n').slice(0, 3).join(' | ')); report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); } });
+    page.on('console', m => { if (m.type() === 'error' && OURS.test((m.location() || {}).url || '')) { errs.push(m.text().slice(0, 300)); report.ourErrors.push(m.text().slice(0, 300)); } });
+    const cors = { 'Access-Control-Allow-Origin': '*' };
+    // заглушки отвечают с задержкой — так видно, сколько запросов идёт одновременно
+    const fly = { api: 0, img: 0, maxApi: 0, maxImg: 0 };
+    const held = async (kind, ms, f) => {
+        const mk = kind === 'api' ? 'maxApi' : 'maxImg';
+        fly[kind]++; fly[mk] = Math.max(fly[mk], fly[kind]);
+        await new Promise(r => setTimeout(r, ms));
+        fly[kind]--;
+        return f();
+    };
+    await bctx.route(/\/(discover\/tv\?[^#]*with_original_language=tr|search\/tv\?)/, route => {
+        reqs.push(route.request().url());
+        return held('api', 150, () => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(tkFake(route.request().url())) }).catch(() => {}));
+    });
+    const tile = {};
+    await bctx.route(/\/t\/p\/w\d+\/tk[pb]\d+\.jpg/, route => {
+        const u = route.request().url(), id = +(/tk[pb](\d+)/.exec(u) || [0, 0])[1], b = /tkb/.test(u);
+        const k = (b ? 'b' : 'p') + (id % 6);
+        if (!tile[k]) tile[k] = tkPng(b ? 64 : 40, b ? 36 : 60, [[120, 40, 50], [40, 80, 120], [90, 110, 60], [130, 90, 40], [70, 50, 110], [40, 110, 100]][id % 6]);
+        return held('img', 120, () => route.fulfill({ status: 200, contentType: 'image/png', headers: cors, body: tile[k] }).catch(() => {}));
+    });
+    // бюджет слабого ТВ (_docs/standards-agents-tv-ui-2026-12-02.md, часть C)
+    const budget = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active .bs-tk');
+        const ims = [...document.querySelectorAll('img')].filter(i => /\/tk[pb]\d+/.test(i.src || '') && i.complete && i.naturalWidth > 0);
+        const bgs = ims.filter(i => i.classList.contains('bs-tk__bgimg'));
+        const sz = u => +((/\/w(\d+)\//.exec(u) || [0, 9999])[1]);
+        return { nodes: a ? a.getElementsByTagName('*').length : 0, docNodes: document.getElementsByTagName('*').length,
+            rows: a ? [...a.querySelectorAll('.bs-tk__line')].filter(l => l.querySelector('.bs-tk__card.selector')).length : 0,
+            perRow: a ? Math.max(0, ...[...a.querySelectorAll('.bs-tk__track')].map(t => t.querySelectorAll('.bs-tk__card.selector').length)) : 0,
+            grid: a ? a.querySelectorAll('.bs-tk__pcard').length : 0,
+            posters: ims.length - bgs.length, backdrops: bgs.length, bigImg: Math.max(0, ...ims.map(i => sz(i.src))),
+            heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1 };
+    });
+    const worst = { nodes: 0, rows: 0, perRow: 0, grid: 0, posters: 0, backdrops: 0, bigImg: 0, heapMB: 0 };
+    const look = async where => { const b = await budget(); Object.keys(worst).forEach(k => { if (b[k] > worst[k]) worst[k] = b[k]; }); (rep.budget = rep.budget || {})[where] = b; return b; };
+    const shot = async n => { if (SHOTS) { const f = path.join(SHOTS, 'turk-' + (style || 'lampa') + '-' + n + '-' + width + '.png'); await page.screenshot({ path: f }); rep.shots = (rep.shots || []).concat(f); } };
+    const st = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), f = a && a.querySelector('.selector.focus'), r = f ? f.getBoundingClientRect() : null;
+        const tk = a && a.querySelector('.bs-tk'), pn = a && a.querySelector('.bs-tk__panel'), ls = a && a.querySelector('.bs-tk__list');
+        return { ctrl: (Lampa.Controller.enabled() || {}).name, comp: (Lampa.Activity.active() || {}).component, cls: f ? String(f.className) : '',
+            text: f ? f.textContent.trim().replace(/\s+/g, ' ').slice(0, 60) : '', vis: r ? r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1 : false,
+            name: (a && a.querySelector('.bs-tk__name') || {}).textContent || '', gtitle: (a && a.querySelector('.bs-tk__gtitle') || {}).textContent || '',
+            rows: tk ? tk.classList.contains('bs-tk--rows') : false, under: r && pn && ls && !tk.classList.contains('bs-tk--grid') && f.closest('.bs-tk__list') ? r.top >= pn.getBoundingClientRect().bottom - 2 : true,
+            head: getComputedStyle(document.querySelector('.head')).display, select: !!document.querySelector('.selectbox .selector.focus, .selectbox__body .selector.focus') };
+    });
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 500); const o = await st(); rep.steps.push(k + ' → ' + o.comp + ' / ' + o.text); return o; };
+    try {
+        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_tk_init')) { sessionStorage.setItem('bs_tk_init', '1'); localStorage.removeItem('bs_upd'); if (s) { localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', s); } } } catch (e) {} }, style);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => window.Lampa && Lampa.Activity && Lampa.Activity.active && window.BSTurk && BSTurk.ready() && document.querySelector('.menu [data-action="bs_turk"]') &&
+            document.querySelectorAll('.activity--active .card, .activity--active .bs-sh').length > 0, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': Lampa или раздел не загрузились за 90 с (сервер byskaz?) — не проверено');
+        await page.waitForTimeout(2500);
+        rep.heapBeforeMB = (await budget()).heapMB;
+        // время JS на нажатие: от начала keydown (захват на window) до конца обработчика Lampa (наш слушатель — после него)
+        await page.evaluate(() => {
+            window.__tkKeys = [];
+            let t0 = 0;
+            window.addEventListener('keydown', () => { t0 = performance.now(); }, true);
+            window.addEventListener('keydown', () => { window.__tkKeys.push(performance.now() - t0); }, false);
+        });
+        // пункт меню — как пультом (ОК на пункте; в «Стриме» он во «Всём меню»)
+        await page.evaluate(() => Lampa.Utils.trigger(document.querySelector('.menu [data-action="bs_turk"]'), 'hover:enter'));
+        const shown = await page.waitForFunction(() => {
+            const a = document.querySelector('.activity--active');
+            return a && a.querySelectorAll('.bs-tk__card.selector').length > 6 && /bs-tk__btn/.test((a.querySelector('.selector.focus') || {}).className || '') &&
+                !!a.querySelector('.bs-tk__bgimg.bs-tk--on');
+        }, null, { timeout: 25000 }).then(() => true, () => false);
+        let o = await st();
+        rep.start = o;
+        if (!shown) return fail(name + ': раздел не открылся сразу экраном с афишей и рядами (' + o.comp + ', фокус «' + o.text + '»)');
+        if (o.comp !== 'bs_turk' || o.ctrl !== 'content') fail(name + ': пункт меню открыл не экран раздела (' + o.comp + ', ' + o.ctrl + ')');
+        if (!/Смотреть/.test(o.text)) fail(name + ': на афише фокус не на «Смотреть» (' + o.text + ')');
+        if (!o.name || /Загрузка/.test(o.name)) fail(name + ': на афише нет названия сериала');
+        if (style === 'stream' && o.head !== 'none') fail(name + ': в «Стриме» на экране раздела видна шапка Lampa');
+        const geo = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), R = e => e.getBoundingClientRect(), pn = R(a.querySelector('.bs-tk__panel')), ls = R(a.querySelector('.bs-tk__list'));
+            const txt = [...a.querySelectorAll('.bs-tk__meta, .bs-tk__descr, .bs-tk__lt, .bs-tk__ct, .bs-tk__chip, .bs-tk__btn')].filter(e => e.offsetParent).map(e => parseFloat(getComputedStyle(e).fontSize));
+            const card = a.querySelector('.bs-tk__card.selector'), cr = card ? R(card) : null;
+            return { panelBottom: Math.round(pn.bottom), listTop: Math.round(ls.top), panelTop: Math.round(pn.top), minText: Math.min.apply(null, txt), name: parseFloat(getComputedStyle(a.querySelector('.bs-tk__name')).fontSize),
+                card: cr ? [Math.round(cr.width), Math.round(cr.height)] : null, cardVis: cr ? cr.bottom <= innerHeight : false };
+        });
+        rep.geo = geo;
+        if (geo.panelBottom > geo.listTop + 2) fail(name + ': сведения афиши наезжают на ряды (' + geo.panelBottom + ' > ' + geo.listTop + ')');
+        if (geo.panelTop < 0) fail(name + ': афиша уходит за верх экрана (' + geo.panelTop + ')');
+        if (geo.minText < (height === 1080 ? 19 : 12.5)) fail(name + ': мелкий текст ' + geo.minText + ' px — с дивана не прочесть');
+        if (!geo.cardVis) fail(name + ': первый ряд под афишей не виден');
+        await shot('hero');
+        await look('hero');
+        // слабый ТВ: процессор ×6 (CDP), листаем — время JS на нажатие ≤ 16 мс
+        const cdp = await bctx.newCDPSession(page);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+        await page.evaluate(() => { window.__tkKeys = []; });
+        for (const k of ['ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowUp', 'ArrowLeft', 'Escape']) {
+            await page.keyboard.press(k);
+            await page.waitForTimeout(700);
+        }
+        const keys = await page.evaluate(() => window.__tkKeys.slice());
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        await page.waitForTimeout(800);
+        rep.keyMs = { n: keys.length, max: Math.round(Math.max(0, ...keys) * 10) / 10, avg: Math.round(keys.reduce((a, b) => a + b, 0) / Math.max(1, keys.length) * 10) / 10, all: keys.map(x => Math.round(x * 10) / 10) };
+        if (keys.length < 10) report.warnings.push(name + ': время на нажатие — мало замеров (' + keys.length + ')');
+        else if (rep.keyMs.max > 16) fail(name + ': JS на нажатие при процессоре ×6 — ' + rep.keyMs.max + ' мс, нужно ≤ 16');
+        o = await st();
+        if (o.comp !== 'bs_turk' || !/Смотреть/.test(o.text)) { await page.keyboard.press('Escape'); await page.waitForTimeout(600); }
+        // вниз: «По годам» (холодный старт — «Продолжить просмотр» нет), ещё вниз — ряд
+        o = await key('ArrowDown');
+        if (!/bs-tk__chip/.test(o.cls)) fail(name + ': вниз с афиши — не на полосу «По годам» (' + o.cls + ')');
+        if (!o.rows) fail(name + ': на рядах афиша не сжалась (нет bs-tk--rows)');
+        o = await key('ArrowDown', 700);
+        if (!/bs-tk__card/.test(o.cls) || !o.vis || !o.under) fail(name + ': вниз — фокус не на карточке ряда, не виден или под сведениями (' + JSON.stringify(o) + ')');
+        const n1 = o.name;
+        for (let i = 0; i < 4; i++) { o = await key('ArrowRight', 350); if (!o.vis) { fail(name + ': вправо по ряду — фокус ушёл за край (' + o.text + ')'); break; } }
+        await page.waitForTimeout(600);
+        o = await st();
+        if (o.name === n1 || o.text.indexOf(o.name) < 0) fail(name + ': сведения сверху не про сериал в фокусе («' + o.name + '» / «' + o.text + '»)');
+        await shot('rows');
+        await look('rows');
+        for (let i = 0; i < 3; i++) { o = await key('ArrowDown', 500); if (!o.vis || !o.under) { fail(name + ': вниз по рядам — фокус не виден или под сведениями (' + o.text + ')'); break; } }
+        await look('rows-deep');
+        o = await key('ArrowLeft', 400);
+        o = await key('Escape', 700);
+        if (o.comp !== 'bs_turk' || !/Смотреть/.test(o.text) || o.rows) fail(name + ': Назад с рядов — не на афишу «Смотреть» (' + o.comp + ', ' + o.text + ')');
+        // год → сетка
+        o = await key('ArrowDown');
+        o = await key('ArrowRight'); o = await key('ArrowRight');
+        const yearChip = o.text;
+        if (!/^20\d\d$/.test(yearChip)) fail(name + ': вправо по «По годам» — не на год (' + yearChip + ')');
+        const before = reqs.length;
+        o = await key('Enter', 400);
+        const grid = await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-tk__pcard').length > 6, null, { timeout: 15000 }).then(() => true, () => false);
+        await page.waitForTimeout(800);
+        o = await st();
+        rep.grid = o;
+        if (!grid || o.comp !== 'bs_turk_grid') return fail(name + ': год «' + yearChip + '» — сетка не открылась (' + o.comp + ')');
+        if (o.gtitle !== yearChip) fail(name + ': заголовок сетки «' + o.gtitle + '», ждали «' + yearChip + '»');
+        if (!reqs.slice(before).some(u => u.indexOf('first_air_date.gte=' + yearChip + '-01-01') > 0 && /sort_by=popularity\.desc/.test(u))) fail(name + ': сетка года — не тот запрос TMDB');
+        if (!/bs-tk__pcard/.test(o.cls) || !o.vis) fail(name + ': в сетке фокус не на первом постере (' + o.cls + ')');
+        if (style === 'stream' && o.head !== 'none') fail(name + ': в «Стриме» на сетке видна шапка Lampa');
+        const gg = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), c = [...a.querySelectorAll('.bs-tk__pcard')], top = c[0].offsetTop, R = e => e.getBoundingClientRect();
+            const bar = R(a.querySelector('.bs-tk__fbar')), head = R(a.querySelector('.bs-tk__ghead')), first = R(c[0]);
+            return { cols: c.filter(e => e.offsetTop === top).length, overlapBar: bar.top < head.bottom - 2, gridUnderBar: first.top >= bar.bottom - 4, pics: a.querySelectorAll('.bs-tk__pcard img.bs-tk--on').length };
+        });
+        rep.gridGeo = gg;
+        if (gg.cols < 4) fail(name + ': в сетке мало столбцов (' + gg.cols + ')');
+        if (gg.overlapBar || !gg.gridUnderBar) fail(name + ': фильтры наезжают на заголовок или сетку (' + JSON.stringify(gg) + ')');
+        if (!gg.pics) fail(name + ': в сетке не загрузились постеры');
+        for (let i = 0; i < 3; i++) o = await key('ArrowDown', 400);
+        if (!o.vis) fail(name + ': вниз по сетке — фокус не виден (' + o.text + ')');
+        await shot('grid');
+        await look('grid');
+        for (let i = 0; i < 4; i++) o = await key('ArrowUp', 400);
+        if (!/bs-tk__fchip/.test(o.cls) || o.text !== 'Популярные') fail(name + ': вверх из сетки — не на «Популярные» (' + o.text + ')');
+        o = await key('ArrowRight');
+        const b2 = reqs.length;
+        o = await key('Enter', 1200);
+        if (!reqs.slice(b2).some(u => /sort_by=first_air_date\.desc/.test(u) && u.indexOf('first_air_date.gte=' + yearChip) > 0)) fail(name + ': «Новые» — нет нового запроса по дате выхода');
+        const saved = await page.evaluate(() => localStorage.getItem('bs_turk_filter'));
+        if (!/"sort":"new"/.test(saved || '') || saved.indexOf('"year":"' + yearChip + '"') < 0) fail(name + ': фильтр не запомнился (' + saved + ')');
+        o = await st();
+        if (!/bs-tk__chip--on/.test(o.cls) || o.text !== 'Новые') fail(name + ': после «Новые» фокус не на нём или не отмечен (' + o.cls + ')');
+        // «Жанр» — окно выбора Lampa: вниз на «Драму», ОК
+        o = await key('ArrowRight'); o = await key('ArrowRight'); o = await key('ArrowRight');
+        if (!/^Жанр/.test(o.text)) fail(name + ': в фильтрах нет «Жанр» (' + o.text + ')');
+        else {
+            o = await key('Enter', 800);
+            if (!o.select && o.ctrl !== 'select') fail(name + ': «Жанр» — окно выбора не открылось (' + o.ctrl + ')');
+            await shot('filters');
+            o = await key('ArrowDown', 300); o = await key('Enter', 1200);
+            o = await st();
+            if (o.comp !== 'bs_turk_grid' || !/Драма/.test(o.gtitle) || o.ctrl !== 'content' || !/^Жанр: драма/.test(o.text)) fail(name + ': после выбора жанра — не та сетка или фокус (' + o.gtitle + ', ' + o.ctrl + ', ' + o.text + ')');
+        }
+        // Назад — тот же год на экране раздела
+        o = await key('Escape', 1200);
+        if (o.comp !== 'bs_turk' || o.text !== yearChip) fail(name + ': Назад из сетки — не на тот же год (' + o.comp + ', «' + o.text + '»)');
+        // поиск: только турецкие
+        o = await key('Escape', 600);
+        o = await page.evaluate(() => { BSTurk.openGrid(null, 'Любовь'); return 1; });
+        const found = await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-tk__pcard').length > 0, null, { timeout: 10000 }).then(() => true, () => false);
+        await page.waitForTimeout(600);
+        const sr = await page.evaluate(() => { const a = document.querySelector('.activity--active'); return { n: a.querySelectorAll('.bs-tk__pcard').length, t: a.querySelector('.bs-tk__gtitle').textContent, other: /Не турецкий/.test(a.textContent) }; });
+        rep.search = sr;
+        if (!found || sr.n !== 5 || sr.other || !/Поиск: Любовь/.test(sr.t)) fail(name + ': поиск — не только турецкие или пусто (' + JSON.stringify(sr) + ')');
+        await shot('search');
+        o = await key('Escape', 1000);
+        if (o.comp !== 'bs_turk') fail(name + ': Назад из поиска — не на экран раздела (' + o.comp + ')');
+        o = await key('Escape', 1000);
+        if (o.comp === 'bs_turk') fail(name + ': Назад с афиши — экран не закрылся');
+        if (errs.length) fail(name + ': ошибки из наших файлов: ' + errs.slice(0, 3).join(' / '));
+        // открыть / закрыть раздел 5 раз — куча не растёт заметно
+        const heaps = [];
+        for (let i = 0; i < 5; i++) {
+            await page.evaluate(() => BSTurk.open());
+            await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-tk__card.selector').length > 6, null, { timeout: 10000 }).catch(() => {});
+            await page.waitForTimeout(700);
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(700);
+            await cdp.send('HeapProfiler.collectGarbage').catch(() => {});
+            heaps.push((await budget()).heapMB);
+        }
+        rep.heapOpenClose = heaps;
+        rep.worst = worst;
+        rep.parallel = { api: fly.maxApi, img: fly.maxImg };
+        if (worst.nodes > 1500) fail(name + ': узлов DOM на экране раздела ' + worst.nodes + ' (> 1500)');
+        if (worst.rows > 6) fail(name + ': рядов с карточками в DOM ' + worst.rows + ' (> 6)');
+        if (worst.perRow > 10) fail(name + ': карточек в ряду в DOM ' + worst.perRow + ' (> 10)');
+        if (worst.posters > 45 || worst.backdrops > 2) fail(name + ': картинок сразу ' + worst.posters + ' кадров/постеров и ' + worst.backdrops + ' афиш (> 45 / 2)');
+        if (worst.bigImg > 1280) fail(name + ': картинка больше w1280 (w' + worst.bigImg + ')');
+        if (fly.maxApi > 2 || fly.maxImg > 4) fail(name + ': одновременно запросов TMDB ' + fly.maxApi + ' (> 2) или картинок ' + fly.maxImg + ' (> 4)');
+        if (worst.heapMB > 80) report.warnings.push(name + ': куча JS ' + worst.heapMB + ' МБ (> 80; до раздела было ' + rep.heapBeforeMB + ' МБ — это вся Lampa)');
+        if (heaps[4] - heaps[0] > 3) fail(name + ': открыть/закрыть раздел 5 раз — куча растёт (' + heaps.join(' → ') + ' МБ)');
+    } finally {
+        await bctx.close();
+    }
+}
+
 // --chrono-only — только «Хронология» (оба вида, оба размера)
 if (process.argv.includes('--chrono-only')) {
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
@@ -1213,6 +1475,18 @@ if (process.argv.includes('--chrono-only')) {
     await browser.close(); server.close();
     report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1));
+    process.exit(report.ok ? 0 : 1);
+}
+
+// --turk-only — только «Турецкие сериалы» (оба вида, оба размера)
+if (process.argv.includes('--turk-only')) {
+    for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await turkCheck(sty, w); } catch (e) { fail('«Турецкие сериалы» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close();
+    report.ok = !report.problems.length;
+    const out = JSON.stringify(report, null, 1);
+    console.log(out);
+    if (REPORT) fs.writeFileSync(REPORT, out);
     process.exit(report.ok ? 0 : 1);
 }
 
@@ -1292,6 +1566,7 @@ try {
     for (const w of [1280, 1920]) { try { await streamStyle(w); } catch (e) { fail('стиль «Стрим» ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
+    for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await turkCheck(sty, w); } catch (e) { fail('«Турецкие сериалы» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
 } catch (e) {
