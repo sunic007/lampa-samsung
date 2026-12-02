@@ -965,6 +965,8 @@ var BSStream = (function () {
 
     function onFull(e) {
         if (S.on && e && e.type === 'build' && e.name === 'description' && e.item) return step('карточка: подробно', function () { descrModule(e.item); });
+        if (S.on && e && e.type === 'start' && e.link) return step('карточка: лёгкая', function () { light(e.link); });
+        if (S.on && e && e.type === 'build' && e.name === 'start' && e.item) return step('карточка: лёгкая', function () { lastDown(e.item, e.link); noPoster(e.item); });
         if (!S.on || !e || !e.body || (e.type !== 'complite' && e.type !== 'complete')) return;
         try { fullPage(e); } catch (x) { log('карточка', x && x.message); }
     }
@@ -1002,12 +1004,7 @@ var BSStream = (function () {
             add(pg, 'bs-sf__box');
             if (!isTv(m)) add(runtime(m));
             add(quality(m), 'bs-sf__box bs-sf__q');
-            div('bs-sf__descr', box, String(m.overview || '').slice(0, 600));
-            var cast = [], persons = (d.persons && d.persons.cast) || [], more = div('bs-sf__more', box);
-            for (var i = 0; i < persons.length && cast.length < 4; i++) if (persons[i] && persons[i].name) cast.push(persons[i].name);
-            var genres = (m.genres || []).map(function (g) { return g && g.name; }).filter(Boolean).slice(0, 3);
-            if (cast.length) div('', more, 'В ролях: ' + cast.join(', '));
-            if (genres.length) div('', more, 'Жанр: ' + genres.join(', '));
+            div('bs-sf__descr', box, String(m.overview || '').slice(0, 600));   // актёры, жанры — в «Подробнее» (ⓘ)
             var t0 = titleEl[0], r0 = right[0];
             if (t0 && t0.parentNode) t0.parentNode.insertBefore(box, t0.nextSibling);
             else if (r0) r0.insertBefore(box, r0.firstChild);
@@ -1028,10 +1025,11 @@ var BSStream = (function () {
         });
         step('карточка: кнопки', function () { buttons(e, m); });
         step('карточка: похожее', function () { similar(start, d, e.link); });
+        step('карточка: ряды плагинов', function () { plugRows(body, e.link); });
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
         // выходили огромными, QA7)
         setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
-            try { if (S.on && onScreen(body)) { buttons(e, m); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
+            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
         }, 1500);
     }
     /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
@@ -1134,6 +1132,8 @@ var BSStream = (function () {
         roots.forEach(function (r) {
             try {
                 r.find('.bs-sf-nosel').removeClass('bs-sf-nosel').addClass('selector');
+                r.find('.bs-sf-x').removeClass('bs-sf-x');
+                r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname').remove();
                 r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
                 r.find('.bs-sf__info, .bs-sf-btn, .bs-sf__sim').remove();
@@ -1168,11 +1168,171 @@ var BSStream = (function () {
         if (isTv(m) && Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(C_EPS)) add('bs-sf-eps', 'Эпизоды', 'eps', function () {
             Lampa.Activity.push({ url: '', title: m.name || m.title || 'Эпизоды', component: C_EPS, card: m, page: 1 });
         }, false, true);
+        add('bs-sf-about', 'Подробнее', 'info', function () { moreOpen(e, m); }, true, true);   // ⓘ — блок «Подробнее» ниже
         if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
             var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); }, true);
             if (like) mark(like);
         }
         function mark(b) { var on = false; try { on = !!Lampa.Favorite.check(m).like; } catch (x) {} b.toggleClass('bs-sf-btn--on', on); }
+    }
+
+    /* ---------- «Подробнее» (ⓘ на карточке): всё лишнее с карточки — в окно по кнопке ----------
+     * Владелец 2026-12-02: «Lampa перегружена: про режиссёров, про фильм, лишние постеры — убрать под значок». Ряды ядра
+     * под первым экраном («Подробно», «Комментарии», «Метаданные», «Настроения», режиссёр, актёры, коллекция,
+     * «Рекомендации», «Похожие») на карточке не строятся: на событии 'full' start ядро ещё не собрало ряды — его build
+     * видит только 'start' и 'episodes' (light). Данные уже пришли с карточкой (Api.full): окно ⓘ (Lampa.Modal, как у
+     * ядра: пульт, колесо, касание, Назад) строит из них DOM и просит фото только когда его открыли; закрыли — DOM и
+     * картинки убраны. На карточке остаются кадр, название, строка сведений, 3 строки описания, кнопки, «Эпизоды»,
+     * один ряд «Похожее». Чужие ряды плагинов (не кнопки) на карточке спрятаны (plugRows). */
+    var KEEP_ROWS = { start: 1, episodes: 1 }, MORE_CAST = 18, MORE_REV = 8;
+    function light(link) {
+        if (link.__bsLight || !fn(link, 'build')) return;
+        link.__bsLight = 1;
+        var build = link.build;
+        link.build = function (data) {
+            var rows = this.rows;
+            if (S.on && isArr(rows)) {
+                var keep = rows.filter(function (r) { return KEEP_ROWS[isArr(r) ? r[0] : r]; });
+                if (keep.length !== rows.length) {
+                    rows.length = 0;                                       // тот же массив: по нему ядро достраивает ряды при прокрутке
+                    keep.forEach(function (r) { rows.push(r); });
+                    data = rows.slice(0, this.view || 3);
+                }
+            }
+            return build.call(this, data);
+        };
+    }
+    /** Ниже первого экрана рядов нет (у фильма): ядро на «вниз» с последнего блока снова включает его — фокус прыгал с
+     *  «Похожего» на первую кнопку. Тогда «вниз» — на месте. Модуль ядра onController, как descrModule. */
+    function lastDown(item, link) {
+        if (item.__bsLight || !fn(item, 'use')) return;
+        item.__bsLight = 1;
+        item.use({
+            onController: function (ctrl) {
+                if (!ctrl || !fn(ctrl, 'down') || ctrl.__bsLight) return;
+                var down = ctrl.down;
+                ctrl.__bsLight = 1;
+                ctrl.down = function () {
+                    var its = link && isArr(link.items) ? link.items : null, last = its && its[its.length - 1] === item && its.length >= ((link.rows && link.rows.length) || 0);
+                    if (S.on && last && !Navigator.canmove('down')) return;
+                    return down.apply(this, arguments);
+                };
+            }
+        });
+    }
+    /** Постер слева у «Стрима» спрятан (кадр на весь экран) — не качаем его: адрес снят, «Стрим» выключат — вернём (unFull). */
+    function noPoster(item) {
+        if (!fn(item, 'render')) return;
+        $(item.render()).find('.full--poster').each(function () {
+            var src = this.getAttribute('src');
+            if (src && this.bsSrc === undefined) { this.bsSrc = src; this.removeAttribute('src'); }
+        });
+    }
+    /** Ряды, которые плагины вставили в карточку сами (не через ядро): спрятаны. Кнопки плагинов — в .full-start-new, их не трогаем. */
+    function plugRows(body, link) {
+        var items = (link && isArr(link.items)) ? link.items : [], own = [];
+        items.forEach(function (it) { try { if (fn(it, 'render')) own.push($(it.render())[0]); } catch (x) {} });
+        var start = body.find('.full-start-new').first()[0], sb = start ? $(start).parent() : null;
+        if (!sb || !sb.length) return;
+        sb.children().each(function () {
+            if (this === start || own.indexOf(this) >= 0 || $(this).find('.full-start-new').length) return;
+            $(this).addClass('bs-sf-x');
+        });
+    }
+    function money(n) { return '$ ' + String(Math.round(+n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
+    function country(c) {
+        var k = 'country_' + String((c && c.iso_3166_1) || '').toLowerCase(), t = '';
+        try { t = Lampa.Lang.translate(k); } catch (x) {}
+        return t && t !== k ? t : c && c.name;
+    }
+    function names(list, max) { return (isArr(list) ? list : []).map(function (x) { return x && x.name; }).filter(Boolean).slice(0, max || 5).join(', '); }
+    /** Окно открыто: DOM из данных карточки. Фото актёров и постеры коллекции — фоном плиток, только сейчас. */
+    function moreBuild(d, m, done) {
+        var box = div('bs-sfm__body'), tv = isTv(m), facts = [];
+        var sec = function (title) { var s = div('bs-sfm__sec', box); if (title) div('bs-sfm__h', s, title); return s; };
+        var blk = function (parent, cls, text) { return div('bs-sfm__blk selector' + (cls ? ' ' + cls : ''), parent, text); };
+        var f = function (k, v) { if (v) facts.push([k, v]); };
+        if (m.tagline) div('bs-sfm__tag', box, m.tagline);
+        var tb = blk(sec(), 'bs-sfm__text');                              // заголовок — внутри блока: в фокусе он виден целиком
+        div('bs-sfm__h', tb, tv ? 'О сериале' : 'О фильме');
+        div('', tb, m.overview || 'Описания нет.');
+        // сведения: жанр, страна, премьера, длительность, студия, канал, создатели, бюджет, сборы; съёмочная группа — текстом
+        var date = String(m.release_date || m.first_air_date || ''), orig = m.original_title || m.original_name;
+        f('Жанр', names(m.genres, 6));
+        f('Страна', (isArr(m.production_countries) ? m.production_countries : []).map(country).filter(Boolean).slice(0, 4).join(', '));
+        f('Премьера', /^\d{4}-\d\d-\d\d/.test(date) ? dateRu(date) + ' ' + date.slice(0, 4) : date.slice(0, 4));
+        f(tv ? 'Сезоны' : 'Длительность', runtime(m) + (tv && +m.number_of_episodes ? ', ' + m.number_of_episodes + ' сер.' : ''));
+        if (orig && orig !== (m.title || m.name)) f('Оригинальное название', orig);
+        if (tv) { f('Канал', names(m.networks, 3)); f('Создатели', names(m.created_by, 4)); }
+        f('Студия', names(m.production_companies, 4));
+        if (+m.budget > 0) f('Бюджет', money(m.budget));
+        if (+m.revenue > 0) f('Сборы', money(m.revenue));
+        var crew = (d.persons && isArr(d.persons.crew)) ? d.persons.crew : [];
+        if (!m.adult) [['Режиссёр', /^Director$/], ['Сценарий', /^(Screenplay|Writer|Novel|Story)$/], ['Продюсер', /^Producer$/],
+            ['Оператор', /^Director of Photography$/], ['Композитор', /^(Original Music Composer|Music)$/]].forEach(function (j) {
+            var seen = {}, who = crew.filter(function (p) { if (!p || !p.name || seen[p.name] || !j[1].test(p.job || '')) return false; seen[p.name] = 1; return true; });
+            f(j[0], who.slice(0, 3).map(function (p) { return p.name; }).join(', '));
+        });
+        if (facts.length) {
+            var fb = blk(sec(), 'bs-sfm__facts');
+            div('bs-sfm__h', fb, 'Сведения');
+            facts.forEach(function (x) { var r = div('bs-sfm__f', fb); div('bs-sfm__k', r, x[0]); div('bs-sfm__v', r, x[1]); });
+        }
+        if (m.adult) return box;                                           // взрослое: как ядро — без людей, отзывов, коллекции
+        var tile = function (grid, cls, pic, name, sub, act) {
+            var t = div('bs-sfm__t selector ' + cls, grid), ph = div('bs-sfm__ph', t);
+            if (pic) ph.style.backgroundImage = 'url("' + pic.replace(/"/g, '%22') + '")';
+            div('bs-sfm__n', t, name);
+            if (sub) div('bs-sfm__s', t, sub);
+            $(t).on('hover:enter', function () { done(); try { act(); } catch (x) { log('подробнее', x && x.message); } });
+            return t;
+        };
+        var cast = (d.persons && isArr(d.persons.cast)) ? d.persons.cast.filter(function (p) { return p && p.id && p.name; }).slice(0, MORE_CAST) : [];
+        if (cast.length) {
+            var cg = div('bs-sfm__grid', sec('В ролях'));
+            cast.forEach(function (p) {
+                tile(cg, 'bs-sfm__p', p.profile_path ? img(p.profile_path, 'w185') : '', p.name, p.character || '', function () {
+                    var t = p.name;
+                    try { t = Lampa.Lang.translate('title_person'); } catch (x) {}
+                    Lampa.Activity.push({ url: p.url, title: t, component: 'actor', id: p.id, source: p.source || m.source || 'tmdb' });   // как ряд «Актеры» ядра
+                });
+            });
+        }
+        var col = d.collection && isArr(d.collection.results) ? d.collection.results.filter(function (c) { return c && c.id && c.id !== m.id; }).slice(0, 12) : [];
+        if (col.length) {
+            var kg = div('bs-sfm__grid', sec('Коллекция'));
+            col.forEach(function (c) {
+                if (!c.source) c.source = m.source || 'tmdb';
+                tile(kg, 'bs-sfm__c', c.poster_path ? img(c.poster_path, 'w200') : '', c.title || c.name || '', String(c.release_date || c.first_air_date || '').slice(0, 4), function () { openFull(c); });
+            });
+        }
+        var rev = d.discuss && isArr(d.discuss.result) ? d.discuss.result.slice(0, MORE_REV) : [], rs = null;
+        rev.forEach(function (r) {
+            var t = $.trim($('<div>').html(String((r && (r.text || r.comment)) || '')).text());   // как у ядра: текст бывает с разметкой
+            if (!t) return;
+            if (!rs) rs = sec('Отзывы');
+            var b = blk(rs, 'bs-sfm__rev', t.length > 700 ? t.slice(0, 700) + '…' : t);
+            if (+r.like_count) span(b, '♥ ' + r.like_count, 'bs-sfm__like');
+        });
+        return box;
+    }
+    /** Окно закрыто: фоны плиток (фото) сброшены — картинки отпускаются; DOM удаляет Lampa.Modal.close. */
+    function moreFree(box) {
+        try { $(box).find('.bs-sfm__ph').each(function () { this.style.backgroundImage = ''; }); } catch (x) {}
+    }
+    function moreOpen(e, m) {
+        if (!Lampa.Modal || !fn(Lampa.Modal, 'open')) return;
+        var box = null, closed = false;
+        var close = function (back) {
+            if (closed) return;
+            closed = true;
+            moreFree(box);
+            try { Lampa.Modal.close(); } catch (x) {}
+            if (back) Lampa.Controller.toggle('full_start');               // фокус — на ⓘ (restoreFull: кнопка «открывает»)
+        };
+        box = moreBuild(e.data || {}, m, function () { close(false); });
+        Lampa.Modal.open({ title: m.title || m.name || '', html: $(box), size: 'large', scroll_to_center: true, onBack: function () { close(true); } });
+        try { var r = Lampa.Modal.render(); if (r) r.addClass('bs-sfm'); } catch (x) {}
     }
 
     /* ---------- «Эпизоды»: сезоны слева, серии справа ---------- */
@@ -1828,6 +1988,30 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
             'body.bs-stream .bs-sf .card.focus .card__view:after{border-color:#fff}',
             'body.bs-stream .bs-sf .card .card__view{border-radius:.35em}',
+
+            /* ⓘ «Подробнее»: чужие ряды плагинов на карточке спрятаны; окно — тёмное, крупный текст, фокус — белая рамка */
+            'body.bs-stream .bs-sf .bs-sf-x{display:none!important}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-about{-webkit-box-ordinal-group:7;-webkit-order:6;order:6}',
+            'body.bs-stream .modal.bs-sfm .modal__content{background:#141414;color:#E5E5E5;border-radius:.6em;box-shadow:0 1em 3em rgba(0,0,0,.8)}',
+            'body.bs-stream .modal.bs-sfm .modal__title{font-size:2.2em;font-weight:800;color:#fff}',
+            '.bs-sfm__body{padding:0 .6em 2em;font-size:1.35em;line-height:1.5}',
+            '.bs-sfm__tag{color:#A3A3A3;font-style:italic;margin-bottom:.4em}',
+            '.bs-sfm__h{font-size:1.15em;font-weight:800;color:#fff;margin:1em 0 .4em}',
+            '.bs-sfm__blk>.bs-sfm__h{margin-top:0}',
+            '.bs-sfm__blk{padding:.45em .7em;margin-left:-.7em;border-radius:.4em}',
+            '.bs-sfm__blk.focus,.bs-sfm__blk.hover{background:rgba(255,255,255,.1);box-shadow:inset .25em 0 0 #fff}',
+            '.bs-sfm__f{' + flex + ';padding:.08em 0}',
+            '.bs-sfm__k{width:11em;-webkit-flex-shrink:0;flex-shrink:0;color:#A3A3A3}',
+            '.bs-sfm__v{color:#fff}',
+            '.bs-sfm__rev{margin-bottom:.4em;white-space:pre-line}',
+            '.bs-sfm__like{display:block;margin-top:.3em;color:#A3A3A3;font-size:.85em}',
+            '.bs-sfm__grid{' + flex + ';-webkit-flex-wrap:wrap;flex-wrap:wrap}',
+            '.bs-sfm__t{width:8.2em;margin:0 .9em 1em 0;text-align:center;border-radius:.4em;padding:.3em 0}',
+            '.bs-sfm__ph{width:6em;height:6em;margin:0 auto .4em;border-radius:50%;background:#333 center/cover no-repeat;' + tr('transition', 'transform .15s') + '}',
+            '.bs-sfm__c .bs-sfm__ph{width:6.6em;height:9.9em;border-radius:.35em}',
+            '.bs-sfm__t.focus .bs-sfm__ph,.bs-sfm__t.hover .bs-sfm__ph{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.06)') + '}',
+            '.bs-sfm__n{font-size:.92em;font-weight:700;color:#fff;line-height:1.25;' + clamp(2) + '}',
+            '.bs-sfm__s{font-size:.8em;color:#A3A3A3;line-height:1.25;' + clamp(2) + '}',
 
             /* «Фильмы», «Сериалы» с полосы (экран Lampa 'category'): без шапки, свой заголовок, тёмный фон, кадры 16:9 */
             'body.bs-stream-cat .background{opacity:0}',
