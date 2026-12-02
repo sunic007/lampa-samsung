@@ -1292,7 +1292,7 @@ function applyEnv(opt) {
     const ls = Object.assign({}, opt.store || {}), notes = [], env = { reloads: 0 };
     const ctx = { window: { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, x) => { ls[k] = String(x); }, removeItem: k => { delete ls[k]; } } },
         document: { hidden: !!opt.hidden }, location: { reload: () => { env.reloads++; } }, Date, JSON, String, parseInt,
-        bsNoty: t => notes.push(t), bsPlayerOpen: () => !!opt.player, bsUpdatePending: null,
+        bsNoty: t => notes.push(t), bsPlayerOpen: () => !!opt.player, bsUpdatePending: null, bsRunningVersion: () => opt.running || '3.3.6', console: { log() {} },
         setTimeout: f => f(), $: () => ({ length: opt.modal ? 1 : 0, hasClass: () => false }), Lampa: { Controller: { enabled: () => ({ name: 'content' }) } },
         bsUpdateDialog: (v, info, lv, yes) => { env.dialogs = (env.dialogs || []).concat(v); env.yes = yes; } };
     vm.createContext(ctx); vm.runInContext(fn + ';this.apply = bsApplyUpdate; this.hide = bsReloadForUpdate; this.fn = bsFnPending; this.offer = bsOfferUpdate; this.later = bsOfferLater;', ctx);
@@ -4826,7 +4826,7 @@ async function serviceTests() {
         const run = (res, store, can) => {
             const ls = Object.assign({}, store || {}), log = [];
             const c3 = { window: { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); } } }, Date, parseInt, String, console: { log() {} },
-                BS_HTTPS_PAGE: false, BS_BUNDLED_HASH: H, bsCore: null, bsCoreSaving: '', bsSource: 'local', bsRunningHash: H,
+                BS_HTTPS_PAGE: false, BS_BUNDLED_HASH: H, bsCore: null, bsCoreSaving: '', bsCoreUnsaved: '', bsSource: 'local', bsRunningHash: H,
                 bsGhCheck() {}, bsAutoUpdateOn: () => true, bsCheckNow: cb => cb({ hash: 'ffffffffffffffffffffffffffffffff', app_version: '3.5.0' }),
                 bsHasUpdate: a => a.hash !== H, bsCoreCan: () => can !== false,
                 bsCoreFetch: (a, cb, t1, t2, saved) => { log.push('fetch'); cb.apply(null, res[0]); if (res[1] !== undefined) saved(res[1]); },

@@ -277,7 +277,7 @@ function bsInitWait() {
  * update_bundled.py) и после запуска есть window.Lampa; иначе она стирается и всё идёт как раньше: сервер → пакет.
  * Новая сборка на сервере (bsUpdateCheck) сразу скачивается своей копией — перезапуск поднимет её без загрузки. */
 var BS_CORE_DB = 'bs_core', BS_CORE_MIN = 500000, BS_CORE_NO_SERVER = 3, BS_VERIFY = 'https://sunic.stream/lampa/verify.php?h=';
-var bsCore = null, bsCoreRead = false, bsCoreWaiting = null, bsCoreNoServer = false, bsCoreSaving = '';
+var bsCore = null, bsCoreRead = false, bsCoreWaiting = null, bsCoreNoServer = false, bsCoreSaving = '', bsCoreUnsaved = '';
 
 /* Копия годится, только если при сохранении её sha256 совпал с тем, что независимо посчитал наш хостинг
  * (verify.php качает ту же сборку другой сетью): подменённый по дороге (http) файл в копию не попадёт.
@@ -430,8 +430,11 @@ function bsCoreKeep(a, done) {
     var fin = function (ok) { if (done) { var d = done; done = null; d(ok); } };
     if (!a || !a.hash || BS_HTTPS_PAGE) return fin(false);
     if (a.hash === BS_BUNDLED_HASH || (bsCore && bsCore.hash === a.hash)) return fin(true);   // пакет или уже есть
-    if (bsCoreSaving === a.hash || bsCoreSkipped(a.hash)) return fin(false);    // уже качается / сутки назад не сошлась
+    // не сохранилась (нет IndexedDB, нет места): до конца работы эту сборку больше не качаем — раньше несохранённая
+    // запись оставалась в памяти и считалась копией: «обновится при следующем запуске» без копии, на каждом запуске
+    if (bsCoreSaving === a.hash || bsCoreUnsaved === a.hash || bsCoreSkipped(a.hash)) return fin(false);    // уже качается / не сохранить / сутки назад не сошлась
     bsCoreSaving = a.hash;
+    var got = null;
     bsCoreFetch(a, function (rec, why, attack) {
         if (!rec) {
             bsCoreSaving = '';
@@ -439,8 +442,14 @@ function bsCoreKeep(a, done) {
             console.log('BS core: копию не сохраняю — ' + why);
             return fin(false);
         }
-        if (bsSource !== 'cache') bsCore = rec;                             // запущенную копию не подменяем
-    }, 0, 0, function (ok) { bsCoreSaving = ''; fin(ok); });
+        got = rec;
+    }, 0, 0, function (ok) {
+        bsCoreSaving = '';
+        if (!ok) bsCoreUnsaved = a.hash;
+        else if (got && bsSource !== 'cache') bsCore = got;                 // запущенную копию не подменяем
+        got = null;
+        fin(ok);
+    });
 }
 
 /* SHA-256 (ES5, без crypto.subtle: на ТВ страница пакета не «защищённая», subtle там нет). Считает кусками по 4096
@@ -713,23 +722,30 @@ function bsRunningVersion() {
     return bsSource === 'bundled' || bsSource === 'local' ? BS_BUNDLED_VERSION : (bsRemote && bsRemote.app_version) || '?';
 }
 
+/* «Lampa обновлена: A → B» — один раз на настоящую смену версии. Версию запоминаем (bs_version), только когда она
+ * известна (не '?') и запись удалась: иначе при полном localStorage «запущена»/«обновлена» выходило на каждом запуске.
+ * Версия стала меньше (сервер откатил сборку) или та же в другой записи — молча запоминаем, без «обновлена». */
 function bsAnnounce() {
-    var cur = bsRunningVersion();
-    var last = null;
+    var cur = String(bsRunningVersion()).replace(/^\s+|\s+$/g, '');
+    var last = null, saved = false;
     try { last = window.localStorage.getItem('bs_version'); } catch (e) {}
 
     if (bsSource === 'bundled') {
         bsNoty('Нет связи с сервером — встроенная Lampa ' + cur, 6000);
         return;
     }
+    if (!bsVerNum(cur)) { console.log('BS', 'версия Lampa неизвестна (' + cur + ') — не запоминаю'); return; }
 
     try {
         window.localStorage.setItem('bs_version', cur);
+        saved = window.localStorage.getItem('bs_version') === cur;
         window.localStorage.setItem('bs_checked', String(Date.now()));
     } catch (e) {}
+    if (!saved) { console.log('BS', 'версия Lampa ' + cur + ' не записалась (localStorage) — без уведомления'); return; }
 
-    if (!last) bsNoty('Lampa ' + cur + ' запущена', 5000);
-    else if (last !== cur) bsNoty('Lampa обновлена: ' + last + ' → ' + cur, 6000);
+    if (!bsVerNum(last)) bsNoty('Lampa ' + cur + ' запущена', 5000);
+    else if (bsVerNum(cur) > bsVerNum(last)) bsNoty('Lampa обновлена: ' + last + ' → ' + cur, 6000);
+    else if (last !== cur) console.log('BS', 'Lampa ' + last + ' → ' + cur + ' (не новее) — без уведомления');
 }
 
 /** Запрос assembly.json. onResult(assembly) или onResult(null), если сервер недоступен. */
@@ -862,11 +878,22 @@ function bsHasUpdate(a) {
 /* Обновления не ставятся на глазах (до 1.7.63 Lampa перезапускалась посреди меню, на каждую сборку byskaz).
  * Готовое — новая сборка Lampa (byskaz) и новая версия функций (GitHub, все файлы на CDN) — ставится одним
  * перезапуском, когда Lampa уходит в фон (Home, другое приложение), или при следующем запуске. Во время видео — никогда. */
+/* «Lampa X обновится при следующем запуске» — один раз на сборку (bs_core_told — её hash), а не на каждом запуске:
+ * ТВ, который не может хранить свою копию ядра (нет IndexedDB, старый ТВ без сверки) и после включения стартует из
+ * пакета (сеть ещё не поднялась), видел это обещание каждый раз. Та же версия, только пересобранная (byskaz меняет
+ * hash, не меняя номер), — молча: «3.5.0 обновится», когда 3.5.0 и работает, только путает. */
 function bsApplyUpdate(a) {
-    var told = !!bsUpdatePending;
+    var told = !!bsUpdatePending, key = String(a.hash || a.app_version || ''), seen = false;
     bsUpdatePending = a;
     if (document.hidden) return bsReloadForUpdate();
-    if (!told) bsNoty('Lampa ' + (a.app_version || '') + ' обновится при следующем запуске', 6000);
+    if (told) return;
+    try { seen = !!key && window.localStorage.getItem('bs_core_told') === key; } catch (e) {}
+    if (seen || !bsVerNum(a.app_version) || bsVerNum(a.app_version) === bsVerNum(bsRunningVersion())) {
+        console.log('BS', 'новая сборка Lampa ' + (a.app_version || '') + ' встанет при следующем запуске — без уведомления');
+        return;
+    }
+    try { window.localStorage.setItem('bs_core_told', key); } catch (e) {}
+    bsNoty('Lampa ' + a.app_version + ' обновится при следующем запуске', 6000);
 }
 function bsVerNum(v) { var m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')); return m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0; }
 /** Новая версия функций уже проверена и ждёт перезапуска (update.js записал bs_upd с ok). */
