@@ -7049,14 +7049,19 @@ async function serviceTests() {
         1: { id: 1, kind: 'main', at: 1 }, 2: { id: 2, kind: 'main', at: 2 }, 3: { id: 3, kind: 'main', at: 3 },
         10: { id: 10, kind: 'pre', at: 1, d: '2001' }, 11: { id: 11, kind: 'pre', at: 1, d: '2002' }, 20: { id: 20, kind: 'spin', at: 2, d: '2003' } } };
     const L1 = c.M._layout(lm, 'release'), cell = id => L1.cells.find(x => x.id === id);
-    t('хронология: раскладка — две ветки над фильмом 1 в колонках 0 и 1, фильм 2 сдвинут в колонку 2, ответвление под ним',
-        L1.cols === 4 && cell(1).col === 0 && cell(10).col === 0 && cell(11).col === 1 && cell(10).row === -1 && cell(2).col === 2 && cell(20).col === 2 && cell(20).row === 1 && cell(3).col === 3);
+    t('хронология: раскладка — ветки не занимают колонок линии: линия 0,1,2 без пропусков; второй приквел — правее первого, ответвление — под своим',
+        L1.cols === 3 && cell(1).col === 0 && cell(2).col === 1 && cell(3).col === 2 && cell(10).col === 0 && cell(10).row === -1 && cell(11).col === 1 && cell(11).at === 0 &&
+        cell(20).col === 1 && cell(20).row === 1);
     const L2 = c.M._layout(lm, 'story');
     t('хронология: «По сюжету» — другой порядок линии, ветки едут со своим фильмом', L2.order.join() === '3,1,2' && L2.cells.find(x => x.id === 3).col === 0 && L2.cells.find(x => x.id === 10).col === 1);
     const st = (from, dir) => { const r = c.M._step(L1, cell(from), dir); return r ? r.id : null; };
-    t('хронология: пульт — → по линии, ← назад, ↑ на приквел, ↓ с приквела на линию, ↓ на ответвление, ↓ дальше некуда',
+    t('хронология: пульт — → по линии, ← назад, ↑ на приквел, ↓ с ветки — к своему фильму, ↓ на ответвление, ↓ дальше некуда',
         st(1, 'right') === 2 && st(2, 'right') === 3 && st(3, 'right') === null && st(2, 'left') === 1 && st(1, 'up') === 10 && st(10, 'down') === 1 &&
         st(11, 'down') === 1 && st(10, 'right') === 11 && st(2, 'down') === 20 && st(20, 'up') === 2 && st(20, 'down') === null && st(10, 'up') === null);
+    t('хронология: общее начало названий линии снимается на узлах («Звёздные войны:»), «Гарри Поттер и» — нет',
+        c.M._commonPrefix(['Звёздные войны: Эпизод 4 - Новая надежда', 'Звёздные войны: Эпизод 5 - Империя', 'Звёздные войны: Эпизод 1 - Скрытая угроза']) === 'Звёздные войны:' &&
+        c.M._commonPrefix(['Гарри Поттер и философский камень', 'Гарри Поттер и тайная комната']) === '' && c.M._commonPrefix(['Матрица']) === '' &&
+        c.M._commonPrefix(['Форсаж', 'Форсаж: Хоббс']) === '');
     const far = { title: 'F', main: [1, 2, 3, 4, 5, 6], story: null, nodes: { 1: { id: 1, kind: 'main', at: 1 }, 2: { id: 2, kind: 'main', at: 2 }, 3: { id: 3, kind: 'main', at: 3 },
         4: { id: 4, kind: 'main', at: 4 }, 5: { id: 5, kind: 'main', at: 5 }, 6: { id: 6, kind: 'main', at: 6 }, 9: { id: 9, kind: 'spin', at: 6, d: '2001' } } };
     const LF = c.M._layout(far, 'release'), fc = id => LF.cells.find(x => x.id === id);
@@ -7283,6 +7288,7 @@ async function serviceTests() {
     try { c.calls.follow[0][1](f.ev); } catch (e) { threw = true; }
     t('хронология: индекс не пришёл, коллекции нет — кнопки нет, ошибки нет', !threw && kidsCls() === 'bs-watch,button--play,button--book');
     const BM = fs.readFileSync(path.join(SRC, 'bsmenu.js'), 'utf8');
+    t('хронология: в «Стриме» экран без шапки Lampa (bs_chrono в NOHEAD bsstream.js)', /var NOHEAD = \{[^}]*bs_chrono: 1/.test(fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
     t('хронология: bsmenu.js сообщает о своей «Смотреть» событием bs_watch', /Lampa\.Listener\.send\('bs_watch'/.test(BM));
     c = mkChrono({ net: fastNet, store: { bs_chrono_btn: 'false' } }); c.M.start();
     f = fullEv(c); c.calls.follow[0][1](f.ev);

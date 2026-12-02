@@ -48,6 +48,8 @@ TMDB_BASES = ['https://api.themoviedb.org/3/', 'https://apitmdb.cub.red/3/']
 WD_URLS = ['https://query.wikidata.org/sparql', 'https://qlever.dev/api/wikidata']
 SHARDS = 64
 VOTE_MIN = 15            # вышедший фильм с меньшим числом голосов — не часть франшизы для людей (у русских фильмов голосов мало)
+VOTE_MIN_PART = 3        # часть коллекции, которая уже прошла отбор («Ёлки 9–12»: 4–13 голосов) — хватает и такого
+OVERRIDES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'chrono_overrides.json')
 COLL_VOTES = 60          # коллекция: сумма голосов вышедших частей не меньше («Холоп» 1–2 — 283)
 RUNTIME_MIN = 60
 GROUP_MAX = 120          # серия / франшиза Wikidata больше — слишком общая, связями не считаем
@@ -274,12 +276,17 @@ def build(out, limit=0):
             continue
         kw = [k.get('name', '') for k in (j.get('keywords') or {}).get('keywords', [])]
         d = (j.get('release_date') or '')[:10]
-        f = {'id': i, 't': (j.get('title') or j.get('original_title') or '').strip(), 'd': d, 'b': j.get('backdrop_path') or '',
+        f = {'id': i, 't': (j.get('title') or j.get('original_title') or '').strip(), 'o': (j.get('original_title') or '').strip(),
+             'ol': j.get('original_language') or '', 'd': d, 'b': j.get('backdrop_path') or '',
              'p': j.get('poster_path') or '', 'r': j.get('runtime') or 0, 'v': j.get('vote_count') or 0,
              'g': {g.get('id') for g in j.get('genres') or []}, 'pre': 'prequel' in kw, 'spin': 'spin off' in kw or 'spin-off' in kw,
              'junk': any(BAD_KW.match(k) for k in kw)}
         films[i] = f
     log('сведений TMDB:', len(films), 'запросов TMDB:', T.n)
+
+    in_coll = set()
+    for c in colls.values():
+        in_coll.update(c['parts'])
 
     def ok(i):
         f = films.get(i)
@@ -288,7 +295,7 @@ def build(out, limit=0):
         if meta.get(i, {}).get('bad'):
             return False
         rel = released(f['d'], today)
-        if rel and f['v'] < VOTE_MIN:
+        if rel and f['v'] < (VOTE_MIN_PART if i in in_coll else VOTE_MIN):
             return False
         if f['r'] and f['r'] < RUNTIME_MIN:
             return False
@@ -300,6 +307,21 @@ def build(out, limit=0):
         return not ys or not d[:4].isdigit() or any(abs(y - int(d[:4])) <= 1 for y in ys)
 
     good = {i for i in films if ok(i)}
+    # название не переведено («Fast Forever»): перевод TMDB уже в сведениях (language=ru); нет его — русское
+    # альтернативное название (страна RU); нет и его — остаётся оригинальное
+    need_ru = [i for i in good if films[i]['t'] == films[i]['o'] and films[i]['ol'] != 'ru']
+
+    def ru_title(i):
+        j = T.get('movie/%d/alternative_titles?country=RU' % i) or {}
+        for a in j.get('titles') or []:
+            t = (a.get('title') or '').strip()
+            if t and re.search('[а-яА-ЯёЁ]', t):
+                return i, t
+        return i, ''
+    for i, t in pool.map(ru_title, need_ru):
+        if t:
+            films[i]['t'] = t
+    log('без русского названия:', len(need_ru), 'переведено:', sum(1 for i in need_ru if films[i]['t'] != films[i]['o']))
     for c in colls.values():
         c['parts'] = [i for i in c['parts'] if i in good]
     colls = {k: c for k, c in colls.items() if len(c['parts']) >= 2}
@@ -354,11 +376,12 @@ def build(out, limit=0):
     for i in par:
         comps.setdefault(find(i), set()).add(i)
 
+    OV = overrides()
     fr = []
     for comp in comps.values():
         if len(comp) < 2:
             continue
-        m = model(comp, colls, groups, ords, names, films, today)
+        m = model(comp, colls, groups, ords, names, films, today, OV)
         if m:
             fr.append(m)
     fr.sort(key=lambda m: -sum(films[int(i)]['v'] for i in m['x']))
@@ -413,8 +436,29 @@ def published():
     return None
 
 
-def model(comp, colls, groups, ords, names, films, today):
+def overrides():
+    """Ручные поправки для больших франшиз (tools/chrono_overrides.json): pre — приквел (события раньше линии),
+    spin — ответвление (не часть основной истории). Ключи — id TMDB, значения — пояснение."""
+    try:
+        j = json.load(open(OVERRIDES, encoding='utf-8'))
+    except (OSError, ValueError):
+        return {'pre': set(), 'spin': set()}
+    return {k: {int(i) for i in (j.get(k) or {}) if str(i).isdigit()} for k in ('pre', 'spin')}
+
+
+def stem(t):
+    """Начало названия до «:», « - », « – » или номера части: «Звёздные войны: Эпизод 4» → «Звёздные войны»."""
+    t = re.split(r':| [-\u2013\u2014] ', t or '')[0]
+    return re.sub(r'\s+(\d+|[IVX]+)$', '', t).strip()
+
+
+def norm(t):
+    return re.sub(r'\s+', ' ', (t or '').lower().replace('ё', 'е').replace('э', 'е')).strip()
+
+
+def model(comp, colls, groups, ords, names, films, today, ov=None):
     """Схема франшизы: основная линия, порядок по сюжету, ответвления (как merge() в bschrono.js)."""
+    ov = ov or {'pre': set(), 'spin': set()}
     comp = set(comp)
     sers = [(x, g & comp) for x, g in groups.items() if len(g & comp) >= 2]
     cl = [c for c in colls.values() if len(set(c['parts']) & comp) >= 2]
@@ -426,14 +470,16 @@ def model(comp, colls, groups, ords, names, films, today):
     for _, g in sers:
         known |= g
     if pick:
-        ser, main = pick[0], set(pick[1])
+        # вся серия, а не только её фильмы в этой франшизе: «Дэдпул и Росомаха» — часть MCU, хотя по коллекции он
+        # в «Дэдпуле» (у «Людей Икс»); в индексе фильм ведёт в свою франшизу, а на линии MCU он тоже есть
+        ser, main = pick[0], set(groups[pick[0]]) & set(films)
         for c in cl:
             ps = set(c['parts'])
             if len(ps & main) >= 2:
                 main |= {i for i in ps if i not in known}
     elif cl:
         main = set(max(cl, key=lambda c: len(c['parts']))['parts']) & comp
-    spin = {i for i in main if films[i]['spin']}
+    spin = {i for i in main if films[i]['spin'] or i in ov['spin'] or i in ov['pre']}
     if len(main - spin) >= 2:
         main -= spin
     if len(main) < 2:
@@ -452,7 +498,7 @@ def model(comp, colls, groups, ords, names, films, today):
         x[str(i)] = [f['t'], f['d'], f['b'], f['p'], 'm', i]
     for i in sorted(comp - main, key=key):
         f = films[i]
-        pre = f['pre']
+        pre = (f['pre'] or i in ov['pre']) and i not in ov['spin']
         at = line[0]
         if not pre and f['d']:
             for j in line:
@@ -467,6 +513,10 @@ def model(comp, colls, groups, ords, names, films, today):
         if set(line) <= set(c['parts']):
             name = c['n']
     name = name or names.get(ser, '') or (cl[0]['n'] if cl else '') or films[line[0]]['t']
+    # написание — как у первого фильма линии, если это то же слово («Шрэк» → «Шрек», «Звёздные Войны» → «Звёздные войны»)
+    first = stem(films[line[0]]['t'])
+    if first and norm(first) == norm(name):
+        name = first
     return {'n': name, 'm': line, 'o': story, 'x': x}
 
 
@@ -486,6 +536,16 @@ def self_test():
     assert m['n'] == 'Сага'                                  # линия — части коллекции: её название
     m = model({1, 2}, {10: {'n': 'Пара', 'parts': [1, 2]}}, {}, {}, {}, films, '2026-12-02')
     assert m['m'] == [1, 2] and m['o'] == 0 and m['n'] == 'Пара'
+    films[1]['t'], films[2]['t'], films[3]['t'] = 'Шрек', 'Шрек 2', 'Шрэк Третий'
+    m = model({1, 2, 3}, {10: {'n': 'Шрэк', 'parts': [1, 2, 3]}}, {}, {}, {}, films, '2026-12-02', {'pre': {3}, 'spin': set()})
+    assert m['n'] == 'Шрек', m['n']                          # название — как у первого фильма
+    assert m['m'] == [1, 2] and m['x']['3'][4] == 'p'         # поправка: 3 — приквел, не на линии
+    m = model({1, 2, 3}, {10: {'n': 'Шрэк', 'parts': [1, 2, 3]}}, {}, {}, {}, films, '2026-12-02', {'pre': set(), 'spin': {2}})
+    assert m['m'] == [1, 3] and m['x']['2'][4] == 's'
+    big = {'Q9': {1, 2, 3, 6}}
+    m = model({1, 2}, {}, big, {'Q9': {1: 1, 2: 2, 3: 3, 6: 4}}, {}, films, '2026-12-02')
+    assert set(m['m']) == {1, 2, 3, 6}, m['m']               # линия — вся серия, и фильмы из чужой франшизы
+    assert stem('Звёздные войны: Эпизод 4') == 'Звёздные войны' and stem('Шрек 2') == 'Шрек'
     print('chrono_build: self-test ok')
 
 
