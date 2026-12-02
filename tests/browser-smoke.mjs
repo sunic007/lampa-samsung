@@ -909,6 +909,27 @@ async function streamQa(width) {
         page.off('console', onLog);
         await key('Escape', 1500);
 
+        // QA8: «Тринити» — у плагина мелкий тёмный логотип (300×28): название текстом или крупный логотип, без растяжения,
+        // левый край — по колонке текста
+        await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 294607, method: 'tv', card: { id: 294607, name: 'Тринити', source: 'tmdb' }, source: 'tmdb' }));
+        await page.waitForTimeout(9000);
+        const lg = await page.evaluate(() => { const a = document.querySelector('.activity--active'), t = a && a.querySelector('.full-start-new__title'), d = a && a.querySelector('.bs-sf__descr');
+            if (!t || !d) return null;
+            const im = [...t.querySelectorAll('img')].find(x => x.offsetParent), tn = t.querySelector('.bs-sf__tname'), dl = d.getBoundingClientRect().left;
+            if (im) { const r = im.getBoundingClientRect(); return { img: true, nw: im.naturalWidth, nh: im.naturalHeight, w: Math.round(r.width), dx: Math.round(r.left - dl) }; }
+            const r = (tn || t).getBoundingClientRect();
+            return { img: false, text: (tn || t).textContent.trim().slice(0, 30), dx: Math.round(r.left - dl) }; });
+        qa.logoQa8 = lg;
+        await shot('logo-small');
+        if (!lg) report.warnings.push(name + ': QA8 — карточка «Тринити» не открылась — не проверено');
+        else {
+            if (lg.img && (lg.nw < 400 || lg.nh < 60)) fail(name + ' QA8: мелкий логотип названия (' + lg.nw + '×' + lg.nh + ') — нужен текст');
+            if (lg.img && lg.w > lg.nw + 1) fail(name + ' QA8: логотип растянут (' + lg.w + ' > ' + lg.nw + ')');
+            if (!lg.img && !/Тринити/i.test(lg.text)) fail(name + ' QA8: вместо логотипа нет названия текстом (' + lg.text + ')');
+            if (Math.abs(lg.dx) > 6) fail(name + ' QA8: название не по колонке текста (сдвиг ' + lg.dx + ' px)');
+        }
+        await key('Escape', 2000);
+
         // ревью #2: «Эпизоды» → ОК на 2-й серии 2-го сезона — источник открывается на сезоне 2 и сам включает серию 2
         // (последним: дальше может пойти видео)
         await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 1399, method: 'tv', card: { id: 1399, name: 'Игра престолов', source: 'tmdb' }, source: 'tmdb' }));

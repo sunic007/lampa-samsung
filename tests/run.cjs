@@ -6782,10 +6782,37 @@ async function serviceTests() {
             const y = mkStream({ net, store: { bs_home_style: 'stream' } });
             const cap = {}; y.document.addEventListener = (n, f, c) => { if (c) cap[n] = f; };
             y.tick(); y.Y.start(); y.flush();
-            const ti = E('div'); ti.className = 'full-start-new__title'; const im = y.document.createElement('img'); ti.appendChild(im);
+            const ti = E('div'); ti.className = 'full-start-new__title'; const im = y.document.createElement('img'); ti.appendChild(im); im.naturalWidth = 600; im.naturalHeight = 160;
             if (cap.load) cap.load({ type: 'load', target: im });
             t('QA7 #3: логотип плагина в названии — класс bs-sf__logo (без обрезки), правило с ореолом есть', !!cap.load && has(ti, 'bs-sf__logo') &&
                 /\.full-start-new__title\.bs-sf__logo\{overflow:visible/.test(cssQ));
+        }
+        // QA8: логотип плагина мелкий (300×28: растянут, мутный, тёмный не читается) — название текстом, свой логотип TMDB,
+        // если он крупный; крупный логотип плагина — как есть. Логотип не растягиваем и не сдвигаем левее текста.
+        {
+            const y = mkStream({ net, store: { bs_home_style: 'stream' } });
+            const cap = {}; y.document.addEventListener = (n, f, c) => { if (c) cap[n] = f; };
+            const imgs = []; y.ctx.Image = function () { this.src = ''; imgs.push(this); };
+            y.tick(); y.Y.start(); y.flush();
+            const f8 = mkFull(y); y.body.appendChild(f8.body);
+            y.M._onFull({ type: 'complite', body: y.$(f8.body), data: { movie: card(880, { title: 'Тринити' }) } });
+            const ti8 = f8.body.querySelector('.full-start-new__title');
+            const small = y.document.createElement('img'); small.naturalWidth = 300; small.naturalHeight = 28; ti8.appendChild(small);
+            if (cap.load) cap.load({ type: 'load', target: small });
+            const nm = ti8.querySelector('.bs-sf__tname');
+            t('QA8: мелкий логотип плагина — спрятан, название текстом «Тринити»', has(small, 'bs-sf__logo-off') && !!nm && nm.textContent === 'Тринити' && !has(ti8, 'bs-sf__logo'));
+            const own = imgs.filter(i => /w500\/ru\.png/.test(i.src)).slice(-1)[0];
+            if (own) { own.naturalWidth = 500; own.naturalHeight = 140; own.onload(); }
+            t('QA8: вместо мелкого — свой логотип TMDB 500×140 (текст убран)', !!own && own.parentNode === ti8 && !ti8.querySelector('.bs-sf__tname') && has(ti8, 'bs-sf__logo'));
+            const f9 = mkFull(y); y.body.appendChild(f9.body);
+            y.M._onFull({ type: 'complite', body: y.$(f9.body), data: { movie: card(881) } });
+            const ti9 = f9.body.querySelector('.full-start-new__title'), big = y.document.createElement('img'); big.naturalWidth = 600; big.naturalHeight = 160; ti9.appendChild(big);
+            cap.load({ type: 'load', target: big });
+            t('QA8: крупный логотип плагина — как есть', has(ti9, 'bs-sf__logo') && !has(big, 'bs-sf__logo-off'));
+            t('QA8: TMDB — из логотипов одного языка берём самый широкий', y.M._pickLogo([{ iso_639_1: 'ru', file_path: '/a.png', width: 300 }, { iso_639_1: 'ru', file_path: '/b.png', width: 1200 }, { iso_639_1: 'en', file_path: '/c.png', width: 2000 }]) === '/b.png');
+            const c8 = y.M._css();
+            t('QA8: логотип не растягивается и не левее текста', /\.full-start-new__title img,\.bs-sf__logo img\{[^}]*width:auto;height:auto/.test(c8) &&
+                !/\.full-start-new__title img\{[^}]*margin-left:-/.test(c8));
         }
         t('QA7 #4: «Еще» (category_full) — отступ слева, подпись «4K» карточки в фокусе не обрезана', /bs-stream-cat [^{]*\.mapping--grid\{[^}]*padding-left:/.test(cssQ));
     }

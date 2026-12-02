@@ -394,13 +394,39 @@ var BSStream = (function () {
         div('bs-ph__t', ph, text || '');
         view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
     }
+    /** Логотип названия годится: не меньше 400×60 по своему размеру (мелкий растягивался и мылился, тёмный тонкий —
+     *  не читался, QA8). Тёмный ли он — не узнать: картинки с чужого адреса холст не отдаёт. */
+    var LOGO_W = 400, LOGO_H = 60;
+    function logoBig(im) { return (+im.naturalWidth || 0) >= LOGO_W && (+im.naturalHeight || 0) >= LOGO_H; }
+    /** Логотип в названии карточки поставил плагин (позже нас). Крупный — оставляем (без обрезки по строке); мелкий —
+     *  название текстом, а вместо него — свой логотип из TMDB (крупнее), если он годится. */
+    function titleLogo(ti, im) {
+        if (logoBig(im)) { $(ti).addClass('bs-sf__logo'); return; }
+        $(im).addClass('bs-sf__logo-off');
+        $(ti).removeClass('bs-sf__logo');
+        if (!$(ti).find('.bs-sf__tname').length) span(ti, ti.bsName || '', 'bs-sf__tname');
+        var m = ti.bsMovie;
+        if (!m || !m.id || ti.bsOwnTry) return;
+        ti.bsOwnTry = 1;
+        logo(m, function (url) {
+            if (!url) return;
+            var own = new Image();
+            own.onload = function () {
+                if (!S.on || !logoBig(own)) return;
+                $(ti).find('.bs-sf__tname').remove();
+                ti.appendChild(own);
+                $(ti).addClass('bs-sf__logo');
+            };
+            own.src = url;
+        });
+    }
     /** Постер не загрузился (или ядро поставило свою «битую» картинку с адресом) — заглушка с названием, на любом экране
      *  «Стрима» (главная, «Мой список», «Продолжить просмотр»). Событие картинок не всплывает — ловим на погружении. */
     function onImg(e) {
         var t = e && e.target;
         // логотип в названии карточки (наш или плагина, который ставит его позже нас) — название без обрезки по строке
         if (S.on && t && t.tagName === 'IMG' && e.type === 'load' && t.parentNode && /(^|\s)full-start-new__title(\s|$)/.test(t.parentNode.className || '')) {
-            $(t.parentNode).addClass('bs-sf__logo');
+            titleLogo(t.parentNode, t);
             return;
         }
         if (!S.on || !t || t.tagName !== 'IMG' || !/(^|\s)card__img(\s|$)/.test(t.className || '') || !t.parentNode) return;
@@ -486,7 +512,8 @@ var BSStream = (function () {
         for (var i = 0; i < (list || []).length; i++) {
             var l = list[i];
             if (!l || !l.file_path || !rank(l)) continue;
-            if (!best || rank(l) > rank(best) || (rank(l) === rank(best) && /\.png$/i.test(l.file_path) && !/\.png$/i.test(best.file_path))) best = l;
+            var png = /\.png$/i.test(l.file_path), bpng = best && /\.png$/i.test(best.file_path);
+            if (!best || rank(l) > rank(best) || (rank(l) === rank(best) && (png && !bpng || (png === bpng && (+l.width || 0) > (+best.width || 0))))) best = l;
         }
         return best ? best.file_path : '';
     }
@@ -987,11 +1014,12 @@ var BSStream = (function () {
         });
         step('карточка: логотип', function () {
             var t0 = titleEl[0];
+            if (t0) { t0.bsName = m.title || m.name || $.trim(t0.textContent || ''); t0.bsMovie = m; }
             if (t0 && !titleEl.find('img').length && m.id) logo(m, function (url) {        // логотипа у Lampa нет — свой из TMDB
                 if (!url || titleEl.find('img').length) return;
                 var im = new Image();
                 im.onload = function () {
-                    if (!S.on) return;
+                    if (!S.on || !logoBig(im)) return;                         // мелкий — название остаётся текстом
                     if (t0.bsText === undefined) t0.bsText = t0.textContent;    // выключат «Стрим» — вернём название текстом
                     t0.innerHTML = ''; titleEl.addClass('bs-sf__logo'); t0.appendChild(im);
                 };
@@ -1094,6 +1122,8 @@ var BSStream = (function () {
         roots.forEach(function (r) {
             try {
                 r.find('.bs-sf-nosel').removeClass('bs-sf-nosel').addClass('selector');
+                r.find('.bs-sf__tname').remove();
+                r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
                 r.find('.bs-sf__info, .bs-sf-btn, .bs-sf__sim').remove();
                 r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv');
@@ -1713,11 +1743,12 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start-new__right{padding-top:2em;text-shadow:0 .06em .5em rgba(0,0,0,.7)}',
             '.bs-sf__info{max-width:40em}',
             'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.02;letter-spacing:-.01em;margin-bottom:.1em;-webkit-line-clamp:2;max-width:10em}',
-            'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:1.4em;max-width:6.5em;display:block}',
+            'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:1.4em;max-width:6.5em;width:auto;height:auto;display:block}',
+            'body.bs-stream .bs-sf .full-start-new__title img.bs-sf__logo-off{display:none!important}',
             // тёмный логотип на тёмном кадре (QA7: «Тринити») — мягкий светлый ореол фоном самой картинки (виден сквозь её
             // прозрачные места; без filter). Логотип ставят и плагины (позже нас) — правило на любую картинку в названии
             'body.bs-stream .bs-sf .full-start-new__title.bs-sf__logo{overflow:visible;display:block;-webkit-line-clamp:none;line-height:1}',
-            'body.bs-stream .bs-sf .full-start-new__title img{padding:.12em .3em;margin-left:-.3em;' +
+            'body.bs-stream .bs-sf .full-start-new__title img{padding:.1em 0;margin-left:0!important;' +
                 'background:-webkit-radial-gradient(center,ellipse closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%);' +
                 'background:radial-gradient(closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%)}',
             '.bs-sf__meta{margin-top:.8em;color:#D2D2D2;font-size:1.1em}',
