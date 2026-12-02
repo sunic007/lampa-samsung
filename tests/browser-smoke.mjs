@@ -10,6 +10,7 @@
 // Запасные адреса отсюда не отвечают — предупреждение, не поломка.
 // «Стрим» (bsstream.js) — 1280×720 и 1920×1080: афиша, ряды под ней без пустой полосы и наездов, топ 10, полоса, карточка фильма;
 // и замечания тестировщика 2026-12-02 (streamQa: Назад из настроек, сезоны, поиск пультом, кадр и контраст карточки, заглушки);
+// и лёгкая карточка 2.4.19 (streamLight: всё «подробно» — в окне ⓘ «Подробнее», на карточке его нет);
 // прочие экраны в новом виде (streamScreens, 2.4.19: источники, торренты, закладки, история, актёр, релизы, окна — Назад и пульт)
 // (node tests/browser-smoke.mjs --stream-only [--shots <папка>] — только он). Поиск → фильм → Назад и пульт на заглушке ядра
 // (streamSearchBack): --search-back-only; прочие экраны — --screens-only.
@@ -424,6 +425,79 @@ async function streamStyle(width) {
         await shot('movie');
     } finally {
         await ctx.close();
+    }
+}
+
+// «Стрим»: лёгкая карточка (2.4.19, владелец 2026-12-02 «убрать лишнее под значок»). На карточке — только первый экран:
+// ни «Подробно», ни отзывов, ни режиссёра/актёров, ни рядов «Рекомендации»/«Похожие» ядра (их DOM и картинок нет, даже если
+// листать вниз); всё это — в окне ⓘ «Подробнее», которое строится при открытии. Назад — окно закрыто, фокус на ⓘ, пульт ходит.
+// До (2.4.18, «Интерстеллар», 1920): 263 узла и 18 картинок сразу, 586 узлов и 40 картинок после листания вниз.
+const LIGHT_NODES = 300, LIGHT_IMGS = 24;
+async function streamLight(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» лёгкая карточка ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const lt = report['streamLight_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'light-' + n + '-' + width + '.png') }); };
+    const st = () => page.evaluate(() => { const f = document.querySelector('.selector.focus'); return { ctrl: (Lampa.Controller.enabled() || {}).name, cls: f ? String(f.className) : '' }; });
+    let imgs = 0, counting = false;
+    page.on('request', r => { if (counting && /\/t\/p\//.test(r.url())) imgs++; });
+    try {
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        counting = true;
+        await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 157336, method: 'movie', card: { id: 157336, title: 'Интерстеллар', source: 'tmdb' }, source: 'tmdb' }));
+        await page.waitForTimeout(9000);
+        if (!(await page.evaluate(() => !!document.querySelector('.activity--active .bs-sf')))) return report.warnings.push(name + ': карточка не открылась (TMDB?) — не проверено');
+        for (let i = 0; i < 6; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(500); }   // листаем: ядро достроило бы ряды
+        await page.waitForTimeout(2500);
+        const card = await page.evaluate(() => { const a = document.querySelector('.activity--active');
+            return { nodes: a.getElementsByTagName('*').length, rows: [...a.querySelectorAll('.items-line__title')].map(t => t.textContent.trim()),
+                heavy: a.querySelectorAll('.full-person, .full-review, .full-descr__text, .bs-sfm').length, about: !!a.querySelector('.full-start-new__buttons .bs-sf-about'),
+                more: a.querySelectorAll('.bs-sf__more').length, focus: (document.querySelector('.selector.focus') || {}).className || '' }; });
+        card.imgs = imgs; counting = false;
+        lt.card = card;
+        await shot('card');
+        if (card.heavy || card.rows.length) fail(name + ': на карточке лишнее до ⓘ — ' + card.heavy + ' блоков людей/отзывов/описания, ряды: ' + card.rows.join(', '));
+        if (card.more) fail(name + ': на первом экране снова «В ролях» / «Жанр»');
+        if (card.nodes > LIGHT_NODES) fail(name + ': на карточке ' + card.nodes + ' узлов (бюджет ' + LIGHT_NODES + ', было 586)');
+        if (card.imgs > LIGHT_IMGS) fail(name + ': карточка запросила ' + card.imgs + ' картинок (бюджет ' + LIGHT_IMGS + ', было 40)');
+        if (!/bs-sf__tile/.test(card.focus)) fail(name + ': вниз до конца карточки — фокус ушёл с «Похожего» (' + card.focus.slice(0, 50) + ')');
+        if (!card.about) return fail(name + ': на карточке нет кнопки ⓘ «Подробнее»');
+        await page.evaluate(() => { const b = document.querySelector('.activity--active .bs-sf-about'); Lampa.Controller.toggle('full_start'); Lampa.Controller.collectionFocus(b, b.parentNode); });
+        await page.waitForTimeout(500);
+        counting = true; imgs = 0;
+        await page.keyboard.press('Enter'); await page.waitForTimeout(2500);
+        const sheet = await page.evaluate(() => { const m = document.querySelector('.modal.bs-sfm');
+            return m ? { ctrl: (Lampa.Controller.enabled() || {}).name, cast: m.querySelectorAll('.bs-sfm__p').length, text: !!m.querySelector('.bs-sfm__text'), facts: /Режисс/.test(m.textContent),
+                px: parseFloat(getComputedStyle(m.querySelector('.bs-sfm__text')).fontSize) } : null; });
+        if (sheet) sheet.imgs = imgs;
+        counting = false;
+        lt.sheet = sheet;
+        await shot('sheet');
+        if (!sheet) return fail(name + ': ⓘ не открыл окно «Подробнее»');
+        if (sheet.ctrl !== 'modal' || !sheet.text || !sheet.cast || !sheet.facts) fail(name + ': в окне «Подробнее» нет описания, режиссёра или актёров (' + JSON.stringify(sheet) + ')');
+        if (sheet.px < (width === 1920 ? 28 : 18)) fail(name + ': текст окна «Подробнее» мелкий (' + sheet.px + ' px)');
+        let o = null;
+        for (let i = 0; i < 3; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(400); }
+        o = await st();
+        if (!/bs-sfm__/.test(o.cls)) fail(name + ': вниз в окне «Подробнее» — фокус ушёл из окна (' + o.ctrl + ')');
+        await page.keyboard.press('Backspace'); await page.waitForTimeout(1200);
+        o = await st();
+        const left = await page.evaluate(() => document.querySelectorAll('.bs-sfm, .bs-sfm__p').length);
+        lt.back = Object.assign({ left }, o);
+        if (left) fail(name + ': окно «Подробнее» закрыто, а его DOM остался (' + left + ')');
+        if (o.ctrl !== 'full_start' || !/bs-sf-about/.test(o.cls)) fail(name + ': Назад из «Подробнее» — фокус не на ⓘ (' + o.ctrl + ', ' + o.cls.slice(0, 50) + ')');
+        await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(500);
+        const o2 = await st();
+        if (o2.ctrl !== 'full_start' || /bs-sf-about/.test(o2.cls) || !o2.cls) fail(name + ': после Назад из «Подробнее» пульт не ходит по кнопкам (' + o2.ctrl + ')');
+        await shot('back');
+    } finally {
+        await bctx.close();
     }
 }
 
@@ -2413,6 +2487,7 @@ if (process.argv.includes('--stream-only')) {
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamRail(w); } catch (e) { fail('«Стрим» полоса ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamScreens(w); } catch (e) { fail('«Стрим» экраны ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamLight(w); } catch (e) { fail('«Стрим» лёгкая карточка ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();
     report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1));
@@ -2490,6 +2565,7 @@ try {
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamRail(w); } catch (e) { fail('«Стрим» полоса ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamScreens(w); } catch (e) { fail('«Стрим» экраны ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamLight(w); } catch (e) { fail('«Стрим» лёгкая карточка ' + w + ': проверка упала: ' + e.message); } }
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await turkCheck(sty, w); } catch (e) { fail('«Турецкие сериалы» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }

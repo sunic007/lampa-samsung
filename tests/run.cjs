@@ -6271,14 +6271,62 @@ async function serviceTests() {
     t('карточка: родная «Смотреть» — тот же элемент, первой в ряду кнопок; родные кнопки на месте', fp.btns.children[0] === fp.watchB &&
         ['button--play', 'button--book', 'button--reaction', 'button--options'].every(c => fp.btns.querySelector('.' + c)));
     t('карточка: свои кнопки «Трейлер» и «Нравится» (без «Эпизодов» у фильма)', !!fp.btns.querySelector('.bs-sf-trailer') && !!fp.btns.querySelector('.bs-sf-like') && !fp.btns.querySelector('.bs-sf-eps'));
-    t('карточка: строка «84% рейтинг · 2026 · 2 ч 19 мин», в ролях и жанр', has(fp.body, 'bs-sf') && /^84% рейтинг2026.*2 ч 19 мин/.test(fp.body.querySelector('.bs-sf__meta').textContent) &&
-        /В ролях: Эдвард Нортон, Брэд Питт/.test(fp.body.querySelector('.bs-sf__more').textContent) && /Жанр: драма, триллер/.test(fp.body.querySelector('.bs-sf__more').textContent));
+    t('карточка: строка «84% рейтинг · 2026 · 2 ч 19 мин»; «В ролях» и «Жанр» — не на первом экране (они в ⓘ, 2.4.19)', has(fp.body, 'bs-sf') && /^84% рейтинг2026.*2 ч 19 мин/.test(fp.body.querySelector('.bs-sf__meta').textContent) &&
+        !fp.body.querySelector('.bs-sf__more') && !/Эдвард Нортон/.test(fp.body.textContent));
     let trig = 0; fp.tr.h['hover:enter'] = [() => trig++];
     s.$(fp.btns.querySelector('.bs-sf-trailer')).trigger('hover:enter');
     s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter');
     t('карточка: «Трейлер» нажимает родную кнопку трейлеров, «Нравится» — закладка Lampa like', trig === 1 && s.calls.fav.join() === 'like');
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550) } }); s.flush();
     t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-trailer').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
+    // 7б. Лёгкая карточка (2.4.19): ряды ядра ниже первого экрана не строятся — всё «подробно» в окне ⓘ, которое строится при открытии
+    {
+        const modal = { opened: null, closes: 0 }, mEl = new El('div');
+        const sl = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Lang: { translate: k => (k === 'country_us' ? 'США' : k) },
+            Modal: { open: o => { modal.opened = o; mEl.children = []; mEl.appendChild(o.html[0]); }, close: () => { modal.closes++; mEl.children = []; }, render: () => sl.$(mEl) } } });
+        sl.tick(); sl.Y.start(); sl.flush();
+        const link = { rows: ['start', 'description'], view: 3, items: [], build(data) { this.built = data; } };
+        sl.M._onFull({ type: 'start', link });
+        link.rows.push(['metadata_chart', {}], ['episodes', {}], ['persons', {}], ['persons', {}], ['cards', {}], ['cards', {}], ['plugin_row', {}]);
+        link.rows.splice(2, 0, ['discuss', {}]);
+        const rowsRef = link.rows;
+        link.build(link.rows.slice(0, 3));
+        t('лёгкая карточка: ядро строит только «start» и «Эпизоды» (тот же массив рядов) — без «Подробно», отзывов, людей, рядов «Рекомендации»',
+            link.rows === rowsRef && link.rows.map(r => (Array.isArray(r) ? r[0] : r)).join() === 'start,episodes' && link.built.length === 2);
+        sl.M._onFull({ type: 'start', link }); link.build(link.rows.slice(0, 3));
+        t('лёгкая карточка: повторное событие — не оборачивает build дважды', link.built.length === 2);
+        // «вниз» с последнего блока (у фильма ниже рядов нет) — на месте, а не прыжок на первую кнопку
+        const mods = [], item = { use: m => mods.push(m), render: () => new El('div') };
+        let downs = 0; const ctrl = { down: () => downs++ };
+        const fl = { rows: ['start'], items: [item] };
+        sl.M._onFull({ type: 'build', name: 'start', item, link: fl });
+        mods.forEach(m => m.onController && m.onController(ctrl)); ctrl.down();
+        const d1 = downs; fl.items.push({}); fl.rows.push(['episodes', {}]); ctrl.down();
+        t('лёгкая карточка: «вниз» с последнего блока — на месте; есть «Эпизоды» ниже — как в ядре', d1 === 0 && downs === 1);
+        // первый экран и ⓘ
+        const fm = mkFull(sl), crew = [{ name: 'Кристофер Нолан', job: 'Director' }, { name: 'Джонатан Нолан', job: 'Writer' }];
+        const pers = { cast: [{ id: 1, name: 'Мэттью Макконахи', character: 'Купер', profile_path: '/mm.jpg' }, { id: 2, name: 'Энн Хэтэуэй', profile_path: '/ah.jpg' }], crew };
+        const plug = new El('div'); plug.className = 'plugin-row'; fm.body.appendChild(plug);
+        sl.M._onFull({ type: 'complite', body: sl.$(fm.body), link: { items: [] }, data: { movie: card(157336, { runtime: 169, budget: 165000000, genres: [{ name: 'фантастика' }], production_countries: [{ iso_3166_1: 'US', name: 'United States of America' }] }), persons: pers } });
+        const about = fm.btns.querySelector('.bs-sf-about');
+        t('лёгкая карточка: на первом экране нет «В ролях» / «Жанр»; есть ⓘ «Подробнее»; чужой ряд плагина спрятан, кнопки на месте',
+            !fm.body.querySelector('.bs-sf__more') && !!about && about.getAttribute('data-bs-title') === 'Подробнее' && has(plug, 'bs-sf-x') && !!fm.btns.querySelector('.bs-watch'));
+        t('лёгкая карточка: до ⓘ окна и фото актёров нет', !modal.opened && !sl.document.body.all().some(e => /bs-sfm/.test(e.className)));
+        sl.$(about).trigger('hover:enter');
+        const box = modal.opened && modal.opened.html[0], txt = box ? box.all().map(e => e._t || e.textContent || '').join(' ') : '';
+        const ph = box ? box.all().filter(e => has(e, 'bs-sfm__ph')) : [];
+        t('лёгкая карточка: ⓘ — окно: описание, сведения (жанр, страна, бюджет, режиссёр, сценарий), актёры с фото', !!box && has(mEl, 'bs-sfm') &&
+            /О фильме 157336/.test(txt) && /фантастика/.test(txt) && /США/.test(txt) && /165 000 000/.test(txt) && /Кристофер Нолан/.test(txt) && /Джонатан Нолан/.test(txt) &&
+            ph.length === 2 && /w185\/mm\.jpg/.test(ph[0].style.backgroundImage));
+        modal.opened.onBack();
+        t('лёгкая карточка: Назад — окно закрыто, фото сброшены, пульт на кнопки карточки (фокус вернёт restoreFull на ⓘ)',
+            modal.closes === 1 && ph.every(p => !p.style.backgroundImage) && sl.calls.toggles[sl.calls.toggles.length - 1] === 'full_start');
+        sl.$(about).trigger('hover:enter');
+        const actor = modal.opened.html[0].all().find(e => has(e, 'bs-sfm__p')), pushes = sl.calls.push.length;
+        sl.$(actor).trigger('hover:enter');
+        const ap = sl.calls.push[pushes];
+        t('лёгкая карточка: ОК на актёре — окно закрыто, страница актёра (как ряд «Актеры» ядра)', modal.closes === 2 && !!ap && ap.component === 'actor' && ap.id === 1);
+    }
     fp = mkFull(s);
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: { id: 1399, name: 'Игра престолов', first_air_date: '2011-04-17', number_of_seasons: 8, seasons: [] } } });
     t('сериал: «Эпизоды» и «8 сезонов» в строке', !!fp.btns.querySelector('.bs-sf-eps') && /8 сезонов/.test(fp.body.querySelector('.bs-sf__meta').textContent));
