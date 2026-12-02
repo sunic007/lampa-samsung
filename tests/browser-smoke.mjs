@@ -299,6 +299,8 @@ async function homeStyle(style, vw, vh) {
 // у нового человека нет; вверх / Назад — на афишу; влево — полоса раскрывается; карточка фильма — родная «Смотреть» на месте.
 // --shots <папка> — ещё и снимки экранов.
 const SHOTS = (() => { const i = process.argv.indexOf('--shots'); return i > 0 ? process.argv[i + 1] : ''; })();
+// --kbd-shots <папка> — снимки экранной клавиатуры поиска «Стрима» (RU и EN, оба размера)
+const SHOTS_KBD = (() => { const i = process.argv.indexOf('--kbd-shots'); return i > 0 ? process.argv[i + 1] : ''; })();
 async function streamStyle(width) {
     const height = width === 1920 ? 1080 : 720, name = 'стиль «Стрим» ' + width + '×' + height;
     const page = await (await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' })).newPage(), ctx = page.context();
@@ -702,26 +704,33 @@ async function streamQa(width) {
         qa.railSearch = await railDark();
         if (qa.railSearch > 40) fail(name + ' #19: в поиске фон Lampa просвечивает в полосе слева (яркость ' + qa.railSearch + ')');
         const typeQ = s => page.evaluate(q => Lampa.Activity.active().activity.component._type(q), s);
-        const clearQ = () => page.evaluate(() => { const c = Lampa.Activity.active().activity.component, b = [...document.querySelectorAll('.activity--active .bs-ss__row .bs-ss__key')].find(x => x.textContent === 'Стереть');
+        const clearQ = () => page.evaluate(() => { const c = Lampa.Activity.active().activity.component, b = [...document.querySelectorAll('.activity--active .bs-ss__row .bs-ss__key')].find(x => x.getAttribute('data-act') === 'del');
             for (let i = 0; i < 80 && c._query(); i++) Lampa.Utils.trigger(b, 'hover:enter'); });
         const keyAt = i => page.evaluate(n => { const k = document.querySelectorAll('.activity--active .bs-ss__keys .bs-ss__key')[n]; if (k) Lampa.Controller.collectionFocus(k, k.parentNode); return k ? k.textContent : ''; }, i);
+        // концы рядов клавиатуры (ЙЦУКЕН: 12, 11, 11 клавиш) — оттуда вправо в результаты
+        const ends = await page.evaluate(() => { let n = 0; return [...document.querySelectorAll('.activity--active .bs-ss__krow')].map(r => (n += r.querySelectorAll('.bs-ss__key').length) - 1); });
         await typeQ('щщщъъъ'); await page.waitForTimeout(3000);
         const dead = [];
-        for (const i of [5, 11, 17, 23, 29]) { await keyAt(i); o = await key('ArrowRight', 400); if (!/bs-ss__chip/.test(o.cls)) dead.push(i); }
-        await keyAt(13); for (let i = 0; i < 7 && !/bs-ss__chip/.test(o.cls); i++) o = await key('ArrowRight', 300);
+        for (const i of ends) { await keyAt(i); o = await key('ArrowRight', 400); if (!/bs-ss__chip/.test(o.cls)) dead.push(i); }
+        await keyAt(13); for (let i = 0; i < 12 && !/bs-ss__chip/.test(o.cls); i++) o = await key('ArrowRight', 300);
         if (!/bs-ss__chip/.test(o.cls)) dead.push('13→');
         await shot('search-none');
         if (dead.length) fail(name + ' #4: без результатов «Во всех источниках Lampa» не достать вправо с клавиш ' + dead.join(','));
         await clearQ(); await typeQ('аркейн'); await page.waitForTimeout(3500);
         const deadR = [];
-        for (const i of [5, 11, 17, 23, 29, 33]) { await keyAt(i); o = await key('ArrowRight', 400); if (!/bs-ss__tile|bs-ss__chip/.test(o.cls)) deadR.push(i); }
+        for (const i of ends) { await keyAt(i); o = await key('ArrowRight', 400); if (!/bs-ss__tile|bs-ss__chip/.test(o.cls)) deadR.push(i); }
         if (await focusOn('.bs-ss__voice')) {
             o = await key('ArrowRight', 400); if (!/bs-ss__tile|bs-ss__chip/.test(o.cls)) deadR.push('голос→');
             await focusOn('.bs-ss__voice'); o = await key('ArrowUp', 400); if (!/bs-ss__key--wide/.test(o.cls)) deadR.push('голос↑');
         }
         const yi = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-ss__keys .bs-ss__key')].findIndex(k => k.textContent === 'ы'));
+        // вверх/вниз — ближайший столбец сдвинутого ряда: «ы» ↓ «я»/«ч», ↑ «й»/«ц»; с нижнего ряда ↓ — крупные клавиши
         await keyAt(yi); o = await key('ArrowDown', 400);
-        if (!(['э', 'ю', 'я', '-'].indexOf(o.text) >= 0 || /bs-ss__key--wide/.test(o.cls))) deadR.push('ы↓ (' + o.text + ')');
+        if (['я', 'ч'].indexOf(o.text) < 0) deadR.push('ы↓ (' + o.text + ')');
+        await keyAt(yi); o = await key('ArrowUp', 400);
+        if (['й', 'ц'].indexOf(o.text) < 0) deadR.push('ы↑ (' + o.text + ')');
+        await keyAt(ends[2]); o = await key('ArrowDown', 400);
+        if (!/bs-ss__key--wide/.test(o.cls)) deadR.push('нижний ряд↓ (' + o.text + ')');
         if (deadR.length) fail(name + ' #16: мёртвые места клавиатуры: ' + deadR.join(', '));
         // N4 ушли в плитки до результатов — после результатов фокус там же, а не на клавише «а»
         await clearQ(); await page.waitForTimeout(1500); await typeQ('дюн');
@@ -735,7 +744,7 @@ async function streamQa(width) {
             if (!n) return null; Lampa.Utils.trigger(n, 'hover:enter'); const o = { num: n.textContent, first: document.querySelector('.activity--active .bs-ss__keys .bs-ss__key').textContent };
             Lampa.Utils.trigger(n, 'hover:enter'); o.back = document.querySelector('.activity--active .bs-ss__keys .bs-ss__key').textContent; return o; });
         qa.layout = lay;
-        if (!lay || lay.first !== '1' || lay.num === '123' || lay.back !== 'а') fail(name + ' N6: в цифрах клавиша раскладки не ведёт обратно к буквам (' + JSON.stringify(lay) + ')');
+        if (!lay || lay.first !== '1' || lay.num === '123' || lay.back !== 'й') fail(name + ' N6: в цифрах клавиша раскладки не ведёт обратно к буквам (' + JSON.stringify(lay) + ')');
         await clearQ(); await typeQ('очень длинный запрос для проверки поля ввода с прокруткой текст');
         await page.waitForTimeout(500);
         const fld = await page.evaluate(() => { const box = document.querySelector('.activity--active .bs-ss__q'), q = box.querySelector('.bs-ss__qt') || box;
@@ -1073,6 +1082,27 @@ async function streamSearchBack(width) {
         await page.waitForTimeout(2500);
         let o = await st();
         if (o.comp !== 'bs_stream_search') return fail(name + ': поиск «Стрима» не открылся (' + o.comp + ')');
+        // клавиатура — ЙЦУКЕН (как обычная), «EN» — QWERTY и печатает латиницу, раскладка запоминается; обычная клавиатура
+        // (браузер, MSX на ПК) печатает в запрос; «Очистить» стирает всё
+        const rowsTxt = () => page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-ss__krow')].map(r => r.textContent));
+        const kbd = rep.layout = await rowsTxt();
+        if (kbd[0] !== 'йцукенгшщзхъ' || kbd[1] !== 'фывапролджэ' || kbd[2] !== 'ячсмитьбюё-') fail(name + ': клавиатура не ЙЦУКЕН (' + kbd.join(' / ') + ')');
+        await shot('kbd-ru');
+        if (SHOTS_KBD) await page.screenshot({ path: path.join(SHOTS_KBD, 'kbd-ru-' + width + '.png') });
+        await press('EN');
+        const kbdEn = rep.layoutEn = await rowsTxt();
+        for (const ch of 'film') await press(ch);
+        o = await st();
+        const remEn = await page.evaluate(() => localStorage.getItem('bs_stream_kb'));
+        if (SHOTS_KBD) await page.screenshot({ path: path.join(SHOTS_KBD, 'kbd-en-' + width + '.png') });
+        if (kbdEn[0] !== 'qwertyuiop' || o.q !== 'film' || remEn !== 'en') fail(name + ': «EN» — не QWERTY или не печатает латиницу / не запомнилась (' + kbdEn.join(' / ') + ', «' + o.q + '», ' + remEn + ')');
+        await press('Очистить');
+        await page.keyboard.type('xy'); await page.waitForTimeout(200);
+        o = await st();
+        if (o.q !== 'xy') fail(name + ': обычная клавиатура не печатает в запрос («' + o.q + '»)');
+        await press('Очистить'); await press('RU');
+        o = await st();
+        if (o.q !== '' || (await rowsTxt())[0] !== 'йцукенгшщзхъ') fail(name + ': «Очистить» / «RU» не сработали («' + o.q + '»)');
         for (const ch of 'гарри поттер') if (!await press(ch === ' ' ? 'Пробел' : ch)) return fail(name + ': на клавиатуре нет «' + ch + '»');
         o = await st();
         if (o.q !== 'гарри поттер') fail(name + ': набрали с клавиатуры «' + o.q + '», а не «гарри поттер»');

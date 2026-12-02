@@ -1406,11 +1406,16 @@ var BSStream = (function () {
     /* ---------- «Поиск»: клавиатура слева, результаты справа ---------- */
 
     var Q_MAX = 100, VOICE = 'Сказать голосом';
+    // Раскладка — как на обычной клавиатуре (ЙЦУКЕН / QWERTY, владелец 2026-12-02): человек сразу знает, где буква.
+    // Samsung TV: экранная клавиатура в раскладках QWERTY и ABC — https://developer.samsung.com/tv/design/text-input/ ;
+    // в сравнении ТВ-клавиатур у QWERTY Samsung лучшая оценка, пробел и «стереть» — крупные клавиши отдельно (мнение одного
+    // автора) — https://ediblecode.com/blog/tv-keyboards/ . Ряды — строки; «Ё» в конце нижнего ряда.
     var KEYS = {
-        ru: 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя-'.split(''),
-        en: 'abcdefghijklmnopqrstuvwxyz-'.split(''),
-        num: '1234567890:-'.split('')
+        ru: ['йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбюё-'],
+        en: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm-'],
+        num: ['1234567890', ':-.,!?']
     };
+    var KB_KEY = 'bs_stream_kb';      // последняя раскладка букв: ru / en
     function voiceOk() {
         try { if (window.BSDevice && fn(BSDevice, 'voice')) return !!BSDevice.voice(); } catch (e) {}
         return false;
@@ -1421,7 +1426,7 @@ var BSStream = (function () {
             var out = [];
             ['movie', 'tv'].forEach(function (k) { if (r && r[k] && isArr(r[k].results)) r[k].results.forEach(function (c) { if (c && c.id && (c.title || c.name)) { if (!c.source) c.source = 'tmdb'; out.push(c); } }); });
             out.sort(function (a, b) { return (+b.popularity || 0) - (+a.popularity || 0); });
-            cb(out.slice(0, 16));
+            cb(out.slice(0, 12));                    // 4 ряда по 3 — без прокрутки (Apple HIG, поиск на tvOS: не длинные списки)
         };
         try {
             if (A && fn(A, 'search')) return A.search({ query: q }, fin);
@@ -1431,7 +1436,7 @@ var BSStream = (function () {
 
     function SearchScreen(object) {
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
-        var q = '', layout = 'ru', letters = 'ru', fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
+        var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
         this.create = function () {
             try { build(); } catch (e) { log('поиск:', e && e.message); }
             return this.render();
@@ -1442,10 +1447,11 @@ var BSStream = (function () {
             qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
             grid = div('bs-ss__keys', kb);
             row = div('bs-ss__row', kb);
-            key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); });
-            key(row, 'Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); });
-            self.abc = key(row, 'ABC', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; keys(); });
-            self.num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); });
+            key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); }, 'space');
+            key(row, '⌫ Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); }, 'del');
+            key(row, 'Очистить', 'bs-ss__key--wide', function () { if (q) { q = ''; changed(); } }, 'clear');
+            self.abc = key(row, 'EN', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; lsSet(KB_KEY, letters); keys(); }, 'lang');
+            self.num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); }, 'num');
             if (voiceOk()) {
                 var v = key(kb, '', 'bs-ss__voice', voice);
                 v.innerHTML = ICONS.mic;
@@ -1457,16 +1463,20 @@ var BSStream = (function () {
             keys();
             changed(true);
         }
-        function key(box, text, cls, act) {
+        function key(box, text, cls, act, name) {
             var b = div('bs-ss__key selector ' + (cls || ''), box, text);
+            if (name) b.setAttribute('data-act', name);
             $(b).on('hover:enter', function () { act(b); }).on('hover:focus', function () { last = lastKey = b; });
             return b;
         }
         function keys() {
             grid.innerHTML = '';
-            KEYS[layout].forEach(function (c) { key(grid, c, '', function () { type(c); }); });
-            // на клавише — куда она переключит: «ABC» / «АБВ»; в цифрах «123» — путь обратно к буквам
-            self.abc.textContent = letters === 'en' ? 'АБВ' : 'ABC';
+            KEYS[layout].forEach(function (r) {
+                var rw = div('bs-ss__krow', grid);
+                r.split('').forEach(function (c) { key(rw, c, '', function () { type(c); }); });
+            });
+            // на клавише — куда она переключит: «EN» / «RU»; в цифрах «123» — путь обратно к буквам
+            self.abc.textContent = letters === 'en' ? 'RU' : 'EN';
             self.num.textContent = layout === 'num' ? (letters === 'en' ? 'ABC' : 'АБВ') : '123';
             refresh();
         }
@@ -1571,35 +1581,44 @@ var BSStream = (function () {
             return out;
         }
         function toRes() { return alive(lastRes) || sel(rGrid)[0] || sel(chips)[0] || null; }
-        function toKb() { return alive(lastKey) || sel(grid)[0] || null; }
-        /** Пульт: клавиши — по рядам и столбцам (6 в ряд), с края — в результаты (4 в ряд) и обратно, вниз из результатов —
-         *  «Во всех источниках». Navigator по координатам оставлял мёртвые места (с «ы» вниз, с голоса, без результатов). */
+        function toKb() { return alive(lastKey) || $(grid).find('.bs-ss__key')[0] || null; }
+        function kbRows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(sel(grid.children[i])); return out; }
+        /** Клавиша ряда, ближайшая по горизонтали (ряды сдвинуты, как на клавиатуре): вверх/вниз — тот же столбец. */
+        function nearest(list, el) {
+            var best = list[0] || null, d = 1e9, x = el.offsetLeft + el.offsetWidth / 2, i, c, dx;
+            for (i = 0; i < list.length; i++) { c = list[i]; dx = Math.abs(c.offsetLeft + c.offsetWidth / 2 - x); if (dx < d) { d = dx; best = c; } }
+            return best;
+        }
+        var RC = 3;                                     // плиток результатов в ряд
+        /** Пульт: клавиши — по рядам (вверх/вниз — ближайший столбец), с края — в результаты (3 в ряд) и обратно, вниз из
+         *  результатов — «Во всех источниках». Navigator по координатам оставлял мёртвые места. */
         function move(dir) {
-            var el = alive(last), keys = sel(grid), wide = sel(row), tl = sel(rGrid), ch = sel(chips), v = $(kb).find('.bs-ss__voice')[0] || null;
-            var i = keys.indexOf(el), j = wide.indexOf(el), t = tl.indexOf(el), n = keys.length, m = tl.length, to = null, menu = false, col;
-            if (i >= 0) {
-                col = i % 6;
-                if (dir === 'left') { if (col) to = keys[i - 1]; else menu = true; }
-                else if (dir === 'right') to = col < 5 && i + 1 < n ? keys[i + 1] : toRes();
-                else if (dir === 'up') to = i >= 6 ? keys[i - 6] : null;
-                else to = i + 6 < n ? keys[i + 6] : Math.floor(i / 6) < Math.floor((n - 1) / 6) ? keys[n - 1] : wide[Math.min(wide.length - 1, Math.floor(col * wide.length / 6))];
+            var el = alive(last), rows = kbRows(), wide = sel(row), tl = sel(rGrid), ch = sel(chips), v = $(kb).find('.bs-ss__voice')[0] || null;
+            var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw;
+            for (r = 0; el && r < rows.length && ri < 0; r++) { ci = rows[r].indexOf(el); if (ci >= 0) ri = r; }
+            if (ri >= 0) {
+                rw = rows[ri];
+                if (dir === 'left') { if (ci) to = rw[ci - 1]; else menu = true; }
+                else if (dir === 'right') to = ci + 1 < rw.length ? rw[ci + 1] : toRes();
+                else if (dir === 'up') to = ri ? nearest(rows[ri - 1], el) : null;
+                else to = ri + 1 < rows.length ? nearest(rows[ri + 1], el) : nearest(wide, el);
             } else if (j >= 0) {
                 if (dir === 'left') { if (j) to = wide[j - 1]; else menu = true; }
                 else if (dir === 'right') to = j + 1 < wide.length ? wide[j + 1] : toRes();
-                else if (dir === 'up') to = keys[Math.min(n - 1, Math.floor((n - 1) / 6) * 6 + Math.round(j * 6 / wide.length))];
+                else if (dir === 'up') to = rows.length ? nearest(rows[rows.length - 1], el) : null;
                 else to = v;
             } else if (el && el === v) {
                 if (dir === 'left') menu = true;
                 else if (dir === 'right') to = toRes();
                 else if (dir === 'up') to = wide[0] || null;
             } else if (t >= 0) {
-                if (dir === 'left') to = t % 4 ? tl[t - 1] : toKb();
-                else if (dir === 'right') to = t % 4 < 3 && t + 1 < m ? tl[t + 1] : null;
-                else if (dir === 'up') to = t >= 4 ? tl[t - 4] : null;
-                else to = t + 4 < m ? tl[t + 4] : Math.floor(t / 4) < Math.floor((m - 1) / 4) ? tl[m - 1] : ch[0] || null;
+                if (dir === 'left') to = t % RC ? tl[t - 1] : toKb();
+                else if (dir === 'right') to = t % RC < RC - 1 && t + 1 < m ? tl[t + 1] : null;
+                else if (dir === 'up') to = t >= RC ? tl[t - RC] : null;
+                else to = t + RC < m ? tl[t + RC] : Math.floor(t / RC) < Math.floor((m - 1) / RC) ? tl[m - 1] : ch[0] || null;
             } else if (el && ch.indexOf(el) >= 0) {
                 if (dir === 'left') to = toKb();
-                else if (dir === 'up') to = m ? tl[Math.floor((m - 1) / 4) * 4] : null;
+                else if (dir === 'up') to = m ? tl[Math.floor((m - 1) / RC) * RC] : null;
             } else {
                 if (Navigator.canmove(dir)) Navigator.move(dir); else if (dir === 'left') Lampa.Controller.toggle('menu');
                 return;
@@ -1623,12 +1642,27 @@ var BSStream = (function () {
                 back: function () { Lampa.Activity.backward(); }
             });
             C.toggle('content');
+            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); }
         };
-        this.pause = function () {};
-        this.stop = function () {};
+        /** Обычная клавиатура (браузер, MSX на ПК): буквы, цифры и пробел — сразу в запрос. Стрелки, OK и «Назад» — пульт
+         *  ядра Lampa (коды «Назад» на разных ТВ разные — их не трогаем). */
+        var kbOn = false;
+        function onKey(e) {
+            var k = e && e.key;
+            if (dead || typeof k !== 'string' || k.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return;
+            try { if (Lampa.Controller.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return; } catch (x) { return; }
+            if (k === ' ' && !q) return;
+            if (e.preventDefault) e.preventDefault();
+            if (e.stopPropagation) e.stopPropagation();      // буква — в запрос, не в сочетания клавиш ядра
+            type(k.toLowerCase());
+        }
+        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); } }
+        this.pause = function () { kbOff(); };
+        this.stop = function () { kbOff(); };
         this.render = function (js) { return js ? html : $(html); };
         this.destroy = function () {
             dead = true;
+            kbOff();
             clearTimeout(timer);
             clearTimeout(vTimer);
             if (recog) { try { recog.abort(); } catch (e) {} recog = null; }     // ушли из поиска — микрофон не слушает дальше
@@ -1894,26 +1928,30 @@ var BSStream = (function () {
 
             /* поиск */
             '.bs-ss{' + flex + ';height:100%;color:#fff;background:#000;padding:2.6em 0 0 2.4em;box-sizing:border-box}',
-            '.bs-ss__kb{width:20em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2.4em}',
+            '.bs-ss__kb{position:relative;width:31em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2em}',
             '.bs-ss__label{color:#A3A3A3;font-size:.95em;margin-bottom:.6em}',
             '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:#1A1A1A;border-bottom:.18em solid ' + A + ';font-size:1.3em;font-weight:600;margin-bottom:.8em}',
             '.bs-ss__qt{height:100%;overflow:hidden;white-space:nowrap}',
             '.bs-ss__q--empty .bs-ss__qt:before{content:"Начните вводить";color:#6D6D6D;font-weight:400}',
-            '.bs-ss__keys{overflow:hidden}',
-            '.bs-ss__key{float:left;width:15.4%;margin:0 1.5% 1.5% 0;height:2.3em;line-height:2.3em;text-align:center;border-radius:.25em;background:#262626;font-size:1.1em;font-weight:600;box-sizing:border-box}',
-            '.bs-ss__keys .bs-ss__key:nth-child(6n){margin-right:0}',
-            '.bs-ss__row{overflow:hidden;margin-top:.3em}',
-            '.bs-ss__key--wide{width:23.8%;font-size:.95em}',
-            '.bs-ss__row .bs-ss__key--wide:nth-child(4n){margin-right:0}',
-            '.bs-ss__key.focus{background:#fff;color:#000}',
+            // ряды как на клавиатуре: клавиши одной ширины, 2-й и 3-й ряд сдвинуты; крупные буквы — читаются с 3 м;
+            // фокус — белая клавиша, чуть крупнее (только transform)
+            '.bs-ss__krow{white-space:nowrap;margin-bottom:.45em}',
+            '.bs-ss__krow:nth-child(2){padding-left:4.1%}',
+            '.bs-ss__krow:nth-child(3){padding-left:8.2%}',
+            '.bs-ss__key{display:inline-block;vertical-align:top;width:7.6%;margin-right:.7%;height:2.2em;line-height:2.2em;text-align:center;border-radius:.25em;background:#262626;font-size:1.3em;font-weight:700;box-sizing:border-box;' + tr('transition', 'transform .1s') + '}',
+            '.bs-ss__row{white-space:nowrap;margin-top:.5em}',
+            '.bs-ss__key--wide{width:19.2%;margin-right:1%;font-size:.95em;font-weight:600}',
+            '.bs-ss__row .bs-ss__key--wide:last-child{margin-right:0}',
+            '.bs-ss__key.focus{background:#fff;color:#000;' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-ss__row .bs-ss__key.focus{' + tr('transform', 'scale(1.05)') + '}',
             '.bs-ss__voice{float:none;width:auto;' + row + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-top:.8em;height:2.6em}',
             '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',
             '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:2.4em}',
             '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.8em}',
             // без overflow:hidden: рамка фокуса плитки (scale 1.05 и тень) у края сетки не обрезается
             '.bs-ss__grid:after{content:"";display:block;clear:both}',
-            '.bs-ss__tile{float:left;position:relative;width:23.5%;margin:0 2% 2% 0;padding-bottom:13.2%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
-            '.bs-ss__tile:nth-child(4n){margin-right:0}',
+            '.bs-ss__tile{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
+            '.bs-ss__tile:nth-child(3n){margin-right:0}',
             '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
             '.bs-ss__name{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:.95em;' + clamp(2) + '}',
             '.bs-ss__tile.focus{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.05)') + '}',

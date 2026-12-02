@@ -6355,15 +6355,21 @@ async function serviceTests() {
     const isRes = el => !!el && (has(el, 'bs-ss__tile') || has(el, 'bs-ss__chip'));
     ss._type('щщщъъъ'); s.flush();
     const chip = () => SR.querySelector('.bs-ss__chip');
-    t('поиск #4: ничего не нашли — «Во всех источниках Lampa» есть и вправо с любой клавиши доходит до него',
-        !!chip() && [0, 5, 11, 17, 23, 29, 33].every(i => go(keysEl()[i], 'right') === chip() || (i % 6 !== 5 && i !== 33)) && go(keysEl()[33], 'right') === chip());
+    // ряды ЙЦУКЕН (12, 11, 11): последние клавиши рядов
+    const ends = () => SR.querySelectorAll('.bs-ss__krow').map(r => { const k = r.querySelectorAll('.bs-ss__key'); return k[k.length - 1]; });
+    t('клавиатура: ЙЦУКЕН — три ряда как на обычной клавиатуре, «Ё» в нижнем',
+        SR.querySelectorAll('.bs-ss__krow').map(r => r.textContent).join('|') === 'йцукенгшщзхъ|фывапролджэ|ячсмитьбюё-');
+    t('поиск #4: ничего не нашли — «Во всех источниках Lampa» есть и вправо с конца каждого ряда доходит до него',
+        !!chip() && ends().length === 3 && ends().every(k => go(k, 'right') === chip()));
     ss._type('\b'); while (ss._query()) { R3.C.collectionFocus(wide()[1]); s.$(wide()[1]).trigger('hover:enter'); }
     ss._type('аркейн'); s.flush();
     t('поиск #16: с результатами — вправо с конца каждого ряда клавиш (и с нижнего ряда, и с голоса) — в результаты',
-        [5, 11, 17, 23, 29, 33].every(i => isRes(go(keysEl()[i], 'right'))) && isRes(go(wide()[3], 'right')) && isRes(go(SR.querySelector('.bs-ss__voice'), 'right')));
-    t('поиск #16: «ы» вниз — не мимо: на последний ряд клавиш или ряд «Пробел/Стереть»', (el => el === keysEl()[33] || has(el.parentNode, 'bs-ss__row'))(go(keysEl()[28], 'down')));
-    t('поиск #16: последний ряд букв вниз — «Пробел/Стереть/ABC/123», оттуда вниз — голос, с голоса вверх — обратно',
-        has(go(keysEl()[30], 'down').parentNode, 'bs-ss__row') && has(go(wide()[0], 'down'), 'bs-ss__voice') && has(go(SR.querySelector('.bs-ss__voice'), 'up').parentNode, 'bs-ss__row'));
+        ends().every(k => isRes(go(k, 'right'))) && isRes(go(wide()[wide().length - 1], 'right')) && isRes(go(SR.querySelector('.bs-ss__voice'), 'right')));
+    const keyOf = c => keysEl().find(k => k.textContent === c);
+    t('поиск #16: «ы» вниз — в нижний ряд букв, вверх — в верхний (ближайший столбец)', has(go(keyOf('ы'), 'down').parentNode, 'bs-ss__krow') &&
+        go(keyOf('ы'), 'down').parentNode === SR.querySelectorAll('.bs-ss__krow')[2] && go(keyOf('ы'), 'up').parentNode === SR.querySelectorAll('.bs-ss__krow')[0]);
+    t('поиск #16: нижний ряд букв вниз — «Пробел/Стереть/Очистить/EN/123», оттуда вниз — голос, с голоса вверх — обратно',
+        has(go(keyOf('я'), 'down').parentNode, 'bs-ss__row') && has(go(wide()[0], 'down'), 'bs-ss__voice') && has(go(SR.querySelector('.bs-ss__voice'), 'up').parentNode, 'bs-ss__row'));
     const tiles = SR.querySelectorAll('.bs-ss__tile');
     t('поиск #16: из результатов влево — на клавиатуру, вниз с последнего ряда — «Во всех источниках»', !isRes(go(tiles[0], 'left')) && go(tiles[tiles.length - 1], 'down') === chip() && !isRes(go(chip(), 'left')));
     const qEl = SR.querySelector('.bs-ss__qt'); qEl.scrollWidth = 959; ss._type('а');
@@ -6458,15 +6464,22 @@ async function serviceTests() {
     t('N5 голос: нет доступа к микрофону — так и сказали', /микрофон/i.test(noty.slice(-1)[0] || '') && vText() === 'Сказать голосом');
     s.$(voiceB).trigger('hover:enter'); recog.stop = () => { recog.stopped = true; }; s.flush(); s.flush();
     t('N5 голос: движок так и не прислал onend — кнопка не застревает на «Говорите…»', recog.stopped === true && vText() === 'Сказать голосом');
-    const wide4 = [...S4.querySelectorAll('.bs-ss__row .bs-ss__key')], numKey = wide4[3], abcKey = wide4[2];
+    const wide4 = [...S4.querySelectorAll('.bs-ss__row .bs-ss__key')], act4 = n => wide4.find(k => k.getAttribute('data-act') === n), numKey = act4('num'), abcKey = act4('lang');
+    const first4 = () => S4.querySelector('.bs-ss__keys .bs-ss__key').textContent;
     s.$(numKey).trigger('hover:enter');
-    t('N6 цифры: на клавише раскладки — путь обратно «АБВ», «ABC» — на английские', numKey.textContent === 'АБВ' && abcKey.textContent === 'ABC' && S4.querySelector('.bs-ss__keys .bs-ss__key').textContent === '1');
+    t('N6 цифры: на клавише раскладки — путь обратно «АБВ», «EN» — на английские', numKey.textContent === 'АБВ' && abcKey.textContent === 'EN' && first4() === '1');
     s.$(numKey).trigger('hover:enter');
-    t('N6 цифры → «АБВ»: снова русские буквы, клавиша снова «123»', numKey.textContent === '123' && S4.querySelector('.bs-ss__keys .bs-ss__key').textContent === 'а');
-    s.$(abcKey).trigger('hover:enter'); s.$(numKey).trigger('hover:enter');
-    t('N6 с английских в цифры — обратно на английские («ABC»)', numKey.textContent === 'ABC' && abcKey.textContent === 'АБВ');
+    t('N6 цифры → «АБВ»: снова русские буквы (ЙЦУКЕН), клавиша снова «123»', numKey.textContent === '123' && first4() === 'й');
+    s.$(abcKey).trigger('hover:enter');
+    t('клавиатура «EN»: QWERTY, на клавише — «RU», раскладка запомнилась (bs_stream_kb)', first4() === 'q' && abcKey.textContent === 'RU' && s.store.bs_stream_kb === 'en');
     s.$(numKey).trigger('hover:enter');
-    t('N6 … и назад — английские буквы', S4.querySelector('.bs-ss__keys .bs-ss__key').textContent === 'a');
+    t('N6 с английских в цифры — обратно на английские («ABC»)', numKey.textContent === 'ABC' && abcKey.textContent === 'RU');
+    s.$(numKey).trigger('hover:enter');
+    t('N6 … и назад — английские буквы', first4() === 'q');
+    s4._type('abc'); s.$(act4('clear')).trigger('hover:enter');
+    t('клавиатура: «Очистить» стирает весь запрос', s4._query() === '');
+    const s5 = new s.M._Search({}); s5.create();
+    t('клавиатура: новый поиск открывается в последней раскладке (EN)', s5.render(true).querySelector('.bs-ss__keys .bs-ss__key').textContent === 'q');
     while (s4._query()) s.$(wide4[1]).trigger('hover:enter');
     const qIn = S4.querySelector('.bs-ss__qt');
     t('N7 поле: текст в своей коробке (отступы поля не уезжают при прокрутке)', !!qIn && /\.bs-ss__qt\{[^}]*overflow:hidden/.test(cssN) && /\.bs-ss__q\{[^}]*padding:0 \.8em/.test(cssN));
