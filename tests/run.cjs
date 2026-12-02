@@ -6884,6 +6884,29 @@ async function serviceTests() {
     for (let i = 1; i <= 6; i++) s.M._logo(card(i), () => {});
     t('ревью #9: логотипы — bs_stream_logos разбирается один раз (было — на каждую карточку)', cp.n <= 1);
 
+    // ревью 2.4.19 №2: TMDB медленный/мёртвый — логотипы: не больше 2 запросов сразу, один на id, неудача помнится 5 мин,
+    // соседи заранее — только когда очередь свободна
+    {
+        const pend = [], per = {}; let run = 0, maxRun = 0, shift = 0;
+        function LogoReq() { this.timeout = () => {}; this.silent = (u, ok, err) => { run++; maxRun = Math.max(maxRun, run); const id = (u.match(/\/(\d+)\/images/) || [])[1]; per[id] = (per[id] || 0) + 1; pend.push(() => { run--; err(); }); }; }
+        const z = mkStream({ net: () => null, store: { bs_home_style: 'stream' }, lampa: { Reguest: LogoReq } }); z.tick(); z.Y.start(); z.flush();
+        class D extends Date { static now() { return Date.now() + shift; } }
+        z.ctx.Date = D;
+        const cards = Array.from({ length: 8 }, (_, i) => card(900 + i));
+        const press = i => { const c = cards[i % cards.length]; z.M._logo(c, () => {}); [cards[(i + 1) % 8], cards[(i + 2) % 8]].forEach(n => z.M._logo(n, () => {}, true)); };
+        for (let i = 0; i < 20; i++) { press(i); if (i % 3 === 2 && pend.length) pend.shift()(); }   // ответы (ошибки) приходят медленно
+        while (pend.length) pend.shift()();
+        for (let i = 0; i < 20; i++) { press(i); while (pend.length) pend.shift()(); }
+        t('логотипы: мёртвый TMDB, 20 нажатий — не больше 2 запросов сразу', maxRun <= 2 && maxRun > 0);
+        t('логотипы: мёртвый TMDB — каждый id не больше раза за 5 мин', Object.keys(per).length > 0 && Object.keys(per).every(k => per[k] === 1));
+        shift = 6 * 60000;
+        z.M._logo(cards[0], () => {}); while (pend.length) pend.shift()();
+        t('логотипы: через 5 мин неудачный id запрашиваем снова', per[900] === 2);
+        // один и тот же id, пока запрос идёт, — один запрос, ответ всем
+        const z2 = mkStream({ net: () => null, store: { bs_home_style: 'stream' }, lampa: { Reguest: LogoReq } }); z2.tick(); z2.Y.start(); z2.flush();
+        const got = []; for (let i = 0; i < 5; i++) z2.M._logo(card(950), u => got.push(u));
+        t('логотипы: один id в пути — один запрос, ответ всем ждущим', per[950] === 1 && (pend.shift()(), got.length === 5));
+    }
     // #10 топ 10 обновился (кеш 6 ч) — старые номера уходят
     {
         let list = many(100, 12), shift = 0;

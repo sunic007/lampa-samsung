@@ -636,18 +636,63 @@ var BSStream = (function () {
         }
         return best ? best.file_path : '';
     }
-    function logo(c, cb) {
+    /** Запросы логотипов (TMDB медленный или мёртвый — не заваливаем ни его, ни слабый ТВ): не больше LOGO_PAR сразу,
+     *  один запрос на id (ждущие склеиваются), неудача помнится LOGO_FAIL_MS, очередь не длиннее LOGO_QMAX (старое — вон).
+     *  low — заранее для соседей: только когда очередь свободна, иначе сразу ''. */
+    var LOGO_PAR = 2, LOGO_QMAX = 4, LOGO_FAIL_MS = 5 * 60000;
+    function logo(c, cb, low) {
         var have = logoKnown(c);
         if (have !== null) return cb(have);
         var L = window.Lampa;
         if (!c || !c.id || !L.TMDB || !fn(L.TMDB, 'api') || !fn(L.TMDB, 'key') || typeof L.Reguest !== 'function') return cb('');
-        var done = false, fin = function (p) { if (done) return; done = true; logoSave(c, p); cb(S.logos[kid(c)] || ''); };
+        var k = kid(c), w = S.logoWait || (S.logoWait = {}), q = S.logoQ || (S.logoQ = []), bad = S.logoFail || (S.logoFail = {});
+        if (bad[k] && Date.now() - bad[k] < LOGO_FAIL_MS) return cb('');
+        if (w[k]) {
+            w[k].push(cb);
+            var at = q.indexOf(k);
+            if (!low && at > 0) { q.splice(at, 1); q.unshift(k); }       // снова в фокусе — вперёд
+            return;
+        }
+        if (low && ((S.logoRun || 0) >= LOGO_PAR || q.length)) return cb('');
+        w[k] = [cb];
+        w[k].card = c;
+        if (low) q.push(k); else q.unshift(k);
+        while (q.length > LOGO_QMAX) logoEnd(q.pop(), null, true);      // фокус давно ушёл — эти не нужны
+        logoPump();
+    }
+    function logoPump() {
+        var q = S.logoQ || [];
+        while ((S.logoRun || 0) < LOGO_PAR && q.length) logoSend(q.shift());
+    }
+    /** Ответ для id: p — путь логотипа ('' — нет), null — неудача (помним LOGO_FAIL_MS; drop — выкинут из очереди, не помним). */
+    function logoEnd(k, p, drop) {
+        var w = S.logoWait && S.logoWait[k];
+        if (!w) return;
+        delete S.logoWait[k];
+        if (p !== null) logoSave(w.card, p);
+        else if (!drop) (S.logoFail || (S.logoFail = {}))[k] = Date.now();
+        var url = p !== null ? S.logos[k] || '' : '';
+        for (var i = 0; i < w.length; i++) { try { w[i](url); } catch (e) { log('логотип', e && e.message); } }
+    }
+    function logoSend(k) {
+        var w = S.logoWait && S.logoWait[k], c = w && w.card, L = window.Lampa;
+        if (!c) return;
+        S.logoRun = (S.logoRun || 0) + 1;
+        var done = false, timer = 0, fin = function (p) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            S.logoRun = Math.max(0, S.logoRun - 1);
+            logoEnd(k, p);
+            logoPump();
+        };
+        timer = setTimeout(function () { fin(null); }, NET_MS + 3000);  // запрос не ответил ни так, ни так — место не держим
         try {
             var net = new L.Reguest();
             if (fn(net, 'timeout')) net.timeout(NET_MS);
             net.silent(L.TMDB.api((isTv(c) ? 'tv/' : 'movie/') + c.id + '/images?include_image_language=ru,en,null&api_key=' + L.TMDB.key()),
-                function (j) { fin(pickLogo(j && j.logos)); }, function () { done = true; cb(''); });
-        } catch (e) { cb(''); }
+                function (j) { fin(pickLogo(j && j.logos)); }, function () { fin(null); });
+        } catch (e) { fin(null); }
     }
 
     /* ---------- ряды на главной (Lampa.ContentRows) ---------- */
@@ -1093,7 +1138,7 @@ var BSStream = (function () {
         function settle(a) {
             picture(a.img);
             if (logoKnown(a.card) === null) logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
-            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead) logoImg(url); }); });
+            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead) logoImg(url); }, true); });   // соседи — только при свободной очереди
         }
         /** Название: текст — сразу; логотип — поверх текста, когда картинка готова (из памяти — в том же кадре, иначе
          *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
