@@ -1,0 +1,838 @@
+/*
+ * «Хронология» — как связаны фильмы одной истории. На карточке фильма рядом со «Смотреть» — кнопка «Хронология»
+ * (только если у фильма есть связанные фильмы). Она открывает экран «Хронология · как связаны фильмы»: вся серия на
+ * одной линии по порядку (части 1 → 2 → 3…, стрелка), над линией пунктиром — приквелы и истории героев, под линией —
+ * ответвления (спин-оффы). Текущий фильм — «Вы здесь» (крупнее, в рамке), просмотренные — ✓, ещё не вышедшие — бледные
+ * «выйдет в 2027». Переключатель «По сюжету / По выходу» — только когда порядок по сюжету отличается от порядка выхода.
+ * Пульт: ←→ по линии, ↑↓ на ответвления, ОК — карточка фильма, Назад — обратно на карточку с фокусом на «Хронологии».
+ * Настройка: «Sunic Apps → Интерфейс → Кнопка «Хронология»» (bs_chrono_btn, по умолчанию включена).
+ *
+ *  Откуда данные:
+ *   — основная линия — коллекция TMDB: у фильма belongs_to_collection (уже есть в данных карточки Lampa), части —
+ *     /collection/{id} с датами выхода;
+ *   — связи — Wikidata (SPARQL, один запрос): фильм по P4947 (ID фильма в TMDB), его серия P179 (с номером P1545 —
+ *     порядок по сюжету, если он отличается от порядка выхода, например «Звёздные войны»: эпизоды I–IX), медиафраншиза
+ *     P8345 (спин-оффы в своих коллекциях TMDB: «Миньоны», «Фантастические твари», «Изгой-один», «Балерина»). Списки фильмов студий («Фильмы Pixar», Q13406463) — не серия, их не берём;
+ *   — приквел или ответвление — ключевые слова TMDB фильма («prequel», «spin off»): один запрос на фильм вне основной
+ *     линии, не больше DET_MAX.
+ *  Сколько запросов: при открытии карточки — один дешёвый (коллекция TMDB, если она есть; иначе запрос Wikidata), его
+ *  ответ кешируется. Остальное — только после нажатия «Хронологии». Готовая схема — в памяти и в localStorage
+ *  (bs_chrono_cache: до CACHE_MAX записей и CACHE_CHARS символов, 7 дней; «связей нет» — сутки).
+ *  Запасные адреса (rule 16): TMDB — адрес ядра Lampa (Lampa.TMDB.api: прокси CUB и наши запасные из bsfeatures.js),
+ *  потом api.themoviedb.org, потом прокси byskaz (только для страницы по http); Wikidata — query.wikidata.org, потом
+ *  QLever (qlever.dev, та же база Wikidata). Ничего не ответило — кнопки нет (карточка как была), без ошибок; Wikidata
+ *  не ответила, а коллекция есть — линия по коллекции без ответвлений.
+ *  Все названия из TMDB и Wikidata выводятся через textContent. Анимации — только transform и opacity, без blur.
+ *
+ *  Всё здесь — свой код (MIT). Данные: TMDB (этот продукт использует API TMDB, но не одобрен и не сертифицирован TMDB)
+ *  и Wikidata (CC0).
+ */
+var BSChrono = (function () {
+    var KEY_BTN = 'bs_chrono_btn', KEY_MODE = 'bs_chrono_mode', CACHE = 'bs_chrono_cache', COMP = 'bs_chrono', CSS_ID = 'bs-chrono-css';
+    var TTL = 7 * 86400000, NEG_TTL = 86400000, CACHE_MAX = 40, CACHE_CHARS = 150000;
+    var NET_MS = 8000, DET_MAX = 24, DET_PAR = 4, NODES_MAX = 60, SHORT_MIN = 40;
+    var WD_URLS = ['https://query.wikidata.org/sparql?format=json&query=', 'https://qlever.dev/api/wikidata?query='];
+    var COLORS = { pre: '#7AA7FF', spin: '#F2A93B', here: '#D93A3A' };
+    var ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+        '<path d="M2 12h20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
+        '<circle cx="5" cy="12" r="2.6" fill="currentColor"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/>' +
+        '<circle cx="19" cy="12" r="2.6" fill="currentColor"/><path d="M12 9V4M12 15v5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2 2"/></svg>';
+
+    function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+    function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
+    function lsDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
+    function log(a, b) { try { console.log('BS chrono', a, b === undefined ? '' : b); } catch (e) {} }
+    function isArr(a) { return Object.prototype.toString.call(a) === '[object Array]'; }
+    function fn(o, k) { return !!o && typeof o[k] === 'function'; }
+    function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+    function now() { return Date.now(); }
+    function enabled() { return lsGet(KEY_BTN) !== 'false'; }
+    function isTv(c) { return !!(c && (c.name || c.original_name || c.first_air_date || c.number_of_seasons || c.media_type === 'tv')); }
+    /** id фильма TMDB: у карточек из TMDB и CUB он тот же; у других источников — нет (кнопку не ставим). */
+    function tmdbId(m) {
+        if (!m || isTv(m)) return 0;
+        var src = String(m.source || 'tmdb');
+        if (src !== 'tmdb' && src !== 'cub') return 0;
+        var id = parseInt(m.id, 10);
+        return id > 0 ? id : 0;
+    }
+    function today() {
+        var d = new Date(), m = d.getMonth() + 1, dd = d.getDate();
+        return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd;
+    }
+    function okDate(s) { s = String(s || '').slice(0, 10); return /^\d{4}-\d\d-\d\d$/.test(s) ? s : (/^\d{4}$/.test(s) ? s + '-12-31' : ''); }
+    function okPath(p) { return typeof p === 'string' && /^\/[\w.\-]+$/.test(p) ? p : ''; }
+    function str(s, max) { return String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '').slice(0, max || 200); }
+
+    /* ---------- кеш: память, потом localStorage ---------- */
+
+    var mem = {};
+    function cacheRead() {
+        var o = null;
+        try { o = JSON.parse(lsGet(CACHE) || 'null'); } catch (e) { o = null; }
+        return o && typeof o === 'object' && !isArr(o) ? o : {};
+    }
+    function cacheGet(k) {
+        var e = own(mem, k) ? mem[k] : cacheRead()[k];
+        if (!e || typeof e !== 'object' || !(e.x > now())) return undefined;
+        mem[k] = e;
+        return e.v;
+    }
+    function cachePut(k, v, ttl) {
+        var e = { x: now() + (ttl || TTL), v: v };
+        mem[k] = e;
+        var all = cacheRead(), keys, txt, i;
+        all[k] = e;
+        keys = Object.keys(all).filter(function (n) { return all[n] && all[n].x > now(); });
+        keys.sort(function (a, b) { return all[b].x - all[a].x; });            // свежие первыми
+        for (;;) {
+            var out = {};
+            for (i = 0; i < keys.length && i < CACHE_MAX; i++) out[keys[i]] = all[keys[i]];
+            txt = JSON.stringify(out);
+            if (txt.length <= CACHE_CHARS || keys.length <= 1) break;
+            keys.pop();
+        }
+        if (txt.length > CACHE_CHARS) return lsDel(CACHE);                    // одна запись больше предела — только в памяти
+        lsSet(CACHE, txt);
+    }
+
+    /* ---------- сеть: список адресов по очереди ---------- */
+
+    var net = function (url, hdr, ok, fail) {
+        var x, done = false, timer = 0;
+        var end = function (good, j) { if (done) return; done = true; clearTimeout(timer); if (good) ok(j); else fail(); };
+        try {
+            x = new XMLHttpRequest();
+            x.open('GET', url, true);
+            if (hdr) x.setRequestHeader('Accept', hdr);
+            x.onreadystatechange = function () {
+                if (x.readyState !== 4) return;
+                var j = null;
+                if (x.status >= 200 && x.status < 300) { try { j = JSON.parse(x.responseText); } catch (e) { j = null; } }
+                end(!!j, j);
+            };
+            x.onerror = function () { end(false); };
+            timer = setTimeout(function () { try { x.abort(); } catch (e) {} end(false); }, NET_MS);
+            x.send();
+        } catch (e) { end(false); }
+    };
+    /** Первый ответивший адрес: ok(json) или fail(), ровно один раз. */
+    function first(urls, hdr, ok, fail) {
+        var i = 0;
+        (function next() {
+            if (i >= urls.length) return fail();
+            var u = urls[i++];
+            net(u, hdr, function (j) { try { ok(j); } catch (e) { log('ответ', e && e.message); } }, next);
+        })();
+    }
+    function tmdbKey() { try { return Lampa.TMDB.key(); } catch (e) { return ''; } }
+    /** Адреса TMDB для пути (path — без api_key и языка). */
+    function tmdbUrls(path) {
+        var q = path + (path.indexOf('?') < 0 ? '?' : '&') + 'api_key=' + tmdbKey() + '&language=ru', out = [], seen = {};
+        var add = function (u) { if (u && !seen[u]) { seen[u] = 1; out.push(u); } };
+        try { if (window.Lampa && Lampa.TMDB && fn(Lampa.TMDB, 'api')) add(Lampa.TMDB.api(q)); } catch (e) {}
+        add('https://api.themoviedb.org/3/' + q);
+        var http = false;
+        try { http = window.location.protocol !== 'https:'; } catch (e) {}
+        if (http) add('http://lampa.byskaz.ru/tmdb/api/3/' + q);
+        return out;
+    }
+    function tmdb(path, ok, fail) { first(tmdbUrls(path), '', ok, fail); }
+
+    /* ---------- Wikidata ---------- */
+
+    var PFX = 'PREFIX wd: <http://www.wikidata.org/entity/> PREFIX wdt: <http://www.wikidata.org/prop/direct/> ' +
+        'PREFIX p: <http://www.wikidata.org/prop/> PREFIX ps: <http://www.wikidata.org/prop/statement/> ' +
+        'PREFIX pq: <http://www.wikidata.org/prop/qualifier/> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> ';
+    /** Фильмы, связанные с фильмом TMDB id: его серии (кроме списков студий) и франшизы (его и его серий) — и он сам, если
+     *  он в серии. Для каждого — id TMDB, серии с номером, дата выхода, название по-русски. Одна группа без UNION: с UNION
+     *  обе базы (WDQS и QLever) считают каждую ветку отдельно по всей Wikidata и не укладываются в 30 с; так — 1–2 с.
+     *  Соседи только по P155/P156 (без серии и франшизы) не попадают — у таких фильмов почти всегда есть коллекция TMDB. */
+    function sparql(id) {
+        return PFX + 'SELECT ?t ?s ?o ?d ?l ?n WHERE { ?m wdt:P4947 "' + (parseInt(id, 10) || 0) + '" . ' +
+            '?m wdt:P179|wdt:P8345|wdt:P179/wdt:P8345 ?x . FILTER NOT EXISTS { ?x wdt:P31 wd:Q13406463 } ' +
+            '?f wdt:P179|wdt:P8345 ?x . ?f wdt:P4947 ?t . ' +
+            'OPTIONAL { ?f p:P179 ?st . ?st ps:P179 ?s . FILTER NOT EXISTS { ?s wdt:P31 wd:Q13406463 } OPTIONAL { ?st pq:P1545 ?o } OPTIONAL { ?s rdfs:label ?n . FILTER(LANG(?n) = "ru") } } ' +
+            'OPTIONAL { ?f wdt:P577 ?d } OPTIONAL { ?f rdfs:label ?l . FILTER(LANG(?l) = "ru") } } LIMIT 4000';
+    }
+    function qid(u) { var m = /(Q\d+)$/.exec(String(u || '')); return m ? m[1] : ''; }
+    /** Ответ SPARQL → { self: есть ли фильм в Wikidata, films: { id: { s: {серия: номер|''}, d: дата, l: название } } }. */
+    function parseWd(json, id) {
+        var rows = json && json.results && isArr(json.results.bindings) ? json.results.bindings : null;
+        if (!rows) return null;
+        var films = {}, names = {}, self = false;
+        for (var i = 0; i < rows.length; i++) {
+            var r = rows[i] || {}, t = r.t && parseInt(r.t.value, 10);
+            if (!(t > 0) || String(t) !== String(r.t.value)) continue;
+            var f = films[t] || (films[t] = { s: {}, d: '', l: '' });
+            if (t === +id) self = true;
+            var s = r.s && qid(r.s.value);
+            if (s) {
+                var o = r.o && /^\d{1,3}$/.test(String(r.o.value)) ? +r.o.value : '';
+                if (!own(f.s, s) || (f.s[s] === '' && o !== '')) f.s[s] = o;
+            }
+            var d = r.d && okDate(r.d.value);
+            if (d && (!f.d || d < f.d)) f.d = d;
+            if (r.l && r.l.value && !f.l) f.l = str(r.l.value, 120);
+            if (s && r.n && r.n.value && !own(names, s)) names[s] = str(r.n.value, 120);
+        }
+        return { self: self, films: films, names: names };
+    }
+    function wdLoad(id, ok, fail) {
+        var k = 'w' + id, c = cacheGet(k);
+        if (c !== undefined) return ok(c);
+        var q = encodeURIComponent(sparql(id));
+        first(WD_URLS.map(function (u) { return u + q; }), 'application/sparql-results+json', function (j) {
+            var w = parseWd(j, id);
+            if (!w) return fail();
+            cachePut(k, w, Object.keys(w.films).length > 1 ? TTL : NEG_TTL);
+            ok(w);
+        }, fail);
+    }
+
+    /* ---------- TMDB: коллекция и сведения о фильме ---------- */
+
+    function slimPart(p) {
+        if (!p || !(parseInt(p.id, 10) > 0) || p.media_type === 'tv') return null;
+        return { id: parseInt(p.id, 10), t: str(p.title || p.original_title, 120), o: str(p.original_title, 120), d: okDate(p.release_date),
+            b: okPath(p.backdrop_path), p: okPath(p.poster_path), r: parseInt(p.runtime, 10) > 0 ? parseInt(p.runtime, 10) : 0 };
+    }
+    function collName(n) {
+        return str(n, 120).replace(/\s*\((Коллекция|коллекция|Collection|collection)\)\s*$/, '').replace(/^(Коллекция|Collection)\s*:?\s*/, '')
+            .replace(/\s*(—|-|:)?\s*(Коллекция|коллекция|Collection)$/, '');
+    }
+    function collLoad(cid, ok, fail) {
+        var k = 'c' + cid, c = cacheGet(k);
+        if (c !== undefined) return ok(c);
+        tmdb('collection/' + cid, function (j) {
+            if (!j || !isArr(j.parts)) return fail();
+            var parts = [];
+            for (var i = 0; i < j.parts.length; i++) { var p = slimPart(j.parts[i]); if (p) parts.push(p); }
+            var v = { n: collName(j.name), parts: parts };
+            cachePut(k, v, parts.length > 1 ? TTL : NEG_TTL);
+            ok(v);
+        }, fail);
+    }
+    /** Флаги ключевых слов TMDB: pre — приквел, spin — ответвление. */
+    function kwFlags(m) {
+        var list = m && m.keywords ? (m.keywords.keywords || m.keywords.results || []) : [], f = { pre: false, spin: false };
+        if (!isArr(list)) return f;
+        for (var i = 0; i < list.length; i++) {
+            var n = String((list[i] && list[i].name) || '').toLowerCase();
+            if (n === 'prequel') f.pre = true;
+            if (n === 'spin off' || n === 'spin-off' || n === 'spinoff') f.spin = true;
+        }
+        return f;
+    }
+    function detLoad(id, cb) {
+        tmdb('movie/' + id + '?append_to_response=keywords', function (j) {
+            var p = slimPart(j);
+            if (!p) return cb(null);
+            var f = kwFlags(j);
+            p.k = (f.pre ? 'p' : '') + (f.spin ? 's' : '');
+            cb(p);
+        }, function () { cb(null); });
+    }
+    /** Сведения о фильмах по списку id (по DET_PAR сразу): cb({id: part}). */
+    function detAll(ids, cb) {
+        var out = {}, i = 0, live = 0, left = ids.length;
+        if (!left) return cb(out);
+        var pump = function () {
+            while (live < DET_PAR && i < ids.length) {
+                (function (id) {
+                    live++;
+                    detLoad(id, function (p) {
+                        live--; left--;
+                        if (p) out[id] = p;
+                        if (!left) cb(out); else pump();
+                    });
+                })(ids[i++]);
+            }
+        };
+        pump();
+    }
+
+    /* ---------- схема: линия, приквелы, ответвления ---------- */
+
+    function copy(o) { var r = {}; Object.keys(o).forEach(function (k) { r[k] = o[k]; }); return r; }
+    function byDate(a, b) {
+        var x = a.d || '9999', y = b.d || '9999';
+        return x < y ? -1 : x > y ? 1 : a.id - b.id;
+    }
+    /** Главная серия Wikidata: больше всего частей коллекции, потом — с текущим фильмом, потом — больше фильмов.
+     *  Открыли ответвление (big — у фильма слово «spin off»: «Изгой-один», «Миньоны») — самая большая серия франшизы,
+     *  чтобы линия была та же, что из карточек основной серии. */
+    function mainSeries(films, partIds, curId, big) {
+        var score = {}, best = '', bs = null;
+        Object.keys(films).forEach(function (id) {
+            Object.keys(films[id].s).forEach(function (s) {
+                var c = score[s] || (score[s] = { inP: 0, cur: 0, n: 0 });
+                c.n++;
+                if (partIds[id]) c.inP++;
+                if (+id === curId) c.cur = 1;
+            });
+        });
+        Object.keys(score).forEach(function (s) {
+            var c = score[s];
+            if (c.n < 2) return;
+            if (big ? !bs || c.n > bs.n || (c.n === bs.n && c.inP > bs.inP) :
+                !bs || c.inP > bs.inP || (c.inP === bs.inP && (c.cur > bs.cur || (c.cur === bs.cur && c.n > bs.n)))) { bs = c; best = s; }
+        });
+        return best;
+    }
+    /**
+     * Собрать схему. in: { cur: {id,t,o,d,b,p,k}, coll: {n, parts[]}|null, wd: parseWd()|null, det: {id: part}, today }.
+     * Вернёт null (связей нет) или { title, main: [id по выходу], story: [id по сюжету]|null, nodes: {id: узел} },
+     * узел: { id, t, o, d, b, p, kind: 'main'|'pre'|'spin', at: id фильма на линии, soon, here }.
+     */
+    function merge(inp) {
+        var cur = inp.cur, coll = inp.coll, wd = inp.wd, det = inp.det || {}, miss = inp.miss || {}, day = inp.today || today();
+        if (!cur || !(cur.id > 0)) return null;
+        var nodes = {}, partIds = {}, films = wd && wd.films ? wd.films : {}, i;
+        var put = function (p) {
+            if (!p || !(p.id > 0)) return;
+            var n = nodes[p.id] || (nodes[p.id] = { id: p.id, t: '', o: '', d: '', b: '', p: '', k: '' });
+            ['t', 'o', 'd', 'b', 'p', 'k', 'r'].forEach(function (f) { if (!n[f] && p[f]) n[f] = p[f]; });
+        };
+        put(cur);
+        if (coll && isArr(coll.parts)) for (i = 0; i < coll.parts.length; i++) { put(coll.parts[i]); partIds[coll.parts[i].id] = 1; }
+        Object.keys(films).forEach(function (id) { put({ id: +id, t: films[id].l, d: films[id].d }); });
+        Object.keys(det).forEach(function (id) { put(det[id]); });
+        // короткометражки (пролог, мультфильм-вставка, < SHORT_MIN минут) — не части истории; id из Wikidata, которого
+        // в TMDB нет (miss: сведения не пришли, хотя сеть работала), и фильм без названия — не показываем
+        Object.keys(nodes).forEach(function (id) {
+            var n = nodes[id];
+            if (+id === cur.id) return;
+            if ((n.r > 0 && n.r < SHORT_MIN) || (!partIds[id] && (miss[id] || !(n.t || n.o)))) delete nodes[id];
+        });
+        var ids = Object.keys(nodes).map(Number);
+        if (ids.length < 2) return null;
+        // основная линия
+        var curSpin = /s/.test(cur.k || ''), ser = mainSeries(films, partIds, cur.id, curSpin), inSer = {}, nPart = 0, main = {};
+        if (ser) Object.keys(films).forEach(function (id) { if (own(films[id].s, ser) && nodes[id]) inSer[id] = 1; });
+        Object.keys(partIds).forEach(function (id) { if (nodes[id]) { nPart++; main[id] = 1; } });
+        var serParts = 0, nSer = Object.keys(inSer).length, cnt = function () { return Object.keys(main).length; };
+        Object.keys(inSer).forEach(function (id) { if (partIds[id]) serParts++; });
+        if (ser && curSpin && !inSer[cur.id] && nSer >= 2) main = copy(inSer);   // открыли ответвление: линия — серия франшизы
+        else if (ser && (serParts >= 2 || !nPart || inSer[cur.id])) {
+            Object.keys(inSer).forEach(function (id) { main[id] = 1; });
+            // часть коллекции, которую Wikidata знает, но не в серии (у «Форсажа» — «Хоббс и Шоу») — ответвление
+            if (serParts >= 2) Object.keys(partIds).forEach(function (id) { if (own(films, id) && !inSer[id]) delete main[id]; });
+        }
+        // ключевое слово TMDB «spin off» — ответвление (на линии остаются хотя бы два фильма)
+        var spinOff = ids.filter(function (id) { return main[id] && /s/.test(nodes[id].k || ''); });
+        if (cnt() - spinOff.length >= 2) spinOff.forEach(function (id) { delete main[id]; });
+        if (cnt() < 2) { main = {}; ids.forEach(function (id) { main[id] = 1; }); }   // одна цепочка без серии
+        var line = ids.filter(function (id) { return main[id]; }).map(function (id) { return nodes[id]; }).sort(byDate);
+        var lineIds = line.map(function (n) { return n.id; });
+        // по сюжету — номера в серии Wikidata, если они есть у всех фильмов линии и не повторяются
+        var story = null;
+        if (ser) {
+            var ords = {}, okOrd = true;
+            line.forEach(function (n) {
+                var f = films[n.id], o = f && own(f.s, ser) ? f.s[ser] : '';
+                if (o === '' || ords[o]) okOrd = false; else ords[o] = n.id;
+            });
+            if (okOrd) {
+                var st = line.slice().sort(function (a, b) { return films[a.id].s[ser] - films[b.id].s[ser]; }).map(function (n) { return n.id; });
+                if (st.join() !== lineIds.join()) story = st;
+            }
+        }
+        // ответвления: приквел — к самому раннему фильму линии; остальное — к последнему вышедшему до него
+        var branches = ids.filter(function (id) { return !main[id]; }).map(function (id) { return nodes[id]; }).sort(byDate);
+        if (branches.length > NODES_MAX - line.length) branches = branches.slice(0, Math.max(0, NODES_MAX - line.length));
+        var out = {};
+        line.forEach(function (n) { out[n.id] = node(n, 'main', n.id); });
+        branches.forEach(function (n) {
+            var pre = /p/.test(n.k || ''), at = line[0].id;
+            if (!pre && n.d) for (var j = 0; j < line.length; j++) if (line[j].d && line[j].d <= n.d) at = line[j].id;
+            out[n.id] = node(n, pre ? 'pre' : 'spin', at);
+        });
+        function node(n, kind, at) {
+            var d = n.d || '';
+            return { id: n.id, t: n.t || n.o || '', o: n.o || '', d: d, b: n.b || '', p: n.p || '', kind: kind, at: at,
+                soon: !d || d > day, here: n.id === cur.id };
+        }
+        // название: серия Wikidata, если линия шире коллекции (MCU, а не «Железный человек»); иначе коллекция TMDB
+        var serName = ser && wd && wd.names ? wd.names[ser] || '' : '', wide = !coll || lineIds.some(function (id) { return !partIds[id]; });
+        var title = (wide && serName) || (coll && coll.n) || serName || cur.t || '';
+        return { title: title, main: lineIds, story: story, nodes: out };
+    }
+
+    /**
+     * Раскладка схемы для режима ('story' | 'release'): колонки по линии; ответвления — в колонке своего фильма, если их
+     * у фильма несколько с одной стороны — в следующих колонках. Вернёт { cols, order: [id линии], cells: [{id,col,row}] },
+     * row: -1 над линией, 0 линия, 1 под линией.
+     */
+    function layout(model, mode) {
+        var order = mode === 'story' && model.story ? model.story : model.main, cells = [], col = 0;
+        var up = {}, down = {};
+        Object.keys(model.nodes).forEach(function (id) {
+            var n = model.nodes[id];
+            if (n.kind === 'main') return;
+            var m = n.kind === 'pre' ? up : down;
+            (m[n.at] || (m[n.at] = [])).push(n);
+        });
+        order.forEach(function (id) {
+            var u = (up[id] || []).sort(byDate), d = (down[id] || []).sort(byDate), w = Math.max(1, u.length, d.length), j;
+            cells.push({ id: id, col: col, row: 0 });
+            for (j = 0; j < u.length; j++) cells.push({ id: u[j].id, col: col + j, row: -1 });
+            for (j = 0; j < d.length; j++) cells.push({ id: d[j].id, col: col + j, row: 1 });
+            col += w;
+        });
+        return { cols: col, order: order, cells: cells };
+    }
+
+    /** Куда идёт фокус пультом: from — {id,row,col}; dir — 'left'|'right'|'up'|'down'. null — некуда (дальше шапка). */
+    function step(lay, from, dir) {
+        if (!from) return null;
+        var c = lay.cells, i, best = null, dist = 1e9;
+        if (dir === 'left' || dir === 'right') {
+            var sign = dir === 'right' ? 1 : -1;
+            for (i = 0; i < c.length; i++) {
+                if (c[i].row !== from.row) continue;
+                var dx = (c[i].col - from.col) * sign;
+                if (dx > 0 && dx < dist) { dist = dx; best = c[i]; }
+            }
+            return best;
+        }
+        var want = dir === 'up' ? from.row - 1 : from.row + 1;
+        if (want < -1 || want > 1) return null;
+        for (i = 0; i < c.length; i++) {
+            if (c[i].row !== want) continue;
+            var dd = Math.abs(c[i].col - from.col);
+            if (dd < dist) { dist = dd; best = c[i]; }
+        }
+        // на линию с ответвления — к своему фильму; на ответвление с линии — к ближайшему (лучше своему)
+        return best;
+    }
+
+    /* ---------- просмотрено ---------- */
+
+    /** 'done' — досмотрен (≥ 85 % или в «Просмотрено»), число 1–84 — начат (процент), 0 — нет. */
+    function watched(n) {
+        var card = { id: n.id, title: n.t, original_title: n.o || n.t, release_date: n.d, source: 'tmdb' }, p = 0, fav = null;
+        try { if (Lampa.Favorite && fn(Lampa.Favorite, 'check')) fav = Lampa.Favorite.check(card); } catch (e) { fav = null; }
+        if (fav && fav.viewed) return 'done';
+        try { if (Lampa.Timeline && fn(Lampa.Timeline, 'watched') && card.original_title) p = +Lampa.Timeline.watched(card) || 0; } catch (e) { p = 0; }
+        if (p >= 85) return 'done';
+        return p > 0 ? Math.round(p) : 0;
+    }
+
+    /* ---------- загрузка схемы ---------- */
+
+    function curOf(m) {
+        var p = slimPart({ id: tmdbId(m), title: m.title, original_title: m.original_title, release_date: m.release_date,
+            backdrop_path: m.backdrop_path, poster_path: m.poster_path });
+        if (!p) return null;
+        var f = kwFlags(m);
+        p.k = (f.pre ? 'p' : '') + (f.spin ? 's' : '');
+        p.c = m.belongs_to_collection && parseInt(m.belongs_to_collection.id, 10) > 0 ? parseInt(m.belongs_to_collection.id, 10) : 0;
+        return p;
+    }
+    /** Есть ли у фильма связанные фильмы: cb(true|false). Один запрос (коллекция или Wikidata), ответ — в кеше. */
+    function probe(m, cb) {
+        var cur = curOf(m || {});
+        if (!cur) return cb(false);
+        var k = 'h' + cur.id, c = cacheGet(k);
+        if (c !== undefined) return cb(!!c);
+        var done = function (v) { cachePut(k, v ? 1 : 0, v ? TTL : NEG_TTL); cb(v); };
+        if (cur.c) return collLoad(cur.c, function (v) { done(v.parts.length > 1); }, function () { cb(false); });
+        wdLoad(cur.id, function (w) {
+            var n = 0;
+            Object.keys(w.films).forEach(function (id) { if (+id !== cur.id) n++; });
+            done(n > 0);
+        }, function () { cb(false); });
+    }
+    /** Схема для фильма: cb(model|null). Коллекция + Wikidata + ключевые слова фильмов вне коллекции. */
+    function load(m, cb) {
+        var cur = curOf(m || {});
+        if (!cur) return cb(null);
+        var k = 'm' + cur.id, c = cacheGet(k);
+        if (c !== undefined) return cb(c);
+        var coll = null, wd = null, wait = 2, failed = 0;
+        var fin = function () {
+            if (--wait) return;
+            if (!coll && !wd) return cb(null);                       // сеть не ответила — не кешируем
+            var partIds = {}, need = [];
+            if (coll) coll.parts.forEach(function (p) { partIds[p.id] = 1; });
+            if (wd) Object.keys(wd.films).forEach(function (id) { if (+id !== cur.id && !partIds[id]) need.push(+id); });
+            if (coll) coll.parts.forEach(function (p) { if (p.id !== cur.id) need.push(p.id); });   // ключевые слова и у частей
+            // сначала ближние по дате к этому фильму: у длинной франшизы (MCU — 40+) сведения — у тех, что рядом на экране
+            var near = function (id) { var f = wd && wd.films[id], d = Date.parse((f && f.d) || '') || 4e12, c0 = Date.parse(cur.d || '') || 0; return Math.abs(d - c0); };
+            var outer = need.filter(function (id) { return !partIds[id]; }).sort(function (a, b) { return near(a) - near(b); });
+            need = outer.concat(need.filter(function (id) { return partIds[id]; })).slice(0, DET_MAX);
+            detAll(need, function (det) {
+                var model = null, miss = {}, got = Object.keys(det).length;
+                if (got) need.forEach(function (id) { if (!det[id]) miss[id] = 1; });   // сеть работала, а фильма в TMDB нет
+                try { model = merge({ cur: cur, coll: coll, wd: wd, det: det, miss: miss }); } catch (e) { log('схема', e && e.message); }
+                if (!failed) cachePut(k, model, model ? TTL : NEG_TTL);
+                cb(model);
+            });
+        };
+        if (cur.c) collLoad(cur.c, function (v) { coll = v; fin(); }, function () { failed++; fin(); });
+        else fin();
+        wdLoad(cur.id, function (w) { wd = w; fin(); }, function () { failed++; fin(); });
+    }
+
+    /* ---------- кнопка на карточке ---------- */
+
+    function onFull(e) {
+        if (!e || (e.type !== 'complite' && e.type !== 'complete') || !e.body || !enabled()) return;
+        var m = (e.data && e.data.movie) || {};
+        if (!tmdbId(m)) return;
+        probe(m, function (has) {
+            if (!has || !enabled()) return;
+            try { addButton(e, m); } catch (x) { log('кнопка', x && x.message); }
+        });
+    }
+    function onScreen(el) { try { return !!el && document.body.contains(el); } catch (e) { return false; } }
+    function place(cont, btn) {
+        var after = cont.find('> .bs-watch, > .button--priority').last();
+        if (!after.length) after = cont.find('> .button--play').first();
+        if (after.length) after.after(btn); else cont.prepend(btn);
+    }
+    function addButton(e, m) {
+        var body = e.body, cont = body.find('.full-start-new__buttons').first();
+        if (!cont.length) cont = body.find('.full-start__buttons').first();
+        if (!cont.length || !onScreen(cont[0]) || cont.find('.bs-chrono-btn').length) return;
+        var b = document.createElement('div'), span = document.createElement('span');
+        b.className = 'full-start__button selector bs-chrono-btn';
+        b.innerHTML = ICON;
+        span.textContent = 'Хронология';
+        b.appendChild(span);
+        var btn = $(b), link = function () { try { if (e.link && e.link.items && e.link.items[0]) e.link.items[0].last = b; } catch (x) {} };
+        btn.on('hover:focus', link).on('hover:enter', function () { link(); open(m); });
+        place(cont, btn);
+        // кнопку «Смотреть» Sunic Apps (bsmenu.js) ставят чуть позже — встаём сразу за ней
+        setTimeout(function () { try { if (onScreen(b) && !btn.prev().is('.bs-watch, .button--priority') && cont.find('> .bs-watch, > .button--priority').length) place(cont, btn); } catch (x) {} }, 2500);
+        try {
+            if (cont.find('.focus').length && fn(Lampa.Controller, 'collectionAppend')) Lampa.Controller.collectionAppend(b);
+        } catch (x) {}
+    }
+    function open(m) {
+        var card = { id: tmdbId(m), title: m.title || '', original_title: m.original_title || '', release_date: m.release_date || '',
+            backdrop_path: m.backdrop_path || '', poster_path: m.poster_path || '', source: 'tmdb', keywords: m.keywords,
+            belongs_to_collection: m.belongs_to_collection ? { id: m.belongs_to_collection.id } : null };
+        Lampa.Activity.push({ url: '', title: 'Хронология', component: COMP, card: card, page: 1 });
+    }
+
+    /* ---------- экран «Хронология» ---------- */
+
+    function div(cls, parent, text) {
+        var d = document.createElement('div');
+        if (cls) d.className = cls;
+        if (text) d.textContent = text;
+        if (parent) parent.appendChild(d);
+        return d;
+    }
+    function img(path, size) { try { return path ? Lampa.Api.img(path, size) : ''; } catch (e) { return ''; } }
+    function year(d) { return String(d || '').slice(0, 4); }
+
+    var PITCH = 11.4, NODE_W = 9.2, HERE_W = 10.8, ROW = 12.6;      // em
+
+    function Screen(object) {
+        var self = this, card = object.card || {}, html = div('bs-chr layer--wheight'), dead = false, model = null, mode = 'story';
+        var head = div('bs-chr__head', html), kick = div('bs-chr__kick', head, 'Хронология · как связаны фильмы'), h1 = div('bs-chr__title', head, card.title || '');
+        var tog = div('bs-chr__toggle', html), map = div('bs-chr__map', html), track = div('bs-chr__track', map), legend = div('bs-chr__legend', html);
+        var msg = div('bs-chr__msg', map, 'Загрузка…'), lay = null, cellEls = {}, focus = null, shift = 0, btns = [];
+        kick.setAttribute('aria-hidden', 'true');
+        this.create = function () {
+            load(card, function (m) {
+                if (dead) return;
+                if (!m) { msg.textContent = 'Не удалось загрузить связи фильмов. Проверьте интернет и попробуйте ещё раз.'; return; }
+                model = m;
+                msg.textContent = '';
+                var saved = lsGet(KEY_MODE);
+                mode = model.story ? (saved === 'release' ? 'release' : 'story') : 'release';
+                h1.textContent = model.title || card.title || '';
+                draw();
+                toggleBox();
+                legendBox();
+                refresh(true);
+            });
+            return this.render();
+        };
+        function toggleBox() {
+            tog.innerHTML = '';
+            btns = [];
+            if (!model.story) return;
+            [['story', 'По сюжету'], ['release', 'По выходу']].forEach(function (x) {
+                var b = div('bs-chr__mode selector' + (mode === x[0] ? ' bs-chr__mode--on' : ''), tog, x[1]);
+                b.setAttribute('data-mode', x[0]);
+                btns.push(b);
+                $(b).on('hover:enter', function () {
+                    if (mode === x[0]) return;
+                    mode = x[0];
+                    lsSet(KEY_MODE, mode);
+                    $(tog).find('.bs-chr__mode').removeClass('bs-chr__mode--on');
+                    $(b).addClass('bs-chr__mode--on');
+                    var keep = focus ? focus.id : 0;
+                    draw();
+                    focus = keep && cellEls[keep] ? cellEls[keep].cell : null;
+                    refresh(false, b);
+                });
+            });
+        }
+        function legendBox() {
+            legend.innerHTML = '';
+            var kinds = {};
+            Object.keys(model.nodes).forEach(function (id) { kinds[model.nodes[id].kind] = 1; });
+            var item = function (cls, text, color) {
+                var s = document.createElement('span'), b = document.createElement('b');
+                s.className = 'bs-chr__lg';
+                b.className = cls;
+                if (color) b.style.borderColor = color;
+                s.appendChild(b);
+                s.appendChild(document.createTextNode(text));
+                legend.appendChild(s);
+                return s;
+            };
+            item('bs-chr__lg-line', 'основная линия');
+            if (kinds.pre) item('bs-chr__lg-dash', 'приквел / история героя', COLORS.pre);
+            if (kinds.spin) item('bs-chr__lg-dash', 'ответвление', COLORS.spin);
+            var ok = item('bs-chr__lg-ok', 'посмотрено');
+            ok.firstChild.textContent = '✓';
+            var hint = document.createElement('span');
+            hint.className = 'bs-chr__hint';
+            hint.textContent = 'ОК — открыть фильм · ←→ — по линии' + (kinds.pre || kinds.spin ? ' · ↑↓ — ответвления' : '');
+            legend.appendChild(hint);
+        }
+        function draw() {
+            lay = layout(model, mode);
+            track.innerHTML = '';
+            cellEls = {};
+            var hasUp = false, hasDown = false;
+            lay.cells.forEach(function (c) { if (c.row < 0) hasUp = true; if (c.row > 0) hasDown = true; });
+            var top0 = hasUp ? ROW : 0, nodeH = 9.4;
+            track.style.height = (top0 + (hasDown ? ROW : 0) + nodeH + 1) + 'em';
+            track.style.width = (lay.cols * PITCH + 3) + 'em';
+            var x0 = 1.2, lineY = top0 + 2.9;
+            // линия со стрелкой
+            var ln = div('bs-chr__line', track);
+            ln.style.left = x0 + 'em';
+            ln.style.top = lineY + 'em';
+            ln.style.width = Math.max(1, (lay.cols - 1) * PITCH + NODE_W + 0.8) + 'em';
+            var ar = div('bs-chr__arrow', track);
+            ar.style.left = (x0 + Math.max(1, (lay.cols - 1) * PITCH + NODE_W + 0.8)) + 'em';
+            ar.style.top = (lineY - 0.5) + 'em';
+            lay.cells.forEach(function (c) {
+                var n = model.nodes[c.id], x = x0 + 0.4 + c.col * PITCH, w = n.here ? HERE_W : NODE_W;
+                if (c.row !== 0) {
+                    var dash = div('bs-chr__dash', track);
+                    dash.style.left = (x + NODE_W / 2) + 'em';
+                    dash.style.borderLeftColor = n.kind === 'pre' ? COLORS.pre : COLORS.spin;
+                    if (c.row < 0) { dash.style.top = 8.2 + 'em'; dash.style.height = (lineY - 8.2) + 'em'; }
+                    else { dash.style.top = (lineY + 0.2) + 'em'; dash.style.height = (top0 + ROW - lineY - 0.2) + 'em'; }
+                }
+                var el = div('bs-chr__node selector' + (n.here ? ' bs-chr__node--here' : '') + (n.soon ? ' bs-chr__node--soon' : '') +
+                    (c.row ? ' bs-chr__node--' + n.kind : ''), track);
+                el.style.left = (x - (w - NODE_W) / 2) + 'em';
+                el.style.top = (c.row < 0 ? 0 : c.row > 0 ? top0 + ROW : top0 - (n.here ? 0.7 : 0)) + 'em';
+                el.setAttribute('data-id', n.id);
+                var th = div('bs-chr__thumb', el), pic = n.b || n.p;
+                div('bs-chr__ph', th, n.t || '');
+                if (pic) {
+                    var im = document.createElement('img');
+                    im.className = 'bs-chr__img';
+                    im.onload = function () { $(im).addClass('bs-chr__img--on'); };
+                    im.onerror = function () { if (im.parentNode) im.parentNode.removeChild(im); };
+                    im.src = img(pic, n.b ? 'w300' : 'w200');
+                    th.appendChild(im);
+                }
+                var wv = n.soon ? 0 : watched(n);
+                if (wv === 'done') { div('bs-chr__check', th, '✓'); $(el).addClass('bs-chr__node--done'); }
+                else if (wv > 0) { var bar = div('bs-chr__bar', th), f = div('', bar); f.style.width = Math.min(100, wv) + '%'; }
+                var tx = div('bs-chr__text', el), num = lay.order.indexOf(n.id) + 1;
+                var tag = n.kind === 'pre' && c.row ? 'Приквел' : n.kind === 'spin' && c.row ? 'Ответвление' : 'Часть ' + num;
+                var tg = div('bs-chr__tag', tx, n.here ? 'Вы здесь · ' + tag : tag);
+                if (n.here) tg.style.color = COLORS.here; else if (c.row) tg.style.color = COLORS[n.kind];
+                div('bs-chr__name', tx, n.t || n.o || '');
+                div('bs-chr__sub', tx, n.soon ? (year(n.d) ? 'выйдет в ' + year(n.d) : 'скоро') : year(n.d));
+                cellEls[n.id] = { el: el, cell: c };
+                $(el).on('hover:focus', function () { focus = c; follow(); })
+                    .on('hover:enter', function () { openFilm(n); });
+            });
+        }
+        /** Фокус всегда виден: дорожка сдвигается по горизонтали (только transform). */
+        function follow() {
+            if (!focus || !cellEls[focus.id]) return;
+            var el = cellEls[focus.id].el, em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16;
+            var base = track.offsetLeft || 0, left = base + el.offsetLeft, right = left + el.offsetWidth, view = map.offsetWidth || 1200, pad = 3 * em;
+            var max = Math.max(0, base + track.offsetWidth - view);
+            if (right - shift > view - pad) shift = right - view + pad;
+            if (left - shift < pad) shift = left - pad;
+            shift = Math.max(0, Math.min(max, shift));
+            track.style.webkitTransform = track.style.transform = 'translateX(' + (-shift) + 'px)';
+        }
+        function hereCell() {
+            for (var i = 0; lay && i < lay.cells.length; i++) if (model.nodes[lay.cells[i].id].here) return lay.cells[i];
+            return lay && lay.cells[0];
+        }
+        function target() {
+            if (focus && cellEls[focus.id] && document.body.contains(cellEls[focus.id].el)) return cellEls[focus.id].el;
+            var c = hereCell();
+            return c && cellEls[c.id] ? cellEls[c.id].el : false;
+        }
+        /** Всё по высоте на экране: схема выше места — уменьшаем шрифт экрана (шапка и легенда тоже, место растёт —
+         *  поэтому пара повторов), потом ставим схему посередине по высоте. */
+        function fit() {
+            try {
+                html.style.fontSize = '';
+                track.style.top = '0px';
+                for (var k = 0; k < 3; k++) {
+                    var mh = map.offsetHeight, th = track.offsetHeight, em = parseFloat(getComputedStyle(html).fontSize) || 16;
+                    if (!mh || !th || th <= mh) break;
+                    html.style.fontSize = (em * mh / th * 0.98).toFixed(2) + 'px';
+                }
+                track.style.top = Math.max(0, Math.round((map.offsetHeight - track.offsetHeight) / 2)) + 'px';
+            } catch (e) {}
+        }
+        function refresh(first, el) {
+            if (dead) return;
+            fit();
+            try {
+                var C = Lampa.Controller, a = Lampa.Activity.active();
+                if (!a || a.activity.component !== self) return;
+                if (first && !focus) focus = hereCell();
+                C.collectionSet(html);
+                C.collectionFocus(el || target(), html);
+                follow();
+            } catch (e) {}
+        }
+        function openFilm(n) {
+            if (n.here) {
+                var all = [];
+                try { all = Lampa.Activity.all() || []; } catch (e) {}
+                var prev = all.length > 1 ? all[all.length - 2] : null;
+                if (prev && prev.component === 'full' && String((prev.card && prev.card.id) || prev.id) === String(n.id)) return Lampa.Activity.backward();
+            }
+            var c = { id: n.id, title: n.t, original_title: n.o || n.t, release_date: n.d, poster_path: n.p, backdrop_path: n.b, source: 'tmdb' };
+            Lampa.Activity.push({ url: '', component: 'full', id: n.id, method: 'movie', card: c, source: 'tmdb' });
+        }
+        function onToggle() { var f = $(tog).find('.focus'); return f.length ? f[0] : null; }
+        function move(dir) {
+            var C = Lampa.Controller, t = onToggle();
+            if (t) {
+                var i = btns.indexOf(t);
+                if (dir === 'left' && i > 0) return C.collectionFocus(btns[i - 1], html);
+                if (dir === 'right' && i < btns.length - 1) return C.collectionFocus(btns[i + 1], html);
+                if (dir === 'down') { var f = target(); if (f) C.collectionFocus(f, html); }
+                return;
+            }
+            if (!lay || !focus) return;
+            var nx = step(lay, focus, dir);
+            if (nx && cellEls[nx.id]) return C.collectionFocus(cellEls[nx.id].el, html);
+            if (dir === 'up' && btns.length) C.collectionFocus($(tog).find('.bs-chr__mode--on')[0] || btns[0], html);
+            else if (dir === 'up') { try { C.toggle('head'); } catch (e) {} }
+            else if (dir === 'left') { try { C.toggle('menu'); } catch (e) {} }
+        }
+        this.start = function () {
+            if (dead) return;
+            var C = Lampa.Controller;
+            C.add('content', {
+                link: self,
+                toggle: function () { C.collectionSet(html); C.collectionFocus(target(), html); follow(); },
+                up: function () { move('up'); },
+                down: function () { move('down'); },
+                left: function () { move('left'); },
+                right: function () { move('right'); },
+                back: function () { Lampa.Activity.backward(); }
+            });
+            C.toggle('content');
+        };
+        this.pause = function () {};
+        this.stop = function () {};
+        this.render = function (js) { return js ? html : $(html); };
+        this.destroy = function () { dead = true; if (html.parentNode) html.parentNode.removeChild(html); };
+    }
+
+    /* ---------- стили ---------- */
+
+    function css() {
+        var tr = function (p, v) { return '-webkit-' + p + ':' + v + ';' + p + ':' + v; };
+        return [
+            '.bs-chr{position:relative;overflow:hidden;background:#0B0B0C;color:#fff}',
+            '.bs-chr__head{position:absolute;left:3.2em;top:1.4em;right:20em}',
+            '.bs-chr__kick{font-size:.8em;font-weight:800;letter-spacing:.15em;color:#9A9A9A;text-transform:uppercase}',
+            '.bs-chr__title{margin-top:.25em;font-size:2.1em;font-weight:800;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-chr__toggle{position:absolute;right:3.2em;top:2.2em;white-space:nowrap}',
+            '.bs-chr__mode{display:inline-block;margin-left:.5em;padding:.55em 1em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#DDD;font-size:.95em;font-weight:600;' + tr('transition', 'transform .15s') + '}',
+            '.bs-chr__mode--on{background:#fff;color:#000;font-weight:800}',
+            '.bs-chr__mode.focus{box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .3em #fff;' + tr('transform', 'scale(1.06)') + '}',
+            '.bs-chr__map{position:absolute;left:0;right:0;top:6.4em;bottom:4.2em;overflow:hidden}',
+            '.bs-chr__track{position:absolute;left:2em;top:0;' + tr('transition', 'transform .25s ease-out') + '}',
+            '.bs-chr__msg{position:absolute;left:3.2em;top:2em;color:#BDBDBD;font-size:1.2em}',
+            '.bs-chr__track .bs-chr__msg{display:none}',
+            '.bs-chr__line{position:absolute;height:.22em;background:#444}',
+            '.bs-chr__arrow{position:absolute;width:0;height:0;border-top:.6em solid transparent;border-bottom:.6em solid transparent;border-left:.9em solid #444;margin-top:-.1em}',
+            '.bs-chr__dash{position:absolute;z-index:0;width:0;border-left:.17em dashed #7AA7FF}',
+            '.bs-chr__node{position:absolute;z-index:1;width:' + NODE_W + 'em;border-radius:.45em;overflow:hidden;background:#1C1C1C;' + tr('transition', 'transform .15s') + '}',
+            '.bs-chr__node--here{width:' + HERE_W + 'em;box-shadow:0 0 0 .17em #0B0B0C,0 0 0 .34em #fff}',
+            '.bs-chr__node--soon{opacity:.6}',
+            '.bs-chr__node.focus{opacity:1;box-shadow:0 0 0 .17em #0B0B0C,0 0 0 .4em #fff;' + tr('transform', 'scale(1.07)') + ';z-index:2}',
+            '.bs-chr__thumb{position:relative;height:5.1em;background:#2A2A2A;overflow:hidden}',
+            '.bs-chr__node--here .bs-chr__thumb{height:6em}',
+            '.bs-chr__ph{position:absolute;left:.6em;right:.6em;top:.5em;color:#777;font-size:.8em;font-weight:700;line-height:1.2;overflow:hidden;max-height:3.6em}',
+            '.bs-chr__img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-chr__img--on{opacity:1}',
+            '.bs-chr__node--done .bs-chr__img--on{opacity:.65}',
+            '.bs-chr__check{position:absolute;left:.45em;bottom:.45em;width:1.3em;height:1.3em;line-height:1.3em;text-align:center;border-radius:50%;background:#46D369;color:#000;font-size:.8em;font-weight:800}',
+            '.bs-chr__bar{position:absolute;left:0;right:0;bottom:0;height:.25em;background:rgba(255,255,255,.25)}',
+            '.bs-chr__bar>div{height:100%;background:' + COLORS.here + '}',
+            '.bs-chr__text{padding:.45em .6em .55em}',
+            '.bs-chr__tag{font-size:.66em;font-weight:800;letter-spacing:.08em;color:#9A9A9A;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-chr__name{margin-top:.15em;font-size:.9em;font-weight:800;line-height:1.2;height:2.4em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
+            '.bs-chr__sub{margin-top:.15em;font-size:.72em;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-chr__legend{position:absolute;left:3.2em;right:3.2em;bottom:1.3em;font-size:.85em;color:#C8C8C8;white-space:nowrap;overflow:hidden}',
+            '.bs-chr__lg{display:inline-block;margin-right:1.8em;vertical-align:middle}',
+            '.bs-chr__lg b{display:inline-block;width:1.6em;margin-right:.5em;vertical-align:middle}',
+            '.bs-chr__lg-line{height:.25em;background:#888}',
+            '.bs-chr__lg-dash{height:0;border-top:.18em dashed #7AA7FF}',
+            '.bs-chr__lg-ok{width:auto!important;color:#46D369;font-weight:800}',
+            '.bs-chr__hint{float:right;color:#9A9A9A}',
+            '.bs-chrono-btn svg{width:1.4em;height:1.4em}',
+            // «Стрим»: сразу за «Смотреть» (там порядок кнопок задаёт CSS)
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-chrono-btn{-webkit-box-ordinal-group:1;-webkit-order:0;order:0}',
+            // «Стрим» показывает подписи кнопок всегда (макет «Chrono-Row»); «Как в Lampa» — подпись в фокусе, как у родных
+            'body.bs-stream .bs-sf .full-start-new__buttons .bs-chrono-btn span{display:inline}'
+        ].join('\n');
+    }
+    function addCss() {
+        if (document.getElementById(CSS_ID)) return;
+        var s = document.createElement('style');
+        s.id = CSS_ID;
+        s.type = 'text/css';
+        s.appendChild(document.createTextNode(css()));
+        (document.head || document.getElementsByTagName('head')[0] || document.body).appendChild(s);
+    }
+
+    /* ---------- запуск ---------- */
+
+    var started = false;
+    function addSettings() {
+        if (!Lampa.SettingsApi || !fn(Lampa.SettingsApi, 'addParam')) return;
+        Lampa.SettingsApi.addParam({
+            component: 'bs_update',
+            param: { name: KEY_BTN, type: 'trigger', 'default': true },
+            field: { name: 'Кнопка «Хронология»', description: 'На карточке фильма: все части по порядку, приквелы и ответвления' },
+            onChange: function (v) { lsSet(KEY_BTN, String(v === true || v === 'true')); }
+        });
+    }
+    function start() {
+        if (started) return;
+        started = true;
+        try { addSettings(); } catch (e) { log('настройка', e && e.message); }
+        try {
+            if (!Lampa.Component || !fn(Lampa.Component, 'add') || !Lampa.Listener || !fn(Lampa.Listener, 'follow')) return log('нет API ядра');
+            Lampa.Component.add(COMP, Screen);
+            addCss();
+            Lampa.Listener.follow('full', onFull);
+        } catch (e) { log('запуск', e && e.message); }
+    }
+
+    return { start: start, probe: probe, load: load, open: open,
+        _sparql: sparql, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
+        _collName: collName, _tmdbUrls: tmdbUrls, _cacheGet: cacheGet, _cachePut: cachePut, _onFull: onFull, _curOf: curOf,
+        _setNet: function (f) { net = f; }, _mem: function () { mem = {}; }, WD_URLS: WD_URLS };
+})();

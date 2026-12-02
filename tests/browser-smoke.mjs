@@ -11,6 +11,8 @@
 // «Стрим» (bsstream.js) — 1280×720 и 1920×1080: афиша, ряды под ней без пустой полосы и наездов, топ 10, полоса, карточка фильма;
 // и замечания тестировщика 2026-12-02 (streamQa: Назад из настроек, сезоны, поиск пультом, кадр и контраст карточки, заглушки)
 // (node tests/browser-smoke.mjs --stream-only [--shots <папка>] — только он).
+// «Хронология» (bschrono.js) — «Как в Lampa» и «Стрим», 1280×720 и 1920×1080: кнопка на карточке, экран, пульт, Назад
+// (node tests/browser-smoke.mjs --chrono-only [--shots <папка>] — только она).
 //
 //   npm i --no-save playwright@1.48.2 && npx playwright install chromium
 //   node tests/browser-smoke.mjs [--report smoke-report.json]
@@ -31,7 +33,7 @@ const OURS = /\/(bs\w*|playerguard|skazauto|loader|update|polyfills)\.js/;
 const SKAZ_API = ['setDefaultQuality', 'find', 'getFileUrl', 'nextSource', 'switchSource', 'getChoice', 'saveChoice', 'requestParams',
     'seasonMemory', 'seasonIndexByMemory', 'uiSwitch', 'uiDraw', 'uiSourceMenu', 'sourceState', 'sourceOrder', 'doesNotAnswer', 'destroy'];
 const MODULES = ['BSUpdate', 'BSSkaz', 'BSGuard', 'BSFeatures', 'BSPlayer', 'BSRch', 'BSProbe', 'BSFix', 'BSSources', 'BSMenu',
-    'BSContinue', 'BSStream', 'BSStyle', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
+    'BSContinue', 'BSStream', 'BSStyle', 'BSChrono', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
 // запасные адреса постеров — из самого bsfeatures.js (IMG_ALT), чтобы проверка не расходилась с кодом
 const IMG_ALT_HOSTS = (() => {
     const m = /var IMG_ALT = \[([\s\S]*?)\],/.exec(fs.readFileSync(path.join(ROOT, 'bsfeatures.js'), 'utf8'));
@@ -937,6 +939,160 @@ async function streamQa(width) {
     }
 }
 
+// «Хронология» (bschrono.js) — «Как в Lampa» и «Стрим», 1280×720 и 1920×1080: карточка «Звёздных войн IV» — кнопка «Хронология»
+// сразу за «Смотреть»; ОК — экран: «Вы здесь», линия, «По сюжету / По выходу», легенда; узлы на экране и не наезжают друг на
+// друга; ←→ по линии (фокус всегда виден, и на длинной франшизе — MCU, 20+ фильмов), ↑↓ на ответвления; ОК на фильме — его
+// карточка, Назад — снова экран на том же фильме, ещё Назад — карточка с фокусом на «Хронологии». --chrono-only — только она.
+async function chronoCheck(style, width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Хронология» (' + (style || 'как в Lampa') + ') ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['chrono_' + (style || 'lampa') + '_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'chrono-' + (style || 'lampa') + '-' + n + '-' + width + '.png') }); };
+    const st = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), f = a && a.querySelector('.selector.focus'), r = f ? f.getBoundingClientRect() : null;
+        return { ctrl: (Lampa.Controller.enabled() || {}).name, comp: (Lampa.Activity.active() || {}).component, cls: f ? String(f.className) : '',
+            id: f ? f.getAttribute('data-id') : null, text: f ? f.textContent.trim().replace(/\s+/g, ' ').slice(0, 80) : '',
+            vis: r ? r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1 : false,
+            card: ((Lampa.Activity.active() || {}).card || {}).id };
+    });
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 600); return st(); };
+    const openCard = async (id, title) => {
+        await page.evaluate(o => Lampa.Activity.push({ url: '', component: 'full', id: o.id, method: 'movie', card: { id: o.id, title: o.title, source: 'tmdb' }, source: 'tmdb' }), { id, title });
+        return page.waitForFunction(() => !!document.querySelector('.activity--active .bs-chrono-btn'), null, { timeout: 25000 }).then(() => true, () => false);
+    };
+    const pressChrono = async () => {
+        await page.evaluate(() => { const b = document.querySelector('.activity--active .bs-chrono-btn'); Lampa.Controller.collectionFocus(b, b.parentNode); });
+        await page.waitForTimeout(400);
+        await page.keyboard.press('Enter');
+        return page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-chr__node').length > 1, null, { timeout: 30000 }).then(() => true, () => false);
+    };
+    // разметка экрана: узлы на экране по вертикали и не наезжают друг на друга, шапка и легенда не наезжают на узлы
+    const geom = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), nodes = [...a.querySelectorAll('.bs-chr__node')], R = e => e.getBoundingClientRect();
+        const o = { n: nodes.length, here: a.querySelectorAll('.bs-chr__node--here').length, modes: a.querySelectorAll('.bs-chr__mode').length,
+            title: (a.querySelector('.bs-chr__title') || {}).textContent || '', legend: (a.querySelector('.bs-chr__legend') || {}).textContent || '',
+            pre: a.querySelectorAll('.bs-chr__node--pre').length, spin: a.querySelectorAll('.bs-chr__node--spin').length, outV: [], overlap: [], headHit: 0, legHit: 0 };
+        const head = R(a.querySelector('.bs-chr__head')), leg = R(a.querySelector('.bs-chr__legend'));
+        nodes.forEach((e, i) => {
+            const r = R(e);
+            if (r.top < 0 || r.bottom > innerHeight) o.outV.push(e.getAttribute('data-id'));
+            if (r.top < head.bottom - 2 && r.right > 0 && r.left < innerWidth) o.headHit++;
+            if (r.bottom > leg.top + 2 && r.right > 0 && r.left < innerWidth) o.legHit++;
+            for (let j = i + 1; j < nodes.length; j++) {
+                const q = R(nodes[j]);
+                if (r.left < q.right - 1 && q.left < r.right - 1 && r.top < q.bottom - 1 && q.top < r.bottom - 1) o.overlap.push(e.getAttribute('data-id') + '/' + nodes[j].getAttribute('data-id'));
+            }
+        });
+        return o;
+    });
+    try {
+        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_chr_init')) { sessionStorage.setItem('bs_chr_init', '1'); localStorage.removeItem('bs_upd'); if (s) localStorage.setItem('bs_home_style', s); } } catch (e) {} }, style);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => window.Lampa && Lampa.Activity && Lampa.Activity.active && window.BSChrono && document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная не загрузилась за 90 с (TMDB/CUB не ответил?) — не проверено');
+        await page.waitForTimeout(3000);
+        if (!await openCard(11, 'Звёздные войны')) {
+            const net = await page.evaluate(() => !!document.querySelector('.activity--active .full-start-new__buttons'));
+            return net ? fail(name + ': на карточке «Звёздных войн» нет кнопки «Хронология»') : report.warnings.push(name + ': карточка не открылась (TMDB?) — не проверено');
+        }
+        await page.waitForTimeout(3000);             // «Смотреть» Sunic Apps (bsmenu.js) встаёт позже — кнопка переезжает за неё
+        const pos = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), b = a.querySelector('.bs-chrono-btn'), w = a.querySelector('.full-start-new__buttons .bs-watch, .full-start-new__buttons .button--priority');
+            const vis = [...a.querySelectorAll('.full-start-new__buttons > .selector')].filter(e => e.offsetParent && getComputedStyle(e).display !== 'none')
+                .map(e => ({ e, r: e.getBoundingClientRect() })).sort((x, y) => (Math.abs(x.r.top - y.r.top) > 5 ? x.r.top - y.r.top : x.r.left - y.r.left)).map(x => x.e);
+            const br = b.getBoundingClientRect();
+            return { watch: !!w, next: w ? vis[vis.indexOf(w) + 1] === b : vis[0] === b || vis[1] === b, text: b.textContent.trim(), on: br.width > 0 && br.bottom <= innerHeight && br.right <= innerWidth,
+                order: vis.map(e => e.textContent.trim().slice(0, 20) || e.className.split(' ').pop()) };
+        });
+        rep.button = pos;
+        if (!pos.on || pos.text !== 'Хронология') fail(name + ': кнопка «Хронология» не видна или без надписи');
+        if (!pos.next) fail(name + ': «Хронология» не сразу за «Смотреть» (' + pos.order.join(' | ') + ')');
+        await shot('card');
+        if (!await pressChrono()) return fail(name + ': ОК на «Хронологии» — экран не открылся или пустой (Wikidata/TMDB?)');
+        await page.waitForTimeout(1500);
+        let o = await st();
+        const g = await geom();
+        rep.screen = { g, focus: o };
+        if (o.comp !== 'bs_chrono') fail(name + ': открылся не экран «Хронологии» (' + o.comp + ')');
+        if (g.here !== 1 || !/Вы здесь/i.test(o.text)) fail(name + ': фокус не на «Вы здесь» (' + o.text + ')');
+        if (g.n < 9) fail(name + ': на линии «Звёздных войн» меньше 9 фильмов (' + g.n + ')');
+        if (g.modes !== 2) fail(name + ': нет переключателя «По сюжету / По выходу» у «Звёздных войн»');
+        if (!/основная линия/.test(g.legend) || !/посмотрено/.test(g.legend)) fail(name + ': нет легенды');
+        if (!/Звёздн/i.test(g.title)) fail(name + ': заголовок экрана не «Звёздные войны» (' + g.title + ')');
+        if (g.outV.length) fail(name + ': узлы за краем экрана по вертикали: ' + g.outV.join(', '));
+        if (g.overlap.length) fail(name + ': узлы наезжают друг на друга: ' + g.overlap.slice(0, 5).join(', '));
+        if (g.headHit || g.legHit) fail(name + ': узлы под шапкой (' + g.headHit + ') или легендой (' + g.legHit + ')');
+        if (!o.vis) fail(name + ': «Вы здесь» не виден целиком');
+        await shot('screen');
+        const here = o.id;
+        o = await key('ArrowRight');
+        if (o.id === here || !o.id) fail(name + ': вправо — фокус не сдвинулся по линии');
+        for (let i = 0; i < 12; i++) { o = await key('ArrowRight', 350); if (!o.vis) { fail(name + ': вправо по линии — фокус ушёл за край (' + o.text + ')'); break; } }
+        o = await key('ArrowLeft');
+        const onLine = o.id;
+        if (g.pre + g.spin) {
+            const d = await key('ArrowDown'), u0 = await key('ArrowUp'), u = await key('ArrowUp');
+            rep.branches = { d, u0, u };
+            if (!/bs-chr__node--(spin|pre)/.test(d.cls) && !/bs-chr__node--(spin|pre)/.test(u.cls)) fail(name + ': ↑↓ не переходят на ответвления (с ' + onLine + ')');
+            if (!d.vis || !u.vis) fail(name + ': ответвление в фокусе не видно целиком');
+            await shot('branch');
+            o = await key('ArrowDown');
+            if (!/bs-chr__node/.test(o.cls)) o = await key('ArrowDown');
+        }
+        // «По выходу»: ↑ до переключателя, вправо, ОК — линия перестроилась
+        for (let i = 0; i < 3 && !/bs-chr__mode/.test(o.cls); i++) o = await key('ArrowUp');
+        if (!/bs-chr__mode/.test(o.cls)) fail(name + ': ↑ не доходит до «По сюжету / По выходу»');
+        else {
+            const order = () => page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-chr__node')].map(e => e.getAttribute('data-id') + ':' + Math.round(e.getBoundingClientRect().left)).join());
+            const order0 = await order();
+            o = await key('ArrowRight'); o = await key('Enter', 900);
+            if (order0 === await order()) fail(name + ': «По выходу» не перестроил линию');
+            await shot('release');
+            o = await key('ArrowDown');
+            if (!/bs-chr__node/.test(o.cls)) fail(name + ': ↓ с переключателя — не на линию (' + o.cls + ')');
+            o = await key('ArrowUp'); o = await key('ArrowLeft'); o = await key('Enter', 900); o = await key('ArrowDown');
+        }
+        // ОК на фильме — его карточка; Назад — снова экран на том же фильме
+        if (/bs-chr__node--here/.test(o.cls)) o = await key('ArrowRight');
+        const want = o.id;
+        o = await key('Enter', 6000);
+        if (o.comp !== 'full' || String(o.card) !== String(want)) fail(name + ': ОК на фильме — не его карточка (' + o.comp + ' ' + o.card + ' ≠ ' + want + ')');
+        await shot('film');
+        o = await key('Escape', 2500);
+        if (o.comp !== 'bs_chrono' || o.id !== want) fail(name + ': Назад с карточки фильма — не на тот же фильм в «Хронологии» (' + o.comp + ' ' + o.id + ')');
+        o = await key('Escape', 2500);
+        if (o.comp !== 'full' || !/bs-chrono-btn/.test(o.cls)) fail(name + ': Назад с «Хронологии» — фокус не на кнопке (' + o.comp + ' «' + o.text + '»)');
+        // длинная франшиза — MCU: вправо до конца, фокус всё время виден
+        if (await openCard(1726, 'Железный человек') && await pressChrono()) {
+            await page.waitForTimeout(1200);
+            const gm = await geom();
+            rep.mcu = { n: gm.n };
+            if (gm.n < 20) report.warnings.push(name + ': у MCU меньше 20 фильмов на экране (' + gm.n + ') — длинная линия проверена не полностью');
+            if (gm.outV.length || gm.overlap.length) fail(name + ': MCU — узлы за краем или наезжают (' + gm.outV.length + '/' + gm.overlap.length + ')');
+            let lost = 0;
+            for (let i = 0; i < Math.min(60, gm.n + 5); i++) { o = await key('ArrowRight', 220); if (!o.vis) lost++; }
+            await page.waitForTimeout(500);
+            o = await st();
+            if (lost || !o.vis) fail(name + ': MCU — при листании вправо фокус уходил за край (' + lost + ' раз)');
+            await shot('long');
+        } else report.warnings.push(name + ': MCU не открылся — длинная линия не проверена');
+    } finally {
+        await bctx.close();
+    }
+}
+
+// --chrono-only — только «Хронология» (оба вида, оба размера)
+if (process.argv.includes('--chrono-only')) {
+    for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close();
+    report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1));
+    process.exit(report.ok ? 0 : 1);
+}
+
 // --stream-only — только «Стрим» (быстрая проверка вида)
 if (process.argv.includes('--stream-only')) {
     try { for (const w of [1280, 1920]) await streamStyle(w); } catch (e) { fail('стиль «Стрим»: проверка упала: ' + e.message); }
@@ -1012,6 +1168,7 @@ try {
     }
     for (const w of [1280, 1920]) { try { await streamStyle(w); } catch (e) { fail('стиль «Стрим» ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
+    for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
 } catch (e) {

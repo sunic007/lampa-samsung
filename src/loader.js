@@ -1024,7 +1024,7 @@ var BS_SECTIONS = [                                            // [раздел,
 var BS_SETTINGS_LAYOUT = [
     ['bs_player', ['#Надёжность воспроизведения', 'bs_player_auto', 'bs_guard', 'bs_bw_quality', 'bs_buffer',
         '#Во время просмотра', 'bs_resume_ask', 'bs_noads', 'bs_segments', 'bs_track_memory', 'bs_next_countdown', 'bs_next_season', 'bs_still', 'bs_sleep', 'bs_vol_memory', 'bs_vol_night']],
-    ['bs_iface', ['bs_smooth', 'bs_watch_btn', 'bs_online_resume', 'bs_ru_auto', 'bs_menu_turk', 'bs_menu_kids', 'bs_continue_row', 'bs_home_rows', 'bs_home_style', 'bs_stream_accent', 'bs_iptv_lists']],
+    ['bs_iface', ['bs_smooth', 'bs_watch_btn', 'bs_chrono_btn', 'bs_online_resume', 'bs_ru_auto', 'bs_menu_turk', 'bs_menu_kids', 'bs_continue_row', 'bs_home_rows', 'bs_home_style', 'bs_stream_accent', 'bs_iptv_lists']],
     ['bs_telegram', ['#Свой бот (бесплатно)', 'bs_tg_phone', 'bs_tg_join', 'bs_tg_help', 'bs_tg_token', 'bs_tg_link', 'bs_tv_name', 'bs_tg_off',
         '#Бот', 'bs_tg_on', 'bs_tg_shots', 'bs_search_qr', 'bs_tg_check',
         '#Люди и доступ', 'bs_tg_approve', 'bs_tg_guest_play', 'bs_tg_invite_reset']],
@@ -1441,6 +1441,7 @@ var bsReadyTimer = setInterval(function () {
         ['BS continue', function () { BSContinue.start(); }],
         ['BS stream', function () { BSStream.start(); }],                 // «Стрим (как Netflix)»: настройка цвета; вид включает BSStyle
         ['BS style', function () { BSStyle.start(); }],                   // «Стиль главной» (по умолчанию — как в Lampa)
+        ['BS chrono', function () { BSChrono.start(); }],                 // «Хронология» на карточке фильма
         ['BS watch', function () { BSWatch.start(); }],
         ['BS hub', function () { BSHub.start(); }],
         ['BS telegram', function () { BSTelegram.start(); }],

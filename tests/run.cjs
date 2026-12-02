@@ -4868,7 +4868,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 16 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 17 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
@@ -6778,6 +6778,310 @@ async function serviceTests() {
         local.indexOf("'bsstream.js'") > 0 && local.indexOf("'bsstream.js'") < local.indexOf("'bsstyle.js'") &&
         /\['BS stream', function \(\) \{ BSStream\.start\(\); \}\]/.test(L) && L.indexOf('BSStream.start()') < L.indexOf('BSStyle.start()'));
     t('стрим: «Цвет акцента» в «Sunic Apps → Интерфейс» после «Стиля главной»', /'bs_home_style', 'bs_stream_accent'/.test(lay));
+}
+/* ---- bschrono.js: «Хронология» — схема серии (TMDB + Wikidata), раскладка, пульт, кнопка на карточке, кеш, сбои сети ---- */
+{
+    // маленький DOM и jQuery — только то, чем пользуется кнопка: классы, потомки, «> .a, > .b», after/prepend/prev
+    function CEl(tag) { this.tagName = String(tag || 'div').toUpperCase(); this.className = ''; this.children = []; this.style = {}; this.attrs = {}; this.parentNode = null; this._t = ''; this.h = {}; this.innerHTML = ''; }
+    Object.defineProperty(CEl.prototype, 'textContent', { get() { return this._t + this.children.map(c => c.textContent).join(''); }, set(v) { this.children = []; this._t = String(v); } });
+    CEl.prototype.appendChild = function (c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.children.push(c); return c; };
+    CEl.prototype.removeChild = function (c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c; };
+    CEl.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+    CEl.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
+    const ccls = e => (e.className || '').split(/\s+/).filter(Boolean);
+    const callEls = e => { const o = []; const w = x => x.children.forEach(c => { o.push(c); w(c); }); w(e); return o; };
+    const cmatch = (e, s) => s.split('.').filter(Boolean).every(c => ccls(e).indexOf(c) >= 0);
+    const cq = (els, sel) => {
+        const out = [];
+        sel.split(',').map(x => x.trim()).forEach(s => els.forEach(e => {
+            const kids = /^>\s*/.test(s) ? e.children : callEls(e), part = s.replace(/^>\s*/, '');
+            kids.forEach(k => { if (cmatch(k, part) && out.indexOf(k) < 0) out.push(k); });
+        }));
+        return out;
+    };
+    const cwrap = els => {
+        els = els.filter(Boolean);
+        const w = { length: els.length, els };
+        els.forEach((e, i) => { w[i] = e; });
+        w.find = s => cwrap(cq(els, s));
+        w.first = () => cwrap(els.slice(0, 1)); w.last = () => cwrap(els.slice(-1));
+        w.on = (n, f) => { els.forEach(e => n.split(/\s+/).forEach(k => { (e.h[k] = e.h[k] || []).push(f); })); return w; };
+        w.trigger = n => { els.forEach(e => (e.h[n] || []).forEach(f => f.call(e))); return w; };
+        w.after = x => { const e = els[0], p = e.parentNode, n = x.els ? x.els[0] : x; if (n.parentNode) n.parentNode.removeChild(n); n.parentNode = p; p.children.splice(p.children.indexOf(e) + 1, 0, n); return w; };
+        w.prepend = x => { const n = x.els ? x.els[0] : x, e = els[0]; if (n.parentNode) n.parentNode.removeChild(n); n.parentNode = e; e.children.unshift(n); return w; };
+        w.prev = () => { const e = els[0], p = e && e.parentNode; return cwrap(p ? [p.children[p.children.indexOf(e) - 1]] : []); };
+        w.is = s => els.some(e => s.split(',').some(x => cmatch(e, x.trim())));
+        return w;
+    };
+    const c$ = s => (s && s.els ? s : cwrap(Array.isArray(s) ? s : s ? [s] : []));
+    const mkChrono = (opt) => {
+        opt = opt || {};
+        const store = Object.assign({}, opt.store || {}), reqs = [], timers = [], calls = { comp: [], follow: [], settings: [], push: [], append: 0 };
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const body = new CEl('body'), head = new CEl('head');
+        const document = { body, head, getElementById: id => [head].concat(callEls(head)).find(e => e.id === id) || null, getElementsByTagName: () => [head],
+            createElement: t => new CEl(t), createTextNode: x => { const n = new CEl('#text'); n._t = String(x); return n; } };
+        body.contains = x => { for (let p = x; p; p = p.parentNode) if (p === body) return true; return false; };
+        const Lampa = Object.assign({
+            TMDB: { api: p => 'https://apitmdb.cub.red/3/' + p, key: () => 'K' },
+            Listener: { follow: (n, f) => calls.follow.push([n, f]) },
+            Component: { add: n => calls.comp.push(n) },
+            SettingsApi: { addParam: p => calls.settings.push(p) },
+            Controller: { collectionAppend: () => calls.append++, collectionSet() {}, collectionFocus() {} },
+            Activity: { push: o => calls.push.push(o) },
+            Favorite: { check: c => ((opt.fav || {})[c.id] || {}) },
+            Timeline: { watched: c => ((opt.tl || {})[c.id] || 0) },
+            Api: { img: (p, s) => 'https://img/' + s + p }
+        }, opt.lampa || {});
+        const ctx = { console: { log() {} }, Date, Math, JSON, String, Object, Array, Number, parseInt, isNaN, encodeURIComponent,
+            setTimeout: f => { timers.push(f); return timers.length; }, clearTimeout() {}, localStorage: ls, document, $: c$, Lampa,
+            XMLHttpRequest: function () { throw new Error('сеть в тесте — только через _setNet'); } };
+        ctx.window = ctx; ctx.location = { protocol: opt.https ? 'https:' : 'http:' };
+        vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bschrono.js'), 'utf8') + ';this.M=BSChrono;', ctx);
+        const route = opt.net || (() => null);
+        ctx.M._setNet((u, hdr, ok, fail) => { reqs.push(u); let r = null; try { r = route(u, hdr); } catch (e) { r = null; } if (r) ok(r); else fail(); });
+        const flush = () => { for (let i = 0; i < 10 && timers.length; i++) timers.splice(0).forEach(f => f()); };
+        return { M: ctx.M, ctx, store, reqs, calls, body, document, flush };
+    };
+    // данные: TMDB-коллекции и сведения о фильмах, ответы Wikidata (SPARQL JSON)
+    const part = (id, title, d, o) => Object.assign({ id, title, original_title: title + ' EN', release_date: d, backdrop_path: '/b' + id + '.jpg', poster_path: '/p' + id + '.jpg' }, o || {});
+    const row = (tt, s, o, d, l) => { const r = { t: { value: String(tt) } }; if (s) r.s = { value: 'http://www.wikidata.org/entity/' + s }; if (o !== undefined && o !== '') r.o = { value: String(o) };
+        if (d) r.d = { value: d + 'T00:00:00Z' }; if (l) r.l = { value: l }; return r; };
+    const sparqlJson = rows => ({ results: { bindings: rows } });
+    const kw = (...names) => ({ keywords: { keywords: names.map((n, i) => ({ id: i, name: n })) } });
+    const mkNet = (d) => (u) => {
+        if (d.down && d.down.test(u)) return null;
+        let m = /collection\/(\d+)/.exec(u);
+        if (m) return (d.coll && d.coll[m[1]]) || null;
+        m = /movie\/(\d+)\?append_to_response=keywords/.exec(u);
+        if (m) return (d.movie && d.movie[m[1]]) || null;
+        if (/sparql|qlever/.test(u)) { m = /P4947%20%22(\d+)%22/.exec(u); return d.wd && m && d.wd[m[1]] ? sparqlJson(d.wd[m[1]]) : (d.wd ? sparqlJson([]) : null); }
+        return null;
+    };
+    const names = (M, list) => list.map(i => M.nodes[i].t).join(' > ');
+    const slim = p => ({ id: p.id, t: p.title, o: p.original_title, d: p.release_date, b: p.backdrop_path, p: p.poster_path, k: p.k || '', r: p.runtime || 0 });
+    const today = '2026-12-02';
+
+    // 1. Wikidata: запрос без UNION (иначе обе базы не укладываются в 30 с), списки студий отброшены, id подставлен числом
+    let c = mkChrono();
+    const q = c.M._sparql('51497" } DROP');
+    t('хронология: SPARQL — фильм по P4947, серия P179 и франшиза P8345, без списков студий (Q13406463) и без UNION',
+        /wdt:P4947 "51497"/.test(q) && /wdt:P179\|wdt:P8345\|wdt:P179\/wdt:P8345/.test(q) && /Q13406463/.test(q) && !/UNION/.test(q) && !/DROP/.test(q) && /pq:P1545/.test(q));
+    const pw = c.M._parseWd(sparqlJson([row(11, 'Q1', 4, '1977-05-25', 'Эпизод IV'), row(11, 'Q1', '', '1977-10-19'), row(11, 'Q2', 1), row('12x', 'Q1', 5), row(1891, 'Q1', 5, '1980-05-21')]), 11);
+    t('хронология: ответ Wikidata — номера в серии, самая ранняя дата, русское название; мусорный id пропущен',
+        pw.self && pw.films[11].s.Q1 === 4 && pw.films[11].s.Q2 === 1 && pw.films[11].d === '1977-05-25' && pw.films[11].l === 'Эпизод IV' && !pw.films['12'] && pw.films[1891].s.Q1 === 5);
+    t('хронология: ответ Wikidata не того вида — null (без ошибки)', c.M._parseWd({ foo: 1 }, 1) === null && c.M._parseWd(null, 1) === null);
+    t('хронология: название коллекции без «(Коллекция)»', c.M._collName('Форсаж (Коллекция)') === 'Форсаж' && c.M._collName('Star Wars Collection') === 'Star Wars');
+    t('хронология: ключевые слова TMDB — prequel / spin off', JSON.stringify(c.M._kwFlags(kw('prequel', 'spin off', 'car race'))) === '{"pre":true,"spin":true}' &&
+        JSON.stringify(c.M._kwFlags({})) === '{"pre":false,"spin":false}');
+
+    // 2. Схема: «Форсаж» — коллекция + серия Wikidata; «Хоббс и Шоу» в коллекции, но не в серии — ответвление к «Форсажу 8»
+    const fastParts = [part(9799, 'Форсаж', '2001-06-18'), part(584, 'Двойной форсаж', '2003-06-05'), part(51497, 'Форсаж 5', '2011-04-20'),
+        part(337339, 'Форсаж 8', '2017-04-12'), part(384018, 'Хоббс и Шоу', '2019-07-31'), part(385687, 'Форсаж 10', '2023-05-17'), part(999001, 'Форсаж 11', '2027-04-01')];
+    const fastWd = { self: true, films: { 9799: { s: { Q1: 1 }, d: '', l: '' }, 584: { s: { Q1: 2 }, d: '', l: '' }, 51497: { s: { Q1: 5 }, d: '', l: '' },
+        337339: { s: { Q1: 8 }, d: '', l: '' }, 385687: { s: { Q1: 10 }, d: '', l: '' }, 384018: { s: {}, d: '2019-07-31', l: '' } } };
+    let m = c.M._merge({ cur: slim(fastParts[2]), coll: { n: 'Форсаж', parts: fastParts.map(slim) }, wd: fastWd, det: {}, today });
+    t('хронология: «Форсаж» — линия по выходу, «Хоббс и Шоу» — ответвление к «Форсажу 8», «Вы здесь» — «Форсаж 5»',
+        names(m, m.main) === 'Форсаж > Двойной форсаж > Форсаж 5 > Форсаж 8 > Форсаж 10 > Форсаж 11' && m.nodes[384018].kind === 'spin' && m.nodes[384018].at === 337339 &&
+        m.nodes[51497].here && !m.nodes[9799].here && m.title === 'Форсаж');
+    t('хронология: не вышедший фильм — «скоро», вышедший — нет', m.nodes[999001].soon && !m.nodes[385687].soon);
+    t('хронология: номера серии идут по выходу — переключателя нет (story null)', m.story === null);
+    m = c.M._merge({ cur: slim(fastParts[2]), coll: { n: 'Форсаж', parts: fastParts.map(slim) }, wd: null, today,
+        det: { 384018: slim(part(384018, 'Хоббс и Шоу', '2019-07-31', { k: 's' })), 777: slim(part(777, 'Пролог', '2012-01-01', { runtime: 9 })) } });
+    t('хронология: без Wikidata — «spin off» TMDB уводит «Хоббса и Шоу» под линию; короткометражка (9 мин) не показывается',
+        m.nodes[384018].kind === 'spin' && m.main.indexOf(384018) < 0 && !m.nodes[777]);
+    m = c.M._merge({ cur: slim(fastParts[2]), coll: { n: 'Форсаж', parts: fastParts.map(slim) }, today, miss: { 1752245: 1 },
+        wd: { self: true, films: Object.assign({}, fastWd.films, { 1752245: { s: {}, d: '2017-01-01', l: 'Пролог' }, 1783155: { s: {}, d: '2018-01-01', l: '' } }) }, det: {} });
+    t('хронология: id из Wikidata, которого нет в TMDB, и фильм без названия — не показываются', !m.nodes[1752245] && !m.nodes[1783155] && m.main.length === 6);
+
+    // 3. «Звёздные войны»: номера эпизодов ≠ порядок выхода — есть «По сюжету»; «Изгой-один» (prequel + spin off) — приквел
+    const sw = [[11, 'Эпизод IV', '1977-05-25', 4], [1891, 'Эпизод V', '1980-05-21', 5], [1892, 'Эпизод VI', '1983-05-25', 6], [1893, 'Эпизод I', '1999-05-19', 1],
+        [1894, 'Эпизод II', '2002-05-16', 2], [1895, 'Эпизод III', '2005-05-17', 3]];
+    const swWd = { self: true, films: {} };
+    sw.forEach(x => { swWd.films[x[0]] = { s: { Q22092344: x[3], Q2: x[3] <= 3 ? x[3] : x[3] - 3 }, d: x[2], l: x[1] }; });
+    swWd.films[330459] = { s: { Q51964873: 1 }, d: '2016-12-14', l: 'Изгой-один' };
+    swWd.films[348350] = { s: { Q51964873: 2 }, d: '2018-05-15', l: 'Хан Соло' };
+    const swDet = { 330459: slim(part(330459, 'Изгой-один', '2016-12-14', { k: 'ps' })), 348350: slim(part(348350, 'Хан Соло', '2018-05-15', { k: 's' })) };
+    m = c.M._merge({ cur: slim(part(11, 'Эпизод IV', '1977-05-25')), coll: { n: 'Звёздные войны', parts: sw.map(x => slim(part(x[0], x[1], x[2]))) }, wd: swWd, today, det: swDet });
+    t('хронология: «Звёздные войны» — по сюжету I→VI, по выходу IV→III',
+        !!m.story && names(m, m.story) === 'Эпизод I > Эпизод II > Эпизод III > Эпизод IV > Эпизод V > Эпизод VI' && names(m, m.main) === 'Эпизод IV > Эпизод V > Эпизод VI > Эпизод I > Эпизод II > Эпизод III');
+    t('хронология: «Изгой-один» (prequel) — над линией у первого вышедшего; «Хан Соло» (spin off) — под линией у последнего вышедшего до него',
+        m.nodes[330459].kind === 'pre' && m.nodes[330459].at === 11 && m.nodes[348350].kind === 'spin' && m.nodes[348350].at === 1895);
+    const m2 = c.M._merge({ cur: slim(part(330459, 'Изгой-один', '2016-12-14', { k: 'ps' })), coll: null, wd: swWd, today, det: swDet });
+    t('хронология: открыли «Изгой-один» (ответвление) — линия та же сага I–VI, он сам — приквел «Вы здесь»',
+        m2.main.length === 6 && m2.nodes[330459].kind === 'pre' && m2.nodes[330459].here && !!m2.story);
+
+    // 4. Вселенная больше коллекции (MCU): серия Wikidata добавляет фильмы на линию; коллекции нет — линия из серии
+    const mcu = { self: true, films: {} };
+    [[1726, '2008-04-30', 1], [1724, '2008-06-12', 2], [10138, '2010-04-28', 3], [10195, '2011-04-21', 4], [1771, '2011-07-22', 5], [24428, '2012-04-25', 6]].forEach(x => { mcu.films[x[0]] = { s: { Q642878: x[2] }, d: x[1], l: 'Фильм ' + x[0] }; });
+    m = c.M._merge({ cur: slim(part(1726, 'Железный человек', '2008-04-30')), coll: { n: 'Железный человек', parts: [part(1726, 'Железный человек', '2008-04-30'), part(10138, 'Железный человек 2', '2010-04-28')].map(slim) }, wd: mcu, det: {}, today });
+    t('хронология: MCU — на линии вся серия (6), а не только коллекция «Железного человека» (2)', m.main.length === 6 && m.main[0] === 1726 && m.nodes[24428].t === 'Фильм 24428');
+    mcu.names = { Q642878: 'Кинематографическая вселенная Marvel' };
+    m = c.M._merge({ cur: slim(part(1726, 'Железный человек', '2008-04-30')), coll: { n: 'Железный человек', parts: [part(1726, 'Железный человек', '2008-04-30'), part(10138, 'Железный человек 2', '2010-04-28')].map(slim) }, wd: mcu, det: {}, today });
+    const pn = c.M._parseWd(sparqlJson([Object.assign(row(1726, 'Q642878', 1), { n: { value: 'Кинематографическая вселенная Marvel' } })]), 1726);
+    t('хронология: линия шире коллекции — заголовок по серии Wikidata («Кинематографическая вселенная Marvel»), а не «Железный человек»',
+        m.title === 'Кинематографическая вселенная Marvel' && pn.names.Q642878 === 'Кинематографическая вселенная Marvel');
+    m = c.M._merge({ cur: slim(part(1724, 'Невероятный Халк', '2008-06-12')), coll: null, wd: mcu, det: {}, today });
+    t('хронология: без коллекции — линия из серии Wikidata', !!m && m.main.length === 6 && m.nodes[1724].here);
+    // «Балерина»: нет коллекции и нет серии — только франшиза «Джон Уик»; spin off → под линией у «Джона Уика 4», не у невышедшего 5
+    const jw = { self: true, films: { 245891: { s: { Q106544377: 1 }, d: '2014-10-22', l: 'Джон Уик' }, 324552: { s: { Q106544377: 2 }, d: '2017-01-30', l: 'Джон Уик 2' },
+        603692: { s: { Q106544377: 4 }, d: '2023-03-22', l: 'Джон Уик 4' }, 1000: { s: { Q106544377: 5 }, d: '', l: 'Джон Уик 5' }, 541671: { s: {}, d: '2025-06-04', l: 'Балерина' } } };
+    m = c.M._merge({ cur: slim(part(541671, 'Балерина', '2025-06-04', { k: 's' })), coll: null, wd: jw, det: {}, today });
+    t('хронология: «Балерина» — ответвление к «Джону Уику 4» (не к невышедшему 5), линия — «Джон Уик», «Вы здесь» на ответвлении',
+        names(m, m.main) === 'Джон Уик > Джон Уик 2 > Джон Уик 4 > Джон Уик 5' && m.nodes[541671].kind === 'spin' && m.nodes[541671].at === 603692 && m.nodes[541671].here && m.nodes[1000].soon);
+    // связей нет — схемы нет (кнопки нет)
+    t('хронология: у фильма нет связанных фильмов — схемы нет', c.M._merge({ cur: slim(part(5, 'Один', '2020-01-01')), coll: { n: 'X', parts: [slim(part(5, 'Один', '2020-01-01'))] }, wd: { self: true, films: { 5: { s: {}, d: '', l: '' } } }, det: {}, today }) === null);
+    t('хронология: фильм без даты — «скоро» (выйдет)', c.M._merge({ cur: slim(part(5, 'А', '2020-01-01')), coll: { n: 'X', parts: [slim(part(5, 'А', '2020-01-01')), slim(part(6, 'Б', ''))] }, wd: null, det: {}, today }).nodes[6].soon);
+
+    // 5. Раскладка и пульт: две ветки у одного фильма — в соседних колонках; ←→ по линии, ↑↓ на ветки и обратно
+    const lm = { title: 'X', main: [1, 2, 3], story: [3, 1, 2], nodes: {
+        1: { id: 1, kind: 'main', at: 1 }, 2: { id: 2, kind: 'main', at: 2 }, 3: { id: 3, kind: 'main', at: 3 },
+        10: { id: 10, kind: 'pre', at: 1, d: '2001' }, 11: { id: 11, kind: 'pre', at: 1, d: '2002' }, 20: { id: 20, kind: 'spin', at: 2, d: '2003' } } };
+    const L1 = c.M._layout(lm, 'release'), cell = id => L1.cells.find(x => x.id === id);
+    t('хронология: раскладка — две ветки над фильмом 1 в колонках 0 и 1, фильм 2 сдвинут в колонку 2, ответвление под ним',
+        L1.cols === 4 && cell(1).col === 0 && cell(10).col === 0 && cell(11).col === 1 && cell(10).row === -1 && cell(2).col === 2 && cell(20).col === 2 && cell(20).row === 1 && cell(3).col === 3);
+    const L2 = c.M._layout(lm, 'story');
+    t('хронология: «По сюжету» — другой порядок линии, ветки едут со своим фильмом', L2.order.join() === '3,1,2' && L2.cells.find(x => x.id === 3).col === 0 && L2.cells.find(x => x.id === 10).col === 1);
+    const st = (from, dir) => { const r = c.M._step(L1, cell(from), dir); return r ? r.id : null; };
+    t('хронология: пульт — → по линии, ← назад, ↑ на приквел, ↓ с приквела на линию, ↓ на ответвление, ↓ дальше некуда',
+        st(1, 'right') === 2 && st(2, 'right') === 3 && st(3, 'right') === null && st(2, 'left') === 1 && st(1, 'up') === 10 && st(10, 'down') === 1 &&
+        st(11, 'down') === 1 && st(10, 'right') === 11 && st(2, 'down') === 20 && st(20, 'up') === 2 && st(20, 'down') === null && st(10, 'up') === null);
+    const big = { title: 'B', main: [], story: null, nodes: {} };
+    for (let i = 1; i <= 25; i++) { big.main.push(i); big.nodes[i] = { id: i, kind: 'main', at: i }; }
+    const LB = c.M._layout(big, 'release');
+    let cur = LB.cells[0], hops = 0;
+    for (let nx; (nx = c.M._step(LB, cur, 'right')); hops++) cur = nx;
+    t('хронология: длинная франшиза (25 фильмов) — вправо проходит до последнего', LB.cols === 25 && hops === 24 && cur.id === 25);
+
+    // 6. Просмотрено: «Просмотрено» в Lampa или таймлайн ≥ 85 % — ✓; начат — процент; нет — 0
+    c = mkChrono({ fav: { 1: { viewed: true } }, tl: { 2: 92, 3: 40 } });
+    t('хронология: ✓ — из «Просмотрено» и таймлайна Lampa; начатый — процент',
+        c.M._watched({ id: 1, t: 'A', o: 'A' }) === 'done' && c.M._watched({ id: 2, t: 'B', o: 'B' }) === 'done' && c.M._watched({ id: 3, t: 'C', o: 'C' }) === 40 && c.M._watched({ id: 4, t: 'D', o: 'D' }) === 0);
+    c = mkChrono({ lampa: { Favorite: { check() { throw new Error('x'); } }, Timeline: undefined } });
+    t('хронология: нет API просмотров (старая Lampa) — без ✓ и без ошибки', c.M._watched({ id: 1, t: 'A' }) === 0);
+
+    // 7. Проверка при открытии карточки: один запрос, ответ в кеше; сбой сети — без кнопки, без ошибки и без записи в кеш
+    const fastNet = mkNet({ coll: { 9485: { name: 'Форсаж (Коллекция)', parts: fastParts } }, wd: {} });
+    const fast5 = () => Object.assign(part(51497, 'Форсаж 5', '2011-04-20'), { belongs_to_collection: { id: 9485 } }, kw('car race'));
+    c = mkChrono({ net: fastNet });
+    let has = null;
+    c.M.probe(fast5(), v => { has = v; });
+    t('хронология: у фильма есть коллекция — один запрос (коллекция TMDB через адрес ядра Lampa), кнопка будет', has === true && c.reqs.length === 1 && /apitmdb\.cub\.red\/3\/collection\/9485/.test(c.reqs[0]));
+    c.M._mem(); has = null;
+    c.M.probe(fast5(), v => { has = v; });
+    t('хронология: повторное открытие карточки — из кеша localStorage, без запросов', has === true && c.reqs.length === 1);
+    c = mkChrono({ net: () => null });
+    let threw = false; has = null;
+    try { c.M.probe(part(603, 'Матрица', '1999-03-30'), v => { has = v; }); } catch (e) { threw = true; }
+    t('хронология: Wikidata и запасной адрес не ответили — кнопки нет, ошибки нет, в кеш не записано',
+        !threw && has === false && c.reqs.length === 2 && /query\.wikidata\.org/.test(c.reqs[0]) && /qlever\.dev/.test(c.reqs[1]) && !c.store.bs_chrono_cache);
+    c = mkChrono({ net: (u) => (/query\.wikidata/.test(u) ? null : sparqlJson([row(603, 'Q1', 1), row(604, 'Q1', 2)])) });
+    has = null; c.M.probe(part(603, 'Матрица', '1999-03-30'), v => { has = v; });
+    t('хронология: query.wikidata.org лежит — ответ с QLever, кнопка есть', has === true && c.reqs.length === 2);
+    c = mkChrono({ net: mkNet({ coll: { 77: { name: 'Одиночка', parts: [part(5, 'Один', '2020-01-01')] } } }) });
+    has = null; c.M.probe(Object.assign(part(5, 'Один', '2020-01-01'), { belongs_to_collection: { id: 77 } }), v => { has = v; });
+    t('хронология: коллекция из одного фильма — кнопки нет', has === false);
+    c = mkChrono({ net: fastNet }); has = null;
+    c.M.probe({ id: 1399, name: 'Игра престолов', first_air_date: '2011-04-17' }, v => { has = v; });
+    const hasTv = has; has = null;
+    c.M.probe(Object.assign(fast5(), { source: 'kp' }), v => { has = v; });
+    t('хронология: сериал и карточка не из TMDB — кнопки нет, запросов нет', hasTv === false && has === false && c.reqs.length === 0);
+    c = mkChrono({ net: (u) => (/api\.themoviedb\.org/.test(u) ? { name: 'Ф', parts: fastParts } : null) });
+    has = null; c.M.probe(fast5(), v => { has = v; });
+    t('хронология: прокси TMDB ядра лежит — коллекция с api.themoviedb.org (rule 16)', has === true && c.reqs.length === 2 && /api\.themoviedb\.org/.test(c.reqs[1]));
+    t('хронология: адреса TMDB — ядро, оригинал, на http ещё прокси byskaz; на https byskaz не берём',
+        mkChrono().M._tmdbUrls('collection/1').length === 3 && mkChrono({ https: true }).M._tmdbUrls('collection/1').every(u => !/byskaz/.test(u)));
+
+    // 8. Схема по нажатию: коллекция + Wikidata + ключевые слова; без сети — null без ошибки; готовая схема в кеше
+    const full = mkNet({ coll: { 9485: { name: 'Форсаж (Коллекция)', parts: fastParts } }, wd: {},
+        movie: { 384018: Object.assign(part(384018, 'Хоббс и Шоу', '2019-07-31'), kw('spin off')) } });
+    c = mkChrono({ net: full });
+    let model = 'none';
+    c.M.load(fast5(), v => { model = v; });
+    const n1 = c.reqs.length;
+    t('хронология: по нажатию — коллекция, Wikidata и ключевые слова частей; «Хоббс и Шоу» по слову «spin off» — ответвление',
+        !!model && model.nodes[384018].kind === 'spin' && model.main.indexOf(384018) < 0 && model.main.length === 6 && c.reqs.some(u => /qlever|wikidata/.test(u)));
+    c.M._mem(); model = 'none';
+    c.M.load(fast5(), v => { model = v; });
+    t('хронология: схема в кеше — второй раз без запросов', !!model && model.main.length === 6 && c.reqs.length === n1);
+    c = mkChrono({ net: () => null });
+    model = 'none'; threw = false;
+    try { c.M.load(fast5(), v => { model = v; }); } catch (e) { threw = true; }
+    t('хронология: сеть не отвечает — экран пишет «не удалось», без ошибки и без кеша', !threw && model === null && !c.store.bs_chrono_cache);
+    c = mkChrono({ net: mkNet({ coll: { 9485: { name: 'Форсаж', parts: fastParts } }, down: /wikidata|qlever/ }) });
+    model = null; c.M.load(fast5(), v => { model = v; });
+    t('хронология: Wikidata недоступна, коллекция есть — линия по коллекции; такую схему не кешируем (в следующий раз — с ответвлениями)',
+        !!model && model.main.length >= 6 && !/"m51497"/.test(c.store.bs_chrono_cache || ''));
+
+    // 9. Кеш: не больше 40 записей и 150 000 символов, срок 7 дней, битая запись не ломает
+    c = mkChrono();
+    for (let i = 0; i < 60; i++) c.M._cachePut('k' + i, { a: 'x'.repeat(100) }, 100000 + i * 1000);
+    const cache = JSON.parse(c.store.bs_chrono_cache);
+    t('хронология: кеш — не больше 40 записей, свежие остаются', Object.keys(cache).length === 40 && !!cache.k59 && !cache.k0);
+    c.M._cachePut('big', { a: 'y'.repeat(200000) });
+    t('хронология: запись больше предела — только в памяти, localStorage не раздувается', (c.store.bs_chrono_cache || '').length <= 150000 && c.M._cacheGet('big').a.length === 200000);
+    c = mkChrono({ store: { bs_chrono_cache: '{"m1":{"x":1,"v":{"a":1}},"m2":"мусор"}' } });
+    t('хронология: просроченная и битая записи — как нет', c.M._cacheGet('m1') === undefined && c.M._cacheGet('m2') === undefined);
+    c = mkChrono({ store: { bs_chrono_cache: '{не json' } });
+    t('хронология: битый JSON кеша — без ошибки', c.M._cacheGet('m1') === undefined);
+
+    // 10. Кнопка на карточке: после «Смотреть»; нет связей / выключена / сеть — кнопки нет
+    const fullEv = (cc, kids) => {
+        const root = new CEl('div'), cont = new CEl('div');
+        cont.className = 'full-start-new__buttons';
+        (kids || ['bs-watch full-start__button selector', 'button--play full-start__button selector', 'button--book full-start__button selector']).forEach(k => { const e = new CEl('div'); e.className = k; cont.appendChild(e); });
+        root.appendChild(cont); cc.body.appendChild(root);
+        const link = { items: [{ last: null }] };
+        return { ev: { type: 'complite', body: c$(root), link, data: { movie: fast5() } }, cont, link };
+    };
+    c = mkChrono({ net: fastNet });
+    c.M.start(); c.M.start();
+    t('хронология: запуск — экран, слушатель карточки и пункт настроек по одному разу; пункт включён по умолчанию',
+        c.calls.comp.join() === 'bs_chrono' && c.calls.follow.length === 1 && c.calls.follow[0][0] === 'full' && c.calls.settings.length === 1 &&
+        c.calls.settings[0].param.name === 'bs_chrono_btn' && c.calls.settings[0].param['default'] === true && c.calls.settings[0].component === 'bs_update');
+    let f = fullEv(c);
+    c.calls.follow[0][1](f.ev);
+    const kidsCls = () => f.cont.children.map(e => e.className.split(' ')[0]).join();
+    const btn = f.cont.children.find(e => /bs-chrono-btn/.test(e.className));
+    t('хронология: кнопка «Хронология» — сразу за «Смотреть», надпись текстом, выбирается пультом',
+        !!btn && kidsCls() === 'bs-watch,full-start__button,button--play,button--book' && btn.textContent === 'Хронология' && /selector/.test(btn.className));
+    c$(btn).trigger('hover:enter');
+    t('хронология: ОК — открывает экран «Хронология», фокус при возврате — на кнопке', c.calls.push.length === 1 && c.calls.push[0].component === 'bs_chrono' &&
+        c.calls.push[0].card.id === 51497 && f.link.items[0].last === btn);
+    c.calls.follow[0][1](f.ev);
+    t('хронология: повторное событие карточки — вторая кнопка не появляется', f.cont.children.filter(e => /bs-chrono-btn/.test(e.className)).length === 1);
+    c = mkChrono({ net: fastNet }); c.M.start();
+    f = fullEv(c, ['button--play full-start__button selector', 'button--book full-start__button selector']);
+    c.calls.follow[0][1](f.ev);
+    const late = new CEl('div'); late.className = 'bs-watch full-start__button selector'; c$(f.cont).prepend(late);
+    c.flush();
+    t('хронология: «Смотреть» Sunic Apps появилась позже — кнопка переезжает сразу за неё', kidsCls() === 'bs-watch,full-start__button,button--play,button--book');
+    c = mkChrono({ net: () => null }); c.M.start();
+    f = fullEv(c); threw = false;
+    try { c.calls.follow[0][1](f.ev); } catch (e) { threw = true; }
+    t('хронология: сеть не ответила — кнопки нет, ошибки нет', !threw && kidsCls() === 'bs-watch,button--play,button--book');
+    c = mkChrono({ net: fastNet, store: { bs_chrono_btn: 'false' } }); c.M.start();
+    f = fullEv(c); c.calls.follow[0][1](f.ev);
+    t('хронология: кнопка выключена в настройках — ни кнопки, ни запросов', kidsCls() === 'bs-watch,button--play,button--book' && c.reqs.length === 0);
+    c.calls.follow[0][1]({ type: 'start', body: f.ev.body, data: f.ev.data });
+    t('хронология: событие не «complite» — ничего', c.reqs.length === 0);
+
+    // 11. Тексты TMDB / Wikidata — только textContent: innerHTML только для своего значка и очистки; без blur
+    const SRCC = fs.readFileSync(path.join(SRC, 'bschrono.js'), 'utf8');
+    const inner = SRCC.match(/\.innerHTML\s*=\s*[^;]+;/g) || [];
+    t('хронология: innerHTML — только свой значок и очистка (данные — textContent)', inner.length > 0 && inner.every(s => /=\s*(ICON|'')\s*;/.test(s)));
+    t('хронология: без blur и backdrop-filter; анимации — только transform и opacity',
+        !/filter\s*:\s*blur|backdrop-filter/.test(SRCC) && (SRCC.match(/tr\('transition', '[^']+'\)/g) || []).every(s => /'(transform|opacity) /.test(s)));
+}
+/* ---- loader.js / update.js: «Хронология» зарегистрирована ---- */
+{
+    const L = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), U = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');
+    const lay = L.slice(L.indexOf('var BS_SETTINGS_LAYOUT'), L.indexOf('var BS_SETTINGS_HIDDEN'));
+    const local = (U.match(/var LOCAL = \[([^\]]*)\]/) || [])[1] || '';
+    t('хронология: bschrono.js в update.js — после bsstyle.js, до loader.js', local.indexOf("'bschrono.js'") > local.indexOf("'bsstyle.js'") && local.indexOf("'bschrono.js'") < local.indexOf("'loader.js'"));
+    t('хронология: loader.js запускает BSChrono (вид строки — для Android) после BSStyle', /\['BS chrono', function \(\) \{ BSChrono\.start\(\); \}\]/.test(L) && L.indexOf('BSChrono.start()') > L.indexOf('BSStyle.start()'));
+    t('хронология: пункт «Кнопка «Хронология»» в «Sunic Apps → Интерфейс» после «Смотреть»', /'bs_watch_btn', 'bs_chrono_btn'/.test(lay) && /\['bs_iface', \[[^\]]*'bs_chrono_btn'/.test(lay));
 }
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
