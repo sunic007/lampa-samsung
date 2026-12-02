@@ -108,6 +108,14 @@ var BSStream = (function () {
 
     /* ---------- включить / выключить ---------- */
 
+    // жёстко заданные цвета значков (fill / stroke в разметке плагинов) → цвет плашки; sel — состояние кнопки
+    var HARD_DARK = ['#000', '#000000', 'black', '#111', '#222', '#333'], HARD_LIGHT = ['#fff', '#FFF', '#ffffff', '#FFFFFF', 'white'];
+    function hard(list, sel, color) {
+        var f = [], st = [], i, pre = 'body.bs-stream .bs-sf .full-start__button' + sel + ' svg ';
+        for (i = 0; i < list.length; i++) { f.push(pre + '[fill="' + list[i] + '"]'); st.push(pre + '[stroke="' + list[i] + '"]'); }
+        return f.join(',') + '{fill:' + color + '}' + st.join(',') + '{stroke:' + color + '}';
+    }
+
     function addCss() {
         var old = document.getElementById(CSS_ID);
         if (old && old.getAttribute('data-accent') === accent()) return;
@@ -1798,14 +1806,31 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start__button.button--play>span{display:none}',
             'body.bs-stream .bs-sf .full-start__button.button--play:after{content:"Источник и озвучка";margin-left:.55em}',
             'body.bs-stream .bs-sf .full-start__button.button--book>span,body.bs-stream .bs-sf .full-start__button.button--reaction>span,body.bs-stream .bs-sf .full-start__button.button--subscribe>span{display:none}',
-            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:50%;background:rgba(0,0,0,.4);border:.12em solid #B3B3B3;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
+            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:50%;border:.12em solid #B3B3B3;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
             // главная кнопка всегда с подписью «Смотреть» (Lampa прячет подписи кнопок без фокуса — оставался один значок Z / Skaz)
             // («Смотреть» Sunic Apps — bs-watch; кнопку, которую человек закрепил первой в Lampa — button--priority без bs-watch,
             // например «Торренты», — не переименовываем: её подпись видна всегда)
             'body.bs-stream .bs-sf .full-start__button.bs-watch>span{display:none}',
             'body.bs-stream .bs-sf .full-start__button.bs-watch:after{content:"Смотреть";margin-left:.55em;white-space:nowrap}',
             'body.bs-stream .bs-sf .full-start__button.button--priority:not(.bs-watch)>span{display:inline;margin-left:.55em;white-space:nowrap}',
-            '.bs-sf-btn--on{border-color:' + A + '!important;color:' + A + '}',
+            // Кнопки карточки (владелец 2026-12-02: «Избранное» тёмное, значка не видно). Одна схема на все кнопки — свои, ядра
+            // и плагинов (.full-start__button, любые .button--* / .view--*): без фокуса полупрозрачная тёмная плашка и БЕЛЫЕ значок
+            // и подпись, в фокусе БЕЛАЯ плашка и ЧЁРНЫЕ значок и подпись; значки рисуются цветом текста (currentColor).
+            // Круглая рамка не перебивает фон фокуса (раньше правило круглых кнопок шло позже фокуса и красило «Избранное»,
+            // «Реакции», «⋯» тёмным и в фокусе). Контраст значка и подписи не меньше 4.5:1 в любом состоянии: WCAG 2.1
+            // https://www.w3.org/TR/WCAG21/#contrast-minimum и https://www.w3.org/TR/WCAG21/#non-text-contrast; фокус не одним
+            // цветом, а сменой плашки и кольцом: https://www.w3.org/TR/WCAG21/#focus-visible, tvOS HIG
+            // https://developer.apple.com/design/human-interface-guidelines/focus-and-selection
+            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus{border-color:#fff}',
+            'body.bs-stream .bs-sf .full-start__button svg,.bs-sf-btn svg{color:inherit}',
+            // жёстко заданные цвета значков плагинов (fill/stroke в разметке): тёмный на тёмной плашке и белый на белой не видны —
+            // перекрашиваем только такие значения (цветные логотипы и главную кнопку не трогаем)
+            hard(HARD_DARK, ':not(.focus):not(.bs-watch):not(.button--priority)', '#fff'),
+            hard(HARD_LIGHT, '.focus:not(.bs-watch):not(.button--priority)', '#000'),
+            // включено («Избранное», «Нравится»): значок закрашен, у «Нравится» ещё и точка цвета акцента — и без фокуса, и в фокусе
+            '.bs-sf-btn--on{position:relative}',
+            '.bs-sf-btn--on svg path{fill:currentColor}',
+            '.bs-sf-btn--on:after{content:"";position:absolute;top:-.05em;right:-.05em;width:.6em;height:.6em;border-radius:50%;background:' + A + ';border:.1em solid #fff;box-sizing:border-box}',
             'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',
             // «Похожее»: ряд кадров 16:9 внизу первого экрана (220×124 при 1280×720)

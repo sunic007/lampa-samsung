@@ -1247,7 +1247,7 @@ async function streamButtons(width) {
         const fav = on => page.evaluate(async on => {
             const a = Lampa.Activity.active() || {}, m = a.card || a.movie;
             if (!m) return false;
-            ['book', 'like'].forEach(t => { try { const has = !!Lampa.Favorite.check(m)[t]; if (has !== on) { if (t === 'book') (on ? Lampa.Favorite.add('book', m) : Lampa.Favorite.remove('book', m)); else Lampa.Favorite.toggle('like', m); } } catch (e) {} });
+            ['book', 'like'].forEach(t => { try { const has = !!Lampa.Favorite.check(m)[t]; if (has !== on) { if (t === 'book') (on ? Lampa.Favorite.add('book', m) : Lampa.Favorite.remove('book', m)); else { const b = document.querySelector('.activity--active .bs-sf-like'); if (b) $(b).trigger('hover:enter'); else Lampa.Favorite.toggle('like', m); } } } catch (e) {} });
             await new Promise(r => setTimeout(r, 600));
             return true;
         }, on);
@@ -1258,7 +1258,7 @@ async function streamButtons(width) {
         const part = async (idx, kind) => {
             const hide = kind === 'icon' ? SEL + '>svg,' + SEL + '>img{visibility:hidden!important}' : SEL + '>span{visibility:hidden!important}' + SEL + ':after{color:transparent!important;text-shadow:none!important}';
             const r = await page.evaluate(([i, SEL]) => { const el = [...document.querySelectorAll(SEL)].filter(x => x.offsetParent)[i]; const q = el.getBoundingClientRect();
-                const has = { svg: !!el.querySelector(':scope>svg,:scope>img'), span: [...el.querySelectorAll(':scope>span')].some(s => s.offsetParent && s.textContent.trim()), after: (getComputedStyle(el, '::after').content || 'none') !== 'none' && getComputedStyle(el, '::after').content !== 'normal' };
+                const has = { svg: !!el.querySelector(':scope>svg,:scope>img'), span: [...el.querySelectorAll(':scope>span')].some(s => s.offsetParent && s.textContent.trim()), after: ['none', 'normal', '""', ''].indexOf(getComputedStyle(el, '::after').content) < 0 };
                 return { x: Math.max(0, q.left), y: Math.max(0, q.top), w: Math.min(innerWidth - Math.max(0, q.left), q.width), h: Math.min(innerHeight - Math.max(0, q.top), q.height), has,
                     cls: String(el.className).replace(/selector|full-start__button|bs-sf-btn(?!--)|focus/g, '').replace(/\s+/g, ' ').trim().slice(0, 60), text: (el.textContent || '').trim().slice(0, 20) }; }, [idx, SEL]);
             if (kind === 'icon' ? !r.has.svg : !(r.has.span || r.has.after)) return { r, c: null };
