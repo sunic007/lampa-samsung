@@ -1033,7 +1033,12 @@ async function chronoCheck(style, width) {
         const a = document.querySelector('.activity--active'), nodes = [...a.querySelectorAll('.bs-chr__node')], R = e => e.getBoundingClientRect();
         const o = { n: nodes.length, here: a.querySelectorAll('.bs-chr__node--here').length, modes: a.querySelectorAll('.bs-chr__mode').length,
             title: (a.querySelector('.bs-chr__title') || {}).textContent || '', legend: (a.querySelector('.bs-chr__legend') || {}).textContent || '',
-            pre: a.querySelectorAll('.bs-chr__node--pre').length, spin: a.querySelectorAll('.bs-chr__node--spin').length, outV: [], overlap: [], headHit: 0, legHit: 0 };
+            pre: a.querySelectorAll('.bs-chr__node--pre').length, spin: a.querySelectorAll('.bs-chr__node--spin').length, outV: [], overlap: [], headHit: 0, legHit: 0,
+            // самый мелкий текст и названия фильмов (px) — читаемость с дивана (QA9: подписи 9–15 px)
+            minText: Math.min.apply(null, [...a.querySelectorAll('.bs-chr__tag, .bs-chr__sub, .bs-chr__legend, .bs-chr__kick, .bs-chr__info, .bs-chr__mode')]
+                .filter(e => e.offsetParent).map(e => parseFloat(getComputedStyle(e).fontSize))),
+            minName: Math.min.apply(null, [...a.querySelectorAll('.bs-chr__name')].map(e => parseFloat(getComputedStyle(e).fontSize))),
+            head: getComputedStyle(document.querySelector('.head')).display };
         const head = R(a.querySelector('.bs-chr__head')), leg = R(a.querySelector('.bs-chr__legend'));
         nodes.forEach((e, i) => {
             const r = R(e);
@@ -1087,6 +1092,10 @@ async function chronoCheck(style, width) {
         if (g.overlap.length) fail(name + ': узлы наезжают друг на друга: ' + g.overlap.slice(0, 5).join(', '));
         if (g.headHit || g.legHit) fail(name + ': узлы под шапкой (' + g.headHit + ') или легендой (' + g.legHit + ')');
         if (!o.vis) fail(name + ': «Вы здесь» не виден целиком');
+        const k = height / 1080;
+        if (g.minText < 19.5 * k) fail(name + ': мелкий текст ' + g.minText.toFixed(1) + ' px (нужно ≥ ' + (20 * k).toFixed(1) + ')');
+        if (g.minName < 23.5 * k) fail(name + ': названия фильмов ' + g.minName.toFixed(1) + ' px (нужно ≥ ' + (24 * k).toFixed(1) + ')');
+        if (style === 'stream' && g.head !== 'none') fail(name + ': в «Стриме» на экране «Хронологии» видна шапка Lampa');
         await shot('screen');
         const here = o.id;
         o = await key('ArrowRight');

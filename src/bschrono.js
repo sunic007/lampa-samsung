@@ -489,22 +489,29 @@ var BSChrono = (function () {
      * row: -1 над линией, 0 линия, 1 под линией.
      */
     function layout(model, mode) {
-        var order = mode === 'story' && model.story ? model.story : model.main, cells = [], col = 0;
-        var up = {}, down = {};
+        var order = mode === 'story' && model.story ? model.story : model.main, cells = [], cols = order.length;
+        var by = { '-1': {}, '1': {} };
         Object.keys(model.nodes).forEach(function (id) {
             var n = model.nodes[id];
             if (n.kind === 'main') return;
-            var m = n.kind === 'pre' ? up : down;
+            var m = by[n.kind === 'pre' ? '-1' : '1'];
             (m[n.at] || (m[n.at] = [])).push(n);
         });
-        order.forEach(function (id) {
-            var u = (up[id] || []).sort(byDate), d = (down[id] || []).sort(byDate), w = Math.max(1, u.length, d.length), j;
-            cells.push({ id: id, col: col, row: 0 });
-            for (j = 0; j < u.length; j++) cells.push({ id: u[j].id, col: col + j, row: -1 });
-            for (j = 0; j < d.length; j++) cells.push({ id: d[j].id, col: col + j, row: 1 });
-            col += w;
+        order.forEach(function (id, i) { cells.push({ id: id, col: i, row: 0 }); });
+        // ветки — в своём ряду над / под линией, у своего фильма; занято — правее. Колонок линии не занимают:
+        // линия идёт без пропусков, а ряд веток может уйти правее конца линии
+        [-1, 1].forEach(function (row) {
+            var last = -1, m = by[String(row)];
+            order.forEach(function (id, i) {
+                (m[id] || []).sort(byDate).forEach(function (n) {
+                    var col = Math.max(i, last + 1);
+                    last = col;
+                    cells.push({ id: n.id, col: col, row: row, at: i });
+                    if (col + 1 > cols) cols = col + 1;
+                });
+            });
         });
-        return { cols: col, order: order, cells: cells };
+        return { cols: cols, order: order, cells: cells };
     }
 
     /** Куда идёт фокус пультом: from — {id,row,col}; dir — 'left'|'right'|'up'|'down'. null — некуда (дальше шапка). */
@@ -522,6 +529,7 @@ var BSChrono = (function () {
         }
         var want = dir === 'up' ? from.row - 1 : from.row + 1;
         if (want < -1 || want > 1) return null;
+        if (want === 0 && from.at !== undefined) for (i = 0; i < c.length; i++) if (c[i].row === 0 && c[i].col === from.at) return c[i];   // с ветки — к своему фильму
         for (i = 0; i < c.length; i++) {
             if (c[i].row !== want) continue;
             var dd = Math.abs(c[i].col - from.col);
@@ -658,6 +666,19 @@ var BSChrono = (function () {
 
     /* ---------- экран «Хронология» ---------- */
 
+    /** Общее начало названий фильмов линии до последнего «:» / «.» / «–» с пробелом («Звёздные войны:»); '' — нет. */
+    function commonPrefix(t) {
+        var p = t[0] || '', i, j, k = -1;
+        if (t.length < 2) return '';
+        for (i = 1; i < t.length; i++) while (p && t[i].indexOf(p) !== 0) p = p.slice(0, -1);
+        for (j = 2; j < p.length; j++) if (/[:.–—-]/.test(p.charAt(j)) && t[0].charAt(j + 1) === ' ') k = j;
+        if (k < 2) return '';
+        p = t[0].slice(0, k + 1);
+        for (i = 0; i < t.length; i++) if (!t[i].slice(p.length).replace(/^\s+/, '')) return '';
+        return p;
+    }
+
+
     function div(cls, parent, text) {
         var d = document.createElement('div');
         if (cls) d.className = cls;
@@ -668,12 +689,16 @@ var BSChrono = (function () {
     function img(path, size) { try { return path ? Lampa.Api.img(path, size) : ''; } catch (e) { return ''; } }
     function year(d) { return String(d || '').slice(0, 4); }
 
-    var PITCH = 11.4, NODE_W = 9.2, HERE_W = 10.8, ROW = 12.6;      // em
+    /* Размеры (em от шрифта экрана). Шрифт экрана — BASE_PX при высоте 1080 (22 px; 1280×720 — 14,7 px), не меньше
+     * MIN_SCALE от него: самый мелкий текст (.91em) — 20 px на 1920×1080 и 13–14 px на 1280×720, названия (1.1em) — 24 px.
+     * Чтобы три ряда помещались по высоте без уменьшения текста: ветки — компактные (низкий кадр, название в одну
+     * строку), линия — кадр 16:9 и название в две строки; полное название фильма в фокусе — в строке внизу. */
+    var BASE_PX = 22, MIN_SCALE = 0.9, PITCH = 11.8, NODE_W = 10, HERE_W = 11, MAIN_H = 11.4, HERE_UP = 0.6, BR_H = 6.8, GAP = 1.6;
 
     function Screen(object) {
         var self = this, card = object.card || {}, html = div('bs-chr layer--wheight'), dead = false, model = null, mode = 'story';
         var head = div('bs-chr__head', html), kick = div('bs-chr__kick', head, 'Хронология · как связаны фильмы'), h1 = div('bs-chr__title', head, card.title || '');
-        var tog = div('bs-chr__toggle', html), map = div('bs-chr__map', html), track = div('bs-chr__track', map), legend = div('bs-chr__legend', html);
+        var tog = div('bs-chr__toggle', html), map = div('bs-chr__map', html), track = div('bs-chr__track', map), info = div('bs-chr__info', html), legend = div('bs-chr__legend', html);
         var msg = div('bs-chr__msg', map, 'Загрузка…'), lay = null, cellEls = {}, focus = null, shift = 0, btns = [];
         kick.setAttribute('aria-hidden', 'true');
         this.create = function () {
@@ -740,37 +765,57 @@ var BSChrono = (function () {
             hint.textContent = 'ОК — открыть фильм · ←→ — по линии' + (kinds.pre || kinds.spin ? ' · ↑↓ — ответвления' : '');
             legend.appendChild(hint);
         }
+        /** Общее начало названий линии («Звёздные войны: …») — на узлах без него; полностью — в строке внизу. */
+        function prefix() { return commonPrefix((lay ? lay.order : []).map(function (id) { return String(model.nodes[id].t || ''); })); }
+        function short(n, pre) {
+            var t = String(n.t || n.o || '');
+            return pre && t.indexOf(pre) === 0 && t.length > pre.length + 1 ? t.slice(pre.length).replace(/^\s+/, '') : t;
+        }
         function draw() {
             lay = layout(model, mode);
             track.innerHTML = '';
             cellEls = {};
-            var hasUp = false, hasDown = false;
+            var hasUp = false, hasDown = false, pre = prefix();
             lay.cells.forEach(function (c) { if (c.row < 0) hasUp = true; if (c.row > 0) hasDown = true; });
-            var top0 = hasUp ? ROW : 0, nodeH = 9.4;
-            track.style.height = (top0 + (hasDown ? ROW : 0) + nodeH + 1) + 'em';
+            var top0 = hasUp ? BR_H + GAP + HERE_UP : HERE_UP, downTop = top0 + MAIN_H + GAP;
+            track.style.height = (downTop + (hasDown ? BR_H : -GAP) + 0.6) + 'em';
             track.style.width = (lay.cols * PITCH + 3) + 'em';
-            var x0 = 1.2, lineY = top0 + 2.9;
-            // линия со стрелкой
+            var x0 = 1.2, lineY = top0 + 2.8, len = Math.max(1, (lay.order.length - 1) * PITCH + NODE_W + 0.8);
+            // линия со стрелкой — по фильмам линии (ветки правее её конца — без линии)
             var ln = div('bs-chr__line', track);
             ln.style.left = x0 + 'em';
             ln.style.top = lineY + 'em';
-            ln.style.width = Math.max(1, (lay.cols - 1) * PITCH + NODE_W + 0.8) + 'em';
+            ln.style.width = len + 'em';
             var ar = div('bs-chr__arrow', track);
-            ar.style.left = (x0 + Math.max(1, (lay.cols - 1) * PITCH + NODE_W + 0.8)) + 'em';
+            ar.style.left = (x0 + len) + 'em';
             ar.style.top = (lineY - 0.5) + 'em';
+            var dashv = function (x, y1, y2, color) {
+                var d = div('bs-chr__dash', track);
+                d.style.left = x + 'em';
+                d.style.top = Math.min(y1, y2) + 'em';
+                d.style.height = Math.abs(y2 - y1) + 'em';
+                d.style.borderLeftColor = color;
+            };
+            var dashh = function (x1, x2, y, color) {
+                var d = div('bs-chr__dashh', track);
+                d.style.left = Math.min(x1, x2) + 'em';
+                d.style.top = y + 'em';
+                d.style.width = Math.abs(x2 - x1) + 'em';
+                d.style.borderTopColor = color;
+            };
             lay.cells.forEach(function (c) {
                 var n = model.nodes[c.id], x = x0 + 0.4 + c.col * PITCH, here = isHere(n), soon = isSoon(n), w = here ? HERE_W : NODE_W;
                 if (c.row !== 0) {
-                    var dash = div('bs-chr__dash', track);
-                    dash.style.left = (x + NODE_W / 2) + 'em';
-                    dash.style.borderLeftColor = n.kind === 'pre' ? COLORS.pre : COLORS.spin;
-                    if (c.row < 0) { dash.style.top = 8.2 + 'em'; dash.style.height = (lineY - 8.2) + 'em'; }
-                    else { dash.style.top = (lineY + 0.2) + 'em'; dash.style.height = (top0 + ROW - lineY - 0.2) + 'em'; }
+                    // пунктир от своего фильма линии; ветка сдвинута правее — коленом
+                    var color = n.kind === 'pre' ? COLORS.pre : COLORS.spin, ax = x0 + 0.4 + c.at * PITCH + NODE_W / 2, bx = x + NODE_W / 2;
+                    var near = c.row < 0 ? top0 - HERE_UP : top0 + MAIN_H, far = c.row < 0 ? BR_H : downTop, mid = (near + far) / 2;
+                    if (ax === bx) dashv(bx, near, far, color);
+                    else { dashv(ax, near, mid, color); dashh(ax, bx, mid, color); dashv(bx, mid, far, color); }
                 }
                 var el = div('bs-chr__node selector' + (here ? ' bs-chr__node--here' : '') + (soon ? ' bs-chr__node--soon' : '') +
-                    (c.row ? ' bs-chr__node--' + n.kind : ''), track);
+                    (c.row ? ' bs-chr__node--br bs-chr__node--' + n.kind : ''), track);
                 el.style.left = (x - (w - NODE_W) / 2) + 'em';
-                el.style.top = (c.row < 0 ? 0 : c.row > 0 ? top0 + ROW : top0 - (here ? 0.7 : 0)) + 'em';
+                el.style.top = (c.row < 0 ? 0 : c.row > 0 ? downTop : top0 - (here ? HERE_UP : 0)) + 'em';
                 el.setAttribute('data-id', n.id);
                 var th = div('bs-chr__thumb', el);
                 div('bs-chr__ph', th, n.t || '');
@@ -779,14 +824,20 @@ var BSChrono = (function () {
                 else if (wv > 0) { var bar = div('bs-chr__bar', th), f = div('', bar); f.style.width = Math.min(100, wv) + '%'; }
                 var tx = div('bs-chr__text', el), num = lay.order.indexOf(n.id) + 1;
                 var tag = n.kind === 'pre' && c.row ? 'Приквел' : n.kind === 'spin' && c.row ? 'Ответвление' : 'Часть ' + num;
-                var tg = div('bs-chr__tag', tx, here ? 'Вы здесь · ' + tag : tag);
+                var when = soon ? (year(n.d) ? 'выйдет в ' + year(n.d) : 'скоро') : year(n.d);
+                var tg = div('bs-chr__tag', tx, (here ? 'Вы здесь · ' + tag : tag) + (c.row && when ? ' · ' + when : ''));
                 if (here) tg.style.color = COLORS.here; else if (c.row) tg.style.color = COLORS[n.kind];
-                div('bs-chr__name', tx, n.t || n.o || '');
-                div('bs-chr__sub', tx, soon ? (year(n.d) ? 'выйдет в ' + year(n.d) : 'скоро') : year(n.d));
-                cellEls[n.id] = { el: el, cell: c, th: th, n: n, im: null };
-                $(el).on('hover:focus', function () { focus = c; follow(); })
+                div('bs-chr__name', tx, c.row ? String(n.t || n.o || '') : short(n, pre));
+                if (!c.row) div('bs-chr__sub', tx, when);
+                cellEls[n.id] = { el: el, cell: c, th: th, n: n, im: null, tag: here ? 'Вы здесь · ' + tag : tag, when: when };
+                $(el).on('hover:focus', function () { focus = c; follow(); details(); })
                     .on('hover:enter', function () { openFilm(n); });
             });
+        }
+        /** Строка внизу: полное название фильма в фокусе, год, место в истории. */
+        function details() {
+            var ce = focus && cellEls[focus.id];
+            info.textContent = ce ? [String(ce.n.t || ce.n.o || ''), ce.when, ce.tag].filter(Boolean).join(' · ') : '';
         }
         /** Фокус всегда виден: дорожка сдвигается по горизонтали (только transform). */
         function follow() {
@@ -832,17 +883,15 @@ var BSChrono = (function () {
             var c = hereCell();
             return c && cellEls[c.id] ? cellEls[c.id].el : false;
         }
-        /** Всё по высоте на экране: схема выше места — уменьшаем шрифт экрана (шапка и легенда тоже, место растёт —
-         *  поэтому пара повторов), потом ставим схему посередине по высоте. */
+        /** Шрифт экрана — от высоты окна (BASE_PX при 1080), схема выше места — чуть мельче, но не ниже MIN_SCALE
+         *  (иначе подписи на ТВ не прочесть); потом — посередине по высоте. */
         function fit() {
             try {
-                html.style.fontSize = '';
+                var h = window.innerHeight || 720, base = BASE_PX * h / 1080;
+                html.style.fontSize = base.toFixed(2) + 'px';
                 track.style.top = '0px';
-                for (var k = 0; k < 3; k++) {
-                    var mh = map.offsetHeight, th = track.offsetHeight, em = parseFloat(getComputedStyle(html).fontSize) || 16;
-                    if (!mh || !th || th <= mh) break;
-                    html.style.fontSize = (em * mh / th * 0.98).toFixed(2) + 'px';
-                }
+                var mh = map.offsetHeight, th = track.offsetHeight;
+                if (mh && th > mh) html.style.fontSize = (base * Math.max(MIN_SCALE, mh / th)).toFixed(2) + 'px';
                 track.style.top = Math.max(0, Math.round((map.offsetHeight - track.offsetHeight) / 2)) + 'px';
             } catch (e) {}
         }
@@ -856,6 +905,7 @@ var BSChrono = (function () {
                 C.collectionSet(html);
                 C.collectionFocus(el || target(), html);
                 follow();
+                details();
             } catch (e) {}
         }
         function openFilm(n) {
@@ -914,40 +964,44 @@ var BSChrono = (function () {
     function css() {
         var tr = function (p, v) { return '-webkit-' + p + ':' + v + ';' + p + ':' + v; };
         return [
-            '.bs-chr{position:relative;overflow:hidden;background:#0B0B0C;color:#fff}',
-            '.bs-chr__head{position:absolute;left:3.2em;top:1.4em;right:20em}',
-            '.bs-chr__kick{font-size:.8em;font-weight:800;letter-spacing:.15em;color:#9A9A9A;text-transform:uppercase}',
-            '.bs-chr__title{margin-top:.25em;font-size:2.1em;font-weight:800;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-            '.bs-chr__toggle{position:absolute;right:3.2em;top:2.2em;white-space:nowrap}',
-            '.bs-chr__mode{display:inline-block;margin-left:.5em;padding:.55em 1em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#DDD;font-size:.95em;font-weight:600;' + tr('transition', 'transform .15s') + '}',
+            '.bs-chr{position:relative;overflow:hidden;background:#0B0B0C;color:#fff;font-size:' + BASE_PX + 'px}',
+            '.bs-chr__head{position:absolute;left:2.6em;top:1em;right:18em}',
+            '.bs-chr__kick{font-size:.91em;font-weight:800;letter-spacing:.12em;color:#9A9A9A;text-transform:uppercase}',
+            '.bs-chr__title{margin-top:.15em;font-size:1.8em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-chr__toggle{position:absolute;right:2.6em;top:1.5em;white-space:nowrap}',
+            '.bs-chr__mode{display:inline-block;margin-left:.5em;padding:.45em 1em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#DDD;font-size:1em;font-weight:600;' + tr('transition', 'transform .15s') + '}',
             '.bs-chr__mode--on{background:#fff;color:#000;font-weight:800}',
             '.bs-chr__mode.focus{box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .3em #fff;' + tr('transform', 'scale(1.06)') + '}',
-            '.bs-chr__map{position:absolute;left:0;right:0;top:6.4em;bottom:4.2em;overflow:hidden}',
-            '.bs-chr__track{position:absolute;left:2em;top:0;' + tr('transition', 'transform .25s ease-out') + '}',
-            '.bs-chr__msg{position:absolute;left:3.2em;top:2em;color:#BDBDBD;font-size:1.2em}',
-            '.bs-chr__track .bs-chr__msg{display:none}',
+            '.bs-chr__map{position:absolute;left:0;right:0;top:5em;bottom:4.6em;overflow:hidden}',
+            '.bs-chr__track{position:absolute;left:1.4em;top:0;' + tr('transition', 'transform .25s ease-out') + '}',
+            '.bs-chr__msg{position:absolute;left:2.6em;top:2em;color:#BDBDBD;font-size:1.1em}',
             '.bs-chr__line{position:absolute;height:.22em;background:#444}',
             '.bs-chr__arrow{position:absolute;width:0;height:0;border-top:.6em solid transparent;border-bottom:.6em solid transparent;border-left:.9em solid #444;margin-top:-.1em}',
-            '.bs-chr__dash{position:absolute;z-index:0;width:0;border-left:.17em dashed #7AA7FF}',
+            '.bs-chr__dash{position:absolute;z-index:0;width:0;border-left:.15em dashed #7AA7FF}',
+            '.bs-chr__dashh{position:absolute;z-index:0;height:0;border-top:.15em dashed #7AA7FF}',
             '.bs-chr__node{position:absolute;z-index:1;width:' + NODE_W + 'em;border-radius:.45em;overflow:hidden;background:#1C1C1C;' + tr('transition', 'transform .15s') + '}',
-            '.bs-chr__node--here{width:' + HERE_W + 'em;box-shadow:0 0 0 .17em #0B0B0C,0 0 0 .34em #fff}',
+            '.bs-chr__node--here{width:' + HERE_W + 'em;box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .3em #fff}',
             '.bs-chr__node--soon{opacity:.6}',
-            '.bs-chr__node.focus{opacity:1;box-shadow:0 0 0 .17em #0B0B0C,0 0 0 .4em #fff;' + tr('transform', 'scale(1.07)') + ';z-index:2}',
-            '.bs-chr__thumb{position:relative;height:5.1em;background:#2A2A2A;overflow:hidden}',
-            '.bs-chr__node--here .bs-chr__thumb{height:6em}',
-            '.bs-chr__ph{position:absolute;left:.6em;right:.6em;top:.5em;color:#777;font-size:.8em;font-weight:700;line-height:1.2;overflow:hidden;max-height:3.6em}',
+            '.bs-chr__node.focus{opacity:1;box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .36em #fff;' + tr('transform', 'scale(1.06)') + ';z-index:2}',
+            '.bs-chr__thumb{position:relative;height:5.6em;background:#2A2A2A;overflow:hidden}',
+            '.bs-chr__node--here .bs-chr__thumb{height:6.2em}',
+            '.bs-chr__node--br .bs-chr__thumb{height:3.4em}',
+            '.bs-chr__ph{position:absolute;left:.5em;right:.5em;top:.4em;color:#888;font-size:.91em;font-weight:700;line-height:1.2;overflow:hidden;max-height:2.4em}',
+            '.bs-chr__node--br .bs-chr__ph{max-height:1.2em;white-space:nowrap;text-overflow:ellipsis}',
             '.bs-chr__img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;' + tr('transition', 'opacity .2s') + '}',
             '.bs-chr__img--on{opacity:1}',
             '.bs-chr__node--done .bs-chr__img--on{opacity:.65}',
-            '.bs-chr__check{position:absolute;left:.45em;bottom:.45em;width:1.3em;height:1.3em;line-height:1.3em;text-align:center;border-radius:50%;background:#46D369;color:#000;font-size:.8em;font-weight:800}',
+            '.bs-chr__check{position:absolute;left:.35em;bottom:.35em;width:1.3em;height:1.3em;line-height:1.3em;text-align:center;border-radius:50%;background:#46D369;color:#000;font-size:.91em;font-weight:800}',
             '.bs-chr__bar{position:absolute;left:0;right:0;bottom:0;height:.25em;background:rgba(255,255,255,.25)}',
             '.bs-chr__bar>div{height:100%;background:' + COLORS.here + '}',
-            '.bs-chr__text{padding:.45em .6em .55em}',
-            '.bs-chr__tag{font-size:.66em;font-weight:800;letter-spacing:.08em;color:#9A9A9A;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-            '.bs-chr__name{margin-top:.15em;font-size:.9em;font-weight:800;line-height:1.2;height:2.4em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
-            '.bs-chr__sub{margin-top:.15em;font-size:.72em;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-            '.bs-chr__legend{position:absolute;left:3.2em;right:3.2em;bottom:1.3em;font-size:.85em;color:#C8C8C8;white-space:nowrap;overflow:hidden}',
-            '.bs-chr__lg{display:inline-block;margin-right:1.8em;vertical-align:middle}',
+            '.bs-chr__text{padding:.35em .5em .4em}',
+            '.bs-chr__tag{font-size:.91em;line-height:1.2;font-weight:800;color:#9A9A9A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-chr__name{font-size:1.1em;font-weight:800;line-height:1.15;height:2.3em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
+            '.bs-chr__node--br .bs-chr__name{height:1.15em;display:block;white-space:nowrap;text-overflow:ellipsis}',
+            '.bs-chr__sub{font-size:.91em;line-height:1.2;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-chr__info{position:absolute;left:2.6em;right:2.6em;bottom:2.4em;font-size:1.1em;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-chr__legend{position:absolute;left:2.6em;right:2.6em;bottom:.8em;font-size:.91em;color:#C8C8C8;white-space:nowrap;overflow:hidden}',
+            '.bs-chr__lg{display:inline-block;margin-right:1.6em;vertical-align:middle}',
             '.bs-chr__lg b{display:inline-block;width:1.6em;margin-right:.5em;vertical-align:middle}',
             '.bs-chr__lg-line{height:.25em;background:#888}',
             '.bs-chr__lg-dash{height:0;border-top:.18em dashed #7AA7FF}',
@@ -996,7 +1050,7 @@ var BSChrono = (function () {
     }
 
     return { start: start, probe: probe, load: load, open: open,
-        _sparql: sparql, _soon: soonOf, _fromIndex: fromIndex, _idxBuild: idxBuild, _indexReady: indexReady, DATA: DATA, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
+        _sparql: sparql, _commonPrefix: commonPrefix, _soon: soonOf, _fromIndex: fromIndex, _idxBuild: idxBuild, _indexReady: indexReady, DATA: DATA, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
         _collName: collName, _tmdbUrls: tmdbUrls, _cacheGet: cacheGet, _cachePut: cachePut, _onFull: onFull, _curOf: curOf,
         _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; }, _idx: function () { return idx; }, WD_URLS: WD_URLS };
 })();
