@@ -7010,16 +7010,19 @@ async function serviceTests() {
     const fastNet = mkNet({ coll: { 9485: { name: 'Форсаж (Коллекция)', parts: fastParts } }, wd: {} });
     const fast5 = () => Object.assign(part(51497, 'Форсаж 5', '2011-04-20'), { belongs_to_collection: { id: 9485 } }, kw('car race'));
     // индекс: франшиза 0 — «Звёздные войны» (11, 1891, 1893, 330459), франшиза 1 — «Матрица» (603, 604); частей файлов — 4
-    const IDX = { v: 1, t: '2026-12-01', s: 4, g: [[11, 1891, 1893, 330459], [603, 604]] };
-    const SH0 = { 0: { n: 'Звёздные войны', m: [11, 1891, 1893], o: [1893, 11, 1891],
+    // номер франшизы — наименьший id её фильмов (постоянный между сборками), файл — номер % s: 11 % 4 = 3, 603 % 4 = 3
+    const SW_FR = { n: 'Звёздные войны', m: [11, 1891, 1893], o: [1893, 11, 1891],
         x: { 11: ['Эпизод IV', '1977-05-25', '/b11.jpg', '', 'm', 11], 1891: ['Эпизод V', '1980-05-21', '', '/p1891.jpg', 'm', 1891],
-            1893: ['Эпизод I', '1999-05-19', '', '', 'm', 1893], 330459: ['Изгой-один', '2016-12-14', '', '', 'p', 11] } } };
-    const SH1 = { 1: { n: 'Матрица', m: [603, 604], o: 0, x: { 603: ['Матрица', '1999-03-30', '', '', 'm', 603], 604: ['Матрица: Перезагрузка', '2003-05-15', '', '', 'm', 604] } } };
-    const dataNet = (extra, down) => (u, hdr) => {
+            1893: ['Эпизод I', '1999-05-19', '', '', 'm', 1893], 330459: ['Изгой-один', '2016-12-14', '', '', 'p', 11] } };
+    const MX_FR = { n: 'Матрица', m: [603, 604], o: 0, x: { 603: ['Матрица', '1999-03-30', '', '', 'm', 603], 604: ['Матрица: Перезагрузка', '2003-05-15', '', '', 'm', 604] } };
+    const IDX = { v: 2, b: 'B1', t: '2026-12-01', s: 4, g: { 11: [11, 330459, 1891, 1893], 603: [603, 604] } };
+    const SH3 = { b: 'B1', f: { 11: SW_FR, 603: MX_FR } };
+    const dataNet = (extra, down, files) => (u, hdr) => {
         if (down && down.test(u)) return null;
-        if (/chrono-data\/index\.json$/.test(u)) return IDX;
-        if (/chrono-data\/f0\.json$/.test(u)) return SH0;
-        if (/chrono-data\/f1\.json$/.test(u)) return SH1;
+        const f = (u.match(/chrono-data\/([\w.]+)$/) || [])[1];
+        if (f && files && f in files) return typeof files[f] === 'function' ? files[f]() : files[f];
+        if (f === 'index.json') return IDX;
+        if (f === 'f3.json') return SH3;
         return extra ? extra(u, hdr) : null;
     };
     const full0 = () => mkNet({ wd: {} });
@@ -7037,8 +7040,10 @@ async function serviceTests() {
     t('хронология: перезапуск — индекс из localStorage (7 дней), запросов нет', has === true && c.reqs.length === n0 && !!c.store.bs_chrono_idx);
     has = null; c.M.probe(part(42, 'Одиночка', '2001-01-01'), v => { has = v; });
     t('хронология: фильма нет в индексе и нет коллекции — кнопки нет, Wikidata не спрашиваем', has === false && c.reqs.length === n0);
+    has = null; c.M.probe(fast5(), v => { has = v; }, { name: 'Форсаж', parts: fastParts });
+    t('хронология: фильма нет в индексе, но коллекция Lampa (data.collection) из 2+ фильмов — кнопка есть без запросов', has === true && c.reqs.length === n0);
     has = null; c.M.probe(fast5(), v => { has = v; });
-    t('хронология: фильма нет в индексе, но есть коллекция в данных карточки — кнопка есть без запросов', has === true && c.reqs.length === n0);
+    t('хронология: коллекция есть, но частей Lampa не дала и фильма нет в индексе — кнопки нет', has === false && c.reqs.length === n0);
     c = mkChrono({ net: dataNet(full0()) });
     has = null; c.M.probe(Object.assign(part(5, 'Один', '2020-01-01'), { belongs_to_collection: { id: 77 } }), v => { has = v; }, { name: 'Одиночка', parts: [part(5, 'Один', '2020-01-01')] });
     t('хронология: коллекция Lampa из одного фильма (data.collection) и фильма нет в индексе — кнопки нет', has === false && !c.reqs.some(isApi));
@@ -7053,6 +7058,10 @@ async function serviceTests() {
     t('хронология: все зеркала индекса лежат (5 адресов) — кнопки нет, ошибки нет', !threw && has === false && nDown === 5 && c.reqs.every(isData));
     has = null; c.M.probe(part(604, 'Матрица 2', '2003-05-15'), v => { has = v; });
     t('хронология: после сбоя индекса — полчаса не спрашиваем снова', has === false && c.reqs.length === nDown);
+    c.M._mem(); has = null;
+    c.M.start();
+    c.M.probe(part(604, 'Матрица 2', '2003-05-15'), v => { has = v; });
+    t('хронология: сбой индекса помним и после перезапуска (localStorage) — старт не дёргает 5 зеркал', has === false && c.reqs.length === nDown && !!c.store.bs_chrono_idxfail);
     c = mkChrono({ net: dataNet() }); has = null;
     c.M.probe({ id: 1399, name: 'Игра престолов', first_air_date: '2011-04-17' }, v => { has = v; });
     const hasTv = has; has = null;
@@ -7062,16 +7071,18 @@ async function serviceTests() {
         mkChrono().M._tmdbUrls('collection/1').length === 3 && mkChrono({ https: true }).M._tmdbUrls('collection/1').every(u => !/byskaz/.test(u)));
     t('хронология: зеркала индекса — GitHub, три jsDelivr и sunic.stream/gh (rule 16)',
         c.M.DATA.length === 5 && /raw\.githubusercontent/.test(c.M.DATA[0]) && c.M.DATA.filter(u => /jsdelivr/.test(u)).length === 3 && /sunic\.stream\/gh\//.test(c.M.DATA[4]));
-    t('хронология: битый индекс — как нет', c.M._idxBuild({ v: 2, g: [] }) === null && c.M._idxBuild({ v: 1, s: 4, g: 'x' }) === null && c.M._idxBuild(null) === null);
+    t('хронология: битый или старый (v1) индекс — как нет', c.M._idxBuild({ v: 2, b: 'x', s: 4, g: [] }) === null && c.M._idxBuild({ v: 1, s: 4, g: [[1, 2]] }) === null &&
+        c.M._idxBuild({ v: 2, s: 4, g: {} }) === null && c.M._idxBuild(null) === null && c.M._idxBuild(IDX).map[330459] === 11);
+    t('хронология: индекс в localStorage — не больше 150 000 символов', /IDX_LS_MAX = 150000/.test(fs.readFileSync(path.join(SRC, 'bschrono.js'), 'utf8')));
 
     // 8. По нажатию: фильм из индекса — схема сразу из файла франшизы (общий кеш для всех её фильмов);
     //    не из индекса, с коллекцией — коллекция + Wikidata (с остыванием) + сведения, всё не дольше 8 с
     c = mkChrono({ net: dataNet() });
     let model = 'none', err = 'x';
     c.M.load(part(11, 'Звёздные войны', '1977-05-25'), (v, e) => { model = v; err = e; });
-    t('хронология: по нажатию (в индексе) — один файл франшизы f0.json, ни TMDB, ни Wikidata; линия, «по сюжету», приквел',
+    t('хронология: по нажатию (в индексе) — один файл франшизы f3.json (номер 11 % 4), ни TMDB, ни Wikidata; линия, «по сюжету», приквел',
         !!model && err === '' && model.title === 'Звёздные войны' && model.main.join() === '11,1891,1893' && model.story.join() === '1893,11,1891' &&
-        model.nodes[330459].kind === 'pre' && model.nodes[330459].at === 11 && model.nodes[11].b === '/b11.jpg' && c.reqs.filter(u => /f0\.json$/.test(u)).length === 1 && !c.reqs.some(isApi));
+        model.nodes[330459].kind === 'pre' && model.nodes[330459].at === 11 && model.nodes[11].b === '/b11.jpg' && c.reqs.filter(u => /f3\.json$/.test(u)).length === 1 && !c.reqs.some(isApi));
     const n2 = c.reqs.length;
     model = null; c.M.load(part(1891, 'Эпизод V', '1980-05-21'), v => { model = v; });
     t('хронология: другой фильм той же франшизы — та же схема из кеша, запросов нет («Вы здесь» считает экран)', !!model && model.main.length === 3 && c.reqs.length === n2 && model.nodes[1891].here === undefined);
@@ -7080,6 +7091,24 @@ async function serviceTests() {
     t('хронология: перезапуск — схема франшизы из localStorage, запросов нет', !!model && c.reqs.length === n2);
     t('хронология: запись индекса без линии или с мусором — null', c.M._fromIndex({ n: 'X', m: [], x: {} }) === null && c.M._fromIndex(null) === null &&
         c.M._fromIndex({ n: 'X', m: [1, 2], o: [2], x: { 1: ['A', '2001', '', '', 'm', 1], 2: ['B', '2002', '', '', 'm', 2] } }).story === null);
+    // файл франшизы из другой сборки: индекс в памяти устарел — один раз свежий индекс, совпало — схема
+    let idxNow = IDX;
+    const IDX2 = Object.assign({}, IDX, { b: 'B2' }), SH3b = { b: 'B2', f: SH3.f };
+    c = mkChrono({ net: dataNet(null, null, { 'index.json': () => idxNow, 'f3.json': SH3b }) });
+    c.M.probe(part(11, 'Звёздные войны', '1977-05-25'), () => {});
+    idxNow = IDX2;
+    model = 'none'; c.M.load(part(11, 'Звёздные войны', '1977-05-25'), v => { model = v; });
+    t('хронология: файл франшизы новее индекса — свежий индекс один раз, схема из новой сборки',
+        !!model && model.main.length === 3 && c.reqs.filter(u => /index\.json$/.test(u)).length === 2 && c.M._idx().b === 'B2');
+    c = mkChrono({ net: dataNet(null, null, { 'f3.json': { b: 'B0', f: SH3.f } }) });
+    model = 'none'; err = 'x';
+    c.M.load(part(11, 'Звёздные войны', '1977-05-25'), (v, e) => { model = v; err = e; });
+    t('хронология: сборки так и не совпали — не та схема не рисуется (живой путь; без коллекции — «не нашли»)',
+        model === null && err === '' && c.reqs.filter(u => /index\.json$/.test(u)).length === 2 && c.reqs.filter(u => /f3\.json$/.test(u)).length === 1);
+    c = mkChrono({ net: dataNet(null, null, { 'index.json': Object.assign({}, IDX, { g: { 11: [11, 1891, 1893, 330459, 777] } }) }) });
+    model = 'none';
+    c.M.load(part(777, 'Чужой фильм', '2001-01-01'), (v, e) => { model = v; err = e; });
+    t('хронология: франшиза без текущего фильма — не рисуем её (живой путь)', model === null);
     const full = mkNet({ coll: { 9485: { name: 'Форсаж (Коллекция)', parts: fastParts } }, wd: {},
         movie: { 384018: Object.assign(part(384018, 'Хоббс и Шоу', '2019-07-31'), kw('spin off')) } });
     c = mkChrono({ net: dataNet(full) });
@@ -7113,6 +7142,12 @@ async function serviceTests() {
     const pending = model === 'none';
     c.flush();
     t('хронология: ответов нет совсем — через 8 с экран всё равно пишет «не удалось»', pending && model === null && err === 'net');
+    c = mkChrono();
+    c.M._setNet((u, h, ok, fail) => { if (/chrono-data/.test(u)) return fail(); if (/wikidata|qlever/.test(u)) return;   /* Wikidata молчит */ if (/collection\/9485/.test(u)) return ok({ name: 'Форсаж', parts: fastParts }); });
+    model = 'none';
+    c.M.load(fast5(), v => { model = v; });
+    c.flush();
+    t('хронология: к сроку (8 с) успела только часть — рисуем, но в кеш не кладём', !!model && model.main.length >= 6 && !/"m51497"/.test(c.store.bs_chrono_cache || ''));
     c = mkChrono({ net: dataNet((u) => (/api\.themoviedb\.org/.test(u) ? (/collection/.test(u) ? { name: 'Ф', parts: fastParts } : null) : null)) });
     c.M.load(fast5(), () => {});
     const firstTmdb = c.reqs.filter(u => /themoviedb|apitmdb/.test(u));
@@ -7147,7 +7182,7 @@ async function serviceTests() {
         (kids || ['bs-watch full-start__button selector', 'button--play full-start__button selector', 'button--book full-start__button selector']).forEach(k => { const e = new CEl('div'); e.className = k; cont.appendChild(e); });
         root.appendChild(cont); cc.body.appendChild(root);
         const link = { items: [{ last: null }] };
-        return { ev: { type: 'complite', body: c$(root), link, data: { movie: fast5() } }, cont, link };
+        return { ev: { type: 'complite', body: c$(root), link, data: { movie: fast5(), collection: { name: 'Форсаж', parts: fastParts } } }, cont, link };
     };
     c = mkChrono({ net: fastNet });
     c.M.start(); c.M.start();

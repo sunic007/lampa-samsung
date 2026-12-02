@@ -2,7 +2,9 @@
 # серии/франшизы Wikidata с фильтрами (короткометражки, ТВ-фильмы, пародии, неверные id) — и кладёт его в ветку
 # `chrono-data` без истории: index.json (какие фильмы в какой франшизе) и f0…f63.json (схемы франшиз). ТВ берёт их с
 # raw.githubusercontent, jsDelivr или sunic.stream/gh/ — что ответит; Wikidata с ТВ при открытии карточки не спрашивает.
-# Ключ TMDB — публичный ключ ядра Lampa из src/app.js (своего секрета нет); в журнал не печатается.
+# Ключ TMDB: секрет TMDB_KEY, если владелец его добавил (рекомендуется свой ключ); иначе — публичный ключ ядра Lampa из
+# src/app.js. В журнал не печатается. Сборка не публикуется, если ошибок TMDB больше 2 % или франшиз/фильмов стало
+# на 15 % меньше, чем в опубликованном индексе.
 name: chrono-build
 
 on:
@@ -26,6 +28,8 @@ jobs:
       - name: Self-test
         run: python3 tools/chrono_build.py --self-test
       - name: Build
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
         run: python3 tools/chrono_build.py out
       - name: Check
         run: |
@@ -50,5 +54,9 @@ jobs:
           git commit -q -m "Хронология $(date -u +%F)"
           du -sh . --exclude=.git
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" chrono-data
-      - name: Refresh jsDelivr index
-        run: curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@chrono-data/index.json" > /dev/null || true
+      - name: Refresh jsDelivr
+        # индекс и все файлы франшиз — вместе: иначе jsDelivr отдаст новый индекс со старыми файлами (ТВ сверяет номер сборки b)
+        run: |
+          for f in index.json $(seq -f 'f%g.json' 0 63); do
+            curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@chrono-data/$f" > /dev/null || true
+          done
