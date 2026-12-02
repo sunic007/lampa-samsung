@@ -227,6 +227,7 @@ var BSStream = (function () {
         bodyClass('bs-stream-lite', false);
         bodyClass('bs-stream-home', false);
         bodyClass('bs-stream-nohead', false);
+        pageClass('');
         bodyClass('bs-stream-list', false);
         bodyClass('bs-stream-cont', false);
         bodyClass('bs-stream-all', false);
@@ -399,7 +400,8 @@ var BSStream = (function () {
      *  возвращает пульт в 'content' — а это снова заглушка: на карточке и в поиске пульт «не работает» (владелец
      *  2026-12-02). Осталось так через 0,6 с — механизм ядра (как Status.onComplite): activity.toggle(), экран снова берёт
      *  пульт. Только наши экраны и экраны Lampa в виде «Стрима»; не чаще раза в 3 с на экран; при загрузке — нет. */
-    var RESUME = { main: 1, full: 1, category: 1, category_full: 1, favorite: 1, bs_continue: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };
+    // actor, bookmarks — экраны ядра в новом виде (2.4.19); экраны источников (плагины) не трогаем: их toggle может искать заново
+    var RESUME = { main: 1, full: 1, category: 1, category_full: 1, actor: 1, favorite: 1, bookmarks: 1, bs_continue: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };
     function stuckCheck() {
         var C = Lampa.Controller, en = C.enabled(), ctrl = en && en.controller;
         if (!ctrl || !ctrl.invisible) return;
@@ -455,21 +457,24 @@ var BSStream = (function () {
                     try { decorate(comp, o); S.home = true; } catch (x) { fallback('главная: ' + (x && x.message)); return; }
                 }
             }
-            if (c === 'category') step('категория', function () { category(o.activity && o.activity.component); });
+            if (c === 'category' || c === 'actor') step('категория', function () { category(o.activity && o.activity.component); });
         }
         if (e.type === 'start') {
             step('серия', function () { episodeLeft(o); });
             if (c === 'full') step('карточка', function () { refull(o); });
             // «Мой список» с полосы и «Продолжить просмотр» (bsstyle.js) — сетка Lampa в виде «Стрима»
-            var cont = c === 'bs_continue', list = cont || (c === 'favorite' && o.type === 'book' && !!o.bs_stream), cat = c === 'category' || c === 'category_full';
+            var cont = c === 'bs_continue', list = cont || (c === 'favorite' && o.type === 'book' && !!o.bs_stream), cat = c === 'category' || c === 'category_full' || c === 'actor';
+            var page = list || cat ? '' : pageKind(c);                // прочие экраны (2.4.19): источники, закладки, история…
             step('классы', function () {
                 bodyClass('bs-stream-home', c === 'main');
                 bodyClass('bs-stream-list', list);
                 bodyClass('bs-stream-cont', cont);
                 bodyClass('bs-stream-cat', cat);
-                bodyClass('bs-stream-nohead', NOHEAD.hasOwnProperty(c) || list || cat);
+                pageClass(page);
+                bodyClass('bs-stream-nohead', NOHEAD.hasOwnProperty(c) || list || cat || !!page);
             });
             if (cat) step('заголовок', function () { catTitle(o); });
+            if (page && page !== 'bare') step('заголовок', function () { pageTitle(o, c); });
             step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
             step('полоса', function () { railMark(o); });
         }
@@ -850,6 +855,23 @@ var BSStream = (function () {
                 });
             }
         });
+    }
+
+    /* ---------- прочие экраны в виде «Стрима» (2.4.19): в «Стриме» весь интерфейс новый, старый вид Lampa — только в настройках.
+     * Экраны источников после «Смотреть» (плагины) и торренты, закладки и история всех видов, актёр, релизы, ТВ-каналы,
+     * экраны сторонних плагинов — без шапки Lampa и её размытого фона, свой заголовок; вид — CSS ниже (pagesCss). ---------- */
+    var SRC_COMP = { online_mod: 'Online Mod', lampac: 'Lampac', lampac_z: 'Z01', lampacskaz: 'Skaz', lordfilm: 'Lordfilm', smotret24: 'Showy',
+        smotret24_ru: 'Showy', smotret24_com: 'Showy', modss: "MODS's", mods: "MODS's", online: 'Онлайн', torrents: 'Торренты' };
+    var PAGE_COMP = { favorite: 'page', bookmarks: 'page', relise: 'page', bstv_shop: 'page', radiovera: 'bare', tvskaz: 'bare', cub_sport: 'bare' };
+    var PAGE_CLS = { src: 'bs-stream-src', page: 'bs-stream-page', bare: 'bs-stream-bare' };   // bare — экраны сторонних плагинов: свой вид, только без шапки и фона
+    function pageKind(c) { return SRC_COMP.hasOwnProperty(c) ? 'src' : PAGE_COMP.hasOwnProperty(c) ? PAGE_COMP[c] : ''; }
+    function pageClass(kind) { for (var k in PAGE_CLS) if (PAGE_CLS.hasOwnProperty(k)) bodyClass(PAGE_CLS[k], k === kind); }
+    /** Заголовок такого экрана: название экрана ядра (без « - CUB»); пустое или имя компонента — понятное имя источника. */
+    function pageTitle(o, c) {
+        var t = String(o.title || '').replace(/\s+-\s+[A-Za-z0-9_ ]+$/, '');
+        if (!t || t === c) t = SRC_COMP[c] || '';
+        var r = o.activity && fn(o.activity, 'render') ? $(o.activity.render()).find('.activity__body').first() : null;
+        if (r && r.length) r.attr('data-bs-title', t).find('.explorer__left').first().attr('data-bs-title', t);
     }
 
     function homeModule(comp, kind) {
@@ -2289,7 +2311,104 @@ var BSStream = (function () {
             'body.bs-stream-list .activity--active .card .card__view{' + tr('transition', 'transform .2s') + ';' + tr('transform-origin', '50% 0') + '}',
             'body.bs-stream-list .activity--active .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}'
         ]);
-        return out.join('\n');
+        return out.concat(pagesCss(A, tr)).join('\n');
+    }
+
+    /** Вид прочих экранов (2.4.19, классы ставит onActivity: bs-stream-src — источники и торренты, bs-stream-page — закладки,
+     *  история, релизы, ТВ-каналы; bs-stream-cat — ещё и актёр). Пустой экран, окна (Modal), ввод PIN и подсказка снизу —
+     *  во всём «Стриме», кроме открытых настроек (там вид Lampa). Только фон, скругления, жирные крупные надписи и фокус
+     *  заливкой — без размытия и тяжёлых эффектов (слабые ТВ). */
+    function pagesCss(A, tr) {
+        var P = 'body.bs-stream-page .activity--active', R = 'body.bs-stream-src .activity--active', E = 'body.bs-stream .activity--active .empty';
+        var NS = 'body.bs-stream:not(.settings--open) ', F = function (sel, sfx) { return sel + '.focus' + (sfx || '') + ',' + sel + '.hover' + (sfx || ''); };
+        return [
+            /* заголовок экрана (как у «Фильмов»); у источников — над левой колонкой, не сдвигая список */
+            'body.bs-stream-rail.bs-stream-page .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            // (на левой колонке: плагин со своим видом прячет её — Skaz — и заголовок не ложится на его текст)
+            'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left{position:relative}',
+            'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left[data-bs-title]:before{content:attr(data-bs-title);position:absolute;z-index:2;left:.75em;top:.75em;right:.5em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:2em;font-weight:800;color:#fff;pointer-events:none}',
+            'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left[data-bs-title] .scroll__body{padding-top:4.4em}',
+            'body.bs-stream-page .background,body.bs-stream-src .background,body.bs-stream-bare .background{opacity:0}',
+            // списки без затухания сверху (как на главной): строка в фокусе у верхнего края не бледнеет
+            P + ' .scroll--mask,' + R + ' .scroll--mask{-webkit-mask-image:-webkit-linear-gradient(top,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%);mask-image:linear-gradient(to bottom,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%)}',
+
+            /* источники: строки озвучек (Online Mod, Lordfilm), торренты, кнопки фильтра */
+            R + ' .online{background:#1A1A1A;border-radius:.5em;padding:1em 1.4em;margin:0}',
+            R + ' .online+.online{margin-top:.6em}',
+            F(R + ' .online') + '{background:#fff;color:#000;box-shadow:none;margin:0;padding:1em 1.4em}',
+            R + ' .online__title{font-size:1.5em;font-weight:700;line-height:1.25}',
+            R + ' .online__quality{margin-top:.4em;color:#A3A3A3;font-weight:600}',
+            F(R + ' .online', ' .online__quality') + '{color:#404040}',
+            F(R + ' .online', ' svg') + '{color:#000}',
+            F(R + ' .online', ' svg [stroke]') + '{stroke:#000}',
+            F(R + ' .online', ' svg [fill]:not([fill="none"])') + '{fill:#000}',
+            R + ' .lordfilm-item{background:#1A1A1A;border-radius:.5em;margin:0 1.5em .6em;padding:1em 1.4em}',
+            F(R + ' .lordfilm-item') + '{background:#fff;color:#000}',
+            R + ' .lordfilm-item__title{font-size:1.4em;font-weight:700}',
+            F(R + ' .lordfilm-item', ' .lordfilm-item__details') + '{color:#404040}',
+            F(R + ' .lordfilm-item', ' .lordfilm-item__badge') + '{background:rgba(0,0,0,.1)}',
+            R + ' .torrent-item{background:#1A1A1A;border-radius:.5em}',
+            R + ' .torrent-item__title{font-weight:700}',
+            F(R + ' .torrent-item') + '{background:#262626}',
+            R + ' .torrent-item.focus:after{border-width:.2em;border-radius:.8em}',
+            R + ' .torrent-filter .simple-button{background:#262626;color:#fff;border-radius:2em;font-weight:600}',
+            F(R + ' .torrent-filter .simple-button') + '{background:#fff;color:#000}',
+            R + ' .torrent-filter .simple-button>div{background:rgba(255,255,255,.14);border-radius:1em}',
+            F(R + ' .torrent-filter .simple-button', '>div') + '{background:rgba(0,0,0,.1)}',
+            R + ' .explorer-card__title{font-weight:800}',
+            R + ' .empty-filter__title{font-weight:800}',
+            // подсказка внизу («Удерживайте OK…») — тёмная полоса вместо синей
+            'body.bs-stream .helper{background:#1A1A1A;color:#fff;box-shadow:0 -.1em 0 #2A2A2A}',
+            'body.bs-stream .helper__body{font-size:1.15em;padding:.8em}',
+
+            /* закладки, история, «Позже», релизы: ряды и сетка как в «Моём списке», без старой пары значков на постере */
+            P + ' .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+            P + ' .card__view,' + P + ' .card__img{border-radius:.35em}',
+            P + ' .card__title{font-weight:600;color:#E5E5E5}',
+            P + ' .card__age{color:#8C8C8C}',
+            P + ' .card__icons{display:none}',
+            P + ' .mapping--grid,' + P + ' .category-full{padding-left:2.6em;box-sizing:border-box}',
+            F(P + ' .mapping--grid .card') + '{' + tr('transform', 'none') + '!important}',
+            P + ' .mapping--grid .card .card__view{' + tr('transition', 'transform .2s') + ';' + tr('transform-origin', '50% 0') + '}',
+            P + ' .mapping--grid .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}',
+            P + ' .mapping--grid .card__title{margin-top:1.1em}',
+            P + ' .register{background:#262626;border-radius:.5em}',
+            F(P + ' .register') + '{background:#fff;color:#000}',
+            P + ' .register.focus:after{display:none}',
+            P + ' .register__name{font-weight:600}',
+            P + ' .register__counter{font-weight:800}',
+            P + ' .bookmarks-folder__layer{background:#1F1F1F;border-radius:.35em}',
+            P + ' .bookmarks-folder__body{border-radius:.35em}',
+            P + ' .bookmarks-folder__title{font-weight:700;font-size:1.3em}',
+            // «Ещё» ряда (category_full) и актёр — надписи как на главной
+            'body.bs-stream-cat .activity--active .card__title{font-weight:600;color:#E5E5E5}',
+            'body.bs-stream-cat .activity--active .card__age{color:#8C8C8C}',
+            'body.bs-stream-cat .activity--active .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+
+            /* пустой экран и ошибка */
+            E + '__img{height:8em;margin-bottom:1.6em;opacity:.35}',
+            E + '__icon svg,' + E + '__icon img{width:12em!important;height:8em!important;margin-bottom:1.6em}',
+            E + '__title{font-size:1.9em;font-weight:800;color:#fff}',
+            E + '__descr{font-size:1.15em;color:#A3A3A3}',
+            E + '__footer .simple-button{background:#262626;color:#fff;border-radius:.3em;font-weight:700}',
+            F(E + '__footer .simple-button') + '{background:#fff;color:#000}',
+
+            /* окна ядра (профиль, «О приложении»…) и ввод PIN — не в настройках */
+            NS + '.modal{background-color:rgba(0,0,0,.75)}',
+            NS + '.modal__content{background:#181818;border-radius:.6em;box-shadow:0 0 0 .08em #2A2A2A}',
+            NS + '.modal__title{font-weight:800;font-size:1.9em}',
+            NS + '.modal__button{background:#262626;border-radius:.3em;font-weight:700}',
+            F(NS + '.modal__button') + '{background:#fff;color:#000}',
+            NS + '.settings-input__content{background:#141414}',
+            NS + '.settings-input__input{font-weight:700;border-bottom:.12em solid ' + A + '}',
+            NS + '.settings-input .simple-keyboard .hg-button{background:#262626;border-radius:.3em;font-weight:600}',
+            NS + '.settings-input .simple-keyboard .hg-button.focus,' + NS + '.settings-input .simple-keyboard .hg-button:hover{background:#fff;color:#000}',
+            NS + '.settings-input .simple-keyboard .hg-button.focus:after,' + NS + '.settings-input .simple-keyboard .hg-button:hover:after{-webkit-filter:invert(1);filter:invert(1)}',
+            NS + '.pincode{background:#0A0A0A}',
+            NS + '.pincode__title{font-weight:800}',
+            NS + '.pincode__code>div{background:#262626}',
+            NS + '.pincode__code>div:before{background-color:' + A + '}'
+        ];
     }
 
     return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
