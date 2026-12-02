@@ -1019,12 +1019,14 @@ async function streamQa(width) {
 //  (3) ряд вбок и ряды вниз едут переходом transform (в кадрах есть промежуточные положения), а не прыжком;
 //  (4) цена нажатия на «слабом ТВ» (CPU ×6): кадры дольше 50 мс, длинные задачи, пересчёты стилей и раскладки, отрисовки —
 //      числа в отчёте (streamSmooth_<ширина>.perf), без порога: раннеры CI разные.
-async function streamSmooth(width) {
-    const height = width === 1920 ? 1080 : 720, name = '«Стрим» плавно ' + width + '×' + height;
-    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+// weak — «слабый ТВ»: браузер LG webOS на Chrome 53 (так Lampa открывает и Media Station X) — у «Стрима» класс bs-stream-lite.
+const WEAK_UA = 'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/53.0.2785.34 Safari/537.36 WebAppManager';
+async function streamSmooth(width, weak) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» плавно ' + width + '×' + height + (weak ? ' (слабый ТВ, webOS)' : '');
+    const bctx = await browser.newContext(Object.assign({ viewport: { width, height }, locale: 'ru-RU' }, weak ? { userAgent: WEAK_UA } : {}));
     const page = await bctx.newPage();
     page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
-    const sm = report['streamSmooth_' + width] = {};
+    const sm = report['streamSmooth_' + width + (weak ? '_weak' : '')] = {};
     try {
         await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_sm_init')) { sessionStorage.setItem('bs_sm_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
@@ -1046,7 +1048,7 @@ async function streamSmooth(width) {
                     if (a) {
                         let mx = -1;
                         a.querySelectorAll('.bs-sh__img').forEach(l => { const cs = getComputedStyle(l); if (cs.backgroundImage && cs.backgroundImage !== 'none') mx = Math.max(mx, +cs.opacity); });
-                        if (mx >= 0) sm.hero.push(+mx.toFixed(2));
+                        sm.hero.push(+mx.toFixed(2));            // -1 — ни одного слоя с картинкой (карточка без кадра)
                         if (sm.track) { const el = a.querySelector(sm.track); if (el) sm.rows.push(getComputedStyle(el).transform); }
                     }
                 }
@@ -1060,6 +1062,8 @@ async function streamSmooth(width) {
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
         await page.waitForTimeout(5000);
         const ctrl = () => page.evaluate(() => (Lampa.Controller.enabled() || {}).name);
+        sm.lite = await page.evaluate(() => document.body.classList.contains('bs-stream-lite'));
+        if (!!weak !== sm.lite) fail(name + ': класс слабого устройства bs-stream-lite ' + (sm.lite ? 'есть на обычном' : 'не стоит на слабом') + ' устройстве');
 
         // стили: два слоя кадра с переходом opacity; ряды — переход transform
         sm.css = await page.evaluate(() => {
@@ -1096,16 +1100,34 @@ async function streamSmooth(width) {
         await page.waitForTimeout(1200);
         const res = await page.evaluate(() => { const o = { sync: __sm.sync.slice(), hero: __sm.hero.slice() }; __sm.check = false; __sm.look = false; return o; });
         const late = res.sync.filter(s => s.want && (s.data !== s.want || (!s.img && s.name !== s.want)));
-        const seenImg = res.hero.length;
-        const dark = res.hero.filter(v => v < 0.99);
+        // провал: кадр был виден целиком — и в следующем кадре уже нет (переход «из чёрного» после карточки без кадра — не провал)
+        const seenImg = res.hero.filter(v => v >= 0).length;
+        const dark = res.hero.map((v, i) => v >= 0 && v < 0.99 && i > 0 && res.hero[i - 1] >= 0.99 ? i : -1).filter(i => i >= 0);
         sm.moves = { right: rightMoves, down: downMoves };
         sm.title = { presses: res.sync.length, late: late.length, sample: late.slice(0, 3) };
-        sm.heroFrames = { frames: seenImg, belowFull: dark.length, min: seenImg ? Math.min(...res.hero) : null };
+        const lows = res.hero.filter(v => v >= 0);
+        sm.heroFrames = { frames: seenImg, dips: dark.length, min: lows.length ? Math.min(...lows) : null, noImage: res.hero.filter(v => v < 0).length,
+            around: dark.length ? res.hero.slice(Math.max(0, dark[0] - 3), dark[0] + 12) : [] };
         if (!res.sync.length) fail(name + ': проверка названия в кадре не сработала (нет нажатий в рядах)');
         if (late.length) fail(name + ': название в афише отстаёт от карточки в фокусе (' + late.length + ' из ' + res.sync.length + ' нажатий, напр. «' + late[0].data + '» вместо «' + late[0].want + '»)');
-        if (dark.length) fail(name + ': при смене кадра афиши ' + dark.length + ' кадр(ов) без картинки целиком (мин. непрозрачность ' + sm.heroFrames.min + ') — провал в чёрное');
+        if (dark.length) fail(name + ': при смене кадра афиши картинка проваливается в чёрное ' + dark.length + ' раз (кадры: ' + sm.heroFrames.around.join(' ') + ')');
         if (!rightMoves.some(n => n >= 3)) fail(name + ': ряд вбок прыгает без перехода (положений за нажатие: ' + rightMoves.join(',') + ')');
         if (!downMoves.some(n => n >= 3)) fail(name + ': ряды вниз прыгают без перехода (положений за нажатие: ' + downMoves.join(',') + ')');
+
+        // мышь (браузер, MSX с указкой): навели на другую карточку — афиша за ней, как и с пульта
+        const hov = await page.evaluate(() => {
+            const f = document.querySelector('.activity--active .card.focus'), line = f && f.closest('.items-line');
+            const c = line && [...line.querySelectorAll('.card')].find(x => x !== f && x.getBoundingClientRect().left > 200 && x.getBoundingClientRect().right < innerWidth - 50);
+            if (!c) return null;
+            const r = c.getBoundingClientRect(), t = c.querySelector('.card__promo-title, .card__title');
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2, want: t ? t.textContent.trim() : '' };
+        });
+        if (hov) {
+            await page.mouse.move(hov.x, hov.y, { steps: 4 }); await page.waitForTimeout(900);
+            sm.mouse = await page.evaluate(w => { const lg = document.querySelector('.activity--active .bs-sh__logo'); return { want: w, hero: lg ? lg.getAttribute('data-title') : '' }; }, hov.want);
+            if (sm.mouse.hero !== sm.mouse.want) report.warnings.push(name + ': мышь над карточкой «' + hov.want + '» — афиша «' + sm.mouse.hero + '» (Lampa не ставит фокус наведением?)');
+            await page.mouse.move(2, 2);
+        }
 
         // (4) «слабый ТВ»: процессор ×6, одинаковая серия нажатий — числа до / после
         await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
@@ -1132,11 +1154,126 @@ async function streamSmooth(width) {
         const iv = []; for (let i = 1; i < fr.f.length; i++) iv.push(fr.f[i] - fr.f[i - 1]);
         iv.sort((a, b) => a - b);
         const ev = {}; (trace.traceEvents || []).forEach(e => { if (/^(Paint|Layout|UpdateLayoutTree|Decode Image|ImageDecodeTask|RasterTask|UpdateLayer|CompositeLayers|PaintImage)$/.test(e.name) && e.ph !== 'E') ev[e.name] = (ev[e.name] || 0) + 1; });
+        // время главного потока: отрисовка (Paint) и задачи по таймеру/кадру из ядра Lampa вне наших файлов (фон и т. п.)
+        const evs = trace.traceEvents || [], fc = {}; evs.forEach(e => { if (e.name === 'FunctionCall') fc[e.tid] = (fc[e.tid] || 0) + 1; });
+        const mt = +Object.keys(fc).sort((a, b) => fc[b] - fc[a])[0];
+        const sum = f => Math.round(evs.filter(e => e.tid === mt && e.ph === 'X' && e.dur && f(e)).reduce((a, e) => a + e.dur, 0) / 1000);
+        ev.paintMs = sum(e => e.name === 'Paint');
+        ev.rafMs = sum(e => e.name === 'FireAnimationFrame');
+        ev.timerMs = sum(e => e.name === 'TimerFire');
         sm.perf = { presses: seq.length, cpu: 'x6', frames: fr.f.length, avgMs: iv.length ? +(iv.reduce((a, b) => a + b, 0) / iv.length).toFixed(1) : null,
             p95Ms: iv.length ? Math.round(iv[Math.floor(iv.length * 0.95)]) : null, maxMs: iv.length ? Math.round(iv[iv.length - 1]) : null,
             over50: iv.filter(v => v > 50).length, over100: iv.filter(v => v > 100).length, longTasks: fr.lt.length, longMs: fr.lt.reduce((a, b) => a + b, 0),
             layouts: d('LayoutCount'), styles: d('RecalcStyleCount'), layoutMs: Math.round(d('LayoutDuration') * 1000), styleMs: Math.round(d('RecalcStyleDuration') * 1000),
             scriptMs: Math.round(d('ScriptDuration') * 1000), taskMs: Math.round(d('TaskDuration') * 1000), trace: ev };
+    } finally {
+        await bctx.close();
+    }
+}
+
+// Бюджет «Стрима» для слабого ТВ (_docs/standards-agents-tv-ui-2026-12-02.md, «Часть C2»): DOM, ряды и карточки в DOM,
+// декодированные картинки и размер кадра афиши, одновременно идущие анимации, параллельные запросы, JS на нажатие
+// (CPU ×6 и ×20, по профилю: своё — bsstream.js, отдельно — всё), JS-куча после 30 нажатий. То, что держим мы, — поломка
+// при превышении; то, что задаёт ядро Lampa (ряды и карточки в DOM, его обработка пульта), — предупреждение с числом.
+const BUDGET = { dom: 1500, domTarget: 1200, rows: 6, cardsRow: 10, posters: 45, backdrops: 2, backdropW: 1280, anim: 3, img: 4, api: 2,
+    ourKeyMs6: 16, keyMs20: 100, heapMb: 80 };
+async function streamBudget(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» бюджет ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const B = report['streamBudget_' + width] = {};
+    const over = (what, v, max, core) => { if (v > max) (core ? report.warnings : report.problems).push(name + ': ' + what + ' ' + v + ' > ' + max + (core ? ' (так делает ядро Lampa — без переписывания ядра не уложиться)' : '')); };
+    try {
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_bd_init')) { sessionStorage.setItem('bs_bd_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(5000);
+        // запросы: одновременно в полёте (картинки / API) — во время серии нажатий
+        const fly = { img: 0, api: 0, maxImg: 0, maxApi: 0, on: false };
+        const kind = r => { const t = r.resourceType(); return t === 'image' ? 'img' : (t === 'xhr' || t === 'fetch') ? 'api' : ''; };
+        page.on('request', r => { const k = kind(r); if (!k || !fly.on) return; r.__bs = 1; fly[k]++; fly['max' + (k === 'img' ? 'Img' : 'Api')] = Math.max(fly['max' + (k === 'img' ? 'Img' : 'Api')], fly[k]); });
+        const done = r => { const k = kind(r); if (k && r.__bs) { fly[k] = Math.max(0, fly[k] - 1); r.__bs = 0; } };
+        page.on('requestfinished', done); page.on('requestfailed', done);
+        const cdp = await bctx.newCDPSession(page);
+        await cdp.send('Performance.enable');
+        await cdp.send('Profiler.enable');
+        await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+        const series = async (n, gap) => {
+            const keys = ['ArrowDown'];
+            for (let i = 0; i < n - 1; i++) keys.push(i % 7 === 6 ? 'ArrowDown' : 'ArrowRight');
+            for (const k of keys) { await page.keyboard.press(k); await page.waitForTimeout(gap); }
+            return keys.length;
+        };
+        // профиль JS: время своего кода (bsstream.js) и всего JS на нажатие
+        const prof = async (rate, n) => {
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+            await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
+            await cdp.send('Profiler.start');
+            const presses = await series(n, 450);
+            await page.waitForTimeout(800);
+            const { profile } = await cdp.send('Profiler.stop');
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+            // по каждому сэмплу: файл верхней функции; наше — ближайшая JS-функция (минуя встроенные и jQuery) из bsstream.js
+            // (код ядра Lampa, который мы вызываем, — не наше: у него свой скрипт, хоть и без адреса)
+            const self = {}, byId = {}, parent = {}; let ours = 0, js = 0;
+            profile.nodes.forEach(nd => { byId[nd.id] = nd; (nd.children || []).forEach(c => { parent[c] = nd.id; }); });
+            const file = nd => nd.callFrame.url ? nd.callFrame.url.split('?')[0].split('/').pop() : /^\(/.test(nd.callFrame.functionName) ? nd.callFrame.functionName : '(' + (nd.callFrame.functionName || 'native') + ')';
+            profile.samples.forEach((id, i) => {
+                const nd = byId[id], d = profile.timeDeltas[i] || 0, f = nd ? file(nd) : '?';
+                self[f] = (self[f] || 0) + d;
+                if (/^\((idle|program|garbage collector|root)\)$/.test(f)) return;
+                js += d;
+                for (let x = id; x !== undefined; x = parent[x]) {
+                    const cf = byId[x] && byId[x].callFrame, u = cf ? cf.url.split('?')[0] : '';
+                    if (!cf || cf.scriptId === '0' || /jquery\.js$/.test(u)) continue;        // DOM / встроенные и jQuery — к тому, кто вызвал
+                    if (/bsstream\.js$/.test(u)) ours += d;
+                    break;
+                }
+            });
+            const top = Object.keys(self).filter(k => !/^\((idle|program|root)\)$/.test(k)).sort((a, b) => self[b] - self[a]).slice(0, 5).map(k => k + ' ' + Math.round(self[k] / 1000));
+            return { presses, ourMs: +(ours / 1000 / presses).toFixed(1), allJsMs: Math.round(js / 1000 / presses), top };
+        };
+        fly.on = true;
+        B.x6 = await prof(6, 15);
+        fly.on = false;
+        B.x20 = await prof(20, 8);
+        // 30 нажатий подряд — потом DOM, картинки, куча
+        await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
+        // анимации: самое большое число одновременно идущих (CSS-переходы) — в каждом кадре этой серии
+        await page.evaluate(() => { window.__bd = { max: 0, on: true }; const loop = () => { if (!__bd.on) return; try { const n = document.getAnimations().filter(a => a.playState === 'running').length; if (n > __bd.max) __bd.max = n; } catch (e) {} requestAnimationFrame(loop); }; requestAnimationFrame(loop); });
+        fly.on = true;
+        await series(30, 250);
+        fly.on = false;
+        await page.waitForTimeout(2500);
+        B.anim = await page.evaluate(() => { __bd.on = false; return __bd.max; });
+        await cdp.send('HeapProfiler.enable'); await cdp.send('HeapProfiler.collectGarbage');
+        const heap = (await cdp.send('Performance.getMetrics')).metrics.find(m => m.name === 'JSHeapUsedSize');
+        B.heapMb = heap ? Math.round(heap.value / 1048576) : null;
+        Object.assign(B, await page.evaluate(() => {
+            const act = document.querySelector('.activity--active'), lines = [...act.querySelectorAll('.bs-sh .items-line')];
+            const imgs = [...act.querySelectorAll('img')].filter(i => i.complete && i.naturalWidth > 0);
+            const bd = [...act.querySelectorAll('.bs-sh__img')].filter(l => (l.style.backgroundImage || 'none') !== 'none');
+            const bdUrl = bd.map(l => (/url\("?([^")]+)/.exec(l.style.backgroundImage) || [])[1] || '');
+            return { dom: document.getElementsByTagName('*').length, domHome: act.getElementsByTagName('*').length, rows: lines.length,
+                cardsRow: Math.max(0, ...lines.map(l => l.querySelectorAll('.card').length)), posters: imgs.length,
+                posterPx: Math.max(0, ...imgs.map(i => i.naturalWidth)), backdrops: bd.length, backdropSize: bdUrl.map(u => (/\/t\/p\/(\w+)\//.exec(u) || [])[1] || u.slice(-20)) };
+        }));
+        B.maxImg = fly.maxImg; B.maxApi = fly.maxApi;
+        // свои пределы — поломка; пределы ядра Lampa — предупреждение с числом
+        over('узлов DOM', B.dom, BUDGET.dom, true);
+        over('рядов в DOM', B.rows, BUDGET.rows, true);
+        over('карточек в ряду в DOM', B.cardsRow, BUDGET.cardsRow, true);
+        over('декодированных постеров', B.posters, BUDGET.posters, true);
+        over('слоёв кадра афиши с картинкой', B.backdrops, BUDGET.backdrops);
+        if (B.backdropSize.some(s => /^(original|w1920|w2560|w3840)$/.test(s))) fail(name + ': кадр афиши больше 1280 px (' + B.backdropSize.join(',') + ')');
+        over('одновременно идущих анимаций', B.anim, BUDGET.anim, true);
+        over('картинок в полёте одновременно', B.maxImg, BUDGET.img, true);
+        over('запросов API в полёте одновременно', B.maxApi, BUDGET.api, true);
+        over('мс своего JS (bsstream.js) на нажатие при CPU ×6', B.x6.ourMs, BUDGET.ourKeyMs6);
+        over('мс всего JS на нажатие при CPU ×20', B.x20.allJsMs, BUDGET.keyMs20, true);
+        over('МБ JS-кучи после 30 нажатий', B.heapMb, BUDGET.heapMb);
     } finally {
         await bctx.close();
     }
@@ -1346,9 +1483,20 @@ if (process.argv.includes('--chrono-only')) {
     process.exit(report.ok ? 0 : 1);
 }
 
+// --budget-only — только бюджет «Стрима» для слабого ТВ
+if (process.argv.includes('--budget-only')) {
+    for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close();
+    report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1));
+    process.exit(report.ok ? 0 : 1);
+}
+
 // --smooth-only — только плавность «Стрима» (замер до / после)
 if (process.argv.includes('--smooth-only')) {
     for (const w of [1280, 1920]) { try { await streamSmooth(w); } catch (e) { fail('«Стрим» плавно ' + w + ': проверка упала: ' + e.message); } }
+    try { await streamSmooth(1280, true); } catch (e) { fail('«Стрим» плавно 1280 (слабый ТВ): проверка упала: ' + e.message); }
+    for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();
     report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1));
@@ -1360,6 +1508,8 @@ if (process.argv.includes('--stream-only')) {
     try { for (const w of [1280, 1920]) await streamStyle(w); } catch (e) { fail('стиль «Стрим»: проверка упала: ' + e.message); }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamSmooth(w); } catch (e) { fail('«Стрим» плавно ' + w + ': проверка упала: ' + e.message); } }
+    try { await streamSmooth(1280, true); } catch (e) { fail('«Стрим» плавно 1280 (слабый ТВ): проверка упала: ' + e.message); }
+    for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();
     report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1));
@@ -1432,6 +1582,8 @@ try {
     for (const w of [1280, 1920]) { try { await streamStyle(w); } catch (e) { fail('стиль «Стрим» ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamSmooth(w); } catch (e) { fail('«Стрим» плавно ' + w + ': проверка упала: ' + e.message); } }
+    try { await streamSmooth(1280, true); } catch (e) { fail('«Стрим» плавно 1280 (слабый ТВ): проверка упала: ' + e.message); }
+    for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
