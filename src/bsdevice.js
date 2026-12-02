@@ -8,6 +8,10 @@
  *    «пульт», цветные кнопки;
  *  - tvPlayer():   играет плеер ТВ Samsung (AVPlay) — буфер, быстрый старт;
  *  - kind():       'samsung-app' | 'tv' | 'android' | 'browser' — для отчёта и журнала;
+ *  - weak():       слабое устройство — меньше эффектов (короче переходы, реже тяжёлые картинки): Samsung Tizen 2–4,
+ *    ТВ-браузеры на старом движке (Chromium до 63, старый WebKit webOS / NetCast — так открывают и Media Station X),
+ *    deviceMemory ≤ 1 ГБ, или включён «Плавный режим» Sunic Apps (bs_smooth). Классы устройств и урезание эффектов на
+ *    слабых — как у Netflix: https://netflixtechblog.com/bringing-rich-experiences-to-memory-constrained-tv-devices-6de771eabb16
  *  - voice():      можно сказать запрос голосом (Web Speech API в браузере / WebView). Приложение на ТВ Samsung — нет:
  *    голос Samsung (webapis.voiceinteraction) только для партнёров — там голос даёт клавиатура ТВ.
  * Всё считается при вызове: Android-плагин ставит BS_ANDROID до запуска модулей, игрок меняется в настройках Lampa.
@@ -29,10 +33,20 @@ var BSDevice = (function () {
     }
     function kind() { return samsungApp() ? 'samsung-app' : tv() ? 'tv' : window.BS_ANDROID ? 'android' : 'browser'; }
 
+    function weak() {
+        try { if (window.localStorage.getItem('bs_smooth') === 'true') return true; } catch (e) {}
+        var u = ua(), t = /Tizen\s*(\d+)/i.exec(u), c = /Chrom(?:e|ium)\/(\d+)/.exec(u);
+        if (t) return +t[1] < 5;
+        try { if (navigator.deviceMemory && navigator.deviceMemory <= 1) return true; } catch (e) {}
+        if (!tv()) return false;
+        if (c) return +c[1] < 63;
+        return /AppleWebKit/.test(u) && /Web0S|webOS|NetCast/i.test(u);
+    }
+
     function voice() {
         if (samsungApp()) return false;
         try { return typeof (window.SpeechRecognition || window.webkitSpeechRecognition) === 'function'; } catch (e) { return false; }
     }
 
-    return { samsungApp: samsungApp, samsung: samsung, tv: tv, tvPlayer: tvPlayer, kind: kind, voice: voice };
+    return { samsungApp: samsungApp, samsung: samsung, tv: tv, tvPlayer: tvPlayer, kind: kind, voice: voice, weak: weak };
 })();

@@ -4,8 +4,9 @@
  * стилей, ни слушателей, ни запросов. Включает его bsstyle.js (BSStyle.apply / start) — свои стили bsstyle тогда выключены.
  *
  *  Что видит человек:
- *   — слева узкая полоса значков (меню Lampa в виде полосы): Профиль, Поиск, Главная, Сериалы, Фильмы, Новое и популярное,
- *     Мой список, Продолжить просмотр, Ещё (всё меню Lampa), Настройки. Фокус на полосе — она раскрывается с подписями
+ *   — слева узкая полоса значков (меню Lampa в виде полосы): Sunic Apps (наш раздел настроек; в нём первым — «Профиль»
+ *     Lampa), Поиск, Главная, Сериалы, Турецкие сериалы (пункт bsmenu.js, если включён), Фильмы, Новое и популярное, Мой список, Продолжить просмотр, Ещё (всё меню
+ *     Lampa), Настройки. Фокус на полосе — она раскрывается с подписями
  *     и тёмным градиентом поверх экрана; вправо — обратно;
  *   — главная: большая афиша на весь экран (кадр, логотип названия из TMDB, «ТОП 10 · № N среди фильмов сегодня»,
  *     описание, «Смотреть» / «Подробнее»), под ней ряды кадров 16:9. Вниз — афиша сжимается и показывает карточку в фокусе
@@ -50,6 +51,14 @@ var BSStream = (function () {
     var ACCENTS = { red: 'Красный', amber: 'Янтарный', mint: 'Мятный', blue: 'Синий' };
     var ACCENT_HEX = { red: '#D93A3A', amber: '#F2A93B', mint: '#5BC8AF', blue: '#7AA7FF' };
     var IMG_DELAY = 300, NET_MS = 6000;
+    /* Плавность (жалоба 2026-12-02, Samsung Q60B, Tizen 6.5: «карточки и постеры дёргаются, название отстаёт»):
+     *  кадр афиши — через HERO_MS после остановки фокуса (не декодировать каждый промежуточный кадр при удержании пульта),
+     *  смена — новый слой поверх старого за FADE_MS (без провала в чёрное); на слабом ТВ (bs-stream-lite) — реже и короче.
+     *  Источники: анимировать только transform / opacity — https://web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count ;
+     *  translateZ(0) для анимируемого, мало DOM-работы — https://developer.samsung.com/smarttv/develop/guides/application-performance-improvement/launch-time-optimization.html ;
+     *  классы устройств и урезание эффектов на слабых — https://netflixtechblog.com/bringing-rich-experiences-to-memory-constrained-tv-devices-6de771eabb16 ;
+     *  предзагрузка соседей по фокусу, не трогать тяжёлое при быстром повторе — https://www.diagnal.com/optimising-lightning-js-webtv-applications-for-smart-tvs/ */
+    var HERO_MS = 220, HERO_LITE_MS = 400, FADE_MS = 300, FADE_LITE_MS = 160;
     var T = { cont: 'Продолжить просмотр', topm: 'Топ 10 фильмов сегодня', topt: 'Топ 10 сериалов сегодня', rec: 'Рекомендуем вам',
         fresh: 'Новинки', soon: 'Скоро', hot: 'Все смотрят', np: 'Новое и популярное', list: 'Мой список', search: 'Поиск' };
     var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -92,7 +101,7 @@ var BSStream = (function () {
 
     var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };   // экраны без шапки Lampa (как у Netflix); bs_chrono — «Хронология»
     var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null, imgFollow: null,
-        rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, home: false, menuFollow: null, headFollow: null };
+        rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, stuckT: 0, home: false, menuFollow: null, headFollow: null };
 
     /* ---------- что нужно от ядра ---------- */
 
@@ -108,6 +117,14 @@ var BSStream = (function () {
 
     /* ---------- включить / выключить ---------- */
 
+    // жёстко заданные цвета значков (fill / stroke в разметке плагинов) → цвет плашки; sel — состояние кнопки
+    var HARD_DARK = ['#000', '#000000', 'black', '#111', '#222', '#333'], HARD_LIGHT = ['#fff', '#FFF', '#ffffff', '#FFFFFF', 'white'];
+    function hard(list, sel, color) {
+        var f = [], st = [], i, pre = 'body.bs-stream .bs-sf .full-start__button' + sel + ' svg ';
+        for (i = 0; i < list.length; i++) { f.push(pre + '[fill="' + list[i] + '"]'); st.push(pre + '[stroke="' + list[i] + '"]'); }
+        return f.join(',') + '{fill:' + color + '}' + st.join(',') + '{stroke:' + color + '}';
+    }
+
     function addCss() {
         var old = document.getElementById(CSS_ID);
         if (old && old.getAttribute('data-accent') === accent()) return;
@@ -122,6 +139,14 @@ var BSStream = (function () {
     function removeCss() { var s = document.getElementById(CSS_ID); if (s && s.parentNode) s.parentNode.removeChild(s); }
     function bodyClass(cls, on) { try { if (document.body) $(document.body).toggleClass(cls, !!on); } catch (e) {} }
     function layer() { try { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); } catch (e) {} }
+    /** Слабое устройство (BSDevice.weak: старые Tizen / webOS / MSX на старом движке, «Плавный режим») — короче переходы,
+     *  реже смена кадра афиши, карточка в фокусе без анимации роста (класс bs-stream-lite). */
+    function lite() {
+        try { if (window.BSDevice && fn(window.BSDevice, 'weak')) return !!window.BSDevice.weak(); } catch (e) {}
+        return lsGet('bs_smooth') === 'true';
+    }
+    /** Анимации Lampa выключены (настройка «Анимация» / «Плавный режим») — переходы без ожидания. */
+    function noAnim() { return !!document.body && /(^|\s)no--animation(\s|$)/.test(document.body.className || ''); }
 
     /** Включить «Стрим». false — не получилось (вид Lampa). Повторный вызов — ничего не делает. */
     function enable() {
@@ -144,14 +169,20 @@ var BSStream = (function () {
             // «Поиск» из всего меню Lampa («Ещё») — свой экран поиска (ядро разрешает отменить пункт: abort)
             S.menuFollow = function (e) { step('поиск', function () { onMenu(e); }); };
             Lampa.Listener.follow('menu', S.menuFollow);
+            if (Lampa.Settings && Lampa.Settings.listener && fn(Lampa.Settings.listener, 'follow')) {
+                S.setFollow = function (e) { step('настройки', function () { onSettings(e); }); };
+                Lampa.Settings.listener.follow('open', S.setFollow);
+            }
             // значок поиска в шапке Lampa (на экранах, где шапка есть) — тоже свой экран
-            S.headFollow = function (e) { try { onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
+            S.headFollow = function (e) { try { onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
             if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
             if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
             addCss();
             bodyClass('bs-stream', true);
+            bodyClass('bs-stream-lite', lite());
             S.on = true;
             registerAll();
+            homeMain();
             rail();
             if (window.appready) ready();
             else {
@@ -177,22 +208,29 @@ var BSStream = (function () {
         try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
         try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
         try { if (S.menuFollow) L.Listener.remove('menu', S.menuFollow); } catch (e) {}
+        try { if (S.setFollow) L.Settings.listener.remove('open', S.setFollow); } catch (e) {}
         try { if (S.headFollow) document.removeEventListener('hover:enter', S.headFollow, true); } catch (e) {}
         try { if (S.toggleFollow) L.Controller.listener.remove('toggle', S.toggleFollow); } catch (e) {}
         try { if (S.storeFollow) L.Storage.listener.remove('change', S.storeFollow); } catch (e) {}
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
-        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = null;
+        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
+        S.apps = false;
         clearTimeout(S.railT);
+        clearTimeout(S.stuckT);
+        freeLogoImgs();
         var was = S.on;
         S.on = false;
         removeRows();
+        unHomeMain();
         try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; } catch (e) {}
         unFull();
         unCategory();
-        try { $('.menu [data-action^="bs_stream_"]').remove(); $('.menu .bs-sn').removeClass('bs-sn bs-sn--on ' + snClasses()); } catch (e) {}
+        try { unrailIcons(); $('.menu [data-action^="bs_stream_"]').remove(); $('.menu .bs-sn').removeClass('bs-sn bs-sn--on ' + snClasses()); } catch (e) {}
         bodyClass('bs-stream', false);
+        bodyClass('bs-stream-lite', false);
         bodyClass('bs-stream-home', false);
         bodyClass('bs-stream-nohead', false);
+        pageClass('');
         bodyClass('bs-stream-list', false);
         bodyClass('bs-stream-cont', false);
         bodyClass('bs-stream-all', false);
@@ -212,7 +250,7 @@ var BSStream = (function () {
     /* ---------- полоса слева: меню Lampa ---------- */
 
     var ICONS = {
-        profile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="10" r=".8"/><circle cx="15" cy="10" r=".8"/><path d="M8.5 14.5c2 1.8 5 1.8 7 0"/></svg>',
+        apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2" fill="currentColor"/></svg>',
         search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
         np: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c3 4 6 6 6 10a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-3 0-5 1-7z"/></svg>',
         list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>',
@@ -223,13 +261,18 @@ var BSStream = (function () {
         like: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3v3h5c1 0 2 1 2 2l-2 7c0 1-1 2-2 2H7"/></svg>',
         film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>',
         eps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
-        mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>'
+        clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+        mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+        // «Турецкие сериалы» на полосе: просто телевизор — без флагов и символов (в меню Lampa у пункта свой значок, bsmenu.js)
+        turk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 3l4 4 4-4"/></svg>'
     };
-    // порядок полосы: [data-action, свой пункт: название, значок, действие]
+    // порядок полосы: [data-action, свой пункт: название, значок, действие]; без названия, но со значком — пункт другого
+    // модуля со своим значком на полосе (bs_turk — «Турецкие сериалы» из bsmenu.js, владелец 2026-12-02: сразу после
+    // «Сериалов»; пункт выключен в «Sunic Apps → Интерфейс» — его нет в меню, нет и на полосе)
     var RAIL = [
-        ['bs_stream_profile', 'Профиль', 'profile', function () { headAction('open--profile'); }],
+        ['bs_stream_apps', 'Sunic Apps', 'apps', function () { openApps(); }],
         ['bs_stream_search', T.search, 'search', function () { openSearch(); }],
-        ['main'], ['tv'], ['movie'],
+        ['main'], ['tv'], ['bs_turk', '', 'turk'], ['movie'],
         ['bs_stream_np', T.np, 'np', function () { openNp(); }],
         ['bs_stream_list', T.list, 'list', function () { openList(); }],
         ['bs_stream_cont', T.cont, 'cont', function () { openCont(); }],
@@ -245,12 +288,27 @@ var BSStream = (function () {
             var r = RAIL[i];
             have = $('.menu .menu__item[data-action="' + r[0] + '"]').first();
             if (!have.length && r[1] && M && fn(M, 'addButton')) {
-                if (r[0] === 'bs_stream_profile' && !$('.head .open--profile').length) continue;
                 have = M.addButton(ICONS[r[2]], r[1], r[3]);
                 if (have && have.attr) have.attr('data-action', r[0]);
             }
-            if (have && have.length) have.addClass('bs-sn bs-sn-' + i);
+            if (have && have.length) {
+                have.addClass('bs-sn bs-sn-' + i);
+                if (!r[1] && r[2]) railIcon(have[0], ICONS[r[2]]);
+            }
         }
+    }
+    /** Значок чужого пункта на полосе — свой; прежний вернёт unrailIcons(), когда «Стрим» выключат. */
+    function railIcon(el, svg) {
+        var ico = el && fn(el, 'querySelector') ? el.querySelector('.menu__ico') : null;
+        if (!ico || typeof ico.bsIco === 'string') return;
+        ico.bsIco = ico.innerHTML;
+        ico.innerHTML = svg;
+    }
+    function unrailIcons() {
+        $('.menu .bs-sn').each(function () {
+            var ico = fn(this, 'querySelector') ? this.querySelector('.menu__ico') : null;
+            if (ico && typeof ico.bsIco === 'string') { ico.innerHTML = ico.bsIco; ico.bsIco = null; }
+        });
     }
     /** Полоса видна всегда (класс menu--always — как настройка Lampa «Всегда показывать левое меню»; саму настройку не
      *  трогаем). Только на ТВ-экране: на телефоне меню Lampa — своё окно, а без полосы нужны и шапка Lampa, и всё меню
@@ -297,6 +355,68 @@ var BSStream = (function () {
         var b = $('.head .' + cls).first();
         if (b.length) press(b);
     }
+    /** «Sunic Apps» с полосы — настройки Lampa сразу на нашем разделе (loader.js BS_ROOT); Назад — снова на этот пункт
+     *  полосы (и из подразделов: «Назад» подраздела ведёт в «Sunic Apps», а оттуда — на полосу). */
+    var APPS = 'bs_apps';
+    function openApps() {
+        var C = Lampa.Controller, St = Lampa.Settings;
+        S.apps = true;
+        C.toggle('settings');
+        if (St && fn(St, 'create')) St.create(APPS, { onBack: appsBack });
+    }
+    function appsBack() { leaveSettings('menu'); }
+    /** Закрыть настройки, как их закрывает сама Lampa: уход с её контроллера 'settings' убирает панель (его gone). */
+    function leaveSettings(to) {
+        var C = Lampa.Controller;
+        S.apps = false;
+        try { C.toggle('settings'); } catch (e) {}
+        C.toggle(to);
+        try { if (Lampa.Activity && fn(Lampa.Activity, 'mixState')) Lampa.Activity.mixState(); } catch (e) {}
+    }
+    /** Раздел «Sunic Apps» открылся (и после подраздела): пока пришли с полосы — Назад на полосу; «Профиль» — первым. */
+    function onSettings(e) {
+        if (!S.on || !e || e.name !== APPS) return;
+        if (S.apps && e.params && !e.params.onBack) e.params.onBack = appsBack;
+        var b = e.body && fn(e.body, 'find') ? e.body.find('[data-name="bs_stream_profile"]') : null;
+        if (b && b.length && b.prev().length) b.parent().prepend(b);
+    }
+    /** «Профиль» (раньше — пункт полосы): то же, что значок профиля в шапке Lampa (её на главной «Стрима» нет). */
+    function profile() {
+        leaveSettings(S.live || 'content');
+        headAction('open--profile');
+    }
+    /** Назад на пункт полосы (тестировщик 2.4.19): экран, открытый с полосы, закрыли — фокус на том пункте, а не на
+     *  «Смотреть» афиши. Помним на экране, с которого нажали (Activity.active()), — вернулись на него (событие ядра
+     *  'archive' бывает только при «Назад») — меню ядра с фокусом на пункте. «Настройки» — панель, не экран: закрыли
+     *  (пульт ушёл из settings*) — так же. «Sunic Apps» и «Ещё» возвращаются на полосу сами. */
+    var RAIL_SELF = { bs_stream_apps: 1, bs_stream_more: 1 };
+    function onEnter(e) {
+        var t = e && e.target;
+        if (!S.on || !t || !$('body').hasClass('bs-stream-rail')) return;
+        var it = up(t, 'bs-sn'), a = it && up(it, 'menu') ? it.getAttribute('data-action') : '';
+        if (!a || RAIL_SELF[a]) return;
+        if (a === 'settings') { S.railSet = { el: it, armed: false }; return; }
+        S.railSet = null;
+        try { var cur = Lampa.Activity.active(); if (cur && typeof cur === 'object') cur.bsRailFrom = it; } catch (x) {}
+    }
+    /** Сам элемент или ближайший родитель с классом cls (без jQuery: ядро шлёт события и с не-jQuery целями). */
+    function up(el, cls) {
+        var re = new RegExp('(^|\\s)' + cls + '(\\s|$)');
+        for (var i = 0; el && i < 8; i++, el = el.parentNode) if (el.className && re.test(String(el.className))) return el;
+        return null;
+    }
+    function railFocus(el) {
+        if (!el || !el.parentNode || !S.on) return;
+        var C = Lampa.Controller;
+        C.toggle('menu');
+        if (fn(C, 'collectionFocus')) C.collectionFocus(el, up(el, 'menu') || el.parentNode);
+    }
+    function railReturn(o) {
+        var el = o && o.bsRailFrom;
+        if (!el) return;
+        o.bsRailFrom = null;
+        setTimeout(function () { try { if (Lampa.Activity.active() === o) railFocus(el); } catch (x) {} }, 0);
+    }
     /** Пункт полосы текущего экрана — белый, с полоской акцента. */
     function railMark(o) {
         var a = '';
@@ -306,6 +426,7 @@ var BSStream = (function () {
             else if (o.component === 'favorite' && o.type === 'book') a = 'bs_stream_list';
             else if (o.component === 'bs_continue') a = 'bs_stream_cont';
             else if (o.component === C_SEARCH) a = 'bs_stream_search';
+            else if (o.component === 'bs_turk' || o.component === 'bs_turk_grid') a = 'bs_turk';
         }
         try { $('.menu .bs-sn--on').removeClass('bs-sn--on'); if (a) $('.menu .menu__item[data-action="' + a + '"]').addClass('bs-sn--on'); } catch (e) {}
     }
@@ -323,10 +444,45 @@ var BSStream = (function () {
             setTimeout(function () { try { Lampa.Controller.toggle(back); } catch (x) {} }, 0);
             return;
         }
+        if (S.railSet) {                                                  // «Настройки» с полосы: открылись — закрылись
+            if (/^settings/.test(name)) S.railSet.armed = true;
+            else if (name !== 'menu') {
+                var rs = S.railSet;
+                S.railSet = null;
+                if (rs.armed) { setTimeout(function () { try { railFocus(rs.el); } catch (x) {} }, 0); return; }
+            }
+        }
         if (name !== 'menu') bodyClass('bs-stream-all', false);
+        if (name === 'content') stuckCheck();
+        if (LIVE[name]) S.apps = false;                                   // настройки закрыли не через Назад
         if (name === 'full_start') restoreFull();
         if (LIVE[name] && name !== 'menu') S.live = name;
         S.prev = name;
+    }
+    /** Пульт на заглушке ядра: ActivitySlide.start ставит невидимый 'content' без кнопок (работает только «влево» — в меню)
+     *  до того, как экран возьмёт пульт. Окно, закрывшееся уже после «Назад» (загрузка ссылки, реклама перед видео),
+     *  возвращает пульт в 'content' — а это снова заглушка: на карточке и в поиске пульт «не работает» (владелец
+     *  2026-12-02). Осталось так через 0,6 с — механизм ядра (как Status.onComplite): activity.toggle(), экран снова берёт
+     *  пульт. Только наши экраны и экраны Lampa в виде «Стрима»; не чаще раза в 3 с на экран; при загрузке — нет. */
+    // actor, bookmarks — экраны ядра в новом виде (2.4.19); экраны источников (плагины) не трогаем: их toggle может искать заново
+    var RESUME = { main: 1, full: 1, category: 1, category_full: 1, actor: 1, favorite: 1, bookmarks: 1, bs_continue: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };
+    function stuckCheck() {
+        var C = Lampa.Controller, en = C.enabled(), ctrl = en && en.controller;
+        // заглушка ActivitySlide: invisible, без link и без down; у Base ядра (category_full, favorite) invisible тоже, но есть link/down
+        if (!ctrl || !ctrl.invisible || ctrl.link || typeof ctrl.down === 'function') return;
+        clearTimeout(S.stuckT);
+        S.stuckT = setTimeout(function () {
+            try {
+                var a = Lampa.Activity.active(), act = a && a.activity;
+                if (!S.on || C.enabled().controller !== ctrl || !act || !RESUME[a.component] || !act.is_started || !fn(act, 'toggle')) return;
+                if (act.bsResumeAt && Date.now() - act.bsResumeAt < 3000) return;
+                if ($(act.render()).hasClass('activity--load') || $('body').hasClass('settings--open')) return;
+                try { if (Lampa.Player.opened()) return; } catch (x) {}
+                act.bsResumeAt = Date.now();
+                log('пульт на заглушке — экран снова берёт пульт:', a.component);
+                act.toggle();
+            } catch (x) { log('пульт:', x && x.message); }
+        }, 600);
     }
     /** Вернулись на карточку («Трейлер», «Эпизоды» → Назад): ядро помнит только свои кнопки — фокус на нашу, нажатую. */
     function restoreFull() {
@@ -366,26 +522,45 @@ var BSStream = (function () {
                     try { decorate(comp, o); S.home = true; } catch (x) { fallback('главная: ' + (x && x.message)); return; }
                 }
             }
-            if (c === 'category') step('категория', function () { category(o.activity && o.activity.component); });
+            if (c === 'category' || c === 'actor') step('категория', function () { category(o.activity && o.activity.component); });
+            if (c === 'favorite' && o.type === 'book' && o.bs_stream) step('мой список', function () { listEmpty(o.activity && o.activity.component); });
         }
+        if (e.type === 'archive') step('полоса', function () { railReturn(o); });
         if (e.type === 'start') {
             step('серия', function () { episodeLeft(o); });
             if (c === 'full') step('карточка', function () { refull(o); });
             // «Мой список» с полосы и «Продолжить просмотр» (bsstyle.js) — сетка Lampa в виде «Стрима»
-            var cont = c === 'bs_continue', list = cont || (c === 'favorite' && o.type === 'book' && !!o.bs_stream), cat = c === 'category' || c === 'category_full';
+            var cont = c === 'bs_continue', list = cont || (c === 'favorite' && o.type === 'book' && !!o.bs_stream), cat = c === 'category' || c === 'category_full' || c === 'actor';
+            var page = list || cat ? '' : pageKind(c);                // прочие экраны (2.4.19): источники, закладки, история…
             step('классы', function () {
                 bodyClass('bs-stream-home', c === 'main');
                 bodyClass('bs-stream-list', list);
                 bodyClass('bs-stream-cont', cont);
                 bodyClass('bs-stream-cat', cat);
-                bodyClass('bs-stream-nohead', NOHEAD.hasOwnProperty(c) || list || cat);
+                pageClass(page);
+                bodyClass('bs-stream-nohead', NOHEAD.hasOwnProperty(c) || list || cat || !!page);
             });
             if (cat) step('заголовок', function () { catTitle(o); });
+            if (page && page !== 'bare') step('заголовок', function () { pageTitle(o, c); });
             step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
-            step('полоса', function () { railMark(o); });
+            step('полоса', function () { railItems(); railMark(o); });
         }
     }
 
+    /** Пустой «Мой список» (тестировщик 2.4.19): вместо «Ваше избранное / Добавляйте в избранное…» ядра — по-простому. Модуль
+     *  сразу за Router ядра (он ставит текст в onEmpty), до Empty (рисует по params.empty). */
+    var LIST_EMPTY = { title: 'Мой список пуст', descr: 'Добавляйте фильмы и сериалы кнопкой «Избранное» на карточке' };
+    function listEmpty(comp) {
+        if (!comp || !fn(comp, 'use') || comp.__bsEmpty) return;
+        comp.__bsEmpty = true;
+        comp.use({
+            onEmpty: function () {
+                if (!S.on) return;
+                var p = this.params && this.params.empty;
+                if (p) { p.title = LIST_EMPTY.title; p.descr = LIST_EMPTY.descr; }
+            }
+        }, 1);
+    }
     /** Заглушка на месте постера: значок и название (видна с классом bs-img-fail). */
     function placeholder(view, text) {
         if (!view || view.querySelector('.bs-ph')) return;
@@ -517,18 +692,63 @@ var BSStream = (function () {
         }
         return best ? best.file_path : '';
     }
-    function logo(c, cb) {
+    /** Запросы логотипов (TMDB медленный или мёртвый — не заваливаем ни его, ни слабый ТВ): не больше LOGO_PAR сразу,
+     *  один запрос на id (ждущие склеиваются), неудача помнится LOGO_FAIL_MS, очередь не длиннее LOGO_QMAX (старое — вон).
+     *  low — заранее для соседей: только когда очередь свободна, иначе сразу ''. */
+    var LOGO_PAR = 2, LOGO_QMAX = 4, LOGO_FAIL_MS = 5 * 60000;
+    function logo(c, cb, low) {
         var have = logoKnown(c);
         if (have !== null) return cb(have);
         var L = window.Lampa;
         if (!c || !c.id || !L.TMDB || !fn(L.TMDB, 'api') || !fn(L.TMDB, 'key') || typeof L.Reguest !== 'function') return cb('');
-        var done = false, fin = function (p) { if (done) return; done = true; logoSave(c, p); cb(S.logos[kid(c)] || ''); };
+        var k = kid(c), w = S.logoWait || (S.logoWait = {}), q = S.logoQ || (S.logoQ = []), bad = S.logoFail || (S.logoFail = {});
+        if (bad[k] && Date.now() - bad[k] < LOGO_FAIL_MS) return cb('');
+        if (w[k]) {
+            w[k].push(cb);
+            var at = q.indexOf(k);
+            if (!low && at > 0) { q.splice(at, 1); q.unshift(k); }       // снова в фокусе — вперёд
+            return;
+        }
+        if (low && ((S.logoRun || 0) >= LOGO_PAR || q.length)) return cb('');
+        w[k] = [cb];
+        w[k].card = c;
+        if (low) q.push(k); else q.unshift(k);
+        while (q.length > LOGO_QMAX) logoEnd(q.pop(), null, true);      // фокус давно ушёл — эти не нужны
+        logoPump();
+    }
+    function logoPump() {
+        var q = S.logoQ || [];
+        while ((S.logoRun || 0) < LOGO_PAR && q.length) logoSend(q.shift());
+    }
+    /** Ответ для id: p — путь логотипа ('' — нет), null — неудача (помним LOGO_FAIL_MS; drop — выкинут из очереди, не помним). */
+    function logoEnd(k, p, drop) {
+        var w = S.logoWait && S.logoWait[k];
+        if (!w) return;
+        delete S.logoWait[k];
+        if (p !== null) logoSave(w.card, p);
+        else if (!drop) (S.logoFail || (S.logoFail = {}))[k] = Date.now();
+        var url = p !== null ? S.logos[k] || '' : '';
+        for (var i = 0; i < w.length; i++) { try { w[i](url); } catch (e) { log('логотип', e && e.message); } }
+    }
+    function logoSend(k) {
+        var w = S.logoWait && S.logoWait[k], c = w && w.card, L = window.Lampa;
+        if (!c) return;
+        S.logoRun = (S.logoRun || 0) + 1;
+        var done = false, timer = 0, fin = function (p) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            S.logoRun = Math.max(0, S.logoRun - 1);
+            logoEnd(k, p);
+            logoPump();
+        };
+        timer = setTimeout(function () { fin(null); }, NET_MS + 3000);  // запрос не ответил ни так, ни так — место не держим
         try {
             var net = new L.Reguest();
             if (fn(net, 'timeout')) net.timeout(NET_MS);
             net.silent(L.TMDB.api((isTv(c) ? 'tv/' : 'movie/') + c.id + '/images?include_image_language=ru,en,null&api_key=' + L.TMDB.key()),
-                function (j) { fin(pickLogo(j && j.logos)); }, function () { done = true; cb(''); });
-        } catch (e) { cb(''); }
+                function (j) { fin(pickLogo(j && j.logos)); }, function () { fin(null); });
+        } catch (e) { fin(null); }
     }
 
     /* ---------- ряды на главной (Lampa.ContentRows) ---------- */
@@ -566,6 +786,44 @@ var BSStream = (function () {
         ];
         for (var i = 0; i < S.rows.length; i++) CR.add(S.rows[i]);
         return true;
+    }
+    /* Главная «Стрима» без рядов ядра, которые повторяют наши (2.4.19, владелец 2026-12-02): источник CUB ставит «Огонь!»,
+     * «Топ 100 — Фильмы», «Топ 100 — Сериалы», «В высоком качестве» и «Трейлеры — Новинки», а у «Стрима» уже свои «Топ 10»,
+     * «Новинки» и кадры 16:9. Ряд узнаём по адресу запроса ядра (json.url: top/fire/…, top/hundred/…, …uhd=true), трейлеры
+     * (адреса у них нет) — по названию из переводов ядра, не по русскому тексту. Только главная «Стрима»: «Новое и
+     * популярное», другие экраны и виды главной — как было. Меньше рядов — меньше узлов, картинок и памяти на слабом ТВ. */
+    var DUP_URL = /^top\/(fire|hundred)\/|[?&]uhd=true(&|$)/;
+    function dupRow(j) {
+        if (!j || typeof j !== 'object') return false;
+        if (typeof j.url === 'string') return DUP_URL.test(j.url);
+        var tr = '';
+        try { tr = Lampa.Lang.translate('title_trailers') + ' - ' + Lampa.Lang.translate('title_new'); } catch (e) {}
+        return !!tr && j.title === tr;
+    }
+    function homeMain() {
+        var A = Lampa.Api;
+        if (!A || !fn(A, 'main') || S.mainOrig) return;
+        var orig = S.mainOrig = A.main;
+        S.mainWrap = A.main = function (params, ok, err) {
+            if (!S.on || !params || params.component !== 'main' || params.source === NP || typeof ok !== 'function') return orig.apply(this, arguments);
+            var more = null;
+            var keep = function (cb, eb) {
+                return function (data) {
+                    if (!isArr(data)) return cb.apply(this, arguments);
+                    var d = data.filter(function (j) { return !dupRow(j); });
+                    if (data.length && !d.length && more) return more(keep(cb, eb), eb);   // пачка из одних повторов — сразу следующая
+                    return cb.call(this, d);
+                };
+            };
+            var r = orig.call(this, params, keep(ok, err), err);
+            if (typeof r !== 'function') return r;
+            more = r;
+            return function (ok2, err2) { return r.call(this, typeof ok2 === 'function' ? keep(ok2, err2) : ok2, err2); };
+        };
+    }
+    function unHomeMain() {
+        try { if (S.mainOrig && Lampa.Api.main === S.mainWrap) Lampa.Api.main = S.mainOrig; } catch (e) {}
+        S.mainOrig = S.mainWrap = null;
     }
     function removeRows() {
         if (!S.rows) return;
@@ -642,6 +900,7 @@ var BSStream = (function () {
         if (!comp || !fn(comp, 'use') || !comp.html || !comp.scroll || !fn(comp.scroll, 'minus')) throw new Error('у главной нет use/html/scroll.minus');
         if (comp.__bsStyle) return;
         comp.__bsStyle = 'stream';
+        bodyClass('bs-stream-lite', lite());                              // «Плавный режим» могли включить после старта
         comp.use(homeModule(comp, object.source === NP ? 'np' : 'home'));
     }
 
@@ -703,9 +962,98 @@ var BSStream = (function () {
         if (r && r.length) r.attr('data-bs-title', String(o.title || '').replace(/\s+-\s+[A-Za-z0-9_ ]+$/, ''));
     }
 
+    /** Картинки логотипов в памяти (до LOGO_IMGS): логотип, который уже грузили, встаёт в том же кадре, что и фокус. */
+    var LOGO_IMGS = 40;
+    function logoImg(url) {
+        var c = S.logoImg || (S.logoImg = { map: {}, keys: [] }), im = c.map[url];
+        if (im) return im;
+        im = new Image();
+        im.className = 'bs-sh__logoimg';
+        im.bsUrl = url;
+        im.bsReady = false;
+        im.bsWait = [];
+        var fin = function (ok) {
+            im.onload = im.onerror = null;
+            im.bsReady = ok;
+            if (!ok) { delete c.map[url]; c.keys = c.keys.filter(function (k) { return k !== url; }); }
+            var w = im.bsWait;
+            im.bsWait = [];
+            for (var i = 0; i < w.length; i++) { try { w[i](ok); } catch (e) {} }
+        };
+        im.onload = function () { fin(true); };
+        im.onerror = function () { fin(false); };
+        c.map[url] = im;
+        c.keys.push(url);
+        while (c.keys.length > LOGO_IMGS) { var old = c.keys.shift(), o = c.map[old]; delete c.map[old]; if (o && !o.parentNode) o.src = ''; }
+        im.src = url;
+        return im;
+    }
+    /** Память логотипов — освободить («Стрим» выключили, последняя главная закрыта): загрузки прервать, ждущих забыть. */
+    function freeLogoImgs() {
+        var c = S.logoImg;
+        S.logoImg = null;
+        if (!c) return;
+        for (var i = 0; i < c.keys.length; i++) {
+            var im = c.map[c.keys[i]];
+            if (!im) continue;
+            im.onload = im.onerror = null;
+            im.bsWait = [];
+            if (!im.parentNode) im.src = '';
+        }
+    }
+    /** Следующий кадр (старые WebKit без requestAnimationFrame — через 16 мс). */
+    function frame(f) {
+        var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
+        if (typeof raf === 'function') raf.call(window, f); else setTimeout(f, 16);
+    }
+    /** Фон Lampa (размытый кадр на трёх холстах во весь экран) на главной «Стрима» не виден (свой кадр афиши), но ядро
+     *  перерисовывает его через секунду после каждой остановки фокуса: загрузка, размытие, переход на холстах в каждом
+     *  кадре — на ТВ это рывок при следующем нажатии. Карточке ряда (модули Lampa: card.use) — свой onlyFocus: вызывает
+     *  все onFocus карточки, кроме того, что главная Lampa добавила ради фона (объект ровно { onEnter, onFocus }), — пока
+     *  фон Lampa скрыт (главная «Стрима»). Чей-то onlyFocus уже есть — не трогаем. Замер (browser-smoke streamSmooth,
+     *  CPU ×6): задачи ядра фона по 100–200 мс и перерисовка экрана в каждом кадре перехода холстов. Не делать невидимую
+     *  работу на ТВ — https://www.oxagile.com/article/samsung-tizen-tv-apps-for-all-tips-for-low-end-tvs/ */
+    function quietBg(card) {
+        var cs = card && card.components, bg = null;
+        if (!isArr(cs)) return;
+        for (var i = cs.length - 1; i >= 0; i--) {
+            var c = cs[i];
+            if (!c || typeof c !== 'object') continue;
+            if (typeof c.onlyFocus === 'function') return;
+            var k = Object.keys(c);
+            if (!bg && k.length === 2 && typeof c.onFocus === 'function' && typeof c.onEnter === 'function') bg = c;
+        }
+        if (!bg || !fn(card, 'use')) return;
+        card.use({
+            onlyFocus: function () {
+                var self = this, args = arguments, hidden = S.on && /(^|\s)bs-stream-(home|nohead)(\s|$)/.test(document.body.className || '');
+                (self.components || []).forEach(function (c) {
+                    if (c && typeof c.onFocus === 'function' && (c !== bg || !hidden)) { try { c.onFocus.apply(self, args); } catch (e) { log('карточка', e && e.message); } }
+                });
+            }
+        });
+    }
+
+    /* ---------- прочие экраны в виде «Стрима» (2.4.19): в «Стриме» весь интерфейс новый, старый вид Lampa — только в настройках.
+     * Экраны источников после «Смотреть» (плагины) и торренты, закладки и история всех видов, актёр, релизы, ТВ-каналы,
+     * экраны сторонних плагинов — без шапки Lampa и её размытого фона, свой заголовок; вид — CSS ниже (pagesCss). ---------- */
+    var SRC_COMP = { online_mod: 'Online Mod', lampac: 'Lampac', lampac_z: 'Z01', lampacskaz: 'Skaz', lordfilm: 'Lordfilm', smotret24: 'Showy',
+        smotret24_ru: 'Showy', smotret24_com: 'Showy', modss: "MODS's", mods: "MODS's", online: 'Онлайн', torrents: 'Торренты' };
+    var PAGE_COMP = { favorite: 'page', bookmarks: 'page', relise: 'page', timetable: 'page', mytorrents: 'page', bstv_shop: 'page', radiovera: 'bare', tvskaz: 'bare', cub_sport: 'bare' };
+    var PAGE_CLS = { src: 'bs-stream-src', page: 'bs-stream-page', bare: 'bs-stream-bare' };   // bare — экраны сторонних плагинов: свой вид, только без шапки и фона
+    function pageKind(c) { return SRC_COMP.hasOwnProperty(c) ? 'src' : PAGE_COMP.hasOwnProperty(c) ? PAGE_COMP[c] : ''; }
+    function pageClass(kind) { for (var k in PAGE_CLS) if (PAGE_CLS.hasOwnProperty(k)) bodyClass(PAGE_CLS[k], k === kind); }
+    /** Заголовок такого экрана: название экрана ядра (без « - CUB»); пустое или имя компонента — понятное имя источника. */
+    function pageTitle(o, c) {
+        var t = String(o.title || '').replace(/\s+-\s+[A-Za-z0-9_ ]+$/, '');
+        if (!t || t === c) t = SRC_COMP[c] || '';
+        var r = o.activity && fn(o.activity, 'render') ? $(o.activity.render()).find('.activity__body').first() : null;
+        if (r && r.length) r.attr('data-bs-title', t).find('.explorer__left').first().attr('data-bs-title', t);
+    }
+
     function homeModule(comp, kind) {
         var h = { dead: false, mode: kind === 'home' ? 'bill' : 'rows', bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
-            layers: [], front: 0, lastBtn: null, root: null, panel: null };
+            layers: [], front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
         function build() {
             var root = comp.html, ground, info, btns;
@@ -716,8 +1064,9 @@ var BSStream = (function () {
             h.layers = [div('bs-sh__img', ground), div('bs-sh__img', ground)];
             div('bs-sh__shade', ground);
             h.panel = div('bs-sh__panel');
-            info = div('bs-sh__info', h.panel);
+            info = h.info = div('bs-sh__info', h.panel);
             h.logo = div('bs-sh__logo', info);
+            h.name = div('bs-sh__name', h.logo);
             h.badge = div('bs-sh__badge hide', info);
             h.meta = div('bs-sh__meta', info);
             h.label = div('bs-sh__label hide', info);
@@ -731,6 +1080,7 @@ var BSStream = (function () {
             comp.scroll.minus(h.panel);
             mode(h.mode);
             $(info).addClass('bs-sh__info--empty');
+            h.empty = true;
             if (kind === 'home') billboard();
         }
         function button(box, text, icon, cls, act) {
@@ -800,17 +1150,28 @@ var BSStream = (function () {
             if (it && fn(it, 'toggle')) it.toggle(); else Lampa.Controller.toggle('content');
         }
 
-        /* --- афиша / сведения о карточке в фокусе --- */
-        function show(el) {
+        /* --- афиша / сведения о карточке в фокусе ---
+         *  Текст (название, значок топа, строка сведений, описание) — сразу, в том же кадре, что и фокус. Кадр и логотип —
+         *  после остановки фокуса (HERO_MS): при удержании пульта ТВ не грузит и не декодирует каждый промежуточный кадр. */
+        function show(el, data) {
             var a = about(el);
             if (!a || h.dead) return;
+            a.near = near(el, data);
             paint(a, false);
+        }
+        /** Соседи карточки в ряду — их логотипы загрузим заранее (следующее нажатие покажет логотип сразу). */
+        function near(el, data) {
+            var r = data && isArr(data.results) ? data.results : null, i = r ? r.indexOf(el) : -1, out = [];
+            if (i < 0) return out;
+            if (r[i + 1]) out.push(r[i + 1]);
+            if (i > 0 && r[i - 1]) out.push(r[i - 1]);
+            return out;
         }
         function paint(a, instant) {
             if (h.dead || !h.panel) return;
             h.data = a;
-            $(h.panel).find('.bs-sh__info').removeClass('bs-sh__info--empty');
-            title(a);
+            if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
+            setTitle(a, logoKnown(a.card));
             var r = a.rank;
             h.badge.innerHTML = '';
             if (r) {
@@ -826,34 +1187,39 @@ var BSStream = (function () {
             $(h.label).toggleClass('hide', !a.label);
             h.descr.textContent = a.descr;
             clearTimeout(h.timer);
-            if (instant) picture(a.img); else h.timer = setTimeout(function () { if (h.data === a) picture(a.img); }, IMG_DELAY);
+            if (instant) settle(a);
+            else h.timer = setTimeout(function () { if (h.data === a) settle(a); }, $('body').hasClass('bs-stream-lite') ? HERO_LITE_MS : HERO_MS);
         }
-        /** Логотип названия, если знаем; нет — крупный текст, логотип придёт позже (только для той же карточки). */
-        function title(a) {
-            var known = logoKnown(a.card);
-            setTitle(a, known);
-            if (known !== null) return;
-            setTimeout(function () {
-                if (h.dead || h.data !== a) return;
-                logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
-            }, IMG_DELAY);
+        /** Фокус остановился: кадр, логотип (не знаем — запрос TMDB), логотипы соседей — заранее. */
+        function settle(a) {
+            picture(a.img);
+            if (logoKnown(a.card) === null) logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
+            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead) logoImg(url); }, true); });   // соседи — только при свободной очереди
         }
-        /** Название текстом; логотип — когда картинка загрузилась (без пустого места, пока грузится). */
+        /** Название: текст — сразу; логотип — поверх текста, когда картинка готова (из памяти — в том же кадре, иначе
+         *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
         function setTitle(a, url) {
-            if (!url || h.logo.getAttribute('data-title') !== a.title || !$(h.logo).find('img').length) {
-                h.logo.innerHTML = '';
-                div('bs-sh__name', h.logo, a.title);
-                h.logo.setAttribute('data-title', a.title);
+            var lg = h.logo, cur = h.logoImg;
+            if (lg.getAttribute('data-title') !== a.title) {
+                lg.setAttribute('data-title', a.title);
+                h.name.textContent = a.title;
+                if (cur && cur.parentNode) cur.parentNode.removeChild(cur);
+                h.logoImg = cur = null;
+                $(lg).removeClass('bs-sh__logo--img');
             }
-            if (!url) return;
-            var im = new Image();
-            im.className = 'bs-sh__logoimg';
-            im.onload = function () {
-                if (h.dead || h.data !== a) return;
-                h.logo.innerHTML = '';
-                h.logo.appendChild(im);
+            if (!url || (cur && cur.bsUrl === url)) return;
+            var im = logoImg(url), put = function (now) {
+                if (h.dead || h.data !== a || lg.getAttribute('data-title') !== a.title) return;
+                if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
+                h.logoImg = im;
+                lg.appendChild(im);
+                $(lg).toggleClass('bs-sh__logo--now', !!now);
+                if (now) { $(lg).addClass('bs-sh__logo--img'); return; }
+                // картинка уже в блоке (прозрачная) — проявить в следующем кадре, иначе переход не сработает
+                frame(function () { if (h.logoImg === im) $(lg).addClass('bs-sh__logo--img'); });
             };
-            im.src = url;
+            if (im.bsReady) put(true);
+            else im.bsWait.push(function (ok) { if (ok) put(false); });
         }
         function picture(url) {
             if (url === h.want) return;
@@ -866,13 +1232,28 @@ var BSStream = (function () {
             im.onerror = function () { if (h.loader === im) { h.loader = null; swap(''); } };
             im.src = url;
         }
+        /** Новый кадр — верхний слой проявляется поверх старого (старый остаётся целиком под ним: провала в чёрное нет);
+         *  после перехода старый слой убираем и освобождаем его картинку (память ТВ). Пока идёт переход, следующий кадр
+         *  ждёт его конца. */
         function swap(url) {
             if (h.dead || h.layers.length < 2) return;
-            var next = h.layers[1 - h.front], prev = h.layers[h.front];
+            if (h.fading) { h.pend = { url: url }; return; }
+            var next = h.layers[1 - h.front], prev = h.layers[h.front], ms = noAnim() ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
             next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
-            $(next).addClass('bs-on');
-            $(prev).removeClass('bs-on');
+            $(prev).removeClass('bs-top');
+            $(next).addClass('bs-top bs-on');
             h.front = 1 - h.front;
+            h.fading = true;
+            clearTimeout(h.fadeT);
+            h.fadeT = setTimeout(function () {
+                h.fading = false;
+                if (h.dead) return;
+                $(prev).removeClass('bs-on');
+                prev.style.backgroundImage = 'none';
+                var p = h.pend;
+                h.pend = null;
+                if (p) swap(p.url);
+            }, ms + 40);
         }
 
         /* --- карточки в рядах: топ, начатое, скоро --- */
@@ -897,6 +1278,7 @@ var BSStream = (function () {
         function stop() {
             h.dead = true;
             clearTimeout(h.timer);
+            clearTimeout(h.fadeT);
             if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
         }
         function plain(e) {
@@ -909,7 +1291,7 @@ var BSStream = (function () {
         }
 
         return {
-            onCreate: function () { try { build(); } catch (e) { plain(e); } },
+            onCreate: function () { S.homes = (S.homes || 0) + 1; try { build(); } catch (e) { plain(e); } },
             onController: function (ctrl) {
                 if (h.dead || !ctrl || kind !== 'home') return;
                 var t = ctrl.toggle;
@@ -927,7 +1309,8 @@ var BSStream = (function () {
                 try {
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
                     if (item && fn(item, 'use')) item.use({
-                        onActive: function (c, el) { if (h.mode !== 'rows') mode('rows'); show(el); },
+                        onActive: function (c, el) { if (h.mode !== 'rows') mode('rows'); show(el, data); },
+                        onInstance: function (c) { try { quietBg(c); } catch (e) {} },
                         onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} }
                     });
                 } catch (e) { log('ряд', e && e.message); }
@@ -955,7 +1338,9 @@ var BSStream = (function () {
             },
             onDestroy: function () {
                 stop();
-                h.panel = h.data = h.bill = null;
+                S.homes = Math.max(0, (S.homes || 0) - 1);
+                if (!S.homes) freeLogoImgs();                     // главных больше нет — логотипы в памяти не держим
+                h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = null;
                 h.layers = [];
             }
         };
@@ -965,6 +1350,8 @@ var BSStream = (function () {
 
     function onFull(e) {
         if (S.on && e && e.type === 'build' && e.name === 'description' && e.item) return step('карточка: подробно', function () { descrModule(e.item); });
+        if (S.on && e && e.type === 'start' && e.link) return step('карточка: лёгкая', function () { light(e.link); });
+        if (S.on && e && e.type === 'build' && e.name === 'start' && e.item) return step('карточка: лёгкая', function () { lastDown(e.item, e.link); noPoster(e.item); });
         if (!S.on || !e || !e.body || (e.type !== 'complite' && e.type !== 'complete')) return;
         try { fullPage(e); } catch (x) { log('карточка', x && x.message); }
     }
@@ -1002,12 +1389,7 @@ var BSStream = (function () {
             add(pg, 'bs-sf__box');
             if (!isTv(m)) add(runtime(m));
             add(quality(m), 'bs-sf__box bs-sf__q');
-            div('bs-sf__descr', box, String(m.overview || '').slice(0, 600));
-            var cast = [], persons = (d.persons && d.persons.cast) || [], more = div('bs-sf__more', box);
-            for (var i = 0; i < persons.length && cast.length < 4; i++) if (persons[i] && persons[i].name) cast.push(persons[i].name);
-            var genres = (m.genres || []).map(function (g) { return g && g.name; }).filter(Boolean).slice(0, 3);
-            if (cast.length) div('', more, 'В ролях: ' + cast.join(', '));
-            if (genres.length) div('', more, 'Жанр: ' + genres.join(', '));
+            div('bs-sf__descr', box, String(m.overview || '').slice(0, 600));   // актёры, жанры — в «Подробнее» (ⓘ)
             var t0 = titleEl[0], r0 = right[0];
             if (t0 && t0.parentNode) t0.parentNode.insertBefore(box, t0.nextSibling);
             else if (r0) r0.insertBefore(box, r0.firstChild);
@@ -1028,10 +1410,11 @@ var BSStream = (function () {
         });
         step('карточка: кнопки', function () { buttons(e, m); });
         step('карточка: похожее', function () { similar(start, d, e.link); });
+        step('карточка: ряды плагинов', function () { plugRows(body, e.link); });
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
         // выходили огромными, QA7)
         setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
-            try { if (S.on && onScreen(body)) { buttons(e, m); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
+            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
         }, 1500);
     }
     /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
@@ -1134,6 +1517,8 @@ var BSStream = (function () {
         roots.forEach(function (r) {
             try {
                 r.find('.bs-sf-nosel').removeClass('bs-sf-nosel').addClass('selector');
+                r.find('.bs-sf-x').removeClass('bs-sf-x');
+                r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname').remove();
                 r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
                 r.find('.bs-sf__info, .bs-sf-btn, .bs-sf__sim').remove();
@@ -1168,11 +1553,184 @@ var BSStream = (function () {
         if (isTv(m) && Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(C_EPS)) add('bs-sf-eps', 'Эпизоды', 'eps', function () {
             Lampa.Activity.push({ url: '', title: m.name || m.title || 'Эпизоды', component: C_EPS, card: m, page: 1 });
         }, false, true);
+        add('bs-sf-about', 'Подробнее', 'info', function () { moreOpen(e, m); }, true, true);   // ⓘ — блок «Подробнее» ниже
         if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
             var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); }, true);
             if (like) mark(like);
         }
         function mark(b) { var on = false; try { on = !!Lampa.Favorite.check(m).like; } catch (x) {} b.toggleClass('bs-sf-btn--on', on); }
+    }
+
+    /* ---------- «Подробнее» (ⓘ на карточке): всё лишнее с карточки — в окно по кнопке ----------
+     * Владелец 2026-12-02: «Lampa перегружена: про режиссёров, про фильм, лишние постеры — убрать под значок». Ряды ядра
+     * под первым экраном («Подробно», «Комментарии», «Метаданные», «Настроения», режиссёр, актёры, коллекция,
+     * «Рекомендации», «Похожие») на карточке не строятся: на событии 'full' start ядро ещё не собрало ряды — его build
+     * видит только 'start' и 'episodes' (light). Данные уже пришли с карточкой (Api.full): окно ⓘ (Lampa.Modal, как у
+     * ядра: пульт, колесо, касание, Назад) строит из них DOM и просит фото только когда его открыли; закрыли — DOM и
+     * картинки убраны. На карточке остаются кадр, название, строка сведений, 3 строки описания, кнопки, «Эпизоды»,
+     * один ряд «Похожее». Чужие ряды плагинов (не кнопки) на карточке спрятаны (plugRows). */
+    var KEEP_ROWS = { start: 1, episodes: 1 }, MORE_CAST = 18, MORE_REV = 8;
+    function light(link) {
+        if (link.__bsLight || !fn(link, 'build')) return;
+        link.__bsLight = 1;
+        var build = link.build;
+        link.build = function (data) {
+            var rows = this.rows;
+            if (S.on && isArr(rows)) {
+                var keep = rows.filter(function (r) { return KEEP_ROWS[isArr(r) ? r[0] : r]; });
+                if (keep.length !== rows.length) {
+                    rows.length = 0;                                       // тот же массив: по нему ядро достраивает ряды при прокрутке
+                    keep.forEach(function (r) { rows.push(r); });
+                    data = rows.slice(0, this.view || 3);
+                }
+            }
+            return build.call(this, data);
+        };
+    }
+    /** Ниже первого экрана рядов нет (у фильма): ядро на «вниз» с последнего блока снова включает его — фокус прыгал с
+     *  «Похожего» на первую кнопку. Тогда «вниз» — на месте. Модуль ядра onController, как descrModule. */
+    function lastDown(item, link) {
+        if (item.__bsLight || !fn(item, 'use')) return;
+        item.__bsLight = 1;
+        item.use({
+            onController: function (ctrl) {
+                if (!ctrl || !fn(ctrl, 'down') || ctrl.__bsLight) return;
+                var down = ctrl.down;
+                ctrl.__bsLight = 1;
+                ctrl.down = function () {
+                    var its = link && isArr(link.items) ? link.items : null, last = its && its[its.length - 1] === item && its.length >= ((link.rows && link.rows.length) || 0);
+                    if (S.on && last && !Navigator.canmove('down')) return;
+                    return down.apply(this, arguments);
+                };
+            }
+        });
+    }
+    /** Постер слева у «Стрима» спрятан (кадр на весь экран) — не качаем его: адрес снят, «Стрим» выключат — вернём (unFull). */
+    function noPoster(item) {
+        if (!fn(item, 'render')) return;
+        $(item.render()).find('.full--poster').each(function () {
+            var src = this.getAttribute('src');
+            if (src && this.bsSrc === undefined) { this.bsSrc = src; this.removeAttribute('src'); }
+        });
+    }
+    /** Ряды, которые плагины вставили в карточку сами (не через ядро): спрятаны. Кнопки плагинов — в .full-start-new, их не трогаем. */
+    function plugRows(body, link) {
+        var items = (link && isArr(link.items)) ? link.items : [], own = [];
+        items.forEach(function (it) { try { if (fn(it, 'render')) own.push($(it.render())[0]); } catch (x) {} });
+        var start = body.find('.full-start-new').first()[0], sb = start && start.parentNode;
+        if (!sb) return;
+        $(sb).children().each(function () {
+            if (this === start || own.indexOf(this) >= 0 || $(this).find('.full-start-new').length) return;
+            $(this).addClass('bs-sf-x');
+        });
+    }
+    function money(n) { return '$ ' + String(Math.round(+n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
+    function country(c) {
+        var k = 'country_' + String((c && c.iso_3166_1) || '').toLowerCase(), t = '';
+        try { t = Lampa.Lang.translate(k); } catch (x) {}
+        return t && t !== k ? t : c && c.name;
+    }
+    function names(list, max) { return (isArr(list) ? list : []).map(function (x) { return x && x.name; }).filter(Boolean).slice(0, max || 5).join(', '); }
+    /** Окно открыто: DOM из данных карточки. Фото актёров и постеры коллекции — фоном плиток, только сейчас. */
+    /** Текст без разметки (отзывы CUB): теги — строкой, без разбора в DOM (чужой <img onerror> не выполнится), основные
+     *  сущности раскрываем, пробелы схлопываем. */
+    var ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+    function plainText(s) {
+        return String(s == null ? '' : s).replace(/<[^>]*>?/g, ' ').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, function (all, e) {
+            if (e.charAt(0) === '#') {
+                var n = e.charAt(1) === 'x' || e.charAt(1) === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+                return n > 0 && n < 65536 ? String.fromCharCode(n) : '';
+            }
+            var k = e.toLowerCase();
+            return ENT.hasOwnProperty(k) ? ENT[k] : all;
+        }).replace(/[\s\u00a0]+/g, ' ').replace(/^ | $/g, '');
+    }
+    function moreBuild(d, m, done) {
+        var box = div('bs-sfm__body'), tv = isTv(m), facts = [];
+        var sec = function (title) { var s = div('bs-sfm__sec', box); if (title) div('bs-sfm__h', s, title); return s; };
+        var blk = function (parent, cls, text) { return div('bs-sfm__blk selector' + (cls ? ' ' + cls : ''), parent, text); };
+        var f = function (k, v) { if (v) facts.push([k, v]); };
+        if (m.tagline) div('bs-sfm__tag', box, m.tagline);
+        var tb = blk(sec(), 'bs-sfm__text');                              // заголовок — внутри блока: в фокусе он виден целиком
+        div('bs-sfm__h', tb, tv ? 'О сериале' : 'О фильме');
+        div('', tb, m.overview || 'Описания нет.');
+        // сведения: жанр, страна, премьера, длительность, студия, канал, создатели, бюджет, сборы; съёмочная группа — текстом
+        var date = String(m.release_date || m.first_air_date || ''), orig = m.original_title || m.original_name;
+        f('Жанр', names(m.genres, 6));
+        f('Страна', (isArr(m.production_countries) ? m.production_countries : []).map(country).filter(Boolean).slice(0, 4).join(', '));
+        f('Премьера', /^\d{4}-\d\d-\d\d/.test(date) ? dateRu(date) + ' ' + date.slice(0, 4) : date.slice(0, 4));
+        f(tv ? 'Сезоны' : 'Длительность', runtime(m) + (tv && +m.number_of_episodes ? ', ' + m.number_of_episodes + ' сер.' : ''));
+        if (orig && orig !== (m.title || m.name)) f('Оригинальное название', orig);
+        if (tv) { f('Канал', names(m.networks, 3)); f('Создатели', names(m.created_by, 4)); }
+        f('Студия', names(m.production_companies, 4));
+        if (+m.budget > 0) f('Бюджет', money(m.budget));
+        if (+m.revenue > 0) f('Сборы', money(m.revenue));
+        var crew = (d.persons && isArr(d.persons.crew)) ? d.persons.crew : [];
+        if (!m.adult) [['Режиссёр', /^Director$/], ['Сценарий', /^(Screenplay|Writer|Novel|Story)$/], ['Продюсер', /^Producer$/],
+            ['Оператор', /^Director of Photography$/], ['Композитор', /^(Original Music Composer|Music)$/]].forEach(function (j) {
+            var seen = {}, who = crew.filter(function (p) { if (!p || !p.name || seen[p.name] || !j[1].test(p.job || '')) return false; seen[p.name] = 1; return true; });
+            f(j[0], who.slice(0, 3).map(function (p) { return p.name; }).join(', '));
+        });
+        if (facts.length) {
+            var fb = blk(sec(), 'bs-sfm__facts');
+            div('bs-sfm__h', fb, 'Сведения');
+            facts.forEach(function (x) { var r = div('bs-sfm__f', fb); div('bs-sfm__k', r, x[0]); div('bs-sfm__v', r, x[1]); });
+        }
+        if (m.adult) return box;                                           // взрослое: как ядро — без людей, отзывов, коллекции
+        var tile = function (grid, cls, pic, name, sub, act) {
+            var t = div('bs-sfm__t selector ' + cls, grid), ph = div('bs-sfm__ph', t);
+            if (pic) ph.style.backgroundImage = 'url("' + pic.replace(/"/g, '%22') + '")';
+            div('bs-sfm__n', t, name);
+            if (sub) div('bs-sfm__s', t, sub);
+            $(t).on('hover:enter', function () { done(); try { act(); } catch (x) { log('подробнее', x && x.message); } });
+            return t;
+        };
+        var cast = (d.persons && isArr(d.persons.cast)) ? d.persons.cast.filter(function (p) { return p && p.id && p.name; }).slice(0, MORE_CAST) : [];
+        if (cast.length) {
+            var cg = div('bs-sfm__grid', sec('В ролях'));
+            cast.forEach(function (p) {
+                tile(cg, 'bs-sfm__p', p.profile_path ? img(p.profile_path, 'w185') : '', p.name, p.character || '', function () {
+                    var t = p.name;
+                    try { t = Lampa.Lang.translate('title_person'); } catch (x) {}
+                    Lampa.Activity.push({ url: p.url, title: t, component: 'actor', id: p.id, source: p.source || m.source || 'tmdb' });   // как ряд «Актеры» ядра
+                });
+            });
+        }
+        var col = d.collection && isArr(d.collection.results) ? d.collection.results.filter(function (c) { return c && c.id && c.id !== m.id; }).slice(0, 12) : [];
+        if (col.length) {
+            var kg = div('bs-sfm__grid', sec('Коллекция'));
+            col.forEach(function (c) {
+                if (!c.source) c.source = m.source || 'tmdb';
+                tile(kg, 'bs-sfm__c', c.poster_path ? img(c.poster_path, 'w200') : '', c.title || c.name || '', String(c.release_date || c.first_air_date || '').slice(0, 4), function () { openFull(c); });
+            });
+        }
+        var rev = d.discuss && isArr(d.discuss.result) ? d.discuss.result.slice(0, MORE_REV) : [], rs = null;
+        rev.forEach(function (r) {
+            var t = plainText(r && (r.text || r.comment));   // текст бывает с разметкой — убираем строкой, не через DOM
+            if (!t) return;
+            if (!rs) rs = sec('Отзывы');
+            var b = blk(rs, 'bs-sfm__rev', t.length > 700 ? t.slice(0, 700) + '…' : t);
+            if (+r.like_count) span(b, '♥ ' + r.like_count, 'bs-sfm__like');
+        });
+        return box;
+    }
+    /** Окно закрыто: фоны плиток (фото) сброшены — картинки отпускаются; DOM удаляет Lampa.Modal.close. */
+    function moreFree(box) {
+        try { $(box).find('.bs-sfm__ph').each(function () { this.style.backgroundImage = ''; }); } catch (x) {}
+    }
+    function moreOpen(e, m) {
+        if (!Lampa.Modal || !fn(Lampa.Modal, 'open')) return;
+        var box = null, closed = false;
+        var close = function (back) {
+            if (closed) return;
+            closed = true;
+            moreFree(box);
+            try { Lampa.Modal.close(); } catch (x) {}
+            if (back) Lampa.Controller.toggle('full_start');               // фокус — на ⓘ (restoreFull: кнопка «открывает»)
+        };
+        box = moreBuild(e.data || {}, m, function () { close(false); });
+        Lampa.Modal.open({ title: m.title || m.name || '', html: $(box), size: 'large', scroll_to_center: true, onBack: function () { close(true); } });
+        try { var r = Lampa.Modal.render(); if (r) r.addClass('bs-sfm'); } catch (x) {}
     }
 
     /* ---------- «Эпизоды»: сезоны слева, серии справа ---------- */
@@ -1381,11 +1939,59 @@ var BSStream = (function () {
     /* ---------- «Поиск»: клавиатура слева, результаты справа ---------- */
 
     var Q_MAX = 100, VOICE = 'Сказать голосом';
+    // Раскладка — как на обычной клавиатуре (ЙЦУКЕН / QWERTY, владелец 2026-12-02): человек сразу знает, где буква.
+    // Samsung TV: экранная клавиатура в раскладках QWERTY и ABC — https://developer.samsung.com/tv/design/text-input/ ;
+    // в сравнении ТВ-клавиатур у QWERTY Samsung лучшая оценка, пробел и «стереть» — крупные клавиши отдельно (мнение одного
+    // автора) — https://ediblecode.com/blog/tv-keyboards/ . Ряды — строки; «Ё» в конце нижнего ряда.
     var KEYS = {
-        ru: 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя-'.split(''),
-        en: 'abcdefghijklmnopqrstuvwxyz-'.split(''),
-        num: '1234567890:-'.split('')
+        ru: ['йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбюё-'],
+        en: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm-'],
+        num: ['1234567890', ':-.,!?']
     };
+    var KB_KEY = 'bs_stream_kb';      // последняя раскладка букв: ru / en
+
+    /* ---------- недавние запросы ---------- */
+    // До набора — недавние запросы (Apple HIG, tvOS search fields: показывать недавние и популярные до ввода —
+    // https://developer.apple.com/design/human-interface-guidelines/search-fields ; Android TV: при фокусе — история).
+    // Хранятся там же, где история поиска Lampa ('search_history': массив строк, новые в конце, синхронизация CUB) —
+    // одна история и в поиске Lampa, и в «Стриме». Без повторов (без учёта регистра), не больше 10.
+    var RECENT_KEY = 'search_history', RECENT_MAX = 10;
+    function recentRaw() {
+        var v = null;
+        try { v = Lampa.Storage.get(RECENT_KEY, '[]'); } catch (e) { try { v = JSON.parse(lsGet(RECENT_KEY) || '[]'); } catch (x) { v = []; } }
+        return isArr(v) ? v : [];
+    }
+    function recentSave(list) {
+        try { Lampa.Storage.set(RECENT_KEY, list); } catch (e) { lsSet(RECENT_KEY, JSON.stringify(list)); }
+    }
+    /** Недавние: новые первыми, без повторов, не больше 10. */
+    function recentList() {
+        var raw = recentRaw(), out = [], seen = {}, i, v, k;
+        for (i = raw.length - 1; i >= 0 && out.length < RECENT_MAX; i--) {
+            v = String(raw[i] == null ? '' : raw[i]).replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
+            k = v.toLowerCase();
+            if (v && !seen[k]) { seen[k] = 1; out.push(v); }
+        }
+        return out;
+    }
+    /** Запомнить запрос: в конец, прежние такие же (без учёта регистра) — убрать; в хранилище — не больше 50 (у ядра 15 на экране). */
+    function recentAdd(q) {
+        q = String(q || '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
+        if (q.replace(/\s/g, '').length < 2) return;
+        var raw = recentRaw(), out = [], k = q.toLowerCase(), i;
+        for (i = 0; i < raw.length; i++) if (String(raw[i]).replace(/\s+/g, ' ').replace(/^\s|\s$/g, '').toLowerCase() !== k) out.push(raw[i]);
+        out.push(q);
+        recentSave(out.slice(-50));
+    }
+    function recentClear() {
+        var raw = recentRaw();
+        recentSave([]);
+        try { for (var i = 0; i < raw.length; i++) Lampa.Storage.remove(RECENT_KEY, raw[i]); } catch (e) {}   // как ядро: удаление уходит в синхронизацию
+    }
+    /** Родительский контроль Lampa включён (или детский профиль) — недавние запросы не показываем. */
+    function parental() {
+        try { var P = Lampa.ParentalControl; return !!(P && fn(P, 'enabled') && P.enabled()); } catch (e) { return false; }
+    }
     function voiceOk() {
         try { if (window.BSDevice && fn(BSDevice, 'voice')) return !!BSDevice.voice(); } catch (e) {}
         return false;
@@ -1396,7 +2002,7 @@ var BSStream = (function () {
             var out = [];
             ['movie', 'tv'].forEach(function (k) { if (r && r[k] && isArr(r[k].results)) r[k].results.forEach(function (c) { if (c && c.id && (c.title || c.name)) { if (!c.source) c.source = 'tmdb'; out.push(c); } }); });
             out.sort(function (a, b) { return (+b.popularity || 0) - (+a.popularity || 0); });
-            cb(out.slice(0, 16));
+            cb(out.slice(0, 12));                    // 4 ряда по 3 — без прокрутки (Apple HIG, поиск на tvOS: не длинные списки)
         };
         try {
             if (A && fn(A, 'search')) return A.search({ query: q }, fin);
@@ -1406,7 +2012,7 @@ var BSStream = (function () {
 
     function SearchScreen(object) {
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
-        var q = '', layout = 'ru', letters = 'ru', fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
+        var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
         this.create = function () {
             try { build(); } catch (e) { log('поиск:', e && e.message); }
             return this.render();
@@ -1417,31 +2023,37 @@ var BSStream = (function () {
             qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
             grid = div('bs-ss__keys', kb);
             row = div('bs-ss__row', kb);
-            key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); });
-            key(row, 'Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); });
-            self.abc = key(row, 'ABC', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; keys(); });
-            self.num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); });
+            key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); }, 'space');
+            key(row, '⌫ Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); }, 'del');
+            key(row, 'Очистить', 'bs-ss__key--wide', function () { if (q) { q = ''; changed(); } }, 'clear');
+            self.abc = key(row, 'EN', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; lsSet(KB_KEY, letters); keys(); }, 'lang');
+            self.num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); }, 'num');
             if (voiceOk()) {
                 var v = key(kb, '', 'bs-ss__voice', voice);
                 v.innerHTML = ICONS.mic;
                 vLabel = span(v, VOICE);
             }
+            rec = div('bs-ss__recent', res);
             rTitle = div('bs-ss__title', res, 'Популярное сегодня');
             rGrid = div('bs-ss__grid', res);
             chips = div('bs-ss__chips', res);
             keys();
             changed(true);
         }
-        function key(box, text, cls, act) {
+        function key(box, text, cls, act, name) {
             var b = div('bs-ss__key selector ' + (cls || ''), box, text);
+            if (name) b.setAttribute('data-act', name);
             $(b).on('hover:enter', function () { act(b); }).on('hover:focus', function () { last = lastKey = b; });
             return b;
         }
         function keys() {
             grid.innerHTML = '';
-            KEYS[layout].forEach(function (c) { key(grid, c, '', function () { type(c); }); });
-            // на клавише — куда она переключит: «ABC» / «АБВ»; в цифрах «123» — путь обратно к буквам
-            self.abc.textContent = letters === 'en' ? 'АБВ' : 'ABC';
+            KEYS[layout].forEach(function (r) {
+                var rw = div('bs-ss__krow', grid);
+                r.split('').forEach(function (c) { key(rw, c, '', function () { type(c); }); });
+            });
+            // на клавише — куда она переключит: «EN» / «RU»; в цифрах «123» — путь обратно к буквам
+            self.abc.textContent = letters === 'en' ? 'RU' : 'EN';
             self.num.textContent = layout === 'num' ? (letters === 'en' ? 'ABC' : 'АБВ') : '123';
             refresh();
         }
@@ -1459,13 +2071,32 @@ var BSStream = (function () {
             $(qEl).toggleClass('bs-ss__q--empty', !q);
             try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
             clearTimeout(timer);
+            if (q && rec.firstChild) { if (recs().indexOf(last) >= 0) last = alive(lastKey); rec.innerHTML = ''; }   // набираем — недавние убрать
             if (first || q.replace(/\s/g, '').length < 2) return popular();
             timer = setTimeout(find, 500);
         }
         function popular() {
-            var my = ++seq;
+            var my = ++seq, n = recent();
             rTitle.textContent = 'Популярное сегодня';
-            hot(function (r) { if (my === seq && !dead) tiles(r.slice(0, 12)); });
+            hot(function (r) { if (my === seq && !dead) tiles(r.slice(0, n ? 6 : 12)); });   // с недавними — 2 ряда, без прокрутки
+        }
+        /** «Недавние запросы» (пустой запрос): значок часов, ОК — запрос в поле и поиск; в конце — «Очистить историю». */
+        function recent() {
+            var was = recs().indexOf(last) >= 0, list = !q && !parental() ? recentList() : [];
+            rec.innerHTML = '';
+            if (!list.length) { if (was) last = alive(lastKey); return 0; }
+            div('bs-ss__title', rec, 'Недавние запросы');
+            var box = div('bs-ss__rqs', rec);
+            list.forEach(function (v) {
+                var b = div('bs-ss__rq selector', box);
+                b.innerHTML = ICONS.clock;
+                span(b, v);
+                $(b).on('hover:enter', function () { q = v.slice(0, Q_MAX); changed(); clearTimeout(timer); find(); }).on('hover:focus', function () { last = lastRes = b; });
+            });
+            var c = div('bs-ss__rq bs-ss__rq--clear selector', box, 'Очистить историю');
+            $(c).on('hover:enter', function () { recentClear(); last = lastRes = null; recent(); popular(); last = alive(lastKey); refresh(); }).on('hover:focus', function () { last = lastRes = c; });
+            if (was) last = lastRes = sel(box)[0];
+            return list.length;
         }
         function find() {
             var my = ++seq, text = q;
@@ -1474,6 +2105,8 @@ var BSStream = (function () {
                 if (my !== seq || dead) return;
                 rTitle.textContent = r.length ? 'Лучшие результаты' : 'Ничего не нашли по «' + text + '»';
                 tiles(r);
+                clearTimeout(keepT);                       // пробыли на результатах 2 с — запрос в «Недавние» (не каждую букву)
+                if (r.length) keepT = setTimeout(function () { if (!dead && q === text) recentAdd(text); }, 2000);
             });
         }
         function tiles(list) {
@@ -1484,7 +2117,7 @@ var BSStream = (function () {
                 var t = div('bs-ss__tile selector', rGrid), pic = c.backdrop_path ? img(c.backdrop_path, 'w300') : c.poster_path ? img(c.poster_path, 'w300') : '';
                 if (pic) t.style.backgroundImage = 'url("' + pic + '")';
                 div('bs-ss__name', t, c.title || c.name || '');
-                $(t).on('hover:enter', function () { openFull(c); }).on('hover:focus', function () { last = lastRes = t; });
+                $(t).on('hover:enter', function () { if (q) recentAdd(q); openFull(c); }).on('hover:focus', function () { last = lastRes = t; });
             });
             chips.innerHTML = '';
             chip();
@@ -1545,36 +2178,61 @@ var BSStream = (function () {
             for (i = 0; box && i < box.children.length; i++) { c = box.children[i]; if (/(^|\s)selector(\s|$)/.test(c.className || '')) out.push(c); }
             return out;
         }
-        function toRes() { return alive(lastRes) || sel(rGrid)[0] || sel(chips)[0] || null; }
-        function toKb() { return alive(lastKey) || sel(grid)[0] || null; }
-        /** Пульт: клавиши — по рядам и столбцам (6 в ряд), с края — в результаты (4 в ряд) и обратно, вниз из результатов —
-         *  «Во всех источниках». Navigator по координатам оставлял мёртвые места (с «ы» вниз, с голоса, без результатов). */
+        function recs() { var b = rec && rec.lastChild; return b && /bs-ss__rqs/.test(b.className || '') ? sel(b) : []; }
+        function toRes() { return alive(lastRes) || recs()[0] || sel(rGrid)[0] || sel(chips)[0] || null; }
+        /** Строки недавних (перенос по ширине): соседняя строка по вертикали, ближайшая по горизонтали. */
+        function recLine(list, el, d) {
+            var y = el.offsetTop, ys = [], i, line = [];
+            for (i = 0; i < list.length; i++) if (ys.indexOf(list[i].offsetTop) < 0) ys.push(list[i].offsetTop);
+            ys.sort(function (a, b) { return a - b; });
+            var k = ys.indexOf(y) + d;
+            if (k < 0 || k >= ys.length) return null;
+            for (i = 0; i < list.length; i++) if (list[i].offsetTop === ys[k]) line.push(list[i]);
+            return nearest(line, el);
+        }
+        function toKb() { return alive(lastKey) || $(grid).find('.bs-ss__key')[0] || null; }
+        function kbRows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(sel(grid.children[i])); return out; }
+        /** Клавиша ряда, ближайшая по горизонтали (ряды сдвинуты, как на клавиатуре): вверх/вниз — тот же столбец. */
+        function nearest(list, el) {
+            var best = list[0] || null, d = 1e9, x = el.offsetLeft + el.offsetWidth / 2, i, c, dx;
+            for (i = 0; i < list.length; i++) { c = list[i]; dx = Math.abs(c.offsetLeft + c.offsetWidth / 2 - x); if (dx < d) { d = dx; best = c; } }
+            return best;
+        }
+        var RC = 3;                                     // плиток результатов в ряд
+        /** Пульт: клавиши — по рядам (вверх/вниз — ближайший столбец), с края — в результаты (3 в ряд) и обратно, вниз из
+         *  результатов — «Во всех источниках». Navigator по координатам оставлял мёртвые места. */
         function move(dir) {
-            var el = alive(last), keys = sel(grid), wide = sel(row), tl = sel(rGrid), ch = sel(chips), v = $(kb).find('.bs-ss__voice')[0] || null;
-            var i = keys.indexOf(el), j = wide.indexOf(el), t = tl.indexOf(el), n = keys.length, m = tl.length, to = null, menu = false, col;
-            if (i >= 0) {
-                col = i % 6;
-                if (dir === 'left') { if (col) to = keys[i - 1]; else menu = true; }
-                else if (dir === 'right') to = col < 5 && i + 1 < n ? keys[i + 1] : toRes();
-                else if (dir === 'up') to = i >= 6 ? keys[i - 6] : null;
-                else to = i + 6 < n ? keys[i + 6] : Math.floor(i / 6) < Math.floor((n - 1) / 6) ? keys[n - 1] : wide[Math.min(wide.length - 1, Math.floor(col * wide.length / 6))];
+            var el = alive(last), rows = kbRows(), wide = sel(row), tl = sel(rGrid), ch = sel(chips), v = $(kb).find('.bs-ss__voice')[0] || null;
+            var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw, rq = recs(), h = rq.indexOf(el);
+            for (r = 0; el && r < rows.length && ri < 0; r++) { ci = rows[r].indexOf(el); if (ci >= 0) ri = r; }
+            if (ri >= 0) {
+                rw = rows[ri];
+                if (dir === 'left') { if (ci) to = rw[ci - 1]; else menu = true; }
+                else if (dir === 'right') to = ci + 1 < rw.length ? rw[ci + 1] : toRes();
+                else if (dir === 'up') to = ri ? nearest(rows[ri - 1], el) : null;
+                else to = ri + 1 < rows.length ? nearest(rows[ri + 1], el) : nearest(wide, el);
             } else if (j >= 0) {
                 if (dir === 'left') { if (j) to = wide[j - 1]; else menu = true; }
                 else if (dir === 'right') to = j + 1 < wide.length ? wide[j + 1] : toRes();
-                else if (dir === 'up') to = keys[Math.min(n - 1, Math.floor((n - 1) / 6) * 6 + Math.round(j * 6 / wide.length))];
+                else if (dir === 'up') to = rows.length ? nearest(rows[rows.length - 1], el) : null;
                 else to = v;
             } else if (el && el === v) {
                 if (dir === 'left') menu = true;
                 else if (dir === 'right') to = toRes();
                 else if (dir === 'up') to = wide[0] || null;
+            } else if (h >= 0) {
+                if (dir === 'left') to = h ? rq[h - 1] : toKb();
+                else if (dir === 'right') to = rq[h + 1] || null;
+                else if (dir === 'up') to = recLine(rq, el, -1);
+                else to = recLine(rq, el, 1) || tl[0] || ch[0] || null;
             } else if (t >= 0) {
-                if (dir === 'left') to = t % 4 ? tl[t - 1] : toKb();
-                else if (dir === 'right') to = t % 4 < 3 && t + 1 < m ? tl[t + 1] : null;
-                else if (dir === 'up') to = t >= 4 ? tl[t - 4] : null;
-                else to = t + 4 < m ? tl[t + 4] : Math.floor(t / 4) < Math.floor((m - 1) / 4) ? tl[m - 1] : ch[0] || null;
+                if (dir === 'left') to = t % RC ? tl[t - 1] : toKb();
+                else if (dir === 'right') to = t % RC < RC - 1 && t + 1 < m ? tl[t + 1] : null;
+                else if (dir === 'up') to = t >= RC ? tl[t - RC] : rq.length ? nearest(rq, el) : null;
+                else to = t + RC < m ? tl[t + RC] : Math.floor(t / RC) < Math.floor((m - 1) / RC) ? tl[m - 1] : ch[0] || null;
             } else if (el && ch.indexOf(el) >= 0) {
                 if (dir === 'left') to = toKb();
-                else if (dir === 'up') to = m ? tl[Math.floor((m - 1) / 4) * 4] : null;
+                else if (dir === 'up') to = m ? tl[Math.floor((m - 1) / RC) * RC] : null;
             } else {
                 if (Navigator.canmove(dir)) Navigator.move(dir); else if (dir === 'left') Lampa.Controller.toggle('menu');
                 return;
@@ -1598,19 +2256,36 @@ var BSStream = (function () {
                 back: function () { Lampa.Activity.backward(); }
             });
             C.toggle('content');
+            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); }
         };
-        this.pause = function () {};
-        this.stop = function () {};
+        /** Обычная клавиатура (браузер, MSX на ПК): буквы, цифры и пробел — сразу в запрос. Стрелки, OK и «Назад» — пульт
+         *  ядра Lampa (коды «Назад» на разных ТВ разные — их не трогаем). */
+        var kbOn = false;
+        function onKey(e) {
+            var k = e && e.key;
+            if (dead || typeof k !== 'string' || k.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return;
+            try { if (Lampa.Controller.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return; } catch (x) { return; }
+            if (k === ' ' && !q) return;
+            if (e.preventDefault) e.preventDefault();
+            if (e.stopPropagation) e.stopPropagation();      // буква — в запрос, не в сочетания клавиш ядра
+            type(k.toLowerCase());
+        }
+        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); } }
+        this.pause = function () { kbOff(); };
+        this.stop = function () { kbOff(); };
         this.render = function (js) { return js ? html : $(html); };
         this.destroy = function () {
             dead = true;
+            kbOff();
             clearTimeout(timer);
             clearTimeout(vTimer);
+            clearTimeout(keepT);
             if (recog) { try { recog.abort(); } catch (e) {} recog = null; }     // ушли из поиска — микрофон не слушает дальше
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         this._type = function (s) { for (var i = 0; i < s.length; i++) type(s.charAt(i)); };
         this._query = function () { return q; };
+        this._recent = function () { return recs().map(function (b) { return b.textContent; }); };
     }
 
     /* ---------- настройки ---------- */
@@ -1629,6 +2304,14 @@ var BSStream = (function () {
             field: { name: 'Цвет акцента «Стрима»', description: 'Для стиля главной «Стрим (как Netflix)»' },
             onChange: function (v) { lsSet(KEY_ACCENT, ACCENTS.hasOwnProperty(v) ? v : 'red'); if (S.on) addCss(); }
         });
+        // «Профиль» — первым в разделе «Sunic Apps» (вместо пункта полосы «Профиль»), только в «Стриме» и если у Lampa он есть
+        Lampa.SettingsApi.addParam({
+            component: APPS,
+            param: { name: 'bs_stream_profile', type: 'button' },
+            field: { name: 'Профиль', description: 'Сменить профиль Lampa' },
+            onRender: function (item) { try { item.toggleClass('hide', !(S.on && $('.head .open--profile').length)); } catch (e) {} },
+            onChange: function () { step('профиль', profile); }
+        });
     }
     function start() {
         try { addSettings(); } catch (e) { log('настройки', e && e.message); }
@@ -1640,6 +2323,7 @@ var BSStream = (function () {
         var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', row = flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center';
         var grad = function (dir, wdir, stops) { return 'background:-webkit-linear-gradient(' + wdir + ',' + stops + ');background:linear-gradient(' + dir + ',' + stops + ')'; };
         var clamp = function (n) { return 'overflow:hidden;display:-webkit-box;-webkit-line-clamp:' + n + ';-webkit-box-orient:vertical'; };
+        var SB = 'body.bs-stream:not(.settings--open) ';
         var out = [
             /* полоса слева — меню Lampa */
             'body.bs-stream-rail .wrap__left--hidden{visibility:visible}',
@@ -1673,19 +2357,26 @@ var BSStream = (function () {
             'body.bs-stream{background:#000}',
             '.bs-sh{position:relative;z-index:0;color:#fff}',
             '.bs-sh__ground{position:absolute;top:0;left:-6em;right:0;bottom:0;z-index:-1;overflow:hidden;background:#000}',
-            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transition', 'opacity .45s') + '}',
+            // два слоя кадра — свои слои видеокарты (translateZ), новый проявляется поверх старого (bs-top), только opacity
+            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + ';' + tr('transition', 'opacity .3s') + '}',
             '.bs-sh__img.bs-on{opacity:1}',
-            '.bs-sh__shade{position:absolute;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', '#000 0%,rgba(0,0,0,.55) 22%,rgba(0,0,0,0) 55%') + '}',
+            '.bs-sh__img.bs-top{z-index:1}',
+            'body.bs-stream-lite .bs-sh__img{' + tr('transition', 'opacity .16s') + '}',
+            '.bs-sh__shade{position:absolute;z-index:2;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', '#000 0%,rgba(0,0,0,.55) 22%,rgba(0,0,0,0) 55%') + '}',
             '.bs-sh__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;' + grad('0deg', 'bottom', '#000 0%,rgba(0,0,0,.6) 45%,rgba(0,0,0,0) 100%') + '}',
             '.bs-sh--np .bs-sh__img,.bs-sh--np .bs-sh__shade{height:62%}',
             '.bs-sh__panel{position:relative;z-index:2;height:20em}',
             '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:34em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
             '.bs-sh__info--empty{opacity:0}',
             '.bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(10.6em)') + '}',
-            '.bs-sh__logo{height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
+            '.bs-sh__logo{position:relative;height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
             '.bs-sh--rows .bs-sh__logo{' + tr('transform', 'scale(.66)') + '}',
-            '.bs-sh__logoimg{max-height:100%;max-width:24em;display:block}',
-            '.bs-sh__name{font-size:3.3em;font-weight:800;line-height:1.02;letter-spacing:-.01em;' + clamp(2) + '}',
+            // название текстом — сразу; логотип — поверх него (снизу слева), проявляется; блок той же высоты — ничего не прыгает
+            '.bs-sh__logoimg{position:absolute;left:0;bottom:0;max-height:100%;max-width:24em;display:block;opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-sh__name{font-size:3.3em;font-weight:800;line-height:1.02;letter-spacing:-.01em;' + clamp(2) + ';' + tr('transition', 'opacity .2s') + '}',
+            '.bs-sh__logo--img .bs-sh__logoimg{opacity:1}',
+            '.bs-sh__logo--img .bs-sh__name{opacity:0}',
+            '.bs-sh__logo--now .bs-sh__logoimg,.bs-sh__logo--now .bs-sh__name,body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sh__name{' + tr('transition', 'none') + '}',
             '.bs-sh--rows .bs-sh__logo .bs-sh__name{font-size:3.6em}',
             '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.1em}',
             '.bs-sh__top{display:inline-block;background:' + A + ';color:#fff;font-size:.9em;font-weight:800;line-height:1;padding:.2em .25em;margin-right:.6em;text-align:center;border-radius:.15em}',
@@ -1706,11 +2397,15 @@ var BSStream = (function () {
             '.bs-sh>.scroll{position:relative;z-index:1;' + tr('transition', 'transform .35s') + '}',
             '.bs-sh--bill>.scroll{' + tr('transform', 'translateY(11.6em)') + '}',
             '.bs-sh>.scroll>.scroll__content{padding-top:.8em}',
-            '.bs-sh>.scroll.scroll--mask{-webkit-mask-image:-webkit-linear-gradient(top,#fff 0%,#fff 90%,rgba(255,255,255,0) 100%);mask-image:linear-gradient(to bottom,#fff 0%,#fff 90%,rgba(255,255,255,0) 100%)}',
+            // без маски (mask-image над движущимися рядами — не compositor-only: смешивание всего экрана с маской в каждом
+            // кадре; https://web.dev/articles/simplify-paint-complexity-and-reduce-paint-areas ): низ уходит в чёрный
+            // неподвижной полосой градиента поверх рядов (фон там и так чёрный)
+            '.bs-sh>.scroll.scroll--mask{-webkit-mask-image:none;mask-image:none}',
+            '.bs-sh>.scroll:after{content:"";position:absolute;left:0;right:0;bottom:0;height:10%;z-index:2;pointer-events:none;' + grad('180deg', 'top', 'rgba(0,0,0,0) 0%,#000 100%') + '}',
             '.bs-sh .items-line{padding-bottom:1.4em}',
             '.bs-sh .items-line__head{margin-bottom:.7em;padding-left:2.4em}',
             '.bs-sh .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
-            '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:2.4em;padding-right:3em}',
+            '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:1.8em;padding-right:3em}',
             // последний ряд тоже встаёт под панель (иначе он внизу, и карточка в фокусе уходит за край экрана)
             '.bs-sh>.scroll>.scroll__content>.scroll__body{padding-bottom:16em}',
             '.bs-sh .card__title,.bs-sh .card__age,.bs-sh .card--wide .card__promo-text{display:none}',
@@ -1718,8 +2413,11 @@ var BSStream = (function () {
             '.bs-sh .card--wide .card__promo{padding:1.6em .8em .7em}',
             // название — до рейтинга (справа внизу), длинное — «…»
             '.bs-sh .card--wide .card__promo-title{font-size:1.05em;font-weight:800;line-height:1.2;padding-right:3.3em;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;' + clamp(2) + '}',
-            // ряд прокручен — карточки обрезаются по краю содержимого (где названия рядов), а не уходят под значки полосы
-            '.bs-sh .items-line__body>.scroll{-webkit-clip-path:inset(-3em -3em -3em 1.3em);clip-path:inset(-3em -3em -3em 1.3em)}',
+            // ряд прокручен — карточки обрезаются у края содержимого, а не уходят под значки полосы. Прямоугольная обрезка
+            // (overflow) вместо clip-path: clip-path над движущимся рядом на старых Chromium/WebKit — маска в каждом кадре.
+            // Сверху и снизу — запас под увеличенную карточку и рамку фокуса; слева край на .6em — первая карточка в фокусе
+            // (с рамкой и ростом) целиком видна правее полосы
+            '.bs-sh .items-line__body>.scroll{overflow:hidden;margin:-1.6em 0 -1.6em .6em;padding:1.6em 0}',
             /* постер не загрузился — заглушка с названием вместо адреса картинки Lampa */
             '.bs-sh .card__img-broken{display:none}',
             '.bs-ph{display:none;position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;overflow:hidden;' + grad('135deg', '315deg', '#303030 0%,#141414 100%') + '}',
@@ -1734,6 +2432,9 @@ var BSStream = (function () {
             // (иначе карточка наезжает на название следующего ряда)
             'body .bs-sh .card.focus,body .bs-sh .card.hover{' + tr('transform', 'none') + '!important}',
             '.bs-sh .card .card__view{' + tr('transition', 'transform .2s') + '}',
+            // первая карточка ряда растёт вправо (не к полосе слева)
+            '.bs-sh .items-line .scroll__body>.card:first-child.focus,.bs-sh .items-line .scroll__body>.card:first-child.focus .card__view{' + tr('transform-origin', '0 0') + '!important}',
+            'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
             '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.06)') + '}',
             '.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{border-color:#fff}',
             /* топ 10: большая цифра с обводкой и постер */
@@ -1798,14 +2499,58 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start__button.button--play>span{display:none}',
             'body.bs-stream .bs-sf .full-start__button.button--play:after{content:"Источник и озвучка";margin-left:.55em}',
             'body.bs-stream .bs-sf .full-start__button.button--book>span,body.bs-stream .bs-sf .full-start__button.button--reaction>span,body.bs-stream .bs-sf .full-start__button.button--subscribe>span{display:none}',
-            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:50%;background:rgba(0,0,0,.4);border:.12em solid #B3B3B3;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
+            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:50%;border:.12em solid #B3B3B3;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
             // главная кнопка всегда с подписью «Смотреть» (Lampa прячет подписи кнопок без фокуса — оставался один значок Z / Skaz)
             // («Смотреть» Sunic Apps — bs-watch; кнопку, которую человек закрепил первой в Lampa — button--priority без bs-watch,
             // например «Торренты», — не переименовываем: её подпись видна всегда)
             'body.bs-stream .bs-sf .full-start__button.bs-watch>span{display:none}',
             'body.bs-stream .bs-sf .full-start__button.bs-watch:after{content:"Смотреть";margin-left:.55em;white-space:nowrap}',
             'body.bs-stream .bs-sf .full-start__button.button--priority:not(.bs-watch)>span{display:inline;margin-left:.55em;white-space:nowrap}',
-            '.bs-sf-btn--on{border-color:' + A + '!important;color:' + A + '}',
+            // Меню выбора Lampa (Lampa.Select: «⋯», «Источник», «Озвучка», «Качество», сортировка, фильтр) — в стиле «Стрима»:
+            // тёмная скруглённая панель справа с мягкой тенью, крупные строки (читаются с 3 м), фокус — белая плашка и чёрный текст
+            // (не одним оттенком серого, как у ядра: tvOS HIG https://developer.apple.com/design/human-interface-guidelines/focus-and-selection),
+            // выбранное — галочка цветом текста (на белой плашке не пропадает), чекбоксы и заголовки разделов в том же виде.
+            // Только оформление: разметка и пульт ядра не тронуты. В «Настройках» (body.settings--open) остаётся вид Lampa.
+            // Движение — только transform и opacity (ядро двигает панель transform 0.2 с; затемнение — opacity), без blur и теней,
+            // что анимируются: слабым ТВ тяжело. Мышь и касание: ядро ставит .focus и при наведении, отдельный .hover — тоже.
+            SB + '.selectbox__content{background:rgba(20,20,20,.97);border-radius:.9em 0 0 .9em;box-shadow:-.4em 0 2.4em rgba(0,0,0,.55)}',
+            '@media screen and (max-width:480px){' + SB + '.selectbox__content{border-radius:1.4em 1.4em 0 0}}',
+            SB + '.selectbox__layer{background:rgba(0,0,0,.55);-webkit-animation:bs-sb-fade .2s;animation:bs-sb-fade .2s}',
+            '@-webkit-keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}@keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}',
+            SB + '.selectbox__head{padding:1.4em 1.8em .5em}',
+            SB + '.selectbox__title{font-size:1.9em;font-weight:800;color:#fff}',
+            SB + '.selectbox-item{margin:.12em .7em;padding:.95em 1.1em;border-radius:.45em;color:#E5E5E5}',
+            SB + '.selectbox-item__title{font-size:1.45em;font-weight:600;line-height:1.3}',
+            SB + '.selectbox-item__subtitle{margin-top:.25em;font-size:1.05em;color:#B3B3B3}',
+            SB + '.selectbox-item.focus,' + SB + '.selectbox-item.hover{background:#fff;color:#000}',
+            SB + '.selectbox-item.focus .selectbox-item__subtitle,' + SB + '.selectbox-item.hover .selectbox-item__subtitle{color:#444}',
+            SB + '.selectbox-item__icon svg{color:inherit}',
+            SB + '.selectbox-item.selected:not(.nomark),' + SB + '.selectbox-item.picked{padding-right:3.4em}',
+            SB + '.selectbox-item.selected:not(.nomark)::after,' + SB + '.selectbox-item.picked::after{right:1.5em;border-color:currentColor}',
+            SB + '.selectbox-item--checkbox{padding-right:3.4em}',
+            SB + '.selectbox-item__checkbox{top:50%;right:1.2em;margin-top:-.7em;border-color:#8C8C8C}',
+            SB + '.selectbox-item--checked .selectbox-item__checkbox{border-color:currentColor}',
+            SB + '.selectbox-item--checked .selectbox-item__checkbox::after{border-color:currentColor}',
+            SB + '.selectbox .settings-param-title{padding:1.1em 1.8em .3em}',
+            SB + '.selectbox .settings-param-title>span{font-size:1em;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#B3B3B3}',
+            // Кнопки карточки (владелец 2026-12-02: «Избранное» тёмное, значка не видно). Одна схема на все кнопки — свои, ядра
+            // и плагинов (.full-start__button, любые .button--* / .view--*): без фокуса полупрозрачная тёмная плашка и БЕЛЫЕ значок
+            // и подпись, в фокусе БЕЛАЯ плашка и ЧЁРНЫЕ значок и подпись; значки рисуются цветом текста (currentColor).
+            // Круглая рамка не перебивает фон фокуса (раньше правило круглых кнопок шло позже фокуса и красило «Избранное»,
+            // «Реакции», «⋯» тёмным и в фокусе). Контраст значка и подписи не меньше 4.5:1 в любом состоянии: WCAG 2.1
+            // https://www.w3.org/TR/WCAG21/#contrast-minimum и https://www.w3.org/TR/WCAG21/#non-text-contrast; фокус не одним
+            // цветом, а сменой плашки и кольцом: https://www.w3.org/TR/WCAG21/#focus-visible, tvOS HIG
+            // https://developer.apple.com/design/human-interface-guidelines/focus-and-selection
+            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus{border-color:#fff}',
+            'body.bs-stream .bs-sf .full-start__button svg,.bs-sf-btn svg{color:inherit}',
+            // жёстко заданные цвета значков плагинов (fill/stroke в разметке): тёмный на тёмной плашке и белый на белой не видны —
+            // перекрашиваем только такие значения (цветные логотипы и главную кнопку не трогаем)
+            hard(HARD_DARK, ':not(.focus):not(.bs-watch):not(.button--priority)', '#fff'),
+            hard(HARD_LIGHT, '.focus:not(.bs-watch):not(.button--priority)', '#000'),
+            // включено («Избранное», «Нравится»): значок закрашен, у «Нравится» ещё и точка цвета акцента — и без фокуса, и в фокусе
+            '.bs-sf-btn--on{position:relative}',
+            '.bs-sf-btn--on svg path{fill:currentColor}',
+            '.bs-sf-btn--on:after{content:"";position:absolute;top:-.05em;right:-.05em;width:.6em;height:.6em;border-radius:50%;background:' + A + ';border:.1em solid #fff;box-sizing:border-box}',
             'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',
             // «Похожее»: ряд кадров 16:9 внизу первого экрана (220×124 при 1280×720)
@@ -1828,6 +2573,30 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
             'body.bs-stream .bs-sf .card.focus .card__view:after{border-color:#fff}',
             'body.bs-stream .bs-sf .card .card__view{border-radius:.35em}',
+
+            /* ⓘ «Подробнее»: чужие ряды плагинов на карточке спрятаны; окно — тёмное, крупный текст, фокус — белая рамка */
+            'body.bs-stream .bs-sf .bs-sf-x{display:none!important}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-about{-webkit-box-ordinal-group:7;-webkit-order:6;order:6}',
+            'body.bs-stream .modal.bs-sfm .modal__content{background:#141414;color:#E5E5E5;border-radius:.6em;box-shadow:0 1em 3em rgba(0,0,0,.8)}',
+            'body.bs-stream .modal.bs-sfm .modal__title{font-size:2.2em;font-weight:800;color:#fff}',
+            '.bs-sfm__body{padding:0 .6em 2em;font-size:1.35em;line-height:1.5}',
+            '.bs-sfm__tag{color:#A3A3A3;font-style:italic;margin-bottom:.4em}',
+            '.bs-sfm__h{font-size:1.15em;font-weight:800;color:#fff;margin:1em 0 .4em}',
+            '.bs-sfm__blk>.bs-sfm__h{margin-top:0}',
+            '.bs-sfm__blk{padding:.45em .7em;margin-left:-.7em;border-radius:.4em}',
+            '.bs-sfm__blk.focus,.bs-sfm__blk.hover{background:rgba(255,255,255,.1);box-shadow:inset .25em 0 0 #fff}',
+            '.bs-sfm__f{' + flex + ';padding:.08em 0}',
+            '.bs-sfm__k{width:11em;-webkit-flex-shrink:0;flex-shrink:0;color:#A3A3A3}',
+            '.bs-sfm__v{color:#fff}',
+            '.bs-sfm__rev{margin-bottom:.4em;white-space:pre-line}',
+            '.bs-sfm__like{display:block;margin-top:.3em;color:#A3A3A3;font-size:.85em}',
+            '.bs-sfm__grid{' + flex + ';-webkit-flex-wrap:wrap;flex-wrap:wrap}',
+            '.bs-sfm__t{width:8.2em;margin:0 .9em 1em 0;text-align:center;border-radius:.4em;padding:.3em 0}',
+            '.bs-sfm__ph{width:6em;height:6em;margin:0 auto .4em;border-radius:50%;background:#333 center/cover no-repeat;' + tr('transition', 'transform .15s') + '}',
+            '.bs-sfm__c .bs-sfm__ph{width:6.6em;height:9.9em;border-radius:.35em}',
+            '.bs-sfm__t.focus .bs-sfm__ph,.bs-sfm__t.hover .bs-sfm__ph{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.06)') + '}',
+            '.bs-sfm__n{font-size:.92em;font-weight:700;color:#fff;line-height:1.25;' + clamp(2) + '}',
+            '.bs-sfm__s{font-size:.8em;color:#A3A3A3;line-height:1.25;' + clamp(2) + '}',
 
             /* «Фильмы», «Сериалы» с полосы (экран Lampa 'category'): без шапки, свой заголовок, тёмный фон, кадры 16:9 */
             'body.bs-stream-cat .background{opacity:0}',
@@ -1869,29 +2638,41 @@ var BSStream = (function () {
 
             /* поиск */
             '.bs-ss{' + flex + ';height:100%;color:#fff;background:#000;padding:2.6em 0 0 2.4em;box-sizing:border-box}',
-            '.bs-ss__kb{width:20em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2.4em}',
+            '.bs-ss__kb{position:relative;width:31em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2em}',
             '.bs-ss__label{color:#A3A3A3;font-size:.95em;margin-bottom:.6em}',
             '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:#1A1A1A;border-bottom:.18em solid ' + A + ';font-size:1.3em;font-weight:600;margin-bottom:.8em}',
             '.bs-ss__qt{height:100%;overflow:hidden;white-space:nowrap}',
             '.bs-ss__q--empty .bs-ss__qt:before{content:"Начните вводить";color:#6D6D6D;font-weight:400}',
-            '.bs-ss__keys{overflow:hidden}',
-            '.bs-ss__key{float:left;width:15.4%;margin:0 1.5% 1.5% 0;height:2.3em;line-height:2.3em;text-align:center;border-radius:.25em;background:#262626;font-size:1.1em;font-weight:600;box-sizing:border-box}',
-            '.bs-ss__keys .bs-ss__key:nth-child(6n){margin-right:0}',
-            '.bs-ss__row{overflow:hidden;margin-top:.3em}',
-            '.bs-ss__key--wide{width:23.8%;font-size:.95em}',
-            '.bs-ss__row .bs-ss__key--wide:nth-child(4n){margin-right:0}',
-            '.bs-ss__key.focus{background:#fff;color:#000}',
+            // ряды как на клавиатуре: клавиши одной ширины, 2-й и 3-й ряд сдвинуты; крупные буквы — читаются с 3 м;
+            // фокус — белая клавиша, чуть крупнее (только transform)
+            '.bs-ss__krow{white-space:nowrap;margin-bottom:.45em}',
+            '.bs-ss__krow:nth-child(2){padding-left:4.1%}',
+            '.bs-ss__krow:nth-child(3){padding-left:8.2%}',
+            '.bs-ss__key{display:inline-block;vertical-align:top;width:7.6%;margin-right:.7%;height:2.2em;line-height:2.2em;text-align:center;border-radius:.25em;background:#262626;font-size:1.3em;font-weight:700;box-sizing:border-box;' + tr('transition', 'transform .1s') + '}',
+            '.bs-ss__row{white-space:nowrap;margin-top:.5em}',
+            '.bs-ss__key--wide{width:19.2%;margin-right:1%;font-size:.95em;font-weight:600}',
+            '.bs-ss__row .bs-ss__key--wide:last-child{margin-right:0}',
+            '.bs-ss__key.focus{background:#fff;color:#000;' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-ss__row .bs-ss__key.focus{' + tr('transform', 'scale(1.05)') + '}',
             '.bs-ss__voice{float:none;width:auto;' + row + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-top:.8em;height:2.6em}',
             '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',
             '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:2.4em}',
             '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.8em}',
-            '.bs-ss__grid{overflow:hidden}',
-            '.bs-ss__tile{float:left;position:relative;width:23.5%;margin:0 2% 2% 0;padding-bottom:13.2%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
-            '.bs-ss__tile:nth-child(4n){margin-right:0}',
+            // без overflow:hidden: рамка фокуса плитки (scale 1.05 и тень) у края сетки не обрезается
+            '.bs-ss__grid:after{content:"";display:block;clear:both}',
+            '.bs-ss__tile{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
+            '.bs-ss__tile:nth-child(3n){margin-right:0}',
             '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
             '.bs-ss__name{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:.95em;' + clamp(2) + '}',
             '.bs-ss__tile.focus{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.05)') + '}',
             '.bs-ss__chips{margin-top:.6em}',
+            '.bs-ss__recent .bs-ss__title{margin-bottom:.5em}',
+            '.bs-ss__rqs{margin-bottom:1.2em}',
+            '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 .5em .5em 0;padding:.45em .9em;border-radius:2em;background:#262626;color:#fff;font-weight:600;white-space:nowrap;max-width:20em;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-ss__rq svg{width:1em;height:1em;vertical-align:-.12em;margin-right:.45em;color:#A3A3A3}',
+            '.bs-ss__rq--clear{background:transparent;color:#A3A3A3;box-shadow:inset 0 0 0 .1em #3A3A3A}',
+            '.bs-ss__rq.focus{background:#fff;color:#000}',
+            '.bs-ss__rq.focus svg{color:#000}',
             '.bs-ss__chip{display:inline-block;padding:.5em 1em;border-radius:2em;background:#262626;color:#fff;font-weight:600}',
             '.bs-ss__chip.focus{background:#fff;color:#000}',
 
@@ -1906,12 +2687,109 @@ var BSStream = (function () {
             'body.bs-stream-list .activity--active .card .card__view{' + tr('transition', 'transform .2s') + ';' + tr('transform-origin', '50% 0') + '}',
             'body.bs-stream-list .activity--active .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}'
         ]);
-        return out.join('\n');
+        return out.concat(pagesCss(A, tr)).join('\n');
+    }
+
+    /** Вид прочих экранов (2.4.19, классы ставит onActivity: bs-stream-src — источники и торренты, bs-stream-page — закладки,
+     *  история, релизы, ТВ-каналы; bs-stream-cat — ещё и актёр). Пустой экран, окна (Modal), ввод PIN и подсказка снизу —
+     *  во всём «Стриме», кроме открытых настроек (там вид Lampa). Только фон, скругления, жирные крупные надписи и фокус
+     *  заливкой — без размытия и тяжёлых эффектов (слабые ТВ). */
+    function pagesCss(A, tr) {
+        var P = 'body.bs-stream-page .activity--active', R = 'body.bs-stream-src .activity--active', E = 'body.bs-stream .activity--active .empty';
+        var NS = 'body.bs-stream:not(.settings--open) ', F = function (sel, sfx) { return sel + '.focus' + (sfx || '') + ',' + sel + '.hover' + (sfx || ''); };
+        return [
+            /* заголовок экрана (как у «Фильмов»); у источников — над левой колонкой, не сдвигая список */
+            'body.bs-stream-rail.bs-stream-page .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            // (на левой колонке: плагин со своим видом прячет её — Skaz — и заголовок не ложится на его текст)
+            'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left{position:relative}',
+            'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left[data-bs-title]:before{content:attr(data-bs-title);position:absolute;z-index:2;left:.75em;top:.75em;right:.5em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:2em;font-weight:800;color:#fff;pointer-events:none}',
+            'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left[data-bs-title] .scroll__body{padding-top:4.4em}',
+            'body.bs-stream-page .background,body.bs-stream-src .background,body.bs-stream-bare .background{opacity:0}',
+            // списки без затухания сверху (как на главной): строка в фокусе у верхнего края не бледнеет
+            P + ' .scroll--mask,' + R + ' .scroll--mask{-webkit-mask-image:-webkit-linear-gradient(top,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%);mask-image:linear-gradient(to bottom,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%)}',
+
+            /* источники: строки озвучек (Online Mod, Lordfilm), торренты, кнопки фильтра */
+            R + ' .online{background:#1A1A1A;border-radius:.5em;padding:1em 1.4em;margin:0}',
+            R + ' .online+.online{margin-top:.6em}',
+            F(R + ' .online') + '{background:#fff;color:#000;box-shadow:none;margin:0;padding:1em 1.4em}',
+            R + ' .online__title{font-size:1.5em;font-weight:700;line-height:1.25}',
+            R + ' .online__quality{margin-top:.4em;color:#A3A3A3;font-weight:600}',
+            F(R + ' .online', ' .online__quality') + '{color:#404040}',
+            F(R + ' .online', ' svg') + '{color:#000}',
+            F(R + ' .online', ' svg [stroke]') + '{stroke:#000}',
+            F(R + ' .online', ' svg [fill]:not([fill="none"])') + '{fill:#000}',
+            R + ' .lordfilm-item{background:#1A1A1A;border-radius:.5em;margin:0 1.5em .6em;padding:1em 1.4em}',
+            F(R + ' .lordfilm-item') + '{background:#fff;color:#000}',
+            R + ' .lordfilm-item__title{font-size:1.4em;font-weight:700}',
+            F(R + ' .lordfilm-item', ' .lordfilm-item__details') + '{color:#404040}',
+            F(R + ' .lordfilm-item', ' .lordfilm-item__badge') + '{background:rgba(0,0,0,.1)}',
+            R + ' .torrent-item{background:#1A1A1A;border-radius:.5em}',
+            R + ' .torrent-item__title{font-weight:700}',
+            F(R + ' .torrent-item') + '{background:#262626}',
+            R + ' .torrent-item.focus:after{border-width:.2em;border-radius:.8em}',
+            R + ' .torrent-filter .simple-button{background:#262626;color:#fff;border-radius:2em;font-weight:600}',
+            F(R + ' .torrent-filter .simple-button') + '{background:#fff;color:#000}',
+            R + ' .torrent-filter .simple-button>div{background:rgba(255,255,255,.14);border-radius:1em}',
+            F(R + ' .torrent-filter .simple-button', '>div') + '{background:rgba(0,0,0,.1)}',
+            R + ' .explorer-card__title{font-weight:800}',
+            R + ' .empty-filter__title{font-weight:800}',
+            // подсказка внизу («Удерживайте OK…») — тёмная полоса вместо синей
+            'body.bs-stream .helper{background:#1A1A1A;color:#fff;box-shadow:0 -.1em 0 #2A2A2A}',
+            'body.bs-stream .helper__body{font-size:1.15em;padding:.8em}',
+
+            /* закладки, история, «Позже», релизы: ряды и сетка как в «Моём списке», без старой пары значков на постере */
+            P + ' .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+            P + ' .card__view,' + P + ' .card__img{border-radius:.35em}',
+            P + ' .card__title{font-weight:600;color:#E5E5E5}',
+            P + ' .card__age{color:#8C8C8C}',
+            P + ' .card__icons{display:none}',
+            P + ' .mapping--grid,' + P + ' .category-full{padding-left:2.6em;box-sizing:border-box}',
+            F(P + ' .mapping--grid .card') + '{' + tr('transform', 'none') + '!important}',
+            P + ' .mapping--grid .card .card__view{' + tr('transition', 'transform .2s') + ';' + tr('transform-origin', '50% 0') + '}',
+            P + ' .mapping--grid .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}',
+            P + ' .mapping--grid .card__title{margin-top:1.1em}',
+            P + ' .register{background:#262626;border-radius:.5em}',
+            F(P + ' .register') + '{background:#fff;color:#000}',
+            P + ' .register.focus:after{display:none}',
+            P + ' .register__name{font-weight:600}',
+            P + ' .register__counter{font-weight:800}',
+            P + ' .bookmarks-folder__layer{background:#1F1F1F;border-radius:.35em}',
+            P + ' .bookmarks-folder__body{border-radius:.35em}',
+            P + ' .bookmarks-folder__title{font-weight:700;font-size:1.3em}',
+            // «Ещё» ряда (category_full) и актёр — надписи как на главной
+            'body.bs-stream-cat .activity--active .card__title{font-weight:600;color:#E5E5E5}',
+            'body.bs-stream-cat .activity--active .card__age{color:#8C8C8C}',
+            'body.bs-stream-cat .activity--active .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+
+            /* пустой экран и ошибка */
+            E + '__img{height:8em;margin-bottom:1.6em;opacity:.35}',
+            E + '__icon svg,' + E + '__icon img{width:12em!important;height:8em!important;margin-bottom:1.6em}',
+            E + '__title{font-size:1.9em;font-weight:800;color:#fff}',
+            E + '__descr{font-size:1.15em;color:#A3A3A3}',
+            E + '__footer .simple-button{background:#262626;color:#fff;border-radius:.3em;font-weight:700}',
+            F(E + '__footer .simple-button') + '{background:#fff;color:#000}',
+
+            /* окна ядра (профиль, «О приложении»…) и ввод PIN — не в настройках */
+            NS + '.modal{background-color:rgba(0,0,0,.75)}',
+            NS + '.modal__content{background:#181818;border-radius:.6em;box-shadow:0 0 0 .08em #2A2A2A}',
+            NS + '.modal__title{font-weight:800;font-size:1.9em}',
+            NS + '.modal__button{background:#262626;border-radius:.3em;font-weight:700}',
+            F(NS + '.modal__button') + '{background:#fff;color:#000}',
+            NS + '.settings-input__content{background:#141414}',
+            NS + '.settings-input__input{font-weight:700;border-bottom:.12em solid ' + A + '}',
+            NS + '.settings-input .simple-keyboard .hg-button{background:#262626;border-radius:.3em;font-weight:600}',
+            NS + '.settings-input .simple-keyboard .hg-button.focus,' + NS + '.settings-input .simple-keyboard .hg-button:hover{background:#fff;color:#000}',
+            NS + '.settings-input .simple-keyboard .hg-button.focus:after,' + NS + '.settings-input .simple-keyboard .hg-button:hover:after{-webkit-filter:invert(1);filter:invert(1)}',
+            NS + '.pincode{background:#0A0A0A}',
+            NS + '.pincode__title{font-weight:800}',
+            NS + '.pincode__code>div{background:#262626}',
+            NS + '.pincode__code>div:before{background-color:' + A + '}'
+        ];
     }
 
     return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
-        _contCards: contCards, _pickLogo: pickLogo, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle,
+        _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();
