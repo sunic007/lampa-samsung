@@ -6285,6 +6285,25 @@ async function serviceTests() {
         has(comp.html, 'bs-sh--bill'));
     t('афиша: логотип названия из TMDB (русский png лучше svg и английского)', s.M._pickLogo([{ iso_639_1: 'en', file_path: '/en.png' }, { iso_639_1: 'ru', file_path: '/ru.svg' }, { iso_639_1: 'ru', file_path: '/ru.png' }]) === '/ru.png' &&
         s.calls.reqs.some(u => /movie\/100\/images\?include_image_language=ru,en,null/.test(u)) && /ru\.png/.test(s.store.bs_stream_logos || ''));
+    // ревью 2.4.19 №4: картинки логотипов в памяти (до 40 w500) освобождаются — главная закрыта, «Стрим» выключен
+    {
+        const mkHome = () => {
+            const z = mkStream({ net, store: { bs_home_style: 'stream' } }); z.tick(); z.Y.start(); z.flush();
+            const html = z.document.createElement('div'), sc = z.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
+            const cp = { html, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
+            z.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: cp } } });
+            cp.mods[0].onCreate.call(cp); z.flush();
+            return { z, cp };
+        };
+        const H1 = mkHome(), c1 = H1.z.M._state.logoImg, imgs = c1 ? c1.keys.map(k => c1.map[k]) : [];
+        const loose = imgs.filter(i => !i.parentNode);
+        H1.cp.mods[0].onDestroy.call(H1.cp);
+        t('логотипы: главная закрыта — память картинок очищена, у неприкреплённых src пустой, обработчиков нет',
+            imgs.length > 0 && loose.length > 0 && !H1.z.M._state.logoImg && loose.every(i => i.src === '' && !i.onload && !i.onerror));
+        const H2 = mkHome(), n2 = H2.z.M._state.logoImg ? H2.z.M._state.logoImg.keys.length : 0;
+        H2.z.Y.apply('lampa');
+        t('логотипы: «Стрим» выключили — память картинок очищена', n2 > 0 && !H2.z.M._state.logoImg);
+    }
     const mkLine = () => ({ params: { items: { view: 7 } }, mods: [], use(m) { this.mods.push(m); } });
     const mkCard = () => { const r = El0('div'), v = El0('div'); r.className = 'card selector'; v.className = 'card__view'; r.appendChild(v); return { render: () => r, r, v }; };
     const line = mkLine(), rowData = { title: 'Рекомендуем вам', results: many(500, 6) };

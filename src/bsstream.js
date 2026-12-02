@@ -217,6 +217,7 @@ var BSStream = (function () {
         S.apps = false;
         clearTimeout(S.railT);
         clearTimeout(S.stuckT);
+        freeLogoImgs();
         var was = S.on;
         S.on = false;
         removeRows();
@@ -886,6 +887,19 @@ var BSStream = (function () {
         im.src = url;
         return im;
     }
+    /** Память логотипов — освободить («Стрим» выключили, последняя главная закрыта): загрузки прервать, ждущих забыть. */
+    function freeLogoImgs() {
+        var c = S.logoImg;
+        S.logoImg = null;
+        if (!c) return;
+        for (var i = 0; i < c.keys.length; i++) {
+            var im = c.map[c.keys[i]];
+            if (!im) continue;
+            im.onload = im.onerror = null;
+            im.bsWait = [];
+            if (!im.parentNode) im.src = '';
+        }
+    }
     /** Следующий кадр (старые WebKit без requestAnimationFrame — через 16 мс). */
     function frame(f) {
         var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
@@ -1176,7 +1190,7 @@ var BSStream = (function () {
         }
 
         return {
-            onCreate: function () { try { build(); } catch (e) { plain(e); } },
+            onCreate: function () { S.homes = (S.homes || 0) + 1; try { build(); } catch (e) { plain(e); } },
             onController: function (ctrl) {
                 if (h.dead || !ctrl || kind !== 'home') return;
                 var t = ctrl.toggle;
@@ -1223,6 +1237,8 @@ var BSStream = (function () {
             },
             onDestroy: function () {
                 stop();
+                S.homes = Math.max(0, (S.homes || 0) - 1);
+                if (!S.homes) freeLogoImgs();                     // главных больше нет — логотипы в памяти не держим
                 h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = null;
                 h.layers = [];
             }
