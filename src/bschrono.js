@@ -35,7 +35,7 @@ var BSChrono = (function () {
     var WD_URLS = ['https://query.wikidata.org/sparql?format=json&query=', 'https://qlever.dev/api/wikidata?query='];
     var WD_COOL = 30 * 60000, KEY_WD_COOL = 'bs_chrono_wdcool';
     // готовый индекс франшиз (tools/chrono_build.py, раз в неделю — ветка chrono-data); адреса по очереди (rule 16)
-    var IDX_KEY = 'bs_chrono_idx', IDX_TTL = 7 * 86400000, IDX_COOL = 30 * 60000, IDX_LS_MAX = 400000;
+    var IDX_KEY = 'bs_chrono_idx', IDX_FAIL = 'bs_chrono_idxfail', IDX_TTL = 7 * 86400000, IDX_COOL = 30 * 60000, IDX_LS_MAX = 150000;
     var DATA = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/chrono-data/', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/',
         'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/', 'https://gcore.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/',
         'https://sunic.stream/gh/sunic007/lampa-samsung@chrono-data/'];
@@ -173,38 +173,65 @@ var BSChrono = (function () {
         var urls = DATA.slice(dataBase).concat(DATA.slice(0, dataBase)), b = dataBase;
         first(urls.map(function (u) { return u + file; }), '', function (j, n) { dataBase = (n + b) % DATA.length; ok(j); }, fail);
     }
+    /** Индекс v2: { b: номер сборки, s: частей, g: { номер франшизы: [id…] } }; номер франшизы постоянный между сборками. */
     function idxBuild(o) {
-        if (!o || o.v !== 1 || !isArr(o.g) || !(o.s > 0)) return null;
+        if (!o || o.v !== 2 || typeof o.b !== 'string' || !o.b || !o.g || typeof o.g !== 'object' || isArr(o.g) || !(o.s > 0)) return null;
         var map = {};
-        for (var n = 0; n < o.g.length; n++) if (isArr(o.g[n])) for (var i = 0; i < o.g[n].length; i++) map[o.g[n][i]] = n;
-        return { map: map, s: o.s, t: String(o.t || '') };
+        Object.keys(o.g).forEach(function (fid) {
+            var ids = o.g[fid];
+            if (+fid > 0 && isArr(ids)) for (var i = 0; i < ids.length; i++) map[ids[i]] = +fid;
+        });
+        return { map: map, s: o.s, b: o.b, t: String(o.t || '') };
     }
-    /** Индекс: память → localStorage (7 дней) → зеркала. Не ответили — полчаса не спрашиваем (cb(null)). */
-    function indexReady(cb) {
-        if (idx) return cb(idx);
-        if (idxFailAt && now() - idxFailAt < IDX_COOL) return cb(null);
+    /** Сбой индекса помним и между запусками (bs_chrono_idxfail): пока ветки нет, ТВ не дёргает 5 зеркал при каждом старте. */
+    function idxCooling() { var t = Math.max(idxFailAt, +(lsGet(IDX_FAIL) || 0)); return t > 0 && now() - t < IDX_COOL; }
+    function idxFailed() { idxFailAt = now(); lsSet(IDX_FAIL, String(idxFailAt)); }
+    /** Индекс: память → localStorage (7 дней) → зеркала. Не ответили — полчаса не спрашиваем (cb(null)).
+     *  fresh — мимо памяти и localStorage (файл франшизы из другой сборки: индекс устарел). */
+    function indexReady(cb, fresh) {
+        if (idx && !fresh) return cb(idx);
+        if (!fresh && idxCooling()) return cb(null);
         var saved = null;
-        try { saved = JSON.parse(lsGet(IDX_KEY) || 'null'); } catch (e) { saved = null; }
-        if (saved && saved.x > now() && (idx = idxBuild(saved.d))) return cb(idx);
+        if (!fresh) {
+            try { saved = JSON.parse(lsGet(IDX_KEY) || 'null'); } catch (e) { saved = null; }
+            if (saved && saved.x > now() && (idx = idxBuild(saved.d))) return cb(idx);
+        }
         if (idxWait) return idxWait.push(cb);
         idxWait = [cb];
         dataGet('index.json', function (j) {
-            idx = idxBuild(j);
-            if (idx) { var txt = JSON.stringify({ x: now() + IDX_TTL, d: j }); if (txt.length <= IDX_LS_MAX) lsSet(IDX_KEY, txt); }
-            else idxFailAt = now();
+            var ix = idxBuild(j);
+            if (ix) {
+                idx = ix;
+                lsDel(IDX_FAIL);
+                var txt = JSON.stringify({ x: now() + IDX_TTL, d: j });
+                if (txt.length <= IDX_LS_MAX) lsSet(IDX_KEY, txt); else lsDel(IDX_KEY);
+            } else if (!fresh) idxFailed();
             done();
-        }, function () { idxFailAt = now(); done(); });
+        }, function () { if (!fresh) idxFailed(); done(); });
         function done() { var w = idxWait; idxWait = null; for (var i = 0; i < w.length; i++) { try { w[i](idx); } catch (e) { log('индекс', e && e.message); } } }
     }
     function inIndex(id) { return !!idx && own(idx.map, id) ? idx.map[id] : -1; }
-    /** Франшиза из индекса (общая для всех её фильмов; «Вы здесь» считает экран): cb(model|null). */
-    function franchise(fid, cb) {
-        var k = 'F' + fid, c = cacheGet(k);
-        if (c !== undefined) return cb(c);
+    /**
+     * Франшиза из индекса (общая для всех её фильмов; «Вы здесь» считает экран): cb(model|null). Файл другой сборки
+     * (индекс в памяти старше или новее) — один раз берём свежий индекс; не совпало и тогда — null (живой путь).
+     * Франшиза без текущего фильма — тоже null: не та схема.
+     */
+    function franchise(fid, curId, cb, again) {
+        var k = 'F' + idx.b + ':' + fid, c = cacheGet(k);
+        if (c !== undefined) return cb(c && c.nodes[curId] ? c : null);
         dataGet('f' + (fid % idx.s) + '.json', function (j) {
-            var m = fromIndex(j && j[fid]);
+            if (!j || j.b !== idx.b) {
+                if (again) return cb(null);
+                var was = idx.b;
+                return indexReady(function (ix) {
+                    var nf = ix && ix.b !== was ? inIndex(curId) : -1;
+                    if (nf < 0) return cb(null);
+                    franchise(nf, curId, cb, true);
+                }, true);
+            }
+            var m = fromIndex(j.f && j.f[fid]);
             if (m) cachePut(k, m);
-            cb(m);
+            cb(m && m.nodes[curId] ? m : null);
         }, function () { cb(null); });
     }
     /** Запись индекса → схема { title, main, story, nodes } (как у merge). */
@@ -534,7 +561,7 @@ var BSChrono = (function () {
         var cur = curOf(m || {});
         if (!cur) return cb(false);
         var seeded = cur.c ? collSeed(cur.c, coll) : null;
-        if (cur.c && (!seeded || seeded.parts.length > 1)) return cb(true);
+        if (seeded && seeded.parts.length > 1) return cb(true);       // коллекция из одного фильма или без частей — решает индекс
         indexReady(function () { cb(inIndex(cur.id) >= 0); });
     }
     /**
@@ -547,7 +574,7 @@ var BSChrono = (function () {
         if (!cur) return cb(null, '');
         indexReady(function () {
             var fid = inIndex(cur.id);
-            if (fid >= 0) return franchise(fid, function (model) { if (model) cb(model, ''); else live(cur, cb); });
+            if (fid >= 0) return franchise(fid, cur.id, function (model) { if (model) cb(model, ''); else live(cur, cb); });
             live(cur, cb);
         });
     }
@@ -555,8 +582,8 @@ var BSChrono = (function () {
         var k = 'm' + cur.id, c = cacheGet(k);
         if (c !== undefined) return cb(c, '');
         if (!cur.c) return cb(null, '');
-        var coll = null, wd = null, wait = 2, failed = 0, over = false, timer = setTimeout(function () { finish({}); }, DEADLINE);
-        function finish(det) {
+        var coll = null, wd = null, wait = 2, failed = 0, over = false, timer = setTimeout(function () { finish({}, true); }, DEADLINE);
+        function finish(det, late) {
             if (over) return;
             over = true;
             clearTimeout(timer);
@@ -564,7 +591,7 @@ var BSChrono = (function () {
             if (got && det.__need) det.__need.forEach(function (id) { if (!det[id]) miss[id] = 1; });   // сеть работала, а фильма в TMDB нет
             delete det.__need;
             if (coll || wd) { try { model = merge({ cur: cur, coll: coll, wd: wd, det: det, miss: miss }); } catch (e) { log('схема', e && e.message); } }
-            if (!failed && (coll || wd)) cachePut(k, model, model ? TTL : NEG_TTL);
+            if (!failed && !late && (coll || wd)) cachePut(k, model, model ? TTL : NEG_TTL);   // не успели к сроку — схема неполная, не кешируем
             cb(model, !coll && !wd ? 'net' : '');
         }
         var fin = function () {
@@ -971,5 +998,5 @@ var BSChrono = (function () {
     return { start: start, probe: probe, load: load, open: open,
         _sparql: sparql, _soon: soonOf, _fromIndex: fromIndex, _idxBuild: idxBuild, _indexReady: indexReady, DATA: DATA, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
         _collName: collName, _tmdbUrls: tmdbUrls, _cacheGet: cacheGet, _cachePut: cachePut, _onFull: onFull, _curOf: curOf,
-        _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; }, WD_URLS: WD_URLS };
+        _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; }, _idx: function () { return idx; }, WD_URLS: WD_URLS };
 })();

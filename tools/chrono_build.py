@@ -18,11 +18,15 @@
      фильмов связями не считаются; франшиза не растёт больше FR_MAX). Основная линия — самая большая серия (с частями
      коллекции, которые Wikidata знает в этой серии), иначе самая большая коллекция; «spin off» в ключевых словах TMDB —
      ответвление, «prequel» — приквел (над линией). Порядок по сюжету — номера P1545, если они есть у всей линии.
-  6. Запись (JSON без пробелов): index.json — { v, t, s: число частей, g: [[id TMDB…] по франшизам] }, номер франшизы —
-     её место в g; f{k}.json (k = номер % s) — { номер: { n: название, m: [линия по выходу], o: [по сюжету] | 0,
-     x: { id: [название, дата, кадр, постер, вид, к какому фильму линии] } } }, вид: m — линия, p — приквел, s — ответвление.
+  6. Запись (JSON без пробелов): index.json — { v: 2, b: номер сборки, t, s: число частей, g: { номер франшизы: [id TMDB…] } },
+     номер франшизы — наименьший id TMDB её фильмов (постоянный между сборками); f{k}.json (k = номер % s) — { b, f: { номер:
+     { n: название, m: [линия по выходу], o: [по сюжету] | 0, x: { id: [название, дата, кадр, постер, вид, к какому фильму
+     линии] } } } }, вид: m — линия, p — приквел, s — ответвление. ТВ сверяет b индекса и файла.
+  Не публикуем: ошибок TMDB (не 404) больше ERR_MAX, ключ не принят (401/403), франшиз или фильмов меньше опубликованного
+  на DROP_MAX.
 
-Ключ TMDB: переменная TMDB_KEY или публичный ключ из src/app.js (тот, что у ядра Lampa на ТВ); ключ не печатается.
+Ключ TMDB: переменная TMDB_KEY (в Actions — секрет TMDB_KEY; рекомендуется свой ключ, владелец добавляет его сам) или
+публичный ключ из src/app.js (тот, что у ядра Lampa на ТВ); ключ не печатается.
 Адреса: api.themoviedb.org, запасной — прокси Lampa apitmdb.cub.red. Wikidata: query.wikidata.org, запасной — QLever.
 """
 import gzip
@@ -49,6 +53,9 @@ RUNTIME_MIN = 60
 GROUP_MAX = 120          # серия / франшиза Wikidata больше — слишком общая, связями не считаем
 FR_MAX = 90              # франшиза не растёт больше (MCU ~ 40–50)
 WORKERS = 16
+ERR_MAX = 0.02           # ошибок TMDB (не 404) больше 2 % — индекс неполный, не публикуем
+DROP_MAX = 0.15          # франшиз или фильмов меньше опубликованного на 15 % — что-то сломалось, не публикуем
+PUBLISHED = 'https://raw.githubusercontent.com/sunic007/lampa-samsung/chrono-data/index.json'
 BAD_GENRES = {99, 10770}
 # P31 (что это): короткометражка, анимационная короткометражка, ТВ-фильм (и в двух частях), ТВ-спецвыпуск, фанатский фильм,
 # пародия, концерт, документальный, «как снимали», серия телесериала. Жанр (P136) не смотрим: у «Шрека» жанр «пародия»
@@ -95,6 +102,10 @@ def http_json(url, accept='application/json', timeout=60, tries=4):
     return _http_json(url, accept, timeout, tries)
 
 
+class Fatal(Exception):
+    """Ключ TMDB не принят (401/403) — собирать дальше бессмысленно."""
+
+
 def _http_json(url, accept, timeout, tries):
     last = None
     for i in range(tries):
@@ -109,10 +120,12 @@ def _http_json(url, accept, timeout, tries):
             last = e
             if e.code == 404:
                 return None
+            if e.code in (401, 403) and ('themoviedb' in url or 'apitmdb' in url):
+                raise Fatal('TMDB ответил %d — ключ не принят' % e.code)
             if e.code == 429 or e.code >= 500:
                 time.sleep(float(e.headers.get('Retry-After') or 0) or 2 * (i + 1))
                 continue
-            return None
+            break
         except Exception as e:            # noqa: BLE001 — сеть: повтор
             last = e
             time.sleep(1 + i)
@@ -120,21 +133,26 @@ def _http_json(url, accept, timeout, tries):
 
 
 class Tmdb:
+    """Всегда сначала api.themoviedb.org; прокси — только на этот запрос, если оригинал не ответил (не «прилипаем»).
+    Ошибки (не 404) считаем: их доля решает, можно ли публиковать сборку."""
     def __init__(self, key):
-        self.key, self.base, self.lock, self.n = key, 0, threading.Lock(), 0
+        self.key, self.lock, self.n, self.err, self.proxy = key, threading.Lock(), 0, 0, 0
 
     def get(self, path):
         q = path + ('&' if '?' in path else '?') + 'api_key=' + self.key + '&language=ru'
-        for k in range(len(TMDB_BASES)):
-            i = (self.base + k) % len(TMDB_BASES)
+        for i, base in enumerate(TMDB_BASES):
             try:
-                j = http_json(TMDB_BASES[i] + q)
+                j = http_json(base + q)
                 with self.lock:
                     self.n += 1
-                    self.base = i
+                    if i:
+                        self.proxy += 1
                 return j
             except RuntimeError as e:
                 log('TMDB:', str(e)[:160])
+        with self.lock:
+            self.n += 1
+            self.err += 1
         return None
 
 
@@ -344,28 +362,55 @@ def build(out, limit=0):
         if m:
             fr.append(m)
     fr.sort(key=lambda m: -sum(films[int(i)]['v'] for i in m['x']))
-    # 6. запись
+    # проверки перед записью: доля ошибок TMDB и сравнение с опубликованным индексом
+    nfilms = sum(len(m['x']) for m in fr)
+    if T.n and T.err > ERR_MAX * T.n:
+        sys.exit('ошибок TMDB %d из %d (больше %d %%) — индекс неполный, не публикуем' % (T.err, T.n, ERR_MAX * 100))
+    if not limit and os.environ.get('CHRONO_NO_COMPARE') != '1':
+        old = published()
+        if old:
+            of, on = old
+            if len(fr) < (1 - DROP_MAX) * of or nfilms < (1 - DROP_MAX) * on:
+                sys.exit('франшиз %d (было %d), фильмов %d (было %d) — меньше на 15 %%+, не публикуем' % (len(fr), of, nfilms, on))
+    # 6. запись. Номер франшизы — постоянный: наименьший id TMDB её фильмов (не место в списке — оно меняется от
+    #    сборки к сборке); файл — номер % SHARDS. Номер сборки b — в индексе и в каждом файле: ТВ сверяет их.
+    build_id = today + '-' + str(int(time.time()))
     os.makedirs(out, exist_ok=True)
     shards = [{} for _ in range(SHARDS)]
-    index = []
-    for n, m in enumerate(fr):
-        index.append([int(i) for i in m['x']])
-        shards[n % SHARDS][str(n)] = m
+    index = {}
+    for m in fr:
+        fid = min(int(i) for i in m['x'])
+        index[str(fid)] = sorted(int(i) for i in m['x'])
+        shards[fid % SHARDS][str(fid)] = m
     dump = lambda o: json.dumps(o, ensure_ascii=False, separators=(',', ':'))
     with open(os.path.join(out, 'index.json'), 'w', encoding='utf-8', newline='\n') as f:
-        f.write(dump({'v': 1, 't': today, 's': SHARDS, 'g': index}))
-    for k, s in enumerate(shards):
+        f.write(dump({'v': 2, 'b': build_id, 't': today, 's': SHARDS, 'g': index}))
+    for k, sh in enumerate(shards):
         with open(os.path.join(out, 'f%d.json' % k), 'w', encoding='utf-8', newline='\n') as f:
-            f.write(dump(s))
+            f.write(dump({'b': build_id, 'f': sh}))
     total = sum(os.path.getsize(os.path.join(out, x)) for x in os.listdir(out) if x.endswith('.json'))
-    log('франшиз:', len(fr), 'фильмов:', sum(len(g) for g in index), 'index.json:', os.path.getsize(os.path.join(out, 'index.json')),
-        'байт, всего:', total, 'байт, запросов TMDB:', T.n)
+    log('франшиз:', len(fr), 'фильмов:', nfilms, 'index.json:', os.path.getsize(os.path.join(out, 'index.json')),
+        'байт, всего:', total, 'байт, запросов TMDB:', T.n, 'ошибок:', T.err, 'через прокси:', T.proxy)
     with open(os.path.join(out, 'report.txt'), 'w', encoding='utf-8', newline='\n') as f:
-        f.write('%s\nфраншиз %d, фильмов %d, байт %d, запросов TMDB %d\n' % (today, len(fr), sum(len(g) for g in index), total, T.n))
+        f.write('%s\nсборка %s, франшиз %d, фильмов %d, байт %d, запросов TMDB %d, ошибок %d, через прокси %d\n' % (today, build_id, len(fr), nfilms, total, T.n, T.err, T.proxy))
         for m in fr[:60]:
             f.write('%s: линия %d, приквелов %d, ответвлений %d%s\n' % (m['n'], len(m['m']), sum(1 for v in m['x'].values() if v[4] == 'p'),
                     sum(1 for v in m['x'].values() if v[4] == 's'), ', по сюжету' if m['o'] else ''))
     return fr
+
+
+def published():
+    """(франшиз, фильмов) в опубликованном индексе; None — его нет (первая сборка) или не прочитался."""
+    try:
+        j = _http_json(PUBLISHED, 'application/json', 60, 2)
+    except RuntimeError:
+        return None
+    g = j.get('g') if isinstance(j, dict) else None
+    if isinstance(g, dict):
+        return len(g), sum(len(v) for v in g.values())
+    if isinstance(g, list):
+        return len(g), sum(len(v) for v in g)
+    return None
 
 
 def model(comp, colls, groups, ords, names, films, today):
