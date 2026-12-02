@@ -380,9 +380,27 @@ var BSStyle = (function () {
 
     var CONT_ICON = '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M10 8.5v7l5.5-3.5z" fill="currentColor"/></svg>';
 
-    /** Карточки начатого — записи bscontinue.js (ОК продолжает с места). */
+    /** Карточки начатого — записи bscontinue.js (ОК продолжает с места), за ними история Lampa (как ряд ядра «Продолжить
+     *  просмотр» — Favorite.continues: история без досмотренных и брошенных; там свежие первыми), без повторов. */
+    var CONT_MAX = 40;
     function continueCards() {
-        try { return window.BSContinue && fn(BSContinue, '_homeContinue') ? BSContinue._homeContinue() || [] : []; } catch (e) { return []; }
+        var own = [], seen = {}, out = [], i;
+        try { own = window.BSContinue && fn(BSContinue, '_homeContinue') ? BSContinue._homeContinue() || [] : []; } catch (e) { own = []; }
+        for (i = 0; i < own.length; i++) if (own[i] && own[i].id && !seen[own[i].id]) { seen[own[i].id] = 1; out.push(own[i]); }
+        var F = window.Lampa && Lampa.Favorite, get = function (t) { try { var l = F.get({ type: t }); return isArr(l) ? l : []; } catch (e) { return []; } };
+        if (F && fn(F, 'get')) {
+            var hist = get('history'), skip = {};
+            get('viewed').concat(get('thrown')).forEach(function (c) { if (c && c.id) skip[c.id] = 1; });
+            for (i = 0; i < hist.length && out.length < CONT_MAX; i++) {
+                var c = hist[i];
+                if (!c || !c.id || seen[c.id] || skip[c.id]) continue;
+                seen[c.id] = 1;
+                var k, cp = {};
+                for (k in c) if (c.hasOwnProperty(k)) cp[k] = c[k];             // копия: сетка ядра дописывает в карточку своё
+                out.push(cp);
+            }
+        }
+        return out;
     }
     /** Экран: сетка карточек родным классом ядра 'Category'; пусто — подсказка. */
     function continueComponent(object) {
@@ -416,7 +434,13 @@ var BSStyle = (function () {
         Lampa.Select.show({
             title: CONT_TITLE,
             items: cards.map(function (c) { return { title: c.title || c.name || '', subtitle: c.bs_label || '', card: c }; }),
-            onSelect: function (a) { try { a.card.params.emit.onlyEnter(); } catch (e) {} },
+            onSelect: function (a) {
+                var c = a && a.card, em = c && c.params && c.params.emit;
+                try {
+                    if (em && fn(em, 'onlyEnter')) em.onlyEnter();
+                    else if (c && c.id) Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: c.first_air_date || c.number_of_seasons ? 'tv' : 'movie', card: c, source: c.source || 'tmdb' });   // из истории Lampa — карточка
+                } catch (e) {}
+            },
             onBack: function () { Lampa.Controller.toggle('content'); }
         });
         return 'select';

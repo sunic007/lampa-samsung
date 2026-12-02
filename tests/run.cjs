@@ -5627,6 +5627,20 @@ async function serviceTests() {
     cc = o2.M._continueComponent({});
     cc.mods.forEach(m => m.onCreate && m.onCreate.call(cc));
     t('продолжить: записи bscontinue — сеткой карточек', cc.emptied === 0 && !!cc.built && cc.built.results.length === 2);
+    // тестировщик 2.4.19 C: экран «Продолжить просмотр» — и записи bscontinue, и история Lampa (как ряд ядра на главной):
+    // без повторов, без досмотренных/брошенных, свежие первыми; записей bscontinue нет — всё равно история
+    const tv = (id) => card(id, { name: 'Сериал ' + id, title: undefined, first_air_date: '2025-01-01' });
+    const hist = { history: [tv(11), card(12), tv(13), card(14)], viewed: [card(14)], thrown: [tv(13)] };
+    const oh = mkStyle({ store: { bs_home_style: 'stream' }, cont: cont([card(12, { bs_label: 'с 10:00' })]), fav: hist }); oh.tick(); oh.M.start();
+    cc = oh.M._continueComponent({});
+    cc.mods.forEach(m => m.onCreate && m.onCreate.call(cc));
+    const ids = cc.built ? cc.built.results.map(c => c.id).join() : '';
+    t('тестировщик C: «Продолжить» — записи bscontinue, потом история Lampa; без повторов, досмотренных и брошенных (' + ids + ')', ids === '12,11');
+    const oh2 = mkStyle({ store: { bs_home_style: 'stream' }, cont: cont([]), fav: hist }); oh2.tick(); oh2.M.start();
+    cc = oh2.M._continueComponent({});
+    cc.mods.forEach(m => m.onCreate && m.onCreate.call(cc));
+    t('тестировщик C: своих записей нет — экран не пустой, история Lampa (свежие первыми)', cc.emptied === 0 && !!cc.built && cc.built.results.map(c => c.id).join() === '11,12' &&
+        hist.history[0].bs_label === undefined);
     const o3 = mkStyle({ store: { bs_home_style: 'vitrina' }, cont: cont([]), lampa: { Maker: undefined } }); o3.tick(); o3.M.start();
     t('продолжить: нет класса ядра и записей — подсказка уведомлением', o3.M.openContinue() === 'empty' && o3.calls.noty[0] === 'Здесь появятся фильмы, которые вы начали смотреть');
 
