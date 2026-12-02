@@ -6101,6 +6101,30 @@ async function serviceTests() {
     t('стрим: без API ядра — без исключений' + (thrown ? ' (' + thrown.message + ')' : ''), !thrown);
 
     // 4. Полоса: «Ещё», раскрытие по Controller, шапки на главной нет
+    // Пульт на заглушке ядра (ActivitySlide.start: невидимый 'content', работает только «влево»): окно, закрывшееся после
+    // «Назад» (загрузка, реклама перед видео), вернуло пульт туда — экран снова берёт пульт через activity.toggle() ядра
+    {
+        const mk = (comp, o) => {
+            o = o || {};
+            const st = mkStream({ net, store: { bs_home_style: 'stream' } }); st.tick(); st.Y.start(); st.flush();
+            const slide = new El('div'); slide.className = 'activity' + (o.load ? ' activity--load' : '');
+            const ph = { invisible: true }, act = { is_started: o.started !== false, n: 0, toggle() { this.n++; }, render: () => st.$(slide) };
+            let en = ph;
+            st.ctx.Lampa.Controller.enabled = () => ({ name: 'content', controller: en });
+            st.ctx.Lampa.Activity.active = () => ({ component: comp, activity: act });
+            st.ctx.Lampa.Player = { opened: () => !!o.player };
+            return { st, act, set: c => { en = c; } };
+        };
+        let r = mk('full'); r.st.M._onToggle({ name: 'content' }); r.st.flush();
+        t('стрим: карточка — пульт остался на заглушке ядра → activity.toggle() (экран снова берёт пульт)', r.act.n === 1);
+        r.st.M._onToggle({ name: 'content' }); r.st.flush();
+        t('стрим: заглушка снова сразу — не чаще раза в 3 с (без круга)', r.act.n === 1);
+        r = mk('bs_stream_search'); r.st.M._onToggle({ name: 'content' }); r.set({ invisible: false }); r.st.flush();
+        t('стрим: экран сам взял пульт за 0,6 с — не трогаем', r.act.n === 0);
+        const no = [mk('lampac_z'), mk('full', { load: true }), mk('main', { started: false }), mk('full', { player: true })];
+        no.forEach(x => { x.st.M._onToggle({ name: 'content' }); x.st.flush(); });
+        t('стрим: заглушка у чужого экрана, при загрузке, у остановленного экрана, при открытом плеере — не трогаем', no.every(x => x.act.n === 0));
+    }
     s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
     s.$(li(s, 'bs_stream_more')).trigger('hover:enter');
     t('полоса: «Ещё» — всё меню Lampa (класс bs-stream-all) и фокус в меню', has(s.body, 'bs-stream-all') && s.calls.toggles.slice(-1)[0] === 'menu');

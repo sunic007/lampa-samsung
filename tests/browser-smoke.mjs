@@ -10,7 +10,8 @@
 // Запасные адреса отсюда не отвечают — предупреждение, не поломка.
 // «Стрим» (bsstream.js) — 1280×720 и 1920×1080: афиша, ряды под ней без пустой полосы и наездов, топ 10, полоса, карточка фильма;
 // и замечания тестировщика 2026-12-02 (streamQa: Назад из настроек, сезоны, поиск пультом, кадр и контраст карточки, заглушки)
-// (node tests/browser-smoke.mjs --stream-only [--shots <папка>] — только он).
+// (node tests/browser-smoke.mjs --stream-only [--shots <папка>] — только он). Поиск → фильм → Назад и пульт на заглушке ядра
+// (streamSearchBack): --search-back-only.
 // «Хронология» (bschrono.js) — «Как в Lampa» и «Стрим», 1280×720 и 1920×1080: кнопка на карточке, экран, пульт, Назад
 // (node tests/browser-smoke.mjs --chrono-only [--shots <папка>] — только она).
 //
@@ -1016,6 +1017,139 @@ async function streamQa(width) {
 // сразу за «Смотреть»; ОК — экран: «Вы здесь», линия, «По сюжету / По выходу», легенда; узлы на экране и не наезжают друг на
 // друга; ←→ по линии (фокус всегда виден, и на длинной франшизе — MCU, 20+ фильмов), ↑↓ на ответвления; ОК на фильме — его
 // карточка, Назад — снова экран на том же фильме, ещё Назад — карточка с фокусом на «Хронологии». --chrono-only — только она.
+// Поиск «Стрима» → фильм → Назад (жалоба владельца 2026-12-02 с ТВ: после возврата окно поиска обрезано, пульт не работает,
+// Назад не нажимается): экран поиска виден целиком, как до карточки; стрелки двигают фокус, Enter печатает, Назад — на главную.
+async function streamSearchBack(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим»: поиск → фильм → Назад ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamSearchBack_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'ssb-' + n + '-' + width + '.png') }); };
+    const st = () => page.evaluate(() => {
+        const f = document.querySelector('.selector.focus'), a = Lampa.Activity.active() || {}, c = a.activity && a.activity.component;
+        return { ctrl: (Lampa.Controller.enabled() || {}).name, comp: a.component, cls: f ? String(f.className) : '',
+            text: f ? f.textContent.trim().replace(/\s+/g, ' ').slice(0, 60) : '', q: c && c._query ? c._query() : null };
+    });
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 600); return st(); };
+    // части экрана поиска: где они и какая доля видна (край окна и предки с overflow ≠ visible обрезают)
+    const geo = () => page.evaluate(() => {
+        const vis = el => {
+            if (!el || !el.offsetParent) return null;
+            const r = el.getBoundingClientRect();
+            let x0 = Math.max(0, r.left), y0 = Math.max(0, r.top), x1 = Math.min(innerWidth, r.right), y1 = Math.min(innerHeight, r.bottom);
+            for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+                const cs = getComputedStyle(p);
+                if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+                const pr = p.getBoundingClientRect();
+                x0 = Math.max(x0, pr.left); y0 = Math.max(y0, pr.top); x1 = Math.min(x1, pr.right); y1 = Math.min(y1, pr.bottom);
+            }
+            const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0), full = r.width * r.height;
+            return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), shown: full ? +(area / full).toFixed(2) : 0 };
+        };
+        const A = '.activity--active ';
+        return { ss: vis(document.querySelector(A + '.bs-ss')), kb: vis(document.querySelector(A + '.bs-ss__kb')), keys: vis(document.querySelector(A + '.bs-ss__keys')),
+            row: vis(document.querySelector(A + '.bs-ss__row')), res: vis(document.querySelector(A + '.bs-ss__res')),
+            tiles: [...document.querySelectorAll(A + '.bs-ss__tile')].slice(0, 8).map(vis), n: document.querySelectorAll(A + '.bs-ss__tile').length };
+    });
+    // клавиша экранной клавиатуры: фокус на неё пультом и Enter (как человек)
+    const press = async label => {
+        const ok = await page.evaluate(t => {
+            const k = [...document.querySelectorAll('.activity--active .bs-ss__key')].find(x => x.textContent.trim().toLowerCase() === t);
+            if (k) Lampa.Controller.collectionFocus(k, document.querySelector('.activity--active .bs-ss'));
+            return !!k;
+        }, label.toLowerCase());
+        if (ok) await key('Enter', 60);
+        return ok;
+    };
+    try {
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_ssb_init')) { sessionStorage.setItem('bs_ssb_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        await page.evaluate(() => BSStream.openSearch());
+        await page.waitForTimeout(2500);
+        let o = await st();
+        if (o.comp !== 'bs_stream_search') return fail(name + ': поиск «Стрима» не открылся (' + o.comp + ')');
+        for (const ch of 'гарри поттер') if (!await press(ch === ' ' ? 'Пробел' : ch)) return fail(name + ': на клавиатуре нет «' + ch + '»');
+        o = await st();
+        if (o.q !== 'гарри поттер') fail(name + ': набрали с клавиатуры «' + o.q + '», а не «гарри поттер»');
+        await page.waitForFunction(() => /Лучшие|Ничего/.test((document.querySelector('.activity--active .bs-ss__title') || {}).textContent || ''), null, { timeout: 20000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+        const before = rep.before = await geo();
+        if (!before.n) return report.warnings.push(name + ': поиск «гарри поттер» ничего не вернул (нет сети?) — не проверено');
+        await shot('before');
+        // в результаты пультом: Пробел → вправо до конца ряда → на плитку; Enter — карточка фильма
+        await press('Пробел');
+        o = await st();
+        for (let i = 0; i < 6 && !/bs-ss__tile/.test(o.cls); i++) o = await key('ArrowRight', 300);
+        if (!/bs-ss__tile/.test(o.cls)) return fail(name + ': вправо с клавиатуры — не на результат («' + o.text + '»)');
+        rep.tile = o.text;
+        o = await key('Enter', 6000);
+        if (o.comp !== 'full') return fail(name + ': Enter на результате не открыл карточку (' + o.comp + ')');
+        await shot('full');
+        o = rep.back = await key('Backspace', 4000);
+        const after = rep.after = await geo();
+        await shot('after');
+        if (o.comp !== 'bs_stream_search') return fail(name + ': Назад с карточки — не в поиск (' + o.comp + ')');
+        // (a) экран поиска виден целиком и на том же месте, что до карточки
+        const cut = [];
+        ['ss', 'kb', 'keys', 'row', 'res'].forEach(k => {
+            const b = before[k], a = after[k];
+            if (!a) cut.push(k + ': пропал');
+            else if (a.shown < 0.98) cut.push(k + ': виден на ' + Math.round(a.shown * 100) + '%');
+            else if (b && (Math.abs(a.x - b.x) > 2 || Math.abs(a.y - b.y) > 2 || Math.abs(a.w - b.w) > 2 || Math.abs(a.h - b.h) > 2)) cut.push(k + ': ' + JSON.stringify(b) + ' → ' + JSON.stringify(a));
+        });
+        before.tiles.forEach((b, i) => { const a = after.tiles[i]; if (b && b.shown > 0.98 && (!a || a.shown < 0.98)) cut.push('плитка ' + (i + 1) + ': видна на ' + (a ? Math.round(a.shown * 100) : 0) + '%'); });
+        if (cut.length) fail(name + ' (a): после возврата экран поиска обрезан/сдвинут — ' + cut.join('; '));
+        // (b) пульт на поиске: стрелки двигают фокус, Enter на клавише печатает
+        if (o.ctrl !== 'content' || !o.cls) fail(name + ' (b): после возврата пульт не на поиске (контроллер ' + o.ctrl + ', фокус «' + o.text + '»)');
+        const p1 = o.text + o.cls;
+        for (let i = 0; i < 4 && /bs-ss__tile|bs-ss__chip/.test(o.cls); i++) o = await key('ArrowLeft', 400);     // из результатов — на клавиатуру
+        for (let i = 0; i < 3 && /wide|voice/.test(o.cls); i++) o = await key('ArrowUp', 400);                     // с «Пробела» — на буквы
+        if (o.text + o.cls === p1) fail(name + ' (b): после возврата стрелки не двигают фокус («' + o.text + '»)');
+        else if (/bs-ss__key/.test(o.cls) && !/wide|voice/.test(o.cls)) {
+            const was = o.q, ch = o.text;
+            o = await key('Enter', 500);
+            if (o.q !== was + ch) fail(name + ' (b): после возврата Enter на клавише «' + ch + '» не печатает (запрос «' + o.q + '»)');
+        } else fail(name + ' (b): после возврата влево — не на клавишу («' + o.text + '», ' + o.ctrl + ')');
+        // (d) пульт остался на заглушке ядра (ActivitySlide.start: невидимый 'content' без кнопок, работает только «влево»;
+        // так бывает, когда окно — загрузка, реклама перед видео — закрывается уже после «Назад» и возвращает пульт
+        // в 'content'): экран сам снова берёт пульт
+        const stuck = async () => {
+            await page.evaluate(() => {
+                Lampa.Controller.add('content', { invisible: true, toggle() { Lampa.Controller.clear(); }, left() { Lampa.Controller.toggle('menu'); },
+                    up() { Lampa.Controller.toggle('head'); }, back() { Lampa.Activity.backward(); } });
+                Lampa.Controller.toggle('content');
+            });
+            await page.waitForTimeout(1500);
+            const s0 = await st(), s1 = await key('ArrowDown', 500);
+            return { ctrl: s1.ctrl, moved: s1.text + s1.cls !== s0.text + s0.cls && s1.ctrl !== 'menu', text: s1.text };
+        };
+        o = rep.stuckSearch = await stuck();
+        if (!o.moved) fail(name + ' (d): поиск — пульт остался на заглушке ядра, стрелки не работают (' + o.ctrl + ')');
+        // (c) Назад — из поиска на главную
+        o = rep.exit = await key('Backspace', 2500);
+        if (o.comp !== 'main') fail(name + ' (c): Назад из поиска (после карточки) — не на главную (' + o.comp + ', ' + o.ctrl + ')');
+        // то же на главной и на карточке фильма (жалоба владельца: на карточке после «Назад» работает только «влево»)
+        await page.waitForTimeout(1500);
+        o = rep.stuckHome = await stuck();
+        if (!o.moved) fail(name + ' (d): главная — пульт остался на заглушке ядра (' + o.ctrl + ')');
+        await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 671, method: 'movie', card: { id: 671, title: 'Гарри Поттер и философский камень', source: 'tmdb' }, source: 'tmdb' }));
+        await page.waitForTimeout(7000);
+        o = await st();
+        if (o.comp !== 'full' || o.ctrl !== 'full_start') report.warnings.push(name + ': карточка фильма не открылась (' + o.comp + ', ' + o.ctrl + ') — (d) на карточке не проверено');
+        else {
+            o = rep.stuckFull = await stuck();
+            if (!o.moved) fail(name + ' (d): карточка фильма — пульт остался на заглушке ядра, работает только «влево» (' + o.ctrl + ')');
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+
 async function chronoCheck(style, width) {
     const height = width === 1920 ? 1080 : 720, name = '«Хронология» (' + (style || 'как в Lampa') + ') ' + width + '×' + height;
     const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
@@ -1216,10 +1350,13 @@ if (process.argv.includes('--chrono-only')) {
     process.exit(report.ok ? 0 : 1);
 }
 
+// --search-back-only — только «поиск → фильм → Назад» и пульт на заглушке ядра
+if (process.argv.includes('--search-back-only')) { for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } } await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1); }
 // --stream-only — только «Стрим» (быстрая проверка вида)
 if (process.argv.includes('--stream-only')) {
     try { for (const w of [1280, 1920]) await streamStyle(w); } catch (e) { fail('стиль «Стрим»: проверка упала: ' + e.message); }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();
     report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1));
@@ -1291,6 +1428,7 @@ try {
     }
     for (const w of [1280, 1920]) { try { await streamStyle(w); } catch (e) { fail('стиль «Стрим» ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } }
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
     try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);

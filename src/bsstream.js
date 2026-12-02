@@ -92,7 +92,7 @@ var BSStream = (function () {
 
     var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };   // экраны без шапки Lampa (как у Netflix); bs_chrono — «Хронология»
     var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null, imgFollow: null,
-        rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, home: false, menuFollow: null, headFollow: null };
+        rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, stuckT: 0, home: false, menuFollow: null, headFollow: null };
 
     /* ---------- что нужно от ядра ---------- */
 
@@ -183,6 +183,7 @@ var BSStream = (function () {
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
         S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = null;
         clearTimeout(S.railT);
+        clearTimeout(S.stuckT);
         var was = S.on;
         S.on = false;
         removeRows();
@@ -324,9 +325,33 @@ var BSStream = (function () {
             return;
         }
         if (name !== 'menu') bodyClass('bs-stream-all', false);
+        if (name === 'content') stuckCheck();
         if (name === 'full_start') restoreFull();
         if (LIVE[name] && name !== 'menu') S.live = name;
         S.prev = name;
+    }
+    /** Пульт на заглушке ядра: ActivitySlide.start ставит невидимый 'content' без кнопок (работает только «влево» — в меню)
+     *  до того, как экран возьмёт пульт. Окно, закрывшееся уже после «Назад» (загрузка ссылки, реклама перед видео),
+     *  возвращает пульт в 'content' — а это снова заглушка: на карточке и в поиске пульт «не работает» (владелец
+     *  2026-12-02). Осталось так через 0,6 с — механизм ядра (как Status.onComplite): activity.toggle(), экран снова берёт
+     *  пульт. Только наши экраны и экраны Lampa в виде «Стрима»; не чаще раза в 3 с на экран; при загрузке — нет. */
+    var RESUME = { main: 1, full: 1, category: 1, category_full: 1, favorite: 1, bs_continue: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };
+    function stuckCheck() {
+        var C = Lampa.Controller, en = C.enabled(), ctrl = en && en.controller;
+        if (!ctrl || !ctrl.invisible) return;
+        clearTimeout(S.stuckT);
+        S.stuckT = setTimeout(function () {
+            try {
+                var a = Lampa.Activity.active(), act = a && a.activity;
+                if (!S.on || C.enabled().controller !== ctrl || !act || !RESUME[a.component] || !act.is_started || !fn(act, 'toggle')) return;
+                if (act.bsResumeAt && Date.now() - act.bsResumeAt < 3000) return;
+                if ($(act.render()).hasClass('activity--load') || $('body').hasClass('settings--open')) return;
+                try { if (Lampa.Player.opened()) return; } catch (x) {}
+                act.bsResumeAt = Date.now();
+                log('пульт на заглушке — экран снова берёт пульт:', a.component);
+                act.toggle();
+            } catch (x) { log('пульт:', x && x.message); }
+        }, 600);
     }
     /** Вернулись на карточку («Трейлер», «Эпизоды» → Назад): ядро помнит только свои кнопки — фокус на нашу, нажатую. */
     function restoreFull() {
@@ -1885,7 +1910,8 @@ var BSStream = (function () {
             '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',
             '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:2.4em}',
             '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.8em}',
-            '.bs-ss__grid{overflow:hidden}',
+            // без overflow:hidden: рамка фокуса плитки (scale 1.05 и тень) у края сетки не обрезается
+            '.bs-ss__grid:after{content:"";display:block;clear:both}',
             '.bs-ss__tile{float:left;position:relative;width:23.5%;margin:0 2% 2% 0;padding-bottom:13.2%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
             '.bs-ss__tile:nth-child(4n){margin-right:0}',
             '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
