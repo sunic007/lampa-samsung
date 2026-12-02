@@ -336,7 +336,7 @@ var BSTurk = (function () {
     }
 
     /* картинки: очередь, не больше IMG_PAR загрузок сразу; убранная из DOM — из очереди и без адреса (загрузка отменяется) */
-    var IQ = [], iRun = 0;
+    var IQ = [], iRun = 0, iMax = 0;
     function setImg(box, url, cls) {
         if (!url || !box) return;
         var im = box.bsIm;
@@ -357,6 +357,7 @@ var BSTurk = (function () {
             var im = IQ.shift();
             if (!im.parentNode) continue;
             iRun++;
+            if (iRun > iMax) iMax = iRun;
             im.bsRun = 1;
             im.src = im.getAttribute('data-src');
         }
@@ -653,7 +654,7 @@ var BSTurk = (function () {
                 // карточка в фокусе уже есть: сейчас — только сдвиги и сведения; окно рядов, картинки, загрузка — после кадра
                 place();
                 show(cur === 0 ? null : o.data[o.idx] || null);
-                lazyT = setTimeout(function () { if (!dead && !away) { after(); collect(Lampa.Controller); } }, LAZY_MS);
+                lazyT = setTimeout(function () { if (!dead && !away) { after(); collect(Lampa.Controller, true); } }, LAZY_MS);
                 return;
             }
             after();
@@ -663,9 +664,16 @@ var BSTurk = (function () {
             if (t) C.collectionFocus(t, html);
             show(cur === 0 ? null : o.data[o.idx] || null);
         }
-        /** Коллекция пульта: новые карточки — дописываем; ушедших накопилось много — собираем заново (одна выборка). */
-        function collect(C) {
-            if (dirty || stale > 40 || !fn(C, 'collectionAppend')) { C.collectionSet(html); dirty = false; stale = 0; }
+        /** Коллекция пульта: новые карточки — дописываем; ушедших накопилось много — собираем заново (одна выборка;
+         *  ядро при этом снимает фокус — again: вернуть фокус на карточку). */
+        function collect(C, again) {
+            if (dirty || stale > 40 || !fn(C, 'collectionAppend')) {
+                C.collectionSet(html);
+                dirty = false;
+                stale = 0;
+                var t = again && mine(self) ? target() : null;
+                if (t) C.collectionFocus(t, html);
+            }
             else if (added.length) C.collectionAppend(added);
             added = [];
         }
@@ -857,10 +865,7 @@ var BSTurk = (function () {
             sub.textContent = q && data.length ? 'Найдено: ' + data.length : '';
             measure();
             draw();
-            if (mine(self)) {
-                if (area === 'grid' && !data.length && bars.length) area = 'bar';
-                focus();
-            }
+            if (mine(self)) focus();
         }
         /** Столбцов — сколько постеров помещается; рядов над фокусом — 1, если два ряда помещаются по высоте. */
         function measure() {
@@ -910,14 +915,16 @@ var BSTurk = (function () {
         /** Как на экране раздела: фокус — до перестройки окна, если постер уже в DOM. */
         function focus() {
             var C = Lampa.Controller;
-            if (area === 'grid' && !data.length) area = bars.length ? 'bar' : 'grid';
-            var t = area === 'bar' ? bars[bidx] : cells[idx], pre = !!(t && t.parentNode);
+            // постеров ещё нет — фокус на фильтрах, но придут — встанет на первый постер (area не меняем)
+            var on = area === 'grid' && !data.length && bars.length ? 'bar' : area;
+            var t = on === 'bar' ? bars[bidx] : cells[idx], pre = !!(t && t.parentNode);
             if (pre) { collect(C); C.collectionFocus(t, html); }
-            if (area === 'grid') { draw(); if (idx >= data.length - cols * 2) more(); }
+            if (on === 'grid') { draw(); if (idx >= data.length - cols * 2) more(); }
             collect(C);
-            if (!pre) { t = area === 'bar' ? bars[bidx] : cells[idx]; if (t) C.collectionFocus(t, html); }
+            if (!pre) { t = on === 'bar' ? bars[bidx] : cells[idx]; if (t) C.collectionFocus(t, html); }
         }
         function move(dir) {
+            if (area === 'grid' && !data.length) area = 'bar';
             if (area === 'bar') {
                 if (dir === 'left') { if (bidx > 0) { bidx--; focus(); } else toMenu(); }
                 else if (dir === 'right') { if (bidx < bars.length - 1) { bidx++; focus(); } }
@@ -1105,5 +1112,5 @@ var BSTurk = (function () {
         _addDays: addDays, _get: get, _drop: drop, _cacheGet: cacheGet, _cachePut: cachePut, _filterTitle: filterTitle,
         _loadFilter: loadFilter, _saveFilter: saveFilter, _contCards: contCards, _css: css, _Screen: Screen, _Grid: Grid,
         _setNet: function (f) { net = f; }, _reset: function () { mem = {}; memN = 0; Q = []; running = 0; waiting = {}; },
-        _queue: function () { return { q: Q.slice(), running: running }; } };
+        _queue: function () { return { q: Q.slice(), running: running }; }, _imgMax: function () { return iMax; } };
 })();

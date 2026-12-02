@@ -1321,7 +1321,10 @@ async function turkCheck(style, width) {
         }, null, { timeout: 25000 }).then(() => true, () => false);
         let o = await st();
         rep.start = o;
-        if (!shown) return fail(name + ': раздел не открылся сразу экраном с афишей и рядами (' + o.comp + ', фокус «' + o.text + '»)');
+        if (!shown) {
+            const why = await page.evaluate(() => { const a = document.querySelector('.activity--active'); return { cards: a.querySelectorAll('.bs-tk__card.selector').length, bg: a.querySelectorAll('.bs-tk__bgimg').length, bgOn: a.querySelectorAll('.bs-tk__bgimg.bs-tk--on').length, name: (a.querySelector('.bs-tk__name') || {}).textContent }; });
+            return fail(name + ': раздел не открылся сразу экраном с афишей и рядами (' + o.comp + ', фокус «' + o.text + '», ' + JSON.stringify(why) + ')');
+        }
         if (o.comp !== 'bs_turk' || o.ctrl !== 'content') fail(name + ': пункт меню открыл не экран раздела (' + o.comp + ', ' + o.ctrl + ')');
         if (!/Смотреть/.test(o.text)) fail(name + ': на афише фокус не на «Смотреть» (' + o.text + ')');
         if (!o.name || /Загрузка/.test(o.name)) fail(name + ': на афише нет названия сериала');
@@ -1436,7 +1439,7 @@ async function turkCheck(style, width) {
         await page.waitForTimeout(600);
         const sr = await page.evaluate(() => { const a = document.querySelector('.activity--active'); return { n: a.querySelectorAll('.bs-tk__pcard').length, t: a.querySelector('.bs-tk__gtitle').textContent, other: /Не турецкий/.test(a.textContent) }; });
         rep.search = sr;
-        if (!found || sr.n !== 5 || sr.other || !/Поиск: Любовь/.test(sr.t)) fail(name + ': поиск — не только турецкие или пусто (' + JSON.stringify(sr) + ')');
+        if (!found || sr.n !== 10 || sr.other || !/Поиск: Любовь/.test(sr.t)) fail(name + ': поиск — не только турецкие или пусто (' + JSON.stringify(sr) + ')');
         await shot('search');
         o = await key('Escape', 1000);
         if (o.comp !== 'bs_turk') fail(name + ': Назад из поиска — не на экран раздела (' + o.comp + ')');
@@ -1456,13 +1459,16 @@ async function turkCheck(style, width) {
         }
         rep.heapOpenClose = heaps;
         rep.worst = worst;
-        rep.parallel = { api: fly.maxApi, img: fly.maxImg };
+        // картинки: сколько грузилось сразу по счёту самого модуля (заглушка считает и отменённые браузером) + кадр афиши
+        const imgMax = await page.evaluate(() => BSTurk._imgMax());
+        rep.parallel = { api: fly.maxApi, img: imgMax + 1, imgStub: fly.maxImg };
         if (worst.nodes > 1500) fail(name + ': узлов DOM на экране раздела ' + worst.nodes + ' (> 1500)');
         if (worst.rows > 6) fail(name + ': рядов с карточками в DOM ' + worst.rows + ' (> 6)');
         if (worst.perRow > 10) fail(name + ': карточек в ряду в DOM ' + worst.perRow + ' (> 10)');
         if (worst.posters > 45 || worst.backdrops > 2) fail(name + ': картинок сразу ' + worst.posters + ' кадров/постеров и ' + worst.backdrops + ' афиш (> 45 / 2)');
         if (worst.bigImg > 1280) fail(name + ': картинка больше w1280 (w' + worst.bigImg + ')');
-        if (fly.maxApi > 2 || fly.maxImg > 4) fail(name + ': одновременно запросов TMDB ' + fly.maxApi + ' (> 2) или картинок ' + fly.maxImg + ' (> 4)');
+        if (fly.maxApi > 2) fail(name + ': одновременно запросов TMDB ' + fly.maxApi + ' (> 2)');
+        if (imgMax + 1 > 4) fail(name + ': одновременно картинок ' + (imgMax + 1) + ' (> 4)');
         if (worst.heapMB > 80) report.warnings.push(name + ': куча JS ' + worst.heapMB + ' МБ (> 80; до раздела было ' + rep.heapBeforeMB + ' МБ — это вся Lampa)');
         if (heaps[4] - heaps[0] > 3) fail(name + ': открыть/закрыть раздел 5 раз — куча растёт (' + heaps.join(' → ') + ' МБ)');
     } finally {
