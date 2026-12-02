@@ -658,6 +658,19 @@ async function streamQa(width) {
                 if (tall.tile === null) fail(name + ' ревью #2: высокий первый экран — вниз с кнопок не на «Похожее»');
                 else if (tall.tile > height) fail(name + ' ревью #2: высокий первый экран — плитка «Похожего» в фокусе за нижним краем (' + tall.tile + ' px)');
                 if (top === null || top < 0) fail(name + ' ревью #2: с «Похожего» вверх — кнопки за верхним краем (' + top + ')');
+                // QA7 #2: вниз с «Похожего» и обратно — фокус всегда виден (спрятанное «Подробно» пульт не ловит);
+                // QA7 #1: ряды Lampa ниже — постеры, не огромные кадры 16:9
+                const focVis = () => page.evaluate(() => { const f = document.querySelector(".activity--active .selector.focus"); if (!f) return 'нет фокуса';
+                    const r = f.getBoundingClientRect(); return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight ? '' : (f.className.slice(0, 40) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)); });
+                const lost = [];
+                for (let i = 0; i < 3 && !/bs-sf__tile/.test(o.cls); i++) o = await key('ArrowDown', 700);
+                for (let i = 0; i < 4; i++) { o = await key('ArrowDown', 1200); const v = await focVis(); if (v) lost.push('↓' + (i + 1) + ' ' + o.ctrl + ': ' + v); }
+                const wide = await page.evaluate(() => document.querySelectorAll('.activity--active .bs-sf .items-line .card--wide').length);
+                await shot('movie-lower');
+                for (let i = 0; i < 6 && o.ctrl !== 'full_start'; i++) { o = await key('ArrowUp', 1200); const v = await focVis(); if (v) lost.push('↑' + (i + 1) + ' ' + o.ctrl + ': ' + v); }
+                qa.lower = { lost, wide };
+                if (lost.length) fail(name + ' QA7 #2: на карточке пультом — невидимый фокус: ' + lost.slice(0, 3).join('; '));
+                if (wide) fail(name + ' QA7 #1: ряды Lampa ниже первого экрана карточки — огромные кадры 16:9 (' + wide + ')');
             }
         }
         await key('Escape', 2500);
@@ -870,6 +883,18 @@ async function streamQa(width) {
             if (!/Фильмы/.test(cat.title)) fail(name + ': «Фильмы» — нет своего заголовка (' + cat.title + ')');
             if (cat.cards && cat.wide < cat.cards * 0.5) fail(name + ': «Фильмы» — постеры, а не кадры 16:9 (' + cat.wide + ' из ' + cat.cards + ')');
             if (qa.railCat > 40) fail(name + ': «Фильмы» — светлый фон Lampa в полосе (яркость ' + qa.railCat + ')');
+            // QA7 #4: «Еще» (сетка category_full) — увеличенная темой карточка в фокусе и её «4K» не за левым краем
+            await page.evaluate(() => { const m = document.querySelector('.activity--active .items-line__more'); if (m) Lampa.Utils.trigger(m, 'hover:enter'); });
+            await page.waitForTimeout(5000);
+            const cf = await page.evaluate(() => { const a = document.querySelector('.activity--active'), f = a && a.querySelector('.card.focus'), sc = a && a.querySelector('.scroll');
+                if (!f || !sc) return { comp: (Lampa.Activity.active() || {}).component, none: true };
+                const q = f.querySelector('.card__quality'), v = f.querySelector('.card__view') || f, lim = sc.getBoundingClientRect().left;
+                return { comp: (Lampa.Activity.active() || {}).component, view: Math.round(v.getBoundingClientRect().left - lim), badge: q && q.offsetParent ? Math.round(q.getBoundingClientRect().left - lim) : null }; });
+            qa.catFull = cf;
+            await shot('catfull');
+            if (cf.none) report.warnings.push(name + ': «Еще» в «Фильмах» не открылось (' + cf.comp + ') — QA7 #4 не проверено');
+            else if (cf.view < 0 || (cf.badge !== null && cf.badge < 0)) fail(name + ' QA7 #4: «Еще» — карточка в фокусе или её «4K» за левым краем (' + JSON.stringify(cf) + ')');
+            await key('Escape', 1500);
         }
         // поиск Lampa из меню («Ещё» → «Поиск», если он там есть) или значком шапки — экран поиска «Стрима», а не поиск Lampa
         const how = await page.evaluate(() => { const m = document.querySelector('.menu [data-action="search"]') || document.querySelector('.head .open--search');
