@@ -1292,7 +1292,7 @@ function applyEnv(opt) {
     const ls = Object.assign({}, opt.store || {}), notes = [], env = { reloads: 0 };
     const ctx = { window: { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, x) => { ls[k] = String(x); }, removeItem: k => { delete ls[k]; } } },
         document: { hidden: !!opt.hidden }, location: { reload: () => { env.reloads++; } }, Date, JSON, String, parseInt,
-        bsNoty: t => notes.push(t), bsPlayerOpen: () => !!opt.player, bsUpdatePending: null,
+        bsNoty: t => notes.push(t), bsPlayerOpen: () => !!opt.player, bsUpdatePending: null, bsRunningVersion: () => opt.running || '3.3.6', console: { log() {} },
         setTimeout: f => f(), $: () => ({ length: opt.modal ? 1 : 0, hasClass: () => false }), Lampa: { Controller: { enabled: () => ({ name: 'content' }) } },
         bsUpdateDialog: (v, info, lv, yes) => { env.dialogs = (env.dialogs || []).concat(v); env.yes = yes; } };
     vm.createContext(ctx); vm.runInContext(fn + ';this.apply = bsApplyUpdate; this.hide = bsReloadForUpdate; this.fn = bsFnPending; this.offer = bsOfferUpdate; this.later = bsOfferLater;', ctx);
@@ -4826,7 +4826,7 @@ async function serviceTests() {
         const run = (res, store, can) => {
             const ls = Object.assign({}, store || {}), log = [];
             const c3 = { window: { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); } } }, Date, parseInt, String, console: { log() {} },
-                BS_HTTPS_PAGE: false, BS_BUNDLED_HASH: H, bsCore: null, bsCoreSaving: '', bsSource: 'local', bsRunningHash: H,
+                BS_HTTPS_PAGE: false, BS_BUNDLED_HASH: H, bsCore: null, bsCoreSaving: '', bsCoreUnsaved: '', bsSource: 'local', bsRunningHash: H,
                 bsGhCheck() {}, bsAutoUpdateOn: () => true, bsCheckNow: cb => cb({ hash: 'ffffffffffffffffffffffffffffffff', app_version: '3.5.0' }),
                 bsHasUpdate: a => a.hash !== H, bsCoreCan: () => can !== false,
                 bsCoreFetch: (a, cb, t1, t2, saved) => { log.push('fetch'); cb.apply(null, res[0]); if (res[1] !== undefined) saved(res[1]); },
@@ -7452,6 +7452,150 @@ async function serviceTests() {
     t('хронология: bschrono.js в update.js — после bsstyle.js, до loader.js', local.indexOf("'bschrono.js'") > local.indexOf("'bsstyle.js'") && local.indexOf("'bschrono.js'") < local.indexOf("'loader.js'"));
     t('хронология: loader.js запускает BSChrono (вид строки — для Android) после BSStyle', /\['BS chrono', function \(\) \{ BSChrono\.start\(\); \}\]/.test(L) && L.indexOf('BSChrono.start()') > L.indexOf('BSStyle.start()'));
     t('хронология: пункт «Кнопка «Хронология»» в «Sunic Apps → Интерфейс» после «Смотреть»', /'bs_watch_btn', 'bs_chrono_btn'/.test(lay) && /\['bs_iface', \[[^\]]*'bs_chrono_btn'/.test(lay));
+}
+/* ---- уведомления «обновлена / обновится / запущена»: несколько запусков подряд с тем же localStorage (2.4.19) ----
+ * Владелец: «внизу пишет, что версия обновлена до X; выключаю и включаю — опять то же, и так каждый раз».
+ * Здесь выполняется весь loader.js: запуск за запуском, общие localStorage и IndexedDB, сеть и часы — поддельные. */
+{
+    const crypto = require('crypto');
+    const L = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    const HB = /BS_BUNDLED_HASH = '([0-9a-f]+)'/.exec(L)[1], VB = /BS_BUNDLED_VERSION = '([\d.]+)'/.exec(L)[1];
+    const build = (v, h) => { const js = 'window.__core(' + JSON.stringify(v) + ');/*' + h + '*/' + ' '.repeat(600000), bytes = Buffer.from(js, 'utf8');
+        return { a: { app_version: v, hash: h }, bytes, sha: crypto.createHash('sha256').update(bytes).digest('hex') }; };
+    let clock = 1.8e12;
+    // P — то, что переживает запуск: { store (localStorage), idb (своя копия ядра) }.
+    // o: server — сборка на сервере (или функция от времени с запуска), netUpAt — сеть поднялась через столько мс после
+    // запуска (ТВ только что включили), noIdb / idbPutFails — свою копию хранить негде, oldTv — нет TextDecoder (без
+    // сверки), lsFull — localStorage не принимает новые ключи, run — сколько работает Lampa.
+    function launch(P, o) {
+        const t0 = clock, timers = [], notes = [], log = []; let tid = 0, ctx = null;
+        const at = (f, ms, rep) => { const x = { id: ++tid, f, at: clock + (ms || 0), rep: rep ? (ms || 1) : 0 }; timers.push(x); return x.id; };
+        const clear = id => { const i = timers.findIndex(x => x.id === id); if (i >= 0) timers.splice(i, 1); };
+        const advance = ms => { const end = clock + ms; for (;;) { timers.sort((a, b) => a.at - b.at || a.id - b.id); const x = timers[0]; if (!x || x.at > end) break;
+            clock = Math.max(clock, x.at); if (x.rep) x.at = clock + x.rep; else timers.shift(); x.f(); } clock = end; };
+        class D extends Date { static now() { return clock; } }
+        const srv = () => (typeof o.server === 'function' ? o.server(clock - t0) : o.server);
+        const ls = { getItem: k => (k in P.store ? P.store[k] : null), setItem: (k, v) => { if (o.lsFull && !(k in P.store)) throw new Error('QuotaExceededError'); P.store[k] = String(v); },
+            removeItem: k => { delete P.store[k]; }, key: i => Object.keys(P.store)[i], get length() { return Object.keys(P.store).length; } };
+        const w = { localStorage: ls, appready: false, addEventListener() {}, location: { protocol: 'http:', reload() { log.push('reload'); } } };
+        if (!o.oldTv) w.TextDecoder = TextDecoder;
+        w.__core = v => { log.push('core:' + v);
+            w.Lampa = { Manifest: { app_version: v }, Noty: { show: x => notes.push(x) }, Storage: { listener: { follow() {} } }, Player: { listener: { follow() {} }, opened: () => false } };
+            ctx.Lampa = w.Lampa; at(() => { w.appready = true; }, 4000); };
+        const clone = x => (x ? JSON.parse(JSON.stringify(x)) : undefined);
+        if (!o.noIdb) w.indexedDB = { open() { const rq = {}; at(() => { rq.result = { close() {}, transaction() { const tx = {}; tx.objectStore = () => ({
+            get() { const r = {}; at(() => { r.result = clone(P.idb.app); if (r.onsuccess) r.onsuccess(); if (tx.oncomplete) tx.oncomplete(); }, 50); return r; },
+            put(val) { const r = {}; at(() => { if (o.idbPutFails) { if (tx.onerror) tx.onerror(); return; } P.idb.app = clone(val); if (r.onsuccess) r.onsuccess(); if (tx.oncomplete) tx.oncomplete(); }, 100); return r; },
+            'delete'() { at(() => { delete P.idb.app; if (tx.oncomplete) tx.oncomplete(); }, 10); return {}; } }); return tx; } }; if (rq.onsuccess) rq.onsuccess(); }, 20); return rq; } };
+        function XHR() { this.status = 0; }
+        XHR.prototype = { open(m, u) { this.u = u; }, setRequestHeader() {}, send() {
+            const x = this, u = x.u, s = srv(); let r = null, d = 300;
+            if (/assembly\.json/.test(u)) { if (s) r = { text: JSON.stringify(s.a) }; }
+            else if (/verify\.php/.test(u)) { if (s) r = { text: JSON.stringify({ ok: true, hash: s.a.hash, sha256: s.sha, size: s.bytes.length }) }; }
+            else if (/app\.min\.js/.test(u)) { d = 2000; if (s) r = { bytes: s.bytes }; }
+            else if (/css\/app\.css/.test(u)) r = { text: 'a{b:c}'.repeat(3000) };
+            if (o.netUpAt && clock - t0 < o.netUpAt) { r = null; d = 3000; }
+            log.push('xhr:' + u.replace(/\?.*/, '').split('/').pop());
+            at(() => { if (!r) { if (x.onerror) x.onerror(); return; } x.status = 200;
+                if (r.bytes) x.response = r.bytes.buffer.slice(r.bytes.byteOffset, r.bytes.byteOffset + r.bytes.length); else x.responseText = r.text;
+                if (x.onload) x.onload(); }, d);
+        } };
+        const body = { appendChild(e) {
+            if (e.tag !== 'script') return;
+            if (e.text) { vm.runInContext(e.text, ctx); return; }                                    // своя копия ядра
+            if (e.src === 'app.js') at(() => { w.__core(VB); if (e.onload) e.onload(); }, 500);       // ядро из пакета
+            else at(() => { const s = srv(); if (s && !(o.netUpAt && clock - t0 < o.netUpAt)) { w.__core(s.a.app_version); if (e.onload) e.onload(); } else if (e.onerror) e.onerror(); }, 3000);
+        } };
+        const document = { hidden: false, body, addEventListener() {}, getElementById: () => null, createElement: tag => ({ tag, style: {}, appendChild() {}, parentNode: null }),
+            createTextNode: s => s, getElementsByTagName: () => [body], querySelector: () => null };
+        w.document = document;
+        ctx = { window: w, document, location: w.location, XMLHttpRequest: XHR, console: { log() {} }, Date: D, JSON, Math, String, Array, Object, Number, parseInt, parseFloat, isNaN, RegExp,
+            Uint8Array, Int32Array, setTimeout: (f, ms) => at(f, ms), setInterval: (f, ms) => at(f, ms, true), clearTimeout: clear, clearInterval: clear, navigator: { userAgent: 'test', onLine: true } };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(L, ctx);
+        advance(o.run || 2 * 3600000);
+        const r = { notes, log, src: vm.runInContext('bsSource', ctx), ver: w.Lampa && w.Lampa.Manifest.app_version, saved: P.store.bs_version };
+        clock += 3600000;                                                                              // ТВ выключен час
+        return r;
+    }
+    const seq = (list, P) => { P = P || { store: {}, idb: {} }; return { P, runs: list.map(o => launch(P, o)) }; };
+    const count = (runs, re) => runs.reduce((n, r) => n + r.notes.filter(x => re.test(x)).length, 0);
+    const WILL = /обновится при следующем запуске/, DONE = /Lampa обновлена/, HELLO = /запущена/;
+    const SB = { a: { app_version: VB, hash: HB } }, S350 = build('3.5.0', '2b6863359663686d2b1e5b3381578609'), S350b = build('3.5.0', '7f6863359663686d2b1e5b3381578611'),
+        S351 = build('3.5.1', 'aa6863359663686d2b1e5b3381578622');
+    const LATE = 25000;                                         // сеть поднялась через 25 с после включения ТВ
+
+    // обычная жизнь: сервер = пакет → на сервере 3.5.0 → своя копия → без сети → снова сеть
+    let q = seq([{ server: SB }, { server: S350 }, { server: S350 }, { server: null }, { server: S350 }, { server: S350, netUpAt: LATE }]);
+    t('запуски: «запущена» — один раз, «обновлена» — один раз на 3.4.9 → 3.5.0, дальше тихо (копия, нет сети, поздняя сеть)',
+        count(q.runs, HELLO) === 1 && count(q.runs, DONE) === 1 && q.runs[1].notes.join() === 'Lampa обновлена: ' + VB + ' → 3.5.0' &&
+        q.runs.slice(2).every(r => r.ver === '3.5.0' && r.src === 'cache' && r.notes.length === 0) && count(q.runs, WILL) === 0);
+    q = seq([{ server: S350 }, { server: S351 }, { server: S351 }, { server: S351, netUpAt: LATE }]);
+    t('запуски: новая сборка 3.5.1 — «обновлена: 3.5.0 → 3.5.1» один раз', count(q.runs, DONE) === 1 && q.runs[1].notes.join() === 'Lampa обновлена: 3.5.0 → 3.5.1' && q.runs[3].notes.length === 0);
+    // ТВ включили, сети ещё нет → пакет; копия скачалась фоном → обещание один раз → следующий запуск из копии
+    q = seq([{ server: SB }, { server: S350, netUpAt: LATE }, { server: S350, netUpAt: LATE }, { server: S350, netUpAt: LATE }]);
+    t('запуски: поздняя сеть, копия сохраняется — «обновится» один раз, потом «обновлена» один раз, потом тихо',
+        q.runs[1].src === 'bundled' && count(q.runs, WILL) === 1 && count(q.runs, DONE) === 1 && q.runs[2].src === 'cache' && q.runs[3].src === 'cache' && q.runs[3].notes.length === 0);
+
+    // === сама ошибка: ТВ не может хранить свою копию ядра и после включения стартует из пакета ===
+    q = seq([{ server: SB }].concat([1, 2, 3].map(() => ({ server: S350, netUpAt: LATE, noIdb: true }))));
+    t('запуски: нет IndexedDB, сеть поздняя — «обновится при следующем запуске» не на каждом запуске', count(q.runs, WILL) <= 1);
+    t('запуски: нет IndexedDB — копии нет, значит и перезапуска ради неё нет', q.runs.every(r => r.log.indexOf('reload') < 0));
+    q = seq([{ server: SB }].concat([1, 2, 3].map(() => ({ server: S350, netUpAt: LATE, idbPutFails: true }))));
+    t('запуски: копия не сохранилась (нет места) — «обновится» не обещаем вовсе', count(q.runs, WILL) === 0);
+    t('запуски: копия не сохранилась — ядро за запуск качается один раз, а не каждые 30 минут', q.runs.slice(1).every(r => r.log.filter(x => x === 'xhr:app.min.js').length <= 1));
+    q = seq([{ server: SB, oldTv: true }].concat([1, 2, 3].map(() => ({ server: S350, netUpAt: LATE, oldTv: true }))));
+    t('запуски: старый ТВ без сверки, сеть поздняя — «обновится» один раз на сборку, а не на каждом запуске', count(q.runs, WILL) === 1);
+    q = seq([{ server: S350, oldTv: true }, { server: S350, netUpAt: LATE, oldTv: true }, { server: S350, netUpAt: LATE, oldTv: true }]);
+    t('запуски: старый ТВ уже был на 3.5.0, старт из пакета — про 3.5.0 сказали один раз, bs_version не трогаем',
+        count(q.runs, WILL) === 1 && count(q.runs, DONE) === 0 && q.runs[2].saved === '3.5.0');
+    // byskaz пересобрал ту же версию (другой hash): «3.5.0 обновится», когда 3.5.0 и работает, — не говорим
+    q = seq([{ server: S350 }, { server: ms => (ms < 600000 ? S350 : S350b) }, { server: S350b }, { server: S350b }]);
+    t('запуски: та же версия, новый hash — без «обновится» и без «обновлена», сборка встаёт молча',
+        count(q.runs, WILL) === 0 && count(q.runs, DONE) === 0 && !!q.P.idb.app && q.P.idb.app.hash === S350b.a.hash && q.runs[3].src === 'cache');
+    // localStorage полон — запомнить версию нельзя: не повторяем «запущена» / «обновлена» на каждом запуске
+    q = seq([{ server: S350, lsFull: true }, { server: S350, lsFull: true }, { server: S350, lsFull: true }]);
+    t('запуски: bs_version не записалась — «запущена» не на каждом запуске', count(q.runs, HELLO) <= 1);
+    // сервер вернулся на сборку пакета (версия меньше) — это не «обновлена»
+    q = seq([{ server: S350 }, { server: SB }, { server: SB }]);
+    t('запуски: версия стала меньше (3.5.0 → пакет) — без «обновлена», версия запомнена', count(q.runs, DONE) === 0 && q.runs[2].saved === VB && q.runs[1].ver === VB);
+
+    // версия неизвестна ('?') — не запоминаем и не показываем
+    {
+        const fn = L.slice(L.indexOf('function bsRunningVersion()'), L.indexOf('/** Запрос assembly.json.'));
+        const verNum = v => { const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')); return m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0; };
+        const run = (store, lampa, remote) => { const notes = [];
+            const c = { window: { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } } }, Lampa: lampa, bsSource: 'server', bsCore: null, bsRemote: remote,
+                BS_BUNDLED_VERSION: VB, bsNoty: x => notes.push(x), bsVerNum: verNum, console: { log() {} }, Date, String };
+            vm.createContext(c); vm.runInContext(fn + ';bsAnnounce();', c); return { notes, store }; };
+        let a = run({ bs_version: '3.5.0' }, {}, { hash: 'ff' });
+        t('версия Lampa неизвестна: «?» не запоминаем и не пишем «обновлена: 3.5.0 → ?»', a.notes.length === 0 && a.store.bs_version === '3.5.0');
+        a = run({ bs_version: '?' }, { Manifest: { app_version: '3.5.0' } }, null);
+        t('в bs_version осталось «?» от старой версии — это «запущена», а не «обновлена: ? → 3.5.0»', a.notes.join() === 'Lampa 3.5.0 запущена' && a.store.bs_version === '3.5.0');
+        a = run({ bs_version: '3.5.0' }, { Manifest: { app_version: ' 3.5.0 ' } }, null);
+        t('та же версия с пробелами — не «обновлена»', a.notes.length === 0);
+    }
+}
+/* ---- update.js: «Обновление Sunic Apps X готово» — один раз; поставилось — следующие запуски молчат ---- */
+{
+    const U = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');
+    const M = { version: '9.9.9', files: ['loader.js'] }, store = {};
+    const launch = () => {
+        const notes = [], iv = [], to = [];
+        function X() { this.open = (m, u) => { this.u = u; }; this.send = () => { if (/version\.json/.test(this.u)) { this.status = 200; this.responseText = JSON.stringify(M); } else this.status = 200; this.onload(); }; }
+        const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } }, location: { reload() {} } };
+        const ctx = { window: w, XMLHttpRequest: X, document: { write() {}, createElement: () => ({ style: {} }), body: { appendChild() {} } }, Lampa: { Noty: { show: x => notes.push(x) } },
+            tizen: { application: { getCurrentApplication: () => ({ appInfo: { version: '2.4.18' } }) } },
+            setInterval: f => { iv.push(f); return 1; }, clearInterval() {}, setTimeout: f => { to.push(f); return 1; }, JSON, Date, Math, String, Number, console: { log() {} } };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(U, ctx);
+        w.appready = true; iv.forEach(f => f()); to.slice().forEach(f => { try { f(); } catch (e) {} });   // Lampa поднялась → проверка version.json
+        return { notes, remote: w.BSUpdate._remote, ran: w.BS_REMOTE_VERSION };
+    };
+    const a = launch(), b = launch(), c = launch();
+    t('обновление функций: нашли 9.9.9 — «готово» один раз, запуск ещё на пакете', !a.remote && a.notes.length === 1 && /9\.9\.9 готово/.test(a.notes[0]));
+    t('обновление функций: следующий запуск — на 9.9.9, без уведомлений, метка попытки снята', b.remote && b.ran === '9.9.9' && b.notes.length === 0 && !('bs_upd_try' in store));
+    t('обновление функций: и третий запуск молчит (bs_upd — запись о версии, не «ждёт обновления»)', c.remote && c.notes.length === 0 && store.bs_upd_ran === '9.9.9');
 }
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
