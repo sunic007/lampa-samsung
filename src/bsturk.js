@@ -31,7 +31,7 @@
  */
 var BSTurk = (function () {
     var COMP = 'bs_turk', GRID = 'bs_turk_grid', CSS_ID = 'bs-turk-css', KEY_F = 'bs_turk_filter', TITLE = 'Турецкие сериалы';
-    var TTL = 30 * 60000, CACHE_MAX = 80, PAR = 2, NET_MS = 12000, IMG_DELAY = 300, NEAR = 2, ROW_MAX = 20, FIRST_YEAR = 2010;
+    var RETRY_MS = 20000, TTL = 30 * 60000, CACHE_MAX = 80, PAR = 2, NET_MS = 12000, IMG_DELAY = 300, NEAR = 2, ROW_MAX = 20, FIRST_YEAR = 2010;
     var BASE_PX = 22;                                                  // шрифт экрана при высоте 1080 (как «Хронология»)
     var BAD = [16, 10763, 10764, 10767];                               // мультфильмы, новости, реалити, ток-шоу
     var GENRES = [[18, 'Драма'], [10766, 'Мелодрама'], [35, 'Комедия'], [80, 'Криминал'], [9648, 'Детектив'], [10751, 'Семейный'],
@@ -417,7 +417,7 @@ var BSTurk = (function () {
         var panel = div('bs-tk__panel', html), kick = div('bs-tk__kick', panel, TITLE), name = div('bs-tk__name', panel, ' ');
         var metaEl = div('bs-tk__meta', panel), descr = div('bs-tk__descr', panel), btns = div('bs-tk__btns', panel);
         var list = div('bs-tk__list', html), lines = div('bs-tk__lines', list);
-        var L = [], cur = 0, bill = null, imgT = 0, lazyT = 0, dirty = true, shown = null, away = false, viewEm = 60, added = [], stale = 0, rowsOn = false;
+        var L = [], cur = 0, bill = null, failed = false, imgT = 0, lazyT = 0, dirty = true, shown = null, away = false, viewEm = 60, added = [], stale = 0, rowsOn = false;
         kick.setAttribute('aria-hidden', 'true');
         shade.setAttribute('aria-hidden', 'true');
 
@@ -517,11 +517,21 @@ var BSTurk = (function () {
         years.ready = years.asked = true;
         rowsFor(day).forEach(function (r) { line(r.t).row = r; });
 
+        /** Ряд не загрузился (сеть, TMDB): не прячем, спрашиваем снова при фокусе/возврате, но не раньше RETRY_MS (без круга). */
         function load(o, front) {
-            if (o.asked || !o.row) return;
+            if (o.asked || !o.row || (o.failAt && Date.now() - o.failAt < RETRY_MS)) return;
             o.asked = true;
             get(query(o.row.q, day), function (j) {
                 if (dead) return;
+                if (!j) {
+                    o.asked = false;
+                    o.failAt = Date.now();
+                    failed = true;
+                    if (!bill && cur === 0) show(null);
+                    return;
+                }
+                o.failAt = 0;
+                failed = false;
                 var items = merge(j ? [j] : []).slice(0, ROW_MAX).map(function (c) { return { card: c, soon: o.row.soon }; });
                 var more = j && items.length >= 12 && (j.total_pages || 1) > 1 ? function () { openGrid(gridOf(o.row)); } : null;
                 fill(o, items, more);
@@ -558,7 +568,7 @@ var BSTurk = (function () {
                 descr.textContent = '';
                 return;
             }
-            if (!c) { name.textContent = TITLE; metaEl.textContent = 'Загрузка…'; descr.textContent = ''; return; }
+            if (!c) { name.textContent = TITLE; metaEl.textContent = failed ? 'Не удалось загрузить — проверьте интернет' : 'Загрузка…'; descr.textContent = ''; return; }
             name.textContent = c.name || c.original_name || '';
             metaEl.textContent = meta(c, !it || !it.card ? 'Сейчас выходит' : it.soon && c.first_air_date ? 'Премьера ' + dateRu(c.first_air_date) : it.label || '');
             descr.textContent = c.overview || '';

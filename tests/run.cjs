@@ -6907,6 +6907,47 @@ async function serviceTests() {
         const got = []; for (let i = 0; i < 5; i++) z2.M._logo(card(950), u => got.push(u));
         t('логотипы: один id в пути — один запрос, ответ всем ждущим', per[950] === 1 && (pend.shift()(), got.length === 5));
     }
+    // ревью 2.4.19 №6: «Турецкие сериалы», TMDB не отвечает — афиша не висит «Загрузка…», ряды спрашивают снова позже
+    {
+        const timers = [], fails = [];
+        let shift = 0, alive = false;
+        const root = new El('html'), body = new El('body'), head = new El('head'); root.appendChild(head); root.appendChild(body);
+        const document = { hidden: false, body, head, documentElement: root, getElementById: id => root.all().find(e => e.id === id) || null, getElementsByTagName: () => [head],
+            createElement: t => new El(t), createTextNode: x => { const e = new El('#text'); e._t = String(x); return e; }, addEventListener() {}, removeEventListener() {} };
+        const $ = mkJq(document), pushes = [];
+        const ctl = {};
+        const Lampa = { Controller: { add: (n, c) => { ctl[n] = c; }, toggle: n => { if (ctl[n] && ctl[n].toggle) ctl[n].toggle(); }, enabled: () => ({ name: 'content' }), collectionSet() {}, collectionFocus() {} },
+            Activity: { active: () => ({ component: 'bs_turk' }), push: o => pushes.push(o), backward() {} }, Router: { call: (n, c) => pushes.push(c) },
+            TMDB: { api: p => 'https://tmdb/' + p, key: () => 'K' }, Api: { img: (p, sz) => 'https://img/' + sz + p }, Favorite: { get: () => [] },
+            Listener: { follow() {} }, Component: { add() {} }, Storage: { field: () => null, get: (k, d) => d } };
+        class D extends Date { static now() { return Date.now() + shift; } }
+        const ctx = { console: { log() {} }, Date: D, Math, JSON, String, Object, Array, Number, parseInt, parseFloat, isNaN, Image: function () { this.src = ''; },
+            setTimeout: f => { timers.push(f); return timers.length; }, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+            localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, document, $, Lampa, innerHeight: 720 };
+        ctx.window = ctx; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsturk.js'), 'utf8') + ';this.M=BSTurk;', ctx);
+        const TK = ctx.M;
+        TK._reset();
+        TK._setNet((p, okf, failf) => { if (alive) okf(tkOk(p)); else { fails.push(p); failf(); } });
+        const tkOk = () => ({ page: 1, total_pages: 1, results: Array.from({ length: 14 }, (_, i) => ({ id: 81000 + i, name: 'Сериал ' + i, original_language: 'tr', origin_country: ['TR'],
+            poster_path: '/p' + i + '.jpg', backdrop_path: '/b' + i + '.jpg', overview: 'Описание ' + i, first_air_date: '2026-01-0' + (1 + i % 9), genre_ids: [18] })) });
+        const flush = () => { for (let i = 0; i < 20 && timers.length; i++) timers.splice(0).forEach(f => f()); };
+        let scr, thrown = null;
+        try { scr = new TK._Screen({}); scr.create(); flush(); } catch (e) { thrown = e; }
+        const h = scr && scr.render(true), q = c => h && h.querySelector(c);
+        const meta1 = q('.bs-tk__meta') ? q('.bs-tk__meta').textContent : '';
+        t('турецкие: TMDB не ответил — на афише «Не удалось загрузить», не «Загрузка…»' + (thrown ? ' (' + thrown.message + ')' : ''), !thrown && /Не удалось загрузить/.test(meta1) && !/Загрузка/.test(meta1));
+        const n1 = fails.length, main = h ? h.querySelector('.bs-tk__btn--main') : null;
+        try { $(main).trigger('hover:enter'); $(h.querySelectorAll('.bs-tk__btn')[1]).trigger('hover:enter'); } catch (e) { thrown = e; }
+        t('турецкие: без данных «Смотреть» и «Подробнее» ничего не открывают и не падают', !thrown && pushes.length === 0);
+        try { scr.start(); flush(); } catch (e) { thrown = e; }
+        t('турецкие: неудача — сразу снова не спрашиваем (без круга запросов)', !thrown && fails.length === n1 && n1 > 0);
+        shift = 60000; alive = true;
+        try { scr.start(); flush(); } catch (e) { thrown = e; }
+        const meta2 = q('.bs-tk__meta') ? q('.bs-tk__meta').textContent : '';
+        t('турецкие: TMDB ожил — при следующем фокусе ряды загружены, на афише сериал' + (thrown ? ' (' + thrown.message + ')' : ''),
+            !thrown && /Сериал/.test(q('.bs-tk__name').textContent) && !/Не удалось/.test(meta2));
+    }
     // #10 топ 10 обновился (кеш 6 ч) — старые номера уходят
     {
         let list = many(100, 12), shift = 0;
