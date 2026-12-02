@@ -6205,6 +6205,11 @@ async function serviceTests() {
         const no = [mk('lampac_z'), mk('full', { load: true }), mk('main', { started: false }), mk('full', { player: true })];
         no.forEach(x => { x.st.M._onToggle({ name: 'content' }); x.st.flush(); });
         t('стрим: заглушка у чужого экрана, при загрузке, у остановленного экрана, при открытом плеере — не трогаем', no.every(x => x.act.n === 0));
+        // ревью 2.4.19 №1: настоящий контроллер Base ядра (category_full, favorite) тоже invisible — но со ссылкой и down
+        const real = ['category_full', 'favorite'].map(c => { const x = mk(c); x.set({ invisible: true, link: { toggle() {} }, down() {} }); return x; });
+        real.forEach(x => { x.st.M._onToggle({ name: 'content' }); x.st.flush(); });
+        const realL = mk('category_full'); realL.set({ invisible: true, link: { toggle() {} } }); realL.st.M._onToggle({ name: 'content' }); realL.st.flush();
+        t('стрим: сетка ядра (Base: invisible, но есть link/down) — это не заглушка, экран не перезапускаем', real.every(x => x.act.n === 0) && realL.act.n === 0);
     }
     s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
     s.$(li(s, 'bs_stream_more')).trigger('hover:enter');

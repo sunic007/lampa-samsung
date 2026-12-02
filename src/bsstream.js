@@ -427,7 +427,8 @@ var BSStream = (function () {
     var RESUME = { main: 1, full: 1, category: 1, category_full: 1, actor: 1, favorite: 1, bookmarks: 1, bs_continue: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };
     function stuckCheck() {
         var C = Lampa.Controller, en = C.enabled(), ctrl = en && en.controller;
-        if (!ctrl || !ctrl.invisible) return;
+        // заглушка ActivitySlide: invisible, без link и без down; у Base ядра (category_full, favorite) invisible тоже, но есть link/down
+        if (!ctrl || !ctrl.invisible || ctrl.link || typeof ctrl.down === 'function') return;
         clearTimeout(S.stuckT);
         S.stuckT = setTimeout(function () {
             try {
