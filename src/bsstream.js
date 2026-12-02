@@ -398,6 +398,11 @@ var BSStream = (function () {
      *  «Стрима» (главная, «Мой список», «Продолжить просмотр»). Событие картинок не всплывает — ловим на погружении. */
     function onImg(e) {
         var t = e && e.target;
+        // логотип в названии карточки (наш или плагина, который ставит его позже нас) — название без обрезки по строке
+        if (S.on && t && t.tagName === 'IMG' && e.type === 'load' && t.parentNode && /(^|\s)full-start-new__title(\s|$)/.test(t.parentNode.className || '')) {
+            $(t.parentNode).addClass('bs-sf__logo');
+            return;
+        }
         if (!S.on || !t || t.tagName !== 'IMG' || !/(^|\s)card__img(\s|$)/.test(t.className || '') || !t.parentNode) return;
         var view = t.parentNode, bad = e.type === 'error' || /img_broken\.svg/.test(t.src || '');
         if (bad) {
@@ -932,6 +937,7 @@ var BSStream = (function () {
     /* ---------- карточка фильма / сериала (событие Lampa 'full') ---------- */
 
     function onFull(e) {
+        if (S.on && e && e.type === 'build' && e.name === 'description' && e.item) return step('карточка: подробно', function () { descrModule(e.item); });
         if (!S.on || !e || !e.body || (e.type !== 'complite' && e.type !== 'complete')) return;
         try { fullPage(e); } catch (x) { log('карточка', x && x.message); }
     }
@@ -994,9 +1000,11 @@ var BSStream = (function () {
         });
         step('карточка: кнопки', function () { buttons(e, m); });
         step('карточка: похожее', function () { similar(start, d, e.link); });
-        // ряды Lampa ниже («Рекомендации», «Похожие») — кадры 16:9, как на главной (ряды, что ещё не нарисованы)
-        step('карточка: ряды', function () { if (fn(S2(), '_widen')) { S2()._widen(d.simular, true); S2()._widen(d.recomend, true); } });
-        setTimeout(function () { try { if (S.on && onScreen(body)) buttons(e, m); } catch (x) {} }, 1500);   // кнопки плагинов появляются позже
+        // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
+        // выходили огромными, QA7)
+        setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
+            try { if (S.on && onScreen(body)) { buttons(e, m); if (titleEl.find('img').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}
+        }, 1500);
     }
     /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
      *  иначе похожие — у TMDB они хуже). Внутри .full-start-new — в наборе пульта кнопок: вниз с кнопок — сюда, вниз отсюда — дальше
@@ -1040,6 +1048,29 @@ var BSStream = (function () {
         }, true);
         start[0].appendChild(box);
     }
+    /** «Подробно» Lampa: его описание спрятано (оно уже на первом экране) — убираем его из набора пульта; других пунктов
+     *  («Жанр», «Теги») нет — пульт проходит блок насквозь (вниз с «Похожего» — дальше, снизу вверх — на кнопки), а не
+     *  стоит на невидимом. Модуль ядра: onController (Emit.use) — ядро зовёт его при каждом toggle блока. */
+    function descrModule(item) {
+        if (item.__bsStream || !fn(item, 'use')) return;
+        item.__bsStream = 1;
+        item.use({
+            onController: function (ctrl) {
+                if (!ctrl || !fn(ctrl, 'toggle') || ctrl.__bsStream) return;
+                var t = ctrl.toggle;
+                ctrl.__bsStream = 1;
+                ctrl.toggle = function () {
+                    var from = S.prev, r = S.on && fn(item, 'render') ? $(item.render(true)) : null, vis = false;
+                    if (r) r.find('.full-descr__text.selector').removeClass('selector').addClass('bs-sf-nosel');
+                    var out = t.apply(this, arguments);
+                    if (!r || !S.on) return out;
+                    r.find('.selector').each(function () { if (this.offsetWidth || this.offsetHeight) vis = true; });
+                    if (!vis) setTimeout(function () { try { if (fn(item, 'emit')) item.emit(from === 'full_start' ? 'down' : 'up'); } catch (x) { log('подробно:', x && x.message); } }, 0);
+                    return out;
+                };
+            }
+        });
+    }
     /** Карточка, с которой сняли раскладку (выключали «Стрим»), снова на экране — оформить заново. */
     function refull(o) {
         try {
@@ -1062,7 +1093,7 @@ var BSStream = (function () {
         try { (Lampa.Activity.all() || []).forEach(function (a) { if (a && a.activity && fn(a.activity, 'render')) roots.push($(a.activity.render())); }); } catch (e) {}
         roots.forEach(function (r) {
             try {
-                r.find('.full-start-new').each(function () { var ev = this.bsFull, d = ev && ev.data; if (d) { narrow(d.simular); narrow(d.recomend); } });
+                r.find('.bs-sf-nosel').removeClass('bs-sf-nosel').addClass('selector');
                 r.find('.bs-sf__info, .bs-sf-btn, .bs-sf__sim').remove();
                 r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv');
@@ -1683,6 +1714,12 @@ var BSStream = (function () {
             '.bs-sf__info{max-width:40em}',
             'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.02;letter-spacing:-.01em;margin-bottom:.1em;-webkit-line-clamp:2;max-width:10em}',
             'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:1.4em;max-width:6.5em;display:block}',
+            // тёмный логотип на тёмном кадре (QA7: «Тринити») — мягкий светлый ореол фоном самой картинки (виден сквозь её
+            // прозрачные места; без filter). Логотип ставят и плагины (позже нас) — правило на любую картинку в названии
+            'body.bs-stream .bs-sf .full-start-new__title.bs-sf__logo{overflow:visible;display:block;-webkit-line-clamp:none;line-height:1}',
+            'body.bs-stream .bs-sf .full-start-new__title img{padding:.12em .3em;margin-left:-.3em;' +
+                'background:-webkit-radial-gradient(center,ellipse closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%);' +
+                'background:radial-gradient(closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%)}',
             '.bs-sf__meta{margin-top:.8em;color:#D2D2D2;font-size:1.1em}',
             '.bs-sf__meta span{margin-right:.9em;display:inline-block;vertical-align:middle}',
             '.bs-sf__match{color:#46D369;font-weight:800}',
@@ -1748,6 +1785,8 @@ var BSStream = (function () {
             'body.bs-stream-cat .activity--active .items-line__more{background:#262626;color:#fff}',
             'body.bs-stream-cat .activity--active .items-line__more.focus{background:#fff;color:#000}',
             'body.bs-stream-cat .activity--active .card__img-broken{display:none}',
+            // «Еще» (category_full): карточка в фокусе (её «4K» слева) не обрезается краем экрана
+            'body.bs-stream-cat .activity--active .category-full,body.bs-stream-cat .activity--active .mapping--grid{padding-left:2.6em;box-sizing:border-box}',
 
             /* эпизоды */
             '.bs-se{' + flex + ';height:100%;color:#fff;background:#0A0A0A}',

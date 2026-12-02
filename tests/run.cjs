@@ -6713,7 +6713,9 @@ async function serviceTests() {
         const op = x.calls.push.slice(-1)[0] || {};
         t('карточка: ОК на «Похожем» — открывает ту карточку', op.component === 'full' && op.id === 801);
         t('карточка: качество с карточки Lampa — «4K»', /4K/.test(fp2.body.querySelector('.bs-sf__meta').textContent) && !/WEB-DL/.test(fp2.body.querySelector('.bs-sf__meta').textContent));
-        t('карточка: ряды Lampa ниже («Рекомендации», «Похожие») — кадры 16:9', rec.bs_wide === true && sim.bs_wide === true);
+        // QA7 #1: ряды Lampa ниже первого экрана в кадрах 16:9 вышли огромными (939×526 при 1920) — оставляем постеры Lampa:
+        // те же фильмы уже в «Похожем» первого экрана
+        t('QA7 #1: ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa, не кадры', !rec.bs_wide && !sim.bs_wide && rec.results.every(c => !(c.params && c.params.style)));
         const fp3 = mkFull(x);
         x.M._onFull({ type: 'complite', body: x.$(fp3.body), data: { movie: { id: 1400, name: 'Сериал', first_air_date: '2019-05-01', number_of_seasons: 3, vote_average: 8 } } });
         t('сериал: строка «N сезонов · год · возраст»; без данных «Похожего» его нет', /^80% рейтинг3 сезона2019/.test(fp3.body.querySelector('.bs-sf__meta').textContent) && !fp3.body.querySelector('.bs-sf__sim'));
@@ -6742,8 +6744,50 @@ async function serviceTests() {
         }
         x.M.disable();
         t('карточка: выключили «Стрим» — «Похожего» нет', !fp2.body.querySelector('.bs-sf__sim') && !has(fp2.body, 'bs-sf'));
-        t('ревью карточки #6: выключили «Стрим» — ряды «Рекомендации»/«Похожие» снова постерами (ещё не нарисованные)',
-            !rec.bs_wide && !sim.bs_wide && rec.results.every(c => !(c.params && c.params.style)));
+
+    }
+
+    // QA7 #2: «Подробно» Lampa (описание спрятано — оно на первом экране) — пульт его не ловит: вниз с «Похожего» сразу дальше
+    {
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } }); x.tick(); x.Y.start(); x.flush();
+        const E = x.document.createElement, mk = (c, p) => { const e = E('div'); e.className = c; if (p) p.appendChild(e); return e; };
+        const mkDescr = (tags) => {
+            const html = mk('items-line'), txt = mk('full-descr__text selector', html); txt.offsetWidth = 0;
+            const tg = tags ? mk('tag-count selector', html) : null; if (tg) tg.offsetWidth = 120;
+            const item = { mods: [], use(m) { this.mods.push(m); }, emitted: [], emit(n) { this.emitted.push(n); }, render: js => (js ? html : x.$(html)) };
+            return { item, html, txt, tg };
+        };
+        const run = (dsc, from) => {
+            x.M._onFull({ type: 'build', name: 'description', item: dsc.item, body: x.$(E('div')) });
+            const ctrl = { toggle() { this.done = 1; } };
+            dsc.item.mods.forEach(m => m.onController && m.onController(ctrl));
+            x.M._onToggle({ name: from });
+            ctrl.toggle(); x.flush();
+            return ctrl;
+        };
+        const d1 = mkDescr(false), c1 = run(d1, 'full_start');
+        t('QA7 #2: «Подробно» без видимых пунктов — вниз с «Похожего» проходит дальше (без невидимого фокуса)',
+            c1.done === 1 && !has(d1.txt, 'selector') && d1.item.emitted.join() === 'down');
+        const d2 = mkDescr(false); run(d2, 'items_line');
+        t('QA7 #2: и вверх снизу — тоже мимо (на кнопки)', d2.item.emitted.join() === 'up');
+        const d3 = mkDescr(true); run(d3, 'full_start');
+        t('QA7 #2: есть «Жанр / Теги» — фокус на них, спрятанное описание не в наборе пульта', !has(d3.txt, 'selector') && has(d3.tg, 'selector') && d3.item.emitted.length === 0);
+        x.body.appendChild(d3.html); x.M.disable();
+        t('QA7 #2: выключили «Стрим» — описание снова выбирается', has(d3.txt, 'selector'));
+        const cssQ = mkStream({ net, store: { bs_home_style: 'stream' } }).M._css();
+        t('QA7 #3: тёмный логотип названия читается — светлый ореол за ним (radial-gradient, без filter/blur)',
+            /\.full-start-new__title img\{[^}]*radial-gradient/.test(cssQ) && !/drop-shadow|blur\(/.test(cssQ));
+        // логотип в названии ставит плагин позже нас — название не режется по строке (onImg, загрузка картинки на погружении)
+        {
+            const y = mkStream({ net, store: { bs_home_style: 'stream' } });
+            const cap = {}; y.document.addEventListener = (n, f, c) => { if (c) cap[n] = f; };
+            y.tick(); y.Y.start(); y.flush();
+            const ti = E('div'); ti.className = 'full-start-new__title'; const im = y.document.createElement('img'); ti.appendChild(im);
+            if (cap.load) cap.load({ type: 'load', target: im });
+            t('QA7 #3: логотип плагина в названии — класс bs-sf__logo (без обрезки), правило с ореолом есть', !!cap.load && has(ti, 'bs-sf__logo') &&
+                /\.full-start-new__title\.bs-sf__logo\{overflow:visible/.test(cssQ));
+        }
+        t('QA7 #4: «Еще» (category_full) — отступ слева, подпись «4K» карточки в фокусе не обрезана', /bs-stream-cat [^{]*\.mapping--grid\{[^}]*padding-left:/.test(cssQ));
     }
 
     // «Фильмы» / «Сериалы» с полосы (экран Lampa 'category') — вид «Стрима»: кадры 16:9, без шапки, свой заголовок
