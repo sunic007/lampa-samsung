@@ -949,6 +949,14 @@ async function chronoCheck(style, width) {
     const page = await bctx.newPage();
     page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
     const rep = report['chrono_' + (style || 'lampa') + '_' + width] = {};
+    // индекс франшиз: CHRONO_DATA=<папка сборки tools/chrono_build.py> — отдаём его вместо ветки chrono-data
+    if (process.env.CHRONO_DATA) await bctx.route(/chrono-data\/(index|f\d+)\.json$/, route => {
+        const f = path.join(process.env.CHRONO_DATA, route.request().url().split('/').pop());
+        return fs.existsSync(f) ? route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(f) }) : route.abort();
+    });
+    const wdReq = [], idxOk = [];
+    page.on('request', r => { if (/wikidata\.org|qlever\./.test(r.url())) wdReq.push(r.url()); });
+    page.on('response', r => { if (/chrono-data\/index\.json$/.test(r.url()) && r.ok()) idxOk.push(r.url()); });
     const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'chrono-' + (style || 'lampa') + '-' + n + '-' + width + '.png') }); };
     const st = () => page.evaluate(() => {
         const a = document.querySelector('.activity--active'), f = a && a.querySelector('.selector.focus'), r = f ? f.getBoundingClientRect() : null;
@@ -1007,6 +1015,8 @@ async function chronoCheck(style, width) {
                 order: vis.map(e => e.textContent.trim().slice(0, 20) || e.className.split(' ').pop()) };
         });
         rep.button = pos;
+        rep.index = idxOk.length;
+        if (idxOk.length && wdReq.length) fail(name + ': при открытии карточки из индекса был запрос к Wikidata (' + wdReq.length + ')');
         if (!pos.on || pos.text !== 'Хронология') fail(name + ': кнопка «Хронология» не видна или без надписи');
         if (!pos.next) fail(name + ': «Хронология» не сразу за «Смотреть» (' + pos.order.join(' | ') + ')');
         await shot('card');
@@ -1078,6 +1088,9 @@ async function chronoCheck(style, width) {
             if (lost || !o.vis) fail(name + ': MCU — при листании вправо фокус уходил за край (' + lost + ' раз)');
             await shot('long');
         } else report.warnings.push(name + ': MCU не открылся — длинная линия не проверена');
+        rep.wikidata = wdReq.length;
+        if (idxOk.length && wdReq.length) fail(name + ': «Звёздные войны» и MCU есть в индексе, а запросы к Wikidata были (' + wdReq.length + ')');
+        if (!idxOk.length) report.warnings.push(name + ': индекс франшиз не загрузился (ветка chrono-data ещё не опубликована? CHRONO_DATA не задан) — проверен запасной путь');
     } finally {
         await bctx.close();
     }
