@@ -2051,6 +2051,202 @@ if (process.argv.includes('--chrono-only')) {
     process.exit(report.ok ? 0 : 1);
 }
 
+// Кнопки карточки «Стрима» (2026-12-02, владелец: «Избранное» тёмное, значка не видно): каждая кнопка в фокусе и без,
+// фильм в закладках / с лайком и без — значок и подпись читаются (контраст >= 4.5:1 к фону кнопки), включённое видно.
+// Цвет значка — из вычисленных fill/stroke нарисованных фигур SVG; фон — снимок кнопки без значка и подписи.
+async function streamButtons(width) {
+    const height = width === 1920 ? 1080 : 720, name = 'кнопки карточки «Стрима» ' + width + '×' + height;
+    const page = await (await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' })).newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamButtons_' + width] = { shots: [], states: {} };
+    const KEEP = process.argv.indexOf('--btn-shots') > 0 ? process.argv[process.argv.indexOf('--btn-shots') + 1] : '';
+    const SEL = '.activity--active .full-start-new__buttons .selector';
+    try {
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_btn_init')) { sessionStorage.setItem('bs_btn_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        await page.evaluate(() => { const el = document.querySelector('.activity--active .bs-sh__btn:not(.bs-sh__btn--main)'); if (el) Lampa.Controller.collectionFocus(el, el.parentNode); });
+        await page.keyboard.press('Enter');
+        const open = await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-sf .full-start-new__buttons .selector').length > 2, null, { timeout: 30000 }).then(() => true, () => false);
+        if (!open) return report.warnings.push(name + ': карточка фильма не открылась — кнопки не проверены');
+        await page.waitForTimeout(5000);
+        // чужая кнопка плагина: значок с жёстко заданными fill/stroke (как у сторонних плагинов)
+        await page.evaluate(() => {
+            const b = document.querySelector('.activity--active .full-start-new__buttons'); if (!b) return;
+            const x = document.createElement('div'); x.className = 'full-start__button selector view--qaplugin';
+            x.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" fill="#000" stroke="#111"/><circle cx="12" cy="12" r="4" fill="#222"/></svg><span>Плагин</span>';
+            b.appendChild(x);
+        });
+        const fav = on => page.evaluate(async on => {
+            const a = Lampa.Activity.active() || {}, m = a.card || a.movie;
+            if (!m) return false;
+            ['book', 'like'].forEach(t => { try { const has = !!Lampa.Favorite.check(m)[t]; if (has !== on) { if (t === 'book') (on ? Lampa.Favorite.add('book', m) : Lampa.Favorite.remove('book', m)); else { const b = document.querySelector('.activity--active .bs-sf-like'); if (b) $(b).trigger('hover:enter'); else Lampa.Favorite.toggle('like', m); } } } catch (e) {} });
+            await new Promise(r => setTimeout(r, 600));
+            return true;
+        }, on);
+        // Контраст по снимкам (так видит человек; работает и для значков из <use>, и для жёстко заданных fill/stroke):
+        // снимок кнопки целиком и снимок без части (значок / подпись) — пиксели, что изменились, это и есть эта часть;
+        // контраст = цвет её пикселя к цвету фона под ней (WCAG 2.1 1.4.3 / 1.4.11, не меньше 4.5:1 — запас для 3 м).
+        // Часть не изменила ни одного пикселя — её не видно (контраст 1:1).
+        const part = async (idx, kind) => {
+            const hide = kind === 'icon' ? SEL + '>svg,' + SEL + '>img{visibility:hidden!important}' : SEL + '>span{visibility:hidden!important}' + SEL + ':after{color:transparent!important;text-shadow:none!important}';
+            const r = await page.evaluate(([i, SEL]) => { const el = [...document.querySelectorAll(SEL)].filter(x => x.offsetParent)[i]; const q = el.getBoundingClientRect();
+                const has = { svg: !!el.querySelector(':scope>svg,:scope>img'), span: [...el.querySelectorAll(':scope>span')].some(s => s.offsetParent && s.textContent.trim()), after: ['none', 'normal', '""', ''].indexOf(getComputedStyle(el, '::after').content) < 0 };
+                return { x: Math.max(0, q.left), y: Math.max(0, q.top), w: Math.min(innerWidth - Math.max(0, q.left), q.width), h: Math.min(innerHeight - Math.max(0, q.top), q.height), has,
+                    cls: String(el.className).replace(/selector|full-start__button|bs-sf-btn(?!--)|focus/g, '').replace(/\s+/g, ' ').trim().slice(0, 60), text: (el.textContent || '').trim().slice(0, 20) }; }, [idx, SEL]);
+            if (kind === 'icon' ? !r.has.svg : !(r.has.span || r.has.after)) return { r, c: null };
+            const clip = { x: r.x, y: r.y, width: r.w, height: r.h };
+            await page.waitForTimeout(220);
+            const A = decodePng(await page.screenshot({ clip }));
+            await page.evaluate(h => { const st = document.createElement('style'); st.id = 'qa-hide'; st.textContent = h; document.head.appendChild(st); }, hide);
+            await page.waitForTimeout(60);
+            const B = decodePng(await page.screenshot({ clip }));
+            await page.evaluate(() => { const s = document.getElementById('qa-hide'); if (s) s.remove(); });
+            const d = A.pixels.map((p, k) => Math.max(Math.abs(p[0] - B.pixels[k][0]), Math.abs(p[1] - B.pixels[k][1]), Math.abs(p[2] - B.pixels[k][2])));
+            const mx = Math.max.apply(null, d);
+            if (mx < 12) return { r, c: 1 };
+            const cs = []; d.forEach((v, k) => { if (v >= mx * 0.6) { const la = luminance(A.pixels[k]), lb = luminance(B.pixels[k]); cs.push((Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)); } });
+            cs.sort((x, y) => x - y);
+            return { r, c: cs[Math.floor(cs.length * 0.25)] };
+        };
+        const count = await page.evaluate(SEL => [...document.querySelectorAll(SEL)].filter(x => x.offsetParent).length, SEL);
+        rep.buttons = count;
+        const sig = {};
+        for (const [sname, on] of [['обычное', false], ['в закладках и с лайком', true]]) {
+            if (!await fav(on)) { report.warnings.push(name + ': нет фильма для закладок — состояние «' + sname + '» не проверено'); continue; }
+            for (let i = 0; i < count; i++) {
+                for (const focused of [false, true]) {
+                    await page.evaluate(([i, f, SEL]) => {
+                        const bs = [...document.querySelectorAll(SEL)].filter(x => x.offsetParent), el = bs[f ? i : (i === 0 ? bs.length - 1 : 0)];
+                        Lampa.Controller.toggle('full_start'); Lampa.Controller.collectionFocus(el, document.querySelector('.activity--active .full-start-new'));
+                    }, [i, focused, SEL]);
+                    await page.waitForTimeout(450);
+                    const ic = await part(i, 'icon'), tx = await part(i, 'text');
+                    const m = ic.r, key = sname + ' / ' + (m.cls || m.text) + ' / ' + (focused ? 'в фокусе' : 'без фокуса');
+                    // значок главной кнопки — цветной логотип источника (Skaz «Z»): у него свои цвета на белом, не проверяем
+                    const brand = /bs-watch|button--priority/.test(m.cls);
+                    rep.states[key] = { icon: ic.c === null ? null : +ic.c.toFixed(2), text: tx.c === null ? null : +tx.c.toFixed(2) };
+                    if (!brand && ic.c !== null && ic.c < 4.5) fail(name + ' [' + key + ']: значок плохо виден, контраст ' + ic.c.toFixed(2) + ':1');
+                    if (tx.c !== null && tx.c < 4.5) fail(name + ' [' + key + ']: подпись плохо видна, контраст ' + tx.c.toFixed(2) + ':1');
+                    // отметка «включено»: вид кнопки в закладках / с лайком отличается от выключенной
+                    if (focused) {
+                        const k2 = (m.cls || m.text);
+                        const html = await page.evaluate(([i, SEL]) => { const el = [...document.querySelectorAll(SEL)].filter(x => x.offsetParent)[i]; const cs = getComputedStyle(el);
+                            return el.innerHTML + '|' + cs.borderColor + '|' + [...el.querySelectorAll('svg *')].map(s => getComputedStyle(s).fill + getComputedStyle(s).stroke).join(',') + '|' + getComputedStyle(el, '::before').content + getComputedStyle(el, '::after').backgroundColor + getComputedStyle(el, '::after').width; }, [i, SEL]);
+                        (sig[k2] = sig[k2] || {})[on] = html;
+                    }
+                    if (KEEP && focused) {
+                        const f = path.join(KEEP, 'btn-' + (on ? 'on' : 'off') + '-' + String(i).padStart(2, '0') + '-' + width + '.png');
+                        const row = await page.evaluate(() => { const r = document.querySelector('.activity--active .full-start-new__buttons').getBoundingClientRect(); return { y: Math.max(0, r.top - 24), h: Math.min(innerHeight - Math.max(0, r.top - 24), r.height + 56) }; });
+                        await page.screenshot({ path: f, clip: { x: 0, y: row.y, width, height: row.h } }); rep.shots.push(f);
+                    }
+                }
+            }
+        }
+        // кнопки «Избранное» и «Нравится» (переключатели): включённое должно выглядеть иначе
+        ['button--book', 'bs-sf-like'].forEach(k => {
+            const s = Object.keys(sig).find(x => x.indexOf(k) >= 0);
+            if (!s) return report.warnings.push(name + ': кнопки ' + k + ' нет — отметка «включено» не проверена');
+            if (sig[s][true] !== undefined && sig[s][false] !== undefined && sig[s][true] === sig[s][false]) fail(name + ': ' + k + ' — включённое состояние ничем не отличается от выключенного');
+        });
+        await fav(false);
+    } finally { await page.context().close(); }
+}
+
+// Меню выбора Lampa (Lampa.Select) в «Стриме» — в новом виде; в «Настройках» — вид Lampa (владелец 2026-12-02: старое оформление
+// допустимо только в настройках). Открываем «⋯» на карточке: тёмная скруглённая панель, строка в фокусе — белая плашка и чёрный
+// текст (контраст >= 4.5), пульт: вниз двигает фокус, ОК выбирает (и чекбокс переключается), Назад закрывает и возвращает
+// фокус на «⋯». Затем меню поверх «Настроек» — прежний вид ядра (#262829, углы прямые).
+async function streamMenu(width) {
+    const height = width === 1920 ? 1080 : 720, name = 'меню выбора «Стрима» ' + width + '×' + height;
+    const page = await (await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' })).newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const KEEP = process.argv.indexOf('--btn-shots') > 0 ? process.argv[process.argv.indexOf('--btn-shots') + 1] : '';
+    const rep = report['streamMenu_' + width] = {};
+    const shot = async n => { if (KEEP) await page.screenshot({ path: path.join(KEEP, 'menu-' + n + '-' + width + '.png') }); };
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 600); };
+    const look = () => page.evaluate(() => {
+        const c = document.querySelector('.selectbox__content'), f = document.querySelector('.selectbox .selectbox-item.focus'), cs = c && getComputedStyle(c), fs = f && getComputedStyle(f);
+        const t = f && f.querySelector('.selectbox-item__title');
+        return { open: document.body.classList.contains('selectbox--open'), bg: cs ? cs.backgroundColor : '', radius: cs ? cs.borderTopLeftRadius : '', radiusB: cs ? cs.borderTopRightRadius : '',
+            fbg: fs ? fs.backgroundColor : '', fcolor: fs ? fs.color : '', ftitle: f && t ? t.textContent.trim() : '', fsize: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
+            items: document.querySelectorAll('.selectbox .selectbox-item').length, foc: (document.querySelector('.selector.focus') || {}).className || '', ctrl: (Lampa.Controller.enabled() || {}).name };
+    });
+    const lum = c => { const m = String(c).match(/[\d.]+/g).map(Number); return luminance([m[0], m[1], m[2]]); };
+    const rgbOk = (c, want) => { const m = String(c).match(/[\d.]+/g); return !!m && want.every((v, i) => Math.abs(+m[i] - v) <= 2); };
+    try {
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_menu_init')) { sessionStorage.setItem('bs_menu_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        await page.evaluate(() => { const el = document.querySelector('.activity--active .bs-sh__btn:not(.bs-sh__btn--main)'); if (el) Lampa.Controller.collectionFocus(el, el.parentNode); });
+        await page.keyboard.press('Enter');
+        const open = await page.waitForFunction(() => document.querySelector('.activity--active .bs-sf .full-start-new__buttons .button--options'), null, { timeout: 30000 }).then(() => true, () => false);
+        if (!open) return report.warnings.push(name + ': на карточке нет «⋯» — меню не проверено');
+        await page.waitForTimeout(4000);
+        // 1) «⋯» → меню ядра в новом виде
+        await page.evaluate(() => { const el = document.querySelector('.activity--active .button--options'); Lampa.Controller.toggle('full_start'); Lampa.Controller.collectionFocus(el, document.querySelector('.activity--active .full-start-new')); });
+        await page.waitForTimeout(400);
+        await key('Enter', 900);
+        let o = await look(); rep.options = o;
+        if (!o.open || !o.items) return fail(name + ': «⋯» не открыло меню');
+        await shot('options');
+        const isNew = x => x.radius !== '0px' && !rgbOk(x.bg, [38, 40, 41]);
+        if (!isNew(o)) fail(name + ': меню «⋯» в старом виде Lampa (фон ' + o.bg + ', угол ' + o.radius + ')');
+        if (!rgbOk(o.fbg, [255, 255, 255]) || !rgbOk(o.fcolor, [0, 0, 0])) fail(name + ': строка меню в фокусе — не белая плашка с чёрным текстом (' + o.fbg + ' / ' + o.fcolor + ')');
+        if (o.fsize < 16 * width / 1280) fail(name + ': строки меню мелкие для 3 м (' + o.fsize + ' px)');
+        const first = o.ftitle;
+        await key('ArrowDown', 500);
+        o = await look();
+        if (o.items > 1 && o.ftitle === first) fail(name + ': вниз по меню — фокус не сдвинулся');
+        await key('Escape', 900);
+        o = await look(); rep.afterBack = o;
+        if (o.open) fail(name + ': Назад не закрыл меню «⋯»');
+        else if (!/button--options/.test(o.foc)) fail(name + ': после Назад фокус не вернулся на «⋯» (' + o.foc.slice(0, 50) + ')');
+        // 2) меню с разделом, отметкой выбранного, подписью и чекбоксом: ОК выбирает, чекбокс переключается
+        await page.evaluate(() => {
+            window.__qaSel = { picked: '', checked: null };
+            Lampa.Select.show({ title: 'QA меню', items: [{ title: 'Раздел', separator: true }, { title: 'Первая', selected: true }, { title: 'Вторая', subtitle: 'подпись' },
+                { title: 'Флажок', checkbox: true, checked: true, onCheck: function (e) { window.__qaSel.checked = e.checked; } }],
+                onSelect: function (e) { window.__qaSel.picked = e.title; }, onBack: function () { Lampa.Controller.toggle('full_start'); } });
+        });
+        await page.waitForTimeout(800);
+        await shot('synthetic');
+        const mk = await page.evaluate(() => { const s = document.querySelector('.selectbox-item.selected'), after = s && getComputedStyle(s, '::after'), ck = document.querySelector('.selectbox-item--checked .selectbox-item__checkbox'), sep = document.querySelector('.selectbox .settings-param-title > span');
+            return { markColor: after ? after.borderRightColor : '', markW: after ? after.width : '', ck: ck ? getComputedStyle(ck).borderColor : '', sep: sep ? getComputedStyle(sep).textTransform : '' }; });
+        rep.marks = mk;
+        if (!mk.markColor) fail(name + ': у выбранной строки нет галочки');
+        await key('ArrowDown', 400); await key('ArrowDown', 400);
+        o = await look();
+        if (o.ftitle !== 'Флажок') report.warnings.push(name + ': фокус не на «Флажок» (' + o.ftitle + ')');
+        await key('Enter', 500);
+        let q = await page.evaluate(() => window.__qaSel);
+        if (q.checked !== false) fail(name + ': ОК на чекбоксе не переключил его (' + JSON.stringify(q) + ')');
+        await key('ArrowUp', 400);
+        await key('Enter', 700);
+        q = await page.evaluate(() => window.__qaSel); o = await look();
+        if (q.picked !== 'Вторая') fail(name + ': ОК на строке меню не выбрал её (' + JSON.stringify(q) + ')');
+        if (o.open) fail(name + ': после выбора меню не закрылось');
+        // 3) меню поверх «Настроек» — вид Lampa
+        await page.evaluate(() => { Lampa.Controller.toggle('settings'); });
+        await page.waitForTimeout(1500);
+        const inSet = await page.evaluate(() => document.body.classList.contains('settings--open'));
+        if (!inSet) return report.warnings.push(name + ': «Настройки» не открылись — старый вид в них не проверен');
+        await key('Enter', 1200);   // первый раздел «Настроек» — как в жизни, выбор открывается из раздела (пульт settings_component)
+        const inComp = await page.evaluate(() => (Lampa.Controller.enabled() || {}).name === 'settings_component' && document.body.classList.contains('settings--open'));
+        if (!inComp) return report.warnings.push(name + ': раздел «Настроек» не открылся пультом — старый вид в нём не проверен');
+        await page.evaluate(() => Lampa.Select.show({ title: 'QA настройки', items: [{ title: 'Один', selected: true }, { title: 'Два' }], onSelect: function () {}, onBack: function () { Lampa.Controller.toggle('settings_component'); } }));
+        await page.waitForTimeout(800);
+        o = await look(); rep.settings = o;
+        await shot('settings');
+        if (!o.open) fail(name + ': меню в «Настройках» не открылось');
+        else if (isNew(o)) fail(name + ': меню в «Настройках» в новом виде «Стрима» (фон ' + o.bg + ', угол ' + o.radius + ') — там должен остаться вид Lampa');
+    } finally { await page.context().close(); }
+}
+
 // --turk-only — только «Турецкие сериалы» (оба вида, оба размера)
 if (process.argv.includes('--turk-only')) {
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await turkCheck(sty, w); } catch (e) { fail('«Турецкие сериалы» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
@@ -2095,6 +2291,9 @@ if (process.argv.includes('--smooth-only')) {
 
 // --stream-only — только «Стрим» (быстрая проверка вида)
 if (process.argv.includes('--stream-only')) {
+    for (const w of [1280, 1920]) { try { await streamButtons(w); } catch (e) { fail('кнопки карточки «Стрима» ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamMenu(w); } catch (e) { fail('меню выбора «Стрима» ' + w + ': проверка упала: ' + e.message); } }
+    if (process.argv.includes('--buttons-only')) { await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1); }
     try { for (const w of [1280, 1920]) await streamStyle(w); } catch (e) { fail('стиль «Стрим»: проверка упала: ' + e.message); }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } }
