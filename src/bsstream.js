@@ -1821,9 +1821,9 @@ var BSStream = (function () {
             // Только оформление: разметка и пульт ядра не тронуты. В «Настройках» (body.settings--open) остаётся вид Lampa.
             // Движение — только transform и opacity (ядро двигает панель transform 0.2 с; затемнение — opacity), без blur и теней,
             // что анимируются: слабым ТВ тяжело. Мышь и касание: ядро ставит .focus и при наведении, отдельный .hover — тоже.
-            SB + '.selectbox__content{background:rgba(20,20,20,.97);border-radius:.9em 0 0 .9em;box-shadow:-.4em 0 2.4em rgba(0,0,0,.55);-webkit-backdrop-filter:none;backdrop-filter:none}',
+            SB + '.selectbox__content{background:rgba(20,20,20,.97);border-radius:.9em 0 0 .9em;box-shadow:-.4em 0 2.4em rgba(0,0,0,.55)}',
             '@media screen and (max-width:480px){' + SB + '.selectbox__content{border-radius:1.4em 1.4em 0 0}}',
-            SB + '.selectbox__layer{background:rgba(0,0,0,.55);-webkit-backdrop-filter:none;backdrop-filter:none;-webkit-animation:bs-sb-fade .2s;animation:bs-sb-fade .2s}',
+            SB + '.selectbox__layer{background:rgba(0,0,0,.55);-webkit-animation:bs-sb-fade .2s;animation:bs-sb-fade .2s}',
             '@-webkit-keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}@keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}',
             SB + '.selectbox__head{padding:1.4em 1.8em .5em}',
             SB + '.selectbox__title{font-size:1.9em;font-weight:800;color:#fff}',
