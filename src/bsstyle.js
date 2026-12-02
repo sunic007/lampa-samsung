@@ -70,7 +70,7 @@ var BSStyle = (function () {
         return STYLES.hasOwnProperty(v) ? v : 'lampa';
     }
 
-    var state = { style: 'lampa', on: false, failed: false, follow: null, rebuild: null, rows: null, appFollow: null };
+    var state = { style: 'lampa', on: false, failed: false, follow: null, rebuild: null, rebuildAct: null, rows: null, appFollow: null };
 
     /* ---------- что нужно от ядра ---------- */
 
@@ -116,9 +116,10 @@ var BSStyle = (function () {
         } catch (e) { log('стрим', e && e.message); }
         return false;
     }
-    /** Варианты в настройках. «Стрим» пока в доработке — только ТВ с «Получать новые версии первым» (bs_beta). */
+    /** Варианты в настройках. «Стрим» пока в доработке — только ТВ с «Получать новые версии первым» (bs_beta); выбрали
+     *  его, а потом выключили bs_beta — остаётся в списке у этого ТВ (выбор человека молча не меняем). */
     function shown() {
-        var out = {}, beta = lsGet('bs_beta') === 'true';
+        var out = {}, beta = lsGet('bs_beta') === 'true' || current() === STREAM;
         for (var i = 0; i < ORDER.length; i++) if (ORDER[i] !== STREAM || beta) out[ORDER[i]] = STYLES[ORDER[i]];
         return out;
     }
@@ -183,14 +184,18 @@ var BSStyle = (function () {
 
     /* ---------- данные TMDB: кеш 6 ч ---------- */
 
-    var CACHE_KEY = 'bs_style_cache', FRESH = 6 * 3600000, STALE = 7 * 86400000, CACHE_MAX = 8, NET_MS = 6000, LIST_MAX = 20;
+    // CACHE_MAX: «Стрим» держит ~10 списков (топы, «Скоро», «Все смотрят», рекомендации…) — с запасом, без вытеснения по кругу
+    var CACHE_KEY = 'bs_style_cache', FRESH = 6 * 3600000, STALE = 7 * 86400000, CACHE_MAX = 12, NET_MS = 6000, LIST_MAX = 20;
     var CARD_FIELDS = ['id', 'title', 'name', 'original_title', 'original_name', 'poster_path', 'backdrop_path', 'release_date',
         'first_air_date', 'vote_average', 'genre_ids', 'original_language'];
 
+    /** Кеш целиком: из localStorage разбираем один раз, дальше — в памяти (пишет в него только этот модуль). */
+    var cacheMem = null;
     function cacheAll() {
+        if (cacheMem) return cacheMem;
         var o = null;
         try { o = JSON.parse(lsGet(CACHE_KEY) || 'null'); } catch (e) {}
-        return o && typeof o === 'object' && !isArr(o) ? o : {};
+        return (cacheMem = o && typeof o === 'object' && !isArr(o) ? o : {});
     }
     /** Список из кеша: fresh — только свежий (6 ч), иначе — не старше недели. null — нет. */
     function cacheGet(k, fresh, now) {
@@ -505,40 +510,75 @@ var BSStyle = (function () {
         return true;
     }
 
-    /* «Смотреть» с главной: когда карточка откроется — нажать на ней «Смотреть» Sunic Apps (bsmenu.js, .bs-watch) или
-     * «Онлайн», как это делает «▶️ Смотреть» из бота (bstg.js). Слушатель — на одну карточку и не дольше минуты. */
+    /* «Смотреть» с главной (и «Эпизоды» «Стрима»): когда карточка откроется — нажать на ней «Смотреть» Sunic Apps
+     * (bsmenu.js, .bs-watch) или «Онлайн», как это делает «▶️ Смотреть» из бота (bstg.js). Слушатель — на одну карточку,
+     * не дольше минуты и только пока человек на ней: ушёл (Назад, другой экран) — ничего не нажимаем, и тот же фильм,
+     * открытый потом вручную, сам не включится. obj — карточка уже на экране (активность ядра): жмём на ней сразу. */
     var watching = null;
-    function watchFor(id) {
+    function cardIdOf(o) { return o && ((o.card && o.card.id) || (o.component === 'full' && o.id)); }
+    function watchFor(id, obj) {
         var L = window.Lampa;
         if (!L || !L.Listener || !fn(L.Listener, 'follow')) return;
         if (watching) watching.stop();
-        var w = { id: id }, t = 0;
-        w.stop = function () { try { L.Listener.remove('full', w.f); } catch (x) {} clearTimeout(t); if (watching === w) watching = null; };
-        w.f = function (e) {
-            if (!e || (e.type !== 'complite' && e.type !== 'complete') || !e.body) return;
-            var card = (e.data && e.data.movie) || (e.object && e.object.card);
-            w.stop();
-            if (!card || card.id != id) return;
+        var w = { id: id, obj: null, dead: false }, t = 0;
+        w.stop = function () {
+            w.dead = true;
+            try { L.Listener.remove('full', w.f); } catch (x) {}
+            try { L.Listener.remove('activity', w.a); } catch (x) {}
+            clearTimeout(t);
+            if (watching === w) watching = null;
+        };
+        /** Карточка всё ещё та, что на экране, и её разметка в документе. */
+        w.here = function (body) {
+            try {
+                if (!body || !body[0] || !document.body.contains(body[0])) return false;
+                var a = L.Activity.active();
+                return !w.obj || a === w.obj;
+            } catch (x) { return false; }
+        };
+        w.press = function (body) {
             var tries = 0;
             (function press() {
-                var b = e.body.find('.bs-watch').first();
-                if (!b.length) e.body.find('.full-start__button').each(function () {
+                if (w.dead || !w.here(body)) return w.stop();
+                var b = body.find('.bs-watch').first();
+                if (!b.length) body.find('.full-start__button').each(function () {
                     var x = $(this);
                     if (!b.length && (x.hasClass('lampac--button') || /^(Онлайн|Online)$/i.test($.trim(x.text())))) b = x;
                 });
-                if (b.length) return fire(b[0], 'hover:enter');
-                if (++tries < 20) setTimeout(press, 300);
+                if (b.length && document.body.contains(b[0])) { w.stop(); return fire(b[0], 'hover:enter'); }
+                if (++tries < 20) setTimeout(press, 300); else w.stop();
             })();
+        };
+        w.f = function (e) {
+            if (!e || (e.type !== 'complite' && e.type !== 'complete') || !e.body) return;
+            var card = (e.data && e.data.movie) || (e.object && e.object.card);
+            if (!card || card.id != id) return w.stop();
+            if (e.object) w.obj = e.object;
+            try { L.Listener.remove('full', w.f); } catch (x) {}
+            w.press(e.body);
+        };
+        // другой экран (Назад на главную, другой фильм) — человек передумал
+        w.a = function (e) {
+            if (!e || e.type !== 'start') return;
+            var o = e.object;
+            if (w.obj ? o !== w.obj : cardIdOf(o) != id) w.stop();
         };
         t = setTimeout(w.stop, 60000);
         watching = w;
+        if (fn(L.Listener, 'remove')) L.Listener.follow('activity', w.a);
+        if (obj && obj.activity && fn(obj.activity, 'render')) {
+            w.obj = obj;
+            var body = null;
+            try { body = $(obj.activity.render()); } catch (x) {}
+            return w.press(body);
+        }
         L.Listener.follow('full', w.f);
     }
 
     function homeModule(comp, style) {
         var h = { panel: null, hero: null, layers: [], front: 0, timer: 0, rot: 0, want: '', loader: null,
             data: null, el: null, lastPanel: null, dead: false, featured: [], fi: 0, mode: 'featured', row: '',
-            onPanel: false, lastCtrl: '', compact: false, line: null, grow: 1, growTimer: 0, ctrlFollow: null };
+            onPanel: false, lastCtrl: '', compact: false, line: null, grow: 1, growDone: false, growTimer: 0, ctrlFollow: null };
         var follows = style !== 'podborki';             // Кинозал и Витрина: афиша — карточка в фокусе
 
         function div(cls, parent, text) {
@@ -677,6 +717,7 @@ var BSStyle = (function () {
             C.add(PANEL_CTRL, {
                 link: comp,
                 toggle: function () {
+                    if (h.dead || !h.panel) return C.toggle('content');     // главную закрыли, а контроллер остался у ядра
                     h.onPanel = true;                     // вернулись с другого экрана, из шапки или меню — снова сюда
                     setCompact(false);
                     checkTabs();
@@ -762,9 +803,13 @@ var BSStyle = (function () {
             var px = Math.max(0, Math.round((h.grow - 1) * h0 + (h.grow > 1.01 ? em * 0.6 : 0)));
             body.style.paddingBottom = px ? px + 'px' : '';
         }
+        /** Фокус на карточке. Замеры раскладки (рост карточки, высота, шрифт) — дорогие на слабых ТВ: рост — один раз на
+         *  главную (тема одна для всех карточек), отступ и «ряды выше» — только когда сменился ряд. */
         function focusLine(el) {
             var line = lineOf(el);
-            if (h.line && h.line !== line) {
+            setCompact(!/(^|\s)card--wide(\s|$)/.test(el.className || ''));
+            if (line === h.line) return;
+            if (h.line) {
                 var old = $(h.line).find('.items-line__body')[0] || h.line;
                 old.style.paddingBottom = '';
             }
@@ -777,15 +822,17 @@ var BSStyle = (function () {
                 if (this === line) { above = false; $(this).removeClass('bs-line--above'); }
                 else if (/(^|\s)items-line(\s|$)/.test(this.className || '')) $(this).toggleClass('bs-line--above', above);
             });
-            setCompact(!/(^|\s)card--wide(\s|$)/.test(el.className || ''));
-            h.grow = Math.max(h.grow, scaleOf(el));
+            if (!h.growDone) {
+                h.growDone = true;
+                h.grow = Math.max(h.grow, scaleOf(el));
+                clearTimeout(h.growTimer);               // увеличение может идти с анимацией — замерим, когда закончится
+                h.growTimer = setTimeout(function () {
+                    if (h.dead || h.line !== line || !el.parentNode) return;
+                    var g = scaleOf(el);
+                    if (g > h.grow + 0.005) { h.grow = g; padLine(line, el); }
+                }, 400);
+            }
             padLine(line, el);
-            clearTimeout(h.growTimer);                   // увеличение может идти с анимацией — замерим, когда закончится
-            h.growTimer = setTimeout(function () {
-                if (h.dead || h.el !== el || h.line !== line) return;
-                var g = scaleOf(el);
-                if (g > h.grow + 0.005) { h.grow = g; padLine(line, el); }
-            }, 400);
         }
 
         /* --- афиша --- */
@@ -939,23 +986,51 @@ var BSStyle = (function () {
     }
 
     /* Смена стиля в настройках: главная перестраивается, когда человек вышел из настроек (фокус вернулся на главную).
-     * Слушатель ставим только после смены и снимаем, как только перестроили. */
+     * Ещё одна главная глубже в истории экранов — когда на неё вернулись (событие 'activity' start). Слушатели ставим
+     * только после смены и снимаем, как только перестроили (у «Как в Lampa» без смены стиля их нет). */
+    function wanted() { return state.on ? state.style : streamOn() ? STREAM : 'lampa'; }
+    function builtStyle(o) { var c = o && o.activity && o.activity.component; return (c && c.__bsStyle) || 'lampa'; }
+    /** Главные в истории экранов, нарисованные не тем стилем (кроме той, что на экране сейчас). */
+    function staleMains() {
+        var n = 0, want = wanted(), a = null;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        try { (Lampa.Activity.all() || []).forEach(function (o) { if (o && o !== a && o.component === 'main' && o.activity && builtStyle(o) !== want) n++; }); } catch (e) {}
+        return n;
+    }
+    function rebuildActive() {
+        setTimeout(function () {
+            try {
+                var a = Lampa.Activity.active();
+                if (a && a.component === 'main' && builtStyle(a) !== wanted()) Lampa.Activity.replace();   // ещё не перестроена
+            } catch (x) { log('перестроить', x && x.message); }
+        }, 0);
+    }
     function scheduleRebuild() {
         var L = window.Lampa;
-        if (state.rebuild || !L || !L.Controller || !L.Controller.listener || !fn(L.Controller.listener, 'follow')) return;
-        state.rebuild = function (e) {
-            if (!e || ['content', 'head', 'menu', 'items_line', PANEL_CTRL, 'bs_stream_bill'].indexOf(e.name) < 0) return;
-            var a = null;
-            try { a = Lampa.Activity.active(); } catch (x) {}
-            if (!a || a.component !== 'main') return;
-            var built = (a.activity && a.activity.component && a.activity.component.__bsStyle) || 'lampa';
-            var want = state.on ? state.style : streamOn() ? STREAM : 'lampa';
-            try { Lampa.Controller.listener.remove('toggle', state.rebuild); } catch (x) {}
-            state.rebuild = null;
-            if (built === want) return;
-            setTimeout(function () { try { Lampa.Activity.replace(); } catch (x) { log('перестроить', x && x.message); } }, 0);
-        };
-        L.Controller.listener.follow('toggle', state.rebuild);
+        if (!L || !L.Controller || !L.Controller.listener || !fn(L.Controller.listener, 'follow')) return;
+        if (!state.rebuild) {
+            state.rebuild = function (e) {
+                if (!e || ['content', 'head', 'menu', 'items_line', PANEL_CTRL, 'bs_stream_bill'].indexOf(e.name) < 0) return;
+                var a = null;
+                try { a = Lampa.Activity.active(); } catch (x) {}
+                if (!a || a.component !== 'main') return;
+                try { Lampa.Controller.listener.remove('toggle', state.rebuild); } catch (x) {}
+                state.rebuild = null;
+                if (builtStyle(a) !== wanted()) rebuildActive();
+            };
+            L.Controller.listener.follow('toggle', state.rebuild);
+        }
+        if (!state.rebuildAct && staleMains() && L.Listener && fn(L.Listener, 'follow')) {
+            state.rebuildAct = function (e) {
+                if (!e || e.type !== 'start' || e.component !== 'main') return;
+                if (builtStyle(e.object) !== wanted()) return rebuildActive();
+                if (!staleMains()) {                                  // все главные в истории — в нужном стиле
+                    try { Lampa.Listener.remove('activity', state.rebuildAct); } catch (x) {}
+                    state.rebuildAct = null;
+                }
+            };
+            L.Listener.follow('activity', state.rebuildAct);
+        }
     }
 
     /** Применить стиль сейчас (из настроек). */

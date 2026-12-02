@@ -536,6 +536,8 @@ var BSContinue = (function () {
         var CR = window.Lampa && Lampa.ContentRows;
         if (!CR || typeof CR.add !== 'function') return false;
         var cont = function () {
+            // «Стрим» (bsstream.js) показывает эти же записи своим рядом «Продолжить просмотр» — второй такой ряд не нужен
+            try { if (window.BSStream && typeof BSStream.on === 'function' && BSStream.on()) return []; } catch (e) {}
             var skip = {};
             newsList().forEach(function (x) { skip[x.card.id] = 1; });   // сериал с новой серией — в своём ряду
             var l = homeContinue(skip); l.title = ROW_CONT; return l;

@@ -487,6 +487,14 @@ async function streamQa(width) {
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
         await page.waitForTimeout(5000);
 
+        // ревью #1: окно поверх главной без шапки (как выбор профиля ядра с полосы: его «Назад» уходит в шапку) — Назад
+        // закрывает окно и пульт на экране, а не снова в закрытом окне
+        await page.evaluate(() => Lampa.Select.show({ title: 'QA', items: [{ title: 'A' }, { title: 'B' }], onSelect() {}, onBack() { Lampa.Controller.toggle('head'); } }));
+        await page.waitForTimeout(800);
+        const selBack = await key('Backspace', 1200);
+        qa.selectBack = selBack;
+        if (['items_line', 'content', 'bs_stream_bill', 'menu'].indexOf(selBack.ctrl) < 0) fail(name + ' ревью #1: окно (как выбор профиля) → Назад — пульт не на экране (' + selBack.ctrl + ')');
+
         // #21 ряд обрезан по краю содержимого: у левого края — не карточки
         await key('ArrowDown', 900);
         for (let i = 0; i < 12; i++) await key('ArrowRight', 250);
@@ -750,6 +758,42 @@ async function streamQa(width) {
             if (cont.broken) fail(name + ' N1: «Продолжить просмотр» — значок битой картинки вместо заглушки (' + cont.broken + ')');
             if (!cont.ph) fail(name + ' N1: «Продолжить просмотр» — у карточки без постера нет заглушки');
             if (cont.focusTop !== null && cont.focusTop < 0) fail(name + ' N1: карточка в фокусе уходит за верх экрана');
+        }
+
+        // ревью #2: «Эпизоды» → ОК на 2-й серии 2-го сезона — источник открывается на сезоне 2 и сам включает серию 2
+        // (последним: дальше может пойти видео)
+        await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 1399, method: 'tv', card: { id: 1399, name: 'Игра престолов', source: 'tmdb' }, source: 'tmdb' }));
+        await page.waitForTimeout(8000);
+        if (!(await focusOn('.bs-sf-eps'))) report.warnings.push(name + ': ревью #2 — у карточки сериала нет «Эпизодов» — не проверено');
+        else {
+            o = await key('Enter', 5000);
+            // как пульт: фокус на «Сезон 2», потом ОК
+            await page.evaluate(() => { const s = document.querySelectorAll('.activity--active .bs-se__season')[1]; if (s) { Lampa.Controller.collectionFocus(s, s.parentNode); Lampa.Utils.trigger(s, 'hover:enter'); } });
+            await page.waitForTimeout(3000);
+            const picked = await page.evaluate(() => {
+                const e = document.querySelectorAll('.activity--active .bs-se__ep')[1];
+                if (!e) return false;
+                window.__qaSrc = null;
+                Lampa.Listener.follow('activity', ev => {
+                    const ob = ev && ev.object;
+                    if (ev.type !== 'init' || !ob || !ob.movie || ob.movie.id != 1399 || window.__qaSrc) return;
+                    const c = ob.activity && ob.activity.component;
+                    window.__qaSrc = { comp: ev.component, ep: ob.lampac_continue_episode, mem: !!(c && typeof c.seasonMemory === 'function') };
+                });
+                Lampa.Controller.collectionFocus(e, e.parentNode);
+                Lampa.Utils.trigger(e, 'hover:enter');
+                return true;
+            });
+            if (!picked) report.warnings.push(name + ': ревью #2 — серии сезона 2 не загрузились — не проверено');
+            else {
+                await page.waitForFunction(() => !!window.__qaSrc, null, { timeout: 25000 }).catch(() => {});
+                const src = await page.evaluate(() => ({ s: window.__qaSrc, season: (Lampa.Storage.cache('z01_season_last', 3000, {}) || {})[1399] }));
+                qa.episodePlay = src;
+                if (!src.s) report.warnings.push(name + ': ревью #2 — экран источника не открылся (нет сети?) — не проверено');
+                else if (!src.s.mem) report.warnings.push(name + ': ревью #2 — источник «' + src.s.comp + '» не умеет выбирать сезон — серия выбирается вручную');
+                else if (src.s.ep !== 2 || src.season !== 2) fail(name + ' ревью #2: ОК на серии 2 сезона 2 — источник открылся на ' + JSON.stringify(src));
+            }
+            try { await page.evaluate(() => { try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} }); } catch (e) {}
         }
     } finally {
         await bctx.close();
