@@ -224,6 +224,7 @@ var BSStream = (function () {
         like: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3v3h5c1 0 2 1 2 2l-2 7c0 1-1 2-2 2H7"/></svg>',
         film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>',
         eps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+        clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
         mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>'
     };
     // порядок полосы: [data-action, свой пункт: название, значок, действие]
@@ -1416,6 +1417,49 @@ var BSStream = (function () {
         num: ['1234567890', ':-.,!?']
     };
     var KB_KEY = 'bs_stream_kb';      // последняя раскладка букв: ru / en
+
+    /* ---------- недавние запросы ---------- */
+    // До набора — недавние запросы (Apple HIG, tvOS search fields: показывать недавние и популярные до ввода —
+    // https://developer.apple.com/design/human-interface-guidelines/search-fields ; Android TV: при фокусе — история).
+    // Хранятся там же, где история поиска Lampa ('search_history': массив строк, новые в конце, синхронизация CUB) —
+    // одна история и в поиске Lampa, и в «Стриме». Без повторов (без учёта регистра), не больше 10.
+    var RECENT_KEY = 'search_history', RECENT_MAX = 10;
+    function recentRaw() {
+        var v = null;
+        try { v = Lampa.Storage.get(RECENT_KEY, '[]'); } catch (e) { try { v = JSON.parse(lsGet(RECENT_KEY) || '[]'); } catch (x) { v = []; } }
+        return isArr(v) ? v : [];
+    }
+    function recentSave(list) {
+        try { Lampa.Storage.set(RECENT_KEY, list); } catch (e) { lsSet(RECENT_KEY, JSON.stringify(list)); }
+    }
+    /** Недавние: новые первыми, без повторов, не больше 10. */
+    function recentList() {
+        var raw = recentRaw(), out = [], seen = {}, i, v, k;
+        for (i = raw.length - 1; i >= 0 && out.length < RECENT_MAX; i--) {
+            v = String(raw[i] == null ? '' : raw[i]).replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
+            k = v.toLowerCase();
+            if (v && !seen[k]) { seen[k] = 1; out.push(v); }
+        }
+        return out;
+    }
+    /** Запомнить запрос: в конец, прежние такие же (без учёта регистра) — убрать; в хранилище — не больше 50 (у ядра 15 на экране). */
+    function recentAdd(q) {
+        q = String(q || '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
+        if (q.replace(/\s/g, '').length < 2) return;
+        var raw = recentRaw(), out = [], k = q.toLowerCase(), i;
+        for (i = 0; i < raw.length; i++) if (String(raw[i]).replace(/\s+/g, ' ').replace(/^\s|\s$/g, '').toLowerCase() !== k) out.push(raw[i]);
+        out.push(q);
+        recentSave(out.slice(-50));
+    }
+    function recentClear() {
+        var raw = recentRaw();
+        recentSave([]);
+        try { for (var i = 0; i < raw.length; i++) Lampa.Storage.remove(RECENT_KEY, raw[i]); } catch (e) {}   // как ядро: удаление уходит в синхронизацию
+    }
+    /** Родительский контроль Lampa включён (или детский профиль) — недавние запросы не показываем. */
+    function parental() {
+        try { var P = Lampa.ParentalControl; return !!(P && fn(P, 'enabled') && P.enabled()); } catch (e) { return false; }
+    }
     function voiceOk() {
         try { if (window.BSDevice && fn(BSDevice, 'voice')) return !!BSDevice.voice(); } catch (e) {}
         return false;
@@ -1436,7 +1480,7 @@ var BSStream = (function () {
 
     function SearchScreen(object) {
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
-        var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
+        var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
         this.create = function () {
             try { build(); } catch (e) { log('поиск:', e && e.message); }
             return this.render();
@@ -1457,6 +1501,7 @@ var BSStream = (function () {
                 v.innerHTML = ICONS.mic;
                 vLabel = span(v, VOICE);
             }
+            rec = div('bs-ss__recent', res);
             rTitle = div('bs-ss__title', res, 'Популярное сегодня');
             rGrid = div('bs-ss__grid', res);
             chips = div('bs-ss__chips', res);
@@ -1494,13 +1539,32 @@ var BSStream = (function () {
             $(qEl).toggleClass('bs-ss__q--empty', !q);
             try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
             clearTimeout(timer);
+            if (q && rec.firstChild) { if (recs().indexOf(last) >= 0) last = alive(lastKey); rec.innerHTML = ''; }   // набираем — недавние убрать
             if (first || q.replace(/\s/g, '').length < 2) return popular();
             timer = setTimeout(find, 500);
         }
         function popular() {
-            var my = ++seq;
+            var my = ++seq, n = recent();
             rTitle.textContent = 'Популярное сегодня';
-            hot(function (r) { if (my === seq && !dead) tiles(r.slice(0, 12)); });
+            hot(function (r) { if (my === seq && !dead) tiles(r.slice(0, n ? 6 : 12)); });   // с недавними — 2 ряда, без прокрутки
+        }
+        /** «Недавние запросы» (пустой запрос): значок часов, ОК — запрос в поле и поиск; в конце — «Очистить историю». */
+        function recent() {
+            var was = recs().indexOf(last) >= 0, list = !q && !parental() ? recentList() : [];
+            rec.innerHTML = '';
+            if (!list.length) { if (was) last = alive(lastKey); return 0; }
+            div('bs-ss__title', rec, 'Недавние запросы');
+            var box = div('bs-ss__rqs', rec);
+            list.forEach(function (v) {
+                var b = div('bs-ss__rq selector', box);
+                b.innerHTML = ICONS.clock;
+                span(b, v);
+                $(b).on('hover:enter', function () { q = v.slice(0, Q_MAX); changed(); clearTimeout(timer); find(); }).on('hover:focus', function () { last = lastRes = b; });
+            });
+            var c = div('bs-ss__rq bs-ss__rq--clear selector', box, 'Очистить историю');
+            $(c).on('hover:enter', function () { recentClear(); last = lastRes = null; recent(); popular(); last = alive(lastKey); refresh(); }).on('hover:focus', function () { last = lastRes = c; });
+            if (was) last = lastRes = sel(box)[0];
+            return list.length;
         }
         function find() {
             var my = ++seq, text = q;
@@ -1509,6 +1573,8 @@ var BSStream = (function () {
                 if (my !== seq || dead) return;
                 rTitle.textContent = r.length ? 'Лучшие результаты' : 'Ничего не нашли по «' + text + '»';
                 tiles(r);
+                clearTimeout(keepT);                       // пробыли на результатах 2 с — запрос в «Недавние» (не каждую букву)
+                if (r.length) keepT = setTimeout(function () { if (!dead && q === text) recentAdd(text); }, 2000);
             });
         }
         function tiles(list) {
@@ -1519,7 +1585,7 @@ var BSStream = (function () {
                 var t = div('bs-ss__tile selector', rGrid), pic = c.backdrop_path ? img(c.backdrop_path, 'w300') : c.poster_path ? img(c.poster_path, 'w300') : '';
                 if (pic) t.style.backgroundImage = 'url("' + pic + '")';
                 div('bs-ss__name', t, c.title || c.name || '');
-                $(t).on('hover:enter', function () { openFull(c); }).on('hover:focus', function () { last = lastRes = t; });
+                $(t).on('hover:enter', function () { if (q) recentAdd(q); openFull(c); }).on('hover:focus', function () { last = lastRes = t; });
             });
             chips.innerHTML = '';
             chip();
@@ -1580,7 +1646,18 @@ var BSStream = (function () {
             for (i = 0; box && i < box.children.length; i++) { c = box.children[i]; if (/(^|\s)selector(\s|$)/.test(c.className || '')) out.push(c); }
             return out;
         }
-        function toRes() { return alive(lastRes) || sel(rGrid)[0] || sel(chips)[0] || null; }
+        function recs() { var b = rec && rec.lastChild; return b && /bs-ss__rqs/.test(b.className || '') ? sel(b) : []; }
+        function toRes() { return alive(lastRes) || recs()[0] || sel(rGrid)[0] || sel(chips)[0] || null; }
+        /** Строки недавних (перенос по ширине): соседняя строка по вертикали, ближайшая по горизонтали. */
+        function recLine(list, el, d) {
+            var y = el.offsetTop, ys = [], i, line = [];
+            for (i = 0; i < list.length; i++) if (ys.indexOf(list[i].offsetTop) < 0) ys.push(list[i].offsetTop);
+            ys.sort(function (a, b) { return a - b; });
+            var k = ys.indexOf(y) + d;
+            if (k < 0 || k >= ys.length) return null;
+            for (i = 0; i < list.length; i++) if (list[i].offsetTop === ys[k]) line.push(list[i]);
+            return nearest(line, el);
+        }
         function toKb() { return alive(lastKey) || $(grid).find('.bs-ss__key')[0] || null; }
         function kbRows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(sel(grid.children[i])); return out; }
         /** Клавиша ряда, ближайшая по горизонтали (ряды сдвинуты, как на клавиатуре): вверх/вниз — тот же столбец. */
@@ -1594,7 +1671,7 @@ var BSStream = (function () {
          *  результатов — «Во всех источниках». Navigator по координатам оставлял мёртвые места. */
         function move(dir) {
             var el = alive(last), rows = kbRows(), wide = sel(row), tl = sel(rGrid), ch = sel(chips), v = $(kb).find('.bs-ss__voice')[0] || null;
-            var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw;
+            var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw, rq = recs(), h = rq.indexOf(el);
             for (r = 0; el && r < rows.length && ri < 0; r++) { ci = rows[r].indexOf(el); if (ci >= 0) ri = r; }
             if (ri >= 0) {
                 rw = rows[ri];
@@ -1611,10 +1688,15 @@ var BSStream = (function () {
                 if (dir === 'left') menu = true;
                 else if (dir === 'right') to = toRes();
                 else if (dir === 'up') to = wide[0] || null;
+            } else if (h >= 0) {
+                if (dir === 'left') to = h ? rq[h - 1] : toKb();
+                else if (dir === 'right') to = rq[h + 1] || null;
+                else if (dir === 'up') to = recLine(rq, el, -1);
+                else to = recLine(rq, el, 1) || tl[0] || ch[0] || null;
             } else if (t >= 0) {
                 if (dir === 'left') to = t % RC ? tl[t - 1] : toKb();
                 else if (dir === 'right') to = t % RC < RC - 1 && t + 1 < m ? tl[t + 1] : null;
-                else if (dir === 'up') to = t >= RC ? tl[t - RC] : null;
+                else if (dir === 'up') to = t >= RC ? tl[t - RC] : rq.length ? nearest(rq, el) : null;
                 else to = t + RC < m ? tl[t + RC] : Math.floor(t / RC) < Math.floor((m - 1) / RC) ? tl[m - 1] : ch[0] || null;
             } else if (el && ch.indexOf(el) >= 0) {
                 if (dir === 'left') to = toKb();
@@ -1665,11 +1747,13 @@ var BSStream = (function () {
             kbOff();
             clearTimeout(timer);
             clearTimeout(vTimer);
+            clearTimeout(keepT);
             if (recog) { try { recog.abort(); } catch (e) {} recog = null; }     // ушли из поиска — микрофон не слушает дальше
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         this._type = function (s) { for (var i = 0; i < s.length; i++) type(s.charAt(i)); };
         this._query = function () { return q; };
+        this._recent = function () { return recs().map(function (b) { return b.textContent; }); };
     }
 
     /* ---------- настройки ---------- */
@@ -1956,6 +2040,13 @@ var BSStream = (function () {
             '.bs-ss__name{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:.95em;' + clamp(2) + '}',
             '.bs-ss__tile.focus{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.05)') + '}',
             '.bs-ss__chips{margin-top:.6em}',
+            '.bs-ss__recent .bs-ss__title{margin-bottom:.5em}',
+            '.bs-ss__rqs{margin-bottom:1.2em}',
+            '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 .5em .5em 0;padding:.45em .9em;border-radius:2em;background:#262626;color:#fff;font-weight:600;white-space:nowrap;max-width:20em;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-ss__rq svg{width:1em;height:1em;vertical-align:-.12em;margin-right:.45em;color:#A3A3A3}',
+            '.bs-ss__rq--clear{background:transparent;color:#A3A3A3;box-shadow:inset 0 0 0 .1em #3A3A3A}',
+            '.bs-ss__rq.focus{background:#fff;color:#000}',
+            '.bs-ss__rq.focus svg{color:#000}',
             '.bs-ss__chip{display:inline-block;padding:.5em 1em;border-radius:2em;background:#262626;color:#fff;font-weight:600}',
             '.bs-ss__chip.focus{background:#fff;color:#000}',
 
@@ -1975,7 +2066,7 @@ var BSStream = (function () {
 
     return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
-        _contCards: contCards, _pickLogo: pickLogo, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle,
+        _contCards: contCards, _pickLogo: pickLogo, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();

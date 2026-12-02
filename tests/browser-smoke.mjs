@@ -1145,6 +1145,20 @@ async function streamSearchBack(width) {
             o = await key('Enter', 500);
             if (o.q !== was + ch) fail(name + ' (b): после возврата Enter на клавише «' + ch + '» не печатает (запрос «' + o.q + '»)');
         } else fail(name + ' (b): после возврата влево — не на клавишу («' + o.text + '», ' + o.ctrl + ')');
+        // «Недавние запросы»: открыли результат «гарри поттер» — после «Очистить» он первым в недавних; с клавиатуры вправо — на
+        // него; ОК — запрос в поле и поиск
+        await press('Очистить'); await page.waitForTimeout(1200);
+        const recent = rep.recent = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-ss__rq')].map(b => b.textContent.trim()));
+        if (SHOTS_KBD) await page.screenshot({ path: path.join(SHOTS_KBD, 'recent-' + width + '.png') });
+        if (recent[0] !== 'гарри поттер' || recent[recent.length - 1] !== 'Очистить историю') fail(name + ': «Недавние запросы» — нет «гарри поттер» первым или «Очистить историю» (' + recent.join(' | ') + ')');
+        else {
+            await page.evaluate(() => { const k = document.querySelector('.activity--active .bs-ss__krow .bs-ss__key:last-child'); Lampa.Controller.collectionFocus(k, document.querySelector('.activity--active .bs-ss')); });
+            o = await key('ArrowRight', 400);
+            if (o.text !== 'гарри поттер') fail(name + ': вправо с клавиатуры — не на недавний запрос («' + o.text + '»)');
+            o = await key('Enter', 3500);
+            const rt = await page.evaluate(() => (document.querySelector('.activity--active .bs-ss__title:not(.bs-ss__recent .bs-ss__title)') || {}).textContent);
+            if (o.q !== 'гарри поттер' || !/Лучшие|Ищем/.test(rt || '')) fail(name + ': ОК на недавнем запросе — не ищет («' + o.q + '», ' + rt + ')');
+        }
         // (d) пульт остался на заглушке ядра (ActivitySlide.start: невидимый 'content' без кнопок, работает только «влево»;
         // так бывает, когда окно — загрузка, реклама перед видео — закрывается уже после «Назад» и возвращает пульт
         // в 'content'): экран сам снова берёт пульт

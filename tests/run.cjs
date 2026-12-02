@@ -6480,6 +6480,27 @@ async function serviceTests() {
     t('клавиатура: «Очистить» стирает весь запрос', s4._query() === '');
     const s5 = new s.M._Search({}); s5.create();
     t('клавиатура: новый поиск открывается в последней раскладке (EN)', s5.render(true).querySelector('.bs-ss__keys .bs-ss__key').textContent === 'q');
+    // «Недавние запросы» (как история поиска Lampa — 'search_history', новые в конце): без повторов без учёта регистра, ≤ 10
+    {
+        const r = mkStream({ net, store: { bs_home_style: 'stream' } }); r.tick(); r.Y.start(); r.flush();
+        r.M._recentAdd('Гарри'); r.M._recentAdd('дюна'); r.M._recentAdd('  гарри '); r.M._recentAdd('я');
+        t('недавние: новые первыми, «гарри» один раз (регистр не важен), одна буква не запоминается', JSON.stringify(r.M._recentList()) === '["гарри","дюна"]');
+        t('недавние: хранятся как история поиска Lampa (search_history, новые в конце)', JSON.parse(r.store.search_history).slice(-1)[0] === 'гарри');
+        for (let k = 0; k < 14; k++) r.M._recentAdd('запрос ' + k);
+        t('недавние: показываем не больше 10', r.M._recentList().length === 10 && r.M._recentList()[0] === 'запрос 13');
+        const sc = new r.M._Search({}); r.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: sc } }); sc.create();
+        const shown = sc._recent();
+        t('недавние: пустой запрос — список «Недавние запросы» и в конце «Очистить историю»', shown.length === 11 && shown[0] === 'запрос 13' && shown[10] === 'Очистить историю' &&
+            /Недавние запросы/.test(sc.render(true).querySelector('.bs-ss__recent').textContent));
+        sc._type('ма');
+        t('недавние: набираем — список убран', sc._recent().length === 0);
+        r.M._recentClear();
+        t('недавние: «Очистить историю» — пусто', r.M._recentList().length === 0);
+        r.M._recentAdd('гарри');
+        r.ctx.Lampa.ParentalControl = { enabled: () => true };
+        const sp = new r.M._Search({}); sp.create();
+        t('недавние: родительский контроль Lampa включён — не показываем', sp._recent().length === 0);
+    }
     while (s4._query()) s.$(wide4[1]).trigger('hover:enter');
     const qIn = S4.querySelector('.bs-ss__qt');
     t('N7 поле: текст в своей коробке (отступы поля не уезжают при прокрутке)', !!qIn && /\.bs-ss__qt\{[^}]*overflow:hidden/.test(cssN) && /\.bs-ss__q\{[^}]*padding:0 \.8em/.test(cssN));
