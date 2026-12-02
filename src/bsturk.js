@@ -23,7 +23,7 @@
  *   — TMDB — как bsmenu.js: Lampa.TMDB.api (прокси Lampa) + Lampa.Reguest; ответы — в памяти на 30 мин (до CACHE_MAX),
  *     одинаковые запросы склеиваются, одновременно не больше PAR (слабые ТВ); ряды грузятся, когда фокус в NEAR от них;
  *   — картинки: кадры w300, постеры w300, афиша w780 (через IMG_DELAY после остановки фокуса — одна загрузка); кадры
- *     рядов дальше FAR от фокуса убираются (память ТВ);
+ *     и карточки рядов далеко от фокуса убираются (окно — см. «бюджет слабого ТВ» ниже);
  *   — анимации — только transform и opacity, без blur и backdrop-filter; нет setInterval и MutationObserver;
  *   — в «Стриме» шапка Lampa на этих экранах скрыта (свой класс bs-turk-on на body, как bs-stream-nohead bsstream.js).
  *  Все тексты из TMDB — через textContent. Всё здесь — свой код (MIT). Данные: TMDB (этот продукт использует API TMDB,
@@ -310,8 +310,9 @@ var BSTurk = (function () {
      * LIVE_DOWN + 1 (6), карточек в ряду — не больше WIN (10), картинок сразу — кадры рядов PIC_ROWS (3 ряда × 10) или постеры
      * сетки (4 ряда), афиша — не больше 2 (текущая и уходящая), грузятся не больше IMG_PAR сразу. Карточки стоят по своим
      * местам (left / top в em), окно двигается вместе с фокусом. */
-    var LIVE_UP = 1, LIVE_DOWN = 4, WIN = 10, PIC_ROWS = 3, IMG_PAR = 3;
+    var LIVE_UP = 1, LIVE_DOWN = 4, WIN = 10, PIC_ROWS = 3, IMG_PAR = 3, LAZY_MS = 40;
     var CW = 13, CH = 7.3, CP = 13.9;                                   // кадр ряда: ширина, высота, шаг (em)
+    var RH = 10.7, KH = 5.8;                                            // высота ряда кадров и ряда «По годам» (em) — без замеров на нажатие
     var GW = 8.4, GPX = 9.5, GPY = 18, GTOP = 0.6;                      // постер сетки: ширина, шаг по x и y (em)
 
     function div(cls, parent, text) {
@@ -338,10 +339,11 @@ var BSTurk = (function () {
     var IQ = [], iRun = 0;
     function setImg(box, url, cls) {
         if (!url || !box) return;
-        var im = box.querySelector('img');
+        var im = box.bsIm;
         if (im && im.getAttribute('data-src') === url) return;
         if (im) unImg(im);
         im = document.createElement('img');
+        box.bsIm = im;
         im.className = cls;
         im.setAttribute('data-src', url);
         im.onload = function () { $(im).addClass('bs-tk--on'); $(box).addClass('bs-tk--pic'); idone(im); };
@@ -367,10 +369,12 @@ var BSTurk = (function () {
         if (im.bsRun) { im.bsRun = 0; iRun--; }
         try { im.removeAttribute('src'); } catch (e) {}
         var p = im.parentNode;
-        if (p) { $(p).removeClass('bs-tk--pic'); p.removeChild(im); }
+        if (p) { if (p.bsIm === im) p.bsIm = null; $(p).removeClass('bs-tk--pic'); p.removeChild(im); }
         ipump();
     }
     function unAll(root) { var ims = root.querySelectorAll('img'); for (var i = 0; i < ims.length; i++) unImg(ims[i]); }
+    /** Картинка карточки (первый потомок — коробка кадра) — убрать, если есть; без поиска по DOM. */
+    function unCell(el) { var th = el && el.firstChild; if (th && th.bsIm) unImg(th.bsIm); }
     function fit(html) {
         try { html.style.fontSize = (BASE_PX * (window.innerHeight || 720) / 1080).toFixed(2) + 'px'; } catch (e) {}
     }
@@ -412,7 +416,7 @@ var BSTurk = (function () {
         var panel = div('bs-tk__panel', html), kick = div('bs-tk__kick', panel, TITLE), name = div('bs-tk__name', panel, ' ');
         var metaEl = div('bs-tk__meta', panel), descr = div('bs-tk__descr', panel), btns = div('bs-tk__btns', panel);
         var list = div('bs-tk__list', html), lines = div('bs-tk__lines', list);
-        var L = [], cur = 0, bill = null, imgT = 0, dirty = true, shown = null, away = false;
+        var L = [], cur = 0, bill = null, imgT = 0, lazyT = 0, dirty = true, shown = null, away = false, viewEm = 60, added = [], stale = 0, rowsOn = false;
         kick.setAttribute('aria-hidden', 'true');
         shade.setAttribute('aria-hidden', 'true');
 
@@ -463,10 +467,10 @@ var BSTurk = (function () {
             if (o.kind === 'chips' || !o.ready) return;
             var w = o.live ? win(o.idx, o.n, WIN) : [0, -1], k, i;
             for (k in o.cells) if (o.cells.hasOwnProperty(k) && (+k < w[0] || +k > w[1])) {
-                unAll(o.cells[k]);
+                unCell(o.cells[k]);
                 o.track.removeChild(o.cells[k]);
                 delete o.cells[k];
-                dirty = true;
+                stale++;
             }
             for (i = w[0]; i <= w[1]; i++) if (!o.cells[i]) {
                 var it = o.data[i], el;
@@ -483,13 +487,13 @@ var BSTurk = (function () {
                 })(it);
                 o.track.appendChild(el);
                 o.cells[i] = el;
-                dirty = true;
+                added.push(el);
             }
             for (k in o.cells) if (o.cells.hasOwnProperty(k)) {
-                var th = o.cells[k].firstChild;
-                if (o.pic && !o.data[k].all) setImg(th, o.cells[k].getAttribute('data-pic'), 'bs-tk__img');
-                else if (!o.pic) unAll(o.cells[k]);
+                if (o.pic && !o.data[k].all) setImg(o.cells[k].firstChild, o.cells[k].getAttribute('data-pic'), 'bs-tk__img');
+                else if (!o.pic) unCell(o.cells[k]);
             }
+            o.drawn = o.live ? o.idx : -1;
         }
 
         /* ряды */
@@ -601,7 +605,7 @@ var BSTurk = (function () {
                 o = L[i];
                 if (o.kind === 'chips' || o.empty) continue;
                 var p = pos[i] - pc, live = !away && p >= -LIVE_UP && p <= LIVE_DOWN, pic = live && p >= 0 && p < PIC_ROWS;
-                if (live !== o.live || pic !== o.pic || live) { o.live = live; o.pic = pic; draw(o); }
+                if (live !== o.live || pic !== o.pic || (live && o.drawn !== o.idx)) { o.live = live; o.pic = pic; draw(o); }
                 if (live) seen++;
             }
             return seen;
@@ -609,34 +613,61 @@ var BSTurk = (function () {
         function usable(o) { return o.ready && !o.empty && o.n > 0; }
         /** Ряд в фокусе — сразу под сведениями; карточка в фокусе — слева, у конца ряда — последняя у края (только transform). */
         function place() {
-            var y = 0, o = L[cur], first = null;
-            for (var i = 1; i < L.length && !first; i++) if (!L[i].empty) first = L[i];
-            if (cur > 0 && o && first) y = o.el.offsetTop - first.el.offsetTop;
-            move3d(lines, '0', (-y) + 'px');
+            var y = 0, o = L[cur], i;
+            if (cur > 0) for (i = 1; i < cur; i++) if (!L[i].empty) y += L[i].kind === 'chips' ? KH : RH;
+            move3d(lines, '0', (-y) + 'em');
             if (!o || o.kind === 'hero') return;
             if (o.kind === 'chips') {
-                var el = o.cells[o.idx], last = o.cells[o.n - 1], view = o.rv.offsetWidth || 1200;
-                if (!el || !last) return;
-                var max = Math.max(0, last.offsetLeft + last.offsetWidth - view + 40);
-                o.shift = Math.max(0, Math.min(el.offsetLeft - o.cells[0].offsetLeft, max));
-                move3d(o.track, (-o.shift) + 'px', '0');
+                if (!o.xs) chipsAt(o);
+                o.shift = Math.max(0, Math.min(o.xs[o.idx], o.wEm - viewEm + 2));
+                move3d(o.track, (-o.shift) + 'em', '0');
                 return;
             }
-            var em = emPx(html), viewEm = (o.rv.offsetWidth || 1200) / em - 2.4;
             o.shift = Math.max(0, Math.min(o.idx * CP, o.n * CP - (CP - CW) - viewEm + 1));
             move3d(o.track, (-o.shift) + 'em', '0');
         }
+        /** Места полосок «По годам» в em (у них разная ширина) — один замер. */
+        function chipsAt(o) {
+            var x0 = o.cells[0].offsetLeft, em = emPx(html), i;
+            o.xs = [];
+            for (i = 0; i < o.n; i++) o.xs.push((o.cells[i].offsetLeft - x0) / em);
+            o.wEm = o.xs[o.n - 1] + o.cells[o.n - 1].offsetWidth / em;
+        }
+        /** Замеры — один раз при показе экрана, не на каждое нажатие: ширина рядов, места полосок. */
+        function measure() {
+            try {
+                viewEm = Math.max(20, (list.offsetWidth || 1200) / emPx(html) - 2.4);
+                for (var i = 1; i < L.length; i++) if (L[i].kind === 'chips' && list.offsetWidth) chipsAt(L[i]);
+            } catch (e) {}
+        }
         function target() { var o = L[cur]; return o ? o.cells[Math.min(o.idx, o.n - 1)] || null : null; }
+        /** Фокус — сначала (карточка уже в DOM, раскладка чистая: проверка ядра offsetParent ничего не пересчитывает),
+         *  потом окно рядов и сдвиги (только запись стилей). */
         function focus() {
             if (!usable(L[cur]) && cur !== 0) cur = 0;
-            $(html).toggleClass('bs-tk--rows', cur > 0);
+            var C = Lampa.Controller, t = target(), pre = !!(t && t.parentNode), o = L[cur];
+            if (pre) { collect(C); C.collectionFocus(t, html); }
+            if (rowsOn !== cur > 0) { rowsOn = cur > 0; $(html).toggleClass('bs-tk--rows', rowsOn); }
+            clearTimeout(lazyT);
+            if (pre) {
+                // карточка в фокусе уже есть: сейчас — только сдвиги и сведения; окно рядов, картинки, загрузка — после кадра
+                place();
+                show(cur === 0 ? null : o.data[o.idx] || null);
+                lazyT = setTimeout(function () { if (!dead && !away) { after(); collect(Lampa.Controller); } }, LAZY_MS);
+                return;
+            }
             after();
             place();
-            var C = Lampa.Controller, t = target();
-            if (dirty) { C.collectionSet(html); dirty = false; }
+            collect(C);
+            t = target();
             if (t) C.collectionFocus(t, html);
-            var o = L[cur];
             show(cur === 0 ? null : o.data[o.idx] || null);
+        }
+        /** Коллекция пульта: новые карточки — дописываем; ушедших накопилось много — собираем заново (одна выборка). */
+        function collect(C) {
+            if (dirty || stale > 40 || !fn(C, 'collectionAppend')) { C.collectionSet(html); dirty = false; stale = 0; }
+            else if (added.length) C.collectionAppend(added);
+            added = [];
         }
         function move(dir) {
             var o = L[cur], i;
@@ -674,7 +705,7 @@ var BSTurk = (function () {
             body(true);
             C.add('content', {
                 link: self,
-                toggle: function () { fit(html); dirty = true; focus(); if (cur === 0 && bill) show(null); },
+                toggle: function () { fit(html); measure(); dirty = true; focus(); if (cur === 0 && bill) show(null); },
                 up: function () { move('up'); },
                 down: function () { move('down'); },
                 left: function () { move('left'); },
@@ -690,6 +721,7 @@ var BSTurk = (function () {
         function release() {
             away = true;
             clearTimeout(imgT);
+            clearTimeout(lazyT);
             after();
             unAll(bg);
             shown = null;
@@ -700,6 +732,7 @@ var BSTurk = (function () {
         this.destroy = function () {
             dead = true;
             clearTimeout(imgT);
+            clearTimeout(lazyT);
             drop(owner);
             unAll(html);
             if (html.parentNode) html.parentNode.removeChild(html);
@@ -714,7 +747,7 @@ var BSTurk = (function () {
         var html = div('bs-tk bs-tk--grid layer--wheight'), head = div('bs-tk__ghead', html);
         var kick = div('bs-tk__kick', head, TITLE), title = div('bs-tk__gtitle', head), sub = div('bs-tk__gsub', head);
         var bar = div('bs-tk__fbar', html), wrap = div('bs-tk__gwrap', html), grid = div('bs-tk__grid', wrap), msg = div('bs-tk__msg', wrap);
-        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, dirty = true, gen = 0, away = false;
+        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, dirty = true, gen = 0, away = false, added = [], stale = 0;
         kick.setAttribute('aria-hidden', 'true');
 
         function chip(text, on, act) {
@@ -778,7 +811,7 @@ var BSTurk = (function () {
             owner = {};
             unAll(grid);
             grid.innerHTML = '';
-            data = []; cells = {}; seen = {}; page = 0; pages = 1; busy = false; idx = 0;
+            data = []; cells = {}; seen = {}; page = 0; pages = 1; busy = false; idx = 0; added = []; stale = 0;
             move3d(grid, '0', '0');
             title.textContent = q ? 'Поиск: ' + q : f.title || filterTitle(f);
             sub.textContent = '';
@@ -849,33 +882,40 @@ var BSTurk = (function () {
         function draw() {
             var row = Math.floor(idx / cols), lo = Math.max(0, (row - 2) * cols), hi = away ? -1 : Math.min(data.length - 1, (row + 4) * cols - 1), k, i;
             for (k in cells) if (cells.hasOwnProperty(k) && (+k < lo || +k > hi)) {
-                unAll(cells[k]);
+                unCell(cells[k]);
                 grid.removeChild(cells[k]);
                 delete cells[k];
-                dirty = true;
+                stale++;
             }
             for (i = lo; i <= hi; i++) {
                 if (!cells[i]) {
                     cells[i] = card(i);
                     grid.appendChild(cells[i]);
-                    dirty = true;
+                    added.push(cells[i]);
                 }
                 var el = cells[i], r = Math.floor(i / cols);
                 el.style.left = ((i % cols) * GPX) + 'em';
                 el.style.top = (GTOP + r * GPY) + 'em';
                 if (r >= row - 1 && r <= row + 2) setImg(el.firstChild, el.getAttribute('data-pic'), 'bs-tk__img');
-                else unAll(el);
+                else unCell(el);
             }
             var shift = Math.max(0, row - rowsUp) * GPY;
             move3d(grid, '0', (-shift) + 'em');
         }
+        function collect(C) {
+            if (dirty || stale > 40 || !fn(C, 'collectionAppend')) { C.collectionSet(html); dirty = false; stale = 0; }
+            else if (added.length) C.collectionAppend(added);
+            added = [];
+        }
+        /** Как на экране раздела: фокус — до перестройки окна, если постер уже в DOM. */
         function focus() {
             var C = Lampa.Controller;
             if (area === 'grid' && !data.length) area = bars.length ? 'bar' : 'grid';
+            var t = area === 'bar' ? bars[bidx] : cells[idx], pre = !!(t && t.parentNode);
+            if (pre) { collect(C); C.collectionFocus(t, html); }
             if (area === 'grid') { draw(); if (idx >= data.length - cols * 2) more(); }
-            if (dirty) { C.collectionSet(html); dirty = false; }
-            var t = area === 'bar' ? bars[bidx] : cells[idx];
-            if (t) C.collectionFocus(t, html);
+            collect(C);
+            if (!pre) { t = area === 'bar' ? bars[bidx] : cells[idx]; if (t) C.collectionFocus(t, html); }
         }
         function move(dir) {
             if (area === 'bar') {
@@ -977,7 +1017,8 @@ var BSTurk = (function () {
             '.bs-tk__btn.focus{background:#fff;color:#000;' + ring + ';' + tr('transform', 'scale(1.05)') + '}',
             '.bs-tk__list{position:absolute;left:0;right:0;top:55%;bottom:0;overflow:hidden}',
             '.bs-tk__lines{' + tr('transition', 'transform .3s ease-out') + '}',
-            '.bs-tk__line{padding-bottom:.6em}',
+            '.bs-tk__line{height:' + RH + 'em;box-sizing:border-box;padding-bottom:.6em}',
+            '.bs-tk__line--chips{height:' + KH + 'em}',
             '.bs-tk__track{position:relative;height:' + CH + 'em}',
             '.bs-tk__line--chips .bs-tk__track{height:auto}',
             '.bs-tk__sk{position:absolute;left:0;top:0}',

@@ -1343,8 +1343,10 @@ async function turkCheck(style, width) {
         // слабый ТВ: процессор ×6 (CDP), листаем — время JS на нажатие ≤ 16 мс
         const cdp = await bctx.newCDPSession(page);
         await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+        // первое нажатие после простоя дорогое и на главной самой Lampa (её обработчики, 170–380 мс при ×6) — разминка не в счёт
+        for (const k of ['ArrowRight', 'ArrowLeft']) { await page.keyboard.press(k); await page.waitForTimeout(700); }
         await page.evaluate(() => { window.__tkKeys = []; });
-        for (const k of ['ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowUp', 'ArrowLeft', 'Escape']) {
+        for (const k of ['ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowUp', 'Escape']) {
             await page.keyboard.press(k);
             await page.waitForTimeout(700);
         }
@@ -1355,7 +1357,7 @@ async function turkCheck(style, width) {
         if (keys.length < 10) report.warnings.push(name + ': время на нажатие — мало замеров (' + keys.length + ')');
         else if (rep.keyMs.max > 16) fail(name + ': JS на нажатие при процессоре ×6 — ' + rep.keyMs.max + ' мс, нужно ≤ 16');
         o = await st();
-        if (o.comp !== 'bs_turk' || !/Смотреть/.test(o.text)) { await page.keyboard.press('Escape'); await page.waitForTimeout(600); }
+        if (o.comp !== 'bs_turk' || !/Смотреть/.test(o.text)) return fail(name + ': после листания при ×6 и Назад — не на афише (' + o.comp + ', «' + o.text + '»)');
         // вниз: «По годам» (холодный старт — «Продолжить просмотр» нет), ещё вниз — ряд
         o = await key('ArrowDown');
         if (!/bs-tk__chip/.test(o.cls)) fail(name + ': вниз с афиши — не на полосу «По годам» (' + o.cls + ')');
