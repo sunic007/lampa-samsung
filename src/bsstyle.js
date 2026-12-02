@@ -210,7 +210,17 @@ var BSStyle = (function () {
         all[k] = { t: Date.now(), r: r };
         keys = Object.keys(all).sort(function (a, b) { return (+all[b].t || 0) - (+all[a].t || 0); });
         for (var i = CACHE_MAX; i < keys.length; i++) delete all[keys[i]];
-        lsSet(CACHE_KEY, JSON.stringify(all));
+        try { lsSet(CACHE_KEY, JSON.stringify(all)); } catch (e) { log('кеш', e && e.message); }
+    }
+    /** Ряду — копии карточек: ядро дописывает им params (Utils.createInstance), в кеш и в другие ряды это попасть не должно. */
+    function copies(r) {
+        var out = [], c, k, i;
+        for (i = 0; i < (r || []).length; i++) {
+            c = {};
+            for (k in r[i]) if (Object.prototype.hasOwnProperty.call(r[i], k)) c[k] = r[i][k];
+            out.push(c);
+        }
+        return out;
     }
 
     /** Карточка из ответа TMDB — только нужные поля (кеш маленький); люди и взрослое — нет. */
@@ -246,8 +256,8 @@ var BSStyle = (function () {
     /** Список по ключу: свежий кеш — сразу; иначе сеть; нет ответа — старый кеш или []. cb зовётся ровно один раз. */
     function list(k, path, cb) {
         var fresh = cacheGet(k, true), done = false, timer = 0;
-        if (fresh) return cb(fresh);
-        var fin = function (r) { if (done) return; done = true; clearTimeout(timer); cb(r); };
+        if (fresh) return cb(copies(fresh));
+        var fin = function (r) { if (done) return; done = true; clearTimeout(timer); cb(copies(r)); };
         var stale = function () { fin(cacheGet(k, false) || []); };
         timer = setTimeout(stale, NET_MS + 1500);
         try {
@@ -783,6 +793,20 @@ var BSStyle = (function () {
             $(comp.html).toggleClass('bs-home--compact', on);
             try { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(comp.html); } catch (e) {}
         }
+        /** Рост карточки темой. 'active' приходит раньше, чем ядро ставит .focus (замер — 1,0), и увеличение идёт с
+         *  анимацией — через 400 мс замеряем карточку, которая в фокусе тогда (человек мог уйти на другой ряд). Готово, когда
+         *  рост найден; нет — замер на следующем ряду (без роста темы — раз на смену ряда, не на каждое движение). */
+        function measureGrow(el) {
+            h.grow = Math.max(h.grow, scaleOf(el));
+            if (h.grow > 1.005) { h.growDone = true; return; }
+            clearTimeout(h.growTimer);
+            h.growTimer = setTimeout(function () {
+                var cur = h.el && h.el.parentNode ? h.el : el;
+                if (h.dead || h.growDone || !h.line || !cur.parentNode) return;
+                var g = scaleOf(cur);
+                if (g > h.grow + 0.005) { h.grow = g; h.growDone = true; padLine(h.line, cur); }
+            }, 400);
+        }
         function lineOf(el) {
             for (var p = el; p && p !== comp.html; p = p.parentNode) if (p.className && /(^|\s)items-line(\s|$)/.test(p.className)) return p;
             return null;
@@ -806,6 +830,7 @@ var BSStyle = (function () {
         /** Фокус на карточке. Замеры раскладки (рост карточки, высота, шрифт) — дорогие на слабых ТВ: рост — один раз на
          *  главную (тема одна для всех карточек), отступ и «ряды выше» — только когда сменился ряд. */
         function focusLine(el) {
+            if (!el) return;
             var line = lineOf(el);
             setCompact(!/(^|\s)card--wide(\s|$)/.test(el.className || ''));
             if (line === h.line) return;
@@ -822,16 +847,7 @@ var BSStyle = (function () {
                 if (this === line) { above = false; $(this).removeClass('bs-line--above'); }
                 else if (/(^|\s)items-line(\s|$)/.test(this.className || '')) $(this).toggleClass('bs-line--above', above);
             });
-            if (!h.growDone) {
-                h.growDone = true;
-                h.grow = Math.max(h.grow, scaleOf(el));
-                clearTimeout(h.growTimer);               // увеличение может идти с анимацией — замерим, когда закончится
-                h.growTimer = setTimeout(function () {
-                    if (h.dead || h.line !== line || !el.parentNode) return;
-                    var g = scaleOf(el);
-                    if (g > h.grow + 0.005) { h.grow = g; padLine(line, el); }
-                }, 400);
-            }
+            if (!h.growDone) measureGrow(el);
             padLine(line, el);
         }
 

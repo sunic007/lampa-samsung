@@ -312,6 +312,7 @@ var BSContinue = (function () {
         // и оно минуту не давало включиться следующему фильму (браузер, 2026-11-17: после «Дюны» — «Монте-Кристо»)
         if (pending && (Date.now() > pending.until || !o.movie || pending.id != o.movie.id)) pending = null;
         if (pending || o.lampac_continue_episode || !o.movie || !(o.movie.id > 0)) return;
+        if (streamEpisode(o.movie)) return;                 // «Эпизоды» «Стрима»: серию выбрал человек — её ставит bsstream.js
         try { if (window.BSSources && BSSources.wasCancelled && BSSources.wasCancelled(o.movie.id)) return; } catch (e) {}   // «Назад» на заставке
         var list = load(), i = find(list, o.movie), bot = window.BS_BOT_PLAY;
         // «▶️ Смотреть» из бота на сериале, который ещё не смотрели: сразу 1-я серия, а не список серий
@@ -350,6 +351,13 @@ var BSContinue = (function () {
     /* Skaz — один из источников, не главный по умолчанию в логике: автозапуск — на экране любого онлайн-источника из
      * списка (Skaz и bssources.js: Z01, Vod, Online Mod, Showy…). Плагины на Lampac понимают lampac_continue_episode и
      * рисуют список через uiDraw (onDraw); остальным эти поля просто не мешают. */
+    /** В «Эпизодах» «Стрима» (bsstream.js) выбрали серию этого сериала — своё продолжение и подсказку не ставим. */
+    function streamEpisode(m) {
+        try {
+            var B = window.BSStream, w = B && typeof B.on === 'function' && B.on() && B._state && B._state.ep;
+            return !!(w && m && w.id == m.id);
+        } catch (e) { return false; }
+    }
     function lampacScreen(o) {
         if (!o || !o.component) return false;
         if (o.component === 'lampacskaz') return true;

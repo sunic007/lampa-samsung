@@ -318,6 +318,7 @@ var BSStream = (function () {
             if (e.type === 'init' && e.component === 'main') decorate(e.object && e.object.activity && e.object.activity.component, e.object || {});
             if (e.type === 'start') {
                 episodeLeft(e.object);
+                if (e.component === 'full') refull(e.object);
                 // «Мой список» с полосы и «Продолжить просмотр» (bsstyle.js) — сетка Lampa в виде «Стрима»
                 var o = e.object || {}, cont = e.component === 'bs_continue', list = cont || (e.component === 'favorite' && o.type === 'book' && !!o.bs_stream);
                 bodyClass('bs-stream-home', e.component === 'main');
@@ -841,6 +842,7 @@ var BSStream = (function () {
     function fullPage(e) {
         var body = e.body, start = body.find('.full-start-new').first(), d = e.data || {}, m = d.movie || {};
         if (!start.length || body.hasClass('bs-sf')) return;           // старая раскладка карточки — как есть
+        start[0].bsFull = e;                                            // выключат и снова включат «Стрим» — оформим заново
         body.addClass('bs-sf' + (isTv(m) ? ' bs-sf--tv' : ''));
         var right = start.find('.full-start-new__right').first(), titleEl = start.find('.full-start-new__title').first();
         // строка: рейтинг · год · возраст · длительность / сезоны · качество
@@ -871,6 +873,14 @@ var BSStream = (function () {
         });
         buttons(e, m);
         setTimeout(function () { try { if (S.on && onScreen(body)) buttons(e, m); } catch (x) {} }, 1500);   // кнопки плагинов появляются позже
+    }
+    /** Карточка, с которой сняли раскладку (выключали «Стрим»), снова на экране — оформить заново. */
+    function refull(o) {
+        try {
+            var r = o && o.activity && fn(o.activity, 'render') ? $(o.activity.render()) : null, st = r ? r.find('.full-start-new').first() : null;
+            var ev = st && st.length ? st[0].bsFull : null;
+            if (ev && ev.body && !ev.body.hasClass('bs-sf')) fullPage(ev);
+        } catch (x) { log('карточка', x && x.message); }
     }
     /** Карточка ещё на экране: в документе и это активный экран ядра (ушли — её кнопки не трогаем). */
     function onScreen(body) {
@@ -934,11 +944,19 @@ var BSStream = (function () {
      * обычно, серию выбирает человек. Ушли с карточки и её источников или прошло 90 с — больше не навязываем. */
     var EP_MS = 90000;
     function episodeWant(c, s, e) { S.ep = { id: c.id, s: s, e: e, until: Date.now() + EP_MS }; }
+    function idOf(o) { return o && ((o.movie && o.movie.id) || (o.card && o.card.id) || (o.component === 'full' && o.id)); }
+    /** Человек всё ещё на карточке этого сериала или его источниках (поиск источника бывает дольше 90 с) — срок продлеваем. */
+    function episodeAlive(w) {
+        var a = null;
+        try { a = Lampa.Activity.active(); } catch (x) {}
+        if (idOf(a) == w.id) w.until = Date.now() + EP_MS;
+        return Date.now() <= w.until;
+    }
     function episodeSeed(o) {
         try {
             var w = S.ep, c = o && o.activity && o.activity.component;
             if (!w || !o || !o.movie || o.movie.id != w.id) return;
-            if (Date.now() > w.until) { S.ep = null; return; }
+            if (!episodeAlive(w)) { S.ep = null; return; }
             if (!c || !fn(c, 'seasonMemory')) return;
             c.seasonMemory(w.s);
             o.lampac_continue_episode = w.e;
@@ -952,8 +970,8 @@ var BSStream = (function () {
     function episodeLeft(o) {
         var w = S.ep;
         if (!w) return;
-        var id = o && ((o.movie && o.movie.id) || (o.card && o.card.id) || (o.component === 'full' && o.id));
-        if (id != w.id || Date.now() > w.until) S.ep = null;
+        if (idOf(o) != w.id || Date.now() > w.until) S.ep = null;
+        else w.until = Date.now() + EP_MS;                  // всё на карточке или источниках этого сериала
     }
 
     function EpisodesScreen(object) {

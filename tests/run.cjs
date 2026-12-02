@@ -5365,6 +5365,15 @@ async function serviceTests() {
         rowOf(e, 0) === null && !!byNo(e, 1));
     e.ctx.BSStream = { on: () => false };
     t('ревью #16: «Стрим» выключен — ряд «Продолжить с места» как был', !!rowOf(e, 0));
+    // ревью-2 #6 «Эпизоды» «Стрима» выбрали серию этого сериала — bscontinue не включает свою и не пишет «Продолжаю: …»
+    {
+        const mkA = st => { const x = mk({ store: { bs_resume: JSON.stringify([rec(tv, 2, 5, 600, 2400)]) } }); x.ctx.Lampa.Storage.cache = () => ({ 'h:Show': { season: 2, episode: 5 } }); x.ctx.BSStream = st; return x; };
+        const a1 = mkA({ on: () => true, _state: { ep: { id: 7, s: 1, e: 3, until: Date.now() + 60000 } } }), o1 = { component: 'lampacskaz', movie: tv };
+        a1.M._autoResume(o1);
+        const a2 = mkA(undefined), o2 = { component: 'lampacskaz', movie: tv };
+        a2.M._autoResume(o2);
+        t('ревью-2 #6: «Стрим» выбрал серию — bscontinue свою не ставит; без «Стрима» — как было', o1.lampac_continue_episode === undefined && o2.lampac_continue_episode === 5);
+    }
 }
 /* ---- bstg.js: сериалы с новой серией для ряда на главной (из колокольчика, без сети) ---- */
 {
@@ -5867,6 +5876,21 @@ async function serviceTests() {
         k.focus(card1, card(1));
         t('ревью #7: по ряду вправо-влево — без новых замеров раскладки', n1 >= 1 && n === n1);
     }
+    // ревью-2 #1 рост карточки замерен до того, как ядро её увеличило (1,0), и сразу вниз — замер на следующем ряду, а не «нет роста»
+    {
+        const k = mkHome('podborki');
+        const l1 = k.mkLine(), l2 = k.mkLine();
+        k.focus(k.mkCard(l1, { offsetHeight: 100, getBoundingClientRect: () => ({ height: 100 }) }), card(1));
+        k.focus(k.mkCard(l2, { offsetHeight: 100, getBoundingClientRect: () => ({ height: 120 }) }), card(2));
+        t('ревью-2 #1: первый замер 1,0 — на следующем ряду замер снова, место под увеличенной карточкой есть', parseInt(l2.style.paddingBottom, 10) >= 20);
+    }
+    // ревью-2 #3 карточка без разметки (render() — null) — без ошибки в журнале
+    {
+        const k = mkHome('kinozal'), logs = [];
+        k.x.ctx.console = { log: (...a) => logs.push(a.join(' ')) };
+        k.focus(null, card(3));
+        t('ревью-2 #3: фокус на карточке без разметки — без ошибки', !logs.some(x => /ряд в фокусе/.test(x)));
+    }
     // #8 кеш TMDB: разобран один раз и держит все ~10 списков «Стрима» (было 8 — вытеснение по кругу)
     {
         const x = mkStyle({ store: { bs_home_style: 'kinozal' }, net: answers }); x.tick(); x.M.start();
@@ -5877,6 +5901,17 @@ async function serviceTests() {
         for (let i = 0; i < 12; i++) x.M._list('k' + i, 'movie/popular', () => {});
         t('ревью #8: 12 списков в кеше, все свежие — без запросов', keys.length === 12 && x.calls.reqs.length === r0);
         t('ревью #8: кеш разобран один раз (не на каждый список)', cp.n === 0);
+        // ревью-2 #2 ядро дописывает карточкам params (Utils.createInstance) — в кеш это не попадает, следующий ряд получает чистые
+        let got1 = null, got2 = null;
+        x.M._list('k0', 'movie/popular', r => { got1 = r; });
+        got1[0].params = { createInstance: 1 };
+        x.M._list('k0', 'movie/popular', r => { got2 = r; });
+        x.M._list('z9', 'discover/movie?x=1', () => {});
+        t('ревью-2 #2: карточки из кеша — копии (params ядра не в кеше и не в следующем ряду)', got2[0] !== got1[0] && !got2[0].params && !/createInstance/.test(x.store.bs_style_cache));
+        x.ctx.JSON = { parse: JSON.parse, stringify: () => { throw new Error('переполнение'); } };
+        let thrown2 = false;
+        try { x.M._list('z10', 'discover/movie?x=2', () => {}); } catch (e) { thrown2 = true; }
+        t('ревью-2 #2: запись кеша упала (JSON.stringify) — ряд всё равно приходит, без исключения', !thrown2);
     }
     // #13 главная закрыта, её контроллер панели остался у ядра — toggle без ошибки, фокус на экран
     {
@@ -6507,6 +6542,17 @@ async function serviceTests() {
         env.L.send('activity', { type: 'start', component: 'full', object: fo3 });
         env.L.send('full', { type: 'complite', body: env.x.$(fb3), object: fo3, data: { movie: { id: 1399 } } }); env.x.flush();
         t('ревью #2: карточка в архиве — «Смотреть» после её загрузки (не раньше)', env.x.calls.back === 1 && p0 === 0 && pressed === 1);
+        // ревью-2 #5 поиск источника дольше 90 с (заставка, окна), человек всё на карточке — серия та же
+        {
+            const e5 = mkEnv([{ component: 'main' }]);
+            const fb5 = fullBody(e5.x), fo5 = { component: 'full', id: 1399, card: { id: 1399 }, activity: { render: () => e5.x.$(fb5) } };
+            e5.st.splice(1, 0, fo5);
+            e5.pick(1, 0);
+            let shift = 0; class D extends Date { static now() { return Date.now() + shift; } } e5.x.ctx.Date = D;
+            shift = 150000;
+            const s5 = e5.source();
+            t('ревью-2 #5: источник открылся через 150 с, человек всё на карточке — сезон 2, серия 1', s5.o.lampac_continue_episode === 1 && s5.mem.join() === '2');
+        }
     }
 
     // #5, #6 выключили «Стрим»: открытая карточка — без нашей раскладки и кнопок; источник «Новое и популярное» — с clear() и убран
@@ -6521,6 +6567,10 @@ async function serviceTests() {
     t('ревью #5: выключили «Стрим» — у открытой карточки нет bs-sf, нашей строки и наших кнопок',
         !has(fp.body, 'bs-sf') && !has(fp.body, 'bs-sf--tv') && !fp.body.querySelector('.bs-sf__info') && !fp.btns.querySelector('.bs-sf-btn'));
     t('ревью #6: выключили «Стрим» — источника bs_stream_np нет', !s.ctx.Lampa.Api.sources.bs_stream_np);
+    // ревью-2 #4 снова включили «Стрим» в том же сеансе — карточка, с которой сняли раскладку, при показе снова в виде «Стрима»
+    s.Y.apply('stream');
+    s.M._onActivity({ type: 'start', component: 'full', object: { component: 'full', id: 1399, card: { id: 1399 }, activity: { render: () => s.$(fp.body) } } });
+    t('ревью-2 #4: снова «Стрим» — открытая карточка снова с нашей строкой и кнопками', has(fp.body, 'bs-sf') && !!fp.body.querySelector('.bs-sf__info') && !!fp.btns.querySelector('.bs-sf-btn'));
 
     // #9 логотипы: кеш из localStorage — один разбор, не на каждое движение фокуса
     s = mkStream({ net: () => null, store: { bs_home_style: 'stream', bs_stream_logos: JSON.stringify({ m1: { p: '/l.png', t: Date.now() } }) } }); s.tick(); s.Y.start(); s.flush();
