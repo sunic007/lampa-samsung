@@ -1419,7 +1419,8 @@ t('обновления: непроверенная версия функций 
     fs.readdirSync(SRC).filter(f => /^(bs.*|skazauto|playerguard)\.js$/.test(f)).forEach(f => {
         const s = fs.readFileSync(path.join(SRC, f), 'utf8'), re = /param:\s*\{\s*name:\s*'([a-z_0-9]+)'/g;
         let m;
-        while ((m = re.exec(s))) if (lay.indexOf("'" + m[1] + "'") < 0) lost.push(f + ':' + m[1]);
+        // пункт прямо в корне «Sunic Apps» (component: APPS / 'bs_apps', как «Профиль» «Стрима») — вне раскладки разделов по задумке
+        while ((m = re.exec(s))) if (lay.indexOf("'" + m[1] + "'") < 0 && !/component:\s*(APPS|'bs_apps'),\s*$/.test(s.slice(Math.max(0, m.index - 80), m.index))) lost.push(f + ':' + m[1]);
     });
     t('настройки: все пункты модулей разложены по разделам' + (lost.length ? ' (вне раскладки: ' + lost.join(', ') + ')' : ''), lost.length === 0);
 }
@@ -4712,6 +4713,13 @@ async function serviceTests() {
     t('устройство: браузер на компьютере — не ТВ', !d.tv() && !d.samsung() && !d.tvPlayer() && d.kind() === 'browser');
     d = dev('x', { tizen, Lampa: { Platform: { is: p => p === 'tizen' }, Storage: { field: () => 'tizen' } } });
     t('устройство: плеер ТВ Samsung — только когда выбран «Tizen»', d.tvPlayer());
+    // слабое устройство (меньше эффектов в «Стриме»): старые Tizen / webOS / MSX на старом движке, «Плавный режим»
+    t('устройство: Tizen 4 — слабое, Tizen 6.5 — нет', dev('Mozilla/5.0 (SMART-TV; Linux; Tizen 4.0) AppleWebKit/537.36 Chrome/56').weak() &&
+        !dev('Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 Chrome/85').weak());
+    t('устройство: webOS на Chrome 53 (MSX) — слабое, на Chrome 79 — нет', dev('Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/53').weak() &&
+        !dev('Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/79').weak());
+    t('устройство: браузер на компьютере — не слабое; «Плавный режим» — слабое', !dev('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0').weak() &&
+        dev('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0', { window: { localStorage: { getItem: k => k === 'bs_smooth' ? 'true' : null } } }).weak());
 }
 /* ---- loader.js: страница по https — копия из пакета сразу, без 15 с ожидания и «Нет связи с сервером» ---- */
 {
@@ -6068,9 +6076,9 @@ async function serviceTests() {
         s.calls.rows.every(r => r.index === 0 && r.screen.join() === 'main'));
     t('стрим: полоса — menu--always только классом (настройку Lampa не трогаем)', has(s.body, 'menu--always') && has(s.body, 'bs-stream-rail') && !('menu_always' in s.store));
     const acts = s.list.children.map(x => x.getAttribute('data-action'));
-    t('стрим: полоса — свои пункты (Профиль, Поиск, Новое и популярное, Мой список, Продолжить, Ещё) + пункты Lampa, по порядку',
-        ['bs_stream_profile', 'bs_stream_search', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont', 'bs_stream_more'].every(a => acts.indexOf(a) >= 0) &&
-        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-9') && has(li(s, 'bs_stream_profile'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
+    t('стрим: полоса — свои пункты (Sunic Apps, Поиск, Новое и популярное, Мой список, Продолжить, Ещё) + пункты Lampa, по порядку',
+        ['bs_stream_apps', 'bs_stream_search', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont', 'bs_stream_more'].every(a => acts.indexOf(a) >= 0) &&
+        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-9') && has(li(s, 'bs_stream_apps'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
     s.M.start(); s.Y.apply('stream'); s.flush();
     t('стрим: повторный запуск — пункты полосы не дублируются', s.calls.addButton.length === 6);
     s.Y.apply('lampa');
@@ -6137,7 +6145,8 @@ async function serviceTests() {
         /body\.bs-stream\.menu--open \.wrap__left:before\{[^}]*linear-gradient/.test(cssText) && /:not\(\.bs-stream-all\) \.menu \.menu__item:not\(\.bs-sn\)[^{]*\{display:none\}/.test(cssText) &&
         /\.bs-sn-2\{[^}]*order:2\}/.test(cssText));
     t('оформление: переходы только transform/opacity, без blur и backdrop-filter', !/backdrop-filter|blur\(/.test(cssText) &&
-        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:(transform|opacity) [^,]*(,(transform|opacity) [^,]*)*$/.test(x.replace(/!important/, ''))));
+        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:((transform|opacity) [^,]*(,(transform|opacity) [^,]*)*|none)$/.test(x.replace(/!important/, ''))) &&
+        !/\.bs-sh>\.scroll[^{]*\{[^}]*mask-image:(?!none)/.test(cssText));
     s.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
     s.M._onToggle({ name: 'items_line' });
     const before = s.calls.toggles.length;
@@ -6174,6 +6183,25 @@ async function serviceTests() {
     line.mods[0].onActive(c1, rowData.results[2]);
     t('афиша следует за фокусом: название = карточка в фокусе, панель сжата (ряды)', q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 502' && has(comp.html, 'bs-sh--rows') && !has(comp.html, 'bs-sh--bill'));
     t('афиша: строка — рейтинг, год, тип', q('.bs-sh__meta').textContent.indexOf('74% рейтинг') === 0 && /2026Фильм/.test(q('.bs-sh__meta').textContent));
+    t('плавность: название текстом — сразу при фокусе (не ждёт кадр и логотип), блок названия тот же', q('.bs-sh__name').textContent === 'Фильм 502' &&
+        q('.bs-sh__logo').querySelectorAll('.bs-sh__name').length === 1);
+    {
+        // фон Lampa (скрыт на главной «Стрима») не пересчитывается на каждой карточке: свой onlyFocus без onFocus фона ядра
+        const calls = [], bgMod = { onEnter() {}, onFocus() { calls.push('bg'); } }, other = { onCreate() {}, onFocus() { calls.push('card'); } };
+        const cardObj = { components: [other, bgMod], use(m) { this.components.push(m); } };
+        line.mods[0].onInstance(cardObj, rowData.results[0]);
+        const only = cardObj.components.find(c => typeof c.onlyFocus === 'function');
+        const b0 = s.body.className; s.body.className = (b0 || '') + ' bs-stream-home';
+        if (only) only.onlyFocus.call(cardObj);
+        const hiddenCalls = calls.join();
+        s.body.className = b0; calls.length = 0;
+        if (only) only.onlyFocus.call(cardObj);
+        t('плавность: на главной «Стрима» фокус карточки не будит фон Lampa, остальные onFocus работают; вне главной — как в Lampa',
+            !!only && hiddenCalls === 'card' && calls.join() === 'card,bg');
+        const own = { components: [{ onlyFocus() {} }, bgMod], use(m) { this.components.push(m); } };
+        line.mods[0].onInstance(own, rowData.results[0]);
+        t('плавность: у карточки уже есть чей-то onlyFocus — не трогаем', own.components.length === 2);
+    }
     const topLine = mkLine(), topData = { title: 'Топ 10 фильмов сегодня', results: [], bs_mark: 'top' };
     s.M._top10('movie', r => { topData.results = r; });
     mod.onInstance(topLine, topData);
@@ -6382,7 +6410,8 @@ async function serviceTests() {
     t('карточка #18: кнопки в один ряд (колонка без max-width 54em), описание Lampa «Подробно» не повторяется',
         !/full-start-new__right\{max-width:54em/.test(css9) && /\.bs-sf \.full-descr__text\{display:none\}/.test(css9));
     t('ряды #10: название широкой карточки не заходит под рейтинг', /\.card--wide \.card__promo-title\{[^}]*padding-right:3\.3em/.test(css9));
-    t('ряды #21: ряд обрезан по краю содержимого, а не под значками полосы', /\.items-line__body>\.scroll\{[^}]*clip-path:inset\(/.test(css9));
+    t('ряды #21: ряд обрезан по краю содержимого, а не под значками полосы (прямоугольником overflow, не clip-path — плавность)',
+        /\.items-line__body>\.scroll\{[^}]*overflow:hidden[^}]*margin:[^;}]*\.6em/.test(css9) && !/clip-path/.test(css9));
     // QA 2.4.17 C: правило Lampa «body.menu--always.menu--open:not(.light--version) .wrap__left > .scroll{width:15em}» той же силы,
     // что и наше без :not — наше не действовало (полоса 15 em: «Продолжить просмотр» жирным — 116 + 363 px на 1920 — обрезан)
     t('полоса #8: подписи не обрезаны (правило сильнее Lampa, ширина ≥ 22 em), градиент плотный',
@@ -6555,6 +6584,31 @@ async function serviceTests() {
     t('ревью #1: «Профиль» с полосы → окно → Назад (ядро уходит в шапку) — на ряды, а не снова в закрытое окно', s.calls.toggles.slice(rb).join() === 'items_line');
     s.M._onToggle({ name: 'menu' }); rb = s.calls.toggles.length; s.M._onToggle({ name: 'head' }); s.flush();
     t('ревью #1: вверх с края полосы — остаёмся в полосе', s.calls.toggles.slice(rb).join() === 'menu');
+    {
+        // «Sunic Apps» на полосе (вместо «Профиль»): настройки Lampa сразу на нашем разделе, Назад — на полосу;
+        // «Профиль» — первым в разделе, делает то же, что делал пункт полосы (значок профиля шапки Lampa)
+        const created = [], setL = mkL(), mixed = [];
+        const sa = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Settings: { create: (n, p) => created.push([n, p]), listener: setL }, Activity: { active: () => ({ component: 'main' }), push() {}, replace() {}, backward() {}, mixState: () => mixed.push(1) } } });
+        sa.tick(); sa.M.start(); sa.Y.start(); sa.flush();
+        const appsLi = li(sa, 'bs_stream_apps');
+        let r0 = sa.calls.toggles.length;
+        sa.$(appsLi).trigger('hover:enter');
+        t('полоса: «Sunic Apps» — настройки Lampa сразу на разделе «Sunic Apps» (bs_apps)', !!appsLi && sa.calls.toggles.slice(r0).join() === 'settings' &&
+            created.length === 1 && created[0][0] === 'bs_apps' && typeof created[0][1].onBack === 'function');
+        // подраздел → Назад → снова «Sunic Apps» (loader создаёт его без onBack) — Назад всё равно на полосу
+        const again = {}; setL.send('open', { name: 'bs_apps', params: again, body: null });
+        t('полоса: «Sunic Apps» после подраздела — Назад тоже на полосу', again.onBack === created[0][1].onBack);
+        r0 = sa.calls.toggles.length; created[0][1].onBack();
+        t('полоса: Назад из «Sunic Apps» — настройки закрыты, как их закрывает Lampa, фокус на полосе', sa.calls.toggles.slice(r0).join() === 'settings,menu' && mixed.length === 1);
+        const other = {}; setL.send('open', { name: 'bs_apps', params: other, body: null });
+        t('полоса: «Sunic Apps» из обычных настроек Lampa — Назад как в Lampa', other.onBack === undefined);
+        const pr = sa.calls.settings.find(x => x.param && x.param.name === 'bs_stream_profile');
+        t('настройки: «Профиль» в корне «Sunic Apps»', !!pr && pr.component === 'bs_apps' && pr.param.type === 'button');
+        const pressed = []; sa.document.body.all().find(e => /open--profile/.test(e.className || '')).h['hover:enter'] = [() => pressed.push(1)];
+        sa.M._onToggle({ name: 'items_line' }); r0 = sa.calls.toggles.length;
+        if (pr) pr.onChange();
+        t('настройки: «Профиль» — закрыть настройки и то же, что значок профиля шапки (выбор профиля)', sa.calls.toggles.slice(r0).join() === 'settings,items_line' && pressed.length === 1);
+    }
     s.M._onActivity({ type: 'init', component: 'full', object: { component: 'full' } }); s.M._onActivity({ type: 'start', component: 'full', object: { component: 'full' } });
     s.M._onToggle({ name: 'select' }); rb = s.calls.toggles.length; s.M._onToggle({ name: 'head' }); s.flush();
     t('ревью #1: окно на новом экране, его контроллер ещё не известен — content (не окно)', s.calls.toggles.slice(rb).join() === 'content');
