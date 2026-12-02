@@ -4868,7 +4868,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 17 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 18 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
@@ -7596,6 +7596,141 @@ async function serviceTests() {
     t('обновление функций: нашли 9.9.9 — «готово» один раз, запуск ещё на пакете', !a.remote && a.notes.length === 1 && /9\.9\.9 готово/.test(a.notes[0]));
     t('обновление функций: следующий запуск — на 9.9.9, без уведомлений, метка попытки снята', b.remote && b.ran === '9.9.9' && b.notes.length === 0 && !('bs_upd_try' in store));
     t('обновление функций: и третий запуск молчит (bs_upd — запись о версии, не «ждёт обновления»)', c.remote && c.notes.length === 0 && store.bs_upd_ran === '9.9.9');
+}
+/* ---- bsturk.js: «Турецкие сериалы» — запросы TMDB, фильтр, кеш и очередь, начатое, регистрация ---- */
+{
+    const TK = load('bsturk.js', 'BSTurk', {}), K = TK.M, D = '2026-12-02';
+    const qs = u => { const o = {}; u.split('?')[1].split('&').forEach(p => { const [k, v] = p.split('='); o[k] = (k in o) ? o[k] + '|DUP' : v; }); return o; };
+    const once = u => !/\|DUP/.test(JSON.stringify(qs(u)));
+    let q = qs(K._query({}, D));
+    t('турецкие: по умолчанию — язык tr, без мультфильмов/новостей/реалити/ток-шоу, популярные, ≥5 оценок',
+        K._query({}, D).indexOf('discover/tv?') === 0 && q.with_original_language === 'tr' && q.without_genres === '16,10763,10764,10767' &&
+        q.sort_by === 'popularity.desc' && q['vote_count.gte'] === '5' && !q.page && !q.with_status && !q['first_air_date.gte']);
+    q = qs(K._query({ year: '2019', genre: 18, status: 'on', sort: 'pop' }, D));
+    t('турецкие: год 2019 + драма + выходят', q['first_air_date.gte'] === '2019-01-01' && q['first_air_date.lte'] === '2019-12-31' && q.with_genres === '18' && q.with_status === '0');
+    q = qs(K._query({ year: '2000s', status: 'ended', sort: 'top', page: 3 }, D));
+    t('турецкие: «2000-е», завершённые, по оценке (≥50 оценок), страница 3', q['first_air_date.gte'] === '2000-01-01' && q['first_air_date.lte'] === '2009-12-31' &&
+        q.with_status === '3%7C4' && q.sort_by === 'vote_average.desc' && q['vote_count.gte'] === '50' && q.page === '3');
+    q = qs(K._query({ year: 'old' }, D));
+    t('турецкие: «1990-е и раньше» — только верхняя граница', !q['first_air_date.gte'] && q['first_air_date.lte'] === '1999-12-31');
+    q = qs(K._query({ sort: 'new' }, D));
+    t('турецкие: «Новые» — только уже вышедшие (до сегодня)', q.sort_by === 'first_air_date.desc' && q['first_air_date.lte'] === D);
+    q = qs(K._query({ sort: 'new', year: '2030' }, D));
+    t('турецкие: «Новые» в будущем году — граница не позже сегодня', q['first_air_date.lte'] === D);
+    q = qs(K._query({ genre: 16, sort: 'bogus', status: 'x', vc: 0 }, D));
+    t('турецкие: мультфильмы жанром не включить; неизвестные сортировка и статус — по умолчанию; vc 0 — без оценок',
+        !q.with_genres && q.sort_by === 'popularity.desc' && !q.with_status && !('vote_count.gte' in q));
+    const rows = K._rows(D), R = {};
+    rows.forEach(r => { R[r.id] = r; });
+    t('турецкие: ряды экрана — неделя, выходят, новинки года, премьеры, популярные, лучшие, завершённые, жанры',
+        ['week', 'air', 'new', 'soon', 'pop', 'top', 'ended', 'g18', 'g35', 'g80', 'g10766'].every(k => R[k]) && R.new.t === 'Новинки 2026');
+    q = qs(K._query(R.week.q, D));
+    t('турецкие: «Новые серии на этой неделе» — серии за 7 дней по сегодня, популярные', q['air_date.gte'] === '2026-11-25' && q['air_date.lte'] === D && q.sort_by === 'popularity.desc');
+    q = qs(K._query(R.soon.q, D));
+    t('турецкие: «Премьеры скоро» — с завтрашнего дня, без минимума оценок', q['first_air_date.gte'] === '2026-12-03' && !('vote_count.gte' in q) && !q['first_air_date.lte']);
+    q = qs(K._query(R.air.q, D));
+    t('турецкие: «Сейчас выходят» — статус «выходит», серии за 45 дней', q.with_status === '0' && q['air_date.gte'] === '2026-10-18');
+    t('турецкие: «Новинки года» — с 1 января по сегодня', qs(K._query(R['new'].q, D))['first_air_date.gte'] === '2026-01-01' && qs(K._query(R['new'].q, D))['first_air_date.lte'] === D);
+    t('турецкие: ни в одном запросе параметр не повторяется', rows.every(r => once(K._query(r.q, D))) && once(K._query({ year: '2019', genre: 18, status: 'ended', sort: 'new', page: 2, airFrom: D }, D)));
+    t('турецкие: даты — через границу месяца и года', K._addDays('2026-01-01', -1) === '2025-12-31' && K._addDays('2024-02-28', 1) === '2024-02-29' && K._addDays('x', 1) === '');
+    const ch = K._yearChips(2026);
+    t('турецкие: «По годам» — 2026…2010, «2000-е», «1990-е и раньше»', ch[0].y === '2026' && ch[16].y === '2010' && ch.length === 19 && ch[17].y === '2000s' && ch[18].t === '1990-е и раньше'
+        && !ch.some(c => c.y === '2009'));
+    t('турецкие: границы годов', K._yearRange('2015').join() === '2015-01-01,2015-12-31' && K._yearRange('').join() === ',' && K._yearRange('20x5').join() === ',');
+    // отбор карточек
+    const ok = { id: 1, poster_path: '/a.jpg', original_language: 'tr', genre_ids: [18] };
+    t('турецкие: без обложки, не турецкое, ток-шоу/реалити/новости/мультфильм — не показываем', K._keep(ok) && !K._keep({ id: 2, original_language: 'tr' }) &&
+        !K._keep({ id: 3, poster_path: '/b', original_language: 'en' }) && K._keep({ id: 4, poster_path: '/b', original_language: 'en', origin_country: ['TR'] }) &&
+        [16, 10763, 10764, 10767].every(g => !K._keep({ id: 5, poster_path: '/b', original_language: 'tr', genre_ids: [18, g] })));
+    const seen = {};
+    const m1 = K._merge([{ results: [ok, { id: 6, poster_path: '/c', original_language: 'tr' }, ok] }], seen), m2 = K._merge([{ results: [ok, { id: 7, poster_path: '/d', original_language: 'tr' }] }, null], seen);
+    t('турецкие: без повторов на всех страницах сетки, пустой ответ не ломает', m1.map(c => c.id).join() === '1,6' && m2.map(c => c.id).join() === '7');
+    // кеш и очередь
+    const calls = [];
+    K._reset();
+    K._setNet((p, okf, failf) => calls.push({ p, ok: okf, fail: failf }));
+    const got = [], A = {}, B = {};
+    K._get('discover/tv?a', j => got.push(['a1', j && j.results.length]), A);
+    K._get('discover/tv?a', j => got.push(['a2', j && j.results.length]), B);
+    K._get('discover/tv?b', j => got.push(['b', j]), A);
+    K._get('discover/tv?c', j => got.push(['c', j]), A);
+    K._get('discover/tv?d', j => got.push(['d', j]), B, true);
+    t('турецкие: одинаковые запросы склеиваются; одновременно не больше 2; ряд на экране — вперёд очереди',
+        calls.length === 2 && calls[0].p === 'discover/tv?a' && calls[1].p === 'discover/tv?b' && K._queue().q.join() === 'discover/tv?d,discover/tv?c');
+    calls[0].ok({ results: [Object.assign({ extra: 'x'.repeat(10), overview: 'y'.repeat(900) }, ok)], total_pages: 900, total_results: 3 });
+    t('турецкие: ответ — всем ждущим, следующий из очереди ушёл; лишние поля и длинное описание отрезаны, страниц не больше 500',
+        got.join() === 'a1,1,a2,1' && calls.length === 3 && calls[2].p === 'discover/tv?d' && K._cacheGet('discover/tv?a').results[0].extra === undefined &&
+        K._cacheGet('discover/tv?a').results[0].overview.length === 500 && K._cacheGet('discover/tv?a').total_pages === 500);
+    K._drop(A);
+    t('турецкие: экран ушёл — его запросы из очереди убраны, чужие остались', K._queue().q.length === 0);
+    calls[1].fail();
+    t('турецкие: ошибка — null и не в кеш', got[2][0] === 'b' && got[2][1] === null && K._cacheGet('discover/tv?b') === null);
+    let sync = null;
+    K._get('discover/tv?a', j => { sync = j; }, A);
+    t('турецкие: повтор из кеша — сразу, без сети', sync && sync.results.length === 1 && calls.length === 3);
+    const now0 = Date.now, T0 = now0();
+    try { Date.now = () => T0 + 31 * 60000; t('турецкие: кеш — 30 минут', K._cacheGet('discover/tv?a') === null); } finally { Date.now = now0; }
+    K._reset();
+    for (let i = 0; i < 90; i++) K._cachePut('k' + i, { results: [] });
+    t('турецкие: кеш не больше 80 ответов, старые уходят', K._cacheGet('k89') && K._cacheGet('k85') && K._queue().running === 0);
+    // фильтр сетки
+    const F = load('bsturk.js', 'BSTurk', { bs_turk_filter: '{"year":"2019","genre":18,"status":"on","sort":"top"}' }).M._loadFilter();
+    const Fbad = load('bsturk.js', 'BSTurk', { bs_turk_filter: '{"year":"<b>","genre":999,"status":"x","sort":"y"}' }).M._loadFilter();
+    const Fnone = load('bsturk.js', 'BSTurk', { bs_turk_filter: 'oops' }).M._loadFilter();
+    t('турецкие: последний фильтр помнится; мусор — по умолчанию', F.year === '2019' && F.genre === 18 && F.status === 'on' && F.sort === 'top' &&
+        Fbad.year === '' && Fbad.genre === 0 && Fbad.status === '' && Fbad.sort === 'pop' && Fnone.sort === 'pop');
+    const st = {}, TS = load('bsturk.js', 'BSTurk', st).M;
+    TS._saveFilter({ year: 'old', genre: 35, status: 'ended', sort: 'new', airFrom: 'x' });
+    t('турецкие: фильтр сохраняется без полей ряда', st.bs_turk_filter === '{"year":"old","genre":35,"status":"ended","sort":"new"}' && TS._loadFilter().year === 'old');
+    t('турецкие: заголовок сетки', K._filterTitle({ year: '2019', genre: 18, status: 'on' }) === '2019 · Драма · Выходят' && K._filterTitle({}) === 'Все сериалы' &&
+        K._filterTitle({ year: '2000s', status: 'ended' }) === '2000-е · Завершённые');
+    // начатое: память «Продолжить с места», потом история Lampa; только турецкие сериалы
+    const TC = load('bsturk.js', 'BSTurk', {});
+    const rec = (id, lang, extra) => ({ card: Object.assign({ id, name: 'S' + id, original_language: lang, first_air_date: '2020-01-01' }, extra || {}), pos: 300, dur: 600, s: 1, e: 2 });
+    TC.w.BSContinue = TC.ctx.BSContinue = { _load: () => [rec(1, 'tr'), rec(2, 'en'), rec(3, 'tr', { name: '', first_air_date: '', title: 'Фильм', original_title: 'Film' }), Object.assign(rec(4, 'tr'), { done: true })], _label: r => 'S' + r.s + ' E' + r.e };
+    TC.w.Lampa = TC.ctx.Lampa = { Favorite: { get: () => [{ id: 1, name: 'S1', original_language: 'tr' }, { id: 9, name: 'H', origin_country: ['TR'], original_language: 'tr' }, { id: 10, name: 'X', original_language: 'tr', source: 'ivi' }, { id: 11, name: 'E', original_language: 'en' }] } };
+    const cc = TC.M._contCards();
+    t('турецкие: «Продолжить просмотр» — начатые турецкие сериалы (с места и из истории), без повторов, фильмов и чужих источников',
+        cc.map(c => c.card.id).join() === '1,4,9' && cc[0].rec && cc[0].label === 'S1 E2' && Math.abs(cc[0].prog - 0.5) < 1e-9 && cc[1].prog === 1 && cc[2].rec === null);
+    TC.w.BSContinue = TC.ctx.BSContinue = { _load: () => { throw new Error('x'); } };
+    TC.w.Lampa = TC.ctx.Lampa = {};
+    t('турецкие: без памяти и истории — пусто, без ошибок', TC.M._contCards().length === 0);
+    // код: тексты TMDB — textContent; анимации — transform и opacity; без blur
+    const SRCT = fs.readFileSync(path.join(SRC, 'bsturk.js'), 'utf8');
+    const inner = SRCT.match(/\.innerHTML\s*=\s*[^;]+;/g) || [];
+    t('турецкие: innerHTML — только свой значок и очистка (данные — textContent)', inner.length > 0 && inner.every(x => /=\s*(icon|'')\s*;/.test(x)));
+    const css = K._css('#D93A3A');
+    t('турецкие: без blur и backdrop-filter; анимации — только transform и opacity', !/blur|backdrop-filter/.test(css) &&
+        (SRCT.match(/tr\('transition', '[^']+'\)/g) || []).every(x => /'(transform|opacity) [^,]+'\)$/.test(x)));
+    t('турецкие: в «Стриме» на экранах раздела шапки Lampa нет', /body\.bs-stream-rail\.bs-turk-on \.head\{display:none\}/.test(css));
+    t('турецкие: картинки маленькие — кадры и постеры w300, афиша w780', !/'(w1280|original|w500)'/.test(SRCT) && /'w780'/.test(SRCT) && /'w300'/.test(SRCT));
+    t('турецкие: нет setInterval и MutationObserver', !/setInterval|MutationObserver/.test(SRCT.replace(/\/\*[\s\S]*?\*\//g, '')));
+    // регистрация
+    const L = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), U = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');
+    const local = (U.match(/var LOCAL = \[([^\]]*)\]/) || [])[1] || '';
+    t('турецкие: bsturk.js в update.js — после bschrono.js, до loader.js', local.indexOf("'bsturk.js'") > local.indexOf("'bschrono.js'") && local.indexOf("'bsturk.js'") < local.indexOf("'loader.js'"));
+    t('турецкие: loader.js запускает BSTurk (вид строки — для Android) после BSChrono', /\['BS turk', function \(\) \{ BSTurk\.start\(\); \}\]/.test(L) && L.indexOf('BSTurk.start()') > L.indexOf('BSChrono.start()'));
+    // пункт меню: свой экран; нет bsturk.js — прежнее короткое меню
+    const MT = load('bsmenu.js', 'BSMenu');
+    let opened = 0, sel = 0;
+    MT.w.BSTurk = MT.ctx.BSTurk = { ready: () => true, open: () => opened++ };
+    MT.ctx.Lampa = { Select: { show: () => sel++ }, Controller: { enabled: () => ({ name: 'menu' }) } };
+    MT.M.open();
+    t('турецкие: пункт меню открывает свой экран раздела сразу, без меню', opened === 1 && sel === 0);
+    MT.w.BSTurk.ready = () => false;
+    MT.M.open();
+    t('турецкие: экрана нет (старый пакет / нет API) — прежнее короткое меню', opened === 1 && sel === 1);
+    // старт: компоненты и слушатель — по разу; нет API — тихо
+    const TSt = load('bsturk.js', 'BSTurk', {}), comps = [], follows = [];
+    TSt.ctx.document.getElementById = () => null; TSt.ctx.document.createElement = () => ({ setAttribute() {}, appendChild() {} }); TSt.ctx.document.createTextNode = () => ({});
+    TSt.ctx.document.head = { appendChild() {} };
+    TSt.w.Lampa = TSt.ctx.Lampa = { Component: { add: (n) => comps.push(n) }, Listener: { follow: (n) => follows.push(n) } };
+    TSt.M.start(); TSt.M.start();
+    t('турецкие: старт — экран и сетка, слушатель экранов, по разу', comps.join() === 'bs_turk,bs_turk_grid' && follows.join() === 'activity' && TSt.M.ready());
+    const TN = load('bsturk.js', 'BSTurk', {});
+    TN.w.Lampa = TN.ctx.Lampa = {};
+    TN.M.start();
+    t('турецкие: нет API ядра — не готов, меню откроет прежний список', !TN.M.ready());
 }
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');

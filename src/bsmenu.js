@@ -1,15 +1,15 @@
 /*
  * Свои пункты левого меню.
  *
- *  «Турецкие сериалы» — каталог TMDB: сериалы с турецким языком оригинала, сначала популярные, названия и описания
- *  по-русски (язык интерфейса Lampa). Без ток-шоу, реалити, новостей и мультфильмов (жанры TMDB 10767, 10764,
- *  10763, 16) и без совсем безвестных (меньше 5 оценок). Открывается штатным экраном каталога Lampa
- *  (category_full), карточки и «Смотреть» — как везде. Пункт стоит сразу после «Сериалов»; выключается в
- *  «Настройки → Sunic Apps → Интерфейс».
- *
- *  По нажатию — короткое меню (первым выделено «Популярные», для мамы это одно лишнее «ОК»): популярные, новинки,
- *  лучшие по оценкам, по жанру, по годам, поиск по названию (основной поиск Lampa). Поиск TMDB по языку оригинала фильтровать не умеет —
- *  ищем по названию (2 страницы) и оставляем только турецкие (язык оригинала tr или страна TR).
+ *  «Турецкие сериалы» — свой экран раздела (bsturk.js, компонент bs_turk): по нажатию пункта открывается сразу, без
+ *  промежуточного меню, — афиша сериала, который сейчас выходит, ряды «Новые серии на этой неделе», «Сейчас выходят»,
+ *  «Новинки года», «Премьеры скоро», «Популярные», «Лучшие», «Завершённые», жанры, «Продолжить просмотр», полоса
+ *  «По годам» и сетка с фильтрами (год, жанр, статус, сортировка), поиск только по турецким. Без ток-шоу, реалити,
+ *  новостей и мультфильмов, без совсем безвестных (меньше 5 оценок). Пункт стоит сразу после «Сериалов»; выключается в
+ *  «Настройки → Sunic Apps → Интерфейс». Нет bsturk.js (старый пакет с новым bsmenu.js) или нет нужного API ядра —
+ *  прежнее короткое меню (популярные, новинки, лучшие, по жанру, по годам, поиск) и штатный каталог Lampa (category_full).
+ *  Поиск TMDB по языку оригинала фильтровать не умеет — ищем по названию (2 страницы) и оставляем только турецкие
+ *  (язык оригинала tr или страна TR).
  *
  *  «Мультики» — по просьбе из группы t.me/sunicapps (lampa-samsung#3), устроено как детские разделы Иви, Okko и
  *  Netflix Kids: мультсериалы или мультфильмы; возраст — группа («все детские», «малыши до 6», «7–12»), а не
@@ -62,6 +62,12 @@ var BSMenu = (function () {
     }
 
     function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+
+    /** Пункт меню: свой экран раздела (bsturk.js); его нет — прежнее короткое меню. */
+    function openSection() {
+        try { if (window.BSTurk && BSTurk.ready && BSTurk.ready()) return BSTurk.open(); } catch (e) { console.log('BS turk', e); }
+        openTurk();
+    }
 
     function openTurk() {
         select(TURK.title, [
@@ -360,7 +366,7 @@ var BSMenu = (function () {
 
     function addButton() {
         if (!enabled() || $('.menu [data-action="' + TURK.action + '"]').length) return;
-        var el = Lampa.Menu.addButton(ICON, TURK.title, openTurk);
+        var el = Lampa.Menu.addButton(ICON, TURK.title, openSection);
         el.attr('data-action', TURK.action);
         var tv = $('.menu .menu__list:eq(0) [data-action="tv"]');   // «Сериалы»
         if (tv.length) el.insertAfter(tv);
@@ -486,7 +492,7 @@ var BSMenu = (function () {
         } catch (e) { console.log('BS watch', e); }
     }
 
-    return { start: start, open: openTurk, search: search, TURK: TURK, KIDS: KIDS, openKids: openKids,
+    return { start: start, open: openSection, openMenu: openTurk, search: search, TURK: TURK, KIDS: KIDS, openKids: openKids,
         _isTurkish: isTurkish, _esc: esc, _kidsEnabled: kidsEnabled, _isKids: isKids, _kidsBand: kidsBand, _kidsType: kidsType,
         _kidsQueries: kidsQueries, _kidsMerge: kidsMerge, _kidsJunk: kidsJunk, _menuSortPlace: menuSortPlace };
 })();

@@ -1469,6 +1469,7 @@ var bsReadyTimer = setInterval(function () {
         ['BS stream', function () { BSStream.start(); }],                 // «Стрим (как Netflix)»: настройка цвета; вид включает BSStyle
         ['BS style', function () { BSStyle.start(); }],                   // «Стиль главной» (по умолчанию — как в Lampa)
         ['BS chrono', function () { BSChrono.start(); }],                 // «Хронология» на карточке фильма
+        ['BS turk', function () { BSTurk.start(); }],                     // «Турецкие сериалы» — свой экран раздела
         ['BS watch', function () { BSWatch.start(); }],
         ['BS hub', function () { BSHub.start(); }],
         ['BS telegram', function () { BSTelegram.start(); }],
