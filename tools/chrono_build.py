@@ -377,13 +377,14 @@ def build(out, limit=0):
         comps.setdefault(find(i), set()).add(i)
 
     OV = overrides()
-    fr = []
+    fr, own = [], {}
     for comp in comps.values():
         if len(comp) < 2:
             continue
         m = model(comp, colls, groups, ords, names, films, today, OV)
         if m:
             fr.append(m)
+            own[id(m)] = comp
     fr.sort(key=lambda m: -sum(films[int(i)]['v'] for i in m['x']))
     # проверки перед записью: доля ошибок TMDB и сравнение с опубликованным индексом
     nfilms = sum(len(m['x']) for m in fr)
@@ -395,16 +396,15 @@ def build(out, limit=0):
             of, on = old
             if len(fr) < (1 - DROP_MAX) * of or nfilms < (1 - DROP_MAX) * on:
                 sys.exit('франшиз %d (было %d), фильмов %d (было %d) — меньше на 15 %%+, не публикуем' % (len(fr), of, nfilms, on))
-    # 6. запись. Номер франшизы — постоянный: наименьший id TMDB её фильмов (не место в списке — оно меняется от
+    # 6. запись. Номер франшизы — постоянный: наименьший id TMDB её собственных фильмов (fid_of) (не место в списке — оно меняется от
     #    сборки к сборке); файл — номер % SHARDS. Номер сборки b — в индексе и в каждом файле: ТВ сверяет их.
     build_id = today + '-' + str(int(time.time()))
     os.makedirs(out, exist_ok=True)
     shards = [{} for _ in range(SHARDS)]
-    index = {}
     for m in fr:
-        fid = min(int(i) for i in m['x'])
-        index[str(fid)] = sorted(int(i) for i in m['x'])
+        fid = fid_of(m, own[id(m)])
         shards[fid % SHARDS][str(fid)] = m
+    index = index_of([(m, own[id(m)]) for m in fr])
     dump = lambda o: json.dumps(o, ensure_ascii=False, separators=(',', ':'))
     with open(os.path.join(out, 'index.json'), 'w', encoding='utf-8', newline='\n') as f:
         f.write(dump({'v': 2, 'b': build_id, 't': today, 's': SHARDS, 'g': index}))
@@ -420,6 +420,32 @@ def build(out, limit=0):
             f.write('%s: линия %d, приквелов %d, ответвлений %d%s\n' % (m['n'], len(m['m']), sum(1 for v in m['x'].values() if v[4] == 'p'),
                     sum(1 for v in m['x'].values() if v[4] == 's'), ', по сюжету' if m['o'] else ''))
     return fr
+
+
+def fid_of(m, comp):
+    """Номер франшизы — наименьший id её собственных фильмов (компоненты не пересекаются — номера не совпадут, даже если
+    линия берёт фильмы чужой франшизы); нет таких в схеме — наименьший id схемы."""
+    ids = [int(i) for i in m['x']]
+    mine = [i for i in ids if i in comp]
+    return min(mine or ids)
+
+
+def index_of(frs):
+    """Индекс { номер франшизы: [id…] } из [(схема, её фильмы-компонента)]. Фильм, что есть в схемах нескольких
+    франшиз (линия — вся серия: «Дэдпул и Росомаха» и в MCU, и у «Людей Икс»), ведёт в одну: свою (он в её компоненте),
+    иначе — где фильмов больше; поровну — в первую (популярнее)."""
+    best = {}
+    for m, comp in frs:
+        fid = fid_of(m, comp)
+        for s in m['x']:
+            i = int(s)
+            rank = (i in comp, len(m['x']))
+            if i not in best or rank > best[i][0]:
+                best[i] = (rank, fid)
+    index = {}
+    for i, (_, fid) in best.items():
+        index.setdefault(str(fid), []).append(i)
+    return {k: sorted(v) for k, v in index.items()}
 
 
 def published():
@@ -493,9 +519,11 @@ def model(comp, colls, groups, ords, names, films, today, ov=None):
         if st != line:
             story = st
     x = {}
+    # 7-е поле — оригинальное название ('' — то же, что русское): по нему Lampa хранит просмотр (✓ на экране)
+    orig = lambda f: f.get('o') if f.get('o') and f.get('o') != f['t'] else ''
     for i in line:
         f = films[i]
-        x[str(i)] = [f['t'], f['d'], f['b'], f['p'], 'm', i]
+        x[str(i)] = [f['t'], f['d'], f['b'], f['p'], 'm', i, orig(f)]
     for i in sorted(comp - main, key=key):
         f = films[i]
         pre = (f['pre'] or i in ov['pre']) and i not in ov['spin']
@@ -504,7 +532,7 @@ def model(comp, colls, groups, ords, names, films, today, ov=None):
             for j in line:
                 if films[j]['d'] and films[j]['d'] <= f['d']:
                     at = j
-        x[str(i)] = [f['t'], f['d'], f['b'], f['p'], 'p' if pre else 's', at]
+        x[str(i)] = [f['t'], f['d'], f['b'], f['p'], 'p' if pre else 's', at, orig(f)]
         if len(x) >= 60:
             break
     # название: коллекция, если линия — её части; иначе серия Wikidata; иначе первая коллекция или первый фильм
@@ -546,6 +574,17 @@ def self_test():
     m = model({1, 2}, {}, big, {'Q9': {1: 1, 2: 2, 3: 3, 6: 4}}, {}, films, '2026-12-02')
     assert set(m['m']) == {1, 2, 3, 6}, m['m']               # линия — вся серия, и фильмы из чужой франшизы
     assert stem('Звёздные войны: Эпизод 4') == 'Звёздные войны' and stem('Шрек 2') == 'Шрек'
+    films[1]['o'], films[2]['o'] = 'Shrek', 'Шрек 2'
+    m = model({1, 2}, {10: {'n': 'Пара', 'parts': [1, 2]}}, {}, {}, {}, films, '2026-12-02')
+    assert m['x']['1'][6] == 'Shrek' and m['x']['2'][6] == '', m['x']   # оригинальное название; то же — пусто
+    a = {'x': {'1': 0, '2': 0, '3': 0, '9': 0}}                           # линия — вся серия, 9 — из чужой франшизы
+    b = {'x': {'9': 0, '8': 0}}
+    c = {'x': {'5': 0, '6': 0, '7': 0, '9': 0, '1': 0}}                   # больше фильмов, но 1 и 9 не её
+    ix = index_of([(a, {1, 2, 3}), (b, {8, 9}), (c, {5, 6, 7})])
+    assert ix['1'] == [1, 2, 3] and ix['8'] == [8, 9] and ix['5'] == [5, 6, 7], ix   # 1 — своя у a, 9 — своя у b
+    assert all(sum(v.count(i) for v in ix.values()) <= 1 for i in range(10)), ix   # фильм — в одной франшизе
+    ix = index_of([(a, {1, 2, 3}), (c, {5, 6, 7})])
+    assert ix['1'] == [1, 2, 3] and 9 in ix['5'], ix                   # не своя ни там, ни там — где фильмов больше
     print('chrono_build: self-test ok')
 
 

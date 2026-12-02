@@ -1073,6 +1073,13 @@ async function chronoCheck(style, width) {
         });
         return o;
     });
+    // положение схемы: track.style.top, «Вы здесь» и шрифт экрана (ревью 2.4.17 #1: из кеша схема рисовалась до показа экрана —
+    // прижималась к верху); слово «Хронология» над названием (QA 2.4.17 D: в шапке Lampa оно уже есть)
+    const place = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), tr = a.querySelector('.bs-chr__track'), h = a.querySelector('.bs-chr__node--here');
+        const r = h ? h.getBoundingClientRect() : { top: -1, left: -1 }, k = a.querySelector('.bs-chr__kick');
+        return { top: tr.style.top, hereTop: Math.round(r.top), font: a.querySelector('.bs-chr').style.fontSize, kick: k ? k.innerText.trim() : '' };
+    });
     try {
         await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_chr_init')) { sessionStorage.setItem('bs_chr_init', '1'); localStorage.removeItem('bs_upd'); if (s) localStorage.setItem('bs_home_style', s); } } catch (e) {} }, style);
         await page.goto(base + 'index.html');
@@ -1117,6 +1124,10 @@ async function chronoCheck(style, width) {
         if (g.minText < 19.5 * k) fail(name + ': мелкий текст ' + g.minText.toFixed(1) + ' px (нужно ≥ ' + (20 * k).toFixed(1) + ')');
         if (g.minName < 23.5 * k) fail(name + ': названия фильмов ' + g.minName.toFixed(1) + ' px (нужно ≥ ' + (24 * k).toFixed(1) + ')');
         if (style === 'stream' && g.head !== 'none') fail(name + ': в «Стриме» на экране «Хронологии» видна шапка Lampa');
+        const place1 = await place();
+        rep.place1 = place1;
+        if (style !== 'stream' && /ХРОНОЛОГИЯ/i.test(place1.kick)) fail(name + ': над названием повторяется «Хронология» (она уже в шапке Lampa): «' + place1.kick + '»');
+        if (style === 'stream' && !/ХРОНОЛОГИЯ/i.test(place1.kick)) fail(name + ': в «Стриме» (без шапки) над названием нет «Хронология»: «' + place1.kick + '»');
         await shot('screen');
         const here = o.id;
         o = await key('ArrowRight');
@@ -1156,6 +1167,16 @@ async function chronoCheck(style, width) {
         if (o.comp !== 'bs_chrono' || o.id !== want) fail(name + ': Назад с карточки фильма — не на тот же фильм в «Хронологии» (' + o.comp + ' ' + o.id + ')');
         o = await key('Escape', 2500);
         if (o.comp !== 'full' || !/bs-chrono-btn/.test(o.cls)) fail(name + ': Назад с «Хронологии» — фокус не на кнопке (' + o.comp + ' «' + o.text + '»)');
+        // второй раз та же франшиза — схема из кеша (отвечает сразу, до показа экрана): там же и того же размера
+        if (await pressChrono()) {
+            await page.waitForTimeout(1500);
+            const place2 = await place();
+            rep.place2 = place2;
+            if (place2.top !== place1.top || Math.abs(place2.hereTop - place1.hereTop) > 2 || place2.font !== place1.font)
+                fail(name + ': повторное открытие (схема из кеша) — схема не на месте: top ' + place1.top + ' → ' + place2.top + ', «Вы здесь» ' + place1.hereTop + ' → ' + place2.hereTop + ', шрифт ' + place1.font + ' → ' + place2.font);
+            await shot('again');
+            o = await key('Escape', 2500);
+        } else fail(name + ': второй раз «Хронология» не открылась');
         // длинная франшиза — MCU: вправо до конца, фокус всё время виден
         if (await openCard(1726, 'Железный человек') && await pressChrono()) {
             await page.waitForTimeout(1200);
@@ -1163,6 +1184,13 @@ async function chronoCheck(style, width) {
             rep.mcu = { n: gm.n };
             if (gm.n < 20) report.warnings.push(name + ': у MCU меньше 20 фильмов на экране (' + gm.n + ') — длинная линия проверена не полностью');
             if (gm.outV.length || gm.overlap.length) fail(name + ': MCU — узлы за краем или наезжают (' + gm.outV.length + '/' + gm.overlap.length + ')');
+            // QA 2.4.17 B: кадры — у всех фильмов на экране (было: только ±4 колонки от фокуса — слева серые рамки)
+            const pic = await page.evaluate(() => {
+                const ns = [...document.querySelectorAll('.activity--active .bs-chr__node')].filter(e => { const r = e.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; });
+                return { vis: ns.length, noImg: ns.filter(e => !e.querySelector('.bs-chr__img')).map(e => e.getAttribute('data-id')) };
+            });
+            rep.mcuPics = pic;
+            if (pic.noImg.length > 1) fail(name + ': MCU — у фильмов на экране нет кадра: ' + pic.noImg.join(', ') + ' (из ' + pic.vis + ')');
             let lost = 0;
             for (let i = 0; i < Math.min(60, gm.n + 5); i++) { o = await key('ArrowRight', 220); if (!o.vis) lost++; }
             await page.waitForTimeout(500);

@@ -6915,6 +6915,9 @@ async function serviceTests() {
     Object.defineProperty(CEl.prototype, 'textContent', { get() { return this._t + this.children.map(c => c.textContent).join(''); }, set(v) { this.children = []; this._t = String(v); } });
     CEl.prototype.appendChild = function (c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.children.push(c); return c; };
     CEl.prototype.removeChild = function (c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c; };
+    CEl.prototype.insertBefore = function (c, ref) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); return c; };
+    Object.defineProperty(CEl.prototype, 'firstChild', { get() { return this.children[0] || null; } });
+    CEl.prototype.offsetLeft = 0; CEl.prototype.offsetWidth = 0; CEl.prototype.offsetHeight = 0;
     CEl.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
     CEl.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
     const ccls = e => (e.className || '').split(/\s+/).filter(Boolean);
@@ -6940,6 +6943,8 @@ async function serviceTests() {
         w.prepend = x => { const n = x.els ? x.els[0] : x, e = els[0]; if (n.parentNode) n.parentNode.removeChild(n); n.parentNode = e; e.children.unshift(n); return w; };
         w.prev = () => { const e = els[0], p = e && e.parentNode; return cwrap(p ? [p.children[p.children.indexOf(e) - 1]] : []); };
         w.is = s => els.some(e => s.split(',').some(x => cmatch(e, x.trim())));
+        w.addClass = k => { els.forEach(e => { if (ccls(e).indexOf(k) < 0) e.className = (e.className ? e.className + ' ' : '') + k; }); return w; };
+        w.removeClass = k => { els.forEach(e => { e.className = ccls(e).filter(x => x !== k).join(' '); }); return w; };
         return w;
     };
     const c$ = s => (s && s.els ? s : cwrap(Array.isArray(s) ? s : s ? [s] : []));
@@ -6954,9 +6959,9 @@ async function serviceTests() {
         const Lampa = Object.assign({
             TMDB: { api: p => 'https://apitmdb.cub.red/3/' + p, key: () => 'K' },
             Listener: { follow: (n, f) => calls.follow.push([n, f]) },
-            Component: { add: n => calls.comp.push(n) },
+            Component: { add: (n, f) => { calls.comp.push(n); calls.Screen = f; } },
             SettingsApi: { addParam: p => calls.settings.push(p) },
-            Controller: { collectionAppend: () => calls.append++, collectionSet() {}, collectionFocus() {} },
+            Controller: { collectionAppend: () => calls.append++, collectionSet() {}, collectionFocus() {}, add: (n, c) => { calls.ctrl = c; }, toggle: () => { if (calls.ctrl) calls.ctrl.toggle(); } },
             Activity: { push: o => calls.push.push(o) },
             Favorite: { check: c => ((opt.fav || {})[c.id] || {}) },
             Timeline: { watched: c => ((opt.tl || {})[c.id] || 0) },
@@ -6989,6 +6994,7 @@ async function serviceTests() {
         return null;
     };
     const names = (M, list) => list.map(i => M.nodes[i].t).join(' > ');
+    const SRC_CHR = fs.readFileSync(path.join(SRC, 'bschrono.js'), 'utf8');
     const slim = p => ({ id: p.id, t: p.title, o: p.original_title, d: p.release_date, b: p.backdrop_path, p: p.poster_path, k: p.k || '', r: p.runtime || 0 });
     const today = '2026-12-02';
 
@@ -7199,7 +7205,7 @@ async function serviceTests() {
     model = 'none'; err = 'x';
     c.M.load(part(11, 'Звёздные войны', '1977-05-25'), (v, e) => { model = v; err = e; });
     t('хронология: сборки так и не совпали — не та схема не рисуется (живой путь; без коллекции — «не нашли»)',
-        model === null && err === '' && c.reqs.filter(u => /index\.json$/.test(u)).length === 2 && c.reqs.filter(u => /f3\.json$/.test(u)).length === 1);
+        model === null && err === '' && c.reqs.filter(u => /index\.json$/.test(u)).length === 2 && c.reqs.filter(u => /f3\.json$/.test(u)).length === 5);
     c = mkChrono({ net: dataNet(null, null, { 'index.json': Object.assign({}, IDX, { g: { 11: [11, 1891, 1893, 330459, 777] } }) }) });
     model = 'none';
     c.M.load(part(777, 'Чужой фильм', '2001-01-01'), (v, e) => { model = v; err = e; });
@@ -7314,6 +7320,112 @@ async function serviceTests() {
     t('хронология: кнопка выключена в настройках — ни кнопки, ни запросов', kidsCls() === 'bs-watch,button--play,button--book' && c.reqs.length === 0);
     c.calls.follow[0][1]({ type: 'start', body: f.ev.body, data: f.ev.data });
     t('хронология: событие не «complite» — ничего', c.reqs.length === 0);
+
+    // 12. Ревью 2.4.17 (схема из кеша, ✓ у фильмов с иностранным названием, зеркала, сборки, проверки данных) и QA 2.4.17
+    // #2 оригинальное название — 7-е поле записи (по нему Lampa хранит просмотр); старые 6 полей — как раньше
+    const SW7 = JSON.parse(JSON.stringify(SW_FR));
+    SW7.x[11].push('Star Wars'); SW7.x[1891].push('');
+    let fi = c.M._fromIndex(SW7);
+    t('ревью 2.4.17 #2: 7-е поле — оригинальное название (o); пустое и старые 6 полей — o пустое',
+        fi.nodes[11].o === 'Star Wars' && fi.nodes[1891].o === '' && fi.nodes[1893].o === '' && c.M._fromIndex(SW_FR).nodes[11].o === '');
+    c = mkChrono({ lampa: { Timeline: { watched: cd => (cd.original_title === 'Star Wars' ? 90 : cd.original_title === 'Эпизод V' ? 30 : 0) } } });
+    fi = c.M._fromIndex(SW7);
+    t('ревью 2.4.17 #2: ✓ по оригинальному названию (хеш Lampa — original_title); без него — по русскому, как раньше',
+        c.M._watched(fi.nodes[11]) === 'done' && c.M._watched(fi.nodes[1891]) === 30);
+    // #3 рабочее зеркало помним и между запусками; raw.githubusercontent ждём не дольше 3 с
+    c = mkChrono({ net: dataNet(null, /raw\.githubusercontent/) });
+    c.M.probe(part(11, 'Звёздные войны', '1977-05-25'), () => {});
+    const mir = c.store.bs_chrono_mirror;
+    c = mkChrono({ net: dataNet(null, /raw\.githubusercontent/), store: { bs_chrono_mirror: mir } });
+    has = null; c.M.probe(part(11, 'Звёздные войны', '1977-05-25'), v => { has = v; });
+    t('ревью 2.4.17 #3: рабочее зеркало (jsDelivr) помним в localStorage — после перезапуска первым идёт оно, лежащий raw не ждём',
+        mir === '1' && has === true && c.reqs.length === 1 && /cdn\.jsdelivr\.net/.test(c.reqs[0]));
+    c = mkChrono({ net: dataNet(), store: { bs_chrono_mirror: '9' } });
+    c.M.probe(part(11, 'Звёздные войны', '1977-05-25'), () => {});
+    const c2 = mkChrono({ net: dataNet(), store: { bs_chrono_mirror: 'x' } });
+    c2.M.probe(part(11, 'Звёздные войны', '1977-05-25'), () => {});
+    t('ревью 2.4.17 #3: мусор в bs_chrono_mirror — с первого зеркала', /raw\.githubusercontent/.test(c.reqs[0]) && /raw\.githubusercontent/.test(c2.reqs[0]));
+    t('ревью 2.4.17 #3: raw.githubusercontent — тайм-аут 3 с (остальные — 8 с)', /RAW_MS = 3000/.test(SRC_CHR) && /raw\\\.githubusercontent\\\.com\\\/\/\.test\(url\) \? RAW_MS : NET_MS/.test(SRC_CHR));
+    // #4 на одном зеркале файл франшизы другой сборки (jsDelivr отстал или raw уже новее) — берём с другого зеркала
+    c = mkChrono({ net: (u) => { const f = (u.match(/chrono-data\/([\w.]+)$/) || [])[1]; if (f === 'index.json') return IDX; if (f === 'f3.json') return /raw\.githubusercontent/.test(u) ? { b: 'B2', f: SH3.f } : SH3; return null; } });
+    model = 'none'; c.M.load(part(11, 'Звёздные войны', '1977-05-25'), v => { model = v; });
+    t('ревью 2.4.17 #4: файл франшизы не той сборки на одном зеркале — со следующего зеркала, без нового индекса',
+        !!model && model.main.length === 3 && c.reqs.filter(u => /index\.json$/.test(u)).length === 1 && c.reqs.filter(u => /f3\.json$/.test(u)).length === 2);
+    // #6 фильм в нескольких франшизах — ведёт в ту, где фильмов больше (порядок ключей не важен)
+    t('ревью 2.4.17 #6: фильм в двух франшизах — в большей, а не в последней по порядку',
+        c.M._idxBuild({ v: 2, b: 'x', s: 4, g: { 5: [5, 11, 12, 13], 11: [11, 20] } }).map[11] === 5 &&
+        c.M._idxBuild({ v: 2, b: 'x', s: 4, g: { 11: [11, 1, 2, 3], 50: [50, 11] } }).map[11] === 11 &&
+        c.M._idxBuild({ v: 2, b: 'x', s: 4, g: { 5: [5, 11, 12, 13], 11: [11, 20] } }).map[20] === 11);
+    // #7 «по сюжету» — только из фильмов линии; битая запись кеша — как нет (не падаем, берём файл)
+    const two = { 1: ['A', '2001', '', '', 'm', 1], 2: ['B', '2002', '', '', 'm', 2], 3: ['C', '2003', '', '', 's', 1] };
+    t('ревью 2.4.17 #7: «по сюжету» с чужим id или повтором — переключателя нет; правильный — есть',
+        c.M._fromIndex({ n: 'X', m: [1, 2], o: [2, 3], x: two }).story === null && c.M._fromIndex({ n: 'X', m: [1, 2], o: [1, 1], x: two }).story === null &&
+        c.M._fromIndex({ n: 'X', m: [1, 2], o: [2, 1], x: two }).story.join() === '2,1');
+    const fut = Date.now() + 1e7;
+    c = mkChrono({ net: dataNet(), store: { bs_chrono_cache: JSON.stringify({ 'FB1:11': { x: fut, v: { title: 'X', main: [11, 999], story: null, nodes: { 11: { id: 11, kind: 'main' } } } },
+        'FB1:603': { x: fut, v: { title: 'M', main: [603] } } }) } });
+    model = 'none'; threw = false;
+    try { c.M.load(part(11, 'Звёздные войны', '1977-05-25'), v => { model = v; }); } catch (e) { threw = true; }
+    let model2 = 'none';
+    try { c.M.load(part(603, 'Матрица', '1999-03-30'), v => { model2 = v; }); } catch (e) { threw = true; }
+    t('ревью 2.4.17 #7: битая схема в кеше (линия без узла, нет узлов) — без ошибки, схема заново из файла',
+        !threw && !!model && model.main.length === 3 && !!model2 && model2.main.length === 2 && c.reqs.filter(u => /f3\.json$/.test(u)).length >= 1);
+
+    // экран: helper — схема из индекса (в тесте отвечает сразу, как из кеша)
+    const scr = (cc, card) => {
+        cc.M.start();
+        const S = new cc.calls.Screen({ card });
+        S.create();
+        const html = S.render(true), q = k => callEls(html).filter(e => ccls(e).indexOf(k) >= 0);
+        return { S, html, q };
+    };
+    // #1 схема из кеша рисуется до показа экрана (высота 0): размер и середину считаем, когда экран на экране
+    c = mkChrono({ net: dataNet() });
+    let sc = scr(c, { id: 11, title: 'Звёздные войны', source: 'tmdb' });
+    const map0 = sc.q('bs-chr__map')[0], track0 = sc.q('bs-chr__track')[0];
+    const top0 = track0.style.top;
+    map0.offsetHeight = 600; track0.offsetHeight = 300; map0.offsetWidth = 1800;
+    sc.S.start();
+    t('ревью 2.4.17 #1: схема пришла до показа экрана — при показе (start / toggle) она посередине по высоте',
+        top0 === '0px' && track0.style.top === '150px');
+    // D: в шапке Lampa уже «Хронология» — над названием только «как связаны фильмы»; слово — только в «Стриме» (без шапки)
+    const kw0 = sc.q('bs-chr__kw')[0];
+    t('QA 2.4.17 D: «Хронология ·» над названием — отдельным словом, видно только в «Стриме»',
+        !!kw0 && kw0.textContent === 'Хронология · ' && sc.q('bs-chr__kick')[0].textContent === 'Хронология · как связаны фильмы' &&
+        /'\.bs-chr__kw\{display:none\}'/.test(SRC_CHR) && /'body\.bs-stream \.bs-chr__kw\{display:inline\}'/.test(SRC_CHR));
+    // A: кадр — под ✓ и полоской просмотра; загрузился — заглушка с названием прячется
+    c = mkChrono({ net: dataNet(), fav: { 11: { viewed: true } }, tl: { 1891: 40 } });
+    sc = scr(c, { id: 11, title: 'Звёздные войны', source: 'tmdb' });
+    const nodeOf = id => sc.q('bs-chr__node').find(e => e.getAttribute('data-id') === String(id));
+    c$(nodeOf(11)).trigger('hover:focus');
+    const th11 = nodeOf(11).children[0], th1891 = nodeOf(1891).children[0];
+    const kids = th => th.children.map(e => ccls(e)[0]).join();
+    const im11 = th11.children[0];
+    if (im11 && im11.onload) im11.onload();
+    t('QA 2.4.17 A: кадр — первым в рамке (под ✓ и полоской), загрузился — заглушка-название прячется',
+        kids(th11) === 'bs-chr__img,bs-chr__ph,bs-chr__check' && kids(th1891) === 'bs-chr__img,bs-chr__ph,bs-chr__bar' &&
+        ccls(th11).indexOf('bs-chr__thumb--pic') >= 0 && ccls(th1891).indexOf('bs-chr__thumb--pic') < 0);
+    t('QA 2.4.17 A: ✓ и полоска — поверх кадра (z-index), заглушка под загруженным кадром скрыта, притушен только кадр',
+        /'\.bs-chr__check\{position:absolute;z-index:1/.test(SRC_CHR) && /'\.bs-chr__bar\{position:absolute;z-index:1/.test(SRC_CHR) &&
+        /'\.bs-chr__thumb--pic \.bs-chr__ph\{display:none\}'/.test(SRC_CHR) && /'\.bs-chr__node--done \.bs-chr__img--on\{opacity:\.65\}'/.test(SRC_CHR));
+    // B: кадры у всех видимых колонок (на 1920 их ~7), а не только ±4 от фокуса
+    const BIG = { n: 'Большая', m: [], o: 0, x: {} };
+    for (let i = 1; i <= 25; i++) { BIG.m.push(100 + i); BIG.x[100 + i] = ['Фильм ' + i, (1990 + i) + '-01-01', '/b' + i + '.jpg', '', 'm', 100 + i]; }
+    c = mkChrono({ net: dataNet(null, null, { 'index.json': { v: 2, b: 'B1', t: '', s: 4, g: { 101: BIG.m } }, 'f1.json': { b: 'B1', f: { 101: BIG } } }) });
+    sc = scr(c, { id: 101, title: 'Фильм 1', source: 'tmdb' });
+    sc.q('bs-chr__map')[0].offsetWidth = 1800;
+    c$(sc.q('bs-chr__node')[0]).trigger('hover:focus');
+    const withImg = sc.q('bs-chr__node').filter(e => e.children[0].children.some(k => ccls(k).indexOf('bs-chr__img') >= 0)).map(e => +e.getAttribute('data-id') - 101);
+    t('QA 2.4.17 B: кадры у всех видимых колонок (1800 px — 10 колонок по 16 px·11.8) и ещё двух, дальних — нет',
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].every(i => withImg.indexOf(i) >= 0) && withImg.indexOf(20) < 0 && Math.max.apply(null, withImg) <= 12);
+    // сборщик индекса (tools/chrono_build.py): 7-е поле и один фильм — в одной франшизе (self-test, если есть python)
+    {
+        const cp = require('child_process');
+        let r = null;
+        for (const py of ['python3', 'python']) { r = cp.spawnSync(py, [path.join(SRC, '..', 'tools', 'chrono_build.py'), '--self-test'], { encoding: 'utf8' }); if (!r.error && r.status !== 9009) break; }
+        if (r && !r.error && r.status !== 9009) t('ревью 2.4.17 #2/#6: chrono_build.py --self-test (оригинальное название, фильм — в одной франшизе)', r.status === 0 && /self-test ok/.test(r.stdout));
+        else console.log('  (python нет — self-test chrono_build.py пропущен)');
+    }
 
     // 11. Тексты TMDB / Wikidata — только textContent: innerHTML только для своего значка и очистки; без blur
     const SRCC = fs.readFileSync(path.join(SRC, 'bschrono.js'), 'utf8');
