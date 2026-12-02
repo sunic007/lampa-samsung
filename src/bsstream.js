@@ -1166,6 +1166,8 @@ var BSStream = (function () {
                 r.onend = fin;
                 r.start();
                 if (vLabel) vLabel.textContent = 'Говорите…';
+                // запасной таймер: некоторые движки так и не присылают onend — кнопка не должна застрять на «Говорите…»
+                setTimeout(function () { if (done) return; try { r.stop(); } catch (x) {} setTimeout(fin, 1500); }, 12000);
             } catch (e) { log('голос', e && e.message); err = 'error'; fin(); }
         }
         function refresh() {

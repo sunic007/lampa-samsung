@@ -6272,6 +6272,8 @@ async function serviceTests() {
     t('N5 голос: ничего не услышали — кнопка снова «Сказать голосом» и короткая подсказка', vText() === 'Сказать голосом' && /не расслышали/i.test(noty.slice(-1)[0] || ''));
     s.$(voiceB).trigger('hover:enter'); recog.onerror({ error: 'not-allowed' }); recog.onend();
     t('N5 голос: нет доступа к микрофону — так и сказали', /микрофон/i.test(noty.slice(-1)[0] || '') && vText() === 'Сказать голосом');
+    s.$(voiceB).trigger('hover:enter'); recog.stop = () => { recog.stopped = true; }; s.flush(); s.flush();
+    t('N5 голос: движок так и не прислал onend — кнопка не застревает на «Говорите…»', recog.stopped === true && vText() === 'Сказать голосом');
     const wide4 = [...S4.querySelectorAll('.bs-ss__row .bs-ss__key')], numKey = wide4[3], abcKey = wide4[2];
     s.$(numKey).trigger('hover:enter');
     t('N6 цифры: на клавише раскладки — путь обратно «АБВ», «ABC» — на английские', numKey.textContent === 'АБВ' && abcKey.textContent === 'ABC' && S4.querySelector('.bs-ss__keys .bs-ss__key').textContent === '1');
