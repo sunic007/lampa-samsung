@@ -6200,6 +6200,14 @@ async function serviceTests() {
     } catch (x) { thrown = x; }
     t('стрим: без API ядра — без исключений' + (thrown ? ' (' + thrown.message + ')' : ''), !thrown);
 
+    // ревью 2.4.19 №5: отзыв CUB — текст без разметки; разметку не разбираем браузером (<img onerror> выполнился бы)
+    {
+        const P = mkStream({ net }).M._plainText, SRCS = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
+        t('отзывы: разметка убрана, сущности раскрыты, onerror не попадает в текст',
+            typeof P === 'function' && P('<img src=x onerror="alert(1)">Хорошо&nbsp;&amp; <b>ок</b> &lt;3 &quot;да&quot; &#39;x&#39; &#1092;') === 'Хорошо & ок <3 "да" \'x\' ф' &&
+            P(null) === '' && P('<p>a</p><p>b</p>') === 'a b');
+        t('отзывы: без $(…).html(текст) — чужой HTML в DOM не разбираем', !/\$\('<div>'\)\.html\(/.test(SRCS));
+    }
     // 4. Полоса: «Ещё», раскрытие по Controller, шапки на главной нет
     // Пульт на заглушке ядра (ActivitySlide.start: невидимый 'content', работает только «влево»): окно, закрывшееся после
     // «Назад» (загрузка, реклама перед видео), вернуло пульт туда — экран снова берёт пульт через activity.toggle() ядра

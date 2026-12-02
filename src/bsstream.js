@@ -1515,6 +1515,19 @@ var BSStream = (function () {
     }
     function names(list, max) { return (isArr(list) ? list : []).map(function (x) { return x && x.name; }).filter(Boolean).slice(0, max || 5).join(', '); }
     /** Окно открыто: DOM из данных карточки. Фото актёров и постеры коллекции — фоном плиток, только сейчас. */
+    /** Текст без разметки (отзывы CUB): теги — строкой, без разбора в DOM (чужой <img onerror> не выполнится), основные
+     *  сущности раскрываем, пробелы схлопываем. */
+    var ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+    function plainText(s) {
+        return String(s == null ? '' : s).replace(/<[^>]*>?/g, ' ').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, function (all, e) {
+            if (e.charAt(0) === '#') {
+                var n = e.charAt(1) === 'x' || e.charAt(1) === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+                return n > 0 && n < 65536 ? String.fromCharCode(n) : '';
+            }
+            var k = e.toLowerCase();
+            return ENT.hasOwnProperty(k) ? ENT[k] : all;
+        }).replace(/[\s\u00a0]+/g, ' ').replace(/^ | $/g, '');
+    }
     function moreBuild(d, m, done) {
         var box = div('bs-sfm__body'), tv = isTv(m), facts = [];
         var sec = function (title) { var s = div('bs-sfm__sec', box); if (title) div('bs-sfm__h', s, title); return s; };
@@ -1576,7 +1589,7 @@ var BSStream = (function () {
         }
         var rev = d.discuss && isArr(d.discuss.result) ? d.discuss.result.slice(0, MORE_REV) : [], rs = null;
         rev.forEach(function (r) {
-            var t = $.trim($('<div>').html(String((r && (r.text || r.comment)) || '')).text());   // как у ядра: текст бывает с разметкой
+            var t = plainText(r && (r.text || r.comment));   // текст бывает с разметкой — убираем строкой, не через DOM
             if (!t) return;
             if (!rs) rs = sec('Отзывы');
             var b = blk(rs, 'bs-sfm__rev', t.length > 700 ? t.slice(0, 700) + '…' : t);
@@ -2659,7 +2672,7 @@ var BSStream = (function () {
 
     return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
-        _contCards: contCards, _pickLogo: pickLogo, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
+        _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();
