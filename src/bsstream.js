@@ -1232,9 +1232,9 @@ var BSStream = (function () {
     function plugRows(body, link) {
         var items = (link && isArr(link.items)) ? link.items : [], own = [];
         items.forEach(function (it) { try { if (fn(it, 'render')) own.push($(it.render())[0]); } catch (x) {} });
-        var start = body.find('.full-start-new').first()[0], sb = start ? $(start).parent() : null;
-        if (!sb || !sb.length) return;
-        sb.children().each(function () {
+        var start = body.find('.full-start-new').first()[0], sb = start && start.parentNode;
+        if (!sb) return;
+        $(sb).children().each(function () {
             if (this === start || own.indexOf(this) >= 0 || $(this).find('.full-start-new').length) return;
             $(this).addClass('bs-sf-x');
         });
