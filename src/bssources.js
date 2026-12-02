@@ -534,8 +534,27 @@ var BSSources = (function () {
     var cancelled = { id: 0, at: 0 };
     /** «Назад» на заставке был только что для этого фильма — экран источника, открывшийся позже, сам не включает. */
     function wasCancelled(id) { return !!id && cancelled.id == id && Date.now() - cancelled.at < 20000; }
+    /** После «Назад» на заставке ссылка, запрошенная до отмены, ещё приходит — источник зовёт Player.play, ядро показывает
+     *  рекламу (её «Назад» ничего не делает) и плеер поверх карточки или поиска: пульт «не работает» (владелец 2026-12-02).
+     *  Такой запуск не пропускаем (bsfix.js hookPlay), пока человек сам не нажал ОК или мышью: это уже его выбор. */
+    function blockLate() {
+        cancelled.block = true;
+        var off = function (e) {
+            if (e && e.type === 'keydown' && (e.keyCode || e.which) !== 13) return;
+            cancelled.block = false;
+            window.removeEventListener('keydown', off, true);
+            window.removeEventListener('click', off, true);
+        };
+        window.addEventListener('keydown', off, true);
+        window.addEventListener('click', off, true);
+    }
+    /** Запуск видео — запоздалый, после отмены «Назад» (заставки нет, экрана источника на экране нет, ОК не нажимали). */
+    function stalePlay() {
+        if (!cancelled.block || veil || Date.now() - cancelled.at > 60000) return false;
+        try { return !compOwner(Lampa.Activity.active().component); } catch (e) { return false; }
+    }
     function veilCancel() {
-        try { cancelled = { id: veil && veil.card ? veil.card.id : 0, at: Date.now() }; } catch (e) {}
+        try { cancelled = { id: veil && veil.card ? veil.card.id : 0, at: Date.now() }; blockLate(); } catch (e) {}
         veilOff();
         search = null;
         // заставка проглотила «Назад», отмена «Загрузки» Lampa не сработала — слой убираем сами, иначе висит над карточкой
@@ -544,6 +563,8 @@ var BSSources = (function () {
         setTimeout(function () { try { if (compOwner(Lampa.Activity.active().component)) Lampa.Activity.backward(); } catch (e) {} }, 300);
     }
     function onPlayer(type) {
+        // запуск в обход перехвата Player.play (чужой плагин заменил обёртку) — всё равно не даём плееру остаться
+        if (type === 'start' && stalePlay()) { log('запоздалый запуск после отмены — закрываю плеер'); setTimeout(function () { try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} }, 0); return; }
         if (!veil) return;
         if (type === 'start') {
             veil.playing = true; veil.firstAt = 0; clearTimeout(veil.step);
@@ -728,6 +749,6 @@ var BSSources = (function () {
     return { start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, step: veilStep, veilOn: veilOn, veilOff: veilOff, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
+        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, step: veilStep, veilOn: veilOn, veilOff: veilOff, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();

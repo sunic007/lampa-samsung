@@ -92,7 +92,7 @@ var BSStream = (function () {
 
     var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };   // экраны без шапки Lampa (как у Netflix); bs_chrono — «Хронология»
     var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null, imgFollow: null,
-        rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, home: false, menuFollow: null, headFollow: null };
+        rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, stuckT: 0, home: false, menuFollow: null, headFollow: null };
 
     /* ---------- что нужно от ядра ---------- */
 
@@ -183,6 +183,7 @@ var BSStream = (function () {
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
         S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = null;
         clearTimeout(S.railT);
+        clearTimeout(S.stuckT);
         var was = S.on;
         S.on = false;
         removeRows();
@@ -223,6 +224,7 @@ var BSStream = (function () {
         like: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3v3h5c1 0 2 1 2 2l-2 7c0 1-1 2-2 2H7"/></svg>',
         film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>',
         eps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+        clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
         mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>'
     };
     // порядок полосы: [data-action, свой пункт: название, значок, действие]
@@ -324,9 +326,33 @@ var BSStream = (function () {
             return;
         }
         if (name !== 'menu') bodyClass('bs-stream-all', false);
+        if (name === 'content') stuckCheck();
         if (name === 'full_start') restoreFull();
         if (LIVE[name] && name !== 'menu') S.live = name;
         S.prev = name;
+    }
+    /** Пульт на заглушке ядра: ActivitySlide.start ставит невидимый 'content' без кнопок (работает только «влево» — в меню)
+     *  до того, как экран возьмёт пульт. Окно, закрывшееся уже после «Назад» (загрузка ссылки, реклама перед видео),
+     *  возвращает пульт в 'content' — а это снова заглушка: на карточке и в поиске пульт «не работает» (владелец
+     *  2026-12-02). Осталось так через 0,6 с — механизм ядра (как Status.onComplite): activity.toggle(), экран снова берёт
+     *  пульт. Только наши экраны и экраны Lampa в виде «Стрима»; не чаще раза в 3 с на экран; при загрузке — нет. */
+    var RESUME = { main: 1, full: 1, category: 1, category_full: 1, favorite: 1, bs_continue: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };
+    function stuckCheck() {
+        var C = Lampa.Controller, en = C.enabled(), ctrl = en && en.controller;
+        if (!ctrl || !ctrl.invisible) return;
+        clearTimeout(S.stuckT);
+        S.stuckT = setTimeout(function () {
+            try {
+                var a = Lampa.Activity.active(), act = a && a.activity;
+                if (!S.on || C.enabled().controller !== ctrl || !act || !RESUME[a.component] || !act.is_started || !fn(act, 'toggle')) return;
+                if (act.bsResumeAt && Date.now() - act.bsResumeAt < 3000) return;
+                if ($(act.render()).hasClass('activity--load') || $('body').hasClass('settings--open')) return;
+                try { if (Lampa.Player.opened()) return; } catch (x) {}
+                act.bsResumeAt = Date.now();
+                log('пульт на заглушке — экран снова берёт пульт:', a.component);
+                act.toggle();
+            } catch (x) { log('пульт:', x && x.message); }
+        }, 600);
     }
     /** Вернулись на карточку («Трейлер», «Эпизоды» → Назад): ядро помнит только свои кнопки — фокус на нашу, нажатую. */
     function restoreFull() {
@@ -1381,11 +1407,59 @@ var BSStream = (function () {
     /* ---------- «Поиск»: клавиатура слева, результаты справа ---------- */
 
     var Q_MAX = 100, VOICE = 'Сказать голосом';
+    // Раскладка — как на обычной клавиатуре (ЙЦУКЕН / QWERTY, владелец 2026-12-02): человек сразу знает, где буква.
+    // Samsung TV: экранная клавиатура в раскладках QWERTY и ABC — https://developer.samsung.com/tv/design/text-input/ ;
+    // в сравнении ТВ-клавиатур у QWERTY Samsung лучшая оценка, пробел и «стереть» — крупные клавиши отдельно (мнение одного
+    // автора) — https://ediblecode.com/blog/tv-keyboards/ . Ряды — строки; «Ё» в конце нижнего ряда.
     var KEYS = {
-        ru: 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя-'.split(''),
-        en: 'abcdefghijklmnopqrstuvwxyz-'.split(''),
-        num: '1234567890:-'.split('')
+        ru: ['йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбюё-'],
+        en: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm-'],
+        num: ['1234567890', ':-.,!?']
     };
+    var KB_KEY = 'bs_stream_kb';      // последняя раскладка букв: ru / en
+
+    /* ---------- недавние запросы ---------- */
+    // До набора — недавние запросы (Apple HIG, tvOS search fields: показывать недавние и популярные до ввода —
+    // https://developer.apple.com/design/human-interface-guidelines/search-fields ; Android TV: при фокусе — история).
+    // Хранятся там же, где история поиска Lampa ('search_history': массив строк, новые в конце, синхронизация CUB) —
+    // одна история и в поиске Lampa, и в «Стриме». Без повторов (без учёта регистра), не больше 10.
+    var RECENT_KEY = 'search_history', RECENT_MAX = 10;
+    function recentRaw() {
+        var v = null;
+        try { v = Lampa.Storage.get(RECENT_KEY, '[]'); } catch (e) { try { v = JSON.parse(lsGet(RECENT_KEY) || '[]'); } catch (x) { v = []; } }
+        return isArr(v) ? v : [];
+    }
+    function recentSave(list) {
+        try { Lampa.Storage.set(RECENT_KEY, list); } catch (e) { lsSet(RECENT_KEY, JSON.stringify(list)); }
+    }
+    /** Недавние: новые первыми, без повторов, не больше 10. */
+    function recentList() {
+        var raw = recentRaw(), out = [], seen = {}, i, v, k;
+        for (i = raw.length - 1; i >= 0 && out.length < RECENT_MAX; i--) {
+            v = String(raw[i] == null ? '' : raw[i]).replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
+            k = v.toLowerCase();
+            if (v && !seen[k]) { seen[k] = 1; out.push(v); }
+        }
+        return out;
+    }
+    /** Запомнить запрос: в конец, прежние такие же (без учёта регистра) — убрать; в хранилище — не больше 50 (у ядра 15 на экране). */
+    function recentAdd(q) {
+        q = String(q || '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
+        if (q.replace(/\s/g, '').length < 2) return;
+        var raw = recentRaw(), out = [], k = q.toLowerCase(), i;
+        for (i = 0; i < raw.length; i++) if (String(raw[i]).replace(/\s+/g, ' ').replace(/^\s|\s$/g, '').toLowerCase() !== k) out.push(raw[i]);
+        out.push(q);
+        recentSave(out.slice(-50));
+    }
+    function recentClear() {
+        var raw = recentRaw();
+        recentSave([]);
+        try { for (var i = 0; i < raw.length; i++) Lampa.Storage.remove(RECENT_KEY, raw[i]); } catch (e) {}   // как ядро: удаление уходит в синхронизацию
+    }
+    /** Родительский контроль Lampa включён (или детский профиль) — недавние запросы не показываем. */
+    function parental() {
+        try { var P = Lampa.ParentalControl; return !!(P && fn(P, 'enabled') && P.enabled()); } catch (e) { return false; }
+    }
     function voiceOk() {
         try { if (window.BSDevice && fn(BSDevice, 'voice')) return !!BSDevice.voice(); } catch (e) {}
         return false;
@@ -1396,7 +1470,7 @@ var BSStream = (function () {
             var out = [];
             ['movie', 'tv'].forEach(function (k) { if (r && r[k] && isArr(r[k].results)) r[k].results.forEach(function (c) { if (c && c.id && (c.title || c.name)) { if (!c.source) c.source = 'tmdb'; out.push(c); } }); });
             out.sort(function (a, b) { return (+b.popularity || 0) - (+a.popularity || 0); });
-            cb(out.slice(0, 16));
+            cb(out.slice(0, 12));                    // 4 ряда по 3 — без прокрутки (Apple HIG, поиск на tvOS: не длинные списки)
         };
         try {
             if (A && fn(A, 'search')) return A.search({ query: q }, fin);
@@ -1406,7 +1480,7 @@ var BSStream = (function () {
 
     function SearchScreen(object) {
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
-        var q = '', layout = 'ru', letters = 'ru', fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
+        var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
         this.create = function () {
             try { build(); } catch (e) { log('поиск:', e && e.message); }
             return this.render();
@@ -1417,31 +1491,37 @@ var BSStream = (function () {
             qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
             grid = div('bs-ss__keys', kb);
             row = div('bs-ss__row', kb);
-            key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); });
-            key(row, 'Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); });
-            self.abc = key(row, 'ABC', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; keys(); });
-            self.num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); });
+            key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); }, 'space');
+            key(row, '⌫ Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); }, 'del');
+            key(row, 'Очистить', 'bs-ss__key--wide', function () { if (q) { q = ''; changed(); } }, 'clear');
+            self.abc = key(row, 'EN', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; lsSet(KB_KEY, letters); keys(); }, 'lang');
+            self.num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); }, 'num');
             if (voiceOk()) {
                 var v = key(kb, '', 'bs-ss__voice', voice);
                 v.innerHTML = ICONS.mic;
                 vLabel = span(v, VOICE);
             }
+            rec = div('bs-ss__recent', res);
             rTitle = div('bs-ss__title', res, 'Популярное сегодня');
             rGrid = div('bs-ss__grid', res);
             chips = div('bs-ss__chips', res);
             keys();
             changed(true);
         }
-        function key(box, text, cls, act) {
+        function key(box, text, cls, act, name) {
             var b = div('bs-ss__key selector ' + (cls || ''), box, text);
+            if (name) b.setAttribute('data-act', name);
             $(b).on('hover:enter', function () { act(b); }).on('hover:focus', function () { last = lastKey = b; });
             return b;
         }
         function keys() {
             grid.innerHTML = '';
-            KEYS[layout].forEach(function (c) { key(grid, c, '', function () { type(c); }); });
-            // на клавише — куда она переключит: «ABC» / «АБВ»; в цифрах «123» — путь обратно к буквам
-            self.abc.textContent = letters === 'en' ? 'АБВ' : 'ABC';
+            KEYS[layout].forEach(function (r) {
+                var rw = div('bs-ss__krow', grid);
+                r.split('').forEach(function (c) { key(rw, c, '', function () { type(c); }); });
+            });
+            // на клавише — куда она переключит: «EN» / «RU»; в цифрах «123» — путь обратно к буквам
+            self.abc.textContent = letters === 'en' ? 'RU' : 'EN';
             self.num.textContent = layout === 'num' ? (letters === 'en' ? 'ABC' : 'АБВ') : '123';
             refresh();
         }
@@ -1459,13 +1539,32 @@ var BSStream = (function () {
             $(qEl).toggleClass('bs-ss__q--empty', !q);
             try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
             clearTimeout(timer);
+            if (q && rec.firstChild) { if (recs().indexOf(last) >= 0) last = alive(lastKey); rec.innerHTML = ''; }   // набираем — недавние убрать
             if (first || q.replace(/\s/g, '').length < 2) return popular();
             timer = setTimeout(find, 500);
         }
         function popular() {
-            var my = ++seq;
+            var my = ++seq, n = recent();
             rTitle.textContent = 'Популярное сегодня';
-            hot(function (r) { if (my === seq && !dead) tiles(r.slice(0, 12)); });
+            hot(function (r) { if (my === seq && !dead) tiles(r.slice(0, n ? 6 : 12)); });   // с недавними — 2 ряда, без прокрутки
+        }
+        /** «Недавние запросы» (пустой запрос): значок часов, ОК — запрос в поле и поиск; в конце — «Очистить историю». */
+        function recent() {
+            var was = recs().indexOf(last) >= 0, list = !q && !parental() ? recentList() : [];
+            rec.innerHTML = '';
+            if (!list.length) { if (was) last = alive(lastKey); return 0; }
+            div('bs-ss__title', rec, 'Недавние запросы');
+            var box = div('bs-ss__rqs', rec);
+            list.forEach(function (v) {
+                var b = div('bs-ss__rq selector', box);
+                b.innerHTML = ICONS.clock;
+                span(b, v);
+                $(b).on('hover:enter', function () { q = v.slice(0, Q_MAX); changed(); clearTimeout(timer); find(); }).on('hover:focus', function () { last = lastRes = b; });
+            });
+            var c = div('bs-ss__rq bs-ss__rq--clear selector', box, 'Очистить историю');
+            $(c).on('hover:enter', function () { recentClear(); last = lastRes = null; recent(); popular(); last = alive(lastKey); refresh(); }).on('hover:focus', function () { last = lastRes = c; });
+            if (was) last = lastRes = sel(box)[0];
+            return list.length;
         }
         function find() {
             var my = ++seq, text = q;
@@ -1474,6 +1573,8 @@ var BSStream = (function () {
                 if (my !== seq || dead) return;
                 rTitle.textContent = r.length ? 'Лучшие результаты' : 'Ничего не нашли по «' + text + '»';
                 tiles(r);
+                clearTimeout(keepT);                       // пробыли на результатах 2 с — запрос в «Недавние» (не каждую букву)
+                if (r.length) keepT = setTimeout(function () { if (!dead && q === text) recentAdd(text); }, 2000);
             });
         }
         function tiles(list) {
@@ -1484,7 +1585,7 @@ var BSStream = (function () {
                 var t = div('bs-ss__tile selector', rGrid), pic = c.backdrop_path ? img(c.backdrop_path, 'w300') : c.poster_path ? img(c.poster_path, 'w300') : '';
                 if (pic) t.style.backgroundImage = 'url("' + pic + '")';
                 div('bs-ss__name', t, c.title || c.name || '');
-                $(t).on('hover:enter', function () { openFull(c); }).on('hover:focus', function () { last = lastRes = t; });
+                $(t).on('hover:enter', function () { if (q) recentAdd(q); openFull(c); }).on('hover:focus', function () { last = lastRes = t; });
             });
             chips.innerHTML = '';
             chip();
@@ -1545,36 +1646,61 @@ var BSStream = (function () {
             for (i = 0; box && i < box.children.length; i++) { c = box.children[i]; if (/(^|\s)selector(\s|$)/.test(c.className || '')) out.push(c); }
             return out;
         }
-        function toRes() { return alive(lastRes) || sel(rGrid)[0] || sel(chips)[0] || null; }
-        function toKb() { return alive(lastKey) || sel(grid)[0] || null; }
-        /** Пульт: клавиши — по рядам и столбцам (6 в ряд), с края — в результаты (4 в ряд) и обратно, вниз из результатов —
-         *  «Во всех источниках». Navigator по координатам оставлял мёртвые места (с «ы» вниз, с голоса, без результатов). */
+        function recs() { var b = rec && rec.lastChild; return b && /bs-ss__rqs/.test(b.className || '') ? sel(b) : []; }
+        function toRes() { return alive(lastRes) || recs()[0] || sel(rGrid)[0] || sel(chips)[0] || null; }
+        /** Строки недавних (перенос по ширине): соседняя строка по вертикали, ближайшая по горизонтали. */
+        function recLine(list, el, d) {
+            var y = el.offsetTop, ys = [], i, line = [];
+            for (i = 0; i < list.length; i++) if (ys.indexOf(list[i].offsetTop) < 0) ys.push(list[i].offsetTop);
+            ys.sort(function (a, b) { return a - b; });
+            var k = ys.indexOf(y) + d;
+            if (k < 0 || k >= ys.length) return null;
+            for (i = 0; i < list.length; i++) if (list[i].offsetTop === ys[k]) line.push(list[i]);
+            return nearest(line, el);
+        }
+        function toKb() { return alive(lastKey) || $(grid).find('.bs-ss__key')[0] || null; }
+        function kbRows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(sel(grid.children[i])); return out; }
+        /** Клавиша ряда, ближайшая по горизонтали (ряды сдвинуты, как на клавиатуре): вверх/вниз — тот же столбец. */
+        function nearest(list, el) {
+            var best = list[0] || null, d = 1e9, x = el.offsetLeft + el.offsetWidth / 2, i, c, dx;
+            for (i = 0; i < list.length; i++) { c = list[i]; dx = Math.abs(c.offsetLeft + c.offsetWidth / 2 - x); if (dx < d) { d = dx; best = c; } }
+            return best;
+        }
+        var RC = 3;                                     // плиток результатов в ряд
+        /** Пульт: клавиши — по рядам (вверх/вниз — ближайший столбец), с края — в результаты (3 в ряд) и обратно, вниз из
+         *  результатов — «Во всех источниках». Navigator по координатам оставлял мёртвые места. */
         function move(dir) {
-            var el = alive(last), keys = sel(grid), wide = sel(row), tl = sel(rGrid), ch = sel(chips), v = $(kb).find('.bs-ss__voice')[0] || null;
-            var i = keys.indexOf(el), j = wide.indexOf(el), t = tl.indexOf(el), n = keys.length, m = tl.length, to = null, menu = false, col;
-            if (i >= 0) {
-                col = i % 6;
-                if (dir === 'left') { if (col) to = keys[i - 1]; else menu = true; }
-                else if (dir === 'right') to = col < 5 && i + 1 < n ? keys[i + 1] : toRes();
-                else if (dir === 'up') to = i >= 6 ? keys[i - 6] : null;
-                else to = i + 6 < n ? keys[i + 6] : Math.floor(i / 6) < Math.floor((n - 1) / 6) ? keys[n - 1] : wide[Math.min(wide.length - 1, Math.floor(col * wide.length / 6))];
+            var el = alive(last), rows = kbRows(), wide = sel(row), tl = sel(rGrid), ch = sel(chips), v = $(kb).find('.bs-ss__voice')[0] || null;
+            var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw, rq = recs(), h = rq.indexOf(el);
+            for (r = 0; el && r < rows.length && ri < 0; r++) { ci = rows[r].indexOf(el); if (ci >= 0) ri = r; }
+            if (ri >= 0) {
+                rw = rows[ri];
+                if (dir === 'left') { if (ci) to = rw[ci - 1]; else menu = true; }
+                else if (dir === 'right') to = ci + 1 < rw.length ? rw[ci + 1] : toRes();
+                else if (dir === 'up') to = ri ? nearest(rows[ri - 1], el) : null;
+                else to = ri + 1 < rows.length ? nearest(rows[ri + 1], el) : nearest(wide, el);
             } else if (j >= 0) {
                 if (dir === 'left') { if (j) to = wide[j - 1]; else menu = true; }
                 else if (dir === 'right') to = j + 1 < wide.length ? wide[j + 1] : toRes();
-                else if (dir === 'up') to = keys[Math.min(n - 1, Math.floor((n - 1) / 6) * 6 + Math.round(j * 6 / wide.length))];
+                else if (dir === 'up') to = rows.length ? nearest(rows[rows.length - 1], el) : null;
                 else to = v;
             } else if (el && el === v) {
                 if (dir === 'left') menu = true;
                 else if (dir === 'right') to = toRes();
                 else if (dir === 'up') to = wide[0] || null;
+            } else if (h >= 0) {
+                if (dir === 'left') to = h ? rq[h - 1] : toKb();
+                else if (dir === 'right') to = rq[h + 1] || null;
+                else if (dir === 'up') to = recLine(rq, el, -1);
+                else to = recLine(rq, el, 1) || tl[0] || ch[0] || null;
             } else if (t >= 0) {
-                if (dir === 'left') to = t % 4 ? tl[t - 1] : toKb();
-                else if (dir === 'right') to = t % 4 < 3 && t + 1 < m ? tl[t + 1] : null;
-                else if (dir === 'up') to = t >= 4 ? tl[t - 4] : null;
-                else to = t + 4 < m ? tl[t + 4] : Math.floor(t / 4) < Math.floor((m - 1) / 4) ? tl[m - 1] : ch[0] || null;
+                if (dir === 'left') to = t % RC ? tl[t - 1] : toKb();
+                else if (dir === 'right') to = t % RC < RC - 1 && t + 1 < m ? tl[t + 1] : null;
+                else if (dir === 'up') to = t >= RC ? tl[t - RC] : rq.length ? nearest(rq, el) : null;
+                else to = t + RC < m ? tl[t + RC] : Math.floor(t / RC) < Math.floor((m - 1) / RC) ? tl[m - 1] : ch[0] || null;
             } else if (el && ch.indexOf(el) >= 0) {
                 if (dir === 'left') to = toKb();
-                else if (dir === 'up') to = m ? tl[Math.floor((m - 1) / 4) * 4] : null;
+                else if (dir === 'up') to = m ? tl[Math.floor((m - 1) / RC) * RC] : null;
             } else {
                 if (Navigator.canmove(dir)) Navigator.move(dir); else if (dir === 'left') Lampa.Controller.toggle('menu');
                 return;
@@ -1598,19 +1724,36 @@ var BSStream = (function () {
                 back: function () { Lampa.Activity.backward(); }
             });
             C.toggle('content');
+            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); }
         };
-        this.pause = function () {};
-        this.stop = function () {};
+        /** Обычная клавиатура (браузер, MSX на ПК): буквы, цифры и пробел — сразу в запрос. Стрелки, OK и «Назад» — пульт
+         *  ядра Lampa (коды «Назад» на разных ТВ разные — их не трогаем). */
+        var kbOn = false;
+        function onKey(e) {
+            var k = e && e.key;
+            if (dead || typeof k !== 'string' || k.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return;
+            try { if (Lampa.Controller.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return; } catch (x) { return; }
+            if (k === ' ' && !q) return;
+            if (e.preventDefault) e.preventDefault();
+            if (e.stopPropagation) e.stopPropagation();      // буква — в запрос, не в сочетания клавиш ядра
+            type(k.toLowerCase());
+        }
+        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); } }
+        this.pause = function () { kbOff(); };
+        this.stop = function () { kbOff(); };
         this.render = function (js) { return js ? html : $(html); };
         this.destroy = function () {
             dead = true;
+            kbOff();
             clearTimeout(timer);
             clearTimeout(vTimer);
+            clearTimeout(keepT);
             if (recog) { try { recog.abort(); } catch (e) {} recog = null; }     // ушли из поиска — микрофон не слушает дальше
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         this._type = function (s) { for (var i = 0; i < s.length; i++) type(s.charAt(i)); };
         this._query = function () { return q; };
+        this._recent = function () { return recs().map(function (b) { return b.textContent; }); };
     }
 
     /* ---------- настройки ---------- */
@@ -1869,29 +2012,41 @@ var BSStream = (function () {
 
             /* поиск */
             '.bs-ss{' + flex + ';height:100%;color:#fff;background:#000;padding:2.6em 0 0 2.4em;box-sizing:border-box}',
-            '.bs-ss__kb{width:20em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2.4em}',
+            '.bs-ss__kb{position:relative;width:31em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2em}',
             '.bs-ss__label{color:#A3A3A3;font-size:.95em;margin-bottom:.6em}',
             '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:#1A1A1A;border-bottom:.18em solid ' + A + ';font-size:1.3em;font-weight:600;margin-bottom:.8em}',
             '.bs-ss__qt{height:100%;overflow:hidden;white-space:nowrap}',
             '.bs-ss__q--empty .bs-ss__qt:before{content:"Начните вводить";color:#6D6D6D;font-weight:400}',
-            '.bs-ss__keys{overflow:hidden}',
-            '.bs-ss__key{float:left;width:15.4%;margin:0 1.5% 1.5% 0;height:2.3em;line-height:2.3em;text-align:center;border-radius:.25em;background:#262626;font-size:1.1em;font-weight:600;box-sizing:border-box}',
-            '.bs-ss__keys .bs-ss__key:nth-child(6n){margin-right:0}',
-            '.bs-ss__row{overflow:hidden;margin-top:.3em}',
-            '.bs-ss__key--wide{width:23.8%;font-size:.95em}',
-            '.bs-ss__row .bs-ss__key--wide:nth-child(4n){margin-right:0}',
-            '.bs-ss__key.focus{background:#fff;color:#000}',
+            // ряды как на клавиатуре: клавиши одной ширины, 2-й и 3-й ряд сдвинуты; крупные буквы — читаются с 3 м;
+            // фокус — белая клавиша, чуть крупнее (только transform)
+            '.bs-ss__krow{white-space:nowrap;margin-bottom:.45em}',
+            '.bs-ss__krow:nth-child(2){padding-left:4.1%}',
+            '.bs-ss__krow:nth-child(3){padding-left:8.2%}',
+            '.bs-ss__key{display:inline-block;vertical-align:top;width:7.6%;margin-right:.7%;height:2.2em;line-height:2.2em;text-align:center;border-radius:.25em;background:#262626;font-size:1.3em;font-weight:700;box-sizing:border-box;' + tr('transition', 'transform .1s') + '}',
+            '.bs-ss__row{white-space:nowrap;margin-top:.5em}',
+            '.bs-ss__key--wide{width:19.2%;margin-right:1%;font-size:.95em;font-weight:600}',
+            '.bs-ss__row .bs-ss__key--wide:last-child{margin-right:0}',
+            '.bs-ss__key.focus{background:#fff;color:#000;' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-ss__row .bs-ss__key.focus{' + tr('transform', 'scale(1.05)') + '}',
             '.bs-ss__voice{float:none;width:auto;' + row + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-top:.8em;height:2.6em}',
             '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',
             '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:2.4em}',
             '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.8em}',
-            '.bs-ss__grid{overflow:hidden}',
-            '.bs-ss__tile{float:left;position:relative;width:23.5%;margin:0 2% 2% 0;padding-bottom:13.2%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
-            '.bs-ss__tile:nth-child(4n){margin-right:0}',
+            // без overflow:hidden: рамка фокуса плитки (scale 1.05 и тень) у края сетки не обрезается
+            '.bs-ss__grid:after{content:"";display:block;clear:both}',
+            '.bs-ss__tile{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
+            '.bs-ss__tile:nth-child(3n){margin-right:0}',
             '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
             '.bs-ss__name{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:.95em;' + clamp(2) + '}',
             '.bs-ss__tile.focus{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.05)') + '}',
             '.bs-ss__chips{margin-top:.6em}',
+            '.bs-ss__recent .bs-ss__title{margin-bottom:.5em}',
+            '.bs-ss__rqs{margin-bottom:1.2em}',
+            '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 .5em .5em 0;padding:.45em .9em;border-radius:2em;background:#262626;color:#fff;font-weight:600;white-space:nowrap;max-width:20em;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-ss__rq svg{width:1em;height:1em;vertical-align:-.12em;margin-right:.45em;color:#A3A3A3}',
+            '.bs-ss__rq--clear{background:transparent;color:#A3A3A3;box-shadow:inset 0 0 0 .1em #3A3A3A}',
+            '.bs-ss__rq.focus{background:#fff;color:#000}',
+            '.bs-ss__rq.focus svg{color:#000}',
             '.bs-ss__chip{display:inline-block;padding:.5em 1em;border-radius:2em;background:#262626;color:#fff;font-weight:600}',
             '.bs-ss__chip.focus{background:#fff;color:#000}',
 
@@ -1911,7 +2066,7 @@ var BSStream = (function () {
 
     return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
-        _contCards: contCards, _pickLogo: pickLogo, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle,
+        _contCards: contCards, _pickLogo: pickLogo, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();
