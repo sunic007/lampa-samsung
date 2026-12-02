@@ -2299,6 +2299,25 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     T._onConflict();
     t('split-brain: новый ТВ получил «занято» — не дёргает Telegram каждые 8 с', T._leaderStale() === false);
 }
+/* ---- bssources.js: запоздалый запуск после «Назад» снимает ОК пульта — все коды ОК ядра (ревью 2.4.19 №3) ---- */
+{
+    const ls = { getItem: () => null, setItem() {}, removeItem() {} };
+    const okFor = code => {
+        const lis = { keydown: [], click: [] };
+        const w = { localStorage: ls, addEventListener: (n, f) => lis[n].push(f), removeEventListener: (n, f) => { lis[n] = lis[n].filter(x => x !== f); } };
+        const Lampa = { Storage: { get: (k, d) => d === undefined ? '' : d, set() {} }, Utils: { protocol: () => 'http://', putScriptAsync() {} }, Noty: { show() {} },
+            Listener: { follow() {} }, Plugins: { get: () => [] }, Activity: { active: () => ({ component: 'full' }) } };
+        const ctx = { window: w, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, JSON, String, Object, Array, Date, setTimeout: () => 0, clearTimeout() {} };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        ctx.M._blockLate();
+        const before = ctx.M._lateBlocked();
+        lis.keydown.slice().forEach(f => f({ type: 'keydown', keyCode: code }));
+        return before && !ctx.M._lateBlocked();
+    };
+    t('запоздалый запуск: ОК пульта (13, 29443, 117, 65385, 65376) снимает запрет', [13, 29443, 117, 65385, 65376].every(okFor));
+    t('запоздалый запуск: другие кнопки (стрелки, Назад) запрет не снимают', ![37, 38, 40, 8, 10009, 461].some(okFor));
+}
 /* ---- bssources.js: источники на выбор, главная кнопка, ключи Skaz ---- */
 {
     const store = { account_email: "u@x" }, mem = {};   // вошёл в Skaz — Skaz главный по умолчанию

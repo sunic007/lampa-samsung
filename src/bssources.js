@@ -537,10 +537,12 @@ var BSSources = (function () {
     /** После «Назад» на заставке ссылка, запрошенная до отмены, ещё приходит — источник зовёт Player.play, ядро показывает
      *  рекламу (её «Назад» ничего не делает) и плеер поверх карточки или поиска: пульт «не работает» (владелец 2026-12-02).
      *  Такой запуск не пропускаем (bsfix.js hookPlay), пока человек сам не нажал ОК или мышью: это уже его выбор. */
+    /** Коды ОК пульта — как у ядра (Keypad isEnter + 65376 у клавиатуры Lampa): 13, 29443, 117, 65385, 65376. */
+    var OK_KEYS = { 13: 1, 29443: 1, 117: 1, 65385: 1, 65376: 1 };
     function blockLate() {
         cancelled.block = true;
         var off = function (e) {
-            if (e && e.type === 'keydown' && (e.keyCode || e.which) !== 13) return;
+            if (e && e.type === 'keydown' && !OK_KEYS[e.keyCode || e.which]) return;
             cancelled.block = false;
             window.removeEventListener('keydown', off, true);
             window.removeEventListener('click', off, true);
@@ -749,6 +751,6 @@ var BSSources = (function () {
     return { start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, step: veilStep, veilOn: veilOn, veilOff: veilOff, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
+        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, veilOn: veilOn, veilOff: veilOff, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();
