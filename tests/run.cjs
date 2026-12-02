@@ -6353,7 +6353,11 @@ async function serviceTests() {
         !/full-start-new__right\{max-width:54em/.test(css9) && /\.bs-sf \.full-descr__text\{display:none\}/.test(css9));
     t('ряды #10: название широкой карточки не заходит под рейтинг', /\.card--wide \.card__promo-title\{[^}]*padding-right:3\.3em/.test(css9));
     t('ряды #21: ряд обрезан по краю содержимого, а не под значками полосы', /\.items-line__body>\.scroll\{[^}]*clip-path:inset\(/.test(css9));
-    t('полоса #8: подписи не обрезаны, градиент плотный', /\.wrap__left>\.scroll\{width:22em\}/.test(css9) && /\.wrap__left:before\{[^}]*rgba\(0,0,0,\.9\) 40%/.test(css9));
+    // QA 2.4.17 C: правило Lampa «body.menu--always.menu--open:not(.light--version) .wrap__left > .scroll{width:15em}» той же силы,
+    // что и наше без :not — наше не действовало (полоса 15 em: «Продолжить просмотр» жирным — 116 + 363 px на 1920 — обрезан)
+    t('полоса #8: подписи не обрезаны (правило сильнее Lampa, ширина ≥ 22 em), градиент плотный',
+        +((css9.match(/body\.bs-stream\.menu--always\.menu--open:not\(\.light--version\) \.wrap__left>\.scroll\{width:([\d.]+)em\}/) || [])[1] || 0) >= 22 &&
+        /\.wrap__left:before\{[^}]*rgba\(0,0,0,\.9\) 40%/.test(css9));
     t('#19: на экранах без шапки фон Lampa не просвечивает в полосе', /body\.bs-stream-nohead \.background\{opacity:0\}/.test(css9));
     t('#7: адрес битой картинки Lampa не показываем — заглушка', /\.bs-sh \.card__img-broken\{display:none\}/.test(css9) && /\.bs-img-fail \.bs-ph\{display:block\}/.test(css9));
     t('эпизоды #14: текущий сезон отмечен полоской акцента; кадр серии виден и в фокусе', /\.bs-se__season--on\{[^}]*box-shadow:inset/.test(css9) && /\.bs-se__ep\.focus \.bs-se__thumb\{/.test(css9));
@@ -6415,6 +6419,12 @@ async function serviceTests() {
     t('N4 поиск: перешли в плитки до результатов — после результатов фокус на плитке (не на клавише «а»)', has(at4(), 'bs-ss__tile') && at4() === S4.querySelectorAll('.bs-ss__tile')[2]);
     R4.C.collectionFocus(S4.querySelector('.bs-ss__chip')); s4._type('2'); s.flush(); pend.splice(0).forEach(f => f());
     t('N4 поиск: фокус был на «Во всех источниках» — остаётся на нём после новых результатов', has(at4(), 'bs-ss__chip'));
+    // QA 2.4.17 E: дописали запрос — «Во всех источниках» сразу с новым запросом (пока ищем, не со старым «о»)
+    s4._type(' дом'); s.flush();
+    const chipNow = S4.querySelector('.bs-ss__chip').textContent, chipEl = S4.querySelector('.bs-ss__chip');
+    pend.splice(0).forEach(f => f());
+    t('QA 2.4.17 E: пока ищем — «Во всех источниках Lampa» уже с новым запросом, фокус на нём остаётся',
+        chipNow === 'Во всех источниках Lampa: «дюна2 дом»' && has(at4(), 'bs-ss__chip') && !!chipEl);
     const voiceB = S4.querySelector('.bs-ss__voice'), vText = () => voiceB.querySelector('span').textContent;
     s.$(voiceB).trigger('hover:enter');
     t('N5 голос: слушаем — на кнопке «Говорите…»', !!recog && recog.started && vText() === 'Говорите…');
