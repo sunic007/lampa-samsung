@@ -1144,6 +1144,23 @@ async function streamSearchBack(width) {
         else {
             o = rep.stuckFull = await stuck();
             if (!o.moved) fail(name + ' (d): карточка фильма — пульт остался на заглушке ядра, работает только «влево» (' + o.ctrl + ')');
+            // (e) «Смотреть» → «Назад» на заставке, плеер ещё не начал: ссылка, запрошенная до отмены, приходит позже — плеер
+            // (и реклама ядра перед ним, где «Назад» не работает) не открывается поверх карточки; пульт на кнопках карточки
+            const veil = await page.evaluate(() => { const b = document.querySelector('.activity--active .bs-watch'); if (b) Lampa.Controller.collectionFocus(b, b.parentNode); return !!b; });
+            if (!veil) report.warnings.push(name + ': на карточке нет «Смотреть» Sunic Apps — (e) не проверено');
+            else {
+                o = await key('Enter', 1500);
+                const on = await page.evaluate(() => !!document.querySelector('.bs-veil'));
+                o = await key('Backspace', 1500);
+                // запоздалый ответ источника — как его зовёт плагин
+                rep.lateBefore = await page.evaluate(() => ({ stale: !!(window.BSSources && BSSources.stalePlay && BSSources.stalePlay()), player: !!Lampa.Player.opened(), comp: Lampa.Activity.active().component, ctrl: Lampa.Controller.enabled().name }));
+                await page.evaluate(() => { try { Lampa.Player.play({ url: 'http://127.0.0.1:9/late.mp4', title: 'late' }); } catch (e) {} });
+                await page.waitForTimeout(6000);
+                o = rep.lateVeil = Object.assign(await st(), { veil: on, player: await page.evaluate(() => !!(Lampa.Player.opened && Lampa.Player.opened())), ad: await page.evaluate(() => !!document.querySelector('.ad-preroll')) });
+                if (!on) report.warnings.push(name + ': заставка «Смотреть» не появилась — (e) проверено без неё');
+                else if (o.player || o.ad || o.comp !== 'full' || o.ctrl !== 'full_start') fail(name + ' (e): «Назад» на заставке — потом всё равно открылись реклама/плеер или пульт не на карточке (' + JSON.stringify(o) + ')');
+                if (o.player) await key('Backspace', 1500);
+            }
         }
     } finally {
         await bctx.close();

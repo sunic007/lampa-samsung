@@ -225,6 +225,8 @@ var BSFix = (function () {
     function hookPlay() {
         wrapFn(Lampa.Player, 'play', '__bs', function (play, args) {
             var self = this;
+            // запоздалый запуск после «Назад» на заставке «Смотреть» (bssources.js) — не включаем
+            try { if (window.BSSources && BSSources.stalePlay && BSSources.stalePlay()) { log('play', 'запоздалый запуск после отмены — пропущен'); stopLoading(); return; } } catch (e) {}
             return affordable(args[0], function () { return play.apply(self, args); });
         }, 'play');
         // Плейлист: адрес серии бывает строкой (запуск сразу) или функцией, которая добудет его и вызовет колбэк.
