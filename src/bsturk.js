@@ -755,7 +755,7 @@ var BSTurk = (function () {
         var html = div('bs-tk bs-tk--grid layer--wheight'), head = div('bs-tk__ghead', html);
         var kick = div('bs-tk__kick', head, TITLE), title = div('bs-tk__gtitle', head), sub = div('bs-tk__gsub', head);
         var bar = div('bs-tk__fbar', html), wrap = div('bs-tk__gwrap', html), grid = div('bs-tk__grid', wrap), msg = div('bs-tk__msg', wrap);
-        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, dirty = true, gen = 0, away = false, added = [], stale = 0;
+        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, dirty = true, gen = 0, away = false, added = [], stale = 0, own = false;
         kick.setAttribute('aria-hidden', 'true');
 
         function chip(text, on, act) {
@@ -918,10 +918,12 @@ var BSTurk = (function () {
             // постеров ещё нет — фокус на фильтрах, но придут — встанет на первый постер (area не меняем)
             var on = area === 'grid' && !data.length && bars.length ? 'bar' : area;
             var t = on === 'bar' ? bars[bidx] : cells[idx], pre = !!(t && t.parentNode);
+            own = true;                                                // свой фокус: onFocus не меняет area
             if (pre) { collect(C); C.collectionFocus(t, html); }
             if (on === 'grid') { draw(); if (idx >= data.length - cols * 2) more(); }
             collect(C);
             if (!pre) { t = on === 'bar' ? bars[bidx] : cells[idx]; if (t) C.collectionFocus(t, html); }
+            own = false;
         }
         function move(dir) {
             if (area === 'grid' && !data.length) area = 'bar';
@@ -945,6 +947,7 @@ var BSTurk = (function () {
             else toHead();
         }
         function onFocus() {
+            if (own) return;
             var i = this.getAttribute('data-i'), b = this.getAttribute('data-b');
             if (i !== null && +i !== idx) { area = 'grid'; idx = +i; draw(); return; }
             if (b !== null) { area = 'bar'; bidx = +b; }
