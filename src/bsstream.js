@@ -1365,7 +1365,14 @@ var BSStream = (function () {
         var h = e.link && e.link.html, cont = h && fn(h, 'find') ? h.find('.full-start-new__buttons')[0] : null;
         if (!cont || !fn(cont.bsMore, 'call')) return;                  // не карточка «Стрима» (bsMore ставит buttons)
         var dots = $(cont).find('.button--options')[0], items = [];
-        var item = function (title, act) { items.push({ title: title, onSelect: function () { cont.bsPressed = dots || null; try { act(); } catch (x) { log('меню', x && x.message); } } }); };
+        // ядро после выбора пункта зовёт только его onSelect (Select уже закрыт, пульт ещё на меню): сначала пульт на карточку,
+        // потом действие; «⋯» — куда вернуть фокус (после press() ядро сбрасывает bsPressed — ставим ещё раз)
+        var item = function (title, act) { items.push({ title: title, onSelect: function () {
+            try { Lampa.Controller.toggle('content'); } catch (x) {}
+            cont.bsPressed = dots || null;
+            try { act(); } catch (x) { log('меню', x && x.message); }
+            cont.bsPressed = dots || null;
+        } }); };
         item('Подробнее', cont.bsMore);
         var react = $(cont).find('.button--reaction')[0], sub = $(cont).find('.button--subscribe')[0];
         if (react && !$(react).hasClass('hide')) item('Реакции', function () { press(react); });
@@ -2507,8 +2514,9 @@ var BSStream = (function () {
             '.bs-sf__meta{margin-top:.8em;color:#D2D2D2;font-size:1.1em}',
             '.bs-sf__meta span{margin-right:.9em;display:inline-block;vertical-align:middle}',
             '.bs-sf__match{color:#46D369;font-weight:800}',
-            '.bs-sf__box{border:.07em solid #8C8C8C;padding:0 .4em;border-radius:.15em;font-size:.85em;font-weight:800;line-height:1.4}',
-            '.bs-sf__descr{margin-top:.7em;color:#E5E5E5;font-size:1.18em;line-height:1.5;' + clamp(3) + '}',
+            '.bs-sf__box{border:.07em solid #8C8C8C;padding:0 .4em;border-radius:.15em;font-size:.97em;font-weight:800;line-height:1.4}',
+            // шрифты карточки по правилу 25: текст ≥ 28 px при 1920 (≥ 19 при 1280), мелкое ≥ 24 (тестировщик 2026-12-03)
+            '.bs-sf__descr{margin-top:.7em;color:#E5E5E5;font-size:1.26em;line-height:1.5;' + clamp(3) + '}',
             '.bs-sf__more{margin-top:.7em;color:#BCBCBC;line-height:1.6;font-size:1em}',
             '.bs-sf__more>div{' + clamp(1) + '}',
             // описание уже в шапке карточки — в «Подробно» Lampa не повторяем (остальные сведения там остаются)
@@ -2587,12 +2595,12 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',
             // «Похожее»: ряд кадров 16:9 сразу под кнопками (220×124 при 1280×720)
-            '.bs-sf__sim{position:relative;margin:.6em 0 0 3.9em;overflow:hidden;padding:.5em 0 .6em .3em}',
+            '.bs-sf__sim{position:relative;margin:.6em 0 0 1.85em;overflow:hidden;padding:.5em 0 .6em .3em}',
             '.bs-sf__simtitle{font-size:1.3em;font-weight:800;margin-bottom:.5em;color:#fff}',
             '.bs-sf__simrow{white-space:nowrap;' + tr('transition', 'transform .25s') + '}',
             '.bs-sf__tile{display:inline-block;vertical-align:top;position:relative;width:14.4em;height:8.1em;margin-right:.8em;border-radius:.4em;background:#262626 center/cover no-repeat;overflow:hidden;white-space:normal;' + tr('transition', 'transform .2s') + '}',
             '.bs-sf__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
-            '.bs-sf__tilename{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:1em;line-height:1.2;text-shadow:0 .06em .3em rgba(0,0,0,.8);' + clamp(2) + '}',
+            '.bs-sf__tilename{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:1.06em;line-height:1.2;text-shadow:0 .06em .3em rgba(0,0,0,.8);' + clamp(2) + '}',
             '.bs-sf__tile.focus{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.05)') + '}',
             // кадр — на весь экран, под полосой слева и до низа (у Lampa он сдвинут вправо на 8em и поднят на 6em);
             // ниже первого экрана (прокрутка) ядро ставит .dim — кадр тусклее, ряды на тёмном

@@ -499,6 +499,18 @@ async function streamLight(width) {
         lt.back = Object.assign({ left }, o);
         if (left) fail(name + ': окно «Подробнее» закрыто, а его DOM остался (' + left + ')');
         if (o.ctrl !== 'full_start' || !/button--options/.test(o.cls)) fail(name + ': Назад из «Подробнее» — фокус не на «⋯» (' + o.ctrl + ', ' + o.cls.slice(0, 50) + ')');
+        // «⋯» → «Реакции» → Назад: фокус снова на «⋯» (ревью и тестировщик 2026-12-03: был на «Смотреть»)
+        await page.keyboard.press('Enter'); await page.waitForTimeout(1200);
+        await page.keyboard.press('ArrowDown'); await page.waitForTimeout(300);
+        const r1 = await page.evaluate(() => ((document.querySelector('.selectbox-item.focus .selectbox-item__title') || {}).textContent || '').trim());
+        if (r1 !== 'Реакции') fail(name + ': второй пункт «⋯» — не «Реакции» (' + r1 + ')');
+        else {
+            await page.keyboard.press('Enter'); await page.waitForTimeout(1500);
+            await page.keyboard.press('Backspace'); await page.waitForTimeout(1200);
+            const o3 = await st();
+            lt.reactBack = o3;
+            if (o3.ctrl !== 'full_start' || !/button--options/.test(o3.cls)) fail(name + ': Назад из «Реакции» (из «⋯») — фокус не на «⋯» (' + o3.ctrl + ', ' + o3.cls.slice(0, 50) + ')');
+        }
         await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(500);
         const o2 = await st();
         if (o2.ctrl !== 'full_start' || /button--options/.test(o2.cls) || !o2.cls) fail(name + ': после Назад из «Подробнее» пульт не ходит по кнопкам (' + o2.ctrl + ')');
@@ -540,11 +552,19 @@ async function streamCardGap(width) {
                 const bb = btns.map(b => b.getBoundingClientRect()), bottom = Math.max(...bb.map(r => r.bottom)), right = Math.max(...bb.map(r => r.right));
                 const s = sim.getBoundingClientRect(), tile = a.querySelector('.bs-sf__tile').getBoundingClientRect(), t = title ? title.getBoundingClientRect() : null;
                 return { gap: Math.round(s.top - bottom), right: Math.round(right), tileBottom: Math.round(tile.bottom), titleTop: t ? Math.round(t.top) : null, logo: !!(title && title.querySelector('img')), logos: title ? [...title.querySelectorAll('img')].filter(i => i.offsetWidth && getComputedStyle(i).display !== 'none').length : 0,
-                    descr: ((a.querySelector('.bs-sf__info') || {}).textContent || '').length };
+                    descr: ((a.querySelector('.bs-sf__info') || {}).textContent || '').length,
+                    fDescr: parseFloat(getComputedStyle(a.querySelector('.bs-sf__descr') || a).fontSize), fTile: parseFloat(getComputedStyle(a.querySelector('.bs-sf__tilename') || a).fontSize),
+                    fBox: a.querySelector('.bs-sf__box') ? parseFloat(getComputedStyle(a.querySelector('.bs-sf__box')).fontSize) : 99,
+                    dx: Math.round(tile.left - Math.min(...bb.map(r => r.left))) };
             });
             m.title = c.title; rep.push(m);
             if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'gap-' + c.id + '-' + width + '.png') });
             if (m.gap > maxGap) fail(name + ': ' + c.title + ' — пустая полоса ' + m.gap + ' px между кнопками и «Похожим» (можно ≤ ' + maxGap + ')');
+            // правило 25 (CLAUDE.md): текст ≥ 28 px при 1920 / ≥ 19 при 1280, мелкое ≥ 24 / ≥ 16
+            const big = width === 1920 ? 28 : 19, small = width === 1920 ? 24 : 16;
+            if (m.fDescr < big - 0.5) fail(name + ': ' + c.title + ' — описание ' + m.fDescr + ' px (можно ≥ ' + big + ')');
+            if (m.fTile < small - 0.5 || m.fBox < small - 0.5) fail(name + ': ' + c.title + ' — мелкий текст: подписи «Похожего» ' + m.fTile + ' px, значок ' + m.fBox + ' px (можно ≥ ' + small + ')');
+            if (Math.abs(m.dx) > 8) fail(name + ': ' + c.title + ' — «Похожее» не по левому краю кнопок (' + m.dx + ' px)');
             if (m.logos > 1) fail(name + ': ' + c.title + ' — в названии ' + m.logos + ' логотипа (ядро/плагин и наш из TMDB)');
             if (m.gap < 0) fail(name + ': ' + c.title + ' — «Похожее» налезает на кнопки (' + m.gap + ' px)');
             if (m.right > width * 0.95) fail(name + ': ' + c.title + ' — кнопки заходят в безопасную зону у правого края (' + m.right + ' из ' + width + ' px, можно ≤ ' + Math.round(width * 0.95) + ')');
