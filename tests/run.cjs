@@ -8755,12 +8755,16 @@ async function serviceTests() {
         El.prototype.text = function () { return this.tag === '#text' ? this._t : this.children.map(c => c.text()).join(''); };
         const body = new El('body'), head = new El('head');
         body.className = opt.bodyClass || '';
-        const document = { body, head, getElementById: id => body.all().concat(head.all()).find(e => e.id === id) || null, getElementsByTagName: () => [head],
+        const dom = { acts: false, cards: false, look: 'classic' };      // что у Lampa под слоем: есть ли экран, карточки, какой вид
+        const active = { querySelector: s => s === '.card' ? (dom.cards ? {} : null) : s === '.bs-sh' ? (dom.look === 'stream' ? {} : null) : null };
+        const document = { body, head, querySelector: s => !dom.acts ? null : s === '.activity' ? {} : s === '.activity--active' ? active : null,
+            getElementById: id => body.all().concat(head.all()).find(e => e.id === id) || null, getElementsByTagName: () => [head],
             createElement: t => new El(t), createTextNode: x => { const t = new El('#text'); t._t = String(x); return t; } };
         const state = { active: 'active' in opt ? opt.active : { component: 'main' }, enabled: opt.enabled || 'content' };
         const Lampa = Object.assign({
             Controller: { add: (n, c) => { calls.ctrl = c; calls.ctrlName = n; }, toggle: n => { calls.toggles.push(n); state.enabled = n; }, enabled: () => ({ name: state.enabled }), clear() {} },
             Activity: { active: () => state.active },
+            Listener: { follow() {} },
             Player: { opened: () => !!opt.player }
         }, opt.lampa || {});
         const listeners = [];
@@ -8782,7 +8786,9 @@ async function serviceTests() {
         const flush = () => { for (let i = 0; i < 60 && timers.length; i++) timers.splice(0).forEach(f => f()); };
         const root = () => document.getElementById('bs-look');
         const focused = () => { const r = root(); if (!r) return ''; const c = r.all().filter(e => /bs-look__card/.test(e.className) && /(^| )focus( |$)/.test(e.className)); return c.length === 1 ? c[0].text() : '?' + c.length; };
-        const api = { M: ctx.M, ctx, store, calls, state, timers, flush, root, focused, document, listeners };
+        const api = { M: ctx.M, ctx, store, calls, state, timers, flush, root, focused, document, listeners, dom };
+        api.keyup = code => { const e = { keyCode: code, stopped: 0, preventDefault() { e.stopped++; }, stopImmediatePropagation() { e.stopped++; } }; listeners.filter(x => x[0] === 'keyup').forEach(x => x[1](e)); return e; };
+        api.tick = () => timers.splice(0).filter(f => !(f.ms >= 30000)).forEach(f => f());       // один такт таймеров (без страховки 90 с)
         api.key = code => { const e = { keyCode: code, stopped: 0, preventDefault() { e.stopped++; }, stopImmediatePropagation() { e.stopped++; } }; listeners.filter(x => x[0] === 'keydown').forEach(x => x[1](e)); return e; };
         api.boot = () => { ctx.Lampa = Lampa; ctx.appready = true; return api; };      // loader.js запустил Lampa
         api.go = () => { ctx.M.start(); flush(); return api; };
@@ -8803,13 +8809,16 @@ async function serviceTests() {
     t('выбор вида: → — «Классический», ← — «Стрим» (без перескока по кругу)', /^Классический/.test(fR) && /^Стрим/.test(fL));
     k.calls.ctrl.enter();
     t('выбор вида: ОК на «Стриме» — bs_home_style = stream, bs_look_asked записан', k.store.bs_home_style === 'stream' && !!k.store.bs_look_asked);
+    t('уход слоя: после ОК слой не пропадает одним кадром — растворяется (класс bs-look--out), стили ещё на странице; убирает его таймер 200–300 мс',
+        !!k.root() && k.root().className === 'bs-look bs-look--out' && !!k.document.getElementById('bs-look-css') && !k.M._state.open && k.timers.length === 1 && k.timers[0].ms >= 200 && k.timers[0].ms <= 300);
+    k.flush();
     t('выбор вида: применяем тем же путём, что пункт настроек (BSStyle.apply), экран и стили убраны, пульт — главной',
-        k.calls.applied.join() === 'stream' && !k.root() && !k.document.getElementById('bs-look-css') && k.calls.toggles.join() === 'bs_look,content' && !k.M._state.open);
+        k.calls.applied.join() === 'stream' && !k.root() && k.listeners.length === 0 && !k.document.getElementById('bs-look-css') && k.calls.toggles.join() === 'bs_look,content' && !k.M._state.open);
     // 3. спросили один раз
     k = mkLook({ store: { bs_look_asked: '1' } }).go();
     t('выбор вида: уже спрашивали — экрана нет, таймеров нет', !k.root() && k.calls.toggles.length === 0);
     // 4. «Назад» — вид прежний, больше не спрашиваем
-    k = mkLook({ enabled: 'menu' }).go(); k.calls.ctrl.back();
+    k = mkLook({ enabled: 'menu' }).go(); k.calls.ctrl.back(); k.flush();
     t('выбор вида: «Назад» — вид не меняем, BSStyle не трогаем, вопрос закрыт, пульт — где был', !('bs_home_style' in k.store) && k.calls.applied.length === 0 && !!k.store.bs_look_asked && !k.root() && k.calls.toggles.join() === 'bs_look,menu');
     k = mkLook({ store: { bs_home_style: 'stream', bs_version: '2.4.19' } }).go(); k.calls.ctrl.back();
     t('выбор вида: «Назад» при «Стриме» — «Стрим» остаётся', k.store.bs_home_style === 'stream' && k.calls.applied.length === 0 && !!k.store.bs_look_asked);
@@ -8849,7 +8858,7 @@ async function serviceTests() {
         let ok = true;
         try {
             const a = mkLook({ lampa: { Controller: undefined } }).go(); ok = ok && !a.root();
-            const b = mkLook(); delete b.ctx.BSStyle; b.go(); b.calls.ctrl.enter(); ok = ok && b.store.bs_home_style === 'stream' && !b.root();
+            const b = mkLook(); delete b.ctx.BSStyle; b.go(); b.calls.ctrl.enter(); b.flush(); ok = ok && b.store.bs_home_style === 'stream' && !b.root();
             const c = mkLook(); delete c.ctx.BSDevice; c.go(); ok = ok && /^Стрим/.test(c.focused());
         } catch (e) { ok = false; }
         t('выбор вида: нет Controller / BSStyle / BSDevice — без исключений', ok);
@@ -8861,8 +8870,13 @@ async function serviceTests() {
     t('выбор вида: картинки лежат в пакете (src/img), каждая ≤ 60 КБ', ['look-stream.jpg', 'look-classic.jpg'].every(f => { try { const n = fs.statSync(path.join(SRC, 'img', f)).size; return n > 2000 && n <= 60 * 1024; } catch (e) { return false; } }));
     // 11. стили: Chromium 47, рамка фокуса, только opacity
     const lcss = mkLook().M._css();
-    t('выбор вида: стили без flex gap, inset и var(); меняется только opacity (160 мс)', !/\bgap:|inset:|var\(/.test(lcss) && (lcss.match(/[^-]transition:[^;}]*/g) || []).every(x => /transition:opacity \.16s$/.test(x)));
-    t('выбор вида: фон #0B1326, рамка фокуса — псевдоэлемент 5 px #FFB547, вторая карточка — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) && /\.bs-look__card\.focus:after\{[^}]*border:5px solid #FFB547/.test(lcss) && /\.bs-look__card\{[^}]*opacity:\.72/.test(lcss));
+    t('выбор вида: стили без flex gap, inset и var(); меняется только opacity — фокус 160 мс кривой «Стрима», картинка 200 мс, уход слоя 220 мс', !/\bgap:|inset:|var\(/.test(lcss) && (lcss.match(/[^-]transition:[^;}]*/g) || []).length >= 5 &&
+        (lcss.match(/[^-]transition:[^;}]*/g) || []).every(x => /transition:(opacity \.16s cubic-bezier\(\.2,\.8,\.2,1\)|opacity \.2s|opacity \.22s|none)$/.test(x)) && !/transition:[^;}]*(all|width|height|left|top|margin|padding|background|color|box-shadow)/.test(lcss));
+    t('уход слоя: .bs-look--out — opacity 0 за 200–250 мс, клики сквозь; галочка и кольцо фокуса — прозрачностью (не display); слабый ТВ (bs-stream-lite) и no--animation — без переходов',
+        /\.bs-look--out\{opacity:0;pointer-events:none;[^}]*transition:opacity \.2[0-5]s\}/.test(lcss) && !/bs-look__check\{display:none/.test(lcss) && /\.bs-look__check\{opacity:0/.test(lcss) && /\.bs-look__card\.focus \.bs-look__check\{opacity:1\}/.test(lcss) &&
+        /\.bs-look__card:after\{[^}]*opacity:0/.test(lcss) && /\.bs-look__card\.focus:after\{opacity:1\}/.test(lcss) && /\.bs-look__img\{[^}]*transition:opacity \.2s/.test(lcss) &&
+        /body\.bs-stream-lite \.bs-look--out,body\.no--animation \.bs-look--out\{[^}]*transition:none\}/.test(lcss) && /body\.bs-stream-lite \.bs-look__card,[^{]*\{[^}]*transition:none\}/.test(lcss));
+    t('выбор вида: фон #0B1326, рамка фокуса — псевдоэлемент 5 px #FFB547, вторая карточка — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) && /\.bs-look__card:after\{[^}]*border:5px solid #FFB547/.test(lcss) && /\.bs-look__card\{[^}]*opacity:\.72/.test(lcss));
     t('выбор вида: текст не мельче 1.5vw (28 px на 1920, 19 px на 1280)', (lcss.split('@media')[0].match(/font-size:([\d.]+)vw/g) || []).every(x => parseFloat(x.slice(10)) >= 1.5));
     // 12. регистрация: update.js, loader.js
     const lsrc = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), usrc = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');
@@ -8875,30 +8889,37 @@ async function serviceTests() {
         !!k.root() && k.M._state.open && k.M._early && k.M._early() && /Как показывать Lampa\?/.test(k.root().text()) && /^Стрим/.test(k.focused()) && !k.ctx.Lampa && !/bs-stream/.test(k.document.body.className));
     {
         let went = 0; const go = () => { went++; k.calls.order.push('go'); };
-        const held = !!k.M.hold && k.M.hold(go) === true;
-        t('выбор первым: loader.js спрашивает hold() — запуск Lampa ждёт выбора', held && went === 0);
+        const held = !!k.M.hold && k.M.hold(go) === false;
+        t('за слоем: loader.js спрашивает hold() — запуск Lampa НЕ ждёт выбора (она грузится за экраном), экран открыт, go() никто не зовёт', held && went === 0 && !!k.root() && k.M._state.open);
+        const u1 = k.keyup(13);
+        t('за слоем: keyup тоже не доходит до Lampa (ОК ядро выполняет на keyup — открыло бы фильм под слоем)', u1.stopped === 2 && k.listeners.filter(x => x[0] === 'keyup' && x[2] === true).length === 1 && k.listeners.filter(x => x[0] === 'keydown' && x[2] === true).length === 1);
         const e1 = k.key ? k.key(39) : {}; const fR2 = k.focused(); if (k.key) k.key(37); const fL2 = k.focused();
         t('выбор первым: пульт до запуска Lampa — свой keydown: → «Классический», ← «Стрим», клавиша дальше не идёт', /^Классический/.test(fR2) && /^Стрим/.test(fL2) && e1.stopped === 2 && went === 0);
         if (k.key) k.key(13);
         t('выбор первым: ОК на «Стриме» — вид записан ДО запуска Lampa, BSStyle перечитал выбор (arm), потом пошёл запуск; без перестройки (apply)',
-            k.store.bs_home_style === 'stream' && !!k.store.bs_look_asked && went === 1 && k.calls.armed === 1 && k.calls.applied.length === 0 &&
-            k.calls.order.indexOf('ls:bs_home_style') >= 0 && k.calls.order.indexOf('ls:bs_home_style') < k.calls.order.indexOf('arm') && k.calls.order.indexOf('arm') < k.calls.order.indexOf('go'));
+            k.store.bs_home_style === 'stream' && !!k.store.bs_look_asked && went === 0 && k.calls.armed === 1 && k.calls.applied.length === 0 &&
+            k.calls.order.indexOf('ls:bs_home_style') >= 0 && k.calls.order.indexOf('ls:bs_home_style') < k.calls.order.indexOf('arm'));
+        { const eF = k.key(39), fF = k.M._state.focus;
+          t('уход слоя: Lampa ещё на заставке — слой сразу растворяется (ждать нечего); пока он на экране, клавиши глотаем и фокус не двигаем',
+            !!k.root() && k.root().className === 'bs-look bs-look--out' && eF.stopped === 2 && fF === 'stream' && k.timers.filter(f => f.ms >= 200 && f.ms <= 300).length === 1); }
+        k.keyup(13); k.flush();
         t('выбор первым: после выбора экран и стили убраны, слушатель клавиш снят, hold() больше не держит', !k.root() && !k.document.getElementById('bs-look-css') && k.listeners.length === 0 && !!k.M.hold && k.M.hold(go) === false);
         k.boot(); k.M.start(); k.flush();
-        t('выбор первым: Lampa поднялась — второй раз (поверх главной) не спрашиваем, пульт у Lampa не забираем', !k.root() && k.calls.toggles.length === 0 && went === 1);
+        t('выбор первым: Lampa поднялась — второй раз (поверх главной) не спрашиваем, пульт у Lampa не забираем', !k.root() && k.calls.toggles.length === 0 && went === 0);
     }
     k = mkLook({ boot: true, store: { bs_version: '2.4.20', bs_home_style: 'stream' }, weak: true });
     {
         let went = 0; const fE = k.focused(); if (k.M.hold) k.M.hold(() => went++);
         if (k.key) { k.key(39); k.key(13); }
         t('выбор первым: пользуется давно, «Стрим» (один раз после обновления) — экран до запуска, фокус на его виде; выбрал «Классический» — Lampa стартует уже с ним',
-            /^Стрим/.test(fE) && k.store.bs_home_style === 'lampa' && !!k.store.bs_look_asked && went === 1 && k.calls.applied.length === 0);
+            /^Стрим/.test(fE) && k.store.bs_home_style === 'lampa' && !!k.store.bs_look_asked && went === 0 && k.calls.armed === 1 && k.calls.applied.length === 0);
     }
     k = mkLook({ boot: true, store: { bs_version: '2.4.20' } });
     {
         let went = 0; const fE = k.focused(); if (k.M.hold) k.M.hold(() => went++);
         if (k.key) k.key(10009);
-        t('выбор первым: «Назад» — вид прежний, вопрос закрыт, Lampa стартует', /^Классический/.test(fE) && !('bs_home_style' in k.store) && !!k.store.bs_look_asked && went === 1 && !k.root() && k.calls.armed === 0);
+        k.keyup(10009); k.flush();
+        t('выбор первым: «Назад» — вид прежний, вопрос закрыт, Lampa стартует', /^Классический/.test(fE) && !('bs_home_style' in k.store) && !!k.store.bs_look_asked && went === 0 && !k.root() && k.calls.armed === 0);
     }
     k = mkLook({ boot: true, weak: true });
     t('выбор первым: слабое устройство — фокус на «Классическом» и подсказка, как раньше', /^Классический/.test(k.focused()) && !!k.root() && /Для этого ТВ легче классический/.test(k.root().text()));
@@ -8921,9 +8942,9 @@ async function serviceTests() {
     {
         let went = 0; if (k.M.hold) k.M.hold(() => went++);
         const idle = k.timers.filter(f => f.ms >= 30000 && f.ms <= 180000);
-        idle.forEach(f => f());
+        idle.forEach(f => f()); k.flush();
         t('выбор первым: страховка — нет ответа 0,5–3 мин: экран убран, Lampa стартует, вид и bs_look_asked не тронуты (спросим в следующий раз)',
-            idle.length === 1 && went === 1 && !k.root() && !('bs_look_asked' in k.store) && !('bs_home_style' in k.store) && k.listeners.length === 0);
+            idle.length === 1 && went === 0 && !k.root() && !('bs_look_asked' in k.store) && !('bs_home_style' in k.store) && k.listeners.length === 0);
         k.boot(); k.M.start(); k.flush();
         t('выбор первым: после страховки в этот запуск поверх главной не спрашиваем', !k.root());
     }
@@ -8955,8 +8976,37 @@ async function serviceTests() {
         k = mkLook({ boot: true });
         const L1 = boot(k.M), before = L1.started(), logBefore = L1.log.join(), seen = !!k.root();
         if (k.key) k.key(13);
-        t('выбор первым: loader.js — пока экран выбора открыт, Lampa не запускается (нет <script> ядра), экран при этом виден', seen && before === false && logBefore === '');
-        t('выбор первым: loader.js — выбрали: Lampa запускается сразу, вид уже записан', L1.started() === true && L1.log.join() === 'script:app.js' && k.store.bs_home_style === 'stream');
+        t('за слоем: loader.js — экран выбора открыт, а Lampa уже запускается (<script> ядра), не ждёт выбора; экран при этом остаётся', seen && before === true && logBefore === 'script:app.js');
+        t('выбор первым: loader.js — выбрали: вид записан, второй раз Lampa не запускаем', L1.started() === true && L1.log.join() === 'script:app.js' && k.store.bs_home_style === 'stream');
+        /* За слоем Lampa успела построить главную в прежнем виде (человек читал дольше запуска). ОК на «Стриме»: применяем
+         * как настройку (apply, не arm), пульт — главной (она перестроится), слой держим, пока главная не нарисована
+         * «Стримом», и только потом растворяем: главная «не того вида» не видна ни на кадр. */
+        k = mkLook({ boot: true }); k.M.hold(() => {}); k.boot(); k.dom.acts = true; k.dom.cards = true; k.dom.look = 'classic';
+        k.key(13);
+        const c1 = k.calls.applied.join() === 'stream' && k.calls.armed === 0 && k.calls.toggles.join() === 'content' && !!k.root() && k.root().className === 'bs-look';
+        k.tick(); k.tick(); k.dom.cards = false; k.dom.look = 'stream'; k.tick();
+        const c2 = !!k.root() && k.root().className === 'bs-look' && k.key(13).stopped === 2 && k.keyup(13).stopped === 2;      // новая главная ещё без карточек — ждём
+        k.dom.cards = true; k.tick();
+        const c3 = !!k.root() && k.root().className === 'bs-look bs-look--out';
+        k.flush();
+        t('за слоем: главная уже построена «Классическим», ОК на «Стриме» — BSStyle.apply (не arm), пульт главной; слой стоит, пока главная не нарисована «Стримом» с карточками, потом растворяется',
+            c1 && c2 && c3 && !k.root() && k.listeners.length === 0 && k.store.bs_home_style === 'stream');
+        k = mkLook({ boot: true }); k.M.hold(() => {}); k.boot(); k.dom.acts = true; k.dom.cards = true; k.dom.look = 'classic';
+        k.key(13); let n = 0; while (k.root() && k.root().className === 'bs-look' && n < 100) { k.tick(); n++; }
+        const s1 = n >= 20 && n <= 40 && !!k.root(); k.flush();
+        t('за слоем: главная так и не перестроилась — слой не застревает: ~3 с ожидания (20–40 проверок), потом уходит', s1 && !k.root() && k.listeners.length === 0);
+        k = mkLook({ boot: true }); k.M.hold(() => {}); k.boot(); k.dom.acts = true; k.dom.cards = true; k.dom.look = 'classic';
+        k.key(39); k.key(13);
+        t('за слоем: вид не меняли («Классический», главная уже нарисована) — BSStyle не трогаем, пульт не дёргаем, слой растворяется сразу',
+            k.calls.applied.length === 0 && k.calls.armed === 0 && k.calls.toggles.length === 0 && !!k.root() && k.root().className === 'bs-look bs-look--out' && !!k.store.bs_look_asked && !('bs_home_style' in k.store));
+        k = mkLook({ boot: true }); k.M.hold(() => {}); k.boot(); k.state.enabled = 'modal'; k.dom.acts = true; k.dom.cards = true;
+        k.key(13);
+        t('за слоем: поверх главной окно Lampa — пульт у окна не забираем (главная перестроится, когда его закроют)', k.calls.applied.join() === 'stream' && k.calls.toggles.length === 0);
+        // ОК держат дольше, чем уходит слой: его keyup не должен попасть в Lampa (она открыла бы карточку под фокусом)
+        k = mkLook({ boot: true }); k.M.hold(() => {}); k.key(13); k.tick();
+        const h1 = !k.root() && k.listeners.filter(x => x[0] === 'keydown').length === 0 && k.listeners.filter(x => x[0] === 'keyup').length === 1;
+        const h2 = k.keyup(13).stopped === 2 && k.listeners.length === 0;
+        t('уход слоя: ОК ещё держат, а слой уже ушёл — keyup этой клавиши тоже наш, после него слушателей нет (и страховка 5 с)', h1 && h2 && k.timers.some(f => f.ms === 5000));
         const L2 = boot(mkLook({ boot: true, store: { bs_look_asked: '1' } }).M), L3 = boot(null), L4 = boot({ hold: () => { throw new Error('x'); } });
         t('выбор первым: loader.js — обычный запуск (уже спрашивали), нет BSLook, BSLook.hold падает — Lampa стартует сразу', [L2, L3, L4].every(x => x.started() === true && x.log.join() === 'script:app.js'));
         t('выбор первым: loader.js — все три места запуска Lampa идут через bsLookGate; «не запустилась за 2,5 минуты» не считает время выбора',

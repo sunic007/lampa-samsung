@@ -11,12 +11,15 @@
  *  (window.start_deep_link) или с «последнего места»; открыт плеер; поверх главной чужое окно (ждём до ~20 с).
  *
  *  Когда показываем (с 2.4.21). Экран — ПЕРВОЕ, что видит человек: на ТВ и в браузере, где Lampa запускает loader.js,
- *  решаем сразу при загрузке этого файла (дешёвая проверка localStorage), рисуем экран и просим loader.js подождать с
- *  запуском Lampa (BSLook.hold) — главная ни в одном виде не строится и не мелькает, выбранный вид грузится сразу,
- *  без перестройки. Раньше экран ждал готовую главную и выскакивал поверх неё через ~2 с. Пульт до запуска Lampa —
- *  свой слушатель keydown (← → ОК «Назад»). Страховка: экран не нарисовался — Lampa стартует сразу; человек не
- *  отвечает EARLY_IDLE мс — Lampa стартует с прежним видом, спросим в следующий раз. Там, где Lampa уже запущена, когда
- *  приходят наши модули (плагин Android, MSX), — прежний путь: start() после готовности, пульт через Lampa.Controller.
+ *  решаем сразу при загрузке этого файла (дешёвая проверка localStorage) и рисуем экран. Раньше экран ждал готовую
+ *  главную и выскакивал поверх неё через ~2 с. Lampa при этом НЕ ждёт выбора: она грузится и запускается ЗА экраном
+ *  (слой непрозрачный, клавиши до неё не доходят — свой слушатель keydown: ← → ОК «Назад»). Раньше запуск ждал выбора,
+ *  и после ОК человек ещё ~5,5 с (слабый ТВ) смотрел на заставку. После ОК: Lampa ещё на заставке — вид записан, главная
+ *  сразу строится в нём; главная уже есть — слой держим, пока она не нарисована в выбранном виде (перестройка идёт за
+ *  слоем, не дольше DRAWN_MS), и растворяем за FADE_MS. Главная «не того вида» не видна ни на кадр. Страховка: человек
+ *  не отвечает EARLY_IDLE мс — слой уходит, вид прежний, спросим в следующий раз. Там, где Lampa уже запущена, когда
+ *  приходят наши модули (плагин Android, MSX), — start() после готовности, пульт через Lampa.Controller; после выбора
+ *  слой так же ждёт новую главную и растворяется.
  *
  *  Как сделано. Поздний путь — только Lampa.Controller (пульт на любой платформе: Samsung, Android, MSX, браузер), свой слой в body,
  *  без setInterval и MutationObserver. Выбор записываем в bs_home_style и применяем тем же путём, что пункт настроек:
@@ -33,7 +36,9 @@ var BSLook = (function () {
     var STREAM = 'stream', CLASSIC = 'lampa';
     var HOME_CTRL = ['content', 'head', 'menu', 'items_line', 'bs_home_panel', 'bs_stream_bill'];
     var TRY_MS = 700, TRY_MAX = 28;
-    var EARLY_IDLE = 90000;      // до запуска Lampa: столько ждём ответа без единого нажатия, потом запускаем как есть
+    var EARLY_IDLE = 90000;      // экран первым: столько ждём ответа без единого нажатия, потом убираем экран (вид прежний)
+    var FADE_MS = 220;           // слой растворяется (opacity), а не пропадает одним кадром
+    var DRAWN_MS = 3000, POLL_MS = 100, UP_MS = 5000;    // после выбора ждём главную в выбранном виде за слоем — не дольше DRAWN_MS
     var KEYS = { left: [37, 4], right: [39, 5], enter: [13, 29443, 117, 65385], back: [8, 27, 461, 10009, 88] };   // как в Lampa
     var MIRRORS = ['https://cdn.jsdelivr.net/gh/', 'https://fastly.jsdelivr.net/gh/', 'https://gcore.jsdelivr.net/gh/', 'https://sunic.stream/gh/'];
     var TEXT = {
@@ -60,7 +65,7 @@ var BSLook = (function () {
     })();
 
     var S = { open: false, done: false, focus: STREAM, root: null, cards: {}, prev: 'content', tries: 0, timer: null,
-        early: false, go: null, idle: null, key: null, upd: null };
+        early: false, idle: null, key: null, upd: null, closing: false, waitT: null, fadeT: null, up: null, upT: null, down: false };
 
     function current() {
         var v = lsGet(KEY);
@@ -219,34 +224,112 @@ var BSLook = (function () {
         L.Controller.toggle(CTRL);
     }
 
-    /** Закрыть: вопрос задан (больше не спрашиваем), пульт — туда, где был. changed — вид поменяли. */
-    function close(changed, silent) {
-        var was = S.open, early = S.early;
-        S.open = false;
-        S.done = true;
-        if (S.timer) { try { clearTimeout(S.timer); } catch (e) {} S.timer = null; }
-        if (was && !silent) lsSet(ASKED, '1');
+    /* ---------- уход экрана: дождаться главной в выбранном виде и раствориться ---------- */
+
+    function q(sel, root) { try { return (root || document).querySelector(sel); } catch (e) { return null; } }
+    /** У Lampa уже есть экран (главная строится или построена)? Нет — под слоем её заставка, ждать нечего. */
+    function started() { return !!q('.activity'); }
+    /** Главная нарисована в выбранном виде: есть карточки, и это «Стрим» ровно тогда, когда выбран он. */
+    function drawn() {
+        var a = q('.activity--active');
+        if (!a || !q('.card', a)) return false;
+        return (current() === STREAM) === !!q('.bs-sh', a);
+    }
+    /* Клавиши, пока слой на экране, до Lampa не доходят — ни keydown, ни keyup: ОК ядро выполняет на keyup (Keypad),
+     * иначе ОК на нашей карточке открыл бы фильм на главной под слоем. Слушатели стоят раньше слушателей ядра (модуль
+     * загружен до него), в фазе перехвата. Слой ушёл, а клавишу ещё держат — её keyup тоже наш (не дольше UP_MS). */
+    function swallow() {
+        if (S.key || !fn(window, 'addEventListener')) return;
+        S.key = onKey;
+        window.addEventListener('keydown', S.key, true);
+        if (!S.up) { S.up = onUp; window.addEventListener('keyup', S.up, true); }
+    }
+    function unup() {
+        if (S.upT) { try { clearTimeout(S.upT); } catch (e) {} S.upT = null; }
+        if (S.up) { try { window.removeEventListener('keyup', S.up, true); } catch (e) {} S.up = null; }
+        S.down = false;
+    }
+    function unkey() {
+        if (S.key) { try { window.removeEventListener('keydown', S.key, true); } catch (e) {} S.key = null; }
+        if (S.down && S.up) S.upT = setTimeout(function () { S.upT = null; unup(); }, UP_MS); else unup();
+    }
+    function onUp(e) {
+        try { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
+        S.down = false;
+        if (!S.key) unup();                                      // слой уже ушёл — это был keyup клавиши, нажатой на нём
+    }
+    function gone() {
+        if (S.fadeT) { try { clearTimeout(S.fadeT); } catch (e) {} S.fadeT = null; }
+        if (S.waitT) { try { clearTimeout(S.waitT); } catch (e) {} S.waitT = null; }
+        S.closing = false;
+        S.early = false;
+        unkey();
         try { removeEl(ROOT_ID); removeEl(CSS_ID); } catch (e) {}
         S.root = null;
         S.cards = {};
-        if (early) { release(); return; }                        // Lampa ещё не запущена: пульт возвращать некому
-        if (!was) return;
-        try { Lampa.Controller.toggle(changed ? 'content' : S.prev); } catch (e) { log('пульт', e && e.message); }
+    }
+    function fade() {
+        S.waitT = null;
+        if (!S.root || !S.root.parentNode) return gone();
+        try { S.root.className = 'bs-look bs-look--out'; } catch (e) { return gone(); }
+        S.fadeT = setTimeout(gone, FADE_MS + 40);                // по таймеру, не по transitionend: слой уйдёт и без анимации
+    }
+    /** Слой остаётся (клавиши глотаем), пока главная не готова, потом растворяется. wait — есть чего ждать. */
+    function leave(wait) {
+        var left = Math.ceil(DRAWN_MS / POLL_MS);
+        S.closing = true;
+        swallow();
+        var step = function () {
+            S.waitT = null;
+            var ok = true;
+            try { ok = !wait || drawn() || --left <= 0; } catch (e) { ok = true; }
+            if (ok) fade(); else S.waitT = setTimeout(step, POLL_MS);
+        };
+        try { step(); } catch (e) { gone(); }
+    }
+
+    /** Закрыть: вопрос задан (больше не спрашиваем), пульт — туда, где был. changed — вид поменяли. */
+    function close(changed, silent) {
+        var was = S.open, early = S.early, c = null;
+        if (S.closing) return;
+        S.open = false;
+        S.done = true;
+        if (S.timer) { try { clearTimeout(S.timer); } catch (e) {} S.timer = null; }
+        if (S.idle) { try { clearTimeout(S.idle); } catch (e) {} S.idle = null; }
+        if (S.upd) { lsSet('bs_upd_try', S.upd); S.upd = null; }
+        if (was && !silent) lsSet(ASKED, '1');
+        if (!was) return gone();
+        if (early) {
+            // Lampa запускается за слоем сама. Главная уже есть, а вид сменили — пульт главной: BSStyle перестроит её
+            // (тот же путь, что после настроек). Поверх главной окно — не трогаем, перестроится, когда его закроют.
+            try {
+                if (changed && started() && window.Lampa && Lampa.Controller) {
+                    c = fn(Lampa.Controller, 'enabled') ? Lampa.Controller.enabled() : null;
+                    if (c && c.name && HOME_CTRL.indexOf(c.name) >= 0) Lampa.Controller.toggle('content');
+                }
+            } catch (e) { log('пульт', e && e.message); }
+        } else {
+            try { Lampa.Controller.toggle(changed ? 'content' : S.prev); } catch (e) { log('пульт', e && e.message); }
+        }
+        leave(started());
     }
 
     /** ОК на карточке. «Классический» при «Кинозале»/«Подборках»/«Витрине» ничего не меняет. */
     function choose(kind) {
-        var cur = current(), want = kind === STREAM ? STREAM : (cur === STREAM ? CLASSIC : cur), changed = want !== cur;
+        var cur = current(), want = kind === STREAM ? STREAM : (cur === STREAM ? CLASSIC : cur), changed = want !== cur, L = window.Lampa;
         if (!S.open) return;
-        if (changed && S.early) {
-            // Lampa ещё не запущена: записали — и главная сразу строится в выбранном виде. BSStyle решал, ждать ли ему
-            // главную, при загрузке своего файла (до выбора) — просим решить заново.
+        if (changed) {
             lsSet(KEY, want);
-            try { if (window.BSStyle && fn(BSStyle, 'arm')) BSStyle.arm(); } catch (e) { log('применить', e && e.message); }
-        } else if (changed) {
-            lsSet(KEY, want);
-            // тот же путь, что у пункта «Стиль главной»: главная перестроится, когда пульт вернётся к ней (ниже)
-            try { if (window.BSStyle && fn(BSStyle, 'apply')) BSStyle.apply(want); } catch (e) { log('применить', e && e.message); }
+            try {
+                if (S.early && !(L && L.Listener && L.Controller)) {
+                    // Lampa ещё не поднялась: записали — и главная сразу строится в выбранном виде. BSStyle решал, ждать ли
+                    // ему главную, при загрузке своего файла (до выбора) — просим решить заново.
+                    if (window.BSStyle && fn(BSStyle, 'arm')) BSStyle.arm();
+                }
+                // Lampa уже работает (за слоем или поздний путь): тот же путь, что у пункта «Стиль главной» — главная
+                // перестроится, когда пульт вернётся к ней (close)
+                else if (window.BSStyle && fn(BSStyle, 'apply')) BSStyle.apply(want);
+            } catch (e) { log('применить', e && e.message); }
         }
         close(changed);
     }
@@ -282,12 +365,14 @@ var BSLook = (function () {
     }
     function idle() {
         if (S.idle) { try { clearTimeout(S.idle); } catch (e) {} }
-        S.idle = setTimeout(function () { S.idle = null; if (S.open && S.early) { log('нет ответа — запуск с прежним видом'); close(false, true); } }, EARLY_IDLE);
+        S.idle = setTimeout(function () { S.idle = null; if (S.open && S.early) { log('нет ответа — вид прежний'); close(false, true); } }, EARLY_IDLE);
     }
     function onKey(e) {
-        if (!S.open || !S.early || !e) return;
+        if (!e || !(S.closing || (S.open && S.early))) return;
         var c = e.keyCode || e.which || 0;
         try { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
+        S.down = true;
+        if (S.closing) return;                                   // слой уходит: клавишу глотаем (главная под слоем её не получит)
         idle();
         try {
             if (KEYS.left.indexOf(c) >= 0) focus(STREAM);
@@ -300,49 +385,45 @@ var BSLook = (function () {
         S.early = true;
         try {
             mount();
-            S.key = onKey;
-            window.addEventListener('keydown', S.key, true);
-            // update.js считает версию функций плохой, если Lampa не поднялась (bs_upd_try). Пока человек выбирает,
-            // Lampa и не должна подниматься: выключил ТВ на этом экране — версия не виновата. Вернём при запуске.
+            swallow();
+            // update.js считает версию функций плохой, если Lampa не поднялась (bs_upd_try). Экран нарисован раньше, чем
+            // loader.js запускает Lampa: выключил ТВ в этот миг — версия не виновата. Вернём, когда Lampa пойдёт (hold).
             S.upd = lsGet('bs_upd_try');
             if (S.upd) { try { window.localStorage.removeItem('bs_upd_try'); } catch (e) {} }
             idle();
         } catch (e) { log('экран', e && e.message); close(false, true); }
     }
-    /** Экран закрыт (или не получился) — отпустить запуск Lampa. */
-    function release() {
-        var go = S.go;
-        S.early = false;
-        S.go = null;
-        if (S.idle) { try { clearTimeout(S.idle); } catch (e) {} S.idle = null; }
-        if (S.key) { try { window.removeEventListener('keydown', S.key, true); } catch (e) {} S.key = null; }
-        if (S.upd) { lsSet('bs_upd_try', S.upd); S.upd = null; }
-        if (go) { try { go(); } catch (e) { log('запуск', e && e.message); } }
-    }
-    /** loader.js перед запуском Lampa: true — подождите, позовём go(), когда человек выберет. */
-    function hold(go) {
+    /** loader.js перед запуском Lampa. Всегда false — запуск не держим: Lampa грузится и стартует за слоем (он
+     *  непрозрачный, клавиши у нас), после ОК человек не ждёт весь запуск на заставке. Экрана на странице нет — убираем
+     *  и свой слушатель клавиш, иначе пульт остался бы у невидимого экрана. */
+    function hold() {
         if (!S.open || !S.early) return false;
-        if (!S.root || !S.root.parentNode) { close(false, true); return false; }     // экрана на странице нет — не держим
-        S.go = go;
-        return true;
+        if (S.upd) { lsSet('bs_upd_try', S.upd); S.upd = null; }
+        if (!S.root || !S.root.parentNode) close(false, true);
+        return false;
     }
 
     /* Размеры — в vw (1vw = 19,2 px на 1920 и 12,8 px на 1280): текст не меньше 1.5vw = 28 / 19 px. Без flex gap, inset
-     * и var() (Chromium 47); меняется только opacity. Рамка фокуса — псевдоэлемент 5 px, янтарь #FFB547 на #0B1326. */
+     * и var() (Chromium 47); меняется только opacity (фокус — 160 мс кривой «Стрима», уход слоя — FADE_MS). Рамка фокуса — псевдоэлемент 5 px,
+     * янтарь #FFB547 на #0B1326, проявляется прозрачностью; галочка — тоже (не display). */
     var CSS = [
         '.bs-look{position:fixed;left:0;top:0;width:100%;height:100%;z-index:9000;background:#0B1326;color:#fff;overflow:hidden;font-family:inherit}',
+        '.bs-look--out{opacity:0;pointer-events:none;-webkit-transition:opacity .22s;transition:opacity .22s}',
+        'body.bs-stream-lite .bs-look--out,body.no--animation .bs-look--out{-webkit-transition:none;transition:none}',
         '.bs-look__box{position:absolute;left:5%;right:5%;top:50%;text-align:center;-webkit-transform:translateY(-50%);transform:translateY(-50%)}',
         '.bs-look__title{font-size:3.33vw;font-weight:800;line-height:1.15;margin-bottom:.9vw}',
         '.bs-look__sub{font-size:1.67vw;color:#aab4c8;line-height:1.3;margin-bottom:2.6vw}',
         '.bs-look__row{white-space:nowrap;font-size:0}',
-        '.bs-look__card{display:inline-block;vertical-align:top;position:relative;width:37.5vw;margin:0 2.08vw;padding:1.46vw;border-radius:14px;background:#141f38;text-align:left;white-space:normal;opacity:.72;cursor:pointer;-webkit-box-sizing:border-box;box-sizing:border-box;-webkit-transition:opacity .16s;transition:opacity .16s}',
+        '.bs-look__card{display:inline-block;vertical-align:top;position:relative;width:37.5vw;margin:0 2.08vw;padding:1.46vw;border-radius:14px;background:#141f38;text-align:left;white-space:normal;opacity:.72;cursor:pointer;-webkit-box-sizing:border-box;box-sizing:border-box;-webkit-transition:opacity .16s cubic-bezier(.2,.8,.2,1);transition:opacity .16s cubic-bezier(.2,.8,.2,1)}',
         '.bs-look__card.focus{opacity:1}',
-        '.bs-look__card.focus:after{content:"";position:absolute;left:-10px;top:-10px;right:-10px;bottom:-10px;border:5px solid #FFB547;border-radius:20px;pointer-events:none}',
+        '.bs-look__card:after{content:"";position:absolute;left:-10px;top:-10px;right:-10px;bottom:-10px;border:5px solid #FFB547;border-radius:20px;pointer-events:none;opacity:0;-webkit-transition:opacity .16s cubic-bezier(.2,.8,.2,1);transition:opacity .16s cubic-bezier(.2,.8,.2,1)}',
+        '.bs-look__card.focus:after{opacity:1}',
         '.bs-look__pic{position:relative;height:0;padding-top:56.25%;border-radius:10px;overflow:hidden;margin-bottom:1.35vw;background:#0d1730}',
-        '.bs-look__img{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0}',
+        '.bs-look__img{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;-webkit-transition:opacity .2s;transition:opacity .2s}',
         '.bs-look__img--ok{opacity:1}',
-        '.bs-look__check{display:none;position:absolute;right:2.4%;top:4%;width:2.9vw;height:2.9vw;border-radius:50%;background:#FFB547}',
-        '.bs-look__card.focus .bs-look__check{display:block}',
+        '.bs-look__check{opacity:0;-webkit-transition:opacity .16s cubic-bezier(.2,.8,.2,1);transition:opacity .16s cubic-bezier(.2,.8,.2,1);position:absolute;right:2.4%;top:4%;width:2.9vw;height:2.9vw;border-radius:50%;background:#FFB547}',
+        '.bs-look__card.focus .bs-look__check{opacity:1}',
+        'body.bs-stream-lite .bs-look__card,body.bs-stream-lite .bs-look__card:after,body.bs-stream-lite .bs-look__check,body.bs-stream-lite .bs-look__img{-webkit-transition:none;transition:none}',
         '.bs-look__check:after{content:"";position:absolute;left:36%;top:18%;width:22%;height:46%;border:solid #0B1326;border-width:0 .32vw .32vw 0;-webkit-transform:rotate(45deg);transform:rotate(45deg)}',
         '.bs-look__name{font-size:2.29vw;font-weight:800;line-height:1.2;margin-bottom:.5vw}',
         '.bs-look__tag{display:inline-block;vertical-align:middle;margin-left:.75vw;padding:.1vw .65vw;border-radius:6px;background:#FFB547;color:#0B1326;font-size:1.5vw;font-weight:700;line-height:1.3}',
