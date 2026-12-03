@@ -1979,7 +1979,9 @@ var BSStream = (function () {
                 // плитка в фокусе всегда видна: ряд сдвигается (только transform)
                 var vw = box.offsetWidth || 0, l = t.offsetLeft || 0, w = t.offsetWidth || 0;
                 if (vw) {
-                    if (l + w - shift > vw - 16) shift = l + w - vw + 16;
+                    // справа — запас под рост плитки (5 % ширины) и рамку с ободком: в конце ряда рамка не обрезается
+                    var pad = Math.ceil(w * 0.09) + 2;
+                    if (l + w - shift > vw - pad) shift = l + w - vw + pad;
                     if (l - shift < 0) shift = Math.max(0, l);
                     row.style.webkitTransform = row.style.transform = shift ? 'translateX(' + (-shift) + 'px)' : '';
                 }
@@ -3748,28 +3750,51 @@ var BSStream = (function () {
         var grad = function (dir, wdir, stops) { return 'background:-webkit-linear-gradient(' + wdir + ',' + stops + ');background:linear-gradient(' + dir + ',' + stops + ')'; };
         var clamp = function (n) { return 'overflow:hidden;display:-webkit-box;-webkit-line-clamp:' + n + ';-webkit-box-orient:vertical'; };
         var SB = 'body.bs-stream:not(.settings--open) ';
-        /* design2 «Ночь и солнце» (_docs/design-review-2026-12-03.md): фон — ночь, поверхности — сумерки/вечер, текст —
-         * экран/туман; солнце — ТОЛЬКО фокус и прогресс. Фокус везде один: тёмный зазор, затем солнечное кольцо — слой
-         * (::before / ::after), проявляется прозрачностью за .16 с; кнопки в фокусе ещё и белеют. Значения в em: при 1280
-         * зазор и кольцо по 4 px (основа Lampa ≈ ширина / 84 = 15,2 px), при 1920 — по 6 px. Слабый ТВ — без переходов. */
+        /* Вид D (владелец 2026-12-03, _docs/mockups/buttons-live-D.gif) — как в Google TV (androidx.tv.material3): фон — ночь,
+         * поверхности — сумерки / вечер, текст — экран / туман. Кнопка — «таблетка»: без фокуса вечер .8 и текст .8, в фокусе
+         * белая, тёмный текст, рост 1.1, без рамки и свечения. Карточка — скругление 8dp, в фокусе рост 1.1 и светлая рамка
+         * (.22em: 3 px при 1280, 5 px при 1920), без свечения. Солнце — ТОЛЬКО прогресс и значок «новый». Движется только
+         * transform и opacity (.16 с): белая заливка и рамка — слой (::before / ::after), проявляется прозрачностью. Цвет
+         * подписи меняется шагом (переход цвета 0 с с задержкой — без промежуточных кадров) в тот момент, когда заливка проявилась
+         * на ~30 %: в фокус — через 12 мс, из фокуса — через 34 мс (заливка гаснет той же кривой). До шага читается прежний цвет
+         * подписи, после — новый: подпись видна весь переход (_docs/review-2.4.20/3-motion.md, п. 5; замер контраста —
+         * browser-smoke --card-buttons-only). Анимацию фокуса ядра (advanced--animation: прыжок 1.1 → .9 → 1) у своих кнопок и
+         * карточек отключаем — она спорила бы с ростом.
+         * Слабый ТВ (bs-stream-lite) — без переходов. */
         var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', SUN = '#FFB547';
         var EASE = 'cubic-bezier(.2,.8,.2,1)', NA = function (a) { return 'rgba(11,19,38,' + a + ')'; };
-        // fs — размер шрифта элемента в em Lampa: кольцо снаружи на 4 + 4 px при 1280 (с запасом до 4,2)
-        // inset — внутрь (плотные ряды: клавиши поиска; снаружи кольцо легло бы на соседнюю клавишу)
-        var ringOf = function (fs, inset) {
-            var g = Math.ceil(420 / (15.24 * fs)) / 100;
-            return inset ? 'box-shadow:inset 0 0 0 ' + g + 'em ' + SUN + ',inset 0 0 0 ' + (2 * g) + 'em ' + NIGHT : 'box-shadow:0 0 0 ' + g + 'em ' + NIGHT + ',0 0 0 ' + (2 * g) + 'em ' + SUN;
-        };
+        var BTN = 'rgba(38,52,90,.8)', BTX = 'rgba(243,245,250,.8)', INK = '#46506A', PILL = '1.5em', CARD_R = '.7em';
+        // тёмный ободок снаружи светлой рамки (сплошной, без размытия — не свечение): рамка читается и на светлом кадре
+        // (_docs/review-2.4.20/5-frames-colour.md, F3); .14em — 2 px при 1280, 3 px при 1920
+        var HALO = '0 0 0 .14em rgba(11,19,38,.9)';
+        var MOVE = 'transform .16s ' + EASE, STEP = 'color 0s linear .034s', STEP_IN = 'color 0s linear .012s';
         var sels = function (sel, sfx) { return sel.split(',').map(function (s) { return s + sfx; }).join(','); };
-        // фокус-слой: sel — элементы (через запятую), fs — их шрифт, fill — белая заливка (кнопки), pe — ':before' / ':after'
-        var focusRing = function (sel, fs, fill, pe, inset) {
+        var lite = function (sel, sfx) { return sel.split(',').map(function (s) { return (/^body\./.test(s) ? s.replace(/^body/, 'body.bs-stream-lite') : 'body.bs-stream-lite ' + s) + (sfx || ''); }).join(','); };
+        var trans = function (v) { return '-webkit-transition:' + v.replace(/transform/g, '-webkit-transform') + ';transition:' + v; };
+        // кнопка: sel — элементы (через запятую); белая заливка — слой ::before; scale — рост в фокусе (0 — без роста)
+        var focusFill = function (sel, scale) {
+            scale = scale === undefined ? 1.1 : scale;
+            return [sels(sel, '') + '{position:relative;z-index:0;' + trans(MOVE + ',' + STEP) + '}',
+                sels(sel, ':before') + '{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;' +
+                    'background:' + SCR + ';box-shadow:none;opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
+                sels(sel, '.focus') + '{color:' + NIGHT + ';' + trans(MOVE + ',' + STEP_IN) + (scale ? ';' + tr('transform', 'scale(' + scale + ')') : '') + '}',
+                sels(sel, '.focus:before') + '{opacity:1}',
+                lite(sel) + ',' + lite(sel, '.focus') + ',' + lite(sel, ':before') + '{' + tr('transition', 'none') + '}'];
+        };
+        // рамка карточки: fs — шрифт элемента (рамка .22em от основы Lampa), снаружи по краю
+        var cardBorder = function (fs) {
+            var w = Math.round(22 / fs) / 100;
+            return 'content:"";position:absolute;left:-' + w + 'em;top:-' + w + 'em;right:-' + w + 'em;bottom:-' + w + 'em;border:' + w + 'em solid ' + SCR + ';border-radius:' + (Math.round(92 / fs) / 100) + 'em;' +
+                'background:none;box-shadow:' + HALO + ';pointer-events:none;opacity:0;' + tr('transition', 'opacity .16s ' + EASE);
+        };
+        // карточка / плитка: светлая рамка — слой pe (':before' / ':after'), рост scale
+        var focusCard = function (sel, fs, scale, pe) {
             pe = pe || ':before';
-            return [sels(sel, '') + '{position:relative;z-index:0}',
-                sels(sel, pe) + '{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;' +
-                    'background:' + (fill ? SCR : 'transparent') + ';' + ringOf(fs, inset) + ';opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
+            return [sels(sel, '') + '{position:relative;' + trans(MOVE) + '}',
+                sels(sel, pe) + '{' + cardBorder(fs) + '}',
+                sels(sel, '.focus') + '{' + tr('transform', 'scale(' + scale + ')') + '}',
                 sels(sel, '.focus' + pe) + '{opacity:1}',
-                sel.split(',').map(function (s) { return (/^body\./.test(s) ? s.replace(/^body/, 'body.bs-stream-lite') : 'body.bs-stream-lite ' + s) + pe; }).join(',') + '{' + tr('transition', 'none') + '}'
-            ].concat(fill ? [sels(sel, '.focus') + '{color:' + NIGHT + '}'] : []);
+                lite(sel) + ',' + lite(sel, pe) + '{' + tr('transition', 'none') + '}'];
         };
         var out = [
             /* полоса слева — меню Lampa */
@@ -3779,13 +3804,18 @@ var BSStream = (function () {
             'body.bs-stream .menu .menu__list{' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
             'body.bs-stream .menu .menu__item{-webkit-box-ordinal-group:51;-webkit-order:50;order:50;background:transparent;color:' + FOG + '}',
             'body.bs-stream-rail:not(.bs-stream-all) .menu{padding-top:6em}',
-            'body.bs-stream .menu .menu__item.focus,body.bs-stream .menu .menu__item.hover{background:transparent;color:' + SCR + ';' + tr('transform', 'none') + '}',
+            'body.bs-stream .menu .menu__item{border-radius:' + PILL + '}',
+            'body.bs-stream .menu .menu__item.focus,body.bs-stream .menu .menu__item.hover{background:transparent;color:' + NIGHT + ';' + tr('transform', 'none') + '}',
+            'body.bs-stream .menu .menu__item.hover:not(.focus){color:' + SCR + '}',
             'body.bs-stream .menu .menu__item.focus .menu__text{font-weight:700}',
-            'body.bs-stream .menu .menu__item.focus .menu__ico [stroke],body.bs-stream .menu .menu__item.hover .menu__ico [stroke]{stroke:#fff}',
-            'body.bs-stream .menu .menu__item.focus .menu__ico path[fill]:not([fill="none"]),body.bs-stream .menu .menu__item.hover .menu__ico path[fill]:not([fill="none"]){fill:#fff}',
-            'body.bs-stream .menu .menu__item.focus .menu__ico img{-webkit-filter:none;filter:none}',
+            'body.bs-stream .menu .menu__item.focus .menu__ico [stroke]{stroke:' + NIGHT + '}',
+            'body.bs-stream .menu .menu__item.hover:not(.focus) .menu__ico [stroke]{stroke:#fff}',
+            'body.bs-stream .menu .menu__item.focus .menu__ico path[fill]:not([fill="none"]){fill:' + NIGHT + '}',
+            'body.bs-stream .menu .menu__item.hover:not(.focus) .menu__ico path[fill]:not([fill="none"]){fill:#fff}',
+            'body.bs-stream .menu .menu__item.focus .menu__ico img{-webkit-filter:invert(1);filter:invert(1)}',
             'body.bs-stream .menu .bs-sn--on{color:' + SCR + '}',
             'body.bs-stream .menu .bs-sn--on:after{content:"";position:absolute;left:.25em;top:30%;bottom:30%;width:.22em;border-radius:.11em;background:' + SCR + '}',
+            'body.bs-stream .menu .bs-sn--on.focus:after{background:' + NIGHT + '}',
             'body.bs-stream .menu .menu__item[data-action^="bs_stream_"] .menu__ico svg{width:1.6em;height:1.6em}',
             'body.bs-stream.menu--open .wrap__left:before{content:"";position:fixed;left:0;top:0;bottom:0;width:60em;z-index:-1;pointer-events:none;' + grad('90deg', 'left', NA('.97') + ' 0%,' + NA('.9') + ' 40%,' + NA('.6') + ' 70%,' + NA(0) + ' 100%') + '}',
             'body.bs-stream.menu--open .wrap__content{' + tr('transform', 'none') + '!important}',
@@ -3837,7 +3867,9 @@ var BSStream = (function () {
             '.bs-sh--bill .bs-sh__descr{-webkit-line-clamp:3}',
             '.bs-sh__btns{display:none;margin-top:1.3em}',
             '.bs-sh--bill .bs-sh__btns{' + flex + '}',
-            '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:.95em;border-radius:.2em;background:' + EVE + ';color:' + SCR + ';font-weight:700;font-size:1.25em;text-shadow:none}',
+            '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-weight:700;font-size:1.25em;text-shadow:none}',
+            // первая кнопка растёт от левого края — не выходит за край текста
+            '.bs-sh__btn:first-child{' + tr('transform-origin', '0 50%') + '}',
             '.bs-sh__btn svg{width:1.3em;height:1.3em;margin-right:.6em}',
             '.bs-sh__btn--main{font-weight:800}',
             /* ряды: ряд в фокусе сразу под панелью; афиша — прокрутка ниже (transform) */
@@ -3862,7 +3894,7 @@ var BSStream = (function () {
             '.bs-sh>.scroll>.scroll__content>.scroll__body{padding-bottom:2em}',
             '.bs-sh .card__title,.bs-sh .card__age,.bs-sh .card--wide .card__promo-text{display:none}',
             // отступ между кадрами 1,8em (ядро даёт 1em): кадр ×1.06 с кольцом фокуса не ближе ~16 px к соседу при 1920 (design2)
-            '.bs-sh .card--wide{width:14.2em;margin-right:.8em}',
+            '.bs-sh .card--wide{width:14.2em;margin-right:2.3em}',
             // design2: название ПОД кадром (не на картинке: на ярком кадре не читалось) — слой ядра .card__promo опущен под
             // кадр (top:100%), без затемнения; под кадром место (margin-bottom) — ряд не налезает на следующий
             '.bs-sh .card--wide .card__view{margin-bottom:2.7em}',
@@ -3876,65 +3908,67 @@ var BSStream = (function () {
             '.bs-sh .items-line__body>.scroll{overflow:hidden;margin:-1.6em 0 -1.6em .6em;padding:1.6em 0}',
             /* постер не загрузился — заглушка с названием вместо адреса картинки Lampa */
             '.bs-sh .card__img-broken{display:none}',
-            '.bs-ph{display:none;position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;overflow:hidden;' + grad('135deg', '315deg', '#303030 0%,#141414 100%') + '}',
+            '.bs-ph{display:none;position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;overflow:hidden;' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
             '.bs-img-fail .bs-ph{display:block}',
             '.bs-img-fail .card__img{visibility:hidden}',
-            '.bs-ph svg{position:absolute;left:50%;top:38%;width:2.6em;height:2.6em;margin:-1.3em 0 0 -1.3em;color:#5C5C5C}',
+            '.bs-ph svg{position:absolute;left:50%;top:38%;width:2.6em;height:2.6em;margin:-1.3em 0 0 -1.3em;color:#5A6A96}',
             '.bs-ph__t{position:absolute;left:.7em;right:.7em;bottom:2.6em;color:#fff;font-weight:800;font-size:1.05em;line-height:1.2;' + clamp(3) + '}',
             '.bs-sh .card--wide .bs-ph__t{display:none}',
-            '.bs-sh .card .card__view{border-radius:.35em}',
+            '.bs-sh .card .card__view,.bs-sh .card .card__img{border-radius:' + CARD_R + '}',
             /* вкладки «Всё · сервисы · ＋ Мои сервисы» (задача 16): текст 1.32em ≈ 29 px при 1920 (≈ 19,5 при 1280), рамка фокуса
              * .22em ≈ 4,8 px; видны на афише и когда в фокусе; в рядах — прячутся (только opacity) */
-            '.bs-tabs{position:absolute;left:1.9em;right:0;top:1.1em;text-align:left;z-index:3;' + tr('transition', 'opacity .25s') + '}',
+            '.bs-tabs{position:absolute;left:2.4em;right:0;top:1.1em;text-align:left;z-index:3;' + tr('transition', 'opacity .25s') + '}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
             '.bs-tabs__row,.bs-tabs__sub{white-space:nowrap}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
-            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .45em;padding:.3em .55em;border-radius:.16em;font-size:1.32em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent;border:.07em solid transparent}',
-            '.bs-tab--on{color:' + SCR + ';font-weight:800}',
-            '.bs-tab--on:after{content:"";position:absolute;left:.55em;right:.55em;bottom:.08em;height:.12em;border-radius:.06em;background:' + SCR + '}',
-            '.bs-tab--on.focus:after{background:' + NIGHT + '}',
-            '.bs-tab--add{border:.07em dashed rgba(169,179,203,.6);margin-left:.9em}',
-            '.bs-tabs__sub{margin-top:.55em}',
-            '.bs-tab--sub{margin:0 .45em}',
+            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 1.1em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent}',
+            '.bs-tab:first-child{' + tr('transform-origin', '0 50%') + '}',
+            '.bs-tab--on{color:' + SCR + ';font-weight:800;background:' + BTN + '}',
+            '.bs-tab--add{background:' + NA('.35') + ';color:' + BTX + '}',
+            '.bs-tab.focus{color:' + NIGHT + '}',
+            '.bs-tabs__sub{margin-top:.75em}',
+            '.bs-tab--sub{margin:0 1.1em 0 0}',
+            '.bs-tab--sub.bs-tab--on{background:' + BTN + '}',
             '.bs-sh__tag{font-size:1.25em;font-weight:700;margin-bottom:.2em}',
             '.bs-sh--svc .bs-sh__img,.bs-sh--svc .bs-sh__shade{height:84%}',
             /* ряд «Ваши сервисы»: плитки-названия (без логотипов и картинок) */
             '.bs-sh .bs-svt .card__img,.bs-sh .bs-svt .bs-ph,.bs-sh .bs-svt .card__promo,.bs-sh .bs-svt .card__vote,.bs-sh .bs-svt .card__icons,.bs-sh .bs-svt .card__marker{display:none}',
-            '.bs-sh .bs-svt .card__view{' + grad('135deg', '315deg', 'rgba(255,255,255,.1) 0%,rgba(0,0,0,.25) 100%') + ';border:.07em solid rgba(255,255,255,.14)}',
-            '.bs-sh .bs-svt--add .card__view{background:#222;border:.1em dashed rgba(255,255,255,.35)}',
-            '.bs-svt__n{position:absolute;left:.4em;right:.4em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;color:#fff;font-size:1.5em;font-weight:800;line-height:1.15;' + clamp(2) + '}',
-            '.bs-svt--add .bs-svt__n{color:#BCBCBC;font-size:1.3em;font-weight:700}',
+            '.bs-sh .bs-svt .card__view{background:' + EVE + '}',
+            '.bs-sh .bs-svt--add .card__view{background:' + DUSK + '}',
+            '.bs-svt__n{position:absolute;left:.4em;right:.4em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;color:' + SCR + ';font-size:1.5em;font-weight:800;line-height:1.15;' + clamp(2) + '}',
+            '.bs-svt--add .bs-svt__n{color:' + FOG + ';font-size:1.3em;font-weight:700}',
             /* окно «Мои сервисы» */
-            '.bs-svp{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:' + NA('.96') + ';' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;color:#fff}',
+            '.bs-svp{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:' + NA('.96') + ';' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;color:' + SCR + '}',
             '.bs-svp__box{text-align:center;width:52em}',
             '.bs-svp__title{font-size:2.4em;font-weight:800}',
-            '.bs-svp__sub{margin-top:.5em;font-size:1.3em;color:#D2D2D2}',
+            '.bs-svp__sub{margin-top:.5em;font-size:1.3em;color:' + FOG + '}',
             // у сетки font-size:0 (без зазоров inline-block) — отступ в rem: в em он был 0 и подзаголовок касался плиток (тестер 2026-12-03)
             '.bs-svp__grid{margin-top:1.6rem;font-size:0}',
             '.bs-svp__grid--coll{margin-top:.4rem}',
-            '.bs-svp__sec{margin-top:.9em;font-size:1.4em;font-weight:800;color:#E5E5E5}',
-            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:11.6em;height:4.6em;margin:.4em;border-radius:.4em;font-size:1rem;' +
-                'border:.1em solid transparent;' + tr('transition', 'transform .15s') + '}',
+            '.bs-svp__sec{margin-top:.9em;font-size:1.4em;font-weight:800;color:' + SCR + '}',
+            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:11.6em;height:4.6em;margin:.4em .65em;border-radius:' + CARD_R + ';font-size:1rem}',
             // не отмеченная плитка — непрозрачная, притушена слоем сверху (:after — :before занят кольцом фокуса; раньше opacity .55 — сквозь неё читалось описание афиши)
-            '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:.3em;pointer-events:none;background:' + NA('.45') + ';' + tr('transition', 'opacity .15s') + '}',
-            '.bs-svp__t--on{border-color:rgba(255,255,255,.85)}',
+            '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:' + NA('.45') + ';' + tr('transition', 'opacity .15s') + '}',
+            // отмеченная плитка — яркая и с галочкой (рамка — только у фокуса)
             '.bs-svp__t--on:after,.bs-svp__t.focus:after{opacity:0}',
             '.bs-svp__n{position:absolute;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.45em;font-weight:800;line-height:1.15}',
-            '.bs-svp__ok{position:absolute;right:.35em;top:.3em;width:1.5em;height:1.5em;line-height:1.5em;border-radius:50%;background:#fff;color:#000;font-size:1.1em;font-weight:800;opacity:0}',
+            '.bs-svp__ok{position:absolute;right:.35em;top:.3em;width:1.5em;height:1.5em;line-height:1.5em;border-radius:50%;background:' + SCR + ';color:' + NIGHT + ';font-size:1.1em;font-weight:800;opacity:0}',
             '.bs-svp__t--on .bs-svp__ok{opacity:1}',
-            '.bs-svp__done{display:inline-block;margin-top:1.3em;padding:.5em 2.2em;border-radius:.2em;background:' + EVE + ';color:' + SCR + ';font-size:1.35em;font-weight:800}',
-            '.bs-sh .card.focus,.bs-sh .card.hover,.bs-sh .card.focus .card__view,.bs-sh .card.hover .card__view{' + tr('transform-origin', '50% 0') + '!important}',
+            '.bs-svp__done{display:inline-block;margin-top:1.3em;padding:.5em 2.2em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-size:1.35em;font-weight:800}',
+            '.bs-sh .card.focus,.bs-sh .card.hover{' + tr('transform-origin', '50% 0') + '!important}',
+            // кадр растёт вниз от верхнего края (не на заголовок ряда); первая карточка ряда — ещё и от левого края (не за край текста)
+            '.bs-sh .card .card__view{' + tr('transform-origin', '50% 0') + '!important}',
+            '.bs-sh .card:first-child .card__view{' + tr('transform-origin', '0 0') + '!important}',
             // тема или плагин, которые увеличивают карточку в фокусе (на ТВ владельца — до 1,2), здесь не нужны: рост задаём сами
             // (иначе карточка наезжает на название следующего ряда)
             'body .bs-sh .card.focus,body .bs-sh .card.hover{' + tr('transform', 'none') + '!important}',
-            '.bs-sh .card .card__view{' + tr('transition', 'transform .16s ' + EASE) + '}',
+            '.bs-sh .card .card__view{' + trans(MOVE) + '}',
             'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
-            '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.06)') + '}',
-            // design2: кольцо фокуса — тёмный зазор и солнце (box-shadow слоя ::after, проявляется прозрачностью); слой — по краю
-            // кадра, кольцо наружу; с ростом 1.06 не касается соседа, номера и заголовка (11h/11i, browser-smoke --focus-only)
-            '.bs-sh .card .card__view:after,.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{content:"";position:absolute;top:0;left:0;right:0;bottom:0;border:0;border-radius:.35em;z-index:-1;pointer-events:none;' +
-                ringOf(1) + ';opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
+            '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.1)') + '}',
+            // вид D: рамка фокуса — светлая, снаружи по краю кадра, слой ::after (проявляется прозрачностью), без свечения; с ростом 1.1
+            // не касается соседа, номера и заголовка (browser-smoke --focus-only, --card-focus-only)
+            '.bs-sh .card .card__view:after,.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{z-index:2;' + cardBorder(1) + '}',
             '.bs-sh .card.focus .card__view:after{opacity:1}',
             '.bs-sh .card.hover:not(.focus) .card__view:after{opacity:.5}',
             'body.bs-stream-lite .bs-sh .card .card__view:after{' + tr('transition', 'none') + '}',
@@ -3945,10 +3979,12 @@ var BSStream = (function () {
             '.bs-sh .bs-st-card--10{width:17.3em;padding-left:9.6em}',
             '.bs-st-num--10{font-size:7.4em;letter-spacing:-.06em}',
             '.bs-st-card .card__view{position:relative;z-index:1}',
+            // «Топ 10»: постер растёт от левого края — не на свою цифру
+            '.bs-sh .bs-st-card .card__view,.bs-sh .bs-st-card:first-child .card__view{' + tr('transform-origin', '0 0') + '!important}',
             '.bs-st-card.focus .bs-st-num{-webkit-text-stroke-color:' + SCR + '}',
             /* полоса просмотра, дата выхода */
             // прогресс — солнце на тёмной полосе по низу кадра (design2)
-            '.bs-sp{position:absolute;left:0;right:0;bottom:0;height:.32em;border-radius:0 0 .35em .35em;background:' + NA('.75') + ';z-index:3;overflow:hidden}',
+            '.bs-sp{position:absolute;left:0;right:0;bottom:0;height:.32em;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';background:' + NA('.75') + ';z-index:3;overflow:hidden}',
             '.bs-sp>div{height:100%;background:' + SUN + '}',
             // подписи Lampa и плагинов на карточке — внутри кадра и не на рейтинге / названии: «TV» и «4K» вверху слева
             // (у сериала «4K» правее «TV»); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
@@ -3957,7 +3993,7 @@ var BSStream = (function () {
             '.bs-sh .card--tv .card__quality{left:3em}',
             '.bs-sh .card__badge--next-episode{bottom:3.4em;left:.4em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em);box-sizing:border-box;white-space:nowrap;overflow:hidden}',
             '.bs-sh .card--wide .card__badge--next-episode{top:.45em;right:.45em;left:auto;bottom:auto}',
-            '.bs-ssoon{position:absolute;left:.5em;top:.5em;z-index:3;background:rgba(0,0,0,.78);color:#fff;padding:.25em .6em;border-radius:.25em;font-weight:700;font-size:.9em}',
+            '.bs-ssoon{position:absolute;left:.5em;top:.5em;z-index:3;background:' + NA('.78') + ';color:' + SCR + ';padding:.25em .6em;border-radius:.25em;font-weight:700;font-size:.9em}',
 
             /* карточка фильма: первый экран — кадр, сведения, кнопки, внизу «Похожее»; «Подробно» Lampa и ряды — ниже */
             'body.bs-stream .bs-sf .full-start-new__left,body.bs-stream .bs-sf .full-start-new__head,body.bs-stream .bs-sf .full-start-new__tagline,body.bs-stream .bs-sf .full-start-new__rate-line,body.bs-stream .bs-sf .full-start-new__details,body.bs-stream .bs-sf .full-start-new__reactions{display:none}',
@@ -4004,39 +4040,34 @@ var BSStream = (function () {
             // кнопки как в макете: 52 px при 1280×720 (3,4em от размера Lampa: ширина экрана / 84)
             // design2: 84 px при 1920 (2,95em от 1,25em: ширина / 84 × 1,25), текст 28,6 px при 1920 / 19 при 1280 (правило 25);
             // отступ .95em — кольцо фокуса (4 + 4 px при 1280, 6,6 + 6,6 при 1920) не ближе 8 px к соседней кнопке
-            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.95em;padding:0 1.05em;margin:0 .95em .95em 0;border-radius:.2em;background:' + EVE + ';color:' + SCR + ';font-weight:700;font-size:1.25em;box-shadow:none;text-shadow:none;box-sizing:border-box;position:relative;z-index:0}',
+            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.95em;padding:0 1.2em;margin:0 1.5em .95em 0;border-radius:' + PILL + ';border:0;background:' + BTN + ';color:' + BTX + ';font-weight:700;font-size:1.25em;box-shadow:none;text-shadow:none;box-sizing:border-box}',
             '.bs-sf-btn svg{width:1.3em;height:1.3em}',
             '.bs-sf-btn span{margin-left:.55em}',
-            // вид B (владелец 2026-12-03, _docs/mockups/style-B.png): все кнопки ряда серые прямоугольники, белые — только в фокусе
             'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{font-weight:800}',
-            // фокус без увеличения (владелец 2026-12-03, фото с ТВ: увеличенная кнопка с рамкой налезала на соседнюю): заливка и
-            // рамка .3em наружу (≥ 4 px при 1280); отступ между кнопками .85em — больше рамки на 8 px и при 1280, и при 1920
-            // (проверка browser-smoke --card-buttons-only)
-            // плавно (владелец 2026-12-03): белая заливка и рамка — слой ::before, появляется прозрачностью за .15 с (правило 25:
-            // анимируем только opacity; цвет подписи меняется сразу — переход цвета правило 25 не разрешает). Слабый ТВ (bs-stream-lite) — без переходов
-            'body.bs-stream .bs-sf .full-start__button:before,.bs-sf-btn:before,.bs-sf__chip:before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;' +
-                'background:' + SCR + ';' + ringOf(1.25) + ';opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
-            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus,.bs-sf__chip.focus{color:' + NIGHT + '}',
-            'body.bs-stream .bs-sf .full-start__button.focus:before,.bs-sf-btn.focus:before,.bs-sf__chip.focus:before{opacity:1}',
-            'body.bs-stream-lite .bs-sf .full-start__button:before,body.bs-stream-lite .bs-sf-btn:before,body.bs-stream-lite .bs-sf__chip:before{' + tr('transition', 'none') + '}',
+            // вид D: в фокусе белая «таблетка», рост 1.1, без рамки (focusFill ниже). Отступ между кнопками 1.5em: выросшая кнопка
+            // не ближе 8 px к соседней и при 1280, и при 1920 (browser-smoke --card-buttons-only). Главная кнопка — первая в ряду:
+            // растёт от левого края (не выходит за край текста), поэтому отступ после неё больше — на её рост вправо
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play,body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf .full-start-new__buttons>.button--priority,.bs-sf__chip{' + tr('transform-origin', '0 50%') + '}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play{margin-right:2.9em}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf .full-start-new__buttons>.button--priority{margin-right:2em}',
             // сериал (задача 12): главная кнопка «Смотреть / Продолжить · N сезон, M серия»; «Смотреть» Sunic Apps и «Источник и
             // озвучка» ядра спрятаны — их место заняли наша кнопка и строка источника под кнопками
             'body.bs-stream .bs-sf.bs-sf--tv .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf.bs-sf--tv .full-start-new__buttons>.button--play{display:none!important}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play{-webkit-box-ordinal-group:1;-webkit-order:0;order:0;font-weight:800}',
             '.bs-sf-play svg,.bs-sf-eps svg{width:1.45em;height:1.45em}',
             '.bs-sf-play__t{margin-left:.55em;white-space:nowrap}',
-            '.bs-sf-play__s{margin-left:.6em;font-weight:400;color:' + FOG + ';white-space:nowrap}',
-            '.bs-sf-play.focus .bs-sf-play__s{color:#3A4566}',
+            '.bs-sf-play__s{margin-left:.6em;font-weight:400;color:' + FOG + ';white-space:nowrap;' + trans(STEP) + '}',
+            '.bs-sf-play.focus .bs-sf-play__s{color:' + INK + ';' + trans(STEP_IN) + '}',
+            'body.bs-stream-lite .bs-sf-play__s{' + tr('transition', 'none') + '}',
             '.bs-sf__play{margin-top:.1em}',
             '.bs-sf__bar{width:22em;max-width:100%;height:.3em;border-radius:.15em;background:' + EVE + ';overflow:hidden;margin-bottom:.6em}',
             '.bs-sf__bar>div{height:100%;background:' + SUN + '}',
             '.bs-sf__left{color:' + FOG + ';font-size:1.25em;margin-bottom:.6em}',
-            '.bs-sf__chip{position:relative;z-index:0;display:inline-block;font-size:1.25em;line-height:1;padding:.6em 1em;border:.08em solid #5A6A96;border-radius:.2em;color:' + SCR + ';text-shadow:none;margin-bottom:.6em}',
-            '.bs-sf__chip.focus{border-color:' + SCR + '}',
+            '.bs-sf__chip{display:inline-block;font-size:1.25em;line-height:1;padding:.7em 1.2em;border:0;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';text-shadow:none;margin-bottom:.6em}',
             'body.bs-stream .bs-sf .full-start__button.button--play>span{display:none}',
             'body.bs-stream .bs-sf .full-start__button.button--play:after{content:"Источник и озвучка";margin-left:.55em}',
             'body.bs-stream .bs-sf .full-start__button.button--book>span,body.bs-stream .bs-sf .full-start__button.button--reaction>span,body.bs-stream .bs-sf .full-start__button.button--subscribe>span{display:none}',
-            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:.2em;border:0;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
+            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:50%;border:0;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
             // главная кнопка всегда с подписью «Смотреть» (Lampa прячет подписи кнопок без фокуса — оставался один значок Z / Skaz)
             // («Смотреть» Sunic Apps — bs-watch; кнопку, которую человек закрепил первой в Lampa — button--priority без bs-watch,
             // например «Торренты», — не переименовываем: её подпись видна всегда)
@@ -4059,11 +4090,11 @@ var BSStream = (function () {
             // запас внизу: последний пункт (у «Года» — «1990-е и раньше») доезжает до экрана целиком (11d); сверху и между
             // пунктами — место под кольцо фокуса (design2: зазор и солнце, как у кнопок карточки — задача 17)
             SB + '.selectbox__body .scroll__body{padding-top:.5em;padding-bottom:2.4em}',
-            SB + '.selectbox-item{margin:.3em .8em;padding:.95em 1.1em;border-radius:.3em;color:' + SCR + '}',
+            SB + '.selectbox-item{margin:.3em 4.6em .3em 1em;padding:.95em 1.1em;border-radius:' + CARD_R + ';color:' + SCR + '}',
             SB + '.selectbox-item__title{font-size:1.45em;font-weight:600;line-height:1.3}',
-            SB + '.selectbox-item__subtitle{margin-top:.25em;font-size:1.25em;color:' + FOG + '}',
+            SB + '.selectbox-item__subtitle{margin-top:.25em;font-size:1.25em;color:' + FOG + ';' + trans(STEP) + '}',
             SB + '.selectbox-item.focus,' + SB + '.selectbox-item.hover{background:transparent;color:' + NIGHT + '}',
-            SB + '.selectbox-item.focus .selectbox-item__subtitle,' + SB + '.selectbox-item.hover .selectbox-item__subtitle{color:#3A4566}',
+            SB + '.selectbox-item.focus .selectbox-item__subtitle,' + SB + '.selectbox-item.hover .selectbox-item__subtitle{color:' + INK + '}',
             SB + '.selectbox-item__icon svg{color:inherit}',
             SB + '.selectbox-item.selected:not(.nomark),' + SB + '.selectbox-item.picked{padding-right:3.4em}',
             SB + '.selectbox-item.selected:not(.nomark)::after,' + SB + '.selectbox-item.picked::after{right:1.5em;border-color:currentColor}',
@@ -4081,7 +4112,7 @@ var BSStream = (function () {
             // https://www.w3.org/TR/WCAG21/#contrast-minimum и https://www.w3.org/TR/WCAG21/#non-text-contrast; фокус не одним
             // цветом, а сменой плашки и кольцом: https://www.w3.org/TR/WCAG21/#focus-visible, tvOS HIG
             // https://developer.apple.com/design/human-interface-guidelines/focus-and-selection
-            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus{border-color:' + SCR + '}',
+            // (вид D: рамки у кнопок нет — белая заливка и рост)
             'body.bs-stream .bs-sf .full-start__button svg,.bs-sf-btn svg{color:inherit}',
             // жёстко заданные цвета значков плагинов (fill/stroke в разметке): тёмный на тёмной плашке и белый на белой не видны —
             // перекрашиваем только такие значения (цветные логотипы и главную кнопку не трогаем)
@@ -4091,19 +4122,20 @@ var BSStream = (function () {
             // включено («Избранное», «Нравится»): значок закрашен, у «Нравится» ещё и точка цвета акцента — и без фокуса, и в фокусе
             '.bs-sf-btn--on{position:relative}',
             '.bs-sf-btn--on svg path{fill:currentColor}',
-            '.bs-sf-btn--on:after{content:"";position:absolute;top:-.05em;right:-.05em;width:.6em;height:.6em;border-radius:50%;background:' + A + ';border:.1em solid #fff;box-sizing:border-box}',
+            '.bs-sf-btn--on:after{content:"";position:absolute;top:-.05em;right:-.05em;width:.6em;height:.6em;border-radius:50%;background:' + A + ';border:.1em solid ' + SCR + ';box-sizing:border-box}',
             'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',
             // «Похожее»: ряд кадров 16:9 сразу под кнопками (220×124 при 1280×720)
             // запас слева и сверху — под кольцо фокуса и рост плитки (обрезка ряда — overflow:hidden)
-            '.bs-sf__sim{position:relative;margin:.6em 0 0 1.4em;overflow:hidden;padding:.8em 0 .9em .75em}',
+            '.bs-sf__sim{position:relative;margin:.3em 0 0 .95em;overflow:hidden;padding:.8em 0 1em 1.2em}',
             '.bs-sf__simtitle{font-size:1.5em;font-weight:800;margin-bottom:.5em;color:' + SCR + '}',
             '.bs-sf__simrow{white-space:nowrap;' + tr('transition', 'transform .26s cubic-bezier(.25,.1,.25,1)') + '}',
             // без overflow:hidden у плитки: кольцо фокуса — слой ::before снаружи (focusRing), затемнение — по скруглению
-            '.bs-sf__tile{display:inline-block;vertical-align:top;position:relative;width:14.4em;height:8.1em;margin-right:1.1em;border-radius:.4em;background:' + DUSK + ' center/cover no-repeat;white-space:normal;' + tr('transition', 'transform .16s ' + EASE) + '}',
-            '.bs-sf__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;border-radius:0 0 .4em .4em;' + grad('0deg', 'bottom', NA('.88') + ',' + NA(0)) + '}',
+            '.bs-sf__tile{display:inline-block;vertical-align:top;position:relative;width:14.4em;height:8.1em;margin-right:2.3em;border-radius:' + CARD_R + ';background:' + DUSK + ' center/cover no-repeat;white-space:normal}',
+            '.bs-sf__tile:first-child{' + tr('transform-origin', '0 50%') + '}',
+            '.bs-sf__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:80%;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';' + grad('0deg', 'bottom', NA('.95') + ' 0%,' + NA('.85') + ' 45%,' + NA(0) + ' 100%') + '}',
             '.bs-sf__tilename{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:700;font-size:1.25em;line-height:1.2;text-shadow:0 .06em .3em rgba(0,0,0,.8);' + clamp(2) + '}',
-            '.bs-sf__tile.focus{' + tr('transform', 'scale(1.06)') + '}',
+            // (рост и рамка плитки в фокусе — focusCard ниже)
             // кадр — на весь экран, под полосой слева и до низа (у Lampa он сдвинут вправо на 8em и поднят на 6em);
             // ниже первого экрана (прокрутка) ядро ставит .dim — кадр тусклее, ряды на тёмном
             'body.bs-stream .bs-sf .full-start__background{left:-5em;top:0;width:-webkit-calc(100% + 5em);width:calc(100% + 5em);height:100%;max-width:none;object-fit:cover;object-position:50% 20%;opacity:1!important;' + tr('mask-image', 'none') + ';' + tr('transition', 'opacity .4s') + '}',
@@ -4114,51 +4146,56 @@ var BSStream = (function () {
                 'background:linear-gradient(0deg,' + NIGHT + ' 0%,' + NA('.92') + ' 22%,' + NA('.5') + ' 38%,' + NA(0) + ' 55%),linear-gradient(90deg,' + NIGHT + ' 0%,' + NA('.92') + ' 35%,' + NA('.55') + ' 58%,' + NA('.2') + ' 78%,' + NA('.1') + ' 100%)}',
             // ниже первого экрана: ряды Lampa (актёры, рекомендации) — тёмные, заголовки как на главной
             'body.bs-stream .bs-sf .items-line__title{font-size:1.5em;font-weight:700;color:' + SCR + '}',
-            'body.bs-stream .bs-sf .card.focus .card__view:after{border-color:' + SUN + '}',
-            'body.bs-stream .bs-sf .card .card__view{border-radius:.35em}',
+            // остатки вида ядра в «Стриме» (review-2.4.20, F4): карточки ядра, «Ещё», серии на карточке — светлая рамка с тёмным ободком, как у своих
+            'body.bs-stream .card.focus .card__view:after,body.bs-stream .full-episode.focus:after,body.bs-stream .card-episode.focus .full-episode:after{border-color:' + SCR + ';box-shadow:' + HALO + '}',
+            'body.bs-stream .card-more__box{background:' + BTN + ';color:' + BTX + ';border-radius:' + CARD_R + '}',
+            'body.bs-stream .card-more.focus .card-more__box{background:' + SCR + ';color:' + NIGHT + '}',
+            'body.bs-stream .card-more.focus .card-more__box:after{display:none}',
+            'body.bs-stream .bs-sf .card .card__view{border-radius:' + CARD_R + '}',
 
             /* ⓘ «Подробнее»: чужие ряды плагинов на карточке спрятаны; окно — тёмное, крупный текст, фокус — белая рамка */
             'body.bs-stream .bs-sf .bs-sf-x{display:none!important}',
-            'body.bs-stream .modal.bs-sfm .modal__content{background:#141414;color:#E5E5E5;border-radius:.6em;box-shadow:0 1em 3em rgba(0,0,0,.8)}',
-            'body.bs-stream .modal.bs-sfm .modal__title{font-size:2.2em;font-weight:800;color:#fff}',
+            'body.bs-stream .modal.bs-sfm .modal__content{background:' + DUSK + ';color:' + SCR + ';border-radius:.9em;box-shadow:0 1em 3em rgba(0,0,0,.6)}',
+            'body.bs-stream .modal.bs-sfm .modal__title{font-size:2.2em;font-weight:800;color:' + SCR + '}',
             '.bs-sfm__body{padding:0 .6em 2em;font-size:1.35em;line-height:1.5}',
-            '.bs-sfm__tag{color:#A3A3A3;font-style:italic;margin-bottom:.4em}',
-            '.bs-sfm__h{font-size:1.15em;font-weight:800;color:#fff;margin:1em 0 .4em}',
+            '.bs-sfm__tag{color:' + FOG + ';font-style:italic;margin-bottom:.4em}',
+            '.bs-sfm__h{font-size:1.15em;font-weight:800;color:' + SCR + ';margin:1em 0 .4em}',
             '.bs-sfm__blk>.bs-sfm__h{margin-top:0}',
-            '.bs-sfm__blk{padding:.45em .7em;margin-left:-.7em;border-radius:.4em}',
-            '.bs-sfm__blk.focus,.bs-sfm__blk.hover{background:rgba(255,255,255,.1);box-shadow:inset .25em 0 0 #fff}',
+            '.bs-sfm__blk{padding:.45em .7em;margin-left:-.7em;border-radius:' + CARD_R + '}',
+            '.bs-sfm__blk.focus,.bs-sfm__blk.hover{background:' + EVE + '}',
             '.bs-sfm__f{' + flex + ';padding:.08em 0}',
-            '.bs-sfm__k{width:11em;-webkit-flex-shrink:0;flex-shrink:0;color:#A3A3A3}',
-            '.bs-sfm__v{color:#fff}',
+            '.bs-sfm__k{width:11em;-webkit-flex-shrink:0;flex-shrink:0;color:' + FOG + '}',
+            '.bs-sfm__v{color:' + SCR + '}',
             '.bs-sfm__rev{margin-bottom:.4em;white-space:pre-line}',
-            '.bs-sfm__like{display:block;margin-top:.3em;color:#A3A3A3;font-size:.85em}',
+            '.bs-sfm__like{display:block;margin-top:.3em;color:' + FOG + ';font-size:.85em}',
             '.bs-sfm__grid{' + flex + ';-webkit-flex-wrap:wrap;flex-wrap:wrap}',
             '.bs-sfm__t{width:8.2em;margin:0 .9em 1em 0;text-align:center;border-radius:.4em;padding:.3em 0}',
-            '.bs-sfm__ph{width:6em;height:6em;margin:0 auto .4em;border-radius:50%;background:#333 center/cover no-repeat;' + tr('transition', 'transform .15s') + '}',
-            '.bs-sfm__c .bs-sfm__ph{width:6.6em;height:9.9em;border-radius:.35em}',
-            '.bs-sfm__t.focus .bs-sfm__ph,.bs-sfm__t.hover .bs-sfm__ph{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.06)') + '}',
-            '.bs-sfm__n{font-size:.92em;font-weight:700;color:#fff;line-height:1.25;' + clamp(2) + '}',
-            '.bs-sfm__s{font-size:.8em;color:#A3A3A3;line-height:1.25;' + clamp(2) + '}',
+            '.bs-sfm__ph{width:6em;height:6em;margin:0 auto .4em;border-radius:50%;background:' + EVE + ' center/cover no-repeat;' + trans(MOVE) + '}',
+            'body.bs-stream-lite .bs-sfm__ph{' + tr('transition', 'none') + '}',
+            '.bs-sfm__c .bs-sfm__ph{width:6.6em;height:9.9em;border-radius:' + CARD_R + '}',
+            '.bs-sfm__t.focus .bs-sfm__ph,.bs-sfm__t.hover .bs-sfm__ph{box-shadow:0 0 0 .22em ' + SCR + ';' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-sfm__n{font-size:.92em;font-weight:700;color:' + SCR + ';line-height:1.25;' + clamp(2) + '}',
+            '.bs-sfm__s{font-size:.8em;color:' + FOG + ';line-height:1.25;' + clamp(2) + '}',
 
             /* «Фильмы», «Сериалы» с полосы (экран Lampa 'category'): без шапки, свой заголовок, тёмный фон, кадры 16:9 */
             'body.bs-stream-cat .background{opacity:0}',
-            'body.bs-stream-cat .activity--active .activity__body{background:#000}',
-            'body.bs-stream-rail.bs-stream-cat .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            'body.bs-stream-cat .activity--active .activity__body{background:' + NIGHT + '}',
+            'body.bs-stream-rail.bs-stream-cat .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:' + SCR + '}',
             '.bs-sh--cat>.scroll>.scroll__content>.scroll__body{padding-bottom:4em}',
-            'body.bs-stream-cat .activity--active .items-line__more{background:#262626;color:#fff}',
-            'body.bs-stream-cat .activity--active .items-line__more.focus{background:#fff;color:#000}',
+            'body.bs-stream-cat .activity--active .items-line__more{background:' + BTN + ';color:' + BTX + ';border-radius:' + PILL + '}',
+            'body.bs-stream-cat .activity--active .items-line__more.focus{background:' + SCR + ';color:' + NIGHT + '}',
             'body.bs-stream-cat .activity--active .card__img-broken{display:none}',
             // «Еще» (category_full): карточка в фокусе (её «4K» слева) не обрезается краем экрана
             'body.bs-stream-cat .activity--active .category-full,body.bs-stream-cat .activity--active .mapping--grid{padding-left:2.6em;box-sizing:border-box}',
 
             /* эпизоды */
             '.bs-se{' + flex + ';height:100%;color:' + SCR + ';background:' + NIGHT + '}',
-            '.bs-se__left{width:19em;-webkit-flex-shrink:0;flex-shrink:0;padding:3em 1.2em 0 2.4em;background:#091022;box-sizing:border-box}',
+            '.bs-se__left{width:19em;-webkit-flex-shrink:0;flex-shrink:0;padding:3em 1.4em 0 2.4em;background:' + DUSK + ';box-sizing:border-box}',
             '.bs-se__title{font-size:1.9em;font-weight:800;line-height:1.1}',
             '.bs-se__sub{color:' + FOG + ';margin:.4em 0 1.4em;font-size:1.25em}',
-            '.bs-se__season{padding:.7em 1em;border-radius:.2em;color:' + FOG + ';font-size:1.25em;font-weight:600;margin-bottom:.6em}',
-            '.bs-se__season--on{color:' + SCR + ';font-weight:800;background:' + DUSK + ';box-shadow:inset .22em 0 0 ' + SCR + '}',
-            '.bs-se__src{margin-top:1em;border:.08em solid rgba(255,255,255,.4)}',
+            '.bs-se__season{' + tr('transform-origin', '0 50%') + ';padding:.7em 1.1em;border-radius:' + PILL + ';color:' + FOG + ';font-size:1.25em;font-weight:600;margin-bottom:.6em}',
+            '.bs-se__season--on{color:' + SCR + ';font-weight:800;background:' + BTN + '}',
+            '.bs-se__src{margin-top:1em;background:' + BTN + ';color:' + BTX + '}',
             // «Источник» (задача 12): строки источников — как сезоны «Все серии»; недоступные тусклые, причина справа
             '.bs-sx .bs-sx__left{width:46%;max-width:none}',
             '.bs-sx__src{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;color:' + SCR + '}',
@@ -4166,29 +4203,29 @@ var BSStream = (function () {
             '.bs-sx__src--off{color:' + FOG + ';font-weight:400}',
             '.bs-sx__src--cur{box-shadow:inset 0 0 0 .1em ' + FOG + '}',
             '.bs-sx__state{margin-left:1em;font-weight:400;color:' + FOG + '}',
-            '.bs-sx__state--ok{color:#5BD68A}',
-            '.bs-sx__src.focus .bs-sx__state{color:#3A4566}',
-            '.bs-sx__src.focus .bs-sx__state--ok{color:#1E7A45}',
+            '.bs-sx__state--ok{color:' + SCR + '}',
+            '.bs-sx__src.focus .bs-sx__state{color:' + INK + '}',
+            '.bs-sx__src.focus .bs-sx__state--ok{color:' + NIGHT + '}',
             '.bs-sx__vh{font-size:1.6em}',
             '.bs-sx__note{margin-top:1em;color:' + FOG + ';line-height:1.5}',
             '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.25em;line-height:1.4}',
             '.bs-se__right{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;overflow:hidden;padding:3em 3em 0 1.6em;position:relative}',
             '.bs-se__list{' + tr('transition', 'transform .25s') + '}',
-            '.bs-se__ep{' + flex + ';padding:.8em;border-radius:.4em;margin-bottom:.4em;background:transparent}',
+            '.bs-se__ep{' + flex + ';padding:.8em;border-radius:' + CARD_R + ';margin-bottom:.4em;background:transparent}',
             '.bs-se__ep{margin-bottom:.7em}',
             '.bs-se__ep.focus{background:' + EVE + '}',
-            '.bs-se__ep.focus .bs-se__thumb{box-shadow:0 0 0 .1em rgba(243,245,250,.4)}',
+            // (серия в фокусе — карточка-строка: вечерний фон, светлая рамка и рост 1.03 — focusCard ниже; строка во всю ширину, рост 1.1 не поместился бы)
             '.bs-se__ep--soon{opacity:.6}',
             '.bs-se__num{width:2em;font-size:1.6em;font-weight:800;color:' + FOG + ';text-align:center;-webkit-flex-shrink:0;flex-shrink:0;-webkit-align-self:center;align-self:center}',
             '.bs-se__thumb{position:relative;width:12em;height:6.75em;-webkit-flex-shrink:0;flex-shrink:0;border-radius:.3em;background:' + DUSK + ' center/cover no-repeat;margin:0 1.2em 0 .6em;overflow:hidden}',
-            '.bs-se__thumb--none{' + grad('135deg', '315deg', '#3A3A3A 0%,#222 100%') + '}',
-            '.bs-se__thumb svg{position:absolute;left:50%;top:50%;width:2.2em;height:2.2em;margin:-1.1em 0 0 -1.1em;color:#777}',
+            '.bs-se__thumb--none{' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
+            '.bs-se__thumb svg{position:absolute;left:50%;top:50%;width:2.2em;height:2.2em;margin:-1.1em 0 0 -1.1em;color:#5A6A96}',
             '.bs-se__body{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0}',
             '.bs-se__top{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}',
             '.bs-se__name{font-size:1.15em;font-weight:800;' + clamp(1) + '}',
             '.bs-se__dur{color:' + FOG + ';margin-left:1em;-webkit-flex-shrink:0;flex-shrink:0;font-size:1.25em}',
             '.bs-se__text{color:' + FOG + ';line-height:1.4;margin-top:.35em;font-size:1.25em;' + clamp(2) + '}',
-            '.bs-se__note{margin-top:.35em;color:' + SUN + ';font-weight:700;font-size:1.25em}',
+            '.bs-se__note{margin-top:.35em;color:' + SCR + ';font-weight:700;font-size:1.25em}',
             '.bs-se__empty{color:' + FOG + ';padding:1em;font-size:1.25em}',
 
             /* поиск */
@@ -4203,7 +4240,7 @@ var BSStream = (function () {
             '.bs-ss__krow{white-space:nowrap;margin-bottom:.45em}',
             '.bs-ss__krow:nth-child(2){padding-left:4.1%}',
             '.bs-ss__krow:nth-child(3){padding-left:8.2%}',
-            '.bs-ss__key{display:inline-block;vertical-align:top;width:7.6%;margin-right:.7%;height:2.2em;line-height:2.2em;text-align:center;border-radius:.2em;background:' + DUSK + ';font-size:1.3em;font-weight:700;box-sizing:border-box}',
+            '.bs-ss__key{display:inline-block;vertical-align:top;width:7.2%;margin-right:1.1%;height:2.2em;line-height:2.2em;text-align:center;border-radius:1.1em;background:' + BTN + ';color:' + BTX + ';font-size:1.3em;font-weight:700;box-sizing:border-box}',
             '.bs-ss__row{white-space:nowrap;margin-top:.5em}',
             '.bs-ss__key--wide{width:19.2%;margin-right:1%;font-size:.95em;font-weight:600}',
             '.bs-ss__row .bs-ss__key--wide:last-child{margin-right:0}',
@@ -4212,10 +4249,11 @@ var BSStream = (function () {
             // результаты: вкладки сверху, под ними область с прокруткой сдвигом (.bs-ss__body); у области поля — рамка фокуса и
             // увеличение плитки у её края не обрезаются
             // справа — безопасная зона ТВ: не ближе 5% ширины к краю (с рамкой и увеличением плитки в фокусе)
-            '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:4.9em;' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
+            '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:5.2em;' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
             '.bs-ss__tabs{white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;padding:.3em 0 .5em}',
-            '.bs-ss__tab{display:inline-block;vertical-align:top;margin-right:.5em;padding:.35em .9em;border-radius:.2em;font-size:1.3em;font-weight:700;color:' + FOG + ';border:.08em solid #3A4870}',
-            '.bs-ss__tab--on{color:' + SCR + ';background:' + EVE + '}',
+            '.bs-ss__tab{display:inline-block;vertical-align:top;margin-right:1.2em;padding:.4em 1em;border-radius:' + PILL + ';font-size:1.3em;font-weight:700;color:' + BTX + ';background:' + BTN + '}',
+            '.bs-ss__tab:first-child{' + tr('transform-origin', '0 50%') + '}',
+            '.bs-ss__tab--on{color:' + SCR + '}',
             '.bs-ss__n{margin-left:.45em;font-weight:600;opacity:.75}',
             '.bs-ss__n:empty{display:none}',
             '.bs-ss__arr{margin-left:.5em;font-size:.8em}',
@@ -4227,65 +4265,72 @@ var BSStream = (function () {
             // без overflow:hidden: рамка фокуса плитки (scale 1.05 и тень) у края сетки не обрезается
             '.bs-ss__grid:after{content:"";display:block;clear:both}',
             // без overflow:hidden: кольцо фокуса — слой ::before снаружи (focusRing ниже); затемнение — по скруглению
-            '.bs-ss__tile{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:' + DUSK + ' center/cover no-repeat;' + tr('transition', 'transform .16s ' + EASE) + '}',
+            '.bs-ss__tile{float:left;position:relative;width:30.6%;margin:0 4.1% 3.4% 0;padding-bottom:17.2%;border-radius:' + CARD_R + ';background:' + DUSK + ' center/cover no-repeat}',
             '.bs-ss__grid>:nth-child(3n){margin-right:0}',
-            '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;border-radius:0 0 .35em .35em;' + grad('0deg', 'bottom', NA('.88') + ',' + NA(0)) + '}',
+            // подпись на плитке — на плотном затемнении (контраст ≥ 4.5:1 и на светлом кадре: review-2.4.20, 5-frames-colour)
+            '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:80%;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';' + grad('0deg', 'bottom', NA('.95') + ' 0%,' + NA('.85') + ' 45%,' + NA(0) + ' 100%') + '}',
             '.bs-ss__name{position:absolute;left:.45em;right:.45em;bottom:.35em;z-index:1;font-weight:800;font-size:1.3em;line-height:1.15;' + clamp(2) + '}',
-            '.bs-ss__tile.focus{' + tr('transform', 'scale(1.06)') + '}',
-            '.bs-ss__ai{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:' + DUSK + ';border:.1em solid #3A4870;box-sizing:border-box}',
+            // (рост и рамка плитки в фокусе — focusCard ниже)
+            '.bs-ss__ai{float:left;position:relative;width:30.6%;margin:0 4.1% 3.4% 0;padding-bottom:17.2%;border-radius:' + CARD_R + ';background:' + EVE + ';box-sizing:border-box}',
             '.bs-ss__ai span{position:absolute;left:.5em;right:.5em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-weight:800;font-size:1.3em;line-height:1.15}',
             // набран новый запрос, ответа ещё нет — прежние плитки тусклые (и не нажимаются)
             '.bs-ss--stale .bs-ss__grid{opacity:.4}',
             '.bs-ss__recent .bs-ss__title{margin-bottom:.5em}',
             '.bs-ss__rqs{margin-bottom:1.2em}',
-            '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 .7em .7em 0;padding:.45em .9em;border-radius:.2em;background:' + DUSK + ';color:' + SCR + ';font-weight:600;white-space:nowrap;max-width:20em;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 1.4em .8em 0;padding:.5em 1.1em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-weight:600;white-space:nowrap;max-width:16em;overflow:hidden;text-overflow:ellipsis}',
             '.bs-ss__rq svg{width:1em;height:1em;vertical-align:-.12em;margin-right:.45em;color:' + FOG + '}',
-            '.bs-ss__rq--clear{background:transparent;color:' + FOG + ';border:.08em solid #3A4870}',
-            // недавний запрос обрезается «…» (overflow:hidden) — слой фокуса внутри обрезался бы: кольцо — тенью самой плашки (сразу)
-            '.bs-ss__rq.focus{background:' + SCR + ';color:' + NIGHT + ';' + ringOf(1) + '}',
-            '.bs-ss__rq.focus svg{color:' + NIGHT + '}',
+            '.bs-ss__rq--clear{background:' + NA('.35') + ';color:' + FOG + '}',
 
             /* «Мой список»: без шапки Lampa, свой заголовок; тема не увеличивает карточку на соседнюю */
-            'body.bs-stream-list .activity--active .activity__body:before{content:"' + T.list + '";display:block;padding:1.3em 0 .2em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            'body.bs-stream-list .activity--active .activity__body:before{content:"' + T.list + '";display:block;padding:1.3em 0 .2em 1.25em;font-size:2em;font-weight:800;color:' + SCR + '}',
             'body.bs-stream-list.bs-stream-cont .activity--active .activity__body:before{content:"' + T.cont + '"}',
             // постер не загрузился — заглушка (название и так под карточкой); под карточкой место для рамки фокуса (тема — 1,2)
             'body.bs-stream-list .card__img-broken{display:none}',
             'body.bs-stream-list .bs-ph__t{display:none}',
             'body.bs-stream-list .activity--active .card__title{margin-top:1.1em}',
             'body.bs-stream-list .activity--active .card.focus,body.bs-stream-list .activity--active .card.hover{' + tr('transform', 'none') + '!important}',
-            'body.bs-stream-list .activity--active .card .card__view{' + tr('transition', 'transform .2s') + ';' + tr('transform-origin', '50% 0') + '}',
-            'body.bs-stream-list .activity--active .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}'
+            'body.bs-stream-list .activity--active .card .card__view{border-radius:' + CARD_R + ';' + trans(MOVE) + ';' + tr('transform-origin', '50% 0') + '}',
+            'body.bs-stream-lite.bs-stream-list .activity--active .card .card__view{' + tr('transition', 'none') + '}',
+            'body.bs-stream-list .activity--active .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}',
+            'body.bs-stream-list .activity--active .card.focus .card__view:after{border-color:' + SCR + '}'
         ]);
-        // design2: один фокус везде — зазор и солнечное кольцо слоем, проявляется прозрачностью; кнопки ещё и белеют.
-        // Полоса меню, кнопки афиши, вкладки, окно «Мои сервисы», «Похожее», сезоны и строки «Источника», серии, поиск,
-        // меню выбора Lampa («Показать», «⋯», «Источник») — задача 17
+        // вид D: один фокус везде. Кнопки, вкладки, клавиши, строки меню — белая заливка слоем и рост (focusFill);
+        // карточки и плитки — светлая рамка слоем и рост (focusCard). Строки списков (сезоны, источники, меню выбора Lampa) растут
+        // на 1.04–1.05 (ListItem в tv.material3 — 1.05), серия (строка во всю ширину) — на 1.03
+        out.push('body.bs-stream .bs-sf .full-start__button,body.bs-stream .menu .menu__item,.bs-sh .card .card__view,body.bs-stream .bs-sf .card .card__view{-webkit-animation:none!important;animation:none!important}');
         out = out.concat(
-            focusRing('body.bs-stream .menu .menu__item:not(.traverse)', 1, false),
-            focusRing('.bs-sh__btn', 1.25, true),
-            focusRing('.bs-tab', 1.32, true),
-            focusRing('.bs-svp__t', 1, false),
-            focusRing('.bs-svp__done', 1.35, true),
-            focusRing('.bs-sf__tile', 1, false),
-            focusRing('.bs-se__season', 1.25, true),
-            focusRing('.bs-se__ep', 1, false),
-            focusRing('.bs-ss__key', 1.3, true, ':before', true),
-            focusRing('.bs-ss__tab', 1.3, true),
-            focusRing('.bs-ss__tile', 1, false),
-            focusRing('.bs-ss__ai', 1.3, true),
-            focusRing(SB + '.selectbox-item', 1, true));
-        return out.concat(pagesCss(A, tr)).join('\n');
+            focusFill('body.bs-stream .menu .menu__item:not(.traverse)', 0),
+            focusFill('body.bs-stream .bs-sf .full-start__button,.bs-sf-btn,.bs-sf__chip'),
+            focusFill('.bs-sh__btn'),
+            focusFill('.bs-tab'),
+            focusCard('.bs-svp__t', 1, 1.1),
+            focusFill('.bs-svp__done'),
+            focusCard('.bs-sf__tile', 1, 1.1),
+            focusFill('.bs-se__season', 1.05),
+            focusCard('.bs-se__ep', 1, 1.03),
+            focusFill('.bs-ss__key'),
+            focusFill('.bs-ss__tab'),
+            focusCard('.bs-ss__tile', 1, 1.1),
+            focusCard('.bs-ss__ai', 1, 1.1),
+            focusFill('.bs-ss__rq'),
+            ['.bs-ss__rq.focus svg{color:' + NIGHT + '}'],
+            focusFill(SB + '.selectbox-item', 1.04));
+        return out.concat(pagesCss(A, tr, trans(MOVE))).join('\n');
     }
 
     /** Вид прочих экранов (2.4.19, классы ставит onActivity: bs-stream-src — источники и торренты, bs-stream-page — закладки,
      *  история, релизы, ТВ-каналы; bs-stream-cat — ещё и актёр). Пустой экран, окна (Modal), ввод PIN и подсказка снизу —
      *  во всём «Стриме», кроме открытых настроек (там вид Lampa). Только фон, скругления, жирные крупные надписи и фокус
      *  заливкой — без размытия и тяжёлых эффектов (слабые ТВ). */
-    function pagesCss(A, tr) {
+    function pagesCss(A, tr, move) {
         var P = 'body.bs-stream-page .activity--active', R = 'body.bs-stream-src .activity--active', E = 'body.bs-stream .activity--active .empty';
+        var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', INK = '#46506A', BTN = 'rgba(38,52,90,.8)', PILL = '1.5em', CARD_R = '.7em';
+        // вид D: кнопки ядра и плагинов на экранах «Стрима» — «таблетки», в фокусе белые и растут на 1.1 (только transform)
+        var grow = function (sel, k) { return [sel + '{' + move + '}', 'body.bs-stream-lite' + sel.replace(/^body/, '') + '{' + tr('transition', 'none') + '}', sel + '.focus{' + tr('transform', 'scale(' + (k || 1.1) + ')') + '}']; };
         var NS = 'body.bs-stream:not(.settings--open) ', F = function (sel, sfx) { return sel + '.focus' + (sfx || '') + ',' + sel + '.hover' + (sfx || ''); };
         return [
             /* заголовок экрана (как у «Фильмов»); у источников — над левой колонкой, не сдвигая список */
-            'body.bs-stream-rail.bs-stream-page .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            'body.bs-stream-rail.bs-stream-page .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:' + SCR + '}',
             // (на левой колонке: плагин со своим видом прячет её — Skaz — и заголовок не ложится на его текст)
             'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left{position:relative}',
             'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left[data-bs-title]:before{content:attr(data-bs-title);position:absolute;z-index:2;left:.75em;top:.75em;right:.5em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:2em;font-weight:800;color:#fff;pointer-events:none}',
@@ -4295,82 +4340,83 @@ var BSStream = (function () {
             P + ' .scroll--mask,' + R + ' .scroll--mask{-webkit-mask-image:-webkit-linear-gradient(top,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%);mask-image:linear-gradient(to bottom,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%)}',
 
             /* источники: строки озвучек (Online Mod, Lordfilm), торренты, кнопки фильтра */
-            R + ' .online{background:#1A1A1A;border-radius:.5em;padding:1em 1.4em;margin:0}',
+            R + ' .online{background:' + DUSK + ';border-radius:' + CARD_R + ';padding:1em 1.4em;margin:0}',
             R + ' .online+.online{margin-top:.6em}',
-            F(R + ' .online') + '{background:#fff;color:#000;box-shadow:none;margin:0;padding:1em 1.4em}',
+            F(R + ' .online') + '{background:' + SCR + ';color:' + NIGHT + ';box-shadow:none;margin:0;padding:1em 1.4em}',
             R + ' .online__title{font-size:1.5em;font-weight:700;line-height:1.25}',
-            R + ' .online__quality{margin-top:.4em;color:#A3A3A3;font-weight:600}',
-            F(R + ' .online', ' .online__quality') + '{color:#404040}',
-            F(R + ' .online', ' svg') + '{color:#000}',
-            F(R + ' .online', ' svg [stroke]') + '{stroke:#000}',
-            F(R + ' .online', ' svg [fill]:not([fill="none"])') + '{fill:#000}',
-            R + ' .lordfilm-item{background:#1A1A1A;border-radius:.5em;margin:0 1.5em .6em;padding:1em 1.4em}',
-            F(R + ' .lordfilm-item') + '{background:#fff;color:#000}',
+            R + ' .online__quality{margin-top:.4em;color:' + FOG + ';font-weight:600}',
+            F(R + ' .online', ' .online__quality') + '{color:' + INK + '}',
+            F(R + ' .online', ' svg') + '{color:' + NIGHT + '}',
+            F(R + ' .online', ' svg [stroke]') + '{stroke:' + NIGHT + '}',
+            F(R + ' .online', ' svg [fill]:not([fill="none"])') + '{fill:' + NIGHT + '}',
+            R + ' .lordfilm-item{background:' + DUSK + ';border-radius:' + CARD_R + ';margin:0 1.5em .6em;padding:1em 1.4em}',
+            F(R + ' .lordfilm-item') + '{background:' + SCR + ';color:' + NIGHT + '}',
             R + ' .lordfilm-item__title{font-size:1.4em;font-weight:700}',
-            F(R + ' .lordfilm-item', ' .lordfilm-item__details') + '{color:#404040}',
-            F(R + ' .lordfilm-item', ' .lordfilm-item__badge') + '{background:rgba(0,0,0,.1)}',
-            R + ' .torrent-item{background:#1A1A1A;border-radius:.5em}',
+            F(R + ' .lordfilm-item', ' .lordfilm-item__details') + '{color:' + INK + '}',
+            F(R + ' .lordfilm-item', ' .lordfilm-item__badge') + '{background:rgba(11,19,38,.12)}',
+            R + ' .torrent-item{background:' + DUSK + ';border-radius:' + CARD_R + '}',
             R + ' .torrent-item__title{font-weight:700}',
-            F(R + ' .torrent-item') + '{background:#262626}',
-            R + ' .torrent-item.focus:after{border-width:.2em;border-radius:.8em}',
-            R + ' .torrent-filter .simple-button{background:#262626;color:#fff;border-radius:2em;font-weight:600}',
-            F(R + ' .torrent-filter .simple-button') + '{background:#fff;color:#000}',
+            F(R + ' .torrent-item') + '{background:' + EVE + '}',
+            R + ' .torrent-item.focus:after{border:.22em solid ' + SCR + ';border-radius:1em;box-shadow:none}',
+            R + ' .torrent-filter .simple-button{background:' + BTN + ';color:' + SCR + ';border-radius:2em;font-weight:600}',
+            F(R + ' .torrent-filter .simple-button') + '{background:' + SCR + ';color:' + NIGHT + '}',
             R + ' .torrent-filter .simple-button>div{background:rgba(255,255,255,.14);border-radius:1em}',
-            F(R + ' .torrent-filter .simple-button', '>div') + '{background:rgba(0,0,0,.1)}',
+            F(R + ' .torrent-filter .simple-button', '>div') + '{background:rgba(11,19,38,.12)}',
             R + ' .explorer-card__title{font-weight:800}',
             R + ' .empty-filter__title{font-weight:800}',
             // подсказка внизу («Удерживайте OK…») — тёмная полоса вместо синей
-            'body.bs-stream .helper{background:#1A1A1A;color:#fff;box-shadow:0 -.1em 0 #2A2A2A}',
+            'body.bs-stream .helper{background:' + DUSK + ';color:' + SCR + ';box-shadow:0 -.1em 0 ' + EVE + '}',
             'body.bs-stream .helper__body{font-size:1.15em;padding:.8em}',
 
             /* закладки, история, «Позже», релизы: ряды и сетка как в «Моём списке», без старой пары значков на постере */
-            P + ' .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
-            P + ' .card__view,' + P + ' .card__img{border-radius:.35em}',
-            P + ' .card__title{font-weight:600;color:#E5E5E5}',
-            P + ' .card__age{color:#8C8C8C}',
+            P + ' .items-line__title{font-size:1.3em;font-weight:700;color:' + SCR + '}',
+            P + ' .card__view,' + P + ' .card__img{border-radius:' + CARD_R + '}',
+            P + ' .card.focus .card__view:after{border-color:' + SCR + '}',
+            P + ' .card__title{font-weight:600;color:' + SCR + '}',
+            P + ' .card__age{color:' + FOG + '}',
             P + ' .card__icons{display:none}',
             P + ' .mapping--grid,' + P + ' .category-full{padding-left:2.6em;box-sizing:border-box}',
             F(P + ' .mapping--grid .card') + '{' + tr('transform', 'none') + '!important}',
-            P + ' .mapping--grid .card .card__view{' + tr('transition', 'transform .2s') + ';' + tr('transform-origin', '50% 0') + '}',
+            P + ' .mapping--grid .card .card__view{' + move + ';' + tr('transform-origin', '50% 0') + '}',
             P + ' .mapping--grid .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}',
             P + ' .mapping--grid .card__title{margin-top:1.1em}',
-            P + ' .register{background:#262626;border-radius:.5em}',
-            F(P + ' .register') + '{background:#fff;color:#000}',
+            P + ' .register{background:' + BTN + ';border-radius:' + CARD_R + '}',
+            F(P + ' .register') + '{background:' + SCR + ';color:' + NIGHT + '}',
             P + ' .register.focus:after{display:none}',
             P + ' .register__name{font-weight:600}',
             P + ' .register__counter{font-weight:800}',
-            P + ' .bookmarks-folder__layer{background:#1F1F1F;border-radius:.35em}',
-            P + ' .bookmarks-folder__body{border-radius:.35em}',
+            P + ' .bookmarks-folder__layer{background:' + DUSK + ';border-radius:' + CARD_R + '}',
+            P + ' .bookmarks-folder__body{border-radius:' + CARD_R + '}',
             P + ' .bookmarks-folder__title{font-weight:700;font-size:1.3em}',
             // «Ещё» ряда (category_full) и актёр — надписи как на главной
-            'body.bs-stream-cat .activity--active .card__title{font-weight:600;color:#E5E5E5}',
-            'body.bs-stream-cat .activity--active .card__age{color:#8C8C8C}',
-            'body.bs-stream-cat .activity--active .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+            'body.bs-stream-cat .activity--active .card__title{font-weight:600;color:' + SCR + '}',
+            'body.bs-stream-cat .activity--active .card__age{color:' + FOG + '}',
+            'body.bs-stream-cat .activity--active .items-line__title{font-size:1.3em;font-weight:700;color:' + SCR + '}',
 
             /* пустой экран и ошибка */
             E + '__img{height:8em;margin-bottom:1.6em;opacity:.35}',
             E + '__icon svg,' + E + '__icon img{width:12em!important;height:8em!important;margin-bottom:1.6em}',
-            E + '__title{font-size:1.9em;font-weight:800;color:#fff}',
-            E + '__descr{font-size:1.15em;color:#A3A3A3}',
-            E + '__footer .simple-button{background:#262626;color:#fff;border-radius:.3em;font-weight:700}',
-            F(E + '__footer .simple-button') + '{background:#fff;color:#000}',
+            E + '__title{font-size:1.9em;font-weight:800;color:' + SCR + '}',
+            E + '__descr{font-size:1.15em;color:' + FOG + '}',
+            E + '__footer .simple-button{background:' + BTN + ';color:' + SCR + ';border-radius:' + PILL + ';font-weight:700}',
+            F(E + '__footer .simple-button') + '{background:' + SCR + ';color:' + NIGHT + '}',
 
             /* окна ядра (профиль, «О приложении»…) и ввод PIN — не в настройках */
-            NS + '.modal{background-color:rgba(0,0,0,.75)}',
-            NS + '.modal__content{background:#181818;border-radius:.6em;box-shadow:0 0 0 .08em #2A2A2A}',
+            NS + '.modal{background-color:rgba(11,19,38,.8)}',
+            NS + '.modal__content{background:' + DUSK + ';border-radius:.9em;box-shadow:0 0 0 .08em ' + EVE + '}',
             NS + '.modal__title{font-weight:800;font-size:1.9em}',
-            NS + '.modal__button{background:#262626;border-radius:.3em;font-weight:700}',
-            F(NS + '.modal__button') + '{background:#fff;color:#000}',
-            NS + '.settings-input__content{background:#141414}',
-            NS + '.settings-input__input{font-weight:700;border-bottom:.12em solid ' + A + '}',
-            NS + '.settings-input .simple-keyboard .hg-button{background:#262626;border-radius:.3em;font-weight:600}',
-            NS + '.settings-input .simple-keyboard .hg-button.focus,' + NS + '.settings-input .simple-keyboard .hg-button:hover{background:#fff;color:#000}',
+            NS + '.modal__button{background:' + BTN + ';border-radius:' + PILL + ';font-weight:700}',
+            F(NS + '.modal__button') + '{background:' + SCR + ';color:' + NIGHT + '}',
+            NS + '.settings-input__content{background:' + DUSK + '}',
+            NS + '.settings-input__input{font-weight:700;border-bottom:.12em solid ' + SCR + '}',
+            NS + '.settings-input .simple-keyboard .hg-button{background:' + EVE + ';border-radius:.5em;font-weight:600}',
+            NS + '.settings-input .simple-keyboard .hg-button.focus,' + NS + '.settings-input .simple-keyboard .hg-button:hover{background:' + SCR + ';color:' + NIGHT + '}',
             NS + '.settings-input .simple-keyboard .hg-button.focus:after,' + NS + '.settings-input .simple-keyboard .hg-button:hover:after{-webkit-filter:invert(1);filter:invert(1)}',
-            NS + '.pincode{background:#0A0A0A}',
+            NS + '.pincode{background:' + NIGHT + '}',
             NS + '.pincode__title{font-weight:800}',
-            NS + '.pincode__code>div{background:#262626}',
-            NS + '.pincode__code>div:before{background-color:' + A + '}'
-        ];
+            NS + '.pincode__code>div{background:' + EVE + '}',
+            NS + '.pincode__code>div:before{background-color:' + SCR + '}'
+        ].concat(grow(NS + '.modal__button'), grow(E + '__footer .simple-button'), grow(R + ' .torrent-filter .simple-button', 1.06));
     }
 
     hookSearch();

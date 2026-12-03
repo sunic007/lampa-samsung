@@ -119,7 +119,9 @@
                 // плитка в фокусе всегда видна: ряд сдвигается (только transform)
                 var vw = box.offsetWidth || 0, l = t.offsetLeft || 0, w = t.offsetWidth || 0;
                 if (vw) {
-                    if (l + w - shift > vw - 16) shift = l + w - vw + 16;
+                    // справа — запас под рост плитки (5 % ширины) и рамку с ободком: в конце ряда рамка не обрезается
+                    var pad = Math.ceil(w * 0.09) + 2;
+                    if (l + w - shift > vw - pad) shift = l + w - vw + pad;
                     if (l - shift < 0) shift = Math.max(0, l);
                     row.style.webkitTransform = row.style.transform = shift ? 'translateX(' + (-shift) + 'px)' : '';
                 }
