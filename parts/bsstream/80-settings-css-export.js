@@ -150,7 +150,8 @@
             // последнего ряда целиком на экране, проверяет browser-smoke --focus-only
             '.bs-sh>.scroll>.scroll__content>.scroll__body{padding-bottom:2em}',
             '.bs-sh .card__title,.bs-sh .card__age,.bs-sh .card--wide .card__promo-text{display:none}',
-            '.bs-sh .card--wide{width:14.2em}',
+            // отступ между кадрами 1,8em (ядро даёт 1em): кадр ×1.06 с кольцом фокуса не ближе ~16 px к соседу при 1920 (design2)
+            '.bs-sh .card--wide{width:14.2em;margin-right:.8em}',
             // design2: название ПОД кадром (не на картинке: на ярком кадре не читалось) — слой ядра .card__promo опущен под
             // кадр (top:100%), без затемнения; под кадром место (margin-bottom) — ряд не налезает на следующий
             '.bs-sh .card--wide .card__view{margin-bottom:2.7em}',
