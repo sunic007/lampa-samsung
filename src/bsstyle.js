@@ -1104,9 +1104,9 @@ var BSStyle = (function () {
     /* Главная строится через ~500 мс после готовности Lampa — раньше, чем до нас доходит очередь в loader.js. Поэтому
      * слушатель ставим сразу, как появится Lampa.Listener, а ряды — на событии Lampa 'app' ready (после рядов самой Lampa,
      * до первой главной), как bscontinue.js. Только если стиль выбран — по умолчанию ничего. */
-    (function early() {
-        if (current() === 'lampa') return;
-        var t0 = Date.now(), timer = setInterval(function () {
+    function early() {
+        if (current() === 'lampa' || state.early) return;
+        var t0 = Date.now(), timer = state.early = setInterval(function () {
             var stop = false;
             try {
                 if (state.on || state.failed) stop = true;
@@ -1121,9 +1121,10 @@ var BSStyle = (function () {
                     stop = true;
                 }
             } catch (e) { stop = true; }
-            if (stop || Date.now() - t0 > 60000) clearInterval(timer);
+            if (stop || Date.now() - t0 > 60000) { clearInterval(timer); state.early = null; }
         }, 50);
-    })();
+    }
+    early();
 
     /* ---------- оформление (анимации — только transform и opacity; без blur и backdrop-filter: слабые ТВ) ---------- */
     var CSS = [
@@ -1245,7 +1246,7 @@ var BSStyle = (function () {
         '.bs-home--vitrina .items-line__title{font-size:1.15em;color:#DDE3EA}'
     ].join('\n');
 
-    return { start: start, current: current, apply: apply, openContinue: openContinue, STYLES: STYLES,
+    return { start: start, current: current, apply: apply, arm: early, openContinue: openContinue, STYLES: STYLES,
         _state: state, _install: install, _uninstall: uninstall, _extras: extras, _decorate: decorate, _homeModule: homeModule,
         _info: info, _widen: widen, _target: target, _missing: missing, _onActivity: onActivity, _recRow: recRow, _newRow: newRow,
         _trending: trending, _seeds: seeds, _cacheGet: cacheGet, _slim: slim, _rowCall: rowCall, _continueComponent: continueComponent,

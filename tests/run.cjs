@@ -4749,7 +4749,7 @@ async function serviceTests() {
         const ctx = { window: { location: { protocol: proto }, localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); } } },
             BS_SERVER: 'http://lampa.byskaz.ru/lampa-main/', bsStarted: false, bsSource: '', bsRemote: null, Date, Math, console: { log() {} },
             createScript: s => scripts.push(s), XMLHttpRequest: function () { this.open = () => scripts.push('check'); this.send = () => {}; }, bsDropOldCopy() {}, bsStatus() {},
-            bsCssKeep: (css, done) => { scripts.push('css'); if (done) done(); }, bsCore: null, BS_CORE_NO_SERVER: 3,
+            bsLookGate: () => false, bsCssKeep: (css, done) => { scripts.push('css'); if (done) done(); }, bsCore: null, BS_CORE_NO_SERVER: 3,
             setInterval: () => 1, clearInterval() {}, clearTimeout() {} };
         vm.createContext(ctx); vm.runInContext(fn + ';countdown();this.r = { src: bsSource, started: bsStarted, https: BS_HTTPS_PAGE };', ctx);
         return { r: ctx.r, scripts };
@@ -5496,6 +5496,13 @@ async function serviceTests() {
         s.M.current() === 'lampa' && s.calls.intervals.length === 0 && !/bs-style/.test(s.document.body.className) && s.calls.follow.length === 0 &&
         s.calls.rows.length === 0 && s.calls.menu === 0 && s.headEls.length === 0 && s.calls.reqs.length === 0 && !s.M._state.on);
     t('стиль главной: по умолчанию ядро Lampa не тронуто (Maker.map(Main))', s.snapMain() === s.snap0);
+    {   // выбор вида до запуска Lampa (bslook.js): стиль записан после загрузки bsstyle.js — arm() перечитывает и ждёт главную
+        const a = mkStyle({ appready: false }); const n0 = a.calls.intervals.length;
+        a.store.bs_home_style = 'kinozal'; if (a.M.arm) { a.M.arm(); a.M.arm(); } const n1 = a.calls.intervals.length; a.tick();
+        t('стиль главной: arm() — стиль выбран до запуска Lampa (экран выбора вида): встаём до первой главной, один таймер', n0 === 0 && n1 === 1 && a.M._state.on && /bs-style-kinozal/.test(a.document.body.className));
+        const b = mkStyle(); if (b.M.arm) b.M.arm();
+        t('стиль главной: arm() при «Как в Lampa» — ничего', b.calls.intervals.length === 0);
+    }
     const prm = s.calls.settings.find(p => p.param && p.param.name === 'bs_home_style');
     // «Стрим» пока в доработке: виден только ТВ с «Получать новые версии первым» (bs_beta), владелец 2026-12-02
     t('стиль главной: пункт «Стиль главной» — 5 вариантов, «Стрим» у всех (без bs_beta), по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
@@ -8756,18 +8763,28 @@ async function serviceTests() {
             Activity: { active: () => state.active },
             Player: { opened: () => !!opt.player }
         }, opt.lampa || {});
+        const listeners = [];
+        calls.armed = 0; calls.order = [];
+        const lsSet0 = ls.setItem; ls.setItem = (k, v) => { calls.order.push('ls:' + k); lsSet0(k, v); };
         const ctx = { console: { log() {} }, Date, Math, JSON, String, Object, Array, Number, RegExp, localStorage: ls, document, Lampa,
-            setTimeout: f => { timers.push(f); return timers.length; }, clearTimeout() {},
+            setTimeout: (f, ms) => { f.ms = ms; timers.push(f); return timers.length; }, clearTimeout() {},
+            addEventListener: (n, f, c) => listeners.push([n, f, c]), removeEventListener: (n, f) => { const i = listeners.findIndex(x => x[0] === n && x[1] === f); if (i >= 0) listeners.splice(i, 1); },
+            location: { search: opt.search || '' },
             BSDevice: { weak: () => !!opt.weak, samsungApp: () => !!opt.wgt },
-            BSStyle: { apply: v => calls.applied.push(v) } };
+            BSStyle: { apply: v => calls.applied.push(v), arm: () => { calls.armed++; calls.order.push('arm'); } } };
         if (opt.deep) ctx.start_deep_link = { component: 'full', id: '1' };
+        if (opt.boot) delete ctx.Lampa;                          // холодный старт на ТВ: модули загружены, Lampa ещё не запущена
+        if (opt.payload) ctx.tizen = { application: { getCurrentApplication: () => ({ getRequestedAppControl: () => ({ appControl: { data: [{ key: 'PAYLOAD', value: ['{}'] }] } }) }) } };
+        if (opt.noListen) delete ctx.addEventListener;
         ctx.window = ctx;
         vm.createContext(ctx);
         vm.runInContext(fs.readFileSync(path.join(SRC, 'bslook.js'), 'utf8') + ';this.M=BSLook;', ctx);
         const flush = () => { for (let i = 0; i < 60 && timers.length; i++) timers.splice(0).forEach(f => f()); };
         const root = () => document.getElementById('bs-look');
         const focused = () => { const r = root(); if (!r) return ''; const c = r.all().filter(e => /bs-look__card/.test(e.className) && /(^| )focus( |$)/.test(e.className)); return c.length === 1 ? c[0].text() : '?' + c.length; };
-        const api = { M: ctx.M, ctx, store, calls, state, timers, flush, root, focused, document };
+        const api = { M: ctx.M, ctx, store, calls, state, timers, flush, root, focused, document, listeners };
+        api.key = code => { const e = { keyCode: code, stopped: 0, preventDefault() { e.stopped++; }, stopImmediatePropagation() { e.stopped++; } }; listeners.filter(x => x[0] === 'keydown').forEach(x => x[1](e)); return e; };
+        api.boot = () => { ctx.Lampa = Lampa; ctx.appready = true; return api; };      // loader.js запустил Lampa
         api.go = () => { ctx.M.start(); flush(); return api; };
         return api;
     };
@@ -8851,6 +8868,100 @@ async function serviceTests() {
     const lsrc = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), usrc = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');
     t('выбор вида: bslook.js в update.js — после bsstyle.js, до loader.js', usrc.indexOf("'bslook.js'") > usrc.indexOf("'bsstyle.js'") && usrc.indexOf("'bslook.js'") < usrc.indexOf("'loader.js'];"));
     t('выбор вида: loader.js запускает BSLook после BSStyle (простой вид строки для Android)', /\['BS look', function \(\) \{ BSLook\.start\(\); \}\]/.test(lsrc) && lsrc.indexOf('BSLook.start()') > lsrc.indexOf('BSStyle.start()'));
+    /* 13. Экран — ПЕРВЫМ (2.4.21). Было на ТВ: Lampa запустилась, показалась главная «Стрима», а через ~2 с поверх неё
+     * выскочил выбор вида. Холодный старт: модули загружены, Lampa ещё не запущена — экран уже есть, запуск Lampa ждёт. */
+    k = mkLook({ boot: true });
+    t('выбор первым: холодный старт, пустая память — экран нарисован сразу при загрузке модуля, до запуска Lampa (без таймера и start())',
+        !!k.root() && k.M._state.open && k.M._early && k.M._early() && /Как показывать Lampa\?/.test(k.root().text()) && /^Стрим/.test(k.focused()) && !k.ctx.Lampa && !/bs-stream/.test(k.document.body.className));
+    {
+        let went = 0; const go = () => { went++; k.calls.order.push('go'); };
+        const held = !!k.M.hold && k.M.hold(go) === true;
+        t('выбор первым: loader.js спрашивает hold() — запуск Lampa ждёт выбора', held && went === 0);
+        const e1 = k.key ? k.key(39) : {}; const fR2 = k.focused(); if (k.key) k.key(37); const fL2 = k.focused();
+        t('выбор первым: пульт до запуска Lampa — свой keydown: → «Классический», ← «Стрим», клавиша дальше не идёт', /^Классический/.test(fR2) && /^Стрим/.test(fL2) && e1.stopped === 2 && went === 0);
+        if (k.key) k.key(13);
+        t('выбор первым: ОК на «Стриме» — вид записан ДО запуска Lampa, BSStyle перечитал выбор (arm), потом пошёл запуск; без перестройки (apply)',
+            k.store.bs_home_style === 'stream' && !!k.store.bs_look_asked && went === 1 && k.calls.armed === 1 && k.calls.applied.length === 0 &&
+            k.calls.order.indexOf('ls:bs_home_style') >= 0 && k.calls.order.indexOf('ls:bs_home_style') < k.calls.order.indexOf('arm') && k.calls.order.indexOf('arm') < k.calls.order.indexOf('go'));
+        t('выбор первым: после выбора экран и стили убраны, слушатель клавиш снят, hold() больше не держит', !k.root() && !k.document.getElementById('bs-look-css') && k.listeners.length === 0 && !!k.M.hold && k.M.hold(go) === false);
+        k.boot(); k.M.start(); k.flush();
+        t('выбор первым: Lampa поднялась — второй раз (поверх главной) не спрашиваем, пульт у Lampa не забираем', !k.root() && k.calls.toggles.length === 0 && went === 1);
+    }
+    k = mkLook({ boot: true, store: { bs_version: '2.4.20', bs_home_style: 'stream' }, weak: true });
+    {
+        let went = 0; const fE = k.focused(); if (k.M.hold) k.M.hold(() => went++);
+        if (k.key) { k.key(39); k.key(13); }
+        t('выбор первым: пользуется давно, «Стрим» (один раз после обновления) — экран до запуска, фокус на его виде; выбрал «Классический» — Lampa стартует уже с ним',
+            /^Стрим/.test(fE) && k.store.bs_home_style === 'lampa' && !!k.store.bs_look_asked && went === 1 && k.calls.applied.length === 0);
+    }
+    k = mkLook({ boot: true, store: { bs_version: '2.4.20' } });
+    {
+        let went = 0; const fE = k.focused(); if (k.M.hold) k.M.hold(() => went++);
+        if (k.key) k.key(10009);
+        t('выбор первым: «Назад» — вид прежний, вопрос закрыт, Lampa стартует', /^Классический/.test(fE) && !('bs_home_style' in k.store) && !!k.store.bs_look_asked && went === 1 && !k.root() && k.calls.armed === 0);
+    }
+    k = mkLook({ boot: true, weak: true });
+    t('выбор первым: слабое устройство — фокус на «Классическом» и подсказка, как раньше', /^Классический/.test(k.focused()) && !!k.root() && /Для этого ТВ легче классический/.test(k.root().text()));
+    // обычный запуск (уже спрашивали) не задерживается ни на такт
+    k = mkLook({ boot: true, store: { bs_look_asked: '1', bs_home_style: 'stream' } });
+    t('выбор первым: уже спрашивали — ни экрана, ни слушателей, ни таймеров; hold() сразу false (запуск не ждёт)', !k.root() && k.listeners.length === 0 && k.timers.length === 0 && !!k.M.hold && k.M.hold(() => {}) === false);
+    // исключения — как у позднего пути: не главная → в этот запуск раньше Lampa не спрашиваем
+    {
+        const a = mkLook({ boot: true, deep: true }), b = mkLook({ boot: true, search: '?card=123&media=tv' }), c = mkLook({ boot: true, payload: true }),
+            d = mkLook({ boot: true, store: { start_page: 'last' } }), e = mkLook({ boot: true, store: { start_page: 'main' } }), f = mkLook({ boot: true, noListen: true });
+        t('выбор первым: ссылка на карточку (start_deep_link, ?card=, плитка ТВ PAYLOAD) — запуск не держим, ничего не записано',
+            [a, b, c].every(x => !x.root() && x.M.hold && x.M.hold(() => {}) === false && !('bs_look_asked' in x.store)));
+        t('выбор первым: «Стартовая страница» не главная — не держим; «Главная» — спрашиваем', !d.root() && !!e.root());
+        t('выбор первым: нет addEventListener (пульт не поймать) — раньше Lampa не спрашиваем, поздний путь остаётся', !f.root() && !f.M._state.done);
+        a.boot(); a.M.start(); a.flush();
+        t('выбор первым: открыто ссылкой — и после запуска не спрашиваем, вопрос остаётся на следующий запуск', !a.root() && !('bs_look_asked' in a.store));
+    }
+    // страховка: человек не отвечает — Lampa стартует с прежним видом, спросим в следующий раз
+    k = mkLook({ boot: true });
+    {
+        let went = 0; if (k.M.hold) k.M.hold(() => went++);
+        const idle = k.timers.filter(f => f.ms >= 30000 && f.ms <= 180000);
+        idle.forEach(f => f());
+        t('выбор первым: страховка — нет ответа 0,5–3 мин: экран убран, Lampa стартует, вид и bs_look_asked не тронуты (спросим в следующий раз)',
+            idle.length === 1 && went === 1 && !k.root() && !('bs_look_asked' in k.store) && !('bs_home_style' in k.store) && k.listeners.length === 0);
+        k.boot(); k.M.start(); k.flush();
+        t('выбор первым: после страховки в этот запуск поверх главной не спрашиваем', !k.root());
+    }
+    // экран пропал со страницы (чужой код очистил body) — запуск не держим
+    k = mkLook({ boot: true });
+    { const r = k.root(); if (r) k.document.body.removeChild(r); t('выбор первым: экрана на странице нет — hold() не держит запуск', !!k.M.hold && k.M.hold(() => {}) === false && !('bs_look_asked' in k.store)); }
+    // пока выбирают, версия функций с GitHub не «проваливает» запуск (bs_upd_try): снимаем на время выбора, возвращаем к запуску Lampa
+    k = mkLook({ boot: true, store: { bs_upd_try: '2.4.21' } });
+    { const during = !('bs_upd_try' in k.store); if (k.M.hold) k.M.hold(() => {}); if (k.key) k.key(13);
+      t('выбор первым: bs_upd_try на время выбора снят (выключили ТВ на экране — версия не виновата), к запуску Lampa возвращён', during && k.store.bs_upd_try === '2.4.21'); }
+    // там, где Lampa уже запущена, когда приходят модули (плагин Android, MSX), — прежний путь
+    k = mkLook();
+    t('выбор первым: Lampa уже запущена (Android, MSX) — при загрузке модуля экрана нет, hold() false, дальше прежний путь через start()', !k.root() && !!k.M.hold && k.M.hold(() => {}) === false && !!k.go().root() && k.calls.ctrlName === 'bs_look');
+    // loader.js + bslook.js вместе: Lampa (её <script>) не запускается, пока экран открыт
+    {
+        const lstart = lsrc.slice(lsrc.indexOf('var BS_CORE_DB'), lsrc.indexOf('/* Свою копию читаем сразу')) + lsrc.slice(lsrc.indexOf('function startAppWithDeepLink(){'), lsrc.indexOf('function bsDropOldCopy(){'));
+        const boot = (look) => {
+            const log = [], body = { appendChild: el => { log.push(el.tag || 'el'); } };
+            const c = { window: { indexedDB: null, localStorage: { getItem: () => null } }, console: { log() {} }, setTimeout: () => 0, Date,
+                document: { createElement: tag => ({ tag, appendChild() {} }), createTextNode: x => x, body, getElementsByTagName: () => [body], querySelector: () => null },
+                BS_SERVER: 'http://lampa.byskaz.ru/lampa-main/', BS_BUNDLED_HASH: 'c95b7a3b4d26094b4b7236bab3da7bb6', BS_BUNDLED_VERSION: '3.4.4', BS_HTTPS_PAGE: false, bsVerNum: () => 0,
+                bsRemote: { hash: 'c95b7a3b4d26094b4b7236bab3da7bb6' }, bsSrvReady: true, bsStarted: false, bsSource: '', bsInitWait: () => false,
+                createScript: x => log.push('script:' + x), loadFromLocal: () => log.push('bundled'), XMLHttpRequest: function () {} };
+            if (look) { c.BSLook = look; c.window.BSLook = look; }
+            vm.createContext(c);
+            vm.runInContext(lstart + ';bsCoreReady(null);startAppWithDeepLink();this.get=function(){return bsStarted;};', c);
+            return { log, started: () => c.get() };
+        };
+        k = mkLook({ boot: true });
+        const L1 = boot(k.M), before = L1.started(), logBefore = L1.log.join(), seen = !!k.root();
+        if (k.key) k.key(13);
+        t('выбор первым: loader.js — пока экран выбора открыт, Lampa не запускается (нет <script> ядра), экран при этом виден', seen && before === false && logBefore === '');
+        t('выбор первым: loader.js — выбрали: Lampa запускается сразу, вид уже записан', L1.started() === true && L1.log.join() === 'script:app.js' && k.store.bs_home_style === 'stream');
+        const L2 = boot(mkLook({ boot: true, store: { bs_look_asked: '1' } }).M), L3 = boot(null), L4 = boot({ hold: () => { throw new Error('x'); } });
+        t('выбор первым: loader.js — обычный запуск (уже спрашивали), нет BSLook, BSLook.hold падает — Lampa стартует сразу', [L2, L3, L4].every(x => x.started() === true && x.log.join() === 'script:app.js'));
+        t('выбор первым: loader.js — все три места запуска Lampa идут через bsLookGate; «не запустилась за 2,5 минуты» не считает время выбора',
+            (lsrc.match(/bsLookGate\(/g) || []).length === 4 && /if \(bsStarted\) return;\s+if \(bsLookGate\(startAppWithDeepLink\)\) return;/.test(lsrc) && /function bsStallCheck\(\) \{[^}]*bsLookSince/.test(lsrc));
+    }
 }
 /* ---- src/bsstream.js собирается из частей parts/bsstream/*.js (tools/join.py): собранный файл == склейка частей ---- */
 {

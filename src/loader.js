@@ -218,13 +218,17 @@ window.addEventListener('error', function (e) {
 
 // У каждого этапа запуска Lampa таймаут 16 с: при плохой связи с её серверами запуск
 // может идти 1.5–2 минуты. Только после 150 с считаем, что загрузка действительно встала.
-setTimeout(function () {
+function bsStallCheck() {
+    // пока человек выбирает вид (bslook.js держит запуск), Lampa и не должна запускаться — это время не в счёт
+    if (bsLookSince) { setTimeout(bsStallCheck, 5000); return; }
+    if (bsLookHeld > bsLookCounted) { var more = bsLookHeld - bsLookCounted; bsLookCounted = bsLookHeld; setTimeout(bsStallCheck, more); return; }
     if (!window.appready) {
         bsStatus('Lampa не запустилась за 2,5 минуты', (bsStage ? 'Этап: ' + (BS_STAGES[bsStage] || bsStage) + '. ' : '') +
             'Сфотографируйте экран и перезапустите приложение.', false);
         clearInterval(bsStageTimer);
     }
-}, 150000);
+}
+setTimeout(bsStallCheck, 150000);
 
 function bsHideStatus() {
     if (window.BSBoot) BSBoot.hide();
@@ -530,6 +534,7 @@ try {
 
 function startAppWithDeepLink(){
     if (bsStarted) return;
+    if (bsLookGate(startAppWithDeepLink)) return;
     if (!bsSrvReady) {
         bsSrvWaiting = startAppWithDeepLink;
         return;
@@ -554,6 +559,20 @@ function startAppWithDeepLink(){
     // своя копия той же сборки, что на сервере (или сервер молчит, а копия новее пакета) — без 2 МБ по сети
     if (localFirst && bsCoreFits() && bsCoreRun()) return;
     bsServerCore(function () { loadFromLocal(); });
+}
+
+/* «Как показывать Lampa?» (bslook.js) при первом запуске — ПЕРВОЕ, что видит человек: экран уже нарисован при загрузке
+ * модуля, а Lampa не запускаем, пока он не выберет, — иначе главная успевала построиться и экран выскакивал поверх неё
+ * через ~2 с (а после выбора вид менялся на глазах). Проверка сервера и чтение своей копии ядра идут как обычно, ждёт
+ * только сам запуск. true — ждём: BSLook позовёт go() (выбор, «Назад» или его страховка по времени). Нет BSLook или он
+ * не спрашивает — false сразу, обычный запуск не задерживается ни на такт. */
+var bsLookSince = 0, bsLookHeld = 0, bsLookCounted = 0;
+function bsLookGate(go) {
+    var held = false;
+    try { held = !!(window.BSLook && typeof BSLook.hold === 'function' && BSLook.hold(go)); } catch (e) { held = false; }
+    if (held) { if (!bsLookSince) bsLookSince = Date.now(); }
+    else if (bsLookSince) { bsLookHeld += Date.now() - bsLookSince; bsLookSince = 0; }
+    return held;
 }
 
 /* Ядро с сервера byskaz идёт по открытому http (https у byskaz нет) — подменить его может кто угодно на пути
@@ -662,7 +681,7 @@ function countdown() {
     if (BS_HTTPS_PAGE) {
         clearInterval(timerId);
         timeLeft = -1;
-        if (!bsStarted) { bsStarted = true; loadFromLocal('local'); }
+        if (!bsStarted && !bsLookGate(countdown)) { bsStarted = true; loadFromLocal('local'); }
         return;
     }
     // сервер молчит BS_CORE_NO_SERVER с, а своя копия ядра есть — запускаем её, а не ждём 15 с
@@ -682,7 +701,7 @@ function countdown() {
         // Сервер обновлений за 15 с так и не ответил — сеть плохая или её нет. Качать 2 МБ Lampa по такой сети незачем:
         // запускаем проверенную копию из пакета. Окажется на сервере новее — автообновление перейдёт на неё само,
         // когда связь появится (первая проверка через 15 с).
-        if (!bsStarted) {
+        if (!bsStarted && !bsLookGate(countdown)) {
             bsStarted = true;
             loadFromLocal();
         }

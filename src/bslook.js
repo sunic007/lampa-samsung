@@ -10,7 +10,15 @@
  *  Когда НЕ показываем (спросим при следующем запуске): Lampa открылась не на главной — ссылкой на карточку
  *  (window.start_deep_link) или с «последнего места»; открыт плеер; поверх главной чужое окно (ждём до ~20 с).
  *
- *  Как сделано. Только Lampa.Controller (пульт на любой платформе: Samsung, Android, MSX, браузер), свой слой в body,
+ *  Когда показываем (с 2.4.21). Экран — ПЕРВОЕ, что видит человек: на ТВ и в браузере, где Lampa запускает loader.js,
+ *  решаем сразу при загрузке этого файла (дешёвая проверка localStorage), рисуем экран и просим loader.js подождать с
+ *  запуском Lampa (BSLook.hold) — главная ни в одном виде не строится и не мелькает, выбранный вид грузится сразу,
+ *  без перестройки. Раньше экран ждал готовую главную и выскакивал поверх неё через ~2 с. Пульт до запуска Lampa —
+ *  свой слушатель keydown (← → ОК «Назад»). Страховка: экран не нарисовался — Lampa стартует сразу; человек не
+ *  отвечает EARLY_IDLE мс — Lampa стартует с прежним видом, спросим в следующий раз. Там, где Lampa уже запущена, когда
+ *  приходят наши модули (плагин Android, MSX), — прежний путь: start() после готовности, пульт через Lampa.Controller.
+ *
+ *  Как сделано. Поздний путь — только Lampa.Controller (пульт на любой платформе: Samsung, Android, MSX, браузер), свой слой в body,
  *  без setInterval и MutationObserver. Выбор записываем в bs_home_style и применяем тем же путём, что пункт настроек:
  *  BSStyle.apply() — главная перестраивается, как только пульт вернулся к ней. «Классический» не меняет «Кинозал»,
  *  «Подборки» и «Витрину», если человек уже выбрал один из них, — только выключает «Стрим».
@@ -25,6 +33,8 @@ var BSLook = (function () {
     var STREAM = 'stream', CLASSIC = 'lampa';
     var HOME_CTRL = ['content', 'head', 'menu', 'items_line', 'bs_home_panel', 'bs_stream_bill'];
     var TRY_MS = 700, TRY_MAX = 28;
+    var EARLY_IDLE = 90000;      // до запуска Lampa: столько ждём ответа без единого нажатия, потом запускаем как есть
+    var KEYS = { left: [37, 4], right: [39, 5], enter: [13, 29443, 117, 65385], back: [8, 27, 461, 10009, 88] };   // как в Lampa
     var MIRRORS = ['https://cdn.jsdelivr.net/gh/', 'https://fastly.jsdelivr.net/gh/', 'https://gcore.jsdelivr.net/gh/', 'https://sunic.stream/gh/'];
     var TEXT = {
         title: 'Как показывать Lampa?',
@@ -49,7 +59,8 @@ var BSLook = (function () {
         return false;
     })();
 
-    var S = { open: false, done: false, focus: STREAM, root: null, cards: {}, prev: 'content', tries: 0, timer: null };
+    var S = { open: false, done: false, focus: STREAM, root: null, cards: {}, prev: 'content', tries: 0, timer: null,
+        early: false, go: null, idle: null, key: null, upd: null };
 
     function current() {
         var v = lsGet(KEY);
@@ -181,17 +192,21 @@ var BSLook = (function () {
         for (var k in S.cards) if (S.cards.hasOwnProperty(k)) S.cards[k].className = 'bs-look__card selector' + (k === S.focus ? ' focus' : '');
     }
 
-    function show() {
-        var L = window.Lampa, c = null;
-        if (S.open || asked()) return;
-        try { c = fn(L.Controller, 'enabled') ? L.Controller.enabled() : null; } catch (e) {}
-        S.prev = (c && c.name) || 'content';
+    function mount() {
         addCss();
         S.cards = {};
         S.root = build();
         document.body.appendChild(S.root);
         S.open = true;
         focus(firstFocus());
+    }
+
+    function show() {
+        var L = window.Lampa, c = null;
+        if (S.open || asked()) return;
+        try { c = fn(L.Controller, 'enabled') ? L.Controller.enabled() : null; } catch (e) {}
+        S.prev = (c && c.name) || 'content';
+        mount();
         L.Controller.add(CTRL, {
             toggle: function () { try { if (fn(Lampa.Controller, 'clear')) Lampa.Controller.clear(); } catch (e) {} },
             left: function () { focus(STREAM); },
@@ -205,15 +220,16 @@ var BSLook = (function () {
     }
 
     /** Закрыть: вопрос задан (больше не спрашиваем), пульт — туда, где был. changed — вид поменяли. */
-    function close(changed) {
-        var was = S.open;
+    function close(changed, silent) {
+        var was = S.open, early = S.early;
         S.open = false;
         S.done = true;
         if (S.timer) { try { clearTimeout(S.timer); } catch (e) {} S.timer = null; }
-        if (was) lsSet(ASKED, '1');
+        if (was && !silent) lsSet(ASKED, '1');
         try { removeEl(ROOT_ID); removeEl(CSS_ID); } catch (e) {}
         S.root = null;
         S.cards = {};
+        if (early) { release(); return; }                        // Lampa ещё не запущена: пульт возвращать некому
         if (!was) return;
         try { Lampa.Controller.toggle(changed ? 'content' : S.prev); } catch (e) { log('пульт', e && e.message); }
     }
@@ -222,7 +238,12 @@ var BSLook = (function () {
     function choose(kind) {
         var cur = current(), want = kind === STREAM ? STREAM : (cur === STREAM ? CLASSIC : cur), changed = want !== cur;
         if (!S.open) return;
-        if (changed) {
+        if (changed && S.early) {
+            // Lampa ещё не запущена: записали — и главная сразу строится в выбранном виде. BSStyle решал, ждать ли ему
+            // главную, при загрузке своего файла (до выбора) — просим решить заново.
+            lsSet(KEY, want);
+            try { if (window.BSStyle && fn(BSStyle, 'arm')) BSStyle.arm(); } catch (e) { log('применить', e && e.message); }
+        } else if (changed) {
             lsSet(KEY, want);
             // тот же путь, что у пункта «Стиль главной»: главная перестроится, когда пульт вернётся к ней (ниже)
             try { if (window.BSStyle && fn(BSStyle, 'apply')) BSStyle.apply(want); } catch (e) { log('применить', e && e.message); }
@@ -234,6 +255,76 @@ var BSLook = (function () {
         if (asked() || S.done || S.open || S.timer) return;
         S.tries = 0;
         S.timer = setTimeout(attempt, TRY_MS);
+    }
+
+    /* ---------- до запуска Lampa: экран — первым ---------- */
+
+    function unq(v) { return v && v.charAt(0) === '"' ? v.slice(1, -1) : v; }
+    /** Lampa откроется не на главной? Ссылка на карточку (плитка ТВ — PAYLOAD, адрес — ?card= / ?component=) или
+     *  «Стартовая страница» не «Главная». То же, что позже видно по start_deep_link и Activity.active(). */
+    function notHome() {
+        var sp = unq(lsGet('start_page')), q = '', d, i;
+        if (sp && sp !== 'main') return true;
+        try { q = String(window.location.search || ''); } catch (e) {}
+        if (/[?&](card|component)=/.test(q)) return true;
+        try {
+            d = window.tizen.application.getCurrentApplication().getRequestedAppControl().appControl.data;
+            for (i = 0; i < d.length; i++) if (d[i].key === 'PAYLOAD') return true;
+        } catch (e) {}
+        return false;
+    }
+    /** Спросить сейчас, до запуска Lampa? Только там, где её запускает loader.js и она ещё не начала. */
+    function earlyNeed() {
+        if (asked() || S.done || S.open) return false;
+        if (window.Lampa || window.appready || window.start_deep_link) return false;
+        if (!document.body || !fn(window, 'addEventListener')) return false;
+        return !notHome();
+    }
+    function idle() {
+        if (S.idle) { try { clearTimeout(S.idle); } catch (e) {} }
+        S.idle = setTimeout(function () { S.idle = null; if (S.open && S.early) { log('нет ответа — запуск с прежним видом'); close(false, true); } }, EARLY_IDLE);
+    }
+    function onKey(e) {
+        if (!S.open || !S.early || !e) return;
+        var c = e.keyCode || e.which || 0;
+        try { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
+        idle();
+        try {
+            if (KEYS.left.indexOf(c) >= 0) focus(STREAM);
+            else if (KEYS.right.indexOf(c) >= 0) focus(CLASSIC);
+            else if (KEYS.enter.indexOf(c) >= 0) choose(S.focus);
+            else if (KEYS.back.indexOf(c) >= 0) close(false);
+        } catch (x) { log('пульт', x && x.message); close(false, true); }
+    }
+    function showEarly() {
+        S.early = true;
+        try {
+            mount();
+            S.key = onKey;
+            window.addEventListener('keydown', S.key, true);
+            // update.js считает версию функций плохой, если Lampa не поднялась (bs_upd_try). Пока человек выбирает,
+            // Lampa и не должна подниматься: выключил ТВ на этом экране — версия не виновата. Вернём при запуске.
+            S.upd = lsGet('bs_upd_try');
+            if (S.upd) { try { window.localStorage.removeItem('bs_upd_try'); } catch (e) {} }
+            idle();
+        } catch (e) { log('экран', e && e.message); close(false, true); }
+    }
+    /** Экран закрыт (или не получился) — отпустить запуск Lampa. */
+    function release() {
+        var go = S.go;
+        S.early = false;
+        S.go = null;
+        if (S.idle) { try { clearTimeout(S.idle); } catch (e) {} S.idle = null; }
+        if (S.key) { try { window.removeEventListener('keydown', S.key, true); } catch (e) {} S.key = null; }
+        if (S.upd) { lsSet('bs_upd_try', S.upd); S.upd = null; }
+        if (go) { try { go(); } catch (e) { log('запуск', e && e.message); } }
+    }
+    /** loader.js перед запуском Lampa: true — подождите, позовём go(), когда человек выберет. */
+    function hold(go) {
+        if (!S.open || !S.early) return false;
+        if (!S.root || !S.root.parentNode) { close(false, true); return false; }     // экрана на странице нет — не держим
+        S.go = go;
+        return true;
     }
 
     /* Размеры — в vw (1vw = 19,2 px на 1920 и 12,8 px на 1280): текст не меньше 1.5vw = 28 / 19 px. Без flex gap, inset
@@ -275,6 +366,8 @@ var BSLook = (function () {
         '.bs-look__descr{font-size:3.6vw;min-height:0}.bs-look__hint,.bs-look__foot{font-size:3.4vw}.bs-look__check{width:7vw;height:7vw}.bs-look__check:after{border-width:0 .8vw .8vw 0}}'
     ].join('\n');
 
-    return { start: start, show: show, _state: S, _verdict: verdict, _attempt: attempt, _choose: choose, _close: close, _focus: focus,
+    try { if (earlyNeed()) showEarly(); } catch (e) { log('первым', e && e.message); try { close(false, true); } catch (x) {} }
+
+    return { start: start, show: show, hold: hold, _early: function () { return S.early; }, _key: onKey, _notHome: notHome, _state: S, _verdict: verdict, _attempt: attempt, _choose: choose, _close: close, _focus: focus,
         _firstFocus: firstFocus, _sources: sources, _css: function () { return CSS; }, _old: function () { return OLD_USER; } };
 })();
