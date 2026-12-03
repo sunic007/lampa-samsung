@@ -6490,15 +6490,16 @@ async function serviceTests() {
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550, { runtime: 139, genres: [{ name: 'драма' }, { name: 'триллер' }], vote_average: 8.4 }), persons: { cast: [{ name: 'Эдвард Нортон' }, { name: 'Брэд Питт' }] } } });
     t('карточка: родная «Смотреть» — тот же элемент, первой в ряду кнопок; родные кнопки на месте', fp.btns.children[0] === fp.watchB &&
         ['button--play', 'button--book', 'button--reaction', 'button--options'].every(c => fp.btns.querySelector('.' + c)));
-    t('карточка: свои кнопки «Трейлер» и «Нравится» (без «Эпизодов» у фильма)', !!fp.btns.querySelector('.bs-sf-trailer') && !!fp.btns.querySelector('.bs-sf-like') && !fp.btns.querySelector('.bs-sf-eps'));
+    // design2 (задача 17), тестер 2026-12-03: «Трейлер» и у фильма — в меню «⋯», не кнопкой (как у сериала)
+    t('карточка: у фильма «Трейлер» не кнопкой, а пунктом «⋯»; своя кнопка «Нравится» (без «Эпизодов» у фильма)', !fp.btns.querySelector('.bs-sf-trailer') && typeof fp.btns.bsTrailer === 'function' && !!fp.btns.querySelector('.bs-sf-like') && !fp.btns.querySelector('.bs-sf-eps'));
     t('карточка: строка «84% рейтинг · 2026 · 2 ч 19 мин»; «В ролях» и «Жанр» — не на первом экране (они в ⓘ, 2.4.19)', has(fp.body, 'bs-sf') && /^84% рейтинг2026.*2 ч 19 мин/.test(fp.body.querySelector('.bs-sf__meta').textContent) &&
         !fp.body.querySelector('.bs-sf__more') && !/Эдвард Нортон/.test(fp.body.textContent));
     let trig = 0; fp.tr.h['hover:enter'] = [() => trig++];
-    s.$(fp.btns.querySelector('.bs-sf-trailer')).trigger('hover:enter');
+    if (typeof fp.btns.bsTrailer === 'function') fp.btns.bsTrailer();
     s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter');
     t('карточка: «Трейлер» нажимает родную кнопку трейлеров, «Нравится» — закладка Lampa like', trig === 1 && s.calls.fav.join() === 'like');
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550) } }); s.flush();
-    t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-trailer').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
+    t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-like').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
     // 7б. Лёгкая карточка (2.4.19): ряды ядра ниже первого экрана не строятся — всё «подробно» в окне ⓘ, которое строится при открытии
     {
         const modal = { opened: null, closes: 0 }, mEl = new El('div');
@@ -6532,8 +6533,8 @@ async function serviceTests() {
         const opts = [{ title: 'Посоветовать' }];
         sl.M._onFull({ type: 'options', link: { html: sl.$(fm.body) }, options: opts });
         const about = { trigger: () => opts[0].onSelect() };
-        t('лёгкая карточка: нет «В ролях» / «Жанр» и кнопки ⓘ; «Подробнее» и «Реакции» — первыми в «⋯», пункты ядра после; чужой ряд плагина спрятан',
-            !fm.body.querySelector('.bs-sf__more') && !fm.btns.querySelector('.bs-sf-about') && opts.map(o => o.title).join('|') === 'Подробнее|Реакции|Посоветовать' &&
+        t('лёгкая карточка: нет «В ролях» / «Жанр» и кнопки ⓘ; «Подробнее», «Трейлер» и «Реакции» — первыми в «⋯», пункты ядра после; чужой ряд плагина спрятан',
+            !fm.body.querySelector('.bs-sf__more') && !fm.btns.querySelector('.bs-sf-about') && opts.map(o => o.title).join('|') === 'Подробнее|Трейлер|Реакции|Посоветовать' &&
             has(plug, 'bs-sf-x') && !!fm.btns.querySelector('.bs-watch'));
         t('лёгкая карточка: до ⓘ окна и фото актёров нет', !modal.opened && !sl.document.body.all().some(e => /bs-sfm/.test(e.className)));
         about.trigger();
@@ -6624,6 +6625,12 @@ async function serviceTests() {
     s.$(epsBtn).trigger('hover:enter');
     s.M._onToggle({ name: 'full_start' });
     t('карточка #12: «Эпизоды» → Назад — фокус на «Эпизоды»', R2.focus.slice(-1)[0] === epsBtn);
+    // тестер 2026-12-03: чип источника («Z01 · LostFilm · 1080p ▾») → «Источник» → Назад — фокус возвращался на «Продолжить»
+    {
+        const chipEl = fp.body.querySelector('.bs-sf__chip');
+        if (chipEl) { s.$(chipEl).trigger('hover:enter'); s.M._onToggle({ name: 'full_start' }); }
+        t('карточка: чип источника → «Источник» → Назад — фокус на чипе (как у «Все серии»)', !!chipEl && R2.focus.slice(-1)[0] === chipEl);
+    }
     // задача 17: у сериала «Трейлер» — в меню «⋯», не кнопкой (ряд выходил шире ~60% экрана); у фильма — кнопкой (тест ниже)
     t('карточка #11: у сериала «Трейлер» не кнопкой, а пунктом меню «⋯»', !trBtn && typeof fp.btns.bsTrailer === 'function');
     const nf = R2.focus.length; s.M._onToggle({ name: 'full_start' });
@@ -7477,7 +7484,12 @@ async function serviceTests() {
             const box4 = fp4.body.querySelector('.bs-sf__sim'), t4 = fp4.body.querySelectorAll('.bs-sf__tile')[0];
             box4.getBoundingClientRect = () => ({ top: 700, bottom: 900 });
             x.$(t4).trigger('hover:focus');
-            t('ревью карточки #2: «Похожее» ниже края экрана — фокус на плитке прокручивает карточку (Scroll.shift)', shifts.length === 1 && Math.round(shifts[0]) === 188);
+            t('ревью карточки #2: «Похожее» ниже края экрана — фокус на плитке прокручивает карточку (Scroll.shift)', shifts.length === 1 && Math.round(shifts[0]) === 216);
+            // тестер 2026-12-03: при 1920 кольцо фокуса на y=1057 — ниже безопасной зоны 95% (1026): ряд поднимается до неё
+            x.ctx.innerHeight = 1080; shifts.length = 0;
+            box4.getBoundingClientRect = () => ({ top: 860, bottom: 1066 });
+            x.$(fp4.body.querySelectorAll('.bs-sf__tile')[1]).trigger('hover:focus');
+            t('карточка: «Похожее» у нижнего края (1920) — ряд целиком в безопасной зоне 95% (сдвиг до 1026 px)', shifts.length === 1 && Math.round(shifts[0]) === 40);
         }
         x.M.disable();
         t('карточка: выключили «Стрим» — «Похожего» нет', !fp2.body.querySelector('.bs-sf__sim') && !has(fp2.body, 'bs-sf'));
@@ -8704,6 +8716,24 @@ async function serviceTests() {
         t('ревью 8: в памяти рядов сервисов не больше 30, старые уходят (разных рядов было ' + Object.keys(paths).length + ')',
             Object.keys(paths).length > 30 && mem.length === 30 && mem.indexOf(V.path(s0, 'tv', row0)) < 0);
     }
+}
+/* ---- «Стрим», окно «Мои сервисы»: вверх / вниз — в соседний ряд, на ближайшую плитку (тестер 2026-12-03) ---- */
+{
+    const X = load('bsstream.js', 'BSStream'), step = X.M._svc.gridStep;
+    // раскладка как на экране тестера: 5 · 5 · 4 по центру, подборки 3, «Готово»; 1920 и 1280 (× 2/3)
+    const lay = k => {
+        const b = [], row = (n, y, w, h) => { const x0 = (1920 - n * w - (n - 1) * 13) / 2; for (let i = 0; i < n; i++) b.push({ l: (x0 + i * (w + 13)) * k, t: y * k, w: w * k, h: h * k }); };
+        row(5, 342, 186, 73); row(5, 428, 186, 73); row(4, 515, 186, 73); row(3, 662, 186, 73); row(1, 782, 236, 62);
+        return b;
+    };
+    [1, 2 / 3].forEach(k => {
+        const B = lay(k), W = k === 1 ? 1920 : 1280, rowOf = i => i < 5 ? 0 : i < 10 ? 1 : i < 14 ? 2 : i < 17 ? 3 : 4;
+        const ok = typeof step === 'function';
+        t('мои сервисы ' + W + ': вниз с каждой плитки — в следующий ряд, не через ряд (Wink, Иви, Start, KION достижимы)', ok && B.every((b, i) => rowOf(i) === 4 || rowOf(step(B, i, 'down')) === rowOf(i) + 1));
+        t('мои сервисы ' + W + ': вверх — в предыдущий ряд; с первого ряда вверх и с «Готово» вниз — никуда', ok && B.every((b, i) => rowOf(i) === 0 ? step(B, i, 'up') === -1 : rowOf(step(B, i, 'up')) === rowOf(i) - 1) && step(B, 17, 'down') === -1);
+        t('мои сервисы ' + W + ': Prime Video → Wink, Premier → KION, «Турецкие» → «Готово», «Готово» → «Дорамы»', ok && step(B, 5, 'down') === 10 && step(B, 9, 'down') === 13 && step(B, 14, 'down') === 17 && step(B, 17, 'up') === 15);
+        t('мои сервисы ' + W + ': вниз — ближайшая по горизонтали (Okko → Hulu, Wink → «Турецкие»)', ok && step(B, 2, 'down') === 7 && step(B, 10, 'down') === 14);
+    });
 }
 /* ---- src/bsstream.js собирается из частей parts/bsstream/*.js (tools/join.py): собранный файл == склейка частей ---- */
 {

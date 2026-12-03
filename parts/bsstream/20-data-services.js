@@ -504,6 +504,27 @@
         if (saved && typeof saved === 'object' && svcUnset(saved)) St.set('activity', saved);
     }
 
+    /** Сетка с неровными рядами (окно «Мои сервисы»: 5 · 5 · 4 по центру, подборки, «Готово»): вверх / вниз — в соседний ряд,
+     *  на ближайшую по горизонтали плитку (Navigator ядра искал по углу и перескакивал ряд: Wink, Иви, Start, KION были
+     *  недостижимы, с «Турецких» не было пути на «Готово» — тестер 2026-12-03). boxes — [{l, t, w, h}], ответ — номер или -1. */
+    function gridStep(boxes, cur, dir) {
+        var c = boxes[cur], down = dir === 'down', best = -1, row = null, dx = 1e9, i, b, cy, y, x;
+        if (!c || (dir !== 'down' && dir !== 'up')) return -1;
+        cy = c.t + c.h / 2;
+        for (i = 0; i < boxes.length; i++) {                         // ближайший ряд в ту сторону: середина дальше половины высоты
+            b = boxes[i]; y = b.t + b.h / 2;
+            if (i === cur || !b.w || !b.h || (down ? y <= cy + c.h / 2 : y >= cy - c.h / 2)) continue;
+            if (row === null || (down ? y < row : y > row)) row = y;
+        }
+        if (row === null) return -1;
+        x = c.l + c.w / 2;
+        for (i = 0; i < boxes.length; i++) {
+            b = boxes[i]; y = b.t + b.h / 2;
+            if (i === cur || !b.w || !b.h || Math.abs(y - row) > b.h / 2) continue;
+            if (Math.abs(b.l + b.w / 2 - x) < dx) { dx = Math.abs(b.l + b.w / 2 - x); best = i; }
+        }
+        return best;
+    }
     /** Окно «Мои сервисы»: сетка всех сервисов, ОК — отметка, «Готово» — сохранить, «Назад» — закрыть без сохранения. */
     function svcPick() {
         if (S.pick) return;
@@ -544,12 +565,22 @@
         S.pick = { win: win, close: close };
         C.add(PICK, {
             toggle: function () { C.collectionSet(win); C.collectionFocus(tiles[sel[0]] || grid.firstChild, win); },
-            up: function () { if (Navigator.canmove('up')) Navigator.move('up'); },
-            down: function () { if (Navigator.canmove('down')) Navigator.move('down'); },
+            up: function () { vert('up'); },
+            down: function () { vert('down'); },
             left: function () { if (Navigator.canmove('left')) Navigator.move('left'); },
             right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
             back: function () { close(false); }
         });
+        function vert(dir) {
+            var els = $(win).find('.selector'), boxes = [], cur = -1, i, r, j;
+            for (i = 0; i < els.length; i++) {
+                try { r = els[i].getBoundingClientRect(); } catch (e) { r = null; }
+                boxes.push(r ? { l: r.left, t: r.top, w: r.width, h: r.height } : { l: 0, t: 0, w: 0, h: 0 });
+                if ($(els[i]).hasClass('focus')) cur = i;
+            }
+            j = cur < 0 ? -1 : gridStep(boxes, cur, dir);
+            if (j >= 0) C.collectionFocus(els[j], win);
+        }
         C.toggle(PICK);
     }
     function svcPickClose() { if (S.pick) { var w = S.pick.win; S.pick = null; if (w && w.parentNode) w.parentNode.removeChild(w); } }

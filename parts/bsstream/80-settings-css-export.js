@@ -196,17 +196,20 @@
             '.bs-svt__n{position:absolute;left:.4em;right:.4em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;color:#fff;font-size:1.5em;font-weight:800;line-height:1.15;' + clamp(2) + '}',
             '.bs-svt--add .bs-svt__n{color:#BCBCBC;font-size:1.3em;font-weight:700}',
             /* окно «Мои сервисы» */
-            '.bs-svp{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:' + NA('.94') + ';' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;color:#fff}',
+            '.bs-svp{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:' + NA('.96') + ';' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;color:#fff}',
             '.bs-svp__box{text-align:center;width:52em}',
             '.bs-svp__title{font-size:2.4em;font-weight:800}',
             '.bs-svp__sub{margin-top:.5em;font-size:1.3em;color:#D2D2D2}',
-            '.bs-svp__grid{margin-top:1.1em;font-size:0}',
-            '.bs-svp__grid--coll{margin-top:.3em}',
+            // у сетки font-size:0 (без зазоров inline-block) — отступ в rem: в em он был 0 и подзаголовок касался плиток (тестер 2026-12-03)
+            '.bs-svp__grid{margin-top:1.6rem;font-size:0}',
+            '.bs-svp__grid--coll{margin-top:.4rem}',
             '.bs-svp__sec{margin-top:.9em;font-size:1.4em;font-weight:800;color:#E5E5E5}',
-            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:11.6em;height:4.6em;margin:.4em;border-radius:.4em;font-size:1rem;opacity:.55;' +
-                'border:.1em solid transparent;' + tr('transition', 'transform .15s,opacity .15s') + '}',
-            '.bs-svp__t--on{opacity:1;border-color:rgba(255,255,255,.85)}',
-            '.bs-svp__t.focus{opacity:1}',
+            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:11.6em;height:4.6em;margin:.4em;border-radius:.4em;font-size:1rem;' +
+                'border:.1em solid transparent;' + tr('transition', 'transform .15s') + '}',
+            // не отмеченная плитка — непрозрачная, притушена слоем сверху (:after — :before занят кольцом фокуса; раньше opacity .55 — сквозь неё читалось описание афиши)
+            '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:.3em;pointer-events:none;background:' + NA('.45') + ';' + tr('transition', 'opacity .15s') + '}',
+            '.bs-svp__t--on{border-color:rgba(255,255,255,.85)}',
+            '.bs-svp__t--on:after,.bs-svp__t.focus:after{opacity:0}',
             '.bs-svp__n{position:absolute;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.45em;font-weight:800;line-height:1.15}',
             '.bs-svp__ok{position:absolute;right:.35em;top:.3em;width:1.5em;height:1.5em;line-height:1.5em;border-radius:50%;background:#fff;color:#000;font-size:1.1em;font-weight:800;opacity:0}',
             '.bs-svp__t--on .bs-svp__ok{opacity:1}',
@@ -449,14 +452,15 @@
             // «Источник» (задача 12): строки источников — как сезоны «Все серии»; недоступные тусклые, причина справа
             '.bs-sx .bs-sx__left{width:46%;max-width:none}',
             '.bs-sx__src{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;color:' + SCR + '}',
-            '.bs-sx__src--off{opacity:.5}',
+            // недоступный источник (Skaz без входа): тусклее обычных строк, но текст читается — FOG на NIGHT ≈ 9:1 (было opacity .5 ≈ 3:1)
+            '.bs-sx__src--off{color:' + FOG + ';font-weight:400}',
             '.bs-sx__src--cur{box-shadow:inset 0 0 0 .1em ' + FOG + '}',
             '.bs-sx__state{margin-left:1em;font-weight:400;color:' + FOG + '}',
             '.bs-sx__state--ok{color:#5BD68A}',
             '.bs-sx__src.focus .bs-sx__state{color:#3A4566}',
             '.bs-sx__src.focus .bs-sx__state--ok{color:#1E7A45}',
             '.bs-sx__vh{font-size:1.6em}',
-            '.bs-sx__note{margin-top:1em;color:' + FOG + '}',
+            '.bs-sx__note{margin-top:1em;color:' + FOG + ';line-height:1.5}',
             '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.25em;line-height:1.4}',
             '.bs-se__right{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;overflow:hidden;padding:3em 3em 0 1.6em;position:relative}',
             '.bs-se__list{' + tr('transition', 'transform .25s') + '}',
@@ -665,7 +669,7 @@
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick },
+        _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
         wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };

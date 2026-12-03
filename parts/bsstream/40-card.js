@@ -19,7 +19,7 @@
         } }); };
         item('Подробнее', cont.bsMore);
         if (fn(cont, 'bsSrc')) item('Источник', cont.bsSrc);                // сериал: экран «Источник» (задача 12)
-        if (fn(cont, 'bsTrailer')) item('Трейлер', cont.bsTrailer);         // сериал: «Трейлер» — здесь, не кнопкой (задача 17)
+        if (fn(cont, 'bsTrailer')) item('Трейлер', cont.bsTrailer);         // «Трейлер» — здесь, не кнопкой (задача 17)
         var react = $(cont).find('.button--reaction')[0], sub = $(cont).find('.button--subscribe')[0];
         if (react && !$(react).hasClass('hide')) item('Реакции', function () { press(react); });
         if (sub && !$(sub).hasClass('hide')) item($.trim($(sub).text()) || 'Подписаться', function () { press(sub); });
@@ -126,7 +126,8 @@
                 // длинное название, описание, кнопки в два ряда (720p, «Больше» в размере интерфейса) — «Похожее» ниже края
                 // экрана: прокрутка карточки ядра (Scroll.shift) ровно настолько, чтобы ряд был виден
                 try {
-                    var over = box.getBoundingClientRect().bottom - (window.innerHeight || 0) + 8;
+                    // нижний край ряда (с рамкой фокуса в нижнем отступе) — внутри безопасной зоны 95% (тестер: кольцо на y=1057 при 1920)
+                    var H = window.innerHeight || 0, over = H ? Math.ceil(box.getBoundingClientRect().bottom - H * 0.95) : 0;
                     if (over > 0 && sc && fn(sc, 'shift')) sc.shift(over);
                 } catch (x) {}
             });
@@ -235,10 +236,10 @@
             } catch (x) {}
             return $(b);
         };
-        // «Трейлер»: у фильма — кнопкой, у сериала — в меню «⋯» (задача 17: ряд сериала с «Трейлером» выходил шире ~60% экрана)
+        // «Трейлер» — в меню «⋯» и у фильма, и у сериала (design2, задача 17: ряд с «Трейлером» выходил шире ~60% экрана;
+        // тестер 2026-12-03: у фильма он ещё был кнопкой — сделали одинаково)
         var trailer = function () { press(body.find('.view--trailer').first()); };
-        cont[0].bsTrailer = isTv(m) && body.find('.view--trailer').length ? trailer : null;
-        if (!isTv(m) && body.find('.view--trailer').length) add('bs-sf-trailer', 'Трейлер', 'film', trailer, false, true);
+        cont[0].bsTrailer = body.find('.view--trailer').length ? trailer : null;
         if (isTv(m)) step('карточка: серия', function () { seriesButtons(e, m, cont, add); });
         if (isTv(m) && Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(C_EPS)) add('bs-sf-eps', 'Все серии', 'ceps', function () {
             Lampa.Activity.push({ url: '', title: m.name || m.title || 'Все серии', component: C_EPS, card: m, page: 1 });
@@ -407,7 +408,7 @@
             div('', bar);
             div('bs-sf__left hide', box);
             var chip = div('bs-sf__chip selector', box);
-            $(chip).on('hover:enter', function () { cont[0].bsPressed = null; sourceOpen(e, m); });
+            $(chip).on('hover:enter', function () { cont[0].bsPressed = chip; sourceOpen(e, m); });   // Назад из «Источника» — фокус на чип
             cont[0].parentNode.insertBefore(box, cont[0].nextSibling);
         }
         playUpdate(body, m);

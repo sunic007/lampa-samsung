@@ -62,7 +62,7 @@
     function SourceScreen(object) {
         var self = this, card = object.card || {}, s = object.bs_s | 0 || 1, ep = object.bs_e | 0 || 1;
         var html = div('bs-se bs-sx'), left = div('bs-se__left bs-sx__left', html), right = div('bs-se__right bs-sx__right', html);
-        var rows = [], lastRow = null, here = null, voiceBox = null, voiceHead = null, dead = false, shown = null;
+        var rows = [], lastRow = null, here = null, voiceBox = null, voiceHead = null, hint = null, dead = false, shown = null;
         this.create = function () {
             try { build(); } catch (x) { log('источник:', x && x.message); }
             return this.render();
@@ -83,7 +83,7 @@
                 $(el).on('hover:focus', function () { lastRow = here = el; voices(r, p); })
                     .on('hover:enter', function () { go(r); });
             });
-            div('bs-se__hint', left, 'ОК — смотреть из этого источника · вправо — озвучка · Назад — обратно');
+            hint = div('bs-se__hint', left, '');
             voiceHead = div('bs-se__title bs-sx__vh', right, '');
             voiceBox = div('bs-sx__voices', right);
             var first = null;
@@ -107,6 +107,8 @@
                 if (p.q) span(v, p.q, 'bs-sx__state');
                 $(v).on('hover:focus', function () { here = v; }).on('hover:enter', function () { go(r); });
             }
+            // «вправо — озвучка» — только когда справа есть что выбрать (тестер 2026-12-03: подсказка была, а вправо — ничего)
+            if (hint) hint.textContent = 'ОК — смотреть из этого источника' + (r.here && p.voice ? ' · вправо — озвучка' : '') + ' · Назад — обратно';
             div('bs-se__empty bs-sx__note', voiceBox, r.ok ? (r.here && p.voice ? 'Другие озвучки покажет источник — его выбор запомнится сам' :
                 'Список озвучек источник показывает сам, когда включит серию; выбор он запомнит') : r.why);
             refresh();

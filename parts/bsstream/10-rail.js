@@ -251,6 +251,7 @@
             if (!b) return;
             cont.bsPressed = null;
             if (b.parentNode === cont) Lampa.Controller.collectionFocus(b, cont);
+            else if (st && st.contains(b)) Lampa.Controller.collectionFocus(b, st);   // чип источника — под рядом кнопок
         } catch (e) {}
     }
 
