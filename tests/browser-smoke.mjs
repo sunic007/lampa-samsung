@@ -66,7 +66,7 @@ const browser = await chromium.launch();
 async function newPage(vw, vh) {
     const page = await (await browser.newContext({ viewport: { width: vw || 1280, height: vh || 720 }, locale: 'ru-RU' })).newPage();
     // модули — из src/, а не опубликованные с jsDelivr
-    await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); } catch (e) {} });
+    await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); } catch (e) {} });
     page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
     page.on('console', m => { if (m.type() === 'error' && OURS.test((m.location() || {}).url || '')) report.ourErrors.push(m.text().slice(0, 300)); });
     return page;
@@ -340,7 +340,7 @@ async function streamStyle(width) {
     });
     const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 1000); return look(); };
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_stream_init')) { sessionStorage.setItem('bs_stream_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_stream_init')) { sessionStorage.setItem('bs_stream_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
@@ -445,7 +445,7 @@ async function streamLight(width) {
     let imgs = 0, counting = false;
     page.on('request', r => { if (counting && /\/t\/p\//.test(r.url())) imgs++; });
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
@@ -595,7 +595,7 @@ async function streamFocus(width) {
     const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'focus-' + n + '-' + width + '.png') }); };
     const R = (n, k) => Array(n).fill(k);
     try {
-        await page.addInitScript(css => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {}
+        await page.addInitScript(css => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {}
             document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
@@ -675,7 +675,7 @@ async function streamCardGap(width) {
     page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
     const rep = report['streamCardGap_' + width] = [];
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
@@ -743,7 +743,7 @@ async function streamCardButtons(width) {
     const rep = report['streamCardButtons_' + width] = [];
     try {
         await page.addInitScript(() => { try {
-            localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
             localStorage.setItem('bs_resume', JSON.stringify([{ card: { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20' }, mt: 'tv', s: 2, e: 3, pos: 600, dur: 2820, at: Date.now() - 60000, done: false, src: 'z01', voice: 'LostFilm', q: '1080p' }]));
         } catch (e) {} });
         await page.goto(base + 'index.html');
@@ -875,7 +875,7 @@ async function streamQa(width) {
         return Math.max(...img.pixels.map(p => Math.max(p[0], p[1], p[2])));
     };
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_qa_init')) { sessionStorage.setItem('bs_qa_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_qa_init')) { sessionStorage.setItem('bs_qa_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
@@ -1375,7 +1375,7 @@ async function streamQa(width) {
     try {
         await c3.route(/trending\/movie\/day/, async r => { await new Promise(x => setTimeout(x, 7000)); try { await r.continue(); } catch (e) {} });
         const p3 = await c3.newPage();
-        await p3.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
+        await p3.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
         await p3.goto(base + 'index.html');
         const up = await p3.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) report.warnings.push(name + ': K1 — карточки главной не появились — не проверено');
@@ -1396,7 +1396,7 @@ async function streamQa(width) {
     try {
         await c2.route(/\/t\/p\//, r => r.abort('connectionrefused'));
         const p2 = await c2.newPage();
-        await p2.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
+        await p2.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {} });
         await p2.goto(base + 'index.html');
         const up = await p2.waitForFunction(() => document.querySelectorAll('.activity--active .bs-st-card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': без картинок — топ 10 не появился — #7 не проверено');
@@ -1430,7 +1430,7 @@ async function streamSmooth(width, weak) {
     page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
     const sm = report['streamSmooth_' + width + (weak ? '_weak' : '')] = {};
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_sm_init')) { sessionStorage.setItem('bs_sm_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_sm_init')) { sessionStorage.setItem('bs_sm_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
         // до Lampa: свой keydown на погружении (раньше пульта Lampa) — проверка в ближайшем кадре после обработки нажатия
         await page.addInitScript(() => {
@@ -1587,7 +1587,7 @@ async function streamBudget(width) {
     const B = report['streamBudget_' + width] = {};
     const over = (what, v, max, core) => { if (v > max) (core ? report.warnings : report.problems).push(name + ': ' + what + ' ' + v + ' > ' + max + (core ? ' (так делает ядро Lampa — без переписывания ядра не уложиться)' : '')); };
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_bd_init')) { sessionStorage.setItem('bs_bd_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_bd_init')) { sessionStorage.setItem('bs_bd_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
@@ -1716,7 +1716,7 @@ async function streamRail(width) {
             ring: [Math.round(ring.l), Math.round(ring.t), Math.round(ring.r), Math.round(ring.b)], clip: clip && [Math.round(clip.left), Math.round(clip.top), Math.round(clip.right), Math.round(clip.bottom)], railR: Math.round(railR) };
     });
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_rl_init')) { sessionStorage.setItem('bs_rl_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_rl_init')) { sessionStorage.setItem('bs_rl_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
@@ -1860,7 +1860,7 @@ async function streamSearchBack(width) {
         return ok;
     };
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_ssb_init')) { sessionStorage.setItem('bs_ssb_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_ssb_init')) { sessionStorage.setItem('bs_ssb_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
@@ -2064,7 +2064,7 @@ async function chronoCheck(style, width) {
         return { top: tr.style.top, hereTop: Math.round(r.top), font: a.querySelector('.bs-chr').style.fontSize, kick: k ? k.innerText.trim() : '' };
     });
     try {
-        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_chr_init')) { sessionStorage.setItem('bs_chr_init', '1'); localStorage.removeItem('bs_upd'); if (s) localStorage.setItem('bs_home_style', s); } } catch (e) {} }, style);
+        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_chr_init')) { sessionStorage.setItem('bs_chr_init', '1'); localStorage.removeItem('bs_upd'); if (s) localStorage.setItem('bs_home_style', s); } } catch (e) {} }, style);
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => window.Lampa && Lampa.Activity && Lampa.Activity.active && window.BSChrono && document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': главная не загрузилась за 90 с (TMDB/CUB не ответил?) — не проверено');
@@ -2280,7 +2280,7 @@ async function turkCheck(style, width) {
     });
     const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 500); const o = await st(); rep.steps.push(k + ' → ' + o.comp + ' / ' + o.text); return o; };
     try {
-        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_tk_init')) { sessionStorage.setItem('bs_tk_init', '1'); localStorage.removeItem('bs_upd'); if (s) { localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', s); } } } catch (e) {} }, style);
+        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_tk_init')) { sessionStorage.setItem('bs_tk_init', '1'); localStorage.removeItem('bs_upd'); if (s) { localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', s); } } } catch (e) {} }, style);
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => window.Lampa && Lampa.Activity && Lampa.Activity.active && window.BSTurk && BSTurk.ready() && document.querySelector('.menu [data-action="bs_turk"]') &&
             document.querySelectorAll('.activity--active .card, .activity--active .bs-sh').length > 0, null, { timeout: 90000 }).then(() => true, () => false);
@@ -2567,7 +2567,7 @@ async function streamSearchTabs(width) {
         return st();
     };
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_sst_init')) { sessionStorage.setItem('bs_sst_init', '1'); localStorage.removeItem('bs_upd'); localStorage.removeItem('bs_ss_tab'); localStorage.removeItem('bs_ss_tabs'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_sst_init')) { sessionStorage.setItem('bs_sst_init', '1'); localStorage.removeItem('bs_upd'); localStorage.removeItem('bs_ss_tab'); localStorage.removeItem('bs_ss_tabs'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && window.BSTurk && BSTurk.ready(), null, { timeout: 90000 }).then(() => true, () => false);
@@ -2835,7 +2835,7 @@ async function streamButtons(width) {
     const KEEP = process.argv.indexOf('--btn-shots') > 0 ? process.argv[process.argv.indexOf('--btn-shots') + 1] : '';
     const SEL = '.activity--active .full-start-new__buttons .selector';
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_btn_init')) { sessionStorage.setItem('bs_btn_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_btn_init')) { sessionStorage.setItem('bs_btn_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
@@ -2950,7 +2950,7 @@ async function streamMenu(width) {
     const lum = c => { const m = String(c).match(/[\d.]+/g).map(Number); return luminance([m[0], m[1], m[2]]); };
     const rgbOk = (c, want) => { const m = String(c).match(/[\d.]+/g); return !!m && want.every((v, i) => Math.abs(+m[i] - v) <= 2); };
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_menu_init')) { sessionStorage.setItem('bs_menu_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_menu_init')) { sessionStorage.setItem('bs_menu_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
@@ -3106,7 +3106,7 @@ async function streamScreens(width) {
             focus: f ? (f.className + '|' + f.textContent.trim().slice(0, 40)) : '', fy: f ? Math.round(f.getBoundingClientRect().top) + ':' + Math.round(f.getBoundingClientRect().left) : '' };
     });
     try {
-        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_sc_init')) { sessionStorage.setItem('bs_sc_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_sc_init')) { sessionStorage.setItem('bs_sc_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
