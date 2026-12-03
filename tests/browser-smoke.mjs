@@ -537,7 +537,8 @@ async function focusCheck(page) {
         const view = f.querySelector('.card__view'), vb = view && view.offsetWidth ? view.getBoundingClientRect() : null;
         if (vb) {
             const a = getComputedStyle(view, '::after'), sc = vb.width / (view.offsetWidth || vb.width);
-            if (a.content !== 'none') ring = Math.max(ring, (parseFloat(a.borderTopWidth) || 0) * sc + Math.max(0, -(parseFloat(a.top) || 0), -(parseFloat(a.left) || 0)) * sc);
+            // рамка рисуется внутри ::after, наружу выходит только его вынос (top/left < 0)
+            if (a.content !== 'none') ring = Math.max(ring, Math.max(0, -(parseFloat(a.top) || 0), -(parseFloat(a.left) || 0)) * sc);
         }
         const b = vb || f.getBoundingClientRect(), R = { l: b.left - ring, t: b.top - ring, r: b.right + ring, b: b.bottom + ring };
         const out = { cls: String(f.className).replace(/\s*(selector|focus|layer--\w+|card--loaded)\b/g, '').trim().slice(0, 40), text: (f.textContent || '').trim().slice(0, 30), ring: Math.round(ring), box: [R.l, R.t, R.r, R.b].map(Math.round), issues: [] };
@@ -621,6 +622,27 @@ async function streamFocus(width) {
             rep.push({ screen: title, endGap: gap });
             await shot(title.replace(/[^a-zа-я0-9]+/gi, '-') + '-end');
             if (gap !== null && gap > maxGap) fail(name + ', ' + title + ': в конце экрана пусто ' + gap + ' px под последним рядом (можно ≤ ' + maxGap + ')');
+        }
+        // 11d: список «Год» — последний пункт («1990-е и раньше») целиком на экране, первый — не под заголовком
+        await page.evaluate(() => Lampa.Activity.push({ url: '', title: 'Турецкие сериалы', component: 'bs_turk_grid', page: 1, bs_f: { year: '', genre: 0, status: '', sort: 'pop' }, bs_q: '' }));
+        await page.waitForTimeout(6000);
+        await page.keyboard.press('ArrowUp'); await page.waitForTimeout(400);
+        for (let i = 0; i < 8; i++) { const t = await page.evaluate(() => (document.querySelector('.activity--active .selector.focus') || {}).textContent || ''); if (/Год/.test(t)) break; await page.keyboard.press('ArrowRight'); await page.waitForTimeout(300); }
+        await page.keyboard.press('Enter'); await page.waitForTimeout(1200);
+        const pick = () => page.evaluate(() => { const f = document.querySelector('.selectbox .selectbox-item.focus'), hd = document.querySelector('.selectbox__head'); if (!f) return null; const b = f.getBoundingClientRect(); return { t: f.textContent.trim(), top: Math.round(b.top), bottom: Math.round(b.bottom), head: hd ? Math.round(hd.getBoundingClientRect().bottom) : 0 }; });
+        for (let i = 0; i < 40; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(110); }
+        await page.waitForTimeout(800);
+        const last = await pick();
+        await shot('year-list-end');
+        for (let i = 0; i < 40; i++) { await page.keyboard.press('ArrowUp'); await page.waitForTimeout(100); }
+        await page.waitForTimeout(800);
+        const first = await pick();
+        rep.push({ screen: 'список «Год»', last, first });
+        if (!last) report.warnings.push(name + ': список «Год» не открылся — не проверено');
+        else {
+            if (!/1990/.test(last.t)) fail(name + ', список «Год»: внизу не «1990-е и раньше», а «' + last.t + '»');
+            if (last.bottom > height) fail(name + ', список «Год»: «' + last.t + '» обрезан низом экрана (' + (last.bottom - height) + ' px)');
+            if (first && first.top < first.head) fail(name + ', список «Год»: «' + first.t + '» под заголовком (' + (first.head - first.top) + ' px)');
         }
     } finally {
         await bctx.close();

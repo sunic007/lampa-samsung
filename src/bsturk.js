@@ -419,7 +419,7 @@ var BSTurk = (function () {
         var panel = div('bs-tk__panel', html), kick = div('bs-tk__kick', panel, TITLE), name = div('bs-tk__name', panel, ' ');
         var metaEl = div('bs-tk__meta', panel), descr = div('bs-tk__descr', panel), btns = div('bs-tk__btns', panel);
         var list = div('bs-tk__list', html), lines = div('bs-tk__lines', list);
-        var L = [], cur = 0, bill = null, failed = false, imgT = 0, lazyT = 0, dirty = true, shown = null, away = false, viewEm = 60, added = [], stale = 0, rowsOn = false;
+        var L = [], cur = 0, bill = null, failed = false, imgT = 0, lazyT = 0, dirty = true, shown = null, away = false, viewEm = 60, listH = 0, added = [], stale = 0, rowsOn = false;
         kick.setAttribute('aria-hidden', 'true');
         shade.setAttribute('aria-hidden', 'true');
 
@@ -604,7 +604,7 @@ var BSTurk = (function () {
         /** Окно рядов: с карточками — от LIVE_UP выше фокуса до LIVE_DOWN ниже; с кадрами — ряд в фокусе и PIC_ROWS-1 ниже;
          *  данные — для рядов в NEAR+1 от фокуса (ближние — вперёд очереди). */
         function after() {
-            var c = Math.max(cur, 1), seen = 0, i, o;
+            var c = Math.max(cur, 1), seen = 0, i, o, back = Math.ceil(rowsY().pull / RH - 0.05);
             for (i = 1; i < L.length; i++) {
                 o = L[i];
                 var d = i - c;
@@ -617,17 +617,30 @@ var BSTurk = (function () {
             for (i = 1; i < L.length; i++) {
                 o = L[i];
                 if (o.kind === 'chips' || o.empty) continue;
-                var p = pos[i] - pc, live = !away && p >= -LIVE_UP && p <= LIVE_DOWN, pic = live && p >= 0 && p < PIC_ROWS;
+                var p = pos[i] - pc, live = !away && p >= -Math.max(LIVE_UP, back) && p <= LIVE_DOWN, pic = live && p >= -back && p < PIC_ROWS;
                 if (live !== o.live || pic !== o.pic || (live && o.drawn !== o.idx)) { o.live = live; o.pic = pic; draw(o); }
                 if (live) seen++;
             }
             return seen;
         }
         function usable(o) { return o.ready && !o.empty && o.n > 0; }
+        /** Сдвиг рядов: ряд в фокусе — наверху списка, но последний ряд не уходит выше низа экрана (в конце нет пустоты, 11j).
+         *  pull — на сколько em ряд в фокусе ниже верха (тогда ряды над ним видны и получают кадры). */
+        function rowsY() {
+            var y = 0, t = 0, i, h;
+            for (i = 1; i < L.length; i++) {
+                if (L[i].empty) continue;
+                h = L[i].kind === 'chips' ? KH : RH;
+                if (i < cur) y += h;
+                t += h;
+            }
+            var raw = y;
+            if (listH > 0) y = Math.max(0, Math.min(y, t - listH));
+            return { y: y, pull: raw - y };
+        }
         /** Ряд в фокусе — сразу под сведениями; карточка в фокусе — слева, у конца ряда — последняя у края (только transform). */
         function place() {
-            var y = 0, o = L[cur], i;
-            if (cur > 0) for (i = 1; i < cur; i++) if (!L[i].empty) y += L[i].kind === 'chips' ? KH : RH;
+            var y = rowsY().y, o = L[cur];
             move3d(lines, '0', (-y) + 'em');
             if (!o || o.kind === 'hero') return;
             if (o.kind === 'chips') {
@@ -650,6 +663,7 @@ var BSTurk = (function () {
         function measure() {
             try {
                 viewEm = Math.max(20, (list.offsetWidth || 1200) / emPx(html) - 2.4);
+                listH = (list.offsetHeight || 0) / emPx(html);
                 for (var i = 1; i < L.length; i++) if (L[i].kind === 'chips' && list.offsetWidth) chipsAt(L[i]);
             } catch (e) {}
         }
@@ -1074,7 +1088,7 @@ var BSTurk = (function () {
             '.bs-tk__gtitle{font-size:1.9em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-tk__gsub{margin-top:.15em;color:#A3A3A3;font-size:.95em;min-height:1.2em}',
             'body.bs-stream .bs-tk--grid .bs-tk__ghead{top:1.6em}',
-            '.bs-tk__fbar{position:absolute;left:2.4em;right:1em;top:5.6em;white-space:nowrap;overflow:hidden;padding:.45em 0 .45em .4em}',
+            '.bs-tk__fbar{position:absolute;left:2em;right:1em;top:5.6em;white-space:nowrap;overflow:hidden;padding:.6em 0 .6em .8em}',
             'body.bs-stream .bs-tk--grid .bs-tk__fbar{top:7em}',
             '.bs-tk__fsep{display:inline-block;vertical-align:middle;width:.12em;height:1.6em;margin:0 .9em 0 .3em;background:#444}',
             '.bs-tk__gwrap{position:absolute;left:0;right:0;top:9.2em;bottom:0;overflow:hidden;padding:0 1em 0 2.4em}',

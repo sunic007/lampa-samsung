@@ -2441,7 +2441,7 @@ var BSStream = (function () {
             '.bs-sh .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
             '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:1.8em;padding-right:3em}',
             // последний ряд тоже встаёт под панель (иначе он внизу, и карточка в фокусе уходит за край экрана)
-            '.bs-sh>.scroll>.scroll__content>.scroll__body{padding-bottom:16em}',
+            '.bs-sh>.scroll>.scroll__content>.scroll__body{padding-bottom:2em}',
             '.bs-sh .card__title,.bs-sh .card__age,.bs-sh .card--wide .card__promo-text{display:none}',
             '.bs-sh .card--wide{width:14.2em}',
             '.bs-sh .card--wide .card__promo{padding:1.6em .8em .7em}',
@@ -2467,15 +2467,16 @@ var BSStream = (function () {
             'body .bs-sh .card.focus,body .bs-sh .card.hover{' + tr('transform', 'none') + '!important}',
             '.bs-sh .card .card__view{' + tr('transition', 'transform .2s') + '}',
             // первая карточка ряда растёт вправо (не к полосе слева)
-            '.bs-sh .items-line .scroll__body>.card:first-child.focus,.bs-sh .items-line .scroll__body>.card:first-child.focus .card__view{' + tr('transform-origin', '0 0') + '!important}',
             'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
             '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.06)') + '}',
             '.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{border-color:#fff}',
+            // рамка фокуса выходит наружу на .2em (у ядра .5em) — с ростом 1.06 не касается соседа, номера и заголовка (11h/11i)
+            '.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{top:-.2em;left:-.2em;right:-.2em;bottom:-.2em;border-radius:.55em}',
             /* топ 10: большая цифра с обводкой и постер */
-            '.bs-sh .bs-st-card{width:12.6em;padding-left:4.9em;position:relative;box-sizing:border-box}',
-            '.bs-st-num{position:absolute;left:-.04em;bottom:0;z-index:0;font-size:10.5em;font-weight:900;line-height:.8;color:#000;letter-spacing:-.06em;-webkit-text-stroke:.025em #8C8C8C;text-shadow:none}',
+            '.bs-sh .bs-st-card{width:13.85em;padding-left:6.15em;position:relative;box-sizing:border-box}',
+            '.bs-st-num{position:absolute;left:.02em;bottom:0;z-index:0;font-size:10.5em;font-weight:900;line-height:.8;color:#000;letter-spacing:-.06em;-webkit-text-stroke:.025em #8C8C8C;text-shadow:none}',
             // «10» шире — у десятой карточки место под цифры шире, «0» не под постером (как у Netflix: цифры крупные)
-            '.bs-sh .bs-st-card--10{width:15.4em;padding-left:7.7em}',
+            '.bs-sh .bs-st-card--10{width:16.65em;padding-left:8.95em}',
             '.bs-st-num--10{font-size:7.4em;letter-spacing:-.06em}',
             '.bs-st-card .card__view{position:relative;z-index:1}',
             '.bs-st-card.focus .bs-st-num{-webkit-text-stroke-color:#fff}',
@@ -2560,6 +2561,8 @@ var BSStream = (function () {
             '@-webkit-keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}@keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}',
             SB + '.selectbox__head{padding:1.4em 1.8em .5em}',
             SB + '.selectbox__title{font-size:1.9em;font-weight:800;color:#fff}',
+            // запас внизу: последний пункт (у «Года» — «1990-е и раньше») доезжает до экрана целиком (11d)
+            SB + '.selectbox__body .scroll__body{padding-bottom:2.4em}',
             SB + '.selectbox-item{margin:.12em .7em;padding:.95em 1.1em;border-radius:.45em;color:#E5E5E5}',
             SB + '.selectbox-item__title{font-size:1.45em;font-weight:600;line-height:1.3}',
             SB + '.selectbox-item__subtitle{margin-top:.25em;font-size:1.05em;color:#B3B3B3}',
