@@ -2187,7 +2187,7 @@ var BSStream = (function () {
                 h = x;                                                                     // карточка TMDB — на место чужой
             }
             st.ids[id] = 1;
-            en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row };
+            en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row, t: String(title || (src && src.title) || '') };
             if (h) {
                 i = st.list.indexOf(h);
                 if (i < 0) return;
@@ -2206,11 +2206,37 @@ var BSStream = (function () {
         if (n && title && st.answered.indexOf(title) < 0) st.answered.push(title);
         return n;
     }
-    var TABS = [['all', 'Везде'], ['movie', 'Фильмы'], ['tv', 'Сериалы'], ['tr', 'Турецкие']], TAB_KEY = 'bs_ss_tab', TABS_KEY = 'bs_ss_tabs', TABS_MAX = 50;
-    function tabOk(t) { return t === 'all' || t === 'movie' || t === 'tv' || t === 'tr'; }
-    /** Турецкие — сериалы на турецком или из Турции; с отбором «Турецких сериалов» (с обложкой, без ток-шоу), если он есть. */
+    /** Выбор над результатами (список по ОК): разделы, потом источники ('src:'+название источника). */
+    var TABS = [['all', 'Везде'], ['movie', 'Фильмы'], ['tv', 'Сериалы'], ['cartoon', 'Мультфильмы'], ['anime', 'Аниме'], ['dorama', 'Дорамы'], ['tr', 'Турецкие']], TAB_KEY = 'bs_ss_tab', TABS_KEY = 'bs_ss_tabs', TABS_MAX = 50;
+    function tabCat(t) { for (var i = 0; i < TABS.length; i++) if (TABS[i][0] === t) return TABS[i][1]; return ''; }
+    function tabSrc(t) { return typeof t === 'string' && t.indexOf('src:') === 0 && t.length > 4 && t.length < 80 ? t.slice(4) : ''; }
+    function escHtml(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    function tabOk(t) { return !!tabCat(t) || !!tabSrc(t); }
+    function tabName(t) { return tabCat(t) || tabSrc(t) || 'Везде'; }
+    function ssHas(a, v) { return isArr(a) && a.indexOf(v) >= 0; }
+    /** Мультфильм — жанр 16 (у карточек плагинов жанры бывают объектами). */
+    function ssAnim(c) {
+        if (ssHas(c.genre_ids, 16)) return true;
+        if (isArr(c.genres)) for (var i = 0; i < c.genres.length; i++) if (c.genres[i] === 16 || (c.genres[i] && c.genres[i].id === 16)) return true;
+        return false;
+    }
+    function ssJp(c) { return c.original_language === 'ja' || ssHas(c.origin_country, 'JP'); }
+    function ssAnime(e) { return (ssAnim(e.c) && ssJp(e.c)) || !!(e.row && e.row.type === 'anime'); }
+    var ASIA_L = ['ko', 'zh', 'cn', 'ja', 'th'], ASIA_C = ['KR', 'CN', 'TW', 'JP', 'TH'];
+    function ssAsia(c) {
+        if (ASIA_L.indexOf(c.original_language) >= 0) return true;
+        for (var i = 0; isArr(c.origin_country) && i < c.origin_country.length; i++) if (ASIA_C.indexOf(c.origin_country[i]) >= 0) return true;
+        return false;
+    }
+    /** Турецкие — сериалы на турецком или из Турции; с отбором «Турецких сериалов» (с обложкой, без ток-шоу), если он есть.
+     *  Дорамы — азиатские сериалы (Корея, Китай, Тайвань, Япония, Таиланд), не мультфильмы. Источник — карточки, которые он дал. */
     function ssIn(e, tab) {
+        var s = tabSrc(tab);
+        if (s) return e.t === s;
         if (tab === 'movie' || tab === 'tv') return e.k === tab;
+        if (tab === 'cartoon') return ssAnim(e.c) && !ssAnime(e);
+        if (tab === 'anime') return ssAnime(e);
+        if (tab === 'dorama') return e.k === 'tv' && !ssAnim(e.c) && !ssAnime(e) && ssAsia(e.c);
         if (tab !== 'tr') return true;
         if (e.k !== 'tv' || !ssTurkish(e.c)) return false;
         try { if (window.BSTurk && fn(BSTurk, '_keep')) return BSTurk._keep(e.c); } catch (x) {}
@@ -2274,14 +2300,13 @@ var BSStream = (function () {
                 vLabel = span(v, VOICE);
             }
             tabsEl = div('bs-ss__tabs', res);
-            TABS.forEach(function (x) {
-                var b = div('bs-ss__tab selector' + (x[0] === tab ? ' bs-ss__tab--on' : ''), tabsEl);
-                b.setAttribute('data-tab', x[0]);
-                span(b, x[1]);
-                span(b, '', 'bs-ss__n');
-                $(b).on('hover:focus', function () { last = fNow = b; reveal(b); setTab(x[0]); })
-                    .on('hover:enter', function () { var to = recs()[0] || sel(rGrid)[0]; if (to) Lampa.Controller.collectionFocus(to, html); });
-            });
+            // одна кнопка «Везде · 60 ▾»: ОК — список разделов и источников (владелец 2026-12-03: выпадающий список, не ряд кнопок)
+            var pb = div('bs-ss__tab bs-ss__tab--on selector', tabsEl);
+            pb.setAttribute('data-tab', tab);
+            span(pb, tabName(tab), 'bs-ss__tn');
+            span(pb, '', 'bs-ss__n');
+            span(pb, '▾', 'bs-ss__arr');
+            $(pb).on('hover:focus', function () { last = fNow = pb; reveal(pb); }).on('hover:enter', function () { noBack(); openList(); });
             view = div('bs-ss__view', res);
             body = div('bs-ss__body', view);
             rec = div('bs-ss__recent', body);
@@ -2364,9 +2389,47 @@ var BSStream = (function () {
             object.bs_tab = t;
             lsSet(TAB_KEY, t);
             if (q && committed === q) tabRemember(q, t);
-            sel(tabsEl).forEach(function (b) { $(b).toggleClass('bs-ss__tab--on', b.getAttribute('data-tab') === t); });
+            tabMark();
             clearTimeout(tabT);
             tabT = setTimeout(function () { if (!dead) showTab(); }, TAB_MS);
+        }
+        /** Кнопка выбора: название выбранного и сколько в нём найдено. */
+        function tabMark() {
+            var b = curTab();
+            if (!b) return;
+            b.setAttribute('data-tab', tab);
+            b.firstChild.textContent = tabName(tab);
+            counts();
+        }
+        function tabCount(t) { return mode === 'q' && store ? Math.min(SS_MAX, ssFilter(store.list, t).length) : -1; }
+        /** Список выбора (Lampa.Select): разделы с числом найденного, потом «Источники» — кто ответил; «ленивый» AI —
+         *  «— спросить». Пустые — «· 0» (список не прыгает). Назад — к кнопке. */
+        function openList() {
+            var items = [], n, st = mode === 'q' && store ? store : null, srcs = [], lz = [];
+            var it = function (v, title, extra) { var o = { title: escHtml(title), v: v, selected: v === tab }; if (extra) o.ask = true; items.push(o); };
+            TABS.forEach(function (x) { n = tabCount(x[0]); it(x[0], x[1] + (n >= 0 ? ' · ' + n : '')); });
+            if (st) {
+                st.answered.forEach(function (t) { if (t && srcs.indexOf(t) < 0) srcs.push(t); });
+                st.lazy.forEach(function (s) { var t = String(s.title || ''); if (t && srcs.indexOf(t) < 0) lz.push(t); });
+                if (tabSrc(tab) && srcs.indexOf(tabSrc(tab)) < 0 && lz.indexOf(tabSrc(tab)) < 0) srcs.push(tabSrc(tab));
+                if (srcs.length || lz.length) items.push({ title: 'Источники', separator: true });
+                srcs.forEach(function (t) { it('src:' + t, t + ' · ' + tabCount('src:' + t)); });
+                lz.forEach(function (t) { it('src:' + t, t + ' — спросить', true); });
+            }
+            var back = function () { try { Lampa.Controller.toggle('content'); } catch (e) {} };
+            try {
+                Lampa.Select.show({
+                    title: 'Показать',
+                    items: items,
+                    onBack: back,
+                    onSelect: function (a) {
+                        back();
+                        if (dead || !a || !tabOk(a.v)) return;
+                        setTab(a.v);
+                        if (a.ask) askLazy();
+                    }
+                });
+            } catch (e) { log('поиск: список', e && e.message); }
         }
         function showTab() {
             if (mode === 'q' && store) {
@@ -2376,7 +2439,7 @@ var BSStream = (function () {
             } else popular();
         }
         function popular() {
-            var my = ++seq, n = recent(), t = tab;
+            var my = ++seq, n = recent(), t = tabSrc(tab) ? 'all' : tab;
             cancel(store);
             mode = 'pop'; store = null;
             counts();
@@ -2408,7 +2471,7 @@ var BSStream = (function () {
                 $(b).on('hover:enter', function () {
                     var t = tabFor(v);
                     q = v.slice(0, Q_MAX);
-                    if (t && t !== tab) { tab = t; object.bs_tab = t; lsSet(TAB_KEY, t); sel(tabsEl).forEach(function (x) { $(x).toggleClass('bs-ss__tab--on', x.getAttribute('data-tab') === t); }); }
+                    if (t && t !== tab) { tab = t; object.bs_tab = t; lsSet(TAB_KEY, t); tabMark(); }
                     noBack();
                     toFirst = true;                         // пришли результаты — фокус на первую плитку
                     object.bs_q = q; object.bs_key = ''; object.bs_idx = -1;
@@ -2488,22 +2551,22 @@ var BSStream = (function () {
             draw();
         }
         function counts() {
-            var all = mode === 'q' && store ? store.list : null;
-            sel(tabsEl).forEach(function (b) {
-                var n = b.lastChild;
-                if (n) n.textContent = all ? String(Math.min(SS_MAX, ssFilter(all, b.getAttribute('data-tab')).length) || '') : '';
-            });
+            var b = curTab(), n = tabCount(tab);
+            if (b && b.children[1]) b.children[1].textContent = n >= 0 ? '· ' + n : '';
         }
         /** Вкладка поверх общего списка: новые — в конец (прежние плитки и фокус на месте); fresh — заново. */
         function draw(fresh) {
             if (mode !== 'q' || !store) return;
-            var st = store, list = ssFilter(st.list, tab).slice(0, SS_MAX), i, same = !fresh && list.length >= shown.length, swap = [];
+            var st = store, i, ts = tabSrc(tab);
+            // источник, выбранный для прежнего запроса, этому не ответил — «Везде» («ленивый» не спрошен — ждёт ОК)
+            if (ts && st.wait <= 0 && st.answered.indexOf(ts) < 0 && !st.lazy.some(function (s) { return String(s.title || '') === ts; })) { tab = 'all'; object.bs_tab = tab; tabMark(); fresh = true; }
+            var list = ssFilter(st.list, tab).slice(0, SS_MAX), same = !fresh && list.length >= shown.length, swap = [];
             for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) { if (list[i].prev === shown[i]) swap.push(i); else same = false; }
             if (same) tiles(list.slice(shown.length), true, list, swap.length ? swapTiles(swap, list) : null);
             else if (fresh || list.length || st.wait <= 0) tiles(list, false);     // пока ищем и пусто — прежние плитки не убираем
             counts();
             setSrc(st.answered.join(' · ') + (st.wait > 0 && st.answered.length ? ' · ищем ещё…' : ''));
-            var name = tab === 'all' ? '' : ' в разделе «' + TABS.filter(function (x) { return x[0] === tab; })[0][1] + '»';
+            var name = tab === 'all' ? '' : (tabSrc(tab) ? ' в источнике «' : ' в разделе «') + tabName(tab) + '»';
             rTitle.textContent = list.length ? 'Лучшие результаты' : st.wait > 0 ? 'Ищем «' + st.q + '»…' : 'Ничего не нашли по «' + st.q + '»' + name;
         }
         /** Карточка TMDB встала на место такой же от другого источника — плитка меняется на месте (фокус — на новой). */
@@ -2677,7 +2740,7 @@ var BSStream = (function () {
             return out;
         }
         function recs() { var b = rec && rec.lastChild; return b && /bs-ss__rqs/.test(b.className || '') ? sel(b) : []; }
-        function curTab() { var tb = sel(tabsEl), i; for (i = 0; i < tb.length; i++) if (tb[i].getAttribute('data-tab') === tab) return tb[i]; return tb[0] || null; }
+        function curTab() { return sel(tabsEl)[0] || null; }
         function toRes() { return alive(lastRes) || recs()[0] || sel(rGrid)[0] || curTab(); }
         /** Строки недавних (перенос по ширине): соседняя строка по вертикали, ближайшая по горизонтали. */
         function recLine(list, el, d) {
@@ -2728,8 +2791,7 @@ var BSStream = (function () {
                 else if (dir === 'right') to = toRes();
                 else if (dir === 'up') to = wide[0] || null;
             } else if (b >= 0) {
-                if (dir === 'left') to = b ? tb[b - 1] : toKb();
-                else if (dir === 'right') to = tb[b + 1] || null;
+                if (dir === 'left') to = toKb();
                 else if (dir === 'down') to = rq[0] || tl[0] || null;
             } else if (h >= 0) {
                 if (dir === 'left') to = h ? rq[h - 1] : toKb();
@@ -2798,6 +2860,7 @@ var BSStream = (function () {
         this._query = function () { return q; };
         this._tab = function () { return tab; };
         this._setTab = function (t) { setTab(t); };
+        this._list = function () { openList(); };
         this._recent = function () { return recs().map(function (b) { return b.textContent; }); };
         this._ai = function () { return rGrid && rGrid.lastChild === aiEl ? aiEl : null; };
         this._stale = function () { return stale; };
@@ -3191,6 +3254,7 @@ var BSStream = (function () {
             '.bs-ss__tab.focus{background:#fff;color:#000;box-shadow:0 0 0 .2em rgba(255,255,255,.45)}',
             '.bs-ss__n{margin-left:.45em;font-weight:600;opacity:.75}',
             '.bs-ss__n:empty{display:none}',
+            '.bs-ss__arr{margin-left:.5em;font-size:.8em}',
             '.bs-ss__view{position:relative;-webkit-box-flex:1;-webkit-flex:1 1 0;flex:1 1 0;min-height:0;overflow:hidden;margin:0 -1.4em;padding:.9em 1.4em 0}',
             '.bs-ss__body{position:relative;' + tr('transition', 'transform .25s') + '}',
             '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.3em}',

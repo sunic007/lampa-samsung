@@ -6820,8 +6820,19 @@ async function serviceTests() {
         r.ctx.BSTurk = { _keep: c => !!c.poster_path && (c.genre_ids || []).indexOf(10767) < 0 };
         t('вкладки: «Турецкие» — с отбором «Турецких сериалов» (с обложкой, без ток-шоу)', ids('tr') === '11,12');
         delete r.ctx.BSTurk;
+        const cat = M._ssStore();
+        M._ssAdd(cat, [{ type: 'movie', results: [mv(20, { genre_ids: [16], original_language: 'en' }), mv(21, { genre_ids: [16], original_language: 'ja' }), mv(22, { genres: [{ id: 16 }], original_language: 'ru' })] },
+            { type: 'tv', results: [tv(23, { original_language: 'ko' }), tv(24, { origin_country: ['CN'] }), tv(25, { original_language: 'ja', genre_ids: [16] }), tv(26, { original_language: 'th', genre_ids: [16, 18] }), tv(27, { original_language: 'en' })] }], 'TMDB');
+        M._ssAdd(cat, [{ type: 'movie', results: [mv(28, { source: 'kp' })] }], 'Кинопоиск', { title: 'Кинопоиск' });
+        const cids = tab => M._ssFilter(cat.list, tab).map(e => e.c.id).join();
+        t('выбор: «Мультфильмы» — жанр 16 (и объектом), не аниме', cids('cartoon') === '20,22,26');
+        t('выбор: «Аниме» — жанр 16 и Япония', cids('anime') === '21,25');
+        t('выбор: «Дорамы» — азиатские сериалы, без мультфильмов', cids('dorama') === '23,24');
+        t('выбор: источник — только его карточки', cids('src:Кинопоиск') === '28' && cids('src:TMDB').split(',').length === 8);
         // память вкладки: последняя и у запроса (≤ 50, старые уходят)
-        t('вкладки: по умолчанию — «Везде»; мусор в памяти — тоже', M._tabLast() === 'all' && (r.store.bs_ss_tab = 'xx', M._tabLast() === 'all'));
+        t('вкладки: по умолчанию — «Везде»; мусор в памяти — тоже', M._tabLast() === 'all' && (r.store.bs_ss_tab = 'xx', M._tabLast() === 'all') && (r.store.bs_ss_tab = 'src:', M._tabLast() === 'all'));
+        t('выбор: новые id в памяти — раздел и источник', (r.store.bs_ss_tab = 'dorama', M._tabLast() === 'dorama') && (r.store.bs_ss_tab = 'src:Кинопоиск', M._tabLast() === 'src:Кинопоиск'));
+        r.store.bs_ss_tab = '';
         r.store.bs_ss_tabs = JSON.stringify({ 'старое': 'tv' });
         t('вкладки (ревью 8): старый вид памяти (объект) — не читаем, не падаем', M._tabFor('старое') === '');
         M._tabRemember('  Гарри  Поттер ', 'movie'); M._tabRemember('дюна', 'tr'); M._tabRemember('я', 'tv');
@@ -6872,8 +6883,9 @@ async function serviceTests() {
         x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: sc } });
         sc.create(); x.body.appendChild(sc.render(true)); sc.start(); x.flush();
         const SC = sc.render(true), tl = () => SC.querySelectorAll('.bs-ss__tile'), at7 = () => R7.focus.slice(-1)[0];
-        t('вкладки: над результатами — «Везде · Фильмы · Сериалы · Турецкие», выбрана «Везде»',
-            SC.querySelectorAll('.bs-ss__tab').map(b => b.getAttribute('data-tab')).join() === 'all,movie,tv,tr' && SC.querySelector('.bs-ss__tab--on').getAttribute('data-tab') === 'all' && !SC.querySelector('.bs-ss__chip'));
+        const selS = []; x.ctx.Lampa.Select = { show: o => selS.push(o) };
+        t('выбор: над результатами — одна кнопка «Везде ▾» (не ряд вкладок)',
+            SC.querySelectorAll('.bs-ss__tab').length === 1 && SC.querySelector('.bs-ss__tab--on').getAttribute('data-tab') === 'all' && /^Везде\s*▾$/.test(SC.querySelector('.bs-ss__tab').textContent) && !SC.querySelector('.bs-ss__chip'));
         sc._type('дюна'); x.flush1();
         t('поиск: запрос — каждому источнику (encodeURIComponent, как ядро), «ленивый» AI — пока нет', calls7.slice(-1)[0] === 'tmdb:' + encodeURIComponent('дюна') && !calls7.some(c => /^ai:/.test(c)));
         const first = tl().slice(), srcTxt = SC.querySelector('.bs-ss__src').textContent;
@@ -6892,20 +6904,37 @@ async function serviceTests() {
         t('поиск (ревью 2): в конце результатов — «Спросить AI-ассистента»', !!ai7 && /Спросить AI-ассистента/.test(ai7.textContent) && SC.querySelector('.bs-ss__grid').lastChild === ai7);
         R7.C.collectionFocus(ai7); x.$(ai7).trigger('hover:enter'); x.flush();
         t('поиск (ревью 2): ОК на «Спросить AI-ассистента» — AI спрошен, пункт убран, фокус на последней плитке', calls7.filter(c => c === 'ai:' + encodeURIComponent('дюна')).length === 1 && !sc._ai() && at7() === tl()[tl().length - 1]);
-        t('вкладки: на вкладках — сколько найдено', SC.querySelectorAll('.bs-ss__tab').map(b => b.lastChild.textContent).join() === '12,8,4,2');
-        // вкладка: фокус на «Сериалы» — через миг только сериалы, запрос тот же; память вкладки
-        const tvTab = SC.querySelector('.bs-ss__tab[data-tab="tv"]');
-        R7.C.collectionFocus(tvTab); x.flush();
-        t('вкладки: «Сериалы» — только сериалы, запрос тот же, фокус на вкладке', tl().length === 4 && tl().every(e => e.getAttribute('data-kind') === 'tv') && sc._query() === 'дюна' && at7() === tvTab);
-        t('вкладки: запомнилась последняя и у принятого запроса', x.store.bs_ss_tab === 'tv' && x.M._tabFor('дюна') === 'tv');
+        const pb = SC.querySelector('.bs-ss__tab');
+        t('выбор: на кнопке — выбранное и сколько найдено («Везде · 12 ▾»)', pb.textContent.replace(/\s+/g, ' ') === 'Везде· 12▾' || /^Везде\s*· 12\s*▾$/.test(pb.textContent));
+        R7.C.collectionFocus(pb); x.$(pb).trigger('hover:enter');
+        const L1 = selS.slice(-1)[0], ti = L1 ? L1.items.map(i => i.separator ? '|' + i.title : i.title) : [];
+        t('выбор: ОК — список: разделы с числом, потом «Источники» — кто ответил, с числом; выбрано «Везде»', !!L1 &&
+            ti.join() === 'Везде · 12,Фильмы · 8,Сериалы · 4,Мультфильмы · 0,Аниме · 0,Дорамы · 0,Турецкие · 2,|Источники,TMDB · 9,Медленный · 2,Плагин · 1' &&
+            L1.items[0].selected && L1.items.filter(i => i.selected).length === 1);
+        L1.onBack();
+        t('выбор: Назад — список закрыт, фокус на кнопке', R7.toggles.slice(-1)[0] === 'content' && at7() === pb && sc._tab() === 'all');
+        x.$(pb).trigger('hover:enter');
+        const L2 = selS.slice(-1)[0];
+        L2.onSelect(L2.items[2]); x.flush();
+        t('выбор: «Сериалы» — только сериалы, запрос тот же, фокус на кнопке', tl().length === 4 && tl().every(e => e.getAttribute('data-kind') === 'tv') && sc._query() === 'дюна' && at7() === pb && /^Сериалы\s*· 4\s*▾$/.test(pb.textContent));
+        t('выбор: запомнился последний и у принятого запроса', x.store.bs_ss_tab === 'tv' && x.M._tabFor('дюна') === 'tv');
         R7.adds.content.down();
-        t('вкладки: вниз — первая плитка; вверх с первого ряда — снова вкладка', at7() === tl()[0] && (R7.adds.content.up(), at7() === tvTab));
-        R7.adds.content.right(); x.flush();
-        t('вкладки: вправо — «Турецкие»: только турецкие сериалы', sc._tab() === 'tr' && tl().length === 2 && tl().every(e => e.getAttribute('data-kind') === 'tv'));
-        R7.adds.content.right();
-        t('вкладки: вправо с последней — фокус на месте', at7() === SC.querySelector('.bs-ss__tab[data-tab="tr"]'));
-        R7.adds.content.left(); R7.adds.content.left(); R7.adds.content.left(); x.flush(); R7.adds.content.left();
-        t('вкладки: влево с первой — на клавиатуру', has(at7(), 'bs-ss__key'));
+        t('выбор: вниз — первая плитка; вверх с первого ряда — снова кнопка', at7() === tl()[0] && (R7.adds.content.up(), at7() === pb));
+        const nf = R7.focus.length; R7.adds.content.right();
+        t('выбор: вправо с кнопки — ничего', R7.focus.length === nf && at7() === pb);
+        x.$(pb).trigger('hover:enter');
+        const L3 = selS.slice(-1)[0];
+        L3.onSelect(L3.items.find(i => i.v === 'src:Медленный')); x.flush();
+        t('выбор: источник «Медленный» — только его карточки; память — src:Медленный', tl().length === 2 && /Медленный/.test(pb.textContent) && x.M._tabFor('дюна') === 'src:Медленный');
+        x.$(pb).trigger('hover:enter');
+        const L4 = selS.slice(-1)[0];
+        L4.onSelect(L4.items.find(i => i.v === 'tr')); x.flush();
+        t('выбор: «Турецкие» — только турецкие сериалы', sc._tab() === 'tr' && tl().length === 2 && tl().every(e => e.getAttribute('data-kind') === 'tv'));
+        R7.adds.content.left();
+        t('выбор: влево с кнопки — на клавиатуру', has(at7(), 'bs-ss__key'));
+        x.$(pb).trigger('hover:enter');
+        const L5 = selS.slice(-1)[0];
+        L5.onSelect(L5.items[0]); x.flush();
         // ОК: плитка плагина — его onSelect (close ничего не делает), TMDB — карточка; запрос, вкладка и плитка — в object
         const plug = tl().find(e => /Плагин 1/.test(e.textContent));
         let line7 = null;
