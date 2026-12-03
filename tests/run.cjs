@@ -7937,17 +7937,20 @@ async function serviceTests() {
     const seq = (list, P) => { P = P || { store: {}, idb: {} }; return { P, runs: list.map(o => launch(P, o)) }; };
     const count = (runs, re) => runs.reduce((n, r) => n + r.notes.filter(x => re.test(x)).length, 0);
     const WILL = /обновится при следующем запуске/, DONE = /Lampa обновлена/, HELLO = /запущена/;
-    const SB = { a: { app_version: VB, hash: HB } }, S350 = build('3.5.0', '2b6863359663686d2b1e5b3381578609'), S350b = build('3.5.0', '7f6863359663686d2b1e5b3381578611'),
-        S351 = build('3.5.1', 'aa6863359663686d2b1e5b3381578622');
+    // «новее пакета» — от версии пакета (VB), с выдуманными hash: настоящая следующая сборка Lampa не совпадёт с ними
+    // (PR #15, 2026-12-03: тут было зашито 3.5.0 с hash настоящей 3.5.0 — когда она вошла в пакет, 4 теста упали)
+    const VP = String(VB).split('.'), NA = VP[0] + '.' + ((+VP[1] || 0) + 1) + '.0', NB = VP[0] + '.' + ((+VP[1] || 0) + 1) + '.1';
+    const SB = { a: { app_version: VB, hash: HB } }, S350 = build(NA, 'f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0'), S350b = build(NA, 'f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1'),
+        S351 = build(NB, 'f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2');
     const LATE = 25000;                                         // сеть поднялась через 25 с после включения ТВ
 
     // обычная жизнь: сервер = пакет → на сервере 3.5.0 → своя копия → без сети → снова сеть
     let q = seq([{ server: SB }, { server: S350 }, { server: S350 }, { server: null }, { server: S350 }, { server: S350, netUpAt: LATE }]);
-    t('запуски: «запущена» — один раз, «обновлена» — один раз на 3.4.9 → 3.5.0, дальше тихо (копия, нет сети, поздняя сеть)',
-        count(q.runs, HELLO) === 1 && count(q.runs, DONE) === 1 && q.runs[1].notes.join() === 'Lampa обновлена: ' + VB + ' → 3.5.0' &&
-        q.runs.slice(2).every(r => r.ver === '3.5.0' && r.src === 'cache' && r.notes.length === 0) && count(q.runs, WILL) === 0);
+    t('запуски: «запущена» — один раз, «обновлена» — один раз на пакет → новее, дальше тихо (копия, нет сети, поздняя сеть)',
+        count(q.runs, HELLO) === 1 && count(q.runs, DONE) === 1 && q.runs[1].notes.join() === 'Lampa обновлена: ' + VB + ' → ' + NA &&
+        q.runs.slice(2).every(r => r.ver === NA && r.src === 'cache' && r.notes.length === 0) && count(q.runs, WILL) === 0);
     q = seq([{ server: S350 }, { server: S351 }, { server: S351 }, { server: S351, netUpAt: LATE }]);
-    t('запуски: новая сборка 3.5.1 — «обновлена: 3.5.0 → 3.5.1» один раз', count(q.runs, DONE) === 1 && q.runs[1].notes.join() === 'Lampa обновлена: 3.5.0 → 3.5.1' && q.runs[3].notes.length === 0);
+    t('запуски: ещё новая сборка — «обновлена: новая → ещё новая» один раз', count(q.runs, DONE) === 1 && q.runs[1].notes.join() === 'Lampa обновлена: ' + NA + ' → ' + NB && q.runs[3].notes.length === 0);
     // ТВ включили, сети ещё нет → пакет; копия скачалась фоном → обещание один раз → следующий запуск из копии
     q = seq([{ server: SB }, { server: S350, netUpAt: LATE }, { server: S350, netUpAt: LATE }, { server: S350, netUpAt: LATE }]);
     t('запуски: поздняя сеть, копия сохраняется — «обновится» один раз, потом «обновлена» один раз, потом тихо',
@@ -7963,8 +7966,8 @@ async function serviceTests() {
     q = seq([{ server: SB, oldTv: true }].concat([1, 2, 3].map(() => ({ server: S350, netUpAt: LATE, oldTv: true }))));
     t('запуски: старый ТВ без сверки, сеть поздняя — «обновится» один раз на сборку, а не на каждом запуске', count(q.runs, WILL) === 1);
     q = seq([{ server: S350, oldTv: true }, { server: S350, netUpAt: LATE, oldTv: true }, { server: S350, netUpAt: LATE, oldTv: true }]);
-    t('запуски: старый ТВ уже был на 3.5.0, старт из пакета — про 3.5.0 сказали один раз, bs_version не трогаем',
-        count(q.runs, WILL) === 1 && count(q.runs, DONE) === 0 && q.runs[2].saved === '3.5.0');
+    t('запуски: старый ТВ уже был на новой сборке, старт из пакета — про неё сказали один раз, bs_version не трогаем',
+        count(q.runs, WILL) === 1 && count(q.runs, DONE) === 0 && q.runs[2].saved === NA);
     // byskaz пересобрал ту же версию (другой hash): «3.5.0 обновится», когда 3.5.0 и работает, — не говорим
     q = seq([{ server: S350 }, { server: ms => (ms < 600000 ? S350 : S350b) }, { server: S350b }, { server: S350b }]);
     t('запуски: та же версия, новый hash — без «обновится» и без «обновлена», сборка встаёт молча',
@@ -7974,7 +7977,7 @@ async function serviceTests() {
     t('запуски: bs_version не записалась — «запущена» не на каждом запуске', count(q.runs, HELLO) <= 1);
     // сервер вернулся на сборку пакета (версия меньше) — это не «обновлена»
     q = seq([{ server: S350 }, { server: SB }, { server: SB }]);
-    t('запуски: версия стала меньше (3.5.0 → пакет) — без «обновлена», версия запомнена', count(q.runs, DONE) === 0 && q.runs[2].saved === VB && q.runs[1].ver === VB);
+    t('запуски: версия стала меньше (новая → пакет) — без «обновлена», версия запомнена', count(q.runs, DONE) === 0 && q.runs[2].saved === VB && q.runs[1].ver === VB);
 
     // версия неизвестна ('?') — не запоминаем и не показываем
     {
