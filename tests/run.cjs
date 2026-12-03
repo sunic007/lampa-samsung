@@ -8028,16 +8028,28 @@ async function serviceTests() {
         K._query({}, D).indexOf('discover/tv?') === 0 && q.with_original_language === 'tr' && q.without_genres === '16,10763,10764,10767' &&
         q.sort_by === 'popularity.desc' && q['vote_count.gte'] === '5' && !q.page && !q.with_status && !q['first_air_date.gte']);
     q = qs(K._query({ year: '2019', genre: 18, status: 'on', sort: 'pop' }, D));
-    t('турецкие: год 2019 + драма + выходят', q['first_air_date.gte'] === '2019-01-01' && q['first_air_date.lte'] === '2019-12-31' && q.with_genres === '18' && q.with_status === '0');
+    t('турецкие: год 2019 + драма + выходят — год по датам серий (шли в 2019-м), не по премьере', q['air_date.gte'] === '2019-01-01' && q['air_date.lte'] === '2019-12-31' &&
+        !q['first_air_date.gte'] && !q['first_air_date.lte'] && !q.first_air_date_year && q.with_genres === '18' && q.with_status === '0');
+    // владелец, 2026-12-03: «Год: 2026» + «Исторические» — «Ничего не нашлось»: год искали по дате премьеры, а идущие с прошлых лет терялись
+    q = qs(K._query({ year: '2026', genre: 10768, sort: 'pop' }, D));
+    t('турецкие: «Год: 2026» + «Исторические» — сериалы, у которых в 2026-м выходили серии (начатые раньше тоже)',
+        q['air_date.gte'] === '2026-01-01' && q['air_date.lte'] === '2026-12-31' && !q['first_air_date.gte'] && !q['first_air_date.lte'] && q.with_genres === '10768');
+    q = qs(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D, status: 'on' }, D));
+    t('турецкие: год поверх ряда с датами серий — границы года, каждый параметр один раз', once(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D }, D)) &&
+        q['air_date.gte'] === '2019-01-01' && q['air_date.lte'] === '2019-12-31');
+    q = qs(K._query({ year: 'old', airFrom: '2026-11-25' }, D));
+    t('турецкие: «1990-е и раньше» поверх ряда с датами серий — нижняя граница ряда не остаётся', !('air_date.gte' in q) && q['air_date.lte'] === '1999-12-31');
     q = qs(K._query({ year: '2000s', status: 'ended', sort: 'top', page: 3 }, D));
-    t('турецкие: «2000-е», завершённые, по оценке (≥50 оценок), страница 3', q['first_air_date.gte'] === '2000-01-01' && q['first_air_date.lte'] === '2009-12-31' &&
+    t('турецкие: «2000-е», завершённые, по оценке (≥50 оценок), страница 3', q['air_date.gte'] === '2000-01-01' && q['air_date.lte'] === '2009-12-31' && !q['first_air_date.gte'] &&
         q.with_status === '3%7C4' && q.sort_by === 'vote_average.desc' && q['vote_count.gte'] === '50' && q.page === '3');
     q = qs(K._query({ year: 'old' }, D));
-    t('турецкие: «1990-е и раньше» — только верхняя граница', !q['first_air_date.gte'] && q['first_air_date.lte'] === '1999-12-31');
+    t('турецкие: «1990-е и раньше» — только верхняя граница', !q['air_date.gte'] && q['air_date.lte'] === '1999-12-31' && !q['first_air_date.lte']);
     q = qs(K._query({ sort: 'new' }, D));
     t('турецкие: «Новые» — только уже вышедшие (до сегодня)', q.sort_by === 'first_air_date.desc' && q['first_air_date.lte'] === D);
     q = qs(K._query({ sort: 'new', year: '2030' }, D));
-    t('турецкие: «Новые» в будущем году — граница не позже сегодня', q['first_air_date.lte'] === D);
+    t('турецкие: «Новые» в будущем году — премьера не позже сегодня, серии — в том году', q['first_air_date.lte'] === D && q['air_date.gte'] === '2030-01-01' && q['air_date.lte'] === '2030-12-31');
+    q = qs(K._query({ sort: 'new', year: '2019' }, D));
+    t('турецкие: «Новые» + год — шли в этом году, сверху начатые позже, анонсов нет', q.sort_by === 'first_air_date.desc' && q['air_date.gte'] === '2019-01-01' && q['first_air_date.lte'] === D);
     q = qs(K._query({ genre: 16, sort: 'bogus', status: 'x', vc: 0 }, D));
     t('турецкие: мультфильмы жанром не включить; неизвестные сортировка и статус — по умолчанию; vc 0 — без оценок',
         !q.with_genres && q.sort_by === 'popularity.desc' && !q.with_status && !('vote_count.gte' in q));

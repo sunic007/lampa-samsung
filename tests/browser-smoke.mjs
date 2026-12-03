@@ -2091,7 +2091,9 @@ const TK_NAMES = ['Постучись в мою дверь', 'Зимородок
 function tkFake(url) {
     const u = new URL(url), p = u.searchParams, page = +(p.get('page') || 1), search = /search\/tv/.test(u.pathname);
     const from = p.get('first_air_date.gte'), to = p.get('first_air_date.lte');
-    const y0 = from ? +from.slice(0, 4) : to ? +to.slice(0, 4) - 3 : 2018, y1 = to ? +to.slice(0, 4) : y0 + 6;
+    // год фильтра — по датам серий (air_date): сериал мог начаться раньше, поэтому годы карточек — до этого года
+    const aFrom = p.get('air_date.gte'), aTo = p.get('air_date.lte'), yF = from || (aFrom && aTo ? aFrom : ''), yT = to || aTo;
+    const y0 = yF ? +yF.slice(0, 4) : yT ? +yT.slice(0, 4) - 3 : 2018, y1 = yT ? +yT.slice(0, 4) : y0 + 6;
     const seed = [...(u.pathname + u.search)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 900;
     const n = search ? 5 : 20, results = [];
     for (let i = 0; i < n; i++) {
@@ -2259,7 +2261,7 @@ async function turkCheck(style, width) {
         rep.grid = o;
         if (!grid || o.comp !== 'bs_turk_grid') return fail(name + ': год «' + yearChip + '» — сетка не открылась (' + o.comp + ')');
         if (o.gtitle !== yearChip) fail(name + ': заголовок сетки «' + o.gtitle + '», ждали «' + yearChip + '»');
-        if (!reqs.slice(before).some(u => u.indexOf('first_air_date.gte=' + yearChip + '-01-01') > 0 && /sort_by=popularity\.desc/.test(u))) fail(name + ': сетка года — не тот запрос TMDB');
+        if (!reqs.slice(before).some(u => u.indexOf('air_date.gte=' + yearChip + '-01-01') > 0 && u.indexOf('air_date.lte=' + yearChip + '-12-31') > 0 && !/first_air_date\.gte=/.test(u) && /sort_by=popularity\.desc/.test(u))) fail(name + ': сетка года — не тот запрос TMDB');
         if (!/bs-tk__pcard/.test(o.cls) || !o.vis) fail(name + ': в сетке фокус не на первом постере (' + o.cls + ')');
         if (style === 'stream' && o.head !== 'none') fail(name + ': в «Стриме» на сетке видна шапка Lampa');
         const gg = await page.evaluate(() => {
@@ -2280,7 +2282,7 @@ async function turkCheck(style, width) {
         o = await key('ArrowRight');
         const b2 = reqs.length;
         o = await key('Enter', 1200);
-        if (!reqs.slice(b2).some(u => /sort_by=first_air_date\.desc/.test(u) && u.indexOf('first_air_date.gte=' + yearChip) > 0)) fail(name + ': «Новые» — нет нового запроса по дате выхода');
+        if (!reqs.slice(b2).some(u => /sort_by=first_air_date\.desc/.test(u) && /[?&]air_date\.gte=/.test(u) && u.indexOf('air_date.gte=' + yearChip) > 0)) fail(name + ': «Новые» — нет нового запроса по дате выхода');
         const saved = await page.evaluate(() => localStorage.getItem('bs_turk_filter'));
         if (!/"sort":"new"/.test(saved || '') || saved.indexOf('"year":"' + yearChip + '"') < 0) fail(name + ': фильтр не запомнился (' + saved + ')');
         o = await st();
