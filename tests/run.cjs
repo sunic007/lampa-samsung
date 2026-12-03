@@ -8526,6 +8526,185 @@ async function serviceTests() {
     t('источник: ничего не знаем — ничего не отмечено (подберём сам)', r.every(x => !x.cur && !x.here));
     t('источник: в строках нет качества и числа озвучек (их не знаем)', r.every(x => !('q' in x) && !('voices' in x)));
 }
+/* ---- ревью stream-card-compact (2026-12-03): план сериала, источник, перебор источников, вкладки сервисов ---- */
+{
+    const tv = (id, o) => Object.assign({ id, name: 'Разведка', original_name: 'Scout', first_air_date: '2019-01-01',
+        seasons: [{ season_number: 0, episode_count: 3 }, { season_number: 1, episode_count: 8 }, { season_number: 2, episode_count: 10 }] }, o || {});
+    // 1. план несёт время записи (at): источник, куда просмотр перешёл позже выбора на экране «Источник», главнее выбора
+    {
+        const C = load('bscontinue.js', 'BSContinue'), X = load('bsstream.js', 'BSStream'), m = tv(77), now = Date.now();
+        C.M._record(m, 1, 3, 600, 2820, now - 60000, { src: 'lordfilm' });
+        t('ревью 1: план несёт время записи bs_resume (at)', C.M.plan(m).at === now - 60000);
+        X.M._srcRemember(m, 'lordfilm');
+        t('ревью 1: источник выбран позже просмотра — он', X.M._titleSrc(m, C.M.plan(m)) === 'lordfilm');
+        C.M._record(m, 1, 3, 900, 2820, now + 60000, { src: 'z01' });
+        t('ревью 1: просмотр перешёл на другой источник позже выбора — «Продолжить» идёт через него', X.M._titleSrc(m, C.M.plan(m)) === 'z01');
+    }
+    // 2. испорченная память bs_stream_src (null, строка, запись без k) не ломает запоминание источника
+    {
+        const X = load('bsstream.js', 'BSStream', { bs_stream_src: '{"a":null,"b":"x","c":{"k":"z01","at":5},"d":{"at":1},"e":7}' });
+        let ok = true;
+        try { X.M._srcRemember(tv(77), 'lordfilm'); } catch (e) { ok = false; }
+        const map = X.M._srcMap(), keys = Object.keys(map);
+        t('ревью 2: испорченные записи bs_stream_src не роняют запоминание и уходят из памяти', ok && keys.length === 2 && map.c.k === 'z01' &&
+            keys.every(k => map[k] && typeof map[k].k === 'string') && Object.keys(JSON.parse(X.store.bs_stream_src)).length === 2);
+        t('ревью 2: bs_stream_src — не объект: пустая память', Object.keys(load('bsstream.js', 'BSStream', { bs_stream_src: '[1,2]' }).M._srcMap()).length === 0);
+    }
+    // 3. серию выбрал «Стрим», а источники ждут выбора ('manual'): не «Все серии» по кругу, а экран источника без заставки
+    {
+        const mkSrc = () => {
+            const store = { account_email: '', bs_src_z01: 'false', bs_src_showy: 'false' }, notes = [], pressed = [], failed = [], dropped = [], timers = [];
+            const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+            const st = { comp: 'full' };
+            const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн',
+                trigger: () => { pressed.push(subtitle); st.comp = comp; } });
+            const card = [b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm')];
+            const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(x) },
+                Listener: { follow() {} }, Plugins: { get: () => [] }, Player: { opened: () => false, close() {} },
+                Activity: { active: () => ({ component: st.comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { st.comp = 'full'; } } };
+            const ch = { find: sel => (/buttons--container/.test(sel) ? { each: f => card.forEach(x => f.call(x)) } : ch), text: () => ch, prepend: () => ch, attr: () => ch,
+                append: () => ch, css: () => ch, remove: () => ch };
+            const $ = () => ch;
+            $.trim = x => String(x).trim();
+            const win = { localStorage: ls, addEventListener() {}, removeEventListener() {},
+                BSStream: { wantsEpisode: () => true, playFailed: (c, x) => failed.push(x), episodeDrop: c => dropped.push(c.id) } };
+            const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date, Math,
+                setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].f = null; },
+                setInterval: () => 0, clearInterval() {} };
+            win.window = win; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
+            // сработал последний живой таймер с этим сроком (8000 — «источник ждёт выбора», 300 — шаг перебора, 75000 — срок заставки)
+            const fire = ms => { for (let i = timers.length - 1; i >= 0; i--) if (timers[i].ms === ms && timers[i].f) { const f = timers[i].f; timers[i].f = null; f(); return true; } return false; };
+            return { S: ctx.M, st, notes, pressed, failed, dropped, fire, body: ch };
+        };
+        const show = { id: 5, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
+        let r = mkSrc();
+        t('ревью 3: «Стрим» включает серию — заставка, первый источник', r.S.playOn(r.body, show, '') === true && !!r.S._veil() && r.S._veil().stream && r.pressed.join() === 'Online Mod');
+        r.fire(8000); r.fire(300);
+        t('ревью 3: источник ждёт выбора — под заставкой следующий', r.pressed.join() === 'Online Mod,Lordfilm' && !!r.S._veil() && r.failed.length === 0);
+        r.fire(8000); r.fire(300);
+        t('ревью 3: все источники ждут выбора — не «Все серии» (круг), а экран последнего источника без заставки и подсказка',
+            r.failed.length === 0 && r.S._veil() === null && r.pressed.join() === 'Online Mod,Lordfilm,Lordfilm' && r.st.comp === 'lordfilm' &&
+            r.notes.some(x => /Выберите серию в «Lordfilm»/.test(x)) && r.dropped.join() === '5' && r.S._search() === null);
+        // настоящие отказы (серии нет нигде) — как раньше: «Все серии» с уведомлением
+        r = mkSrc();
+        r.S.playOn(r.body, show, '');
+        r.S.giveUp('online_mod', 'empty'); r.fire(300);
+        r.S.giveUp('lordfilm', 'empty'); r.fire(300);
+        t('ревью 3: серии нет ни в одном источнике — как раньше, «Все серии»', r.failed.length === 1 && /Серии нет ни в одном источнике/.test(r.failed[0]) &&
+            r.S._veil() === null && r.pressed.join() === 'Online Mod,Lordfilm' && r.dropped.length === 0);
+        // срок заставки вышел на экране источника, а до него источник уже ждал выбора — остаёмся на этом экране
+        r = mkSrc();
+        r.S.playOn(r.body, show, '');
+        r.fire(8000); r.fire(300);
+        r.fire(75000);
+        t('ревью 3: срок заставки вышел на экране источника после ждавших выбора — остаёмся в нём, не «Все серии»',
+            r.failed.length === 0 && r.S._veil() === null && r.st.comp === 'lordfilm' && r.notes.some(x => /Выберите серию в «Lordfilm»/.test(x)));
+    }
+    // 4. нашей записи нет (вытеснена, другой источник карточки, плагин не передал сезон и серию) — место из памяти Lampa
+    {
+        const mkC = (seen, last) => {
+            const C = load('bscontinue.js', 'BSContinue');
+            C.views = 0;
+            C.ctx.Lampa = C.w.Lampa = { Utils: { hash: s => 'h:' + s }, Storage: { cache: () => last || {} },
+                Timeline: { view: h => { C.views++; return seen[h] || { percent: 0, time: 0, duration: 0, updated: 0 }; } } };
+            return C;
+        };
+        let C = mkC({ 'h:18Scout': { percent: 100, time: 2400, duration: 2400, updated: 5 }, 'h:24Scout': { percent: 50, time: 1200, duration: 2400, updated: 9 } });
+        let p = C.M.plan(tv(81));
+        t('ревью 4: записи нет, в Lampa начата S2 E4 — «Продолжить» её с места, а не 1-я серия', !!p && p.mode === 'cont' && p.s === 2 && p.e === 4 && p.pos === 1200 && p.left === 1200 && p.pct === 50);
+        const first = C.views;
+        C.M.plan(tv(81)); C.M.plan(tv(81));
+        t('ревью 4: дёшево — не больше 120 чтений таймлайна, повторный вопрос подряд не читает снова', first > 0 && first <= 120 && C.views === first);
+        C = mkC({ 'h:24Scout': { percent: 98, time: 2350, duration: 2400, updated: 9 } });
+        p = C.M.plan(tv(82));
+        t('ревью 4: последняя серия в Lampa досмотрена — следующая', p.mode === 'next' && p.s === 2 && p.e === 5);
+        C = mkC({ 'h:13Scout': { percent: 30, time: 700, duration: 2400, updated: 9 } });
+        C.M._record(tv(83), 0, 0, 600, 2820, 1000);                    // плагин не передал сезон и серию
+        p = C.M.plan(tv(83));
+        t('ревью 4: запись без сезона и серии — место из Lampa', p.mode === 'cont' && p.s === 1 && p.e === 3 && p.pos === 700);
+        C = mkC({ 'h:13Scout': { percent: 30, time: 700, duration: 2400, updated: 9 }, 'h:29Scout': { percent: 10, time: 240, duration: 2400, updated: 3 } }, { 'h:Scout': { season: 1, episode: 3 } });
+        p = C.M.plan(tv(84));
+        t('ревью 4: серия из памяти источников (online_watched_last) — одно чтение', p.mode === 'cont' && p.s === 1 && p.e === 3 && C.views === 1);
+        C = mkC({});
+        p = C.M.plan(tv(85, { seasons: Array.from({ length: 30 }, (_, i) => ({ season_number: i + 1, episode_count: 24 })) }));
+        t('ревью 4: в Lampa ничего нет — 1 сезон, 1 серия; длинный сериал — чтений не больше 120', JSON.stringify(p) === '{"mode":"new","s":1,"e":1}' && C.views <= 120);
+        t('ревью 4: старая Lampa без таймлайна — как раньше', JSON.stringify(load('bscontinue.js', 'BSContinue').M.plan(tv(86))) === '{"mode":"new","s":1,"e":1}');
+    }
+    // 5. после последней вышедшей серии (last_episode_to_air) следующей нет
+    {
+        const C = load('bscontinue.js', 'BSContinue'), M = C.M, ended = tv(91, { last_episode_to_air: { season_number: 2, episode_number: 10 } });
+        t('ревью 5: после последней вышедшей серии следующей нет', M._nextEp(ended, 2, 10) === null && JSON.stringify(M._nextEp(ended, 2, 9)) === '{"s":2,"e":10}' &&
+            M._nextEp(tv(92, { last_episode_to_air: { season_number: 1, episode_number: 8 } }), 1, 8) === null && JSON.stringify(M._nextEp(ended, 1, 8)) === '{"s":2,"e":1}');
+        M._record(ended, 2, 10, 2800, 2820, 4000, { src: 'z01' });
+        const p = M.plan(ended);
+        t('ревью 5: всё вышедшее досмотрено — не несуществующая серия, а последняя с начала (end)', p.mode === 'cont' && p.s === 2 && p.e === 10 && p.pos === 0 && p.pct === 0 && p.end === true && p.src === 'z01');
+    }
+    // 6. второй ОК на главной кнопке, пока ждём кнопки плагинов, второй круг не начинает
+    {
+        const X = load('bsstream.js', 'BSStream'), el = {}, body = { 0: el }, timers = [];
+        let n = 0, found = false;
+        X.w.BSSources = X.ctx.BSSources = { playOn: () => { n++; return found; } };
+        X.ctx.Lampa = X.w.Lampa = { Activity: { active: () => ({ activity: { render: () => el } }) }, Noty: { show() {} } };
+        X.ctx.$ = x => [x];
+        X.ctx.document = { body: { contains: () => true } };
+        X.ctx.setTimeout = f => { timers.push(f); return timers.length; };
+        const go = X.M._seriesGo || (() => {});
+        go(body, tv(77), 1, 2, '');
+        go(body, tv(77), 1, 2, '');
+        t('ревью 6: второй ОК за время ожидания — второго круга нет', n === 1 && timers.length === 1);
+        found = true; timers.splice(0).forEach(f => f());
+        go(body, tv(77), 1, 2, '');
+        t('ревью 6: серия включилась — метка снята, следующий ОК работает', n === 3 && timers.length === 0);
+        t('ревью 3: episodeDrop — серию плагину больше не навязываем', !!X.M._state.ep && typeof X.M.episodeDrop === 'function' && (X.M.episodeDrop({ id: 78 }), !!X.M._state.ep) && (X.M.episodeDrop({ id: 77 }), X.M._state.ep === null));
+    }
+    // 7. источник вкладки сервиса (bs_stream_svc) не остаётся в объекте экрана и в сохранённом экране Lampa
+    {
+        const X = load('bsstream.js', 'BSStream', { bs_svc_tab: 'netflix' }), V = X.M._svc, o = { component: 'main', source: 'cub' };
+        V.start(o);
+        t('ревью 7: запомнена вкладка сервиса — главная открывается с её источником', o.source === 'bs_stream_svc' && o.bs_svc === 'netflix' && o.bs_home_src === 'cub');
+        if (V.stop) V.stop(o);
+        t('ревью 7: экран главной ушёл — в его объекте снова источник человека', o.source === 'cub' && !('bs_svc' in o) && !('bs_home_src' in o));
+        const byHand = { component: 'main', source: 'bs_stream_svc', bs_svc: 'okko', bs_svc_kind: 'movie', bs_home_src: 'cub', bs_svc_auto: 0 };
+        if (V.stop) V.stop(byHand);
+        t('ревью 7: вкладку выбрал человек (svcGo) — её экран не трогаем', byHand.source === 'bs_stream_svc' && byHand.bs_svc_kind === 'movie');
+        const saved = { component: 'main', source: 'bs_stream_svc', bs_svc: 'netflix' }, act = { component: 'main', source: 'bs_stream_svc', bs_svc: 'netflix', bs_home_src: 'tmdb' }, sets = [];
+        const sources = {};
+        X.ctx.Lampa = X.w.Lampa = { Api: { sources }, Activity: { active: () => act }, Storage: { get: () => saved, set: (k, v) => sets.push([k, v]), field: () => 'cub' } };
+        sources.bs_stream_svc = {};
+        if (V.forget) V.forget();
+        t('ревью 7: источник сервиса зарегистрирован — сохранённый экран не трогаем', saved.source === 'bs_stream_svc' && sets.length === 0);
+        delete sources.bs_stream_svc;
+        if (V.forget) V.forget();
+        t('ревью 7: источника нет («Стрим» выключен, запуск) — сохранённый экран: bs_home_src или источник по умолчанию',
+            saved.source === 'cub' && !('bs_svc' in saved) && sets.length === 1 && sets[0][0] === 'activity' && act.source === 'tmdb');
+    }
+    // 8. ряд сервиса: запасной таймер снимается с ответом, память рядов не растёт без конца
+    {
+        const X = load('bsstream.js', 'BSStream'), V = X.M._svc, reqs = [], cleared = [], set = [];
+        X.ctx.Lampa = X.w.Lampa = { TMDB: { api: p => p, key: () => 'K' }, Reguest: function () { this.timeout = () => {}; this.silent = (u, ok, err) => reqs.push({ u, ok, err }); } };
+        X.ctx.setTimeout = f => { set.push(f); return 100 + set.length; };
+        X.ctx.clearTimeout = id => cleared.push(id);
+        let got = 0;
+        const s0 = V.list[0], row0 = V.rowsOf(s0)[0], res = id => ({ results: [{ id, name: 'A' + id, poster_path: '/p.jpg', origin_country: ['TR'], original_language: 'tr', genre_ids: [18] }] });
+        V.row(s0, 'tv', row0, () => got++);
+        reqs[0].ok(res(1));
+        t('ревью 8: ответ пришёл — запасной таймер ряда снят', got === 1 && set.length === 1 && cleared.join() === '101');
+        const paths = {};
+        paths[V.path(s0, 'tv', row0)] = 1;
+        V.list.concat(V.colls).forEach(s => ['tv', 'movie'].forEach(kind => V.rowsOf(s).forEach(row => {
+            const p = V.path(s, kind, row);
+            if (paths[p]) return;
+            paths[p] = 1;
+            const before = reqs.length;
+            V.row(s, kind, row, () => {});
+            if (reqs.length > before) reqs[reqs.length - 1].ok(res(Object.keys(paths).length));
+        })));
+        const mem = Object.keys(X.M._state.svcCache || {});
+        t('ревью 8: в памяти рядов сервисов не больше 30, старые уходят (разных рядов было ' + Object.keys(paths).length + ')',
+            Object.keys(paths).length > 30 && mem.length === 30 && mem.indexOf(V.path(s0, 'tv', row0)) < 0);
+    }
+}
 /* ---- src/bsstream.js собирается из частей parts/bsstream/*.js (tools/join.py): собранный файл == склейка частей ---- */
 {
     const dir = path.join(__dirname, '..', 'parts', 'bsstream');

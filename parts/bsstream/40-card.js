@@ -293,7 +293,8 @@
         if (!b.length) return;
         var p = planOf(m), key = titleSrc(m, p);
         b[0].bsPlan = p;
-        b.find('.bs-sf-play__t').text(p.mode === 'cont' ? 'Продолжить' : p.mode === 'next' ? 'Следующая:' : 'Смотреть');
+        // p.end — всё вышедшее досмотрено, следующей серии ещё нет: последняя с начала («Смотреть»)
+        b.find('.bs-sf-play__t').text(p.mode === 'cont' && !p.end ? 'Продолжить' : p.mode === 'next' ? 'Следующая:' : 'Смотреть');
         b.find('.bs-sf-play__s').text(seLabel(p.s, p.e));
         b.attr('data-bs-title', $.trim(b.text()));
         if (!box.length) return;
@@ -309,7 +310,11 @@
     function srcMap() {
         var v = null;
         try { v = JSON.parse(lsGet(SRC_KEY) || 'null'); } catch (x) {}
-        return v && typeof v === 'object' && !isArr(v) ? v : {};
+        if (!v || typeof v !== 'object' || isArr(v)) return {};
+        // память могла испортиться (null, строка вместо записи) — такие записи не берём: иначе map[b].at ломал запоминание
+        var out = {};
+        for (var k in v) if (v.hasOwnProperty(k) && v[k] && typeof v[k] === 'object' && typeof v[k].k === 'string') out[k] = v[k];
+        return out;
     }
     function srcRemember(m, key) {
         var map = srcMap(), out = {};
@@ -324,14 +329,19 @@
     }
     /** Включить серию s/e через источник key (пусто — по правилу 22). Кнопки плагинов ещё не пришли — ждём до 3 с. */
     function seriesGo(body, m, s, e, key) {
+        // второй ОК, пока ждём кнопки плагинов, второй круг не начинает; метка — на самой карточке (ушли с экрана —
+        // круг кончается сам и метку снимает; новая карточка — новый body)
+        var el = body && body[0];
+        if (el && el.bsGoing) return;
+        if (el) el.bsGoing = true;
         episodeWant(m, s, e);
         var tries = 0;
         (function go() {
             var ok = false;
             try { ok = !!(window.BSSources && fn(BSSources, 'playOn') && BSSources.playOn(body, m, key)); } catch (x) { log('смотреть:', x && x.message); }
-            if (ok) return;
-            if (++tries < 12 && onScreen(body)) return setTimeout(go, 250);
-            playFailed(m, 'Источники не загрузились — выберите серию позже');
+            if (!ok && ++tries < 12 && onScreen(body)) return setTimeout(go, 250);
+            if (el) el.bsGoing = false;
+            if (!ok) playFailed(m, 'Источники не загрузились — выберите серию позже');
         })();
     }
     /** ОК на главной кнопке сериала: серия, выбранная в «Все серии» / «Источник» (S.ep.chosen, свежая), иначе план. */
@@ -349,6 +359,8 @@
         var w = S.ep;
         return !!(S.on && w && id && w.id == id && Date.now() <= w.until);
     }
+    /** Серию этого сериала плагину больше не навязываем (bssources.js: источники ждут выбора — человек выберет сам). */
+    function episodeDrop(c) { if (S.ep && c && S.ep.id == c.id) S.ep = null; }
     /** Не вышло включить серию: закрыть экраны источников до карточки и открыть «Все серии» с уведомлением. */
     function playFailed(m, t) {
         S.ep = null;

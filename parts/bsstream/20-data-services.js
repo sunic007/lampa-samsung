@@ -367,6 +367,7 @@
         if (K && fn(K, '_keep')) return K._keep(x);
         return !!(x && x.poster_path);
     }
+    var SVC_MEM = 30;
     /** Ряд сервиса: из памяти (один раз за запуск) или TMDB. cb — ровно один раз, копии карточек (ядро пишет в них params). */
     function svcRow(s, kind, row, cb) {
         var path = svcPath(s, kind, row), mem = S.svcCache || (S.svcCache = {}), done = false;
@@ -380,7 +381,8 @@
         if (mem[path]) return give(mem[path]);
         var L = Lampa;
         if (!L.TMDB || !fn(L.TMDB, 'api') || !fn(L.TMDB, 'key') || typeof L.Reguest !== 'function') return give([]);
-        setTimeout(function () { give([]); }, NET_MS + 1500);
+        var late = setTimeout(function () { late = 0; give([]); }, NET_MS + 1500), give0 = give;
+        give = function (r) { if (late) { clearTimeout(late); late = 0; } give0(r); };   // ответ пришёл — запасной срок не нужен
         try {
             var net = new L.Reguest();
             if (fn(net, 'timeout')) net.timeout(NET_MS);
@@ -396,7 +398,11 @@
                     have[x.id] = 1;
                     out.push(c);
                 }
-                if (out.length) mem[path] = out;                  // пустой ответ не запоминаем — в следующий раз спросим снова
+                if (out.length) {                                 // пустой ответ не запоминаем — в следующий раз спросим снова
+                    mem[path] = out;
+                    var keys = Object.keys(mem);                  // не больше SVC_MEM рядов в памяти: старые — вон
+                    for (var d = 0; d < keys.length - SVC_MEM; d++) delete mem[keys[d]];
+                }
                 give(out);
             }, function () { give([]); });
         } catch (e) { log('сервис', e && e.message); give([]); }
@@ -461,7 +467,7 @@
         S.tabsFocus = focusKey || '';
         var home = a.source === SVC_SRC ? a.bs_home_src || '' : a.source || '';
         if (!home) { try { home = Lampa.Storage.field('source') || 'tmdb'; } catch (e) { home = 'tmdb'; } }
-        Lampa.Activity.replace(s ? { source: SVC_SRC, bs_svc: s.id, bs_svc_kind: svcKindOf(s, kind), bs_home_src: home, bs_all: false } :
+        Lampa.Activity.replace(s ? { source: SVC_SRC, bs_svc: s.id, bs_svc_kind: svcKindOf(s, kind), bs_home_src: home, bs_all: false, bs_svc_auto: 0 } :
             { source: home, bs_svc: '', bs_svc_kind: '', bs_all: true });
     }
     /** Домашняя главная открывается, а запомнена вкладка сервиса — сразу её источник (без лишней загрузки «Всё»). */
@@ -473,6 +479,29 @@
         o.source = SVC_SRC;
         o.bs_svc = t;
         o.bs_svc_kind = svcKindOf(svcById(t), '');
+        o.bs_svc_auto = 1;                                 // источник подставили мы — вернём, когда экран уйдёт (svcStop)
+    }
+    /* Источник вкладки сервиса (SVC_SRC) живёт в объекте экрана, а Lampa сохраняет этот объект (Storage 'activity') и
+     * открывает его при следующем запуске. «Стрим» к тому времени может быть выключен — источника нет, и ядро молча
+     * покажет главную TMDB вместо источника человека. Поэтому: экран главной ушёл — подставленный нами источник
+     * возвращаем (svcStop); «Стрим» выключили или приложение запускается — чиним и сохранённый объект (svcForget).
+     * Вкладку помнит bs_svc_tab: при следующей главной «Стрима» svcStart подставит её снова. */
+    function svcUnset(o) {
+        if (!o || o.source !== SVC_SRC) return false;
+        var home = o.bs_home_src || '';
+        if (!home) { try { home = Lampa.Storage.field('source') || 'tmdb'; } catch (e) { home = 'tmdb'; } }
+        o.source = home;
+        delete o.bs_svc; delete o.bs_svc_kind; delete o.bs_home_src; delete o.bs_svc_auto;
+        return true;
+    }
+    function svcStop(o) { if (o && o.bs_svc_auto) svcUnset(o); }
+    function svcForget() {
+        var L = window.Lampa, St = L && L.Storage;
+        if (!L || (L.Api && L.Api.sources && L.Api.sources[SVC_SRC])) return;   // источник есть — экран откроется как надо
+        try { svcUnset(L.Activity.active()); } catch (e) {}
+        if (!St || !fn(St, 'get') || !fn(St, 'set')) return;
+        var saved = St.get('activity', '{}');
+        if (saved && typeof saved === 'object' && svcUnset(saved)) St.set('activity', saved);
     }
 
     /** Окно «Мои сервисы»: сетка всех сервисов, ОК — отметка, «Готово» — сохранить, «Назад» — закрыть без сохранения. */

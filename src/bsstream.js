@@ -250,6 +250,7 @@ var BSStream = (function () {
         try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; if (src && src[SVC_SRC] && src[SVC_SRC].bsStream) delete src[SVC_SRC]; } catch (e) {}
         svcPickClose();
         S.svcCache = null;
+        try { svcForget(); } catch (e) {}                        // источника вкладки сервиса больше нет — и в сохранённом экране
         unFull();
         unCategory();
         try { unrailIcons(); $('.menu [data-action^="bs_stream_"]').remove(); $('.menu .bs-sn').removeClass('bs-sn bs-sn--on ' + snClasses()); } catch (e) {}
@@ -1019,6 +1020,7 @@ var BSStream = (function () {
         if (K && fn(K, '_keep')) return K._keep(x);
         return !!(x && x.poster_path);
     }
+    var SVC_MEM = 30;
     /** Ряд сервиса: из памяти (один раз за запуск) или TMDB. cb — ровно один раз, копии карточек (ядро пишет в них params). */
     function svcRow(s, kind, row, cb) {
         var path = svcPath(s, kind, row), mem = S.svcCache || (S.svcCache = {}), done = false;
@@ -1032,7 +1034,8 @@ var BSStream = (function () {
         if (mem[path]) return give(mem[path]);
         var L = Lampa;
         if (!L.TMDB || !fn(L.TMDB, 'api') || !fn(L.TMDB, 'key') || typeof L.Reguest !== 'function') return give([]);
-        setTimeout(function () { give([]); }, NET_MS + 1500);
+        var late = setTimeout(function () { late = 0; give([]); }, NET_MS + 1500), give0 = give;
+        give = function (r) { if (late) { clearTimeout(late); late = 0; } give0(r); };   // ответ пришёл — запасной срок не нужен
         try {
             var net = new L.Reguest();
             if (fn(net, 'timeout')) net.timeout(NET_MS);
@@ -1048,7 +1051,11 @@ var BSStream = (function () {
                     have[x.id] = 1;
                     out.push(c);
                 }
-                if (out.length) mem[path] = out;                  // пустой ответ не запоминаем — в следующий раз спросим снова
+                if (out.length) {                                 // пустой ответ не запоминаем — в следующий раз спросим снова
+                    mem[path] = out;
+                    var keys = Object.keys(mem);                  // не больше SVC_MEM рядов в памяти: старые — вон
+                    for (var d = 0; d < keys.length - SVC_MEM; d++) delete mem[keys[d]];
+                }
                 give(out);
             }, function () { give([]); });
         } catch (e) { log('сервис', e && e.message); give([]); }
@@ -1113,7 +1120,7 @@ var BSStream = (function () {
         S.tabsFocus = focusKey || '';
         var home = a.source === SVC_SRC ? a.bs_home_src || '' : a.source || '';
         if (!home) { try { home = Lampa.Storage.field('source') || 'tmdb'; } catch (e) { home = 'tmdb'; } }
-        Lampa.Activity.replace(s ? { source: SVC_SRC, bs_svc: s.id, bs_svc_kind: svcKindOf(s, kind), bs_home_src: home, bs_all: false } :
+        Lampa.Activity.replace(s ? { source: SVC_SRC, bs_svc: s.id, bs_svc_kind: svcKindOf(s, kind), bs_home_src: home, bs_all: false, bs_svc_auto: 0 } :
             { source: home, bs_svc: '', bs_svc_kind: '', bs_all: true });
     }
     /** Домашняя главная открывается, а запомнена вкладка сервиса — сразу её источник (без лишней загрузки «Всё»). */
@@ -1125,6 +1132,29 @@ var BSStream = (function () {
         o.source = SVC_SRC;
         o.bs_svc = t;
         o.bs_svc_kind = svcKindOf(svcById(t), '');
+        o.bs_svc_auto = 1;                                 // источник подставили мы — вернём, когда экран уйдёт (svcStop)
+    }
+    /* Источник вкладки сервиса (SVC_SRC) живёт в объекте экрана, а Lampa сохраняет этот объект (Storage 'activity') и
+     * открывает его при следующем запуске. «Стрим» к тому времени может быть выключен — источника нет, и ядро молча
+     * покажет главную TMDB вместо источника человека. Поэтому: экран главной ушёл — подставленный нами источник
+     * возвращаем (svcStop); «Стрим» выключили или приложение запускается — чиним и сохранённый объект (svcForget).
+     * Вкладку помнит bs_svc_tab: при следующей главной «Стрима» svcStart подставит её снова. */
+    function svcUnset(o) {
+        if (!o || o.source !== SVC_SRC) return false;
+        var home = o.bs_home_src || '';
+        if (!home) { try { home = Lampa.Storage.field('source') || 'tmdb'; } catch (e) { home = 'tmdb'; } }
+        o.source = home;
+        delete o.bs_svc; delete o.bs_svc_kind; delete o.bs_home_src; delete o.bs_svc_auto;
+        return true;
+    }
+    function svcStop(o) { if (o && o.bs_svc_auto) svcUnset(o); }
+    function svcForget() {
+        var L = window.Lampa, St = L && L.Storage;
+        if (!L || (L.Api && L.Api.sources && L.Api.sources[SVC_SRC])) return;   // источник есть — экран откроется как надо
+        try { svcUnset(L.Activity.active()); } catch (e) {}
+        if (!St || !fn(St, 'get') || !fn(St, 'set')) return;
+        var saved = St.get('activity', '{}');
+        if (saved && typeof saved === 'object' && svcUnset(saved)) St.set('activity', saved);
     }
 
     /** Окно «Мои сервисы»: сетка всех сервисов, ОК — отметка, «Готово» — сохранить, «Назад» — закрыть без сохранения. */
@@ -1790,6 +1820,7 @@ var BSStream = (function () {
             },
             onDestroy: function () {
                 stop();
+                svcStop(obj);                                     // источник вкладки, подставленный svcStart, — обратно
                 S.homes = Math.max(0, (S.homes || 0) - 1);
                 if (!S.homes) freeLogoImgs();                     // главных больше нет — логотипы в памяти не держим
                 h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = null;
@@ -2090,7 +2121,8 @@ var BSStream = (function () {
         if (!b.length) return;
         var p = planOf(m), key = titleSrc(m, p);
         b[0].bsPlan = p;
-        b.find('.bs-sf-play__t').text(p.mode === 'cont' ? 'Продолжить' : p.mode === 'next' ? 'Следующая:' : 'Смотреть');
+        // p.end — всё вышедшее досмотрено, следующей серии ещё нет: последняя с начала («Смотреть»)
+        b.find('.bs-sf-play__t').text(p.mode === 'cont' && !p.end ? 'Продолжить' : p.mode === 'next' ? 'Следующая:' : 'Смотреть');
         b.find('.bs-sf-play__s').text(seLabel(p.s, p.e));
         b.attr('data-bs-title', $.trim(b.text()));
         if (!box.length) return;
@@ -2106,7 +2138,11 @@ var BSStream = (function () {
     function srcMap() {
         var v = null;
         try { v = JSON.parse(lsGet(SRC_KEY) || 'null'); } catch (x) {}
-        return v && typeof v === 'object' && !isArr(v) ? v : {};
+        if (!v || typeof v !== 'object' || isArr(v)) return {};
+        // память могла испортиться (null, строка вместо записи) — такие записи не берём: иначе map[b].at ломал запоминание
+        var out = {};
+        for (var k in v) if (v.hasOwnProperty(k) && v[k] && typeof v[k] === 'object' && typeof v[k].k === 'string') out[k] = v[k];
+        return out;
     }
     function srcRemember(m, key) {
         var map = srcMap(), out = {};
@@ -2121,14 +2157,19 @@ var BSStream = (function () {
     }
     /** Включить серию s/e через источник key (пусто — по правилу 22). Кнопки плагинов ещё не пришли — ждём до 3 с. */
     function seriesGo(body, m, s, e, key) {
+        // второй ОК, пока ждём кнопки плагинов, второй круг не начинает; метка — на самой карточке (ушли с экрана —
+        // круг кончается сам и метку снимает; новая карточка — новый body)
+        var el = body && body[0];
+        if (el && el.bsGoing) return;
+        if (el) el.bsGoing = true;
         episodeWant(m, s, e);
         var tries = 0;
         (function go() {
             var ok = false;
             try { ok = !!(window.BSSources && fn(BSSources, 'playOn') && BSSources.playOn(body, m, key)); } catch (x) { log('смотреть:', x && x.message); }
-            if (ok) return;
-            if (++tries < 12 && onScreen(body)) return setTimeout(go, 250);
-            playFailed(m, 'Источники не загрузились — выберите серию позже');
+            if (!ok && ++tries < 12 && onScreen(body)) return setTimeout(go, 250);
+            if (el) el.bsGoing = false;
+            if (!ok) playFailed(m, 'Источники не загрузились — выберите серию позже');
         })();
     }
     /** ОК на главной кнопке сериала: серия, выбранная в «Все серии» / «Источник» (S.ep.chosen, свежая), иначе план. */
@@ -2146,6 +2187,8 @@ var BSStream = (function () {
         var w = S.ep;
         return !!(S.on && w && id && w.id == id && Date.now() <= w.until);
     }
+    /** Серию этого сериала плагину больше не навязываем (bssources.js: источники ждут выбора — человек выберет сам). */
+    function episodeDrop(c) { if (S.ep && c && S.ep.id == c.id) S.ep = null; }
     /** Не вышло включить серию: закрыть экраны источников до карточки и открыть «Все серии» с уведомлением. */
     function playFailed(m, t) {
         S.ep = null;
@@ -3660,6 +3703,7 @@ var BSStream = (function () {
     }
     function start() {
         try { addSettings(); } catch (e) { log('настройки', e && e.message); }
+        try { svcForget(); } catch (e) { log('сервис', e && e.message); }
     }
 
     /* ---------- оформление: только transform и opacity, без blur и backdrop-filter (слабые ТВ) ---------- */
@@ -4296,8 +4340,8 @@ var BSStream = (function () {
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, kindOf: svcKindOf, pick: svcPick },
-        wantsEpisode: wantsEpisode, playFailed: playFailed, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
+        _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick },
+        wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();

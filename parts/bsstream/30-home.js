@@ -604,6 +604,7 @@
             },
             onDestroy: function () {
                 stop();
+                svcStop(obj);                                     // источник вкладки, подставленный svcStart, — обратно
                 S.homes = Math.max(0, (S.homes || 0) - 1);
                 if (!S.homes) freeLogoImgs();                     // главных больше нет — логотипы в памяти не держим
                 h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = null;

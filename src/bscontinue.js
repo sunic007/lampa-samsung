@@ -695,8 +695,15 @@ var BSContinue = (function () {
     /* ---------- главная кнопка сериала на карточке «Стрима» (bsstream.js) ---------- */
 
     /** Серия после s/e: по сезонам карточки TMDB (card.seasons: episode_count) — последняя серия сезона → 1-я следующего
-     *  сезона; сезонов в карточке нет — просто e + 1. */
+     *  сезона; сезонов в карточке нет — просто e + 1. Карточка знает последнюю вышедшую серию (last_episode_to_air) и
+     *  следующая — позже неё: null (такой серии ещё нет). */
     function nextEp(card, s, e) {
+        var n = nextRaw(card, s, e), L = card && card.last_episode_to_air;
+        var ls = L ? L.season_number | 0 : 0, le = L ? L.episode_number | 0 : 0;
+        if (ls > 0 && le > 0 && epKey(n.s, n.e) > epKey(ls, le)) return null;
+        return n;
+    }
+    function nextRaw(card, s, e) {
         var ss = card && Object.prototype.toString.call(card.seasons) === '[object Array]' ? card.seasons : null, i;
         if (ss) {
             var cnt = 0;
@@ -718,8 +725,8 @@ var BSContinue = (function () {
     function plan(card) {
         if (!card || !(card.id > 0) || !isTv(card)) return null;
         var list = load(), i = find(list, card), r = i >= 0 ? list[i] : null;
-        if (!r || !(r.s > 0) || !(r.e > 0)) return { mode: 'new', s: 1, e: 1 };
-        var out = { s: r.s, e: r.e, pos: r.pos | 0, dur: r.dur | 0 }, done = !!r.done;
+        if (!r || !(r.s > 0) || !(r.e > 0)) return lampaPlan(card) || { mode: 'new', s: 1, e: 1 };
+        var out = { s: r.s, e: r.e, pos: r.pos | 0, dur: r.dur | 0, at: +r.at || 0 }, done = !!r.done;
         for (var k = 0; k < META.length; k++) if (r[META[k]]) out[META[k]] = r[META[k]];
         var tl = lampaView(card, r.s, r.e);
         if (tl && pickLater(r, tl) === 'lampa') {
@@ -730,15 +737,61 @@ var BSContinue = (function () {
                 done = false;
             }
         }
+        return planEnd(card, out, done);
+    }
+    /** Досмотрена — следующая серия; её ещё нет (nextEp: null) — последняя с начала (end: true, кнопка «Смотреть»). */
+    function planEnd(card, out, done) {
         if (done) {
-            var n = nextEp(card, r.s, r.e);
-            out.mode = 'next'; out.s = n.s; out.e = n.e; out.pos = 0; out.dur = 0;
-            return out;
+            var n = nextEp(card, out.s, out.e);
+            out.pos = 0; out.dur = 0;
+            if (n) { out.mode = 'next'; out.s = n.s; out.e = n.e; return out; }
+            out.end = true;
         }
         out.mode = 'cont';
         out.left = Math.max(0, out.dur - out.pos);
         out.pct = out.dur > 0 ? Math.min(100, Math.round(out.pos / out.dur * 100)) : 0;
         return out;
+    }
+    /* Нашей записи о сериале нет (вытеснена: их MAX; смотрели не через нас; плагин не передал сезон и серию) — место из
+     * памяти самой Lampa, иначе главная кнопка звала бы начатый сериал с 1-й серии. Сначала серия из памяти источников
+     * (online_watched_last — одно чтение), затем таймлайн: с последнего сезона карточки назад до первой серии с
+     * просмотром, не больше LP_MAX чтений (карточка открывается на слабом ТВ; ответ помним LP_MS — план спрашивают
+     * несколько раз подряд). Нет ничего — null. */
+    var LP_MAX = 120, LP_MS = 5000, lpMemo = null;
+    function lampaLast(card) {
+        var tl = null, s = 0, e = 0, left = LP_MAX, i;
+        try {
+            var id = Lampa.Utils.hash(card.number_of_seasons || card.original_name ? card.original_name : card.original_title);
+            var w = (Lampa.Storage.cache('online_watched_last', 5000, {}) || {})[id] || null;
+            s = w ? parseInt(w.season, 10) || 0 : 0; e = w ? parseInt(w.episode, 10) || 0 : 0;
+        } catch (x) { s = e = 0; }
+        if (s > 0 && e > 0) { tl = lampaView(card, s, e); left--; if (tl && tl.percent > 0) return { s: s, e: e, tl: tl }; }
+        if (!lampaKey(card, 1, 1)) return null;                      // таймлайна нет (старая Lampa) — искать нечего
+        var ss = [], L = card.last_episode_to_air, ls = L ? L.season_number | 0 : 0, le = L ? L.episode_number | 0 : 0;
+        if (Object.prototype.toString.call(card.seasons) === '[object Array]') {
+            for (i = 0; i < card.seasons.length; i++) {
+                var x = card.seasons[i], sn = x ? x.season_number | 0 : 0, cnt = x ? x.episode_count | 0 : 0;
+                if (sn > 0 && cnt > 0 && !(ls > 0 && sn > ls)) ss.push({ s: sn, n: ls > 0 && le > 0 && sn === ls ? Math.min(cnt, le) : cnt });
+            }
+            ss.sort(function (a, b) { return b.s - a.s; });
+        }
+        if (!ss.length) ss.push({ s: 1, n: 24 });                    // сезонов в карточке нет — как Timeline.watched ядра
+        for (i = 0; i < ss.length && left > 0; i++) {
+            for (e = ss[i].n; e > 0 && left > 0; e--, left--) {
+                tl = lampaView(card, ss[i].s, e);
+                if (tl && tl.percent > 0) return { s: ss[i].s, e: e, tl: tl };
+            }
+        }
+        return null;
+    }
+    function lampaPlan(card) {
+        var k = keyOf(card), now = Date.now(), hit;
+        if (lpMemo && lpMemo.k === k && now - lpMemo.at >= 0 && now - lpMemo.at < LP_MS) hit = lpMemo.hit;
+        else { hit = lampaLast(card); lpMemo = { k: k, at: now, hit: hit }; }
+        if (!hit) return null;
+        var tl = hit.tl, done = tl.percent >= DONE * 100, dur = Math.round(tl.duration || 0);
+        var pos = done ? 0 : Math.round(tl.time || (dur ? tl.percent / 100 * dur : 0));
+        return planEnd(card, { s: hit.s, e: hit.e, pos: pos, dur: done ? 0 : dur, at: tl.updated || 0 }, done);
     }
 
     /** Запись о прошлом просмотре этой карточки (и серии): {pos, dur, at} или null. */

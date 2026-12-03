@@ -458,6 +458,35 @@ var BSSources = (function () {
         try { B.playFailed(v.card, t); } catch (e) { log('Стрим', e.message); return false; }
         return true;
     }
+    /* Серию выбрал «Стрим», а источник сам её не включил ('manual': не Lampac — ждёт выбора; или серии в нём нет). Когда
+     * перебрали всё, «Все серии» не помогут: их ОК запускает тот же перебор, и человек не включит серию никогда. Поэтому
+     * круг не начинаем: экран такого источника без заставки и подсказка — серию человек выберет в нём сам. */
+    function streamManual(name) {
+        var v = veil, B = window.BSStream;
+        search = null;
+        try { if (v && B && typeof B.episodeDrop === 'function') B.episodeDrop(v.card); } catch (e) {}   // серию больше не навязываем
+        veilOff();
+        notyOut('Выберите серию в «' + name + '»');
+    }
+    /** Перебор кончился на карточке (btns — её кнопки): открыть экран последнего источника, что ждал выбора. */
+    function streamManualOpen(key, btns) {
+        if (!key || !veil || !veil.stream) return false;
+        var all = candidates(btns), hit = null;
+        for (var i = 0; i < all.length && !hit; i++) if (sameSource(all[i].key, key)) hit = all[i];
+        if (!hit) return false;
+        streamManual(labelOf(hit.key));
+        hit.btn.trigger('hover:enter');
+        return true;
+    }
+    /** Вышло время заставки, а мы на экране источника и до него уже были ждавшие выбора — остаёмся на этом экране. */
+    function streamManualStay() {
+        if (!veil || !veil.stream || veil.playing || !search || !search.manual) return false;
+        var who = '';
+        try { who = compOwner(Lampa.Activity.active().component); } catch (e) {}
+        if (!who) return false;
+        streamManual(labelOf(who));
+        return true;
+    }
     function veilCss() {
         if (document.getElementById('bs-veil-css')) return;
         var st = document.createElement('style');
@@ -575,7 +604,7 @@ var BSSources = (function () {
         }, wait);
     }
     function veilGiveUp(t) {
-        if (!veil || streamFail('Не получилось включить серию — выберите серию или источник')) return;
+        if (!veil || streamManualStay() || streamFail('Не получилось включить серию — выберите серию или источник')) return;
         veilOff();
         search = null;
         try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
@@ -699,6 +728,7 @@ var BSSources = (function () {
         if (!fresh) return false;
         var who = compOwner(comp) || search.current;
         if (!triedHas(who)) search.tried.push(who);
+        if (why === 'manual') search.manual = who;                 // ждал выбора серии — см. streamManual
         var cur = labelOf(who), id = search.id, s = search;
         // Skaz — по подписке Skaz (к входу в CUB не относится): нет подписки — он пишет «Нет доступа». Человек должен
         // просто смотреть: идём к бесплатному источнику и делаем его главным, чтобы в следующий раз без этого крюка
@@ -719,9 +749,9 @@ var BSSources = (function () {
             if (++tries > 20) { if (veil) veilGiveUp('Рабочий источник не найден — выберите вручную'); return; }
             setTimeout(function () {
                 if (search !== s) return;                            // отменили (Назад на заставке) или начали новый поиск
-                var list = null;
+                var list = null, btns = [];
                 try {
-                    var a = Lampa.Activity.active(), btns = [];
+                    var a = Lampa.Activity.active();
                     // всё ещё на экране источника — «назад» ещё раз (каждые 1,5 с)
                     if (a.component !== 'full' && compOwner(a.component) && tries % 5 === 0) { try { Lampa.Activity.backward(); } catch (x) {} }
                     if (a.component !== 'full' || (a.card || a.movie || {}).id != id) return press();
@@ -731,6 +761,7 @@ var BSSources = (function () {
                 } catch (e) { return press(); }
                 if (!list.length) {
                     var fb = s.fallback;
+                    if (streamManualOpen(s.manual, btns)) return;
                     if (streamFail(fb ? 'Рабочий источник не найден — выберите серию или источник' : 'Серии нет ни в одном источнике — попробуйте позже')) return;
                     search = null;
                     veilOff();
