@@ -2537,7 +2537,11 @@ var BSStream = (function () {
          *  Вернулись с карточки — фокус на ту же плитку (по ключу; номер — если её нет, когда все ответили). */
         function tiles(list, add, all, extra) {
             var was = sel(rGrid).indexOf(last), added = extra ? extra.slice() : [], hadAi = rGrid.lastChild === aiEl, i, bi = -1;
-            if (!add) { if (aiEl.parentNode) aiEl.parentNode.removeChild(aiEl); rGrid.innerHTML = ''; shown = []; painted = 0; met = null; scrollTo(0); }
+            if (!add) {
+                if (aiEl.parentNode) aiEl.parentNode.removeChild(aiEl);
+                if (lastRes === aiEl) lastRes = null;          // «Спросить AI» прежнего списка — не место возврата вправо с клавиатуры
+                rGrid.innerHTML = ''; shown = []; painted = 0; met = null; scrollTo(0);
+            }
             else if (all) shown = all.slice(0, shown.length);
             if (stale) { stale = false; $(html).removeClass('bs-ss--stale'); }
             list.forEach(function (e) { shown.push(e); added.push(tile(e)); });

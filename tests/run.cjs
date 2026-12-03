@@ -6961,6 +6961,8 @@ async function serviceTests() {
         sc8.create(); x.body.appendChild(sc8.render(true)); sc8.start(); x.flush();
         sc8._type('дюна'); x.flush1(); late.splice(0);
         const c8 = cancel7, t8 = sc8.render(true).querySelectorAll('.bs-ss__tile')[0], pushes8 = x.calls.push.length;
+        R7.C.collectionFocus(sc8._ai());          // был на «Спросить AI-ассистента» прежнего запроса, потом — на клавиатуре
+        R7.C.collectionFocus(sc8.render(true).querySelector('.bs-ss__keys .bs-ss__key'));
         sc8._type('м');
         t('ревью 11: набран новый запрос — прежние плитки тусклые', sc8._stale() && /bs-ss--stale/.test(sc8.render(true).className));
         x.$(t8).trigger('hover:enter');
@@ -6968,6 +6970,9 @@ async function serviceTests() {
         x.flush1();
         t('ревью 5: новый запрос — молчащему источнику прежнего onCancel', cancel7 === c8 + 1);
         t('ревью 11: пришёл ответ — плитки снова обычные', !sc8._stale());
+        const k8 = sc8.render(true).querySelector('.bs-ss__krow').querySelectorAll('.bs-ss__key').slice(-1)[0];
+        R7.C.collectionFocus(k8); R7.adds.content.right();
+        t('поиск: новый запрос — вправо с клавиатуры на первую плитку, а не на «Спросить AI» прежнего', R7.focus.slice(-1)[0] === sc8.render(true).querySelectorAll('.bs-ss__tile')[0]);
         const c9 = cancel7;
         sc8.destroy();
         t('ревью 5: ушли с экрана — молчащему источнику onCancel', cancel7 === c9 + 1);
