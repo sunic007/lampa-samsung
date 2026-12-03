@@ -14,6 +14,7 @@
 // прочие экраны в новом виде (streamScreens, 2.4.19: источники, торренты, закладки, история, актёр, релизы, окна — Назад и пульт)
 // (node tests/browser-smoke.mjs --stream-only [--shots <папка>] — только он). Поиск → фильм → Назад и пульт на заглушке ядра
 // (streamSearchBack): --search-back-only; прочие экраны — --screens-only.
+// Поиск «Стрима» с вкладками «Везде · Фильмы · Сериалы · Турецкие» и всеми источниками (streamSearchTabs): --search-tabs-only.
 // «Хронология» (bschrono.js) — «Как в Lampa» и «Стрим», 1280×720 и 1920×1080: кнопка на карточке, экран, пульт, Назад
 // (node tests/browser-smoke.mjs --chrono-only [--shots <папка>] — только она).
 // «Турецкие сериалы» (bsturk.js) — оба вида, оба размера, TMDB подменён: экран раздела, ряды, годы, сетка, фильтры, поиск,
@@ -2372,6 +2373,228 @@ async function turkCheck(style, width) {
     }
 }
 
+// Поиск «Стрима» с вкладками (задача 10, владелец 2026-12-03): «Везде · Фильмы · Сериалы · Турецкие» над результатами;
+// все источники поиска ядра (TMDB, CUB, источники плагинов из Lampa.Api.sources и Lampa.Search.addSource) — без повторов,
+// медленный источник не держит остальных, пришедшие позже — в конец (фокус не прыгает); больше 12 результатов с прокруткой,
+// фокус всегда виден целиком; чипа «Во всех источниках Lampa» (старый поиск) нет; вкладка запоминается (bs_ss_tab и у
+// недавнего запроса); Назад с карточки — та же вкладка, запрос и плитка; «Поиск» в «Турецких сериалах» — этот поиск на
+// «Турецких». Сеть подменена (TMDB, CUB, свои источники). --search-tabs-only — только она.
+const SST_TR = ['Постучись в мою дверь', 'Зимородок', 'Великолепный век', 'Чёрная любовь', 'Ветреный', 'Клюквенный щербет', 'Запретный плод', 'Голубка', 'Сила любви', 'Лист жизни', 'Дочь посла', 'Песни ветра'];
+function sstFake(url) {
+    const u = new URL(url), p = u.searchParams, cub = /^tmdb\./.test(u.hostname), m = /search\/(movie|tv|person|anime)/.exec(u.pathname), kind = m ? m[1] : '';
+    const page = +(p.get('page') || 1), out = [];
+    const card = (id, o) => Object.assign({ id, poster_path: '/sstp' + id + '.jpg', backdrop_path: '/sstb' + id + '.jpg', vote_average: 7, genre_ids: [18], popularity: 500 - (id % 100) }, o);
+    if (kind === 'movie') {
+        for (let i = 0; i < 14; i++) if (!cub || i < 5) out.push(card(9100 + i, { title: 'Фильм ' + (i + 1), original_title: 'Film ' + (i + 1), release_date: (2000 + i) + '-05-01', original_language: 'en' }));
+        if (cub) for (let i = 0; i < 3; i++) out.push(card(9150 + i, { title: 'Фильм CUB ' + (i + 1), release_date: '2019-01-01', original_language: 'en' }));
+    } else if (kind === 'tv') {
+        const base = page > 1 ? 9220 : 9200;
+        for (let i = 0; i < 12; i++) if (!cub || i < 2) {
+            const tr = i < 6;
+            out.push(card(base + i, { name: tr ? SST_TR[(page > 1 ? 6 : 0) + i] : 'Сериал ' + (i + 1), original_name: tr ? 'Dizi ' + (base + i) : 'Show ' + (i + 1),
+                first_air_date: (2010 + i) + '-03-01', original_language: tr ? 'tr' : 'en', origin_country: tr ? ['TR'] : ['US'] }));
+        }
+    } else if (kind === 'anime' && cub) out.push(card(9300, { name: 'Аниме 1', original_name: 'Anime 1', first_air_date: '2015-01-01', original_language: 'ja' }));
+    else if (kind === 'person' && !cub) out.push({ id: 9400, name: 'Актёр Тестов', profile_path: '/sstp9400.jpg', known_for_department: 'Acting', gender: 2 }, { id: 9401, name: 'Актриса Тестова', known_for_department: 'Acting', gender: 1 });
+    return { page, results: out, total_pages: kind === 'tv' ? 2 : 1, total_results: out.length };
+}
+async function streamSearchTabs(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим»: поиск с вкладками ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    const errs = [];
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) { errs.push(s.split('\n').slice(0, 3).join(' | ')); report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); } });
+    const rep = report['streamSearchTabs_' + width] = { steps: [] };
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'sst-' + n + '-' + width + '.png') }); };
+    const cors = { 'Access-Control-Allow-Origin': '*' };
+    await bctx.route(/\/search\/(movie|tv|person|anime)\?/, route => setTimeout(() => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(sstFake(route.request().url())) }).catch(() => {}), 150));
+    const pics = {};
+    await bctx.route(/\/t\/p\/w\d+\/sst[pb]\d+\.jpg/, route => {
+        const id = +(/sst[pb](\d+)/.exec(route.request().url()) || [0, 0])[1], k = id % 5;
+        if (!pics[k]) pics[k] = tkPng(64, 36, [[120, 40, 50], [40, 80, 120], [90, 110, 60], [130, 90, 40], [70, 50, 110]][k]);
+        return route.fulfill({ status: 200, contentType: 'image/png', headers: cors, body: pics[k] }).catch(() => {});
+    });
+    const st = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), f = a && a.querySelector('.selector.focus'), c = (Lampa.Activity.active() || {}).activity;
+        const tab = a && a.querySelector('.bs-ss__tab--on'), src = a && a.querySelector('.bs-ss__src');
+        const tiles = a ? [...a.querySelectorAll('.bs-ss__tile')] : [];
+        return { ctrl: (Lampa.Controller.enabled() || {}).name, comp: (Lampa.Activity.active() || {}).component, cls: f ? String(f.className) : '',
+            text: f ? f.textContent.trim().replace(/\s+/g, ' ').slice(0, 60) : '', q: c && c.component && c.component._query ? c.component._query() : null,
+            tab: tab ? tab.getAttribute('data-tab') : '', src: src ? src.textContent : '', n: tiles.length, names: tiles.map(t => t.textContent.trim()),
+            kinds: tiles.map(t => t.getAttribute('data-kind')), idx: tiles.indexOf(f) };
+    });
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 450); const o = await st(); rep.steps.push(k + ' → ' + o.comp + ' / ' + o.tab + ' / ' + o.text); return o; };
+    // фокус виден целиком: в окне, в области результатов (с рамкой и увеличением) и не обрезан (focusCheck)
+    const seen = async label => {
+        const g = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), f = a && a.querySelector('.selector.focus'), v = a && a.querySelector('.bs-ss__view');
+            if (!f || !v) return null;
+            const r = f.getBoundingClientRect(), w = v.getBoundingClientRect(), cs = getComputedStyle(f);
+            let ring = 0;
+            (cs.boxShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g) || []).forEach(s => { const n = s.split(/px\s*/).map(parseFloat); ring = Math.max(ring, n[3] || 0); });
+            return { top: r.top - ring, bottom: r.bottom + ring, left: r.left - ring, right: r.right + ring, vt: w.top, vb: w.bottom, vl: w.left, vr: w.right, ring, tile: /bs-ss__tile/.test(f.className) };
+        });
+        const fc = await focusCheck(page);
+        rep.steps.push(label + ' — ' + JSON.stringify(g && { t: Math.round(g.top), b: Math.round(g.bottom), vt: Math.round(g.vt), vb: Math.round(g.vb), ring: g.ring }));
+        if (!g) return fail(name + ', ' + label + ': нет фокуса или области результатов');
+        if (g.tile && (g.top < g.vt - 0.5 || g.bottom > g.vb + 0.5 || g.left < g.vl - 0.5 || g.right > g.vr + 0.5)) fail(name + ', ' + label + ': плитка в фокусе (с рамкой) не целиком в области результатов (' + [g.top, g.bottom, g.vt, g.vb].map(Math.round).join(', ') + ')');
+        if (g.top < 0 || g.bottom > height) fail(name + ', ' + label + ': фокус за краем экрана');
+        if (g.ring < (width === 1920 ? 4 : 2.6)) fail(name + ', ' + label + ': рамка фокуса ' + g.ring + ' px (нужно ≥ 4 при 1920)');
+        if (fc.issues && fc.issues.length) fail(name + ', ' + label + ': ' + fc.issues.join('; '));
+    };
+    try {
+        await page.addInitScript(() => { try { localStorage.setItem('bs_gh_update', 'false'); if (!sessionStorage.getItem('bs_sst_init')) { sessionStorage.setItem('bs_sst_init', '1'); localStorage.removeItem('bs_upd'); localStorage.removeItem('bs_ss_tab'); localStorage.removeItem('bs_ss_tabs'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } } catch (e) {} });
+        await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && window.BSTurk && BSTurk.ready(), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(3000);
+        // источник плагина (как Кинопоиск): в Lampa.Api.sources с discovery, отвечает через 2,5 с; два его фильма — те же, что
+        // у TMDB (название + год), два — свои, ОК — его onSelect. Ещё один — через Lampa.Search.addSource и молчит.
+        rep.sources = await page.evaluate(() => {
+            window.__kpSel = [];
+            const kc = (id, title, y) => ({ id, title, original_title: title, release_date: y + '-01-01', poster_path: '/sstp' + id + '.jpg', source: 'bs_test_kp', kinopoisk_id: id });
+            Lampa.Api.sources.bs_test_kp = { discovery: () => ({ title: 'Тест-КП', params: { save: true },
+                search: (p, done) => setTimeout(() => done([{ title: 'Фильмы', type: 'movie', results: [kc(5001, 'Фильм 1', 2000), kc(5002, 'Фильм 2', 2001), kc(5003, 'КП эксклюзив 1', 2021), kc(5004, 'КП эксклюзив 2', 2022)] }]), 2500),
+                onSelect: (pr, close) => { window.__kpSel.push(pr.element.id); close(); } }) };
+            Lampa.Search.addSource({ title: 'Молчун', params: {}, search: () => {} });
+            return window.BSStream && BSStream._searchSources ? BSStream._searchSources().map(s => s.title) : null;
+        });
+        if (!rep.sources) fail(name + ': нет BSStream._searchSources — источники поиска ядра не собираются');
+        else {
+            if (rep.sources.indexOf('Молчун') < 0) fail(name + ': источник, добавленный через Lampa.Search.addSource, не попал в поиск «Стрима» (' + rep.sources.join(', ') + ')');
+            if (!rep.sources.some(t => /AI|ИИ|ассистент/i.test(t))) report.warnings.push(name + ': источника «AI-ассистент» ядра нет среди источников (' + rep.sources.join(', ') + ') — нет входа CUB?');
+        }
+        await page.evaluate(() => BSStream.openSearch());
+        await page.waitForTimeout(2000);
+        let o = await st();
+        if (o.comp !== 'bs_stream_search') return fail(name + ': поиск «Стрима» не открылся (' + o.comp + ')');
+        const tabs = rep.tabs = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-ss__tab')].map(t => t.getAttribute('data-tab') + ':' + t.textContent.trim().replace(/\s*\d+$/, '')));
+        if (tabs.join() !== 'all:Везде,movie:Фильмы,tv:Сериалы,tr:Турецкие') return fail(name + ': нет вкладок «Везде · Фильмы · Сериалы · Турецкие» над результатами (' + tabs.join(', ') + ')');
+        if (o.tab !== 'all') fail(name + ': первый поиск открылся не на «Везде» (' + o.tab + ')');
+        await page.keyboard.type('тест'); await page.waitForTimeout(1600);
+        o = await st();
+        rep.first = { n: o.n, src: o.src };
+        if (o.q !== 'тест') fail(name + ': набрали «тест», в запросе «' + o.q + '»');
+        if (o.n < 20) fail(name + ': «Везде» — меньше 20 результатов (' + o.n + '): только 12 лучших, как раньше?');
+        if (!/TMDB/.test(o.src) || !/CUB/.test(o.src)) fail(name + ': под заголовком нет источников «TMDB · CUB» («' + o.src + '»)');
+        if (o.names.some(t => /Актёр|Актриса/.test(t))) fail(name + ': в результатах актёры (ряд «person»)');
+        const dup = o.names.filter((t, i) => o.names.indexOf(t) !== i);
+        if (dup.length) fail(name + ': повторы в результатах (TMDB и CUB): ' + dup.slice(0, 4).join(', '));
+        if (await page.evaluate(() => !!document.querySelector('.activity--active .bs-ss__chip'))) fail(name + ': чип «Во всех источниках Lampa» (старый поиск) остался');
+        // фокус на 3-й плитке — пришёл медленный источник: плитки дописаны в конец, фокус там же
+        await page.evaluate(() => { const t = document.querySelectorAll('.activity--active .bs-ss__tile')[2]; Lampa.Controller.collectionFocus(t, document.querySelector('.activity--active .bs-ss')); });
+        const before = await st();
+        await page.waitForFunction(() => /Тест-КП/.test((document.querySelector('.activity--active .bs-ss__src') || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
+        await page.waitForTimeout(300);
+        o = await st();
+        rep.afterKp = { n: o.n, src: o.src };
+        if (!/Тест-КП/.test(o.src)) fail(name + ': источник плагина (Lampa.Api.sources → discovery) не ответил в поиске («' + o.src + '»)');
+        if (o.names.slice(0, before.n).join('|') !== before.names.join('|')) fail(name + ': пришёл ещё источник — прежние плитки сдвинулись или заменились');
+        if (o.idx !== 2 || o.text !== before.text) fail(name + ': пришёл ещё источник — фокус ушёл с 3-й плитки («' + before.text + '» → «' + o.text + '», #' + o.idx + ')');
+        if (o.names.filter(t => t === 'Фильм 1').length !== 1) fail(name + ': «Фильм 1» из TMDB и плагина (то же название и год) — дважды');
+        if (!o.names.some(t => /КП эксклюзив 1/.test(t))) fail(name + ': свой фильм плагина не показан');
+        if (/Молчун/.test(o.src)) fail(name + ': молчащий источник в строке ответивших');
+        await shot('all');
+        // вверх с первого ряда — вкладки; влево/вправо — вкладки, результаты меняются без нового набора
+        o = await key('ArrowUp');
+        if (!/bs-ss__tab/.test(o.cls) || o.tab !== 'all') fail(name + ': вверх с первого ряда — не на вкладку «Везде» (' + o.cls + ', ' + o.text + ')');
+        await seen('вкладка «Везде»');
+        const font = await page.evaluate(() => ({ tab: parseFloat(getComputedStyle(document.querySelector('.activity--active .bs-ss__tab')).fontSize), src: parseFloat(getComputedStyle(document.querySelector('.activity--active .bs-ss__src')).fontSize) }));
+        rep.font = font;
+        if (font.tab < (width === 1920 ? 28 : 19) - 0.5) fail(name + ': вкладки мелко — ' + font.tab + ' px');
+        if (font.src < (width === 1920 ? 24 : 16) - 0.5) fail(name + ': строка источников мелко — ' + font.src + ' px');
+        o = await key('ArrowRight', 700);
+        rep.movie = { n: o.n, tab: o.tab };
+        if (o.tab !== 'movie' || !/bs-ss__tab/.test(o.cls)) fail(name + ': вправо — не на «Фильмы» (' + o.tab + ', ' + o.text + ')');
+        if (!o.n || o.kinds.some(k => k !== 'movie') || o.n < 19) fail(name + ': «Фильмы» — не только фильмы или не все (' + o.n + ', ' + o.kinds.join() + ')');
+        if (o.q !== 'тест') fail(name + ': смена вкладки сбросила запрос');
+        o = await key('ArrowRight', 700);
+        rep.tv = { n: o.n, tab: o.tab };
+        if (o.tab !== 'tv' || !o.n || o.kinds.some(k => k !== 'tv')) fail(name + ': «Сериалы» — не только сериалы (' + o.tab + ', ' + o.kinds.join() + ')');
+        o = await key('ArrowRight', 700);
+        await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-ss__tile').length >= 12, null, { timeout: 6000 }).catch(() => {});
+        o = await st();
+        rep.tr = { n: o.n, names: o.names };
+        if (o.tab !== 'tr') fail(name + ': вправо — не на «Турецкие» (' + o.tab + ')');
+        if (o.n < 12 || o.names.some(t => SST_TR.indexOf(t) < 0)) fail(name + ': «Турецкие» — не только турецкие сериалы или мало (2 страницы поиска TMDB): ' + o.n + ' — ' + o.names.slice(0, 14).join(', '));
+        await shot('tr');
+        o = await key('ArrowDown');
+        if (o.idx !== 0) fail(name + ': вниз с вкладок — не на первую плитку (' + o.text + ')');
+        o = await key('ArrowUp');
+        if (o.tab !== 'tr' || !/bs-ss__tab/.test(o.cls)) fail(name + ': вверх — не на вкладку «Турецкие» (' + o.text + ')');
+        o = await key('ArrowRight');
+        if (o.tab !== 'tr' || !/bs-ss__tab/.test(o.cls)) fail(name + ': вправо с последней вкладки — фокус ушёл (' + o.text + ')');
+        for (let i = 0; i < 3; i++) o = await key('ArrowLeft', 600);
+        if (o.tab !== 'all') fail(name + ': влево ×3 — не на «Везде» (' + o.tab + ')');
+        // прокрутка: вниз по рядам до 20-х результатов — фокус всегда виден целиком
+        o = await key('ArrowDown');
+        for (let r = 1; r < 9 && o.idx + 3 < o.n; r++) { o = await key('ArrowDown', 500); await seen('ряд ' + (r + 1)); }
+        rep.deep = o.idx;
+        if (o.idx < 18) fail(name + ': вниз по результатам — дошли только до #' + (o.idx + 1));
+        const tr0 = await page.evaluate(() => getComputedStyle(document.querySelector('.activity--active .bs-ss__body')).transform);
+        if (!/matrix/.test(tr0)) fail(name + ': результаты не прокручены сдвигом (transform) — ' + tr0);
+        await shot('deep');
+        for (let i = 0; i < 10 && /bs-ss__tile/.test(o.cls); i++) o = await key('ArrowUp', 350);
+        await seen('снова вкладки');
+        if (!/bs-ss__tab/.test(o.cls)) fail(name + ': вверх из глубины — не дошли до вкладок (' + o.text + ')');
+        // ОК на плитке плагина — его onSelect
+        await page.evaluate(() => { const t = [...document.querySelectorAll('.activity--active .bs-ss__tile')].find(x => /КП эксклюзив 1/.test(x.textContent)); if (t) Lampa.Controller.collectionFocus(t, document.querySelector('.activity--active .bs-ss')); });
+        o = await key('Enter', 800);
+        const kpSel = await page.evaluate(() => window.__kpSel.slice());
+        if (kpSel.join() !== '5003') fail(name + ': ОК на фильме плагина — не через его onSelect (' + kpSel.join() + ', ' + o.comp + ')');
+        if (o.comp !== 'bs_stream_search') fail(name + ': onSelect плагина с пустым close увёл с поиска (' + o.comp + ')');
+        // «Фильмы», 3-й ряд, 2-я плитка → карточка → Назад: та же вкладка, запрос, плитка
+        for (let i = 0; i < 12 && !/bs-ss__tab/.test(o.cls); i++) o = await key('ArrowUp', 350);
+        o = await key('ArrowRight', 700);
+        o = await key('ArrowDown'); o = await key('ArrowDown'); o = await key('ArrowDown'); o = await key('ArrowRight');
+        const pick = o;
+        rep.pick = pick.text;
+        if (pick.tab !== 'movie' || pick.idx !== 7) fail(name + ': «Фильмы» → 3-й ряд, 2-я плитка — не там (' + pick.tab + ', #' + pick.idx + ')');
+        o = await key('Enter', 4000);
+        if (o.comp !== 'full') fail(name + ': ОК на фильме — не карточка (' + o.comp + ')');
+        o = await key('Backspace', 2500);
+        rep.back = o;
+        if (o.comp !== 'bs_stream_search' || o.tab !== 'movie' || o.q !== 'тест' || o.text !== pick.text || o.idx !== pick.idx) fail(name + ': Назад с карточки — не та вкладка / запрос / плитка (' + [o.comp, o.tab, o.q, o.text, o.idx].join(', ') + ')');
+        await seen('после Назад');
+        await shot('back');
+        // запоминание: последняя вкладка и вкладка недавнего запроса
+        const mem = rep.mem = await page.evaluate(() => ({ tab: localStorage.getItem('bs_ss_tab'), tabs: localStorage.getItem('bs_ss_tabs') }));
+        if (mem.tab !== 'movie') fail(name + ': последняя вкладка не запомнилась (bs_ss_tab = ' + mem.tab + ')');
+        if (!/"тест":"movie"/.test(mem.tabs || '')) fail(name + ': вкладка не запомнилась у запроса (bs_ss_tabs = ' + mem.tabs + ')');
+        // «Очистить» → «Везде» → недавний «тест» — снова «Фильмы»
+        await page.evaluate(() => { const k = [...document.querySelectorAll('.activity--active .bs-ss__key')].find(x => x.getAttribute('data-act') === 'clear'); Lampa.Controller.collectionFocus(k, document.querySelector('.activity--active .bs-ss')); });
+        o = await key('Enter', 800);
+        await page.evaluate(() => { const t = document.querySelector('.activity--active .bs-ss__tab[data-tab="all"]'); Lampa.Controller.collectionFocus(t, document.querySelector('.activity--active .bs-ss')); });
+        await page.waitForTimeout(500);
+        o = await st();
+        if (o.tab !== 'all' || o.q !== '') fail(name + ': «Очистить» и «Везде» — не сработали (' + o.tab + ', «' + o.q + '»)');
+        await page.evaluate(() => { const r = [...document.querySelectorAll('.activity--active .bs-ss__rq')].find(x => x.textContent.trim() === 'тест'); if (r) Lampa.Controller.collectionFocus(r, document.querySelector('.activity--active .bs-ss')); });
+        o = await key('Enter', 1500);
+        if (o.q !== 'тест' || o.tab !== 'movie') fail(name + ': недавний «тест» — не с его вкладкой «Фильмы» (' + o.tab + ', «' + o.q + '»)');
+        // «Турецкие сериалы» → «Поиск» — этот поиск на вкладке «Турецкие»
+        o = await key('Backspace', 1500);
+        await page.evaluate(() => BSTurk.open());
+        await page.waitForFunction(() => /bs-tk__btn/.test((document.querySelector('.activity--active .selector.focus') || {}).className || ''), null, { timeout: 15000 }).catch(() => {});
+        await page.waitForTimeout(800);
+        o = await st();
+        for (let i = 0; i < 4 && o.text !== 'Поиск'; i++) o = await key('ArrowRight', 400);
+        if (o.text !== 'Поиск') fail(name + ': на афише «Турецких сериалов» нет кнопки «Поиск» (' + o.text + ')');
+        else {
+            o = await key('Enter', 2000);
+            rep.turk = o;
+            if (o.comp !== 'bs_stream_search' || o.tab !== 'tr') fail(name + ': «Поиск» в «Турецких сериалах» — не поиск «Стрима» на «Турецких» (' + o.comp + ', ' + o.tab + ', ' + o.ctrl + ')');
+            if (await page.evaluate(() => !!document.querySelector('.settings-input, .simple-keyboard'))) fail(name + ': «Поиск» в «Турецких сериалах» открыл клавиатуру ТВ');
+            await shot('turk');
+            o = await key('Backspace', 1500);
+            if (o.comp !== 'bs_turk') fail(name + ': Назад из поиска — не в «Турецкие сериалы» (' + o.comp + ')');
+        }
+        if (errs.length) fail(name + ': ошибки из наших файлов: ' + errs.slice(0, 3).join(' / '));
+    } finally {
+        await bctx.close();
+    }
+}
+
 // --chrono-only — только «Хронология» (оба вида, оба размера)
 if (process.argv.includes('--chrono-only')) {
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
@@ -2590,6 +2813,8 @@ if (process.argv.includes('--turk-only')) {
     process.exit(report.ok ? 0 : 1);
 }
 
+// --search-tabs-only — только поиск «Стрима» с вкладками и всеми источниками
+if (process.argv.includes('--search-tabs-only')) { for (const w of [1280, 1920]) { try { await streamSearchTabs(w); } catch (e) { fail('«Стрим»: поиск с вкладками ' + w + ': проверка упала: ' + e.message); } } await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1); }
 // --search-back-only — только «поиск → фильм → Назад» и пульт на заглушке ядра
 if (process.argv.includes('--search-back-only')) { for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } } await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1); }
 // --rail-only — только полоса «Стрима» и первая карточка ряда
@@ -2741,6 +2966,7 @@ if (process.argv.includes('--stream-only')) {
     try { for (const w of [1280, 1920]) await streamStyle(w); } catch (e) { fail('стиль «Стрим»: проверка упала: ' + e.message); }
     for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1280, 1920]) { try { await streamSearchTabs(w); } catch (e) { fail('«Стрим»: поиск с вкладками ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamSmooth(w); } catch (e) { fail('«Стрим» плавно ' + w + ': проверка упала: ' + e.message); } }
     try { await streamSmooth(1280, true); } catch (e) { fail('«Стрим» плавно 1280 (слабый ТВ): проверка упала: ' + e.message); }
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
