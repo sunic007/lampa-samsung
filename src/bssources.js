@@ -146,6 +146,40 @@ var BSSources = (function () {
         return null;
     }
 
+    /** Включить через источник key (id из списка, 'skaz' или 'x:подпись'; нет его кнопки или key пуст — первый по порядку
+     *  поиска, как «Смотреть»): поиск по источникам, заставка, ОК на кнопке плагина. body — карточка. true — нажали. */
+    function playOn(body, card, key) {
+        var btns = [];
+        if (!body || !card || !(card.id > 0)) return false;
+        body.find('.buttons--container > .full-start__button').each(function () { btns.push($(this)); });
+        var list = candidates(btns), hit = null, i;
+        if (key) for (i = 0; i < list.length && !hit; i++) if (sameSource(list[i].key, key)) hit = list[i];
+        if (!hit) hit = list[0];
+        if (!hit) return false;
+        startSearch(card.id, hit.key);
+        veilOn(card);
+        hit.btn.trigger('hover:enter');
+        return true;
+    }
+    /** Источники для экрана «Источник» «Стрима»: [{key, name, on, loaded, denied, skazLogin}] по порядку поиска (rule 22),
+     *  без сетевых запросов — только то, что известно: включён ли, загрузился ли плагин (есть кнопка на карточке —
+     *  btns), помнится ли «нет доступа» (7 дней), нужен ли вход в Skaz. */
+    function sourcesInfo(btns) {
+        var out = [], seen = {}, have = {}, ids = order(), cands = candidates(btns || []), i;
+        for (i = 0; i < cands.length; i++) have[cands[i].key] = cands[i].btn;
+        var add = function (key) {
+            if (seen[key]) return;
+            seen[key] = 1;
+            var s = byId(key), btn = null;
+            for (var k in have) if (have.hasOwnProperty(k) && sameSource(k, key)) btn = have[k];
+            out.push({ key: key, name: key.indexOf('x:') === 0 ? key.slice(2) : nameOf(key), on: key === 'skaz' || key.indexOf('x:') === 0 || !!(s && enabled(s)),
+                loaded: !!btn, denied: denied(key), skazLogin: key === 'skaz' && !skazUser() });
+        };
+        for (i = 0; i < ids.length; i++) add(ids[i]);
+        for (i = 0; i < cands.length; i++) add(cands[i].key);
+        return out;
+    }
+
     /* ---------- свой набор общих ключей у каждого плагина ---------- */
 
     var SHARED = ['online_balanser', 'active_balanser', 'online_last_balanser', 'online_watched_last'];
@@ -406,9 +440,52 @@ var BSSources = (function () {
     /** Ставить ли заставку: фильм — всегда; сериал — только начатый (иначе плагин ждёт выбора серии). */
     function veilWanted(card) {
         if (!card || !(card.id > 0) || lsGet('bs_auto_source') === 'false') return false;
-        if (!isTv(card)) return true;
+        if (!isTv(card) || streamEp(card)) return true;
         try { return (window.BSContinue && BSContinue._load ? BSContinue._load() : []).some(function (r) { return r && r.card && r.card.id == card.id; }); }
         catch (e) { return false; }
+    }
+    /** Серию выбрал «Стрим» (кнопка «Смотреть»/«Продолжить» карточки, «Все серии», экран «Источник»): плагин включит её сам
+     *  (bsstream.js episodeSeed) — его экран человек не видит; не вышло — не старый экран, а «Все серии» (streamFail). */
+    function streamEp(card) {
+        try { var B = window.BSStream; return !!(card && B && typeof B.wantsEpisode === 'function' && B.wantsEpisode(card.id)); } catch (e) { return false; }
+    }
+    function streamFail(t) {
+        var v = veil, B = window.BSStream;
+        if (!v || !v.stream || !B || typeof B.playFailed !== 'function') return false;
+        veilOff();
+        search = null;
+        try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
+        try { B.playFailed(v.card, t); } catch (e) { log('Стрим', e.message); return false; }
+        return true;
+    }
+    /* Серию выбрал «Стрим», а источник сам её не включил ('manual': не Lampac — ждёт выбора; или серии в нём нет). Когда
+     * перебрали всё, «Все серии» не помогут: их ОК запускает тот же перебор, и человек не включит серию никогда. Поэтому
+     * круг не начинаем: экран такого источника без заставки и подсказка — серию человек выберет в нём сам. */
+    function streamManual(name) {
+        var v = veil, B = window.BSStream;
+        search = null;
+        try { if (v && B && typeof B.episodeDrop === 'function') B.episodeDrop(v.card); } catch (e) {}   // серию больше не навязываем
+        veilOff();
+        notyOut('Выберите серию в «' + name + '»');
+    }
+    /** Перебор кончился на карточке (btns — её кнопки): открыть экран последнего источника, что ждал выбора. */
+    function streamManualOpen(key, btns) {
+        if (!key || !veil || !veil.stream) return false;
+        var all = candidates(btns), hit = null;
+        for (var i = 0; i < all.length && !hit; i++) if (sameSource(all[i].key, key)) hit = all[i];
+        if (!hit) return false;
+        streamManual(labelOf(hit.key));
+        hit.btn.trigger('hover:enter');
+        return true;
+    }
+    /** Вышло время заставки, а мы на экране источника и до него уже были ждавшие выбора — остаёмся на этом экране. */
+    function streamManualStay() {
+        if (!veil || !veil.stream || veil.playing || !search || !search.manual) return false;
+        var who = '';
+        try { who = compOwner(Lampa.Activity.active().component); } catch (e) {}
+        if (!who) return false;
+        streamManual(labelOf(who));
+        return true;
     }
     function veilCss() {
         if (document.getElementById('bs-veil-css')) return;
@@ -453,7 +530,7 @@ var BSSources = (function () {
                 if (e.type === 'keydown' && BACK_KEYS.indexOf(k) >= 0 && !e.repeat) veilCancel();
             };
             ['keydown', 'keyup', 'keypress'].forEach(function (t) { window.addEventListener(t, keys, true); });
-            veil = { el: el, card: card, keys: keys, down: down, playing: false, step: 0, firstAt: 0, at: Date.now(), all: setTimeout(function () { veilGiveUp('Не нашёл быстро — выберите вручную'); }, VEIL_MAX) };
+            veil = { el: el, card: card, stream: streamEp(card), keys: keys, down: down, playing: false, step: 0, firstAt: 0, at: Date.now(), all: setTimeout(function () { veilGiveUp('Не нашёл быстро — выберите вручную'); }, VEIL_MAX) };
             veil.tick = setInterval(veilTick, 1000);
             veilStep();
             veilTick();
@@ -516,15 +593,18 @@ var BSSources = (function () {
         var wait = stepWait();
         veil.step = setTimeout(function () {
             if (!veil || veil.playing) return;
-            var name = '';
-            try { name = labelOf(compOwner(Lampa.Activity.active().component) || (search && search.current) || ''); } catch (e) {}
+            var name = '', comp = '';
+            try { comp = Lampa.Activity.active().component; } catch (e) {}
+            // серию выбрал «Стрим»: источник её сам не включил (не Lampac или серии нет) — следующий источник, не его список
+            if (veil.stream) { if (!giveUp(comp, 'manual')) streamFail('Не получилось включить серию сразу — выберите серию или источник'); return; }
+            try { name = labelOf(compOwner(comp) || (search && search.current) || ''); } catch (e) {}
             search = null;                                       // дальше сами не переключаем: заставки нет — всё было бы на виду
             veilOff();
             notyOut(name ? 'Выберите, что включить в «' + name + '»' : 'Выберите источник');
         }, wait);
     }
     function veilGiveUp(t) {
-        if (!veil) return;
+        if (!veil || streamManualStay() || streamFail('Не получилось включить серию — выберите серию или источник')) return;
         veilOff();
         search = null;
         try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
@@ -648,6 +728,7 @@ var BSSources = (function () {
         if (!fresh) return false;
         var who = compOwner(comp) || search.current;
         if (!triedHas(who)) search.tried.push(who);
+        if (why === 'manual') search.manual = who;                 // ждал выбора серии — см. streamManual
         var cur = labelOf(who), id = search.id, s = search;
         // Skaz — по подписке Skaz (к входу в CUB не относится): нет подписки — он пишет «Нет доступа». Человек должен
         // просто смотреть: идём к бесплатному источнику и делаем его главным, чтобы в следующий раз без этого крюка
@@ -656,7 +737,7 @@ var BSSources = (function () {
         var skazOff = why === 'denied' && sameSource(who, mainWas);   // главный без доступа — дальше главным бесплатный
         if (why === 'denied') markDenied(who);                     // кнопка без экрана (search.current)
         noty(skazOff ? (who === 'skaz' ? 'Skaz — по подписке, её нет' : 'В «' + cur + '» нет доступа') + '. Включаю бесплатный источник' :
-            (why === 'noconnect' ? 'С «' + cur + '» нет связи' : closed ? 'В «' + cur + '» нет доступа' : why === 'fake' ? 'В «' + cur + '» не тот фильм' : why === 'noanswer' ? '«' + cur + '» не отвечает' : 'В «' + cur + '» нет') +
+            (why === 'noconnect' ? 'С «' + cur + '» нет связи' : closed ? 'В «' + cur + '» нет доступа' : why === 'fake' ? 'В «' + cur + '» не тот фильм' : why === 'manual' ? '«' + cur + '» не включает серию сам' : why === 'noanswer' ? '«' + cur + '» не отвечает' : 'В «' + cur + '» нет') +
             ' — ищу в других источниках');
         log('поиск: ' + who + ' сдался', why);
         try { Lampa.Activity.backward(); } catch (e) {}
@@ -668,9 +749,9 @@ var BSSources = (function () {
             if (++tries > 20) { if (veil) veilGiveUp('Рабочий источник не найден — выберите вручную'); return; }
             setTimeout(function () {
                 if (search !== s) return;                            // отменили (Назад на заставке) или начали новый поиск
-                var list = null;
+                var list = null, btns = [];
                 try {
-                    var a = Lampa.Activity.active(), btns = [];
+                    var a = Lampa.Activity.active();
                     // всё ещё на экране источника — «назад» ещё раз (каждые 1,5 с)
                     if (a.component !== 'full' && compOwner(a.component) && tries % 5 === 0) { try { Lampa.Activity.backward(); } catch (x) {} }
                     if (a.component !== 'full' || (a.card || a.movie || {}).id != id) return press();
@@ -680,6 +761,8 @@ var BSSources = (function () {
                 } catch (e) { return press(); }
                 if (!list.length) {
                     var fb = s.fallback;
+                    if (streamManualOpen(s.manual, btns)) return;
+                    if (streamFail(fb ? 'Рабочий источник не найден — выберите серию или источник' : 'Серии нет ни в одном источнике — попробуйте позже')) return;
                     search = null;
                     veilOff();
                     // видео не пошло нигде (fallback) — фильм есть, просто не играет: выбрать вручную
@@ -749,7 +832,7 @@ var BSSources = (function () {
     }
 
     return { start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
-        startSearch: startSearch, giveUp: giveUp, fallback: fallback,
+        startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
         played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, veilOn: veilOn, veilOff: veilOff, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };

@@ -37,6 +37,10 @@ jobs:
         with:
           python-version: '3.12'
 
+      # src/bsstream.js собирается из parts/bsstream/*.js: правка мимо частей (или несобранная часть) — ошибка
+      - name: bsstream.js matches its parts
+        run: python tools/join.py --check
+
       - name: Package guard self-test (CHANGELOG section)
         run: python tools/pack.py --selftest
 

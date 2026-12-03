@@ -1,0 +1,280 @@
+//!part Часть 1 из 9 файла src/bsstream.js (строки 1–259 при разделении): шапка модуля, var BSStream = (function () {, константы, помощники, S, что нужно от ядра, включить / выключить.
+//!part Правьте здесь, не в src/bsstream.js; затем соберите: python tools/join.py (сверка: --check).
+//!part Общие имена (S, помощники, константы) — в 00-core.js. Строки //!part в склейку не попадают.
+/*
+ * «Стрим» — вид Sunic Apps Lampa как у Netflix на телевизоре (2024–2026): «Sunic Apps → Интерфейс → Стиль главной →
+ * Стрим (как Netflix)» (bs_home_style = 'stream'). По умолчанию выключен — тогда модуль ничего не делает: ни класса, ни
+ * стилей, ни слушателей, ни запросов. Включает его bsstyle.js (BSStyle.apply / start) — свои стили bsstyle тогда выключены.
+ *
+ *  Что видит человек:
+ *   — слева узкая полоса значков (меню Lampa в виде полосы): Sunic Apps (наш раздел настроек; в нём первым — «Профиль»
+ *     Lampa), Поиск, Главная, Сериалы, Турецкие сериалы (пункт bsmenu.js, если включён), Фильмы, Новое и популярное, Мой список, Продолжить просмотр, Ещё (всё меню
+ *     Lampa), Настройки. Фокус на полосе — она раскрывается с подписями
+ *     и тёмным градиентом поверх экрана; вправо — обратно;
+ *   — главная: большая афиша на весь экран (кадр, логотип названия из TMDB, «ТОП 10 · № N среди фильмов сегодня»,
+ *     описание, «Смотреть» / «Подробнее»), под ней ряды кадров 16:9. Вниз — афиша сжимается и показывает карточку в фокусе
+ *     (логотип, год, жанр, описание, кадр), ряд в фокусе — сразу под ней. Ряды: «Продолжить просмотр» (только если есть,
+ *     с полосой просмотра), «Топ 10 фильмов сегодня», «Рекомендуем вам», «Топ 10 сериалов сегодня» (большие цифры),
+ *     «Новинки», дальше ряды самой Lampa в том же виде (и «Огонь!», «Топ 100», подборки; как в Lampa — только ряды со своими
+ *     карточками: «Shots», актёры). Постер не загрузился — заглушка с названием. Назад с рядов — на афишу, с афиши — как в
+ *     Lampa (выход);
+ *   — карточка фильма: кадр на весь экран с плотным затемнением слева и снизу, логотип, строка «рейтинг · год · возраст ·
+ *     длительность · 4K/HD» (у сериала «N сезонов · год · возраст»), описание, в ролях и жанр, кнопки «Смотреть» (та же
+ *     кнопка Lampa / Sunic Apps — не заменяем, подпись всегда «Смотреть»), «Трейлер», «Источник и озвучка», «Мой список»
+ *     (закладка Lampa), «Нравится»; внизу первого экрана — «Похожее» (кадры 16:9 из рекомендаций, что Lampa уже
+ *     загрузила); «Подробно» и ряды Lampa — ниже, ряды тоже кадрами. У сериала — «Эпизоды»: сезоны слева, серии справа
+ *     (кадр, описание, длительность, полоса просмотра и «просмотрено» / «продолжить» / «новая» / «выйдет …»);
+ *   — «Фильмы» и «Сериалы» с полосы — экраны Lampa без шапки, со своим заголовком, ряды кадрами 16:9;
+ *   — «Поиск»: клавиатура слева (ЙЦУКЕН, цифры, EN, пробел, стереть; голос — если устройство умеет), справа вкладки
+ *     «Везде · Фильмы · Сериалы · Турецкие» и результаты всех источников поиска Lampa (TMDB, CUB, источники плагинов и
+ *     AI-ассистент) одним списком без повторов, до 60, с прокруткой; «Поиск» из всего меню Lampa («Ещё»), значок поиска
+ *     шапки и «Поиск» «Турецких сериалов» (на вкладке «Турецкие») ведут сюда же;
+ *   — «Мой список» — закладки Lampa (без шапки Lampa, свой заголовок); «Новое и популярное» — «Скоро» (с датами), «Все
+ *     смотрят», топ 10 сериалов и фильмов.
+ *  Плеер, экраны источников и настройки — как были.
+ *
+ *  Как сделано. Только родными средствами ядра Lampa 3.x, без подмены его функций:
+ *   — главная — компонент 'main': на событии 'activity' init — comp.use({...}) (как bsstyle.js): панель над рядами
+ *     (scroll.minus), onInstance (ряд → кадры 16:9, цифры топа, полосы просмотра), onlyUp / onlyBack, onController
+ *     (старт — на афише);
+ *   — ряды — Lampa.ContentRows, данные — общие с bsstyle.js (BSStyle._list: TMDB + кеш 6 ч bs_style_cache);
+ *   — полоса — само меню Lampa: класс menu--always (как настройка «Всегда показывать левое меню», саму настройку не
+ *     меняем), лишние пункты прячутся классом, свои — Lampa.Menu.addButton; пункты меню не переименовываем и не убираем;
+ *   — карточка фильма — событие Lampa 'full': класс и порядок кнопок через CSS, свои кнопки рядом с родными;
+ *   — пульт — Lampa.Controller и Navigator. Анимации — только transform и opacity, без blur и backdrop-filter; кадр —
+ *     одна загрузка через 300 мс после остановки фокуса; нет setInterval и MutationObserver.
+ *  Нет нужного API ядра (или не вышло оформить домашнюю главную) — журнал «BS stream вид Lampa: …» и обычный вид Lampa до
+ *  перезапуска. Упал один шаг на другом экране — только этот шаг (журнал «BS stream <шаг>: …»), «Стрим» работает дальше.
+ *
+ *  Всё здесь — свой код (MIT). Раскладка — по открытым описаниям интерфейса Netflix для ТВ и макетам владельца; товарных
+ *  знаков Netflix нет (ни названия, ни логотипа, ни шрифта Netflix Sans, свой цвет акцента).
+ */
+var BSStream = (function () {
+    var KEY_ACCENT = 'bs_stream_accent', CSS_ID = 'bs-stream-css', BILL = 'bs_stream_bill';
+    var C_SEARCH = 'bs_stream_search', C_EPS = 'bs_stream_episodes', C_SRC = 'bs_stream_source', NP = 'bs_stream_np';
+    var ACCENTS = { red: 'Красный', amber: 'Янтарный', mint: 'Мятный', blue: 'Синий' };
+    var ACCENT_HEX = { red: '#D93A3A', amber: '#F2A93B', mint: '#5BC8AF', blue: '#7AA7FF' };
+    var IMG_DELAY = 300, NET_MS = 6000;
+    /* Плавность (жалоба 2026-12-02, Samsung Q60B, Tizen 6.5: «карточки и постеры дёргаются, название отстаёт»):
+     *  кадр афиши — через HERO_MS после остановки фокуса (не декодировать каждый промежуточный кадр при удержании пульта),
+     *  смена — новый слой поверх старого за FADE_MS (без провала в чёрное); на слабом ТВ (bs-stream-lite) — реже и короче.
+     *  Источники: анимировать только transform / opacity — https://web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count ;
+     *  translateZ(0) для анимируемого, мало DOM-работы — https://developer.samsung.com/smarttv/develop/guides/application-performance-improvement/launch-time-optimization.html ;
+     *  классы устройств и урезание эффектов на слабых — https://netflixtechblog.com/bringing-rich-experiences-to-memory-constrained-tv-devices-6de771eabb16 ;
+     *  предзагрузка соседей по фокусу, не трогать тяжёлое при быстром повторе — https://www.diagnal.com/optimising-lightning-js-webtv-applications-for-smart-tvs/ */
+    // design2 (задача 17): кадр — через 350 мс после остановки фокуса, растворение двух слоёв 400 мс ease-out
+    var HERO_MS = 350, HERO_LITE_MS = 500, FADE_MS = 400, FADE_LITE_MS = 160;
+    /* Зажатая кнопка пульта (повтор чаще KEY_REP_MS или e.repeat) — класс bs-keyrep: ряды прокручиваются за 120 мс linear,
+     * а не 260 мс (design2), чтобы прокрутка не отставала от фокуса. */
+    var KEY_REP_MS = 170;
+    var T = { cont: 'Продолжить просмотр', topm: 'Топ 10 фильмов сегодня', topt: 'Топ 10 сериалов сегодня', rec: 'Рекомендуем вам',
+        fresh: 'Новинки', soon: 'Скоро', hot: 'Все смотрят', np: 'Новое и популярное', list: 'Мой список', search: 'Поиск' };
+    var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+    function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+    function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
+    function log(a, b) { try { console.log('BS stream', a, b === undefined ? '' : b); } catch (e) {} }
+    function isArr(a) { return Object.prototype.toString.call(a) === '[object Array]'; }
+    /** «ТУРЕЦКИЙ СЕРИАЛ» → «Турецкий сериал» (design2: подписи без капса). */
+    function noCaps(s) { s = String(s || ''); return s.charAt(0) + s.slice(1).toLowerCase(); }
+    function fn(o, k) { return !!o && typeof o[k] === 'function'; }
+    function isTv(c) { return !!(c && (c.name || c.original_name || c.first_air_date || c.number_of_seasons || c.media_type === 'tv')); }
+    function kid(c) { return (isTv(c) ? 't' : 'm') + (c && c.id); }
+    function div(cls, parent, text) {
+        var d = document.createElement('div');
+        d.className = cls;
+        if (text) d.textContent = text;
+        if (parent) parent.appendChild(d);
+        return d;
+    }
+    /** «ОК» на элементе так, как это делает ядро (родное событие hover:enter): его ловят и обработчики jQuery, и
+     *  addEventListener ядра — $.trigger до вторых не доходит. */
+    function press(el) {
+        el = el && (el.jquery || el.els) ? el[0] : el;
+        if (!el) return false;
+        try { if (Lampa.Utils && fn(Lampa.Utils, 'trigger') && el.dispatchEvent) { Lampa.Utils.trigger(el, 'hover:enter'); return true; } } catch (e) {}
+        try {
+            if (el.dispatchEvent && document.createEvent) { var ev = document.createEvent('Event'); ev.initEvent('hover:enter', false, true); el.dispatchEvent(ev); return true; }
+        } catch (e) {}
+        try { $(el).trigger('hover:enter'); } catch (e) {}
+        return true;
+    }
+    function accent() { var a = lsGet(KEY_ACCENT); return ACCENT_HEX[a] || ACCENT_HEX.red; }
+    function S2() { return window.BSStyle; }
+    function img(path, size) { try { return path ? Lampa.Api.img(path, size) : ''; } catch (e) { return ''; } }
+    function dateRu(s) {
+        var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(s || ''));
+        return m ? (+m[3]) + ' ' + MONTHS[+m[2] - 1] : '';
+    }
+    function today() { var d = new Date(), m = d.getMonth() + 1, dd = d.getDate(); return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd; }
+    function dayShift(n) { var d = new Date(Date.now() + n * 86400000), m = d.getMonth() + 1, dd = d.getDate(); return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd; }
+    function daysFrom(s) { var t = Date.parse(String(s || '').slice(0, 10)); return isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000); }
+
+    var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_stream_source: 1, bs_chrono: 1 };   // экраны без шапки Lampa (как у Netflix); bs_chrono — «Хронология»
+    var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null, imgFollow: null,
+        rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, stuckT: 0, home: false, menuFollow: null, headFollow: null };
+
+    /* ---------- что нужно от ядра ---------- */
+
+    function missing() {
+        var B = S2();
+        if (!B || !fn(B, '_info') || !fn(B, '_widen') || !fn(B, '_list') || !fn(B, '_recRow') || !fn(B, '_newRow')) return 'BSStyle';
+        var m = fn(B, '_missing') ? B._missing() : 'BSStyle';
+        if (m) return m;
+        if (!Lampa.Controller.listener || !fn(Lampa.Controller.listener, 'follow')) return 'Controller.listener';
+        if (!fn(Lampa.Activity, 'push')) return 'Activity.push';
+        return '';
+    }
+
+    /* ---------- включить / выключить ---------- */
+
+    // жёстко заданные цвета значков (fill / stroke в разметке плагинов) → цвет плашки; sel — состояние кнопки
+    var HARD_DARK = ['#000', '#000000', 'black', '#111', '#222', '#333'], HARD_LIGHT = ['#fff', '#FFF', '#ffffff', '#FFFFFF', 'white'];
+    function hard(list, sel, color) {
+        var f = [], st = [], i, pre = 'body.bs-stream .bs-sf .full-start__button' + sel + ' svg ';
+        for (i = 0; i < list.length; i++) { f.push(pre + '[fill="' + list[i] + '"]'); st.push(pre + '[stroke="' + list[i] + '"]'); }
+        return f.join(',') + '{fill:' + color + '}' + st.join(',') + '{stroke:' + color + '}';
+    }
+
+    function addCss() {
+        var old = document.getElementById(CSS_ID);
+        if (old && old.getAttribute('data-accent') === accent()) return;
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+        var s = document.createElement('style');
+        s.id = CSS_ID;
+        s.type = 'text/css';
+        s.setAttribute('data-accent', accent());
+        s.appendChild(document.createTextNode(css(accent())));
+        (document.head || document.getElementsByTagName('head')[0] || document.body).appendChild(s);
+    }
+    function removeCss() { var s = document.getElementById(CSS_ID); if (s && s.parentNode) s.parentNode.removeChild(s); }
+    function bodyClass(cls, on) { try { if (document.body) $(document.body).toggleClass(cls, !!on); } catch (e) {} }
+    function layer() { try { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); } catch (e) {} }
+    /** Слабое устройство (BSDevice.weak: старые Tizen / webOS / MSX на старом движке, «Плавный режим») — короче переходы,
+     *  реже смена кадра афиши, карточка в фокусе без анимации роста (класс bs-stream-lite). */
+    function lite() {
+        try { if (window.BSDevice && fn(window.BSDevice, 'weak')) return !!window.BSDevice.weak(); } catch (e) {}
+        return lsGet('bs_smooth') === 'true';
+    }
+    /** Анимации Lampa выключены (настройка «Анимация» / «Плавный режим») — переходы без ожидания. */
+    function noAnim() { return !!document.body && /(^|\s)no--animation(\s|$)/.test(document.body.className || ''); }
+
+    /** Включить «Стрим». false — не получилось (вид Lampa). Повторный вызов — ничего не делает. */
+    function enable() {
+        if (S.on) return true;
+        if (S.failed) return false;
+        var miss = missing();
+        if (miss) return fallback('нет ' + miss);
+        try {
+            S.follow = function (e) { try { onActivity(e); } catch (x) { log('экран:', x && x.message); } };
+            S.fullFollow = function (e) { onFull(e); };
+            Lampa.Listener.follow('activity', S.follow);
+            Lampa.Listener.follow('full', S.fullFollow);
+            // «Смотреть» Sunic Apps (bsmenu.js) встала позже нашей кнопки сериала — убрать её из набора пульта
+            S.watchFollow = function (e) { if (e && e.type === 'add' && e.body && e.body.hasClass('bs-sf--tv')) { step('карточка: серия', function () { hideWatch(e.body); }); setTimeout(function () { step('карточка: серия', function () { hideWatch(e.body); }); }, 0); } };
+            Lampa.Listener.follow('bs_watch', S.watchFollow);
+            S.toggleFollow = function (e) { step('пульт', function () { onToggle(e); }); };
+            Lampa.Controller.listener.follow('toggle', S.toggleFollow);
+            if (Lampa.Storage && Lampa.Storage.listener && fn(Lampa.Storage.listener, 'follow')) {
+                S.storeFollow = function (e) { if (e && /^(menu_always|animation|mask|light_version|interface_size|glass_style|black_style|advanced_animation|keyboard_type|card_interfice_poster|card_interfice_cover|glass_opacity)$/.test(e.name)) setTimeout(function () { step('полоса', rail); }, 0); };
+                Lampa.Storage.listener.follow('change', S.storeFollow);
+            }
+            S.imgFollow = function (e) { try { onImg(e); } catch (x) {} };
+            try { wrapSearch(Lampa); } catch (x) {}          // «Стрим» включили без перезапуска — источники плагинов, что придут позже
+            // «Поиск» из всего меню Lampa («Ещё») — свой экран поиска (ядро разрешает отменить пункт: abort)
+            S.menuFollow = function (e) { step('поиск', function () { onMenu(e); }); };
+            Lampa.Listener.follow('menu', S.menuFollow);
+            if (Lampa.Settings && Lampa.Settings.listener && fn(Lampa.Settings.listener, 'follow')) {
+                S.setFollow = function (e) { step('настройки', function () { onSettings(e); }); };
+                Lampa.Settings.listener.follow('open', S.setFollow);
+            }
+            // значок поиска в шапке Lampa (на экранах, где шапка есть) — тоже свой экран
+            S.headFollow = function (e) { try { onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
+            if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
+            if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
+            S.keyDown = function (e) {
+                var t = Date.now(), rep = !!(e && e.repeat) || t - (S.keyAt || 0) < KEY_REP_MS;
+                S.keyAt = t;
+                if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
+            };
+            S.keyUp = function () { if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); } };
+            if (fn(document, 'addEventListener')) { document.addEventListener('keydown', S.keyDown, true); document.addEventListener('keyup', S.keyUp, true); }
+            addCss();
+            bodyClass('bs-stream', true);
+            bodyClass('bs-stream-lite', lite());
+            S.on = true;
+            registerAll();
+            try { svcMigrate(); } catch (e) { log('сервисы: перенос', e && e.message); }
+            homeMain();
+            rail();
+            if (window.appready) ready();
+            else {
+                S.appFollow = function (e) { if (e && e.type === 'ready') { try { ready(); } catch (x) { log('готово', x && x.message); } } };
+                Lampa.Listener.follow('app', S.appFollow);
+            }
+            return true;
+        } catch (e) { return fallback(e && e.message); }
+    }
+    /** То, что можно только с готовой Lampa: ряды и пункты полосы. */
+    function ready() {
+        if (!S.on) return;
+        try { addRows(); } catch (e) { log('ряды', e && e.message); }
+        try { railItems(); } catch (e) { log('полоса', e && e.message); }
+        clearTimeout(S.railT);
+        S.railT = setTimeout(function () { try { if (S.on) railItems(); } catch (e) {} }, 2500);   // пункты других модулей появляются позже
+    }
+
+    /** Выключить всё: классы, стили, слушатели, ряды, свои пункты меню. Нарисованная главная перестроится (bsstyle.js). */
+    function disable() {
+        var L = window.Lampa;
+        try { if (S.follow) L.Listener.remove('activity', S.follow); } catch (e) {}
+        try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
+        try { if (S.watchFollow) L.Listener.remove('bs_watch', S.watchFollow); } catch (e) {}
+        try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
+        try { if (S.menuFollow) L.Listener.remove('menu', S.menuFollow); } catch (e) {}
+        try { if (S.setFollow) L.Settings.listener.remove('open', S.setFollow); } catch (e) {}
+        try { if (S.headFollow) document.removeEventListener('hover:enter', S.headFollow, true); } catch (e) {}
+        try { if (S.toggleFollow) L.Controller.listener.remove('toggle', S.toggleFollow); } catch (e) {}
+        try { if (S.storeFollow) L.Storage.listener.remove('change', S.storeFollow); } catch (e) {}
+        try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
+        try { if (S.keyDown) { document.removeEventListener('keydown', S.keyDown, true); document.removeEventListener('keyup', S.keyUp, true); } } catch (e) {}
+        S.keyDown = S.keyUp = null;
+        S.keyRep = false;
+        bodyClass('bs-keyrep', false);
+        S.follow = S.fullFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
+        S.apps = false;
+        clearTimeout(S.railT);
+        clearTimeout(S.stuckT);
+        freeLogoImgs();
+        var was = S.on;
+        S.on = false;
+        removeRows();
+        unHomeMain();
+        try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; if (src && src[SVC_SRC] && src[SVC_SRC].bsStream) delete src[SVC_SRC]; } catch (e) {}
+        svcPickClose();
+        S.svcCache = null;
+        try { svcForget(); } catch (e) {}                        // источника вкладки сервиса больше нет — и в сохранённом экране
+        unFull();
+        unCategory();
+        try { unrailIcons(); $('.menu [data-action^="bs_stream_"]').remove(); $('.menu .bs-sn').removeClass('bs-sn bs-sn--on ' + snClasses()); } catch (e) {}
+        bodyClass('bs-stream', false);
+        bodyClass('bs-stream-lite', false);
+        bodyClass('bs-stream-home', false);
+        bodyClass('bs-stream-nohead', false);
+        pageClass('');
+        bodyClass('bs-stream-list', false);
+        bodyClass('bs-stream-cont', false);
+        bodyClass('bs-stream-all', false);
+        bodyClass('bs-stream-cat', false);
+        S.home = false;
+        if (was || $('body').hasClass('bs-stream-rail')) unrail();
+        removeCss();
+    }
+    function fallback(why) {
+        log('вид Lampa:', why || 'ошибка');
+        disable();
+        S.failed = true;
+        return false;
+    }
+    function isOn() { return S.on; }
+

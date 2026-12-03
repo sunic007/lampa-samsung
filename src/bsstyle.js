@@ -116,11 +116,10 @@ var BSStyle = (function () {
         } catch (e) { log('стрим', e && e.message); }
         return false;
     }
-    /** Варианты в настройках. «Стрим» пока в доработке — только ТВ с «Получать новые версии первым» (bs_beta); выбрали
-     *  его, а потом выключили bs_beta — остаётся в списке у этого ТВ (выбор человека молча не меняем). */
+    /** Варианты в настройках. «Стрим» — у всех (с экрана выбора вида bslook.js; раньше — только ТВ с bs_beta). */
     function shown() {
-        var out = {}, beta = lsGet('bs_beta') === 'true' || current() === STREAM;
-        for (var i = 0; i < ORDER.length; i++) if (ORDER[i] !== STREAM || beta) out[ORDER[i]] = STYLES[ORDER[i]];
+        var out = {};
+        for (var i = 0; i < ORDER.length; i++) out[ORDER[i]] = STYLES[ORDER[i]];
         return out;
     }
     function streamOn() { try { return !!(window.BSStream && BSStream.on()); } catch (e) { return false; } }
@@ -574,7 +573,9 @@ var BSStyle = (function () {
             var tries = 0;
             (function press() {
                 if (w.dead || !w.here(body)) return w.stop();
-                var b = body.find('.bs-watch').first();
+                // сериал в «Стриме» — его главная кнопка (bsstream.js: серия из «Все серии», источник по правилу 22)
+                var b = body.find('.bs-sf-play').first();
+                if (!b.length) b = body.find('.bs-watch').first();
                 if (!b.length) body.find('.full-start__button').each(function () {
                     var x = $(this);
                     if (!b.length && (x.hasClass('lampac--button') || /^(Онлайн|Online)$/i.test($.trim(x.text())))) b = x;

@@ -82,7 +82,8 @@ var BSTurk = (function () {
         out.push({ t: '1990-е и раньше', y: 'old' });
         return out;
     }
-    /** Год из полосы → [с, по] для first_air_date ('' — без границы). */
+    /** Год из полосы → [с, по] для air_date — дат серий ('' — без границы): «год» — сериал ШЁЛ в этом году, а не только
+     *  начался (по first_air_date «2026 + Исторические» было пусто: идущие с прошлых лет терялись). */
     function yearRange(y) {
         y = String(y || '');
         if (/^\d{4}$/.test(y)) return [y + '-01-01', y + '-12-31'];
@@ -94,11 +95,12 @@ var BSTurk = (function () {
     function genreName(g) { for (var i = 0; i < GENRES.length; i++) if (GENRES[i][0] === +g) return GENRES[i][1]; return ''; }
 
     /** Запрос discover/tv: o — year ('2019', '2000s', 'old'), genre (id), status ('on' | 'ended'), sort ('pop' | 'new' | 'top'),
-     *  from / to (first_air_date), airFrom / airTo (air_date — серии), vc (минимум оценок; по умолчанию 5, у «По оценке»
+     *  from / to (first_air_date — премьера), airFrom / airTo (air_date — серии; год их заменяет), vc (минимум оценок; по умолчанию 5, у «По оценке»
      *  50), page. Каждый параметр — один раз (повтор TMDB не прощает — «Invalid parameters»). day — сегодня. */
     function query(o, day) {
         o = o || {};
-        var p = [], sort = SORTS.hasOwnProperty(o.sort) ? o.sort : 'pop', r = yearRange(o.year), from = o.from || r[0], to = o.to || r[1];
+        var p = [], sort = SORTS.hasOwnProperty(o.sort) ? o.sort : 'pop', r = yearRange(o.year), from = o.from || '', to = o.to || '',
+            hasYear = !!(r[0] || r[1]), airFrom = hasYear ? r[0] : o.airFrom, airTo = hasYear ? r[1] : o.airTo;
         p.push('with_original_language=tr');
         if (o.genre && BAD.indexOf(+o.genre) < 0) p.push('with_genres=' + (+o.genre));
         p.push('without_genres=' + BAD.join(','));
@@ -107,8 +109,8 @@ var BSTurk = (function () {
         if (sort === 'new' && day && (!to || to > day)) to = day;
         if (from) p.push('first_air_date.gte=' + from);
         if (to) p.push('first_air_date.lte=' + to);
-        if (o.airFrom) p.push('air_date.gte=' + o.airFrom);
-        if (o.airTo) p.push('air_date.lte=' + o.airTo);
+        if (airFrom) p.push('air_date.gte=' + airFrom);
+        if (airTo) p.push('air_date.lte=' + airTo);
         if (STATUS.hasOwnProperty(o.status)) p.push('with_status=' + STATUS[o.status]);
         var vc = o.vc !== undefined && o.vc !== null ? +o.vc : sort === 'top' ? 50 : 5;
         if (vc > 0) p.push('vote_count.gte=' + vc);
@@ -294,7 +296,13 @@ var BSTurk = (function () {
     function openGrid(f, q) {
         Lampa.Activity.push({ url: '', title: TITLE, component: GRID, page: 1, bs_f: f || loadFilter(), bs_q: q || '' });
     }
+    /** «Поиск»: в «Стриме» — общий поиск на вкладке «Турецкие» (владелец 2026-12-03: не клавиатура ТВ); без «Стрима» — как было. */
     function askSearch() {
+        try {
+            if (window.BSStream && fn(BSStream, 'on') && BSStream.on() && Lampa.Component && (!fn(Lampa.Component, 'get') || Lampa.Component.get('bs_stream_search'))) {
+                return Lampa.Activity.push({ url: '', title: 'Поиск', component: 'bs_stream_search', page: 1, bs_tab: 'tr' });
+            }
+        } catch (e) { log('поиск «Стрима»', e && e.message); }
         try {
             Lampa.Input.edit({ title: 'Название турецкого сериала', value: '', free: true, nosave: true }, function (q) {
                 q = String(q || '').replace(/^\s+|\s+$/g, '');
@@ -417,7 +425,7 @@ var BSTurk = (function () {
         var panel = div('bs-tk__panel', html), kick = div('bs-tk__kick', panel, TITLE), name = div('bs-tk__name', panel, ' ');
         var metaEl = div('bs-tk__meta', panel), descr = div('bs-tk__descr', panel), btns = div('bs-tk__btns', panel);
         var list = div('bs-tk__list', html), lines = div('bs-tk__lines', list);
-        var L = [], cur = 0, bill = null, failed = false, imgT = 0, lazyT = 0, dirty = true, shown = null, away = false, viewEm = 60, added = [], stale = 0, rowsOn = false;
+        var L = [], cur = 0, bill = null, failed = false, imgT = 0, lazyT = 0, dirty = true, shown = null, away = false, viewEm = 60, listH = 0, added = [], stale = 0, rowsOn = false;
         kick.setAttribute('aria-hidden', 'true');
         shade.setAttribute('aria-hidden', 'true');
 
@@ -602,7 +610,9 @@ var BSTurk = (function () {
         /** Окно рядов: с карточками — от LIVE_UP выше фокуса до LIVE_DOWN ниже; с кадрами — ряд в фокусе и PIC_ROWS-1 ниже;
          *  данные — для рядов в NEAR+1 от фокуса (ближние — вперёд очереди). */
         function after() {
-            var c = Math.max(cur, 1), seen = 0, i, o;
+            var c = Math.max(cur, 1), seen = 0, i, o, back = 0, acc = 0, pull = rowsY().pull;
+            // сколько видимых рядов (и «По годам» тоже) над фокусом попадает на экран, когда ряды подтянуты вниз
+            for (i = c - 1; i >= 1 && acc < pull - 0.05; i--) if (!L[i].empty) { acc += L[i].kind === 'chips' ? KH : RH; back++; }
             for (i = 1; i < L.length; i++) {
                 o = L[i];
                 var d = i - c;
@@ -615,17 +625,30 @@ var BSTurk = (function () {
             for (i = 1; i < L.length; i++) {
                 o = L[i];
                 if (o.kind === 'chips' || o.empty) continue;
-                var p = pos[i] - pc, live = !away && p >= -LIVE_UP && p <= LIVE_DOWN, pic = live && p >= 0 && p < PIC_ROWS;
+                var p = pos[i] - pc, live = !away && p >= -Math.max(LIVE_UP, back) && p <= LIVE_DOWN, pic = live && p >= -back && p < PIC_ROWS;
                 if (live !== o.live || pic !== o.pic || (live && o.drawn !== o.idx)) { o.live = live; o.pic = pic; draw(o); }
                 if (live) seen++;
             }
             return seen;
         }
         function usable(o) { return o.ready && !o.empty && o.n > 0; }
+        /** Сдвиг рядов: ряд в фокусе — наверху списка, но последний ряд не уходит выше низа экрана (в конце нет пустоты, 11j).
+         *  pull — на сколько em ряд в фокусе ниже верха (тогда ряды над ним видны и получают кадры). */
+        function rowsY() {
+            var y = 0, t = 0, i, h;
+            for (i = 1; i < L.length; i++) {
+                if (L[i].empty) continue;
+                h = L[i].kind === 'chips' ? KH : RH;
+                if (i < cur) y += h;
+                t += h;
+            }
+            var raw = y;
+            if (listH > 0) y = Math.max(0, Math.min(y, t - listH));
+            return { y: y, pull: raw - y };
+        }
         /** Ряд в фокусе — сразу под сведениями; карточка в фокусе — слева, у конца ряда — последняя у края (только transform). */
         function place() {
-            var y = 0, o = L[cur], i;
-            if (cur > 0) for (i = 1; i < cur; i++) if (!L[i].empty) y += L[i].kind === 'chips' ? KH : RH;
+            var y = rowsY().y, o = L[cur];
             move3d(lines, '0', (-y) + 'em');
             if (!o || o.kind === 'hero') return;
             if (o.kind === 'chips') {
@@ -648,6 +671,7 @@ var BSTurk = (function () {
         function measure() {
             try {
                 viewEm = Math.max(20, (list.offsetWidth || 1200) / emPx(html) - 2.4);
+                listH = (list.offsetHeight || 0) / emPx(html);
                 for (var i = 1; i < L.length; i++) if (L[i].kind === 'chips' && list.offsetWidth) chipsAt(L[i]);
             } catch (e) {}
         }
@@ -813,7 +837,7 @@ var BSTurk = (function () {
             var n = {}, x;
             for (x in f) if (f.hasOwnProperty(x)) n[x] = f[x];
             n[k] = v;
-            if (k === 'year') { delete n.from; delete n.to; }          // свой год вместо границ ряда («Новинки 2026»)
+            if (k === 'year') { delete n.from; delete n.to; delete n.airFrom; delete n.airTo; }   // свой год вместо границ ряда («Новинки 2026», «Новые серии на этой неделе»)
             delete n.title;
             f = n;
             saveFilter(f);
@@ -1072,7 +1096,7 @@ var BSTurk = (function () {
             '.bs-tk__gtitle{font-size:1.9em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-tk__gsub{margin-top:.15em;color:#A3A3A3;font-size:.95em;min-height:1.2em}',
             'body.bs-stream .bs-tk--grid .bs-tk__ghead{top:1.6em}',
-            '.bs-tk__fbar{position:absolute;left:2.4em;right:1em;top:5.6em;white-space:nowrap;overflow:hidden;padding:.45em 0 .45em .4em}',
+            '.bs-tk__fbar{position:absolute;left:2em;right:1em;top:5.6em;white-space:nowrap;overflow:hidden;padding:.6em 0 .6em .8em}',
             'body.bs-stream .bs-tk--grid .bs-tk__fbar{top:7em}',
             '.bs-tk__fsep{display:inline-block;vertical-align:middle;width:.12em;height:1.6em;margin:0 .9em 0 .3em;background:#444}',
             '.bs-tk__gwrap{position:absolute;left:0;right:0;top:9.2em;bottom:0;overflow:hidden;padding:0 1em 0 2.4em}',

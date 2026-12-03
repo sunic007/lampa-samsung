@@ -4895,7 +4895,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 18 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSTv' && order.length === 19 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
@@ -5498,8 +5498,8 @@ async function serviceTests() {
     t('стиль главной: по умолчанию ядро Lampa не тронуто (Maker.map(Main))', s.snapMain() === s.snap0);
     const prm = s.calls.settings.find(p => p.param && p.param.name === 'bs_home_style');
     // «Стрим» пока в доработке: виден только ТВ с «Получать новые версии первым» (bs_beta), владелец 2026-12-02
-    t('стиль главной: пункт «Стиль главной» — 4 варианта без «Стрима» у обычного ТВ, по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
-        Object.keys(prm.param.values).join() === 'lampa,kinozal,podborki,vitrina' && prm.param.values.lampa === 'Как в Lampa');
+    t('стиль главной: пункт «Стиль главной» — 5 вариантов, «Стрим» у всех (без bs_beta), по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
+        Object.keys(prm.param.values).join() === 'lampa,kinozal,podborki,vitrina,stream' && prm.param.values.lampa === 'Как в Lampa');
     {
         const sb = mkStyle({ store: { bs_beta: 'true' } }); sb.tick(); sb.M.start();
         const pb = sb.calls.settings.find(p => p.param && p.param.name === 'bs_home_style');
@@ -6074,7 +6074,9 @@ async function serviceTests() {
         vm.runInContext(fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8') + ';' + fs.readFileSync(path.join(SRC, 'bsstyle.js'), 'utf8') + ';this.M=BSStream;this.Y=BSStyle;', ctx);
         const tick = () => { calls.intervals.slice().forEach(f => f()); };
         const flush = () => { for (let i = 0; i < 20 && timers.length; i++) timers.splice(0).forEach(f => f()); };
-        return { M: ctx.M, Y: ctx.Y, ctx, store, calls, document, body, menu, list, $, tick, flush };
+        // один круг таймеров (отложенный поиск), без таймеров ожидания источников (SRC_MS)
+        const flush1 = () => timers.splice(0).forEach(f => f());
+        return { M: ctx.M, Y: ctx.Y, ctx, store, calls, document, body, menu, list, $, tick, flush, flush1 };
     };
     const card = (id, o) => Object.assign({ id, title: 'Фильм ' + id, poster_path: '/p' + id + '.jpg', backdrop_path: '/b' + id + '.jpg', release_date: '2026-01-01', vote_average: 7.4, overview: 'О фильме ' + id }, o || {});
     const many = (from, n, o) => Array.from({ length: n }, (_, i) => card(from + i, o));
@@ -6111,7 +6113,7 @@ async function serviceTests() {
     const acts = s.list.children.map(x => x.getAttribute('data-action'));
     t('стрим: полоса — свои пункты (Sunic Apps, Поиск, Новое и популярное, Мой список, Продолжить, Ещё) + пункты Lampa, по порядку',
         ['bs_stream_apps', 'bs_stream_search', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont', 'bs_stream_more'].every(a => acts.indexOf(a) >= 0) &&
-        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-10') && has(li(s, 'bs_stream_apps'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
+        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-9') && has(li(s, 'bs_stream_apps'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
     s.M.start(); s.Y.apply('stream'); s.flush();
     t('стрим: повторный запуск — пункты полосы не дублируются', s.calls.addButton.length === 6);
     s.Y.apply('lampa');
@@ -6121,40 +6123,20 @@ async function serviceTests() {
         !s.list.children.some(x => /^bs_stream_/.test(x.getAttribute('data-action') || '') || has(x, 'bs-sn')));
     let a2 = mkStream({ net, store: { bs_home_style: 'stream' }, always: true }); a2.tick(); a2.Y.start(); a2.Y.apply('lampa');
     t('стрим: у человека «Всегда показывать левое меню» — menu--always остаётся', has(a2.body, 'menu--always'));
-    // 2.4.19 (владелец 2026-12-02): «Турецкие сериалы» на полосе — сразу после «Сериалов», пункт меню bsmenu.js (его настройка
-    // «Sunic Apps → Интерфейс» прячет и на полосе); значок на полосе — нейтральный (без полумесяца со звездой), вне «Стрима» — прежний
+    // 2026-12-03 (владелец): «Турецкие сериалы» на полосе «Стрима» больше нет — это подборка в «Мои сервисы»; пункт меню
+    // bsmenu.js остаётся (в «Как в Lampa» виден, его настройка — «Sunic Apps → Интерфейс»), в «Стриме» спрятан как не-полосный
     {
-        const CRES = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a9 9 0 1 0 6.4 15.4"/></svg>';
-        const mkT = withTurk => {
-            const x = mkStream({ net, store: { bs_home_style: 'stream' } });
-            let tli = null, ico = null;
-            if (withTurk) {
-                tli = new El('li'); tli.className = 'menu__item selector'; tli.setAttribute('data-action', 'bs_turk');
-                ico = new El('div'); ico.className = 'menu__ico'; ico.innerHTML = CRES; tli.appendChild(ico);
-                x.list.insertBefore(tli, x.list.children[3]);
-            }
-            x.tick(); x.Y.start(); x.M.start();
-            return { x, tli, ico };
-        };
-        const T1 = mkT(true), x1 = T1.x;
-        t('полоса: «Турецкие сериалы» — сразу после «Сериалов» (bs-sn-4), «Настройки» — последними (bs-sn-10)',
-            has(li(x1, 'tv'), 'bs-sn-3') && has(T1.tli, 'bs-sn') && has(T1.tli, 'bs-sn-4') && has(li(x1, 'movie'), 'bs-sn-5') && has(li(x1, 'settings'), 'bs-sn-10'));
-        t('полоса: «Турецкие сериалы» — пункт bsmenu.js (свой второй не добавляем), значок нейтральный, без полумесяца',
-            x1.calls.addButton.indexOf('Турецкие сериалы') < 0 && /<svg/.test(T1.ico.innerHTML) && T1.ico.innerHTML !== CRES && !/M10\.5 3a9/.test(T1.ico.innerHTML));
-        t('полоса: порядок «Турецких сериалов» — CSS order 4', /\.bs-sn-4\{[^}]*order:4\}/.test(x1.M._css()));
-        x1.M._onActivity({ type: 'start', component: 'bs_turk', object: { component: 'bs_turk' } });
-        const onTurk = has(T1.tli, 'bs-sn--on') && !has(li(x1, 'tv'), 'bs-sn--on');
-        x1.M._onActivity({ type: 'start', component: 'bs_turk_grid', object: { component: 'bs_turk_grid' } });
-        t('полоса: на экране и в сетке «Турецких сериалов» отмечен их пункт', onTurk && has(T1.tli, 'bs-sn--on'));
-        x1.Y.apply('lampa');
-        t('«Стрим» выключили — у пункта «Турецкие сериалы» прежний значок и нет классов полосы', T1.ico.innerHTML === CRES && !has(T1.tli, 'bs-sn') && !!li(x1, 'bs_turk'));
-        const T2 = mkT(false), x2 = T2.x;
-        t('полоса: пункт «Турецкие сериалы» выключен в «Sunic Apps → Интерфейс» (его нет в меню) — на полосе его тоже нет',
-            !li(x2, 'bs_turk') && x2.calls.addButton.indexOf('Турецкие сериалы') < 0 && has(li(x2, 'settings'), 'bs-sn-10'));
-        // включили пункт, пока «Стрим» на экране: полоса подхватывает его на следующем экране
-        const tl3 = new El('li'); tl3.className = 'menu__item selector'; tl3.setAttribute('data-action', 'bs_turk'); x2.list.appendChild(tl3);
-        x2.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
-        t('полоса: пункт «Турецкие сериалы» включили позже — на полосе со следующего экрана', has(tl3, 'bs-sn-4'));
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } });
+        const tli = new El('li'); tli.className = 'menu__item selector'; tli.setAttribute('data-action', 'bs_turk');
+        x.list.insertBefore(tli, x.list.children[3]);
+        x.tick(); x.Y.start(); x.M.start();
+        t('полоса: «Турецких сериалов» нет (без класса полосы — CSS прячет), «Фильмы» сразу после «Сериалов», «Настройки» — bs-sn-9',
+            !has(tli, 'bs-sn') && has(li(x, 'tv'), 'bs-sn-3') && has(li(x, 'movie'), 'bs-sn-4') && has(li(x, 'settings'), 'bs-sn-9') &&
+            x.calls.addButton.indexOf('Турецкие сериалы') < 0 && x.M.RAIL.every(r => r[0] !== 'bs_turk'));
+        x.M._onActivity({ type: 'start', component: 'bs_turk', object: { component: 'bs_turk' } });
+        t('полоса: на экране «Турецких сериалов» отмечена «Главная» (раздел открыт с её вкладки)', has(li(x, 'main'), 'bs-sn--on') && !has(tli, 'bs-sn--on'));
+        x.Y.apply('lampa');
+        t('«Стрим» выключили — пункт «Турецкие сериалы» в меню на месте', !!li(x, 'bs_turk') && !has(tli, 'bs-sn'));
     }
     // 2.4.19 (владелец 2026-12-02): главная «Стрима» без рядов ядра, которые повторяют наши: «Огонь!», «Топ 100 — Фильмы»,
     // «Топ 100 — Сериалы», «В высоком качестве», «Трейлеры — Новинки». Узнаём по адресу запроса ядра (json.url) и у трейлеров —
@@ -6184,7 +6166,7 @@ async function serviceTests() {
         };
         const A1 = mkA('stream'), g1 = A1.run({ component: 'main', source: 'cub', url: '' });
         t('«Стрим», главная: ряды ядра «Огонь!», «Топ 100», «В высоком качестве» убраны, остальные на месте',
-            JSON.stringify(g1[0]) === JSON.stringify(['Сейчас смотрят', 'Последние поступления']));
+            JSON.stringify(g1[0]) === JSON.stringify(['Сейчас смотрят', 'Последние поступления', 'Ваши сервисы']));
         t('«Стрим», главная: «Трейлеры — Новинки» убраны; пачка из одних повторов — сразу следующая (подгрузка не встаёт)',
             JSON.stringify(g1[1]) === JSON.stringify(['Боевики', 'Своя подборка', 'Подборка']) && A1.log.errs === 1);
         const gn = A1.run({ component: 'main', source: 'bs_stream_np', url: '' });
@@ -6193,6 +6175,77 @@ async function serviceTests() {
         t('«Стрим» выключили — Lampa.Api.main снова ядра', A1.x.ctx.Lampa.Api.main === A1.main);
         const A2 = mkA('lampa'), g2 = A2.run({ component: 'main', source: 'cub', url: '' });
         t('«Как в Lampa» — главная ядра целиком (все ряды, и «Огонь!», и «Топ 100»)', A2.x.ctx.Lampa.Api.main === A2.main && g2[0].length === 6 && g2[1].length === 1);
+    }
+    // «Мои сервисы» (задача 16): список, порядок отметок, запросы TMDB, память на запуск, ряд «Ваши сервисы», запомненная вкладка
+    {
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } });
+        x.tick(); x.Y.start(); x.M.start();
+        const V = x.M._svc;
+        t('сервисы: по умолчанию Netflix, Кинопоиск, Okko; испорченное — тоже по умолчанию',
+            V.mine().join() === 'netflix,kinopoisk,okko' && (x.store.bs_svc_mine = '{bad', V.mine().join() === 'netflix,kinopoisk,okko'));
+        const sel = V.toggle(V.toggle(V.toggle(['netflix'], 'hulu'), 'netflix'), 'apple');
+        t('сервисы: отметка — в конец, снятие — убирает (порядок отметок); пустой список не сохраняется',
+            sel.join() === 'hulu,apple' && V.save(sel) && V.mine().join() === 'hulu,apple' && V.save([]) === false && V.mine().join() === 'hulu,apple');
+        const svc = id => V.list.find(s => s.id === id);
+        t('сервисы: сериалы — with_networks, фильмы — with_watch_providers + watch_region (RU для русских)',
+            /^discover\/tv\?.*with_networks=213&sort_by=popularity\.desc$/.test(V.path(svc('netflix'), 'tv', 'top')) &&
+            /with_watch_providers=117&watch_region=RU/.test(V.path(svc('kinopoisk'), 'movie', 'pop')) &&
+            /with_watch_providers=8&watch_region=US/.test(V.path(svc('netflix'), 'movie', 'new')));
+        t('сервисы: у Wink только сериалы (нет провайдера фильмов) — «Фильмы» не выбрать', V.kindOf(svc('wink'), 'movie') === 'tv' && V.kindOf(svc('okko'), 'movie') === 'movie');
+        const before = x.calls.reqs.length;
+        let a1 = null, a2 = null;
+        V.row(svc('okko'), 'tv', 'top', r => { a1 = r; });
+        V.row(svc('okko'), 'tv', 'top', r => { a2 = r; });
+        t('сервисы: ряд грузится один раз за запуск (второй раз — из памяти), топ — 10 карточек, копии',
+            x.calls.reqs.length - before === 1 && a1.length === 10 && a2.length === 10 && a1[0] !== a2[0] && /language=ru/.test(x.calls.reqs[before]));
+        const src = V.source();
+        let rows = null;
+        src.main({ bs_svc: 'okko', bs_svc_kind: 'movie' }, d => { rows = d; }, () => { rows = 'err'; });
+        t('сервисы: вкладка сервиса — ряды «Топ-10 фильмов Okko сегодня», «Популярное», «Новое», «Высокий рейтинг»',
+            Array.isArray(rows) && rows.map(r => r.title).join('|') === 'Топ-10 фильмов Okko сегодня|Популярное на Okko|Новое на Okko|Высокий рейтинг на Okko' && rows[0].bs_mark === 'top');
+        const tl = V.tiles();
+        t('сервисы: ряд «Ваши сервисы» — мои сервисы + «＋ Добавить», ОК — своё', tl.title === 'Ваши сервисы' && tl.bs_mark === 'svc' &&
+            tl.results.map(r => r.bs_svc_tile).join() === 'hulu,apple,+' && tl.results.every(r => typeof r.params.emit.onlyEnter === 'function'));
+        x.store.bs_svc_tab = 'apple';
+        const o1 = { component: 'main', source: 'cub' }, o2 = { component: 'main', source: 'cub', bs_all: true }, o3 = { component: 'main', source: 'bs_stream_np' };
+        V.start(o1); V.start(o2); V.start(o3);
+        t('сервисы: запомнена вкладка — главная сразу открывает её источник; «Всё» и «Новое и популярное» — нет',
+            o1.source === 'bs_stream_svc' && o1.bs_svc === 'apple' && o1.bs_home_src === 'cub' && o2.source === 'cub' && o3.source === 'bs_stream_np');
+        x.store.bs_svc_tab = 'netflix';                                     // не в моих — «Всё»
+        const o4 = { component: 'main', source: 'cub' }; V.start(o4);
+        t('сервисы: запомненный сервис убрали из моих — открывается «Всё»', o4.source === 'cub' && V.tab() === 'all');
+        t('сервисы: в стилях нет цвета и названия Netflix (цвета сервисов — только в плитках)', !/netflix/i.test(x.M._css()) && !/#E50914/i.test(x.M._css()));
+        // «Подборки» (владелец 2026-12-03): Турецкие сериалы, Дорамы, Аниме — отмечаются как сервисы и становятся вкладкой
+        const tr = V.colls.find(c => c.id === 'tr'), dor = V.colls.find(c => c.id === 'dorama'), an = V.colls.find(c => c.id === 'anime');
+        t('подборки: Турецкие сериалы, Дорамы, Аниме; отмечаются и сохраняются как сервисы',
+            V.colls.map(c => c.name).join() === 'Турецкие сериалы,Дорамы,Аниме' && V.save(['tr', 'dorama', 'netflix']) && V.mine().join() === 'tr,dorama,netflix');
+        t('подборки: турецкие — только сериалы, аниме — сериалы и фильмы', V.kindOf(tr, 'movie') === 'tv' && V.kindOf(dor, 'movie') === 'tv' && V.kindOf(an, 'movie') === 'movie');
+        t('подборки: запросы — турецкие язык tr без шоу и мультфильмов; дорамы ko|zh|ja|th без мультфильмов; аниме жанр 16 + ja',
+            /^discover\/tv\?with_original_language=tr&without_genres=16,10763,10764,10767&sort_by=popularity\.desc&vote_count\.gte=5$/.test(V.path(tr, 'tv', 'pop')) &&
+            /air_date\.gte=.*air_date\.lte=/.test(V.path(tr, 'tv', 'new')) && /sort_by=vote_average\.desc&vote_count\.gte=50/.test(V.path(tr, 'tv', 'rated')) &&
+            /^discover\/tv\?include_adult=false&with_original_language=ko%7Czh%7Cja%7Cth&without_genres=16/.test(V.path(dor, 'tv', 'pop')) &&
+            /^discover\/movie\?.*with_genres=16&with_original_language=ja/.test(V.path(an, 'movie', 'new')) && /first_air_date\.gte=\d{4}-\d\d-\d\d&first_air_date\.lte=/.test(V.path(dor, 'tv', 'new')));
+        let trRows = null;
+        V.source().main({ bs_svc: 'tr', bs_svc_kind: 'movie' }, d => { trRows = d; }, () => { trRows = 'err'; });
+        t('подборки: вкладка «Турецкие сериалы» — свои ряды (без «Топ-10»), без bsturk.js — без ряда «Фильтры и поиск»',
+            Array.isArray(trRows) && trRows.map(r => r.title).join('|') === 'Популярные|Новые серии на этой неделе|Сейчас выходят|Высокий рейтинг' && V.turkTools() === null);
+        x.ctx.BSTurk = { ready: () => true, open() { x.ctx.__turk = 'open'; }, openGrid() { x.ctx.__turk = 'grid'; } };
+        const tools = V.turkTools();
+        t('подборки: «Фильтры и поиск» — сетка bsturk.js, поиск «Стрима» на вкладке «Турецкие», весь раздел',
+            tools && tools.title === 'Фильтры и поиск' && tools.results.length === 3 && (tools.results[0].params.emit.onlyEnter(), x.ctx.__turk === 'grid') &&
+            (tools.results[2].params.emit.onlyEnter(), x.ctx.__turk === 'open'));
+        delete x.ctx.BSTurk;
+        // перенос: один раз; у кого пункт «Турецкие сериалы» выключен или кто ими не пользовался — нет
+        const mig = (store) => { const y = mkStream({ net, store: Object.assign({ bs_home_style: 'stream' }, store) }); y.tick(); y.Y.start(); y.M.start(); return y; };
+        const m1 = mig({ bs_turk_filter: '{}' }), m2 = mig({}), m3 = mig({ bs_menu_turk: 'false', bs_turk_filter: '{}' }),
+            m4 = mig({ bs_menu_turk: 'true', bs_svc_mine: '["hulu"]' }), m5 = mig({ bs_turk_filter: '{}', bs_svc_mig1: '1' });
+        t('перенос: пользовался «Турецкими» — они в моих сервисах (после Netflix, Кинопоиска, Okko), флаг bs_svc_mig1',
+            m1.M._svc.mine().join() === 'netflix,kinopoisk,okko,tr' && m1.store.bs_svc_mig1 === '1' && m4.M._svc.mine().join() === 'hulu,tr');
+        t('перенос: новый человек — по умолчанию Netflix, Кинопоиск, Okko; пункт выключен — нет; уже переносили — нет',
+            m2.M._svc.mine().join() === 'netflix,kinopoisk,okko' && !('bs_svc_mine' in m2.store) && m2.store.bs_svc_mig1 === '1' &&
+            m3.M._svc.mine().join() === 'netflix,kinopoisk,okko' && m5.M._svc.mine().join() === 'netflix,kinopoisk,okko');
+        m1.store.bs_svc_mine = '["netflix"]'; m1.M._svc.migrate();
+        t('перенос: второй раз не делается (человек убрал «Турецкие» — не возвращаем)', m1.M._svc.mine().join() === 'netflix');
     }
     a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
     t('стрим → «Кинозал»: стрим выключен, Кинозал включён', !a2.M.on() && a2.Y._state.on && has(a2.body, 'bs-style-kinozal') && !has(a2.body, 'bs-stream'));
@@ -6293,7 +6346,7 @@ async function serviceTests() {
         /body\.bs-stream\.menu--open \.wrap__left:before\{[^}]*linear-gradient/.test(cssText) && /:not\(\.bs-stream-all\) \.menu \.menu__item:not\(\.bs-sn\)[^{]*\{display:none\}/.test(cssText) &&
         /\.bs-sn-2\{[^}]*order:2\}/.test(cssText));
     t('оформление: переходы только transform/opacity, без blur и backdrop-filter', !/backdrop-filter|blur\(/.test(cssText) &&
-        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:((transform|opacity) [^,]*(,(transform|opacity) [^,]*)*|none)$/.test(x.replace(/!important/, ''))) &&
+        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:((transform|opacity) [^,]*(,(transform|opacity) [^,]*)*|none)$/.test(x.replace(/!important/, '').replace(/cubic-bezier\([\d.,]+\)/g, 'ease'))) &&
         !/\.bs-sh>\.scroll[^{]*\{[^}]*mask-image:(?!none)/.test(cssText));
     s.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
     s.M._onToggle({ name: 'items_line' });
@@ -6437,15 +6490,16 @@ async function serviceTests() {
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550, { runtime: 139, genres: [{ name: 'драма' }, { name: 'триллер' }], vote_average: 8.4 }), persons: { cast: [{ name: 'Эдвард Нортон' }, { name: 'Брэд Питт' }] } } });
     t('карточка: родная «Смотреть» — тот же элемент, первой в ряду кнопок; родные кнопки на месте', fp.btns.children[0] === fp.watchB &&
         ['button--play', 'button--book', 'button--reaction', 'button--options'].every(c => fp.btns.querySelector('.' + c)));
-    t('карточка: свои кнопки «Трейлер» и «Нравится» (без «Эпизодов» у фильма)', !!fp.btns.querySelector('.bs-sf-trailer') && !!fp.btns.querySelector('.bs-sf-like') && !fp.btns.querySelector('.bs-sf-eps'));
+    // design2 (задача 17), тестер 2026-12-03: «Трейлер» и у фильма — в меню «⋯», не кнопкой (как у сериала)
+    t('карточка: у фильма «Трейлер» не кнопкой, а пунктом «⋯»; своя кнопка «Нравится» (без «Эпизодов» у фильма)', !fp.btns.querySelector('.bs-sf-trailer') && typeof fp.btns.bsTrailer === 'function' && !!fp.btns.querySelector('.bs-sf-like') && !fp.btns.querySelector('.bs-sf-eps'));
     t('карточка: строка «84% рейтинг · 2026 · 2 ч 19 мин»; «В ролях» и «Жанр» — не на первом экране (они в ⓘ, 2.4.19)', has(fp.body, 'bs-sf') && /^84% рейтинг2026.*2 ч 19 мин/.test(fp.body.querySelector('.bs-sf__meta').textContent) &&
         !fp.body.querySelector('.bs-sf__more') && !/Эдвард Нортон/.test(fp.body.textContent));
     let trig = 0; fp.tr.h['hover:enter'] = [() => trig++];
-    s.$(fp.btns.querySelector('.bs-sf-trailer')).trigger('hover:enter');
+    if (typeof fp.btns.bsTrailer === 'function') fp.btns.bsTrailer();
     s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter');
     t('карточка: «Трейлер» нажимает родную кнопку трейлеров, «Нравится» — закладка Lampa like', trig === 1 && s.calls.fav.join() === 'like');
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550) } }); s.flush();
-    t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-trailer').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
+    t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-like').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
     // 7б. Лёгкая карточка (2.4.19): ряды ядра ниже первого экрана не строятся — всё «подробно» в окне ⓘ, которое строится при открытии
     {
         const modal = { opened: null, closes: 0 }, mEl = new El('div');
@@ -6475,11 +6529,15 @@ async function serviceTests() {
         const pers = { cast: [{ id: 1, name: 'Мэттью Макконахи', character: 'Купер', profile_path: '/mm.jpg' }, { id: 2, name: 'Энн Хэтэуэй', profile_path: '/ah.jpg' }], crew };
         const plug = new El('div'); plug.className = 'plugin-row'; fm.body.appendChild(plug);
         sl.M._onFull({ type: 'complite', body: sl.$(fm.body), link: { items: [] }, data: { movie: card(157336, { runtime: 169, budget: 165000000, genres: [{ name: 'фантастика' }], production_countries: [{ iso_3166_1: 'US', name: 'United States of America' }] }), persons: pers } });
-        const about = fm.btns.querySelector('.bs-sf-about');
-        t('лёгкая карточка: на первом экране нет «В ролях» / «Жанр»; есть ⓘ «Подробнее»; чужой ряд плагина спрятан, кнопки на месте',
-            !fm.body.querySelector('.bs-sf__more') && !!about && about.getAttribute('data-bs-title') === 'Подробнее' && has(plug, 'bs-sf-x') && !!fm.btns.querySelector('.bs-watch'));
+        // владелец 2026-12-03: на карточке только «Избранное», «Нравится», «⋯»; «Подробнее» — первым пунктом меню «⋯» (ядро шлёт 'options')
+        const opts = [{ title: 'Посоветовать' }];
+        sl.M._onFull({ type: 'options', link: { html: sl.$(fm.body) }, options: opts });
+        const about = { trigger: () => opts[0].onSelect() };
+        t('лёгкая карточка: нет «В ролях» / «Жанр» и кнопки ⓘ; «Подробнее», «Трейлер» и «Реакции» — первыми в «⋯», пункты ядра после; чужой ряд плагина спрятан',
+            !fm.body.querySelector('.bs-sf__more') && !fm.btns.querySelector('.bs-sf-about') && opts.map(o => o.title).join('|') === 'Подробнее|Трейлер|Реакции|Посоветовать' &&
+            has(plug, 'bs-sf-x') && !!fm.btns.querySelector('.bs-watch'));
         t('лёгкая карточка: до ⓘ окна и фото актёров нет', !modal.opened && !sl.document.body.all().some(e => /bs-sfm/.test(e.className)));
-        sl.$(about).trigger('hover:enter');
+        about.trigger();
         const box = modal.opened && modal.opened.html[0], txt = box ? box.all().map(e => e._t || e.textContent || '').join(' ') : '';
         const ph = box ? box.all().filter(e => has(e, 'bs-sfm__ph')) : [];
         t('лёгкая карточка: ⓘ — окно: описание, сведения (жанр, страна, бюджет, режиссёр, сценарий), актёры с фото', !!box && has(mEl, 'bs-sfm') &&
@@ -6488,7 +6546,7 @@ async function serviceTests() {
         modal.opened.onBack();
         t('лёгкая карточка: Назад — окно закрыто, фото сброшены, пульт на кнопки карточки (фокус вернёт restoreFull на ⓘ)',
             modal.closes === 1 && ph.every(p => !p.style.backgroundImage) && sl.calls.toggles[sl.calls.toggles.length - 1] === 'full_start');
-        sl.$(about).trigger('hover:enter');
+        about.trigger();
         const actor = modal.opened.html[0].all().find(e => has(e, 'bs-sfm__p')), pushes = sl.calls.push.length;
         sl.$(actor).trigger('hover:enter');
         const ap = sl.calls.push[pushes];
@@ -6567,9 +6625,14 @@ async function serviceTests() {
     s.$(epsBtn).trigger('hover:enter');
     s.M._onToggle({ name: 'full_start' });
     t('карточка #12: «Эпизоды» → Назад — фокус на «Эпизоды»', R2.focus.slice(-1)[0] === epsBtn);
-    s.$(trBtn).trigger('hover:enter');
-    s.M._onToggle({ name: 'full_start' });
-    t('карточка #11: «Трейлер» → Назад — фокус на «Трейлер»', R2.focus.slice(-1)[0] === trBtn);
+    // тестер 2026-12-03: чип источника («Z01 · LostFilm · 1080p ▾») → «Источник» → Назад — фокус возвращался на «Продолжить»
+    {
+        const chipEl = fp.body.querySelector('.bs-sf__chip');
+        if (chipEl) { s.$(chipEl).trigger('hover:enter'); s.M._onToggle({ name: 'full_start' }); }
+        t('карточка: чип источника → «Источник» → Назад — фокус на чипе (как у «Все серии»)', !!chipEl && R2.focus.slice(-1)[0] === chipEl);
+    }
+    // задача 17: у сериала «Трейлер» — в меню «⋯», не кнопкой (ряд выходил шире ~60% экрана); у фильма — кнопкой (тест ниже)
+    t('карточка #11: у сериала «Трейлер» не кнопкой, а пунктом меню «⋯»', !trBtn && typeof fp.btns.bsTrailer === 'function');
     const nf = R2.focus.length; s.M._onToggle({ name: 'full_start' });
     t('карточка: возврат один раз — следующий раз фокус ведёт ядро', R2.focus.length === nf);
     s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter'); s.M._onToggle({ name: 'menu' }); s.M._onToggle({ name: 'full_start' });
@@ -6601,15 +6664,16 @@ async function serviceTests() {
     ss.create(); s.body.appendChild(ss.render(true)); ss.start(); s.flush();
     const SR = ss.render(true), keysEl = () => SR.querySelectorAll('.bs-ss__keys .bs-ss__key'), wide = () => SR.querySelectorAll('.bs-ss__row .bs-ss__key');
     const at = () => R3.focus.slice(-1)[0], go = (el, k) => { R3.C.collectionFocus(el); R3.adds.content[k](); return at(); };
-    const isRes = el => !!el && (has(el, 'bs-ss__tile') || has(el, 'bs-ss__chip'));
+    const isRes = el => !!el && (has(el, 'bs-ss__tile') || has(el, 'bs-ss__tab'));
     ss._type('щщщъъъ'); s.flush();
     const chip = () => SR.querySelector('.bs-ss__chip');
     // ряды ЙЦУКЕН (12, 11, 11): последние клавиши рядов
     const ends = () => SR.querySelectorAll('.bs-ss__krow').map(r => { const k = r.querySelectorAll('.bs-ss__key'); return k[k.length - 1]; });
     t('клавиатура: ЙЦУКЕН — три ряда как на обычной клавиатуре, «Ё» в нижнем',
         SR.querySelectorAll('.bs-ss__krow').map(r => r.textContent).join('|') === 'йцукенгшщзхъ|фывапролджэ|ячсмитьбюё-');
-    t('поиск #4: ничего не нашли — «Во всех источниках Lampa» есть и вправо с конца каждого ряда доходит до него',
-        !!chip() && ends().length === 3 && ends().every(k => go(k, 'right') === chip()));
+    // задача 10: чипа «Во всех источниках Lampa» (старый поиск Lampa) больше нет — все источники в самом поиске
+    t('поиск #4: ничего не нашли — чипа старого поиска нет, вправо с конца каждого ряда — на выбранную вкладку («Везде»)',
+        !chip() && ends().length === 3 && ends().every(k => has(go(k, 'right'), 'bs-ss__tab') && at().getAttribute('data-tab') === 'all'));
     ss._type('\b'); while (ss._query()) { R3.C.collectionFocus(wide()[1]); s.$(wide()[1]).trigger('hover:enter'); }
     ss._type('аркейн'); s.flush();
     t('поиск #16: с результатами — вправо с конца каждого ряда клавиш (и с нижнего ряда, и с голоса) — в результаты',
@@ -6620,7 +6684,8 @@ async function serviceTests() {
     t('поиск #16: нижний ряд букв вниз — «Пробел/Стереть/Очистить/EN/123», оттуда вниз — голос, с голоса вверх — обратно',
         has(go(keyOf('я'), 'down').parentNode, 'bs-ss__row') && has(go(wide()[0], 'down'), 'bs-ss__voice') && has(go(SR.querySelector('.bs-ss__voice'), 'up').parentNode, 'bs-ss__row'));
     const tiles = SR.querySelectorAll('.bs-ss__tile');
-    t('поиск #16: из результатов влево — на клавиатуру, вниз с последнего ряда — «Во всех источниках»', !isRes(go(tiles[0], 'left')) && go(tiles[tiles.length - 1], 'down') === chip() && !isRes(go(chip(), 'left')));
+    t('поиск #16: из результатов влево — на клавиатуру, вниз с последнего ряда — никуда, вверх с первого — на вкладку',
+        !isRes(go(tiles[0], 'left')) && go(tiles[tiles.length - 1], 'down') === tiles[tiles.length - 1] && has(go(tiles[1], 'up'), 'bs-ss__tab') && !chip());
     const qEl = SR.querySelector('.bs-ss__qt'); qEl.scrollWidth = 959; ss._type('а');
     t('поиск #15: длинный запрос — поле прокручено к концу', qEl.scrollLeft === 959);
 
@@ -6630,14 +6695,14 @@ async function serviceTests() {
     t('карточка #6: затемнение слева и снизу под текстом; «В ролях» светлее (#BCBCBC)', /\.bs-sf:after\{[^}]*linear-gradient\(0deg[^}]*linear-gradient\(90deg/.test(css9) && /\.bs-sf__more\{[^}]*color:#BCBCBC/.test(css9));
     t('карточка #18: кнопки в один ряд (колонка без max-width 54em), описание Lampa «Подробно» не повторяется',
         !/full-start-new__right\{max-width:54em/.test(css9) && /\.bs-sf \.full-descr__text\{display:none\}/.test(css9));
-    t('ряды #10: название широкой карточки не заходит под рейтинг', /\.card--wide \.card__promo-title\{[^}]*padding-right:3\.3em/.test(css9));
+    t('ряды #10 (design2): название широкой карточки — под кадром, не на картинке и не под рейтингом', /\.bs-sh \.card--wide \.card__promo\{top:100%;bottom:auto/.test(css9) && /\.bs-sh \.card--wide \.card__view\{margin-bottom:/.test(css9) && /\.card--wide \.card__promo-title\{[^}]*text-overflow:ellipsis/.test(css9));
     t('ряды #21: ряд обрезан по краю содержимого, а не под значками полосы (прямоугольником overflow, не clip-path — плавность)',
         /\.items-line__body>\.scroll\{[^}]*overflow:hidden[^}]*margin:[^;}]*\.6em/.test(css9) && !/clip-path/.test(css9));
     // QA 2.4.17 C: правило Lampa «body.menu--always.menu--open:not(.light--version) .wrap__left > .scroll{width:15em}» той же силы,
     // что и наше без :not — наше не действовало (полоса 15 em: «Продолжить просмотр» жирным — 116 + 363 px на 1920 — обрезан)
     t('полоса #8: подписи не обрезаны (правило сильнее Lampa, ширина ≥ 22 em), градиент плотный',
         +((css9.match(/body\.bs-stream\.menu--always\.menu--open:not\(\.light--version\) \.wrap__left>\.scroll\{width:([\d.]+)em\}/) || [])[1] || 0) >= 22 &&
-        /\.wrap__left:before\{[^}]*rgba\(0,0,0,\.9\) 40%/.test(css9));
+        /\.wrap__left:before\{[^}]*rgba\(11,19,38,\.9\) 40%/.test(css9));
     t('#19: на экранах без шапки фон Lampa не просвечивает в полосе', /body\.bs-stream-nohead \.background\{opacity:0\}/.test(css9));
     t('#7: адрес битой картинки Lampa не показываем — заглушка', /\.bs-sh \.card__img-broken\{display:none\}/.test(css9) && /\.bs-img-fail \.bs-ph\{display:block\}/.test(css9));
     t('эпизоды #14: текущий сезон отмечен полоской акцента; кадр серии виден и в фокусе', /\.bs-se__season--on\{[^}]*box-shadow:inset/.test(css9) && /\.bs-se__ep\.focus \.bs-se__thumb\{/.test(css9));
@@ -6714,16 +6779,14 @@ async function serviceTests() {
     const S4 = s4.render(true), at4 = () => R4.focus.slice(-1)[0];
     const t4 = S4.querySelectorAll('.bs-ss__tile');
     R4.C.collectionFocus(t4[2]);
-    s4._type('дюна'); s.flush(); pend.splice(0).forEach(f => f());
+    s4._type('дюна'); s.flush1(); pend.splice(0).forEach(f => f()); s.flush();
     t('N4 поиск: перешли в плитки до результатов — после результатов фокус на плитке (не на клавише «а»)', has(at4(), 'bs-ss__tile') && at4() === S4.querySelectorAll('.bs-ss__tile')[2]);
-    R4.C.collectionFocus(S4.querySelector('.bs-ss__chip')); s4._type('2'); s.flush(); pend.splice(0).forEach(f => f());
-    t('N4 поиск: фокус был на «Во всех источниках» — остаётся на нём после новых результатов', has(at4(), 'bs-ss__chip'));
-    // QA 2.4.17 E: дописали запрос — «Во всех источниках» сразу с новым запросом (пока ищем, не со старым «о»)
-    s4._type(' дом'); s.flush();
-    const chipNow = S4.querySelector('.bs-ss__chip').textContent, chipEl = S4.querySelector('.bs-ss__chip');
-    pend.splice(0).forEach(f => f());
-    t('QA 2.4.17 E: пока ищем — «Во всех источниках Lampa» уже с новым запросом, фокус на нём остаётся',
-        chipNow === 'Во всех источниках Lampa: «дюна2 дом»' && has(at4(), 'bs-ss__chip') && !!chipEl);
+    // задача 10: фокус на вкладке — новый запрос не уводит его с вкладки; пока ищем — прежние плитки на месте
+    const tabEl = S4.querySelector('.bs-ss__tab[data-tab="all"]');
+    R4.C.collectionFocus(tabEl); s4._type('2'); s.flush1();
+    const kept = S4.querySelectorAll('.bs-ss__tile').length;
+    pend.splice(0).forEach(f => f()); s.flush();
+    t('N4 поиск: фокус на вкладке — остаётся на ней после новых результатов; пока ищем, прежние плитки не пропадают', at4() === tabEl && kept === 6 && !S4.querySelector('.bs-ss__chip'));
     const voiceB = S4.querySelector('.bs-ss__voice'), vText = () => voiceB.querySelector('span').textContent;
     s.$(voiceB).trigger('hover:enter');
     t('N5 голос: слушаем — на кнопке «Говорите…»', !!recog && recog.started && vText() === 'Говорите…');
@@ -6769,6 +6832,258 @@ async function serviceTests() {
         r.ctx.Lampa.ParentalControl = { enabled: () => true };
         const sp = new r.M._Search({}); sp.create();
         t('недавние: родительский контроль Lampa включён — не показываем', sp._recent().length === 0);
+    }
+    // Задача 10: поиск по всем источникам ядра, вкладки «Везде · Фильмы · Сериалы · Турецкие», память вкладки
+    {
+        const r = mkStream({ net, store: { bs_home_style: 'stream' } }); r.tick(); r.Y.start(); r.flush();
+        const M = r.M, mv = (id, o) => Object.assign({ id, title: 'Фильм ' + id, release_date: '2020-01-01', popularity: 10 }, o || {});
+        const tv = (id, o) => Object.assign({ id, name: 'Сериал ' + id, first_air_date: '2018-01-01', popularity: 10, poster_path: '/p.jpg' }, o || {});
+        const st = M._ssStore();
+        M._ssAdd(st, [{ type: 'movie', results: [mv(1, { popularity: 5 }), mv(2, { popularity: 50 })] }, { type: 'tv', results: [tv(3)] },
+            { type: 'person', results: [{ id: 9, name: 'Актёр', gender: 2, profile_path: '/a.jpg', known_for_department: 'Acting' }] }], 'TMDB');
+        t('поиск/слияние: один ответ — по популярности, актёры (ряд person) — мимо', st.list.map(e => e.c.id).join() === '2,3,1' && st.answered.join() === 'TMDB');
+        M._ssAdd(st, [{ type: 'movie', results: [Object.assign(mv(1), { source: 'cub' }), mv(4, { source: 'cub' })] }, { type: 'anime', results: [tv(5, { source: 'cub' })] }], 'CUB');
+        t('поиск/слияние: CUB — те же id TMDB не повторяются, новые — в конец; аниме — сериал по карточке',
+            st.list.map(e => e.c.id).join() === '2,3,1,4,5' && st.list[4].k === 'tv' && st.answered.join() === 'TMDB,CUB');
+        const kp = { title: 'Кинопоиск', onSelect() {} };
+        M._ssAdd(st, [{ type: 'movie', results: [{ id: 777, title: 'фильм  2!', release_date: '2020-05-05', source: 'kp' }, { id: 778, title: 'Фильм 2', release_date: '2011-01-01', source: 'kp' },
+            { id: 1, title: 'Другое', release_date: '1999-01-01', source: 'kp' }, { id: 779, title: 'Своё', source: 'kp' }, { id: 780, Title: 'Торрент', params: { createInstance() {} } }] }], 'Кинопоиск', kp);
+        t('поиск/слияние: другой источник — тот же фильм по названию и году (без регистра и знаков) не повторяется; другой год, свой id 1 и без года — новые',
+            st.list.slice(5).map(e => e.c.id).join() === '778,1,779' && st.list[5].s === kp && st.list[5].g === 'kp' && st.answered.join() === 'TMDB,CUB,Кинопоиск');
+        // ревью 1: группа — по источнику, а не по полю source карточки; карточки источника не меняем
+        const g1 = M._ssStore(), ai1 = { title: 'AI-ассистент', onSelect() {} }, bare = { id: 2, title: 'Без source', release_date: '2001-01-01' }, tm = { id: 5, title: 'TMDB без source', release_date: '2002-01-01' };
+        M._ssAdd(g1, [{ type: 'movie', results: [tm] }], 'TMDB', { title: 'TMDB' });
+        M._ssAdd(g1, [{ type: 'movie', results: [bare, { id: 5, title: 'Другой 5', release_date: '1990-01-01' }] }], 'AI-ассистент', ai1);
+        t('ревью 1: карточка без source от плагина/AI — своя группа «x:источник», а не TMDB (id 5 у AI — не повтор TMDB 5)',
+            g1.list.length === 3 && g1.list[1].g === 'x:AI-ассистент' && g1.list[1].sup === 'x' && g1.list[2].c.id === 5 && g1.list[0].g === 'tmdb' && g1.list[0].sup === 'tmdb');
+        t('ревью 1: карточки источника не меняются (source не дописан)', !('source' in tm) && !('source' in bare));
+        // ревью 3: победитель повтора не зависит от того, кто ответил первым — карточка TMDB встаёт на место чужой
+        const d3 = M._ssStore(), kp3 = { title: 'Кинопоиск', onSelect() {} };
+        M._ssAdd(d3, [{ type: 'movie', results: [{ id: 901, title: 'Дюна', release_date: '2021-09-01', source: 'kp' }, { id: 902, title: 'Своё КП', release_date: '2020-01-01', source: 'kp' }] }], 'Кинопоиск', kp3);
+        const was3 = d3.list[0];
+        M._ssAdd(d3, [{ type: 'movie', results: [{ id: 438631, title: 'Дюна', release_date: '2021-09-15' }, mv(3001)] }], 'TMDB', { title: 'TMDB' });
+        t('ревью 3: TMDB пришёл позже — его «Дюна» на месте «Дюны» Кинопоиска (та же позиция), без повтора',
+            d3.list.map(e => e.c.id).join() === '438631,902,3001' && d3.list[0].g === 'tmdb' && d3.list[0].prev === was3);
+        M._ssAdd(d3, [{ type: 'movie', results: [{ id: 903, title: 'Дюна', release_date: '2021-01-01', source: 'kp' }] }], 'Кинопоиск', kp3);
+        t('ревью 3: и снова от Кинопоиска — повтор, не добавлен', d3.list.length === 3);
+        const nothing = M._ssStore(); M._ssAdd(nothing, [], 'Пустой');
+        t('поиск/слияние: источник без результатов — не в строке «ответили»', nothing.answered.length === 0);
+        // вкладки
+        const tr = M._ssStore();
+        M._ssAdd(tr, [{ type: 'movie', results: [mv(10, { original_language: 'tr' })] }, { type: 'tv', results: [tv(11, { original_language: 'tr' }), tv(12, { origin_country: ['TR'] }), tv(13, { original_language: 'en' }), tv(14, { original_language: 'tr', poster_path: null }), tv(15, { original_language: 'tr', genre_ids: [10767] })] }], 'TMDB');
+        const ids = tab => M._ssFilter(tr.list, tab).map(e => e.c.id).join();
+        t('вкладки: «Везде» — всё, «Фильмы» — фильмы, «Сериалы» — сериалы', ids('all') === '10,11,12,13,14,15' && ids('movie') === '10' && ids('tv') === '11,12,13,14,15');
+        t('вкладки: «Турецкие» без модуля «Турецких сериалов» — турецкие сериалы (язык tr или страна TR), не фильмы', ids('tr') === '11,12,14,15');
+        r.ctx.BSTurk = { _keep: c => !!c.poster_path && (c.genre_ids || []).indexOf(10767) < 0 };
+        t('вкладки: «Турецкие» — с отбором «Турецких сериалов» (с обложкой, без ток-шоу)', ids('tr') === '11,12');
+        delete r.ctx.BSTurk;
+        const cat = M._ssStore();
+        M._ssAdd(cat, [{ type: 'movie', results: [mv(20, { genre_ids: [16], original_language: 'en' }), mv(21, { genre_ids: [16], original_language: 'ja' }), mv(22, { genres: [{ id: 16 }], original_language: 'ru' })] },
+            { type: 'tv', results: [tv(23, { original_language: 'ko' }), tv(24, { origin_country: ['CN'] }), tv(25, { original_language: 'ja', genre_ids: [16] }), tv(26, { original_language: 'th', genre_ids: [16, 18] }), tv(27, { original_language: 'en' })] }], 'TMDB');
+        M._ssAdd(cat, [{ type: 'movie', results: [mv(28, { source: 'kp' })] }], 'Кинопоиск', { title: 'Кинопоиск' });
+        const cids = tab => M._ssFilter(cat.list, tab).map(e => e.c.id).join();
+        t('выбор: «Мультфильмы» — жанр 16 (и объектом), не аниме', cids('cartoon') === '20,22,26');
+        t('выбор: «Аниме» — жанр 16 и Япония', cids('anime') === '21,25');
+        t('выбор: «Дорамы» — азиатские сериалы, без мультфильмов', cids('dorama') === '23,24');
+        t('выбор: источник — только его карточки', cids('src:Кинопоиск') === '28' && cids('src:TMDB').split(',').length === 8);
+        // память вкладки: последняя и у запроса (≤ 50, старые уходят)
+        t('вкладки: по умолчанию — «Везде»; мусор в памяти — тоже', M._tabLast() === 'all' && (r.store.bs_ss_tab = 'xx', M._tabLast() === 'all') && (r.store.bs_ss_tab = 'src:', M._tabLast() === 'all'));
+        t('выбор: новые id в памяти — раздел и источник', (r.store.bs_ss_tab = 'dorama', M._tabLast() === 'dorama') && (r.store.bs_ss_tab = 'src:Кинопоиск', M._tabLast() === 'src:Кинопоиск'));
+        r.store.bs_ss_tab = '';
+        r.store.bs_ss_tabs = JSON.stringify({ 'старое': 'tv' });
+        t('вкладки (ревью 8): старый вид памяти (объект) — не читаем, не падаем', M._tabFor('старое') === '');
+        M._tabRemember('  Гарри  Поттер ', 'movie'); M._tabRemember('дюна', 'tr'); M._tabRemember('я', 'tv');
+        t('вкладки: у запроса (без регистра и лишних пробелов), одна буква — не запоминается', M._tabFor('гарри поттер') === 'movie' && M._tabFor('Дюна') === 'tr' && M._tabFor('я') === '');
+        for (let k = 0; k < 60; k++) M._tabRemember('запрос ' + k, 'tv');
+        const map = JSON.parse(r.store.bs_ss_tabs);
+        t('вкладки: у запросов — не больше 50, старые уходят (массив пар, новые в конце)', Array.isArray(map) && map.length === 50 && !map.some(p => p[0] === 'гарри поттер') && map[49][0] === 'запрос 59' && map[49][1] === 'tv');
+        M._tabRemember('1917', 'movie'); M._tabRemember('дюна 2', 'tv');
+        t('вкладки (ревью 8): запрос из цифр («1917») не вытесняется раньше времени', M._tabFor('1917') === 'movie' && M._tabFor('дюна 2') === 'tv' && JSON.parse(r.store.bs_ss_tabs).length === 50);
+        r.ctx.Lampa.ParentalControl = { enabled: () => true };
+        M._tabRemember('секрет', 'movie');
+        t('вкладки (ревью 8): родительский контроль — вкладку запроса не запоминаем', M._tabFor('секрет') === '');
+        delete r.ctx.Lampa.ParentalControl;
+        // источники: discovery ядра + добавленные через Lampa.Search.addSource; торрент-парсер — мимо
+        const L = r.ctx.Lampa, added = [];
+        L.Search = { addSource: s => added.push(s), removeSource: s => added.splice(added.indexOf(s), 1) };
+        L.Api.availableDiscovery = () => [{ title: 'TMDB', search() {} }, { title: 'CUB', search() {} }];
+        const ai = { title: 'AI-ассистент', params: { lazy: true }, search() {} }, par = { title: 'Парсер', params: { lazy: true }, search() {} };
+        t('источники: обёртка Lampa.Search.addSource — родная функция зовётся', M._wrapSearch(L) === true && (L.Search.addSource(ai), L.Search.addSource(par), added.length === 2) && M._wrapSearch(L) === true);
+        t('источники: discovery ядра, потом добавленные; торрент-парсер — не фильмы, мимо', M._searchSources().map(s => s.title).join() === 'TMDB,CUB,AI-ассистент');
+        L.Search.removeSource(ai);
+        t('источники: removeSource — убран и у нас', M._searchSources().map(s => s.title).join() === 'TMDB,CUB' && added.length === 1);
+        // ревью 9: список добавленных — на самом Lampa.Search (второй запуск модуля видит те же источники)
+        L.Search.addSource(ai);
+        t('источники (ревью 9): список добавленных — на Lampa.Search.bsSources', Array.isArray(L.Search.bsSources) && L.Search.bsSources.indexOf(ai) >= 0);
+        const other = { title: 'Из прошлого запуска', search() {} };
+        (L.Search.bsSources || []).push(other);
+        t('источники (ревью 9): читаем с Lampa.Search, а не из замыкания модуля', M._searchSources().map(s => s.title).indexOf('Из прошлого запуска') >= 0);
+        // ревью 6: детский профиль — только CUB (как ядро: permit.child)
+        L.Api.sources = { cub: { discovery: () => ({ title: 'CUB', search() {} }) } };
+        L.Account = { Permit: { child: true } };
+        t('источники (ревью 6): детский профиль — только CUB', M._searchSources().map(s => s.title).join() === 'CUB');
+        delete L.Account;
+    }
+    // Задача 10: экран — источники по мере ответа (новое в конец, фокус на месте), молчащий не держит, вкладки, onSelect
+    {
+        const R7 = rec(), calls7 = [], late = [];
+        let disc7 = 0, cancel7 = 0, throw7 = false;
+        const x = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: R7.C, Search: {}, Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {},
+            availableDiscovery: () => (disc7++, [
+                { title: 'TMDB', search: (p, cb) => { calls7.push('tmdb:' + p.query); cb([{ type: 'movie', results: many(1000, 5) }, { type: 'tv', results: many(1100, 4).map(c => Object.assign(c, { title: undefined, name: 'Сериал ' + c.id, original_language: c.id % 2 ? 'tr' : 'en' })) }]); } },
+                { title: 'Медленный', search: (p, cb) => { late.push(() => cb([{ type: 'movie', results: [card(1200, { source: 'slow' }), card(1201, { source: 'slow' })] }])); } },
+                { title: 'Молчун', search: () => {}, onCancel: () => cancel7++ },
+                { title: 'Плагин', search: (p, cb) => late.push(() => cb([{ type: 'movie', results: [card(1300, { source: 'plug', title: 'Плагин 1' })] }])), onSelect: (pr, close) => { if (throw7) throw new Error('x'); calls7.push('line:' + (pr.line && typeof pr.line.toggle === 'function' && pr.line.render(true) && !pr.line.render(true).parentNode ? 'L' : '-')); calls7.push('sel:' + pr.element.id + ':' + pr.query); close(); } },
+                { title: 'AI', params: { lazy: true }, search: (p, cb) => { calls7.push('ai:' + p.query); cb([]); } }]) } } });
+        x.tick(); x.Y.start(); x.flush();
+        const obj = {}, sc = new x.M._Search(obj);
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: sc } });
+        sc.create(); x.body.appendChild(sc.render(true)); sc.start(); x.flush();
+        const SC = sc.render(true), tl = () => SC.querySelectorAll('.bs-ss__tile'), at7 = () => R7.focus.slice(-1)[0];
+        const selS = []; x.ctx.Lampa.Select = { show: o => selS.push(o) };
+        t('выбор: над результатами — одна кнопка «Везде ▾» (не ряд вкладок)',
+            SC.querySelectorAll('.bs-ss__tab').length === 1 && SC.querySelector('.bs-ss__tab--on').getAttribute('data-tab') === 'all' && /^Везде\s*▾$/.test(SC.querySelector('.bs-ss__tab').textContent) && !SC.querySelector('.bs-ss__chip'));
+        sc._type('дюна'); x.flush1();
+        t('поиск: запрос — каждому источнику (encodeURIComponent, как ядро), «ленивый» AI — пока нет', calls7.slice(-1)[0] === 'tmdb:' + encodeURIComponent('дюна') && !calls7.some(c => /^ai:/.test(c)));
+        const first = tl().slice(), srcTxt = SC.querySelector('.bs-ss__src').textContent;
+        t('поиск: ответил TMDB — его 9 плиток сразу, под заголовком «TMDB · ищем ещё…»', first.length === 9 && /^TMDB · ищем ещё/.test(srcTxt));
+        R7.C.collectionFocus(first[4]);
+        const nf7 = R7.focus.length, ns7 = R7.sets.length;
+        late.splice(0).forEach(f => f());
+        t('поиск: ответили медленные — дописаны в конец, прежние плитки те же, фокус на месте', tl().length === 12 && first.every((e, i) => tl()[i] === e) && at7() === first[4] &&
+            SC.querySelector('.bs-ss__src').textContent === 'TMDB · Медленный · Плагин · ищем ещё…');
+        t('поиск (ревью 12): ответ источника при той же плитке в фокусе — без collectionSet/collectionFocus (hover:focus не стреляет)', R7.focus.length === nf7 && R7.sets.length === ns7);
+        x.flush();
+        t('поиск: молчун не ответил за срок — больше не ждём («Лучшие результаты», без «ищем ещё»)', SC.querySelector('.bs-ss__src').textContent === 'TMDB · Медленный · Плагин' && /Лучшие/.test(SC.querySelector('.bs-ss__title').textContent));
+        t('поиск (ревью 2): 2 с на результатах — запрос в недавних, но «ленивый» AI сам не спрошен', !calls7.some(c => /^ai:/.test(c)) && x.M._recentList()[0] === 'дюна' && x.M._tabFor('дюна') === 'all');
+        t('поиск (ревью 5): источники собраны раз на экран (availableDiscovery пишет в консоль)', disc7 === 1);
+        const ai7 = sc._ai();
+        t('поиск (ревью 2): в конце результатов — «Спросить AI-ассистента»', !!ai7 && /Спросить AI-ассистента/.test(ai7.textContent) && SC.querySelector('.bs-ss__grid').lastChild === ai7);
+        R7.C.collectionFocus(ai7); x.$(ai7).trigger('hover:enter'); x.flush();
+        t('поиск (ревью 2): ОК на «Спросить AI-ассистента» — AI спрошен, пункт убран, фокус на последней плитке', calls7.filter(c => c === 'ai:' + encodeURIComponent('дюна')).length === 1 && !sc._ai() && at7() === tl()[tl().length - 1]);
+        const pb = SC.querySelector('.bs-ss__tab');
+        t('выбор: на кнопке — выбранное и сколько найдено («Везде · 12 ▾»)', pb.textContent.replace(/\s+/g, ' ') === 'Везде· 12▾' || /^Везде\s*· 12\s*▾$/.test(pb.textContent));
+        R7.C.collectionFocus(pb); x.$(pb).trigger('hover:enter');
+        const L1 = selS.slice(-1)[0], ti = L1 ? L1.items.map(i => i.separator ? '|' + i.title : i.title) : [];
+        t('выбор: ОК — список: разделы с числом, потом «Источники» — кто ответил, с числом; выбрано «Везде»', !!L1 &&
+            ti.join() === 'Везде · 12,Фильмы · 8,Сериалы · 4,Мультфильмы · 0,Аниме · 0,Дорамы · 0,Турецкие · 2,|Источники,TMDB · 9,Медленный · 2,Плагин · 1' &&
+            L1.items[0].selected && L1.items.filter(i => i.selected).length === 1);
+        L1.onBack();
+        t('выбор: Назад — список закрыт, фокус на кнопке', R7.toggles.slice(-1)[0] === 'content' && at7() === pb && sc._tab() === 'all');
+        x.$(pb).trigger('hover:enter');
+        const L2 = selS.slice(-1)[0];
+        L2.onSelect(L2.items[2]); x.flush();
+        t('выбор: «Сериалы» — только сериалы, запрос тот же, фокус на кнопке', tl().length === 4 && tl().every(e => e.getAttribute('data-kind') === 'tv') && sc._query() === 'дюна' && at7() === pb && /^Сериалы\s*· 4\s*▾$/.test(pb.textContent));
+        t('выбор: запомнился последний и у принятого запроса', x.store.bs_ss_tab === 'tv' && x.M._tabFor('дюна') === 'tv');
+        R7.adds.content.down();
+        t('выбор: вниз — первая плитка; вверх с первого ряда — снова кнопка', at7() === tl()[0] && (R7.adds.content.up(), at7() === pb));
+        const nf = R7.focus.length; R7.adds.content.right();
+        t('выбор: вправо с кнопки — ничего', R7.focus.length === nf && at7() === pb);
+        x.$(pb).trigger('hover:enter');
+        const L3 = selS.slice(-1)[0];
+        L3.onSelect(L3.items.find(i => i.v === 'src:Медленный')); x.flush();
+        t('выбор: источник «Медленный» — только его карточки; память — src:Медленный', tl().length === 2 && /Медленный/.test(pb.textContent) && x.M._tabFor('дюна') === 'src:Медленный');
+        x.$(pb).trigger('hover:enter');
+        const L4 = selS.slice(-1)[0];
+        L4.onSelect(L4.items.find(i => i.v === 'tr')); x.flush();
+        t('выбор: «Турецкие» — только турецкие сериалы', sc._tab() === 'tr' && tl().length === 2 && tl().every(e => e.getAttribute('data-kind') === 'tv'));
+        R7.adds.content.left();
+        t('выбор: влево с кнопки — на клавиатуру', has(at7(), 'bs-ss__key'));
+        x.$(pb).trigger('hover:enter');
+        const L5 = selS.slice(-1)[0];
+        L5.onSelect(L5.items[0]); x.flush();
+        // ОК: плитка плагина — его onSelect (close ничего не делает), TMDB — карточка; запрос, вкладка и плитка — в object
+        const plug = tl().find(e => /Плагин 1/.test(e.textContent));
+        let line7 = null;
+        x.$(plug).trigger('hover:enter');
+        t('ОК на плитке плагина — его onSelect (с запросом), не карточка TMDB', calls7.slice(-1)[0] === 'sel:1300:дюна' && !x.calls.push.some(o => o.component === 'full') && obj.bs_q === 'дюна' && obj.bs_tab === 'all' && obj.bs_idx === 11 && obj.bs_key === 'plug:movie:1300');
+        const tm7 = tl()[1], tmE = sc._shown()[1];
+        x.$(tm7).trigger('hover:enter');
+        const full7 = x.calls.push.slice(-1)[0];
+        t('ОК на плитке TMDB — карточка, как раньше', full7.component === 'full' && obj.bs_idx === 1);
+        t('ревью 1: карточке TMDB source дописан у копии, карточка источника не тронута', full7.card.source === 'tmdb' && full7.card !== tmE.c && !('source' in tmE.c) && full7.card.id === tmE.c.id);
+        t('ревью 7: onSelect получил заглушку line (toggle, render — отдельный элемент), а не null', calls7.indexOf('line:L') >= 0);
+        const noty7 = [], pushes7 = x.calls.push.length;
+        x.ctx.Lampa.Noty = { show: m => noty7.push(m) };
+        throw7 = true;
+        x.$(plug).trigger('hover:enter');
+        throw7 = false;
+        t('ревью 7: onSelect источника упал — короткая подсказка, карточку TMDB не открываем', noty7.length === 1 && x.calls.push.length === pushes7);
+        // ядро создало экран заново (после карточки) — тот же запрос, вкладка и плитка
+        delete obj.bs_key; obj.bs_tab = 'movie'; obj.bs_idx = 3;
+        const again = new x.M._Search(obj);
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: again } });
+        again.create(); x.body.appendChild(again.render(true)); again.start(); R7.adds.content.toggle(); x.flush1(); late.splice(0).forEach(f => f()); x.flush();
+        t('Назад: экран создан заново — тот же запрос, вкладка «Фильмы» и 4-я плитка в фокусе', again._query() === 'дюна' && again._tab() === 'movie' &&
+            R7.focus.slice(-1)[0] === again.render(true).querySelectorAll('.bs-ss__tile')[3]);
+        // ревью 4: по ключу плитки — медленные ответили в другом порядке, фокус всё равно на «Плагин 1»
+        const ob4 = { bs_q: 'дюна', bs_tab: 'all', bs_key: 'plug:movie:1300', bs_idx: 11 }, b4 = new x.M._Search(ob4);
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: b4 } });
+        b4.create(); x.body.appendChild(b4.render(true)); b4.start(); R7.adds.content.toggle(); late.splice(0).reverse().forEach(f => f());
+        const f4 = R7.focus.slice(-1)[0];
+        t('Назад (ревью 4): плитка — по ключу, а не по номеру (источники ответили в другом порядке)', !!f4 && /Плагин 1/.test(f4.textContent || ''));
+        x.flush();
+        // ревью 4: первое нажатие человека — восстановление отменено (фокус не прыгает, когда придёт ответ)
+        const ob5 = { bs_q: 'дюна', bs_tab: 'all', bs_key: 'plug:movie:1300', bs_idx: 11 }, b5 = new x.M._Search(ob5);
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: b5 } });
+        b5.create(); x.body.appendChild(b5.render(true)); b5.start(); R7.adds.content.toggle();
+        R7.adds.content.down();
+        const f5 = R7.focus.slice(-1)[0];
+        late.splice(0).forEach(f => f()); x.flush();
+        t('Назад (ревью 4): человек нажал кнопку — плитка из памяти больше не перехватывает фокус', R7.focus.slice(-1)[0] === f5 && !/Плагин 1/.test(f5.textContent || ''));
+        // ревью 4: и для пустого запроса («Популярное сегодня»)
+        const ob6 = {}, b6 = new x.M._Search(ob6);
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: b6 } });
+        b6.create(); x.body.appendChild(b6.render(true)); b6.start(); R7.adds.content.toggle(); x.flush();
+        const pt6 = b6.render(true).querySelectorAll('.bs-ss__tile');
+        if (pt6.length >= 3) x.$(pt6[2]).trigger('hover:enter');
+        const b7 = new x.M._Search(ob6);
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: b7 } });
+        b7.create(); x.body.appendChild(b7.render(true)); b7.start(); R7.adds.content.toggle(); x.flush();
+        t('Назад (ревью 4): пустой запрос — тоже на ту же плитку «Популярного»', pt6.length >= 3 && !!ob6.bs_key && R7.focus.slice(-1)[0] === b7.render(true).querySelectorAll('.bs-ss__tile')[2]);
+        // ревью 5 + 11: новый запрос — прежние плитки не нажимаются до ответа; прежним источникам — onCancel; уход — тоже
+        const sc8 = new x.M._Search({});
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: sc8 } });
+        sc8.create(); x.body.appendChild(sc8.render(true)); sc8.start(); x.flush();
+        sc8._type('дюна'); x.flush1(); late.splice(0);
+        const c8 = cancel7, t8 = sc8.render(true).querySelectorAll('.bs-ss__tile')[0], pushes8 = x.calls.push.length;
+        R7.C.collectionFocus(sc8._ai());          // был на «Спросить AI-ассистента» прежнего запроса, потом — на клавиатуре
+        R7.C.collectionFocus(sc8.render(true).querySelector('.bs-ss__keys .bs-ss__key'));
+        sc8._type('м');
+        t('ревью 11: набран новый запрос — прежние плитки тусклые', sc8._stale() && /bs-ss--stale/.test(sc8.render(true).className));
+        x.$(t8).trigger('hover:enter');
+        t('ревью 11: ОК на прежней плитке до ответа нового запроса — ничего не открыто', x.calls.push.length === pushes8);
+        x.flush1();
+        t('ревью 5: новый запрос — молчащему источнику прежнего onCancel', cancel7 === c8 + 1);
+        t('ревью 11: пришёл ответ — плитки снова обычные', !sc8._stale());
+        const k8 = sc8.render(true).querySelector('.bs-ss__krow').querySelectorAll('.bs-ss__key').slice(-1)[0];
+        R7.C.collectionFocus(k8); R7.adds.content.right();
+        t('поиск: новый запрос — вправо с клавиатуры на первую плитку, а не на «Спросить AI» прежнего', R7.focus.slice(-1)[0] === sc8.render(true).querySelectorAll('.bs-ss__tile')[0]);
+        const c9 = cancel7;
+        sc8.destroy();
+        t('ревью 5: ушли с экрана — молчащему источнику onCancel', cancel7 === c9 + 1);
+        // «Турецкие сериалы» → «Поиск»: открыт с bs_tab 'tr'
+        const trS = new x.M._Search({ bs_tab: 'tr' }); trS.create();
+        t('вкладки: открыт с bs_tab: tr — выбрана «Турецкие»', trS._tab() === 'tr' && trS.render(true).querySelector('.bs-ss__tab--on').getAttribute('data-tab') === 'tr');
+        // недавний запрос — со своей вкладкой
+        x.M._tabRemember('матрица', 'movie'); x.M._recentAdd('матрица');
+        const rs = new x.M._Search({ bs_tab: 'all' });
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: rs } });
+        rs.create(); x.body.appendChild(rs.render(true)); rs.start(); x.flush();
+        const rq = rs.render(true).querySelectorAll('.bs-ss__rq').find(b => b.textContent === 'матрица');
+        x.$(rq).trigger('hover:enter');
+        t('недавние: ОК на запросе — его вкладка («Фильмы») и поиск', rs._query() === 'матрица' && rs._tab() === 'movie');
+        t('недавние (тестировщик T6): пришли результаты — фокус на первой плитке, а не на «й»', R7.focus.slice(-1)[0] === rs.render(true).querySelectorAll('.bs-ss__tile')[0]);
+        t('недавние (ревью 2): недавний запрос — «ленивый» AI спрошен сразу', calls7.indexOf('ai:' + encodeURIComponent('матрица')) >= 0);
+        // ревью 8: «Очистить историю» — и вкладки запросов
+        x.store.bs_ss_tabs = JSON.stringify([['матрица', 'movie']]);
+        rs._type('');
+        const rc = new x.M._Search({});
+        x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_search', activity: { component: rc } });
+        rc.create(); x.body.appendChild(rc.render(true)); rc.start(); x.flush();
+        const clr = rc.render(true).querySelectorAll('.bs-ss__rq').find(b => /Очистить историю/.test(b.textContent));
+        x.$(clr).trigger('hover:enter');
+        t('недавние (ревью 8): «Очистить историю» очищает и вкладки запросов', x.M._tabFor('матрица') === '' && x.M._recentList().length === 0);
     }
     while (s4._query()) s.$(wide4[1]).trigger('hover:enter');
     const qIn = S4.querySelector('.bs-ss__qt');
@@ -7066,7 +7381,7 @@ async function serviceTests() {
         const accOf = st => { const x = mkStream({ net, store: st }); x.tick(); x.M.start(); x.Y.start();
             return { acc: !!x.calls.settings.find(p => p.param && p.param.name === 'bs_stream_accent'), styles: Object.keys((x.calls.settings.find(p => p.param && p.param.name === 'bs_home_style') || { param: { values: {} } }).param.values).join() }; };
         const a1 = accOf({}), a2 = accOf({ bs_beta: 'true' }), a3 = accOf({ bs_home_style: 'stream' });
-        t('ревью #14: обычный ТВ — «Цвета акцента «Стрима»» нет', !a1.acc && a1.styles === 'lampa,kinozal,podborki,vitrina');
+        t('выбор вида: обычный ТВ (без bs_beta) — «Стрим» в списке стилей и «Цвет акцента «Стрима»» есть', a1.acc && a1.styles === 'lampa,kinozal,podborki,vitrina,stream');
         t('ревью #14: ТВ «новые версии первым» — есть', a2.acc);
         t('ревью #14: «Стрим» выбран, а bs_beta уже выключен — стиль остаётся в списке (не сбрасываем), акцент есть', a3.acc && a3.styles === 'lampa,kinozal,podborki,vitrina,stream');
     }
@@ -7140,7 +7455,7 @@ async function serviceTests() {
         x.$(tiles[1]).trigger('hover:enter');
         const op = x.calls.push.slice(-1)[0] || {};
         t('карточка: ОК на «Похожем» — открывает ту карточку', op.component === 'full' && op.id === 801);
-        t('карточка: качество с карточки Lampa — «4K»', /4K/.test(fp2.body.querySelector('.bs-sf__meta').textContent) && !/WEB-DL/.test(fp2.body.querySelector('.bs-sf__meta').textContent));
+        t('карточка: качество с карточки Lampa — «4K» плашкой над названием (design2)', /4K/.test(fp2.body.querySelector('.bs-sf__tags').textContent) && !/WEB-DL/.test(fp2.body.querySelector('.bs-sf__tags').textContent) && !/4K/.test(fp2.body.querySelector('.bs-sf__meta').textContent));
         // QA7 #1: ряды Lampa ниже первого экрана в кадрах 16:9 вышли огромными (939×526 при 1920) — оставляем постеры Lampa:
         // те же фильмы уже в «Похожем» первого экрана
         t('QA7 #1: ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa, не кадры', !rec.bs_wide && !sim.bs_wide && rec.results.every(c => !(c.params && c.params.style)));
@@ -7154,11 +7469,12 @@ async function serviceTests() {
         t('ревью карточки #1: чужая главная кнопка (button--priority) — своя подпись видна, не «Смотреть»',
             !/button--priority:after\{content:"Смотреть"/.test(cssF) && !/button--priority>span\{display:none\}/.test(cssF) &&
             /\.full-start__button\.button--priority:not\(\.bs-watch\)>span\{display:inline/.test(cssF));
-        t('карточка: кнопки 52 px при 1280×720 (2,95em × 1,15em), первый экран на всю высоту, «Похожее» прижато к низу',
-            /\.bs-sf \.full-start__button,\.bs-sf-btn\{[^}]*height:2\.95em[^}]*font-size:1\.15em/.test(cssF) && /\.bs-sf \.full-start-new\{[^}]*min-height:44em;min-height:-webkit-calc\(100vh/.test(cssF) &&
-            /\.bs-sf__sim\{position:absolute;[^}]*bottom:/.test(cssF));
-        t('карточка: затемнение слева плотное (#000 → .92 на 35%), снизу — чёрное под «Похожим»', /\.bs-sf:after\{[^}]*linear-gradient\(90deg,#000 0%,rgba\(0,0,0,\.92\) 35%/.test(cssF) &&
-            /\.bs-sf:after\{[^}]*linear-gradient\(0deg,#000 0%,rgba\(0,0,0,\.92\) 22%/.test(cssF));
+        // владелец 2026-12-03 (фото с ТВ): пустая полоса между кнопками и «Похожим» — блок прижат к низу целиком, «Похожее» в потоке
+        t('карточка: кнопки 84 px при 1920 / 56 при 1280 (2,95em × 1,25em, design2), первый экран на всю высоту, сведения+кнопки+«Похожее» одним блоком у низа',
+            /\.bs-sf \.full-start__button,\.bs-sf-btn\{[^}]*height:2\.95em[^}]*font-size:1\.25em/.test(cssF) && /\.bs-sf \.full-start-new\{[^}]*min-height:44em;min-height:-webkit-calc\(100vh/.test(cssF) &&
+            /\.bs-sf \.full-start-new\{[^}]*justify-content:flex-end/.test(cssF) && /\.bs-sf__sim\{position:relative;/.test(cssF) && !/\.bs-sf__sim\{[^}]*bottom:/.test(cssF));
+        t('карточка: затемнение слева плотное (ночь #0B1326 → .92 на 35%), снизу — ночь под «Похожим»', /\.bs-sf:after\{[^}]*linear-gradient\(90deg,#0B1326 0%,rgba\(11,19,38,\.92\) 35%/.test(cssF) &&
+            /\.bs-sf:after\{[^}]*linear-gradient\(0deg,#0B1326 0%,rgba\(11,19,38,\.92\) 22%/.test(cssF));
         // ревью #2: высокий первый экран (длинное название, кнопки в два ряда при 1280×720) — «Похожее» ниже края экрана:
         // фокус на плитке прокручивает карточку ядра ровно настолько, чтобы ряд был виден
         {
@@ -7168,7 +7484,12 @@ async function serviceTests() {
             const box4 = fp4.body.querySelector('.bs-sf__sim'), t4 = fp4.body.querySelectorAll('.bs-sf__tile')[0];
             box4.getBoundingClientRect = () => ({ top: 700, bottom: 900 });
             x.$(t4).trigger('hover:focus');
-            t('ревью карточки #2: «Похожее» ниже края экрана — фокус на плитке прокручивает карточку (Scroll.shift)', shifts.length === 1 && Math.round(shifts[0]) === 188);
+            t('ревью карточки #2: «Похожее» ниже края экрана — фокус на плитке прокручивает карточку (Scroll.shift)', shifts.length === 1 && Math.round(shifts[0]) === 216);
+            // тестер 2026-12-03: при 1920 кольцо фокуса на y=1057 — ниже безопасной зоны 95% (1026): ряд поднимается до неё
+            x.ctx.innerHeight = 1080; shifts.length = 0;
+            box4.getBoundingClientRect = () => ({ top: 860, bottom: 1066 });
+            x.$(fp4.body.querySelectorAll('.bs-sf__tile')[1]).trigger('hover:focus');
+            t('карточка: «Похожее» у нижнего края (1920) — ряд целиком в безопасной зоне 95% (сдвиг до 1026 px)', shifts.length === 1 && Math.round(shifts[0]) === 40);
         }
         x.M.disable();
         t('карточка: выключили «Стрим» — «Похожего» нет', !fp2.body.querySelector('.bs-sf__sim') && !has(fp2.body, 'bs-sf'));
@@ -8023,16 +8344,28 @@ async function serviceTests() {
         K._query({}, D).indexOf('discover/tv?') === 0 && q.with_original_language === 'tr' && q.without_genres === '16,10763,10764,10767' &&
         q.sort_by === 'popularity.desc' && q['vote_count.gte'] === '5' && !q.page && !q.with_status && !q['first_air_date.gte']);
     q = qs(K._query({ year: '2019', genre: 18, status: 'on', sort: 'pop' }, D));
-    t('турецкие: год 2019 + драма + выходят', q['first_air_date.gte'] === '2019-01-01' && q['first_air_date.lte'] === '2019-12-31' && q.with_genres === '18' && q.with_status === '0');
+    t('турецкие: год 2019 + драма + выходят — год по датам серий (шли в 2019-м), не по премьере', q['air_date.gte'] === '2019-01-01' && q['air_date.lte'] === '2019-12-31' &&
+        !q['first_air_date.gte'] && !q['first_air_date.lte'] && !q.first_air_date_year && q.with_genres === '18' && q.with_status === '0');
+    // владелец, 2026-12-03: «Год: 2026» + «Исторические» — «Ничего не нашлось»: год искали по дате премьеры, а идущие с прошлых лет терялись
+    q = qs(K._query({ year: '2026', genre: 10768, sort: 'pop' }, D));
+    t('турецкие: «Год: 2026» + «Исторические» — сериалы, у которых в 2026-м выходили серии (начатые раньше тоже)',
+        q['air_date.gte'] === '2026-01-01' && q['air_date.lte'] === '2026-12-31' && !q['first_air_date.gte'] && !q['first_air_date.lte'] && q.with_genres === '10768');
+    q = qs(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D, status: 'on' }, D));
+    t('турецкие: год поверх ряда с датами серий — границы года, каждый параметр один раз', once(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D }, D)) &&
+        q['air_date.gte'] === '2019-01-01' && q['air_date.lte'] === '2019-12-31');
+    q = qs(K._query({ year: 'old', airFrom: '2026-11-25' }, D));
+    t('турецкие: «1990-е и раньше» поверх ряда с датами серий — нижняя граница ряда не остаётся', !('air_date.gte' in q) && q['air_date.lte'] === '1999-12-31');
     q = qs(K._query({ year: '2000s', status: 'ended', sort: 'top', page: 3 }, D));
-    t('турецкие: «2000-е», завершённые, по оценке (≥50 оценок), страница 3', q['first_air_date.gte'] === '2000-01-01' && q['first_air_date.lte'] === '2009-12-31' &&
+    t('турецкие: «2000-е», завершённые, по оценке (≥50 оценок), страница 3', q['air_date.gte'] === '2000-01-01' && q['air_date.lte'] === '2009-12-31' && !q['first_air_date.gte'] &&
         q.with_status === '3%7C4' && q.sort_by === 'vote_average.desc' && q['vote_count.gte'] === '50' && q.page === '3');
     q = qs(K._query({ year: 'old' }, D));
-    t('турецкие: «1990-е и раньше» — только верхняя граница', !q['first_air_date.gte'] && q['first_air_date.lte'] === '1999-12-31');
+    t('турецкие: «1990-е и раньше» — только верхняя граница', !q['air_date.gte'] && q['air_date.lte'] === '1999-12-31' && !q['first_air_date.lte']);
     q = qs(K._query({ sort: 'new' }, D));
     t('турецкие: «Новые» — только уже вышедшие (до сегодня)', q.sort_by === 'first_air_date.desc' && q['first_air_date.lte'] === D);
     q = qs(K._query({ sort: 'new', year: '2030' }, D));
-    t('турецкие: «Новые» в будущем году — граница не позже сегодня', q['first_air_date.lte'] === D);
+    t('турецкие: «Новые» в будущем году — премьера не позже сегодня, серии — в том году', q['first_air_date.lte'] === D && q['air_date.gte'] === '2030-01-01' && q['air_date.lte'] === '2030-12-31');
+    q = qs(K._query({ sort: 'new', year: '2019' }, D));
+    t('турецкие: «Новые» + год — шли в этом году, сверху начатые позже, анонсов нет', q.sort_by === 'first_air_date.desc' && q['air_date.gte'] === '2019-01-01' && q['first_air_date.lte'] === D);
     q = qs(K._query({ genre: 16, sort: 'bogus', status: 'x', vc: 0 }, D));
     t('турецкие: мультфильмы жанром не включить; неизвестные сортировка и статус — по умолчанию; vc 0 — без оценок',
         !q.with_genres && q.sort_by === 'popularity.desc' && !q.with_status && !('vote_count.gte' in q));
@@ -8147,6 +8480,394 @@ async function serviceTests() {
     TN.w.Lampa = TN.ctx.Lampa = {};
     TN.M.start();
     t('турецкие: нет API ядра — не готов, меню откроет прежний список', !TN.M.ready());
+}
+/* ---- задача 12: главная кнопка сериала «Стрима» — план (BSContinue.plan) и откуда играло ---- */
+{
+    const C = load('bscontinue.js', 'BSContinue'), M = C.M;
+    const tv = { id: 77, name: 'Разведка', original_name: 'Scout', first_air_date: '2019-01-01',
+        seasons: [{ season_number: 0, episode_count: 3 }, { season_number: 1, episode_count: 8 }, { season_number: 2, episode_count: 10 }] };
+    t('план: не сериал — null', M.plan({ id: 5, title: 'Фильм', original_title: 'F' }) === null);
+    t('план: не смотрели — 1 сезон, 1 серия', JSON.stringify(M.plan(tv)) === '{"mode":"new","s":1,"e":1}');
+    M._record(tv, 1, 3, 600, 2820, 1000, { src: 'z01', voice: 'LostFilm', q: '1080p' });
+    let p = M.plan(tv);
+    t('план: начатая серия — продолжить с места, остаток и доля', p.mode === 'cont' && p.s === 1 && p.e === 3 && p.left === 2220 && p.pct === 21);
+    t('план: откуда играло — источник, озвучка, качество', p.src === 'z01' && p.voice === 'LostFilm' && p.q === '1080p');
+    M._record(tv, 1, 3, 1200, 2820, 2000);
+    t('план: новая запись без сведений об источнике — прежние остаются', M.plan(tv).src === 'z01' && M.plan(tv).pos === 1200);
+    M._record(tv, 1, 3, 2800, 2820, 3000);
+    p = M.plan(tv);
+    t('план: серия досмотрена — следующая', p.mode === 'next' && p.s === 1 && p.e === 4);
+    M._record(tv, 1, 8, 2800, 2820, 4000);
+    p = M.plan(tv);
+    t('план: последняя серия сезона — 1-я следующего сезона', p.mode === 'next' && p.s === 2 && p.e === 1);
+    t('план: сезонов в карточке нет — просто следующая серия', JSON.stringify(M._nextEp({ id: 1 }, 3, 9)) === '{"s":3,"e":10}');
+    t('план: последний сезон досмотрен — серия +1 (источник скажет, есть ли она)', JSON.stringify(M._nextEp(tv, 2, 10)) === '{"s":2,"e":11}');
+    // Lampa (CUB, другое устройство) свежее и досмотрела — следующая
+    M._record(tv, 2, 4, 600, 2400, 5000);
+    C.ctx.Lampa = C.w.Lampa = { Timeline: { view: () => ({ time: 2350, percent: 98, duration: 2400, updated: 9000 }) }, Utils: { hash: s => String(s) } };
+    p = M.plan(tv);
+    t('план: в Lampa серия досмотрена позже нашей записи — следующая', p.mode === 'next' && p.s === 2 && p.e === 5);
+    C.ctx.Lampa.Timeline.view = () => ({ time: 1800, percent: 75, duration: 2400, updated: 9000 });
+    p = M.plan(tv);
+    t('план: в Lampa место свежее — продолжить с него', p.mode === 'cont' && p.pos === 1800 && p.left === 600);
+    const meta = M._playMeta({ url: 'u2', quality: { '720p': 'u1', '1080p': { url: 'u2' }, 'Авто': 'u2' } }, { comp: { getChoice: () => ({ voice_name: 'HDRezka Studio' }) } });
+    t('откуда играет: качество — метка играющего адреса, озвучка — выбор плагина', meta.q === '1080p' && meta.voice === 'HDRezka Studio');
+}
+/* ---- задача 12: bssources.js — серию выбрал «Стрим»: заставка и «не вышло» — в «Все серии» ---- */
+{
+    const X = load('bssources.js', 'BSSources'), M = X.M;
+    const tv = { id: 31, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
+    t('источники: сериал без просмотра — без заставки (как раньше)', !M.veilWanted(tv));
+    X.w.BSStream = X.ctx.BSStream = { wantsEpisode: id => id === 31 };
+    t('источники: серию выбрал «Стрим» — заставка (экран плагина не виден)', M.veilWanted(tv) && M._streamEp(tv) && !M._streamEp({ id: 32 }));
+    t('источники: «не вышло» без заставки «Стрима» — не наше', M._streamFail('x') === false);
+    const info = M.sourcesInfo([]);
+    t('источники для экрана «Источник»: Z01 первым, Skaz — нужен вход', info[0].key === 'z01' && info.some(s => s.key === 'skaz' && s.skazLogin) && info.every(s => !s.loaded));
+}
+/* ---- задача 12: экран «Источник» — строки только из известного (без выдумок) ---- */
+{
+    const X = load('bsstream.js', 'BSStream'), R = X.M._sourceRows;
+    const info = [{ key: 'z01', name: 'Z01', on: true, loaded: true, denied: false }, { key: 'online_mod', name: 'Online Mod', on: true, loaded: true, denied: true },
+        { key: 'lordfilm', name: 'Lordfilm', on: true, loaded: false }, { key: 'showy', name: 'Showy', on: false, loaded: false }, { key: 'skaz', name: 'Skaz', on: true, loaded: true, skazLogin: true }];
+    let r = R(info, { mode: 'cont', src: 'z01', voice: 'LostFilm' }, '');
+    t('источник: где смотрели — отмечен и «здесь смотрели»', r[0].cur && r[0].here && r[0].ok && r.filter(x => x.cur).length === 1);
+    t('источник: недоступные — причина словами', r[1].why === 'нет доступа' && r[2].why === 'не загрузился' && r[3].why === 'выключен в настройках' && r[4].why === 'нужен вход в Skaz TV' && !r[4].ok);
+    r = R(info, { mode: 'cont', src: 'z01' }, 'lordfilm');
+    t('источник: выбранный человеком — отмечен он', r[2].cur && !r[0].cur);
+    r = R(info, { mode: 'new', s: 1, e: 1 }, '');
+    t('источник: ничего не знаем — ничего не отмечено (подберём сам)', r.every(x => !x.cur && !x.here));
+    t('источник: в строках нет качества и числа озвучек (их не знаем)', r.every(x => !('q' in x) && !('voices' in x)));
+}
+/* ---- ревью stream-card-compact (2026-12-03): план сериала, источник, перебор источников, вкладки сервисов ---- */
+{
+    const tv = (id, o) => Object.assign({ id, name: 'Разведка', original_name: 'Scout', first_air_date: '2019-01-01',
+        seasons: [{ season_number: 0, episode_count: 3 }, { season_number: 1, episode_count: 8 }, { season_number: 2, episode_count: 10 }] }, o || {});
+    // 1. план несёт время записи (at): источник, куда просмотр перешёл позже выбора на экране «Источник», главнее выбора
+    {
+        const C = load('bscontinue.js', 'BSContinue'), X = load('bsstream.js', 'BSStream'), m = tv(77), now = Date.now();
+        C.M._record(m, 1, 3, 600, 2820, now - 60000, { src: 'lordfilm' });
+        t('ревью 1: план несёт время записи bs_resume (at)', C.M.plan(m).at === now - 60000);
+        X.M._srcRemember(m, 'lordfilm');
+        t('ревью 1: источник выбран позже просмотра — он', X.M._titleSrc(m, C.M.plan(m)) === 'lordfilm');
+        C.M._record(m, 1, 3, 900, 2820, now + 60000, { src: 'z01' });
+        t('ревью 1: просмотр перешёл на другой источник позже выбора — «Продолжить» идёт через него', X.M._titleSrc(m, C.M.plan(m)) === 'z01');
+    }
+    // 2. испорченная память bs_stream_src (null, строка, запись без k) не ломает запоминание источника
+    {
+        const X = load('bsstream.js', 'BSStream', { bs_stream_src: '{"a":null,"b":"x","c":{"k":"z01","at":5},"d":{"at":1},"e":7}' });
+        let ok = true;
+        try { X.M._srcRemember(tv(77), 'lordfilm'); } catch (e) { ok = false; }
+        const map = X.M._srcMap(), keys = Object.keys(map);
+        t('ревью 2: испорченные записи bs_stream_src не роняют запоминание и уходят из памяти', ok && keys.length === 2 && map.c.k === 'z01' &&
+            keys.every(k => map[k] && typeof map[k].k === 'string') && Object.keys(JSON.parse(X.store.bs_stream_src)).length === 2);
+        t('ревью 2: bs_stream_src — не объект: пустая память', Object.keys(load('bsstream.js', 'BSStream', { bs_stream_src: '[1,2]' }).M._srcMap()).length === 0);
+    }
+    // 3. серию выбрал «Стрим», а источники ждут выбора ('manual'): не «Все серии» по кругу, а экран источника без заставки
+    {
+        const mkSrc = () => {
+            const store = { account_email: '', bs_src_z01: 'false', bs_src_showy: 'false' }, notes = [], pressed = [], failed = [], dropped = [], timers = [];
+            const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+            const st = { comp: 'full' };
+            const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн',
+                trigger: () => { pressed.push(subtitle); st.comp = comp; } });
+            const card = [b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm')];
+            const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(x) },
+                Listener: { follow() {} }, Plugins: { get: () => [] }, Player: { opened: () => false, close() {} },
+                Activity: { active: () => ({ component: st.comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { st.comp = 'full'; } } };
+            const ch = { find: sel => (/buttons--container/.test(sel) ? { each: f => card.forEach(x => f.call(x)) } : ch), text: () => ch, prepend: () => ch, attr: () => ch,
+                append: () => ch, css: () => ch, remove: () => ch };
+            const $ = () => ch;
+            $.trim = x => String(x).trim();
+            const win = { localStorage: ls, addEventListener() {}, removeEventListener() {},
+                BSStream: { wantsEpisode: () => true, playFailed: (c, x) => failed.push(x), episodeDrop: c => dropped.push(c.id) } };
+            const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date, Math,
+                setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].f = null; },
+                setInterval: () => 0, clearInterval() {} };
+            win.window = win; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
+            // сработал последний живой таймер с этим сроком (8000 — «источник ждёт выбора», 300 — шаг перебора, 75000 — срок заставки)
+            const fire = ms => { for (let i = timers.length - 1; i >= 0; i--) if (timers[i].ms === ms && timers[i].f) { const f = timers[i].f; timers[i].f = null; f(); return true; } return false; };
+            return { S: ctx.M, st, notes, pressed, failed, dropped, fire, body: ch };
+        };
+        const show = { id: 5, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
+        let r = mkSrc();
+        t('ревью 3: «Стрим» включает серию — заставка, первый источник', r.S.playOn(r.body, show, '') === true && !!r.S._veil() && r.S._veil().stream && r.pressed.join() === 'Online Mod');
+        r.fire(8000); r.fire(300);
+        t('ревью 3: источник ждёт выбора — под заставкой следующий', r.pressed.join() === 'Online Mod,Lordfilm' && !!r.S._veil() && r.failed.length === 0);
+        r.fire(8000); r.fire(300);
+        t('ревью 3: все источники ждут выбора — не «Все серии» (круг), а экран последнего источника без заставки и подсказка',
+            r.failed.length === 0 && r.S._veil() === null && r.pressed.join() === 'Online Mod,Lordfilm,Lordfilm' && r.st.comp === 'lordfilm' &&
+            r.notes.some(x => /Выберите серию в «Lordfilm»/.test(x)) && r.dropped.join() === '5' && r.S._search() === null);
+        // настоящие отказы (серии нет нигде) — как раньше: «Все серии» с уведомлением
+        r = mkSrc();
+        r.S.playOn(r.body, show, '');
+        r.S.giveUp('online_mod', 'empty'); r.fire(300);
+        r.S.giveUp('lordfilm', 'empty'); r.fire(300);
+        t('ревью 3: серии нет ни в одном источнике — как раньше, «Все серии»', r.failed.length === 1 && /Серии нет ни в одном источнике/.test(r.failed[0]) &&
+            r.S._veil() === null && r.pressed.join() === 'Online Mod,Lordfilm' && r.dropped.length === 0);
+        // срок заставки вышел на экране источника, а до него источник уже ждал выбора — остаёмся на этом экране
+        r = mkSrc();
+        r.S.playOn(r.body, show, '');
+        r.fire(8000); r.fire(300);
+        r.fire(75000);
+        t('ревью 3: срок заставки вышел на экране источника после ждавших выбора — остаёмся в нём, не «Все серии»',
+            r.failed.length === 0 && r.S._veil() === null && r.st.comp === 'lordfilm' && r.notes.some(x => /Выберите серию в «Lordfilm»/.test(x)));
+    }
+    // 4. нашей записи нет (вытеснена, другой источник карточки, плагин не передал сезон и серию) — место из памяти Lampa
+    {
+        const mkC = (seen, last) => {
+            const C = load('bscontinue.js', 'BSContinue');
+            C.views = 0;
+            C.ctx.Lampa = C.w.Lampa = { Utils: { hash: s => 'h:' + s }, Storage: { cache: () => last || {} },
+                Timeline: { view: h => { C.views++; return seen[h] || { percent: 0, time: 0, duration: 0, updated: 0 }; } } };
+            return C;
+        };
+        let C = mkC({ 'h:18Scout': { percent: 100, time: 2400, duration: 2400, updated: 5 }, 'h:24Scout': { percent: 50, time: 1200, duration: 2400, updated: 9 } });
+        let p = C.M.plan(tv(81));
+        t('ревью 4: записи нет, в Lampa начата S2 E4 — «Продолжить» её с места, а не 1-я серия', !!p && p.mode === 'cont' && p.s === 2 && p.e === 4 && p.pos === 1200 && p.left === 1200 && p.pct === 50);
+        const first = C.views;
+        C.M.plan(tv(81)); C.M.plan(tv(81));
+        t('ревью 4: дёшево — не больше 120 чтений таймлайна, повторный вопрос подряд не читает снова', first > 0 && first <= 120 && C.views === first);
+        C = mkC({ 'h:24Scout': { percent: 98, time: 2350, duration: 2400, updated: 9 } });
+        p = C.M.plan(tv(82));
+        t('ревью 4: последняя серия в Lampa досмотрена — следующая', p.mode === 'next' && p.s === 2 && p.e === 5);
+        C = mkC({ 'h:13Scout': { percent: 30, time: 700, duration: 2400, updated: 9 } });
+        C.M._record(tv(83), 0, 0, 600, 2820, 1000);                    // плагин не передал сезон и серию
+        p = C.M.plan(tv(83));
+        t('ревью 4: запись без сезона и серии — место из Lampa', p.mode === 'cont' && p.s === 1 && p.e === 3 && p.pos === 700);
+        C = mkC({ 'h:13Scout': { percent: 30, time: 700, duration: 2400, updated: 9 }, 'h:29Scout': { percent: 10, time: 240, duration: 2400, updated: 3 } }, { 'h:Scout': { season: 1, episode: 3 } });
+        p = C.M.plan(tv(84));
+        t('ревью 4: серия из памяти источников (online_watched_last) — одно чтение', p.mode === 'cont' && p.s === 1 && p.e === 3 && C.views === 1);
+        C = mkC({});
+        p = C.M.plan(tv(85, { seasons: Array.from({ length: 30 }, (_, i) => ({ season_number: i + 1, episode_count: 24 })) }));
+        t('ревью 4: в Lampa ничего нет — 1 сезон, 1 серия; длинный сериал — чтений не больше 120', JSON.stringify(p) === '{"mode":"new","s":1,"e":1}' && C.views <= 120);
+        t('ревью 4: старая Lampa без таймлайна — как раньше', JSON.stringify(load('bscontinue.js', 'BSContinue').M.plan(tv(86))) === '{"mode":"new","s":1,"e":1}');
+    }
+    // 5. после последней вышедшей серии (last_episode_to_air) следующей нет
+    {
+        const C = load('bscontinue.js', 'BSContinue'), M = C.M, ended = tv(91, { last_episode_to_air: { season_number: 2, episode_number: 10 } });
+        t('ревью 5: после последней вышедшей серии следующей нет', M._nextEp(ended, 2, 10) === null && JSON.stringify(M._nextEp(ended, 2, 9)) === '{"s":2,"e":10}' &&
+            M._nextEp(tv(92, { last_episode_to_air: { season_number: 1, episode_number: 8 } }), 1, 8) === null && JSON.stringify(M._nextEp(ended, 1, 8)) === '{"s":2,"e":1}');
+        M._record(ended, 2, 10, 2800, 2820, 4000, { src: 'z01' });
+        const p = M.plan(ended);
+        t('ревью 5: всё вышедшее досмотрено — не несуществующая серия, а последняя с начала (end)', p.mode === 'cont' && p.s === 2 && p.e === 10 && p.pos === 0 && p.pct === 0 && p.end === true && p.src === 'z01');
+    }
+    // 6. второй ОК на главной кнопке, пока ждём кнопки плагинов, второй круг не начинает
+    {
+        const X = load('bsstream.js', 'BSStream'), el = {}, body = { 0: el }, timers = [];
+        let n = 0, found = false;
+        X.w.BSSources = X.ctx.BSSources = { playOn: () => { n++; return found; } };
+        X.ctx.Lampa = X.w.Lampa = { Activity: { active: () => ({ activity: { render: () => el } }) }, Noty: { show() {} } };
+        X.ctx.$ = x => [x];
+        X.ctx.document = { body: { contains: () => true } };
+        X.ctx.setTimeout = f => { timers.push(f); return timers.length; };
+        const go = X.M._seriesGo || (() => {});
+        go(body, tv(77), 1, 2, '');
+        go(body, tv(77), 1, 2, '');
+        t('ревью 6: второй ОК за время ожидания — второго круга нет', n === 1 && timers.length === 1);
+        found = true; timers.splice(0).forEach(f => f());
+        go(body, tv(77), 1, 2, '');
+        t('ревью 6: серия включилась — метка снята, следующий ОК работает', n === 3 && timers.length === 0);
+        t('ревью 3: episodeDrop — серию плагину больше не навязываем', !!X.M._state.ep && typeof X.M.episodeDrop === 'function' && (X.M.episodeDrop({ id: 78 }), !!X.M._state.ep) && (X.M.episodeDrop({ id: 77 }), X.M._state.ep === null));
+    }
+    // 7. источник вкладки сервиса (bs_stream_svc) не остаётся в объекте экрана и в сохранённом экране Lampa
+    {
+        const X = load('bsstream.js', 'BSStream', { bs_svc_tab: 'netflix' }), V = X.M._svc, o = { component: 'main', source: 'cub' };
+        V.start(o);
+        t('ревью 7: запомнена вкладка сервиса — главная открывается с её источником', o.source === 'bs_stream_svc' && o.bs_svc === 'netflix' && o.bs_home_src === 'cub');
+        if (V.stop) V.stop(o);
+        t('ревью 7: экран главной ушёл — в его объекте снова источник человека', o.source === 'cub' && !('bs_svc' in o) && !('bs_home_src' in o));
+        const byHand = { component: 'main', source: 'bs_stream_svc', bs_svc: 'okko', bs_svc_kind: 'movie', bs_home_src: 'cub', bs_svc_auto: 0 };
+        if (V.stop) V.stop(byHand);
+        t('ревью 7: вкладку выбрал человек (svcGo) — её экран не трогаем', byHand.source === 'bs_stream_svc' && byHand.bs_svc_kind === 'movie');
+        const saved = { component: 'main', source: 'bs_stream_svc', bs_svc: 'netflix' }, act = { component: 'main', source: 'bs_stream_svc', bs_svc: 'netflix', bs_home_src: 'tmdb' }, sets = [];
+        const sources = {};
+        X.ctx.Lampa = X.w.Lampa = { Api: { sources }, Activity: { active: () => act }, Storage: { get: () => saved, set: (k, v) => sets.push([k, v]), field: () => 'cub' } };
+        sources.bs_stream_svc = {};
+        if (V.forget) V.forget();
+        t('ревью 7: источник сервиса зарегистрирован — сохранённый экран не трогаем', saved.source === 'bs_stream_svc' && sets.length === 0);
+        delete sources.bs_stream_svc;
+        if (V.forget) V.forget();
+        t('ревью 7: источника нет («Стрим» выключен, запуск) — сохранённый экран: bs_home_src или источник по умолчанию',
+            saved.source === 'cub' && !('bs_svc' in saved) && sets.length === 1 && sets[0][0] === 'activity' && act.source === 'tmdb');
+    }
+    // 8. ряд сервиса: запасной таймер снимается с ответом, память рядов не растёт без конца
+    {
+        const X = load('bsstream.js', 'BSStream'), V = X.M._svc, reqs = [], cleared = [], set = [];
+        X.ctx.Lampa = X.w.Lampa = { TMDB: { api: p => p, key: () => 'K' }, Reguest: function () { this.timeout = () => {}; this.silent = (u, ok, err) => reqs.push({ u, ok, err }); } };
+        X.ctx.setTimeout = f => { set.push(f); return 100 + set.length; };
+        X.ctx.clearTimeout = id => cleared.push(id);
+        let got = 0;
+        const s0 = V.list[0], row0 = V.rowsOf(s0)[0], res = id => ({ results: [{ id, name: 'A' + id, poster_path: '/p.jpg', origin_country: ['TR'], original_language: 'tr', genre_ids: [18] }] });
+        V.row(s0, 'tv', row0, () => got++);
+        reqs[0].ok(res(1));
+        t('ревью 8: ответ пришёл — запасной таймер ряда снят', got === 1 && set.length === 1 && cleared.join() === '101');
+        const paths = {};
+        paths[V.path(s0, 'tv', row0)] = 1;
+        V.list.concat(V.colls).forEach(s => ['tv', 'movie'].forEach(kind => V.rowsOf(s).forEach(row => {
+            const p = V.path(s, kind, row);
+            if (paths[p]) return;
+            paths[p] = 1;
+            const before = reqs.length;
+            V.row(s, kind, row, () => {});
+            if (reqs.length > before) reqs[reqs.length - 1].ok(res(Object.keys(paths).length));
+        })));
+        const mem = Object.keys(X.M._state.svcCache || {});
+        t('ревью 8: в памяти рядов сервисов не больше 30, старые уходят (разных рядов было ' + Object.keys(paths).length + ')',
+            Object.keys(paths).length > 30 && mem.length === 30 && mem.indexOf(V.path(s0, 'tv', row0)) < 0);
+    }
+}
+/* ---- «Стрим», окно «Мои сервисы»: вверх / вниз — в соседний ряд, на ближайшую плитку (тестер 2026-12-03) ---- */
+{
+    const X = load('bsstream.js', 'BSStream'), step = X.M._svc.gridStep;
+    // раскладка как на экране тестера: 5 · 5 · 4 по центру, подборки 3, «Готово»; 1920 и 1280 (× 2/3)
+    const lay = k => {
+        const b = [], row = (n, y, w, h) => { const x0 = (1920 - n * w - (n - 1) * 13) / 2; for (let i = 0; i < n; i++) b.push({ l: (x0 + i * (w + 13)) * k, t: y * k, w: w * k, h: h * k }); };
+        row(5, 342, 186, 73); row(5, 428, 186, 73); row(4, 515, 186, 73); row(3, 662, 186, 73); row(1, 782, 236, 62);
+        return b;
+    };
+    [1, 2 / 3].forEach(k => {
+        const B = lay(k), W = k === 1 ? 1920 : 1280, rowOf = i => i < 5 ? 0 : i < 10 ? 1 : i < 14 ? 2 : i < 17 ? 3 : 4;
+        const ok = typeof step === 'function';
+        t('мои сервисы ' + W + ': вниз с каждой плитки — в следующий ряд, не через ряд (Wink, Иви, Start, KION достижимы)', ok && B.every((b, i) => rowOf(i) === 4 || rowOf(step(B, i, 'down')) === rowOf(i) + 1));
+        t('мои сервисы ' + W + ': вверх — в предыдущий ряд; с первого ряда вверх и с «Готово» вниз — никуда', ok && B.every((b, i) => rowOf(i) === 0 ? step(B, i, 'up') === -1 : rowOf(step(B, i, 'up')) === rowOf(i) - 1) && step(B, 17, 'down') === -1);
+        t('мои сервисы ' + W + ': Prime Video → Wink, Premier → KION, «Турецкие» → «Готово», «Готово» → «Дорамы»', ok && step(B, 5, 'down') === 10 && step(B, 9, 'down') === 13 && step(B, 14, 'down') === 17 && step(B, 17, 'up') === 15);
+        t('мои сервисы ' + W + ': вниз — ближайшая по горизонтали (Okko → Hulu, Wink → «Турецкие»)', ok && step(B, 2, 'down') === 7 && step(B, 10, 'down') === 14);
+    });
+}
+/* ---- bslook.js: «Как показывать Lampa?» — выбор вида при первом запуске (один раз) ---- */
+{
+    const mkLook = (opt) => {
+        opt = opt || {};
+        const store = Object.assign({}, opt.store || {}), timers = [], calls = { toggles: [], applied: [], ctrl: null };
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        function El(tag) { this.tag = tag; this.children = []; this.className = ''; this.id = ''; this.parentNode = null; }
+        El.prototype.appendChild = function (c) { c.parentNode = this; this.children.push(c); return c; };
+        El.prototype.removeChild = function (c) { this.children = this.children.filter(x => x !== c); c.parentNode = null; return c; };
+        El.prototype.all = function () { return this.children.reduce((a, c) => a.concat(c, c.all()), []); };
+        El.prototype.text = function () { return this.tag === '#text' ? this._t : this.children.map(c => c.text()).join(''); };
+        const body = new El('body'), head = new El('head');
+        body.className = opt.bodyClass || '';
+        const document = { body, head, getElementById: id => body.all().concat(head.all()).find(e => e.id === id) || null, getElementsByTagName: () => [head],
+            createElement: t => new El(t), createTextNode: x => { const t = new El('#text'); t._t = String(x); return t; } };
+        const state = { active: 'active' in opt ? opt.active : { component: 'main' }, enabled: opt.enabled || 'content' };
+        const Lampa = Object.assign({
+            Controller: { add: (n, c) => { calls.ctrl = c; calls.ctrlName = n; }, toggle: n => { calls.toggles.push(n); state.enabled = n; }, enabled: () => ({ name: state.enabled }), clear() {} },
+            Activity: { active: () => state.active },
+            Player: { opened: () => !!opt.player }
+        }, opt.lampa || {});
+        const ctx = { console: { log() {} }, Date, Math, JSON, String, Object, Array, Number, RegExp, localStorage: ls, document, Lampa,
+            setTimeout: f => { timers.push(f); return timers.length; }, clearTimeout() {},
+            BSDevice: { weak: () => !!opt.weak, samsungApp: () => !!opt.wgt },
+            BSStyle: { apply: v => calls.applied.push(v) } };
+        if (opt.deep) ctx.start_deep_link = { component: 'full', id: '1' };
+        ctx.window = ctx;
+        vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bslook.js'), 'utf8') + ';this.M=BSLook;', ctx);
+        const flush = () => { for (let i = 0; i < 60 && timers.length; i++) timers.splice(0).forEach(f => f()); };
+        const root = () => document.getElementById('bs-look');
+        const focused = () => { const r = root(); if (!r) return ''; const c = r.all().filter(e => /bs-look__card/.test(e.className) && /(^| )focus( |$)/.test(e.className)); return c.length === 1 ? c[0].text() : '?' + c.length; };
+        const api = { M: ctx.M, ctx, store, calls, state, timers, flush, root, focused, document };
+        api.go = () => { ctx.M.start(); flush(); return api; };
+        return api;
+    };
+    // 1. первый запуск: экран показан один раз, фокус — «Стрим», пульт у экрана
+    let k = mkLook().go();
+    t('выбор вида: первый запуск (пустая память) — экран показан, пульт у него', !!k.root() && k.calls.ctrlName === 'bs_look' && k.calls.toggles.join() === 'bs_look' && k.M._state.open);
+    t('выбор вида: заголовок, подсказка про настройки, обе карточки с описанием, метка «новый», строка про пульт',
+        !!k.root() && /Как показывать Lampa\?/.test(k.root().text()) && /Sunic Apps → Интерфейс/.test(k.root().text()) && /Стримновый/.test(k.root().text()) &&
+        /Как в онлайн-кинотеатрах/.test(k.root().text()) && /Классический/.test(k.root().text()) && /Привычная Lampa/.test(k.root().text()) && /← → выбрать · ОК — готово/.test(k.root().text()));
+    t('выбор вида: новый человек, обычное устройство — фокус на «Стриме», подсказки про слабый ТВ нет', /^Стрим/.test(k.focused()) && !/легче классический/.test(k.root().text()));
+    t('выбор вида: до выбора ничего не записано', !('bs_look_asked' in k.store) && !('bs_home_style' in k.store));
+    k.M.start(); k.flush();
+    t('выбор вида: повторный start() второй экран не рисует', k.document.body.children.filter(e => e.id === 'bs-look').length === 1);
+    // 2. ← → двигают фокус (ровно одна карточка), ОК на «Стриме» — записал, применил как настройка, закрыл
+    k.calls.ctrl.right(); const fR = k.focused(); k.calls.ctrl.right(); k.calls.ctrl.left(); const fL = k.focused();
+    t('выбор вида: → — «Классический», ← — «Стрим» (без перескока по кругу)', /^Классический/.test(fR) && /^Стрим/.test(fL));
+    k.calls.ctrl.enter();
+    t('выбор вида: ОК на «Стриме» — bs_home_style = stream, bs_look_asked записан', k.store.bs_home_style === 'stream' && !!k.store.bs_look_asked);
+    t('выбор вида: применяем тем же путём, что пункт настроек (BSStyle.apply), экран и стили убраны, пульт — главной',
+        k.calls.applied.join() === 'stream' && !k.root() && !k.document.getElementById('bs-look-css') && k.calls.toggles.join() === 'bs_look,content' && !k.M._state.open);
+    // 3. спросили один раз
+    k = mkLook({ store: { bs_look_asked: '1' } }).go();
+    t('выбор вида: уже спрашивали — экрана нет, таймеров нет', !k.root() && k.calls.toggles.length === 0);
+    // 4. «Назад» — вид прежний, больше не спрашиваем
+    k = mkLook({ enabled: 'menu' }).go(); k.calls.ctrl.back();
+    t('выбор вида: «Назад» — вид не меняем, BSStyle не трогаем, вопрос закрыт, пульт — где был', !('bs_home_style' in k.store) && k.calls.applied.length === 0 && !!k.store.bs_look_asked && !k.root() && k.calls.toggles.join() === 'bs_look,menu');
+    k = mkLook({ store: { bs_home_style: 'stream', bs_version: '2.4.19' } }).go(); k.calls.ctrl.back();
+    t('выбор вида: «Назад» при «Стриме» — «Стрим» остаётся', k.store.bs_home_style === 'stream' && k.calls.applied.length === 0 && !!k.store.bs_look_asked);
+    // 5. слабое устройство
+    k = mkLook({ weak: true }).go();
+    t('выбор вида: слабое устройство — фокус на «Классическом» и подсказка «Для этого ТВ легче классический»', /^Классический/.test(k.focused()) && /Для этого ТВ легче классический/.test(k.root().text()));
+    k.calls.ctrl.enter();
+    t('выбор вида: ОК на «Классическом» у нового — вид Lampa (ничего не включаем), вопрос закрыт', (k.store.bs_home_style || 'lampa') === 'lampa' && k.calls.applied.length === 0 && !!k.store.bs_look_asked);
+    // 6. уже пользуются: один раз после обновления, фокус — на их виде
+    k = mkLook({ store: { bs_version: '2.4.19' } }).go();
+    t('выбор вида: пользуется давно, вид Lampa — спрашиваем один раз, фокус на «Классическом»', !!k.root() && /^Классический/.test(k.focused()));
+    k = mkLook({ store: { bs_version: '2.4.19', bs_home_style: '"stream"' }, weak: true }).go();
+    t('выбор вида: пользуется давно, «Стрим» (в кавычках Lampa.Storage) — фокус на «Стриме» даже на слабом ТВ', /^Стрим/.test(k.focused()));
+    k.calls.ctrl.right(); k.calls.ctrl.enter();
+    t('выбор вида: со «Стрима» на «Классический» — bs_home_style = lampa, BSStyle.apply("lampa")', k.store.bs_home_style === 'lampa' && k.calls.applied.join() === 'lampa');
+    k = mkLook({ store: { bs_version: '2.4.19', bs_home_style: 'kinozal' } }).go(); const fK = k.focused(); k.calls.ctrl.enter();
+    t('выбор вида: «Кинозал» + «Классический» — «Кинозал» не сбрасываем', /^Классический/.test(fK) && k.store.bs_home_style === 'kinozal' && k.calls.applied.length === 0 && !!k.store.bs_look_asked);
+    // 7. когда не показываем: ссылка на карточку, не главная, плеер — и вопрос остаётся на следующий запуск
+    k = mkLook({ deep: true }).go();
+    t('выбор вида: Lampa открыта ссылкой на карточку (start_deep_link) — не показываем, спросим в другой раз', !k.root() && !('bs_look_asked' in k.store) && k.calls.toggles.length === 0);
+    k = mkLook({ active: { component: 'full' } }).go();
+    t('выбор вида: открыта не главная (карточка, «последнее место») — не показываем', !k.root() && !('bs_look_asked' in k.store));
+    k = mkLook({ player: true }).go();
+    const k2 = mkLook({ bodyClass: 'player--viewing', lampa: { Player: {} } }).go();
+    t('выбор вида: открыт плеер — не показываем', !k.root() && !k2.root() && !('bs_look_asked' in k.store));
+    // 8. главная ещё строится / поверх окно — ждём, но не вечно
+    k = mkLook({ active: null }); k.M.start(); k.timers.splice(0).forEach(f => f());
+    const early = !k.root() && k.timers.length === 1; k.state.active = { component: 'main' }; k.flush();
+    t('выбор вида: главной ещё нет — ждём её и показываем', early && !!k.root());
+    k = mkLook({ enabled: 'modal' }); k.M.start(); k.timers.splice(0).forEach(f => f());
+    const held = !k.root(); k.state.enabled = 'content'; k.flush();
+    t('выбор вида: поверх главной окно — ждём, пока закроют', held && !!k.root());
+    k = mkLook({ enabled: 'modal' }).go();
+    t('выбор вида: окно не закрыли — попытки кончаются (без вечного таймера), вопрос — на следующий запуск', !k.root() && k.timers.length === 0 && !('bs_look_asked' in k.store) && k.M._state.tries <= 30);
+    // 9. нет нужного API ядра / BSStyle — без исключений
+    {
+        let ok = true;
+        try {
+            const a = mkLook({ lampa: { Controller: undefined } }).go(); ok = ok && !a.root();
+            const b = mkLook(); delete b.ctx.BSStyle; b.go(); b.calls.ctrl.enter(); ok = ok && b.store.bs_home_style === 'stream' && !b.root();
+            const c = mkLook(); delete c.ctx.BSDevice; c.go(); ok = ok && /^Стрим/.test(c.focused());
+        } catch (e) { ok = false; }
+        t('выбор вида: нет Controller / BSStyle / BSDevice — без исключений', ok);
+    }
+    // 10. картинки: пакет Samsung → jsDelivr ×3 → sunic.stream (правило 16); в браузере и на Android — без локального пути
+    const srcW = mkLook({ wgt: true }).M._sources('look-stream.jpg'), srcB = mkLook().M._sources('look-stream.jpg');
+    t('выбор вида: картинка — из пакета, затем jsDelivr (3 зеркала) и sunic.stream/gh', srcW[0] === 'img/look-stream.jpg' && srcW.length === 5 && /cdn\.jsdelivr/.test(srcW[1]) && /sunic\.stream\/gh\//.test(srcW[4]) &&
+        srcB.length === 4 && /^https:\/\/cdn\.jsdelivr\.net\/gh\/sunic007\/lampa-samsung@main\/src\/img\/look-stream\.jpg$/.test(srcB[0]));
+    t('выбор вида: картинки лежат в пакете (src/img), каждая ≤ 60 КБ', ['look-stream.jpg', 'look-classic.jpg'].every(f => { try { const n = fs.statSync(path.join(SRC, 'img', f)).size; return n > 2000 && n <= 60 * 1024; } catch (e) { return false; } }));
+    // 11. стили: Chromium 47, рамка фокуса, только opacity
+    const lcss = mkLook().M._css();
+    t('выбор вида: стили без flex gap, inset и var(); меняется только opacity (160 мс)', !/\bgap:|inset:|var\(/.test(lcss) && (lcss.match(/[^-]transition:[^;}]*/g) || []).every(x => /transition:opacity \.16s$/.test(x)));
+    t('выбор вида: фон #0B1326, рамка фокуса — псевдоэлемент 5 px #FFB547, вторая карточка — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) && /\.bs-look__card\.focus:after\{[^}]*border:5px solid #FFB547/.test(lcss) && /\.bs-look__card\{[^}]*opacity:\.72/.test(lcss));
+    t('выбор вида: текст не мельче 1.5vw (28 px на 1920, 19 px на 1280)', (lcss.split('@media')[0].match(/font-size:([\d.]+)vw/g) || []).every(x => parseFloat(x.slice(10)) >= 1.5));
+    // 12. регистрация: update.js, loader.js
+    const lsrc = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), usrc = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');
+    t('выбор вида: bslook.js в update.js — после bsstyle.js, до loader.js', usrc.indexOf("'bslook.js'") > usrc.indexOf("'bsstyle.js'") && usrc.indexOf("'bslook.js'") < usrc.indexOf("'loader.js'];"));
+    t('выбор вида: loader.js запускает BSLook после BSStyle (простой вид строки для Android)', /\['BS look', function \(\) \{ BSLook\.start\(\); \}\]/.test(lsrc) && lsrc.indexOf('BSLook.start()') > lsrc.indexOf('BSStyle.start()'));
+}
+/* ---- src/bsstream.js собирается из частей parts/bsstream/*.js (tools/join.py): собранный файл == склейка частей ---- */
+{
+    const dir = path.join(__dirname, '..', 'parts', 'bsstream');
+    const names = fs.readdirSync(dir).filter(f => /\.js$/.test(f)).sort();
+    const body = b => { let pos = 0; const H = Buffer.from('//!part'); while (b.indexOf(H, pos) === pos) { const nl = b.indexOf(10, pos); if (nl < 0) return Buffer.alloc(0); pos = nl + 1; } return b.subarray(pos); };
+    const raws = names.map(f => fs.readFileSync(path.join(dir, f)));
+    const glued = Buffer.concat(raws.map(body)), have = fs.readFileSync(path.join(SRC, 'bsstream.js'));
+    t('склейка: части parts/bsstream есть (' + names.length + ')', names.length >= 2);
+    t('склейка: части без BOM и CRLF', raws.every(b => b[0] !== 0xef && b.indexOf(13) < 0));
+    const same = glued.equals(have);
+    if (!same) {
+        const a = have.toString('utf8').split('\n'), g = glued.toString('utf8').split('\n'); let i = 0;
+        while (i < a.length && i < g.length && a[i] === g[i]) i++;
+        console.log('  src/bsstream.js отличается от частей с строки ' + (i + 1) + ' — правьте parts/bsstream/, затем python tools/join.py (где: --where ' + (i + 1) + ')');
+    }
+    t('склейка: src/bsstream.js == parts/bsstream/*.js (python tools/join.py --check)', same);
 }
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');

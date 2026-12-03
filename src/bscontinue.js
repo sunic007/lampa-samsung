@@ -64,8 +64,10 @@ var BSContinue = (function () {
     }
     function isTv(card) { return !!(card.name || card.original_name || card.number_of_seasons || card.first_air_date); }
 
-    /** Записать позицию. card — карточка Lampa; s/e — сезон и серия (у фильма 0); pos/dur — секунды. */
-    function record(card, s, e, pos, dur, now) {
+    /** Записать позицию. card — карточка Lampa; s/e — сезон и серия (у фильма 0); pos/dur — секунды; meta — откуда
+     *  играло: {src — плагин (id bssources.js), voice — озвучка, q — качество}; нет — прежнее из записи. */
+    var META = ['src', 'voice', 'q'];
+    function record(card, s, e, pos, dur, now, meta) {
         if (!card || !(card.id > 0) || !(dur > 120) || !(pos >= 0)) return null;
         now = now || Date.now();
         var list = load(), i = find(list, card), done = pos / dur >= DONE;
@@ -81,6 +83,10 @@ var BSContinue = (function () {
         var r = { card: slim(card), mt: kind(card), s: s | 0, e: e | 0, pos: Math.floor(pos), dur: Math.floor(dur), at: now, done: done };
         if (old && old.news) r.news = old.news;
         if (old && old.checked) r.checked = old.checked;
+        for (var k = 0; k < META.length; k++) {
+            var mv = meta && meta[META[k]] ? meta[META[k]] : old && old[META[k]];
+            if (mv) r[META[k]] = String(mv).slice(0, 40);
+        }
         list.unshift(r);
         save(list);
         return r;
@@ -192,10 +198,35 @@ var BSContinue = (function () {
         } catch (e) { return null; }
     }
 
+    /** Откуда играет (для «Продолжить» и строки источника на карточке «Стрима»): плагин — по экрану под плеером
+     *  (bssources.js), озвучка — выбор плагина (getChoice), качество — метка того адреса, что играет. Не знаем — нет поля. */
+    function playMeta(data, lp) {
+        var m = {};
+        try {
+            var a = Lampa.Activity.active(), o = window.BSSources && typeof BSSources._compOwner === 'function' ? BSSources._compOwner(a && a.component) : '';
+            if (o) m.src = o;
+        } catch (e) {}
+        try {
+            var ch = lp && lp.comp && typeof lp.comp.getChoice === 'function' ? lp.comp.getChoice() : null;
+            if (ch && typeof ch.voice_name === 'string' && ch.voice_name) m.voice = ch.voice_name;
+        } catch (e) {}
+        try {
+            var qs = data && data.quality, url = data && data.url;
+            if (qs && typeof qs === 'object' && typeof url === 'string') {
+                for (var k in qs) {
+                    if (!Object.prototype.hasOwnProperty.call(qs, k)) continue;
+                    var u = qs[k] && typeof qs[k] === 'object' ? qs[k].url : qs[k];
+                    if (u === url && /^(\d{3,4}p|[248]K)$/i.test(k)) { m.q = k; break; }
+                }
+            }
+        } catch (e) {}
+        return m;
+    }
+
     function onStart(data) {
         // следующая серия в том же плеере — 'destroy' не было, сохраняем прежнюю
         if (cur && cur.dur > 120) {
-            record(cur.card, cur.s, cur.e, cur.pos, cur.dur);
+            record(cur.card, cur.s, cur.e, cur.pos, cur.dur, 0, cur.meta);
             if (cur.lk && cur.pos > 30) lampaSave(cur.lk, cur.pos, cur.dur);
         }
         cur = null;
@@ -212,7 +243,7 @@ var BSContinue = (function () {
             if (!lp) return;
             var card = (data && (data.card || data.movie)) || activeCard();
             if (!card || !(card.id > 0)) return;
-            cur = { card: card, s: (data && data.season) | 0, e: (data && data.episode) | 0, pos: 0, dur: 0, saved: 0, lsaved: 0, lk: null };
+            cur = { card: card, s: (data && data.season) | 0, e: (data && data.episode) | 0, pos: 0, dur: 0, saved: 0, lsaved: 0, lk: null, meta: playMeta(data, lp) };
             if (data && data.timeline) {
                 // место ставит Lampa по timeline — наша запись свежее и дальше? подсказываем ей
                 if (mergeTimeline(data.timeline, last(card, cur.s, cur.e))) log('место из нашей памяти', data.timeline.time);
@@ -225,13 +256,13 @@ var BSContinue = (function () {
         var d = typeof e.duration === 'number' ? e.duration : 0, c = typeof e.current === 'number' ? e.current : 0;
         if (d > 0 && isFinite(d)) cur.dur = d;
         if (c > 0) cur.pos = c;
-        if (Date.now() - cur.saved > 15000 && cur.dur > 120 && cur.pos > 30) { cur.saved = Date.now(); record(cur.card, cur.s, cur.e, cur.pos, cur.dur); }
+        if (Date.now() - cur.saved > 15000 && cur.dur > 120 && cur.pos > 30) { cur.saved = Date.now(); record(cur.card, cur.s, cur.e, cur.pos, cur.dur, 0, cur.meta); }
         if (cur.lk && Date.now() - cur.lsaved > 60000 && cur.dur > 120 && cur.pos > 30) { cur.lsaved = Date.now(); lampaSave(cur.lk, cur.pos, cur.dur); }
     }
 
     function onStop() {
         if (cur && cur.dur > 120) {
-            record(cur.card, cur.s, cur.e, cur.pos, cur.dur);
+            record(cur.card, cur.s, cur.e, cur.pos, cur.dur, 0, cur.meta);
             if (cur.lk && cur.pos > 30) lampaSave(cur.lk, cur.pos, cur.dur);
         }
         cur = null;
@@ -661,6 +692,108 @@ var BSContinue = (function () {
         setInterval(function () { if (!document.hidden) checkNews(); }, 6 * 3600000);
     }
 
+    /* ---------- главная кнопка сериала на карточке «Стрима» (bsstream.js) ---------- */
+
+    /** Серия после s/e: по сезонам карточки TMDB (card.seasons: episode_count) — последняя серия сезона → 1-я следующего
+     *  сезона; сезонов в карточке нет — просто e + 1. Карточка знает последнюю вышедшую серию (last_episode_to_air) и
+     *  следующая — позже неё: null (такой серии ещё нет). */
+    function nextEp(card, s, e) {
+        var n = nextRaw(card, s, e), L = card && card.last_episode_to_air;
+        var ls = L ? L.season_number | 0 : 0, le = L ? L.episode_number | 0 : 0;
+        if (ls > 0 && le > 0 && epKey(n.s, n.e) > epKey(ls, le)) return null;
+        return n;
+    }
+    function nextRaw(card, s, e) {
+        var ss = card && Object.prototype.toString.call(card.seasons) === '[object Array]' ? card.seasons : null, i;
+        if (ss) {
+            var cnt = 0;
+            for (i = 0; i < ss.length; i++) if (ss[i] && (ss[i].season_number | 0) === s) cnt = ss[i].episode_count | 0;
+            if (cnt > 0 && e >= cnt) {
+                var n = 0;
+                for (i = 0; i < ss.length; i++) {
+                    var sn = ss[i] ? ss[i].season_number | 0 : 0;
+                    if (sn > s && (ss[i].episode_count | 0) > 0 && (!n || sn < n)) n = sn;
+                }
+                if (n) return { s: n, e: 1 };
+            }
+        }
+        return { s: s, e: e + 1 };
+    }
+    /** Что делает главная кнопка сериала: mode 'new' (ещё не смотрели: 1 сезон, 1 серия), 'cont' (продолжить серию s/e с
+     *  места: pos, dur, left — секунды, pct — %), 'next' (серия s/e досмотрена — следующая). src/voice/q — откуда играло
+     *  (если знаем). Место — наша запись или таймлайн Lampa, что свежее (как при продолжении). null — не сериал. */
+    function plan(card) {
+        if (!card || !(card.id > 0) || !isTv(card)) return null;
+        var list = load(), i = find(list, card), r = i >= 0 ? list[i] : null;
+        if (!r || !(r.s > 0) || !(r.e > 0)) return lampaPlan(card) || { mode: 'new', s: 1, e: 1 };
+        var out = { s: r.s, e: r.e, pos: r.pos | 0, dur: r.dur | 0, at: +r.at || 0 }, done = !!r.done;
+        for (var k = 0; k < META.length; k++) if (r[META[k]]) out[META[k]] = r[META[k]];
+        var tl = lampaView(card, r.s, r.e);
+        if (tl && pickLater(r, tl) === 'lampa') {
+            if (tl.percent >= DONE * 100) done = true;
+            else {
+                if (tl.duration > 0) out.dur = Math.round(tl.duration);
+                out.pos = Math.round(tl.time || (tl.percent > 0 && out.dur ? tl.percent / 100 * out.dur : 0));
+                done = false;
+            }
+        }
+        return planEnd(card, out, done);
+    }
+    /** Досмотрена — следующая серия; её ещё нет (nextEp: null) — последняя с начала (end: true, кнопка «Смотреть»). */
+    function planEnd(card, out, done) {
+        if (done) {
+            var n = nextEp(card, out.s, out.e);
+            out.pos = 0; out.dur = 0;
+            if (n) { out.mode = 'next'; out.s = n.s; out.e = n.e; return out; }
+            out.end = true;
+        }
+        out.mode = 'cont';
+        out.left = Math.max(0, out.dur - out.pos);
+        out.pct = out.dur > 0 ? Math.min(100, Math.round(out.pos / out.dur * 100)) : 0;
+        return out;
+    }
+    /* Нашей записи о сериале нет (вытеснена: их MAX; смотрели не через нас; плагин не передал сезон и серию) — место из
+     * памяти самой Lampa, иначе главная кнопка звала бы начатый сериал с 1-й серии. Сначала серия из памяти источников
+     * (online_watched_last — одно чтение), затем таймлайн: с последнего сезона карточки назад до первой серии с
+     * просмотром, не больше LP_MAX чтений (карточка открывается на слабом ТВ; ответ помним LP_MS — план спрашивают
+     * несколько раз подряд). Нет ничего — null. */
+    var LP_MAX = 120, LP_MS = 5000, lpMemo = null;
+    function lampaLast(card) {
+        var tl = null, s = 0, e = 0, left = LP_MAX, i;
+        try {
+            var id = Lampa.Utils.hash(card.number_of_seasons || card.original_name ? card.original_name : card.original_title);
+            var w = (Lampa.Storage.cache('online_watched_last', 5000, {}) || {})[id] || null;
+            s = w ? parseInt(w.season, 10) || 0 : 0; e = w ? parseInt(w.episode, 10) || 0 : 0;
+        } catch (x) { s = e = 0; }
+        if (s > 0 && e > 0) { tl = lampaView(card, s, e); left--; if (tl && tl.percent > 0) return { s: s, e: e, tl: tl }; }
+        if (!lampaKey(card, 1, 1)) return null;                      // таймлайна нет (старая Lampa) — искать нечего
+        var ss = [], L = card.last_episode_to_air, ls = L ? L.season_number | 0 : 0, le = L ? L.episode_number | 0 : 0;
+        if (Object.prototype.toString.call(card.seasons) === '[object Array]') {
+            for (i = 0; i < card.seasons.length; i++) {
+                var x = card.seasons[i], sn = x ? x.season_number | 0 : 0, cnt = x ? x.episode_count | 0 : 0;
+                if (sn > 0 && cnt > 0 && !(ls > 0 && sn > ls)) ss.push({ s: sn, n: ls > 0 && le > 0 && sn === ls ? Math.min(cnt, le) : cnt });
+            }
+            ss.sort(function (a, b) { return b.s - a.s; });
+        }
+        if (!ss.length) ss.push({ s: 1, n: 24 });                    // сезонов в карточке нет — как Timeline.watched ядра
+        for (i = 0; i < ss.length && left > 0; i++) {
+            for (e = ss[i].n; e > 0 && left > 0; e--, left--) {
+                tl = lampaView(card, ss[i].s, e);
+                if (tl && tl.percent > 0) return { s: ss[i].s, e: e, tl: tl };
+            }
+        }
+        return null;
+    }
+    function lampaPlan(card) {
+        var k = keyOf(card), now = Date.now(), hit;
+        if (lpMemo && lpMemo.k === k && now - lpMemo.at >= 0 && now - lpMemo.at < LP_MS) hit = lpMemo.hit;
+        else { hit = lampaLast(card); lpMemo = { k: k, at: now, hit: hit }; }
+        if (!hit) return null;
+        var tl = hit.tl, done = tl.percent >= DONE * 100, dur = Math.round(tl.duration || 0);
+        var pos = done ? 0 : Math.round(tl.time || (dur ? tl.percent / 100 * dur : 0));
+        return planEnd(card, { s: hit.s, e: hit.e, pos: pos, dur: done ? 0 : dur, at: tl.updated || 0 }, done);
+    }
+
     /** Запись о прошлом просмотре этой карточки (и серии): {pos, dur, at} или null. */
     function last(card, s, e) {
         if (!card || !(card.id > 0)) return null;
@@ -670,6 +803,6 @@ var BSContinue = (function () {
         return (r.s | 0) === (s | 0) && (r.e | 0) === (e | 0) ? r : null;
     }
 
-    return { start: start, onDraw: onDraw, homeRows: homeRows, _homeContinue: homeContinue, _homeNews: homeNews, _ruScore: ruScore, _pickRu: pickRu, resume: resume, last: last, _record: record, _load: load, _label: label, _newer: newer, hubItems: hubItems, _targetEpisode: targetEpisode, _autoResume: autoResume, _sourceScreen: lampacScreen,
+    return { start: start, onDraw: onDraw, plan: plan, _nextEp: nextEp, _playMeta: playMeta, homeRows: homeRows, _homeContinue: homeContinue, _homeNews: homeNews, _ruScore: ruScore, _pickRu: pickRu, resume: resume, last: last, _record: record, _load: load, _label: label, _newer: newer, hubItems: hubItems, _targetEpisode: targetEpisode, _autoResume: autoResume, _sourceScreen: lampacScreen,
         _pickLater: pickLater, _mergeTimeline: mergeTimeline, _lampaKey: lampaKey, _lampaView: lampaView, _lampaSave: lampaSave, _onStart: onStart, _onTime: onTime, _onStop: onStop };
 })();
