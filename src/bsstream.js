@@ -2473,10 +2473,10 @@ var BSStream = (function () {
             // рамка фокуса выходит наружу на .2em (у ядра .5em) — с ростом 1.06 не касается соседа, номера и заголовка (11h/11i)
             '.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{top:-.2em;left:-.2em;right:-.2em;bottom:-.2em;border-radius:.55em}',
             /* топ 10: большая цифра с обводкой и постер */
-            '.bs-sh .bs-st-card{width:13.85em;padding-left:6.15em;position:relative;box-sizing:border-box}',
+            '.bs-sh .bs-st-card{width:14.5em;padding-left:6.8em;position:relative;box-sizing:border-box}',
             '.bs-st-num{position:absolute;left:.02em;bottom:0;z-index:0;font-size:10.5em;font-weight:900;line-height:.8;color:#000;letter-spacing:-.06em;-webkit-text-stroke:.025em #8C8C8C;text-shadow:none}',
             // «10» шире — у десятой карточки место под цифры шире, «0» не под постером (как у Netflix: цифры крупные)
-            '.bs-sh .bs-st-card--10{width:16.65em;padding-left:8.95em}',
+            '.bs-sh .bs-st-card--10{width:17.3em;padding-left:9.6em}',
             '.bs-st-num--10{font-size:7.4em;letter-spacing:-.06em}',
             '.bs-st-card .card__view{position:relative;z-index:1}',
             '.bs-st-card.focus .bs-st-num{-webkit-text-stroke-color:#fff}',

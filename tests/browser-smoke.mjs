@@ -560,7 +560,9 @@ async function focusCheck(page) {
         act.querySelectorAll('.selector').forEach(e => { if (e !== f && e.offsetWidth && !e.contains(f) && !f.contains(e) && getComputedStyle(e).visibility !== 'hidden') hit(e.querySelector('.card__view') || e, /chip/.test(e.className) ? 'чип' : 'соседа'); });
         act.querySelectorAll(sel).forEach(e => { if (e.offsetWidth && !f.contains(e)) hit(e, 'заголовок'); });
         // номера «Топ 10»: и соседа, и свой — цифра не касается рамки (владелец 2026-12-03, 11i)
-        act.querySelectorAll('.bs-st-num').forEach(e => { if (e.offsetWidth) hit(e, f.contains(e) ? 'свой номер' : 'номер соседа'); });
+        // у цифры отрицательный letter-spacing: рисунок выходит вправо за её прямоугольник — расширяем на него (+2 px)
+        act.querySelectorAll('.bs-st-num').forEach(e => { if (!e.offsetWidth) return; const ls = Math.abs(parseFloat(getComputedStyle(e).letterSpacing) || 0) + 2, b = e.getBoundingClientRect();
+            hit({ getBoundingClientRect: () => ({ left: b.left, top: b.top, right: b.right + ls, bottom: b.bottom }), textContent: e.textContent }, f.contains(e) ? 'свой номер' : 'номер соседа'); });
         // соседние карточки — по их кадру (номер — отдельно выше), иначе по самой карточке
         out.issues = out.issues.filter((s, i, arr) => arr.indexOf(s) === i);
         return out;
