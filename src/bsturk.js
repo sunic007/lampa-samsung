@@ -82,7 +82,8 @@ var BSTurk = (function () {
         out.push({ t: '1990-е и раньше', y: 'old' });
         return out;
     }
-    /** Год из полосы → [с, по] для first_air_date ('' — без границы). */
+    /** Год из полосы → [с, по] для air_date — дат серий ('' — без границы): «год» — сериал ШЁЛ в этом году, а не только
+     *  начался (по first_air_date «2026 + Исторические» было пусто: идущие с прошлых лет терялись). */
     function yearRange(y) {
         y = String(y || '');
         if (/^\d{4}$/.test(y)) return [y + '-01-01', y + '-12-31'];
@@ -94,11 +95,12 @@ var BSTurk = (function () {
     function genreName(g) { for (var i = 0; i < GENRES.length; i++) if (GENRES[i][0] === +g) return GENRES[i][1]; return ''; }
 
     /** Запрос discover/tv: o — year ('2019', '2000s', 'old'), genre (id), status ('on' | 'ended'), sort ('pop' | 'new' | 'top'),
-     *  from / to (first_air_date), airFrom / airTo (air_date — серии), vc (минимум оценок; по умолчанию 5, у «По оценке»
+     *  from / to (first_air_date — премьера), airFrom / airTo (air_date — серии; год их заменяет), vc (минимум оценок; по умолчанию 5, у «По оценке»
      *  50), page. Каждый параметр — один раз (повтор TMDB не прощает — «Invalid parameters»). day — сегодня. */
     function query(o, day) {
         o = o || {};
-        var p = [], sort = SORTS.hasOwnProperty(o.sort) ? o.sort : 'pop', r = yearRange(o.year), from = o.from || r[0], to = o.to || r[1];
+        var p = [], sort = SORTS.hasOwnProperty(o.sort) ? o.sort : 'pop', r = yearRange(o.year), from = o.from || '', to = o.to || '',
+            hasYear = !!(r[0] || r[1]), airFrom = hasYear ? r[0] : o.airFrom, airTo = hasYear ? r[1] : o.airTo;
         p.push('with_original_language=tr');
         if (o.genre && BAD.indexOf(+o.genre) < 0) p.push('with_genres=' + (+o.genre));
         p.push('without_genres=' + BAD.join(','));
@@ -107,8 +109,8 @@ var BSTurk = (function () {
         if (sort === 'new' && day && (!to || to > day)) to = day;
         if (from) p.push('first_air_date.gte=' + from);
         if (to) p.push('first_air_date.lte=' + to);
-        if (o.airFrom) p.push('air_date.gte=' + o.airFrom);
-        if (o.airTo) p.push('air_date.lte=' + o.airTo);
+        if (airFrom) p.push('air_date.gte=' + airFrom);
+        if (airTo) p.push('air_date.lte=' + airTo);
         if (STATUS.hasOwnProperty(o.status)) p.push('with_status=' + STATUS[o.status]);
         var vc = o.vc !== undefined && o.vc !== null ? +o.vc : sort === 'top' ? 50 : 5;
         if (vc > 0) p.push('vote_count.gte=' + vc);
@@ -813,7 +815,7 @@ var BSTurk = (function () {
             var n = {}, x;
             for (x in f) if (f.hasOwnProperty(x)) n[x] = f[x];
             n[k] = v;
-            if (k === 'year') { delete n.from; delete n.to; }          // свой год вместо границ ряда («Новинки 2026»)
+            if (k === 'year') { delete n.from; delete n.to; delete n.airFrom; delete n.airTo; }   // свой год вместо границ ряда («Новинки 2026», «Новые серии на этой неделе»)
             delete n.title;
             f = n;
             saveFilter(f);
