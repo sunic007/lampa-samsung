@@ -6353,7 +6353,7 @@ async function serviceTests() {
         /body\.bs-stream\.menu--open \.wrap__left:before\{[^}]*linear-gradient/.test(cssText) && /:not\(\.bs-stream-all\) \.menu \.menu__item:not\(\.bs-sn\)[^{]*\{display:none\}/.test(cssText) &&
         /\.bs-sn-2\{[^}]*order:2\}/.test(cssText));
     t('оформление: переходы только transform/opacity, без blur и backdrop-filter', !/backdrop-filter|blur\(/.test(cssText) &&
-        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:((transform|opacity) [^,]*(,(transform|opacity) [^,]*)*|none)$/.test(x.replace(/!important/, '').replace(/cubic-bezier\([\d.,]+\)/g, 'ease'))) &&
+        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:((transform|opacity) [^,]*(,(transform|opacity) [^,]*)*|none)$/.test(x.replace(/!important/, '').replace(/cubic-bezier\([\d.,]+\)/g, 'ease').replace(/,color 0s linear \.0\d\ds$/, '').replace(/^(.)transition:color 0s linear \.0\d\ds$/, '$1transition:none'))) &&
         !/\.bs-sh>\.scroll[^{]*\{[^}]*mask-image:(?!none)/.test(cssText));
     s.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
     s.M._onToggle({ name: 'items_line' });
@@ -6712,7 +6712,41 @@ async function serviceTests() {
         /\.wrap__left:before\{[^}]*rgba\(11,19,38,\.9\) 40%/.test(css9));
     t('#19: на экранах без шапки фон Lampa не просвечивает в полосе', /body\.bs-stream-nohead \.background\{opacity:0\}/.test(css9));
     t('#7: адрес битой картинки Lampa не показываем — заглушка', /\.bs-sh \.card__img-broken\{display:none\}/.test(css9) && /\.bs-img-fail \.bs-ph\{display:block\}/.test(css9));
-    t('эпизоды #14: текущий сезон отмечен полоской акцента; кадр серии виден и в фокусе', /\.bs-se__season--on\{[^}]*box-shadow:inset/.test(css9) && /\.bs-se__ep\.focus \.bs-se__thumb\{/.test(css9));
+    t('эпизоды #14 (вид D): текущий сезон — плашка; серия в фокусе — вечерний фон, светлая рамка слоем и рост 1.03', /\.bs-se__season--on\{[^}]*background:rgba\(38,52,90,\.8\)/.test(css9) && /\.bs-se__ep\.focus\{background:#26345A\}/.test(css9) &&
+        /\.bs-se__ep:before\{[^}]*border:0?\.22em solid #F3F5FA[^}]*opacity:0/.test(css9) && /\.bs-se__ep\.focus\{[^}]*scale\(1\.03\)/.test(css9));
+    {   // вид D (владелец 2026-12-03): кнопки — «таблетки», в фокусе белая заливка слоем + рост 1.1, без рамки; карточки — рост 1.1 и
+        // светлая рамка; солнце — только прогресс; подпись читается весь переход (цвет — шагом на 30 мс, _docs/review-2.4.20/3-motion.md п. 5)
+        const rule = sel => { const i = css9.indexOf('\n' + sel + '{'); return i < 0 ? '' : css9.slice(i + 1, css9.indexOf('}', i) + 1); };
+        const btn = rule('body.bs-stream .bs-sf .full-start__button,.bs-sf-btn');
+        t('вид D: кнопка карточки — «таблетка», вечер .8 и текст .8, без рамки и тени', /border-radius:1\.5em/.test(btn) && /background:rgba\(38,52,90,\.8\)/.test(btn) && /color:rgba\(243,245,250,\.8\)/.test(btn) && /border:0/.test(btn) && /box-shadow:none/.test(btn));
+        t('вид D: кнопка в фокусе — тёмный текст и рост 1.1; белая заливка — слой ::before без тени, проявляется прозрачностью',
+            /\.bs-sf-btn\.focus,\.bs-sf__chip\.focus\{color:#0B1326;[^}]*;-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(css9) &&
+            /\.bs-sf-btn:before,\.bs-sf__chip:before\{[^}]*background:#F3F5FA;box-shadow:none;opacity:0;[^}]*transition:opacity \.16s cubic-bezier\(\.2,\.8,\.2,1\)\}/.test(css9));
+        t('вид D: подпись читается весь переход — цвет меняется шагом (0 с, без промежуточных кадров): в фокус через 12 мс, из фокуса через 34 мс; рост — transform .16 с',
+            /\.bs-sf-btn,\.bs-sf__chip\{position:relative;z-index:0;-webkit-transition:-webkit-transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.034s;transition:transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.034s\}/.test(css9) &&
+            /\.bs-sf-btn\.focus,\.bs-sf__chip\.focus\{color:#0B1326;-webkit-transition:-webkit-transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.012s;transition:transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.012s;/.test(css9) &&
+            ['.bs-sh__btn', '.bs-tab', '.bs-svp__done', '.bs-se__season', '.bs-ss__key', '.bs-ss__tab', '.bs-ss__rq'].every(s => css9.indexOf('\n' + s + '{position:relative;z-index:0;-webkit-transition:-webkit-transform .16s cubic-bezier(.2,.8,.2,1),color 0s linear .034s;') >= 0 &&
+                css9.indexOf('\n' + s + '.focus{color:#0B1326;-webkit-transition:-webkit-transform .16s cubic-bezier(.2,.8,.2,1),color 0s linear .012s;') >= 0));
+        t('вид D: анимация фокуса ядра (прыжок advanced--animation) у кнопок и карточек «Стрима» отключена — не спорит с ростом',
+            /body\.bs-stream \.bs-sf \.full-start__button,body\.bs-stream \.menu \.menu__item,\.bs-sh \.card \.card__view,[^{]*\{-webkit-animation:none!important;animation:none!important\}/.test(css9));
+        t('вид D: слабый ТВ — без переходов у кнопок, заливок, карточек и рамок', /body\.bs-stream-lite \.bs-sf-btn,[^{]*body\.bs-stream-lite \.bs-sf-btn:before[^{]*\{-webkit-transition:none;transition:none\}/.test(css9) &&
+            /body\.bs-stream-lite \.bs-sh \.card \.card__view:after\{-webkit-transition:none;transition:none\}/.test(css9) && /body\.bs-stream-lite \.bs-ss__tile,body\.bs-stream-lite \.bs-ss__tile:before\{/.test(css9));
+        t('вид D: круглые кнопки — круг; строка источника, кнопки афиши, вкладки, «Готово», клавиши, недавние запросы — «таблетки»', /\.bs-sf-btn--round\{[^}]*border-radius:50%/.test(css9) &&
+            ['.bs-sf__chip', '.bs-sh__btn', '.bs-tab', '.bs-svp__done', '.bs-ss__tab', '.bs-ss__rq'].every(s => /border-radius:1\.5em/.test(rule(s))) && /border-radius:1\.1em/.test(rule('.bs-ss__key')));
+        t('вид D: карточка главной — скругление 8dp (.7em), рост 1.1, светлая рамка .22em слоем ::after, без свечения',
+            /\.bs-sh \.card\.focus \.card__view\{-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(css9) && /\.bs-sh \.card \.card__view,\.bs-sh \.card \.card__img\{border-radius:\.7em\}/.test(css9) &&
+            /\.bs-sh \.card\.hover \.card__view:after\{z-index:2;content:"";position:absolute;left:-0?\.22em;top:-0?\.22em;right:-0?\.22em;bottom:-0?\.22em;border:0?\.22em solid #F3F5FA;[^}]*box-shadow:0 0 0 \.14em rgba\(11,19,38,\.9\);[^}]*opacity:0/.test(css9));
+        t('вид D: остатки вида ядра в «Стриме» — карточки, серии на карточке, «Ещё»: светлая рамка с тёмным ободком / белая плашка', /body\.bs-stream \.card\.focus \.card__view:after,body\.bs-stream \.full-episode\.focus:after,body\.bs-stream \.card-episode\.focus \.full-episode:after\{border-color:#F3F5FA;box-shadow:0 0 0 \.14em rgba\(11,19,38,\.9\)\}/.test(css9) &&
+            /body\.bs-stream \.card-more\.focus \.card-more__box\{background:#F3F5FA;color:#0B1326\}/.test(css9));
+        t('вид D: цвета вне палитры убраны — зелёный «готов», старые рамки #3A4870 (цвет акцента — настройка человека — остаётся)', !/#5BD68A|#1E7A45|#3A4870/i.test(css9));
+        t('вид D: плитки («Похожее», поиск, «Мои сервисы») — рост 1.1 и светлая рамка', ['.bs-sf__tile', '.bs-ss__tile', '.bs-svp__t'].every(s => /scale\(1\.1\)/.test(rule(s + '.focus')) && /border:0?\.22em solid #F3F5FA/.test(rule(s + ':before'))));
+        t('вид D: первая карточка / кнопка ряда растёт от левого края', /\.bs-sh \.card:first-child \.card__view\{-webkit-transform-origin:0 0/.test(css9) && /\.bs-sh__btn:first-child\{-webkit-transform-origin:0 50%/.test(css9) && /\.bs-sf__tile:first-child\{-webkit-transform-origin:0 50%/.test(css9));
+        const sun = css9.split('\n').filter(l => /#FFB547/i.test(l));
+        t('вид D: солнце (#FFB547) — только полосы прогресса', sun.length === 2 && sun.every(l => /^\.bs-sp>div\{|^\.bs-sf__bar>div\{/.test(l)));
+        t('вид D: в стилях «Стрима» нет чёрного и серого фона (#000, #111, #141414, #181818, #1A1A1A, #1F1F1F, #222, #262626, #2A2A2A, #333)',
+            !/(background(-color)?:|,)\s*#(000|111|141414|181818|1A1A1A|1F1F1F|222|262626|2A2A2A|333|0A0A0A|303030|3A3A3A)\b/i.test(css9) && /body\.bs-stream-cat \.activity--active \.activity__body\{background:#0B1326\}/.test(css9));
+        t('вид D: без flex gap, inset и var() (Chromium 47)', !/[{;]gap:|[{;]inset:|var\(/.test(css9));
+    }
 
     // #20 «Мой список» — вид «Стрима»: без шапки Lampa, свой заголовок
     s = mkStream({ net, store: { bs_home_style: 'stream' } }); s.tick(); s.Y.start(); s.flush();
@@ -8861,8 +8895,10 @@ async function serviceTests() {
     t('выбор вида: картинки лежат в пакете (src/img), каждая ≤ 60 КБ', ['look-stream.jpg', 'look-classic.jpg'].every(f => { try { const n = fs.statSync(path.join(SRC, 'img', f)).size; return n > 2000 && n <= 60 * 1024; } catch (e) { return false; } }));
     // 11. стили: Chromium 47, рамка фокуса, только opacity
     const lcss = mkLook().M._css();
-    t('выбор вида: стили без flex gap, inset и var(); меняется только opacity (160 мс)', !/\bgap:|inset:|var\(/.test(lcss) && (lcss.match(/[^-]transition:[^;}]*/g) || []).every(x => /transition:opacity \.16s$/.test(x)));
-    t('выбор вида: фон #0B1326, рамка фокуса — псевдоэлемент 5 px #FFB547, вторая карточка — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) && /\.bs-look__card\.focus:after\{[^}]*border:5px solid #FFB547/.test(lcss) && /\.bs-look__card\{[^}]*opacity:\.72/.test(lcss));
+    t('выбор вида: стили без flex gap, inset и var(); меняются только opacity и transform (160 мс)', !/\bgap:|inset:|var\(/.test(lcss) && (lcss.match(/[^-]transition:[^;}]*/g) || []).every(x => /transition:(opacity \.16s(,transform \.16s cubic-bezier\(\.2,\.8,\.2,1\))?|none)$/.test(x)));
+    t('выбор вида (вид D): фон #0B1326, карточка в фокусе — рост 1.1 и светлая рамка .26vw слоем (не солнце, без галочки), вторая — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) &&
+        /\.bs-look__card:after\{[^}]*border:\.26vw solid #F3F5FA[^}]*opacity:0/.test(lcss) && /\.bs-look__card\.focus\{opacity:1;-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(lcss) &&
+        /\.bs-look__card\{[^}]*opacity:\.72/.test(lcss) && !/bs-look__check/.test(lcss) && (lcss.match(/#FFB547/g) || []).length === 1 && /\.bs-look__tag\{[^}]*background:#FFB547/.test(lcss));
     t('выбор вида: текст не мельче 1.5vw (28 px на 1920, 19 px на 1280)', (lcss.split('@media')[0].match(/font-size:([\d.]+)vw/g) || []).every(x => parseFloat(x.slice(10)) >= 1.5));
     // 12. регистрация: update.js, loader.js
     const lsrc = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), usrc = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');

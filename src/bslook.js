@@ -154,7 +154,6 @@ var BSLook = (function () {
         img.alt = '';
         pic.appendChild(mock(kind));
         pic.appendChild(img);
-        pic.appendChild(el('bs-look__check'));
         if (kind === STREAM) name.appendChild(el('bs-look__tag', TEXT.tag));
         c.appendChild(pic);
         c.appendChild(name);
@@ -333,26 +332,28 @@ var BSLook = (function () {
         '.bs-look{position:fixed;left:0;top:0;width:100%;height:100%;z-index:9000;background:#0B1326;color:#fff;overflow:hidden;font-family:inherit}',
         '.bs-look__box{position:absolute;left:5%;right:5%;top:50%;text-align:center;-webkit-transform:translateY(-50%);transform:translateY(-50%)}',
         '.bs-look__title{font-size:3.33vw;font-weight:800;line-height:1.15;margin-bottom:.9vw}',
-        '.bs-look__sub{font-size:1.67vw;color:#aab4c8;line-height:1.3;margin-bottom:2.6vw}',
+        '.bs-look__sub{font-size:1.67vw;color:#A9B3CB;line-height:1.3;margin-bottom:3vw}',
         '.bs-look__row{white-space:nowrap;font-size:0}',
-        '.bs-look__card{display:inline-block;vertical-align:top;position:relative;width:37.5vw;margin:0 2.08vw;padding:1.46vw;border-radius:14px;background:#141f38;text-align:left;white-space:normal;opacity:.72;cursor:pointer;-webkit-box-sizing:border-box;box-sizing:border-box;-webkit-transition:opacity .16s;transition:opacity .16s}',
-        '.bs-look__card.focus{opacity:1}',
-        '.bs-look__card.focus:after{content:"";position:absolute;left:-10px;top:-10px;right:-10px;bottom:-10px;border:5px solid #FFB547;border-radius:20px;pointer-events:none}',
-        '.bs-look__pic{position:relative;height:0;padding-top:56.25%;border-radius:10px;overflow:hidden;margin-bottom:1.35vw;background:#0d1730}',
+        '.bs-look__card{display:inline-block;vertical-align:top;position:relative;width:37.5vw;margin:0 2.08vw;padding:1.46vw;border-radius:.83vw;background:#17213D;text-align:left;white-space:normal;opacity:.72;cursor:pointer;-webkit-box-sizing:border-box;box-sizing:border-box;-webkit-transition:opacity .16s,-webkit-transform .16s cubic-bezier(.2,.8,.2,1);transition:opacity .16s,transform .16s cubic-bezier(.2,.8,.2,1)}',
+        // вид D (как карточка в Google TV): в фокусе рост 1.1 и светлая рамка (.26vw: 5 px на 1920, 3 px на 1280) — слой, проявляется
+        // прозрачностью; без свечения и без галочки. Солнце — только значок «новый»
+        '.bs-look__card.focus{opacity:1;-webkit-transform:scale(1.1);transform:scale(1.1)}',
+        '.bs-look__card:after{content:"";position:absolute;left:-.26vw;top:-.26vw;right:-.26vw;bottom:-.26vw;border:.26vw solid #F3F5FA;border-radius:1.09vw;pointer-events:none;opacity:0;-webkit-transition:opacity .16s;transition:opacity .16s}',
+        '.bs-look__card.focus:after{opacity:1}',
+        'body.bs-stream-lite .bs-look__card,body.bs-stream-lite .bs-look__card:after{-webkit-transition:none;transition:none}',
+        '.bs-look__pic{position:relative;height:0;padding-top:56.25%;border-radius:.5vw;overflow:hidden;margin-bottom:1.35vw;background:#0B1326}',
         '.bs-look__img{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0}',
         '.bs-look__img--ok{opacity:1}',
-        '.bs-look__check{display:none;position:absolute;right:2.4%;top:4%;width:2.9vw;height:2.9vw;border-radius:50%;background:#FFB547}',
-        '.bs-look__card.focus .bs-look__check{display:block}',
-        '.bs-look__check:after{content:"";position:absolute;left:36%;top:18%;width:22%;height:46%;border:solid #0B1326;border-width:0 .32vw .32vw 0;-webkit-transform:rotate(45deg);transform:rotate(45deg)}',
         '.bs-look__name{font-size:2.29vw;font-weight:800;line-height:1.2;margin-bottom:.5vw}',
         '.bs-look__tag{display:inline-block;vertical-align:middle;margin-left:.75vw;padding:.1vw .65vw;border-radius:6px;background:#FFB547;color:#0B1326;font-size:1.5vw;font-weight:700;line-height:1.3}',
-        '.bs-look__descr{font-size:1.56vw;color:#aab4c8;line-height:1.35;min-height:4.3vw}',
-        '.bs-look__hint{font-size:1.5vw;color:#FFB547;line-height:1.3;margin-top:1.5vw}',
-        '.bs-look__foot{font-size:1.5vw;color:#9aa5bb;line-height:1.3;margin-top:1.6vw}',
+        '.bs-look__descr{font-size:1.56vw;color:#A9B3CB;line-height:1.35;min-height:4.3vw}',
+        '.bs-look__hint{font-size:1.5vw;color:#A9B3CB;line-height:1.3;margin-top:2.8vw}',
+        '.bs-look__foot{font-size:1.5vw;color:#A9B3CB;line-height:1.3;margin-top:2.8vw}',
+        '.bs-look__hint+.bs-look__foot{margin-top:.8vw}',
         /* запасной рисунок вида под картинкой */
         '.bs-look__mock{position:absolute;left:0;top:0;width:100%;height:100%}',
         '.bs-look__mock--stream{background:#1c2c52}',
-        '.bs-look__mock--lampa{background:#1d1d1d}',
+        '.bs-look__mock--lampa{background:#26345A}',
         '.bs-look__m-title{position:absolute;left:6%;top:22%;width:38%;height:10%;border-radius:4px;background:#fff}',
         '.bs-look__m-btn{position:absolute;left:6%;top:42%;width:22%;height:11%;border-radius:4px;background:#fff;opacity:.85}',
         '.bs-look__m-tile{position:absolute;bottom:6%;width:17%;height:24%;border-radius:4px;background:#4a5f96}',
@@ -362,8 +363,8 @@ var BSLook = (function () {
         '.bs-look__m-post--0{left:11%}.bs-look__m-post--1{left:26%}.bs-look__m-post--2{left:41%}.bs-look__m-post--3{left:56%}.bs-look__m-post--4{left:71%}.bs-look__m-post--5{left:86%}',
         /* телефон в портрете (Android-плагин, браузер): карточки друг под другом */
         '@media (orientation:portrait){.bs-look__title{font-size:6.4vw}.bs-look__sub{font-size:3.6vw;margin-bottom:4vw}.bs-look__row{white-space:normal}',
-        '.bs-look__card{display:block;width:auto;margin:0 0 4.5vw;padding:2.6vw}.bs-look__name{font-size:5vw}.bs-look__tag{font-size:3.4vw}',
-        '.bs-look__descr{font-size:3.6vw;min-height:0}.bs-look__hint,.bs-look__foot{font-size:3.4vw}.bs-look__check{width:7vw;height:7vw}.bs-look__check:after{border-width:0 .8vw .8vw 0}}'
+        '.bs-look__card{display:block;width:auto;margin:0 0 4.5vw;padding:2.6vw}.bs-look__card.focus{-webkit-transform:none;transform:none}.bs-look__card:after{left:-.8vw;top:-.8vw;right:-.8vw;bottom:-.8vw;border-width:.8vw}.bs-look__name{font-size:5vw}.bs-look__tag{font-size:3.4vw}',
+        '.bs-look__descr{font-size:3.6vw;min-height:0}.bs-look__hint,.bs-look__foot{font-size:3.4vw}}'
     ].join('\n');
 
     try { if (earlyNeed()) showEarly(); } catch (e) { log('первым', e && e.message); try { close(false, true); } catch (x) {} }

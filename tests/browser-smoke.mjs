@@ -686,7 +686,8 @@ async function streamCardGap(width) {
             await page.waitForTimeout(3500);   // логотип ядра/плагина и наш из TMDB приходят в разное время
             if (!ok) { report.warnings.push(name + ': ' + c.title + ' — карточка или «Похожее» не появились (TMDB?) — не проверено'); await page.keyboard.press('Backspace'); await page.waitForTimeout(1500); continue; }
             const m = await page.evaluate(() => {
-                const a = document.querySelector('.activity--active'), btns = [...a.querySelectorAll('.full-start-new__buttons .selector')].filter(b => b.offsetWidth);
+                // у сериала под кнопками ещё строка источника (задача 12) — полосу меряем от нижнего из них
+                const a = document.querySelector('.activity--active'), btns = [...a.querySelectorAll('.full-start-new__buttons .selector, .bs-sf__play .selector')].filter(b => b.offsetWidth);
                 const sim = a.querySelector('.bs-sf__sim .bs-sf__simtitle') || a.querySelector('.bs-sf__sim'), title = a.querySelector('.full-start-new__title');
                 const bb = btns.map(b => b.getBoundingClientRect()), bottom = Math.max(...bb.map(r => r.bottom)), right = Math.max(...bb.map(r => r.right));
                 const s = sim.getBoundingClientRect(), tile = a.querySelector('.bs-sf__tile').getBoundingClientRect(), t = title ? title.getBoundingClientRect() : null;
@@ -727,14 +728,17 @@ if (process.argv.includes('--card-gap-only')) {
 // «Стрим», карточка: кнопки не налезают друг на друга в фокусе (владелец 2026-12-03, фото с ТВ: кнопка в фокусе
 // увеличивалась, её рамка касалась соседней). Фильм, сериал без просмотра и начатый сериал (bs_resume): ОК-фокус по очереди
 // на каждую кнопку ряда и строку источника; видимый прямоугольник фокуса — с увеличением и рамкой (box-shadow наружу) —
-// до каждой соседней кнопки не меньше 8 px; рамка не меньше 4 px; ничто не обрезано (focusCheck). 1920×1080 и 1280×720.
+// до каждой соседней кнопки не меньше 8 px; ничто не обрезано (focusCheck). 1920×1080 и 1280×720.
+// Вид D (владелец 2026-12-03, как в Google TV): кнопка в фокусе — белая «таблетка» (слой ::before), рост 1.1, без рамки и тени;
+// выросшая кнопка (getBoundingClientRect — уже с ростом) не ближе 8 px к соседям. Подпись читается весь переход фокуса
+// (_docs/review-2.4.20/3-motion.md, п. 5): переходы кнопки ставим на паузу и смотрим цвет подписи и заливку на 0…160 мс.
 // Задача 12: у сериала главная кнопка «Смотреть 1 сезон, 1 серия» / «Продолжить N сезон, M серия», «Все серии», строка
 // источника под кнопками. --card-buttons-only
 const BTN_CASES = [
     { title: 'Начало', id: 27205, method: 'movie', kind: 'фильм' },
     { title: 'Агенты «Щ.И.Т.»', id: 1403, method: 'tv', kind: 'сериал, не смотрели', want: /^Смотреть\s*1 сезон, 1 серия$/ },
     { title: 'Во все тяжкие', id: 1396, method: 'tv', kind: 'сериал, начат', want: /^Продолжить\s*2 сезон, 3 серия$/, chip: /^Z01 · LostFilm · 1080p/, left: /^Осталось 37 мин$/ }];
-const BTN_GAP = 8, BTN_RING = 4;
+const BTN_GAP = 8, BTN_SCALE = 1.1, BTN_CONTRAST = 3, BTN_CONTRAST_80 = 4.5, BTN_T_IN = [0, 6, 11, 13, 17, 33, 50, 80, 120, 160], BTN_T_OUT = [0, 17, 33, 35, 50, 80, 120, 160];
 async function streamCardButtons(width) {
     const height = width === 1920 ? 1080 : 720, name = '«Стрим» кнопки карточки в фокусе ' + width + '×' + height;
     const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
@@ -772,12 +776,39 @@ async function streamCardButtons(width) {
             }
             const n = await page.evaluate(() => [...document.querySelectorAll('.activity--active .full-start-new__buttons .selector, .activity--active .bs-sf__play .selector')].filter(e => e.offsetWidth).length);
             for (let i = 0; i < n; i++) {
-                await page.evaluate(i => {
+                // кнопка уже в фокусе (первая при открытии карточки) — сначала уводим фокус, иначе перехода не будет
+                await page.evaluate(([i, n]) => { const a = document.querySelector('.activity--active'), st = a.querySelector('.full-start-new'), all = [...a.querySelectorAll('.full-start-new__buttons .selector, .bs-sf__play .selector')].filter(e => e.offsetWidth);
+                    if (all[i].classList.contains('focus')) { Lampa.Controller.collectionSet(st); Lampa.Controller.collectionFocus(all[(i + 1) % n], st); } }, [i, n]);
+                await page.waitForTimeout(300);
+                const tr = await page.evaluate(([i, TIN, TOUT]) => {
                     const a = document.querySelector('.activity--active'), st = a.querySelector('.full-start-new');
                     const el = [...a.querySelectorAll('.full-start-new__buttons .selector, .bs-sf__play .selector')].filter(e => e.offsetWidth)[i];
+                    const prev = a.querySelector('.selector.focus');
                     Lampa.Controller.collectionSet(st); Lampa.Controller.collectionFocus(el, st);
-                }, i);
-                await page.waitForTimeout(400);                                     // переход .15 с
+                    // подпись во время перехода: цвет подписи против фона кнопки (вечер .8 на ночи) с белой заливкой ::before поверх
+                    const rgb = c => (String(c).match(/[\d.]+/g) || []).map(Number), mix = (top, a, bot) => top.map((v, k) => v * a + bot[k] * (1 - a));
+                    const lum = c => { const f = c.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+                    const cr = (x, y) => { const l1 = lum(x), l2 = lum(y); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+                    const probe = (el, times) => {
+                        if (!el) return { props: [], at: [] };
+                        const cs = getComputedStyle(el), pb = getComputedStyle(el, '::before');
+                        void cs.color; void pb.opacity;
+                        const an = (document.getAnimations ? document.getAnimations() : []).filter(x => x.effect && x.effect.target === el);
+                        const props = an.map(x => (x.transitionProperty || x.animationName || '?') + (x.effect.pseudoElement || '')).sort();
+                        an.forEach(x => x.pause());
+                        const base = rgb(cs.backgroundColor), under = mix(base.slice(0, 3), base.length > 3 ? base[3] : 1, [11, 19, 38]), fill = rgb(pb.backgroundColor).slice(0, 3);
+                        const at = times.map(t => {
+                            an.forEach(x => { x.currentTime = t; });
+                            const txt = rgb(cs.color), o = parseFloat(pb.opacity), bg = mix(fill, o, under), fg = mix(txt.slice(0, 3), txt.length > 3 ? txt[3] : 1, bg);
+                            return { t, o: Math.round(o * 100) / 100, c: Math.round(cr(fg, bg) * 10) / 10 };
+                        });
+                        an.forEach(x => { try { x.finish(); } catch (e) {} });
+                        return { props, at };
+                    };
+                    const out = prev && prev !== el && /full-start__button|bs-sf-btn|bs-sf__chip/.test(prev.className) ? probe(prev, TOUT) : null, into = probe(el, TIN);
+                    return { props: into.props, at: into.at, out };
+                }, [i, BTN_T_IN, BTN_T_OUT]);
+                await page.waitForTimeout(400);                                     // переход .16 с
                 const m = await page.evaluate(() => {
                     const a = document.querySelector('.activity--active'), f = a.querySelector('.selector.focus');
                     if (!f) return { none: true };
@@ -792,12 +823,25 @@ async function streamCardButtons(width) {
                         return { t: (e.getAttribute('data-bs-title') || e.textContent || e.className).replace(/\s+/g, ' ').trim().slice(0, 24), gap: Math.round(Math.max(dx, dy) * 10) / 10 };
                     });
                     const min = near.reduce((x, y) => (!x || y.gap < x.gap ? y : x), null);
-                    return { el: (f.getAttribute('data-bs-title') || f.textContent || f.className).replace(/\s+/g, ' ').trim().slice(0, 30), ring: Math.round(ring * 10) / 10, scale: cs.transform, min };
+                    return { el: (f.getAttribute('data-bs-title') || f.textContent || f.className).replace(/\s+/g, ' ').trim().slice(0, 30), ring: Math.round(ring * 10) / 10, scale: Math.round(b.width / f.offsetWidth * 1000) / 1000, min,
+                        fill: pb.content !== 'none' ? pb.backgroundColor : '', fillOp: parseFloat(pb.opacity), color: cs.color, radius: parseFloat(cs.borderTopLeftRadius), h: f.offsetHeight, w: f.offsetWidth, left: Math.round(b.left * 10) / 10, textLeft: Math.round((a.querySelector('.full-start-new__title') || f).getBoundingClientRect().left * 10) / 10 };
                 });
+                if (!m.none) { m.transition = tr.props; m.contrast = tr.at; m.contrastOut = tr.out && tr.out.at; }
                 const fc = await focusCheck(page);
                 rep.push(Object.assign({ title: c.title }, m, { issues: fc.issues }));
                 if (m.none) { fail(name + ': ' + c.title + ' — кнопка ' + i + ' не получила фокус'); continue; }
-                if (m.ring < BTN_RING) fail(name + ': ' + c.title + ' — «' + m.el + '»: рамка фокуса ' + m.ring + ' px (нужно ≥ ' + BTN_RING + ')');
+                if (Math.abs(m.scale - BTN_SCALE) > 0.012) fail(name + ': ' + c.title + ' — «' + m.el + '»: рост в фокусе ' + m.scale + ' (нужно ' + BTN_SCALE + ')');
+                if (m.ring > 0) fail(name + ': ' + c.title + ' — «' + m.el + '»: у кнопки в фокусе рамка / тень ' + m.ring + ' px (вид D — без рамки и свечения)');
+                if (m.fill !== 'rgb(243, 245, 250)' || m.fillOp < 0.99 || m.color !== 'rgb(11, 19, 38)') fail(name + ': ' + c.title + ' — «' + m.el + '»: в фокусе не белая кнопка с тёмной подписью (заливка ' + m.fill + ' × ' + m.fillOp + ', текст ' + m.color + ')');
+                if (m.radius < Math.min(m.h, m.w) / 2 - 1) fail(name + ': ' + c.title + ' — «' + m.el + '»: не «таблетка» (скругление ' + m.radius + ' px при высоте ' + m.h + ')');
+                if (m.left < m.textLeft - 1.5 && m.w > m.h * 1.5) fail(name + ': ' + c.title + ' — «' + m.el + '»: в фокусе выходит левее края текста (' + m.left + ' < ' + m.textLeft + ')');
+                // подпись читается весь переход: заливка проявляется (opacity), рост — transform, цвет — шагом
+                if (String(tr.props) !== 'color,opacity::before,transform') fail(name + ': ' + c.title + ' — «' + m.el + '»: переходы фокуса «' + tr.props + '», нужны color (шаг), opacity слоя ::before и transform');
+                const worst = tr.at.reduce((x, y) => (y.c < x.c ? y : x)), mid = tr.at.filter(x => x.t === 80)[0];
+                if (worst.c < BTN_CONTRAST) fail(name + ': ' + c.title + ' — «' + m.el + '»: на ' + worst.t + '-й мс перехода контраст подписи ' + worst.c + ':1 (нужно ≥ ' + BTN_CONTRAST + ')');
+                if (tr.out && tr.out.at.length) { const w = tr.out.at.reduce((x, y) => (y.c < x.c ? y : x)), md = tr.out.at.filter(x => x.t === 80)[0];
+                    if (w.c < BTN_CONTRAST || md.c < BTN_CONTRAST_80) fail(name + ': ' + c.title + ' — кнопка, с которой ушёл фокус на «' + m.el + '»: контраст подписи на ' + w.t + '-й мс ' + w.c + ':1, на 80-й ' + md.c + ':1 (нужно ≥ ' + BTN_CONTRAST + ' и ≥ ' + BTN_CONTRAST_80 + ')'); }
+                if (mid.c < BTN_CONTRAST_80) fail(name + ': ' + c.title + ' — «' + m.el + '»: на 80-й мс перехода контраст подписи ' + mid.c + ':1 (нужно ≥ ' + BTN_CONTRAST_80 + ')');
                 if (m.min && m.min.gap < BTN_GAP) fail(name + ': ' + c.title + ' — «' + m.el + '» в фокусе: до «' + m.min.t + '» ' + m.min.gap + ' px (нужно ≥ ' + BTN_GAP + ')');
                 (fc.issues || []).filter(s => /обрезан/.test(s)).forEach(s => fail(name + ': ' + c.title + ' — «' + m.el + '»: ' + s));
             }
@@ -810,6 +854,163 @@ async function streamCardButtons(width) {
 }
 if (process.argv.includes('--card-buttons-only')) {
     for (const w of [1920, 1280]) { try { await streamCardButtons(w); } catch (e) { fail('«Стрим» кнопки карточки в фокусе ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
+// «Стрим», палитра (владелец 2026-12-03: «Фильмы» / «Сериалы» — чёрный фон при синей полосе). На каждом экране «Стрима» —
+// главная, «Фильмы», «Сериалы», карточка, «Все серии», «Источник», поиск, «Мои сервисы», меню выбора, окно — фон всех больших
+// слоёв (≥ 60 % экрана по ширине и высоте, видимых, от body до содержимого) — цвет палитры: ночь #0B1326, сумерки #17213D,
+// вечер #26345A (в т. ч. полупрозрачные) или прозрачный; не чёрный и не серый. --palette-only
+const PALETTE = [[11, 19, 38], [23, 33, 61], [38, 52, 90]];
+async function paletteCheck(page, name, screen, rep) {
+    await page.waitForTimeout(400);
+    const bad = await page.evaluate(pal => {
+        const out = [], seen = [];
+        const big = e => { const r = e.getBoundingClientRect(); return r.width >= innerWidth * 0.6 && r.height >= innerHeight * 0.6 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; };
+        const shown = e => { for (let x = e; x && x.nodeType === 1; x = x.parentElement) { const c = getComputedStyle(x); if (c.display === 'none' || c.visibility === 'hidden' || parseFloat(c.opacity) === 0) return false; } return true; };
+        [document.documentElement, document.body].concat([...document.body.querySelectorAll('*')].filter(e => e.tagName !== 'SCRIPT' && e.tagName !== 'STYLE' && e.tagName !== 'IMG' && e.tagName !== 'CANVAS' && big(e))).forEach(e => {
+            if (!shown(e)) return;
+            const cs = getComputedStyle(e), m = (cs.backgroundColor.match(/[\d.]+/g) || []).map(Number), al = m.length > 3 ? m[3] : 1;
+            seen.push(e.className || e.tagName);
+            if (al > 0.02 && !pal.some(p => Math.abs(p[0] - m[0]) <= 2 && Math.abs(p[1] - m[1]) <= 2 && Math.abs(p[2] - m[2]) <= 2))
+                out.push((e.id ? '#' + e.id : '') + '.' + String(e.className || e.tagName).split(' ').slice(0, 3).join('.') + ' ' + cs.backgroundColor);
+        });
+        return { out, n: seen.length };
+    }, PALETTE);
+    rep.push({ screen, layers: bad.n, bad: bad.out });
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'palette-' + screen.replace(/[^a-zа-я0-9]+/gi, '-') + '-' + page.viewportSize().width + '.png') });
+    if (bad.n < 3) fail(name + ', ' + screen + ': экран не открылся (больших слоёв ' + bad.n + ') — не проверено');
+    bad.out.forEach(x => fail(name + ', ' + screen + ': фон не из палитры — ' + x));
+}
+async function streamPalette(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» палитра ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamPalette_' + width] = [];
+    const back = async () => { await page.keyboard.press('Backspace'); await page.waitForTimeout(1500); };
+    const enter = sel => page.evaluate(sel => { const e = document.querySelector('.activity--active ' + sel) || document.querySelector(sel); if (!e) return false; $(e).trigger('hover:enter'); return true; }, sel);
+    try {
+        await page.addInitScript(() => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_resume', JSON.stringify([{ card: { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20' }, mt: 'tv', s: 2, e: 3, pos: 600, dur: 2820, at: Date.now() - 60000, done: false, src: 'z01', voice: 'LostFilm', q: '1080p' }]));
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        await paletteCheck(page, name, 'главная', rep);
+        if (await enter('.bs-tab--add')) { await page.waitForTimeout(1200); await paletteCheck(page, name, '«Мои сервисы»', rep); if (!await page.evaluate(() => !!document.querySelector('.bs-svp'))) fail(name + ': окно «Мои сервисы» не открылось'); await back(); }
+        else fail(name + ': нет вкладки «＋ Мои сервисы»');
+        for (const [title, url] of [['Фильмы', 'movie'], ['Сериалы', 'tv']]) {
+            await page.evaluate(([title, url]) => Lampa.Activity.push({ url, title, component: 'category', source: 'tmdb', page: 1 }), [title, url]);
+            await page.waitForTimeout(7000);
+            if (!await page.evaluate(() => document.body.classList.contains('bs-stream-cat'))) fail(name + ': «' + title + '» — экран не в виде «Стрима» (нет bs-stream-cat)');
+            await paletteCheck(page, name, '«' + title + '»', rep);
+            await page.keyboard.press('ArrowDown'); await paletteCheck(page, name, '«' + title + '», ряд в фокусе', rep);
+            await back();
+        }
+        await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 1396, method: 'tv', card: { id: 1396, name: 'Во все тяжкие', source: 'tmdb' }, source: 'tmdb' }));
+        const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'), null, { timeout: 20000 }).then(() => true, () => false);
+        await page.waitForTimeout(4000);
+        if (!ok) report.warnings.push(name + ': карточка не открылась (TMDB?) — карточка, «Все серии», «Источник», меню не проверены');
+        else {
+            await paletteCheck(page, name, 'карточка', rep);
+            if (await enter('.button--options')) { await page.waitForTimeout(900); if (!await page.evaluate(() => !!document.querySelector('body.selectbox--open, .selectbox .selectbox-item'))) fail(name + ': меню «⋯» не открылось'); await paletteCheck(page, name, 'меню «⋯»', rep);
+                const sb = await page.evaluate(() => { const c = document.querySelector('.selectbox__content'); return c ? getComputedStyle(c).backgroundColor : ''; });
+                if (sb !== 'rgb(23, 33, 61)') fail(name + ': меню «⋯» — фон панели ' + sb + ' (нужны сумерки #17213D)');
+                await back(); }
+            if (await enter('.bs-sf-eps')) { await page.waitForTimeout(5000); if (!await page.evaluate(() => !!document.querySelector('.activity--active .bs-se'))) fail(name + ': «Все серии» не открылись'); await paletteCheck(page, name, '«Все серии»', rep); await back(); }
+            else fail(name + ': нет кнопки «Все серии»');
+            if (await enter('.bs-sf__chip')) { await page.waitForTimeout(3000); if (!await page.evaluate(() => !!document.querySelector('.activity--active .bs-sx'))) fail(name + ': «Источник» не открылся'); await paletteCheck(page, name, '«Источник»', rep); await back(); }
+            else fail(name + ': нет строки источника');
+            // окно ядра (Modal) в виде «Стрима»
+            await page.evaluate(() => Lampa.Modal.open({ title: 'Проверка', html: $('<div class="about">Окно</div>'), size: 'medium', buttons: [{ name: 'Хорошо', onSelect: function () { Lampa.Modal.close(); Lampa.Controller.toggle('content'); } }], onBack: function () { Lampa.Modal.close(); Lampa.Controller.toggle('content'); } }));
+            await page.waitForTimeout(900);
+            const md = await page.evaluate(() => { const c = document.querySelector('.modal .modal__content'), m = document.querySelector('.modal'); return c ? { c: getComputedStyle(c).backgroundColor, m: getComputedStyle(m).backgroundColor } : null; });
+            if (!md) fail(name + ': окно ядра не открылось');
+            else { if (md.c !== 'rgb(23, 33, 61)') fail(name + ': окно — фон ' + md.c + ' (нужны сумерки #17213D)'); if (!/^rgba\(11, 19, 38, /.test(md.m)) fail(name + ': окно — затемнение ' + md.m + ' (нужна ночь с прозрачностью)'); }
+            await paletteCheck(page, name, 'окно', rep);
+            await back();
+        }
+        await page.evaluate(() => BSStream.openSearch());
+        await page.waitForTimeout(2500);
+        if (!await page.evaluate(() => !!document.querySelector('.activity--active .bs-ss'))) fail(name + ': поиск не открылся');
+        await paletteCheck(page, name, 'поиск', rep);
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--palette-only')) {
+    for (const w of [1920, 1280]) { try { await streamPalette(w); } catch (e) { fail('«Стрим» палитра ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
+// «Стрим», карточка в фокусе — вид D (как Card в Google TV): кадр растёт на 1.1, светлая рамка (≥ 4 px при 1920, ≥ 3 px при
+// 1280, #F3F5FA, без свечения), не солнечное кольцо. С ростом и рамкой карточка не закрывает заголовок своего и следующего
+// ряда, соседние карточки и не выходит левее края текста. Главная (ряды 16:9, постеры, «Топ 10») и «Фильмы». --card-focus-only
+async function cardFocusCheck(page, name, label, rep, minBorder) {
+    await page.waitForTimeout(450);
+    const m = await page.evaluate(() => {
+        const act = document.querySelector('.activity--active'), f = act.querySelector('.card.selector.focus');
+        if (!f) return { none: true, cls: (act.querySelector('.selector.focus') || {}).className };
+        const v = f.querySelector('.card__view'), a = getComputedStyle(v, '::after'), b = v.getBoundingClientRect(), sc = b.width / v.offsetWidth;
+        // тёмный ободок снаружи рамки — сплошной (без размытия), ≥ 2 px: рамка читается и на светлом кадре
+        const hm = /rgba\(11, 19, 38, 0\.9\) 0px 0px 0px ([\d.]+)px/.exec(a.boxShadow), halo = hm ? parseFloat(hm[1]) * sc : 0;
+        const bw = parseFloat(a.borderTopWidth) * sc, off = (Math.max(0, -(parseFloat(a.top) || 0)) + (hm ? parseFloat(hm[1]) : 0)) * sc;
+        const R = { l: b.left - off, t: b.top - off, r: b.right + off, b: b.bottom + off }, cover = [];
+        const hit = (e, what) => { const r = e.getBoundingClientRect(); if (!r.width) return; const x = Math.min(R.r, r.right) - Math.max(R.l, r.left), y = Math.min(R.b, r.bottom) - Math.max(R.t, r.top); if (x > 0.5 && y > 0.5) cover.push(what + ' «' + (e.textContent || '').trim().slice(0, 18) + '» ' + Math.round(Math.min(x, y)) + ' px'); };
+        act.querySelectorAll('.items-line__title').forEach(e => hit(e, 'заголовок ряда'));
+        const line = f.closest('.items-line'), next = line && line.nextElementSibling;
+        if (next) next.querySelectorAll('.card__view').forEach(e => hit(e, 'карточку следующего ряда'));
+        let gap = 1e9;
+        if (line) line.querySelectorAll('.card').forEach(c => { if (c === f) return; const r = (c.querySelector('.card__view') || c).getBoundingClientRect(); if (!r.width) return; hit(c.querySelector('.card__view') || c, 'соседа'); gap = Math.min(gap, Math.max(r.left - R.r, R.l - r.right)); });
+        const title = line && line.querySelector('.items-line__title'), tl = title ? title.getBoundingClientRect().left : 0;
+        return { text: (f.textContent || '').trim().slice(0, 24), scale: Math.round(sc * 1000) / 1000, border: Math.round(bw * 10) / 10, color: a.borderTopColor, op: parseFloat(a.opacity), shadow: a.boxShadow, halo: Math.round(halo * 10) / 10, viewShadow: getComputedStyle(v).boxShadow,
+            radius: parseFloat(getComputedStyle(v).borderTopLeftRadius), gap: Math.round(gap * 10) / 10, left: Math.round(R.l * 10) / 10, textLeft: Math.round(tl * 10) / 10, first: !f.previousElementSibling, cover };
+    });
+    rep.push(Object.assign({ step: label }, m));
+    if (m.none) return fail(name + ', ' + label + ': карточка не в фокусе (' + m.cls + ')');
+    const who = name + ', ' + label + ' «' + m.text + '»: ';
+    if (Math.abs(m.scale - 1.1) > 0.012) fail(who + 'рост ' + m.scale + ' (нужно 1.1)');
+    if (m.border < minBorder || m.color !== 'rgb(243, 245, 250)' || m.op < 0.99) fail(who + 'рамка ' + m.border + ' px ' + m.color + ' × ' + m.op + ' (нужна светлая #F3F5FA ≥ ' + minBorder + ' px)');
+    if (m.halo < 2 || m.viewShadow !== 'none') fail(who + 'нет тёмного ободка ≥ 2 px вокруг рамки или есть свечение (' + m.shadow + ' / ' + m.viewShadow + ')');
+    m.cover.forEach(x => fail(who + 'закрывает ' + x));
+    if (m.gap < 3) fail(who + 'до соседней карточки ' + m.gap + ' px (нужно ≥ 3)');
+    if (m.first && m.left < m.textLeft - 1.5 - m.border - m.halo) fail(who + 'первая карточка ряда выходит левее края текста (' + m.left + ' < ' + m.textLeft + ')');
+}
+async function streamCardFocus(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» карточка в фокусе ' + width + '×' + height, minBorder = width === 1920 ? 4 : 3;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamCardFocus_' + width] = [];
+    try {
+        await page.addInitScript(css => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {}
+            document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        for (let row = 1; row <= 6; row++) {
+            await page.keyboard.press('ArrowDown'); await cardFocusCheck(page, name, 'главная, ряд ' + row + ', первая', rep, minBorder);
+            await page.keyboard.press('ArrowRight'); await cardFocusCheck(page, name, 'главная, ряд ' + row + ', вторая', rep, minBorder);
+            await page.keyboard.press('ArrowRight'); await cardFocusCheck(page, name, 'главная, ряд ' + row + ', третья', rep, minBorder);
+            if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cardfocus-' + row + '-' + width + '.png') });
+        }
+        await page.evaluate(() => Lampa.Activity.push({ url: 'movie', title: 'Фильмы', component: 'category', source: 'tmdb', page: 1 }));
+        await page.waitForTimeout(7000);
+        for (let row = 1; row <= 3; row++) {
+            await page.keyboard.press('ArrowDown'); await cardFocusCheck(page, name, '«Фильмы», ряд ' + row + ', первая', rep, minBorder);
+            await page.keyboard.press('ArrowRight'); await cardFocusCheck(page, name, '«Фильмы», ряд ' + row + ', вторая', rep, minBorder);
+        }
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cardfocus-movies-' + width + '.png') });
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--card-focus-only')) {
+    for (const w of [1920, 1280]) { try { await streamCardFocus(w); } catch (e) { fail('«Стрим» карточка в фокусе ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
