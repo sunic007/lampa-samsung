@@ -282,7 +282,7 @@
             if (key) h.tabLast = tabEl(key) || h.tabLast;
             if (bill && h.bill && h.mode !== 'bill') { mode('bill'); paint(h.bill, true); }
             h.onTabs = true;
-            $(h.root).addClass('bs-sh--tabs');
+            $(h.panel).addClass('bs-sh--tabs');
             C.add(CT_TABS, {
                 link: comp,
                 toggle: function () {
@@ -310,7 +310,7 @@
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.tabT); h.onTabs = false; $(h.root).removeClass('bs-sh--tabs'); }
+        function offTabs() { clearTimeout(h.tabT); h.onTabs = false; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
@@ -324,9 +324,15 @@
                 .on('hover:focus', function () { h.lastBtn = b; });
             return b;
         }
+        /** Афиша ↔ ряды. Классы режима — на панели афиши (вкладки, текст, кнопки) и на прокрутке рядов, НЕ на корне
+         *  главной: класс на общем предке рядов заставлял пересчитывать стили всех карточек (772 элемента, ~60 мс из
+         *  100 мс нажатия «вниз» при процессоре ×6; норма — 16 мс). */
         function mode(m) {
+            var b = m === 'bill';
             h.mode = m;
-            $(h.root).toggleClass('bs-sh--bill', m === 'bill').toggleClass('bs-sh--rows', m !== 'bill');
+            if (h.panel) $(h.panel).toggleClass('bs-sh--bill', b).toggleClass('bs-sh--rows', !b);
+            if (!h.scrollEl || !h.scrollEl.nodeType) { try { h.scrollEl = comp.scroll && fn(comp.scroll, 'render') ? comp.scroll.render(true) : null; } catch (e) { h.scrollEl = null; } }
+            if (h.scrollEl) $(h.scrollEl).toggleClass('bs-sc--bill', b);
         }
         /** Афиша: № 1 топа фильмов дня с кадром; нет — популярное за неделю. */
         function billboard() {
@@ -362,7 +368,9 @@
                     C.collectionSet(h.panel);
                     C.collectionFocus(h.lastBtn || h.btnMain || false, h.panel);
                 },
-                up: function () { if (Navigator.canmove('up')) Navigator.move('up'); else toTabs(); },
+                // вверх — на вкладки через ИХ контроллер (toTabs): раньше Navigator сам переносил фокус на вкладку, пульт
+                // оставался у афиши (h.onTabs = false) — и смена вкладки «по остановке фокуса» не работала до первого ОК
+                up: function () { if (!toTabs() && Navigator.canmove('up')) Navigator.move('up'); },
                 down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
                 left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu'); },
                 right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
@@ -490,7 +498,11 @@
                 prev.style.backgroundImage = 'none';
                 var p = h.pend;
                 h.pend = null;
-                if (p) swap(p.url);
+                if (!p) return;
+                // следующий кадр ждал конца перехода и ляжет в этот же, только что погашенный слой: без пересчёта стиля
+                // браузер не увидит opacity 0 между «сняли bs-on» и «поставили bs-on» — кадр встал бы рывком, без растворения
+                try { if (fn(window, 'getComputedStyle')) void window.getComputedStyle(prev).opacity; } catch (e) {}
+                swap(p.url);
             }, ms + 40);
         }
 
@@ -533,7 +545,8 @@
             log('главная', e && e.message);
             stop();
             try {
-                $(comp.html).removeClass('bs-sh bs-sh--home bs-sh--np bs-sh--svc bs-sh--bill bs-sh--rows bs-sh--tabs').children('.bs-sh__panel, .bs-sh__ground').remove();
+                if (h.scrollEl) $(h.scrollEl).removeClass('bs-sc--bill');
+                $(comp.html).removeClass('bs-sh bs-sh--home bs-sh--np bs-sh--svc').children('.bs-sh__panel, .bs-sh__ground').remove();
                 comp.scroll.minus();
             } catch (x) {}
         }

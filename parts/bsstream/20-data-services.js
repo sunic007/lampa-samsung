@@ -467,8 +467,79 @@
         S.tabsFocus = focusKey || '';
         var home = a.source === SVC_SRC ? a.bs_home_src || '' : a.source || '';
         if (!home) { try { home = Lampa.Storage.field('source') || 'tmdb'; } catch (e) { home = 'tmdb'; } }
+        var ghost = null;
+        try { ghost = tabGhostMake(focusKey); } catch (e) { ghost = null; }
         Lampa.Activity.replace(s ? { source: SVC_SRC, bs_svc: s.id, bs_svc_kind: svcKindOf(s, kind), bs_home_src: home, bs_all: false, bs_svc_auto: 0 } :
             { source: home, bs_svc: '', bs_svc_kind: '', bs_all: true });
+        try { tabGhostShow(ghost); } catch (e) { tabGhostDrop(true); }
+    }
+    /* Смена вкладки без пустого экрана. Activity.replace строит главную заново, и ~0,8–1,3 с (процессор ×6) человек видел
+     * пустой тёмный экран с крутилкой: пропадали и вкладки, и афиша. Теперь на это время поверх остаётся снимок прежней
+     * главной (копия её узлов: вкладки — уже с новой выбранной, афиша, ряды притушены) — и растворяется за 220 мс (только
+     * opacity), когда новая нарисована: есть карточки и кадр афиши (или прошло TAB_GHOST_ART мс); страховка —
+     * TAB_GHOST_MAX мс и любое нажатие пульта. Снимок не ловит ни пульт, ни мышь. «Плавный режим» и «без анимации» —
+     * убираем сразу, без перехода. Без setInterval: цепочка setTimeout. */
+    var TAB_GHOST_ID = 'bs-tab-ghost', TAB_GHOST_MAX = 3000, TAB_GHOST_ART = 1500, TAB_GHOST_FADE = 220;
+    var G = { el: null, t: 0, since: 0, key: null };
+    function tabGhostMake(focusKey) {
+        if (G.el) { tabGhostMark(G.el, focusKey); return G.el; }      // идём по вкладкам подряд — снимок тот же
+        var root = document.querySelector('.activity--active .bs-sh'), slides = root && root.parentNode, box, copy, sc;
+        while (slides && !/(^|\s)activitys__slides(\s|$)/.test(slides.className || '')) slides = slides.parentNode;
+        if (!root || !slides || !fn(root, 'getBoundingClientRect') || !fn(root, 'cloneNode')) return null;
+        var r = root.getBoundingClientRect(), p = slides.getBoundingClientRect();
+        box = document.createElement('div');
+        box.id = TAB_GHOST_ID;
+        box.style.cssText = 'position:absolute;z-index:5;overflow:hidden;pointer-events:none;left:' + Math.round(r.left - p.left) + 'px;top:' + Math.round(r.top - p.top) + 'px;width:' +
+            Math.round(r.width) + 'px;height:' + Math.round(Math.min(r.height, p.bottom - r.top)) + 'px';
+        copy = root.cloneNode(true);
+        sc = copy.querySelector ? copy.querySelector('.scroll') : null;
+        if (sc) sc.style.opacity = '.35';
+        tabGhostMark(copy, focusKey);
+        box.appendChild(copy);
+        box.bsHome = slides;
+        return box;
+    }
+    /** На снимке выбранной показываем уже новую вкладку. */
+    function tabGhostMark(box, key) {
+        var all = key && box.querySelectorAll ? box.querySelectorAll('.bs-tab') : [], t = null, i;
+        for (i = 0; i < all.length; i++) if (all[i].getAttribute('data-tab') === key) t = all[i];
+        if (!t) return;
+        for (i = 0; i < all.length; i++) if (all[i].parentNode === t.parentNode) $(all[i]).toggleClass('bs-tab--on', all[i] === t);
+    }
+    function tabGhostShow(box) {
+        if (!box) return;
+        if (!G.el) {
+            G.el = box;
+            box.bsHome.appendChild(box);
+            G.key = function () { tabGhostDrop(false); };
+            try { window.addEventListener('keydown', G.key, true); } catch (e) {}
+        }
+        G.since = Date.now();
+        clearTimeout(G.t);
+        G.t = setTimeout(tabGhostTick, 100);
+    }
+    function tabGhostReady(ms) {
+        var n = document.querySelector('.activity--active .bs-sh');
+        if (!n || !n.querySelector('.card')) return false;
+        return ms >= TAB_GHOST_ART || !!n.querySelector('.bs-sh__img.bs-on');
+    }
+    function tabGhostTick() {
+        var ms = Date.now() - G.since, ok = false;
+        if (!G.el) return;
+        try { ok = tabGhostReady(ms); } catch (e) { ok = true; }
+        if (ok || ms >= TAB_GHOST_MAX) return tabGhostDrop(false);
+        G.t = setTimeout(tabGhostTick, 100);
+    }
+    function tabGhostDrop(now) {
+        var el = G.el;
+        clearTimeout(G.t);
+        if (G.key) { try { window.removeEventListener('keydown', G.key, true); } catch (e) {} G.key = null; }
+        G.el = null;
+        if (!el) return;
+        var gone = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+        if (now || noAnim() || $('body').hasClass('bs-stream-lite')) return gone();
+        el.style.cssText += ';-webkit-transition:opacity .22s cubic-bezier(.2,.8,.2,1);transition:opacity .22s cubic-bezier(.2,.8,.2,1);opacity:0';
+        setTimeout(gone, TAB_GHOST_FADE + 60);
     }
     /** Домашняя главная открывается, а запомнена вкладка сервиса — сразу её источник (без лишней загрузки «Всё»). */
     function svcStart(o) {

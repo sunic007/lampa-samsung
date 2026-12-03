@@ -6385,7 +6385,7 @@ async function serviceTests() {
     t('афиша: № 1 топа фильмов дня, «ТОП 10 · № 1 среди фильмов сегодня», кнопки «Смотреть» / «Подробнее»',
         q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 100' && /№ 1 среди фильмов сегодня/.test(q('.bs-sh__badge').textContent) &&
         !has(q('.bs-sh__badge'), 'hide') && q('.bs-sh__top').textContent === 'ТОП10' && comp.html.querySelectorAll('.bs-sh__btn').map(b => b.textContent).join('|') === 'Смотреть|Подробнее' &&
-        has(comp.html, 'bs-sh--bill'));
+        has(q('.bs-sh__panel'), 'bs-sh--bill'));
     t('афиша: логотип названия из TMDB (русский png лучше svg и английского)', s.M._pickLogo([{ iso_639_1: 'en', file_path: '/en.png' }, { iso_639_1: 'ru', file_path: '/ru.svg' }, { iso_639_1: 'ru', file_path: '/ru.png' }]) === '/ru.png' &&
         s.calls.reqs.some(u => /movie\/100\/images\?include_image_language=ru,en,null/.test(u)) && /ru\.png/.test(s.store.bs_stream_logos || ''));
     // ревью 2.4.19 №4: картинки логотипов в памяти (до 40 w500) освобождаются — главная закрыта, «Стрим» выключен
@@ -6414,7 +6414,7 @@ async function serviceTests() {
     t('ряды: обычный ряд — кадры 16:9 (родной стиль wide)', rowData.results[0].params.style.name === 'wide');
     const c1 = mkCard();
     line.mods[0].onActive(c1, rowData.results[2]);
-    t('афиша следует за фокусом: название = карточка в фокусе, панель сжата (ряды)', q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 502' && has(comp.html, 'bs-sh--rows') && !has(comp.html, 'bs-sh--bill'));
+    t('афиша следует за фокусом: название = карточка в фокусе, панель сжата (ряды)', q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 502' && has(q('.bs-sh__panel'), 'bs-sh--rows') && !has(q('.bs-sh__panel'), 'bs-sh--bill'));
     t('афиша: строка — рейтинг, год, тип', q('.bs-sh__meta').textContent.indexOf('74% рейтинг') === 0 && /2026Фильм/.test(q('.bs-sh__meta').textContent));
     t('плавность: название текстом — сразу при фокусе (не ждёт кадр и логотип), блок названия тот же', q('.bs-sh__name').textContent === 'Фильм 502' &&
         q('.bs-sh__logo').querySelectorAll('.bs-sh__name').length === 1);
@@ -6448,12 +6448,33 @@ async function serviceTests() {
     const tg = [];
     const c3 = { active: 0, items: [{ toggle: () => tg.push(0) }, { toggle: () => tg.push(1) }] };
     mod.onlyUp.call(c3);
-    t('пульт: вверх с первого ряда — на афишу (свой контроллер), панель большая', s.calls.toggles.slice(-1)[0] === 'bs_stream_bill' && has(comp.html, 'bs-sh--bill') && tg.length === 0);
+    t('пульт: вверх с первого ряда — на афишу (свой контроллер), панель большая', s.calls.toggles.slice(-1)[0] === 'bs_stream_bill' && has(q('.bs-sh__panel'), 'bs-sh--bill') && tg.length === 0);
+    {   // ревью движения 2.4.20 (_docs/review-2.4.20/3-motion.md, пп. 4, 6, 7, 8)
+        const cssM = s.M._css(), rule = sel => { const k = cssM.indexOf('\n' + sel + '{'); return k < 0 ? '' : cssM.slice(k + 1, cssM.indexOf('}', k) + 1); };
+        t('движение 8: классы режима — на панели афиши и на прокрутке, не на корне главной (не пересчитывать стили всех рядов)',
+            !has(comp.html, 'bs-sh--bill') && !has(comp.html, 'bs-sh--rows') && has(q('.bs-sh__panel'), 'bs-sh--bill') && has(q('.scroll'), 'bs-sc--bill') &&
+            /\.bs-sh>\.scroll\.bs-sc--bill\{/.test(cssM) && !/\.bs-sh--bill>\.scroll/.test(cssM));
+        t('движение 6: слой кадра афиши — переход только на появление (.bs-on), пустой слой не гаснет 400 мс',
+            rule('.bs-sh__img') !== '' && !/transition/.test(rule('.bs-sh__img')) && /transition:opacity \.4s/.test(rule('.bs-sh__img.bs-on')));
+        t('движение 7: в рядах блок текста афиши постоянной высоты — название не прыгает', /min-height:\d/.test(rule('.bs-sh--rows .bs-sh__info')));
+        const ctl = {}, C0 = s.ctx.Lampa.Controller, add0 = C0.add, N0 = s.ctx.Navigator, can0 = N0.canmove, mv0 = N0.move;
+        let moved = 0;
+        C0.add = function (n, c) { ctl[n] = c; return add0.apply(this, arguments); };
+        mod.onlyUp.call({ active: 0, items: [{ toggle() {} }] });
+        N0.canmove = () => true; N0.move = () => { moved++; };
+        try { ctl.bs_stream_bill.up(); } catch (e) { moved = -1; }
+        t('движение 4: вверх с афиши — на вкладки через их контроллер (смена «по остановке фокуса» работает сразу)',
+            moved === 0 && s.calls.toggles.slice(-1)[0] === 'bs_stream_tabs' && has(q('.bs-sh__panel'), 'bs-sh--tabs') && !has(comp.html, 'bs-sh--tabs'));
+        N0.canmove = can0; N0.move = mv0;
+        try { ctl.bs_stream_tabs.down(); } catch (e) {}
+        C0.add = add0;
+        t('движение 4: вниз с вкладок — снова афиша', s.calls.toggles.slice(-1)[0] === 'bs_stream_bill' && !has(q('.bs-sh__panel'), 'bs-sh--tabs'));
+    }
     line.mods[0].onActive(c1, rowData.results[1]);
     const back0 = s.calls.back, tg0 = s.calls.toggles.length;
     comp.active = 3; comp.items = [0, 1, 2, 3].map(() => ({ render: () => null, toggle() {} }));
     mod.onlyBack.call(comp);
-    t('пульт: Назад с рядов — на афишу, не выход; ряды снова с первого', s.calls.back === back0 && has(comp.html, 'bs-sh--bill') && s.calls.toggles.slice(tg0).join() === 'bs_stream_bill' && comp.active === 0);
+    t('пульт: Назад с рядов — на афишу, не выход; ряды снова с первого', s.calls.back === back0 && has(q('.bs-sh__panel'), 'bs-sh--bill') && s.calls.toggles.slice(tg0).join() === 'bs_stream_bill' && comp.active === 0);
     mod.onlyBack.call(comp);
     t('пульт: Назад с афиши — как в Lampa (Activity.backward → выход)', s.calls.back === back0 + 1);
     c3.active = 1; mod.onlyUp.call(c3);
@@ -7116,7 +7137,7 @@ async function serviceTests() {
     kc.mods[0].onController(kctl); kctl.toggle();
     const kt0 = s.calls.toggles.length;
     held.splice(0).forEach(f => f()); s.flush(); held.splice(0).forEach(f => f()); s.flush();
-    t('K1 афиша пришла позже старта главной, человек не двигался — фокус на афише «Смотреть»', s.calls.toggles.slice(kt0).indexOf('bs_stream_bill') >= 0 && has(kc.html, 'bs-sh--bill'));
+    t('K1 афиша пришла позже старта главной, человек не двигался — фокус на афише «Смотреть»', s.calls.toggles.slice(kt0).indexOf('bs_stream_bill') >= 0 && has(kc.html.querySelector('.bs-sh__panel'), 'bs-sh--bill'));
     s = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Reguest: SlowReq } }); held = []; s.tick(); s.Y.start(); s.flush();
     const kc2 = mkComp(), kRow2 = s.document.createElement('div'), kA = s.document.createElement('div'), kB = s.document.createElement('div');
     kA.className = 'card selector'; kB.className = 'card selector focus'; kRow2.appendChild(kA); kRow2.appendChild(kB);

@@ -1121,8 +1121,79 @@ var BSStream = (function () {
         S.tabsFocus = focusKey || '';
         var home = a.source === SVC_SRC ? a.bs_home_src || '' : a.source || '';
         if (!home) { try { home = Lampa.Storage.field('source') || 'tmdb'; } catch (e) { home = 'tmdb'; } }
+        var ghost = null;
+        try { ghost = tabGhostMake(focusKey); } catch (e) { ghost = null; }
         Lampa.Activity.replace(s ? { source: SVC_SRC, bs_svc: s.id, bs_svc_kind: svcKindOf(s, kind), bs_home_src: home, bs_all: false, bs_svc_auto: 0 } :
             { source: home, bs_svc: '', bs_svc_kind: '', bs_all: true });
+        try { tabGhostShow(ghost); } catch (e) { tabGhostDrop(true); }
+    }
+    /* Смена вкладки без пустого экрана. Activity.replace строит главную заново, и ~0,8–1,3 с (процессор ×6) человек видел
+     * пустой тёмный экран с крутилкой: пропадали и вкладки, и афиша. Теперь на это время поверх остаётся снимок прежней
+     * главной (копия её узлов: вкладки — уже с новой выбранной, афиша, ряды притушены) — и растворяется за 220 мс (только
+     * opacity), когда новая нарисована: есть карточки и кадр афиши (или прошло TAB_GHOST_ART мс); страховка —
+     * TAB_GHOST_MAX мс и любое нажатие пульта. Снимок не ловит ни пульт, ни мышь. «Плавный режим» и «без анимации» —
+     * убираем сразу, без перехода. Без setInterval: цепочка setTimeout. */
+    var TAB_GHOST_ID = 'bs-tab-ghost', TAB_GHOST_MAX = 3000, TAB_GHOST_ART = 1500, TAB_GHOST_FADE = 220;
+    var G = { el: null, t: 0, since: 0, key: null };
+    function tabGhostMake(focusKey) {
+        if (G.el) { tabGhostMark(G.el, focusKey); return G.el; }      // идём по вкладкам подряд — снимок тот же
+        var root = document.querySelector('.activity--active .bs-sh'), slides = root && root.parentNode, box, copy, sc;
+        while (slides && !/(^|\s)activitys__slides(\s|$)/.test(slides.className || '')) slides = slides.parentNode;
+        if (!root || !slides || !fn(root, 'getBoundingClientRect') || !fn(root, 'cloneNode')) return null;
+        var r = root.getBoundingClientRect(), p = slides.getBoundingClientRect();
+        box = document.createElement('div');
+        box.id = TAB_GHOST_ID;
+        box.style.cssText = 'position:absolute;z-index:5;overflow:hidden;pointer-events:none;left:' + Math.round(r.left - p.left) + 'px;top:' + Math.round(r.top - p.top) + 'px;width:' +
+            Math.round(r.width) + 'px;height:' + Math.round(Math.min(r.height, p.bottom - r.top)) + 'px';
+        copy = root.cloneNode(true);
+        sc = copy.querySelector ? copy.querySelector('.scroll') : null;
+        if (sc) sc.style.opacity = '.35';
+        tabGhostMark(copy, focusKey);
+        box.appendChild(copy);
+        box.bsHome = slides;
+        return box;
+    }
+    /** На снимке выбранной показываем уже новую вкладку. */
+    function tabGhostMark(box, key) {
+        var all = key && box.querySelectorAll ? box.querySelectorAll('.bs-tab') : [], t = null, i;
+        for (i = 0; i < all.length; i++) if (all[i].getAttribute('data-tab') === key) t = all[i];
+        if (!t) return;
+        for (i = 0; i < all.length; i++) if (all[i].parentNode === t.parentNode) $(all[i]).toggleClass('bs-tab--on', all[i] === t);
+    }
+    function tabGhostShow(box) {
+        if (!box) return;
+        if (!G.el) {
+            G.el = box;
+            box.bsHome.appendChild(box);
+            G.key = function () { tabGhostDrop(false); };
+            try { window.addEventListener('keydown', G.key, true); } catch (e) {}
+        }
+        G.since = Date.now();
+        clearTimeout(G.t);
+        G.t = setTimeout(tabGhostTick, 100);
+    }
+    function tabGhostReady(ms) {
+        var n = document.querySelector('.activity--active .bs-sh');
+        if (!n || !n.querySelector('.card')) return false;
+        return ms >= TAB_GHOST_ART || !!n.querySelector('.bs-sh__img.bs-on');
+    }
+    function tabGhostTick() {
+        var ms = Date.now() - G.since, ok = false;
+        if (!G.el) return;
+        try { ok = tabGhostReady(ms); } catch (e) { ok = true; }
+        if (ok || ms >= TAB_GHOST_MAX) return tabGhostDrop(false);
+        G.t = setTimeout(tabGhostTick, 100);
+    }
+    function tabGhostDrop(now) {
+        var el = G.el;
+        clearTimeout(G.t);
+        if (G.key) { try { window.removeEventListener('keydown', G.key, true); } catch (e) {} G.key = null; }
+        G.el = null;
+        if (!el) return;
+        var gone = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+        if (now || noAnim() || $('body').hasClass('bs-stream-lite')) return gone();
+        el.style.cssText += ';-webkit-transition:opacity .22s cubic-bezier(.2,.8,.2,1);transition:opacity .22s cubic-bezier(.2,.8,.2,1);opacity:0';
+        setTimeout(gone, TAB_GHOST_FADE + 60);
     }
     /** Домашняя главная открывается, а запомнена вкладка сервиса — сразу её источник (без лишней загрузки «Всё»). */
     function svcStart(o) {
@@ -1530,7 +1601,7 @@ var BSStream = (function () {
             if (key) h.tabLast = tabEl(key) || h.tabLast;
             if (bill && h.bill && h.mode !== 'bill') { mode('bill'); paint(h.bill, true); }
             h.onTabs = true;
-            $(h.root).addClass('bs-sh--tabs');
+            $(h.panel).addClass('bs-sh--tabs');
             C.add(CT_TABS, {
                 link: comp,
                 toggle: function () {
@@ -1558,7 +1629,7 @@ var BSStream = (function () {
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.tabT); h.onTabs = false; $(h.root).removeClass('bs-sh--tabs'); }
+        function offTabs() { clearTimeout(h.tabT); h.onTabs = false; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
@@ -1572,9 +1643,15 @@ var BSStream = (function () {
                 .on('hover:focus', function () { h.lastBtn = b; });
             return b;
         }
+        /** Афиша ↔ ряды. Классы режима — на панели афиши (вкладки, текст, кнопки) и на прокрутке рядов, НЕ на корне
+         *  главной: класс на общем предке рядов заставлял пересчитывать стили всех карточек (772 элемента, ~60 мс из
+         *  100 мс нажатия «вниз» при процессоре ×6; норма — 16 мс). */
         function mode(m) {
+            var b = m === 'bill';
             h.mode = m;
-            $(h.root).toggleClass('bs-sh--bill', m === 'bill').toggleClass('bs-sh--rows', m !== 'bill');
+            if (h.panel) $(h.panel).toggleClass('bs-sh--bill', b).toggleClass('bs-sh--rows', !b);
+            if (!h.scrollEl || !h.scrollEl.nodeType) { try { h.scrollEl = comp.scroll && fn(comp.scroll, 'render') ? comp.scroll.render(true) : null; } catch (e) { h.scrollEl = null; } }
+            if (h.scrollEl) $(h.scrollEl).toggleClass('bs-sc--bill', b);
         }
         /** Афиша: № 1 топа фильмов дня с кадром; нет — популярное за неделю. */
         function billboard() {
@@ -1610,7 +1687,9 @@ var BSStream = (function () {
                     C.collectionSet(h.panel);
                     C.collectionFocus(h.lastBtn || h.btnMain || false, h.panel);
                 },
-                up: function () { if (Navigator.canmove('up')) Navigator.move('up'); else toTabs(); },
+                // вверх — на вкладки через ИХ контроллер (toTabs): раньше Navigator сам переносил фокус на вкладку, пульт
+                // оставался у афиши (h.onTabs = false) — и смена вкладки «по остановке фокуса» не работала до первого ОК
+                up: function () { if (!toTabs() && Navigator.canmove('up')) Navigator.move('up'); },
                 down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
                 left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu'); },
                 right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
@@ -1738,7 +1817,11 @@ var BSStream = (function () {
                 prev.style.backgroundImage = 'none';
                 var p = h.pend;
                 h.pend = null;
-                if (p) swap(p.url);
+                if (!p) return;
+                // следующий кадр ждал конца перехода и ляжет в этот же, только что погашенный слой: без пересчёта стиля
+                // браузер не увидит opacity 0 между «сняли bs-on» и «поставили bs-on» — кадр встал бы рывком, без растворения
+                try { if (fn(window, 'getComputedStyle')) void window.getComputedStyle(prev).opacity; } catch (e) {}
+                swap(p.url);
             }, ms + 40);
         }
 
@@ -1781,7 +1864,8 @@ var BSStream = (function () {
             log('главная', e && e.message);
             stop();
             try {
-                $(comp.html).removeClass('bs-sh bs-sh--home bs-sh--np bs-sh--svc bs-sh--bill bs-sh--rows bs-sh--tabs').children('.bs-sh__panel, .bs-sh__ground').remove();
+                if (h.scrollEl) $(h.scrollEl).removeClass('bs-sc--bill');
+                $(comp.html).removeClass('bs-sh bs-sh--home bs-sh--np bs-sh--svc').children('.bs-sh__panel, .bs-sh__ground').remove();
                 comp.scroll.minus();
             } catch (x) {}
         }
@@ -3805,10 +3889,10 @@ var BSStream = (function () {
             '.bs-sh{position:relative;z-index:0;color:' + SCR + '}',
             '.bs-sh__ground{position:absolute;top:0;left:-6em;right:0;bottom:0;z-index:-1;overflow:hidden;background:' + NIGHT + '}',
             // два слоя кадра — свои слои видеокарты (translateZ), новый проявляется поверх старого (bs-top), только opacity
-            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + ';' + tr('transition', 'opacity .4s ease-out') + '}',
-            '.bs-sh__img.bs-on{opacity:1}',
+            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + '}',
+            '.bs-sh__img.bs-on{opacity:1;' + tr('transition', 'opacity .4s ease-out') + '}',
             '.bs-sh__img.bs-top{z-index:1}',
-            'body.bs-stream-lite .bs-sh__img{' + tr('transition', 'opacity .16s') + '}',
+            'body.bs-stream-lite .bs-sh__img.bs-on{' + tr('transition', 'opacity .16s') + '}',
             '.bs-sh__shade{position:absolute;z-index:2;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', NIGHT + ' 0%,' + NA('.55') + ' 22%,' + NA(0) + ' 55%') + '}',
             '.bs-sh__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;' + grad('0deg', 'bottom', NIGHT + ' 0%,' + NA('.6') + ' 45%,' + NA(0) + ' 100%') + '}',
             '.bs-sh--np .bs-sh__img,.bs-sh--np .bs-sh__shade{height:62%}',
@@ -3816,6 +3900,10 @@ var BSStream = (function () {
             '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:34em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
             '.bs-sh__info--empty{opacity:0}',
             '.bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(10.6em)') + '}',
+            // ряды: блок текста постоянной высоты (самый высокий набор строк) — название стоит на месте, а не прыгает на 80–170 px,
+            // когда у соседней карточки нет значка «ТОП 10» или описание в одну строку; свободное место — под описанием
+            '.bs-sh--rows .bs-sh__info{min-height:17.6em}',
+            '.bs-sh--svc .bs-sh--rows .bs-sh__info{min-height:19.6em}',
             '.bs-sh__logo{position:relative;height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
             '.bs-sh--rows .bs-sh__logo{' + tr('transform', 'scale(.66)') + '}',
             // название текстом — сразу; логотип — поверх него (снизу слева), проявляется; блок той же высоты — ничего не прыгает
@@ -3842,7 +3930,7 @@ var BSStream = (function () {
             '.bs-sh__btn--main{font-weight:800}',
             /* ряды: ряд в фокусе сразу под панелью; афиша — прокрутка ниже (transform) */
             '.bs-sh>.scroll{position:relative;z-index:1;' + tr('transition', 'transform .35s') + '}',
-            '.bs-sh--bill>.scroll{' + tr('transform', 'translateY(11.6em)') + '}',
+            '.bs-sh>.scroll.bs-sc--bill{' + tr('transform', 'translateY(11.6em)') + '}',
             '.bs-sh>.scroll>.scroll__content{padding-top:.8em}',
             // без маски (mask-image над движущимися рядами — не compositor-only: смешивание всего экрана с маской в каждом
             // кадре; https://web.dev/articles/simplify-paint-complexity-and-reduce-paint-areas ): низ уходит в чёрный
