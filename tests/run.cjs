@@ -4895,7 +4895,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSTv' && order.length === 18 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSTv' && order.length === 19 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
@@ -5498,8 +5498,8 @@ async function serviceTests() {
     t('стиль главной: по умолчанию ядро Lampa не тронуто (Maker.map(Main))', s.snapMain() === s.snap0);
     const prm = s.calls.settings.find(p => p.param && p.param.name === 'bs_home_style');
     // «Стрим» пока в доработке: виден только ТВ с «Получать новые версии первым» (bs_beta), владелец 2026-12-02
-    t('стиль главной: пункт «Стиль главной» — 4 варианта без «Стрима» у обычного ТВ, по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
-        Object.keys(prm.param.values).join() === 'lampa,kinozal,podborki,vitrina' && prm.param.values.lampa === 'Как в Lampa');
+    t('стиль главной: пункт «Стиль главной» — 5 вариантов, «Стрим» у всех (без bs_beta), по умолчанию «Как в Lampa»', !!prm && prm.param.type === 'select' && prm.param['default'] === 'lampa' &&
+        Object.keys(prm.param.values).join() === 'lampa,kinozal,podborki,vitrina,stream' && prm.param.values.lampa === 'Как в Lampa');
     {
         const sb = mkStyle({ store: { bs_beta: 'true' } }); sb.tick(); sb.M.start();
         const pb = sb.calls.settings.find(p => p.param && p.param.name === 'bs_home_style');
@@ -7381,7 +7381,7 @@ async function serviceTests() {
         const accOf = st => { const x = mkStream({ net, store: st }); x.tick(); x.M.start(); x.Y.start();
             return { acc: !!x.calls.settings.find(p => p.param && p.param.name === 'bs_stream_accent'), styles: Object.keys((x.calls.settings.find(p => p.param && p.param.name === 'bs_home_style') || { param: { values: {} } }).param.values).join() }; };
         const a1 = accOf({}), a2 = accOf({ bs_beta: 'true' }), a3 = accOf({ bs_home_style: 'stream' });
-        t('ревью #14: обычный ТВ — «Цвета акцента «Стрима»» нет', !a1.acc && a1.styles === 'lampa,kinozal,podborki,vitrina');
+        t('выбор вида: обычный ТВ (без bs_beta) — «Стрим» в списке стилей и «Цвет акцента «Стрима»» есть', a1.acc && a1.styles === 'lampa,kinozal,podborki,vitrina,stream');
         t('ревью #14: ТВ «новые версии первым» — есть', a2.acc);
         t('ревью #14: «Стрим» выбран, а bs_beta уже выключен — стиль остаётся в списке (не сбрасываем), акцент есть', a3.acc && a3.styles === 'lampa,kinozal,podborki,vitrina,stream');
     }
@@ -8734,6 +8734,123 @@ async function serviceTests() {
         t('мои сервисы ' + W + ': Prime Video → Wink, Premier → KION, «Турецкие» → «Готово», «Готово» → «Дорамы»', ok && step(B, 5, 'down') === 10 && step(B, 9, 'down') === 13 && step(B, 14, 'down') === 17 && step(B, 17, 'up') === 15);
         t('мои сервисы ' + W + ': вниз — ближайшая по горизонтали (Okko → Hulu, Wink → «Турецкие»)', ok && step(B, 2, 'down') === 7 && step(B, 10, 'down') === 14);
     });
+}
+/* ---- bslook.js: «Как показывать Lampa?» — выбор вида при первом запуске (один раз) ---- */
+{
+    const mkLook = (opt) => {
+        opt = opt || {};
+        const store = Object.assign({}, opt.store || {}), timers = [], calls = { toggles: [], applied: [], ctrl: null };
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        function El(tag) { this.tag = tag; this.children = []; this.className = ''; this.id = ''; this.parentNode = null; }
+        El.prototype.appendChild = function (c) { c.parentNode = this; this.children.push(c); return c; };
+        El.prototype.removeChild = function (c) { this.children = this.children.filter(x => x !== c); c.parentNode = null; return c; };
+        El.prototype.all = function () { return this.children.reduce((a, c) => a.concat(c, c.all()), []); };
+        El.prototype.text = function () { return this.tag === '#text' ? this._t : this.children.map(c => c.text()).join(''); };
+        const body = new El('body'), head = new El('head');
+        body.className = opt.bodyClass || '';
+        const document = { body, head, getElementById: id => body.all().concat(head.all()).find(e => e.id === id) || null, getElementsByTagName: () => [head],
+            createElement: t => new El(t), createTextNode: x => { const t = new El('#text'); t._t = String(x); return t; } };
+        const state = { active: 'active' in opt ? opt.active : { component: 'main' }, enabled: opt.enabled || 'content' };
+        const Lampa = Object.assign({
+            Controller: { add: (n, c) => { calls.ctrl = c; calls.ctrlName = n; }, toggle: n => { calls.toggles.push(n); state.enabled = n; }, enabled: () => ({ name: state.enabled }), clear() {} },
+            Activity: { active: () => state.active },
+            Player: { opened: () => !!opt.player }
+        }, opt.lampa || {});
+        const ctx = { console: { log() {} }, Date, Math, JSON, String, Object, Array, Number, RegExp, localStorage: ls, document, Lampa,
+            setTimeout: f => { timers.push(f); return timers.length; }, clearTimeout() {},
+            BSDevice: { weak: () => !!opt.weak, samsungApp: () => !!opt.wgt },
+            BSStyle: { apply: v => calls.applied.push(v) } };
+        if (opt.deep) ctx.start_deep_link = { component: 'full', id: '1' };
+        ctx.window = ctx;
+        vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bslook.js'), 'utf8') + ';this.M=BSLook;', ctx);
+        const flush = () => { for (let i = 0; i < 60 && timers.length; i++) timers.splice(0).forEach(f => f()); };
+        const root = () => document.getElementById('bs-look');
+        const focused = () => { const r = root(); if (!r) return ''; const c = r.all().filter(e => /bs-look__card/.test(e.className) && /(^| )focus( |$)/.test(e.className)); return c.length === 1 ? c[0].text() : '?' + c.length; };
+        const api = { M: ctx.M, ctx, store, calls, state, timers, flush, root, focused, document };
+        api.go = () => { ctx.M.start(); flush(); return api; };
+        return api;
+    };
+    // 1. первый запуск: экран показан один раз, фокус — «Стрим», пульт у экрана
+    let k = mkLook().go();
+    t('выбор вида: первый запуск (пустая память) — экран показан, пульт у него', !!k.root() && k.calls.ctrlName === 'bs_look' && k.calls.toggles.join() === 'bs_look' && k.M._state.open);
+    t('выбор вида: заголовок, подсказка про настройки, обе карточки с описанием, метка «новый», строка про пульт',
+        !!k.root() && /Как показывать Lampa\?/.test(k.root().text()) && /Sunic Apps → Интерфейс/.test(k.root().text()) && /Стримновый/.test(k.root().text()) &&
+        /Как в онлайн-кинотеатрах/.test(k.root().text()) && /Классический/.test(k.root().text()) && /Привычная Lampa/.test(k.root().text()) && /← → выбрать · ОК — готово/.test(k.root().text()));
+    t('выбор вида: новый человек, обычное устройство — фокус на «Стриме», подсказки про слабый ТВ нет', /^Стрим/.test(k.focused()) && !/легче классический/.test(k.root().text()));
+    t('выбор вида: до выбора ничего не записано', !('bs_look_asked' in k.store) && !('bs_home_style' in k.store));
+    k.M.start(); k.flush();
+    t('выбор вида: повторный start() второй экран не рисует', k.document.body.children.filter(e => e.id === 'bs-look').length === 1);
+    // 2. ← → двигают фокус (ровно одна карточка), ОК на «Стриме» — записал, применил как настройка, закрыл
+    k.calls.ctrl.right(); const fR = k.focused(); k.calls.ctrl.right(); k.calls.ctrl.left(); const fL = k.focused();
+    t('выбор вида: → — «Классический», ← — «Стрим» (без перескока по кругу)', /^Классический/.test(fR) && /^Стрим/.test(fL));
+    k.calls.ctrl.enter();
+    t('выбор вида: ОК на «Стриме» — bs_home_style = stream, bs_look_asked записан', k.store.bs_home_style === 'stream' && !!k.store.bs_look_asked);
+    t('выбор вида: применяем тем же путём, что пункт настроек (BSStyle.apply), экран и стили убраны, пульт — главной',
+        k.calls.applied.join() === 'stream' && !k.root() && !k.document.getElementById('bs-look-css') && k.calls.toggles.join() === 'bs_look,content' && !k.M._state.open);
+    // 3. спросили один раз
+    k = mkLook({ store: { bs_look_asked: '1' } }).go();
+    t('выбор вида: уже спрашивали — экрана нет, таймеров нет', !k.root() && k.calls.toggles.length === 0);
+    // 4. «Назад» — вид прежний, больше не спрашиваем
+    k = mkLook({ enabled: 'menu' }).go(); k.calls.ctrl.back();
+    t('выбор вида: «Назад» — вид не меняем, BSStyle не трогаем, вопрос закрыт, пульт — где был', !('bs_home_style' in k.store) && k.calls.applied.length === 0 && !!k.store.bs_look_asked && !k.root() && k.calls.toggles.join() === 'bs_look,menu');
+    k = mkLook({ store: { bs_home_style: 'stream', bs_version: '2.4.19' } }).go(); k.calls.ctrl.back();
+    t('выбор вида: «Назад» при «Стриме» — «Стрим» остаётся', k.store.bs_home_style === 'stream' && k.calls.applied.length === 0 && !!k.store.bs_look_asked);
+    // 5. слабое устройство
+    k = mkLook({ weak: true }).go();
+    t('выбор вида: слабое устройство — фокус на «Классическом» и подсказка «Для этого ТВ легче классический»', /^Классический/.test(k.focused()) && /Для этого ТВ легче классический/.test(k.root().text()));
+    k.calls.ctrl.enter();
+    t('выбор вида: ОК на «Классическом» у нового — вид Lampa (ничего не включаем), вопрос закрыт', (k.store.bs_home_style || 'lampa') === 'lampa' && k.calls.applied.length === 0 && !!k.store.bs_look_asked);
+    // 6. уже пользуются: один раз после обновления, фокус — на их виде
+    k = mkLook({ store: { bs_version: '2.4.19' } }).go();
+    t('выбор вида: пользуется давно, вид Lampa — спрашиваем один раз, фокус на «Классическом»', !!k.root() && /^Классический/.test(k.focused()));
+    k = mkLook({ store: { bs_version: '2.4.19', bs_home_style: '"stream"' }, weak: true }).go();
+    t('выбор вида: пользуется давно, «Стрим» (в кавычках Lampa.Storage) — фокус на «Стриме» даже на слабом ТВ', /^Стрим/.test(k.focused()));
+    k.calls.ctrl.right(); k.calls.ctrl.enter();
+    t('выбор вида: со «Стрима» на «Классический» — bs_home_style = lampa, BSStyle.apply("lampa")', k.store.bs_home_style === 'lampa' && k.calls.applied.join() === 'lampa');
+    k = mkLook({ store: { bs_version: '2.4.19', bs_home_style: 'kinozal' } }).go(); const fK = k.focused(); k.calls.ctrl.enter();
+    t('выбор вида: «Кинозал» + «Классический» — «Кинозал» не сбрасываем', /^Классический/.test(fK) && k.store.bs_home_style === 'kinozal' && k.calls.applied.length === 0 && !!k.store.bs_look_asked);
+    // 7. когда не показываем: ссылка на карточку, не главная, плеер — и вопрос остаётся на следующий запуск
+    k = mkLook({ deep: true }).go();
+    t('выбор вида: Lampa открыта ссылкой на карточку (start_deep_link) — не показываем, спросим в другой раз', !k.root() && !('bs_look_asked' in k.store) && k.calls.toggles.length === 0);
+    k = mkLook({ active: { component: 'full' } }).go();
+    t('выбор вида: открыта не главная (карточка, «последнее место») — не показываем', !k.root() && !('bs_look_asked' in k.store));
+    k = mkLook({ player: true }).go();
+    const k2 = mkLook({ bodyClass: 'player--viewing', lampa: { Player: {} } }).go();
+    t('выбор вида: открыт плеер — не показываем', !k.root() && !k2.root() && !('bs_look_asked' in k.store));
+    // 8. главная ещё строится / поверх окно — ждём, но не вечно
+    k = mkLook({ active: null }); k.M.start(); k.timers.splice(0).forEach(f => f());
+    const early = !k.root() && k.timers.length === 1; k.state.active = { component: 'main' }; k.flush();
+    t('выбор вида: главной ещё нет — ждём её и показываем', early && !!k.root());
+    k = mkLook({ enabled: 'modal' }); k.M.start(); k.timers.splice(0).forEach(f => f());
+    const held = !k.root(); k.state.enabled = 'content'; k.flush();
+    t('выбор вида: поверх главной окно — ждём, пока закроют', held && !!k.root());
+    k = mkLook({ enabled: 'modal' }).go();
+    t('выбор вида: окно не закрыли — попытки кончаются (без вечного таймера), вопрос — на следующий запуск', !k.root() && k.timers.length === 0 && !('bs_look_asked' in k.store) && k.M._state.tries <= 30);
+    // 9. нет нужного API ядра / BSStyle — без исключений
+    {
+        let ok = true;
+        try {
+            const a = mkLook({ lampa: { Controller: undefined } }).go(); ok = ok && !a.root();
+            const b = mkLook(); delete b.ctx.BSStyle; b.go(); b.calls.ctrl.enter(); ok = ok && b.store.bs_home_style === 'stream' && !b.root();
+            const c = mkLook(); delete c.ctx.BSDevice; c.go(); ok = ok && /^Стрим/.test(c.focused());
+        } catch (e) { ok = false; }
+        t('выбор вида: нет Controller / BSStyle / BSDevice — без исключений', ok);
+    }
+    // 10. картинки: пакет Samsung → jsDelivr ×3 → sunic.stream (правило 16); в браузере и на Android — без локального пути
+    const srcW = mkLook({ wgt: true }).M._sources('look-stream.jpg'), srcB = mkLook().M._sources('look-stream.jpg');
+    t('выбор вида: картинка — из пакета, затем jsDelivr (3 зеркала) и sunic.stream/gh', srcW[0] === 'img/look-stream.jpg' && srcW.length === 5 && /cdn\.jsdelivr/.test(srcW[1]) && /sunic\.stream\/gh\//.test(srcW[4]) &&
+        srcB.length === 4 && /^https:\/\/cdn\.jsdelivr\.net\/gh\/sunic007\/lampa-samsung@main\/src\/img\/look-stream\.jpg$/.test(srcB[0]));
+    t('выбор вида: картинки лежат в пакете (src/img), каждая ≤ 60 КБ', ['look-stream.jpg', 'look-classic.jpg'].every(f => { try { const n = fs.statSync(path.join(SRC, 'img', f)).size; return n > 2000 && n <= 60 * 1024; } catch (e) { return false; } }));
+    // 11. стили: Chromium 47, рамка фокуса, только opacity
+    const lcss = mkLook().M._css();
+    t('выбор вида: стили без flex gap, inset и var(); меняется только opacity (160 мс)', !/\bgap:|inset:|var\(/.test(lcss) && (lcss.match(/[^-]transition:[^;}]*/g) || []).every(x => /transition:opacity \.16s$/.test(x)));
+    t('выбор вида: фон #0B1326, рамка фокуса — псевдоэлемент 5 px #FFB547, вторая карточка — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) && /\.bs-look__card\.focus:after\{[^}]*border:5px solid #FFB547/.test(lcss) && /\.bs-look__card\{[^}]*opacity:\.72/.test(lcss));
+    t('выбор вида: текст не мельче 1.5vw (28 px на 1920, 19 px на 1280)', (lcss.split('@media')[0].match(/font-size:([\d.]+)vw/g) || []).every(x => parseFloat(x.slice(10)) >= 1.5));
+    // 12. регистрация: update.js, loader.js
+    const lsrc = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), usrc = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8');
+    t('выбор вида: bslook.js в update.js — после bsstyle.js, до loader.js', usrc.indexOf("'bslook.js'") > usrc.indexOf("'bsstyle.js'") && usrc.indexOf("'bslook.js'") < usrc.indexOf("'loader.js'];"));
+    t('выбор вида: loader.js запускает BSLook после BSStyle (простой вид строки для Android)', /\['BS look', function \(\) \{ BSLook\.start\(\); \}\]/.test(lsrc) && lsrc.indexOf('BSLook.start()') > lsrc.indexOf('BSStyle.start()'));
 }
 /* ---- src/bsstream.js собирается из частей parts/bsstream/*.js (tools/join.py): собранный файл == склейка частей ---- */
 {

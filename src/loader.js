@@ -1475,6 +1475,7 @@ var bsReadyTimer = setInterval(function () {
         ['BS telegram', function () { BSTelegram.start(); }],
         ['BS volume', function () { BSVolume.start(); }],
         ['BS tv', function () { BSTv.start(); }],                         // «Телеканалы» — везде (с 2.3.63)
+        ['BS look', function () { BSLook.start(); }],                     // «Как показывать Lampa?» — один раз, выбор вида
         ['BS settings flush', function () { bsFlushSettings(); }],
         ['BS autoupdate', function () { bsStartAutoUpdate(); }]
     ];
