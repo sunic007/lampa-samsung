@@ -575,7 +575,18 @@ var BSStream = (function () {
     function logoBig(im) { return (+im.naturalWidth || 0) >= LOGO_W && (+im.naturalHeight || 0) >= LOGO_H; }
     /** Логотип в названии карточки поставил плагин (позже нас). Крупный — оставляем (без обрезки по строке); мелкий —
      *  название текстом, а вместо него — свой логотип из TMDB (крупнее), если он годится. */
+    /** В названии виден один логотип: ядро (3.5) или плагин кладёт свой позже нашего из TMDB (или наоборот) — второй
+     *  прячем (владелец 2026-12-03: «Агенты Щ.И.Т.» с двумя логотипами). Возвращает true, если видимый логотип уже есть. */
+    function oneLogo(ti) {
+        var seen = false;
+        $(ti).find('img').each(function () {
+            if ($(this).hasClass('bs-sf__logo-off')) return;
+            if (seen) $(this).addClass('bs-sf__logo-off'); else seen = true;
+        });
+        return seen;
+    }
     function titleLogo(ti, im) {
+        if (oneLogo(ti) && $(im).hasClass('bs-sf__logo-off')) return;   // этот — второй, спрятан
         if (logoBig(im)) { $(ti).addClass('bs-sf__logo'); return; }
         $(im).addClass('bs-sf__logo-off');
         $(ti).removeClass('bs-sf__logo');
@@ -587,7 +598,7 @@ var BSStream = (function () {
             if (!url) return;
             var own = new Image();
             own.onload = function () {
-                if (!S.on || !logoBig(own)) return;
+                if (!S.on || !logoBig(own) || $(ti).find('img:not(.bs-sf__logo-off)').length) return;   // уже есть видимый
                 $(ti).find('.bs-sf__tname').remove();
                 ti.appendChild(own);
                 $(ti).addClass('bs-sf__logo');
@@ -1348,7 +1359,21 @@ var BSStream = (function () {
 
     /* ---------- карточка фильма / сериала (событие Lampa 'full') ---------- */
 
+    /** Меню «⋯» карточки: ядро перед показом шлёт 'full' / 'options' со списком — кладём первыми «Подробнее» (окно ⓘ),
+     *  «Реакции» и «Подписаться» (их кнопки на карточке «Стрима» спрятаны). Возврат из окна — фокус на «⋯». */
+    function optionsMenu(e) {
+        var h = e.link && e.link.html, cont = h && fn(h, 'find') ? h.find('.full-start-new__buttons')[0] : null;
+        if (!cont || !fn(cont.bsMore, 'call')) return;                  // не карточка «Стрима» (bsMore ставит buttons)
+        var dots = $(cont).find('.button--options')[0], items = [];
+        var item = function (title, act) { items.push({ title: title, onSelect: function () { cont.bsPressed = dots || null; try { act(); } catch (x) { log('меню', x && x.message); } } }); };
+        item('Подробнее', cont.bsMore);
+        var react = $(cont).find('.button--reaction')[0], sub = $(cont).find('.button--subscribe')[0];
+        if (react && !$(react).hasClass('hide')) item('Реакции', function () { press(react); });
+        if (sub && !$(sub).hasClass('hide')) item($.trim($(sub).text()) || 'Подписаться', function () { press(sub); });
+        for (var i = items.length - 1; i >= 0; i--) e.options.unshift(items[i]);
+    }
     function onFull(e) {
+        if (S.on && e && e.type === 'options' && isArr(e.options)) return step('карточка: меню ⋯', function () { optionsMenu(e); });
         if (S.on && e && e.type === 'build' && e.name === 'description' && e.item) return step('карточка: подробно', function () { descrModule(e.item); });
         if (S.on && e && e.type === 'start' && e.link) return step('карточка: лёгкая', function () { light(e.link); });
         if (S.on && e && e.type === 'build' && e.name === 'start' && e.item) return step('карточка: лёгкая', function () { lastDown(e.item, e.link); noPoster(e.item); });
@@ -1401,7 +1426,7 @@ var BSStream = (function () {
                 if (!url || titleEl.find('img').length) return;
                 var im = new Image();
                 im.onload = function () {
-                    if (!S.on || !logoBig(im)) return;                         // мелкий — название остаётся текстом
+                    if (!S.on || !logoBig(im) || titleEl.find('img').length) return;   // мелкий — текстом; ядро успело — его
                     if (t0.bsText === undefined) t0.bsText = t0.textContent;    // выключат «Стрим» — вернём название текстом
                     t0.innerHTML = ''; titleEl.addClass('bs-sf__logo'); t0.appendChild(im);
                 };
@@ -1414,7 +1439,7 @@ var BSStream = (function () {
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
         // выходили огромными, QA7)
         setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
-            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
+            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) oneLogo(titleEl[0]); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
         }, 1500);
     }
     /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
@@ -1553,7 +1578,9 @@ var BSStream = (function () {
         if (isTv(m) && Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(C_EPS)) add('bs-sf-eps', 'Эпизоды', 'eps', function () {
             Lampa.Activity.push({ url: '', title: m.name || m.title || 'Эпизоды', component: C_EPS, card: m, page: 1 });
         }, false, true);
-        add('bs-sf-about', 'Подробнее', 'info', function () { moreOpen(e, m); }, true, true);   // ⓘ — блок «Подробнее» ниже
+        // «Подробнее», «Реакции», «Подписаться» — в меню «⋯» (владелец 2026-12-03: на карточке только «Избранное»,
+        // «Нравится» и «⋯» — компактнее); пункты добавляет optionsMenu, когда ядро собирает меню
+        cont[0].bsMore = function () { moreOpen(e, m); };
         if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
             var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); }, true);
             if (like) mark(like);
@@ -2459,8 +2486,12 @@ var BSStream = (function () {
 
             /* карточка фильма: первый экран — кадр, сведения, кнопки, внизу «Похожее»; «Подробно» Lampa и ряды — ниже */
             'body.bs-stream .bs-sf .full-start-new__left,body.bs-stream .bs-sf .full-start-new__head,body.bs-stream .bs-sf .full-start-new__tagline,body.bs-stream .bs-sf .full-start-new__rate-line,body.bs-stream .bs-sf .full-start-new__details,body.bs-stream .bs-sf .full-start-new__reactions{display:none}',
-            // первый экран — на всю высоту (сначала em для старых движков без vh), «Похожее» прижато к низу
-            'body.bs-stream .bs-sf .full-start-new{position:relative;box-sizing:border-box;padding-bottom:14em;min-height:44em;min-height:-webkit-calc(100vh - 2.6em);min-height:calc(100vh - 2.6em)}',
+            // первый экран — на всю высоту (сначала em для старых движков без vh), кадр на весь экран; сведения, кнопки и
+            // «Похожее» — одним блоком у низа, «Похожее» сразу под кнопками: свободное место — сверху, на кадре, а не пустая
+            // полоса между кнопками и рядом (владелец 2026-12-03, фото с ТВ: «Агенты Щ.И.Т.», «Разведка»)
+            'body.bs-stream .bs-sf .full-start-new{position:relative;box-sizing:border-box;padding-bottom:1.4em;min-height:44em;min-height:-webkit-calc(100vh - 2.6em);min-height:calc(100vh - 2.6em);' +
+                flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column;-webkit-box-pack:end;-webkit-justify-content:flex-end;justify-content:flex-end}',
+            'body.bs-stream .bs-sf .full-start-new>*{-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start-new__body{padding-left:2.4em}',
             'body.bs-stream .bs-sf .full-start-new__right{padding-top:2em;text-shadow:0 .06em .5em rgba(0,0,0,.7)}',
             '.bs-sf__info{max-width:40em}',
@@ -2490,8 +2521,10 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--play{-webkit-box-ordinal-group:4;-webkit-order:3;order:3}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-like{-webkit-box-ordinal-group:6;-webkit-order:5;order:5}',
+            // «Реакции» и «Подписаться» — в меню «⋯» (optionsMenu); на карточке только «Избранное», «Нравится», «⋯»
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--reaction,body.bs-stream .bs-sf .full-start-new__buttons>.button--subscribe{display:none!important}',
             // кнопки как в макете: 52 px при 1280×720 (3,4em от размера Lampa: ширина экрана / 84)
-            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.95em;padding:0 1.3em;margin:0 .55em .6em 0;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.15em;box-shadow:none;text-shadow:none;box-sizing:border-box;' + tr('transition', 'transform .15s') + '}',
+            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.95em;padding:0 1.05em;margin:0 .45em .6em 0;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.15em;box-shadow:none;text-shadow:none;box-sizing:border-box;' + tr('transition', 'transform .15s') + '}',
             '.bs-sf-btn svg{width:1.3em;height:1.3em}',
             '.bs-sf-btn span{margin-left:.55em}',
             'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{background:#fff;color:#000;font-weight:800}',
@@ -2553,8 +2586,8 @@ var BSStream = (function () {
             '.bs-sf-btn--on:after{content:"";position:absolute;top:-.05em;right:-.05em;width:.6em;height:.6em;border-radius:50%;background:' + A + ';border:.1em solid #fff;box-sizing:border-box}',
             'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',
-            // «Похожее»: ряд кадров 16:9 внизу первого экрана (220×124 при 1280×720)
-            '.bs-sf__sim{position:absolute;left:3.9em;right:0;bottom:1.4em;overflow:hidden;padding:.5em 0 .6em .3em}',
+            // «Похожее»: ряд кадров 16:9 сразу под кнопками (220×124 при 1280×720)
+            '.bs-sf__sim{position:relative;margin:.6em 0 0 3.9em;overflow:hidden;padding:.5em 0 .6em .3em}',
             '.bs-sf__simtitle{font-size:1.3em;font-weight:800;margin-bottom:.5em;color:#fff}',
             '.bs-sf__simrow{white-space:nowrap;' + tr('transition', 'transform .25s') + '}',
             '.bs-sf__tile{display:inline-block;vertical-align:top;position:relative;width:14.4em;height:8.1em;margin-right:.8em;border-radius:.4em;background:#262626 center/cover no-repeat;overflow:hidden;white-space:normal;' + tr('transition', 'transform .2s') + '}',
@@ -2576,7 +2609,6 @@ var BSStream = (function () {
 
             /* ⓘ «Подробнее»: чужие ряды плагинов на карточке спрятаны; окно — тёмное, крупный текст, фокус — белая рамка */
             'body.bs-stream .bs-sf .bs-sf-x{display:none!important}',
-            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-about{-webkit-box-ordinal-group:7;-webkit-order:6;order:6}',
             'body.bs-stream .modal.bs-sfm .modal__content{background:#141414;color:#E5E5E5;border-radius:.6em;box-shadow:0 1em 3em rgba(0,0,0,.8)}',
             'body.bs-stream .modal.bs-sfm .modal__title{font-size:2.2em;font-weight:800;color:#fff}',
             '.bs-sfm__body{padding:0 .6em 2em;font-size:1.35em;line-height:1.5}',

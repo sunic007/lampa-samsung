@@ -6475,11 +6475,15 @@ async function serviceTests() {
         const pers = { cast: [{ id: 1, name: 'Мэттью Макконахи', character: 'Купер', profile_path: '/mm.jpg' }, { id: 2, name: 'Энн Хэтэуэй', profile_path: '/ah.jpg' }], crew };
         const plug = new El('div'); plug.className = 'plugin-row'; fm.body.appendChild(plug);
         sl.M._onFull({ type: 'complite', body: sl.$(fm.body), link: { items: [] }, data: { movie: card(157336, { runtime: 169, budget: 165000000, genres: [{ name: 'фантастика' }], production_countries: [{ iso_3166_1: 'US', name: 'United States of America' }] }), persons: pers } });
-        const about = fm.btns.querySelector('.bs-sf-about');
-        t('лёгкая карточка: на первом экране нет «В ролях» / «Жанр»; есть ⓘ «Подробнее»; чужой ряд плагина спрятан, кнопки на месте',
-            !fm.body.querySelector('.bs-sf__more') && !!about && about.getAttribute('data-bs-title') === 'Подробнее' && has(plug, 'bs-sf-x') && !!fm.btns.querySelector('.bs-watch'));
+        // владелец 2026-12-03: на карточке только «Избранное», «Нравится», «⋯»; «Подробнее» — первым пунктом меню «⋯» (ядро шлёт 'options')
+        const opts = [{ title: 'Посоветовать' }];
+        sl.M._onFull({ type: 'options', link: { html: sl.$(fm.body) }, options: opts });
+        const about = { trigger: () => opts[0].onSelect() };
+        t('лёгкая карточка: нет «В ролях» / «Жанр» и кнопки ⓘ; «Подробнее» и «Реакции» — первыми в «⋯», пункты ядра после; чужой ряд плагина спрятан',
+            !fm.body.querySelector('.bs-sf__more') && !fm.btns.querySelector('.bs-sf-about') && opts.map(o => o.title).join('|') === 'Подробнее|Реакции|Посоветовать' &&
+            has(plug, 'bs-sf-x') && !!fm.btns.querySelector('.bs-watch'));
         t('лёгкая карточка: до ⓘ окна и фото актёров нет', !modal.opened && !sl.document.body.all().some(e => /bs-sfm/.test(e.className)));
-        sl.$(about).trigger('hover:enter');
+        about.trigger();
         const box = modal.opened && modal.opened.html[0], txt = box ? box.all().map(e => e._t || e.textContent || '').join(' ') : '';
         const ph = box ? box.all().filter(e => has(e, 'bs-sfm__ph')) : [];
         t('лёгкая карточка: ⓘ — окно: описание, сведения (жанр, страна, бюджет, режиссёр, сценарий), актёры с фото', !!box && has(mEl, 'bs-sfm') &&
@@ -6488,7 +6492,7 @@ async function serviceTests() {
         modal.opened.onBack();
         t('лёгкая карточка: Назад — окно закрыто, фото сброшены, пульт на кнопки карточки (фокус вернёт restoreFull на ⓘ)',
             modal.closes === 1 && ph.every(p => !p.style.backgroundImage) && sl.calls.toggles[sl.calls.toggles.length - 1] === 'full_start');
-        sl.$(about).trigger('hover:enter');
+        about.trigger();
         const actor = modal.opened.html[0].all().find(e => has(e, 'bs-sfm__p')), pushes = sl.calls.push.length;
         sl.$(actor).trigger('hover:enter');
         const ap = sl.calls.push[pushes];
@@ -7154,9 +7158,10 @@ async function serviceTests() {
         t('ревью карточки #1: чужая главная кнопка (button--priority) — своя подпись видна, не «Смотреть»',
             !/button--priority:after\{content:"Смотреть"/.test(cssF) && !/button--priority>span\{display:none\}/.test(cssF) &&
             /\.full-start__button\.button--priority:not\(\.bs-watch\)>span\{display:inline/.test(cssF));
-        t('карточка: кнопки 52 px при 1280×720 (2,95em × 1,15em), первый экран на всю высоту, «Похожее» прижато к низу',
+        // владелец 2026-12-03 (фото с ТВ): пустая полоса между кнопками и «Похожим» — блок прижат к низу целиком, «Похожее» в потоке
+        t('карточка: кнопки 52 px при 1280×720 (2,95em × 1,15em), первый экран на всю высоту, сведения+кнопки+«Похожее» одним блоком у низа',
             /\.bs-sf \.full-start__button,\.bs-sf-btn\{[^}]*height:2\.95em[^}]*font-size:1\.15em/.test(cssF) && /\.bs-sf \.full-start-new\{[^}]*min-height:44em;min-height:-webkit-calc\(100vh/.test(cssF) &&
-            /\.bs-sf__sim\{position:absolute;[^}]*bottom:/.test(cssF));
+            /\.bs-sf \.full-start-new\{[^}]*justify-content:flex-end/.test(cssF) && /\.bs-sf__sim\{position:relative;/.test(cssF) && !/\.bs-sf__sim\{[^}]*bottom:/.test(cssF));
         t('карточка: затемнение слева плотное (#000 → .92 на 35%), снизу — чёрное под «Похожим»', /\.bs-sf:after\{[^}]*linear-gradient\(90deg,#000 0%,rgba\(0,0,0,\.92\) 35%/.test(cssF) &&
             /\.bs-sf:after\{[^}]*linear-gradient\(0deg,#000 0%,rgba\(0,0,0,\.92\) 22%/.test(cssF));
         // ревью #2: высокий первый экран (длинное название, кнопки в два ряда при 1280×720) — «Похожее» ниже края экрана:
