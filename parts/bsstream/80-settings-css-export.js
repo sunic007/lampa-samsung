@@ -123,10 +123,10 @@
             '.bs-sh{position:relative;z-index:0;color:' + SCR + '}',
             '.bs-sh__ground{position:absolute;top:0;left:-6em;right:0;bottom:0;z-index:-1;overflow:hidden;background:' + NIGHT + '}',
             // два слоя кадра — свои слои видеокарты (translateZ), новый проявляется поверх старого (bs-top), только opacity
-            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + ';' + tr('transition', 'opacity .4s ease-out') + '}',
-            '.bs-sh__img.bs-on{opacity:1}',
+            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + '}',
+            '.bs-sh__img.bs-on{opacity:1;' + tr('transition', 'opacity .4s ease-out') + '}',
             '.bs-sh__img.bs-top{z-index:1}',
-            'body.bs-stream-lite .bs-sh__img{' + tr('transition', 'opacity .16s') + '}',
+            'body.bs-stream-lite .bs-sh__img.bs-on{' + tr('transition', 'opacity .16s') + '}',
             '.bs-sh__shade{position:absolute;z-index:2;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', NIGHT + ' 0%,' + NA('.55') + ' 22%,' + NA(0) + ' 55%') + '}',
             '.bs-sh__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;' + grad('0deg', 'bottom', NIGHT + ' 0%,' + NA('.6') + ' 45%,' + NA(0) + ' 100%') + '}',
             '.bs-sh--np .bs-sh__img,.bs-sh--np .bs-sh__shade{height:62%}',
@@ -134,6 +134,10 @@
             '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:34em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
             '.bs-sh__info--empty{opacity:0}',
             '.bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(10.6em)') + '}',
+            // ряды: блок текста постоянной высоты (самый высокий набор строк) — название стоит на месте, а не прыгает на 80–170 px,
+            // когда у соседней карточки нет значка «ТОП 10» или описание в одну строку; свободное место — под описанием
+            '.bs-sh--rows .bs-sh__info{min-height:17.6em}',
+            '.bs-sh--svc .bs-sh--rows .bs-sh__info{min-height:19.6em}',
             '.bs-sh__logo{position:relative;height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
             '.bs-sh--rows .bs-sh__logo{' + tr('transform', 'scale(.66)') + '}',
             // название текстом — сразу; логотип — поверх него (снизу слева), проявляется; блок той же высоты — ничего не прыгает
@@ -162,7 +166,7 @@
             '.bs-sh__btn--main{font-weight:800}',
             /* ряды: ряд в фокусе сразу под панелью; афиша — прокрутка ниже (transform) */
             '.bs-sh>.scroll{position:relative;z-index:1;' + tr('transition', 'transform .35s') + '}',
-            '.bs-sh--bill>.scroll{' + tr('transform', 'translateY(11.6em)') + '}',
+            '.bs-sh>.scroll.bs-sc--bill{' + tr('transform', 'translateY(11.6em)') + '}',
             '.bs-sh>.scroll>.scroll__content{padding-top:.8em}',
             // без маски (mask-image над движущимися рядами — не compositor-only: смешивание всего экрана с маской в каждом
             // кадре; https://web.dev/articles/simplify-paint-complexity-and-reduce-paint-areas ): низ уходит в чёрный

@@ -6385,7 +6385,7 @@ async function serviceTests() {
     t('афиша: № 1 топа фильмов дня, «ТОП 10 · № 1 среди фильмов сегодня», кнопки «Смотреть» / «Подробнее»',
         q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 100' && /№ 1 среди фильмов сегодня/.test(q('.bs-sh__badge').textContent) &&
         !has(q('.bs-sh__badge'), 'hide') && q('.bs-sh__top').textContent === 'ТОП10' && comp.html.querySelectorAll('.bs-sh__btn').map(b => b.textContent).join('|') === 'Смотреть|Подробнее' &&
-        has(comp.html, 'bs-sh--bill'));
+        has(q('.bs-sh__panel'), 'bs-sh--bill'));
     t('афиша: логотип названия из TMDB (русский png лучше svg и английского)', s.M._pickLogo([{ iso_639_1: 'en', file_path: '/en.png' }, { iso_639_1: 'ru', file_path: '/ru.svg' }, { iso_639_1: 'ru', file_path: '/ru.png' }]) === '/ru.png' &&
         s.calls.reqs.some(u => /movie\/100\/images\?include_image_language=ru,en,null/.test(u)) && /ru\.png/.test(s.store.bs_stream_logos || ''));
     // ревью 2.4.19 №4: картинки логотипов в памяти (до 40 w500) освобождаются — главная закрыта, «Стрим» выключен
@@ -6414,7 +6414,7 @@ async function serviceTests() {
     t('ряды: обычный ряд — кадры 16:9 (родной стиль wide)', rowData.results[0].params.style.name === 'wide');
     const c1 = mkCard();
     line.mods[0].onActive(c1, rowData.results[2]);
-    t('афиша следует за фокусом: название = карточка в фокусе, панель сжата (ряды)', q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 502' && has(comp.html, 'bs-sh--rows') && !has(comp.html, 'bs-sh--bill'));
+    t('афиша следует за фокусом: название = карточка в фокусе, панель сжата (ряды)', q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 502' && has(q('.bs-sh__panel'), 'bs-sh--rows') && !has(q('.bs-sh__panel'), 'bs-sh--bill'));
     t('афиша: строка — рейтинг, год, тип', q('.bs-sh__meta').textContent.indexOf('74% рейтинг') === 0 && /2026Фильм/.test(q('.bs-sh__meta').textContent));
     t('плавность: название текстом — сразу при фокусе (не ждёт кадр и логотип), блок названия тот же', q('.bs-sh__name').textContent === 'Фильм 502' &&
         q('.bs-sh__logo').querySelectorAll('.bs-sh__name').length === 1);
@@ -6448,12 +6448,33 @@ async function serviceTests() {
     const tg = [];
     const c3 = { active: 0, items: [{ toggle: () => tg.push(0) }, { toggle: () => tg.push(1) }] };
     mod.onlyUp.call(c3);
-    t('пульт: вверх с первого ряда — на афишу (свой контроллер), панель большая', s.calls.toggles.slice(-1)[0] === 'bs_stream_bill' && has(comp.html, 'bs-sh--bill') && tg.length === 0);
+    t('пульт: вверх с первого ряда — на афишу (свой контроллер), панель большая', s.calls.toggles.slice(-1)[0] === 'bs_stream_bill' && has(q('.bs-sh__panel'), 'bs-sh--bill') && tg.length === 0);
+    {   // ревью движения 2.4.20 (_docs/review-2.4.20/3-motion.md, пп. 4, 6, 7, 8)
+        const cssM = s.M._css(), rule = sel => { const k = cssM.indexOf('\n' + sel + '{'); return k < 0 ? '' : cssM.slice(k + 1, cssM.indexOf('}', k) + 1); };
+        t('движение 8: классы режима — на панели афиши и на прокрутке, не на корне главной (не пересчитывать стили всех рядов)',
+            !has(comp.html, 'bs-sh--bill') && !has(comp.html, 'bs-sh--rows') && has(q('.bs-sh__panel'), 'bs-sh--bill') && has(q('.scroll'), 'bs-sc--bill') &&
+            /\.bs-sh>\.scroll\.bs-sc--bill\{/.test(cssM) && !/\.bs-sh--bill>\.scroll/.test(cssM));
+        t('движение 6: слой кадра афиши — переход только на появление (.bs-on), пустой слой не гаснет 400 мс',
+            rule('.bs-sh__img') !== '' && !/transition/.test(rule('.bs-sh__img')) && /transition:opacity \.4s/.test(rule('.bs-sh__img.bs-on')));
+        t('движение 7: в рядах блок текста афиши постоянной высоты — название не прыгает', /min-height:\d/.test(rule('.bs-sh--rows .bs-sh__info')));
+        const ctl = {}, C0 = s.ctx.Lampa.Controller, add0 = C0.add, N0 = s.ctx.Navigator, can0 = N0.canmove, mv0 = N0.move;
+        let moved = 0;
+        C0.add = function (n, c) { ctl[n] = c; return add0.apply(this, arguments); };
+        mod.onlyUp.call({ active: 0, items: [{ toggle() {} }] });
+        N0.canmove = () => true; N0.move = () => { moved++; };
+        try { ctl.bs_stream_bill.up(); } catch (e) { moved = -1; }
+        t('движение 4: вверх с афиши — на вкладки через их контроллер (смена «по остановке фокуса» работает сразу)',
+            moved === 0 && s.calls.toggles.slice(-1)[0] === 'bs_stream_tabs' && has(q('.bs-sh__panel'), 'bs-sh--tabs') && !has(comp.html, 'bs-sh--tabs'));
+        N0.canmove = can0; N0.move = mv0;
+        try { ctl.bs_stream_tabs.down(); } catch (e) {}
+        C0.add = add0;
+        t('движение 4: вниз с вкладок — снова афиша', s.calls.toggles.slice(-1)[0] === 'bs_stream_bill' && !has(q('.bs-sh__panel'), 'bs-sh--tabs'));
+    }
     line.mods[0].onActive(c1, rowData.results[1]);
     const back0 = s.calls.back, tg0 = s.calls.toggles.length;
     comp.active = 3; comp.items = [0, 1, 2, 3].map(() => ({ render: () => null, toggle() {} }));
     mod.onlyBack.call(comp);
-    t('пульт: Назад с рядов — на афишу, не выход; ряды снова с первого', s.calls.back === back0 && has(comp.html, 'bs-sh--bill') && s.calls.toggles.slice(tg0).join() === 'bs_stream_bill' && comp.active === 0);
+    t('пульт: Назад с рядов — на афишу, не выход; ряды снова с первого', s.calls.back === back0 && has(q('.bs-sh__panel'), 'bs-sh--bill') && s.calls.toggles.slice(tg0).join() === 'bs_stream_bill' && comp.active === 0);
     mod.onlyBack.call(comp);
     t('пульт: Назад с афиши — как в Lampa (Activity.backward → выход)', s.calls.back === back0 + 1);
     c3.active = 1; mod.onlyUp.call(c3);
@@ -6621,6 +6642,58 @@ async function serviceTests() {
         has(seasonsEl()[2], 'bs-se__season--on'));
     t('эпизоды #14: серия без кадра — заглушка (класс bs-se__thumb--none), с кадром — без неё',
         has(epsEl()[1].querySelector('.bs-se__thumb'), 'bs-se__thumb--none') && !has(epsEl()[0].querySelector('.bs-se__thumb'), 'bs-se__thumb--none'));
+    {   // ревью пульта 2.4.20 (_docs/review-2.4.20/2-remote.md, пп. 2, 3, 4, 5, 7)
+        const mkEps = (plan, seasonsApi) => {
+            const Rr = rec();
+            const x = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: Rr.C, Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {}, seasons: seasonsApi || ((c, ns, cb) => cb({ [ns[0]]: epsOf(ns[0]) })) } } });
+            x.tick(); x.Y.start(); x.flush();
+            if (plan) x.ctx.BSContinue = { plan: () => plan };
+            const sc = new x.M._Episodes({ card: { id: 1399, name: 'Игра престолов', seasons: [1, 2, 3].map(n => ({ season_number: n, name: 'Сезон ' + n, episode_count: 3 })) } });
+            x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_episodes', activity: { component: sc } });
+            sc.create(); x.body.appendChild(sc.render(true)); sc.start(); x.flush();
+            return { x, sc, R: Rr, se: () => sc.render(true).querySelectorAll('.bs-se__season'), ep: () => sc.render(true).querySelectorAll('.bs-se__ep') };
+        };
+        const p4 = mkEps({ mode: 'resume', s: 2, e: 3 }); p4.R.adds.content.toggle();
+        t('пульт 4: «Все серии» открываются на сезоне и серии плана (2 сезон, 3 серия), фокус на серии',
+            has(p4.se()[1], 'bs-se__season--on') && /С2Е3/.test((p4.R.focus.slice(-1)[0] || {}).textContent || '') && p4.ep().length === 3);
+        const p4n = mkEps({ mode: 'new', s: 1, e: 1 }); p4n.R.adds.content.toggle();
+        t('пульт 4: сериал не начат — 1-й сезон, фокус на сезоне', has(p4n.se()[0], 'bs-se__season--on') && p4n.R.focus.slice(-1)[0] === p4n.se()[0]);
+        // 5: ↓ на «Сезон 2» и сразу → (сезон ещё не открыт: ждёт IMG_DELAY; серии придут позже)
+        const wait5 = [];
+        const p5 = mkEps(null, (c, ns, cb) => { if (ns[0] === 1) cb({ 1: epsOf(1) }); else wait5.push(() => cb({ [ns[0]]: epsOf(ns[0]) })); });
+        p5.R.adds.content.toggle();
+        p5.R.C.collectionFocus(p5.se()[1]); p5.se()[0].className = p5.se()[0].className.replace(/ ?focus/, ''); p5.se()[1].className += ' focus';
+        const f5 = p5.R.focus.length;
+        p5.R.adds.content.right();
+        const old5 = p5.R.focus.slice(f5).some(el => el && /С1Е/.test(el.textContent || ''));
+        wait5.forEach(f => f());                                 // без flush: таймеры в этом стенде не отменяются
+        t('пульт 5: ↓ и сразу → — фокус не ставим на серию старого списка; сезон 2 открыт сразу, фокус — на его первую серию',
+            !old5 && wait5.length === 1 && has(p5.se()[1], 'bs-se__season--on') && /С2Е1/.test((p5.R.focus.slice(-1)[0] || {}).textContent || ''));
+        // 3: двойной ОК
+        const St = s.M._state, stopEv = () => { const e = { n: 0, target: s.document.createElement('div'), preventDefault() {}, stopImmediatePropagation() { e.n++; }, stopPropagation() { e.n++; } }; return e; };
+        St.okAt = Date.now() - 300; s.M._onActivity({ type: 'start', component: 'full', object: { component: 'full' } });
+        let ev3 = stopEv(); St.headFollow(ev3);
+        const prog = ev3.n === 0;                                   // ОК был до открытия карточки: нажатие программой проходит
+        St.keyDown({ keyCode: 13 }); St.okAt = Date.now() + 1; ev3 = stopEv(); St.headFollow(ev3);
+        const dbl = ev3.n === 1;                                    // второй ОК с пульта сразу после открытия — гасим
+        St.fullAt = Date.now() - 700; ev3 = stopEv(); St.headFollow(ev3);
+        t('пульт 3: второй ОК в первые 600 мс после открытия карточки не срабатывает; нажатие программой и ОК позже — работают', prog && dbl && ev3.n === 0);
+        St.fullAt = 0;
+        // 2: «вниз» у последнего построенного ряда — достроить ряд / попросить порцию
+        const em = [], hm = s.M._homeModule({ html: s.document.createElement('div'), scroll: { minus() {}, render: () => s.document.createElement('div') }, object: {} }, 'np');
+        const row = () => ({ render: () => ({}), toggle() {} });
+        const c2 = { items: [row(), row(), row()], active: 2, loaded: [[1]], scroll: { update(r) { em.push('update'); } }, emit(n) { em.push(n); if (n === 'pushLoaded') { this.loaded.shift(); this.items.push(row()); } } };
+        t('пульт 2: у главной «Стрима» есть свой onDown', typeof hm.onDown === 'function');
+        if (hm.onDown) hm.onDown.call(c2);
+        t('пульт 2: «вниз» на последнем построенном ряду — готовый ряд строится сразу, прокрутка — по ряду в фокусе', em.join() === 'pushLoaded,update' && c2.items.length === 4);
+        em.length = 0; c2.active = 3; if (hm.onDown) hm.onDown.call(c2);
+        t('пульт 2: готовых рядов нет — просим у ядра следующую порцию (loadNext)', em.join() === 'loadNext');
+        em.length = 0; c2.active = 0; if (hm.onDown) hm.onDown.call(c2);
+        t('пульт 2: ниже фокуса есть два ряда — ничего лишнего не строим', em.length === 0);
+        // 7: зажатое «влево» не открывает полосу
+        const css7 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
+        t('пульт 7: «влево» у афиши и вкладок не открывает полосу, пока кнопка зажата (S.keyRep)', (css7.match(/!S\.keyRep\) C\.toggle\('menu'\)/g) || []).length === 2 && /firstInRow\(\) && e\)/.test(css7));
+    }
 
     // #11, #12 Карточка: «Трейлер» / «Эпизоды» → Назад — фокус на ту же кнопку (ядро помнит только свои кнопки)
     const R2 = rec();
@@ -7150,7 +7223,7 @@ async function serviceTests() {
     kc.mods[0].onController(kctl); kctl.toggle();
     const kt0 = s.calls.toggles.length;
     held.splice(0).forEach(f => f()); s.flush(); held.splice(0).forEach(f => f()); s.flush();
-    t('K1 афиша пришла позже старта главной, человек не двигался — фокус на афише «Смотреть»', s.calls.toggles.slice(kt0).indexOf('bs_stream_bill') >= 0 && has(kc.html, 'bs-sh--bill'));
+    t('K1 афиша пришла позже старта главной, человек не двигался — фокус на афише «Смотреть»', s.calls.toggles.slice(kt0).indexOf('bs_stream_bill') >= 0 && has(kc.html.querySelector('.bs-sh__panel'), 'bs-sh--bill'));
     s = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Reguest: SlowReq } }); held = []; s.tick(); s.Y.start(); s.flush();
     const kc2 = mkComp(), kRow2 = s.document.createElement('div'), kA = s.document.createElement('div'), kB = s.document.createElement('div');
     kA.className = 'card selector'; kB.className = 'card selector focus'; kRow2.appendChild(kA); kRow2.appendChild(kB);
