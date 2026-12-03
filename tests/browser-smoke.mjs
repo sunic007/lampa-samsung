@@ -520,6 +520,117 @@ async function streamLight(width) {
     }
 }
 
+// «Стрим»: рамка фокуса и отступы на всех экранах (владелец 2026-12-03, фото с ТВ, задача 11 f–j). Идём пультом и на
+// каждом шаге меряем карточку в фокусе вместе с рамкой (box-shadow / outline) и увеличением: (1) не обрезана краем своего
+// ряда / сетки; (2) не под полосой слева; (3) не налезает на соседние карточки, чипы и заголовки рядов (номера «Топ 10» —
+// часть соседней карточки); (4) в конце экрана под последним рядом нет пустоты больше обычного отступа.
+const FOCUS_HEADS = '.items-line__title, .bs-tk__lt, .bs-tk__gtitle, .bs-tk__gsub, .bs-tk__kick';
+async function focusCheck(page) {
+    return page.evaluate(sel => {
+        const act = document.querySelector('.activity--active') || document.body, f = act.querySelector('.selector.focus');
+        if (!f || !f.offsetWidth) return { none: true };
+        const cs = getComputedStyle(f);
+        let ring = 0;
+        (cs.boxShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g) || []).forEach(s => { const n = s.split(/px\s*/).map(parseFloat); ring = Math.max(ring, (n[3] || 0) + Math.max(Math.abs(n[0]), Math.abs(n[1]))); });
+        if (cs.outlineStyle !== 'none') ring = Math.max(ring, parseFloat(cs.outlineWidth) + Math.max(0, parseFloat(cs.outlineOffset) || 0));
+        // у карточек «Стрима» растёт и обводится кадр (.card__view, рамка — его ::after), а не сама карточка
+        const view = f.querySelector('.card__view'), vb = view && view.offsetWidth ? view.getBoundingClientRect() : null;
+        if (vb) {
+            const a = getComputedStyle(view, '::after'), sc = vb.width / (view.offsetWidth || vb.width);
+            if (a.content !== 'none') ring = Math.max(ring, (parseFloat(a.borderTopWidth) || 0) * sc + Math.max(0, -(parseFloat(a.top) || 0), -(parseFloat(a.left) || 0)) * sc);
+        }
+        const b = vb || f.getBoundingClientRect(), R = { l: b.left - ring, t: b.top - ring, r: b.right + ring, b: b.bottom + ring };
+        const out = { cls: String(f.className).replace(/\s*(selector|focus|layer--\w+|card--loaded)\b/g, '').trim().slice(0, 40), text: (f.textContent || '').trim().slice(0, 30), ring: Math.round(ring), box: [R.l, R.t, R.r, R.b].map(Math.round), issues: [] };
+        // (1) обрезка: ближайший предок с overflow, кроме прокрутки всей страницы по вертикали (там ядро прокрутит само)
+        for (let p = f.parentElement; p && p !== act && p !== document.body; p = p.parentElement) {
+            const s = getComputedStyle(p), ox = s.overflowX !== 'visible', oy = s.overflowY !== 'visible';
+            if (!ox && !oy) continue;
+            const c = p.getBoundingClientRect();
+            if (ox && (R.l < c.left - 0.5 || R.r > c.right + 0.5) && !(R.r > innerWidth)) out.issues.push('обрезана слева/справа краем ' + String(p.className).split(' ')[0] + ' (' + Math.round(Math.min(R.l - c.left, c.right - R.r)) + ' px)');
+            if (oy && c.height < innerHeight * 0.9 && (R.t < c.top - 0.5 || R.b > c.bottom + 0.5)) out.issues.push('обрезана сверху/снизу краем ' + String(p.className).split(' ')[0] + ' (' + Math.round(Math.min(R.t - c.top, c.bottom - R.b)) + ' px)');
+            break;
+        }
+        // (2) полоса слева: значки меню
+        const ico = [...document.querySelectorAll('.menu .menu__ico')].filter(e => e.offsetWidth).map(e => e.getBoundingClientRect().right);
+        const railR = ico.length ? Math.max(...ico) : 0;
+        if (railR && !f.closest('.menu') && R.l < railR + 8) out.issues.push('заходит под полосу слева (край ' + Math.round(R.l) + ', полоса до ' + Math.round(railR) + ')');
+        // (3) соседи
+        const hit = (e, what) => { const r = e.getBoundingClientRect(); const x = Math.min(R.r, r.right) - Math.max(R.l, r.left), y = Math.min(R.b, r.bottom) - Math.max(R.t, r.top); if (x > 1 && y > 1) out.issues.push('налезает на ' + what + ' «' + (e.textContent || '').trim().slice(0, 20) + '» (' + Math.round(Math.min(x, y)) + ' px)'); };
+        act.querySelectorAll('.selector').forEach(e => { if (e !== f && e.offsetWidth && !e.contains(f) && !f.contains(e) && getComputedStyle(e).visibility !== 'hidden') hit(e.querySelector('.card__view') || e, /chip/.test(e.className) ? 'чип' : 'соседа'); });
+        act.querySelectorAll(sel).forEach(e => { if (e.offsetWidth && !f.contains(e)) hit(e, 'заголовок'); });
+        // номера «Топ 10»: и соседа, и свой — цифра не касается рамки (владелец 2026-12-03, 11i)
+        act.querySelectorAll('.bs-st-num').forEach(e => { if (e.offsetWidth) hit(e, f.contains(e) ? 'свой номер' : 'номер соседа'); });
+        // соседние карточки — по их кадру (номер — отдельно выше), иначе по самой карточке
+        out.issues = out.issues.filter((s, i, arr) => arr.indexOf(s) === i);
+        return out;
+    }, FOCUS_HEADS);
+}
+/** Пустота под последним рядом / сеткой в конце экрана (11j): от низа последней карточки до низа окна. */
+async function endGap(page) {
+    return page.evaluate(() => {
+        const act = document.querySelector('.activity--active');
+        const cards = [...act.querySelectorAll('.selector')].filter(e => e.offsetWidth && !e.closest('.menu')).map(e => e.getBoundingClientRect().bottom).filter(b => b > 0 && b < innerHeight * 2);
+        return cards.length ? Math.round(innerHeight - Math.max(...cards)) : null;
+    });
+}
+async function focusWalk(page, name, steps, rep) {
+    for (const [label, keys] of steps) {
+        for (const k of keys) { await page.keyboard.press(k); await page.waitForTimeout(k === 'Enter' ? 2500 : 450); }
+        await page.waitForTimeout(500);
+        const m = await focusCheck(page);
+        rep.push(Object.assign({ step: label }, m));
+        if (m.issues && m.issues.length) fail(name + ': ' + label + ' — фокус ' + (m.text || m.cls) + ': ' + m.issues.join('; '));
+    }
+}
+async function streamFocus(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» фокус и отступы ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamFocus_' + width] = [];
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'focus-' + n + '-' + width + '.png') }); };
+    const R = (n, k) => Array(n).fill(k);
+    try {
+        await page.addInitScript(css => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {}
+            document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        const screens = [
+            ['главная', null, [['ряд 1, первая', ['ArrowDown']], ['ряд 1, вторая', ['ArrowRight']], ['ряд 2', ['ArrowDown']], ['ряд 2, вторая', ['ArrowRight']], ['ряд 3', ['ArrowDown']], ['ряд 3, вторая', ['ArrowRight']],
+                ['ряд 4', ['ArrowDown']], ['ряд 5', ['ArrowDown']], ['ряд 6', ['ArrowDown']]]],
+            ['«Новое и популярное»', { url: '', title: 'Новое и популярное', component: 'main', source: 'bs_stream_np', page: 1 },
+                [['ряд 1, первая', ['ArrowDown']], ['ряд 1, вторая', ['ArrowRight']], ['ряд 2, первая', ['ArrowDown', 'ArrowLeft']], ['ряд 2, вторая', ['ArrowRight']], ['ряд 2, третья', ['ArrowRight']],
+                    ['ряд 3, первая', ['ArrowDown', 'ArrowLeft', 'ArrowLeft']], ['ряд 3, вторая', ['ArrowRight']], ['ряд 4, первая', ['ArrowDown', 'ArrowLeft', 'ArrowLeft']], ['ряд 4, вторая', ['ArrowRight']], ['ряд 4, третья', ['ArrowRight']]]],
+            ['«Турецкие сериалы»', { url: '', title: 'Турецкие сериалы', component: 'bs_turk', page: 1 },
+                [['кнопка афиши', []], ['«По годам», первый', ['ArrowDown']], ['«По годам», 6-й', R(5, 'ArrowRight')], ['«По годам», 12-й', R(6, 'ArrowRight')], ['ряд кадров', ['ArrowDown']], ['ряд кадров, 4-й', R(3, 'ArrowRight')],
+                    ['следующий ряд', ['ArrowDown']]]],
+            ['сетка «Турецких», 2026', { url: '', title: 'Турецкие сериалы', component: 'bs_turk_grid', page: 1, bs_f: { year: '2026', genre: 0, status: '', sort: 'pop' }, bs_q: '' },
+                [['первая карточка', []], ['вторая', ['ArrowRight']], ['чипы', ['ArrowUp']], ['снова сетка', ['ArrowDown']], ['второй ряд', ['ArrowDown']]]]
+        ];
+        for (const [title, push, steps] of screens) {
+            if (push) { await page.evaluate(o => Lampa.Activity.push(o), push); await page.waitForTimeout(8000); }
+            const r = [];
+            await focusWalk(page, name + ', ' + title, steps, r);
+            rep.push({ screen: title, steps: r });
+            await shot(title.replace(/[^a-zа-я0-9]+/gi, '-'));
+            for (let i = 0; i < 30; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(180); }
+            await page.waitForTimeout(1500);
+            const gap = await endGap(page), maxGap = Math.round(height * 0.12);
+            rep.push({ screen: title, endGap: gap });
+            await shot(title.replace(/[^a-zа-я0-9]+/gi, '-') + '-end');
+            if (gap !== null && gap > maxGap) fail(name + ', ' + title + ': в конце экрана пусто ' + gap + ' px под последним рядом (можно ≤ ' + maxGap + ')');
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--focus-only')) {
+    for (const w of [1920, 1280]) { try { await streamFocus(w); } catch (e) { fail('«Стрим» фокус и отступы ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 // «Стрим», карточка: пустая полоса между кнопками и «Похожим» (владелец 2026-12-03, фото с ТВ, 2.4.19: «Агенты Щ.И.Т.»,
 // «Разведка» — около 1/6 экрана, только кадр). «Похожее» стоит сразу под кнопками (зазор ≤ 48 px при 1920, ≤ 32 px при 1280);
 // кнопки не выходят за правый край (у «Разведки» закладка была срезана). Фильм и сериал, короткое и длинное описание.
