@@ -18,7 +18,14 @@
  *  отвечает EARLY_IDLE мс — Lampa стартует с прежним видом, спросим в следующий раз. Там, где Lampa уже запущена, когда
  *  приходят наши модули (плагин Android, MSX), — прежний путь: start() после готовности, пульт через Lampa.Controller.
  *
- *  Как сделано. Поздний путь — только Lampa.Controller (пульт на любой платформе: Samsung, Android, MSX, браузер), свой слой в body,
+ *  Пульт (исправление 2.4.21: на ТВ со «Стримом» главная через ~100 мс забирала пульт обратно, и экран нельзя было закрыть).
+ *  Пока экран открыт — на ЛЮБОМ пути, — клавиши ловит свой слушатель keydown на window в фазе capture (← → ↑ ↓ ОК «Назад»)
+ *  и дальше их не пускает: кто бы ни взял Lampa.Controller (главная, окно, меню), экран остаётся управляемым. Главной
+ *  пульт Lampa не отдаём (возвращаем себе, не больше STEAL_MAX раз); окну/меню поверх — не мешаем и при закрытии оставляем
+ *  пульт ему. Страховка: IDLE мс без единого нажатия — экран убираем, вид прежний, спросим в следующий запуск. Экрана на
+ *  странице нет (чужой код убрал) — клавиши не держим.
+ *
+ *  Как сделано. Поздний путь — Lampa.Controller (пульт на любой платформе: Samsung, Android, MSX, браузер) + тот же keydown, свой слой в body,
  *  без setInterval и MutationObserver. Выбор записываем в bs_home_style и применяем тем же путём, что пункт настроек:
  *  BSStyle.apply() — главная перестраивается, как только пульт вернулся к ней. «Классический» не меняет «Кинозал»,
  *  «Подборки» и «Витрину», если человек уже выбрал один из них, — только выключает «Стрим».
@@ -33,7 +40,8 @@ var BSLook = (function () {
     var STREAM = 'stream', CLASSIC = 'lampa';
     var HOME_CTRL = ['content', 'head', 'menu', 'items_line', 'bs_home_panel', 'bs_stream_bill'];
     var TRY_MS = 700, TRY_MAX = 28;
-    var EARLY_IDLE = 90000;      // до запуска Lampa: столько ждём ответа без единого нажатия, потом запускаем как есть
+    var IDLE = 90000;            // столько ждём ответа без единого нажатия, потом убираем экран (до запуска Lampa — запускаем как есть)
+    var STEAL_MAX = 8;           // столько раз возвращаем себе пульт Lampa, если его берёт главная (дальше хватает своего keydown)
     var KEYS = { left: [37, 4], right: [39, 5], enter: [13, 29443, 117, 65385], back: [8, 27, 461, 10009, 88] };   // как в Lampa
     var MIRRORS = ['https://cdn.jsdelivr.net/gh/', 'https://fastly.jsdelivr.net/gh/', 'https://gcore.jsdelivr.net/gh/', 'https://sunic.stream/gh/'];
     var TEXT = {
@@ -60,7 +68,7 @@ var BSLook = (function () {
     })();
 
     var S = { open: false, done: false, focus: STREAM, root: null, cards: {}, prev: 'content', tries: 0, timer: null,
-        early: false, go: null, idle: null, key: null, upd: null };
+        early: false, go: null, idle: null, key: null, upd: null, follow: null, back: null, steals: 0, up: null, last: 0, upT: null };
 
     function current() {
         var v = lsGet(KEY);
@@ -201,29 +209,93 @@ var BSLook = (function () {
         focus(firstFocus());
     }
 
+    function enabledName() {
+        try { var c = fn(Lampa.Controller, 'enabled') ? Lampa.Controller.enabled() : null; return (c && c.name) || ''; } catch (e) { return ''; }
+    }
+    function isHome(name) { return HOME_CTRL.indexOf(name) >= 0; }
+
+    /** Клавиши — экрану, пока он открыт: свой keydown на window в capture. Lampa.Controller может забрать кто угодно. */
+    function grab() {
+        if (S.key || !fn(window, 'addEventListener')) return;
+        S.key = onKey;
+        window.addEventListener('keydown', S.key, true);
+        dropUp();
+        S.up = onUp;
+        window.addEventListener('keyup', S.up, true);
+    }
+    function dropUp() {
+        if (S.upT) { try { clearTimeout(S.upT); } catch (e) {} S.upT = null; }
+        if (S.up) { try { window.removeEventListener('keyup', S.up, true); } catch (e) {} S.up = null; }
+        S.last = 0;
+    }
+    /** Lampa выполняет ОК по ОТПУСКАНИЮ кнопки: отпускание той клавиши, что закрыла экран, под него не пускаем — иначе ОК
+     *  «нажимается» ещё раз на главной (открывал источник фильма с афиши). */
+    function onUp(e) {
+        var c = e ? (e.keyCode || e.which || 0) : 0;
+        if (!S.open && !(S.last && c === S.last)) { dropUp(); return; }
+        try { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
+        if (!S.open) dropUp();
+    }
+    function ungrab() {
+        if (S.key) { try { window.removeEventListener('keydown', S.key, true); } catch (e) {} S.key = null; }
+        if (S.up && S.last) { if (!S.upT) S.upT = setTimeout(function () { S.upT = null; dropUp(); }, 1500); }      // ждём отпускания закрывшей клавиши
+        else dropUp();
+        if (S.idle) { try { clearTimeout(S.idle); } catch (e) {} S.idle = null; }
+        if (S.back) { try { clearTimeout(S.back); } catch (e) {} S.back = null; }
+        if (S.follow) { try { Lampa.Controller.listener.remove('toggle', S.follow); } catch (e) {} S.follow = null; }
+    }
+    /** Кто-то взял пульт Lampa, пока экран открыт. Главная (её афиша берёт пульт через ~100 мс после постройки) — возвращаем
+     *  себе; окно или меню поверх — не спорим (клавиши всё равно наши), при закрытии пульт останется ему. */
+    function watch() {
+        var lis = null;
+        try { lis = Lampa.Controller.listener; } catch (e) {}
+        if (S.follow || !lis || !fn(lis, 'follow')) return;
+        S.follow = function (e) {
+            var n = e && e.name;
+            if (!S.open || S.early || !n || n === CTRL) return;
+            S.prev = n;
+            if (!isHome(n) || S.back || S.steals >= STEAL_MAX) return;
+            S.steals++;
+            S.back = setTimeout(function () {
+                S.back = null;
+                if (!S.open || S.early || !isHome(enabledName())) return;
+                try { Lampa.Controller.toggle(CTRL); } catch (x) { log('пульт', x && x.message); }
+            }, 0);
+        };
+        try { lis.follow('toggle', S.follow); } catch (e) { S.follow = null; }
+    }
+
     function show() {
-        var L = window.Lampa, c = null;
+        var L = window.Lampa, ok = false;
         if (S.open || asked()) return;
-        try { c = fn(L.Controller, 'enabled') ? L.Controller.enabled() : null; } catch (e) {}
-        S.prev = (c && c.name) || 'content';
+        S.prev = enabledName() || 'content';
+        S.steals = 0;
         mount();
-        L.Controller.add(CTRL, {
-            toggle: function () { try { if (fn(Lampa.Controller, 'clear')) Lampa.Controller.clear(); } catch (e) {} },
-            left: function () { focus(STREAM); },
-            right: function () { focus(CLASSIC); },
-            up: function () {},
-            down: function () {},
-            enter: function () { choose(S.focus); },
-            back: function () { close(false); }
-        });
-        L.Controller.toggle(CTRL);
+        try {
+            L.Controller.add(CTRL, {
+                toggle: function () { try { if (fn(Lampa.Controller, 'clear')) Lampa.Controller.clear(); } catch (e) {} },
+                left: function () { focus(STREAM); },
+                right: function () { focus(CLASSIC); },
+                up: function () {},
+                down: function () {},
+                enter: function () { choose(S.focus); },
+                back: function () { close(false); }
+            });
+            L.Controller.toggle(CTRL);
+            ok = true;
+        } catch (e) { log('пульт', e && e.message); }
+        grab();
+        if (!ok && !S.key) { close(false, true); return; }       // пульт взять нечем — экран над главной не оставляем
+        watch();
+        idle();
     }
 
     /** Закрыть: вопрос задан (больше не спрашиваем), пульт — туда, где был. changed — вид поменяли. */
     function close(changed, silent) {
-        var was = S.open, early = S.early;
+        var was = S.open, early = S.early, en = '';
         S.open = false;
         S.done = true;
+        ungrab();
         if (S.timer) { try { clearTimeout(S.timer); } catch (e) {} S.timer = null; }
         if (was && !silent) lsSet(ASKED, '1');
         try { removeEl(ROOT_ID); removeEl(CSS_ID); } catch (e) {}
@@ -231,7 +303,12 @@ var BSLook = (function () {
         S.cards = {};
         if (early) { release(); return; }                        // Lampa ещё не запущена: пульт возвращать некому
         if (!was) return;
-        try { Lampa.Controller.toggle(changed ? 'content' : S.prev); } catch (e) { log('пульт', e && e.message); }
+        // пульт сейчас у нас — отдаём главной; у окна/меню, открывшегося поверх, — оставляем ему (иначе окно без пульта)
+        en = enabledName();
+        try {
+            if (!en || en === CTRL) Lampa.Controller.toggle(changed && isHome(S.prev) ? 'content' : S.prev);
+            else if (changed && isHome(en)) Lampa.Controller.toggle('content');
+        } catch (e) { log('пульт', e && e.message); }
     }
 
     /** ОК на карточке. «Классический» при «Кинозале»/«Подборках»/«Витрине» ничего не меняет. */
@@ -282,26 +359,28 @@ var BSLook = (function () {
     }
     function idle() {
         if (S.idle) { try { clearTimeout(S.idle); } catch (e) {} }
-        S.idle = setTimeout(function () { S.idle = null; if (S.open && S.early) { log('нет ответа — запуск с прежним видом'); close(false, true); } }, EARLY_IDLE);
+        S.idle = setTimeout(function () { S.idle = null; if (S.open) { log('нет ответа — вид прежний, спросим в следующий раз'); close(false, true); } }, IDLE);
     }
     function onKey(e) {
-        if (!S.open || !S.early || !e) return;
+        if (!S.open || !e) return;
+        if (!S.root || !S.root.parentNode) { close(false, true); return; }      // экрана на странице нет — клавиши не держим
         var c = e.keyCode || e.which || 0;
         try { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
         idle();
+        S.last = c;
         try {
             if (KEYS.left.indexOf(c) >= 0) focus(STREAM);
             else if (KEYS.right.indexOf(c) >= 0) focus(CLASSIC);
             else if (KEYS.enter.indexOf(c) >= 0) choose(S.focus);
             else if (KEYS.back.indexOf(c) >= 0) close(false);
         } catch (x) { log('пульт', x && x.message); close(false, true); }
+        if (S.open) S.last = 0;
     }
     function showEarly() {
         S.early = true;
         try {
             mount();
-            S.key = onKey;
-            window.addEventListener('keydown', S.key, true);
+            grab();
             // update.js считает версию функций плохой, если Lampa не поднялась (bs_upd_try). Пока человек выбирает,
             // Lampa и не должна подниматься: выключил ТВ на этом экране — версия не виновата. Вернём при запуске.
             S.upd = lsGet('bs_upd_try');
@@ -314,8 +393,7 @@ var BSLook = (function () {
         var go = S.go;
         S.early = false;
         S.go = null;
-        if (S.idle) { try { clearTimeout(S.idle); } catch (e) {} S.idle = null; }
-        if (S.key) { try { window.removeEventListener('keydown', S.key, true); } catch (e) {} S.key = null; }
+        ungrab();
         if (S.upd) { lsSet('bs_upd_try', S.upd); S.upd = null; }
         if (go) { try { go(); } catch (e) { log('запуск', e && e.message); } }
     }

@@ -8746,7 +8746,7 @@ async function serviceTests() {
 {
     const mkLook = (opt) => {
         opt = opt || {};
-        const store = Object.assign({}, opt.store || {}), timers = [], calls = { toggles: [], applied: [], ctrl: null };
+        const store = Object.assign({}, opt.store || {}), timers = [], follows = [], calls = { toggles: [], applied: [], ctrl: null };
         const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
         function El(tag) { this.tag = tag; this.children = []; this.className = ''; this.id = ''; this.parentNode = null; }
         El.prototype.appendChild = function (c) { c.parentNode = this; this.children.push(c); return c; };
@@ -8759,7 +8759,8 @@ async function serviceTests() {
             createElement: t => new El(t), createTextNode: x => { const t = new El('#text'); t._t = String(x); return t; } };
         const state = { active: 'active' in opt ? opt.active : { component: 'main' }, enabled: opt.enabled || 'content' };
         const Lampa = Object.assign({
-            Controller: { add: (n, c) => { calls.ctrl = c; calls.ctrlName = n; }, toggle: n => { calls.toggles.push(n); state.enabled = n; }, enabled: () => ({ name: state.enabled }), clear() {} },
+            Controller: { add: (n, c) => { calls.ctrl = c; calls.ctrlName = n; }, toggle: n => { calls.toggles.push(n); state.enabled = n; follows.slice().forEach(f => f({ name: n })); }, enabled: () => ({ name: state.enabled }), clear() {},
+                listener: { follow: (n, f) => { if (n === 'toggle') follows.push(f); }, remove: (n, f) => { const i = follows.indexOf(f); if (i >= 0) follows.splice(i, 1); } } },
             Activity: { active: () => state.active },
             Player: { opened: () => !!opt.player }
         }, opt.lampa || {});
@@ -8779,11 +8780,16 @@ async function serviceTests() {
         ctx.window = ctx;
         vm.createContext(ctx);
         vm.runInContext(fs.readFileSync(path.join(SRC, 'bslook.js'), 'utf8') + ';this.M=BSLook;', ctx);
-        const flush = () => { for (let i = 0; i < 60 && timers.length; i++) timers.splice(0).forEach(f => f()); };
+        const quick = f => !(f.ms >= 30000);                    // страховку по времени (90 с без нажатий) flush не запускает
+        const flush = () => { for (let i = 0; i < 60 && timers.some(quick); i++) { const run = timers.filter(quick); run.forEach(f => timers.splice(timers.indexOf(f), 1)); run.forEach(f => f()); } };
         const root = () => document.getElementById('bs-look');
         const focused = () => { const r = root(); if (!r) return ''; const c = r.all().filter(e => /bs-look__card/.test(e.className) && /(^| )focus( |$)/.test(e.className)); return c.length === 1 ? c[0].text() : '?' + c.length; };
-        const api = { M: ctx.M, ctx, store, calls, state, timers, flush, root, focused, document, listeners };
-        api.key = code => { const e = { keyCode: code, stopped: 0, preventDefault() { e.stopped++; }, stopImmediatePropagation() { e.stopped++; } }; listeners.filter(x => x[0] === 'keydown').forEach(x => x[1](e)); return e; };
+        const api = { M: ctx.M, ctx, store, calls, state, timers, flush, root, focused, document, listeners, follows };
+        // нажатие = keydown + keyup (Lampa выполняет ОК по отпусканию); e.up — событие отпускания
+        const ev = code => { const e = { keyCode: code, stopped: 0, preventDefault() { e.stopped++; }, stopImmediatePropagation() { e.stopped++; } }; return e; };
+        api.down = code => { const e = ev(code); listeners.filter(x => x[0] === 'keydown').forEach(x => x[1](e)); return e; };
+        api.up = code => { const e = ev(code); listeners.filter(x => x[0] === 'keyup').forEach(x => x[1](e)); return e; };
+        api.key = code => { const e = api.down(code); e.up = api.up(code); return e; };
         api.boot = () => { ctx.Lampa = Lampa; ctx.appready = true; return api; };      // loader.js запустил Lampa
         api.go = () => { ctx.M.start(); flush(); return api; };
         return api;
@@ -8937,6 +8943,73 @@ async function serviceTests() {
     // там, где Lampa уже запущена, когда приходят модули (плагин Android, MSX), — прежний путь
     k = mkLook();
     t('выбор первым: Lampa уже запущена (Android, MSX) — при загрузке модуля экрана нет, hold() false, дальше прежний путь через start()', !k.root() && !!k.M.hold && k.M.hold(() => {}) === false && !!k.go().root() && k.calls.ctrlName === 'bs_look');
+    /* 14. Экран не теряет пульт (2.4.21). Было на 2.4.20 у тех, у кого «Стрим» уже включён: через ~100 мс после показа
+     * главная забирала Lampa.Controller, и ни стрелки, ни ОК, ни «Назад» экран не закрывали. Теперь клавиши на любом пути
+     * ловит свой keydown на window (capture), пульт Lampa у главной забираем обратно, без нажатий 90 с — экран убираем. */
+    k = mkLook({ store: { bs_version: '2.4.19', bs_home_style: 'stream' } }).go();
+    {
+        const kd = k.listeners.filter(x => x[0] === 'keydown');
+        {   // ОК в Lampa срабатывает по отпусканию: отпускание закрывшей клавиши под экран не идёт, следующие — идут
+            const x = mkLook({ store: { bs_version: '2.4.19', bs_home_style: 'stream' } }).go(); x.ctx.Lampa.Controller.toggle('bs_stream_bill');
+            const u0 = x.key(39).up, d = x.down(13), closed = !x.root(), u1 = x.up(13), u2 = x.up(13), n = x.listeners.length;
+            const y = mkLook().go(); y.down(10009); const lateT = y.timers.filter(f => f.ms === 1500); lateT.forEach(f => f());
+            t('пульт экрана: отпускание клавиш при открытом экране и отпускание закрывшей ОК под экран не идут (Lampa жмёт ОК по keyup); дальше — идут, слушатель снят (и сам через 1,5 с)',
+                u0.stopped >= 2 && d.stopped >= 2 && closed && u1.stopped >= 2 && u2.stopped === 0 && n === 0 && lateT.length === 1 && y.listeners.length === 0);
+        }
+        t('пульт экрана: поздний путь (Android, MSX, без hold) — свой keydown на window в capture, пока экран открыт', !!k.root() && kd.length === 1 && kd[0][2] === true && k.listeners.filter(x => x[0] === 'keyup' && x[2] === true).length === 1);
+        k.ctx.Lampa.Controller.toggle('content'); k.ctx.Lampa.Controller.toggle('bs_stream_bill');      // гонка 2.4.20: афиша «Стрима» берёт пульт
+        const e1 = k.key(39), f1 = k.focused(), e2 = k.key(40), e3 = k.key(38), f2 = k.focused(); k.key(37); const f3 = k.focused(); k.key(39);
+        t('пульт экрана: главная забрала пульт Lampa — → ← всё равно двигают рамку, ↑ ↓ ничего не делают, клавиши под экран не идут',
+            /^Стрим/.test(f3) && /^Классический/.test(f1) && /^Классический/.test(f2) && [e1, e2, e3].every(e => e.stopped >= 2));
+        k.flush();
+        t('пульт экрана: пульт Lampa у главной забираем обратно (один раз на оба её переключения)', k.state.enabled === 'bs_look' && k.calls.toggles.join() === 'bs_look,content,bs_stream_bill,bs_look' && !!k.root());
+        k.ctx.Lampa.Controller.toggle('content');                                                       // и снова забрала — ОК до возврата
+        const e4 = k.key(13);
+        t('пульт экрана: ОК, пока пульт Lampa у главной, — выбор записан и применён, экран убран, слушатели сняты, пульт — главной',
+            e4.stopped >= 2 && k.store.bs_home_style === 'lampa' && !!k.store.bs_look_asked && k.calls.applied.join() === 'lampa' && !k.root() && k.listeners.length === 0 && k.follows.length === 0 && k.state.enabled === 'content');
+        const n = k.calls.toggles.length; k.flush();
+        t('пульт экрана: после закрытия пульт себе больше не возвращаем', k.calls.toggles.length === n && k.state.enabled === 'content');
+    }
+    t('пульт экрана: «Назад» всеми кодами (10009 Samsung, 461 LG, 8, 27) закрывает экран при украденном пульте, вид прежний, пульт — тому, кто его взял',
+        [10009, 461, 8, 27].every(code => { const x = mkLook({ store: { bs_version: '2.4.19', bs_home_style: 'stream' } }).go(); x.ctx.Lampa.Controller.toggle('bs_stream_bill'); const e = x.key(code);
+            return e.stopped >= 2 && !x.root() && x.store.bs_home_style === 'stream' && !!x.store.bs_look_asked && x.calls.applied.length === 0 && x.state.enabled === 'bs_stream_bill' && x.listeners.length === 0; }));
+    k = mkLook().go();
+    {
+        k.ctx.Lampa.Controller.toggle('select'); k.flush();                                             // поверх открылось меню/окно Lampa
+        const kept = k.state.enabled === 'select' && !!k.root();
+        k.key(39); k.key(13);
+        t('пульт экрана: пульт взяло окно/меню Lampa — не отбираем; ОК закрывает экран, пульт остаётся у окна (не окно без пульта)',
+            kept && !k.root() && !!k.store.bs_look_asked && k.state.enabled === 'select' && k.calls.toggles.join() === 'bs_look,select');
+    }
+    k = mkLook().go();
+    {
+        for (let i = 0; i < 30; i++) { k.ctx.Lampa.Controller.toggle('content'); k.flush(); }
+        const back = k.calls.toggles.filter(x => x === 'bs_look').length;
+        k.key(39); k.key(13);
+        t('пульт экрана: главная отбирает пульт снова и снова — возвращаем не бесконечно (≤ 9 раз), клавиши всё равно у экрана', back >= 2 && back <= 9 && !k.root() && !!k.store.bs_look_asked);
+    }
+    k = mkLook({ store: { bs_version: '2.4.19', bs_home_style: 'stream' }, enabled: 'bs_stream_bill' }).go();
+    {
+        const idle = k.timers.filter(f => f.ms >= 30000 && f.ms <= 180000);
+        k.timers.splice(0); idle.forEach(f => f());
+        t('пульт экрана: страховка позднего пути — 90 с без нажатий: экран убран, вид прежний, пульт — где был, bs_look_asked не записан (спросим в следующий запуск)',
+            idle.length === 1 && idle[0].ms === 90000 && !k.root() && k.store.bs_home_style === 'stream' && !('bs_look_asked' in k.store) && k.state.enabled === 'bs_stream_bill' && k.listeners.length === 0 && k.calls.applied.length === 0);
+        k.M.start(); k.flush();
+        t('пульт экрана: после страховки в этот запуск больше не спрашиваем', !k.root());
+    }
+    k = mkLook().go();
+    { const r = k.root(); k.document.body.removeChild(r); const e = k.key(13);
+      t('пульт экрана: экран убрал чужой код — клавиши не держим (не «невидимая ловушка»), слушатель снят, пульт возвращён', e.stopped === 0 && k.listeners.length === 0 && !k.M._state.open && k.state.enabled === 'content' && !('bs_look_asked' in k.store)); }
+    {
+        const bad = () => ({ add() { throw new Error('x'); }, toggle() {}, enabled: () => ({ name: 'content' }), clear() {} });
+        const a = mkLook({ lampa: { Controller: bad() } }).go(); const shownA = !!a.root(); a.key(39); a.key(13);
+        const b = mkLook({ lampa: { Controller: bad() }, noListen: true }).go();
+        t('пульт экрана: Lampa.Controller сломан — экран работает от своих клавиш; нет и их — экран над главной не оставляем', shownA && !a.root() && !!a.store.bs_look_asked && !b.root() && !b.M._state.open);
+    }
+    {
+        const src = fs.readFileSync(path.join(SRC, 'bslook.js'), 'utf8');
+        t('пульт экрана: слушатель клавиш один на оба пути — window, capture; onKey не пропускает поздний путь', /window\.addEventListener\('keydown', S\.key, true\)/.test(src) && !/!S\.early \|\| !e\) return/.test(src) && /var IDLE = 90000;/.test(src));
+    }
     // loader.js + bslook.js вместе: Lampa (её <script>) не запускается, пока экран открыт
     {
         const lstart = lsrc.slice(lsrc.indexOf('var BS_CORE_DB'), lsrc.indexOf('/* Свою копию читаем сразу')) + lsrc.slice(lsrc.indexOf('function startAppWithDeepLink(){'), lsrc.indexOf('function bsDropOldCopy(){'));
