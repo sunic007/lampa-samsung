@@ -1,0 +1,613 @@
+//!part Часть 9 из 9 файла src/bsstream.js (строки 3610–4219 при разделении): настройки, start, css, pagesCss, hookSearch(), return {…}, })();.
+//!part Правьте здесь, не в src/bsstream.js; затем соберите: python tools/join.py (сверка: --check).
+//!part Общие имена (S, помощники, константы) — в 00-core.js. Строки //!part в склейку не попадают.
+    /* ---------- настройки ---------- */
+
+    /** «Стрим» в списке стилей (bsstyle.js): ТВ с «Получать новые версии первым» (bs_beta) или он уже выбран. */
+    function offered() {
+        var v = lsGet('bs_home_style');
+        if (v && v.charAt(0) === '"') v = v.slice(1, -1);
+        return lsGet('bs_beta') === 'true' || v === 'stream';
+    }
+    function addSettings() {
+        if (!window.Lampa || !Lampa.SettingsApi || !offered()) return;    // цвет акцента — только там, где есть сам «Стрим»
+        Lampa.SettingsApi.addParam({
+            component: 'bs_update',
+            param: { name: KEY_ACCENT, type: 'select', values: ACCENTS, 'default': 'red' },
+            field: { name: 'Цвет акцента «Стрима»', description: 'Для стиля главной «Стрим (как Netflix)»' },
+            onChange: function (v) { lsSet(KEY_ACCENT, ACCENTS.hasOwnProperty(v) ? v : 'red'); if (S.on) addCss(); }
+        });
+        // «Профиль» — первым в разделе «Sunic Apps» (вместо пункта полосы «Профиль»), только в «Стриме» и если у Lampa он есть
+        Lampa.SettingsApi.addParam({
+            component: APPS,
+            param: { name: 'bs_stream_profile', type: 'button' },
+            field: { name: 'Профиль', description: 'Сменить профиль Lampa' },
+            onRender: function (item) { try { item.toggleClass('hide', !(S.on && $('.head .open--profile').length)); } catch (e) {} },
+            onChange: function () { step('профиль', profile); }
+        });
+    }
+    function start() {
+        try { addSettings(); } catch (e) { log('настройки', e && e.message); }
+    }
+
+    /* ---------- оформление: только transform и opacity, без blur и backdrop-filter (слабые ТВ) ---------- */
+    function css(A) {
+        var tr = function (p, v) { return '-webkit-' + p + ':' + v + ';' + p + ':' + v; };
+        var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', row = flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center';
+        var grad = function (dir, wdir, stops) { return 'background:-webkit-linear-gradient(' + wdir + ',' + stops + ');background:linear-gradient(' + dir + ',' + stops + ')'; };
+        var clamp = function (n) { return 'overflow:hidden;display:-webkit-box;-webkit-line-clamp:' + n + ';-webkit-box-orient:vertical'; };
+        var SB = 'body.bs-stream:not(.settings--open) ';
+        var out = [
+            /* полоса слева — меню Lampa */
+            'body.bs-stream-rail .wrap__left--hidden{visibility:visible}',
+            'body.bs-stream .wrap__left{z-index:20}',
+            'body.bs-stream-rail:not(.bs-stream-all) .menu .menu__item:not(.bs-sn),body.bs-stream-rail:not(.bs-stream-all) .menu__split{display:none}',
+            'body.bs-stream .menu .menu__list{' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
+            'body.bs-stream .menu .menu__item{-webkit-box-ordinal-group:51;-webkit-order:50;order:50;background:transparent;color:#8C8C8C}',
+            'body.bs-stream-rail:not(.bs-stream-all) .menu{padding-top:6em}',
+            'body.bs-stream .menu .menu__item.focus,body.bs-stream .menu .menu__item.hover{background:transparent;color:#fff;' + tr('transform', 'none') + '}',
+            'body.bs-stream .menu .menu__item.focus .menu__text{font-weight:700}',
+            'body.bs-stream .menu .menu__item.focus .menu__ico [stroke],body.bs-stream .menu .menu__item.hover .menu__ico [stroke]{stroke:#fff}',
+            'body.bs-stream .menu .menu__item.focus .menu__ico path[fill]:not([fill="none"]),body.bs-stream .menu .menu__item.hover .menu__ico path[fill]:not([fill="none"]){fill:#fff}',
+            'body.bs-stream .menu .menu__item.focus .menu__ico img{-webkit-filter:none;filter:none}',
+            'body.bs-stream .menu .bs-sn--on{color:#fff}',
+            'body.bs-stream .menu .bs-sn--on:after{content:"";position:absolute;left:.25em;top:30%;bottom:30%;width:.22em;border-radius:.11em;background:' + A + '}',
+            'body.bs-stream .menu .menu__item[data-action^="bs_stream_"] .menu__ico svg{width:1.6em;height:1.6em}',
+            'body.bs-stream.menu--open .wrap__left:before{content:"";position:fixed;left:0;top:0;bottom:0;width:60em;z-index:-1;pointer-events:none;' + grad('90deg', 'left', 'rgba(0,0,0,.97) 0%,rgba(0,0,0,.9) 40%,rgba(0,0,0,.6) 70%,rgba(0,0,0,0) 100%') + '}',
+            'body.bs-stream.menu--open .wrap__content{' + tr('transform', 'none') + '!important}',
+            'body.bs-stream.menu--open .wrap__left .menu__text{color:inherit;white-space:nowrap}',
+            // «Продолжить просмотр» жирным — целиком (QA 2.4.17); :not(.light--version) — иначе правило Lampa (15em) той же силы
+            'body.bs-stream.menu--always.menu--open:not(.light--version) .wrap__left>.scroll{width:24em}'
+        ];
+        for (var i = 0; i < RAIL.length; i++) out.push('body.bs-stream .menu .bs-sn-' + i + '{-webkit-box-ordinal-group:' + (i + 1) + ';-webkit-order:' + i + ';order:' + i + '}');
+        out = out.concat([
+            /* главная без шапки Lampa (на ТВ, с полосой: в ней всё, что было в шапке), фон — свой */
+            'body.bs-stream-rail.bs-stream-nohead .head{display:none}',
+            'body.bs-stream-rail.bs-stream-nohead .wrap__content,body.bs-stream-rail.bs-stream-nohead .wrap__left{padding-top:0}',
+            'body.bs-stream-home .background{opacity:0}',
+            // экраны без шапки (главная, карточка, поиск, эпизоды, «Мой список») — свой фон, цветной фон Lampa не просвечивает в полосе
+            'body.bs-stream-nohead .background{opacity:0}',
+            'body.bs-stream{background:#000}',
+            '.bs-sh{position:relative;z-index:0;color:#fff}',
+            '.bs-sh__ground{position:absolute;top:0;left:-6em;right:0;bottom:0;z-index:-1;overflow:hidden;background:#000}',
+            // два слоя кадра — свои слои видеокарты (translateZ), новый проявляется поверх старого (bs-top), только opacity
+            '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + ';' + tr('transition', 'opacity .3s') + '}',
+            '.bs-sh__img.bs-on{opacity:1}',
+            '.bs-sh__img.bs-top{z-index:1}',
+            'body.bs-stream-lite .bs-sh__img{' + tr('transition', 'opacity .16s') + '}',
+            '.bs-sh__shade{position:absolute;z-index:2;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', '#000 0%,rgba(0,0,0,.55) 22%,rgba(0,0,0,0) 55%') + '}',
+            '.bs-sh__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;' + grad('0deg', 'bottom', '#000 0%,rgba(0,0,0,.6) 45%,rgba(0,0,0,0) 100%') + '}',
+            '.bs-sh--np .bs-sh__img,.bs-sh--np .bs-sh__shade{height:62%}',
+            '.bs-sh__panel{position:relative;z-index:2;height:20em}',
+            '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:34em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
+            '.bs-sh__info--empty{opacity:0}',
+            '.bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(10.6em)') + '}',
+            '.bs-sh__logo{position:relative;height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
+            '.bs-sh--rows .bs-sh__logo{' + tr('transform', 'scale(.66)') + '}',
+            // название текстом — сразу; логотип — поверх него (снизу слева), проявляется; блок той же высоты — ничего не прыгает
+            '.bs-sh__logoimg{position:absolute;left:0;bottom:0;max-height:100%;max-width:24em;display:block;opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-sh__name{font-size:3.3em;font-weight:800;line-height:1.02;letter-spacing:-.01em;' + clamp(2) + ';' + tr('transition', 'opacity .2s') + '}',
+            '.bs-sh__logo--img .bs-sh__logoimg{opacity:1}',
+            '.bs-sh__logo--img .bs-sh__name{opacity:0}',
+            '.bs-sh__logo--now .bs-sh__logoimg,.bs-sh__logo--now .bs-sh__name,body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sh__name{' + tr('transition', 'none') + '}',
+            '.bs-sh--rows .bs-sh__logo .bs-sh__name{font-size:3.6em}',
+            '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.1em}',
+            '.bs-sh__top{display:inline-block;background:' + A + ';color:#fff;font-size:.9em;font-weight:800;line-height:1;padding:.2em .25em;margin-right:.6em;text-align:center;border-radius:.15em}',
+            '.bs-sh__meta{margin-top:.7em;color:#E5E5E5;font-size:1em}',
+            '.bs-sh__meta span{margin-right:.9em}',
+            '.bs-sh__match{color:#46D369;font-weight:700}',
+            '.bs-sh__soon{color:' + A + ';font-weight:700}',
+            '.bs-sh__label{margin-top:.5em;color:' + A + ';font-weight:700}',
+            '.bs-sh__descr{margin-top:.6em;color:#D2D2D2;line-height:1.45;font-size:1.05em;' + clamp(2) + '}',
+            '.bs-sh--bill .bs-sh__descr{-webkit-line-clamp:3}',
+            '.bs-sh__btns{display:none;margin-top:1.3em}',
+            '.bs-sh--bill .bs-sh__btns{' + flex + '}',
+            '.bs-sh__btn{' + row + ';height:2.7em;padding:0 1.5em 0 1.2em;margin-right:.8em;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.05em;text-shadow:none;' + tr('transition', 'transform .15s') + '}',
+            '.bs-sh__btn svg{width:1.3em;height:1.3em;margin-right:.6em}',
+            '.bs-sh__btn--main{background:#fff;color:#000}',
+            '.bs-sh__btn.focus{background:#fff;color:#000;box-shadow:0 0 0 .16em #000,0 0 0 .34em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            /* ряды: ряд в фокусе сразу под панелью; афиша — прокрутка ниже (transform) */
+            '.bs-sh>.scroll{position:relative;z-index:1;' + tr('transition', 'transform .35s') + '}',
+            '.bs-sh--bill>.scroll{' + tr('transform', 'translateY(11.6em)') + '}',
+            '.bs-sh>.scroll>.scroll__content{padding-top:.8em}',
+            // без маски (mask-image над движущимися рядами — не compositor-only: смешивание всего экрана с маской в каждом
+            // кадре; https://web.dev/articles/simplify-paint-complexity-and-reduce-paint-areas ): низ уходит в чёрный
+            // неподвижной полосой градиента поверх рядов (фон там и так чёрный)
+            '.bs-sh>.scroll.scroll--mask{-webkit-mask-image:none;mask-image:none}',
+            '.bs-sh>.scroll:after{content:"";position:absolute;left:0;right:0;bottom:0;height:10%;z-index:2;pointer-events:none;' + grad('180deg', 'top', 'rgba(0,0,0,0) 0%,#000 100%') + '}',
+            '.bs-sh .items-line{padding-bottom:1.4em}',
+            '.bs-sh .items-line__head{margin-bottom:.7em;padding-left:2.4em}',
+            '.bs-sh .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+            '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:1.8em;padding-right:3em}',
+            // внизу — обычный отступ: после последнего ряда нет пустого экрана (11j); что карточка в фокусе
+            // последнего ряда целиком на экране, проверяет browser-smoke --focus-only
+            '.bs-sh>.scroll>.scroll__content>.scroll__body{padding-bottom:2em}',
+            '.bs-sh .card__title,.bs-sh .card__age,.bs-sh .card--wide .card__promo-text{display:none}',
+            '.bs-sh .card--wide{width:14.2em}',
+            '.bs-sh .card--wide .card__promo{padding:1.6em .8em .7em}',
+            // название — до рейтинга (справа внизу), длинное — «…»
+            '.bs-sh .card--wide .card__promo-title{font-size:1.05em;font-weight:800;line-height:1.2;padding-right:3.3em;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;' + clamp(2) + '}',
+            // ряд прокручен — карточки обрезаются у края содержимого, а не уходят под значки полосы. Прямоугольная обрезка
+            // (overflow) вместо clip-path: clip-path над движущимся рядом на старых Chromium/WebKit — маска в каждом кадре.
+            // Сверху и снизу — запас под увеличенную карточку и рамку фокуса; слева край на .6em — первая карточка в фокусе
+            // (с рамкой и ростом) целиком видна правее полосы
+            '.bs-sh .items-line__body>.scroll{overflow:hidden;margin:-1.6em 0 -1.6em .6em;padding:1.6em 0}',
+            /* постер не загрузился — заглушка с названием вместо адреса картинки Lampa */
+            '.bs-sh .card__img-broken{display:none}',
+            '.bs-ph{display:none;position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;overflow:hidden;' + grad('135deg', '315deg', '#303030 0%,#141414 100%') + '}',
+            '.bs-img-fail .bs-ph{display:block}',
+            '.bs-img-fail .card__img{visibility:hidden}',
+            '.bs-ph svg{position:absolute;left:50%;top:38%;width:2.6em;height:2.6em;margin:-1.3em 0 0 -1.3em;color:#5C5C5C}',
+            '.bs-ph__t{position:absolute;left:.7em;right:.7em;bottom:2.6em;color:#fff;font-weight:800;font-size:1.05em;line-height:1.2;' + clamp(3) + '}',
+            '.bs-sh .card--wide .bs-ph__t{display:none}',
+            '.bs-sh .card .card__view{border-radius:.35em}',
+            /* вкладки «Всё · сервисы · ＋ Мои сервисы» (задача 16): текст 1.32em ≈ 29 px при 1920 (≈ 19,5 при 1280), рамка фокуса
+             * .22em ≈ 4,8 px; видны на афише и когда в фокусе; в рядах — прячутся (только opacity) */
+            '.bs-tabs{position:absolute;left:0;right:0;top:1.1em;text-align:center;z-index:3;' + tr('transition', 'opacity .25s') + '}',
+            '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
+            '.bs-tabs__row,.bs-tabs__sub{white-space:nowrap}',
+            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .3em;padding:.32em .95em;border-radius:1.4em;font-size:1.32em;font-weight:700;line-height:1.25;color:#E5E5E5;' +
+                'background:rgba(40,40,40,.72);border:.07em solid rgba(255,255,255,.28);' + tr('transition', 'transform .15s') + '}',
+            '.bs-tab--on{background:#fff;color:#000;border-color:#fff}',
+            '.bs-tab--add{border-style:dashed;color:#BCBCBC;background:rgba(40,40,40,.4)}',
+            '.bs-tab.focus{box-shadow:0 0 0 .1em #000,0 0 0 .22em #fff;' + tr('transform', 'scale(1.06)') + '}',
+            '.bs-tabs__sub{margin-top:.55em}',
+            '.bs-tab--sub{background:transparent;border:0;border-bottom:.16em solid transparent;border-radius:0;padding:.15em .2em;margin:0 .7em;color:#9A9A9A}',
+            '.bs-tab--sub.bs-tab--on{background:transparent;color:#fff}',
+            '.bs-tab--sub.focus{color:#fff;box-shadow:0 0 0 .22em #fff;border-radius:.2em}',
+            '.bs-sh__tag{font-size:1.15em;font-weight:800;letter-spacing:.12em;margin-bottom:.2em}',
+            '.bs-sh--svc .bs-sh__img,.bs-sh--svc .bs-sh__shade{height:84%}',
+            /* ряд «Ваши сервисы»: плитки-названия (без логотипов и картинок) */
+            '.bs-sh .bs-svt .card__img,.bs-sh .bs-svt .bs-ph,.bs-sh .bs-svt .card__promo,.bs-sh .bs-svt .card__vote,.bs-sh .bs-svt .card__icons,.bs-sh .bs-svt .card__marker{display:none}',
+            '.bs-sh .bs-svt .card__view{' + grad('135deg', '315deg', 'rgba(255,255,255,.1) 0%,rgba(0,0,0,.25) 100%') + ';border:.07em solid rgba(255,255,255,.14)}',
+            '.bs-sh .bs-svt--add .card__view{background:#222;border:.1em dashed rgba(255,255,255,.35)}',
+            '.bs-svt__n{position:absolute;left:.4em;right:.4em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;color:#fff;font-size:1.5em;font-weight:800;line-height:1.15;' + clamp(2) + '}',
+            '.bs-svt--add .bs-svt__n{color:#BCBCBC;font-size:1.3em;font-weight:700}',
+            /* окно «Мои сервисы» */
+            '.bs-svp{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:rgba(0,0,0,.86);' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;color:#fff}',
+            '.bs-svp__box{text-align:center;width:52em}',
+            '.bs-svp__title{font-size:2.4em;font-weight:800}',
+            '.bs-svp__sub{margin-top:.5em;font-size:1.3em;color:#D2D2D2}',
+            '.bs-svp__grid{margin-top:1.1em;font-size:0}',
+            '.bs-svp__grid--coll{margin-top:.3em}',
+            '.bs-svp__sec{margin-top:.9em;font-size:1.4em;font-weight:800;color:#E5E5E5}',
+            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:11.6em;height:4.6em;margin:.4em;border-radius:.4em;font-size:1rem;opacity:.55;' +
+                'border:.1em solid transparent;' + tr('transition', 'transform .15s,opacity .15s') + '}',
+            '.bs-svp__t--on{opacity:1;border-color:rgba(255,255,255,.85)}',
+            '.bs-svp__t.focus{opacity:1;box-shadow:0 0 0 .12em #000,0 0 0 .3em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            '.bs-svp__n{position:absolute;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.45em;font-weight:800;line-height:1.15}',
+            '.bs-svp__ok{position:absolute;right:.35em;top:.3em;width:1.5em;height:1.5em;line-height:1.5em;border-radius:50%;background:#fff;color:#000;font-size:1.1em;font-weight:800;opacity:0}',
+            '.bs-svp__t--on .bs-svp__ok{opacity:1}',
+            '.bs-svp__done{display:inline-block;margin-top:1.3em;padding:.5em 2.2em;border-radius:.3em;background:#fff;color:#000;font-size:1.35em;font-weight:800}',
+            '.bs-svp__done.focus{box-shadow:0 0 0 .1em #000,0 0 0 .25em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            '.bs-sh .card.focus,.bs-sh .card.hover,.bs-sh .card.focus .card__view,.bs-sh .card.hover .card__view{' + tr('transform-origin', '50% 0') + '!important}',
+            // тема или плагин, которые увеличивают карточку в фокусе (на ТВ владельца — до 1,2), здесь не нужны: рост задаём сами
+            // (иначе карточка наезжает на название следующего ряда)
+            'body .bs-sh .card.focus,body .bs-sh .card.hover{' + tr('transform', 'none') + '!important}',
+            '.bs-sh .card .card__view{' + tr('transition', 'transform .2s') + '}',
+            'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
+            '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.06)') + '}',
+            '.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{border-color:#fff}',
+            // рамка фокуса выходит наружу на .2em (у ядра .5em) — с ростом 1.06 не касается соседа, номера и заголовка (11h/11i)
+            '.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{top:-.2em;left:-.2em;right:-.2em;bottom:-.2em;border-radius:.55em}',
+            /* топ 10: большая цифра с обводкой и постер */
+            '.bs-sh .bs-st-card{width:14.5em;padding-left:6.8em;position:relative;box-sizing:border-box}',
+            '.bs-st-num{position:absolute;left:.02em;bottom:0;z-index:0;font-size:10.5em;font-weight:900;line-height:.8;color:#000;letter-spacing:-.06em;-webkit-text-stroke:.025em #8C8C8C;text-shadow:none}',
+            // «10» шире — у десятой карточки место под цифры шире, «0» не под постером (как у Netflix: цифры крупные)
+            '.bs-sh .bs-st-card--10{width:17.3em;padding-left:9.6em}',
+            '.bs-st-num--10{font-size:7.4em;letter-spacing:-.06em}',
+            '.bs-st-card .card__view{position:relative;z-index:1}',
+            '.bs-st-card.focus .bs-st-num{-webkit-text-stroke-color:#fff}',
+            /* полоса просмотра, дата выхода */
+            '.bs-sp{position:absolute;left:.7em;right:.7em;bottom:.6em;height:.28em;border-radius:.14em;background:rgba(255,255,255,.35);z-index:3;overflow:hidden}',
+            '.bs-sp>div{height:100%;background:' + A + '}',
+            // подписи Lampa и плагинов на карточке — внутри кадра и не на рейтинге / названии: «TV» и «4K» вверху слева
+            // (у сериала «4K» правее «TV»); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
+            '.bs-sh .card__type{left:.4em;top:.45em}',
+            '.bs-sh .card__quality{left:.4em;top:.45em;bottom:auto}',
+            '.bs-sh .card--tv .card__quality{left:3em}',
+            '.bs-sh .card__badge--next-episode{bottom:3.4em;left:.4em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em);box-sizing:border-box;white-space:nowrap;overflow:hidden}',
+            '.bs-sh .card--wide .card__badge--next-episode{top:.45em;right:.45em;left:auto;bottom:auto}',
+            '.bs-ssoon{position:absolute;left:.5em;top:.5em;z-index:3;background:rgba(0,0,0,.78);color:#fff;padding:.25em .6em;border-radius:.25em;font-weight:700;font-size:.9em}',
+
+            /* карточка фильма: первый экран — кадр, сведения, кнопки, внизу «Похожее»; «Подробно» Lampa и ряды — ниже */
+            'body.bs-stream .bs-sf .full-start-new__left,body.bs-stream .bs-sf .full-start-new__head,body.bs-stream .bs-sf .full-start-new__tagline,body.bs-stream .bs-sf .full-start-new__rate-line,body.bs-stream .bs-sf .full-start-new__details,body.bs-stream .bs-sf .full-start-new__reactions{display:none}',
+            // первый экран — на всю высоту (сначала em для старых движков без vh), кадр на весь экран; сведения, кнопки и
+            // «Похожее» — одним блоком у низа, «Похожее» сразу под кнопками: свободное место — сверху, на кадре, а не пустая
+            // полоса между кнопками и рядом (владелец 2026-12-03, фото с ТВ: «Агенты Щ.И.Т.», «Разведка»)
+            'body.bs-stream .bs-sf .full-start-new{position:relative;box-sizing:border-box;padding-bottom:1.4em;min-height:44em;min-height:-webkit-calc(100vh - 2.6em);min-height:calc(100vh - 2.6em);' +
+                flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column;-webkit-box-pack:end;-webkit-justify-content:flex-end;justify-content:flex-end}',
+            'body.bs-stream .bs-sf .full-start-new>*{-webkit-flex-shrink:0;flex-shrink:0}',
+            'body.bs-stream .bs-sf .full-start-new__body{padding-left:2.4em}',
+            'body.bs-stream .bs-sf .full-start-new__right{padding-top:2em;text-shadow:0 .06em .5em rgba(0,0,0,.7)}',
+            '.bs-sf__info{max-width:40em}',
+            'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.02;letter-spacing:-.01em;margin-bottom:.1em;-webkit-line-clamp:2;max-width:10em}',
+            'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:1.4em;max-width:6.5em;width:auto;height:auto;display:block}',
+            'body.bs-stream .bs-sf .full-start-new__title img.bs-sf__logo-off{display:none!important}',
+            // тёмный логотип на тёмном кадре (QA7: «Тринити») — мягкий светлый ореол фоном самой картинки (виден сквозь её
+            // прозрачные места; без filter). Логотип ставят и плагины (позже нас) — правило на любую картинку в названии
+            'body.bs-stream .bs-sf .full-start-new__title.bs-sf__logo{overflow:visible;display:block;-webkit-line-clamp:none;line-height:1}',
+            'body.bs-stream .bs-sf .full-start-new__title img{padding:.1em 0;margin-left:0!important;' +
+                'background:-webkit-radial-gradient(center,ellipse closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%);' +
+                'background:radial-gradient(closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%)}',
+            '.bs-sf__meta{margin-top:.8em;color:#D2D2D2;font-size:1.1em}',
+            '.bs-sf__meta span{margin-right:.9em;display:inline-block;vertical-align:middle}',
+            '.bs-sf__match{color:#46D369;font-weight:800}',
+            '.bs-sf__box{border:.07em solid #8C8C8C;padding:0 .4em;border-radius:.15em;font-size:.97em;font-weight:800;line-height:1.4}',
+            // шрифты карточки по правилу 25: текст ≥ 28 px при 1920 (≥ 19 при 1280), мелкое ≥ 24 (тестировщик 2026-12-03)
+            '.bs-sf__descr{margin-top:.7em;color:#E5E5E5;font-size:1.26em;line-height:1.5;' + clamp(3) + '}',
+            '.bs-sf__more{margin-top:.7em;color:#BCBCBC;line-height:1.6;font-size:1em}',
+            '.bs-sf__more>div{' + clamp(1) + '}',
+            // описание уже в шапке карточки — в «Подробно» Lampa не повторяем (остальные сведения там остаются)
+            'body.bs-stream .bs-sf .full-descr__text{display:none}',
+            'body.bs-stream .bs-sf .full-start-new__buttons{' + flex + ';-webkit-flex-wrap:wrap;flex-wrap:wrap;margin-top:1.2em}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>*{-webkit-box-ordinal-group:9;-webkit-order:8;order:8}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--priority,body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch{-webkit-box-ordinal-group:1;-webkit-order:0;order:0}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-eps{-webkit-box-ordinal-group:2;-webkit-order:1;order:1}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-trailer{-webkit-box-ordinal-group:3;-webkit-order:2;order:2}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--play{-webkit-box-ordinal-group:4;-webkit-order:3;order:3}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-like{-webkit-box-ordinal-group:6;-webkit-order:5;order:5}',
+            // «Реакции» и «Подписаться» — в меню «⋯» (optionsMenu); на карточке только «Избранное», «Нравится», «⋯»
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--reaction,body.bs-stream .bs-sf .full-start-new__buttons>.button--subscribe{display:none!important}',
+            // кнопки как в макете: 52 px при 1280×720 (3,4em от размера Lampa: ширина экрана / 84)
+            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.95em;padding:0 1.05em;margin:0 .85em .85em 0;border-radius:.2em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.15em;box-shadow:none;text-shadow:none;box-sizing:border-box;position:relative;z-index:0}',
+            '.bs-sf-btn svg{width:1.3em;height:1.3em}',
+            '.bs-sf-btn span{margin-left:.55em}',
+            // вид B (владелец 2026-12-03, _docs/mockups/style-B.png): все кнопки ряда серые прямоугольники, белые — только в фокусе
+            'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{font-weight:800}',
+            // фокус без увеличения (владелец 2026-12-03, фото с ТВ: увеличенная кнопка с рамкой налезала на соседнюю): заливка и
+            // рамка .3em наружу (≥ 4 px при 1280); отступ между кнопками .85em — больше рамки на 8 px и при 1280, и при 1920
+            // (проверка browser-smoke --card-buttons-only)
+            // плавно (владелец 2026-12-03): белая заливка и рамка — слой ::before, появляется прозрачностью за .15 с (правило 25:
+            // анимируем только opacity; цвет подписи меняется сразу — переход цвета правило 25 не разрешает). Слабый ТВ (bs-stream-lite) — без переходов
+            'body.bs-stream .bs-sf .full-start__button:before,.bs-sf-btn:before,.bs-sf__chip:before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;' +
+                'background:#fff;box-shadow:0 0 0 .14em #000,0 0 0 .3em #fff;opacity:0;' + tr('transition', 'opacity .15s ease-out') + '}',
+            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus,.bs-sf__chip.focus{color:#000}',
+            'body.bs-stream .bs-sf .full-start__button.focus:before,.bs-sf-btn.focus:before,.bs-sf__chip.focus:before{opacity:1}',
+            'body.bs-stream-lite .bs-sf .full-start__button:before,body.bs-stream-lite .bs-sf-btn:before,body.bs-stream-lite .bs-sf__chip:before{' + tr('transition', 'none') + '}',
+            // сериал (задача 12): главная кнопка «Смотреть / Продолжить · N сезон, M серия»; «Смотреть» Sunic Apps и «Источник и
+            // озвучка» ядра спрятаны — их место заняли наша кнопка и строка источника под кнопками
+            'body.bs-stream .bs-sf.bs-sf--tv .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf.bs-sf--tv .full-start-new__buttons>.button--play{display:none!important}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play{-webkit-box-ordinal-group:1;-webkit-order:0;order:0;font-weight:800}',
+            '.bs-sf-play svg,.bs-sf-eps svg{width:1.45em;height:1.45em}',
+            '.bs-sf-play__t{margin-left:.55em;white-space:nowrap}',
+            '.bs-sf-play__s{margin-left:.6em;font-weight:400;color:#D2D2D2;white-space:nowrap}',
+            '.bs-sf-play.focus .bs-sf-play__s{color:#4D4D4D}',
+            '.bs-sf__play{margin-top:.1em}',
+            '.bs-sf__bar{width:22em;max-width:100%;height:.28em;border-radius:.14em;background:rgba(255,255,255,.3);overflow:hidden;margin-bottom:.6em}',
+            '.bs-sf__bar>div{height:100%;background:' + A + '}',
+            '.bs-sf__left{color:#D2D2D2;font-size:1.15em;margin-bottom:.6em}',
+            '.bs-sf__chip{position:relative;z-index:0;display:inline-block;font-size:1.15em;line-height:1;padding:.6em 1.1em;border:.08em solid rgba(255,255,255,.55);border-radius:.2em;color:#fff;text-shadow:none;margin-bottom:.6em}',
+            '.bs-sf__chip.focus{border-color:#fff}',
+            'body.bs-stream .bs-sf .full-start__button.button--play>span{display:none}',
+            'body.bs-stream .bs-sf .full-start__button.button--play:after{content:"Источник и озвучка";margin-left:.55em}',
+            'body.bs-stream .bs-sf .full-start__button.button--book>span,body.bs-stream .bs-sf .full-start__button.button--reaction>span,body.bs-stream .bs-sf .full-start__button.button--subscribe>span{display:none}',
+            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:.2em;border:0;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
+            // главная кнопка всегда с подписью «Смотреть» (Lampa прячет подписи кнопок без фокуса — оставался один значок Z / Skaz)
+            // («Смотреть» Sunic Apps — bs-watch; кнопку, которую человек закрепил первой в Lampa — button--priority без bs-watch,
+            // например «Торренты», — не переименовываем: её подпись видна всегда)
+            'body.bs-stream .bs-sf .full-start__button.bs-watch>span{display:none}',
+            'body.bs-stream .bs-sf .full-start__button.bs-watch:after{content:"Смотреть";margin-left:.55em;white-space:nowrap}',
+            'body.bs-stream .bs-sf .full-start__button.button--priority:not(.bs-watch)>span{display:inline;margin-left:.55em;white-space:nowrap}',
+            // Меню выбора Lampa (Lampa.Select: «⋯», «Источник», «Озвучка», «Качество», сортировка, фильтр) — в стиле «Стрима»:
+            // тёмная скруглённая панель справа с мягкой тенью, крупные строки (читаются с 3 м), фокус — белая плашка и чёрный текст
+            // (не одним оттенком серого, как у ядра: tvOS HIG https://developer.apple.com/design/human-interface-guidelines/focus-and-selection),
+            // выбранное — галочка цветом текста (на белой плашке не пропадает), чекбоксы и заголовки разделов в том же виде.
+            // Только оформление: разметка и пульт ядра не тронуты. В «Настройках» (body.settings--open) остаётся вид Lampa.
+            // Движение — только transform и opacity (ядро двигает панель transform 0.2 с; затемнение — opacity), без blur и теней,
+            // что анимируются: слабым ТВ тяжело. Мышь и касание: ядро ставит .focus и при наведении, отдельный .hover — тоже.
+            SB + '.selectbox__content{background:rgba(20,20,20,.97);border-radius:.9em 0 0 .9em;box-shadow:-.4em 0 2.4em rgba(0,0,0,.55)}',
+            '@media screen and (max-width:480px){' + SB + '.selectbox__content{border-radius:1.4em 1.4em 0 0}}',
+            SB + '.selectbox__layer{background:rgba(0,0,0,.55);-webkit-animation:bs-sb-fade .2s;animation:bs-sb-fade .2s}',
+            '@-webkit-keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}@keyframes bs-sb-fade{from{opacity:0}to{opacity:1}}',
+            SB + '.selectbox__head{padding:1.4em 1.8em .5em}',
+            SB + '.selectbox__title{font-size:1.9em;font-weight:800;color:#fff}',
+            // запас внизу: последний пункт (у «Года» — «1990-е и раньше») доезжает до экрана целиком (11d)
+            SB + '.selectbox__body .scroll__body{padding-bottom:2.4em}',
+            SB + '.selectbox-item{margin:.12em .7em;padding:.95em 1.1em;border-radius:.45em;color:#E5E5E5}',
+            SB + '.selectbox-item__title{font-size:1.45em;font-weight:600;line-height:1.3}',
+            SB + '.selectbox-item__subtitle{margin-top:.25em;font-size:1.05em;color:#B3B3B3}',
+            SB + '.selectbox-item.focus,' + SB + '.selectbox-item.hover{background:#fff;color:#000}',
+            SB + '.selectbox-item.focus .selectbox-item__subtitle,' + SB + '.selectbox-item.hover .selectbox-item__subtitle{color:#444}',
+            SB + '.selectbox-item__icon svg{color:inherit}',
+            SB + '.selectbox-item.selected:not(.nomark),' + SB + '.selectbox-item.picked{padding-right:3.4em}',
+            SB + '.selectbox-item.selected:not(.nomark)::after,' + SB + '.selectbox-item.picked::after{right:1.5em;border-color:currentColor}',
+            SB + '.selectbox-item--checkbox{padding-right:3.4em}',
+            SB + '.selectbox-item__checkbox{top:50%;right:1.2em;margin-top:-.7em;border-color:#8C8C8C}',
+            SB + '.selectbox-item--checked .selectbox-item__checkbox{border-color:currentColor}',
+            SB + '.selectbox-item--checked .selectbox-item__checkbox::after{border-color:currentColor}',
+            SB + '.selectbox .settings-param-title{padding:1.1em 1.8em .3em}',
+            SB + '.selectbox .settings-param-title>span{font-size:1em;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#B3B3B3}',
+            // Кнопки карточки (владелец 2026-12-02: «Избранное» тёмное, значка не видно). Одна схема на все кнопки — свои, ядра
+            // и плагинов (.full-start__button, любые .button--* / .view--*): без фокуса полупрозрачная тёмная плашка и БЕЛЫЕ значок
+            // и подпись, в фокусе БЕЛАЯ плашка и ЧЁРНЫЕ значок и подпись; значки рисуются цветом текста (currentColor).
+            // Круглая рамка не перебивает фон фокуса (раньше правило круглых кнопок шло позже фокуса и красило «Избранное»,
+            // «Реакции», «⋯» тёмным и в фокусе). Контраст значка и подписи не меньше 4.5:1 в любом состоянии: WCAG 2.1
+            // https://www.w3.org/TR/WCAG21/#contrast-minimum и https://www.w3.org/TR/WCAG21/#non-text-contrast; фокус не одним
+            // цветом, а сменой плашки и кольцом: https://www.w3.org/TR/WCAG21/#focus-visible, tvOS HIG
+            // https://developer.apple.com/design/human-interface-guidelines/focus-and-selection
+            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus{border-color:#fff}',
+            'body.bs-stream .bs-sf .full-start__button svg,.bs-sf-btn svg{color:inherit}',
+            // жёстко заданные цвета значков плагинов (fill/stroke в разметке): тёмный на тёмной плашке и белый на белой не видны —
+            // перекрашиваем только такие значения (цветные логотипы и главную кнопку не трогаем)
+            // (вид B: главная кнопка без фокуса тоже серая — правило и для неё)
+            hard(HARD_DARK, ':not(.focus)', '#fff'),
+            hard(HARD_LIGHT, '.focus', '#000'),
+            // включено («Избранное», «Нравится»): значок закрашен, у «Нравится» ещё и точка цвета акцента — и без фокуса, и в фокусе
+            '.bs-sf-btn--on{position:relative}',
+            '.bs-sf-btn--on svg path{fill:currentColor}',
+            '.bs-sf-btn--on:after{content:"";position:absolute;top:-.05em;right:-.05em;width:.6em;height:.6em;border-radius:50%;background:' + A + ';border:.1em solid #fff;box-sizing:border-box}',
+            'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
+            'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',
+            // «Похожее»: ряд кадров 16:9 сразу под кнопками (220×124 при 1280×720)
+            '.bs-sf__sim{position:relative;margin:.6em 0 0 1.85em;overflow:hidden;padding:.5em 0 .6em .3em}',
+            '.bs-sf__simtitle{font-size:1.3em;font-weight:800;margin-bottom:.5em;color:#fff}',
+            '.bs-sf__simrow{white-space:nowrap;' + tr('transition', 'transform .25s') + '}',
+            '.bs-sf__tile{display:inline-block;vertical-align:top;position:relative;width:14.4em;height:8.1em;margin-right:.8em;border-radius:.4em;background:#262626 center/cover no-repeat;overflow:hidden;white-space:normal;' + tr('transition', 'transform .2s') + '}',
+            '.bs-sf__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
+            '.bs-sf__tilename{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:1.06em;line-height:1.2;text-shadow:0 .06em .3em rgba(0,0,0,.8);' + clamp(2) + '}',
+            '.bs-sf__tile.focus{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            // кадр — на весь экран, под полосой слева и до низа (у Lampa он сдвинут вправо на 8em и поднят на 6em);
+            // ниже первого экрана (прокрутка) ядро ставит .dim — кадр тусклее, ряды на тёмном
+            'body.bs-stream .bs-sf .full-start__background{left:-5em;top:0;width:-webkit-calc(100% + 5em);width:calc(100% + 5em);height:100%;max-width:none;object-fit:cover;object-position:50% 20%;opacity:1!important;' + tr('mask-image', 'none') + ';' + tr('transition', 'opacity .4s') + '}',
+            'body.bs-stream .bs-sf .full-start__background.dim{opacity:.25!important}',
+            // затемнение слева и снизу (как в макете): текст и «Похожее» — на тёмном даже на светлом кадре
+            'body.bs-stream .bs-sf:after{content:"";position:absolute;left:-5em;top:0;right:0;bottom:0;z-index:-1;pointer-events:none;' +
+                'background:-webkit-linear-gradient(bottom,#000 0%,rgba(0,0,0,.92) 22%,rgba(0,0,0,.5) 38%,rgba(0,0,0,0) 55%),-webkit-linear-gradient(left,#000 0%,rgba(0,0,0,.92) 35%,rgba(0,0,0,.55) 58%,rgba(0,0,0,.2) 78%,rgba(0,0,0,.1) 100%);' +
+                'background:linear-gradient(0deg,#000 0%,rgba(0,0,0,.92) 22%,rgba(0,0,0,.5) 38%,rgba(0,0,0,0) 55%),linear-gradient(90deg,#000 0%,rgba(0,0,0,.92) 35%,rgba(0,0,0,.55) 58%,rgba(0,0,0,.2) 78%,rgba(0,0,0,.1) 100%)}',
+            // ниже первого экрана: ряды Lampa (актёры, рекомендации) — тёмные, заголовки как на главной
+            'body.bs-stream .bs-sf .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+            'body.bs-stream .bs-sf .card.focus .card__view:after{border-color:#fff}',
+            'body.bs-stream .bs-sf .card .card__view{border-radius:.35em}',
+
+            /* ⓘ «Подробнее»: чужие ряды плагинов на карточке спрятаны; окно — тёмное, крупный текст, фокус — белая рамка */
+            'body.bs-stream .bs-sf .bs-sf-x{display:none!important}',
+            'body.bs-stream .modal.bs-sfm .modal__content{background:#141414;color:#E5E5E5;border-radius:.6em;box-shadow:0 1em 3em rgba(0,0,0,.8)}',
+            'body.bs-stream .modal.bs-sfm .modal__title{font-size:2.2em;font-weight:800;color:#fff}',
+            '.bs-sfm__body{padding:0 .6em 2em;font-size:1.35em;line-height:1.5}',
+            '.bs-sfm__tag{color:#A3A3A3;font-style:italic;margin-bottom:.4em}',
+            '.bs-sfm__h{font-size:1.15em;font-weight:800;color:#fff;margin:1em 0 .4em}',
+            '.bs-sfm__blk>.bs-sfm__h{margin-top:0}',
+            '.bs-sfm__blk{padding:.45em .7em;margin-left:-.7em;border-radius:.4em}',
+            '.bs-sfm__blk.focus,.bs-sfm__blk.hover{background:rgba(255,255,255,.1);box-shadow:inset .25em 0 0 #fff}',
+            '.bs-sfm__f{' + flex + ';padding:.08em 0}',
+            '.bs-sfm__k{width:11em;-webkit-flex-shrink:0;flex-shrink:0;color:#A3A3A3}',
+            '.bs-sfm__v{color:#fff}',
+            '.bs-sfm__rev{margin-bottom:.4em;white-space:pre-line}',
+            '.bs-sfm__like{display:block;margin-top:.3em;color:#A3A3A3;font-size:.85em}',
+            '.bs-sfm__grid{' + flex + ';-webkit-flex-wrap:wrap;flex-wrap:wrap}',
+            '.bs-sfm__t{width:8.2em;margin:0 .9em 1em 0;text-align:center;border-radius:.4em;padding:.3em 0}',
+            '.bs-sfm__ph{width:6em;height:6em;margin:0 auto .4em;border-radius:50%;background:#333 center/cover no-repeat;' + tr('transition', 'transform .15s') + '}',
+            '.bs-sfm__c .bs-sfm__ph{width:6.6em;height:9.9em;border-radius:.35em}',
+            '.bs-sfm__t.focus .bs-sfm__ph,.bs-sfm__t.hover .bs-sfm__ph{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.06)') + '}',
+            '.bs-sfm__n{font-size:.92em;font-weight:700;color:#fff;line-height:1.25;' + clamp(2) + '}',
+            '.bs-sfm__s{font-size:.8em;color:#A3A3A3;line-height:1.25;' + clamp(2) + '}',
+
+            /* «Фильмы», «Сериалы» с полосы (экран Lampa 'category'): без шапки, свой заголовок, тёмный фон, кадры 16:9 */
+            'body.bs-stream-cat .background{opacity:0}',
+            'body.bs-stream-cat .activity--active .activity__body{background:#000}',
+            'body.bs-stream-rail.bs-stream-cat .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            '.bs-sh--cat>.scroll>.scroll__content>.scroll__body{padding-bottom:4em}',
+            'body.bs-stream-cat .activity--active .items-line__more{background:#262626;color:#fff}',
+            'body.bs-stream-cat .activity--active .items-line__more.focus{background:#fff;color:#000}',
+            'body.bs-stream-cat .activity--active .card__img-broken{display:none}',
+            // «Еще» (category_full): карточка в фокусе (её «4K» слева) не обрезается краем экрана
+            'body.bs-stream-cat .activity--active .category-full,body.bs-stream-cat .activity--active .mapping--grid{padding-left:2.6em;box-sizing:border-box}',
+
+            /* эпизоды */
+            '.bs-se{' + flex + ';height:100%;color:#fff;background:#0A0A0A}',
+            '.bs-se__left{width:19em;-webkit-flex-shrink:0;flex-shrink:0;padding:3em 1.2em 0 2.4em;background:#000;box-sizing:border-box}',
+            '.bs-se__title{font-size:1.9em;font-weight:800;line-height:1.1}',
+            '.bs-se__sub{color:#A3A3A3;margin:.4em 0 1.4em}',
+            '.bs-se__season{padding:.7em 1em;border-radius:.3em;color:#A3A3A3;font-size:1.15em;font-weight:600;margin-bottom:.3em}',
+            '.bs-se__season--on{color:#fff;font-weight:800;background:rgba(255,255,255,.08);box-shadow:inset .22em 0 0 ' + A + '}',
+            '.bs-se__season.focus{background:#fff;color:#000}',
+            '.bs-se__src{margin-top:1em;border:.08em solid rgba(255,255,255,.4)}',
+            // «Источник» (задача 12): строки источников — как сезоны «Все серии»; недоступные тусклые, причина справа
+            '.bs-sx .bs-sx__left{width:46%;max-width:none}',
+            '.bs-sx__src{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;color:#fff}',
+            '.bs-sx__src--off{opacity:.5}',
+            '.bs-sx__src--cur{box-shadow:inset 0 0 0 .1em #fff}',
+            '.bs-sx__state{margin-left:1em;font-weight:400;color:#B3B3B3}',
+            '.bs-sx__state--ok{color:#46D369}',
+            '.bs-sx__src.focus .bs-sx__state{color:#333}',
+            '.bs-sx__vh{font-size:1.6em}',
+            '.bs-sx__note{margin-top:1em;color:#8C8C8C}',
+            '.bs-se__hint{margin-top:1.6em;color:#8C8C8C;font-size:.9em;line-height:1.4}',
+            '.bs-se__right{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;overflow:hidden;padding:3em 3em 0 1.6em;position:relative}',
+            '.bs-se__list{' + tr('transition', 'transform .25s') + '}',
+            '.bs-se__ep{' + flex + ';padding:.8em;border-radius:.4em;margin-bottom:.4em;background:transparent}',
+            '.bs-se__ep.focus{background:#1C1C1C;box-shadow:0 0 0 .18em #fff}',
+            '.bs-se__ep.focus .bs-se__thumb{box-shadow:0 0 0 .1em rgba(255,255,255,.4)}',
+            '.bs-se__ep--soon{opacity:.6}',
+            '.bs-se__num{width:2em;font-size:1.6em;font-weight:800;color:#8C8C8C;text-align:center;-webkit-flex-shrink:0;flex-shrink:0;-webkit-align-self:center;align-self:center}',
+            '.bs-se__thumb{position:relative;width:12em;height:6.75em;-webkit-flex-shrink:0;flex-shrink:0;border-radius:.3em;background:#333 center/cover no-repeat;margin:0 1.2em 0 .6em;overflow:hidden}',
+            '.bs-se__thumb--none{' + grad('135deg', '315deg', '#3A3A3A 0%,#222 100%') + '}',
+            '.bs-se__thumb svg{position:absolute;left:50%;top:50%;width:2.2em;height:2.2em;margin:-1.1em 0 0 -1.1em;color:#777}',
+            '.bs-se__body{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0}',
+            '.bs-se__top{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}',
+            '.bs-se__name{font-size:1.15em;font-weight:800;' + clamp(1) + '}',
+            '.bs-se__dur{color:#A3A3A3;margin-left:1em;-webkit-flex-shrink:0;flex-shrink:0}',
+            '.bs-se__text{color:#B3B3B3;line-height:1.45;margin-top:.35em;font-size:.95em;' + clamp(2) + '}',
+            '.bs-se__note{margin-top:.35em;color:' + A + ';font-weight:700;font-size:.9em}',
+            '.bs-se__empty{color:#8C8C8C;padding:1em}',
+
+            /* поиск */
+            '.bs-ss{' + flex + ';height:100%;color:#fff;background:#000;padding:2.6em 0 0 2.4em;box-sizing:border-box}',
+            '.bs-ss__kb{position:relative;width:31em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2em}',
+            '.bs-ss__label{color:#A3A3A3;font-size:1.3em;margin-bottom:.45em}',
+            '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:#1A1A1A;border-bottom:.18em solid ' + A + ';font-size:1.3em;font-weight:600;margin-bottom:.8em}',
+            '.bs-ss__qt{height:100%;overflow:hidden;white-space:nowrap}',
+            '.bs-ss__q--empty .bs-ss__qt:before{content:"Начните вводить";color:#6D6D6D;font-weight:400}',
+            // ряды как на клавиатуре: клавиши одной ширины, 2-й и 3-й ряд сдвинуты; крупные буквы — читаются с 3 м;
+            // фокус — белая клавиша, чуть крупнее (только transform)
+            '.bs-ss__krow{white-space:nowrap;margin-bottom:.45em}',
+            '.bs-ss__krow:nth-child(2){padding-left:4.1%}',
+            '.bs-ss__krow:nth-child(3){padding-left:8.2%}',
+            '.bs-ss__key{display:inline-block;vertical-align:top;width:7.6%;margin-right:.7%;height:2.2em;line-height:2.2em;text-align:center;border-radius:.25em;background:#262626;font-size:1.3em;font-weight:700;box-sizing:border-box;' + tr('transition', 'transform .1s') + '}',
+            '.bs-ss__row{white-space:nowrap;margin-top:.5em}',
+            '.bs-ss__key--wide{width:19.2%;margin-right:1%;font-size:.95em;font-weight:600}',
+            '.bs-ss__row .bs-ss__key--wide:last-child{margin-right:0}',
+            '.bs-ss__key.focus{background:#fff;color:#000;' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-ss__row .bs-ss__key.focus{' + tr('transform', 'scale(1.05)') + '}',
+            '.bs-ss__voice{float:none;width:auto;' + row + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-top:.8em;height:2.6em}',
+            '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',
+            // результаты: вкладки сверху, под ними область с прокруткой сдвигом (.bs-ss__body); у области поля — рамка фокуса и
+            // увеличение плитки у её края не обрезаются
+            // справа — безопасная зона ТВ: не ближе 5% ширины к краю (с рамкой и увеличением плитки в фокусе)
+            '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:4.9em;' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
+            '.bs-ss__tabs{white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;padding:.3em 0 .5em}',
+            '.bs-ss__tab{display:inline-block;vertical-align:top;margin-right:.5em;padding:.35em .9em;border-radius:2em;font-size:1.3em;font-weight:700;color:#A3A3A3;box-shadow:inset 0 0 0 .08em #3A3A3A}',
+            '.bs-ss__tab--on{color:#fff;background:#262626;box-shadow:inset 0 -.14em 0 ' + A + '}',
+            '.bs-ss__tab.focus{background:#fff;color:#000;box-shadow:0 0 0 .2em rgba(255,255,255,.45)}',
+            '.bs-ss__n{margin-left:.45em;font-weight:600;opacity:.75}',
+            '.bs-ss__n:empty{display:none}',
+            '.bs-ss__arr{margin-left:.5em;font-size:.8em}',
+            '.bs-ss__view{position:relative;-webkit-box-flex:1;-webkit-flex:1 1 0;flex:1 1 0;min-height:0;overflow:hidden;margin:0 -1.4em;padding:.9em 1.4em 0}',
+            '.bs-ss__body{position:relative;' + tr('transition', 'transform .25s') + '}',
+            '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.3em}',
+            '.bs-ss__src{line-height:1.4em;color:#A3A3A3;font-size:1.3em;margin-bottom:.5em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-ss__src:empty{display:none}',
+            // без overflow:hidden: рамка фокуса плитки (scale 1.05 и тень) у края сетки не обрезается
+            '.bs-ss__grid:after{content:"";display:block;clear:both}',
+            '.bs-ss__tile{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
+            '.bs-ss__grid>:nth-child(3n){margin-right:0}',
+            '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
+            '.bs-ss__name{position:absolute;left:.45em;right:.45em;bottom:.35em;z-index:1;font-weight:800;font-size:1.3em;line-height:1.15;' + clamp(2) + '}',
+            '.bs-ss__tile.focus{box-shadow:0 0 0 .25em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            '.bs-ss__ai{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:#1A1A1A;box-shadow:inset 0 0 0 .1em #3A3A3A;' + tr('transition', 'transform .2s') + '}',
+            '.bs-ss__ai span{position:absolute;left:.5em;right:.5em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-weight:800;font-size:1.3em;line-height:1.15}',
+            '.bs-ss__ai.focus{background:#fff;color:#000;box-shadow:0 0 0 .25em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            // набран новый запрос, ответа ещё нет — прежние плитки тусклые (и не нажимаются)
+            '.bs-ss--stale .bs-ss__grid{opacity:.4}',
+            '.bs-ss__recent .bs-ss__title{margin-bottom:.5em}',
+            '.bs-ss__rqs{margin-bottom:1.2em}',
+            '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 .5em .5em 0;padding:.45em .9em;border-radius:2em;background:#262626;color:#fff;font-weight:600;white-space:nowrap;max-width:20em;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-ss__rq svg{width:1em;height:1em;vertical-align:-.12em;margin-right:.45em;color:#A3A3A3}',
+            '.bs-ss__rq--clear{background:transparent;color:#A3A3A3;box-shadow:inset 0 0 0 .1em #3A3A3A}',
+            '.bs-ss__rq.focus{background:#fff;color:#000}',
+            '.bs-ss__rq.focus svg{color:#000}',
+
+            /* «Мой список»: без шапки Lampa, свой заголовок; тема не увеличивает карточку на соседнюю */
+            'body.bs-stream-list .activity--active .activity__body:before{content:"' + T.list + '";display:block;padding:1.3em 0 .2em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            'body.bs-stream-list.bs-stream-cont .activity--active .activity__body:before{content:"' + T.cont + '"}',
+            // постер не загрузился — заглушка (название и так под карточкой); под карточкой место для рамки фокуса (тема — 1,2)
+            'body.bs-stream-list .card__img-broken{display:none}',
+            'body.bs-stream-list .bs-ph__t{display:none}',
+            'body.bs-stream-list .activity--active .card__title{margin-top:1.1em}',
+            'body.bs-stream-list .activity--active .card.focus,body.bs-stream-list .activity--active .card.hover{' + tr('transform', 'none') + '!important}',
+            'body.bs-stream-list .activity--active .card .card__view{' + tr('transition', 'transform .2s') + ';' + tr('transform-origin', '50% 0') + '}',
+            'body.bs-stream-list .activity--active .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}'
+        ]);
+        return out.concat(pagesCss(A, tr)).join('\n');
+    }
+
+    /** Вид прочих экранов (2.4.19, классы ставит onActivity: bs-stream-src — источники и торренты, bs-stream-page — закладки,
+     *  история, релизы, ТВ-каналы; bs-stream-cat — ещё и актёр). Пустой экран, окна (Modal), ввод PIN и подсказка снизу —
+     *  во всём «Стриме», кроме открытых настроек (там вид Lampa). Только фон, скругления, жирные крупные надписи и фокус
+     *  заливкой — без размытия и тяжёлых эффектов (слабые ТВ). */
+    function pagesCss(A, tr) {
+        var P = 'body.bs-stream-page .activity--active', R = 'body.bs-stream-src .activity--active', E = 'body.bs-stream .activity--active .empty';
+        var NS = 'body.bs-stream:not(.settings--open) ', F = function (sel, sfx) { return sel + '.focus' + (sfx || '') + ',' + sel + '.hover' + (sfx || ''); };
+        return [
+            /* заголовок экрана (как у «Фильмов»); у источников — над левой колонкой, не сдвигая список */
+            'body.bs-stream-rail.bs-stream-page .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:#fff}',
+            // (на левой колонке: плагин со своим видом прячет её — Skaz — и заголовок не ложится на его текст)
+            'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left{position:relative}',
+            'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left[data-bs-title]:before{content:attr(data-bs-title);position:absolute;z-index:2;left:.75em;top:.75em;right:.5em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:2em;font-weight:800;color:#fff;pointer-events:none}',
+            'body.bs-stream-rail.bs-stream-src .activity--active .explorer__left[data-bs-title] .scroll__body{padding-top:4.4em}',
+            'body.bs-stream-page .background,body.bs-stream-src .background,body.bs-stream-bare .background{opacity:0}',
+            // списки без затухания сверху (как на главной): строка в фокусе у верхнего края не бледнеет
+            P + ' .scroll--mask,' + R + ' .scroll--mask{-webkit-mask-image:-webkit-linear-gradient(top,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%);mask-image:linear-gradient(to bottom,#fff 0%,#fff 92%,rgba(255,255,255,0) 100%)}',
+
+            /* источники: строки озвучек (Online Mod, Lordfilm), торренты, кнопки фильтра */
+            R + ' .online{background:#1A1A1A;border-radius:.5em;padding:1em 1.4em;margin:0}',
+            R + ' .online+.online{margin-top:.6em}',
+            F(R + ' .online') + '{background:#fff;color:#000;box-shadow:none;margin:0;padding:1em 1.4em}',
+            R + ' .online__title{font-size:1.5em;font-weight:700;line-height:1.25}',
+            R + ' .online__quality{margin-top:.4em;color:#A3A3A3;font-weight:600}',
+            F(R + ' .online', ' .online__quality') + '{color:#404040}',
+            F(R + ' .online', ' svg') + '{color:#000}',
+            F(R + ' .online', ' svg [stroke]') + '{stroke:#000}',
+            F(R + ' .online', ' svg [fill]:not([fill="none"])') + '{fill:#000}',
+            R + ' .lordfilm-item{background:#1A1A1A;border-radius:.5em;margin:0 1.5em .6em;padding:1em 1.4em}',
+            F(R + ' .lordfilm-item') + '{background:#fff;color:#000}',
+            R + ' .lordfilm-item__title{font-size:1.4em;font-weight:700}',
+            F(R + ' .lordfilm-item', ' .lordfilm-item__details') + '{color:#404040}',
+            F(R + ' .lordfilm-item', ' .lordfilm-item__badge') + '{background:rgba(0,0,0,.1)}',
+            R + ' .torrent-item{background:#1A1A1A;border-radius:.5em}',
+            R + ' .torrent-item__title{font-weight:700}',
+            F(R + ' .torrent-item') + '{background:#262626}',
+            R + ' .torrent-item.focus:after{border-width:.2em;border-radius:.8em}',
+            R + ' .torrent-filter .simple-button{background:#262626;color:#fff;border-radius:2em;font-weight:600}',
+            F(R + ' .torrent-filter .simple-button') + '{background:#fff;color:#000}',
+            R + ' .torrent-filter .simple-button>div{background:rgba(255,255,255,.14);border-radius:1em}',
+            F(R + ' .torrent-filter .simple-button', '>div') + '{background:rgba(0,0,0,.1)}',
+            R + ' .explorer-card__title{font-weight:800}',
+            R + ' .empty-filter__title{font-weight:800}',
+            // подсказка внизу («Удерживайте OK…») — тёмная полоса вместо синей
+            'body.bs-stream .helper{background:#1A1A1A;color:#fff;box-shadow:0 -.1em 0 #2A2A2A}',
+            'body.bs-stream .helper__body{font-size:1.15em;padding:.8em}',
+
+            /* закладки, история, «Позже», релизы: ряды и сетка как в «Моём списке», без старой пары значков на постере */
+            P + ' .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+            P + ' .card__view,' + P + ' .card__img{border-radius:.35em}',
+            P + ' .card__title{font-weight:600;color:#E5E5E5}',
+            P + ' .card__age{color:#8C8C8C}',
+            P + ' .card__icons{display:none}',
+            P + ' .mapping--grid,' + P + ' .category-full{padding-left:2.6em;box-sizing:border-box}',
+            F(P + ' .mapping--grid .card') + '{' + tr('transform', 'none') + '!important}',
+            P + ' .mapping--grid .card .card__view{' + tr('transition', 'transform .2s') + ';' + tr('transform-origin', '50% 0') + '}',
+            P + ' .mapping--grid .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}',
+            P + ' .mapping--grid .card__title{margin-top:1.1em}',
+            P + ' .register{background:#262626;border-radius:.5em}',
+            F(P + ' .register') + '{background:#fff;color:#000}',
+            P + ' .register.focus:after{display:none}',
+            P + ' .register__name{font-weight:600}',
+            P + ' .register__counter{font-weight:800}',
+            P + ' .bookmarks-folder__layer{background:#1F1F1F;border-radius:.35em}',
+            P + ' .bookmarks-folder__body{border-radius:.35em}',
+            P + ' .bookmarks-folder__title{font-weight:700;font-size:1.3em}',
+            // «Ещё» ряда (category_full) и актёр — надписи как на главной
+            'body.bs-stream-cat .activity--active .card__title{font-weight:600;color:#E5E5E5}',
+            'body.bs-stream-cat .activity--active .card__age{color:#8C8C8C}',
+            'body.bs-stream-cat .activity--active .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
+
+            /* пустой экран и ошибка */
+            E + '__img{height:8em;margin-bottom:1.6em;opacity:.35}',
+            E + '__icon svg,' + E + '__icon img{width:12em!important;height:8em!important;margin-bottom:1.6em}',
+            E + '__title{font-size:1.9em;font-weight:800;color:#fff}',
+            E + '__descr{font-size:1.15em;color:#A3A3A3}',
+            E + '__footer .simple-button{background:#262626;color:#fff;border-radius:.3em;font-weight:700}',
+            F(E + '__footer .simple-button') + '{background:#fff;color:#000}',
+
+            /* окна ядра (профиль, «О приложении»…) и ввод PIN — не в настройках */
+            NS + '.modal{background-color:rgba(0,0,0,.75)}',
+            NS + '.modal__content{background:#181818;border-radius:.6em;box-shadow:0 0 0 .08em #2A2A2A}',
+            NS + '.modal__title{font-weight:800;font-size:1.9em}',
+            NS + '.modal__button{background:#262626;border-radius:.3em;font-weight:700}',
+            F(NS + '.modal__button') + '{background:#fff;color:#000}',
+            NS + '.settings-input__content{background:#141414}',
+            NS + '.settings-input__input{font-weight:700;border-bottom:.12em solid ' + A + '}',
+            NS + '.settings-input .simple-keyboard .hg-button{background:#262626;border-radius:.3em;font-weight:600}',
+            NS + '.settings-input .simple-keyboard .hg-button.focus,' + NS + '.settings-input .simple-keyboard .hg-button:hover{background:#fff;color:#000}',
+            NS + '.settings-input .simple-keyboard .hg-button.focus:after,' + NS + '.settings-input .simple-keyboard .hg-button:hover:after{-webkit-filter:invert(1);filter:invert(1)}',
+            NS + '.pincode{background:#0A0A0A}',
+            NS + '.pincode__title{font-weight:800}',
+            NS + '.pincode__code>div{background:#262626}',
+            NS + '.pincode__code>div:before{background-color:' + A + '}'
+        ];
+    }
+
+    hookSearch();
+
+    return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
+        _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
+        _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
+        _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
+        _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, kindOf: svcKindOf, pick: svcPick },
+        wantsEpisode: wantsEpisode, playFailed: playFailed, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
+        _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
+        _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
+})();

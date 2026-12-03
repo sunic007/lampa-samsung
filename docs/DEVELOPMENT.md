@@ -240,6 +240,9 @@
 - Смена в настройках: `apply()`; главная перестраивается (`Activity.replace()`), когда фокус вернулся на неё.
 
 ### «Стрим (как Netflix)» (`bsstream.js`)
+- **Код правится в частях `parts/bsstream/*.js`, не в `src/bsstream.js`.** `src/bsstream.js` собирает `python tools/join.py`
+  (байт в байт, в git лежит собранный файл); сверку делают `join.py --check`, `tests/run.cjs`, `check.yml` и `pack.py`.
+  Строка из стека ошибки → часть: `python tools/join.py --where <строка>`. Подробно — `parts/bsstream/README.md`.
 - Пятый вариант `bs_home_style` — `stream` «Стрим (как Netflix)». Включает и выключает `bsstyle.js` (`install('stream')` →
   `BSStream.enable()`, другой стиль → `disable()`); свои стили bsstyle при этом выключены. По умолчанию — ничего.
 - Включён: класс `bs-stream`, стили `#bs-stream-css` (акцент `bs_stream_accent`: красный `#D93A3A` / янтарный / мятный /

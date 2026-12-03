@@ -8527,6 +8527,23 @@ async function serviceTests() {
     t('источник: ничего не знаем — ничего не отмечено (подберём сам)', r.every(x => !x.cur && !x.here));
     t('источник: в строках нет качества и числа озвучек (их не знаем)', r.every(x => !('q' in x) && !('voices' in x)));
 }
+/* ---- src/bsstream.js собирается из частей parts/bsstream/*.js (tools/join.py): собранный файл == склейка частей ---- */
+{
+    const dir = path.join(__dirname, '..', 'parts', 'bsstream');
+    const names = fs.readdirSync(dir).filter(f => /\.js$/.test(f)).sort();
+    const body = b => { let pos = 0; const H = Buffer.from('//!part'); while (b.indexOf(H, pos) === pos) { const nl = b.indexOf(10, pos); if (nl < 0) return Buffer.alloc(0); pos = nl + 1; } return b.subarray(pos); };
+    const raws = names.map(f => fs.readFileSync(path.join(dir, f)));
+    const glued = Buffer.concat(raws.map(body)), have = fs.readFileSync(path.join(SRC, 'bsstream.js'));
+    t('склейка: части parts/bsstream есть (' + names.length + ')', names.length >= 2);
+    t('склейка: части без BOM и CRLF', raws.every(b => b[0] !== 0xef && b.indexOf(13) < 0));
+    const same = glued.equals(have);
+    if (!same) {
+        const a = have.toString('utf8').split('\n'), g = glued.toString('utf8').split('\n'); let i = 0;
+        while (i < a.length && i < g.length && a[i] === g[i]) i++;
+        console.log('  src/bsstream.js отличается от частей с строки ' + (i + 1) + ' — правьте parts/bsstream/, затем python tools/join.py (где: --where ' + (i + 1) + ')');
+    }
+    t('склейка: src/bsstream.js == parts/bsstream/*.js (python tools/join.py --check)', same);
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

@@ -111,6 +111,13 @@ def check_sources():
     app = open(os.path.join(SRC, 'app.js'), encoding='utf-8', errors='ignore').read()
     if not m or m.group(1) not in app:
         die('встроенная копия app.js не совпадает с BS_BUNDLED_HASH в loader.js — запустите tools/update_bundled.py')
+    # src/bsstream.js собирается из parts/bsstream/*.js (tools/join.py): в пакет идёт только собранный файл,
+    # и он обязан совпадать с частями байт в байт
+    r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'join.py'), '--check'],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
+    if r.returncode != 0:
+        print(r.stdout + r.stderr)
+        die('src/bsstream.js не совпадает с частями parts/bsstream/ — правьте части и запустите python tools/join.py')
     tests = os.path.join(ROOT, 'tests', 'run.cjs')
     if os.path.exists(tests):
         try:
