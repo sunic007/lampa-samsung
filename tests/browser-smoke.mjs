@@ -3178,6 +3178,118 @@ if (process.argv.includes('--screens-only')) {
     process.exit(report.ok ? 0 : 1);
 }
 // --stream-only — только «Стрим» (быстрая проверка вида)
+/* Экран «Как показывать Lampa?» (bslook.js) не теряет пульт (2.4.21; на 2.4.20 у тех, у кого «Стрим» уже включён, главная
+ * через ~100 мс забирала пульт, и экран нельзя было закрыть). 1280×720, настоящие клавиши. Случаи:
+ *   a) «Стрим» уже включён, экран до запуска Lampa (loader.js держит запуск);  b) новый человек;
+ *   c) поздний путь (как на Android/MSX: Lampa уже запущена, hold() не работает) при «Стриме» — та самая гонка с афишей;
+ *   d) сразу после показа экрана пульт берёт меню Lampa (Select) — поздний путь.
+ * В каждом: → и ОК — экран закрыт, выбран «Классический»; → и «Назад» — экран закрыт, вид прежний; потом главная слушается стрелок.
+ * node tests/browser-smoke.mjs --look-only [--shots <папка>] */
+async function lookScreen(id, opt, act) {
+    const name = 'выбор вида ' + id + '/' + (act === 'ok' ? 'ОК' : 'Назад');
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'ru-RU' })).newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = (report.look = report.look || {})[id + '-' + act] = {};
+    const shot = async n => { if (SHOTS) { try { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, 'look-' + id + '-' + act + '-' + n + '.png') }); } catch (e) {} } };
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms === undefined ? 400 : ms); };
+    const st = () => page.evaluate(() => {
+        const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const f = [...document.querySelectorAll('.activity--active .focus, .bs-stream-rail .focus, .selectbox .focus')].filter(vis).pop();
+        const r = f ? f.getBoundingClientRect() : null, lk = document.querySelector('#bs-look .bs-look__card.focus .bs-look__name');
+        let ctrl = '', comp = '';
+        try { ctrl = (Lampa.Controller.enabled() || {}).name || ''; comp = (Lampa.Activity.active() || {}).component || ''; } catch (e) {}
+        return { look: !!document.getElementById('bs-look'), card: lk ? lk.textContent.trim().slice(0, 12) : '', ctrl, comp, select: document.body.classList.contains('selectbox--open'),
+            stream: /(^|\s)bs-stream/.test(document.body.className), style: localStorage.getItem('bs_home_style'), asked: localStorage.getItem('bs_look_asked'),
+            focus: f ? [Math.round(r.left), Math.round(r.top), Math.round(r.width), (f.className || '').slice(0, 40), (f.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30)].join('|') : '' };
+    });
+    try {
+        await page.addInitScript(o => { try {
+            if (!sessionStorage.getItem('bs_lk_init')) {
+                sessionStorage.setItem('bs_lk_init', '1'); localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.removeItem('bs_look_asked');
+                if (o.stream) { localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); localStorage.setItem('bs_version', '2.4.19'); }
+            }
+            // журнал: кому Lampa отдаёт пульт и что из клавиш дошло до Lampa (её слушатель — после нашего capture)
+            window.__lk = { toggles: [], leaked: [] };
+            window.addEventListener('keydown', e => { if (document.getElementById('bs-look')) window.__lk.leaked.push(e.keyCode); });
+        } catch (e) {} }, opt);
+        // поздний путь: экран до запуска Lampa не показываем — как там, где Lampa уже запущена, когда приходят модули
+        if (opt.late) await page.route(/\/bslook\.js(\?|$)/, route => {
+            const src = fs.readFileSync(path.join(ROOT, 'bslook.js'), 'utf8'), cut = src.replace('if (earlyNeed()) showEarly();', 'if (false) showEarly();');
+            if (cut === src) fail(name + ': в bslook.js не найдено место раннего показа — поздний путь не проверен');
+            return route.fulfill({ status: 200, contentType: 'application/javascript', body: cut });
+        });
+        await page.goto(base + 'index.html');
+        const shown = await page.waitForFunction(() => !!document.getElementById('bs-look'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!shown) return fail(name + ': экран выбора вида не появился за 90 с');
+        rep.early = await page.evaluate(() => !window.Lampa || !window.appready);
+        if (opt.late && rep.early) fail(name + ': ждали поздний путь, а экран показан до запуска Lampa');
+        if (!opt.late && !rep.early) fail(name + ': экран показан не первым — Lampa уже запущена');
+        if (opt.late) await page.evaluate(() => { try { Lampa.Controller.listener.follow('toggle', e => window.__lk.toggles.push(e.name)); } catch (e) {} });
+        if (opt.select) {       // меню Lampa открылось сразу после экрана и забрало пульт
+            await page.evaluate(() => Lampa.Select.show({ title: 'QA', items: [{ title: 'Один' }, { title: 'Два' }, { title: 'Три' }], onSelect: function () { window.__lk.picked = 1; Lampa.Controller.toggle('content'); }, onBack: function () { Lampa.Controller.toggle('content'); } }));
+        }
+        await page.waitForTimeout(opt.late ? 3000 : 800);      // гонка 2.4.20: главная забирала пульт через ~100 мс после показа
+        let s = await st(); rep.shown = s; rep.toggles = await page.evaluate(() => window.__lk.toggles.slice());
+        await shot('0');
+        const first = s.card;
+        if (opt.stream && !/^Стрим/.test(first)) fail(name + ': при «Стриме» рамка не на «Стриме» (' + first + ')');
+        await key('ArrowRight');
+        s = await st(); rep.right = s;
+        if (!s.look || !/^Классический/.test(s.card)) fail(name + ': → не перевёл рамку на «Классический» (экран ' + s.look + ', рамка «' + s.card + '», пульт Lampa у ' + s.ctrl + ')');
+        await key('ArrowLeft'); await key('ArrowDown'); await key('ArrowUp'); await key('ArrowRight');
+        s = await st();
+        if (!/^Классический/.test(s.card)) fail(name + ': ← ↓ ↑ → — рамка не на «Классическом» («' + s.card + '»)');
+        await key(act === 'ok' ? 'Enter' : 'Backspace', 1500);
+        s = await st(); rep.after = s;
+        await shot('1');
+        if (s.look) return fail(name + ': ' + (act === 'ok' ? 'ОК' : '«Назад»') + ' не закрыл экран — человек заперт (пульт Lampa у ' + s.ctrl + ', экран Lampa ' + s.comp + ')');
+        if (!s.asked) fail(name + ': bs_look_asked не записан — спросим ещё раз');
+        const leaked = await page.evaluate(() => window.__lk.leaked.slice()); rep.leaked = leaked;
+        if (leaked.length) fail(name + ': клавиши при открытом экране дошли до Lampa под ним (' + leaked.join() + ')');
+        // главная: построилась в нужном виде и слушается стрелок
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': после закрытия экрана главная не построилась за 90 с');
+        await page.waitForTimeout(5000);
+        s = await st(); rep.home = s;
+        const wantStream = act === 'ok' ? false : !!opt.stream;
+        if (act === 'ok' && opt.stream && s.style !== 'lampa') fail(name + ': выбрали «Классический», а bs_home_style = ' + s.style);
+        if (act === 'back' && (opt.stream ? s.style !== 'stream' : (s.style || 'lampa') !== 'lampa')) fail(name + ': «Назад» поменял вид (bs_home_style = ' + s.style + ')');
+        if (s.stream !== wantStream) fail(name + ': главная не в выбранном виде (ждали ' + (wantStream ? '«Стрим»' : '«Классический»') + ', body ' + (s.stream ? 'bs-stream' : 'без bs-stream') + ')');
+        if (s.comp !== 'main') fail(name + ': клавиши ушли под экран — открыт экран Lampa «' + s.comp + '», а не главная');
+        if (opt.select) {
+            if (!s.select) fail(name + ': меню Lampa, открытое под экраном, пропало (или его выбрали клавишами экрана)');
+            else {
+                const f0 = s.focus; await key('ArrowDown', 500); s = await st();
+                if (s.focus === f0) fail(name + ': меню Lampa под экраном после закрытия не слушается пульта (пульт у ' + s.ctrl + ')');
+                await key('Backspace', 1200); s = await st();
+                if (s.select) fail(name + ': «Назад» не закрыл меню Lampa (пульт у ' + s.ctrl + ')');
+            }
+        }
+        const seen = [s.focus];
+        for (const k of ['ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowUp']) { await key(k, 700); seen.push((await st()).focus); }
+        rep.moves = seen;
+        await shot('2');
+        if (!seen[0]) fail(name + ': на главной после экрана нет фокуса');
+        if (seen.filter((x, i) => i && x && x !== seen[i - 1]).length < 2) fail(name + ': главная после экрана не слушается стрелок (' + seen.join(' → ') + ')');
+        // второй запуск: больше не спрашиваем
+        await page.reload();
+        await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).catch(() => {});
+        await page.waitForTimeout(4000);
+        if ((await st()).look) fail(name + ': второй запуск — экран выбора показан снова');
+    } finally { await page.context().close(); }
+}
+
+if (process.argv.includes('--look-only')) {
+    const CASES = [['a (уже «Стрим», до запуска Lampa)', { stream: true }], ['b (новый человек)', {}],
+        ['c (поздний путь, «Стрим»)', { stream: true, late: true }], ['d (поздний путь, меню Lampa берёт пульт)', { late: true, select: true }]];
+    for (const c of CASES) for (const act of ['ok', 'back']) { try { await lookScreen(c[0], c[1], act); } catch (e) { fail('выбор вида ' + c[0] + '/' + act + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close();
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.slice(0, 3).join(' ;; '));
+    report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1));
+    process.exit(report.ok ? 0 : 1);
+}
+
 if (process.argv.includes('--stream-only')) {
     for (const w of [1280, 1920]) { try { await streamButtons(w); } catch (e) { fail('кнопки карточки «Стрима» ' + w + ': проверка упала: ' + e.message); } }
     for (const w of [1280, 1920]) { try { await streamMenu(w); } catch (e) { fail('меню выбора «Стрима» ' + w + ': проверка упала: ' + e.message); } }
