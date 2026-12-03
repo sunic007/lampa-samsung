@@ -263,6 +263,7 @@
     function onActivity(e) {
         if (!e || !S.on) return;
         var o = e.object || {}, c = e.component;
+        if (c === 'full' && (e.type === 'init' || e.type === 'start')) S.fullAt = Date.now();     // двойной ОК: okGuard (00-core.js)
         if (e.type === 'init') {
             S.live = '';                                           // новый экран: его контроллер ещё не включался
             step('серия', function () { episodeSeed(o); });

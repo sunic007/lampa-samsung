@@ -157,6 +157,24 @@ var BSStream = (function () {
         return lsGet('bs_smooth') === 'true';
     }
     /** Анимации Lampa выключены (настройка «Анимация» / «Плавный режим») — переходы без ожидания. */
+    /* Двойной ОК. Карточка фильма открылась по ОК, и в первые OK_GUARD_MS мс пришёл ещё один ОК с пульта (S.okAt позже
+     * открытия) — он попадал в «Смотреть» и запускал просмотр. Такой ОК гасим. Нажатия программой (bsstyle «Смотреть» с
+     * афиши, ОК на серии) идут без клавиши после открытия — их не трогаем. */
+    var OK_KEYS = [13, 29443, 65385, 117], OK_GUARD_MS = 600;
+    function okGuard(e) {
+        var now = Date.now(), at = S.fullAt || 0;
+        if (!at || now - at >= OK_GUARD_MS || !((S.okAt || 0) > at)) return false;
+        try { e.preventDefault(); } catch (x) {}
+        try { if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
+        return true;
+    }
+    /** Фокус на первой карточке ряда главной «Стрима»? */
+    function firstInRow() {
+        var f = document.querySelector ? document.querySelector('.activity--active .bs-sh .items-line .card.focus') : null, p = f;
+        if (!f) return false;
+        while ((p = p.previousElementSibling)) if (/(^|\s)card(\s|$)/.test(p.className || '')) return false;
+        return true;
+    }
     function noAnim() { return !!document.body && /(^|\s)no--animation(\s|$)/.test(document.body.className || ''); }
 
     /** Включить «Стрим». false — не получилось (вид Lampa). Повторный вызов — ничего не делает. */
@@ -189,13 +207,17 @@ var BSStream = (function () {
                 Lampa.Settings.listener.follow('open', S.setFollow);
             }
             // значок поиска в шапке Lampa (на экранах, где шапка есть) — тоже свой экран
-            S.headFollow = function (e) { try { onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
+            S.headFollow = function (e) { try { if (okGuard(e)) return; onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
             if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
             if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
             S.keyDown = function (e) {
                 var t = Date.now(), rep = !!(e && e.repeat) || t - (S.keyAt || 0) < KEY_REP_MS;
                 S.keyAt = t;
                 if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
+                var code = e ? e.keyCode || e.which || 0 : 0;
+                if (OK_KEYS.indexOf(code) >= 0) S.okAt = t;
+                // зажатое «влево» доезжает до первой карточки ряда и останавливается; левая полоса — отдельным нажатием
+                if (rep && (code === 37 || code === 4)) { try { if (firstInRow() && e) { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); } } catch (x) {} }
             };
             S.keyUp = function () { if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); } };
             if (fn(document, 'addEventListener')) { document.addEventListener('keydown', S.keyDown, true); document.addEventListener('keyup', S.keyUp, true); }

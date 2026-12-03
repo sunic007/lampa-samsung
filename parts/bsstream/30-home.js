@@ -293,7 +293,7 @@
                 // ряды вкладок ходим сами (не по геометрии): вниз с вкладки сервиса — на «Сериалы · Фильмы», вверх — обратно
                 up: function () { if (inSub()) focusTab(tabEl('tab:' + curTab)); },
                 down: function () { if (!inSub() && tabEl('sub:' + svcKind)) focusTab(tabEl('sub:' + svcKind)); else leaveTabs(); },
-                left: function () { if (!tabStep(-1)) C.toggle('menu'); },
+                left: function () { if (!tabStep(-1) && !S.keyRep) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
                 right: function () { tabStep(1); },
                 back: function () { leaveTabs(); }
             });
@@ -372,7 +372,7 @@
                 // оставался у афиши (h.onTabs = false) — и смена вкладки «по остановке фокуса» не работала до первого ОК
                 up: function () { if (!toTabs() && Navigator.canmove('up')) Navigator.move('up'); },
                 down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
-                left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu'); },
+                left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else if (!S.keyRep) C.toggle('menu'); },
                 right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
                 back: function () { comp.emit('back'); }
             });
@@ -534,8 +534,25 @@
             if (bg) view.style.backgroundColor = bg;
             div('bs-svt__n', view, s ? s.name : el.bs_tile_name || el.title || '＋ Добавить');
         }
+        /** Ряды ниже фокуса. Ядро строит следующий ряд только в конце анимации прокрутки (и не чаще раза в 300 мс), а новую
+         *  порцию просит, когда прокрутка дошла до конца. Если идти вниз быстрее (зажать «вниз», 10 нажатий по 250 мс), фокус
+         *  вставал на последнем построенном ряду: прокрутка упёрлась, достраивать некому — «вниз» не работал, пока не нажмёшь
+         *  «вверх». Поэтому на каждом «вниз» сами держим два ряда ниже фокуса: готовый кусок — строим, нет — просим порцию
+         *  (и через 500 мс строим пришедшее); ряд добавился — прокрутку ставим по ряду в фокусе. */
+        function feed(c, again) {
+            if (h.dead || !isArr(c.items) || !c.items.length || (c.active || 0) < c.items.length - 2) return;
+            var n = c.items.length;
+            if (isArr(c.loaded) && c.loaded.length) c.emit('pushLoaded');
+            else if (!again && !c.next_wait) {
+                c.emit('loadNext');
+                clearTimeout(h.feedT);
+                h.feedT = setTimeout(function () { try { feed(c, true); } catch (e) {} }, 500);
+            }
+            if (c.items.length > n && c.items[c.active] && fn(c.scroll, 'update')) c.scroll.update(c.items[c.active].render(true));
+        }
         function stop() {
             h.dead = true;
+            clearTimeout(h.feedT);
             clearTimeout(h.tabT);
             clearTimeout(h.timer);
             clearTimeout(h.fadeT);
@@ -601,6 +618,7 @@
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
                 if (h.tag) h.tag.textContent = svc ? (svc.tagName ? noCaps(svc.tagName) : svc.name) : '';
             },
+            onDown: function () { try { feed(this, false); } catch (e) { log('ряды', e && e.message); } },
             onlyUp: function () {
                 var c = this;
                 c.active--;

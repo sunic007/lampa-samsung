@@ -6642,6 +6642,58 @@ async function serviceTests() {
         has(seasonsEl()[2], 'bs-se__season--on'));
     t('эпизоды #14: серия без кадра — заглушка (класс bs-se__thumb--none), с кадром — без неё',
         has(epsEl()[1].querySelector('.bs-se__thumb'), 'bs-se__thumb--none') && !has(epsEl()[0].querySelector('.bs-se__thumb'), 'bs-se__thumb--none'));
+    {   // ревью пульта 2.4.20 (_docs/review-2.4.20/2-remote.md, пп. 2, 3, 4, 5, 7)
+        const mkEps = (plan, seasonsApi) => {
+            const Rr = rec();
+            const x = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: Rr.C, Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {}, seasons: seasonsApi || ((c, ns, cb) => cb({ [ns[0]]: epsOf(ns[0]) })) } } });
+            x.tick(); x.Y.start(); x.flush();
+            if (plan) x.ctx.BSContinue = { plan: () => plan };
+            const sc = new x.M._Episodes({ card: { id: 1399, name: 'Игра престолов', seasons: [1, 2, 3].map(n => ({ season_number: n, name: 'Сезон ' + n, episode_count: 3 })) } });
+            x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_episodes', activity: { component: sc } });
+            sc.create(); x.body.appendChild(sc.render(true)); sc.start(); x.flush();
+            return { x, sc, R: Rr, se: () => sc.render(true).querySelectorAll('.bs-se__season'), ep: () => sc.render(true).querySelectorAll('.bs-se__ep') };
+        };
+        const p4 = mkEps({ mode: 'resume', s: 2, e: 3 }); p4.R.adds.content.toggle();
+        t('пульт 4: «Все серии» открываются на сезоне и серии плана (2 сезон, 3 серия), фокус на серии',
+            has(p4.se()[1], 'bs-se__season--on') && /С2Е3/.test((p4.R.focus.slice(-1)[0] || {}).textContent || '') && p4.ep().length === 3);
+        const p4n = mkEps({ mode: 'new', s: 1, e: 1 }); p4n.R.adds.content.toggle();
+        t('пульт 4: сериал не начат — 1-й сезон, фокус на сезоне', has(p4n.se()[0], 'bs-se__season--on') && p4n.R.focus.slice(-1)[0] === p4n.se()[0]);
+        // 5: ↓ на «Сезон 2» и сразу → (сезон ещё не открыт: ждёт IMG_DELAY; серии придут позже)
+        const wait5 = [];
+        const p5 = mkEps(null, (c, ns, cb) => { if (ns[0] === 1) cb({ 1: epsOf(1) }); else wait5.push(() => cb({ [ns[0]]: epsOf(ns[0]) })); });
+        p5.R.adds.content.toggle();
+        p5.R.C.collectionFocus(p5.se()[1]); p5.se()[0].className = p5.se()[0].className.replace(/ ?focus/, ''); p5.se()[1].className += ' focus';
+        const f5 = p5.R.focus.length;
+        p5.R.adds.content.right();
+        const old5 = p5.R.focus.slice(f5).some(el => el && /С1Е/.test(el.textContent || ''));
+        wait5.forEach(f => f());                                 // без flush: таймеры в этом стенде не отменяются
+        t('пульт 5: ↓ и сразу → — фокус не ставим на серию старого списка; сезон 2 открыт сразу, фокус — на его первую серию',
+            !old5 && wait5.length === 1 && has(p5.se()[1], 'bs-se__season--on') && /С2Е1/.test((p5.R.focus.slice(-1)[0] || {}).textContent || ''));
+        // 3: двойной ОК
+        const St = s.M._state, stopEv = () => { const e = { n: 0, target: s.document.createElement('div'), preventDefault() {}, stopImmediatePropagation() { e.n++; }, stopPropagation() { e.n++; } }; return e; };
+        St.okAt = Date.now() - 300; s.M._onActivity({ type: 'start', component: 'full', object: { component: 'full' } });
+        let ev3 = stopEv(); St.headFollow(ev3);
+        const prog = ev3.n === 0;                                   // ОК был до открытия карточки: нажатие программой проходит
+        St.keyDown({ keyCode: 13 }); St.okAt = Date.now() + 1; ev3 = stopEv(); St.headFollow(ev3);
+        const dbl = ev3.n === 1;                                    // второй ОК с пульта сразу после открытия — гасим
+        St.fullAt = Date.now() - 700; ev3 = stopEv(); St.headFollow(ev3);
+        t('пульт 3: второй ОК в первые 600 мс после открытия карточки не срабатывает; нажатие программой и ОК позже — работают', prog && dbl && ev3.n === 0);
+        St.fullAt = 0;
+        // 2: «вниз» у последнего построенного ряда — достроить ряд / попросить порцию
+        const em = [], hm = s.M._homeModule({ html: s.document.createElement('div'), scroll: { minus() {}, render: () => s.document.createElement('div') }, object: {} }, 'np');
+        const row = () => ({ render: () => ({}), toggle() {} });
+        const c2 = { items: [row(), row(), row()], active: 2, loaded: [[1]], scroll: { update(r) { em.push('update'); } }, emit(n) { em.push(n); if (n === 'pushLoaded') { this.loaded.shift(); this.items.push(row()); } } };
+        t('пульт 2: у главной «Стрима» есть свой onDown', typeof hm.onDown === 'function');
+        if (hm.onDown) hm.onDown.call(c2);
+        t('пульт 2: «вниз» на последнем построенном ряду — готовый ряд строится сразу, прокрутка — по ряду в фокусе', em.join() === 'pushLoaded,update' && c2.items.length === 4);
+        em.length = 0; c2.active = 3; if (hm.onDown) hm.onDown.call(c2);
+        t('пульт 2: готовых рядов нет — просим у ядра следующую порцию (loadNext)', em.join() === 'loadNext');
+        em.length = 0; c2.active = 0; if (hm.onDown) hm.onDown.call(c2);
+        t('пульт 2: ниже фокуса есть два ряда — ничего лишнего не строим', em.length === 0);
+        // 7: зажатое «влево» не открывает полосу
+        const css7 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
+        t('пульт 7: «влево» у афиши и вкладок не открывает полосу, пока кнопка зажата (S.keyRep)', (css7.match(/!S\.keyRep\) C\.toggle\('menu'\)/g) || []).length === 2 && /firstInRow\(\) && e\)/.test(css7));
+    }
 
     // #11, #12 Карточка: «Трейлер» / «Эпизоды» → Назад — фокус на ту же кнопку (ядро помнит только свои кнопки)
     const R2 = rec();
