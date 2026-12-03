@@ -654,6 +654,21 @@ async function streamFocus(width) {
         await bctx.close();
     }
 }
+// Прогресс в stderr: полный прогон идёт 40+ минут, а JSON-отчёт печатается только в конце — без этого вывод пуст и не видно, где идёт.
+// Каждая проверка пишет «имя ширина: время, новых проблем» (stdout с отчётом не трогаем).
+{
+    const T0 = Date.now();
+    const timed = (label, f) => async function () {
+        const t = Date.now(), n = report.problems.length, a = Array.prototype.slice.call(arguments);
+        try { return await f.apply(this, arguments); }
+        finally { process.stderr.write('[smoke +' + Math.round((Date.now() - T0) / 1000) + 's] ' + label + ' ' + a.join(' ') + ': ' + Math.round((Date.now() - t) / 1000) + ' с, проблем +' + (report.problems.length - n) + '\n'); }
+    };
+    homeStyle = timed('homeStyle', homeStyle); streamStyle = timed('streamStyle', streamStyle); streamQa = timed('streamQa', streamQa);
+    streamSearchBack = timed('streamSearchBack', streamSearchBack); streamSearchTabs = timed('streamSearchTabs', streamSearchTabs);
+    streamSmooth = timed('streamSmooth', streamSmooth); streamBudget = timed('streamBudget', streamBudget); streamRail = timed('streamRail', streamRail);
+    streamScreens = timed('streamScreens', streamScreens); streamLight = timed('streamLight', streamLight); streamCardGap = timed('streamCardGap', streamCardGap);
+    chronoCheck = timed('chronoCheck', chronoCheck); turkCheck = timed('turkCheck', turkCheck); postersDeadMirror = timed('postersDeadMirror', postersDeadMirror);
+}
 if (process.argv.includes('--focus-only')) {
     for (const w of [1920, 1280]) { try { await streamFocus(w); } catch (e) { fail('«Стрим» фокус и отступы ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
@@ -3208,6 +3223,7 @@ try {
         try { const b = await r.body(); report.skazScripts[u.split('?')[0]] = crypto.createHash('sha256').update(b).digest('hex').slice(0, 16); } catch (e) {}
     });
 
+    process.stderr.write('[smoke] полный прогон: ожидание меню Lampa (до 2 минут), затем проверки по очереди\n');
     await page.goto(base + 'index.html');
     const ready = await page.waitForFunction(() => !!(window.Lampa && Lampa.Activity && Lampa.Activity.active && document.querySelector('.menu .menu__item')),
         null, { timeout: 120000 }).then(() => true, () => false);
