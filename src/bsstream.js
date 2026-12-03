@@ -22,9 +22,10 @@
  *     загрузила); «Подробно» и ряды Lampa — ниже, ряды тоже кадрами. У сериала — «Эпизоды»: сезоны слева, серии справа
  *     (кадр, описание, длительность, полоса просмотра и «просмотрено» / «продолжить» / «новая» / «выйдет …»);
  *   — «Фильмы» и «Сериалы» с полосы — экраны Lampa без шапки, со своим заголовком, ряды кадрами 16:9;
- *   — «Поиск»: клавиатура слева (русские буквы, цифры, ABC, пробел, стереть; голос — если устройство умеет), результаты
- *     справа (поиск TMDB: Lampa.Api.search ищет там, какой бы источник ни был выбран), «Во всех источниках» — обычный
- *     поиск Lampa со всеми источниками; «Поиск» из всего меню Lampa («Ещё») и значок поиска шапки ведут сюда же;
+ *   — «Поиск»: клавиатура слева (ЙЦУКЕН, цифры, EN, пробел, стереть; голос — если устройство умеет), справа вкладки
+ *     «Везде · Фильмы · Сериалы · Турецкие» и результаты всех источников поиска Lampa (TMDB, CUB, источники плагинов и
+ *     AI-ассистент) одним списком без повторов, до 60, с прокруткой; «Поиск» из всего меню Lampa («Ещё»), значок поиска
+ *     шапки и «Поиск» «Турецких сериалов» (на вкладке «Турецкие») ведут сюда же;
  *   — «Мой список» — закладки Lampa (без шапки Lampa, свой заголовок); «Новое и популярное» — «Скоро» (с датами), «Все
  *     смотрят», топ 10 сериалов и фильмов.
  *  Плеер, экраны источников и настройки — как были.
@@ -166,6 +167,7 @@ var BSStream = (function () {
                 Lampa.Storage.listener.follow('change', S.storeFollow);
             }
             S.imgFollow = function (e) { try { onImg(e); } catch (x) {} };
+            try { wrapSearch(Lampa); } catch (x) {}          // «Стрим» включили без перезапуска — источники плагинов, что придут позже
             // «Поиск» из всего меню Lampa («Ещё») — свой экран поиска (ядро разрешает отменить пункт: abort)
             S.menuFollow = function (e) { step('поиск', function () { onMenu(e); }); };
             Lampa.Listener.follow('menu', S.menuFollow);
@@ -2030,23 +2032,179 @@ var BSStream = (function () {
         try { if (window.BSDevice && fn(BSDevice, 'voice')) return !!BSDevice.voice(); } catch (e) {}
         return false;
     }
-    /** Фильмы и сериалы по запросу: Lampa.Api.search ядра — всегда TMDB (не текущий источник), карточки — source 'tmdb'. */
-    function searchApi(q, cb) {
-        var A = Lampa.Api, fin = function (r) {
-            var out = [];
-            ['movie', 'tv'].forEach(function (k) { if (r && r[k] && isArr(r[k].results)) r[k].results.forEach(function (c) { if (c && c.id && (c.title || c.name)) { if (!c.source) c.source = 'tmdb'; out.push(c); } }); });
-            out.sort(function (a, b) { return (+b.popularity || 0) - (+a.popularity || 0); });
-            cb(out.slice(0, 12));                    // 4 ряда по 3 — без прокрутки (Apple HIG, поиск на tvOS: не длинные списки)
+    /* ---------- поиск: все источники ядра, вкладки ---------- */
+
+    /* Источники — те же, что у поиска Lampa: Lampa.Api.availableDiscovery() (TMDB, CUB и источники плагинов в
+     * Lampa.Api.sources с discovery, например Кинопоиск) и добавленные через Lampa.Search.addSource (AI-ассистент ядра,
+     * плагины). Вторые ядро держит в закрытом массиве — запоминаем их сами: hookSearch() ставится при загрузке модуля
+     * (update.js грузит bs*.js раньше ядра), ловит появление window.Lampa и оборачивает addSource / removeSource (родная
+     * функция зовётся как была). Источник зовём как ядро (Results.search): search({query: encodeURIComponent(q)}, cb(rows)),
+     * rows — [{type: 'movie'|'tv'|'person'|…, results: [карточки]}]. Не ответил за SRC_MS — без него. «Ленивые»
+     * (params.lazy — AI-ассистент: у него дневной лимит) ядро зовёт только на своей вкладке; мы — когда запрос «принят»
+     * (2 с на результатах, ОК на плитке, недавний запрос). Торрент-парсер — не фильмы, его не зовём. */
+    var SRC_EXTRA = [], SRC_MS = 8000, SS_MAX = 60, SS_KEEP = 200;
+    function wrapSearch(L) {
+        var Sr = L && L.Search;
+        if (!Sr || !fn(Sr, 'addSource')) return false;
+        if (Sr.bsWrapped) return true;
+        var add = Sr.addSource, rem = Sr.removeSource;
+        Sr.addSource = function (src) {
+            try { if (src && SRC_EXTRA.indexOf(src) < 0) SRC_EXTRA.push(src); } catch (e) {}
+            return add.apply(this, arguments);
         };
+        if (fn(Sr, 'removeSource')) Sr.removeSource = function (src) {
+            var i = SRC_EXTRA.indexOf(src);
+            if (i >= 0) SRC_EXTRA.splice(i, 1);
+            return rem.apply(this, arguments);
+        };
+        Sr.bsWrapped = true;
+        return true;
+    }
+    function streamChosen() {
+        var v = lsGet('bs_home_style');
+        if (v && v.charAt(0) === '"') v = v.slice(1, -1);
+        return v === 'stream';
+    }
+    /** При загрузке модуля (только если выбран «Стрим»): ядро уже есть — обернуть сразу; нет — дождаться присваивания
+     *  window.Lampa (initClass ядра, до старта и до плагинов) и обернуть тогда, свойство снова обычное. */
+    function hookSearch() {
+        if (!streamChosen()) return;
         try {
-            if (A && fn(A, 'search')) return A.search({ query: q }, fin);
-        } catch (e) {}
-        cb([]);
+            if (window.Lampa) { wrapSearch(window.Lampa); return; }
+            var d = Object.getOwnPropertyDescriptor(window, 'Lampa'), val;
+            if (d) return;
+            Object.defineProperty(window, 'Lampa', {
+                configurable: true, enumerable: true,
+                get: function () { return val; },
+                set: function (v) {
+                    val = v;
+                    var ok = false;
+                    try { ok = wrapSearch(v); } catch (e) {}
+                    if (ok) { try { Object.defineProperty(window, 'Lampa', { value: v, writable: true, configurable: true, enumerable: true }); } catch (e) {} }
+                }
+            });
+        } catch (e) { log('источники поиска:', e && e.message); }
+    }
+    function parserSrc(s) {
+        var t = String((s && s.title) || ''), p = '';
+        try { p = Lampa.Lang.translate('title_parser'); } catch (e) {}
+        return (p && p !== 'title_parser' && t === p) || /торрент|torrent|парсер|parser|jackett/i.test(t);
+    }
+    /** Источники поиска по порядку: discovery ядра (выбранный источник первым), потом добавленные через addSource.
+     *  Нет availableDiscovery (старое ядро) — Lampa.Api.search (TMDB), как раньше. */
+    function searchSources() {
+        var A = window.Lampa && Lampa.Api, out = [], i;
+        try { if (A && fn(A, 'availableDiscovery')) out = (A.availableDiscovery() || []).slice(); } catch (e) { out = []; }
+        if (!out.length && A && fn(A, 'search')) out.push({ title: 'TMDB', bsRaw: true, search: function (p, done) {
+            A.search({ query: p.query }, function (r) {
+                var rows = [];
+                ['movie', 'tv'].forEach(function (k) { if (r && r[k] && isArr(r[k].results)) rows.push({ type: k, results: r[k].results }); });
+                done(rows);
+            });
+        } });
+        for (i = 0; i < SRC_EXTRA.length; i++) if (out.indexOf(SRC_EXTRA[i]) < 0) out.push(SRC_EXTRA[i]);
+        return out.filter(function (s) { return s && fn(s, 'search') && !parserSrc(s); });
+    }
+    /** Позвать источник. Молчит SRC_MS или упал — cb(null) (больше не ждём); ответ после этого — всё равно cb(rows), один раз. */
+    function srcCall(src, q, cb) {
+        var waited = false, got = false, t = 0;
+        var give = function () { if (!waited) { waited = true; clearTimeout(t); cb(null); } };
+        t = setTimeout(give, SRC_MS);
+        try {
+            src.search({ query: src.bsRaw ? q : encodeURIComponent(q) }, function (rows) {
+                if (got) return;
+                got = true;
+                waited = true;
+                clearTimeout(t);
+                cb(isArr(rows) ? rows : []);
+            });
+        } catch (e) { log('источник поиска ' + (src && src.title), e && e.message); give(); }
+    }
+    function ssNorm(s) {
+        return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[\s\-–—:;,.!?'"«»()\[\]&\/\\_+*#№]+/g, ' ').replace(/^\s+|\s+$/g, '');
+    }
+    function ssYear(c) { var m = /^(\d{4})/.exec(String((c && (c.release_date || c.first_air_date)) || '')); return m ? m[1] : ''; }
+    function ssTurkish(c) { return !!c && (c.original_language === 'tr' || (isArr(c.origin_country) && c.origin_country.indexOf('TR') >= 0)); }
+    /** Карточка фильма или сериала (не актёр, не торрент, не своя карточка ряда) и её тип. */
+    function ssKind(c, rowType) {
+        if (!c || !c.id || !(c.title || c.name) || (c.params && c.params.createInstance)) return '';
+        if (rowType === 'person' || (c.known_for_department && !c.release_date && !c.first_air_date && !c.poster_path) || (c.gender !== undefined && c.profile_path !== undefined && !c.poster_path)) return '';
+        if (rowType === 'movie' || rowType === 'tv') return rowType;
+        return isTv(c) ? 'tv' : 'movie';
+    }
+    function ssBanned(c, k) {
+        var b = window.lampa_settings && window.lampa_settings.dcma;
+        if (!isArr(b)) return false;
+        for (var i = 0; i < b.length; i++) if (b[i] && b[i].id == c.id && b[i].cat === k) return true;    // как ядро (Results.dmca)
+        return false;
+    }
+    /** Ответы источников в одном списке: без повторов, по порядку прихода (новое — в конец, прежнее не двигается).
+     *  Повтор: тот же тип и id (TMDB и CUB — общие id TMDB; у других источников id свои), или тот же тип + название
+     *  (или оригинальное) + год у карточки другого источника. В одном ответе — по популярности. */
+    function ssStore() { return { list: [], ids: {}, names: {}, answered: [], wait: 0 }; }
+    function ssAdd(st, rows, title, src) {
+        var batch = [], n = 0;
+        (isArr(rows) ? rows : []).forEach(function (row) {
+            if (!row || !isArr(row.results) || row.type === 'person') return;
+            row.results.forEach(function (c, i) {
+                var k = ssKind(c, row.type);
+                if (k && !ssBanned(c, k)) batch.push({ c: c, k: k, row: row, i: batch.length, p: +c.popularity || 0 });
+            });
+        });
+        batch.sort(function (a, b) { return b.p - a.p || a.i - b.i; });
+        batch.forEach(function (e) {
+            var c = e.c, g = !c.source || c.source === 'tmdb' || c.source === 'cub' ? 'tmdb' : String(c.source);
+            var id = g + ':' + e.k + ':' + c.id, y = ssYear(c), names = [];
+            if (st.ids[id]) return;
+            if (y) [c.title || c.name, c.original_title || c.original_name].forEach(function (t) { t = ssNorm(t); if (t) names.push(e.k + ':' + t + ':' + y); });
+            for (var i = 0; i < names.length; i++) if (st.names[names[i]] && st.names[names[i]] !== g) return;
+            st.ids[id] = 1;
+            names.forEach(function (x) { if (!st.names[x]) st.names[x] = g; });
+            if (st.list.length >= SS_KEEP) return;
+            if (g === 'tmdb' && !c.source) c.source = 'tmdb';
+            st.list.push({ c: c, k: e.k, g: g, s: src || null, row: e.row });
+            n++;
+        });
+        if (n && title && st.answered.indexOf(title) < 0) st.answered.push(title);
+        return n;
+    }
+    var TABS = [['all', 'Везде'], ['movie', 'Фильмы'], ['tv', 'Сериалы'], ['tr', 'Турецкие']], TAB_KEY = 'bs_ss_tab', TABS_KEY = 'bs_ss_tabs', TABS_MAX = 50;
+    function tabOk(t) { return t === 'all' || t === 'movie' || t === 'tv' || t === 'tr'; }
+    /** Турецкие — сериалы на турецком или из Турции; с отбором «Турецких сериалов» (с обложкой, без ток-шоу), если он есть. */
+    function ssIn(e, tab) {
+        if (tab === 'movie' || tab === 'tv') return e.k === tab;
+        if (tab !== 'tr') return true;
+        if (e.k !== 'tv' || !ssTurkish(e.c)) return false;
+        try { if (window.BSTurk && fn(BSTurk, '_keep')) return BSTurk._keep(e.c); } catch (x) {}
+        return true;
+    }
+    function ssFilter(list, tab) { var out = [], i; for (i = 0; i < list.length; i++) if (ssIn(list[i], tab)) out.push(list[i]); return out; }
+    function qKey(q) { return String(q || '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '').toLowerCase(); }
+    function tabLast() { var t = lsGet(TAB_KEY); return tabOk(t) ? t : 'all'; }
+    function tabMap() {
+        var o = null;
+        try { o = JSON.parse(lsGet(TABS_KEY) || 'null'); } catch (e) {}
+        return o && typeof o === 'object' && !isArr(o) ? o : {};
+    }
+    /** Вкладка недавнего запроса ('' — не запоминали). */
+    function tabFor(q) { var t = tabMap()[qKey(q)]; return tabOk(t) ? t : ''; }
+    /** Запомнить вкладку запроса: последний — в конец, не больше TABS_MAX (старые уходят). */
+    function tabRemember(q, tab) {
+        var k = qKey(q), m, keys, out = {}, i;
+        if (k.replace(/\s/g, '').length < 2 || !tabOk(tab)) return;
+        m = tabMap();
+        delete m[k];
+        keys = Object.keys(m).slice(-(TABS_MAX - 1));
+        for (i = 0; i < keys.length; i++) out[keys[i]] = m[keys[i]];
+        out[k] = tab;
+        lsSet(TABS_KEY, JSON.stringify(out));
     }
 
     function SearchScreen(object) {
+        object = object || {};
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
-        var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, qEl, qIn, rTitle, rGrid, chips, vLabel;
+        var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, qEl, qIn, rTitle, rGrid, vLabel;
+        var tab = tabOk(object.bs_tab) ? object.bs_tab : tabLast(), tabsEl, view, body, srcEl, store = null, shown = [], mode = '', committed = '', tabT = 0, scrollY = 0, met = null, painted = 0, back = -1;
         this.create = function () {
             try { build(); } catch (e) { log('поиск:', e && e.message); }
             return this.render();
@@ -2067,11 +2225,24 @@ var BSStream = (function () {
                 v.innerHTML = ICONS.mic;
                 vLabel = span(v, VOICE);
             }
-            rec = div('bs-ss__recent', res);
-            rTitle = div('bs-ss__title', res, 'Популярное сегодня');
-            rGrid = div('bs-ss__grid', res);
-            chips = div('bs-ss__chips', res);
+            tabsEl = div('bs-ss__tabs', res);
+            TABS.forEach(function (x) {
+                var b = div('bs-ss__tab selector' + (x[0] === tab ? ' bs-ss__tab--on' : ''), tabsEl);
+                b.setAttribute('data-tab', x[0]);
+                span(b, x[1]);
+                span(b, '', 'bs-ss__n');
+                $(b).on('hover:focus', function () { last = b; reveal(b); setTab(x[0]); })
+                    .on('hover:enter', function () { var to = recs()[0] || sel(rGrid)[0]; if (to) Lampa.Controller.collectionFocus(to, html); });
+            });
+            view = div('bs-ss__view', res);
+            body = div('bs-ss__body', view);
+            rec = div('bs-ss__recent', body);
+            rTitle = div('bs-ss__title', body, 'Популярное сегодня');
+            srcEl = div('bs-ss__src', body);
+            rGrid = div('bs-ss__grid', body);
             keys();
+            // вернулись к экрану, который ядро создало заново (после карточки): тот же запрос, вкладка и плитка
+            if (object.bs_q) { q = String(object.bs_q).slice(0, Q_MAX); back = +object.bs_idx >= 0 ? +object.bs_idx : -1; }
             changed(true);
         }
         function key(box, text, cls, act, name) {
@@ -2101,23 +2272,51 @@ var BSStream = (function () {
         }
         function changed(first) {
             qIn.textContent = q || '';
-            if (chip()) refresh();                                         // «Во всех источниках» — сразу с новым запросом
             $(qEl).toggleClass('bs-ss__q--empty', !q);
             try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
             clearTimeout(timer);
-            if (q && rec.firstChild) { if (recs().indexOf(last) >= 0) last = alive(lastKey); rec.innerHTML = ''; }   // набираем — недавние убрать
-            if (first || q.replace(/\s/g, '').length < 2) return popular();
+            if (q && rec.firstChild) { if (recs().indexOf(last) >= 0) last = alive(lastKey); rec.innerHTML = ''; met = null; }   // набираем — недавние убрать
+            if (q.replace(/\s/g, '').length < 2) return popular();
+            if (first) return find();
             timer = setTimeout(find, 500);
         }
-        function popular() {
-            var my = ++seq, n = recent();
-            rTitle.textContent = 'Популярное сегодня';
-            hot(function (r) { if (my === seq && !dead) tiles(r.slice(0, n ? 6 : 12)); });   // с недавними — 2 ряда, без прокрутки
+        /** Вкладка: подсветка сразу, список — через TAB_MS после остановки (листают вкладки — не строим плитки на каждое нажатие). */
+        var TAB_MS = 200;
+        function setTab(t) {
+            if (!tabOk(t) || t === tab) return;
+            tab = t;
+            lsSet(TAB_KEY, t);
+            if (q && committed === q) tabRemember(q, t);
+            sel(tabsEl).forEach(function (b) { $(b).toggleClass('bs-ss__tab--on', b.getAttribute('data-tab') === t); });
+            clearTimeout(tabT);
+            tabT = setTimeout(function () { if (!dead) showTab(); }, TAB_MS);
         }
-        /** «Недавние запросы» (пустой запрос): значок часов, ОК — запрос в поле и поиск; в конце — «Очистить историю». */
+        function showTab() {
+            if (mode === 'q' && store) { if (tab === 'tr') turkMore(seq, store, q); draw(true); }
+            else popular();
+        }
+        function popular() {
+            var my = ++seq, n = recent(), t = tab;
+            mode = 'pop'; store = null;
+            counts();
+            srcEl.textContent = '';
+            rTitle.textContent = t === 'tr' ? 'Популярные турецкие сериалы' : 'Популярное сегодня';
+            var put = function (list) {
+                if (my !== seq || dead) return;
+                var out = [];
+                list.forEach(function (c) { var k = ssKind(c); if (k) { var e = { c: c, k: k, g: 'tmdb' }; if (ssIn(e, t)) out.push(e); } });
+                tiles(out.slice(0, n ? 6 : 12), false);    // с недавними — 2 ряда
+            };
+            if (t === 'tr' && window.BSTurk && fn(BSTurk, '_get') && fn(BSTurk, '_query') && fn(BSTurk, '_merge')) {
+                try { return BSTurk._get(BSTurk._query({}, today()), function (j) { put(j ? BSTurk._merge([j], {}) : []); }, self, true); } catch (e) {}
+            }
+            hot(put);
+        }
+        /** «Недавние запросы» (пустой запрос): значок часов, ОК — запрос в поле, его вкладка и поиск; в конце — «Очистить историю». */
         function recent() {
             var was = recs().indexOf(last) >= 0, list = !q && !parental() ? recentList() : [];
             rec.innerHTML = '';
+            met = null;
             if (!list.length) { if (was) last = alive(lastKey); return 0; }
             div('bs-ss__title', rec, 'Недавние запросы');
             var box = div('bs-ss__rqs', rec);
@@ -2125,52 +2324,159 @@ var BSStream = (function () {
                 var b = div('bs-ss__rq selector', box);
                 b.innerHTML = ICONS.clock;
                 span(b, v);
-                $(b).on('hover:enter', function () { q = v.slice(0, Q_MAX); changed(); clearTimeout(timer); find(); }).on('hover:focus', function () { last = lastRes = b; });
+                $(b).on('hover:enter', function () {
+                    var t = tabFor(v);
+                    q = v.slice(0, Q_MAX);
+                    if (t && t !== tab) { tab = t; lsSet(TAB_KEY, t); sel(tabsEl).forEach(function (x) { $(x).toggleClass('bs-ss__tab--on', x.getAttribute('data-tab') === t); }); }
+                    changed(); clearTimeout(timer); find(); commit(q);
+                }).on('hover:focus', function () { last = lastRes = b; reveal(b); });
             });
             var c = div('bs-ss__rq bs-ss__rq--clear selector', box, 'Очистить историю');
-            $(c).on('hover:enter', function () { recentClear(); last = lastRes = null; recent(); popular(); last = alive(lastKey); refresh(); }).on('hover:focus', function () { last = lastRes = c; });
+            $(c).on('hover:enter', function () { recentClear(); last = lastRes = null; recent(); popular(); last = alive(lastKey); refresh(); }).on('hover:focus', function () { last = lastRes = c; reveal(c); });
             if (was) last = lastRes = sel(box)[0];
             return list.length;
         }
+        /** Запрос: все источники сразу; каждый ответ — сразу на экран (новое в конец). */
         function find() {
-            var my = ++seq, text = q;
+            var my = ++seq, text = q, st = ssStore(), lazy = [];
+            mode = 'q'; store = st; committed = '';
             rTitle.textContent = 'Ищем «' + text + '»…';
-            searchApi(text, function (r) {
+            srcEl.textContent = '';
+            counts();
+            searchSources().forEach(function (src) {
+                if (src.params && src.params.lazy) { lazy.push(src); return; }
+                ask(my, st, src, text);
+            });
+            st.lazy = lazy;
+            if (tab === 'tr') turkMore(my, st, text);
+            draw();
+            clearTimeout(keepT);                       // пробыли на результатах 2 с — запрос в «Недавние» (не каждую букву)
+            keepT = setTimeout(function () { if (!dead && q === text && my === seq && st.list.length) commit(text); }, 2000);
+        }
+        function ask(my, st, src, text) {
+            var waiting = true;
+            st.wait++;
+            srcCall(src, text, function (rows) {
                 if (my !== seq || dead) return;
-                rTitle.textContent = r.length ? 'Лучшие результаты' : 'Ничего не нашли по «' + text + '»';
-                tiles(r);
-                clearTimeout(keepT);                       // пробыли на результатах 2 с — запрос в «Недавние» (не каждую букву)
-                if (r.length) keepT = setTimeout(function () { if (!dead && q === text) recentAdd(text); }, 2000);
+                if (waiting) { waiting = false; st.wait--; }      // не ответил вовремя — не ждём; придёт позже — допишем в конец
+                if (rows) ssAdd(st, rows, String(src.title || ''), src);
+                draw();
             });
         }
-        function tiles(list) {
-            // фокус был в результатах (на плитке или «Во всех источниках») — после новых результатов он там же, а не на клавише
-            var was = sel(rGrid).indexOf(last), wasChip = sel(chips).indexOf(last) >= 0;
-            rGrid.innerHTML = '';
-            list.forEach(function (c) {
-                var t = div('bs-ss__tile selector', rGrid), pic = c.backdrop_path ? img(c.backdrop_path, 'w300') : c.poster_path ? img(c.poster_path, 'w300') : '';
-                if (pic) t.style.backgroundImage = 'url("' + pic + '")';
-                div('bs-ss__name', t, c.title || c.name || '');
-                $(t).on('hover:enter', function () { if (q) recentAdd(q); openFull(c); }).on('hover:focus', function () { last = lastRes = t; });
+        /** «Турецкие»: ещё 2 страницы поиска сериалов TMDB с отбором «Турецких сериалов» (как их сетка), один раз на запрос. */
+        function turkMore(my, st, text) {
+            var Tk = window.BSTurk;
+            if (st.tr || !Tk || !fn(Tk, '_get') || !fn(Tk, '_merge')) return;
+            st.tr = true;
+            var got = [], left = 2;
+            st.wait++;
+            [1, 2].forEach(function (pg) {
+                try {
+                    Tk._get('search/tv?query=' + encodeURIComponent(text) + '&page=' + pg, function (j) {
+                        got[pg - 1] = j;
+                        if (--left || my !== seq || dead) return;
+                        st.wait--;
+                        ssAdd(st, [{ type: 'tv', results: Tk._merge(got, {}) }], 'TMDB', null);
+                        draw();
+                    }, self, true);
+                } catch (e) { if (!--left && my === seq) { st.wait--; draw(); } }
             });
-            chips.innerHTML = '';
-            chip();
-            if (was >= 0 || wasChip) {
-                var tl = sel(rGrid), ch = sel(chips);
-                last = (wasChip && ch[0]) || tl[Math.min(Math.max(was, 0), tl.length - 1)] || ch[0] || alive(lastKey) || null;
+        }
+        /** Запрос «принят»: в «Недавние» с вкладкой; «ленивые» источники (AI) — теперь. */
+        function commit(text) {
+            if (!text) return;
+            recentAdd(text);
+            tabRemember(text, tab);
+            committed = text;
+            var st = store, my = seq;
+            if (st && mode === 'q' && st.lazy && st.lazy.length && q === text) { var l = st.lazy; st.lazy = []; l.forEach(function (src) { ask(my, st, src, text); }); draw(); }
+        }
+        function counts() {
+            var all = mode === 'q' && store ? store.list : null;
+            sel(tabsEl).forEach(function (b) {
+                var n = b.lastChild;
+                if (n) n.textContent = all ? String(Math.min(SS_MAX, ssFilter(all, b.getAttribute('data-tab')).length) || '') : '';
+            });
+        }
+        /** Вкладка поверх общего списка: новые — в конец (прежние плитки и фокус на месте); fresh — заново. */
+        function draw(fresh) {
+            if (mode !== 'q' || !store) return;
+            var list = ssFilter(store.list, tab).slice(0, SS_MAX), i, same = !fresh && list.length >= shown.length;
+            for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) same = false;
+            if (same) { if (list.length > shown.length) tiles(list.slice(shown.length), true, list); }
+            else if (fresh || list.length || store.wait <= 0) tiles(list, false);     // пока ищем и пусто — прежние плитки не убираем
+            counts();
+            srcEl.textContent = store.answered.join(' · ') + (store.wait > 0 && store.answered.length ? ' · ищем ещё…' : '');
+            var name = tab === 'all' ? '' : ' в разделе «' + TABS.filter(function (x) { return x[0] === tab; })[0][1] + '»';
+            rTitle.textContent = list.length ? 'Лучшие результаты' : store.wait > 0 ? 'Ищем «' + q + '»…' : 'Ничего не нашли по «' + q + '»' + name;
+        }
+        /** Плитки: add — дописать в конец (all — весь новый список), иначе заменить. Фокус был в результатах — там же. */
+        function tiles(list, add, all) {
+            var was = sel(rGrid).indexOf(last);
+            if (!add) { rGrid.innerHTML = ''; shown = []; painted = 0; met = null; scrollTo(0); }
+            else if (all) shown = all.slice(0, shown.length);
+            list.forEach(function (e) { shown.push(e); tile(e); });
+            paint(Math.max(painted, 12));
+            var tl = sel(rGrid);
+            if (back >= 0 && tl[back]) { last = lastRes = tl[back]; back = -1; }
+            else if (was >= 0 && !add) {
+                last = tl[Math.min(was, tl.length - 1)] || alive(lastKey) || null;
                 if (last && last !== lastKey) lastRes = last;
             }
             refresh();
         }
-        /** «Во всех источниках Lampa: «запрос»» — с тем запросом, что в поле (и пока ищем, а не с прошлого). Появилась или
-         *  пропала — true (набор пульта обновить). */
-        function chip() {
-            var all = chips.firstChild, can = !!(Lampa.Search && fn(Lampa.Search, 'open'));
-            if (!q || !can) { if (all) chips.innerHTML = ''; return !!all; }
-            if (all) { all.textContent = 'Во всех источниках Lampa: «' + q + '»'; return false; }
-            all = div('bs-ss__chip selector', chips, 'Во всех источниках Lampa: «' + q + '»');
-            $(all).on('hover:enter', function () { Lampa.Search.open({ input: q }); }).on('hover:focus', function () { last = lastRes = all; });
-            return true;
+        function tile(e) {
+            var c = e.c, t = div('bs-ss__tile selector', rGrid), p = c.backdrop_path || c.poster_path || '';
+            t.setAttribute('data-kind', e.k);
+            t.bsPic = /^https?:\/\//.test(p) ? p : p ? img(p, 'w300') : String(c.img || c.poster || '');
+            div('bs-ss__name', t, c.title || c.name || '');
+            $(t).on('hover:enter', function () { pick(e, t); }).on('hover:focus', function () { last = lastRes = t; reveal(t); });
+        }
+        /** Картинки — только рядам на экране и следующему (не 60 кадров сразу на слабом ТВ). */
+        function paint(upto) {
+            var tl = sel(rGrid), i;
+            for (i = painted; i < tl.length && i < upto; i++) if (tl[i].bsPic) tl[i].style.backgroundImage = 'url("' + tl[i].bsPic + '")';
+            painted = Math.max(painted, Math.min(upto, tl.length));
+        }
+        function pick(e, t) {
+            var c = e.c;
+            if (q) commit(q);
+            object.bs_q = q; object.bs_tab = tab; object.bs_idx = sel(rGrid).indexOf(t);
+            if (e.s && e.g !== 'tmdb' && fn(e.s, 'onSelect')) {
+                try { return e.s.onSelect({ data: e.row || { results: [c] }, line: null, query: q, element: c, item_data: c }, function () {}); } catch (x) { log('источник поиска onSelect', x && x.message); }
+            }
+            openFull(c);
+        }
+        /** Прокрутка результатов — сдвигом (transform), фокус целиком в области результатов с запасом на рамку и увеличение.
+         *  Размеры читаем один раз после смены плиток (не на каждое нажатие). */
+        function metrics() {
+            if (met) return met;
+            var tl = sel(rGrid), a = tl[0], b = tl[RC];
+            if (!a) return null;
+            var h = a.offsetHeight, top = a.offsetTop + (a.offsetParent === body ? 0 : rGrid.offsetTop), step = b ? b.offsetTop - a.offsetTop : h * 1.1, vh = view.clientHeight, pt = parseFloat(window.getComputedStyle ? getComputedStyle(view).paddingTop : 0) || 0;
+            if (!(h > 0) || !(vh > 0)) return null;
+            return (met = { h: h, top: top, step: step > 0 ? step : h, vh: vh, pt: pt, pad: Math.round(h * 0.04) + 10 });
+        }
+        function scrollTo(y) {
+            if (y === scrollY) return;
+            scrollY = y;
+            var v = 'translate3d(0,' + (-y) + 'px,0)';
+            body.style.webkitTransform = v;
+            body.style.transform = v;
+        }
+        function reveal(el) {
+            if (!el || !view) return;
+            var t = sel(rGrid).indexOf(el);
+            if (t < 0) return scrollTo(0);                         // вкладки и недавние — наверху
+            var r = Math.floor(t / RC);
+            paint((r + 3) * RC);
+            if (r === 0) return scrollTo(0);
+            var m = metrics();
+            if (!m) return;
+            var top = m.pt + m.top + r * m.step, bot = top + m.h, y = scrollY;
+            if (top - y < m.pt + m.pad) y = top - m.pt - m.pad;
+            if (bot - y > m.vh - m.pad) y = bot - m.vh + m.pad;
+            scrollTo(Math.max(0, Math.round(y)));
         }
         /** Голос: на кнопке «Говорите…», пока слушаем; не расслышали или нет микрофона — кнопка как была и короткая подсказка. */
         function voice() {
@@ -2201,7 +2507,7 @@ var BSStream = (function () {
         function refresh() {
             try {
                 var C = Lampa.Controller;
-                if (C.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return;
+                if (C.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self || !alive(html)) return;   // ещё не на экране — фокус не трогаем
                 C.collectionSet(html);
                 C.collectionFocus(alive(last) || alive(lastKey) || $(grid).find('.bs-ss__key')[0] || false, html);
             } catch (e) {}
@@ -2213,7 +2519,8 @@ var BSStream = (function () {
             return out;
         }
         function recs() { var b = rec && rec.lastChild; return b && /bs-ss__rqs/.test(b.className || '') ? sel(b) : []; }
-        function toRes() { return alive(lastRes) || recs()[0] || sel(rGrid)[0] || sel(chips)[0] || null; }
+        function curTab() { var tb = sel(tabsEl), i; for (i = 0; i < tb.length; i++) if (tb[i].getAttribute('data-tab') === tab) return tb[i]; return tb[0] || null; }
+        function toRes() { return alive(lastRes) || recs()[0] || sel(rGrid)[0] || curTab(); }
         /** Строки недавних (перенос по ширине): соседняя строка по вертикали, ближайшая по горизонтали. */
         function recLine(list, el, d) {
             var y = el.offsetTop, ys = [], i, line = [];
@@ -2233,11 +2540,12 @@ var BSStream = (function () {
             return best;
         }
         var RC = 3;                                     // плиток результатов в ряд
-        /** Пульт: клавиши — по рядам (вверх/вниз — ближайший столбец), с края — в результаты (3 в ряд) и обратно, вниз из
-         *  результатов — «Во всех источниках». Navigator по координатам оставлял мёртвые места. */
+        /** Пульт: клавиши — по рядам (вверх/вниз — ближайший столбец), с края — в результаты (3 в ряд) и обратно; над
+         *  результатами — вкладки (влево/вправо — по вкладкам, вниз — в результаты, вверх с первого ряда — на вкладку).
+         *  Navigator по координатам оставлял мёртвые места. */
         function move(dir) {
-            var el = alive(last), rows = kbRows(), wide = sel(row), tl = sel(rGrid), ch = sel(chips), v = $(kb).find('.bs-ss__voice')[0] || null;
-            var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw, rq = recs(), h = rq.indexOf(el);
+            var el = alive(last), rows = kbRows(), wide = sel(row), tl = sel(rGrid), tb = sel(tabsEl), v = $(kb).find('.bs-ss__voice')[0] || null;
+            var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw, rq = recs(), h = rq.indexOf(el), b = tb.indexOf(el);
             for (r = 0; el && r < rows.length && ri < 0; r++) { ci = rows[r].indexOf(el); if (ci >= 0) ri = r; }
             if (ri >= 0) {
                 rw = rows[ri];
@@ -2254,19 +2562,20 @@ var BSStream = (function () {
                 if (dir === 'left') menu = true;
                 else if (dir === 'right') to = toRes();
                 else if (dir === 'up') to = wide[0] || null;
+            } else if (b >= 0) {
+                if (dir === 'left') to = b ? tb[b - 1] : toKb();
+                else if (dir === 'right') to = tb[b + 1] || null;
+                else if (dir === 'down') to = rq[0] || tl[0] || null;
             } else if (h >= 0) {
                 if (dir === 'left') to = h ? rq[h - 1] : toKb();
                 else if (dir === 'right') to = rq[h + 1] || null;
-                else if (dir === 'up') to = recLine(rq, el, -1);
-                else to = recLine(rq, el, 1) || tl[0] || ch[0] || null;
+                else if (dir === 'up') to = recLine(rq, el, -1) || curTab();
+                else to = recLine(rq, el, 1) || tl[0] || null;
             } else if (t >= 0) {
                 if (dir === 'left') to = t % RC ? tl[t - 1] : toKb();
                 else if (dir === 'right') to = t % RC < RC - 1 && t + 1 < m ? tl[t + 1] : null;
-                else if (dir === 'up') to = t >= RC ? tl[t - RC] : rq.length ? nearest(rq, el) : null;
-                else to = t + RC < m ? tl[t + RC] : Math.floor(t / RC) < Math.floor((m - 1) / RC) ? tl[m - 1] : ch[0] || null;
-            } else if (el && ch.indexOf(el) >= 0) {
-                if (dir === 'left') to = toKb();
-                else if (dir === 'up') to = m ? tl[Math.floor((m - 1) / RC) * RC] : null;
+                else if (dir === 'up') to = t >= RC ? tl[t - RC] : rq.length ? nearest(rq, el) : curTab();
+                else to = t + RC < m ? tl[t + RC] : Math.floor(t / RC) < Math.floor((m - 1) / RC) ? tl[m - 1] : null;
             } else {
                 if (Navigator.canmove(dir)) Navigator.move(dir); else if (dir === 'left') Lampa.Controller.toggle('menu');
                 return;
@@ -2314,11 +2623,15 @@ var BSStream = (function () {
             clearTimeout(timer);
             clearTimeout(vTimer);
             clearTimeout(keepT);
+            clearTimeout(tabT);
+            try { if (window.BSTurk && fn(BSTurk, '_drop')) BSTurk._drop(self); } catch (e) {}
             if (recog) { try { recog.abort(); } catch (e) {} recog = null; }     // ушли из поиска — микрофон не слушает дальше
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         this._type = function (s) { for (var i = 0; i < s.length; i++) type(s.charAt(i)); };
         this._query = function () { return q; };
+        this._tab = function () { return tab; };
+        this._setTab = function (t) { setTab(t); };
         this._recent = function () { return recs().map(function (b) { return b.textContent; }); };
     }
 
@@ -2699,16 +3012,26 @@ var BSStream = (function () {
             '.bs-ss__row .bs-ss__key.focus{' + tr('transform', 'scale(1.05)') + '}',
             '.bs-ss__voice{float:none;width:auto;' + row + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-top:.8em;height:2.6em}',
             '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',
-            '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:2.4em}',
-            '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.8em}',
+            // результаты: вкладки сверху, под ними область с прокруткой сдвигом (.bs-ss__body); у области поля — рамка фокуса и
+            // увеличение плитки у её края не обрезаются
+            '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:2.4em;' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
+            '.bs-ss__tabs{white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;padding:.3em 0 .5em}',
+            '.bs-ss__tab{display:inline-block;vertical-align:top;margin-right:.5em;padding:.35em .9em;border-radius:2em;font-size:1.3em;font-weight:700;color:#A3A3A3;box-shadow:inset 0 0 0 .08em #3A3A3A}',
+            '.bs-ss__tab--on{color:#fff;background:#262626;box-shadow:inset 0 -.14em 0 ' + A + '}',
+            '.bs-ss__tab.focus{background:#fff;color:#000;box-shadow:0 0 0 .2em rgba(255,255,255,.45)}',
+            '.bs-ss__n{margin-left:.45em;font-size:.75em;font-weight:600;opacity:.75}',
+            '.bs-ss__n:empty{display:none}',
+            '.bs-ss__view{position:relative;-webkit-box-flex:1;-webkit-flex:1 1 0;flex:1 1 0;min-height:0;overflow:hidden;margin:0 -1.4em;padding:.9em 1.4em 0}',
+            '.bs-ss__body{position:relative;' + tr('transition', 'transform .25s') + '}',
+            '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.3em}',
+            '.bs-ss__src{min-height:1.4em;line-height:1.4em;color:#A3A3A3;font-size:1.1em;margin-bottom:.6em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             // без overflow:hidden: рамка фокуса плитки (scale 1.05 и тень) у края сетки не обрезается
             '.bs-ss__grid:after{content:"";display:block;clear:both}',
             '.bs-ss__tile{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
             '.bs-ss__tile:nth-child(3n){margin-right:0}',
             '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
             '.bs-ss__name{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:.95em;' + clamp(2) + '}',
-            '.bs-ss__tile.focus{box-shadow:0 0 0 .2em #fff;' + tr('transform', 'scale(1.05)') + '}',
-            '.bs-ss__chips{margin-top:.6em}',
+            '.bs-ss__tile.focus{box-shadow:0 0 0 .25em #fff;' + tr('transform', 'scale(1.05)') + '}',
             '.bs-ss__recent .bs-ss__title{margin-bottom:.5em}',
             '.bs-ss__rqs{margin-bottom:1.2em}',
             '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 .5em .5em 0;padding:.45em .9em;border-radius:2em;background:#262626;color:#fff;font-weight:600;white-space:nowrap;max-width:20em;overflow:hidden;text-overflow:ellipsis}',
@@ -2716,8 +3039,6 @@ var BSStream = (function () {
             '.bs-ss__rq--clear{background:transparent;color:#A3A3A3;box-shadow:inset 0 0 0 .1em #3A3A3A}',
             '.bs-ss__rq.focus{background:#fff;color:#000}',
             '.bs-ss__rq.focus svg{color:#000}',
-            '.bs-ss__chip{display:inline-block;padding:.5em 1em;border-radius:2em;background:#262626;color:#fff;font-weight:600}',
-            '.bs-ss__chip.focus{background:#fff;color:#000}',
 
             /* «Мой список»: без шапки Lampa, свой заголовок; тема не увеличивает карточку на соседнюю */
             'body.bs-stream-list .activity--active .activity__body:before{content:"' + T.list + '";display:block;padding:1.3em 0 .2em 1.25em;font-size:2em;font-weight:800;color:#fff}',
@@ -2830,9 +3151,12 @@ var BSStream = (function () {
         ];
     }
 
+    hookSearch();
+
     return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
+        _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();

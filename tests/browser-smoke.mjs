@@ -999,7 +999,7 @@ async function streamQa(width) {
             if (o.settings || o.ctrl === 'settings') fail(name + ' #1: Назад не закрыл настройки, открытые с полосы (' + o.ctrl + ')');
         }
 
-        // Поиск: #19 полоса чёрная, #4 «Во всех источниках» без результатов, #16 клавиатура, #15 длинный запрос
+        // Поиск: #19 полоса чёрная, #4 без результатов вправо — не тупик (с задачи 10 — на вкладку; чипа старого поиска нет), #16 клавиатура, #15 длинный запрос
         await page.evaluate(() => BSStream.openSearch());
         await page.waitForTimeout(3500);
         qa.railSearch = await railDark();
@@ -1012,11 +1012,13 @@ async function streamQa(width) {
         const ends = await page.evaluate(() => { let n = 0; return [...document.querySelectorAll('.activity--active .bs-ss__krow')].map(r => (n += r.querySelectorAll('.bs-ss__key').length) - 1); });
         await typeQ('щщщъъъ'); await page.waitForTimeout(3000);
         const dead = [];
-        for (const i of ends) { await keyAt(i); o = await key('ArrowRight', 400); if (!/bs-ss__chip/.test(o.cls)) dead.push(i); }
-        await keyAt(13); for (let i = 0; i < 12 && !/bs-ss__chip/.test(o.cls); i++) o = await key('ArrowRight', 300);
-        if (!/bs-ss__chip/.test(o.cls)) dead.push('13→');
+        const resEl = c => /bs-ss__tab|bs-ss__tile/.test(c);
+        for (const i of ends) { await keyAt(i); o = await key('ArrowRight', 400); if (!resEl(o.cls)) dead.push(i); }
+        await keyAt(13); for (let i = 0; i < 12 && !resEl(o.cls); i++) o = await key('ArrowRight', 300);
+        if (!resEl(o.cls)) dead.push('13→');
         await shot('search-none');
-        if (dead.length) fail(name + ' #4: без результатов «Во всех источниках Lampa» не достать вправо с клавиш ' + dead.join(','));
+        if (dead.length) fail(name + ' #4: без результатов вправо с клавиш не попасть на вкладки результатов ' + dead.join(','));
+        if (await page.evaluate(() => !!document.querySelector('.activity--active .bs-ss__chip'))) fail(name + ' #4: остался чип «Во всех источниках Lampa» (старый поиск)');
         await clearQ(); await typeQ('аркейн'); await page.waitForTimeout(3500);
         const deadR = [];
         for (const i of ends) { await keyAt(i); o = await key('ArrowRight', 400); if (!/bs-ss__tile|bs-ss__chip/.test(o.cls)) deadR.push(i); }
@@ -2472,14 +2474,22 @@ async function streamSearchTabs(width) {
         const tabs = rep.tabs = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-ss__tab')].map(t => t.getAttribute('data-tab') + ':' + t.textContent.trim().replace(/\s*\d+$/, '')));
         if (tabs.join() !== 'all:Везде,movie:Фильмы,tv:Сериалы,tr:Турецкие') return fail(name + ': нет вкладок «Везде · Фильмы · Сериалы · Турецкие» над результатами (' + tabs.join(', ') + ')');
         if (o.tab !== 'all') fail(name + ': первый поиск открылся не на «Везде» (' + o.tab + ')');
-        await page.keyboard.type('тест'); await page.waitForTimeout(1600);
+        // набор пультом: фокус на клавишу экранной клавиатуры и ОК (как человек)
+        for (const ch of 'тест') {
+            await page.evaluate(t => { const k = [...document.querySelectorAll('.activity--active .bs-ss__keys .bs-ss__key')].find(x => x.textContent.trim() === t); if (k) Lampa.Controller.collectionFocus(k, document.querySelector('.activity--active .bs-ss')); }, ch);
+            await page.keyboard.press('Enter'); await page.waitForTimeout(80);
+        }
+        await page.waitForTimeout(1600);
         o = await st();
         rep.first = { n: o.n, src: o.src };
         if (o.q !== 'тест') fail(name + ': набрали «тест», в запросе «' + o.q + '»');
         if (o.n < 20) fail(name + ': «Везде» — меньше 20 результатов (' + o.n + '): только 12 лучших, как раньше?');
         if (!/TMDB/.test(o.src) || !/CUB/.test(o.src)) fail(name + ': под заголовком нет источников «TMDB · CUB» («' + o.src + '»)');
         if (o.names.some(t => /Актёр|Актриса/.test(t))) fail(name + ': в результатах актёры (ряд «person»)');
-        const dup = o.names.filter((t, i) => o.names.indexOf(t) !== i);
+        // повторы — среди карточек подменённых TMDB/CUB (настоящие источники плагинов Skaz, например KP, ходят в сеть: у них
+        // бывают разные фильмы с одним названием)
+        const ours = o.names.filter(t => /^(Фильм|Сериал|Аниме) /.test(t) || SST_TR.indexOf(t) >= 0);
+        const dup = ours.filter((t, i) => ours.indexOf(t) !== i);
         if (dup.length) fail(name + ': повторы в результатах (TMDB и CUB): ' + dup.slice(0, 4).join(', '));
         if (await page.evaluate(() => !!document.querySelector('.activity--active .bs-ss__chip'))) fail(name + ': чип «Во всех источниках Lampa» (старый поиск) остался');
         // фокус на 3-й плитке — пришёл медленный источник: плитки дописаны в конец, фокус там же
@@ -2545,7 +2555,7 @@ async function streamSearchTabs(width) {
         if (kpSel.join() !== '5003') fail(name + ': ОК на фильме плагина — не через его onSelect (' + kpSel.join() + ', ' + o.comp + ')');
         if (o.comp !== 'bs_stream_search') fail(name + ': onSelect плагина с пустым close увёл с поиска (' + o.comp + ')');
         // «Фильмы», 3-й ряд, 2-я плитка → карточка → Назад: та же вкладка, запрос, плитка
-        for (let i = 0; i < 12 && !/bs-ss__tab/.test(o.cls); i++) o = await key('ArrowUp', 350);
+        for (let i = 0; i < 30 && !/bs-ss__tab/.test(o.cls); i++) o = await key('ArrowUp', 250);
         o = await key('ArrowRight', 700);
         o = await key('ArrowDown'); o = await key('ArrowDown'); o = await key('ArrowDown'); o = await key('ArrowRight');
         const pick = o;

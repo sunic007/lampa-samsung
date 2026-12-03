@@ -296,7 +296,13 @@ var BSTurk = (function () {
     function openGrid(f, q) {
         Lampa.Activity.push({ url: '', title: TITLE, component: GRID, page: 1, bs_f: f || loadFilter(), bs_q: q || '' });
     }
+    /** «Поиск»: в «Стриме» — общий поиск на вкладке «Турецкие» (владелец 2026-12-03: не клавиатура ТВ); без «Стрима» — как было. */
     function askSearch() {
+        try {
+            if (window.BSStream && fn(BSStream, 'on') && BSStream.on() && Lampa.Component && (!fn(Lampa.Component, 'get') || Lampa.Component.get('bs_stream_search'))) {
+                return Lampa.Activity.push({ url: '', title: 'Поиск', component: 'bs_stream_search', page: 1, bs_tab: 'tr' });
+            }
+        } catch (e) { log('поиск «Стрима»', e && e.message); }
         try {
             Lampa.Input.edit({ title: 'Название турецкого сериала', value: '', free: true, nosave: true }, function (q) {
                 q = String(q || '').replace(/^\s+|\s+$/g, '');
