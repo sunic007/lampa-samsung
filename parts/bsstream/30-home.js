@@ -408,7 +408,8 @@
             h.data = a;
             if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
             setTitle(a, logoKnown(a.card));
-            if (h.tag) h.tag.textContent = svc.coll && svcKinds(svc).length < 2 ? svc.tagName : (svc.tagName || svc.name.toUpperCase()) + ' · ' + (a.tv ? 'СЕРИАЛ' : 'ФИЛЬМ');
+            // design2: без капса и точек — «Турецкий сериал», «Netflix  Сериал» (пункты разделены отступом)
+            if (h.tag) h.tag.textContent = svc.coll && svcKinds(svc).length < 2 ? noCaps(svc.tagName) : (svc.tagName ? noCaps(svc.tagName) : svc.name) + ' ' + (a.tv ? 'Сериал' : 'Фильм');
             var r = a.rank;
             h.badge.innerHTML = '';
             if (r) {
@@ -585,7 +586,7 @@
                 h.empty = false;
                 h.name.textContent = 'Не удалось загрузить';
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
-                if (h.tag) h.tag.textContent = svc ? svc.tagName || svc.name.toUpperCase() : '';
+                if (h.tag) h.tag.textContent = svc ? (svc.tagName ? noCaps(svc.tagName) : svc.name) : '';
             },
             onlyUp: function () {
                 var c = this;

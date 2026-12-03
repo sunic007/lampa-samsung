@@ -19,6 +19,7 @@
         } }); };
         item('Подробнее', cont.bsMore);
         if (fn(cont, 'bsSrc')) item('Источник', cont.bsSrc);                // сериал: экран «Источник» (задача 12)
+        if (fn(cont, 'bsTrailer')) item('Трейлер', cont.bsTrailer);         // сериал: «Трейлер» — здесь, не кнопкой (задача 17)
         var react = $(cont).find('.button--reaction')[0], sub = $(cont).find('.button--subscribe')[0];
         if (react && !$(react).hasClass('hide')) item('Реакции', function () { press(react); });
         if (sub && !$(sub).hasClass('hide')) item($.trim($(sub).text()) || 'Подписаться', function () { press(sub); });
@@ -57,19 +58,22 @@
         var right = start.find('.full-start-new__right').first(), titleEl = start.find('.full-start-new__title').first();
         // каждая часть — своим шагом: не вышла одна (данные плагина, другое ядро) — остальные на месте
         step('карточка: сведения', function () {
-            // строка: рейтинг · год · возраст · длительность · качество; у сериала — «N сезонов · год · возраст»
+            // design2 (задача 17): над названием плашки «Сериал» / «Фильм», качество, возраст; под ним строка без точек —
+            // рейтинг, (у сериала — N сезонов), год, (у фильма — длительность); пункты разделены отступами
             var box = div('bs-sf__info'), line = div('bs-sf__meta', box), add = function (t, c) { if (t) span(line, t, c); };
+            var tags = div('bs-sf__tags'), tag = function (t, c) { if (t) span(tags, t, 'bs-sf__box' + (c ? ' ' + c : '')); };
             var year = String(m.release_date || m.first_air_date || '').slice(0, 4), pg = $.trim(start.find('.full-start__pg').first().text() || '');
+            tag(isTv(m) ? 'Сериал' : 'Фильм');
+            tag(quality(m), 'bs-sf__q');
+            tag(pg);
             if (+m.vote_average > 0) add(Math.round(+m.vote_average * 10) + '% рейтинг', 'bs-sf__match');
             if (isTv(m)) add(runtime(m));
             add(year);
-            add(pg, 'bs-sf__box');
             if (!isTv(m)) add(runtime(m));
-            add(quality(m), 'bs-sf__box bs-sf__q');
             div('bs-sf__descr', box, String(m.overview || '').slice(0, 600));   // актёры, жанры — в «Подробнее» (ⓘ)
             var t0 = titleEl[0], r0 = right[0];
-            if (t0 && t0.parentNode) t0.parentNode.insertBefore(box, t0.nextSibling);
-            else if (r0) r0.insertBefore(box, r0.firstChild);
+            if (t0 && t0.parentNode) { t0.parentNode.insertBefore(box, t0.nextSibling); t0.parentNode.insertBefore(tags, t0); }
+            else if (r0) { r0.insertBefore(box, r0.firstChild); r0.insertBefore(tags, box); }
         });
         step('карточка: логотип', function () {
             var t0 = titleEl[0];
@@ -203,7 +207,7 @@
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname').remove();
                 r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
-                r.find('.bs-sf__info, .bs-sf-btn, .bs-sf__sim').remove();
+                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim').remove();
                 r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv');
                 if (r.hasClass('bs-sf')) r.removeClass('bs-sf bs-sf--tv');
@@ -231,7 +235,10 @@
             } catch (x) {}
             return $(b);
         };
-        if (body.find('.view--trailer').length) add('bs-sf-trailer', 'Трейлер', 'film', function () { press(body.find('.view--trailer').first()); }, false, true);
+        // «Трейлер»: у фильма — кнопкой, у сериала — в меню «⋯» (задача 17: ряд сериала с «Трейлером» выходил шире ~60% экрана)
+        var trailer = function () { press(body.find('.view--trailer').first()); };
+        cont[0].bsTrailer = isTv(m) && body.find('.view--trailer').length ? trailer : null;
+        if (!isTv(m) && body.find('.view--trailer').length) add('bs-sf-trailer', 'Трейлер', 'film', trailer, false, true);
         if (isTv(m)) step('карточка: серия', function () { seriesButtons(e, m, cont, add); });
         if (isTv(m) && Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(C_EPS)) add('bs-sf-eps', 'Все серии', 'ceps', function () {
             Lampa.Activity.push({ url: '', title: m.name || m.title || 'Все серии', component: C_EPS, card: m, page: 1 });

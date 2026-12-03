@@ -2520,9 +2520,13 @@ async function streamSearchTabs(width) {
         const g = await page.evaluate(() => {
             const a = document.querySelector('.activity--active'), f = a && a.querySelector('.selector.focus'), v = a && a.querySelector('.bs-ss__view');
             if (!f || !v) return null;
-            const r = f.getBoundingClientRect(), w = v.getBoundingClientRect(), cs = getComputedStyle(f);
+            const r = f.getBoundingClientRect(), w = v.getBoundingClientRect();
             let ring = 0;
-            (cs.boxShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g) || []).forEach(s => { const n = s.split(/px\s*/).map(parseFloat); ring = Math.max(ring, n[3] || 0); });
+            // рамка — у самого элемента или у его слоя фокуса ::before / ::after (design2: слой проявляется прозрачностью)
+            [getComputedStyle(f), getComputedStyle(f, '::before'), getComputedStyle(f, '::after')].forEach((cs, i) => {
+                if (i && (cs.content === 'none' || !(parseFloat(cs.opacity) > 0))) return;
+                (cs.boxShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g) || []).forEach(s => { const n = s.split(/px\s*/).map(parseFloat); ring = Math.max(ring, n[3] || 0); });
+            });
             return { top: r.top - ring, bottom: r.bottom + ring, left: r.left - ring, right: r.right + ring, vt: w.top, vb: w.bottom, vl: w.left, vr: w.right, ring, tile: /bs-ss__(tile|ai)/.test(f.className) };
         });
         const fc = await focusCheck(page);
@@ -2544,7 +2548,13 @@ async function streamSearchTabs(width) {
         const f = document.querySelector('.selectbox .selectbox-item.focus'), px = e => e ? parseFloat(getComputedStyle(e).fontSize) : 0;
         const fsMin = Math.min.apply(null, [...document.querySelectorAll('.selectbox .selectbox-item__title')].map(px).concat([999]));
         let ring = 0, fill = false;
-        if (f) { const cs = getComputedStyle(f); (cs.boxShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g) || []).forEach(s => { const n = s.split(/px\s*/).map(parseFloat); ring = Math.max(ring, n[3] || 0); }); ring = Math.max(ring, parseFloat(cs.outlineWidth) || 0); fill = !/rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor); }
+        // рамка и заливка — у пункта или у его слоя фокуса ::before (design2: слой проявляется прозрачностью)
+        if (f) [getComputedStyle(f), getComputedStyle(f, '::before')].forEach((cs, i) => {
+            if (i && (cs.content === 'none' || !(parseFloat(cs.opacity) > 0))) return;
+            (cs.boxShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g) || []).forEach(s => { const n = s.split(/px\s*/).map(parseFloat); ring = Math.max(ring, n[3] || 0); });
+            if (!i) ring = Math.max(ring, parseFloat(cs.outlineWidth) || 0);
+            if (!/rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor)) fill = true;
+        });
         const r = sb ? sb.getBoundingClientRect() : { bottom: 0, right: 0 };
         return { open, title: ((document.querySelector('.selectbox__title') || {}).textContent || '').trim(), items, focus: f ? (f.querySelector('.selectbox-item__title') || f).textContent.trim() : '', fsMin, ring, fill, bottom: r.bottom, right: r.right, ctrl: (Lampa.Controller.enabled() || {}).name };
     });

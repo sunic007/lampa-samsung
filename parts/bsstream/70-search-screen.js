@@ -399,10 +399,11 @@
             if (!a) return null;
             var h = a.offsetHeight, top = a.offsetTop + (a.offsetParent === body ? 0 : rGrid.offsetTop), step = b ? b.offsetTop - a.offsetTop : h * 1.1, vh = view.clientHeight, pt = parseFloat(window.getComputedStyle ? getComputedStyle(view).paddingTop : 0) || 0;
             if (!(h > 0) || !(vh > 0)) return null;
-            // низ: рамка последнего ряда — не ближе 5% высоты экрана к его краю (безопасная зона ТВ)
+            // низ: рамка последнего ряда — не ближе 5% высоты экрана к его краю (безопасная зона ТВ); pad — рост 1.06 и кольцо
+            // фокуса (design2: зазор + солнце, до 13 px при 1920)
             var sb = 0;
             try { var H = window.innerHeight || 0, vr = view.getBoundingClientRect(); if (H > 0 && vr) sb = Math.max(0, Math.ceil(H * 0.05 - (H - vr.bottom))); } catch (e) {}
-            return (met = { h: h, top: top, step: step > 0 ? step : h, vh: vh, pt: pt, pad: Math.round(h * 0.04) + 10, sb: sb });
+            return (met = { h: h, top: top, step: step > 0 ? step : h, vh: vh, pt: pt, pad: Math.round(h * 0.04) + 16, sb: sb });
         }
         function scrollTo(y) {
             if (y === scrollY) return;

@@ -6346,7 +6346,7 @@ async function serviceTests() {
         /body\.bs-stream\.menu--open \.wrap__left:before\{[^}]*linear-gradient/.test(cssText) && /:not\(\.bs-stream-all\) \.menu \.menu__item:not\(\.bs-sn\)[^{]*\{display:none\}/.test(cssText) &&
         /\.bs-sn-2\{[^}]*order:2\}/.test(cssText));
     t('оформление: переходы только transform/opacity, без blur и backdrop-filter', !/backdrop-filter|blur\(/.test(cssText) &&
-        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:((transform|opacity) [^,]*(,(transform|opacity) [^,]*)*|none)$/.test(x.replace(/!important/, ''))) &&
+        (cssText.match(/[{;]transition:[^;}]*/g) || []).every(x => /^.transition:((transform|opacity) [^,]*(,(transform|opacity) [^,]*)*|none)$/.test(x.replace(/!important/, '').replace(/cubic-bezier\([\d.,]+\)/g, 'ease'))) &&
         !/\.bs-sh>\.scroll[^{]*\{[^}]*mask-image:(?!none)/.test(cssText));
     s.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
     s.M._onToggle({ name: 'items_line' });
@@ -6624,9 +6624,8 @@ async function serviceTests() {
     s.$(epsBtn).trigger('hover:enter');
     s.M._onToggle({ name: 'full_start' });
     t('карточка #12: «Эпизоды» → Назад — фокус на «Эпизоды»', R2.focus.slice(-1)[0] === epsBtn);
-    s.$(trBtn).trigger('hover:enter');
-    s.M._onToggle({ name: 'full_start' });
-    t('карточка #11: «Трейлер» → Назад — фокус на «Трейлер»', R2.focus.slice(-1)[0] === trBtn);
+    // задача 17: у сериала «Трейлер» — в меню «⋯», не кнопкой (ряд выходил шире ~60% экрана); у фильма — кнопкой (тест ниже)
+    t('карточка #11: у сериала «Трейлер» не кнопкой, а пунктом меню «⋯»', !trBtn && typeof fp.btns.bsTrailer === 'function');
     const nf = R2.focus.length; s.M._onToggle({ name: 'full_start' });
     t('карточка: возврат один раз — следующий раз фокус ведёт ядро', R2.focus.length === nf);
     s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter'); s.M._onToggle({ name: 'menu' }); s.M._onToggle({ name: 'full_start' });
@@ -6689,14 +6688,14 @@ async function serviceTests() {
     t('карточка #6: затемнение слева и снизу под текстом; «В ролях» светлее (#BCBCBC)', /\.bs-sf:after\{[^}]*linear-gradient\(0deg[^}]*linear-gradient\(90deg/.test(css9) && /\.bs-sf__more\{[^}]*color:#BCBCBC/.test(css9));
     t('карточка #18: кнопки в один ряд (колонка без max-width 54em), описание Lampa «Подробно» не повторяется',
         !/full-start-new__right\{max-width:54em/.test(css9) && /\.bs-sf \.full-descr__text\{display:none\}/.test(css9));
-    t('ряды #10: название широкой карточки не заходит под рейтинг', /\.card--wide \.card__promo-title\{[^}]*padding-right:3\.3em/.test(css9));
+    t('ряды #10 (design2): название широкой карточки — под кадром, не на картинке и не под рейтингом', /\.bs-sh \.card--wide \.card__promo\{top:100%;bottom:auto/.test(css9) && /\.bs-sh \.card--wide \.card__view\{margin-bottom:/.test(css9) && /\.card--wide \.card__promo-title\{[^}]*text-overflow:ellipsis/.test(css9));
     t('ряды #21: ряд обрезан по краю содержимого, а не под значками полосы (прямоугольником overflow, не clip-path — плавность)',
         /\.items-line__body>\.scroll\{[^}]*overflow:hidden[^}]*margin:[^;}]*\.6em/.test(css9) && !/clip-path/.test(css9));
     // QA 2.4.17 C: правило Lampa «body.menu--always.menu--open:not(.light--version) .wrap__left > .scroll{width:15em}» той же силы,
     // что и наше без :not — наше не действовало (полоса 15 em: «Продолжить просмотр» жирным — 116 + 363 px на 1920 — обрезан)
     t('полоса #8: подписи не обрезаны (правило сильнее Lampa, ширина ≥ 22 em), градиент плотный',
         +((css9.match(/body\.bs-stream\.menu--always\.menu--open:not\(\.light--version\) \.wrap__left>\.scroll\{width:([\d.]+)em\}/) || [])[1] || 0) >= 22 &&
-        /\.wrap__left:before\{[^}]*rgba\(0,0,0,\.9\) 40%/.test(css9));
+        /\.wrap__left:before\{[^}]*rgba\(11,19,38,\.9\) 40%/.test(css9));
     t('#19: на экранах без шапки фон Lampa не просвечивает в полосе', /body\.bs-stream-nohead \.background\{opacity:0\}/.test(css9));
     t('#7: адрес битой картинки Lampa не показываем — заглушка', /\.bs-sh \.card__img-broken\{display:none\}/.test(css9) && /\.bs-img-fail \.bs-ph\{display:block\}/.test(css9));
     t('эпизоды #14: текущий сезон отмечен полоской акцента; кадр серии виден и в фокусе', /\.bs-se__season--on\{[^}]*box-shadow:inset/.test(css9) && /\.bs-se__ep\.focus \.bs-se__thumb\{/.test(css9));
@@ -7449,7 +7448,7 @@ async function serviceTests() {
         x.$(tiles[1]).trigger('hover:enter');
         const op = x.calls.push.slice(-1)[0] || {};
         t('карточка: ОК на «Похожем» — открывает ту карточку', op.component === 'full' && op.id === 801);
-        t('карточка: качество с карточки Lampa — «4K»', /4K/.test(fp2.body.querySelector('.bs-sf__meta').textContent) && !/WEB-DL/.test(fp2.body.querySelector('.bs-sf__meta').textContent));
+        t('карточка: качество с карточки Lampa — «4K» плашкой над названием (design2)', /4K/.test(fp2.body.querySelector('.bs-sf__tags').textContent) && !/WEB-DL/.test(fp2.body.querySelector('.bs-sf__tags').textContent) && !/4K/.test(fp2.body.querySelector('.bs-sf__meta').textContent));
         // QA7 #1: ряды Lampa ниже первого экрана в кадрах 16:9 вышли огромными (939×526 при 1920) — оставляем постеры Lampa:
         // те же фильмы уже в «Похожем» первого экрана
         t('QA7 #1: ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa, не кадры', !rec.bs_wide && !sim.bs_wide && rec.results.every(c => !(c.params && c.params.style)));
@@ -7464,11 +7463,11 @@ async function serviceTests() {
             !/button--priority:after\{content:"Смотреть"/.test(cssF) && !/button--priority>span\{display:none\}/.test(cssF) &&
             /\.full-start__button\.button--priority:not\(\.bs-watch\)>span\{display:inline/.test(cssF));
         // владелец 2026-12-03 (фото с ТВ): пустая полоса между кнопками и «Похожим» — блок прижат к низу целиком, «Похожее» в потоке
-        t('карточка: кнопки 52 px при 1280×720 (2,95em × 1,15em), первый экран на всю высоту, сведения+кнопки+«Похожее» одним блоком у низа',
-            /\.bs-sf \.full-start__button,\.bs-sf-btn\{[^}]*height:2\.95em[^}]*font-size:1\.15em/.test(cssF) && /\.bs-sf \.full-start-new\{[^}]*min-height:44em;min-height:-webkit-calc\(100vh/.test(cssF) &&
+        t('карточка: кнопки 84 px при 1920 / 56 при 1280 (2,95em × 1,25em, design2), первый экран на всю высоту, сведения+кнопки+«Похожее» одним блоком у низа',
+            /\.bs-sf \.full-start__button,\.bs-sf-btn\{[^}]*height:2\.95em[^}]*font-size:1\.25em/.test(cssF) && /\.bs-sf \.full-start-new\{[^}]*min-height:44em;min-height:-webkit-calc\(100vh/.test(cssF) &&
             /\.bs-sf \.full-start-new\{[^}]*justify-content:flex-end/.test(cssF) && /\.bs-sf__sim\{position:relative;/.test(cssF) && !/\.bs-sf__sim\{[^}]*bottom:/.test(cssF));
-        t('карточка: затемнение слева плотное (#000 → .92 на 35%), снизу — чёрное под «Похожим»', /\.bs-sf:after\{[^}]*linear-gradient\(90deg,#000 0%,rgba\(0,0,0,\.92\) 35%/.test(cssF) &&
-            /\.bs-sf:after\{[^}]*linear-gradient\(0deg,#000 0%,rgba\(0,0,0,\.92\) 22%/.test(cssF));
+        t('карточка: затемнение слева плотное (ночь #0B1326 → .92 на 35%), снизу — ночь под «Похожим»', /\.bs-sf:after\{[^}]*linear-gradient\(90deg,#0B1326 0%,rgba\(11,19,38,\.92\) 35%/.test(cssF) &&
+            /\.bs-sf:after\{[^}]*linear-gradient\(0deg,#0B1326 0%,rgba\(11,19,38,\.92\) 22%/.test(cssF));
         // ревью #2: высокий первый экран (длинное название, кнопки в два ряда при 1280×720) — «Похожее» ниже края экрана:
         // фокус на плитке прокручивает карточку ядра ровно настолько, чтобы ряд был виден
         {

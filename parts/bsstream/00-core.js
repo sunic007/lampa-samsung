@@ -62,7 +62,11 @@ var BSStream = (function () {
      *  translateZ(0) для анимируемого, мало DOM-работы — https://developer.samsung.com/smarttv/develop/guides/application-performance-improvement/launch-time-optimization.html ;
      *  классы устройств и урезание эффектов на слабых — https://netflixtechblog.com/bringing-rich-experiences-to-memory-constrained-tv-devices-6de771eabb16 ;
      *  предзагрузка соседей по фокусу, не трогать тяжёлое при быстром повторе — https://www.diagnal.com/optimising-lightning-js-webtv-applications-for-smart-tvs/ */
-    var HERO_MS = 220, HERO_LITE_MS = 400, FADE_MS = 300, FADE_LITE_MS = 160;
+    // design2 (задача 17): кадр — через 350 мс после остановки фокуса, растворение двух слоёв 400 мс ease-out
+    var HERO_MS = 350, HERO_LITE_MS = 500, FADE_MS = 400, FADE_LITE_MS = 160;
+    /* Зажатая кнопка пульта (повтор чаще KEY_REP_MS или e.repeat) — класс bs-keyrep: ряды прокручиваются за 120 мс linear,
+     * а не 260 мс (design2), чтобы прокрутка не отставала от фокуса. */
+    var KEY_REP_MS = 170;
     var T = { cont: 'Продолжить просмотр', topm: 'Топ 10 фильмов сегодня', topt: 'Топ 10 сериалов сегодня', rec: 'Рекомендуем вам',
         fresh: 'Новинки', soon: 'Скоро', hot: 'Все смотрят', np: 'Новое и популярное', list: 'Мой список', search: 'Поиск' };
     var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -71,6 +75,8 @@ var BSStream = (function () {
     function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
     function log(a, b) { try { console.log('BS stream', a, b === undefined ? '' : b); } catch (e) {} }
     function isArr(a) { return Object.prototype.toString.call(a) === '[object Array]'; }
+    /** «ТУРЕЦКИЙ СЕРИАЛ» → «Турецкий сериал» (design2: подписи без капса). */
+    function noCaps(s) { s = String(s || ''); return s.charAt(0) + s.slice(1).toLowerCase(); }
     function fn(o, k) { return !!o && typeof o[k] === 'function'; }
     function isTv(c) { return !!(c && (c.name || c.original_name || c.first_air_date || c.number_of_seasons || c.media_type === 'tv')); }
     function kid(c) { return (isTv(c) ? 't' : 'm') + (c && c.id); }
@@ -186,6 +192,13 @@ var BSStream = (function () {
             S.headFollow = function (e) { try { onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
             if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
             if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
+            S.keyDown = function (e) {
+                var t = Date.now(), rep = !!(e && e.repeat) || t - (S.keyAt || 0) < KEY_REP_MS;
+                S.keyAt = t;
+                if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
+            };
+            S.keyUp = function () { if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); } };
+            if (fn(document, 'addEventListener')) { document.addEventListener('keydown', S.keyDown, true); document.addEventListener('keyup', S.keyUp, true); }
             addCss();
             bodyClass('bs-stream', true);
             bodyClass('bs-stream-lite', lite());
@@ -224,6 +237,10 @@ var BSStream = (function () {
         try { if (S.toggleFollow) L.Controller.listener.remove('toggle', S.toggleFollow); } catch (e) {}
         try { if (S.storeFollow) L.Storage.listener.remove('change', S.storeFollow); } catch (e) {}
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
+        try { if (S.keyDown) { document.removeEventListener('keydown', S.keyDown, true); document.removeEventListener('keyup', S.keyUp, true); } } catch (e) {}
+        S.keyDown = S.keyUp = null;
+        S.keyRep = false;
+        bodyClass('bs-keyrep', false);
         S.follow = S.fullFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
         S.apps = false;
         clearTimeout(S.railT);
