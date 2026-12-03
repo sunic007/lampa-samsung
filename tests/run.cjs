@@ -8513,6 +8513,20 @@ async function serviceTests() {
     const info = M.sourcesInfo([]);
     t('источники для экрана «Источник»: Z01 первым, Skaz — нужен вход', info[0].key === 'z01' && info.some(s => s.key === 'skaz' && s.skazLogin) && info.every(s => !s.loaded));
 }
+/* ---- задача 12: экран «Источник» — строки только из известного (без выдумок) ---- */
+{
+    const X = load('bsstream.js', 'BSStream'), R = X.M._sourceRows;
+    const info = [{ key: 'z01', name: 'Z01', on: true, loaded: true, denied: false }, { key: 'online_mod', name: 'Online Mod', on: true, loaded: true, denied: true },
+        { key: 'lordfilm', name: 'Lordfilm', on: true, loaded: false }, { key: 'showy', name: 'Showy', on: false, loaded: false }, { key: 'skaz', name: 'Skaz', on: true, loaded: true, skazLogin: true }];
+    let r = R(info, { mode: 'cont', src: 'z01', voice: 'LostFilm' }, '');
+    t('источник: где смотрели — отмечен и «здесь смотрели»', r[0].cur && r[0].here && r[0].ok && r.filter(x => x.cur).length === 1);
+    t('источник: недоступные — причина словами', r[1].why === 'нет доступа' && r[2].why === 'не загрузился' && r[3].why === 'выключен в настройках' && r[4].why === 'нужен вход в Skaz TV' && !r[4].ok);
+    r = R(info, { mode: 'cont', src: 'z01' }, 'lordfilm');
+    t('источник: выбранный человеком — отмечен он', r[2].cur && !r[0].cur);
+    r = R(info, { mode: 'new', s: 1, e: 1 }, '');
+    t('источник: ничего не знаем — ничего не отмечено (подберём сам)', r.every(x => !x.cur && !x.here));
+    t('источник: в строках нет качества и числа озвучек (их не знаем)', r.every(x => !('q' in x) && !('voices' in x)));
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

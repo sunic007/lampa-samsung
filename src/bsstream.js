@@ -101,7 +101,7 @@ var BSStream = (function () {
     function dayShift(n) { var d = new Date(Date.now() + n * 86400000), m = d.getMonth() + 1, dd = d.getDate(); return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd; }
     function daysFrom(s) { var t = Date.parse(String(s || '').slice(0, 10)); return isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000); }
 
-    var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };   // экраны без шапки Lampa (как у Netflix); bs_chrono — «Хронология»
+    var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_stream_source: 1, bs_chrono: 1 };   // экраны без шапки Lampa (как у Netflix); bs_chrono — «Хронология»
     var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null, imgFollow: null,
         rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, stuckT: 0, home: false, menuFollow: null, headFollow: null };
 
@@ -476,7 +476,7 @@ var BSStream = (function () {
      *  2026-12-02). Осталось так через 0,6 с — механизм ядра (как Status.onComplite): activity.toggle(), экран снова берёт
      *  пульт. Только наши экраны и экраны Lampa в виде «Стрима»; не чаще раза в 3 с на экран; при загрузке — нет. */
     // actor, bookmarks — экраны ядра в новом виде (2.4.19); экраны источников (плагины) не трогаем: их toggle может искать заново
-    var RESUME = { main: 1, full: 1, category: 1, category_full: 1, actor: 1, favorite: 1, bookmarks: 1, bs_continue: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };
+    var RESUME = { main: 1, full: 1, category: 1, category_full: 1, actor: 1, favorite: 1, bookmarks: 1, bs_continue: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_stream_source: 1, bs_chrono: 1 };
     function stuckCheck() {
         var C = Lampa.Controller, en = C.enabled(), ctrl = en && en.controller;
         // заглушка ActivitySlide: invisible, без link и без down; у Base ядра (category_full, favorite) invisible тоже, но есть link/down
@@ -1177,6 +1177,7 @@ var BSStream = (function () {
         if (L.Component && fn(L.Component, 'add')) {
             L.Component.add(C_SEARCH, SearchScreen);
             L.Component.add(C_EPS, EpisodesScreen);
+            L.Component.add(C_SRC, SourceScreen);
         }
         if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
         if (L.Api && L.Api.sources && !L.Api.sources[SVC_SRC]) L.Api.sources[SVC_SRC] = svcSource();
@@ -1796,6 +1797,7 @@ var BSStream = (function () {
             cont.bsPressed = dots || null;
         } }); };
         item('Подробнее', cont.bsMore);
+        if (fn(cont, 'bsSrc')) item('Источник', cont.bsSrc);                // сериал: экран «Источник» (задача 12)
         var react = $(cont).find('.button--reaction')[0], sub = $(cont).find('.button--subscribe')[0];
         if (react && !$(react).hasClass('hide')) item('Реакции', function () { press(react); });
         if (sub && !$(sub).hasClass('hide')) item($.trim($(sub).text()) || 'Подписаться', function () { press(sub); });
@@ -2016,6 +2018,7 @@ var BSStream = (function () {
         // «Подробнее», «Реакции», «Подписаться» — в меню «⋯» (владелец 2026-12-03: на карточке только «Избранное»,
         // «Нравится» и «⋯» — компактнее); пункты добавляет optionsMenu, когда ядро собирает меню
         cont[0].bsMore = function () { moreOpen(e, m); };
+        cont[0].bsSrc = isTv(m) ? function () { sourceOpen(e, m); } : null;
         if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
             var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); }, true);
             if (like) mark(like);
@@ -2176,9 +2179,154 @@ var BSStream = (function () {
             try { Lampa.Controller.collectionSet(st); Lampa.Controller.collectionFocus(b[0], st); } catch (x) {}
         }
     }
-    /** Строка источника: экран «Источник» (до него — «Источник и озвучка» ядра). */
+    /* ---------- «Источник»: свой экран выбора источника сериала (задача 12, макет watch-src) ----------
+     * Слева — онлайн-источники по порядку правила 22 (BSSources.sourcesInfo: Z01 → Online Mod → Lordfilm → Showy, Skaz,
+     * свои плагины), справа — озвучка выбранного. Только то, что известно без запросов (честно, без выдумок):
+     *  — плагин выключен в «Онлайн-источниках» / не загрузился (нет его кнопки на карточке) / «нет доступа» запомнен
+     *    (bssources.js, 7 дней) / Skaz без входа — строка тусклая, причина словами;
+     *  — где смотрели этот сериал (bs_resume.src) — «здесь смотрели», с озвучкой и качеством из нашей памяти.
+     * Живой проверки источников, числа озвучек и качества по каждому источнику НЕТ: плагины отдают их только своему экрану
+     * (свой компонент, свои запросы) — открыть каждый в фоне значит гонять все плагины ради списка. Озвучки справа — только
+     * та, что запомнили; остальные покажет и запомнит сам источник. ОК на источнике — серия из него (выбор помним для
+     * сериала: bs_stream_src, им пользуется «Продолжить»); ОК на озвучке — то же. Назад — откуда пришли.
+     * Список строится один раз; при движении меняется только правая часть (текст), анимации нет. */
     function sourceOpen(e, m) {
-        press(e.body.find('.button--play').first());
+        var p = planOf(m);
+        Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: m, bs_s: p.s, bs_e: p.e, page: 1 });
+    }
+    /** Кнопки онлайн-источников карточки этого сериала (карточка ниже в истории экранов) — [] если её нет. */
+    function cardButtons(id) {
+        var out = [];
+        try {
+            var all = Lampa.Activity.all() || [];
+            for (var i = all.length - 1; i >= 0; i--) {
+                var a = all[i];
+                if (a && a.component === 'full' && idOf(a) == id && a.activity && fn(a.activity, 'render')) {
+                    $(a.activity.render()).find('.buttons--container > .full-start__button').each(function () { out.push($(this)); });
+                    break;
+                }
+            }
+        } catch (x) {}
+        return out;
+    }
+    /** Серия s/e из источника key: вернуться на карточку (сколько экранов выше — столько «Назад») и нажать главную кнопку
+     *  сериала (seriesPlay возьмёт серию и источник из S.ep). Карточки в истории нет — открыть её. */
+    function playFrom(card, s, e, key) {
+        var B = S2(), all = [], at = -1, i;
+        srcRemember(card, key);
+        episodeWant(card, s, e, true, key);
+        try { all = Lampa.Activity.all() || []; } catch (x) {}
+        for (i = all.length - 1; i >= 0; i--) if (all[i] && all[i].component === 'full' && idOf(all[i]) == card.id) { at = i; break; }
+        if (at < 0) { if (fn(B, '_watchFor')) B._watchFor(card.id); return openFull(card); }
+        var target = all[at], steps = all.length - 1 - at;
+        (function back() {
+            if (steps-- > 0) { try { Lampa.Activity.backward(); } catch (x) {} return setTimeout(back, 250); }
+            if (!fn(B, '_watchFor')) return;
+            var alive = !!(target.activity && fn(target.activity, 'render'));
+            if (alive) B._watchFor(card.id, target); else B._watchFor(card.id);
+        })();
+    }
+    /** Строки экрана «Источник» по сведениям bssources.js: [{key, name, ok, why, here, cur}] — чистая функция (тесты). */
+    function sourceRows(info, p, chosen) {
+        var rows = (info || []).map(function (s) {
+            var why = s.skazLogin ? 'нужен вход в Skaz TV' : !s.on ? 'выключен в настройках' : s.denied ? 'нет доступа' : !s.loaded ? 'не загрузился' : '';
+            return { key: s.key, name: s.name, ok: !why, why: why, here: !!(p && p.src && p.src === s.key), cur: false };
+        });
+        var cur = chosen || (p && p.src) || '', hit = null, i;
+        for (i = 0; i < rows.length && !hit; i++) if (cur && rows[i].key === cur) hit = rows[i];
+        if (hit) hit.cur = true;
+        return rows;
+    }
+    function SourceScreen(object) {
+        var self = this, card = object.card || {}, s = object.bs_s | 0 || 1, ep = object.bs_e | 0 || 1;
+        var html = div('bs-se bs-sx'), left = div('bs-se__left bs-sx__left', html), right = div('bs-se__right bs-sx__right', html);
+        var rows = [], lastRow = null, here = null, voiceBox = null, voiceHead = null, dead = false, shown = null;
+        this.create = function () {
+            try { build(); } catch (x) { log('источник:', x && x.message); }
+            return this.render();
+        };
+        function build() {
+            var p = planOf(card), chosen = srcMap()[kid(card)], info = [];
+            div('bs-se__title', left, 'Источник');
+            div('bs-se__sub', left, [card.name || card.title || '', seLabel(s, ep), 'выбор запомнится для этого сериала'].filter(Boolean).join(' · '));
+            try { if (window.BSSources && fn(BSSources, 'sourcesInfo')) info = BSSources.sourcesInfo(cardButtons(card.id)); } catch (x) { log('источник:', x && x.message); }
+            rows = sourceRows(info, p, chosen && chosen.k);
+            var list = div('bs-sx__list', left);
+            if (!rows.length) div('bs-se__empty', list, 'Источников нет — включите их в «Sunic Apps → Онлайн-источники»');
+            rows.forEach(function (r) {
+                var el = div('bs-se__season bs-sx__src selector' + (r.ok ? '' : ' bs-sx__src--off') + (r.cur ? ' bs-sx__src--cur' : ''), list);
+                span(el, (r.cur ? '✓ ' : '') + r.name, 'bs-sx__name');
+                span(el, r.why || (r.here ? 'здесь смотрели' : 'готов'), 'bs-sx__state' + (r.ok ? ' bs-sx__state--ok' : ''));
+                r.el = el;
+                $(el).on('hover:focus', function () { lastRow = here = el; voices(r, p); })
+                    .on('hover:enter', function () { go(r); });
+            });
+            div('bs-se__hint', left, 'ОК — смотреть из этого источника · вправо — озвучка · Назад — обратно');
+            voiceHead = div('bs-se__title bs-sx__vh', right, '');
+            voiceBox = div('bs-sx__voices', right);
+            var first = null;
+            rows.forEach(function (r) { if (!first && r.cur) first = r; });
+            voices(first || rows[0], p);
+        }
+        function go(r) {
+            if (!r) return;
+            if (!r.ok) { try { Lampa.Noty.show(r.name + ': ' + r.why); } catch (x) {} return; }
+            playFrom(card, s, ep, r.key);
+        }
+        /** Правая часть: озвучка этого источника — только запомненная (где смотрели); иначе честная подсказка. */
+        function voices(r, p) {
+            if (!r || !voiceBox || shown === r) return;            // тот же источник — правую часть не перестраиваем
+            shown = r;
+            voiceHead.textContent = 'Озвучка в ' + r.name;
+            voiceBox.innerHTML = '';
+            if (r.here && p.voice) {
+                var v = div('bs-se__season bs-sx__voice bs-sx__src--cur selector', voiceBox);
+                span(v, p.voice, 'bs-sx__name');
+                if (p.q) span(v, p.q, 'bs-sx__state');
+                $(v).on('hover:focus', function () { here = v; }).on('hover:enter', function () { go(r); });
+            }
+            div('bs-se__empty bs-sx__note', voiceBox, r.ok ? (r.here && p.voice ? 'Другие озвучки покажет источник — его выбор запомнится сам' :
+                'Список озвучек источник показывает сам, когда включит серию; выбор он запомнит') : r.why);
+            refresh();
+        }
+        function target() {
+            var on = function (el) { return el && document.body.contains(el) ? el : null; };
+            var cur = null;
+            rows.forEach(function (r) { if (!cur && r.cur) cur = r.el; });
+            return on(here) || on(lastRow) || cur || (rows[0] && rows[0].el) || false;
+        }
+        function refresh() {
+            try {
+                var C = Lampa.Controller;
+                if (C.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return;
+                C.collectionSet(html);
+                if (here && document.body.contains(here)) C.collectionFocus(here, html);     // набор пульта заново — фокус на месте
+            } catch (x) {}
+        }
+        this.start = function () {
+            if (dead) return;
+            var C = Lampa.Controller;
+            C.add('content', {
+                link: self,
+                toggle: function () { C.collectionSet(html); C.collectionFocus(target(), html); },
+                up: function () { if (Navigator.canmove('up')) Navigator.move('up'); },
+                down: function () { if (Navigator.canmove('down')) Navigator.move('down'); },
+                left: function () {
+                    if ($(voiceBox).find('.focus').length && lastRow) return C.collectionFocus(lastRow, html);
+                    if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu');
+                },
+                right: function () {
+                    var v = $(voiceBox).find('.selector')[0];
+                    if (v && !$(voiceBox).find('.focus').length) return C.collectionFocus(v, html);
+                },
+                back: function () { Lampa.Activity.backward(); }
+            });
+            C.toggle('content');
+        };
+        this.pause = function () {};
+        this.stop = function () {};
+        this.render = function (js) { return js ? html : $(html); };
+        this.destroy = function () { dead = true; if (html.parentNode) html.parentNode.removeChild(html); };
     }
 
     /* ---------- «Подробнее» (ⓘ на карточке): всё лишнее с карточки — в окно по кнопке ----------
@@ -2406,6 +2554,12 @@ var BSStream = (function () {
             hd.setAttribute('data-id', card.id || '');
             self.sub = div('bs-se__sub', left);
             self.seasonsBox = div('bs-se__seasons', left);
+            // «Источник ▾» (задача 12): свой экран выбора источника этого сериала
+            var src = div('bs-se__season bs-se__src selector', left, 'Источник ▾');
+            $(src).on('hover:focus', function () { lastSeason = here = src; }).on('hover:enter', function () {
+                var p = planOf(card);
+                Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: p.s, bs_e: p.e, page: 1 });
+            });
             div('bs-se__hint', left, 'ОК на серии — смотреть: Sunic Apps откроет источник');
             if (isArr(card.seasons) && card.seasons.length) draw(card.seasons);
             else load();
@@ -3855,6 +4009,17 @@ var BSStream = (function () {
             '.bs-se__season{padding:.7em 1em;border-radius:.3em;color:#A3A3A3;font-size:1.15em;font-weight:600;margin-bottom:.3em}',
             '.bs-se__season--on{color:#fff;font-weight:800;background:rgba(255,255,255,.08);box-shadow:inset .22em 0 0 ' + A + '}',
             '.bs-se__season.focus{background:#fff;color:#000}',
+            '.bs-se__src{margin-top:1em;border:.08em solid rgba(255,255,255,.4)}',
+            // «Источник» (задача 12): строки источников — как сезоны «Все серии»; недоступные тусклые, причина справа
+            '.bs-sx .bs-sx__left{width:46%;max-width:none}',
+            '.bs-sx__src{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;color:#fff}',
+            '.bs-sx__src--off{opacity:.5}',
+            '.bs-sx__src--cur{box-shadow:inset 0 0 0 .1em #fff}',
+            '.bs-sx__state{margin-left:1em;font-weight:400;color:#B3B3B3}',
+            '.bs-sx__state--ok{color:#46D369}',
+            '.bs-sx__src.focus .bs-sx__state{color:#333}',
+            '.bs-sx__vh{font-size:1.6em}',
+            '.bs-sx__note{margin-top:1em;color:#8C8C8C}',
             '.bs-se__hint{margin-top:1.6em;color:#8C8C8C;font-size:.9em;line-height:1.4}',
             '.bs-se__right{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;overflow:hidden;padding:3em 3em 0 1.6em;position:relative}',
             '.bs-se__list{' + tr('transition', 'transform .25s') + '}',
@@ -4048,7 +4213,7 @@ var BSStream = (function () {
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, kindOf: svcKindOf, pick: svcPick },
-        wantsEpisode: wantsEpisode, playFailed: playFailed, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
+        wantsEpisode: wantsEpisode, playFailed: playFailed, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();
