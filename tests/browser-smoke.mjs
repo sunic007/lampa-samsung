@@ -1012,7 +1012,7 @@ async function streamQa(width) {
         const ends = await page.evaluate(() => { let n = 0; return [...document.querySelectorAll('.activity--active .bs-ss__krow')].map(r => (n += r.querySelectorAll('.bs-ss__key').length) - 1); });
         await typeQ('щщщъъъ'); await page.waitForTimeout(3000);
         const dead = [];
-        const resEl = c => /bs-ss__tab|bs-ss__tile/.test(c);
+        const resEl = c => /bs-ss__tab|bs-ss__tile|bs-ss__ai/.test(c);         // без результатов — и «Спросить AI-ассистента»
         for (const i of ends) { await keyAt(i); o = await key('ArrowRight', 400); if (!resEl(o.cls)) dead.push(i); }
         await keyAt(13); for (let i = 0; i < 12 && !resEl(o.cls); i++) o = await key('ArrowRight', 300);
         if (!resEl(o.cls)) dead.push('13→');
@@ -2434,7 +2434,7 @@ async function streamSearchTabs(width) {
             const r = f.getBoundingClientRect(), w = v.getBoundingClientRect(), cs = getComputedStyle(f);
             let ring = 0;
             (cs.boxShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g) || []).forEach(s => { const n = s.split(/px\s*/).map(parseFloat); ring = Math.max(ring, n[3] || 0); });
-            return { top: r.top - ring, bottom: r.bottom + ring, left: r.left - ring, right: r.right + ring, vt: w.top, vb: w.bottom, vl: w.left, vr: w.right, ring, tile: /bs-ss__tile/.test(f.className) };
+            return { top: r.top - ring, bottom: r.bottom + ring, left: r.left - ring, right: r.right + ring, vt: w.top, vb: w.bottom, vl: w.left, vr: w.right, ring, tile: /bs-ss__(tile|ai)/.test(f.className) };
         });
         const fc = await focusCheck(page);
         rep.steps.push(label + ' — ' + JSON.stringify(g && { t: Math.round(g.top), b: Math.round(g.bottom), vt: Math.round(g.vt), vb: Math.round(g.vb), ring: g.ring }));
@@ -2442,6 +2442,9 @@ async function streamSearchTabs(width) {
         if (g.tile && (g.top < g.vt - 0.5 || g.bottom > g.vb + 0.5 || g.left < g.vl - 0.5 || g.right > g.vr + 0.5)) fail(name + ', ' + label + ': плитка в фокусе (с рамкой) не целиком в области результатов (' + [g.top, g.bottom, g.vt, g.vb].map(Math.round).join(', ') + ')');
         if (g.top < 0 || g.bottom > height) fail(name + ', ' + label + ': фокус за краем экрана');
         if (g.ring < (width === 1920 ? 4 : 2.6)) fail(name + ', ' + label + ': рамка фокуса ' + g.ring + ' px (нужно ≥ 4 при 1920)');
+        // безопасная зона ТВ (правило 25): рамка фокуса не ближе 5% к правому и нижнему краю экрана
+        if (g.right > width * 0.95 + 0.5) fail(name + ', ' + label + ': рамка фокуса у правого края — ' + Math.round(width - g.right) + ' px (нужно ≥ ' + Math.round(width * 0.05) + ')');
+        if (g.tile && g.bottom > height * 0.95 + 0.5) fail(name + ', ' + label + ': рамка фокуса у нижнего края — ' + Math.round(height - g.bottom) + ' px (нужно ≥ ' + Math.round(height * 0.05) + ')');
         if (fc.issues && fc.issues.length) fail(name + ', ' + label + ': ' + fc.issues.join('; '));
     };
     try {
@@ -2460,6 +2463,9 @@ async function streamSearchTabs(width) {
                 search: (p, done) => setTimeout(() => done([{ title: 'Фильмы', type: 'movie', results: [kc(5001, 'Фильм 1', 2000), kc(5002, 'Фильм 2', 2001), kc(5003, 'КП эксклюзив 1', 2021), kc(5004, 'КП эксклюзив 2', 2022)] }]), 2500),
                 onSelect: (pr, close) => { window.__kpSel.push(pr.element.id); close(); } }) };
             Lampa.Search.addSource({ title: 'Молчун', params: {}, search: () => {} });
+            // «ленивый» источник (как AI-ассистент ядра): сам не зовётся, только по действию человека
+            window.__aiCalls = [];
+            Lampa.Search.addSource({ title: 'Тест-AI', params: { lazy: true }, search: (p, done) => { window.__aiCalls.push(decodeURIComponent(p.query)); done([{ type: 'movie', results: [{ id: 7001, title: 'AI находка', release_date: '1999-01-01', poster_path: '/sstp7001.jpg', source: 'bs_test_ai' }] }]); } });
             return window.BSStream && BSStream._searchSources ? BSStream._searchSources().map(s => s.title) : null;
         });
         if (!rep.sources) fail(name + ': нет BSStream._searchSources — источники поиска ядра не собираются');
@@ -2474,14 +2480,39 @@ async function streamSearchTabs(width) {
         const tabs = rep.tabs = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-ss__tab')].map(t => t.getAttribute('data-tab') + ':' + t.textContent.trim().replace(/\s*\d+$/, '')));
         if (tabs.join() !== 'all:Везде,movie:Фильмы,tv:Сериалы,tr:Турецкие') return fail(name + ': нет вкладок «Везде · Фильмы · Сериалы · Турецкие» над результатами (' + tabs.join(', ') + ')');
         if (o.tab !== 'all') fail(name + ': первый поиск открылся не на «Везде» (' + o.tab + ')');
+        // пустой запрос: пустая строка источников не держит место (тестировщик T4)
+        const srcBox = rep.srcEmpty = await page.evaluate(() => { const s = document.querySelector('.activity--active .bs-ss__src'); return s ? { txt: s.textContent, h: s.getBoundingClientRect().height } : null; });
+        if (srcBox && !srcBox.txt && srcBox.h > 0.5) fail(name + ': пустая строка источников занимает ' + Math.round(srcBox.h) + ' px между заголовком и плитками');
+        // влево с первой клавиши — на пункт полосы «Поиск» (тестировщик T5), вправо — обратно
+        await page.evaluate(() => { const k = document.querySelector('.activity--active .bs-ss__keys .bs-ss__key'); Lampa.Controller.collectionFocus(k, document.querySelector('.activity--active .bs-ss')); });
+        await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(500);
+        const rail = rep.railLeft = await page.evaluate(() => { const f = document.querySelector('.menu .selector.focus'); return { ctrl: (Lampa.Controller.enabled() || {}).name, act: f ? f.getAttribute('data-action') : null }; });
+        if (rail.ctrl !== 'menu' || rail.act !== 'bs_stream_search') fail(name + ': влево с клавиатуры — не на пункт полосы «Поиск» (' + rail.ctrl + ', ' + rail.act + ')');
+        await page.keyboard.press('ArrowRight'); await page.waitForTimeout(500);
         // набор пультом: фокус на клавишу экранной клавиатуры и ОК (как человек)
         for (const ch of 'тест') {
             await page.evaluate(t => { const k = [...document.querySelectorAll('.activity--active .bs-ss__keys .bs-ss__key')].find(x => x.textContent.trim() === t); if (k) Lampa.Controller.collectionFocus(k, document.querySelector('.activity--active .bs-ss')); }, ch);
             await page.keyboard.press('Enter'); await page.waitForTimeout(80);
         }
-        await page.waitForTimeout(1600);
+        await page.waitForTimeout(2600);
         o = await st();
         rep.first = { n: o.n, src: o.src };
+        // «ленивый» источник сам не зовётся (2,6 с на результатах); в конце — «Спросить AI-ассистента»
+        const ai0 = rep.ai0 = await page.evaluate(() => ({ calls: window.__aiCalls.slice(), item: !!document.querySelector('.activity--active .bs-ss__grid > .bs-ss__ai:last-child') }));
+        if (ai0.calls.length) fail(name + ': «ленивый» источник (AI) спрошен сам, без действия человека (' + ai0.calls.join() + ')');
+        if (!ai0.item) fail(name + ': нет пункта «Спросить AI-ассистента» в конце результатов');
+        // крупность текста (правило 25): ≥ 28 px при 1920, ≥ 19 px при 1280; названия плиток не вылезают за плитку
+        const fs = rep.fonts = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), px = el => el ? parseFloat(getComputedStyle(el).fontSize) : 0;
+            const n = [...a.querySelectorAll('.bs-ss__tab .bs-ss__n')].find(x => x.textContent);
+            const names = [...a.querySelectorAll('.bs-ss__tile .bs-ss__name')].slice(0, 12), over = names.filter(x => { const r = x.getBoundingClientRect(), t = x.parentNode.getBoundingClientRect(); return r.left < t.left - 0.5 || r.right > t.right + 0.5 || r.top < t.top - 0.5 || r.bottom > t.bottom + 0.5 || x.scrollHeight > x.clientHeight + 2; }).map(x => x.textContent);
+            const g = a.querySelector('.bs-ss__grid').getBoundingClientRect(), ti = a.querySelector('.bs-ss__body .bs-ss__title').getBoundingClientRect(), tb = a.querySelector('.bs-ss__tabs').getBoundingClientRect();
+            return { name: px(names[0]), label: px(a.querySelector('.bs-ss__label')), n: px(n), src: px(a.querySelector('.bs-ss__src')), ai: px(a.querySelector('.bs-ss__ai span')), over, right: Math.max(g.right, ti.right) };
+        });
+        const minPx = (width === 1920 ? 28 : 19) - 0.5;
+        ['name', 'label', 'n', 'src', 'ai'].forEach(k => { if (fs[k] < minPx) fail(name + ': текст мелко (правило 25) — ' + k + ' ' + fs[k] + ' px'); });
+        if (fs.over.length) fail(name + ': название плитки вылезает за плитку: ' + fs.over.slice(0, 3).join(', '));
+        if (fs.right > width * 0.95 + 0.5) fail(name + ': сетка / заголовок у правого края — ' + Math.round(width - fs.right) + ' px (нужно ≥ ' + Math.round(width * 0.05) + ')');
         if (o.q !== 'тест') fail(name + ': набрали «тест», в запросе «' + o.q + '»');
         if (o.n < 20) fail(name + ': «Везде» — меньше 20 результатов (' + o.n + '): только 12 лучших, как раньше?');
         if (!/TMDB/.test(o.src) || !/CUB/.test(o.src)) fail(name + ': под заголовком нет источников «TMDB · CUB» («' + o.src + '»)');
@@ -2539,13 +2570,17 @@ async function streamSearchTabs(width) {
         if (o.tab !== 'all') fail(name + ': влево ×3 — не на «Везде» (' + o.tab + ')');
         // прокрутка: вниз по рядам до 20-х результатов — фокус всегда виден целиком
         o = await key('ArrowDown');
-        for (let r = 1; r < 9 && o.idx + 3 < o.n; r++) { o = await key('ArrowDown', 500); await seen('ряд ' + (r + 1)); }
-        rep.deep = o.idx;
-        if (o.idx < 18) fail(name + ': вниз по результатам — дошли только до #' + (o.idx + 1));
+        let deepest = o.idx;
+        for (let r = 1; r < 30 && o.idx + 3 < o.n + 1; r++) { o = await key('ArrowDown', 500); await seen('ряд ' + (r + 1)); deepest = Math.max(deepest, o.idx); }
+        // последний ряд и пункт «Спросить AI-ассистента» под ним — с рамкой выше безопасной зоны
+        for (let r = 0; r < 3 && /bs-ss__tile/.test(o.cls); r++) { o = await key('ArrowDown', 500); await seen('конец, ' + (r + 1)); }
+        if (!/bs-ss__ai/.test(o.cls)) fail(name + ': вниз до конца — не дошли до «Спросить AI-ассистента» (' + o.cls + ')');
+        rep.deep = deepest;
+        if (deepest < 18) fail(name + ': вниз по результатам — дошли только до #' + (deepest + 1));
         const tr0 = await page.evaluate(() => getComputedStyle(document.querySelector('.activity--active .bs-ss__body')).transform);
         if (!/matrix/.test(tr0)) fail(name + ': результаты не прокручены сдвигом (transform) — ' + tr0);
         await shot('deep');
-        for (let i = 0; i < 10 && /bs-ss__tile/.test(o.cls); i++) o = await key('ArrowUp', 350);
+        for (let i = 0; i < 30 && /bs-ss__(tile|ai)/.test(o.cls); i++) o = await key('ArrowUp', 300);
         await seen('снова вкладки');
         if (!/bs-ss__tab/.test(o.cls)) fail(name + ': вверх из глубины — не дошли до вкладок (' + o.text + ')');
         // ОК на плитке плагина — его onSelect
@@ -2571,7 +2606,7 @@ async function streamSearchTabs(width) {
         // запоминание: последняя вкладка и вкладка недавнего запроса
         const mem = rep.mem = await page.evaluate(() => ({ tab: localStorage.getItem('bs_ss_tab'), tabs: localStorage.getItem('bs_ss_tabs') }));
         if (mem.tab !== 'movie') fail(name + ': последняя вкладка не запомнилась (bs_ss_tab = ' + mem.tab + ')');
-        if (!/"тест":"movie"/.test(mem.tabs || '')) fail(name + ': вкладка не запомнилась у запроса (bs_ss_tabs = ' + mem.tabs + ')');
+        if (!/\["тест","movie"\]/.test(mem.tabs || '')) fail(name + ': вкладка не запомнилась у запроса (bs_ss_tabs = ' + mem.tabs + ')');
         // «Очистить» → «Везде» → недавний «тест» — снова «Фильмы»
         await page.evaluate(() => { const k = [...document.querySelectorAll('.activity--active .bs-ss__key')].find(x => x.getAttribute('data-act') === 'clear'); Lampa.Controller.collectionFocus(k, document.querySelector('.activity--active .bs-ss')); });
         o = await key('Enter', 800);
@@ -2582,6 +2617,7 @@ async function streamSearchTabs(width) {
         await page.evaluate(() => { const r = [...document.querySelectorAll('.activity--active .bs-ss__rq')].find(x => x.textContent.trim() === 'тест'); if (r) Lampa.Controller.collectionFocus(r, document.querySelector('.activity--active .bs-ss')); });
         o = await key('Enter', 1500);
         if (o.q !== 'тест' || o.tab !== 'movie') fail(name + ': недавний «тест» — не с его вкладкой «Фильмы» (' + o.tab + ', «' + o.q + '»)');
+        if (o.idx !== 0) fail(name + ': недавний запрос — фокус не на первой плитке (тестировщик T6): «' + o.text + '»');
         // «Турецкие сериалы» → «Поиск» — этот поиск на вкладке «Турецкие»
         o = await key('Backspace', 1500);
         await page.evaluate(() => BSTurk.open());

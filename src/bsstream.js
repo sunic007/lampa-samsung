@@ -2040,21 +2040,27 @@ var BSStream = (function () {
      * (update.js грузит bs*.js раньше ядра), ловит появление window.Lampa и оборачивает addSource / removeSource (родная
      * функция зовётся как была). Источник зовём как ядро (Results.search): search({query: encodeURIComponent(q)}, cb(rows)),
      * rows — [{type: 'movie'|'tv'|'person'|…, results: [карточки]}]. Не ответил за SRC_MS — без него. «Ленивые»
-     * (params.lazy — AI-ассистент: у него дневной лимит) ядро зовёт только на своей вкладке; мы — когда запрос «принят»
-     * (2 с на результатах, ОК на плитке, недавний запрос). Торрент-парсер — не фильмы, его не зовём. */
-    var SRC_EXTRA = [], SRC_MS = 8000, SS_MAX = 60, SS_KEEP = 200;
+     * (params.lazy — AI-ассистент: у него дневной лимит) ядро зовёт только на своей вкладке; мы — только по явному действию:
+     * ОК на плитке, недавний запрос или пункт «Спросить AI-ассистента». Торрент-парсер — не фильмы, его не зовём.
+     * Список добавленных — на самом Lampa.Search (bsSources): второй запуск модуля видит те же источники. */
+    var SRC_MS = 8000, SS_MAX = 60, SS_KEEP = 200;
+    function extraSrc() {
+        var Sr = window.Lampa && Lampa.Search;
+        return Sr && isArr(Sr.bsSources) ? Sr.bsSources : [];
+    }
     function wrapSearch(L) {
         var Sr = L && L.Search;
         if (!Sr || !fn(Sr, 'addSource')) return false;
+        if (!isArr(Sr.bsSources)) Sr.bsSources = [];
         if (Sr.bsWrapped) return true;
         var add = Sr.addSource, rem = Sr.removeSource;
         Sr.addSource = function (src) {
-            try { if (src && SRC_EXTRA.indexOf(src) < 0) SRC_EXTRA.push(src); } catch (e) {}
+            try { if (src && Sr.bsSources.indexOf(src) < 0) Sr.bsSources.push(src); } catch (e) {}
             return add.apply(this, arguments);
         };
         if (fn(Sr, 'removeSource')) Sr.removeSource = function (src) {
-            var i = SRC_EXTRA.indexOf(src);
-            if (i >= 0) SRC_EXTRA.splice(i, 1);
+            var i = Sr.bsSources.indexOf(src);
+            if (i >= 0) Sr.bsSources.splice(i, 1);
             return rem.apply(this, arguments);
         };
         Sr.bsWrapped = true;
@@ -2091,9 +2097,17 @@ var BSStream = (function () {
         return (p && p !== 'title_parser' && t === p) || /торрент|torrent|парсер|parser|jackett/i.test(t);
     }
     /** Источники поиска по порядку: discovery ядра (выбранный источник первым), потом добавленные через addSource.
-     *  Нет availableDiscovery (старое ядро) — Lampa.Api.search (TMDB), как раньше. */
+     *  Нет availableDiscovery (старое ядро) — Lampa.Api.search (TMDB), как раньше. Детский профиль — только CUB (как ядро:
+     *  Results — permit.child). */
+    function childProfile() {
+        try { var P = Lampa.Account && Lampa.Account.Permit; return !!(P && P.child); } catch (e) { return false; }
+    }
     function searchSources() {
-        var A = window.Lampa && Lampa.Api, out = [], i;
+        var A = window.Lampa && Lampa.Api, out = [], i, extra = extraSrc();
+        if (childProfile()) {
+            try { if (A && A.sources && A.sources.cub && fn(A.sources.cub, 'discovery')) out = [A.sources.cub.discovery()]; } catch (e) { out = []; }
+            return out.filter(function (s) { return s && fn(s, 'search'); });
+        }
         try { if (A && fn(A, 'availableDiscovery')) out = (A.availableDiscovery() || []).slice(); } catch (e) { out = []; }
         if (!out.length && A && fn(A, 'search')) out.push({ title: 'TMDB', bsRaw: true, search: function (p, done) {
             A.search({ query: p.query }, function (r) {
@@ -2102,10 +2116,11 @@ var BSStream = (function () {
                 done(rows);
             });
         } });
-        for (i = 0; i < SRC_EXTRA.length; i++) if (out.indexOf(SRC_EXTRA[i]) < 0) out.push(SRC_EXTRA[i]);
+        for (i = 0; i < extra.length; i++) if (out.indexOf(extra[i]) < 0) out.push(extra[i]);
         return out.filter(function (s) { return s && fn(s, 'search') && !parserSrc(s); });
     }
-    /** Позвать источник. Молчит SRC_MS или упал — cb(null) (больше не ждём); ответ после этого — всё равно cb(rows), один раз. */
+    /** Позвать источник. Молчит SRC_MS или упал — cb(null) (больше не ждём); ответ после этого — всё равно cb(rows), один раз.
+     *  Возвращает stop(): таймер снят, поздний ответ не нужен. */
     function srcCall(src, q, cb) {
         var waited = false, got = false, t = 0;
         var give = function () { if (!waited) { waited = true; clearTimeout(t); cb(null); } };
@@ -2119,6 +2134,7 @@ var BSStream = (function () {
                 cb(isArr(rows) ? rows : []);
             });
         } catch (e) { log('источник поиска ' + (src && src.title), e && e.message); give(); }
+        return function () { clearTimeout(t); waited = true; got = true; };
     }
     function ssNorm(s) {
         return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[\s\-–—:;,.!?'"«»()\[\]&\/\\_+*#№]+/g, ' ').replace(/^\s+|\s+$/g, '');
@@ -2140,8 +2156,14 @@ var BSStream = (function () {
     }
     /** Ответы источников в одном списке: без повторов, по порядку прихода (новое — в конец, прежнее не двигается).
      *  Повтор: тот же тип и id (TMDB и CUB — общие id TMDB; у других источников id свои), или тот же тип + название
-     *  (или оригинальное) + год у карточки другого источника. В одном ответе — по популярности. */
-    function ssStore() { return { list: [], ids: {}, names: {}, answered: [], wait: 0 }; }
+     *  (или оригинальное) + год у карточки другого источника. В одном ответе — по популярности.
+     *  Группа — по источнику, который дал карточку: TMDB и CUB — 'tmdb'; другой источник (плагин, Кинопоиск, AI) — 'x:'+название,
+     *  если у карточки нет своего source (не tmdb/cub). Пришла карточка TMDB, а её название с годом уже у другого
+     *  источника — она встаёт на его место (та же позиция, фокус не прыгает): у TMDB полная карточка Lampa.
+     *  Карточки источника не меняем (флаги — на своей записи). */
+    function ssStore(q) { return { q: q || '', list: [], ids: {}, names: {}, answered: [], wait: 0, lazy: [], asked: [], stops: [] }; }
+    function srcTmdb(src) { return !src || !!src.bsRaw || /^(tmdb|cub)$/i.test(String(src.title || '')); }
+    function ssKey(e) { return e ? e.g + ':' + e.k + ':' + e.c.id : ''; }
     function ssAdd(st, rows, title, src) {
         var batch = [], n = 0;
         (isArr(rows) ? rows : []).forEach(function (row) {
@@ -2152,17 +2174,33 @@ var BSStream = (function () {
             });
         });
         batch.sort(function (a, b) { return b.p - a.p || a.i - b.i; });
+        var sup = srcTmdb(src) ? 'tmdb' : 'x', own = function (c) { return c.source && c.source !== 'tmdb' && c.source !== 'cub'; };
         batch.forEach(function (e) {
-            var c = e.c, g = !c.source || c.source === 'tmdb' || c.source === 'cub' ? 'tmdb' : String(c.source);
-            var id = g + ':' + e.k + ':' + c.id, y = ssYear(c), names = [];
+            var c = e.c, g = sup === 'tmdb' ? 'tmdb' : own(c) ? String(c.source) : 'x:' + String(title || (src && src.title) || '');
+            var id = g + ':' + e.k + ':' + c.id, y = ssYear(c), names = [], h = null, i, x, en;
             if (st.ids[id]) return;
             if (y) [c.title || c.name, c.original_title || c.original_name].forEach(function (t) { t = ssNorm(t); if (t) names.push(e.k + ':' + t + ':' + y); });
-            for (var i = 0; i < names.length; i++) if (st.names[names[i]] && st.names[names[i]] !== g) return;
+            for (i = 0; i < names.length; i++) {
+                x = st.names[names[i]];
+                if (!x || x.g === g) continue;
+                if (g !== 'tmdb' || x.g === 'tmdb' || x.prev || (h && h !== x)) return;    // занято другим — повтор
+                h = x;                                                                     // карточка TMDB — на место чужой
+            }
             st.ids[id] = 1;
-            names.forEach(function (x) { if (!st.names[x]) st.names[x] = g; });
+            en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row };
+            if (h) {
+                i = st.list.indexOf(h);
+                if (i < 0) return;
+                en.prev = h;
+                st.list[i] = en;
+                for (x in st.names) if (st.names.hasOwnProperty(x) && st.names[x] === h) st.names[x] = en;
+                names.forEach(function (k) { if (!st.names[k]) st.names[k] = en; });
+                n++;
+                return;
+            }
+            names.forEach(function (k) { if (!st.names[k]) st.names[k] = en; });
             if (st.list.length >= SS_KEEP) return;
-            if (g === 'tmdb' && !c.source) c.source = 'tmdb';
-            st.list.push({ c: c, k: e.k, g: g, s: src || null, row: e.row });
+            st.list.push(en);
             n++;
         });
         if (n && title && st.answered.indexOf(title) < 0) st.answered.push(title);
@@ -2181,30 +2219,40 @@ var BSStream = (function () {
     function ssFilter(list, tab) { var out = [], i; for (i = 0; i < list.length; i++) if (ssIn(list[i], tab)) out.push(list[i]); return out; }
     function qKey(q) { return String(q || '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '').toLowerCase(); }
     function tabLast() { var t = lsGet(TAB_KEY); return tabOk(t) ? t : 'all'; }
-    function tabMap() {
-        var o = null;
+    /** Вкладки запросов: массив пар [запрос, вкладка], новые в конце (у объекта числовые ключи идут первыми — порядок
+     *  ломался). Старый вид (объект) — не читаем. */
+    function tabList() {
+        var o = null, out = [], i;
         try { o = JSON.parse(lsGet(TABS_KEY) || 'null'); } catch (e) {}
-        return o && typeof o === 'object' && !isArr(o) ? o : {};
+        if (!isArr(o)) return out;
+        for (i = 0; i < o.length; i++) if (isArr(o[i]) && typeof o[i][0] === 'string' && tabOk(o[i][1])) out.push(o[i]);
+        return out;
     }
     /** Вкладка недавнего запроса ('' — не запоминали). */
-    function tabFor(q) { var t = tabMap()[qKey(q)]; return tabOk(t) ? t : ''; }
-    /** Запомнить вкладку запроса: последний — в конец, не больше TABS_MAX (старые уходят). */
-    function tabRemember(q, tab) {
-        var k = qKey(q), m, keys, out = {}, i;
-        if (k.replace(/\s/g, '').length < 2 || !tabOk(tab)) return;
-        m = tabMap();
-        delete m[k];
-        keys = Object.keys(m).slice(-(TABS_MAX - 1));
-        for (i = 0; i < keys.length; i++) out[keys[i]] = m[keys[i]];
-        out[k] = tab;
-        lsSet(TABS_KEY, JSON.stringify(out));
+    function tabFor(q) {
+        var k = qKey(q), l = tabList(), i;
+        for (i = l.length - 1; i >= 0; i--) if (l[i][0] === k) return l[i][1];
+        return '';
     }
+    /** Запомнить вкладку запроса: последний — в конец, не больше TABS_MAX (старые уходят). Родительский контроль — не запоминаем. */
+    function tabRemember(q, tab) {
+        var k = qKey(q), l, out = [], i;
+        if (k.replace(/\s/g, '').length < 2 || !tabOk(tab) || parental()) return;
+        l = tabList();
+        for (i = 0; i < l.length; i++) if (l[i][0] !== k) out.push(l[i]);
+        out.push([k, tab]);
+        lsSet(TABS_KEY, JSON.stringify(out.slice(-TABS_MAX)));
+    }
+    function tabClear() { lsSet(TABS_KEY, '[]'); }
 
     function SearchScreen(object) {
         object = object || {};
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
         var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, qEl, qIn, rTitle, rGrid, vLabel;
-        var tab = tabOk(object.bs_tab) ? object.bs_tab : tabLast(), tabsEl, view, body, srcEl, store = null, shown = [], mode = '', committed = '', tabT = 0, scrollY = 0, met = null, painted = 0, back = -1;
+        var tab = tabOk(object.bs_tab) ? object.bs_tab : tabLast(), tabsEl, view, body, srcEl, store = null, shown = [], mode = '', committed = '', tabT = 0, scrollY = 0, met = null, painted = 0;
+        // backKey/backIdx — плитка, к которой вернуться (экран создан заново после карточки); toFirst — после недавнего запроса
+        // фокус на первую плитку; stale — набран новый запрос, его ответа ещё нет (прежние плитки не нажимаются); fNow — что в фокусе
+        var backKey = '', backIdx = -1, toFirst = false, stale = false, fNow = null, srcList = null, aiEl = null, Q_MS = 900;
         this.create = function () {
             try { build(); } catch (e) { log('поиск:', e && e.message); }
             return this.render();
@@ -2231,7 +2279,7 @@ var BSStream = (function () {
                 b.setAttribute('data-tab', x[0]);
                 span(b, x[1]);
                 span(b, '', 'bs-ss__n');
-                $(b).on('hover:focus', function () { last = b; reveal(b); setTab(x[0]); })
+                $(b).on('hover:focus', function () { last = fNow = b; reveal(b); setTab(x[0]); })
                     .on('hover:enter', function () { var to = recs()[0] || sel(rGrid)[0]; if (to) Lampa.Controller.collectionFocus(to, html); });
             });
             view = div('bs-ss__view', res);
@@ -2240,15 +2288,26 @@ var BSStream = (function () {
             rTitle = div('bs-ss__title', body, 'Популярное сегодня');
             srcEl = div('bs-ss__src', body);
             rGrid = div('bs-ss__grid', body);
+            // «Спросить AI-ассистента»: в конце результатов (и при «Ничего не нашли»), пока «ленивый» источник не спрошен
+            aiEl = div('bs-ss__ai selector');
+            span(aiEl, 'Спросить AI-ассистента');
+            $(aiEl).on('hover:enter', function () {
+                noBack();
+                if (stale) return;
+                var tl = sel(rGrid), i = tl.indexOf(aiEl);
+                last = lastRes = tl[i - 1] || curTab();
+                askLazy();
+            }).on('hover:focus', function () { last = lastRes = fNow = aiEl; reveal(aiEl); });
             keys();
-            // вернулись к экрану, который ядро создало заново (после карточки): тот же запрос, вкладка и плитка
-            if (object.bs_q) { q = String(object.bs_q).slice(0, Q_MAX); back = +object.bs_idx >= 0 ? +object.bs_idx : -1; }
+            // вернулись к экрану, который ядро создало заново (после карточки): тот же запрос, вкладка и плитка (по ключу, запасной — номер)
+            if (object.bs_key || (typeof object.bs_idx === 'number' && object.bs_idx >= 0)) { backKey = String(object.bs_key || ''); backIdx = typeof object.bs_idx === 'number' && object.bs_idx >= 0 ? object.bs_idx : -1; }
+            if (object.bs_q) q = String(object.bs_q).slice(0, Q_MAX);
             changed(true);
         }
         function key(box, text, cls, act, name) {
             var b = div('bs-ss__key selector ' + (cls || ''), box, text);
             if (name) b.setAttribute('data-act', name);
-            $(b).on('hover:enter', function () { act(b); }).on('hover:focus', function () { last = lastKey = b; });
+            $(b).on('hover:enter', function () { act(b); }).on('hover:focus', function () { last = lastKey = fNow = b; });
             return b;
         }
         function keys() {
@@ -2275,16 +2334,34 @@ var BSStream = (function () {
             $(qEl).toggleClass('bs-ss__q--empty', !q);
             try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
             clearTimeout(timer);
+            if (!first) { noBack(); object.bs_q = q; object.bs_key = ''; object.bs_idx = -1; }
             if (q && rec.firstChild) { if (recs().indexOf(last) >= 0) last = alive(lastKey); rec.innerHTML = ''; met = null; }   // набираем — недавние убрать
             if (q.replace(/\s/g, '').length < 2) return popular();
             if (first) return find();
-            timer = setTimeout(find, 500);
+            // до ответа на новый запрос прежние плитки — не те: тусклые и не нажимаются; поздние ответы прежнего — мимо
+            seq++;
+            if (!stale) { stale = true; $(html).addClass('bs-ss--stale'); }
+            timer = setTimeout(find, Q_MS);
+        }
+        function noBack() { backKey = ''; backIdx = -1; toFirst = false; }
+        function sources() { return srcList || (srcList = searchSources()); }     // availableDiscovery пишет в консоль — раз на экран
+        function setSrc(t) {
+            if (!t !== !srcEl.textContent) met = null;      // пустая строка источников скрыта — сетка сдвигается
+            srcEl.textContent = t;
+        }
+        /** Источникам прежнего запроса: onCancel (как ядро) тем, кто ещё не ответил; таймеры ожидания — снять. */
+        function cancel(st) {
+            if (!st || st.off) return;
+            st.off = true;
+            st.asked.forEach(function (w) { if (w.on && fn(w.src, 'onCancel')) { w.on = false; try { w.src.onCancel(); } catch (e) {} } });
+            st.stops.forEach(function (f) { try { f(); } catch (e) {} });
         }
         /** Вкладка: подсветка сразу, список — через TAB_MS после остановки (листают вкладки — не строим плитки на каждое нажатие). */
         var TAB_MS = 200;
         function setTab(t) {
             if (!tabOk(t) || t === tab) return;
             tab = t;
+            object.bs_tab = t;
             lsSet(TAB_KEY, t);
             if (q && committed === q) tabRemember(q, t);
             sel(tabsEl).forEach(function (b) { $(b).toggleClass('bs-ss__tab--on', b.getAttribute('data-tab') === t); });
@@ -2292,14 +2369,18 @@ var BSStream = (function () {
             tabT = setTimeout(function () { if (!dead) showTab(); }, TAB_MS);
         }
         function showTab() {
-            if (mode === 'q' && store) { if (tab === 'tr') turkMore(seq, store, q); draw(true); }
-            else popular();
+            if (mode === 'q' && store) {
+                if (store.q !== q) return;                 // новый запрос ещё не отправлен — его вкладку нарисует find()
+                if (tab === 'tr' && !childProfile()) turkMore(seq, store, store.q);
+                draw(true);
+            } else popular();
         }
         function popular() {
             var my = ++seq, n = recent(), t = tab;
+            cancel(store);
             mode = 'pop'; store = null;
             counts();
-            srcEl.textContent = '';
+            setSrc('');
             rTitle.textContent = t === 'tr' ? 'Популярные турецкие сериалы' : 'Популярное сегодня';
             var put = function (list) {
                 if (my !== seq || dead) return;
@@ -2327,41 +2408,49 @@ var BSStream = (function () {
                 $(b).on('hover:enter', function () {
                     var t = tabFor(v);
                     q = v.slice(0, Q_MAX);
-                    if (t && t !== tab) { tab = t; lsSet(TAB_KEY, t); sel(tabsEl).forEach(function (x) { $(x).toggleClass('bs-ss__tab--on', x.getAttribute('data-tab') === t); }); }
-                    changed(); clearTimeout(timer); find(); commit(q);
-                }).on('hover:focus', function () { last = lastRes = b; reveal(b); });
+                    if (t && t !== tab) { tab = t; object.bs_tab = t; lsSet(TAB_KEY, t); sel(tabsEl).forEach(function (x) { $(x).toggleClass('bs-ss__tab--on', x.getAttribute('data-tab') === t); }); }
+                    noBack();
+                    toFirst = true;                         // пришли результаты — фокус на первую плитку
+                    object.bs_q = q; object.bs_key = ''; object.bs_idx = -1;
+                    changed(true); commit(q); askLazy();
+                    if (!alive(fNow)) refresh();
+                }).on('hover:focus', function () { last = lastRes = fNow = b; reveal(b); });
             });
             var c = div('bs-ss__rq bs-ss__rq--clear selector', box, 'Очистить историю');
-            $(c).on('hover:enter', function () { recentClear(); last = lastRes = null; recent(); popular(); last = alive(lastKey); refresh(); }).on('hover:focus', function () { last = lastRes = c; reveal(c); });
+            $(c).on('hover:enter', function () { recentClear(); tabClear(); last = lastRes = null; recent(); popular(); last = alive(lastKey); refresh(); }).on('hover:focus', function () { last = lastRes = fNow = c; reveal(c); });
             if (was) last = lastRes = sel(box)[0];
             return list.length;
         }
         /** Запрос: все источники сразу; каждый ответ — сразу на экран (новое в конец). */
         function find() {
-            var my = ++seq, text = q, st = ssStore(), lazy = [];
+            var my = ++seq, text = q, st = ssStore(text);
+            cancel(store);
             mode = 'q'; store = st; committed = '';
             rTitle.textContent = 'Ищем «' + text + '»…';
-            srcEl.textContent = '';
+            setSrc('');
             counts();
-            searchSources().forEach(function (src) {
-                if (src.params && src.params.lazy) { lazy.push(src); return; }
-                ask(my, st, src, text);
+            st.wait++;                                 // пока раздаём запрос — «все ответили» не наступает (источник может ответить сразу)
+            sources().forEach(function (src) {
+                if (src.params && src.params.lazy) st.lazy.push(src);       // AI — только по явному действию (askLazy)
+                else ask(my, st, src, text);
             });
-            st.lazy = lazy;
-            if (tab === 'tr') turkMore(my, st, text);
+            if (tab === 'tr' && !childProfile()) turkMore(my, st, text);
+            st.wait--;
             draw();
             clearTimeout(keepT);                       // пробыли на результатах 2 с — запрос в «Недавние» (не каждую букву)
             keepT = setTimeout(function () { if (!dead && q === text && my === seq && st.list.length) commit(text); }, 2000);
         }
         function ask(my, st, src, text) {
-            var waiting = true;
+            var waiting = true, w = { src: src, on: true };
             st.wait++;
-            srcCall(src, text, function (rows) {
-                if (my !== seq || dead) return;
+            st.asked.push(w);
+            st.stops.push(srcCall(src, text, function (rows) {
+                if (rows) w.on = false;
+                if (my !== seq || dead || st !== store) return;
                 if (waiting) { waiting = false; st.wait--; }      // не ответил вовремя — не ждём; придёт позже — допишем в конец
                 if (rows) ssAdd(st, rows, String(src.title || ''), src);
                 draw();
-            });
+            }));
         }
         /** «Турецкие»: ещё 2 страницы поиска сериалов TMDB с отбором «Турецких сериалов» (как их сетка), один раз на запрос. */
         function turkMore(my, st, text) {
@@ -2382,14 +2471,21 @@ var BSStream = (function () {
                 } catch (e) { if (!--left && my === seq) { st.wait--; draw(); } }
             });
         }
-        /** Запрос «принят»: в «Недавние» с вкладкой; «ленивые» источники (AI) — теперь. */
+        /** Запрос «принят»: в «Недавние» с вкладкой. */
         function commit(text) {
             if (!text) return;
             recentAdd(text);
             tabRemember(text, tab);
             committed = text;
+        }
+        /** «Ленивые» источники (AI: дневной лимит) — только по действию человека: ОК на плитке, недавний запрос, «Спросить AI». */
+        function askLazy() {
             var st = store, my = seq;
-            if (st && mode === 'q' && st.lazy && st.lazy.length && q === text) { var l = st.lazy; st.lazy = []; l.forEach(function (src) { ask(my, st, src, text); }); draw(); }
+            if (!st || mode !== 'q' || stale || !st.lazy.length || st.q !== q) return;
+            var l = st.lazy;
+            st.lazy = [];
+            l.forEach(function (src) { ask(my, st, src, st.q); });
+            draw();
         }
         function counts() {
             var all = mode === 'q' && store ? store.list : null;
@@ -2401,36 +2497,74 @@ var BSStream = (function () {
         /** Вкладка поверх общего списка: новые — в конец (прежние плитки и фокус на месте); fresh — заново. */
         function draw(fresh) {
             if (mode !== 'q' || !store) return;
-            var list = ssFilter(store.list, tab).slice(0, SS_MAX), i, same = !fresh && list.length >= shown.length;
-            for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) same = false;
-            if (same) { if (list.length > shown.length) tiles(list.slice(shown.length), true, list); }
-            else if (fresh || list.length || store.wait <= 0) tiles(list, false);     // пока ищем и пусто — прежние плитки не убираем
+            var st = store, list = ssFilter(st.list, tab).slice(0, SS_MAX), i, same = !fresh && list.length >= shown.length, swap = [];
+            for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) { if (list[i].prev === shown[i]) swap.push(i); else same = false; }
+            if (same) tiles(list.slice(shown.length), true, list, swap.length ? swapTiles(swap, list) : null);
+            else if (fresh || list.length || st.wait <= 0) tiles(list, false);     // пока ищем и пусто — прежние плитки не убираем
             counts();
-            srcEl.textContent = store.answered.join(' · ') + (store.wait > 0 && store.answered.length ? ' · ищем ещё…' : '');
+            setSrc(st.answered.join(' · ') + (st.wait > 0 && st.answered.length ? ' · ищем ещё…' : ''));
             var name = tab === 'all' ? '' : ' в разделе «' + TABS.filter(function (x) { return x[0] === tab; })[0][1] + '»';
-            rTitle.textContent = list.length ? 'Лучшие результаты' : store.wait > 0 ? 'Ищем «' + q + '»…' : 'Ничего не нашли по «' + q + '»' + name;
+            rTitle.textContent = list.length ? 'Лучшие результаты' : st.wait > 0 ? 'Ищем «' + st.q + '»…' : 'Ничего не нашли по «' + st.q + '»' + name;
         }
-        /** Плитки: add — дописать в конец (all — весь новый список), иначе заменить. Фокус был в результатах — там же. */
-        function tiles(list, add, all) {
-            var was = sel(rGrid).indexOf(last);
-            if (!add) { rGrid.innerHTML = ''; shown = []; painted = 0; met = null; scrollTo(0); }
+        /** Карточка TMDB встала на место такой же от другого источника — плитка меняется на месте (фокус — на новой). */
+        function swapTiles(idx, list) {
+            var tl = sel(rGrid), out = [];
+            idx.forEach(function (i) {
+                var old = tl[i], nt;
+                if (!old) return;
+                nt = tile(list[i]);
+                rGrid.insertBefore(nt, old);
+                rGrid.removeChild(old);
+                if (i < painted && nt.bsPic) nt.style.backgroundImage = 'url("' + nt.bsPic + '")';
+                if (last === old) last = nt;
+                if (lastRes === old) lastRes = nt;
+                shown[i] = list[i];
+                out.push(nt);
+            });
+            return out;
+        }
+        /** «Спросить AI-ассистента» — последним в сетке, пока «ленивый» источник этого запроса не спрошен. */
+        function syncAi() {
+            var need = mode === 'q' && !!store && store.lazy.length > 0;
+            if (need) { if (rGrid.lastChild !== aiEl) rGrid.appendChild(aiEl); }
+            else if (aiEl.parentNode) {
+                aiEl.parentNode.removeChild(aiEl);
+                if (last === aiEl) last = lastRes = sel(rGrid).slice(-1)[0] || curTab();
+            }
+            return need;
+        }
+        /** Плитки: add — дописать в конец (all — весь новый список), иначе заменить. Фокус был в результатах — там же.
+         *  Вернулись с карточки — фокус на ту же плитку (по ключу; номер — если её нет, когда все ответили). */
+        function tiles(list, add, all, extra) {
+            var was = sel(rGrid).indexOf(last), added = extra ? extra.slice() : [], hadAi = rGrid.lastChild === aiEl, i, bi = -1;
+            if (!add) { if (aiEl.parentNode) aiEl.parentNode.removeChild(aiEl); rGrid.innerHTML = ''; shown = []; painted = 0; met = null; scrollTo(0); }
             else if (all) shown = all.slice(0, shown.length);
-            list.forEach(function (e) { shown.push(e); tile(e); });
+            if (stale) { stale = false; $(html).removeClass('bs-ss--stale'); }
+            list.forEach(function (e) { shown.push(e); added.push(tile(e)); });
+            if (syncAi() && add && !hadAi) added.push(aiEl);
             paint(Math.max(painted, 12));
-            var tl = sel(rGrid);
-            if (back >= 0 && tl[back]) { last = lastRes = tl[back]; back = -1; }
-            else if (was >= 0 && !add) {
+            var tl = sel(rGrid), done = mode !== 'q' || !store || store.wait <= 0;
+            if (backKey || backIdx >= 0) {
+                if (backKey) for (i = 0; i < shown.length && bi < 0; i++) if (ssKey(shown[i]) === backKey) bi = i;
+                if (bi < 0 && done && backIdx >= 0 && backIdx < shown.length) bi = backIdx;
+                if (bi >= 0 && tl[bi]) { last = lastRes = tl[bi]; noBack(); }
+                else if (done) noBack();
+            } else if (toFirst) {
+                if (shown.length && tl[0]) { last = lastRes = tl[0]; toFirst = false; }
+                else if (done) toFirst = false;            // ничего не нашли — фокус остаётся на клавиатуре
+            } else if (was >= 0 && !add) {
                 last = tl[Math.min(was, tl.length - 1)] || alive(lastKey) || null;
                 if (last && last !== lastKey) lastRes = last;
             }
-            refresh();
+            refresh(add ? added : null);
         }
         function tile(e) {
             var c = e.c, t = div('bs-ss__tile selector', rGrid), p = c.backdrop_path || c.poster_path || '';
             t.setAttribute('data-kind', e.k);
             t.bsPic = /^https?:\/\//.test(p) ? p : p ? img(p, 'w300') : String(c.img || c.poster || '');
             div('bs-ss__name', t, c.title || c.name || '');
-            $(t).on('hover:enter', function () { pick(e, t); }).on('hover:focus', function () { last = lastRes = t; reveal(t); });
+            $(t).on('hover:enter', function () { pick(e, t); }).on('hover:focus', function () { last = lastRes = fNow = t; reveal(t); });
+            return t;
         }
         /** Картинки — только рядам на экране и следующему (не 60 кадров сразу на слабом ТВ). */
         function paint(upto) {
@@ -2439,13 +2573,26 @@ var BSStream = (function () {
             painted = Math.max(painted, Math.min(upto, tl.length));
         }
         function pick(e, t) {
-            var c = e.c;
+            noBack();
+            if (stale) return;                             // плитка прежнего запроса — новый ещё ищется
+            var c = e.c, o, k;
             if (q) commit(q);
-            object.bs_q = q; object.bs_tab = tab; object.bs_idx = sel(rGrid).indexOf(t);
-            if (e.s && e.g !== 'tmdb' && fn(e.s, 'onSelect')) {
-                try { return e.s.onSelect({ data: e.row || { results: [c] }, line: null, query: q, element: c, item_data: c }, function () {}); } catch (x) { log('источник поиска onSelect', x && x.message); }
+            askLazy();
+            object.bs_q = q; object.bs_tab = tab; object.bs_key = ssKey(e); object.bs_idx = sel(rGrid).indexOf(t);
+            // карточка не от TMDB/CUB (плагин, Кинопоиск, AI) — как ядро: onSelect её источника; line — заглушка (у нас нет ряда)
+            if (e.s && e.sup === 'x' && fn(e.s, 'onSelect')) {
+                try { e.s.onSelect({ data: e.row || { results: [c] }, line: stubLine(), query: q, element: c, item_data: c }, function () {}); }
+                catch (x) {
+                    log('источник поиска onSelect', x && x.message);
+                    try { Lampa.Noty.show('Не получилось открыть — попробуйте другой результат'); } catch (y) {}
+                }
+                return;
             }
+            if (e.g === 'tmdb' && !c.source) { o = {}; for (k in c) if (c.hasOwnProperty(k)) o[k] = c[k]; o.source = 'tmdb'; c = o; }   // копия: карточку источника не меняем
             openFull(c);
+        }
+        function stubLine() {
+            return { toggle: function () {}, render: function (js) { var d = document.createElement('div'); return js ? d : $(d); } };
         }
         /** Прокрутка результатов — сдвигом (transform), фокус целиком в области результатов с запасом на рамку и увеличение.
          *  Размеры читаем один раз после смены плиток (не на каждое нажатие). */
@@ -2455,7 +2602,10 @@ var BSStream = (function () {
             if (!a) return null;
             var h = a.offsetHeight, top = a.offsetTop + (a.offsetParent === body ? 0 : rGrid.offsetTop), step = b ? b.offsetTop - a.offsetTop : h * 1.1, vh = view.clientHeight, pt = parseFloat(window.getComputedStyle ? getComputedStyle(view).paddingTop : 0) || 0;
             if (!(h > 0) || !(vh > 0)) return null;
-            return (met = { h: h, top: top, step: step > 0 ? step : h, vh: vh, pt: pt, pad: Math.round(h * 0.04) + 10 });
+            // низ: рамка последнего ряда — не ближе 5% высоты экрана к его краю (безопасная зона ТВ)
+            var sb = 0;
+            try { var H = window.innerHeight || 0, vr = view.getBoundingClientRect(); if (H > 0 && vr) sb = Math.max(0, Math.ceil(H * 0.05 - (H - vr.bottom))); } catch (e) {}
+            return (met = { h: h, top: top, step: step > 0 ? step : h, vh: vh, pt: pt, pad: Math.round(h * 0.04) + 10, sb: sb });
         }
         function scrollTo(y) {
             if (y === scrollY) return;
@@ -2475,7 +2625,7 @@ var BSStream = (function () {
             if (!m) return;
             var top = m.pt + m.top + r * m.step, bot = top + m.h, y = scrollY;
             if (top - y < m.pt + m.pad) y = top - m.pt - m.pad;
-            if (bot - y > m.vh - m.pad) y = bot - m.vh + m.pad;
+            if (bot - y > m.vh - m.pad - m.sb) y = bot - m.vh + m.pad + m.sb;
             scrollTo(Math.max(0, Math.round(y)));
         }
         /** Голос: на кнопке «Говорите…», пока слушаем; не расслышали или нет микрофона — кнопка как была и короткая подсказка. */
@@ -2504,12 +2654,16 @@ var BSStream = (function () {
                 vTimer = setTimeout(function () { if (done || dead) return; try { r.stop(); } catch (x) {} vTimer = setTimeout(fin, 1500); }, 12000);
             } catch (e) { log('голос', e && e.message); err = 'error'; fin(); }
         }
-        function refresh() {
+        /** Фокус и набор элементов пульта. added — плитки только дописаны: фокус тот же — их просто добавить (hover:focus
+         *  не стреляет заново на каждый ответ источника). */
+        function refresh(added) {
             try {
                 var C = Lampa.Controller;
                 if (C.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self || !alive(html)) return;   // ещё не на экране — фокус не трогаем
+                var to = alive(last) || alive(lastKey) || $(grid).find('.bs-ss__key')[0] || false;
+                if (added && to && to === fNow) { if (added.length && fn(C, 'collectionAppend')) C.collectionAppend(added); return; }
                 C.collectionSet(html);
-                C.collectionFocus(alive(last) || alive(lastKey) || $(grid).find('.bs-ss__key')[0] || false, html);
+                C.collectionFocus(to, html);
             } catch (e) {}
         }
         function alive(el) { return el && document.body.contains(el) ? el : null; }
@@ -2543,7 +2697,14 @@ var BSStream = (function () {
         /** Пульт: клавиши — по рядам (вверх/вниз — ближайший столбец), с края — в результаты (3 в ряд) и обратно; над
          *  результатами — вкладки (влево/вправо — по вкладкам, вниз — в результаты, вверх с первого ряда — на вкладку).
          *  Navigator по координатам оставлял мёртвые места. */
+        /** Влево с клавиатуры — на пункт полосы этого экрана («Поиск»), а не на первый пункт меню. */
+        function toRail() {
+            var it = null;
+            try { it = $('.menu .menu__item[data-action="bs_stream_search"]')[0] || null; } catch (e) {}
+            if (it && S.on && alive(it)) railFocus(it); else Lampa.Controller.toggle('menu');
+        }
         function move(dir) {
+            noBack();
             var el = alive(last), rows = kbRows(), wide = sel(row), tl = sel(rGrid), tb = sel(tabsEl), v = $(kb).find('.bs-ss__voice')[0] || null;
             var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw, rq = recs(), h = rq.indexOf(el), b = tb.indexOf(el);
             for (r = 0; el && r < rows.length && ri < 0; r++) { ci = rows[r].indexOf(el); if (ci >= 0) ri = r; }
@@ -2581,7 +2742,7 @@ var BSStream = (function () {
                 return;
             }
             if (to) Lampa.Controller.collectionFocus(to, html);
-            else if (menu) Lampa.Controller.toggle('menu');
+            else if (menu) toRail();
         }
         this.start = function () {
             if (dead) return;
@@ -2624,6 +2785,7 @@ var BSStream = (function () {
             clearTimeout(vTimer);
             clearTimeout(keepT);
             clearTimeout(tabT);
+            cancel(store);
             try { if (window.BSTurk && fn(BSTurk, '_drop')) BSTurk._drop(self); } catch (e) {}
             if (recog) { try { recog.abort(); } catch (e) {} recog = null; }     // ушли из поиска — микрофон не слушает дальше
             if (html.parentNode) html.parentNode.removeChild(html);
@@ -2633,6 +2795,9 @@ var BSStream = (function () {
         this._tab = function () { return tab; };
         this._setTab = function (t) { setTab(t); };
         this._recent = function () { return recs().map(function (b) { return b.textContent; }); };
+        this._ai = function () { return rGrid && rGrid.lastChild === aiEl ? aiEl : null; };
+        this._stale = function () { return stale; };
+        this._shown = function () { return shown; };
     }
 
     /* ---------- настройки ---------- */
@@ -2995,7 +3160,7 @@ var BSStream = (function () {
             /* поиск */
             '.bs-ss{' + flex + ';height:100%;color:#fff;background:#000;padding:2.6em 0 0 2.4em;box-sizing:border-box}',
             '.bs-ss__kb{position:relative;width:31em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2em}',
-            '.bs-ss__label{color:#A3A3A3;font-size:.95em;margin-bottom:.6em}',
+            '.bs-ss__label{color:#A3A3A3;font-size:1.3em;margin-bottom:.45em}',
             '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:#1A1A1A;border-bottom:.18em solid ' + A + ';font-size:1.3em;font-weight:600;margin-bottom:.8em}',
             '.bs-ss__qt{height:100%;overflow:hidden;white-space:nowrap}',
             '.bs-ss__q--empty .bs-ss__qt:before{content:"Начните вводить";color:#6D6D6D;font-weight:400}',
@@ -3014,24 +3179,31 @@ var BSStream = (function () {
             '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',
             // результаты: вкладки сверху, под ними область с прокруткой сдвигом (.bs-ss__body); у области поля — рамка фокуса и
             // увеличение плитки у её края не обрезаются
-            '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:2.4em;' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
+            // справа — безопасная зона ТВ: не ближе 5% ширины к краю (с рамкой и увеличением плитки в фокусе)
+            '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:4.9em;' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
             '.bs-ss__tabs{white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;padding:.3em 0 .5em}',
             '.bs-ss__tab{display:inline-block;vertical-align:top;margin-right:.5em;padding:.35em .9em;border-radius:2em;font-size:1.3em;font-weight:700;color:#A3A3A3;box-shadow:inset 0 0 0 .08em #3A3A3A}',
             '.bs-ss__tab--on{color:#fff;background:#262626;box-shadow:inset 0 -.14em 0 ' + A + '}',
             '.bs-ss__tab.focus{background:#fff;color:#000;box-shadow:0 0 0 .2em rgba(255,255,255,.45)}',
-            '.bs-ss__n{margin-left:.45em;font-size:.75em;font-weight:600;opacity:.75}',
+            '.bs-ss__n{margin-left:.45em;font-weight:600;opacity:.75}',
             '.bs-ss__n:empty{display:none}',
             '.bs-ss__view{position:relative;-webkit-box-flex:1;-webkit-flex:1 1 0;flex:1 1 0;min-height:0;overflow:hidden;margin:0 -1.4em;padding:.9em 1.4em 0}',
             '.bs-ss__body{position:relative;' + tr('transition', 'transform .25s') + '}',
             '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.3em}',
-            '.bs-ss__src{min-height:1.4em;line-height:1.4em;color:#A3A3A3;font-size:1.1em;margin-bottom:.6em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-ss__src{line-height:1.4em;color:#A3A3A3;font-size:1.3em;margin-bottom:.5em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-ss__src:empty{display:none}',
             // без overflow:hidden: рамка фокуса плитки (scale 1.05 и тень) у края сетки не обрезается
             '.bs-ss__grid:after{content:"";display:block;clear:both}',
             '.bs-ss__tile{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:#1A1A1A center/cover no-repeat;overflow:hidden;' + tr('transition', 'transform .2s') + '}',
-            '.bs-ss__tile:nth-child(3n){margin-right:0}',
+            '.bs-ss__grid>:nth-child(3n){margin-right:0}',
             '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;' + grad('0deg', 'bottom', 'rgba(0,0,0,.85),rgba(0,0,0,0)') + '}',
-            '.bs-ss__name{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:800;font-size:.95em;' + clamp(2) + '}',
+            '.bs-ss__name{position:absolute;left:.45em;right:.45em;bottom:.35em;z-index:1;font-weight:800;font-size:1.3em;line-height:1.15;' + clamp(2) + '}',
             '.bs-ss__tile.focus{box-shadow:0 0 0 .25em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            '.bs-ss__ai{float:left;position:relative;width:31.5%;margin:0 2.75% 2.75% 0;padding-bottom:17.7%;border-radius:.35em;background:#1A1A1A;box-shadow:inset 0 0 0 .1em #3A3A3A;' + tr('transition', 'transform .2s') + '}',
+            '.bs-ss__ai span{position:absolute;left:.5em;right:.5em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-weight:800;font-size:1.3em;line-height:1.15}',
+            '.bs-ss__ai.focus{background:#fff;color:#000;box-shadow:0 0 0 .25em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            // набран новый запрос, ответа ещё нет — прежние плитки тусклые (и не нажимаются)
+            '.bs-ss--stale .bs-ss__grid{opacity:.4}',
             '.bs-ss__recent .bs-ss__title{margin-bottom:.5em}',
             '.bs-ss__rqs{margin-bottom:1.2em}',
             '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 .5em .5em 0;padding:.45em .9em;border-radius:2em;background:#262626;color:#fff;font-weight:600;white-space:nowrap;max-width:20em;overflow:hidden;text-overflow:ellipsis}',
