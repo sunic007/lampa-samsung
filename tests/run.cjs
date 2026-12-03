@@ -6186,7 +6186,7 @@ async function serviceTests() {
         };
         const A1 = mkA('stream'), g1 = A1.run({ component: 'main', source: 'cub', url: '' });
         t('«Стрим», главная: ряды ядра «Огонь!», «Топ 100», «В высоком качестве» убраны, остальные на месте',
-            JSON.stringify(g1[0]) === JSON.stringify(['Сейчас смотрят', 'Последние поступления']));
+            JSON.stringify(g1[0]) === JSON.stringify(['Сейчас смотрят', 'Последние поступления', 'Ваши сервисы']));
         t('«Стрим», главная: «Трейлеры — Новинки» убраны; пачка из одних повторов — сразу следующая (подгрузка не встаёт)',
             JSON.stringify(g1[1]) === JSON.stringify(['Боевики', 'Своя подборка', 'Подборка']) && A1.log.errs === 1);
         const gn = A1.run({ component: 'main', source: 'bs_stream_np', url: '' });
@@ -6195,6 +6195,46 @@ async function serviceTests() {
         t('«Стрим» выключили — Lampa.Api.main снова ядра', A1.x.ctx.Lampa.Api.main === A1.main);
         const A2 = mkA('lampa'), g2 = A2.run({ component: 'main', source: 'cub', url: '' });
         t('«Как в Lampa» — главная ядра целиком (все ряды, и «Огонь!», и «Топ 100»)', A2.x.ctx.Lampa.Api.main === A2.main && g2[0].length === 6 && g2[1].length === 1);
+    }
+    // «Мои сервисы» (задача 16): список, порядок отметок, запросы TMDB, память на запуск, ряд «Ваши сервисы», запомненная вкладка
+    {
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } });
+        x.tick(); x.Y.start(); x.M.start();
+        const V = x.M._svc;
+        t('сервисы: по умолчанию Netflix, Кинопоиск, Okko; испорченное — тоже по умолчанию',
+            V.mine().join() === 'netflix,kinopoisk,okko' && (x.store.bs_svc_mine = '{bad', V.mine().join() === 'netflix,kinopoisk,okko'));
+        const sel = V.toggle(V.toggle(V.toggle(['netflix'], 'hulu'), 'netflix'), 'apple');
+        t('сервисы: отметка — в конец, снятие — убирает (порядок отметок); пустой список не сохраняется',
+            sel.join() === 'hulu,apple' && V.save(sel) && V.mine().join() === 'hulu,apple' && V.save([]) === false && V.mine().join() === 'hulu,apple');
+        const svc = id => V.list.find(s => s.id === id);
+        t('сервисы: сериалы — with_networks, фильмы — with_watch_providers + watch_region (RU для русских)',
+            /^discover\/tv\?.*with_networks=213&sort_by=popularity\.desc$/.test(V.path(svc('netflix'), 'tv', 'top')) &&
+            /with_watch_providers=117&watch_region=RU/.test(V.path(svc('kinopoisk'), 'movie', 'pop')) &&
+            /with_watch_providers=8&watch_region=US/.test(V.path(svc('netflix'), 'movie', 'new')));
+        t('сервисы: у Wink только сериалы (нет провайдера фильмов) — «Фильмы» не выбрать', V.kindOf(svc('wink'), 'movie') === 'tv' && V.kindOf(svc('okko'), 'movie') === 'movie');
+        const before = x.calls.reqs.length;
+        let a1 = null, a2 = null;
+        V.row(svc('okko'), 'tv', 'top', r => { a1 = r; });
+        V.row(svc('okko'), 'tv', 'top', r => { a2 = r; });
+        t('сервисы: ряд грузится один раз за запуск (второй раз — из памяти), топ — 10 карточек, копии',
+            x.calls.reqs.length - before === 1 && a1.length === 10 && a2.length === 10 && a1[0] !== a2[0] && /language=ru/.test(x.calls.reqs[before]));
+        const src = V.source();
+        let rows = null;
+        src.main({ bs_svc: 'okko', bs_svc_kind: 'movie' }, d => { rows = d; }, () => { rows = 'err'; });
+        t('сервисы: вкладка сервиса — ряды «Топ-10 фильмов Okko сегодня», «Популярное», «Новое», «Высокий рейтинг»',
+            Array.isArray(rows) && rows.map(r => r.title).join('|') === 'Топ-10 фильмов Okko сегодня|Популярное на Okko|Новое на Okko|Высокий рейтинг на Okko' && rows[0].bs_mark === 'top');
+        const tl = V.tiles();
+        t('сервисы: ряд «Ваши сервисы» — мои сервисы + «＋ Добавить», ОК — своё', tl.title === 'Ваши сервисы' && tl.bs_mark === 'svc' &&
+            tl.results.map(r => r.bs_svc_tile).join() === 'hulu,apple,+' && tl.results.every(r => typeof r.params.emit.onlyEnter === 'function'));
+        x.store.bs_svc_tab = 'apple';
+        const o1 = { component: 'main', source: 'cub' }, o2 = { component: 'main', source: 'cub', bs_all: true }, o3 = { component: 'main', source: 'bs_stream_np' };
+        V.start(o1); V.start(o2); V.start(o3);
+        t('сервисы: запомнена вкладка — главная сразу открывает её источник; «Всё» и «Новое и популярное» — нет',
+            o1.source === 'bs_stream_svc' && o1.bs_svc === 'apple' && o1.bs_home_src === 'cub' && o2.source === 'cub' && o3.source === 'bs_stream_np');
+        x.store.bs_svc_tab = 'netflix';                                     // не в моих — «Всё»
+        const o4 = { component: 'main', source: 'cub' }; V.start(o4);
+        t('сервисы: запомненный сервис убрали из моих — открывается «Всё»', o4.source === 'cub' && V.tab() === 'all');
+        t('сервисы: в стилях нет цвета и названия Netflix (цвета сервисов — только в плитках)', !/netflix/i.test(x.M._css()) && !/#E50914/i.test(x.M._css()));
     }
     a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
     t('стрим → «Кинозал»: стрим выключен, Кинозал включён', !a2.M.on() && a2.Y._state.on && has(a2.body, 'bs-style-kinozal') && !has(a2.body, 'bs-stream'));
