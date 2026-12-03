@@ -8470,6 +8470,49 @@ async function serviceTests() {
     TN.M.start();
     t('турецкие: нет API ядра — не готов, меню откроет прежний список', !TN.M.ready());
 }
+/* ---- задача 12: главная кнопка сериала «Стрима» — план (BSContinue.plan) и откуда играло ---- */
+{
+    const C = load('bscontinue.js', 'BSContinue'), M = C.M;
+    const tv = { id: 77, name: 'Разведка', original_name: 'Scout', first_air_date: '2019-01-01',
+        seasons: [{ season_number: 0, episode_count: 3 }, { season_number: 1, episode_count: 8 }, { season_number: 2, episode_count: 10 }] };
+    t('план: не сериал — null', M.plan({ id: 5, title: 'Фильм', original_title: 'F' }) === null);
+    t('план: не смотрели — 1 сезон, 1 серия', JSON.stringify(M.plan(tv)) === '{"mode":"new","s":1,"e":1}');
+    M._record(tv, 1, 3, 600, 2820, 1000, { src: 'z01', voice: 'LostFilm', q: '1080p' });
+    let p = M.plan(tv);
+    t('план: начатая серия — продолжить с места, остаток и доля', p.mode === 'cont' && p.s === 1 && p.e === 3 && p.left === 2220 && p.pct === 21);
+    t('план: откуда играло — источник, озвучка, качество', p.src === 'z01' && p.voice === 'LostFilm' && p.q === '1080p');
+    M._record(tv, 1, 3, 1200, 2820, 2000);
+    t('план: новая запись без сведений об источнике — прежние остаются', M.plan(tv).src === 'z01' && M.plan(tv).pos === 1200);
+    M._record(tv, 1, 3, 2800, 2820, 3000);
+    p = M.plan(tv);
+    t('план: серия досмотрена — следующая', p.mode === 'next' && p.s === 1 && p.e === 4);
+    M._record(tv, 1, 8, 2800, 2820, 4000);
+    p = M.plan(tv);
+    t('план: последняя серия сезона — 1-я следующего сезона', p.mode === 'next' && p.s === 2 && p.e === 1);
+    t('план: сезонов в карточке нет — просто следующая серия', JSON.stringify(M._nextEp({ id: 1 }, 3, 9)) === '{"s":3,"e":10}');
+    t('план: последний сезон досмотрен — серия +1 (источник скажет, есть ли она)', JSON.stringify(M._nextEp(tv, 2, 10)) === '{"s":2,"e":11}');
+    // Lampa (CUB, другое устройство) свежее и досмотрела — следующая
+    M._record(tv, 2, 4, 600, 2400, 5000);
+    C.ctx.Lampa = C.w.Lampa = { Timeline: { view: () => ({ time: 2350, percent: 98, duration: 2400, updated: 9000 }) }, Utils: { hash: s => String(s) } };
+    p = M.plan(tv);
+    t('план: в Lampa серия досмотрена позже нашей записи — следующая', p.mode === 'next' && p.s === 2 && p.e === 5);
+    C.ctx.Lampa.Timeline.view = () => ({ time: 1800, percent: 75, duration: 2400, updated: 9000 });
+    p = M.plan(tv);
+    t('план: в Lampa место свежее — продолжить с него', p.mode === 'cont' && p.pos === 1800 && p.left === 600);
+    const meta = M._playMeta({ url: 'u2', quality: { '720p': 'u1', '1080p': { url: 'u2' }, 'Авто': 'u2' } }, { comp: { getChoice: () => ({ voice_name: 'HDRezka Studio' }) } });
+    t('откуда играет: качество — метка играющего адреса, озвучка — выбор плагина', meta.q === '1080p' && meta.voice === 'HDRezka Studio');
+}
+/* ---- задача 12: bssources.js — серию выбрал «Стрим»: заставка и «не вышло» — в «Все серии» ---- */
+{
+    const X = load('bssources.js', 'BSSources'), M = X.M;
+    const tv = { id: 31, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
+    t('источники: сериал без просмотра — без заставки (как раньше)', !M.veilWanted(tv));
+    X.w.BSStream = X.ctx.BSStream = { wantsEpisode: id => id === 31 };
+    t('источники: серию выбрал «Стрим» — заставка (экран плагина не виден)', M.veilWanted(tv) && M._streamEp(tv) && !M._streamEp({ id: 32 }));
+    t('источники: «не вышло» без заставки «Стрима» — не наше', M._streamFail('x') === false);
+    const info = M.sourcesInfo([]);
+    t('источники для экрана «Источник»: Z01 первым, Skaz — нужен вход', info[0].key === 'z01' && info.some(s => s.key === 'skaz' && s.skazLogin) && info.every(s => !s.loaded));
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

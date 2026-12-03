@@ -724,6 +724,95 @@ if (process.argv.includes('--card-gap-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+// «Стрим», карточка: кнопки не налезают друг на друга в фокусе (владелец 2026-12-03, фото с ТВ: кнопка в фокусе
+// увеличивалась, её рамка касалась соседней). Фильм, сериал без просмотра и начатый сериал (bs_resume): ОК-фокус по очереди
+// на каждую кнопку ряда и строку источника; видимый прямоугольник фокуса — с увеличением и рамкой (box-shadow наружу) —
+// до каждой соседней кнопки не меньше 8 px; рамка не меньше 4 px; ничто не обрезано (focusCheck). 1920×1080 и 1280×720.
+// Задача 12: у сериала главная кнопка «Смотреть 1 сезон, 1 серия» / «Продолжить N сезон, M серия», «Все серии», строка
+// источника под кнопками. --card-buttons-only
+const BTN_CASES = [
+    { title: 'Начало', id: 27205, method: 'movie', kind: 'фильм' },
+    { title: 'Агенты «Щ.И.Т.»', id: 1403, method: 'tv', kind: 'сериал, не смотрели', want: /^Смотреть\s*1 сезон, 1 серия$/ },
+    { title: 'Во все тяжкие', id: 1396, method: 'tv', kind: 'сериал, начат', want: /^Продолжить\s*2 сезон, 3 серия$/, chip: /^Z01 · LostFilm · 1080p/, left: /^Осталось 37 мин$/ }];
+const BTN_GAP = 8, BTN_RING = 4;
+async function streamCardButtons(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» кнопки карточки в фокусе ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamCardButtons_' + width] = [];
+    try {
+        await page.addInitScript(() => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_resume', JSON.stringify([{ card: { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20' }, mt: 'tv', s: 2, e: 3, pos: 600, dur: 2820, at: Date.now() - 60000, done: false, src: 'z01', voice: 'LostFilm', q: '1080p' }]));
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(3000);
+        for (const c of BTN_CASES) {
+            await page.evaluate(c => Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: c.method, card: { id: c.id, title: c.title, name: c.title, source: 'tmdb' }, source: 'tmdb' }), c);
+            const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'), null, { timeout: 20000 }).then(() => true, () => false);
+            await page.waitForTimeout(4000);   // кнопки плагинов и наша «Смотреть» приходят позже
+            if (!ok) { report.warnings.push(name + ': ' + c.title + ' — карточка не открылась (TMDB?) — не проверено'); await page.keyboard.press('Backspace'); await page.waitForTimeout(1500); continue; }
+            if (c.want) {
+                const lab = await page.evaluate(() => {
+                    const a = document.querySelector('.activity--active'), b = a.querySelector('.bs-sf-play'), box = a.querySelector('.bs-sf__play');
+                    const t = e => e && !e.classList.contains('hide') && e.offsetWidth ? e.textContent.replace(/\s+/g, ' ').trim() : '';
+                    return { play: t(b), chip: t(box && box.querySelector('.bs-sf__chip')), left: t(box && box.querySelector('.bs-sf__left')),
+                        watch: !!a.querySelector('.full-start-new__buttons > .bs-watch.selector'), eps: t(a.querySelector('.bs-sf-eps')) };
+                });
+                rep.push(Object.assign({ title: c.title, labels: true }, lab));
+                if (!c.want.test(lab.play)) fail(name + ': ' + c.title + ' (' + c.kind + ') — главная кнопка «' + lab.play + '»');
+                if (lab.eps !== 'Все серии') fail(name + ': ' + c.title + ' — вторая кнопка «' + lab.eps + '», нужна «Все серии»');
+                if (lab.watch) fail(name + ': ' + c.title + ' — у сериала осталась вторая «Смотреть» (bs-watch) в наборе пульта');
+                if (c.chip && !c.chip.test(lab.chip)) fail(name + ': ' + c.title + ' — строка источника «' + lab.chip + '»');
+                if (!c.chip && !/^Источник: подберём сам/.test(lab.chip)) fail(name + ': ' + c.title + ' — строка источника «' + lab.chip + '», нужна «Источник: подберём сам ▾»');
+                if (c.left && !c.left.test(lab.left)) fail(name + ': ' + c.title + ' — под кнопками «' + lab.left + '»');
+            }
+            const n = await page.evaluate(() => [...document.querySelectorAll('.activity--active .full-start-new__buttons .selector, .activity--active .bs-sf__play .selector')].filter(e => e.offsetWidth).length);
+            for (let i = 0; i < n; i++) {
+                await page.evaluate(i => {
+                    const a = document.querySelector('.activity--active'), st = a.querySelector('.full-start-new');
+                    const el = [...a.querySelectorAll('.full-start-new__buttons .selector, .bs-sf__play .selector')].filter(e => e.offsetWidth)[i];
+                    Lampa.Controller.collectionSet(st); Lampa.Controller.collectionFocus(el, st);
+                }, i);
+                await page.waitForTimeout(400);                                     // переход .15 с
+                const m = await page.evaluate(() => {
+                    const a = document.querySelector('.activity--active'), f = a.querySelector('.selector.focus');
+                    if (!f) return { none: true };
+                    const cs = getComputedStyle(f), pb = getComputedStyle(f, '::before');
+                    let ring = 0;
+                    // рамка — у самой кнопки или у её слоя фокуса ::before (видимого: opacity > 0)
+                    [cs.boxShadow, pb.content !== 'none' && parseFloat(pb.opacity) > 0.5 ? pb.boxShadow : ''].forEach(bs => (String(bs).match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g) || []).forEach(s => { const q = s.split(/px\s*/).map(parseFloat); ring = Math.max(ring, (q[3] || 0) + Math.max(Math.abs(q[0]), Math.abs(q[1]))); }));
+                    if (cs.outlineStyle !== 'none') ring = Math.max(ring, parseFloat(cs.outlineWidth) + Math.max(0, parseFloat(cs.outlineOffset) || 0));
+                    const b = f.getBoundingClientRect(), R = { l: b.left - ring, t: b.top - ring, r: b.right + ring, b: b.bottom + ring };
+                    const near = [...a.querySelectorAll('.full-start-new__buttons .selector, .bs-sf__play .selector')].filter(e => e !== f && e.offsetWidth).map(e => {
+                        const r = e.getBoundingClientRect(), dx = Math.max(r.left - R.r, R.l - r.right), dy = Math.max(r.top - R.b, R.t - r.bottom);
+                        return { t: (e.getAttribute('data-bs-title') || e.textContent || e.className).replace(/\s+/g, ' ').trim().slice(0, 24), gap: Math.round(Math.max(dx, dy) * 10) / 10 };
+                    });
+                    const min = near.reduce((x, y) => (!x || y.gap < x.gap ? y : x), null);
+                    return { el: (f.getAttribute('data-bs-title') || f.textContent || f.className).replace(/\s+/g, ' ').trim().slice(0, 30), ring: Math.round(ring * 10) / 10, scale: cs.transform, min };
+                });
+                const fc = await focusCheck(page);
+                rep.push(Object.assign({ title: c.title }, m, { issues: fc.issues }));
+                if (m.none) { fail(name + ': ' + c.title + ' — кнопка ' + i + ' не получила фокус'); continue; }
+                if (m.ring < BTN_RING) fail(name + ': ' + c.title + ' — «' + m.el + '»: рамка фокуса ' + m.ring + ' px (нужно ≥ ' + BTN_RING + ')');
+                if (m.min && m.min.gap < BTN_GAP) fail(name + ': ' + c.title + ' — «' + m.el + '» в фокусе: до «' + m.min.t + '» ' + m.min.gap + ' px (нужно ≥ ' + BTN_GAP + ')');
+                (fc.issues || []).filter(s => /обрезан/.test(s)).forEach(s => fail(name + ': ' + c.title + ' — «' + m.el + '»: ' + s));
+            }
+            if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'btns-' + c.id + '-' + width + '.png') });
+            await page.keyboard.press('Backspace'); await page.waitForTimeout(1500);
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--card-buttons-only')) {
+    for (const w of [1920, 1280]) { try { await streamCardButtons(w); } catch (e) { fail('«Стрим» кнопки карточки в фокусе ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 // «Стрим»: проверка тестировщика 2026-12-02 (21 замечание) — то, что видит человек с пультом. Новый человек, тема
 // увеличивает карточку (PLUGIN_SCALE), «Стрим» виден по bs_beta. Контраст текста — по снимку экрана (фон без текста).
 function decodePng(buf) {

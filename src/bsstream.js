@@ -48,7 +48,7 @@
  */
 var BSStream = (function () {
     var KEY_ACCENT = 'bs_stream_accent', CSS_ID = 'bs-stream-css', BILL = 'bs_stream_bill';
-    var C_SEARCH = 'bs_stream_search', C_EPS = 'bs_stream_episodes', NP = 'bs_stream_np';
+    var C_SEARCH = 'bs_stream_search', C_EPS = 'bs_stream_episodes', C_SRC = 'bs_stream_source', NP = 'bs_stream_np';
     var ACCENTS = { red: 'Красный', amber: 'Янтарный', mint: 'Мятный', blue: 'Синий' };
     var ACCENT_HEX = { red: '#D93A3A', amber: '#F2A93B', mint: '#5BC8AF', blue: '#7AA7FF' };
     var IMG_DELAY = 300, NET_MS = 6000;
@@ -161,6 +161,9 @@ var BSStream = (function () {
             S.fullFollow = function (e) { onFull(e); };
             Lampa.Listener.follow('activity', S.follow);
             Lampa.Listener.follow('full', S.fullFollow);
+            // «Смотреть» Sunic Apps (bsmenu.js) встала позже нашей кнопки сериала — убрать её из набора пульта
+            S.watchFollow = function (e) { if (e && e.type === 'add' && e.body && e.body.hasClass('bs-sf--tv')) { step('карточка: серия', function () { hideWatch(e.body); }); setTimeout(function () { step('карточка: серия', function () { hideWatch(e.body); }); }, 0); } };
+            Lampa.Listener.follow('bs_watch', S.watchFollow);
             S.toggleFollow = function (e) { step('пульт', function () { onToggle(e); }); };
             Lampa.Controller.listener.follow('toggle', S.toggleFollow);
             if (Lampa.Storage && Lampa.Storage.listener && fn(Lampa.Storage.listener, 'follow')) {
@@ -210,6 +213,7 @@ var BSStream = (function () {
         var L = window.Lampa;
         try { if (S.follow) L.Listener.remove('activity', S.follow); } catch (e) {}
         try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
+        try { if (S.watchFollow) L.Listener.remove('bs_watch', S.watchFollow); } catch (e) {}
         try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
         try { if (S.menuFollow) L.Listener.remove('menu', S.menuFollow); } catch (e) {}
         try { if (S.setFollow) L.Settings.listener.remove('open', S.setFollow); } catch (e) {}
@@ -217,7 +221,7 @@ var BSStream = (function () {
         try { if (S.toggleFollow) L.Controller.listener.remove('toggle', S.toggleFollow); } catch (e) {}
         try { if (S.storeFollow) L.Storage.listener.remove('change', S.storeFollow); } catch (e) {}
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
-        S.follow = S.fullFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
+        S.follow = S.fullFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
         S.apps = false;
         clearTimeout(S.railT);
         clearTimeout(S.stuckT);
@@ -267,6 +271,9 @@ var BSStream = (function () {
         like: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3v3h5c1 0 2 1 2 2l-2 7c0 1-1 2-2 2H7"/></svg>',
         film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>',
         eps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+        // вид B: значок в кружке — «Смотреть»/«Продолжить» и «Все серии» сериала
+        cplay: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M10 8l6 4-6 4z" fill="currentColor"/></svg>',
+        ceps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M8 8.5h8M8 12h8M8 15.5h8"/></svg>',
         clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
         mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>'
     };
@@ -533,6 +540,7 @@ var BSStream = (function () {
         if (e.type === 'start') {
             step('серия', function () { episodeLeft(o); });
             if (c === 'full') step('карточка', function () { refull(o); });
+            if (c === 'full') step('карточка: серия', function () { playRefresh(o); });
             // «Мой список» с полосы и «Продолжить просмотр» (bsstyle.js) — сетка Lampa в виде «Стрима»
             var cont = c === 'bs_continue', list = cont || (c === 'favorite' && o.type === 'book' && !!o.bs_stream), cat = c === 'category' || c === 'category_full' || c === 'actor';
             var page = list || cat ? '' : pageKind(c);                // прочие экраны (2.4.19): источники, закладки, история…
@@ -1940,6 +1948,11 @@ var BSStream = (function () {
     function stuck() {
         try { var en = fn(Lampa.Controller, 'enabled') ? Lampa.Controller.enabled() : null; return !!en && en.name === 'full_descr'; } catch (x) { return false; }
     }
+    /** Вернулись на карточку сериала (из плеера, «Все серии») — главная кнопка по новому плану. */
+    function playRefresh(o) {
+        var r = o && o.activity && fn(o.activity, 'render') ? $(o.activity.render()) : null, b = r ? r.find('.bs-sf-play')[0] : null;
+        if (b && b.bsMovie) playUpdate(r, b.bsMovie);
+    }
     /** Карточка, с которой сняли раскладку (выключали «Стрим»), снова на экране — оформить заново. */
     function refull(o) {
         try {
@@ -1996,8 +2009,9 @@ var BSStream = (function () {
             return $(b);
         };
         if (body.find('.view--trailer').length) add('bs-sf-trailer', 'Трейлер', 'film', function () { press(body.find('.view--trailer').first()); }, false, true);
-        if (isTv(m) && Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(C_EPS)) add('bs-sf-eps', 'Эпизоды', 'eps', function () {
-            Lampa.Activity.push({ url: '', title: m.name || m.title || 'Эпизоды', component: C_EPS, card: m, page: 1 });
+        if (isTv(m)) step('карточка: серия', function () { seriesButtons(e, m, cont, add); });
+        if (isTv(m) && Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(C_EPS)) add('bs-sf-eps', 'Все серии', 'ceps', function () {
+            Lampa.Activity.push({ url: '', title: m.name || m.title || 'Все серии', component: C_EPS, card: m, page: 1 });
         }, false, true);
         // «Подробнее», «Реакции», «Подписаться» — в меню «⋯» (владелец 2026-12-03: на карточке только «Избранное»,
         // «Нравится» и «⋯» — компактнее); пункты добавляет optionsMenu, когда ядро собирает меню
@@ -2007,6 +2021,164 @@ var BSStream = (function () {
             if (like) mark(like);
         }
         function mark(b) { var on = false; try { on = !!Lampa.Favorite.check(m).like; } catch (x) {} b.toggleClass('bs-sf-btn--on', on); }
+    }
+
+    /* ---------- сериал на карточке: «Смотреть 1 сезон, 1 серия» / «Продолжить N сезон, M серия» / «Следующая» ----------
+     * Задача 12 (владелец 2026-12-03, макеты watch-new / watch-cont): старый экран источников Lampa — только в настройках.
+     * Главная кнопка сериала включает серию сама: что включить — BSContinue.plan (наша память bs_resume и таймлайн
+     * Lampa); через какой источник — выбранный на экране «Источник» или тот, где смотрели (bs_resume.src), иначе первый
+     * по правилу 22 (BSSources.playOn: поиск по источникам под заставкой). Серию плагину передаёт episodeSeed (память
+     * сезона + lampac_continue_episode), экран плагина под заставкой не виден; не включилось нигде — «Все серии» и
+     * короткое уведомление (playFailed), не старый экран. «Смотреть» Sunic Apps (bsmenu.js, .bs-watch) у сериала
+     * спрятана: её место — наша кнопка. */
+    function planOf(m) {
+        var p = null;
+        try { if (window.BSContinue && fn(BSContinue, 'plan')) p = BSContinue.plan(m); } catch (x) { log('серия:', x && x.message); }
+        return p || { mode: 'new', s: 1, e: 1 };
+    }
+    function seLabel(s, e) { return s + ' сезон, ' + e + ' серия'; }
+    /** Имя источника по ключу bssources.js: 'z01' → «Z01», 'x:Своё' → «Своё». */
+    function srcName(key) {
+        key = String(key || '');
+        if (!key) return '';
+        if (key.indexOf('x:') === 0) return key.slice(2);
+        try { if (window.BSSources && fn(BSSources, 'nameOf')) return BSSources.nameOf(key); } catch (x) {}
+        return key;
+    }
+    /** Строка источника под кнопками: «Z01 · LostFilm · 1080p ▾» — только то, что знаем; ничего — «подберём сам». */
+    function chipText(p, key) {
+        var src = key || p.src || '', parts = [srcName(src)];
+        if (src && src === p.src) parts.push(p.voice || '', p.q || '');
+        parts = parts.filter(Boolean);
+        return (parts.length ? parts.join(' · ') : 'Источник: подберём сам') + ' ▾';
+    }
+    function leftText(sec) {
+        var m = Math.max(1, Math.round(sec / 60));
+        return 'Осталось ' + (m >= 60 ? Math.floor(m / 60) + ' ч ' + (m % 60 < 10 ? '0' : '') + (m % 60) + ' мин' : m + ' мин');
+    }
+    /** Кнопка и строки под ней — по текущему плану (и после возврата из плеера). */
+    function playUpdate(body, m) {
+        var b = body.find('.bs-sf-play').first(), box = body.find('.bs-sf__play').first();
+        if (!b.length) return;
+        var p = planOf(m), key = titleSrc(m, p);
+        b[0].bsPlan = p;
+        b.find('.bs-sf-play__t').text(p.mode === 'cont' ? 'Продолжить' : p.mode === 'next' ? 'Следующая:' : 'Смотреть');
+        b.find('.bs-sf-play__s').text(seLabel(p.s, p.e));
+        b.attr('data-bs-title', $.trim(b.text()));
+        if (!box.length) return;
+        var bar = box.find('.bs-sf__bar'), left = box.find('.bs-sf__left');
+        var show = p.mode === 'cont' && p.dur > 0 && p.pct > 0;
+        bar.toggleClass('hide', !show).find('div').css('width', (show ? p.pct : 0) + '%');
+        left.toggleClass('hide', !show).text(show ? leftText(p.left) : '');
+        box.find('.bs-sf__chip').text(chipText(p, key));
+    }
+    /* Источник, выбранный человеком для сериала (экран «Источник»): bs_stream_src {t<id>: {k, at}}, до SRC_MAX. Главнее
+     * последнего просмотра (bs_resume.src), если выбран позже него. */
+    var SRC_KEY = 'bs_stream_src', SRC_MAX = 100;
+    function srcMap() {
+        var v = null;
+        try { v = JSON.parse(lsGet(SRC_KEY) || 'null'); } catch (x) {}
+        return v && typeof v === 'object' && !isArr(v) ? v : {};
+    }
+    function srcRemember(m, key) {
+        var map = srcMap(), out = {};
+        map[kid(m)] = { k: String(key || ''), at: Date.now() };
+        Object.keys(map).sort(function (a, b) { return (map[b].at || 0) - (map[a].at || 0); }).slice(0, SRC_MAX).forEach(function (k) { out[k] = map[k]; });
+        lsSet(SRC_KEY, JSON.stringify(out));
+    }
+    function titleSrc(m, p) {
+        var c = srcMap()[kid(m)];
+        if (c && c.k && (!p || !p.src || !(p.at > 0) || c.at >= p.at)) return c.k;
+        return (p && p.src) || '';
+    }
+    /** Включить серию s/e через источник key (пусто — по правилу 22). Кнопки плагинов ещё не пришли — ждём до 3 с. */
+    function seriesGo(body, m, s, e, key) {
+        episodeWant(m, s, e);
+        var tries = 0;
+        (function go() {
+            var ok = false;
+            try { ok = !!(window.BSSources && fn(BSSources, 'playOn') && BSSources.playOn(body, m, key)); } catch (x) { log('смотреть:', x && x.message); }
+            if (ok) return;
+            if (++tries < 12 && onScreen(body)) return setTimeout(go, 250);
+            playFailed(m, 'Источники не загрузились — выберите серию позже');
+        })();
+    }
+    /** ОК на главной кнопке сериала: серия, выбранная в «Все серии» / «Источник» (S.ep.chosen, свежая), иначе план. */
+    function seriesPlay(body, m) {
+        var w = S.ep;
+        if (w && w.id == m.id && w.chosen && Date.now() - w.at < 20000) {
+            w.chosen = false;
+            return seriesGo(body, m, w.s, w.e, w.src || titleSrc(m, planOf(m)));
+        }
+        var p = planOf(m);
+        seriesGo(body, m, p.s, p.e, titleSrc(m, p));
+    }
+    /** Серия для «Стрима» ждёт своего экрана источника (bssources.js: заставка, а «не вышло» — в «Все серии»). */
+    function wantsEpisode(id) {
+        var w = S.ep;
+        return !!(S.on && w && id && w.id == id && Date.now() <= w.until);
+    }
+    /** Не вышло включить серию: закрыть экраны источников до карточки и открыть «Все серии» с уведомлением. */
+    function playFailed(m, t) {
+        S.ep = null;
+        var tries = 0, said = false, say = function () { if (said) return; said = true; try { Lampa.Noty.show(t); } catch (x) {} };
+        (function go() {
+            if (++tries > 25) return say();
+            setTimeout(function () {
+                var a = null;
+                try { a = Lampa.Activity.active(); } catch (x) { return say(); }
+                try { if (Lampa.Player.opened()) { Lampa.Player.close(); return go(); } } catch (x) {}
+                if (a && (a.component === C_EPS || a.component === C_SRC)) return say();
+                if (a && a.component === 'full' && idOf(a) == m.id) {
+                    try { Lampa.Activity.push({ url: '', title: m.name || m.title || 'Все серии', component: C_EPS, card: m, page: 1 }); } catch (x) { log('все серии:', x && x.message); }
+                    return say();
+                }
+                var own = '';
+                try { own = window.BSSources && fn(BSSources, '_compOwner') ? BSSources._compOwner(a && a.component) : ''; } catch (x) {}
+                if (a && (own || pageKind(a.component) === 'src')) { try { Lampa.Activity.backward(); } catch (x) {} return go(); }
+                say();                                                      // человек ушёл с карточки сам — только уведомление
+            }, 300);
+        })();
+    }
+    /** «Смотреть» Sunic Apps (bsmenu.js) у сериала спрятана: не в наборе пульта; фокус был на ней — на нашу. */
+    function hideWatch(body) {
+        var w = body.find('.full-start-new__buttons > .bs-watch'), our = body.find('.bs-sf-play')[0];
+        if (!w.length || !our) return;
+        var had = w.hasClass('focus');
+        w.removeClass('selector focus');
+        if (!had) return;
+        var st = body.find('.full-start-new').first();
+        try { Lampa.Controller.collectionSet(st.length ? st : body); Lampa.Controller.collectionFocus(our, st.length ? st : body); } catch (x) {}
+    }
+    function seriesButtons(e, m, cont, add) {
+        var body = e.body;
+        var b = add('bs-sf-play', 'Смотреть', 'cplay', function () { seriesPlay(body, m); }, false, false);
+        if (b) {
+            b.find('span').remove();
+            span(b[0], 'Смотреть', 'bs-sf-play__t');
+            span(b[0], '', 'bs-sf-play__s');
+            b[0].bsMovie = m;
+        }
+        if (!body.find('.bs-sf__play').length) {
+            var box = div('bs-sf__play'), bar = div('bs-sf__bar hide', box);
+            div('', bar);
+            div('bs-sf__left hide', box);
+            var chip = div('bs-sf__chip selector', box);
+            $(chip).on('hover:enter', function () { cont[0].bsPressed = null; sourceOpen(e, m); });
+            cont[0].parentNode.insertBefore(box, cont[0].nextSibling);
+        }
+        playUpdate(body, m);
+        hideWatch(body);
+        // фокуса на кнопках нет (карточка только открылась) — на главную кнопку
+        if (b && onScreen(body) && !body.find('.full-start-new .focus').length) {
+            var st = body.find('.full-start-new').first();
+            try { if (e.link && e.link.items && e.link.items[0]) e.link.items[0].last = b[0]; } catch (x) {}
+            try { Lampa.Controller.collectionSet(st); Lampa.Controller.collectionFocus(b[0], st); } catch (x) {}
+        }
+    }
+    /** Строка источника: экран «Источник» (до него — «Источник и озвучка» ядра). */
+    function sourceOpen(e, m) {
+        press(e.body.find('.button--play').first());
     }
 
     /* ---------- «Подробнее» (ⓘ на карточке): всё лишнее с карточки — в окно по кнопке ----------
@@ -2189,7 +2361,9 @@ var BSStream = (function () {
      * создаётся (событие ядра 'activity' init) — до первого запроса списка. Источник без памяти сезона — экран как
      * обычно, серию выбирает человек. Ушли с карточки и её источников или прошло 90 с — больше не навязываем. */
     var EP_MS = 90000;
-    function episodeWant(c, s, e) { S.ep = { id: c.id, s: s, e: e, until: Date.now() + EP_MS }; }
+    /** chosen — серию выбрал человек («Все серии», «Источник»): главная кнопка карточки включит её, а не свой план;
+     *  src — источник, выбранный на экране «Источник». */
+    function episodeWant(c, s, e, chosen, src) { S.ep = { id: c.id, s: s, e: e, until: Date.now() + EP_MS, at: Date.now(), chosen: !!chosen, src: src || '' }; }
     function idOf(o) { return o && ((o.movie && o.movie.id) || (o.card && o.card.id) || (o.component === 'full' && o.id)); }
     /** Человек всё ещё на карточке этого сериала или его источниках (поиск источника бывает дольше 90 с) — срок продлеваем. */
     function episodeAlive(w) {
@@ -2334,7 +2508,7 @@ var BSStream = (function () {
         function play(sn, en) {
             var B = S2(), id = card.id, all = [], prev = null, watchFor = fn(B, '_watchFor');
             if (!id) return;
-            episodeWant(card, sn, en);
+            episodeWant(card, sn, en, true);
             try { all = fn(Lampa.Activity, 'all') ? Lampa.Activity.all() || [] : []; } catch (x) {}
             prev = all.length > 1 ? all[all.length - 2] : null;
             if (!prev || prev.component !== 'full' || ((prev.card && prev.card.id) || prev.id) != id) {
@@ -3529,15 +3703,39 @@ var BSStream = (function () {
             // «Реакции» и «Подписаться» — в меню «⋯» (optionsMenu); на карточке только «Избранное», «Нравится», «⋯»
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--reaction,body.bs-stream .bs-sf .full-start-new__buttons>.button--subscribe{display:none!important}',
             // кнопки как в макете: 52 px при 1280×720 (3,4em от размера Lampa: ширина экрана / 84)
-            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.95em;padding:0 1.05em;margin:0 .45em .6em 0;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.15em;box-shadow:none;text-shadow:none;box-sizing:border-box;' + tr('transition', 'transform .15s') + '}',
+            'body.bs-stream .bs-sf .full-start__button,.bs-sf-btn{' + row + ';height:2.95em;padding:0 1.05em;margin:0 .85em .85em 0;border-radius:.2em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.15em;box-shadow:none;text-shadow:none;box-sizing:border-box;position:relative;z-index:0}',
             '.bs-sf-btn svg{width:1.3em;height:1.3em}',
             '.bs-sf-btn span{margin-left:.55em}',
-            'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{background:#fff;color:#000;font-weight:800}',
-            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus{background:#fff;color:#000;box-shadow:0 0 0 .14em #000,0 0 0 .3em #fff;' + tr('transform', 'scale(1.05)') + '}',
+            // вид B (владелец 2026-12-03, _docs/mockups/style-B.png): все кнопки ряда серые прямоугольники, белые — только в фокусе
+            'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{font-weight:800}',
+            // фокус без увеличения (владелец 2026-12-03, фото с ТВ: увеличенная кнопка с рамкой налезала на соседнюю): заливка и
+            // рамка .3em наружу (≥ 4 px при 1280); отступ между кнопками .85em — больше рамки на 8 px и при 1280, и при 1920
+            // (проверка browser-smoke --card-buttons-only)
+            // плавно (владелец 2026-12-03): белая заливка и рамка — слой ::before, появляется прозрачностью за .15 с (правило 25:
+            // анимируем только opacity; цвет подписи меняется сразу — переход цвета правило 25 не разрешает). Слабый ТВ (bs-stream-lite) — без переходов
+            'body.bs-stream .bs-sf .full-start__button:before,.bs-sf-btn:before,.bs-sf__chip:before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;' +
+                'background:#fff;box-shadow:0 0 0 .14em #000,0 0 0 .3em #fff;opacity:0;' + tr('transition', 'opacity .15s ease-out') + '}',
+            'body.bs-stream .bs-sf .full-start__button.focus,.bs-sf-btn.focus,.bs-sf__chip.focus{color:#000}',
+            'body.bs-stream .bs-sf .full-start__button.focus:before,.bs-sf-btn.focus:before,.bs-sf__chip.focus:before{opacity:1}',
+            'body.bs-stream-lite .bs-sf .full-start__button:before,body.bs-stream-lite .bs-sf-btn:before,body.bs-stream-lite .bs-sf__chip:before{' + tr('transition', 'none') + '}',
+            // сериал (задача 12): главная кнопка «Смотреть / Продолжить · N сезон, M серия»; «Смотреть» Sunic Apps и «Источник и
+            // озвучка» ядра спрятаны — их место заняли наша кнопка и строка источника под кнопками
+            'body.bs-stream .bs-sf.bs-sf--tv .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf.bs-sf--tv .full-start-new__buttons>.button--play{display:none!important}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play{-webkit-box-ordinal-group:1;-webkit-order:0;order:0;font-weight:800}',
+            '.bs-sf-play svg,.bs-sf-eps svg{width:1.45em;height:1.45em}',
+            '.bs-sf-play__t{margin-left:.55em;white-space:nowrap}',
+            '.bs-sf-play__s{margin-left:.6em;font-weight:400;color:#D2D2D2;white-space:nowrap}',
+            '.bs-sf-play.focus .bs-sf-play__s{color:#4D4D4D}',
+            '.bs-sf__play{margin-top:.1em}',
+            '.bs-sf__bar{width:22em;max-width:100%;height:.28em;border-radius:.14em;background:rgba(255,255,255,.3);overflow:hidden;margin-bottom:.6em}',
+            '.bs-sf__bar>div{height:100%;background:' + A + '}',
+            '.bs-sf__left{color:#D2D2D2;font-size:1.15em;margin-bottom:.6em}',
+            '.bs-sf__chip{position:relative;z-index:0;display:inline-block;font-size:1.15em;line-height:1;padding:.6em 1.1em;border:.08em solid rgba(255,255,255,.55);border-radius:.2em;color:#fff;text-shadow:none;margin-bottom:.6em}',
+            '.bs-sf__chip.focus{border-color:#fff}',
             'body.bs-stream .bs-sf .full-start__button.button--play>span{display:none}',
             'body.bs-stream .bs-sf .full-start__button.button--play:after{content:"Источник и озвучка";margin-left:.55em}',
             'body.bs-stream .bs-sf .full-start__button.button--book>span,body.bs-stream .bs-sf .full-start__button.button--reaction>span,body.bs-stream .bs-sf .full-start__button.button--subscribe>span{display:none}',
-            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:50%;border:.12em solid #B3B3B3;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
+            'body.bs-stream .bs-sf .full-start__button.button--book,body.bs-stream .bs-sf .full-start__button.button--reaction,body.bs-stream .bs-sf .full-start__button.button--options,body.bs-stream .bs-sf .full-start__button.button--subscribe,.bs-sf-btn--round{width:2.95em;padding:0;border-radius:.2em;border:0;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
             // главная кнопка всегда с подписью «Смотреть» (Lampa прячет подписи кнопок без фокуса — оставался один значок Z / Skaz)
             // («Смотреть» Sunic Apps — bs-watch; кнопку, которую человек закрепил первой в Lampa — button--priority без bs-watch,
             // например «Торренты», — не переименовываем: её подпись видна всегда)
@@ -3585,8 +3783,9 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start__button svg,.bs-sf-btn svg{color:inherit}',
             // жёстко заданные цвета значков плагинов (fill/stroke в разметке): тёмный на тёмной плашке и белый на белой не видны —
             // перекрашиваем только такие значения (цветные логотипы и главную кнопку не трогаем)
-            hard(HARD_DARK, ':not(.focus):not(.bs-watch):not(.button--priority)', '#fff'),
-            hard(HARD_LIGHT, '.focus:not(.bs-watch):not(.button--priority)', '#000'),
+            // (вид B: главная кнопка без фокуса тоже серая — правило и для неё)
+            hard(HARD_DARK, ':not(.focus)', '#fff'),
+            hard(HARD_LIGHT, '.focus', '#000'),
             // включено («Избранное», «Нравится»): значок закрашен, у «Нравится» ещё и точка цвета акцента — и без фокуса, и в фокусе
             '.bs-sf-btn--on{position:relative}',
             '.bs-sf-btn--on svg path{fill:currentColor}',
@@ -3849,6 +4048,7 @@ var BSStream = (function () {
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, kindOf: svcKindOf, pick: svcPick },
+        wantsEpisode: wantsEpisode, playFailed: playFailed, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();
