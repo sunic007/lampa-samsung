@@ -98,6 +98,7 @@ var BSStream = (function () {
         return m ? (+m[3]) + ' ' + MONTHS[+m[2] - 1] : '';
     }
     function today() { var d = new Date(), m = d.getMonth() + 1, dd = d.getDate(); return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd; }
+    function dayShift(n) { var d = new Date(Date.now() + n * 86400000), m = d.getMonth() + 1, dd = d.getDate(); return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd; }
     function daysFrom(s) { var t = Date.parse(String(s || '').slice(0, 10)); return isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000); }
 
     var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_chrono: 1 };   // экраны без шапки Lampa (как у Netflix); bs_chrono — «Хронология»
@@ -184,6 +185,7 @@ var BSStream = (function () {
             bodyClass('bs-stream-lite', lite());
             S.on = true;
             registerAll();
+            try { svcMigrate(); } catch (e) { log('сервисы: перенос', e && e.message); }
             homeMain();
             rail();
             if (window.appready) ready();
@@ -266,17 +268,15 @@ var BSStream = (function () {
         film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>',
         eps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
         clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
-        mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
-        // «Турецкие сериалы» на полосе: просто телевизор — без флагов и символов (в меню Lampa у пункта свой значок, bsmenu.js)
-        turk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 3l4 4 4-4"/></svg>'
+        mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>'
     };
     // порядок полосы: [data-action, свой пункт: название, значок, действие]; без названия, но со значком — пункт другого
-    // модуля со своим значком на полосе (bs_turk — «Турецкие сериалы» из bsmenu.js, владелец 2026-12-02: сразу после
-    // «Сериалов»; пункт выключен в «Sunic Apps → Интерфейс» — его нет в меню, нет и на полосе)
+    // модуля со своим значком на полосе. «Турецкие сериалы» (bs_turk, bsmenu.js) на полосе больше нет (владелец 2026-12-03):
+    // они — подборка в «Мои сервисы» (вкладка главной); в меню «Как в Lampa» пункт остаётся, его настройка — в «Интерфейс»
     var RAIL = [
         ['bs_stream_apps', 'Sunic Apps', 'apps', function () { openApps(); }],
         ['bs_stream_search', T.search, 'search', function () { openSearch(); }],
-        ['main'], ['tv'], ['bs_turk', '', 'turk'], ['movie'],
+        ['main'], ['tv'], ['movie'],
         ['bs_stream_np', T.np, 'np', function () { openNp(); }],
         ['bs_stream_list', T.list, 'list', function () { openList(); }],
         ['bs_stream_cont', T.cont, 'cont', function () { openCont(); }],
@@ -430,7 +430,7 @@ var BSStream = (function () {
             else if (o.component === 'favorite' && o.type === 'book') a = 'bs_stream_list';
             else if (o.component === 'bs_continue') a = 'bs_stream_cont';
             else if (o.component === C_SEARCH) a = 'bs_stream_search';
-            else if (o.component === 'bs_turk' || o.component === 'bs_turk_grid') a = 'bs_turk';
+            else if (o.component === 'bs_turk' || o.component === 'bs_turk_grid') a = 'main';   // раздел открывают с вкладки главной
         }
         try { $('.menu .bs-sn--on').removeClass('bs-sn--on'); if (a) $('.menu .menu__item[data-action="' + a + '"]').addClass('bs-sn--on'); } catch (e) {}
     }
@@ -900,8 +900,33 @@ var BSStream = (function () {
         { id: 'kion', name: 'KION', tile: '#5A0A3A', color: '#FF4F9A', net: '4085', prov: 0, region: 'RU' }
     ];
     var SVC_ROWS = ['top', 'pop', 'new', 'rated'];
+    /* «Подборки» в том же окне «Мои сервисы» (владелец 2026-12-03: не плодить пункты меню вроде «Турецких сериалов») —
+     * отмечаются и становятся вкладкой главной так же, как сервисы. coll — подборка: свои ряды (rows), запросы (svcCollPath),
+     * виды (kinds), подпись афиши (tagName). Запросы проверены живыми запросами TMDB 2026-12-03 (непустые). */
+    var COLLS = [
+        { id: 'tr', name: 'Турецкие сериалы', tab: 'Турецкие', tile: '#E30A17', color: '#FF4A55', coll: true, kinds: ['tv'], tagName: 'ТУРЕЦКИЙ СЕРИАЛ',
+            rows: ['pop', 'new', 'air', 'rated'], titles: { pop: 'Популярные', 'new': 'Новые серии на этой неделе', air: 'Сейчас выходят', rated: 'Высокий рейтинг' } },
+        { id: 'dorama', name: 'Дорамы', tile: '#00807E', color: '#2FD3CF', coll: true, kinds: ['tv'], tagName: 'ДОРАМА',
+            rows: ['pop', 'new', 'rated'], titles: { pop: 'Популярные дорамы', 'new': 'Новые дорамы', rated: 'Высокий рейтинг' } },
+        { id: 'anime', name: 'Аниме', tile: '#C2306F', color: '#FF5FA2', coll: true, kinds: ['tv', 'movie'], tagName: 'АНИМЕ',
+            rows: ['pop', 'new', 'rated'], titles: { pop: 'Популярное аниме', 'new': 'Новое аниме', rated: 'Высокий рейтинг' } }
+    ];
+    var ALL_SVC = SERVICES.concat(COLLS), SVC_MIG = 'bs_svc_mig1';
 
-    function svcById(id) { for (var i = 0; i < SERVICES.length; i++) if (SERVICES[i].id === id) return SERVICES[i]; return null; }
+    function svcById(id) { for (var i = 0; i < ALL_SVC.length; i++) if (ALL_SVC[i].id === id) return ALL_SVC[i]; return null; }
+    function svcRowsOf(s) { return s && s.rows ? s.rows : SVC_ROWS; }
+    /** Один раз (bs_svc_mig1): у кого «Турецкие сериалы» были на полосе «Стрима» и кто ими пользовался (менял настройку пункта,
+     *  открывал сетку раздела или начинал турецкий сериал) — «Турецкие сериалы» в мои сервисы. Новым — Netflix, Кинопоиск, Okko. */
+    function svcMigrate() {
+        if (lsGet(SVC_MIG)) return;
+        lsSet(SVC_MIG, '1');
+        if (lsGet('bs_menu_turk') === 'false') return;
+        var used = lsGet('bs_menu_turk') === 'true' || !!lsGet('bs_turk_filter');
+        if (!used) { try { used = !!(window.BSTurk && fn(BSTurk, '_contCards') && BSTurk._contCards().length); } catch (e) { used = false; } }
+        if (!used) return;
+        var mine = svcMine();
+        if (mine.indexOf('tr') < 0) { mine.push('tr'); svcSave(mine); }
+    }
     /** Мои сервисы (порядок — порядок отметок); пусто или испорчено — по умолчанию Netflix, Кинопоиск, Okko. */
     function svcMine() {
         var out = [], a = null;
@@ -925,11 +950,31 @@ var BSStream = (function () {
     }
     /** Запомненная вкладка: 'all' или id сервиса из моих. */
     function svcTab() { var t = lsGet(SVC_TAB); return t && t !== 'all' && svcMine().indexOf(t) >= 0 ? t : 'all'; }
-    function svcKinds(s) { return s && s.prov ? ['tv', 'movie'] : ['tv']; }
+    function svcKinds(s) { return s && s.kinds ? s.kinds : s && s.prov ? ['tv', 'movie'] : ['tv']; }
     function svcKindOf(s, k) { var ks = svcKinds(s); return ks.indexOf(k) >= 0 ? k : ks[0]; }
+    /** Запрос подборки. Турецкие — запросы и фильтр bsturk.js (BSTurk._query: язык tr, без ток-шоу, реалити, новостей и
+     *  мультфильмов, от 5 оценок); нет bsturk.js — такой же запрос здесь. Дорамы — ko|zh|ja|th без мультфильмов и шоу;
+     *  аниме — жанр 16 + язык ja (сериалы и фильмы). */
+    function svcCollPath(s, kind, row, d) {
+        var tv = kind === 'tv', date = tv ? 'first_air_date' : 'primary_release_date', K = window.BSTurk;
+        if (s.id === 'tr') {
+            var q = row === 'new' ? { airFrom: d(-7), airTo: d(0) } : row === 'air' ? { status: 'on', airFrom: d(-45) } : row === 'rated' ? { sort: 'top' } : {};
+            if (K && fn(K, '_query')) return K._query(q, d(0));
+            var p = 'discover/tv?with_original_language=tr&without_genres=16,10763,10764,10767&sort_by=' + (row === 'rated' ? 'vote_average.desc' : 'popularity.desc');
+            if (q.airFrom) p += '&air_date.gte=' + q.airFrom + (q.airTo ? '&air_date.lte=' + q.airTo : '');
+            if (q.status) p += '&with_status=0';
+            return p + '&vote_count.gte=' + (row === 'rated' ? 50 : 5);
+        }
+        var b = 'discover/' + (tv ? 'tv' : 'movie') + '?include_adult=false&' + (s.id === 'dorama' ?
+            'with_original_language=ko%7Czh%7Cja%7Cth&without_genres=16,10763,10764,10767' : 'with_genres=16&with_original_language=ja');
+        if (row === 'new') return b + '&sort_by=popularity.desc&' + date + '.gte=' + d(-365) + '&' + date + '.lte=' + d(0);
+        if (row === 'rated') return b + '&sort_by=vote_average.desc&vote_count.gte=' + (tv ? 200 : 300);
+        return b + '&sort_by=popularity.desc';
+    }
     /** Запрос TMDB discover для ряда сервиса (без api_key / language — их добавляет svcRow). */
     function svcPath(s, kind, row) {
         var tv = kind === 'tv', ru = s.region === 'RU', B = S2(), d = function (n) { return B && fn(B, '_day') ? B._day(n) : today(); };
+        if (s.coll) return svcCollPath(s, kind, row, function (n) { return B && fn(B, '_day') ? B._day(n) : n ? dayShift(n) : today(); });
         var date = tv ? 'first_air_date' : 'primary_release_date';
         var p = 'discover/' + (tv ? 'tv' : 'movie') + '?include_adult=false&' + (tv ? 'with_networks=' + s.net :
             'with_watch_providers=' + s.prov + '&watch_region=' + s.region + '&with_watch_monetization_types=flatrate');
@@ -940,8 +985,14 @@ var BSStream = (function () {
     }
     function svcTitle(s, kind, row) {
         var tv = kind === 'tv';
+        if (s.titles && s.titles[row]) return s.titles[row];
         if (row === 'top') return 'Топ-10 ' + (tv ? 'сериалов ' : 'фильмов ') + s.name + ' сегодня';
         return (row === 'pop' ? 'Популярное на ' : row === 'new' ? 'Новое на ' : 'Высокий рейтинг на ') + s.name;
+    }
+    function turkKeep(x) {
+        var K = window.BSTurk;
+        if (K && fn(K, '_keep')) return K._keep(x);
+        return !!(x && x.poster_path);
     }
     /** Ряд сервиса: из памяти (один раз за запуск) или TMDB. cb — ровно один раз, копии карточек (ядро пишет в них params). */
     function svcRow(s, kind, row, cb) {
@@ -965,6 +1016,7 @@ var BSStream = (function () {
                 for (var i = 0; i < res.length; i++) {
                     var x = res[i];
                     if (!x || have[x.id]) continue;
+                    if (s.id === 'tr' && !turkKeep(x)) continue;   // как в разделе: турецкие, с обложкой, без шоу и мультфильмов
                     if (kind === 'tv' && x.name && !x.media_type) x.media_type = 'tv';
                     var c = B && fn(B, '_slim') ? B._slim(x) : x;
                     if (!c) continue;
@@ -984,11 +1036,13 @@ var BSStream = (function () {
             main: function (params, oncomplete, onerror) {
                 var s = svcById(params && params.bs_svc), kind = svcKindOf(s, params && params.bs_svc_kind);
                 if (!s) { onerror(); return function () {}; }
-                var parts = SVC_ROWS.map(function (row) {
+                var parts = svcRowsOf(s).map(function (row) {
                     return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'top' ? 'top' : '' }); }); };
                 });
+                // «Турецкие сериалы»: после первого ряда — «Фильтры и поиск» (полный раздел bsturk.js с годом, жанром, статусом и поиск)
+                if (s.id === 'tr' && turkTools()) parts.splice(1, 0, function (call) { call(turkTools()); });
                 if (Lampa.Api && fn(Lampa.Api, 'partNext')) {
-                    var load = function (ok, err) { Lampa.Api.partNext(parts, 4, ok, err); };
+                    var load = function (ok, err) { Lampa.Api.partNext(parts, parts.length, ok, err); };
                     load(oncomplete, onerror);
                     return load;
                 }
@@ -998,12 +1052,26 @@ var BSStream = (function () {
             }
         };
     }
+    /** Плитка-название ряда (не карточка фильма): ОК — act. */
+    function svcTileItem(id, name, act, bg) {
+        return { id: -1, bs_svc_tile: id, bs_tile_bg: bg || '', title: name, name: name, params: { style: { name: 'wide' }, emit: { onlyEnter: act, onlyLong: function () {} } } };
+    }
+    /** Ряд «Фильтры и поиск» вкладки «Турецкие сериалы»: экраны bsturk.js (сетка с фильтрами, весь раздел) и поиск «Стрима»
+     *  на вкладке «Турецкие» (bs_tab: 'tr'). Нет bsturk.js — ряда нет. */
+    function turkTools() {
+        var K = window.BSTurk;
+        if (!K || !fn(K, 'ready') || !K.ready() || !fn(K, 'openGrid') || !fn(K, 'open')) return null;
+        var bg = '#5C0A10';
+        return { title: 'Фильтры и поиск', bs_mark: 'svc', results: [
+            svcTileItem('tool', 'Фильтры: год, жанр, статус', function () { K.openGrid(); }, bg),
+            svcTileItem('tool', 'Поиск турецких сериалов', function () { Lampa.Activity.push({ url: '', title: T.search, component: C_SEARCH, page: 1, bs_tab: 'tr' }); }, bg),
+            svcTileItem('tool', 'Весь раздел', function () { K.open(); }, bg)
+        ] };
+    }
     /** Ряд «Ваши сервисы» на вкладке «Всё»: плитки-названия + «＋ Добавить»; ОК — своё (не карточка фильма). */
     function svcTilesRow() {
         var out = [];
-        var tile = function (id, name, act) {
-            return { id: -1, bs_svc_tile: id, title: name, name: name, params: { style: { name: 'wide' }, emit: { onlyEnter: act, onlyLong: function () {} } } };
-        };
+        var tile = function (id, name, act) { return svcTileItem(id, name, act); };
         svcMine().forEach(function (id) { var s = svcById(id); out.push(tile(id, s.name, function () { svcGo(id, '', ''); })); });
         out.push(tile('+', '＋ Добавить', function () { svcPick(); }));
         return { title: 'Ваши сервисы', results: out, bs_mark: 'svc' };
@@ -1045,7 +1113,7 @@ var BSStream = (function () {
         div('bs-svp__sub', box, 'Отметьте, чем пользуетесь — на главной останутся только они');
         var grid = div('bs-svp__grid', box), tiles = {};
         var mark = function () { for (var k in tiles) if (tiles.hasOwnProperty(k)) $(tiles[k]).toggleClass('bs-svp__t--on', sel.indexOf(k) >= 0); };
-        SERVICES.forEach(function (s) {
+        var put = function (s) {
             var t = div('bs-svp__t selector', grid);
             t.setAttribute('data-svc', s.id);
             t.style.backgroundColor = s.tile;
@@ -1053,7 +1121,12 @@ var BSStream = (function () {
             div('bs-svp__ok', t, '✓');
             tiles[s.id] = t;
             $(t).on('hover:enter', function () { sel = svcToggle(sel, s.id); mark(); });
-        });
+        };
+        SERVICES.forEach(put);
+        // «Подборки» — после сервисов, так же отмечаются и становятся вкладкой главной
+        div('bs-svp__sec', box, 'Подборки');
+        grid = div('bs-svp__grid bs-svp__grid--coll', box);
+        COLLS.forEach(put);
         var done = div('bs-svp__done selector', box, 'Готово');
         mark();
         var close = function (save) {
@@ -1347,7 +1420,7 @@ var BSStream = (function () {
         function tabs() {
             var bar = h.tabs = div('bs-tabs'), row = div('bs-tabs__row', bar);
             tab(row, 'tab:all', 'Всё', curTab === 'all');
-            svcMine().forEach(function (id) { tab(row, 'tab:' + id, svcById(id).name, curTab === id); });
+            svcMine().forEach(function (id) { var s = svcById(id); tab(row, 'tab:' + id, s.tab || s.name, curTab === id); });
             tab(row, 'tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
             if (svc && svcKinds(svc).length > 1) {
                 var sub = div('bs-tabs__sub', bar);
@@ -1426,7 +1499,7 @@ var BSStream = (function () {
                 if (h.waitBill) { h.waitBill = false; if (untouched() && toBill()) return; }
                 if (h.mode === 'bill') paint(h.bill, true);
             };
-            if (svc) return svcRow(svc, svcKind, 'top', set);
+            if (svc) return svcRow(svc, svcKind, svcRowsOf(svc)[0], set);
             top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
         }
 
@@ -1495,7 +1568,7 @@ var BSStream = (function () {
             h.data = a;
             if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
             setTitle(a, logoKnown(a.card));
-            if (h.tag) h.tag.textContent = svc.name.toUpperCase() + ' · ' + (a.tv ? 'СЕРИАЛ' : 'ФИЛЬМ');
+            if (h.tag) h.tag.textContent = svc.coll && svcKinds(svc).length < 2 ? svc.tagName : (svc.tagName || svc.name.toUpperCase()) + ' · ' + (a.tv ? 'СЕРИАЛ' : 'ФИЛЬМ');
             var r = a.rank;
             h.badge.innerHTML = '';
             if (r) {
@@ -1602,11 +1675,11 @@ var BSStream = (function () {
         }
         /** Плитка «Ваши сервисы»: название в цвете сервиса (без логотипа), «＋ Добавить» — пунктиром. */
         function svcTile(r, view, el) {
-            var s = svcById(el.bs_svc_tile);
-            $(r).addClass('bs-svt' + (s ? '' : ' bs-svt--add'));
+            var s = svcById(el.bs_svc_tile), add = el.bs_svc_tile === '+', bg = el.bs_tile_bg || (s ? s.tile : '');
+            $(r).addClass('bs-svt' + (add ? ' bs-svt--add' : ''));
             if (!view) return;
-            if (s) view.style.backgroundColor = s.tile;
-            div('bs-svt__n', view, s ? s.name : '＋ Добавить');
+            if (bg) view.style.backgroundColor = bg;
+            div('bs-svt__n', view, s ? s.name : el.bs_tile_name || el.title || '＋ Добавить');
         }
         function stop() {
             h.dead = true;
@@ -1672,7 +1745,7 @@ var BSStream = (function () {
                 h.empty = false;
                 h.name.textContent = 'Не удалось загрузить';
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
-                if (h.tag) h.tag.textContent = svc ? svc.name.toUpperCase() : '';
+                if (h.tag) h.tag.textContent = svc ? svc.tagName || svc.name.toUpperCase() : '';
             },
             onlyUp: function () {
                 var c = this;
@@ -3373,8 +3446,10 @@ var BSStream = (function () {
             '.bs-svp__box{text-align:center;width:52em}',
             '.bs-svp__title{font-size:2.4em;font-weight:800}',
             '.bs-svp__sub{margin-top:.5em;font-size:1.3em;color:#D2D2D2}',
-            '.bs-svp__grid{margin-top:1.4em;font-size:0}',
-            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:11.6em;height:5.4em;margin:.45em;border-radius:.4em;font-size:1rem;opacity:.55;' +
+            '.bs-svp__grid{margin-top:1.1em;font-size:0}',
+            '.bs-svp__grid--coll{margin-top:.3em}',
+            '.bs-svp__sec{margin-top:.9em;font-size:1.4em;font-weight:800;color:#E5E5E5}',
+            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:11.6em;height:4.6em;margin:.4em;border-radius:.4em;font-size:1rem;opacity:.55;' +
                 'border:.1em solid transparent;' + tr('transition', 'transform .15s,opacity .15s') + '}',
             '.bs-svp__t--on{opacity:1;border-color:rgba(255,255,255,.85)}',
             '.bs-svp__t.focus{opacity:1;box-shadow:0 0 0 .12em #000,0 0 0 .3em #fff;' + tr('transform', 'scale(1.05)') + '}',
@@ -3773,7 +3848,7 @@ var BSStream = (function () {
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _svc: { list: SERVICES, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, kindOf: svcKindOf, pick: svcPick },
+        _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, kindOf: svcKindOf, pick: svcPick },
         _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();

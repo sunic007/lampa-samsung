@@ -6113,7 +6113,7 @@ async function serviceTests() {
     const acts = s.list.children.map(x => x.getAttribute('data-action'));
     t('стрим: полоса — свои пункты (Sunic Apps, Поиск, Новое и популярное, Мой список, Продолжить, Ещё) + пункты Lampa, по порядку',
         ['bs_stream_apps', 'bs_stream_search', 'bs_stream_np', 'bs_stream_list', 'bs_stream_cont', 'bs_stream_more'].every(a => acts.indexOf(a) >= 0) &&
-        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-10') && has(li(s, 'bs_stream_apps'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
+        has(li(s, 'main'), 'bs-sn-2') && has(li(s, 'settings'), 'bs-sn-9') && has(li(s, 'bs_stream_apps'), 'bs-sn-0') && !has(li(s, 'favorite'), 'bs-sn'));
     s.M.start(); s.Y.apply('stream'); s.flush();
     t('стрим: повторный запуск — пункты полосы не дублируются', s.calls.addButton.length === 6);
     s.Y.apply('lampa');
@@ -6123,40 +6123,20 @@ async function serviceTests() {
         !s.list.children.some(x => /^bs_stream_/.test(x.getAttribute('data-action') || '') || has(x, 'bs-sn')));
     let a2 = mkStream({ net, store: { bs_home_style: 'stream' }, always: true }); a2.tick(); a2.Y.start(); a2.Y.apply('lampa');
     t('стрим: у человека «Всегда показывать левое меню» — menu--always остаётся', has(a2.body, 'menu--always'));
-    // 2.4.19 (владелец 2026-12-02): «Турецкие сериалы» на полосе — сразу после «Сериалов», пункт меню bsmenu.js (его настройка
-    // «Sunic Apps → Интерфейс» прячет и на полосе); значок на полосе — нейтральный (без полумесяца со звездой), вне «Стрима» — прежний
+    // 2026-12-03 (владелец): «Турецкие сериалы» на полосе «Стрима» больше нет — это подборка в «Мои сервисы»; пункт меню
+    // bsmenu.js остаётся (в «Как в Lampa» виден, его настройка — «Sunic Apps → Интерфейс»), в «Стриме» спрятан как не-полосный
     {
-        const CRES = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3a9 9 0 1 0 6.4 15.4"/></svg>';
-        const mkT = withTurk => {
-            const x = mkStream({ net, store: { bs_home_style: 'stream' } });
-            let tli = null, ico = null;
-            if (withTurk) {
-                tli = new El('li'); tli.className = 'menu__item selector'; tli.setAttribute('data-action', 'bs_turk');
-                ico = new El('div'); ico.className = 'menu__ico'; ico.innerHTML = CRES; tli.appendChild(ico);
-                x.list.insertBefore(tli, x.list.children[3]);
-            }
-            x.tick(); x.Y.start(); x.M.start();
-            return { x, tli, ico };
-        };
-        const T1 = mkT(true), x1 = T1.x;
-        t('полоса: «Турецкие сериалы» — сразу после «Сериалов» (bs-sn-4), «Настройки» — последними (bs-sn-10)',
-            has(li(x1, 'tv'), 'bs-sn-3') && has(T1.tli, 'bs-sn') && has(T1.tli, 'bs-sn-4') && has(li(x1, 'movie'), 'bs-sn-5') && has(li(x1, 'settings'), 'bs-sn-10'));
-        t('полоса: «Турецкие сериалы» — пункт bsmenu.js (свой второй не добавляем), значок нейтральный, без полумесяца',
-            x1.calls.addButton.indexOf('Турецкие сериалы') < 0 && /<svg/.test(T1.ico.innerHTML) && T1.ico.innerHTML !== CRES && !/M10\.5 3a9/.test(T1.ico.innerHTML));
-        t('полоса: порядок «Турецких сериалов» — CSS order 4', /\.bs-sn-4\{[^}]*order:4\}/.test(x1.M._css()));
-        x1.M._onActivity({ type: 'start', component: 'bs_turk', object: { component: 'bs_turk' } });
-        const onTurk = has(T1.tli, 'bs-sn--on') && !has(li(x1, 'tv'), 'bs-sn--on');
-        x1.M._onActivity({ type: 'start', component: 'bs_turk_grid', object: { component: 'bs_turk_grid' } });
-        t('полоса: на экране и в сетке «Турецких сериалов» отмечен их пункт', onTurk && has(T1.tli, 'bs-sn--on'));
-        x1.Y.apply('lampa');
-        t('«Стрим» выключили — у пункта «Турецкие сериалы» прежний значок и нет классов полосы', T1.ico.innerHTML === CRES && !has(T1.tli, 'bs-sn') && !!li(x1, 'bs_turk'));
-        const T2 = mkT(false), x2 = T2.x;
-        t('полоса: пункт «Турецкие сериалы» выключен в «Sunic Apps → Интерфейс» (его нет в меню) — на полосе его тоже нет',
-            !li(x2, 'bs_turk') && x2.calls.addButton.indexOf('Турецкие сериалы') < 0 && has(li(x2, 'settings'), 'bs-sn-10'));
-        // включили пункт, пока «Стрим» на экране: полоса подхватывает его на следующем экране
-        const tl3 = new El('li'); tl3.className = 'menu__item selector'; tl3.setAttribute('data-action', 'bs_turk'); x2.list.appendChild(tl3);
-        x2.M._onActivity({ type: 'start', component: 'main', object: { component: 'main' } });
-        t('полоса: пункт «Турецкие сериалы» включили позже — на полосе со следующего экрана', has(tl3, 'bs-sn-4'));
+        const x = mkStream({ net, store: { bs_home_style: 'stream' } });
+        const tli = new El('li'); tli.className = 'menu__item selector'; tli.setAttribute('data-action', 'bs_turk');
+        x.list.insertBefore(tli, x.list.children[3]);
+        x.tick(); x.Y.start(); x.M.start();
+        t('полоса: «Турецких сериалов» нет (без класса полосы — CSS прячет), «Фильмы» сразу после «Сериалов», «Настройки» — bs-sn-9',
+            !has(tli, 'bs-sn') && has(li(x, 'tv'), 'bs-sn-3') && has(li(x, 'movie'), 'bs-sn-4') && has(li(x, 'settings'), 'bs-sn-9') &&
+            x.calls.addButton.indexOf('Турецкие сериалы') < 0 && x.M.RAIL.every(r => r[0] !== 'bs_turk'));
+        x.M._onActivity({ type: 'start', component: 'bs_turk', object: { component: 'bs_turk' } });
+        t('полоса: на экране «Турецких сериалов» отмечена «Главная» (раздел открыт с её вкладки)', has(li(x, 'main'), 'bs-sn--on') && !has(tli, 'bs-sn--on'));
+        x.Y.apply('lampa');
+        t('«Стрим» выключили — пункт «Турецкие сериалы» в меню на месте', !!li(x, 'bs_turk') && !has(tli, 'bs-sn'));
     }
     // 2.4.19 (владелец 2026-12-02): главная «Стрима» без рядов ядра, которые повторяют наши: «Огонь!», «Топ 100 — Фильмы»,
     // «Топ 100 — Сериалы», «В высоком качестве», «Трейлеры — Новинки». Узнаём по адресу запроса ядра (json.url) и у трейлеров —
@@ -6235,6 +6215,37 @@ async function serviceTests() {
         const o4 = { component: 'main', source: 'cub' }; V.start(o4);
         t('сервисы: запомненный сервис убрали из моих — открывается «Всё»', o4.source === 'cub' && V.tab() === 'all');
         t('сервисы: в стилях нет цвета и названия Netflix (цвета сервисов — только в плитках)', !/netflix/i.test(x.M._css()) && !/#E50914/i.test(x.M._css()));
+        // «Подборки» (владелец 2026-12-03): Турецкие сериалы, Дорамы, Аниме — отмечаются как сервисы и становятся вкладкой
+        const tr = V.colls.find(c => c.id === 'tr'), dor = V.colls.find(c => c.id === 'dorama'), an = V.colls.find(c => c.id === 'anime');
+        t('подборки: Турецкие сериалы, Дорамы, Аниме; отмечаются и сохраняются как сервисы',
+            V.colls.map(c => c.name).join() === 'Турецкие сериалы,Дорамы,Аниме' && V.save(['tr', 'dorama', 'netflix']) && V.mine().join() === 'tr,dorama,netflix');
+        t('подборки: турецкие — только сериалы, аниме — сериалы и фильмы', V.kindOf(tr, 'movie') === 'tv' && V.kindOf(dor, 'movie') === 'tv' && V.kindOf(an, 'movie') === 'movie');
+        t('подборки: запросы — турецкие язык tr без шоу и мультфильмов; дорамы ko|zh|ja|th без мультфильмов; аниме жанр 16 + ja',
+            /^discover\/tv\?with_original_language=tr&without_genres=16,10763,10764,10767&sort_by=popularity\.desc&vote_count\.gte=5$/.test(V.path(tr, 'tv', 'pop')) &&
+            /air_date\.gte=.*air_date\.lte=/.test(V.path(tr, 'tv', 'new')) && /sort_by=vote_average\.desc&vote_count\.gte=50/.test(V.path(tr, 'tv', 'rated')) &&
+            /^discover\/tv\?include_adult=false&with_original_language=ko%7Czh%7Cja%7Cth&without_genres=16/.test(V.path(dor, 'tv', 'pop')) &&
+            /^discover\/movie\?.*with_genres=16&with_original_language=ja/.test(V.path(an, 'movie', 'new')) && /first_air_date\.gte=\d{4}-\d\d-\d\d&first_air_date\.lte=/.test(V.path(dor, 'tv', 'new')));
+        let trRows = null;
+        V.source().main({ bs_svc: 'tr', bs_svc_kind: 'movie' }, d => { trRows = d; }, () => { trRows = 'err'; });
+        t('подборки: вкладка «Турецкие сериалы» — свои ряды (без «Топ-10»), без bsturk.js — без ряда «Фильтры и поиск»',
+            Array.isArray(trRows) && trRows.map(r => r.title).join('|') === 'Популярные|Новые серии на этой неделе|Сейчас выходят|Высокий рейтинг' && V.turkTools() === null);
+        x.ctx.BSTurk = { ready: () => true, open() { x.ctx.__turk = 'open'; }, openGrid() { x.ctx.__turk = 'grid'; } };
+        const tools = V.turkTools();
+        t('подборки: «Фильтры и поиск» — сетка bsturk.js, поиск «Стрима» на вкладке «Турецкие», весь раздел',
+            tools && tools.title === 'Фильтры и поиск' && tools.results.length === 3 && (tools.results[0].params.emit.onlyEnter(), x.ctx.__turk === 'grid') &&
+            (tools.results[2].params.emit.onlyEnter(), x.ctx.__turk === 'open'));
+        delete x.ctx.BSTurk;
+        // перенос: один раз; у кого пункт «Турецкие сериалы» выключен или кто ими не пользовался — нет
+        const mig = (store) => { const y = mkStream({ net, store: Object.assign({ bs_home_style: 'stream' }, store) }); y.tick(); y.Y.start(); y.M.start(); return y; };
+        const m1 = mig({ bs_turk_filter: '{}' }), m2 = mig({}), m3 = mig({ bs_menu_turk: 'false', bs_turk_filter: '{}' }),
+            m4 = mig({ bs_menu_turk: 'true', bs_svc_mine: '["hulu"]' }), m5 = mig({ bs_turk_filter: '{}', bs_svc_mig1: '1' });
+        t('перенос: пользовался «Турецкими» — они в моих сервисах (после Netflix, Кинопоиска, Okko), флаг bs_svc_mig1',
+            m1.M._svc.mine().join() === 'netflix,kinopoisk,okko,tr' && m1.store.bs_svc_mig1 === '1' && m4.M._svc.mine().join() === 'hulu,tr');
+        t('перенос: новый человек — по умолчанию Netflix, Кинопоиск, Okko; пункт выключен — нет; уже переносили — нет',
+            m2.M._svc.mine().join() === 'netflix,kinopoisk,okko' && !('bs_svc_mine' in m2.store) && m2.store.bs_svc_mig1 === '1' &&
+            m3.M._svc.mine().join() === 'netflix,kinopoisk,okko' && m5.M._svc.mine().join() === 'netflix,kinopoisk,okko');
+        m1.store.bs_svc_mine = '["netflix"]'; m1.M._svc.migrate();
+        t('перенос: второй раз не делается (человек убрал «Турецкие» — не возвращаем)', m1.M._svc.mine().join() === 'netflix');
     }
     a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
     t('стрим → «Кинозал»: стрим выключен, Кинозал включён', !a2.M.on() && a2.Y._state.on && has(a2.body, 'bs-style-kinozal') && !has(a2.body, 'bs-stream'));
