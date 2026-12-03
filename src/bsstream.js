@@ -3682,7 +3682,7 @@ var BSStream = (function () {
     function offered() {
         var v = lsGet('bs_home_style');
         if (v && v.charAt(0) === '"') v = v.slice(1, -1);
-        return lsGet('bs_beta') === 'true' || v === 'stream';
+        return true;        // «Стрим» теперь предлагаем всем (выбор вида, bslook.js); раньше: bs_beta или уже выбран
     }
     function addSettings() {
         if (!window.Lampa || !Lampa.SettingsApi || !offered()) return;    // цвет акцента — только там, где есть сам «Стрим»
