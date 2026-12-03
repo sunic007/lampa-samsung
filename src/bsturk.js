@@ -604,7 +604,9 @@ var BSTurk = (function () {
         /** Окно рядов: с карточками — от LIVE_UP выше фокуса до LIVE_DOWN ниже; с кадрами — ряд в фокусе и PIC_ROWS-1 ниже;
          *  данные — для рядов в NEAR+1 от фокуса (ближние — вперёд очереди). */
         function after() {
-            var c = Math.max(cur, 1), seen = 0, i, o, back = Math.ceil(rowsY().pull / RH - 0.05);
+            var c = Math.max(cur, 1), seen = 0, i, o, back = 0, acc = 0, pull = rowsY().pull;
+            // сколько видимых рядов (и «По годам» тоже) над фокусом попадает на экран, когда ряды подтянуты вниз
+            for (i = c - 1; i >= 1 && acc < pull - 0.05; i--) if (!L[i].empty) { acc += L[i].kind === 'chips' ? KH : RH; back++; }
             for (i = 1; i < L.length; i++) {
                 o = L[i];
                 var d = i - c;

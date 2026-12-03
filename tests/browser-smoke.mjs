@@ -619,6 +619,9 @@ async function streamFocus(width) {
             for (let i = 0; i < 30; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(180); }
             await page.waitForTimeout(1500);
             const gap = await endGap(page), maxGap = Math.round(height * 0.12);
+            // карточка в фокусе последнего ряда — целиком на экране и не под затемнением низа (10 %)
+            const lastF = await page.evaluate(() => { const f = document.querySelector('.activity--active .selector.focus'); if (!f) return null; const v = f.querySelector('.card__view') || f, b = v.getBoundingClientRect(); return { t: (f.textContent || '').trim().slice(0, 20), bottom: Math.round(b.bottom), fade: !!document.querySelector('.activity--active .bs-sh') }; });
+            if (lastF && lastF.bottom > height * (lastF.fade ? 0.92 : 1)) fail(name + ', ' + title + ': в конце фокус «' + lastF.t + '» уходит под низ экрана (низ ' + lastF.bottom + ' из ' + height + ')');
             rep.push({ screen: title, endGap: gap });
             await shot(title.replace(/[^a-zа-я0-9]+/gi, '-') + '-end');
             if (gap !== null && gap > maxGap) fail(name + ', ' + title + ': в конце экрана пусто ' + gap + ' px под последним рядом (можно ≤ ' + maxGap + ')');

@@ -2440,7 +2440,8 @@ var BSStream = (function () {
             '.bs-sh .items-line__head{margin-bottom:.7em;padding-left:2.4em}',
             '.bs-sh .items-line__title{font-size:1.3em;font-weight:700;color:#E5E5E5}',
             '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:1.8em;padding-right:3em}',
-            // последний ряд тоже встаёт под панель (иначе он внизу, и карточка в фокусе уходит за край экрана)
+            // внизу — обычный отступ: после последнего ряда нет пустого экрана (11j); что карточка в фокусе
+            // последнего ряда целиком на экране, проверяет browser-smoke --focus-only
             '.bs-sh>.scroll>.scroll__content>.scroll__body{padding-bottom:2em}',
             '.bs-sh .card__title,.bs-sh .card__age,.bs-sh .card--wide .card__promo-text{display:none}',
             '.bs-sh .card--wide{width:14.2em}',
@@ -2466,7 +2467,6 @@ var BSStream = (function () {
             // (иначе карточка наезжает на название следующего ряда)
             'body .bs-sh .card.focus,body .bs-sh .card.hover{' + tr('transform', 'none') + '!important}',
             '.bs-sh .card .card__view{' + tr('transition', 'transform .2s') + '}',
-            // первая карточка ряда растёт вправо (не к полосе слева)
             'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
             '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.06)') + '}',
             '.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{border-color:#fff}',
