@@ -282,7 +282,11 @@
             '.bs-sh .card .card__view,.bs-sh .card .card__img{border-radius:' + CARD_R + '}',
             /* вкладки «Всё · сервисы · ＋ Мои сервисы» (задача 16): текст 1.32em ≈ 29 px при 1920 (≈ 19,5 при 1280), рамка фокуса
              * .22em ≈ 4,8 px; видны на афише и когда в фокусе; в рядах — прячутся (только opacity) */
-            '.bs-tabs{position:absolute;left:2.4em;right:0;top:1.1em;text-align:left;z-index:3;' + tr('transition', 'opacity .25s') + '}',
+            // место строки — до границы безопасной зоны справа (5 % ширины: 4.3em от края экрана — 98 px при 1920, 65 при 1280);
+            // 7+ сервисов — лента .bs-tabs__in в одну строку едет за фокусом (tabsScroll, только transform), лишнее обрезано
+            '.bs-tabs{position:absolute;left:2.4em;right:4.3em;top:1.1em;text-align:left;z-index:3;overflow:hidden;white-space:nowrap;' + tr('transition', 'opacity .25s') + '}',
+            '.bs-tabs__in{position:relative;display:inline-block;vertical-align:top;white-space:nowrap;' + trans('transform .2s cubic-bezier(.2,.8,.2,1)') + '}',
+            'body.bs-stream-lite .bs-tabs__in,body.no--animation .bs-tabs__in,.bs-gh .bs-tabs__in{' + tr('transition', 'none') + '}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
             // «сегменты» (владелец 2026-12-04, вариант 1 из шести): сервисы — одна общая капсула (фон «сумерки»), выбранный в ней
             // закрашен; «Сериалы · Фильмы» — отдельная капсула с кромкой справа на той же строке

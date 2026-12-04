@@ -277,6 +277,7 @@
             $(t).on('hover:focus', function () {
                 h.tabLast = t;
                 h.tabFocus = key;
+                tabsScroll(h.tabs, t);                              // 7+ сервисов: вкладка в фокусе — всегда целиком на экране
                 clearTimeout(h.tabT);
                 clearTimeout(h.preT);
                 var to = tabTo(key);
@@ -410,6 +411,7 @@
             offTabs();
             mode('bill');
             paint(h.bill, true);
+            tabsScroll(h.tabs, tabEl('tab:' + curTab));             // выбранная вкладка видна (строка могла уехать за фокусом)
             // как у Netflix: на афише ряды снова с начала — вниз попадёт в первый ряд
             if (comp.active && comp.items && comp.items[0]) {
                 comp.active = 0;

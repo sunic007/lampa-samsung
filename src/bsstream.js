@@ -1893,18 +1893,41 @@ var BSStream = (function () {
     /** Строка вкладок «Всё · сервисы · ＋ Мои сервисы» и под ней «Сериалы · Фильмы» (у сервиса с двумя видами). Одна разметка
      *  для главной (mk делает вкладку с пультом) и для заготовки новой вкладки (tabGhostMake: те же блоки без пульта). */
     function tabsBar(curTab, svc, svcKind, mk) {
-        var bar = div('bs-tabs'), row = div('bs-tabs__row', bar);
+        // обе капсулы — в одной ленте (.bs-tabs__in): 7+ сервисов не помещаются — лента едет за фокусом (tabsScroll), строка
+        // одна, капсула «Сериалы · Фильмы» не переносится на вторую (тестер 2.4.22)
+        var bar = div('bs-tabs'), box = div('bs-tabs__in', bar), row = div('bs-tabs__row', box);
+        tabsShift(box, S.tabsX || 0);                               // с того же места, что прежняя строка (новая главная, заготовка)
         mk(row, 'tab:all', 'Всё', curTab === 'all');
         svcMine().forEach(function (id) { var s = svcById(id); mk(row, 'tab:' + id, s.tab || s.name, curTab === id); });
         mk(row, 'tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
-            var sub = div('bs-tabs__sub', bar);
+            var sub = div('bs-tabs__sub', box);
             svcKinds(svc).forEach(function (k) {
                 var t = mk(sub, 'sub:' + k, k === 'tv' ? 'Сериалы' : 'Фильмы', k === svcKind, 'bs-tab--sub');
                 if (k === svcKind) t.style.borderColor = svc.color;
             });
         }
         return bar;
+    }
+    function tabsShift(box, x) {
+        var v = x ? 'translate3d(' + (-x) + 'px,0,0)' : '';
+        box.style.webkitTransform = v;
+        box.style.transform = v;
+    }
+    /** Строка вкладок шире своего места (7+ сервисов; место кончается у границы безопасной зоны справа — CSS .bs-tabs):
+     *  ленту сдвигаем (только transform) так, чтобы вкладка el была видна целиком и с полем до края. Сдвиг помним (S.tabsX):
+     *  строка новой главной и заготовки встаёт туда же — без скачка. Всё влезает — сдвига нет. */
+    function tabsScroll(bar, el) {
+        var box = bar && bar.firstChild;
+        if (!box || !el || !box.style || typeof el.offsetLeft !== 'number') return;
+        var vw = bar.clientWidth || 0, full = box.offsetWidth || 0;
+        if (vw <= 0) return;                                        // строка не видна (экран не построен) — потом
+        var x = S.tabsX || 0, pad = Math.round(vw * 0.04), l = el.offsetLeft, r = l + el.offsetWidth;
+        if (l - x < pad) x = l - pad;
+        if (r - x > vw - pad) x = r - vw + pad;
+        x = Math.max(0, Math.min(x, full - vw + pad));             // у последней вкладки — то же поле (растёт в фокусе)
+        S.tabsX = x;
+        tabsShift(box, x);
     }
     /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку.
      *  Перестройка главной в ядре — сотни мс работы (процессор ×6: 0,5–1,2 с), всё это время экран не обновляется. Поэтому
@@ -2595,6 +2618,7 @@ var BSStream = (function () {
             $(t).on('hover:focus', function () {
                 h.tabLast = t;
                 h.tabFocus = key;
+                tabsScroll(h.tabs, t);                              // 7+ сервисов: вкладка в фокусе — всегда целиком на экране
                 clearTimeout(h.tabT);
                 clearTimeout(h.preT);
                 var to = tabTo(key);
@@ -2728,6 +2752,7 @@ var BSStream = (function () {
             offTabs();
             mode('bill');
             paint(h.bill, true);
+            tabsScroll(h.tabs, tabEl('tab:' + curTab));             // выбранная вкладка видна (строка могла уехать за фокусом)
             // как у Netflix: на афише ряды снова с начала — вниз попадёт в первый ряд
             if (comp.active && comp.items && comp.items[0]) {
                 comp.active = 0;
@@ -5315,7 +5340,11 @@ var BSStream = (function () {
             '.bs-sh .card .card__view,.bs-sh .card .card__img{border-radius:' + CARD_R + '}',
             /* вкладки «Всё · сервисы · ＋ Мои сервисы» (задача 16): текст 1.32em ≈ 29 px при 1920 (≈ 19,5 при 1280), рамка фокуса
              * .22em ≈ 4,8 px; видны на афише и когда в фокусе; в рядах — прячутся (только opacity) */
-            '.bs-tabs{position:absolute;left:2.4em;right:0;top:1.1em;text-align:left;z-index:3;' + tr('transition', 'opacity .25s') + '}',
+            // место строки — до границы безопасной зоны справа (5 % ширины: 4.3em от края экрана — 98 px при 1920, 65 при 1280);
+            // 7+ сервисов — лента .bs-tabs__in в одну строку едет за фокусом (tabsScroll, только transform), лишнее обрезано
+            '.bs-tabs{position:absolute;left:2.4em;right:4.3em;top:1.1em;text-align:left;z-index:3;overflow:hidden;white-space:nowrap;' + tr('transition', 'opacity .25s') + '}',
+            '.bs-tabs__in{position:relative;display:inline-block;vertical-align:top;white-space:nowrap;' + trans('transform .2s cubic-bezier(.2,.8,.2,1)') + '}',
+            'body.bs-stream-lite .bs-tabs__in,body.no--animation .bs-tabs__in,.bs-gh .bs-tabs__in{' + tr('transition', 'none') + '}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
             // «сегменты» (владелец 2026-12-04, вариант 1 из шести): сервисы — одна общая капсула (фон «сумерки»), выбранный в ней
             // закрашен; «Сериалы · Фильмы» — отдельная капсула с кромкой справа на той же строке

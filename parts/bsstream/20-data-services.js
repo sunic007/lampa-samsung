@@ -669,18 +669,41 @@
     /** Строка вкладок «Всё · сервисы · ＋ Мои сервисы» и под ней «Сериалы · Фильмы» (у сервиса с двумя видами). Одна разметка
      *  для главной (mk делает вкладку с пультом) и для заготовки новой вкладки (tabGhostMake: те же блоки без пульта). */
     function tabsBar(curTab, svc, svcKind, mk) {
-        var bar = div('bs-tabs'), row = div('bs-tabs__row', bar);
+        // обе капсулы — в одной ленте (.bs-tabs__in): 7+ сервисов не помещаются — лента едет за фокусом (tabsScroll), строка
+        // одна, капсула «Сериалы · Фильмы» не переносится на вторую (тестер 2.4.22)
+        var bar = div('bs-tabs'), box = div('bs-tabs__in', bar), row = div('bs-tabs__row', box);
+        tabsShift(box, S.tabsX || 0);                               // с того же места, что прежняя строка (новая главная, заготовка)
         mk(row, 'tab:all', 'Всё', curTab === 'all');
         svcMine().forEach(function (id) { var s = svcById(id); mk(row, 'tab:' + id, s.tab || s.name, curTab === id); });
         mk(row, 'tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
-            var sub = div('bs-tabs__sub', bar);
+            var sub = div('bs-tabs__sub', box);
             svcKinds(svc).forEach(function (k) {
                 var t = mk(sub, 'sub:' + k, k === 'tv' ? 'Сериалы' : 'Фильмы', k === svcKind, 'bs-tab--sub');
                 if (k === svcKind) t.style.borderColor = svc.color;
             });
         }
         return bar;
+    }
+    function tabsShift(box, x) {
+        var v = x ? 'translate3d(' + (-x) + 'px,0,0)' : '';
+        box.style.webkitTransform = v;
+        box.style.transform = v;
+    }
+    /** Строка вкладок шире своего места (7+ сервисов; место кончается у границы безопасной зоны справа — CSS .bs-tabs):
+     *  ленту сдвигаем (только transform) так, чтобы вкладка el была видна целиком и с полем до края. Сдвиг помним (S.tabsX):
+     *  строка новой главной и заготовки встаёт туда же — без скачка. Всё влезает — сдвига нет. */
+    function tabsScroll(bar, el) {
+        var box = bar && bar.firstChild;
+        if (!box || !el || !box.style || typeof el.offsetLeft !== 'number') return;
+        var vw = bar.clientWidth || 0, full = box.offsetWidth || 0;
+        if (vw <= 0) return;                                        // строка не видна (экран не построен) — потом
+        var x = S.tabsX || 0, pad = Math.round(vw * 0.04), l = el.offsetLeft, r = l + el.offsetWidth;
+        if (l - x < pad) x = l - pad;
+        if (r - x > vw - pad) x = r - vw + pad;
+        x = Math.max(0, Math.min(x, full - vw + pad));             // у последней вкладки — то же поле (растёт в фокусе)
+        S.tabsX = x;
+        tabsShift(box, x);
     }
     /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку.
      *  Перестройка главной в ядре — сотни мс работы (процессор ×6: 0,5–1,2 с), всё это время экран не обновляется. Поэтому
