@@ -6643,7 +6643,7 @@ async function serviceTests() {
                 s.M._seBottomPad(1080) >= 54 + 8 && s.M._seBottomPad(720) >= 36 + 8 && s.M._seBottomPad(0) >= 20 && +(/padding:3em ([\d.]+)em/.exec(rule('.bs-se__right')) || [0, 0])[1] >= 5.2);
             t('источник C: строка источника в фокусе (рост 1.05) не вылезает за край левой панели — справа отступ ≥ 4 em', +(/padding-right:([\d.]+)em/.exec(rule('.bs-sx .bs-sx__left')) || [0, 0])[1] >= 4);
             t('безопасная зона C: последняя карточка ряда в фокусе не у края экрана — в конце ряда пустой блок ≥ 3.5 em', +(/width:([\d.]+)em/.exec(rule('.bs-sh .items-line__body>.scroll>.scroll__content>.scroll__body:after')) || [0, 0])[1] >= 3.5);
-            t('безопасная зона C: под афишей постеры первого ряда кончаются в безопасной зоне (сдвиг рядов не больше 10.4 em)', (v => v > 9 && v <= 10.4)(+(/translateY\(([\d.]+)em\)/.exec(rule('.bs-sh>.scroll.bs-sc--bill')) || [0, 0])[1]));
+            t('безопасная зона C: под афишей постеры первого ряда кончаются в безопасной зоне (высота панели + сдвиг рядов — от 29 до 30.4 em)', (v => v > 29 && v <= 30.4)(+(/height:([\d.]+)em/.exec(rule('.bs-sh__panel')) || [0, 0])[1] + +(/translateY\(([\d.]+)em\)/.exec(rule('.bs-sh>.scroll.bs-sc--bill')) || [0, 99])[1]));
             t('шрифты C: плашки «TV» и «4K» на карточке (главная, разделы, списки) — не мельче 28 px',
                 any(/\.bs-sh \.card__type,\.bs-sh \.card__quality,body\.bs-stream-list \.activity--active \.card__type,[^{]*\{font-size:([\d.]+)em/) >= 1.25);
             t('шрифты C: «Еще» ряда в разделах — не мельче 28 px и в безопасной зоне справа (отступ шапки ряда ≥ 4.2 em)',

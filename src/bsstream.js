@@ -5187,14 +5187,16 @@ var BSStream = (function () {
             '.bs-sh__shade:before{content:"";position:absolute;left:0;right:0;top:0;height:32%;' + grad('180deg', 'top', NA('.86') + ' 0%,' + NA('.8') + ' 56%,' + NA(0) + ' 100%') + '}',
             '.bs-sh--np .bs-sh__shade:before{display:none}',
             '.bs-sh--np .bs-sh__img,.bs-sh--np .bs-sh__shade{height:62%}',
-            '.bs-sh__panel{position:relative;z-index:2;height:20em}',
+            // владелец 2026-12-04 («на ТВ большая пустота над рядами»): название — рядом с логотипом, текст афиши стал ниже — панель
+            // на 4em ниже (ряды под ней выше), запас под текст в рядах тоже; вид с кнопками прежний: его сдвиги на 4em больше
+            '.bs-sh__panel{position:relative;z-index:2;height:16em}',
             '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:34em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
             '.bs-sh__info--empty{opacity:0}',
-            '.bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(10.6em)') + '}',
+            '.bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(14.6em)') + '}',
             // ряды: блок текста постоянной высоты (самый высокий набор строк) — название стоит на месте, а не прыгает на 80–170 px,
             // когда у соседней карточки нет значка «ТОП 10» или описание в одну строку; свободное место — под описанием
-            '.bs-sh--rows .bs-sh__info{min-height:17.6em}',
-            '.bs-sh--svc .bs-sh--rows .bs-sh__info{min-height:17.6em}',
+            '.bs-sh--rows .bs-sh__info{min-height:13.6em}',
+            '.bs-sh--svc .bs-sh--rows .bs-sh__info{min-height:13.6em}',
             '.bs-sh__logo{position:relative;height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
             '.bs-sh--rows .bs-sh__logo{' + tr('transform', 'scale(.66)') + '}',
             // название текстом — сразу; логотип — поверх него (снизу слева), проявляется; блок той же высоты — ничего не прыгает
@@ -5251,7 +5253,7 @@ var BSStream = (function () {
             '.bs-sh>.scroll{position:relative;z-index:1;' + tr('transition', 'transform .35s') + '}',
             // 10.4 em: постеры первого ряда под афишей кончаются у границы безопасной зоны (1026 из 1080), а не у самого края
             // экрана (при 11.6 em — 1053: тестер 2.4.22); до кнопок афиши остаётся 1.7 em
-            '.bs-sh>.scroll.bs-sc--bill{' + tr('transform', 'translateY(10.4em)') + '}',
+            '.bs-sh>.scroll.bs-sc--bill{' + tr('transform', 'translateY(14.4em)') + '}',
             '.bs-sh>.scroll>.scroll__content{padding-top:.8em}',
             // без маски (mask-image над движущимися рядами — не compositor-only: смешивание всего экрана с маской в каждом
             // кадре; https://web.dev/articles/simplify-paint-complexity-and-reduce-paint-areas ): низ уходит в чёрный
@@ -5366,11 +5368,12 @@ var BSStream = (function () {
             '.bs-sh .card.hover:not(.focus) .card__view:after{opacity:.5}',
             'body.bs-stream-lite .bs-sh .card .card__view:after{' + tr('transition', 'none') + '}',
             /* топ 10: большая цифра с обводкой и постер */
-            '.bs-sh .bs-st-card{width:14.5em;padding-left:6.8em;position:relative;box-sizing:border-box}',
-            '.bs-st-num{position:absolute;left:.02em;bottom:0;z-index:0;font-size:10.5em;font-weight:900;line-height:.8;color:' + NIGHT + ';letter-spacing:-.06em;-webkit-text-stroke:.025em ' + FOG + ';text-shadow:none}',
+            // владелец 2026-12-04: «1, 2, 3 слишком крупные» — цифры на четверть меньше (10.5 → 7.8em), постер той же ширины (7.7em) ближе
+            '.bs-sh .bs-st-card{width:12.9em;padding-left:5.2em;position:relative;box-sizing:border-box}',
+            '.bs-st-num{position:absolute;left:.02em;bottom:0;z-index:0;font-size:7.8em;font-weight:900;line-height:.8;color:' + NIGHT + ';letter-spacing:-.06em;-webkit-text-stroke:.025em ' + FOG + ';text-shadow:none}',
             // «10» шире — у десятой карточки место под цифры шире, «0» не под постером (как у Netflix: цифры крупные)
-            '.bs-sh .bs-st-card--10{width:17.3em;padding-left:9.6em}',
-            '.bs-st-num--10{font-size:7.4em;letter-spacing:-.06em}',
+            '.bs-sh .bs-st-card--10{width:14.8em;padding-left:7.1em}',
+            '.bs-st-num--10{font-size:5.5em;letter-spacing:-.06em}',
             '.bs-st-card .card__view{position:relative;z-index:1}',
             // «Топ 10»: постер растёт от левого края — не на свою цифру
             '.bs-sh .bs-st-card .card__view,.bs-sh .bs-st-card:first-child .card__view{' + tr('transform-origin', '0 0') + '!important}',
