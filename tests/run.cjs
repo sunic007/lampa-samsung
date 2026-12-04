@@ -6207,13 +6207,19 @@ async function serviceTests() {
         const tookMenu = T.take('menu'); x.flush();
         t('меню сверху: «влево» с края экрана — не в спрятанную полосу, фокус остаётся на рядах', tookMenu === true && x.calls.toggles.join() === 'items_line');
         // «Назад» с экрана раздела — в меню, ядру не доходит
-        const xc = mkStream({ net, qs: true, store: TNS, lampa: { Activity: { active: () => ({ component: 'category', url: 'movie' }), push: o => xc.calls.push.push(o), replace() {}, backward: () => xc.calls.back++, all: () => [] } } });
+        let xcAct = { component: 'category', url: 'movie', bs_top: 1 };
+        const xc = mkStream({ net, qs: true, store: TNS, lampa: { Activity: { active: () => xcAct, push: o => xc.calls.push.push(o), replace() {}, backward: () => xc.calls.back++, all: () => [] } } });
         xc.tick(); xc.Y.start(); xc.M.start();
         xc.M._onActivity({ type: 'start', component: 'category', object: { component: 'category', url: 'movie' } });
         let stopped = 0; xc.calls.toggles.length = 0;
         xc.M._top.key({ keyCode: 8, preventDefault() {}, stopImmediatePropagation() { stopped++; } });
         t('меню сверху: «Назад» с экрана «Фильмы» — в меню (на «Фильмы»), ядру не доходит', stopped === 1 && xc.calls.toggles.slice(-1)[0] === 'bs_stream_top' &&
             xc.M._top.state.want === 'movie' && xc.calls.back === 0 && has(xc.body, 'bs-tn-sec'));
+        // «Мой список», «Ещё» ряда, раздел из всего меню (S) — экраны без bs_top: «Назад» как в Lampa (на прошлый экран)
+        xcAct = { component: 'category_full', url: 'movie' }; stopped = 0; xc.calls.toggles.length = 0;
+        xc.M._onActivity({ type: 'start', component: 'category_full', object: xcAct });
+        xc.M._top.key({ keyCode: 8, preventDefault() {}, stopImmediatePropagation() { stopped++; } });
+        t('меню сверху: «Назад» с экрана глубже (не из меню сверху) — как в Lampa, ядру', stopped === 0 && xc.calls.toggles.indexOf('bs_stream_top') < 0);
         // ОК на пункте: раздел с главной — новым экраном; следующий раздел заменяет прежний (не копится в истории)
         x.calls.push.length = 0;
         T.go('movie');

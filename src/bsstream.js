@@ -1013,7 +1013,7 @@ var BSStream = (function () {
         topOff();
         try { var src = Lampa.Api && Lampa.Api.sources; if (src && src[MINE] && src[MINE].bsStream) delete src[MINE]; } catch (e) {}
     }
-    /** Нажатие пульта (до ядра). Вверх: ничего не сдвинулось (верхний ряд экрана) — в меню. «Назад» с экрана (кроме
+    /** Нажатие пульта (до ядра). Вверх: ничего не сдвинулось (верхний ряд экрана) — в меню. «Назад» с экрана раздела из меню (кроме
      *  главной — у неё своё: с рядов наверх, onlyBack) и из всего меню — в меню. */
     function topKey(e) {
         if (!TN.on || !TN.shown || !e) return;
@@ -1032,7 +1032,9 @@ var BSStream = (function () {
             // главная со своей панелью — «Назад» у неё свой (onlyBack: с рядов наверх и в меню); пустая («Моё») — здесь
             var a = Lampa.Activity.active(), main = a && a.component === 'main' && !!document.querySelector('.activity--active .bs-sh__panel') && !document.querySelector('.activity--active .empty');
             var fromMenu = name === 'menu' && TN.fromMenu;
-            if (!fromMenu && (!TOP_LIVE[name] || main)) return;
+            // «Назад» в меню — только с экранов разделов, открытых из меню (bs_top: «Фильмы», «Моё»…); экраны глубже («Мой
+            // список», «Ещё» ряда, история) и разделы из всего меню (S) — как в Lampa, назад на прошлый экран
+            if (!fromMenu && (!TOP_LIVE[name] || main || !(a && a.bs_top))) return;
             if (fromMenu) { TN.fromMenu = false; bodyClass('bs-stream-all', false); }
             try { e.preventDefault(); } catch (x) {}
             if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();

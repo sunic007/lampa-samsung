@@ -1480,12 +1480,19 @@ async function streamQa(width) {
                 await key('ArrowLeft', 700);
                 await key('ArrowDown', 3000);
                 const firstS3 = await page.evaluate(() => (document.querySelector('.activity--active .bs-se__ep .bs-se__name') || {}).textContent || '');
+                // меню сверху (задача 19): полосы нет — «влево» с сезона остаётся на экране, на том же сезоне
+                const tn = await page.evaluate(() => document.body.classList.contains('bs-stream-top'));
                 o = await key('ArrowLeft', 900);
+                if (tn) {
+                    const s3 = await page.evaluate(() => ({ on: ((document.querySelector('.activity--active .bs-se__season--on') || {}).textContent || ''), open: document.body.classList.contains('menu--open') }));
+                    if (o.ctrl === 'menu' || s3.open || s3.on !== 'Сезон 3') fail(name + ': «Эпизоды» — влево с сезона ушло с экрана (' + o.ctrl + ', отмечен ' + s3.on + ')');
+                } else {
                 if (o.ctrl !== 'menu') fail(name + ': «Эпизоды» — влево с сезона не в полосу (' + o.ctrl + ')');
                 o = await key('ArrowRight', 1500);
                 const s3 = await page.evaluate(() => ({ on: ((document.querySelector('.activity--active .bs-se__season--on') || {}).textContent || ''),
                     first: ((document.querySelector('.activity--active .bs-se__ep .bs-se__name') || {}).textContent || '') }));
                 if (o.text !== 'Сезон 3' || s3.on !== 'Сезон 3' || s3.first !== firstS3) fail(name + ' #13: полоса → вправо — не на «Сезон 3» («' + o.text + '», отмечен ' + s3.on + ')');
+                }
                 o = await key('Escape', 3000);
                 if (o.comp !== 'full' || !/bs-sf-eps/.test(o.cls)) fail(name + ' #12: «Эпизоды» → Назад — фокус не на «Эпизоды» (' + o.comp + ', «' + o.text + '»)');
             }
@@ -1565,14 +1572,16 @@ async function streamQa(width) {
         await page.waitForTimeout(6000);
         const cat = await page.evaluate(() => { const a = document.querySelector('.activity--active'), b = a && a.querySelector('.activity__body');
             return { comp: (Lampa.Activity.active() || {}).component, cls: document.body.classList.contains('bs-stream-cat'), head: getComputedStyle(document.querySelector('.head')).display,
-                wide: a ? a.querySelectorAll('.card--wide').length : 0, cards: a ? a.querySelectorAll('.card').length : 0, title: b ? getComputedStyle(b, '::before').content : '' }; });
+                wide: a ? a.querySelectorAll('.card--wide').length : 0, cards: a ? a.querySelectorAll('.card').length : 0, title: b ? getComputedStyle(b, '::before').content : '',
+                tn: ((document.querySelector('body.bs-tn-on #bs-tn .bs-tn__i--on') || {}).textContent || '') }; });
         qa.category = cat;
         qa.railCat = await railDark();
         await shot('category');
         if (cat.comp !== 'category') report.warnings.push(name + ': «Фильмы» с полосы не открылись (' + cat.comp + ') — не проверено');
         else {
             if (!cat.cls || cat.head !== 'none') fail(name + ': «Фильмы» с полосы — с шапкой Lampa (' + JSON.stringify(cat) + ')');
-            if (!/Фильмы/.test(cat.title)) fail(name + ': «Фильмы» — нет своего заголовка (' + cat.title + ')');
+            // (меню сверху: название раздела — выбранный пункт меню, своего заголовка нет)
+            if (!/Фильмы/.test(cat.title) && cat.tn !== 'Фильмы') fail(name + ': «Фильмы» — нет своего заголовка (' + cat.title + ')');
             if (cat.cards && cat.wide < cat.cards * 0.5) fail(name + ': «Фильмы» — постеры, а не кадры 16:9 (' + cat.wide + ' из ' + cat.cards + ')');
             if (qa.railCat > 40) fail(name + ': «Фильмы» — светлый фон Lampa в полосе (яркость ' + qa.railCat + ')');
             // QA7 #4: «Еще» (сетка category_full) — увеличенная темой карточка в фокусе и её «4K» не за левым краем
@@ -2896,7 +2905,10 @@ async function streamSearchTabs(width) {
         await page.evaluate(() => { const k = document.querySelector('.activity--active .bs-ss__keys .bs-ss__key'); Lampa.Controller.collectionFocus(k, document.querySelector('.activity--active .bs-ss')); });
         await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(500);
         const rail = rep.railLeft = await page.evaluate(() => { const f = document.querySelector('.menu .selector.focus'); return { ctrl: (Lampa.Controller.enabled() || {}).name, act: f ? f.getAttribute('data-action') : null }; });
-        if (rail.ctrl !== 'menu' || rail.act !== 'bs_stream_search') fail(name + ': влево с клавиатуры — не на пункт полосы «Поиск» (' + rail.ctrl + ', ' + rail.act + ')');
+        // меню сверху (задача 19): полосы нет — «влево» с клавиатуры остаётся на экране поиска
+        const tnS = await page.evaluate(() => ({ on: document.body.classList.contains('bs-stream-top'), open: document.body.classList.contains('menu--open') }));
+        if (tnS.on) { if (rail.ctrl === 'menu' || tnS.open) fail(name + ': влево с клавиатуры — открылась спрятанная полоса (' + rail.ctrl + ')'); }
+        else if (rail.ctrl !== 'menu' || rail.act !== 'bs_stream_search') fail(name + ': влево с клавиатуры — не на пункт полосы «Поиск» (' + rail.ctrl + ', ' + rail.act + ')');
         await page.keyboard.press('ArrowRight'); await page.waitForTimeout(500);
         // набор пультом: фокус на клавишу экранной клавиатуры и ОК (как человек)
         for (const ch of 'тест') {
