@@ -641,6 +641,7 @@ var BSStream = (function () {
     }
     function onActivity(e) {
         if (!e || !S.on) return;
+        watchActivity(e);
         var o = e.object || {}, c = e.component;
         if (c === 'full' && e.type === 'init') { S.fullAt = Date.now(); S.okReal = false; }   // двойной ОК: okGuard (00-core.js); окно — от создания карточки; ОК, открывший её, уже сработал
         if (e.type === 'init') {
@@ -2441,18 +2442,37 @@ var BSStream = (function () {
         openFull(c);
     }
     /** «Назад» на заставке поиска источника (bssources.js veilCancel), «Смотреть» нажали на афише: карточка открыта только
-     *  ради кнопки — закрываем и её, человек сразу на главной (фокус — где был, на «Смотреть»). Тестер 2.4.22 №14. */
+     *  ради кнопки — закрываем и её, человек сразу на главной (фокус — где был, на «Смотреть»). Тестер 2.4.22 №14.
+     *  Метка нажатия (S.heroWatch) — на одну заставку (тестер 2.4.23 E): первая заставка этой карточки её берёт (watchVeil),
+     *  любая следующая, запуск плеера (watchDone) и закрытие этой карточки (watchActivity) — снимают. */
     function watchCancelled(id) {
         var w = S.heroWatch, all, n;
         S.heroWatch = null;
-        if (!w || !id || w.id != id || Date.now() - w.at > 120000) return false;
+        if (!w || !w.veil || !id || w.id != id || Date.now() - w.at > 120000) return false;
         try {
             all = Lampa.Activity.all(); n = all.length;
             var top = all[n - 1], card = top && (top.card || (top.component === 'full' && top));
-            if (n < 2 || top.component !== 'full' || !card || card.id != id || all[n - 2] !== w.home) return false;
+            if (n < 2 || top.component !== 'full' || !card || card.id != id || all[n - 2] !== w.home || (w.full && top !== w.full)) return false;
             Lampa.Activity.backward();
             return true;
         } catch (e) { log('отмена «Смотреть»', e && e.message); return false; }
+    }
+    /** Заставка поиска источника открылась (bssources.js veilOn): первая — для карточки с афиши, остальные снимают метку. */
+    function watchVeil(id) {
+        var w = S.heroWatch, a = null;
+        if (!w || w.veil || !id || w.id != id) { S.heroWatch = null; return; }
+        w.veil = true;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        if (a && a.component === 'full') w.full = a;
+    }
+    /** Видео пошло (bssources.js, Player 'start') — «Назад» дальше не про нажатие на афише. */
+    function watchDone() { S.heroWatch = null; }
+    /** Карточку, открытую с афиши, закрыли — метка ей больше не нужна. */
+    function watchActivity(e) {
+        var w = S.heroWatch, o;
+        if (!w || !e || e.type !== 'destroy' || e.component !== 'full') return;
+        o = e.object || {};
+        if (w.full ? o === w.full : !(o.card || o).id || (o.card || o).id == w.id) S.heroWatch = null;
     }
 
     /* ---------- главная ---------- */
@@ -6089,7 +6109,7 @@ var BSStream = (function () {
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
-        wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,
+        wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,
         _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };

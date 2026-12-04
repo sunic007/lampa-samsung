@@ -6735,6 +6735,79 @@ async function serviceTests() {
         const pk = s.M._trailerPick(items, vids), pe = s.M._trailerPick([it('e', 'en', 900), it('x', 'de', 999)], vids);
         t('тестер 2.4.22 №15: трейлер — русский официальный «Trailer» новее (d), без русских — английский', !!pk && pk.id === 'd' && !!pe && pe.id === 'e' && s.M._trailerPick([], vids) === null);
     }
+    // тестер 2.4.23 E: метка «Смотреть с афиши» (S.heroWatch) — на одну заставку этого нажатия; снимается запуском плеера
+    // и закрытием той карточки. Activity — свой стек (all/active/backward), заставка — как bssources.js (watchVeil, затем отмена).
+    {
+        const mkAct = () => {
+            const A = { stack: [], back: 0 };
+            A.api = { all: () => A.stack.slice(), active: () => A.stack[A.stack.length - 1], push() {}, replace() {}, backward: () => { A.back++; A.stack.pop(); } };
+            return A;
+        };
+        const setup = () => {
+            const A = mkAct(), r = mkStream({ lampa: { Activity: A.api } }), M = r.M, S = M._state;
+            const home = { component: 'main' }, full = { component: 'full', card: { id: 77 } };
+            A.stack.push(home);
+            // «Смотреть» на афише: метка нажатия (как watch()), карточка открылась
+            const press = () => { S.heroWatch = { id: 77, at: Date.now(), home: home }; A.stack.push(full); };
+            const veil = () => { if (typeof M.watchVeil === 'function') M.watchVeil(77); };     // bssources.js veilOn
+            return { A, M, S, home, full, press, veil };
+        };
+        // положительный: первая заставка этого нажатия, «Назад» — карточка закрыта, главная
+        {
+            const s = setup(); s.press(); s.veil();
+            const ok = s.M.watchCancelled(77);
+            t('тестер 2.4.23 E: «Смотреть» с афиши → заставка → «Назад» — карточка закрыта (backward), метка снята', ok === true && s.A.back === 1 && !s.S.heroWatch);
+        }
+        // id другой карточки — ничего не закрываем
+        {
+            const s = setup(); s.press(); s.veil();
+            t('тестер 2.4.23 E: отмена заставки другой карточки — карточку не закрывает', s.M.watchCancelled(78) === false && s.A.back === 0);
+        }
+        // наверху не карточка (например, экран источника не закрылся) — не закрываем
+        {
+            const s = setup(); s.press(); s.veil(); s.A.stack.push({ component: 'bs_stream_source' });
+            t('тестер 2.4.23 E: наверху не карточка — ничего не закрывает', s.M.watchCancelled(77) === false && s.A.back === 0);
+        }
+        // под карточкой не та главная (ушли и открыли карточку из другого места)
+        {
+            const s = setup(); s.press(); s.A.stack.splice(0, s.A.stack.length, { component: 'main', other: 1 }, s.full); s.veil();
+            t('тестер 2.4.23 E: под карточкой не та главная — карточку не закрывает', s.M.watchCancelled(77) === false && s.A.back === 0);
+        }
+        // метка устарела (больше 2 минут)
+        {
+            const s = setup(); s.press(); s.S.heroWatch.at = Date.now() - 130000; s.veil();
+            t('тестер 2.4.23 E: метка старше 2 минут — карточку не закрывает', s.M.watchCancelled(77) === false && s.A.back === 0);
+        }
+        // плеер запустился (bssources.js onPlayer 'start'), потом человек снова нажал «Смотреть» на карточке — вторая заставка, «Назад»:
+        // остаётся на карточке (раньше метка жила и закрывала карточку)
+        {
+            const s = setup(); s.press(); s.veil();
+            if (typeof s.M.watchDone === 'function') s.M.watchDone();
+            s.veil();
+            t('тестер 2.4.23 E: после запуска плеера вторая заставка + «Назад» — карточка остаётся', s.M.watchCancelled(77) === false && s.A.back === 0 && s.A.stack.length === 2);
+        }
+        // плеер не запускался: две заставки подряд (первая сама закрылась, «Смотреть» на карточке ещё раз) — вторая не берёт метку
+        {
+            const s = setup(); s.press(); s.veil(); s.veil();
+            t('тестер 2.4.23 E: вторая заставка того же нажатия + «Назад» — карточка остаётся', s.M.watchCancelled(77) === false && s.A.back === 0);
+        }
+        // карточку, открытую с афиши, закрыли «Назад» до заставки; потом её же открыли снова (с главной) и «Смотреть» → «Назад»:
+        // не закрываем — это не нажатие на афише
+        {
+            const lst = {};
+            const A = mkAct(), r = mkStream({ store: { bs_home_style: 'stream' }, lampa: { Activity: A.api, Listener: { follow: (n, f) => { (lst[n] = lst[n] || []).push(f); }, remove() {} } } }), M = r.M, S = M._state;
+            A.stack.push({ component: 'main' }); r.tick(); r.Y.start(); r.flush(); A.stack.length = 0;
+            const home = { component: 'main' }, full = { component: 'full', card: { id: 77 } };
+            A.stack.push(home);
+            S.heroWatch = { id: 77, at: Date.now(), home: home }; A.stack.push(full);
+            A.stack.pop(); (lst.activity || []).forEach(f => f({ type: 'destroy', component: 'full', object: full }));
+            const again = { component: 'full', card: { id: 77 } };
+            A.stack.push(again);
+            if (typeof M.watchVeil === 'function') M.watchVeil(77);
+            t('тестер 2.4.23 E: карточку с афиши закрыли — метка снята (событие activity destroy)', !S.heroWatch);
+            t('тестер 2.4.23 E: та же карточка открыта снова не с афиши, «Смотреть» → «Назад» — карточка остаётся', M.watchCancelled(77) === false && A.back === 0);
+        }
+    }
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550) } }); s.flush();
     t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-like').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
     {   // тестер 2.4.22 №17: закладка в карточке — своя «В список» (сразу, с сообщением), родная закладка ядра спрятана

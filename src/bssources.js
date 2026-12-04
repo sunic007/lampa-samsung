@@ -532,6 +532,8 @@ var BSSources = (function () {
             ['keydown', 'keyup', 'keypress'].forEach(function (t) { window.addEventListener(t, keys, true); });
             veil = { el: el, card: card, stream: streamEp(card), keys: keys, down: down, playing: false, step: 0, firstAt: 0, at: Date.now(), all: setTimeout(function () { veilGiveUp('Не нашёл быстро — выберите вручную'); }, VEIL_MAX) };
             veil.tick = setInterval(veilTick, 1000);
+            // «Смотреть» с афиши «Стрима»: метка нажатия — только на эту, первую заставку (BSStream.watchVeil)
+            try { var B = window.BSStream; if (B && typeof B.watchVeil === 'function') B.watchVeil(card.id); } catch (e) {}
             veilStep();
             veilTick();
             return true;
@@ -650,6 +652,7 @@ var BSSources = (function () {
         }, 300);
     }
     function onPlayer(type) {
+        if (type === 'start') { try { var B = window.BSStream; if (B && typeof B.watchDone === 'function') B.watchDone(); } catch (e) {} }
         // запуск в обход перехвата Player.play (чужой плагин заменил обёртку) — всё равно не даём плееру остаться
         if (type === 'start' && stalePlay()) { log('запоздалый запуск после отмены — закрываю плеер'); setTimeout(function () { try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} }, 0); return; }
         if (!veil) return;

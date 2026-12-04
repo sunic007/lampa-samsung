@@ -50,18 +50,37 @@
         openFull(c);
     }
     /** «Назад» на заставке поиска источника (bssources.js veilCancel), «Смотреть» нажали на афише: карточка открыта только
-     *  ради кнопки — закрываем и её, человек сразу на главной (фокус — где был, на «Смотреть»). Тестер 2.4.22 №14. */
+     *  ради кнопки — закрываем и её, человек сразу на главной (фокус — где был, на «Смотреть»). Тестер 2.4.22 №14.
+     *  Метка нажатия (S.heroWatch) — на одну заставку (тестер 2.4.23 E): первая заставка этой карточки её берёт (watchVeil),
+     *  любая следующая, запуск плеера (watchDone) и закрытие этой карточки (watchActivity) — снимают. */
     function watchCancelled(id) {
         var w = S.heroWatch, all, n;
         S.heroWatch = null;
-        if (!w || !id || w.id != id || Date.now() - w.at > 120000) return false;
+        if (!w || !w.veil || !id || w.id != id || Date.now() - w.at > 120000) return false;
         try {
             all = Lampa.Activity.all(); n = all.length;
             var top = all[n - 1], card = top && (top.card || (top.component === 'full' && top));
-            if (n < 2 || top.component !== 'full' || !card || card.id != id || all[n - 2] !== w.home) return false;
+            if (n < 2 || top.component !== 'full' || !card || card.id != id || all[n - 2] !== w.home || (w.full && top !== w.full)) return false;
             Lampa.Activity.backward();
             return true;
         } catch (e) { log('отмена «Смотреть»', e && e.message); return false; }
+    }
+    /** Заставка поиска источника открылась (bssources.js veilOn): первая — для карточки с афиши, остальные снимают метку. */
+    function watchVeil(id) {
+        var w = S.heroWatch, a = null;
+        if (!w || w.veil || !id || w.id != id) { S.heroWatch = null; return; }
+        w.veil = true;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        if (a && a.component === 'full') w.full = a;
+    }
+    /** Видео пошло (bssources.js, Player 'start') — «Назад» дальше не про нажатие на афише. */
+    function watchDone() { S.heroWatch = null; }
+    /** Карточку, открытую с афиши, закрыли — метка ей больше не нужна. */
+    function watchActivity(e) {
+        var w = S.heroWatch, o;
+        if (!w || !e || e.type !== 'destroy' || e.component !== 'full') return;
+        o = e.object || {};
+        if (w.full ? o === w.full : !(o.card || o).id || (o.card || o).id == w.id) S.heroWatch = null;
     }
 
     /* ---------- главная ---------- */

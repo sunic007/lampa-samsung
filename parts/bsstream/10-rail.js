@@ -307,6 +307,7 @@
     }
     function onActivity(e) {
         if (!e || !S.on) return;
+        watchActivity(e);
         var o = e.object || {}, c = e.component;
         if (c === 'full' && e.type === 'init') { S.fullAt = Date.now(); S.okReal = false; }   // двойной ОК: okGuard (00-core.js); окно — от создания карточки; ОК, открывший её, уже сработал
         if (e.type === 'init') {
