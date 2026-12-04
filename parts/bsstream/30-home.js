@@ -477,6 +477,9 @@
             $(h.badge).toggleClass('hide', !r);
             h.meta.innerHTML = '';
             heroMeta(h.meta, a, h.tag);
+            // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
+            var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
+            h.meta.insertBefore(mn, h.meta.firstChild);
             h.label.textContent = a.label;
             $(h.label).toggleClass('hide', !a.label);
             h.descr.textContent = a.descr;

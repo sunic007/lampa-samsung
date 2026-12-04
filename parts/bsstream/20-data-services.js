@@ -209,13 +209,12 @@
         var orig = S.mainOrig = A.main;
         S.mainWrap = A.main = function (params, ok, err) {
             if (!S.on || !params || params.component !== 'main' || params.source === NP || params.source === SVC_SRC || params.source === MINE || typeof ok !== 'function') return orig.apply(this, arguments);
-            var more = null, tiles = false;
+            var more = null;
             var keep = function (cb, eb) {
                 return function (data) {
                     if (!isArr(data)) return cb.apply(this, arguments);
                     var d = data.filter(function (j) { return !dupRow(j); });
-                    // «Ваши сервисы» — один раз, после первых двух рядов (задача 16)
-                    if (!tiles && d.length) { tiles = true; try { d.splice(Math.min(2, d.length), 0, svcTilesRow()); } catch (e) { log('сервисы', e && e.message); } }
+                    // ряд «Ваши сервисы» убран (владелец 2026-12-04): сервисы — вкладками над афишей
                     if (data.length && !d.length && more) return more(keep(cb, eb), eb);   // пачка из одних повторов — сразу следующая
                     return cb.call(this, d);
                 };

@@ -1140,7 +1140,7 @@ async function streamSvcTabs(width) {
                 out.onVsOff = offs.length && ons.length ? r1(Math.min.apply(null, ons.map(o => cr(o.fill, offs[0].fill)))) : 0;
                 if (pill) {
                     const cs = getComputedStyle(pill), pr = rect(pill), ir = rect(info);
-                    out.pill = { t: pill.textContent.trim(), px: Math.round(parseFloat(cs.fontSize) * 10) / 10, c: r1(cr(lumC(rgb(cs.color)), lumC(rgb(cs.backgroundColor)))), first: meta.firstElementChild === pill,
+                    out.pill = { t: pill.textContent.trim(), px: Math.round(parseFloat(cs.fontSize) * 10) / 10, c: r1(cr(lumC(rgb(cs.color)), lumC(rgb(cs.backgroundColor)))), first: meta.firstElementChild === pill || (pill.previousElementSibling === meta.firstElementChild && meta.firstElementChild.classList.contains('bs-sh__mname')) /* после названия при логотипе */,
                         inside: pr.l >= ir.l - 1 && pr.r <= ir.r + 1 };
                 }
                 out.tag = !!a.querySelector('.bs-sh__tag');
@@ -1207,14 +1207,17 @@ async function streamHeroTitle(width) {
         const look = () => page.evaluate(() => {
             const a = document.querySelector('.activity--active'), lg = a && a.querySelector('.bs-sh__logo');
             if (!lg) return null;
-            const nm = lg.querySelector('.bs-sh__name'), im = lg.querySelector('.bs-sh__logoimg'), cs = getComputedStyle(nm), r = nm.getBoundingClientRect();
+            // владелец 2026-12-04 (вариант 1): при логотипе-картинке название — первым в строке сведений под ним, всегда с одного места
+            const mt = a.querySelector('.bs-sh__meta'), nm = mt && mt.querySelector('.bs-sh__mname'), im = lg.querySelector('.bs-sh__logoimg');
+            if (!nm) return null;
+            const cs = getComputedStyle(nm), r = nm.getBoundingClientRect();
             const ir = im && im.parentNode ? im.getBoundingClientRect() : null, lr = lg.getBoundingClientRect();
             const sc = lr.height / (lg.offsetHeight || 1);
             return { title: lg.getAttribute('data-title') || '', img: lg.classList.contains('bs-sh__logo--img') && !!ir && +getComputedStyle(im).opacity > 0.9,
-                text: (nm.textContent || '').trim(), op: +cs.opacity, vis: cs.visibility, px: Math.round(parseFloat(cs.fontSize) * sc * 10) / 10,
-                h: lg.offsetHeight /* высота в раскладке: блок с логотипом в рядах уменьшен меньше (scale .8 против .66), место под ним — то же */, vh: Math.round(lr.height), overlap: ir ? Math.max(0, Math.min(ir.right, r.right) - Math.max(ir.left, r.left)) : 0 /* владелец 2026-12-04: название справа от логотипа */, w: Math.round(r.width) };
+                text: (nm.textContent || '').trim(), op: +cs.opacity, vis: cs.visibility, px: Math.round(parseFloat(cs.fontSize) * 10) / 10 /* строка сведений не уменьшается */,
+                h: lg.offsetHeight /* высота в раскладке: блок с логотипом в рядах уменьшен меньше (scale .8 против .66), место под ним — то же */, vh: Math.round(lr.height), below: ir ? Math.round(r.top - ir.bottom) : 0, first: mt.firstChild === nm, x: Math.round(r.left), w: Math.round(r.width) };
         });
-        let withImg = 0, noImg = [], imgH = [];
+        let withImg = 0, noImg = [], imgH = [], xs = [];
         for (let row = 0; row <= 4 && withImg < 4; row++) {
             if (row) await page.keyboard.press('ArrowDown');
             for (let i = 0; i < (row ? 5 : 1) && withImg < 4; i++) {
@@ -1226,14 +1229,16 @@ async function streamHeroTitle(width) {
                 if (!m.img) { if (row) noImg.push(m.h); continue; }
                 withImg++; if (row) imgH.push(m.h);                         // высоту сравниваем в рядах (на афише сверху блок крупнее — так задумано)
                 const who = name + ' «' + m.title + '»: ';
-                if (m.text !== m.title) fail(who + 'под логотипом нет названия текстом («' + m.text + '»)');
+                if (m.text !== m.title || !m.first) fail(who + 'название текстом не первое в строке сведений («' + m.text + '»)');
                 if (m.op < 0.99 || m.vis !== 'visible' || m.w < 20) fail(who + 'название текстом скрыто (opacity ' + m.op + ', ' + m.vis + ', ширина ' + m.w + ')');
                 if (m.px < minPx) fail(who + 'название текстом ' + m.px + ' px (нужно ≥ ' + minPx + ')');
-                if (m.overlap > 1) fail(who + 'название текстом наезжает на логотип на ' + m.overlap + ' px');
+                if (m.below < -1) fail(who + 'название текстом не под логотипом (наезжает на ' + (-m.below) + ' px)');
+                xs.push(m.x);
                 if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'herotitle-' + width + '-' + row + '-' + i + '.png') });
             }
         }
         if (!withImg) report.warnings.push(name + ': ни у одной карточки логотип не загрузился — не проверено');
+        if (xs.length > 1 && Math.max.apply(null, xs) - Math.min.apply(null, xs) > 2) fail(name + ': название в строке сведений начинается с разных мест (' + xs.join(', ') + ' px)');
         const hs = noImg.concat(imgH).filter((v, i, a) => a.indexOf(v) === i);
         if (hs.length > 1 && Math.max.apply(null, hs) - Math.min.apply(null, hs) > 2) fail(name + ': высота блока названия прыгает (' + hs.join(', ') + ' px)');
     } finally {
@@ -3934,7 +3939,7 @@ async function streamTabSwap(width, lite) {
             return r;
         };
         const shot = async n => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, tag + n + '.png') }); } };
-        // ОК программой на вкладке (на «Всё» при меню сверху вкладки спрятаны — туда ведёт плитка «Ваши сервисы», то же действие)
+        // ОК программой на вкладке (то же действие, что ОК пультом на вкладке)
         const okTab = key => () => page.evaluate(key => { const t = document.querySelector('.activity--active .bs-tab[data-tab="' + key + '"]'); const t0 = performance.now(); $(t).trigger('hover:enter'); return t0; }, key);
         const keyOk = () => async () => { const t0 = await page.evaluate(() => performance.now()); await page.keyboard.press('Enter'); return t0; };
         const toTabs = async () => { for (let i = 0; i < 8 && await ctrl() !== 'bs_stream_tabs'; i++) { await page.keyboard.press(await ctrl() === 'bs_stream_top' ? 'ArrowDown' : 'ArrowUp'); await page.waitForTimeout(450); } return await ctrl() === 'bs_stream_tabs'; };

@@ -191,17 +191,16 @@
             '.bs-sh__logo--img .bs-sh__name{opacity:0}',
             '.bs-sh__logo--now .bs-sh__logoimg,.bs-sh__logo--now .bs-sh__name,body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sh__name{' + tr('transition', 'none') + '}',
             '.bs-sh--rows .bs-sh__logo .bs-sh__name{font-size:3.6em}',
-            // логотип-картинка — и название текстом под ним, одной строкой (владелец 2026-12-04); высота блока та же: логотип поднят над строкой
-            // владелец 2026-12-04: логотип и название — в одну строку (логотип слева, название справа по центру); вся высота
-            // блока — логотипу (место над афишей меньше пустует)
-            '.bs-sh__logo--img{-webkit-box-align:center;-webkit-align-items:center;align-items:center}',
-            '.bs-sh__logo--img .bs-sh__logoimg{position:static;max-height:100%;max-width:15em;-webkit-flex-shrink:0;flex-shrink:0;-webkit-box-ordinal-group:0;-webkit-order:-1;order:-1}',
-            '.bs-sh__logo--img .bs-sh__name,.bs-sh--rows .bs-sh__logo--img .bs-sh__name{opacity:1;margin-left:.75em;font-size:1.35em;font-weight:700;line-height:1.2;color:' + SCR + ';max-width:13em;' + clamp(2) + '}',
+            // владелец 2026-12-04 (вариант 1): логотип-картинка — один в блоке постоянной высоты (прижат к низу слева), а название
+            // текстом — первым в строке сведений под ним: всегда с одного места, не прыгает от ширины логотипа
+            '.bs-sh__logo--img .bs-sh__logoimg{position:static;max-height:100%;max-width:20em;-webkit-flex-shrink:0;flex-shrink:0}',
+            '.bs-sh__logo--img .bs-sh__name{display:none}',
+            '.bs-sh__meta .bs-sh__mname{display:none;font-weight:700;color:' + SCR + '}',
+            '.bs-sh__logo--img~.bs-sh__meta .bs-sh__mname{display:inline}',
             // в рядах блок с логотипом уменьшен меньше, чем блок с названием текстом (.8 против .66): под логотипом теперь строка
             // названия, и сам логотип стал мелким — 68 px из 1080 (тестер 2.4.22); так он 93 px, строка под ним — 29 px
             '.bs-sh--rows .bs-sh__logo.bs-sh__logo--img{' + tr('transform', 'scale(.8)') + '}',
             '.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg{max-height:100%}',
-            '.bs-sh--rows .bs-sh__logo--img .bs-sh__name{font-size:1.6em;max-width:11em}',
             '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.25em}',
             '.bs-sh__top{display:inline-block;border:.08em solid ' + FOG + ';color:' + SCR + ';font-size:1em;font-weight:800;line-height:1;padding:.2em .3em;margin-right:.6em;text-align:center;border-radius:.2em}',
             // design2: строка сведений без точек и капса — отступами; рейтинг — светлым и жирным, остальное — «туман»

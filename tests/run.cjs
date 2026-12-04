@@ -6291,8 +6291,8 @@ async function serviceTests() {
             return { x, main, log, run };
         };
         const A1 = mkA('stream'), g1 = A1.run({ component: 'main', source: 'cub', url: '' });
-        t('«Стрим», главная: ряды ядра «Огонь!», «Топ 100», «В высоком качестве» убраны, остальные на месте',
-            JSON.stringify(g1[0]) === JSON.stringify(['Сейчас смотрят', 'Последние поступления', 'Ваши сервисы']));
+        t('«Стрим», главная: ряды ядра «Огонь!», «Топ 100», «В высоком качестве» убраны, остальные на месте; ряда «Ваши сервисы» нет (владелец 2026-12-04)',
+            JSON.stringify(g1[0]) === JSON.stringify(['Сейчас смотрят', 'Последние поступления']));
         t('«Стрим», главная: «Трейлеры — Новинки» убраны; пачка из одних повторов — сразу следующая (подгрузка не встаёт)',
             JSON.stringify(g1[1]) === JSON.stringify(['Боевики', 'Своя подборка', 'Подборка']) && A1.log.errs === 1);
         const gn = A1.run({ component: 'main', source: 'bs_stream_np', url: '' });
@@ -6565,7 +6565,7 @@ async function serviceTests() {
     const c1 = mkCard();
     line.mods[0].onActive(c1, rowData.results[2]);
     t('афиша следует за фокусом: название = карточка в фокусе, панель сжата (ряды)', q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 502' && has(q('.bs-sh__panel'), 'bs-sh--rows') && !has(q('.bs-sh__panel'), 'bs-sh--bill'));
-    t('афиша: строка — рейтинг, год, тип', q('.bs-sh__meta').textContent.indexOf('74% рейтинг') === 0 && /2026Фильм/.test(q('.bs-sh__meta').textContent));
+    t('афиша: строка — название (видно только при логотипе), рейтинг, год, тип', q('.bs-sh__meta').firstChild.className === 'bs-sh__mname' && q('.bs-sh__meta').textContent.indexOf('Фильм 50274% рейтинг') === 0 && /2026Фильм/.test(q('.bs-sh__meta').textContent));
     t('плавность: название текстом — сразу при фокусе (не ждёт кадр и логотип), блок названия тот же', q('.bs-sh__name').textContent === 'Фильм 502' &&
         q('.bs-sh__logo').querySelectorAll('.bs-sh__name').length === 1);
     {
@@ -6621,10 +6621,11 @@ async function serviceTests() {
             {
                 const sc = +(/transform:scale\(([\d.]+)\)/.exec(rule('.bs-sh--rows .bs-sh__logo.bs-sh__logo--img')) || [0, 0])[1], sc0 = +(/transform:scale\(([\d.]+)\)/.exec(rule('.bs-sh--rows .bs-sh__logo')) || [0, 0])[1];
                 const off = +(/bottom:([\d.]+)em/.exec(rule('.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg')) || [0, 9])[1], hh = +(/height:([\d.]+)em/.exec(rule('.bs-sh__logo')) || [0, 0])[1];
-                // владелец 2026-12-04: название — справа от логотипа (в одну строку), логотипу — вся высота блока
-                t('афиша C: в рядах логотип-картинка не меньше 85 px из 1080 (вся высота блока), название справа от него не мельче 28 px',
-                    sc > sc0 && hh * sc * 22.81 >= 85 && fs('.bs-sh--rows .bs-sh__logo--img .bs-sh__name') * sc >= 1.25 &&
-                    /\.bs-sh__logo--img \.bs-sh__logoimg\{position:static;[^}]*order:-1/.test(cssM) && /\.bs-sh__logo--img\{[^}]*align-items:center/.test(cssM));
+                // владелец 2026-12-04 (вариант 1): логотип один в блоке, название — первым в строке сведений (видно только при логотипе)
+                t('афиша C: в рядах логотип-картинка не меньше 85 px из 1080; название при логотипе — первым в строке сведений, а не рядом с логотипом',
+                    sc > sc0 && hh * sc * 22.81 >= 85 && /\.bs-sh__logo--img \.bs-sh__name\{display:none\}/.test(cssM) &&
+                    /\.bs-sh__meta \.bs-sh__mname\{display:none/.test(cssM) && /\.bs-sh__logo--img~\.bs-sh__meta \.bs-sh__mname\{display:inline\}/.test(cssM) &&
+                    /insertBefore\(mn, h\.meta\.firstChild\)/.test(require('fs').readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
             }
             {   // карточка: под логотипом-картинкой — название текстом (как на афише)
                 const par = k0 => { const p = s.document.createElement('div'), ti = s.document.createElement('div'), nx = s.document.createElement('div'); ti.className = 'full-start-new__title'; nx.className = 'bs-sf__info'; p.appendChild(ti); p.appendChild(nx); ti.bsName = k0; return { p, ti, nx }; };
@@ -6858,9 +6859,9 @@ async function serviceTests() {
                 const md = cp.mods[0];
                 if (md) { md.onCreate.call(cp); z.flush(); if (md.onBuild) md.onBuild.call(cp, [{ title: 'Топ', results: [{ id: 84773, name: 'Кольца власти', first_air_date: '2022-09-01', vote_average: 7.2, backdrop_path: '/b.jpg', overview: 'Описание' }] }]); z.flush(); }
                 const meta = html.querySelector('.bs-sh__meta'), pill = meta && meta.querySelector('.bs-sh__svc');
-                t('сервисы: афиша Prime Video — плашка «Prime Video» первой в строке сведений, фон — цвет плитки, кромка — цвет сервиса; «Сериал» / «Фильм» — в сведениях один раз',
-                    !!html.querySelector('.bs-sh--svc, .bs-sh.bs-sh--svc') || /bs-sh--svc/.test(html.className) ? (!!pill && meta.firstChild === pill && pill.textContent === 'Prime Video' && /0B4566/i.test(pill.style.backgroundColor || '') && /2BB2F0/i.test(pill.style.borderColor || '') &&
-                    !html.querySelector('.bs-sh__tag') && (meta.textContent.match(/Сериал|Фильм/g) || []).length === 1) : false);
+                t('сервисы: афиша Prime Video — плашка «Prime Video» первой в строке сведений (после названия при логотипе), фон — цвет плитки, кромка — цвет сервиса; «Сериал» / «Фильм» — в сведениях один раз',
+                    !!html.querySelector('.bs-sh--svc, .bs-sh.bs-sh--svc') || /bs-sh--svc/.test(html.className) ? (!!pill && meta.firstChild.className === 'bs-sh__mname' && meta.children[1] === pill && pill.textContent === 'Prime Video' && /0B4566/i.test(pill.style.backgroundColor || '') && /2BB2F0/i.test(pill.style.borderColor || '') &&
+                    !html.querySelector('.bs-sh__tag') && (meta.children.slice(1).map(e => e.textContent).join(' ').match(/Сериал|Фильм/g) || []).length === 1) : false);
                 const tabsS = html.querySelectorAll('.bs-tab').map(e => e.textContent + (/(^| )bs-tab--on( |$)/.test(e.className) ? '*' : ''));
                 t('сервисы: вкладки — «Всё · Netflix · Prime Video* · ＋ Мои сервисы», ниже «Сериалы* · Фильмы»', tabsS.join('|') === 'Всё|Netflix|Prime Video*|＋ Мои сервисы|Сериалы*|Фильмы');
             }
@@ -8906,7 +8907,7 @@ async function serviceTests() {
     try { c.calls.follow[0][1](f.ev); } catch (e) { threw = true; }
     t('хронология: индекс не пришёл, коллекции нет — кнопки нет, ошибки нет', !threw && kidsCls() === 'bs-watch,button--play,button--book');
     const BM = fs.readFileSync(path.join(SRC, 'bsmenu.js'), 'utf8');
-    t('хронология: в «Стриме» экран без шапки Lampa (bs_chrono в NOHEAD bsstream.js)', /var NOHEAD = \{[^}]*bs_chrono: 1/.test(fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
+    t('хронология: в «Стриме» экран без шапки Lampa (bs_chrono в NOHEAD bsstream.js)', /var NOHEAD = \{[^}]*bs_chrono: 1/.test(require('fs').readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
     t('хронология: bsmenu.js сообщает о своей «Смотреть» событием bs_watch', /Lampa\.Listener\.send\('bs_watch'/.test(BM));
     c = mkChrono({ net: fastNet, store: { bs_chrono_btn: 'false' } }); c.M.start();
     f = fullEv(c); c.calls.follow[0][1](f.ev);
