@@ -6245,6 +6245,14 @@ async function serviceTests() {
         const xe = mkStream({ net, store: TNS }); xe.tick(); xe.Y.start(); xe.M.start();
         let e2 = 0; xe.M._top.mine().main({}, () => {}, () => e2++);
         t('меню сверху: «Моё» у нового человека — пусто (onerror: свой текст «Здесь пока пусто»), источник зарегистрирован', e2 === 1 && !!xe.ctx.Lampa.Api.sources.bs_stream_mine);
+        // «Турецкие»: их фон чёрный — и поле слева тоже (без полоски 1,8em у края); пустое «Моё» — надпись по центру под меню на чистом фоне
+        x.M._onActivity({ type: 'start', component: 'bs_turk', object: { component: 'bs_turk', bs_top: 1 } });
+        const turkOn = has(x.body, 'bs-tn-turk');
+        x.M._onActivity({ type: 'start', component: 'main', object: { component: 'main', source: 'tmdb' } });
+        t('меню сверху: на «Турецких» поле слева чёрное, как их фон (класс bs-tn-turk только там)', turkOn && !has(x.body, 'bs-tn-turk') && /bs-tn-on\.bs-tn-turk\{background:#000\}/.test(css));
+        t('меню сверху: пустое «Моё» — без афиши, надпись на весь экран с полями под меню, фон NIGHT, пояснение 1.25em (≥ 28 px при 1920)',
+            /\.bs-sh--empty>\.bs-sh__ground,\.bs-sh--empty>\.bs-sh__panel\{display:none\}/.test(css) && /\.bs-sh--empty \.empty\{position:absolute;left:0;top:0;right:0;bottom:0;[^}]*padding:7em 5% 5%;background:#0B1326/.test(css) &&
+            /\.bs-sh--empty \.empty \.empty__descr\{font-size:1\.25em!important/.test(css));
         // запасной вид — полоса: bs_stream_topnav = 'false'; выключили «Стрим» — строки нет, источник «Моё» убран
         const xf = mkStream({ net, store: { bs_home_style: 'stream', bs_stream_topnav: 'false' } }); xf.tick(); xf.Y.start(); xf.M.start();
         t('меню сверху: выключатель bs_stream_topnav = false — прежняя полоса (menu--always, без строки меню)', !bar(xf) && has(xf.body, 'menu--always') && has(xf.body, 'bs-stream-rail') && !has(xf.body, 'bs-stream-top'));

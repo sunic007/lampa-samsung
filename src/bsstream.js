@@ -764,6 +764,7 @@ var BSStream = (function () {
         bodyClass('bs-tn-sec', false);
         bodyClass('bs-tn-hide', false);
         bodyClass('bs-tn-focus', false);
+        bodyClass('bs-tn-turk', false);
         if (TN.el && TN.el.parentNode) TN.el.parentNode.removeChild(TN.el);
         TN.el = null;
         TN.items = {};
@@ -824,6 +825,7 @@ var BSStream = (function () {
         TN.cur = TN.shown ? topSection(o) : '';
         bodyClass('bs-tn-on', TN.shown);
         bodyClass('bs-tn-sec', TN.shown && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
+        bodyClass('bs-tn-turk', TN.shown && TN.cur === 'turk');   // фон «Турецких» чёрный — и поле слева под ним (иначе полоска 1,8em)
         topMark();
         topLook();
     }
@@ -989,6 +991,7 @@ var BSStream = (function () {
      *  Прочие экраны держат место под меню сами (заголовок экрана не прокручивается) — меню видно всегда. */
     function topDeep() {
         var act = document.querySelector ? document.querySelector('.activity--active') : null, panel = act ? act.querySelector('.bs-sh__panel') : null;
+        if (act && act.querySelector('.bs-sh--empty')) return false;     // пустое «Моё»: надпись под меню, меню на месте
         return !!panel && !hasCls(panel, 'bs-sh--bill');
     }
 
@@ -1080,8 +1083,20 @@ var BSStream = (function () {
                 var p = this.params.empty && typeof this.params.empty === 'object' ? this.params.empty : (this.params.empty = {});
                 p.title = T_MINE.empty;
                 p.descr = T_MINE.descr;
+                later(mineEmptyMark);
             }
         }, 1);
+    }
+
+    /** Пустое «Моё»: экран главной (.bs-sh) с надписью ядра — класс bs-sh--empty (CSS: надпись по центру под меню, чистый фон). */
+    function mineEmptyMark() {
+        if (!document.querySelectorAll) return;
+        var all = document.querySelectorAll('.bs-sh .empty'), i, p;
+        for (i = 0; i < all.length; i++) {
+            for (p = all[i].parentNode; p && p !== document.body; p = p.parentNode) {
+                if (hasCls(p, 'bs-sh')) { $(p).addClass('bs-sh--empty'); break; }
+            }
+        }
     }
 
     /* ---------- оформление меню сверху ---------- */
@@ -1131,7 +1146,18 @@ var BSStream = (function () {
             B + ' .bs-sh--home .bs-tabs{display:none}',
             // (строка «Сериалы · Фильмы» встаёт на место подписи «Netflix Сериал»: сервис и так выбран во вкладках)
             B + ' .bs-sh--svc .bs-tabs{top:4.4em}',
-            B + ' .bs-sh--svc .bs-sh__tag{visibility:hidden}'
+            B + ' .bs-sh--svc .bs-sh__tag{visibility:hidden}',
+            /* «Турецкие»: их фон чёрный — поле слева (невидимое меню Lampa, 1,8em) тоже, без полоски у края */
+            'html ' + B + '.bs-tn-on.bs-tn-turk{background:#000}',
+            /* пустое «Моё»: надпись по центру места под меню, внутри безопасной зоны, на чистом фоне (без афиши и прошлого экрана) */
+            '.bs-sh--empty>.bs-sh__ground,.bs-sh--empty>.bs-sh__panel{display:none}',
+            '.bs-sh--empty>.scroll{position:static;-webkit-mask-image:none;mask-image:none}',
+            // (ряд прокрутки ядра — will-change / transform: иначе он, а не экран, — рамка для надписи)
+            '.bs-sh--empty>.scroll .scroll__content,.bs-sh--empty>.scroll .scroll__body{position:static;will-change:auto;contain:none;-webkit-transform:none!important;transform:none!important}',
+            '.bs-sh--empty .empty{position:absolute;left:0;top:0;right:0;bottom:0;height:auto!important;z-index:2;width:auto;max-width:none;margin:0;box-sizing:border-box;padding:7em 5% 5%;background:' + NIGHT + ';' +
+                '-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;-webkit-box-align:center;-webkit-align-items:center;align-items:center;text-align:center}',
+            '.bs-sh--empty .empty .empty__img{width:10.5em;-webkit-flex-shrink:0;flex-shrink:0}',
+            '.bs-sh--empty .empty .empty__descr{font-size:1.25em!important;max-width:30em;color:rgba(169,179,203,.95)}'
         ].join('');
     }
     /* ---------- данные ---------- */
