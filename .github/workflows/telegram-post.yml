@@ -75,7 +75,27 @@ jobs:
           name = re.sub(r'^(' + re.escape(app) + r'|Lampa для Samsung)\s*', '', r['name'])   # «TV Installer 2.3.5 — …» без повтора названия
           text = '🆕 ' + app + ' ' + name + '\n\n' + notes
           text = text[:4096 - len(tail)] + tail
-          data = urllib.parse.urlencode({'chat_id': os.environ['CHANNEL'], 'text': text, 'disable_web_page_preview': 'true'}).encode()
-          res = json.load(urllib.request.urlopen('https://api.telegram.org/bot%s/sendMessage' % os.environ['TOKEN'], data))
-          print('ok' if res.get('ok') else res)
+          # снимки к посту (владелец 2026-12-04): ветка post-media, папка <тег>/ (*.jpg / *.png, до 10) — пост альбомом, текст
+          # подписью к первому снимку (подпись — до 1024 знаков; длиннее или снимков нет — пост текстом, как раньше)
+          photos = []
+          try:
+              q = urllib.request.Request('https://api.github.com/repos/%s/contents/%s?ref=post-media' % (repo, os.environ['TAG']),
+                                         headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json'})
+              photos = sorted([f['download_url'] for f in json.load(urllib.request.urlopen(q)) if re.search(r'\.(jpe?g|png)$', f['name'], re.I)])[:10]
+          except Exception as e:
+              print('снимков нет:', e)
+          res = {}
+          if photos and len(text) <= 1024:
+              media = [{'type': 'photo', 'media': u} for u in photos]
+              media[0]['caption'] = text
+              data = urllib.parse.urlencode({'chat_id': os.environ['CHANNEL'], 'media': json.dumps(media)}).encode()
+              try:
+                  res = json.load(urllib.request.urlopen('https://api.telegram.org/bot%s/sendMediaGroup' % os.environ['TOKEN'], data))
+              except Exception as e:
+                  res = {'ok': False, 'error': str(e)}
+              print('альбом:', 'ok' if res.get('ok') else res)
+          if not res.get('ok'):
+              data = urllib.parse.urlencode({'chat_id': os.environ['CHANNEL'], 'text': text, 'disable_web_page_preview': 'true'}).encode()
+              res = json.load(urllib.request.urlopen('https://api.telegram.org/bot%s/sendMessage' % os.environ['TOKEN'], data))
+              print('ok' if res.get('ok') else res)
           PY
