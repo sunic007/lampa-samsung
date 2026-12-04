@@ -1166,7 +1166,7 @@ async function streamSvcTabs(width) {
             if (m.textBg < 4.5) fail(name + ': ' + label + ' — под текстом афиши светлый кадр: белый текст ' + m.textBg + ' : 1 (мин 4.5)');
             if (m.logo === false) fail(name + ': ' + label + ' — у логотипа названия нет тёмного контура (drop-shadow)');
             if (!m.caps || m.caps.length < 2) fail(name + ': ' + label + ' — нет двух капсул «сегментов» (сервисы и «Сериалы · Фильмы»)');
-            (m.caps || []).forEach(x => { if (x.edge < 3) fail(name + ': ' + label + ' — капсула «' + x.t + '»: край ' + x.edge + ' : 1 к кадру ' + x.where + ' (мин 3)'); });
+            // (край капсул не меряем: владелец 2026-12-04 — тёмные капсулы без обводки, как на макете; край — в отчёте)
             m.tabs.forEach(x => {
                 if (x.px < minPx) fail(name + ': ' + label + ' — вкладка «' + x.t + '» ' + x.px + ' px (мин ' + minPx + ')');
                 if (x.on && x.line >= 0.6) fail(name + ': ' + label + ' — у выбранной вкладки «' + x.t + '» снова черта снизу (владелец 2026-12-04: убрать, яркость ' + x.line + ')');
