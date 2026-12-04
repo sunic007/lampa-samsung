@@ -8465,6 +8465,35 @@ async function serviceTests() {
             c.ok('tab:netflix'); c.V.go('amazon', 'tv', ''); c.ck.go(200);
             t('смена вкладки: передумали (снова текущая вкладка) — назначенная смена отменена', c.rep.length === 0 && c.V.ghost.go === null);
         }
+        {   // тестер 2.4.22 №5: нажатия, пока главная перестраивается, не теряются
+            const a = home();
+            a.focus('tab:netflix'); a.ck.go(400);                // остановка фокуса на Netflix — смена назначена, ряды ещё идут
+            a.ck.go(450); a.focus('tab:all'); a.ck.go(100);      // «влево» пришло, пока ждали ряды (до остановки фокуса 400 мс)
+            t('тестер 2.4.22 №5: фокус ушёл дальше, пока смена вкладки ждала ряды — новая главная ставит фокус туда, где он сейчас',
+                a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.S.tabsFocus === 'tab:all');
+            const b = home();
+            b.focus('tab:netflix'); b.ck.go(400); b.ck.go(700);
+            const was = b.S.tabsFocus;
+            b.md.onDestroy.call(b.cp);                            // Activity.replace: прежняя главная закрыта, пульт ещё у её строки
+            b.R.adds.bs_stream_tabs.right(); b.R.adds.bs_stream_tabs.right();
+            t('тестер 2.4.22 №5: «вправо» ×2 в перестройку главной — новая главная поставит фокус на две вкладки правее',
+                b.rep.length === 1 && was === 'tab:netflix' && b.S.tabsFocus === 'tab:mine');
+            b.R.adds.bs_stream_tabs.left();
+            t('тестер 2.4.22 №5: и «влево» в перестройку — тоже', b.S.tabsFocus === 'tab:amazon');
+        }
+        {   // тестер 2.4.22 №4: «вниз» из меню сверху на главной со строкой вкладок — на вкладки (не на «Смотреть»)
+            const a = home();
+            a.R.toggles.length = 0;
+            a.x.ctx.Lampa.Activity.active = () => ({ component: 'main', source: 'tmdb', activity: { component: a.cp } });
+            a.x.M._state.live = 'bs_stream_bill';
+            a.x.M._top.go('home');                               // «Для вас» уже открыт — ОК на нём = «вниз» (topDown)
+            t('тестер 2.4.22 №4: «вниз» из меню — на строку вкладок сервисов', typeof a.cp.bsTabs === 'function' && a.R.toggles.slice(-1)[0] === 'bs_stream_tabs');
+            const css5 = a.x.M._css();
+            t('тестер 2.4.22 №2: строка вкладок — до безопасной зоны справа, одна строка, лента едет за фокусом (transform)',
+                /(^|\n|\})\.bs-tabs\{position:absolute;left:2\.4em;right:4\.3em;[^}]*overflow:hidden;white-space:nowrap;/.test(css5) &&
+                /(^|\n|\})\.bs-tabs__in\{position:relative;display:inline-block;[^}]*white-space:nowrap;-webkit-transition:-webkit-transform \.2s/.test(css5) &&
+                a.cp.html.querySelectorAll('.bs-tabs__in').length === 1 && /bs-tabs__in/.test(a.cp.html.querySelectorAll('.bs-tabs__sub')[0].parentNode.className));
+        }
         {
             const a = home(true);
             a.focus('tab:netflix'); a.ck.go(150);

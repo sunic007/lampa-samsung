@@ -1250,6 +1250,254 @@ if (process.argv.includes('--hero-title-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+// «Стрим»: замечания тестировщика 2.4.22 (C:/tztmp/tester-2422/report.md, пункты 1–9 и 13 отчёта; № ниже — как в задаче):
+// 2 — 10 сервисов: строка вкладок одна, вкладка в фокусе целиком в безопасной зоне (лента едет за фокусом); 4 — «Назад» с
+// вкладки сервиса до меню, «вниз» из меню — на вкладки (видимую); 5 — «вправо» ×3 с паузой 450 мс (смена вкладки идёт
+// в это время) — ни одно нажатие не теряется, и сразу после смены «вправо» двигает фокус; 6 — строка сведений шире колонки
+// описания (до ~55 % экрана), рамка названия — до ~18em; 7 — рамка названия и плашка сервиса одной высоты, по одной оси;
+// 9 — сообщения Lampa справа сверху: шрифт ≥ 28 / 19 px, правый край в безопасной зоне, без «зелёной» точки успеха у
+// «нет трейлера»; 10 — цифры «Топ 10» и постеры в безопасной зоне снизу, карточка в фокусе не касается следующей цифры;
+// 1, 3 — «Моё» (один ряд «История», фильм № 1 топа с длинным описанием): текст афиши не уходит под меню и за верх экрана,
+// «вверх» с ряда — в меню; 8 — сетка «Еще» (category_full) с темой ×1.2: карточка в фокусе не наезжает на соседей, сетка
+// в безопасной зоне. Тема ×1.2 (PLUGIN_SCALE) — как на ТВ владельца. --qa2422-only
+async function streamQa2422(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» тестер 2.4.22 ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const SR = width * 0.95, SB = height * 0.95, SL = width * 0.05;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamQa2422_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'qa2422-' + n + '-' + width + '.png') }); };
+    const ctrl = () => page.evaluate(() => (Lampa.Controller.enabled() || {}).name || '');
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms === undefined ? 700 : ms); };
+    const tabsNow = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), R = e => { const r = e.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; };
+        const bar = a && a.querySelector('.bs-tabs'), f = a && a.querySelector('.bs-tab.focus');
+        return { bar: bar ? R(bar) : null, focus: f ? Object.assign(R(f), { key: f.getAttribute('data-tab') }) : null, on: a ? [...a.querySelectorAll('.bs-tab--on')].map(e => e.getAttribute('data-tab')) : [],
+            caps: a ? [...a.querySelectorAll('.bs-tabs__row,.bs-tabs__sub')].map(R) : [], keys: a ? [...a.querySelectorAll('.bs-tab')].map(e => e.getAttribute('data-tab')) : [] };
+    });
+    // вкладка в фокусе должна быть видна целиком: в безопасной зоне и в самой строке (строка обрезает ленту)
+    const tabOk = (s, why) => {
+        if (!s.focus) return fail(name + ' №2: ' + why + ' — нет вкладки в фокусе');
+        if (s.focus.l < SL - 2 || s.focus.r > SR + 1 || (s.bar && (s.focus.l < s.bar.l - 1 || s.focus.r > s.bar.r + 1))) fail(name + ' №2: ' + why + ' — вкладка «' + s.focus.key + '» в фокусе не целиком в безопасной зоне (' + s.focus.l + '…' + s.focus.r + ', строка ' + (s.bar ? s.bar.l + '…' + s.bar.r : '?') + ', зона ' + Math.round(SL) + '…' + Math.round(SR) + ')');
+        if (s.bar && s.bar.r > SR + 1) fail(name + ' №2: ' + why + ' — строка вкладок за безопасной зоной справа (' + s.bar.r + ' > ' + Math.round(SR) + ')');
+        if (s.caps.length > 1 && Math.abs(s.caps[0].t - s.caps[1].t) > 2) fail(name + ' №2: ' + why + ' — капсула «Сериалы · Фильмы» на другой строке (' + s.caps.map(c => c.t).join(' / ') + ')');
+    };
+    try {
+        await page.addInitScript(() => { try {
+            if (sessionStorage.getItem('bs_qa2422')) return;
+            sessionStorage.setItem('bs_qa2422', '1');
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_svc_mig1', '1'); localStorage.setItem('bs_svc_tab', 'all');
+            localStorage.setItem('bs_svc_mine', JSON.stringify(['netflix', 'kinopoisk', 'okko', 'apple', 'hbo', 'amazon', 'disney', 'premier', 'wink', 'ivi']));
+        } catch (e) {} });
+        await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-tab'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная с вкладками не появилась за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        if (await ctrl() !== 'bs_stream_bill') report.warnings.push(name + ': на старте фокус не на афише (' + await ctrl() + ')');
+
+        // №9: сообщение Lampa «нет трейлера»
+        await page.evaluate(() => { document.querySelectorAll('.noty').forEach(n => n.classList.remove('noty--visible')); Lampa.Noty.show('У этого фильма нет трейлера'); });
+        await page.waitForTimeout(700);
+        const noty = rep.noty = await page.evaluate(() => {
+            const n = [...document.querySelectorAll('.noty')].find(e => e.classList.contains('noty--visible') && /трейлера/.test(e.textContent));
+            if (!n) return null;
+            const t = n.querySelector('.noty__text') || n, r = n.getBoundingClientRect(), dot = getComputedStyle(t, ':before');
+            return { px: Math.round(parseFloat(getComputedStyle(t).fontSize) * 10) / 10, r: Math.round(r.right), t: Math.round(r.top), dot: dot.content !== 'none' && dot.display !== 'none' ? dot.backgroundColor : '' };
+        });
+        await shot('09-noty');
+        if (!noty) fail(name + ' №9: сообщение Lampa не показалось');
+        else {
+            if (noty.px < minPx) fail(name + ' №9: шрифт сообщения ' + noty.px + ' px (нужно ≥ ' + minPx + ')');
+            if (noty.r > SR + 1) fail(name + ' №9: сообщение за безопасной зоной справа (' + noty.r + ' > ' + Math.round(SR) + ')');
+            const g = (noty.dot.match(/\d+/g) || []).map(Number);
+            if (g.length >= 3 && g[1] > 150 && g[1] > g[0] + 60 && g[1] > g[2] + 30) fail(name + ' №9: у «нет трейлера» зелёная точка «успеха» (' + noty.dot + ')');
+        }
+        await page.evaluate(() => document.querySelectorAll('.noty').forEach(n => n.classList.remove('noty--visible')));
+
+        // №10 (афиша): цифры и постеры «Топ 10» — в безопасной зоне снизу; №6 — строка сведений шире
+        const low = () => page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+            const nums = [...a.querySelectorAll('.bs-st-num')].filter(vis), views = [...a.querySelectorAll('.bs-st-card .card__view')].filter(vis);
+            const mt = a.querySelector('.bs-sh__meta'), mn = mt && mt.querySelector('.bs-sh__mname'), fs = mn ? parseFloat(getComputedStyle(mn).fontSize) : 0;
+            return { num: Math.round(Math.max.apply(null, nums.map(e => e.getBoundingClientRect().bottom).concat([0]))), view: Math.round(Math.max.apply(null, views.map(e => e.getBoundingClientRect().bottom).concat([0]))),
+                metaR: mt ? Math.round(mt.getBoundingClientRect().right) : 0, mnMax: mn && fs ? Math.round(parseFloat(getComputedStyle(mn).maxWidth) / fs * 10) / 10 : 0 };
+        });
+        const l0 = rep.bill = await low();
+        await shot('10-bill');
+        if (l0.num > SB + 1) fail(name + ' №10: цифры «Топ 10» под афишей ниже безопасной зоны (' + l0.num + ' > ' + Math.round(SB) + ')');
+        if (l0.view > SB + 1) fail(name + ' №10: постеры «Топ 10» под афишей ниже безопасной зоны (' + l0.view + ' > ' + Math.round(SB) + ')');
+        if (l0.metaR < width * 0.5 || l0.metaR > width * 0.6) fail(name + ' №6: строка сведений кончается у ' + l0.metaR + ' px (нужно ~55 % ширины: ' + Math.round(width * 0.5) + '…' + Math.round(width * 0.6) + ')');
+        if (l0.mnMax < 17.5) fail(name + ' №6: рамка названия — не шире ' + l0.mnMax + 'em (нужно ~18em до многоточия)');
+
+        // №10 (ряд): фокус на № 1 — постер в фокусе не касается цифры 2, всё в безопасной зоне; текст афиши не за верхом экрана
+        await key('ArrowDown', 1200);
+        const row = rep.row = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), f = a.querySelector('.bs-st-card.focus');
+            if (!f) return null;
+            const v = f.querySelector('.card__view').getBoundingClientRect(), ring = parseFloat(getComputedStyle(document.body).fontSize) * 0.22;
+            const nx = f.nextElementSibling && f.nextElementSibling.querySelector('.bs-st-num');
+            const info = a.querySelector('.bs-sh__info'), tops = [...info.querySelectorAll('.bs-sh__logo,.bs-sh__badge:not(.hide),.bs-sh__meta')].map(e => e.getBoundingClientRect().top);
+            return { gap: nx ? Math.round(nx.getBoundingClientRect().left - (v.right + ring)) : null, bottom: Math.round(v.bottom + ring), infoTop: Math.round(Math.min.apply(null, tops)) };
+        });
+        await shot('10-row');
+        if (!row) report.warnings.push(name + ' №10: фокус не на «Топ 10» — ряд не проверен');
+        else {
+            if (row.gap !== null && row.gap < (width === 1920 ? 14 : 9)) fail(name + ' №10: постер в фокусе почти касается следующей цифры (' + row.gap + ' px)');
+            if (row.bottom > SB + 1) fail(name + ' №10: постер в фокусе ниже безопасной зоны (' + row.bottom + ')');
+            if (row.infoTop < 0) fail(name + ' №1: «Для вас», ряды — текст афиши выше экрана (' + row.infoTop + ' px)');
+        }
+        await key('ArrowUp', 1000);
+
+        // №5: на вкладках «вправо» ×3 с паузой 450 мс — пока идёт смена вкладки; ни одно нажатие не теряется
+        await key('ArrowUp', 900);
+        let s = await tabsNow();
+        if (await ctrl() !== 'bs_stream_tabs' || !s.focus) { fail(name + ': «вверх» с афиши — не на вкладки (' + await ctrl() + ')'); }
+        else {
+            const i0 = s.keys.indexOf(s.focus.key), want = s.keys[i0 + 3];
+            for (let i = 0; i < 3; i++) await key('ArrowRight', 450);
+            await page.waitForFunction(k => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="' + k + '"]') && a.querySelectorAll('.card').length > 3 && !document.getElementById('bs-tab-ghost'); }, want, { timeout: 30000 }).catch(() => {});
+            await page.waitForTimeout(1500);
+            s = rep.walk3 = await tabsNow();
+            if (!s.focus || s.focus.key !== want || s.on.indexOf(want) < 0) fail(name + ' №5: «вправо» ×3 по 450 мс — фокус на «' + (s.focus && s.focus.key) + '», выбрана «' + s.on.join(',') + '» (ждали «' + want + '»): нажатие потерялось');
+            const k1 = s.keys[s.keys.indexOf(want) + 1];
+            await key('ArrowRight', 250);
+            s = await tabsNow();
+            if (!s.focus || s.focus.key !== k1) fail(name + ' №5: сразу после смены вкладки «вправо» не сдвинул фокус (' + (s.focus && s.focus.key) + ', ждали «' + k1 + '»)');
+            // №2: вся строка вправо — вкладка в фокусе всегда видна целиком, строка одна
+            for (let i = 0; i < 16; i++) {
+                await key('ArrowRight', 280);
+                const z = await tabsNow();
+                tabOk(z, 'шаг ' + (i + 1) + ' вправо');
+                if (z.focus && s.focus && z.focus.key === s.focus.key) break;
+                s = z;
+            }
+            await shot('02-tabs-end');
+            for (let i = 0; i < 16; i++) { await key('ArrowLeft', 200); const z = await tabsNow(); tabOk(z, 'шаг ' + (i + 1) + ' влево'); if (z.focus && z.focus.key === 'tab:all') break; }
+            // на вкладку сервиса с «Сериалы · Фильмы» (Prime Video — правее середины строки) и дождаться её
+            for (let i = 0; i < 16; i++) { const z = await tabsNow(); if (z.focus && z.focus.key === 'tab:amazon') break; await key('ArrowRight', 200); }
+            await page.waitForFunction(() => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:amazon"]') && !!a.querySelector('.bs-sh__svc') && !document.getElementById('bs-tab-ghost'); }, null, { timeout: 30000 }).catch(() => {});
+            await page.waitForTimeout(2500);
+            s = rep.amazon = await tabsNow();
+            tabOk(s, 'Prime Video');
+            await shot('02-amazon');
+            // №7: рамка названия и плашка сервиса — одной высоты и по одной оси
+            const pill = rep.pill = await page.evaluate(() => {
+                const a = document.querySelector('.activity--active'), mn = a.querySelector('.bs-sh__meta .bs-sh__mname'), sv = a.querySelector('.bs-sh__meta .bs-sh__svc');
+                if (!mn || !sv) return null;
+                const was = mn.style.display; if (!mn.offsetHeight) mn.style.display = 'inline-block';      // без логотипа-картинки рамки нет — меряем её вид
+                const R = e => e.getBoundingClientRect(), m = R(mn), v = R(sv);
+                const out = { mh: Math.round(m.height * 10) / 10, sh: Math.round(v.height * 10) / 10, dc: Math.round(Math.abs((m.top + m.bottom) / 2 - (v.top + v.bottom) / 2) * 10) / 10 };
+                mn.style.display = was;
+                return out;
+            });
+            if (!pill) report.warnings.push(name + ' №7: нет рамки названия или плашки сервиса — не проверено');
+            else {
+                if (Math.abs(pill.mh - pill.sh) > 1.5) fail(name + ' №7: рамка названия ' + pill.mh + ' px и плашка сервиса ' + pill.sh + ' px — разной высоты');
+                if (pill.dc > 1.5) fail(name + ' №7: рамка названия и плашка сервиса не на одной оси (' + pill.dc + ' px)');
+            }
+            // №2: «Сериалы · Фильмы» — на той же строке; дойти до них — видны
+            for (let i = 0; i < 12; i++) { await key('ArrowRight', 250); const z = await tabsNow(); tabOk(z, 'к «Сериалы · Фильмы» шаг ' + (i + 1)); if (z.focus && /^sub:/.test(z.focus.key)) break; }
+            await shot('02-sub');
+            // №4: «Назад» с вкладки сервиса — до меню, там «Назад» — на «Всё»; «вниз» из меню — на видимую вкладку
+            await key('Backspace', 1200); await key('Backspace', 1200);
+            if (await ctrl() !== 'bs_stream_top') await key('Backspace', 1200);
+            if (await ctrl() === 'bs_stream_top') await key('Backspace', 1200);
+            await page.waitForFunction(() => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:all"]') && !document.getElementById('bs-tab-ghost') && a.querySelectorAll('.card').length > 3; }, null, { timeout: 30000 }).catch(() => {});
+            await page.waitForTimeout(1500);
+            const c4 = await ctrl();
+            if (c4 !== 'bs_stream_top') report.warnings.push(name + ' №4: после «Назад» пульт не в меню (' + c4 + ')');
+            await key('ArrowDown', 900);
+            const d4 = rep.menuDown = { ctrl: await ctrl(), tabs: await tabsNow() };
+            await shot('04-menu-down');
+            if (d4.ctrl !== 'bs_stream_tabs' || !d4.tabs.focus) fail(name + ' №4: «вниз» из меню (после «Назад» с вкладки сервиса) — не на вкладки, а на ' + d4.ctrl);
+            else tabOk(d4.tabs, '«вниз» из меню');
+        }
+
+        // №1, №3: «Моё» с одним рядом «История» — фильм № 1 топа с длинным описанием (значок «ТОП 10» и 2 строки)
+        const added = await page.evaluate(() => new Promise(ok => {
+            BSStream._top10('movie', r => {
+                const c = r && r[0];
+                if (!c) return ok(false);
+                const d = Object.assign({}, c, { overview: 'Длинное описание для проверки: ' + new Array(12).join('история о героях, которые идут к своей цели через все испытания, ') });
+                try { Lampa.Favorite.add('history', d); } catch (e) { return ok(false); }
+                ok(true);
+            });
+        }));
+        if (!added) report.warnings.push(name + ' №1: не удалось добавить фильм в историю — «Моё» не проверено');
+        else {
+            await page.evaluate(() => BSStream._top.go('mine'));
+            await page.waitForFunction(() => { const a = document.querySelector('.activity--active .bs-sh--np'); return !!a && !!a.querySelector('.card') && !!a.querySelector('.bs-sh__meta span'); }, null, { timeout: 30000 }).catch(() => {});
+            await page.waitForTimeout(2500);
+            if (await ctrl() === 'bs_stream_top') await key('ArrowDown', 900);
+            const top = () => page.evaluate(() => {
+                const a = document.querySelector('.activity--active'), info = a.querySelector('.bs-sh__info');
+                const tops = [...info.querySelectorAll('.bs-sh__logo,.bs-sh__badge:not(.hide),.bs-sh__meta')].filter(e => e.offsetHeight).map(e => e.getBoundingClientRect().top);
+                const tn = [...document.querySelectorAll('.bs-tn__i')].map(e => e.getBoundingClientRect().bottom);
+                return { top: Math.round(Math.min.apply(null, tops)), menu: Math.round(Math.max.apply(null, tn.concat([0]))), badge: !!a.querySelector('.bs-sh__badge:not(.hide)'), rows: a.querySelectorAll('.items-line').length,
+                    hidden: document.body.classList.contains('bs-tn-hide') };
+            });
+            const m1 = rep.mineRow = await top();
+            await shot('01-mine-row');
+            if (!m1.badge) report.warnings.push(name + ' №1: у фильма в «Моём» нет значка «ТОП 10» — худший случай не проверен');
+            if (m1.top < 0) fail(name + ' №1: «Моё» — текст афиши выше экрана (' + m1.top + ' px)');
+            if (!m1.hidden && m1.top < m1.menu + 4) fail(name + ' №1: «Моё» — текст афиши под меню (' + m1.top + ' < ' + m1.menu + ')');
+            await key('ArrowUp', 900);
+            const c3 = await ctrl(), m2 = rep.mineMenu = await top();
+            await shot('01-mine-menu');
+            if (c3 !== 'bs_stream_top') fail(name + ' №3: «Моё» с одним рядом — «вверх» не в меню (' + c3 + ')');
+            if (m2.top < m2.menu + 4) fail(name + ' №1: «Моё», фокус в меню — текст афиши под меню (верх ' + m2.top + ' px, низ меню ' + m2.menu + ' px)');
+        }
+
+        // №8: сетка «Еще» (category_full), тема ×1.2
+        await page.evaluate(() => Lampa.Activity.push({ url: 'movie/now_playing', title: 'Сейчас смотрят', component: 'category_full', source: 'tmdb', page: 1 }));
+        const grid = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 8, null, { timeout: 30000 }).then(() => true, () => false);
+        if (!grid) report.warnings.push(name + ' №8: сетка «Еще» не загрузилась — не проверено');
+        else {
+            await page.waitForTimeout(1500);
+            if (await ctrl() === 'bs_stream_top') await key('ArrowDown', 900);
+            const gm = () => page.evaluate(() => {
+                const a = document.querySelector('.activity--active'), f = a.querySelector('.card.focus');
+                if (!f) return null;
+                const R = e => e.getBoundingClientRect(), fv = f.querySelector('.card__view'), v = R(fv);
+                // рамка фокуса — слой ::after постера (у ядра — на .5em снаружи), с ростом постера
+                const ring = Math.max(0, -parseFloat(getComputedStyle(fv, '::after').left) || 0) * (v.width / (fv.offsetWidth || v.width));
+                const fr = { l: v.left - ring, t: v.top - ring, r: v.right + ring, b: v.bottom + ring };
+                const vs = [...a.querySelectorAll('.card')].filter(c => c !== f).map(c => R(c.querySelector('.card__view'))).filter(r => r.bottom > 0 && r.top < innerHeight);
+                const hit = vs.filter(r => r.left < fr.r && r.right > fr.l && r.top < fr.b && r.bottom > fr.t).length;
+                const row = vs.filter(r => Math.abs(r.top - v.top) < v.height / 2 || Math.abs(r.bottom - v.bottom) < v.height / 2);
+                const tt = f.querySelector('.card__title');
+                return { hit, l: Math.round(Math.min.apply(null, row.map(r => r.left).concat([fr.l]))), r: Math.round(Math.max.apply(null, row.map(r => r.right).concat([fr.r]))),
+                    title: tt && tt.offsetHeight ? Math.round(R(tt).top - v.bottom) : null };
+            });
+            await key('ArrowRight', 900);
+            const g1 = rep.grid = await gm();
+            await shot('08-grid');
+            const cols = await page.evaluate(() => { const g = document.querySelector('.activity--active .mapping--grid, .activity--active .category-full'), m = g && /cols--(\d+)/.exec(g.className); return m ? +m[1] : 6; });
+            for (let i = 0; i < cols - 2; i++) await key('ArrowRight', 300);    // до последней карточки первого ряда
+            await page.waitForTimeout(600);
+            const g2 = rep.gridEnd = await gm();
+            await shot('08-grid-end');
+            [g1, g2].forEach((g, i) => {
+                const w = i ? 'в конце ряда' : 'вторая карточка';
+                if (!g) return fail(name + ' №8: сетка «Еще» — нет карточки в фокусе (' + w + ')');
+                if (g.hit) fail(name + ' №8: сетка «Еще», ' + w + ' — карточка в фокусе наезжает на ' + g.hit + ' соседних');
+                if (g.r > SR + 1 || g.l < SL - 2) fail(name + ' №8: сетка «Еще», ' + w + ' — ряд вне безопасной зоны (' + g.l + '…' + g.r + ', зона ' + Math.round(SL) + '…' + Math.round(SR) + ')');
+                if (g.title !== null && g.title < 0) fail(name + ' №8: сетка «Еще», ' + w + ' — постер в фокусе закрывает своё название (' + g.title + ' px)');
+            });
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--qa2422-only')) {
+    for (const w of [1920, 1280]) { try { await streamQa2422(w); } catch (e) { fail('«Стрим» тестер 2.4.22 ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 // «Стрим»: проверка тестировщика 2026-12-02 (21 замечание) — то, что видит человек с пультом. Новый человек, тема
 // увеличивает карточку (PLUGIN_SCALE), «Стрим» виден по bs_beta. Контраст текста — по снимку экрана (фон без текста).
 function decodePng(buf) {
