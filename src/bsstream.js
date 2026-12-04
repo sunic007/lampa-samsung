@@ -5674,7 +5674,17 @@ var BSStream = (function () {
             'body.bs-stream-cat .activity--active .items-line__more.focus{background:' + SCR + ';color:' + NIGHT + '}',
             'body.bs-stream-cat .activity--active .card__img-broken{display:none}',
             // «Еще» (category_full): карточка в фокусе (её «4K» слева) не обрезается краем экрана
-            'body.bs-stream-cat .activity--active .category-full,body.bs-stream-cat .activity--active .mapping--grid{padding-left:2.6em;box-sizing:border-box}',
+            'body.bs-stream-cat .activity--active .category-full,body.bs-stream-cat .activity--active .mapping--grid{padding-left:2.6em;padding-right:4.3em;box-sizing:border-box}',
+            // тестер 2.4.22: тема ×1.2 (ТВ владельца) растила карточку на соседние постеры и подписи, сетка шла до 1885 из 1920.
+            // Как в «Моём списке»: рост темы здесь не нужен — свой ×1.05 у постера (вниз от верхнего края, название ниже на место
+            // роста); между постерами 2em — рост и рамка ядра (.5em) не касаются соседа; справа сетка кончается у безопасной зоны
+            'body.bs-stream-cat .activity--active .mapping--grid>.card,body.bs-stream-cat .activity--active .category-full>.card{padding-left:1em;padding-right:1em;box-sizing:border-box}',
+            'body.bs-stream-cat .activity--active .mapping--grid .card.focus,body.bs-stream-cat .activity--active .mapping--grid .card.hover,' +
+                'body.bs-stream-cat .activity--active .category-full .card.focus,body.bs-stream-cat .activity--active .category-full .card.hover{' + tr('transform', 'none') + '!important}',
+            'body.bs-stream-cat .activity--active .mapping--grid .card .card__view,body.bs-stream-cat .activity--active .category-full .card .card__view{' + trans(MOVE) + ';' + tr('transform-origin', '50% 0') + '}',
+            'body.bs-stream-lite.bs-stream-cat .activity--active .mapping--grid .card .card__view,body.bs-stream-lite.bs-stream-cat .activity--active .category-full .card .card__view{' + tr('transition', 'none') + '}',
+            'body.bs-stream-cat .activity--active .mapping--grid .card.focus .card__view,body.bs-stream-cat .activity--active .category-full .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}',
+            'body.bs-stream-cat .activity--active .mapping--grid .card__title,body.bs-stream-cat .activity--active .category-full .card__title{margin-top:1.1em}',
 
             /* эпизоды */
             '.bs-se{' + flex + ';height:100%;color:' + SCR + ';background:' + NIGHT + '}',
