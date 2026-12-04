@@ -2012,7 +2012,9 @@ var BSStream = (function () {
         G.go = null;
         if (P.on === svcGoStep) P.on = null;
         lsSet(SVC_TAB, g.tab);
-        S.tabsFocus = g.key;
+        // фокус пока шёл дальше по вкладкам (смену назначили, а человек нажал ещё «вправо») — новая главная ставит его туда,
+        // где он сейчас, а не на назначенную вкладку: нажатие не теряется (тестер 2.4.22), остановка фокуса сменит вкладку дальше
+        S.tabsFocus = g.key && S.tabNow ? S.tabNow : g.key;
         try { Lampa.Activity.replace(g.o); } catch (e) { log('вкладка', e && e.message); tabGhostDrop(true); return; }
         tabGhostWatch();
     }
@@ -2626,6 +2628,7 @@ var BSStream = (function () {
             $(t).on('hover:focus', function () {
                 h.tabLast = t;
                 h.tabFocus = key;
+                S.tabNow = key;                                     // вкладка в фокусе сейчас — её и поставит новая главная (svcGoStep)
                 tabsScroll(h.tabs, t);                              // 7+ сервисов: вкладка в фокусе — всегда целиком на экране
                 clearTimeout(h.tabT);
                 clearTimeout(h.preT);
@@ -2686,10 +2689,17 @@ var BSStream = (function () {
             for (i = 0; i < sib.length; i++) if (sib[i] === f) break;
             var n = sib[i + d];
             if (!n || i >= sib.length) return false;
+            if (h.dead) {
+                // главную уже перестраивают (Activity.replace на новую вкладку), а пульт ещё у этой строки: нажатие не теряем —
+                // новая главная поставит фокус на эту вкладку (S.tabsFocus, onController), остановка фокуса сменит вкладку дальше
+                h.tabLast = n;
+                S.tabsFocus = n.getAttribute('data-tab') || '';
+                return true;
+            }
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.tabT); clearTimeout(h.preT); h.onTabs = false; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
+        function offTabs() { clearTimeout(h.tabT); clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
