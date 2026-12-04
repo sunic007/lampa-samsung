@@ -6478,6 +6478,37 @@ async function serviceTests() {
         t('движение 6: слой кадра афиши — переход только на появление (.bs-on), пустой слой не гаснет 400 мс',
             rule('.bs-sh__img') !== '' && !/transition/.test(rule('.bs-sh__img')) && /transition:opacity \.4s/.test(rule('.bs-sh__img.bs-on')));
         t('движение 7: в рядах блок текста афиши постоянной высоты — название не прыгает', /min-height:\d/.test(rule('.bs-sh--rows .bs-sh__info')));
+        {   // тестер 2.4.22 (C): текст не мельче 28 px на 1920 (1 em = 22.8 px → не меньше 1.25 em с учётом родителя)
+            const fs = sel => { const m = /font-size:([\d.]+)em/.exec(rule(sel)); return m ? +m[1] : 0; };
+            const any = re => { const m = re.exec(cssM); return m ? +m[1] : 0; };
+            t('шрифты C: плашка «ТОП 10» афиши — не мельче 28 px (1 em в строке 1.25 em)', fs('.bs-sh__top') * fs('.bs-sh__badge') >= 1.25);
+            t('шрифты C: название серии крупнее описания (не меньше 1.15×) и не мельче 28 px', fs('.bs-se__name') >= 1.25 && fs('.bs-se__name') >= fs('.bs-se__text') * 1.15);
+            t('шрифты C: «Мои сервисы» — плитки в em (не в rem: на 1920 были 23 px), название и галочка не мельче 28 px',
+                !/font-size:0/.test(rule('.bs-svp__grid')) && !/rem/.test(rule('.bs-svp__t')) && !/rem/.test(rule('.bs-svp__grid')) && fs('.bs-svp__n') >= 1.25 && fs('.bs-svp__ok') >= 1.25);
+            t('шрифты C: поиск — «Пробел / Стереть / Очистить / EN / 123» не мельче 28 px, в одну строку', fs('.bs-ss__key--wide') >= 1.25 && /white-space:nowrap/.test(rule('.bs-ss__key--wide')));
+            t('шрифты C: поиск — стрелка кнопки выбора не мельче 28 px', fs('.bs-ss__arr') * fs('.bs-ss__tab') >= 1.25);
+            t('шрифты C: пустой экран — подсказка не мельче 28 px', any(/\.empty__descr\{font-size:([\d.]+)em/) >= 1.25);
+            t('шрифты C: поиск — год на плитке (серым, после названия)', /\.bs-ss__yr\{[^}]*color:#A9B3CB/.test(cssM));
+            {
+                const sc = +(/transform:scale\(([\d.]+)\)/.exec(rule('.bs-sh--rows .bs-sh__logo.bs-sh__logo--img')) || [0, 0])[1], sc0 = +(/transform:scale\(([\d.]+)\)/.exec(rule('.bs-sh--rows .bs-sh__logo')) || [0, 0])[1];
+                const off = +(/bottom:([\d.]+)em/.exec(rule('.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg')) || [0, 9])[1], hh = +(/height:([\d.]+)em/.exec(rule('.bs-sh__logo')) || [0, 0])[1];
+                t('афиша C: в рядах логотип-картинка крупнее прежнего (не меньше 85 px из 1080) и строка названия под ним не мельче 28 px',
+                    sc > sc0 && (hh - off) * sc * 22.81 >= 85 && fs('.bs-sh--rows .bs-sh__logo--img .bs-sh__name') * sc >= 1.25 && fs('.bs-sh--rows .bs-sh__logo--img .bs-sh__name') * 1.2 <= off + .01);
+            }
+            t('шрифты C: плашки «TV» и «4K» на карточке (главная, разделы, списки) — не мельче 28 px',
+                any(/\.bs-sh \.card__type,\.bs-sh \.card__quality,body\.bs-stream-list \.activity--active \.card__type,[^{]*\{font-size:([\d.]+)em/) >= 1.25);
+            t('шрифты C: «Еще» ряда в разделах — не мельче 28 px и в безопасной зоне справа (отступ шапки ряда ≥ 4.2 em)',
+                any(/body\.bs-stream-cat \.activity--active \.items-line__more\{font-size:([\d.]+)em/) >= 1.25 && any(/body\.bs-stream-cat \.activity--active \.items-line__head\{padding-right:([\d.]+)em/) >= 4.2);
+            t('шрифты C: недавние запросы поиска — не мельче 28 px', fs('.bs-ss__rq') >= 1.25);
+            t('шрифты C: «Продолжить просмотр» / «Мой список» — подпись под названием не мельче 28 px', any(/body\.bs-stream-list \.activity--active \.card__age\{font-size:([\d.]+)em/) >= 1.25);
+            t('списки C: сетка — от линии заголовка и до безопасной зоны, между карточками место для рамки фокуса',
+                any(/body\.bs-stream-list \.activity--active \.mapping--grid\{padding-left:([\d.]+)em/) >= 1.5 && any(/body\.bs-stream-list \.activity--active \.mapping--grid\{[^}]*padding-right:([\d.]+)em/) >= 3.4 &&
+                any(/body\.bs-stream-list \.activity--active \.mapping--grid>\.card\{padding-left:([\d.]+)em/) >= .7);
+            t('разделы C: под заголовком «Фильмы» / «Сериалы» — отступ и затухание (название уехавшего ряда не липнет)',
+                any(/body\.bs-stream-rail\.bs-stream-cat \.activity--active \.activity__body:before\{[^}]*padding:1\.1em 0 ([\d.]+)em/) >= .4 && /body\.bs-stream-rail\.bs-stream-cat \.activity--active \.activity__body:after\{[^}]*linear-gradient/.test(cssM));
+            t('поиск C: год плитки — из даты выхода фильма или сериала, без даты — пусто',
+                s.M._ssYear({ release_date: '2021-09-15' }) === '2021' && s.M._ssYear({ first_air_date: '2008-01-20' }) === '2008' && s.M._ssYear({ release_date: '' }) === '' && s.M._ssYear({ release_date: 'скоро' }) === '' && s.M._ssYear(null) === '');
+        }
         const ctl = {}, C0 = s.ctx.Lampa.Controller, add0 = C0.add, N0 = s.ctx.Navigator, can0 = N0.canmove, mv0 = N0.move;
         let moved = 0;
         C0.add = function (n, c) { ctl[n] = c; return add0.apply(this, arguments); };
@@ -6811,6 +6842,28 @@ async function serviceTests() {
             const atRow = left(); ctl = 'content'; const atContent = left(); ctl = 'menu'; const atMenu = left(); ctl = 'settings_component'; const atSet = left();
             t('пульт 7: зажатое «влево» у первой карточки ряда гасим (пульт у ряда или экрана); в полосе и настройках — не трогаем', atRow === 1 && atContent === 1 && atMenu === 0 && atSet === 0);
         }
+        {   // тестер 2.4.22 (C): полоса — прокрутка всего меню не остаётся после «Ещё» → раздел → Назад; «Назад» в полосе закрывает её
+            let ctl = 'menu', coreBack = 0;
+            const menuCtl = { back() { coreBack++; } };
+            const R8 = rec(); R8.C.enabled = () => ({ name: ctl, controller: ctl === 'menu' ? menuCtl : {} });
+            const k = mkStream({ net, store: { bs_home_style: 'stream' }, qs: true, lampa: { Controller: R8.C } }); k.tick(); k.Y.start(); k.flush();
+            const mk = (c, p) => { const e = k.document.createElement('div'); e.className = c; p.appendChild(e); return e; };
+            const sb = mk('scroll__body', mk('scroll', mk('wrap__left', k.body)));
+            sb.style.transform = 'translate3d(0px, -315px, 0px)'; sb.style.webkitTransform = 'translate3d(0px, -315px, 0px)';
+            k.body.className += ' bs-stream-rail bs-stream-all';
+            k.M._onToggle({ name: 'menu' });
+            const kept = sb.style.transform;
+            ctl = 'content'; k.M._onToggle({ name: 'content' });
+            t('полоса C: всё меню («Ещё») свернули — прокрутка полосы сброшена (значки не уезжают за верх экрана); пока открыто — не трогаем',
+                /-315px/.test(kept) && !/bs-stream-all/.test(k.body.className) && !/-315/.test(sb.style.transform) && !/-315/.test(sb.style.webkitTransform));
+            ctl = 'menu'; k.M._onToggle({ name: 'menu' });
+            const n8 = R8.toggles.length; menuCtl.back();
+            t('полоса C: «Назад» в открытой полосе — закрыть полосу (пульт на экран), а не шаг назад по истории', coreBack === 0 && R8.toggles.length === n8 + 1 && R8.toggles.slice(-1)[0] === 'content');
+            k.$(k.body).removeClass('bs-stream-rail'); menuCtl.back();
+            t('полоса C: без полосы «Стрима» (телефон) «Назад» в меню — как в ядре', coreBack === 1);
+            const cssR = k.M._css(), gr = /body\.bs-stream\.menu--open \.wrap__left:before\{[^}]*\}/.exec(cssR);
+            t('полоса C: под подписями открытой полосы — плотный фон (не меньше .97 до 40% ширины слоя): текст афиши не просвечивает', !!gr && /rgba\(11,19,38,\.9[789]\) 4\d%/.test(gr[0]));
+        }
     }
 
     // #11, #12 Карточка: «Трейлер» / «Эпизоды» → Назад — фокус на ту же кнопку (ядро помнит только свои кнопки)
@@ -6900,7 +6953,7 @@ async function serviceTests() {
     // что и наше без :not — наше не действовало (полоса 15 em: «Продолжить просмотр» жирным — 116 + 363 px на 1920 — обрезан)
     t('полоса #8: подписи не обрезаны (правило сильнее Lampa, ширина ≥ 22 em), градиент плотный',
         +((css9.match(/body\.bs-stream\.menu--always\.menu--open:not\(\.light--version\) \.wrap__left>\.scroll\{width:([\d.]+)em\}/) || [])[1] || 0) >= 22 &&
-        /\.wrap__left:before\{[^}]*rgba\(11,19,38,\.9\) 40%/.test(css9));
+        /\.wrap__left:before\{[^}]*rgba\(11,19,38,\.9[0-9]*\) 4\d%/.test(css9));
     t('#19: на экранах без шапки фон Lampa не просвечивает в полосе', /body\.bs-stream-nohead \.background\{opacity:0\}/.test(css9));
     t('#7: адрес битой картинки Lampa не показываем — заглушка', /\.bs-sh \.card__img-broken\{display:none\}/.test(css9) && /\.bs-img-fail \.bs-ph\{display:block\}/.test(css9));
     t('эпизоды #14 (вид D): текущий сезон — плашка; серия в фокусе — вечерний фон, светлая рамка слоем и рост 1.03', /\.bs-se__season--on\{[^}]*background:rgba\(38,52,90,\.8\)/.test(css9) && /\.bs-se__ep\.focus\{background:#26345A\}/.test(css9) &&
@@ -6958,7 +7011,7 @@ async function serviceTests() {
         const lo2 = Object.assign({}, lo), fc = mkFav(lo2);
         s.M._onActivity({ type: 'init', component: 'favorite', object: lo2 }); runEmpty(fc);
         t('тестировщик D: пустой «Мой список» — «Мой список пуст» и подсказка про кнопку «Избранное»',
-            fc.params.empty.title === 'Мой список пуст' && fc.params.empty.descr === 'Добавляйте фильмы и сериалы кнопкой «Избранное» на карточке');
+            fc.params.empty.title === 'Мой список пуст' && fc.params.empty.descr === 'Добавляйте фильмы и сериалы значком закладки на карточке');   // кнопки «Избранное» в «Стриме» нет — есть значок закладки (тестер 2.4.22)
         const ho = { component: 'favorite', type: 'history' }, hc = mkFav(ho);
         s.M._onActivity({ type: 'init', component: 'favorite', object: ho }); runEmpty(hc);
         t('тестировщик D: «История» и прочее ядра — текст ядра не трогаем', hc.params.empty.title === 'Ваше избранное');
@@ -6994,8 +7047,8 @@ async function serviceTests() {
         /\.bs-sh \.card__badge--next-episode\{[^}]*bottom:3\.4em[^}]*left:\.4em[^}]*transform:none/.test(cssN) &&
         /\.bs-sh \.card--wide \.card__badge--next-episode\{[^}]*top:\.45em[^}]*right:\.45em[^}]*bottom:auto/.test(cssN));
     t('N3 «4K» и «TV» — внутри карточки вверху слева, у сериала «4K» правее «TV»',
-        /\.bs-sh \.card__quality\{[^}]*left:\.4em[^}]*top:\.45em[^}]*bottom:auto/.test(cssN) && /\.bs-sh \.card__type\{[^}]*left:\.4em[^}]*top:\.45em/.test(cssN) &&
-        /\.bs-sh \.card--tv \.card__quality\{[^}]*left:3em/.test(cssN));
+        /\.bs-sh \.card__quality\{[^}]*left:\.4em[^}]*top:\.45em[^}]*bottom:auto/.test(cssN) && /\.bs-sh \.card__type[^{}]*\{[^}]*left:\.4em[^}]*top:\.45em/.test(cssN) &&
+        /\.bs-sh \.card--tv \.card__quality\{[^}]*left:2\.6em/.test(cssN));   // плашки 28 px (тестер 2.4.22): «TV» шире — «4K» от 2.6 своих em
     t('N8 «Мой список»: под карточкой место для рамки фокуса — название не закрыто', /body\.bs-stream-list \.activity--active \.card__title\{[^}]*margin-top:/.test(cssN));
 
     // N4–N7 Поиск: фокус в результатах при их смене, голос, раскладка цифр, длинный запрос
@@ -7198,7 +7251,7 @@ async function serviceTests() {
         R7.C.collectionFocus(pb); x.$(pb).trigger('hover:enter');
         const L1 = selS.slice(-1)[0], ti = L1 ? L1.items.map(i => i.separator ? '|' + i.title : i.title) : [];
         t('выбор: ОК — список: разделы с числом, потом «Источники» — кто ответил, с числом; выбрано «Везде»', !!L1 &&
-            ti.join() === 'Везде · 12,Фильмы · 8,Сериалы · 4,Мультфильмы · 0,Аниме · 0,Дорамы · 0,Турецкие · 2,|Источники,TMDB · 9,Медленный · 2,Плагин · 1' &&
+            ti.join() === 'Везде · 12,Фильмы · 8,Сериалы · 4,Турецкие · 2,|Источники,TMDB · 9,Медленный · 2,Плагин · 1' &&   // пустые разделы («· 0») не предлагаем (тестер 2.4.22)
             L1.items[0].selected && L1.items.filter(i => i.selected).length === 1);
         L1.onBack();
         t('выбор: Назад — список закрыт, фокус на кнопке', R7.toggles.slice(-1)[0] === 'content' && at7() === pb && sc._tab() === 'all');

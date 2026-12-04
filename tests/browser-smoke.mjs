@@ -1053,7 +1053,7 @@ async function streamHeroTitle(width) {
             const sc = lr.height / (lg.offsetHeight || 1);
             return { title: lg.getAttribute('data-title') || '', img: lg.classList.contains('bs-sh__logo--img') && !!ir && +getComputedStyle(im).opacity > 0.9,
                 text: (nm.textContent || '').trim(), op: +cs.opacity, vis: cs.visibility, px: Math.round(parseFloat(cs.fontSize) * sc * 10) / 10,
-                h: Math.round(lr.height), overlap: ir ? Math.max(0, Math.min(ir.bottom, r.bottom) - Math.max(ir.top, r.top)) : 0, w: Math.round(r.width) };
+                h: lg.offsetHeight /* высота в раскладке: блок с логотипом в рядах уменьшен меньше (scale .8 против .66), место под ним — то же */, vh: Math.round(lr.height), overlap: ir ? Math.max(0, Math.min(ir.bottom, r.bottom) - Math.max(ir.top, r.top)) : 0, w: Math.round(r.width) };
         });
         let withImg = 0, noImg = [], imgH = [];
         for (let row = 0; row <= 4 && withImg < 4; row++) {
@@ -2784,7 +2784,7 @@ async function streamSearchTabs(width) {
         const tiles = a ? [...a.querySelectorAll('.bs-ss__tile')] : [];
         return { ctrl: (Lampa.Controller.enabled() || {}).name, comp: (Lampa.Activity.active() || {}).component, cls: f ? String(f.className) : '',
             text: f ? (f.classList.contains('bs-ss__tab') ? [...f.children].map(x => x.textContent.trim()).filter(Boolean).join(' ') : f.textContent.trim().replace(/\s+/g, ' ')).slice(0, 60) : '', q: c && c.component && c.component._query ? c.component._query() : null,
-            tab: tab ? tab.getAttribute('data-tab') : '', src: src ? src.textContent : '', n: tiles.length, names: tiles.map(t => t.textContent.trim()),
+            tab: tab ? tab.getAttribute('data-tab') : '', src: src ? src.textContent : '', n: tiles.length, yrs: tiles.filter(t => t.querySelector('.bs-ss__yr')).length, names: tiles.map(t => { const c = t.cloneNode(true); [...c.querySelectorAll('.bs-ss__yr')].forEach(y => y.remove()); return c.textContent.trim(); }),
             kinds: tiles.map(t => t.getAttribute('data-kind')), idx: tiles.indexOf(f) };
     });
     const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 450); const o = await st(); rep.steps.push(k + ' → ' + o.comp + ' / ' + o.tab + ' / ' + o.text); return o; };
@@ -2955,10 +2955,11 @@ async function streamSearchTabs(width) {
         await shot('drop');
         if (!dd.open || dd.title !== 'Показать') fail(name + ': ОК на кнопке — не список «Показать» (' + dd.open + ', «' + dd.title + '»)');
         const cats = ['Везде', 'Фильмы', 'Сериалы', 'Мультфильмы', 'Аниме', 'Дорамы', 'Турецкие'];
-        const head = dd.items.slice(0, 7).map(t => t.replace(/ · \d+$/, ''));
-        if (head.join() !== cats.join() || dd.items.slice(0, 7).some(t => !/ · \d+$/.test(t))) fail(name + ': разделы списка не те («' + dd.items.slice(0, 7).join(' | ') + '»)');
-        if (dd.items[7] !== '#Источники') fail(name + ': после разделов нет заголовка «Источники» («' + dd.items[7] + '»)');
-        const srcI = dd.items.slice(8);
+        // пустые разделы («· 0») в списке не предлагаем (тестер 2.4.22): разделы — по порядку, первый «Везде», все с числом больше нуля
+        const nCat = dd.items.indexOf('#Источники'), headI = dd.items.slice(0, Math.max(0, nCat)), head = headI.map(t => t.replace(/ · \d+$/, ''));
+        if (nCat < 2 || head[0] !== 'Везде' || head.some(t => cats.indexOf(t) < 0) || head.map(t => cats.indexOf(t)).some((v, i, a) => i && v <= a[i - 1]) || headI.some(t => !/ · [1-9]\d*$/.test(t))) fail(name + ': разделы списка не те («' + dd.items.slice(0, 8).join(' | ') + '»)');
+        if (dd.items.some(t => / · 0$/.test(t))) fail(name + ': в списке пустой пункт «· 0» («' + dd.items.join(' | ') + '»)');
+        const srcI = dd.items.slice(nCat + 1);
         ['TMDB', 'CUB', 'Тест-КП'].forEach(s => { if (!srcI.some(t => t.indexOf(s + ' · ') === 0 && /· \d+$/.test(t))) fail(name + ': в списке нет источника «' + s + ' · N» («' + srcI.join(' | ') + '»)'); });
         if (!srcI.some(t => /^Тест-AI — спросить$/i.test(t))) fail(name + ': в списке нет «Тест-AI — спросить» («' + srcI.join(' | ') + '»)');
         if (srcI.some(t => /Молчун/.test(t))) fail(name + ': молчащий источник в списке');
@@ -2989,6 +2990,7 @@ async function streamSearchTabs(width) {
         await openDrop();
         o = await pickDrop('Тест-КП'); await page.waitForTimeout(800); o = await st();
         rep.kp = { n: o.n, tab: o.tab, names: o.names };
+        if (!o.yrs) fail(name + ': на плитках результатов нет года (одинаковые названия не различить — тестер 2.4.22)');
         if (o.tab !== 'src:Тест-КП') fail(name + ': выбор источника — вкладка ' + o.tab);
         if (o.n < 2 || o.n !== (dd.items.map(t => /^Тест-КП · (\d+)$/.exec(t)).filter(Boolean)[0] || [0, -1])[1] * 1 || !o.names.some(t => /КП эксклюзив 1/.test(t)) || o.names.some(t => /^Сериал /.test(t) || SST_TR.indexOf(t) >= 0)) fail(name + ': только источник «Тест-КП» (в списке и на кнопке одно число; общие с TMDB фильмы — у TMDB): ' + o.n + ' — ' + o.names.join(', '));
         if (!/^Тест-КП · \d+ ▾$/.test(o.text)) fail(name + ': кнопка источника — «' + o.text + '»');

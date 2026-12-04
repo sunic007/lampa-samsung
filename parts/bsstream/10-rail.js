@@ -86,8 +86,36 @@
         layer();
     }
     /** «Ещё» — всё меню Lampa (пока фокус в меню). */
+    /** Всё меню Lampa в полосе («Ещё») показать / свернуть. Свернули — прокрутку полосы в начало: ядро прокручивает меню
+     *  к пункту в фокусе, а после «Ещё» → раздел → Назад полосу никто не фокусирует — её значки оставались сдвинуты за
+     *  верх экрана (тестер 2.4.22). Ядро считает сдвиг заново от пункта при каждом фокусе — своего счёта не держим. */
+    function railAll(on) {
+        var was = $('body').hasClass('bs-stream-all');
+        bodyClass('bs-stream-all', on);
+        if (on || !was) return;
+        try {
+            var b = document.querySelector('.wrap__left .scroll__body'), st = b && b.style;
+            if (!st) return;
+            if (st.transform) st.transform = 'translate3d(0px, 0px, 0px)';
+            if (st.webkitTransform) st.webkitTransform = 'translate3d(0px, 0px, 0px)';
+            if (st.marginTop) st.marginTop = '0px';
+        } catch (e) {}
+    }
+    /** «Назад» в открытой полосе — закрыть её (пульт на экран), как у Netflix. В ядре «Назад» в меню — шаг назад по
+     *  истории экранов, а на главной — ничего: полоса оставалась открытой (тестер 2.4.22). Без полосы — как в ядре. */
+    function railBackHook() {
+        try {
+            var en = Lampa.Controller.enabled(), c = en && en.name === 'menu' ? en.controller : null;
+            if (!c || c.bsBack || !fn(c, 'back')) return;
+            c.bsBack = c.back;
+            c.back = function () {
+                if (S.on && $('body').hasClass('bs-stream-rail')) { try { Lampa.Controller.toggle('content'); return; } catch (e) {} }
+                return c.bsBack.apply(this, arguments);
+            };
+        } catch (e) {}
+    }
     function more() {
-        bodyClass('bs-stream-all', !$('body').hasClass('bs-stream-all'));
+        railAll(!$('body').hasClass('bs-stream-all'));
         try { Lampa.Controller.toggle('menu'); } catch (e) {}
     }
     /** Поиск Lampa открыли с полосы «Ещё» (всё меню) или значком шапки — экран поиска «Стрима» (только на ТВ с полосой:
@@ -96,7 +124,7 @@
     function onMenu(e) {
         if (!e || e.type !== 'action' || e.action !== 'search' || !fn(e, 'abort') || !streamSearch()) return;
         e.abort();
-        bodyClass('bs-stream-all', false);
+        railAll(false);
         openSearch();
     }
     function onHeadSearch(e) {
@@ -207,7 +235,8 @@
                 if (rs.armed) { setTimeout(function () { try { railFocus(rs.el); } catch (x) {} }, 0); return; }
             }
         }
-        if (name !== 'menu') bodyClass('bs-stream-all', false);
+        if (name !== 'menu') railAll(false);
+        else railBackHook();
         if (name === 'content') stuckCheck();
         if (LIVE[name]) S.apps = false;                                   // настройки закрыли не через Назад
         if (name === 'full_start') restoreFull();
@@ -318,7 +347,7 @@
 
     /** Пустой «Мой список» (тестировщик 2.4.19): вместо «Ваше избранное / Добавляйте в избранное…» ядра — по-простому. Модуль
      *  сразу за Router ядра (он ставит текст в onEmpty), до Empty (рисует по params.empty). */
-    var LIST_EMPTY = { title: 'Мой список пуст', descr: 'Добавляйте фильмы и сериалы кнопкой «Избранное» на карточке' };
+    var LIST_EMPTY = { title: 'Мой список пуст', descr: 'Добавляйте фильмы и сериалы значком закладки на карточке' };
     function listEmpty(comp) {
         if (!comp || !fn(comp, 'use') || comp.__bsEmpty) return;
         comp.__bsEmpty = true;

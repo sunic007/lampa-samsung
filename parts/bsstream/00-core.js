@@ -298,7 +298,7 @@ var BSStream = (function () {
         pageClass('');
         bodyClass('bs-stream-list', false);
         bodyClass('bs-stream-cont', false);
-        bodyClass('bs-stream-all', false);
+        railAll(false);
         bodyClass('bs-stream-cat', false);
         S.home = false;
         if (was || $('body').hasClass('bs-stream-rail')) unrail();

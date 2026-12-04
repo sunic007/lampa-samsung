@@ -295,7 +295,7 @@ var BSStream = (function () {
         pageClass('');
         bodyClass('bs-stream-list', false);
         bodyClass('bs-stream-cont', false);
-        bodyClass('bs-stream-all', false);
+        railAll(false);
         bodyClass('bs-stream-cat', false);
         S.home = false;
         if (was || $('body').hasClass('bs-stream-rail')) unrail();
@@ -394,8 +394,36 @@ var BSStream = (function () {
         layer();
     }
     /** «Ещё» — всё меню Lampa (пока фокус в меню). */
+    /** Всё меню Lampa в полосе («Ещё») показать / свернуть. Свернули — прокрутку полосы в начало: ядро прокручивает меню
+     *  к пункту в фокусе, а после «Ещё» → раздел → Назад полосу никто не фокусирует — её значки оставались сдвинуты за
+     *  верх экрана (тестер 2.4.22). Ядро считает сдвиг заново от пункта при каждом фокусе — своего счёта не держим. */
+    function railAll(on) {
+        var was = $('body').hasClass('bs-stream-all');
+        bodyClass('bs-stream-all', on);
+        if (on || !was) return;
+        try {
+            var b = document.querySelector('.wrap__left .scroll__body'), st = b && b.style;
+            if (!st) return;
+            if (st.transform) st.transform = 'translate3d(0px, 0px, 0px)';
+            if (st.webkitTransform) st.webkitTransform = 'translate3d(0px, 0px, 0px)';
+            if (st.marginTop) st.marginTop = '0px';
+        } catch (e) {}
+    }
+    /** «Назад» в открытой полосе — закрыть её (пульт на экран), как у Netflix. В ядре «Назад» в меню — шаг назад по
+     *  истории экранов, а на главной — ничего: полоса оставалась открытой (тестер 2.4.22). Без полосы — как в ядре. */
+    function railBackHook() {
+        try {
+            var en = Lampa.Controller.enabled(), c = en && en.name === 'menu' ? en.controller : null;
+            if (!c || c.bsBack || !fn(c, 'back')) return;
+            c.bsBack = c.back;
+            c.back = function () {
+                if (S.on && $('body').hasClass('bs-stream-rail')) { try { Lampa.Controller.toggle('content'); return; } catch (e) {} }
+                return c.bsBack.apply(this, arguments);
+            };
+        } catch (e) {}
+    }
     function more() {
-        bodyClass('bs-stream-all', !$('body').hasClass('bs-stream-all'));
+        railAll(!$('body').hasClass('bs-stream-all'));
         try { Lampa.Controller.toggle('menu'); } catch (e) {}
     }
     /** Поиск Lampa открыли с полосы «Ещё» (всё меню) или значком шапки — экран поиска «Стрима» (только на ТВ с полосой:
@@ -404,7 +432,7 @@ var BSStream = (function () {
     function onMenu(e) {
         if (!e || e.type !== 'action' || e.action !== 'search' || !fn(e, 'abort') || !streamSearch()) return;
         e.abort();
-        bodyClass('bs-stream-all', false);
+        railAll(false);
         openSearch();
     }
     function onHeadSearch(e) {
@@ -515,7 +543,8 @@ var BSStream = (function () {
                 if (rs.armed) { setTimeout(function () { try { railFocus(rs.el); } catch (x) {} }, 0); return; }
             }
         }
-        if (name !== 'menu') bodyClass('bs-stream-all', false);
+        if (name !== 'menu') railAll(false);
+        else railBackHook();
         if (name === 'content') stuckCheck();
         if (LIVE[name]) S.apps = false;                                   // настройки закрыли не через Назад
         if (name === 'full_start') restoreFull();
@@ -626,7 +655,7 @@ var BSStream = (function () {
 
     /** Пустой «Мой список» (тестировщик 2.4.19): вместо «Ваше избранное / Добавляйте в избранное…» ядра — по-простому. Модуль
      *  сразу за Router ядра (он ставит текст в onEmpty), до Empty (рисует по params.empty). */
-    var LIST_EMPTY = { title: 'Мой список пуст', descr: 'Добавляйте фильмы и сериалы кнопкой «Избранное» на карточке' };
+    var LIST_EMPTY = { title: 'Мой список пуст', descr: 'Добавляйте фильмы и сериалы значком закладки на карточке' };
     function listEmpty(comp) {
         if (!comp || !fn(comp, 'use') || comp.__bsEmpty) return;
         comp.__bsEmpty = true;
@@ -3343,6 +3372,11 @@ var BSStream = (function () {
     }
     function tabClear() { lsSet(TABS_KEY, '[]'); }
 
+    /** Год карточки для плитки поиска: из даты выхода фильма или сериала; даты нет — ''. */
+    function ssYear(c) {
+        var y = c ? String(c.release_date || c.first_air_date || '').slice(0, 4) : '';
+        return /^\d{4}$/.test(y) ? y : '';
+    }
     function SearchScreen(object) {
         object = object || {};
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
@@ -3475,15 +3509,17 @@ var BSStream = (function () {
         }
         function tabCount(t) { return mode === 'q' && store ? Math.min(SS_MAX, ssFilter(store.list, t).length) : -1; }
         /** Список выбора (Lampa.Select): разделы с числом найденного, потом «Источники» — кто ответил; «ленивый» AI —
-         *  «— спросить». Пустые — «· 0» (список не прыгает). Назад — к кнопке. */
+         *  «— спросить». Пустые («· 0») не предлагаем — выбирать там нечего (тестер 2.4.22); «Везде» и выбранный — всегда.
+         *  Назад — к кнопке. */
         function openList() {
             var items = [], n, st = mode === 'q' && store ? store : null, srcs = [], lz = [];
             var it = function (v, title, extra) { var o = { title: escHtml(title), v: v, selected: v === tab }; if (extra) o.ask = true; items.push(o); };
-            TABS.forEach(function (x) { n = tabCount(x[0]); it(x[0], x[1] + (n >= 0 ? ' · ' + n : '')); });
+            TABS.forEach(function (x) { n = tabCount(x[0]); if (n === 0 && x[0] !== 'all' && x[0] !== tab) return; it(x[0], x[1] + (n >= 0 ? ' · ' + n : '')); });
             if (st) {
                 st.answered.forEach(function (t) { if (t && srcs.indexOf(t) < 0) srcs.push(t); });
                 st.lazy.forEach(function (s) { var t = String(s.title || ''); if (t && srcs.indexOf(t) < 0) lz.push(t); });
                 if (tabSrc(tab) && srcs.indexOf(tabSrc(tab)) < 0 && lz.indexOf(tabSrc(tab)) < 0) srcs.push(tabSrc(tab));
+                srcs = srcs.filter(function (t) { return tabCount('src:' + t) > 0 || 'src:' + t === tab; });
                 if (srcs.length || lz.length) items.push({ title: 'Источники', separator: true });
                 srcs.forEach(function (t) { it('src:' + t, t + ' · ' + tabCount('src:' + t)); });
                 lz.forEach(function (t) { it('src:' + t, t + ' — спросить', true); });
@@ -3701,7 +3737,8 @@ var BSStream = (function () {
             var c = e.c, t = div('bs-ss__tile selector', rGrid), p = c.backdrop_path || c.poster_path || '';
             t.setAttribute('data-kind', e.k);
             t.bsPic = /^https?:\/\//.test(p) ? p : p ? img(p, 'w300') : String(c.img || c.poster || '');
-            div('bs-ss__name', t, c.title || c.name || '');
+            var nm = div('bs-ss__name', t, c.title || c.name || ''), y = ssYear(c);
+            if (y) { var ys = document.createElement('span'); ys.className = 'bs-ss__yr'; ys.textContent = y; nm.appendChild(ys); }
             $(t).on('hover:enter', function () { pick(e, t); }).on('hover:focus', function () { last = lastRes = fNow = t; reveal(t); });
             return t;
         }
@@ -4044,7 +4081,7 @@ var BSStream = (function () {
             'body.bs-stream .menu .bs-sn--on:after{content:"";position:absolute;left:.25em;top:30%;bottom:30%;width:.22em;border-radius:.11em;background:' + SCR + '}',
             'body.bs-stream .menu .bs-sn--on.focus:after{background:' + NIGHT + '}',
             'body.bs-stream .menu .menu__item[data-action^="bs_stream_"] .menu__ico svg{width:1.6em;height:1.6em}',
-            'body.bs-stream.menu--open .wrap__left:before{content:"";position:fixed;left:0;top:0;bottom:0;width:60em;z-index:-1;pointer-events:none;' + grad('90deg', 'left', NA('.97') + ' 0%,' + NA('.9') + ' 40%,' + NA('.6') + ' 70%,' + NA(0) + ' 100%') + '}',
+            'body.bs-stream.menu--open .wrap__left:before{content:"";position:fixed;left:0;top:0;bottom:0;width:60em;z-index:-1;pointer-events:none;' + grad('90deg', 'left', NA('.98') + ' 0%,' + NA('.98') + ' 42%,' + NA('.7') + ' 68%,' + NA(0) + ' 100%') + '}',
             'body.bs-stream.menu--open .wrap__content{' + tr('transform', 'none') + '!important}',
             'body.bs-stream.menu--open .wrap__left .menu__text{color:inherit;white-space:nowrap}',
             // «Продолжить просмотр» жирным — целиком (QA 2.4.17); :not(.light--version) — иначе правило Lampa (15em) той же силы
@@ -4089,10 +4126,13 @@ var BSStream = (function () {
             // логотип-картинка — и название текстом под ним, одной строкой (владелец 2026-12-04); высота блока та же: логотип поднят над строкой
             '.bs-sh__logo--img .bs-sh__logoimg{bottom:1.9em;max-height:-webkit-calc(100% - 1.9em);max-height:calc(100% - 1.9em)}',
             '.bs-sh__logo--img .bs-sh__name,.bs-sh--rows .bs-sh__logo--img .bs-sh__name{opacity:1;font-size:1.35em;font-weight:700;line-height:1.2;color:' + SCR + ';-webkit-line-clamp:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:24em}',
-            '.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg{bottom:2.7em;max-height:-webkit-calc(100% - 2.7em);max-height:calc(100% - 2.7em)}',
-            '.bs-sh--rows .bs-sh__logo--img .bs-sh__name{font-size:1.95em;max-width:18em}',
+            // в рядах блок с логотипом уменьшен меньше, чем блок с названием текстом (.8 против .66): под логотипом теперь строка
+            // названия, и сам логотип стал мелким — 68 px из 1080 (тестер 2.4.22); так он 93 px, строка под ним — 29 px
+            '.bs-sh--rows .bs-sh__logo.bs-sh__logo--img{' + tr('transform', 'scale(.8)') + '}',
+            '.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg{bottom:2.1em;max-height:-webkit-calc(100% - 2.1em);max-height:calc(100% - 2.1em)}',
+            '.bs-sh--rows .bs-sh__logo--img .bs-sh__name{font-size:1.6em;max-width:18em}',
             '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.25em}',
-            '.bs-sh__top{display:inline-block;border:.08em solid ' + FOG + ';color:' + SCR + ';font-size:.9em;font-weight:800;line-height:1;padding:.2em .3em;margin-right:.6em;text-align:center;border-radius:.2em}',
+            '.bs-sh__top{display:inline-block;border:.08em solid ' + FOG + ';color:' + SCR + ';font-size:1em;font-weight:800;line-height:1;padding:.2em .3em;margin-right:.6em;text-align:center;border-radius:.2em}',
             // design2: строка сведений без точек и капса — отступами; рейтинг — светлым и жирным, остальное — «туман»
             '.bs-sh__meta{margin-top:.7em;color:' + FOG + ';font-size:1.25em}',
             '.bs-sh__meta span{margin-right:1em}',
@@ -4176,20 +4216,21 @@ var BSStream = (function () {
             '.bs-svt--add .bs-svt__n{color:' + FOG + ';font-size:1.3em;font-weight:700}',
             /* окно «Мои сервисы» */
             '.bs-svp{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:' + NA('.96') + ';' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;color:' + SCR + '}',
-            '.bs-svp__box{text-align:center;width:52em}',
+            '.bs-svp__box{text-align:center;width:58em}',
             '.bs-svp__title{font-size:2.4em;font-weight:800}',
             '.bs-svp__sub{margin-top:.5em;font-size:1.3em;color:' + FOG + '}',
-            // у сетки font-size:0 (без зазоров inline-block) — отступ в rem: в em он был 0 и подзаголовок касался плиток (тестер 2026-12-03)
-            '.bs-svp__grid{margin-top:1.6rem;font-size:0}',
-            '.bs-svp__grid--coll{margin-top:.4rem}',
+            // плитки — в em (тестер 2.4.22: были в rem — 16 px и на 1920: название 23 px, галочка 18 px, а на 1280 плитки по три в ряд);
+            // плитки добавляются в сетку без пробелов между ними — зазоров inline-block нет и без font-size:0
+            '.bs-svp__grid{margin-top:1.1em}',
+            '.bs-svp__grid--coll{margin-top:.3em}',
             '.bs-svp__sec{margin-top:.9em;font-size:1.4em;font-weight:800;color:' + SCR + '}',
-            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:11.6em;height:4.6em;margin:.4em .65em;border-radius:' + CARD_R + ';font-size:1rem}',
+            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:10.4em;height:3.9em;margin:.35em .45em;border-radius:' + CARD_R + '}',
             // не отмеченная плитка — непрозрачная, притушена слоем сверху (:after — :before занят кольцом фокуса; раньше opacity .55 — сквозь неё читалось описание афиши)
             '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:' + NA('.45') + ';' + tr('transition', 'opacity .15s') + '}',
             // отмеченная плитка — яркая и с галочкой (рамка — только у фокуса)
             '.bs-svp__t--on:after,.bs-svp__t.focus:after{opacity:0}',
-            '.bs-svp__n{position:absolute;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.45em;font-weight:800;line-height:1.15}',
-            '.bs-svp__ok{position:absolute;right:.35em;top:.3em;width:1.5em;height:1.5em;line-height:1.5em;border-radius:50%;background:' + SCR + ';color:' + NIGHT + ';font-size:1.1em;font-weight:800;opacity:0}',
+            '.bs-svp__n{position:absolute;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.3em;font-weight:800;line-height:1.15}',
+            '.bs-svp__ok{position:absolute;right:.2em;top:.15em;width:1.15em;height:1.15em;line-height:1.15em;border-radius:50%;background:' + SCR + ';color:' + NIGHT + ';font-size:1.25em;font-weight:800;opacity:0}',
             '.bs-svp__t--on .bs-svp__ok{opacity:1}',
             '.bs-svp__done{display:inline-block;margin-top:1.3em;padding:.5em 2.2em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-size:1.35em;font-weight:800}',
             '.bs-sh .card.focus,.bs-sh .card.hover{' + tr('transform-origin', '50% 0') + '!important}',
@@ -4224,12 +4265,14 @@ var BSStream = (function () {
             '.bs-sp>div{height:100%;background:' + SUN + '}',
             // подписи Lampa и плагинов на карточке — внутри кадра и не на рейтинге / названии: «TV» и «4K» вверху слева
             // (у сериала «4K» правее «TV»); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
-            '.bs-sh .card__type{left:.4em;top:.45em}',
+            // и не мельче 28 px на 1920 (в ядре .8 em = 18 px — тестер 2.4.22); поля меньше — плашка не разрастается
+            '.bs-sh .card__type,body.bs-stream-list .activity--active .card__type{left:.4em;top:.45em}',
+            '.bs-sh .card__type,.bs-sh .card__quality,body.bs-stream-list .activity--active .card__type,body.bs-stream-list .activity--active .card__quality{font-size:1.25em;line-height:1.15;padding:.12em .35em}',
             // плашка ядра «card-watched» (тёмный блок «Эп…» поверх кадра карточки в фокусе, в кадре 16:9 обрезан) — в «Стриме»
             // не показываем: просмотр — полоса внизу кадра и строка афиши (тестер 2.4.22)
             'body.bs-stream .card .card-watched{display:none!important}',
             '.bs-sh .card__quality{left:.4em;top:.45em;bottom:auto}',
-            '.bs-sh .card--tv .card__quality{left:3em}',
+            '.bs-sh .card--tv .card__quality{left:2.6em}',
             '.bs-sh .card__badge--next-episode{bottom:3.4em;left:.4em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em);box-sizing:border-box;white-space:nowrap;overflow:hidden}',
             '.bs-sh .card--wide .card__badge--next-episode{top:.45em;right:.45em;left:auto;bottom:auto}',
             '.bs-ssoon{position:absolute;left:.5em;top:.5em;z-index:3;background:' + NA('.78') + ';color:' + SCR + ';padding:.25em .6em;border-radius:.25em;font-weight:700;font-size:.9em}',
@@ -4419,7 +4462,12 @@ var BSStream = (function () {
             /* «Фильмы», «Сериалы» с полосы (экран Lampa 'category'): без шапки, свой заголовок, тёмный фон, кадры 16:9 */
             'body.bs-stream-cat .background{opacity:0}',
             'body.bs-stream-cat .activity--active .activity__body{background:' + NIGHT + '}',
-            'body.bs-stream-rail.bs-stream-cat .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .1em 1.25em;font-size:2em;font-weight:800;color:' + SCR + '}',
+            // под заголовком — отступ и короткое затухание: название ряда, уехавшего вверх, не липнет к заголовку (тестер 2.4.22)
+            'body.bs-stream-rail.bs-stream-cat .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .4em 1.25em;font-size:2em;line-height:1;font-weight:800;color:' + SCR + '}',
+            'body.bs-stream-rail.bs-stream-cat .activity--active .activity__body:after{content:"";position:absolute;left:0;right:0;top:5em;height:1.3em;z-index:2;pointer-events:none;' + grad('180deg', 'top', NIGHT + ' 0%,' + NA(0) + ' 100%') + '}',
+            // «Еще» ряда — не мельче 28 px и не ближе 5% к правому краю (был 23 px у x = 1886 из 1920)
+            'body.bs-stream-cat .activity--active .items-line__more{font-size:1.25em}',
+            'body.bs-stream-cat .activity--active .items-line__head{padding-right:4.3em}',
             '.bs-sh--cat>.scroll>.scroll__content>.scroll__body{padding-bottom:4em}',
             'body.bs-stream-cat .activity--active .items-line__more{background:' + BTN + ';color:' + BTX + ';border-radius:' + PILL + '}',
             'body.bs-stream-cat .activity--active .items-line__more.focus{background:' + SCR + ';color:' + NIGHT + '}',
@@ -4461,7 +4509,8 @@ var BSStream = (function () {
             '.bs-se__thumb svg{position:absolute;left:50%;top:50%;width:2.2em;height:2.2em;margin:-1.1em 0 0 -1.1em;color:#5A6A96}',
             '.bs-se__body{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0}',
             '.bs-se__top{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}',
-            '.bs-se__name{font-size:1.15em;font-weight:800;' + clamp(1) + '}',
+            // название серии — крупнее описания под ним (1.45 против 1.25 em: 33 и 28 px на 1920; было 26 px — мельче описания, тестер 2.4.22)
+            '.bs-se__name{font-size:1.45em;font-weight:800;line-height:1.2;' + clamp(1) + '}',
             '.bs-se__dur{color:' + FOG + ';margin-left:1em;-webkit-flex-shrink:0;flex-shrink:0;font-size:1.25em}',
             '.bs-se__text{color:' + FOG + ';line-height:1.4;margin-top:.35em;font-size:1.25em;' + clamp(2) + '}',
             '.bs-se__note{margin-top:.35em;color:' + SCR + ';font-weight:700;font-size:1.25em}',
@@ -4480,8 +4529,9 @@ var BSStream = (function () {
             '.bs-ss__krow:nth-child(2){padding-left:4.1%}',
             '.bs-ss__krow:nth-child(3){padding-left:8.2%}',
             '.bs-ss__key{display:inline-block;vertical-align:top;width:7.2%;margin-right:1.1%;height:2.2em;line-height:2.2em;text-align:center;border-radius:1.1em;background:' + BTN + ';color:' + BTX + ';font-size:1.3em;font-weight:700;box-sizing:border-box}',
-            '.bs-ss__row{white-space:nowrap;margin-top:.5em}',
-            '.bs-ss__key--wide{width:19.2%;margin-right:1%;font-size:.95em;font-weight:600}',
+            // нижний ряд: слова 28 px (были 22 — тестер 2.4.22), ширина клавиши — по слову (flex): «Очистить» в пятую часть ряда не входит
+            '.bs-ss__row{' + flex + ';white-space:nowrap;margin-top:.5em}',
+            '.bs-ss__key--wide{display:block;width:auto;-webkit-box-flex:1;-webkit-flex:1 1 auto;flex:1 1 auto;margin-right:1%;padding:0 .35em;font-size:1.25em;font-weight:600;white-space:nowrap}',
             '.bs-ss__row .bs-ss__key--wide:last-child{margin-right:0}',
             '.bs-ss__voice{float:none;width:auto;' + row + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-top:.8em;height:2.6em}',
             '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',
@@ -4497,7 +4547,7 @@ var BSStream = (function () {
             '.bs-ss__tab--on{color:' + SCR + ';background:' + EVE + '}',
             '.bs-ss__n{margin-left:.45em;font-weight:600;opacity:.75}',
             '.bs-ss__n:empty{display:none}',
-            '.bs-ss__arr{margin-left:.5em;font-size:.8em}',
+            '.bs-ss__arr{margin-left:.5em;font-size:1em}',
             '.bs-ss__view{position:relative;-webkit-box-flex:1;-webkit-flex:1 1 0;flex:1 1 0;min-height:0;overflow:hidden;margin:0 -1.4em;padding:.9em 1.4em 0}',
             '.bs-ss__body{position:relative;' + tr('transition', 'transform .25s') + '}',
             '.bs-ss__title{font-size:1.3em;font-weight:800;margin-bottom:.3em}',
@@ -4511,6 +4561,8 @@ var BSStream = (function () {
             // подпись на плитке — на плотном затемнении (контраст ≥ 4.5:1 и на светлом кадре: review-2.4.20, 5-frames-colour)
             '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:80%;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';' + grad('0deg', 'bottom', NA('.95') + ' 0%,' + NA('.85') + ' 45%,' + NA(0) + ' 100%') + '}',
             '.bs-ss__name{position:absolute;left:.45em;right:.45em;bottom:.35em;z-index:1;font-weight:800;font-size:1.3em;line-height:1.15;' + clamp(2) + '}',
+            // год после названия: четыре «Дюны» в результатах без года не различить (тестер 2.4.22)
+            '.bs-ss__yr{margin-left:.4em;font-weight:600;color:' + FOG + '}',
             // (рост и рамка плитки в фокусе — focusCard ниже)
             '.bs-ss__ai{float:left;position:relative;width:30.6%;margin:0 4.1% 3.4% 0;padding-bottom:17.2%;border-radius:' + CARD_R + ';background:' + EVE + ';box-sizing:border-box}',
             '.bs-ss__ai span{position:absolute;left:.5em;right:.5em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-weight:800;font-size:1.3em;line-height:1.15}',
@@ -4518,7 +4570,7 @@ var BSStream = (function () {
             '.bs-ss--stale .bs-ss__grid{opacity:.4}',
             '.bs-ss__recent .bs-ss__title{margin-bottom:.5em}',
             '.bs-ss__rqs{margin-bottom:1.2em}',
-            '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 1.4em .8em 0;padding:.5em 1.1em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-weight:600;white-space:nowrap;max-width:16em;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-ss__rq{display:inline-block;vertical-align:top;margin:0 1em .7em 0;padding:.4em .9em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-size:1.25em;font-weight:600;white-space:nowrap;max-width:14em;overflow:hidden;text-overflow:ellipsis}',
             '.bs-ss__rq svg{width:1em;height:1em;vertical-align:-.12em;margin-right:.45em;color:' + FOG + '}',
             '.bs-ss__rq--clear{background:' + NA('.35') + ';color:' + FOG + '}',
 
@@ -4529,6 +4581,11 @@ var BSStream = (function () {
             'body.bs-stream-list .card__img-broken{display:none}',
             'body.bs-stream-list .bs-ph__t{display:none}',
             'body.bs-stream-list .activity--active .card__title{margin-top:1.1em}',
+            // сетка — от линии заголовка (рамка первой карточки была у самой полосы, x = 130) и до безопасной зоны справа;
+            // между карточками — место для роста и рамки той, что в фокусе (касались); подпись под названием — не мельче 28 px
+            'body.bs-stream-list .activity--active .mapping--grid{padding-left:1.75em;padding-right:3.5em}',
+            'body.bs-stream-list .activity--active .mapping--grid>.card{padding-left:.75em;padding-right:.75em}',
+            'body.bs-stream-list .activity--active .card__age{font-size:1.25em;line-height:1.2;color:' + FOG + ';' + clamp(2) + '}',
             'body.bs-stream-list .activity--active .card.focus,body.bs-stream-list .activity--active .card.hover{' + tr('transform', 'none') + '!important}',
             'body.bs-stream-list .activity--active .card .card__view{border-radius:' + CARD_R + ';' + trans(MOVE) + ';' + tr('transform-origin', '50% 0') + '}',
             'body.bs-stream-lite.bs-stream-list .activity--active .card .card__view{' + tr('transition', 'none') + '}',
@@ -4638,7 +4695,7 @@ var BSStream = (function () {
             E + '__img{height:8em;margin-bottom:1.6em;opacity:.35}',
             E + '__icon svg,' + E + '__icon img{width:12em!important;height:8em!important;margin-bottom:1.6em}',
             E + '__title{font-size:1.9em;font-weight:800;color:' + SCR + '}',
-            E + '__descr{font-size:1.15em;color:' + FOG + '}',
+            E + '__descr{font-size:1.25em;color:' + FOG + '}',
             E + '__footer .simple-button{background:' + BTN + ';color:' + SCR + ';border-radius:' + PILL + ';font-weight:700}',
             F(E + '__footer .simple-button') + '{background:' + SCR + ';color:' + NIGHT + '}',
 
@@ -4668,6 +4725,6 @@ var BSStream = (function () {
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
         wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
-        _ghostReady: ghostReady, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
+        _ghostReady: ghostReady, _ssYear: ssYear, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();
