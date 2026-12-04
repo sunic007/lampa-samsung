@@ -7079,6 +7079,16 @@ async function serviceTests() {
             a.R.C.collectionFocus(a.se()[0]); a.se()[0].className += ' focus';
             a.R.adds.content.right(); w.q.forEach(r => r.go());
             t('серии: «вправо» на сезоне, пока его серии грузятся, — фокус на первую серию, когда пришли', /С1Е1/.test(txt(a.R.focus.slice(-1)[0])));
+            // тестер 2.4.22 №19: «Все серии» → «Сезон 2» → «Источник ▾» — экран «Источник» писал «1 сезон, 1 серия» (план)
+            const srcPush = b => { const n = b.x.calls.push.length; const sb = b.sc.render(true).querySelector('.bs-se__src'); (sb.h['hover:enter'] || []).forEach(f => f()); return b.x.calls.push.slice(n).filter(o => o.component === 'bs_stream_source')[0] || {}; };
+            a = mkEps({ mode: 'resume', s: 1, e: 3 }); a.R.adds.content.toggle();
+            const o0 = srcPush(a);
+            a.R.C.collectionFocus(a.se()[1]); a.x.flush();
+            const o1 = srcPush(a);
+            const e3 = [...a.ep()].find(el => el.getAttribute('data-e') === '3'); a.R.C.collectionFocus(e3); a.x.flush();
+            const o2 = srcPush(a);
+            t('тестер 2.4.22 №19: «Источник ▾» — сезон плана, пока его не меняли (1/3); открыт «Сезон 2» — 2 сезон, 1 серия; фокус был на 3-й серии 2 сезона — 2/3 (' +
+                [o0, o1, o2].map(o => o.bs_s + '/' + o.bs_e).join(' ') + ')', o0.bs_s === 1 && o0.bs_e === 3 && o1.bs_s === 2 && o1.bs_e === 1 && o2.bs_s === 2 && o2.bs_e === 3);
         }
         {   // ревью 2.4.22 (A4): снимок прежней главной при смене вкладки не висит над пустой вкладкой
             const g = s.M._ghostReady || (() => null), src4 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');

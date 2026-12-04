@@ -46,7 +46,7 @@
     function seBottomPad(view) { return Math.max(20, Math.round((+view || 0) * 0.05) + 12); }
     function EpisodesScreen(object) {
         var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
-        var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSeason = null, here = null, shift = 0;
+        var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSn = 0, lastSeason = null, here = null, shift = 0;
         /* На какую серию поставить фокус, когда серии сезона загрузятся: goEp — номер серии (план просмотра) или -1 (первая:
          * «вправо», нажатое до загрузки), goFor — номер сезона в списке, для которого это задумано, loading — какой сезон
          * сейчас грузится. Ревью 2.4.22: цель не была привязана к сезону — ушёл на другой сезон во время загрузки, и фокус
@@ -67,8 +67,12 @@
             // «Источник ▾» (задача 12): свой экран выбора источника этого сериала
             var src = div('bs-se__season bs-se__src selector', left, 'Источник ▾');
             $(src).on('hover:focus', function () { lastSeason = here = src; goDrop(); }).on('hover:enter', function () {
-                var p = planOf(card);
-                Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: p.s, bs_e: p.e, page: 1 });
+                // сезон и серия — те, что на экране (тестер 2.4.22 №19: из «Сезон 2» писал «1 сезон, 1 серия» плана):
+                // открыт другой сезон — его 1-я серия; фокус был на серии этого сезона — она; иначе план просмотра
+                var p = planOf(card), ps = p.s, pe = p.e, sn = seasons[cur] ? +seasons[cur].season_number : 0;
+                if (sn > 0 && sn !== ps) { ps = sn; pe = 1; }
+                if (sn > 0 && last && lastSn === sn && +last.getAttribute('data-e') > 0) { ps = sn; pe = +last.getAttribute('data-e'); }
+                Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: ps, bs_e: pe, page: 1 });
             });
             div('bs-se__hint', left, 'ОК на серии — смотреть: Sunic Apps откроет источник');
             if (isArr(card.seasons) && card.seasons.length) draw(card.seasons);
@@ -159,7 +163,7 @@
                 else if (ago !== null && ago <= 14) note = 'Новая серия';
                 if (note) div('bs-se__note', body, note);
                 if (p > 0) { var bar = div('bs-sp', th), f = div('', bar); f.style.width = Math.min(100, Math.round(p)) + '%'; }
-                $(row).on('hover:focus', function () { last = here = row; follow(row); }).on('hover:enter', function () {
+                $(row).on('hover:focus', function () { last = here = row; lastSn = +sn || 0; follow(row); }).on('hover:enter', function () {
                     if ($(row).hasClass('bs-se__ep--soon')) { try { Lampa.Noty.show(note); } catch (x) {} return; }
                     play(sn, +ep.episode_number || 1);
                 });
