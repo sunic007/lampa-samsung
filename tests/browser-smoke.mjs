@@ -1802,6 +1802,35 @@ async function streamQa2423(width) {
             }
             await home();
         }
+        // 2.4.23 J: полоса слева (bs_stream_topnav=false) — тень панели «Все серии» (.bs-se__left box-shadow) её фон не закрашивает
+        if (qaPart(26)) {
+            await page.evaluate(() => { localStorage.setItem('bs_stream_topnav', 'false'); });
+            await page.reload();
+            const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && document.body.classList.contains('bs-stream-rail'), null, { timeout: 60000 }).then(() => true, () => false);
+            if (!up) report.warnings.push(name + ' J (2.4.23): полоса слева не включилась — не проверено');
+            else {
+                await page.waitForTimeout(3000);
+                const rw = await page.evaluate(() => { const m = document.querySelector('.menu'); return m ? Math.round(m.getBoundingClientRect().right) : 0; });
+                const pts = [[Math.max(2, Math.round(rw / 2)), Math.round(height * 0.9)], [Math.max(2, rw - 4), Math.round(height * 0.5)]];
+                const before = await pixels(pts);
+                const tv = { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20', number_of_seasons: 5 };
+                await page.evaluate(card => Lampa.Activity.push({ url: '', title: 'Все серии', component: 'bs_stream_episodes', card, bs_s: 1, bs_e: 1, page: 1 }), tv);
+                const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-se__left'), null, { timeout: 20000 }).then(() => true, () => false);
+                if (!ok) report.warnings.push(name + ' J (2.4.23): «Все серии» не открылись — не проверено');
+                else {
+                    await page.waitForTimeout(1500);
+                    const after = rep.railEdge = await pixels(pts), d = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+                    await shot('26-rail-eps');
+                    const bad = pts.filter((p, i) => d(before[i], after[i]) > 6);
+                    if (rw < 20) report.warnings.push(name + ' J (2.4.23): полоса слева узкая (' + rw + ' px) — не проверено');
+                    else if (bad.length) fail(name + ' J (2.4.23): «Все серии» закрашивают полосу слева (точка ' + bad[0] + ': было rgb(' + before[pts.indexOf(bad[0])] + '), стало rgb(' + after[pts.indexOf(bad[0])] + '))');
+                }
+            }
+            await page.evaluate(() => { localStorage.removeItem('bs_stream_topnav'); });
+            await page.reload();
+            await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 60000 }).catch(() => {});
+            await page.waitForTimeout(2000);
+        }
     } finally {
         await bctx.close();
     }
