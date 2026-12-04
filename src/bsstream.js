@@ -3367,6 +3367,33 @@ var BSStream = (function () {
         });
     }
     /** Свои кнопки рядом с родными (родные не заменяем: на них держатся bsmenu/bssources/bstg). */
+    /** Лучший трейлер из пунктов списка ядра (items: {id — ключ YouTube, code — язык, time}): русский, потом английский;
+     *  официальный «Trailer» (тип TMDB), потом любой «Trailer», потом официальный; среди равных — новее. videos — ответ
+     *  TMDB (results: type, official, key). Чистая функция (тесты). */
+    function trailerPick(items, videos) {
+        var by = {}, best = null, bk = null;
+        ((videos && isArr(videos.results)) ? videos.results : []).forEach(function (v) { if (v && v.key) by[v.key] = v; });
+        (isArr(items) ? items : []).forEach(function (it) {
+            if (!it || it.separator || !it.url) return;
+            var v = by[it.id] || {}, tr = v.type === 'Trailer' || /трейлер|trailer/i.test(String(v.name || it.title || ''));
+            var k = [it.code === 'ru' ? 0 : it.code === 'en' ? 1 : 2, tr && v.official ? 0 : tr ? 1 : v.official ? 2 : 3, -(+it.time || 0)];
+            if (!bk || k[0] < bk[0] || (k[0] === bk[0] && (k[1] < bk[1] || (k[1] === bk[1] && k[2] < bk[2])))) { best = it; bk = k; }
+        });
+        return best;
+    }
+    /** «Трейлер»: кнопка ядра показывает список YouTube даже при одном трейлере (тестер 2.4.22 №15) — его не показываем,
+     *  сразу выбираем лучший тем же действием ядра (onSelect: плеер Lampa или приложение YouTube на Android, плейлист —
+     *  остальные). Подмена Select.show — только на время этого нажатия (ядро зовёт её сразу, в том же вызове). */
+    function trailerPlay(btn, videos) {
+        var Sel = Lampa.Select, show = Sel && Sel.show;
+        if (fn(Sel, 'show')) Sel.show = function (o) {
+            Sel.show = show;
+            var it = o && fn(o, 'onSelect') && /youtube/i.test(String(o.title || '')) ? trailerPick(o.items, videos) : null;
+            if (!it) return show.apply(Sel, arguments);
+            try { o.onSelect(it); } catch (x) { log('трейлер', x && x.message); return show.apply(Sel, arguments); }
+        };
+        try { press(btn); } finally { if (Sel && Sel.show !== show) Sel.show = show; }
+    }
     function buttons(e, m) {
         var body = e.body, cont = body.find('.full-start-new__buttons').first();
         if (!cont.length) return;
@@ -3389,7 +3416,7 @@ var BSStream = (function () {
         };
         // «Трейлер» — в меню «⋯» и у фильма, и у сериала (design2, задача 17: ряд с «Трейлером» выходил шире ~60% экрана;
         // тестер 2026-12-03: у фильма он ещё был кнопкой — сделали одинаково)
-        var trailer = function () { press(body.find('.view--trailer').first()); };
+        var trailer = function () { trailerPlay(body.find('.view--trailer').first(), e.data && e.data.videos); };
         cont[0].bsTrailer = body.find('.view--trailer').length ? trailer : null;
         // открыли с афиши кнопкой «Трейлер» (30-home trailerOpen) — сразу трейлер; нет его — скажем
         var tf = S.trailerFor;
@@ -6026,7 +6053,7 @@ var BSStream = (function () {
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
-        wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
+        wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick,
         _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };

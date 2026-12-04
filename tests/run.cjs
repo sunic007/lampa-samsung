@@ -6728,6 +6728,13 @@ async function serviceTests() {
     if (typeof fp.btns.bsTrailer === 'function') fp.btns.bsTrailer();
     s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter');
     t('карточка: «Трейлер» нажимает родную кнопку трейлеров, «Нравится» — закладка Lampa like', trig === 1 && s.calls.fav.join() === 'like');
+    {   // тестер 2.4.22 №15: несколько трейлеров — сразу лучший: русский, официальный «Trailer», новее
+        const it = (id, code, time) => ({ id, code, time, url: 'https://www.youtube.com/watch?v=' + id, title: id });
+        const vids = { results: [{ key: 'a', type: 'Teaser', official: true }, { key: 'b', type: 'Trailer', official: false }, { key: 'c', type: 'Trailer', official: true }, { key: 'd', type: 'Trailer', official: true }, { key: 'e', type: 'Trailer', official: true }] };
+        const items = [it('a', 'ru', 500), it('b', 'ru', 400), it('c', 'ru', 100), it('d', 'ru', 300), { title: 'Ещё', separator: true }, it('e', 'en', 900)];
+        const pk = s.M._trailerPick(items, vids), pe = s.M._trailerPick([it('e', 'en', 900), it('x', 'de', 999)], vids);
+        t('тестер 2.4.22 №15: трейлер — русский официальный «Trailer» новее (d), без русских — английский', !!pk && pk.id === 'd' && !!pe && pe.id === 'e' && s.M._trailerPick([], vids) === null);
+    }
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550) } }); s.flush();
     t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-like').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
     {   // тестер 2.4.22 №17: закладка в карточке — своя «В список» (сразу, с сообщением), родная закладка ядра спрятана

@@ -1596,6 +1596,29 @@ async function streamQa2423(width) {
                 await home();
             }
         }
+        // №15: «Трейлер» у фильма с несколькими трейлерами — сразу лучший (русский, официальный «Трейлер», новый), без списка YouTube
+        if (qaPart(15)) {
+            const film = { id: 693134, title: 'Дюна: Часть вторая', release_date: '2024-02-27' };   // у неё много трейлеров
+            await page.evaluate(c => Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: 'movie', card: c, source: 'tmdb' }), film);
+            const ok = await page.waitForFunction(() => { const b = document.querySelector('.activity--active .bs-sf .full-start-new__buttons'); return !!b && typeof b.bsTrailer === 'function'; }, null, { timeout: 30000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' №15: карточка с трейлерами не открылась — не проверено');
+            else {
+                await page.waitForTimeout(1000);
+                const r15 = rep.trailer = await page.evaluate(() => {
+                    const cont = document.querySelector('.activity--active .bs-sf .full-start-new__buttons'), P = Lampa.Player, was = P.play, wl = P.playlist, got = [];
+                    P.play = a => got.push({ url: a && a.url, title: a && a.title, code: a && a.code }); P.playlist = () => {};
+                    try { cont.bsTrailer(); } finally { P.play = was; P.playlist = wl; }
+                    const open = document.body.classList.contains('selectbox--open');
+                    if (open) { try { Lampa.Select.close(); } catch (e) {} }
+                    return { list: open, played: got };
+                });
+                if (r15.list) fail(name + ' №15: «Трейлер» открыл список YouTube вместо лучшего трейлера');
+                else if (r15.played.length !== 1) fail(name + ' №15: «Трейлер» не включил трейлер (' + JSON.stringify(r15.played) + ')');
+                else if (r15.played[0].code && r15.played[0].code !== 'ru') report.warnings.push(name + ' №15: включён не русский трейлер (' + r15.played[0].code + ')');
+                await page.evaluate(() => Lampa.Controller.toggle('content'));
+            }
+            await home();
+        }
     } finally {
         await bctx.close();
     }
