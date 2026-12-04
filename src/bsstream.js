@@ -5217,7 +5217,8 @@ var BSStream = (function () {
             '.bs-sh__logo--img .bs-sh__logoimg{position:static;max-height:100%;max-width:20em;-webkit-flex-shrink:0;flex-shrink:0}',
             '.bs-sh__logo--img .bs-sh__name{display:none}',
             '.bs-sh__meta .bs-sh__mname{display:none;font-weight:700;color:' + SCR + '}',
-            '.bs-sh__logo--img~.bs-sh__meta .bs-sh__mname{display:inline}',
+            // владелец 2026-12-04: название в строке выделено — светлая рамка-капсула, чтобы сразу было видно, что это название
+            '.bs-sh__logo--img~.bs-sh__meta .bs-sh__mname{display:inline-block;padding:0 .55em;border:.1em solid rgba(243,245,250,.6);border-radius:.45em;background:rgba(243,245,250,.1)}',
             // в рядах блок с логотипом уменьшен меньше, чем блок с названием текстом (.8 против .66): под логотипом теперь строка
             // названия, и сам логотип стал мелким — 68 px из 1080 (тестер 2.4.22); так он 93 px, строка под ним — 29 px
             '.bs-sh--rows .bs-sh__logo.bs-sh__logo--img{' + tr('transform', 'scale(.8)') + '}',
