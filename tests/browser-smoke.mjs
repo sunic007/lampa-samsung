@@ -1691,12 +1691,19 @@ async function streamQa2423(width) {
                     return { title: a.querySelector('.bs-tk__gtitle').textContent, tTop: Math.round(t.top), tBot: Math.round(t.bottom), cTop: Math.round(c.top), cBot: Math.round(c.bottom), pTop: p ? Math.round(p.top) : null, menu: Math.round(Math.max.apply(null, tn.concat([0]))), tn: document.body.classList.contains('bs-tn-on') };
                 });
                 await shot('23-turk-year');
+                // 2.4.23 H: названия под постерами — длинное слово не режется сбоку без многоточия («Сердцебиени»)
+                // (text-overflow в -webkit-box с line-clamp многоточия сбоку не рисует — проверено снимком; считаем любую ширину сверх подписи)
+                // плюс одно заведомо длинное слово в первой плитке — как «Сердцебиение» при 1280
+                const cut = rep.turkTitles = await page.evaluate(() => { const p = [...document.querySelectorAll('.activity--active .bs-tk__pt')]; if (p[0]) p[0].textContent = 'Сердцебиениесердцебиение'; return p.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent + ' +' + (e.scrollWidth - e.clientWidth) + 'px'); });
+                if (cut.length) fail(name + ' H (2.4.23): «Турецкие» — названия обрезаны сбоку без многоточия: ' + cut.slice(0, 5).join(', '));
                 const maxGap = Math.round(width / 48);
                 if (!g23.tn) report.warnings.push(name + ' №23: меню сверху выключено — полоса не проверена');
                 else {
                     if (g23.cTop - g23.tBot > maxGap) fail(name + ' №23: «Турецкие» → год: пустая полоса ' + (g23.cTop - g23.tBot) + ' px между «' + g23.title + '» и фильтрами (нужно ≤ ' + maxGap + ')');
                     if (g23.cTop - g23.tBot < 4) fail(name + ' №23: фильтры наезжают на заголовок (' + (g23.cTop - g23.tBot) + ' px)');
                     if (g23.tTop < g23.menu) fail(name + ' №23: заголовок под меню (' + g23.tTop + ' < ' + g23.menu + ')');
+                    // 2.4.23 I: год-заголовок не вплотную к меню — воздух ≥ ~0.8em подписи (≥ width/96: 20 px при 1920, 13 при 1280)
+                    else if (g23.tTop - g23.menu < Math.round(width / 96)) fail(name + ' I (2.4.23): заголовок «' + g23.title + '» в ' + (g23.tTop - g23.menu) + ' px от меню (нужно ≥ ' + Math.round(width / 96) + ')');
                     if (g23.pTop !== null && g23.pTop < g23.cBot + 8) fail(name + ' №23: постеры наезжают на фильтры (' + g23.pTop + ' < ' + (g23.cBot + 8) + ')');
                 }
             }
@@ -1774,6 +1781,24 @@ async function streamQa2423(width) {
                 }).filter(Boolean));
                 await shot('24-ss-meta');
                 if (bad.length) fail(name + ' D (2.4.23): подпись плиток поиска — ' + bad.join('; '));
+            }
+            await home();
+        }
+        // 2.4.23 G: «Турецкие» → поиск — сетка не прыгает, когда приходит «Найдено: N» (класс bs-tk--sub — пока есть запрос)
+        if (qaPart(25)) {
+            await page.evaluate(() => {
+                window.__tkTops = [];
+                const tick = () => { const w = document.querySelector('.activity--active .bs-tk__gwrap'); if (w) { const t = w.offsetTop;   /* место в разметке: выезд экрана (transform) не считается */ if (window.__tkTops[window.__tkTops.length - 1] !== t) window.__tkTops.push(t); } if (window.__tkTops.length < 50) window.__tkRaf = requestAnimationFrame(tick); };
+                window.__tkRaf = requestAnimationFrame(tick);
+                Lampa.Activity.push({ url: '', title: 'Турецкие сериалы', component: 'bs_turk_grid', bs_q: 'aşk', page: 1 });
+            });
+            const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-tk__pcard') && /Найдено/.test((document.querySelector('.activity--active .bs-tk__gsub') || {}).textContent || ''), null, { timeout: 30000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' G (2.4.23): поиск в «Турецких» не дал результатов — не проверено');
+            else {
+                await page.waitForTimeout(1000);
+                const tops = rep.turkSearchTops = await page.evaluate(() => { cancelAnimationFrame(window.__tkRaf); return window.__tkTops; });
+                await shot('25-turk-search');
+                if (tops.length > 1) fail(name + ' G (2.4.23): «Турецкие» → поиск: сетка сдвинулась при ответе (offsetTop ' + tops.join(' → ') + ' px)');
             }
             await home();
         }
