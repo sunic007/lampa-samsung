@@ -7018,12 +7018,12 @@ async function serviceTests() {
     t('эпизоды #14: серия без кадра — заглушка (класс bs-se__thumb--none), с кадром — без неё',
         has(epsEl()[1].querySelector('.bs-se__thumb'), 'bs-se__thumb--none') && !has(epsEl()[0].querySelector('.bs-se__thumb'), 'bs-se__thumb--none'));
     {   // ревью пульта 2.4.20 (_docs/review-2.4.20/2-remote.md, пп. 2, 3, 4, 5, 7)
-        const mkEps = (plan, seasonsApi) => {
+        const mkEps = (plan, seasonsApi, nums) => {
             const Rr = rec();
             const x = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: Rr.C, Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {}, seasons: seasonsApi || ((c, ns, cb) => cb({ [ns[0]]: epsOf(ns[0]) })) } } });
             x.tick(); x.Y.start(); x.flush();
             if (plan) x.ctx.BSContinue = { plan: () => plan };
-            const sc = new x.M._Episodes({ card: { id: 1399, name: 'Игра престолов', seasons: [1, 2, 3].map(n => ({ season_number: n, name: 'Сезон ' + n, episode_count: 3 })) } });
+            const sc = new x.M._Episodes({ card: { id: 1399, name: 'Игра престолов', seasons: (nums || [1, 2, 3]).map(n => ({ season_number: n, name: n ? 'Сезон ' + n : 'Спецматериалы', episode_count: 3 })) } });
             x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_episodes', activity: { component: sc } });
             sc.create(); x.body.appendChild(sc.render(true)); sc.start(); x.flush();
             return { x, sc, R: Rr, se: () => sc.render(true).querySelectorAll('.bs-se__season'), ep: () => sc.render(true).querySelectorAll('.bs-se__ep') };
@@ -7103,11 +7103,31 @@ async function serviceTests() {
             const srcPush = b => { const n = b.x.calls.push.length; const sb = b.sc.render(true).querySelector('.bs-se__src'); (sb.h['hover:enter'] || []).forEach(f => f()); return b.x.calls.push.slice(n).filter(o => o.component === 'bs_stream_source')[0] || {}; };
             a = mkEps({ mode: 'resume', s: 1, e: 3 }); a.R.adds.content.toggle();
             const o0 = srcPush(a);
-            a.R.C.collectionFocus(a.se()[1]); a.x.flush();
+            a.R.C.collectionFocus(a.se()[1]); (a.se()[1].h['hover:enter'] || []).forEach(f => f()); a.x.flush();
             const o1 = srcPush(a);
             const e3 = [...a.ep()].find(el => el.getAttribute('data-e') === '3'); a.R.C.collectionFocus(e3); a.x.flush();
             const o2 = srcPush(a);
-            t('тестер 2.4.22 №19: «Источник ▾» — сезон плана, пока его не меняли (1/3); открыт «Сезон 2» — 2 сезон, 1 серия; фокус был на 3-й серии 2 сезона — 2/3 (' +
+            // тестер 2.4.23 №3: ОК на «Сезон 2», вниз к «Источник ▾» через сезоны 3, 4, 5 (они открываются по фокусу) — 2 сезон, а не 5
+            {
+                const b = mkEps({ mode: 'new', s: 1, e: 1 }, null, [1, 2, 3, 4, 5]); b.R.adds.content.toggle();
+                b.R.C.collectionFocus(b.se()[1]); b.x.flush(); (b.se()[1].h['hover:enter'] || []).forEach(f => f()); b.x.flush();
+                [2, 3, 4].forEach(i => { b.R.C.collectionFocus(b.se()[i]); b.x.flush(); });
+                const sb = b.sc.render(true).querySelector('.bs-se__src'); b.R.C.collectionFocus(sb); b.x.flush();
+                const q = srcPush(b);
+                // только прошёл фокусом «Сезон 4» — план (1/1), а не 4
+                const c = mkEps({ mode: 'new', s: 1, e: 1 }, null, [1, 2, 3, 4, 5]); c.R.adds.content.toggle();
+                c.R.C.collectionFocus(c.se()[3]); c.x.flush();
+                const q2 = srcPush(c);
+                // «Спецматериалы» (сезон 0): ОК на нём — 0 сезон, 1 серия; фокус на его 2-й серии — 0/2
+                const d = mkEps({ mode: 'new', s: 1, e: 1 }, null, [0]); d.R.adds.content.toggle();
+                (d.se()[0].h['hover:enter'] || []).forEach(f => f()); d.x.flush();
+                const q3 = srcPush(d);
+                const e2 = [...d.ep()].find(el => el.getAttribute('data-e') === '2'); d.R.C.collectionFocus(e2); d.x.flush();
+                const q4 = srcPush(d);
+                t('тестер 2.4.23 №3: «Источник ▾» — сезон, выбранный ОК (2), а не тот, через который прошёл фокус (5); только фокус — план; «Спецматериалы» — 0 (' +
+                    [q, q2, q3, q4].map(o => o.bs_s + '/' + o.bs_e).join(' ') + ')', q.bs_s === 2 && q.bs_e === 1 && q2.bs_s === 1 && q2.bs_e === 1 && q3.bs_s === 0 && q3.bs_e === 1 && q4.bs_s === 0 && q4.bs_e === 2);
+            }
+            t('тестер 2.4.22 №19: «Источник ▾» — сезон плана, пока его не меняли (1/3); ОК на «Сезон 2» — 2 сезон, 1 серия; фокус был на 3-й серии 2 сезона — 2/3 (' +
                 [o0, o1, o2].map(o => o.bs_s + '/' + o.bs_e).join(' ') + ')', o0.bs_s === 1 && o0.bs_e === 3 && o1.bs_s === 2 && o1.bs_e === 1 && o2.bs_s === 2 && o2.bs_e === 3);
         }
         {   // ревью 2.4.22 (A4): снимок прежней главной при смене вкладки не висит над пустой вкладкой

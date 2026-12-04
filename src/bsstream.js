@@ -4069,7 +4069,7 @@ var BSStream = (function () {
     function seBottomPad(view) { return Math.max(20, Math.round((+view || 0) * 0.05) + 12); }
     function EpisodesScreen(object) {
         var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
-        var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSn = 0, lastSeason = null, here = null, shift = 0;
+        var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, chosen = null, lastSeason = null, here = null, shift = 0;
         /* На какую серию поставить фокус, когда серии сезона загрузятся: goEp — номер серии (план просмотра) или -1 (первая:
          * «вправо», нажатое до загрузки), goFor — номер сезона в списке, для которого это задумано, loading — какой сезон
          * сейчас грузится. Ревью 2.4.22: цель не была привязана к сезону — ушёл на другой сезон во время загрузки, и фокус
@@ -4090,12 +4090,11 @@ var BSStream = (function () {
             // «Источник ▾» (задача 12): свой экран выбора источника этого сериала
             var src = div('bs-se__season bs-se__src selector', left, 'Источник ▾');
             $(src).on('hover:focus', function () { lastSeason = here = src; goDrop(); }).on('hover:enter', function () {
-                // сезон и серия — те, что на экране (тестер 2.4.22 №19: из «Сезон 2» писал «1 сезон, 1 серия» плана):
-                // открыт другой сезон — его 1-я серия; фокус был на серии этого сезона — она; иначе план просмотра
-                var p = planOf(card), ps = p.s, pe = p.e, sn = seasons[cur] ? +seasons[cur].season_number : 0;
-                if (sn > 0 && sn !== ps) { ps = sn; pe = 1; }
-                if (sn > 0 && last && lastSn === sn && +last.getAttribute('data-e') > 0) { ps = sn; pe = +last.getAttribute('data-e'); }
-                Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: ps, bs_e: pe, page: 1 });
+                // сезон и серия — что человек выбрал сам: ОК на сезоне или фокус на серии; иначе план просмотра. Открытый сейчас
+                // сезон не годится: сезоны открываются и по фокусу, а путь вниз к «Источник ▾» идёт через все сезоны ниже
+                // (тестер 2.4.23 №3: ОК на «Сезон 2» — и «5 сезон, 1 серия»); сезон 0 («Спецматериалы») — тоже сезон
+                var p = planOf(card), c = chosen || { s: p.s, e: p.e };
+                Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: c.s, bs_e: c.e, page: 1 });
             });
             div('bs-se__hint', left, 'ОК на серии — смотреть: Sunic Apps откроет источник');
             if (isArr(card.seasons) && card.seasons.length) draw(card.seasons);
@@ -4124,7 +4123,11 @@ var BSStream = (function () {
                 b.setAttribute('data-n', s.season_number);
                 if (rec && rec.s === s.season_number) want = i;
                 $(b).on('hover:focus', function () { lastSeason = here = b; if (goFor !== i) goDrop(); clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
-                    .on('hover:enter', function () { pick(i); });
+                    .on('hover:enter', function () {
+                        var p = planOf(card), sn = +s.season_number || 0;
+                        chosen = { s: sn, e: p && p.s === sn && +p.e > 0 ? +p.e : 1 };   // ОК на сезоне — выбор для «Источника»
+                        pick(i);
+                    });
             });
             if (rec && seasons[want] && seasons[want].season_number === rec.s && +rec.e > 0) { goEp = +rec.e; goFor = want; }
             if (seasons.length) pick(want);
@@ -4186,7 +4189,7 @@ var BSStream = (function () {
                 else if (ago !== null && ago <= 14) note = 'Новая серия';
                 if (note) div('bs-se__note', body, note);
                 if (p > 0) { var bar = div('bs-sp', th), f = div('', bar); f.style.width = Math.min(100, Math.round(p)) + '%'; }
-                $(row).on('hover:focus', function () { last = here = row; lastSn = +sn || 0; follow(row); }).on('hover:enter', function () {
+                $(row).on('hover:focus', function () { last = here = row; chosen = { s: +sn || 0, e: +ep.episode_number || 1 }; follow(row); }).on('hover:enter', function () {
                     if ($(row).hasClass('bs-se__ep--soon')) { try { Lampa.Noty.show(note); } catch (x) {} return; }
                     play(sn, +ep.episode_number || 1);
                 });

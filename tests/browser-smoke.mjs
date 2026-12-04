@@ -1728,6 +1728,33 @@ async function streamQa2423(width) {
                 if (m21.h > m21.box + 1) fail(name + ' №21: логотип выше своего блока (' + m21.h + ' > ' + m21.box + ')');
             }
         }
+        // тестер 2.4.23 №3: «Во все тяжкие» → «Все серии» → вниз на «Сезон 2», ОК → вниз до «Источник ▾» (через сезоны 3, 4, 5), ОК —
+        // «Источник» про 2 сезон, а не про 5
+        if (qaPart(3)) {
+            const tv = { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20', number_of_seasons: 5 };
+            // как человек: карточка сериала (сезоны в данных карточки) → «Все серии»
+            await page.evaluate(c => Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: 'tv', card: c, source: 'tmdb' }), tv);
+            const eps = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf-eps'), null, { timeout: 30000 }).then(() => true, () => false);
+            if (eps) { await page.waitForTimeout(800); await page.evaluate(() => Lampa.Utils.trigger(document.querySelector('.activity--active .bs-sf-eps'), 'hover:enter')); }
+            const ok = eps && await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-se__seasons .bs-se__season').length >= 5 && !!document.querySelector('.activity--active .bs-se__ep'), null, { timeout: 20000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' №3 (2.4.23): «Все серии» с 5 сезонами не открылись — не проверено');
+            else {
+                await page.waitForTimeout(1000);
+                const f0 = await focusTxt();
+                if (!f0 || !/Сезон 1/.test(f0.t)) report.warnings.push(name + ' №3 (2.4.23): фокус на старте не на «Сезон 1» (' + (f0 && f0.t) + ')');
+                await key('ArrowDown', 600); await key('Enter', 800);
+                for (let i = 0; i < 4; i++) await key('ArrowDown', 400);
+                await page.waitForTimeout(1500);
+                const f1 = await focusTxt();
+                if (!f1 || !/Источник/.test(f1.t)) report.warnings.push(name + ' №3 (2.4.23): не дошли до «Источник ▾» (' + (f1 && f1.t) + ')');
+                await key('Enter', 1500);
+                const sub = rep.srcS2 = await page.evaluate(() => { const a = document.querySelector('.activity--active .bs-sx .bs-se__sub'); return a ? a.textContent : ''; });
+                await shot('3-src-s2');
+                if (!sub) fail(name + ' №3 (2.4.23): «Источник» не открылся');
+                else if (!/2 сезон, 1 серия/.test(sub)) fail(name + ' №3 (2.4.23): ОК на «Сезон 2», «Источник» — «' + sub + '» (нужно «2 сезон, 1 серия»)');
+            }
+            await home();
+        }
     } finally {
         await bctx.close();
     }
