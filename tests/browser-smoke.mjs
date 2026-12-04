@@ -1131,7 +1131,9 @@ async function streamSvcTabs(width) {
                     const line = on ? lumAt(b.cx, b.b - (b.b - b.t) * .17) : 0, lineMax = on ? Math.max(line, lumAt(b.cx, b.b - (b.b - b.t) * .14), lumAt(b.cx, b.b - (b.b - b.t) * .2)) : 0;
                     out.tabs.push({ t: t.textContent.trim(), on, edge: e.c, where: e.where, fill: Math.round(fillOf(t) * 1000) / 1000, line: Math.round(lineMax * 100) / 100, px: Math.round(parseFloat(getComputedStyle(t).fontSize) * 10) / 10 });
                 });
-                btns.forEach(b => { if (b.classList.contains('focus')) return; const e = edgeOf(b); out.btns.push({ t: b.textContent.trim(), edge: e.c, where: e.where }); });
+                // (круглые значки — без края: владелец 2026-12-04, как на макете; их узнают по белому значку и подписи под ними)
+                btns.forEach(b => { if (b.classList.contains('focus') || b.classList.contains('bs-sh__btn--ic')) return; const e = edgeOf(b); out.btns.push({ t: b.textContent.trim(), edge: e.c, where: e.where }); });
+                out.icons = [...a.querySelectorAll('.bs-sh__ib')].filter(vis).map(w => (w.querySelector('.bs-sh__ibl') || {}).textContent || '');
                 // «сегменты» (владелец 2026-12-04): край — у капсул (сервисы; «Сериалы · Фильмы»), у вкладок внутри своей кромки нет
                 out.caps = [...a.querySelectorAll('.bs-tabs__row, .bs-tabs__sub')].filter(vis).map(c => { const e = edgeOf(c); return { t: c.classList.contains('bs-tabs__sub') ? 'Сериалы · Фильмы' : 'сервисы', edge: e.c, where: e.where }; });
                 const offs = out.tabs.filter(x => !x.on && !/Мои сервисы/.test(x.t)), ons = out.tabs.filter(x => x.on);
@@ -1172,7 +1174,7 @@ async function streamSvcTabs(width) {
                 if (x.on && x.line >= 0.6) fail(name + ': ' + label + ' — у выбранной вкладки «' + x.t + '» снова черта снизу (владелец 2026-12-04: убрать, яркость ' + x.line + ')');
             });
             m.btns.forEach(x => { if (x.edge < 3) fail(name + ': ' + label + ' — кнопка «' + x.t + '» без фокуса: край ' + x.edge + ' : 1 к кадру ' + x.where + ' (мин 3)'); });
-            if (!m.btns.length) fail(name + ': ' + label + ' — нет кнопки афиши без фокуса («Подробнее»)');
+            if ((m.icons || []).join('|') !== 'Подробнее|В список|Трейлер') fail(name + ': ' + label + ' — нет значков «Подробнее», «В список», «Трейлер» под афишей (' + (m.icons || []).join('|') + ')');
             if (m.tabs.filter(x => x.on).length !== 2) fail(name + ': ' + label + ' — выбранных вкладок без фокуса ' + m.tabs.filter(x => x.on).length + ' (ждали сервис и «Сериалы / Фильмы»)');
             if (m.onVsOff < 1.5) fail(name + ': ' + label + ' — выбранная вкладка не светлее прочих (' + m.onVsOff + ' : 1, мин 1.5)');
         }
