@@ -7416,6 +7416,24 @@ async function serviceTests() {
             d3.list.map(e => e.c.id).join() === '438631,902,3001' && d3.list[0].g === 'tmdb' && d3.list[0].prev === was3);
         M._ssAdd(d3, [{ type: 'movie', results: [{ id: 903, title: 'Дюна', release_date: '2021-01-01', source: 'kp' }] }], 'Кинопоиск', kp3);
         t('ревью 3: и снова от Кинопоиска — повтор, не добавлен', d3.list.length === 3);
+        // тестер 2.4.22 №11: «дюна» → «Сериалы» — «Долгая дорога в дюнах» трижды (ответы TMDB, CUB, KP 2026-12-04, как есть):
+        // TMDB tv 96185 без русского названия, CUB tv 285411 с русским (то же оригинальное название и та же дата выхода),
+        // KP — свой id, год 1980, но тот же id Кинопоиска, что у карточки CUB
+        {
+            const q = M._ssStore();
+            M._ssAdd(q, [{ type: 'tv', results: [{ id: 96185, name: 'Ilgais ceļš kāpās', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, poster_path: '/a.jpg', source: 'tmdb' }] }], 'TMDB', { title: 'TMDB' });
+            M._ssAdd(q, [{ type: 'tv', results: [{ id: 285411, name: 'Долгая дорога в дюнах', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, poster_path: '/b.jpg', source: 'cub', imdb_id: 'tt0174599', kinopoisk_id: '95191' },
+                { id: 219558, name: 'Смерть в дюнах', original_name: 'Dünentod', first_air_date: '2023-01-31', popularity: 1, poster_path: '/c.jpg', source: 'cub', kinopoisk_id: '6256634' }] }], 'CUB', { title: 'CUB' });
+            M._ssAdd(q, [{ type: 'tv', results: [{ id: 'KP_95191', name: 'Долгая дорога в дюнах', original_name: 'Долгая дорога в дюнах', first_air_date: '1980', poster_path: '/d.jpg', source: 'KP', kinopoisk_id: 95191 },
+                { id: 'KP_6256634', name: 'Смерть в дюнах. Преступления на северном море', original_name: 'Dünentod - Ein Nordsee-Krimi', first_air_date: '2023', source: 'KP', kinopoisk_id: 6256634 }] }], 'KP', { title: 'KP', onSelect() {} });
+            const names = q.list.map(e => e.c.name);
+            t('тестер 2.4.22 №11: «Долгая дорога в дюнах» из TMDB, CUB и KP — одна плитка, с русским названием, на месте первой',
+                names.filter(n => /дюнах|Ilgais/.test(n) && !/Смерть/.test(n)).length === 1 && names[0] === 'Долгая дорога в дюнах' && q.list[0].c.id === 285411);
+            t('тестер 2.4.22 №11: «Смерть в дюнах» из CUB и KP (тот же id Кинопоиска, разные названия) — одна плитка', names.filter(n => /Смерть/.test(n)).length === 1 && q.list.length === 2);
+            const o = M._ssStore();
+            M._ssAdd(o, [{ type: 'movie', results: [{ id: 1, title: 'Дом', original_title: 'Home', release_date: '2015-03-20' }, { id: 2, title: 'Дом', original_title: 'Home', release_date: '2015-11-02' }] }], 'TMDB', { title: 'TMDB' });
+            t('тестер 2.4.22 №11: два фильма TMDB с одним названием и годом, но разной датой — оба остаются', o.list.length === 2);
+        }
         const nothing = M._ssStore(); M._ssAdd(nothing, [], 'Пустой');
         t('поиск/слияние: источник без результатов — не в строке «ответили»', nothing.answered.length === 0);
         // вкладки

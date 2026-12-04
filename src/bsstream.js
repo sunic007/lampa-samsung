@@ -4378,6 +4378,17 @@ var BSStream = (function () {
      *  если у карточки нет своего source (не tmdb/cub). Пришла карточка TMDB, а её название с годом уже у другого
      *  источника — она встаёт на его место (та же позиция, фокус не прыгает): у TMDB полная карточка Lampa.
      *  Карточки источника не меняем (флаги — на своей записи). */
+    /** Дата выхода целиком (ГГГГ-ММ-ДД) или ''. */
+    function ssDate(c) { var v = String((c && (c.release_date || c.first_air_date)) || ''); return /^\d{4}-\d\d-\d\d/.test(v) ? v.slice(0, 10) : ''; }
+    /** Общие для источников id карточки: Кинопоиск ('KP_123' у источника KP, kinopoisk_id у CUB) и IMDb. */
+    function ssExt(c) {
+        var out = [], kp = c.kinopoisk_id || c.kp_id || (/^KP_(\d+)$/.exec(String(c.id)) || [])[1], im = c.imdb_id;
+        kp = parseInt(kp, 10);
+        if (kp > 0) out.push('#kp:' + kp);
+        if (typeof im === 'string' && /^tt\d+$/.test(im)) out.push('#imdb:' + im);
+        return out;
+    }
+    function ssRu(c) { return /[а-яё]/i.test(String(c.title || c.name || '')); }
     function ssStore(q) { return { q: q || '', list: [], ids: {}, names: {}, answered: [], wait: 0, lazy: [], asked: [], stops: [] }; }
     function srcTmdb(src) { return !src || !!src.bsRaw || /^(tmdb|cub)$/i.test(String(src.title || '')); }
     function ssKey(e) { return e ? e.g + ':' + e.k + ':' + e.c.id : ''; }
@@ -4394,21 +4405,29 @@ var BSStream = (function () {
         var sup = srcTmdb(src) ? 'tmdb' : 'x', own = function (c) { return c.source && c.source !== 'tmdb' && c.source !== 'cub'; };
         batch.forEach(function (e) {
             var c = e.c, g = sup === 'tmdb' ? 'tmdb' : own(c) ? String(c.source) : 'x:' + String(title || (src && src.title) || '');
-            var id = g + ':' + e.k + ':' + c.id, y = ssYear(c), names = [], h = null, i, x, en;
+            var id = g + ':' + e.k + ':' + c.id, y = ssYear(c), names = [], h = null, same = null, d = ssDate(c), i, x, en;
             if (st.ids[id]) return;
             if (y) [c.title || c.name, c.original_title || c.original_name].forEach(function (t) { t = ssNorm(t); if (t) names.push(e.k + ':' + t + ':' + y); });
+            names = names.concat(ssExt(c));
             for (i = 0; i < names.length; i++) {
                 x = st.names[names[i]];
-                if (!x || x.g === g) continue;
+                if (!x) continue;
+                // тот же источник, другой id: повтор, если общий id Кинопоиска / IMDb или то же название и та же дата (до дня)
+                if (x.g === g) { if (!same && (names[i].charAt(0) === '#' || (d && d === ssDate(x.c)))) same = x; continue; }
                 if (g !== 'tmdb' || x.g === 'tmdb' || x.prev || (h && h !== x)) return;    // занято другим — повтор
                 h = x;                                                                     // карточка TMDB — на место чужой
+            }
+            if (same) {
+                st.ids[id] = 1;
+                if (!ssRu(c) || ssRu(same.c)) return;                // повтор; встаёт на место прежней, только если у той нет русского названия
+                h = same;
             }
             st.ids[id] = 1;
             en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row, t: String(title || (src && src.title) || '') };
             if (h) {
                 i = st.list.indexOf(h);
                 if (i < 0) return;
-                en.prev = h;
+                en.prev = h === same ? h.prev : h;
                 st.list[i] = en;
                 for (x in st.names) if (st.names.hasOwnProperty(x) && st.names[x] === h) st.names[x] = en;
                 names.forEach(function (k) { if (!st.names[k]) st.names[k] = en; });
