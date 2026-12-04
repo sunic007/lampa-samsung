@@ -5446,11 +5446,14 @@ var BSStream = (function () {
             'body.bs-stream-lite .bs-sh .card .card__view:after{' + tr('transition', 'none') + '}',
             /* топ 10: большая цифра с обводкой и постер */
             // владелец 2026-12-04: «1, 2, 3 слишком крупные» — цифры на четверть меньше (10.5 → 7.8em), постер той же ширины (7.7em) ближе
-            '.bs-sh .bs-st-card{width:12.9em;padding-left:5.2em;position:relative;box-sizing:border-box}',
-            '.bs-st-num{position:absolute;left:.02em;bottom:0;z-index:0;font-size:7.8em;font-weight:900;line-height:.8;color:' + NIGHT + ';letter-spacing:-.06em;-webkit-text-stroke:.025em ' + FOG + ';text-shadow:none}',
+            // тестер 2.4.22: цифры стояли на нижнем поле карточки (1em ниже постера) — ниже безопасной зоны (1050 из 1026 при 1920);
+            // теперь на линии низа постера (чуть выше: обводка цифры не за зоной), а между карточками на .6em больше — постер в фокусе
+            // (×1.1 с рамкой) не касается следующей цифры
+            '.bs-sh .bs-st-card{width:12.9em;padding-left:5.2em;margin-right:1.6em;position:relative;box-sizing:border-box}',
+            '.bs-st-num{position:absolute;left:.02em;bottom:.15em;z-index:0;font-size:7.8em;font-weight:900;line-height:.8;color:' + NIGHT + ';letter-spacing:-.06em;-webkit-text-stroke:.025em ' + FOG + ';text-shadow:none}',
             // «10» шире — у десятой карточки место под цифры шире, «0» не под постером (как у Netflix: цифры крупные)
             '.bs-sh .bs-st-card--10{width:14.8em;padding-left:7.1em}',
-            '.bs-st-num--10{font-size:5.5em;letter-spacing:-.06em}',
+            '.bs-st-num--10{font-size:5.5em;letter-spacing:-.06em;bottom:.213em}',
             '.bs-st-card .card__view{position:relative;z-index:1}',
             // «Топ 10»: постер растёт от левого края — не на свою цифру
             '.bs-sh .bs-st-card .card__view,.bs-sh .bs-st-card:first-child .card__view{' + tr('transform-origin', '0 0') + '!important}',
