@@ -6893,6 +6893,20 @@ async function serviceTests() {
             const abm = sl.M._about(Object.assign({}, shot, { card_type: 'movie', season: 0, episode: 0 })) || {};
             t('афиша B2: «Shots» фильма — «Фильм», без подписи серии', abm.tv === false && (abm.meta || []).some(x => x.t === 'Фильм') && !/сезон/.test(abm.label || '') && abm.card.title === 'Декстер: Воскрешение');
         }
+        {   // тестер 2.4.22 №16: рейтинг на афише 60 %, в карточке 59 % — список TMDB дал 6.007, карточка (свежие данные) 5.94;
+            // за один запуск у фильма одно число: то, что человек уже видел
+            const rk = mkStream({ net, store: { bs_home_style: 'stream' } }); rk.tick(); rk.Y.start(); rk.flush();
+            const el = { id: 1137888, title: 'Человек с мешком', release_date: '2026-11-20', vote_average: 6.007, backdrop_path: '/b.jpg', poster_path: '/p.jpg', overview: 'о' };
+            const ab = rk.M._about(el) || {}, hero = (ab.meta || []).map(x => x.t).filter(x => /рейтинг/.test(x))[0];
+            const fr = mkFull(rk);
+            rk.M._onFull({ type: 'complite', body: rk.$(fr.body), data: { movie: Object.assign({}, el, { vote_average: 5.94, runtime: 111 }) } });
+            const m1 = fr.body.querySelector('.bs-sf__match'), inCard = m1 && m1.textContent;
+            t('тестер 2.4.22 №16: рейтинг на афише и в карточке одного фильма — одно число (' + hero + ' / ' + inCard + ')', hero === '60% рейтинг' && inCard === hero);
+            const fr2 = mkFull(rk);
+            rk.M._onFull({ type: 'complite', body: rk.$(fr2.body), data: { movie: { id: 77, title: 'Другой', release_date: '2020-01-01', vote_average: 7.45 } } });
+            const m2 = fr2.body.querySelector('.bs-sf__match');
+            t('тестер 2.4.22 №16: карточка без афиши — своё число, округление как везде (7.45 → 75 %)', !!m2 && m2.textContent === '75% рейтинг');
+        }
         // первый экран и ⓘ
         const fm = mkFull(sl), crew = [{ name: 'Кристофер Нолан', job: 'Director' }, { name: 'Джонатан Нолан', job: 'Writer' }];
         const pers = { cast: [{ id: 1, name: 'Мэттью Макконахи', character: 'Купер', profile_path: '/mm.jpg' }, { id: 2, name: 'Энн Хэтэуэй', profile_path: '/ah.jpg' }], crew };

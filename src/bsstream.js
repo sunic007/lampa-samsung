@@ -77,6 +77,16 @@ var BSStream = (function () {
     function fn(o, k) { return !!o && typeof o[k] === 'function'; }
     function isTv(c) { return !!(c && (c.name || c.original_name || c.first_air_date || c.number_of_seasons || c.media_type === 'tv')); }
     function kid(c) { return (isTv(c) ? 't' : 'm') + (c && c.id); }
+    /** «60% рейтинг» — одно правило для афиши, рядов и карточки. Списки TMDB и карточка (свежие данные) дают разное
+     *  vote_average (6.007 и 5.94): за запуск у фильма одно число — то, что человек увидел первым (тестер 2.4.22 №16). */
+    var VOTES = {}, VOTES_N = 0;
+    function rating(c) {
+        var v = c ? +c.vote_average : 0, k;
+        if (!(v > 0)) return '';
+        k = kid(c);
+        if (!VOTES.hasOwnProperty(k)) { if (++VOTES_N > 500) { VOTES = {}; VOTES_N = 1; } VOTES[k] = Math.round(v * 10); }
+        return VOTES[k] + '% рейтинг';
+    }
     function div(cls, parent, text) {
         var d = document.createElement('div');
         d.className = cls;
@@ -2461,7 +2471,7 @@ var BSStream = (function () {
         var i = S2()._info(el);
         if (!i) return null;
         var d = i.card, r = S.ranks[kid(d)], meta = [];
-        if (+d.vote_average > 0) meta.push({ t: Math.round(+d.vote_average * 10) + '% рейтинг', c: 'bs-sh__match' });
+        if (rating(d)) meta.push({ t: rating(d), c: 'bs-sh__match' });
         var year = String(d.release_date || d.first_air_date || '').slice(0, 4);
         if (d.release_date && String(d.release_date) > today()) meta.push({ t: 'Выйдет ' + dateRu(d.release_date), c: 'bs-sh__soon' });
         else if (/^\d{4}$/.test(year)) meta.push({ t: year });
@@ -3192,7 +3202,7 @@ var BSStream = (function () {
             tag(isTv(m) ? 'Сериал' : 'Фильм');
             tag(quality(m), 'bs-sf__q');
             tag(pg);
-            if (+m.vote_average > 0) add(Math.round(+m.vote_average * 10) + '% рейтинг', 'bs-sf__match');
+            add(rating(m), 'bs-sf__match');
             if (isTv(m)) add(runtime(m));
             add(year);
             if (!isTv(m)) add(runtime(m));

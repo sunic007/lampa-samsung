@@ -66,7 +66,7 @@
             tag(isTv(m) ? 'Сериал' : 'Фильм');
             tag(quality(m), 'bs-sf__q');
             tag(pg);
-            if (+m.vote_average > 0) add(Math.round(+m.vote_average * 10) + '% рейтинг', 'bs-sf__match');
+            add(rating(m), 'bs-sf__match');
             if (isTv(m)) add(runtime(m));
             add(year);
             if (!isTv(m)) add(runtime(m));

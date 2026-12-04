@@ -95,7 +95,7 @@
         var i = S2()._info(el);
         if (!i) return null;
         var d = i.card, r = S.ranks[kid(d)], meta = [];
-        if (+d.vote_average > 0) meta.push({ t: Math.round(+d.vote_average * 10) + '% рейтинг', c: 'bs-sh__match' });
+        if (rating(d)) meta.push({ t: rating(d), c: 'bs-sh__match' });
         var year = String(d.release_date || d.first_air_date || '').slice(0, 4);
         if (d.release_date && String(d.release_date) > today()) meta.push({ t: 'Выйдет ' + dateRu(d.release_date), c: 'bs-sh__soon' });
         else if (/^\d{4}$/.test(year)) meta.push({ t: year });
