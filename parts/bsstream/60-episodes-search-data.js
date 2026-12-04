@@ -42,9 +42,19 @@
         else w.until = Date.now() + EP_MS;                  // всё на карточке или источниках этого сериала
     }
 
+    /** Отступ от низа экрана для строки в фокусе: безопасная зона ТВ (~5% высоты) и место для рамки и роста строки. */
+    function seBottomPad(view) { return Math.max(20, Math.round((+view || 0) * 0.05) + 12); }
     function EpisodesScreen(object) {
         var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
         var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSeason = null, here = null, shift = 0;
+        /* На какую серию поставить фокус, когда серии сезона загрузятся: goEp — номер серии (план просмотра) или -1 (первая:
+         * «вправо», нажатое до загрузки), goFor — номер сезона в списке, для которого это задумано, loading — какой сезон
+         * сейчас грузится. Ревью 2.4.22: цель не была привязана к сезону — ушёл на другой сезон во время загрузки, и фокус
+         * прыгал на серию с тем же номером чужого сезона; пустой сезон оставлял -1 навсегда; ушёл на «Источник ▾» — фокус
+         * отбирали. Теперь: только для своего сезона и пока фокус на его кнопке (или нигде); фокус на любой другой кнопке
+         * слева цель отменяет. */
+        var goEp = 0, goFor = -1, loading = -1;
+        function goDrop() { goEp = 0; goFor = -1; }
         this.create = function () {
             try { build(); } catch (e) { log('эпизоды:', e && e.message); }        // экран всё равно открывается: Назад работает
             return this.render();
@@ -56,7 +66,7 @@
             self.seasonsBox = div('bs-se__seasons', left);
             // «Источник ▾» (задача 12): свой экран выбора источника этого сериала
             var src = div('bs-se__season bs-se__src selector', left, 'Источник ▾');
-            $(src).on('hover:focus', function () { lastSeason = here = src; }).on('hover:enter', function () {
+            $(src).on('hover:focus', function () { lastSeason = here = src; goDrop(); }).on('hover:enter', function () {
                 var p = planOf(card);
                 Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: p.s, bs_e: p.e, page: 1 });
             });
@@ -78,29 +88,45 @@
             var n = seasons.length;
             self.sub.textContent = [n ? n + ' ' + (n === 1 ? 'сезон' : n < 5 ? 'сезона' : 'сезонов') : '', String(card.first_air_date || '').slice(0, 4)].filter(Boolean).join(' · ');
             self.seasonsBox.innerHTML = '';
-            var want = 0, rec = null;
-            try { rec = fn(window.BSContinue, 'last') ? BSContinue.last(card) : null; } catch (e) {}
+            // открываем на сезоне и серии, с которых «Смотреть» продолжит (план bscontinue: начатая или следующая серия).
+            // Раньше спрашивали BSContinue.last(card) без сезона и серии — он всегда отвечал null, и экран открывался на 1-м сезоне.
+            var want = 0, rec = planOf(card);
+            if (!rec || rec.mode === 'new') rec = null;
             seasons.forEach(function (s, i) {
                 var b = div('bs-se__season selector', self.seasonsBox, s.name || ('Сезон ' + s.season_number));
                 b.setAttribute('data-n', s.season_number);
                 if (rec && rec.s === s.season_number) want = i;
-                $(b).on('hover:focus', function () { lastSeason = here = b; clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
+                $(b).on('hover:focus', function () { lastSeason = here = b; if (goFor !== i) goDrop(); clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
                     .on('hover:enter', function () { pick(i); });
             });
+            if (rec && seasons[want] && seasons[want].season_number === rec.s && +rec.e > 0) { goEp = +rec.e; goFor = want; }
             if (seasons.length) pick(want);
             else list.innerHTML = '<div class="bs-se__empty">Серий пока нет</div>';
             refresh();
         }
         function pick(i) {
             if (dead || i === cur || !seasons[i]) return;
-            cur = i;
+            if (goFor !== i) goDrop();                              // открывают другой сезон — прежняя цель не к нему
+            cur = loading = i;
+            var btn = $(self.seasonsBox).find('.bs-se__season')[i] || null;
             $(self.seasonsBox).find('.bs-se__season').removeClass('bs-se__season--on').eq(i).addClass('bs-se__season--on');
             var n = seasons[i].season_number;
             list.innerHTML = '<div class="bs-se__empty">Загрузка…</div>';
             shift = 0; list.style.webkitTransform = list.style.transform = '';
             var done = function (json) {
-                if (dead || cur !== i) return;
+                if (dead || cur !== i) { if (goFor === i) goDrop(); return; }
+                var go = goFor === i ? goEp : 0, row = null;
+                goDrop();
+                loading = -1;
                 episodes((json && json.episodes) || [], n);
+                // фокус — на нужную серию (план просмотра; «вправо», нажатое до загрузки серий), если фокус на кнопке ЭТОГО
+                // сезона или его нет (экран ещё не взял пульт, элемент ушёл из DOM)
+                if (go && (!here || here === btn || !document.body.contains(here))) {
+                    var rows = $(list).find('.bs-se__ep'), ri;
+                    for (ri = 0; ri < rows.length; ri++) if (go > 0 && rows[ri].getAttribute('data-e') === String(go)) row = rows[ri];
+                    row = row || rows[0];
+                    if (row) last = here = row;
+                }
                 refresh();                                          // новые серии — в набор пульта (иначе вправо до них не дойти)
             };
             try {
@@ -117,6 +143,7 @@
             var t = today();
             eps.forEach(function (ep) {
                 var row = div('bs-se__ep selector', list), num = div('bs-se__num', row, String(ep.episode_number));
+                row.setAttribute('data-e', String(+ep.episode_number || 0));
                 var th = div('bs-se__thumb', row), body = div('bs-se__body', row), top = div('bs-se__top', body);
                 if (ep.still_path) th.style.backgroundImage = 'url("' + img(ep.still_path, 'w300') + '")';
                 else { $(th).addClass('bs-se__thumb--none'); th.innerHTML = ICONS.film; }
@@ -141,7 +168,8 @@
         /** Серия в фокусе всегда видна: список сдвигается (только transform). */
         function follow(row) {
             var top = offTop(row), hgt = row.offsetHeight || 0, pad = offTop(list), view = right.offsetHeight || 600;
-            if (top + hgt - shift > view - 20) shift = top + hgt - view + 20;
+            var low = seBottomPad(view);                                // серия в фокусе — в безопасной зоне ТВ (была у y = 1063 из 1080)
+            if (top + hgt - shift > view - low) shift = top + hgt - view + low;
             if (top - shift < pad) shift = Math.max(0, top - pad);
             list.style.webkitTransform = list.style.transform = 'translateY(' + (-shift) + 'px)';
         }
@@ -153,7 +181,8 @@
         }
         /** Куда фокус при возврате на экран: где был (сезон или серия), иначе текущий сезон. */
         function target() {
-            var on = function (el) { return el && document.body.contains(el) ? el : null; };
+            // экран ещё не вставлен в страницу (серии пришли сразу, из памяти) — элемент своего экрана тоже годится
+            var on = function (el) { return el && (document.body.contains(el) || (!document.body.contains(html) && $.contains(html, el))) ? el : null; };
             return on(here) || on(lastSeason) || $(self.seasonsBox).find('.bs-se__season--on')[0] || false;
         }
         /** ОК на серии: «Смотреть» на карточке сериала (Sunic Apps выбирает источник, rule 22), источник откроет эту серию
@@ -198,8 +227,17 @@
                     if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu');
                 },
                 right: function () {
-                    var on = $(html).find('.bs-se__season.focus').length;
-                    if (on) { var f = last && $.contains(list, last) ? last : $(list).find('.bs-se__ep')[0]; if (f) return C.collectionFocus(f, html); }
+                    var on = $(html).find('.bs-se__season.focus'), k = -1, j;
+                    if (on.length) {
+                        for (j = 0; j < seasons.length; j++) if (String(seasons[j].season_number) === on[0].getAttribute('data-n')) k = j;
+                        // сезон в фокусе ещё не открыт (ждёт IMG_DELAY) или его серии грузятся: в старый список фокус не ставим —
+                        // его сейчас сотрут, и фокус пропадал на ~1 с. Открываем сезон сразу, фокус — на первую серию после загрузки
+                        if (k >= 0 && k !== cur) { clearTimeout(timer); goEp = -1; goFor = k; pick(k); return; }
+                        var f = last && $.contains(list, last) ? last : $(list).find('.bs-se__ep')[0];
+                        if (f) return C.collectionFocus(f, html);
+                        if (k >= 0 && loading === k) { goEp = -1; goFor = k; }   // серии ещё грузятся — фокус на первую, когда придут
+                        return;                                                // сезон пуст — идти некуда
+                    }
                     if (Navigator.canmove('right')) Navigator.move('right');
                 },
                 back: function () { Lampa.Activity.backward(); }

@@ -144,7 +144,7 @@ var BSStream = (function () {
         s.id = CSS_ID;
         s.type = 'text/css';
         s.setAttribute('data-accent', accent());
-        s.appendChild(document.createTextNode(css(accent())));
+        s.appendChild(document.createTextNode(css(accent()) + topCss(accent())));   // + меню сверху (15-topnav.js)
         (document.head || document.getElementsByTagName('head')[0] || document.body).appendChild(s);
     }
     function removeCss() { var s = document.getElementById(CSS_ID); if (s && s.parentNode) s.parentNode.removeChild(s); }
@@ -157,6 +157,30 @@ var BSStream = (function () {
         return lsGet('bs_smooth') === 'true';
     }
     /** Анимации Lampa выключены (настройка «Анимация» / «Плавный режим») — переходы без ожидания. */
+    /* Двойной ОК. Карточка фильма открылась по ОК, и в первые OK_GUARD_MS мс после её создания (событие 'activity' init:
+     * S.fullAt; 'start' приходит позже и окно не сдвигает) человек отпустил ОК ещё раз — этот ОК попадал в «Смотреть» и
+     * запускал просмотр. Такой ОК гасим. Ядро нажимает ОК на отпускании клавиши (keyup → Controller.enter → hover:enter в
+     * том же вызове): отпускание помечаем S.okReal (свой keyup на погружении — раньше ядра), метку снимает setTimeout 0.
+     * Нажатия программой (bsstyle «Смотреть» с афиши — Lampa.Utils.trigger, ОК на серии) идут без клавиши — их не трогаем. */
+    var OK_KEYS = [13, 29443, 65385, 117], OK_GUARD_MS = 600;
+    function okGuard(e) {
+        var at = S.fullAt || 0;
+        if (!S.okReal || !at || Date.now() - at >= OK_GUARD_MS) return false;
+        try { e.preventDefault(); } catch (x) {}
+        try { if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
+        return true;
+    }
+    /** Фокус на первой карточке ряда главной «Стрима» — и пульт сейчас у рядов (ядро: 'items_line'; 'content' — экран):
+     *  в полосе, настройках и окнах поверх главной класс focus у карточки остаётся, а «влево» там — не про ряд. */
+    function firstInRow() {
+        var en = null;
+        try { en = Lampa.Controller.enabled(); } catch (x) {}
+        if (!en || (en.name !== 'content' && en.name !== 'items_line')) return false;
+        var f = document.querySelector ? document.querySelector('.activity--active .bs-sh .items-line .card.focus') : null, p = f;
+        if (!f) return false;
+        while ((p = p.previousElementSibling)) if (/(^|\s)card(\s|$)/.test(p.className || '')) return false;
+        return true;
+    }
     function noAnim() { return !!document.body && /(^|\s)no--animation(\s|$)/.test(document.body.className || ''); }
 
     /** Включить «Стрим». false — не получилось (вид Lampa). Повторный вызов — ничего не делает. */
@@ -170,8 +194,10 @@ var BSStream = (function () {
             S.fullFollow = function (e) { onFull(e); };
             Lampa.Listener.follow('activity', S.follow);
             Lampa.Listener.follow('full', S.fullFollow);
+            S.favFollow = function (e) { if (e && e.target === 'favorite') bookMarks(); };   // значок закладки — только «Мой список»
+            Lampa.Listener.follow('state:changed', S.favFollow);
             // «Смотреть» Sunic Apps (bsmenu.js) встала позже нашей кнопки сериала — убрать её из набора пульта
-            S.watchFollow = function (e) { if (e && e.type === 'add' && e.body && e.body.hasClass('bs-sf--tv')) { step('карточка: серия', function () { hideWatch(e.body); }); setTimeout(function () { step('карточка: серия', function () { hideWatch(e.body); }); }, 0); } };
+            S.watchFollow = function (e) { if (e && e.type === 'add' && e.body && (e.body.hasClass('bs-sf--tv') || e.body.hasClass('bs-sf--play'))) { step('карточка: серия', function () { hideWatch(e.body); }); setTimeout(function () { step('карточка: серия', function () { hideWatch(e.body); }); }, 0); } };
             Lampa.Listener.follow('bs_watch', S.watchFollow);
             S.toggleFollow = function (e) { step('пульт', function () { onToggle(e); }); };
             Lampa.Controller.listener.follow('toggle', S.toggleFollow);
@@ -189,15 +215,24 @@ var BSStream = (function () {
                 Lampa.Settings.listener.follow('open', S.setFollow);
             }
             // значок поиска в шапке Lampa (на экранах, где шапка есть) — тоже свой экран
-            S.headFollow = function (e) { try { onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
+            S.headFollow = function (e) { try { if (okGuard(e)) return; onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
             if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
             if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
             S.keyDown = function (e) {
                 var t = Date.now(), rep = !!(e && e.repeat) || t - (S.keyAt || 0) < KEY_REP_MS;
                 S.keyAt = t;
                 if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
+                var code = e ? e.keyCode || e.which || 0 : 0;
+                // зажатое «влево» доезжает до первой карточки ряда и останавливается; левая полоса — отдельным нажатием
+                if (rep && (code === 37 || code === 4)) { try { if (firstInRow() && e) { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); } } catch (x) {} }
             };
-            S.keyUp = function () { if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); } };
+            S.keyUp = function (e) {
+                if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); }
+                if (e && OK_KEYS.indexOf(e.keyCode || e.which || 0) >= 0) {       // ОК с пульта: ядро нажмёт его сейчас же (okGuard)
+                    S.okReal = true;
+                    setTimeout(function () { S.okReal = false; }, 0);
+                }
+            };
             if (fn(document, 'addEventListener')) { document.addEventListener('keydown', S.keyDown, true); document.addEventListener('keyup', S.keyUp, true); }
             addCss();
             bodyClass('bs-stream', true);
@@ -206,6 +241,7 @@ var BSStream = (function () {
             registerAll();
             try { svcMigrate(); } catch (e) { log('сервисы: перенос', e && e.message); }
             homeMain();
+            topStart();                                  // меню сверху вместо полосы (15-topnav.js)
             rail();
             if (window.appready) ready();
             else {
@@ -229,6 +265,7 @@ var BSStream = (function () {
         var L = window.Lampa;
         try { if (S.follow) L.Listener.remove('activity', S.follow); } catch (e) {}
         try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
+        try { if (S.favFollow) L.Listener.remove('state:changed', S.favFollow); } catch (e) {}
         try { if (S.watchFollow) L.Listener.remove('bs_watch', S.watchFollow); } catch (e) {}
         try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
         try { if (S.menuFollow) L.Listener.remove('menu', S.menuFollow); } catch (e) {}
@@ -239,7 +276,8 @@ var BSStream = (function () {
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
         try { if (S.keyDown) { document.removeEventListener('keydown', S.keyDown, true); document.removeEventListener('keyup', S.keyUp, true); } } catch (e) {}
         S.keyDown = S.keyUp = null;
-        S.keyRep = false;
+        S.keyRep = S.okReal = false;
+        try { tabGhostDrop(true); } catch (e) {}                 // снимок прежней главной (смена вкладки) — убрать сразу
         bodyClass('bs-keyrep', false);
         S.follow = S.fullFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
         S.apps = false;
@@ -252,7 +290,8 @@ var BSStream = (function () {
         unHomeMain();
         try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; if (src && src[SVC_SRC] && src[SVC_SRC].bsStream) delete src[SVC_SRC]; } catch (e) {}
         svcPickClose();
-        S.svcCache = null;
+        try { svcPreDrop(true); if (S.svcStoreT) svcStoreSave(); } catch (e) {}   // загруженное заранее — отпустить; память рядов — дописать
+        S.svcCache = S.svcStore = S.svcFly = S.svcFresh = null;
         try { svcForget(); } catch (e) {}                        // источника вкладки сервиса больше нет — и в сохранённом экране
         unFull();
         unCategory();
@@ -264,9 +303,10 @@ var BSStream = (function () {
         pageClass('');
         bodyClass('bs-stream-list', false);
         bodyClass('bs-stream-cont', false);
-        bodyClass('bs-stream-all', false);
+        railAll(false);
         bodyClass('bs-stream-cat', false);
         S.home = false;
+        topStop();
         if (was || $('body').hasClass('bs-stream-rail')) unrail();
         removeCss();
     }

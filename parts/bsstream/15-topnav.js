@@ -1,0 +1,489 @@
+//!part Часть 15 файла src/bsstream.js (задача 19, 2026-12-04): одно меню сверху вместо полосы слева, как в Google TV.
+//!part Правьте здесь, не в src/bsstream.js; затем соберите: python tools/join.py (сверка: --check).
+//!part Общие имена (S, помощники, константы) — в 00-core.js. Строки //!part в склейку не попадают.
+    /* ---------- меню сверху (задача 19, владелец 2026-12-04 «да, делай»; _docs/google-tv-study.md, макеты C:\tztmp\mock19) ----------
+     *  В «Стриме» на ТВ вместо полосы слева — одна строка сверху: [S] · [поиск] · Для вас · Фильмы · Сериалы · Мультики ·
+     *  Турецкие · Моё … справа [настройки] · часы. S — всё прежнее меню Lampa (в нём первым «Sunic Apps» — наш раздел
+     *  настроек, «Новое и популярное», «Мой список», все пункты Lampa и плагинов), поиск — экран поиска «Стрима»,
+     *  настройки — настройки Lampa. Выбранный раздел — светлый текст с полоской снизу, в фокусе — белая «таблетка».
+     *  Пульт: вверх с верхнего ряда экрана — в меню (на выбранный раздел); влево / вправо — по меню; ОК — открыть (фокус
+     *  остаётся в меню, как в Google TV); вниз — обратно на экран, туда, где был фокус; «Назад» с экрана — в меню,
+     *  «Назад» в меню — как в Lampa (назад / выход). Фокус ушёл в ряды ниже афиши — меню уезжает вверх и гаснет (200 мс,
+     *  только transform / opacity; слабый ТВ — сразу), вернулся на афишу или в меню — снова видно.
+     *  Полоса остаётся запасным видом: localStorage bs_stream_topnav = 'false' (выключатель на случай поломки).
+     *  Разделы — экраны Lampa: «Фильмы» / «Сериалы» / «Мультики» — category ядра (как пункты меню Lampa), «Турецкие» —
+     *  bs_turk, «Моё» — главная со своим источником MINE (продолжить, мой список, история). Раздел, открытый из меню,
+     *  заменяет предыдущий раздел (Activity.replace), а не копится в истории: «Назад» из раздела — на «Для вас». */
+    var TOP = 'bs_stream_top', MINE = 'bs_stream_mine', TOP_ID = 'bs-tn', TOP_KEY = 'bs_stream_topnav';
+    var TOP_GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>';
+    // [ключ, подпись, значок, что сказать голосом / подсказка]
+    var TOP_ITEMS = [['apps', 'S', '', 'Sunic Apps и всё меню'], ['search', '', 'search', 'Поиск'], ['home', 'Для вас'], ['movie', 'Фильмы'],
+        ['tv', 'Сериалы'], ['kids', 'Мультики'], ['turk', 'Турецкие'], ['mine', 'Моё'], ['set', '', 'gear', 'Настройки']];
+    // экраны с меню сверху (те, где была полоса и которые открываются из меню)
+    var TOP_SCREENS = { main: 1, category: 1, category_full: 1, bs_turk: 1, bs_turk_grid: 1, favorite: 1, bs_continue: 1 };
+    // пульт у экрана (не у окна поверх него): отсюда вверх / «Назад» ведут в меню
+    var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1 };
+    var BACK_KEYS = [8, 27, 461, 10009, 88];
+    var TN = { on: false, el: null, items: {}, shown: false, cur: '', want: '', prev: '', going: false, fromMenu: false, set: null, foc: null,
+        hidden: false, clockT: 0, keyF: null, focF: null, back: null };
+
+    /** Меню сверху нужно: «Стрим» включён и его не выключили запасным ключом. */
+    function topWanted() { return S.on && lsGet(TOP_KEY) !== 'false'; }
+    function later(f) { setTimeout(function () { try { f(); } catch (e) { log('меню сверху:', e && e.message); } }, 0); }
+    function hasCls(el, c) { return !!el && (' ' + (el.className || '') + ' ').indexOf(' ' + c + ' ') >= 0; }
+
+    /** Из rail(): на ТВ вместо полосы — меню сверху. true — сделано (полосу не ставить). */
+    function topRail() {
+        if (!topWanted()) { if (TN.on) topOff(); return false; }
+        var b = $('body');
+        // menu--always — как у полосы: ядро (frameUpdate, .layer--width) вычитает ширину левого меню из ширины экрана; меню
+        // Lampa здесь — невидимая полоска 1,8em (поле слева: экран от 96 px при 1920), всё меню (S) — поверх экрана
+        if (!TN.on || !b.hasClass('bs-stream-top') || !b.hasClass('bs-stream-rail') || !b.hasClass('menu--always')) {
+            b.addClass('menu--always bs-stream-rail bs-stream-top');
+            TN.on = true;
+            topBuild();
+            try { topScreen(Lampa.Activity.active()); } catch (e) {}
+            layer();
+        }
+        return true;
+    }
+    /** Меню сверху убрать (не ТВ, «Стрим» выключили, выключатель): классы и сама строка. */
+    function topOff() {
+        TN.on = false;
+        TN.shown = false;
+        clearTimeout(TN.clockT);
+        bodyClass('bs-stream-top', false);
+        bodyClass('bs-tn-on', false);
+        bodyClass('bs-tn-sec', false);
+        bodyClass('bs-tn-hide', false);
+        bodyClass('bs-tn-focus', false);
+        bodyClass('bs-tn-short', false);
+        TN.short = false;
+        TN.hidden = false;                                         // класс сняли — и отметку (иначе при включении меню не уедет)
+        if (TN.el && TN.el.parentNode) TN.el.parentNode.removeChild(TN.el);
+        TN.el = null;
+        TN.items = {};
+    }
+    /** Строка меню: один раз на включение. */
+    function topBuild() {
+        if (TN.el && TN.el.parentNode) return TN.el;
+        var bar = TN.el = div('bs-tn'), row = div('bs-tn__row', bar), i, it;
+        bar.id = TOP_ID;
+        TN.items = {};
+        for (i = 0; i < TOP_ITEMS.length; i++) {
+            it = TOP_ITEMS[i];
+            if (it[0] === 'set') div('bs-tn__gap', row);
+            var el = div('bs-tn__i selector bs-tn__i--' + it[0] + (it[2] || it[0] === 'apps' ? ' bs-tn__i--ico' : ''), row, it[1]);
+            el.setAttribute('data-top', it[0]);
+            if (it[3]) el.setAttribute('title', it[3]);
+            if (it[2]) el.innerHTML = it[2] === 'gear' ? TOP_GEAR : ICONS[it[2]];
+            topBind(el, it[0]);
+            TN.items[it[0]] = el;
+        }
+        TN.clock = div('bs-tn__clock', row);
+        (document.body || document.documentElement).appendChild(bar);
+        topClock();
+        topMark();
+        return bar;
+    }
+    function topBind(el, key) {
+        $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
+            .on('hover:focus', function () { TN.want = key; });
+    }
+    /** Часы: раз в минуту, ровно на её смене (без setInterval). */
+    function topClock() {
+        clearTimeout(TN.clockT);
+        if (!TN.on || !TN.clock) return;
+        var d = new Date(), h = d.getHours(), m = d.getMinutes();
+        TN.clock.textContent = (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+        TN.clockT = setTimeout(topClock, (60 - d.getSeconds()) * 1000 + 50);
+    }
+
+    /** Раздел экрана: 'home' | 'movie' | 'tv' | 'kids' | 'turk' | 'mine' | '' (экран меню без своего раздела). */
+    function topSection(o) {
+        if (!o || typeof o !== 'object') return '';
+        var c = o.component;
+        if (c === 'main') return o.source === NP ? '' : o.source === MINE ? 'mine' : 'home';
+        if (c === 'category' || c === 'category_full') {
+            if (o.url === 'movie' && String(o.genres) === '16') return 'kids';
+            return o.url === 'tv' ? 'tv' : o.url === 'movie' ? 'movie' : '';
+        }
+        if (c === 'bs_turk' || c === 'bs_turk_grid') return 'turk';
+        if (c === 'favorite' || c === 'bs_continue') return 'mine';
+        return '';
+    }
+    /** Экран начался ('activity' start): есть ли на нём меню и какой раздел выбран. */
+    function topScreen(o) {
+        if (!TN.on) return;
+        var c = o && o.component;
+        TN.shown = !!c && TOP_SCREENS.hasOwnProperty(c);
+        TN.cur = TN.shown ? topSection(o) : '';
+        bodyClass('bs-tn-on', TN.shown);
+        bodyClass('bs-tn-sec', TN.shown && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
+        topMark();
+        topLook();
+    }
+    function topMark() {
+        for (var k in TN.items) if (TN.items.hasOwnProperty(k)) $(TN.items[k]).toggleClass('bs-tn__i--on', k === TN.cur);
+    }
+
+    /** Фокус — в меню (на пункт key; без него — на выбранный раздел). false — меню на этом экране нет. */
+    function topFocus(key) {
+        if (!TN.on || !TN.shown || !TN.el) return false;
+        TN.want = key || TN.cur || 'home';
+        var C = Lampa.Controller;
+        try { TN.act = Lampa.Activity.active(); } catch (e) { TN.act = null; }
+        C.add(TOP, {
+            toggle: function () {
+                if (!TN.el) return C.toggle('content');
+                // на экране фокус не виден, пока пульт в меню (иначе две «таблетки»: «Смотреть» и пункт меню)
+                try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
+                C.collectionSet(TN.el);
+                C.collectionFocus(TN.items[TN.want] || TN.items.home || false, TN.el);
+                topLook();
+            },
+            left: function () { topStep(-1); },
+            right: function () { topStep(1); },
+            up: function () {},
+            down: function () { topDown(); },
+            back: function () { topBack(); },
+            gone: function () { bodyClass('bs-tn-focus', false); }
+        });
+        C.toggle(TOP);
+        return true;
+    }
+    function topStep(d) {
+        var keys = [], i, at = -1;
+        for (i = 0; i < TOP_ITEMS.length; i++) { keys.push(TOP_ITEMS[i][0]); if (TOP_ITEMS[i][0] === TN.want) at = i; }
+        var n = keys[at + d];
+        if (at < 0 || !n || !TN.items[n]) return;
+        TN.want = n;
+        Lampa.Controller.collectionFocus(TN.items[n], TN.el);
+    }
+    /** Вниз из меню — на экран, туда, где был фокус (контроллер экрана помнит свой пункт). У главной со строкой вкладок
+     *  сервисов — всегда на вкладки: они сразу под меню (тестер 2.4.22: после «Назад» с вкладки сервиса «вниз» проскакивал
+     *  вкладки и вставал на «Смотреть»). */
+    function topDown() {
+        TN.going = true;
+        try {
+            var a = null;
+            try { a = Lampa.Activity.active(); } catch (e) {}
+            var c = a && a.activity && a.activity.component;
+            if (c && fn(c, 'bsTabs') && c.bsTabs()) return;
+            Lampa.Controller.toggle(S.live && TOP_LIVE[S.live] ? S.live : 'content');
+        } finally { TN.going = false; }
+    }
+    /** «Назад» в меню: вкладка сервиса — на «Всё» (как раньше с афиши сервиса); иначе как в Lampa — назад / выход. */
+    function topBack() {
+        var a = null;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        if (a && a.component === 'main' && a.source === SVC_SRC) return svcGo('all', '', '');
+        Lampa.Activity.backward();
+    }
+
+    /** Экран раздела key (объект для Activity). */
+    function topObj(key) {
+        var src = 'tmdb';
+        try { src = Lampa.Storage.field('source') || 'tmdb'; } catch (e) {}
+        var up = String(src).toUpperCase(), o = null;
+        if (key === 'home') o = { url: '', title: 'Главная - ' + up, component: 'main', source: src, page: 1 };
+        else if (key === 'movie') o = { url: 'movie', title: 'Фильмы - ' + up, component: 'category', source: src, page: 1 };
+        else if (key === 'tv') o = { url: 'tv', title: 'Сериалы - ' + up, component: 'category', source: src, page: 1 };
+        else if (key === 'kids') o = { url: 'movie', title: 'Мультфильмы - ' + up, component: 'category', genres: 16, source: src, page: 1 };
+        else if (key === 'turk') o = { url: '', title: 'Турецкие сериалы', component: 'bs_turk', page: 1 };
+        else if (key === 'mine') o = { url: '', title: 'Моё', component: 'main', source: MINE, page: 1, bs_all: true };
+        if (o) o.bs_top = 1;
+        return o;
+    }
+    /** ОК на пункте меню. */
+    function topGo(key) {
+        var C = Lampa.Controller, A = Lampa.Activity, a = null, all = [];
+        try { a = A.active(); all = A.all() || []; } catch (e) {}
+        if (key === 'apps') {                               // всё меню Lampa поверх экрана; вправо / «Назад» — снова сюда
+            TN.fromMenu = true;
+            bodyClass('bs-stream-all', true);
+            C.toggle('menu');
+            var first = $('.menu .menu__item[data-action="bs_stream_apps"]').first();    // первым — «Sunic Apps»
+            if (first.length && fn(C, 'collectionFocus')) C.collectionFocus(first[0], $('.menu')[0]);
+            return;
+        }
+        if (key === 'search') { topFrom(a, 'search'); return openSearch(); }
+        if (key === 'set') {                                // настройки Lampa (как пункт меню: с родительским контролем)
+            TN.set = { armed: false };
+            var PC = Lampa.ParentalControl;
+            if (PC && fn(PC, 'personal')) PC.personal('settings', function () { C.toggle('settings'); }, false, true);
+            else C.toggle('settings');
+            return;
+        }
+        if (key === 'turk' && !(Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get('bs_turk'))) {
+            try { Lampa.Noty.show('Раздел «Турецкие сериалы» недоступен'); } catch (e) {}
+            return;
+        }
+        if (topSection(a) === key) {
+            if (key === 'home' && a.source === SVC_SRC) return svcGo('all', '', '');   // «Для вас» с вкладки сервиса — «Всё»
+            return topDown();                              // уже здесь — на экран
+        }
+        var below = all.length > 1 ? all[all.length - 2] : null;
+        if (key === 'home' && a && a.bs_top && below && topSection(below) === 'home') return A.backward();   // «Для вас» — назад к главной
+        var o = topObj(key);
+        if (!o) return;
+        if (a && a.bs_top) A.replace(o, true); else A.push(o);
+    }
+    /** С экрана a открыли что-то пунктом меню key (поиск): вернулись на a — фокус на этот пункт. */
+    function topFrom(a, key) { if (a && typeof a === 'object') TN.back = { act: a, key: key }; }
+
+    /** Из onToggle (10-rail.js), на каждое переключение пульта. true — переключение забрали (обычную обработку не делать). */
+    function topTake(name) {
+        var prev = TN.prev;
+        TN.prev = name;
+        if (!TN.on) return false;
+        if (name === TOP) { bodyClass('bs-tn-focus', true); topLook(); return false; }
+        if (name === 'menu') {
+            if ($('body').hasClass('bs-stream-all')) { topLook(); return false; }
+            // «влево» с края экрана, «Назад» из «Sunic Apps» — не в спрятанную полосу: обратно на экран или в меню сверху
+            var back = prev && TOP_LIVE[prev] ? prev : '';
+            later(function () { if (back) Lampa.Controller.toggle(back); else if (!topFocus(TN.fromMenu ? 'apps' : '')) Lampa.Controller.toggle(S.live || 'content'); });
+            return true;
+        }
+        if (name === 'head') {
+            if (!TN.shown) return false;
+            var key = '';
+            if (TN.set && TN.set.armed) key = 'set';
+            else if (prev === 'menu' && TN.fromMenu) key = 'apps';
+            else if (prev && TOP_LIVE[prev]) key = TN.cur || 'home';       // вверх с верхнего ряда экрана (ядро уходит в шапку)
+            if (!key) return false;
+            TN.set = null;
+            later(function () { topFocus(key); });
+            return true;
+        }
+        if (/^settings/.test(name)) { if (TN.set) TN.set.armed = true; return false; }
+        if (TN.set && TN.set.armed) { TN.set = null; if (TN.shown && TOP_LIVE[name]) { later(function () { topFocus('set'); }); return false; } }
+        if (prev === 'menu' && TN.fromMenu) {                 // из всего меню вправо — снова в меню сверху
+            TN.fromMenu = false;
+            if (TN.shown && TOP_LIVE[name]) { later(function () { topFocus('apps'); }); return false; }
+        }
+        if (TOP_LIVE[name]) {
+            var a = null;
+            try { a = Lampa.Activity.active(); } catch (e) {}
+            var bk = TN.back;
+            if (bk && bk.act === a) {                         // вернулись с экрана, открытого из меню (поиск) — на его пункт
+                TN.back = null;                                  // (экран ещё не начался — меню проверит topFocus позже)
+                later(function () { topFocus(bk.key); });
+                return false;
+            }
+            // экран взял пульт сам, пока человек в меню (открыли раздел, данные пришли позже, «Назад» на прошлый раздел) —
+            // фокус остаётся в меню; вниз — на этот экран
+            // (тот же экран — на пункт, где человек стоит; новый — на его раздел)
+            if (prev === TOP && !TN.going) later(function () { topFocus(a && a === TN.act ? TN.want : ''); });
+        }
+        later(topLook);
+        return false;
+    }
+
+    /** Меню видно / спрятано: в меню или на афише — видно; фокус ушёл ниже первого ряда — уезжает вверх. */
+    function topLook() {
+        if (!TN.on || !TN.el) return;
+        var hide = false, en = '';
+        try { en = (Lampa.Controller.enabled() || {}).name || ''; } catch (e) {}
+        if (!TN.shown || en === 'menu') hide = true;
+        else if (en !== TOP && TOP_LIVE[en]) hide = topDeep();
+        if (hide !== TN.hidden) { TN.hidden = hide; bodyClass('bs-tn-hide', hide); }
+        // вкладка сервиса, сетка «Турецких»: свои строки сразу под меню — тень меню только за его строкой (иначе гасит их)
+        var short = TN.shown && !!document.querySelector && !!document.querySelector('.activity--active .bs-sh--svc, .activity--active .bs-sh--home, .activity--active .bs-tk--grid');
+        if (short !== !!TN.short) { TN.short = short; bodyClass('bs-tn-short', short); }
+    }
+    /** Фокус на экране ниже верхнего ряда — меню уезжает. Главная («Для вас», «Моё»): по режиму афиши (ряды — уехало).
+     *  Прочие экраны держат место под меню сами (заголовок экрана не прокручивается) — меню видно всегда. */
+    function topDeep() {
+        var act = document.querySelector ? document.querySelector('.activity--active') : null, panel = act ? act.querySelector('.bs-sh__panel') : null;
+        if (act && act.querySelector('.bs-sh--empty')) return false;     // пустое «Моё»: надпись под меню, меню на месте
+        return !!panel && !hasCls(panel, 'bs-sh--bill');
+    }
+
+    /** Свои слушатели (из enable): пульт — вверх с верхнего ряда и «Назад»; фокус — какой пункт сейчас в фокусе. */
+    function topStart() {
+        if (Lampa.Api && Lampa.Api.sources && !Lampa.Api.sources[MINE]) Lampa.Api.sources[MINE] = mineSource();
+        if (!fn(document, 'addEventListener') || TN.keyF) return;
+        TN.focF = function (e) { TN.foc = e && e.target; };
+        TN.keyF = function (e) { try { topKey(e); } catch (x) { log('меню сверху:', x && x.message); } };
+        document.addEventListener('hover:focus', TN.focF, true);
+        document.addEventListener('keydown', TN.keyF, true);
+    }
+    function topStop() {
+        try { if (TN.keyF) document.removeEventListener('keydown', TN.keyF, true); } catch (e) {}
+        try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
+        TN.keyF = TN.focF = null;
+        TN.foc = TN.back = TN.set = TN.act = null;
+        TN.fromMenu = false;
+        topOff();
+        try { var src = Lampa.Api && Lampa.Api.sources; if (src && src[MINE] && src[MINE].bsStream) delete src[MINE]; } catch (e) {}
+    }
+    /** Нажатие пульта (до ядра). Вверх: ничего не сдвинулось (верхний ряд экрана) — в меню. «Назад» с экрана раздела из меню (кроме
+     *  главной — у неё своё: с рядов наверх, onlyBack) и из всего меню — в меню. */
+    function topKey(e) {
+        if (!TN.on || !TN.shown || !e) return;
+        var code = e.keyCode || e.which || 0, en = Lampa.Controller.enabled() || {}, name = en.name || '';
+        if (code === 38) {
+            if (!TOP_LIVE[name] || S.keyRep) { later(topLook); return; }   // зажатое «вверх» в меню не выезжает
+            var was = TN.foc, ctrl = en.controller;
+            later(function () {
+                var now = Lampa.Controller.enabled() || {};
+                if (now.controller === ctrl && TN.foc === was) topFocus();
+                else topLook();
+            });
+            return;
+        }
+        if (BACK_KEYS.indexOf(code) >= 0) {
+            // главная со своей панелью — «Назад» у неё свой (onlyBack: с рядов наверх и в меню); пустая («Моё») — здесь
+            var a = Lampa.Activity.active(), main = a && a.component === 'main' && !!document.querySelector('.activity--active .bs-sh__panel') && !document.querySelector('.activity--active .empty');
+            var fromMenu = name === 'menu' && TN.fromMenu;
+            // «Назад» в меню — только с экранов разделов, открытых из меню (bs_top: «Фильмы», «Моё»…); экраны глубже («Мой
+            // список», «Ещё» ряда, история) и разделы из всего меню (S) — как в Lampa, назад на прошлый экран
+            if (!fromMenu && (!TOP_LIVE[name] || main || !(a && a.bs_top))) return;
+            if (fromMenu) { TN.fromMenu = false; bodyClass('bs-stream-all', false); }
+            try { e.preventDefault(); } catch (x) {}
+            if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
+            topFocus(fromMenu ? 'apps' : '');
+            return;
+        }
+        if (code === 40 || code === 37 || code === 39) later(topLook);
+    }
+    /** Главная («Для вас», «Моё», «Новое и популярное»): «Назад» ведёт наверх и в меню (onlyBack). false — меню нет (как раньше). */
+    function topHomeBack() { return TN.on && TN.shown && !!TN.el; }
+    /** Вкладки сервисов на «Всё» спрятаны (сервисы — рядом «Ваши сервисы»); у вкладки сервиса они видны под меню. */
+    function topNoTabs(kind) { return false; }   // вкладки сервисов есть и на «Для вас» (владелец 2026-12-04: «нет вкладки Netflix»)
+    /** Возврат на пункт полосы (railFocus) — при меню сверху это пункт S (всё меню открывали оттуда). */
+    function topRailFocus() { return TN.on && TN.shown && topFocus('apps'); }
+
+    /* ---------- «Моё»: продолжить просмотр, мой список, история — главная со своим источником ---------- */
+    var MINE_MAX = 30;
+    function mineSource() {
+        var fav = function (type) {
+            var r = [];
+            try { r = (Lampa.Favorite.get({ type: type }) || []).filter(function (c) { return c && c.id; }); } catch (e) { r = []; }
+            return r.slice(0, MINE_MAX);
+        };
+        return {
+            bsStream: true,
+            clear: function () {},
+            main: function (params, oncomplete, onerror) {
+                var out = [], cont = [];
+                try { cont = contCards(); } catch (e) { cont = []; }
+                if (cont.length) out.push({ results: cont.slice(0, MINE_MAX), title: T_MINE.cont, bs_mark: 'cont' });
+                var book = fav('book'), hist = fav('history');
+                if (book.length) out.push({ results: book, title: T_MINE.list });
+                if (hist.length) out.push({ results: hist, title: T_MINE.hist });
+                if (out.length) oncomplete(out); else onerror();
+                return function () {};
+            }
+        };
+    }
+    var T_MINE = { cont: 'Продолжить просмотр', list: 'Мой список', hist: 'История', empty: 'Здесь пока пусто',
+        descr: 'Здесь будут фильмы и сериалы, которые вы начали смотреть, ваш список и история' };
+    /** Пустое «Моё» (новый человек): понятный текст вместо «Здесь пусто» ядра. Модуль — раньше Simple ядра (как listEmpty). */
+    function mineEmptyUse(comp) {
+        if (!comp || !fn(comp, 'use') || comp.__bsMine) return;
+        comp.__bsMine = true;
+        comp.use({
+            onEmpty: function () {
+                if (!S.on || !this.params || typeof this.params !== 'object') return;
+                var p = this.params.empty && typeof this.params.empty === 'object' ? this.params.empty : (this.params.empty = {});
+                p.title = T_MINE.empty;
+                p.descr = T_MINE.descr;
+                later(mineEmptyMark);
+            }
+        }, 1);
+    }
+
+    /** Пустое «Моё»: экран главной (.bs-sh) с надписью ядра — класс bs-sh--empty (CSS: надпись по центру под меню, чистый фон). */
+    function mineEmptyMark() {
+        if (!document.querySelectorAll) return;
+        var all = document.querySelectorAll('.bs-sh .empty'), i, p;
+        for (i = 0; i < all.length; i++) {
+            for (p = all[i].parentNode; p && p !== document.body; p = p.parentNode) {
+                if (hasCls(p, 'bs-sh')) { $(p).addClass('bs-sh--empty'); break; }
+            }
+        }
+    }
+
+    /* ---------- оформление меню сверху ---------- */
+    function topCss(A) {
+        var tr = function (p, v) { return '-webkit-' + p + ':' + v + ';' + p + ':' + v; };
+        var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', mid = '-webkit-box-align:center;-webkit-align-items:center;align-items:center';
+        var NIGHT = '#0B1326', SCR = '#F3F5FA', FOGA = 'rgba(169,179,203,.78)', EASE = 'cubic-bezier(.2,.8,.2,1)';
+        var B = 'body.bs-stream-top', I = '.bs-tn .bs-tn__i';
+        return [
+            /* полосы нет: меню Lampa — только как «всё меню» (S), поверх экрана слева; экран — от края */
+            // сильнее правил ядра для menu--always (body.menu--always:not(.light--version) .wrap__left: 5em)
+            'html ' + B + '.bs-stream-rail .wrap__left{width:1.8em}',
+            'html ' + B + '.bs-stream-rail:not(.menu--open) .wrap__left,html ' + B + '.bs-stream-rail:not(.menu--open) .wrap__left--hidden{visibility:hidden}',
+            'html ' + B + '.bs-stream-rail.menu--open .wrap__left{visibility:visible}',
+            B + ' .menu [data-action="bs_stream_more"]{display:none}',
+            B + '.bs-tn-on .head{display:none}',
+            'html ' + B + '.bs-tn-on .wrap__content{padding-top:0}',
+            /* строка меню */
+            '.bs-tn{display:none}',
+            B + '.bs-tn-on .bs-tn{display:block;position:fixed;z-index:15;left:0;top:0;right:0;height:9em;pointer-events:none;' +
+                'background:-webkit-linear-gradient(top,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
+                'background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
+                tr('transform', 'translateZ(0)') + ';-webkit-transition:-webkit-transform .2s ' + EASE + ',opacity .2s ' + EASE + ';transition:transform .2s ' + EASE + ',opacity .2s ' + EASE + '}',
+            B + '.bs-tn-on.bs-tn-hide .bs-tn{opacity:0;' + tr('transform', 'translate3d(0,-100%,0)') + '}',
+            'body.bs-stream-lite .bs-tn,body.no--animation .bs-tn{-webkit-transition:none!important;transition:none!important}',
+            // 1.35em от шрифта Lampa: 30–31 px при 1920, 20–21 px при 1280 (правило 25); поля 96 px при 1920 (5 %)
+            '.bs-tn__row{' + flex + ';' + mid + ';padding:1.3em 3.1em 0 3.1em;font-size:1.35em;line-height:1.2;pointer-events:auto}',
+            I + '{position:relative;z-index:0;margin-right:.35em;padding:.32em .78em .38em;border-radius:1.2em;color:' + FOGA + ';font-weight:600;white-space:nowrap;' +
+                '-webkit-transition:-webkit-transform .16s ' + EASE + ',color 0s linear .034s;transition:transform .16s ' + EASE + ',color 0s linear .034s}',
+            I + ':before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;background:' + SCR + ';opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
+            I + '.bs-tn__i--on{color:' + SCR + '}',
+            I + '.bs-tn__i--on:after{content:"";position:absolute;left:.78em;right:.78em;bottom:.02em;height:.14em;border-radius:.07em;background:' + SCR + '}',
+            I + '.focus{color:' + NIGHT + ';' + tr('transform', 'scale(1.08)') + ';-webkit-transition:-webkit-transform .16s ' + EASE + ',color 0s linear .012s;transition:transform .16s ' + EASE + ',color 0s linear .012s}',
+            I + '.focus:before{opacity:1}',
+            I + '.focus:after{opacity:0}',
+            'body.bs-stream-lite ' + I + ',body.bs-stream-lite ' + I + ':before{-webkit-transition:none;transition:none}',
+            '.bs-tn .bs-tn__i--ico{padding:.32em .45em .38em}',
+            '.bs-tn .bs-tn__i--ico svg{display:block;width:1.05em;height:1.05em}',
+            '.bs-tn .bs-tn__i--apps{width:1.5em;height:1.5em;padding:0;margin-right:.55em;border-radius:.3em;background:' + A + ';color:' + SCR + ';font-weight:800;text-align:center;line-height:1.5em}',
+            '.bs-tn .bs-tn__i--apps.focus{color:' + NIGHT + '}',
+            '.bs-tn .bs-tn__gap{-webkit-box-flex:1;-webkit-flex:1 1 auto;flex:1 1 auto}',
+            '.bs-tn .bs-tn__clock{margin-left:.6em;color:' + SCR + ';font-weight:700;font-variant-numeric:tabular-nums}',
+            /* заголовок экрана (Lampa без шапки) — под меню; у раздела из меню («Фильмы», «Сериалы», «Мультики») — только место */
+            'html ' + B + '.bs-tn-on .activity--active .activity__body:before{padding-top:2.6em}',
+            'html ' + B + '.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{content:"";display:block;padding:0;font-size:1em;height:4.7em}',
+            /* главная («Всё») и вкладка сервиса: вкладки сервисов — вторая строка под меню */
+            // (строка «Сериалы · Фильмы» встаёт на место подписи «Netflix Сериал»: сервис и так выбран во вкладках)
+            // вкладка сервиса (Netflix · Сериалы): вкладки — вторая строка под меню (с зазором), афиша — под ними; тень меню —
+            // только за его строкой (иначе она гасит края вкладок), логотип ниже, описание в 2 строки — чтобы всё поместилось
+            B + ' .bs-sh--svc .bs-tabs,' + B + ' .bs-sh--home .bs-tabs{top:4.9em}',
+            B + '.bs-tn-short .bs-tn{height:4.9em}',
+            // сетка «Турецких» (restyle-tk): заголовок — под меню; строка «Турецкие сериалы» не нужна — раздел выбран в меню
+            B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:4.7em}',
+            B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead .bs-tk__kick{display:none}',
+            B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:5em}',   // логотип крупнее (владелец 2026-12-04: при 1280 был 70 px)
+            // сообщения Lampa — справа сверху под строкой вкладок (при многих сервисах закрывали их), не поверх ряда «Топ 10» (владелец 2026-12-04)
+            // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка
+            // — нейтральная: «нет трейлера» не «успех»; ошибка ядра (noty--style--error) — красная, как была; фон почти сплошной —
+            // если всё же ляжет на что-то — текст под ним не просвечивает)
+            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:4.3em!important;top:8.4em!important;bottom:auto!important;max-width:32em!important;min-width:0!important;background:rgba(12,14,22,.96)!important;' + tr('transform', 'translateY(-.6em)') + '!important}',
+            'html ' + B + ' .noty.noty--visible{' + tr('transform', 'none') + '!important}',
+            'html ' + B + ' .noty .noty__text{font-size:1.28em!important}',
+            'html ' + B + ' .noty .noty__text:before{background:' + FOGA + '}',
+            'html ' + B + ' .noty.noty--style--error .noty__text:before{background:#FF7B6E}',
+            B + ' .bs-sh--svc .bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__descr{-webkit-line-clamp:2}',
+            // (с плашкой «Топ 10» — описание в одну строку: иначе текст афиши встаёт под вкладки)
+            B + ' .bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--np .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:1}',
+            // «Моё», «Новое и популярное» (без афиши с кнопками): меню над текстом не уезжает, пока фокус в меню — панель выше на место
+            // меню (тестер 2.4.22: логотип уходил под меню и за верх экрана, −37 px при 1920, с «ТОП 10» и описанием в 2 строки);
+            // самый высокий набор (логотип, «ТОП 10», строка сведений, описание) кончается под меню
+            B + ' .bs-sh--np>.bs-sh__panel{height:21.2em}',
+            B + ' .bs-sh--svc .bs-sh__tag{visibility:hidden}',
+            /* пустое «Моё»: надпись по центру места под меню, внутри безопасной зоны, на чистом фоне (без афиши и прошлого экрана) */
+            '.bs-sh--empty>.bs-sh__ground,.bs-sh--empty>.bs-sh__panel{display:none}',
+            '.bs-sh--empty>.scroll{position:static;-webkit-mask-image:none;mask-image:none}',
+            // (ряд прокрутки ядра — will-change / transform: иначе он, а не экран, — рамка для надписи)
+            '.bs-sh--empty>.scroll .scroll__content,.bs-sh--empty>.scroll .scroll__body{position:static;will-change:auto;contain:none;-webkit-transform:none!important;transform:none!important}',
+            '.bs-sh--empty .empty{position:absolute;left:0;top:0;right:0;bottom:0;height:auto!important;z-index:2;width:auto;max-width:none;margin:0;box-sizing:border-box;padding:7em 5% 5%;background:' + NIGHT + ';' +
+                '-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;-webkit-box-align:center;-webkit-align-items:center;align-items:center;text-align:center}',
+            '.bs-sh--empty .empty .empty__img{width:10.5em;-webkit-flex-shrink:0;flex-shrink:0}',
+            '.bs-sh--empty .empty .empty__descr{font-size:1.25em!important;max-width:30em;color:rgba(169,179,203,.95)}'
+        ].join('');
+    }

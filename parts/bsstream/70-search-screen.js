@@ -1,6 +1,11 @@
 //!part Часть 8 из 9 файла src/bsstream.js (строки 3014–3609 при разделении): SearchScreen целиком.
 //!part Правьте здесь, не в src/bsstream.js; затем соберите: python tools/join.py (сверка: --check).
 //!part Общие имена (S, помощники, константы) — в 00-core.js. Строки //!part в склейку не попадают.
+    /** Год карточки для плитки поиска: из даты выхода фильма или сериала; даты нет — ''. */
+    function ssYear(c) {
+        var y = c ? String(c.release_date || c.first_air_date || '').slice(0, 4) : '';
+        return /^\d{4}$/.test(y) ? y : '';
+    }
     function SearchScreen(object) {
         object = object || {};
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
@@ -133,15 +138,17 @@
         }
         function tabCount(t) { return mode === 'q' && store ? Math.min(SS_MAX, ssFilter(store.list, t).length) : -1; }
         /** Список выбора (Lampa.Select): разделы с числом найденного, потом «Источники» — кто ответил; «ленивый» AI —
-         *  «— спросить». Пустые — «· 0» (список не прыгает). Назад — к кнопке. */
+         *  «— спросить». Пустые («· 0») не предлагаем — выбирать там нечего (тестер 2.4.22); «Везде» и выбранный — всегда.
+         *  Назад — к кнопке. */
         function openList() {
             var items = [], n, st = mode === 'q' && store ? store : null, srcs = [], lz = [];
             var it = function (v, title, extra) { var o = { title: escHtml(title), v: v, selected: v === tab }; if (extra) o.ask = true; items.push(o); };
-            TABS.forEach(function (x) { n = tabCount(x[0]); it(x[0], x[1] + (n >= 0 ? ' · ' + n : '')); });
+            TABS.forEach(function (x) { n = tabCount(x[0]); if (n === 0 && x[0] !== 'all' && x[0] !== tab) return; it(x[0], x[1] + (n >= 0 ? ' · ' + n : '')); });
             if (st) {
                 st.answered.forEach(function (t) { if (t && srcs.indexOf(t) < 0) srcs.push(t); });
                 st.lazy.forEach(function (s) { var t = String(s.title || ''); if (t && srcs.indexOf(t) < 0) lz.push(t); });
                 if (tabSrc(tab) && srcs.indexOf(tabSrc(tab)) < 0 && lz.indexOf(tabSrc(tab)) < 0) srcs.push(tabSrc(tab));
+                srcs = srcs.filter(function (t) { return tabCount('src:' + t) > 0 || 'src:' + t === tab; });
                 if (srcs.length || lz.length) items.push({ title: 'Источники', separator: true });
                 srcs.forEach(function (t) { it('src:' + t, t + ' · ' + tabCount('src:' + t)); });
                 lz.forEach(function (t) { it('src:' + t, t + ' — спросить', true); });
@@ -359,7 +366,8 @@
             var c = e.c, t = div('bs-ss__tile selector', rGrid), p = c.backdrop_path || c.poster_path || '';
             t.setAttribute('data-kind', e.k);
             t.bsPic = /^https?:\/\//.test(p) ? p : p ? img(p, 'w300') : String(c.img || c.poster || '');
-            div('bs-ss__name', t, c.title || c.name || '');
+            var nm = div('bs-ss__name', t, c.title || c.name || ''), y = ssYear(c);
+            if (y) { var ys = document.createElement('span'); ys.className = 'bs-ss__yr'; ys.textContent = y; nm.appendChild(ys); }
             $(t).on('hover:enter', function () { pick(e, t); }).on('hover:focus', function () { last = lastRes = fNow = t; reveal(t); });
             return t;
         }

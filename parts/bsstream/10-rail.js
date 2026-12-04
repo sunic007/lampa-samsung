@@ -11,6 +11,8 @@
         cont: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/></svg>',
         more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
         play: '<svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentColor"/></svg>',
+        plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>',
+        check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
         info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
         like: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3v3h5c1 0 2 1 2 2l-2 7c0 1-1 2-2 2H7"/></svg>',
         film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>',
@@ -72,7 +74,8 @@
         if (!S.on) return;
         var tv = true;
         try { if (Lampa.Platform && fn(Lampa.Platform, 'screen')) tv = !!Lampa.Platform.screen('tv'); } catch (e) {}
-        if (!tv) { if ($('body').hasClass('bs-stream-rail')) unrail(); return; }
+        if (!tv) { if ($('body').hasClass('bs-stream-rail')) unrail(); topOff(); return; }
+        if (topRail()) return;                                            // меню сверху вместо полосы (15-topnav.js)
         if (!$('body').hasClass('menu--always') || !$('body').hasClass('bs-stream-rail')) {
             $('body').addClass('menu--always bs-stream-rail');
             layer();
@@ -86,8 +89,36 @@
         layer();
     }
     /** «Ещё» — всё меню Lampa (пока фокус в меню). */
+    /** Всё меню Lampa в полосе («Ещё») показать / свернуть. Свернули — прокрутку полосы в начало: ядро прокручивает меню
+     *  к пункту в фокусе, а после «Ещё» → раздел → Назад полосу никто не фокусирует — её значки оставались сдвинуты за
+     *  верх экрана (тестер 2.4.22). Ядро считает сдвиг заново от пункта при каждом фокусе — своего счёта не держим. */
+    function railAll(on) {
+        var was = $('body').hasClass('bs-stream-all');
+        bodyClass('bs-stream-all', on);
+        if (on || !was) return;
+        try {
+            var b = document.querySelector('.wrap__left .scroll__body'), st = b && b.style;
+            if (!st) return;
+            if (st.transform) st.transform = 'translate3d(0px, 0px, 0px)';
+            if (st.webkitTransform) st.webkitTransform = 'translate3d(0px, 0px, 0px)';
+            if (st.marginTop) st.marginTop = '0px';
+        } catch (e) {}
+    }
+    /** «Назад» в открытой полосе — закрыть её (пульт на экран), как у Netflix. В ядре «Назад» в меню — шаг назад по
+     *  истории экранов, а на главной — ничего: полоса оставалась открытой (тестер 2.4.22). Без полосы — как в ядре. */
+    function railBackHook() {
+        try {
+            var en = Lampa.Controller.enabled(), c = en && en.name === 'menu' ? en.controller : null;
+            if (!c || c.bsBack || !fn(c, 'back')) return;
+            c.bsBack = c.back;
+            c.back = function () {
+                if (S.on && $('body').hasClass('bs-stream-rail')) { try { Lampa.Controller.toggle('content'); return; } catch (e) {} }
+                return c.bsBack.apply(this, arguments);
+            };
+        } catch (e) {}
+    }
     function more() {
-        bodyClass('bs-stream-all', !$('body').hasClass('bs-stream-all'));
+        railAll(!$('body').hasClass('bs-stream-all'));
         try { Lampa.Controller.toggle('menu'); } catch (e) {}
     }
     /** Поиск Lampa открыли с полосы «Ещё» (всё меню) или значком шапки — экран поиска «Стрима» (только на ТВ с полосой:
@@ -96,7 +127,7 @@
     function onMenu(e) {
         if (!e || e.type !== 'action' || e.action !== 'search' || !fn(e, 'abort') || !streamSearch()) return;
         e.abort();
-        bodyClass('bs-stream-all', false);
+        railAll(false);
         openSearch();
     }
     function onHeadSearch(e) {
@@ -162,6 +193,7 @@
     }
     function railFocus(el) {
         if (!el || !el.parentNode || !S.on) return;
+        if (topRailFocus()) return;                                       // меню сверху: на пункт S (всё меню)
         var C = Lampa.Controller;
         C.toggle('menu');
         if (fn(C, 'collectionFocus')) C.collectionFocus(el, up(el, 'menu') || el.parentNode);
@@ -192,6 +224,7 @@
     function onToggle(e) {
         var name = e && e.name;
         if (!S.on || !name) return;
+        if (topTake(name)) return;                                        // меню сверху (15-topnav.js): «влево» в полосу, вверх в шапку
         // на главной шапки Lampa нет (как у Netflix): вверх с края — остаёмся, где были; окно поверх экрана ядро закрывает
         // уходом в шапку (настройки, выбор профиля) — её здесь нет: на экран, где был фокус до окна (а не в окно)
         if (name === 'head' && $('body').hasClass('bs-stream-nohead') && $('body').hasClass('bs-stream-rail') && S.prev && S.prev !== 'head') {
@@ -207,7 +240,8 @@
                 if (rs.armed) { setTimeout(function () { try { railFocus(rs.el); } catch (x) {} }, 0); return; }
             }
         }
-        if (name !== 'menu') bodyClass('bs-stream-all', false);
+        if (name !== 'menu') railAll(false);
+        else railBackHook();
         if (name === 'content') stuckCheck();
         if (LIVE[name]) S.apps = false;                                   // настройки закрыли не через Назад
         if (name === 'full_start') restoreFull();
@@ -248,12 +282,23 @@
                 st.bsSim = null;
                 if (st.contains(t)) return Lampa.Controller.collectionFocus(t, st);
             }
-            if (!b) return;
-            cont.bsPressed = null;
-            if (b.parentNode === cont) Lampa.Controller.collectionFocus(b, cont);
-            else if (st && st.contains(b)) Lampa.Controller.collectionFocus(b, st);   // чип источника — под рядом кнопок
+            if (b) {
+                cont.bsPressed = null;
+                if (b.parentNode === cont) return Lampa.Controller.collectionFocus(b, cont);
+                if (st && st.contains(b)) return Lampa.Controller.collectionFocus(b, st);   // чип источника — под рядом кнопок
+            }
+            // Фокус ядра встал на спрятанную кнопку (тестер 2.4.22: «Продолжить просмотр» → ОК на сериале → экран источника →
+            // Назад: карточка открыта под источником, человек на ней ещё не был — ядро берёт свою первую кнопку «Источники»,
+            // а она в «Стриме» спрятана: фокуса не видно). Тогда — на главную кнопку карточки.
+            var f = st ? $(st).find('.selector.focus')[0] : null;
+            if (!st || !st.bsFull || (f && shown(f))) return;                  // bsFull — карточка уже оформлена (fullPage)
+            var main = null, pick = ['.bs-sf-play', '.full-start-new__buttons .bs-watch.selector', '.full-start-new__buttons .selector'], i, j, all;
+            for (i = 0; i < pick.length && !main; i++) { all = $(st).find(pick[i]); for (j = 0; j < all.length && !main; j++) if (shown(all[j])) main = all[j]; }
+            if (main) Lampa.Controller.collectionFocus(main, st);
         } catch (e) {}
     }
+    /** Элемент виден (занимает место на экране). */
+    function shown(el) { return !!el && !!(el.offsetWidth || el.offsetHeight); }
 
     /** Один шаг обработчика: упал — только журнал «BS stream <шаг>: …», остальные шаги и весь «Стрим» работают дальше
      *  (раньше любая ошибка выключала «Стрим» целиком до перезапуска, хотя главная уже была нарисована). */
@@ -263,6 +308,7 @@
     function onActivity(e) {
         if (!e || !S.on) return;
         var o = e.object || {}, c = e.component;
+        if (c === 'full' && e.type === 'init') { S.fullAt = Date.now(); S.okReal = false; }   // двойной ОК: okGuard (00-core.js); окно — от создания карточки; ОК, открывший её, уже сработал
         if (e.type === 'init') {
             S.live = '';                                           // новый экран: его контроллер ещё не включался
             step('серия', function () { episodeSeed(o); });
@@ -280,6 +326,7 @@
             }
             if (c === 'category' || c === 'actor') step('категория', function () { category(o.activity && o.activity.component); });
             if (c === 'favorite' && o.type === 'book' && o.bs_stream) step('мой список', function () { listEmpty(o.activity && o.activity.component); });
+            if (c === 'main' && o.source === MINE) step('моё', function () { mineEmptyUse(o.activity && o.activity.component); });
         }
         if (e.type === 'archive') step('полоса', function () { railReturn(o); });
         if (e.type === 'start') {
@@ -301,12 +348,13 @@
             if (page && page !== 'bare') step('заголовок', function () { pageTitle(o, c); });
             step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
             step('полоса', function () { railItems(); railMark(o); });
+            step('меню сверху', function () { topScreen(o); });
         }
     }
 
     /** Пустой «Мой список» (тестировщик 2.4.19): вместо «Ваше избранное / Добавляйте в избранное…» ядра — по-простому. Модуль
      *  сразу за Router ядра (он ставит текст в onEmpty), до Empty (рисует по params.empty). */
-    var LIST_EMPTY = { title: 'Мой список пуст', descr: 'Добавляйте фильмы и сериалы кнопкой «Избранное» на карточке' };
+    var LIST_EMPTY = { title: 'Мой список пуст', descr: 'Добавляйте фильмы и сериалы значком закладки на карточке' };
     function listEmpty(comp) {
         if (!comp || !fn(comp, 'use') || comp.__bsEmpty) return;
         comp.__bsEmpty = true;
@@ -342,11 +390,25 @@
         });
         return seen;
     }
+    /** Название карточки стало логотипом-картинкой: под ним — название текстом, одной строкой (как на афише главной,
+     *  владелец 2026-12-04: логотип бывает на другом языке или нечитаемый). Строка — сосед названия, не внутри него. */
+    function logoOn(ti) {
+        $(ti).addClass('bs-sf__logo');
+        var name = $.trim(String(ti.bsName || '')), p = ti.parentNode, u = ti.nextSibling;
+        if (!name || !p) return;
+        if (!u || !/(^|\s)bs-sf__under(\s|$)/.test(u.className || '')) { u = div('bs-sf__under'); p.insertBefore(u, ti.nextSibling); }
+        u.textContent = name;
+    }
+    function logoOff(ti) {
+        $(ti).removeClass('bs-sf__logo');
+        var u = ti.nextSibling;
+        if (u && u.parentNode && /(^|\s)bs-sf__under(\s|$)/.test(u.className || '')) u.parentNode.removeChild(u);
+    }
     function titleLogo(ti, im) {
         if (oneLogo(ti) && $(im).hasClass('bs-sf__logo-off')) return;   // этот — второй, спрятан
-        if (logoBig(im)) { $(ti).addClass('bs-sf__logo'); return; }
+        if (logoBig(im)) { logoOn(ti); return; }
         $(im).addClass('bs-sf__logo-off');
-        $(ti).removeClass('bs-sf__logo');
+        logoOff(ti);
         if (!$(ti).find('.bs-sf__tname').length) span(ti, ti.bsName || '', 'bs-sf__tname');
         var m = ti.bsMovie;
         if (!m || !m.id || ti.bsOwnTry) return;
@@ -358,7 +420,7 @@
                 if (!S.on || !logoBig(own) || $(ti).find('img:not(.bs-sf__logo-off)').length) return;   // уже есть видимый
                 $(ti).find('.bs-sf__tname').remove();
                 ti.appendChild(own);
-                $(ti).addClass('bs-sf__logo');
+                logoOn(ti);
             };
             own.src = url;
         });

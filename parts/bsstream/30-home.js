@@ -26,6 +26,13 @@
         if (fn(S2(), 'openContinue')) return S2().openContinue();
         try { Lampa.Noty.show('Здесь появятся фильмы, которые вы начали смотреть'); } catch (e) {}
     }
+    /** «Трейлер» с афиши: трейлеры знает только карточка (ядро грузит их с ней) — открыть карточку и нажать на ней «Трейлер»
+     *  (40-card: S.trailerFor). Трейлера нет — карточка остаётся открытой. */
+    function trailerOpen(c) {
+        if (!c || !c.id) return;
+        S.trailerFor = { id: c.id, at: Date.now() };
+        openFull(c);
+    }
     function openFull(c) {
         if (!c || !c.id) return;
         if (Lampa.Router && fn(Lampa.Router, 'call')) Lampa.Router.call('full', c);
@@ -48,11 +55,26 @@
         comp.__bsStyle = 'stream';
         bodyClass('bs-stream-lite', lite());                              // «Плавный режим» могли включить после старта
         if (object.source !== NP) svcStart(object);                      // запомнена вкладка сервиса — сразу она
-        comp.use(homeModule(comp, object.source === NP ? 'np' : object.source === SVC_SRC ? 'svc' : 'home'));
+        comp.use(homeModule(comp, object.source === NP || object.source === MINE ? 'np' : object.source === SVC_SRC ? 'svc' : 'home'));
     }
 
     /** Что показать о карточке: info bsstyle.js + рейтинг, логотип, место в топе, подпись «продолжить». */
+    /** Карточка ряда CUB «Shots» (отрывок: кадр, сезон и серия, озвучка; фильм — в card_*): у неё нет ни названия, ни
+     *  кадра фильма, ядро подписывает её «Серия undefined» — афиша показывала это и «Фильм» без кадра (тестер 2.4.22).
+     *  Показываем фильм / сериал отрывка: название, год, тип, кадр самого отрывка, у сериала — «N сезон, M серия». */
+    function shotAbout(el) {
+        if (!el || typeof el !== 'object' || !el.card_id || !el.card_title || typeof el.screen !== 'string') return null;
+        var tv = el.card_type === 'tv', year = String(el.card_year || '').slice(0, 4), meta = [], c = { id: el.card_id, source: 'tmdb', poster_path: el.card_poster || '' };
+        if (tv) { c.name = String(el.card_title); c.first_air_date = String(el.card_year || ''); }
+        else { c.title = String(el.card_title); c.release_date = String(el.card_year || ''); }
+        if (/^\d{4}$/.test(year)) meta.push({ t: year });
+        meta.push({ t: tv ? 'Сериал' : 'Фильм' });
+        var se = tv && +el.season > 0 && +el.episode > 0 ? seLabel(+el.season, +el.episode) : '';
+        return { title: String(el.card_title), descr: '', img: el.screen, card: c, tv: tv, rank: null, meta: meta, label: ['Отрывок', se, el.voice_name ? String(el.voice_name).slice(0, 40) : ''].filter(Boolean).join(' · ') };
+    }
     function about(el) {
+        var sh = shotAbout(el);
+        if (sh) return sh;
         var i = S2()._info(el);
         if (!i) return null;
         var d = i.card, r = S.ranks[kid(d)], meta = [];
@@ -203,7 +225,7 @@
         var bill = kind === 'home' || kind === 'svc', obj = comp.object || {}, svc = kind === 'svc' ? svcById(obj.bs_svc) : null;
         var svcKind = svc ? svcKindOf(svc, obj.bs_svc_kind) : '', curTab = svc ? svc.id : 'all';
         var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabT: 0, tabFocus: '', tabLast: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
-            layers: [], front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
+            layers: [], imgs: [null, null], preT: 0, front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
         function build() {
             var root = comp.html, ground, info, btns;
@@ -215,7 +237,8 @@
             div('bs-sh__shade', ground);
             h.panel = div('bs-sh__panel');
             info = h.info = div('bs-sh__info', h.panel);
-            if (svc) { h.tag = div('bs-sh__tag', info); h.tag.style.color = svc.color; }
+            // плашка сервиса — первой в строке сведений (paint): фон — плитка сервиса, кромка — его яркий цвет
+            if (svc) h.tag = heroTag(svc);
             h.logo = div('bs-sh__logo', info);
             h.name = div('bs-sh__name', h.logo);
             h.badge = div('bs-sh__badge hide', info);
@@ -224,8 +247,14 @@
             h.descr = div('bs-sh__descr', info);
             if (bill) {
                 btns = div('bs-sh__btns', info);
+                // владелец 2026-12-04: «Смотреть» — крупная, цвета сервиса (на «Всё» — наш синий); остальное — круглые значки
+                // с подписью под ними: «Подробнее», «В список», «Трейлер»
                 h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(h.bill && h.bill.card); });
-                button(btns, 'Подробнее', 'info', '', function () { openFull(h.bill && h.bill.card); });
+                // цвет — плитка сервиса (тёмный его цвет); белая заливка фокуса — слой ::before поверх фона кнопки
+                if (svc && svc.tile) h.btnMain.style.backgroundColor = svc.tile;
+                icoButton(btns, 'Подробнее', 'info', function () { openFull(h.bill && h.bill.card); });
+                h.btnBook = icoButton(btns, 'В список', 'plus', function () { bookToggle(); });
+                icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(h.bill && h.bill.card); });
             }
             root.insertBefore(h.panel, ground.nextSibling);
             comp.scroll.minus(h.panel);
@@ -238,11 +267,24 @@
         function tab(box, key, text, on, cls) {
             var t = div('bs-tab selector' + (on ? ' bs-tab--on' : '') + (cls ? ' ' + cls : ''), box, text);
             t.setAttribute('data-tab', key);
+            // фокус простоял SVC_PRE мс — ряды и кадр афиши этой вкладки грузим заранее; кнопка зажата — ждём, пока отпустят
+            var pre = function () {
+                if (h.dead || !h.onTabs || h.tabFocus !== key) return;
+                if (S.keyRep) { h.preT = setTimeout(pre, SVC_PRE); return; }
+                var to = tabTo(key);
+                try { svcPre(to[0], to[1], prePlan({ on: on, mine: key === 'tab:mine', lite: $('body').hasClass('bs-stream-lite'), noAnim: noAnim() })); } catch (e) { log('заранее', e && e.message); }
+            };
             $(t).on('hover:focus', function () {
                 h.tabLast = t;
                 h.tabFocus = key;
+                S.tabNow = key;                                     // вкладка в фокусе сейчас — её и поставит новая главная (svcGoStep)
+                tabsScroll(h.tabs, t);                              // 7+ сервисов: вкладка в фокусе — всегда целиком на экране
                 clearTimeout(h.tabT);
+                clearTimeout(h.preT);
+                var to = tabTo(key);
+                if (key === 'tab:mine' || on || P.key !== preKey(to[0], to[1])) svcPreDrop(false);   // фокус ушёл — загруженное заранее для другой вкладки не нужно
                 if (key === 'tab:mine' || on) return;
+                h.preT = setTimeout(pre, SVC_PRE);
                 // экран меняется, только когда фокус остановился (слабый ТВ: не грузить каждую вкладку на пути)
                 h.tabT = setTimeout(function () { if (!h.dead && h.onTabs && h.tabFocus === key) tabGo(key); }, SVC_DWELL);
             }).on('hover:enter', function () {
@@ -252,24 +294,13 @@
             });
             return t;
         }
-        function tabGo(key) {
-            var p = key.split(':');
-            if (p[0] === 'sub') svcGo(curTab, p[1], key);
-            else svcGo(p[1], '', key);
-        }
+        /** Куда ведёт вкладка: [сервис или 'all', вид]. */
+        function tabTo(key) { var p = key.split(':'); return p[0] === 'sub' ? [curTab, p[1]] : [p[1], '']; }
+        function tabGo(key) { var to = tabTo(key); svcGo(to[0], to[1], key); }
         function tabs() {
-            var bar = h.tabs = div('bs-tabs'), row = div('bs-tabs__row', bar);
-            tab(row, 'tab:all', 'Всё', curTab === 'all');
-            svcMine().forEach(function (id) { var s = svcById(id); tab(row, 'tab:' + id, s.tab || s.name, curTab === id); });
-            tab(row, 'tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
-            if (svc && svcKinds(svc).length > 1) {
-                var sub = div('bs-tabs__sub', bar);
-                svcKinds(svc).forEach(function (k) {
-                    var t = tab(sub, 'sub:' + k, k === 'tv' ? 'Сериалы' : 'Фильмы', k === svcKind, 'bs-tab--sub');
-                    if (k === svcKind) t.style.borderColor = svc.color;
-                });
-            }
+            var bar = h.tabs = tabsBar(curTab, svc, svcKind, tab);
             h.panel.insertBefore(bar, h.panel.firstChild);
+            comp.bsTabs = function () { return toTabs(''); };         // «вниз» из меню сверху (topDown) — на эту строку
         }
         function tabEl(key) {
             var all = h.tabs ? $(h.tabs).find('.bs-tab') : [];
@@ -277,12 +308,12 @@
             return null;
         }
         function toTabs(key) {
-            if (!h.tabs || h.dead) return false;
+            if (!h.tabs || h.dead || topNoTabs(kind)) return false;   // меню сверху: на «Всё» вкладок нет
             var C = Lampa.Controller;
             if (key) h.tabLast = tabEl(key) || h.tabLast;
             if (bill && h.bill && h.mode !== 'bill') { mode('bill'); paint(h.bill, true); }
             h.onTabs = true;
-            $(h.root).addClass('bs-sh--tabs');
+            $(h.panel).addClass('bs-sh--tabs');
             C.add(CT_TABS, {
                 link: comp,
                 toggle: function () {
@@ -290,31 +321,62 @@
                     C.collectionSet(h.tabs);
                     C.collectionFocus(h.tabLast || tabEl('tab:' + curTab) || false, h.tabs);
                 },
-                // ряды вкладок ходим сами (не по геометрии): вниз с вкладки сервиса — на «Сериалы · Фильмы», вверх — обратно
-                up: function () { if (inSub()) focusTab(tabEl('tab:' + curTab)); },
-                down: function () { if (!inSub() && tabEl('sub:' + svcKind)) focusTab(tabEl('sub:' + svcKind)); else leaveTabs(); },
-                left: function () { if (!tabStep(-1)) C.toggle('menu'); },
+                // «сегменты» (владелец 2026-12-04): сервисы и «Сериалы · Фильмы» — одна строка; ходим по ней влево / вправо сами
+                // (не по геометрии), вверх — в меню сверху (topKey: фокус не сдвинулся), вниз — на афишу
+                up: function () {},
+                down: function () { leaveTabs(); },
+                left: function () { if (!tabStep(-1) && !S.keyRep) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
                 right: function () { tabStep(1); },
                 back: function () { leaveTabs(); }
             });
             C.toggle(CT_TABS);
             return true;
         }
-        function inSub() { return !!h.tabLast && / bs-tab--sub( |$)/.test(' ' + h.tabLast.className); }
         function focusTab(el) { if (el) Lampa.Controller.collectionFocus(el, h.tabs); }
         function tabStep(d) {
-            var f = h.tabLast, sib = f && f.parentNode ? f.parentNode.children : [], i;
+            var f = h.tabLast, sib = h.tabs && h.tabs.querySelectorAll ? h.tabs.querySelectorAll('.bs-tab') : [], i;   // обе части строки
             for (i = 0; i < sib.length; i++) if (sib[i] === f) break;
             var n = sib[i + d];
             if (!n || i >= sib.length) return false;
+            if (h.dead) {
+                // главную уже перестраивают (Activity.replace на новую вкладку), а пульт ещё у этой строки: нажатие не теряем —
+                // новая главная поставит фокус на эту вкладку (S.tabsFocus, onController), остановка фокуса сменит вкладку дальше
+                h.tabLast = n;
+                S.tabsFocus = n.getAttribute('data-tab') || '';
+                return true;
+            }
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.tabT); h.onTabs = false; $(h.root).removeClass('bs-sh--tabs'); }
+        function offTabs() { clearTimeout(h.tabT); clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
             if (comp.items && comp.items.length) toRows(); else toTabs();
+        }
+        /** Круглая кнопка-значок с подписью под ней (фокус — у круга; подпись светлеет вместе с ним). */
+        function icoButton(box, text, icon, act) {
+            var w = div('bs-sh__ib', box), b = button(w, '', icon, 'bs-sh__btn--ic', act);
+            b.bsLabel = div('bs-sh__ibl', w, text);
+            return b;
+        }
+        /** «В список» (закладка Lampa 'book') у карточки афиши: значок ＋ / ✓ и подпись «В список» / «В списке». */
+        function bookOn() { var c = h.bill && h.bill.card, on = false; try { on = !!c && !!Lampa.Favorite.check(c).book; } catch (e) {} return on; }
+        function bookSync() {
+            var b = h.btnBook;
+            if (!b || h.dead) return;
+            var on = bookOn();
+            if (b.bsOn === on) return;
+            b.bsOn = on;
+            b.innerHTML = ICONS[on ? 'check' : 'plus'];
+            b.bsLabel.textContent = on ? 'В списке' : 'В список';
+            $(b).toggleClass('bs-sh__btn--on', on);
+        }
+        function bookToggle() {
+            var c = h.bill && h.bill.card;
+            if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return;
+            Lampa.Favorite.toggle('book', c);
+            bookSync();
         }
         function button(box, text, icon, cls, act) {
             var b = div('bs-sh__btn selector ' + cls, box);
@@ -324,9 +386,16 @@
                 .on('hover:focus', function () { h.lastBtn = b; });
             return b;
         }
+        /** Афиша ↔ ряды. Классы режима — на панели афиши (вкладки, текст, кнопки) и на прокрутке рядов, НЕ на корне
+         *  главной: класс на общем предке рядов заставлял пересчитывать стили всех карточек (772 элемента, ~60 мс из
+         *  100 мс нажатия «вниз» при процессоре ×6; норма — 16 мс). */
         function mode(m) {
+            var b = m === 'bill';
+            if (h.dead) return;                                     // главную закрыли: узлы отпущены (onDestroy)
             h.mode = m;
-            $(h.root).toggleClass('bs-sh--bill', m === 'bill').toggleClass('bs-sh--rows', m !== 'bill');
+            if (h.panel) $(h.panel).toggleClass('bs-sh--bill', b).toggleClass('bs-sh--rows', !b);
+            if (!h.scrollEl || !h.scrollEl.nodeType) { try { h.scrollEl = comp.scroll && fn(comp.scroll, 'render') ? comp.scroll.render(true) : null; } catch (e) { h.scrollEl = null; } }
+            if (h.scrollEl) $(h.scrollEl).toggleClass('bs-sc--bill', b);
         }
         /** Афиша: № 1 топа фильмов дня с кадром; нет — популярное за неделю. */
         function billboard() {
@@ -334,6 +403,7 @@
                 if (h.dead || h.bill) return;
                 for (var i = 0; i < r.length; i++) if (r[i] && r[i].backdrop_path) { h.bill = about(r[i]); break; }
                 if (!h.bill) return;
+                bookSync();
                 // главная открылась раньше афиши (стиль сменили в настройках, медленная сеть) — фокус ушёл в ряды; человек не
                 // двигался — на афишу, как при обычном старте
                 if (h.waitBill) { h.waitBill = false; if (untouched() && toBill()) return; }
@@ -350,6 +420,7 @@
             offTabs();
             mode('bill');
             paint(h.bill, true);
+            tabsScroll(h.tabs, tabEl('tab:' + curTab));             // выбранная вкладка видна (строка могла уехать за фокусом)
             // как у Netflix: на афише ряды снова с начала — вниз попадёт в первый ряд
             if (comp.active && comp.items && comp.items[0]) {
                 comp.active = 0;
@@ -362,9 +433,11 @@
                     C.collectionSet(h.panel);
                     C.collectionFocus(h.lastBtn || h.btnMain || false, h.panel);
                 },
-                up: function () { if (Navigator.canmove('up')) Navigator.move('up'); else toTabs(); },
+                // вверх — на вкладки через ИХ контроллер (toTabs): раньше Navigator сам переносил фокус на вкладку, пульт
+                // оставался у афиши (h.onTabs = false) — и смена вкладки «по остановке фокуса» не работала до первого ОК
+                up: function () { if (!toTabs() && Navigator.canmove('up')) Navigator.move('up'); },
                 down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
-                left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else C.toggle('menu'); },
+                left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else if (!S.keyRep) C.toggle('menu'); },
                 right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
                 back: function () { comp.emit('back'); }
             });
@@ -406,21 +479,19 @@
         function paint(a, instant) {
             if (h.dead || !h.panel) return;
             h.data = a;
+            if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
             if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
             setTitle(a, logoKnown(a.card));
-            // design2: без капса и точек — «Турецкий сериал», «Netflix  Сериал» (пункты разделены отступом)
-            if (h.tag) h.tag.textContent = svc.coll && svcKinds(svc).length < 2 ? noCaps(svc.tagName) : (svc.tagName ? noCaps(svc.tagName) : svc.name) + ' ' + (a.tv ? 'Сериал' : 'Фильм');
             var r = a.rank;
             h.badge.innerHTML = '';
-            if (r) {
-                var top = div('bs-sh__top', h.badge, 'ТОП');
-                top.appendChild(document.createElement('br'));
-                top.appendChild(document.createTextNode('10'));
-                div('bs-sh__rank', h.badge, '№ ' + r.n + ' среди ' + (r.tv ? 'сериалов' : 'фильмов') + ' сегодня');
-            }
+            if (r) heroBadge(h.badge, r);
             $(h.badge).toggleClass('hide', !r);
             h.meta.innerHTML = '';
-            for (var i = 0; i < a.meta.length; i++) { var s = document.createElement('span'); s.className = a.meta[i].c || ''; s.textContent = a.meta[i].t; h.meta.appendChild(s); }
+            heroMeta(h.meta, a, h.tag);
+            // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
+            var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
+            if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
+            h.meta.insertBefore(mn, h.meta.firstChild);
             h.label.textContent = a.label;
             $(h.label).toggleClass('hide', !a.label);
             h.descr.textContent = a.descr;
@@ -438,6 +509,8 @@
          *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
         function setTitle(a, url) {
             var lg = h.logo, cur = h.logoImg;
+            // картинка логотипа одна на все главные (logoImg): другая главная могла забрать её к себе — тогда она уже не наша
+            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; $(lg).removeClass('bs-sh__logo--img'); }
             if (lg.getAttribute('data-title') !== a.title) {
                 lg.setAttribute('data-title', a.title);
                 h.name.textContent = a.title;
@@ -459,38 +532,55 @@
             if (im.bsReady) put(true);
             else im.bsWait.push(function (ok) { if (ok) put(false); });
         }
+        /*  Кадр показываем только готовым: после img.decode() (старые движки — onload и следующий кадр), см. heroLoad. Кадр,
+         *  загруженный заранее (остановка фокуса на вкладке), берём готовым (preTake). Фокус ушёл раньше — загрузку обрываем. */
         function picture(url) {
             if (url === h.want) return;
             h.want = url;
-            if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
-            if (!url) return swap('');
-            var im = new Image();
+            if (h.loader) { heroFree(h.loader); h.loader = null; }
+            if (!url) return swap('', null);
+            var im = preTake(url) || new Image();
             h.loader = im;
-            im.onload = function () { if (h.loader === im) { h.loader = null; swap(url); } };
-            im.onerror = function () { if (h.loader === im) { h.loader = null; swap(''); } };
-            im.src = url;
+            heroLoad(im, url, function (ok) {
+                if (h.loader !== im) return;
+                h.loader = null;
+                if (ok) swap(url, im); else { heroFree(im); swap('', null); }
+            });
         }
         /** Новый кадр — верхний слой проявляется поверх старого (старый остаётся целиком под ним: провала в чёрное нет);
          *  после перехода старый слой убираем и освобождаем его картинку (память ТВ). Пока идёт переход, следующий кадр
          *  ждёт его конца. */
-        function swap(url) {
-            if (h.dead || h.layers.length < 2) return;
-            if (h.fading) { h.pend = { url: url }; return; }
-            var next = h.layers[1 - h.front], prev = h.layers[h.front], ms = noAnim() ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
+        /*  im — декодированная картинка кадра: держим ссылку, пока кадр на экране (браузер не выбросит декодированное), и
+         *  отпускаем вместе со слоем (h.imgs — по одной на слой, всего не больше двух). Идёт смена вкладки (заготовка поверх
+         *  экрана, tabGhostOn) — кадр встаёт сразу, без своего перехода: заготовку над ним снимаем сразу. */
+        function swap(url, im) {
+            if (h.dead || h.layers.length < 2) { heroFree(im); return; }
+            if (h.fading) { if (h.pend) heroFree(h.pend.im); h.pend = { url: url, im: im || null }; return; }
+            var inst = tabGhostOn(), to = 1 - h.front, next = h.layers[to], prev = h.layers[h.front], was = h.front;
+            var ms = noAnim() || inst ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
             next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
+            heroFree(h.imgs[to]);
+            h.imgs[to] = im || null;
             $(prev).removeClass('bs-top');
-            $(next).addClass('bs-top bs-on');
-            h.front = 1 - h.front;
+            $(next).toggleClass('bs-now', inst).addClass('bs-top bs-on');
+            h.front = to;
             h.fading = true;
             clearTimeout(h.fadeT);
+            if (inst) tabGhostPoke();
             h.fadeT = setTimeout(function () {
                 h.fading = false;
                 if (h.dead) return;
-                $(prev).removeClass('bs-on');
+                $(prev).removeClass('bs-on bs-now');
                 prev.style.backgroundImage = 'none';
+                heroFree(h.imgs[was]);                              // прежний кадр ушёл — его картинку отпускаем
+                h.imgs[was] = null;
                 var p = h.pend;
                 h.pend = null;
-                if (p) swap(p.url);
+                if (!p) return;
+                // следующий кадр ждал конца перехода и ляжет в этот же, только что погашенный слой: без пересчёта стиля
+                // браузер не увидит opacity 0 между «сняли bs-on» и «поставили bs-on» — кадр встал бы рывком, без растворения
+                try { if (fn(window, 'getComputedStyle')) void window.getComputedStyle(prev).opacity; } catch (e) {}
+                swap(p.url, p.im);
             }, ms + 40);
         }
 
@@ -522,18 +612,43 @@
             if (bg) view.style.backgroundColor = bg;
             div('bs-svt__n', view, s ? s.name : el.bs_tile_name || el.title || '＋ Добавить');
         }
+        /** Ряды ниже фокуса. Ядро строит следующий ряд только в конце анимации прокрутки (и не чаще раза в 300 мс), а новую
+         *  порцию просит, когда прокрутка дошла до конца. Если идти вниз быстрее (зажать «вниз», 10 нажатий по 250 мс), фокус
+         *  вставал на последнем построенном ряду: прокрутка упёрлась, достраивать некому — «вниз» не работал, пока не нажмёшь
+         *  «вверх». Поэтому на каждом «вниз» сами держим два ряда ниже фокуса: готовый кусок — строим, нет — просим порцию
+         *  (и через 500 мс строим пришедшее); ряд добавился — прокрутку ставим по ряду в фокусе. */
+        function feed(c, again) {
+            if (h.dead || !isArr(c.items) || !c.items.length || (c.active || 0) < c.items.length - 2) return;
+            var n = c.items.length;
+            if (isArr(c.loaded) && c.loaded.length) c.emit('pushLoaded');
+            else if (!again && !c.next_wait) {
+                c.emit('loadNext');
+                clearTimeout(h.feedT);
+                h.feedT = setTimeout(function () { try { feed(c, true); } catch (e) {} }, 500);
+            }
+            if (c.items.length > n && c.items[c.active] && fn(c.scroll, 'update')) c.scroll.update(c.items[c.active].render(true));
+        }
         function stop() {
             h.dead = true;
+            clearTimeout(h.feedT);
             clearTimeout(h.tabT);
             clearTimeout(h.timer);
             clearTimeout(h.fadeT);
-            if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
+            clearTimeout(h.preT);
+            // картинки афиши отпускаем: загрузку обрываем, декодированное не держим
+            heroFree(h.loader);
+            if (h.pend) heroFree(h.pend.im);
+            heroFree(h.imgs[0]);
+            heroFree(h.imgs[1]);
+            h.loader = h.pend = null;
+            h.imgs = [null, null];
         }
         function plain(e) {
             log('главная', e && e.message);
             stop();
             try {
-                $(comp.html).removeClass('bs-sh bs-sh--home bs-sh--np bs-sh--svc bs-sh--bill bs-sh--rows bs-sh--tabs').children('.bs-sh__panel, .bs-sh__ground').remove();
+                if (h.scrollEl) $(h.scrollEl).removeClass('bs-sc--bill');
+                $(comp.html).removeClass('bs-sh bs-sh--home bs-sh--np bs-sh--svc').children('.bs-sh__panel, .bs-sh__ground').remove();
                 comp.scroll.minus();
             } catch (x) {}
         }
@@ -572,6 +687,7 @@
                 } catch (e) { log('ряд', e && e.message); }
             },
             onBuild: function (data) {
+                tabGhostPoke();                                   // ряды пришли — заготовке новой вкладки пора проверить готовность
                 if (h.dead || h.data || bill || !isArr(data)) return;
                 for (var i = 0; i < data.length; i++) {
                     var r = data[i] && data[i].results;
@@ -586,17 +702,30 @@
                 h.empty = false;
                 h.name.textContent = 'Не удалось загрузить';
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
-                if (h.tag) h.tag.textContent = svc ? (svc.tagName ? noCaps(svc.tagName) : svc.name) : '';
+                if (h.tag) { h.meta.innerHTML = ''; h.meta.appendChild(h.tag); }
+            },
+            // кнопка зажата — ряд строим не внутри нажатия, а в следующем кадре и не больше одного на кадр (ревью 2.4.22:
+            // постройка ряда в каждом повторе «вниз» не укладывалась в 16 мс)
+            onDown: function () {
+                var c = this;
+                if (!S.keyRep) { try { feed(c, false); } catch (e) { log('ряды', e && e.message); } return; }
+                if (h.feedF) return;
+                h.feedF = true;
+                frame(function () { h.feedF = false; try { feed(c, false); } catch (e) { log('ряды', e && e.message); } });
             },
             onlyUp: function () {
                 var c = this;
                 c.active--;
                 if (c.active < 0) {
                     c.active = 0;
-                    if (!toBill() && !toTabs() && c.items[0]) c.items[0].toggle();    // выше некуда — вкладки или остаёмся (шапки на главной нет)
+                    // выше некуда: афиша, вкладки; нет их («Моё», «Новое и популярное») — меню сверху (ревью 2.4.22: ядро пересоздаёт
+                    // контроллер при toggle, и topKey этого «вверх» не видел); меню выключено — остаёмся
+                    if (!toBill() && !toTabs() && !topFocus() && c.items[0]) c.items[0].toggle();
                 } else c.items[c.active].toggle();
             },
             onlyBack: function () {
+                // меню сверху (15-topnav.js): Назад — наверх (на афишу) и в меню; «Назад» в меню — как в Lampa
+                if (topHomeBack()) { if (bill && h.mode !== 'bill') toBill(); topFocus(); return; }
                 // Назад с рядов — на афишу; с афиши (и в «Новое и популярное») — как в Lampa
                 if (bill && h.mode !== 'bill' && toBill()) return;
                 if (kind === 'svc') return svcGo('all', '', '');          // с афиши сервиса — на «Всё»
@@ -607,7 +736,9 @@
                 svcStop(obj);                                     // источник вкладки, подставленный svcStart, — обратно
                 S.homes = Math.max(0, (S.homes || 0) - 1);
                 if (!S.homes) freeLogoImgs();                     // главных больше нет — логотипы в памяти не держим
-                h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = null;
+                // картинка логотипа — из общей памяти: вынуть из закрытого экрана, иначе она держит всё его дерево
+                if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
+                h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = h.root = h.scrollEl = null;
                 h.layers = [];
             }
         };

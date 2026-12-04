@@ -36,7 +36,7 @@
     function playFrom(card, s, e, key) {
         var B = S2(), all = [], at = -1, i;
         srcRemember(card, key);
-        episodeWant(card, s, e, true, key);
+        if (isTv(card)) episodeWant(card, s, e, true, key);            // фильм: главная кнопка возьмёт источник из памяти (titleSrc)
         try { all = Lampa.Activity.all() || []; } catch (x) {}
         for (i = all.length - 1; i >= 0; i--) if (all[i] && all[i].component === 'full' && idOf(all[i]) == card.id) { at = i; break; }
         if (at < 0) { if (fn(B, '_watchFor')) B._watchFor(card.id); return openFull(card); }
@@ -60,7 +60,7 @@
         return rows;
     }
     function SourceScreen(object) {
-        var self = this, card = object.card || {}, s = object.bs_s | 0 || 1, ep = object.bs_e | 0 || 1;
+        var self = this, card = object.card || {}, s = object.bs_s | 0 || 1, ep = object.bs_e | 0 || 1, tv = isTv(card);
         var html = div('bs-se bs-sx'), left = div('bs-se__left bs-sx__left', html), right = div('bs-se__right bs-sx__right', html);
         var rows = [], lastRow = null, here = null, voiceBox = null, voiceHead = null, hint = null, dead = false, shown = null;
         this.create = function () {
@@ -70,7 +70,7 @@
         function build() {
             var p = planOf(card), chosen = srcMap()[kid(card)], info = [];
             div('bs-se__title', left, 'Источник');
-            div('bs-se__sub', left, [card.name || card.title || '', seLabel(s, ep), 'выбор запомнится для этого сериала'].filter(Boolean).join(' · '));
+            div('bs-se__sub', left, [card.name || card.title || '', tv ? seLabel(s, ep) : '', 'выбор запомнится для этого ' + (tv ? 'сериала' : 'фильма')].filter(Boolean).join(' · '));
             try { if (window.BSSources && fn(BSSources, 'sourcesInfo')) info = BSSources.sourcesInfo(cardButtons(card.id)); } catch (x) { log('источник:', x && x.message); }
             rows = sourceRows(info, p, chosen && chosen.k);
             var list = div('bs-sx__list', left);
@@ -110,7 +110,7 @@
             // «вправо — озвучка» — только когда справа есть что выбрать (тестер 2026-12-03: подсказка была, а вправо — ничего)
             if (hint) hint.textContent = 'ОК — смотреть из этого источника' + (r.here && p.voice ? ' · вправо — озвучка' : '') + ' · Назад — обратно';
             div('bs-se__empty bs-sx__note', voiceBox, r.ok ? (r.here && p.voice ? 'Другие озвучки покажет источник — его выбор запомнится сам' :
-                'Список озвучек источник показывает сам, когда включит серию; выбор он запомнит') : r.why);
+                'Список озвучек источник показывает сам, когда включит ' + (tv ? 'серию' : 'фильм') + '; выбор он запомнит') : r.why);
             refresh();
         }
         function target() {
@@ -159,9 +159,11 @@
      * «Рекомендации», «Похожие») на карточке не строятся: на событии 'full' start ядро ещё не собрало ряды — его build
      * видит только 'start' и 'episodes' (light). Данные уже пришли с карточкой (Api.full): окно ⓘ (Lampa.Modal, как у
      * ядра: пульт, колесо, касание, Назад) строит из них DOM и просит фото только когда его открыли; закрыли — DOM и
-     * картинки убраны. На карточке остаются кадр, название, строка сведений, 3 строки описания, кнопки, «Эпизоды»,
+     * картинки убраны. На карточке остаются кадр, название, строка сведений, 3 строки описания, кнопки,
      * один ряд «Похожее». Чужие ряды плагинов (не кнопки) на карточке спрятаны (plugRows). */
-    var KEEP_ROWS = { start: 1, episodes: 1 }, MORE_CAST = 18, MORE_REV = 8;
+    // 2.4.22 (тестер): ряд ядра «Сезон N» ('episodes': старый вид, белая плитка «Еще», последний сезон, «вверх» мимо
+    // «Похожего», открывал старые «Серии» ядра) тоже не строим — у «Стрима» свои «Все серии»
+    var KEEP_ROWS = { start: 1 }, MORE_CAST = 18, MORE_REV = 8;
     function light(link) {
         if (link.__bsLight || !fn(link, 'build')) return;
         link.__bsLight = 1;
@@ -190,12 +192,25 @@
                 var down = ctrl.down;
                 ctrl.__bsLight = 1;
                 ctrl.down = function () {
+                    // «вниз» с любой кнопки ряда — на строку источника под кнопками (она у левого края: с «⋯» и «Нравится»
+                    // ядро по геометрии уходило мимо неё в «Похожее» — тестер 2.4.22)
+                    var ch = S.on ? chipBelow(item) : null;
+                    if (ch) { try { Lampa.Controller.collectionFocus(ch.el, ch.root); return; } catch (x) {} }
                     var its = link && isArr(link.items) ? link.items : null, last = its && its[its.length - 1] === item && its.length >= ((link.rows && link.rows.length) || 0);
                     if (S.on && last && !Navigator.canmove('down')) return;
                     return down.apply(this, arguments);
                 };
             }
         });
+    }
+    /** Строка источника под кнопками карточки, если фокус сейчас в ряду кнопок (иначе null). */
+    function chipBelow(item) {
+        try {
+            var r = $(item.render()), root = r.hasClass('full-start-new') ? r[0] : r.find('.full-start-new').first()[0];
+            if (!root) return null;
+            var f = $(root).find('.full-start-new__buttons .selector.focus')[0], chip = $(root).find('.bs-sf__chip.selector')[0];
+            return f && chip && shown(chip) ? { el: chip, root: root } : null;
+        } catch (e) { return null; }
     }
     /** Постер слева у «Стрима» спрятан (кадр на весь экран) — не качаем его: адрес снят, «Стрим» выключат — вернём (unFull). */
     function noPoster(item) {

@@ -35,12 +35,22 @@
         try { cards = fn(B, '_homeContinue') ? B._homeContinue(skip) || [] : []; } catch (e) { cards = []; }
         try { recs = fn(B, '_load') ? B._load() || [] : []; } catch (e) { recs = []; }
         for (var i = 0; i < recs.length; i++) if (recs[i] && recs[i].card && !by[recs[i].card.id]) by[recs[i].card.id] = recs[i];
+        contOverview(cards);
         return cards.map(function (c) {
             var r = by[c.id], p = r && r.dur > 0 ? Math.max(0.03, Math.min(1, r.pos / r.dur)) : 0;
             if (r && r.done) p = 1;
             c.bs_progress = p;
             return c;
         });
+    }
+    /** Описание для афиши у начатого: память bscontinue хранит карточку без описания — на афише под названием оставалась
+     *  пустая полоса (тестер 2.4.22). Берём из истории Lampa (там карточка полная); сети не трогаем. */
+    function contOverview(cards) {
+        var need = cards.filter(function (c) { return c && c.id && !c.overview; }), hist = [], by = {}, i;
+        if (!need.length) return;
+        try { hist = Lampa.Favorite.get({ type: 'history' }) || []; } catch (e) { hist = []; }
+        for (i = 0; i < hist.length; i++) if (hist[i] && hist[i].id && typeof hist[i].overview === 'string' && hist[i].overview && !by[hist[i].id]) by[hist[i].id] = hist[i];
+        need.forEach(function (c) { var h = by[c.id]; if (h && !!(h.name || h.first_air_date) === !!(c.name || c.first_air_date)) c.overview = h.overview.slice(0, 600); });
     }
 
     /** Логотип названия: TMDB {tv|movie}/{id}/images (ru, en, без языка). cb(url|''); кеш в памяти и маленький в localStorage. */
@@ -182,25 +192,29 @@
      * популярное», другие экраны и виды главной — как было. Меньше рядов — меньше узлов, картинок и памяти на слабом ТВ. */
     var DUP_URL = /^top\/(fire|hundred)\/|[?&]uhd=true(&|$)/;
     function dupRow(j) {
-        if (!j || typeof j !== 'object') return false;
+        if (!j || typeof j !== 'object' || j.bs_mark) return false;
         if (typeof j.url === 'string') return DUP_URL.test(j.url);
-        var tr = '';
+        var tr = '', ct = '';
         try { tr = Lampa.Lang.translate('title_trailers') + ' - ' + Lampa.Lang.translate('title_new'); } catch (e) {}
-        return !!tr && j.title === tr;
+        if (tr && j.title === tr) return true;
+        // «Продолжить просмотр» ядра (ряд continue_watch: сериалы из истории Lampa) — второй такой же ряд ниже нашего, одна
+        // карточка с обрезанной плашкой «5 - …» (тестер 2.4.22). Свой ряд есть — ряд ядра не нужен; своего нет — оставляем.
+        try { ct = Lampa.Lang.translate('title_continue'); } catch (e) {}
+        if (ct && ct !== 'title_continue' && j.title === ct) { try { return contCards().length > 0; } catch (e) { return false; } }
+        return false;
     }
     function homeMain() {
         var A = Lampa.Api;
         if (!A || !fn(A, 'main') || S.mainOrig) return;
         var orig = S.mainOrig = A.main;
         S.mainWrap = A.main = function (params, ok, err) {
-            if (!S.on || !params || params.component !== 'main' || params.source === NP || params.source === SVC_SRC || typeof ok !== 'function') return orig.apply(this, arguments);
-            var more = null, tiles = false;
+            if (!S.on || !params || params.component !== 'main' || params.source === NP || params.source === SVC_SRC || params.source === MINE || typeof ok !== 'function') return orig.apply(this, arguments);
+            var more = null;
             var keep = function (cb, eb) {
                 return function (data) {
                     if (!isArr(data)) return cb.apply(this, arguments);
                     var d = data.filter(function (j) { return !dupRow(j); });
-                    // «Ваши сервисы» — один раз, после первых двух рядов (задача 16)
-                    if (!tiles && d.length) { tiles = true; try { d.splice(Math.min(2, d.length), 0, svcTilesRow()); } catch (e) { log('сервисы', e && e.message); } }
+                    // ряд «Ваши сервисы» убран (владелец 2026-12-04): сервисы — вкладками над афишей
                     if (data.length && !d.length && more) return more(keep(cb, eb), eb);   // пачка из одних повторов — сразу следующая
                     return cb.call(this, d);
                 };
@@ -286,6 +300,21 @@
     ];
     var ALL_SVC = SERVICES.concat(COLLS), SVC_MIG = 'bs_svc_mig1';
 
+    /** Фон плашки сервиса в афише: цвет плитки сервиса; светлая плитка (белый текст хуже 4.5 : 1 по WCAG) — темнее
+     *  шагами по 12%, пока текст не читается. Считается один раз на сервис. */
+    function svcPill(s) {
+        if (!s) return '#26345A';
+        if (s.pill) return s.pill;
+        var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(s.tile || ''), c = m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [38, 52, 90], n = 0;
+        var lum = function (c) {
+            var f = [0, 0, 0], i, v;
+            for (i = 0; i < 3; i++) { v = c[i] / 255; f[i] = v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+            return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2];
+        };
+        var hex = function (v) { v = Math.round(v).toString(16); return v.length < 2 ? '0' + v : v; };
+        while (n++ < 12 && (0.913 + 0.05) / (lum(c) + 0.05) < 4.6) c = [c[0] * 0.88, c[1] * 0.88, c[2] * 0.88];   // 0.913 — яркость SCR
+        return (s.pill = n > 1 ? ('#' + hex(c[0]) + hex(c[1]) + hex(c[2])).toUpperCase() : s.tile);
+    }
     function svcById(id) { for (var i = 0; i < ALL_SVC.length; i++) if (ALL_SVC[i].id === id) return ALL_SVC[i]; return null; }
     function svcRowsOf(s) { return s && s.rows ? s.rows : SVC_ROWS; }
     /** Один раз (bs_svc_mig1): у кого «Турецкие сериалы» были на полосе «Стрима» и кто ими пользовался (менял настройку пункта,
@@ -368,25 +397,114 @@
         return !!(x && x.poster_path);
     }
     var SVC_MEM = 30;
-    /** Ряд сервиса: из памяти (один раз за запуск) или TMDB. cb — ровно один раз, копии карточек (ядро пишет в них params). */
-    function svcRow(s, kind, row, cb) {
+    /* Память рядов между запусками (задача 21, владелец 2026-12-04): первая смена вкладки после запуска — без ожидания сети.
+     * localStorage bs_svc_rows: { путь запроса: { t: когда, r: карточки } }. Карточки — только нужные поля, описание до
+     * SVC_OVER знаков; ряд живёт SVC_TTL (6 ч); старше SVC_SOFT (30 мин) — показываем и тихо обновляем из сети (следующий
+     * показ — уже свежий). Не больше SVC_KEEP рядов и SVC_BYTES знаков: лишнее — самое старое — вон. Запись — одна,
+     * через секунду после последнего ответа (не в нажатии пульта); хранилище полно или выключено — живём без него. */
+    var SVC_STORE = 'bs_svc_rows', SVC_TTL = 6 * 3600000, SVC_SOFT = 30 * 60000, SVC_KEEP = 16, SVC_BYTES = 100000, SVC_OVER = 220;
+    var SVC_FIELDS = ['id', 'title', 'name', 'original_title', 'original_name', 'poster_path', 'backdrop_path', 'release_date', 'first_air_date',
+        'vote_average', 'genre_ids', 'media_type', 'original_language', 'origin_country', 'source'];
+    function svcSlim(c) {
+        var o = {}, i, k;
+        for (i = 0; i < SVC_FIELDS.length; i++) { k = SVC_FIELDS[i]; if (c[k] !== undefined && c[k] !== null && c[k] !== '') o[k] = c[k]; }
+        if (c.overview) o.overview = String(c.overview).slice(0, SVC_OVER);
+        return o;
+    }
+    function svcStoreAll() {
+        if (S.svcStore) return S.svcStore;
+        var o = null;
+        try { o = JSON.parse(lsGet(SVC_STORE) || 'null'); } catch (e) { o = null; }
+        return (S.svcStore = o && typeof o === 'object' && !isArr(o) ? o : {});
+    }
+    /** Ряд из памяти между запусками: { r: карточки, old: пора обновить } или null (нет, просрочен, часы ушли назад). */
+    function svcStoreGet(path, now) {
+        var e = svcStoreAll()[path], age;
+        if (!e || !isArr(e.r) || !e.r.length) return null;
+        age = (now || Date.now()) - (+e.t || 0);
+        if (age < 0 || age > SVC_TTL) return null;
+        return { r: e.r, old: age > SVC_SOFT };
+    }
+    /** Что останется в хранилище: без просроченных, не больше SVC_KEEP рядов и SVC_BYTES знаков (свежие — первыми). Строка JSON. */
+    function svcStorePack(all, now) {
+        var keys = Object.keys(all).filter(function (k) { var a = now - (+all[k].t || 0); return a >= 0 && a <= SVC_TTL && isArr(all[k].r); })
+            .sort(function (a, b) { return (+all[b].t || 0) - (+all[a].t || 0); }).slice(0, SVC_KEEP), out, s, i;
+        for (;;) {
+            out = {};
+            for (i = 0; i < keys.length; i++) out[keys[i]] = all[keys[i]];
+            s = JSON.stringify(out);
+            if (s.length <= SVC_BYTES || !keys.length) break;
+            keys.pop();
+        }
+        for (var k in all) if (all.hasOwnProperty(k) && !out.hasOwnProperty(k)) delete all[k];
+        return s;
+    }
+    function svcStorePut(path, cards, now) {
+        var all = svcStoreAll(), r = [];
+        for (var i = 0; i < cards.length && i < 20; i++) r.push(svcSlim(cards[i]));
+        all[path] = { t: now || Date.now(), r: r };
+        clearTimeout(S.svcStoreT);
+        S.svcStoreT = setTimeout(svcStoreSave, 1000);
+    }
+    function svcStoreSave() {
+        clearTimeout(S.svcStoreT);
+        S.svcStoreT = 0;
+        if (!S.svcStore) return;
+        try { window.localStorage.setItem(SVC_STORE, svcStorePack(S.svcStore, Date.now())); }
+        catch (e) { try { window.localStorage.removeItem(SVC_STORE); } catch (x) {} }      // места нет — без памяти между запусками
+    }
+    function svcMemPut(path, out) {
+        var mem = S.svcCache || (S.svcCache = {});
+        mem[path] = out;
+        var keys = Object.keys(mem);                              // не больше SVC_MEM рядов в памяти: старые — вон
+        for (var d = 0; d < keys.length - SVC_MEM; d++) delete mem[keys[d]];
+    }
+    /** Ряд сервиса: из памяти запуска, из памяти между запусками (свежий — сразу; постарше — сразу и обновить из сети) или
+     *  TMDB. cb — ровно один раз, копии карточек (ядро пишет в них params); cb может не быть (загрузка заранее).
+     *  pre — запрос «заранее» (его можно отменить: svcFlyDrop). Ответ — путь запроса. */
+    function svcRow(s, kind, row, cb, pre) {
         var path = svcPath(s, kind, row), mem = S.svcCache || (S.svcCache = {}), done = false;
         var give = function (r) {
             if (done) return;
             done = true;
+            if (!cb) return;
             var out = [];
             for (var i = 0; i < r.length && (row !== 'top' || out.length < 10); i++) { var c = {}; for (var k in r[i]) if (r[i].hasOwnProperty(k)) c[k] = r[i][k]; out.push(c); }
             cb(out);
         };
-        if (mem[path]) return give(mem[path]);
-        var L = Lampa;
-        if (!L.TMDB || !fn(L.TMDB, 'api') || !fn(L.TMDB, 'key') || typeof L.Reguest !== 'function') return give([]);
-        var late = setTimeout(function () { late = 0; give([]); }, NET_MS + 1500), give0 = give;
-        give = function (r) { if (late) { clearTimeout(late); late = 0; } give0(r); };   // ответ пришёл — запасной срок не нужен
+        if (mem[path]) { give(mem[path]); return path; }
+        var st = null;
+        try { st = svcStoreGet(path); } catch (e) { st = null; }
+        if (st) {
+            svcMemPut(path, st.r);
+            give(st.r);
+            var fresh = S.svcFresh || (S.svcFresh = {});
+            if (st.old && !fresh[path]) { fresh[path] = 1; svcFetch(s, kind, path, null, false); }   // показали старое — обновляем тихо
+            return path;
+        }
+        svcFetch(s, kind, path, give, pre);
+        return path;
+    }
+    /** Запрос ряда. Тот же ряд уже в пути (грузится заранее) — второй запрос не шлём, ждём тот же ответ. */
+    function svcFetch(s, kind, path, give, pre) {
+        var fly = S.svcFly || (S.svcFly = {}), f = fly[path], L = Lampa;
+        if (f) { if (give) f.cbs.push(give); if (!pre) f.pre = false; return; }
+        if (!L.TMDB || !fn(L.TMDB, 'api') || !fn(L.TMDB, 'key') || typeof L.Reguest !== 'function') { if (give) give([]); return; }
+        f = fly[path] = { cbs: give ? [give] : [], pre: !!pre, net: null, late: 0 };
+        var end = function (r) {
+            if (fly[path] !== f) return;                           // отменён (svcFlyDrop) — ответ не нужен
+            delete fly[path];
+            clearTimeout(f.late);
+            var c = f.cbs;
+            f.cbs = [];
+            for (var i = 0; i < c.length; i++) { try { c[i](r); } catch (e) { log('сервис', e && e.message); } }
+        };
+        f.late = setTimeout(function () { end([]); }, NET_MS + 1500);
         try {
-            var net = new L.Reguest();
+            var net = f.net = new L.Reguest();
             if (fn(net, 'timeout')) net.timeout(NET_MS);
             net.silent(L.TMDB.api(path + '&api_key=' + L.TMDB.key() + '&language=ru'), function (j) {
+                if (fly[path] !== f) return;
                 var out = [], have = {}, B = S2(), res = j && isArr(j.results) ? j.results : [];
                 for (var i = 0; i < res.length; i++) {
                     var x = res[i];
@@ -399,13 +517,104 @@
                     out.push(c);
                 }
                 if (out.length) {                                 // пустой ответ не запоминаем — в следующий раз спросим снова
-                    mem[path] = out;
-                    var keys = Object.keys(mem);                  // не больше SVC_MEM рядов в памяти: старые — вон
-                    for (var d = 0; d < keys.length - SVC_MEM; d++) delete mem[keys[d]];
+                    svcMemPut(path, out);
+                    try { svcStorePut(path, out); } catch (e) {}
                 }
-                give(out);
-            }, function () { give([]); });
-        } catch (e) { log('сервис', e && e.message); give([]); }
+                end(out);
+            }, function () { end([]); });
+        } catch (e) { log('сервис', e && e.message); end([]); }
+    }
+    /** Отменить запрос «заранее», если его никто больше не ждёт. У запросов ядра (Lampa.Reguest) настоящей отмены нет:
+     *  clear() только забывает обработчики — ответ не разбираем и не храним. */
+    function svcFlyDrop(path) {
+        var fly = S.svcFly, f = fly && fly[path];
+        if (!f || !f.pre) return false;
+        delete fly[path];
+        clearTimeout(f.late);
+        f.cbs = [];
+        try { if (f.net && fn(f.net, 'clear')) f.net.clear(); } catch (e) {}
+        return true;
+    }
+
+    /* ---------- загрузка заранее и кадр афиши (задача 21) ----------
+     *  Фокус простоял на вкладке SVC_PRE мс (и кнопка пульта не зажата) — грузим её ряды и ОДИН кадр афиши; фокус ушёл —
+     *  запросы забываем (svcFlyDrop), загрузку картинки обрываем (src = ''). Больше одного кадра заранее не держим.
+     *  «Плавный режим» и «без анимации» — только ряды (первые два), без картинки. Не понадобилось за SVC_PRE_KEEP — освобождаем.
+     *  Кадр считается готовым после img.decode() (Chrome 64+; раньше — onload и следующий кадр): слой афиши получает уже
+     *  декодированную картинку и проявляется без рывка. */
+    var SVC_PRE = 150, SVC_PRE_KEEP = 10000;
+    // key — вкладка; hero — что показать в афише (about) или null; done — ряд афиши известен; img / url — её кадр; ready — кадр декодирован;
+    // hold — на вкладку уже переходим; on — кого позвать, когда что-то из этого изменилось (svcGoStep)
+    var P = { key: '', paths: [], img: null, url: '', hero: null, done: false, ready: false, hold: false, t: 0, on: null };
+    /** Что грузить заранее: 'none' | 'data' (только ряды) | 'all' (ряды и кадр афиши). */
+    function prePlan(st) {
+        if (!st || st.rep || st.on || st.mine || st.dead) return 'none';
+        return st.lite || st.noAnim ? 'data' : 'all';
+    }
+    function preKey(tab, kind) { var s = tab === 'all' ? null : svcById(tab); return s ? s.id + '|' + svcKindOf(s, kind) : tab === 'all' ? 'all' : ''; }
+    /** Картинка готова к показу: cb(true) после декодирования (или загрузки), cb(false) — не загрузилась. Ровно один раз. */
+    function heroLoad(im, url, cb) {
+        var done = false, fin = function (ok) { if (done) return; done = true; im.onload = im.onerror = null; if (ok) im.bsReady = true; cb(ok); };
+        if (im.bsReady) return fin(true);
+        var plain = function () { im.onload = function () { frame(function () { fin(true); }); }; };
+        im.onerror = function () { fin(false); };
+        plain();
+        if (im.bsUrl !== url) { im.bsUrl = url; im.src = url; }
+        if (!fn(im, 'decode')) return;
+        try {
+            var p = im.decode();
+            if (!p || !fn(p, 'then')) return;
+            im.onload = null;
+            p.then(function () { fin(true); }, function () {
+                // decode() отказал: загрузку оборвали (src = '') — тогда нас уже не ждут; иначе картинка могла загрузиться
+                if (im.complete && im.naturalWidth > 0) fin(true); else if (im.bsUrl === url && !im.complete) plain(); else fin(false);
+            });
+        } catch (e) { plain(); }
+    }
+    function heroFree(im) { if (!im) return; im.onload = im.onerror = null; im.bsReady = false; im.bsUrl = ''; try { im.src = ''; } catch (e) {} }
+    function svcPre(tab, kind, mode) {
+        var s = tab === 'all' ? null : svcById(tab), k = s ? svcKindOf(s, kind) : '', key = preKey(tab, kind);
+        if (!key || mode === 'none' || P.key === key) return;
+        svcPreDrop(true);
+        P.key = key;
+        P.t = setTimeout(function () { if (P.key === key) svcPreDrop(true); }, SVC_PRE_KEEP);
+        var tell = function () { if (P.key === key && P.on) { try { P.on(); } catch (e) { log('заранее', e && e.message); } } };
+        var hero = function (r) {
+            if (P.key !== key || P.done) return;
+            var a = null;
+            for (var i = 0; i < r.length && !a; i++) if (r[i] && r[i].backdrop_path) a = about(r[i]);
+            P.done = true;
+            P.hero = a;
+            if (a && a.img && mode === 'all' && typeof Image !== 'undefined') {
+                var im = new Image();
+                P.img = im;
+                P.url = a.img;
+                heroLoad(im, a.img, function (ok) {
+                    if (P.img !== im) return;
+                    if (ok) P.ready = true; else { heroFree(im); P.img = null; P.url = ''; }
+                    tell();
+                });
+            }
+            tell();
+        };
+        if (!s) { top10('movie', hero); return; }                    // «Всё»: ряды грузит ядро, заранее — только афиша
+        var rows = svcRowsOf(s), n = mode === 'all' ? rows.length : Math.min(2, rows.length);
+        for (var i = 0; i < n; i++) P.paths.push(svcRow(s, k, rows[i], i ? null : hero, true));
+    }
+    /** Забыть загруженное заранее. force — даже если на эту вкладку уже переходим (P.hold). */
+    function svcPreDrop(force) {
+        if (!P.key || (P.hold && !force)) return;
+        for (var i = 0; i < P.paths.length; i++) svcFlyDrop(P.paths[i]);
+        heroFree(P.img);
+        clearTimeout(P.t);
+        P.key = ''; P.paths = []; P.img = null; P.url = ''; P.hero = null; P.done = P.ready = P.hold = false; P.t = 0; P.on = null;
+    }
+    /** Афише нужен кадр url: загруженный заранее — отдаём (он больше не «заранее»); иначе null. */
+    function preTake(url) {
+        if (!P.img || P.url !== url) return null;
+        var im = P.img;
+        P.img = null;
+        return im;
     }
     /** Источник Api ядра для вкладки сервиса: params.bs_svc, params.bs_svc_kind ('tv' | 'movie'). */
     function svcSource() {
@@ -432,8 +641,10 @@
         };
     }
     /** Плитка-название ряда (не карточка фильма): ОК — act. */
+    /* Плитка — не фильм и не сериал: только title (без name / first_air_date). С name её принимали за сериал чужие плагины
+     * (значок «следующая серия»: запрос TMDB tv/-1 на каждую плитку — ~15 ответов 404 при запуске, тестер 2.4.22). */
     function svcTileItem(id, name, act, bg) {
-        return { id: -1, bs_svc_tile: id, bs_tile_bg: bg || '', title: name, name: name, params: { style: { name: 'wide' }, emit: { onlyEnter: act, onlyLong: function () {} } } };
+        return { id: -1, bs_svc_tile: id, bs_tile_bg: bg || '', bs_tile_name: name, title: name, params: { style: { name: 'wide' }, emit: { onlyEnter: act, onlyLong: function () {} } } };
     }
     /** Ряд «Фильтры и поиск» вкладки «Турецкие сериалы»: экраны bsturk.js (сетка с фильтрами, весь раздел) и поиск «Стрима»
      *  на вкладке «Турецкие» (bs_tab: 'tr'). Нет bsturk.js — ряда нет. */
@@ -455,20 +666,339 @@
         out.push(tile('+', '＋ Добавить', function () { svcPick(); }));
         return { title: 'Ваши сервисы', results: out, bs_mark: 'svc' };
     }
-    /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку. */
+    /** Строка вкладок «Всё · сервисы · ＋ Мои сервисы» и под ней «Сериалы · Фильмы» (у сервиса с двумя видами). Одна разметка
+     *  для главной (mk делает вкладку с пультом) и для заготовки новой вкладки (tabGhostMake: те же блоки без пульта). */
+    function tabsBar(curTab, svc, svcKind, mk) {
+        // обе капсулы — в одной ленте (.bs-tabs__in): 7+ сервисов не помещаются — лента едет за фокусом (tabsScroll), строка
+        // одна, капсула «Сериалы · Фильмы» не переносится на вторую (тестер 2.4.22)
+        var bar = div('bs-tabs'), box = div('bs-tabs__in', bar), row = div('bs-tabs__row', box);
+        tabsShift(box, S.tabsX || 0);                               // с того же места, что прежняя строка (новая главная, заготовка)
+        mk(row, 'tab:all', 'Всё', curTab === 'all');
+        svcMine().forEach(function (id) { var s = svcById(id); mk(row, 'tab:' + id, s.tab || s.name, curTab === id); });
+        mk(row, 'tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
+        if (svc && svcKinds(svc).length > 1) {
+            var sub = div('bs-tabs__sub', box);
+            svcKinds(svc).forEach(function (k) {
+                var t = mk(sub, 'sub:' + k, k === 'tv' ? 'Сериалы' : 'Фильмы', k === svcKind, 'bs-tab--sub');
+                if (k === svcKind) t.style.borderColor = svc.color;
+            });
+        }
+        return bar;
+    }
+    function tabsShift(box, x) {
+        var v = x ? 'translate3d(' + (-x) + 'px,0,0)' : '';
+        box.style.webkitTransform = v;
+        box.style.transform = v;
+    }
+    /** Строка вкладок шире своего места (7+ сервисов; место кончается у границы безопасной зоны справа — CSS .bs-tabs):
+     *  ленту сдвигаем (только transform) так, чтобы вкладка el была видна целиком и с полем до края. Сдвиг помним (S.tabsX):
+     *  строка новой главной и заготовки встаёт туда же — без скачка. Всё влезает — сдвига нет.
+     *  Размеры (offsetWidth и т. п.) заставляют браузер считать раскладку всей главной прямо в нажатии, а зовут нас на каждый
+     *  фокус вкладки и афиши. Поэтому у строки, которая влезает с запасом (обычный случай: до 6 сервисов), меряем один раз
+     *  и помним это на ней самой (bar.bsFit — ширина окна при замере; новая главная — новая строка — новый замер). */
+    function tabsScroll(bar, el) {
+        var box = bar && bar.firstChild;
+        if (!box || !el || !box.style || typeof el.offsetLeft !== 'number') return;
+        if (bar.bsFit && bar.bsFit === window.innerWidth && !S.tabsX) return;
+        var vw = bar.clientWidth || 0, full = box.offsetWidth || 0;
+        if (vw <= 0) return;                                        // строка не видна (экран не построен) — потом
+        bar.bsFit = full <= vw * 0.9 ? window.innerWidth : 0;      // запас 10 %: вкладка в фокусе крупнее, шрифт мог догрузиться
+        var x = S.tabsX || 0, pad = Math.round(vw * 0.04), l = el.offsetLeft, r = l + el.offsetWidth;
+        if (l - x < pad) x = l - pad;
+        if (r - x > vw - pad) x = r - vw + pad;
+        x = Math.max(0, Math.min(x, full - vw + pad));             // у последней вкладки — то же поле (растёт в фокусе)
+        S.tabsX = x;
+        tabsShift(box, x);
+    }
+    /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку.
+     *  Перестройка главной в ядре — сотни мс работы (процессор ×6: 0,5–1,2 с), всё это время экран не обновляется. Поэтому
+     *  по шагам (svcGoStep), от самого заметного к тяжёлому:
+     *   0) в нажатии — ничего, кроме записи «куда» (нажатие укладывается в 16 мс);
+     *   1) ближайший кадр — запросы рядов и кадра афиши новой вкладки (если не загружены заранее) и заготовка новой вкладки
+     *      поверх экрана: вкладки уже с новой выбранной, пустые места текста и рядов;
+     *   2) кадр афиши новой вкладки декодирован — проявляется в заготовке за 250 мс (переход идёт у видеокарты и не
+     *      останавливается, пока ядро строит главную). Ждём ряд афиши не дольше GO_DATA мс, кадр — не дольше GO_IMG мс;
+     *      «Плавный режим» и «без анимации» — не ждём, кадра заранее нет;
+     *   3) перестройка главной; когда новая готова — заготовку убираем сразу (tabGhostDrop). */
+    var GO_DATA = 500, GO_IMG = 350;
     function svcGo(tab, kind, focusKey) {
         var a = null;
         try { a = Lampa.Activity.active(); } catch (e) {}
         if (!a || a.component !== 'main' || a.source === NP) return;
         var s = tab === 'all' ? null : svcById(tab), cur = a.source === SVC_SRC ? a.bs_svc : 'all';
         if (tab !== 'all' && !s) return;
-        lsSet(SVC_TAB, tab);
-        if (cur === tab && (!s || svcKindOf(s, kind) === svcKindOf(s, a.bs_svc_kind))) return;
-        S.tabsFocus = focusKey || '';
-        var home = a.source === SVC_SRC ? a.bs_home_src || '' : a.source || '';
+        if (cur === tab && (!s || svcKindOf(s, kind) === svcKindOf(s, a.bs_svc_kind))) {
+            lsSet(SVC_TAB, tab);
+            if (G.go) tabGhostDrop(true);                           // передумали: назначенную смену вкладки отменяем
+            return;
+        }
+        var home = a.source === SVC_SRC ? a.bs_home_src || '' : a.source || '', k = s ? svcKindOf(s, kind) : '', again = !!G.go;
         if (!home) { try { home = Lampa.Storage.field('source') || 'tmdb'; } catch (e) { home = 'tmdb'; } }
-        Lampa.Activity.replace(s ? { source: SVC_SRC, bs_svc: s.id, bs_svc_kind: svcKindOf(s, kind), bs_home_src: home, bs_all: false, bs_svc_auto: 0 } :
-            { source: home, bs_svc: '', bs_svc_kind: '', bs_all: true });
+        G.go = { a: a, tab: tab, kind: k, s: s, key: focusKey || '', pk: preKey(tab, kind), at: Date.now(), dataAt: 0, step: 0, wait: false, shown: false, art: 0,
+            o: s ? { source: SVC_SRC, bs_svc: s.id, bs_svc_kind: k, bs_home_src: home, bs_all: false, bs_svc_auto: 0 } : { source: home, bs_svc: '', bs_svc_kind: '', bs_all: true } };
+        clearTimeout(G.goT);
+        if (again) { G.goT = setTimeout(svcGoStep, 0); return; }     // смена уже идёт — с начала, на последнюю выбранную вкладку
+        frame(svcGoStep);
+        G.goT = setTimeout(svcGoStep, 150);                         // кадров нет (вкладка браузера в фоне) — по таймеру
+    }
+    function svcGoStep() {
+        var g = G.go, a = null, now = Date.now();
+        if (!g) return;
+        var later = function (ms) { clearTimeout(G.goT); G.goT = setTimeout(svcGoStep, ms); };
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        if (a !== g.a || !S.on) return tabGhostDrop(true);         // экран уже другой (Назад, пункт меню) — ничего не меняем
+        if (g.step === 0) {                                        // кадр: заготовка новой вкладки
+            g.step = 1;
+            var mode = prePlan({ lite: $('body').hasClass('bs-stream-lite'), noAnim: noAnim() });
+            g.wait = mode === 'all';
+            try {                                                  // запросы рядов и кадра — до постройки заготовки: идут, пока она строится
+                if (P.key !== g.pk) svcPre(g.tab, g.kind, mode);   // для другой вкладки загруженное заранее — забыть (внутри svcPre)
+                if (P.key === g.pk) P.hold = true;
+            } catch (e) { log('заранее', e && e.message); }
+            try { tabGhostShow(tabGhostMake(g.s, g.kind)); } catch (e) { log('вкладка', e && e.message); }
+            return later(0);
+        }
+        if (g.step === 1) {                                        // после кадра: ждём ряды и кадр афиши новой вкладки
+            g.step = 2;
+            if (P.key === g.pk) P.on = svcGoStep;
+        }
+        if (g.step === 2 && P.key === g.pk) {
+            try {
+                if (P.done && !g.dataAt) g.dataAt = now;
+                if (P.ready && !g.shown) { g.shown = true; tabGhostArt(P.url); }
+            } catch (e) { log('вкладка', e && e.message); }
+            if (g.wait) {
+                var left = !P.done ? GO_DATA - (now - g.at) : P.img && !P.ready ? GO_IMG - (now - g.dataAt) : 0;
+                if (left > 0) return later(left);                  // придёт раньше — позовёт P.on
+                if (g.art === 1) return;                           // ждём кадр с новой афишей
+                if (g.shown && !g.art) {                           // кадр афиши поставлен — дать ему кадр экрана, потом строить
+                    g.art = 1;
+                    var go = function () { if (G.go === g && g.art === 1) { g.art = 2; svcGoStep(); } };
+                    frame(function () { setTimeout(go, 0); });
+                    clearTimeout(G.goT);
+                    G.goT = setTimeout(go, 120);
+                    return;
+                }
+            }
+        }
+        clearTimeout(G.goT);
+        G.go = null;
+        if (P.on === svcGoStep) P.on = null;
+        lsSet(SVC_TAB, g.tab);
+        // фокус пока шёл дальше по вкладкам (смену назначили, а человек нажал ещё «вправо») — новая главная ставит его туда,
+        // где он сейчас, а не на назначенную вкладку: нажатие не теряется (тестер 2.4.22), остановка фокуса сменит вкладку дальше
+        S.tabsFocus = g.key && S.tabNow ? S.tabNow : g.key;
+        try { Lampa.Activity.replace(g.o); } catch (e) { log('вкладка', e && e.message); tabGhostDrop(true); return; }
+        tabGhostWatch();
+    }
+    /* Смена вкладки без пустого экрана и без «застывшего» прежнего (задача 21, владелец 2026-12-04: «старое висит 1–2 с, потом
+     * резкая смена, кадр афиши приходит уже после»). Activity.replace строит главную заново; на это время поверх экрана —
+     * заготовка новой вкладки (#bs-tab-ghost, один слой): строка вкладок уже с новой выбранной и на своём месте, кнопки афиши,
+     * вместо названия, описания и рядов — пустые места (плашки и рамки карточек), под ними — прежний кадр афиши (через
+     * 0,3 с ожидания он притухает: видно, что идёт загрузка). Прежних названия, описания и карточек под новой вкладкой нет.
+     * Новая главная готова — есть карточки и её кадр афиши уже декодирован и стоит целиком (или прошло TAB_GHOST_ART мс) —
+     * заготовку убираем сразу, без растворения: новая главная под ней стоит на своём месте (tabGhostCalm — без «въезда» ядра),
+     * кадр афиши тот же, что в заготовке. Текста афиши и кнопок в заготовке нет (у настоящей афиши вместо названия бывает
+     * логотип, строк описания разное число — совпасть до пикселя нельзя): текст новой главной проявляется за TAB_GHOST_IN мс
+     * на месте плашек. Двух слоёв текста или вкладок со сдвигом нет ни в одном кадре. Слой — из DOM,
+     * его картинки отпускаем. Страховка — TAB_GHOST_MAX мс и любое нажатие пульта. Заготовка не ловит ни пульт, ни мышь.
+     * Без setInterval: цепочка setTimeout. */
+    var TAB_GHOST_ID = 'bs-tab-ghost', TAB_GHOST_MAX = 3000, TAB_GHOST_ART = 1500, TAB_GHOST_TICK = 50, TAB_GHOST_IN = 200;
+    var G = { el: null, t: 0, since: 0, key: null, go: null, goT: 0, live: false, act: null };
+    function tabGhostOn() { return !!G.el; }
+    /** Пустое место текста (плашка) шириной w. */
+    function skBar(box, cls, w) { var b = div('bs-gh__bar ' + cls, box); b.style.width = w; return b; }
+    /** Ряд пустых карточек: top — постеры «Топ-10» (с местом под номер), иначе кадры 16:9. */
+    function skRow(box, top) {
+        var line = div('items-line', box), head = div('items-line__head', line), body, i, c;
+        skBar(head, 'bs-gh__bar--title', '16em');
+        body = div('bs-gh__cards', div('items-line__body', line));
+        for (i = 0; i < (top ? 6 : 5); i++) { c = div('card bs-gh__card' + (top ? ' bs-st-card' : ' card--wide'), body); div('card__view', c); }
+    }
+    function tabGhostFill(sh, s, kind) {
+        var panel = div('bs-sh__panel bs-sh--bill', sh), info, btns, b, sc, fk = G.go ? G.go.key : '';
+        var bar = tabsBar(s ? s.id : 'all', s, kind, function (box, key, text, on, cls) {
+            // вкладка с фокусом пульта — и в заготовке в фокусе (белая и крупнее): иначе при снятии заготовки она «прыгает»
+            var t = div('bs-tab' + (on ? ' bs-tab--on' : '') + (cls ? ' ' + cls : '') + (fk && key === fk ? ' focus' : ''), box, text);
+            t.setAttribute('data-tab', key);
+            return t;
+        });
+        panel.appendChild(bar);
+        info = div('bs-sh__info', panel);
+        skBar(div('bs-sh__logo', info), 'bs-gh__bar--name', '62%');
+        skBar(div('bs-sh__meta', info), 'bs-gh__bar--line', '48%');
+        b = div('bs-sh__descr bs-gh__sk', info);
+        skBar(b, 'bs-gh__bar--line', '100%');
+        skBar(b, 'bs-gh__bar--line', '78%');
+        btns = div('bs-sh__btns', info);
+        div('bs-sh__btn bs-gh__btn', btns).style.width = '8.2em';   // кнопки — тоже пустые места: текста в заготовке нет вовсе
+        div('bs-sh__btn bs-gh__btn', btns).style.width = '9.2em';
+        sc = div('scroll bs-sc--bill', sh);
+        b = div('scroll__body', div('scroll__content', sc));
+        skRow(b, !!s && svcRowsOf(s)[0] === 'top');
+        skRow(b, false);
+    }
+    /** Значок «ТОП 10» и место в топе (афиша главной и заготовка вкладки). */
+    function heroBadge(badge, r) {
+        var top = div('bs-sh__top', badge, 'ТОП');
+        top.appendChild(document.createElement('br'));
+        top.appendChild(document.createTextNode('10'));
+        div('bs-sh__rank', badge, '№ ' + r.n + ' среди ' + (r.tv ? 'сериалов' : 'фильмов') + ' сегодня');
+    }
+    /** Плашка сервиса для строки сведений. */
+    function heroTag(svc) {
+        var t = document.createElement('span');
+        t.className = 'bs-sh__svc';
+        t.textContent = svc.tagName ? noCaps(svc.tagName) : svc.name;
+        t.style.backgroundColor = svcPill(svc);
+        t.style.borderColor = svc.color;
+        return t;
+    }
+    function heroMeta(meta, a, tag) {
+        if (tag) meta.appendChild(tag);                              // «Prime Video» · 72% рейтинг · 2022 · Сериал …
+        for (var i = 0; i < a.meta.length; i++) { var s = document.createElement('span'); s.className = a.meta[i].c || ''; s.textContent = a.meta[i].t; meta.appendChild(s); }
+    }
+    /** Кадр афиши новой вкладки декодирован — проявляется в заготовке поверх прежнего (анимация opacity — у видеокарты). */
+    function tabGhostArt(url) {
+        var el = G.el, g = el && el.querySelector ? el.querySelector('.bs-sh__ground') : null;
+        if (!g || !url) return;
+        var l = div('bs-sh__img bs-on bs-top bs-gh__new');
+        l.style.backgroundImage = 'url("' + url.replace(/"/g, '%22') + '")';
+        g.insertBefore(l, g.querySelector('.bs-sh__shade'));
+    }
+    function tabGhostMake(s, kind) {
+        var kindCls = 'bs-sh bs-gh bs-sh--' + (s ? 'svc' : 'home'), old, i;
+        if (G.el) {                                                // идём по вкладкам подряд — слой тот же, заготовка новая
+            var sh0 = G.el.firstChild;
+            old = sh0 ? sh0.childNodes : [];
+            for (i = old.length - 1; i >= 0; i--) if (!/(^|\s)bs-sh__ground(\s|$)/.test(old[i].className || '')) sh0.removeChild(old[i]);
+            old = sh0 && sh0.querySelectorAll ? sh0.querySelectorAll('.bs-gh__new') : [];       // кадр афиши прежней цели — убрать
+            for (i = old.length - 1; i >= 0; i--) { old[i].style.backgroundImage = 'none'; if (old[i].parentNode) old[i].parentNode.removeChild(old[i]); }
+            if (sh0) { sh0.className = kindCls; tabGhostFill(sh0, s, kind); }
+            return G.el;
+        }
+        var root = document.querySelector('.activity--active .bs-sh'), slides = root && root.parentNode, box, sh, g, og;
+        while (slides && !/(^|\s)activitys__slides(\s|$)/.test(slides.className || '')) slides = slides.parentNode;
+        if (!root || !slides || !fn(root, 'getBoundingClientRect')) return null;
+        var r = root.getBoundingClientRect(), p = slides.getBoundingClientRect();
+        box = document.createElement('div');
+        box.id = TAB_GHOST_ID;
+        box.style.cssText = 'position:absolute;z-index:5;overflow:hidden;pointer-events:none;left:' + Math.round(r.left - p.left) + 'px;top:' + Math.round(r.top - p.top) + 'px;width:' +
+            Math.round(r.width) + 'px;height:' + Math.round(Math.min(r.height, p.bottom - r.top)) + 'px';
+        sh = div(kindCls, box);
+        // прежний кадр афиши — копия трёх блоков фона (кадр — тот же адрес: браузер берёт его из памяти, без загрузки)
+        og = root.querySelector ? root.querySelector('.bs-sh__ground') : null;
+        g = og && fn(og, 'cloneNode') ? og.cloneNode(true) : div('bs-sh__ground');
+        // у главной и у вкладки сервиса кадр разной высоты (78% и 84%) — прежний кадр остаётся своей высоты, не прыгает
+        var oi = og && og.querySelector ? og.querySelector('.bs-sh__img') : null, oh = oi ? oi.offsetHeight : 0, gl = oh && g.children ? g.children : [];
+        for (i = 0; i < gl.length; i++) gl[i].style.height = oh + 'px';
+        sh.appendChild(g);
+        tabGhostFill(sh, s, kind);
+        box.bsHome = slides;
+        return box;
+    }
+    function tabGhostShow(box) {
+        if (!box) return;
+        if (!G.el) {
+            G.el = box;
+            G.live = false;
+            box.bsHome.appendChild(box);
+            box.bsHome = null;
+        }
+        if (G.live) return;                                         // перестройка уже идёт — срок считает tabGhostWatch
+        G.since = Date.now();
+        clearTimeout(G.t);
+        G.t = setTimeout(tabGhostTick, TAB_GHOST_MAX);              // перестройка не началась (svcGoStep) — всё равно уберём
+    }
+    /** Перестройка главной началась: следим, когда новая готова; прежний кадр под заготовкой притухает (класс bs-gh--wait). */
+    function tabGhostWatch() {
+        if (!G.el) return;
+        G.live = true;
+        G.since = Date.now();
+        $(G.el).addClass('bs-gh--wait');
+        try { var na = Lampa.Activity.active(), ne = na && na.activity && fn(na.activity, 'render') ? na.activity.render() : null; tabGhostCalm(ne && ne[0] ? ne[0] : ne); } catch (e) {}
+        if (!G.key) {
+            G.key = function () { tabGhostDrop(false); };
+            try { window.addEventListener('keydown', G.key, true); } catch (e) {}
+        }
+        clearTimeout(G.t);
+        G.t = setTimeout(tabGhostTick, TAB_GHOST_TICK);
+    }
+    /** Новая главная под заготовкой встаёт сразу на своё место: без «въезда снизу» ядра (animation-activity) и без
+     *  проявления экрана (.activity: opacity .3s). Иначе в момент снятия заготовки текст и вкладки видны дважды со сдвигом.
+     *  Анимацию тела экрана выключаем насовсем (вернуть — она начнётся заново), переход экрана возвращаем в tabGhostDrop. */
+    function tabGhostCalm(el) {
+        if (!el || !el.style || G.act === el) return;
+        G.act = el;
+        el.style.cssText += ';-webkit-transition:none;transition:none';
+        var b = el.querySelector ? el.querySelector('.activity__body') : null;
+        if (b && b.style) b.style.cssText += ';-webkit-animation:none;animation:none';
+    }
+    /** Экран новой главной стоит на месте и виден целиком (страховка, если tabGhostCalm не достал экран сразу). */
+    function tabGhostStill(act) {
+        if (typeof getComputedStyle !== 'function') return true;
+        try {
+            var b = act.querySelector('.activity__body'), cs = getComputedStyle(act), cb = b ? getComputedStyle(b) : null, tf = cb ? cb.transform || cb.webkitTransform || 'none' : 'none';
+            return !(parseFloat(cs.opacity) < 0.99) && (!cb || (!(parseFloat(cb.opacity) < 0.99) && (tf === 'none' || tf === 'matrix(1, 0, 0, 1, 0, 0)')));
+        } catch (e) { return true; }
+    }
+    /** Новая главная что-то показала (кадр афиши встал, ряды построены) — проверить готовность сейчас, не ждать таймера. */
+    function tabGhostPoke() {
+        if (!G.el || !G.live) return;
+        clearTimeout(G.t);
+        G.t = setTimeout(tabGhostTick, 0);
+    }
+    /** Новая главная нарисована? st: cards — есть карточки, art — кадр афиши встал, told — панель афиши уже не пустая
+     *  (текст карточки или «Не удалось загрузить»), loading — у экрана ещё крутилка ядра. Пустая или не загрузившаяся
+     *  вкладка сервиса карточек не получит никогда (ревью 2.4.22: снимок висел над ней все TAB_GHOST_MAX мс) — готова,
+     *  когда панель заполнена или крутилка ядра убрана. */
+    function ghostReady(st, ms) {
+        if (!st) return false;
+        if (st.cards) return ms >= TAB_GHOST_ART || !!st.art;
+        if (st.rows) return false;                                   // ряды уже строятся — карточки сейчас появятся
+        return !st.loading && (!!st.told || !st.home);
+    }
+    function tabGhostReady(ms) {
+        var act = document.querySelector('.activity--active'), n = act ? act.querySelector('.bs-sh') : null, info = n ? n.querySelector('.bs-sh__info') : null;
+        if (!act) return false;
+        tabGhostCalm(act);
+        return ghostReady({ home: !!n, cards: !!n && !!n.querySelector('.card'), rows: !!n && !!n.querySelector('.items-line'), art: !!n && !!n.querySelector('.bs-sh__img.bs-on'),
+            told: !!info && !/(^|\s)bs-sh__info--empty(\s|$)/.test(info.className || ''), loading: /(^|\s)activity--load(\s|$)/.test(act.className || '') }, ms) && (ms >= TAB_GHOST_MAX || tabGhostStill(act));
+    }
+    function tabGhostTick() {
+        var ms = Date.now() - G.since, ok = false;
+        if (!G.el) return;
+        if (!G.live) return tabGhostDrop(true);                     // перестройки так и не было
+        try { ok = tabGhostReady(ms); } catch (e) { ok = true; }
+        if (ok || ms >= TAB_GHOST_MAX) return tabGhostDrop(false);
+        G.t = setTimeout(tabGhostTick, TAB_GHOST_TICK);
+    }
+    /** Убрать заготовку — сразу, без растворения: новая главная под ней уже стоит на своём месте целиком, двух слоёв текста
+     *  на экране не бывает ни в одном кадре. Слой — из DOM, его картинки — отпустить, ссылки — обнулить.
+     *  now — отменить и назначенную смену вкладки. */
+    function tabGhostDrop(now) {
+        var el = G.el;
+        clearTimeout(G.t);
+        if (G.key) { try { window.removeEventListener('keydown', G.key, true); } catch (e) {} G.key = null; }
+        G.el = null;
+        G.live = false;
+        if (now) { clearTimeout(G.goT); G.go = null; }
+        if (!el) return;
+        var gone = function () {
+            if (!el) return;
+            var im = el.querySelectorAll ? el.querySelectorAll('.bs-sh__img') : [];
+            for (var i = 0; i < im.length; i++) im[i].style.backgroundImage = 'none';
+            if (el.parentNode) el.parentNode.removeChild(el);
+            el = null;
+        };
+        if (G.act) { try { G.act.style.transition = ''; G.act.style.webkitTransition = ''; } catch (e) {} G.act = null; }
+        gone();
+        if (now || noAnim() || $('body').hasClass('bs-stream-lite')) return;
+        // текст афиши новой главной проявляется на месте пустых плашек (только opacity); в заготовке текста не было — слой текста один
+        try {
+            var info = document.querySelector('.activity--active .bs-sh__info');
+            if (info) { $(info).addClass('bs-sh__info--in'); setTimeout(function () { $(info).removeClass('bs-sh__info--in'); }, TAB_GHOST_IN + 100); }
+        } catch (e) {}
     }
     /** Домашняя главная открывается, а запомнена вкладка сервиса — сразу её источник (без лишней загрузки «Всё»). */
     function svcStart(o) {

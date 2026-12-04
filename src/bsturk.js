@@ -82,8 +82,9 @@ var BSTurk = (function () {
         out.push({ t: '1990-е и раньше', y: 'old' });
         return out;
     }
-    /** Год из полосы → [с, по] для air_date — дат серий ('' — без границы): «год» — сериал ШЁЛ в этом году, а не только
-     *  начался (по first_air_date «2026 + Исторические» было пусто: идущие с прошлых лет терялись). */
+    /** Год из полосы → [с, по] ('' — без границы). Сетка с годом — две фазы (как в каталогах: год сериала — год начала):
+     *  1 — премьеры в этих границах (first_air_date), 2 — начатые раньше, но шедшие в них (air_date; без неё «2026 +
+     *  Исторические» было пусто: идущие с прошлых лет терялись). */
     function yearRange(y) {
         y = String(y || '');
         if (/^\d{4}$/.test(y)) return [y + '-01-01', y + '-12-31'];
@@ -91,16 +92,35 @@ var BSTurk = (function () {
         if (y === 'old') return ['', '1999-12-31'];
         return ['', ''];
     }
+    /** Сколько фаз у сетки: у года и «2000-х» две, у «1990-е и раньше» (начатых раньше нет) и без года одна. */
+    function phases(y) { return yearRange(y)[0] ? 2 : 1; }
+    /** После ответа страницы want (всего total): премьеры кончились — фаза 2 с первой страницы. st — { phase, page, pages }. */
+    function turn(st, want, total, y) {
+        var n = { phase: st.phase || 1, page: want, pages: total || 1 };
+        if (n.page >= n.pages && n.phase < phases(y)) { n.phase = 2; n.page = 0; n.pages = 1; }
+        return n;
+    }
+    /** Год на плитке фазы 2: «2006–2026» (премьера – год фильтра), чтобы совпадал с «Год: 2026»; десятилетие — «с 1998» (года конца в ответе discover нет). */
+    function span(first, y) {
+        var r = yearRange(y);
+        if (!first || !r[0] || first >= r[0].slice(0, 4)) return first;
+        return /^\d{4}$/.test(String(y)) ? first + '\u2013' + String(y) : '\u0441 ' + first;
+    }
     function yearName(y) { y = String(y || ''); return y === '2000s' ? '2000-е' : y === 'old' ? '1990-е и раньше' : /^\d{4}$/.test(y) ? y : ''; }
     function genreName(g) { for (var i = 0; i < GENRES.length; i++) if (GENRES[i][0] === +g) return GENRES[i][1]; return ''; }
 
     /** Запрос discover/tv: o — year ('2019', '2000s', 'old'), genre (id), status ('on' | 'ended'), sort ('pop' | 'new' | 'top'),
      *  from / to (first_air_date — премьера), airFrom / airTo (air_date — серии; год их заменяет), vc (минимум оценок; по умолчанию 5, у «По оценке»
-     *  50), page. Каждый параметр — один раз (повтор TMDB не прощает — «Invalid parameters»). day — сегодня. */
+     *  50), phase (с годом: 1 — премьеры года, 2 — начатые раньше, шедшие в этом году), page. Каждый параметр — один раз
+     *  (повтор TMDB не прощает — «Invalid parameters»). day — сегодня. */
     function query(o, day) {
         o = o || {};
         var p = [], sort = SORTS.hasOwnProperty(o.sort) ? o.sort : 'pop', r = yearRange(o.year), from = o.from || '', to = o.to || '',
-            hasYear = !!(r[0] || r[1]), airFrom = hasYear ? r[0] : o.airFrom, airTo = hasYear ? r[1] : o.airTo;
+            airFrom = o.airFrom, airTo = o.airTo;
+        if (r[0] || r[1]) {
+            if (o.phase === 2 && r[0]) { from = ''; to = addDays(r[0], -1); airFrom = r[0]; airTo = r[1]; }
+            else { from = r[0]; to = r[1]; airFrom = airTo = ''; }
+        }
         p.push('with_original_language=tr');
         if (o.genre && BAD.indexOf(+o.genre) < 0) p.push('with_genres=' + (+o.genre));
         p.push('without_genres=' + BAD.join(','));
@@ -322,6 +342,11 @@ var BSTurk = (function () {
     var CW = 13, CH = 7.3, CP = 13.9;                                   // кадр ряда: ширина, высота, шаг (em)
     var RH = 10.7, KH = 5.8;                                            // высота ряда кадров и ряда «По годам» (em) — без замеров на нажатие
     var GW = 8.4, GPX = 9.5, GPY = 18, GTOP = 0.6;                      // постер сетки: ширина, шаг по x и y (em)
+    /* «Стрим» (body.bs-stream, вид D): текст крупнее (≥ 1.3em — 28 px при 1920, 19 при 1280, правило 25), карточка в фокусе
+     * растёт на 1.1 и получает светлую рамку снаружи — шаг рядов и сетки больше, чтобы она не касалась соседей (зазор ≥ .5em,
+     * browser-smoke --turk-only). Вид выбирается при создании экрана (класс bs-tk--s); «Как в Lampa» — прежние размеры. */
+    var LAY = { c: { cp: CP, rh: RH, kh: KH, gpx: GPX, gpy: GPY, gtop: GTOP }, s: { cp: 14.8, rh: 11.6, kh: 7.2, gpx: 9.9, gpy: 20, gtop: 1.3 } };
+    function look() { try { return $('body').hasClass('bs-stream'); } catch (e) { return false; } }
 
     function div(cls, parent, text) {
         var d = document.createElement('div');
@@ -420,8 +445,8 @@ var BSTurk = (function () {
     /* ---------- экран раздела ---------- */
 
     function Screen(object) {
-        var self = this, dead = false, day = today(), owner = {};
-        var html = div('bs-tk layer--wheight'), bg = div('bs-tk__bg', html), shade = div('bs-tk__shade', html);
+        var self = this, dead = false, day = today(), owner = {}, sl = look(), Y = sl ? LAY.s : LAY.c;
+        var html = div('bs-tk layer--wheight' + (sl ? ' bs-tk--s' : '')), bg = div('bs-tk__bg', html), shade = div('bs-tk__shade', html);
         var panel = div('bs-tk__panel', html), kick = div('bs-tk__kick', panel, TITLE), name = div('bs-tk__name', panel, ' ');
         var metaEl = div('bs-tk__meta', panel), descr = div('bs-tk__descr', panel), btns = div('bs-tk__btns', panel);
         var list = div('bs-tk__list', html), lines = div('bs-tk__lines', list);
@@ -454,7 +479,7 @@ var BSTurk = (function () {
             div('bs-tk__lt', el, title);
             var rv = div('bs-tk__rv', el), track = div('bs-tk__track', rv);
             var o = { kind: kind || 'row', el: el, track: track, rv: rv, cells: {}, data: [], n: 0, idx: 0, asked: false, ready: false, empty: false, live: false, pic: false, shift: 0, sk: null };
-            if (kind !== 'chips') { o.sk = div('bs-tk__sk', track); for (var i = 0; i < 5; i++) div('bs-tk__card bs-tk__card--sk', o.sk).style.left = (i * CP) + 'em'; }
+            if (kind !== 'chips') { o.sk = div('bs-tk__sk', track); for (var i = 0; i < 5; i++) div('bs-tk__card bs-tk__card--sk', o.sk).style.left = (i * Y.cp) + 'em'; }
             o.at = L.length;
             L.push(o);
             return o;
@@ -485,7 +510,7 @@ var BSTurk = (function () {
                 var it = o.data[i], el;
                 if (it.all) { el = div('bs-tk__card bs-tk__all selector'); div('bs-tk__allt', el, 'Смотреть все'); }
                 else el = wideCard(it);
-                el.style.left = (i * CP) + 'em';
+                el.style.left = (i * Y.cp) + 'em';
                 el.setAttribute('data-l', String(o.at));
                 el.setAttribute('data-i', String(i));
                 (function (it) {
@@ -612,7 +637,7 @@ var BSTurk = (function () {
         function after() {
             var c = Math.max(cur, 1), seen = 0, i, o, back = 0, acc = 0, pull = rowsY().pull;
             // сколько видимых рядов (и «По годам» тоже) над фокусом попадает на экран, когда ряды подтянуты вниз
-            for (i = c - 1; i >= 1 && acc < pull - 0.05; i--) if (!L[i].empty) { acc += L[i].kind === 'chips' ? KH : RH; back++; }
+            for (i = c - 1; i >= 1 && acc < pull - 0.05; i--) if (!L[i].empty) { acc += L[i].kind === 'chips' ? Y.kh : Y.rh; back++; }
             for (i = 1; i < L.length; i++) {
                 o = L[i];
                 var d = i - c;
@@ -638,7 +663,7 @@ var BSTurk = (function () {
             var y = 0, t = 0, i, h;
             for (i = 1; i < L.length; i++) {
                 if (L[i].empty) continue;
-                h = L[i].kind === 'chips' ? KH : RH;
+                h = L[i].kind === 'chips' ? Y.kh : Y.rh;
                 if (i < cur) y += h;
                 t += h;
             }
@@ -657,7 +682,7 @@ var BSTurk = (function () {
                 move3d(o.track, (-o.shift) + 'em', '0');
                 return;
             }
-            o.shift = Math.max(0, Math.min(o.idx * CP, o.n * CP - (CP - CW) - viewEm + 1));
+            o.shift = Math.max(0, Math.min(o.idx * Y.cp, o.n * Y.cp - (Y.cp - CW) - viewEm + 1));
             move3d(o.track, (-o.shift) + 'em', '0');
         }
         /** Места полосок «По годам» в em (у них разная ширина) — один замер. */
@@ -785,11 +810,11 @@ var BSTurk = (function () {
     /* ---------- сетка: год, жанр, статус, сортировка; поиск ---------- */
 
     function Grid(object) {
-        var self = this, dead = false, day = today(), owner = {}, q = String(object.bs_q || ''), f = object.bs_f || loadFilter();
-        var html = div('bs-tk bs-tk--grid layer--wheight'), head = div('bs-tk__ghead', html);
+        var self = this, dead = false, day = today(), owner = {}, q = String(object.bs_q || ''), f = object.bs_f || loadFilter(), sl = look(), Y = sl ? LAY.s : LAY.c;
+        var html = div('bs-tk bs-tk--grid layer--wheight' + (sl ? ' bs-tk--s' : '')), head = div('bs-tk__ghead', html);
         var kick = div('bs-tk__kick', head, TITLE), title = div('bs-tk__gtitle', head), sub = div('bs-tk__gsub', head);
         var bar = div('bs-tk__fbar', html), wrap = div('bs-tk__gwrap', html), grid = div('bs-tk__grid', wrap), msg = div('bs-tk__msg', wrap);
-        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, dirty = true, gen = 0, away = false, added = [], stale = 0, own = false;
+        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, hEm = 0, dirty = true, gen = 0, away = false, added = [], stale = 0, own = false, phase = 1, from2 = -1;
         kick.setAttribute('aria-hidden', 'true');
 
         function chip(text, on, act) {
@@ -853,7 +878,7 @@ var BSTurk = (function () {
             owner = {};
             unAll(grid);
             grid.innerHTML = '';
-            data = []; cells = {}; seen = {}; page = 0; pages = 1; busy = false; idx = 0; added = []; stale = 0;
+            data = []; cells = {}; seen = {}; page = 0; pages = 1; busy = false; idx = 0; added = []; stale = 0; phase = 1; from2 = -1;
             move3d(grid, '0', '0');
             title.textContent = q ? 'Поиск: ' + q : f.title || filterTitle(f);
             sub.textContent = '';
@@ -882,13 +907,19 @@ var BSTurk = (function () {
             var o = {}, k;
             for (k in f) if (f.hasOwnProperty(k)) o[k] = f[k];
             o.page = want;
+            o.phase = phase;
             get(query(o, day), function (j) {
                 if (dead || g !== gen) return;
-                if (j) { page = want; pages = j.total_pages || 1; }
+                var ph = phase, n;
+                if (j) { n = turn({ phase: phase }, want, j.total_pages, f.year); phase = n.phase; page = n.page; pages = n.pages; }
                 var res = merge(j ? [j] : [], seen);
+                if (ph === 2 && from2 < 0 && res.length) from2 = data.length;   // отсюда — начатые раньше: год плитки диапазоном
+                // премьеры кончились пустой страницей — сразу шедшие в этом году (без «Ничего не нашлось» между ними)
+                if (ph !== phase && !res.length) { busy = false; more(); return; }
                 done(res, !j);
-                // вся страница — повторы или без обложек: следующая (иначе сетка решит, что конец)
-                if (j && !res.length && page < pages && page < 20) more();
+                // вся страница — повторы или без обложек: следующая (иначе сетка решит, что конец);
+                // премьер мало — сразу и шедшие в этом году (фокус может стоять на фильтрах, тогда сетка сама не попросит)
+                if (j && page < pages && ((!res.length && page < 20) || (ph !== phase && data.length < cols * 3))) more();
             }, owner, true);
         }
         function done(res, err) {
@@ -904,14 +935,17 @@ var BSTurk = (function () {
         /** Столбцов — сколько постеров помещается; рядов над фокусом — 1, если два ряда помещаются по высоте. */
         function measure() {
             var em = emPx(html), w = (wrap.offsetWidth || 1200) / em - 3.4, h = (wrap.offsetHeight || 600) / em;
-            cols = Math.max(3, Math.floor((w + (GPX - GW)) / GPX));
-            rowsUp = h >= GPY * 2 + GTOP ? 1 : 0;
+            cols = Math.max(3, Math.floor((w + (Y.gpx - GW)) / Y.gpx));
+            rowsUp = h >= Y.gpy * 2 + Y.gtop ? 1 : 0;
+            hEm = h;
         }
         function card(i) {
             var c = data[i], el = div('bs-tk__pcard selector'), th = div('bs-tk__pth', el), nm = c.name || c.original_name || '';
             div('bs-tk__ph', th, nm);
             div('bs-tk__pt', el, nm);
-            div('bs-tk__ps', el, [year(c), c.vote_average && c.vote_count >= 5 ? '★ ' + (+c.vote_average).toFixed(1) : ''].filter(Boolean).join(' · '));
+            // начатые раньше — «2006–2026» вместо года премьеры (год совпадает с фильтром); оценку не ставим: в «Стриме» не влезает
+            var rng = from2 >= 0 && i >= from2 ? span(year(c), f.year) : '';
+            div('bs-tk__ps', el, rng || [year(c), c.vote_average && c.vote_count >= 5 ? '★ ' + (+c.vote_average).toFixed(1) : ''].filter(Boolean).join(' · '));
             el.setAttribute('data-pic', img(c.poster_path, 'w300'));
             el.setAttribute('data-i', String(i));
             $(el).on('hover:enter', function () { openFull(c); }).on('hover:focus', onFocus);
@@ -933,12 +967,16 @@ var BSTurk = (function () {
                     added.push(cells[i]);
                 }
                 var el = cells[i], r = Math.floor(i / cols);
-                el.style.left = ((i % cols) * GPX) + 'em';
-                el.style.top = (GTOP + r * GPY) + 'em';
+                el.style.left = ((i % cols) * Y.gpx) + 'em';
+                el.style.top = (Y.gtop + r * Y.gpy) + 'em';
                 if (r >= row - 1 && r <= row + 2) setImg(el.firstChild, el.getAttribute('data-pic'), 'bs-tk__img');
                 else unCell(el);
             }
-            var shift = Math.max(0, row - rowsUp) * GPY;
+            var shift = Math.max(0, row - rowsUp) * Y.gpy;
+            // в конце списка — не дальше последнего ряда: он встаёт к низу окна, а не наверх с пустотой под ним
+            // (фокус при этом на экране: окно показывает ряды до последнего включительно)
+            var last = Math.floor((data.length - 1) / cols);
+            if (hEm > 0 && data.length) shift = Math.min(shift, Math.max(0, Y.gtop + (last + 1) * Y.gpy - hEm));
             move3d(grid, '0', (-shift) + 'em');
         }
         function collect(C) {
@@ -1109,7 +1147,94 @@ var BSTurk = (function () {
             '.bs-tk__pt{margin-top:.45em;font-size:1em;font-weight:700;line-height:1.2;height:2.4em;' + clamp(2) + '}',
             '.bs-tk__ps{font-size:.91em;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-tk__msg{position:absolute;left:2.4em;top:1.5em;right:2.4em;color:#BDBDBD;font-size:1.15em}'
-        ].join('\n');
+        ].concat(streamCss(tr, grad)).join('\n');
+    }
+    /** Вид «Стрима» (вид D, parts/bsstream/80-settings-css-export.js): фон — ночь, панели — сумерки / вечер, текст — экран /
+     *  туман; солнце — только полоса просмотра. Кнопки и полоски — «таблетки»: в фокусе белая заливка слоем ::before (проявляется
+     *  прозрачностью) и рост 1.1; выбранная полоска — вечер, жирный текст и черта снизу (без фокуса она не белая). Карточки и
+     *  постеры — скругление .7em, в фокусе рост 1.1 и светлая рамка снаружи слоем ::after с тёмным ободком, без свечения.
+     *  Текст — не меньше 1.3em (28,6 px при 1920, 19 при 1280: правило 25). Движутся только transform и opacity (.16 с);
+     *  слабый ТВ (bs-stream-lite) — без переходов. Всё — внутри .bs-tk--s: «Как в Lampa» не меняется. */
+    function streamCss(tr, grad) {
+        var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', SUN = '#FFB547';
+        var BTN = 'rgba(38,52,90,.8)', BTX = 'rgba(243,245,250,.8)', NA = function (a) { return 'rgba(11,19,38,' + a + ')'; };
+        var EASE = 'cubic-bezier(.2,.8,.2,1)', R = '.7em', PILL = '999px', X = '.bs-tk--s ', G = 'body .bs-tk--s.bs-tk--grid ', LITE = 'body.bs-stream-lite .bs-tk--s ';
+        var move = tr('transition', 'transform .16s ' + EASE), fade = tr('transition', 'opacity .16s ' + EASE);
+        var all = function (sel, sfx) { return sel.split(',').map(function (x) { return X + x + (sfx || ''); }).join(','); };
+        var lite = function (sel, sfx) { return sel.split(',').map(function (x) { return LITE + x + (sfx || ''); }).join(','); };
+        // «таблетка»: белая заливка — слой ::before, текст — ночь, рост scale
+        var fill = function (sel, scale) {
+            return [all(sel) + '{position:relative;z-index:0;' + move + '}',
+                all(sel, ':before') + '{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;background:' + SCR + ';opacity:0;' + fade + '}',
+                all(sel, '.focus') + '{color:' + NIGHT + ';box-shadow:none;' + tr('transform', 'scale(' + scale + ')') + '}',
+                all(sel, '.focus:before') + '{opacity:1}',
+                lite(sel) + ',' + lite(sel, ':before') + '{-webkit-transition:none;transition:none}'];
+        };
+        // карточка: светлая рамка .22em (4,8 px при 1920, 3,2 при 1280) снаружи и тёмный ободок .14em — слой ::after
+        var frame = function (sel) {
+            return [all(sel) + '{' + move + '}',
+                all(sel, ':after') + '{content:"";position:absolute;left:-.22em;top:-.22em;right:-.22em;bottom:-.22em;z-index:3;border:.22em solid ' + SCR + ';border-radius:.92em;' +
+                    'box-shadow:0 0 0 .14em ' + NA('.9') + ';pointer-events:none;opacity:0;' + fade + '}',
+                all(sel, '.focus:after') + '{opacity:1}',
+                lite(sel) + ',' + lite(sel, ':after') + '{-webkit-transition:none;transition:none}'];
+        };
+        return [
+            /* экран раздела: фон, афиша, сведения */
+            '.bs-tk.bs-tk--s{background:' + NIGHT + ';color:' + SCR + '}',
+            X + '.bs-tk__shade{' + grad('90deg', 'left', NIGHT + ' 0%,' + NA('.6') + ' 25%,' + NA(0) + ' 60%') + '}',
+            X + '.bs-tk__shade:after{' + grad('0deg', 'bottom', NIGHT + ' 0%,' + NA('.6') + ' 45%,' + NA(0) + ' 100%') + '}',
+            X + '.bs-tk__panel{width:40em;text-shadow:0 .06em .5em ' + NA('.6') + '}',
+            X + '.bs-tk__kick,' + X + '.bs-tk__ghead .bs-tk__kick{display:block;font-size:1.3em;font-weight:700;letter-spacing:.02em;text-transform:none;color:' + FOG + ';margin-bottom:.25em}',
+            X + '.bs-tk__name{font-size:3em;line-height:1.05}',
+            X + '.bs-tk__meta{margin-top:.5em;color:' + FOG + ';font-size:1.3em;font-weight:600}',
+            X + '.bs-tk__descr{margin-top:.45em;color:' + SCR + ';font-size:1.3em;line-height:1.4;min-height:2.8em}',
+            X + '.bs-tk__btns{margin-top:1.1em}',
+            X + '.bs-tk__btn{height:2.6em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-size:1.3em;text-shadow:none}',
+            X + '.bs-tk__btn:first-child{' + tr('transform-origin', '0 50%') + '}',
+            X + '.bs-tk__btn--main{background:' + BTN + ';color:' + SCR + ';font-weight:800}',
+            /* ряды */
+            X + '.bs-tk__line{height:' + LAY.s.rh + 'em}',
+            X + '.bs-tk__line--chips{height:' + LAY.s.kh + 'em}',
+            X + '.bs-tk__lt{padding-left:1.6em;font-size:1.5em;color:' + SCR + '}',
+            X + '.bs-tk__rv{padding:.9em 0 .9em 2.4em}',
+            X + '.bs-tk__card{border-radius:' + R + ';background:' + DUSK + '}',
+            X + '.bs-tk__card--sk{background:' + DUSK + '}',
+            // название — в подписи внизу кадра; заглушка с тем же названием сверху не нужна
+            X + '.bs-tk__th{' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
+            X + '.bs-tk__ph{display:none}',
+            X + '.bs-tk__cap{padding:1.8em .55em .4em;' + grad('0deg', 'bottom', NA('.94') + ' 0%,' + NA('.6') + ' 60%,' + NA(0) + ' 100%') + '}',
+            X + '.bs-tk__ct{font-size:1.3em;font-weight:700}',
+            X + '.bs-tk__cs{font-size:1.3em;color:' + FOG + '}',
+            X + '.bs-tk__badge{background:' + NA('.78') + ';color:' + SCR + ';font-size:1.3em}',
+            X + '.bs-tk__bar{left:0;right:0;bottom:0;height:.3em;border-radius:0;background:' + NA('.75') + '}',
+            X + '.bs-tk__bar>div{background:' + SUN + '}',
+            X + '.bs-tk__all,' + X + '.bs-tk__all.focus{background:' + EVE + '}',
+            X + '.bs-tk__allt,' + X + '.bs-tk__all.focus .bs-tk__allt{font-size:1.3em;color:' + SCR + '}',
+            X + '.bs-tk__card.focus{box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
+            /* полоски: годы, сортировка и фильтры сетки; выбранная — вечер, жирный текст и черта снизу */
+            X + '.bs-tk__chip{margin-right:1.4em;padding:.5em 1.1em;border-radius:' + PILL + ';background:' + DUSK + ';color:' + FOG + ';font-size:1.3em;font-weight:600}',
+            X + '.bs-tk__chip--all{background:' + BTN + ';color:' + SCR + ';font-weight:700}',
+            X + '.bs-tk__chip--on{background:' + EVE + ';color:' + SCR + ';font-weight:800}',
+            X + '.bs-tk__chip--on:after{content:"";position:absolute;left:30%;right:30%;bottom:.12em;height:.16em;border-radius:.08em;background:' + SCR + '}',
+            X + '.bs-tk__chip--on.focus:after{opacity:0}',
+            X + '.bs-tk__line--chips .bs-tk__chip:first-child,' + X + '.bs-tk__fbar .bs-tk__chip:first-child{' + tr('transform-origin', '0 50%') + '}',
+            /* сетка: заголовок — как у экранов «Стрима» («Фильмы»), в безопасной зоне сверху (G — сильнее прежних правил «Стрима»
+             * body.bs-stream .bs-tk--grid …) */
+            G + '.bs-tk__ghead{top:2.5em}',
+            X + '.bs-tk__gtitle{font-size:2.05em;color:' + SCR + '}',
+            X + '.bs-tk__gsub{margin-top:.2em;color:' + FOG + ';font-size:1.3em;min-height:1.25em}',
+            G + '.bs-tk__fbar{top:9.4em;left:1.6em;padding:.7em 0 .7em .8em}',
+            X + '.bs-tk__fsep{background:' + EVE + ';height:1.9em;margin:0 1.4em 0 .1em}',
+            G + '.bs-tk__gwrap{top:13.4em}',
+            X + '.bs-tk__pth{overflow:visible;border-radius:' + R + ';' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
+            X + '.bs-tk__pth .bs-tk__img{border-radius:inherit}',
+            X + '.bs-tk__pcard.focus{' + tr('transform', 'none') + '}',
+            X + '.bs-tk__pcard.focus .bs-tk__pth{box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
+            X + '.bs-tk__pcard.focus .bs-tk__pth:after{opacity:1}',
+            X + '.bs-tk__pt{margin-top:1.1em;font-size:1.3em;height:2.4em;color:' + SCR + '}',
+            X + '.bs-tk__ps{font-size:1.3em;color:' + FOG + '}',
+            X + '.bs-tk__msg{color:' + FOG + ';font-size:1.3em}'
+        ].concat(fill('.bs-tk__btn', 1.1), fill('.bs-tk__chip', 1.1), frame('.bs-tk__card'), frame('.bs-tk__pth'));
     }
     function addCss() {
         var old = document.getElementById(CSS_ID);
@@ -1145,7 +1270,7 @@ var BSTurk = (function () {
     }
 
     return { start: start, ready: ready, open: openSection, openGrid: openGrid, COMP: COMP, GRID: GRID,
-        _query: query, _rows: rowsFor, _yearChips: yearChips, _yearRange: yearRange, _keep: keep, _merge: merge, _isTurkish: isTurkish,
+        _query: query, _rows: rowsFor, _yearChips: yearChips, _yearRange: yearRange, _phases: phases, _turn: turn, _span: span, _keep: keep, _merge: merge, _isTurkish: isTurkish,
         _addDays: addDays, _get: get, _drop: drop, _cacheGet: cacheGet, _cachePut: cachePut, _filterTitle: filterTitle,
         _loadFilter: loadFilter, _saveFilter: saveFilter, _contCards: contCards, _css: css, _Screen: Screen, _Grid: Grid,
         _setNet: function (f) { net = f; }, _reset: function () { mem = {}; memN = 0; Q = []; running = 0; waiting = {}; },

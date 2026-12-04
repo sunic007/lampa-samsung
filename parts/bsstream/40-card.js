@@ -84,7 +84,7 @@
                 im.onload = function () {
                     if (!S.on || !logoBig(im) || titleEl.find('img').length) return;   // мелкий — текстом; ядро успело — его
                     if (t0.bsText === undefined) t0.bsText = t0.textContent;    // выключат «Стрим» — вернём название текстом
-                    t0.innerHTML = ''; titleEl.addClass('bs-sf__logo'); t0.appendChild(im);
+                    t0.innerHTML = ''; t0.appendChild(im); logoOn(t0);
                 };
                 im.src = url;
             });
@@ -95,7 +95,7 @@
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
         // выходили огромными, QA7)
         setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
-            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) oneLogo(titleEl[0]); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
+            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) oneLogo(titleEl[0]); if (titleEl[0] && titleEl.find('img:not(.bs-sf__logo-off)').length) logoOn(titleEl[0]); } } catch (x) {}   // мелкий спрятанный — не логотип
         }, 1500);
     }
     /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
@@ -119,7 +119,9 @@
                 // плитка в фокусе всегда видна: ряд сдвигается (только transform)
                 var vw = box.offsetWidth || 0, l = t.offsetLeft || 0, w = t.offsetWidth || 0;
                 if (vw) {
-                    if (l + w - shift > vw - 16) shift = l + w - vw + 16;
+                    // справа — запас под рост плитки (5 % ширины) и рамку с ободком: в конце ряда рамка не обрезается
+                    var pad = Math.ceil(w * 0.09) + 2;
+                    if (l + w - shift > vw - pad) shift = l + w - vw + pad;
                     if (l - shift < 0) shift = Math.max(0, l);
                     row.style.webkitTransform = row.style.transform = shift ? 'translateX(' + (-shift) + 'px)' : '';
                 }
@@ -208,10 +210,11 @@
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname').remove();
                 r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
-                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim').remove();
+                r.find('.bs-book').removeClass('bs-book bs-book-on');
+                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__under, .bs-sf__play').remove();
                 r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
-                r.find('.bs-sf').removeClass('bs-sf bs-sf--tv');
-                if (r.hasClass('bs-sf')) r.removeClass('bs-sf bs-sf--tv');
+                r.find('.bs-sf').removeClass('bs-sf bs-sf--tv bs-sf--play');
+                if (r.hasClass('bs-sf')) r.removeClass('bs-sf bs-sf--tv bs-sf--play');
             } catch (e) {}
         });
     }
@@ -240,19 +243,44 @@
         // тестер 2026-12-03: у фильма он ещё был кнопкой — сделали одинаково)
         var trailer = function () { press(body.find('.view--trailer').first()); };
         cont[0].bsTrailer = body.find('.view--trailer').length ? trailer : null;
+        // открыли с афиши кнопкой «Трейлер» (30-home trailerOpen) — сразу трейлер; нет его — скажем
+        var tf = S.trailerFor;
+        if (tf && m && tf.id === m.id && Date.now() - tf.at < 8000) {
+            S.trailerFor = null;
+            // за 300 мс могли уйти с карточки («Назад») — тогда трейлер не запускаем (ревью 2.4.22)
+            if (cont[0].bsTrailer) setTimeout(function () { try { if (cont.closest('.activity--active').length) trailer(); } catch (x) {} }, 300);
+            else try { Lampa.Noty.show(isTv(m) ? 'У этого сериала нет трейлера' : 'У этого фильма нет трейлера'); } catch (x) {}
+        }
         if (isTv(m)) step('карточка: серия', function () { seriesButtons(e, m, cont, add); });
+        // фильм — та же главная кнопка и строка источника, что у сериала (владелец 2026-12-04); нет bssources.js — как было
+        else if (window.BSSources && fn(BSSources, 'playOn')) step('карточка: фильм', function () { seriesButtons(e, m, cont, add); });
         if (isTv(m) && Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(C_EPS)) add('bs-sf-eps', 'Все серии', 'ceps', function () {
             Lampa.Activity.push({ url: '', title: m.name || m.title || 'Все серии', component: C_EPS, card: m, page: 1 });
         }, false, true);
         // «Подробнее», «Реакции», «Подписаться» — в меню «⋯» (владелец 2026-12-03: на карточке только «Избранное»,
         // «Нравится» и «⋯» — компактнее); пункты добавляет optionsMenu, когда ядро собирает меню
         cont[0].bsMore = function () { moreOpen(e, m); };
-        cont[0].bsSrc = isTv(m) ? function () { sourceOpen(e, m); } : null;
+        cont[0].bsSrc = cont.find('.bs-sf-play').length ? function () { sourceOpen(e, m); } : null;
         if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
-            var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); }, true);
+            var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); bookMark(cont[0]); }, true);
             if (like) mark(like);
         }
+        cont[0].bsMovie = m;
+        bookMark(cont[0]);
         function mark(b) { var on = false; try { on = !!Lampa.Favorite.check(m).like; } catch (x) {} b.toggleClass('bs-sf-btn--on', on); }
+    }
+    /** Значок закладки на карточке закрашен, только когда карточка в «Моём списке» (отметка 'book'). Ядро красит его при
+     *  любой отметке — и после «Нравится» закладка выглядела поставленной (тестер 2.4.22). Цвет — классом (CSS сильнее
+     *  атрибута fill, который ставит ядро). */
+    function bookMark(cont) {
+        var m = cont && cont.bsMovie, on = false;
+        if (!m) return;
+        try { on = !!Lampa.Favorite.check(m).book; } catch (x) {}
+        $(cont).find('.button--book').addClass('bs-book').toggleClass('bs-book-on', on);
+    }
+    /** Отметки поменялись (меню закладки ядра, другой экран) — значки открытых карточек заново. */
+    function bookMarks() {
+        try { $('.bs-sf .full-start-new__buttons').each(function () { bookMark(this); }); } catch (e) {}
     }
 
     /* ---------- сериал на карточке: «Смотреть 1 сезон, 1 серия» / «Продолжить N сезон, M серия» / «Следующая» ----------
@@ -264,9 +292,32 @@
      * короткое уведомление (playFailed), не старый экран. «Смотреть» Sunic Apps (bsmenu.js, .bs-watch) у сериала
      * спрятана: её место — наша кнопка. */
     function planOf(m) {
+        if (!isTv(m)) return filmPlan(m);
         var p = null;
         try { if (window.BSContinue && fn(BSContinue, 'plan')) p = BSContinue.plan(m); } catch (x) { log('серия:', x && x.message); }
         return p || { mode: 'new', s: 1, e: 1 };
+    }
+    /** План фильма для главной кнопки (владелец 2026-12-04: «Продолжить» и на карточке фильма): начат и не досмотрен —
+     *  'cont' (доля, остаток), иначе 'new' («Смотреть»). Место — из памяти bscontinue (запись фильма) и таймлайна Lampa,
+     *  кто свежее (как у сериала); источник, озвучка, качество — где смотрели. Досмотрен — от FILM_DONE % (как DONE там). */
+    var FILM_DONE = 92;
+    function filmPlan(m) {
+        var B = window.BSContinue, out = { mode: 'new', film: true }, list = [], r = null, tl = null, later = '', i;
+        if (!m || !(m.id > 0)) return out;
+        try { list = B && fn(B, '_load') ? B._load() || [] : []; } catch (x) { list = []; }
+        for (i = 0; i < list.length && !r; i++) if (list[i] && list[i].card && list[i].card.id == m.id && !isTv(list[i].card)) r = list[i];
+        var pos = r ? r.pos | 0 : 0, dur = r ? r.dur | 0 : 0, done = !!(r && r.done);
+        if (r) { out.src = r.src || ''; out.voice = r.voice || ''; out.q = r.q || ''; out.at = +r.at || 0; }
+        try { tl = B && fn(B, '_lampaView') ? B._lampaView(m, 0, 0) : null; } catch (x) { tl = null; }
+        try { later = tl && fn(B, '_pickLater') ? B._pickLater(r, tl) : ''; } catch (x) { later = ''; }
+        if (tl && later === 'lampa') {
+            done = tl.percent >= FILM_DONE;
+            if (tl.duration > 0) dur = Math.round(tl.duration);
+            pos = Math.round(tl.time || (tl.percent > 0 && dur ? tl.percent / 100 * dur : 0));
+        }
+        if (done || !(dur > 0) || !(pos > 0) || pos / dur * 100 >= FILM_DONE) return out;
+        out.mode = 'cont'; out.pos = pos; out.dur = dur; out.left = Math.max(0, dur - pos); out.pct = Math.min(100, Math.round(pos / dur * 100));
+        return out;
     }
     function seLabel(s, e) { return s + ' сезон, ' + e + ' серия'; }
     /** Имя источника по ключу bssources.js: 'z01' → «Z01», 'x:Своё' → «Своё». */
@@ -277,12 +328,12 @@
         try { if (window.BSSources && fn(BSSources, 'nameOf')) return BSSources.nameOf(key); } catch (x) {}
         return key;
     }
-    /** Строка источника под кнопками: «Z01 · LostFilm · 1080p ▾» — только то, что знаем; ничего — «подберём сам». */
+    /** Строка источника под кнопками: «Z01 · LostFilm · 1080p ▾» — только то, что знаем; ничего — «Источник: автоматически». */
     function chipText(p, key) {
         var src = key || p.src || '', parts = [srcName(src)];
         if (src && src === p.src) parts.push(p.voice || '', p.q || '');
         parts = parts.filter(Boolean);
-        return (parts.length ? parts.join(' · ') : 'Источник: подберём сам') + ' ▾';
+        return (parts.length ? parts.join(' · ') : 'Источник: автоматически') + ' ▾';
     }
     function leftText(sec) {
         var m = Math.max(1, Math.round(sec / 60));
@@ -292,17 +343,19 @@
     function playUpdate(body, m) {
         var b = body.find('.bs-sf-play').first(), box = body.find('.bs-sf__play').first();
         if (!b.length) return;
-        var p = planOf(m), key = titleSrc(m, p);
+        var p = planOf(m), key = titleSrc(m, p), film = !isTv(m);
         b[0].bsPlan = p;
         // p.end — всё вышедшее досмотрено, следующей серии ещё нет: последняя с начала («Смотреть»)
         b.find('.bs-sf-play__t').text(p.mode === 'cont' && !p.end ? 'Продолжить' : p.mode === 'next' ? 'Следующая:' : 'Смотреть');
-        b.find('.bs-sf-play__s').text(seLabel(p.s, p.e));
+        // у сериала рядом — «N сезон, M серия», у начатого фильма — остаток («осталось 1 ч 40 мин»)
+        b.find('.bs-sf-play__s').text(film ? (p.mode === 'cont' ? leftText(p.left).replace(/^О/, 'о') : '') : seLabel(p.s, p.e));
         b.attr('data-bs-title', $.trim(b.text()));
         if (!box.length) return;
         var bar = box.find('.bs-sf__bar'), left = box.find('.bs-sf__left');
         var show = p.mode === 'cont' && p.dur > 0 && p.pct > 0;
-        bar.toggleClass('hide', !show).find('div').css('width', (show ? p.pct : 0) + '%');
-        left.toggleClass('hide', !show).text(show ? leftText(p.left) : '');
+        var fill = bar.toggleClass('hide', !show).find('div')[0];
+        if (fill && fill.style) fill.style.width = (show ? p.pct : 0) + '%';
+        left.toggleClass('hide', !show || film).text(show && !film ? leftText(p.left) : '');   // у фильма остаток уже на кнопке
         box.find('.bs-sf__chip').text(chipText(p, key));
     }
     /* Источник, выбранный человеком для сериала (экран «Источник»): bs_stream_src {t<id>: {k, at}}, до SRC_MAX. Главнее
@@ -343,6 +396,24 @@
             if (!ok && ++tries < 12 && onScreen(body)) return setTimeout(go, 250);
             if (el) el.bsGoing = false;
             if (!ok) playFailed(m, 'Источники не загрузились — выберите серию позже');
+        })();
+    }
+    /** ОК на главной кнопке фильма: через выбранный на экране «Источник» / тот, где смотрели, иначе первый по правилу 22
+     *  (BSSources.playOn — тот же путь, что у серии; место просмотра плеер берёт из таймлайна Lampa). Кнопки плагинов
+     *  ещё не пришли — ждём до 3 с; не вышло — прежняя «Смотреть» Sunic Apps (bsmenu.js), как было до своей кнопки. */
+    function filmPlay(body, m) {
+        var el = body && body[0], key = titleSrc(m, planOf(m)), tries = 0;
+        if (el && el.bsGoing) return;
+        if (el) el.bsGoing = true;
+        (function go() {
+            var ok = false;
+            try { ok = !!(window.BSSources && fn(BSSources, 'playOn') && BSSources.playOn(body, m, key)); } catch (x) { log('смотреть:', x && x.message); }
+            if (!ok && ++tries < 12 && onScreen(body)) return setTimeout(go, 250);
+            if (el) el.bsGoing = false;
+            if (ok || !onScreen(body)) return;
+            var w = body.find('.full-start-new__buttons').first().find('.bs-watch').first();
+            if (w.length) press(w);
+            else { try { Lampa.Noty.show('Источники не загрузились — попробуйте позже'); } catch (x) {} }
         })();
     }
     /** ОК на главной кнопке сериала: серия, выбранная в «Все серии» / «Источник» (S.ep.chosen, свежая), иначе план. */
@@ -396,7 +467,8 @@
     }
     function seriesButtons(e, m, cont, add) {
         var body = e.body;
-        var b = add('bs-sf-play', 'Смотреть', 'cplay', function () { seriesPlay(body, m); }, false, false);
+        var b = add('bs-sf-play', 'Смотреть', 'cplay', function () { if (isTv(m)) seriesPlay(body, m); else filmPlay(body, m); }, false, false);
+        body.addClass('bs-sf--play');                                   // своя главная кнопка: «Смотреть» bsmenu и «Источники» ядра спрятаны
         if (b) {
             b.find('span').remove();
             span(b[0], 'Смотреть', 'bs-sf-play__t');
