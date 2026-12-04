@@ -44,7 +44,24 @@
         var own = c.params && c.params.emit && (c.params.emit.onlyEnter || c.params.emit.onEnter);
         if (own) return own();                       // «Продолжить просмотр» — с места
         if (fn(S2(), '_watchFor')) S2()._watchFor(c.id);
+        var a = null;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        S.heroWatch = { id: c.id, at: Date.now(), home: a };
         openFull(c);
+    }
+    /** «Назад» на заставке поиска источника (bssources.js veilCancel), «Смотреть» нажали на афише: карточка открыта только
+     *  ради кнопки — закрываем и её, человек сразу на главной (фокус — где был, на «Смотреть»). Тестер 2.4.22 №14. */
+    function watchCancelled(id) {
+        var w = S.heroWatch, all, n;
+        S.heroWatch = null;
+        if (!w || !id || w.id != id || Date.now() - w.at > 120000) return false;
+        try {
+            all = Lampa.Activity.all(); n = all.length;
+            var top = all[n - 1], card = top && (top.card || (top.component === 'full' && top));
+            if (n < 2 || top.component !== 'full' || !card || card.id != id || all[n - 2] !== w.home) return false;
+            Lampa.Activity.backward();
+            return true;
+        } catch (e) { log('отмена «Смотреть»', e && e.message); return false; }
     }
 
     /* ---------- главная ---------- */

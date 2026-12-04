@@ -1494,6 +1494,65 @@ async function streamQa2422(width) {
         await bctx.close();
     }
 }
+// Замечания тестера 2.4.22, вторая часть (2.4.23), 1920×1080 и 1280×720: №14 — «Смотреть» с афиши, на заставке поиска
+// «Назад» — сразу главная и фокус на «Смотреть». Части — флаг --part <№> (по умолчанию все). --qa2423-only
+const QA_PART = (() => { const i = process.argv.indexOf('--part'); return i > 0 ? process.argv[i + 1].split(',') : null; })();
+const qaPart = n => !QA_PART || QA_PART.includes(String(n));
+async function streamQa2423(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» тестер 2.4.23 ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamQa2423_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'qa2423-' + n + '-' + width + '.png') }); };
+    const ctrl = () => page.evaluate(() => (Lampa.Controller.enabled() || {}).name || '');
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms === undefined ? 700 : ms); };
+    const stack = () => page.evaluate(() => Lampa.Activity.all().map(a => a.component).join(','));
+    const focusTxt = () => page.evaluate(() => { const f = [...document.querySelectorAll('.activity--active .focus, .bs-tn .focus')].pop(); return f ? { cls: String(f.className), t: f.textContent.replace(/\s+/g, ' ').trim().slice(0, 40) } : null; });
+    const home = async () => {
+        for (let i = 0; i < 6 && (await stack()).indexOf(',') > 0; i++) await key('Backspace', 1200);
+        await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 30000 }).catch(() => {});
+    };
+    try {
+        await page.addInitScript(() => { try {
+            if (sessionStorage.getItem('bs_qa2423')) return;
+            sessionStorage.setItem('bs_qa2423', '1');
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_svc_mig1', '1'); localStorage.setItem('bs_svc_tab', 'all');
+        } catch (e) {} });
+        await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-sh__btn--main'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная не появилась за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+
+        // №14: «Смотреть» на афише → заставка поиска источника → «Назад»: главная (одна активность), фокус на «Смотреть»
+        if (qaPart(14)) {
+            if (await ctrl() !== 'bs_stream_bill') report.warnings.push(name + ' №14: на старте фокус не на афише (' + await ctrl() + ')');
+            const f0 = await focusTxt();
+            if (!f0 || !/bs-sh__btn--main/.test(f0.cls)) report.warnings.push(name + ' №14: на старте фокус не на «Смотреть» (' + (f0 && f0.t) + ')');
+            await key('Enter', 300);
+            const veil = await page.waitForFunction(() => !!document.querySelector('.bs-veil'), null, { timeout: 20000 }).then(() => true, () => false);
+            if (!veil) report.warnings.push(name + ' №14: заставка поиска источника не появилась — «Назад» с неё не проверен');
+            else {
+                await page.waitForTimeout(1200);
+                await key('Backspace', 2500);
+                const r14 = rep.watchCancel = { stack: await stack(), ctrl: await ctrl(), focus: await focusTxt() };
+                await shot('14-watch-cancel');
+                if (r14.stack !== 'main') fail(name + ' №14: «Смотреть» с афиши, «Назад» на заставке — не главная, а ' + r14.stack + ' (нужен второй «Назад»)');
+                else if (r14.ctrl !== 'bs_stream_bill' || !r14.focus || !/bs-sh__btn--main/.test(r14.focus.cls)) fail(name + ' №14: после отмены на главной фокус не на «Смотреть» (' + r14.ctrl + ', ' + (r14.focus && r14.focus.t) + ')');
+            }
+            await home();
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--qa2423-only')) {
+    for (const w of [1920, 1280]) { try { await streamQa2423(w); } catch (e) { fail('«Стрим» тестер 2.4.23 ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
 if (process.argv.includes('--qa2422-only')) {
     for (const w of [1920, 1280]) { try { await streamQa2422(w); } catch (e) { fail('«Стрим» тестер 2.4.22 ' + w + ': проверка упала: ' + e.message); } }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);

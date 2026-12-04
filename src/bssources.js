@@ -642,7 +642,12 @@ var BSSources = (function () {
         // заставка проглотила «Назад», отмена «Загрузки» Lampa не сработала — слой убираем сами, иначе висит над карточкой
         try { if (window.BSFix && BSFix.stopLoading) BSFix.stopLoading(); } catch (e) {}
         try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
-        setTimeout(function () { try { if (compOwner(Lampa.Activity.active().component)) Lampa.Activity.backward(); } catch (e) {} }, 300);
+        var id = cancelled.id;
+        setTimeout(function () {
+            try { if (compOwner(Lampa.Activity.active().component)) Lampa.Activity.backward(); } catch (e) {}
+            // «Смотреть» нажали на афише «Стрима» — и карточку, открытую ради этой кнопки, закрывает он (сразу главная)
+            try { var B = window.BSStream; if (B && typeof B.watchCancelled === 'function') B.watchCancelled(id); } catch (e) {}
+        }, 300);
     }
     function onPlayer(type) {
         // запуск в обход перехвата Player.play (чужой плагин заменил обёртку) — всё равно не даём плееру остаться
