@@ -1132,6 +1132,8 @@ async function streamSvcTabs(width) {
                     out.tabs.push({ t: t.textContent.trim(), on, edge: e.c, where: e.where, fill: Math.round(fillOf(t) * 1000) / 1000, line: Math.round(lineMax * 100) / 100, px: Math.round(parseFloat(getComputedStyle(t).fontSize) * 10) / 10 });
                 });
                 btns.forEach(b => { if (b.classList.contains('focus')) return; const e = edgeOf(b); out.btns.push({ t: b.textContent.trim(), edge: e.c, where: e.where }); });
+                // «сегменты» (владелец 2026-12-04): край — у капсул (сервисы; «Сериалы · Фильмы»), у вкладок внутри своей кромки нет
+                out.caps = [...a.querySelectorAll('.bs-tabs__row, .bs-tabs__sub')].filter(vis).map(c => { const e = edgeOf(c); return { t: c.classList.contains('bs-tabs__sub') ? 'Сериалы · Фильмы' : 'сервисы', edge: e.c, where: e.where }; });
                 const offs = out.tabs.filter(x => !x.on && !/Мои сервисы/.test(x.t)), ons = out.tabs.filter(x => x.on);
                 out.onVsOff = offs.length && ons.length ? r1(Math.min.apply(null, ons.map(o => cr(o.fill, offs[0].fill)))) : 0;
                 if (pill) {
@@ -1163,8 +1165,9 @@ async function streamSvcTabs(width) {
             if (m.gap < 6) fail(name + ': ' + label + ' — текст афиши наезжает на вкладки (зазор ' + m.gap + ' px)');
             if (m.textBg < 4.5) fail(name + ': ' + label + ' — под текстом афиши светлый кадр: белый текст ' + m.textBg + ' : 1 (мин 4.5)');
             if (m.logo === false) fail(name + ': ' + label + ' — у логотипа названия нет тёмного контура (drop-shadow)');
+            if (!m.caps || m.caps.length < 2) fail(name + ': ' + label + ' — нет двух капсул «сегментов» (сервисы и «Сериалы · Фильмы»)');
+            (m.caps || []).forEach(x => { if (x.edge < 3) fail(name + ': ' + label + ' — капсула «' + x.t + '»: край ' + x.edge + ' : 1 к кадру ' + x.where + ' (мин 3)'); });
             m.tabs.forEach(x => {
-                if (x.edge < 3) fail(name + ': ' + label + ' — вкладка «' + x.t + '»' + (x.on ? ' (выбрана)' : '') + ': край плашки ' + x.edge + ' : 1 к кадру ' + x.where + ' (мин 3)');
                 if (x.px < minPx) fail(name + ': ' + label + ' — вкладка «' + x.t + '» ' + x.px + ' px (мин ' + minPx + ')');
                 if (x.on && x.line >= 0.6) fail(name + ': ' + label + ' — у выбранной вкладки «' + x.t + '» снова черта снизу (владелец 2026-12-04: убрать, яркость ' + x.line + ')');
             });

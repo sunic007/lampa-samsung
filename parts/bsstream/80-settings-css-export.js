@@ -268,9 +268,10 @@
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
             // «сегменты» (владелец 2026-12-04, вариант 1 из шести): сервисы — одна общая капсула (фон «сумерки»), выбранный в ней
             // закрашен; «Сериалы · Фильмы» — отдельная капсула с кромкой справа на той же строке
-            '.bs-tabs__row,.bs-tabs__sub{display:inline-block;vertical-align:middle;white-space:nowrap;border-radius:' + PILL + ';padding:.25em}',
+            // (у обеих капсул — светлая кромка: край виден на любом кадре, ≥ 3 : 1 — стандарт §C; у вкладок внутри своей нет)
+            '.bs-tabs__row,.bs-tabs__sub{display:inline-block;vertical-align:middle;white-space:nowrap;border-radius:' + PILL + ';padding:.25em;box-shadow:inset 0 0 0 .1em rgba(243,245,250,.62)}',
             '.bs-tabs__row{background:' + DUSK + '}',
-            '.bs-tabs__sub{margin-left:1.2em;' + EDGE + '}',
+            '.bs-tabs__sub{margin-left:1.2em}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
             '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .15em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent}',
