@@ -230,7 +230,14 @@
             div('bs-sh__shade', ground);
             h.panel = div('bs-sh__panel');
             info = h.info = div('bs-sh__info', h.panel);
-            if (svc) { h.tag = div('bs-sh__tag', info); h.tag.style.color = svc.color; }
+            // плашка сервиса — первой в строке сведений (paint): фон — плитка сервиса, кромка — его яркий цвет
+            if (svc) {
+                h.tag = document.createElement('span');
+                h.tag.className = 'bs-sh__svc';
+                h.tag.textContent = svc.tagName ? noCaps(svc.tagName) : svc.name;
+                h.tag.style.backgroundColor = svcPill(svc);
+                h.tag.style.borderColor = svc.color;
+            }
             h.logo = div('bs-sh__logo', info);
             h.name = div('bs-sh__name', h.logo);
             h.badge = div('bs-sh__badge hide', info);
@@ -432,8 +439,6 @@
             h.data = a;
             if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
             setTitle(a, logoKnown(a.card));
-            // design2: без капса и точек — «Турецкий сериал», «Netflix  Сериал» (пункты разделены отступом)
-            if (h.tag) h.tag.textContent = svc.coll && svcKinds(svc).length < 2 ? noCaps(svc.tagName) : (svc.tagName ? noCaps(svc.tagName) : svc.name) + ' ' + (a.tv ? 'Сериал' : 'Фильм');
             var r = a.rank;
             h.badge.innerHTML = '';
             if (r) {
@@ -444,6 +449,7 @@
             }
             $(h.badge).toggleClass('hide', !r);
             h.meta.innerHTML = '';
+            if (h.tag) h.meta.appendChild(h.tag);                   // «Prime Video» · 72% рейтинг · 2022 · Сериал …
             for (var i = 0; i < a.meta.length; i++) { var s = document.createElement('span'); s.className = a.meta[i].c || ''; s.textContent = a.meta[i].t; h.meta.appendChild(s); }
             h.label.textContent = a.label;
             $(h.label).toggleClass('hide', !a.label);
@@ -632,7 +638,7 @@
                 h.empty = false;
                 h.name.textContent = 'Не удалось загрузить';
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
-                if (h.tag) h.tag.textContent = svc ? (svc.tagName ? noCaps(svc.tagName) : svc.name) : '';
+                if (h.tag) { h.meta.innerHTML = ''; h.meta.appendChild(h.tag); }
             },
             // кнопка зажата — ряд строим не внутри нажатия, а в следующем кадре и не больше одного на кадр (ревью 2.4.22:
             // постройка ряда в каждом повторе «вниз» не укладывалась в 16 мс)

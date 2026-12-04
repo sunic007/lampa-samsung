@@ -6699,6 +6699,48 @@ async function serviceTests() {
                 const subF = scr ? txt(scr.render(true).querySelector('.bs-se__sub')) : '';
                 t('фильм, «Источник»: строка источника открывает экран «Источник»; в подзаголовке нет сезона и серии, «для этого фильма»', so.component === 'bs_stream_source' && so.card === film && /Дюна: Часть вторая/.test(subF) && !/сезон|серия|сериала/.test(subF) && /для этого фильма/.test(subF));
             }
+            {   // владелец 2026-12-04: вкладки сервисов — «логотип сливается с фоном, кнопки пересмотри»
+                const lum = h => { const c = [1, 3, 5].map(k => parseInt(h.substr(k, 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+                const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+                const z = mkStream({ net, store: { bs_home_style: 'stream', bs_svc_mine: '["netflix","amazon"]' } }); z.tick(); z.Y.start(); z.flush();
+                const cssS = z.M._css(), ruleS = sel => { const k = cssS.indexOf('\n' + sel + '{'); return k < 0 ? '' : cssS.slice(k + 1, cssS.indexOf('}', k) + 1); };
+                const shade = ruleS('.bs-sh__shade'), stops = (/linear-gradient\(90deg,([^;]+)\)\}?$/.exec(shade.replace(/;?\}$/, '')) || ['', ''])[1].match(/rgba\(11,19,38,[\d.]+\) \d+%/g) || [];
+                const at = pc => { let a = 1, p0 = 0; for (const st of stops) { const m = /,([\d.]+)\) (\d+)%/.exec(st), a1 = +m[1], p1 = +m[2]; if (pc <= p1) return a + (a1 - a) * (pc - p0) / (p1 - p0 || 1); a = a1; p0 = p1; } return a; };
+                t('сервисы: тень слева под текстом афиши — «ночь» не слабее .9 до 30% ширины кадра (логотип и строки не сливаются с кадром), к 70% — прозрачно',
+                    stops.length >= 3 && at(15) >= .9 && at(30) >= .9 && at(34) >= .8 && at(70) === 0);
+                t('сервисы: логотип названия (афиша и карточка) — тёмный контур (drop-shadow, без перехода); на слабом ТВ — без фильтра',
+                    /\n\.bs-sh__logoimg,body\.bs-stream \.bs-sf \.full-start-new__title img\{-webkit-filter:drop-shadow\(0 0 \.25em rgba\(11,19,38,\.9\)\);filter:drop-shadow\(0 0 \.25em rgba\(11,19,38,\.9\)\)\}/.test(cssS) &&
+                    /\nbody\.bs-stream-lite \.bs-sh__logoimg,body\.bs-stream-lite \.bs-sf \.full-start-new__title img\{-webkit-filter:none;filter:none\}/.test(cssS) && !/transition:[^;}]*filter/.test(cssS));
+                t('сервисы: тень сверху под вкладками — «ночь» не слабее .8 на высоту двух рядов вкладок; в «Новое и популярное» (вкладок нет) её нет',
+                    /\n\.bs-sh__shade:before\{content:"";position:absolute;left:0;right:0;top:0;height:3\d%;[^}]*linear-gradient\(180deg,rgba\(11,19,38,\.8[0-9]*\) 0%,rgba\(11,19,38,\.8[0-9]*\) 5\d%,rgba\(11,19,38,0\) 100%\)/.test(cssS) &&
+                    /\n\.bs-sh--np \.bs-sh__shade:before\{display:none\}/.test(cssS));
+                const btn = ruleS('.bs-sh__btn'), tab = ruleS('.bs-tab'), on = ruleS('.bs-tab--on'), add = ruleS('.bs-tab--add');
+                const edge = /box-shadow:inset 0 0 0 \.(0[6-9]|1)em rgba\(243,245,250,\.(3[5-9]|[4-6]\d?)\)/;
+                t('сервисы: кнопки афиши без фокуса — сплошной «вечер» и светлая кромка (видны на любом кадре)', /background:#26345A[;}]/.test(btn) && edge.test(btn));
+                t('сервисы: вкладки без фокуса — сплошная плашка «вечер» с кромкой, подпись «туман»', /background:#26345A[;}]/.test(tab) && edge.test(tab) && /color:#A9B3CB/.test(tab) && /background:#17213D[;}]/.test(add));
+                const onBg = (/background:(#[0-9A-F]{6})/.exec(on) || [])[1] || '#000000';
+                t('сервисы: выбранная вкладка без фокуса — отличается и от прочих, и от фокуса: светлее плашка, белый жирный текст, черта снизу; в фокусе — белая заливка',
+                    onBg !== '#26345A' && cr(onBg, '#26345A') >= 1.7 && cr('#F3F5FA', onBg) >= 4.5 && /color:#F3F5FA/.test(on) && /font-weight:800/.test(on) &&
+                    /\n\.bs-tab--on:after\{content:"";position:absolute;[^}]*height:\.1[0-9]*em;[^}]*background:#F3F5FA/.test(cssS) && /\n\.bs-tab\.focus:after\{opacity:0\}/.test(cssS) &&
+                    !/\.bs-tab--sub\.bs-tab--on\{background:rgba/.test(cssS));
+                const V = z.M._svc, all = V.list.concat(V.colls), pills = all.map(v => [v.id, z.M._svcPill(v)]);
+                t('сервисы: плашка сервиса в афише — цвет плитки сервиса, белый текст читается (контраст ≥ 4.5 у всех ' + all.length + ')',
+                    all.length >= 15 && pills.every(x => /^#[0-9A-F]{6}$/i.test(x[1]) && cr('#F3F5FA', x[1]) >= 4.5) && z.M._svcPill(V.list[0]).toUpperCase() === V.list[0].tile.toUpperCase());
+                t('сервисы: плашка — в строке сведений (отдельной цветной строки над логотипом нет), не мельче 28 px, строка сведений — одна (хвост в «…»); со значком «ТОП 10» описание — 2 строки (текст не наезжает на «Сериалы · Фильмы»)',
+                    /\n\.bs-sh__svc\{display:inline-block;[^}]*color:#F3F5FA;[^}]*text-shadow:none/.test(cssS) && !/\.bs-sh__tag\{/.test(cssS) && /\n\.bs-sh__meta\{[^}]*font-size:1\.25em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/.test(cssS) &&
+                    /\n\.bs-sh--svc \.bs-sh__badge:not\(\.hide\)~\.bs-sh__descr\{-webkit-line-clamp:2\}/.test(cssS));
+                const html = z.document.createElement('div'), sc = z.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
+                const cp = { html, object: { source: 'bs_stream_svc', bs_svc: 'amazon', bs_svc_kind: 'tv' }, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
+                z.M._onActivity({ type: 'init', component: 'main', object: { source: 'bs_stream_svc', bs_svc: 'amazon', bs_svc_kind: 'tv', activity: { component: cp } } });
+                const md = cp.mods[0];
+                if (md) { md.onCreate.call(cp); z.flush(); if (md.onBuild) md.onBuild.call(cp, [{ title: 'Топ', results: [{ id: 84773, name: 'Кольца власти', first_air_date: '2022-09-01', vote_average: 7.2, backdrop_path: '/b.jpg', overview: 'Описание' }] }]); z.flush(); }
+                const meta = html.querySelector('.bs-sh__meta'), pill = meta && meta.querySelector('.bs-sh__svc');
+                t('сервисы: афиша Prime Video — плашка «Prime Video» первой в строке сведений, фон — цвет плитки, кромка — цвет сервиса; «Сериал» / «Фильм» — в сведениях один раз',
+                    !!html.querySelector('.bs-sh--svc, .bs-sh.bs-sh--svc') || /bs-sh--svc/.test(html.className) ? (!!pill && meta.firstChild === pill && pill.textContent === 'Prime Video' && /0B4566/i.test(pill.style.backgroundColor || '') && /2BB2F0/i.test(pill.style.borderColor || '') &&
+                    !html.querySelector('.bs-sh__tag') && (meta.textContent.match(/Сериал|Фильм/g) || []).length === 1) : false);
+                const tabsS = html.querySelectorAll('.bs-tab').map(e => e.textContent + (/(^| )bs-tab--on( |$)/.test(e.className) ? '*' : ''));
+                t('сервисы: вкладки — «Всё · Netflix · Prime Video* · ＋ Мои сервисы», ниже «Сериалы* · Фильмы»', tabsS.join('|') === 'Всё|Netflix|Prime Video*|＋ Мои сервисы|Сериалы*|Фильмы');
+            }
             dots.className = dots.className.replace(' focus', ''); chip.className += ' focus'; ctrlC.down();
             t('карточка C: «вниз» со строки источника — как в ядре (в «Похожее»)', Rc.focus.length === 1 && coreDown === 1);
             chip.className = 'bs-sf__chip selector'; chip.offsetWidth = 0; b1.className += ' focus'; ctrlC.down();
@@ -7914,8 +7956,9 @@ async function serviceTests() {
         x.body.appendChild(d3.html); x.M.disable();
         t('QA7 #2: выключили «Стрим» — описание снова выбирается', has(d3.txt, 'selector'));
         const cssQ = mkStream({ net, store: { bs_home_style: 'stream' } }).M._css();
-        t('QA7 #3: тёмный логотип названия читается — светлый ореол за ним (radial-gradient, без filter/blur)',
-            /\.full-start-new__title img\{[^}]*radial-gradient/.test(cssQ) && !/drop-shadow|blur\(/.test(cssQ));
+        // 2026-12-04 (владелец, вкладки сервисов): к ореолу добавлен тёмный контур drop-shadow — постоянный, не на слабом ТВ; blur — по-прежнему нет
+        t('QA7 #3: тёмный логотип названия читается — светлый ореол за ним (radial-gradient, без blur; контур drop-shadow — не на слабом ТВ)',
+            /\.full-start-new__title img\{[^}]*radial-gradient/.test(cssQ) && !/blur\(/.test(cssQ) && /body\.bs-stream-lite \.bs-sf \.full-start-new__title img\{-webkit-filter:none;filter:none\}/.test(cssQ));
         // логотип в названии ставит плагин позже нас — название не режется по строке (onImg, загрузка картинки на погружении)
         {
             const y = mkStream({ net, store: { bs_home_style: 'stream' } });

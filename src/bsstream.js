@@ -1047,6 +1047,21 @@ var BSStream = (function () {
     ];
     var ALL_SVC = SERVICES.concat(COLLS), SVC_MIG = 'bs_svc_mig1';
 
+    /** Фон плашки сервиса в афише: цвет плитки сервиса; светлая плитка (белый текст хуже 4.5 : 1 по WCAG) — темнее
+     *  шагами по 12%, пока текст не читается. Считается один раз на сервис. */
+    function svcPill(s) {
+        if (!s) return '#26345A';
+        if (s.pill) return s.pill;
+        var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(s.tile || ''), c = m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [38, 52, 90], n = 0;
+        var lum = function (c) {
+            var f = [0, 0, 0], i, v;
+            for (i = 0; i < 3; i++) { v = c[i] / 255; f[i] = v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+            return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2];
+        };
+        var hex = function (v) { v = Math.round(v).toString(16); return v.length < 2 ? '0' + v : v; };
+        while (n++ < 12 && (0.913 + 0.05) / (lum(c) + 0.05) < 4.6) c = [c[0] * 0.88, c[1] * 0.88, c[2] * 0.88];   // 0.913 — яркость SCR
+        return (s.pill = n > 1 ? ('#' + hex(c[0]) + hex(c[1]) + hex(c[2])).toUpperCase() : s.tile);
+    }
     function svcById(id) { for (var i = 0; i < ALL_SVC.length; i++) if (ALL_SVC[i].id === id) return ALL_SVC[i]; return null; }
     function svcRowsOf(s) { return s && s.rows ? s.rows : SVC_ROWS; }
     /** Один раз (bs_svc_mig1): у кого «Турецкие сериалы» были на полосе «Стрима» и кто ими пользовался (менял настройку пункта,
@@ -1669,7 +1684,14 @@ var BSStream = (function () {
             div('bs-sh__shade', ground);
             h.panel = div('bs-sh__panel');
             info = h.info = div('bs-sh__info', h.panel);
-            if (svc) { h.tag = div('bs-sh__tag', info); h.tag.style.color = svc.color; }
+            // плашка сервиса — первой в строке сведений (paint): фон — плитка сервиса, кромка — его яркий цвет
+            if (svc) {
+                h.tag = document.createElement('span');
+                h.tag.className = 'bs-sh__svc';
+                h.tag.textContent = svc.tagName ? noCaps(svc.tagName) : svc.name;
+                h.tag.style.backgroundColor = svcPill(svc);
+                h.tag.style.borderColor = svc.color;
+            }
             h.logo = div('bs-sh__logo', info);
             h.name = div('bs-sh__name', h.logo);
             h.badge = div('bs-sh__badge hide', info);
@@ -1871,8 +1893,6 @@ var BSStream = (function () {
             h.data = a;
             if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
             setTitle(a, logoKnown(a.card));
-            // design2: без капса и точек — «Турецкий сериал», «Netflix  Сериал» (пункты разделены отступом)
-            if (h.tag) h.tag.textContent = svc.coll && svcKinds(svc).length < 2 ? noCaps(svc.tagName) : (svc.tagName ? noCaps(svc.tagName) : svc.name) + ' ' + (a.tv ? 'Сериал' : 'Фильм');
             var r = a.rank;
             h.badge.innerHTML = '';
             if (r) {
@@ -1883,6 +1903,7 @@ var BSStream = (function () {
             }
             $(h.badge).toggleClass('hide', !r);
             h.meta.innerHTML = '';
+            if (h.tag) h.meta.appendChild(h.tag);                   // «Prime Video» · 72% рейтинг · 2022 · Сериал …
             for (var i = 0; i < a.meta.length; i++) { var s = document.createElement('span'); s.className = a.meta[i].c || ''; s.textContent = a.meta[i].t; h.meta.appendChild(s); }
             h.label.textContent = a.label;
             $(h.label).toggleClass('hide', !a.label);
@@ -2071,7 +2092,7 @@ var BSStream = (function () {
                 h.empty = false;
                 h.name.textContent = 'Не удалось загрузить';
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
-                if (h.tag) h.tag.textContent = svc ? (svc.tagName ? noCaps(svc.tagName) : svc.name) : '';
+                if (h.tag) { h.meta.innerHTML = ''; h.meta.appendChild(h.tag); }
             },
             // кнопка зажата — ряд строим не внутри нажатия, а в следующем кадре и не больше одного на кадр (ревью 2.4.22:
             // постройка ряда в каждом повторе «вниз» не укладывалась в 16 мс)
@@ -4132,6 +4153,11 @@ var BSStream = (function () {
          * Слабый ТВ (bs-stream-lite) — без переходов. */
         var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', SUN = '#FFB547';
         var EASE = 'cubic-bezier(.2,.8,.2,1)', NA = function (a) { return 'rgba(11,19,38,' + a + ')'; };
+        // кнопка и вкладка без фокуса на кадре афиши: сплошной «вечер» + светлая кромка (владелец 2026-12-04: полупрозрачные
+        // тёмные плашки терялись на пёстром кадре); кромка — внутренняя тень, размеры не меняет; SEL — выбранная вкладка
+        // кромка .5 + тень кадра под вкладками (.8) и под текстом (.9): край плашки не слабее 3 : 1 к любому кадру (на белом
+        // кадре под тенью .8 фон не ярче #3C4251, кромка на «вечере» — #8D95AA: 3.3 : 1)
+        var EDGE = 'box-shadow:inset 0 0 0 .1em rgba(243,245,250,.5)', SEL = '#4F5B7A';
         var BTN = 'rgba(38,52,90,.8)', BTX = 'rgba(243,245,250,.8)', INK = '#46506A', PILL = '1.5em', CARD_R = '.7em';
         // тёмный ободок снаружи светлой рамки (сплошной, без размытия — не свечение): рамка читается и на светлом кадре
         // (_docs/review-2.4.20/5-frames-colour.md, F3); .14em — 2 px при 1280, 3 px при 1920
@@ -4208,8 +4234,13 @@ var BSStream = (function () {
             '.bs-sh__img.bs-on{opacity:1;' + tr('transition', 'opacity .4s ease-out') + '}',
             '.bs-sh__img.bs-top{z-index:1}',
             'body.bs-stream-lite .bs-sh__img.bs-on{' + tr('transition', 'opacity .16s') + '}',
-            '.bs-sh__shade{position:absolute;z-index:2;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', NIGHT + ' 0%,' + NA('.55') + ' 22%,' + NA(0) + ' 55%') + '}',
+            // тень слева под текстом — плотная (владелец 2026-12-04: «логотип сливается с фоном» — серый логотип «Кольца власти»
+            // лежал на лицах кадра): «ночь» не слабее .9 до трети кадра (колонка текста), дальше — быстро в прозрачность
+            '.bs-sh__shade{position:absolute;z-index:2;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', NIGHT + ' 0%,' + NA('.95') + ' 18%,' + NA('.9') + ' 31%,' + NA('.5') + ' 46%,' + NA(0) + ' 66%') + '}',
             '.bs-sh__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;' + grad('0deg', 'bottom', NIGHT + ' 0%,' + NA('.6') + ' 45%,' + NA(0) + ' 100%') + '}',
+            // тень сверху — под вкладками сервисов и «Сериалы · Фильмы»: плашки вкладок лежат на тёмном, какой бы ни был кадр
+            '.bs-sh__shade:before{content:"";position:absolute;left:0;right:0;top:0;height:32%;' + grad('180deg', 'top', NA('.86') + ' 0%,' + NA('.8') + ' 56%,' + NA(0) + ' 100%') + '}',
+            '.bs-sh--np .bs-sh__shade:before{display:none}',
             '.bs-sh--np .bs-sh__img,.bs-sh--np .bs-sh__shade{height:62%}',
             '.bs-sh__panel{position:relative;z-index:2;height:20em}',
             '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:34em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
@@ -4218,13 +4249,17 @@ var BSStream = (function () {
             // ряды: блок текста постоянной высоты (самый высокий набор строк) — название стоит на месте, а не прыгает на 80–170 px,
             // когда у соседней карточки нет значка «ТОП 10» или описание в одну строку; свободное место — под описанием
             '.bs-sh--rows .bs-sh__info{min-height:17.6em}',
-            '.bs-sh--svc .bs-sh--rows .bs-sh__info{min-height:19.6em}',
+            '.bs-sh--svc .bs-sh--rows .bs-sh__info{min-height:17.6em}',
             '.bs-sh__logo{position:relative;height:7.2em;' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;' + tr('transform-origin', '0 100%') + ';' + tr('transition', 'transform .35s') + '}',
             '.bs-sh--rows .bs-sh__logo{' + tr('transform', 'scale(.66)') + '}',
             // название текстом — сразу; логотип — поверх него (снизу слева), проявляется; блок той же высоты — ничего не прыгает
             '.bs-sh__logoimg{position:absolute;left:0;bottom:0;max-height:100%;max-width:24em;display:block;opacity:0;' + tr('transition', 'opacity .2s') + '}',
             '.bs-sh__name{font-size:3.3em;font-weight:800;line-height:1.02;letter-spacing:-.01em;' + clamp(2) + ';' + tr('transition', 'opacity .2s') + '}',
             '.bs-sh__logo--img .bs-sh__logoimg{opacity:1}',
+            // тёмный контур у картинки-логотипа (афиша и карточка): тёмно-серый логотип читается и на тёмном, светлый — на светлом;
+            // фильтр постоянный, без перехода; на слабом ТВ (bs-stream-lite) — без фильтра, там хватает плотной тени слева
+            '.bs-sh__logoimg,body.bs-stream .bs-sf .full-start-new__title img{-webkit-filter:drop-shadow(0 0 .25em rgba(11,19,38,.9));filter:drop-shadow(0 0 .25em rgba(11,19,38,.9))}',
+            'body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sf .full-start-new__title img{-webkit-filter:none;filter:none}',
             '.bs-sh__logo--img .bs-sh__name{opacity:0}',
             '.bs-sh__logo--now .bs-sh__logoimg,.bs-sh__logo--now .bs-sh__name,body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sh__name{' + tr('transition', 'none') + '}',
             '.bs-sh--rows .bs-sh__logo .bs-sh__name{font-size:3.6em}',
@@ -4239,7 +4274,8 @@ var BSStream = (function () {
             '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.25em}',
             '.bs-sh__top{display:inline-block;border:.08em solid ' + FOG + ';color:' + SCR + ';font-size:1em;font-weight:800;line-height:1;padding:.2em .3em;margin-right:.6em;text-align:center;border-radius:.2em}',
             // design2: строка сведений без точек и капса — отступами; рейтинг — светлым и жирным, остальное — «туман»
-            '.bs-sh__meta{margin-top:.7em;color:' + FOG + ';font-size:1.25em}',
+            // одна строка: пункты без пробелов между собой не переносятся по одному, а с плашкой сервиса строка длиннее — хвост (жанр) уходит в «…»
+            '.bs-sh__meta{margin-top:.7em;color:' + FOG + ';font-size:1.25em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-sh__meta span{margin-right:1em}',
             '.bs-sh__match{color:' + SCR + ';font-weight:700}',
             '.bs-sh__soon{color:' + A + ';font-weight:700}',
@@ -4248,7 +4284,7 @@ var BSStream = (function () {
             '.bs-sh--bill .bs-sh__descr{-webkit-line-clamp:3}',
             '.bs-sh__btns{display:none;margin-top:1.3em}',
             '.bs-sh--bill .bs-sh__btns{' + flex + '}',
-            '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-weight:700;font-size:1.25em;text-shadow:none}',
+            '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + EVE + ';' + EDGE + ';color:' + BTX + ';font-weight:700;font-size:1.25em;text-shadow:none}',
             // первая кнопка растёт от левого края — не выходит за край текста
             '.bs-sh__btn:first-child{' + tr('transform-origin', '0 50%') + '}',
             '.bs-sh__btn svg{width:1.3em;height:1.3em;margin-right:.6em}',
@@ -4309,15 +4345,22 @@ var BSStream = (function () {
             '.bs-tabs__row,.bs-tabs__sub{white-space:nowrap}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
-            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 1.1em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent}',
+            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 1.1em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + FOG + ';background:' + EVE + ';' + EDGE + '}',
             '.bs-tab:first-child{' + tr('transform-origin', '0 50%') + '}',
-            '.bs-tab--on{color:' + SCR + ';font-weight:800;background:' + BTN + '}',
-            '.bs-tab--add{background:' + NA('.35') + ';color:' + BTX + '}',
+            // выбранная вкладка без фокуса («Prime Video», «Сериалы») — не как прочие и не как фокус: плашка светлее, белый жирный
+            // текст и белая черта снизу; в фокусе — белая заливка (focusFill), черта не нужна
+            '.bs-tab--on{color:' + SCR + ';font-weight:800;background:' + SEL + '}',
+            '.bs-tab--on:after{content:"";position:absolute;left:.9em;right:.9em;bottom:.14em;height:.11em;border-radius:.06em;background:' + SCR + '}',
+            '.bs-tab.focus:after{opacity:0}',
+            '.bs-tab--add{background:' + DUSK + ';color:' + BTX + '}',
             '.bs-tab.focus{color:' + NIGHT + '}',
             '.bs-tabs__sub{margin-top:.75em}',
             '.bs-tab--sub{margin:0 1.1em 0 0}',
-            '.bs-tab--sub.bs-tab--on{background:' + BTN + '}',
-            '.bs-sh__tag{font-size:1.25em;font-weight:700;margin-bottom:.2em}',
+            // плашка сервиса — в строке сведений (была цветной строкой над логотипом: синий «Prime Video» на синем кадре не
+            // читался, а со значком «ТОП 10» строка наезжала на «Сериалы · Фильмы»); фон — цвет плитки сервиса, текст белый
+            '.bs-sh__svc{display:inline-block;vertical-align:baseline;padding:.08em .6em;border-radius:' + PILL + ';border:.07em solid transparent;color:' + SCR + ';font-weight:700;line-height:1.2;text-shadow:none}',
+            '.bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:2}',
+            '.bs-sh--svc .bs-sh__logo{height:6.4em}',
             '.bs-sh--svc .bs-sh__img,.bs-sh--svc .bs-sh__shade{height:84%}',
             /* ряд «Ваши сервисы»: плитки-названия (без логотипов и картинок) */
             '.bs-sh .bs-svt .card__img,.bs-sh .bs-svt .bs-ph,.bs-sh .bs-svt .card__promo,.bs-sh .bs-svt .card__vote,.bs-sh .bs-svt .card__icons,.bs-sh .bs-svt .card__marker{display:none}',
@@ -4847,7 +4890,7 @@ var BSStream = (function () {
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
-        wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
+        wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
         _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();

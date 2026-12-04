@@ -301,6 +301,21 @@
     ];
     var ALL_SVC = SERVICES.concat(COLLS), SVC_MIG = 'bs_svc_mig1';
 
+    /** Фон плашки сервиса в афише: цвет плитки сервиса; светлая плитка (белый текст хуже 4.5 : 1 по WCAG) — темнее
+     *  шагами по 12%, пока текст не читается. Считается один раз на сервис. */
+    function svcPill(s) {
+        if (!s) return '#26345A';
+        if (s.pill) return s.pill;
+        var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(s.tile || ''), c = m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [38, 52, 90], n = 0;
+        var lum = function (c) {
+            var f = [0, 0, 0], i, v;
+            for (i = 0; i < 3; i++) { v = c[i] / 255; f[i] = v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+            return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2];
+        };
+        var hex = function (v) { v = Math.round(v).toString(16); return v.length < 2 ? '0' + v : v; };
+        while (n++ < 12 && (0.913 + 0.05) / (lum(c) + 0.05) < 4.6) c = [c[0] * 0.88, c[1] * 0.88, c[2] * 0.88];   // 0.913 — яркость SCR
+        return (s.pill = n > 1 ? ('#' + hex(c[0]) + hex(c[1]) + hex(c[2])).toUpperCase() : s.tile);
+    }
     function svcById(id) { for (var i = 0; i < ALL_SVC.length; i++) if (ALL_SVC[i].id === id) return ALL_SVC[i]; return null; }
     function svcRowsOf(s) { return s && s.rows ? s.rows : SVC_ROWS; }
     /** Один раз (bs_svc_mig1): у кого «Турецкие сериалы» были на полосе «Стрима» и кто ими пользовался (менял настройку пункта,

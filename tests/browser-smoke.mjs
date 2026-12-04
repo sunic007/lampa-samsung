@@ -1038,6 +1038,129 @@ if (process.argv.includes('--card-focus-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+// «Стрим», вкладки сервисов (владелец 2026-12-04: «при выборе Netflix или Prime Video… логотип сливается с фоном, также
+// кнопки пересмотри»). На настоящих кадрах Netflix и Prime Video, «Сериалы» и «Фильмы», 1920 и 1280: плашка сервиса — в
+// строке сведений, читается (≥ 4.5 : 1) и не мельче 28 / 19 px; текст афиши не наезжает на вкладки; под текстом кадр тёмный
+// (белый текст ≥ 4.5 : 1 у правого края колонки); край каждой плашки без фокуса (вкладки, «Подробнее») отличим от кадра
+// вокруг (кромка ≥ 3 : 1 — по пикселям снимка); выбранная вкладка без фокуса — светлее прочих и с чертой. --svc-tabs-only
+const SVC_CASES = [{ id: 'netflix', name: 'Netflix' }, { id: 'amazon', name: 'Prime Video' }];
+async function streamSvcTabs(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» вкладки сервисов ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamSvcTabs_' + width] = [];
+    try {
+        await page.addInitScript(() => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_svc_mig1', '1'); localStorage.setItem('bs_svc_mine', JSON.stringify(['netflix', 'amazon', 'kinopoisk', 'okko', 'apple']));
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-tab'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная с вкладками не появилась за 90 с — не проверено');
+        await page.waitForTimeout(2500);
+        for (const c of SVC_CASES) for (const kind of ['tv', 'movie']) {
+            const label = c.name + ' · ' + (kind === 'tv' ? 'Сериалы' : 'Фильмы');
+            const go = key => page.evaluate(key => { const t = document.querySelector('.activity--active .bs-tab[data-tab="' + key + '"]'); if (!t) return false; if (!/(^| )bs-tab--on( |$)/.test(t.className)) $(t).trigger('hover:enter'); return true; }, key);
+            const here = (tab, sub) => page.waitForFunction(([tab, sub]) => { const a = document.querySelector('.activity--active'); if (!a) return false;
+                const on = [...a.querySelectorAll('.bs-tab--on')].map(e => e.getAttribute('data-tab')); const im = a.querySelector('.bs-sh__img.bs-on');
+                return on.indexOf(tab) >= 0 && on.indexOf(sub) >= 0 && !!a.querySelector('.bs-sh__meta span') && !!im && /url\(/.test(im.style.backgroundImage || '') && a.querySelectorAll('.card').length > 3; }, [tab, sub], { timeout: 30000 }).then(() => true, () => false);
+            if (!await go('tab:' + c.id)) { fail(name + ': нет вкладки «' + c.name + '»'); continue; }
+            await page.waitForFunction(id => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:' + id + '"]') && !!a.querySelector('.bs-tab--sub'); }, c.id, { timeout: 30000 }).catch(() => {});
+            await page.waitForTimeout(800);
+            await go('sub:' + kind);
+            if (!await here('tab:' + c.id, 'sub:' + kind)) { report.warnings.push(name + ': ' + label + ' — экран сервиса не загрузился (TMDB?) — не проверено'); continue; }
+            await page.waitForTimeout(2500);                        // кадр проявился, переходы закончились
+            // фокус — на «Смотреть» афиши: вкладки и «Подробнее» без фокуса
+            await page.evaluate(() => { const a = document.querySelector('.activity--active'), b = a.querySelector('.bs-sh__btn--main'); if (b && !b.classList.contains('focus')) { Lampa.Controller.collectionSet(a); Lampa.Controller.collectionFocus(b, a); } });
+            await page.waitForTimeout(700);
+            const shot = (await page.screenshot({ type: 'png' })).toString('base64');
+            const m = await page.evaluate(async ([b64, svcName]) => {
+                const img = new Image();
+                await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = 'data:image/png;base64,' + b64; });
+                const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+                const g = cv.getContext('2d'); g.drawImage(img, 0, 0);
+                const W = cv.width, H = cv.height, px = g.getImageData(0, 0, W, H).data;
+                const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+                const lumAt = (x, y) => { x = Math.max(0, Math.min(W - 1, Math.round(x))); y = Math.max(0, Math.min(H - 1, Math.round(y))); const k = (y * W + x) * 4; return 0.2126 * lin(px[k]) + 0.7152 * lin(px[k + 1]) + 0.0722 * lin(px[k + 2]); };
+                const cr = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), r1 = v => Math.round(v * 10) / 10;
+                const rgb = c => (String(c).match(/[\d.]+/g) || []).map(Number), lumC = c => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+                const a = document.querySelector('.activity--active'), vis = e => !!e && e.offsetWidth > 0;
+                const rect = e => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, cx: (b.left + b.right) / 2, cy: (b.top + b.bottom) / 2 }; };
+                // край плашки: снаружи (4 px от края) против самой яркой точки кромки (0–3 px внутрь) — слева, справа, сверху, снизу
+                const edgeOf = (e, noBottom) => {
+                    const b = rect(e), pts = [['слева', b.l, b.cy, -1, 0], ['справа', b.r - 1, b.cy, 1, 0], ['сверху', b.cx, b.t, 0, -1]].concat(noBottom ? [] : [['снизу', b.cx, b.b - 1, 0, 1]]);
+                    let min = 99, where = '';
+                    pts.forEach(p => {
+                        const out = lumAt(p[1] + p[3] * 4, p[2] + p[4] * 4); let edge = 0;
+                        for (let d = 0; d <= 3; d++) edge = Math.max(edge, lumAt(p[1] - p[3] * d, p[2] - p[4] * d));
+                        const c = cr(edge, out); if (c < min) { min = c; where = p[0]; }
+                    });
+                    return { c: r1(min), where };
+                };
+                const fillOf = e => { const b = rect(e); return lumAt(b.l + Math.min(14, (b.r - b.l) * .12), b.cy); };
+                const tabs = [...a.querySelectorAll('.bs-tab')].filter(vis), btns = [...a.querySelectorAll('.bs-sh__btn')].filter(vis);
+                const info = a.querySelector('.bs-sh__info'), meta = a.querySelector('.bs-sh__meta'), pill = meta && meta.querySelector('.bs-sh__svc'), bar = a.querySelector('.bs-tabs'), logo = a.querySelector('.bs-sh__logoimg');
+                const out = { tabs: [], btns: [], issues: [] };
+                tabs.forEach(t => {
+                    const on = t.classList.contains('bs-tab--on'), f = t.classList.contains('focus');
+                    if (f) return;
+                    const e = edgeOf(t, on), b = rect(t);
+                    const line = on ? lumAt(b.cx, b.b - (b.b - b.t) * .17) : 0, lineMax = on ? Math.max(line, lumAt(b.cx, b.b - (b.b - b.t) * .14), lumAt(b.cx, b.b - (b.b - b.t) * .2)) : 0;
+                    out.tabs.push({ t: t.textContent.trim(), on, edge: e.c, where: e.where, fill: Math.round(fillOf(t) * 1000) / 1000, line: Math.round(lineMax * 100) / 100, px: Math.round(parseFloat(getComputedStyle(t).fontSize) * 10) / 10 });
+                });
+                btns.forEach(b => { if (b.classList.contains('focus')) return; const e = edgeOf(b); out.btns.push({ t: b.textContent.trim(), edge: e.c, where: e.where }); });
+                const offs = out.tabs.filter(x => !x.on && !/Мои сервисы/.test(x.t)), ons = out.tabs.filter(x => x.on);
+                out.onVsOff = offs.length && ons.length ? r1(Math.min.apply(null, ons.map(o => cr(o.fill, offs[0].fill)))) : 0;
+                if (pill) {
+                    const cs = getComputedStyle(pill), pr = rect(pill), ir = rect(info);
+                    out.pill = { t: pill.textContent.trim(), px: Math.round(parseFloat(cs.fontSize) * 10) / 10, c: r1(cr(lumC(rgb(cs.color)), lumC(rgb(cs.backgroundColor)))), first: meta.firstElementChild === pill,
+                        inside: pr.l >= ir.l - 1 && pr.r <= ir.r + 1 };
+                }
+                out.tag = !!a.querySelector('.bs-sh__tag');
+                out.metaLines = Math.round(meta.offsetHeight / parseFloat(getComputedStyle(meta).fontSize) * 10) / 10;
+                const ir = rect(info), br = rect(bar.querySelector('.bs-tabs__sub') || bar);
+                out.gap = Math.round(ir.t - br.b);
+                // кадр у правого края колонки текста (там тень слабее всего): белый текст против него
+                let worst = 99;
+                for (let y = ir.t; y <= ir.b; y += 12) worst = Math.min(worst, cr(0.913, lumAt(ir.r + 6, y)));
+                out.textBg = r1(worst);
+                out.logo = logo && vis(logo) && parseFloat(getComputedStyle(logo).opacity) > 0 ? /drop-shadow/.test(getComputedStyle(logo).filter || getComputedStyle(logo).webkitFilter || '') : null;
+                out.svc = svcName;
+                return out;
+            }, [shot, c.name]);
+            rep.push(Object.assign({ screen: label }, m));
+            if (m.tag) fail(name + ': ' + label + ' — осталась цветная строка сервиса над логотипом (.bs-sh__tag)');
+            if (!m.pill) fail(name + ': ' + label + ' — нет плашки сервиса в строке сведений');
+            else {
+                if (m.pill.t !== c.name || !m.pill.first || !m.pill.inside) fail(name + ': ' + label + ' — плашка сервиса «' + m.pill.t + '» (первая в строке: ' + m.pill.first + ', в колонке: ' + m.pill.inside + ')');
+                if (m.pill.px < minPx) fail(name + ': ' + label + ' — плашка сервиса ' + m.pill.px + ' px (мин ' + minPx + ')');
+                if (m.pill.c < 4.5) fail(name + ': ' + label + ' — текст плашки сервиса ' + m.pill.c + ' : 1 (мин 4.5)');
+            }
+            if (m.metaLines > 1.9) fail(name + ': ' + label + ' — строка сведений перенеслась (высота ' + m.metaLines + ' строки)');
+            if (m.gap < 6) fail(name + ': ' + label + ' — текст афиши наезжает на вкладки (зазор ' + m.gap + ' px)');
+            if (m.textBg < 4.5) fail(name + ': ' + label + ' — под текстом афиши светлый кадр: белый текст ' + m.textBg + ' : 1 (мин 4.5)');
+            if (m.logo === false) fail(name + ': ' + label + ' — у логотипа названия нет тёмного контура (drop-shadow)');
+            m.tabs.forEach(x => {
+                if (x.edge < 3) fail(name + ': ' + label + ' — вкладка «' + x.t + '»' + (x.on ? ' (выбрана)' : '') + ': край плашки ' + x.edge + ' : 1 к кадру ' + x.where + ' (мин 3)');
+                if (x.px < minPx) fail(name + ': ' + label + ' — вкладка «' + x.t + '» ' + x.px + ' px (мин ' + minPx + ')');
+                if (x.on && x.line < 0.6) fail(name + ': ' + label + ' — у выбранной вкладки «' + x.t + '» нет светлой черты снизу (яркость ' + x.line + ')');
+            });
+            m.btns.forEach(x => { if (x.edge < 3) fail(name + ': ' + label + ' — кнопка «' + x.t + '» без фокуса: край ' + x.edge + ' : 1 к кадру ' + x.where + ' (мин 3)'); });
+            if (!m.btns.length) fail(name + ': ' + label + ' — нет кнопки афиши без фокуса («Подробнее»)');
+            if (m.tabs.filter(x => x.on).length !== 2) fail(name + ': ' + label + ' — выбранных вкладок без фокуса ' + m.tabs.filter(x => x.on).length + ' (ждали сервис и «Сериалы / Фильмы»)');
+            if (m.onVsOff < 1.5) fail(name + ': ' + label + ' — выбранная вкладка не светлее прочих (' + m.onVsOff + ' : 1, мин 1.5)');
+        }
+        if (!rep.length) report.warnings.push(name + ': ни один экран сервиса не загрузился — не проверено');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--svc-tabs-only')) {
+    for (const w of [1920, 1280]) { try { await streamSvcTabs(w); } catch (e) { fail('«Стрим» вкладки сервисов ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 // «Стрим», афиша главной: у фильма с логотипом-картинкой под логотипом есть и название текстом (владелец 2026-12-04:
 // «название как логотип — нужно ещё отдельно письменное название»). Текст виден, равен названию карточки, не мельче
 // 28 px при 1920 (19 px при 1280), не наезжает на логотип; высота блока названия та же, что без логотипа (ничего не прыгает). --hero-title-only
