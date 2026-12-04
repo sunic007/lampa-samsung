@@ -1698,6 +1698,32 @@ async function streamQa2423(width) {
             }
             await home();
         }
+        // №21: широкий тонкий логотип (как «ЧЕЛОВЕК ИЗ СТАЛИ», 16 : 1) на афише — не мельче ~1.8em (≥ 40 px при 1920, ≥ 27 при 1280)
+        // и не шире колонки текста афиши. Логотип-картинка — через ту же память логотипов (BSStream._logoImg), в блок как у афиши
+        if (qaPart(21)) {
+            const m21 = rep.wideLogo = await page.evaluate(async () => {
+                if (typeof BSStream._logoImg !== 'function') return { err: 'нет BSStream._logoImg' };
+                const c = document.createElement('canvas'); c.width = 1600; c.height = 100;
+                const g = c.getContext('2d'); g.fillStyle = '#fff'; g.font = 'bold 84px sans-serif'; g.fillText('ЧЕЛОВЕК ИЗ СТАЛИ', 8, 86);
+                const im = BSStream._logoImg(c.toDataURL('image/png'));
+                await new Promise(ok => { if (im.bsReady) ok(); else im.bsWait.push(ok); });
+                const info = document.querySelector('.activity--active .bs-sh__info'), real = info && info.querySelector('.bs-sh__logo');
+                if (!real) return { err: 'нет блока логотипа афиши' };
+                const lg = real.cloneNode(false); lg.className = real.className.replace(/bs-sh__logo--now/, '') + ' bs-sh__logo--img'; lg.style.position = 'absolute'; lg.style.visibility = 'hidden';
+                real.parentNode.insertBefore(lg, real); lg.appendChild(im);
+                const r = im.getBoundingClientRect(), ir = info.getBoundingClientRect();
+                const out = { h: Math.round(r.height), w: Math.round(r.width), right: Math.round(r.right), infoR: Math.round(ir.right), box: Math.round(lg.getBoundingClientRect().height) };
+                lg.parentNode.removeChild(lg);
+                return out;
+            });
+            const min = Math.round(width / 48);
+            if (m21.err) fail(name + ' №21: ' + m21.err);
+            else {
+                if (m21.h < min) fail(name + ' №21: широкий логотип 16 : 1 на афише — ' + m21.h + ' px в высоту (нужно ≥ ' + min + ')');
+                if (m21.right > m21.infoR + 1 || m21.right > width * 0.6) fail(name + ' №21: широкий логотип шире колонки афиши (до ' + m21.right + ' px, колонка до ' + m21.infoR + ')');
+                if (m21.h > m21.box + 1) fail(name + ' №21: логотип выше своего блока (' + m21.h + ' > ' + m21.box + ')');
+            }
+        }
     } finally {
         await bctx.close();
     }

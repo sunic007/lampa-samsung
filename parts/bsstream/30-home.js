@@ -161,6 +161,10 @@
         var fin = function (ok) {
             im.onload = im.onerror = null;
             im.bsReady = ok;
+            // широкий тонкий логотип («ЧЕЛОВЕК ИЗ СТАЛИ», 16 : 1) в 20em шириной был ~22 px в высоту — шире, до колонки текста
+            // афиши (36em); высота блока та же — ничего не сдвигается (тестер 2.4.22 №21)
+            var r = ok && im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0;
+            if (r >= 6) im.className = 'bs-sh__logoimg ' + (r >= 11 ? 'bs-sh__logoimg--xwide' : 'bs-sh__logoimg--wide');
             if (!ok) { delete c.map[url]; c.keys = c.keys.filter(function (k) { return k !== url; }); }
             var w = im.bsWait;
             im.bsWait = [];

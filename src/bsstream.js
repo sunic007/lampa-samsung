@@ -2551,6 +2551,10 @@ var BSStream = (function () {
         var fin = function (ok) {
             im.onload = im.onerror = null;
             im.bsReady = ok;
+            // широкий тонкий логотип («ЧЕЛОВЕК ИЗ СТАЛИ», 16 : 1) в 20em шириной был ~22 px в высоту — шире, до колонки текста
+            // афиши (36em); высота блока та же — ничего не сдвигается (тестер 2.4.22 №21)
+            var r = ok && im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0;
+            if (r >= 6) im.className = 'bs-sh__logoimg ' + (r >= 11 ? 'bs-sh__logoimg--xwide' : 'bs-sh__logoimg--wide');
             if (!ok) { delete c.map[url]; c.keys = c.keys.filter(function (k) { return k !== url; }); }
             var w = im.bsWait;
             im.bsWait = [];
@@ -5390,6 +5394,9 @@ var BSStream = (function () {
             // владелец 2026-12-04 (вариант 1): логотип-картинка — один в блоке постоянной высоты (прижат к низу слева), а название
             // текстом — первым в строке сведений под ним: всегда с одного места, не прыгает от ширины логотипа
             '.bs-sh__logo--img .bs-sh__logoimg{position:static;max-height:100%;max-width:20em;-webkit-flex-shrink:0;flex-shrink:0}',
+            // широкий логотип (6 : 1 и шире) — шире, до колонки текста (36em): иначе буквы в нём ~22 px (тестер 2.4.22 №21)
+            '.bs-sh__logoimg.bs-sh__logoimg--wide,.bs-sh__logo--img .bs-sh__logoimg.bs-sh__logoimg--wide{max-width:27em}',
+            '.bs-sh__logoimg.bs-sh__logoimg--xwide,.bs-sh__logo--img .bs-sh__logoimg.bs-sh__logoimg--xwide{max-width:34em}',
             '.bs-sh__logo--img .bs-sh__name{display:none}',
             '.bs-sh__meta .bs-sh__mname{display:none;font-weight:700;color:' + SCR + '}',
             // владелец 2026-12-04: название в строке выделено — светлая рамка-капсула; отступ внутри, чтобы рамка не липла к буквам на ТВ;
@@ -6061,7 +6068,7 @@ var BSStream = (function () {
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
-        wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick,
+        wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,
         _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };
