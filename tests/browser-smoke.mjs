@@ -750,7 +750,9 @@ if (process.argv.includes('--card-gap-only')) {
 // Задача 12: у сериала главная кнопка «Смотреть 1 сезон, 1 серия» / «Продолжить N сезон, M серия», «Все серии», строка
 // источника под кнопками. --card-buttons-only
 const BTN_CASES = [
-    { title: 'Начало', id: 27205, method: 'movie', kind: 'фильм' },
+    { title: 'Начало', id: 27205, method: 'movie', kind: 'фильм, не смотрели', film: true, want: /^Смотреть$/ },
+    // владелец 2026-12-04: начатый фильм — «Продолжить» с остатком и строка источника, как у сериала
+    { title: 'Дюна: Часть вторая', id: 693134, method: 'movie', kind: 'фильм, начат', film: true, want: /^Продолжить\s*осталось 1 ч 40 мин$/, chip: /^Z01 · Дубляж · 1080p/ },
     { title: 'Агенты «Щ.И.Т.»', id: 1403, method: 'tv', kind: 'сериал, не смотрели', want: /^Смотреть\s*1 сезон, 1 серия$/ },
     { title: 'Во все тяжкие', id: 1396, method: 'tv', kind: 'сериал, начат', want: /^Продолжить\s*2 сезон, 3 серия$/, chip: /^Z01 · LostFilm · 1080p/, left: /^Осталось 37 мин$/ }];
 const BTN_GAP = 8, BTN_SCALE = 1.1, BTN_CONTRAST = 3, BTN_CONTRAST_80 = 4.5, BTN_T_IN = [0, 6, 11, 13, 17, 33, 50, 80, 120, 160], BTN_T_OUT = [0, 17, 33, 35, 50, 80, 120, 160];
@@ -763,7 +765,8 @@ async function streamCardButtons(width) {
     try {
         await page.addInitScript(() => { try {
             localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
-            localStorage.setItem('bs_resume', JSON.stringify([{ card: { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20' }, mt: 'tv', s: 2, e: 3, pos: 600, dur: 2820, at: Date.now() - 60000, done: false, src: 'z01', voice: 'LostFilm', q: '1080p' }]));
+            localStorage.setItem('bs_resume', JSON.stringify([{ card: { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20' }, mt: 'tv', s: 2, e: 3, pos: 600, dur: 2820, at: Date.now() - 60000, done: false, src: 'z01', voice: 'LostFilm', q: '1080p' },
+                { card: { id: 693134, title: 'Дюна: Часть вторая', original_title: 'Dune: Part Two', release_date: '2024-02-27' }, mt: 'movie', s: 0, e: 0, pos: 3000, dur: 9000, at: Date.now() - 120000, done: false, src: 'z01', voice: 'Дубляж', q: '1080p' }]));
         } catch (e) {} });
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
@@ -778,13 +781,19 @@ async function streamCardButtons(width) {
                 const lab = await page.evaluate(() => {
                     const a = document.querySelector('.activity--active'), b = a.querySelector('.bs-sf-play'), box = a.querySelector('.bs-sf__play');
                     const t = e => e && !e.classList.contains('hide') && e.offsetWidth ? e.textContent.replace(/\s+/g, ' ').trim() : '';
+                    const bar = box && box.querySelector('.bs-sf__bar'), fill = bar && bar.firstElementChild;
                     return { play: t(b), chip: t(box && box.querySelector('.bs-sf__chip')), left: t(box && box.querySelector('.bs-sf__left')),
+                        bar: bar && !bar.classList.contains('hide') && bar.offsetWidth ? Math.round(fill.offsetWidth / bar.offsetWidth * 100) : -1,
+                        srcBtn: [...a.querySelectorAll('.full-start-new__buttons > .selector')].filter(e => e.offsetWidth && /Источник и озвучка/.test(e.textContent)).length,
                         watch: !!a.querySelector('.full-start-new__buttons > .bs-watch.selector'), eps: t(a.querySelector('.bs-sf-eps')) };
                 });
                 rep.push(Object.assign({ title: c.title, labels: true }, lab));
                 if (!c.want.test(lab.play)) fail(name + ': ' + c.title + ' (' + c.kind + ') — главная кнопка «' + lab.play + '»');
-                if (lab.eps !== 'Все серии') fail(name + ': ' + c.title + ' — вторая кнопка «' + lab.eps + '», нужна «Все серии»');
-                if (lab.watch) fail(name + ': ' + c.title + ' — у сериала осталась вторая «Смотреть» (bs-watch) в наборе пульта');
+                if (c.film) {
+                    if (lab.srcBtn) fail(name + ': ' + c.title + ' — осталась кнопка «Источник и озвучка» (теперь строка источника под кнопкой)');
+                    if (/Продолжить/.test(String(c.want)) ? !(lab.bar >= 30 && lab.bar <= 36) : lab.bar !== -1) fail(name + ': ' + c.title + ' — полоса просмотра ' + lab.bar + '% (ждали ' + (/Продолжить/.test(String(c.want)) ? '33' : 'без полосы') + ')');
+                } else if (lab.eps !== 'Все серии') fail(name + ': ' + c.title + ' — вторая кнопка «' + lab.eps + '», нужна «Все серии»');
+                if (lab.watch) fail(name + ': ' + c.title + ' — осталась вторая «Смотреть» (bs-watch) в наборе пульта');
                 if (c.chip && !c.chip.test(lab.chip)) fail(name + ': ' + c.title + ' — строка источника «' + lab.chip + '»');
                 if (!c.chip && !/^Источник: подберём сам/.test(lab.chip)) fail(name + ': ' + c.title + ' — строка источника «' + lab.chip + '», нужна «Источник: подберём сам ▾»');
                 if (c.left && !c.left.test(lab.left)) fail(name + ': ' + c.title + ' — под кнопками «' + lab.left + '»');
