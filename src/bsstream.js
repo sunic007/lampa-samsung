@@ -815,6 +815,7 @@ var BSStream = (function () {
         bodyClass('bs-tn-focus', false);
         bodyClass('bs-tn-short', false);
         TN.short = false;
+        TN.hidden = false;                                         // класс сняли — и отметку (иначе при включении меню не уедет)
         if (TN.el && TN.el.parentNode) TN.el.parentNode.removeChild(TN.el);
         TN.el = null;
         TN.items = {};
@@ -1060,7 +1061,7 @@ var BSStream = (function () {
         try { if (TN.keyF) document.removeEventListener('keydown', TN.keyF, true); } catch (e) {}
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
         TN.keyF = TN.focF = null;
-        TN.foc = TN.back = TN.set = null;
+        TN.foc = TN.back = TN.set = TN.act = null;
         TN.fromMenu = false;
         topOff();
         try { var src = Lampa.Api && Lampa.Api.sources; if (src && src[MINE] && src[MINE].bsStream) delete src[MINE]; } catch (e) {}
@@ -1207,7 +1208,7 @@ var BSStream = (function () {
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead .bs-tk__kick{display:none}',
             B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:5em}',   // логотип крупнее (владелец 2026-12-04: при 1280 был 70 px)
             // сообщения Lampa — справа сверху под часами, не поверх ряда «Топ 10» (владелец 2026-12-04)
-            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:2.4em!important;top:4.6em!important;bottom:auto!important;max-width:32em!important;min-width:0!important}',
+            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:2.4em!important;top:4.6em!important;bottom:auto!important;max-width:32em!important;min-width:0!important;' + tr('transform', 'translateY(-.6em)') + '!important}',
             'html ' + B + ' .noty.noty--visible{' + tr('transform', 'none') + '!important}',
             B + ' .bs-sh--svc .bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__descr{-webkit-line-clamp:2}',
             // (с плашкой «Топ 10» — описание в одну строку: иначе текст афиши встаёт под вкладки)
@@ -2815,6 +2816,8 @@ var BSStream = (function () {
          *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
         function setTitle(a, url) {
             var lg = h.logo, cur = h.logoImg;
+            // картинка логотипа одна на все главные (logoImg): другая главная могла забрать её к себе — тогда она уже не наша
+            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; $(lg).removeClass('bs-sh__logo--img'); }
             if (lg.getAttribute('data-title') !== a.title) {
                 lg.setAttribute('data-title', a.title);
                 h.name.textContent = a.title;
@@ -3022,7 +3025,9 @@ var BSStream = (function () {
                 c.active--;
                 if (c.active < 0) {
                     c.active = 0;
-                    if (!toBill() && !toTabs() && c.items[0]) c.items[0].toggle();    // выше некуда — вкладки или остаёмся (шапки на главной нет)
+                    // выше некуда: афиша, вкладки; нет их («Моё», «Новое и популярное») — меню сверху (ревью 2.4.22: ядро пересоздаёт
+                    // контроллер при toggle, и topKey этого «вверх» не видел); меню выключено — остаёмся
+                    if (!toBill() && !toTabs() && !topFocus() && c.items[0]) c.items[0].toggle();
                 } else c.items[c.active].toggle();
             },
             onlyBack: function () {
@@ -3038,6 +3043,8 @@ var BSStream = (function () {
                 svcStop(obj);                                     // источник вкладки, подставленный svcStart, — обратно
                 S.homes = Math.max(0, (S.homes || 0) - 1);
                 if (!S.homes) freeLogoImgs();                     // главных больше нет — логотипы в памяти не держим
+                // картинка логотипа — из общей памяти: вынуть из закрытого экрана, иначе она держит всё его дерево
+                if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
                 h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = h.root = h.scrollEl = null;
                 h.layers = [];
             }
@@ -3288,10 +3295,11 @@ var BSStream = (function () {
         cont[0].bsTrailer = body.find('.view--trailer').length ? trailer : null;
         // открыли с афиши кнопкой «Трейлер» (30-home trailerOpen) — сразу трейлер; нет его — скажем
         var tf = S.trailerFor;
-        if (tf && m && tf.id === m.id && Date.now() - tf.at < 20000) {
+        if (tf && m && tf.id === m.id && Date.now() - tf.at < 8000) {
             S.trailerFor = null;
-            if (cont[0].bsTrailer) setTimeout(function () { try { trailer(); } catch (x) {} }, 300);
-            else try { Lampa.Noty.show('У этого фильма нет трейлера'); } catch (x) {}
+            // за 300 мс могли уйти с карточки («Назад») — тогда трейлер не запускаем (ревью 2.4.22)
+            if (cont[0].bsTrailer) setTimeout(function () { try { if (cont.closest('.activity--active').length) trailer(); } catch (x) {} }, 300);
+            else try { Lampa.Noty.show(isTv(m) ? 'У этого сериала нет трейлера' : 'У этого фильма нет трейлера'); } catch (x) {}
         }
         if (isTv(m)) step('карточка: серия', function () { seriesButtons(e, m, cont, add); });
         // фильм — та же главная кнопка и строка источника, что у сериала (владелец 2026-12-04); нет bssources.js — как было

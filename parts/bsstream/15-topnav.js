@@ -59,6 +59,7 @@
         bodyClass('bs-tn-focus', false);
         bodyClass('bs-tn-short', false);
         TN.short = false;
+        TN.hidden = false;                                         // класс сняли — и отметку (иначе при включении меню не уедет)
         if (TN.el && TN.el.parentNode) TN.el.parentNode.removeChild(TN.el);
         TN.el = null;
         TN.items = {};
@@ -304,7 +305,7 @@
         try { if (TN.keyF) document.removeEventListener('keydown', TN.keyF, true); } catch (e) {}
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
         TN.keyF = TN.focF = null;
-        TN.foc = TN.back = TN.set = null;
+        TN.foc = TN.back = TN.set = TN.act = null;
         TN.fromMenu = false;
         topOff();
         try { var src = Lampa.Api && Lampa.Api.sources; if (src && src[MINE] && src[MINE].bsStream) delete src[MINE]; } catch (e) {}
@@ -451,7 +452,7 @@
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead .bs-tk__kick{display:none}',
             B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:5em}',   // логотип крупнее (владелец 2026-12-04: при 1280 был 70 px)
             // сообщения Lampa — справа сверху под часами, не поверх ряда «Топ 10» (владелец 2026-12-04)
-            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:2.4em!important;top:4.6em!important;bottom:auto!important;max-width:32em!important;min-width:0!important}',
+            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:2.4em!important;top:4.6em!important;bottom:auto!important;max-width:32em!important;min-width:0!important;' + tr('transform', 'translateY(-.6em)') + '!important}',
             'html ' + B + ' .noty.noty--visible{' + tr('transform', 'none') + '!important}',
             B + ' .bs-sh--svc .bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__descr{-webkit-line-clamp:2}',
             // (с плашкой «Топ 10» — описание в одну строку: иначе текст афиши встаёт под вкладки)

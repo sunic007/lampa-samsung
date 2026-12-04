@@ -245,10 +245,11 @@
         cont[0].bsTrailer = body.find('.view--trailer').length ? trailer : null;
         // открыли с афиши кнопкой «Трейлер» (30-home trailerOpen) — сразу трейлер; нет его — скажем
         var tf = S.trailerFor;
-        if (tf && m && tf.id === m.id && Date.now() - tf.at < 20000) {
+        if (tf && m && tf.id === m.id && Date.now() - tf.at < 8000) {
             S.trailerFor = null;
-            if (cont[0].bsTrailer) setTimeout(function () { try { trailer(); } catch (x) {} }, 300);
-            else try { Lampa.Noty.show('У этого фильма нет трейлера'); } catch (x) {}
+            // за 300 мс могли уйти с карточки («Назад») — тогда трейлер не запускаем (ревью 2.4.22)
+            if (cont[0].bsTrailer) setTimeout(function () { try { if (cont.closest('.activity--active').length) trailer(); } catch (x) {} }, 300);
+            else try { Lampa.Noty.show(isTv(m) ? 'У этого сериала нет трейлера' : 'У этого фильма нет трейлера'); } catch (x) {}
         }
         if (isTv(m)) step('карточка: серия', function () { seriesButtons(e, m, cont, add); });
         // фильм — та же главная кнопка и строка источника, что у сериала (владелец 2026-12-04); нет bssources.js — как было

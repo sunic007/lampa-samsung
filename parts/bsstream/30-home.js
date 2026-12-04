@@ -498,6 +498,8 @@
          *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
         function setTitle(a, url) {
             var lg = h.logo, cur = h.logoImg;
+            // картинка логотипа одна на все главные (logoImg): другая главная могла забрать её к себе — тогда она уже не наша
+            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; $(lg).removeClass('bs-sh__logo--img'); }
             if (lg.getAttribute('data-title') !== a.title) {
                 lg.setAttribute('data-title', a.title);
                 h.name.textContent = a.title;
@@ -705,7 +707,9 @@
                 c.active--;
                 if (c.active < 0) {
                     c.active = 0;
-                    if (!toBill() && !toTabs() && c.items[0]) c.items[0].toggle();    // выше некуда — вкладки или остаёмся (шапки на главной нет)
+                    // выше некуда: афиша, вкладки; нет их («Моё», «Новое и популярное») — меню сверху (ревью 2.4.22: ядро пересоздаёт
+                    // контроллер при toggle, и topKey этого «вверх» не видел); меню выключено — остаёмся
+                    if (!toBill() && !toTabs() && !topFocus() && c.items[0]) c.items[0].toggle();
                 } else c.items[c.active].toggle();
             },
             onlyBack: function () {
@@ -721,6 +725,8 @@
                 svcStop(obj);                                     // источник вкладки, подставленный svcStart, — обратно
                 S.homes = Math.max(0, (S.homes || 0) - 1);
                 if (!S.homes) freeLogoImgs();                     // главных больше нет — логотипы в памяти не держим
+                // картинка логотипа — из общей памяти: вынуть из закрытого экрана, иначе она держит всё его дерево
+                if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
                 h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = h.root = h.scrollEl = null;
                 h.layers = [];
             }
