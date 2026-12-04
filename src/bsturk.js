@@ -794,7 +794,7 @@ var BSTurk = (function () {
         var html = div('bs-tk bs-tk--grid layer--wheight' + (sl ? ' bs-tk--s' : '')), head = div('bs-tk__ghead', html);
         var kick = div('bs-tk__kick', head, TITLE), title = div('bs-tk__gtitle', head), sub = div('bs-tk__gsub', head);
         var bar = div('bs-tk__fbar', html), wrap = div('bs-tk__gwrap', html), grid = div('bs-tk__grid', wrap), msg = div('bs-tk__msg', wrap);
-        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, dirty = true, gen = 0, away = false, added = [], stale = 0, own = false;
+        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, hEm = 0, dirty = true, gen = 0, away = false, added = [], stale = 0, own = false;
         kick.setAttribute('aria-hidden', 'true');
 
         function chip(text, on, act) {
@@ -911,6 +911,7 @@ var BSTurk = (function () {
             var em = emPx(html), w = (wrap.offsetWidth || 1200) / em - 3.4, h = (wrap.offsetHeight || 600) / em;
             cols = Math.max(3, Math.floor((w + (Y.gpx - GW)) / Y.gpx));
             rowsUp = h >= Y.gpy * 2 + Y.gtop ? 1 : 0;
+            hEm = h;
         }
         function card(i) {
             var c = data[i], el = div('bs-tk__pcard selector'), th = div('bs-tk__pth', el), nm = c.name || c.original_name || '';
@@ -944,6 +945,10 @@ var BSTurk = (function () {
                 else unCell(el);
             }
             var shift = Math.max(0, row - rowsUp) * Y.gpy;
+            // в конце списка — не дальше последнего ряда: он встаёт к низу окна, а не наверх с пустотой под ним
+            // (фокус при этом на экране: окно показывает ряды до последнего включительно)
+            var last = Math.floor((data.length - 1) / cols);
+            if (hEm > 0 && data.length) shift = Math.min(shift, Math.max(0, Y.gtop + (last + 1) * Y.gpy - hEm));
             move3d(grid, '0', (-shift) + 'em');
         }
         function collect(C) {
