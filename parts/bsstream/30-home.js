@@ -48,7 +48,7 @@
         comp.__bsStyle = 'stream';
         bodyClass('bs-stream-lite', lite());                              // «Плавный режим» могли включить после старта
         if (object.source !== NP) svcStart(object);                      // запомнена вкладка сервиса — сразу она
-        comp.use(homeModule(comp, object.source === NP ? 'np' : object.source === SVC_SRC ? 'svc' : 'home'));
+        comp.use(homeModule(comp, object.source === NP || object.source === MINE ? 'np' : object.source === SVC_SRC ? 'svc' : 'home'));
     }
 
     /** Что показать о карточке: info bsstyle.js + рейтинг, логотип, место в топе, подпись «продолжить». */
@@ -299,7 +299,7 @@
             return null;
         }
         function toTabs(key) {
-            if (!h.tabs || h.dead) return false;
+            if (!h.tabs || h.dead || topNoTabs(kind)) return false;   // меню сверху: на «Всё» вкладок нет
             var C = Lampa.Controller;
             if (key) h.tabLast = tabEl(key) || h.tabLast;
             if (bill && h.bill && h.mode !== 'bill') { mode('bill'); paint(h.bill, true); }
@@ -658,6 +658,8 @@
                 } else c.items[c.active].toggle();
             },
             onlyBack: function () {
+                // меню сверху (15-topnav.js): Назад — наверх (на афишу) и в меню; «Назад» в меню — как в Lampa
+                if (topHomeBack()) { if (bill && h.mode !== 'bill') toBill(); topFocus(); return; }
                 // Назад с рядов — на афишу; с афиши (и в «Новое и популярное») — как в Lampa
                 if (bill && h.mode !== 'bill' && toBill()) return;
                 if (kind === 'svc') return svcGo('all', '', '');          // с афиши сервиса — на «Всё»

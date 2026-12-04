@@ -6036,7 +6036,7 @@ async function serviceTests() {
     };
     const mkStream = (opt) => {
         opt = opt || {};
-        const store = Object.assign({}, opt.store || {});
+        const store = Object.assign({ bs_stream_topnav: 'false' }, opt.store || {});   // проверки полосы; меню сверху (задача 19) — opt.store.bs_stream_topnav = 'true'
         const calls = { follow: [], remove: [], rows: [], rowsRemoved: [], comp: [], push: [], toggles: [], adds: [], reqs: [], settings: [], intervals: [], ctrlFollow: 0, ctrlFns: [], ctrlRemove: 0, back: 0, fav: [], addButton: [], layer: 0 };
         const timers = [];
         const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
@@ -6145,6 +6145,125 @@ async function serviceTests() {
         t('полоса: на экране «Турецких сериалов» отмечена «Главная» (раздел открыт с её вкладки)', has(li(x, 'main'), 'bs-sn--on') && !has(tli, 'bs-sn--on'));
         x.Y.apply('lampa');
         t('«Стрим» выключили — пункт «Турецкие сериалы» в меню на месте', !!li(x, 'bs_turk') && !has(tli, 'bs-sn'));
+    }
+    // Задача 19 (владелец 2026-12-04, «да, делай»): в «Стриме» одно меню сверху вместо полосы слева, как в Google TV.
+    // [S] · поиск · Для вас · Фильмы · Сериалы · Мультики · Турецкие · Моё … настройки · часы. Пульт: вверх с верхнего ряда —
+    // в меню, вниз — обратно, «Назад» с экрана — в меню, «Назад» в меню — как в Lampa; «влево» с края — не в спрятанную полосу.
+    {
+        const TNS = { bs_home_style: 'stream', bs_stream_topnav: 'true' };
+        const bar = x => x.body.children.find(e => e.id === 'bs-tn') || null;
+        const items = x => (bar(x) ? bar(x).querySelectorAll('.bs-tn__i') : []);
+        const item = (x, k) => items(x).find(i => i.getAttribute('data-top') === k) || null;
+        const plain = mkStream({ net, store: { bs_stream_topnav: 'true' } }); plain.tick(); plain.M.start(); plain.Y.start();
+        t('меню сверху: «Как в Lampa» — строки нет, классов нет (классический вид не меняется)', !bar(plain) && !/bs-stream-top|bs-tn-/.test(plain.body.className));
+        const x = mkStream({ net, store: TNS }); x.tick(); x.Y.start(); x.M.start();
+        const T = x.M._top;
+        t('меню сверху: в «Стриме» — строка меню, пункты по порядку: S, поиск, Для вас, Фильмы, Сериалы, Мультики, Турецкие, Моё, настройки',
+            !!bar(x) && items(x).map(e => e.getAttribute('data-top')).join() === 'apps,search,home,movie,tv,kids,turk,mine,set' &&
+            ['home', 'movie', 'tv', 'kids', 'turk', 'mine'].map(k => item(x, k).textContent).join() === 'Для вас,Фильмы,Сериалы,Мультики,Турецкие,Моё' &&
+            item(x, 'apps').textContent === 'S');
+        const css = T.css('#D93A3A');
+        t('меню сверху: полосы нет — класс bs-stream-top, меню Lampa — невидимое поле 1,8em (видно только открытым через S), «Ещё» спрятан, шапки Lampa нет',
+            has(x.body, 'bs-stream-top') && has(x.body, 'bs-stream-rail') && /\.wrap__left\{width:1\.8em\}/.test(css) &&
+            /:not\(\.menu--open\) \.wrap__left[^{]*\{visibility:hidden\}/.test(css) && /bs_stream_more"\]\{display:none\}/.test(css) &&
+            /bs-tn-on \.head\{display:none\}/.test(css) && cssEl(x).length === 1 && /bs-tn__row/.test(cssEl(x)[0].textContent));
+        t('меню сверху: вид — шрифт 1.35em (≥ 30 px при 1920), выбранный — светлый с полоской, в фокусе — белая «таблетка» 1.08, градиент сверху; анимация только transform / opacity; слабый ТВ — без переходов',
+            /bs-tn__row\{[^}]*font-size:1\.35em/.test(css) && /bs-tn__i--on:after\{[^}]*height:\.14em/.test(css) && /\.bs-tn__i\.focus\{[^}]*scale\(1\.08\)/.test(css) &&
+            /\.bs-tn__i\.focus:before\{opacity:1\}/.test(css) && /rgba\(11,19,38,\.92\) 0%/.test(css) && /bs-tn-hide \.bs-tn\{opacity:0;[^}]*translate3d\(0,-100%,0\)/.test(css) &&
+            !/transition:[^;}]*(top|height|left|background|margin)[ ,;]/.test(css) && /body\.bs-stream-lite \.bs-tn,body\.no--animation \.bs-tn\{-webkit-transition:none!important/.test(css));
+        x.M._onActivity({ type: 'start', component: 'main', object: { component: 'main', source: 'tmdb' } });
+        t('меню сверху: на главной — видно, выбрано «Для вас»', has(x.body, 'bs-tn-on') && T.state.cur === 'home' && has(item(x, 'home'), 'bs-tn__i--on') && !has(item(x, 'movie'), 'bs-tn__i--on'));
+        t('меню сверху: разделы экранов — Фильмы / Сериалы / Мультики (жанр 16) / Турецкие / Моё; «Новое и популярное» — без раздела',
+            T.section({ component: 'category', url: 'movie' }) === 'movie' && T.section({ component: 'category', url: 'tv' }) === 'tv' &&
+            T.section({ component: 'category', url: 'movie', genres: 16 }) === 'kids' && T.section({ component: 'bs_turk' }) === 'turk' && T.section({ component: 'bs_turk_grid' }) === 'turk' &&
+            T.section({ component: 'main', source: 'bs_stream_mine' }) === 'mine' && T.section({ component: 'favorite', type: 'book' }) === 'mine' &&
+            T.section({ component: 'main', source: 'bs_stream_np' }) === '' && T.section({ component: 'main', source: 'cub' }) === 'home');
+        const topAdd = () => { const a = x.calls.adds.filter(z => z[0] === 'bs_stream_top'); return a.length ? a[a.length - 1][1] : null; };
+        // вверх с верхнего ряда: ядро уходит в шапку (её нет) — в меню, на выбранный раздел
+        T.take('items_line'); x.flush(); x.calls.toggles.length = 0;
+        const tookHead = T.take('head'); x.flush();
+        t('меню сверху: вверх с верхнего ряда (ядро — в шапку) — фокус в меню, на «Для вас»', tookHead === true && x.calls.toggles.slice(-1)[0] === 'bs_stream_top' && T.state.want === 'home' && !!topAdd());
+        // вверх, а фокус не сдвинулся (своя афиша, ряды «Турецких») — тоже в меню
+        x.calls.toggles.length = 0;
+        T.key({ keyCode: 38 }); x.flush();
+        t('меню сверху: вверх, а фокус на экране не сдвинулся (верхний ряд) — в меню', x.calls.toggles.slice(-1)[0] === 'bs_stream_top');
+        x.calls.toggles.length = 0;
+        x.M._state.keyRep = true; T.key({ keyCode: 38 }); x.flush(); x.M._state.keyRep = false;
+        t('меню сверху: зажатое «вверх» меню не открывает', x.calls.toggles.indexOf('bs_stream_top') < 0);
+        // в меню: вправо / влево — по пунктам, вниз — на экран (туда, где был фокус), «Назад» — как в Lampa
+        T.focus('home'); T.take('bs_stream_top');
+        const ctl = topAdd();
+        ctl.right(); ctl.right();
+        t('меню сверху: вправо — по пунктам (Для вас → Фильмы → Сериалы)', T.state.want === 'tv');
+        ctl.left();
+        t('меню сверху: влево — обратно (Фильмы)', T.state.want === 'movie');
+        x.M._state.live = 'items_line'; x.calls.toggles.length = 0;
+        ctl.down();
+        t('меню сверху: вниз — на экран, к рядам, где был фокус', x.calls.toggles.slice(-1)[0] === 'items_line');
+        const backs = x.calls.back; ctl.back();
+        t('меню сверху: «Назад» в меню — как в Lampa (Activity.backward: назад / выход)', x.calls.back === backs + 1);
+        // «влево» с края экрана — Lampa открывает меню (полосу), его нет: остаёмся на экране
+        T.take('items_line'); x.flush(); x.calls.toggles.length = 0;
+        const tookMenu = T.take('menu'); x.flush();
+        t('меню сверху: «влево» с края экрана — не в спрятанную полосу, фокус остаётся на рядах', tookMenu === true && x.calls.toggles.join() === 'items_line');
+        // «Назад» с экрана раздела — в меню, ядру не доходит
+        let xcAct = { component: 'category', url: 'movie', bs_top: 1 };
+        const xc = mkStream({ net, qs: true, store: TNS, lampa: { Activity: { active: () => xcAct, push: o => xc.calls.push.push(o), replace() {}, backward: () => xc.calls.back++, all: () => [] } } });
+        xc.tick(); xc.Y.start(); xc.M.start();
+        xc.M._onActivity({ type: 'start', component: 'category', object: { component: 'category', url: 'movie' } });
+        let stopped = 0; xc.calls.toggles.length = 0;
+        xc.M._top.key({ keyCode: 8, preventDefault() {}, stopImmediatePropagation() { stopped++; } });
+        t('меню сверху: «Назад» с экрана «Фильмы» — в меню (на «Фильмы»), ядру не доходит', stopped === 1 && xc.calls.toggles.slice(-1)[0] === 'bs_stream_top' &&
+            xc.M._top.state.want === 'movie' && xc.calls.back === 0 && has(xc.body, 'bs-tn-sec'));
+        // «Мой список», «Ещё» ряда, раздел из всего меню (S) — экраны без bs_top: «Назад» как в Lampa (на прошлый экран)
+        xcAct = { component: 'category_full', url: 'movie' }; stopped = 0; xc.calls.toggles.length = 0;
+        xc.M._onActivity({ type: 'start', component: 'category_full', object: xcAct });
+        xc.M._top.key({ keyCode: 8, preventDefault() {}, stopImmediatePropagation() { stopped++; } });
+        t('меню сверху: «Назад» с экрана глубже (не из меню сверху) — как в Lampa, ядру', stopped === 0 && xc.calls.toggles.indexOf('bs_stream_top') < 0);
+        // ОК на пункте: раздел с главной — новым экраном; следующий раздел заменяет прежний (не копится в истории)
+        x.calls.push.length = 0;
+        T.go('movie');
+        const pm = x.calls.push[0] || {};
+        t('меню сверху: «Фильмы» с главной — экран category (movie)', pm.component === 'category' && pm.url === 'movie' && pm.bs_top === 1);
+        let repl = null;
+        const xr = mkStream({ net, store: TNS, lampa: { Activity: { active: () => ({ component: 'category', url: 'movie', bs_top: 1 }), push: o => xr.calls.push.push(o), replace: (o, c) => { repl = [o, c]; }, backward: () => xr.calls.back++, all: () => [] } } });
+        xr.tick(); xr.Y.start(); xr.M.start();
+        xr.M._top.go('kids');
+        t('меню сверху: «Мультики» с раздела «Фильмы» — заменяет его (Activity.replace), жанр 16', !!repl && repl[0].component === 'category' && repl[0].genres === 16 && repl[1] === true && xr.calls.push.length === 0);
+        xr.M._top.go('mine');
+        t('меню сверху: «Моё» — главная со своим источником bs_stream_mine и bs_all (вкладка сервиса не подставится)', repl[0].component === 'main' && repl[0].source === 'bs_stream_mine' && repl[0].bs_all === true);
+        t('меню сверху: «Турецкие» — экран bs_turk', T.obj('turk').component === 'bs_turk');
+        x.calls.push.length = 0; T.go('search');
+        t('меню сверху: значок поиска — экран поиска «Стрима»', (x.calls.push[0] || {}).component === 'bs_stream_search');
+        x.calls.toggles.length = 0; T.go('set');
+        t('меню сверху: значок настроек — настройки Lampa', x.calls.toggles.slice(-1)[0] === 'settings');
+        T.take('settings'); T.take('settings_component'); x.calls.toggles.length = 0; T.take('head'); x.flush();
+        t('меню сверху: настройки закрыли — фокус снова на значке настроек', x.calls.toggles.slice(-1)[0] === 'bs_stream_top' && T.state.want === 'set');
+        x.calls.toggles.length = 0; T.go('apps');
+        t('меню сверху: S — всё меню Lampa поверх экрана (в нём «Sunic Apps» и все пункты)', has(x.body, 'bs-stream-all') && x.calls.toggles.slice(-1)[0] === 'menu');
+        T.take('menu'); x.calls.toggles.length = 0; T.take('content'); x.flush();
+        t('меню сверху: из всего меню вправо — снова в меню сверху, на S', x.calls.toggles.slice(-1)[0] === 'bs_stream_top' && T.state.want === 'apps');
+        // «Моё»: мой список, история (и «Продолжить», если есть)
+        const xm = mkStream({ net, store: TNS, fav: { book: [card(7), card(8)], history: [card(9)] } }); xm.tick(); xm.Y.start(); xm.M.start();
+        let rows = null;
+        xm.M._top.mine().main({}, r => { rows = r; }, () => {});
+        t('меню сверху: «Моё» — ряды «Мой список» и «История» из закладок Lampa', !!rows && rows.map(r => r.title).join('|') === 'Мой список|История' && rows[0].results.length === 2);
+        const xe = mkStream({ net, store: TNS }); xe.tick(); xe.Y.start(); xe.M.start();
+        let e2 = 0; xe.M._top.mine().main({}, () => {}, () => e2++);
+        t('меню сверху: «Моё» у нового человека — пусто (onerror: свой текст «Здесь пока пусто»), источник зарегистрирован', e2 === 1 && !!xe.ctx.Lampa.Api.sources.bs_stream_mine);
+        // «Турецкие»: их фон чёрный — и поле слева тоже (без полоски 1,8em у края); пустое «Моё» — надпись по центру под меню на чистом фоне
+        x.M._onActivity({ type: 'start', component: 'bs_turk', object: { component: 'bs_turk', bs_top: 1 } });
+        const turkOn = has(x.body, 'bs-tn-turk');
+        x.M._onActivity({ type: 'start', component: 'main', object: { component: 'main', source: 'tmdb' } });
+        t('меню сверху: на «Турецких» поле слева чёрное, как их фон (класс bs-tn-turk только там)', turkOn && !has(x.body, 'bs-tn-turk') && /bs-tn-on\.bs-tn-turk\{background:#000\}/.test(css));
+        t('меню сверху: пустое «Моё» — без афиши, надпись на весь экран с полями под меню, фон NIGHT, пояснение 1.25em (≥ 28 px при 1920)',
+            /\.bs-sh--empty>\.bs-sh__ground,\.bs-sh--empty>\.bs-sh__panel\{display:none\}/.test(css) && /\.bs-sh--empty \.empty\{position:absolute;left:0;top:0;right:0;bottom:0;[^}]*padding:7em 5% 5%;background:#0B1326/.test(css) &&
+            /\.bs-sh--empty \.empty \.empty__descr\{font-size:1\.25em!important/.test(css));
+        // запасной вид — полоса: bs_stream_topnav = 'false'; выключили «Стрим» — строки нет, источник «Моё» убран
+        const xf = mkStream({ net, store: { bs_home_style: 'stream', bs_stream_topnav: 'false' } }); xf.tick(); xf.Y.start(); xf.M.start();
+        t('меню сверху: выключатель bs_stream_topnav = false — прежняя полоса (menu--always, без строки меню)', !bar(xf) && has(xf.body, 'menu--always') && has(xf.body, 'bs-stream-rail') && !has(xf.body, 'bs-stream-top'));
+        x.Y.apply('lampa');
+        t('меню сверху: «Стрим» выключили — строки и классов меню нет, источника «Моё» нет', !bar(x) && !/bs-stream-top|bs-tn-/.test(x.body.className) && !x.ctx.Lampa.Api.sources.bs_stream_mine);
     }
     // 2.4.19 (владелец 2026-12-02): главная «Стрима» без рядов ядра, которые повторяют наши: «Огонь!», «Топ 100 — Фильмы»,
     // «Топ 100 — Сериалы», «В высоком качестве», «Трейлеры — Новинки». Узнаём по адресу запроса ядра (json.url) и у трейлеров —

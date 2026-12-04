@@ -72,7 +72,8 @@
         if (!S.on) return;
         var tv = true;
         try { if (Lampa.Platform && fn(Lampa.Platform, 'screen')) tv = !!Lampa.Platform.screen('tv'); } catch (e) {}
-        if (!tv) { if ($('body').hasClass('bs-stream-rail')) unrail(); return; }
+        if (!tv) { if ($('body').hasClass('bs-stream-rail')) unrail(); topOff(); return; }
+        if (topRail()) return;                                            // меню сверху вместо полосы (15-topnav.js)
         if (!$('body').hasClass('menu--always') || !$('body').hasClass('bs-stream-rail')) {
             $('body').addClass('menu--always bs-stream-rail');
             layer();
@@ -190,6 +191,7 @@
     }
     function railFocus(el) {
         if (!el || !el.parentNode || !S.on) return;
+        if (topRailFocus()) return;                                       // меню сверху: на пункт S (всё меню)
         var C = Lampa.Controller;
         C.toggle('menu');
         if (fn(C, 'collectionFocus')) C.collectionFocus(el, up(el, 'menu') || el.parentNode);
@@ -220,6 +222,7 @@
     function onToggle(e) {
         var name = e && e.name;
         if (!S.on || !name) return;
+        if (topTake(name)) return;                                        // меню сверху (15-topnav.js): «влево» в полосу, вверх в шапку
         // на главной шапки Lampa нет (как у Netflix): вверх с края — остаёмся, где были; окно поверх экрана ядро закрывает
         // уходом в шапку (настройки, выбор профиля) — её здесь нет: на экран, где был фокус до окна (а не в окно)
         if (name === 'head' && $('body').hasClass('bs-stream-nohead') && $('body').hasClass('bs-stream-rail') && S.prev && S.prev !== 'head') {
@@ -321,6 +324,7 @@
             }
             if (c === 'category' || c === 'actor') step('категория', function () { category(o.activity && o.activity.component); });
             if (c === 'favorite' && o.type === 'book' && o.bs_stream) step('мой список', function () { listEmpty(o.activity && o.activity.component); });
+            if (c === 'main' && o.source === MINE) step('моё', function () { mineEmptyUse(o.activity && o.activity.component); });
         }
         if (e.type === 'archive') step('полоса', function () { railReturn(o); });
         if (e.type === 'start') {
@@ -342,6 +346,7 @@
             if (page && page !== 'bare') step('заголовок', function () { pageTitle(o, c); });
             step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
             step('полоса', function () { railItems(); railMark(o); });
+            step('меню сверху', function () { topScreen(o); });
         }
     }
 

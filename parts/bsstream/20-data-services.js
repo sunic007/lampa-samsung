@@ -208,7 +208,7 @@
         if (!A || !fn(A, 'main') || S.mainOrig) return;
         var orig = S.mainOrig = A.main;
         S.mainWrap = A.main = function (params, ok, err) {
-            if (!S.on || !params || params.component !== 'main' || params.source === NP || params.source === SVC_SRC || typeof ok !== 'function') return orig.apply(this, arguments);
+            if (!S.on || !params || params.component !== 'main' || params.source === NP || params.source === SVC_SRC || params.source === MINE || typeof ok !== 'function') return orig.apply(this, arguments);
             var more = null, tiles = false;
             var keep = function (cb, eb) {
                 return function (data) {
