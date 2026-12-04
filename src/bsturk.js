@@ -882,6 +882,7 @@ var BSTurk = (function () {
             move3d(grid, '0', '0');
             title.textContent = q ? 'Поиск: ' + q : f.title || filterTitle(f);
             sub.textContent = '';
+            $(html).removeClass('bs-tk--sub');
             msg.textContent = 'Загрузка…';
             dirty = true;
             more();
@@ -928,6 +929,7 @@ var BSTurk = (function () {
             msg.textContent = data.length ? '' : err ? 'Не удалось загрузить. Проверьте интернет и попробуйте ещё раз.' :
                 q ? 'Турецких сериалов «' + q + '» не нашлось' : 'Ничего не нашлось — выберите другой год, жанр или статус.';
             sub.textContent = q && data.length ? 'Найдено: ' + data.length : '';
+            $(html).toggleClass('bs-tk--sub', !!sub.textContent);     // подпись есть — место под неё (меню сверху «Стрима»)
             measure();
             draw();
             if (mine(self)) focus();

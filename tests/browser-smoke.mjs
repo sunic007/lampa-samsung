@@ -1674,6 +1674,30 @@ async function streamQa2423(width) {
                 await key('Backspace', 600);
             }
         }
+        // №23: «Турецкие» → год (меню сверху): под заголовком «2026» нет пустой полосы до фильтров; фильтры и сетка не наезжают
+        if (qaPart(23)) {
+            await page.evaluate(() => Lampa.Activity.push({ url: '', title: 'Турецкие сериалы', component: 'bs_turk_grid', bs_f: { year: String(new Date().getFullYear()), sort: 'pop' }, page: 1 }));
+            const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-tk--grid .bs-tk__fchip') && !!document.querySelector('.activity--active .bs-tk__pcard'), null, { timeout: 30000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' №23: сетка «Турецких» с годом не открылась — не проверено');
+            else {
+                await page.waitForTimeout(1500);
+                const g23 = rep.turkYear = await page.evaluate(() => {
+                    const a = document.querySelector('.activity--active'), R = s => { const e = a.querySelector(s); return e ? e.getBoundingClientRect() : null; };
+                    const t = R('.bs-tk__gtitle'), c = R('.bs-tk__fchip'), p = R('.bs-tk__pcard .bs-tk__pth'), tn = [...document.querySelectorAll('.bs-tn__i')].map(e => e.getBoundingClientRect().bottom);
+                    return { title: a.querySelector('.bs-tk__gtitle').textContent, tTop: Math.round(t.top), tBot: Math.round(t.bottom), cTop: Math.round(c.top), cBot: Math.round(c.bottom), pTop: p ? Math.round(p.top) : null, menu: Math.round(Math.max.apply(null, tn.concat([0]))), tn: document.body.classList.contains('bs-tn-on') };
+                });
+                await shot('23-turk-year');
+                const maxGap = Math.round(width / 48);
+                if (!g23.tn) report.warnings.push(name + ' №23: меню сверху выключено — полоса не проверена');
+                else {
+                    if (g23.cTop - g23.tBot > maxGap) fail(name + ' №23: «Турецкие» → год: пустая полоса ' + (g23.cTop - g23.tBot) + ' px между «' + g23.title + '» и фильтрами (нужно ≤ ' + maxGap + ')');
+                    if (g23.cTop - g23.tBot < 4) fail(name + ' №23: фильтры наезжают на заголовок (' + (g23.cTop - g23.tBot) + ' px)');
+                    if (g23.tTop < g23.menu) fail(name + ' №23: заголовок под меню (' + g23.tTop + ' < ' + g23.menu + ')');
+                    if (g23.pTop !== null && g23.pTop < g23.cBot + 8) fail(name + ' №23: постеры наезжают на фильтры (' + g23.pTop + ' < ' + (g23.cBot + 8) + ')');
+                }
+            }
+            await home();
+        }
     } finally {
         await bctx.close();
     }
