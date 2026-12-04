@@ -6859,8 +6859,8 @@ async function serviceTests() {
                 const md = cp.mods[0];
                 if (md) { md.onCreate.call(cp); z.flush(); if (md.onBuild) md.onBuild.call(cp, [{ title: 'Топ', results: [{ id: 84773, name: 'Кольца власти', first_air_date: '2022-09-01', vote_average: 7.2, backdrop_path: '/b.jpg', overview: 'Описание' }] }]); z.flush(); }
                 const meta = html.querySelector('.bs-sh__meta'), pill = meta && meta.querySelector('.bs-sh__svc');
-                t('сервисы: афиша Prime Video — плашка «Prime Video» первой в строке сведений (после названия при логотипе), фон — цвет плитки, кромка — цвет сервиса; «Сериал» / «Фильм» — в сведениях один раз',
-                    !!html.querySelector('.bs-sh--svc, .bs-sh.bs-sh--svc') || /bs-sh--svc/.test(html.className) ? (!!pill && meta.firstChild.className === 'bs-sh__mname' && meta.children[1] === pill && pill.textContent === 'Prime Video' && /0B4566/i.test(pill.style.backgroundColor || '') && /2BB2F0/i.test(pill.style.borderColor || '') &&
+                t('сервисы: афиша Prime Video — плашка «Prime Video» первой в строке сведений (после названия при логотипе, его рамка — цвет сервиса), фон — цвет плитки, кромка — цвет сервиса; «Сериал» / «Фильм» — в сведениях один раз',
+                    !!html.querySelector('.bs-sh--svc, .bs-sh.bs-sh--svc') || /bs-sh--svc/.test(html.className) ? (!!pill && meta.firstChild.className === 'bs-sh__mname' && /2BB2F0/i.test(meta.firstChild.style.borderColor || '') && meta.children[1] === pill && pill.textContent === 'Prime Video' && /0B4566/i.test(pill.style.backgroundColor || '') && /2BB2F0/i.test(pill.style.borderColor || '') &&
                     !html.querySelector('.bs-sh__tag') && (meta.children.slice(1).map(e => e.textContent).join(' ').match(/Сериал|Фильм/g) || []).length === 1) : false);
                 const tabsS = html.querySelectorAll('.bs-tab').map(e => e.textContent + (/(^| )bs-tab--on( |$)/.test(e.className) ? '*' : ''));
                 t('сервисы: вкладки — «Всё · Netflix · Prime Video* · ＋ Мои сервисы», ниже «Сериалы* · Фильмы»', tabsS.join('|') === 'Всё|Netflix|Prime Video*|＋ Мои сервисы|Сериалы*|Фильмы');

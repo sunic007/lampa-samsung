@@ -2793,6 +2793,7 @@ var BSStream = (function () {
             heroMeta(h.meta, a, h.tag);
             // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
             var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
+            if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
             h.meta.insertBefore(mn, h.meta.firstChild);
             h.label.textContent = a.label;
             $(h.label).toggleClass('hide', !a.label);
