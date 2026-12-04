@@ -2735,11 +2735,13 @@ const TK_NAMES = ['Постучись в мою дверь', 'Зимородок
 function tkFake(url) {
     const u = new URL(url), p = u.searchParams, page = +(p.get('page') || 1), search = /search\/tv/.test(u.pathname);
     const from = p.get('first_air_date.gte'), to = p.get('first_air_date.lte');
-    // год фильтра — по датам серий (air_date): сериал мог начаться раньше, поэтому годы карточек — до этого года
-    const aFrom = p.get('air_date.gte'), aTo = p.get('air_date.lte'), yF = from || (aFrom && aTo ? aFrom : ''), yT = to || aTo;
-    const y0 = yF ? +yF.slice(0, 4) : yT ? +yT.slice(0, 4) - 3 : 2018, y1 = yT ? +yT.slice(0, 4) : y0 + 6;
+    // годы премьер карточек: в границах first_air_date; только даты серий (air_date) — сериал мог начаться раньше (5 лет до них)
+    const aTo = p.get('air_date.lte'), hi = to || aTo;
+    const y1 = hi ? +hi.slice(0, 4) : from ? +from.slice(0, 4) + 6 : 2024, y0 = from ? +from.slice(0, 4) : hi ? y1 - 5 : 2018;
+    // премьер одного года мало (как у TMDB с жанром): 8 сериалов, одна страница — сетка года сразу листает дальше
+    const fewOf = from && to && from.slice(0, 4) === to.slice(0, 4) && /-01-01$/.test(from);
     const seed = [...(u.pathname + u.search)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 900;
-    const n = search ? 5 : 20, results = [];
+    const n = search ? 5 : fewOf ? 8 : 20, results = [];
     for (let i = 0; i < n; i++) {
         const id = 70000 + seed * 40 + (page - 1) * 20 + i, y = y0 + (i % Math.max(1, y1 - y0 + 1)), future = from && from > '2026-12-02';
         results.push({ id, name: TK_NAMES[(seed + i) % TK_NAMES.length] + (i > 10 ? ' ' + (i - 9) : ''), original_name: 'Dizi ' + id, original_language: 'tr', origin_country: ['TR'],
@@ -2748,7 +2750,7 @@ function tkFake(url) {
             vote_average: 6 + (i % 30) / 10, vote_count: 40 + i * 7, popularity: 300 - i, poster_path: '/tkp' + id + '.jpg', backdrop_path: i % 7 === 6 ? null : '/tkb' + id + '.jpg' });
     }
     if (search) results.push({ id: 1399, name: 'Не турецкий', original_language: 'en', origin_country: ['US'], poster_path: '/tkp1.jpg', genre_ids: [18] });
-    return { page, results, total_pages: search ? 1 : 3, total_results: search ? 6 : 60 };
+    return { page, results, total_pages: search || fewOf ? 1 : 3, total_results: search ? 6 : fewOf ? 8 : 60 };
 }
 async function turkCheck(style, width) {
     const height = width === 1920 ? 1080 : 720, name = '«Турецкие сериалы» (' + (style || 'как в Lampa') + ') ' + width + '×' + height;
@@ -2917,7 +2919,10 @@ async function turkCheck(style, width) {
         rep.grid = o;
         if (!grid || o.comp !== 'bs_turk_grid') return fail(name + ': год «' + yearChip + '» — сетка не открылась (' + o.comp + ')');
         if (o.gtitle !== yearChip) fail(name + ': заголовок сетки «' + o.gtitle + '», ждали «' + yearChip + '»');
-        if (!reqs.slice(before).some(u => u.indexOf('air_date.gte=' + yearChip + '-01-01') > 0 && u.indexOf('air_date.lte=' + yearChip + '-12-31') > 0 && !/first_air_date\.gte=/.test(u) && /sort_by=popularity\.desc/.test(u))) fail(name + ': сетка года — не тот запрос TMDB');
+        // год — как в каталогах: сначала премьеры года, потом начатые раньше, но шедшие в этом году
+        const yr = reqs.slice(before);
+        if (!yr.some(u => u.indexOf('first_air_date.gte=' + yearChip + '-01-01') > 0 && u.indexOf('first_air_date.lte=' + yearChip + '-12-31') > 0 && !/[?&]air_date\./.test(u) && /sort_by=popularity\.desc/.test(u))) fail(name + ': сетка года — нет запроса премьер года');
+        if (!yr.some(u => u.indexOf('air_date.gte=' + yearChip + '-01-01') > 0 && u.indexOf('air_date.lte=' + yearChip + '-12-31') > 0 && u.indexOf('first_air_date.lte=' + (yearChip - 1) + '-12-31') > 0 && !/first_air_date\.gte=/.test(u))) fail(name + ': сетка года — нет запроса шедших в этом году (после премьер)');
         if (!/bs-tk__pcard/.test(o.cls) || !o.vis) fail(name + ': в сетке фокус не на первом постере (' + o.cls + ')');
         if (style === 'stream' && o.head !== 'none') fail(name + ': в «Стриме» на сетке видна шапка Lampa');
         const gg = await page.evaluate(() => {
@@ -2939,7 +2944,7 @@ async function turkCheck(style, width) {
         o = await key('ArrowRight');
         const b2 = reqs.length;
         o = await key('Enter', 1200);
-        if (!reqs.slice(b2).some(u => /sort_by=first_air_date\.desc/.test(u) && /[?&]air_date\.gte=/.test(u) && u.indexOf('air_date.gte=' + yearChip) > 0)) fail(name + ': «Новые» — нет нового запроса по дате выхода');
+        if (!reqs.slice(b2).some(u => /sort_by=first_air_date\.desc/.test(u) && u.indexOf('first_air_date.gte=' + yearChip + '-01-01') > 0)) fail(name + ': «Новые» — нет нового запроса премьер года');
         const saved = await page.evaluate(() => localStorage.getItem('bs_turk_filter'));
         if (!/"sort":"new"/.test(saved || '') || saved.indexOf('"year":"' + yearChip + '"') < 0) fail(name + ': фильтр не запомнился (' + saved + ')');
         o = await st();
@@ -2973,6 +2978,28 @@ async function turkCheck(style, width) {
         if (o.comp !== 'bs_turk') fail(name + ': Назад из поиска — не на экран раздела (' + o.comp + ')');
         o = await key('Escape', 1000);
         if (o.comp === 'bs_turk') fail(name + ': Назад с афиши — экран не закрылся');
+        // «Год: 2026» (и + «Исторические»): сначала премьеры 2026-го — «2026», потом начатые раньше — «2021–2026»; год на плитке совпадает с фильтром
+        for (const [gk, gf] of [['year2026', { year: '2026', genre: 0, status: '', sort: 'pop' }], ['year2026-hist', { year: '2026', genre: 10768, status: '', sort: 'pop' }]]) {
+            await page.evaluate(f => BSTurk.openGrid(f), gf);
+            await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-tk__pcard').length > 8, null, { timeout: 10000 }).catch(() => {});
+            await page.waitForTimeout(1200);
+            const ys = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-tk__pcard')].sort((a, b) => a.getAttribute('data-i') - b.getAttribute('data-i'))
+                .map(c => ((c.querySelector('.bs-tk__ps') || {}).textContent || '').split(' · ')[0]));
+            (rep.yearTiles = rep.yearTiles || {})[gk] = ys.slice(0, 14);
+            const firstRange = ys.findIndex(y => /–/.test(y));
+            if (ys.length < 9 || !ys.every(y => y === '2026' || /^\d{4}–2026$/.test(y)) || firstRange < 1 || ys.slice(firstRange).some(y => y === '2026'))
+                fail(name + ': сетка ' + gk + ' — годы плиток не совпадают с фильтром или не по порядку (' + ys.slice(0, 14).join(', ') + ')');
+            await shot(gk);
+            // вниз — ряд начатых раньше: диапазон на плитке целиком (не обрезан многоточием)
+            await key('ArrowDown', 900);
+            const cut = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-tk__pcard .bs-tk__ps')].filter(e => /–/.test(e.textContent))
+                .map(e => { const r = document.createRange(); r.selectNodeContents(e); const w = r.getBoundingClientRect().width; return { t: e.textContent, w: Math.round(w), box: e.clientWidth }; }));
+            rep.yearTiles[gk + '-fit'] = cut.slice(0, 3);
+            if (!cut.length) fail(name + ': сетка ' + gk + ' — вниз: плиток с диапазоном лет не видно');
+            else if (cut.some(c => c.w > c.box + 1)) fail(name + ': сетка ' + gk + ' — диапазон лет на плитке обрезан (' + JSON.stringify(cut[0]) + ')');
+            await shot(gk + '-down');
+            await key('Escape', 900);
+        }
         if (errs.length) fail(name + ': ошибки из наших файлов: ' + errs.slice(0, 3).join(' / '));
         // открыть / закрыть раздел 5 раз — куча не растёт заметно
         const heaps = [];

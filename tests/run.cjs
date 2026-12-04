@@ -7867,6 +7867,65 @@ async function serviceTests() {
         t('турецкие: TMDB ожил — при следующем фокусе ряды загружены, на афише сериал' + (thrown ? ' (' + thrown.message + ')' : ''),
             !thrown && /Сериал/.test(q('.bs-tk__name').textContent) && !/Не удалось/.test(meta2));
     }
+    // сетка «Год: 2026» + «Исторические»: сначала премьеры 2026-го (все страницы), потом начатые раньше, но шедшие в 2026-м —
+    // без повторов, у них на плитке «2021–2026» (год плитки совпадает с фильтром); «1990-е и раньше» — одна фаза
+    {
+        const timers = [];
+        const root = new El('html'), body = new El('body'), head = new El('head'); root.appendChild(head); root.appendChild(body);
+        const document = { hidden: false, body, head, documentElement: root, getElementById: id => root.all().find(e => e.id === id) || null, getElementsByTagName: () => [head],
+            createElement: t => new El(t), createTextNode: x => { const e = new El('#text'); e._t = String(x); return e; }, addEventListener() {}, removeEventListener() {} };
+        const $ = mkJq(document), ctl = {};
+        let grid = null;
+        const Lampa = { Controller: { add: (n, c) => { ctl[n] = c; }, toggle: n => { if (ctl[n] && ctl[n].toggle) ctl[n].toggle(); }, enabled: () => ({ name: 'content' }), collectionSet() {}, collectionAppend() {}, collectionFocus() {} },
+            Activity: { active: () => ({ component: 'bs_turk_grid', activity: { component: grid } }), push() {}, backward() {} }, Router: { call() {} },
+            TMDB: { api: p => 'https://tmdb/' + p, key: () => 'K' }, Api: { img: (p, sz) => 'https://img/' + sz + p }, Favorite: { get: () => [] },
+            Listener: { follow() {} }, Component: { add() {} }, Storage: { field: () => null, get: (k, d) => d }, Select: { show() {} } };
+        const ctx = { console: { log() {} }, Date, Math, JSON, String, Object, Array, Number, parseInt, parseFloat, isNaN, Image: function () { this.src = ''; },
+            setTimeout: f => { timers.push(f); return timers.length; }, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+            localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, document, $, Lampa, innerHeight: 720 };
+        ctx.window = ctx; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsturk.js'), 'utf8') + ';this.M=BSTurk;', ctx);
+        const TK = ctx.M, reqs = [];
+        const sh = (id, fy) => ({ id, name: 'S' + id, original_language: 'tr', origin_country: ['TR'], poster_path: '/p' + id + '.jpg', first_air_date: fy + '-03-01', genre_ids: [10768] });
+        const rng = (a, b, fy) => { const o = []; for (let i = a; i <= b; i++) o.push(sh(i, typeof fy === 'function' ? fy(i) : fy)); return o; };
+        TK._reset();
+        TK._setNet((p, okf) => {
+            reqs.push(p);
+            const u = new URLSearchParams(p.split('?')[1]), pg = +(u.get('page') || 1);
+            if (u.get('first_air_date.gte') === '2026-01-01') return okf({ total_pages: 2, results: pg === 1 ? rng(1, 8, '2026') : rng(9, 10, '2026').concat([sh(3, '2026')]) });
+            if (u.get('air_date.gte') === '2026-01-01') return okf({ total_pages: 1, results: [sh(10, '2026')].concat(rng(20, 25, i => String(2000 + i))) });
+            if (u.get('first_air_date.lte') === '1999-12-31') return okf({ total_pages: 1, results: rng(40, 43, '1995') });
+            okf({ total_pages: 1, results: [] });
+        });
+        const flush = () => { for (let i = 0; i < 20 && timers.length; i++) timers.splice(0).forEach(f => f()); };
+        const seenCells = {};
+        const look = () => grid.render(true).querySelectorAll('.bs-tk__pcard').forEach(c => { seenCells[c.getAttribute('data-i')] = c.textContent; });
+        let thrown = null;
+        try {
+            grid = new TK._Grid({ bs_f: { year: '2026', genre: 10768, status: '', sort: 'pop' } });
+            grid.create(); grid.start(); flush(); look();
+            for (let i = 0; i < 12; i++) { ctl.content.down(); flush(); look(); }
+        } catch (e) { thrown = e; }
+        const order = Object.keys(seenCells).sort((a, b) => a - b).map(i => seenCells[i]);
+        const ids = order.map(s => +(/^S(\d+)/.exec(s) || [0, 0])[1]);
+        const r2 = reqs.filter(p => /air_date\.gte=2026/.test(p) && !/first_air_date\.gte/.test(p));
+        t('турецкие: сетка «Год: 2026» — сначала премьеры 2026-го (все страницы), потом шедшие в 2026-м, без повторов' + (thrown ? ' (' + thrown.message + ')' : ''),
+            !thrown && ids.join() === '1,2,3,4,5,6,7,8,9,10,20,21,22,23,24,25' && reqs.filter(p => /first_air_date\.gte=2026-01-01/.test(p)).length === 2 &&
+            r2.length === 1 && /first_air_date\.lte=2025-12-31/.test(r2[0]) && /with_genres=10768/.test(r2[0]));
+        t('турецкие: плитки премьер — «2026», начатых раньше — «2020–2026» (год плитки совпадает с фильтром)',
+            order.length === 16 && order.slice(0, 10).every(s => /2026/.test(s) && !/–/.test(s)) && /2020–2026/.test(order[10]) && /2025–2026/.test(order[15]));
+        // «1990-е и раньше»: одна фаза, плитки — просто год
+        reqs.length = 0; Object.keys(seenCells).forEach(k => delete seenCells[k]);
+        try {
+            grid.destroy();
+            grid = new TK._Grid({ bs_f: { year: 'old', genre: 0, status: '', sort: 'pop' } });
+            grid.create(); grid.start(); flush(); look();
+            for (let i = 0; i < 3; i++) { ctl.content.down(); flush(); look(); }
+        } catch (e) { thrown = e; }
+        const old = Object.keys(seenCells).map(i => seenCells[i]);
+        t('турецкие: сетка «1990-е и раньше» — один запрос премьер до 2000-го, плитки без диапазона' + (thrown ? ' (' + thrown.message + ')' : ''),
+            !thrown && reqs.length === 1 && old.length === 4 && old.every(s => /1995/.test(s) && !/–/.test(s)));
+    }
     // #10 топ 10 обновился (кеш 6 ч) — старые номера уходят
     {
         let list = many(100, 12), shift = 0;
@@ -8894,29 +8953,52 @@ async function serviceTests() {
     t('турецкие: по умолчанию — язык tr, без мультфильмов/новостей/реалити/ток-шоу, популярные, ≥5 оценок',
         K._query({}, D).indexOf('discover/tv?') === 0 && q.with_original_language === 'tr' && q.without_genres === '16,10763,10764,10767' &&
         q.sort_by === 'popularity.desc' && q['vote_count.gte'] === '5' && !q.page && !q.with_status && !q['first_air_date.gte']);
+    // год сетки — как в каталогах (Кинопоиск, IMDb, Plex: год сериала — год начала): сначала премьеры года (фаза 1),
+    // потом начатые раньше, но шедшие в этом году (фаза 2; по одной премьере «2026 + Исторические» было пусто, владелец 2026-12-03)
     q = qs(K._query({ year: '2019', genre: 18, status: 'on', sort: 'pop' }, D));
-    t('турецкие: год 2019 + драма + выходят — год по датам серий (шли в 2019-м), не по премьере', q['air_date.gte'] === '2019-01-01' && q['air_date.lte'] === '2019-12-31' &&
-        !q['first_air_date.gte'] && !q['first_air_date.lte'] && !q.first_air_date_year && q.with_genres === '18' && q.with_status === '0');
-    // владелец, 2026-12-03: «Год: 2026» + «Исторические» — «Ничего не нашлось»: год искали по дате премьеры, а идущие с прошлых лет терялись
+    t('турецкие: год 2019 + драма + выходят — сначала премьеры 2019-го (first_air_date), без дат серий', q['first_air_date.gte'] === '2019-01-01' && q['first_air_date.lte'] === '2019-12-31' &&
+        !q['air_date.gte'] && !q['air_date.lte'] && !q.first_air_date_year && q.with_genres === '18' && q.with_status === '0');
+    q = qs(K._query({ year: '2019', genre: 18, status: 'on', sort: 'pop', phase: 2, page: 2 }, D));
+    t('турецкие: год 2019, фаза 2 — шли в 2019-м (air_date), а начались раньше; жанр, статус, страница — те же',
+        q['air_date.gte'] === '2019-01-01' && q['air_date.lte'] === '2019-12-31' && !q['first_air_date.gte'] && q['first_air_date.lte'] === '2018-12-31' &&
+        q.with_genres === '18' && q.with_status === '0' && q.page === '2' && q.sort_by === 'popularity.desc');
+    // владелец, 2026-12-03: «Год: 2026» + «Исторические» — «Ничего не нашлось»; потом — плитки «2006» под «Год: 2026»
     q = qs(K._query({ year: '2026', genre: 10768, sort: 'pop' }, D));
-    t('турецкие: «Год: 2026» + «Исторические» — сериалы, у которых в 2026-м выходили серии (начатые раньше тоже)',
-        q['air_date.gte'] === '2026-01-01' && q['air_date.lte'] === '2026-12-31' && !q['first_air_date.gte'] && !q['first_air_date.lte'] && q.with_genres === '10768');
-    q = qs(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D, status: 'on' }, D));
-    t('турецкие: год поверх ряда с датами серий — границы года, каждый параметр один раз', once(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D }, D)) &&
-        q['air_date.gte'] === '2019-01-01' && q['air_date.lte'] === '2019-12-31');
+    const q2 = qs(K._query({ year: '2026', genre: 10768, sort: 'pop', phase: 2 }, D));
+    t('турецкие: «Год: 2026» + «Исторические» — премьеры 2026-го, потом идущие с прошлых лет',
+        q['first_air_date.gte'] === '2026-01-01' && q['first_air_date.lte'] === '2026-12-31' && !q['air_date.gte'] && q.with_genres === '10768' &&
+        q2['air_date.gte'] === '2026-01-01' && q2['air_date.lte'] === '2026-12-31' && q2['first_air_date.lte'] === '2025-12-31' && !q2['first_air_date.gte'] && q2.with_genres === '10768');
+    q = qs(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D, from: '2026-01-01', to: D, status: 'on' }, D));
+    t('турецкие: год поверх ряда с датами — границы года, каждый параметр один раз (обе фазы)',
+        once(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D, from: '2026-01-01', to: D }, D)) && once(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D, from: '2026-01-01', to: D, phase: 2 }, D)) &&
+        q['first_air_date.gte'] === '2019-01-01' && q['first_air_date.lte'] === '2019-12-31' && !q['air_date.gte'] && !q['air_date.lte'] &&
+        qs(K._query({ year: '2019', airFrom: '2026-11-25', airTo: D, phase: 2 }, D))['air_date.gte'] === '2019-01-01');
     q = qs(K._query({ year: 'old', airFrom: '2026-11-25' }, D));
-    t('турецкие: «1990-е и раньше» поверх ряда с датами серий — нижняя граница ряда не остаётся', !('air_date.gte' in q) && q['air_date.lte'] === '1999-12-31');
+    t('турецкие: «1990-е и раньше» поверх ряда с датами серий — премьера до 2000-го, границы ряда не остаются', !('air_date.gte' in q) && !('air_date.lte' in q) && q['first_air_date.lte'] === '1999-12-31' && !q['first_air_date.gte']);
     q = qs(K._query({ year: '2000s', status: 'ended', sort: 'top', page: 3 }, D));
-    t('турецкие: «2000-е», завершённые, по оценке (≥50 оценок), страница 3', q['air_date.gte'] === '2000-01-01' && q['air_date.lte'] === '2009-12-31' && !q['first_air_date.gte'] &&
+    t('турецкие: «2000-е», завершённые, по оценке (≥50 оценок), страница 3 — премьеры 2000-х', q['first_air_date.gte'] === '2000-01-01' && q['first_air_date.lte'] === '2009-12-31' && !q['air_date.gte'] &&
         q.with_status === '3%7C4' && q.sort_by === 'vote_average.desc' && q['vote_count.gte'] === '50' && q.page === '3');
+    q = qs(K._query({ year: '2000s', phase: 2 }, D));
+    t('турецкие: «2000-е», фаза 2 — шли в 2000-х, начались до 2000-го', q['air_date.gte'] === '2000-01-01' && q['air_date.lte'] === '2009-12-31' && q['first_air_date.lte'] === '1999-12-31' && !q['first_air_date.gte']);
     q = qs(K._query({ year: 'old' }, D));
-    t('турецкие: «1990-е и раньше» — только верхняя граница', !q['air_date.gte'] && q['air_date.lte'] === '1999-12-31' && !q['first_air_date.lte']);
+    t('турецкие: «1990-е и раньше» — только верхняя граница премьеры', !q['first_air_date.gte'] && q['first_air_date.lte'] === '1999-12-31' && !q['air_date.lte']);
+    t('турецкие: фазы — у года и десятилетия две, у «1990-е и раньше» и без года одна',
+        K._phases('2026') === 2 && K._phases('2000s') === 2 && K._phases('old') === 1 && K._phases('') === 1 && K._phases('<b>') === 1);
     q = qs(K._query({ sort: 'new' }, D));
     t('турецкие: «Новые» — только уже вышедшие (до сегодня)', q.sort_by === 'first_air_date.desc' && q['first_air_date.lte'] === D);
     q = qs(K._query({ sort: 'new', year: '2030' }, D));
-    t('турецкие: «Новые» в будущем году — премьера не позже сегодня, серии — в том году', q['first_air_date.lte'] === D && q['air_date.gte'] === '2030-01-01' && q['air_date.lte'] === '2030-12-31');
-    q = qs(K._query({ sort: 'new', year: '2019' }, D));
-    t('турецкие: «Новые» + год — шли в этом году, сверху начатые позже, анонсов нет', q.sort_by === 'first_air_date.desc' && q['air_date.gte'] === '2019-01-01' && q['first_air_date.lte'] === D);
+    t('турецкие: «Новые» в будущем году — премьеры не позже сегодня (пусто), фаза 2 — серии в том году', q['first_air_date.lte'] === D && q['first_air_date.gte'] === '2030-01-01' &&
+        qs(K._query({ sort: 'new', year: '2030', phase: 2 }, D))['air_date.gte'] === '2030-01-01' && qs(K._query({ sort: 'new', year: '2030', phase: 2 }, D))['first_air_date.lte'] === D);
+    q = qs(K._query({ sort: 'new', year: '2026' }, D));
+    t('турецкие: «Новые» + год — премьеры года, не позже сегодня (анонсов нет)', q.sort_by === 'first_air_date.desc' && q['first_air_date.gte'] === '2026-01-01' && q['first_air_date.lte'] === D);
+    t('турецкие: год на плитке фазы 2 — «премьера–год фильтра», чтобы совпадал с «Год: 2026»',
+        K._span('2006', '2026') === '2006–2026' && K._span('2026', '2026') === '2026' && K._span('1998', '2000s') === '1998–2000-е' && K._span('2003', '2000s') === '2003' &&
+        K._span('2006', '') === '2006' && K._span('', '2026') === '' && K._span('1995', 'old') === '1995');
+    const ps = K._turn({ phase: 1, page: 0, pages: 1 }, 1, 3, '2026');
+    const ps2 = K._turn({ phase: 1, page: 2, pages: 3 }, 3, 3, '2026'), ps3 = K._turn({ phase: 2, page: 0, pages: 1 }, 1, 1, '2026'), ps4 = K._turn({ phase: 1, page: 0, pages: 1 }, 1, 1, '');
+    t('турецкие: листание — премьеры до конца, потом фаза 2 с первой страницы; конец фазы 2 и сетка без года — конец',
+        ps.phase === 1 && ps.page === 1 && ps.pages === 3 && ps2.phase === 2 && ps2.page === 0 && ps2.pages === 1 &&
+        ps3.phase === 2 && ps3.page >= ps3.pages && ps4.phase === 1 && ps4.page >= ps4.pages && K._turn({ phase: 1, page: 0, pages: 1 }, 1, 1, 'old').phase === 1);
     q = qs(K._query({ genre: 16, sort: 'bogus', status: 'x', vc: 0 }, D));
     t('турецкие: мультфильмы жанром не включить; неизвестные сортировка и статус — по умолчанию; vc 0 — без оценок',
         !q.with_genres && q.sort_by === 'popularity.desc' && !q.with_status && !('vote_count.gte' in q));

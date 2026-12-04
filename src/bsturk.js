@@ -82,8 +82,9 @@ var BSTurk = (function () {
         out.push({ t: '1990-е и раньше', y: 'old' });
         return out;
     }
-    /** Год из полосы → [с, по] для air_date — дат серий ('' — без границы): «год» — сериал ШЁЛ в этом году, а не только
-     *  начался (по first_air_date «2026 + Исторические» было пусто: идущие с прошлых лет терялись). */
+    /** Год из полосы → [с, по] ('' — без границы). Сетка с годом — две фазы (как в каталогах: год сериала — год начала):
+     *  1 — премьеры в этих границах (first_air_date), 2 — начатые раньше, но шедшие в них (air_date; без неё «2026 +
+     *  Исторические» было пусто: идущие с прошлых лет терялись). */
     function yearRange(y) {
         y = String(y || '');
         if (/^\d{4}$/.test(y)) return [y + '-01-01', y + '-12-31'];
@@ -91,16 +92,35 @@ var BSTurk = (function () {
         if (y === 'old') return ['', '1999-12-31'];
         return ['', ''];
     }
+    /** Сколько фаз у сетки: у года и «2000-х» две, у «1990-е и раньше» (начатых раньше нет) и без года одна. */
+    function phases(y) { return yearRange(y)[0] ? 2 : 1; }
+    /** После ответа страницы want (всего total): премьеры кончились — фаза 2 с первой страницы. st — { phase, page, pages }. */
+    function turn(st, want, total, y) {
+        var n = { phase: st.phase || 1, page: want, pages: total || 1 };
+        if (n.page >= n.pages && n.phase < phases(y)) { n.phase = 2; n.page = 0; n.pages = 1; }
+        return n;
+    }
+    /** Год на плитке фазы 2: «2006–2026» (премьера – год фильтра), чтобы совпадал с «Год: 2026»; десятилетие — «1998–2000-е». */
+    function span(first, y) {
+        var r = yearRange(y);
+        if (!first || !r[0] || first >= r[0].slice(0, 4)) return first;
+        return first + '\u2013' + (/^\d{4}$/.test(String(y)) ? String(y) : yearName(y));
+    }
     function yearName(y) { y = String(y || ''); return y === '2000s' ? '2000-е' : y === 'old' ? '1990-е и раньше' : /^\d{4}$/.test(y) ? y : ''; }
     function genreName(g) { for (var i = 0; i < GENRES.length; i++) if (GENRES[i][0] === +g) return GENRES[i][1]; return ''; }
 
     /** Запрос discover/tv: o — year ('2019', '2000s', 'old'), genre (id), status ('on' | 'ended'), sort ('pop' | 'new' | 'top'),
      *  from / to (first_air_date — премьера), airFrom / airTo (air_date — серии; год их заменяет), vc (минимум оценок; по умолчанию 5, у «По оценке»
-     *  50), page. Каждый параметр — один раз (повтор TMDB не прощает — «Invalid parameters»). day — сегодня. */
+     *  50), phase (с годом: 1 — премьеры года, 2 — начатые раньше, шедшие в этом году), page. Каждый параметр — один раз
+     *  (повтор TMDB не прощает — «Invalid parameters»). day — сегодня. */
     function query(o, day) {
         o = o || {};
         var p = [], sort = SORTS.hasOwnProperty(o.sort) ? o.sort : 'pop', r = yearRange(o.year), from = o.from || '', to = o.to || '',
-            hasYear = !!(r[0] || r[1]), airFrom = hasYear ? r[0] : o.airFrom, airTo = hasYear ? r[1] : o.airTo;
+            airFrom = o.airFrom, airTo = o.airTo;
+        if (r[0] || r[1]) {
+            if (o.phase === 2 && r[0]) { from = ''; to = addDays(r[0], -1); airFrom = r[0]; airTo = r[1]; }
+            else { from = r[0]; to = r[1]; airFrom = airTo = ''; }
+        }
         p.push('with_original_language=tr');
         if (o.genre && BAD.indexOf(+o.genre) < 0) p.push('with_genres=' + (+o.genre));
         p.push('without_genres=' + BAD.join(','));
@@ -794,7 +814,7 @@ var BSTurk = (function () {
         var html = div('bs-tk bs-tk--grid layer--wheight' + (sl ? ' bs-tk--s' : '')), head = div('bs-tk__ghead', html);
         var kick = div('bs-tk__kick', head, TITLE), title = div('bs-tk__gtitle', head), sub = div('bs-tk__gsub', head);
         var bar = div('bs-tk__fbar', html), wrap = div('bs-tk__gwrap', html), grid = div('bs-tk__grid', wrap), msg = div('bs-tk__msg', wrap);
-        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, hEm = 0, dirty = true, gen = 0, away = false, added = [], stale = 0, own = false;
+        var data = [], cells = {}, seen = {}, page = 0, pages = 1, busy = false, area = 'grid', idx = 0, bars = [], bidx = 0, cols = 6, rowsUp = 1, hEm = 0, dirty = true, gen = 0, away = false, added = [], stale = 0, own = false, phase = 1, from2 = -1;
         kick.setAttribute('aria-hidden', 'true');
 
         function chip(text, on, act) {
@@ -858,7 +878,7 @@ var BSTurk = (function () {
             owner = {};
             unAll(grid);
             grid.innerHTML = '';
-            data = []; cells = {}; seen = {}; page = 0; pages = 1; busy = false; idx = 0; added = []; stale = 0;
+            data = []; cells = {}; seen = {}; page = 0; pages = 1; busy = false; idx = 0; added = []; stale = 0; phase = 1; from2 = -1;
             move3d(grid, '0', '0');
             title.textContent = q ? 'Поиск: ' + q : f.title || filterTitle(f);
             sub.textContent = '';
@@ -887,13 +907,19 @@ var BSTurk = (function () {
             var o = {}, k;
             for (k in f) if (f.hasOwnProperty(k)) o[k] = f[k];
             o.page = want;
+            o.phase = phase;
             get(query(o, day), function (j) {
                 if (dead || g !== gen) return;
-                if (j) { page = want; pages = j.total_pages || 1; }
+                var ph = phase, n;
+                if (j) { n = turn({ phase: phase }, want, j.total_pages, f.year); phase = n.phase; page = n.page; pages = n.pages; }
                 var res = merge(j ? [j] : [], seen);
+                if (ph === 2 && from2 < 0 && res.length) from2 = data.length;   // отсюда — начатые раньше: год плитки диапазоном
+                // премьеры кончились пустой страницей — сразу шедшие в этом году (без «Ничего не нашлось» между ними)
+                if (ph !== phase && !res.length) { busy = false; more(); return; }
                 done(res, !j);
-                // вся страница — повторы или без обложек: следующая (иначе сетка решит, что конец)
-                if (j && !res.length && page < pages && page < 20) more();
+                // вся страница — повторы или без обложек: следующая (иначе сетка решит, что конец);
+                // премьер мало — сразу и шедшие в этом году (фокус может стоять на фильтрах, тогда сетка сама не попросит)
+                if (j && page < pages && ((!res.length && page < 20) || (ph !== phase && data.length < cols * 3))) more();
             }, owner, true);
         }
         function done(res, err) {
@@ -917,7 +943,9 @@ var BSTurk = (function () {
             var c = data[i], el = div('bs-tk__pcard selector'), th = div('bs-tk__pth', el), nm = c.name || c.original_name || '';
             div('bs-tk__ph', th, nm);
             div('bs-tk__pt', el, nm);
-            div('bs-tk__ps', el, [year(c), c.vote_average && c.vote_count >= 5 ? '★ ' + (+c.vote_average).toFixed(1) : ''].filter(Boolean).join(' · '));
+            // начатые раньше — «2006–2026» вместо года премьеры (год совпадает с фильтром); оценку не ставим: в «Стриме» не влезает
+            var rng = from2 >= 0 && i >= from2 ? span(year(c), f.year) : '';
+            div('bs-tk__ps', el, rng || [year(c), c.vote_average && c.vote_count >= 5 ? '★ ' + (+c.vote_average).toFixed(1) : ''].filter(Boolean).join(' · '));
             el.setAttribute('data-pic', img(c.poster_path, 'w300'));
             el.setAttribute('data-i', String(i));
             $(el).on('hover:enter', function () { openFull(c); }).on('hover:focus', onFocus);
@@ -1242,7 +1270,7 @@ var BSTurk = (function () {
     }
 
     return { start: start, ready: ready, open: openSection, openGrid: openGrid, COMP: COMP, GRID: GRID,
-        _query: query, _rows: rowsFor, _yearChips: yearChips, _yearRange: yearRange, _keep: keep, _merge: merge, _isTurkish: isTurkish,
+        _query: query, _rows: rowsFor, _yearChips: yearChips, _yearRange: yearRange, _phases: phases, _turn: turn, _span: span, _keep: keep, _merge: merge, _isTurkish: isTurkish,
         _addDays: addDays, _get: get, _drop: drop, _cacheGet: cacheGet, _cachePut: cachePut, _filterTitle: filterTitle,
         _loadFilter: loadFilter, _saveFilter: saveFilter, _contCards: contCards, _css: css, _Screen: Screen, _Grid: Grid,
         _setNet: function (f) { net = f; }, _reset: function () { mem = {}; memN = 0; Q = []; running = 0; waiting = {}; },
