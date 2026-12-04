@@ -810,7 +810,8 @@ var BSStream = (function () {
         bodyClass('bs-tn-sec', false);
         bodyClass('bs-tn-hide', false);
         bodyClass('bs-tn-focus', false);
-        bodyClass('bs-tn-turk', false);
+        bodyClass('bs-tn-short', false);
+        TN.short = false;
         if (TN.el && TN.el.parentNode) TN.el.parentNode.removeChild(TN.el);
         TN.el = null;
         TN.items = {};
@@ -871,7 +872,6 @@ var BSStream = (function () {
         TN.cur = TN.shown ? topSection(o) : '';
         bodyClass('bs-tn-on', TN.shown);
         bodyClass('bs-tn-sec', TN.shown && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
-        bodyClass('bs-tn-turk', TN.shown && TN.cur === 'turk');   // фон «Турецких» чёрный — и поле слева под ним (иначе полоска 1,8em)
         topMark();
         topLook();
     }
@@ -1032,6 +1032,9 @@ var BSStream = (function () {
         if (!TN.shown || en === 'menu') hide = true;
         else if (en !== TOP && TOP_LIVE[en]) hide = topDeep();
         if (hide !== TN.hidden) { TN.hidden = hide; bodyClass('bs-tn-hide', hide); }
+        // вкладка сервиса, сетка «Турецких»: свои строки сразу под меню — тень меню только за его строкой (иначе гасит их)
+        var short = TN.shown && !!document.querySelector && !!document.querySelector('.activity--active .bs-sh--svc, .activity--active .bs-tk--grid');
+        if (short !== !!TN.short) { TN.short = short; bodyClass('bs-tn-short', short); }
     }
     /** Фокус на экране ниже верхнего ряда — меню уезжает. Главная («Для вас», «Моё»): по режиму афиши (ряды — уехало).
      *  Прочие экраны держат место под меню сами (заголовок экрана не прокручивается) — меню видно всегда. */
@@ -1193,10 +1196,19 @@ var BSStream = (function () {
             /* главная: на «Всё» вкладок сервисов нет (место — под меню); у вкладки сервиса — ниже меню */
             B + ' .bs-sh--home .bs-tabs{display:none}',
             // (строка «Сериалы · Фильмы» встаёт на место подписи «Netflix Сериал»: сервис и так выбран во вкладках)
-            B + ' .bs-sh--svc .bs-tabs{top:4.4em}',
+            // вкладка сервиса (Netflix · Сериалы): вкладки — вторая строка под меню (с зазором), афиша — под ними; тень меню —
+            // только за его строкой (иначе она гасит края вкладок), логотип ниже, описание в 2 строки — чтобы всё поместилось
+            B + ' .bs-sh--svc .bs-tabs{top:4.9em}',
+            B + '.bs-tn-short .bs-tn{height:4.9em}',
+            // сетка «Турецких» (restyle-tk): заголовок — под меню; строка «Турецкие сериалы» не нужна — раздел выбран в меню
+            B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:4.7em}',
+            B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead .bs-tk__kick{display:none}',
+            B + ' .bs-sh--svc .bs-sh__logo{height:4.6em}',
+            B + ' .bs-sh--svc .bs-sh__descr{-webkit-line-clamp:2}',
+            // (с плашкой «Топ 10» — описание в одну строку: иначе текст афиши встаёт под вкладки)
+            B + ' .bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:1}',
+            B + ' .bs-sh--svc .bs-tabs__sub{margin-top:.5em}',
             B + ' .bs-sh--svc .bs-sh__tag{visibility:hidden}',
-            /* «Турецкие»: их фон чёрный — поле слева (невидимое меню Lampa, 1,8em) тоже, без полоски у края */
-            'html ' + B + '.bs-tn-on.bs-tn-turk{background:#000}',
             /* пустое «Моё»: надпись по центру места под меню, внутри безопасной зоны, на чистом фоне (без афиши и прошлого экрана) */
             '.bs-sh--empty>.bs-sh__ground,.bs-sh--empty>.bs-sh__panel{display:none}',
             '.bs-sh--empty>.scroll{position:static;-webkit-mask-image:none;mask-image:none}',

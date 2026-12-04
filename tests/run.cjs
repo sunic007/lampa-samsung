@@ -6251,11 +6251,10 @@ async function serviceTests() {
         const xe = mkStream({ net, store: TNS }); xe.tick(); xe.Y.start(); xe.M.start();
         let e2 = 0; xe.M._top.mine().main({}, () => {}, () => e2++);
         t('меню сверху: «Моё» у нового человека — пусто (onerror: свой текст «Здесь пока пусто»), источник зарегистрирован', e2 === 1 && !!xe.ctx.Lampa.Api.sources.bs_stream_mine);
-        // «Турецкие»: их фон чёрный — и поле слева тоже (без полоски 1,8em у края); пустое «Моё» — надпись по центру под меню на чистом фоне
-        x.M._onActivity({ type: 'start', component: 'bs_turk', object: { component: 'bs_turk', bs_top: 1 } });
-        const turkOn = has(x.body, 'bs-tn-turk');
-        x.M._onActivity({ type: 'start', component: 'main', object: { component: 'main', source: 'tmdb' } });
-        t('меню сверху: на «Турецких» поле слева чёрное, как их фон (класс bs-tn-turk только там)', turkOn && !has(x.body, 'bs-tn-turk') && /bs-tn-on\.bs-tn-turk\{background:#000\}/.test(css));
+        // «Турецкие» (restyle-tk): их фон — NIGHT, как у страницы: своего фона поля слева не нужно; вкладка сервиса — вкладки второй
+        // строкой под меню, тень меню — только за его строкой; пустое «Моё» — надпись по центру под меню на чистом фоне
+        t('меню сверху: без чёрного поля у «Турецких» (их фон NIGHT); вкладки сервиса — под меню (4.9em), тень меню на вкладке сервиса — 4.9em, логотип 4.6em',
+            !/bs-tn-turk/.test(css) && /\.bs-sh--svc \.bs-tabs\{top:4\.9em\}/.test(css) && /bs-tn-short \.bs-tn\{height:4\.9em\}/.test(css) && /bs-tn-on \.bs-tk--grid \.bs-tk__ghead\{top:4\.7em\}/.test(css) && /\.bs-sh--svc \.bs-sh__logo\{height:4\.6em\}/.test(css));
         t('меню сверху: пустое «Моё» — без афиши, надпись на весь экран с полями под меню, фон NIGHT, пояснение 1.25em (≥ 28 px при 1920)',
             /\.bs-sh--empty>\.bs-sh__ground,\.bs-sh--empty>\.bs-sh__panel\{display:none\}/.test(css) && /\.bs-sh--empty \.empty\{position:absolute;left:0;top:0;right:0;bottom:0;[^}]*padding:7em 5% 5%;background:#0B1326/.test(css) &&
             /\.bs-sh--empty \.empty \.empty__descr\{font-size:1\.25em!important/.test(css));
