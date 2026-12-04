@@ -33,7 +33,8 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
+// BS_SRC — другая папка src (замер «до» на копии прежних файлов)
+const ROOT = process.env.BS_SRC ? path.resolve(process.env.BS_SRC) : path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const REPORT = (() => { const i = process.argv.indexOf('--report'); return i > 0 ? process.argv[i + 1] : ''; })();
 const OURS = /\/(bs\w*|playerguard|skazauto|loader|update|polyfills)\.js/;
 // функции плагина онлайн-источников Skaz, которые вызывают bsfix.js, bsprobe.js, bssources.js, bsrch.js
@@ -3734,6 +3735,287 @@ if (process.argv.includes('--turk-only')) {
     console.log(out);
     if (REPORT) fs.writeFileSync(REPORT, out);
     process.exit(report.ok ? 0 : 1);
+}
+
+// --tab-swap-only — плавная смена вкладок сервисов «Стрима» (задача 21, владелец 2026-12-04). Сеть сервисов подменена
+// (ответ TMDB discover — через TS_API_MS, картинки — через TS_IMG_MS), процессор ×6, 1920 и 1280. Меряем по кадрам
+// (requestAnimationFrame): время от ОК до новой афиши целиком на экране; нет ли кадров, где афиши почти не видно; не
+// остаётся ли прежнее содержимое (название, карточки) под уже новой вкладкой; сколько длится обработка нажатия (Event
+// Timing); не больше одного снимка-слоя в DOM; куча и число узлов не растут после 20 переключений туда-обратно (сборка
+// мусора через CDP); «вниз» проходит все ряды вкладки, «вверх» возвращает на афишу. --lite — «Плавный режим» (слабый ТВ).
+const TS_API_MS = 300, TS_IMG_MS = 200;
+const TS_SVC = { netflix: /swb(213|p8)x/, amazon: /swb(1024|p9)x/ };
+function tsFake(url) {
+    const u = new URL(url), p = u.searchParams, tv = /discover\/tv/.test(u.pathname), code = tv ? (p.get('with_networks') || '0').split('|')[0] : 'p' + p.get('with_watch_providers');
+    const seed = [...u.search.replace(/api_key=[^&]*/, '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 9000, results = [];
+    for (let i = 0; i < 20; i++) {
+        const id = 500000 + seed * 20 + i, n = code + 'x' + seed + 'x' + i, o = { id, original_language: 'en', overview: 'Тестовое описание ' + code + ': герои, тайны и долгий путь домой. ' + 'Сезон за сезоном история становится сложнее. '.repeat(3),
+            genre_ids: [18, 35], vote_average: 6 + (i % 30) / 10, vote_count: 400 + i, popularity: 300 - i, poster_path: '/swp' + n + '.jpg', backdrop_path: '/swb' + n + '.jpg' };
+        if (tv) { o.name = 'Сериал ' + code + ' №' + (seed % 50) + '-' + i; o.original_name = 'Show ' + id; o.first_air_date = '2026-0' + (1 + i % 9) + '-15'; }
+        else { o.title = 'Фильм ' + code + ' №' + (seed % 50) + '-' + i; o.original_title = 'Movie ' + id; o.release_date = '2026-0' + (1 + i % 9) + '-15'; }
+        results.push(o);
+    }
+    return { page: 1, results, total_pages: 1, total_results: 20 };
+}
+async function streamTabSwap(width, lite) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» смена вкладок ' + width + '×' + height + (lite ? ' (плавный режим)' : '');
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    page.on('console', m => { if (m.type() === 'error' && OURS.test((m.location() || {}).url || '')) report.ourErrors.push(m.text().slice(0, 300)); });
+    const R = report['streamTabSwap_' + width + (lite ? '_lite' : '')] = { swaps: [] };
+    const cors = { 'Access-Control-Allow-Origin': '*' }, net = { api: [], img: [], imgAborted: 0 };
+    const tag = 'tabswap-' + (process.env.TS_LABEL || 'x') + '-' + width + (lite ? '-lite' : '') + '-';
+    try {
+        await bctx.route(/\/discover\/(tv|movie)\?[^#]*(with_networks|with_watch_providers)=/, async route => {
+            net.api.push(route.request().url());
+            await new Promise(r => setTimeout(r, TS_API_MS));
+            return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(tsFake(route.request().url())) }).catch(() => {});
+        });
+        const pngs = {};
+        await bctx.route(/\/t\/p\/\w+\/sw[pb][\wx]+\.jpg/, async route => {
+            const u = route.request().url(), b = /swb/.test(u), k = (b ? 'b' : 'p') + ([...u].reduce((a, c) => a + c.charCodeAt(0), 0) % 6);
+            if (b) net.img.push(u);
+            if (!pngs[k]) pngs[k] = tkPng(b ? 1280 : 100, b ? 720 : 150, [[120, 40, 50], [40, 80, 120], [90, 110, 60], [130, 90, 40], [70, 50, 110], [40, 110, 100]][+k.slice(1)]);
+            await new Promise(r => setTimeout(r, b ? TS_IMG_MS : 60));
+            return route.fulfill({ status: 200, contentType: 'image/png', headers: cors, body: pngs[k] }).catch(() => {});
+        });
+        page.on('requestfailed', r => { if (/swb/.test(r.url())) net.imgAborted++; });
+        await page.addInitScript(lite => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1');
+            if (!sessionStorage.getItem('bs_ts_init')) {
+                sessionStorage.setItem('bs_ts_init', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+                localStorage.setItem('bs_svc_mig1', '1'); localStorage.setItem('bs_svc_mine', JSON.stringify(['netflix', 'amazon'])); localStorage.removeItem('bs_svc_tab');
+                if (lite) localStorage.setItem('bs_smooth', 'true');
+            }
+        } catch (e) {} }, !!lite);
+        // по кадрам: что на экране (вкладка, снимок, афиша, текст)
+        await page.addInitScript(() => {
+            const ts = window.__ts = { f: [], on: false, ev: [], lt: [], maxGhost: 0, keys: [] };
+            const kl = e => ts.keys.push({ n: e.type, k: e.key, at: Math.round(e.timeStamp), ctrl: (() => { try { return (Lampa.Controller.enabled() || {}).name; } catch (x) { return ''; } })() });
+            window.addEventListener('keydown', kl, true); window.addEventListener('keyup', kl, true);
+            try { new PerformanceObserver(l => l.getEntries().forEach(e => { if (/^key/.test(e.name)) ts.ev.push({ n: e.name, ms: Math.round((e.processingEnd - e.processingStart) * 10) / 10, at: Math.round(e.startTime) }); })).observe({ type: 'event', durationThreshold: 16 }); } catch (e) { ts.noEv = true; }
+            try { new PerformanceObserver(l => { if (ts.on) l.getEntries().forEach(e => ts.lt.push(Math.round(e.duration))); }).observe({ entryTypes: ['longtask'] }); } catch (e) {}
+            const op = e => { const cs = getComputedStyle(e); return cs.display === 'none' || cs.visibility === 'hidden' ? 0 : parseFloat(cs.opacity); };
+            const url = e => (/url\("?([^")]+)/.exec((e && e.style.backgroundImage) || '') || [])[1] || '';
+            // переход кадра афиши в заготовке идёт у видеокарты и не ждёт страницу: когда он закончится (мс страницы) — из самой анимации
+            const animEnd = e => { try { const a = e.getAnimations()[0]; if (!a) return null; const d = +a.effect.getTiming().duration || 0; return a.startTime === null ? null : Math.round(a.startTime + d); } catch (x) { return null; } };
+            // шаги смены вкладки (TS_MARKS=1): когда что случилось, мс от нажатия
+            ts.marks = []; let last = '';
+            setInterval(() => { if (!ts.on || !window.BSStream || !BSStream._svc.preState) return; const P = BSStream._svc.preState, G = BSStream._svc.ghost, k = [G.go ? 'step' + G.go.step : 'nogo', G.el ? 'ghost' : '', G.live ? 'live' : '', P.key, P.done ? 'data' : '', P.img ? 'img' : '', P.ready ? 'ready' : '', document.querySelector('#bs-tab-ghost .bs-gh__new') ? 'art' : ''].join(' '); if (k !== last) { last = k; ts.marks.push(Math.round(performance.now()) + ' ' + k); } }, 4);
+            const loop = () => {
+                if (ts.on && window.Lampa && document.body) {
+                    const a = document.querySelector('.activity--active'), gs = document.querySelectorAll('#bs-tab-ghost'), g = gs[0] || null;
+                    let obj = null; try { obj = Lampa.Activity.active(); } catch (e) {}
+                    if (gs.length > ts.maxGhost) ts.maxGhost = gs.length;
+                    const top = a && (a.querySelector('.bs-sh__img.bs-top') || a.querySelector('.bs-sh__img.bs-on'));
+                    const gOld = g ? [...g.querySelectorAll('.bs-sh__img:not(.bs-gh__new)')].filter(url) : [], gNew = g ? g.querySelector('.bs-gh__new') : null, gName = g ? g.querySelector('.bs-sh__name') : null;
+                    ts.f.push({ t: Math.round(performance.now()), tab: obj && obj.component === 'main' ? (obj.source === 'bs_stream_svc' ? obj.bs_svc : 'all') : '?', ghosts: gs.length, gOp: g ? op(g) : 0,
+                        gImg: gOld.length ? Math.max(...gOld.map(op)) : 0, gNew: gNew ? url(gNew) : '', gNewOp: gNew ? op(gNew) : 0, gNewEnd: gNew ? animEnd(gNew) : null,
+                        gTitle: gName && op(gName) > 0.05 ? (gName.textContent || '').trim() : '', gCards: !!g && !!g.querySelector('.card__img[src], .card .card__title'),
+                        hero: top ? url(top) : '', hOp: top && url(top) ? op(top) : 0, title: a ? ((a.querySelector('.bs-sh__name') || {}).textContent || '') : '', cards: a ? a.querySelectorAll('.bs-sh .card').length : 0 });
+                }
+                requestAnimationFrame(loop);
+            };
+            requestAnimationFrame(loop);
+        });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-tab'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная с вкладками не появилась за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        const cdp = await bctx.newCDPSession(page);
+        await cdp.send('Performance.enable'); await cdp.send('HeapProfiler.enable');
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 }); await page.evaluate(() => { (__ts.x6 = __ts.x6 || []).push([performance.now(), 1e12]); });
+        const ctrl = () => page.evaluate(() => (Lampa.Controller.enabled() || {}).name);
+        const focusTab = () => page.evaluate(() => { const f = document.querySelector('.activity--active .bs-tab.focus'); return f ? f.getAttribute('data-tab') : ''; });
+        const heroRe = id => id === 'all' ? null : TS_SVC[id];
+        // ждём: вкладка id, её афиша целиком видна, снимка нет; ms — от t0 (performance.now() страницы)
+        const settle = async (id, t0, limit, oldTitle) => {
+            const ok = await page.waitForFunction(([id, re]) => {
+                const f = __ts.f[__ts.f.length - 1]; if (!f || f.tab !== id) return false;
+                const good = re ? new RegExp(re).test(f.hero) : (!!f.hero && !/swb/.test(f.hero));
+                return good && f.hOp >= 0.99 && (!f.ghosts || f.gOp <= 0.01) && f.cards > 3;
+            }, [id, heroRe(id) ? heroRe(id).source : ''], { timeout: limit || 15000, polling: 50 }).then(() => true, () => false);
+            await page.waitForTimeout(250);
+            const fr = await page.evaluate(t0 => __ts.f.filter(f => f.t >= t0), t0);
+            const re = heroRe(id), mine = u => re ? re.test(u) : (!!u && !/swb/.test(u));
+            // новая афиша целиком на экране: в заготовке (кадр новой вкладки проявился) или у новой главной без заготовки
+            const inGhost = f => f.ghosts && f.gOp >= 0.99 && mine(f.gNew) && f.gNewOp >= 0.99, inHome = f => f.tab === id && mine(f.hero) && f.hOp >= 0.99 && (!f.ghosts || f.gOp <= 0.01);
+            const hero = fr.find(f => inGhost(f) || inHome(f)), full = fr.find(f => inHome(f) && f.cards > 3);
+            // пока ядро строит главную, страница кадров не считает, а переход в заготовке идёт (у видеокарты): конец перехода — время афиши на экране
+            const comp = fr.find(f => f.ghosts && mine(f.gNew) && f.gNewEnd !== null && f.gNewEnd >= t0), rafMs = hero ? hero.t - t0 : null;
+            const heroMs = comp && (rafMs === null || comp.gNewEnd - t0 < rafMs) ? comp.gNewEnd - t0 : rafMs;
+            const first = fr.find(f => (f.ghosts && mine(f.gNew) && f.gNewOp > 0.05) || (f.tab === id && mine(f.hero) && f.hOp > 0.05 && (!f.ghosts || f.gOp < 0.95)));
+            // «видно афишу»: в заготовке — прежний или новый кадр (их доля), под ней — афиша главной
+            const cover = fr.map(f => f.ghosts ? f.gOp * Math.max(f.gImg, f.gNewOp) + (1 - f.gOp) * f.hOp : f.hOp);
+            const upTo = full ? fr.indexOf(full) : fr.length - 1, covMin = fr.length ? Math.min(...cover.slice(0, upTo + 1)) : 0;
+            let oldMs = 0, darkMs = 0, frozenMs = 0, maxGap = 0;
+            for (let i = 1; i <= upTo; i++) {
+                const d = fr[i].t - fr[i - 1].t, f = fr[i - 1];
+                if (f.ghosts && f.gOp > 0.3 && (f.gCards || (!!oldTitle && f.gTitle === oldTitle))) oldMs += d;   // прежние название / карточки под новой вкладкой
+                if (cover[i - 1] < 0.3) darkMs += d;
+                if (f.ghosts && f.gOp > 0.95 && f.gImg > 0.9 && f.gNewOp < 0.5) frozenMs += d;                     // прежний кадр афиши в полную яркость
+                maxGap = Math.max(maxGap, d);
+            }
+            return { ok, to: id, heroMs, heroRafMs: rafMs, firstMs: first ? first.t - t0 : null, doneMs: full ? full.t - t0 : null, coverMin: Math.round(covMin * 100) / 100, oldContentMs: oldMs, darkMs, oldHeroFullMs: frozenMs, maxFrameGapMs: maxGap, frames: upTo + 1 };
+        };
+        const swap = async (label, id, act, limit) => {
+            const oldTitle = await page.evaluate(() => { __ts.f = []; __ts.lt = []; __ts.on = true; return ((document.querySelector('.activity--active .bs-sh__name') || {}).textContent || '').trim(); });
+            const t0 = await act();
+            const r = await settle(id, Math.floor(t0), limit, oldTitle);
+            r.step = label; r.longTasks = await page.evaluate(() => __ts.lt.slice());
+            if (process.env.TS_MARKS) r.marks = await page.evaluate(t0 => { const m = __ts.marks.map(x => { const i = x.indexOf(' '); return (+x.slice(0, i) - t0) + x.slice(i); }); __ts.marks = []; return m; }, Math.floor(t0));
+            R.swaps.push(r);
+            if (!r.ok) fail(name + ': ' + label + ' — новая афиша не встала целиком за ' + ((limit || 15000) / 1000) + ' с');
+            return r;
+        };
+        const shot = async n => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, tag + n + '.png') }); } };
+        // ОК программой на вкладке (на «Всё» при меню сверху вкладки спрятаны — туда ведёт плитка «Ваши сервисы», то же действие)
+        const okTab = key => () => page.evaluate(key => { const t = document.querySelector('.activity--active .bs-tab[data-tab="' + key + '"]'); const t0 = performance.now(); $(t).trigger('hover:enter'); return t0; }, key);
+        const keyOk = () => async () => { const t0 = await page.evaluate(() => performance.now()); await page.keyboard.press('Enter'); return t0; };
+        const toTabs = async () => { for (let i = 0; i < 8 && await ctrl() !== 'bs_stream_tabs'; i++) { await page.keyboard.press(await ctrl() === 'bs_stream_top' ? 'ArrowDown' : 'ArrowUp'); await page.waitForTimeout(450); } return await ctrl() === 'bs_stream_tabs'; };
+        const stepTo = async key => {
+            for (let i = 0; i < 6 && await focusTab() !== key; i++) {
+                const all = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-tabs__row .bs-tab')].map(t => t.getAttribute('data-tab'))), f = await focusTab();
+                await page.keyboard.press(all.indexOf(key) > all.indexOf(f) ? 'ArrowRight' : 'ArrowLeft'); await page.waitForTimeout(30);
+            }
+            return await focusTab() === key;
+        };
+
+        await shot('0-all');
+        // 1) холодная: «Всё» → Netflix (ничего не загружено заранее)
+        await swap('холодная: Всё → Netflix (ОК)', 'netflix', okTab('tab:netflix'));
+        await page.waitForTimeout(1200); await shot('1-netflix');
+        // 2) фокус на Prime Video, 250 мс, ОК (загрузка заранее успевает начаться)
+        if (!await toTabs()) fail(name + ': не попали на вкладки с афиши Netflix (' + await ctrl() + ')');
+        await stepTo('tab:amazon'); await page.waitForTimeout(250);
+        const pre = await swap('фокус 250 мс → ОК: Netflix → Prime Video', 'amazon', keyOk());
+        await page.waitForTimeout(1200); await shot('2-prime');
+        // 3) обратно на Netflix (ряды в памяти запуска): сразу ОК
+        await toTabs(); await stepTo('tab:netflix');
+        // TS_PROFILE=<файл> — профиль процессора этой смены (куда уходит время перестройки главной)
+        if (process.env.TS_PROFILE) await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing'] });
+        const warm = await swap('повторно: Prime Video → Netflix (ОК сразу)', 'netflix', keyOk());
+        if (process.env.TS_PROFILE) {
+            const tr = JSON.parse((await browser.stopTracing()).toString('utf8')).traceEvents || [], fc = {}; tr.forEach(e => { if (e.name === 'FunctionCall' || e.name === 'UpdateLayoutTree') fc[e.tid] = (fc[e.tid] || 0) + 1; });
+            const mt = +Object.keys(fc).sort((x, y) => fc[y] - fc[x])[0], sum = {}, cnt = {}, big = [];
+            tr.forEach(e => { if (e.tid !== mt || e.ph !== 'X' || !e.dur) return; sum[e.name] = (sum[e.name] || 0) + e.dur / 1000; cnt[e.name] = (cnt[e.name] || 0) + 1; if (e.dur > 40000 && /UpdateLayoutTree|Layout|Paint|ParseHTML|FunctionCall|TimerFire|FireAnimationFrame|EventDispatch|Layerize|PrePaint|Commit|RunTask|EvaluateScript|XHR|DecodedImage|Decode/.test(e.name)) big.push(Math.round(e.dur / 1000) + ' ' + e.name + ' ' + JSON.stringify(e.args && (e.args.elementCount || (e.args.beginData && e.args.beginData.dirtyObjects) || (e.args.data && (e.args.data.functionName || e.args.data.type || e.args.data.url || '')) || '')).slice(0, 90)); });
+            R.profile = process.env.TS_PROFILE;
+            fs.writeFileSync(process.env.TS_PROFILE, Object.keys(sum).sort((x, y) => sum[y] - sum[x]).slice(0, 30).map(k => Math.round(sum[k]) + ' ms  ' + cnt[k] + '×  ' + k).concat(['', 'BIG'], big).join(String.fromCharCode(10)));
+            return;
+        }
+        await page.waitForTimeout(1000);
+        // 4) остановка фокуса без ОК: Netflix → Prime Video
+        await toTabs();
+        await swap('остановка фокуса: Netflix → Prime Video', 'amazon', async () => { const t0 = await page.evaluate(() => performance.now()); await page.keyboard.press('ArrowRight'); return t0; });
+        await page.waitForTimeout(1000);
+        // 5) кадры смены (снимки через ~60 мс) — Prime Video → Netflix
+        if (SHOTS) {
+            await toTabs(); await stepTo('tab:netflix');
+            const frames = [], onF = e => { frames.push(e); cdp.send('Page.screencastFrameAck', { sessionId: e.sessionId }).catch(() => {}); };
+            cdp.on('Page.screencastFrame', onF);
+            await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 70, everyNthFrame: 1 });
+            await page.waitForTimeout(300);
+            const tk = Date.now() / 1000; await page.keyboard.press('Enter');
+            await page.waitForTimeout(2500);
+            await cdp.send('Page.stopScreencast'); cdp.off('Page.screencastFrame', onF);
+            const pick = []; let last = -99;
+            for (const f of frames) { const ms = Math.round((f.metadata.timestamp - tk) * 1000); if (ms >= -40 && ms - last >= 55 && pick.length < 12) { pick.push([ms, f]); last = ms; } }
+            pick.forEach(([ms, f], i) => fs.writeFileSync(path.join(SHOTS, tag + 'seq' + String(i).padStart(2, '0') + '-' + ms + 'ms.jpg'), Buffer.from(f.data, 'base64')));
+            R.seq = pick.map(p => p[0]);
+            await page.waitForTimeout(800);
+        }
+        // 6) «вниз» проходит все ряды вкладки, «вверх» — обратно на афишу
+        await page.keyboard.press('Escape'); await page.waitForTimeout(900);
+        const rowAt = () => page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), f = a.querySelector('.items-line .selector.focus'), ls = [...a.querySelectorAll('.bs-sh .items-line')]; let l = f;
+            while (l && !/(^| )items-line( |$)/.test(l.className)) l = l.parentNode;
+            const r = f ? f.getBoundingClientRect() : null;
+            return { row: l ? ls.indexOf(l) : -1, rows: ls.length, title: l ? (l.querySelector('.items-line__title') || {}).textContent : '', vis: !!r && r.top >= -2 && r.bottom <= innerHeight + 2 && r.width > 0 };
+        });
+        const walk = []; let prev = -1, stuck = 0;
+        for (let i = 0; i < 14 && stuck < 2; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(650); const s = await rowAt(); walk.push(s); if (s.row === prev) stuck++; else stuck = 0; prev = s.row; }
+        const uniq = a => a.filter((r, i) => a.indexOf(r) === i), seen = uniq(walk.map(s => s.row)), lastRow = walk[walk.length - 1];
+        R.walk = { rows: lastRow.rows, seen, titles: uniq(walk.map(s => s.title)), allVisible: walk.every(s => s.vis) };
+        if (lastRow.rows < 3) report.warnings.push(name + ': у вкладки меньше 3 рядов (' + lastRow.rows + ') — «вниз» проверен не полностью');
+        if (seen.join() !== Array.from({ length: lastRow.rows }, (_, i) => i).join()) fail(name + ': «вниз» прошёл ряды ' + seen.join(',') + ' из ' + lastRow.rows + ' (ждали все по порядку)');
+        if (!R.walk.allVisible) fail(name + ': «вниз» — карточка в фокусе не на экране');
+        await shot('4-rows-end');
+        for (let ups = 0; ups < 16 && !/bill|tabs/.test(await ctrl()); ups++) { await page.keyboard.press('ArrowUp'); await page.waitForTimeout(450); }
+        R.walk.upTo = await ctrl();
+        if (!/bill|tabs/.test(R.walk.upTo)) fail(name + ': «вверх» с последнего ряда не вернул на афишу (' + R.walk.upTo + ')');
+        // 7) память: 20 переключений туда-обратно
+        const mem = async () => {
+            await cdp.send('HeapProfiler.collectGarbage'); await page.waitForTimeout(300); await cdp.send('HeapProfiler.collectGarbage');
+            const m = (await cdp.send('Performance.getMetrics')).metrics, v = k => (m.find(x => x.name === k) || {}).value || 0;
+            return { heapMb: Math.round(v('JSHeapUsedSize') / 10485.76) / 100, nodes: v('Nodes'), listeners: v('JSEventListeners'), dom: await page.evaluate(() => document.getElementsByTagName('*').length) };
+        };
+        await page.evaluate(() => { __ts.x6[__ts.x6.length - 1][1] = performance.now(); }); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 2 });
+        const hop = async id => {
+            await toTabs(); await stepTo('tab:' + id); await page.evaluate(() => { __ts.f = []; __ts.on = true; });
+            const t0 = await page.evaluate(() => performance.now()); await page.keyboard.press('Enter');
+            return (await settle(id, Math.floor(t0), 12000)).ok;
+        };
+        for (let i = 0; i < 2; i++) { await hop('netflix'); await hop('amazon'); }
+        const m0 = await mem(); let bad = 0;
+        for (let i = 0; i < 10; i++) { if (!await hop('netflix')) bad++; if (!await hop('amazon')) bad++; }
+        await page.waitForTimeout(1500);
+        const m1 = await mem();
+        R.mem = { before: m0, after: m1, heapGrowMb: Math.round((m1.heapMb - m0.heapMb) * 100) / 100, nodesGrow: m1.nodes - m0.nodes, failedSwitches: bad };
+        R.maxGhosts = await page.evaluate(() => __ts.maxGhost);
+        R.ghostLeft = await page.evaluate(() => document.querySelectorAll('#bs-tab-ghost').length);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 }); await page.evaluate(() => { (__ts.x6 = __ts.x6 || []).push([performance.now(), 1e12]); });
+        // 8) на «Всё»
+        await toTabs(); await stepTo('tab:all');
+        await swap('Prime Video → Всё (ОК)', 'all', keyOk(), 25000);
+        await page.waitForTimeout(800); await shot('3-all');
+        await page.evaluate(() => { const p = __ts.x6[__ts.x6.length - 1]; if (p[1] > 1e11) p[1] = performance.now(); }); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        const ev = await page.evaluate(() => ({ ev: __ts.ev.map(e => { const k = __ts.keys.find(k => k.n === e.n && Math.abs(k.at - e.at) <= 2) || {}; return Object.assign({ k: k.k || '?', ctrl: k.ctrl || '' }, e); }), no: !!__ts.noEv, x6: __ts.x6 || [] }));
+        // при процессоре ×6 (участки замера): ОК на вкладке — наша работа (svcGo); стрелки по вкладкам — в основном пульт ядра (Navigator)
+        const in6 = e => ev.x6.some(p => e.at >= p[0] && e.at <= p[1]), e6 = ev.ev.filter(in6), okEv = e6.filter(e => e.k === 'Enter'), arEv = e6.filter(e => /^Arrow/.test(e.k) && e.ctrl === 'bs_stream_tabs');
+        R.okKeyMaxMs = okEv.length ? Math.max(...okEv.map(e => e.ms)) : 0; R.okKeys = okEv.map(e => e.n + ' ' + e.ms);
+        R.arrowKeyMaxMs = arEv.length ? Math.max(...arEv.map(e => e.ms)) : 0; R.arrowKeys = arEv.map(e => e.n + ' ' + e.ms); R.keyTimingOff = ev.no;
+        R.net = { api: net.api.length, heroImgs: net.img.length, imgAborted: net.imgAborted };
+        R.store = await page.evaluate(() => { const v = localStorage.getItem('bs_svc_rows'); return v ? v.length : 0; });
+        // пределы
+        const lim = lite ? { pre: 1200, warm: 1200 } : { pre: 1000, warm: 900 };
+        if (pre.heroMs === null || pre.heroMs > lim.pre) fail(name + ': после остановки фокуса и ОК новая афиша через ' + pre.heroMs + ' мс (предел ' + lim.pre + ')');
+        if (warm.heroMs === null || warm.heroMs > lim.warm) fail(name + ': повторная вкладка — афиша через ' + warm.heroMs + ' мс (предел ' + lim.warm + ')');
+        R.swaps.forEach(s => {
+            if (s.oldContentMs > 0) fail(name + ': ' + s.step + ' — прежнее содержимое (название / карточки) под новой вкладкой ' + s.oldContentMs + ' мс');
+            if (s.coverMin < 0.3) fail(name + ': ' + s.step + ' — провал афиши в чёрное (видно ' + s.coverMin + ' от полной, ' + s.darkMs + ' мс)');
+        });
+        if (R.okKeyMaxMs > 16) fail(name + ': обработка ОК на вкладке ' + R.okKeyMaxMs + ' мс при процессоре ×6 (предел 16; ' + R.okKeys.join(', ') + ')');
+        if (R.arrowKeyMaxMs > 16) report.warnings.push(name + ': стрелка по вкладкам ' + R.arrowKeyMaxMs + ' мс при процессоре ×6 (предел 16; ' + R.arrowKeys.join(', ') + ')');
+        if (R.maxGhosts > 1 || R.ghostLeft) fail(name + ': снимков прежней главной в DOM одновременно ' + R.maxGhosts + ', осталось после смены ' + R.ghostLeft);
+        if (R.mem.heapGrowMb > 2) fail(name + ': куча выросла на ' + R.mem.heapGrowMb + ' МБ после 20 переключений (предел 2)');
+        if (R.mem.nodesGrow > 300) fail(name + ': узлов DOM (с отсоединёнными) стало больше на ' + R.mem.nodesGrow + ' после 20 переключений (предел 300)');
+        if (R.mem.after.heapMb > BUDGET.heapMb) fail(name + ': куча ' + R.mem.after.heapMb + ' МБ (предел ' + BUDGET.heapMb + ')');
+        if (bad) fail(name + ': ' + bad + ' из 20 переключений не довели до новой афиши');
+        // 9) память рядов между запусками: перезагрузка — первая смена без запроса рядов
+        if (!lite) {
+            const apiBefore = net.api.length;
+            await page.reload();
+            const up2 = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-tab'), null, { timeout: 90000 }).then(() => true, () => false);
+            if (up2) {
+                await page.waitForTimeout(3000);
+                await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 }); await page.evaluate(() => { (__ts.x6 = __ts.x6 || []).push([performance.now(), 1e12]); });
+                const again = await swap('после перезапуска: Всё → Netflix (ОК)', 'netflix', okTab('tab:netflix'));
+                const apiAtHero = net.api.length - apiBefore;
+                await page.evaluate(() => { const p = __ts.x6[__ts.x6.length - 1]; if (p[1] > 1e11) p[1] = performance.now(); }); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+                await page.waitForTimeout(1500);
+                R.reload = { heroMs: again.heroMs, apiRequests: apiAtHero };
+                if (again.heroMs !== null && again.heroMs > 1100) fail(name + ': после перезапуска первая смена — афиша через ' + again.heroMs + ' мс (предел 1100: ряды должны быть в памяти)');
+            } else report.warnings.push(name + ': после перезагрузки главная не появилась — память рядов не проверена');
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--tab-swap-only')) {
+    const lite = process.argv.includes('--lite');
+    for (const w of (process.env.TS_W ? [+process.env.TS_W] : [1920, 1280])) { try { await streamTabSwap(w, lite); } catch (e) { fail('«Стрим» смена вкладок ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
 // --search-tabs-only — только поиск «Стрима» с вкладками и всеми источниками

@@ -131,6 +131,28 @@
             '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + '}',
             '.bs-sh__img.bs-on{opacity:1;' + tr('transition', 'opacity .4s ease-out') + '}',
             '.bs-sh__img.bs-top{z-index:1}',
+            // смена вкладки: кадр новой главной встаёт сразу — растворяется заготовка над ним (tabGhostDrop)
+            'body .bs-sh__img.bs-on.bs-now,body.bs-stream-lite .bs-sh__img.bs-on.bs-now{' + tr('transition', 'none') + '}',
+            /* заготовка новой вкладки (#bs-tab-ghost, задача 21): прежний кадр афиши через 0,3 с ожидания притухает; пустые места
+             * текста и карточек; переходы — только opacity */
+            '.bs-gh{position:absolute;left:0;top:0;width:100%;height:100%}',
+            '#bs-tab-ghost .bs-sh__img.bs-on{opacity:1;' + tr('transition', 'none') + '}',
+            '#bs-tab-ghost.bs-gh--wait .bs-sh__img.bs-on:not(.bs-gh__new){opacity:.35;' + tr('transition', 'opacity .25s linear .3s') + '}',
+            'body.bs-stream-lite #bs-tab-ghost.bs-gh--wait .bs-sh__img.bs-on:not(.bs-gh__new),body.no--animation #bs-tab-ghost.bs-gh--wait .bs-sh__img.bs-on:not(.bs-gh__new){opacity:1;' + tr('transition', 'none') + '}',
+            // кадр афиши новой вкладки проявляется в заготовке (анимация, а не переход: начинается с первого же кадра слоя)
+            '@-webkit-keyframes bs-gh-in{from{opacity:0}to{opacity:1}}',
+            '@keyframes bs-gh-in{from{opacity:0}to{opacity:1}}',
+            '#bs-tab-ghost .bs-gh__new{-webkit-animation:bs-gh-in .25s linear both;animation:bs-gh-in .25s linear both}',
+            'body.bs-stream-lite #bs-tab-ghost .bs-gh__new,body.no--animation #bs-tab-ghost .bs-gh__new{-webkit-animation:none;animation:none}',
+            '.bs-gh__bar{display:block;max-width:100%;border-radius:.3em;background:rgba(243,245,250,.13)}',
+            '.bs-gh__bar--name{height:3.2em}',
+            '.bs-gh__bar--line{height:1em;margin:.2em 0}',
+            '.bs-gh__bar--title{height:1.75em}',
+            '.bs-gh .bs-sh__descr.bs-gh__sk{display:block}',
+            '.bs-gh__cards{' + flex + ';overflow:hidden;padding-left:1.8em}',
+            '.bs-gh .bs-gh__card{-webkit-flex-shrink:0;flex-shrink:0}',
+            '.bs-gh .bs-gh__card .card__view{background:rgba(243,245,250,.09)}',
+            '.bs-gh .bs-gh__card .card__view:after,.bs-gh .bs-gh__card .card__view:before{display:none}',
             'body.bs-stream-lite .bs-sh__img.bs-on{' + tr('transition', 'opacity .16s') + '}',
             // тень слева под текстом — плотная (владелец 2026-12-04: «логотип сливается с фоном» — серый логотип «Кольца власти»
             // лежал на лицах кадра): «ночь» не слабее .9 до трети кадра (колонка текста), дальше — быстро в прозрачность
@@ -785,7 +807,8 @@
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
+        _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
+            pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
         wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
         _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,

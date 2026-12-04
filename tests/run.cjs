@@ -8186,6 +8186,235 @@ async function serviceTests() {
         x.M._onActivity({ type: 'init', component: 'main', object: o });
         t('ревью карточки #3: не оформилась вторая главная — помечена «stream» (bsstyle не зовёт Activity.replace по кругу)', np.__bsStyle === 'stream' && x.M.on());
     }
+    // 9. задача 21 (владелец 2026-12-04): плавная смена вкладок сервисов — память рядов между запусками, загрузка заранее
+    //    по остановке фокуса (и её отмена), один кадр афиши заранее, «Плавный режим» — только ряды
+    {
+        const cardsOf = (from, n, o) => Array.from({ length: n }, (_, i) => Object.assign({ id: from + i, name: 'Сериал ' + (from + i), original_name: 'Show', poster_path: '/p' + (from + i) + '.jpg', backdrop_path: '/b' + (from + i) + '.jpg',
+            first_air_date: '2026-01-01', vote_average: 7.1, genre_ids: [18], overview: 'О'.repeat(600), popularity: 5, vote_count: 9, junk: { big: 'x'.repeat(500) } }, o || {}));
+        const NOW = Date.now();
+        {   // память между запусками: срок, «показать и обновить», обрезка карточек, предел рядов и размера, полное хранилище
+            const st = {}, X = load('bsstream.js', 'BSStream', st), V = X.M._svc, T = V.store, p = V.path(V.list[0], 'tv', 'top');
+            T.put(p, cardsOf(1, 25), NOW); T.save();
+            const saved = JSON.parse(st.bs_svc_rows || '{}'), c0 = saved[p] && saved[p].r[0];
+            t('память рядов: ряд записан в localStorage (bs_svc_rows), не больше 20 карточек, только нужные поля, описание до 220 знаков',
+                !!c0 && saved[p].r.length === 20 && c0.id === 1 && c0.backdrop_path === '/b1.jpg' && c0.overview.length === 220 && !('junk' in c0) && !('popularity' in c0) && !('vote_count' in c0));
+            const Y = load('bsstream.js', 'BSStream', st).M._svc.store;
+            t('память рядов: свежий ряд (10 мин) — есть и обновлять не надо; старше 30 мин — есть, но пора обновить',
+                !!Y.get(p, NOW + 600000) && Y.get(p, NOW + 600000).old === false && Y.get(p, NOW + 600000).r.length === 20 && Y.get(p, NOW + 3600000).old === true);
+            t('память рядов: старше 6 ч — нет; часы ушли назад — нет; чужой ключ — нет', Y.get(p, NOW + T.TTL + 1) === null && Y.get(p, NOW - 60000) === null && Y.get('нет', NOW) === null && T.TTL === 6 * 3600000);
+            const all = {};
+            for (let i = 0; i < 40; i++) all['k' + i] = { t: NOW - i * 1000, r: cardsOf(i * 100, 3).map(T.slim) };
+            all.old = { t: NOW - T.TTL - 5, r: [] };
+            const packed = JSON.parse(T.pack(all, NOW)), keys = Object.keys(packed);
+            t('память рядов: не больше ' + T.KEEP + ' рядов — остаются самые свежие, просроченные уходят', keys.length === T.KEEP && keys.indexOf('k0') >= 0 && keys.indexOf('k' + (T.KEEP - 1)) >= 0 && keys.indexOf('k' + T.KEEP) < 0 && keys.indexOf('old') < 0 && Object.keys(all).length === T.KEEP);
+            const big = {};
+            for (let i = 0; i < 16; i++) big['b' + i] = { t: NOW - i * 1000, r: cardsOf(i * 100, 20, { name: 'Н'.repeat(300) }).map(T.slim) };
+            const bp = T.pack(big, NOW);
+            t('память рядов: строка не длиннее ' + T.BYTES + ' знаков — лишние (самые старые) ряды уходят', bp.length <= T.BYTES && Object.keys(JSON.parse(bp)).length < 16 && !!JSON.parse(bp).b0);
+            const full = { getItem: () => '{bad json', setItem() { throw new Error('QuotaExceededError'); }, removeItem() {} };
+            const Z = load('bsstream.js', 'BSStream', {}); Z.w.localStorage = full;
+            let threw = false;
+            try { Z.M._svc.store.put(p, cardsOf(1, 3), NOW); Z.M._svc.store.save(); Z.M._svc.store.get(p, NOW); } catch (e) { threw = true; }
+            t('память рядов: хранилище полно или испорчено — без ошибок (живём без памяти между запусками)', !threw);
+        }
+        // свои часы и сеть с отложенными ответами
+        const clock = x => {
+            const q = []; let now = 0, id = 0;
+            const t0 = Date.now();                               // часы плагина идут вместе с таймерами
+            x.ctx.Date = Object.assign(function (v) { return v === undefined ? new Date(t0 + now) : new Date(v); }, { now: () => t0 + now, parse: Date.parse });
+            x.ctx.setTimeout = (f, ms) => { q.push({ f, at: now + (ms || 0), id: ++id }); return id; };
+            x.ctx.clearTimeout = i => { const k = q.findIndex(e => e.id === i); if (k >= 0) q.splice(k, 1); };
+            return { go(ms) { const end = now + ms; for (;;) { q.sort((a, b) => a.at - b.at || a.id - b.id); if (!q.length || q[0].at > end) break; const e = q.shift(); now = e.at; e.f(); } now = end; } };
+        };
+        const mk = (store, lite) => {
+            const reqs = [], clears = [], imgs = [], rep = [];
+            function Reguest() { this.timeout = () => {}; this.clear = () => clears.push(this); this.silent = (u, ok, err) => reqs.push({ u, ok, err, net: this }); }
+            const x = mkStream({ net, qs: true, store: Object.assign({ bs_home_style: 'stream', bs_svc_mine: JSON.stringify(['netflix', 'amazon']), bs_svc_mig1: '1' }, lite ? { bs_smooth: 'true' } : {}, store || {}), lampa: { Reguest } });
+            x.tick(); x.Y.start(); x.flush();
+            const ck = clock(x);
+            x.ctx.Image = function () { imgs.push(this); this.src = ''; this.complete = false; this.naturalWidth = 0; this.decode = () => ({ then: (ok, no) => { this.ok = ok; this.no = no; } }); };
+                        return { x, V: x.M._svc, reqs, clears, imgs, rep, ck };
+        };
+        const answer = (rq, from) => rq.ok({ results: cardsOf(from || 1, 12) });
+        {   // ряд из памяти между запусками — без сети; постарше — сразу и тихое обновление
+            const p0 = load('bsstream.js', 'BSStream').M._svc, nf = p0.list[0], path = p0.path(nf, 'tv', 'top');
+            const fresh = {}; fresh[path] = { t: NOW - 60000, r: cardsOf(50, 12) };
+            const a = mk({ bs_svc_rows: JSON.stringify(fresh) });
+            let got = null; a.V.row(a.V.list[0], 'tv', 'top', r => { got = r; });
+            t('память рядов: после запуска ряд есть сразу и без запроса (топ — 10 карточек)', !!got && got.length === 10 && got[0].id === 50 && a.reqs.length === 0);
+            const old = {}; old[path] = { t: NOW - 45 * 60000, r: cardsOf(50, 12) };
+            const b = mk({ bs_svc_rows: JSON.stringify(old) });
+            let g1 = null, g2 = null; b.V.row(b.V.list[0], 'tv', 'top', r => { g1 = r; }); b.V.row(b.V.list[0], 'tv', 'top', r => { g2 = r; });
+            t('память рядов: ряду 45 мин — показываем сразу, а из сети обновляем один раз', !!g1 && g1[0].id === 50 && !!g2 && b.reqs.length === 1);
+            answer(b.reqs[0], 900);
+            let g3 = null; b.V.row(b.V.list[0], 'tv', 'top', r => { g3 = r; });
+            t('память рядов: обновление пришло — следующий показ уже свежий, новых запросов нет', !!g3 && g3[0].id === 900 && b.reqs.length === 1);
+        }
+        {   // один запрос на ряд; отмена запроса «заранее»
+            const a = mk(), nf = a.V.list[0], path = a.V.path(nf, 'tv', 'top');
+            a.V.row(nf, 'tv', 'top', null, true);
+            t('заранее: ряд запрошен', a.reqs.length === 1);
+            t('заранее: фокус ушёл — запрос забыт (Reguest.clear), ответ не разбирается и в память не попадает',
+                a.V.flyDrop(path) === true && a.clears.length === 1 && (answer(a.reqs[0]), !(a.x.M._state.svcCache || {})[path]) && a.V.flyDrop(path) === false);
+            let n = 0, last = null;
+            a.V.row(nf, 'tv', 'top', null, true);
+            a.V.row(nf, 'tv', 'top', r => { n++; last = r; });
+            t('заранее: тот же ряд понадобился главной, пока он в пути, — второй запрос не шлём, а отменить его уже нельзя', a.reqs.length === 2 && a.V.flyDrop(path) === false && a.clears.length === 1);
+            answer(a.reqs[1], 7);
+            t('заранее: ответ пришёл — главная получила ряд один раз', n === 1 && last.length === 10 && last[0].id === 7);
+        }
+        {   // что грузить заранее
+            const P = mk().V.prePlan;
+            t('заранее: кнопка зажата, вкладка уже выбрана или «＋ Мои сервисы» — ничего', P({ rep: true }) === 'none' && P({ on: true }) === 'none' && P({ mine: true }) === 'none' && P(null) === 'none');
+            t('заранее: обычный ТВ — ряды и кадр афиши; «Плавный режим» и «без анимации» — только ряды', P({}) === 'all' && P({ lite: true }) === 'data' && P({ noAnim: true }) === 'data');
+        }
+        {   // svcPre: ряды и ОДИН кадр афиши; отмена; срок хранения
+            const a = mk();
+            a.V.pre('netflix', '', 'all');
+            t('заранее: вкладка Netflix — запросы всех её рядов (4), картинки пока нет', a.reqs.length === 4 && a.imgs.length === 0 && a.V.preState.key === 'netflix|tv');
+            answer(a.reqs[0]);
+            const im1 = a.imgs[0];
+            t('заранее: первый ряд пришёл — грузится один кадр афиши (первая карточка с кадром)', a.imgs.length === 1 && /\/b1\.jpg$/.test(im1.src) && a.V.preState.url === im1.src);
+            a.V.pre('netflix', '', 'all');
+            t('заранее: повторно для той же вкладки — ничего нового', a.reqs.length === 4 && a.imgs.length === 1);
+            a.V.pre('amazon', '', 'all');
+            t('заранее: фокус на другой вкладке — запросы прежней забыты (3 в пути), её картинка оборвана (src = ""), новых кадров пока нет',
+                a.clears.length === 3 && im1.src === '' && a.V.preState.key === 'amazon|tv' && a.V.preState.img === null && a.reqs.length === 8);
+            answer(a.reqs[4], 300);
+            const im2 = a.imgs[1];
+            t('заранее: больше одного кадра не держим', a.imgs.length === 2 && a.imgs.filter(i => i.src).length === 1 && /\/b300\.jpg$/.test(im2.src));
+            t('заранее: главной нужен этот кадр — отдаём его (он больше не «заранее»); другой адрес — нет', a.V.preTake('https://other/x.jpg') === null && a.V.preTake(im2.src) === im2 && a.V.preState.img === null);
+            a.V.preDrop(true);
+            a.V.pre('netflix', 'movie', 'all');
+            answer(a.reqs[a.reqs.length - 4], 500);
+            const im3 = a.imgs[2];
+            a.V.preState.hold = true;
+            a.V.preDrop(false);
+            t('заранее: на вкладку уже переходим (hold) — уход фокуса её загрузку не отменяет', !!im3 && im3.src !== '' && a.V.preState.key === 'netflix|movie');
+            a.ck.go(10001);
+            t('заранее: не понадобилось за 10 с — освобождаем (картинка оборвана, ссылок нет)', im3.src === '' && a.V.preState.key === '' && a.V.preState.img === null && a.V.preState.paths.length === 0);
+            const b = mk();
+            b.V.pre('netflix', '', 'data');
+            answer(b.reqs[0]);
+            t('заранее, «Плавный режим»: только первые два ряда, без картинки', b.reqs.length === 2 && b.imgs.length === 0);
+            const c = mk();
+            c.V.pre('netflix', '', 'none'); c.V.pre('нет такого', '', 'all');
+            t('заранее: «ничего» и неизвестная вкладка — ни запросов, ни картинок', c.reqs.length === 0 && c.imgs.length === 0 && c.V.preState.key === '');
+        }
+        {   // кадр готов только после decode(); без decode — onload и следующий кадр
+            const a = mk(), im = new a.x.ctx.Image(), res = [];
+            a.V.heroLoad(im, 'https://img/a.jpg', ok => res.push(ok));
+            t('кадр афиши: загрузка начата, до decode() не готов', im.src === 'https://img/a.jpg' && res.length === 0 && typeof im.ok === 'function');
+            im.ok();
+            t('кадр афиши: decode() выполнен — готов (один раз)', res.join() === 'true' && (im.ok(), res.length === 1) && im.bsReady === true);
+            const r2 = []; a.V.heroLoad(im, 'https://img/a.jpg', ok => r2.push(ok));
+            t('кадр афиши: уже декодированный — готов сразу', r2.join() === 'true');
+            const old = { src: '' }, r3 = [];
+            a.V.heroLoad(old, 'https://img/b.jpg', ok => r3.push(ok));
+            old.onload();
+            t('кадр афиши: движок без decode() — после onload и следующего кадра', r3.length === 0 && (a.ck.go(20), r3.join() === 'true'));
+            const bad = { src: '' }, r4 = [];
+            a.V.heroLoad(bad, 'https://img/c.jpg', ok => r4.push(ok)); bad.onerror();
+            t('кадр афиши: не загрузился — отказ', r4.join() === 'false');
+            const im5 = new a.x.ctx.Image(), r5 = [];
+            a.V.heroLoad(im5, 'https://img/d.jpg', ok => r5.push(ok));
+            a.V.heroFree(im5); im5.no(new Error('abort'));
+            t('кадр афиши: загрузку оборвали (src = "") — картинка отпущена', im5.src === '' && im5.onload === null && !im5.bsReady);
+        }
+        // главная вкладки Prime Video: фокус на «Netflix»
+        const home = (lite) => {
+            const a = mk(null, lite), x = a.x, R = { adds: {}, toggles: [] };
+            x.ctx.Lampa.Controller.add = (n, c) => { R.adds[n] = c; };
+            x.ctx.Lampa.Controller.toggle = n => R.toggles.push(n);
+            const html = x.document.createElement('div'), sc = x.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
+            const obj = { component: 'main', source: 'bs_stream_svc', bs_svc: 'amazon', bs_svc_kind: 'tv' };
+            const cp = { html, object: obj, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
+            obj.activity = { component: cp };
+            x.ctx.Lampa.Activity.active = () => obj;
+            x.ctx.Lampa.Activity.replace = o => a.rep.push(o);
+            x.M._onActivity({ type: 'init', component: 'main', object: obj });
+            const md = cp.mods[0]; md.onCreate.call(cp);
+            a.reqs.length = 0;                                   // запрос афиши самой вкладки Prime Video — не про загрузку заранее
+            const ctrl = { toggle() {} }; md.onController.call(cp, ctrl);
+            x.M._state.tabsFocus = 'tab:amazon'; ctrl.toggle();     // пульт на вкладках
+            const tabEl = k => html.querySelectorAll('.bs-tab').find(e => e.getAttribute('data-tab') === k);
+            return Object.assign(a, { md, cp, R, focus: k => x.$(tabEl(k)).trigger('hover:focus'), ok: k => x.$(tabEl(k)).trigger('hover:enter'), S: x.M._state });
+        };
+        {
+            const a = home();
+            t('вкладки: пульт на вкладках (свой контроллер)', a.R.toggles.slice(-1)[0] === 'bs_stream_tabs' && !!a.R.adds.bs_stream_tabs);
+            a.focus('tab:netflix'); a.ck.go(149);
+            t('остановка фокуса: до 150 мс ничего не грузим', a.reqs.length === 0 && a.imgs.length === 0);
+            a.ck.go(1);
+            t('остановка фокуса: 150 мс — ряды Netflix грузятся заранее', a.reqs.length === 4 && a.reqs.every(r => /with_networks=213/.test(r.u)) && a.rep.length === 0);
+            a.focus('tab:all');
+            t('остановка фокуса: фокус ушёл на другую вкладку — запросы забыты', a.clears.length === 4 && a.V.preState.key === '');
+            a.ck.go(100); a.focus('tab:netflix'); a.ck.go(100); a.focus('tab:all'); a.ck.go(100); a.focus('tab:mine'); a.ck.go(2000);
+            t('остановка фокуса: проходим вкладки быстрее 150 мс — ни одного запроса; «＋ Мои сервисы» и выбранная вкладка — ничего', a.reqs.length === 4 && a.rep.length === 0);
+            a.S.keyRep = true; a.focus('tab:netflix'); a.ck.go(160);
+            t('остановка фокуса: кнопка зажата — ничего не грузим', a.reqs.length === 4);
+            a.S.keyRep = false; a.ck.go(140);
+            t('остановка фокуса: кнопку отпустили — грузим', a.reqs.length === 8);
+            a.reqs.slice(4).forEach((r, i) => answer(r, 100 + i * 20));
+            t('остановка фокуса: первый ряд пришёл — один кадр афиши заранее', a.imgs.filter(i => i.src).length === 1);
+            a.imgs.filter(i => i.src)[0].ok();                   // кадр декодирован
+            a.ck.go(150);
+            t('остановка фокуса: 400 мс — вкладка меняется сама (Activity.replace на Netflix), загруженное заранее придержано для новой главной',
+                a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.rep[0].source === 'bs_stream_svc' && a.V.preState.hold === true && a.imgs.filter(i => i.src).length === 1 && a.x.store.bs_svc_tab === 'netflix');
+        }
+        {
+            const a = home();
+            a.focus('tab:netflix'); a.ok('tab:netflix');
+            t('ОК на вкладке: в самом нажатии главную не перестраиваем (только после кадра)', a.rep.length === 0 && !!a.V.ghost.go);
+            a.ok('tab:all');
+            a.ck.go(700);
+            t('ОК на вкладке: два ОК подряд — одна перестройка, на последнюю вкладку', a.rep.length === 1 && a.rep[0].bs_svc === '' && a.rep[0].bs_all === true && a.V.ghost.go === null);
+            {   // сначала афиша, потом перестройка: ждём ряд афиши (до 500 мс) и её кадр (до 350 мс), не дольше
+                const w = home();
+                w.ok('tab:netflix'); w.ck.go(100);
+                t('смена вкладки: рядов новой вкладки ещё нет — запрошены (4), перестройку придерживаем', w.reqs.length === 4 && w.rep.length === 0 && w.V.preState.hold === true);
+                w.ck.go(450);
+                t('смена вкладки: ряд афиши не пришёл за 500 мс — перестраиваем, не ждём дальше', w.rep.length === 1 && w.rep[0].bs_svc === 'netflix');
+                const v = home();
+                v.ok('tab:netflix'); v.ck.go(100);
+                v.reqs.forEach((r, i) => answer(r, 100 + i * 20));
+                v.ck.go(200);
+                t('смена вкладки: ряды пришли, кадр афиши грузится — ждём кадр', v.rep.length === 0 && v.imgs.filter(i => i.src).length === 1);
+                v.imgs.filter(i => i.src)[0].ok(); v.ck.go(40);
+                t('смена вкладки: кадр декодирован — через кадр экрана перестраиваем; кадр остаётся один (его заберёт новая главная)', v.rep.length === 1 && v.imgs.filter(i => i.src).length === 1 && v.V.preState.ready === true);
+                const u = home();
+                u.ok('tab:netflix'); u.ck.go(100);
+                u.reqs.forEach((r, i) => answer(r, 100 + i * 20));
+                u.ck.go(340);
+                const before = u.rep.length; u.ck.go(30);
+                t('смена вкладки: кадр афиши не успел за 350 мс — перестраиваем без него', before === 0 && u.rep.length === 1);
+                const l = home(true);
+                l.ok('tab:netflix'); l.ck.go(40);
+                t('смена вкладки, «Плавный режим»: не ждём ни рядов, ни кадра (кадр заранее не грузим)', l.rep.length === 1 && l.imgs.filter(i => i.src).length === 0 && l.reqs.length === 2);
+            }
+            const b = home();
+            b.ok('tab:netflix');
+            b.x.ctx.Lampa.Activity.active = () => ({ component: 'full' });
+            b.ck.go(200);
+            t('ОК на вкладке: экран успели сменить (Назад, карточка) — перестройки нет', b.rep.length === 0 && b.V.ghost.go === null);
+            const c = home();
+            c.ok('tab:netflix'); c.V.go('amazon', 'tv', ''); c.ck.go(200);
+            t('смена вкладки: передумали (снова текущая вкладка) — назначенная смена отменена', c.rep.length === 0 && c.V.ghost.go === null);
+        }
+        {
+            const a = home(true);
+            a.focus('tab:netflix'); a.ck.go(150);
+            a.reqs.forEach((r, i) => answer(r, 100 + i * 20));
+            t('«Плавный режим»: по остановке фокуса — только два ряда, без картинки', a.reqs.length === 2 && a.imgs.filter(i => i.src).length === 0);
+            const src6 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
+            t('«Плавный режим» и «без анимации»: заготовку вкладки убираем сразу, без растворения', /if \(now \|\| noAnim\(\) \|\| \$\('body'\)\.hasClass\('bs-stream-lite'\)\) return gone\(\);/.test(src6));
+            t('заготовка вкладки: слой убирается из DOM, его картинки отпускаются; «Стрим» выключили — загруженное заранее отпущено',
+                /im\[i\]\.style\.backgroundImage = 'none';\s+if \(el\.parentNode\) el\.parentNode\.removeChild\(el\);\s+el = null;/.test(src6) && /function disable\(\) \{[\s\S]{0,3000}svcPreDrop\(true\)/.test(src6));
+            const css6 = a.x.M._css();
+            t('заготовка вкладки: переходы — только opacity; кадр новой главной под заготовкой встаёт без своего перехода',
+                /#bs-tab-ghost\.bs-gh--wait \.bs-sh__img\.bs-on:not\(\.bs-gh__new\){opacity:\.35;-webkit-transition:opacity \.25s linear \.3s;transition:opacity \.25s linear \.3s\}/.test(css6) && /body \.bs-sh__img\.bs-on\.bs-now,body\.bs-stream-lite \.bs-sh__img\.bs-on\.bs-now\{-webkit-transition:none;transition:none\}/.test(css6));
+        }
+    }
 }
 /* ---- loader.js / update.js: модуль «Стиль главной» на месте ---- */
 {
@@ -9268,7 +9497,7 @@ async function serviceTests() {
         const s0 = V.list[0], row0 = V.rowsOf(s0)[0], res = id => ({ results: [{ id, name: 'A' + id, poster_path: '/p.jpg', origin_country: ['TR'], original_language: 'tr', genre_ids: [18] }] });
         V.row(s0, 'tv', row0, () => got++);
         reqs[0].ok(res(1));
-        t('ревью 8: ответ пришёл — запасной таймер ряда снят', got === 1 && set.length === 1 && cleared.join() === '101');
+        t('ревью 8: ответ пришёл — запасной таймер ряда снят (второй таймер — запись памяти рядов через секунду)', got === 1 && set.length === 2 && cleared.indexOf(101) >= 0 && cleared.indexOf(102) < 0);
         const paths = {};
         paths[V.path(s0, 'tv', row0)] = 1;
         V.list.concat(V.colls).forEach(s => ['tv', 'movie'].forEach(kind => V.rowsOf(s).forEach(row => {

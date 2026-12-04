@@ -218,7 +218,7 @@
         var bill = kind === 'home' || kind === 'svc', obj = comp.object || {}, svc = kind === 'svc' ? svcById(obj.bs_svc) : null;
         var svcKind = svc ? svcKindOf(svc, obj.bs_svc_kind) : '', curTab = svc ? svc.id : 'all';
         var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabT: 0, tabFocus: '', tabLast: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
-            layers: [], front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
+            layers: [], imgs: [null, null], preT: 0, front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
         function build() {
             var root = comp.html, ground, info, btns;
@@ -231,13 +231,7 @@
             h.panel = div('bs-sh__panel');
             info = h.info = div('bs-sh__info', h.panel);
             // плашка сервиса — первой в строке сведений (paint): фон — плитка сервиса, кромка — его яркий цвет
-            if (svc) {
-                h.tag = document.createElement('span');
-                h.tag.className = 'bs-sh__svc';
-                h.tag.textContent = svc.tagName ? noCaps(svc.tagName) : svc.name;
-                h.tag.style.backgroundColor = svcPill(svc);
-                h.tag.style.borderColor = svc.color;
-            }
+            if (svc) h.tag = heroTag(svc);
             h.logo = div('bs-sh__logo', info);
             h.name = div('bs-sh__name', h.logo);
             h.badge = div('bs-sh__badge hide', info);
@@ -260,11 +254,22 @@
         function tab(box, key, text, on, cls) {
             var t = div('bs-tab selector' + (on ? ' bs-tab--on' : '') + (cls ? ' ' + cls : ''), box, text);
             t.setAttribute('data-tab', key);
+            // фокус простоял SVC_PRE мс — ряды и кадр афиши этой вкладки грузим заранее; кнопка зажата — ждём, пока отпустят
+            var pre = function () {
+                if (h.dead || !h.onTabs || h.tabFocus !== key) return;
+                if (S.keyRep) { h.preT = setTimeout(pre, SVC_PRE); return; }
+                var to = tabTo(key);
+                try { svcPre(to[0], to[1], prePlan({ on: on, mine: key === 'tab:mine', lite: $('body').hasClass('bs-stream-lite'), noAnim: noAnim() })); } catch (e) { log('заранее', e && e.message); }
+            };
             $(t).on('hover:focus', function () {
                 h.tabLast = t;
                 h.tabFocus = key;
                 clearTimeout(h.tabT);
+                clearTimeout(h.preT);
+                var to = tabTo(key);
+                if (key === 'tab:mine' || on || P.key !== preKey(to[0], to[1])) svcPreDrop(false);   // фокус ушёл — загруженное заранее для другой вкладки не нужно
                 if (key === 'tab:mine' || on) return;
+                h.preT = setTimeout(pre, SVC_PRE);
                 // экран меняется, только когда фокус остановился (слабый ТВ: не грузить каждую вкладку на пути)
                 h.tabT = setTimeout(function () { if (!h.dead && h.onTabs && h.tabFocus === key) tabGo(key); }, SVC_DWELL);
             }).on('hover:enter', function () {
@@ -274,23 +279,11 @@
             });
             return t;
         }
-        function tabGo(key) {
-            var p = key.split(':');
-            if (p[0] === 'sub') svcGo(curTab, p[1], key);
-            else svcGo(p[1], '', key);
-        }
+        /** Куда ведёт вкладка: [сервис или 'all', вид]. */
+        function tabTo(key) { var p = key.split(':'); return p[0] === 'sub' ? [curTab, p[1]] : [p[1], '']; }
+        function tabGo(key) { var to = tabTo(key); svcGo(to[0], to[1], key); }
         function tabs() {
-            var bar = h.tabs = div('bs-tabs'), row = div('bs-tabs__row', bar);
-            tab(row, 'tab:all', 'Всё', curTab === 'all');
-            svcMine().forEach(function (id) { var s = svcById(id); tab(row, 'tab:' + id, s.tab || s.name, curTab === id); });
-            tab(row, 'tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
-            if (svc && svcKinds(svc).length > 1) {
-                var sub = div('bs-tabs__sub', bar);
-                svcKinds(svc).forEach(function (k) {
-                    var t = tab(sub, 'sub:' + k, k === 'tv' ? 'Сериалы' : 'Фильмы', k === svcKind, 'bs-tab--sub');
-                    if (k === svcKind) t.style.borderColor = svc.color;
-                });
-            }
+            var bar = h.tabs = tabsBar(curTab, svc, svcKind, tab);
             h.panel.insertBefore(bar, h.panel.firstChild);
         }
         function tabEl(key) {
@@ -332,7 +325,7 @@
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.tabT); h.onTabs = false; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
+        function offTabs() { clearTimeout(h.tabT); clearTimeout(h.preT); h.onTabs = false; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
@@ -441,16 +434,10 @@
             setTitle(a, logoKnown(a.card));
             var r = a.rank;
             h.badge.innerHTML = '';
-            if (r) {
-                var top = div('bs-sh__top', h.badge, 'ТОП');
-                top.appendChild(document.createElement('br'));
-                top.appendChild(document.createTextNode('10'));
-                div('bs-sh__rank', h.badge, '№ ' + r.n + ' среди ' + (r.tv ? 'сериалов' : 'фильмов') + ' сегодня');
-            }
+            if (r) heroBadge(h.badge, r);
             $(h.badge).toggleClass('hide', !r);
             h.meta.innerHTML = '';
-            if (h.tag) h.meta.appendChild(h.tag);                   // «Prime Video» · 72% рейтинг · 2022 · Сериал …
-            for (var i = 0; i < a.meta.length; i++) { var s = document.createElement('span'); s.className = a.meta[i].c || ''; s.textContent = a.meta[i].t; h.meta.appendChild(s); }
+            heroMeta(h.meta, a, h.tag);
             h.label.textContent = a.label;
             $(h.label).toggleClass('hide', !a.label);
             h.descr.textContent = a.descr;
@@ -489,42 +476,55 @@
             if (im.bsReady) put(true);
             else im.bsWait.push(function (ok) { if (ok) put(false); });
         }
+        /*  Кадр показываем только готовым: после img.decode() (старые движки — onload и следующий кадр), см. heroLoad. Кадр,
+         *  загруженный заранее (остановка фокуса на вкладке), берём готовым (preTake). Фокус ушёл раньше — загрузку обрываем. */
         function picture(url) {
             if (url === h.want) return;
             h.want = url;
-            if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
-            if (!url) return swap('');
-            var im = new Image();
+            if (h.loader) { heroFree(h.loader); h.loader = null; }
+            if (!url) return swap('', null);
+            var im = preTake(url) || new Image();
             h.loader = im;
-            im.onload = function () { if (h.loader === im) { h.loader = null; swap(url); } };
-            im.onerror = function () { if (h.loader === im) { h.loader = null; swap(''); } };
-            im.src = url;
+            heroLoad(im, url, function (ok) {
+                if (h.loader !== im) return;
+                h.loader = null;
+                if (ok) swap(url, im); else { heroFree(im); swap('', null); }
+            });
         }
         /** Новый кадр — верхний слой проявляется поверх старого (старый остаётся целиком под ним: провала в чёрное нет);
          *  после перехода старый слой убираем и освобождаем его картинку (память ТВ). Пока идёт переход, следующий кадр
          *  ждёт его конца. */
-        function swap(url) {
-            if (h.dead || h.layers.length < 2) return;
-            if (h.fading) { h.pend = { url: url }; return; }
-            var next = h.layers[1 - h.front], prev = h.layers[h.front], ms = noAnim() ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
+        /*  im — декодированная картинка кадра: держим ссылку, пока кадр на экране (браузер не выбросит декодированное), и
+         *  отпускаем вместе со слоем (h.imgs — по одной на слой, всего не больше двух). Идёт смена вкладки (заготовка поверх
+         *  экрана, tabGhostOn) — кадр встаёт сразу, без своего перехода: растворяется заготовка над ним. */
+        function swap(url, im) {
+            if (h.dead || h.layers.length < 2) { heroFree(im); return; }
+            if (h.fading) { if (h.pend) heroFree(h.pend.im); h.pend = { url: url, im: im || null }; return; }
+            var inst = tabGhostOn(), to = 1 - h.front, next = h.layers[to], prev = h.layers[h.front], was = h.front;
+            var ms = noAnim() || inst ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
             next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
+            heroFree(h.imgs[to]);
+            h.imgs[to] = im || null;
             $(prev).removeClass('bs-top');
-            $(next).addClass('bs-top bs-on');
-            h.front = 1 - h.front;
+            $(next).toggleClass('bs-now', inst).addClass('bs-top bs-on');
+            h.front = to;
             h.fading = true;
             clearTimeout(h.fadeT);
+            if (inst) tabGhostPoke();
             h.fadeT = setTimeout(function () {
                 h.fading = false;
                 if (h.dead) return;
-                $(prev).removeClass('bs-on');
+                $(prev).removeClass('bs-on bs-now');
                 prev.style.backgroundImage = 'none';
+                heroFree(h.imgs[was]);                              // прежний кадр ушёл — его картинку отпускаем
+                h.imgs[was] = null;
                 var p = h.pend;
                 h.pend = null;
                 if (!p) return;
                 // следующий кадр ждал конца перехода и ляжет в этот же, только что погашенный слой: без пересчёта стиля
                 // браузер не увидит opacity 0 между «сняли bs-on» и «поставили bs-on» — кадр встал бы рывком, без растворения
                 try { if (fn(window, 'getComputedStyle')) void window.getComputedStyle(prev).opacity; } catch (e) {}
-                swap(p.url);
+                swap(p.url, p.im);
             }, ms + 40);
         }
 
@@ -578,7 +578,14 @@
             clearTimeout(h.tabT);
             clearTimeout(h.timer);
             clearTimeout(h.fadeT);
-            if (h.loader) { h.loader.onload = h.loader.onerror = null; h.loader = null; }
+            clearTimeout(h.preT);
+            // картинки афиши отпускаем: загрузку обрываем, декодированное не держим
+            heroFree(h.loader);
+            if (h.pend) heroFree(h.pend.im);
+            heroFree(h.imgs[0]);
+            heroFree(h.imgs[1]);
+            h.loader = h.pend = null;
+            h.imgs = [null, null];
         }
         function plain(e) {
             log('главная', e && e.message);
@@ -624,6 +631,7 @@
                 } catch (e) { log('ряд', e && e.message); }
             },
             onBuild: function (data) {
+                tabGhostPoke();                                   // ряды пришли — заготовке новой вкладки пора проверить готовность
                 if (h.dead || h.data || bill || !isArr(data)) return;
                 for (var i = 0; i < data.length; i++) {
                     var r = data[i] && data[i].results;
