@@ -1149,7 +1149,9 @@ async function streamSvcTabs(width) {
                 out.gap = Math.round(ir.t - br.b);
                 // кадр у правого края колонки текста (там тень слабее всего): белый текст против него
                 let worst = 99;
-                for (let y = ir.t; y <= ir.b; y += 12) worst = Math.min(worst, cr(0.913, lumAt(ir.r + 6, y)));
+                // строка сведений шире колонки (тестер 2.4.22, до ~55 % экрана) — на её высоте кадр меряем правее её конца
+                const mr = rect(meta);
+                for (let y = ir.t; y <= ir.b; y += 12) worst = Math.min(worst, cr(0.913, lumAt((y >= mr.t - 2 && y <= mr.b + 2 ? Math.max(ir.r, mr.r) : ir.r) + 6, y)));
                 out.textBg = r1(worst);
                 out.logo = logo && vis(logo) && parseFloat(getComputedStyle(logo).opacity) > 0 ? /drop-shadow/.test(getComputedStyle(logo).filter || getComputedStyle(logo).webkitFilter || '') : null;
                 out.svc = svcName;
