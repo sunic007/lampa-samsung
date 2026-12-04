@@ -2301,13 +2301,28 @@ async function streamBudget(width) {
         const series = async (n, gap) => {
             const keys = ['ArrowDown'];
             for (let i = 0; i < n - 1; i++) keys.push(i % 7 === 6 ? 'ArrowDown' : 'ArrowRight');
-            for (const k of keys) { await page.keyboard.press(k); await page.waitForTimeout(gap); }
+            let first = true;
+            for (const k of keys) {
+                await page.keyboard.press(k); await page.waitForTimeout(gap);
+                if (first) { first = false; if (await onTab()) fail(name + ': серия нажатий началась на вкладках сервисов — «вправо» там меняет вкладку, замер не о нажатиях по афише и рядам'); }
+            }
             return keys.length;
+        };
+        // «Назад» — в меню сверху. С 2.4.22 «вниз» из меню встаёт на строку вкладок сервисов (topDown → bsTabs), а «вправо» на
+        // ней — смена вкладки: перестройка всей главной (задача 21), не нажатие по афише и рядам, о которых этот бюджет. Поэтому
+        // на вкладки встаём до замера: серия начинается с них («вниз» → афиша, «вправо» по её кнопкам, «вниз» → ряды) — тот же
+        // путь, что до 2.4.22 начинался из меню. Вкладок нет или «вниз» прошёл мимо них — серия идёт из меню, как раньше.
+        const onTab = () => page.evaluate(() => { const f = document.querySelector('.activity--active .focus'); return !!(f && f.closest && f.closest('.bs-tabs')); });
+        const toStart = async () => {
+            await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
+            if (!await page.evaluate(() => !!document.querySelector('body.bs-tn-on .activity--active .bs-tabs .bs-tab'))) return;
+            await page.keyboard.press('ArrowDown'); await page.waitForTimeout(700);
+            if (!await onTab()) { await page.keyboard.press('Escape'); await page.waitForTimeout(1500); }
         };
         // профиль JS: время своего кода (bsstream.js) и всего JS на нажатие
         const prof = async (rate, n) => {
+            await toStart();
             await cdp.send('Emulation.setCPUThrottlingRate', { rate });
-            await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
             await cdp.send('Profiler.start');
             const presses = await series(n, 450);
             await page.waitForTimeout(800);
@@ -2338,7 +2353,7 @@ async function streamBudget(width) {
         fly.on = false;
         B.x20 = await prof(20, 8);
         // 30 нажатий подряд — потом DOM, картинки, куча
-        await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
+        await toStart();
         // анимации: самое большое число одновременно идущих (CSS-переходы) — в каждом кадре этой серии
         await page.evaluate(() => { window.__bd = { max: 0, on: true }; window.__bdT = new Set(); const loop = () => { if (!__bd.on) return; document.querySelectorAll('.activity--active .items-line__title').forEach(t => __bdT.add(t.textContent.trim())); try { const n = document.getAnimations().filter(a => a.playState === 'running').length; if (n > __bd.max) __bd.max = n; } catch (e) {} requestAnimationFrame(loop); }; requestAnimationFrame(loop); });
         fly.on = true;
