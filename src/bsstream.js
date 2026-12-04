@@ -1215,11 +1215,11 @@ var BSStream = (function () {
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:4.7em}',
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead .bs-tk__kick{display:none}',
             B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:5em}',   // логотип крупнее (владелец 2026-12-04: при 1280 был 70 px)
-            // сообщения Lampa — справа сверху под часами, не поверх ряда «Топ 10» (владелец 2026-12-04)
+            // сообщения Lampa — справа сверху под строкой вкладок (при многих сервисах закрывали их), не поверх ряда «Топ 10» (владелец 2026-12-04)
             // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка
             // — нейтральная: «нет трейлера» не «успех»; ошибка ядра (noty--style--error) — красная, как была; фон почти сплошной —
-            // сообщение лежит на строке вкладок, их текст не просвечивает)
-            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:4.3em!important;top:4.6em!important;bottom:auto!important;max-width:32em!important;min-width:0!important;background:rgba(12,14,22,.96)!important;' + tr('transform', 'translateY(-.6em)') + '!important}',
+            // если всё же ляжет на что-то — текст под ним не просвечивает)
+            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:4.3em!important;top:8.4em!important;bottom:auto!important;max-width:32em!important;min-width:0!important;background:rgba(12,14,22,.96)!important;' + tr('transform', 'translateY(-.6em)') + '!important}',
             'html ' + B + ' .noty.noty--visible{' + tr('transform', 'none') + '!important}',
             'html ' + B + ' .noty .noty__text{font-size:1.28em!important}',
             'html ' + B + ' .noty .noty__text:before{background:' + FOGA + '}',
