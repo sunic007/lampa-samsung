@@ -1509,6 +1509,8 @@ async function streamQa2423(width) {
     const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms === undefined ? 700 : ms); };
     const stack = () => page.evaluate(() => Lampa.Activity.all().map(a => a.component).join(','));
     const focusTxt = () => page.evaluate(() => { const f = [...document.querySelectorAll('.activity--active .focus, .bs-tn .focus')].pop(); return f ? { cls: String(f.className), t: f.textContent.replace(/\s+/g, ' ').trim().slice(0, 40) } : null; });
+    // цвет точек снимка экрана: снимок — в картинку на странице, оттуда getImageData
+    const pixels = async pts => { const b64 = (await page.screenshot()).toString('base64'); return page.evaluate(([src, pts]) => new Promise(ok => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0); ok(pts.map(p => [...g.getImageData(p[0], p[1], 1, 1).data].slice(0, 3))); }; im.src = 'data:image/png;base64,' + src; }), [b64, pts]); };
     const home = async () => {
         for (let i = 0; i < 6 && (await stack()).indexOf(',') > 0; i++) await key('Backspace', 1200);
         await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 30000 }).catch(() => {});
@@ -1618,6 +1620,23 @@ async function streamQa2423(width) {
                 await page.evaluate(() => Lampa.Controller.toggle('content'));
             }
             await home();
+        }
+        // №18: «Все серии» и «Источник» — у левого края нет полосы другого фона (поле невидимого меню Lampa ~40 px)
+        if (qaPart(18)) {
+            const tv = { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20', number_of_seasons: 5 };
+            for (const [comp, title, sel] of [['bs_stream_episodes', 'Все серии', '.bs-se__season:not(.bs-se__src)'], ['bs_stream_source', 'Источник', '.bs-se__title']]) {
+                await page.evaluate(([c, t, card]) => Lampa.Activity.push({ url: '', title: t, component: c, card, bs_s: 2, bs_e: 1, page: 1 }), [comp, title, tv]);
+                const ok = await page.waitForFunction(s => !!document.querySelector('.activity--active ' + s), sel, { timeout: 20000 }).then(() => true, () => false);
+                if (!ok) { report.warnings.push(name + ' №18: «' + title + '» не открылся — не проверен'); await home(); continue; }
+                await page.waitForTimeout(1200);
+                const g = await page.evaluate(() => { const l = document.querySelector('.activity--active .bs-se__left').getBoundingClientRect(); return { l: Math.round(l.left), r: Math.round(l.right) }; });
+                const y = Math.round(height / 2), px = await pixels([[1, y], [Math.max(2, g.l - 2), y], [g.l + 20, y], [1, 10]]);
+                const r18 = rep['edge_' + comp] = { panel: g, px };
+                await shot('18-' + comp);
+                const d = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+                if (g.l > 1 && (d(px[0], px[2]) > 6 || d(px[1], px[2]) > 6)) fail(name + ' №18: «' + title + '» — у левого края полоса другого фона (0…' + g.l + ' px: rgb(' + px[0] + '), панель rgb(' + px[2] + '))');
+                await home();
+            }
         }
     } finally {
         await bctx.close();

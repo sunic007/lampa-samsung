@@ -5804,7 +5804,9 @@ var BSStream = (function () {
 
             /* эпизоды */
             '.bs-se{' + flex + ';height:100%;color:' + SCR + ';background:' + NIGHT + '}',
-            '.bs-se__left{width:19em;-webkit-flex-shrink:0;flex-shrink:0;padding:3em 1.4em 0 2.4em;background:' + DUSK + ';box-sizing:border-box}',
+            // фон панели — и в поле невидимого меню Lampa слева (~40 px): тень того же цвета влево, без блюра; размеров не меняет
+            // (тестер 2.4.22 №18: полоса другого фона у левого края «Все серии» и «Источника»)
+            '.bs-se__left{width:19em;-webkit-flex-shrink:0;flex-shrink:0;padding:3em 1.4em 0 2.4em;background:' + DUSK + ';box-sizing:border-box;box-shadow:-6em 0 0 ' + DUSK + '}',
             '.bs-se__title{font-size:1.9em;font-weight:800;line-height:1.1}',
             '.bs-se__sub{color:' + FOG + ';margin:.4em 0 1.4em;font-size:1.25em}',
             '.bs-se__season{' + tr('transform-origin', '0 50%') + ';padding:.7em 1.1em;border-radius:' + PILL + ';color:' + FOG + ';font-size:1.25em;font-weight:600;margin-bottom:.6em}',
