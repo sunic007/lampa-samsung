@@ -6808,6 +6808,16 @@ async function serviceTests() {
             t('тестер 2.4.23 E: та же карточка открыта снова не с афиши, «Смотреть» → «Назад» — карточка остаётся', M.watchCancelled(77) === false && A.back === 0);
         }
     }
+    {   // тестер 2.4.23 F: язык — из настройки TMDB (tmdb_lang), потом английский; тизер с «Trailer» в названии — не трейлер
+        const it = (id, code, time) => ({ id, code, time, url: 'https://www.youtube.com/watch?v=' + id, title: id });
+        const sU = mkStream({ lampa: { Storage: { listener: { follow() {}, remove() {} }, field: k => (k === 'tmdb_lang' ? 'uk' : null) } } });
+        const v0 = { results: [{ key: 'r', type: 'Trailer', official: true }, { key: 'u', type: 'Trailer', official: false }, { key: 'e', type: 'Trailer', official: true }] };
+        const pu = sU.M._trailerPick([it('r', 'ru', 900), it('e', 'en', 800), it('u', 'uk', 100)], v0), pe = sU.M._trailerPick([it('r', 'ru', 900), it('e', 'en', 100)], v0);
+        t('тестер 2.4.23 F: язык TMDB «uk» — украинский трейлер первым, без него — английский (не русский)', !!pu && pu.id === 'u' && !!pe && pe.id === 'e');
+        const v1 = { results: [{ key: 'x', type: 'Teaser', official: true, name: 'Official Trailer' }, { key: 'y', type: 'Trailer', official: false, name: 'Трейлер' }, { key: 'z', name: 'Trailer' }] };
+        const py = s.M._trailerPick([it('x', 'ru', 900), it('y', 'ru', 100)], v1), pz = s.M._trailerPick([it('x', 'ru', 900), it('z', 'ru', 100)], v1);
+        t('тестер 2.4.23 F: тизер «Official Trailer» уступает трейлеру; без типа у видео — по названию', !!py && py.id === 'y' && !!pz && pz.id === 'z');
+    }
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550) } }); s.flush();
     t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-like').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
     {   // тестер 2.4.22 №17: закладка в карточке — своя «В список» (сразу, с сообщением), родная закладка ядра спрятана

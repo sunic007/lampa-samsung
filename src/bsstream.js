@@ -3400,12 +3400,16 @@ var BSStream = (function () {
      *  официальный «Trailer» (тип TMDB), потом любой «Trailer», потом официальный; среди равных — новее. videos — ответ
      *  TMDB (results: type, official, key). Чистая функция (тесты). */
     function trailerPick(items, videos) {
-        var by = {}, best = null, bk = null;
+        var by = {}, best = null, bk = null, lang = '';
+        // язык — как у TMDB в настройках Lampa, потом английский (тестер 2.4.23 F); нет настройки — русский
+        try { lang = String(Lampa.Storage.field('tmdb_lang') || ''); } catch (e) {}
+        lang = lang || 'ru';
         ((videos && isArr(videos.results)) ? videos.results : []).forEach(function (v) { if (v && v.key) by[v.key] = v; });
         (isArr(items) ? items : []).forEach(function (it) {
             if (!it || it.separator || !it.url) return;
-            var v = by[it.id] || {}, tr = v.type === 'Trailer' || /трейлер|trailer/i.test(String(v.name || it.title || ''));
-            var k = [it.code === 'ru' ? 0 : it.code === 'en' ? 1 : 2, tr && v.official ? 0 : tr ? 1 : v.official ? 2 : 3, -(+it.time || 0)];
+            // тип у видео есть — решает он (тизер «Official Trailer» — не трейлер); нет — по названию
+            var v = by[it.id] || {}, tr = v.type ? v.type === 'Trailer' : /трейлер|trailer/i.test(String(v.name || it.title || ''));
+            var k = [it.code === lang ? 0 : it.code === 'en' ? 1 : 2, tr && v.official ? 0 : tr ? 1 : v.official ? 2 : 3, -(+it.time || 0)];
             if (!bk || k[0] < bk[0] || (k[0] === bk[0] && (k[1] < bk[1] || (k[1] === bk[1] && k[2] < bk[2])))) { best = it; bk = k; }
         });
         return best;
