@@ -453,7 +453,6 @@
             B + ' .bs-sh--svc .bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__descr{-webkit-line-clamp:2}',
             // (с плашкой «Топ 10» — описание в одну строку: иначе текст афиши встаёт под вкладки)
             B + ' .bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:1}',
-            B + ' .bs-sh--svc .bs-tabs__sub{margin-top:.5em}',
             B + ' .bs-sh--svc .bs-sh__tag{visibility:hidden}',
             /* пустое «Моё»: надпись по центру места под меню, внутри безопасной зоны, на чистом фоне (без афиши и прошлого экрана) */
             '.bs-sh--empty>.bs-sh__ground,.bs-sh--empty>.bs-sh__panel{display:none}',

@@ -6835,7 +6835,9 @@ async function serviceTests() {
                 const btn = ruleS('.bs-sh__btn'), tab = ruleS('.bs-tab'), on = ruleS('.bs-tab--on'), add = ruleS('.bs-tab--add');
                 const edge = /box-shadow:inset 0 0 0 \.(0[6-9]|1)em rgba\(243,245,250,\.(3[5-9]|[4-6]\d?)\)/;
                 t('сервисы: кнопки афиши без фокуса — сплошной «вечер» и светлая кромка (видны на любом кадре)', /background:#26345A[;}]/.test(btn) && edge.test(btn));
-                t('сервисы: вкладки без фокуса — прозрачные с кромкой, подпись белая (владелец 2026-12-04)', /background:transparent[;}]/.test(tab) && edge.test(tab) && /color:#F3F5FA/.test(tab) && !/background:/.test(add));
+                t('сервисы: «сегменты» (владелец 2026-12-04) — вкладки без фокуса прозрачные, без своей кромки, подпись светлая; сервисы — капсула с фоном «сумерки», «Сериалы · Фильмы» — капсула с кромкой на той же строке',
+                    /background:transparent[;}]/.test(tab) && !edge.test(tab) && /color:#A9B3CB/.test(tab) && !/background:/.test(add) &&
+                    /\.bs-tabs__row,\.bs-tabs__sub\{display:inline-block/.test(cssS) && /\.bs-tabs__row\{background:#17213D\}/.test(cssS) && /\.bs-tabs__sub\{margin-left:1\.2em;box-shadow:inset/.test(cssS));
                 const onBg = (/background:(#[0-9A-F]{6})/.exec(on) || [])[1] || '#000000';
                 t('сервисы: выбранная вкладка без фокуса — закрашена (прочие прозрачные), белый жирный текст, без черты снизу (владелец 2026-12-04); в фокусе — белая заливка',
                     onBg !== '#26345A' && cr('#F3F5FA', onBg) >= 4.5 && /color:#F3F5FA/.test(on) && /font-weight:800/.test(on) &&

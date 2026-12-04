@@ -266,18 +266,22 @@
              * .22em ≈ 4,8 px; видны на афише и когда в фокусе; в рядах — прячутся (только opacity) */
             '.bs-tabs{position:absolute;left:2.4em;right:0;top:1.1em;text-align:left;z-index:3;' + tr('transition', 'opacity .25s') + '}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
-            '.bs-tabs__row,.bs-tabs__sub{white-space:nowrap}',
+            // «сегменты» (владелец 2026-12-04, вариант 1 из шести): сервисы — одна общая капсула (фон «сумерки»), выбранный в ней
+            // закрашен; «Сериалы · Фильмы» — отдельная капсула с кромкой справа на той же строке
+            '.bs-tabs__row,.bs-tabs__sub{display:inline-block;vertical-align:middle;white-space:nowrap;border-radius:' + PILL + ';padding:.25em}',
+            '.bs-tabs__row{background:' + DUSK + '}',
+            '.bs-tabs__sub{margin-left:1.2em;' + EDGE + '}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
-            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 1.1em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + SCR + ';background:transparent;' + EDGE + '}',
+            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .15em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent}',
+            '.bs-tab:last-child{margin-right:0}',
             '.bs-tab:first-child{' + tr('transform-origin', '0 50%') + '}',
             // владелец 2026-12-04: вкладки прозрачные (только кромка), выбранная — закрашена, без черты снизу; в фокусе — белая
             // заливка (focusFill)
             '.bs-tab--on{color:' + SCR + ';font-weight:800;background:' + SEL + '}',
             '.bs-tab--add{color:' + BTX + '}',
             '.bs-tab.focus{color:' + NIGHT + '}',
-            '.bs-tabs__sub{margin-top:.75em}',
-            '.bs-tab--sub{margin:0 1.1em 0 0}',
+            '.bs-tab--sub{margin:0 .15em 0 0}',
             // плашка сервиса — в строке сведений (была цветной строкой над логотипом: синий «Prime Video» на синем кадре не
             // читался, а со значком «ТОП 10» строка наезжала на «Сериалы · Фильмы»); фон — цвет плитки сервиса, текст белый
             '.bs-sh__svc{display:inline-block;vertical-align:baseline;padding:.08em .6em;border-radius:' + PILL + ';border:.07em solid transparent;color:' + SCR + ';font-weight:700;line-height:1.2;text-shadow:none}',

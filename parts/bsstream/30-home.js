@@ -305,9 +305,10 @@
                     C.collectionSet(h.tabs);
                     C.collectionFocus(h.tabLast || tabEl('tab:' + curTab) || false, h.tabs);
                 },
-                // ряды вкладок ходим сами (не по геометрии): вниз с вкладки сервиса — на «Сериалы · Фильмы», вверх — обратно
-                up: function () { if (inSub()) focusTab(tabEl('tab:' + curTab)); },
-                down: function () { if (!inSub() && tabEl('sub:' + svcKind)) focusTab(tabEl('sub:' + svcKind)); else leaveTabs(); },
+                // «сегменты» (владелец 2026-12-04): сервисы и «Сериалы · Фильмы» — одна строка; ходим по ней влево / вправо сами
+                // (не по геометрии), вверх — в меню сверху (topKey: фокус не сдвинулся), вниз — на афишу
+                up: function () {},
+                down: function () { leaveTabs(); },
                 left: function () { if (!tabStep(-1) && !S.keyRep) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
                 right: function () { tabStep(1); },
                 back: function () { leaveTabs(); }
@@ -315,10 +316,9 @@
             C.toggle(CT_TABS);
             return true;
         }
-        function inSub() { return !!h.tabLast && / bs-tab--sub( |$)/.test(' ' + h.tabLast.className); }
         function focusTab(el) { if (el) Lampa.Controller.collectionFocus(el, h.tabs); }
         function tabStep(d) {
-            var f = h.tabLast, sib = f && f.parentNode ? f.parentNode.children : [], i;
+            var f = h.tabLast, sib = h.tabs && h.tabs.querySelectorAll ? h.tabs.querySelectorAll('.bs-tab') : [], i;   // обе части строки
             for (i = 0; i < sib.length; i++) if (sib[i] === f) break;
             var n = sib[i + d];
             if (!n || i >= sib.length) return false;

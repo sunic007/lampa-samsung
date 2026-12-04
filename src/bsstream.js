@@ -1207,7 +1207,6 @@ var BSStream = (function () {
             B + ' .bs-sh--svc .bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__descr{-webkit-line-clamp:2}',
             // (с плашкой «Топ 10» — описание в одну строку: иначе текст афиши встаёт под вкладки)
             B + ' .bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:1}',
-            B + ' .bs-sh--svc .bs-tabs__sub{margin-top:.5em}',
             B + ' .bs-sh--svc .bs-sh__tag{visibility:hidden}',
             /* пустое «Моё»: надпись по центру места под меню, внутри безопасной зоны, на чистом фоне (без афиши и прошлого экрана) */
             '.bs-sh--empty>.bs-sh__ground,.bs-sh--empty>.bs-sh__panel{display:none}',
@@ -2619,9 +2618,10 @@ var BSStream = (function () {
                     C.collectionSet(h.tabs);
                     C.collectionFocus(h.tabLast || tabEl('tab:' + curTab) || false, h.tabs);
                 },
-                // ряды вкладок ходим сами (не по геометрии): вниз с вкладки сервиса — на «Сериалы · Фильмы», вверх — обратно
-                up: function () { if (inSub()) focusTab(tabEl('tab:' + curTab)); },
-                down: function () { if (!inSub() && tabEl('sub:' + svcKind)) focusTab(tabEl('sub:' + svcKind)); else leaveTabs(); },
+                // «сегменты» (владелец 2026-12-04): сервисы и «Сериалы · Фильмы» — одна строка; ходим по ней влево / вправо сами
+                // (не по геометрии), вверх — в меню сверху (topKey: фокус не сдвинулся), вниз — на афишу
+                up: function () {},
+                down: function () { leaveTabs(); },
                 left: function () { if (!tabStep(-1) && !S.keyRep) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
                 right: function () { tabStep(1); },
                 back: function () { leaveTabs(); }
@@ -2629,10 +2629,9 @@ var BSStream = (function () {
             C.toggle(CT_TABS);
             return true;
         }
-        function inSub() { return !!h.tabLast && / bs-tab--sub( |$)/.test(' ' + h.tabLast.className); }
         function focusTab(el) { if (el) Lampa.Controller.collectionFocus(el, h.tabs); }
         function tabStep(d) {
-            var f = h.tabLast, sib = f && f.parentNode ? f.parentNode.children : [], i;
+            var f = h.tabLast, sib = h.tabs && h.tabs.querySelectorAll ? h.tabs.querySelectorAll('.bs-tab') : [], i;   // обе части строки
             for (i = 0; i < sib.length; i++) if (sib[i] === f) break;
             var n = sib[i + d];
             if (!n || i >= sib.length) return false;
@@ -5238,18 +5237,22 @@ var BSStream = (function () {
              * .22em ≈ 4,8 px; видны на афише и когда в фокусе; в рядах — прячутся (только opacity) */
             '.bs-tabs{position:absolute;left:2.4em;right:0;top:1.1em;text-align:left;z-index:3;' + tr('transition', 'opacity .25s') + '}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
-            '.bs-tabs__row,.bs-tabs__sub{white-space:nowrap}',
+            // «сегменты» (владелец 2026-12-04, вариант 1 из шести): сервисы — одна общая капсула (фон «сумерки»), выбранный в ней
+            // закрашен; «Сериалы · Фильмы» — отдельная капсула с кромкой справа на той же строке
+            '.bs-tabs__row,.bs-tabs__sub{display:inline-block;vertical-align:middle;white-space:nowrap;border-radius:' + PILL + ';padding:.25em}',
+            '.bs-tabs__row{background:' + DUSK + '}',
+            '.bs-tabs__sub{margin-left:1.2em;' + EDGE + '}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
-            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 1.1em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + SCR + ';background:transparent;' + EDGE + '}',
+            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .15em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent}',
+            '.bs-tab:last-child{margin-right:0}',
             '.bs-tab:first-child{' + tr('transform-origin', '0 50%') + '}',
             // владелец 2026-12-04: вкладки прозрачные (только кромка), выбранная — закрашена, без черты снизу; в фокусе — белая
             // заливка (focusFill)
             '.bs-tab--on{color:' + SCR + ';font-weight:800;background:' + SEL + '}',
             '.bs-tab--add{color:' + BTX + '}',
             '.bs-tab.focus{color:' + NIGHT + '}',
-            '.bs-tabs__sub{margin-top:.75em}',
-            '.bs-tab--sub{margin:0 1.1em 0 0}',
+            '.bs-tab--sub{margin:0 .15em 0 0}',
             // плашка сервиса — в строке сведений (была цветной строкой над логотипом: синий «Prime Video» на синем кадре не
             // читался, а со значком «ТОП 10» строка наезжала на «Сериалы · Фильмы»); фон — цвет плитки сервиса, текст белый
             '.bs-sh__svc{display:inline-block;vertical-align:baseline;padding:.08em .6em;border-radius:' + PILL + ';border:.07em solid transparent;color:' + SCR + ';font-weight:700;line-height:1.2;text-shadow:none}',
