@@ -56,6 +56,8 @@
         // кромка .5 + тень кадра под вкладками (.8) и под текстом (.9): край плашки не слабее 3 : 1 к любому кадру (на белом
         // кадре под тенью .8 фон не ярче #3C4251, кромка на «вечере» — #8D95AA: 3.3 : 1)
         var EDGE = 'box-shadow:inset 0 0 0 .1em rgba(243,245,250,.5)', SEL = '#4F5B7A';
+        // «Смотреть» на «Всё» — наш синий (белый текст 8 : 1); у вкладки сервиса — его плитка (ALL_SVC: tile)
+        var MAINB = '#2B4A8F';
         var BTN = 'rgba(38,52,90,.8)', BTX = 'rgba(243,245,250,.8)', INK = '#46506A', PILL = '1.5em', CARD_R = '.7em';
         // тёмный ободок снаружи светлой рамки (сплошной, без размытия — не свечение): рамка читается и на светлом кадре
         // (_docs/review-2.4.20/5-frames-colour.md, F3); .14em — 2 px при 1280, 3 px при 1920
@@ -208,7 +210,17 @@
             '.bs-sh--bill .bs-sh__descr{-webkit-line-clamp:3}',
             '.bs-sh__btns{display:none;margin-top:1.3em}',
             '.bs-sh--bill .bs-sh__btns{' + flex + '}',
-            '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + EVE + ';' + EDGE + ';color:' + BTX + ';font-weight:700;font-size:1.25em;text-shadow:none}',
+            '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + EVE + ';color:' + BTX + ';font-weight:700;font-size:1.25em;text-shadow:none}',
+            /* владелец 2026-12-04 (как Prime Video + Apple TV): «Смотреть» — шире, закрашена цветом сервиса (плитка сервиса — тёмный
+             * его цвет, белый текст ≥ 4,5 : 1; на «Всё» — наш синий); в фокусе — белая, как всё. Остальное — круглые значки
+             * (диаметр = высота «Смотреть») с подписью под ними ≥ 28 px при 1920 */
+            '.bs-sh__btn--main{padding:0 2em 0 1.6em;background:' + MAINB + ';color:' + SCR + '}',
+            '.bs-sh__ib{display:inline-block;vertical-align:top;margin-right:1.2em;text-align:center}',
+            '.bs-sh__btn.bs-sh__btn--ic{width:2.95em;padding:0;margin:0 auto;' + tr('justify-content', 'center') + ';-webkit-box-pack:center;' + tr('transform-origin', '50% 50%') + '}',
+            '.bs-sh__btn--ic span{display:none}',
+            '.bs-sh__btn--ic svg{margin:0;width:1.35em;height:1.35em}',
+            '.bs-sh__ibl{margin-top:.35em;font-size:1.22em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6)}',
+            '.bs-sh__ib .bs-sh__btn.focus+.bs-sh__ibl{color:' + SCR + '}',
             // первая кнопка растёт от левого края — не выходит за край текста
             '.bs-sh__btn:first-child{' + tr('transform-origin', '0 50%') + '}',
             '.bs-sh__btn svg{width:1.3em;height:1.3em;margin-right:.6em}',

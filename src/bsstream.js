@@ -325,6 +325,8 @@ var BSStream = (function () {
         cont: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/></svg>',
         more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
         play: '<svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentColor"/></svg>',
+        plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>',
+        check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
         info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
         like: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3v3h5c1 0 2 1 2 2l-2 7c0 1-1 2-2 2H7"/></svg>',
         film: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>',
@@ -2339,6 +2341,13 @@ var BSStream = (function () {
         if (fn(S2(), 'openContinue')) return S2().openContinue();
         try { Lampa.Noty.show('Здесь появятся фильмы, которые вы начали смотреть'); } catch (e) {}
     }
+    /** «Трейлер» с афиши: трейлеры знает только карточка (ядро грузит их с ней) — открыть карточку и нажать на ней «Трейлер»
+     *  (40-card: S.trailerFor). Трейлера нет — карточка остаётся открытой. */
+    function trailerOpen(c) {
+        if (!c || !c.id) return;
+        S.trailerFor = { id: c.id, at: Date.now() };
+        openFull(c);
+    }
     function openFull(c) {
         if (!c || !c.id) return;
         if (Lampa.Router && fn(Lampa.Router, 'call')) Lampa.Router.call('full', c);
@@ -2553,8 +2562,14 @@ var BSStream = (function () {
             h.descr = div('bs-sh__descr', info);
             if (bill) {
                 btns = div('bs-sh__btns', info);
+                // владелец 2026-12-04: «Смотреть» — крупная, цвета сервиса (на «Всё» — наш синий); остальное — круглые значки
+                // с подписью под ними: «Подробнее», «В список», «Трейлер»
                 h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(h.bill && h.bill.card); });
-                button(btns, 'Подробнее', 'info', '', function () { openFull(h.bill && h.bill.card); });
+                // цвет — плитка сервиса (тёмный его цвет); белая заливка фокуса — слой ::before поверх фона кнопки
+                if (svc && svc.tile) h.btnMain.style.backgroundColor = svc.tile;
+                icoButton(btns, 'Подробнее', 'info', function () { openFull(h.bill && h.bill.card); });
+                h.btnBook = icoButton(btns, 'В список', 'plus', function () { bookToggle(); });
+                icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(h.bill && h.bill.card); });
             }
             root.insertBefore(h.panel, ground.nextSibling);
             comp.scroll.minus(h.panel);
@@ -2644,6 +2659,30 @@ var BSStream = (function () {
             if (toBill()) return;
             if (comp.items && comp.items.length) toRows(); else toTabs();
         }
+        /** Круглая кнопка-значок с подписью под ней (фокус — у круга; подпись светлеет вместе с ним). */
+        function icoButton(box, text, icon, act) {
+            var w = div('bs-sh__ib', box), b = button(w, '', icon, 'bs-sh__btn--ic', act);
+            b.bsLabel = div('bs-sh__ibl', w, text);
+            return b;
+        }
+        /** «В список» (закладка Lampa 'book') у карточки афиши: значок ＋ / ✓ и подпись «В список» / «В списке». */
+        function bookOn() { var c = h.bill && h.bill.card, on = false; try { on = !!c && !!Lampa.Favorite.check(c).book; } catch (e) {} return on; }
+        function bookSync() {
+            var b = h.btnBook;
+            if (!b || h.dead) return;
+            var on = bookOn();
+            if (b.bsOn === on) return;
+            b.bsOn = on;
+            b.innerHTML = ICONS[on ? 'check' : 'plus'];
+            b.bsLabel.textContent = on ? 'В списке' : 'В список';
+            $(b).toggleClass('bs-sh__btn--on', on);
+        }
+        function bookToggle() {
+            var c = h.bill && h.bill.card;
+            if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return;
+            Lampa.Favorite.toggle('book', c);
+            bookSync();
+        }
         function button(box, text, icon, cls, act) {
             var b = div('bs-sh__btn selector ' + cls, box);
             b.innerHTML = ICONS[icon];
@@ -2669,6 +2708,7 @@ var BSStream = (function () {
                 if (h.dead || h.bill) return;
                 for (var i = 0; i < r.length; i++) if (r[i] && r[i].backdrop_path) { h.bill = about(r[i]); break; }
                 if (!h.bill) return;
+                bookSync();
                 // главная открылась раньше афиши (стиль сменили в настройках, медленная сеть) — фокус ушёл в ряды; человек не
                 // двигался — на афишу, как при обычном старте
                 if (h.waitBill) { h.waitBill = false; if (untouched() && toBill()) return; }
@@ -2743,6 +2783,7 @@ var BSStream = (function () {
         function paint(a, instant) {
             if (h.dead || !h.panel) return;
             h.data = a;
+            if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
             if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
             setTitle(a, logoKnown(a.card));
             var r = a.rank;
@@ -3239,6 +3280,13 @@ var BSStream = (function () {
         // тестер 2026-12-03: у фильма он ещё был кнопкой — сделали одинаково)
         var trailer = function () { press(body.find('.view--trailer').first()); };
         cont[0].bsTrailer = body.find('.view--trailer').length ? trailer : null;
+        // открыли с афиши кнопкой «Трейлер» (30-home trailerOpen) — сразу трейлер; нет его — скажем
+        var tf = S.trailerFor;
+        if (tf && m && tf.id === m.id && Date.now() - tf.at < 20000) {
+            S.trailerFor = null;
+            if (cont[0].bsTrailer) setTimeout(function () { try { trailer(); } catch (x) {} }, 300);
+            else try { Lampa.Noty.show('У этого фильма нет трейлера'); } catch (x) {}
+        }
         if (isTv(m)) step('карточка: серия', function () { seriesButtons(e, m, cont, add); });
         // фильм — та же главная кнопка и строка источника, что у сериала (владелец 2026-12-04); нет bssources.js — как было
         else if (window.BSSources && fn(BSSources, 'playOn')) step('карточка: фильм', function () { seriesButtons(e, m, cont, add); });
@@ -5027,6 +5075,8 @@ var BSStream = (function () {
         // кромка .5 + тень кадра под вкладками (.8) и под текстом (.9): край плашки не слабее 3 : 1 к любому кадру (на белом
         // кадре под тенью .8 фон не ярче #3C4251, кромка на «вечере» — #8D95AA: 3.3 : 1)
         var EDGE = 'box-shadow:inset 0 0 0 .1em rgba(243,245,250,.5)', SEL = '#4F5B7A';
+        // «Смотреть» на «Всё» — наш синий (белый текст 8 : 1); у вкладки сервиса — его плитка (ALL_SVC: tile)
+        var MAINB = '#2B4A8F';
         var BTN = 'rgba(38,52,90,.8)', BTX = 'rgba(243,245,250,.8)', INK = '#46506A', PILL = '1.5em', CARD_R = '.7em';
         // тёмный ободок снаружи светлой рамки (сплошной, без размытия — не свечение): рамка читается и на светлом кадре
         // (_docs/review-2.4.20/5-frames-colour.md, F3); .14em — 2 px при 1280, 3 px при 1920
@@ -5179,7 +5229,17 @@ var BSStream = (function () {
             '.bs-sh--bill .bs-sh__descr{-webkit-line-clamp:3}',
             '.bs-sh__btns{display:none;margin-top:1.3em}',
             '.bs-sh--bill .bs-sh__btns{' + flex + '}',
-            '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + EVE + ';' + EDGE + ';color:' + BTX + ';font-weight:700;font-size:1.25em;text-shadow:none}',
+            '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + EVE + ';color:' + BTX + ';font-weight:700;font-size:1.25em;text-shadow:none}',
+            /* владелец 2026-12-04 (как Prime Video + Apple TV): «Смотреть» — шире, закрашена цветом сервиса (плитка сервиса — тёмный
+             * его цвет, белый текст ≥ 4,5 : 1; на «Всё» — наш синий); в фокусе — белая, как всё. Остальное — круглые значки
+             * (диаметр = высота «Смотреть») с подписью под ними ≥ 28 px при 1920 */
+            '.bs-sh__btn--main{padding:0 2em 0 1.6em;background:' + MAINB + ';color:' + SCR + '}',
+            '.bs-sh__ib{display:inline-block;vertical-align:top;margin-right:1.2em;text-align:center}',
+            '.bs-sh__btn.bs-sh__btn--ic{width:2.95em;padding:0;margin:0 auto;' + tr('justify-content', 'center') + ';-webkit-box-pack:center;' + tr('transform-origin', '50% 50%') + '}',
+            '.bs-sh__btn--ic span{display:none}',
+            '.bs-sh__btn--ic svg{margin:0;width:1.35em;height:1.35em}',
+            '.bs-sh__ibl{margin-top:.35em;font-size:1.22em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6)}',
+            '.bs-sh__ib .bs-sh__btn.focus+.bs-sh__ibl{color:' + SCR + '}',
             // первая кнопка растёт от левого края — не выходит за край текста
             '.bs-sh__btn:first-child{' + tr('transform-origin', '0 50%') + '}',
             '.bs-sh__btn svg{width:1.3em;height:1.3em;margin-right:.6em}',

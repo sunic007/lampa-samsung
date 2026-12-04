@@ -243,6 +243,13 @@
         // тестер 2026-12-03: у фильма он ещё был кнопкой — сделали одинаково)
         var trailer = function () { press(body.find('.view--trailer').first()); };
         cont[0].bsTrailer = body.find('.view--trailer').length ? trailer : null;
+        // открыли с афиши кнопкой «Трейлер» (30-home trailerOpen) — сразу трейлер; нет его — скажем
+        var tf = S.trailerFor;
+        if (tf && m && tf.id === m.id && Date.now() - tf.at < 20000) {
+            S.trailerFor = null;
+            if (cont[0].bsTrailer) setTimeout(function () { try { trailer(); } catch (x) {} }, 300);
+            else try { Lampa.Noty.show('У этого фильма нет трейлера'); } catch (x) {}
+        }
         if (isTv(m)) step('карточка: серия', function () { seriesButtons(e, m, cont, add); });
         // фильм — та же главная кнопка и строка источника, что у сериала (владелец 2026-12-04); нет bssources.js — как было
         else if (window.BSSources && fn(BSSources, 'playOn')) step('карточка: фильм', function () { seriesButtons(e, m, cont, add); });

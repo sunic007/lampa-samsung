@@ -26,6 +26,13 @@
         if (fn(S2(), 'openContinue')) return S2().openContinue();
         try { Lampa.Noty.show('Здесь появятся фильмы, которые вы начали смотреть'); } catch (e) {}
     }
+    /** «Трейлер» с афиши: трейлеры знает только карточка (ядро грузит их с ней) — открыть карточку и нажать на ней «Трейлер»
+     *  (40-card: S.trailerFor). Трейлера нет — карточка остаётся открытой. */
+    function trailerOpen(c) {
+        if (!c || !c.id) return;
+        S.trailerFor = { id: c.id, at: Date.now() };
+        openFull(c);
+    }
     function openFull(c) {
         if (!c || !c.id) return;
         if (Lampa.Router && fn(Lampa.Router, 'call')) Lampa.Router.call('full', c);
@@ -240,8 +247,14 @@
             h.descr = div('bs-sh__descr', info);
             if (bill) {
                 btns = div('bs-sh__btns', info);
+                // владелец 2026-12-04: «Смотреть» — крупная, цвета сервиса (на «Всё» — наш синий); остальное — круглые значки
+                // с подписью под ними: «Подробнее», «В список», «Трейлер»
                 h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(h.bill && h.bill.card); });
-                button(btns, 'Подробнее', 'info', '', function () { openFull(h.bill && h.bill.card); });
+                // цвет — плитка сервиса (тёмный его цвет); белая заливка фокуса — слой ::before поверх фона кнопки
+                if (svc && svc.tile) h.btnMain.style.backgroundColor = svc.tile;
+                icoButton(btns, 'Подробнее', 'info', function () { openFull(h.bill && h.bill.card); });
+                h.btnBook = icoButton(btns, 'В список', 'plus', function () { bookToggle(); });
+                icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(h.bill && h.bill.card); });
             }
             root.insertBefore(h.panel, ground.nextSibling);
             comp.scroll.minus(h.panel);
@@ -331,6 +344,30 @@
             if (toBill()) return;
             if (comp.items && comp.items.length) toRows(); else toTabs();
         }
+        /** Круглая кнопка-значок с подписью под ней (фокус — у круга; подпись светлеет вместе с ним). */
+        function icoButton(box, text, icon, act) {
+            var w = div('bs-sh__ib', box), b = button(w, '', icon, 'bs-sh__btn--ic', act);
+            b.bsLabel = div('bs-sh__ibl', w, text);
+            return b;
+        }
+        /** «В список» (закладка Lampa 'book') у карточки афиши: значок ＋ / ✓ и подпись «В список» / «В списке». */
+        function bookOn() { var c = h.bill && h.bill.card, on = false; try { on = !!c && !!Lampa.Favorite.check(c).book; } catch (e) {} return on; }
+        function bookSync() {
+            var b = h.btnBook;
+            if (!b || h.dead) return;
+            var on = bookOn();
+            if (b.bsOn === on) return;
+            b.bsOn = on;
+            b.innerHTML = ICONS[on ? 'check' : 'plus'];
+            b.bsLabel.textContent = on ? 'В списке' : 'В список';
+            $(b).toggleClass('bs-sh__btn--on', on);
+        }
+        function bookToggle() {
+            var c = h.bill && h.bill.card;
+            if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return;
+            Lampa.Favorite.toggle('book', c);
+            bookSync();
+        }
         function button(box, text, icon, cls, act) {
             var b = div('bs-sh__btn selector ' + cls, box);
             b.innerHTML = ICONS[icon];
@@ -356,6 +393,7 @@
                 if (h.dead || h.bill) return;
                 for (var i = 0; i < r.length; i++) if (r[i] && r[i].backdrop_path) { h.bill = about(r[i]); break; }
                 if (!h.bill) return;
+                bookSync();
                 // главная открылась раньше афиши (стиль сменили в настройках, медленная сеть) — фокус ушёл в ряды; человек не
                 // двигался — на афишу, как при обычном старте
                 if (h.waitBill) { h.waitBill = false; if (untouched() && toBill()) return; }
@@ -430,6 +468,7 @@
         function paint(a, instant) {
             if (h.dead || !h.panel) return;
             h.data = a;
+            if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
             if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
             setTitle(a, logoKnown(a.card));
             var r = a.rank;
