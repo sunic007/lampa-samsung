@@ -147,6 +147,11 @@
             '.bs-sh__logo--img .bs-sh__name{opacity:0}',
             '.bs-sh__logo--now .bs-sh__logoimg,.bs-sh__logo--now .bs-sh__name,body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sh__name{' + tr('transition', 'none') + '}',
             '.bs-sh--rows .bs-sh__logo .bs-sh__name{font-size:3.6em}',
+            // логотип-картинка — и название текстом под ним, одной строкой (владелец 2026-12-04); высота блока та же: логотип поднят над строкой
+            '.bs-sh__logo--img .bs-sh__logoimg{bottom:1.9em;max-height:-webkit-calc(100% - 1.9em);max-height:calc(100% - 1.9em)}',
+            '.bs-sh__logo--img .bs-sh__name,.bs-sh--rows .bs-sh__logo--img .bs-sh__name{opacity:1;font-size:1.35em;font-weight:700;line-height:1.2;color:' + SCR + ';-webkit-line-clamp:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:24em}',
+            '.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg{bottom:2.7em;max-height:-webkit-calc(100% - 2.7em);max-height:calc(100% - 2.7em)}',
+            '.bs-sh--rows .bs-sh__logo--img .bs-sh__name{font-size:1.95em;max-width:18em}',
             '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.25em}',
             '.bs-sh__top{display:inline-block;border:.08em solid ' + FOG + ';color:' + SCR + ';font-size:.9em;font-weight:800;line-height:1;padding:.2em .3em;margin-right:.6em;text-align:center;border-radius:.2em}',
             // design2: строка сведений без точек и капса — отступами; рейтинг — светлым и жирным, остальное — «туман»

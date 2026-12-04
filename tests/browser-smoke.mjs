@@ -1029,6 +1029,63 @@ if (process.argv.includes('--card-focus-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+// «Стрим», афиша главной: у фильма с логотипом-картинкой под логотипом есть и название текстом (владелец 2026-12-04:
+// «название как логотип — нужно ещё отдельно письменное название»). Текст виден, равен названию карточки, не мельче
+// 28 px при 1920 (19 px при 1280), не наезжает на логотип; высота блока названия та же, что без логотипа (ничего не прыгает). --hero-title-only
+async function streamHeroTitle(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» афиша: название под логотипом ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamHeroTitle_' + width] = [];
+    try {
+        await page.addInitScript(css => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream'); } catch (e) {}
+            document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        const look = () => page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), lg = a && a.querySelector('.bs-sh__logo');
+            if (!lg) return null;
+            const nm = lg.querySelector('.bs-sh__name'), im = lg.querySelector('.bs-sh__logoimg'), cs = getComputedStyle(nm), r = nm.getBoundingClientRect();
+            const ir = im && im.parentNode ? im.getBoundingClientRect() : null, lr = lg.getBoundingClientRect();
+            const sc = lr.height / (lg.offsetHeight || 1);
+            return { title: lg.getAttribute('data-title') || '', img: lg.classList.contains('bs-sh__logo--img') && !!ir && +getComputedStyle(im).opacity > 0.9,
+                text: (nm.textContent || '').trim(), op: +cs.opacity, vis: cs.visibility, px: Math.round(parseFloat(cs.fontSize) * sc * 10) / 10,
+                h: Math.round(lr.height), overlap: ir ? Math.max(0, Math.min(ir.bottom, r.bottom) - Math.max(ir.top, r.top)) : 0, w: Math.round(r.width) };
+        });
+        let withImg = 0, noImg = [], imgH = [];
+        for (let row = 0; row <= 4 && withImg < 4; row++) {
+            if (row) await page.keyboard.press('ArrowDown');
+            for (let i = 0; i < (row ? 5 : 1) && withImg < 4; i++) {
+                if (i) await page.keyboard.press('ArrowRight');
+                await page.waitForTimeout(1600);
+                const m = await look();
+                if (!m) continue;
+                rep.push(m);
+                if (!m.img) { if (row) noImg.push(m.h); continue; }
+                withImg++; if (row) imgH.push(m.h);                         // высоту сравниваем в рядах (на афише сверху блок крупнее — так задумано)
+                const who = name + ' «' + m.title + '»: ';
+                if (m.text !== m.title) fail(who + 'под логотипом нет названия текстом («' + m.text + '»)');
+                if (m.op < 0.99 || m.vis !== 'visible' || m.w < 20) fail(who + 'название текстом скрыто (opacity ' + m.op + ', ' + m.vis + ', ширина ' + m.w + ')');
+                if (m.px < minPx) fail(who + 'название текстом ' + m.px + ' px (нужно ≥ ' + minPx + ')');
+                if (m.overlap > 1) fail(who + 'название текстом наезжает на логотип на ' + m.overlap + ' px');
+                if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'herotitle-' + width + '-' + row + '-' + i + '.png') });
+            }
+        }
+        if (!withImg) report.warnings.push(name + ': ни у одной карточки логотип не загрузился — не проверено');
+        const hs = noImg.concat(imgH).filter((v, i, a) => a.indexOf(v) === i);
+        if (hs.length > 1 && Math.max.apply(null, hs) - Math.min.apply(null, hs) > 2) fail(name + ': высота блока названия прыгает (' + hs.join(', ') + ' px)');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--hero-title-only')) {
+    for (const w of [1920, 1280]) { try { await streamHeroTitle(w); } catch (e) { fail('«Стрим» афиша: название ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 // «Стрим»: проверка тестировщика 2026-12-02 (21 замечание) — то, что видит человек с пультом. Новый человек, тема
 // увеличивает карточку (PLUGIN_SCALE), «Стрим» виден по bs_beta. Контраст текста — по снимку экрана (фон без текста).
 function decodePng(buf) {
