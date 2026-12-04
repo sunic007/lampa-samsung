@@ -100,11 +100,11 @@ var BSTurk = (function () {
         if (n.page >= n.pages && n.phase < phases(y)) { n.phase = 2; n.page = 0; n.pages = 1; }
         return n;
     }
-    /** Год на плитке фазы 2: «2006–2026» (премьера – год фильтра), чтобы совпадал с «Год: 2026»; десятилетие — «1998–2000-е». */
+    /** Год на плитке фазы 2: «2006–2026» (премьера – год фильтра), чтобы совпадал с «Год: 2026»; десятилетие — «с 1998» (года конца в ответе discover нет). */
     function span(first, y) {
         var r = yearRange(y);
         if (!first || !r[0] || first >= r[0].slice(0, 4)) return first;
-        return first + '\u2013' + (/^\d{4}$/.test(String(y)) ? String(y) : yearName(y));
+        return /^\d{4}$/.test(String(y)) ? first + '\u2013' + String(y) : '\u0441 ' + first;
     }
     function yearName(y) { y = String(y || ''); return y === '2000s' ? '2000-е' : y === 'old' ? '1990-е и раньше' : /^\d{4}$/.test(y) ? y : ''; }
     function genreName(g) { for (var i = 0; i < GENRES.length; i++) if (GENRES[i][0] === +g) return GENRES[i][1]; return ''; }
