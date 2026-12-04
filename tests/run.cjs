@@ -6717,11 +6717,11 @@ async function serviceTests() {
                 const btn = ruleS('.bs-sh__btn'), tab = ruleS('.bs-tab'), on = ruleS('.bs-tab--on'), add = ruleS('.bs-tab--add');
                 const edge = /box-shadow:inset 0 0 0 \.(0[6-9]|1)em rgba\(243,245,250,\.(3[5-9]|[4-6]\d?)\)/;
                 t('сервисы: кнопки афиши без фокуса — сплошной «вечер» и светлая кромка (видны на любом кадре)', /background:#26345A[;}]/.test(btn) && edge.test(btn));
-                t('сервисы: вкладки без фокуса — сплошная плашка «вечер» с кромкой, подпись «туман»', /background:#26345A[;}]/.test(tab) && edge.test(tab) && /color:#A9B3CB/.test(tab) && /background:#17213D[;}]/.test(add));
+                t('сервисы: вкладки без фокуса — прозрачные с кромкой, подпись белая (владелец 2026-12-04)', /background:transparent[;}]/.test(tab) && edge.test(tab) && /color:#F3F5FA/.test(tab) && !/background:/.test(add));
                 const onBg = (/background:(#[0-9A-F]{6})/.exec(on) || [])[1] || '#000000';
-                t('сервисы: выбранная вкладка без фокуса — отличается и от прочих, и от фокуса: светлее плашка, белый жирный текст, черта снизу; в фокусе — белая заливка',
-                    onBg !== '#26345A' && cr(onBg, '#26345A') >= 1.7 && cr('#F3F5FA', onBg) >= 4.5 && /color:#F3F5FA/.test(on) && /font-weight:800/.test(on) &&
-                    /\n\.bs-tab--on:after\{content:"";position:absolute;[^}]*height:\.1[0-9]*em;[^}]*background:#F3F5FA/.test(cssS) && /\n\.bs-tab\.focus:after\{opacity:0\}/.test(cssS) &&
+                t('сервисы: выбранная вкладка без фокуса — закрашена (прочие прозрачные), белый жирный текст, без черты снизу (владелец 2026-12-04); в фокусе — белая заливка',
+                    onBg !== '#26345A' && cr('#F3F5FA', onBg) >= 4.5 && /color:#F3F5FA/.test(on) && /font-weight:800/.test(on) &&
+                    !/\n\.bs-tab--on:after\{/.test(cssS) &&
                     !/\.bs-tab--sub\.bs-tab--on\{background:rgba/.test(cssS));
                 const V = z.M._svc, all = V.list.concat(V.colls), pills = all.map(v => [v.id, z.M._svcPill(v)]);
                 t('сервисы: плашка сервиса в афише — цвет плитки сервиса, белый текст читается (контраст ≥ 4.5 у всех ' + all.length + ')',

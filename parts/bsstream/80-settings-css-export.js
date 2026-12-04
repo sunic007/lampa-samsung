@@ -243,14 +243,12 @@
             '.bs-tabs__row,.bs-tabs__sub{white-space:nowrap}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
-            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 1.1em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + FOG + ';background:' + EVE + ';' + EDGE + '}',
+            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 1.1em 0 0;padding:.3em .9em;border-radius:' + PILL + ';font-size:1.32em;font-weight:600;line-height:1.25;color:' + SCR + ';background:transparent;' + EDGE + '}',
             '.bs-tab:first-child{' + tr('transform-origin', '0 50%') + '}',
-            // выбранная вкладка без фокуса («Prime Video», «Сериалы») — не как прочие и не как фокус: плашка светлее, белый жирный
-            // текст и белая черта снизу; в фокусе — белая заливка (focusFill), черта не нужна
+            // владелец 2026-12-04: вкладки прозрачные (только кромка), выбранная — закрашена, без черты снизу; в фокусе — белая
+            // заливка (focusFill)
             '.bs-tab--on{color:' + SCR + ';font-weight:800;background:' + SEL + '}',
-            '.bs-tab--on:after{content:"";position:absolute;left:.9em;right:.9em;bottom:.14em;height:.11em;border-radius:.06em;background:' + SCR + '}',
-            '.bs-tab.focus:after{opacity:0}',
-            '.bs-tab--add{background:' + DUSK + ';color:' + BTX + '}',
+            '.bs-tab--add{color:' + BTX + '}',
             '.bs-tab.focus{color:' + NIGHT + '}',
             '.bs-tabs__sub{margin-top:.75em}',
             '.bs-tab--sub{margin:0 1.1em 0 0}',

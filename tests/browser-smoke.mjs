@@ -1144,7 +1144,7 @@ async function streamSvcTabs(width) {
             m.tabs.forEach(x => {
                 if (x.edge < 3) fail(name + ': ' + label + ' — вкладка «' + x.t + '»' + (x.on ? ' (выбрана)' : '') + ': край плашки ' + x.edge + ' : 1 к кадру ' + x.where + ' (мин 3)');
                 if (x.px < minPx) fail(name + ': ' + label + ' — вкладка «' + x.t + '» ' + x.px + ' px (мин ' + minPx + ')');
-                if (x.on && x.line < 0.6) fail(name + ': ' + label + ' — у выбранной вкладки «' + x.t + '» нет светлой черты снизу (яркость ' + x.line + ')');
+                if (x.on && x.line >= 0.6) fail(name + ': ' + label + ' — у выбранной вкладки «' + x.t + '» снова черта снизу (владелец 2026-12-04: убрать, яркость ' + x.line + ')');
             });
             m.btns.forEach(x => { if (x.edge < 3) fail(name + ': ' + label + ' — кнопка «' + x.t + '» без фокуса: край ' + x.edge + ' : 1 к кадру ' + x.where + ' (мин 3)'); });
             if (!m.btns.length) fail(name + ': ' + label + ' — нет кнопки афиши без фокуса («Подробнее»)');
