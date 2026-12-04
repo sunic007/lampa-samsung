@@ -7498,6 +7498,59 @@ async function serviceTests() {
             M._ssAdd(o, [{ type: 'movie', results: [{ id: 1, title: 'Дом', original_title: 'Home', release_date: '2015-03-20' }, { id: 2, title: 'Дом', original_title: 'Home', release_date: '2015-11-02' }] }], 'TMDB', { title: 'TMDB' });
             t('тестер 2.4.22 №11: два фильма TMDB с одним названием и годом, но разной датой — оба остаются', o.list.length === 2);
         }
+        // тестер 2.4.23 B: порядок ответов TMDB / CUB / KP не важен — все 6 порядков дают одну плитку
+        // (было: TMDB→KP→CUB и KP→TMDB→CUB — две, карточка CUB совпадала и с TMDB (дата), и с KP (id Кинопоиска))
+        {
+            const perms = a => a.length < 2 ? [a] : a.flatMap((x, i) => perms(a.filter((_, j) => j !== i)).map(p => [x].concat(p)));
+            const R1 = {
+                TMDB: () => [[{ type: 'tv', results: [{ id: 96185, name: 'Ilgais ceļš kāpās', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, poster_path: '/a.jpg', source: 'tmdb' }] }], 'TMDB', { title: 'TMDB' }],
+                CUB: () => [[{ type: 'tv', results: [{ id: 285411, name: 'Долгая дорога в дюнах', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, poster_path: '/b.jpg', source: 'cub', imdb_id: 'tt0174599', kinopoisk_id: '95191' }] }], 'CUB', { title: 'CUB' }],
+                KP: () => [[{ type: 'tv', results: [{ id: 'KP_95191', name: 'Долгая дорога в дюнах', original_name: 'Долгая дорога в дюнах', first_air_date: '1980', poster_path: '/d.jpg', source: 'KP', kinopoisk_id: 95191 }] }], 'KP', { title: 'KP', onSelect() {} }]
+            };
+            const bad1 = [];
+            perms(['TMDB', 'CUB', 'KP']).forEach(p => {
+                const q = M._ssStore();
+                p.forEach(s => M._ssAdd.apply(null, [q].concat(R1[s]())));
+                if (q.list.length !== 1 || q.list[0].c.id !== 285411) bad1.push(p.join('→') + ' = ' + q.list.map(e => e.g + ':' + e.c.id).join(','));
+            });
+            t('тестер 2.4.23 B: «Долгая дорога в дюнах» TMDB/CUB/KP — в любом из 6 порядков одна плитка (CUB, с русским названием)' + (bad1.length ? ' — ' + bad1.join('; ') : ''), bad1.length === 0);
+            // ответы как есть 2026-12-05 («дюна»): TMDB — фильм 285411 и сериал 96185; CUB отдаёт фильм 285411 в ряду 'tv'
+            // (у карточки только поля фильма: title, release_date) — тестер видел две «Долгая дорога в дюнах 1982», tv и movie
+            const R2 = {
+                TMDB: () => [[{ type: 'movie', results: [{ id: 285411, title: 'Долгая дорога в дюнах', original_title: 'Ilgais ceļš kāpās', release_date: '1982-06-02', popularity: 2, source: 'tmdb', original_language: 'lv' }] },
+                    { type: 'tv', results: [{ id: 96185, name: 'Ilgais ceļš kāpās', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, source: 'tmdb', original_language: 'lv' }] }], 'TMDB', { title: 'TMDB' }],
+                CUB: () => [[{ type: 'tv', results: [{ id: 285411, title: 'Долгая дорога в дюнах', original_title: 'Ilgais ceļš kāpās', release_date: '1982-06-02', source: 'cub', imdb_id: 'tt0174599', kinopoisk_id: '95191', original_language: 'lv' }] }], 'CUB', { title: 'CUB' }],
+                KP: () => [[{ type: 'tv', results: [{ id: 'KP_95191', title: 'Долгая дорога в дюнах', name: 'Долгая дорога в дюнах', original_title: 'Долгая дорога в дюнах', original_name: 'Долгая дорога в дюнах', first_air_date: '1980', source: 'KP', kinopoisk_id: 95191, imdb_id: '' }] }], 'KP', { title: 'KP', onSelect() {} }]
+            };
+            const bad2 = [];
+            perms(['TMDB', 'CUB', 'KP']).forEach(p => {
+                const q = M._ssStore();
+                p.forEach(s => M._ssAdd.apply(null, [q].concat(R2[s]())));
+                const ru = q.list.filter(e => /Долгая/.test(e.c.title || e.c.name));
+                if (ru.length !== 1 || ru[0].k !== 'movie' || ru[0].c.id !== 285411 || ru[0].g !== 'tmdb') bad2.push(p.join('→') + ' = ' + q.list.map(e => e.g + ':' + e.k + ':' + e.c.id).join(','));
+            });
+            t('тестер 2.4.23 C: «Долгая дорога в дюнах 1982» (TMDB-фильм, CUB-фильм в ряду tv, KP) — одна плитка-фильм в любом порядке' + (bad2.length ? ' — ' + bad2.join('; ') : ''), bad2.length === 0);
+            const k2 = M._ssStore();
+            M._ssAdd(k2, [{ type: 'tv', results: [{ id: 7, title: 'Фильм', release_date: '2001-01-01' }, { id: 8, name: 'Сериал', first_air_date: '2002-01-01' }, { id: 9, title: 'Оба поля', name: 'Оба поля', release_date: '2003-01-01' }] },
+                { type: 'movie', results: [{ id: 10, name: 'Сериал в ряду фильмов', first_air_date: '2004-01-01' }] }], 'CUB', { title: 'CUB' });
+            const kk = {}; k2.list.forEach(e => { kk[e.c.id] = e.k; });
+            t('тестер 2.4.23 C: тип карточки — по её полям, если ряд им противоречит (только поля фильма в ряду tv → фильм), иначе по ряду',
+                kk[7] === 'movie' && kk[8] === 'tv' && kk[9] === 'tv' && kk[10] === 'tv');
+            // разные сущности не сливаются: фильм и сериал с одним названием и датой, без общего id
+            const k3 = M._ssStore();
+            M._ssAdd(k3, [{ type: 'movie', results: [{ id: 11, title: 'Шерлок', original_title: 'Sherlock', release_date: '2010-07-25' }] }, { type: 'tv', results: [{ id: 12, name: 'Шерлок', original_name: 'Sherlock', first_air_date: '2010-07-25' }] }], 'TMDB', { title: 'TMDB' });
+            t('тестер 2.4.23 C: фильм и сериал TMDB с одним названием и датой, без общего id Кинопоиска/IMDb — оба остаются', k3.list.length === 2);
+            // слияние трёх: победитель — на месте первой из слитых, остальные убраны, ключи убранных ведут к победителю
+            const m4 = M._ssStore();
+            M._ssAdd(m4, [{ type: 'movie', results: [{ id: 'KP_1', title: 'Альфа', release_date: '2000', source: 'KP', kinopoisk_id: 1 }, { id: 'KP_2', title: 'Бета', release_date: '2001', source: 'KP', kinopoisk_id: 2 }] }], 'KP', { title: 'KP', onSelect() {} });
+            M._ssAdd(m4, [{ type: 'movie', results: [{ id: 'X1', title: 'Alpha', release_date: '2000-05-05', imdb_id: 'tt1' }] }], 'AI', { title: 'AI', onSelect() {} });
+            const was4 = m4.list[0];
+            M._ssAdd(m4, [{ type: 'movie', results: [{ id: 500, title: 'Альфа', original_title: 'Alpha', release_date: '2000-05-05', imdb_id: 'tt1', kinopoisk_id: 1 }] }], 'CUB', { title: 'CUB' });
+            t('тестер 2.4.23 B: карточка CUB совпала с двумя чужими (KP по id Кинопоиска, AI по IMDb) — одна плитка на месте первой, prev — прежняя',
+                m4.list.map(e => e.c.id).join() === '500,KP_2' && m4.list[0].prev === was4);
+            M._ssAdd(m4, [{ type: 'movie', results: [{ id: 'X9', title: 'Alpha', release_date: '2000-02-02' }] }], 'AI', { title: 'AI', onSelect() {} });
+            t('тестер 2.4.23 B: после слияния ключи убранных ведут к победителю (повтор по названию от AI — не новая плитка)', m4.list.length === 2);
+        }
         const nothing = M._ssStore(); M._ssAdd(nothing, [], 'Пустой');
         t('поиск/слияние: источник без результатов — не в строке «ответили»', nothing.answered.length === 0);
         // вкладки

@@ -298,7 +298,7 @@
             // источник, выбранный для прежнего запроса, этому не ответил — «Везде» («ленивый» не спрошен — ждёт ОК)
             if (ts && st.wait <= 0 && st.answered.indexOf(ts) < 0 && !st.lazy.some(function (s) { return String(s.title || '') === ts; })) { tab = 'all'; object.bs_tab = tab; tabMark(); fresh = true; }
             var list = ssFilter(st.list, tab).slice(0, SS_MAX), same = !fresh && list.length >= shown.length, swap = [];
-            for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) { if (list[i].prev === shown[i]) swap.push(i); else same = false; }
+            for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) { if (ssWas(list[i], shown[i])) swap.push(i); else same = false; }
             if (same) tiles(list.slice(shown.length), true, list, swap.length ? swapTiles(swap, list) : null);
             else if (fresh || list.length || st.wait <= 0) tiles(list, false);     // пока ищем и пусто — прежние плитки не убираем
             counts();

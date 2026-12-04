@@ -4453,6 +4453,9 @@ var BSStream = (function () {
     function ssKind(c, rowType) {
         if (!c || !c.id || !(c.title || c.name) || (c.params && c.params.createInstance)) return '';
         if (rowType === 'person' || (c.known_for_department && !c.release_date && !c.first_air_date && !c.poster_path) || (c.gender !== undefined && c.profile_path !== undefined && !c.poster_path)) return '';
+        // ряд против полей карточки: CUB отдаёт фильм (только title/release_date) в ряду 'tv' — тестер 2.4.23 C; верим полям
+        if (rowType === 'tv' && c.title && c.release_date && !isTv(c)) return 'movie';
+        if (rowType === 'movie' && !c.title && !c.original_title && !c.release_date && isTv(c)) return 'tv';
         if (rowType === 'movie' || rowType === 'tv') return rowType;
         return isTv(c) ? 'tv' : 'movie';
     }
@@ -4482,6 +4485,12 @@ var BSStream = (function () {
     function ssRu(c) { return /[а-яё]/i.test(String(c.title || c.name || '')); }
     function ssStore(q) { return { q: q || '', list: [], ids: {}, names: {}, answered: [], wait: 0, lazy: [], asked: [], stops: [] }; }
     function srcTmdb(src) { return !src || !!src.bsRaw || /^(tmdb|cub)$/i.test(String(src.title || '')); }
+    /** Запись, которая теперь показывает эту карточку (после слияния повторов — победитель, by). */
+    function ssLive(x) { for (var i = 0; x && x.by && i < 20; i++) x = x.by; return x || null; }
+    /** Кто остаётся из повторов: карточка TMDB/CUB (0) раньше чужой (2), с русским названием (0) раньше без него (1). */
+    function ssRank(x) { return (x.g === 'tmdb' ? 0 : 2) + (ssRu(x.c) ? 0 : 1); }
+    /** Запись e встала на место o (сама или цепочкой замен до отрисовки) — плитку можно заменить на месте. */
+    function ssWas(e, o) { for (var i = 0, p = e && e.prev; p && i < 20; i++, p = p.prev) if (p === o) return true; return false; }
     function ssKey(e) { return e ? e.g + ':' + e.k + ':' + e.c.id : ''; }
     function ssAdd(st, rows, title, src) {
         var batch = [], n = 0;
@@ -4496,38 +4505,44 @@ var BSStream = (function () {
         var sup = srcTmdb(src) ? 'tmdb' : 'x', own = function (c) { return c.source && c.source !== 'tmdb' && c.source !== 'cub'; };
         batch.forEach(function (e) {
             var c = e.c, g = sup === 'tmdb' ? 'tmdb' : own(c) ? String(c.source) : 'x:' + String(title || (src && src.title) || '');
-            var id = g + ':' + e.k + ':' + c.id, y = ssYear(c), names = [], h = null, same = null, d = ssDate(c), i, x, en;
-            if (st.ids[id]) return;
+            var id = g + ':' + e.k + ':' + c.id, y = ssYear(c), names = [], d = ssDate(c), dup = [], i, x, en, win, at, was;
             if (y) [c.title || c.name, c.original_title || c.original_name].forEach(function (t) { t = ssNorm(t); if (t) names.push(e.k + ':' + t + ':' + y); });
             names = names.concat(ssExt(c));
+            x = ssLive(st.ids[id]);                                        // тот же источник, тип и id — та же карточка
+            if (x) dup.push(x);
             for (i = 0; i < names.length; i++) {
-                x = st.names[names[i]];
-                if (!x) continue;
+                x = ssLive(st.names[names[i]]);
+                if (!x || dup.indexOf(x) >= 0) continue;
                 // тот же источник, другой id: повтор, если общий id Кинопоиска / IMDb или то же название и та же дата (до дня)
-                if (x.g === g) { if (!same && (names[i].charAt(0) === '#' || (d && d === ssDate(x.c)))) same = x; continue; }
-                if (g !== 'tmdb' || x.g === 'tmdb' || x.prev || (h && h !== x)) return;    // занято другим — повтор
-                h = x;                                                                     // карточка TMDB — на место чужой
+                if (x.g === g && names[i].charAt(0) !== '#' && !(d && d === ssDate(x.c))) continue;
+                dup.push(x);
             }
-            if (same) {
-                st.ids[id] = 1;
-                if (!ssRu(c) || ssRu(same.c)) return;                // повтор; встаёт на место прежней, только если у той нет русского названия
-                h = same;
-            }
-            st.ids[id] = 1;
             en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row, t: String(title || (src && src.title) || '') };
-            if (h) {
-                i = st.list.indexOf(h);
-                if (i < 0) return;
-                en.prev = h === same ? h.prev : h;
-                st.list[i] = en;
-                for (x in st.names) if (st.names.hasOwnProperty(x) && st.names[x] === h) st.names[x] = en;
+            if (!dup.length) {
+                st.ids[id] = en;
                 names.forEach(function (k) { if (!st.names[k]) st.names[k] = en; });
+                if (st.list.length >= SS_KEEP) return;
+                st.list.push(en);
                 n++;
                 return;
             }
-            names.forEach(function (k) { if (!st.names[k]) st.names[k] = en; });
-            if (st.list.length >= SS_KEEP) return;
-            st.list.push(en);
+            // повтор (тестер 2.4.23 B): все совпавшие и новая — одна плитка, в любом порядке ответов. Остаётся карточка TMDB/CUB
+            // (полная карточка Lampa), из них — с русским названием, иначе прежняя; встаёт на место первой из совпавших,
+            // остальные убираются, их ключи ведут к ней (by). Та же карточка (st.ids) новой не уступает.
+            at = -1;
+            dup.forEach(function (o) { var j = st.list.indexOf(o); if (j >= 0 && (at < 0 || j < at)) at = j; });
+            dup.sort(function (a, b) { var p = st.list.indexOf(a), q = st.list.indexOf(b); return (p < 0 ? 1e9 : p) - (q < 0 ? 1e9 : q); });
+            win = dup[0];
+            dup.forEach(function (o) { if (ssRank(o) < ssRank(win)) win = o; });
+            if (!st.ids[id] && ssRank(en) < ssRank(win)) { win = en; dup.push(en); }
+            st.ids[id] = win;
+            names.forEach(function (k) { if (!st.names[k]) st.names[k] = win; });
+            dup.forEach(function (o) { if (o !== win) o.by = win; });
+            if (at < 0) return;                                            // совпало только с тем, что за пределом списка
+            was = st.list[at];
+            if (was === win && dup.length === 1) return;                   // просто повтор — список не меняется
+            for (i = st.list.length - 1; i > at; i--) if (dup.indexOf(st.list[i]) >= 0) st.list.splice(i, 1);
+            if (was !== win) { win.prev = was; st.list[at] = win; }
             n++;
         });
         if (n && title && st.answered.indexOf(title) < 0) st.answered.push(title);
@@ -4895,7 +4910,7 @@ var BSStream = (function () {
             // источник, выбранный для прежнего запроса, этому не ответил — «Везде» («ленивый» не спрошен — ждёт ОК)
             if (ts && st.wait <= 0 && st.answered.indexOf(ts) < 0 && !st.lazy.some(function (s) { return String(s.title || '') === ts; })) { tab = 'all'; object.bs_tab = tab; tabMark(); fresh = true; }
             var list = ssFilter(st.list, tab).slice(0, SS_MAX), same = !fresh && list.length >= shown.length, swap = [];
-            for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) { if (list[i].prev === shown[i]) swap.push(i); else same = false; }
+            for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) { if (ssWas(list[i], shown[i])) swap.push(i); else same = false; }
             if (same) tiles(list.slice(shown.length), true, list, swap.length ? swapTiles(swap, list) : null);
             else if (fresh || list.length || st.wait <= 0) tiles(list, false);     // пока ищем и пусто — прежние плитки не убираем
             counts();
