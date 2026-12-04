@@ -182,11 +182,16 @@
      * популярное», другие экраны и виды главной — как было. Меньше рядов — меньше узлов, картинок и памяти на слабом ТВ. */
     var DUP_URL = /^top\/(fire|hundred)\/|[?&]uhd=true(&|$)/;
     function dupRow(j) {
-        if (!j || typeof j !== 'object') return false;
+        if (!j || typeof j !== 'object' || j.bs_mark) return false;
         if (typeof j.url === 'string') return DUP_URL.test(j.url);
-        var tr = '';
+        var tr = '', ct = '';
         try { tr = Lampa.Lang.translate('title_trailers') + ' - ' + Lampa.Lang.translate('title_new'); } catch (e) {}
-        return !!tr && j.title === tr;
+        if (tr && j.title === tr) return true;
+        // «Продолжить просмотр» ядра (ряд continue_watch: сериалы из истории Lampa) — второй такой же ряд ниже нашего, одна
+        // карточка с обрезанной плашкой «5 - …» (тестер 2.4.22). Свой ряд есть — ряд ядра не нужен; своего нет — оставляем.
+        try { ct = Lampa.Lang.translate('title_continue'); } catch (e) {}
+        if (ct && ct !== 'title_continue' && j.title === ct) { try { return contCards().length > 0; } catch (e) { return false; } }
+        return false;
     }
     function homeMain() {
         var A = Lampa.Api;
@@ -432,8 +437,10 @@
         };
     }
     /** Плитка-название ряда (не карточка фильма): ОК — act. */
+    /* Плитка — не фильм и не сериал: только title (без name / first_air_date). С name её принимали за сериал чужие плагины
+     * (значок «следующая серия»: запрос TMDB tv/-1 на каждую плитку — ~15 ответов 404 при запуске, тестер 2.4.22). */
     function svcTileItem(id, name, act, bg) {
-        return { id: -1, bs_svc_tile: id, bs_tile_bg: bg || '', title: name, name: name, params: { style: { name: 'wide' }, emit: { onlyEnter: act, onlyLong: function () {} } } };
+        return { id: -1, bs_svc_tile: id, bs_tile_bg: bg || '', bs_tile_name: name, title: name, params: { style: { name: 'wide' }, emit: { onlyEnter: act, onlyLong: function () {} } } };
     }
     /** Ряд «Фильтры и поиск» вкладки «Турецкие сериалы»: экраны bsturk.js (сетка с фильтрами, весь раздел) и поиск «Стрима»
      *  на вкладке «Турецкие» (bs_tab: 'tr'). Нет bsturk.js — ряда нет. */

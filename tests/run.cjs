@@ -6181,6 +6181,26 @@ async function serviceTests() {
         t('«Новое и популярное» не трогаем', gn[0].length === 6 && gn[1].length === 1);
         A1.x.Y.apply('lampa');
         t('«Стрим» выключили — Lampa.Api.main снова ядра', A1.x.ctx.Lampa.Api.main === A1.main);
+        {   // тестер 2.4.22 (B4): второй ряд «Продолжить просмотр» (ряд ядра continue_watch) на главной «Стрима» — убираем, если свой есть
+            const LANG4 = { title_continue: 'Продолжить просмотр' }, own = { title: 'Продолжить просмотр', results: [{ id: 7 }], bs_mark: 'cont' };
+            const mk4 = cont => {
+                const main = function (params, ok) { ok([own, R('?sort=now_playing', 'Сейчас смотрят'), R(null, 'Продолжить просмотр'), R(null, 'Своя подборка')].filter(j => cont || j !== own)); return function (o2, e2) { e2(); }; };
+                const x = mkStream({ net, store: { bs_home_style: 'stream' }, cont: cont ? { _homeContinue: () => [{ id: 7, name: 'Сериал' }], _load: () => [] } : undefined,
+                    lampa: { Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {}, main }, Lang: { translate: k => LANG4[k] || k } } });
+                x.tick(); x.Y.start(); x.M.start();
+                let got = null; x.ctx.Lampa.Api.main({ component: 'main', source: 'cub', url: '' }, d => { got = d; }, () => {});
+                return got || [];
+            };
+            const w4 = mk4(true), n4 = mk4(false);
+            t('«Стрим», главная B4: ряд ядра «Продолжить просмотр» убран, свой (bs_mark cont) — на месте', w4.filter(j => j.title === 'Продолжить просмотр').length === 1 && w4.some(j => j === own) && w4.some(j => j.title === 'Своя подборка'));
+            t('«Стрим», главная B4: своего ряда нет (нечего продолжать у Sunic Apps) — ряд ядра остаётся', n4.filter(j => j.title === 'Продолжить просмотр').length === 1);
+            {   // тестер 2.4.22: ~15 запросов TMDB tv/-1 (404) при запуске — плитки «Ваши сервисы» выглядели сериалом (name) для чужих плагинов
+                const tiles = A1.x.M._svc.tiles().results.concat((A1.x.M._svc.turkTools() || { results: [] }).results);
+                t('плитки «Ваши сервисы»: не похожи на сериал (нет name, original_name, first_air_date, media_type) — плагины не просят у TMDB tv/-1',
+                    tiles.length > 1 && tiles.every(c => c.title && !c.name && !c.original_name && !c.first_air_date && !c.number_of_seasons && c.media_type !== 'tv' && c.type !== 'tv'));
+            }
+            t('«Стрим» B5: плашка ядра «card-watched» («Эп…» поверх кадра в фокусе) спрятана', /body\.bs-stream[^{}]*\.card-watched\{display:none/.test(A1.x.M._css()));
+        }
         const A2 = mkA('lampa'), g2 = A2.run({ component: 'main', source: 'cub', url: '' });
         t('«Как в Lampa» — главная ядра целиком (все ряды, и «Огонь!», и «Топ 100»)', A2.x.ctx.Lampa.Api.main === A2.main && g2[0].length === 6 && g2[1].length === 1);
     }
@@ -6541,10 +6561,11 @@ async function serviceTests() {
         link.rows.splice(2, 0, ['discuss', {}]);
         const rowsRef = link.rows;
         link.build(link.rows.slice(0, 3));
-        t('лёгкая карточка: ядро строит только «start» и «Эпизоды» (тот же массив рядов) — без «Подробно», отзывов, людей, рядов «Рекомендации»',
-            link.rows === rowsRef && link.rows.map(r => (Array.isArray(r) ? r[0] : r)).join() === 'start,episodes' && link.built.length === 2);
+        // тестер 2.4.22 (B3): и ряд ядра «Сезон N» (старый вид, белая плитка «Еще», открывал старые «Серии») — у «Стрима» свои «Все серии»
+        t('лёгкая карточка: ядро строит только «start» (тот же массив рядов) — без ряда «Сезон N» ядра, «Подробно», отзывов, людей, рядов «Рекомендации»',
+            link.rows === rowsRef && link.rows.map(r => (Array.isArray(r) ? r[0] : r)).join() === 'start' && link.built.length === 1);
         sl.M._onFull({ type: 'start', link }); link.build(link.rows.slice(0, 3));
-        t('лёгкая карточка: повторное событие — не оборачивает build дважды', link.built.length === 2);
+        t('лёгкая карточка: повторное событие — не оборачивает build дважды', link.built.length === 1);
         // «вниз» с последнего блока (у фильма ниже рядов нет) — на месте, а не прыжок на первую кнопку
         const mods = [], item = { use: m => mods.push(m), render: () => new El('div') };
         let downs = 0; const ctrl = { down: () => downs++ };
@@ -6552,7 +6573,30 @@ async function serviceTests() {
         sl.M._onFull({ type: 'build', name: 'start', item, link: fl });
         mods.forEach(m => m.onController && m.onController(ctrl)); ctrl.down();
         const d1 = downs; fl.items.push({}); fl.rows.push(['episodes', {}]); ctrl.down();
-        t('лёгкая карточка: «вниз» с последнего блока — на месте; есть «Эпизоды» ниже — как в ядре', d1 === 0 && downs === 1);
+        t('лёгкая карточка: «вниз» с последнего блока — на месте; есть ряд ниже — как в ядре', d1 === 0 && downs === 1);
+        {   // тестер 2.4.22 (B1): «Продолжить просмотр» → ОК на сериале → источник → Назад: ядро ставит фокус на свою спрятанную кнопку
+            const Rb = { focus: [] }; Rb.C = { add() {}, toggle() {}, enabled: () => ({ name: 'full_start' }), collectionSet() {}, collectionFocus: el => Rb.focus.push(el), collectionAppend() {}, listener: { follow() {}, remove() {} } };
+            const kb = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: Rb.C } }); kb.tick(); kb.Y.start(); kb.flush();
+            const fb = mkFull(kb), off = el => { el.className = el.className.replace(/(^| )focus( |$)/, ' ').trim(); };
+            kb.ctx.Lampa.Activity.active = () => ({ component: 'full', activity: { render: () => kb.$(fb.body) } });
+            kb.M._onFull({ type: 'complite', body: kb.$(fb.body), data: { movie: { id: 1396, name: 'Во все тяжкие', first_air_date: '2008-01-20', number_of_seasons: 5 } } });
+            const playB = fb.btns.querySelector('.bs-sf-play'), coreB = fb.btns.querySelector('.button--play'), epsB = fb.btns.querySelector('.bs-sf-eps');
+            fb.body.querySelectorAll('.focus').forEach(off);
+            coreB.className += ' focus'; coreB.offsetWidth = 0; playB.offsetWidth = 300; epsB.offsetWidth = 200;
+            let nb = Rb.focus.length; kb.M._onToggle({ name: 'full_start' });
+            t('карточка B1: вернулись на карточку, фокус ядра — на спрятанной кнопке: ставим на главную («Продолжить»)', Rb.focus.length === nb + 1 && Rb.focus.slice(-1)[0] === playB);
+            off(coreB); epsB.className += ' focus'; nb = Rb.focus.length; kb.M._onToggle({ name: 'full_start' });
+            t('карточка B1: фокус ядра на видимой кнопке — не трогаем', Rb.focus.length === nb);
+        }
+        {   // тестер 2.4.22 (B2): ряд CUB «Shots» на главной ломал афишу («Серия undefined», «Фильм», без кадра)
+            const shot = { id: 4420, screen: 'https://video.example/o/4420/s.jpg', season: 1, episode: 4, voice_name: 'Novamedia', card_id: '259909', card_title: 'Декстер: Воскрешение', card_year: '2025', card_type: 'tv',
+                card_poster: '/p.jpg', name: 'Серия undefined', img: 'https://video.example/o/4420/s.jpg', card: { id: '259909', type: 'tv', title: 'Декстер: Воскрешение', release_date: '2025', poster_path: '/p.jpg' } };
+            const ab = sl.M._about(shot) || {}, am = (ab.meta || []).map(x => x.t).join('|');
+            t('афиша B2: карточка «Shots» — название и тип её сериала, год, кадр шота, «1 сезон, 4 серия»', ab.title === 'Декстер: Воскрешение' && ab.tv === true && /2025/.test(am) && /Сериал/.test(am) && !/Фильм/.test(am) &&
+                ab.img === shot.screen && /1 сезон, 4 серия/.test(ab.label || '') && !!ab.card && ab.card.id === '259909' && ab.card.name === 'Декстер: Воскрешение');
+            const abm = sl.M._about(Object.assign({}, shot, { card_type: 'movie', season: 0, episode: 0 })) || {};
+            t('афиша B2: «Shots» фильма — «Фильм», без подписи серии', abm.tv === false && (abm.meta || []).some(x => x.t === 'Фильм') && !/сезон/.test(abm.label || '') && abm.card.title === 'Декстер: Воскрешение');
+        }
         // первый экран и ⓘ
         const fm = mkFull(sl), crew = [{ name: 'Кристофер Нолан', job: 'Director' }, { name: 'Джонатан Нолан', job: 'Writer' }];
         const pers = { cast: [{ id: 1, name: 'Мэттью Макконахи', character: 'Купер', profile_path: '/mm.jpg' }, { id: 2, name: 'Энн Хэтэуэй', profile_path: '/ah.jpg' }], crew };

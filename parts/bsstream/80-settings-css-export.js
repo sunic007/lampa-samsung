@@ -286,6 +286,9 @@
             // подписи Lampa и плагинов на карточке — внутри кадра и не на рейтинге / названии: «TV» и «4K» вверху слева
             // (у сериала «4K» правее «TV»); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
             '.bs-sh .card__type{left:.4em;top:.45em}',
+            // плашка ядра «card-watched» (тёмный блок «Эп…» поверх кадра карточки в фокусе, в кадре 16:9 обрезан) — в «Стриме»
+            // не показываем: просмотр — полоса внизу кадра и строка афиши (тестер 2.4.22)
+            'body.bs-stream .card .card-watched{display:none!important}',
             '.bs-sh .card__quality{left:.4em;top:.45em;bottom:auto}',
             '.bs-sh .card--tv .card__quality{left:3em}',
             '.bs-sh .card__badge--next-episode{bottom:3.4em;left:.4em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em);box-sizing:border-box;white-space:nowrap;overflow:hidden}',

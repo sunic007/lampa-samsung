@@ -248,12 +248,23 @@
                 st.bsSim = null;
                 if (st.contains(t)) return Lampa.Controller.collectionFocus(t, st);
             }
-            if (!b) return;
-            cont.bsPressed = null;
-            if (b.parentNode === cont) Lampa.Controller.collectionFocus(b, cont);
-            else if (st && st.contains(b)) Lampa.Controller.collectionFocus(b, st);   // чип источника — под рядом кнопок
+            if (b) {
+                cont.bsPressed = null;
+                if (b.parentNode === cont) return Lampa.Controller.collectionFocus(b, cont);
+                if (st && st.contains(b)) return Lampa.Controller.collectionFocus(b, st);   // чип источника — под рядом кнопок
+            }
+            // Фокус ядра встал на спрятанную кнопку (тестер 2.4.22: «Продолжить просмотр» → ОК на сериале → экран источника →
+            // Назад: карточка открыта под источником, человек на ней ещё не был — ядро берёт свою первую кнопку «Источники»,
+            // а она в «Стриме» спрятана: фокуса не видно). Тогда — на главную кнопку карточки.
+            var f = st ? $(st).find('.selector.focus')[0] : null;
+            if (!st || !st.bsFull || (f && shown(f))) return;                  // bsFull — карточка уже оформлена (fullPage)
+            var main = null, pick = ['.bs-sf-play', '.full-start-new__buttons .bs-watch.selector', '.full-start-new__buttons .selector'], i, j, all;
+            for (i = 0; i < pick.length && !main; i++) { all = $(st).find(pick[i]); for (j = 0; j < all.length && !main; j++) if (shown(all[j])) main = all[j]; }
+            if (main) Lampa.Controller.collectionFocus(main, st);
         } catch (e) {}
     }
+    /** Элемент виден (занимает место на экране). */
+    function shown(el) { return !!el && !!(el.offsetWidth || el.offsetHeight); }
 
     /** Один шаг обработчика: упал — только журнал «BS stream <шаг>: …», остальные шаги и весь «Стрим» работают дальше
      *  (раньше любая ошибка выключала «Стрим» целиком до перезапуска, хотя главная уже была нарисована). */

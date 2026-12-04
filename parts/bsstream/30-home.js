@@ -52,7 +52,22 @@
     }
 
     /** Что показать о карточке: info bsstyle.js + рейтинг, логотип, место в топе, подпись «продолжить». */
+    /** Карточка ряда CUB «Shots» (отрывок: кадр, сезон и серия, озвучка; фильм — в card_*): у неё нет ни названия, ни
+     *  кадра фильма, ядро подписывает её «Серия undefined» — афиша показывала это и «Фильм» без кадра (тестер 2.4.22).
+     *  Показываем фильм / сериал отрывка: название, год, тип, кадр самого отрывка, у сериала — «N сезон, M серия». */
+    function shotAbout(el) {
+        if (!el || typeof el !== 'object' || !el.card_id || !el.card_title || typeof el.screen !== 'string') return null;
+        var tv = el.card_type === 'tv', year = String(el.card_year || '').slice(0, 4), meta = [], c = { id: el.card_id, source: 'tmdb', poster_path: el.card_poster || '' };
+        if (tv) { c.name = String(el.card_title); c.first_air_date = String(el.card_year || ''); }
+        else { c.title = String(el.card_title); c.release_date = String(el.card_year || ''); }
+        if (/^\d{4}$/.test(year)) meta.push({ t: year });
+        meta.push({ t: tv ? 'Сериал' : 'Фильм' });
+        var se = tv && +el.season > 0 && +el.episode > 0 ? seLabel(+el.season, +el.episode) : '';
+        return { title: String(el.card_title), descr: '', img: el.screen, card: c, tv: tv, rank: null, meta: meta, label: ['Отрывок', se, el.voice_name ? String(el.voice_name).slice(0, 40) : ''].filter(Boolean).join(' · ') };
+    }
     function about(el) {
+        var sh = shotAbout(el);
+        if (sh) return sh;
         var i = S2()._info(el);
         if (!i) return null;
         var d = i.card, r = S.ranks[kid(d)], meta = [];

@@ -556,12 +556,23 @@ var BSStream = (function () {
                 st.bsSim = null;
                 if (st.contains(t)) return Lampa.Controller.collectionFocus(t, st);
             }
-            if (!b) return;
-            cont.bsPressed = null;
-            if (b.parentNode === cont) Lampa.Controller.collectionFocus(b, cont);
-            else if (st && st.contains(b)) Lampa.Controller.collectionFocus(b, st);   // чип источника — под рядом кнопок
+            if (b) {
+                cont.bsPressed = null;
+                if (b.parentNode === cont) return Lampa.Controller.collectionFocus(b, cont);
+                if (st && st.contains(b)) return Lampa.Controller.collectionFocus(b, st);   // чип источника — под рядом кнопок
+            }
+            // Фокус ядра встал на спрятанную кнопку (тестер 2.4.22: «Продолжить просмотр» → ОК на сериале → экран источника →
+            // Назад: карточка открыта под источником, человек на ней ещё не был — ядро берёт свою первую кнопку «Источники»,
+            // а она в «Стриме» спрятана: фокуса не видно). Тогда — на главную кнопку карточки.
+            var f = st ? $(st).find('.selector.focus')[0] : null;
+            if (!st || !st.bsFull || (f && shown(f))) return;                  // bsFull — карточка уже оформлена (fullPage)
+            var main = null, pick = ['.bs-sf-play', '.full-start-new__buttons .bs-watch.selector', '.full-start-new__buttons .selector'], i, j, all;
+            for (i = 0; i < pick.length && !main; i++) { all = $(st).find(pick[i]); for (j = 0; j < all.length && !main; j++) if (shown(all[j])) main = all[j]; }
+            if (main) Lampa.Controller.collectionFocus(main, st);
         } catch (e) {}
     }
+    /** Элемент виден (занимает место на экране). */
+    function shown(el) { return !!el && !!(el.offsetWidth || el.offsetHeight); }
 
     /** Один шаг обработчика: упал — только журнал «BS stream <шаг>: …», остальные шаги и весь «Стрим» работают дальше
      *  (раньше любая ошибка выключала «Стрим» целиком до перезапуска, хотя главная уже была нарисована). */
@@ -871,11 +882,16 @@ var BSStream = (function () {
      * популярное», другие экраны и виды главной — как было. Меньше рядов — меньше узлов, картинок и памяти на слабом ТВ. */
     var DUP_URL = /^top\/(fire|hundred)\/|[?&]uhd=true(&|$)/;
     function dupRow(j) {
-        if (!j || typeof j !== 'object') return false;
+        if (!j || typeof j !== 'object' || j.bs_mark) return false;
         if (typeof j.url === 'string') return DUP_URL.test(j.url);
-        var tr = '';
+        var tr = '', ct = '';
         try { tr = Lampa.Lang.translate('title_trailers') + ' - ' + Lampa.Lang.translate('title_new'); } catch (e) {}
-        return !!tr && j.title === tr;
+        if (tr && j.title === tr) return true;
+        // «Продолжить просмотр» ядра (ряд continue_watch: сериалы из истории Lampa) — второй такой же ряд ниже нашего, одна
+        // карточка с обрезанной плашкой «5 - …» (тестер 2.4.22). Свой ряд есть — ряд ядра не нужен; своего нет — оставляем.
+        try { ct = Lampa.Lang.translate('title_continue'); } catch (e) {}
+        if (ct && ct !== 'title_continue' && j.title === ct) { try { return contCards().length > 0; } catch (e) { return false; } }
+        return false;
     }
     function homeMain() {
         var A = Lampa.Api;
@@ -1121,8 +1137,10 @@ var BSStream = (function () {
         };
     }
     /** Плитка-название ряда (не карточка фильма): ОК — act. */
+    /* Плитка — не фильм и не сериал: только title (без name / first_air_date). С name её принимали за сериал чужие плагины
+     * (значок «следующая серия»: запрос TMDB tv/-1 на каждую плитку — ~15 ответов 404 при запуске, тестер 2.4.22). */
     function svcTileItem(id, name, act, bg) {
-        return { id: -1, bs_svc_tile: id, bs_tile_bg: bg || '', title: name, name: name, params: { style: { name: 'wide' }, emit: { onlyEnter: act, onlyLong: function () {} } } };
+        return { id: -1, bs_svc_tile: id, bs_tile_bg: bg || '', bs_tile_name: name, title: name, params: { style: { name: 'wide' }, emit: { onlyEnter: act, onlyLong: function () {} } } };
     }
     /** Ряд «Фильтры и поиск» вкладки «Турецкие сериалы»: экраны bsturk.js (сетка с фильтрами, весь раздел) и поиск «Стрима»
      *  на вкладке «Турецкие» (bs_tab: 'tr'). Нет bsturk.js — ряда нет. */
@@ -1417,7 +1435,22 @@ var BSStream = (function () {
     }
 
     /** Что показать о карточке: info bsstyle.js + рейтинг, логотип, место в топе, подпись «продолжить». */
+    /** Карточка ряда CUB «Shots» (отрывок: кадр, сезон и серия, озвучка; фильм — в card_*): у неё нет ни названия, ни
+     *  кадра фильма, ядро подписывает её «Серия undefined» — афиша показывала это и «Фильм» без кадра (тестер 2.4.22).
+     *  Показываем фильм / сериал отрывка: название, год, тип, кадр самого отрывка, у сериала — «N сезон, M серия». */
+    function shotAbout(el) {
+        if (!el || typeof el !== 'object' || !el.card_id || !el.card_title || typeof el.screen !== 'string') return null;
+        var tv = el.card_type === 'tv', year = String(el.card_year || '').slice(0, 4), meta = [], c = { id: el.card_id, source: 'tmdb', poster_path: el.card_poster || '' };
+        if (tv) { c.name = String(el.card_title); c.first_air_date = String(el.card_year || ''); }
+        else { c.title = String(el.card_title); c.release_date = String(el.card_year || ''); }
+        if (/^\d{4}$/.test(year)) meta.push({ t: year });
+        meta.push({ t: tv ? 'Сериал' : 'Фильм' });
+        var se = tv && +el.season > 0 && +el.episode > 0 ? seLabel(+el.season, +el.episode) : '';
+        return { title: String(el.card_title), descr: '', img: el.screen, card: c, tv: tv, rank: null, meta: meta, label: ['Отрывок', se, el.voice_name ? String(el.voice_name).slice(0, 40) : ''].filter(Boolean).join(' · ') };
+    }
     function about(el) {
+        var sh = shotAbout(el);
+        if (sh) return sh;
         var i = S2()._info(el);
         if (!i) return null;
         var d = i.card, r = S.ranks[kid(d)], meta = [];
@@ -2597,9 +2630,11 @@ var BSStream = (function () {
      * «Рекомендации», «Похожие») на карточке не строятся: на событии 'full' start ядро ещё не собрало ряды — его build
      * видит только 'start' и 'episodes' (light). Данные уже пришли с карточкой (Api.full): окно ⓘ (Lampa.Modal, как у
      * ядра: пульт, колесо, касание, Назад) строит из них DOM и просит фото только когда его открыли; закрыли — DOM и
-     * картинки убраны. На карточке остаются кадр, название, строка сведений, 3 строки описания, кнопки, «Эпизоды»,
+     * картинки убраны. На карточке остаются кадр, название, строка сведений, 3 строки описания, кнопки,
      * один ряд «Похожее». Чужие ряды плагинов (не кнопки) на карточке спрятаны (plugRows). */
-    var KEEP_ROWS = { start: 1, episodes: 1 }, MORE_CAST = 18, MORE_REV = 8;
+    // 2.4.22 (тестер): ряд ядра «Сезон N» ('episodes': старый вид, белая плитка «Еще», последний сезон, «вверх» мимо
+    // «Похожего», открывал старые «Серии» ядра) тоже не строим — у «Стрима» свои «Все серии»
+    var KEEP_ROWS = { start: 1 }, MORE_CAST = 18, MORE_REV = 8;
     function light(link) {
         if (link.__bsLight || !fn(link, 'build')) return;
         link.__bsLight = 1;
@@ -4190,6 +4225,9 @@ var BSStream = (function () {
             // подписи Lampa и плагинов на карточке — внутри кадра и не на рейтинге / названии: «TV» и «4K» вверху слева
             // (у сериала «4K» правее «TV»); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
             '.bs-sh .card__type{left:.4em;top:.45em}',
+            // плашка ядра «card-watched» (тёмный блок «Эп…» поверх кадра карточки в фокусе, в кадре 16:9 обрезан) — в «Стриме»
+            // не показываем: просмотр — полоса внизу кадра и строка афиши (тестер 2.4.22)
+            'body.bs-stream .card .card-watched{display:none!important}',
             '.bs-sh .card__quality{left:.4em;top:.45em;bottom:auto}',
             '.bs-sh .card--tv .card__quality{left:3em}',
             '.bs-sh .card__badge--next-episode{bottom:3.4em;left:.4em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em);box-sizing:border-box;white-space:nowrap;overflow:hidden}',
