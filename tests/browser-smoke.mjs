@@ -1755,6 +1755,28 @@ async function streamQa2423(width) {
             }
             await home();
         }
+        // 2.4.23 D: подпись плитки поиска — год не обрезан на полуслове («201») и не вылезает за плитку; длинное — с многоточием
+        if (qaPart(24)) {
+            await page.evaluate(() => Lampa.Activity.push({ url: '', title: 'Поиск', component: 'bs_stream_search', bs_q: 'дюна', page: 1 }));
+            const got = await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-ss__tile').length >= 9, null, { timeout: 30000 }).then(() => true, () => false);
+            if (!got) report.warnings.push(name + ' D (2.4.23): поиск «дюна» не дал 9 плиток — не проверено');
+            else {
+                await page.waitForTimeout(6000);
+                const bad = rep.ssMeta = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-ss__tile')].map(t => {
+                    const n = t.querySelector('.bs-ss__name'), y = t.querySelector('.bs-ss__yr'), r = t.getBoundingClientRect(), nr = n.getBoundingClientRect(), yr = y && y.getBoundingClientRect();
+                    const yIn = !yr || yr.bottom <= nr.bottom + 1;            // год в видимых строках (иначе он за многоточием)
+                    const out = [];
+                    if (n.scrollWidth > n.clientWidth + 1) out.push('строка шире подписи на ' + (n.scrollWidth - n.clientWidth) + ' px (обрезана без многоточия)');
+                    if (yr && yIn && yr.right > r.right - 2) out.push('год за краем плитки на ' + Math.round(yr.right - r.right + 2) + ' px');
+                    if (yr && yIn && yr.right > nr.right + 1) out.push('год шире подписи на ' + Math.round(yr.right - nr.right) + ' px');
+                    if (yr && yIn && yr.height > 0 && y.getClientRects().length > 1) out.push('год разорван на две строки');
+                    return out.length ? n.textContent + ': ' + out.join(', ') : '';
+                }).filter(Boolean));
+                await shot('24-ss-meta');
+                if (bad.length) fail(name + ' D (2.4.23): подпись плиток поиска — ' + bad.join('; '));
+            }
+            await home();
+        }
     } finally {
         await bctx.close();
     }

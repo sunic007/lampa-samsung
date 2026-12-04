@@ -705,9 +705,10 @@
             '.bs-ss__grid>:nth-child(3n){margin-right:0}',
             // подпись на плитке — на плотном затемнении (контраст ≥ 4.5:1 и на светлом кадре: review-2.4.20, 5-frames-colour)
             '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:80%;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';' + grad('0deg', 'bottom', NA('.95') + ' 0%,' + NA('.85') + ' 45%,' + NA(0) + ' 100%') + '}',
-            '.bs-ss__name{position:absolute;left:.45em;right:.45em;bottom:.35em;z-index:1;font-weight:800;font-size:1.3em;line-height:1.15;' + clamp(2) + '}',
+            // длинное слово переносится, а не режется сбоку; не влезло в две строки — многоточие (тестер 2.4.23 D)
+            '.bs-ss__name{position:absolute;left:.45em;right:.45em;bottom:.35em;z-index:1;font-weight:800;font-size:1.3em;line-height:1.15;word-wrap:break-word;' + clamp(2) + '}',
             // год после названия: четыре «Дюны» в результатах без года не различить (тестер 2.4.22)
-            '.bs-ss__yr{margin-left:.4em;font-weight:600;color:' + FOG + '}',
+            '.bs-ss__yr{white-space:nowrap;font-weight:600;color:' + FOG + '}',
             // (рост и рамка плитки в фокусе — focusCard ниже)
             '.bs-ss__ai{float:left;position:relative;width:30.6%;margin:0 4.1% 3.4% 0;padding-bottom:17.2%;border-radius:' + CARD_R + ';background:' + EVE + ';box-sizing:border-box}',
             '.bs-ss__ai span{position:absolute;left:.5em;right:.5em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-weight:800;font-size:1.3em;line-height:1.15}',

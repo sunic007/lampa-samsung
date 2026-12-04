@@ -367,7 +367,8 @@
             t.setAttribute('data-kind', e.k);
             t.bsPic = /^https?:\/\//.test(p) ? p : p ? img(p, 'w300') : String(c.img || c.poster || '');
             var nm = div('bs-ss__name', t, c.title || c.name || ''), y = ssYear(c);
-            if (y) { var ys = document.createElement('span'); ys.className = 'bs-ss__yr'; ys.textContent = y; nm.appendChild(ys); }
+            // год — после пробела: иначе «Ходоровского2013» одно слово, не переносится и режется без многоточия (тестер 2.4.23 D)
+            if (y) { var ys = document.createElement('span'); ys.className = 'bs-ss__yr'; ys.textContent = y; nm.appendChild(document.createTextNode(' ')); nm.appendChild(ys); }
             $(t).on('hover:enter', function () { pick(e, t); }).on('hover:focus', function () { last = lastRes = fNow = t; reveal(t); });
             return t;
         }
