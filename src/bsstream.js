@@ -5243,7 +5243,8 @@ var BSStream = (function () {
             'body.bs-stream-lite .bs-sh__img.bs-on{' + tr('transition', 'opacity .16s') + '}',
             // тень слева под текстом — плотная (владелец 2026-12-04: «логотип сливается с фоном» — серый логотип «Кольца власти»
             // лежал на лицах кадра): «ночь» не слабее .9 до трети кадра (колонка текста), дальше — быстро в прозрачность
-            '.bs-sh__shade{position:absolute;z-index:2;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', NIGHT + ' 0%,' + NA('.95') + ' 18%,' + NA('.9') + ' 31%,' + NA('.5') + ' 46%,' + NA(0) + ' 66%') + '}',
+            // строка сведений шире колонки описания (до ~55 % экрана, тестер 2.4.22) — под её концом тень ещё плотная (.85 до 40 % кадра)
+            '.bs-sh__shade{position:absolute;z-index:2;top:0;right:0;width:76%;height:78%;' + grad('90deg', 'left', NIGHT + ' 0%,' + NA('.95') + ' 18%,' + NA('.9') + ' 31%,' + NA('.85') + ' 40%,' + NA('.5') + ' 52%,' + NA(0) + ' 70%') + '}',
             '.bs-sh__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;' + grad('0deg', 'bottom', NIGHT + ' 0%,' + NA('.6') + ' 45%,' + NA(0) + ' 100%') + '}',
             // тень сверху — под вкладками сервисов и «Сериалы · Фильмы»: плашки вкладок лежат на тёмном, какой бы ни был кадр
             '.bs-sh__shade:before{content:"";position:absolute;left:0;right:0;top:0;height:32%;' + grad('180deg', 'top', NA('.86') + ' 0%,' + NA('.8') + ' 56%,' + NA(0) + ' 100%') + '}',
@@ -5279,7 +5280,7 @@ var BSStream = (function () {
             '.bs-sh__meta .bs-sh__mname{display:none;font-weight:700;color:' + SCR + '}',
             // владелец 2026-12-04: название в строке выделено — светлая рамка-капсула; отступ внутри, чтобы рамка не липла к буквам на ТВ;
             // длинное название — с многоточием (целиком оно на логотипе), чтобы рейтинг, год и тип всегда были видны
-            '.bs-sh__logo--img~.bs-sh__meta .bs-sh__mname{display:inline-block;vertical-align:middle;max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:.14em .75em;line-height:1.2;border:.1em solid rgba(243,245,250,.6);border-radius:.55em;background:rgba(243,245,250,.1)}',
+            '.bs-sh__logo--img~.bs-sh__meta .bs-sh__mname{display:inline-block;vertical-align:middle;max-width:18em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:.14em .75em;line-height:1.2;border:.1em solid rgba(243,245,250,.6);border-radius:.55em;background:rgba(243,245,250,.1)}',
             // в рядах блок с логотипом уменьшен меньше, чем блок с названием текстом (.8 против .66): под логотипом теперь строка
             // названия, и сам логотип стал мелким — 68 px из 1080 (тестер 2.4.22); так он 93 px, строка под ним — 29 px
             '.bs-sh--rows .bs-sh__logo.bs-sh__logo--img{' + tr('transform', 'scale(.8)') + '}',
@@ -5288,7 +5289,9 @@ var BSStream = (function () {
             '.bs-sh__top{display:inline-block;border:.08em solid ' + FOG + ';color:' + SCR + ';font-size:1em;font-weight:800;line-height:1;padding:.2em .3em;margin-right:.6em;text-align:center;border-radius:.2em}',
             // design2: строка сведений без точек и капса — отступами; рейтинг — светлым и жирным, остальное — «туман»
             // одна строка: пункты без пробелов между собой не переносятся по одному, а с плашкой сервиса строка длиннее — хвост (жанр) уходит в «…»
-            '.bs-sh__meta{margin-top:.7em;color:' + FOG + ';font-size:1.25em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            // строка шире колонки описания (тестер 2.4.22: обрезалась у 48 % экрана, справа ~900 px пусто): 33.6em строки = 42em Lampa —
+            // кончается у ~55 % ширины экрана (1054 из 1920, 703 из 1280); многоточие — только в самом конце
+            '.bs-sh__meta{width:33.6em;margin-top:.7em;color:' + FOG + ';font-size:1.25em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-sh__meta span{margin-right:1em}',
             '.bs-sh__match{color:' + SCR + ';font-weight:700}',
             '.bs-sh__soon{color:' + A + ';font-weight:700}',
