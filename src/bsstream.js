@@ -1220,7 +1220,11 @@ var BSStream = (function () {
             'html ' + B + ' .noty.noty--visible{' + tr('transform', 'none') + '!important}',
             B + ' .bs-sh--svc .bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__descr{-webkit-line-clamp:2}',
             // (с плашкой «Топ 10» — описание в одну строку: иначе текст афиши встаёт под вкладки)
-            B + ' .bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:1}',
+            B + ' .bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--np .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:1}',
+            // «Моё», «Новое и популярное» (без афиши с кнопками): меню над текстом не уезжает, пока фокус в меню — панель выше на место
+            // меню (тестер 2.4.22: логотип уходил под меню и за верх экрана, −37 px при 1920, с «ТОП 10» и описанием в 2 строки);
+            // самый высокий набор (логотип, «ТОП 10», строка сведений, описание) кончается под меню
+            B + ' .bs-sh--np>.bs-sh__panel{height:21.2em}',
             B + ' .bs-sh--svc .bs-sh__tag{visibility:hidden}',
             /* пустое «Моё»: надпись по центру места под меню, внутри безопасной зоны, на чистом фоне (без афиши и прошлого экрана) */
             '.bs-sh--empty>.bs-sh__ground,.bs-sh--empty>.bs-sh__panel{display:none}',
