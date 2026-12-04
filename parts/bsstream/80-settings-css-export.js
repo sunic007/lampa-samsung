@@ -311,7 +311,8 @@
             '.bs-tab--sub{margin:0 .15em 0 0}',
             // плашка сервиса — в строке сведений (была цветной строкой над логотипом: синий «Prime Video» на синем кадре не
             // читался, а со значком «ТОП 10» строка наезжала на «Сериалы · Фильмы»); фон — цвет плитки сервиса, текст белый
-            '.bs-sh__svc{display:inline-block;vertical-align:baseline;padding:.08em .6em;border-radius:' + PILL + ';border:.07em solid transparent;color:' + SCR + ';font-weight:700;line-height:1.2;text-shadow:none}',
+            // высота и ось — как у рамки названия рядом (тестер 2.4.22: 41 px против 46): 1.2 + 2 × .17 + 2 × .07 = 1.68em, по середине строки
+            '.bs-sh__svc{display:inline-block;vertical-align:middle;padding:.17em .6em;border-radius:' + PILL + ';border:.07em solid transparent;color:' + SCR + ';font-weight:700;line-height:1.2;text-shadow:none}',
             '.bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:2}',
             '.bs-sh--svc .bs-sh__logo{height:6.4em}',
             '.bs-sh--svc .bs-sh__img,.bs-sh--svc .bs-sh__shade{height:84%}',
