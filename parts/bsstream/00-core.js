@@ -197,7 +197,7 @@ var BSStream = (function () {
             S.favFollow = function (e) { if (e && e.target === 'favorite') bookMarks(); };   // значок закладки — только «Мой список»
             Lampa.Listener.follow('state:changed', S.favFollow);
             // «Смотреть» Sunic Apps (bsmenu.js) встала позже нашей кнопки сериала — убрать её из набора пульта
-            S.watchFollow = function (e) { if (e && e.type === 'add' && e.body && e.body.hasClass('bs-sf--tv')) { step('карточка: серия', function () { hideWatch(e.body); }); setTimeout(function () { step('карточка: серия', function () { hideWatch(e.body); }); }, 0); } };
+            S.watchFollow = function (e) { if (e && e.type === 'add' && e.body && (e.body.hasClass('bs-sf--tv') || e.body.hasClass('bs-sf--play'))) { step('карточка: серия', function () { hideWatch(e.body); }); setTimeout(function () { step('карточка: серия', function () { hideWatch(e.body); }); }, 0); } };
             Lampa.Listener.follow('bs_watch', S.watchFollow);
             S.toggleFollow = function (e) { step('пульт', function () { onToggle(e); }); };
             Lampa.Controller.listener.follow('toggle', S.toggleFollow);

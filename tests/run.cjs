@@ -6024,7 +6024,7 @@ async function serviceTests() {
             w.first = () => wrap(els.slice(0, 1)); w.eq = i => wrap(els.slice(i, i + 1));
             w.remove = () => { els.forEach(e => e.parentNode && e.parentNode.removeChild(e)); return w; };
             w.attr = (k, v) => { if (v === undefined) return els[0] ? els[0].getAttribute(k) : undefined; els.forEach(e => e.setAttribute(k, v)); return w; };
-            w.text = () => els.map(e => e.textContent).join('');
+            w.text = v => { if (v === undefined) return els.map(e => e.textContent).join(''); els.forEach(e => { e.textContent = String(v); }); return w; };   // как jQuery: с аргументом — записать
             w.each = f => { els.forEach((e, i) => f.call(e, i, e)); return w; };
             w.not = () => w; w.filter = f => wrap(els.filter((e, i) => (typeof f === 'function' ? f.call(e, i, e) : true)));
             return w;
@@ -6658,6 +6658,47 @@ async function serviceTests() {
                 t('меню «⋯» C: пункты не ближе 5% к правому краю (отступ справа ≥ 5 em)', +(/\.selectbox-item\{margin:\.3em ([\d.]+)em/.exec(kf.M._css()) || [0, 0])[1] >= 5);
             }
             t('карточка C: «вниз» с «⋯» (любой кнопки ряда) — на строку источника под кнопками, не мимо неё', Rc.focus.length === 1 && Rc.focus[0] === chip && coreDown === 0);
+            {   // владелец 2026-12-04: фильм с сохранённым местом — «Продолжить» и на карточке (как у сериала), строка источника под кнопкой
+                const film = { id: 693134, title: 'Дюна: Часть вторая', release_date: '2024-02-27', runtime: 166 };
+                const recF = (o) => Object.assign({ card: { id: 693134, title: 'Дюна: Часть вторая', release_date: '2024-02-27' }, s: 0, e: 0, pos: 3000, dur: 9000, at: 1000, done: false, src: 'z01', voice: 'Дубляж', q: '1080p' }, o || {});
+                const mkF = (recs, tl, later) => {
+                    const plays = [], pressed = [];
+                    const x = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: Rc.C }, cont: { _load: () => recs, _lampaView: () => tl || null, _pickLater: (r, v) => later || (r && r.pos > 0 ? 'ours' : v ? 'lampa' : ''), plan: () => { throw new Error('plan — только сериалам'); } } });
+                    x.ctx.BSSources = { playOn: (b, m, key) => { plays.push([m.id, key]); return x.playOk !== false; }, nameOf: k => (k === 'z01' ? 'Z01' : k), sourcesInfo: () => [{ key: 'z01', name: 'Z01', on: true, loaded: true }, { key: 'showy', name: 'Showy', on: true, loaded: true }] };
+                    x.tick(); x.Y.start(); x.flush();
+                    const f = mkFull(x); x.body.appendChild(f.body);
+                    f.watchB.h = f.watchB.h || {}; x.$(f.watchB).on('hover:enter', () => pressed.push('bs-watch'));
+                    x.ctx.Lampa.Activity.active = () => ({ component: 'full', activity: { render: () => x.$(f.body) } });
+                    x.M._onFull({ type: 'complite', body: x.$(f.body), data: { movie: film } });
+                    return { x, f, plays, pressed, btn: f.btns.querySelector('.bs-sf-play'), box: f.body.querySelector('.bs-sf__play') };
+                };
+                const P = (recs, tl, later) => mkF(recs, tl, later).x.M._planOf(film);
+                const p1 = P([recF()]), p2 = P([recF({ done: true })]), p3 = P([]), p4 = P([recF({ card: { id: 693134, name: 'Сериал с тем же номером', first_air_date: '2020-01-01' } })]);
+                const p5 = P([recF()], { time: 8800, percent: 97, duration: 9000, updated: 5000 }, 'lampa'), p6 = P([], { time: 1200, percent: 20, duration: 6000, updated: 5 }), p7 = P([recF({ pos: 8900 })]);
+                t('фильм: начат и не досмотрен — план «продолжить» (доля, остаток, источник из памяти)', p1.mode === 'cont' && p1.pct === 33 && p1.left === 6000 && p1.src === 'z01' && p1.voice === 'Дубляж');
+                t('фильм: досмотрен, не начат, запись сериала с тем же номером, почти до конца — «смотреть»', p2.mode === 'new' && p3.mode === 'new' && p4.mode === 'new' && p7.mode === 'new');
+                t('фильм: таймлайн Lampa свежее — досмотрен там: «смотреть»; записи нет, а таймлайн есть — «продолжить» с его места', p5.mode === 'new' && p6.mode === 'cont' && p6.pct === 20 && p6.left === 4800);
+                const a = mkF([recF()]), txt = e => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
+                const bar = a.box && a.box.querySelector('.bs-sf__bar'), chipF = a.box && a.box.querySelector('.bs-sf__chip');
+                t('фильм, карточка: главная кнопка «Продолжить» с остатком («осталось 1 ч 40 мин»), полоса просмотра 33%', !!a.btn && /^Продолжить\s*осталось 1 ч 40 мин$/.test(txt(a.btn)) && !!bar && !/(^| )hide( |$)/.test(bar.className) && /33%/.test(bar.firstChild.style.width || ''));
+                t('фильм, карточка: под кнопкой строка источника (как у сериала) — «Z01 · Дубляж · 1080p ▾»; «Смотреть» Sunic Apps и «Источник и озвучка» спрятаны (класс bs-sf--play)',
+                    !!chipF && /^Z01 · Дубляж · 1080p ▾$/.test(txt(chipF)) && /(^| )bs-sf--play( |$)/.test(a.f.body.className) &&
+                    /body\.bs-stream \.bs-sf\.bs-sf--play \.full-start-new__buttons>\.bs-watch,[^{]*\.bs-sf--play \.full-start-new__buttons>\.button--play\{display:none!important\}/.test(a.x.M._css()));
+                t('фильм, карточка: «Хронология» — после главной кнопки, не перед ней', /\.bs-sf--play \.full-start-new__buttons>\.bs-chrono-btn\{[^}]*order:1\}/.test(a.x.M._css()));
+                a.x.$(a.btn).trigger('hover:enter'); a.x.flush();
+                t('фильм, карточка: ОК на «Продолжить» — включаем через источник, где смотрели (тот же путь, что у сериала: BSSources.playOn)', a.plays.length === 1 && a.plays[0][0] === 693134 && a.plays[0][1] === 'z01' && a.pressed.length === 0);
+                const n = mkF([]);
+                t('фильм, карточка: не начат — «Смотреть», без полосы, строка источника «подберём сам»', !!n.btn && txt(n.btn) === 'Смотреть' && /(^| )hide( |$)/.test(n.box.querySelector('.bs-sf__bar').className) && /подберём сам/.test(txt(n.box.querySelector('.bs-sf__chip'))));
+                n.x.playOk = false; n.x.$(n.btn).trigger('hover:enter'); n.x.flush();
+                t('фильм, карточка: источники не включились — прежняя «Смотреть» Sunic Apps (как было до своей кнопки), а не экран серий', n.plays.length >= 1 && n.pressed.length === 1);
+                // экран «Источник» для фильма: без «сезон, серия», выбор помнится для фильма
+                const pushes = []; a.x.ctx.Lampa.Activity.push = o => pushes.push(o);
+                a.x.$(chipF).trigger('hover:enter');
+                const so = pushes.slice(-1)[0] || {}, scr = so.component ? new a.x.M._Source(so) : null;
+                if (scr) scr.create();
+                const subF = scr ? txt(scr.render(true).querySelector('.bs-se__sub')) : '';
+                t('фильм, «Источник»: строка источника открывает экран «Источник»; в подзаголовке нет сезона и серии, «для этого фильма»', so.component === 'bs_stream_source' && so.card === film && /Дюна: Часть вторая/.test(subF) && !/сезон|серия|сериала/.test(subF) && /для этого фильма/.test(subF));
+            }
             dots.className = dots.className.replace(' focus', ''); chip.className += ' focus'; ctrlC.down();
             t('карточка C: «вниз» со строки источника — как в ядре (в «Похожее»)', Rc.focus.length === 1 && coreDown === 1);
             chip.className = 'bs-sf__chip selector'; chip.offsetWidth = 0; b1.className += ' focus'; ctrlC.down();

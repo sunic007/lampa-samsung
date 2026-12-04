@@ -36,7 +36,7 @@
     function playFrom(card, s, e, key) {
         var B = S2(), all = [], at = -1, i;
         srcRemember(card, key);
-        episodeWant(card, s, e, true, key);
+        if (isTv(card)) episodeWant(card, s, e, true, key);            // фильм: главная кнопка возьмёт источник из памяти (titleSrc)
         try { all = Lampa.Activity.all() || []; } catch (x) {}
         for (i = all.length - 1; i >= 0; i--) if (all[i] && all[i].component === 'full' && idOf(all[i]) == card.id) { at = i; break; }
         if (at < 0) { if (fn(B, '_watchFor')) B._watchFor(card.id); return openFull(card); }
@@ -60,7 +60,7 @@
         return rows;
     }
     function SourceScreen(object) {
-        var self = this, card = object.card || {}, s = object.bs_s | 0 || 1, ep = object.bs_e | 0 || 1;
+        var self = this, card = object.card || {}, s = object.bs_s | 0 || 1, ep = object.bs_e | 0 || 1, tv = isTv(card);
         var html = div('bs-se bs-sx'), left = div('bs-se__left bs-sx__left', html), right = div('bs-se__right bs-sx__right', html);
         var rows = [], lastRow = null, here = null, voiceBox = null, voiceHead = null, hint = null, dead = false, shown = null;
         this.create = function () {
@@ -70,7 +70,7 @@
         function build() {
             var p = planOf(card), chosen = srcMap()[kid(card)], info = [];
             div('bs-se__title', left, 'Источник');
-            div('bs-se__sub', left, [card.name || card.title || '', seLabel(s, ep), 'выбор запомнится для этого сериала'].filter(Boolean).join(' · '));
+            div('bs-se__sub', left, [card.name || card.title || '', tv ? seLabel(s, ep) : '', 'выбор запомнится для этого ' + (tv ? 'сериала' : 'фильма')].filter(Boolean).join(' · '));
             try { if (window.BSSources && fn(BSSources, 'sourcesInfo')) info = BSSources.sourcesInfo(cardButtons(card.id)); } catch (x) { log('источник:', x && x.message); }
             rows = sourceRows(info, p, chosen && chosen.k);
             var list = div('bs-sx__list', left);
@@ -110,7 +110,7 @@
             // «вправо — озвучка» — только когда справа есть что выбрать (тестер 2026-12-03: подсказка была, а вправо — ничего)
             if (hint) hint.textContent = 'ОК — смотреть из этого источника' + (r.here && p.voice ? ' · вправо — озвучка' : '') + ' · Назад — обратно';
             div('bs-se__empty bs-sx__note', voiceBox, r.ok ? (r.here && p.voice ? 'Другие озвучки покажет источник — его выбор запомнится сам' :
-                'Список озвучек источник показывает сам, когда включит серию; выбор он запомнит') : r.why);
+                'Список озвучек источник показывает сам, когда включит ' + (tv ? 'серию' : 'фильм') + '; выбор он запомнит') : r.why);
             refresh();
         }
         function target() {
