@@ -435,7 +435,9 @@
             // значок закладки закрашен только у карточки из «Моего списка» (класс ставит bookMark; ядро красит при любой отметке)
             'body.bs-stream .bs-sf .button--book.bs-book path{fill:transparent}',
             'body.bs-stream .bs-sf .button--book.bs-book-on path{fill:currentColor}',
-            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book,body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
+            // своя «В список» есть — родная закладка спрятана (её меню «Избранное» — пункт «⋯»), тестер 2.4.22 №17
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book.bs-book--own{display:none!important}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-like{-webkit-box-ordinal-group:6;-webkit-order:5;order:5}',
             // «Реакции» и «Подписаться» — в меню «⋯» (optionsMenu); на карточке только «Избранное», «Нравится», «⋯»
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--reaction,body.bs-stream .bs-sf .full-start-new__buttons>.button--subscribe{display:none!important}',
@@ -528,6 +530,7 @@
             // включено («Избранное», «Нравится»): значок закрашен, у «Нравится» ещё и точка цвета акцента — и без фокуса, и в фокусе
             '.bs-sf-btn--on{position:relative}',
             '.bs-sf-btn--on svg path{fill:currentColor}',
+            '.bs-sf-btn--on.bs-sf-book svg path{fill:none}',                                // «В списке» — галочка линией, как на афише
             '.bs-sf-btn--on:after{content:"";position:absolute;top:-.05em;right:-.05em;width:.6em;height:.6em;border-radius:50%;background:' + A + ';border:.1em solid ' + SCR + ';box-sizing:border-box}',
             'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',

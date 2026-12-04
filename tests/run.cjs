@@ -6730,6 +6730,18 @@ async function serviceTests() {
     t('карточка: «Трейлер» нажимает родную кнопку трейлеров, «Нравится» — закладка Lampa like', trig === 1 && s.calls.fav.join() === 'like');
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550) } }); s.flush();
     t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-like').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
+    {   // тестер 2.4.22 №17: закладка в карточке — своя «В список» (сразу, с сообщением), родная закладка ядра спрятана
+        const fav = {}, notes = [];
+        s.ctx.Lampa.Favorite = { toggle: (t, c) => { s.calls.fav.push(t); fav[t + c.id] = !fav[t + c.id]; }, check: c => ({ book: !!fav['book' + c.id], like: !!fav['like' + c.id] }), get: () => [] };
+        s.ctx.Lampa.Noty = { show: x => notes.push(x) };
+        const ob = fp.btns.querySelector('.bs-sf-book'), core = fp.btns.querySelector('.button--book');
+        if (ob) s.$(ob).trigger('hover:enter');
+        const on1 = !!fav.book550 && has(ob, 'bs-sf-btn--on') && /Добавлено в «Мой список»/.test(notes.join());
+        if (ob) s.$(ob).trigger('hover:enter');
+        t('тестер 2.4.22 №17: своя «В список» на карточке ставит и снимает закладку сразу, с сообщением; родная закладка ядра спрятана (класс и CSS)',
+            !!ob && on1 && !fav.book550 && !has(ob, 'bs-sf-btn--on') && /Убрано из «Моего списка»/.test(notes.join()) && has(core, 'bs-book--own') &&
+            /\.button--book\.bs-book--own\{display:none!important\}/.test(s.M._css()));
+    }
     // 7б. Лёгкая карточка (2.4.19): ряды ядра ниже первого экрана не строятся — всё «подробно» в окне ⓘ, которое строится при открытии
     {
         const modal = { opened: null, closes: 0 }, mEl = new El('div');
@@ -6916,8 +6928,9 @@ async function serviceTests() {
         const opts = [{ title: 'Посоветовать' }];
         sl.M._onFull({ type: 'options', link: { html: sl.$(fm.body) }, options: opts });
         const about = { trigger: () => opts[0].onSelect() };
-        t('лёгкая карточка: нет «В ролях» / «Жанр» и кнопки ⓘ; «Подробнее», «Трейлер» и «Реакции» — первыми в «⋯», пункты ядра после; чужой ряд плагина спрятан',
-            !fm.body.querySelector('.bs-sf__more') && !fm.btns.querySelector('.bs-sf-about') && opts.map(o => o.title).join('|') === 'Подробнее|Трейлер|Реакции|Посоветовать' &&
+        // тестер 2.4.22 №17: меню «Избранное» ядра (его кнопка спрятана, на карточке своя «В список») — пунктом «⋯»
+        t('лёгкая карточка: нет «В ролях» / «Жанр» и кнопки ⓘ; «Подробнее», «Трейлер», «Избранное» и «Реакции» — первыми в «⋯», пункты ядра после; чужой ряд плагина спрятан',
+            !fm.body.querySelector('.bs-sf__more') && !fm.btns.querySelector('.bs-sf-about') && opts.map(o => o.title).join('|') === 'Подробнее|Трейлер|Избранное|Реакции|Посоветовать' &&
             has(plug, 'bs-sf-x') && !!fm.btns.querySelector('.bs-watch'));
         t('лёгкая карточка: до ⓘ окна и фото актёров нет', !modal.opened && !sl.document.body.all().some(e => /bs-sfm/.test(e.className)));
         about.trigger();

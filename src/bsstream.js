@@ -77,6 +77,16 @@ var BSStream = (function () {
     function fn(o, k) { return !!o && typeof o[k] === 'function'; }
     function isTv(c) { return !!(c && (c.name || c.original_name || c.first_air_date || c.number_of_seasons || c.media_type === 'tv')); }
     function kid(c) { return (isTv(c) ? 't' : 'm') + (c && c.id); }
+    /** «В список» (закладка Lampa 'book') — сразу и с коротким сообщением; на афише и в карточке одинаково (тестер 2.4.22 №17:
+     *  в карточке открывалось меню «Избранное» ядра — оно теперь пунктом «⋯»). Возвращает, в списке ли теперь. */
+    function bookFlip(c) {
+        var on = false;
+        if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return false;
+        Lampa.Favorite.toggle('book', c);
+        try { on = !!Lampa.Favorite.check(c).book; } catch (e) {}
+        try { Lampa.Noty.show(on ? 'Добавлено в «Мой список»' : 'Убрано из «Моего списка»'); } catch (e) {}
+        return on;
+    }
     /** «60% рейтинг» — одно правило для афиши, рядов и карточки. Списки TMDB и карточка (свежие данные) дают разное
      *  vote_average (6.007 и 5.94): за запуск у фильма одно число — то, что человек увидел первым (тестер 2.4.22 №16). */
     var VOTES = {}, VOTES_N = 0;
@@ -2768,7 +2778,7 @@ var BSStream = (function () {
         function bookToggle() {
             var c = h.bill && h.bill.card;
             if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return;
-            Lampa.Favorite.toggle('book', c);
+            bookFlip(c);
             bookSync();
         }
         function button(box, text, icon, cls, act) {
@@ -3156,6 +3166,8 @@ var BSStream = (function () {
         item('Подробнее', cont.bsMore);
         if (fn(cont, 'bsSrc')) item('Источник', cont.bsSrc);                // сериал: экран «Источник» (задача 12)
         if (fn(cont, 'bsTrailer')) item('Трейлер', cont.bsTrailer);         // «Трейлер» — здесь, не кнопкой (задача 17)
+        var fav = $(cont).find('.button--book')[0];
+        if (fav && $(cont).find('.bs-sf-book').length) item('Избранное', function () { press(fav); });   // меню ядра: «Позже», статусы
         var react = $(cont).find('.button--reaction')[0], sub = $(cont).find('.button--subscribe')[0];
         if (react && !$(react).hasClass('hide')) item('Реакции', function () { press(react); });
         if (sub && !$(sub).hasClass('hide')) item($.trim($(sub).text()) || 'Подписаться', function () { press(sub); });
@@ -3346,7 +3358,7 @@ var BSStream = (function () {
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname').remove();
                 r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
-                r.find('.bs-book').removeClass('bs-book bs-book-on');
+                r.find('.bs-book').removeClass('bs-book bs-book-on bs-book--own');
                 r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__under, .bs-sf__play').remove();
                 r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv bs-sf--play');
@@ -3398,6 +3410,8 @@ var BSStream = (function () {
         cont[0].bsMore = function () { moreOpen(e, m); };
         cont[0].bsSrc = cont.find('.bs-sf-play').length ? function () { sourceOpen(e, m); } : null;
         if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
+            // «В список» — своя кнопка (сразу, как на афише); родная закладка ядра спрятана, её меню — пункт «⋯» «Избранное»
+            add('bs-sf-book', 'В список', 'plus', function () { bookFlip(m); bookMark(cont[0]); }, true);
             var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); bookMark(cont[0]); }, true);
             if (like) mark(like);
         }
@@ -3412,7 +3426,14 @@ var BSStream = (function () {
         var m = cont && cont.bsMovie, on = false;
         if (!m) return;
         try { on = !!Lampa.Favorite.check(m).book; } catch (x) {}
-        $(cont).find('.button--book').addClass('bs-book').toggleClass('bs-book-on', on);
+        $(cont).find('.button--book').addClass('bs-book').toggleClass('bs-book-on', on).toggleClass('bs-book--own', $(cont).find('.bs-sf-book').length > 0);
+        $(cont).find('.bs-sf-book').each(function () {
+            if (this.bsOn === on) return;
+            this.bsOn = on;
+            this.innerHTML = ICONS[on ? 'check' : 'plus'];
+            this.setAttribute('data-bs-title', on ? 'В списке' : 'В список');
+            $(this).toggleClass('bs-sf-btn--on', on);
+        });
     }
     /** Отметки поменялись (меню закладки ядра, другой экран) — значки открытых карточек заново. */
     function bookMarks() {
@@ -5577,7 +5598,9 @@ var BSStream = (function () {
             // значок закладки закрашен только у карточки из «Моего списка» (класс ставит bookMark; ядро красит при любой отметке)
             'body.bs-stream .bs-sf .button--book.bs-book path{fill:transparent}',
             'body.bs-stream .bs-sf .button--book.bs-book-on path{fill:currentColor}',
-            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book,body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
+            // своя «В список» есть — родная закладка спрятана (её меню «Избранное» — пункт «⋯»), тестер 2.4.22 №17
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book.bs-book--own{display:none!important}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-like{-webkit-box-ordinal-group:6;-webkit-order:5;order:5}',
             // «Реакции» и «Подписаться» — в меню «⋯» (optionsMenu); на карточке только «Избранное», «Нравится», «⋯»
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--reaction,body.bs-stream .bs-sf .full-start-new__buttons>.button--subscribe{display:none!important}',
@@ -5670,6 +5693,7 @@ var BSStream = (function () {
             // включено («Избранное», «Нравится»): значок закрашен, у «Нравится» ещё и точка цвета акцента — и без фокуса, и в фокусе
             '.bs-sf-btn--on{position:relative}',
             '.bs-sf-btn--on svg path{fill:currentColor}',
+            '.bs-sf-btn--on.bs-sf-book svg path{fill:none}',                                // «В списке» — галочка линией, как на афише
             '.bs-sf-btn--on:after{content:"";position:absolute;top:-.05em;right:-.05em;width:.6em;height:.6em;border-radius:50%;background:' + A + ';border:.1em solid ' + SCR + ';box-sizing:border-box}',
             'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',

@@ -392,7 +392,7 @@
         function bookToggle() {
             var c = h.bill && h.bill.card;
             if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return;
-            Lampa.Favorite.toggle('book', c);
+            bookFlip(c);
             bookSync();
         }
         function button(box, text, icon, cls, act) {

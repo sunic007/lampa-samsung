@@ -20,6 +20,8 @@
         item('Подробнее', cont.bsMore);
         if (fn(cont, 'bsSrc')) item('Источник', cont.bsSrc);                // сериал: экран «Источник» (задача 12)
         if (fn(cont, 'bsTrailer')) item('Трейлер', cont.bsTrailer);         // «Трейлер» — здесь, не кнопкой (задача 17)
+        var fav = $(cont).find('.button--book')[0];
+        if (fav && $(cont).find('.bs-sf-book').length) item('Избранное', function () { press(fav); });   // меню ядра: «Позже», статусы
         var react = $(cont).find('.button--reaction')[0], sub = $(cont).find('.button--subscribe')[0];
         if (react && !$(react).hasClass('hide')) item('Реакции', function () { press(react); });
         if (sub && !$(sub).hasClass('hide')) item($.trim($(sub).text()) || 'Подписаться', function () { press(sub); });
@@ -210,7 +212,7 @@
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname').remove();
                 r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
-                r.find('.bs-book').removeClass('bs-book bs-book-on');
+                r.find('.bs-book').removeClass('bs-book bs-book-on bs-book--own');
                 r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__under, .bs-sf__play').remove();
                 r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv bs-sf--play');
@@ -262,6 +264,8 @@
         cont[0].bsMore = function () { moreOpen(e, m); };
         cont[0].bsSrc = cont.find('.bs-sf-play').length ? function () { sourceOpen(e, m); } : null;
         if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
+            // «В список» — своя кнопка (сразу, как на афише); родная закладка ядра спрятана, её меню — пункт «⋯» «Избранное»
+            add('bs-sf-book', 'В список', 'plus', function () { bookFlip(m); bookMark(cont[0]); }, true);
             var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); bookMark(cont[0]); }, true);
             if (like) mark(like);
         }
@@ -276,7 +280,14 @@
         var m = cont && cont.bsMovie, on = false;
         if (!m) return;
         try { on = !!Lampa.Favorite.check(m).book; } catch (x) {}
-        $(cont).find('.button--book').addClass('bs-book').toggleClass('bs-book-on', on);
+        $(cont).find('.button--book').addClass('bs-book').toggleClass('bs-book-on', on).toggleClass('bs-book--own', $(cont).find('.bs-sf-book').length > 0);
+        $(cont).find('.bs-sf-book').each(function () {
+            if (this.bsOn === on) return;
+            this.bsOn = on;
+            this.innerHTML = ICONS[on ? 'check' : 'plus'];
+            this.setAttribute('data-bs-title', on ? 'В списке' : 'В список');
+            $(this).toggleClass('bs-sf-btn--on', on);
+        });
     }
     /** Отметки поменялись (меню закладки ядра, другой экран) — значки открытых карточек заново. */
     function bookMarks() {

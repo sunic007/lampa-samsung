@@ -1544,6 +1544,58 @@ async function streamQa2423(width) {
             }
             await home();
         }
+        // №17: закладка — и на афише, и в карточке «В список» ставится сразу, с коротким сообщением (не меню «Избранное» ядра)
+        if (qaPart(17)) {
+            const c17 = await page.evaluate(() => new Promise(ok => BSStream._top10('movie', r => ok(r && r[0] ? { id: r[0].id, title: r[0].title } : null))));
+            const noty = () => page.evaluate(() => [...document.querySelectorAll('.noty.noty--visible')].map(n => n.textContent.trim()).join(' | '));
+            const clear = () => page.evaluate(() => document.querySelectorAll('.noty').forEach(n => n.classList.remove('noty--visible')));
+            const booked = id => page.evaluate(i => { try { return !!Lampa.Favorite.check({ id: i }).book; } catch (e) { return null; } }, id);
+            // афиша
+            await clear();
+            const hb = await page.evaluate(() => { const b = [...document.querySelectorAll('.activity--active .bs-sh__btn--ic')].find(e => /В спис/.test((e.parentNode.textContent || ''))); if (!b) return false; Lampa.Controller.collectionFocus(b, document.querySelector('.activity--active .bs-sh__btns') || document.querySelector('.activity--active')); return b.classList.contains('focus'); });
+            if (!hb) report.warnings.push(name + ' №17: на афише нет «В список» в фокусе — афиша не проверена');
+            else {
+                const was = c17 && await booked(c17.id);
+                await key('Enter', 600);
+                const n1 = rep.heroBookNoty = await noty(), now = c17 && await booked(c17.id);
+                if (c17 && now === was) fail(name + ' №17: «В список» на афише не поменял закладку');
+                if (!/спис(ок|ка)/i.test(n1)) fail(name + ' №17: «В список» на афише — нет короткого сообщения (' + n1 + ')');
+                await key('Enter', 600);                                     // вернуть как было
+            }
+            // карточка
+            if (!c17) report.warnings.push(name + ' №17: нет фильма топа — карточка не проверена');
+            else {
+                await page.evaluate(c => Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: 'movie', card: c, source: 'tmdb' }), c17);
+                const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons'), null, { timeout: 30000 }).then(() => true, () => false);
+                if (!ok) report.warnings.push(name + ' №17: карточка не открылась — не проверено');
+                else {
+                    await page.waitForTimeout(1500); await clear();
+                    const before = await booked(c17.id);
+                    const fb = await page.evaluate(() => {
+                        const vis = e => e.offsetWidth > 0 && e.offsetHeight > 0;
+                        const b = [...document.querySelectorAll('.activity--active .full-start-new__buttons .bs-sf-book, .activity--active .full-start-new__buttons .button--book')].filter(vis)[0];
+                        if (!b) return null;
+                        Lampa.Controller.collectionFocus(b, document.querySelector('.activity--active .full-start-new'));
+                        return { cls: String(b.className), n: [...document.querySelectorAll('.activity--active .full-start-new__buttons .bs-sf-book, .activity--active .full-start-new__buttons .button--book')].filter(vis).length };
+                    });
+                    if (!fb) fail(name + ' №17: на карточке нет видимой кнопки закладки');
+                    else {
+                        if (fb.n !== 1) fail(name + ' №17: на карточке видимых кнопок закладки ' + fb.n + ' (нужна одна)');
+                        await key('Enter', 800);
+                        const r17 = rep.cardBook = { btn: fb.cls, menu: await page.evaluate(() => document.body.classList.contains('selectbox--open')), booked: await booked(c17.id), noty: await noty() };
+                        await shot('17-card-book');
+                        if (r17.menu) { fail(name + ' №17: закладка в карточке открыла меню «Избранное» ядра, а не поставила «В список» сразу'); await key('Backspace', 800); }
+                        else {
+                            if (r17.booked === before) fail(name + ' №17: закладка в карточке не поменяла «В список»');
+                            if (!/спис(ок|ка)/i.test(r17.noty)) fail(name + ' №17: закладка в карточке — нет короткого сообщения (' + r17.noty + ')');
+                            await key('Enter', 800);
+                            if (await booked(c17.id) !== before) fail(name + ' №17: второе нажатие закладки в карточке не убрало «В список»');
+                        }
+                    }
+                }
+                await home();
+            }
+        }
     } finally {
         await bctx.close();
     }
