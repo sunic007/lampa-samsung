@@ -1212,7 +1212,7 @@ async function streamHeroTitle(width) {
             const sc = lr.height / (lg.offsetHeight || 1);
             return { title: lg.getAttribute('data-title') || '', img: lg.classList.contains('bs-sh__logo--img') && !!ir && +getComputedStyle(im).opacity > 0.9,
                 text: (nm.textContent || '').trim(), op: +cs.opacity, vis: cs.visibility, px: Math.round(parseFloat(cs.fontSize) * sc * 10) / 10,
-                h: lg.offsetHeight /* высота в раскладке: блок с логотипом в рядах уменьшен меньше (scale .8 против .66), место под ним — то же */, vh: Math.round(lr.height), overlap: ir ? Math.max(0, Math.min(ir.bottom, r.bottom) - Math.max(ir.top, r.top)) : 0, w: Math.round(r.width) };
+                h: lg.offsetHeight /* высота в раскладке: блок с логотипом в рядах уменьшен меньше (scale .8 против .66), место под ним — то же */, vh: Math.round(lr.height), overlap: ir ? Math.max(0, Math.min(ir.right, r.right) - Math.max(ir.left, r.left)) : 0 /* владелец 2026-12-04: название справа от логотипа */, w: Math.round(r.width) };
         });
         let withImg = 0, noImg = [], imgH = [];
         for (let row = 0; row <= 4 && withImg < 4; row++) {

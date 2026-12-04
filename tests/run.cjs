@@ -6621,8 +6621,10 @@ async function serviceTests() {
             {
                 const sc = +(/transform:scale\(([\d.]+)\)/.exec(rule('.bs-sh--rows .bs-sh__logo.bs-sh__logo--img')) || [0, 0])[1], sc0 = +(/transform:scale\(([\d.]+)\)/.exec(rule('.bs-sh--rows .bs-sh__logo')) || [0, 0])[1];
                 const off = +(/bottom:([\d.]+)em/.exec(rule('.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg')) || [0, 9])[1], hh = +(/height:([\d.]+)em/.exec(rule('.bs-sh__logo')) || [0, 0])[1];
-                t('афиша C: в рядах логотип-картинка крупнее прежнего (не меньше 85 px из 1080) и строка названия под ним не мельче 28 px',
-                    sc > sc0 && (hh - off) * sc * 22.81 >= 85 && fs('.bs-sh--rows .bs-sh__logo--img .bs-sh__name') * sc >= 1.25 && fs('.bs-sh--rows .bs-sh__logo--img .bs-sh__name') * 1.2 <= off + .01);
+                // владелец 2026-12-04: название — справа от логотипа (в одну строку), логотипу — вся высота блока
+                t('афиша C: в рядах логотип-картинка не меньше 85 px из 1080 (вся высота блока), название справа от него не мельче 28 px',
+                    sc > sc0 && hh * sc * 22.81 >= 85 && fs('.bs-sh--rows .bs-sh__logo--img .bs-sh__name') * sc >= 1.25 &&
+                    /\.bs-sh__logo--img \.bs-sh__logoimg\{position:static;[^}]*order:-1/.test(cssM) && /\.bs-sh__logo--img\{[^}]*align-items:center/.test(cssM));
             }
             {   // карточка: под логотипом-картинкой — название текстом (как на афише)
                 const par = k0 => { const p = s.document.createElement('div'), ti = s.document.createElement('div'), nx = s.document.createElement('div'); ti.className = 'full-start-new__title'; nx.className = 'bs-sf__info'; p.appendChild(ti); p.appendChild(nx); ti.bsName = k0; return { p, ti, nx }; };
