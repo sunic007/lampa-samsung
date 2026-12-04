@@ -84,7 +84,7 @@
                 im.onload = function () {
                     if (!S.on || !logoBig(im) || titleEl.find('img').length) return;   // мелкий — текстом; ядро успело — его
                     if (t0.bsText === undefined) t0.bsText = t0.textContent;    // выключат «Стрим» — вернём название текстом
-                    t0.innerHTML = ''; titleEl.addClass('bs-sf__logo'); t0.appendChild(im);
+                    t0.innerHTML = ''; t0.appendChild(im); logoOn(t0);
                 };
                 im.src = url;
             });
@@ -95,7 +95,7 @@
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
         // выходили огромными, QA7)
         setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
-            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) oneLogo(titleEl[0]); if (titleEl.find('img:not(.bs-sf__logo-off)').length) titleEl.addClass('bs-sf__logo'); } } catch (x) {}   // мелкий спрятанный — не логотип
+            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) oneLogo(titleEl[0]); if (titleEl[0] && titleEl.find('img:not(.bs-sf__logo-off)').length) logoOn(titleEl[0]); } } catch (x) {}   // мелкий спрятанный — не логотип
         }, 1500);
     }
     /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
@@ -210,7 +210,8 @@
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname').remove();
                 r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
-                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim').remove();
+                r.find('.bs-book').removeClass('bs-book bs-book-on');
+                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__under').remove();
                 r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv');
                 if (r.hasClass('bs-sf')) r.removeClass('bs-sf bs-sf--tv');
@@ -251,10 +252,25 @@
         cont[0].bsMore = function () { moreOpen(e, m); };
         cont[0].bsSrc = isTv(m) ? function () { sourceOpen(e, m); } : null;
         if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
-            var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); }, true);
+            var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); bookMark(cont[0]); }, true);
             if (like) mark(like);
         }
+        cont[0].bsMovie = m;
+        bookMark(cont[0]);
         function mark(b) { var on = false; try { on = !!Lampa.Favorite.check(m).like; } catch (x) {} b.toggleClass('bs-sf-btn--on', on); }
+    }
+    /** Значок закладки на карточке закрашен, только когда карточка в «Моём списке» (отметка 'book'). Ядро красит его при
+     *  любой отметке — и после «Нравится» закладка выглядела поставленной (тестер 2.4.22). Цвет — классом (CSS сильнее
+     *  атрибута fill, который ставит ядро). */
+    function bookMark(cont) {
+        var m = cont && cont.bsMovie, on = false;
+        if (!m) return;
+        try { on = !!Lampa.Favorite.check(m).book; } catch (x) {}
+        $(cont).find('.button--book').addClass('bs-book').toggleClass('bs-book-on', on);
+    }
+    /** Отметки поменялись (меню закладки ядра, другой экран) — значки открытых карточек заново. */
+    function bookMarks() {
+        try { $('.bs-sf .full-start-new__buttons').each(function () { bookMark(this); }); } catch (e) {}
     }
 
     /* ---------- сериал на карточке: «Смотреть 1 сезон, 1 серия» / «Продолжить N сезон, M серия» / «Следующая» ----------

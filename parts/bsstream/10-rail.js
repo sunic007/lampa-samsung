@@ -383,11 +383,25 @@
         });
         return seen;
     }
+    /** Название карточки стало логотипом-картинкой: под ним — название текстом, одной строкой (как на афише главной,
+     *  владелец 2026-12-04: логотип бывает на другом языке или нечитаемый). Строка — сосед названия, не внутри него. */
+    function logoOn(ti) {
+        $(ti).addClass('bs-sf__logo');
+        var name = $.trim(String(ti.bsName || '')), p = ti.parentNode, u = ti.nextSibling;
+        if (!name || !p) return;
+        if (!u || !/(^|\s)bs-sf__under(\s|$)/.test(u.className || '')) { u = div('bs-sf__under'); p.insertBefore(u, ti.nextSibling); }
+        u.textContent = name;
+    }
+    function logoOff(ti) {
+        $(ti).removeClass('bs-sf__logo');
+        var u = ti.nextSibling;
+        if (u && u.parentNode && /(^|\s)bs-sf__under(\s|$)/.test(u.className || '')) u.parentNode.removeChild(u);
+    }
     function titleLogo(ti, im) {
         if (oneLogo(ti) && $(im).hasClass('bs-sf__logo-off')) return;   // этот — второй, спрятан
-        if (logoBig(im)) { $(ti).addClass('bs-sf__logo'); return; }
+        if (logoBig(im)) { logoOn(ti); return; }
         $(im).addClass('bs-sf__logo-off');
-        $(ti).removeClass('bs-sf__logo');
+        logoOff(ti);
         if (!$(ti).find('.bs-sf__tname').length) span(ti, ti.bsName || '', 'bs-sf__tname');
         var m = ti.bsMovie;
         if (!m || !m.id || ti.bsOwnTry) return;
@@ -399,7 +413,7 @@
                 if (!S.on || !logoBig(own) || $(ti).find('img:not(.bs-sf__logo-off)').length) return;   // уже есть видимый
                 $(ti).find('.bs-sf__tname').remove();
                 ti.appendChild(own);
-                $(ti).addClass('bs-sf__logo');
+                logoOn(ti);
             };
             own.src = url;
         });

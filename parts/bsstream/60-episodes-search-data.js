@@ -42,6 +42,8 @@
         else w.until = Date.now() + EP_MS;                  // всё на карточке или источниках этого сериала
     }
 
+    /** Отступ от низа экрана для строки в фокусе: безопасная зона ТВ (~5% высоты) и место для рамки и роста строки. */
+    function seBottomPad(view) { return Math.max(20, Math.round((+view || 0) * 0.05) + 12); }
     function EpisodesScreen(object) {
         var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
         var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSeason = null, here = null, shift = 0;
@@ -166,7 +168,8 @@
         /** Серия в фокусе всегда видна: список сдвигается (только transform). */
         function follow(row) {
             var top = offTop(row), hgt = row.offsetHeight || 0, pad = offTop(list), view = right.offsetHeight || 600;
-            if (top + hgt - shift > view - 20) shift = top + hgt - view + 20;
+            var low = seBottomPad(view);                                // серия в фокусе — в безопасной зоне ТВ (была у y = 1063 из 1080)
+            if (top + hgt - shift > view - low) shift = top + hgt - view + low;
             if (top - shift < pad) shift = Math.max(0, top - pad);
             list.style.webkitTransform = list.style.transform = 'translateY(' + (-shift) + 'px)';
         }

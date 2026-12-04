@@ -194,6 +194,8 @@ var BSStream = (function () {
             S.fullFollow = function (e) { onFull(e); };
             Lampa.Listener.follow('activity', S.follow);
             Lampa.Listener.follow('full', S.fullFollow);
+            S.favFollow = function (e) { if (e && e.target === 'favorite') bookMarks(); };   // значок закладки — только «Мой список»
+            Lampa.Listener.follow('state:changed', S.favFollow);
             // «Смотреть» Sunic Apps (bsmenu.js) встала позже нашей кнопки сериала — убрать её из набора пульта
             S.watchFollow = function (e) { if (e && e.type === 'add' && e.body && e.body.hasClass('bs-sf--tv')) { step('карточка: серия', function () { hideWatch(e.body); }); setTimeout(function () { step('карточка: серия', function () { hideWatch(e.body); }); }, 0); } };
             Lampa.Listener.follow('bs_watch', S.watchFollow);
@@ -262,6 +264,7 @@ var BSStream = (function () {
         var L = window.Lampa;
         try { if (S.follow) L.Listener.remove('activity', S.follow); } catch (e) {}
         try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
+        try { if (S.favFollow) L.Listener.remove('state:changed', S.favFollow); } catch (e) {}
         try { if (S.watchFollow) L.Listener.remove('bs_watch', S.watchFollow); } catch (e) {}
         try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
         try { if (S.menuFollow) L.Listener.remove('menu', S.menuFollow); } catch (e) {}

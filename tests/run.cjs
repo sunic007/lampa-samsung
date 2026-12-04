@@ -6192,6 +6192,17 @@ async function serviceTests() {
                 return got || [];
             };
             const w4 = mk4(true), n4 = mk4(false);
+            {   // тестер 2.4.22 (C): у начатого на афише пустая полоса — описания в памяти bscontinue нет; берём из истории Lampa
+                const mkO = hist => mkStream({ net, store: { bs_home_style: 'stream' }, cont: { _homeContinue: () => [{ id: 7, name: 'Сериал' }, { id: 8, title: 'Фильм', overview: 'Своё' }, { id: 9, title: 'Фильм без истории' }], _load: () => [] },
+                    lampa: { Favorite: { get: () => { if (hist === null) throw new Error('x'); return hist; }, check: () => ({}) } } });
+                const xo = mkO([{ id: 7, name: 'Сериал', overview: 'Описание сериала' }, { id: 7, title: 'Фильм с тем же номером', overview: 'Не то' }, { id: 8, title: 'Фильм', overview: 'Из истории' }, null, { id: 9 }]);
+                xo.tick(); xo.Y.start(); xo.M.start();
+                const co = xo.M._contCards();
+                t('афиша C: описание начатого — из истории Lampa (своё не трогаем, фильм и сериал с одним номером не путаем, нет в истории — пусто)',
+                    co.length === 3 && co[0].overview === 'Описание сериала' && co[1].overview === 'Своё' && !co[2].overview);
+                const xe = mkO(null); xe.tick(); xe.Y.start(); xe.M.start();
+                t('афиша C: история Lampa недоступна — карточки начатого как были', xe.M._contCards().length === 3 && !xe.M._contCards()[0].overview);
+            }
             t('«Стрим», главная B4: ряд ядра «Продолжить просмотр» убран, свой (bs_mark cont) — на месте', w4.filter(j => j.title === 'Продолжить просмотр').length === 1 && w4.some(j => j === own) && w4.some(j => j.title === 'Своя подборка'));
             t('«Стрим», главная B4: своего ряда нет (нечего продолжать у Sunic Apps) — ряд ядра остаётся', n4.filter(j => j.title === 'Продолжить просмотр').length === 1);
             {   // тестер 2.4.22: ~15 запросов TMDB tv/-1 (404) при запуске — плитки «Ваши сервисы» выглядели сериалом (name) для чужих плагинов
@@ -6495,6 +6506,24 @@ async function serviceTests() {
                 t('афиша C: в рядах логотип-картинка крупнее прежнего (не меньше 85 px из 1080) и строка названия под ним не мельче 28 px',
                     sc > sc0 && (hh - off) * sc * 22.81 >= 85 && fs('.bs-sh--rows .bs-sh__logo--img .bs-sh__name') * sc >= 1.25 && fs('.bs-sh--rows .bs-sh__logo--img .bs-sh__name') * 1.2 <= off + .01);
             }
+            {   // карточка: под логотипом-картинкой — название текстом (как на афише)
+                const par = k0 => { const p = s.document.createElement('div'), ti = s.document.createElement('div'), nx = s.document.createElement('div'); ti.className = 'full-start-new__title'; nx.className = 'bs-sf__info'; p.appendChild(ti); p.appendChild(nx); ti.bsName = k0; return { p, ti, nx }; };
+                const a = par('Дюна: Часть вторая'); s.M._logoOn(a.ti); s.M._logoOn(a.ti);
+                const un = a.p.querySelectorAll('.bs-sf__under');
+                t('карточка C: логотип-картинка — под ним название текстом (одна строка, сразу за названием, не дважды)',
+                    /bs-sf__logo/.test(a.ti.className) && un.length === 1 && un[0].textContent === 'Дюна: Часть вторая' && a.ti.nextSibling === un[0] && un[0].nextSibling === a.nx);
+                s.M._logoOff(a.ti);
+                t('карточка C: логотип убран (мелкий, название текстом) — строка под ним убрана', !/bs-sf__logo/.test(a.ti.className) && a.p.querySelectorAll('.bs-sf__under').length === 0 && a.ti.nextSibling === a.nx);
+                const b = par(''); s.M._logoOn(b.ti);
+                t('карточка C: названия нет — пустую строку не ставим', b.p.querySelectorAll('.bs-sf__under').length === 0);
+                t('карточка C: строка названия под логотипом не мельче 28 px, в одну строку', fs('.bs-sf__under') >= 1.25 && /white-space:nowrap/.test(rule('.bs-sf__under')));
+                t('карточка C: со строкой названия описание — две строки (ряд «Похожее» остаётся на первом экране)', /line-clamp:2/.test(rule('.bs-sf__under~.bs-sf__info .bs-sf__descr')));
+            }
+            t('серии C: строка в фокусе — в безопасной зоне (снизу не меньше 5% высоты и место рамке, справа отступ ≥ 5.2 em)',
+                s.M._seBottomPad(1080) >= 54 + 8 && s.M._seBottomPad(720) >= 36 + 8 && s.M._seBottomPad(0) >= 20 && +(/padding:3em ([\d.]+)em/.exec(rule('.bs-se__right')) || [0, 0])[1] >= 5.2);
+            t('источник C: строка источника в фокусе (рост 1.05) не вылезает за край левой панели — справа отступ ≥ 4 em', +(/padding-right:([\d.]+)em/.exec(rule('.bs-sx .bs-sx__left')) || [0, 0])[1] >= 4);
+            t('безопасная зона C: последняя карточка ряда в фокусе не у края экрана — в конце ряда пустой блок ≥ 3.5 em', +(/width:([\d.]+)em/.exec(rule('.bs-sh .items-line__body>.scroll>.scroll__content>.scroll__body:after')) || [0, 0])[1] >= 3.5);
+            t('безопасная зона C: под афишей постеры первого ряда кончаются в безопасной зоне (сдвиг рядов не больше 10.4 em)', (v => v > 9 && v <= 10.4)(+(/translateY\(([\d.]+)em\)/.exec(rule('.bs-sh>.scroll.bs-sc--bill')) || [0, 0])[1]));
             t('шрифты C: плашки «TV» и «4K» на карточке (главная, разделы, списки) — не мельче 28 px',
                 any(/\.bs-sh \.card__type,\.bs-sh \.card__quality,body\.bs-stream-list \.activity--active \.card__type,[^{]*\{font-size:([\d.]+)em/) >= 1.25);
             t('шрифты C: «Еще» ряда в разделах — не мельче 28 px и в безопасной зоне справа (отступ шапки ряда ≥ 4.2 em)',
@@ -6605,6 +6634,35 @@ async function serviceTests() {
         mods.forEach(m => m.onController && m.onController(ctrl)); ctrl.down();
         const d1 = downs; fl.items.push({}); fl.rows.push(['episodes', {}]); ctrl.down();
         t('лёгкая карточка: «вниз» с последнего блока — на месте; есть ряд ниже — как в ядре', d1 === 0 && downs === 1);
+        {   // тестер 2.4.22 (C): «вниз» с «⋯» шло мимо строки источника (она у левого края) — сразу в «Похожее»
+            const Rc = { focus: [] }; Rc.C = { add() {}, toggle() {}, enabled: () => ({ name: 'full_start' }), collectionSet() {}, collectionFocus: el => Rc.focus.push(el), collectionAppend() {}, listener: { follow() {}, remove() {} } };
+            const kc = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: Rc.C } }); kc.tick(); kc.Y.start(); kc.flush();
+            const mkc = (c, p) => { const e = kc.document.createElement('div'); e.className = c; if (p) p.appendChild(e); return e; };
+            const st = mkc('full-start-new'), btns = mkc('full-start-new__buttons', st), b1 = mkc('bs-sf-btn selector', btns), dots = mkc('full-start__button selector button--options focus', btns);
+            const chip = mkc('bs-sf__chip selector', mkc('bs-sf__play', st)); chip.offsetWidth = 400;
+            const modsC = [], itemC = { use: m => modsC.push(m), render: () => st };
+            let coreDown = 0; const ctrlC = { down: () => coreDown++ };
+            kc.M._onFull({ type: 'build', name: 'start', item: itemC, link: { rows: ['start'], items: [itemC, {}] } });
+            modsC.forEach(m => m.onController && m.onController(ctrlC)); ctrlC.down();
+            {   // тестер 2.4.22 (C): «Нравится» закрашивал и закладку (ядро: любая отметка) — закладка только по 'book'
+                const marks = { like: true, book: false };
+                const kf = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: Rc.C, Favorite: { check: () => Object.assign({ any: marks.like || marks.book }, marks), toggle: (w) => { marks[w] = !marks[w]; } } } }); kf.tick(); kf.Y.start(); kf.flush();
+                const ff = mkFull(kf); kf.body.appendChild(ff.body);
+                kf.M._onFull({ type: 'complite', body: kf.$(ff.body), data: { movie: { id: 693134, title: 'Дюна: Часть вторая', release_date: '2024-02-27' } } });
+                const bk = ff.btns.querySelector('.button--book'), has = c => (' ' + bk.className + ' ').indexOf(' ' + c + ' ') >= 0;
+                const a1 = has('bs-book') && !has('bs-book-on');
+                marks.book = true; kf.M._bookMark(ff.btns); const a2 = has('bs-book-on');
+                marks.book = false; kf.M._state.favFollow({ target: 'favorite' }); const a3 = !has('bs-book-on');
+                t('карточка C: закладка закрашена только у карточки из «Моего списка» — «Нравится» её не красит; отметки поменялись — значок заново', a1 && a2 && a3 &&
+                    /\.button--book\.bs-book path\{fill:transparent\}/.test(kf.M._css()) && /\.button--book\.bs-book-on path\{fill:currentColor\}/.test(kf.M._css()));
+                t('меню «⋯» C: пункты не ближе 5% к правому краю (отступ справа ≥ 5 em)', +(/\.selectbox-item\{margin:\.3em ([\d.]+)em/.exec(kf.M._css()) || [0, 0])[1] >= 5);
+            }
+            t('карточка C: «вниз» с «⋯» (любой кнопки ряда) — на строку источника под кнопками, не мимо неё', Rc.focus.length === 1 && Rc.focus[0] === chip && coreDown === 0);
+            dots.className = dots.className.replace(' focus', ''); chip.className += ' focus'; ctrlC.down();
+            t('карточка C: «вниз» со строки источника — как в ядре (в «Похожее»)', Rc.focus.length === 1 && coreDown === 1);
+            chip.className = 'bs-sf__chip selector'; chip.offsetWidth = 0; b1.className += ' focus'; ctrlC.down();
+            t('карточка C: строки источника нет (спрятана) — «вниз» с кнопок как в ядре', Rc.focus.length === 1 && coreDown === 2);
+        }
         {   // тестер 2.4.22 (B1): «Продолжить просмотр» → ОК на сериале → источник → Назад: ядро ставит фокус на свою спрятанную кнопку
             const Rb = { focus: [] }; Rb.C = { add() {}, toggle() {}, enabled: () => ({ name: 'full_start' }), collectionSet() {}, collectionFocus: el => Rb.focus.push(el), collectionAppend() {}, listener: { follow() {}, remove() {} } };
             const kb = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: Rb.C } }); kb.tick(); kb.Y.start(); kb.flush();

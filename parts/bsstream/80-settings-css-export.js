@@ -174,7 +174,9 @@
             '.bs-sh__btn--main{font-weight:800}',
             /* ряды: ряд в фокусе сразу под панелью; афиша — прокрутка ниже (transform) */
             '.bs-sh>.scroll{position:relative;z-index:1;' + tr('transition', 'transform .35s') + '}',
-            '.bs-sh>.scroll.bs-sc--bill{' + tr('transform', 'translateY(11.6em)') + '}',
+            // 10.4 em: постеры первого ряда под афишей кончаются у границы безопасной зоны (1026 из 1080), а не у самого края
+            // экрана (при 11.6 em — 1053: тестер 2.4.22); до кнопок афиши остаётся 1.7 em
+            '.bs-sh>.scroll.bs-sc--bill{' + tr('transform', 'translateY(10.4em)') + '}',
             '.bs-sh>.scroll>.scroll__content{padding-top:.8em}',
             // без маски (mask-image над движущимися рядами — не compositor-only: смешивание всего экрана с маской в каждом
             // кадре; https://web.dev/articles/simplify-paint-complexity-and-reduce-paint-areas ): низ уходит в чёрный
@@ -185,6 +187,10 @@
             '.bs-sh .items-line__head{margin-bottom:.7em;padding-left:2.4em}',
             '.bs-sh .items-line__title{font-size:1.5em;font-weight:700;color:' + SCR + '}',
             '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:1.8em;padding-right:3em}',
+            // последняя карточка ряда в фокусе (рост и рамка) — не ближе 5% к правому краю (рамка была у x = 1897 из 1920):
+            // пустой блок в конце ряда — ядро считает конец ряда по ширине его содержимого (поле прокрутки и отступ карточки
+            // на него не влияют)
+            '.bs-sh .items-line__body>.scroll>.scroll__content>.scroll__body:after{content:"";display:block;-webkit-flex-shrink:0;flex-shrink:0;width:3.6em;height:1px}',
             // прокрутка ряда (design2): 260 мс; кнопка пульта зажата (bs-keyrep) — 120 мс linear, не отстаёт от фокуса
             '.bs-sh .items-line__body>.scroll>.scroll__content>.scroll__body{' + tr('transition', 'transform .26s cubic-bezier(.25,.1,.25,1)') + '}',
             'body.bs-keyrep .bs-sh .items-line__body>.scroll>.scroll__content>.scroll__body,body.bs-keyrep .bs-sf__simrow{' + tr('transition', 'transform .12s linear') + '}',
@@ -315,6 +321,8 @@
             'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.02;letter-spacing:-.01em;margin-bottom:.1em;-webkit-line-clamp:2;max-width:10em}',
             'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:1.4em;max-width:6.5em;width:auto;height:auto;display:block}',
             'body.bs-stream .bs-sf .full-start-new__title img.bs-sf__logo-off{display:none!important}',
+            // под логотипом-картинкой — название текстом, одной строкой (29 px на 1920), как на афише главной
+            '.bs-sf__under{margin-top:.3em;font-size:1.3em;font-weight:700;line-height:1.2;color:' + SCR + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:28em}',
             // тёмный логотип на тёмном кадре (QA7: «Тринити») — мягкий светлый ореол фоном самой картинки (виден сквозь её
             // прозрачные места; без filter). Логотип ставят и плагины (позже нас) — правило на любую картинку в названии
             'body.bs-stream .bs-sf .full-start-new__title.bs-sf__logo{overflow:visible;display:block;-webkit-line-clamp:none;line-height:1}',
@@ -329,6 +337,8 @@
             '.bs-sf__box{display:inline-block;vertical-align:middle;margin-right:.5em;border:.08em solid #5A6A96;padding:.1em .45em;border-radius:.2em;font-size:1.25em;font-weight:700;line-height:1.3;color:' + SCR + '}',
             // шрифты карточки по правилу 25: текст ≥ 28 px при 1920 (≥ 19 при 1280), мелкое ≥ 24 (тестировщик 2026-12-03)
             '.bs-sf__descr{margin-top:.7em;color:' + SCR + ';font-size:1.26em;line-height:1.5;' + clamp(3) + '}',
+            // со строкой названия под логотипом описание — две строки: «Похожее» внизу первого экрана не уезжает за край
+            '.bs-sf__under~.bs-sf__info .bs-sf__descr{-webkit-line-clamp:2}',
             '.bs-sf__more{margin-top:.7em;color:#BCBCBC;line-height:1.6;font-size:1em}',
             '.bs-sf__more>div{' + clamp(1) + '}',
             // описание уже в шапке карточки — в «Подробно» Lampa не повторяем (остальные сведения там остаются)
@@ -339,6 +349,9 @@
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-eps{-webkit-box-ordinal-group:2;-webkit-order:1;order:1}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-trailer{-webkit-box-ordinal-group:3;-webkit-order:2;order:2}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--play{-webkit-box-ordinal-group:4;-webkit-order:3;order:3}',
+            // значок закладки закрашен только у карточки из «Моего списка» (класс ставит bookMark; ядро красит при любой отметке)
+            'body.bs-stream .bs-sf .button--book.bs-book path{fill:transparent}',
+            'body.bs-stream .bs-sf .button--book.bs-book-on path{fill:currentColor}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-like{-webkit-box-ordinal-group:6;-webkit-order:5;order:5}',
             // «Реакции» и «Подписаться» — в меню «⋯» (optionsMenu); на карточке только «Избранное», «Нравится», «⋯»
@@ -396,7 +409,7 @@
             // запас внизу: последний пункт (у «Года» — «1990-е и раньше») доезжает до экрана целиком (11d); сверху и между
             // пунктами — место под кольцо фокуса (design2: зазор и солнце, как у кнопок карточки — задача 17)
             SB + '.selectbox__body .scroll__body{padding-top:.5em;padding-bottom:2.4em}',
-            SB + '.selectbox-item{margin:.3em 4.6em .3em 1em;padding:.95em 1.1em;border-radius:' + CARD_R + ';color:' + SCR + '}',
+            SB + '.selectbox-item{margin:.3em 5.2em .3em 1em;padding:.95em 1.1em;border-radius:' + CARD_R + ';color:' + SCR + '}',
             SB + '.selectbox-item__title{font-size:1.45em;font-weight:600;line-height:1.3}',
             SB + '.selectbox-item__subtitle{margin-top:.25em;font-size:1.25em;color:' + FOG + ';' + trans(STEP) + '}',
             SB + '.selectbox-item.focus,' + SB + '.selectbox-item.hover{background:transparent;color:' + NIGHT + '}',
@@ -508,7 +521,8 @@
             '.bs-se__season--on{color:' + SCR + ';font-weight:800;background:' + BTN + '}',
             '.bs-se__src{margin-top:1em;background:' + BTN + ';color:' + BTX + '}',
             // «Источник» (задача 12): строки источников — как сезоны «Все серии»; недоступные тусклые, причина справа
-            '.bs-sx .bs-sx__left{width:46%;max-width:none}',
+            // справа — место для роста строки в фокусе (1.05 от левого края): раньше она вылезала за край панели (тестер 2.4.22)
+            '.bs-sx .bs-sx__left{width:46%;max-width:none;padding-right:4.2em}',
             '.bs-sx__src{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;color:' + SCR + '}',
             // недоступный источник (Skaz без входа): тусклее обычных строк, но текст читается — FOG на NIGHT ≈ 9:1 (было opacity .5 ≈ 3:1)
             '.bs-sx__src--off{color:' + FOG + ';font-weight:400}',
@@ -520,7 +534,7 @@
             '.bs-sx__vh{font-size:1.6em}',
             '.bs-sx__note{margin-top:1em;color:' + FOG + ';line-height:1.5}',
             '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.25em;line-height:1.4}',
-            '.bs-se__right{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;overflow:hidden;padding:3em 3em 0 1.6em;position:relative}',
+            '.bs-se__right{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;overflow:hidden;padding:3em 5.4em 0 1.6em;position:relative}',   // справа — безопасная зона: строка в фокусе (рост 1.03 и рамка) не ближе 5% к краю
             '.bs-se__list{' + tr('transition', 'transform .25s') + '}',
             '.bs-se__ep{' + flex + ';padding:.8em;border-radius:' + CARD_R + ';margin-bottom:.4em;background:transparent}',
             '.bs-se__ep{margin-bottom:.7em}',
@@ -749,6 +763,6 @@
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
         wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
-        _ghostReady: ghostReady, _ssYear: ssYear, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
+        _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();

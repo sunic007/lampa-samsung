@@ -192,12 +192,25 @@
                 var down = ctrl.down;
                 ctrl.__bsLight = 1;
                 ctrl.down = function () {
+                    // «вниз» с любой кнопки ряда — на строку источника под кнопками (она у левого края: с «⋯» и «Нравится»
+                    // ядро по геометрии уходило мимо неё в «Похожее» — тестер 2.4.22)
+                    var ch = S.on ? chipBelow(item) : null;
+                    if (ch) { try { Lampa.Controller.collectionFocus(ch.el, ch.root); return; } catch (x) {} }
                     var its = link && isArr(link.items) ? link.items : null, last = its && its[its.length - 1] === item && its.length >= ((link.rows && link.rows.length) || 0);
                     if (S.on && last && !Navigator.canmove('down')) return;
                     return down.apply(this, arguments);
                 };
             }
         });
+    }
+    /** Строка источника под кнопками карточки, если фокус сейчас в ряду кнопок (иначе null). */
+    function chipBelow(item) {
+        try {
+            var r = $(item.render()), root = r.hasClass('full-start-new') ? r[0] : r.find('.full-start-new').first()[0];
+            if (!root) return null;
+            var f = $(root).find('.full-start-new__buttons .selector.focus')[0], chip = $(root).find('.bs-sf__chip.selector')[0];
+            return f && chip && shown(chip) ? { el: chip, root: root } : null;
+        } catch (e) { return null; }
     }
     /** Постер слева у «Стрима» спрятан (кадр на весь экран) — не качаем его: адрес снят, «Стрим» выключат — вернём (unFull). */
     function noPoster(item) {
