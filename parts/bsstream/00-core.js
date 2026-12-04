@@ -144,7 +144,7 @@ var BSStream = (function () {
         s.id = CSS_ID;
         s.type = 'text/css';
         s.setAttribute('data-accent', accent());
-        s.appendChild(document.createTextNode(css(accent())));
+        s.appendChild(document.createTextNode(css(accent()) + topCss(accent())));   // + меню сверху (15-topnav.js)
         (document.head || document.getElementsByTagName('head')[0] || document.body).appendChild(s);
     }
     function removeCss() { var s = document.getElementById(CSS_ID); if (s && s.parentNode) s.parentNode.removeChild(s); }
@@ -239,6 +239,7 @@ var BSStream = (function () {
             registerAll();
             try { svcMigrate(); } catch (e) { log('сервисы: перенос', e && e.message); }
             homeMain();
+            topStart();                                  // меню сверху вместо полосы (15-topnav.js)
             rail();
             if (window.appready) ready();
             else {
@@ -301,6 +302,7 @@ var BSStream = (function () {
         bodyClass('bs-stream-all', false);
         bodyClass('bs-stream-cat', false);
         S.home = false;
+        topStop();
         if (was || $('body').hasClass('bs-stream-rail')) unrail();
         removeCss();
     }
