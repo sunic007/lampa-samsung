@@ -449,7 +449,10 @@
             // сетка «Турецких» (restyle-tk): заголовок — под меню; строка «Турецкие сериалы» не нужна — раздел выбран в меню
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:4.7em}',
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead .bs-tk__kick{display:none}',
-            B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:4.6em}',
+            B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:5em}',   // логотип крупнее (владелец 2026-12-04: при 1280 был 70 px)
+            // сообщения Lampa — справа сверху под часами, не поверх ряда «Топ 10» (владелец 2026-12-04)
+            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:2.4em!important;top:4.6em!important;bottom:auto!important;max-width:32em!important;min-width:0!important}',
+            'html ' + B + ' .noty.noty--visible{' + tr('transform', 'none') + '!important}',
             B + ' .bs-sh--svc .bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__descr{-webkit-line-clamp:2}',
             // (с плашкой «Топ 10» — описание в одну строку: иначе текст афиши встаёт под вкладки)
             B + ' .bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:1}',

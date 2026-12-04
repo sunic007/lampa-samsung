@@ -3103,20 +3103,24 @@ async function streamSearchTabs(width) {
             const a = document.querySelector('.activity--active'), f = a && a.querySelector('.selector.focus'), v = a && a.querySelector('.bs-ss__view');
             if (!f || !v) return null;
             const r = f.getBoundingClientRect(), w = v.getBoundingClientRect();
-            let ring = 0;
+            let ring = 0, fill = false;
             // рамка — у самого элемента или у его слоя фокуса ::before / ::after (design2: слой проявляется прозрачностью)
             [getComputedStyle(f), getComputedStyle(f, '::before'), getComputedStyle(f, '::after')].forEach((cs, i) => {
                 if (i && (cs.content === 'none' || !(parseFloat(cs.opacity) > 0))) return;
                 (cs.boxShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g) || []).forEach(s => { const n = s.split(/px\s*/).map(parseFloat); ring = Math.max(ring, n[3] || 0); });
+                // светлая рамка — бордюр слоя фокуса (cardBorder), а не тёмный ореол вокруг него; считаем и её
+                if (i && cs.borderTopStyle !== 'none') ring = Math.max(ring, parseFloat(cs.borderTopWidth) || 0);
+                // фокус заливкой (focusFill: светлый слой под текстом) — рамка не нужна, выделение сильнее
+                if (i && /rgb\(243, 245, 250\)/.test(cs.backgroundColor)) fill = true;
             });
-            return { top: r.top - ring, bottom: r.bottom + ring, left: r.left - ring, right: r.right + ring, vt: w.top, vb: w.bottom, vl: w.left, vr: w.right, ring, tile: /bs-ss__(tile|ai)/.test(f.className) };
+            return { fill, top: r.top - ring, bottom: r.bottom + ring, left: r.left - ring, right: r.right + ring, vt: w.top, vb: w.bottom, vl: w.left, vr: w.right, ring, tile: /bs-ss__(tile|ai)/.test(f.className) };
         });
         const fc = await focusCheck(page);
         rep.steps.push(label + ' — ' + JSON.stringify(g && { t: Math.round(g.top), b: Math.round(g.bottom), vt: Math.round(g.vt), vb: Math.round(g.vb), ring: g.ring }));
         if (!g) return fail(name + ', ' + label + ': нет фокуса или области результатов');
         if (g.tile && (g.top < g.vt - 0.5 || g.bottom > g.vb + 0.5 || g.left < g.vl - 0.5 || g.right > g.vr + 0.5)) fail(name + ', ' + label + ': плитка в фокусе (с рамкой) не целиком в области результатов (' + [g.top, g.bottom, g.vt, g.vb].map(Math.round).join(', ') + ')');
         if (g.top < 0 || g.bottom > height) fail(name + ', ' + label + ': фокус за краем экрана');
-        if (g.ring < (width === 1920 ? 4 : 2.6)) fail(name + ', ' + label + ': рамка фокуса ' + g.ring + ' px (нужно ≥ 4 при 1920)');
+        if (!g.fill && g.ring < (width === 1920 ? 4 : 2.6)) fail(name + ', ' + label + ': рамка фокуса ' + g.ring + ' px (нужно ≥ 4 при 1920)');
         // безопасная зона ТВ (правило 25): рамка фокуса не ближе 5% к правому и нижнему краю экрана
         if (g.right > width * 0.95 + 0.5) fail(name + ', ' + label + ': рамка фокуса у правого края — ' + Math.round(width - g.right) + ' px (нужно ≥ ' + Math.round(width * 0.05) + ')');
         if (g.tile && g.bottom > height * 0.95 + 0.5) fail(name + ', ' + label + ': рамка фокуса у нижнего края — ' + Math.round(height - g.bottom) + ' px (нужно ≥ ' + Math.round(height * 0.05) + ')');

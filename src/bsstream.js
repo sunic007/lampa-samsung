@@ -1205,7 +1205,10 @@ var BSStream = (function () {
             // сетка «Турецких» (restyle-tk): заголовок — под меню; строка «Турецкие сериалы» не нужна — раздел выбран в меню
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:4.7em}',
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead .bs-tk__kick{display:none}',
-            B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:4.6em}',
+            B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:5em}',   // логотип крупнее (владелец 2026-12-04: при 1280 был 70 px)
+            // сообщения Lampa — справа сверху под часами, не поверх ряда «Топ 10» (владелец 2026-12-04)
+            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:2.4em!important;top:4.6em!important;bottom:auto!important;max-width:32em!important;min-width:0!important}',
+            'html ' + B + ' .noty.noty--visible{' + tr('transform', 'none') + '!important}',
             B + ' .bs-sh--svc .bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__descr{-webkit-line-clamp:2}',
             // (с плашкой «Топ 10» — описание в одну строку: иначе текст афиши встаёт под вкладки)
             B + ' .bs-sh--svc .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--home .bs-sh__badge:not(.hide)~.bs-sh__descr{-webkit-line-clamp:1}',
@@ -5193,7 +5196,7 @@ var BSStream = (function () {
             // владелец 2026-12-04 («на ТВ большая пустота над рядами»): название — рядом с логотипом, текст афиши стал ниже — панель
             // на 4em ниже (ряды под ней выше), запас под текст в рядах тоже; вид с кнопками прежний: его сдвиги на 4em больше
             '.bs-sh__panel{position:relative;z-index:2;height:16em}',
-            '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:34em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
+            '.bs-sh__info{position:absolute;left:2.4em;bottom:.4em;width:36em;' + tr('transition', 'transform .35s,opacity .3s') + ';text-shadow:0 .06em .5em rgba(0,0,0,.6)}',
             '.bs-sh__info--empty{opacity:0}',
             '.bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(14.6em)') + '}',
             // ряды: блок текста постоянной высоты (самый высокий набор строк) — название стоит на месте, а не прыгает на 80–170 px,
@@ -5218,8 +5221,9 @@ var BSStream = (function () {
             '.bs-sh__logo--img .bs-sh__logoimg{position:static;max-height:100%;max-width:20em;-webkit-flex-shrink:0;flex-shrink:0}',
             '.bs-sh__logo--img .bs-sh__name{display:none}',
             '.bs-sh__meta .bs-sh__mname{display:none;font-weight:700;color:' + SCR + '}',
-            // владелец 2026-12-04: название в строке выделено — светлая рамка-капсула; отступ внутри, чтобы рамка не липла к буквам на ТВ
-            '.bs-sh__logo--img~.bs-sh__meta .bs-sh__mname{display:inline-block;padding:.14em .75em;line-height:1.2;border:.1em solid rgba(243,245,250,.6);border-radius:.55em;background:rgba(243,245,250,.1)}',
+            // владелец 2026-12-04: название в строке выделено — светлая рамка-капсула; отступ внутри, чтобы рамка не липла к буквам на ТВ;
+            // длинное название — с многоточием (целиком оно на логотипе), чтобы рейтинг, год и тип всегда были видны
+            '.bs-sh__logo--img~.bs-sh__meta .bs-sh__mname{display:inline-block;vertical-align:middle;max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:.14em .75em;line-height:1.2;border:.1em solid rgba(243,245,250,.6);border-radius:.55em;background:rgba(243,245,250,.1)}',
             // в рядах блок с логотипом уменьшен меньше, чем блок с названием текстом (.8 против .66): под логотипом теперь строка
             // названия, и сам логотип стал мелким — 68 px из 1080 (тестер 2.4.22); так он 93 px, строка под ним — 29 px
             '.bs-sh--rows .bs-sh__logo.bs-sh__logo--img{' + tr('transform', 'scale(.8)') + '}',
