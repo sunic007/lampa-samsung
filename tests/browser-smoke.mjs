@@ -3798,6 +3798,9 @@ async function streamTabSwap(width, lite) {
             try { new PerformanceObserver(l => { if (ts.on) l.getEntries().forEach(e => ts.lt.push(Math.round(e.duration))); }).observe({ entryTypes: ['longtask'] }); } catch (e) {}
             const op = e => { const cs = getComputedStyle(e); return cs.display === 'none' || cs.visibility === 'hidden' ? 0 : parseFloat(cs.opacity); };
             const url = e => (/url\("?([^")]+)/.exec((e && e.style.backgroundImage) || '') || [])[1] || '';
+            // видимость с учётом предков и верх элемента на экране — для проверки «два слоя текста сразу»
+            const eff = e => { let o = 1; for (let n = e; n && n.nodeType === 1 && o > 0; n = n.parentNode) { const cs = getComputedStyle(n); if (cs.display === 'none' || cs.visibility === 'hidden') return 0; o *= parseFloat(cs.opacity); } return Math.round(o * 100) / 100; };
+            const box = e => { if (!e || !(e.textContent || '').trim()) return null; const r = e.getBoundingClientRect(); return r.width ? { y: Math.round(r.top * 10) / 10, x: Math.round(r.left * 10) / 10, o: eff(e) } : null; };
             // переход кадра афиши в заготовке идёт у видеокарты и не ждёт страницу: когда он закончится (мс страницы) — из самой анимации
             const animEnd = e => { try { const a = e.getAnimations()[0]; if (!a) return null; const d = +a.effect.getTiming().duration || 0; return a.startTime === null ? null : Math.round(a.startTime + d); } catch (x) { return null; } };
             // шаги смены вкладки (TS_MARKS=1): когда что случилось, мс от нажатия
@@ -3813,7 +3816,8 @@ async function streamTabSwap(width, lite) {
                     ts.f.push({ t: Math.round(performance.now()), tab: obj && obj.component === 'main' ? (obj.source === 'bs_stream_svc' ? obj.bs_svc : 'all') : '?', ghosts: gs.length, gOp: g ? op(g) : 0,
                         gImg: gOld.length ? Math.max(...gOld.map(op)) : 0, gNew: gNew ? url(gNew) : '', gNewOp: gNew ? op(gNew) : 0, gNewEnd: gNew ? animEnd(gNew) : null,
                         gTitle: gName && op(gName) > 0.05 ? (gName.textContent || '').trim() : '', gCards: !!g && !!g.querySelector('.card__img[src], .card .card__title'),
-                        hero: top ? url(top) : '', hOp: top && url(top) ? op(top) : 0, title: a ? ((a.querySelector('.bs-sh__name') || {}).textContent || '') : '', cards: a ? a.querySelectorAll('.bs-sh .card').length : 0 });
+                        two: a && (g ? (ts.tw = 6) : ts.tw-- > 0) ? { gn: g ? box(g.querySelector('.bs-sh__name')) : null, n: box(a.querySelector('.bs-sh__name')), gt: g ? box(g.querySelector('.bs-tab')) : null, t: box(a.querySelector('.bs-tab')) } : null,
+                        hero: top ? url(top) : '', hOp: top && url(top) ? eff(top) : 0, title: a ? ((a.querySelector('.bs-sh__name') || {}).textContent || '') : '', cards: a ? a.querySelectorAll('.bs-sh .card').length : 0 });
                 }
                 requestAnimationFrame(loop);
             };
@@ -3857,7 +3861,27 @@ async function streamTabSwap(width, lite) {
                 if (f.ghosts && f.gOp > 0.95 && f.gImg > 0.9 && f.gNewOp < 0.5) frozenMs += d;                     // прежний кадр афиши в полную яркость
                 maxGap = Math.max(maxGap, d);
             }
-            return { ok, to: id, heroMs, heroRafMs: rafMs, firstMs: first ? first.t - t0 : null, doneMs: full ? full.t - t0 : null, coverMin: Math.round(covMin * 100) / 100, oldContentMs: oldMs, darkMs, oldHeroFullMs: frozenMs, maxFrameGapMs: maxGap, frames: upTo + 1 };
+            // два слоя текста сразу: название афиши или строка вкладок видны и в заготовке, и на главной под ней со сдвигом > 1 px.
+            // Прежняя главная (до перестройки) под заготовкой закрыта её сплошным фоном — считаем, только если заготовка просвечивает;
+            // новая главная — строго: сдвига с заготовкой быть не должно, даже пока она закрыта.
+            const off = (p, q) => p && q && p.o > 0.05 && q.o > 0.05 ? Math.max(Math.abs(p.y - q.y), Math.abs(p.x - q.x)) : 0;
+            let twoMs = 0, twoMax = 0, twoWhat = '';
+            for (let i = 1; i <= upTo; i++) {
+                const f = fr[i - 1], w = f.two; if (!w || !f.ghosts) continue;
+                if (f.tab !== id && !(f.gOp < 0.95)) continue;
+                const dn = off(w.gn, w.n), dt = off(w.gt, w.t), d = Math.max(dn, dt);
+                if (d > 1) { twoMs += fr[i].t - f.t; if (d > twoMax) { twoMax = d; twoWhat = dn >= dt ? 'название' : 'вкладки'; } }
+            }
+            // снятие заготовки: название и вкладки главной стоят там же, где были в заготовке (нет скачка)
+            let jump = 0, jumpWhat = '';
+            for (let i = 1; i < fr.length; i++) {
+                const p = fr[i - 1], q = fr[i]; if (!(p.ghosts && p.two && !q.ghosts && q.two && q.tab === id)) continue;
+                const jn = p.two.gn && q.two.n ? Math.abs(p.two.gn.y - q.two.n.y) : 0, jt = p.two.gt && q.two.t ? Math.abs(p.two.gt.y - q.two.t.y) : 0;
+                if (Math.max(jn, jt) > jump) { jump = Math.max(jn, jt); jumpWhat = jn >= jt ? 'название' : 'вкладки'; }
+            }
+            if (process.env.TS_DUMP) console.error(id, JSON.stringify(fr.filter(f => f.two).map(f => [f.t - t0, f.tab, f.gOp, f.two])));
+            const gText = (fr.find(f => f.ghosts && f.gTitle) || {}).gTitle || '';   // текста афиши в заготовке быть не должно
+            return { ok, to: id, ghostText: gText, twoLayersMs: twoMs, twoLayersPx: Math.round(twoMax * 10) / 10, twoLayersWhat: twoWhat, dropJumpPx: Math.round(jump * 10) / 10, dropJumpWhat: jumpWhat, heroMs, heroRafMs: rafMs, firstMs: first ? first.t - t0 : null, doneMs: full ? full.t - t0 : null, coverMin: Math.round(covMin * 100) / 100, oldContentMs: oldMs, darkMs, oldHeroFullMs: frozenMs, maxFrameGapMs: maxGap, frames: upTo + 1 };
         };
         const swap = async (label, id, act, limit) => {
             const oldTitle = await page.evaluate(() => { __ts.f = []; __ts.lt = []; __ts.on = true; return ((document.querySelector('.activity--active .bs-sh__name') || {}).textContent || '').trim(); });
@@ -3978,11 +4002,15 @@ async function streamTabSwap(width, lite) {
         R.net = { api: net.api.length, heroImgs: net.img.length, imgAborted: net.imgAborted };
         R.store = await page.evaluate(() => { const v = localStorage.getItem('bs_svc_rows'); return v ? v.length : 0; });
         // пределы
-        const lim = lite ? { pre: 1200, warm: 1200 } : { pre: 1000, warm: 900 };
+        // «Плавный режим»: кадр афиши заранее не грузим (только данные) — он приходит уже после ОК, предел мягче
+        const lim = lite ? { pre: 1500, warm: 1200 } : { pre: 1000, warm: 900 };
         if (pre.heroMs === null || pre.heroMs > lim.pre) fail(name + ': после остановки фокуса и ОК новая афиша через ' + pre.heroMs + ' мс (предел ' + lim.pre + ')');
         if (warm.heroMs === null || warm.heroMs > lim.warm) fail(name + ': повторная вкладка — афиша через ' + warm.heroMs + ' мс (предел ' + lim.warm + ')');
         R.swaps.forEach(s => {
             if (s.oldContentMs > 0) fail(name + ': ' + s.step + ' — прежнее содержимое (название / карточки) под новой вкладкой ' + s.oldContentMs + ' мс');
+            if (s.twoLayersMs > 0) fail(name + ': ' + s.step + ' — два слоя сразу: ' + s.twoLayersWhat + ' в заготовке и на главной со сдвигом ' + s.twoLayersPx + ' px, ' + s.twoLayersMs + ' мс');
+            if (s.ghostText) fail(name + ': ' + s.step + ' — в заготовке текст афиши «' + s.ghostText.slice(0, 40) + '» (его потом повторяет главная)');
+            if (s.dropJumpPx > 1) fail(name + ': ' + s.step + ' — при снятии заготовки ' + s.dropJumpWhat + ' прыгает на ' + s.dropJumpPx + ' px');
             if (s.coverMin < 0.3) fail(name + ': ' + s.step + ' — провал афиши в чёрное (видно ' + s.coverMin + ' от полной, ' + s.darkMs + ' мс)');
         });
         if (R.okKeyMaxMs > 16) fail(name + ': обработка ОК на вкладке ' + R.okKeyMaxMs + ' мс при процессоре ×6 (предел 16; ' + R.okKeys.join(', ') + ')');

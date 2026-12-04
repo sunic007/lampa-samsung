@@ -1909,11 +1909,10 @@ var BSStream = (function () {
      *   0) в нажатии — ничего, кроме записи «куда» (нажатие укладывается в 16 мс);
      *   1) ближайший кадр — запросы рядов и кадра афиши новой вкладки (если не загружены заранее) и заготовка новой вкладки
      *      поверх экрана: вкладки уже с новой выбранной, пустые места текста и рядов;
-     *   2) афиша известна — её название и сведения
-     *      сразу в заготовке; кадр декодирован — проявляется в заготовке за 250 мс (переход идёт у видеокарты и не
+     *   2) кадр афиши новой вкладки декодирован — проявляется в заготовке за 250 мс (переход идёт у видеокарты и не
      *      останавливается, пока ядро строит главную). Ждём ряд афиши не дольше GO_DATA мс, кадр — не дольше GO_IMG мс;
      *      «Плавный режим» и «без анимации» — не ждём, кадра заранее нет;
-     *   3) перестройка главной; когда новая готова — заготовка растворяется (tabGhostDrop). */
+     *   3) перестройка главной; когда новая готова — заготовку убираем сразу (tabGhostDrop). */
     var GO_DATA = 500, GO_IMG = 350;
     function svcGo(tab, kind, focusKey) {
         var a = null;
@@ -1958,7 +1957,7 @@ var BSStream = (function () {
         }
         if (g.step === 2 && P.key === g.pk) {
             try {
-                if (P.done && !g.dataAt) { g.dataAt = now; tabGhostHero(P.hero, g.s); }
+                if (P.done && !g.dataAt) g.dataAt = now;
                 if (P.ready && !g.shown) { g.shown = true; tabGhostArt(P.url); }
             } catch (e) { log('вкладка', e && e.message); }
             if (g.wait) {
@@ -1989,11 +1988,14 @@ var BSStream = (function () {
      * вместо названия, описания и рядов — пустые места (плашки и рамки карточек), под ними — прежний кадр афиши (через
      * 0,3 с ожидания он притухает: видно, что идёт загрузка). Прежних названия, описания и карточек под новой вкладкой нет.
      * Новая главная готова — есть карточки и её кадр афиши уже декодирован и стоит целиком (или прошло TAB_GHOST_ART мс) —
-     * заготовка растворяется за TAB_GHOST_FADE мс (только opacity): прежний кадр переходит в новый. Потом слой убираем из DOM
-     * и отпускаем его картинки. Страховка — TAB_GHOST_MAX мс и любое нажатие пульта. Заготовка не ловит ни пульт, ни мышь.
-     * «Плавный режим» и «без анимации» — убираем сразу, без перехода. Без setInterval: цепочка setTimeout. */
-    var TAB_GHOST_ID = 'bs-tab-ghost', TAB_GHOST_MAX = 3000, TAB_GHOST_ART = 1500, TAB_GHOST_FADE = 250, TAB_GHOST_TICK = 50;
-    var G = { el: null, t: 0, since: 0, key: null, go: null, goT: 0, live: false };
+     * заготовку убираем сразу, без растворения: новая главная под ней стоит на своём месте (tabGhostCalm — без «въезда» ядра),
+     * кадр афиши тот же, что в заготовке. Текста афиши и кнопок в заготовке нет (у настоящей афиши вместо названия бывает
+     * логотип, строк описания разное число — совпасть до пикселя нельзя): текст новой главной проявляется за TAB_GHOST_IN мс
+     * на месте плашек. Двух слоёв текста или вкладок со сдвигом нет ни в одном кадре. Слой — из DOM,
+     * его картинки отпускаем. Страховка — TAB_GHOST_MAX мс и любое нажатие пульта. Заготовка не ловит ни пульт, ни мышь.
+     * Без setInterval: цепочка setTimeout. */
+    var TAB_GHOST_ID = 'bs-tab-ghost', TAB_GHOST_MAX = 3000, TAB_GHOST_ART = 1500, TAB_GHOST_TICK = 50, TAB_GHOST_IN = 200;
+    var G = { el: null, t: 0, since: 0, key: null, go: null, goT: 0, live: false, act: null };
     function tabGhostOn() { return !!G.el; }
     /** Пустое место текста (плашка) шириной w. */
     function skBar(box, cls, w) { var b = div('bs-gh__bar ' + cls, box); b.style.width = w; return b; }
@@ -2019,8 +2021,8 @@ var BSStream = (function () {
         skBar(b, 'bs-gh__bar--line', '100%');
         skBar(b, 'bs-gh__bar--line', '78%');
         btns = div('bs-sh__btns', info);
-        b = div('bs-sh__btn bs-sh__btn--main', btns); b.innerHTML = ICONS.play; span(b, 'Смотреть');
-        b = div('bs-sh__btn', btns); b.innerHTML = ICONS.info; span(b, 'Подробнее');
+        div('bs-sh__btn bs-gh__btn', btns).style.width = '8.2em';   // кнопки — тоже пустые места: текста в заготовке нет вовсе
+        div('bs-sh__btn bs-gh__btn', btns).style.width = '9.2em';
         sc = div('scroll bs-sc--bill', sh);
         b = div('scroll__body', div('scroll__content', sc));
         skRow(b, !!s && svcRowsOf(s)[0] === 'top');
@@ -2045,20 +2047,6 @@ var BSStream = (function () {
     function heroMeta(meta, a, tag) {
         if (tag) meta.appendChild(tag);                              // «Prime Video» · 72% рейтинг · 2022 · Сериал …
         for (var i = 0; i < a.meta.length; i++) { var s = document.createElement('span'); s.className = a.meta[i].c || ''; s.textContent = a.meta[i].t; meta.appendChild(s); }
-    }
-    /** Афиша новой вкладки известна — в заготовке вместо пустых мест её название, сведения и описание (кнопки остаются). */
-    function tabGhostHero(a, s) {
-        var el = G.el, info = el && el.querySelector ? el.querySelector('.bs-sh__info') : null, kids, i, btns, d;
-        if (!info || !a) return;
-        kids = info.childNodes;
-        for (i = kids.length - 1; i >= 0; i--) { if (/(^|\s)bs-sh__btns(\s|$)/.test(kids[i].className || '')) btns = kids[i]; else info.removeChild(kids[i]); }
-        var put = function (cls, text) { var x = div(cls, null, text); info.insertBefore(x, btns || null); return x; };
-        div('bs-sh__name', put('bs-sh__logo'), a.title);
-        if (a.rank) heroBadge(put('bs-sh__badge'), a.rank);
-        heroMeta(put('bs-sh__meta'), a, s ? heroTag(s) : null);
-        if (a.label) put('bs-sh__label', a.label);
-        d = put('bs-sh__descr', a.descr);
-        void d;
     }
     /** Кадр афиши новой вкладки декодирован — проявляется в заготовке поверх прежнего (анимация opacity — у видеокарты). */
     function tabGhostArt(url) {
@@ -2118,12 +2106,31 @@ var BSStream = (function () {
         G.live = true;
         G.since = Date.now();
         $(G.el).addClass('bs-gh--wait');
+        try { var na = Lampa.Activity.active(), ne = na && na.activity && fn(na.activity, 'render') ? na.activity.render() : null; tabGhostCalm(ne && ne[0] ? ne[0] : ne); } catch (e) {}
         if (!G.key) {
             G.key = function () { tabGhostDrop(false); };
             try { window.addEventListener('keydown', G.key, true); } catch (e) {}
         }
         clearTimeout(G.t);
         G.t = setTimeout(tabGhostTick, TAB_GHOST_TICK);
+    }
+    /** Новая главная под заготовкой встаёт сразу на своё место: без «въезда снизу» ядра (animation-activity) и без
+     *  проявления экрана (.activity: opacity .3s). Иначе в момент снятия заготовки текст и вкладки видны дважды со сдвигом.
+     *  Анимацию тела экрана выключаем насовсем (вернуть — она начнётся заново), переход экрана возвращаем в tabGhostDrop. */
+    function tabGhostCalm(el) {
+        if (!el || !el.style || G.act === el) return;
+        G.act = el;
+        el.style.cssText += ';-webkit-transition:none;transition:none';
+        var b = el.querySelector ? el.querySelector('.activity__body') : null;
+        if (b && b.style) b.style.cssText += ';-webkit-animation:none;animation:none';
+    }
+    /** Экран новой главной стоит на месте и виден целиком (страховка, если tabGhostCalm не достал экран сразу). */
+    function tabGhostStill(act) {
+        if (typeof getComputedStyle !== 'function') return true;
+        try {
+            var b = act.querySelector('.activity__body'), cs = getComputedStyle(act), cb = b ? getComputedStyle(b) : null, tf = cb ? cb.transform || cb.webkitTransform || 'none' : 'none';
+            return !(parseFloat(cs.opacity) < 0.99) && (!cb || (!(parseFloat(cb.opacity) < 0.99) && (tf === 'none' || tf === 'matrix(1, 0, 0, 1, 0, 0)')));
+        } catch (e) { return true; }
     }
     /** Новая главная что-то показала (кадр афиши встал, ряды построены) — проверить готовность сейчас, не ждать таймера. */
     function tabGhostPoke() {
@@ -2144,8 +2151,9 @@ var BSStream = (function () {
     function tabGhostReady(ms) {
         var act = document.querySelector('.activity--active'), n = act ? act.querySelector('.bs-sh') : null, info = n ? n.querySelector('.bs-sh__info') : null;
         if (!act) return false;
+        tabGhostCalm(act);
         return ghostReady({ home: !!n, cards: !!n && !!n.querySelector('.card'), rows: !!n && !!n.querySelector('.items-line'), art: !!n && !!n.querySelector('.bs-sh__img.bs-on'),
-            told: !!info && !/(^|\s)bs-sh__info--empty(\s|$)/.test(info.className || ''), loading: /(^|\s)activity--load(\s|$)/.test(act.className || '') }, ms);
+            told: !!info && !/(^|\s)bs-sh__info--empty(\s|$)/.test(info.className || ''), loading: /(^|\s)activity--load(\s|$)/.test(act.className || '') }, ms) && (ms >= TAB_GHOST_MAX || tabGhostStill(act));
     }
     function tabGhostTick() {
         var ms = Date.now() - G.since, ok = false;
@@ -2155,7 +2163,9 @@ var BSStream = (function () {
         if (ok || ms >= TAB_GHOST_MAX) return tabGhostDrop(false);
         G.t = setTimeout(tabGhostTick, TAB_GHOST_TICK);
     }
-    /** Убрать заготовку: растворить (now — сразу), затем слой — из DOM, его картинки — отпустить, ссылки — обнулить. */
+    /** Убрать заготовку — сразу, без растворения: новая главная под ней уже стоит на своём месте целиком, двух слоёв текста
+     *  на экране не бывает ни в одном кадре. Слой — из DOM, его картинки — отпустить, ссылки — обнулить.
+     *  now — отменить и назначенную смену вкладки. */
     function tabGhostDrop(now) {
         var el = G.el;
         clearTimeout(G.t);
@@ -2171,9 +2181,14 @@ var BSStream = (function () {
             if (el.parentNode) el.parentNode.removeChild(el);
             el = null;
         };
-        if (now || noAnim() || $('body').hasClass('bs-stream-lite')) return gone();
-        el.style.cssText += ';-webkit-transition:opacity .25s linear;transition:opacity .25s linear;opacity:0';
-        setTimeout(gone, TAB_GHOST_FADE + 60);
+        if (G.act) { try { G.act.style.transition = ''; G.act.style.webkitTransition = ''; } catch (e) {} G.act = null; }
+        gone();
+        if (now || noAnim() || $('body').hasClass('bs-stream-lite')) return;
+        // текст афиши новой главной проявляется на месте пустых плашек (только opacity); в заготовке текста не было — слой текста один
+        try {
+            var info = document.querySelector('.activity--active .bs-sh__info');
+            if (info) { $(info).addClass('bs-sh__info--in'); setTimeout(function () { $(info).removeClass('bs-sh__info--in'); }, TAB_GHOST_IN + 100); }
+        } catch (e) {}
     }
     /** Домашняя главная открывается, а запомнена вкладка сервиса — сразу её источник (без лишней загрузки «Всё»). */
     function svcStart(o) {
@@ -2795,7 +2810,7 @@ var BSStream = (function () {
          *  ждёт его конца. */
         /*  im — декодированная картинка кадра: держим ссылку, пока кадр на экране (браузер не выбросит декодированное), и
          *  отпускаем вместе со слоем (h.imgs — по одной на слой, всего не больше двух). Идёт смена вкладки (заготовка поверх
-         *  экрана, tabGhostOn) — кадр встаёт сразу, без своего перехода: растворяется заготовка над ним. */
+         *  экрана, tabGhostOn) — кадр встаёт сразу, без своего перехода: заготовку над ним снимаем сразу. */
         function swap(url, im) {
             if (h.dead || h.layers.length < 2) { heroFree(im); return; }
             if (h.fading) { if (h.pend) heroFree(h.pend.im); h.pend = { url: url, im: im || null }; return; }
@@ -5088,7 +5103,7 @@ var BSStream = (function () {
             '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + '}',
             '.bs-sh__img.bs-on{opacity:1;' + tr('transition', 'opacity .4s ease-out') + '}',
             '.bs-sh__img.bs-top{z-index:1}',
-            // смена вкладки: кадр новой главной встаёт сразу — растворяется заготовка над ним (tabGhostDrop)
+            // смена вкладки: кадр новой главной встаёт сразу, без перехода — заготовку над ним снимаем сразу (tabGhostDrop)
             'body .bs-sh__img.bs-on.bs-now,body.bs-stream-lite .bs-sh__img.bs-on.bs-now{' + tr('transition', 'none') + '}',
             /* заготовка новой вкладки (#bs-tab-ghost, задача 21): прежний кадр афиши через 0,3 с ожидания притухает; пустые места
              * текста и карточек; переходы — только opacity */
@@ -5105,6 +5120,10 @@ var BSStream = (function () {
             '.bs-gh__bar--name{height:3.2em}',
             '.bs-gh__bar--line{height:1em;margin:.2em 0}',
             '.bs-gh__bar--title{height:1.75em}',
+            '.bs-gh .bs-sh__btn.bs-gh__btn{background:rgba(243,245,250,.13);border-color:transparent;-webkit-box-shadow:none;box-shadow:none}',
+            // заготовку сняли — текст афиши новой главной проявляется (только opacity)
+            '.bs-sh__info--in{-webkit-animation:bs-gh-in .2s linear both;animation:bs-gh-in .2s linear both}',
+            'body.bs-stream-lite .bs-sh__info--in,body.no--animation .bs-sh__info--in{-webkit-animation:none;animation:none}',
             '.bs-gh .bs-sh__descr.bs-gh__sk{display:block}',
             '.bs-gh__cards{' + flex + ';overflow:hidden;padding-left:1.8em}',
             '.bs-gh .bs-gh__card{-webkit-flex-shrink:0;flex-shrink:0}',

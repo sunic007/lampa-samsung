@@ -131,7 +131,7 @@
             '.bs-sh__img{position:absolute;top:0;right:0;width:76%;height:78%;background-size:cover;background-position:50% 20%;background-repeat:no-repeat;opacity:0;' + tr('transform', 'translateZ(0)') + '}',
             '.bs-sh__img.bs-on{opacity:1;' + tr('transition', 'opacity .4s ease-out') + '}',
             '.bs-sh__img.bs-top{z-index:1}',
-            // смена вкладки: кадр новой главной встаёт сразу — растворяется заготовка над ним (tabGhostDrop)
+            // смена вкладки: кадр новой главной встаёт сразу, без перехода — заготовку над ним снимаем сразу (tabGhostDrop)
             'body .bs-sh__img.bs-on.bs-now,body.bs-stream-lite .bs-sh__img.bs-on.bs-now{' + tr('transition', 'none') + '}',
             /* заготовка новой вкладки (#bs-tab-ghost, задача 21): прежний кадр афиши через 0,3 с ожидания притухает; пустые места
              * текста и карточек; переходы — только opacity */
@@ -148,6 +148,10 @@
             '.bs-gh__bar--name{height:3.2em}',
             '.bs-gh__bar--line{height:1em;margin:.2em 0}',
             '.bs-gh__bar--title{height:1.75em}',
+            '.bs-gh .bs-sh__btn.bs-gh__btn{background:rgba(243,245,250,.13);border-color:transparent;-webkit-box-shadow:none;box-shadow:none}',
+            // заготовку сняли — текст афиши новой главной проявляется (только opacity)
+            '.bs-sh__info--in{-webkit-animation:bs-gh-in .2s linear both;animation:bs-gh-in .2s linear both}',
+            'body.bs-stream-lite .bs-sh__info--in,body.no--animation .bs-sh__info--in{-webkit-animation:none;animation:none}',
             '.bs-gh .bs-sh__descr.bs-gh__sk{display:block}',
             '.bs-gh__cards{' + flex + ';overflow:hidden;padding-left:1.8em}',
             '.bs-gh .bs-gh__card{-webkit-flex-shrink:0;flex-shrink:0}',

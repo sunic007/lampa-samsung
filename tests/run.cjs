@@ -8406,7 +8406,15 @@ async function serviceTests() {
             a.reqs.forEach((r, i) => answer(r, 100 + i * 20));
             t('«Плавный режим»: по остановке фокуса — только два ряда, без картинки', a.reqs.length === 2 && a.imgs.filter(i => i.src).length === 0);
             const src6 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
-            t('«Плавный режим» и «без анимации»: заготовку вкладки убираем сразу, без растворения', /if \(now \|\| noAnim\(\) \|\| \$\('body'\)\.hasClass\('bs-stream-lite'\)\) return gone\(\);/.test(src6));
+            const drop6 = (/function tabGhostDrop\(now\) \{[\s\S]*?\n    \}/.exec(src6) || [''])[0];
+            t('заготовку вкладки убираем сразу, без растворения (двух слоёв текста со сдвигом не бывает ни в одном кадре)', /\n        gone\(\);\n/.test(drop6) && !/opacity:0|setTimeout\(gone/.test(drop6));
+            const fill6 = (/function tabGhostFill\(sh, s, kind\) \{[\s\S]*?\n    \}/.exec(src6) || [''])[0];
+            t('в заготовке вкладки нет текста афиши и кнопок (только вкладки, пустые места и кадр); текст новой главной проявляется после снятия заготовки',
+                !!fill6 && !/Смотреть|Подробнее|bs-sh__name/.test(fill6) && !/function tabGhostHero/.test(src6) && /addClass\('bs-sh__info--in'\)/.test(drop6) &&
+                /\.bs-sh__info--in\{-webkit-animation:bs-gh-in \.2s linear both;animation:bs-gh-in \.2s linear both\}/.test(a.x.M._css()) && /body\.bs-stream-lite \.bs-sh__info--in,body\.no--animation \.bs-sh__info--in\{-webkit-animation:none;animation:none\}/.test(a.x.M._css()));
+            t('новая главная под заготовкой встаёт сразу на место: без «въезда» ядра и без проявления экрана; переход экрана возвращаем',
+                /function tabGhostCalm\(el\) \{[\s\S]{0,400}transition:none[\s\S]{0,300}\.activity__body[\s\S]{0,200}animation:none/.test(src6) && /G\.act\.style\.transition = ''/.test(drop6) &&
+                /function tabGhostWatch\(\) \{[\s\S]{0,600}tabGhostCalm\(/.test(src6) && /tabGhostStill\(act\)/.test(src6));
             t('заготовка вкладки: слой убирается из DOM, его картинки отпускаются; «Стрим» выключили — загруженное заранее отпущено',
                 /im\[i\]\.style\.backgroundImage = 'none';\s+if \(el\.parentNode\) el\.parentNode\.removeChild\(el\);\s+el = null;/.test(src6) && /function disable\(\) \{[\s\S]{0,3000}svcPreDrop\(true\)/.test(src6));
             const css6 = a.x.M._css();
