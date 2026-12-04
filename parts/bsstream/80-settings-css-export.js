@@ -338,7 +338,9 @@
             '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:' + NA('.45') + ';' + tr('transition', 'opacity .15s') + '}',
             // отмеченная плитка — яркая и с галочкой (рамка — только у фокуса)
             '.bs-svp__t--on:after,.bs-svp__t.focus:after{opacity:0}',
-            '.bs-svp__n{position:absolute;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.3em;font-weight:800;line-height:1.15}',
+            // название — над притушающим слоем (тестер 2.4.22 №22: серый текст не отмеченных плиток, контраст 2.9…4.4 : 1);
+            // отмеченная отличается ярким фоном и галочкой
+            '.bs-svp__n{position:absolute;z-index:1;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.3em;font-weight:800;line-height:1.15}',
             '.bs-svp__ok{position:absolute;right:.2em;top:.15em;width:1.15em;height:1.15em;line-height:1.15em;border-radius:50%;background:' + SCR + ';color:' + NIGHT + ';font-size:1.25em;font-weight:800;opacity:0}',
             '.bs-svp__t--on .bs-svp__ok{opacity:1}',
             '.bs-svp__done{display:inline-block;margin-top:1.3em;padding:.5em 2.2em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-size:1.35em;font-weight:800}',

@@ -1511,6 +1511,17 @@ async function streamQa2423(width) {
     const focusTxt = () => page.evaluate(() => { const f = [...document.querySelectorAll('.activity--active .focus, .bs-tn .focus')].pop(); return f ? { cls: String(f.className), t: f.textContent.replace(/\s+/g, ' ').trim().slice(0, 40) } : null; });
     // цвет точек снимка экрана: снимок — в картинку на странице, оттуда getImageData
     const pixels = async pts => { const b64 = (await page.screenshot()).toString('base64'); return page.evaluate(([src, pts]) => new Promise(ok => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0); ok(pts.map(p => [...g.getImageData(p[0], p[1], 1, 1).data].slice(0, 3))); }; im.src = 'data:image/png;base64,' + src; }), [b64, pts]); };
+    // контраст текста плитки: самые светлые точки (буквы) к фону у края плитки — по снимку (с наложенными слоями, как видит человек)
+    const tileContrast = async sel => { const b64 = (await page.screenshot()).toString('base64'); return page.evaluate(([src, sel]) => new Promise(ok => { const im = new Image(); im.onload = () => {
+        const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+        const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }, L = p => 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]);
+        ok([...document.querySelectorAll(sel)].map(t => {
+            const r = t.getBoundingClientRect(), n = t.querySelector('.bs-svp__n').getBoundingClientRect(), d = g.getImageData(Math.round(n.left), Math.round(n.top), Math.max(1, Math.round(n.width)), Math.max(1, Math.round(n.height))).data;
+            let hi = 0; for (let i = 0; i < d.length; i += 4) hi = Math.max(hi, L([d[i], d[i + 1], d[i + 2]]));
+            const bg = L([...g.getImageData(Math.round(r.left + 8), Math.round(r.top + r.height / 2), 1, 1).data]);
+            return { svc: t.getAttribute('data-svc'), on: t.classList.contains('bs-svp__t--on'), bg: Math.round(bg * 1000) / 1000, cr: Math.round((Math.max(hi, bg) + 0.05) / (Math.min(hi, bg) + 0.05) * 100) / 100 };
+        }));
+    }; im.src = 'data:image/png;base64,' + src; }), [b64, sel]); };
     const home = async () => {
         for (let i = 0; i < 6 && (await stack()).indexOf(',') > 0; i++) await key('Backspace', 1200);
         await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 30000 }).catch(() => {});
@@ -1636,6 +1647,31 @@ async function streamQa2423(width) {
                 const d = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
                 if (g.l > 1 && (d(px[0], px[2]) > 6 || d(px[1], px[2]) > 6)) fail(name + ' №18: «' + title + '» — у левого края полоса другого фона (0…' + g.l + ' px: rgb(' + px[0] + '), панель rgb(' + px[2] + '))');
                 await home();
+            }
+        }
+        // №22: окно «Мои сервисы» — текст не отмеченных плиток читается (контраст ≥ 4.5 : 1), отмеченные заметно ярче
+        if (qaPart(22)) {
+            await page.evaluate(() => BSStream._svc.pick());
+            const ok = await page.waitForFunction(() => document.querySelectorAll('.bs-svp .bs-svp__t').length > 5, null, { timeout: 10000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' №22: окно «Мои сервисы» не открылось — не проверено');
+            else {
+                await page.evaluate(() => { const f = document.querySelector('.bs-svp .bs-svp__done'); Lampa.Controller.collectionFocus(f, document.querySelector('.bs-svp')); });
+                await page.waitForTimeout(500);
+                const t22 = rep.picker = await tileContrast('.bs-svp .bs-svp__t:not(.focus)');
+                await shot('22-picker');
+                const off = t22.filter(x => !x.on), on = t22.filter(x => x.on);
+                off.filter(x => x.cr < 4.5).forEach(x => fail(name + ' №22: «Мои сервисы» — у не отмеченной плитки «' + x.svc + '» контраст текста ' + x.cr + ' : 1 (нужно ≥ 4.5)'));
+                // отмеченные и не отмеченные различимы: фон отмеченной того же сервиса ярче (сравниваем тот же сервис, отметив его)
+                const id0 = off[0] && off[0].svc;
+                if (id0) {
+                    await page.evaluate(id => document.querySelector('.bs-svp [data-svc="' + id + '"]').classList.add('bs-svp__t--on'), id0);
+                    await page.waitForTimeout(400);
+                    const a = (await tileContrast('.bs-svp [data-svc="' + id0 + '"]'))[0];
+                    await page.evaluate(id => document.querySelector('.bs-svp [data-svc="' + id + '"]').classList.remove('bs-svp__t--on'), id0);
+                    if (!(a.bg > off[0].bg * 1.5)) fail(name + ' №22: «Мои сервисы» — отмеченная плитка «' + id0 + '» не заметно ярче не отмеченной (фон ' + a.bg + ' / ' + off[0].bg + ')');
+                }
+                if (!on.length) report.warnings.push(name + ' №22: нет отмеченных плиток без фокуса');
+                await key('Backspace', 600);
             }
         }
     } finally {
