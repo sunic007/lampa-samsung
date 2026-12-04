@@ -787,9 +787,10 @@
         for (i = 0; i < (top ? 6 : 5); i++) { c = div('card bs-gh__card' + (top ? ' bs-st-card' : ' card--wide'), body); div('card__view', c); }
     }
     function tabGhostFill(sh, s, kind) {
-        var panel = div('bs-sh__panel bs-sh--bill', sh), info, btns, b, sc;
+        var panel = div('bs-sh__panel bs-sh--bill', sh), info, btns, b, sc, fk = G.go ? G.go.key : '';
         var bar = tabsBar(s ? s.id : 'all', s, kind, function (box, key, text, on, cls) {
-            var t = div('bs-tab' + (on ? ' bs-tab--on' : '') + (cls ? ' ' + cls : ''), box, text);
+            // вкладка с фокусом пульта — и в заготовке в фокусе (белая и крупнее): иначе при снятии заготовки она «прыгает»
+            var t = div('bs-tab' + (on ? ' bs-tab--on' : '') + (cls ? ' ' + cls : '') + (fk && key === fk ? ' focus' : ''), box, text);
             t.setAttribute('data-tab', key);
             return t;
         });

@@ -414,11 +414,15 @@ async function streamStyle(width) {
         if (topnav) {
             // полосы нет: «влево» с афиши остаётся на экране; вверх — меню сверху; вниз — снова афиша (подробно: --topnav-only)
             if (o.ctrl === 'menu' || o.open) fail(name + ': влево с афиши открыло спрятанную полосу (' + o.ctrl + ')');
+            // (владелец 2026-12-04: на «Для вас» есть вкладки сервисов — вверх с афиши на них, ещё вверх — меню)
             o = await key('ArrowUp');
-            if (o.ctrl !== 'bs_stream_top') fail(name + ': вверх с афиши — не в меню сверху (' + o.ctrl + ')');
+            if (o.ctrl !== 'bs_stream_tabs') fail(name + ': вверх с афиши — не на вкладки сервисов (' + o.ctrl + ')');
+            o = await key('ArrowUp');
+            if (o.ctrl !== 'bs_stream_top') fail(name + ': вверх с вкладок — не в меню сверху (' + o.ctrl + ')');
             await shot('nav');
             o = await key('ArrowDown');
-            if (o.ctrl !== 'bs_stream_bill') fail(name + ': вниз из меню сверху — не на афишу (' + o.ctrl + ')');
+            if (o.ctrl === 'bs_stream_tabs') o = await key('ArrowDown');
+            if (o.ctrl !== 'bs_stream_bill') fail(name + ': вниз из меню сверху (через вкладки) — не на афишу (' + o.ctrl + ')');
         } else {
         const rail = await page.evaluate(() => { const t = [...document.querySelectorAll('.menu .menu__item')].filter(e => e.offsetParent).map(e => (e.querySelector('.menu__text') || e).textContent.trim());
             const w = document.querySelector('.wrap__left > .scroll'); return { items: t, width: w ? Math.round(w.getBoundingClientRect().width) : 0 }; });
@@ -3645,6 +3649,9 @@ async function streamTopnav(width) {
         if (g.card >= 0 && g.card < width * 0.04) fail(name + ': карточки начинаются у самого края (' + g.card + ' px)');
         // вверх с афиши — в меню, на «Для вас», белая «таблетка»
         const live0 = o.ctrl;
+        // (владелец 2026-12-04: на «Для вас» снова вкладки сервисов — вверх с афиши сначала на них)
+        o = await key('ArrowUp', 800);
+        if (o.ctrl !== 'bs_stream_tabs') fail(name + ': вверх с афиши — не на вкладки сервисов «Всё · Netflix…» (' + o.ctrl + ')');
         o = await key('ArrowUp', 800);
         if (o.ctrl !== 'bs_stream_top' || o.focus !== 'home') { fail(name + ': вверх с афиши — не в меню на «Для вас» (' + o.ctrl + ', ' + o.focus + ')'); }
         const pill = R.pill = await page.evaluate(() => {
@@ -3660,6 +3667,7 @@ async function streamTopnav(width) {
         o = await key('ArrowLeft', 400);
         // вниз — обратно на экран; ниже — ряды, меню уезжает
         o = await key('ArrowDown', 800);
+        if (o.ctrl === 'bs_stream_tabs') o = await key('ArrowDown', 800);   // вниз из меню — вкладки, ещё вниз — афиша
         if (o.ctrl === 'bs_stream_top' || o.ctrl !== live0) fail(name + ': вниз из меню — не на афишу (' + o.ctrl + ', было ' + live0 + ')');
         o = await key('ArrowDown', 1000);
         R.rows = o;
