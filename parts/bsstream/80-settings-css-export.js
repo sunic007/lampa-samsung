@@ -548,9 +548,11 @@
             // справа — безопасная зона ТВ: не ближе 5% ширины к краю (с рамкой и увеличением плитки в фокусе)
             '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:5.2em;' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
             '.bs-ss__tabs{white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;padding:.3em 0 .5em}',
-            '.bs-ss__tab{display:inline-block;vertical-align:top;margin-right:1.2em;padding:.4em 1em;border-radius:' + PILL + ';font-size:1.3em;font-weight:700;color:' + BTX + ';background:' + BTN + '}',
+            '.bs-ss__tab{display:inline-block;vertical-align:top;margin-right:1.2em;padding:.4em 1em;border-radius:' + PILL + ';font-size:1.3em;font-weight:700;color:' + FOG + ';background:transparent}',
             '.bs-ss__tab:first-child{' + tr('transform-origin', '0 50%') + '}',
-            '.bs-ss__tab--on{color:' + SCR + '}',
+            // выбранная вкладка — плашка «вечер» и белый текст, прочие — без плашки (как .bs-tab главной): раньше плашка была
+            // у всех, и выбранную было не отличить (ревью 2.4.22)
+            '.bs-ss__tab--on{color:' + SCR + ';background:' + EVE + '}',
             '.bs-ss__n{margin-left:.45em;font-weight:600;opacity:.75}',
             '.bs-ss__n:empty{display:none}',
             '.bs-ss__arr{margin-left:.5em;font-size:.8em}',
@@ -724,6 +726,6 @@
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
         wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
-        _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
+        _ghostReady: ghostReady, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();

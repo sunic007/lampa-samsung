@@ -154,19 +154,25 @@ var BSStream = (function () {
         return lsGet('bs_smooth') === 'true';
     }
     /** Анимации Lampa выключены (настройка «Анимация» / «Плавный режим») — переходы без ожидания. */
-    /* Двойной ОК. Карточка фильма открылась по ОК, и в первые OK_GUARD_MS мс пришёл ещё один ОК с пульта (S.okAt позже
-     * открытия) — он попадал в «Смотреть» и запускал просмотр. Такой ОК гасим. Нажатия программой (bsstyle «Смотреть» с
-     * афиши, ОК на серии) идут без клавиши после открытия — их не трогаем. */
+    /* Двойной ОК. Карточка фильма открылась по ОК, и в первые OK_GUARD_MS мс после её создания (событие 'activity' init:
+     * S.fullAt; 'start' приходит позже и окно не сдвигает) человек отпустил ОК ещё раз — этот ОК попадал в «Смотреть» и
+     * запускал просмотр. Такой ОК гасим. Ядро нажимает ОК на отпускании клавиши (keyup → Controller.enter → hover:enter в
+     * том же вызове): отпускание помечаем S.okReal (свой keyup на погружении — раньше ядра), метку снимает setTimeout 0.
+     * Нажатия программой (bsstyle «Смотреть» с афиши — Lampa.Utils.trigger, ОК на серии) идут без клавиши — их не трогаем. */
     var OK_KEYS = [13, 29443, 65385, 117], OK_GUARD_MS = 600;
     function okGuard(e) {
-        var now = Date.now(), at = S.fullAt || 0;
-        if (!at || now - at >= OK_GUARD_MS || !((S.okAt || 0) > at)) return false;
+        var at = S.fullAt || 0;
+        if (!S.okReal || !at || Date.now() - at >= OK_GUARD_MS) return false;
         try { e.preventDefault(); } catch (x) {}
         try { if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
         return true;
     }
-    /** Фокус на первой карточке ряда главной «Стрима»? */
+    /** Фокус на первой карточке ряда главной «Стрима» — и пульт сейчас у рядов (ядро: 'items_line'; 'content' — экран):
+     *  в полосе, настройках и окнах поверх главной класс focus у карточки остаётся, а «влево» там — не про ряд. */
     function firstInRow() {
+        var en = null;
+        try { en = Lampa.Controller.enabled(); } catch (x) {}
+        if (!en || (en.name !== 'content' && en.name !== 'items_line')) return false;
         var f = document.querySelector ? document.querySelector('.activity--active .bs-sh .items-line .card.focus') : null, p = f;
         if (!f) return false;
         while ((p = p.previousElementSibling)) if (/(^|\s)card(\s|$)/.test(p.className || '')) return false;
@@ -212,11 +218,16 @@ var BSStream = (function () {
                 S.keyAt = t;
                 if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
                 var code = e ? e.keyCode || e.which || 0 : 0;
-                if (OK_KEYS.indexOf(code) >= 0) S.okAt = t;
                 // зажатое «влево» доезжает до первой карточки ряда и останавливается; левая полоса — отдельным нажатием
                 if (rep && (code === 37 || code === 4)) { try { if (firstInRow() && e) { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); } } catch (x) {} }
             };
-            S.keyUp = function () { if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); } };
+            S.keyUp = function (e) {
+                if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); }
+                if (e && OK_KEYS.indexOf(e.keyCode || e.which || 0) >= 0) {       // ОК с пульта: ядро нажмёт его сейчас же (okGuard)
+                    S.okReal = true;
+                    setTimeout(function () { S.okReal = false; }, 0);
+                }
+            };
             if (fn(document, 'addEventListener')) { document.addEventListener('keydown', S.keyDown, true); document.addEventListener('keyup', S.keyUp, true); }
             addCss();
             bodyClass('bs-stream', true);
@@ -258,7 +269,8 @@ var BSStream = (function () {
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
         try { if (S.keyDown) { document.removeEventListener('keydown', S.keyDown, true); document.removeEventListener('keyup', S.keyUp, true); } } catch (e) {}
         S.keyDown = S.keyUp = null;
-        S.keyRep = false;
+        S.keyRep = S.okReal = false;
+        try { tabGhostDrop(true); } catch (e) {}                 // снимок прежней главной (смена вкладки) — убрать сразу
         bodyClass('bs-keyrep', false);
         S.follow = S.fullFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
         S.apps = false;
@@ -559,7 +571,7 @@ var BSStream = (function () {
     function onActivity(e) {
         if (!e || !S.on) return;
         var o = e.object || {}, c = e.component;
-        if (c === 'full' && (e.type === 'init' || e.type === 'start')) S.fullAt = Date.now();     // двойной ОК: okGuard (00-core.js)
+        if (c === 'full' && e.type === 'init') { S.fullAt = Date.now(); S.okReal = false; }   // двойной ОК: okGuard (00-core.js); окно — от создания карточки; ОК, открывший её, уже сработал
         if (e.type === 'init') {
             S.live = '';                                           // новый экран: его контроллер ещё не включался
             step('серия', function () { episodeSeed(o); });
@@ -1195,10 +1207,21 @@ var BSStream = (function () {
         clearTimeout(G.t);
         G.t = setTimeout(tabGhostTick, 100);
     }
+    /** Новая главная нарисована? st: cards — есть карточки, art — кадр афиши встал, told — панель афиши уже не пустая
+     *  (текст карточки или «Не удалось загрузить»), loading — у экрана ещё крутилка ядра. Пустая или не загрузившаяся
+     *  вкладка сервиса карточек не получит никогда (ревью 2.4.22: снимок висел над ней все TAB_GHOST_MAX мс) — готова,
+     *  когда панель заполнена или крутилка ядра убрана. */
+    function ghostReady(st, ms) {
+        if (!st) return false;
+        if (st.cards) return ms >= TAB_GHOST_ART || !!st.art;
+        if (st.rows) return false;                                   // ряды уже строятся — карточки сейчас появятся
+        return !st.loading && (!!st.told || !st.home);
+    }
     function tabGhostReady(ms) {
-        var n = document.querySelector('.activity--active .bs-sh');
-        if (!n || !n.querySelector('.card')) return false;
-        return ms >= TAB_GHOST_ART || !!n.querySelector('.bs-sh__img.bs-on');
+        var act = document.querySelector('.activity--active'), n = act ? act.querySelector('.bs-sh') : null, info = n ? n.querySelector('.bs-sh__info') : null;
+        if (!act) return false;
+        return ghostReady({ home: !!n, cards: !!n && !!n.querySelector('.card'), rows: !!n && !!n.querySelector('.items-line'), art: !!n && !!n.querySelector('.bs-sh__img.bs-on'),
+            told: !!info && !/(^|\s)bs-sh__info--empty(\s|$)/.test(info.className || ''), loading: /(^|\s)activity--load(\s|$)/.test(act.className || '') }, ms);
     }
     function tabGhostTick() {
         var ms = Date.now() - G.since, ok = false;
@@ -1671,6 +1694,7 @@ var BSStream = (function () {
          *  100 мс нажатия «вниз» при процессоре ×6; норма — 16 мс). */
         function mode(m) {
             var b = m === 'bill';
+            if (h.dead) return;                                     // главную закрыли: узлы отпущены (onDestroy)
             h.mode = m;
             if (h.panel) $(h.panel).toggleClass('bs-sh--bill', b).toggleClass('bs-sh--rows', !b);
             if (!h.scrollEl || !h.scrollEl.nodeType) { try { h.scrollEl = comp.scroll && fn(comp.scroll, 'render') ? comp.scroll.render(true) : null; } catch (e) { h.scrollEl = null; } }
@@ -1960,7 +1984,15 @@ var BSStream = (function () {
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
                 if (h.tag) h.tag.textContent = svc ? (svc.tagName ? noCaps(svc.tagName) : svc.name) : '';
             },
-            onDown: function () { try { feed(this, false); } catch (e) { log('ряды', e && e.message); } },
+            // кнопка зажата — ряд строим не внутри нажатия, а в следующем кадре и не больше одного на кадр (ревью 2.4.22:
+            // постройка ряда в каждом повторе «вниз» не укладывалась в 16 мс)
+            onDown: function () {
+                var c = this;
+                if (!S.keyRep) { try { feed(c, false); } catch (e) { log('ряды', e && e.message); } return; }
+                if (h.feedF) return;
+                h.feedF = true;
+                frame(function () { h.feedF = false; try { feed(c, false); } catch (e) { log('ряды', e && e.message); } });
+            },
             onlyUp: function () {
                 var c = this;
                 c.active--;
@@ -1980,7 +2012,7 @@ var BSStream = (function () {
                 svcStop(obj);                                     // источник вкладки, подставленный svcStart, — обратно
                 S.homes = Math.max(0, (S.homes || 0) - 1);
                 if (!S.homes) freeLogoImgs();                     // главных больше нет — логотипы в памяти не держим
-                h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = null;
+                h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = h.root = h.scrollEl = null;
                 h.layers = [];
             }
         };
@@ -2774,7 +2806,15 @@ var BSStream = (function () {
 
     function EpisodesScreen(object) {
         var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
-        var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSeason = null, here = null, shift = 0, goEp = 0;
+        var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSeason = null, here = null, shift = 0;
+        /* На какую серию поставить фокус, когда серии сезона загрузятся: goEp — номер серии (план просмотра) или -1 (первая:
+         * «вправо», нажатое до загрузки), goFor — номер сезона в списке, для которого это задумано, loading — какой сезон
+         * сейчас грузится. Ревью 2.4.22: цель не была привязана к сезону — ушёл на другой сезон во время загрузки, и фокус
+         * прыгал на серию с тем же номером чужого сезона; пустой сезон оставлял -1 навсегда; ушёл на «Источник ▾» — фокус
+         * отбирали. Теперь: только для своего сезона и пока фокус на его кнопке (или нигде); фокус на любой другой кнопке
+         * слева цель отменяет. */
+        var goEp = 0, goFor = -1, loading = -1;
+        function goDrop() { goEp = 0; goFor = -1; }
         this.create = function () {
             try { build(); } catch (e) { log('эпизоды:', e && e.message); }        // экран всё равно открывается: Назад работает
             return this.render();
@@ -2786,7 +2826,7 @@ var BSStream = (function () {
             self.seasonsBox = div('bs-se__seasons', left);
             // «Источник ▾» (задача 12): свой экран выбора источника этого сериала
             var src = div('bs-se__season bs-se__src selector', left, 'Источник ▾');
-            $(src).on('hover:focus', function () { lastSeason = here = src; }).on('hover:enter', function () {
+            $(src).on('hover:focus', function () { lastSeason = here = src; goDrop(); }).on('hover:enter', function () {
                 var p = planOf(card);
                 Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: p.s, bs_e: p.e, page: 1 });
             });
@@ -2816,28 +2856,32 @@ var BSStream = (function () {
                 var b = div('bs-se__season selector', self.seasonsBox, s.name || ('Сезон ' + s.season_number));
                 b.setAttribute('data-n', s.season_number);
                 if (rec && rec.s === s.season_number) want = i;
-                $(b).on('hover:focus', function () { lastSeason = here = b; clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
+                $(b).on('hover:focus', function () { lastSeason = here = b; if (goFor !== i) goDrop(); clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
                     .on('hover:enter', function () { pick(i); });
             });
-            if (rec && seasons[want] && seasons[want].season_number === rec.s) goEp = +rec.e || 0;
+            if (rec && seasons[want] && seasons[want].season_number === rec.s && +rec.e > 0) { goEp = +rec.e; goFor = want; }
             if (seasons.length) pick(want);
             else list.innerHTML = '<div class="bs-se__empty">Серий пока нет</div>';
             refresh();
         }
         function pick(i) {
             if (dead || i === cur || !seasons[i]) return;
-            cur = i;
+            if (goFor !== i) goDrop();                              // открывают другой сезон — прежняя цель не к нему
+            cur = loading = i;
+            var btn = $(self.seasonsBox).find('.bs-se__season')[i] || null;
             $(self.seasonsBox).find('.bs-se__season').removeClass('bs-se__season--on').eq(i).addClass('bs-se__season--on');
             var n = seasons[i].season_number;
             list.innerHTML = '<div class="bs-se__empty">Загрузка…</div>';
             shift = 0; list.style.webkitTransform = list.style.transform = '';
             var done = function (json) {
-                if (dead || cur !== i) return;
-                var go = goEp, row = null;
-                goEp = 0;
+                if (dead || cur !== i) { if (goFor === i) goDrop(); return; }
+                var go = goFor === i ? goEp : 0, row = null;
+                goDrop();
+                loading = -1;
                 episodes((json && json.episodes) || [], n);
-                // фокус — на нужную серию (план просмотра; «вправо», нажатое до загрузки серий), если человек не ушёл с сезонов
-                if (go && (!here || here === lastSeason || !document.body.contains(here))) {
+                // фокус — на нужную серию (план просмотра; «вправо», нажатое до загрузки серий), если фокус на кнопке ЭТОГО
+                // сезона или его нет (экран ещё не взял пульт, элемент ушёл из DOM)
+                if (go && (!here || here === btn || !document.body.contains(here))) {
                     var rows = $(list).find('.bs-se__ep'), ri;
                     for (ri = 0; ri < rows.length; ri++) if (go > 0 && rows[ri].getAttribute('data-e') === String(go)) row = rows[ri];
                     row = row || rows[0];
@@ -2947,10 +2991,11 @@ var BSStream = (function () {
                         for (j = 0; j < seasons.length; j++) if (String(seasons[j].season_number) === on[0].getAttribute('data-n')) k = j;
                         // сезон в фокусе ещё не открыт (ждёт IMG_DELAY) или его серии грузятся: в старый список фокус не ставим —
                         // его сейчас сотрут, и фокус пропадал на ~1 с. Открываем сезон сразу, фокус — на первую серию после загрузки
-                        if (k >= 0 && k !== cur) { clearTimeout(timer); goEp = -1; pick(k); return; }
+                        if (k >= 0 && k !== cur) { clearTimeout(timer); goEp = -1; goFor = k; pick(k); return; }
                         var f = last && $.contains(list, last) ? last : $(list).find('.bs-se__ep')[0];
                         if (f) return C.collectionFocus(f, html);
-                        if (k >= 0) { goEp = -1; return; }
+                        if (k >= 0 && loading === k) { goEp = -1; goFor = k; }   // серии ещё грузятся — фокус на первую, когда придут
+                        return;                                                // сезон пуст — идти некуда
                     }
                     if (Navigator.canmove('right')) Navigator.move('right');
                 },
@@ -4407,9 +4452,11 @@ var BSStream = (function () {
             // справа — безопасная зона ТВ: не ближе 5% ширины к краю (с рамкой и увеличением плитки в фокусе)
             '.bs-ss__res{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0;padding-right:5.2em;' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}',
             '.bs-ss__tabs{white-space:nowrap;-webkit-flex-shrink:0;flex-shrink:0;padding:.3em 0 .5em}',
-            '.bs-ss__tab{display:inline-block;vertical-align:top;margin-right:1.2em;padding:.4em 1em;border-radius:' + PILL + ';font-size:1.3em;font-weight:700;color:' + BTX + ';background:' + BTN + '}',
+            '.bs-ss__tab{display:inline-block;vertical-align:top;margin-right:1.2em;padding:.4em 1em;border-radius:' + PILL + ';font-size:1.3em;font-weight:700;color:' + FOG + ';background:transparent}',
             '.bs-ss__tab:first-child{' + tr('transform-origin', '0 50%') + '}',
-            '.bs-ss__tab--on{color:' + SCR + '}',
+            // выбранная вкладка — плашка «вечер» и белый текст, прочие — без плашки (как .bs-tab главной): раньше плашка была
+            // у всех, и выбранную было не отличить (ревью 2.4.22)
+            '.bs-ss__tab--on{color:' + SCR + ';background:' + EVE + '}',
             '.bs-ss__n{margin-left:.45em;font-weight:600;opacity:.75}',
             '.bs-ss__n:empty{display:none}',
             '.bs-ss__arr{margin-left:.5em;font-size:.8em}',
@@ -4583,6 +4630,6 @@ var BSStream = (function () {
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
         wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _planOf: planOf, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
-        _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
+        _ghostReady: ghostReady, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL };
 })();

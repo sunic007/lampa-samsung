@@ -518,10 +518,21 @@
         clearTimeout(G.t);
         G.t = setTimeout(tabGhostTick, 100);
     }
+    /** Новая главная нарисована? st: cards — есть карточки, art — кадр афиши встал, told — панель афиши уже не пустая
+     *  (текст карточки или «Не удалось загрузить»), loading — у экрана ещё крутилка ядра. Пустая или не загрузившаяся
+     *  вкладка сервиса карточек не получит никогда (ревью 2.4.22: снимок висел над ней все TAB_GHOST_MAX мс) — готова,
+     *  когда панель заполнена или крутилка ядра убрана. */
+    function ghostReady(st, ms) {
+        if (!st) return false;
+        if (st.cards) return ms >= TAB_GHOST_ART || !!st.art;
+        if (st.rows) return false;                                   // ряды уже строятся — карточки сейчас появятся
+        return !st.loading && (!!st.told || !st.home);
+    }
     function tabGhostReady(ms) {
-        var n = document.querySelector('.activity--active .bs-sh');
-        if (!n || !n.querySelector('.card')) return false;
-        return ms >= TAB_GHOST_ART || !!n.querySelector('.bs-sh__img.bs-on');
+        var act = document.querySelector('.activity--active'), n = act ? act.querySelector('.bs-sh') : null, info = n ? n.querySelector('.bs-sh__info') : null;
+        if (!act) return false;
+        return ghostReady({ home: !!n, cards: !!n && !!n.querySelector('.card'), rows: !!n && !!n.querySelector('.items-line'), art: !!n && !!n.querySelector('.bs-sh__img.bs-on'),
+            told: !!info && !/(^|\s)bs-sh__info--empty(\s|$)/.test(info.className || ''), loading: /(^|\s)activity--load(\s|$)/.test(act.className || '') }, ms);
     }
     function tabGhostTick() {
         var ms = Date.now() - G.since, ok = false;

@@ -6052,6 +6052,7 @@ async function serviceTests() {
             getElementById: id => root.all().find(e => e.id === id) || null, getElementsByTagName: () => [head],
             createElement: t => new El(t), createTextNode: x => { const t = new El('#text'); t._t = String(x); return t; },
             addEventListener() {}, removeEventListener() {} };
+        if (opt.qs) { document.querySelector = sel => root.querySelector(sel); document.querySelectorAll = sel => root.querySelectorAll(sel); }
         const $ = mkJq(document);
         const net = opt.net || (() => null);
         function Reguest() { this.timeout = () => {}; this.silent = (u, ok, err) => { calls.reqs.push(u); const r = net(u); if (r) ok(Array.isArray(r) ? { results: r } : r); else err(); }; }
@@ -6671,14 +6672,70 @@ async function serviceTests() {
             !old5 && wait5.length === 1 && has(p5.se()[1], 'bs-se__season--on') && /С2Е1/.test((p5.R.focus.slice(-1)[0] || {}).textContent || ''));
         // 3: двойной ОК
         const St = s.M._state, stopEv = () => { const e = { n: 0, target: s.document.createElement('div'), preventDefault() {}, stopImmediatePropagation() { e.n++; }, stopPropagation() { e.n++; } }; return e; };
-        St.okAt = Date.now() - 300; s.M._onActivity({ type: 'start', component: 'full', object: { component: 'full' } });
-        let ev3 = stopEv(); St.headFollow(ev3);
-        const prog = ev3.n === 0;                                   // ОК был до открытия карточки: нажатие программой проходит
-        St.keyDown({ keyCode: 13 }); St.okAt = Date.now() + 1; ev3 = stopEv(); St.headFollow(ev3);
-        const dbl = ev3.n === 1;                                    // второй ОК с пульта сразу после открытия — гасим
-        St.fullAt = Date.now() - 700; ev3 = stopEv(); St.headFollow(ev3);
-        t('пульт 3: второй ОК в первые 600 мс после открытия карточки не срабатывает; нажатие программой и ОК позже — работают', prog && dbl && ev3.n === 0);
-        St.fullAt = 0;
+        // ревью 2.4.22 (A1, A2): ядро жмёт ОК на отпускании клавиши — «с пульта» = сразу после keyup (метка до setTimeout 0);
+        // окно 600 мс — от создания карточки (init), 'start' его не сдвигает; нажатие программой не гасим и внутри окна
+        const full3 = type => s.M._onActivity({ type, component: 'full', object: { component: 'full' } });
+        const hit = () => { const e = stopEv(); St.headFollow(e); return e.n; };
+        s.flush(); full3('init');
+        const prog = hit() === 0;                                   // «Смотреть» программой (bsstyle fire) сразу после открытия — проходит
+        St.keyUp({ keyCode: 13 });
+        const dbl = hit() === 1;                                    // второй ОК с пульта сразу после открытия — гасим
+        s.flush();
+        const progAfter = hit() === 0;                              // метка снята (setTimeout 0): следующее нажатие программой проходит
+        t('пульт 3: второй ОК с пульта в первые 600 мс после открытия карточки не срабатывает; нажатие программой — работает и в эти 600 мс', prog && dbl && progAfter);
+        // гонка: ОК нажат до 'start', отпущен после — раньше 'start' сдвигал окно, и такой ОК проходил
+        St.fullAt = Date.now() - 300; const at3 = St.fullAt;
+        St.keyDown({ keyCode: 13 }); full3('start'); St.keyUp({ keyCode: 13 });
+        t('пульт 3: ОК нажат до start карточки, отпущен после — тоже гасим; окно считается от init (start его не сдвигает)', hit() === 1 && St.fullAt === at3);
+        s.flush();
+        St.fullAt = Date.now() - 700; St.keyUp({ keyCode: 13 });
+        t('пульт 3: ОК с пульта позже 600 мс — работает', hit() === 0);
+        s.flush();
+        St.keyUp({ keyCode: 13 }); full3('init');                   // ОК открыл карточку: он уже сработал — метка снята на init
+        t('пульт 3: ОК, открывший карточку, не гасит нажатие программой в том же вызове', hit() === 0);
+        St.keyUp({ keyCode: 38 });
+        t('пульт 3: отпускание не-ОК (стрелка) меткой не считается', hit() === 0);
+        s.flush(); St.fullAt = 0;
+        {   // ревью 2.4.22 (A3): цель «на какую серию фокус» привязана к сезону
+            const hold = () => { const q = []; return { q, api: (c, ns, cb) => q.push({ n: ns[0], go: eps => cb({ [ns[0]]: eps || epsOf(ns[0]) }) }) }; };
+            const txt = el => (el && el.textContent) || '';
+            // А: план — сезон 1, серия 3; пока он грузится, человек ушёл на «Сезон 2»
+            let w = hold(), a = mkEps({ mode: 'resume', s: 1, e: 3 }, w.api); a.R.adds.content.toggle();
+            a.R.C.collectionFocus(a.se()[1]); a.x.flush();
+            w.q.filter(r => r.n === 1).forEach(r => r.go()); w.q.filter(r => r.n === 2).forEach(r => r.go());
+            t('серии А: ушёл на другой сезон во время загрузки — фокус остаётся на «Сезон 2», не прыгает на серию 3 чужого сезона',
+                has(a.se()[1], 'bs-se__season--on') && a.ep().length === 3 && a.R.focus.slice(-1)[0] === a.se()[1] && !a.R.focus.some(el => /С2Е3/.test(txt(el))));
+            // Б: «вправо» на пустом сезоне не оставляет цель «первая серия» следующему сезону
+            a = mkEps(null, (c, ns, cb) => cb({ [ns[0]]: ns[0] === 2 ? { episodes: [] } : epsOf(ns[0]) })); a.R.adds.content.toggle();
+            a.R.C.collectionFocus(a.se()[1]); a.x.flush();
+            a.se()[0].className = a.se()[0].className.replace(/ ?focus/, ''); a.se()[1].className += ' focus';
+            a.R.adds.content.right();
+            a.se()[1].className = a.se()[1].className.replace(/ ?focus/, '');
+            a.R.C.collectionFocus(a.se()[2]); a.x.flush();
+            t('серии Б: «вправо» на пустом сезоне, потом вниз на «Сезон 3» — фокус на «Сезон 3», а не на его первой серии',
+                has(a.se()[2], 'bs-se__season--on') && a.ep().length === 3 && a.R.focus.slice(-1)[0] === a.se()[2] && !a.R.focus.some(el => /С3Е1/.test(txt(el))));
+            // В: во время первой загрузки ушёл на «Источник ▾»
+            w = hold(); a = mkEps({ mode: 'resume', s: 1, e: 2 }, w.api); a.R.adds.content.toggle();
+            const srcB = a.sc.render(true).querySelector('.bs-se__src');
+            a.R.C.collectionFocus(srcB);
+            w.q.forEach(r => r.go());
+            t('серии В: ушёл на «Источник ▾» во время загрузки — фокус остаётся на нём', a.ep().length === 3 && a.R.focus.slice(-1)[0] === srcB && !a.R.focus.some(el => /С1Е2/.test(txt(el))));
+            // «вправо» во время загрузки сезона — по-прежнему на первую серию, когда придут
+            w = hold(); a = mkEps(null, w.api); a.R.adds.content.toggle();
+            a.R.C.collectionFocus(a.se()[0]); a.se()[0].className += ' focus';
+            a.R.adds.content.right(); w.q.forEach(r => r.go());
+            t('серии: «вправо» на сезоне, пока его серии грузятся, — фокус на первую серию, когда пришли', /С1Е1/.test(txt(a.R.focus.slice(-1)[0])));
+        }
+        {   // ревью 2.4.22 (A4): снимок прежней главной при смене вкладки не висит над пустой вкладкой
+            const g = s.M._ghostReady || (() => null), src4 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
+            t('снимок вкладки: есть карточки и кадр — убираем; кадра нет — ждём до 1,5 с', g({ home: true, cards: true, art: true }, 200) && !g({ home: true, cards: true }, 200) && g({ home: true, cards: true }, 1500));
+            t('снимок вкладки: вкладка пуста или не загрузилась (панель с текстом, крутилки нет) — убираем сразу, не через 3 с', g({ home: true, told: true }, 200) === true);
+            t('снимок вкладки: ещё грузится или ряды уже строятся — ждём', g({ home: true, told: true, loading: true }, 200) === false && g({ home: true, told: true, rows: true }, 200) === false && g({ home: true }, 200) === false);
+            t('снимок вкладки: главная в виде Lampa (не оформилась), крутилки нет — убираем', g({ home: false }, 200) === true && g({ home: false, loading: true }, 200) === false);
+            t('снимок вкладки: «Стрим» выключили — снимок убирается сразу (disable → tabGhostDrop(true))', /function disable\(\) \{[\s\S]{0,2600}tabGhostDrop\(true\)/.test(src4));
+            t('главная закрыта — узлы отпущены (h.root, h.scrollEl)', /h\.root = h\.scrollEl = null/.test(src4));
+            t('поиск: выбранная вкладка — с плашкой «вечер», прочие — без плашки', /\.bs-ss__tab\{[^}]*background:transparent\}/.test(s.M._css()) && /\.bs-ss__tab--on\{[^}]*background:#26345A\}/.test(s.M._css()));
+        }
         // 2: «вниз» у последнего построенного ряда — достроить ряд / попросить порцию
         const em = [], hm = s.M._homeModule({ html: s.document.createElement('div'), scroll: { minus() {}, render: () => s.document.createElement('div') }, object: {} }, 'np');
         const row = () => ({ render: () => ({}), toggle() {} });
@@ -6690,9 +6747,26 @@ async function serviceTests() {
         t('пульт 2: готовых рядов нет — просим у ядра следующую порцию (loadNext)', em.join() === 'loadNext');
         em.length = 0; c2.active = 0; if (hm.onDown) hm.onDown.call(c2);
         t('пульт 2: ниже фокуса есть два ряда — ничего лишнего не строим', em.length === 0);
+        // ревью 2.4.22 (A5): кнопка зажата — ряд строится не внутри нажатия, а в следующем кадре, один на кадр
+        s.flush(); em.length = 0; c2.loaded = [[1], [1]]; c2.active = c2.items.length - 1; St.keyRep = true;
+        if (hm.onDown) { hm.onDown.call(c2); hm.onDown.call(c2); }
+        const inKey = em.length;
+        s.flush1();
+        t('пульт 2: «вниз» зажат — внутри нажатия ряд не строится; в следующем кадре — один ряд (не по ряду на каждый повтор)', inKey === 0 && em.join() === 'pushLoaded,update');
+        St.keyRep = false; em.length = 0;
         // 7: зажатое «влево» не открывает полосу
         const css7 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
         t('пульт 7: «влево» у афиши и вкладок не открывает полосу, пока кнопка зажата (S.keyRep)', (css7.match(/!S\.keyRep\) C\.toggle\('menu'\)/g) || []).length === 2 && /firstInRow\(\) && e\)/.test(css7));
+        {   // ревью 2.4.22 (A7): зажатое «влево» гасим у первой карточки ряда, только когда пульт у рядов
+            let ctl = 'items_line';
+            const R7 = rec(); R7.C.enabled = () => ({ name: ctl });
+            const k = mkStream({ net, store: { bs_home_style: 'stream' }, qs: true, lampa: { Controller: R7.C } }); k.tick(); k.Y.start(); k.flush();
+            const mk = (c, p) => { const e = k.document.createElement('div'); e.className = c; p.appendChild(e); return e; };
+            mk('card selector focus', mk('items-line', mk('bs-sh', mk('activity--active', k.body))));
+            const left = () => { let n = 0; k.M._state.keyDown({ keyCode: 37, repeat: true, preventDefault() { n++; }, stopImmediatePropagation() {} }); return n; };
+            const atRow = left(); ctl = 'content'; const atContent = left(); ctl = 'menu'; const atMenu = left(); ctl = 'settings_component'; const atSet = left();
+            t('пульт 7: зажатое «влево» у первой карточки ряда гасим (пульт у ряда или экрана); в полосе и настройках — не трогаем', atRow === 1 && atContent === 1 && atMenu === 0 && atSet === 0);
+        }
     }
 
     // #11, #12 Карточка: «Трейлер» / «Эпизоды» → Назад — фокус на ту же кнопку (ядро помнит только свои кнопки)

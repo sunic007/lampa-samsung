@@ -157,19 +157,25 @@ var BSStream = (function () {
         return lsGet('bs_smooth') === 'true';
     }
     /** Анимации Lampa выключены (настройка «Анимация» / «Плавный режим») — переходы без ожидания. */
-    /* Двойной ОК. Карточка фильма открылась по ОК, и в первые OK_GUARD_MS мс пришёл ещё один ОК с пульта (S.okAt позже
-     * открытия) — он попадал в «Смотреть» и запускал просмотр. Такой ОК гасим. Нажатия программой (bsstyle «Смотреть» с
-     * афиши, ОК на серии) идут без клавиши после открытия — их не трогаем. */
+    /* Двойной ОК. Карточка фильма открылась по ОК, и в первые OK_GUARD_MS мс после её создания (событие 'activity' init:
+     * S.fullAt; 'start' приходит позже и окно не сдвигает) человек отпустил ОК ещё раз — этот ОК попадал в «Смотреть» и
+     * запускал просмотр. Такой ОК гасим. Ядро нажимает ОК на отпускании клавиши (keyup → Controller.enter → hover:enter в
+     * том же вызове): отпускание помечаем S.okReal (свой keyup на погружении — раньше ядра), метку снимает setTimeout 0.
+     * Нажатия программой (bsstyle «Смотреть» с афиши — Lampa.Utils.trigger, ОК на серии) идут без клавиши — их не трогаем. */
     var OK_KEYS = [13, 29443, 65385, 117], OK_GUARD_MS = 600;
     function okGuard(e) {
-        var now = Date.now(), at = S.fullAt || 0;
-        if (!at || now - at >= OK_GUARD_MS || !((S.okAt || 0) > at)) return false;
+        var at = S.fullAt || 0;
+        if (!S.okReal || !at || Date.now() - at >= OK_GUARD_MS) return false;
         try { e.preventDefault(); } catch (x) {}
         try { if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
         return true;
     }
-    /** Фокус на первой карточке ряда главной «Стрима»? */
+    /** Фокус на первой карточке ряда главной «Стрима» — и пульт сейчас у рядов (ядро: 'items_line'; 'content' — экран):
+     *  в полосе, настройках и окнах поверх главной класс focus у карточки остаётся, а «влево» там — не про ряд. */
     function firstInRow() {
+        var en = null;
+        try { en = Lampa.Controller.enabled(); } catch (x) {}
+        if (!en || (en.name !== 'content' && en.name !== 'items_line')) return false;
         var f = document.querySelector ? document.querySelector('.activity--active .bs-sh .items-line .card.focus') : null, p = f;
         if (!f) return false;
         while ((p = p.previousElementSibling)) if (/(^|\s)card(\s|$)/.test(p.className || '')) return false;
@@ -215,11 +221,16 @@ var BSStream = (function () {
                 S.keyAt = t;
                 if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
                 var code = e ? e.keyCode || e.which || 0 : 0;
-                if (OK_KEYS.indexOf(code) >= 0) S.okAt = t;
                 // зажатое «влево» доезжает до первой карточки ряда и останавливается; левая полоса — отдельным нажатием
                 if (rep && (code === 37 || code === 4)) { try { if (firstInRow() && e) { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); } } catch (x) {} }
             };
-            S.keyUp = function () { if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); } };
+            S.keyUp = function (e) {
+                if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); }
+                if (e && OK_KEYS.indexOf(e.keyCode || e.which || 0) >= 0) {       // ОК с пульта: ядро нажмёт его сейчас же (okGuard)
+                    S.okReal = true;
+                    setTimeout(function () { S.okReal = false; }, 0);
+                }
+            };
             if (fn(document, 'addEventListener')) { document.addEventListener('keydown', S.keyDown, true); document.addEventListener('keyup', S.keyUp, true); }
             addCss();
             bodyClass('bs-stream', true);
@@ -261,7 +272,8 @@ var BSStream = (function () {
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
         try { if (S.keyDown) { document.removeEventListener('keydown', S.keyDown, true); document.removeEventListener('keyup', S.keyUp, true); } } catch (e) {}
         S.keyDown = S.keyUp = null;
-        S.keyRep = false;
+        S.keyRep = S.okReal = false;
+        try { tabGhostDrop(true); } catch (e) {}                 // снимок прежней главной (смена вкладки) — убрать сразу
         bodyClass('bs-keyrep', false);
         S.follow = S.fullFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
         S.apps = false;

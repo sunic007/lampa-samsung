@@ -329,6 +329,7 @@
          *  100 мс нажатия «вниз» при процессоре ×6; норма — 16 мс). */
         function mode(m) {
             var b = m === 'bill';
+            if (h.dead) return;                                     // главную закрыли: узлы отпущены (onDestroy)
             h.mode = m;
             if (h.panel) $(h.panel).toggleClass('bs-sh--bill', b).toggleClass('bs-sh--rows', !b);
             if (!h.scrollEl || !h.scrollEl.nodeType) { try { h.scrollEl = comp.scroll && fn(comp.scroll, 'render') ? comp.scroll.render(true) : null; } catch (e) { h.scrollEl = null; } }
@@ -618,7 +619,15 @@
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
                 if (h.tag) h.tag.textContent = svc ? (svc.tagName ? noCaps(svc.tagName) : svc.name) : '';
             },
-            onDown: function () { try { feed(this, false); } catch (e) { log('ряды', e && e.message); } },
+            // кнопка зажата — ряд строим не внутри нажатия, а в следующем кадре и не больше одного на кадр (ревью 2.4.22:
+            // постройка ряда в каждом повторе «вниз» не укладывалась в 16 мс)
+            onDown: function () {
+                var c = this;
+                if (!S.keyRep) { try { feed(c, false); } catch (e) { log('ряды', e && e.message); } return; }
+                if (h.feedF) return;
+                h.feedF = true;
+                frame(function () { h.feedF = false; try { feed(c, false); } catch (e) { log('ряды', e && e.message); } });
+            },
             onlyUp: function () {
                 var c = this;
                 c.active--;
@@ -638,7 +647,7 @@
                 svcStop(obj);                                     // источник вкладки, подставленный svcStart, — обратно
                 S.homes = Math.max(0, (S.homes || 0) - 1);
                 if (!S.homes) freeLogoImgs();                     // главных больше нет — логотипы в памяти не держим
-                h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = null;
+                h.panel = h.data = h.bill = h.info = h.name = h.logoImg = h.pend = h.root = h.scrollEl = null;
                 h.layers = [];
             }
         };

@@ -263,7 +263,7 @@
     function onActivity(e) {
         if (!e || !S.on) return;
         var o = e.object || {}, c = e.component;
-        if (c === 'full' && (e.type === 'init' || e.type === 'start')) S.fullAt = Date.now();     // двойной ОК: okGuard (00-core.js)
+        if (c === 'full' && e.type === 'init') { S.fullAt = Date.now(); S.okReal = false; }   // двойной ОК: okGuard (00-core.js); окно — от создания карточки; ОК, открывший её, уже сработал
         if (e.type === 'init') {
             S.live = '';                                           // новый экран: его контроллер ещё не включался
             step('серия', function () { episodeSeed(o); });
