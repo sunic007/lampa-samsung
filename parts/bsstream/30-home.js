@@ -299,6 +299,7 @@
         function tabs() {
             var bar = h.tabs = tabsBar(curTab, svc, svcKind, tab);
             h.panel.insertBefore(bar, h.panel.firstChild);
+            comp.bsTabs = function () { return toTabs(''); };         // «вниз» из меню сверху (topDown) — на эту строку
         }
         function tabEl(key) {
             var all = h.tabs ? $(h.tabs).find('.bs-tab') : [];

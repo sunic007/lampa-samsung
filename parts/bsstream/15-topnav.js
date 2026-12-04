@@ -160,10 +160,18 @@
         TN.want = n;
         Lampa.Controller.collectionFocus(TN.items[n], TN.el);
     }
-    /** Вниз из меню — на экран, туда, где был фокус (контроллер экрана помнит свой пункт). */
+    /** Вниз из меню — на экран, туда, где был фокус (контроллер экрана помнит свой пункт). У главной со строкой вкладок
+     *  сервисов — всегда на вкладки: они сразу под меню (тестер 2.4.22: после «Назад» с вкладки сервиса «вниз» проскакивал
+     *  вкладки и вставал на «Смотреть»). */
     function topDown() {
         TN.going = true;
-        try { Lampa.Controller.toggle(S.live && TOP_LIVE[S.live] ? S.live : 'content'); } finally { TN.going = false; }
+        try {
+            var a = null;
+            try { a = Lampa.Activity.active(); } catch (e) {}
+            var c = a && a.activity && a.activity.component;
+            if (c && fn(c, 'bsTabs') && c.bsTabs()) return;
+            Lampa.Controller.toggle(S.live && TOP_LIVE[S.live] ? S.live : 'content');
+        } finally { TN.going = false; }
     }
     /** «Назад» в меню: вкладка сервиса — на «Всё» (как раньше с афиши сервиса); иначе как в Lampa — назад / выход. */
     function topBack() {
