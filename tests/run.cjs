@@ -8368,6 +8368,12 @@ async function serviceTests() {
     t('хронология: innerHTML — только свой значок и очистка (данные — textContent)', inner.length > 0 && inner.every(s => /=\s*(ICON|'')\s*;/.test(s)));
     t('хронология: без blur и backdrop-filter; анимации — только transform и opacity',
         !/filter\s*:\s*blur|backdrop-filter/.test(SRCC) && (SRCC.match(/tr\('transition', '[^']+'\)/g) || []).every(s => /'(transform|opacity) /.test(s)));
+    // вид «Стрима» (правило 25, вид D): только внутри .bs-chr--s, фон — ночь, без чёрного, текст ≥ 1.3em и без уменьшения схемы
+    const SCC = SRCC.slice(SRCC.indexOf('function streamCss(tr)'), SRCC.indexOf('function addCss()'));
+    t('хронология: вид «Стрима» — фон ночь, без чёрного, текст ≥ 1.3em, фокус — светлая рамка у узлов и белая заливка у переключателя',
+        /'\.bs-chr\.bs-chr--s\{background:' \+ NIGHT/.test(SCC) && /NIGHT = '#0B1326'/.test(SCC) && !/#000\b|rgba\(0,0,0/.test(SCC) &&
+        (SCC.match(/font-size:[\d.]+em/g) || []).every(x => parseFloat(x.slice(10)) >= 1.3) && /\.bs-chr__node\.focus:after\{opacity:1\}/.test(SCC) &&
+        /\.bs-chr__mode\.focus:before\{opacity:1\}/.test(SCC) && /s: \{ min: 1,/.test(SRCC));
 }
 /* ---- loader.js / update.js: «Хронология» зарегистрирована ---- */
 {
@@ -8640,6 +8646,21 @@ async function serviceTests() {
     t('турецкие: без blur и backdrop-filter; анимации — только transform и opacity', !/blur|backdrop-filter/.test(css) &&
         (SRCT.match(/tr\('transition', '[^']+'\)/g) || []).every(x => /'(transform|opacity) [^,]+'\)$/.test(x)));
     t('турецкие: в «Стриме» на экранах раздела шапки Lampa нет', /body\.bs-stream-rail\.bs-turk-on \.head\{display:none\}/.test(css));
+    // вид «Стрима» (правило 25, вид D): только внутри .bs-tk--s («Как в Lampa» не меняется), фон — ночь, нет чёрного, текст ≥ 1.3em,
+    // фокус — белая заливка / светлая рамка; шаг рядов и сетки: карточка ×1.1 с рамкой (.22em) и ободком (.14em) не касается соседей
+    const scss = css.slice(css.indexOf('.bs-tk.bs-tk--s{')).split('\n');
+    t('турецкие: вид «Стрима» — только внутри .bs-tk--s, фон ночь, без чёрного, текст ≥ 1.3em', scss.length > 40 &&
+        scss.every(r => /^(\.bs-tk\.bs-tk--s|\.bs-tk--s |body \.bs-tk--s\.bs-tk--grid |body\.bs-stream-lite \.bs-tk--s )/.test(r)) && /\.bs-tk\.bs-tk--s\{background:#0B1326/.test(css) &&
+        !scss.some(r => /#000\b|rgba\(0,0,0/.test(r)) && scss.join('').match(/font-size:[\d.]+em/g).every(x => parseFloat(x.slice(10)) >= 1.3));
+    t('турецкие: вид «Стрима» — фокус: белая заливка у кнопок и полосок, светлая рамка у карточек, без кольца; выбранная полоска — вечер',
+        /\.bs-tk--s \.bs-tk__btn\.focus:before\{opacity:1\}/.test(css) && /\.bs-tk--s \.bs-tk__chip\.focus:before\{opacity:1\}/.test(css) &&
+        /\.bs-tk--s \.bs-tk__card\.focus:after\{opacity:1\}/.test(css) && /\.bs-tk--s \.bs-tk__pth\.focus:after|\.bs-tk--s \.bs-tk__pcard\.focus \.bs-tk__pth:after\{opacity:1\}/.test(css) &&
+        /\.bs-tk--s \.bs-tk__chip--on\{background:#26345A/.test(css) && /body\.bs-stream-lite \.bs-tk--s \.bs-tk__card[^{]*\{-webkit-transition:none;transition:none\}/.test(css));
+    {
+        const m = /s: \{ cp: ([\d.]+), rh: [\d.]+, kh: [\d.]+, gpx: ([\d.]+), gpy: ([\d.]+), gtop: ([\d.]+) \}/.exec(SRCT), ext = w => w * 0.05 + (0.22 + 0.14) * 1.1;
+        t('турецкие: вид «Стрима» — карточка ряда и постер ×1.1 с рамкой не ближе .3em к соседу (шаг рядов и сетки)', !!m &&
+            +m[1] - 13 - ext(13) >= 0.3 && +m[2] - 8.4 - ext(8.4) >= 0.3 && +m[4] >= ext(12.6) + 0.2);
+    }
     t('турецкие: картинки маленькие — кадры и постеры w300, афиша w780', !/'(w1280|original|w500)'/.test(SRCT) && /'w780'/.test(SRCT) && /'w300'/.test(SRCT));
     t('турецкие: нет setInterval и MutationObserver', !/setInterval|MutationObserver/.test(SRCT.replace(/\/\*[\s\S]*?\*\//g, '')));
     // регистрация

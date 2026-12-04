@@ -2380,6 +2380,16 @@ async function chronoCheck(style, width) {
         if (g.minText < 19.5 * k) fail(name + ': мелкий текст ' + g.minText.toFixed(1) + ' px (нужно ≥ ' + (20 * k).toFixed(1) + ')');
         if (g.minName < 23.5 * k) fail(name + ': названия фильмов ' + g.minName.toFixed(1) + ' px (нужно ≥ ' + (24 * k).toFixed(1) + ')');
         if (style === 'stream' && g.head !== 'none') fail(name + ': в «Стриме» на экране «Хронологии» видна шапка Lampa');
+        // вид «Стрима» — только в «Стриме»; «Как в Лампе» — прежний (без класса bs-chr--s)
+        const sty = async where => {
+            const s = await page.evaluate(() => !!document.querySelector('.activity--active .bs-chr--s'));
+            if (style !== 'stream') { if (s) fail(name + ' (' + where + '): в виде «Как в Lampa» — вид «Стрима»'); return; }
+            if (!s) return fail(name + ' (' + where + '): в «Стриме» экран не в виде «Стрима» (нет bs-chr--s)');
+            const bad = await streamLookCheck(page, '.bs-chr', width, height, ['.bs-chr__head', '.bs-chr__toggle', '.bs-chr__info', '.bs-chr__legend']);
+            (rep.look = rep.look || {})[where] = bad;
+            if (bad.length) fail(name + ' (' + where + '): ' + bad.join('; '));
+        };
+        await sty('«Вы здесь»');
         const place1 = await place();
         rep.place1 = place1;
         if (style !== 'stream' && /ХРОНОЛОГИЯ/i.test(place1.kick)) fail(name + ': над названием повторяется «Хронология» (она уже в шапке Lampa): «' + place1.kick + '»');
@@ -2396,6 +2406,7 @@ async function chronoCheck(style, width) {
             rep.branches = { d, u0, u };
             if (!/bs-chr__node--(spin|pre)/.test(d.cls) && !/bs-chr__node--(spin|pre)/.test(u.cls)) fail(name + ': ↑↓ не переходят на ответвления (с ' + onLine + ')');
             if (!d.vis || !u.vis) fail(name + ': ответвление в фокусе не видно целиком');
+            await sty('ответвление');
             await shot('branch');
             o = await key('ArrowDown');
             if (!/bs-chr__node/.test(o.cls)) o = await key('ArrowDown');
@@ -2408,9 +2419,11 @@ async function chronoCheck(style, width) {
             const order0 = await order();
             o = await key('ArrowRight'); o = await key('Enter', 900);
             if (order0 === await order()) fail(name + ': «По выходу» не перестроил линию');
+            await sty('«По выходу»');
             await shot('release');
             o = await key('ArrowDown');
             if (!/bs-chr__node/.test(o.cls)) fail(name + ': ↓ с переключателя — не на линию (' + o.cls + ')');
+            if (style === 'stream') { const sb = await streamSelCheck(page, '.bs-chr__mode--on'); if (sb.length) fail(name + ' («По выходу» без фокуса): ' + sb.join('; ')); }
             o = await key('ArrowUp'); o = await key('ArrowLeft'); o = await key('Enter', 900); o = await key('ArrowDown');
         }
         // ОК на фильме — его карточка; Назад — снова экран на том же фильме
@@ -2462,6 +2475,87 @@ async function chronoCheck(style, width) {
     }
 }
 
+// Вид «Стрима» на своих экранах (bsturk.js, bschrono.js; правило 25, вид D): root — корень экрана (.bs-tk / .bs-chr).
+// Проверяет: фон — ночь #0B1326, нигде нет чёрного (#000 и rgba(0,0,0,…) в фоне и градиентах); весь видимый текст ≥ 28 px при
+// 1920 и ≥ 19 px при 1280; фокус виден — «таблетка» белая (слой ::before, opacity 1) с тёмным текстом, карточка — светлая рамка
+// (::after, opacity 1, ≥ 4 px при 1920 / ≥ 3 px при 1280) и рост; выросший элемент с рамкой и ободком не ближе 3 px к соседним;
+// заголовки (head) — в безопасной зоне 5 % сверху и снизу. Возвращает список проблем (пустой — всё хорошо).
+async function streamLookCheck(page, root, width, height, head) {
+    return page.evaluate(o => {
+        const a = document.querySelector('.activity--active ' + o.root), bad = [];
+        if (!a) return ['нет экрана ' + o.root];
+        const cs = (e, p) => getComputedStyle(e, p || null), R = e => e.getBoundingClientRect();
+        const dark = s => /rgba?\(0, 0, 0(\)|, (?!0\)))/.test(s);
+        if (cs(a).backgroundColor !== 'rgb(11, 19, 38)') bad.push('фон экрана ' + cs(a).backgroundColor + ', а не ночь #0B1326');
+        const all = [a].concat([...a.querySelectorAll('*')]);
+        const black = all.filter(e => !(e instanceof SVGElement) && [cs(e), cs(e, '::before'), cs(e, '::after')].some(c => dark(c.backgroundColor) || dark(c.backgroundImage)));
+        if (black.length) bad.push('чёрный фон: ' + black.slice(0, 4).map(e => e.className).join(' | '));
+        const min = o.width >= 1920 ? 28 : 19, vw = innerWidth, vh = innerHeight;
+        const small = all.filter(e => {
+            if (!e.offsetParent || e instanceof SVGElement) return false;
+            const t = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+            if (!t || parseFloat(cs(e).opacity) === 0) return false;
+            const r = R(e);
+            return r.width > 0 && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw && parseFloat(cs(e).fontSize) < min - 0.3;
+        });
+        if (small.length) bad.push('мелкий текст (< ' + min + ' px): ' + small.slice(0, 4).map(e => '«' + e.textContent.trim().slice(0, 20) + '» ' + cs(e).fontSize).join(', '));
+        const f = a.querySelector('.selector.focus');
+        if (!f) bad.push('нет фокуса');
+        else {
+            const bf = cs(f, '::before'), af = cs(f, '::after');
+            const frameEl = f.classList.contains('bs-tk__pcard') ? f.querySelector('.bs-tk__pth') : f, fa = cs(frameEl, '::after');
+            const isFill = bf.content !== 'none' && bf.backgroundColor === 'rgb(243, 245, 250)';
+            const isFrame = fa.content !== 'none' && fa.borderTopColor === 'rgb(243, 245, 250)';
+            let ext = 0;
+            if (isFill) {
+                if (parseFloat(bf.opacity) < 0.99) bad.push('фокус «' + f.textContent.trim().slice(0, 20) + '»: белая заливка не видна (opacity ' + bf.opacity + ')');
+                if (cs(f).color !== 'rgb(11, 19, 38)') bad.push('фокус «' + f.textContent.trim().slice(0, 20) + '»: текст не тёмный (' + cs(f).color + ')');
+            } else if (isFrame) {
+                const bw = parseFloat(fa.borderTopWidth), halo = parseFloat(String(fa.boxShadow).split(' ').pop()) || 0;
+                if (parseFloat(fa.opacity) < 0.99) bad.push('фокус: светлая рамка не видна (opacity ' + fa.opacity + ')');
+                if (bw < (o.width >= 1920 ? 4 : 3)) bad.push('фокус: рамка ' + bw.toFixed(1) + ' px — тонкая');
+                const m = /matrix\(([\d.]+)/.exec(cs(frameEl).transform);
+                const k = m ? +m[1] : 1;
+                if (k < 1.03) bad.push('фокус: карточка не растёт (' + cs(frameEl).transform + ')');
+                ext = (bw + (halo || 0)) * k;
+            } else bad.push('фокус «' + (f.textContent.trim().slice(0, 20) || f.className) + '» — ни белой заливки, ни светлой рамки');
+            if (cs(f).boxShadow !== 'none' && isFill) bad.push('фокус: у «таблетки» осталось кольцо (' + cs(f).boxShadow + ')');
+            // зазор до соседей: выросший элемент (с рамкой и ободком) не ближе 3 px
+            const r0 = R(frameEl), F = { l: r0.left - ext, r: r0.right + ext, t: r0.top - ext, b: r0.bottom + ext };
+            const near = [...a.querySelectorAll('.selector')].filter(q => q !== f && q.offsetParent).map(q => {
+                const qe = q.classList.contains('bs-tk__pcard') ? q.querySelector('.bs-tk__pth') : q, r = R(qe);
+                if (r.width < 1 || r.right < 0 || r.left > vw || r.bottom < 0 || r.top > vh) return null;
+                const dx = Math.max(r.left - F.r, F.l - r.right), dy = Math.max(r.top - F.b, F.t - r.bottom);
+                return { q, d: Math.max(dx, dy) };
+            }).filter(Boolean);
+            const close = near.filter(x => x.d < 3);
+            if (close.length) bad.push('фокус касается соседей (< 3 px): ' + close.slice(0, 3).map(x => '«' + x.q.textContent.trim().slice(0, 16) + '» ' + x.d.toFixed(1) + ' px').join(', '));
+            const fr = R(f);
+            if (fr.left < -1 || fr.right > vw + 1 || fr.top < -1 || fr.bottom > vh + 1) bad.push('фокус за краем экрана');
+        }
+        // безопасная зона: заголовки и строки внизу — не ближе 5 % к краю по высоте
+        (o.head || []).forEach(sel => {
+            const e = a.querySelector(sel);
+            if (!e || !e.offsetParent) return;
+            const r = R(e);
+            if (r.top < vh * 0.05 - 1 || r.bottom > vh * 0.95 + 1) bad.push(sel + ' вне безопасной зоны (' + Math.round(r.top) + '–' + Math.round(r.bottom) + ' из ' + vh + ')');
+        });
+        return bad;
+    }, { root, width, height, head });
+}
+// Выбранная полоска без фокуса — не белая (вечер и жирный текст), выбранная в фокусе — белая: их видно разными
+async function streamSelCheck(page, sel) {
+    return page.evaluate(s => {
+        const a = document.querySelector('.activity--active'), bad = [], cs = (e, p) => getComputedStyle(e, p || null);
+        const on = [...a.querySelectorAll(s)].filter(e => !e.classList.contains('focus'));
+        if (!on.length) return ['нет выбранной полоски без фокуса (' + s + ')'];
+        on.forEach(e => {
+            if (parseFloat(cs(e, '::before').opacity) > 0.01) bad.push('выбранная «' + e.textContent.trim() + '» без фокуса — с белой заливкой');
+            if (cs(e).backgroundColor !== 'rgb(38, 52, 90)' || +cs(e).fontWeight < 700) bad.push('выбранная «' + e.textContent.trim() + '» не выделена (фон ' + cs(e).backgroundColor + ', ' + cs(e).fontWeight + ')');
+        });
+        return bad;
+    }, sel);
+}
 // «Турецкие сериалы» (bsturk.js) — «Как в Lampa» и «Стрим», 1280×720 и 1920×1080, холодный старт. TMDB подменён (свои
 // сериалы, кадры — однотонные PNG): пункт меню открывает экран сразу; афиша с кадром, «Смотреть» в фокусе; вниз — «По годам»,
 // ряд, вправо; сведения сверху — о сериале в фокусе; Назад — на афишу; год → сетка этого года; вверх — сортировка, «Новые»
@@ -2596,6 +2690,16 @@ async function turkCheck(style, width) {
         if (geo.panelTop < 0) fail(name + ': афиша уходит за верх экрана (' + geo.panelTop + ')');
         if (geo.minText < (height === 1080 ? 19 : 12.5)) fail(name + ': мелкий текст ' + geo.minText + ' px — с дивана не прочесть');
         if (!geo.cardVis) fail(name + ': первый ряд под афишей не виден');
+        // вид «Стрима» — только в «Стриме»; «Как в Lampa» — прежний вид (без класса bs-tk--s)
+        const sty = async (where, head) => {
+            const s = await page.evaluate(() => !!document.querySelector('.activity--active .bs-tk--s'));
+            if (style !== 'stream') { if (s) fail(name + ' (' + where + '): в виде «Как в Lampa» — вид «Стрима»'); return; }
+            if (!s) return fail(name + ' (' + where + '): в «Стриме» экран не в виде «Стрима» (нет bs-tk--s)');
+            const bad = await streamLookCheck(page, '.bs-tk', width, height, head);
+            (rep.look = rep.look || {})[where] = bad;
+            if (bad.length) fail(name + ' (' + where + '): ' + bad.join('; '));
+        };
+        await sty('афиша', ['.bs-tk__panel']);
         await shot('hero');
         await look('hero');
         // слабый ТВ: процессор ×6 (CDP), листаем — время JS на нажатие ≤ 16 мс
@@ -2626,6 +2730,7 @@ async function turkCheck(style, width) {
         o = await key('ArrowDown');
         if (!/bs-tk__chip/.test(o.cls)) fail(name + ': вниз с афиши — не на полосу «По годам» (' + o.cls + ')');
         if (!o.rows) fail(name + ': на рядах афиша не сжалась (нет bs-tk--rows)');
+        await sty('«По годам»');
         o = await key('ArrowDown', 700);
         if (!/bs-tk__card/.test(o.cls) || !o.vis || !o.under) fail(name + ': вниз — фокус не на карточке ряда, не виден или под сведениями (' + JSON.stringify(o) + ')');
         const n1 = o.name;
@@ -2633,6 +2738,7 @@ async function turkCheck(style, width) {
         await page.waitForTimeout(600);
         o = await st();
         if (o.name === n1 || o.text.indexOf(o.name) < 0) fail(name + ': сведения сверху не про сериал в фокусе («' + o.name + '» / «' + o.text + '»)');
+        await sty('ряд');
         await shot('rows');
         await look('rows');
         for (let i = 0; i < 3; i++) { o = await key('ArrowDown', 500); if (!o.vis || !o.under) { fail(name + ': вниз по рядам — фокус не виден или под сведениями (' + o.text + ')'); break; } }
@@ -2665,6 +2771,7 @@ async function turkCheck(style, width) {
         if (gg.cols < 4) fail(name + ': в сетке мало столбцов (' + gg.cols + ')');
         if (gg.overlapBar || !gg.gridUnderBar) fail(name + ': фильтры наезжают на заголовок или сетку (' + JSON.stringify(gg) + ')');
         if (!gg.pics) fail(name + ': в сетке не загрузились постеры');
+        await sty('сетка', ['.bs-tk__ghead']);
         for (let i = 0; i < 3; i++) o = await key('ArrowDown', 400);
         if (!o.vis) fail(name + ': вниз по сетке — фокус не виден (' + o.text + ')');
         await shot('grid');
@@ -2683,6 +2790,8 @@ async function turkCheck(style, width) {
         o = await key('ArrowRight'); o = await key('ArrowRight'); o = await key('ArrowRight');
         if (!/^Жанр/.test(o.text)) fail(name + ': в фильтрах нет «Жанр» (' + o.text + ')');
         else {
+            await sty('фильтры', ['.bs-tk__ghead']);
+            if (style === 'stream') { const sb = await streamSelCheck(page, '.bs-tk__fchip.bs-tk__chip--on'); if (sb.length) fail(name + ' (фильтры): ' + sb.join('; ')); }
             o = await key('Enter', 800);
             if (!o.select && o.ctrl !== 'select') fail(name + ': «Жанр» — окно выбора не открылось (' + o.ctrl + ')');
             await shot('filters');

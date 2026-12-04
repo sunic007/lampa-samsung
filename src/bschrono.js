@@ -721,9 +721,17 @@ var BSChrono = (function () {
      * Чтобы три ряда помещались по высоте без уменьшения текста: ветки — компактные (низкий кадр, название в одну
      * строку), линия — кадр 16:9 и название в две строки; полное название фильма в фокусе — в строке внизу. */
     var BASE_PX = 22, MIN_SCALE = 0.9, PITCH = 11.8, NODE_W = 10, HERE_W = 11, MAIN_H = 11.4, HERE_UP = 0.6, BR_H = 6.8, GAP = 1.6;
+    /* «Стрим» (body.bs-stream, вид D): текст не меньше 1.3em и без уменьшения (28,6 px при 1920, 19 при 1280 — правило 25),
+     * узлы шире и выше под крупный текст, шаг больше — узел в фокусе (рост 1.1 и светлая рамка снаружи) не касается соседей.
+     * Схема с ветками сверху и снизу — 32,6em: помещается в 34em между шапкой и строками внизу и при 1280, и при 1920.
+     * Вид выбирается при создании экрана (класс bs-chr--s); «Как в Лампе» — прежние размеры. */
+    var LAY = { c: { min: MIN_SCALE, pitch: PITCH, nw: NODE_W, hw: HERE_W, mh: MAIN_H, up: HERE_UP, br: BR_H, gap: GAP },
+        s: { min: 1, pitch: 13.6, nw: 11, hw: 12, mh: 12.6, up: 0.6, br: 7.6, gap: 1.8 } };
+    function look() { try { return $('body').hasClass('bs-stream'); } catch (e) { return false; } }
 
     function Screen(object) {
-        var self = this, card = object.card || {}, html = div('bs-chr layer--wheight'), dead = false, model = null, mode = 'story';
+        var sl = look(), Y = sl ? LAY.s : LAY.c;
+        var self = this, card = object.card || {}, html = div('bs-chr layer--wheight' + (sl ? ' bs-chr--s' : '')), dead = false, model = null, mode = 'story';
         var head = div('bs-chr__head', html), kick = div('bs-chr__kick', head), h1 = div('bs-chr__title', head, card.title || '');
         var tog = div('bs-chr__toggle', html), map = div('bs-chr__map', html), track = div('bs-chr__track', map), info = div('bs-chr__info', html), legend = div('bs-chr__legend', html);
         var msg = div('bs-chr__msg', map, 'Загрузка…'), lay = null, cellEls = {}, focus = null, shift = 0, btns = [];
@@ -806,10 +814,10 @@ var BSChrono = (function () {
             cellEls = {};
             var hasUp = false, hasDown = false, pre = prefix();
             lay.cells.forEach(function (c) { if (c.row < 0) hasUp = true; if (c.row > 0) hasDown = true; });
-            var top0 = hasUp ? BR_H + GAP + HERE_UP : HERE_UP, downTop = top0 + MAIN_H + GAP;
-            track.style.height = (downTop + (hasDown ? BR_H : -GAP) + 0.6) + 'em';
-            track.style.width = (lay.cols * PITCH + 3) + 'em';
-            var x0 = 1.2, lineY = top0 + 2.8, len = Math.max(1, (lay.order.length - 1) * PITCH + NODE_W + 0.8);
+            var top0 = hasUp ? Y.br + Y.gap + Y.up : Y.up, downTop = top0 + Y.mh + Y.gap;
+            track.style.height = (downTop + (hasDown ? Y.br : -Y.gap) + 0.6) + 'em';
+            track.style.width = (lay.cols * Y.pitch + 3) + 'em';
+            var x0 = 1.2, lineY = top0 + 2.8, len = Math.max(1, (lay.order.length - 1) * Y.pitch + Y.nw + 0.8);
             // линия со стрелкой — по фильмам линии (ветки правее её конца — без линии)
             var ln = div('bs-chr__line', track);
             ln.style.left = x0 + 'em';
@@ -833,18 +841,18 @@ var BSChrono = (function () {
                 d.style.borderTopColor = color;
             };
             lay.cells.forEach(function (c) {
-                var n = model.nodes[c.id], x = x0 + 0.4 + c.col * PITCH, here = isHere(n), soon = isSoon(n), w = here ? HERE_W : NODE_W;
+                var n = model.nodes[c.id], x = x0 + 0.4 + c.col * Y.pitch, here = isHere(n), soon = isSoon(n), w = here ? Y.hw : Y.nw;
                 if (c.row !== 0) {
                     // пунктир от своего фильма линии; ветка сдвинута правее — коленом
-                    var color = n.kind === 'pre' ? COLORS.pre : COLORS.spin, ax = x0 + 0.4 + c.at * PITCH + NODE_W / 2, bx = x + NODE_W / 2;
-                    var near = c.row < 0 ? top0 - HERE_UP : top0 + MAIN_H, far = c.row < 0 ? BR_H : downTop, mid = (near + far) / 2;
+                    var color = n.kind === 'pre' ? COLORS.pre : COLORS.spin, ax = x0 + 0.4 + c.at * Y.pitch + Y.nw / 2, bx = x + Y.nw / 2;
+                    var near = c.row < 0 ? top0 - Y.up : top0 + Y.mh, far = c.row < 0 ? Y.br : downTop, mid = (near + far) / 2;
                     if (ax === bx) dashv(bx, near, far, color);
                     else { dashv(ax, near, mid, color); dashh(ax, bx, mid, color); dashv(bx, mid, far, color); }
                 }
                 var el = div('bs-chr__node selector' + (here ? ' bs-chr__node--here' : '') + (soon ? ' bs-chr__node--soon' : '') +
                     (c.row ? ' bs-chr__node--br bs-chr__node--' + n.kind : ''), track);
-                el.style.left = (x - (w - NODE_W) / 2) + 'em';
-                el.style.top = (c.row < 0 ? 0 : c.row > 0 ? downTop : top0 - (here ? HERE_UP : 0)) + 'em';
+                el.style.left = (x - (w - Y.nw) / 2) + 'em';
+                el.style.top = (c.row < 0 ? 0 : c.row > 0 ? downTop : top0 - (here ? Y.up : 0)) + 'em';
                 el.setAttribute('data-id', n.id);
                 var th = div('bs-chr__thumb', el);
                 div('bs-chr__ph', th, n.t || '');
@@ -883,7 +891,7 @@ var BSChrono = (function () {
         /** Кадры — на видимых колонках и ещё IMG_NEAR по краям; ушедшие дальше IMG_FAR — убираем: память ТВ. Кадр — под ✓ и
          *  полоской просмотра; загрузился — надпись-заглушка под ним прячется (сквозь притушенный кадр не видна). */
         function pics() {
-            var em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16, col = PITCH * em;
+            var em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16, col = Y.pitch * em;
             var view = map.offsetWidth || 1200, from = Math.floor(shift / col), to = Math.ceil((shift + view) / col);
             Object.keys(cellEls).forEach(function (id) {
                 var ce = cellEls[id], c = ce.cell.col, d = c < from ? from - c : c > to ? c - to : 0, n = ce.n, pic = n.b || n.p;
@@ -915,7 +923,7 @@ var BSChrono = (function () {
             var c = hereCell();
             return c && cellEls[c.id] ? cellEls[c.id].el : false;
         }
-        /** Шрифт экрана — от высоты окна (BASE_PX при 1080), схема выше места — чуть мельче, но не ниже MIN_SCALE
+        /** Шрифт экрана — от высоты окна (BASE_PX при 1080), схема выше места — чуть мельче, но не ниже Y.min
          *  (иначе подписи на ТВ не прочесть); потом — посередине по высоте. */
         function fit() {
             try {
@@ -923,7 +931,7 @@ var BSChrono = (function () {
                 html.style.fontSize = base.toFixed(2) + 'px';
                 track.style.top = '0px';
                 var mh = map.offsetHeight, th = track.offsetHeight;
-                if (mh && th > mh) html.style.fontSize = (base * Math.max(MIN_SCALE, mh / th)).toFixed(2) + 'px';
+                if (mh && th > mh) html.style.fontSize = (base * Math.max(Y.min, mh / th)).toFixed(2) + 'px';
                 track.style.top = Math.max(0, Math.round((map.offsetHeight - track.offsetHeight) / 2)) + 'px';
             } catch (e) {}
         }
@@ -1048,7 +1056,60 @@ var BSChrono = (function () {
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-chrono-btn{-webkit-box-ordinal-group:1;-webkit-order:0;order:0}',
             // «Стрим» показывает подписи кнопок всегда (макет «Chrono-Row»); «Как в Lampa» — подпись в фокусе, как у родных
             'body.bs-stream .bs-sf .full-start-new__buttons .bs-chrono-btn span{display:inline}'
-        ].join('\n');
+        ].concat(streamCss(tr)).join('\n');
+    }
+    /** Вид «Стрима» (вид D, parts/bsstream/80-settings-css-export.js): фон — ночь, узлы — сумерки, кадр — вечер, текст — экран /
+     *  туман, полоса просмотра — солнце. Переключатель «По сюжету / По выходу» — «таблетки»: выбранная — вечер, жирный текст и
+     *  черта снизу; в фокусе — белая заливка слоем ::before (прозрачностью) и рост 1.1. Узел в фокусе — рост 1.1 и светлая рамка
+     *  снаружи слоем ::after с тёмным ободком, без свечения; «Вы здесь» без фокуса — тонкая серо-синяя обводка. Текст — не
+     *  меньше 1.3em; шапка и строки внизу — в безопасной зоне (5 %). Движутся только transform и opacity (.16 с); слабый ТВ
+     *  (bs-stream-lite) — без переходов. Всё — внутри .bs-chr--s: вид «Как в Лампе» не меняется. */
+    function streamCss(tr) {
+        var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', SUN = '#FFB547';
+        var BTN = 'rgba(38,52,90,.8)', EASE = 'cubic-bezier(.2,.8,.2,1)', R = '.7em', X = '.bs-chr--s ', LITE = 'body.bs-stream-lite .bs-chr--s ';
+        var move = tr('transition', 'transform .16s ' + EASE), fade = tr('transition', 'opacity .16s ' + EASE);
+        return [
+            '.bs-chr.bs-chr--s{background:' + NIGHT + ';color:' + SCR + '}',
+            // шапка — как заголовок экранов «Стрима» («Фильмы»), ниже края на 5 %
+            X + '.bs-chr__head{top:2.5em}',
+            X + '.bs-chr__kick{font-size:1.3em;font-weight:700;letter-spacing:.02em;text-transform:none;color:' + FOG + '}',
+            X + '.bs-chr__title{margin-top:.1em;font-size:2.05em;color:' + SCR + '}',
+            X + '.bs-chr__toggle{top:2.7em}',
+            X + '.bs-chr__mode{position:relative;z-index:0;margin-left:1.2em;padding:.5em 1.1em;border-radius:999px;background:' + BTN + ';color:' + FOG + ';font-size:1.3em;font-weight:600;' + move + '}',
+            X + '.bs-chr__mode:before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;background:' + SCR + ';opacity:0;' + fade + '}',
+            X + '.bs-chr__mode--on{background:' + EVE + ';color:' + SCR + ';font-weight:800}',
+            X + '.bs-chr__mode--on:after{content:"";position:absolute;left:30%;right:30%;bottom:.12em;height:.16em;border-radius:.08em;background:' + SCR + '}',
+            X + '.bs-chr__mode.focus{color:' + NIGHT + ';box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
+            X + '.bs-chr__mode.focus:before{opacity:1}',
+            X + '.bs-chr__mode--on.focus:after{opacity:0}',
+            X + '.bs-chr__map{top:6.6em;bottom:8.3em}',
+            X + '.bs-chr__msg{left:2em;top:1.5em;color:' + FOG + ';font-size:1.3em}',
+            X + '.bs-chr__line{height:.25em;background:' + EVE + '}',
+            X + '.bs-chr__arrow{border-left-color:' + EVE + '}',
+            // узел: без overflow — рамка фокуса снаружи; кадр скруглён сверху сам
+            X + '.bs-chr__node{width:' + LAY.s.nw + 'em;border-radius:' + R + ';overflow:visible;background:' + DUSK + ';' + move + '}',
+            X + '.bs-chr__node--here{width:' + LAY.s.hw + 'em;box-shadow:0 0 0 .12em #5A6A96}',
+            X + '.bs-chr__node:after{content:"";position:absolute;left:-.22em;top:-.22em;right:-.22em;bottom:-.22em;border:.22em solid ' + SCR + ';border-radius:.92em;' +
+                'box-shadow:0 0 0 .14em rgba(11,19,38,.9);pointer-events:none;opacity:0;' + fade + '}',
+            X + '.bs-chr__node.focus{box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
+            X + '.bs-chr__node.focus:after{opacity:1}',
+            X + '.bs-chr__thumb{border-radius:' + R + ' ' + R + ' 0 0;background:' + EVE + '}',
+            X + '.bs-chr__node--br .bs-chr__thumb{height:3.6em}',
+            X + '.bs-chr__ph{color:' + FOG + ';font-size:1.3em}',
+            X + '.bs-chr__check{font-size:1.3em;color:' + NIGHT + '}',
+            X + '.bs-chr__bar{height:.3em;background:rgba(11,19,38,.75)}',
+            X + '.bs-chr__bar>div{background:' + SUN + '}',
+            X + '.bs-chr__text{padding:.4em .55em .45em}',
+            X + '.bs-chr__tag{font-size:1.3em;font-weight:700;color:' + FOG + '}',
+            X + '.bs-chr__name{font-size:1.3em;color:' + SCR + '}',
+            X + '.bs-chr__sub{font-size:1.3em;color:' + FOG + '}',
+            // строки внизу (в своём шрифте 1.3em): название в фокусе; под ним — условные знаки и подсказка пульта (две строки)
+            X + '.bs-chr__info{left:2em;right:2em;bottom:5.1em;font-size:1.3em;line-height:1.25;color:' + SCR + '}',
+            X + '.bs-chr__legend{left:2em;right:2em;bottom:1.95em;font-size:1.3em;line-height:1.3;color:' + FOG + '}',
+            X + '.bs-chr__lg-line{background:' + FOG + '}',
+            X + '.bs-chr__hint{float:none;display:block;margin-top:.2em;color:' + FOG + '}',
+            'body.bs-stream-lite .bs-chr--s .bs-chr__mode,' + LITE + '.bs-chr__mode:before,' + LITE + '.bs-chr__node,' + LITE + '.bs-chr__node:after{-webkit-transition:none;transition:none}'
+        ];
     }
     function addCss() {
         if (document.getElementById(CSS_ID)) return;
