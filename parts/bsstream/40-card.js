@@ -327,12 +327,12 @@
         try { if (window.BSSources && fn(BSSources, 'nameOf')) return BSSources.nameOf(key); } catch (x) {}
         return key;
     }
-    /** Строка источника под кнопками: «Z01 · LostFilm · 1080p ▾» — только то, что знаем; ничего — «подберём сам». */
+    /** Строка источника под кнопками: «Z01 · LostFilm · 1080p ▾» — только то, что знаем; ничего — «Источник: автоматически». */
     function chipText(p, key) {
         var src = key || p.src || '', parts = [srcName(src)];
         if (src && src === p.src) parts.push(p.voice || '', p.q || '');
         parts = parts.filter(Boolean);
-        return (parts.length ? parts.join(' · ') : 'Источник: подберём сам') + ' ▾';
+        return (parts.length ? parts.join(' · ') : 'Источник: автоматически') + ' ▾';
     }
     function leftText(sec) {
         var m = Math.max(1, Math.round(sec / 60));

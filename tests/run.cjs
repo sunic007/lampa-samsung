@@ -6809,7 +6809,7 @@ async function serviceTests() {
                 a.x.$(a.btn).trigger('hover:enter'); a.x.flush();
                 t('фильм, карточка: ОК на «Продолжить» — включаем через источник, где смотрели (тот же путь, что у сериала: BSSources.playOn)', a.plays.length === 1 && a.plays[0][0] === 693134 && a.plays[0][1] === 'z01' && a.pressed.length === 0);
                 const n = mkF([]);
-                t('фильм, карточка: не начат — «Смотреть», без полосы, строка источника «подберём сам»', !!n.btn && txt(n.btn) === 'Смотреть' && /(^| )hide( |$)/.test(n.box.querySelector('.bs-sf__bar').className) && /подберём сам/.test(txt(n.box.querySelector('.bs-sf__chip'))));
+                t('фильм, карточка: не начат — «Смотреть», без полосы, строка источника «Источник: автоматически»', !!n.btn && txt(n.btn) === 'Смотреть' && /(^| )hide( |$)/.test(n.box.querySelector('.bs-sf__bar').className) && /автоматически/.test(txt(n.box.querySelector('.bs-sf__chip'))));
                 n.x.playOk = false; n.x.$(n.btn).trigger('hover:enter'); n.x.flush();
                 t('фильм, карточка: источники не включились — прежняя «Смотреть» Sunic Apps (как было до своей кнопки), а не экран серий', n.plays.length >= 1 && n.pressed.length === 1);
                 // экран «Источник» для фильма: без «сезон, серия», выбор помнится для фильма
@@ -9426,7 +9426,7 @@ async function serviceTests() {
     r = R(info, { mode: 'cont', src: 'z01' }, 'lordfilm');
     t('источник: выбранный человеком — отмечен он', r[2].cur && !r[0].cur);
     r = R(info, { mode: 'new', s: 1, e: 1 }, '');
-    t('источник: ничего не знаем — ничего не отмечено (подберём сам)', r.every(x => !x.cur && !x.here));
+    t('источник: ничего не знаем — ничего не отмечено (источник — автоматически)', r.every(x => !x.cur && !x.here));
     t('источник: в строках нет качества и числа озвучек (их не знаем)', r.every(x => !('q' in x) && !('voices' in x)));
 }
 /* ---- ревью stream-card-compact (2026-12-03): план сериала, источник, перебор источников, вкладки сервисов ---- */

@@ -817,7 +817,7 @@ async function streamCardButtons(width) {
                 } else if (lab.eps !== 'Все серии') fail(name + ': ' + c.title + ' — вторая кнопка «' + lab.eps + '», нужна «Все серии»');
                 if (lab.watch) fail(name + ': ' + c.title + ' — осталась вторая «Смотреть» (bs-watch) в наборе пульта');
                 if (c.chip && !c.chip.test(lab.chip)) fail(name + ': ' + c.title + ' — строка источника «' + lab.chip + '»');
-                if (!c.chip && !/^Источник: подберём сам/.test(lab.chip)) fail(name + ': ' + c.title + ' — строка источника «' + lab.chip + '», нужна «Источник: подберём сам ▾»');
+                if (!c.chip && !/^Источник: автоматически/.test(lab.chip)) fail(name + ': ' + c.title + ' — строка источника «' + lab.chip + '», нужна «Источник: автоматически ▾»');
                 if (c.left && !c.left.test(lab.left)) fail(name + ': ' + c.title + ' — под кнопками «' + lab.left + '»');
             }
             const n = await page.evaluate(() => [...document.querySelectorAll('.activity--active .full-start-new__buttons .selector, .activity--active .bs-sf__play .selector')].filter(e => e.offsetWidth).length);
