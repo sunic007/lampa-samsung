@@ -368,11 +368,20 @@
         }, 1);
     }
     /** Заглушка на месте постера: значок и название (видна с классом bs-img-fail). */
+    /*  Заглушка ставится каждой карточке ряда, а ряд ядро строит целиком в одной задаче: разбор значка SVG (innerHTML) на
+     *  каждую карточку — заметная доля своего на нажатие «вниз» (замер «плавно» 2.4.25). Значок разбираем один раз,
+     *  карточкам — копия (cloneNode). */
     function placeholder(view, text) {
         if (!view || view.querySelector('.bs-ph')) return;
-        var ph = div('bs-ph'), im = view.querySelector('.card__img');
-        ph.innerHTML = ICONS.film;
-        div('bs-ph__t', ph, text || '');
+        var ph = S.phTpl, im = view.querySelector('.card__img');
+        if (ph) ph = ph.cloneNode(true);
+        else {
+            ph = div('bs-ph');
+            ph.innerHTML = ICONS.film;
+            div('bs-ph__t', ph, '');
+            if (fn(ph, 'cloneNode')) S.phTpl = ph.cloneNode(true);     // нет cloneNode (старый движок) — каждый раз новая, как раньше
+        }
+        if (ph.lastChild) ph.lastChild.textContent = text || '';
         view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
     }
     /** Логотип названия годится: не меньше 400×60 по своему размеру (мелкий растягивался и мылился, тёмный тонкий —

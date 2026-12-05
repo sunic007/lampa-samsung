@@ -702,11 +702,20 @@ var BSStream = (function () {
         }, 1);
     }
     /** Заглушка на месте постера: значок и название (видна с классом bs-img-fail). */
+    /*  Заглушка ставится каждой карточке ряда, а ряд ядро строит целиком в одной задаче: разбор значка SVG (innerHTML) на
+     *  каждую карточку — заметная доля своего на нажатие «вниз» (замер «плавно» 2.4.25). Значок разбираем один раз,
+     *  карточкам — копия (cloneNode). */
     function placeholder(view, text) {
         if (!view || view.querySelector('.bs-ph')) return;
-        var ph = div('bs-ph'), im = view.querySelector('.card__img');
-        ph.innerHTML = ICONS.film;
-        div('bs-ph__t', ph, text || '');
+        var ph = S.phTpl, im = view.querySelector('.card__img');
+        if (ph) ph = ph.cloneNode(true);
+        else {
+            ph = div('bs-ph');
+            ph.innerHTML = ICONS.film;
+            div('bs-ph__t', ph, '');
+            if (fn(ph, 'cloneNode')) S.phTpl = ph.cloneNode(true);     // нет cloneNode (старый движок) — каждый раз новая, как раньше
+        }
+        if (ph.lastChild) ph.lastChild.textContent = text || '';
         view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
     }
     /** Логотип названия годится: не меньше 400×60 по своему размеру (мелкий растягивался и мылился, тёмный тонкий —
@@ -1066,14 +1075,36 @@ var BSStream = (function () {
         else if (en !== TOP && TOP_LIVE[en]) hide = topDeep();
         if (hide !== TN.hidden) { TN.hidden = hide; bodyClass('bs-tn-hide', hide); }
         // вкладка сервиса, сетка «Турецких»: свои строки сразу под меню — тень меню только за его строкой (иначе гасит их)
-        var short = TN.shown && !!document.querySelector && !!document.querySelector('.activity--active .bs-sh--svc, .activity--active .bs-sh--home, .activity--active .bs-tk--grid');
+        var short = TN.shown && topShort();
         if (short !== !!TN.short) { TN.short = short; bodyClass('bs-tn-short', short); }
+    }
+    /* topLook — на каждой стрелке. Поиск по экрану класса, которого на нём нет (.bs-sh--empty, .bs-tk--grid), проходит все
+     * его узлы: чем ниже по рядам, тем дольше — до 10 мс на нажатие при процессоре ×6 у конца главной (замер «плавно»
+     * 2.4.25, browser-smoke --budget-only, deep6). Экран и корень «Стрима» на нём (.bs-sh) запоминаем, пока экран тот же;
+     * найденную сетку «Турецких» — тоже (у экрана она не пропадает). */
+    var TL = { act: null, sh: null, grid: false };
+    /** Экран Lampa с фокусом (.activity--active); TL.sh — корень «Стрима» на нём (главная, вкладка, «Моё», категория) или null. */
+    function topAct() {
+        var a = TL.act;
+        if (!a || !a.parentNode || !hasCls(a, 'activity--active')) {
+            a = document.querySelector ? document.querySelector('.activity--active') : null;
+            TL.act = a; TL.sh = null; TL.grid = false;
+        }
+        if (a && (!TL.sh || !TL.sh.parentNode)) TL.sh = a.querySelector('.bs-sh');         // у главной он в самом начале экрана
+        return a;
+    }
+    function topShort() {
+        var a = topAct(), sh = TL.sh;
+        if (!a) return false;
+        if (sh) return hasCls(sh, 'bs-sh--svc') || hasCls(sh, 'bs-sh--home');
+        if (!TL.grid) TL.grid = !!a.querySelector('.bs-tk--grid');                           // не главная «Стрима» — сетка «Турецких»?
+        return TL.grid;
     }
     /** Фокус на экране ниже верхнего ряда — меню уезжает. Главная («Для вас», «Моё»): по режиму афиши (ряды — уехало).
      *  Прочие экраны держат место под меню сами (заголовок экрана не прокручивается) — меню видно всегда. */
     function topDeep() {
-        var act = document.querySelector ? document.querySelector('.activity--active') : null, panel = act ? act.querySelector('.bs-sh__panel') : null;
-        if (act && act.querySelector('.bs-sh--empty')) return false;     // пустое «Моё»: надпись под меню, меню на месте
+        var sh = topAct() ? TL.sh : null, panel = sh ? sh.querySelector('.bs-sh__panel') : null;
+        if (sh && hasCls(sh, 'bs-sh--empty')) return false;            // пустое «Моё»: надпись под меню, меню на месте
         return !!panel && !hasCls(panel, 'bs-sh--bill');
     }
 
@@ -1091,6 +1122,7 @@ var BSStream = (function () {
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
         TN.keyF = TN.focF = null;
         TN.foc = TN.back = TN.set = TN.act = null;
+        TL.act = TL.sh = null;
         TN.fromMenu = false;
         topOff();
         try { var src = Lampa.Api && Lampa.Api.sources; if (src && src[MINE] && src[MINE].bsStream) delete src[MINE]; } catch (e) {}
@@ -2961,29 +2993,42 @@ var BSStream = (function () {
             if (i > 0 && r[i - 1]) out.push(r[i - 1]);
             return out;
         }
+        /* paint — на каждое движение фокуса по ряду (в том же нажатии, что и фокус): только то, что изменилось, и без jQuery
+         * (поиск $('body') и toggleClass на каждом нажатии) — замер «плавно» 2.4.25: своё на нажатие при процессоре ×6 — до
+         * 33 мс при пределе 16 (browser-smoke --budget-only). Что видно — то же самое. */
         function paint(a, instant) {
             if (h.dead || !h.panel) return;
             h.data = a;
             if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
-            if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
+            if (h.empty) { flip(h.info, 'bs-sh__info--empty', false); h.empty = false; }
             setTitle(a, logoKnown(a.card));
-            var r = a.rank;
-            h.badge.innerHTML = '';
-            if (r) heroBadge(h.badge, r);
-            $(h.badge).toggleClass('hide', !r);
-            $(h.info).toggleClass('bs-sh__info--rank', !!r);         // CSS: строка «ТОП 10» есть — под капсулой логотип ниже (2.4.24)
-            h.meta.innerHTML = '';
-            heroMeta(h.meta, a, h.tag);
-            // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
-            var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
-            if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
-            h.meta.insertBefore(mn, h.meta.firstChild);
-            h.label.textContent = a.label;
-            $(h.label).toggleClass('hide', !a.label);
-            h.descr.textContent = a.descr;
+            var r = a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) : '';
+            if (h.rankKey !== rk) {
+                h.rankKey = rk;
+                h.badge.innerHTML = '';
+                if (r) heroBadge(h.badge, r);
+                flip(h.badge, 'hide', !r);
+                flip(h.info, 'bs-sh__info--rank', !!r);              // CSS: строка «ТОП 10» есть — под капсулой логотип ниже (2.4.24)
+            }
+            if (h.metaFor !== a) {
+                h.metaFor = a;
+                h.meta.innerHTML = '';
+                heroMeta(h.meta, a, h.tag);
+                // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
+                var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
+                if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
+                h.meta.insertBefore(mn, h.meta.firstChild);
+            }
+            if (h.labelText !== a.label) { h.labelText = a.label; h.label.textContent = a.label; flip(h.label, 'hide', !a.label); }
+            if (h.descrText !== a.descr) { h.descrText = a.descr; h.descr.textContent = a.descr; }
             clearTimeout(h.timer);
             if (instant) settle(a);
-            else h.timer = setTimeout(function () { if (h.data === a) settle(a); }, $('body').hasClass('bs-stream-lite') ? HERO_LITE_MS : HERO_MS);
+            else h.timer = setTimeout(function () { if (h.data === a) settle(a); }, hasCls(document.body, 'bs-stream-lite') ? HERO_LITE_MS : HERO_MS);
+        }
+        /** Класс c у el — есть (on) или нет; className меняем, только если правда меняется. */
+        function flip(el, c, on) {
+            if (!el || hasCls(el, c) === !!on) return;
+            el.className = on ? (el.className ? el.className + ' ' : '') + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, '');
         }
         /** Фокус остановился: кадр, логотип (не знаем — запрос TMDB), логотипы соседей — заранее. */
         function settle(a) {
@@ -3188,6 +3233,7 @@ var BSStream = (function () {
                 h.empty = false;
                 h.name.textContent = 'Не удалось загрузить';
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
+                h.metaFor = h.labelText = h.descrText = null;             // панель переписана мимо paint — в следующий раз заново
                 if (h.tag) { h.meta.innerHTML = ''; h.meta.appendChild(h.tag); }
             },
             // кнопка зажата — ряд строим не внутри нажатия, а в следующем кадре и не больше одного на кадр (ревью 2.4.22:
