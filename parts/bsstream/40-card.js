@@ -20,6 +20,8 @@
         item('Подробнее', cont.bsMore);
         if (fn(cont, 'bsSrc')) item('Источник', cont.bsSrc);                // сериал: экран «Источник» (задача 12)
         if (fn(cont, 'bsTrailer')) item('Трейлер', cont.bsTrailer);         // «Трейлер» — здесь, не кнопкой (задача 17)
+        var fav = $(cont).find('.button--book')[0];
+        if (fav && $(cont).find('.bs-sf-book').length) item('Избранное', function () { press(fav); });   // меню ядра: «Позже», статусы
         var react = $(cont).find('.button--reaction')[0], sub = $(cont).find('.button--subscribe')[0];
         if (react && !$(react).hasClass('hide')) item('Реакции', function () { press(react); });
         if (sub && !$(sub).hasClass('hide')) item($.trim($(sub).text()) || 'Подписаться', function () { press(sub); });
@@ -66,7 +68,7 @@
             tag(isTv(m) ? 'Сериал' : 'Фильм');
             tag(quality(m), 'bs-sf__q');
             tag(pg);
-            if (+m.vote_average > 0) add(Math.round(+m.vote_average * 10) + '% рейтинг', 'bs-sf__match');
+            add(rating(m), 'bs-sf__match');
             if (isTv(m)) add(runtime(m));
             add(year);
             if (!isTv(m)) add(runtime(m));
@@ -210,7 +212,7 @@
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname').remove();
                 r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
-                r.find('.bs-book').removeClass('bs-book bs-book-on');
+                r.find('.bs-book').removeClass('bs-book bs-book-on bs-book--own');
                 r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__under, .bs-sf__play').remove();
                 r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv bs-sf--play');
@@ -219,6 +221,37 @@
         });
     }
     /** Свои кнопки рядом с родными (родные не заменяем: на них держатся bsmenu/bssources/bstg). */
+    /** Лучший трейлер из пунктов списка ядра (items: {id — ключ YouTube, code — язык, time}): русский, потом английский;
+     *  официальный «Trailer» (тип TMDB), потом любой «Trailer», потом официальный; среди равных — новее. videos — ответ
+     *  TMDB (results: type, official, key). Чистая функция (тесты). */
+    function trailerPick(items, videos) {
+        var by = {}, best = null, bk = null, lang = '';
+        // язык — как у TMDB в настройках Lampa, потом английский (тестер 2.4.23 F); нет настройки — русский
+        try { lang = String(Lampa.Storage.field('tmdb_lang') || ''); } catch (e) {}
+        lang = lang || 'ru';
+        ((videos && isArr(videos.results)) ? videos.results : []).forEach(function (v) { if (v && v.key) by[v.key] = v; });
+        (isArr(items) ? items : []).forEach(function (it) {
+            if (!it || it.separator || !it.url) return;
+            // тип у видео есть — решает он (тизер «Official Trailer» — не трейлер); нет — по названию
+            var v = by[it.id] || {}, tr = v.type ? v.type === 'Trailer' : /трейлер|trailer/i.test(String(v.name || it.title || ''));
+            var k = [it.code === lang ? 0 : it.code === 'en' ? 1 : 2, tr && v.official ? 0 : tr ? 1 : v.official ? 2 : 3, -(+it.time || 0)];
+            if (!bk || k[0] < bk[0] || (k[0] === bk[0] && (k[1] < bk[1] || (k[1] === bk[1] && k[2] < bk[2])))) { best = it; bk = k; }
+        });
+        return best;
+    }
+    /** «Трейлер»: кнопка ядра показывает список YouTube даже при одном трейлере (тестер 2.4.22 №15) — его не показываем,
+     *  сразу выбираем лучший тем же действием ядра (onSelect: плеер Lampa или приложение YouTube на Android, плейлист —
+     *  остальные). Подмена Select.show — только на время этого нажатия (ядро зовёт её сразу, в том же вызове). */
+    function trailerPlay(btn, videos) {
+        var Sel = Lampa.Select, show = Sel && Sel.show;
+        if (fn(Sel, 'show')) Sel.show = function (o) {
+            Sel.show = show;
+            var it = o && fn(o, 'onSelect') && /youtube/i.test(String(o.title || '')) ? trailerPick(o.items, videos) : null;
+            if (!it) return show.apply(Sel, arguments);
+            try { o.onSelect(it); } catch (x) { log('трейлер', x && x.message); return show.apply(Sel, arguments); }
+        };
+        try { press(btn); } finally { if (Sel && Sel.show !== show) Sel.show = show; }
+    }
     function buttons(e, m) {
         var body = e.body, cont = body.find('.full-start-new__buttons').first();
         if (!cont.length) return;
@@ -241,7 +274,7 @@
         };
         // «Трейлер» — в меню «⋯» и у фильма, и у сериала (design2, задача 17: ряд с «Трейлером» выходил шире ~60% экрана;
         // тестер 2026-12-03: у фильма он ещё был кнопкой — сделали одинаково)
-        var trailer = function () { press(body.find('.view--trailer').first()); };
+        var trailer = function () { trailerPlay(body.find('.view--trailer').first(), e.data && e.data.videos); };
         cont[0].bsTrailer = body.find('.view--trailer').length ? trailer : null;
         // открыли с афиши кнопкой «Трейлер» (30-home trailerOpen) — сразу трейлер; нет его — скажем
         var tf = S.trailerFor;
@@ -262,6 +295,8 @@
         cont[0].bsMore = function () { moreOpen(e, m); };
         cont[0].bsSrc = cont.find('.bs-sf-play').length ? function () { sourceOpen(e, m); } : null;
         if (Lampa.Favorite && fn(Lampa.Favorite, 'toggle')) {
+            // «В список» — своя кнопка (сразу, как на афише); родная закладка ядра спрятана, её меню — пункт «⋯» «Избранное»
+            add('bs-sf-book', 'В список', 'plus', function () { bookFlip(m); bookMark(cont[0]); }, true);
             var like = add('bs-sf-like', 'Нравится', 'like', function (b) { Lampa.Favorite.toggle('like', m); mark(b); bookMark(cont[0]); }, true);
             if (like) mark(like);
         }
@@ -276,7 +311,14 @@
         var m = cont && cont.bsMovie, on = false;
         if (!m) return;
         try { on = !!Lampa.Favorite.check(m).book; } catch (x) {}
-        $(cont).find('.button--book').addClass('bs-book').toggleClass('bs-book-on', on);
+        $(cont).find('.button--book').addClass('bs-book').toggleClass('bs-book-on', on).toggleClass('bs-book--own', $(cont).find('.bs-sf-book').length > 0);
+        $(cont).find('.bs-sf-book').each(function () {
+            if (this.bsOn === on) return;
+            this.bsOn = on;
+            this.innerHTML = ICONS[on ? 'check' : 'plus'];
+            this.setAttribute('data-bs-title', on ? 'В списке' : 'В список');
+            $(this).toggleClass('bs-sf-btn--on', on);
+        });
     }
     /** Отметки поменялись (меню закладки ядра, другой экран) — значки открытых карточек заново. */
     function bookMarks() {

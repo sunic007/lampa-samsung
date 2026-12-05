@@ -46,7 +46,7 @@
     function seBottomPad(view) { return Math.max(20, Math.round((+view || 0) * 0.05) + 12); }
     function EpisodesScreen(object) {
         var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
-        var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, lastSeason = null, here = null, shift = 0;
+        var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, chosen = null, lastSeason = null, here = null, shift = 0;
         /* На какую серию поставить фокус, когда серии сезона загрузятся: goEp — номер серии (план просмотра) или -1 (первая:
          * «вправо», нажатое до загрузки), goFor — номер сезона в списке, для которого это задумано, loading — какой сезон
          * сейчас грузится. Ревью 2.4.22: цель не была привязана к сезону — ушёл на другой сезон во время загрузки, и фокус
@@ -67,8 +67,11 @@
             // «Источник ▾» (задача 12): свой экран выбора источника этого сериала
             var src = div('bs-se__season bs-se__src selector', left, 'Источник ▾');
             $(src).on('hover:focus', function () { lastSeason = here = src; goDrop(); }).on('hover:enter', function () {
-                var p = planOf(card);
-                Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: p.s, bs_e: p.e, page: 1 });
+                // сезон и серия — что человек выбрал сам: ОК на сезоне или фокус на серии; иначе план просмотра. Открытый сейчас
+                // сезон не годится: сезоны открываются и по фокусу, а путь вниз к «Источник ▾» идёт через все сезоны ниже
+                // (тестер 2.4.23 №3: ОК на «Сезон 2» — и «5 сезон, 1 серия»); сезон 0 («Спецматериалы») — тоже сезон
+                var p = planOf(card), c = chosen || { s: p.s, e: p.e };
+                Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: c.s, bs_e: c.e, page: 1 });
             });
             div('bs-se__hint', left, 'ОК на серии — смотреть: Sunic Apps откроет источник');
             if (isArr(card.seasons) && card.seasons.length) draw(card.seasons);
@@ -97,7 +100,11 @@
                 b.setAttribute('data-n', s.season_number);
                 if (rec && rec.s === s.season_number) want = i;
                 $(b).on('hover:focus', function () { lastSeason = here = b; if (goFor !== i) goDrop(); clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
-                    .on('hover:enter', function () { pick(i); });
+                    .on('hover:enter', function () {
+                        var p = planOf(card), sn = +s.season_number || 0;
+                        chosen = { s: sn, e: p && p.s === sn && +p.e > 0 ? +p.e : 1 };   // ОК на сезоне — выбор для «Источника»
+                        pick(i);
+                    });
             });
             if (rec && seasons[want] && seasons[want].season_number === rec.s && +rec.e > 0) { goEp = +rec.e; goFor = want; }
             if (seasons.length) pick(want);
@@ -159,7 +166,7 @@
                 else if (ago !== null && ago <= 14) note = 'Новая серия';
                 if (note) div('bs-se__note', body, note);
                 if (p > 0) { var bar = div('bs-sp', th), f = div('', bar); f.style.width = Math.min(100, Math.round(p)) + '%'; }
-                $(row).on('hover:focus', function () { last = here = row; follow(row); }).on('hover:enter', function () {
+                $(row).on('hover:focus', function () { last = here = row; chosen = { s: +sn || 0, e: +ep.episode_number || 1 }; follow(row); }).on('hover:enter', function () {
                     if ($(row).hasClass('bs-se__ep--soon')) { try { Lampa.Noty.show(note); } catch (x) {} return; }
                     play(sn, +ep.episode_number || 1);
                 });
@@ -423,6 +430,9 @@
     function ssKind(c, rowType) {
         if (!c || !c.id || !(c.title || c.name) || (c.params && c.params.createInstance)) return '';
         if (rowType === 'person' || (c.known_for_department && !c.release_date && !c.first_air_date && !c.poster_path) || (c.gender !== undefined && c.profile_path !== undefined && !c.poster_path)) return '';
+        // ряд против полей карточки: CUB отдаёт фильм (только title/release_date) в ряду 'tv' — тестер 2.4.23 C; верим полям
+        if (rowType === 'tv' && c.title && c.release_date && !isTv(c)) return 'movie';
+        if (rowType === 'movie' && !c.title && !c.original_title && !c.release_date && isTv(c)) return 'tv';
         if (rowType === 'movie' || rowType === 'tv') return rowType;
         return isTv(c) ? 'tv' : 'movie';
     }
@@ -439,8 +449,25 @@
      *  если у карточки нет своего source (не tmdb/cub). Пришла карточка TMDB, а её название с годом уже у другого
      *  источника — она встаёт на его место (та же позиция, фокус не прыгает): у TMDB полная карточка Lampa.
      *  Карточки источника не меняем (флаги — на своей записи). */
+    /** Дата выхода целиком (ГГГГ-ММ-ДД) или ''. */
+    function ssDate(c) { var v = String((c && (c.release_date || c.first_air_date)) || ''); return /^\d{4}-\d\d-\d\d/.test(v) ? v.slice(0, 10) : ''; }
+    /** Общие для источников id карточки: Кинопоиск ('KP_123' у источника KP, kinopoisk_id у CUB) и IMDb. */
+    function ssExt(c) {
+        var out = [], kp = c.kinopoisk_id || c.kp_id || (/^KP_(\d+)$/.exec(String(c.id)) || [])[1], im = c.imdb_id;
+        kp = parseInt(kp, 10);
+        if (kp > 0) out.push('#kp:' + kp);
+        if (typeof im === 'string' && /^tt\d+$/.test(im)) out.push('#imdb:' + im);
+        return out;
+    }
+    function ssRu(c) { return /[а-яё]/i.test(String(c.title || c.name || '')); }
     function ssStore(q) { return { q: q || '', list: [], ids: {}, names: {}, answered: [], wait: 0, lazy: [], asked: [], stops: [] }; }
     function srcTmdb(src) { return !src || !!src.bsRaw || /^(tmdb|cub)$/i.test(String(src.title || '')); }
+    /** Запись, которая теперь показывает эту карточку (после слияния повторов — победитель, by). */
+    function ssLive(x) { for (var i = 0; x && x.by && i < 20; i++) x = x.by; return x || null; }
+    /** Кто остаётся из повторов: карточка TMDB/CUB (0) раньше чужой (2), с русским названием (0) раньше без него (1). */
+    function ssRank(x) { return (x.g === 'tmdb' ? 0 : 2) + (ssRu(x.c) ? 0 : 1); }
+    /** Запись e встала на место o (сама или цепочкой замен до отрисовки) — плитку можно заменить на месте. */
+    function ssWas(e, o) { for (var i = 0, p = e && e.prev; p && i < 20; i++, p = p.prev) if (p === o) return true; return false; }
     function ssKey(e) { return e ? e.g + ':' + e.k + ':' + e.c.id : ''; }
     function ssAdd(st, rows, title, src) {
         var batch = [], n = 0;
@@ -455,30 +482,44 @@
         var sup = srcTmdb(src) ? 'tmdb' : 'x', own = function (c) { return c.source && c.source !== 'tmdb' && c.source !== 'cub'; };
         batch.forEach(function (e) {
             var c = e.c, g = sup === 'tmdb' ? 'tmdb' : own(c) ? String(c.source) : 'x:' + String(title || (src && src.title) || '');
-            var id = g + ':' + e.k + ':' + c.id, y = ssYear(c), names = [], h = null, i, x, en;
-            if (st.ids[id]) return;
+            var id = g + ':' + e.k + ':' + c.id, y = ssYear(c), names = [], d = ssDate(c), dup = [], i, x, en, win, at, was;
             if (y) [c.title || c.name, c.original_title || c.original_name].forEach(function (t) { t = ssNorm(t); if (t) names.push(e.k + ':' + t + ':' + y); });
+            names = names.concat(ssExt(c));
+            x = ssLive(st.ids[id]);                                        // тот же источник, тип и id — та же карточка
+            if (x) dup.push(x);
             for (i = 0; i < names.length; i++) {
-                x = st.names[names[i]];
-                if (!x || x.g === g) continue;
-                if (g !== 'tmdb' || x.g === 'tmdb' || x.prev || (h && h !== x)) return;    // занято другим — повтор
-                h = x;                                                                     // карточка TMDB — на место чужой
+                x = ssLive(st.names[names[i]]);
+                if (!x || dup.indexOf(x) >= 0) continue;
+                // тот же источник, другой id: повтор, если общий id Кинопоиска / IMDb или то же название и та же дата (до дня)
+                if (x.g === g && names[i].charAt(0) !== '#' && !(d && d === ssDate(x.c))) continue;
+                dup.push(x);
             }
-            st.ids[id] = 1;
             en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row, t: String(title || (src && src.title) || '') };
-            if (h) {
-                i = st.list.indexOf(h);
-                if (i < 0) return;
-                en.prev = h;
-                st.list[i] = en;
-                for (x in st.names) if (st.names.hasOwnProperty(x) && st.names[x] === h) st.names[x] = en;
+            if (!dup.length) {
+                st.ids[id] = en;
                 names.forEach(function (k) { if (!st.names[k]) st.names[k] = en; });
+                if (st.list.length >= SS_KEEP) return;
+                st.list.push(en);
                 n++;
                 return;
             }
-            names.forEach(function (k) { if (!st.names[k]) st.names[k] = en; });
-            if (st.list.length >= SS_KEEP) return;
-            st.list.push(en);
+            // повтор (тестер 2.4.23 B): все совпавшие и новая — одна плитка, в любом порядке ответов. Остаётся карточка TMDB/CUB
+            // (полная карточка Lampa), из них — с русским названием, иначе прежняя; встаёт на место первой из совпавших,
+            // остальные убираются, их ключи ведут к ней (by). Та же карточка (st.ids) новой не уступает.
+            at = -1;
+            dup.forEach(function (o) { var j = st.list.indexOf(o); if (j >= 0 && (at < 0 || j < at)) at = j; });
+            dup.sort(function (a, b) { var p = st.list.indexOf(a), q = st.list.indexOf(b); return (p < 0 ? 1e9 : p) - (q < 0 ? 1e9 : q); });
+            win = dup[0];
+            dup.forEach(function (o) { if (ssRank(o) < ssRank(win)) win = o; });
+            if (!st.ids[id] && ssRank(en) < ssRank(win)) { win = en; dup.push(en); }
+            st.ids[id] = win;
+            names.forEach(function (k) { if (!st.names[k]) st.names[k] = win; });
+            dup.forEach(function (o) { if (o !== win) o.by = win; });
+            if (at < 0) return;                                            // совпало только с тем, что за пределом списка
+            was = st.list[at];
+            if (was === win && dup.length === 1) return;                   // просто повтор — список не меняется
+            for (i = st.list.length - 1; i > at; i--) if (dup.indexOf(st.list[i]) >= 0) st.list.splice(i, 1);
+            if (was !== win) { win.prev = was; st.list[at] = win; }
             n++;
         });
         if (n && title && st.answered.indexOf(title) < 0) st.answered.push(title);

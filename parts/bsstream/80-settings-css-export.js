@@ -196,6 +196,9 @@
             // владелец 2026-12-04 (вариант 1): логотип-картинка — один в блоке постоянной высоты (прижат к низу слева), а название
             // текстом — первым в строке сведений под ним: всегда с одного места, не прыгает от ширины логотипа
             '.bs-sh__logo--img .bs-sh__logoimg{position:static;max-height:100%;max-width:20em;-webkit-flex-shrink:0;flex-shrink:0}',
+            // широкий логотип (6 : 1 и шире) — шире, до колонки текста (36em): иначе буквы в нём ~22 px (тестер 2.4.22 №21)
+            '.bs-sh__logoimg.bs-sh__logoimg--wide,.bs-sh__logo--img .bs-sh__logoimg.bs-sh__logoimg--wide{max-width:27em}',
+            '.bs-sh__logoimg.bs-sh__logoimg--xwide,.bs-sh__logo--img .bs-sh__logoimg.bs-sh__logoimg--xwide{max-width:34em}',
             '.bs-sh__logo--img .bs-sh__name{display:none}',
             '.bs-sh__meta .bs-sh__mname{display:none;font-weight:700;color:' + SCR + '}',
             // владелец 2026-12-04: название в строке выделено — светлая рамка-капсула; отступ внутри, чтобы рамка не липла к буквам на ТВ;
@@ -338,7 +341,9 @@
             '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:' + NA('.45') + ';' + tr('transition', 'opacity .15s') + '}',
             // отмеченная плитка — яркая и с галочкой (рамка — только у фокуса)
             '.bs-svp__t--on:after,.bs-svp__t.focus:after{opacity:0}',
-            '.bs-svp__n{position:absolute;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.3em;font-weight:800;line-height:1.15}',
+            // название — над притушающим слоем (тестер 2.4.22 №22: серый текст не отмеченных плиток, контраст 2.9…4.4 : 1);
+            // отмеченная отличается ярким фоном и галочкой
+            '.bs-svp__n{position:absolute;z-index:1;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.3em;font-weight:800;line-height:1.15}',
             '.bs-svp__ok{position:absolute;right:.2em;top:.15em;width:1.15em;height:1.15em;line-height:1.15em;border-radius:50%;background:' + SCR + ';color:' + NIGHT + ';font-size:1.25em;font-weight:800;opacity:0}',
             '.bs-svp__t--on .bs-svp__ok{opacity:1}',
             '.bs-svp__done{display:inline-block;margin-top:1.3em;padding:.5em 2.2em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-size:1.35em;font-weight:800}',
@@ -435,7 +440,9 @@
             // значок закладки закрашен только у карточки из «Моего списка» (класс ставит bookMark; ядро красит при любой отметке)
             'body.bs-stream .bs-sf .button--book.bs-book path{fill:transparent}',
             'body.bs-stream .bs-sf .button--book.bs-book-on path{fill:currentColor}',
-            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book,body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-book{-webkit-box-ordinal-group:5;-webkit-order:4;order:4}',
+            // своя «В список» есть — родная закладка спрятана (её меню «Избранное» — пункт «⋯»), тестер 2.4.22 №17
+            'body.bs-stream .bs-sf .full-start-new__buttons>.button--book.bs-book--own{display:none!important}',
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-like{-webkit-box-ordinal-group:6;-webkit-order:5;order:5}',
             // «Реакции» и «Подписаться» — в меню «⋯» (optionsMenu); на карточке только «Избранное», «Нравится», «⋯»
             'body.bs-stream .bs-sf .full-start-new__buttons>.button--reaction,body.bs-stream .bs-sf .full-start-new__buttons>.button--subscribe{display:none!important}',
@@ -528,6 +535,7 @@
             // включено («Избранное», «Нравится»): значок закрашен, у «Нравится» ещё и точка цвета акцента — и без фокуса, и в фокусе
             '.bs-sf-btn--on{position:relative}',
             '.bs-sf-btn--on svg path{fill:currentColor}',
+            '.bs-sf-btn--on.bs-sf-book svg path{fill:none}',                                // «В списке» — галочка линией, как на афише
             '.bs-sf-btn--on:after{content:"";position:absolute;top:-.05em;right:-.05em;width:.6em;height:.6em;border-radius:50%;background:' + A + ';border:.1em solid ' + SCR + ';box-sizing:border-box}',
             'body.bs-stream .bs-sf .full-start__button svg,body.bs-stream .bs-sf .full-start__button img{width:1.3em;height:1.3em;margin:0;-webkit-flex-shrink:0;flex-shrink:0}',
             'body.bs-stream .bs-sf .full-start__button>span{margin-left:.55em}',
@@ -611,7 +619,11 @@
 
             /* эпизоды */
             '.bs-se{' + flex + ';height:100%;color:' + SCR + ';background:' + NIGHT + '}',
+            // фон панели — и в поле невидимого меню Lampa слева (~40 px): тень того же цвета влево, без блюра; размеров не меняет
+            // (тестер 2.4.22 №18: полоса другого фона у левого края «Все серии» и «Источника»)
             '.bs-se__left{width:19em;-webkit-flex-shrink:0;flex-shrink:0;padding:3em 1.4em 0 2.4em;background:' + DUSK + ';box-sizing:border-box}',
+            // панель до края экрана — только с меню сверху; с полосой слева (bs_stream_topnav=false) тень закрашивала её фон (тестер 2.4.23 J)
+            'body.bs-stream-top .bs-se__left{box-shadow:-6em 0 0 ' + DUSK + '}',
             '.bs-se__title{font-size:1.9em;font-weight:800;line-height:1.1}',
             '.bs-se__sub{color:' + FOG + ';margin:.4em 0 1.4em;font-size:1.25em}',
             '.bs-se__season{' + tr('transform-origin', '0 50%') + ';padding:.7em 1.1em;border-radius:' + PILL + ';color:' + FOG + ';font-size:1.25em;font-weight:600;margin-bottom:.6em}',
@@ -695,9 +707,10 @@
             '.bs-ss__grid>:nth-child(3n){margin-right:0}',
             // подпись на плитке — на плотном затемнении (контраст ≥ 4.5:1 и на светлом кадре: review-2.4.20, 5-frames-colour)
             '.bs-ss__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:80%;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';' + grad('0deg', 'bottom', NA('.95') + ' 0%,' + NA('.85') + ' 45%,' + NA(0) + ' 100%') + '}',
-            '.bs-ss__name{position:absolute;left:.45em;right:.45em;bottom:.35em;z-index:1;font-weight:800;font-size:1.3em;line-height:1.15;' + clamp(2) + '}',
+            // длинное слово переносится, а не режется сбоку; не влезло в две строки — многоточие (тестер 2.4.23 D)
+            '.bs-ss__name{position:absolute;left:.45em;right:.45em;bottom:.35em;z-index:1;font-weight:800;font-size:1.3em;line-height:1.15;word-wrap:break-word;' + clamp(2) + '}',
             // год после названия: четыре «Дюны» в результатах без года не различить (тестер 2.4.22)
-            '.bs-ss__yr{margin-left:.4em;font-weight:600;color:' + FOG + '}',
+            '.bs-ss__yr{white-space:nowrap;font-weight:600;color:' + FOG + '}',
             // (рост и рамка плитки в фокусе — focusCard ниже)
             '.bs-ss__ai{float:left;position:relative;width:30.6%;margin:0 4.1% 3.4% 0;padding-bottom:17.2%;border-radius:' + CARD_R + ';background:' + EVE + ';box-sizing:border-box}',
             '.bs-ss__ai span{position:absolute;left:.5em;right:.5em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-weight:800;font-size:1.3em;line-height:1.15}',
@@ -860,7 +873,7 @@
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
-        wantsEpisode: wantsEpisode, playFailed: playFailed, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay,
+        wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,
         _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };

@@ -532,6 +532,8 @@ var BSSources = (function () {
             ['keydown', 'keyup', 'keypress'].forEach(function (t) { window.addEventListener(t, keys, true); });
             veil = { el: el, card: card, stream: streamEp(card), keys: keys, down: down, playing: false, step: 0, firstAt: 0, at: Date.now(), all: setTimeout(function () { veilGiveUp('Не нашёл быстро — выберите вручную'); }, VEIL_MAX) };
             veil.tick = setInterval(veilTick, 1000);
+            // «Смотреть» с афиши «Стрима»: метка нажатия — только на эту, первую заставку (BSStream.watchVeil)
+            try { var B = window.BSStream; if (B && typeof B.watchVeil === 'function') B.watchVeil(card.id); } catch (e) {}
             veilStep();
             veilTick();
             return true;
@@ -642,9 +644,15 @@ var BSSources = (function () {
         // заставка проглотила «Назад», отмена «Загрузки» Lampa не сработала — слой убираем сами, иначе висит над карточкой
         try { if (window.BSFix && BSFix.stopLoading) BSFix.stopLoading(); } catch (e) {}
         try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
-        setTimeout(function () { try { if (compOwner(Lampa.Activity.active().component)) Lampa.Activity.backward(); } catch (e) {} }, 300);
+        var id = cancelled.id;
+        setTimeout(function () {
+            try { if (compOwner(Lampa.Activity.active().component)) Lampa.Activity.backward(); } catch (e) {}
+            // «Смотреть» нажали на афише «Стрима» — и карточку, открытую ради этой кнопки, закрывает он (сразу главная)
+            try { var B = window.BSStream; if (B && typeof B.watchCancelled === 'function') B.watchCancelled(id); } catch (e) {}
+        }, 300);
     }
     function onPlayer(type) {
+        if (type === 'start') { try { var B = window.BSStream; if (B && typeof B.watchDone === 'function') B.watchDone(); } catch (e) {} }
         // запуск в обход перехвата Player.play (чужой плагин заменил обёртку) — всё равно не даём плееру остаться
         if (type === 'start' && stalePlay()) { log('запоздалый запуск после отмены — закрываю плеер'); setTimeout(function () { try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} }, 0); return; }
         if (!veil) return;

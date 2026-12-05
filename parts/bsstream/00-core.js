@@ -80,6 +80,26 @@ var BSStream = (function () {
     function fn(o, k) { return !!o && typeof o[k] === 'function'; }
     function isTv(c) { return !!(c && (c.name || c.original_name || c.first_air_date || c.number_of_seasons || c.media_type === 'tv')); }
     function kid(c) { return (isTv(c) ? 't' : 'm') + (c && c.id); }
+    /** «В список» (закладка Lampa 'book') — сразу и с коротким сообщением; на афише и в карточке одинаково (тестер 2.4.22 №17:
+     *  в карточке открывалось меню «Избранное» ядра — оно теперь пунктом «⋯»). Возвращает, в списке ли теперь. */
+    function bookFlip(c) {
+        var on = false;
+        if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return false;
+        Lampa.Favorite.toggle('book', c);
+        try { on = !!Lampa.Favorite.check(c).book; } catch (e) {}
+        try { Lampa.Noty.show(on ? 'Добавлено в «Мой список»' : 'Убрано из «Моего списка»'); } catch (e) {}
+        return on;
+    }
+    /** «60% рейтинг» — одно правило для афиши, рядов и карточки. Списки TMDB и карточка (свежие данные) дают разное
+     *  vote_average (6.007 и 5.94): за запуск у фильма одно число — то, что человек увидел первым (тестер 2.4.22 №16). */
+    var VOTES = {}, VOTES_N = 0;
+    function rating(c) {
+        var v = c ? +c.vote_average : 0, k;
+        if (!(v > 0)) return '';
+        k = kid(c);
+        if (!VOTES.hasOwnProperty(k)) { if (++VOTES_N > 500) { VOTES = {}; VOTES_N = 1; } VOTES[k] = Math.round(v * 10); }
+        return VOTES[k] + '% рейтинг';
+    }
     function div(cls, parent, text) {
         var d = document.createElement('div');
         d.className = cls;

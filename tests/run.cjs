@@ -6254,7 +6254,7 @@ async function serviceTests() {
         // «Турецкие» (restyle-tk): их фон — NIGHT, как у страницы: своего фона поля слева не нужно; вкладка сервиса — вкладки второй
         // строкой под меню, тень меню — только за его строкой; пустое «Моё» — надпись по центру под меню на чистом фоне
         t('меню сверху: без чёрного поля у «Турецких» (их фон NIGHT); вкладки сервиса и главной «Всё» — под меню (4.9em, владелец 2026-12-04: «нет вкладки Netflix»), тень меню — 4.9em, логотип 5em (крупнее, владелец 2026-12-04)',
-            !/bs-tn-turk/.test(css) && /\.bs-sh--svc \.bs-tabs,[^{]*\.bs-sh--home \.bs-tabs\{top:4\.9em\}/.test(css) && !/\.bs-sh--home \.bs-tabs\{display:none\}/.test(css) && /bs-tn-short \.bs-tn\{height:4\.9em\}/.test(css) && /bs-tn-on \.bs-tk--grid \.bs-tk__ghead\{top:4\.7em\}/.test(css) && /\.bs-sh--svc \.bs-sh__logo,[^{]*\.bs-sh--home \.bs-sh__logo\{height:5em\}/.test(css));
+            !/bs-tn-turk/.test(css) && /\.bs-sh--svc \.bs-tabs,[^{]*\.bs-sh--home \.bs-tabs\{top:4\.9em\}/.test(css) && !/\.bs-sh--home \.bs-tabs\{display:none\}/.test(css) && /bs-tn-short \.bs-tn\{height:4\.9em\}/.test(css) && /bs-tn-on \.bs-tk--grid \.bs-tk__ghead\{top:5\.5em\}/.test(css) && /\.bs-sh--svc \.bs-sh__logo,[^{]*\.bs-sh--home \.bs-sh__logo\{height:5em\}/.test(css));
         t('меню сверху: пустое «Моё» — без афиши, надпись на весь экран с полями под меню, фон NIGHT, пояснение 1.25em (≥ 28 px при 1920)',
             /\.bs-sh--empty>\.bs-sh__ground,\.bs-sh--empty>\.bs-sh__panel\{display:none\}/.test(css) && /\.bs-sh--empty \.empty\{position:absolute;left:0;top:0;right:0;bottom:0;[^}]*padding:7em 5% 5%;background:#0B1326/.test(css) &&
             /\.bs-sh--empty \.empty \.empty__descr\{font-size:1\.25em!important/.test(css));
@@ -6728,8 +6728,110 @@ async function serviceTests() {
     if (typeof fp.btns.bsTrailer === 'function') fp.btns.bsTrailer();
     s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter');
     t('карточка: «Трейлер» нажимает родную кнопку трейлеров, «Нравится» — закладка Lampa like', trig === 1 && s.calls.fav.join() === 'like');
+    {   // тестер 2.4.22 №15: несколько трейлеров — сразу лучший: русский, официальный «Trailer», новее
+        const it = (id, code, time) => ({ id, code, time, url: 'https://www.youtube.com/watch?v=' + id, title: id });
+        const vids = { results: [{ key: 'a', type: 'Teaser', official: true }, { key: 'b', type: 'Trailer', official: false }, { key: 'c', type: 'Trailer', official: true }, { key: 'd', type: 'Trailer', official: true }, { key: 'e', type: 'Trailer', official: true }] };
+        const items = [it('a', 'ru', 500), it('b', 'ru', 400), it('c', 'ru', 100), it('d', 'ru', 300), { title: 'Ещё', separator: true }, it('e', 'en', 900)];
+        const pk = s.M._trailerPick(items, vids), pe = s.M._trailerPick([it('e', 'en', 900), it('x', 'de', 999)], vids);
+        t('тестер 2.4.22 №15: трейлер — русский официальный «Trailer» новее (d), без русских — английский', !!pk && pk.id === 'd' && !!pe && pe.id === 'e' && s.M._trailerPick([], vids) === null);
+    }
+    // тестер 2.4.23 E: метка «Смотреть с афиши» (S.heroWatch) — на одну заставку этого нажатия; снимается запуском плеера
+    // и закрытием той карточки. Activity — свой стек (all/active/backward), заставка — как bssources.js (watchVeil, затем отмена).
+    {
+        const mkAct = () => {
+            const A = { stack: [], back: 0 };
+            A.api = { all: () => A.stack.slice(), active: () => A.stack[A.stack.length - 1], push() {}, replace() {}, backward: () => { A.back++; A.stack.pop(); } };
+            return A;
+        };
+        const setup = () => {
+            const A = mkAct(), r = mkStream({ lampa: { Activity: A.api } }), M = r.M, S = M._state;
+            const home = { component: 'main' }, full = { component: 'full', card: { id: 77 } };
+            A.stack.push(home);
+            // «Смотреть» на афише: метка нажатия (как watch()), карточка открылась
+            const press = () => { S.heroWatch = { id: 77, at: Date.now(), home: home }; A.stack.push(full); };
+            const veil = () => { if (typeof M.watchVeil === 'function') M.watchVeil(77); };     // bssources.js veilOn
+            return { A, M, S, home, full, press, veil };
+        };
+        // положительный: первая заставка этого нажатия, «Назад» — карточка закрыта, главная
+        {
+            const s = setup(); s.press(); s.veil();
+            const ok = s.M.watchCancelled(77);
+            t('тестер 2.4.23 E: «Смотреть» с афиши → заставка → «Назад» — карточка закрыта (backward), метка снята', ok === true && s.A.back === 1 && !s.S.heroWatch);
+        }
+        // id другой карточки — ничего не закрываем
+        {
+            const s = setup(); s.press(); s.veil();
+            t('тестер 2.4.23 E: отмена заставки другой карточки — карточку не закрывает', s.M.watchCancelled(78) === false && s.A.back === 0);
+        }
+        // наверху не карточка (например, экран источника не закрылся) — не закрываем
+        {
+            const s = setup(); s.press(); s.veil(); s.A.stack.push({ component: 'bs_stream_source' });
+            t('тестер 2.4.23 E: наверху не карточка — ничего не закрывает', s.M.watchCancelled(77) === false && s.A.back === 0);
+        }
+        // под карточкой не та главная (ушли и открыли карточку из другого места)
+        {
+            const s = setup(); s.press(); s.A.stack.splice(0, s.A.stack.length, { component: 'main', other: 1 }, s.full); s.veil();
+            t('тестер 2.4.23 E: под карточкой не та главная — карточку не закрывает', s.M.watchCancelled(77) === false && s.A.back === 0);
+        }
+        // метка устарела (больше 2 минут)
+        {
+            const s = setup(); s.press(); s.S.heroWatch.at = Date.now() - 130000; s.veil();
+            t('тестер 2.4.23 E: метка старше 2 минут — карточку не закрывает', s.M.watchCancelled(77) === false && s.A.back === 0);
+        }
+        // плеер запустился (bssources.js onPlayer 'start'), потом человек снова нажал «Смотреть» на карточке — вторая заставка, «Назад»:
+        // остаётся на карточке (раньше метка жила и закрывала карточку)
+        {
+            const s = setup(); s.press(); s.veil();
+            if (typeof s.M.watchDone === 'function') s.M.watchDone();
+            s.veil();
+            t('тестер 2.4.23 E: после запуска плеера вторая заставка + «Назад» — карточка остаётся', s.M.watchCancelled(77) === false && s.A.back === 0 && s.A.stack.length === 2);
+        }
+        // плеер не запускался: две заставки подряд (первая сама закрылась, «Смотреть» на карточке ещё раз) — вторая не берёт метку
+        {
+            const s = setup(); s.press(); s.veil(); s.veil();
+            t('тестер 2.4.23 E: вторая заставка того же нажатия + «Назад» — карточка остаётся', s.M.watchCancelled(77) === false && s.A.back === 0);
+        }
+        // карточку, открытую с афиши, закрыли «Назад» до заставки; потом её же открыли снова (с главной) и «Смотреть» → «Назад»:
+        // не закрываем — это не нажатие на афише
+        {
+            const lst = {};
+            const A = mkAct(), r = mkStream({ store: { bs_home_style: 'stream' }, lampa: { Activity: A.api, Listener: { follow: (n, f) => { (lst[n] = lst[n] || []).push(f); }, remove() {} } } }), M = r.M, S = M._state;
+            A.stack.push({ component: 'main' }); r.tick(); r.Y.start(); r.flush(); A.stack.length = 0;
+            const home = { component: 'main' }, full = { component: 'full', card: { id: 77 } };
+            A.stack.push(home);
+            S.heroWatch = { id: 77, at: Date.now(), home: home }; A.stack.push(full);
+            A.stack.pop(); (lst.activity || []).forEach(f => f({ type: 'destroy', component: 'full', object: full }));
+            const again = { component: 'full', card: { id: 77 } };
+            A.stack.push(again);
+            if (typeof M.watchVeil === 'function') M.watchVeil(77);
+            t('тестер 2.4.23 E: карточку с афиши закрыли — метка снята (событие activity destroy)', !S.heroWatch);
+            t('тестер 2.4.23 E: та же карточка открыта снова не с афиши, «Смотреть» → «Назад» — карточка остаётся', M.watchCancelled(77) === false && A.back === 0);
+        }
+    }
+    {   // тестер 2.4.23 F: язык — из настройки TMDB (tmdb_lang), потом английский; тизер с «Trailer» в названии — не трейлер
+        const it = (id, code, time) => ({ id, code, time, url: 'https://www.youtube.com/watch?v=' + id, title: id });
+        const sU = mkStream({ lampa: { Storage: { listener: { follow() {}, remove() {} }, field: k => (k === 'tmdb_lang' ? 'uk' : null) } } });
+        const v0 = { results: [{ key: 'r', type: 'Trailer', official: true }, { key: 'u', type: 'Trailer', official: false }, { key: 'e', type: 'Trailer', official: true }] };
+        const pu = sU.M._trailerPick([it('r', 'ru', 900), it('e', 'en', 800), it('u', 'uk', 100)], v0), pe = sU.M._trailerPick([it('r', 'ru', 900), it('e', 'en', 100)], v0);
+        t('тестер 2.4.23 F: язык TMDB «uk» — украинский трейлер первым, без него — английский (не русский)', !!pu && pu.id === 'u' && !!pe && pe.id === 'e');
+        const v1 = { results: [{ key: 'x', type: 'Teaser', official: true, name: 'Official Trailer' }, { key: 'y', type: 'Trailer', official: false, name: 'Трейлер' }, { key: 'z', name: 'Trailer' }] };
+        const py = s.M._trailerPick([it('x', 'ru', 900), it('y', 'ru', 100)], v1), pz = s.M._trailerPick([it('x', 'ru', 900), it('z', 'ru', 100)], v1);
+        t('тестер 2.4.23 F: тизер «Official Trailer» уступает трейлеру; без типа у видео — по названию', !!py && py.id === 'y' && !!pz && pz.id === 'z');
+    }
     s.M._onFull({ type: 'complite', body: s.$(fp.body), data: { movie: card(550) } }); s.flush();
     t('карточка: повторное событие и поздняя проверка — кнопки не дублируются', fp.btns.querySelectorAll('.bs-sf-like').length === 1 && fp.body.querySelectorAll('.bs-sf__info').length === 1);
+    {   // тестер 2.4.22 №17: закладка в карточке — своя «В список» (сразу, с сообщением), родная закладка ядра спрятана
+        const fav = {}, notes = [];
+        s.ctx.Lampa.Favorite = { toggle: (t, c) => { s.calls.fav.push(t); fav[t + c.id] = !fav[t + c.id]; }, check: c => ({ book: !!fav['book' + c.id], like: !!fav['like' + c.id] }), get: () => [] };
+        s.ctx.Lampa.Noty = { show: x => notes.push(x) };
+        const ob = fp.btns.querySelector('.bs-sf-book'), core = fp.btns.querySelector('.button--book');
+        if (ob) s.$(ob).trigger('hover:enter');
+        const on1 = !!fav.book550 && has(ob, 'bs-sf-btn--on') && /Добавлено в «Мой список»/.test(notes.join());
+        if (ob) s.$(ob).trigger('hover:enter');
+        t('тестер 2.4.22 №17: своя «В список» на карточке ставит и снимает закладку сразу, с сообщением; родная закладка ядра спрятана (класс и CSS)',
+            !!ob && on1 && !fav.book550 && !has(ob, 'bs-sf-btn--on') && /Убрано из «Моего списка»/.test(notes.join()) && has(core, 'bs-book--own') &&
+            /\.button--book\.bs-book--own\{display:none!important\}/.test(s.M._css()));
+    }
     // 7б. Лёгкая карточка (2.4.19): ряды ядра ниже первого экрана не строятся — всё «подробно» в окне ⓘ, которое строится при открытии
     {
         const modal = { opened: null, closes: 0 }, mEl = new El('div');
@@ -6893,6 +6995,20 @@ async function serviceTests() {
             const abm = sl.M._about(Object.assign({}, shot, { card_type: 'movie', season: 0, episode: 0 })) || {};
             t('афиша B2: «Shots» фильма — «Фильм», без подписи серии', abm.tv === false && (abm.meta || []).some(x => x.t === 'Фильм') && !/сезон/.test(abm.label || '') && abm.card.title === 'Декстер: Воскрешение');
         }
+        {   // тестер 2.4.22 №16: рейтинг на афише 60 %, в карточке 59 % — список TMDB дал 6.007, карточка (свежие данные) 5.94;
+            // за один запуск у фильма одно число: то, что человек уже видел
+            const rk = mkStream({ net, store: { bs_home_style: 'stream' } }); rk.tick(); rk.Y.start(); rk.flush();
+            const el = { id: 1137888, title: 'Человек с мешком', release_date: '2026-11-20', vote_average: 6.007, backdrop_path: '/b.jpg', poster_path: '/p.jpg', overview: 'о' };
+            const ab = rk.M._about(el) || {}, hero = (ab.meta || []).map(x => x.t).filter(x => /рейтинг/.test(x))[0];
+            const fr = mkFull(rk);
+            rk.M._onFull({ type: 'complite', body: rk.$(fr.body), data: { movie: Object.assign({}, el, { vote_average: 5.94, runtime: 111 }) } });
+            const m1 = fr.body.querySelector('.bs-sf__match'), inCard = m1 && m1.textContent;
+            t('тестер 2.4.22 №16: рейтинг на афише и в карточке одного фильма — одно число (' + hero + ' / ' + inCard + ')', hero === '60% рейтинг' && inCard === hero);
+            const fr2 = mkFull(rk);
+            rk.M._onFull({ type: 'complite', body: rk.$(fr2.body), data: { movie: { id: 77, title: 'Другой', release_date: '2020-01-01', vote_average: 7.45 } } });
+            const m2 = fr2.body.querySelector('.bs-sf__match');
+            t('тестер 2.4.22 №16: карточка без афиши — своё число, округление как везде (7.45 → 75 %)', !!m2 && m2.textContent === '75% рейтинг');
+        }
         // первый экран и ⓘ
         const fm = mkFull(sl), crew = [{ name: 'Кристофер Нолан', job: 'Director' }, { name: 'Джонатан Нолан', job: 'Writer' }];
         const pers = { cast: [{ id: 1, name: 'Мэттью Макконахи', character: 'Купер', profile_path: '/mm.jpg' }, { id: 2, name: 'Энн Хэтэуэй', profile_path: '/ah.jpg' }], crew };
@@ -6902,8 +7018,9 @@ async function serviceTests() {
         const opts = [{ title: 'Посоветовать' }];
         sl.M._onFull({ type: 'options', link: { html: sl.$(fm.body) }, options: opts });
         const about = { trigger: () => opts[0].onSelect() };
-        t('лёгкая карточка: нет «В ролях» / «Жанр» и кнопки ⓘ; «Подробнее», «Трейлер» и «Реакции» — первыми в «⋯», пункты ядра после; чужой ряд плагина спрятан',
-            !fm.body.querySelector('.bs-sf__more') && !fm.btns.querySelector('.bs-sf-about') && opts.map(o => o.title).join('|') === 'Подробнее|Трейлер|Реакции|Посоветовать' &&
+        // тестер 2.4.22 №17: меню «Избранное» ядра (его кнопка спрятана, на карточке своя «В список») — пунктом «⋯»
+        t('лёгкая карточка: нет «В ролях» / «Жанр» и кнопки ⓘ; «Подробнее», «Трейлер», «Избранное» и «Реакции» — первыми в «⋯», пункты ядра после; чужой ряд плагина спрятан',
+            !fm.body.querySelector('.bs-sf__more') && !fm.btns.querySelector('.bs-sf-about') && opts.map(o => o.title).join('|') === 'Подробнее|Трейлер|Избранное|Реакции|Посоветовать' &&
             has(plug, 'bs-sf-x') && !!fm.btns.querySelector('.bs-watch'));
         t('лёгкая карточка: до ⓘ окна и фото актёров нет', !modal.opened && !sl.document.body.all().some(e => /bs-sfm/.test(e.className)));
         about.trigger();
@@ -6984,12 +7101,12 @@ async function serviceTests() {
     t('эпизоды #14: серия без кадра — заглушка (класс bs-se__thumb--none), с кадром — без неё',
         has(epsEl()[1].querySelector('.bs-se__thumb'), 'bs-se__thumb--none') && !has(epsEl()[0].querySelector('.bs-se__thumb'), 'bs-se__thumb--none'));
     {   // ревью пульта 2.4.20 (_docs/review-2.4.20/2-remote.md, пп. 2, 3, 4, 5, 7)
-        const mkEps = (plan, seasonsApi) => {
+        const mkEps = (plan, seasonsApi, nums) => {
             const Rr = rec();
             const x = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Controller: Rr.C, Api: { img: (p, sz) => 'https://img/' + sz + p, sources: {}, seasons: seasonsApi || ((c, ns, cb) => cb({ [ns[0]]: epsOf(ns[0]) })) } } });
             x.tick(); x.Y.start(); x.flush();
             if (plan) x.ctx.BSContinue = { plan: () => plan };
-            const sc = new x.M._Episodes({ card: { id: 1399, name: 'Игра престолов', seasons: [1, 2, 3].map(n => ({ season_number: n, name: 'Сезон ' + n, episode_count: 3 })) } });
+            const sc = new x.M._Episodes({ card: { id: 1399, name: 'Игра престолов', seasons: (nums || [1, 2, 3]).map(n => ({ season_number: n, name: n ? 'Сезон ' + n : 'Спецматериалы', episode_count: 3 })) } });
             x.ctx.Lampa.Activity.active = () => ({ component: 'bs_stream_episodes', activity: { component: sc } });
             sc.create(); x.body.appendChild(sc.render(true)); sc.start(); x.flush();
             return { x, sc, R: Rr, se: () => sc.render(true).querySelectorAll('.bs-se__season'), ep: () => sc.render(true).querySelectorAll('.bs-se__ep') };
@@ -7065,6 +7182,36 @@ async function serviceTests() {
             a.R.C.collectionFocus(a.se()[0]); a.se()[0].className += ' focus';
             a.R.adds.content.right(); w.q.forEach(r => r.go());
             t('серии: «вправо» на сезоне, пока его серии грузятся, — фокус на первую серию, когда пришли', /С1Е1/.test(txt(a.R.focus.slice(-1)[0])));
+            // тестер 2.4.22 №19: «Все серии» → «Сезон 2» → «Источник ▾» — экран «Источник» писал «1 сезон, 1 серия» (план)
+            const srcPush = b => { const n = b.x.calls.push.length; const sb = b.sc.render(true).querySelector('.bs-se__src'); (sb.h['hover:enter'] || []).forEach(f => f()); return b.x.calls.push.slice(n).filter(o => o.component === 'bs_stream_source')[0] || {}; };
+            a = mkEps({ mode: 'resume', s: 1, e: 3 }); a.R.adds.content.toggle();
+            const o0 = srcPush(a);
+            a.R.C.collectionFocus(a.se()[1]); (a.se()[1].h['hover:enter'] || []).forEach(f => f()); a.x.flush();
+            const o1 = srcPush(a);
+            const e3 = [...a.ep()].find(el => el.getAttribute('data-e') === '3'); a.R.C.collectionFocus(e3); a.x.flush();
+            const o2 = srcPush(a);
+            // тестер 2.4.23 №3: ОК на «Сезон 2», вниз к «Источник ▾» через сезоны 3, 4, 5 (они открываются по фокусу) — 2 сезон, а не 5
+            {
+                const b = mkEps({ mode: 'new', s: 1, e: 1 }, null, [1, 2, 3, 4, 5]); b.R.adds.content.toggle();
+                b.R.C.collectionFocus(b.se()[1]); b.x.flush(); (b.se()[1].h['hover:enter'] || []).forEach(f => f()); b.x.flush();
+                [2, 3, 4].forEach(i => { b.R.C.collectionFocus(b.se()[i]); b.x.flush(); });
+                const sb = b.sc.render(true).querySelector('.bs-se__src'); b.R.C.collectionFocus(sb); b.x.flush();
+                const q = srcPush(b);
+                // только прошёл фокусом «Сезон 4» — план (1/1), а не 4
+                const c = mkEps({ mode: 'new', s: 1, e: 1 }, null, [1, 2, 3, 4, 5]); c.R.adds.content.toggle();
+                c.R.C.collectionFocus(c.se()[3]); c.x.flush();
+                const q2 = srcPush(c);
+                // «Спецматериалы» (сезон 0): ОК на нём — 0 сезон, 1 серия; фокус на его 2-й серии — 0/2
+                const d = mkEps({ mode: 'new', s: 1, e: 1 }, null, [0]); d.R.adds.content.toggle();
+                (d.se()[0].h['hover:enter'] || []).forEach(f => f()); d.x.flush();
+                const q3 = srcPush(d);
+                const e2 = [...d.ep()].find(el => el.getAttribute('data-e') === '2'); d.R.C.collectionFocus(e2); d.x.flush();
+                const q4 = srcPush(d);
+                t('тестер 2.4.23 №3: «Источник ▾» — сезон, выбранный ОК (2), а не тот, через который прошёл фокус (5); только фокус — план; «Спецматериалы» — 0 (' +
+                    [q, q2, q3, q4].map(o => o.bs_s + '/' + o.bs_e).join(' ') + ')', q.bs_s === 2 && q.bs_e === 1 && q2.bs_s === 1 && q2.bs_e === 1 && q3.bs_s === 0 && q3.bs_e === 1 && q4.bs_s === 0 && q4.bs_e === 2);
+            }
+            t('тестер 2.4.22 №19: «Источник ▾» — сезон плана, пока его не меняли (1/3); ОК на «Сезон 2» — 2 сезон, 1 серия; фокус был на 3-й серии 2 сезона — 2/3 (' +
+                [o0, o1, o2].map(o => o.bs_s + '/' + o.bs_e).join(' ') + ')', o0.bs_s === 1 && o0.bs_e === 3 && o1.bs_s === 2 && o1.bs_e === 1 && o2.bs_s === 2 && o2.bs_e === 3);
         }
         {   // ревью 2.4.22 (A4): снимок прежней главной при смене вкладки не висит над пустой вкладкой
             const g = s.M._ghostReady || (() => null), src4 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
@@ -7416,6 +7563,77 @@ async function serviceTests() {
             d3.list.map(e => e.c.id).join() === '438631,902,3001' && d3.list[0].g === 'tmdb' && d3.list[0].prev === was3);
         M._ssAdd(d3, [{ type: 'movie', results: [{ id: 903, title: 'Дюна', release_date: '2021-01-01', source: 'kp' }] }], 'Кинопоиск', kp3);
         t('ревью 3: и снова от Кинопоиска — повтор, не добавлен', d3.list.length === 3);
+        // тестер 2.4.22 №11: «дюна» → «Сериалы» — «Долгая дорога в дюнах» трижды (ответы TMDB, CUB, KP 2026-12-04, как есть):
+        // TMDB tv 96185 без русского названия, CUB tv 285411 с русским (то же оригинальное название и та же дата выхода),
+        // KP — свой id, год 1980, но тот же id Кинопоиска, что у карточки CUB
+        {
+            const q = M._ssStore();
+            M._ssAdd(q, [{ type: 'tv', results: [{ id: 96185, name: 'Ilgais ceļš kāpās', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, poster_path: '/a.jpg', source: 'tmdb' }] }], 'TMDB', { title: 'TMDB' });
+            M._ssAdd(q, [{ type: 'tv', results: [{ id: 285411, name: 'Долгая дорога в дюнах', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, poster_path: '/b.jpg', source: 'cub', imdb_id: 'tt0174599', kinopoisk_id: '95191' },
+                { id: 219558, name: 'Смерть в дюнах', original_name: 'Dünentod', first_air_date: '2023-01-31', popularity: 1, poster_path: '/c.jpg', source: 'cub', kinopoisk_id: '6256634' }] }], 'CUB', { title: 'CUB' });
+            M._ssAdd(q, [{ type: 'tv', results: [{ id: 'KP_95191', name: 'Долгая дорога в дюнах', original_name: 'Долгая дорога в дюнах', first_air_date: '1980', poster_path: '/d.jpg', source: 'KP', kinopoisk_id: 95191 },
+                { id: 'KP_6256634', name: 'Смерть в дюнах. Преступления на северном море', original_name: 'Dünentod - Ein Nordsee-Krimi', first_air_date: '2023', source: 'KP', kinopoisk_id: 6256634 }] }], 'KP', { title: 'KP', onSelect() {} });
+            const names = q.list.map(e => e.c.name);
+            t('тестер 2.4.22 №11: «Долгая дорога в дюнах» из TMDB, CUB и KP — одна плитка, с русским названием, на месте первой',
+                names.filter(n => /дюнах|Ilgais/.test(n) && !/Смерть/.test(n)).length === 1 && names[0] === 'Долгая дорога в дюнах' && q.list[0].c.id === 285411);
+            t('тестер 2.4.22 №11: «Смерть в дюнах» из CUB и KP (тот же id Кинопоиска, разные названия) — одна плитка', names.filter(n => /Смерть/.test(n)).length === 1 && q.list.length === 2);
+            const o = M._ssStore();
+            M._ssAdd(o, [{ type: 'movie', results: [{ id: 1, title: 'Дом', original_title: 'Home', release_date: '2015-03-20' }, { id: 2, title: 'Дом', original_title: 'Home', release_date: '2015-11-02' }] }], 'TMDB', { title: 'TMDB' });
+            t('тестер 2.4.22 №11: два фильма TMDB с одним названием и годом, но разной датой — оба остаются', o.list.length === 2);
+        }
+        // тестер 2.4.23 B: порядок ответов TMDB / CUB / KP не важен — все 6 порядков дают одну плитку
+        // (было: TMDB→KP→CUB и KP→TMDB→CUB — две, карточка CUB совпадала и с TMDB (дата), и с KP (id Кинопоиска))
+        {
+            const perms = a => a.length < 2 ? [a] : a.flatMap((x, i) => perms(a.filter((_, j) => j !== i)).map(p => [x].concat(p)));
+            const R1 = {
+                TMDB: () => [[{ type: 'tv', results: [{ id: 96185, name: 'Ilgais ceļš kāpās', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, poster_path: '/a.jpg', source: 'tmdb' }] }], 'TMDB', { title: 'TMDB' }],
+                CUB: () => [[{ type: 'tv', results: [{ id: 285411, name: 'Долгая дорога в дюнах', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, poster_path: '/b.jpg', source: 'cub', imdb_id: 'tt0174599', kinopoisk_id: '95191' }] }], 'CUB', { title: 'CUB' }],
+                KP: () => [[{ type: 'tv', results: [{ id: 'KP_95191', name: 'Долгая дорога в дюнах', original_name: 'Долгая дорога в дюнах', first_air_date: '1980', poster_path: '/d.jpg', source: 'KP', kinopoisk_id: 95191 }] }], 'KP', { title: 'KP', onSelect() {} }]
+            };
+            const bad1 = [];
+            perms(['TMDB', 'CUB', 'KP']).forEach(p => {
+                const q = M._ssStore();
+                p.forEach(s => M._ssAdd.apply(null, [q].concat(R1[s]())));
+                if (q.list.length !== 1 || q.list[0].c.id !== 285411) bad1.push(p.join('→') + ' = ' + q.list.map(e => e.g + ':' + e.c.id).join(','));
+            });
+            t('тестер 2.4.23 B: «Долгая дорога в дюнах» TMDB/CUB/KP — в любом из 6 порядков одна плитка (CUB, с русским названием)' + (bad1.length ? ' — ' + bad1.join('; ') : ''), bad1.length === 0);
+            // ответы как есть 2026-12-05 («дюна»): TMDB — фильм 285411 и сериал 96185; CUB отдаёт фильм 285411 в ряду 'tv'
+            // (у карточки только поля фильма: title, release_date) — тестер видел две «Долгая дорога в дюнах 1982», tv и movie
+            const R2 = {
+                TMDB: () => [[{ type: 'movie', results: [{ id: 285411, title: 'Долгая дорога в дюнах', original_title: 'Ilgais ceļš kāpās', release_date: '1982-06-02', popularity: 2, source: 'tmdb', original_language: 'lv' }] },
+                    { type: 'tv', results: [{ id: 96185, name: 'Ilgais ceļš kāpās', original_name: 'Ilgais ceļš kāpās', first_air_date: '1982-06-02', popularity: 1, source: 'tmdb', original_language: 'lv' }] }], 'TMDB', { title: 'TMDB' }],
+                CUB: () => [[{ type: 'tv', results: [{ id: 285411, title: 'Долгая дорога в дюнах', original_title: 'Ilgais ceļš kāpās', release_date: '1982-06-02', source: 'cub', imdb_id: 'tt0174599', kinopoisk_id: '95191', original_language: 'lv' }] }], 'CUB', { title: 'CUB' }],
+                KP: () => [[{ type: 'tv', results: [{ id: 'KP_95191', title: 'Долгая дорога в дюнах', name: 'Долгая дорога в дюнах', original_title: 'Долгая дорога в дюнах', original_name: 'Долгая дорога в дюнах', first_air_date: '1980', source: 'KP', kinopoisk_id: 95191, imdb_id: '' }] }], 'KP', { title: 'KP', onSelect() {} }]
+            };
+            const bad2 = [];
+            perms(['TMDB', 'CUB', 'KP']).forEach(p => {
+                const q = M._ssStore();
+                p.forEach(s => M._ssAdd.apply(null, [q].concat(R2[s]())));
+                const ru = q.list.filter(e => /Долгая/.test(e.c.title || e.c.name));
+                if (ru.length !== 1 || ru[0].k !== 'movie' || ru[0].c.id !== 285411 || ru[0].g !== 'tmdb') bad2.push(p.join('→') + ' = ' + q.list.map(e => e.g + ':' + e.k + ':' + e.c.id).join(','));
+            });
+            t('тестер 2.4.23 C: «Долгая дорога в дюнах 1982» (TMDB-фильм, CUB-фильм в ряду tv, KP) — одна плитка-фильм в любом порядке' + (bad2.length ? ' — ' + bad2.join('; ') : ''), bad2.length === 0);
+            const k2 = M._ssStore();
+            M._ssAdd(k2, [{ type: 'tv', results: [{ id: 7, title: 'Фильм', release_date: '2001-01-01' }, { id: 8, name: 'Сериал', first_air_date: '2002-01-01' }, { id: 9, title: 'Оба поля', name: 'Оба поля', release_date: '2003-01-01' }] },
+                { type: 'movie', results: [{ id: 10, name: 'Сериал в ряду фильмов', first_air_date: '2004-01-01' }] }], 'CUB', { title: 'CUB' });
+            const kk = {}; k2.list.forEach(e => { kk[e.c.id] = e.k; });
+            t('тестер 2.4.23 C: тип карточки — по её полям, если ряд им противоречит (только поля фильма в ряду tv → фильм), иначе по ряду',
+                kk[7] === 'movie' && kk[8] === 'tv' && kk[9] === 'tv' && kk[10] === 'tv');
+            // разные сущности не сливаются: фильм и сериал с одним названием и датой, без общего id
+            const k3 = M._ssStore();
+            M._ssAdd(k3, [{ type: 'movie', results: [{ id: 11, title: 'Шерлок', original_title: 'Sherlock', release_date: '2010-07-25' }] }, { type: 'tv', results: [{ id: 12, name: 'Шерлок', original_name: 'Sherlock', first_air_date: '2010-07-25' }] }], 'TMDB', { title: 'TMDB' });
+            t('тестер 2.4.23 C: фильм и сериал TMDB с одним названием и датой, без общего id Кинопоиска/IMDb — оба остаются', k3.list.length === 2);
+            // слияние трёх: победитель — на месте первой из слитых, остальные убраны, ключи убранных ведут к победителю
+            const m4 = M._ssStore();
+            M._ssAdd(m4, [{ type: 'movie', results: [{ id: 'KP_1', title: 'Альфа', release_date: '2000', source: 'KP', kinopoisk_id: 1 }, { id: 'KP_2', title: 'Бета', release_date: '2001', source: 'KP', kinopoisk_id: 2 }] }], 'KP', { title: 'KP', onSelect() {} });
+            M._ssAdd(m4, [{ type: 'movie', results: [{ id: 'X1', title: 'Alpha', release_date: '2000-05-05', imdb_id: 'tt1' }] }], 'AI', { title: 'AI', onSelect() {} });
+            const was4 = m4.list[0];
+            M._ssAdd(m4, [{ type: 'movie', results: [{ id: 500, title: 'Альфа', original_title: 'Alpha', release_date: '2000-05-05', imdb_id: 'tt1', kinopoisk_id: 1 }] }], 'CUB', { title: 'CUB' });
+            t('тестер 2.4.23 B: карточка CUB совпала с двумя чужими (KP по id Кинопоиска, AI по IMDb) — одна плитка на месте первой, prev — прежняя',
+                m4.list.map(e => e.c.id).join() === '500,KP_2' && m4.list[0].prev === was4);
+            M._ssAdd(m4, [{ type: 'movie', results: [{ id: 'X9', title: 'Alpha', release_date: '2000-02-02' }] }], 'AI', { title: 'AI', onSelect() {} });
+            t('тестер 2.4.23 B: после слияния ключи убранных ведут к победителю (повтор по названию от AI — не новая плитка)', m4.list.length === 2);
+        }
         const nothing = M._ssStore(); M._ssAdd(nothing, [], 'Пустой');
         t('поиск/слияние: источник без результатов — не в строке «ответили»', nothing.answered.length === 0);
         // вкладки

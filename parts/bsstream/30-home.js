@@ -44,7 +44,43 @@
         var own = c.params && c.params.emit && (c.params.emit.onlyEnter || c.params.emit.onEnter);
         if (own) return own();                       // «Продолжить просмотр» — с места
         if (fn(S2(), '_watchFor')) S2()._watchFor(c.id);
+        var a = null;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        S.heroWatch = { id: c.id, at: Date.now(), home: a };
         openFull(c);
+    }
+    /** «Назад» на заставке поиска источника (bssources.js veilCancel), «Смотреть» нажали на афише: карточка открыта только
+     *  ради кнопки — закрываем и её, человек сразу на главной (фокус — где был, на «Смотреть»). Тестер 2.4.22 №14.
+     *  Метка нажатия (S.heroWatch) — на одну заставку (тестер 2.4.23 E): первая заставка этой карточки её берёт (watchVeil),
+     *  любая следующая, запуск плеера (watchDone) и закрытие этой карточки (watchActivity) — снимают. */
+    function watchCancelled(id) {
+        var w = S.heroWatch, all, n;
+        S.heroWatch = null;
+        if (!w || !w.veil || !id || w.id != id || Date.now() - w.at > 120000) return false;
+        try {
+            all = Lampa.Activity.all(); n = all.length;
+            var top = all[n - 1], card = top && (top.card || (top.component === 'full' && top));
+            if (n < 2 || top.component !== 'full' || !card || card.id != id || all[n - 2] !== w.home || (w.full && top !== w.full)) return false;
+            Lampa.Activity.backward();
+            return true;
+        } catch (e) { log('отмена «Смотреть»', e && e.message); return false; }
+    }
+    /** Заставка поиска источника открылась (bssources.js veilOn): первая — для карточки с афиши, остальные снимают метку. */
+    function watchVeil(id) {
+        var w = S.heroWatch, a = null;
+        if (!w || w.veil || !id || w.id != id) { S.heroWatch = null; return; }
+        w.veil = true;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        if (a && a.component === 'full') w.full = a;
+    }
+    /** Видео пошло (bssources.js, Player 'start') — «Назад» дальше не про нажатие на афише. */
+    function watchDone() { S.heroWatch = null; }
+    /** Карточку, открытую с афиши, закрыли — метка ей больше не нужна. */
+    function watchActivity(e) {
+        var w = S.heroWatch, o;
+        if (!w || !e || e.type !== 'destroy' || e.component !== 'full') return;
+        o = e.object || {};
+        if (w.full ? o === w.full : !(o.card || o).id || (o.card || o).id == w.id) S.heroWatch = null;
     }
 
     /* ---------- главная ---------- */
@@ -78,7 +114,7 @@
         var i = S2()._info(el);
         if (!i) return null;
         var d = i.card, r = S.ranks[kid(d)], meta = [];
-        if (+d.vote_average > 0) meta.push({ t: Math.round(+d.vote_average * 10) + '% рейтинг', c: 'bs-sh__match' });
+        if (rating(d)) meta.push({ t: rating(d), c: 'bs-sh__match' });
         var year = String(d.release_date || d.first_air_date || '').slice(0, 4);
         if (d.release_date && String(d.release_date) > today()) meta.push({ t: 'Выйдет ' + dateRu(d.release_date), c: 'bs-sh__soon' });
         else if (/^\d{4}$/.test(year)) meta.push({ t: year });
@@ -144,6 +180,10 @@
         var fin = function (ok) {
             im.onload = im.onerror = null;
             im.bsReady = ok;
+            // широкий тонкий логотип («ЧЕЛОВЕК ИЗ СТАЛИ», 16 : 1) в 20em шириной был ~22 px в высоту — шире, до колонки текста
+            // афиши (36em); высота блока та же — ничего не сдвигается (тестер 2.4.22 №21)
+            var r = ok && im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0;
+            if (r >= 6) im.className = 'bs-sh__logoimg ' + (r >= 11 ? 'bs-sh__logoimg--xwide' : 'bs-sh__logoimg--wide');
             if (!ok) { delete c.map[url]; c.keys = c.keys.filter(function (k) { return k !== url; }); }
             var w = im.bsWait;
             im.bsWait = [];
@@ -375,7 +415,7 @@
         function bookToggle() {
             var c = h.bill && h.bill.card;
             if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return;
-            Lampa.Favorite.toggle('book', c);
+            bookFlip(c);
             bookSync();
         }
         function button(box, text, icon, cls, act) {

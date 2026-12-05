@@ -882,6 +882,7 @@ var BSTurk = (function () {
             move3d(grid, '0', '0');
             title.textContent = q ? 'Поиск: ' + q : f.title || filterTitle(f);
             sub.textContent = '';
+            $(html).toggleClass('bs-tk--sub', !!q);    // поиск: место под «Найдено: N» — сразу, сетка не прыгает при ответе (тестер 2.4.23 G)
             msg.textContent = 'Загрузка…';
             dirty = true;
             more();
@@ -928,6 +929,7 @@ var BSTurk = (function () {
             msg.textContent = data.length ? '' : err ? 'Не удалось загрузить. Проверьте интернет и попробуйте ещё раз.' :
                 q ? 'Турецких сериалов «' + q + '» не нашлось' : 'Ничего не нашлось — выберите другой год, жанр или статус.';
             sub.textContent = q && data.length ? 'Найдено: ' + data.length : '';
+            $(html).toggleClass('bs-tk--sub', !!q || !!sub.textContent);     // подпись (или запрос) есть — место под неё (меню сверху «Стрима»)
             measure();
             draw();
             if (mine(self)) focus();
@@ -1144,7 +1146,9 @@ var BSTurk = (function () {
             '.bs-tk__pth{position:relative;height:12.6em;border-radius:.35em;overflow:hidden;' + grad('135deg', '315deg', '#303030 0%,#141414 100%') + '}',
             '.bs-tk__pcard.focus{' + tr('transform', 'scale(1.06)') + ';z-index:2}',
             '.bs-tk__pcard.focus .bs-tk__pth{' + ring + '}',
-            '.bs-tk__pt{margin-top:.45em;font-size:1em;font-weight:700;line-height:1.2;height:2.4em;' + clamp(2) + '}',
+            // длинное слово («Сердцебиение») не режется сбоку: переносится, а что не влезло в две строки — «…» (тестер 2.4.23 H;
+            // text-overflow сбоку в -webkit-box с line-clamp многоточия не рисует)
+            '.bs-tk__pt{margin-top:.45em;font-size:1em;font-weight:700;line-height:1.2;height:2.4em;word-wrap:break-word;' + clamp(2) + '}',
             '.bs-tk__ps{font-size:.91em;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-tk__msg{position:absolute;left:2.4em;top:1.5em;right:2.4em;color:#BDBDBD;font-size:1.15em}'
         ].concat(streamCss(tr, grad)).join('\n');

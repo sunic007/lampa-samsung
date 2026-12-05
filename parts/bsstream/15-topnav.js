@@ -456,8 +456,14 @@
             B + ' .bs-sh--svc .bs-tabs,' + B + ' .bs-sh--home .bs-tabs{top:4.9em}',
             B + '.bs-tn-short .bs-tn{height:4.9em}',
             // сетка «Турецких» (restyle-tk): заголовок — под меню; строка «Турецкие сериалы» не нужна — раздел выбран в меню
-            B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:4.7em}',
+            // воздух под меню ~0.8em (тестер 2.4.23 I: «2026» было в 4–7 px от меню)
+            B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:5.5em}',
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead .bs-tk__kick{display:none}',
+            // без строки «Турецкие сериалы» и без подписи «Найдено: N» (bsturk.js: класс bs-tk--sub) фильтры и сетка — выше на
+            // это место (тестер 2.4.22 №23: пустая полоса ~70 px под «2026»)
+            B + '.bs-tn-on .bs-tk--grid:not(.bs-tk--sub) .bs-tk__fbar{top:8.4em}',
+            B + '.bs-tn-on .bs-tk--grid:not(.bs-tk--sub) .bs-tk__gwrap{top:12.4em}',
+            B + '.bs-tn-on .bs-tk--grid:not(.bs-tk--sub) .bs-tk__gsub{min-height:0;margin:0}',      // пустая подпись места не держит
             B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:5em}',   // логотип крупнее (владелец 2026-12-04: при 1280 был 70 px)
             // сообщения Lampa — справа сверху под строкой вкладок (при многих сервисах закрывали их), не поверх ряда «Топ 10» (владелец 2026-12-04)
             // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка

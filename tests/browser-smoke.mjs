@@ -1494,6 +1494,352 @@ async function streamQa2422(width) {
         await bctx.close();
     }
 }
+// Замечания тестера 2.4.22, вторая часть (2.4.23), 1920×1080 и 1280×720, номера — из его отчёта: №14 — «Смотреть» с афиши,
+// на заставке поиска «Назад» — сразу главная и фокус на «Смотреть»; №17 — закладка на афише и в карточке ставится сразу, с
+// сообщением; №15 — «Трейлер» сразу включает лучший трейлер, без списка YouTube; №18 — у «Все серии» и «Источника» нет полосы
+// другого фона у левого края; №22 — «Мои сервисы»: текст не отмеченных плиток ≥ 4.5 : 1; №23 — «Турецкие» → год: нет пустой
+// полосы под заголовком; №21 — широкий логотип на афише не мельче ~1.8em. №11, №16, №19 — в tests/run.cjs.
+// Части — флаг --part <№>[,<№>] (по умолчанию все). --qa2423-only
+const QA_PART = (() => { const i = process.argv.indexOf('--part'); return i > 0 ? process.argv[i + 1].split(',') : null; })();
+const qaPart = n => !QA_PART || QA_PART.includes(String(n));
+async function streamQa2423(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» тестер 2.4.23 ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamQa2423_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'qa2423-' + n + '-' + width + '.png') }); };
+    const ctrl = () => page.evaluate(() => (Lampa.Controller.enabled() || {}).name || '');
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms === undefined ? 700 : ms); };
+    const stack = () => page.evaluate(() => Lampa.Activity.all().map(a => a.component).join(','));
+    const focusTxt = () => page.evaluate(() => { const f = [...document.querySelectorAll('.activity--active .focus, .bs-tn .focus')].pop(); return f ? { cls: String(f.className), t: f.textContent.replace(/\s+/g, ' ').trim().slice(0, 40) } : null; });
+    // цвет точек снимка экрана: снимок — в картинку на странице, оттуда getImageData
+    const pixels = async pts => { const b64 = (await page.screenshot()).toString('base64'); return page.evaluate(([src, pts]) => new Promise(ok => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0); ok(pts.map(p => [...g.getImageData(p[0], p[1], 1, 1).data].slice(0, 3))); }; im.src = 'data:image/png;base64,' + src; }), [b64, pts]); };
+    // контраст текста плитки: самые светлые точки (буквы) к фону у края плитки — по снимку (с наложенными слоями, как видит человек)
+    const tileContrast = async sel => { const b64 = (await page.screenshot()).toString('base64'); return page.evaluate(([src, sel]) => new Promise(ok => { const im = new Image(); im.onload = () => {
+        const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+        const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }, L = p => 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]);
+        ok([...document.querySelectorAll(sel)].map(t => {
+            const r = t.getBoundingClientRect(), n = t.querySelector('.bs-svp__n').getBoundingClientRect(), d = g.getImageData(Math.round(n.left), Math.round(n.top), Math.max(1, Math.round(n.width)), Math.max(1, Math.round(n.height))).data;
+            let hi = 0; for (let i = 0; i < d.length; i += 4) hi = Math.max(hi, L([d[i], d[i + 1], d[i + 2]]));
+            const bg = L([...g.getImageData(Math.round(r.left + 8), Math.round(r.top + r.height / 2), 1, 1).data]);
+            return { svc: t.getAttribute('data-svc'), on: t.classList.contains('bs-svp__t--on'), bg: Math.round(bg * 1000) / 1000, cr: Math.round((Math.max(hi, bg) + 0.05) / (Math.min(hi, bg) + 0.05) * 100) / 100 };
+        }));
+    }; im.src = 'data:image/png;base64,' + src; }), [b64, sel]); };
+    const home = async () => {
+        for (let i = 0; i < 6 && (await stack()).indexOf(',') > 0; i++) await key('Backspace', 1200);
+        await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 30000 }).catch(() => {});
+    };
+    try {
+        await page.addInitScript(() => { try {
+            if (sessionStorage.getItem('bs_qa2423')) return;
+            sessionStorage.setItem('bs_qa2423', '1');
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_svc_mig1', '1'); localStorage.setItem('bs_svc_tab', 'all');
+        } catch (e) {} });
+        await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-sh__btn--main'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная не появилась за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+
+        // №14: «Смотреть» на афише → заставка поиска источника → «Назад»: главная (одна активность), фокус на «Смотреть»
+        if (qaPart(14)) {
+            if (await ctrl() !== 'bs_stream_bill') report.warnings.push(name + ' №14: на старте фокус не на афише (' + await ctrl() + ')');
+            const f0 = await focusTxt();
+            if (!f0 || !/bs-sh__btn--main/.test(f0.cls)) report.warnings.push(name + ' №14: на старте фокус не на «Смотреть» (' + (f0 && f0.t) + ')');
+            await key('Enter', 300);
+            const veil = await page.waitForFunction(() => !!document.querySelector('.bs-veil'), null, { timeout: 20000 }).then(() => true, () => false);
+            if (!veil) report.warnings.push(name + ' №14: заставка поиска источника не появилась — «Назад» с неё не проверен');
+            else {
+                await page.waitForTimeout(1200);
+                await key('Backspace', 2500);
+                const r14 = rep.watchCancel = { stack: await stack(), ctrl: await ctrl(), focus: await focusTxt() };
+                await shot('14-watch-cancel');
+                if (r14.stack !== 'main') fail(name + ' №14: «Смотреть» с афиши, «Назад» на заставке — не главная, а ' + r14.stack + ' (нужен второй «Назад»)');
+                else if (r14.ctrl !== 'bs_stream_bill' || !r14.focus || !/bs-sh__btn--main/.test(r14.focus.cls)) fail(name + ' №14: после отмены на главной фокус не на «Смотреть» (' + r14.ctrl + ', ' + (r14.focus && r14.focus.t) + ')');
+            }
+            await home();
+        }
+        // №17: закладка — и на афише, и в карточке «В список» ставится сразу, с коротким сообщением (не меню «Избранное» ядра)
+        if (qaPart(17)) {
+            const c17 = await page.evaluate(() => new Promise(ok => BSStream._top10('movie', r => ok(r && r[0] ? { id: r[0].id, title: r[0].title } : null))));
+            const noty = () => page.evaluate(() => [...document.querySelectorAll('.noty.noty--visible')].map(n => n.textContent.trim()).join(' | '));
+            const clear = () => page.evaluate(() => document.querySelectorAll('.noty').forEach(n => n.classList.remove('noty--visible')));
+            const booked = id => page.evaluate(i => { try { return !!Lampa.Favorite.check({ id: i }).book; } catch (e) { return null; } }, id);
+            // афиша
+            await clear();
+            const hb = await page.evaluate(() => { const b = [...document.querySelectorAll('.activity--active .bs-sh__btn--ic')].find(e => /В спис/.test((e.parentNode.textContent || ''))); if (!b) return false; Lampa.Controller.collectionFocus(b, document.querySelector('.activity--active .bs-sh__btns') || document.querySelector('.activity--active')); return b.classList.contains('focus'); });
+            if (!hb) report.warnings.push(name + ' №17: на афише нет «В список» в фокусе — афиша не проверена');
+            else {
+                const was = c17 && await booked(c17.id);
+                await key('Enter', 600);
+                const n1 = rep.heroBookNoty = await noty(), now = c17 && await booked(c17.id);
+                if (c17 && now === was) fail(name + ' №17: «В список» на афише не поменял закладку');
+                if (!/спис(ок|ка)/i.test(n1)) fail(name + ' №17: «В список» на афише — нет короткого сообщения (' + n1 + ')');
+                await key('Enter', 600);                                     // вернуть как было
+            }
+            // карточка
+            if (!c17) report.warnings.push(name + ' №17: нет фильма топа — карточка не проверена');
+            else {
+                await page.evaluate(c => Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: 'movie', card: c, source: 'tmdb' }), c17);
+                const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons'), null, { timeout: 30000 }).then(() => true, () => false);
+                if (!ok) report.warnings.push(name + ' №17: карточка не открылась — не проверено');
+                else {
+                    await page.waitForTimeout(1500); await clear();
+                    const before = await booked(c17.id);
+                    const fb = await page.evaluate(() => {
+                        const vis = e => e.offsetWidth > 0 && e.offsetHeight > 0;
+                        const b = [...document.querySelectorAll('.activity--active .full-start-new__buttons .bs-sf-book, .activity--active .full-start-new__buttons .button--book')].filter(vis)[0];
+                        if (!b) return null;
+                        Lampa.Controller.collectionFocus(b, document.querySelector('.activity--active .full-start-new'));
+                        return { cls: String(b.className), n: [...document.querySelectorAll('.activity--active .full-start-new__buttons .bs-sf-book, .activity--active .full-start-new__buttons .button--book')].filter(vis).length };
+                    });
+                    if (!fb) fail(name + ' №17: на карточке нет видимой кнопки закладки');
+                    else {
+                        if (fb.n !== 1) fail(name + ' №17: на карточке видимых кнопок закладки ' + fb.n + ' (нужна одна)');
+                        await key('Enter', 800);
+                        const r17 = rep.cardBook = { btn: fb.cls, menu: await page.evaluate(() => document.body.classList.contains('selectbox--open')), booked: await booked(c17.id), noty: await noty() };
+                        await shot('17-card-book');
+                        if (r17.menu) { fail(name + ' №17: закладка в карточке открыла меню «Избранное» ядра, а не поставила «В список» сразу'); await key('Backspace', 800); }
+                        else {
+                            if (r17.booked === before) fail(name + ' №17: закладка в карточке не поменяла «В список»');
+                            if (!/спис(ок|ка)/i.test(r17.noty)) fail(name + ' №17: закладка в карточке — нет короткого сообщения (' + r17.noty + ')');
+                            await key('Enter', 800);
+                            if (await booked(c17.id) !== before) fail(name + ' №17: второе нажатие закладки в карточке не убрало «В список»');
+                        }
+                    }
+                }
+                await home();
+            }
+        }
+        // №15: «Трейлер» у фильма с несколькими трейлерами — сразу лучший (русский, официальный «Трейлер», новый), без списка YouTube
+        if (qaPart(15)) {
+            const film = { id: 693134, title: 'Дюна: Часть вторая', release_date: '2024-02-27' };   // у неё много трейлеров
+            await page.evaluate(c => Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: 'movie', card: c, source: 'tmdb' }), film);
+            const ok = await page.waitForFunction(() => { const b = document.querySelector('.activity--active .bs-sf .full-start-new__buttons'); return !!b && typeof b.bsTrailer === 'function'; }, null, { timeout: 30000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' №15: карточка с трейлерами не открылась — не проверено');
+            else {
+                await page.waitForTimeout(1000);
+                const r15 = rep.trailer = await page.evaluate(() => {
+                    const cont = document.querySelector('.activity--active .bs-sf .full-start-new__buttons'), P = Lampa.Player, was = P.play, wl = P.playlist, got = [];
+                    P.play = a => got.push({ url: a && a.url, title: a && a.title, code: a && a.code }); P.playlist = () => {};
+                    try { cont.bsTrailer(); } finally { P.play = was; P.playlist = wl; }
+                    const open = document.body.classList.contains('selectbox--open');
+                    if (open) { try { Lampa.Select.close(); } catch (e) {} }
+                    return { list: open, played: got };
+                });
+                if (r15.list) fail(name + ' №15: «Трейлер» открыл список YouTube вместо лучшего трейлера');
+                else if (r15.played.length !== 1) fail(name + ' №15: «Трейлер» не включил трейлер (' + JSON.stringify(r15.played) + ')');
+                else if (r15.played[0].code && r15.played[0].code !== 'ru') report.warnings.push(name + ' №15: включён не русский трейлер (' + r15.played[0].code + ')');
+                await page.evaluate(() => Lampa.Controller.toggle('content'));
+            }
+            await home();
+        }
+        // №18: «Все серии» и «Источник» — у левого края нет полосы другого фона (поле невидимого меню Lampa ~40 px)
+        if (qaPart(18)) {
+            const tv = { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20', number_of_seasons: 5 };
+            for (const [comp, title, sel] of [['bs_stream_episodes', 'Все серии', '.bs-se__season:not(.bs-se__src)'], ['bs_stream_source', 'Источник', '.bs-se__title']]) {
+                await page.evaluate(([c, t, card]) => Lampa.Activity.push({ url: '', title: t, component: c, card, bs_s: 2, bs_e: 1, page: 1 }), [comp, title, tv]);
+                const ok = await page.waitForFunction(s => !!document.querySelector('.activity--active ' + s), sel, { timeout: 20000 }).then(() => true, () => false);
+                if (!ok) { report.warnings.push(name + ' №18: «' + title + '» не открылся — не проверен'); await home(); continue; }
+                await page.waitForTimeout(1200);
+                const g = await page.evaluate(() => { const l = document.querySelector('.activity--active .bs-se__left').getBoundingClientRect(); return { l: Math.round(l.left), r: Math.round(l.right) }; });
+                const y = Math.round(height / 2), px = await pixels([[1, y], [Math.max(2, g.l - 2), y], [g.l + 20, y], [1, 10]]);
+                const r18 = rep['edge_' + comp] = { panel: g, px };
+                await shot('18-' + comp);
+                const d = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+                if (g.l > 1 && (d(px[0], px[2]) > 6 || d(px[1], px[2]) > 6)) fail(name + ' №18: «' + title + '» — у левого края полоса другого фона (0…' + g.l + ' px: rgb(' + px[0] + '), панель rgb(' + px[2] + '))');
+                await home();
+            }
+        }
+        // №22: окно «Мои сервисы» — текст не отмеченных плиток читается (контраст ≥ 4.5 : 1), отмеченные заметно ярче
+        if (qaPart(22)) {
+            await page.evaluate(() => BSStream._svc.pick());
+            const ok = await page.waitForFunction(() => document.querySelectorAll('.bs-svp .bs-svp__t').length > 5, null, { timeout: 10000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' №22: окно «Мои сервисы» не открылось — не проверено');
+            else {
+                await page.evaluate(() => { const f = document.querySelector('.bs-svp .bs-svp__done'); Lampa.Controller.collectionFocus(f, document.querySelector('.bs-svp')); });
+                await page.waitForTimeout(500);
+                const t22 = rep.picker = await tileContrast('.bs-svp .bs-svp__t:not(.focus)');
+                await shot('22-picker');
+                const off = t22.filter(x => !x.on), on = t22.filter(x => x.on);
+                off.filter(x => x.cr < 4.5).forEach(x => fail(name + ' №22: «Мои сервисы» — у не отмеченной плитки «' + x.svc + '» контраст текста ' + x.cr + ' : 1 (нужно ≥ 4.5)'));
+                // отмеченные и не отмеченные различимы: фон отмеченной того же сервиса ярче (сравниваем тот же сервис, отметив его)
+                const id0 = off[0] && off[0].svc;
+                if (id0) {
+                    await page.evaluate(id => document.querySelector('.bs-svp [data-svc="' + id + '"]').classList.add('bs-svp__t--on'), id0);
+                    await page.waitForTimeout(400);
+                    const a = (await tileContrast('.bs-svp [data-svc="' + id0 + '"]'))[0];
+                    await page.evaluate(id => document.querySelector('.bs-svp [data-svc="' + id + '"]').classList.remove('bs-svp__t--on'), id0);
+                    if (!(a.bg > off[0].bg * 1.5)) fail(name + ' №22: «Мои сервисы» — отмеченная плитка «' + id0 + '» не заметно ярче не отмеченной (фон ' + a.bg + ' / ' + off[0].bg + ')');
+                }
+                if (!on.length) report.warnings.push(name + ' №22: нет отмеченных плиток без фокуса');
+                await key('Backspace', 600);
+            }
+        }
+        // №23: «Турецкие» → год (меню сверху): под заголовком «2026» нет пустой полосы до фильтров; фильтры и сетка не наезжают
+        if (qaPart(23)) {
+            await page.evaluate(() => Lampa.Activity.push({ url: '', title: 'Турецкие сериалы', component: 'bs_turk_grid', bs_f: { year: String(new Date().getFullYear()), sort: 'pop' }, page: 1 }));
+            const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-tk--grid .bs-tk__fchip') && !!document.querySelector('.activity--active .bs-tk__pcard'), null, { timeout: 30000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' №23: сетка «Турецких» с годом не открылась — не проверено');
+            else {
+                await page.waitForTimeout(1500);
+                const g23 = rep.turkYear = await page.evaluate(() => {
+                    const a = document.querySelector('.activity--active'), R = s => { const e = a.querySelector(s); return e ? e.getBoundingClientRect() : null; };
+                    const t = R('.bs-tk__gtitle'), c = R('.bs-tk__fchip'), p = R('.bs-tk__pcard .bs-tk__pth'), tn = [...document.querySelectorAll('.bs-tn__i')].map(e => e.getBoundingClientRect().bottom);
+                    return { title: a.querySelector('.bs-tk__gtitle').textContent, tTop: Math.round(t.top), tBot: Math.round(t.bottom), cTop: Math.round(c.top), cBot: Math.round(c.bottom), pTop: p ? Math.round(p.top) : null, menu: Math.round(Math.max.apply(null, tn.concat([0]))), tn: document.body.classList.contains('bs-tn-on') };
+                });
+                await shot('23-turk-year');
+                // 2.4.23 H: названия под постерами — длинное слово не режется сбоку без многоточия («Сердцебиени»)
+                // (text-overflow в -webkit-box с line-clamp многоточия сбоку не рисует — проверено снимком; считаем любую ширину сверх подписи)
+                // плюс одно заведомо длинное слово в первой плитке — как «Сердцебиение» при 1280
+                const cut = rep.turkTitles = await page.evaluate(() => { const p = [...document.querySelectorAll('.activity--active .bs-tk__pt')]; if (p[0]) p[0].textContent = 'Сердцебиениесердцебиение'; return p.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent + ' +' + (e.scrollWidth - e.clientWidth) + 'px'); });
+                if (cut.length) fail(name + ' H (2.4.23): «Турецкие» — названия обрезаны сбоку без многоточия: ' + cut.slice(0, 5).join(', '));
+                const maxGap = Math.round(width / 48);
+                if (!g23.tn) report.warnings.push(name + ' №23: меню сверху выключено — полоса не проверена');
+                else {
+                    if (g23.cTop - g23.tBot > maxGap) fail(name + ' №23: «Турецкие» → год: пустая полоса ' + (g23.cTop - g23.tBot) + ' px между «' + g23.title + '» и фильтрами (нужно ≤ ' + maxGap + ')');
+                    if (g23.cTop - g23.tBot < 4) fail(name + ' №23: фильтры наезжают на заголовок (' + (g23.cTop - g23.tBot) + ' px)');
+                    if (g23.tTop < g23.menu) fail(name + ' №23: заголовок под меню (' + g23.tTop + ' < ' + g23.menu + ')');
+                    // 2.4.23 I: год-заголовок не вплотную к меню — воздух ≥ ~0.8em подписи (≥ width/96: 20 px при 1920, 13 при 1280)
+                    else if (g23.tTop - g23.menu < Math.round(width / 96)) fail(name + ' I (2.4.23): заголовок «' + g23.title + '» в ' + (g23.tTop - g23.menu) + ' px от меню (нужно ≥ ' + Math.round(width / 96) + ')');
+                    if (g23.pTop !== null && g23.pTop < g23.cBot + 8) fail(name + ' №23: постеры наезжают на фильтры (' + g23.pTop + ' < ' + (g23.cBot + 8) + ')');
+                }
+            }
+            await home();
+        }
+        // №21: широкий тонкий логотип (как «ЧЕЛОВЕК ИЗ СТАЛИ», 16 : 1) на афише — не мельче ~1.8em (≥ 40 px при 1920, ≥ 27 при 1280)
+        // и не шире колонки текста афиши. Логотип-картинка — через ту же память логотипов (BSStream._logoImg), в блок как у афиши
+        if (qaPart(21)) {
+            const m21 = rep.wideLogo = await page.evaluate(async () => {
+                if (typeof BSStream._logoImg !== 'function') return { err: 'нет BSStream._logoImg' };
+                const c = document.createElement('canvas'); c.width = 1600; c.height = 100;
+                const g = c.getContext('2d'); g.fillStyle = '#fff'; g.font = 'bold 84px sans-serif'; g.fillText('ЧЕЛОВЕК ИЗ СТАЛИ', 8, 86);
+                const im = BSStream._logoImg(c.toDataURL('image/png'));
+                await new Promise(ok => { if (im.bsReady) ok(); else im.bsWait.push(ok); });
+                const info = document.querySelector('.activity--active .bs-sh__info'), real = info && info.querySelector('.bs-sh__logo');
+                if (!real) return { err: 'нет блока логотипа афиши' };
+                const lg = real.cloneNode(false); lg.className = real.className.replace(/bs-sh__logo--now/, '') + ' bs-sh__logo--img'; lg.style.position = 'absolute'; lg.style.visibility = 'hidden';
+                real.parentNode.insertBefore(lg, real); lg.appendChild(im);
+                const r = im.getBoundingClientRect(), ir = info.getBoundingClientRect();
+                const out = { h: Math.round(r.height), w: Math.round(r.width), right: Math.round(r.right), infoR: Math.round(ir.right), box: Math.round(lg.getBoundingClientRect().height) };
+                lg.parentNode.removeChild(lg);
+                return out;
+            });
+            const min = Math.round(width / 48);
+            if (m21.err) fail(name + ' №21: ' + m21.err);
+            else {
+                if (m21.h < min) fail(name + ' №21: широкий логотип 16 : 1 на афише — ' + m21.h + ' px в высоту (нужно ≥ ' + min + ')');
+                if (m21.right > m21.infoR + 1 || m21.right > width * 0.6) fail(name + ' №21: широкий логотип шире колонки афиши (до ' + m21.right + ' px, колонка до ' + m21.infoR + ')');
+                if (m21.h > m21.box + 1) fail(name + ' №21: логотип выше своего блока (' + m21.h + ' > ' + m21.box + ')');
+            }
+        }
+        // тестер 2.4.23 №3: «Во все тяжкие» → «Все серии» → вниз на «Сезон 2», ОК → вниз до «Источник ▾» (через сезоны 3, 4, 5), ОК —
+        // «Источник» про 2 сезон, а не про 5
+        if (qaPart(3)) {
+            const tv = { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20', number_of_seasons: 5 };
+            // как человек: карточка сериала (сезоны в данных карточки) → «Все серии»
+            await page.evaluate(c => Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: 'tv', card: c, source: 'tmdb' }), tv);
+            const eps = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf-eps'), null, { timeout: 30000 }).then(() => true, () => false);
+            if (eps) { await page.waitForTimeout(800); await page.evaluate(() => Lampa.Utils.trigger(document.querySelector('.activity--active .bs-sf-eps'), 'hover:enter')); }
+            const ok = eps && await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-se__seasons .bs-se__season').length >= 5 && !!document.querySelector('.activity--active .bs-se__ep'), null, { timeout: 20000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' №3 (2.4.23): «Все серии» с 5 сезонами не открылись — не проверено');
+            else {
+                await page.waitForTimeout(1000);
+                const f0 = await focusTxt();
+                if (!f0 || !/Сезон 1/.test(f0.t)) report.warnings.push(name + ' №3 (2.4.23): фокус на старте не на «Сезон 1» (' + (f0 && f0.t) + ')');
+                await key('ArrowDown', 600); await key('Enter', 800);
+                for (let i = 0; i < 4; i++) await key('ArrowDown', 400);
+                await page.waitForTimeout(1500);
+                const f1 = await focusTxt();
+                if (!f1 || !/Источник/.test(f1.t)) report.warnings.push(name + ' №3 (2.4.23): не дошли до «Источник ▾» (' + (f1 && f1.t) + ')');
+                await key('Enter', 1500);
+                const sub = rep.srcS2 = await page.evaluate(() => { const a = document.querySelector('.activity--active .bs-sx .bs-se__sub'); return a ? a.textContent : ''; });
+                await shot('3-src-s2');
+                if (!sub) fail(name + ' №3 (2.4.23): «Источник» не открылся');
+                else if (!/2 сезон, 1 серия/.test(sub)) fail(name + ' №3 (2.4.23): ОК на «Сезон 2», «Источник» — «' + sub + '» (нужно «2 сезон, 1 серия»)');
+            }
+            await home();
+        }
+        // 2.4.23 D: подпись плитки поиска — год не обрезан на полуслове («201») и не вылезает за плитку; длинное — с многоточием
+        if (qaPart(24)) {
+            await page.evaluate(() => Lampa.Activity.push({ url: '', title: 'Поиск', component: 'bs_stream_search', bs_q: 'дюна', page: 1 }));
+            const got = await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-ss__tile').length >= 9, null, { timeout: 30000 }).then(() => true, () => false);
+            if (!got) report.warnings.push(name + ' D (2.4.23): поиск «дюна» не дал 9 плиток — не проверено');
+            else {
+                await page.waitForTimeout(6000);
+                const bad = rep.ssMeta = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-ss__tile')].map(t => {
+                    const n = t.querySelector('.bs-ss__name'), y = t.querySelector('.bs-ss__yr'), r = t.getBoundingClientRect(), nr = n.getBoundingClientRect(), yr = y && y.getBoundingClientRect();
+                    const yIn = !yr || yr.bottom <= nr.bottom + 1;            // год в видимых строках (иначе он за многоточием)
+                    const out = [];
+                    if (n.scrollWidth > n.clientWidth + 1) out.push('строка шире подписи на ' + (n.scrollWidth - n.clientWidth) + ' px (обрезана без многоточия)');
+                    if (yr && yIn && yr.right > r.right - 2) out.push('год за краем плитки на ' + Math.round(yr.right - r.right + 2) + ' px');
+                    if (yr && yIn && yr.right > nr.right + 1) out.push('год шире подписи на ' + Math.round(yr.right - nr.right) + ' px');
+                    if (yr && yIn && yr.height > 0 && y.getClientRects().length > 1) out.push('год разорван на две строки');
+                    return out.length ? n.textContent + ': ' + out.join(', ') : '';
+                }).filter(Boolean));
+                await shot('24-ss-meta');
+                if (bad.length) fail(name + ' D (2.4.23): подпись плиток поиска — ' + bad.join('; '));
+            }
+            await home();
+        }
+        // 2.4.23 G: «Турецкие» → поиск — сетка не прыгает, когда приходит «Найдено: N» (класс bs-tk--sub — пока есть запрос)
+        if (qaPart(25)) {
+            await page.evaluate(() => {
+                window.__tkTops = [];
+                const tick = () => { const w = document.querySelector('.activity--active .bs-tk__gwrap'); if (w) { const t = w.offsetTop;   /* место в разметке: выезд экрана (transform) не считается */ if (window.__tkTops[window.__tkTops.length - 1] !== t) window.__tkTops.push(t); } if (window.__tkTops.length < 50) window.__tkRaf = requestAnimationFrame(tick); };
+                window.__tkRaf = requestAnimationFrame(tick);
+                Lampa.Activity.push({ url: '', title: 'Турецкие сериалы', component: 'bs_turk_grid', bs_q: 'aşk', page: 1 });
+            });
+            const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-tk__pcard') && /Найдено/.test((document.querySelector('.activity--active .bs-tk__gsub') || {}).textContent || ''), null, { timeout: 30000 }).then(() => true, () => false);
+            if (!ok) report.warnings.push(name + ' G (2.4.23): поиск в «Турецких» не дал результатов — не проверено');
+            else {
+                await page.waitForTimeout(1000);
+                const tops = rep.turkSearchTops = await page.evaluate(() => { cancelAnimationFrame(window.__tkRaf); return window.__tkTops; });
+                await shot('25-turk-search');
+                if (tops.length > 1) fail(name + ' G (2.4.23): «Турецкие» → поиск: сетка сдвинулась при ответе (offsetTop ' + tops.join(' → ') + ' px)');
+            }
+            await home();
+        }
+        // 2.4.23 J: полоса слева (bs_stream_topnav=false) — тень панели «Все серии» (.bs-se__left box-shadow) её фон не закрашивает
+        if (qaPart(26)) {
+            await page.evaluate(() => { localStorage.setItem('bs_stream_topnav', 'false'); });
+            await page.reload();
+            const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && document.body.classList.contains('bs-stream-rail'), null, { timeout: 60000 }).then(() => true, () => false);
+            if (!up) report.warnings.push(name + ' J (2.4.23): полоса слева не включилась — не проверено');
+            else {
+                await page.waitForTimeout(3000);
+                const rw = await page.evaluate(() => { const m = document.querySelector('.menu'); return m ? Math.round(m.getBoundingClientRect().right) : 0; });
+                const pts = [[Math.max(2, Math.round(rw / 2)), Math.round(height * 0.9)], [Math.max(2, rw - 4), Math.round(height * 0.5)]];
+                const before = await pixels(pts);
+                const tv = { id: 1396, name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20', number_of_seasons: 5 };
+                await page.evaluate(card => Lampa.Activity.push({ url: '', title: 'Все серии', component: 'bs_stream_episodes', card, bs_s: 1, bs_e: 1, page: 1 }), tv);
+                const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-se__left'), null, { timeout: 20000 }).then(() => true, () => false);
+                if (!ok) report.warnings.push(name + ' J (2.4.23): «Все серии» не открылись — не проверено');
+                else {
+                    await page.waitForTimeout(1500);
+                    const after = rep.railEdge = await pixels(pts), d = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+                    await shot('26-rail-eps');
+                    const bad = pts.filter((p, i) => d(before[i], after[i]) > 6);
+                    if (rw < 20) report.warnings.push(name + ' J (2.4.23): полоса слева узкая (' + rw + ' px) — не проверено');
+                    else if (bad.length) fail(name + ' J (2.4.23): «Все серии» закрашивают полосу слева (точка ' + bad[0] + ': было rgb(' + before[pts.indexOf(bad[0])] + '), стало rgb(' + after[pts.indexOf(bad[0])] + '))');
+                }
+            }
+            await page.evaluate(() => { localStorage.removeItem('bs_stream_topnav'); });
+            await page.reload();
+            await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 60000 }).catch(() => {});
+            await page.waitForTimeout(2000);
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--qa2423-only')) {
+    for (const w of [1920, 1280]) { try { await streamQa2423(w); } catch (e) { fail('«Стрим» тестер 2.4.23 ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
 if (process.argv.includes('--qa2422-only')) {
     for (const w of [1920, 1280]) { try { await streamQa2422(w); } catch (e) { fail('«Стрим» тестер 2.4.22 ' + w + ': проверка упала: ' + e.message); } }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
