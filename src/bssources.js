@@ -653,6 +653,8 @@ var BSSources = (function () {
         try { source = typeof nextId === 'string' && nextId ? byId(nextId) : wait === STEP_OTHER ? byId(compOwner(Lampa.Activity.active().component) || (search && search.current) || '') : null; } catch (e) {}
         veil.step = setTimeout(function () {
             if (!veil || veil.playing) return;
+            // срок шага вышел — опрос списка этого шага больше не нужен (иначе он кончил бы шаг второй раз)
+            if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; }
             finishOther();
         }, wait);
         /* Скорость (замер 2026-12-05: Online Mod показал список, а заставка висела ещё 8 с): у плагинов с признаком
@@ -663,7 +665,9 @@ var BSSources = (function () {
             var stable = 0, pollingVeil = veil;
             var expectedOwner = compOwner(source.comp[0]);
             readyPoll = setInterval(function () {
-                if (veil !== pollingVeil || !veil || veil.playing || Lampa.Player.opened()) { clearInterval(readyPoll); readyPoll = null; return; }
+                var opened = false;
+                try { opened = !!Lampa.Player.opened(); } catch (e) {}
+                if (veil !== pollingVeil || !veil || veil.playing || opened) { clearInterval(readyPoll); readyPoll = null; return; }
                 var activeOwner = '';
                 try { activeOwner = compOwner(Lampa.Activity.active().component); } catch (e) {}
                 if (activeOwner !== expectedOwner) { stable = 0; return; }

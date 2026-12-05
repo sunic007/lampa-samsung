@@ -909,7 +909,7 @@ var BSTv = (function () {
         S.view = v;
         var at = indexIn(v.list, S.cur);
         S.focus = at >= 0 ? at : 0;
-        lsSet('bs_tv_view', JSON.stringify({ type: v.type, name: v.type === 'group' ? v.name : '' }));
+        if (!S.guest) lsSet('bs_tv_view', JSON.stringify({ type: v.type, name: v.type === 'group' ? v.name : '' }));
     }
     /** Раздел под фокусом сразу показываем в списке каналов — без OK (поиск и плейлисты — только по OK). */
     function catPreview() {
@@ -963,7 +963,7 @@ var BSTv = (function () {
             return;
         }
         addRecent(ch);
-        lsSet('bs_tv_last', JSON.stringify({ pl: S.pl.id, ch: short(ch) }));
+        if (!S.guest) lsSet('bs_tv_last', JSON.stringify({ pl: S.pl.id, ch: short(ch) }));
         try { Lampa.PlayerIPTV.listener.send('play', { channel: { name: ch.name, url: ch.url, group: ch.group, logo: ch.logo }, position: 0 }); }
         catch (e) { log('play', e && e.message); }
         if (!S.panel) info(true);
@@ -1109,6 +1109,7 @@ var BSTv = (function () {
             if (!data) return noty('Плейлист «' + pl.name + '» не загрузился');
             S.pl = pl;
             S.data = data;
+            S.guest = false;                                    // сам выбрал свой плейлист — дальше всё запоминаем, как обычно
             lsSet('bs_tv_pl', pl.id);
             setView(viewOf('all'));
             play(0);
@@ -1235,7 +1236,7 @@ var BSTv = (function () {
     /* ---------- запуск ---------- */
 
     function startWith(pl, data) {
-        var last = lsJson('bs_tv_last', null), saved = lsJson('bs_tv_view', null), pos = 0, at;
+        var last = S.guest ? null : lsJson('bs_tv_last', null), saved = S.guest ? null : lsJson('bs_tv_view', null), pos = 0, at;
         S.pl = pl;
         S.data = data;
         S.view = viewOf(saved && saved.type !== 'search' ? saved.type : 'all', saved && saved.name);
@@ -1250,7 +1251,7 @@ var BSTv = (function () {
         hooks();
         controllers();
         addRecent(first);
-        lsSet('bs_tv_last', JSON.stringify({ pl: pl.id, ch: short(first) }));
+        if (!S.guest) lsSet('bs_tv_last', JSON.stringify({ pl: pl.id, ch: short(first) }));
         var stub = { name: first.name, url: first.url };
         // total: 1 — переключение каналов самого плеера Lampa выключено (номера и CH ведём сами, см. hooks)
         Lampa.Player.iptv({
@@ -1366,11 +1367,14 @@ var BSTv = (function () {
 
     /* back — куда вернуть пульт, если не включилось (открыли с витрины): Loading.stop вернул бы его витрине, которой
      * уже нет, и пульт не работал бы совсем, даже «Назад» (2026-10-25). */
-    function openPlaylist(id, back) {
+    /* guest — список открыт «в гостях» (раздел «Музыка», openOur): плейлист дан готовым, в плейлисты человека его не
+     * добавляем, выбранный плейлист, последний канал и раздел (bs_tv_pl, bs_tv_last, bs_tv_view) не трогаем, а не
+     * загрузился — другие плейлисты человека вместо него не включаем. */
+    function openPlaylist(id, back, guest) {
         if (S) return;
-        var pls = playlists(), pl = playlistById(id || lsGet('bs_tv_pl') || pls[0].id);
-        lsSet('bs_tv_pl', pl.id);
-        var me = S = { root: build(), panel: '', num: '', zap: -1, info: false, focus: 0, cfocus: 0, playing: false };
+        var pls = playlists(), pl = guest || playlistById(id || lsGet('bs_tv_pl') || pls[0].id);
+        if (!guest) lsSet('bs_tv_pl', pl.id);
+        var me = S = { root: build(), panel: '', num: '', zap: -1, info: false, focus: 0, cfocus: 0, playing: false, guest: !!guest };
         var giveBack = function () { if (back) try { Lampa.Controller.toggle(back); } catch (e) {} };
         try { Lampa.Loading.start(function () { if (S === me) S = null; Lampa.Loading.stop(); giveBack(); }); } catch (e) {}
         var tryLoad = function (list, n) {
@@ -1381,12 +1385,12 @@ var BSTv = (function () {
                 try { Lampa.Loading.stop(); } catch (e) {}
                 S = null;
                 giveBack();
-                noty('Каналы не загрузились — проверьте интернет');
+                noty(guest ? '«' + pl.name + '» сейчас не открывается — попробуйте позже' : 'Каналы не загрузились — проверьте интернет');
             });
         };
-        // сначала выбранный плейлист, не загрузился — остальные по порядку
+        // сначала выбранный плейлист, не загрузился — остальные по порядку (в гостях — только он)
         var order = [pl], i;
-        for (i = 0; i < pls.length; i++) if (pls[i].id !== pl.id) order.push(pls[i]);
+        for (i = 0; !guest && i < pls.length; i++) if (pls[i].id !== pl.id) order.push(pls[i]);
         tryLoad(order, 0);
     }
 
@@ -1433,17 +1437,15 @@ var BSTv = (function () {
         for (i = 0; i < cat.length; i++) if (cat[i].key === key) return cat[i];
         return null;
     }
-    /** Открыть наш список каталога сразу, без витрины (раздел «Музыка» в окне «Мои сервисы» «Стрима»): нет его среди
-     *  плейлистов человека — добавляем, как плитка каталога на витрине. false — списка нет или уже что-то открыто. */
+    /** Открыть наш список каталога сразу, без витрины (раздел «Музыка» в окне «Мои сервисы» «Стрима») — «в гостях»:
+     *  IPTV человека не меняем (в его плейлисты не добавляем, выбранный плейлист и последний канал не трогаем; ревью
+     *  2.4.25). false — списка нет или уже что-то открыто. */
     function openOur(key) {
-        var c = ourItem(key), pls, i, have = false, prev = 'content';
+        var c = ourItem(key), prev = 'content';
         if (!c || S || shop) return false;
         css();
         try { prev = Lampa.Controller.enabled().name || prev; } catch (e) {}
-        pls = playlists();
-        for (i = 0; i < pls.length; i++) if (pls[i].id === 'sunic-iptv-' + key) have = true;
-        if (!have) addOur(c);
-        openPlaylist('sunic-iptv-' + key, prev);
+        openPlaylist('', prev, { id: 'sunic-iptv-' + key, name: safeText(c.name) || 'Плейлист', url: ourUrl(key), key: key });
         return true;
     }
     function start() {

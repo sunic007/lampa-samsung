@@ -5391,6 +5391,30 @@ async function serviceTests() {
     t('ТВ EPG: поздний ответ — список не прячем и пульт не забираем', T._t.get().panel === 'list' && !T._t.get().epg && o.toggles.indexOf('bstv_epg') < 0);
     T._t.get().panel = ''; T._t.openEpg();
     t('ТВ EPG: ответ вовремя — программа открыта', T._t.get().panel === 'epg' && o.toggles.indexOf('bstv_epg') >= 0);
+    {   // ревью 2.4.25 №2: «Музыка» (openOur) — «в гостях»: IPTV человека не меняем
+        const mkOur = () => {
+            const q = mk(); q.iptv = [];
+            q.custom = [{ id: 'm1', url: 'http://m/1.m3u', name: 'Мой' }];
+            q.ls.bs_tv_pl = 'm1'; q.ls.bs_tv_last = JSON.stringify({ pl: 'm1', ch: { name: 'X', url: 'http://m/x' } }); q.ls.bs_tv_view = JSON.stringify({ type: 'group', name: 'Кино' });
+            q.ctx.BSFeatures = { _iptvLists: [['rus', 'На русском'], ['music', 'Музыка', '', 'клипы']] };
+            Object.assign(q.ctx.Lampa, { Loading: { start() {}, stop() {} }, Player: { iptv: d => q.iptv.push(d), render: () => q.chain, close() {}, listener: { follow() {}, remove() {} } },
+                PlayerPanel: { listener: { follow() {}, remove() {} } }, Listener: { follow() {}, remove() {} } });
+            const L0 = { listener: { follow() {}, remove() {} } }; q.ctx.Lampa.Controller.add = () => {}; q.ctx.Lampa.Controller.listener = L0.listener; q.ctx.Lampa.PlayerVideo.listener = L0.listener; q.ctx.Lampa.Keypad = L0; q.ctx.Lampa.Controller.clear = () => {}; q.ctx.document = { getElementById: () => ({}), createElement: () => ({ style: {} }), head: { appendChild() {} }, body: { appendChild() {} }, addEventListener() {}, removeEventListener() {} };
+            q.snap = () => JSON.stringify([q.custom, q.ls.bs_tv_pl, q.ls.bs_tv_last, q.ls.bs_tv_view]);
+            q.was = q.snap();
+            return q;
+        };
+        let q = mkOur(), opened = q.T.openOur('music');
+        const rq = q.reqs.find(r => /\/music\.m3u$/.test(r.u));
+        if (rq) rq.ok('#EXTM3U\n#EXTINF:-1,M1\nhttp://mu/1\n#EXTINF:-1,M2\nhttp://mu/2\n');
+        const st = q.T._t.get();
+        t('ревью 2.4.25 №2: «Музыка» открылась — канал музыкального списка в плеере', opened === true && !!st && !!st.pl && st.pl.id === 'sunic-iptv-music' && q.iptv.length === 1 && q.iptv[0].url === 'http://mu/1');
+        t('ревью 2.4.25 №2: «Музыка» — плейлисты человека, выбранный плейлист, последний канал и раздел не тронуты', q.snap() === q.was);
+        q = mkOur(); q.T.openOur('music');
+        for (let i = 0; i < 10; i++) q.reqs.filter(r => !r.done).forEach(r => { r.done = 1; r.fail(); });
+        t('ревью 2.4.25 №2: музыкальный список не открылся — плейлисты человека вместо него не включаем, короткая подсказка',
+            q.T._t.get() === null && q.iptv.length === 0 && !q.reqs.some(r => r.u === 'http://m/1.m3u') && /Музыка.*не открывается/.test(q.noties[q.noties.length - 1] || '') && q.snap() === q.was);
+    }
 }
 /* ---- ряды на главной (Lampa.ContentRows): «Продолжить с места» и «Новые серии ваших сериалов» ---- */
 {
@@ -6506,6 +6530,7 @@ async function serviceTests() {
             rel.h['hover:enter'] = [() => y.opened.push('relise')];
             sport.h['hover:enter'] = [() => y.opened.push('sport')];
             y.ctx.BSTv = Object.assign({ open: () => y.opened.push('tv'), openOur: k => y.opened.push('our:' + k), hasOur: k => k === 'music' }, extra || {});
+            if (!(extra && extra.noIptv)) y.ctx.Lampa.Player = Object.assign(y.ctx.Lampa.Player || {}, { iptv() {} });
             y.tick(); y.Y.start(); y.M.start();
             return y;
         };
@@ -6549,7 +6574,10 @@ async function serviceTests() {
         const html = p.document.createElement('div'), sc = p.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
         const cp = { html, object: { source: 'tmdb' }, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
         let replaced = 0; p.ctx.Lampa.Activity.replace = () => { replaced++; };
-        p.ctx.Lampa.Activity.active = () => ({ component: 'main', source: 'tmdb', activity: { component: cp } });
+        // экран один и тот же, пока не открыли другой (как в ядре): «Релизы» открывают свой экран, «Телеканалы» — окно поверх
+        const act0 = { component: 'main', source: 'tmdb', activity: { component: cp } }; let actNow = act0;
+        p.ctx.Lampa.Activity.active = () => actNow;
+        p.list.children.filter(li => li.getAttribute('data-action') === 'relise')[0].h['hover:enter'].push(() => { actNow = { component: 'relise' }; });
         p.M._onActivity({ type: 'init', component: 'main', object: { source: 'tmdb', activity: { component: cp } } });
         const md = cp.mods[0];
         if (md) { md.onCreate.call(cp); p.flush(); if (md.onBuild) md.onBuild.call(cp, [{ title: 'Топ', results: [card(1)] }]); p.flush(); }
@@ -6561,9 +6589,20 @@ async function serviceTests() {
         p.$(tabEl('tab:sec_relise')).trigger('hover:focus'); p.flush();
         t('мои сервисы A: фокус простоял на вкладке раздела — раздел не открывается, заранее ничего не грузится', p.opened.length === 0 && replaced === 0 && p.calls.reqs.length === reqs0);
         p.$(tabEl('tab:sec_relise')).trigger('hover:enter'); p.flush();
+        const tf1 = p.M._state.tabsFocus; p.M._state.tabsFocus = ''; actNow = act0;      // вернулись из «Релизов»
         p.$(tabEl('tab:sec_tv')).trigger('hover:enter'); p.flush();
         t('мои сервисы A: ОК на вкладке раздела — открыт раздел (пункт меню Lampa «Релизы», «Телеканалы» bstv.js), главная не перестраивается в ряды',
-            p.opened.join() === 'relise,tv' && replaced === 0 && !/^sec_/.test(p.store.bs_svc_tab || '') && p.M._state.tabsFocus === 'tab:sec_tv');
+            p.opened.join() === 'relise,tv' && replaced === 0 && !/^sec_/.test(p.store.bs_svc_tab || ''));
+        t('ревью 2.4.25 №1: раздел открыл свой экран («Релизы») — «Назад» вернёт фокус на его вкладку', tf1 === 'tab:sec_relise');
+        t('ревью 2.4.25 №1: раздел — окно поверх главной («Телеканалы») — запись о фокусе не остаётся (иначе «Назад» с карточки увёл бы на вкладку раздела)',
+            p.M._state.tabsFocus === '');
+        t('ревью 2.4.25 №5: одни разделы Lampa без сервиса или подборки не сохраняются; раздел с подборкой — да',
+            V.save(['sec_tv', 'sec_relise']) === false && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise' && V.save(['sec_tv', 'tr']) === true &&
+            JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,tr' && V.save(['sec_tv', 'sec_radio', 'tr', 'sec_relise']) === true);
+        {
+            const n = mkSvp({}, { noIptv: true });
+            t('ревью 2.4.25 №6: в ядре нет плеера IPTV (Lampa.Player.iptv) — «Телеканалов» и «Музыки» среди разделов нет', n.M._svc.secList().map(c => c.id).join() === 'sec_sport,sec_relise');
+        }
         V.secOpen('sec_music'); V.secOpen('sec_sport');
         t('мои сервисы A: «Музыка» — список IPTV music сразу в «Телеканалах»; «Спорт» — ОК на пункте плагина', p.opened.slice(2).join() === 'our:music,sport');
         const q = mkSvp({}, { hasOur: () => false }); delete q.ctx.BSTv.openOur;
@@ -10505,6 +10544,14 @@ async function serviceTests() {
         r.c.doesNotAnswer({}); clock.run(2000);
         const g0 = r.gave.length; clock.run(1000);
         t('скорость: источники плагина кончились (отсчёта нет) — под заставкой следующий плагин через 2,5 с, не через 16', g0 === 0 && r.gave.join() === 'noanswer');
+        r = mk({ timer: 0, nexts: ['b'] });                     // ревью 2.4.25 №3: отсчёта в миг отказа ещё не было — появился чуть позже
+        r.c.doesNotAnswer({}); clock.run(1000); r.env.timer = 1; clock.run(1700);
+        const gq = r.gave.length; clock.run(400);
+        t('ревью 2.4.25 №3: отсчёт плагина появился после отказа — к следующему плагину через 2,5 с не уходим, берём следующий источник плагина', gq === 0 && r.gave.length === 0 && r.c.switched.join() === 'b');
+        r = mk({ timer: 0, nexts: [] });
+        r.c.doesNotAnswer({}); clock.run(1000); r.env.classic = 1; clock.run(14900);
+        const gc = r.gave.length; clock.run(200);
+        t('ревью 2.4.25 №3: появился классический отсчёт — обычные 16 с с отказа, не 2,5', gc === 0 && r.gave.join() === 'noanswer' && r.c.switched.length === 0);
         r = mk({ timer: 0, nexts: [], veil: false });
         r.c.doesNotAnswer({}); clock.run(15000);
         const g1 = r.gave.length; clock.run(1500);
@@ -10586,6 +10633,13 @@ async function serviceTests() {
         r = mk({ stream: true }); r.st.items['.online.selector'] = 4; r.st.items['.lordfilm-item.selector'] = 9;
         r.S.playOn(r.body, show, ''); clock.run(1800);
         t('скорость: серия из «Стрима», источник ждёт выбора — следующий источник сразу (не через 8 с)', r.pressed.slice(0, 2).join() === 'Online Mod,Lordfilm' && r.failed.length === 0);
+        r = mk({ stream: true }); r.st.items['.online.selector'] = 4; r.st.loading = 1;     // ревью 2.4.25 №4
+        r.S.playOn(r.body, show, ''); clock.run(8000);
+        t('ревью 2.4.25 №4: срок шага вышел — опрос списка этого шага снят (остался только счётчик заставки)', r.pressed.join() === 'Online Mod' && !!r.S._veil() && r.activeIntervals() === 1);
+        r = mk(); r.st.items['.online.selector'] = 4; r.S.playOn(r.body, film, '');
+        Object.defineProperty(r.st, 'player', { get() { throw new Error('плеер ещё не создан'); } });
+        let pollErr = ''; try { clock.run(1500); } catch (e) { pollErr = String(e && e.message); }
+        t('ревью 2.4.25 №4: Lampa.Player.opened() падает — опрос списка не падает, заставку снимаем как обычно', pollErr === '' && r.S._veil() === null);
         r = mk({ store: { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_modss: 'true' } }); r.st.items['.online.selector'] = 4;
         r.S.playOn(r.body, film, ''); clock.run(4000);
         const kept = !!r.S._veil(); clock.run(4500);

@@ -370,10 +370,17 @@ var BSFix = (function () {
         /* Поиск по всем источникам (bssources.js): экран сдался — нет доступа (Skaz без CUB), нет фильма, балансеры не
          * отвечают — после паузы просим следующий источник. Пауза — чтобы плагин успел сам перейти на свой следующий
          * балансер: любой новый шаг плагина (отрисовка, новая ошибка) отменяет нашу просьбу. */
-        var surrender = function (self, why, delay) {
+        var surrender = function (self, why, delay, full) {
             var stamp = self.__bsStep = (self.__bsStep || 0) + 1;
             setTimeout(function () {
                 if (self.__bsStep !== stamp || !onScreen(self) || playerOpen() || self.__bsItems > 0) return;
+                // короткий срок (QUICK_MS) брали, потому что отсчёта не было, — а плагин показал его чуть позже: источники
+                // у него ещё есть. Обычный путь: остаток обычного срока, под заставкой отсчёт не ждём (ревью 2.4.25)
+                if (full && (countdown(self) || classicCountdown(self))) {
+                    surrender(self, why, full - delay);
+                    if (underVeil()) skipCountdown(self);
+                    return;
+                }
                 var comp = '';
                 try { comp = Lampa.Activity.active().component; } catch (e) {}
                 try { if (window.BSSources && BSSources.giveUp) BSSources.giveUp(comp, why); } catch (e) { log('поиск', e.message); }
@@ -419,8 +426,9 @@ var BSFix = (function () {
                 // (noconnect: как «нет доступа» в поиске, но 7 дней не помним)
                 var hard = !!(er && (er.accsdb || er.blocked)), denied = hard || m === 'noConnectToServer';
                 var wait = denied ? 2500 : m === 'empty' ? 9000 : 16000, veiled = m === 'doesNotAnswer' && !denied && underVeil();
-                if (veiled && onScreen(this) && !countdown(this) && !classicCountdown(this)) wait = QUICK_MS;
-                surrender(this, hard ? 'denied' : denied ? 'noconnect' : m === 'empty' ? 'empty' : 'noanswer', wait);
+                var full = 0;
+                if (veiled && onScreen(this) && !countdown(this) && !classicCountdown(this)) { full = wait; wait = QUICK_MS; }
+                surrender(this, hard ? 'denied' : denied ? 'noconnect' : m === 'empty' ? 'empty' : 'noanswer', wait, full);
                 if (veiled) skipCountdown(this);
                 return r;
             };
