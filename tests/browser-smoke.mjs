@@ -1346,6 +1346,66 @@ if (process.argv.includes('--svp-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+// Не та серия (владелец 2026-12-05: «в турецких сериалах открываются другие серии», «новых сезонов нет, но ошибка»).
+// Настоящие плагины и сеть. У турецкого сериала просим серию сезона, которого в источниках нет точно (число сезонов по
+// TMDB + 5): до 2.4.26 плагин (Z01) оставался на своём сезоне и включал серию с тем же номером оттуда под «Включаю:
+// сезон N…». Плеер не должен запуститься, человеку — «Сезона N в источниках пока нет». Источники не ответили — не
+// проверено (предупреждение). --turk-src-only
+const TURK_SRC = [{ id: 95603, name: 'Основание: Осман' }, { id: 74823, name: 'Чукур' }];
+async function turkSrc() {
+    const name = 'не та серия (турецкий сериал, настоящие источники)';
+    const bctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report.turkSrc = [];
+    try {
+        await page.addInitScript(() => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_src_main', 'z01');
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!Lampa.Component.get('lampac_z'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная или плагин Z01 не загрузились за 90 с — не проверено');
+        await page.waitForTimeout(2000);
+        for (const c of TURK_SRC) {
+            await page.evaluate(() => {
+                window.__ts = { play: [], noty: [], lists: 0 };
+                if (window.__tsHook) return;
+                window.__tsHook = 1;
+                const P = Lampa.Player.play; Lampa.Player.play = function (d) { window.__ts.play.push(String(d && d.url || '').slice(-60)); return P.apply(this, arguments); };
+                const N = Lampa.Noty.show; Lampa.Noty.show = function (x) { window.__ts.noty.push(String(x)); return N.apply(this, arguments); };
+                const D = BSContinue.onDraw; BSContinue.onDraw = function (items) { if ((items || []).some(i => i && i.episode)) window.__ts.lists++; return D.apply(this, arguments); };
+            });
+            await page.evaluate(id => Lampa.Activity.push({ url: '', component: 'full', id, method: 'tv', card: { id, source: 'tmdb' }, source: 'tmdb' }), c.id);
+            const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf-play'), null, { timeout: 20000 }).then(() => true, () => false);
+            if (!ok) { report.warnings.push(name + ', «' + c.name + '»: карточка не открылась — не проверено'); continue; }
+            await page.waitForTimeout(3000);
+            const want = await page.evaluate(() => { const a = Lampa.Activity.active(), m = a.card || a.movie, s = (m.number_of_seasons | 0) + 5; BSStream._seriesGo($(a.activity.render()), m, s, 2, 'z01'); return s; });
+            const end = Date.now() + 60000;
+            let st = null;
+            while (Date.now() < end) {
+                st = await page.evaluate(() => ({ play: window.__ts.play, noty: window.__ts.noty, lists: window.__ts.lists, veil: !!document.querySelector('.bs-veil'), opened: !!Lampa.Player.opened() }));
+                if (st.play.length || (!st.veil && st.noty.some(x => /Сезона|Выберите серию|ни в одном источнике|не найден/.test(x)))) break;
+                await page.waitForTimeout(250);
+            }
+            rep.push({ title: c.name, season: want, lists: st.lists, play: st.play, noty: st.noty.slice(-4) });
+            if (st.play.length) fail(name + ', «' + c.name + '»: просили сезон ' + want + ' (его нет), а плеер запустился — включилась серия другого сезона (' + st.play[0] + ')');
+            else if (!st.lists) report.warnings.push(name + ', «' + c.name + '»: Z01 не показал список серий — не проверено');
+            else if (!st.noty.some(x => new RegExp('Сезона ' + want + ' в источниках пока нет').test(x))) fail(name + ', «' + c.name + '»: нет понятного сообщения «Сезона ' + want + ' в источниках пока нет» (' + st.noty.slice(-3).join(' / ') + ')');
+            await page.evaluate(() => { try { BSSources.veilOff(); } catch (e) {} try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} });
+            await page.waitForTimeout(800);
+            for (let i = 0; i < 5; i++) { const cc = await page.evaluate(() => Lampa.Activity.active().component); if (cc === 'main') break; await page.keyboard.press('Escape'); await page.waitForTimeout(1200); }
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--turk-src-only')) {
+    try { await turkSrc(); } catch (e) { fail('не та серия: проверка упала: ' + e.message); }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 // «Стрим», афиша главной: у фильма с логотипом-картинкой под логотипом есть и название текстом (владелец 2026-12-04:
 // «название как логотип — нужно ещё отдельно письменное название»). Текст виден, равен названию карточки, не мельче
 // 28 px при 1920 (19 px при 1280), не наезжает на логотип; высота блока названия та же, что без логотипа (ничего не прыгает). --hero-title-only
