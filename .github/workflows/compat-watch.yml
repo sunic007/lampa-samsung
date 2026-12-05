@@ -3,6 +3,8 @@ name: Compatibility watch
 # Раз в час: изменились ли ядро Lampa на сервере byskaz (assembly.json → hash) или плагины Skaz (отпечатки содержимого
 # скриптов, которые грузит Lampa). ТВ берут их с серверов сразу, поэтому проверяем быстро. Изменилось — или прошло больше
 # суток с прошлой проверки — tests/browser-smoke.mjs: Lampa + плагины Skaz + наши модули в настоящем браузере.
+# Проверка в браузере идёт тремя частями в параллельных заданиях (--shard k/3): подряд она занимает 35+ минут и со 2 декабря
+# 2026 не укладывалась в 20 минут — запуск отменялся без отчёта. Задания: fp (отпечатки) → smoke ×3 → report (общий отчёт).
 # Сломалось — задача «Совместимость» с отчётом (GitHub присылает уведомление) и, если задан vars.OWNER_TG_CHAT,
 # сообщение в Telegram; починилось — задача закрывается сама. История изменений — в кэше (.compat-state), сводка — в
 # итогах запуска: по ней видно, как часто Skaz и byskaz что-то меняют.
@@ -25,9 +27,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  watch:
+  fp:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.fp.outputs.run }}
+      changed: ${{ steps.fp.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,43 +102,94 @@ jobs:
           print('changed:', changed, '| failed:', failed, '| run smoke:', run)
           PY
 
+      # отпечатки и история — сразу в кэш: задание report возьмёт их отсюда и допишет время проверки
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .compat-state
+          key: compat-state-${{ github.run_id }}
+
+  smoke:
+    needs: fp
+    if: needs.fp.outputs.run
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]          # число частей — ещё в «--shard …/3» ниже и в SHARDS задания report
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        if: steps.fp.outputs.run
         with:
           node-version: '20'
 
+      # Ход проверки (stderr: раздел, время, новые проблемы) идёт прямо в журнал — видно, где она стоит. Не уложилась в
+      # 30 минут — timeout останавливает её, отчёта части нет, и report сообщает об этом (а не молчаливая отмена).
       - name: Browser check
-        id: smoke
-        if: steps.fp.outputs.run
         run: |
           npm i --no-save --no-audit --no-fund playwright@1.48.2 >/dev/null
           npx playwright install --with-deps chromium >/dev/null
           set +e
-          node tests/browser-smoke.mjs --report smoke-report.json > smoke.log 2>&1
-          echo "code=$?" >> "$GITHUB_OUTPUT"
-          set -e
-          cat smoke.log | tail -60
-          python3 - <<'PY'
-          import json, time
-          st = json.load(open('.compat-state/state.json')); st['last_smoke'] = time.time()
-          json.dump(st, open('.compat-state/state.json', 'w'), indent=1)
-          PY
+          timeout 30m node tests/browser-smoke.mjs --shard ${{ matrix.shard }}/3 --report smoke-report-${{ matrix.shard }}.json > /dev/null
+          echo "код выхода: $?"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-report-${{ matrix.shard }}
+          path: smoke-report-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  report:
+    needs: [fp, smoke]
+    if: always() && needs.fp.outputs.run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Restore state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .compat-state
+          key: compat-state-${{ github.run_id }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: smoke-report-*
+          merge-multiple: true
 
       - name: Report
-        if: steps.fp.outputs.run
         env:
           GH_TOKEN: ${{ github.token }}
-          CODE: ${{ steps.smoke.outputs.code }}
-          CHANGED: ${{ steps.fp.outputs.changed }}
+          GH_REPO: ${{ github.repository }}
+          SHARDS: 3
+          CHANGED: ${{ needs.fp.outputs.changed }}
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT: ${{ vars.OWNER_TG_CHAT }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 - <<'PY'
-          import json, os, subprocess, urllib.parse, urllib.request
-          code = os.environ.get('CODE') or '1'
-          try: rep = json.load(open('smoke-report.json'))
-          except Exception: rep = {'problems': ['проверка не выдала отчёт — см. журнал'], 'warnings': [], 'lampa': '?'}
+          import json, os, subprocess, time, urllib.parse, urllib.request
+          # общий отчёт из частей; части нет — проверка в ней не дошла до конца (лимит времени или падение)
+          n = int(os.environ['SHARDS']); rep = {'problems': [], 'warnings': [], 'ourErrors': [], 'lampa': '?'}; lost = 0
+          for k in range(1, n + 1):
+              try: r = json.load(open('smoke-report-%d.json' % k))
+              except Exception:
+                  lost += 1; rep['problems'].append('часть %d из %d: проверка не выдала отчёт (не уложилась во время или упала) — см. журнал' % (k, n)); continue
+              for f in ('problems', 'warnings', 'ourErrors'): rep[f] += r.get(f) or []
+              if k == 1: rep['lampa'] = r.get('lampa') or '?'; rep['unreachable'] = r.get('unreachable')
+          # как у самой проверки: 0 — в порядке, 3 — серверы Skaz/byskaz не ответили (часть 1), 1 — что-то сломалось
+          code = '0' if not rep['problems'] else '3' if rep.get('unreachable') else '1'
+          if not lost:            # проверка прошла целиком — следующая через сутки или при изменениях
+              try:
+                  st = json.load(open('.compat-state/state.json')); st['last_smoke'] = time.time()
+                  json.dump(st, open('.compat-state/state.json', 'w'), indent=1)
+              except Exception as e: print('состояние:', e)
           def gh(*a): return subprocess.run(['gh'] + list(a), capture_output=True, text=True)
           gh('label', 'create', 'compat', '--color', 'd73a4a', '--description', 'Совместимость с Lampa / Skaz', '--force')
           found = gh('issue', 'list', '--label', 'compat', '--state', 'open', '--json', 'number', '-q', '.[0].number').stdout.strip()
@@ -164,9 +220,10 @@ jobs:
               print(body); raise SystemExit(1)
           PY
 
+      # новый ключ (ключ запуска уже занят заданием fp); следующий запуск по «compat-state-» возьмёт самый свежий кэш — этот
       - name: Save state
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .compat-state
-          key: compat-state-${{ github.run_id }}
+          key: compat-state-${{ github.run_id }}-done
