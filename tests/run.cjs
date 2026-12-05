@@ -2653,6 +2653,27 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const core = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
     t('ядро Lampa: ответ запроса — request_secuses или request_success (bssources: «Заблокировано»)', /send\('request_(secuses|success)'/.test(core));
     t("ядро Lampa: карточка готова — type 'complite' или 'complete' (кнопка «Смотреть», «Продолжить», бот)", /type: *'(complite|complete)'/.test(core));
+    // Договор с ядром (2026-12-05, ядро 3.5.1): всё из разметки и API ядра, на чём держатся «Стрим», стили главной и карточка.
+    // Ядро обновилось и что-то отсюда пропало — этот тест называет, ЧТО именно (а не 40 поломок вида в браузере через час);
+    // правило для нашего кода: чего нет в этом списке — на то не опираемся, новое добавляем сюда вместе с кодом.
+    const MARKUP = ['items-line', 'items-line__head', 'items-line__title', 'items-line__body', 'items-line__more', 'scroll__body', 'scroll__content',
+        'card', 'card--wide', 'card__view', 'card__img', 'card__title', 'card__age', 'card__promo-title', 'card-episode', 'full-episode',
+        'full-start-new', 'full-start-new__buttons', 'full-start-new__title', 'full-start-new__details', 'full-start__button',
+        'button--play', 'button--book', 'button--reaction', 'button--subscribe', 'button--options', 'button--priority',
+        'modal__content', 'modal__title', 'selectbox-item', 'selectbox-item__title', 'menu__item', 'menu__text', 'open--search',
+        'activity--active', 'settings-param', 'selector', 'head'];
+    const gone = MARKUP.filter(c => !new RegExp('[\\s"\'.\\\\]' + c.replace(/[-]/g, '\\-') + '(?![\\w-])').test(core));
+    t('ядро Lampa: классы разметки, на которые опираются наши модули, — на месте' + (gone.length ? ' (пропали: ' + gone.join(', ') + ')' : ''), gone.length === 0);
+    const used = fs.readdirSync(SRC).filter(f => /^bs\w*\.js$/.test(f)).map(f => fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
+    const unused = MARKUP.filter(c => used.indexOf(c) < 0);
+    t('ядро Lampa: в договоре нет лишнего — каждый класс нужен нашим модулям' + (unused.length ? ' (лишние: ' + unused.join(', ') + ')' : ''), unused.length === 0);
+    const API = ['Controller', 'Activity', 'Listener', 'Storage', 'Modal', 'Select', 'SettingsApi', 'Settings', 'Template', 'Lang', 'Utils', 'Api', 'TMDB', 'Favorite', 'Timeline', 'Player',
+        'Noty', 'Component', 'Manifest', 'Platform', 'Layer', 'Background', 'Head', 'Menu', 'ContentRows', 'Search'];
+    const noApi = API.filter(n => !new RegExp('\\n {4,8}' + n + ': *[A-Za-z_$][\\w$]*(\\(\\))?,?[^\\n]*\\n').test(core));
+    t('ядро Lampa: объекты Lampa.*, которые зовут наши модули, — на месте' + (noApi.length ? ' (пропали: ' + noApi.join(', ') + ')' : ''), noApi.length === 0);
+    const CTRL = ['content', 'full_start', 'head', 'menu', 'modal', 'settings_component', 'select'];
+    const noCtrl = CTRL.filter(n => !new RegExp("Controller\\.(add|toggle)\\('" + n + "'").test(core));
+    t('ядро Lampa: контроллеры пульта, между которыми ходит наш код, — на месте' + (noCtrl.length ? ' (пропали: ' + noCtrl.join(', ') + ')' : ''), noCtrl.length === 0);
 }
 /* ---- update.js: запасные зеркала CDN ---- */
 {
@@ -5728,6 +5749,20 @@ async function serviceTests() {
         g.M._widen({ results: many(1, 4).map(c => Object.assign(c, { backdrop_path: '' })) }) === false);
     const inf = g.M._info(card(7, { genre_ids: [878], overview: 'Описание' }));
     t('афиша: тип, год, жанр, рейтинг и кадр w780', inf.meta.join(' · ') === 'Фильм · 2026 · Фантастика · ★ 7.0' && inf.img === 'https://img/w780/b7.jpg' && inf.descr === 'Описание');
+    {   // ядро 3.5.1: ряд CUB «Shots» встал между первыми рядами главной — афиша «Кинозала» / «Витрины» показывала «Серия undefined»
+        const shot = { id: 4420, screen: 'https://video.example/o/4420/s.jpg', season: 1, episode: 4, voice_name: 'Novamedia', card_id: '259909', card_title: 'Декстер: Воскрешение', card_year: '2025', card_type: 'tv',
+            card_poster: '/p.jpg', name: 'Серия undefined', img: 'https://video.example/o/4420/s.jpg', card: { id: '259909', type: 'tv', title: 'Декстер: Воскрешение', release_date: '2025', poster_path: '/p.jpg' } };
+        const si = g.M._info(shot) || {};
+        t('афиша (стиль): карточка «Shots» — название и тип её сериала, год, серия, кадр отрывка (' + si.title + ' / ' + (si.meta || []).join(' · ') + ')', si.title === 'Декстер: Воскрешение' && si.tv === true &&
+            (si.meta || []).join(' · ') === 'Сериал · 2025 · 1 сезон, 4 серия' && si.img === shot.screen && !!si.card && si.card.id === '259909' && si.card.name === 'Декстер: Воскрешение' && !si.card.title);
+        const sm = g.M._info(Object.assign({}, shot, { card_type: 'movie', season: 0, episode: 0, card: undefined })) || {};
+        t('афиша (стиль): «Shots» фильма — «Фильм», без серии', sm.tv === false && (sm.meta || []).join(' · ') === 'Фильм · 2025' && !!sm.card && sm.card.title === 'Декстер: Воскрешение');
+        // общее правило: чужая карточка без своего названия («… undefined» — подпись ядра к пустому полю) — не показываем мусор
+        t('афиша (стиль): неизвестная карточка с подписью «… undefined» — её фильм из card, а без него — не афиша',
+            (g.M._info({ id: 1, name: 'Серия undefined', card: { id: 9, title: 'Дюна', release_date: '2021-09-15' } }) || {}).title === 'Дюна' &&
+            g.M._info({ id: 1, name: 'Серия undefined' }) === null && g.M._info({ id: 2, title: 'undefined' }) === null &&
+            (g.M._info({ id: 3, title: 'Undefined: фильм' }) || {}).title === 'Undefined: фильм');
+    }
 
     // 6. Ряды: новый человек (истории нет) — популярное; пустых рядов нет; второй запуск — из кеша без сети
     const pop = many(100, 20), rec = many(200, 12), fresh = many(300, 15);

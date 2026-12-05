@@ -2487,7 +2487,7 @@ var BSStream = (function () {
         var act = document.querySelector('.activity--active'), n = act ? act.querySelector('.bs-sh') : null, info = n ? n.querySelector('.bs-sh__info') : null;
         if (!act) return false;
         tabGhostCalm(act);
-        return ghostReady({ home: !!n, cards: !!n && !!n.querySelector('.card'), rows: !!n && !!n.querySelector('.items-line'), art: !!n && !!n.querySelector('.bs-sh__img.bs-on'),
+        return ghostReady({ home: !!n, cards: !!n && !!n.querySelector('.card, .items-line__body .selector'), rows: !!n && !!n.querySelector('.items-line'), art: !!n && !!n.querySelector('.bs-sh__img.bs-on'),
             told: !!info && !/(^|\s)bs-sh__info--empty(\s|$)/.test(info.className || ''), loading: /(^|\s)activity--load(\s|$)/.test(act.className || '') }, ms) && (ms >= TAB_GHOST_MAX || tabGhostStill(act));
     }
     function tabGhostTick() {
@@ -2833,14 +2833,13 @@ var BSStream = (function () {
      *  кадра фильма, ядро подписывает её «Серия undefined» — афиша показывала это и «Фильм» без кадра (тестер 2.4.22).
      *  Показываем фильм / сериал отрывка: название, год, тип, кадр самого отрывка, у сериала — «N сезон, M серия». */
     function shotAbout(el) {
-        if (!el || typeof el !== 'object' || !el.card_id || !el.card_title || typeof el.screen !== 'string') return null;
-        var tv = el.card_type === 'tv', year = String(el.card_year || '').slice(0, 4), meta = [], c = { id: el.card_id, source: 'tmdb', poster_path: el.card_poster || '' };
-        if (tv) { c.name = String(el.card_title); c.first_air_date = String(el.card_year || ''); }
-        else { c.title = String(el.card_title); c.release_date = String(el.card_year || ''); }
-        if (/^\d{4}$/.test(year)) meta.push({ t: year });
-        meta.push({ t: tv ? 'Сериал' : 'Фильм' });
-        var se = tv && +el.season > 0 && +el.episode > 0 ? seLabel(+el.season, +el.episode) : '';
-        return { title: String(el.card_title), descr: '', img: el.screen, card: c, tv: tv, rank: null, meta: meta, label: ['Отрывок', se, el.voice_name ? String(el.voice_name).slice(0, 40) : ''].filter(Boolean).join(' · ') };
+        var sh = null, meta = [];
+        try { sh = S2()._shot(el); } catch (x) { sh = null; }            // один разбор отрывка на все виды главной (bsstyle.js)
+        if (!sh) return null;
+        if (sh.year) meta.push({ t: sh.year });
+        meta.push({ t: sh.tv ? 'Сериал' : 'Фильм' });
+        return { title: sh.title, descr: '', img: sh.img, card: sh.card, tv: sh.tv, rank: null, meta: meta,
+            label: ['Отрывок', sh.season ? seLabel(sh.season, sh.episode) : '', sh.voice].filter(Boolean).join(' · ') };
     }
     function about(el) {
         var sh = shotAbout(el);
@@ -3258,7 +3257,7 @@ var BSStream = (function () {
             try {
                 var a = Lampa.Activity.active(), en = Lampa.Controller.enabled() || {};
                 if (!a || !a.activity || a.activity.component !== comp || (en.name !== 'items_line' && en.name !== 'content') || (comp.active || 0) !== 0) return false;
-                var it = comp.items && comp.items[0], r = it && fn(it, 'render') ? it.render(true) : null, f = r && r.querySelector ? r.querySelector('.card') : null;
+                var it = comp.items && comp.items[0], r = it && fn(it, 'render') ? it.render(true) : null, f = r && r.querySelector ? r.querySelector('.card') || r.querySelector('.items-line__body .selector') : null;   // первый ряд может быть любым (ядро 3.5.1: порядок рядов меняет человек; у «Shots» карточки — .card-episode)
                 return !!f && /(^|\s)focus(\s|$)/.test(f.className || '');
             } catch (e) { return false; }
         }
