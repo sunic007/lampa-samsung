@@ -71,6 +71,48 @@ var BSFix = (function () {
         diag.push({ key: key || '', n: 1, text: stamp() + mask(line) });
         if (diag.length > DIAG_MAX) diag.shift();
     }
+    /* Вход Skaz по QR («Активировать по QR» / «Войти по QR-коду» — окно и запросы делает плагин Skaz: skaz.tv/lampa/
+     * start.php, потом poll.php раз в 3 с). На любой сбой плагин пишет одно «Нет связи с сервером» — и обрыв связи, и свой
+     * таймаут 10 с, и ответ не в JSON, и 5xx (владелец 2026-12-05: на домашнем ТВ так, в браузере и с ПК запрос проходит).
+     * Пишем исход запроса отдельным коротким списком (опрос lifeevents его не вытеснит). В ответе — код входа, токен, а
+     * после подтверждения почта и ключ: из ответа берём только ok / error / state, из адреса — только длину unic. */
+    var ACT = /skaz\.tv\/lampa\/(start|poll)\.php/i, ACTS_MAX = 8, acts = [];
+    function actAdd(line, key) {
+        var last = acts[acts.length - 1];
+        if (last && last.key === key) { last.n++; last.text = stamp() + line; return; }
+        acts.push({ key: key, n: 1, text: stamp() + line });
+        if (acts.length > ACTS_MAX) acts.shift();
+    }
+    /** Адрес для журнала: без параметров; у start.php — есть ли номер устройства (сам номер не пишем). */
+    function actName(u) {
+        var m = /^(https?):\/\/([^?#]*)/i.exec(String(u)) || [], name = (m[1] === 'http' ? 'http://' : '') + (m[2] || '');
+        var q = /[?&]unic=([^&#]*)/.exec(String(u));
+        if (!q) return name;
+        return name + ' (unic ' + (q[1] ? q[1].length + ' симв.' + (/^[a-z0-9]+$/i.test(q[1]) ? '' : ', не a-z0-9') : 'пустой') + ')';
+    }
+    function actAnswer(text) {
+        var j = null, out = [], keys = ['ok', 'error', 'state'];
+        try { j = JSON.parse(text); } catch (e) {}
+        if (!j || typeof j !== 'object') return 'не JSON: ' + (mask(String(text || '').slice(0, 300).replace(/\s+/g, ' ').slice(0, 60)) || 'пусто');
+        for (var i = 0; i < keys.length; i++) if (keys[i] in j) out.push(keys[i] + '=' + String(j[keys[i]]).slice(0, 30));
+        return out.join(' ') || 'JSON без ok/error/state';
+    }
+    function actWatch(x, u) {
+        var t = Date.now(), name = actName(u);
+        var done = function (kind) {
+            return function () {
+                var ans = '';
+                if (kind === 'ok') { try { ans = ' → ' + actAnswer(x.responseText); } catch (e) { ans = ' → ответ не прочитан'; } }
+                actAdd(kind + ' ' + x.status + ' ' + (Date.now() - t) + 'мс ' + name + ans, kind + x.status + name + ans);
+            };
+        };
+        try {
+            x.addEventListener('load', done('ok'));
+            x.addEventListener('error', done('ОШИБКА'));
+            x.addEventListener('timeout', done('ТАЙМАУТ'));
+            x.addEventListener('abort', done('прервано'));     // так кончается и таймаут самого плагина (10 с)
+        } catch (e) {}
+    }
     function linkAdd(line) {
         links.push(stamp() + mask(line));
         if (links.length > LINKS_MAX) links.shift();
@@ -115,11 +157,13 @@ var BSFix = (function () {
         XMLHttpRequest.prototype.open = function (m, u) {
             this.__bsd = /skaz\.tv\/(lite|lifeevents|rch)\b/i.test(String(u)) ? String(u) : '';
             this.__bsad = AD_LIST.test(String(u));
+            this.__bsact = ACT.test(String(u)) ? String(u) : '';
             return XO.apply(this, arguments);
         };
         XMLHttpRequest.prototype.send = function () {
             var x = this, u = x.__bsd, t = Date.now();
             if (x.__bsad) return adRefuse(x);
+            if (x.__bsact) try { actWatch(x, x.__bsact); } catch (e) {}
             if (u) {
                 var short = shortUrl(u), key = short.replace(/\?.*$/, '');
                 var done = function (kind) {
@@ -144,7 +188,8 @@ var BSFix = (function () {
     function diagText() {
         var rch = window.BSRch ? BSRch.stats : null, bw = null;
         try { bw = JSON.parse(lsGetFix('bs_bw') || 'null'); } catch (e) {}
-        var text = 'ССЫЛКИ НА ВИДЕО (новые сверху):\n' + (links.length ? links.slice().reverse().join('\n') : '— ещё не запрашивались') +
+        var act = acts.length ? 'ВХОД SKAZ ПО QR (новые сверху):\n' + acts.slice().reverse().map(function (d) { return d.text + (d.n > 1 ? '  ×' + d.n : ''); }).join('\n') + '\n\n' : '';
+        var text = act + 'ССЫЛКИ НА ВИДЕО (новые сверху):\n' + (links.length ? links.slice().reverse().join('\n') : '— ещё не запрашивались') +
             (bw && bw.bps ? '\n\nСкорость канала (замер плеера): ~' + Math.round(bw.bps / 1e6) + ' Мбит/с, замеров ' + bw.n : '') +
             (rch ? '\n\nRCH: подключений ' + rch.connects + ', удачных ' + rch.ok + ', сбоев ' + rch.fails + (rch.last ? ' (' + rch.last + ')' : '') : '') +
             '\n\nВСЕ ЗАПРОСЫ К SKAZ (новые сверху):\n' +

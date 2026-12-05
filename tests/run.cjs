@@ -407,6 +407,30 @@ t('качество: обёртка setDefaultQuality', fc.ok === true && fd.url
 
 t('ссылка: следующий сервер Skaz', X._otherServer('http://online3.skaz.tv/lite/rezka/movie?s=12') === 'http://online4.skaz.tv/lite/rezka/movie?s=12' && X._otherServer('http://onlinecf7.skaz.tv/x') === 'http://onlinecf3.skaz.tv/x' && X._otherServer('https://cdn.example/x') === '');
 t('журнал: почта и токены скрыты', X._mask('a?account_email=me%40x.uz&uid=abc&s=1 {"token":"eyJ"}') === 'a?account_email=…&uid=…&s=1 {"token":"…"}');
+{
+    // вход Skaz по QR (skaz.tv/lampa/start.php, poll.php): владелец 2026-12-05 видит «Нет связи с сервером», а в журнале
+    // запросов этих адресов не было — причину на ТВ не узнать. Пишем исход запроса; код, токен, почту, ключ — никогда.
+    const A = load('bsfix.js', 'BSFix'), P = A.ctx.XMLHttpRequest.prototype;
+    const req = (url, fire, status, body) => { const x = Object.create(P), h = {}; x.addEventListener = (n, f) => { h[n] = f; }; x.open('GET', url, true); x.send(); x.status = status; x.responseText = body; if (h[fire]) h[fire](); return h; };
+    req('https://skaz.tv/lampa/start.php?unic=abcd1234&name=Samsung&r=1', 'load', 200, '{"ok":1,"token":"SECRETTOKEN","code":"QWE123","url":"https://skaz.team/x"}');
+    let d = A.M.diagText();
+    t('вход Skaz по QR: запрос start.php виден в журнале', /ВХОД SKAZ ПО QR/.test(d) && /ok 200 \d+мс skaz\.tv\/lampa\/start\.php/.test(d) && /ok=1/.test(d), d.slice(0, 300));
+    t('вход Skaz по QR: кода, токена и номера устройства в журнале нет', !/SECRETTOKEN|QWE123|abcd1234/.test(d) && /unic 8 симв\./.test(d), d.slice(0, 300));
+    req('https://skaz.tv/lampa/start.php?unic=&name=Samsung&r=2', 'error', 0, '');
+    req('https://skaz.tv/lampa/start.php?unic=abcd1234&name=Samsung&r=3', 'abort', 0, '');
+    req('https://skaz.tv/lampa/start.php?unic=abcd1234&name=Samsung&r=4', 'load', 502, '<html><h1>502 Bad Gateway</h1></html>');
+    req('https://skaz.tv/lampa/start.php?unic=abcd1234&name=Samsung&r=5', 'load', 200, '{"ok":0,"error":"too_often"}');
+    d = A.M.diagText();
+    t('вход Skaz по QR: сбой сети, обрыв по таймауту плагина, ответ не JSON и отказ сервера различимы',
+        /ОШИБКА 0 \d+мс skaz\.tv\/lampa\/start\.php \(unic пустой\)/.test(d) && /прервано 0 \d+мс/.test(d) && /ok 502 .* не JSON: <html><h1>502 Bad Gateway/.test(d) && /ok=0 error=too_often/.test(d), d.slice(0, 600));
+    for (let i = 0; i < 5; i++) req('https://skaz.tv/lampa/poll.php?token=SECRETTOKEN&r=' + i, 'load', 200, '{"state":"wait"}');
+    req('https://skaz.tv/lampa/poll.php?token=SECRETTOKEN&r=9', 'load', 200, '{"state":"approved","email":"me@x.uz","key":"KEYKEY"}');
+    d = A.M.diagText();
+    t('вход Skaz по QR: опрос poll.php свёрнут в одну строку, почта и ключ не пишутся',
+        /poll\.php → state=wait +×5/.test(d) && /state=approved/.test(d) && !/SECRETTOKEN|me@x\.uz|KEYKEY/.test(d), d.slice(0, 600));
+    const B = load('bsfix.js', 'BSFix');
+    t('вход Skaz по QR: запросов не было — раздела в журнале нет', !/ВХОД SKAZ ПО QR/.test(B.M.diagText()));
+}
 const gc = { urls: [], setDefaultQuality() {}, getFileUrl(f, call) { this.urls.push(f.url); call(f.url.indexOf('online4') > 0 ? { url: 'v' } : false, {}); } };
 X._patch(gc); let got; gc.getFileUrl({ url: 'http://online3.skaz.tv/lite/rezka/movie?e=16' }, j => { got = j; });
 t('ссылка: нет ответа -> один повтор через другой сервер', gc.urls.length === 2 && /online4/.test(gc.urls[1]) && got && got.url === 'v');
