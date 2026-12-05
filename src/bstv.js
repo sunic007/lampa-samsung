@@ -657,6 +657,7 @@ var BSTv = (function () {
     function info(show, note, stay) {
         clearTimeout(S.infoTimer);
         S.info = !!show;
+        if (!show) S.fresh = false;
         if (show) drawInfo(note);
         S.root.find('.bstv-info').toggleClass('hide', !show);
         if (show && !stay) S.infoTimer = setTimeout(function () { if (S) info(false); }, INFO_MS);
@@ -956,6 +957,7 @@ var BSTv = (function () {
         S.cur = ch;
         S.arc = null;
         S.failed = false;
+        S.fresh = false;
         S.playAt = Date.now();
         if (blocked(ch)) {                                           // не включится — стоп и подсказка «открыть по http»
             try { Lampa.PlayerVideo.pause(); } catch (e) {}
@@ -1156,7 +1158,9 @@ var BSTv = (function () {
             back: function () {
                 if (S.zap >= 0) { zapCancel(); info(true); }
                 else if (S.arc) play(S.pos);                                // из архива — обратно в эфир
-                else if (S.info) info(false); else exit();
+                // «Музыку» только что открыли (плашка канала показана сама, видео ещё грузится) — «Назад» сразу закрывает,
+                // а не прячет плашку: иначе первое «Назад» будто не сработало (тестер 2.4.25)
+                else if (S.info && !S.fresh) info(false); else exit();
             }
         });
         Lampa.Controller.add('bstv_epg', {
@@ -1270,6 +1274,7 @@ var BSTv = (function () {
         holder.append(S.root);
         Lampa.Controller.toggle('bstv');
         info(true);
+        S.fresh = !!S.guest;
         digitKeys();
     }
     /** Цифры пульта Samsung приходят приложению, только если их зарегистрировать (как цветные кнопки). */

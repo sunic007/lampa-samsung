@@ -5399,7 +5399,7 @@ async function serviceTests() {
             q.ctx.BSFeatures = { _iptvLists: [['rus', 'На русском'], ['music', 'Музыка', '', 'клипы']] };
             Object.assign(q.ctx.Lampa, { Loading: { start() {}, stop() {} }, Player: { iptv: d => q.iptv.push(d), render: () => q.chain, close() {}, listener: { follow() {}, remove() {} } },
                 PlayerPanel: { listener: { follow() {}, remove() {} } }, Listener: { follow() {}, remove() {} } });
-            const L0 = { listener: { follow() {}, remove() {} } }; q.ctx.Lampa.Controller.add = () => {}; q.ctx.Lampa.Controller.listener = L0.listener; q.ctx.Lampa.PlayerVideo.listener = L0.listener; q.ctx.Lampa.Keypad = L0; q.ctx.Lampa.Controller.clear = () => {}; q.ctx.document = { getElementById: () => ({}), createElement: () => ({ style: {} }), head: { appendChild() {} }, body: { appendChild() {} }, addEventListener() {}, removeEventListener() {} };
+            const L0 = { listener: { follow() {}, remove() {} } }; q.ctl = {}; q.closed = 0; q.ctx.Lampa.Player.close = () => { q.closed++; }; q.ctx.Lampa.Controller.add = (n, c) => { q.ctl[n] = c; }; q.ctx.Lampa.Controller.listener = L0.listener; q.ctx.Lampa.PlayerVideo.listener = L0.listener; q.ctx.Lampa.Keypad = L0; q.ctx.Lampa.Controller.clear = () => {}; q.ctx.document = { getElementById: () => ({}), createElement: () => ({ style: {} }), head: { appendChild() {} }, body: { appendChild() {} }, addEventListener() {}, removeEventListener() {} };
             q.snap = () => JSON.stringify([q.custom, q.ls.bs_tv_pl, q.ls.bs_tv_last, q.ls.bs_tv_view]);
             q.was = q.snap();
             return q;
@@ -5410,6 +5410,8 @@ async function serviceTests() {
         const st = q.T._t.get();
         t('ревью 2.4.25 №2: «Музыка» открылась — канал музыкального списка в плеере', opened === true && !!st && !!st.pl && st.pl.id === 'sunic-iptv-music' && q.iptv.length === 1 && q.iptv[0].url === 'http://mu/1');
         t('ревью 2.4.25 №2: «Музыка» — плейлисты человека, выбранный плейлист, последний канал и раздел не тронуты', q.snap() === q.was);
+        q.ctl.bstv.back();
+        t('тестер 2.4.25 C: «Музыку» только что открыли — одно «Назад» закрывает её (плашку канала не прячем первым нажатием)', q.closed === 1);
         q = mkOur(); q.T.openOur('music');
         for (let i = 0; i < 10; i++) q.reqs.filter(r => !r.done).forEach(r => { r.done = 1; r.fail(); });
         t('ревью 2.4.25 №2: музыкальный список не открылся — плейлисты человека вместо него не включаем, короткая подсказка',
@@ -6577,7 +6579,8 @@ async function serviceTests() {
         // экран один и тот же, пока не открыли другой (как в ядре): «Релизы» открывают свой экран, «Телеканалы» — окно поверх
         const act0 = { component: 'main', source: 'tmdb', activity: { component: cp } }; let actNow = act0;
         p.ctx.Lampa.Activity.active = () => actNow;
-        p.list.children.filter(li => li.getAttribute('data-action') === 'relise')[0].h['hover:enter'].push(() => { actNow = { component: 'relise' }; });
+        let relToggles = 0; const relAct = { component: 'relise', activity: { toggle() { relToggles++; } } };
+        p.list.children.filter(li => li.getAttribute('data-action') === 'relise')[0].h['hover:enter'].push(() => { actNow = relAct; });
         p.M._onActivity({ type: 'init', component: 'main', object: { source: 'tmdb', activity: { component: cp } } });
         const md = cp.mods[0];
         if (md) { md.onCreate.call(cp); p.flush(); if (md.onBuild) md.onBuild.call(cp, [{ title: 'Топ', results: [card(1)] }]); p.flush(); }
@@ -6589,7 +6592,10 @@ async function serviceTests() {
         p.$(tabEl('tab:sec_relise')).trigger('hover:focus'); p.flush();
         t('мои сервисы A: фокус простоял на вкладке раздела — раздел не открывается, заранее ничего не грузится', p.opened.length === 0 && replaced === 0 && p.calls.reqs.length === reqs0);
         p.$(tabEl('tab:sec_relise')).trigger('hover:enter'); p.flush();
+        relAct.activity.toggle(); const rt1 = relToggles;                              // «Релизы» на экране: их данные пришли — пульт им
         const tf1 = p.M._state.tabsFocus; p.M._state.tabsFocus = ''; actNow = act0;      // вернулись из «Релизов»
+        relAct.activity.toggle();                                                      // данные «Релизов» пришли после «Назад» (экран ещё не уничтожен)
+        t('тестер 2.4.25 B: ОК и сразу «Назад» на вкладке раздела — экран раздела, с которого ушли, пульт у главной не забирает', rt1 === 1 && relToggles === 1);
         p.$(tabEl('tab:sec_tv')).trigger('hover:enter'); p.flush();
         t('мои сервисы A: ОК на вкладке раздела — открыт раздел (пункт меню Lampa «Релизы», «Телеканалы» bstv.js), главная не перестраивается в ряды',
             p.opened.join() === 'relise,tv' && replaced === 0 && !/^sec_/.test(p.store.bs_svc_tab || ''));
@@ -6599,6 +6605,23 @@ async function serviceTests() {
         t('ревью 2.4.25 №5: одни разделы Lampa без сервиса или подборки не сохраняются; раздел с подборкой — да',
             V.save(['sec_tv', 'sec_relise']) === false && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise' && V.save(['sec_tv', 'tr']) === true &&
             JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,tr' && V.save(['sec_tv', 'sec_radio', 'tr', 'sec_relise']) === true);
+        {   // тестер 2.4.25 A: пункт меню плагина («Спорт») появился после постройки строки вкладок
+            const n = mkSvp({ bs_svc_mine: '["netflix","sec_sport","sec_relise"]' });
+            const sportLi = n.list.children.filter(li => !li.getAttribute('data-action'))[0], tx = sportLi.querySelector('.menu__text');
+            tx.textContent = 'Загрузка';                                                // плагин ещё не поставил свой пункт
+            const html2 = n.document.createElement('div'), sc2 = n.document.createElement('div'); sc2.className = 'scroll'; html2.appendChild(sc2);
+            const cp2 = { html: html2, object: { source: 'tmdb' }, scroll: { minus() {}, render: () => sc2 }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
+            const a2 = { component: 'main', source: 'tmdb', activity: { component: cp2 } };
+            n.ctx.Lampa.Activity.active = () => a2;
+            n.M._onActivity({ type: 'init', component: 'main', object: { source: 'tmdb', activity: { component: cp2 } } });
+            const md2 = cp2.mods[0];
+            if (md2) { md2.onCreate.call(cp2); n.flush1(); if (md2.onBuild) md2.onBuild.call(cp2, [{ title: 'Топ', results: [card(1)] }]); }   // таймеры перепроверки ещё впереди
+            const names = () => html2.querySelectorAll('.bs-tab').map(e => e.textContent).join('|');
+            const before = names();
+            tx.textContent = 'Спорт'; n.flush();
+            t('тестер 2.4.25 A: отмеченный раздел появился позже главной — его вкладка встаёт на своё место без перестройки главной',
+                before === 'Всё|Netflix|Релизы|＋ Мои сервисы' && names() === 'Всё|Netflix|Спорт|Релизы|＋ Мои сервисы');
+        }
         {
             const n = mkSvp({}, { noIptv: true });
             t('ревью 2.4.25 №6: в ядре нет плеера IPTV (Lampa.Player.iptv) — «Телеканалов» и «Музыки» среди разделов нет', n.M._svc.secList().map(c => c.id).join() === 'sec_sport,sec_relise');
@@ -7599,9 +7622,11 @@ async function serviceTests() {
             /body\.bs-stream-lite \.bs-sh \.card \.card__view:after\{-webkit-transition:none;transition:none\}/.test(css9) && /body\.bs-stream-lite \.bs-ss__tile,body\.bs-stream-lite \.bs-ss__tile:before\{/.test(css9));
         t('вид D: круглые кнопки — круг; строка источника, кнопки афиши, вкладки, клавиши, недавние запросы — «таблетки»', /\.bs-sf-btn--round\{[^}]*border-radius:50%/.test(css9) &&
             ['.bs-sf__chip', '.bs-sh__btn', '.bs-tab', '.bs-ss__tab', '.bs-ss__rq'].every(s => /border-radius:1\.5em/.test(rule(s))) && /border-radius:1\.1em/.test(rule('.bs-ss__key')));
-        // «Мои сервисы», вариант A (владелец 2026-12-05): «Готово» — белая «таблетка» и без фокуса; в фокусе рост 1.1 и белое кольцо через тёмный зазор
-        t('вид D / вариант A: «Готово» в «Мои сервисы» — белая таблетка (скругление = половина высоты), в фокусе рост 1.1 и кольцо .18em (≥ 4 px и при 1280)',
-            /border-radius:1\.03em;[^}]*height:|height:2\.059em;[^}]*border-radius:1\.03em;/.test(rule('.bs-svp__done')) && /linear-gradient\(180deg,#FFFFFF,#DCE2EE\)/.test(rule('.bs-svp__done')) &&
+        // «Мои сервисы», вариант A (владелец 2026-12-05) + тестер 2.4.25 D: «Готово» без фокуса — тёмная «таблетка» с контуром (белая
+        // читалась как второй фокус); в фокусе — белая, рост 1.1 и белое кольцо через тёмный зазор
+        t('вид D / вариант A: «Готово» в «Мои сервисы» — таблетка (скругление = половина высоты), белая только в фокусе: рост 1.1 и кольцо .18em (≥ 4 px и при 1280)',
+            /border-radius:1\.03em;[^}]*height:|height:2\.059em;[^}]*border-radius:1\.03em;/.test(rule('.bs-svp__done')) && /linear-gradient\(180deg,#FFFFFF,#DCE2EE\)/.test(rule('.bs-svp__done.focus')) &&
+            !/linear-gradient|#E9EDF5|#FFFFFF/i.test(rule('.bs-svp__done')) && /background-color:#222B44;color:#F3F5FA/.test(rule('.bs-svp__done')) && /color:#0B1326/.test(rule('.bs-svp__done.focus')) &&
             /scale\(1\.1\)/.test(rule('.bs-svp__done.focus')) && /box-shadow:0 0 0 .1em #0B1326,0 0 0 .28em #F3F5FA/.test(rule('.bs-svp__done.focus')));
         t('вид D: карточка главной — скругление 8dp (.7em), рост 1.1, светлая рамка .22em слоем ::after, без свечения',
             /\.bs-sh \.card\.focus \.card__view\{-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(css9) && /\.bs-sh \.card \.card__view,\.bs-sh \.card \.card__img\{border-radius:\.7em\}/.test(css9) &&
