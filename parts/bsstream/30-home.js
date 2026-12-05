@@ -264,7 +264,7 @@
         // афиша с кнопками — у домашней главной и у вкладки сервиса; вкладки сверху — у них же (не в «Новое и популярное»)
         var bill = kind === 'home' || kind === 'svc', obj = comp.object || {}, svc = kind === 'svc' ? svcById(obj.bs_svc) : null;
         var svcKind = svc ? svcKindOf(svc, obj.bs_svc_kind) : '', curTab = svc ? svc.id : 'all';
-        var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabT: 0, tabFocus: '', tabLast: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
+        var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabT: 0, tabFocus: '', tabLast: null, tabRow: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
             layers: [], imgs: [null, null], preT: 0, front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
         function build() {
@@ -316,6 +316,7 @@
             };
             $(t).on('hover:focus', function () {
                 h.tabLast = t;
+                if (key.indexOf('sub:') !== 0) h.tabRow = t;      // вверх с капсулы — сюда
                 h.tabFocus = key;
                 S.tabNow = key;                                     // вкладка в фокусе сейчас — её и поставит новая главная (svcGoStep)
                 tabsScroll(h.tabs, t);                              // 7+ сервисов: вкладка в фокусе — всегда целиком на экране
@@ -340,17 +341,25 @@
         function tabs() {
             var bar = h.tabs = tabsBar(curTab, svc, svcKind, tab);
             h.panel.insertBefore(bar, h.panel.firstChild);
-            comp.bsTabs = function () { return toTabs(''); };         // «вниз» из меню сверху (topDown) — на эту строку
+            comp.bsTabs = function () { return toTabs('', true); };   // «вниз» из меню сверху (topDown) — на строку вкладок
         }
         function tabEl(key) {
             var all = h.tabs ? $(h.tabs).find('.bs-tab') : [];
             for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-tab') === key) return all[i];
             return null;
         }
-        function toTabs(key) {
+        /** Капсула «Сериалы · Фильмы» под вкладками (или null) и её выбранный вид. */
+        function subBox() { return h.tabs && h.tabs.querySelector ? h.tabs.querySelector('.bs-tabs__sub') : null; }
+        function subOn() { var b = subBox(); return b ? b.querySelector('.bs-tab--on') || b.querySelector('.bs-tab') : null; }
+        function inSub(el) { return !!el && !!el.parentNode && el.parentNode === subBox(); }
+        /** На вкладки. key — на эту вкладку; top — пришли из меню сверху: на строку вкладок (не на капсулу). Снизу (с афиши)
+         *  — на ту, где был фокус, а впервые — на ближайшую сверху: капсулу (есть) или выбранную вкладку. */
+        function toTabs(key, top) {
             if (!h.tabs || h.dead || topNoTabs(kind)) return false;   // меню сверху: на «Всё» вкладок нет
             var C = Lampa.Controller;
             if (key) h.tabLast = tabEl(key) || h.tabLast;
+            else if (top && inSub(h.tabLast)) h.tabLast = h.tabRow || null;
+            else if (!top && !h.tabLast) h.tabLast = subOn();
             if (bill && h.bill && h.mode !== 'bill') { mode('bill'); paint(h.bill, true); }
             h.onTabs = true;
             $(h.panel).addClass('bs-sh--tabs');
@@ -361,10 +370,11 @@
                     C.collectionSet(h.tabs);
                     C.collectionFocus(h.tabLast || tabEl('tab:' + curTab) || false, h.tabs);
                 },
-                // «сегменты» (владелец 2026-12-04): сервисы и «Сериалы · Фильмы» — одна строка; ходим по ней влево / вправо сами
-                // (не по геометрии), вверх — в меню сверху (topKey: фокус не сдвинулся), вниз — на афишу
-                up: function () {},
-                down: function () { leaveTabs(); },
+                // две строки (владелец 2026-12-05): вкладки сервисов и под ними капсула «Сериалы · Фильмы»; по строке ходим
+                // влево / вправо сами (не по геометрии); вниз: вкладки → капсула → афиша; вверх: капсула → вкладка, где был
+                // фокус (иначе выбранная), со строки вкладок — в меню сверху (topKey: фокус не сдвинулся)
+                up: function () { if (inSub(h.tabLast)) focusTab(h.tabRow || tabEl('tab:' + curTab)); },
+                down: function () { var u = !inSub(h.tabLast) && subOn(); if (u) focusTab(u); else leaveTabs(); },
                 left: function () { if (!tabStep(-1) && !S.keyRep) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
                 right: function () { tabStep(1); },
                 back: function () { leaveTabs(); }
@@ -374,7 +384,7 @@
         }
         function focusTab(el) { if (el) Lampa.Controller.collectionFocus(el, h.tabs); }
         function tabStep(d) {
-            var f = h.tabLast, sib = h.tabs && h.tabs.querySelectorAll ? h.tabs.querySelectorAll('.bs-tab') : [], i;   // обе части строки
+            var f = h.tabLast, line = f && f.parentNode, sib = line && line.querySelectorAll ? line.querySelectorAll('.bs-tab') : [], i;   // только своя строка
             for (i = 0; i < sib.length; i++) if (sib[i] === f) break;
             var n = sib[i + d];
             if (!n || i >= sib.length) return false;

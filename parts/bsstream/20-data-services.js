@@ -669,15 +669,19 @@
     /** Строка вкладок «Всё · сервисы · ＋ Мои сервисы» и под ней «Сериалы · Фильмы» (у сервиса с двумя видами). Одна разметка
      *  для главной (mk делает вкладку с пультом) и для заготовки новой вкладки (tabGhostMake: те же блоки без пульта). */
     function tabsBar(curTab, svc, svcKind, mk) {
-        // обе капсулы — в одной ленте (.bs-tabs__in): 7+ сервисов не помещаются — лента едет за фокусом (tabsScroll), строка
-        // одна, капсула «Сериалы · Фильмы» не переносится на вторую (тестер 2.4.22)
-        var bar = div('bs-tabs'), box = div('bs-tabs__in', bar), row = div('bs-tabs__row', box);
+        // .bs-tabs > .bs-tabs__vp (окно до границы безопасной зоны, лишнее обрезано) > .bs-tabs__in (лента: 7+ сервисов едет за
+        // фокусом, tabsScroll) > .bs-tabs__row; капсула «Сериалы · Фильмы» — своей строкой ПОД вкладками, слева по ним, вне ленты.
+        // (Владелец 2026-12-05, фото ТВ: в одной ленте с вкладками капсула при многих сервисах уходила за край — «Сери…»
+        // обрезано и с фокусом на «＋ Мои сервисы»: лента едет только до вкладки в фокусе.)
+        var bar = div('bs-tabs'), vp = div('bs-tabs__vp', bar), box = div('bs-tabs__in', vp), row = div('bs-tabs__row', box);
         tabsShift(box, S.tabsX || 0);                               // с того же места, что прежняя строка (новая главная, заготовка)
+        if (S.tabsVp) vp.className = S.tabsVp;          // и с той же тенью у краёв — без мигания при смене вкладки
         mk(row, 'tab:all', 'Всё', curTab === 'all');
         svcMine().forEach(function (id) { var s = svcById(id); mk(row, 'tab:' + id, s.tab || s.name, curTab === id); });
         mk(row, 'tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
-            var sub = div('bs-tabs__sub', box);
+            bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
+            var sub = div('bs-tabs__sub', bar);
             svcKinds(svc).forEach(function (k) {
                 var t = mk(sub, 'sub:' + k, k === 'tv' ? 'Сериалы' : 'Фильмы', k === svcKind, 'bs-tab--sub');
                 if (k === svcKind) t.style.borderColor = svc.color;
@@ -690,17 +694,19 @@
         box.style.webkitTransform = v;
         box.style.transform = v;
     }
-    /** Строка вкладок шире своего места (7+ сервисов; место кончается у границы безопасной зоны справа — CSS .bs-tabs):
+    /** Лента вкладок шире своего окна (7+ сервисов; окно кончается у границы безопасной зоны справа — CSS .bs-tabs):
      *  ленту сдвигаем (только transform) так, чтобы вкладка el была видна целиком и с полем до края. Сдвиг помним (S.tabsX):
-     *  строка новой главной и заготовки встаёт туда же — без скачка. Всё влезает — сдвига нет.
+     *  строка новой главной и заготовки встаёт туда же — без скачка. Всё влезает — сдвига нет. Справа / слева есть
+     *  скрытые вкладки — у окна класс bs-tabs--more-r / --more-l: край уходит в тень (CSS, только opacity), а не режет слово.
+     *  Капсулы «Сериалы · Фильмы» здесь нет (она строкой ниже, el из неё — ленту не трогаем).
      *  Размеры (offsetWidth и т. п.) заставляют браузер считать раскладку всей главной прямо в нажатии, а зовут нас на каждый
      *  фокус вкладки и афиши. Поэтому у строки, которая влезает с запасом (обычный случай: до 6 сервисов), меряем один раз
      *  и помним это на ней самой (bar.bsFit — ширина окна при замере; новая главная — новая строка — новый замер). */
     function tabsScroll(bar, el) {
-        var box = bar && bar.firstChild;
-        if (!box || !el || !box.style || typeof el.offsetLeft !== 'number') return;
+        var vp = bar && bar.firstChild, box = vp && vp.firstChild;
+        if (!box || !el || !box.style || typeof el.offsetLeft !== 'number' || el.parentNode !== box.firstChild) return;
         if (bar.bsFit && bar.bsFit === window.innerWidth && !S.tabsX) return;
-        var vw = bar.clientWidth || 0, full = box.offsetWidth || 0;
+        var vw = vp.clientWidth || 0, full = box.offsetWidth || 0;
         if (vw <= 0) return;                                        // строка не видна (экран не построен) — потом
         bar.bsFit = full <= vw * 0.9 ? window.innerWidth : 0;      // запас 10 %: вкладка в фокусе крупнее, шрифт мог догрузиться
         var x = S.tabsX || 0, pad = Math.round(vw * 0.04), l = el.offsetLeft, r = l + el.offsetWidth;
@@ -709,6 +715,9 @@
         x = Math.max(0, Math.min(x, full - vw + pad));             // у последней вкладки — то же поле (растёт в фокусе)
         S.tabsX = x;
         tabsShift(box, x);
+        var cls = 'bs-tabs__vp' + (x > 0 ? ' bs-tabs--more-l' : '') + (full - x > vw + 1 ? ' bs-tabs--more-r' : '');
+        S.tabsVp = cls;
+        if (vp.className !== cls) vp.className = cls;
     }
     /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку.
      *  Перестройка главной в ядре — сотни мс работы (процессор ×6: 0,5–1,2 с), всё это время экран не обновляется. Поэтому

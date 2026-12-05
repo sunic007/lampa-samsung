@@ -1283,7 +1283,8 @@ async function streamQa2422(width) {
         if (!s.focus) return fail(name + ' №2: ' + why + ' — нет вкладки в фокусе');
         if (s.focus.l < SL - 2 || s.focus.r > SR + 1 || (s.bar && (s.focus.l < s.bar.l - 1 || s.focus.r > s.bar.r + 1))) fail(name + ' №2: ' + why + ' — вкладка «' + s.focus.key + '» в фокусе не целиком в безопасной зоне (' + s.focus.l + '…' + s.focus.r + ', строка ' + (s.bar ? s.bar.l + '…' + s.bar.r : '?') + ', зона ' + Math.round(SL) + '…' + Math.round(SR) + ')');
         if (s.bar && s.bar.r > SR + 1) fail(name + ' №2: ' + why + ' — строка вкладок за безопасной зоной справа (' + s.bar.r + ' > ' + Math.round(SR) + ')');
-        if (s.caps.length > 1 && Math.abs(s.caps[0].t - s.caps[1].t) > 2) fail(name + ' №2: ' + why + ' — капсула «Сериалы · Фильмы» на другой строке (' + s.caps.map(c => c.t).join(' / ') + ')');
+        // (2.4.24, владелец 2026-12-05: «Сериалы · Фильмы» — своей строкой под вкладками, вся в безопасной зоне — --tabs2424-only)
+        if (s.caps.length > 1 && (s.caps[1].t < s.caps[0].b || s.caps[1].r > SR + 1)) fail(name + ' №2: ' + why + ' — капсула «Сериалы · Фильмы» не строкой под вкладками или за безопасной зоной (' + s.caps.map(c => c.t + '…' + c.r).join(' / ') + ')');
     };
     try {
         await page.addInitScript(() => { try {
@@ -1400,8 +1401,8 @@ async function streamQa2422(width) {
                 if (Math.abs(pill.mh - pill.sh) > 1.5) fail(name + ' №7: рамка названия ' + pill.mh + ' px и плашка сервиса ' + pill.sh + ' px — разной высоты');
                 if (pill.dc > 1.5) fail(name + ' №7: рамка названия и плашка сервиса не на одной оси (' + pill.dc + ' px)');
             }
-            // №2: «Сериалы · Фильмы» — на той же строке; дойти до них — видны
-            for (let i = 0; i < 12; i++) { await key('ArrowRight', 250); const z = await tabsNow(); tabOk(z, 'к «Сериалы · Фильмы» шаг ' + (i + 1)); if (z.focus && /^sub:/.test(z.focus.key)) break; }
+            // №2: «Сериалы · Фильмы» — строкой под вкладками (2.4.24): «вниз» с вкладки — на них, видны целиком
+            { await key('ArrowDown', 400); const z = await tabsNow(); tabOk(z, 'к «Сериалы · Фильмы» «вниз»'); if (!z.focus || !/^sub:/.test(z.focus.key)) fail(name + ' №2: «вниз» со вкладки сервиса — не на «Сериалы · Фильмы» (' + (z.focus && z.focus.key) + ')'); }
             await shot('02-sub');
             // №4: «Назад» с вкладки сервиса — до меню, там «Назад» — на «Всё»; «вниз» из меню — на видимую вкладку
             await key('Backspace', 1200); await key('Backspace', 1200);
@@ -1834,6 +1835,145 @@ async function streamQa2423(width) {
     } finally {
         await bctx.close();
     }
+}
+// Владелец 2026-12-05 (фото ТВ, 2.4.23): много сервисов — строка вкладок уходила за правый край, капсула «Сериалы · Фильмы» в конце
+// ленты обрезана («Сери…») даже с фокусом на «＋ Мои сервисы». Нужно: строка вкладок — до границы безопасной зоны (5 %), капсула —
+// отдельной строкой под вкладками (слева по строке), целиком в зоне; афиша (логотип, сведения, описание, кнопки) и ряд «Топ 10»
+// не налезают на эту строку и не уходят под меню; пульт: вкладки → «вниз» → капсула → «вниз» → афиша, «вверх» — обратно.
+// 1920×1080 и 1280×720; 10 сервисов и 2 сервиса; вкладка сервиса (с капсулой) и «Всё» (без неё). --tabs2424-only
+async function streamTabs2424(width, mine, tag) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» вкладки 2.4.24 (' + tag + ') ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const SR = width * 0.95, SL = width * 0.05, SB = height * 0.95;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamTabs2424_' + tag + '_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'tabs2424-' + tag + '-' + n + '-' + width + '.png') }); };
+    const ctrl = () => page.evaluate(() => (Lampa.Controller.enabled() || {}).name || '');
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms === undefined ? 700 : ms); };
+    // раскладка: окно ленты вкладок, капсула, вкладка в фокусе, меню сверху, верх видимого текста афиши, низ кнопок, верх ряда
+    const lay = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), R = e => { const r = e.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; };
+        const vis = e => { if (!e) return false; const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05; };
+        const bar = a && a.querySelector('.bs-tabs'), win = bar && (bar.querySelector('.bs-tabs__vp') || bar), sub = a && a.querySelector('.bs-tabs__sub'), f = a && a.querySelector('.bs-tab.focus');
+        const tn = document.querySelector('.bs-tn__row'), info = a && a.querySelector('.bs-sh__info');
+        let infoTop = null, btnB = null;
+        if (info) {
+            const logo = info.querySelector('.bs-sh__logo--img .bs-sh__logoimg') || info.querySelector('.bs-sh__name');
+            const parts = [logo].concat([...info.querySelectorAll('.bs-sh__badge:not(.hide),.bs-sh__meta,.bs-sh__descr,.bs-sh__btns')]).filter(vis);
+            if (parts.length) infoTop = Math.round(Math.min.apply(null, parts.map(e => e.getBoundingClientRect().top)));
+            const bt = info.querySelector('.bs-sh__btns');
+            if (vis(bt)) btnB = Math.round(bt.getBoundingClientRect().bottom);
+        }
+        const w = win ? win.getBoundingClientRect() : null;
+        const tabsR = w ? Math.round(Math.max.apply(null, [...bar.querySelectorAll('.bs-tabs__row .bs-tab')].map(e => Math.min(e.getBoundingClientRect().right, w.right)).concat([0]))) : 0;
+        const st = sub && sub.querySelector('.bs-tab'), fs = st ? parseFloat(getComputedStyle(st).fontSize) : 0;
+        const rowTitle = a && [...a.querySelectorAll('.items-line__title')].filter(vis)[0];
+        return { bar: bar ? R(bar) : null, win: w ? R(win) : null, tabsR, sub: sub ? R(sub) : null, subFs: fs, row: a && a.querySelector('.bs-tabs__row') ? R(a.querySelector('.bs-tabs__row')) : null,
+            focus: f ? Object.assign(R(f), { key: f.getAttribute('data-tab') }) : null, tn: tn ? R(tn) : null, infoTop, btnB, rowTop: rowTitle ? Math.round(rowTitle.getBoundingClientRect().top) : null,
+            logoBox: info && info.querySelector('.bs-sh__logo') ? Math.round(info.querySelector('.bs-sh__logo').getBoundingClientRect().top) : null };
+    });
+    const check = (s, why, wantSub) => {
+        if (!s.bar) return fail(name + ': ' + why + ' — нет строки вкладок');
+        if (s.tabsR > SR + 1 || (s.win && s.win.r > SR + 1)) fail(name + ': ' + why + ' — строка вкладок за безопасной зоной справа (' + Math.max(s.tabsR, s.win ? s.win.r : 0) + ' > ' + Math.round(SR) + ')');
+        if (s.win && s.win.l < SL - 2) fail(name + ': ' + why + ' — строка вкладок левее безопасной зоны (' + s.win.l + ')');
+        if (s.tn && s.row && s.row.t < s.tn.b - 1) fail(name + ': ' + why + ' — вкладки под меню сверху (' + s.row.t + ' < ' + s.tn.b + ')');
+        if (s.focus && (s.focus.r > SR + 1 || s.focus.l < SL - 2 || (s.win && /^tab:/.test(s.focus.key) && (s.focus.r > s.win.r + 1 || s.focus.l < s.win.l - 1)))) fail(name + ': ' + why + ' — «' + s.focus.key + '» в фокусе не целиком видна (' + s.focus.l + '…' + s.focus.r + ')');
+        if (wantSub && !s.sub) return fail(name + ': ' + why + ' — нет капсулы «Сериалы · Фильмы»');
+        if (!wantSub && s.sub) fail(name + ': ' + why + ' — капсула «Сериалы · Фильмы» там, где её быть не должно');
+        if (s.sub) {
+            if (s.sub.r > SR + 1 || s.sub.l < SL - 2) fail(name + ': ' + why + ' — капсула «Сериалы · Фильмы» не в безопасной зоне (' + s.sub.l + '…' + s.sub.r + ', зона ' + Math.round(SL) + '…' + Math.round(SR) + ')');
+            if (s.win && s.sub.r > s.win.r + 1 && s.sub.t < s.win.b) fail(name + ': ' + why + ' — капсула «Сериалы · Фильмы» обрезана строкой вкладок (' + s.sub.r + ' > ' + s.win.r + ')');
+            if (s.row && s.sub.t < s.row.b) fail(name + ': ' + why + ' — капсула «Сериалы · Фильмы» не отдельной строкой под вкладками (' + s.sub.t + ' < ' + s.row.b + ')');
+            if (s.win && Math.abs(s.sub.l - s.win.l) > 2) fail(name + ': ' + why + ' — капсула не по левому краю строки вкладок (' + s.sub.l + ' / ' + s.win.l + ')');
+            if (s.subFs && s.subFs < minPx) fail(name + ': ' + why + ' — шрифт капсулы ' + s.subFs + ' px (нужно ≥ ' + minPx + ')');
+        }
+        const low = s.sub || s.row;
+        if (low && s.logoBox !== null && s.logoBox < low.b) fail(name + ': ' + why + ' — место логотипа афиши заходит под ' + (s.sub ? 'капсулу' : 'вкладки') + ' (' + s.logoBox + ' < ' + low.b + ')');
+        if (low && s.infoTop !== null && s.infoTop < low.b + 4) fail(name + ': ' + why + ' — афиша налезает на ' + (s.sub ? 'капсулу' : 'вкладки') + ' (верх текста ' + s.infoTop + ' < ' + low.b + ')');
+        if (s.btnB !== null && s.rowTop !== null && s.btnB > s.rowTop) fail(name + ': ' + why + ' — кнопки афиши налезают на ряд под ней (' + s.btnB + ' > ' + s.rowTop + ')');
+        if (s.btnB !== null && s.btnB > SB + 1) fail(name + ': ' + why + ' — кнопки афиши ниже безопасной зоны (' + s.btnB + ')');
+    };
+    try {
+        await page.addInitScript(list => { try {
+            if (sessionStorage.getItem('bs_tabs2424')) return;
+            sessionStorage.setItem('bs_tabs2424', '1');
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_svc_mig1', '1'); localStorage.setItem('bs_svc_tab', 'netflix');
+            localStorage.setItem('bs_svc_mine', JSON.stringify(list));
+        } catch (e) {} }, mine);
+        await page.addInitScript(css => { document.addEventListener('DOMContentLoaded', () => { const e = document.createElement('style'); e.textContent = css; document.head.appendChild(e); }); }, PLUGIN_SCALE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-tab--on[data-tab="tab:netflix"]') && !!document.querySelector('.activity--active .bs-sh__btn--main'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная на вкладке Netflix не появилась за 90 с — не проверено');
+        await page.waitForTimeout(4000);
+        // 1) старт на афише Netflix: вкладки и капсула видны целиком, в зоне, капсула — своей строкой, афиша под ними
+        let s = rep.start = await lay();
+        check(s, 'старт на афише', true);
+        await shot('1-bill');
+        // 2) «вверх» с афиши — на капсулу (ближайшая сверху), ещё «вверх» — на выбранную вкладку; вправо до конца
+        // («＋ Мои сервисы»), быстро (вкладку не меняем: остановка фокуса — 400 мс)
+        await key('ArrowUp', 900);
+        s = await lay();
+        if (await ctrl() !== 'bs_stream_tabs' || !s.focus || !/^sub:/.test(s.focus.key)) fail(name + ': «вверх» с афиши — не на капсулу (' + await ctrl() + ', ' + (s.focus && s.focus.key) + ')');
+        await key('ArrowUp', 700);
+        s = await lay();
+        if (!s.focus || s.focus.key !== 'tab:netflix') fail(name + ': «вверх» с капсулы — не на выбранную вкладку Netflix (' + (s.focus && s.focus.key) + ')');
+        for (let i = 0; i < mine.length + 3; i++) {
+            const a = await lay();
+            if (a.focus && a.focus.key === 'tab:mine') break;
+            check(a, 'шаг вправо ' + (i + 1), true);
+            await key('ArrowRight', 120);
+        }
+        await page.waitForTimeout(400);
+        s = rep.last = await lay();
+        if (!s.focus || s.focus.key !== 'tab:mine') fail(name + ': вправо до конца — фокус не на «＋ Мои сервисы» (' + (s.focus && s.focus.key) + ')');
+        check(s, 'фокус на «＋ Мои сервисы»', true);
+        await shot('2-last-tab');
+        // 3) «вниз» — на капсулу (выбранный вид), «вниз» — на афишу; «вверх» — на капсулу, «вверх» — на вкладки
+        await key('ArrowDown', 700);
+        s = rep.cap = await lay();
+        const c3 = await ctrl();
+        if (c3 !== 'bs_stream_tabs' || !s.focus || !/^sub:/.test(s.focus.key)) fail(name + ': «вниз» с вкладок — не на капсулу «Сериалы · Фильмы» (' + c3 + ', ' + (s.focus && s.focus.key) + ')');
+        else { check(s, 'фокус на капсуле', true); await shot('3-capsule'); }
+        await key('ArrowDown', 900);
+        const c4 = await ctrl();
+        if (c4 !== 'bs_stream_bill') fail(name + ': «вниз» с капсулы — не на афишу (' + c4 + ')');
+        else check(await lay(), 'афиша после капсулы', true);
+        await key('ArrowUp', 700);
+        s = await lay();
+        if (!s.focus || !/^sub:/.test(s.focus.key)) fail(name + ': «вверх» с афиши (после капсулы) — не на капсулу (' + (s.focus && s.focus.key) + ')');
+        await key('ArrowUp', 700);
+        s = await lay();
+        if (!s.focus || s.focus.key !== 'tab:mine') fail(name + ': «вверх» с капсулы — не на вкладку, где был фокус («＋ Мои сервисы»): ' + (s.focus && s.focus.key));
+        // «вверх» со строки вкладок — в меню сверху, «вниз» из меню — снова на строку вкладок (не на капсулу)
+        await key('ArrowUp', 700);
+        if (await ctrl() !== 'bs_stream_top') report.warnings.push(name + ': «вверх» со вкладок — не в меню сверху (' + await ctrl() + ')');
+        else {
+            await key('ArrowDown', 700);
+            s = await lay();
+            if (!s.focus || !/^tab:/.test(s.focus.key)) fail(name + ': «вниз» из меню сверху — не на строку вкладок (' + (s.focus && s.focus.key) + ')');
+        }
+        // 4) вкладка «Всё»: капсулы нет, афиша под вкладками
+        for (let i = 0; i < mine.length + 3; i++) { const a = await lay(); if (a.focus && a.focus.key === 'tab:all') break; await key('ArrowLeft', 120); }
+        await page.waitForFunction(() => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:all"]') && !document.getElementById('bs-tab-ghost') && a.querySelectorAll('.card').length > 3; }, null, { timeout: 30000 }).catch(() => {});
+        await page.waitForTimeout(2500);
+        if (await ctrl() === 'bs_stream_tabs') await key('ArrowDown', 900);
+        s = rep.all = await lay();
+        if (await ctrl() !== 'bs_stream_bill') report.warnings.push(name + ': «Всё» — «вниз» не на афишу (' + await ctrl() + ')');
+        check(s, '«Всё», афиша', false);
+        await shot('4-all');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--tabs2424-only')) {
+    const many = ['netflix', 'tr', 'apple', 'hbo', 'amazon', 'paramount', 'premier', 'kinopoisk', 'okko', 'disney'];
+    for (const w of [1920, 1280]) for (const [tag, mine] of [['many', many], ['two', ['netflix', 'amazon']]]) {
+        try { await streamTabs2424(w, mine, tag); } catch (e) { fail('«Стрим» вкладки 2.4.24 (' + tag + ') ' + w + ': проверка упала: ' + e.message); }
+    }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 if (process.argv.includes('--qa2423-only')) {
     for (const w of [1920, 1280]) { try { await streamQa2423(w); } catch (e) { fail('«Стрим» тестер 2.4.23 ' + w + ': проверка упала: ' + e.message); } }

@@ -1242,6 +1242,8 @@ var BSStream = (function () {
             B + '.bs-tn-on .bs-tk--grid:not(.bs-tk--sub) .bs-tk__gwrap{top:12.4em}',
             B + '.bs-tn-on .bs-tk--grid:not(.bs-tk--sub) .bs-tk__gsub{min-height:0;margin:0}',      // пустая подпись места не держит
             B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:5em}',   // логотип крупнее (владелец 2026-12-04: при 1280 был 70 px)
+            // под вкладками строка «Сериалы · Фильмы» (2.4.24) — место логотипа на .5em ниже (≈ 68 px при 1280), афиша на капсулу не заходит
+            B + ' .bs-sh--svc .bs-tabs--sub~.bs-sh__info .bs-sh__logo{height:4.5em}',
             // сообщения Lampa — справа сверху под строкой вкладок (при многих сервисах закрывали их), не поверх ряда «Топ 10» (владелец 2026-12-04)
             // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка
             // — нейтральная: «нет трейлера» не «успех»; ошибка ядра (noty--style--error) — красная, как была; фон почти сплошной —
@@ -1938,15 +1940,19 @@ var BSStream = (function () {
     /** Строка вкладок «Всё · сервисы · ＋ Мои сервисы» и под ней «Сериалы · Фильмы» (у сервиса с двумя видами). Одна разметка
      *  для главной (mk делает вкладку с пультом) и для заготовки новой вкладки (tabGhostMake: те же блоки без пульта). */
     function tabsBar(curTab, svc, svcKind, mk) {
-        // обе капсулы — в одной ленте (.bs-tabs__in): 7+ сервисов не помещаются — лента едет за фокусом (tabsScroll), строка
-        // одна, капсула «Сериалы · Фильмы» не переносится на вторую (тестер 2.4.22)
-        var bar = div('bs-tabs'), box = div('bs-tabs__in', bar), row = div('bs-tabs__row', box);
+        // .bs-tabs > .bs-tabs__vp (окно до границы безопасной зоны, лишнее обрезано) > .bs-tabs__in (лента: 7+ сервисов едет за
+        // фокусом, tabsScroll) > .bs-tabs__row; капсула «Сериалы · Фильмы» — своей строкой ПОД вкладками, слева по ним, вне ленты.
+        // (Владелец 2026-12-05, фото ТВ: в одной ленте с вкладками капсула при многих сервисах уходила за край — «Сери…»
+        // обрезано и с фокусом на «＋ Мои сервисы»: лента едет только до вкладки в фокусе.)
+        var bar = div('bs-tabs'), vp = div('bs-tabs__vp', bar), box = div('bs-tabs__in', vp), row = div('bs-tabs__row', box);
         tabsShift(box, S.tabsX || 0);                               // с того же места, что прежняя строка (новая главная, заготовка)
+        if (S.tabsVp) vp.className = S.tabsVp;          // и с той же тенью у краёв — без мигания при смене вкладки
         mk(row, 'tab:all', 'Всё', curTab === 'all');
         svcMine().forEach(function (id) { var s = svcById(id); mk(row, 'tab:' + id, s.tab || s.name, curTab === id); });
         mk(row, 'tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
-            var sub = div('bs-tabs__sub', box);
+            bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
+            var sub = div('bs-tabs__sub', bar);
             svcKinds(svc).forEach(function (k) {
                 var t = mk(sub, 'sub:' + k, k === 'tv' ? 'Сериалы' : 'Фильмы', k === svcKind, 'bs-tab--sub');
                 if (k === svcKind) t.style.borderColor = svc.color;
@@ -1959,17 +1965,19 @@ var BSStream = (function () {
         box.style.webkitTransform = v;
         box.style.transform = v;
     }
-    /** Строка вкладок шире своего места (7+ сервисов; место кончается у границы безопасной зоны справа — CSS .bs-tabs):
+    /** Лента вкладок шире своего окна (7+ сервисов; окно кончается у границы безопасной зоны справа — CSS .bs-tabs):
      *  ленту сдвигаем (только transform) так, чтобы вкладка el была видна целиком и с полем до края. Сдвиг помним (S.tabsX):
-     *  строка новой главной и заготовки встаёт туда же — без скачка. Всё влезает — сдвига нет.
+     *  строка новой главной и заготовки встаёт туда же — без скачка. Всё влезает — сдвига нет. Справа / слева есть
+     *  скрытые вкладки — у окна класс bs-tabs--more-r / --more-l: край уходит в тень (CSS, только opacity), а не режет слово.
+     *  Капсулы «Сериалы · Фильмы» здесь нет (она строкой ниже, el из неё — ленту не трогаем).
      *  Размеры (offsetWidth и т. п.) заставляют браузер считать раскладку всей главной прямо в нажатии, а зовут нас на каждый
      *  фокус вкладки и афиши. Поэтому у строки, которая влезает с запасом (обычный случай: до 6 сервисов), меряем один раз
      *  и помним это на ней самой (bar.bsFit — ширина окна при замере; новая главная — новая строка — новый замер). */
     function tabsScroll(bar, el) {
-        var box = bar && bar.firstChild;
-        if (!box || !el || !box.style || typeof el.offsetLeft !== 'number') return;
+        var vp = bar && bar.firstChild, box = vp && vp.firstChild;
+        if (!box || !el || !box.style || typeof el.offsetLeft !== 'number' || el.parentNode !== box.firstChild) return;
         if (bar.bsFit && bar.bsFit === window.innerWidth && !S.tabsX) return;
-        var vw = bar.clientWidth || 0, full = box.offsetWidth || 0;
+        var vw = vp.clientWidth || 0, full = box.offsetWidth || 0;
         if (vw <= 0) return;                                        // строка не видна (экран не построен) — потом
         bar.bsFit = full <= vw * 0.9 ? window.innerWidth : 0;      // запас 10 %: вкладка в фокусе крупнее, шрифт мог догрузиться
         var x = S.tabsX || 0, pad = Math.round(vw * 0.04), l = el.offsetLeft, r = l + el.offsetWidth;
@@ -1978,6 +1986,9 @@ var BSStream = (function () {
         x = Math.max(0, Math.min(x, full - vw + pad));             // у последней вкладки — то же поле (растёт в фокусе)
         S.tabsX = x;
         tabsShift(box, x);
+        var cls = 'bs-tabs__vp' + (x > 0 ? ' bs-tabs--more-l' : '') + (full - x > vw + 1 ? ' bs-tabs--more-r' : '');
+        S.tabsVp = cls;
+        if (vp.className !== cls) vp.className = cls;
     }
     /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку.
      *  Перестройка главной в ядре — сотни мс работы (процессор ×6: 0,5–1,2 с), всё это время экран не обновляется. Поэтому
@@ -2657,7 +2668,7 @@ var BSStream = (function () {
         // афиша с кнопками — у домашней главной и у вкладки сервиса; вкладки сверху — у них же (не в «Новое и популярное»)
         var bill = kind === 'home' || kind === 'svc', obj = comp.object || {}, svc = kind === 'svc' ? svcById(obj.bs_svc) : null;
         var svcKind = svc ? svcKindOf(svc, obj.bs_svc_kind) : '', curTab = svc ? svc.id : 'all';
-        var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabT: 0, tabFocus: '', tabLast: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
+        var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabT: 0, tabFocus: '', tabLast: null, tabRow: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
             layers: [], imgs: [null, null], preT: 0, front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
         function build() {
@@ -2709,6 +2720,7 @@ var BSStream = (function () {
             };
             $(t).on('hover:focus', function () {
                 h.tabLast = t;
+                if (key.indexOf('sub:') !== 0) h.tabRow = t;      // вверх с капсулы — сюда
                 h.tabFocus = key;
                 S.tabNow = key;                                     // вкладка в фокусе сейчас — её и поставит новая главная (svcGoStep)
                 tabsScroll(h.tabs, t);                              // 7+ сервисов: вкладка в фокусе — всегда целиком на экране
@@ -2733,17 +2745,25 @@ var BSStream = (function () {
         function tabs() {
             var bar = h.tabs = tabsBar(curTab, svc, svcKind, tab);
             h.panel.insertBefore(bar, h.panel.firstChild);
-            comp.bsTabs = function () { return toTabs(''); };         // «вниз» из меню сверху (topDown) — на эту строку
+            comp.bsTabs = function () { return toTabs('', true); };   // «вниз» из меню сверху (topDown) — на строку вкладок
         }
         function tabEl(key) {
             var all = h.tabs ? $(h.tabs).find('.bs-tab') : [];
             for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-tab') === key) return all[i];
             return null;
         }
-        function toTabs(key) {
+        /** Капсула «Сериалы · Фильмы» под вкладками (или null) и её выбранный вид. */
+        function subBox() { return h.tabs && h.tabs.querySelector ? h.tabs.querySelector('.bs-tabs__sub') : null; }
+        function subOn() { var b = subBox(); return b ? b.querySelector('.bs-tab--on') || b.querySelector('.bs-tab') : null; }
+        function inSub(el) { return !!el && !!el.parentNode && el.parentNode === subBox(); }
+        /** На вкладки. key — на эту вкладку; top — пришли из меню сверху: на строку вкладок (не на капсулу). Снизу (с афиши)
+         *  — на ту, где был фокус, а впервые — на ближайшую сверху: капсулу (есть) или выбранную вкладку. */
+        function toTabs(key, top) {
             if (!h.tabs || h.dead || topNoTabs(kind)) return false;   // меню сверху: на «Всё» вкладок нет
             var C = Lampa.Controller;
             if (key) h.tabLast = tabEl(key) || h.tabLast;
+            else if (top && inSub(h.tabLast)) h.tabLast = h.tabRow || null;
+            else if (!top && !h.tabLast) h.tabLast = subOn();
             if (bill && h.bill && h.mode !== 'bill') { mode('bill'); paint(h.bill, true); }
             h.onTabs = true;
             $(h.panel).addClass('bs-sh--tabs');
@@ -2754,10 +2774,11 @@ var BSStream = (function () {
                     C.collectionSet(h.tabs);
                     C.collectionFocus(h.tabLast || tabEl('tab:' + curTab) || false, h.tabs);
                 },
-                // «сегменты» (владелец 2026-12-04): сервисы и «Сериалы · Фильмы» — одна строка; ходим по ней влево / вправо сами
-                // (не по геометрии), вверх — в меню сверху (topKey: фокус не сдвинулся), вниз — на афишу
-                up: function () {},
-                down: function () { leaveTabs(); },
+                // две строки (владелец 2026-12-05): вкладки сервисов и под ними капсула «Сериалы · Фильмы»; по строке ходим
+                // влево / вправо сами (не по геометрии); вниз: вкладки → капсула → афиша; вверх: капсула → вкладка, где был
+                // фокус (иначе выбранная), со строки вкладок — в меню сверху (topKey: фокус не сдвинулся)
+                up: function () { if (inSub(h.tabLast)) focusTab(h.tabRow || tabEl('tab:' + curTab)); },
+                down: function () { var u = !inSub(h.tabLast) && subOn(); if (u) focusTab(u); else leaveTabs(); },
                 left: function () { if (!tabStep(-1) && !S.keyRep) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
                 right: function () { tabStep(1); },
                 back: function () { leaveTabs(); }
@@ -2767,7 +2788,7 @@ var BSStream = (function () {
         }
         function focusTab(el) { if (el) Lampa.Controller.collectionFocus(el, h.tabs); }
         function tabStep(d) {
-            var f = h.tabLast, sib = h.tabs && h.tabs.querySelectorAll ? h.tabs.querySelectorAll('.bs-tab') : [], i;   // обе части строки
+            var f = h.tabLast, line = f && f.parentNode, sib = line && line.querySelectorAll ? line.querySelectorAll('.bs-tab') : [], i;   // только своя строка
             for (i = 0; i < sib.length; i++) if (sib[i] === f) break;
             var n = sib[i + d];
             if (!n || i >= sib.length) return false;
@@ -5533,8 +5554,17 @@ var BSStream = (function () {
             /* вкладки «Всё · сервисы · ＋ Мои сервисы» (задача 16): текст 1.32em ≈ 29 px при 1920 (≈ 19,5 при 1280), рамка фокуса
              * .22em ≈ 4,8 px; видны на афише и когда в фокусе; в рядах — прячутся (только opacity) */
             // место строки — до границы безопасной зоны справа (5 % ширины: 4.3em от края экрана — 98 px при 1920, 65 при 1280);
-            // 7+ сервисов — лента .bs-tabs__in в одну строку едет за фокусом (tabsScroll, только transform), лишнее обрезано
-            '.bs-tabs{position:absolute;left:2.4em;right:4.3em;top:1.1em;text-align:left;z-index:3;overflow:hidden;white-space:nowrap;' + tr('transition', 'opacity .25s') + '}',
+            // 7+ сервисов — лента .bs-tabs__in в одну строку едет за фокусом (tabsScroll, только transform) в окне .bs-tabs__vp,
+            // лишнее обрезано окном; капсула «Сериалы · Фильмы» — второй строкой под ним, вне окна (владелец 2026-12-05)
+            '.bs-tabs{position:absolute;left:2.4em;right:4.3em;top:1.1em;text-align:left;z-index:3;white-space:nowrap;' + tr('transition', 'opacity .25s') + '}',
+            '.bs-tabs__vp{position:relative;overflow:hidden;white-space:nowrap}',
+            // за краем окна есть ещё вкладки — край уходит в тень (2.2em: меньше поля tabsScroll 4 % — вкладка в фокусе не в тени);
+            // слои постоянные, меняется только opacity
+            '.bs-tabs__vp:before,.bs-tabs__vp:after{content:"";position:absolute;top:0;bottom:0;width:2.2em;z-index:1;pointer-events:none;opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-tabs__vp:before{left:0;' + grad('90deg', 'left', NA('.95') + ' 0%,' + NA(0) + ' 100%') + '}',
+            '.bs-tabs__vp:after{right:0;' + grad('270deg', 'right', NA('.95') + ' 0%,' + NA(0) + ' 100%') + '}',
+            '.bs-tabs--more-l:before,.bs-tabs--more-r:after{opacity:1}',
+            'body.bs-stream-lite .bs-tabs__vp:before,body.bs-stream-lite .bs-tabs__vp:after,.bs-gh .bs-tabs__vp:before,.bs-gh .bs-tabs__vp:after{' + tr('transition', 'none') + '}',
             '.bs-tabs__in{position:relative;display:inline-block;vertical-align:top;white-space:nowrap;' + trans('transform .2s cubic-bezier(.2,.8,.2,1)') + '}',
             'body.bs-stream-lite .bs-tabs__in,body.no--animation .bs-tabs__in,.bs-gh .bs-tabs__in{' + tr('transition', 'none') + '}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
@@ -5543,7 +5573,8 @@ var BSStream = (function () {
             // (владелец 2026-12-04: как на макете — обе капсулы тёмные, без обводки. Стандарт §C «край ≥ 3 : 1» здесь не
             // применяем: вкладки узнаются по тексту (≥ 4,5 : 1), выбранная — по заливке, фокус — белая плашка)
             '.bs-tabs__row,.bs-tabs__sub{display:inline-block;vertical-align:middle;white-space:nowrap;border-radius:' + PILL + ';padding:.25em;background:' + DUSK + '}',
-            '.bs-tabs__sub{margin-left:1.2em}',
+            // «Сериалы · Фильмы» — своей строкой под вкладками (окно ленты — блок), по левому краю, зазор .35em
+            '.bs-tabs__sub{margin-top:.35em}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
             '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .15em 0 0;padding:.28em .85em;border-radius:' + PILL + ';font-size:1.26em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent}',

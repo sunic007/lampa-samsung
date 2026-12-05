@@ -290,8 +290,17 @@
             /* вкладки «Всё · сервисы · ＋ Мои сервисы» (задача 16): текст 1.32em ≈ 29 px при 1920 (≈ 19,5 при 1280), рамка фокуса
              * .22em ≈ 4,8 px; видны на афише и когда в фокусе; в рядах — прячутся (только opacity) */
             // место строки — до границы безопасной зоны справа (5 % ширины: 4.3em от края экрана — 98 px при 1920, 65 при 1280);
-            // 7+ сервисов — лента .bs-tabs__in в одну строку едет за фокусом (tabsScroll, только transform), лишнее обрезано
-            '.bs-tabs{position:absolute;left:2.4em;right:4.3em;top:1.1em;text-align:left;z-index:3;overflow:hidden;white-space:nowrap;' + tr('transition', 'opacity .25s') + '}',
+            // 7+ сервисов — лента .bs-tabs__in в одну строку едет за фокусом (tabsScroll, только transform) в окне .bs-tabs__vp,
+            // лишнее обрезано окном; капсула «Сериалы · Фильмы» — второй строкой под ним, вне окна (владелец 2026-12-05)
+            '.bs-tabs{position:absolute;left:2.4em;right:4.3em;top:1.1em;text-align:left;z-index:3;white-space:nowrap;' + tr('transition', 'opacity .25s') + '}',
+            '.bs-tabs__vp{position:relative;overflow:hidden;white-space:nowrap}',
+            // за краем окна есть ещё вкладки — край уходит в тень (2.2em: меньше поля tabsScroll 4 % — вкладка в фокусе не в тени);
+            // слои постоянные, меняется только opacity
+            '.bs-tabs__vp:before,.bs-tabs__vp:after{content:"";position:absolute;top:0;bottom:0;width:2.2em;z-index:1;pointer-events:none;opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-tabs__vp:before{left:0;' + grad('90deg', 'left', NA('.95') + ' 0%,' + NA(0) + ' 100%') + '}',
+            '.bs-tabs__vp:after{right:0;' + grad('270deg', 'right', NA('.95') + ' 0%,' + NA(0) + ' 100%') + '}',
+            '.bs-tabs--more-l:before,.bs-tabs--more-r:after{opacity:1}',
+            'body.bs-stream-lite .bs-tabs__vp:before,body.bs-stream-lite .bs-tabs__vp:after,.bs-gh .bs-tabs__vp:before,.bs-gh .bs-tabs__vp:after{' + tr('transition', 'none') + '}',
             '.bs-tabs__in{position:relative;display:inline-block;vertical-align:top;white-space:nowrap;' + trans('transform .2s cubic-bezier(.2,.8,.2,1)') + '}',
             'body.bs-stream-lite .bs-tabs__in,body.no--animation .bs-tabs__in,.bs-gh .bs-tabs__in{' + tr('transition', 'none') + '}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
@@ -300,7 +309,8 @@
             // (владелец 2026-12-04: как на макете — обе капсулы тёмные, без обводки. Стандарт §C «край ≥ 3 : 1» здесь не
             // применяем: вкладки узнаются по тексту (≥ 4,5 : 1), выбранная — по заливке, фокус — белая плашка)
             '.bs-tabs__row,.bs-tabs__sub{display:inline-block;vertical-align:middle;white-space:nowrap;border-radius:' + PILL + ';padding:.25em;background:' + DUSK + '}',
-            '.bs-tabs__sub{margin-left:1.2em}',
+            // «Сериалы · Фильмы» — своей строкой под вкладками (окно ленты — блок), по левому краю, зазор .35em
+            '.bs-tabs__sub{margin-top:.35em}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
             '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .15em 0 0;padding:.28em .85em;border-radius:' + PILL + ';font-size:1.26em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent}',
