@@ -324,7 +324,7 @@
                 clearTimeout(h.preT);
                 var to = tabTo(key);
                 if (key === 'tab:mine' || on || P.key !== preKey(to[0], to[1])) svcPreDrop(false);   // фокус ушёл — загруженное заранее для другой вкладки не нужно
-                if (key === 'tab:mine' || on) return;
+                if (key === 'tab:mine' || on || svcIsSection(to[0])) return;   // раздел Lampa открывается только по ОК
                 h.preT = setTimeout(pre, SVC_PRE);
                 // экран меняется, только когда фокус остановился (слабый ТВ: не грузить каждую вкладку на пути)
                 h.tabT = setTimeout(function () { if (!h.dead && h.onTabs && h.tabFocus === key) tabGo(key); }, SVC_DWELL);

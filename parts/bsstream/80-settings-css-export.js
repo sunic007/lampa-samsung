@@ -356,27 +356,62 @@
             '.bs-sh .bs-svt--add .card__view{background:' + DUSK + '}',
             '.bs-svt__n{position:absolute;left:.4em;right:.4em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;color:' + SCR + ';font-size:1.5em;font-weight:800;line-height:1.15;' + clamp(2) + '}',
             '.bs-svt--add .bs-svt__n{color:' + FOG + ';font-size:1.3em;font-weight:700}',
-            /* окно «Мои сервисы» */
-            '.bs-svp{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:' + NA('.96') + ';' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;color:' + SCR + '}',
-            '.bs-svp__box{text-align:center;width:58em}',
-            '.bs-svp__title{font-size:2.4em;font-weight:800}',
-            '.bs-svp__sub{margin-top:.5em;font-size:1.3em;color:' + FOG + '}',
-            // плитки — в em (тестер 2.4.22: были в rem — 16 px и на 1920: название 23 px, галочка 18 px, а на 1280 плитки по три в ряд);
-            // плитки добавляются в сетку без пробелов между ними — зазоров inline-block нет и без font-size:0
-            '.bs-svp__grid{margin-top:1.1em}',
-            '.bs-svp__grid--coll{margin-top:.3em}',
-            '.bs-svp__sec{margin-top:.9em;font-size:1.4em;font-weight:800;color:' + SCR + '}',
-            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;width:10.4em;height:3.9em;margin:.35em .45em;border-radius:' + CARD_R + '}',
-            // не отмеченная плитка — непрозрачная, притушена слоем сверху (:after — :before занят кольцом фокуса; раньше opacity .55 — сквозь неё читалось описание афиши)
-            '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:' + NA('.45') + ';' + tr('transition', 'opacity .15s') + '}',
-            // отмеченная плитка — яркая и с галочкой (рамка — только у фокуса)
-            '.bs-svp__t--on:after,.bs-svp__t.focus:after{opacity:0}',
-            // название — над притушающим слоем (тестер 2.4.22 №22: серый текст не отмеченных плиток, контраст 2.9…4.4 : 1);
-            // отмеченная отличается ярким фоном и галочкой
-            '.bs-svp__n{position:absolute;z-index:1;left:.3em;right:.3em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.3em;font-weight:800;line-height:1.15}',
-            '.bs-svp__ok{position:absolute;right:.2em;top:.15em;width:1.15em;height:1.15em;line-height:1.15em;border-radius:50%;background:' + SCR + ';color:' + NIGHT + ';font-size:1.25em;font-weight:800;opacity:0}',
-            '.bs-svp__t--on .bs-svp__ok{opacity:1}',
-            '.bs-svp__done{display:inline-block;margin-top:1.3em;padding:.5em 2.2em;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';font-size:1.35em;font-weight:800}',
+            /* окно «Мои сервисы», вариант A (владелец 2026-12-05): «клавиши» цвета сервиса — градиент, блик сверху, «губа» снизу,
+             * мягкая тень; логотип белый (у Иви своя плашка); не отмеченная — под тёмным слоем и с пустым кружком, отмеченная —
+             * белый кружок с галочкой. Шрифт окна — от экрана (svcPick: 1em = 16 px при 1920, 10.7 px при 1280), размеры — в em;
+             * самый мелкий текст 1.8em (28.8 / 19.2 px). Поле — 7em слева и справа (безопасная зона 5 % — 6em; плитка в фокусе
+             * с ростом 1.08 и рамкой остаётся в ней). */
+            '.bs-svp{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;overflow:hidden;background-color:' + NIGHT + ';background-image:radial-gradient(ellipse at 50% -20%,#1C2747 0%,' + NIGHT + ' 60%);color:' + SCR + ';font-size:16px;line-height:1.2;text-align:left}',
+            '.bs-svp__box{position:absolute;left:7em;top:3.375em;width:106em}',
+            '.bs-svp__title{font-size:3.5em;font-weight:800;line-height:1.143;letter-spacing:-.02em}',
+            '.bs-svp__sub{font-size:1.875em;line-height:1.333;color:' + FOG + '}',
+            '.bs-svp__sec{margin:.45em 0 .4em;font-size:2em;line-height:1.375;font-weight:800}',
+            '.bs-svp__secn{display:inline;margin-left:.42em;font-size:.9em;font-weight:600;color:#8E98B0}',
+            '.bs-svp__grid{white-space:normal}',
+            '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;margin:0 1.3333em 1.25em 0;border-radius:1em;background-color:#1B2338;' +
+                'box-shadow:0 .5em 1.25em rgba(0,0,0,.55),inset 0 2px 0 rgba(255,255,255,.22),inset 0 -.25em 0 rgba(0,0,0,.28)}',
+            '.bs-svp__t--svc{width:14em;height:7.625em}',
+            '.bs-svp__t--coll{width:29.3333em;height:6.875em}',
+            '.bs-svp__t--sec{width:14em;height:7.5em}',
+            '.bs-svp__t--svc:nth-child(7n),.bs-svp__t--sec:nth-child(7n),.bs-svp__t--coll:nth-child(3n){margin-right:0}',
+            '.bs-svp__t--coll,.bs-svp__t--sec{background-image:linear-gradient(165deg,#26304A,#161D30 60%,#10162A)}',
+            // не отмеченная — под тёмным слоем (:after; :before — рамка фокуса); в фокусе слой слабее
+            '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:rgba(11,16,32,.58);' + tr('transition', 'opacity .15s') + '}',
+            '.bs-svp__t--coll:after,.bs-svp__t--sec:after{background:rgba(11,16,32,.35)}',
+            '.bs-svp__t--on:after{opacity:0}',
+            '.bs-svp__t.focus:not(.bs-svp__t--on):after{opacity:.45}',
+            '.bs-svp__n,.bs-svp__lg,.bs-svp__ic{position:absolute;z-index:2}',
+            '.bs-svp__lg{left:50%;top:50%;max-width:58%;max-height:40%;' + tr('transform', 'translate(-50%,-50%)') + ';' + tr('filter', 'brightness(0) invert(1)') + ';opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-svp__lg--wide{max-width:62%}',
+            '.bs-svp__lg--plate{' + tr('filter', 'none') + ';max-height:56%}',
+            '.bs-svp__t--lg .bs-svp__lg{opacity:1}',
+            '.bs-svp__t--lg:not(.bs-svp__t--on):not(.focus) .bs-svp__lg{opacity:.8}',
+            '.bs-svp__t--lg .bs-svp__n{opacity:0}',
+            '.bs-svp__t--svc .bs-svp__n{left:.16em;right:.16em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-size:1.9em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-svp__ic svg{display:block;width:100%;height:100%}',
+            '.bs-svp__t--coll .bs-svp__ic{left:1.4em;top:50%;width:3.25em;height:3.25em;margin-top:-1.625em}',
+            '.bs-svp__t--coll .bs-svp__n{left:2.99em;right:1.92em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.875em;font-weight:800;line-height:1.12}',
+            '.bs-svp__t--sec .bs-svp__ic{left:50%;top:1.05em;width:3em;height:3em;margin-left:-1.5em}',
+            '.bs-svp__t--sec .bs-svp__n{left:.1em;right:.1em;bottom:.47em;text-align:center;font-size:1.8em;font-weight:800;line-height:1.11;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-svp__t--coll:not(.bs-svp__t--on) .bs-svp__n,.bs-svp__t--sec:not(.bs-svp__t--on) .bs-svp__n{color:#B4BDD0}',
+            '.bs-svp__t--coll:not(.bs-svp__t--on) .bs-svp__ic,.bs-svp__t--sec:not(.bs-svp__t--on) .bs-svp__ic{opacity:.75}',
+            '.bs-svp__ok{position:absolute;z-index:3;right:.55em;top:.55em;width:2.25em;height:2.25em;box-sizing:border-box;border-radius:50%;border:.1875em solid rgba(255,255,255,.55);color:transparent}',
+            '.bs-svp__ok svg{display:block;width:100%;height:100%}',
+            '.bs-svp__t--coll .bs-svp__ok,.bs-svp__t--sec .bs-svp__ok{width:2.125em;height:2.125em;right:.5em;top:.5em}',
+            '.bs-svp__t--on .bs-svp__ok{background:#fff;border-color:#fff;color:' + NIGHT + ';box-shadow:0 .2em .5em rgba(0,0,0,.4)}',
+            // низ: «Выбрано: N» · «Готово» (белая; в фокусе рост и белое кольцо через тёмный зазор) · подсказка
+            '.bs-svp__bar{position:relative;height:4.375em;margin-top:.35em}',
+            '.bs-svp__cnt,.bs-svp__hint{position:absolute;top:0;line-height:2.43em;font-size:1.8em;color:' + FOG + ';white-space:nowrap}',
+            '.bs-svp__cnt{left:0}',
+            '.bs-svp__hint{right:0}',
+            '.bs-svp__key{display:inline-block;min-width:1.44em;padding:0 .33em;margin:0 .3em 0 .78em;line-height:1.33em;border-radius:.28em;background:#222B44;color:#fff;font-weight:700;text-align:center}',
+            '.bs-svp__done{position:absolute;left:50%;top:0;width:10.353em;height:2.059em;margin-left:-5.176em;line-height:2.059em;text-align:center;border-radius:1.03em;' +
+                'background-color:#E9EDF5;background-image:linear-gradient(180deg,#FFFFFF,#DCE2EE);color:' + NIGHT + ';font-size:2.125em;font-weight:800;' +
+                'box-shadow:0 .19em .47em rgba(0,0,0,.5),inset 0 -.094em 0 rgba(0,0,0,.12);' + trans(MOVE) + '}',
+            '.bs-svp__done.focus{' + tr('transform', 'scale(1.1)') + ';box-shadow:0 0 0 .1em ' + NIGHT + ',0 0 0 .28em ' + SCR + ',0 .19em .47em rgba(0,0,0,.5)}',
+            // слабый ТВ: без размытой тени и переходов
+            'body.bs-stream-lite .bs-svp__t{box-shadow:inset 0 2px 0 rgba(255,255,255,.22),inset 0 -.25em 0 rgba(0,0,0,.28)}',
+            'body.bs-stream-lite .bs-svp__t:after,body.bs-stream-lite .bs-svp__lg,body.bs-stream-lite .bs-svp__done{' + tr('transition', 'none') + '}',
             '.bs-sh .card.focus,.bs-sh .card.hover{' + tr('transform-origin', '50% 0') + '!important}',
             // кадр растёт вниз от верхнего края (не на заголовок ряда); первая карточка ряда — ещё и от левого края (не за край текста)
             '.bs-sh .card .card__view{' + tr('transform-origin', '50% 0') + '!important}',
@@ -779,8 +814,7 @@
             focusFill('body.bs-stream .bs-sf .full-start__button,.bs-sf-btn,.bs-sf__chip'),
             focusFill('.bs-sh__btn'),
             focusFill('.bs-tab'),
-            focusCard('.bs-svp__t', 1, 1.1),
-            focusFill('.bs-svp__done'),
+            focusCard('.bs-svp__t', 0.58, 1.08),                // «Мои сервисы»: рамка .38em — не тоньше 4 px и при 1280 (6 px при 1920), рост 1.08
             focusCard('.bs-sf__tile', 1, 1.1),
             focusFill('.bs-se__season', 1.05),
             focusCard('.bs-se__ep', 1, 1.03),
@@ -902,7 +936,8 @@
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
-            pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep },
+            pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
+            secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,
         _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
