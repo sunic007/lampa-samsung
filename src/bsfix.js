@@ -290,7 +290,12 @@ var BSFix = (function () {
     function underVeil() {
         try { return !!(window.BSSources && typeof window.BSSources.here === 'function' && window.BSSources.here()); } catch (e) { return false; }
     }
-    var BAL_ORDER = ['collaps', 'filmix', 'kodik', 'cdnvideohub', 'lumex', 'lumex2', 'rezka2', 'kinobase', 'cdnmovies', 'zetflix', 'fancdn',
+    /* Порядок — по сквозной проверке 2026-12-05 (48 названий до самого видео): Collaps 85%, Filmix 66%, CDNVideoHub 43%;
+     * Kodik, HDrezka и остальные не включили ничего, а балансеров, которых в сборке плагина уже нет (lumex2, kinobase,
+     * cdnmovies, zetflix), плагин «пробовал» с ошибкой скрипта — поиск под заставкой тратил на них весь срок. Под
+     * заставкой берём только первые BAL_VEIL (рабочие), потом — следующий источник; без заставки — весь список. */
+    var BAL_VEIL = 4;
+    var BAL_ORDER = ['collaps', 'filmix', 'cdnvideohub', 'collaps-dash', 'kodik', 'lumex', 'lumex2', 'rezka2', 'kinobase', 'cdnmovies', 'zetflix', 'fancdn',
         'fancdn2', 'fanserials', 'videoseed', 'vibix', 'redheadsound', 'alloha', 'kinopub', 'animelib', 'anilibria', 'anilibria2'];
     function patchBalancers(c) {
         if (!c || c.__bsBal || typeof c.changeBalanser !== 'function' || typeof c.empty !== 'function' || typeof c.setDefaultQuality === 'function') return c;
@@ -300,8 +305,10 @@ var BSFix = (function () {
         var nextBal = function (self) {
             if (!onScreen(self) || playerOpen() || lsGetFix('bs_auto_source') === 'false') return;
             if (!cur) { try { cur = String(Lampa.Storage.get('online_mod_balanser', '') || ''); } catch (e) {} tried[cur] = true; }
-            for (var i = 0; i < BAL_ORDER.length; i++) {
+            for (var i = 0, n = underVeil() ? BAL_VEIL : BAL_ORDER.length; i < n; i++) {
                 var b = BAL_ORDER[i];
+                // балансер уже пробовал поиск под заставкой (bssources.js: вариант включился, а видео не пошло) — не по второму разу
+                try { if (!tried[b] && window.BSSources && typeof window.BSSources.balTried === 'function' && window.BSSources.balTried(b)) tried[b] = true; } catch (e) {}
                 if (tried[b]) continue;
                 tried[b] = true;
                 var was = cur;                                       // changeBalanser тут же перепишет cur на новый
@@ -1053,6 +1060,9 @@ var BSFix = (function () {
     function hookNoty() {
         wrapFn(Lampa.Noty, 'show', '__bsShort', function (show, args) {
             var a = [].slice.call(args), s = null, text = a[0], params = a[1];
+            // под заставкой «Подбираю» вариант включали мы сами: ошибка плагина («Не удалось извлечь ссылку», «Файл
+            // недоступен») — отказ варианта, поиск сразу идёт дальше (bssources.js linkError), а не ждёт срока
+            try { if (window.BSSources && typeof window.BSSources.linkError === 'function') window.BSSources.linkError(String(text === undefined || text === null ? '' : text).replace(/<[^>]*>/g, ' ')); } catch (e) {}
             try { s = shortError(text); } catch (e) {}
             if (s) {
                 a[0] = s;

@@ -52,39 +52,54 @@ var BSSources = (function () {
     /* Плагины на выбор. comp — компонент Lampa, который открывает плагин (по нему знаем, чей сейчас экран). group —
      * плагины с одинаковым компонентом и кнопкой: включить можно только один из группы. only — тоже «только один», но
      * каждый остаётся сам собой (своё имя, свои отметки): общий у них лишь флаг запуска flag (window[flag]). */
+    /* Порядок балансеров внутри плагина — по сквозной проверке 2026-12-05 (C:/tztmp/playaudit: 48 названий, каждый
+     * балансер до самого видео). bal — кого пробовать первым, когда вариант по умолчанию не включился; skip — кто в
+     * проверке не включил ничего (список показывает, ссылку не даёт): на них срок не тратим. item — пункт списка,
+     * который под заставкой жмём сами (autoTry); у Z01 и Skaz свой автоподбор — им item не нужен. */
+    var OM_BAL = ['collaps', 'filmix', 'cdnvideohub'], OM_SKIP = ['kodik', 'rezka2', 'hdrezka', 'anilibria', 'anilibria2', 'anilibria.top'];
+    var SHOWY_BAL = ['fxapi', 'hdvb', 'vkmovie', 'rutubemovie', 'kodik', 'veoveo'], SHOWY_SKIP = ['cdnvideohub', 'vibix', 'filmixrezka'];
+    var LAMPAC_BAL = ['hdvb', 'veoveo', 'vkmovie', 'spectre', 'kinobase', 'rutubemovie'],
+        LAMPAC_SKIP = ['collaps', 'zetflix', 'cdnvideohub', 'kinogo', 'vibix', 'kodik', 'vidlink', 'vidsrc', 'videasy', 'movpi', 'smashystream', 'uakino', 'geosaitebi', 'pizdatoehd', 'kinoflix'];
     var LIST = [
         { id: 'z01', key: 'bs_src_z01', name: 'Z01', url: 'http://z01.online/live', comp: ['lampac_z'], on: true, https: true,
           note: 'Есть реклама',
           match: function (b) { return /^Z01\b/i.test(sub(b)); } },
         // запасной адрес — зеркало автора на surge.sh: GitHub закрыт у человека — Online Mod всё равно грузится
-        { id: 'online_mod', key: 'bs_src_online_mod', name: 'Online Mod', url: 'http://nb557.github.io/plugins/online_mod.js', comp: ['online_mod'], group: 'online_mod', on: true, https: true, ready: '.online.selector',
+        { id: 'online_mod', key: 'bs_src_online_mod', name: 'Online Mod', url: 'http://nb557.github.io/plugins/online_mod.js', comp: ['online_mod'], group: 'online_mod', on: true, https: true, ready: '.online.selector', item: '.online.selector', bal: OM_BAL, skip: OM_SKIP,
           // третье — тот же файл автора через jsDelivr (raw.githubusercontent.com отдаёт text/plain + nosniff: как скрипт
           // браузер его не выполнит)
           alt: ['https://nb557.surge.sh/online_mod.js', 'http://nb557.surge.sh/online_mod.js', 'https://cdn.jsdelivr.net/gh/nb557/plugins@main/online_mod.js'],
           note: 'Без рекламы', match: hasCls('view--online_mod') },
-        { id: 'vod_llpp', key: 'bs_src_vod_llpp', name: 'VOD (llpp.in)', url: 'http://llpp.in/v/vod.js', comp: ['online_mod'], group: 'online_mod', https: true, ready: '.online.selector',
+        { id: 'vod_llpp', key: 'bs_src_vod_llpp', name: 'VOD (llpp.in)', url: 'http://llpp.in/v/vod.js', comp: ['online_mod'], group: 'online_mod', https: true, ready: '.online.selector', item: '.online.selector', bal: OM_BAL, skip: OM_SKIP,
           note: 'Вместо Online Mod', match: hasCls('view--online_mod') },
+        // Showy (showy.online) с 2026-11 без входа через @showybot ничего не показывает — вместо него его версия без
+        // регистрации (smotret24, два зеркала; только http). Ключ прежний: кто включал Showy, получит эту.
+        { id: 'showy', key: 'bs_src_showy', name: 'Showy без регистрации', url: 'http://smotret24.ru/online.js', alt: ['http://smotret24.com/online.js'],
+          comp: ['smotret24', 'smotret24_ru', 'smotret24_com'], on: true, note: 'Без входа, до 1080p · есть реклама', match: hasCls('smotret24--button'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: SHOWY_BAL, skip: SHOWY_SKIP },
+        // MODS's: бесплатно Lumex (1080p) и Filmix (720p), остальное — платная подписка у самого плагина
+        { id: 'modss', key: 'bs_src_modss', name: "MODS's", url: 'http://lampa.stream/modss', alt: ['http://modss.tv'], comp: ['modss_online', 'modss', 'mods'], https: true,
+          note: 'Бесплатно Lumex и Filmix, остальное — платно', match: function (b) { return /mods/i.test(sub(b)) || b.hasClass('view--modss') || b.hasClass('view--modss_online') || b.hasClass('modss--button'); } },
+        // Открытые серверы Lampac (владелец, 2026-12-05): без входа, много балансеров (Collaps, Zetflix, HDVB, Kinobase,
+        // Vibix, Filmix…). Сервер частный — может пропасть, а его online.js шлёт серверу почту CUB и номер устройства и
+        // выполняет код сервера (RCH) — как Z01 и Showy (тот же online.js Lampac). Только https: адрес сервера зашит в скрипт.
+        // С 2026-12-05 akter-black включён по умолчанию (владелец: «не надо их отключать… он автоматом должен»): в сквозной
+        // проверке с перебором балансеров он включил 81% (HDVB, VeoVeo, VK) — запас на случай, когда Z01 и Online Mod не ответят;
+        // нового против них не добавил. maxvol
+        // не показал ничего («Поиск не дал результатов» на всё) — выключен; включить можно в настройках. Вариант и серию под
+        // заставкой жмём сами (autoTry).
+        { id: 'lampac_akter', key: 'bs_src_lampac_akter', name: 'Lampac (akter-black)', url: 'https://lam.akter-black.com/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin', on: true,
+          note: 'Без входа · много балансеров · сервер частный', match: lampacBtn('lampac_akter'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: LAMPAC_BAL, skip: LAMPAC_SKIP },
+        // Сквозная проверка 2026-12-05: api.ortified.ws на любой фильм отвечает 422 — Lordfilm не показал ничего (0 из 80).
+        // Оставлен включённым (оживёт — заработает сам), но в поиске «Смотреть» стоит после работающих.
         // Lordfilm (github.com/lenorio/lenorio, 2.3.79): проверен в браузере — фильм и сериал, видео за доли секунды.
         // Закреплён на коммите, а не @main: автор не подменит код на ТВ незаметно; новую версию берём, проверив её
         // (sources-scan покажет изменения). Запасные — другие сети jsDelivr.
         { id: 'lordfilm', key: 'bs_src_lordfilm', name: 'Lordfilm', url: 'https://cdn.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js',
           alt: ['https://fastly.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js',
               'https://gcore.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js'],
-          comp: ['lordfilm'], on: true, note: 'Без входа и рекламы', match: hasCls('view--lordfilm'), ready: '.lordfilm-item.selector' },
-        // Showy (showy.online) с 2026-11 без входа через @showybot ничего не показывает — вместо него его версия без
-        // регистрации (smotret24, два зеркала; только http). Ключ прежний: кто включал Showy, получит эту.
-        { id: 'showy', key: 'bs_src_showy', name: 'Showy без регистрации', url: 'http://smotret24.ru/online.js', alt: ['http://smotret24.com/online.js'],
-          comp: ['smotret24', 'smotret24_ru', 'smotret24_com'], on: true, note: 'Без входа, до 1080p · есть реклама', match: hasCls('smotret24--button'), ready: '.online-prestige.selector' },
-        // MODS's: бесплатно Lumex (1080p) и Filmix (720p), остальное — платная подписка у самого плагина
-        { id: 'modss', key: 'bs_src_modss', name: "MODS's", url: 'http://lampa.stream/modss', alt: ['http://modss.tv'], comp: ['modss', 'mods'], https: true,
-          note: 'Бесплатно Lumex и Filmix, остальное — платно', match: function (b) { return /mods/i.test(sub(b)) || b.hasClass('view--modss') || b.hasClass('modss--button'); } },
-        // Открытые серверы Lampac (владелец, 2026-12-05): без входа, много балансеров (Collaps, Zetflix, HDVB, Kinobase,
-        // Vibix, Filmix…). Выключены: сервер частный — может пропасть, а его online.js шлёт серверу почту CUB и номер
-        // устройства и выполняет код сервера (RCH). Только https: адрес сервера зашит в скрипт. Серию сами не включают.
-        { id: 'lampac_akter', key: 'bs_src_lampac_akter', name: 'Lampac (akter-black)', url: 'https://lam.akter-black.com/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
-          note: 'Без входа · много балансеров · сервер частный', match: lampacBtn('lampac_akter'), ready: '.online-prestige.selector' },
+          comp: ['lordfilm'], on: true, note: 'Без входа и рекламы', match: hasCls('view--lordfilm'), ready: '.lordfilm-item.selector', item: '.lordfilm-item.selector' },
         { id: 'lampac_maxvol', key: 'bs_src_lampac_maxvol', name: 'Lampac (maxvol)', url: 'https://lam.maxvol.pro/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
-          note: 'Без входа · много балансеров · сервер частный, отвечает медленно', match: lampacBtn('lampac_maxvol'), ready: '.online-prestige.selector' },
+          note: 'Без входа · много балансеров · сервер частный, отвечает медленно', match: lampacBtn('lampac_maxvol'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: LAMPAC_BAL, skip: LAMPAC_SKIP },
         // arkmv («Онлайн Stream», http://arkmv.ru/vod) убран в 2.3.78: адрес плагина отвечает 404, каталоги пишут «не работает»
     ];
     var SKAZ_COMP = ['lampacskaz'];
@@ -571,6 +586,8 @@ var BSSources = (function () {
      * «выберите вручную». */
     function fallback(why) {
         if (!veil) return false;
+        // об этом же отказе мы уже узнали сами (плеер закрылся) и уже идём дальше
+        if (lastFail.at && Date.now() - lastFail.at < 2500) return lastFail.ok;
         var id = activeMovieId(), comp = '';
         if (!id) return false;
         try { if (Lampa.Player.opened()) return false; } catch (e) {}   // пока закрывали, включили другое видео — не мешаем
@@ -580,6 +597,7 @@ var BSSources = (function () {
         if (!search || search.id != id || Date.now() > search.until) startSearch(id, who);
         search.until = Date.now() + SEARCH_LIFE;
         search.fallback = true;
+        if (run && run.comp === comp) return runFail(why || 'noanswer');   // сначала другой балансер этого плагина
         return giveUp(comp, why || 'noanswer');
     }
     /* ---------- заставка «Подбираю, где посмотреть» ----------
@@ -739,6 +757,8 @@ var BSSources = (function () {
     function veilOff() {
         var v = veil;
         veil = null;
+        if (v && v.errWait) { clearTimeout(v.errWait); v.errWait = 0; }
+        runStop();
         if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; }
         if (!v) return;
         clearTimeout(v.all); clearTimeout(v.step); clearTimeout(v.ext); clearInterval(v.tick);
@@ -777,8 +797,17 @@ var BSSources = (function () {
         var wait = stepWait();
         var finishOther = function () {
             if (!veil || veil.playing) return;
+            // владелец 2026-12-05: «он автоматом должен» — список есть: сами жмём первый вариант (нужную серию), см. autoTry
+            if (autoTry()) return;
             var name = '', comp = '';
             try { comp = Lampa.Activity.active().component; } catch (e) {}
+            // фильм: известный источник за срок шага не показал ни одного варианта — не оставляем человека на пустом
+            // экране «выберите, что включить», а ищем дальше
+            if (!veil.stream && search && autoOn() && !playerOpen()) {
+                var srcE = byId(compOwner(comp)), shownE = 0;
+                try { if (srcE && srcE.item) shownE = $(Lampa.Activity.active().activity.render()).find(srcE.item).length; } catch (e) {}
+                if (srcE && srcE.item && AUTOPLAY.indexOf(srcE.id) < 0 && !shownE && giveUp(comp, 'noanswer')) return;
+            }
             // серию выбрал «Стрим»: источник её сам не включил (не Lampac или серии нет) — следующий источник, не его список
             if (veil.stream) {
                 /* Источник выбрал сам человек (владелец 2026-12-05, проверка: выбрал Online Mod, Lordfilm или Showy —
@@ -796,8 +825,15 @@ var BSSources = (function () {
                     veilOff();
                     return notyOut(say);
                 }
-                if (!giveUp(comp, 'manual')) streamFail('Не получилось включить серию сразу — выберите серию или источник');
+                // списка у источника нет вовсе (не ответил) — это не «ждёт выбора серии»: потом в его пустой экран не возвращаемся
+                if (!giveUp(comp, src && src.ready && shown === 0 ? 'noanswer' : 'manual')) streamFail('Не получилось включить серию сразу — выберите серию или источник');
                 return;
+            }
+            // Z01/Skaz за свой срок ничего не включили (список есть, плеера нет) — не оставляем человека в их списке, пока
+            // есть другие источники; источник выбрал сам человек — остаёмся
+            if (search && autoOn() && !playerOpen()) {
+                var ownA = compOwner(comp);
+                if (ownA && AUTOPLAY.indexOf(ownA) >= 0 && !(search.chosen && sameSource(search.chosen, ownA))) { search.fallback = true; if (giveUp(comp, 'nolink')) return; }
             }
             try { name = labelOf(compOwner(comp) || (search && search.current) || ''); } catch (e) {}
             search = null;                                       // дальше сами не переключаем: заставки нет — всё было бы на виду
@@ -889,12 +925,25 @@ var BSSources = (function () {
         if (!veil) return;
         if (type === 'start') {
             veil.playing = true; veil.firstAt = 0; clearTimeout(veil.step);
+            if (run) { clearTimeout(run.timer); clearInterval(run.poll); run.started = Date.now(); }
             var v = veil;
             // внешний плеер Android: видео в другом приложении, времени Lampa не получит — заставку просто убираем
             clearTimeout(v.ext);
             v.ext = setTimeout(function () { try { if (veil === v && v.playing && !v.firstAt && Lampa.Platform.is('android')) veilOff(); } catch (e) {} }, 6000);
         }
-        else if (type === 'destroy') { veil.playing = false; veil.firstAt = 0; veilStep(); }   // не пошло — сторож закрыл, ищем дальше
+        else if (type === 'destroy') {
+            veil.playing = false; veil.firstAt = 0;
+            // вариант включили мы, а видео не пошло (сторож закрыл плеер): тот же пункт второй раз не жмём — следующий
+            // балансер этого плагина или следующий источник (сторож попросит о том же через fallback — см. lastFail)
+            if (run && run.started) {
+                var r0 = run, v0 = veil;
+                run.started = 0; clearTimeout(veil.step);
+                if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; }
+                setTimeout(function () { if (run === r0 && veil === v0 && !v0.playing && !playerOpen()) runFail('noanswer'); }, 700);
+                return;
+            }
+            veilStep();                                          // не пошло — сторож закрыл, ищем дальше
+        }
     }
     /** Видео идёт под заставкой: длина известна — судим (played); не известна 8 с хода — снимаем заставку без суда. */
     function onTime(e) {
@@ -905,6 +954,232 @@ var BSSources = (function () {
         if (!(t > 0.5)) return;
         if (!veil.firstAt) veil.firstAt = Date.now();
         if ((d > 0 && isFinite(d)) || Date.now() - veil.firstAt > 8000) played(d > 0 && isFinite(d) ? d : -1);
+    }
+
+    /* ---------- сам включает первый рабочий вариант ----------
+     * Владелец 2026-12-05: «Зачем мне настройки заходить… Он автоматом должен. Если там есть источник, работает,
+     * показывать… нажимаешь — не может извлечь файл. Ошибка». Сквозная проверка (48 названий, каждый источник до самого
+     * видео): источник показывает список, а пункт не включается — «Не удалось извлечь ссылку», ссылка 4xx/5xx, пустой
+     * плейлист; соседний балансер того же плагина при этом играет. Раньше Online Mod, Showy, Lordfilm и серверы Lampac
+     * под заставкой только показывали список («выберите, что включить») — на ошибку человек натыкался сам.
+     * Теперь под заставкой «Подбираю, где посмотреть» эти плагины ведём сами, как человек с пультом:
+     *   список → (сериал: сезон через фильтр плагина) → ОК на первом варианте / нужной серии → ждём плеер LINK_WAIT;
+     *   плагин ответил ошибкой (bsfix.js передаёт текст уведомления — linkError), ссылка не пришла, поток мёртвый или не
+     *   пошёл (сторож плеера, bsprobe.js) → следующий балансер этого плагина (его меню «Источник», порядок — по итогам
+     *   проверки: s.bal), не больше BAL_MAX; кончились → следующий источник (giveUp). Общий срок прежний — VEIL_MAX.
+     * Меню плагина не показываем: Lampa.Filter по ОК на кнопке зовёт Lampa.Select.show(пункты) — на время вызова
+     * подменяем show и зовём обработчики пунктов сами (menus). Автосмена выключена (bs_auto_source) — всё как раньше. */
+    var AUTO_ERR_WAIT = 4000, LINK_WAIT = 12000, BAL_MAX = 3, CLICK_MAX = 3, HOLD_MS = 1200, LINK_ERR = /не удалось|недоступ|не найден|нет ссылки|ошибка|сбой|error|failed/i;
+    var run = null;       // {comp, id, clicks, bal, tried: {балансер: 1}, timer, poll, sig, at, started, season, hold}
+    var lastFail = { at: 0, ok: false };
+    function runStop() { if (run) { clearTimeout(run.timer); clearInterval(run.poll); } run = null; }
+    function autoOn() { return lsGet('bs_auto_source') !== 'false'; }
+    function playerOpen() { try { return !!Lampa.Player.opened(); } catch (e) { return false; } }
+    function screenNow() { try { var a = Lampa.Activity.active(); return { comp: a.component, root: $(a.activity.render()) }; } catch (e) { return null; } }
+    /** Серия, которую выбрал «Стрим» для карточки под заставкой: {s, e} или null. */
+    function wantEp() {
+        try { var w = window.BSStream._state.ep; if (veil && w && w.id == veil.card.id && w.s > 0 && w.e > 0) return { s: w.s | 0, e: w.e | 0 }; } catch (e) {}
+        return null;
+    }
+    function num(t) { var m = /\d+/.exec(String(t === undefined || t === null ? '' : t)); return m ? parseInt(m[0], 10) : 0; }
+    function textOf(el) { try { var t = el.text(); return typeof t === 'string' ? t.replace(/\s+/g, ' ').replace(/^ | $/g, '') : ''; } catch (e) { return ''; } }
+    /** Номер серии пункта списка: у Lampac — свой значок номера, у остальных — «Серия 5», «5 серия», «05 …» в тексте. */
+    function epOf(el) {
+        var n = 0;
+        try { var b = el.find('.online-prestige__episode-number'); if (b && b.length) n = num(textOf(b)); } catch (e) {}
+        if (n) return n;
+        var t = textOf(el), m = /(?:серия|эпизод|episode)\s*(\d+)|(\d+)\s*(?:серия|эпизод|episode)/i.exec(t) || /^(\d+)(?!\d|\s*сезон)/.exec(t);
+        return m ? parseInt(m[1] || m[2], 10) : 0;
+    }
+    /** Номер сезона в тексте пункта («S3 / Серия 12», «(3 сезон) - 12 серия») или 0. */
+    function seasonOf(el) {
+        var m = /(?:^|[^a-zа-я0-9])s(\d+)(?![0-9a-zа-я])|(\d+)\s*сезон|сезон\s*(\d+)/i.exec(textOf(el));
+        return m ? parseInt(m[1] || m[2] || m[3], 10) : 0;
+    }
+    function menus(fn) {
+        var S = Lampa.Select, orig = S && S.show, calls = [];
+        if (typeof orig !== 'function') return null;
+        S.show = function (p) { calls.push(p); };
+        try { return fn(calls); } catch (e) { log('меню плагина', e.message); return null; }
+        finally { S.show = orig; try { Lampa.Controller.toggle('content'); } catch (e) {} }
+    }
+    /** Открыть сезон s фильтром плагина. 'ok' — переключили (список перерисуется), 'same' — уже он, 'miss' — такого
+     *  сезона в источнике нет, 'none' — фильтра сезонов нет. */
+    function pickSeason(root, s) {
+        var btn = root.find('.filter--filter');
+        if (!btn || !btn.length || typeof btn.eq !== 'function') return 'none';
+        return menus(function (calls) {
+            btn.eq(0).trigger('hover:enter');
+            var p = calls[0], g = null, it = null, i;
+            if (!p || !p.items || typeof p.onSelect !== 'function') return 'none';
+            for (i = 0; i < p.items.length && !g; i++) {
+                var x = p.items[i];
+                if (x && x.items && x.items.length && /сезон|season/i.test(String(x.title || '') + ' ' + String(x.stype || ''))) g = x;
+            }
+            if (!g) return 'none';
+            for (i = 0; i < g.items.length && !it; i++) if (num(g.items[i] && g.items[i].title) === s) it = g.items[i];
+            if (!it) return 'miss';
+            if (it.selected) return 'same';
+            calls.length = 0;
+            p.onSelect(g);
+            var p2 = calls[0];
+            if (!p2 || !p2.items || typeof p2.onSelect !== 'function') return 'none';
+            for (i = 0, it = null; i < p2.items.length && !it; i++) if (num(p2.items[i] && p2.items[i].title) === s) it = p2.items[i];
+            if (!it) return 'miss';
+            p2.onSelect(it);
+            return 'ok';
+        }) || 'none';
+    }
+    function balClean(x) { return String(x || '').replace(/<[^>]+>/g, '').toLowerCase().replace(/[^a-zа-я0-9. ()_-]/g, '').replace(/^\s+|\s+$/g, ''); }
+    function balName(it) { return balClean(it && (it.source || it.balanser || it.title)); }
+    /** Место балансера в списке имён list: по ключу плагина или по подписи в меню. -1 — нет. */
+    function balAt(list, it) { var a = list.indexOf(balName(it)); return a >= 0 ? a : list.indexOf(balClean(it && it.title)); }
+    /** Следующий балансер плагина через его меню «Источник»: сначала проверенные (src.bal), потом остальные, как стоят в
+     *  меню, последними — те, что в проверке ничего не включили (src.skip). onlyBad — менять, только если сейчас выбран
+     *  балансер из src.skip (первый шаг: не тратим срок на заведомо нерабочий). */
+    function nextBalancer(root, src, onlyBad) {
+        if (!run || run.bal >= BAL_MAX) return false;
+        var btn = root.find('.filter--sort');
+        if (!btn || !btn.length || typeof btn.eq !== 'function') return false;
+        return !!menus(function (calls) {
+            btn.eq(0).trigger('hover:enter');
+            var p = calls[0], list = [], pref = src.bal || [], skip = src.skip || [], i, bad = false;
+            if (!p || !p.items || typeof p.onSelect !== 'function') return false;
+            for (i = 0; i < p.items.length; i++) {
+                var it = p.items[i], name = balName(it);
+                if (!name) continue;
+                if (it.selected) { run.tried[name] = 1; bad = balAt(skip, it) >= 0; continue; }
+                if (it.ghost || run.tried[name]) continue;
+                var at = balAt(pref, it);
+                list.push({ it: it, name: name, at: balAt(skip, it) >= 0 ? 5000 + i : at < 0 ? 1000 + i : at });
+            }
+            if (!list.length) return false;
+            list.sort(function (a, b) { return a.at - b.at; });
+            if (onlyBad && (!bad || list[0].at >= 5000)) return false;
+            run.tried[list[0].name] = 1; run.bal++; run.clicks = 0; run.season = false; run.hold = Date.now() + HOLD_MS;
+            log('поиск: балансер', list[0].name);
+            p.onSelect(list[0].it);
+            return true;
+        });
+    }
+    /** Список источника на экране: сами жмём первый вариант (фильм) или нужную серию. true — шаг поиска продолжается
+     *  (ждём ссылку, новый список или следующий балансер); false — сами не можем, дальше как раньше. */
+    function autoTry() {
+        if (!veil || veil.playing || !search || !autoOn() || playerOpen()) return false;
+        var sc = screenNow(), who = sc ? compOwner(sc.comp) : '', src = byId(who);
+        if (!src || !src.item || AUTOPLAY.indexOf(src.id) >= 0) return false;
+        var els = null;
+        try { els = sc.root.find(src.item); } catch (e) {}
+        if (!els || typeof els.eq !== 'function') return false;
+        if (!run || run.comp !== sc.comp || run.id !== veil.card.id) { runStop(); run = { comp: sc.comp, id: veil.card.id, clicks: 0, bal: 0, tried: {} }; }
+        // только что сменили балансер или сезон — на экране ещё мог остаться прежний список: ждём новый
+        if (run.hold && Date.now() < run.hold) { run.hold = 0; veilStep(); return true; }
+        // выбранный в плагине балансер в проверке не включил ничего (у серверов Lampac — первый в их списке) — сразу лучший
+        if (!run.checked) { run.checked = true; if (nextBalancer(sc.root, src, true)) { veilStep(); return true; } }
+        // за срок шага балансер не показал ни одного варианта (не отвечает) — следующий балансер, а не следующий источник
+        if (!els.length) {
+            if (src.bal && nextBalancer(sc.root, src)) { veilSay('В «' + src.name + '» пробую другой вариант'); veilStep(); return true; }
+            return false;
+        }
+        var w = wantEp(), idx = 0, i;
+        if (isTv(veil.card) && !w) return false;                 // серию выбирает человек
+        if (w) {
+            if (!run.season) {
+                var ps = pickSeason(sc.root, w.s);
+                run.season = ps;
+                if (ps === 'ok') { run.hold = Date.now() + HOLD_MS; veilStep(); return true; }
+                if (ps === 'miss') return runFail('noepisode');
+            }
+            idx = -1;
+            for (i = 0; i < els.length && idx < 0; i++) {
+                var el = els.eq(i), sn = seasonOf(el);
+                // фильтра сезонов нет, а нужен не первый сезон — берём только пункт, где сезон назван (иначе включили бы
+                // серию с тем же номером из чужого сезона)
+                if (epOf(el) === w.e && (sn ? sn === w.s : run.season !== 'none' || w.s === 1)) idx = i;
+            }
+            if (idx < 0) return runFail('noepisode');
+        }
+        if (run.clicks >= CLICK_MAX) return runFail('nolink');
+        run.clicks++;
+        run.sig = els.length + '|' + textOf(els.eq(0));
+        run.at = Date.now();
+        log('поиск: сам включаю', labelOf(who) + ' — ' + textOf(els.eq(idx)).slice(0, 60));
+        veilSay('Включаю из «' + labelOf(who) + '»…');
+        clearTimeout(veil.step);
+        linkWait();
+        els.eq(idx).trigger('hover:enter');
+        return true;
+    }
+    /** После нашего ОК: ждём плеер LINK_WAIT; пункт оказался «папкой» (результат поиска, выбор перевода) и плагин
+     *  нарисовал другой список — жмём в нём. */
+    function linkWait() {
+        var r = run, v = veil, stable = 0;
+        clearTimeout(r.timer); clearInterval(r.poll);
+        r.timer = setTimeout(function () {
+            if (run !== r || veil !== v || v.playing || playerOpen()) return;
+            log('поиск: ссылка не пришла за ' + LINK_WAIT / 1000 + ' с');
+            runFail('nolink');
+        }, LINK_WAIT);
+        r.poll = setInterval(function () {
+            if (run !== r || veil !== v || v.playing || playerOpen()) { clearInterval(r.poll); return; }
+            var sc = screenNow(), src = sc && byId(compOwner(sc.comp)), els = null, loading = 0;
+            if (!sc || sc.comp !== r.comp || !src) return;
+            try { els = sc.root.find(src.item); loading = $('.loading-layer').length; } catch (e) {}
+            if (!els || !els.length || loading || typeof els.eq !== 'function') { stable = 0; return; }
+            stable = els.length + '|' + textOf(els.eq(0)) !== r.sig ? stable + 1 : 0;
+            if (stable >= 2) { clearInterval(r.poll); clearTimeout(r.timer); if (!autoTry()) runFail('nolink'); }
+        }, 400);
+    }
+    /** Вариант не включился (why: 'nolink' — ссылки нет или плагин ответил ошибкой, 'noanswer' — поток не пошёл, 'fake',
+     *  'noepisode'): следующий балансер этого плагина, кончились — следующий источник. true — поиск идёт дальше. */
+    function runFail(why) {
+        var r = run, sc = screenNow(), ok = false;
+        if (!r || !veil || !sc) return false;
+        clearTimeout(r.timer); clearInterval(r.poll);
+        r.at = 0;
+        try { if (window.BSFix && BSFix.stopLoading) BSFix.stopLoading(); } catch (e) {}
+        var src = byId(compOwner(sc.comp));
+        // источник человек выбрал сам, а серии в нём нет — остаёмся в его списке (finishOther скажет, что выбрать)
+        if (why === 'noepisode' && search && search.chosen && src && sameSource(search.chosen, src.id)) { runStop(); return false; }
+        if (search && why !== 'noepisode') search.fallback = true;   // фильм в источнике есть — он не включился
+        if (sc.comp === r.comp && src && nextBalancer(sc.root, src)) {
+            veilSay('В «' + src.name + '» не открылось — пробую другой вариант');
+            veilStep();
+            ok = true;
+        } else {
+            runStop();
+            ok = giveUp(sc.comp, why);
+        }
+        lastFail = { at: Date.now(), ok: ok };
+        return ok;
+    }
+    /** Зовёт bsfix.js: плагин показал уведомление t. Под заставкой, после нашего ОК и до плеера ошибка («Не удалось
+     *  извлечь ссылку», «Файл недоступен», «Источник не найден») — это отказ варианта: не ждём LINK_WAIT. */
+    function linkError(t) {
+        if (!veil || veil.playing || playerOpen()) return false;
+        if (!LINK_ERR.test(String(t === undefined || t === null ? '' : t))) return false;
+        /* Z01 и Skaz вариант выбирают сами. Проверка «Смотреть» 2026-12-05 («Унесённые призраками»): Z01 сказал «Не удалось
+         * извлечь ссылку» и молчал до конца срока — человек оставался в его списке. Даём ему AUTO_ERR_WAIT на свою смену
+         * балансера; плеера так и нет — следующий источник. */
+        if (!run) {
+            var sc0 = screenNow(), own0 = sc0 ? compOwner(sc0.comp) : '', v0 = veil, s0 = search;
+            if (!own0 || AUTOPLAY.indexOf(own0) < 0 || !search || !autoOn() || veil.errWait) return false;
+            log('поиск: источник ответил ошибкой', String(t).replace(/<[^>]*>/g, ' ').slice(0, 80));
+            veil.errWait = setTimeout(function () {
+                if (veil !== v0) return;
+                v0.errWait = 0;
+                var sc1 = screenNow();
+                if (search !== s0 || v0.playing || playerOpen() || !sc1 || sc1.comp !== sc0.comp) return;
+                search.fallback = true;
+                giveUp(sc1.comp, 'nolink');
+            }, AUTO_ERR_WAIT);
+            return true;
+        }
+        if (!run.at || Date.now() - run.at > LINK_WAIT + 3000) return false;
+        log('поиск: источник ответил ошибкой', String(t).replace(/<[^>]*>/g, ' ').slice(0, 80));
+        var r = run;
+        setTimeout(function () { if (run === r && veil && !veil.playing && !playerOpen()) runFail('nolink'); }, 0);
+        return true;
     }
 
     /* ---------- тёзка: другой фильм или сериал с тем же названием и годом ----------
@@ -1081,7 +1356,10 @@ var BSSources = (function () {
         first = first || mainId();
         search = movieId ? { id: movieId, tried: [first], current: first, until: Date.now() + SEARCH_LIFE } : null;
     }
-    /** Экран источника comp сдался (why: 'empty' | 'denied' | 'noanswer'). true — идём к следующему источнику. */
+    var WHY = { empty: 'нет', denied: 'нет доступа', noconnect: 'нет связи', fake: 'другое видео', noepisode: 'нет серии', manual: 'сам не включает', noanswer: 'не отвечает', nolink: 'видео не открылось' };
+    /** «. Пробовал: Z01 — нет; Online Mod — видео не открылось» — для последнего сообщения поиска. */
+    function triedSay(s) { var l = (s && s.log) || []; return l.length ? '. Пробовал: ' + l.slice(-6).join('; ') : ''; }
+    /** Экран источника comp сдался (why: 'empty' | 'denied' | 'noanswer' | 'nolink' …). true — идём к следующему источнику. */
     function giveUp(comp, why) {
         // «нет доступа» помним и без поиска «Смотреть» (источник открыли сами) — в следующий раз он последний
         var mainWas = mainId(), fresh = !!search && Date.now() <= search.until && search.id == activeMovieId();
@@ -1099,9 +1377,10 @@ var BSSources = (function () {
         var skazOff = why === 'denied' && sameSource(who, mainWas);   // главный без доступа — дальше главным бесплатный
         if (why === 'denied') markDenied(who);                     // кнопка без экрана (search.current)
         noty(skazOff ? (who === 'skaz' ? 'Skaz — по подписке, её нет' : 'В «' + cur + '» нет доступа') + '. Включаю бесплатный источник' :
-            (why === 'noconnect' ? 'С «' + cur + '» нет связи' : closed ? 'В «' + cur + '» нет доступа' : why === 'fake' ? 'В «' + cur + '» под этим названием другое видео' : why === 'noepisode' ? 'В «' + cur + '» этой серии нет' : why === 'manual' ? '«' + cur + '» не включает серию сам' : why === 'noanswer' ? '«' + cur + '» не отвечает' : 'В «' + cur + '» нет') +
+            (why === 'noconnect' ? 'С «' + cur + '» нет связи' : closed ? 'В «' + cur + '» нет доступа' : why === 'fake' ? 'В «' + cur + '» под этим названием другое видео' : why === 'noepisode' ? 'В «' + cur + '» этой серии нет' : why === 'manual' ? '«' + cur + '» не включает серию сам' : why === 'noanswer' ? '«' + cur + '» не отвечает' : why === 'nolink' ? 'В «' + cur + '» видео не открылось' : 'В «' + cur + '» нет') +
             ' — ищу в других источниках');
         log('поиск: ' + who + ' сдался', why);
+        (search.log = search.log || []).push(cur + ' — ' + (WHY[why] || 'нет'));
         try { Lampa.Activity.backward(); } catch (e) {}
         var tries = 0;
         (function press() {
@@ -1128,7 +1407,8 @@ var BSSources = (function () {
                     search = null;
                     veilOff();
                     // видео не пошло нигде (fallback) — фильм есть, просто не играет: выбрать вручную
-                    return notyOut(fb ? 'Рабочий источник не найден — выберите вручную' : 'Фильма нет ни в одном источнике — попробуйте позже или другой фильм');
+                    // одно честное сообщение: что пробовали и чем кончилось (владелец 2026-12-05)
+                    return notyOut((fb ? 'Рабочий источник не найден — выберите вручную' : 'Фильма нет ни в одном источнике — попробуйте позже или другой фильм') + triedSay(s));
                 }
                 veilStep(list[0].key);
                 s.tried.push(list[0].key);
@@ -1198,6 +1478,6 @@ var BSSources = (function () {
     return { start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, episodeMiss: episodeMiss, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
+        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, episodeMiss: episodeMiss, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();

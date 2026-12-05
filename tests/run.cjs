@@ -2433,16 +2433,16 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('подключение: Клубничку сами не грузим — решает переключатель Skaz', !r.loaded.some(u => /sisi\.js/.test(u)));
     r = mk({});
     r.S._loadAll();
-    t('подключение: по умолчанию — бесплатные Z01, Online Mod, Lordfilm и Showy без регистрации, сначала по https', r.loaded.join() === 'https://z01.online/live,https://nb557.github.io/plugins/online_mod.js,https://cdn.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js,http://smotret24.ru/online.js');
+    t('подключение: по умолчанию — все бесплатные: Z01, Online Mod, Showy без регистрации, сервер Lampac и Lordfilm, сначала по https', r.loaded.join() === 'https://z01.online/live,https://nb557.github.io/plugins/online_mod.js,http://smotret24.ru/online.js,https://lam.akter-black.com/online.js,https://cdn.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js');
     r = mk({}, null, true);
     r.S._loadAll();
-    t('подключение: https не открылся — тот же плагин по http (запасной адрес)', r.loaded.join() === 'https://z01.online/live,http://z01.online/live,https://nb557.github.io/plugins/online_mod.js,http://nb557.github.io/plugins/online_mod.js,https://cdn.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js,https://fastly.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js,https://gcore.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js,http://smotret24.ru/online.js');
+    t('подключение: https не открылся — тот же плагин по http (запасной адрес)', r.loaded.join() === 'https://z01.online/live,http://z01.online/live,https://nb557.github.io/plugins/online_mod.js,http://nb557.github.io/plugins/online_mod.js,http://smotret24.ru/online.js,https://lam.akter-black.com/online.js,https://cdn.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js,https://fastly.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js,https://gcore.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js');
     r = mk({ bs_src_showy: 'true' }, null, true);
     r.S._loadAll();
     t('подключение: у кого https нет (Showy без регистрации) — сразу http, как раньше', r.loaded.indexOf('http://smotret24.ru/online.js') >= 0 && !r.loaded.some(u => /^https:\/\/smotret24/.test(u)));
     {   // зеркала: основной хост не открылся совсем — следующий адрес из alt (правило «у каждого адреса запасной»)
         const mk2 = (store, failHosts, https) => {
-            store = Object.assign({ bs_src_lordfilm: 'false', bs_src_showy: 'false' }, store);     // Lordfilm включён по умолчанию — здесь меряем другие
+            store = Object.assign({ bs_src_lordfilm: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, store);     // включены по умолчанию — здесь меряем другие
             const loaded = [], ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem() {} };
             const Lampa = { Storage: { get: (k, d) => d, set() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] },
                 Utils: { putScriptAsync: (urls, done, bad, ok) => { loaded.push(urls[0]); if (failHosts.some(h => urls[0].indexOf(h) >= 0)) bad(urls[0]); else ok(urls[0]); } } };
@@ -2471,7 +2471,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         l = mk2({ bs_src_z01: 'false' }, ['github.io'], true);
         t('зеркала: страница по https — http-адреса не пробуем', l.join() === 'https://nb557.github.io/plugins/online_mod.js,https://nb557.surge.sh/online_mod.js');
     }
-    r = mk({ bs_src_z01: 'true', bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'false' }, [{ url: 'http://z01.online/live' }]);
+    r = mk({ bs_src_z01: 'true', bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, [{ url: 'http://z01.online/live' }]);
     r.S._loadAll();
     t('подключение: плагин уже добавлен вручную — второй раз не грузим', r.loaded.length === 0);
     {   // сеть пропала на минуту: плагин не открылся ни по одному адресу — повтор при следующем запросе, но не чаще раза в 60 с
@@ -2518,12 +2518,12 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     }
     // поиск по всем источникам: «Смотреть» начинает с главного, сдавшийся источник — следующий включённый
     let s1 = mk({});
-    t('поиск: порядок по умолчанию — Skaz, Z01, Online Mod, Lordfilm, Showy без регистрации', s1.S.order().join() === 'skaz,z01,online_mod,lordfilm,showy');
-    t('поиск: главный Z01 — с него, потом Skaz', mk({ bs_src_main: 'z01' }).S.order().join() === 'z01,skaz,online_mod,lordfilm,showy');
+    t('поиск: порядок по умолчанию — по итогам сквозной проверки: Skaz, Z01, Online Mod, Showy без регистрации, сервер Lampac, Lordfilm', s1.S.order().join() === 'skaz,z01,online_mod,showy,lampac_akter,lordfilm');
+    t('поиск: главный Z01 — с него, потом Skaz', mk({ bs_src_main: 'z01' }).S.order().join() === 'z01,skaz,online_mod,showy,lampac_akter,lordfilm');
     t('поиск: без «Смотреть» — сдавшийся источник ничего не переключает', s1.S.giveUp('lampacskaz', 'denied') === false);
     // владелец, 2026-12-01: без входа в Skaz «Смотреть» по умолчанию не через Skaz
     const anon = mk({ account_email: '' });
-    t('без входа в Skaz: главный — Z01, Skaz в поиске последним', anon.S.mainId() === 'z01' && anon.S.order().join() === 'z01,online_mod,lordfilm,showy,skaz' && !anon.S._skazUser());
+    t('без входа в Skaz: главный — Z01, Skaz в поиске последним', anon.S.mainId() === 'z01' && anon.S.order().join() === 'z01,online_mod,showy,lampac_akter,lordfilm,skaz' && !anon.S._skazUser());
     t('без входа в Skaz: «Смотреть» берёт кнопку Z01, не Skaz', anon.S.pick([skaz, z01], false) === z01);
     t('вошёл в Skaz (account_email, как SkazUI.loggedIn) — Skaz главный', mk({}).S.mainId() === 'skaz');
     t('активировал устройство Skaz (skaz_account_key) — Skaz главный', mk({ account_email: '', skaz_account_key: 'k1' }).S.mainId() === 'skaz');
@@ -2536,7 +2536,8 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('без входа: выбор человека важнее — выбрал Skaz, значит Skaz', mk({ account_email: '', bs_src_main: 'skaz' }).S.mainId() === 'skaz');
     t('вошёл в Skaz, но выбрал Lordfilm — Lordfilm', mk({ bs_src_main: 'lordfilm' }).S.mainId() === 'lordfilm');
 }
-/* ---- bssources.js: серверы Lampac (akter-black, maxvol) — новые источники, выключены; Skaz, Z01 и свой Lampac не задеты ---- */
+/* ---- bssources.js: серверы Lampac (akter-black, maxvol); Skaz, Z01 и свой Lampac не задеты. С 2026-12-05 (владелец: «не надо их
+ * отключать… он автоматом должен») akter-black включён по умолчанию; maxvol в сквозной проверке не показал ничего — выключен ---- */
 {
     // opt: plugins — «Расширения» человека; flag — window.lampac_plugin уже стоит (чужой Lampac загрузился раньше нас)
     const mk = (store, opt) => {
@@ -2565,12 +2566,15 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
 
     let r = mk({});
     const L = r.S.list, ids = L.map(s => s.id), ak = L.filter(s => s.id === 'lampac_akter')[0], mx = L.filter(s => s.id === 'lampac_maxvol')[0];
-    t('Lampac: два сервера в списке — после остальных, выключены, адреса https', !!ak && !!mx && ids.slice(-2).join() === 'lampac_akter,lampac_maxvol' &&
-        !ak.on && !mx.on && ak.url === AK && mx.url === MX && ak.key === 'bs_src_lampac_akter' && mx.key === 'bs_src_lampac_maxvol');
-    t('Lampac: правило 22 — порядок бесплатных прежний (Z01, Online Mod, VOD, Lordfilm, Showy, MODS)', ids.slice(0, 6).join() === 'z01,online_mod,vod_llpp,lordfilm,showy,modss' &&
-        r.S.order().join() === 'skaz,z01,online_mod,lordfilm,showy');
+    t('Lampac: два сервера в списке, адреса https; akter-black включён по умолчанию, maxvol (в проверке не показал ничего) — нет', !!ak && !!mx && ids.indexOf('lampac_akter') < ids.indexOf('lampac_maxvol') &&
+        ak.on === true && !mx.on && ak.url === AK && mx.url === MX && ak.key === 'bs_src_lampac_akter' && mx.key === 'bs_src_lampac_maxvol');
+    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol' &&
+        r.S.order().join() === 'skaz,z01,online_mod,showy,lampac_akter,lordfilm');
     r.S._loadAll();
-    t('Lampac: по умолчанию не грузятся', !r.loaded.some(u => /lam\./.test(u)));
+    t('Lampac: по умолчанию грузится один сервер — akter-black', r.loaded.filter(u => /lam\./.test(u)).join() === AK);
+    r = mk({ bs_src_lampac_akter: 'false' });
+    r.S._loadAll();
+    t('Lampac: выключили в настройках — не грузится (выбор человека главнее)', !r.loaded.some(u => /lam\./.test(u)) && r.S.order().join() === 'skaz,z01,online_mod,showy,lordfilm');
     // без новых источников — всё как было: кнопка чужого Lampac не наша, Skaz и Z01 узнаются по-прежнему
     t('Lampac выключен: кнопки как раньше (Skaz, Z01, свой Lampac — «x:подпись»)', r.S.owner(skaz) === 'skaz' && r.S.owner(z01) === 'z01' && r.S.owner(lampac) === 'skaz' &&
         keys(r.S, [lampac, skaz, z01]) === 'skaz,z01,x:Lampac v1.7.1' && r.S.pick([lampac, skaz], false) === skaz);
@@ -2581,7 +2585,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('Lampac включён: грузится вместе с Z01 (у Z01 свой компонент lampac_z и свой флаг)', r.loaded.indexOf(AK) >= 0 && r.loaded.indexOf('https://z01.online/live') >= 0 && r.loaded.indexOf(MX) < 0);
     t('Lampac включён: его кнопка — по подписи «Lampac v…»; Skaz и Z01 — прежние', r.S.owner(lampac) === 'lampac_akter' && r.S.owner(skaz) === 'skaz' && r.S.owner(z01) === 'z01');
     t('Lampac включён: экран lampac — его; Z01 и Skaz — свои', r.S._compOwner('lampac') === 'lampac_akter' && r.S._compOwner('lampac_z') === 'z01' && r.S._compOwner('lampacskaz') === 'skaz');
-    t('Lampac включён: в поиске «Смотреть» — после остальных; главный у пользователя Skaz — Skaz, его кнопка', r.S.order().join() === 'skaz,z01,online_mod,lordfilm,showy,lampac_akter' &&
+    t('Lampac включён: в поиске «Смотреть» — после Z01, Online Mod и Showy; главный у пользователя Skaz — Skaz, его кнопка', r.S.order().join() === 'skaz,z01,online_mod,showy,lampac_akter,lordfilm' &&
         keys(r.S, [lampac, z01, skaz]) === 'skaz,z01,lampac_akter' && r.S.mainId() === 'skaz' && r.S.pick([lampac, z01, skaz], false) === skaz);
     t('Lampac включён: без входа в Skaz главный по-прежнему Z01', mk({ account_email: '', bs_src_lampac_akter: 'true' }).S.mainId() === 'z01');
     t('Lampac: имя для подсказок — своё, не «Skaz»', r.S.nameOf('lampac_akter') === 'Lampac (akter-black)' && r.S.nameOf('lampac_maxvol') === 'Lampac (maxvol)');
@@ -2601,7 +2605,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     r = mk(Object.assign({ bs_src_lampac_akter: 'true' }, off));
     r.S.start();
     const pm = r.params.filter(p => p.param.name === 'bs_src_lampac_maxvol')[0], pa = r.params.filter(p => p.param.name === 'bs_src_lampac_akter')[0];
-    t('Lampac: оба в настройках источников, выключены по умолчанию, с пометкой', !!pm && !!pa && pm.param['default'] === false && pa.param['default'] === false &&
+    t('Lampac: оба в настройках источников (akter-black включён, maxvol — нет), с пометкой', !!pm && !!pa && pm.param['default'] === false && pa.param['default'] === true &&
         /частный/.test(pa.field.description) && /частный/.test(pm.field.description) && r.params.filter(p => p.param.name === 'bs_src_main')[0].param.values.lampac_akter === 'Lampac (akter-black)');
     pm.onChange(true);
     t('Lampac: включили второй сервер — первый выключен; его код уже работает, второй — после перезапуска', r.store.bs_src_lampac_akter === 'false' && r.store.bs_src_lampac_maxvol === 'true' &&
@@ -2619,7 +2623,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         { url: 'http://ru.z01.online/online.js', status: 1 }, { url: 'http://skaz.tv/onlines.js', status: 1 }] });
     r.S._loadAll();
     t('Lampac: выключенный свой плагин, Showy, Z01 и плагин Skaz в «Расширениях» — не помеха', r.loaded.join() === AK && r.S.owner(lampac) === 'lampac_akter' && r.S.owner(skaz) === 'skaz');
-    r = mk(Object.assign({ bs_src_lampac_maxvol: 'true' }, off), { flag: true, plugins: [{ url: MX, status: 1 }] });
+    r = mk(Object.assign({ bs_src_lampac_maxvol: 'true', bs_src_lampac_akter: 'false' }, off), { flag: true, plugins: [{ url: MX, status: 1 }] });
     r.S._loadAll();
     t('Lampac: человек сам добавил этот же адрес — второй раз не грузим, кнопка — этого источника', r.loaded.length === 0 && r.S.owner(lampac) === 'lampac_maxvol' && r.S._compOwner('lampac') === 'lampac_maxvol');
     r = mk(Object.assign({ bs_src_lampac_akter: 'true' }, off), { flag: true });
@@ -2638,7 +2642,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('Lampac: сервер не ответил — кнопки и экрана у источника нет', r.loaded.join() === AK && r.S.owner(lampac) === 'skaz' && r.S._compOwner('lampac') === '');
 
     // третье зеркало Online Mod: GitHub Pages и surge.sh не открылись — jsDelivr (тот же файл автора)
-    r = mk({ bs_src_z01: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'false' }, { fail: ['github.io', 'surge.sh'] });
+    r = mk({ bs_src_z01: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, { fail: ['github.io', 'surge.sh'] });
     r.S._loadAll();
     t('Online Mod: третье зеркало — после surge.sh, по https, отдаётся как скрипт', r.loaded.length === 5 && /^https:\/\/nb557\.surge\.sh\//.test(r.loaded[2]) && /^http:\/\/nb557\.surge\.sh\//.test(r.loaded[3]) &&
         r.loaded[4] === 'https://cdn.jsdelivr.net/gh/nb557/plugins@main/online_mod.js' && !r.loaded.some(u => /raw\.githubusercontent/.test(u)));
@@ -3091,7 +3095,16 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     om.empty();
     t('Online Mod: в балансере пусто — сам пробует первый из частых (collaps)', calls.join() === 'zetflix,collaps');
     om.empty();
-    t('Online Mod: недоступный в сборке (filmix) пропускает — дальше kodik', calls.slice(-2).join() === 'filmix,kodik');
+    t('Online Mod: недоступный в сборке (filmix) пропускает — дальше следующий по итогам проверки (cdnvideohub)', calls.slice(-2).join() === 'filmix,cdnvideohub');
+    {   // под заставкой «Подбираю» — только рабочие по проверке (первые четыре), потом следующий источник
+        const F2 = fixCtx(), c2 = [], g2 = [];
+        const om2 = { changeBalanser(n) { c2.push(n); }, empty() {} };
+        F2.ctx.window.BSSources = { giveUp: (c, w) => g2.push(w), here: () => true };
+        F2.M._patch(om2); F2.env.screen = om2;
+        om2.changeBalanser('cdnvideohub');
+        for (let i = 0; i < 8; i++) om2.empty();
+        t('Online Mod под заставкой: пробуем только рабочие по проверке (collaps, filmix, collaps-dash), не весь список — и дальше следующий источник', c2.join() === 'cdnvideohub,collaps,filmix,collaps-dash' && g2.join() === 'empty');
+    }
     for (let i = 0; i < 30; i++) om.empty();
     t('Online Mod: пусто во всех балансерах — следующий источник', gave.join() === 'empty' && new Set(calls).size === calls.length);
     const lam = { setDefaultQuality() {}, changeBalanser() { throw new Error('не должен'); }, empty() {} };
@@ -11150,6 +11163,265 @@ async function serviceTests() {
         }
     }
 }
+/* ==== playaudit:begin ==== */
+/* ---- «Смотреть» кончается только на том, что играет (владелец 2026-12-05: «нажимаешь — не может извлечь файл. Ошибка… он
+ * автоматом должен»). Сквозная проверка 48 названий: источник показывает список, а пункт не включается; соседний балансер
+ * того же плагина играет. Под заставкой сами жмём вариант, ошибку плагина и мёртвую ссылку считаем отказом и идём дальше. ---- */
+{
+    const mkClockA = () => {
+        let now = 1000, timers = [], tid = 0;
+        const set = (fn, ms, rep) => { timers.push({ id: ++tid, at: now + (ms || 0), fn, rep: rep ? ms : 0 }); return tid; };
+        const drop = id => { timers = timers.filter(x => x.id !== id); };
+        return { set: (f, ms) => set(f, ms), clear: drop, every: (f, ms) => set(f, ms, true), stop: drop, now: () => now,
+            run(ms) { const end = now + ms; for (;;) { timers.sort((a, b) => a.at - b.at); const x = timers[0]; if (!x || x.at > end) break; now = x.at; if (x.rep) x.at += x.rep; else timers.shift(); x.fn(); } now = end; } };
+    };
+    /* Экран плагина: пункты списка (текст), меню «Источник» (балансеры) и «Фильтр» (сезоны) — как у Lampa.Filter: ОК на
+     * кнопке зовёт Lampa.Select.show({items, onSelect}); выбор балансера/сезона меняет список. */
+    const mk = (o) => {
+        o = o || {};
+        const clock = mkClockA();
+        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {}), notes = [], pressed = [], failed = [], clicked = [], shown = [], balPicked = [], seasonPicked = [];
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        // st.lists: компонент → {bal: имя текущего балансера, bals: {имя: [тексты пунктов]}, seasons: {номер: [тексты]}, season}
+        const st = { comp: 'full', player: false, loading: 0, lists: o.lists || {} };
+        const cur = () => st.lists[st.comp];
+        const items = () => { const L = cur(); if (!L) return []; if (L.seasons) return L.seasons[L.season] || []; return (L.bals && L.bals[L.bal]) || L.items || []; };
+        const elOf = (text, i) => ({ length: 1, text: () => text, find: () => ({ length: 0, text: () => '' }), trigger: () => { clicked.push(st.comp + ':' + (cur().bal || '') + ':' + text); if (o.onClick) o.onClick(text, i, api); } });
+        const itemSet = () => { const a = items(); return { length: a.length, eq: i => elOf(a[i], i), text: () => a.join(' ') }; };
+        const sortBtn = { length: 1, eq: () => sortBtn, trigger: () => { const L = cur(); Lampa.Select.show({ title: 'Источник', items: Object.keys(L.bals || {}).map(n => ({ title: n.toUpperCase(), source: n, selected: n === L.bal, ghost: (L.ghost || []).indexOf(n) >= 0 })), onSelect: a => { balPicked.push(a.source); L.bal = a.source; } }); } };
+        const filtBtn = { length: 1, eq: () => filtBtn, trigger: () => { const L = cur(); const seas = Object.keys(L.seasons || {}).map(n => ({ title: n + ' сезон', index: +n, selected: +n === L.season }));
+            Lampa.Select.show({ title: 'Фильтр', items: [{ title: 'Сбросить', reset: true }].concat(seas.length ? [{ title: 'Сезон', stype: 'season', items: seas }] : []), onSelect: g => { Lampa.Select.show({ title: g.title, items: g.items, onSelect: b => { seasonPicked.push(b.index); L.season = b.index; } }); } }); } };
+        const none = { length: 0, eq: () => none, text: () => '', find: () => none, trigger() {}, each() {} };
+        const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн', trigger: () => { pressed.push(subtitle); st.comp = comp; } });
+        const card = (o.z01 ? [b('view--online lampac--button', 'Z01 2.1', 'lampac_z')] : []).concat([b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm'), b('view--online smotret24--button', 'Showy', 'smotret24')]);
+        const ITEM = { '.online.selector': 'online_mod', '.lordfilm-item.selector': 'lordfilm', '.online-prestige--full.selector': 'smotret24', '.online-prestige.selector': 'smotret24' };
+        const root = { find: sel => {
+            if (/buttons--container/.test(sel)) return { each: f => card.forEach(x => f.call(x)), length: card.length };
+            if (sel === '.filter--sort') return cur() && cur().bals ? sortBtn : none;
+            if (sel === '.filter--filter') return cur() && cur().seasons ? filtBtn : none;
+            if (sel in ITEM) return ITEM[sel] === st.comp ? itemSet() : none;
+            return ch;
+        } };
+        const ch = { find: sel => root.find(sel), text: () => ch, prepend: () => ch, attr: () => ch, append: () => ch, css: () => ch, remove: () => ch, length: 0 };
+        const playerEvents = {};
+        const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(String(x)) },
+            Listener: { follow() {} }, Plugins: { get: () => [] }, Controller: { toggle() {} }, Select: { show: p => shown.push(p) },
+            Player: { opened: () => st.player, close: () => { st.player = false; }, listener: { follow: (n, f) => { playerEvents[n] = f; } } }, PlayerVideo: { listener: { follow() {} }, video: () => ({}) },
+            Activity: { active: () => ({ component: st.comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { st.comp = 'full'; } } };
+        const $ = x => (x === '.loading-layer' ? { length: st.loading } : x === 'R' ? root : ch);
+        $.trim = x => String(x).trim();
+        const ep = o.ep ? { id: 5, s: o.ep[0], e: o.ep[1] } : null;
+        const win = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSFix: { stopLoading() {} },
+            BSStream: { wantsEpisode: () => !!ep, playFailed: (c, x) => failed.push(x), episodeDrop() {}, _state: { ep } } };
+        const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date: { now: clock.now }, Math, parseInt,
+            setTimeout: clock.set, clearTimeout: clock.clear, setInterval: clock.every, clearInterval: clock.stop };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
+        const api = { S: ctx.M, st, notes, pressed, failed, clicked, shown, balPicked, seasonPicked, body: ch, clock, playerEvents,
+            play() { st.player = true; ctx.M._onPlayer('start'); }, closePlayer() { st.player = false; ctx.M._onPlayer('destroy'); } };
+        return api;
+    };
+    const film = { id: 5, title: 'Фильм', runtime: 0 }, show = { id: 5, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
+    const om = bals => ({ online_mod: { bal: Object.keys(bals)[0], bals } });
+    const auto = typeof mk().S.linkError === 'function';
+    t('сам включает: bssources.js умеет принять ошибку плагина (linkError)', auto);
+
+    // 1. список есть — сами жмём первый вариант, а не «выберите, что включить»
+    let r = mk({ lists: om({ cdnvideohub: ['HDrezka Studio 1080p', 'Jaskier 1080p'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(2500);
+    t('сам включает: Online Mod показал список — жмём первый вариант, заставка на месте', r.clicked.join() === 'online_mod:cdnvideohub:HDrezka Studio 1080p' && !!r.S._veil() && !r.notes.some(x => /Выберите, что включить/.test(x)));
+    t('сам включает: меню плагина человеку не показываем', r.shown.length === 0);
+    r.play(); r.clock.run(1000);
+    t('сам включает: плеер открылся — второй раз не жмём, ждём картинку', r.clicked.length === 1 && !!r.S._veil() && r.S._veil().playing === true);
+    r.S.played(-1);
+    t('сам включает: видео пошло — заставку снимаем, «Нашёл в «Online Mod»»', r.S._veil() === null && r.notes.some(x => /Нашёл в «Online Mod»/.test(x)));
+
+    // 2. плагин ответил ошибкой («Не удалось извлечь ссылку») → следующий балансер того же плагина, сразу
+    r = mk({ lists: om({ videoseed: ['Серия А'], filmix: ['Фильм 480p'], collaps: ['Фильм 720p'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(2500);
+    const took = auto ? r.S.linkError('Не удалось извлечь ссылку') : false; r.clock.run(100);
+    t('ошибка плагина: «Не удалось извлечь ссылку» под заставкой — отказ варианта, сразу следующий балансер (Collaps — лучший по проверке)', took === true && r.balPicked.join() === 'collaps' && !!r.S._veil() && r.pressed.join() === 'Online Mod');
+    r.clock.run(4000);
+    t('ошибка плагина: в новом балансере сами жмём его первый вариант', r.clicked.join() === 'online_mod:videoseed:Серия А,online_mod:collaps:Фильм 720p');
+    t('ошибка плагина: «Файл недоступен», «Источник не найден», «Ошибка» — тоже отказ; обычная подсказка — нет', auto && (() => {
+        const say = x => { const q = mk({ lists: om({ a: ['x'], b: ['y'] }) }); q.S.playOn(q.body, film, ''); q.clock.run(2500); const v = q.S.linkError(x); q.clock.run(100); return v && q.balPicked.length === 1; };
+        return say('Файл недоступен') && say('Источник не найден') && say('Ошибка: 500') && !say('Включаю русскую озвучку') && !say('Видео пошло — остаёмся в плеере');
+    })());
+    t('ошибка плагина: без заставки (человек выбирает сам) ничего не трогаем', auto && mk().S.linkError('Не удалось извлечь ссылку') === false);
+
+    // 3. ссылка не пришла за срок → следующий балансер; балансеры кончились (не больше трёх смен) → следующий источник
+    r = mk({ lists: Object.assign(om({ a: ['x'], collaps: ['y'], filmix: ['z'], kodik: ['q'], hdrezka: ['w'], zz: ['u'] }), { lordfilm: { items: ['Фильм [Дубляж]'] } }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(2500);
+    const c1 = r.clicked.length; r.clock.run(12500);
+    t('нет ссылки: плеер не открылся за 12 с — следующий балансер', c1 === 1 && r.balPicked.join() === 'collaps');
+    r.clock.run(60000);
+    t('нет ссылки: не больше трёх смен балансера, потом следующий источник — и в нём тоже жмём сами', r.balPicked.length === 3 && r.pressed.join() === 'Online Mod,Lordfilm' && r.clicked.some(x => /^lordfilm:/.test(x)));
+
+    // 4. плеер открылся, а видео не пошло (сторож закрыл) — тот же пункт второй раз не жмём
+    r = mk({ lists: om({ cdnvideohub: ['x'], collaps: ['y'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(2500);
+    r.play(); r.clock.run(3000); r.closePlayer(); r.clock.run(800);
+    t('мёртвая ссылка: плеер закрыт без картинки — следующий балансер, прежний пункт не жмём', r.balPicked.join() === 'collaps' && r.clicked.length === 1);
+    const fb = r.S.fallback('noanswer'); r.clock.run(200);
+    t('мёртвая ссылка: просьба сторожа о том же отказе — второй раз балансер не меняем', fb === true && r.balPicked.length === 1);
+    r.clock.run(4000);
+    t('мёртвая ссылка: в новом балансере жмём его вариант', r.clicked.join() === 'online_mod:cdnvideohub:x,online_mod:collaps:y');
+
+    // 5. нерабочие балансеры (по проверке) не берём; выключенные плагином (ghost) — тоже
+    r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], vibix: ['v'], hdvb: ['h'], vkmovie: ['k'], fxapi: ['f'] }, ghost: ['hdvb'] } }, store: { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'true' } });
+    r.S.playOn(r.body, film, ''); r.clock.run(2000);
+    t('балансеры: в плагине выбран тот, что в проверке ничего не включил (cdnvideohub у Showy) — не жмём его, сразу лучший (fxapi)', r.balPicked.join() === 'fxapi' && r.clicked.length === 0);
+    r.clock.run(3000);
+    if (auto) r.S.linkError('Не удалось извлечь ссылку'); r.clock.run(100);
+    t('балансеры: дальше по порядку проверки; выключенный плагином (hdvb) пропускаем, нерабочий (vibix) — последним', r.clicked.join() === 'smotret24:fxapi:f' && r.balPicked.join() === 'fxapi,vkmovie');
+    r = mk({ lists: { smotret24: { bal: 'zetflix', bals: { zetflix: [], hdvb: ['h'], veoveo: ['v'] } } }, store: { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'true' } });
+    r.S.playOn(r.body, film, ''); r.clock.run(8500);
+    t('балансеры: балансер за срок шага не показал ни одного варианта — следующий балансер, а не следующий источник', r.balPicked.join() === 'hdvb' && r.pressed.length === 1 && !!r.S._veil());
+    r.clock.run(3000);
+    t('балансеры: в ответившем балансере жмём вариант', r.clicked.join() === 'smotret24:hdvb:h');
+
+    // 6. сериал: сезон — фильтром плагина, серия — по номеру; чужую серию не включаем
+    const eps = n => Array.from({ length: n }, (x, i) => 'Серия ' + (i + 1) + ' 720p / Voize');
+    r = mk({ ep: [3, 12], lists: { online_mod: { bal: 'collaps', bals: { collaps: [] }, seasons: { 1: eps(28), 2: eps(30), 3: eps(12) }, season: 1 } } });
+    r.S.playOn(r.body, show, ''); r.clock.run(2000);
+    t('серия: нужен 3 сезон — открываем его фильтром плагина (меню не показываем)', r.seasonPicked.join() === '3' && r.shown.length === 0 && r.clicked.length === 0);
+    r.clock.run(4000);
+    t('серия: в списке сезона жмём серию 12', r.clicked.join() === 'online_mod:collaps:Серия 12 720p / Voize');
+    r = mk({ ep: [4, 2], lists: Object.assign({ online_mod: { bal: 'collaps', bals: { collaps: [] }, seasons: { 1: eps(28), 2: eps(30) }, season: 1 } }, { lordfilm: { items: ['Серия 1', 'Серия 2'] } }) });
+    r.S.playOn(r.body, show, ''); r.clock.run(6000);
+    t('серия: сезона в источнике нет — серию с тем же номером из чужого сезона не включаем, идём дальше', !r.clicked.some(x => /^online_mod/.test(x)) && r.pressed.slice(0, 2).join() === 'Online Mod,Lordfilm');
+    r.clock.run(6000);
+    t('серия: фильтра сезонов нет, а нужен 4 сезон — «Серия 2» без сезона не берём', !r.clicked.some(x => /^lordfilm/.test(x)));
+    r = mk({ ep: [1, 2], lists: { lordfilm: { items: ['Серия 1 — Начало', 'Серия 2 — Дальше'] } }, store: { bs_src_online_mod: 'false' } });
+    r.S.playOn(r.body, show, ''); r.clock.run(2500);
+    t('серия: первый сезон, список без фильтра — жмём серию 2', r.clicked.join() === 'lordfilm::Серия 2 — Дальше');
+    if (auto) {
+        const el = x => ({ text: () => x, find: () => ({ length: 0 }) });
+        t('серия: номер серии и сезона из текста пункта', r.S._epOf(el('S3 / Серия 12 480p / Дубляж')) === 12 && r.S._seasonOf(el('S3 / Серия 12 480p / Дубляж')) === 3 &&
+            r.S._epOf(el('Далекий город (3 сезон) - 12 серия 360p ~ 720p')) === 12 && r.S._seasonOf(el('Далекий город (3 сезон) - 12 серия 360p')) === 3 &&
+            r.S._epOf(el('05 Эпизод 5 02:20')) === 5 && r.S._seasonOf(el('05 Эпизод 5 02:20')) === 0 && r.S._epOf(el('HDrezka Studio 1080p')) === 0);
+    }
+
+    // 7. ничего не включилось нигде — одно честное сообщение с тем, что пробовали
+    r = mk({ lists: { online_mod: { bal: 'a', bals: { a: ['x'] } }, lordfilm: { items: [] } } });
+    r.S.playOn(r.body, film, ''); r.clock.run(2500);
+    if (auto) r.S.linkError('Не удалось извлечь ссылку');
+    r.clock.run(40000);
+    const last = r.notes[r.notes.length - 1] || '';
+    t('итог: нигде не включилось — заставки нет, одно сообщение: что пробовали и чем кончилось', r.S._veil() === null && /Рабочий источник не найден/.test(last) && /Пробовал: Online Mod — видео не открылось; Lordfilm — не отвечает/.test(last));
+
+    // 9. Z01 вариант включает сам: сказал «Не удалось извлечь ссылку» и молчит — не оставляем человека в его списке
+    r = mk({ z01: true, store: { bs_src_z01: 'true' }, lists: om({ collaps: ['Фильм 720p'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(3000);
+    const z1 = auto ? r.S.linkError('Не удалось извлечь ссылку') : false; r.clock.run(3000);
+    t('Z01: ошибка ссылки под заставкой — даём ему 4 с на свою смену балансера', z1 === true && r.pressed.join() === 'Z01 2.1' && !!r.S._veil());
+    r.clock.run(2500);
+    t('Z01: плеера так и нет — следующий источник (Online Mod), заставка на месте', r.pressed.join() === 'Z01 2.1,Online Mod' && !!r.S._veil());
+    r.clock.run(4000);
+    t('Z01: в следующем источнике вариант жмём сами', r.clicked.join() === 'online_mod:collaps:Фильм 720p');
+    r = mk({ z01: true, store: { bs_src_z01: 'true' }, lists: om({ collaps: ['Фильм 720p'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(3000);
+    if (auto) r.S.linkError('Не удалось извлечь ссылку'); r.clock.run(1000); r.play(); r.clock.run(5000);
+    t('Z01: после ошибки сам включил другой вариант — не мешаем', r.pressed.join() === 'Z01 2.1' && r.S._veil() && r.S._veil().playing === true);
+    r = mk({ z01: true, store: { bs_src_z01: 'true' }, lists: om({ collaps: ['Фильм 720p'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(31000);
+    t('Z01: за свой срок (30 с) ничего не включил — следующий источник, а не «Выберите, что включить в Z01»', r.pressed.join() === 'Z01 2.1,Online Mod' && !r.notes.some(x => /Выберите, что включить/.test(x)));
+
+    // 10. серия: источник не показал ничего (мёртвый Lordfilm) — это не «ждёт выбора серии»: в его пустой экран не возвращаемся
+    r = mk({ ep: [1, 1], lists: { online_mod: { bal: 'a', bals: { a: [] } }, lordfilm: { items: [] } } });
+    r.S.playOn(r.body, show, ''); r.clock.run(60000);
+    t('серия: источники пустые — в пустой экран источника не возвращаем («Выберите серию в Lordfilm» было)', r.pressed.join() === 'Online Mod,Lordfilm' && !r.notes.some(x => /Выберите серию в «Lordfilm»/.test(x)) && r.S._veil() === null);
+
+    // 8. автосмена выключена в настройках — заставки и наших нажатий нет
+    r = mk({ lists: om({ a: ['x'] }), store: { bs_auto_source: 'false' } });
+    r.S.playOn(r.body, film, ''); r.clock.run(5000);
+    t('автосмена выключена: сами ничего не жмём', r.clicked.length === 0 && r.S._veil() === null);
+}
+{   // bsfix.js: уведомление плагина под заставкой доходит до поиска
+    const got = [];
+    const w = { localStorage: { getItem: () => null, setItem() {} }, BSSources: { linkError: x => { got.push(x); return true; } } };
+    const shownN = [];
+    const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {}, send() {}, setRequestHeader() {} } }), console: { log() {}, warn() {} }, setTimeout, clearTimeout, Date, JSON, Math, Object, String, Array,
+        $: () => ({ length: 0 }), Lampa: { Noty: { show: x => shownN.push(x) }, Storage: { get: () => '' }, Player: { opened: () => false } } };
+    w.window = w; ctx.BSSources = w.BSSources; vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+    ctx.M._hookNoty();
+    ctx.Lampa.Noty.show('Не удалось извлечь <b>ссылку</b>');
+    t('ошибка плагина: bsfix.js передаёт текст уведомления в поиск (без разметки), само уведомление — как было', got.length === 1 && /Не удалось извлечь\s+ссылку/.test(got[0]) && shownN.join() === 'Не удалось извлечь <b>ссылку</b>');
+}
+{   // bsfix.js: балансер, который поиск под заставкой уже пробовал (вариант включился, видео не пошло), второй раз не берём
+    const F = fixCtx(), calls = [];
+    const om = { changeBalanser(n) { calls.push(n); }, empty() {} };
+    F.ctx.window.BSSources = { giveUp() {}, here: () => true, balTried: n => n === 'collaps' };
+    F.M._patch(om); F.env.screen = om;
+    om.changeBalanser('filmix'); om.empty();
+    t('Online Mod под заставкой: пусто — балансер, который поиск уже пробовал (collaps), пропускаем', calls.join() === 'filmix,cdnvideohub');
+}
+{   // bsprobe.js: общий плейлист жив, а видео нет (пустой плейлист качества, куски 410) — ссылка мёртвая
+    const probeWith = (net) => {
+        const asked = [];
+        function X() { this.readyState = 0; this.status = 0; this.responseText = ''; }
+        X.prototype.open = function (m, u) { this.u = u; };
+        X.prototype.getResponseHeader = function (h) { const r = net[this.u] || {}; return /type/i.test(h) ? (r.type || '') : /length/i.test(h) ? (r.len === undefined ? null : String(r.len)) : null; };
+        X.prototype.abort = function () { this.aborted = true; };
+        X.prototype.send = function () { asked.push(this.u); const r = net[this.u]; if (!r) { this.readyState = 4; this.status = 0; if (this.onerror) this.onerror(); return; }
+            this.status = r.st; this.readyState = 2; this.onreadystatechange(); if (this.aborted) return; this.responseText = r.body || ''; this.readyState = 4; this.onreadystatechange(); };
+        const w = { localStorage: { getItem: () => null } };
+        const ctx = { window: w, XMLHttpRequest: X, console: { log() {} }, setTimeout: () => 1, clearTimeout() {}, Date, JSON, Math, Object, String, Array, parseInt };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsprobe.js'), 'utf8') + ';this.M=BSProbe;', ctx);
+        let out = null; ctx.M.check('https://cdn.x/a/master.m3u8', (v, st) => { out = v; });
+        return { out, asked };
+    };
+    const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720\nv/720.m3u8\n', variant = '#EXTM3U\n#EXTINF:6,\nseg1.ts\n#EXTINF:6,\nseg2.ts\n#EXT-X-ENDLIST\n';
+    const M = 'https://cdn.x/a/master.m3u8', V = 'https://cdn.x/a/v/720.m3u8', G = 'https://cdn.x/a/v/seg1.ts';
+    let p = probeWith({ [M]: { st: 200, body: master }, [V]: { st: 200, body: variant }, [G]: { st: 200, len: 900000 } });
+    t('поток вглубь: плейлист → вариант → первый кусок отвечают — живой', p.out === 'ok' && p.asked.join() === [M, V, G].join());
+    p = probeWith({ [M]: { st: 200, body: master }, [V]: { st: 200, body: '', len: 0 } });
+    t('поток вглубь: плейлист качества пустой (200, 0 байт — прокси сервера Lampac) — мёртвый', p.out === 'dead');
+    p = probeWith({ [M]: { st: 200, body: master }, [V]: { st: 200, body: variant }, [G]: { st: 410 } });
+    t('поток вглубь: первый кусок 410 — мёртвый', p.out === 'dead');
+    p = probeWith({ [M]: { st: 200, body: master }, [V]: { st: 404 } });
+    t('поток вглубь: плейлист качества 404 — мёртвый', p.out === 'dead');
+    p = probeWith({ [M]: { st: 200, body: master } });
+    t('поток вглубь: вариант не ответил (CORS, сеть) — как раньше: общий плейлист жив, решает плеер', p.out === 'ok');
+    p = probeWith({ [M]: { st: 200, body: master }, [V]: { st: 200, body: variant }, [G]: { st: 403 } });
+    t('поток вглубь: кусок 403 (CDN отказывает странице) — не мёртвый, решает плеер', p.out === 'ok');
+    p = probeWith({ [M]: { st: 200, body: '', len: 0, type: 'application/vnd.apple.mpegurl' } });
+    t('поток: сам плейлист пустой — мёртвый', p.out === 'dead');
+    {
+        const asked = [];
+        function X() { this.readyState = 0; }
+        X.prototype = { open(m, u) { this.u = u; }, getResponseHeader: h => (/length/i.test(h) ? '0' : ''), abort() {}, send() { asked.push(this.u); this.status = 200; this.readyState = 2; this.onreadystatechange(); } };
+        const w = { localStorage: { getItem: () => null } }, ctx = { window: w, XMLHttpRequest: X, console: { log() {} }, setTimeout: () => 1, clearTimeout() {}, Date, JSON, Math, Object, String, Array, parseInt };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsprobe.js'), 'utf8') + ';this.M=BSProbe;', ctx);
+        let out = null; ctx.M.check('https://lam.x/proxy/abc.mp4', v => { out = v; });
+        t('поток: файл отвечает 200 и Content-Length: 0 — мёртвый (было «живой»)', out === 'dead');
+        t('поток: адрес в плейлисте — относительный, от корня, полный', typeof ctx.M._resolveUrl === 'function' && ctx.M._resolveUrl('v/1.m3u8', 'https://a.b/x/m.m3u8?t=1') === 'https://a.b/x/v/1.m3u8' && ctx.M._resolveUrl('/q/1.ts', 'https://a.b/x/m.m3u8') === 'https://a.b/q/1.ts' && ctx.M._resolveUrl('http://c.d/1.ts', 'https://a.b/x/m.m3u8') === 'http://c.d/1.ts');
+    }
+}
+{   // playerguard.js: под заставкой «Подбираю» мёртвую ссылку узнаём сразу и плеер закрываем без паузы «на чтение»
+    const mkG = (veiled, verdictV) => {
+        const asked = [], calls = [];
+        const g = guardEnv({ tizen: true });
+        g.store.player = 'inner'; g.ls.bs_player_auto = 'false';
+        g.w.BSProbe = { enabled: () => true, check: (u, cb) => { asked.push(u); g.ctx.setTimeout(() => cb(verdictV, 404), 200); } };
+        g.w.BSSources = { fallback: () => true, here: () => veiled, played: () => '' };
+        g.w.BSFix = { current: () => null, otherPlugin: why => { calls.push(why); return true; } };
+        g.ctx.BSFix = g.w.BSFix; g.ctx.BSSources = g.w.BSSources; g.ctx.BSProbe = g.w.BSProbe;
+        g.fire('player:start', { url: 'http://cdn/film.mp4' });
+        return { g, asked, calls };
+    };
+    let q = mkG(true, 'dead'); q.g.clock.run(1500);
+    t('сторож под заставкой: ссылку плагина без своего автоподбора тоже проверяем сразу', q.asked.join() === 'http://cdn/film.mp4');
+    t('сторож под заставкой: ссылка мёртвая — плеер закрыт через долю секунды (не 15 с + 4 с), следующий вариант', q.g.events.indexOf('close') >= 0 && q.calls.join() === 'noanswer' && !q.g.notes.some(x => /Источник не работает/.test(x)));
+    q = mkG(false, 'dead'); q.g.clock.run(1500);
+    t('сторож без заставки: ссылку чужого плагина не проверяем — как раньше', q.asked.length === 0 && q.g.events.indexOf('close') < 0);
+    q = mkG(true, 'unknown'); q.g.clock.run(5000);
+    t('сторож под заставкой: «не знаем» (403, нет ответа) — плеер не трогаем, решает он', q.g.events.indexOf('close') < 0);
+}
+/* ==== playaudit:end ==== */
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

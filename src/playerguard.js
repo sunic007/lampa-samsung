@@ -28,7 +28,7 @@
  * возвращаются (bs_player_forced хранит прежние, если приложение закрыли посреди просмотра).
  */
 var BSGuard = (function () {
-    var cfg = { NUDGE: 8000, RESTART_AGAIN: 10 * 60000, BUFFER_GRACE: 60000, START_LIMIT: 25000, ONLINE_START: 15000, PLAY_LIMIT: 20000, ERROR_GRACE: 6000, START_ERROR_GRACE: 2000, CLOSE_DELAY: 4000, TICK: 1000, RESUME_GRACE: 25000 };
+    var cfg = { NUDGE: 8000, RESTART_AGAIN: 10 * 60000, BUFFER_GRACE: 60000, START_LIMIT: 25000, ONLINE_START: 15000, PLAY_LIMIT: 20000, ERROR_GRACE: 6000, START_ERROR_GRACE: 2000, CLOSE_DELAY: 4000, VEIL_CLOSE: 300, TICK: 1000, RESUME_GRACE: 25000 };
     var s = null;          // текущий сеанс просмотра
     var timer = null;
     var HLS_START_LIMIT = 10000, HLS_QUIET = 6000, HLS_HINT = 3000, HLS_LEARN = 30 * 24 * 3600 * 1000, LEARN_KEY = 'bs_hls_inner', FORCED_KEY = 'bs_player_forced';
@@ -212,7 +212,9 @@ var BSGuard = (function () {
         var sess = s;
         try {
             var P = window.BSProbe;
-            if (!P || !P.enabled() || !autoAvailable() || !url || typeof url !== 'string') return;
+            // и у плагинов без своего автоподбора (Online Mod, Lordfilm, Showy, серверы Lampac), когда «Смотреть» ведёт
+            // поиск под заставкой: мёртвая ссылка — сразу следующий вариант, а не 15 с ожидания
+            if (!P || !P.enabled() || !(autoAvailable() || canOther()) || !url || typeof url !== 'string') return;
             P.check(url, function (v, status) {
                 if (s !== sess || !s || s.everPlayed || s.closing || v !== 'dead') return;
                 log('ссылка мёртвая', status);
@@ -400,7 +402,8 @@ var BSGuard = (function () {
         // то же у плагина без своего автоподбора (Online Mod, Lordfilm, Showy): одно качество ниже (4K, который ТВ не
         // тянет), не пошло — следующий плагин
         if (!s.everPlayed && !s.iptv && canOther()) {
-            var lower = s.steps <= 1 && work ? nextQuality(work) : null;
+            // ссылка мёртвая наверняка (проверка потока) — качество ниже не спасёт: сразу дальше
+            var lower = s.steps <= 1 && work && !/^не отвечает/.test(why) ? nextQuality(work) : null;
             if (lower) { noty('Переключаю качество на ' + lower.name, 6000); s.tried.push(lower.url); switchTo(lower); return; }
             return giveUp('Источник не работает — ищу в других источниках', otherPlugin);
         }
@@ -499,14 +502,16 @@ var BSGuard = (function () {
 
     function giveUp(text, after) {
         if (s.closing) return;               // закрытие уже назначено — второй таймер не нужен
-        noty(text, 7000);
+        // под заставкой «Подбираю» плеер человек не видит и читать нечего: закрываем сразу, поиск идёт дальше
+        var veiled = !!after && !s.everPlayed && canOther();
+        if (!veiled) noty(text, 7000);
         s.closing = setTimeout(function () {
             if (!s) return;
             s.closing = null;
             try { Lampa.Player.close(); } catch (e) { log('close', e.message); }
             stop();
             if (after) setTimeout(after, 600);
-        }, cfg.CLOSE_DELAY);
+        }, veiled ? cfg.VEIL_CLOSE : cfg.CLOSE_DELAY);
     }
 
     /* ---------- подключение к Lampa ---------- */
