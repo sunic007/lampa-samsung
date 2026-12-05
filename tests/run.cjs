@@ -11188,7 +11188,7 @@ async function serviceTests() {
         const items = () => { const L = cur(); if (!L) return []; if (L.seasons) return L.seasons[L.season] || []; return (L.bals && L.bals[L.bal]) || L.items || []; };
         const elOf = (text, i) => ({ length: 1, text: () => text, find: () => ({ length: 0, text: () => '' }), trigger: () => { clicked.push(st.comp + ':' + (cur().bal || '') + ':' + text); if (o.onClick) o.onClick(text, i, api); } });
         const itemSet = () => { const a = items(); return { length: a.length, eq: i => elOf(a[i], i), text: () => a.join(' ') }; };
-        const sortBtn = { length: 1, eq: () => sortBtn, trigger: () => { const L = cur(); Lampa.Select.show({ title: 'Источник', items: Object.keys(L.bals || {}).map(n => ({ title: n.toUpperCase(), source: n, selected: n === L.bal, ghost: (L.ghost || []).indexOf(n) >= 0 })), onSelect: a => { balPicked.push(a.source); L.bal = a.source; } }); } };
+        const sortBtn = { length: 1, eq: () => sortBtn, trigger: () => { const L = cur(); Lampa.Select.show({ title: 'Источник', items: Object.keys(L.bals || {}).map(n => ({ title: n.toUpperCase(), source: n, selected: n === L.bal, ghost: (L.ghost || []).indexOf(n) >= 0 })), onSelect: a => { balPicked.push(a.source); L.bal = a.source; Lampa.Select.close(); } }); } };   // как Lampa.Filter: выбрал — закрыл меню
         const filtBtn = { length: 1, eq: () => filtBtn, trigger: () => { const L = cur(); const seas = Object.keys(L.seasons || {}).map(n => ({ title: n + ' сезон', index: +n, selected: +n === L.season }));
             Lampa.Select.show({ title: 'Фильтр', items: [{ title: 'Сбросить', reset: true }].concat(seas.length ? [{ title: 'Сезон', stype: 'season', items: seas }] : []), onSelect: g => { Lampa.Select.show({ title: g.title, items: g.items, onSelect: b => { seasonPicked.push(b.index); L.season = b.index; } }); } }); } };
         const none = { length: 0, eq: () => none, text: () => '', find: () => none, trigger() {}, each() {} };
@@ -11205,7 +11205,7 @@ async function serviceTests() {
         const ch = { find: sel => root.find(sel), text: () => ch, prepend: () => ch, attr: () => ch, append: () => ch, css: () => ch, remove: () => ch, length: 0 };
         const playerEvents = {};
         const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(String(x)) },
-            Listener: { follow() {} }, Plugins: { get: () => [] }, Controller: { toggle() {} }, Select: { show: p => shown.push(p) },
+            Listener: { follow() {} }, Plugins: { get: () => [] }, Controller: { toggle() {} }, Select: { show: p => shown.push(p), close: () => { throw new Error("Cannot read properties of undefined (reading 'onBack')"); } },   // меню не открыто — настоящий close падает
             Player: { opened: () => st.player, close: () => { st.player = false; }, listener: { follow: (n, f) => { playerEvents[n] = f; } } }, PlayerVideo: { listener: { follow() {} }, video: () => ({}) },
             Activity: { active: () => ({ component: st.comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { st.comp = 'full'; } } };
         const $ = x => (x === '.loading-layer' ? { length: st.loading } : x === 'R' ? root : ch);

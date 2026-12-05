@@ -997,11 +997,14 @@ var BSSources = (function () {
         return m ? parseInt(m[1] || m[2] || m[3], 10) : 0;
     }
     function menus(fn) {
-        var S = Lampa.Select, orig = S && S.show, calls = [];
+        var S = Lampa.Select, orig = S && S.show, close = S && S.close, calls = [];
         if (typeof orig !== 'function') return null;
         S.show = function (p) { calls.push(p); };
+        // меню мы не открывали — закрывать нечего: настоящий Select.close тут падает (нет активного меню), и обработчик
+        // плагина обрывался на полпути (серверы Lampac: балансер менялся, а мы считали, что нет)
+        if (typeof close === 'function') S.close = function () {};
         try { return fn(calls); } catch (e) { log('меню плагина', e.message); return null; }
-        finally { S.show = orig; try { Lampa.Controller.toggle('content'); } catch (e) {} }
+        finally { S.show = orig; if (typeof close === 'function') S.close = close; try { Lampa.Controller.toggle('content'); } catch (e) {} }
     }
     /** Открыть сезон s фильтром плагина. 'ok' — переключили (список перерисуется), 'same' — уже он, 'miss' — такого
      *  сезона в источнике нет, 'none' — фильтра сезонов нет. */
@@ -1026,7 +1029,7 @@ var BSSources = (function () {
             if (!p2 || !p2.items || typeof p2.onSelect !== 'function') return 'none';
             for (i = 0, it = null; i < p2.items.length && !it; i++) if (num(p2.items[i] && p2.items[i].title) === s) it = p2.items[i];
             if (!it) return 'miss';
-            p2.onSelect(it);
+            try { p2.onSelect(it); } catch (e) { log('меню плагина', e.message); }
             return 'ok';
         }) || 'none';
     }
@@ -1058,7 +1061,7 @@ var BSSources = (function () {
             if (onlyBad && (!bad || list[0].at >= 5000)) return false;
             run.tried[list[0].name] = 1; run.bal++; run.clicks = 0; run.season = false; run.hold = Date.now() + HOLD_MS;
             log('поиск: балансер', list[0].name);
-            p.onSelect(list[0].it);
+            try { p.onSelect(list[0].it); } catch (e) { log('меню плагина', e.message); }
             return true;
         });
     }
