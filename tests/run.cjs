@@ -6665,7 +6665,7 @@ async function serviceTests() {
         mod.onlyUp.call({ active: 0, items: [{ toggle() {} }] });
         N0.canmove = () => true; N0.move = () => { moved++; };
         try { ctl.bs_stream_bill.up(); } catch (e) { moved = -1; }
-        t('движение 4: вверх с афиши — на вкладки через их контроллер (смена «по остановке фокуса» работает сразу)',
+        t('движение 4: вверх с афиши — на вкладки через их контроллер (ОК и загрузка заранее работают сразу)',
             moved === 0 && s.calls.toggles.slice(-1)[0] === 'bs_stream_tabs' && has(q('.bs-sh__panel'), 'bs-sh--tabs') && !has(comp.html, 'bs-sh--tabs'));
         N0.canmove = can0; N0.move = mv0;
         try { ctl.bs_stream_tabs.down(); } catch (e) {}
@@ -8641,8 +8641,17 @@ async function serviceTests() {
             t('остановка фокуса: первый ряд пришёл — один кадр афиши заранее', a.imgs.filter(i => i.src).length === 1);
             a.imgs.filter(i => i.src)[0].ok();                   // кадр декодирован
             a.ck.go(150);
-            t('остановка фокуса: 400 мс — вкладка меняется сама (Activity.replace на Netflix), загруженное заранее придержано для новой главной',
-                a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.rep[0].source === 'bs_stream_svc' && a.V.preState.hold === true && a.imgs.filter(i => i.src).length === 1 && a.x.store.bs_svc_tab === 'netflix');
+            // 2.4.25 (владелец 2026-12-05): экран меняет только ОК; фокус на вкладке — только загрузка заранее
+            t('2.4.25: фокус простоял на вкладке 400 мс — экран не сменился (только загрузка заранее, не придержана)',
+                a.rep.length === 0 && !a.V.ghost.go && /^netflix/.test(a.V.preState.key) && a.V.preState.hold === false && a.imgs.filter(i => i.src).length === 1);
+            a.ck.go(1100);
+            const tabOn = k => /(^| )bs-tab--on( |$)/.test(a.cp.html.querySelectorAll('.bs-tab').find(e => e.getAttribute('data-tab') === k).className);
+            t('2.4.25: фокус простоял на вкладке 1,5 с — экран не сменился; выбранной остаётся Prime Video',
+                a.rep.length === 0 && !a.V.ghost.go && a.x.store.bs_svc_tab !== 'netflix' && tabOn('tab:amazon') && !tabOn('tab:netflix'));
+            const n0 = a.reqs.length;
+            a.ok('tab:netflix'); a.ck.go(300);
+            t('2.4.25: ОК на вкладке — смена на Netflix из загруженного заранее (новых запросов нет)',
+                a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.rep[0].source === 'bs_stream_svc' && a.reqs.length === n0 && a.imgs.filter(i => i.src).length === 1 && a.x.store.bs_svc_tab === 'netflix');
         }
         {
             const a = home();
@@ -8685,12 +8694,12 @@ async function serviceTests() {
         }
         {   // тестер 2.4.22 №5: нажатия, пока главная перестраивается, не теряются
             const a = home();
-            a.focus('tab:netflix'); a.ck.go(400);                // остановка фокуса на Netflix — смена назначена, ряды ещё идут
-            a.ck.go(450); a.focus('tab:all'); a.ck.go(100);      // «влево» пришло, пока ждали ряды (до остановки фокуса 400 мс)
+            a.focus('tab:netflix'); a.ok('tab:netflix');         // ОК на Netflix — смена назначена, ряды ещё идут
+            a.ck.go(450); a.focus('tab:all'); a.ck.go(100);      // «влево» пришло, пока ждали ряды
             t('тестер 2.4.22 №5: фокус ушёл дальше, пока смена вкладки ждала ряды — новая главная ставит фокус туда, где он сейчас',
                 a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.S.tabsFocus === 'tab:all');
             const b = home();
-            b.focus('tab:netflix'); b.ck.go(400); b.ck.go(700);
+            b.focus('tab:netflix'); b.ok('tab:netflix'); b.ck.go(700);
             const was = b.S.tabsFocus;
             b.md.onDestroy.call(b.cp);                            // Activity.replace: прежняя главная закрыта, пульт ещё у её строки
             b.R.adds.bs_stream_tabs.right(); b.R.adds.bs_stream_tabs.right();
@@ -8698,6 +8707,11 @@ async function serviceTests() {
                 b.rep.length === 1 && was === 'tab:netflix' && b.S.tabsFocus === 'tab:mine');
             b.R.adds.bs_stream_tabs.left();
             t('тестер 2.4.22 №5: и «влево» в перестройку — тоже', b.S.tabsFocus === 'tab:amazon');
+            // 2.4.25: ОК в перестройку главной — на ту вкладку, куда ушёл фокус (не теряем: смена только по ОК)
+            const nm = { component: 'main', source: 'bs_stream_svc', bs_svc: 'netflix', bs_svc_kind: 'tv' }; b.x.ctx.Lampa.Activity.active = () => nm;   // уже новая главная (Netflix)
+            b.ok('tab:netflix');                                 // ОК приходит на прежнюю вкладку в фокусе (визуально фокус не двигали)
+            b.ck.go(700);
+            t('2.4.25: ОК в перестройку главной — смена на вкладку, куда ушёл фокус (Prime Video)', b.rep.length === 2 && b.rep[1].bs_svc === 'amazon');
         }
         {   // 2.4.24 (владелец 2026-12-05): капсула «Сериалы · Фильмы» — второй строкой; пульт по двум строкам
             const a = home();
@@ -8710,9 +8724,16 @@ async function serviceTests() {
             t('2.4.24: «вниз» со строки вкладок — на выбранный вид капсулы', now() === 'sub:tv');
             T().right(); const r1 = now(); T().right(); const r2 = now(); T().left();
             t('2.4.24: «вправо» / «влево» — только по капсуле (со второго вида «вправо» никуда)', r1 === 'sub:movie' && r2 === 'sub:movie' && now() === 'sub:tv');
+            T().right(); a.ck.go(1500);
+            t('2.4.25: фокус простоял на «Фильмы» в капсуле 1,5 с — вид не сменился', now() === 'sub:movie' && a.rep.length === 0 && !a.V.ghost.go);
+            T().left();
             T().up();
             t('2.4.24: «вверх» с капсулы — на выбранную вкладку (фокуса на строке ещё не было)', now() === 'tab:amazon');
-            a.focus('tab:netflix'); T().down(); T().up();
+            a.focus('tab:netflix'); a.ck.go(1500);
+            t('2.4.25: фокус простоял на чужой вкладке (Netflix) 1,5 с — экран не сменился', a.rep.length === 0 && !a.V.ghost.go);
+            T().down();
+            t('2.4.25: «вниз» с невыбранной вкладки — на капсулу ПОКАЗАННОГО сервиса (Prime Video · Сериалы), смены нет', now() === 'sub:tv' && a.rep.length === 0);
+            T().up();
             t('2.4.24: «вверх» с капсулы — на вкладку, где был фокус', now() === 'tab:netflix');
             T().right(); const rr = now(); T().down(); T().down();
             t('2.4.24: «вправо» со строки вкладок — по строке (не на капсулу); «вниз» с капсулы — с вкладок уходим (на афишу / ряды)', rr !== 'tab:netflix' && /^tab:/.test(rr) && now() === '');   // leaveTabs: S.tabNow снят (в макете афиши и рядов нет — снова строка)
@@ -8727,13 +8748,13 @@ async function serviceTests() {
         }
         {   // ревью 2.4.24: «вниз» на капсулу прежней главной, пока идёт смена вкладки, — вид новой вкладки не меняется
             const a = home();
-            a.focus('tab:netflix'); a.ck.go(400);                // остановка фокуса: смена на Netflix назначена, ряды ещё идут
+            a.focus('tab:netflix'); a.ok('tab:netflix');         // ОК: смена на Netflix назначена, ряды ещё идут
             a.S.tabNow = 'sub:movie';                            // «вниз»: фокус на капсуле прежней главной (там выбран вид «Фильмы»)
             a.ck.go(700);
             t('ревью 2.4.24: фокус на капсуле прежней главной — новая главная (Netflix · Сериалы) ставит фокус на свою капсулу с выбранным видом, не на «Фильмы»',
                 a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.rep[0].bs_svc_kind === 'tv' && a.S.tabsFocus === 'sub:tv');
             const b = home();
-            b.focus('tab:all'); b.ck.go(400);
+            b.focus('tab:all'); b.ok('tab:all');
             b.S.tabNow = 'sub:movie';
             b.ck.go(700);
             t('ревью 2.4.24: у новой вкладки капсулы нет («Всё») — фокус на назначенную вкладку', b.rep.length === 1 && b.S.tabsFocus === 'tab:all');

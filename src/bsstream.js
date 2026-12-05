@@ -1545,8 +1545,8 @@ var BSStream = (function () {
      *  без логотипов); вкладка сервиса — та же главная (афиша + ряды) со своим источником Api SVC_SRC: сериалы — TMDB discover
      *  with_networks, фильмы — with_watch_providers + watch_region. Номера проверены живыми запросами TMDB 2026-12-03
      *  (network/{id} — имя, discover — непустой); у Wink, Иви, Start, KION нет провайдера фильмов в TMDB (RU) — только сериалы.
-     *  Слабый ТВ: экран меняется, только когда фокус простоял на вкладке SVC_DWELL мс; ряды сервиса — один раз за запуск (память). */
-    var SVC_SRC = 'bs_stream_svc', SVC_TAB = 'bs_svc_tab', SVC_MINE = 'bs_svc_mine', SVC_DWELL = 400, CT_TABS = 'bs_stream_tabs', PICK = 'bs_stream_pick';
+     *  Экран меняет только ОК на вкладке (владелец 2026-12-05); фокус на ней — только загрузка заранее; ряды сервиса — один раз за запуск (память). */
+    var SVC_SRC = 'bs_stream_svc', SVC_TAB = 'bs_svc_tab', SVC_MINE = 'bs_svc_mine', CT_TABS = 'bs_stream_tabs', PICK = 'bs_stream_pick';
     var SVC_DEF = ['netflix', 'kinopoisk', 'okko'];
     // tile — фон плитки (белый текст поверх), color — акцент (подчёркивание, значок афиши) на чёрном
     var SERVICES = [
@@ -2089,10 +2089,10 @@ var BSStream = (function () {
         if (P.on === svcGoStep) P.on = null;
         lsSet(SVC_TAB, g.tab);
         // фокус пока шёл дальше по вкладкам (смену назначили, а человек нажал ещё «вправо») — новая главная ставит его туда,
-        // где он сейчас, а не на назначенную вкладку: нажатие не теряется (тестер 2.4.22), остановка фокуса сменит вкладку дальше
+        // где он сейчас, а не на назначенную вкладку: нажатие не теряется (тестер 2.4.22); вкладку дальше сменит ОК
         // Фокус на капсуле «Сериалы · Фильмы» прежней главной (нажали «вниз», пока шла смена) — это вид ПРЕЖНЕГО сервиса: на новой
-        // главной — капсула с её выбранным видом (есть) или назначенная вкладка; иначе остановка фокуса на «sub:movie» новой
-        // главной сменила бы вид, который никто не выбирал (ревью 2.4.24)
+        // главной — капсула с её выбранным видом (есть) или назначенная вкладка; иначе фокус встал бы на «sub:movie» новой
+        // главной — вид, который никто не выбирал (ревью 2.4.24; ОК на нём сменил бы вид)
         var now = S.tabNow || '';
         if (now.indexOf('sub:') === 0) now = g.s && svcKinds(g.s).length > 1 ? 'sub:' + g.kind : '';
         S.tabsFocus = g.key && now ? now : g.key;
@@ -2698,7 +2698,7 @@ var BSStream = (function () {
         // афиша с кнопками — у домашней главной и у вкладки сервиса; вкладки сверху — у них же (не в «Новое и популярное»)
         var bill = kind === 'home' || kind === 'svc', obj = comp.object || {}, svc = kind === 'svc' ? svcById(obj.bs_svc) : null;
         var svcKind = svc ? svcKindOf(svc, obj.bs_svc_kind) : '', curTab = svc ? svc.id : 'all';
-        var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabT: 0, tabFocus: '', tabLast: null, tabRow: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
+        var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabFocus: '', tabLast: null, tabRow: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
             layers: [], imgs: [null, null], preT: 0, front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
         function build() {
@@ -2754,16 +2754,18 @@ var BSStream = (function () {
                 h.tabFocus = key;
                 S.tabNow = key;                                     // вкладка в фокусе сейчас — её и поставит новая главная (svcGoStep)
                 tabsScroll(h.tabs, t);                              // 7+ сервисов: вкладка в фокусе — всегда целиком на экране
-                clearTimeout(h.tabT);
                 clearTimeout(h.preT);
                 var to = tabTo(key);
                 if (key === 'tab:mine' || on || P.key !== preKey(to[0], to[1])) svcPreDrop(false);   // фокус ушёл — загруженное заранее для другой вкладки не нужно
                 if (key === 'tab:mine' || on) return;
+                // экран меняет только ОК (владелец 2026-12-05: «не переключать, пока не нажал ОК»); фокус, простоявший
+                // SVC_PRE мс, только загружает её ряды и кадр заранее — по ОК смена быстрее
                 h.preT = setTimeout(pre, SVC_PRE);
-                // экран меняется, только когда фокус остановился (слабый ТВ: не грузить каждую вкладку на пути)
-                h.tabT = setTimeout(function () { if (!h.dead && h.onTabs && h.tabFocus === key) tabGo(key); }, SVC_DWELL);
             }).on('hover:enter', function () {
-                clearTimeout(h.tabT);
+                // главную уже перестраивают, а фокус ушёл дальше (tabStep: S.tabsFocus) — ОК на ту вкладку, где фокус теперь,
+                // а не на прежнюю в фокусе (на ней смена уже идёт); капсула прежней главной и «＋ Мои сервисы» — не трогаем
+                var f = h.dead ? S.tabsFocus || '' : '';
+                if (f && f !== key && f.indexOf('tab:') === 0 && f !== 'tab:mine') return svcGo(f.slice(4), '', f);
                 if (key === 'tab:mine') return svcPick();
                 if (!on) tabGo(key);
             });
@@ -2825,7 +2827,7 @@ var BSStream = (function () {
             if (!n || i >= sib.length) return false;
             if (h.dead) {
                 // главную уже перестраивают (Activity.replace на новую вкладку), а пульт ещё у этой строки: нажатие не теряем —
-                // новая главная поставит фокус на эту вкладку (S.tabsFocus, onController), остановка фокуса сменит вкладку дальше
+                // новая главная поставит фокус на эту вкладку (S.tabsFocus, onController); ОК сейчас — смена на неё (hover:enter)
                 h.tabLast = n;
                 S.tabsFocus = n.getAttribute('data-tab') || '';
                 return true;
@@ -2833,7 +2835,7 @@ var BSStream = (function () {
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.tabT); clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
+        function offTabs() { clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
@@ -2919,7 +2921,7 @@ var BSStream = (function () {
                     C.collectionFocus(h.lastBtn || h.btnMain || false, h.panel);
                 },
                 // вверх — на вкладки через ИХ контроллер (toTabs): раньше Navigator сам переносил фокус на вкладку, пульт
-                // оставался у афиши (h.onTabs = false) — и смена вкладки «по остановке фокуса» не работала до первого ОК
+                // оставался у афиши (h.onTabs = false) — и загрузка вкладки заранее (фокус на ней) не работала до первого ОК
                 up: function () { if (!toTabs() && Navigator.canmove('up')) Navigator.move('up'); },
                 down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
                 left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else if (!S.keyRep) C.toggle('menu'); },
@@ -3117,7 +3119,6 @@ var BSStream = (function () {
         function stop() {
             h.dead = true;
             clearTimeout(h.feedT);
-            clearTimeout(h.tabT);
             clearTimeout(h.timer);
             clearTimeout(h.fadeT);
             clearTimeout(h.preT);
