@@ -23,6 +23,9 @@
 //
 //   npm i --no-save playwright@1.48.2 && npx playwright install chromium
 //   node tests/browser-smoke.mjs [--report smoke-report.json]
+//   node tests/browser-smoke.mjs --sections homeStyle,streamStyle     — только названные разделы полного прогона
+//   BS_CORE=bundled [BS_SRC=<другой src>] node tests/browser-smoke.mjs …  — Lampa из пакета, а не с сервера: сверка двух ядер
+//     (новое ядро сломало проверку или она падала и на прежнем — тогда виновато не ядро)
 //
 // Выход: 0 — всё в порядке; 1 — что-то сломалось (список в отчёте); 3 — серверы Skaz/byskaz не ответили (не наша поломка).
 import http from 'node:http';
@@ -63,6 +66,24 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const report = { time: new Date().toISOString(), ok: false, problems: [], warnings: [], lampa: '', skazScripts: {}, ourErrors: [], posters: {} };
 const fail = t => report.problems.push(t);
 const browser = await chromium.launch();
+// BS_CORE=bundled — Lampa из пакета (src/app.js), а не с сервера byskaz: assembly.json отвечает сборкой пакета, и loader.js
+// запускает свою копию. Так одни и те же проверки идут на двух ядрах (сервер уже отдаёт новое, на части ТВ ещё прежнее):
+//   BS_CORE=bundled node tests/browser-smoke.mjs …            — ядро этой ветки;
+//   BS_CORE=bundled BS_SRC=<src прежнего выпуска> node …      — прежнее ядро с прежними модулями.
+const CORE_BUNDLED = process.env.BS_CORE === 'bundled';
+if (CORE_BUNDLED) {
+    const L = fs.readFileSync(path.join(ROOT, 'loader.js'), 'utf8');
+    const ver = (/BS_BUNDLED_VERSION = '([^']+)'/.exec(L) || [])[1], hash = (/BS_BUNDLED_HASH = '([^']+)'/.exec(L) || [])[1];
+    if (!ver || !hash) { console.error('BS_CORE=bundled: в loader.js не найдены BS_BUNDLED_VERSION / BS_BUNDLED_HASH'); process.exit(2); }
+    const body = JSON.stringify({ app_version: ver, css_version: ver, app_digital: +ver.replace(/\D/g, ''), css_digital: +ver.replace(/\D/g, ''), time: Date.now(), hash });
+    const make = browser.newContext.bind(browser);
+    browser.newContext = async o => {
+        const c = await make(o);
+        await c.route(/\/lampa-main\/assembly\.json/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body }));
+        return c;
+    };
+    process.stderr.write('[smoke] BS_CORE=bundled: Lampa ' + ver + ' из пакета (' + hash + ')\n');
+}
 
 async function newPage(vw, vh) {
     const page = await (await browser.newContext({ viewport: { width: vw || 1280, height: vh || 720 }, locale: 'ru-RU' })).newPage();
@@ -349,7 +370,8 @@ async function streamStyle(width) {
         await page.waitForTimeout(5000);
         const st = await page.evaluate(() => {
             const act = document.querySelector('.activity--active');
-            const rows = [...act.querySelectorAll('.items-line')].map(l => ({ t: ((l.querySelector('.items-line__title') || {}).textContent || '').trim(), n: l.querySelectorAll('.card').length,
+            // карточки ряда — что бы ядро в него ни положило: .card, .card-episode (ряд CUB «Shots», ядро 3.5.1) или иной .selector в теле ряда
+            const rows = [...act.querySelectorAll('.items-line')].map(l => ({ t: ((l.querySelector('.items-line__title') || {}).textContent || '').trim(), n: l.querySelectorAll('.items-line__body .selector, .card').length,
                 nums: [...l.querySelectorAll('.bs-st-num')].map(x => x.textContent) }));
             return { body: document.body.classList.contains('bs-stream'), home: !!act.querySelector('.bs-sh--home .bs-sh__panel'), head: getComputedStyle(document.querySelector('.head')).display,
                 rows, ctrl: (Lampa.Controller.enabled() || {}).name };
@@ -398,6 +420,7 @@ async function streamStyle(width) {
         if (topnav) {
             if (o.ctrl !== 'bs_stream_top' || !o.bill) fail(name + ': Назад с рядов — не афиша с фокусом в меню сверху (' + o.ctrl + ')');
             o = await key('ArrowDown');
+            if (o.ctrl === 'bs_stream_tabs') o = await key('ArrowDown');   // вниз из меню — вкладки сервисов (владелец 2026-12-04), ещё вниз — афиша
             if (o.ctrl !== 'bs_stream_bill') fail(name + ': вниз из меню сверху — не на афишу (' + o.ctrl + ')');
         } else if (o.ctrl !== 'bs_stream_bill' || !o.bill) fail(name + ': Назад с рядов не вернул на афишу (' + o.ctrl + ')');
         o = await key('ArrowDown'); o = await key('ArrowUp');
@@ -407,7 +430,9 @@ async function streamStyle(width) {
         await page.keyboard.press('Enter'); await page.waitForTimeout(6000);
         const opened = await page.evaluate(() => (Lampa.Activity.active() || {}).component);
         o = await key('Escape', 3000);
-        const back = await page.evaluate(() => ((document.querySelector('.activity--active .selector.focus') || {}).textContent || '').trim());
+        // «Подробнее» на афише — кнопка-значок, подпись стоит под ней (.bs-sh__ibl, 2.4.2x); у кнопки с текстом — её текст
+        const back = await page.evaluate(() => { const f = document.querySelector('.activity--active .selector.focus'), l = f && f.parentNode && f.parentNode.querySelector('.bs-sh__ibl');
+            return ((f && f.textContent.trim()) || (l && l.textContent) || '').trim(); });
         if (opened !== 'full') fail(name + ': «Подробнее» не открыл карточку (' + opened + ')');
         else if (o.ctrl !== 'bs_stream_bill' || back !== 'Подробнее') fail(name + ': Назад с карточки — фокус не на «Подробнее» (' + o.ctrl + ', «' + back + '»)');
         o = await key('ArrowLeft'); o = await key('ArrowLeft');
@@ -480,7 +505,7 @@ async function streamLight(width) {
         const card = await page.evaluate(() => { const a = document.querySelector('.activity--active');
             return { nodes: a.getElementsByTagName('*').length, rows: [...a.querySelectorAll('.items-line__title')].map(t => t.textContent.trim()),
                 heavy: a.querySelectorAll('.full-person, .full-review, .full-descr__text, .bs-sfm').length, about: !a.querySelector('.full-start-new__buttons .bs-sf-about') && !!a.querySelector('.full-start-new__buttons .button--options'),
-                round: [...a.querySelectorAll('.full-start-new__buttons .selector')].filter(b => b.offsetWidth && /button--book|bs-sf-like|button--options|button--reaction|button--subscribe|bs-sf-about/.test(b.className)).sort((x, y) => x.getBoundingClientRect().left - y.getBoundingClientRect().left).map(b => (b.className.match(/button--book|bs-sf-like|button--options|button--reaction|button--subscribe|bs-sf-about/) || [''])[0]),
+                round: [...a.querySelectorAll('.full-start-new__buttons .selector')].filter(b => b.offsetWidth && /bs-sf-book|button--book|bs-sf-like|button--options|button--reaction|button--subscribe|bs-sf-about/.test(b.className)).sort((x, y) => x.getBoundingClientRect().left - y.getBoundingClientRect().left).map(b => (b.className.match(/bs-sf-book|button--book|bs-sf-like|button--options|button--reaction|button--subscribe|bs-sf-about/) || [''])[0]),
                 more: a.querySelectorAll('.bs-sf__more').length, focus: (document.querySelector('.selector.focus') || {}).className || '' }; });
         card.imgs = imgs; counting = false;
         lt.card = card;
@@ -491,7 +516,8 @@ async function streamLight(width) {
         if (card.imgs > LIGHT_IMGS) fail(name + ': карточка запросила ' + card.imgs + ' картинок (бюджет ' + LIGHT_IMGS + ', было 40)');
         if (!/bs-sf__tile/.test(card.focus)) fail(name + ': вниз до конца карточки — фокус ушёл с «Похожего» (' + card.focus.slice(0, 50) + ')');
         // владелец 2026-12-03: круглые кнопки — только «Избранное», «Нравится», «⋯»; «Подробнее» / «Реакции» / «Подписаться» — в «⋯»
-        if (card.round.join(',') !== 'button--book,bs-sf-like,button--options') fail(name + ': круглые кнопки карточки — ' + card.round.join(', ') + ' (нужно: Избранное, Нравится, ⋯)');
+        // «Избранное» — своя кнопка «В список» (.bs-sf-book, 2.4.2x: закладка как на афише), кнопка ядра (.button--book) при ней спрятана
+        if (!/^(bs-sf-book|button--book),bs-sf-like,button--options$/.test(card.round.join(','))) fail(name + ': круглые кнопки карточки — ' + card.round.join(', ') + ' (нужно: Избранное, Нравится, ⋯)');
         if (!card.about) return fail(name + ': на карточке нет «⋯» (или осталась ⓘ)');
         await page.evaluate(() => { const b = document.querySelector('.activity--active .button--options'); Lampa.Controller.toggle('full_start'); Lampa.Controller.collectionFocus(b, b.parentNode); });
         await page.waitForTimeout(500);
@@ -523,9 +549,12 @@ async function streamLight(width) {
         if (o.ctrl !== 'full_start' || !/button--options/.test(o.cls)) fail(name + ': Назад из «Подробнее» — фокус не на «⋯» (' + o.ctrl + ', ' + o.cls.slice(0, 50) + ')');
         // «⋯» → «Реакции» → Назад: фокус снова на «⋯» (ревью и тестировщик 2026-12-03: был на «Смотреть»)
         await page.keyboard.press('Enter'); await page.waitForTimeout(1200);
-        await page.keyboard.press('ArrowDown'); await page.waitForTimeout(300);
-        const r1 = await page.evaluate(() => ((document.querySelector('.selectbox-item.focus .selectbox-item__title') || {}).textContent || '').trim());
-        if (r1 !== 'Реакции') fail(name + ': второй пункт «⋯» — не «Реакции» (' + r1 + ')');
+        // «Реакции» ищем по названию, а не по месту: между «Подробнее» и ними — «Источник», «Трейлер», «Избранное» (есть не у всех карточек)
+        const focused = () => page.evaluate(() => ((document.querySelector('.selectbox-item.focus .selectbox-item__title') || {}).textContent || '').trim());
+        let r1 = '';
+        const passed = [];
+        for (let i = 0; i < 6 && r1 !== 'Реакции'; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(300); r1 = await focused(); passed.push(r1); }
+        if (r1 !== 'Реакции') fail(name + ': в меню «⋯» нет пункта «Реакции» (' + passed.join(' | ') + ')');
         else {
             await page.keyboard.press('Enter'); await page.waitForTimeout(1500);
             await page.keyboard.press('Backspace'); await page.waitForTimeout(1200);
@@ -2375,6 +2404,13 @@ async function streamQa(width) {
         return +((luminance(box.c) + 0.05) / (bg + 0.05)).toFixed(2);
     };
     // полоса слева: столбик у самого края экрана (значков там нет) — чёрный, фон Lampa не просвечивает
+    // сколько точек полосы слева не из палитры «Стрима» (ночь #0B1326, сумерки #17213D; допуск на сглаживание)
+    const railOff = async () => {
+        const img = decodePng(await page.screenshot({ clip: { x: 2, y: Math.round(height * 0.1), width: 10, height: Math.round(height * 0.8) } }));
+        const near = (p, c) => Math.abs(p[0] - c[0]) <= 6 && Math.abs(p[1] - c[1]) <= 6 && Math.abs(p[2] - c[2]) <= 6;
+        const bad = img.pixels.filter(p => !near(p, [11, 19, 38]) && !near(p, [23, 33, 61]));
+        return { off: bad.length, sample: bad.length ? bad[0].slice(0, 3).join(', ') : '' };
+    };
     const railDark = async () => {
         const img = decodePng(await page.screenshot({ clip: { x: 2, y: Math.round(height * 0.1), width: 10, height: Math.round(height * 0.8) } }));
         return Math.max(...img.pixels.map(p => Math.max(p[0], p[1], p[2])));
@@ -2406,7 +2442,12 @@ async function streamQa(width) {
             if (n) { const v = n.parentNode.querySelector('.card__view').getBoundingClientRect(), r = n.getBoundingClientRect(); o.ten = +((r.right - v.left) / r.width).toFixed(2); }
             document.querySelectorAll('.activity--active .bs-sh .card--wide').forEach(c => {
                 const t = c.querySelector('.card__promo-title'), v = c.querySelector('.card__vote');
-                if (t && v && t.offsetParent && v.offsetParent && t.textContent.trim() && (() => { const r = document.createRange(); r.selectNodeContents(t); return Math.max(...[...r.getClientRects()].map(x => x.right)); })() > v.getBoundingClientRect().left + 1) o.under.push(t.textContent.trim().slice(0, 30));
+                if (!(t && v && t.offsetParent && v.offsetParent && t.textContent.trim())) return;
+                // «под рейтингом» — видимый текст названия пересекает значок рейтинга по обеим осям. С вида D (2.4.2x) название стоит
+                // под кадром, а рейтинг — на кадре: по горизонтали они совпадают всегда, это не наезд (прежняя проверка сравнивала только x);
+                // текст, обрезанный многоточием, дальше своей строки не виден — правый край не шире блока названия.
+                const vr = v.getBoundingClientRect(), tb = t.getBoundingClientRect(), rg = document.createRange(); rg.selectNodeContents(t);
+                if ([...rg.getClientRects()].some(x => Math.min(x.right, tb.right) > vr.left + 1 && x.left < vr.right - 1 && x.bottom > vr.top + 1 && x.top < vr.bottom - 1)) o.under.push(t.textContent.trim().slice(0, 30));
             });
             return o;
         });
@@ -2677,8 +2718,10 @@ async function streamQa(width) {
             o = await key('Enter', 5000);
             if (o.comp !== 'bs_stream_episodes') fail(name + ': «Эпизоды» не открылись (' + o.comp + ')');
             else {
-                qa.railEps = await railDark();
-                if (qa.railEps > 40) fail(name + ' #19: в «Эпизодах» фон Lampa просвечивает в полосе слева (яркость ' + qa.railEps + ')');
+                // слева в «Эпизодах» — колонка сезонов цвета «сумерки» (#17213D, с меню сверху она идёт от края экрана): не чёрная
+                // полоса, а наш цвет. Фон Lampa просвечивает — значит, в полосе есть точки не из палитры «Стрима» (ночь / сумерки).
+                qa.railEps = await railOff();
+                if (qa.railEps.off > 0) fail(name + ' #19: в «Эпизодах» фон Lampa просвечивает в полосе слева (точек не из палитры: ' + qa.railEps.off + ', например rgb(' + qa.railEps.sample + '))');
                 await key('ArrowDown', 3000);
                 o = await key('ArrowRight', 700);
                 const s2 = await page.evaluate(() => ({ on: ((document.querySelector('.activity--active .bs-se__season--on') || {}).textContent || ''),
@@ -2983,7 +3026,13 @@ async function streamSmooth(width, weak) {
 
         // стили: два слоя кадра с переходом opacity; ряды — переход transform
         sm.css = await page.evaluate(() => {
-            const a = document.querySelector('.activity--active'), L = [...a.querySelectorAll('.bs-sh__img')], cs = L[0] && getComputedStyle(L[0]);
+            const a = document.querySelector('.activity--active'), L = [...a.querySelectorAll('.bs-sh__img')],
+                // переход opacity — у показанного слоя (.bs-on; задача 21: спрятанный слой перехода не держит, .bs-now — кадр новой
+                // вкладки без перехода). Сверяем само правило на пробном слое рядом с настоящими: какой слой показан в этот миг
+                // (кадр ещё грузится, афиша листается) — от случая, а прежде сверяли первый слой, каким бы он ни был
+                probe = L[0] ? L[0].parentNode.appendChild(Object.assign(document.createElement('div'), { className: 'bs-sh__img bs-on' })) : null, pc = probe && getComputedStyle(probe),
+                cs = pc ? { transitionProperty: pc.transitionProperty, transitionDuration: pc.transitionDuration } : null;
+            if (probe) probe.remove();
             const rb = a.querySelector('.bs-sh .items-line .scroll__body'), mb = a.querySelector('.bs-sh > .scroll > .scroll__content > .scroll__body');
             const tr = el => { if (!el) return ''; const c = getComputedStyle(el); return c.transitionProperty + ' ' + c.transitionDuration; };
             const main = a.querySelector('.bs-sh > .scroll'), line = a.querySelector('.bs-sh .items-line__body > .scroll');
@@ -3610,7 +3659,9 @@ async function chronoCheck(style, width) {
         }
         await page.waitForTimeout(3000);             // «Смотреть» Sunic Apps (bsmenu.js) встаёт позже — кнопка переезжает за неё
         const pos = await page.evaluate(() => {
-            const a = document.querySelector('.activity--active'), b = a.querySelector('.bs-chrono-btn'), w = a.querySelector('.full-start-new__buttons .bs-watch, .full-start-new__buttons .button--priority');
+            // «Смотреть» — та кнопка, что видна: в «Стриме» своя (.bs-sf-play), кнопка bsmenu.js (.bs-watch) там спрятана
+            const a = document.querySelector('.activity--active'), b = a.querySelector('.bs-chrono-btn'),
+                w = [...a.querySelectorAll('.full-start-new__buttons .bs-sf-play, .full-start-new__buttons .bs-watch, .full-start-new__buttons .button--priority')].find(e => e.offsetParent && getComputedStyle(e).display !== 'none') || null;
             const vis = [...a.querySelectorAll('.full-start-new__buttons > .selector')].filter(e => e.offsetParent && getComputedStyle(e).display !== 'none')
                 .map(e => ({ e, r: e.getBoundingClientRect() })).sort((x, y) => (Math.abs(x.r.top - y.r.top) > 5 ? x.r.top - y.r.top : x.r.left - y.r.left)).map(x => x.e);
             const br = b.getBoundingClientRect();
@@ -5340,7 +5391,8 @@ async function streamScreens(width) {
         await shot('09-profile');
         if (!m) fail(name + ': окно (Lampa.Modal) не открылось');
         else {
-            if (m.bg !== 'rgb(24, 24, 24)') fail(name + ': окно в старом виде (фон ' + m.bg + ')');
+            // палитра «Стрима» с 2.4.2x — «сумерки» #17213D (её же сверяет --palette-only); прежний серый rgb(24, 24, 24) устарел
+            if (m.bg !== 'rgb(23, 33, 61)') fail(name + ': окно в старом виде (фон ' + m.bg + ')');
             if (m.w < 700) fail(name + ': заголовок окна тонкий (' + m.w + ')');
             await page.keyboard.press('Escape'); await page.waitForTimeout(1000);
             const a = await state();
@@ -5352,7 +5404,7 @@ async function streamScreens(width) {
         // в настройках окна — в виде Lampa (правило владельца)
         const inSettings = await page.evaluate(() => { document.body.classList.add('settings--open'); Lampa.Modal.open({ title: 'T', html: $('<div>x</div>'), onBack() { Lampa.Modal.close(); } });
             const bg = getComputedStyle(document.querySelector('.modal__content')).backgroundColor; Lampa.Modal.close(); document.body.classList.remove('settings--open'); return bg; });
-        if (inSettings === 'rgb(24, 24, 24)') fail(name + ': окно в настройках тоже перекрашено (там должен остаться вид Lampa)');
+        if (inSettings === 'rgb(23, 33, 61)') fail(name + ': окно в настройках тоже перекрашено (там должен остаться вид Lampa)');
     } finally {
         await bctx.close();
     }
@@ -5513,6 +5565,9 @@ const SHARD = (() => {
     if (!m || +m[1] < 1 || +m[1] > +m[2]) { console.error('--shard k/n: k от 1 до n, например --shard 2/3'); process.exit(2); }
     return { k: +m[1], n: +m[2] };
 })();
+// --sections a,b — только названные разделы полного прогона (имена — в SECTIONS ниже: homeStyle, streamStyle, streamQa, …),
+// без запуска Lampa + Skaz из части 1: быстрый повтор упавшего раздела, у которого нет своего флага --…-only.
+const ONLY = (() => { const i = process.argv.indexOf('--sections'); return i > 0 ? String(process.argv[i + 1] || '').split(',').filter(Boolean) : null; })();
 function shardPick(sections, shard) {
     if (!shard) return sections;
     const load = Array.from({ length: shard.n }, (_, i) => i ? 0 : 20), at = new Array(sections.length);   // 20 с — запуск Lampa + Skaz в части 1
@@ -5525,7 +5580,7 @@ function shardPick(sections, shard) {
 try {
     // запуск Lampa, наши модули и экран источников Skaz — в полном прогоне и в части 1
     core: {
-    if (SHARD && SHARD.k !== 1) break core;
+    if ((SHARD && SHARD.k !== 1) || ONLY) break core;
     const page = await newPage();
     // отпечатки сторонних скриптов (Skaz, byskaz): изменились — видно в отчёте
     page.on('response', async r => {
@@ -5606,7 +5661,8 @@ try {
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) SECTIONS.push(['chronoCheck', 55, async () => { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }]);
     for (const sty of ['', 'stream']) for (const w of [1280, 1920]) SECTIONS.push(['turkCheck', 56, async () => { try { await turkCheck(sty, w); } catch (e) { fail('«Турецкие сериалы» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }]);
     SECTIONS.push(['postersDeadMirror', 7, async () => { try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); } }]);
-    const mine = shardPick(SECTIONS, SHARD);
+    const mine = ONLY ? SECTIONS.filter(x => ONLY.includes(x[0])) : shardPick(SECTIONS, SHARD);
+    if (ONLY && !mine.length) { console.error('--sections: нет таких разделов; есть: ' + SECTIONS.map(x => x[0]).filter((x, i, a) => a.indexOf(x) === i).join(', ')); process.exit(2); }
     if (SHARD) process.stderr.write('[smoke] часть ' + SHARD.k + '/' + SHARD.n + ': ' + (SHARD.k === 1 ? 'запуск Lampa + Skaz, ' : '') + mine.map(x => x[0]).filter((x, i, a) => a.indexOf(x) === i).join(', ') + '\n');
     for (const x of mine) await x[2]();
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);

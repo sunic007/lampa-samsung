@@ -493,12 +493,34 @@ var BSStyle = (function () {
         878: 'Фантастика', 10770: 'Телефильм', 53: 'Триллер', 10752: 'Военный', 37: 'Вестерн', 10759: 'Боевик', 10762: 'Детский',
         10764: 'Реалити-шоу', 10765: 'Фантастика', 10766: 'Мыльная опера', 10767: 'Ток-шоу', 10768: 'Военный' };
 
+    /** Название, которое можно показать: не пустое и не подпись ядра к пустому полю («Серия undefined», «undefined»). */
+    function named(v) { v = v === null || v === undefined ? '' : String(v); return v && !/(^|\s)(undefined|NaN)$/.test(v) ? v : ''; }
+    /** Отрывок CUB «Shots» (ряд на главной; ядро 3.5.1 ставит его между первыми рядами): у него нет своего названия —
+     *  фильм в card_*, кадр в screen, у сериала сезон и серия. null — не отрывок. Его же читает «Стрим» (bsstream.js). */
+    function shot(el) {
+        if (!el || typeof el !== 'object' || !el.card_id || !named(el.card_title) || typeof el.screen !== 'string') return null;
+        var tv = el.card_type === 'tv', year = String(el.card_year || '').slice(0, 4), c = { id: el.card_id, source: 'tmdb', poster_path: el.card_poster || '' };
+        if (tv) { c.name = String(el.card_title); c.first_air_date = String(el.card_year || ''); }
+        else { c.title = String(el.card_title); c.release_date = String(el.card_year || ''); }
+        return { title: String(el.card_title), tv: tv, year: /^\d{4}$/.test(year) ? year : '', img: el.screen, card: c,
+            season: tv && +el.season > 0 && +el.episode > 0 ? +el.season : 0, episode: tv && +el.season > 0 && +el.episode > 0 ? +el.episode : 0,
+            voice: el.voice_name ? String(el.voice_name).slice(0, 40) : '' };
+    }
     /** Что показать о карточке: {title, meta[], descr, img}. null — не карточка фильма. */
     function info(el) {
         if (!el || typeof el !== 'object') return null;
+        var sh = shot(el);
+        if (sh) {
+            var sm = [sh.tv ? 'Сериал' : 'Фильм'], sa = '';
+            if (sh.year) sm.push(sh.year);
+            if (sh.season) sm.push(sh.season + ' сезон, ' + sh.episode + ' серия');
+            try { if (sh.card.poster_path) sa = Lampa.Api.img(sh.card.poster_path, 'w500'); } catch (e) {}
+            return { title: sh.title, meta: sm, descr: '', img: sh.img, alt: sa, card: sh.card, tv: sh.tv };
+        }
         var d = el;
-        if (!d.title && !d.name && d.card && typeof d.card === 'object') d = d.card;   // серия из расписания — её сериал
-        var title = d.title || d.name || '';
+        // серия из расписания или карточка неизвестного ряда ядра без своего названия — её фильм / сериал
+        if (!named(d.title) && !named(d.name) && d.card && typeof d.card === 'object') d = d.card;
+        var title = named(d.title) || named(d.name);
         if (!title) return null;
         var tv = isTv(d);
         var year = String(d.release_date || d.first_air_date || '').slice(0, 4);
@@ -1248,7 +1270,7 @@ var BSStyle = (function () {
 
     return { start: start, current: current, apply: apply, arm: early, openContinue: openContinue, STYLES: STYLES,
         _state: state, _install: install, _uninstall: uninstall, _extras: extras, _decorate: decorate, _homeModule: homeModule,
-        _info: info, _widen: widen, _target: target, _missing: missing, _onActivity: onActivity, _recRow: recRow, _newRow: newRow,
+        _info: info, _shot: shot, _widen: widen, _target: target, _missing: missing, _onActivity: onActivity, _recRow: recRow, _newRow: newRow,
         _trending: trending, _seeds: seeds, _cacheGet: cacheGet, _slim: slim, _rowCall: rowCall, _continueComponent: continueComponent,
         _registerContinue: registerContinue, _menuButton: menuButton, _css: function () { return CSS; },
         _list: list, _day: day, _watchFor: watchFor };
