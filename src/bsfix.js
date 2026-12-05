@@ -84,11 +84,42 @@ var BSFix = (function () {
         if (json.url) return 'ссылка есть: ' + String(json.url).slice(0, 60);
         try { return 'без ссылки: ' + JSON.stringify(json).slice(0, 140); } catch (e) { return 'без ссылки'; }
     }
+    /* ---------- реклама ядра перед фильмом (преролл) — убрана, решение владельца 2026-12-05 ----------
+     * Ядро (Preroll.show в app.js, 3.4.9 и 3.5.0 одинаково) перед фильмом показывает заставку «Реклама»: 3,8 с жёстких
+     * таймеров + загрузка ролика, потом кино (замер: Player.play → 'start' 5,3 с вместо 0,01 с). Рекламу оно берёт из
+     * двух мест, оба закрываем — тогда ядро само сразу зовёт запуск кино (ни таймеров, ни рекламного SDK, ни сети):
+     *  1) свой список — XHR «…/vast?preroll» при запуске и раз в час. Запрос в сеть не пускаем и сразу отвечаем ошибкой:
+     *     ядро перебирает зеркала (их несколько, без сети — мгновенно) и остаётся с пустым списком. Перехват стоит с
+     *     загрузки этого файла — раньше старта ядра. Аккаунт, премиум и настройки человека не трогаем;
+     *  2) реклама от плагина источника — поля vast_* в данных плеера (Z01, Skaz, Online Mod): убираем их в noAds()
+     *     перед Player.play / Player.iptv и у серии из плейлиста плеера.
+     * Баннеры («…/vast?banner») — другое, их не трогаем. */
+    var AD_LIST = /\/vast\?preroll\b/i, AD_KEYS = ['vast_url', 'vast_msg', 'vast_region', 'vast_platform', 'vast_screen'];
+    var AD_BURST = 20, AD_BURST_MS = 60000, AD_SLOW_MS = 30000, adSeen = [];
+    /** Запрос списка рекламы: вместо сети — «ошибка». Ядро, которое на ошибку повторяет без конца, притормаживаем. */
+    function adRefuse(x) {
+        var now = Date.now();
+        while (adSeen.length && now - adSeen[0] > AD_BURST_MS) adSeen.shift();
+        adSeen.push(now);
+        setTimeout(function () { try { if (typeof x.onerror === 'function') x.onerror(); } catch (e) {} }, adSeen.length > AD_BURST ? AD_SLOW_MS : 0);
+    }
+    /** Данные плеера без рекламы плагина. Остальное в объекте не трогаем. */
+    function noAds(d) {
+        if (!d || typeof d !== 'object') return d;
+        for (var i = 0; i < AD_KEYS.length; i++) if (AD_KEYS[i] in d) try { delete d[AD_KEYS[i]]; } catch (e) {}
+        return d;
+    }
+
     (function hookXhr() {
         var XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function (m, u) { this.__bsd = /skaz\.tv\/(lite|lifeevents|rch)\b/i.test(String(u)) ? String(u) : ''; return XO.apply(this, arguments); };
+        XMLHttpRequest.prototype.open = function (m, u) {
+            this.__bsd = /skaz\.tv\/(lite|lifeevents|rch)\b/i.test(String(u)) ? String(u) : '';
+            this.__bsad = AD_LIST.test(String(u));
+            return XO.apply(this, arguments);
+        };
         XMLHttpRequest.prototype.send = function () {
             var x = this, u = x.__bsd, t = Date.now();
+            if (x.__bsad) return adRefuse(x);
             if (u) {
                 var short = shortUrl(u), key = short.replace(/\?.*$/, '');
                 var done = function (kind) {
@@ -227,13 +258,16 @@ var BSFix = (function () {
             var self = this;
             // запоздалый запуск после «Назад» на заставке «Смотреть» (bssources.js) — не включаем
             try { if (window.BSSources && BSSources.stalePlay && BSSources.stalePlay()) { log('play', 'запоздалый запуск после отмены — пропущен'); stopLoading(); return; } } catch (e) {}
+            noAds(args[0]);
             return affordable(args[0], function () { return play.apply(self, args); });
         }, 'play');
+        // ТВ-каналы: ядро показывает рекламу, только если плагин дал vast_url
+        wrapFn(Lampa.Player, 'iptv', '__bsAd', function (iptv, args) { noAds(args[0]); return iptv.apply(this, args); });
         // Плейлист: адрес серии бывает строкой (запуск сразу) или функцией, которая добудет его и вызовет колбэк.
         wrapFn(Lampa.PlayerPlaylist && Lampa.PlayerPlaylist.listener, 'send', '__bs', function (send, args) {
                 var self = this, type = args[0], e = args[1];
                 if (type !== 'select' || !e || !e.item) return send.apply(self, args);
-                var item = e.item, getUrl = item.url;
+                var item = noAds(e.item), getUrl = item.url;
                 try { nextInList(item); } catch (x) { log('next', x.message); }
                 if (typeof getUrl === 'function' && !getUrl.__bs) {
                     item.url = function (cb) {

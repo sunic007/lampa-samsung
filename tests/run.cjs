@@ -2850,6 +2850,95 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     c2.Lampa.Noty.show('Привет', { time: 1 }, 'extra');
     t('совместимость: сбой нашей правки — уведомление Lampa всё равно показано', got.length === 1 && got[0][0] === 'Привет' && got[0][2] === 'extra');
 }
+/* ---- bsfix.js: реклама ядра перед фильмом (преролл) убрана — на настоящем коде ядра из app.js ---- */
+{
+    // Код преролла вырезаем из app.js как есть (IMA + VastManager + Preroll): меняется ядро — тест идёт по новому коду.
+    const core = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
+    const cut = (from, to) => { const a = core.indexOf(from), b = a < 0 ? -1 : core.indexOf(to, a); return a < 0 || b < 0 ? '' : core.slice(a, b); };
+    const ima = cut('  var sdk2_try = 0;', '  var IMA = {'), mgr = cut('  var VastManager = ', '  var _DEFAULT_PLAYER_CONFI');
+    t('реклама: код преролла найден в app.js (IMA, VastManager, Preroll)', /function getMediaType/.test(ima) && /var Preroll = \{/.test(mgr) && /vast\?/.test(mgr));
+    const ADS = JSON.stringify({ secuses: true, ad: [{ url: 'https://ad.example/tag?p=1', active: 1, name: 'skaz', whitout_genre: '', platforms: [], impressions: 70, screen: 'all', region: 'ru' }] });
+    // fix: true — с нашим bsfix.js; false — ядро как есть (проверка, что тест ловит рекламу)
+    const adEnv = fix => {
+        const timers = [], net = [], sdk = [], body = [], vast = [], store = {};
+        const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } }, lampa_settings: { developer: {} }, innerWidth: 1280, innerHeight: 720 };
+        function XHR() {}
+        XHR.prototype = { open(m, u) { this.url = String(u); }, send() { net.push(this); }, setRequestHeader() {}, addEventListener() {} };
+        const jq = () => ({ last: () => jq(), text: () => '', find: () => jq(), addClass: () => jq(), append(h) { body.push(h); return jq(); }, remove() { body.pop(); }, length: 0 });
+        const ctx = { window: w, XMLHttpRequest: XHR, console: { log() {}, error() {}, warn() {} }, Date, JSON, Math, Object, String, Array, Boolean, Number, Promise, parseInt, encodeURIComponent,
+            setTimeout: (fn, ms) => { timers.push({ fn, ms: ms || 0 }); return timers.length; }, clearTimeout() {}, $: jq,
+            Lampa: { Storage: { get: () => '', field: () => '' }, Noty: { show() {} }, Activity: { active: () => ({ activity: {} }) }, PlayerPlaylist: { get: () => [] } } };
+        w.window = w; vm.createContext(ctx);
+        if (fix) vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+        Object.assign(ctx, { sdk, vast, started: [],
+            _classCallCheck() {}, _createClass(C, p) { p.forEach(d => { C.prototype[d.key] = d.value; }); return C; },
+            Arrays: { extend(a, b) { for (const k in b) if (a[k] === undefined) a[k] = b[k]; }, isArray: Array.isArray, getKeys: Object.keys },
+            Timer: { add() {} }, object$2: { cub_mirrors: ['cub.rip', 'durex.monster', 'cubnotrip.top'], github_lampa: 'http://lampa/' },
+            Utils$1: { protocol: () => 'http://', putScriptAsync(list) { sdk.push(list[0]); }, guid: () => 'g', uid: () => 'u' },
+            Storage: { get: () => ({}), set() {}, field: () => '' }, Platform: { get: () => 'tizen', screen: () => true }, vpn: { code: () => 'ru' },
+            Account: { hasPremium: () => false }, Personal: { confirm: () => false }, ServiceMetric: { counter() {} }, Torserver: { ip: () => '' }, Activity: { active: () => ({ component: 'full' }) },
+            Controller: { enabled: () => ({ name: 'content' }), add() {}, toggle() {}, clear() {} }, Background: { theme() {} }, Lang: { translate: s => s },
+            // показ рекламы: ролик «идёт» и сам не кончается — как у человека на экране
+            Vast: function (p) { vast.push(p.url); this.listener = { follow() {} }; }, Vast3: function (p) { vast.push(p.url); this.listener = { follow() {} }; } });
+        vm.runInContext(ima + ';var IMA = { loadSDK: loadSDK, buildUrl: buildUrl, getMediaType: getMediaType, canShow: canShow, metric: metric };' + mgr + ';this.Preroll = Preroll;', ctx);
+        const tick = () => { let n = 0; while (timers.length && n++ < 200) timers.shift().fn(); };
+        // сервер рекламы отвечает всем, кто до него дошёл
+        const answer = () => { net.splice(0).forEach(x => { if (/vast\?preroll/.test(x.url)) { x.status = 200; x.responseText = ADS; if (x.onload) x.onload(); } }); };
+        ctx.Preroll.init(); tick(); const asked = net.filter(x => /vast\?preroll/.test(x.url)).length; answer(); tick();
+        // как Player.play ядра: кино стартует в колбэке Preroll.show
+        ctx.Lampa.Player = { play(d) { ctx.Preroll.show(d, () => ctx.started.push(d)); }, iptv(d) { d.iptv = true; if (d.vast_url) ctx.Preroll.show(d, () => ctx.started.push(d)); else ctx.started.push(d); }, close() {} };
+        if (fix) ctx.M._hookPlay();
+        return { ctx, timers, net, sdk, body, vast, asked, tick, answer };
+    };
+    if (ima && mgr) {
+        // без нашей правки ядро рекламу показывает — значит, тест её видит
+        let e = adEnv(false);
+        e.ctx.Lampa.Player.play({ url: 'http://v/film.mp4' });
+        t('реклама: ядро как есть — список рекламы запрошен, перед фильмом заставка «Реклама», кино ждёт', e.asked === 1 && e.body.length === 1 && e.ctx.started.length === 0 && e.timers.some(x => x.ms === 3500) && e.sdk.length === 1);
+        e = adEnv(false);
+        e.ctx.vpn.code = () => 'uz';
+        e.ctx.Lampa.Player.play({ url: 'http://v/film.mp4', vast_url: 'https://plugin.example/vast.xml' });
+        t('реклама: ядро как есть — реклама от плагина (vast_url) тоже задерживает кино', e.body.length === 1 && e.ctx.started.length === 0);
+
+        // с правкой: список рекламы ядра не запрашивается и остаётся пустым
+        e = adEnv(true);
+        t('реклама: запрос списка рекламы в сеть не уходит', e.asked === 0);
+        t('реклама: ядро не ждёт ответа и не перебирает зеркала бесконечно — таймеров не осталось', e.timers.length === 0);
+        let d = { url: 'http://v/film.mp4', title: 'Фильм' };
+        e.ctx.Lampa.Player.play(d);
+        t('реклама: кино стартует сразу — без заставки, без таймеров, без загрузки рекламного SDK', e.ctx.started[0] === d && e.body.length === 0 && e.timers.length === 0 && e.sdk.length === 0 && e.vast.length === 0);
+        // реклама от плагина источника (Z01, Skaz, Online Mod кладут vast_url в данные плеера)
+        d = { url: 'http://v/film2.mp4', vast_url: 'https://plugin.example/vast.xml', vast_msg: 'м', vast_region: 'ru,uz', vast_platform: 'tizen', vast_screen: 'tv', quality: { '1080p': 'http://v/film2.mp4' } };
+        e.ctx.Lampa.Player.play(d);
+        t('реклама: vast_url от плагина — кино тоже сразу', e.ctx.started[1] === d && e.body.length === 0 && e.timers.length === 0 && e.sdk.length === 0);
+        t('реклама: остальные данные плеера не тронуты', d.url === 'http://v/film2.mp4' && d.quality['1080p'] === 'http://v/film2.mp4' && !('vast_url' in d) && !('vast_msg' in d));
+        d = { url: 'http://tv/ch.m3u8', vast_url: 'https://plugin.example/vast.xml' };
+        e.ctx.Lampa.Player.iptv(d);
+        t('реклама: ТВ-каналы (Player.iptv) с vast_url — сразу', e.ctx.started[2] === d && e.body.length === 0 && e.timers.length === 0);
+        let threw = false;
+        try { e.ctx.Lampa.Player.iptv(null); } catch (x) { threw = /iptv|null/i.test(String(x && x.message)); }   // null роняет сам фальшивый плеер, не перехват
+        t('реклама: пустые данные перехват не роняют (ошибка — только от самого плеера)', threw);
+        // повторная загрузка списка раз в час (Timer ядра зовёт Manager.load) — тоже мимо сети
+        e.ctx.Preroll.init(); e.tick();
+        t('реклама: повторный запрос списка (раз в час) тоже не уходит', e.net.filter(x => /vast\?preroll/.test(x.url)).length === 0 && e.timers.length === 0);
+        // остальные запросы идут как шли (баннеры — отдельное решение, источники Skaz, всё прочее)
+        const X = e.ctx.XMLHttpRequest, sent = u => { const x = new X(); x.open('GET', u, true); x.send(); return e.net.indexOf(x) >= 0; };
+        t('реклама: прочие запросы не тронуты', sent('http://skaz.tv/vast?banner') && sent('http://online3.skaz.tv/lite/rezka/movie?id=1') && sent('http://skaz.tv/vastness?preroll=1') && sent('https://tmdb.example/3/movie/1'));
+        // ядро, которое на ошибку отвечает немедленным повтором без конца, не должно крутить процессор ТВ
+        const x = new X();
+        x.onerror = () => { x.open('GET', 'http://skaz.tv/vast?preroll', true); x.send(); };
+        x.open('GET', 'http://skaz.tv/vast?preroll', true); x.send();
+        let fast = 0; while (e.timers.length && e.timers[0].ms < 1000 && fast < 500) { fast++; e.timers.shift().fn(); }
+        t('реклама: бесконечные повторы запроса притормаживаются (не чаще раза в 30 с)', fast < 100 && e.timers.length === 1 && e.timers[0].ms >= 30000 && e.net.filter(q => /vast\?preroll/.test(q.url)).length === 0);
+        // плейлист плеера: следующая серия с vast_url (внутренний play ядра в обход Player.play)
+        const item = { url: 'http://v/e2.mp4', vast_url: 'https://plugin.example/vast.xml' };
+        e.ctx.Lampa.PlayerPlaylist.listener = { send(type, ev) { if (type === 'select') e.ctx.Preroll.show(ev.item, () => e.ctx.started.push(ev.item)); } };
+        e.ctx.M._hookPlay();
+        e.timers.length = 0;
+        e.ctx.Lampa.PlayerPlaylist.listener.send('select', { item });
+        t('реклама: серия из плейлиста плеера с vast_url — сразу', e.ctx.started.indexOf(item) >= 0 && e.body.length === 0 && e.timers.length === 0);
+    }
+}
 /* ---- bsfix.js: Online Mod — пустой балансер, сами пробуем следующий ---- */
 {
     const F = fixCtx(), calls = [], gave = [];
