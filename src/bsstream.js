@@ -245,7 +245,10 @@ var BSStream = (function () {
             };
             S.keyUp = function (e) {
                 if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); }
-                if (e && OK_KEYS.indexOf(e.keyCode || e.which || 0) >= 0) {       // ОК с пульта: ядро нажмёт его сейчас же (okGuard)
+                // ОК с пульта: ядро нажмёт его сейчас же (okGuard). Метка нужна только в окне после открытия карточки — иначе
+                // okGuard её не смотрит, и таймер в каждом отпускании ОК (смена вкладки, ряды) ни к чему
+                var at = S.fullAt || 0;
+                if (e && at && Date.now() - at < OK_GUARD_MS && OK_KEYS.indexOf(e.keyCode || e.which || 0) >= 0) {
                     S.okReal = true;
                     setTimeout(function () { S.okReal = false; }, 0);
                 }
@@ -514,7 +517,7 @@ var BSStream = (function () {
     var RAIL_SELF = { bs_stream_apps: 1, bs_stream_more: 1 };
     function onEnter(e) {
         var t = e && e.target;
-        if (!S.on || !t || !$('body').hasClass('bs-stream-rail')) return;
+        if (!S.on || !t || !hasCls(document.body, 'bs-stream-rail')) return;   // без jQuery: зовут на каждый ОК
         var it = up(t, 'bs-sn'), a = it && up(it, 'menu') ? it.getAttribute('data-action') : '';
         if (!a || RAIL_SELF[a]) return;
         if (a === 'settings') { S.railSet = { el: it, armed: false }; return; }
@@ -2143,17 +2146,33 @@ var BSStream = (function () {
      *  край окна режет, — с классом bs-tab--cut (прозрачная): обрезанного слова («Disn», «Ив») не видно (тестер 2.4.24).
      *  Поле до края (6.5 % окна) шире тени (5 %): вкладка в фокусе не в тени и не обрезана.
      *  Капсулы «Сериалы · Фильмы» здесь нет (она строкой ниже, el из неё — ленту не трогаем).
-     *  Размеры (offsetWidth и т. п.) заставляют браузер считать раскладку всей главной прямо в нажатии, а зовут нас на каждый
-     *  фокус вкладки и афиши. Поэтому у строки, которая влезает с запасом (обычный случай: до 6 сервисов), меряем один раз
-     *  и помним это на ней самой (bar.bsFit — ширина окна при замере; новая главная — новая строка — новый замер). */
+     *  Размеры (offsetWidth и т. п.), прочитанные в нажатии сразу после смены фокуса, заставляют браузер считать раскладку
+     *  всей главной прямо в нажатии (замер 2.4.25, ×6: первая стрелка по вкладкам новой главной 128–221 мс; каждая — 25–37 мс
+     *  при 7+ сервисах). Поэтому строку меряем один раз (tabsMeasure: окно, лента, место и ширина каждой вкладки — на самой
+     *  строке, bar.bsM) и дальше считаем только по замеру; заново — новая строка (новая главная) или другая ширина окна.
+     *  Замера ещё нет — меряем в ближайшем кадре (раскладку браузер считает там всё равно), не в нажатии. Фокус вкладки
+     *  меняет только transform (scale) — места вкладок не двигает. */
     function tabsScroll(bar, el) {
         var vp = bar && bar.firstChild, box = vp && vp.firstChild;
-        if (!box || !el || !box.style || typeof el.offsetLeft !== 'number' || el.parentNode !== box.firstChild) return;
-        if (bar.bsFit && bar.bsFit === window.innerWidth && !S.tabsX) return;
-        var vw = vp.clientWidth || 0, full = box.offsetWidth || 0;
-        if (vw <= 0) return;                                        // строка не видна (экран не построен) — потом
-        bar.bsFit = full <= vw * 0.9 ? window.innerWidth : 0;      // запас 10 %: вкладка в фокусе крупнее, шрифт мог догрузиться
-        var x = S.tabsX || 0, pad = Math.round(vw * 0.065), l = el.offsetLeft, r = l + el.offsetWidth;
+        if (!box || !el || !box.style || !('offsetLeft' in el) || el.parentNode !== box.firstChild) return;
+        var m = bar.bsM;
+        if (!m || m.iw !== window.innerWidth) {
+            bar.bsWant = el;
+            if (bar.bsWait) return;                                 // замер уже назначен — встанем к последней вкладке в фокусе
+            bar.bsWait = true;
+            frame(function () {
+                bar.bsWait = false;
+                var want = bar.bsWant;
+                bar.bsWant = null;
+                if (!bar.parentNode || !tabsMeasure(bar)) return;   // строка ушла или не видна (экран не построен) — потом
+                tabsScroll(bar, want);
+            });
+            return;
+        }
+        if (m.fit && !S.tabsX) return;                              // всё влезает с запасом (обычный случай: до 6 сервисов)
+        var vw = m.vw, full = m.full, k = el.getAttribute('data-tab'), p = m.at[k];
+        if (!p) return;
+        var x = S.tabsX || 0, pad = Math.round(vw * 0.065), l = p[0], r = l + p[1];
         if (l - x < pad) x = l - pad;
         if (r - x > vw - pad) x = r - vw + pad;
         x = Math.max(0, Math.min(x, full - vw + pad));             // у последней вкладки — то же поле (растёт в фокусе)
@@ -2162,15 +2181,25 @@ var BSStream = (function () {
         var cls = 'bs-tabs__vp' + (x > 0 ? ' bs-tabs--more-l' : '') + (full - x > vw + 1 ? ' bs-tabs--more-r' : '');
         S.tabsVp = cls;
         if (vp.className !== cls) vp.className = cls;
-        var tabs = box.firstChild.childNodes, cut = {}, i, t, tl, on;
+        var tabs = box.firstChild.childNodes, cut = {}, i, t, on;
         for (i = 0; i < tabs.length; i++) {
             t = tabs[i];
-            tl = t.offsetLeft;
-            on = tl < x - 1 || tl + t.offsetWidth > x + vw + 1;
+            p = m.at[t.getAttribute('data-tab')];
+            if (!p) continue;
+            on = p[0] < x - 1 || p[0] + p[1] > x + vw + 1;
             if (on) cut[t.getAttribute('data-tab')] = 1;
             if (on !== /(^| )bs-tab--cut( |$)/.test(t.className)) $(t).toggleClass('bs-tab--cut', on);
         }
         S.tabsCut = cut;
+    }
+    /** Замер строки вкладок (один на строку): null — строка не видна. fit — влезает с запасом 10 % (шрифт мог догрузиться). */
+    function tabsMeasure(bar) {
+        var vp = bar && bar.firstChild, box = vp && vp.firstChild, row = box && box.firstChild;
+        if (!row) return null;
+        var vw = vp.clientWidth || 0, full = box.offsetWidth || 0, at = {}, tabs = row.childNodes, i;
+        if (vw <= 0) return null;
+        for (i = 0; i < tabs.length; i++) if (tabs[i].getAttribute) at[tabs[i].getAttribute('data-tab')] = [tabs[i].offsetLeft, tabs[i].offsetWidth];
+        return (bar.bsM = { iw: window.innerWidth, vw: vw, full: full, fit: full <= vw * 0.9, at: at });
     }
     /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку.
      *  Перестройка главной в ядре — сотни мс работы (процессор ×6: 0,5–1,2 с), всё это время экран не обновляется. Поэтому
@@ -2371,10 +2400,27 @@ var BSStream = (function () {
         // у главной и у вкладки сервиса кадр разной высоты (78% и 84%) — прежний кадр остаётся своей высоты, не прыгает
         var oi = og && og.querySelector ? og.querySelector('.bs-sh__img') : null, oh = oi ? oi.offsetHeight : 0, gl = oh && g.children ? g.children : [];
         for (i = 0; i < gl.length; i++) gl[i].style.height = oh + 'px';
+        ghostOneArt(g);
         sh.appendChild(g);
         tabGhostFill(sh, s, kind);
         box.bsHome = slides;
         return box;
+    }
+    /** В копии фона прежней главной — один слой кадра: тот, что виден сверху (bs-top с картинкой; кадр ещё проявлялся —
+     *  он и есть новый), во всю яркость (без bs-now: переход копии задаёт CSS заготовки); второй слой (уходящий кадр или пустой) — вон: в копии нет перехода, а пустой или
+     *  полупрозрачный верхний слой давал «провал афиши в чёрное» при смене вкладки. Картинки нет ни у одного — копия пустая. */
+    function ghostOneArt(g) {
+        var ls = g && g.querySelectorAll ? g.querySelectorAll('.bs-sh__img') : [], keep = null, i, l;
+        var pic = function (x) { var b = x.style && x.style.backgroundImage; return !!b && b !== 'none' && /(^|\s)bs-on(\s|$)/.test(x.className || ''); };
+        for (i = 0; i < ls.length && !keep; i++) if (/(^|\s)bs-top(\s|$)/.test(ls[i].className || '') && pic(ls[i])) keep = ls[i];
+        for (i = ls.length - 1; i >= 0 && !keep; i--) if (pic(ls[i])) keep = ls[i];
+        for (i = 0; i < ls.length; i++) {
+            l = ls[i];
+            if (l === keep) continue;
+            l.style.backgroundImage = 'none';
+            if (l.parentNode) l.parentNode.removeChild(l);
+        }
+        if (keep) keep.className = 'bs-sh__img bs-on bs-top';     // во всю яркость — CSS заготовки (#bs-tab-ghost .bs-on), притухание — bs-gh--wait
     }
     function tabGhostShow(box) {
         if (!box) return;
@@ -2471,6 +2517,7 @@ var BSStream = (function () {
             el = null;
         };
         if (G.act) { try { G.act.style.transition = ''; G.act.style.webkitTransition = ''; } catch (e) {} G.act = null; }
+        if (!now) { try { tabGhostKeep(el); } catch (e) {} }
         gone();
         if (now || noAnim() || $('body').hasClass('bs-stream-lite')) return;
         // текст афиши новой главной проявляется на месте пустых плашек (только opacity); в заготовке текста не было — слой текста один
@@ -2478,6 +2525,37 @@ var BSStream = (function () {
             var info = document.querySelector('.activity--active .bs-sh__info');
             if (info) { $(info).addClass('bs-sh__info--in'); setTimeout(function () { $(info).removeClass('bs-sh__info--in'); }, TAB_GHOST_IN + 100); }
         } catch (e) {}
+    }
+    /** Заготовку снимаем, а кадра афиши у новой главной ещё нет (картинка из сети дольше TAB_GHOST_ART мс; замер 2.4.25:
+     *  «Prime Video → Всё» при 1280 — 1,9 с чёрного): кадр, что был виден в заготовке (новый или притухший прежний), остаётся
+     *  нижним слоем в фоне новой главной (bs-gh__keep, с той же яркостью). Её кадр придёт — проявится поверх, а этот слой
+     *  уберёт swap главной после перехода; не придёт за TAB_GHOST_KEEP мс — уберём сами. */
+    var TAB_GHOST_KEEP = 8000;
+    function tabGhostKeep(el) {
+        var act = document.querySelector('.activity--active'), n = act ? act.querySelector('.bs-sh') : null, gr = n ? n.querySelector('.bs-sh__ground') : null, i;
+        if (!gr || !el || !el.querySelectorAll || gr.querySelector('.bs-gh__keep')) return;
+        var pic = function (x) { var b = x.style && x.style.backgroundImage; return !!b && b !== 'none'; };
+        var own = gr.querySelectorAll('.bs-sh__img.bs-on');
+        for (i = 0; i < own.length; i++) if (pic(own[i])) return;    // у новой главной кадр уже есть
+        var src = el.querySelector('.bs-gh__new'), ls = el.querySelectorAll('.bs-sh__img.bs-on');
+        if (!src || !pic(src)) for (src = null, i = ls.length - 1; i >= 0 && !src; i--) if (pic(ls[i])) src = ls[i];
+        if (!src) return;
+        var op = 1;
+        try { op = parseFloat(window.getComputedStyle(src).opacity); } catch (e) { op = 1; }
+        if (!(op > 0.05)) return;
+        var k = div('bs-sh__img bs-on bs-gh__keep');
+        k.style.backgroundImage = src.style.backgroundImage;
+        if (src.style.height) k.style.height = src.style.height;  // высота прежнего кадра (заготовка её держала) — без скачка
+        k.style.cssText += ';opacity:' + Math.min(1, op) + ';-webkit-transition:none;transition:none';
+        gr.insertBefore(k, gr.firstChild);                         // под слоями кадра главной: её кадр проявится поверх
+        setTimeout(function () { ghostKeepDrop(gr); }, TAB_GHOST_KEEP);
+    }
+    /** Убрать нижний слой кадра от заготовки (bs-gh__keep) из фона главной. */
+    function ghostKeepDrop(gr) {
+        var k = gr && gr.querySelector ? gr.querySelector('.bs-gh__keep') : null;
+        if (!k) return;
+        k.style.backgroundImage = 'none';
+        if (k.parentNode) k.parentNode.removeChild(k);
     }
     /** Домашняя главная открывается, а запомнена вкладка сервиса — сразу её источник (без лишней загрузки «Всё»). */
     function svcStart(o) {
@@ -3319,6 +3397,7 @@ var BSStream = (function () {
                 prev.style.backgroundImage = 'none';
                 heroFree(h.imgs[was]);                              // прежний кадр ушёл — его картинку отпускаем
                 h.imgs[was] = null;
+                ghostKeepDrop(next.parentNode);                     // кадр от заготовки вкладки (tabGhostKeep) — под новым, больше не нужен
                 var p = h.pend;
                 h.pend = null;
                 if (!p) return;
@@ -5611,7 +5690,9 @@ var BSStream = (function () {
         // тёмные плашки терялись на пёстром кадре); кромка — внутренняя тень, размеры не меняет; SEL — выбранная вкладка
         // кромка .5 + тень кадра под вкладками (.8) и под текстом (.9): край плашки не слабее 3 : 1 к любому кадру (на белом
         // кадре под тенью .8 фон не ярче #3C4251, кромка на «вечере» — #8D95AA: 3.3 : 1)
-        var EDGE = 'box-shadow:inset 0 0 0 .1em rgba(243,245,250,.5)', SEL = '#4F5B7A';
+        // SEL к фону строки вкладок (DUSK #17213D): 3.14 : 1 (тестер 2.4.25: прежний #4F5B7A — 2.35 : 1, меньше 3 : 1 для
+        // не-текста); белый текст на SEL — 4.6 : 1; от белой вкладки в фокусе отличается ясно
+        var EDGE = 'box-shadow:inset 0 0 0 .1em rgba(243,245,250,.5)', SEL = '#606E93';
         // «Смотреть» на «Всё» — наш синий (белый текст 8 : 1); у вкладки сервиса — его плитка (ALL_SVC: tile)
         var MAINB = '#2B4A8F';
         var BTN = 'rgba(38,52,90,.8)', BTX = 'rgba(243,245,250,.8)', INK = '#46506A', PILL = '1.5em', CARD_R = '.7em';

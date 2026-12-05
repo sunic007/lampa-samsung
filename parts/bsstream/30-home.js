@@ -663,6 +663,7 @@
                 prev.style.backgroundImage = 'none';
                 heroFree(h.imgs[was]);                              // прежний кадр ушёл — его картинку отпускаем
                 h.imgs[was] = null;
+                ghostKeepDrop(next.parentNode);                     // кадр от заготовки вкладки (tabGhostKeep) — под новым, больше не нужен
                 var p = h.pend;
                 h.pend = null;
                 if (!p) return;

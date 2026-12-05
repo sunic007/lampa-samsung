@@ -9015,6 +9015,11 @@ async function serviceTests() {
                 /\.bs-tabs--more-l:before,\.bs-tabs--more-r:after\{opacity:1\}/.test(css5) &&
                 a.cp.html.querySelectorAll('.bs-tabs__in').length === 1 && !!sub5 && /(^| )bs-tabs( |$)/.test(sub5.parentNode.className) && /bs-tabs--sub/.test(sub5.parentNode.className) &&
                 /bs-tabs__vp/.test(a.cp.html.querySelector('.bs-tabs__in').parentNode.className));
+            // тестер 2.4.25: выбранная вкладка без фокуса (плашка) к фону строки вкладок — не меньше 3 : 1 (не-текст, WCAG 1.4.11)
+            const lum5 = h => { const c = [1, 3, 5].map(k => parseInt(h.substr(k, 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+            const on5 = (/\.bs-tab--on\{[^}]*background:(#[0-9A-Fa-f]{6})/.exec(css5) || [])[1], row5 = (/\.bs-tabs__row,\.bs-tabs__sub\{[^}]*background:(#[0-9A-Fa-f]{6})/.exec(css5) || [])[1];
+            const cr5 = on5 && row5 ? (Math.max(lum5(on5), lum5(row5)) + 0.05) / (Math.min(lum5(on5), lum5(row5)) + 0.05) : 0;
+            t('тестер 2.4.25: выбранная вкладка (' + on5 + ') к фону строки (' + row5 + ') — ' + cr5.toFixed(2) + ' : 1, не меньше 3 : 1', cr5 >= 3);
         }
         {
             const a = home(true);

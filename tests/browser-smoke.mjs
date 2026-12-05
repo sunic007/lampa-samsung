@@ -4855,7 +4855,7 @@ async function streamTabSwap(width, lite) {
             const u = route.request().url(), b = /swb/.test(u), k = (b ? 'b' : 'p') + ([...u].reduce((a, c) => a + c.charCodeAt(0), 0) % 6);
             if (b) net.img.push(u);
             if (!pngs[k]) pngs[k] = tkPng(b ? 1280 : 100, b ? 720 : 150, [[120, 40, 50], [40, 80, 120], [90, 110, 60], [130, 90, 40], [70, 50, 110], [40, 110, 100]][+k.slice(1)]);
-            await new Promise(r => setTimeout(r, b ? TS_IMG_MS : 60));
+            await new Promise(r => setTimeout(r, b ? net.imgMs || TS_IMG_MS : 60));
             return route.fulfill({ status: 200, contentType: 'image/png', headers: cors, body: pngs[k] }).catch(() => {});
         });
         page.on('requestfailed', r => { if (/swb/.test(r.url())) net.imgAborted++; });
@@ -4872,6 +4872,20 @@ async function streamTabSwap(width, lite) {
             const ts = window.__ts = { f: [], on: false, ev: [], lt: [], maxGhost: 0, keys: [] };
             const kl = e => ts.keys.push({ n: e.type, k: e.key, at: Math.round(e.timeStamp), ctrl: (() => { try { return (Lampa.Controller.enabled() || {}).name; } catch (x) { return ''; } })() });
             window.addEventListener('keydown', kl, true); window.addEventListener('keyup', kl, true);
+            // размеры строки вкладок (offsetLeft / offsetWidth / clientWidth у .bs-tabs*), прочитанные прямо в нажатии пульта, —
+            // пересчёт раскладки всей главной в нажатии (замер 2.4.25: первая стрелка по вкладкам 128–221 мс при ×6)
+            ts.lay = []; let inKey = '';
+            // конец нажатия: следующая задача или ближайший кадр — что раньше (ядро ловит нажатие и после нас, на всплытии)
+            const kOn = e => { inKey = e.key; const off = () => { inKey = ''; }; setTimeout(off, 0); requestAnimationFrame(off); };
+            window.addEventListener('keydown', kOn, true); window.addEventListener('keyup', kOn, true);
+            ['offsetLeft', 'offsetWidth', 'clientWidth'].forEach(p => {
+                const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, p), proto = own ? HTMLElement.prototype : Element.prototype, pr = own || Object.getOwnPropertyDescriptor(Element.prototype, p);
+                if (!pr || !pr.get) return;
+                Object.defineProperty(proto, p, { configurable: true, enumerable: pr.enumerable, get() {
+                    if (inKey && /(^| )bs-tab/.test(typeof this.className === 'string' ? this.className : '') && !(this.closest && this.closest('#bs-tab-ghost'))) ts.lay.push(inKey + ' ' + p + ' ' + this.className.split(' ')[0]);
+                    return pr.get.call(this);
+                } });
+            });
             try { new PerformanceObserver(l => l.getEntries().forEach(e => { if (/^key/.test(e.name)) ts.ev.push({ n: e.name, ms: Math.round((e.processingEnd - e.processingStart) * 10) / 10, at: Math.round(e.startTime) }); })).observe({ type: 'event', durationThreshold: 16 }); } catch (e) { ts.noEv = true; }
             try { new PerformanceObserver(l => { if (ts.on) l.getEntries().forEach(e => ts.lt.push(Math.round(e.duration))); }).observe({ entryTypes: ['longtask'] }); } catch (e) {}
             const op = e => { const cs = getComputedStyle(e); return cs.display === 'none' || cs.visibility === 'hidden' ? 0 : parseFloat(cs.opacity); };
@@ -4895,7 +4909,7 @@ async function streamTabSwap(width, lite) {
                         gImg: gOld.length ? Math.max(...gOld.map(op)) : 0, gNew: gNew ? url(gNew) : '', gNewOp: gNew ? op(gNew) : 0, gNewEnd: gNew ? animEnd(gNew) : null,
                         gTitle: gName && op(gName) > 0.05 ? (gName.textContent || '').trim() : '', gCards: !!g && !!g.querySelector('.card__img[src], .card .card__title'),
                         two: a && (g ? (ts.tw = 6) : ts.tw-- > 0) ? { gn: g ? box(g.querySelector('.bs-sh__name')) : null, n: box(a.querySelector('.bs-sh__name')), gt: g ? box(g.querySelector('.bs-tab')) : null, t: box(a.querySelector('.bs-tab')) } : null,
-                        hero: top ? url(top) : '', hOp: top && url(top) ? eff(top) : 0, title: a ? ((a.querySelector('.bs-sh__name') || {}).textContent || '') : '', cards: a ? a.querySelectorAll('.bs-sh .card').length : 0 });
+                        hero: top ? url(top) : '', hOp: top && url(top) ? eff(top) : 0, hCov: a ? 1 - [...a.querySelectorAll('.bs-sh__ground .bs-sh__img')].filter(url).reduce((q, l) => q * (1 - eff(l)), 1) : 0, title: a ? ((a.querySelector('.bs-sh__name') || {}).textContent || '') : '', cards: a ? a.querySelectorAll('.bs-sh .card').length : 0 });
                 }
                 requestAnimationFrame(loop);
             };
@@ -4929,7 +4943,8 @@ async function streamTabSwap(width, lite) {
             const heroMs = comp && (rafMs === null || comp.gNewEnd - t0 < rafMs) ? comp.gNewEnd - t0 : rafMs;
             const first = fr.find(f => (f.ghosts && mine(f.gNew) && f.gNewOp > 0.05) || (f.tab === id && mine(f.hero) && f.hOp > 0.05 && (!f.ghosts || f.gOp < 0.95)));
             // «видно афишу»: в заготовке — прежний или новый кадр (их доля), под ней — афиша главной
-            const cover = fr.map(f => f.ghosts ? f.gOp * Math.max(f.gImg, f.gNewOp) + (1 - f.gOp) * f.hOp : f.hOp);
+            // у главной — все слои кадра вместе (новый проявляется поверх прежнего или поверх кадра, оставленного заготовкой)
+            const cover = fr.map(f => f.ghosts ? f.gOp * Math.max(f.gImg, f.gNewOp) + (1 - f.gOp) * f.hCov : f.hCov);
             const upTo = full ? fr.indexOf(full) : fr.length - 1, covMin = fr.length ? Math.min(...cover.slice(0, upTo + 1)) : 0;
             let oldMs = 0, darkMs = 0, frozenMs = 0, maxGap = 0;
             for (let i = 1; i <= upTo; i++) {
@@ -4986,7 +5001,11 @@ async function streamTabSwap(width, lite) {
 
         await shot('0-all');
         // 1) холодная: «Всё» → Netflix (ничего не загружено заранее)
-        await swap('холодная: Всё → Netflix (ОК)', 'netflix', okTab('tab:netflix'));
+        // кадр афиши новой вкладки из сети дольше, чем держится заготовка (TAB_GHOST_ART 1,5 с): после её снятия до прихода
+        // кадра на экране не должно быть чёрного (замер 2.4.25 при 1280: «Prime Video → Всё» — 1,9 с чёрного)
+        net.imgMs = 2600;
+        await swap('холодная: Всё → Netflix (ОК), кадр из сети 2,6 с', 'netflix', okTab('tab:netflix'));
+        net.imgMs = 0;
         await page.waitForTimeout(1200); await shot('1-netflix');
         // 2) фокус на Prime Video, 250 мс, ОК (загрузка заранее успевает начаться)
         if (!await toTabs()) fail(name + ': не попали на вкладки с афиши Netflix (' + await ctrl() + ')');
@@ -5081,6 +5100,9 @@ async function streamTabSwap(width, lite) {
         const in6 = e => ev.x6.some(p => e.at >= p[0] && e.at <= p[1]), e6 = ev.ev.filter(in6), okEv = e6.filter(e => e.k === 'Enter'), arEv = e6.filter(e => /^Arrow/.test(e.k) && e.ctrl === 'bs_stream_tabs');
         R.okKeyMaxMs = okEv.length ? Math.max(...okEv.map(e => e.ms)) : 0; R.okKeys = okEv.map(e => e.n + ' ' + e.ms);
         R.arrowKeyMaxMs = arEv.length ? Math.max(...arEv.map(e => e.ms)) : 0; R.arrowKeys = arEv.map(e => e.n + ' ' + e.ms); R.keyTimingOff = ev.no;
+        const lay = await page.evaluate(() => __ts.lay.slice());
+        R.layoutInKey = lay.length;
+        if (lay.length) fail(name + ': размеры строки вкладок читаются прямо в нажатии пульта ' + lay.length + ' раз (пересчёт раскладки главной в нажатии; ' + [...new Set(lay)].slice(0, 4).join(', ') + ')');
         R.net = { api: net.api.length, heroImgs: net.img.length, imgAborted: net.imgAborted };
         R.store = await page.evaluate(() => { const v = localStorage.getItem('bs_svc_rows'); return v ? v.length : 0; });
         // пределы
