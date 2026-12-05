@@ -691,6 +691,149 @@ async function streamFocus(width) {
     streamScreens = timed('streamScreens', streamScreens); streamLight = timed('streamLight', streamLight); streamCardGap = timed('streamCardGap', streamCardGap);
     chronoCheck = timed('chronoCheck', chronoCheck); turkCheck = timed('turkCheck', turkCheck); postersDeadMirror = timed('postersDeadMirror', postersDeadMirror);
 }
+// ---------------------------------------------------------------------------------------------------------------------
+// Сторонние плагины Lampa поверх наших модулей (`--user-plugins-only [--only a,b] [--look stream|lampa] [--sizes 1920,1280]
+// [--all-together] [--report f.json]`). Человек добавляет плагин в «Настройки → Расширения»: Lampa кладёт {url, status:1} в
+// localStorage 'plugins' и на старте подключает его <script>. Так и делаем: холодный запуск (чистый localStorage, новый
+// контекст браузера), в обоих видах («Стрим» / «Классический»), по одному плагину и все вместе. Список и кэш файлов:
+// USER_PLUGINS_DIR (по умолчанию C:/tztmp/userplugins; list.json = [[имя, тип, url], ...]; файл <имя>.js — кэш, чтобы повторные
+// запуски были одинаковыми; нет файла — качаем с настоящего адреса). Проверяем: ошибок из НАШИХ файлов нет; главная с рядами;
+// стрелки двигают фокус; ОК на карточке открывает карточку; на карточке есть «Смотреть»; Назад возвращает; раздел «Sunic Apps»
+// в настройках открывается и закрывается Назад. Прогон без плагинов (базовый) — чтобы отличить сбой сети от сбоя плагина.
+async function userPluginsRun(look, urls, label, vw) {
+    const vh = vw === 1920 ? 1080 : 720;
+    const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, locale: 'ru-RU' });
+    const page = await ctx.newPage();
+    const res = { plugin: label, look, size: vw + 'x' + vh, ok: true, issues: [], ours: [], pluginErrors: [], warnings: [], steps: {} };
+    const bad = t => { res.ok = false; res.issues.push(t); };
+    const cache = new Map(urls.map(u => [u.url.split('?')[0], u]));
+    await ctx.route(url => cache.has(url.href.split('?')[0]), route => {
+        const u = cache.get(route.request().url().split('?')[0]);
+        route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: u.body });
+    });
+    page.on('pageerror', e => {
+        const st = String(e.stack || e.message), line = st.split('\n').slice(0, 3).join(' | ');
+        if (OURS.test(st)) res.ours.push(line.slice(0, 400)); else res.pluginErrors.push(line.slice(0, 200));
+    });
+    page.on('console', m => { if (m.type() === 'error') { const l = m.location() || {}; if (OURS.test(l.url || '')) res.ours.push(('console: ' + m.text()).slice(0, 300)); } });
+    const sig = () => page.evaluate(() => { const f = document.querySelector('.selector.focus'); if (!f) return ''; const r = f.getBoundingClientRect();
+        return (String(f.className) + '|' + (f.textContent || '').trim().slice(0, 25) + '|' + Math.round(r.left) + ',' + Math.round(r.top)); });
+    const st = () => page.evaluate(() => ({ ctrl: (Lampa.Controller.enabled() || {}).name, comp: ((Lampa.Activity.active() || {}).component) || '',
+        settings: /^settings/.test((Lampa.Controller.enabled() || {}).name || '') }));
+    try {
+        const list = urls.map(u => ({ url: u.url, status: 1, name: u.name, author: '@user' }));
+        await page.addInitScript(([l, lk]) => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1');
+            if (lk === 'stream') localStorage.setItem('bs_home_style', 'stream'); else localStorage.removeItem('bs_home_style');
+            if (l.length) localStorage.setItem('plugins', JSON.stringify(l)); } catch (e) {} }, [list, look]);
+        await page.goto(base + 'index.html');
+        // 1. главная с рядами
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 75000 }).then(() => true, () => false);
+        if (!up) { bad('главная: карточек нет за 75 с'); return res; }
+        await page.waitForTimeout(5000);
+        const home = await page.evaluate(() => { const a = document.querySelector('.activity--active');
+            return { rows: a.querySelectorAll('.items-line').length, cards: a.querySelectorAll('.card').length, stream: document.body.classList.contains('bs-stream'),
+                style: (document.body.className.match(/bs-style-\w+/) || [''])[0], hero: !!a.querySelector('.bs-sh--home, .bs-hero'),
+                plugins: Lampa.Plugins ? Lampa.Plugins.loaded().length : -1, failed: Lampa.Plugins ? Lampa.Plugins.errors() : [] }; });
+        res.steps.home = home;
+        if (home.rows < 1) bad('главная: нет рядов (rows=' + home.rows + ')');
+        if (look === 'stream' && !home.stream) bad('«Стрим» не включился (body без bs-stream)');
+        if (look === 'lampa' && home.stream) bad('«Классический» вид, а body bs-stream');
+        // 2. фокус двигается
+        const seq = [await sig()];
+        for (const k of ['ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowRight']) { await page.keyboard.press(k); await page.waitForTimeout(900); seq.push(await sig()); }
+        res.steps.focus = seq;
+        if (!seq.some(x => x)) bad('фокус: нигде нет .selector.focus');
+        else if (new Set(seq).size < 2) bad('фокус: стрелки не двигают фокус (' + seq[0] + ')');
+        else if (!seq[seq.length - 1]) bad('фокус потерян после стрелок');
+        // 3. ОК на карточке в фокусе (если фокус на карточке) — открывается карточка, Назад возвращает
+        const cardFocus = () => page.evaluate(() => { const f = document.querySelector('.selector.focus'); return !!f && f.classList.contains('card') && !f.classList.contains('full-episode--shot'); });
+        let onCard = await cardFocus();
+        for (let i = 0; i < 3 && !onCard; i++) { await page.keyboard.press('ArrowUp'); await page.waitForTimeout(800); onCard = await cardFocus(); }
+        if (onCard) {
+            await page.keyboard.press('Enter'); await page.waitForTimeout(6000);
+            let s = await st();
+            if (s.comp !== 'full') bad('ОК на карточке в фокусе не открыл карточку (на экране ' + s.comp + ', ' + s.ctrl + ')');
+            else { await page.keyboard.press('Backspace'); await page.waitForTimeout(2500); s = await st(); if (s.comp === 'full') bad('Назад с карточки (ОК с главной) не вернул на главную'); }
+        } else res.warnings.push('фокус не на карточке — Enter на карточке не проверен');
+        // 4. карточка фильма: «Смотреть»
+        await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 550, method: 'movie', card: { id: 550, title: 'Бойцовский клуб', source: 'tmdb' }, source: 'tmdb' }));
+        await page.waitForFunction(() => !!document.querySelector('.activity--active .full-start-new__buttons .selector, .activity--active .full-start__buttons .selector'), null, { timeout: 25000 }).catch(() => {});
+        await page.waitForTimeout(4000);
+        const full = await page.evaluate(() => { const a = document.querySelector('.activity--active'), b = a && a.querySelector('.full-start-new__buttons, .full-start__buttons');
+            return { sf: !!(a && a.querySelector('.bs-sf')), btns: b ? [...b.children].filter(e => e.offsetWidth).map(e => (String(e.className).match(/bs-watch|button--play|view--online|bs-sf-play|button--book|bs-sf-like|button--options/g) || []).join('+') || String(e.className).slice(0, 20)) : [],
+                comp: (Lampa.Activity.active() || {}).component, ctrl: (Lampa.Controller.enabled() || {}).name }; });
+        res.steps.full = full;
+        if (!full.btns.length) bad('карточка фильма: кнопок нет (TMDB или плагин сломал разметку; comp=' + full.comp + ')');
+        else {
+            if (look === 'stream' && !full.sf) bad('карточка фильма не в виде «Стрима» (нет .bs-sf)');
+            if (!full.btns.some(c => /bs-watch|button--play|view--online|bs-sf-play/.test(c))) bad('на карточке нет «Смотреть»: ' + full.btns.join(', '));
+        }
+        await page.keyboard.press('ArrowDown'); await page.waitForTimeout(500);
+        await page.keyboard.press('Backspace'); await page.waitForTimeout(3000);
+        const s2 = await st();
+        res.steps.afterBack = s2;
+        if (s2.comp === 'full') bad('Назад с карточки не вернул на главную (comp=full, ctrl=' + s2.ctrl + ')');
+        // 5. раздел «Sunic Apps» в настройках
+        await page.evaluate(() => { try { Lampa.Controller.toggle('content'); } catch (e) {} Lampa.Settings.create('bs_apps', { onBack: () => Lampa.Controller.toggle('content') }); });
+        await page.waitForTimeout(1500);
+        const sect = await page.evaluate(() => { const b = document.querySelector('.settings__body'), sel = b ? [...b.querySelectorAll('.selector')].filter(e => !e.classList.contains('hide')) : [];
+            return { names: sel.map(e => e.getAttribute('data-name') || e.getAttribute('data-component') || ''), open: !!b && (Lampa.Controller.enabled() || {}).name === 'settings_component', ctrl: (Lampa.Controller.enabled() || {}).name }; });
+        res.steps.settings = { open: sect.open, ctrl: sect.ctrl, n: sect.names.length, first: sect.names.slice(0, 3) };
+        if (!sect.open || sect.names.indexOf('bs_go_bs_player') < 0) bad('раздел «Sunic Apps»: не открылся или нет пунктов (' + JSON.stringify(sect).slice(0, 160) + ')');
+        await page.keyboard.press('ArrowDown'); await page.waitForTimeout(400);
+        await page.keyboard.press('Backspace'); await page.waitForTimeout(1500);
+        const s3 = await st();
+        res.steps.afterSettingsBack = s3;
+        if (s3.settings) bad('Назад из «Sunic Apps» не закрыл настройки (ctrl=' + s3.ctrl + ')');
+        await page.keyboard.press('ArrowRight'); await page.waitForTimeout(600);
+        if (!(await sig())) bad('после настроек фокус потерян');
+        if (res.ours.length) bad('ошибки из наших файлов: ' + res.ours.length + ' — ' + res.ours[0]);
+    } catch (e) {
+        bad('проверка упала: ' + e.message.split('\n')[0]);
+    } finally {
+        await ctx.close();
+    }
+    return res;
+}
+async function userPluginsMain() {
+    const arg = n => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : ''; };
+    const DIR = process.env.USER_PLUGINS_DIR || 'C:/tztmp/userplugins';
+    const list = JSON.parse(fs.readFileSync(fs.existsSync(path.join(DIR, 'list.json')) ? path.join(DIR, 'list.json') : path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'user-plugins.json'), 'utf8'));
+    const only = arg('--only') ? arg('--only').split(',') : null;
+    const looks = arg('--look') ? [arg('--look')] : ['stream', 'lampa'];
+    const sizes = (arg('--sizes') || '1920').split(',').map(Number);
+    const items = [];
+    for (const [name, kind, url] of list) {
+        if (only && only.indexOf(name) < 0) continue;
+        const f = path.join(DIR, name + '.js');
+        if (!fs.existsSync(f)) {
+            try { const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('HTTP ' + r.status); fs.writeFileSync(f, await r.text()); }
+            catch (e) { report.warnings.push('плагин ' + name + ': не скачался (' + e.message + ') — пропущен'); continue; }
+        }
+        items.push({ name, kind, url, body: fs.readFileSync(f, 'utf8') });
+    }
+    const out = report.userPlugins = [];
+    const one = async (look, group, label, w) => {
+        let r = await userPluginsRun(look, group, label, w);
+        if (!r.ok && r.issues.some(i => /crashed|Target closed/.test(i))) r = await userPluginsRun(look, group, label, w);   // упала вкладка Chromium (память раннера), не плагин
+        out.push(r);
+        process.stderr.write('[user-plugins] ' + look + ' ' + w + ' ' + label + ': ' + (r.ok ? 'OK' : 'FAIL — ' + r.issues.join(' ; ')) + (r.pluginErrors.length ? ' (ошибок самих плагинов: ' + r.pluginErrors.length + ')' : '') + '\n');
+        if (!r.ok) fail('плагин ' + label + ' / ' + look + ' / ' + w + ': ' + r.issues.join(' ; '));
+    };
+    for (const w of sizes) for (const look of looks) {
+        await one(look, [], '(без плагинов)', w);
+        for (const it of items) await one(look, [it], it.name, w);
+        if (process.argv.includes('--all-together') || !only) await one(look, items, 'ВСЕ ВМЕСТЕ (' + items.length + ')', w);
+    }
+}
+if (process.argv.includes('--user-plugins-only')) {
+    try { await userPluginsMain(); } catch (e) { fail('сторонние плагины: проверка упала: ' + e.message); }
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    const o = JSON.stringify(report, null, 1);
+    if (REPORT) fs.writeFileSync(REPORT, o); else console.log(o);
+    process.exit(report.ok ? 0 : 1);
+}
+
 if (process.argv.includes('--focus-only')) {
     for (const w of [1920, 1280]) { try { await streamFocus(w); } catch (e) { fail('«Стрим» фокус и отступы ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
