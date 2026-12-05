@@ -201,7 +201,7 @@ var BSStream = (function () {
         while ((p = p.previousElementSibling)) if (/(^|\s)card(\s|$)/.test(p.className || '')) return false;
         return true;
     }
-    function noAnim() { return !!document.body && /(^|\s)no--animation(\s|$)/.test(document.body.className || ''); }
+    function noAnim() { return !!document.body && (' ' + (document.body.className || '') + ' ').indexOf(' no--animation ') >= 0; }
 
     /** Включить «Стрим». false — не получилось (вид Lampa). Повторный вызов — ничего не делает. */
     function enable() {

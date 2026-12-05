@@ -3078,13 +3078,17 @@ async function streamBudget(width) {
             if (!await onTab()) { await page.keyboard.press('Escape'); await page.waitForTimeout(1500); }
         };
         // профиль JS: время своего кода (bsstream.js) и всего JS на нажатие
-        const prof = async (rate, n) => {
+        // deep — вниз по рядам до конца главной (замер «плавно» 2.4.25: чем глубже, тем дольше своё на нажатие — поиск по всему
+        // экрану на каждом нажатии)
+        const deepSeries = async (n, gap) => { for (let i = 0; i < n; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(gap); } return n; };
+        const prof = async (rate, n, deep) => {
             await toStart();
             await cdp.send('Emulation.setCPUThrottlingRate', { rate });
             await cdp.send('Profiler.start');
-            const presses = await series(n, 450);
+            const presses = deep ? await deepSeries(n, 450) : await series(n, 450);
             await page.waitForTimeout(800);
             const { profile } = await cdp.send('Profiler.stop');
+            if (process.env.BUDGET_PROF) fs.writeFileSync(path.join(process.env.BUDGET_PROF, 'budget-' + width + '-x' + rate + (deep ? '-deep' : '') + '.cpuprofile'), JSON.stringify(profile));
             await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
             // по каждому сэмплу: файл верхней функции; наше — ближайшая JS-функция (минуя встроенные и jQuery) из bsstream.js
             // (код ядра Lampa, который мы вызываем, — не наше: у него свой скрипт, хоть и без адреса)
@@ -3110,6 +3114,7 @@ async function streamBudget(width) {
         B.x6 = await prof(6, 15);
         fly.on = false;
         B.x20 = await prof(20, 8);
+        B.deep6 = await prof(6, 15, true);
         // 30 нажатий подряд — потом DOM, картинки, куча
         await toStart();
         // анимации: самое большое число одновременно идущих (CSS-переходы) — в каждом кадре этой серии
@@ -3148,6 +3153,7 @@ async function streamBudget(width) {
         over('картинок в полёте одновременно', B.maxImg, BUDGET.img, true);
         over('запросов API в полёте одновременно', B.maxApi, BUDGET.api, true);
         over('мс своего JS (bsstream.js) на нажатие при CPU ×6', B.x6.ourMs, BUDGET.ourKeyMs6);
+        over('мс своего JS (bsstream.js) на нажатие «вниз» по рядам до конца главной при CPU ×6', B.deep6.ourMs, BUDGET.ourKeyMs6);
         over('мс всего JS на нажатие при CPU ×20', B.x20.allJsMs, BUDGET.keyMs20, true);
         over('МБ JS-кучи после 30 нажатий', B.heapMb, BUDGET.heapMb);
     } finally {

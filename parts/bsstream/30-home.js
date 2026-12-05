@@ -529,29 +529,42 @@
             if (i > 0 && r[i - 1]) out.push(r[i - 1]);
             return out;
         }
+        /* paint — на каждое движение фокуса по ряду (в том же нажатии, что и фокус): только то, что изменилось, и без jQuery
+         * (поиск $('body') и toggleClass на каждом нажатии) — замер «плавно» 2.4.25: своё на нажатие при процессоре ×6 — до
+         * 33 мс при пределе 16 (browser-smoke --budget-only). Что видно — то же самое. */
         function paint(a, instant) {
             if (h.dead || !h.panel) return;
             h.data = a;
             if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
-            if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
+            if (h.empty) { flip(h.info, 'bs-sh__info--empty', false); h.empty = false; }
             setTitle(a, logoKnown(a.card));
-            var r = a.rank;
-            h.badge.innerHTML = '';
-            if (r) heroBadge(h.badge, r);
-            $(h.badge).toggleClass('hide', !r);
-            $(h.info).toggleClass('bs-sh__info--rank', !!r);         // CSS: строка «ТОП 10» есть — под капсулой логотип ниже (2.4.24)
-            h.meta.innerHTML = '';
-            heroMeta(h.meta, a, h.tag);
-            // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
-            var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
-            if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
-            h.meta.insertBefore(mn, h.meta.firstChild);
-            h.label.textContent = a.label;
-            $(h.label).toggleClass('hide', !a.label);
-            h.descr.textContent = a.descr;
+            var r = a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) : '';
+            if (h.rankKey !== rk) {
+                h.rankKey = rk;
+                h.badge.innerHTML = '';
+                if (r) heroBadge(h.badge, r);
+                flip(h.badge, 'hide', !r);
+                flip(h.info, 'bs-sh__info--rank', !!r);              // CSS: строка «ТОП 10» есть — под капсулой логотип ниже (2.4.24)
+            }
+            if (h.metaFor !== a) {
+                h.metaFor = a;
+                h.meta.innerHTML = '';
+                heroMeta(h.meta, a, h.tag);
+                // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
+                var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
+                if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
+                h.meta.insertBefore(mn, h.meta.firstChild);
+            }
+            if (h.labelText !== a.label) { h.labelText = a.label; h.label.textContent = a.label; flip(h.label, 'hide', !a.label); }
+            if (h.descrText !== a.descr) { h.descrText = a.descr; h.descr.textContent = a.descr; }
             clearTimeout(h.timer);
             if (instant) settle(a);
-            else h.timer = setTimeout(function () { if (h.data === a) settle(a); }, $('body').hasClass('bs-stream-lite') ? HERO_LITE_MS : HERO_MS);
+            else h.timer = setTimeout(function () { if (h.data === a) settle(a); }, hasCls(document.body, 'bs-stream-lite') ? HERO_LITE_MS : HERO_MS);
+        }
+        /** Класс c у el — есть (on) или нет; className меняем, только если правда меняется. */
+        function flip(el, c, on) {
+            if (!el || hasCls(el, c) === !!on) return;
+            el.className = on ? (el.className ? el.className + ' ' : '') + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, '');
         }
         /** Фокус остановился: кадр, логотип (не знаем — запрос TMDB), логотипы соседей — заранее. */
         function settle(a) {
@@ -564,13 +577,13 @@
         function setTitle(a, url) {
             var lg = h.logo, cur = h.logoImg;
             // картинка логотипа одна на все главные (logoImg): другая главная могла забрать её к себе — тогда она уже не наша
-            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; $(lg).removeClass('bs-sh__logo--img'); }
+            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; flip(lg, 'bs-sh__logo--img', false); }
             if (lg.getAttribute('data-title') !== a.title) {
                 lg.setAttribute('data-title', a.title);
                 h.name.textContent = a.title;
                 if (cur && cur.parentNode) cur.parentNode.removeChild(cur);
                 h.logoImg = cur = null;
-                $(lg).removeClass('bs-sh__logo--img');
+                flip(lg, 'bs-sh__logo--img', false);
             }
             if (!url || (cur && cur.bsUrl === url)) return;
             var im = logoImg(url), put = function (now) {
@@ -578,10 +591,10 @@
                 if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
                 h.logoImg = im;
                 lg.appendChild(im);
-                $(lg).toggleClass('bs-sh__logo--now', !!now);
-                if (now) { $(lg).addClass('bs-sh__logo--img'); return; }
+                flip(lg, 'bs-sh__logo--now', !!now);
+                if (now) { flip(lg, 'bs-sh__logo--img', true); return; }
                 // картинка уже в блоке (прозрачная) — проявить в следующем кадре, иначе переход не сработает
-                frame(function () { if (h.logoImg === im) $(lg).addClass('bs-sh__logo--img'); });
+                frame(function () { if (h.logoImg === im) flip(lg, 'bs-sh__logo--img', true); });
             };
             if (im.bsReady) put(true);
             else im.bsWait.push(function (ok) { if (ok) put(false); });
@@ -611,7 +624,7 @@
             if (h.dead || h.layers.length < 2) { heroFree(im); return; }
             if (h.fading) { if (h.pend) heroFree(h.pend.im); h.pend = { url: url, im: im || null }; return; }
             var inst = tabGhostOn(), to = 1 - h.front, next = h.layers[to], prev = h.layers[h.front], was = h.front;
-            var ms = noAnim() || inst ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
+            var ms = noAnim() || inst ? 0 : hasCls(document.body, 'bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
             next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
             heroFree(h.imgs[to]);
             h.imgs[to] = im || null;
@@ -755,6 +768,7 @@
                 h.empty = false;
                 h.name.textContent = 'Не удалось загрузить';
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
+                h.metaFor = h.labelText = h.descrText = null;             // панель переписана мимо paint — в следующий раз заново
                 if (h.tag) { h.meta.innerHTML = ''; h.meta.appendChild(h.tag); }
             },
             // кнопка зажата — ряд строим не внутри нажатия, а в следующем кадре и не больше одного на кадр (ревью 2.4.22:
