@@ -323,7 +323,7 @@
                 clearTimeout(h.preT);
                 var to = tabTo(key);
                 if (key === 'tab:mine' || on || P.key !== preKey(to[0], to[1])) svcPreDrop(false);   // фокус ушёл — загруженное заранее для другой вкладки не нужно
-                if (key === 'tab:mine' || on) return;
+                if (key === 'tab:mine' || on || svcIsSection(to[0])) return;   // раздел Lampa открывается только по ОК
                 // экран меняет только ОК (владелец 2026-12-05: «не переключать, пока не нажал ОК»); фокус, простоявший
                 // SVC_PRE мс, только загружает её ряды и кадр заранее — по ОК смена быстрее
                 h.preT = setTimeout(pre, SVC_PRE);

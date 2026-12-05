@@ -1427,13 +1427,32 @@ var BSTv = (function () {
             ch.arc = { t: String(a.t), d: +a.d, s: String(a.s || '') };
         return { pl: pl, ch: ch };
     }
+    /** Наш список каталога по ключу (rus, music, …) или null. */
+    function ourItem(key) {
+        var cat = catalog(), i;
+        for (i = 0; i < cat.length; i++) if (cat[i].key === key) return cat[i];
+        return null;
+    }
+    /** Открыть наш список каталога сразу, без витрины (раздел «Музыка» в окне «Мои сервисы» «Стрима»): нет его среди
+     *  плейлистов человека — добавляем, как плитка каталога на витрине. false — списка нет или уже что-то открыто. */
+    function openOur(key) {
+        var c = ourItem(key), pls, i, have = false, prev = 'content';
+        if (!c || S || shop) return false;
+        css();
+        try { prev = Lampa.Controller.enabled().name || prev; } catch (e) {}
+        pls = playlists();
+        for (i = 0; i < pls.length; i++) if (pls[i].id === 'sunic-iptv-' + key) have = true;
+        if (!have) addOur(c);
+        openPlaylist('sunic-iptv-' + key, prev);
+        return true;
+    }
     function start() {
         if (!window.Lampa || !Lampa.Menu || !Lampa.Player || !Lampa.Player.iptv) return;
         try { Lampa.Menu.addButton(ICON, 'Телеканалы', open); } catch (e) { log('menu', e && e.message); }
         if (fromHash()) setTimeout(function () { openPlaylist(); }, 800);   // с канала из ссылки — сразу канал, без витрины
     }
 
-    return { start: start, open: open, _parse: parse, _playlists: playlists, _norm: tvNorm, _arcUrl: arcUrl, _epgNow: epgNow,
+    return { start: start, open: open, openOur: openOur, hasOur: function (key) { return !!ourItem(key); }, _parse: parse, _playlists: playlists, _norm: tvNorm, _arcUrl: arcUrl, _epgNow: epgNow,
         _t: { get: function () { return S; }, set: function (s) { S = s; }, hashData: hashData, fromHash: fromHash, choosePlaylist: choosePlaylist,
             switchPlaylist: switchPlaylist, reload: reload, openEpg: openEpg, actions: actions, epgGet: epgGet } };
 })();

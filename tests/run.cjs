@@ -6404,6 +6404,85 @@ async function serviceTests() {
         m1.store.bs_svc_mine = '["netflix"]'; m1.M._svc.migrate();
         t('перенос: второй раз не делается (человек убрал «Турецкие» — не возвращаем)', m1.M._svc.mine().join() === 'netflix');
     }
+    // «Мои сервисы», вариант A (владелец 2026-12-05): три раздела окна, логотипы TMDB через ядро, название пока логотипа нет,
+    // «Разделы Lampa» — только те, что есть на ТВ; отмеченный раздел — вкладка главной, ОК на ней открывает раздел (не ряды)
+    {
+        const mkSvp = (store, extra) => {
+            const y = mkStream({ net, qs: true, store: Object.assign({ bs_home_style: 'stream', bs_svc_mig1: '1' }, store || {}) });
+            // пункты меню: «Релизы» ядра и «Спорт» плагина (без data-action, по подписи); «Мультфильмов», «Торрентов», «Радио» нет
+            const add = (act, text) => { const li = y.ctx.document.createElement('li'); li.className = 'menu__item selector'; if (act) li.setAttribute('data-action', act);
+                const tx = y.ctx.document.createElement('div'); tx.className = 'menu__text'; tx.textContent = text; li.appendChild(tx); y.list.appendChild(li); return li; };
+            const rel = add('relise', 'Релизы'), sport = add('', 'Спорт');
+            y.opened = [];
+            rel.h['hover:enter'] = [() => y.opened.push('relise')];
+            sport.h['hover:enter'] = [() => y.opened.push('sport')];
+            y.ctx.BSTv = Object.assign({ open: () => y.opened.push('tv'), openOur: k => y.opened.push('our:' + k), hasOur: k => k === 'music' }, extra || {});
+            y.tick(); y.Y.start(); y.M.start();
+            return y;
+        };
+        const p = mkSvp({ bs_svc_mine: '["netflix","sec_tv","sec_radio","tr"]' }), V = p.M._svc;
+        V.pick();
+        const win = p.body.querySelector('.bs-svp'), secs = win ? win.querySelectorAll('.bs-svp__sec').map(e => e.textContent) : [];
+        const ids = cls => (win ? win.querySelectorAll('.' + cls).map(e => e.getAttribute('data-svc')) : []).join();
+        t('мои сервисы A: окно — «Сервисы 14», «Подборки», «Разделы Lampa»; 14 сервисов, 3 подборки',
+            secs.join('|') === 'Сервисы14|Подборки|Разделы Lampa' && win.querySelectorAll('.bs-svp__t--svc').length === 14 && ids('bs-svp__t--coll') === 'tr,dorama,anime');
+        t('мои сервисы A: «Разделы Lampa» — только те, что есть на ТВ (Телеканалы и Музыка — bstv.js, Спорт — пункт плагина по подписи, Релизы — пункт ядра)',
+            ids('bs-svp__t--sec') === 'sec_tv,sec_music,sec_sport,sec_relise');
+        const nf = win && win.querySelector('[data-svc="netflix"]'), lg = nf && nf.querySelector('img');
+        t('мои сервисы A: логотип — logo_path сети TMDB через Lampa.Api.img (w300: прокси TMDB человека), не из репозитория',
+            !!lg && lg.src === 'https://img/w300/wwemzKWzjKYJFfCeiB57q3r4Bcm.png' && V.logoUrl(V.list.find(s => s.id === 'okko')) === 'https://img/w300/pMy0zJmwHTsmR2mxLd4ifkOSq6h.png' &&
+            V.list.every(s => /^\/\w+\.png$/.test(s.logo)) && /bs-svp__lg--plate/.test(win.querySelector('[data-svc="ivi"] img').className));
+        t('мои сервисы A: пока логотип грузится — на плитке название текстом', !!nf && nf.querySelector('.bs-svp__n').textContent === 'Netflix' && !/bs-svp__t--lg/.test(nf.className));
+        lg.naturalWidth = 300; lg.onload();
+        const ok1 = /bs-svp__t--lg/.test(nf.className);
+        const hb = win.querySelector('[data-svc="hbo"]'), lh = hb.querySelector('img'); lh.onerror();
+        t('мои сервисы A: логотип загрузился — класс --lg (название прячет CSS); не загрузился — картинки нет, название осталось',
+            ok1 && !hb.querySelector('img') && !/bs-svp__t--lg/.test(hb.className) && hb.querySelector('.bs-svp__n').textContent === 'HBO');
+        const cnt = () => win.querySelector('.bs-svp__cnt').textContent;
+        t('мои сервисы A: «Выбрано: N» — отмеченные из показанных (Радио на этом ТВ нет — не считается); подсказка «OK отметить · Назад без изменений»',
+            cnt() === 'Выбрано: 3' && /OK.*отметить.*Назад.*без изменений/.test(win.querySelector('.bs-svp__hint').innerHTML));
+        p.$(win.querySelector('[data-svc="sec_relise"]')).trigger('hover:enter');
+        p.$(win.querySelector('[data-svc="netflix"]')).trigger('hover:enter');
+        t('мои сервисы A: ОК — отметка (белый кружок), счёт меняется; подборка отмеченная — в своём цвете',
+            cnt() === 'Выбрано: 3' && /bs-svp__t--on/.test(win.querySelector('[data-svc="sec_relise"]').className) && !/bs-svp__t--on/.test(nf.className) &&
+            /linear-gradient/.test(win.querySelector('[data-svc="tr"]').style.backgroundImage || '') && !(win.querySelector('[data-svc="dorama"]').style.backgroundImage));
+        p.$(win.querySelector('.bs-svp__done')).trigger('hover:enter');
+        t('мои сервисы A: «Готово» — сохранено; отмеченный раздел, которого на ТВ нет (Радио), не удалён',
+            !p.body.querySelector('.bs-svp') && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise');
+        V.pick();
+        p.$(p.body.querySelector('.bs-svp [data-svc="dorama"]')).trigger('hover:enter');
+        const back = p.calls.adds.filter(a => a[0] === 'bs_stream_pick').pop();
+        back[1].back();
+        t('мои сервисы A: «Назад» — без изменений', !p.body.querySelector('.bs-svp') && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise');
+        t('мои сервисы A: разделы — в моих, но не на вкладке «Всё» и не в ряду «Ваши сервисы»; запомненной вкладкой раздел не бывает',
+            V.mine().join() === 'sec_tv,sec_radio,tr,sec_relise' && V.tiles().results.map(r => r.bs_svc_tile).join() === 'tr,+' && (p.store.bs_svc_tab = 'sec_tv', V.tab() === 'all'));
+        // строка вкладок главной: разделы после сервисов, только доступные; ОК на вкладке раздела — раздел, фокус на ней — ничего
+        const html = p.document.createElement('div'), sc = p.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
+        const cp = { html, object: { source: 'tmdb' }, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
+        let replaced = 0; p.ctx.Lampa.Activity.replace = () => { replaced++; };
+        p.ctx.Lampa.Activity.active = () => ({ component: 'main', source: 'tmdb', activity: { component: cp } });
+        p.M._onActivity({ type: 'init', component: 'main', object: { source: 'tmdb', activity: { component: cp } } });
+        const md = cp.mods[0];
+        if (md) { md.onCreate.call(cp); p.flush(); if (md.onBuild) md.onBuild.call(cp, [{ title: 'Топ', results: [card(1)] }]); p.flush(); }
+        const tabs = html.querySelectorAll('.bs-tab');
+        t('мои сервисы A: вкладки главной — «Всё · Турецкие · Телеканалы · Релизы · ＋ Мои сервисы» (Радио на этом ТВ нет — вкладки нет)',
+            tabs.map(e => e.textContent).join('|') === 'Всё|Турецкие|Телеканалы|Релизы|＋ Мои сервисы' && /bs-tab--sec/.test(tabs[2].className));
+        const tabEl = key => tabs.find(e => e.getAttribute('data-tab') === key);
+        p.opened.length = 0; delete p.store.bs_svc_tab; const reqs0 = p.calls.reqs.length;
+        p.$(tabEl('tab:sec_relise')).trigger('hover:focus'); p.flush();
+        t('мои сервисы A: фокус простоял на вкладке раздела — раздел не открывается, заранее ничего не грузится', p.opened.length === 0 && replaced === 0 && p.calls.reqs.length === reqs0);
+        p.$(tabEl('tab:sec_relise')).trigger('hover:enter'); p.flush();
+        p.$(tabEl('tab:sec_tv')).trigger('hover:enter'); p.flush();
+        t('мои сервисы A: ОК на вкладке раздела — открыт раздел (пункт меню Lampa «Релизы», «Телеканалы» bstv.js), главная не перестраивается в ряды',
+            p.opened.join() === 'relise,tv' && replaced === 0 && !/^sec_/.test(p.store.bs_svc_tab || '') && p.M._state.tabsFocus === 'tab:sec_tv');
+        V.secOpen('sec_music'); V.secOpen('sec_sport');
+        t('мои сервисы A: «Музыка» — список IPTV music сразу в «Телеканалах»; «Спорт» — ОК на пункте плагина', p.opened.slice(2).join() === 'our:music,sport');
+        const q = mkSvp({}, { hasOur: () => false }); delete q.ctx.BSTv.openOur;
+        t('мои сервисы A: нет bstv.js с openOur — «Музыки» нет; нет ни одного раздела — нет и заголовка «Разделы Lampa»',
+            q.M._svc.secList().map(c => c.id).join() === 'sec_tv,sec_sport,sec_relise' && (delete q.ctx.BSTv, q.list.children.forEach(li => li.setAttribute('data-action', 'x')),
+                q.list.children.forEach(li => { const tx = li.querySelector('.menu__text'); if (tx) tx.textContent = 'x'; }), q.M._svc.secList().length === 0) &&
+            (q.M._svc.pick(), q.body.querySelectorAll('.bs-svp__sec').map(e => e.textContent).join('|') === 'Сервисы14|Подборки'));
+    }
     a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
     t('стрим → «Кинозал»: стрим выключен, Кинозал включён', !a2.M.on() && a2.Y._state.on && has(a2.body, 'bs-style-kinozal') && !has(a2.body, 'bs-stream'));
     const late = mkStream({ net, store: { bs_home_style: 'stream' }, appready: false }); late.tick();
@@ -6612,8 +6691,11 @@ async function serviceTests() {
             const any = re => { const m = re.exec(cssM); return m ? +m[1] : 0; };
             t('шрифты C: плашка «ТОП 10» афиши — не мельче 28 px (1 em в строке 1.25 em)', fs('.bs-sh__top') * fs('.bs-sh__badge') >= 1.25);
             t('шрифты C: название серии крупнее описания (не меньше 1.15×) и не мельче 28 px', fs('.bs-se__name') >= 1.25 && fs('.bs-se__name') >= fs('.bs-se__text') * 1.15);
-            t('шрифты C: «Мои сервисы» — плитки в em (не в rem: на 1920 были 23 px), название и галочка не мельче 28 px',
-                !/font-size:0/.test(rule('.bs-svp__grid')) && !/rem/.test(rule('.bs-svp__t')) && !/rem/.test(rule('.bs-svp__grid')) && fs('.bs-svp__n') >= 1.25 && fs('.bs-svp__ok') >= 1.25);
+            // вариант A (владелец 2026-12-05): шрифт окна — от экрана (svcPick: 1em = ширина / 120 = 16 px при 1920), текст — от 1.78em
+            t('шрифты C: «Мои сервисы» — размеры в em (без rem), всякий текст окна не мельче 1.78em (28 px при 1920, 19 px при 1280)',
+                !/font-size:0/.test(rule('.bs-svp__grid')) && !/rem/.test(cssM.split('\n').filter(l => /bs-svp/.test(l)).join('\n')) &&
+                ['.bs-svp__t--svc .bs-svp__n', '.bs-svp__t--coll .bs-svp__n', '.bs-svp__t--sec .bs-svp__n', '.bs-svp__cnt,.bs-svp__hint', '.bs-svp__sub', '.bs-svp__sec', '.bs-svp__done', '.bs-svp__title'].every(s => fs(s) >= 1.78) &&
+                fs('.bs-svp__secn') * fs('.bs-svp__sec') >= 1.78);
             t('шрифты C: поиск — «Пробел / Стереть / Очистить / EN / 123» не мельче 28 px, в одну строку', fs('.bs-ss__key--wide') >= 1.25 && /white-space:nowrap/.test(rule('.bs-ss__key--wide')));
             t('шрифты C: поиск — стрелка кнопки выбора не мельче 28 px', fs('.bs-ss__arr') * fs('.bs-ss__tab') >= 1.25);
             t('шрифты C: пустой экран — подсказка не мельче 28 px', any(/\.empty__descr\{font-size:([\d.]+)em/) >= 1.25);
@@ -7381,21 +7463,26 @@ async function serviceTests() {
         t('вид D: подпись читается весь переход — цвет меняется шагом (0 с, без промежуточных кадров): в фокус через 12 мс, из фокуса через 34 мс; рост — transform .16 с',
             /\.bs-sf-btn,\.bs-sf__chip\{position:relative;z-index:0;-webkit-transition:-webkit-transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.034s;transition:transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.034s\}/.test(css9) &&
             /\.bs-sf-btn\.focus,\.bs-sf__chip\.focus\{color:#0B1326;-webkit-transition:-webkit-transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.012s;transition:transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.012s;/.test(css9) &&
-            ['.bs-sh__btn', '.bs-tab', '.bs-svp__done', '.bs-se__season', '.bs-ss__key', '.bs-ss__tab', '.bs-ss__rq'].every(s => css9.indexOf('\n' + s + '{position:relative;z-index:0;-webkit-transition:-webkit-transform .16s cubic-bezier(.2,.8,.2,1),color 0s linear .034s;') >= 0 &&
+            ['.bs-sh__btn', '.bs-tab', '.bs-se__season', '.bs-ss__key', '.bs-ss__tab', '.bs-ss__rq'].every(s => css9.indexOf('\n' + s + '{position:relative;z-index:0;-webkit-transition:-webkit-transform .16s cubic-bezier(.2,.8,.2,1),color 0s linear .034s;') >= 0 &&
                 css9.indexOf('\n' + s + '.focus{color:#0B1326;-webkit-transition:-webkit-transform .16s cubic-bezier(.2,.8,.2,1),color 0s linear .012s;') >= 0));
         t('вид D: анимация фокуса ядра (прыжок advanced--animation) у кнопок и карточек «Стрима» отключена — не спорит с ростом',
             /body\.bs-stream \.bs-sf \.full-start__button,body\.bs-stream \.menu \.menu__item,\.bs-sh \.card \.card__view,[^{]*\{-webkit-animation:none!important;animation:none!important\}/.test(css9));
         t('вид D: слабый ТВ — без переходов у кнопок, заливок, карточек и рамок', /body\.bs-stream-lite \.bs-sf-btn,[^{]*body\.bs-stream-lite \.bs-sf-btn:before[^{]*\{-webkit-transition:none;transition:none\}/.test(css9) &&
             /body\.bs-stream-lite \.bs-sh \.card \.card__view:after\{-webkit-transition:none;transition:none\}/.test(css9) && /body\.bs-stream-lite \.bs-ss__tile,body\.bs-stream-lite \.bs-ss__tile:before\{/.test(css9));
-        t('вид D: круглые кнопки — круг; строка источника, кнопки афиши, вкладки, «Готово», клавиши, недавние запросы — «таблетки»', /\.bs-sf-btn--round\{[^}]*border-radius:50%/.test(css9) &&
-            ['.bs-sf__chip', '.bs-sh__btn', '.bs-tab', '.bs-svp__done', '.bs-ss__tab', '.bs-ss__rq'].every(s => /border-radius:1\.5em/.test(rule(s))) && /border-radius:1\.1em/.test(rule('.bs-ss__key')));
+        t('вид D: круглые кнопки — круг; строка источника, кнопки афиши, вкладки, клавиши, недавние запросы — «таблетки»', /\.bs-sf-btn--round\{[^}]*border-radius:50%/.test(css9) &&
+            ['.bs-sf__chip', '.bs-sh__btn', '.bs-tab', '.bs-ss__tab', '.bs-ss__rq'].every(s => /border-radius:1\.5em/.test(rule(s))) && /border-radius:1\.1em/.test(rule('.bs-ss__key')));
+        // «Мои сервисы», вариант A (владелец 2026-12-05): «Готово» — белая «таблетка» и без фокуса; в фокусе рост 1.1 и белое кольцо через тёмный зазор
+        t('вид D / вариант A: «Готово» в «Мои сервисы» — белая таблетка (скругление = половина высоты), в фокусе рост 1.1 и кольцо .18em (≥ 4 px и при 1280)',
+            /border-radius:1\.03em;[^}]*height:|height:2\.059em;[^}]*border-radius:1\.03em;/.test(rule('.bs-svp__done')) && /linear-gradient\(180deg,#FFFFFF,#DCE2EE\)/.test(rule('.bs-svp__done')) &&
+            /scale\(1\.1\)/.test(rule('.bs-svp__done.focus')) && /box-shadow:0 0 0 .1em #0B1326,0 0 0 .28em #F3F5FA/.test(rule('.bs-svp__done.focus')));
         t('вид D: карточка главной — скругление 8dp (.7em), рост 1.1, светлая рамка .22em слоем ::after, без свечения',
             /\.bs-sh \.card\.focus \.card__view\{-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(css9) && /\.bs-sh \.card \.card__view,\.bs-sh \.card \.card__img\{border-radius:\.7em\}/.test(css9) &&
             /\.bs-sh \.card\.hover \.card__view:after\{z-index:2;content:"";position:absolute;left:-0?\.22em;top:-0?\.22em;right:-0?\.22em;bottom:-0?\.22em;border:0?\.22em solid #F3F5FA;[^}]*box-shadow:0 0 0 \.14em rgba\(11,19,38,\.9\);[^}]*opacity:0/.test(css9));
         t('вид D: остатки вида ядра в «Стриме» — карточки, серии на карточке, «Ещё»: светлая рамка с тёмным ободком / белая плашка', /body\.bs-stream \.card\.focus \.card__view:after,body\.bs-stream \.full-episode\.focus:after,body\.bs-stream \.card-episode\.focus \.full-episode:after\{border-color:#F3F5FA;box-shadow:0 0 0 \.14em rgba\(11,19,38,\.9\)\}/.test(css9) &&
             /body\.bs-stream \.card-more\.focus \.card-more__box\{background:#F3F5FA;color:#0B1326\}/.test(css9));
         t('вид D: цвета вне палитры убраны — зелёный «готов», старые рамки #3A4870 (цвет акцента — настройка человека — остаётся)', !/#5BD68A|#1E7A45|#3A4870/i.test(css9));
-        t('вид D: плитки («Похожее», поиск, «Мои сервисы») — рост 1.1 и светлая рамка', ['.bs-sf__tile', '.bs-ss__tile', '.bs-svp__t'].every(s => /scale\(1\.1\)/.test(rule(s + '.focus')) && /border:0?\.22em solid #F3F5FA/.test(rule(s + ':before'))));
+        t('вид D: плитки («Похожее», поиск) — рост 1.1 и светлая рамка', ['.bs-sf__tile', '.bs-ss__tile'].every(s => /scale\(1\.1\)/.test(rule(s + '.focus')) && /border:0?\.22em solid #F3F5FA/.test(rule(s + ':before'))));
+        t('вид D / вариант A: плитки «Мои сервисы» — рост 1.08 и светлая рамка .38em (4 px при 1280, 6 px при 1920)', /scale\(1\.08\)/.test(rule('.bs-svp__t.focus')) && /border:0?\.38em solid #F3F5FA/.test(rule('.bs-svp__t:before')));
         t('вид D: первая карточка / кнопка ряда растёт от левого края', /\.bs-sh \.card:first-child \.card__view\{-webkit-transform-origin:0 0/.test(css9) && /\.bs-sh__btn:first-child\{-webkit-transform-origin:0 50%/.test(css9) && /\.bs-sf__tile:first-child\{-webkit-transform-origin:0 50%/.test(css9));
         const sun = css9.split('\n').filter(l => /#FFB547/i.test(l));
         t('вид D: солнце (#FFB547) — только полосы прогресса', sun.length === 2 && sun.every(l => /^\.bs-sp>div\{|^\.bs-sf__bar>div\{/.test(l)));

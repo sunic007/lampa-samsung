@@ -299,6 +299,104 @@
             rows: ['pop', 'new', 'rated'], titles: { pop: 'Популярное аниме', 'new': 'Новое аниме', rated: 'Высокий рейтинг' } }
     ];
     var ALL_SVC = SERVICES.concat(COLLS), SVC_MIG = 'bs_svc_mig1';
+    /* Логотипы сервисов (окно «Мои сервисы», вариант A — владелец 2026-12-05) — logo_path сетей TMDB, не в
+     * репозитории: грузятся при показе через Lampa.Api.img (w300) — как постеры, с прокси TMDB человека. Логотип белый
+     * (CSS-фильтр), у Иви — своя плашка (plate). wide — длинный логотип (шире поле). Пока логотип грузится или не
+     * загрузился — на его месте название текстом (то же место, ничего не прыгает). */
+    var SVC_LOGO = { netflix: '/wwemzKWzjKYJFfCeiB57q3r4Bcm.png', kinopoisk: '/dvC56dxf4I2ghZwniRFBlpHBZJ0.png', okko: '/pMy0zJmwHTsmR2mxLd4ifkOSq6h.png',
+        apple: '/bngHRFi794mnMq34gfVcm9nDxN1.png', hbo: '/tuomPhY2UtuPTqqFnKMVHvSb724.png', amazon: '/w7HfLNm9CWwRmAMU58udl2L7We7.png',
+        disney: '/1edZOYAfoyZyZ3rklNSiUpXX30Q.png', hulu: '/pqUTCleNUiTLAVlelGxUgWn1ELh.png', paramount: '/fi83B1oztoS47xxcemFdPMhIzK.png',
+        premier: '/4DiR7PslgAChddmMiICeF6knwnW.png', wink: '/nMd8AApGO1w0uCLx4JiKnlcFYTM.png', ivi: '/oji1XHaTzRyLaXJoR2EWHizZkJS.png',
+        start: '/4WexbzcfwxtGtnhvAoHWhKrA1jt.png', kion: '/iMenrHI1yGe7xbND6aQSOviB5Sz.png' };
+    (function () {
+        for (var i = 0; i < SERVICES.length; i++) SERVICES[i].logo = SVC_LOGO[SERVICES[i].id] || '';
+        svcById('ivi').plate = true;
+        svcById('kinopoisk').wide = svcById('paramount').wide = svcById('premier').wide = true;
+    })();
+    function svcLogoUrl(s) { return s && s.logo ? img(s.logo, 'w300') : ''; }
+    /** Логотип сервиса s в плитку t (поверх названия-заглушки): загрузился — у плитки класс on; не загрузился — картинку
+     *  убираем, остаётся название. cls — класс картинки. */
+    function svcLogo(t, s, cls, on) {
+        var url = svcLogoUrl(s);
+        if (!t || !url) return null;
+        var im = document.createElement('img');
+        im.className = cls + (s.plate ? ' ' + cls + '--plate' : '') + (s.wide ? ' ' + cls + '--wide' : '');
+        im.setAttribute('alt', '');
+        im.onerror = function () { im.onload = im.onerror = null; $(t).removeClass(on); if (im.parentNode) im.parentNode.removeChild(im); };
+        im.onload = function () { if (!im.naturalWidth) return im.onerror && im.onerror(); im.onload = im.onerror = null; $(t).addClass(on); };
+        t.appendChild(im);
+        im.src = url;
+        return im;
+    }
+    /* «Разделы Lampa» в окне «Мои сервисы» (владелец 2026-12-05): отмеченный раздел — вкладка главной после сервисов, ОК на
+     * ней открывает сам раздел (главная остаётся главной). Раздел показываем, только если он есть на этом ТВ при открытии
+     * окна и при постройке строки вкладок: пункт меню Lampa (act — data-action; text — подпись у пунктов плагинов без
+     * data-action), компонент плагина (comp) или свой модуль (has / go). Отмеченный раздел, которого на ТВ нет, — молча
+     * не показываем (из моих не удаляем: плагин может загрузиться позже). */
+    var SEC_ICO = {
+        tv: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="13" width="38" height="26" rx="4"/><path d="M17 5l7 8 7-8M17 44h14"/></svg>',
+        radio: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="17" width="38" height="24" rx="4"/><path d="M12 17L34 6"/><circle cx="31" cy="29" r="6"/><path d="M11 25h8M11 31h8"/></svg>',
+        music: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 36V9l22-4v27"/><circle cx="12" cy="36" r="6"/><circle cx="34" cy="32" r="6"/></svg>',
+        sport: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="18"/><path d="M24 15l8 6-3 10H19l-3-10z"/><path d="M24 6v9M32 21l9-3M29 31l5 8M19 31l-5 8M16 21l-9-3"/></svg>',
+        cartoon: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="26" r="16"/><circle cx="11" cy="10" r="6"/><circle cx="37" cy="10" r="6"/><circle cx="18" cy="24" r="1.5" fill="currentColor"/><circle cx="30" cy="24" r="1.5" fill="currentColor"/><path d="M18 32c3 3 9 3 12 0"/></svg>',
+        hd: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="40" height="28" rx="5"/><path d="M12 18v12M20 18v12M12 24h8M27 18v12h4a6 6 0 0 0 0-12z"/></svg>',
+        torrent: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6v16a14 14 0 0 0 28 0V6h-8v16a6 6 0 0 1-12 0V6z"/><path d="M10 14h8M30 14h8"/></svg>',
+        crescent: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M27 8a16 16 0 1 0 0 32 13 13 0 1 1 0-32z"/><path d="M35 18l1.8 4.2 4.5.3-3.5 2.9 1.1 4.4-3.9-2.4-3.9 2.4 1.1-4.4-3.5-2.9 4.5-.3z" fill="currentColor" stroke-width="1"/></svg>',
+        fan: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 40L6 20a26 26 0 0 1 36 0z"/><path d="M24 40L15 13M24 40V10M24 40l9-27"/></svg>',
+        sakura: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 22c-6-5-6-13 0-16 6 3 6 11 0 16zM26 24c5-6 13-6 16 0-3 6-11 6-16 0zM24 26c6 5 6 13 0 16-6-3-6-11 0-16zM22 24c-5 6-13 6-16 0 3-6 11-6 16 0z"/><circle cx="24" cy="24" r="2" fill="currentColor"/></svg>',
+        check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
+    };
+    var COLL_ICO = { tr: 'crescent', dorama: 'fan', anime: 'sakura' };
+    function bsTv() { var B = window.BSTv; return B && fn(B, 'open') ? B : null; }
+    var SECS = [
+        { id: 'sec_tv', name: 'Телеканалы', ico: 'tv', color: '#4FA3FF', has: function () { return !!bsTv(); }, go: function () { bsTv().open(); } },
+        { id: 'sec_radio', name: 'Радио', ico: 'radio', color: '#FFB547', act: ['radio'], text: 'Радио', comp: 'radio' },
+        // «Музыка» — музыкальные телеканалы (наш список IPTV music, bsfeatures.js) сразу в плеере «Телеканалов»
+        { id: 'sec_music', name: 'Музыка', ico: 'music', color: '#FF6FB1', has: function () { var B = bsTv(); return !!B && fn(B, 'openOur') && fn(B, 'hasOur') && B.hasOur('music'); },
+            go: function () { bsTv().openOur('music'); } },
+        { id: 'sec_sport', name: 'Спорт', ico: 'sport', color: '#5BE08A', act: ['cub_sport', 'sport'], text: 'Спорт', comp: 'cub_sport' },
+        { id: 'sec_cartoon', name: 'Мультфильмы', ico: 'cartoon', color: '#FFD84A', act: ['cartoon'] },
+        { id: 'sec_relise', name: 'Релизы', ico: 'hd', color: '#9AA8FF', act: ['relise'] },
+        { id: 'sec_mytorrents', name: 'Торренты', ico: 'torrent', color: '#C7A2FF', act: ['mytorrents'] }
+    ];
+    function secById(id) { for (var i = 0; i < SECS.length; i++) if (SECS[i].id === id) return SECS[i]; return null; }
+    function svcIsSection(id) { return !!secById(id); }
+    /** Пункт меню Lampa раздела: по data-action, у пунктов плагинов без него — по подписи. */
+    function secItem(c) {
+        var i, el, all;
+        try {
+            for (i = 0; c.act && i < c.act.length; i++) {
+                el = $('.menu .menu__item[data-action="' + c.act[i] + '"]');
+                if (el.length) return el[0];
+            }
+            if (!c.text) return null;
+            all = $('.menu .menu__item');
+            for (i = 0; i < all.length; i++) {
+                el = all[i].querySelector ? all[i].querySelector('.menu__text') : null;
+                if (el && String(el.textContent || '').replace(/^\s+|\s+$/g, '') === c.text) return all[i];
+            }
+        } catch (e) {}
+        return null;
+    }
+    function secComp(c) { try { return !!c.comp && !!(Lampa.Component && fn(Lampa.Component, 'get') && Lampa.Component.get(c.comp)); } catch (e) { return false; } }
+    /** Раздел есть на этом ТВ сейчас. */
+    function secAvail(c) {
+        if (!c) return false;
+        if (c.has) { try { return !!c.has(); } catch (e) { return false; } }
+        return !!secItem(c) || secComp(c);
+    }
+    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (secAvail(SECS[i])) out.push(SECS[i]); return out; }
+    /** ОК на вкладке раздела: свой модуль, пункт меню Lampa (как ОК на нём — его ловят и ядро, и плагин) или экран компонента. */
+    function secOpen(id) {
+        var c = secById(id), it;
+        if (!c || !secAvail(c)) { try { Lampa.Noty.show('Раздела «' + (c ? c.name : id) + '» на этом ТВ нет'); } catch (e) {} return; }
+        try {
+            if (c.go) return c.go();
+            it = secItem(c);
+            if (it) return press(it);
+            Lampa.Activity.push({ url: '', title: c.name, component: c.comp, page: 1 });
+        } catch (e) { log('раздел', e && e.message); }
+    }
 
     /** Фон плашки сервиса в афише: цвет плитки сервиса; светлая плитка (белый текст хуже 4.5 : 1 по WCAG) — темнее
      *  шагами по 12%, пока текст не читается. Считается один раз на сервис. */
@@ -329,17 +427,18 @@
         var mine = svcMine();
         if (mine.indexOf('tr') < 0) { mine.push('tr'); svcSave(mine); }
     }
-    /** Мои сервисы (порядок — порядок отметок); пусто или испорчено — по умолчанию Netflix, Кинопоиск, Okko. */
+    /** Мои сервисы (порядок — порядок отметок): сервисы, подборки и разделы Lampa (sec_…); пусто или испорчено — по умолчанию
+     *  Netflix, Кинопоиск, Okko. */
     function svcMine() {
         var out = [], a = null;
         try { a = JSON.parse(lsGet(SVC_MINE) || 'null'); } catch (e) { a = null; }
-        if (isArr(a)) for (var i = 0; i < a.length; i++) if (typeof a[i] === 'string' && svcById(a[i]) && out.indexOf(a[i]) < 0) out.push(a[i]);
+        if (isArr(a)) for (var i = 0; i < a.length; i++) if (typeof a[i] === 'string' && (svcById(a[i]) || secById(a[i])) && out.indexOf(a[i]) < 0) out.push(a[i]);
         return out.length ? out : SVC_DEF.slice();
     }
     /** Сохранить; хотя бы один сервис должен остаться — иначе false и ничего не меняем. */
     function svcSave(list) {
         var out = [];
-        for (var i = 0; i < (list || []).length; i++) if (svcById(list[i]) && out.indexOf(list[i]) < 0) out.push(list[i]);
+        for (var i = 0; i < (list || []).length; i++) if ((svcById(list[i]) || secById(list[i])) && out.indexOf(list[i]) < 0) out.push(list[i]);
         if (!out.length) return false;
         lsSet(SVC_MINE, JSON.stringify(out));
         return true;
@@ -347,11 +446,11 @@
     /** Отметка в окне: снять — убрать; поставить — в конец (порядок отметок). */
     function svcToggle(list, id) {
         var out = (list || []).slice(), i = out.indexOf(id);
-        if (i >= 0) out.splice(i, 1); else if (svcById(id)) out.push(id);
+        if (i >= 0) out.splice(i, 1); else if (svcById(id) || secById(id)) out.push(id);
         return out;
     }
     /** Запомненная вкладка: 'all' или id сервиса из моих. */
-    function svcTab() { var t = lsGet(SVC_TAB); return t && t !== 'all' && svcMine().indexOf(t) >= 0 ? t : 'all'; }
+    function svcTab() { var t = lsGet(SVC_TAB); return t && t !== 'all' && svcById(t) && svcMine().indexOf(t) >= 0 ? t : 'all'; }
     function svcKinds(s) { return s && s.kinds ? s.kinds : s && s.prov ? ['tv', 'movie'] : ['tv']; }
     function svcKindOf(s, k) { var ks = svcKinds(s); return ks.indexOf(k) >= 0 ? k : ks[0]; }
     /** Запрос подборки. Турецкие — запросы и фильтр bsturk.js (BSTurk._query: язык tr, без ток-шоу, реалити, новостей и
@@ -662,7 +761,7 @@
     function svcTilesRow() {
         var out = [];
         var tile = function (id, name, act) { return svcTileItem(id, name, act); };
-        svcMine().forEach(function (id) { var s = svcById(id); out.push(tile(id, s.name, function () { svcGo(id, '', ''); })); });
+        svcMine().forEach(function (id) { var s = svcById(id); if (s) out.push(tile(id, s.name, function () { svcGo(id, '', ''); })); });   // разделы Lampa — только вкладками
         out.push(tile('+', '＋ Добавить', function () { svcPick(); }));
         return { title: 'Ваши сервисы', results: out, bs_mark: 'svc' };
     }
@@ -681,7 +780,10 @@
             if (cut[key] && t) t.className += ' bs-tab--cut';
         };
         put('tab:all', 'Всё', curTab === 'all');
-        svcMine().forEach(function (id) { var s = svcById(id); put('tab:' + id, s.tab || s.name, curTab === id); });
+        var mine = svcMine();
+        mine.forEach(function (id) { var s = svcById(id); if (s) put('tab:' + id, s.tab || s.name, curTab === id); });
+        // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет
+        mine.forEach(function (id) { var c = secById(id); if (c && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
         put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
             bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
@@ -746,6 +848,10 @@
      *   3) перестройка главной; когда новая готова — заготовку убираем сразу (tabGhostDrop). */
     var GO_DATA = 500, GO_IMG = 350;
     function svcGo(tab, kind, focusKey) {
+        if (svcIsSection(tab)) {                                    // вкладка раздела Lampa: открыть раздел, главная остаётся;
+            S.tabsFocus = focusKey || '';                           // «Назад» из раздела — фокус снова на эту вкладку (onController)
+            return secOpen(tab);
+        }
         var a = null;
         try { a = Lampa.Activity.active(); } catch (e) {}
         if (!a || a.component !== 'main' || a.source === NP) return;
@@ -1085,32 +1191,84 @@
         }
         return best;
     }
-    /** Окно «Мои сервисы»: сетка всех сервисов, ОК — отметка, «Готово» — сохранить, «Назад» — закрыть без сохранения. */
+    /** Цвет hex, смешанный с белым (k > 0) или чёрным (k < 0) на |k|. */
+    function svcShade(hex, k) {
+        var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || ''), t = k > 0 ? 255 : 0, a = Math.abs(k), out = [], i, c;
+        if (!m) return hex || '';
+        for (i = 1; i <= 3; i++) { c = parseInt(m[i], 16); out.push(Math.round(c + (t - c) * a)); }
+        return 'rgb(' + out.join(',') + ')';
+    }
+    function svcGrad(a, b, c) { return 'linear-gradient(165deg,' + a + ',' + b + ' 55%,' + c + ')'; }
+    /** Окно «Мои сервисы» (вариант A, владелец 2026-12-05): «клавиши» цвета сервиса с белым логотипом; «Подборки»; «Разделы
+     *  Lampa» (только те, что есть на этом ТВ). ОК — отметка, «Готово» — сохранить, «Назад» — закрыть без сохранения.
+     *  Размер — от экрана (1em = ширина / 120, как 16 px при 1920), а не от шрифта Lampa: окно целиком влезает в экран без
+     *  прокрутки при любом «Размере интерфейса». */
     function svcPick() {
         if (S.pick) return;
         var C = Lampa.Controller, en = null, sel = svcMine();
         try { en = C.enabled(); } catch (e) {}
         var prev = en && en.name && en.name !== PICK ? en.name : 'content';
-        var win = div('bs-svp'), box = div('bs-svp__box', win);
+        var win = div('bs-svp'), box = div('bs-svp__box', win), tiles = {}, secs = secList(), cnt, grid, sec;
+        var vw = window.innerWidth || 0, vh = window.innerHeight || 0, em = vw > 0 && vh > 0 ? Math.min(vw / 120, vh / 67.5) : 0;
+        if (em > 0) win.style.fontSize = Math.round(em * 100) / 100 + 'px';
         div('bs-svp__title', box, 'Мои сервисы');
-        div('bs-svp__sub', box, 'Отметьте, чем пользуетесь — на главной останутся только они');
-        var grid = div('bs-svp__grid', box), tiles = {};
-        var mark = function () { for (var k in tiles) if (tiles.hasOwnProperty(k)) $(tiles[k]).toggleClass('bs-svp__t--on', sel.indexOf(k) >= 0); };
-        var put = function (s) {
-            var t = div('bs-svp__t selector', grid);
-            t.setAttribute('data-svc', s.id);
-            t.style.backgroundColor = s.tile;
-            div('bs-svp__n', t, s.name);
-            div('bs-svp__ok', t, '✓');
-            tiles[s.id] = t;
-            $(t).on('hover:enter', function () { sel = svcToggle(sel, s.id); mark(); });
+        div('bs-svp__sub', box, 'Отметьте, чем пользуетесь — они станут вкладками на главной');
+        var mark = function () {
+            var n = 0, k, on, t;
+            for (k in tiles) if (tiles.hasOwnProperty(k)) {
+                t = tiles[k]; on = sel.indexOf(k) >= 0;
+                if (on) n++;
+                $(t).toggleClass('bs-svp__t--on', on);
+                if (t.bsBg && t.bsBgNow !== on) { t.bsBgNow = on; t.style.backgroundImage = on ? t.bsBg : ''; }
+            }
+            cnt.textContent = 'Выбрано: ' + n;
         };
-        SERVICES.forEach(put);
-        // «Подборки» — после сервисов, так же отмечаются и становятся вкладкой главной
-        div('bs-svp__sec', box, 'Подборки');
-        grid = div('bs-svp__grid bs-svp__grid--coll', box);
-        COLLS.forEach(put);
-        var done = div('bs-svp__done selector', box, 'Готово');
+        var head = function (text, extra) {
+            sec = div('bs-svp__sec', box, text);
+            if (extra) div('bs-svp__secn', sec, extra);
+            grid = div('bs-svp__grid', box);
+        };
+        var put = function (id, cls) {
+            var t = div('bs-svp__t ' + cls + ' selector', grid);
+            t.setAttribute('data-svc', id);
+            tiles[id] = t;
+            $(t).on('hover:enter', function () { sel = svcToggle(sel, id); mark(); });
+            return t;
+        };
+        var ok = function (t) { var o = div('bs-svp__ok', t); o.innerHTML = SEC_ICO.check; };
+        var ico = function (t, name, color) { var i = div('bs-svp__ic', t); i.innerHTML = SEC_ICO[name] || ''; i.style.color = color; };
+        head('Сервисы', String(SERVICES.length));
+        SERVICES.forEach(function (s) {
+            var t = put(s.id, 'bs-svp__t--svc');
+            t.style.backgroundColor = s.tile;
+            t.style.backgroundImage = svcGrad(svcShade(s.tile, 0.22), s.tile, svcShade(s.tile, -0.38));
+            div('bs-svp__n', t, s.name);                            // название — пока логотип грузится или если не загрузился
+            svcLogo(t, s, 'bs-svp__lg', 'bs-svp__t--lg');
+            ok(t);
+        });
+        // «Подборки» — после сервисов, так же отмечаются и становятся вкладкой главной; цвет — у отмеченной
+        head('Подборки');
+        COLLS.forEach(function (c) {
+            var t = put(c.id, 'bs-svp__t--coll');
+            t.bsBg = svcGrad(svcShade(c.tile, -0.2), svcShade(c.tile, -0.38), svcShade(c.tile, -0.62));   // темнее плитки: белый текст читается
+            ico(t, COLL_ICO[c.id], c.color);
+            div('bs-svp__n', t, c.name);
+            ok(t);
+        });
+        if (secs.length) {
+            head('Разделы Lampa');
+            secs.forEach(function (c) {
+                var t = put(c.id, 'bs-svp__t--sec');
+                t.bsBg = svcGrad(svcShade(c.color, -0.45), svcShade(c.color, -0.68), svcShade(c.color, -0.8));
+                ico(t, c.ico, c.color);
+                div('bs-svp__n', t, c.name);
+                ok(t);
+            });
+        }
+        var bar = div('bs-svp__bar', box);
+        cnt = div('bs-svp__cnt', bar);
+        var done = div('bs-svp__done selector', bar, 'Готово'), hint = div('bs-svp__hint', bar);
+        hint.innerHTML = '<span class="bs-svp__key">OK</span>отметить<span class="bs-svp__key">Назад</span>без изменений';
         mark();
         var close = function (save) {
             if (!S.pick) return;
@@ -1124,7 +1282,7 @@
         document.body.appendChild(win);
         S.pick = { win: win, close: close };
         C.add(PICK, {
-            toggle: function () { C.collectionSet(win); C.collectionFocus(tiles[sel[0]] || grid.firstChild, win); },
+            toggle: function () { C.collectionSet(win); C.collectionFocus(tiles[sel[0]] || tiles[SERVICES[0].id], win); },
             up: function () { vert('up'); },
             down: function () { vert('down'); },
             left: function () { if (Navigator.canmove('left')) Navigator.move('left'); },
