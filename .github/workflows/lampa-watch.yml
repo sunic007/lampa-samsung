@@ -219,6 +219,7 @@ jobs:
           V=$(python3 -c "import json;m=json.load(open('version.json',encoding='utf-8'));print((m.get('next') or m)['version'])")
           python3 .github/owner_notice.py "$V" "$VERSION"
       - name: Tests failed — pull request for a human
+        id: pr
         if: steps.cmp.outputs.new && (!steps.upd.outputs.ok || (github.event_name == 'workflow_dispatch' && !inputs.release))
         env:
           GH_TOKEN: ${{ github.token }}
@@ -247,8 +248,9 @@ jobs:
           # тесты прошли, но выпуск отложили вручную (release=false) — так и пишем, а не «не прошли»
           if [ -n "$TESTS_OK" ]; then T="Lampa $VERSION — тесты прошли, выпустить вручную"; else T="Lampa $VERSION — проверить: автотесты не прошли"; fi
           gh pr create --title "$T" --body-file body.md --head "lampa-$HASH" --base main
+          echo "created=1" >> "$GITHUB_OUTPUT"   # сообщение владельцу — один раз на сборку, не на каждом запуске
       - name: Tell the owner — update stopped
-        if: steps.cmp.outputs.new && !steps.upd.outputs.ok
+        if: steps.cmp.outputs.new && !steps.upd.outputs.ok && steps.pr.outputs.created
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT: ${{ vars.OWNER_TG_CHAT }}
