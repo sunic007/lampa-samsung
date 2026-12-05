@@ -93,9 +93,11 @@
      *  к пункту в фокусе, а после «Ещё» → раздел → Назад полосу никто не фокусирует — её значки оставались сдвинуты за
      *  верх экрана (тестер 2.4.22). Ядро считает сдвиг заново от пункта при каждом фокусе — своего счёта не держим. */
     function railAll(on) {
-        var was = $('body').hasClass('bs-stream-all');
+        // зовётся на каждую смену контроллера (и на каждом «вниз» по рядам): без $('body') и записи класса, если он тот же
+        var was = !!document.body && hasCls(document.body, 'bs-stream-all');
+        if (was === !!on) return;
         bodyClass('bs-stream-all', on);
-        if (on || !was) return;
+        if (on) return;
         try {
             var b = document.querySelector('.wrap__left .scroll__body'), st = b && b.style;
             if (!st) return;
@@ -178,7 +180,7 @@
     var RAIL_SELF = { bs_stream_apps: 1, bs_stream_more: 1 };
     function onEnter(e) {
         var t = e && e.target;
-        if (!S.on || !t || !$('body').hasClass('bs-stream-rail')) return;
+        if (!S.on || !t || !hasCls(document.body, 'bs-stream-rail')) return;   // без jQuery: зовут на каждый ОК
         var it = up(t, 'bs-sn'), a = it && up(it, 'menu') ? it.getAttribute('data-action') : '';
         if (!a || RAIL_SELF[a]) return;
         if (a === 'settings') { S.railSet = { el: it, armed: false }; return; }
@@ -368,11 +370,20 @@
         }, 1);
     }
     /** Заглушка на месте постера: значок и название (видна с классом bs-img-fail). */
+    /*  Заглушка ставится каждой карточке ряда, а ряд ядро строит целиком в одной задаче: разбор значка SVG (innerHTML) на
+     *  каждую карточку — заметная доля своего на нажатие «вниз» (замер «плавно» 2.4.25). Значок разбираем один раз,
+     *  карточкам — копия (cloneNode). */
     function placeholder(view, text) {
         if (!view || view.querySelector('.bs-ph')) return;
-        var ph = div('bs-ph'), im = view.querySelector('.card__img');
-        ph.innerHTML = ICONS.film;
-        div('bs-ph__t', ph, text || '');
+        var ph = S.phTpl, im = view.querySelector('.card__img');
+        if (ph) ph = ph.cloneNode(true);
+        else {
+            ph = div('bs-ph');
+            ph.innerHTML = ICONS.film;
+            div('bs-ph__t', ph, '');
+            if (fn(ph, 'cloneNode')) S.phTpl = ph.cloneNode(true);     // нет cloneNode (старый движок) — каждый раз новая, как раньше
+        }
+        if (ph.lastChild) ph.lastChild.textContent = text || '';
         view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
     }
     /** Логотип названия годится: не меньше 400×60 по своему размеру (мелкий растягивался и мылился, тёмный тонкий —
@@ -441,6 +452,7 @@
             var c = view.parentNode, ti = c && c.querySelector ? c.querySelector('.card__title') : null;
             placeholder(view, ti ? ti.textContent : '');
         }
-        $(view).toggleClass('bs-img-fail', bad);
+        // каждая загрузка постера — сюда (ряд ядро строит целиком): класс трогаем, только если он меняется, без jQuery
+        if (hasCls(view, 'bs-img-fail') !== bad) $(view).toggleClass('bs-img-fail', bad);
     }
 

@@ -264,7 +264,7 @@
         // афиша с кнопками — у домашней главной и у вкладки сервиса; вкладки сверху — у них же (не в «Новое и популярное»)
         var bill = kind === 'home' || kind === 'svc', obj = comp.object || {}, svc = kind === 'svc' ? svcById(obj.bs_svc) : null;
         var svcKind = svc ? svcKindOf(svc, obj.bs_svc_kind) : '', curTab = svc ? svc.id : 'all';
-        var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabT: 0, tabFocus: '', tabLast: null, tabRow: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
+        var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabFocus: '', tabLast: null, tabRow: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
             layers: [], imgs: [null, null], preT: 0, front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
         function build() {
@@ -320,16 +320,18 @@
                 h.tabFocus = key;
                 S.tabNow = key;                                     // вкладка в фокусе сейчас — её и поставит новая главная (svcGoStep)
                 tabsScroll(h.tabs, t);                              // 7+ сервисов: вкладка в фокусе — всегда целиком на экране
-                clearTimeout(h.tabT);
                 clearTimeout(h.preT);
                 var to = tabTo(key);
                 if (key === 'tab:mine' || on || P.key !== preKey(to[0], to[1])) svcPreDrop(false);   // фокус ушёл — загруженное заранее для другой вкладки не нужно
-                if (key === 'tab:mine' || on) return;
+                if (key === 'tab:mine' || on || svcIsSection(to[0])) return;   // раздел Lampa открывается только по ОК
+                // экран меняет только ОК (владелец 2026-12-05: «не переключать, пока не нажал ОК»); фокус, простоявший
+                // SVC_PRE мс, только загружает её ряды и кадр заранее — по ОК смена быстрее
                 h.preT = setTimeout(pre, SVC_PRE);
-                // экран меняется, только когда фокус остановился (слабый ТВ: не грузить каждую вкладку на пути)
-                h.tabT = setTimeout(function () { if (!h.dead && h.onTabs && h.tabFocus === key) tabGo(key); }, SVC_DWELL);
             }).on('hover:enter', function () {
-                clearTimeout(h.tabT);
+                // главную уже перестраивают, а фокус ушёл дальше (tabStep: S.tabsFocus) — ОК на ту вкладку, где фокус теперь,
+                // а не на прежнюю в фокусе (на ней смена уже идёт); капсула прежней главной и «＋ Мои сервисы» — не трогаем
+                var f = h.dead ? S.tabsFocus || '' : '';
+                if (f && f !== key && f.indexOf('tab:') === 0 && f !== 'tab:mine') return svcGo(f.slice(4), '', f);
                 if (key === 'tab:mine') return svcPick();
                 if (!on) tabGo(key);
             });
@@ -342,6 +344,28 @@
             var bar = h.tabs = tabsBar(curTab, svc, svcKind, tab);
             h.panel.insertBefore(bar, h.panel.firstChild);
             comp.bsTabs = function () { return toTabs('', true); };   // «вниз» из меню сверху (topDown) — на строку вкладок
+            secLate(0);
+        }
+        /* Отмеченный раздел Lampa, которого при постройке строки ещё не было: пункт меню плагина появляется позже главной
+         * (тестер 2.4.25: «Спорт» cub_sport — вкладки нет после каждого запуска). Перепроверяем через SEC_LATE мс и при
+         * возврате на главную (onController); появился — ставим его вкладку на своё место среди разделов, остальные вкладки
+         * не трогаем. Пока фокус на строке вкладок — ждём (строка под пультом не сдвигается); force — фокус сейчас поставят
+         * заново. Проверка — пара запросов к разметке меню, и только пока есть отмеченный раздел без вкладки. */
+        var SEC_LATE = [1000, 2500, 5000, 10000];
+        function secLate(n, force) {
+            clearTimeout(h.secT);
+            if (h.dead || !h.tabs) return;
+            var mine = svcMine(), row = h.tabs.querySelector ? h.tabs.querySelector('.bs-tabs__row') : null, left = 0, i, j, c, t, at;
+            if (!row) return;
+            for (i = 0; i < mine.length; i++) {
+                c = secById(mine[i]);
+                if (!c || tabEl('tab:' + mine[i])) continue;
+                if ((h.onTabs && !force) || !secAvail(c)) { left++; continue; }
+                t = tab(row, 'tab:' + mine[i], c.name, false, 'bs-tab--sec');
+                for (at = null, j = i + 1; !at && j < mine.length; j++) if (secById(mine[j])) at = tabEl('tab:' + mine[j]);   // порядок — как в «Моих сервисах»
+                row.insertBefore(t, at || tabEl('tab:mine'));
+            }
+            if (left && n < SEC_LATE.length) h.secT = setTimeout(function () { secLate(n + 1); }, SEC_LATE[n]);
         }
         function tabEl(key) {
             var all = h.tabs ? $(h.tabs).find('.bs-tab') : [];
@@ -391,7 +415,7 @@
             if (!n || i >= sib.length) return false;
             if (h.dead) {
                 // главную уже перестраивают (Activity.replace на новую вкладку), а пульт ещё у этой строки: нажатие не теряем —
-                // новая главная поставит фокус на эту вкладку (S.tabsFocus, onController), остановка фокуса сменит вкладку дальше
+                // новая главная поставит фокус на эту вкладку (S.tabsFocus, onController); ОК сейчас — смена на неё (hover:enter)
                 h.tabLast = n;
                 S.tabsFocus = n.getAttribute('data-tab') || '';
                 return true;
@@ -399,7 +423,7 @@
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.tabT); clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
+        function offTabs() { clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); secLate(SEC_LATE.length); }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
@@ -485,7 +509,7 @@
                     C.collectionFocus(h.lastBtn || h.btnMain || false, h.panel);
                 },
                 // вверх — на вкладки через ИХ контроллер (toTabs): раньше Navigator сам переносил фокус на вкладку, пульт
-                // оставался у афиши (h.onTabs = false) — и смена вкладки «по остановке фокуса» не работала до первого ОК
+                // оставался у афиши (h.onTabs = false) — и загрузка вкладки заранее (фокус на ней) не работала до первого ОК
                 up: function () { if (!toTabs() && Navigator.canmove('up')) Navigator.move('up'); },
                 down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
                 left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else if (!S.keyRep) C.toggle('menu'); },
@@ -527,29 +551,42 @@
             if (i > 0 && r[i - 1]) out.push(r[i - 1]);
             return out;
         }
+        /* paint — на каждое движение фокуса по ряду (в том же нажатии, что и фокус): только то, что изменилось, и без jQuery
+         * (поиск $('body') и toggleClass на каждом нажатии) — замер «плавно» 2.4.25: своё на нажатие при процессоре ×6 — до
+         * 33 мс при пределе 16 (browser-smoke --budget-only). Что видно — то же самое. */
         function paint(a, instant) {
             if (h.dead || !h.panel) return;
             h.data = a;
             if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
-            if (h.empty) { $(h.info).removeClass('bs-sh__info--empty'); h.empty = false; }
+            if (h.empty) { flip(h.info, 'bs-sh__info--empty', false); h.empty = false; }
             setTitle(a, logoKnown(a.card));
-            var r = a.rank;
-            h.badge.innerHTML = '';
-            if (r) heroBadge(h.badge, r);
-            $(h.badge).toggleClass('hide', !r);
-            $(h.info).toggleClass('bs-sh__info--rank', !!r);         // CSS: строка «ТОП 10» есть — под капсулой логотип ниже (2.4.24)
-            h.meta.innerHTML = '';
-            heroMeta(h.meta, a, h.tag);
-            // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
-            var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
-            if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
-            h.meta.insertBefore(mn, h.meta.firstChild);
-            h.label.textContent = a.label;
-            $(h.label).toggleClass('hide', !a.label);
-            h.descr.textContent = a.descr;
+            var r = a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) : '';
+            if (h.rankKey !== rk) {
+                h.rankKey = rk;
+                h.badge.innerHTML = '';
+                if (r) heroBadge(h.badge, r);
+                flip(h.badge, 'hide', !r);
+                flip(h.info, 'bs-sh__info--rank', !!r);              // CSS: строка «ТОП 10» есть — под капсулой логотип ниже (2.4.24)
+            }
+            if (h.metaFor !== a) {
+                h.metaFor = a;
+                h.meta.innerHTML = '';
+                heroMeta(h.meta, a, h.tag);
+                // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
+                var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
+                if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
+                h.meta.insertBefore(mn, h.meta.firstChild);
+            }
+            if (h.labelText !== a.label) { h.labelText = a.label; h.label.textContent = a.label; flip(h.label, 'hide', !a.label); }
+            if (h.descrText !== a.descr) { h.descrText = a.descr; h.descr.textContent = a.descr; }
             clearTimeout(h.timer);
             if (instant) settle(a);
-            else h.timer = setTimeout(function () { if (h.data === a) settle(a); }, $('body').hasClass('bs-stream-lite') ? HERO_LITE_MS : HERO_MS);
+            else h.timer = setTimeout(function () { if (h.data === a) settle(a); }, hasCls(document.body, 'bs-stream-lite') ? HERO_LITE_MS : HERO_MS);
+        }
+        /** Класс c у el — есть (on) или нет; className меняем, только если правда меняется. */
+        function flip(el, c, on) {
+            if (!el || hasCls(el, c) === !!on) return;
+            el.className = on ? (el.className ? el.className + ' ' : '') + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, '');
         }
         /** Фокус остановился: кадр, логотип (не знаем — запрос TMDB), логотипы соседей — заранее. */
         function settle(a) {
@@ -562,13 +599,13 @@
         function setTitle(a, url) {
             var lg = h.logo, cur = h.logoImg;
             // картинка логотипа одна на все главные (logoImg): другая главная могла забрать её к себе — тогда она уже не наша
-            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; $(lg).removeClass('bs-sh__logo--img'); }
+            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; flip(lg, 'bs-sh__logo--img', false); }
             if (lg.getAttribute('data-title') !== a.title) {
                 lg.setAttribute('data-title', a.title);
                 h.name.textContent = a.title;
                 if (cur && cur.parentNode) cur.parentNode.removeChild(cur);
                 h.logoImg = cur = null;
-                $(lg).removeClass('bs-sh__logo--img');
+                flip(lg, 'bs-sh__logo--img', false);
             }
             if (!url || (cur && cur.bsUrl === url)) return;
             var im = logoImg(url), put = function (now) {
@@ -576,10 +613,10 @@
                 if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
                 h.logoImg = im;
                 lg.appendChild(im);
-                $(lg).toggleClass('bs-sh__logo--now', !!now);
-                if (now) { $(lg).addClass('bs-sh__logo--img'); return; }
+                flip(lg, 'bs-sh__logo--now', !!now);
+                if (now) { flip(lg, 'bs-sh__logo--img', true); return; }
                 // картинка уже в блоке (прозрачная) — проявить в следующем кадре, иначе переход не сработает
-                frame(function () { if (h.logoImg === im) $(lg).addClass('bs-sh__logo--img'); });
+                frame(function () { if (h.logoImg === im) flip(lg, 'bs-sh__logo--img', true); });
             };
             if (im.bsReady) put(true);
             else im.bsWait.push(function (ok) { if (ok) put(false); });
@@ -609,7 +646,7 @@
             if (h.dead || h.layers.length < 2) { heroFree(im); return; }
             if (h.fading) { if (h.pend) heroFree(h.pend.im); h.pend = { url: url, im: im || null }; return; }
             var inst = tabGhostOn(), to = 1 - h.front, next = h.layers[to], prev = h.layers[h.front], was = h.front;
-            var ms = noAnim() || inst ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
+            var ms = noAnim() || inst ? 0 : hasCls(document.body, 'bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
             next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
             heroFree(h.imgs[to]);
             h.imgs[to] = im || null;
@@ -626,6 +663,7 @@
                 prev.style.backgroundImage = 'none';
                 heroFree(h.imgs[was]);                              // прежний кадр ушёл — его картинку отпускаем
                 h.imgs[was] = null;
+                ghostKeepDrop(next.parentNode);                     // кадр от заготовки вкладки (tabGhostKeep) — под новым, больше не нужен
                 var p = h.pend;
                 h.pend = null;
                 if (!p) return;
@@ -683,7 +721,6 @@
         function stop() {
             h.dead = true;
             clearTimeout(h.feedT);
-            clearTimeout(h.tabT);
             clearTimeout(h.timer);
             clearTimeout(h.fadeT);
             clearTimeout(h.preT);
@@ -713,6 +750,7 @@
                 // главная открылась или вернулись на неё — на афише (как у Netflix), если были на ней
                 ctrl.toggle = function () {
                     // сменили вкладку пультом — фокус снова на вкладках; был на вкладках (ушли в полосу и вернулись) — туда же
+                    try { secLate(SEC_LATE.length, true); } catch (x) {}  // вернулись на главную: раздел мог появиться — его вкладку до фокуса
                     if (S.tabsFocus) { var f = S.tabsFocus; S.tabsFocus = ''; if (toTabs(f)) return; }
                     if (h.onTabs && toTabs()) return;
                     if (kind === 'svc' && h.empty0 && !(comp.items && comp.items.length) && toTabs()) return;   // у сервиса пусто — на вкладки
@@ -754,6 +792,7 @@
                 h.empty = false;
                 h.name.textContent = 'Не удалось загрузить';
                 h.descr.textContent = 'Проверьте интернет или выберите другую вкладку';
+                h.metaFor = h.labelText = h.descrText = null;             // панель переписана мимо paint — в следующий раз заново
                 if (h.tag) { h.meta.innerHTML = ''; h.meta.appendChild(h.tag); }
             },
             // кнопка зажата — ряд строим не внутри нажатия, а в следующем кадре и не больше одного на кадр (ревью 2.4.22:

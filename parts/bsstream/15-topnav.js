@@ -289,14 +289,36 @@
         else if (en !== TOP && TOP_LIVE[en]) hide = topDeep();
         if (hide !== TN.hidden) { TN.hidden = hide; bodyClass('bs-tn-hide', hide); }
         // вкладка сервиса, сетка «Турецких»: свои строки сразу под меню — тень меню только за его строкой (иначе гасит их)
-        var short = TN.shown && !!document.querySelector && !!document.querySelector('.activity--active .bs-sh--svc, .activity--active .bs-sh--home, .activity--active .bs-tk--grid');
+        var short = TN.shown && topShort();
         if (short !== !!TN.short) { TN.short = short; bodyClass('bs-tn-short', short); }
+    }
+    /* topLook — на каждой стрелке. Поиск по экрану класса, которого на нём нет (.bs-sh--empty, .bs-tk--grid), проходит все
+     * его узлы: чем ниже по рядам, тем дольше — до 10 мс на нажатие при процессоре ×6 у конца главной (замер «плавно»
+     * 2.4.25, browser-smoke --budget-only, deep6). Экран и корень «Стрима» на нём (.bs-sh) запоминаем, пока экран тот же;
+     * найденную сетку «Турецких» — тоже (у экрана она не пропадает). */
+    var TL = { act: null, sh: null, grid: false };
+    /** Экран Lampa с фокусом (.activity--active); TL.sh — корень «Стрима» на нём (главная, вкладка, «Моё», категория) или null. */
+    function topAct() {
+        var a = TL.act;
+        if (!a || !a.parentNode || !hasCls(a, 'activity--active')) {
+            a = document.querySelector ? document.querySelector('.activity--active') : null;
+            TL.act = a; TL.sh = null; TL.grid = false;
+        }
+        if (a && (!TL.sh || !TL.sh.parentNode)) TL.sh = a.querySelector('.bs-sh');         // у главной он в самом начале экрана
+        return a;
+    }
+    function topShort() {
+        var a = topAct(), sh = TL.sh;
+        if (!a) return false;
+        if (sh) return hasCls(sh, 'bs-sh--svc') || hasCls(sh, 'bs-sh--home');
+        if (!TL.grid) TL.grid = !!a.querySelector('.bs-tk--grid');                           // не главная «Стрима» — сетка «Турецких»?
+        return TL.grid;
     }
     /** Фокус на экране ниже верхнего ряда — меню уезжает. Главная («Для вас», «Моё»): по режиму афиши (ряды — уехало).
      *  Прочие экраны держат место под меню сами (заголовок экрана не прокручивается) — меню видно всегда. */
     function topDeep() {
-        var act = document.querySelector ? document.querySelector('.activity--active') : null, panel = act ? act.querySelector('.bs-sh__panel') : null;
-        if (act && act.querySelector('.bs-sh--empty')) return false;     // пустое «Моё»: надпись под меню, меню на месте
+        var sh = topAct() ? TL.sh : null, panel = sh ? sh.querySelector('.bs-sh__panel') : null;
+        if (sh && hasCls(sh, 'bs-sh--empty')) return false;            // пустое «Моё»: надпись под меню, меню на месте
         return !!panel && !hasCls(panel, 'bs-sh--bill');
     }
 
@@ -314,6 +336,7 @@
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
         TN.keyF = TN.focF = null;
         TN.foc = TN.back = TN.set = TN.act = null;
+        TL.act = TL.sh = null;
         TN.fromMenu = false;
         topOff();
         try { var src = Lampa.Api && Lampa.Api.sources; if (src && src[MINE] && src[MINE].bsStream) delete src[MINE]; } catch (e) {}

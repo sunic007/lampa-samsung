@@ -201,7 +201,7 @@ var BSStream = (function () {
         while ((p = p.previousElementSibling)) if (/(^|\s)card(\s|$)/.test(p.className || '')) return false;
         return true;
     }
-    function noAnim() { return !!document.body && /(^|\s)no--animation(\s|$)/.test(document.body.className || ''); }
+    function noAnim() { return !!document.body && (' ' + (document.body.className || '') + ' ').indexOf(' no--animation ') >= 0; }
 
     /** Включить «Стрим». false — не получилось (вид Lampa). Повторный вызов — ничего не делает. */
     function enable() {
@@ -248,7 +248,10 @@ var BSStream = (function () {
             };
             S.keyUp = function (e) {
                 if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); }
-                if (e && OK_KEYS.indexOf(e.keyCode || e.which || 0) >= 0) {       // ОК с пульта: ядро нажмёт его сейчас же (okGuard)
+                // ОК с пульта: ядро нажмёт его сейчас же (okGuard). Метка нужна только в окне после открытия карточки — иначе
+                // okGuard её не смотрит, и таймер в каждом отпускании ОК (смена вкладки, ряды) ни к чему
+                var at = S.fullAt || 0;
+                if (e && at && Date.now() - at < OK_GUARD_MS && OK_KEYS.indexOf(e.keyCode || e.which || 0) >= 0) {
                     S.okReal = true;
                     setTimeout(function () { S.okReal = false; }, 0);
                 }

@@ -2850,6 +2850,95 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     c2.Lampa.Noty.show('Привет', { time: 1 }, 'extra');
     t('совместимость: сбой нашей правки — уведомление Lampa всё равно показано', got.length === 1 && got[0][0] === 'Привет' && got[0][2] === 'extra');
 }
+/* ---- bsfix.js: реклама ядра перед фильмом (преролл) убрана — на настоящем коде ядра из app.js ---- */
+{
+    // Код преролла вырезаем из app.js как есть (IMA + VastManager + Preroll): меняется ядро — тест идёт по новому коду.
+    const core = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
+    const cut = (from, to) => { const a = core.indexOf(from), b = a < 0 ? -1 : core.indexOf(to, a); return a < 0 || b < 0 ? '' : core.slice(a, b); };
+    const ima = cut('  var sdk2_try = 0;', '  var IMA = {'), mgr = cut('  var VastManager = ', '  var _DEFAULT_PLAYER_CONFI');
+    t('реклама: код преролла найден в app.js (IMA, VastManager, Preroll)', /function getMediaType/.test(ima) && /var Preroll = \{/.test(mgr) && /vast\?/.test(mgr));
+    const ADS = JSON.stringify({ secuses: true, ad: [{ url: 'https://ad.example/tag?p=1', active: 1, name: 'skaz', whitout_genre: '', platforms: [], impressions: 70, screen: 'all', region: 'ru' }] });
+    // fix: true — с нашим bsfix.js; false — ядро как есть (проверка, что тест ловит рекламу)
+    const adEnv = fix => {
+        const timers = [], net = [], sdk = [], body = [], vast = [], store = {};
+        const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } }, lampa_settings: { developer: {} }, innerWidth: 1280, innerHeight: 720 };
+        function XHR() {}
+        XHR.prototype = { open(m, u) { this.url = String(u); }, send() { net.push(this); }, setRequestHeader() {}, addEventListener() {} };
+        const jq = () => ({ last: () => jq(), text: () => '', find: () => jq(), addClass: () => jq(), append(h) { body.push(h); return jq(); }, remove() { body.pop(); }, length: 0 });
+        const ctx = { window: w, XMLHttpRequest: XHR, console: { log() {}, error() {}, warn() {} }, Date, JSON, Math, Object, String, Array, Boolean, Number, Promise, parseInt, encodeURIComponent,
+            setTimeout: (fn, ms) => { timers.push({ fn, ms: ms || 0 }); return timers.length; }, clearTimeout() {}, $: jq,
+            Lampa: { Storage: { get: () => '', field: () => '' }, Noty: { show() {} }, Activity: { active: () => ({ activity: {} }) }, PlayerPlaylist: { get: () => [] } } };
+        w.window = w; vm.createContext(ctx);
+        if (fix) vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+        Object.assign(ctx, { sdk, vast, started: [],
+            _classCallCheck() {}, _createClass(C, p) { p.forEach(d => { C.prototype[d.key] = d.value; }); return C; },
+            Arrays: { extend(a, b) { for (const k in b) if (a[k] === undefined) a[k] = b[k]; }, isArray: Array.isArray, getKeys: Object.keys },
+            Timer: { add() {} }, object$2: { cub_mirrors: ['cub.rip', 'durex.monster', 'cubnotrip.top'], github_lampa: 'http://lampa/' },
+            Utils$1: { protocol: () => 'http://', putScriptAsync(list) { sdk.push(list[0]); }, guid: () => 'g', uid: () => 'u' },
+            Storage: { get: () => ({}), set() {}, field: () => '' }, Platform: { get: () => 'tizen', screen: () => true }, vpn: { code: () => 'ru' },
+            Account: { hasPremium: () => false }, Personal: { confirm: () => false }, ServiceMetric: { counter() {} }, Torserver: { ip: () => '' }, Activity: { active: () => ({ component: 'full' }) },
+            Controller: { enabled: () => ({ name: 'content' }), add() {}, toggle() {}, clear() {} }, Background: { theme() {} }, Lang: { translate: s => s },
+            // показ рекламы: ролик «идёт» и сам не кончается — как у человека на экране
+            Vast: function (p) { vast.push(p.url); this.listener = { follow() {} }; }, Vast3: function (p) { vast.push(p.url); this.listener = { follow() {} }; } });
+        vm.runInContext(ima + ';var IMA = { loadSDK: loadSDK, buildUrl: buildUrl, getMediaType: getMediaType, canShow: canShow, metric: metric };' + mgr + ';this.Preroll = Preroll;', ctx);
+        const tick = () => { let n = 0; while (timers.length && n++ < 200) timers.shift().fn(); };
+        // сервер рекламы отвечает всем, кто до него дошёл
+        const answer = () => { net.splice(0).forEach(x => { if (/vast\?preroll/.test(x.url)) { x.status = 200; x.responseText = ADS; if (x.onload) x.onload(); } }); };
+        ctx.Preroll.init(); tick(); const asked = net.filter(x => /vast\?preroll/.test(x.url)).length; answer(); tick();
+        // как Player.play ядра: кино стартует в колбэке Preroll.show
+        ctx.Lampa.Player = { play(d) { ctx.Preroll.show(d, () => ctx.started.push(d)); }, iptv(d) { d.iptv = true; if (d.vast_url) ctx.Preroll.show(d, () => ctx.started.push(d)); else ctx.started.push(d); }, close() {} };
+        if (fix) ctx.M._hookPlay();
+        return { ctx, timers, net, sdk, body, vast, asked, tick, answer };
+    };
+    if (ima && mgr) {
+        // без нашей правки ядро рекламу показывает — значит, тест её видит
+        let e = adEnv(false);
+        e.ctx.Lampa.Player.play({ url: 'http://v/film.mp4' });
+        t('реклама: ядро как есть — список рекламы запрошен, перед фильмом заставка «Реклама», кино ждёт', e.asked === 1 && e.body.length === 1 && e.ctx.started.length === 0 && e.timers.some(x => x.ms === 3500) && e.sdk.length === 1);
+        e = adEnv(false);
+        e.ctx.vpn.code = () => 'uz';
+        e.ctx.Lampa.Player.play({ url: 'http://v/film.mp4', vast_url: 'https://plugin.example/vast.xml' });
+        t('реклама: ядро как есть — реклама от плагина (vast_url) тоже задерживает кино', e.body.length === 1 && e.ctx.started.length === 0);
+
+        // с правкой: список рекламы ядра не запрашивается и остаётся пустым
+        e = adEnv(true);
+        t('реклама: запрос списка рекламы в сеть не уходит', e.asked === 0);
+        t('реклама: ядро не ждёт ответа и не перебирает зеркала бесконечно — таймеров не осталось', e.timers.length === 0);
+        let d = { url: 'http://v/film.mp4', title: 'Фильм' };
+        e.ctx.Lampa.Player.play(d);
+        t('реклама: кино стартует сразу — без заставки, без таймеров, без загрузки рекламного SDK', e.ctx.started[0] === d && e.body.length === 0 && e.timers.length === 0 && e.sdk.length === 0 && e.vast.length === 0);
+        // реклама от плагина источника (Z01, Skaz, Online Mod кладут vast_url в данные плеера)
+        d = { url: 'http://v/film2.mp4', vast_url: 'https://plugin.example/vast.xml', vast_msg: 'м', vast_region: 'ru,uz', vast_platform: 'tizen', vast_screen: 'tv', quality: { '1080p': 'http://v/film2.mp4' } };
+        e.ctx.Lampa.Player.play(d);
+        t('реклама: vast_url от плагина — кино тоже сразу', e.ctx.started[1] === d && e.body.length === 0 && e.timers.length === 0 && e.sdk.length === 0);
+        t('реклама: остальные данные плеера не тронуты', d.url === 'http://v/film2.mp4' && d.quality['1080p'] === 'http://v/film2.mp4' && !('vast_url' in d) && !('vast_msg' in d));
+        d = { url: 'http://tv/ch.m3u8', vast_url: 'https://plugin.example/vast.xml' };
+        e.ctx.Lampa.Player.iptv(d);
+        t('реклама: ТВ-каналы (Player.iptv) с vast_url — сразу', e.ctx.started[2] === d && e.body.length === 0 && e.timers.length === 0);
+        let threw = false;
+        try { e.ctx.Lampa.Player.iptv(null); } catch (x) { threw = /iptv|null/i.test(String(x && x.message)); }   // null роняет сам фальшивый плеер, не перехват
+        t('реклама: пустые данные перехват не роняют (ошибка — только от самого плеера)', threw);
+        // повторная загрузка списка раз в час (Timer ядра зовёт Manager.load) — тоже мимо сети
+        e.ctx.Preroll.init(); e.tick();
+        t('реклама: повторный запрос списка (раз в час) тоже не уходит', e.net.filter(x => /vast\?preroll/.test(x.url)).length === 0 && e.timers.length === 0);
+        // остальные запросы идут как шли (баннеры — отдельное решение, источники Skaz, всё прочее)
+        const X = e.ctx.XMLHttpRequest, sent = u => { const x = new X(); x.open('GET', u, true); x.send(); return e.net.indexOf(x) >= 0; };
+        t('реклама: прочие запросы не тронуты', sent('http://skaz.tv/vast?banner') && sent('http://online3.skaz.tv/lite/rezka/movie?id=1') && sent('http://skaz.tv/vastness?preroll=1') && sent('https://tmdb.example/3/movie/1'));
+        // ядро, которое на ошибку отвечает немедленным повтором без конца, не должно крутить процессор ТВ
+        const x = new X();
+        x.onerror = () => { x.open('GET', 'http://skaz.tv/vast?preroll', true); x.send(); };
+        x.open('GET', 'http://skaz.tv/vast?preroll', true); x.send();
+        let fast = 0; while (e.timers.length && e.timers[0].ms < 1000 && fast < 500) { fast++; e.timers.shift().fn(); }
+        t('реклама: бесконечные повторы запроса притормаживаются (не чаще раза в 30 с)', fast < 100 && e.timers.length === 1 && e.timers[0].ms >= 30000 && e.net.filter(q => /vast\?preroll/.test(q.url)).length === 0);
+        // плейлист плеера: следующая серия с vast_url (внутренний play ядра в обход Player.play)
+        const item = { url: 'http://v/e2.mp4', vast_url: 'https://plugin.example/vast.xml' };
+        e.ctx.Lampa.PlayerPlaylist.listener = { send(type, ev) { if (type === 'select') e.ctx.Preroll.show(ev.item, () => e.ctx.started.push(ev.item)); } };
+        e.ctx.M._hookPlay();
+        e.timers.length = 0;
+        e.ctx.Lampa.PlayerPlaylist.listener.send('select', { item });
+        t('реклама: серия из плейлиста плеера с vast_url — сразу', e.ctx.started.indexOf(item) >= 0 && e.body.length === 0 && e.timers.length === 0);
+    }
+}
 /* ---- bsfix.js: Online Mod — пустой балансер, сами пробуем следующий ---- */
 {
     const F = fixCtx(), calls = [], gave = [];
@@ -5302,6 +5391,32 @@ async function serviceTests() {
     t('ТВ EPG: поздний ответ — список не прячем и пульт не забираем', T._t.get().panel === 'list' && !T._t.get().epg && o.toggles.indexOf('bstv_epg') < 0);
     T._t.get().panel = ''; T._t.openEpg();
     t('ТВ EPG: ответ вовремя — программа открыта', T._t.get().panel === 'epg' && o.toggles.indexOf('bstv_epg') >= 0);
+    {   // ревью 2.4.25 №2: «Музыка» (openOur) — «в гостях»: IPTV человека не меняем
+        const mkOur = () => {
+            const q = mk(); q.iptv = [];
+            q.custom = [{ id: 'm1', url: 'http://m/1.m3u', name: 'Мой' }];
+            q.ls.bs_tv_pl = 'm1'; q.ls.bs_tv_last = JSON.stringify({ pl: 'm1', ch: { name: 'X', url: 'http://m/x' } }); q.ls.bs_tv_view = JSON.stringify({ type: 'group', name: 'Кино' });
+            q.ctx.BSFeatures = { _iptvLists: [['rus', 'На русском'], ['music', 'Музыка', '', 'клипы']] };
+            Object.assign(q.ctx.Lampa, { Loading: { start() {}, stop() {} }, Player: { iptv: d => q.iptv.push(d), render: () => q.chain, close() {}, listener: { follow() {}, remove() {} } },
+                PlayerPanel: { listener: { follow() {}, remove() {} } }, Listener: { follow() {}, remove() {} } });
+            const L0 = { listener: { follow() {}, remove() {} } }; q.ctl = {}; q.closed = 0; q.ctx.Lampa.Player.close = () => { q.closed++; }; q.ctx.Lampa.Controller.add = (n, c) => { q.ctl[n] = c; }; q.ctx.Lampa.Controller.listener = L0.listener; q.ctx.Lampa.PlayerVideo.listener = L0.listener; q.ctx.Lampa.Keypad = L0; q.ctx.Lampa.Controller.clear = () => {}; q.ctx.document = { getElementById: () => ({}), createElement: () => ({ style: {} }), head: { appendChild() {} }, body: { appendChild() {} }, addEventListener() {}, removeEventListener() {} };
+            q.snap = () => JSON.stringify([q.custom, q.ls.bs_tv_pl, q.ls.bs_tv_last, q.ls.bs_tv_view]);
+            q.was = q.snap();
+            return q;
+        };
+        let q = mkOur(), opened = q.T.openOur('music');
+        const rq = q.reqs.find(r => /\/music\.m3u$/.test(r.u));
+        if (rq) rq.ok('#EXTM3U\n#EXTINF:-1,M1\nhttp://mu/1\n#EXTINF:-1,M2\nhttp://mu/2\n');
+        const st = q.T._t.get();
+        t('ревью 2.4.25 №2: «Музыка» открылась — канал музыкального списка в плеере', opened === true && !!st && !!st.pl && st.pl.id === 'sunic-iptv-music' && q.iptv.length === 1 && q.iptv[0].url === 'http://mu/1');
+        t('ревью 2.4.25 №2: «Музыка» — плейлисты человека, выбранный плейлист, последний канал и раздел не тронуты', q.snap() === q.was);
+        q.ctl.bstv.back();
+        t('тестер 2.4.25 C: «Музыку» только что открыли — одно «Назад» закрывает её (плашку канала не прячем первым нажатием)', q.closed === 1);
+        q = mkOur(); q.T.openOur('music');
+        for (let i = 0; i < 10; i++) q.reqs.filter(r => !r.done).forEach(r => { r.done = 1; r.fail(); });
+        t('ревью 2.4.25 №2: музыкальный список не открылся — плейлисты человека вместо него не включаем, короткая подсказка',
+            q.T._t.get() === null && q.iptv.length === 0 && !q.reqs.some(r => r.u === 'http://m/1.m3u') && /Музыка.*не открывается/.test(q.noties[q.noties.length - 1] || '') && q.snap() === q.was);
+    }
 }
 /* ---- ряды на главной (Lampa.ContentRows): «Продолжить с места» и «Новые серии ваших сериалов» ---- */
 {
@@ -6404,6 +6519,121 @@ async function serviceTests() {
         m1.store.bs_svc_mine = '["netflix"]'; m1.M._svc.migrate();
         t('перенос: второй раз не делается (человек убрал «Турецкие» — не возвращаем)', m1.M._svc.mine().join() === 'netflix');
     }
+    // «Мои сервисы», вариант A (владелец 2026-12-05): три раздела окна, логотипы TMDB через ядро, название пока логотипа нет,
+    // «Разделы Lampa» — только те, что есть на ТВ; отмеченный раздел — вкладка главной, ОК на ней открывает раздел (не ряды)
+    {
+        const mkSvp = (store, extra) => {
+            const y = mkStream({ net, qs: true, store: Object.assign({ bs_home_style: 'stream', bs_svc_mig1: '1' }, store || {}) });
+            // пункты меню: «Релизы» ядра и «Спорт» плагина (без data-action, по подписи); «Мультфильмов», «Торрентов», «Радио» нет
+            const add = (act, text) => { const li = y.ctx.document.createElement('li'); li.className = 'menu__item selector'; if (act) li.setAttribute('data-action', act);
+                const tx = y.ctx.document.createElement('div'); tx.className = 'menu__text'; tx.textContent = text; li.appendChild(tx); y.list.appendChild(li); return li; };
+            const rel = add('relise', 'Релизы'), sport = add('', 'Спорт');
+            y.opened = [];
+            rel.h['hover:enter'] = [() => y.opened.push('relise')];
+            sport.h['hover:enter'] = [() => y.opened.push('sport')];
+            y.ctx.BSTv = Object.assign({ open: () => y.opened.push('tv'), openOur: k => y.opened.push('our:' + k), hasOur: k => k === 'music' }, extra || {});
+            if (!(extra && extra.noIptv)) y.ctx.Lampa.Player = Object.assign(y.ctx.Lampa.Player || {}, { iptv() {} });
+            y.tick(); y.Y.start(); y.M.start();
+            return y;
+        };
+        const p = mkSvp({ bs_svc_mine: '["netflix","sec_tv","sec_radio","tr"]' }), V = p.M._svc;
+        V.pick();
+        const win = p.body.querySelector('.bs-svp'), secs = win ? win.querySelectorAll('.bs-svp__sec').map(e => e.textContent) : [];
+        const ids = cls => (win ? win.querySelectorAll('.' + cls).map(e => e.getAttribute('data-svc')) : []).join();
+        t('мои сервисы A: окно — «Сервисы 14», «Подборки», «Разделы Lampa»; 14 сервисов, 3 подборки',
+            secs.join('|') === 'Сервисы14|Подборки|Разделы Lampa' && win.querySelectorAll('.bs-svp__t--svc').length === 14 && ids('bs-svp__t--coll') === 'tr,dorama,anime');
+        t('мои сервисы A: «Разделы Lampa» — только те, что есть на ТВ (Телеканалы и Музыка — bstv.js, Спорт — пункт плагина по подписи, Релизы — пункт ядра)',
+            ids('bs-svp__t--sec') === 'sec_tv,sec_music,sec_sport,sec_relise');
+        const nf = win && win.querySelector('[data-svc="netflix"]'), lg = nf && nf.querySelector('img');
+        t('мои сервисы A: логотип — logo_path сети TMDB через Lampa.Api.img (w300: прокси TMDB человека), не из репозитория',
+            !!lg && lg.src === 'https://img/w300/wwemzKWzjKYJFfCeiB57q3r4Bcm.png' && V.logoUrl(V.list.find(s => s.id === 'okko')) === 'https://img/w300/pMy0zJmwHTsmR2mxLd4ifkOSq6h.png' &&
+            V.list.every(s => /^\/\w+\.png$/.test(s.logo)) && /bs-svp__lg--plate/.test(win.querySelector('[data-svc="ivi"] img').className));
+        t('мои сервисы A: пока логотип грузится — на плитке название текстом', !!nf && nf.querySelector('.bs-svp__n').textContent === 'Netflix' && !/bs-svp__t--lg/.test(nf.className));
+        lg.naturalWidth = 300; lg.onload();
+        const ok1 = /bs-svp__t--lg/.test(nf.className);
+        const hb = win.querySelector('[data-svc="hbo"]'), lh = hb.querySelector('img'); lh.onerror();
+        t('мои сервисы A: логотип загрузился — класс --lg (название прячет CSS); не загрузился — картинки нет, название осталось',
+            ok1 && !hb.querySelector('img') && !/bs-svp__t--lg/.test(hb.className) && hb.querySelector('.bs-svp__n').textContent === 'HBO');
+        const cnt = () => win.querySelector('.bs-svp__cnt').textContent;
+        t('мои сервисы A: «Выбрано: N» — отмеченные из показанных (Радио на этом ТВ нет — не считается); подсказка «OK отметить · Назад без изменений»',
+            cnt() === 'Выбрано: 3' && /OK.*отметить.*Назад.*без изменений/.test(win.querySelector('.bs-svp__hint').innerHTML));
+        p.$(win.querySelector('[data-svc="sec_relise"]')).trigger('hover:enter');
+        p.$(win.querySelector('[data-svc="netflix"]')).trigger('hover:enter');
+        t('мои сервисы A: ОК — отметка (белый кружок), счёт меняется; подборка отмеченная — в своём цвете',
+            cnt() === 'Выбрано: 3' && /bs-svp__t--on/.test(win.querySelector('[data-svc="sec_relise"]').className) && !/bs-svp__t--on/.test(nf.className) &&
+            /linear-gradient/.test(win.querySelector('[data-svc="tr"]').style.backgroundImage || '') && !(win.querySelector('[data-svc="dorama"]').style.backgroundImage));
+        p.$(win.querySelector('.bs-svp__done')).trigger('hover:enter');
+        t('мои сервисы A: «Готово» — сохранено; отмеченный раздел, которого на ТВ нет (Радио), не удалён',
+            !p.body.querySelector('.bs-svp') && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise');
+        V.pick();
+        p.$(p.body.querySelector('.bs-svp [data-svc="dorama"]')).trigger('hover:enter');
+        const back = p.calls.adds.filter(a => a[0] === 'bs_stream_pick').pop();
+        back[1].back();
+        t('мои сервисы A: «Назад» — без изменений', !p.body.querySelector('.bs-svp') && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise');
+        t('мои сервисы A: разделы — в моих, но не на вкладке «Всё» и не в ряду «Ваши сервисы»; запомненной вкладкой раздел не бывает',
+            V.mine().join() === 'sec_tv,sec_radio,tr,sec_relise' && V.tiles().results.map(r => r.bs_svc_tile).join() === 'tr,+' && (p.store.bs_svc_tab = 'sec_tv', V.tab() === 'all'));
+        // строка вкладок главной: разделы после сервисов, только доступные; ОК на вкладке раздела — раздел, фокус на ней — ничего
+        const html = p.document.createElement('div'), sc = p.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
+        const cp = { html, object: { source: 'tmdb' }, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
+        let replaced = 0; p.ctx.Lampa.Activity.replace = () => { replaced++; };
+        // экран один и тот же, пока не открыли другой (как в ядре): «Релизы» открывают свой экран, «Телеканалы» — окно поверх
+        const act0 = { component: 'main', source: 'tmdb', activity: { component: cp } }; let actNow = act0;
+        p.ctx.Lampa.Activity.active = () => actNow;
+        let relToggles = 0; const relAct = { component: 'relise', activity: { toggle() { relToggles++; } } };
+        p.list.children.filter(li => li.getAttribute('data-action') === 'relise')[0].h['hover:enter'].push(() => { actNow = relAct; });
+        p.M._onActivity({ type: 'init', component: 'main', object: { source: 'tmdb', activity: { component: cp } } });
+        const md = cp.mods[0];
+        if (md) { md.onCreate.call(cp); p.flush(); if (md.onBuild) md.onBuild.call(cp, [{ title: 'Топ', results: [card(1)] }]); p.flush(); }
+        const tabs = html.querySelectorAll('.bs-tab');
+        t('мои сервисы A: вкладки главной — «Всё · Турецкие · Телеканалы · Релизы · ＋ Мои сервисы» (Радио на этом ТВ нет — вкладки нет)',
+            tabs.map(e => e.textContent).join('|') === 'Всё|Турецкие|Телеканалы|Релизы|＋ Мои сервисы' && /bs-tab--sec/.test(tabs[2].className));
+        const tabEl = key => tabs.find(e => e.getAttribute('data-tab') === key);
+        p.opened.length = 0; delete p.store.bs_svc_tab; const reqs0 = p.calls.reqs.length;
+        p.$(tabEl('tab:sec_relise')).trigger('hover:focus'); p.flush();
+        t('мои сервисы A: фокус простоял на вкладке раздела — раздел не открывается, заранее ничего не грузится', p.opened.length === 0 && replaced === 0 && p.calls.reqs.length === reqs0);
+        p.$(tabEl('tab:sec_relise')).trigger('hover:enter'); p.flush();
+        relAct.activity.toggle(); const rt1 = relToggles;                              // «Релизы» на экране: их данные пришли — пульт им
+        const tf1 = p.M._state.tabsFocus; p.M._state.tabsFocus = ''; actNow = act0;      // вернулись из «Релизов»
+        relAct.activity.toggle();                                                      // данные «Релизов» пришли после «Назад» (экран ещё не уничтожен)
+        t('тестер 2.4.25 B: ОК и сразу «Назад» на вкладке раздела — экран раздела, с которого ушли, пульт у главной не забирает', rt1 === 1 && relToggles === 1);
+        p.$(tabEl('tab:sec_tv')).trigger('hover:enter'); p.flush();
+        t('мои сервисы A: ОК на вкладке раздела — открыт раздел (пункт меню Lampa «Релизы», «Телеканалы» bstv.js), главная не перестраивается в ряды',
+            p.opened.join() === 'relise,tv' && replaced === 0 && !/^sec_/.test(p.store.bs_svc_tab || ''));
+        t('ревью 2.4.25 №1: раздел открыл свой экран («Релизы») — «Назад» вернёт фокус на его вкладку', tf1 === 'tab:sec_relise');
+        t('ревью 2.4.25 №1: раздел — окно поверх главной («Телеканалы») — запись о фокусе не остаётся (иначе «Назад» с карточки увёл бы на вкладку раздела)',
+            p.M._state.tabsFocus === '');
+        t('ревью 2.4.25 №5: одни разделы Lampa без сервиса или подборки не сохраняются; раздел с подборкой — да',
+            V.save(['sec_tv', 'sec_relise']) === false && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise' && V.save(['sec_tv', 'tr']) === true &&
+            JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,tr' && V.save(['sec_tv', 'sec_radio', 'tr', 'sec_relise']) === true);
+        {   // тестер 2.4.25 A: пункт меню плагина («Спорт») появился после постройки строки вкладок
+            const n = mkSvp({ bs_svc_mine: '["netflix","sec_sport","sec_relise"]' });
+            const sportLi = n.list.children.filter(li => !li.getAttribute('data-action'))[0], tx = sportLi.querySelector('.menu__text');
+            tx.textContent = 'Загрузка';                                                // плагин ещё не поставил свой пункт
+            const html2 = n.document.createElement('div'), sc2 = n.document.createElement('div'); sc2.className = 'scroll'; html2.appendChild(sc2);
+            const cp2 = { html: html2, object: { source: 'tmdb' }, scroll: { minus() {}, render: () => sc2 }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
+            const a2 = { component: 'main', source: 'tmdb', activity: { component: cp2 } };
+            n.ctx.Lampa.Activity.active = () => a2;
+            n.M._onActivity({ type: 'init', component: 'main', object: { source: 'tmdb', activity: { component: cp2 } } });
+            const md2 = cp2.mods[0];
+            if (md2) { md2.onCreate.call(cp2); n.flush1(); if (md2.onBuild) md2.onBuild.call(cp2, [{ title: 'Топ', results: [card(1)] }]); }   // таймеры перепроверки ещё впереди
+            const names = () => html2.querySelectorAll('.bs-tab').map(e => e.textContent).join('|');
+            const before = names();
+            tx.textContent = 'Спорт'; n.flush();
+            t('тестер 2.4.25 A: отмеченный раздел появился позже главной — его вкладка встаёт на своё место без перестройки главной',
+                before === 'Всё|Netflix|Релизы|＋ Мои сервисы' && names() === 'Всё|Netflix|Спорт|Релизы|＋ Мои сервисы');
+        }
+        {
+            const n = mkSvp({}, { noIptv: true });
+            t('ревью 2.4.25 №6: в ядре нет плеера IPTV (Lampa.Player.iptv) — «Телеканалов» и «Музыки» среди разделов нет', n.M._svc.secList().map(c => c.id).join() === 'sec_sport,sec_relise');
+        }
+        V.secOpen('sec_music'); V.secOpen('sec_sport');
+        t('мои сервисы A: «Музыка» — список IPTV music сразу в «Телеканалах»; «Спорт» — ОК на пункте плагина', p.opened.slice(2).join() === 'our:music,sport');
+        const q = mkSvp({}, { hasOur: () => false }); delete q.ctx.BSTv.openOur;
+        t('мои сервисы A: нет bstv.js с openOur — «Музыки» нет; нет ни одного раздела — нет и заголовка «Разделы Lampa»',
+            q.M._svc.secList().map(c => c.id).join() === 'sec_tv,sec_sport,sec_relise' && (delete q.ctx.BSTv, q.list.children.forEach(li => li.setAttribute('data-action', 'x')),
+                q.list.children.forEach(li => { const tx = li.querySelector('.menu__text'); if (tx) tx.textContent = 'x'; }), q.M._svc.secList().length === 0) &&
+            (q.M._svc.pick(), q.body.querySelectorAll('.bs-svp__sec').map(e => e.textContent).join('|') === 'Сервисы14|Подборки'));
+    }
     a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
     t('стрим → «Кинозал»: стрим выключен, Кинозал включён', !a2.M.on() && a2.Y._state.on && has(a2.body, 'bs-style-kinozal') && !has(a2.body, 'bs-stream'));
     const late = mkStream({ net, store: { bs_home_style: 'stream' }, appready: false }); late.tick();
@@ -6612,8 +6842,11 @@ async function serviceTests() {
             const any = re => { const m = re.exec(cssM); return m ? +m[1] : 0; };
             t('шрифты C: плашка «ТОП 10» афиши — не мельче 28 px (1 em в строке 1.25 em)', fs('.bs-sh__top') * fs('.bs-sh__badge') >= 1.25);
             t('шрифты C: название серии крупнее описания (не меньше 1.15×) и не мельче 28 px', fs('.bs-se__name') >= 1.25 && fs('.bs-se__name') >= fs('.bs-se__text') * 1.15);
-            t('шрифты C: «Мои сервисы» — плитки в em (не в rem: на 1920 были 23 px), название и галочка не мельче 28 px',
-                !/font-size:0/.test(rule('.bs-svp__grid')) && !/rem/.test(rule('.bs-svp__t')) && !/rem/.test(rule('.bs-svp__grid')) && fs('.bs-svp__n') >= 1.25 && fs('.bs-svp__ok') >= 1.25);
+            // вариант A (владелец 2026-12-05): шрифт окна — от экрана (svcPick: 1em = ширина / 120 = 16 px при 1920), текст — от 1.78em
+            t('шрифты C: «Мои сервисы» — размеры в em (без rem), всякий текст окна не мельче 1.78em (28 px при 1920, 19 px при 1280)',
+                !/font-size:0/.test(rule('.bs-svp__grid')) && !/rem/.test(cssM.split('\n').filter(l => /bs-svp/.test(l)).join('\n')) &&
+                ['.bs-svp__t--svc .bs-svp__n', '.bs-svp__t--coll .bs-svp__n', '.bs-svp__t--sec .bs-svp__n', '.bs-svp__cnt,.bs-svp__hint', '.bs-svp__sub', '.bs-svp__sec', '.bs-svp__done', '.bs-svp__title'].every(s => fs(s) >= 1.78) &&
+                fs('.bs-svp__secn') * fs('.bs-svp__sec') >= 1.78);
             t('шрифты C: поиск — «Пробел / Стереть / Очистить / EN / 123» не мельче 28 px, в одну строку', fs('.bs-ss__key--wide') >= 1.25 && /white-space:nowrap/.test(rule('.bs-ss__key--wide')));
             t('шрифты C: поиск — стрелка кнопки выбора не мельче 28 px', fs('.bs-ss__arr') * fs('.bs-ss__tab') >= 1.25);
             t('шрифты C: пустой экран — подсказка не мельче 28 px', any(/\.empty__descr\{font-size:([\d.]+)em/) >= 1.25);
@@ -6665,7 +6898,7 @@ async function serviceTests() {
         mod.onlyUp.call({ active: 0, items: [{ toggle() {} }] });
         N0.canmove = () => true; N0.move = () => { moved++; };
         try { ctl.bs_stream_bill.up(); } catch (e) { moved = -1; }
-        t('движение 4: вверх с афиши — на вкладки через их контроллер (смена «по остановке фокуса» работает сразу)',
+        t('движение 4: вверх с афиши — на вкладки через их контроллер (ОК и загрузка заранее работают сразу)',
             moved === 0 && s.calls.toggles.slice(-1)[0] === 'bs_stream_tabs' && has(q('.bs-sh__panel'), 'bs-sh--tabs') && !has(comp.html, 'bs-sh--tabs'));
         N0.canmove = can0; N0.move = mv0;
         try { ctl.bs_stream_tabs.down(); } catch (e) {}
@@ -7381,21 +7614,28 @@ async function serviceTests() {
         t('вид D: подпись читается весь переход — цвет меняется шагом (0 с, без промежуточных кадров): в фокус через 12 мс, из фокуса через 34 мс; рост — transform .16 с',
             /\.bs-sf-btn,\.bs-sf__chip\{position:relative;z-index:0;-webkit-transition:-webkit-transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.034s;transition:transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.034s\}/.test(css9) &&
             /\.bs-sf-btn\.focus,\.bs-sf__chip\.focus\{color:#0B1326;-webkit-transition:-webkit-transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.012s;transition:transform \.16s cubic-bezier\(\.2,\.8,\.2,1\),color 0s linear \.012s;/.test(css9) &&
-            ['.bs-sh__btn', '.bs-tab', '.bs-svp__done', '.bs-se__season', '.bs-ss__key', '.bs-ss__tab', '.bs-ss__rq'].every(s => css9.indexOf('\n' + s + '{position:relative;z-index:0;-webkit-transition:-webkit-transform .16s cubic-bezier(.2,.8,.2,1),color 0s linear .034s;') >= 0 &&
+            ['.bs-sh__btn', '.bs-tab', '.bs-se__season', '.bs-ss__key', '.bs-ss__tab', '.bs-ss__rq'].every(s => css9.indexOf('\n' + s + '{position:relative;z-index:0;-webkit-transition:-webkit-transform .16s cubic-bezier(.2,.8,.2,1),color 0s linear .034s;') >= 0 &&
                 css9.indexOf('\n' + s + '.focus{color:#0B1326;-webkit-transition:-webkit-transform .16s cubic-bezier(.2,.8,.2,1),color 0s linear .012s;') >= 0));
         t('вид D: анимация фокуса ядра (прыжок advanced--animation) у кнопок и карточек «Стрима» отключена — не спорит с ростом',
             /body\.bs-stream \.bs-sf \.full-start__button,body\.bs-stream \.menu \.menu__item,\.bs-sh \.card \.card__view,[^{]*\{-webkit-animation:none!important;animation:none!important\}/.test(css9));
         t('вид D: слабый ТВ — без переходов у кнопок, заливок, карточек и рамок', /body\.bs-stream-lite \.bs-sf-btn,[^{]*body\.bs-stream-lite \.bs-sf-btn:before[^{]*\{-webkit-transition:none;transition:none\}/.test(css9) &&
             /body\.bs-stream-lite \.bs-sh \.card \.card__view:after\{-webkit-transition:none;transition:none\}/.test(css9) && /body\.bs-stream-lite \.bs-ss__tile,body\.bs-stream-lite \.bs-ss__tile:before\{/.test(css9));
-        t('вид D: круглые кнопки — круг; строка источника, кнопки афиши, вкладки, «Готово», клавиши, недавние запросы — «таблетки»', /\.bs-sf-btn--round\{[^}]*border-radius:50%/.test(css9) &&
-            ['.bs-sf__chip', '.bs-sh__btn', '.bs-tab', '.bs-svp__done', '.bs-ss__tab', '.bs-ss__rq'].every(s => /border-radius:1\.5em/.test(rule(s))) && /border-radius:1\.1em/.test(rule('.bs-ss__key')));
+        t('вид D: круглые кнопки — круг; строка источника, кнопки афиши, вкладки, клавиши, недавние запросы — «таблетки»', /\.bs-sf-btn--round\{[^}]*border-radius:50%/.test(css9) &&
+            ['.bs-sf__chip', '.bs-sh__btn', '.bs-tab', '.bs-ss__tab', '.bs-ss__rq'].every(s => /border-radius:1\.5em/.test(rule(s))) && /border-radius:1\.1em/.test(rule('.bs-ss__key')));
+        // «Мои сервисы», вариант A (владелец 2026-12-05) + тестер 2.4.25 D: «Готово» без фокуса — тёмная «таблетка» с контуром (белая
+        // читалась как второй фокус); в фокусе — белая, рост 1.1 и белое кольцо через тёмный зазор
+        t('вид D / вариант A: «Готово» в «Мои сервисы» — таблетка (скругление = половина высоты), белая только в фокусе: рост 1.1 и кольцо .18em (≥ 4 px и при 1280)',
+            /border-radius:1\.03em;[^}]*height:|height:2\.059em;[^}]*border-radius:1\.03em;/.test(rule('.bs-svp__done')) && /linear-gradient\(180deg,#FFFFFF,#DCE2EE\)/.test(rule('.bs-svp__done.focus')) &&
+            !/linear-gradient|#E9EDF5|#FFFFFF/i.test(rule('.bs-svp__done')) && /background-color:#222B44;color:#F3F5FA/.test(rule('.bs-svp__done')) && /color:#0B1326/.test(rule('.bs-svp__done.focus')) &&
+            /scale\(1\.1\)/.test(rule('.bs-svp__done.focus')) && /box-shadow:0 0 0 .1em #0B1326,0 0 0 .28em #F3F5FA/.test(rule('.bs-svp__done.focus')));
         t('вид D: карточка главной — скругление 8dp (.7em), рост 1.1, светлая рамка .22em слоем ::after, без свечения',
             /\.bs-sh \.card\.focus \.card__view\{-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(css9) && /\.bs-sh \.card \.card__view,\.bs-sh \.card \.card__img\{border-radius:\.7em\}/.test(css9) &&
             /\.bs-sh \.card\.hover \.card__view:after\{z-index:2;content:"";position:absolute;left:-0?\.22em;top:-0?\.22em;right:-0?\.22em;bottom:-0?\.22em;border:0?\.22em solid #F3F5FA;[^}]*box-shadow:0 0 0 \.14em rgba\(11,19,38,\.9\);[^}]*opacity:0/.test(css9));
         t('вид D: остатки вида ядра в «Стриме» — карточки, серии на карточке, «Ещё»: светлая рамка с тёмным ободком / белая плашка', /body\.bs-stream \.card\.focus \.card__view:after,body\.bs-stream \.full-episode\.focus:after,body\.bs-stream \.card-episode\.focus \.full-episode:after\{border-color:#F3F5FA;box-shadow:0 0 0 \.14em rgba\(11,19,38,\.9\)\}/.test(css9) &&
             /body\.bs-stream \.card-more\.focus \.card-more__box\{background:#F3F5FA;color:#0B1326\}/.test(css9));
         t('вид D: цвета вне палитры убраны — зелёный «готов», старые рамки #3A4870 (цвет акцента — настройка человека — остаётся)', !/#5BD68A|#1E7A45|#3A4870/i.test(css9));
-        t('вид D: плитки («Похожее», поиск, «Мои сервисы») — рост 1.1 и светлая рамка', ['.bs-sf__tile', '.bs-ss__tile', '.bs-svp__t'].every(s => /scale\(1\.1\)/.test(rule(s + '.focus')) && /border:0?\.22em solid #F3F5FA/.test(rule(s + ':before'))));
+        t('вид D: плитки («Похожее», поиск) — рост 1.1 и светлая рамка', ['.bs-sf__tile', '.bs-ss__tile'].every(s => /scale\(1\.1\)/.test(rule(s + '.focus')) && /border:0?\.22em solid #F3F5FA/.test(rule(s + ':before'))));
+        t('вид D / вариант A: плитки «Мои сервисы» — рост 1.08 и светлая рамка .38em (4 px при 1280, 6 px при 1920)', /scale\(1\.08\)/.test(rule('.bs-svp__t.focus')) && /border:0?\.38em solid #F3F5FA/.test(rule('.bs-svp__t:before')));
         t('вид D: первая карточка / кнопка ряда растёт от левого края', /\.bs-sh \.card:first-child \.card__view\{-webkit-transform-origin:0 0/.test(css9) && /\.bs-sh__btn:first-child\{-webkit-transform-origin:0 50%/.test(css9) && /\.bs-sf__tile:first-child\{-webkit-transform-origin:0 50%/.test(css9));
         const sun = css9.split('\n').filter(l => /#FFB547/i.test(l));
         t('вид D: солнце (#FFB547) — только полосы прогресса', sun.length === 2 && sun.every(l => /^\.bs-sp>div\{|^\.bs-sf__bar>div\{/.test(l)));
@@ -8641,8 +8881,17 @@ async function serviceTests() {
             t('остановка фокуса: первый ряд пришёл — один кадр афиши заранее', a.imgs.filter(i => i.src).length === 1);
             a.imgs.filter(i => i.src)[0].ok();                   // кадр декодирован
             a.ck.go(150);
-            t('остановка фокуса: 400 мс — вкладка меняется сама (Activity.replace на Netflix), загруженное заранее придержано для новой главной',
-                a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.rep[0].source === 'bs_stream_svc' && a.V.preState.hold === true && a.imgs.filter(i => i.src).length === 1 && a.x.store.bs_svc_tab === 'netflix');
+            // 2.4.25 (владелец 2026-12-05): экран меняет только ОК; фокус на вкладке — только загрузка заранее
+            t('2.4.25: фокус простоял на вкладке 400 мс — экран не сменился (только загрузка заранее, не придержана)',
+                a.rep.length === 0 && !a.V.ghost.go && /^netflix/.test(a.V.preState.key) && a.V.preState.hold === false && a.imgs.filter(i => i.src).length === 1);
+            a.ck.go(1100);
+            const tabOn = k => /(^| )bs-tab--on( |$)/.test(a.cp.html.querySelectorAll('.bs-tab').find(e => e.getAttribute('data-tab') === k).className);
+            t('2.4.25: фокус простоял на вкладке 1,5 с — экран не сменился; выбранной остаётся Prime Video',
+                a.rep.length === 0 && !a.V.ghost.go && a.x.store.bs_svc_tab !== 'netflix' && tabOn('tab:amazon') && !tabOn('tab:netflix'));
+            const n0 = a.reqs.length;
+            a.ok('tab:netflix'); a.ck.go(300);
+            t('2.4.25: ОК на вкладке — смена на Netflix из загруженного заранее (новых запросов нет)',
+                a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.rep[0].source === 'bs_stream_svc' && a.reqs.length === n0 && a.imgs.filter(i => i.src).length === 1 && a.x.store.bs_svc_tab === 'netflix');
         }
         {
             const a = home();
@@ -8685,12 +8934,12 @@ async function serviceTests() {
         }
         {   // тестер 2.4.22 №5: нажатия, пока главная перестраивается, не теряются
             const a = home();
-            a.focus('tab:netflix'); a.ck.go(400);                // остановка фокуса на Netflix — смена назначена, ряды ещё идут
-            a.ck.go(450); a.focus('tab:all'); a.ck.go(100);      // «влево» пришло, пока ждали ряды (до остановки фокуса 400 мс)
+            a.focus('tab:netflix'); a.ok('tab:netflix');         // ОК на Netflix — смена назначена, ряды ещё идут
+            a.ck.go(450); a.focus('tab:all'); a.ck.go(100);      // «влево» пришло, пока ждали ряды
             t('тестер 2.4.22 №5: фокус ушёл дальше, пока смена вкладки ждала ряды — новая главная ставит фокус туда, где он сейчас',
                 a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.S.tabsFocus === 'tab:all');
             const b = home();
-            b.focus('tab:netflix'); b.ck.go(400); b.ck.go(700);
+            b.focus('tab:netflix'); b.ok('tab:netflix'); b.ck.go(700);
             const was = b.S.tabsFocus;
             b.md.onDestroy.call(b.cp);                            // Activity.replace: прежняя главная закрыта, пульт ещё у её строки
             b.R.adds.bs_stream_tabs.right(); b.R.adds.bs_stream_tabs.right();
@@ -8698,6 +8947,11 @@ async function serviceTests() {
                 b.rep.length === 1 && was === 'tab:netflix' && b.S.tabsFocus === 'tab:mine');
             b.R.adds.bs_stream_tabs.left();
             t('тестер 2.4.22 №5: и «влево» в перестройку — тоже', b.S.tabsFocus === 'tab:amazon');
+            // 2.4.25: ОК в перестройку главной — на ту вкладку, куда ушёл фокус (не теряем: смена только по ОК)
+            const nm = { component: 'main', source: 'bs_stream_svc', bs_svc: 'netflix', bs_svc_kind: 'tv' }; b.x.ctx.Lampa.Activity.active = () => nm;   // уже новая главная (Netflix)
+            b.ok('tab:netflix');                                 // ОК приходит на прежнюю вкладку в фокусе (визуально фокус не двигали)
+            b.ck.go(700);
+            t('2.4.25: ОК в перестройку главной — смена на вкладку, куда ушёл фокус (Prime Video)', b.rep.length === 2 && b.rep[1].bs_svc === 'amazon');
         }
         {   // 2.4.24 (владелец 2026-12-05): капсула «Сериалы · Фильмы» — второй строкой; пульт по двум строкам
             const a = home();
@@ -8710,9 +8964,16 @@ async function serviceTests() {
             t('2.4.24: «вниз» со строки вкладок — на выбранный вид капсулы', now() === 'sub:tv');
             T().right(); const r1 = now(); T().right(); const r2 = now(); T().left();
             t('2.4.24: «вправо» / «влево» — только по капсуле (со второго вида «вправо» никуда)', r1 === 'sub:movie' && r2 === 'sub:movie' && now() === 'sub:tv');
+            T().right(); a.ck.go(1500);
+            t('2.4.25: фокус простоял на «Фильмы» в капсуле 1,5 с — вид не сменился', now() === 'sub:movie' && a.rep.length === 0 && !a.V.ghost.go);
+            T().left();
             T().up();
             t('2.4.24: «вверх» с капсулы — на выбранную вкладку (фокуса на строке ещё не было)', now() === 'tab:amazon');
-            a.focus('tab:netflix'); T().down(); T().up();
+            a.focus('tab:netflix'); a.ck.go(1500);
+            t('2.4.25: фокус простоял на чужой вкладке (Netflix) 1,5 с — экран не сменился', a.rep.length === 0 && !a.V.ghost.go);
+            T().down();
+            t('2.4.25: «вниз» с невыбранной вкладки — на капсулу ПОКАЗАННОГО сервиса (Prime Video · Сериалы), смены нет', now() === 'sub:tv' && a.rep.length === 0);
+            T().up();
             t('2.4.24: «вверх» с капсулы — на вкладку, где был фокус', now() === 'tab:netflix');
             T().right(); const rr = now(); T().down(); T().down();
             t('2.4.24: «вправо» со строки вкладок — по строке (не на капсулу); «вниз» с капсулы — с вкладок уходим (на афишу / ряды)', rr !== 'tab:netflix' && /^tab:/.test(rr) && now() === '');   // leaveTabs: S.tabNow снят (в макете афиши и рядов нет — снова строка)
@@ -8727,13 +8988,13 @@ async function serviceTests() {
         }
         {   // ревью 2.4.24: «вниз» на капсулу прежней главной, пока идёт смена вкладки, — вид новой вкладки не меняется
             const a = home();
-            a.focus('tab:netflix'); a.ck.go(400);                // остановка фокуса: смена на Netflix назначена, ряды ещё идут
+            a.focus('tab:netflix'); a.ok('tab:netflix');         // ОК: смена на Netflix назначена, ряды ещё идут
             a.S.tabNow = 'sub:movie';                            // «вниз»: фокус на капсуле прежней главной (там выбран вид «Фильмы»)
             a.ck.go(700);
             t('ревью 2.4.24: фокус на капсуле прежней главной — новая главная (Netflix · Сериалы) ставит фокус на свою капсулу с выбранным видом, не на «Фильмы»',
                 a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.rep[0].bs_svc_kind === 'tv' && a.S.tabsFocus === 'sub:tv');
             const b = home();
-            b.focus('tab:all'); b.ck.go(400);
+            b.focus('tab:all'); b.ok('tab:all');
             b.S.tabNow = 'sub:movie';
             b.ck.go(700);
             t('ревью 2.4.24: у новой вкладки капсулы нет («Всё») — фокус на назначенную вкладку', b.rep.length === 1 && b.S.tabsFocus === 'tab:all');
@@ -8754,6 +9015,11 @@ async function serviceTests() {
                 /\.bs-tabs--more-l:before,\.bs-tabs--more-r:after\{opacity:1\}/.test(css5) &&
                 a.cp.html.querySelectorAll('.bs-tabs__in').length === 1 && !!sub5 && /(^| )bs-tabs( |$)/.test(sub5.parentNode.className) && /bs-tabs--sub/.test(sub5.parentNode.className) &&
                 /bs-tabs__vp/.test(a.cp.html.querySelector('.bs-tabs__in').parentNode.className));
+            // тестер 2.4.25: выбранная вкладка без фокуса (плашка) к фону строки вкладок — не меньше 3 : 1 (не-текст, WCAG 1.4.11)
+            const lum5 = h => { const c = [1, 3, 5].map(k => parseInt(h.substr(k, 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+            const on5 = (/\.bs-tab--on\{[^}]*background:(#[0-9A-Fa-f]{6})/.exec(css5) || [])[1], row5 = (/\.bs-tabs__row,\.bs-tabs__sub\{[^}]*background:(#[0-9A-Fa-f]{6})/.exec(css5) || [])[1];
+            const cr5 = on5 && row5 ? (Math.max(lum5(on5), lum5(row5)) + 0.05) / (Math.min(lum5(on5), lum5(row5)) + 0.05) : 0;
+            t('тестер 2.4.25: выбранная вкладка (' + on5 + ') к фону строки (' + row5 + ') — ' + cr5.toFixed(2) + ' : 1, не меньше 3 : 1', cr5 >= 3);
         }
         {
             const a = home(true);
@@ -10231,6 +10497,274 @@ async function serviceTests() {
         console.log('  src/bsstream.js отличается от частей с строки ' + (i + 1) + ' — правьте parts/bsstream/, затем python tools/join.py (где: --where ' + (i + 1) + ')');
     }
     t('склейка: src/bsstream.js == parts/bsstream/*.js (python tools/join.py --check)', same);
+}
+/* ---- скорость поиска источника (владелец 2026-12-05: «ускорить поиск по источникам») ----
+ * Замер в браузере (tests/browser-smoke.mjs --src-speed-only): от ОК на «Смотреть» до запуска плеера. Здесь — то же на
+ * заглушках и своих часах: где раньше стояли впустую (600 мс перед включением найденного варианта, 6 с отсчёта плагина
+ * под заставкой, 16 с после последнего источника плагина, 8 с у списка, который ждёт выбора, 12 с на мёртвый адрес
+ * плагина при каждом запуске). */
+{
+    let clock = null;
+    const mkClock = () => {
+        let now = 0, list = [], id = 0;
+        const c = { iv: {},
+            set: (f, ms) => { list.push({ id: ++id, at: now + (ms || 0), f }); return id; },
+            clear: x => { list = list.filter(q => q.id !== x); },
+            run: ms => { const end = now + ms; for (;;) { list.sort((a, b) => a.at - b.at || a.id - b.id); const x = list[0]; if (!x || x.at > end) break; list.shift(); now = x.at; x.f(); } now = end; },
+            every: (f, ms) => { const o = { f }, me = ++id; const loop = () => { list.push({ id: me, at: now + ms, f: () => { if (o.f) { o.f(); if (o.f) loop(); } } }); }; o.stop = () => { o.f = null; list = list.filter(q => q.id !== me); }; c.iv[me] = o; loop(); return me; },
+            stop: x => { if (c.iv[x]) c.iv[x].stop(); }, activeIntervals: () => Object.keys(c.iv).filter(x => !!c.iv[x].f).length,
+            now: () => now };
+        return c;
+    };
+    {   /* 1. bscontinue.js: фильм — найденный вариант включаем сразу, как экран источника готов (было: всегда через 600 мс) */
+        const mk = () => {
+            clock = mkClock();
+            const film = { id: 7, title: 'Фильм', original_title: 'Film' }, entered = [], comp = { pre: [], prefetchFileUrl(x) { this.pre.push(x); } }, st = { screen: comp };
+            const ctx = { $: () => ({}), document: { addEventListener() {} }, console: { log() {} }, setTimeout: clock.set, clearTimeout: clock.clear, setInterval: () => 0, clearInterval() {}, Date, Math, JSON, String, Object, Array, parseInt, isNaN,
+                localStorage: { getItem: () => null, setItem() {} },
+                Lampa: { Noty: { show() {} }, Utils: { hash: s => s }, Storage: { get: (k, d) => d, field: () => undefined, cache: () => ({}) },
+                    Activity: { active: () => ({ movie: film, activity: { component: st.screen } }) } } };
+            ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bscontinue.js'), 'utf8') + ';this.M=BSContinue;', ctx);
+            ctx.M._autoResume({ movie: film });                                   // «Смотреть» на новом фильме — сразу по-русски
+            return { C: ctx.M, entered, comp, st, params: { onEnter: it => entered.push(it) }, items: [{ method: 'call', translate: 'Оригинал (ENG)', url: 'a' }, { method: 'call', translate: 'Дубляж', url: 'b' }] };
+        };
+        let r = mk();
+        r.C.onDraw(r.items, r.params, r.comp); clock.run(100);
+        t('скорость: фильм — вариант включается сразу после списка (не через 600 мс)', r.entered.length === 1 && r.entered[0] === r.items[1]);
+        t('скорость: фоновый запрос ссылки плагина отменён — второго такого же запроса не будет', r.comp.pre.length === 1 && !r.comp.pre[0]);
+        clock.run(2000);
+        t('скорость: вариант включается один раз', r.entered.length === 1);
+        r = mk(); r.st.screen = {};                                                // экран источника ещё не на экране (список из памяти плагина)
+        r.C.onDraw(r.items, r.params, r.comp); clock.run(100);
+        const early = r.entered.length;
+        r.st.screen = r.comp; clock.run(100);
+        t('скорость: экран источника ещё не активен — ждём его, потом включаем', early === 0 && r.entered.length === 1);
+        r = mk(); r.st.screen = {};
+        r.C.onDraw(r.items, r.params, r.comp); clock.run(500);
+        const before = r.entered.length; clock.run(200);
+        t('скорость: экран так и не стал активным — включаем не позже прежних 600 мс', before === 0 && r.entered.length === 1);
+        r = mk();
+        r.C.onDraw(r.items, r.params); clock.run(100);
+        t('скорость: экран не передан (старый вызов) — тоже без задержки', r.entered.length === 1);
+    }
+    {   /* 2. bsfix.js: под заставкой отсчёт плагина «через 6 с — следующий источник» не ждём; источники плагина кончились — 2,5 с, не 16 */
+        const mk = (o) => {
+            clock = mkClock();
+            const env = Object.assign({ veil: true, timer: 1, classic: 0, nexts: ['b', 'c'], player: false }, o || {}), gave = [];
+            const w = { localStorage: { getItem: () => null, setItem() {} }, BSSources: { here: () => env.veil, giveUp: (c, why) => gave.push(why) } };
+            const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {}, send() {} } }), console: { log() {} }, setTimeout: clock.set, clearTimeout: clock.clear, Date, JSON, Math, Object, String, Array,
+                $: () => ({ length: 0, last: () => ({ text: () => '' }), find: sel => ({ length: /__timer/.test(String(sel)) ? env.timer : /timeout/.test(String(sel)) ? env.classic : 0 }) }),
+                Lampa: { Storage: { get: () => '' }, Noty: { show() {} }, Player: { close() {}, opened: () => env.player }, Activity: { active: () => ({ component: 'lampac_z', activity: { component: env.screen } }) } } };
+            ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+            const c = { switched: [], asked: 0, nextSource() { return env.nexts[0] || ''; }, switchSource(n) { this.switched.push(n); env.nexts.shift(); }, setDefaultQuality() {}, doesNotAnswer() { this.asked++; }, empty() {}, noConnectToServer() {} };
+            ctx.M._patch(c); env.screen = c;
+            return { c, env, gave };
+        };
+        let r = mk();
+        r.c.doesNotAnswer({}); clock.run(500);
+        t('скорость: под заставкой отсчёт плагина до следующего источника не ждём — переключаем сразу', r.c.switched.join() === 'b' && r.gave.length === 0);
+        r = mk({ veil: false });
+        r.c.doesNotAnswer({}); clock.run(7000);
+        t('скорость: без заставки отсчёт плагина не трогаем (человек его видит и может отменить)', r.c.switched.length === 0 && r.gave.length === 0);
+        r = mk({ classic: 1, timer: 0 });
+        r.c.doesNotAnswer({}); clock.run(7000);
+        t('скорость: классический вид плагина (свой отсчёт .timeout) — как раньше, сами не переключаем и ждём 16 с', r.c.switched.length === 0 && r.gave.length === 0);
+        r = mk({ timer: 0, nexts: [] });
+        r.c.doesNotAnswer({}); clock.run(2000);
+        const g0 = r.gave.length; clock.run(1000);
+        t('скорость: источники плагина кончились (отсчёта нет) — под заставкой следующий плагин через 2,5 с, не через 16', g0 === 0 && r.gave.join() === 'noanswer');
+        r = mk({ timer: 0, nexts: ['b'] });                     // ревью 2.4.25 №3: отсчёта в миг отказа ещё не было — появился чуть позже
+        r.c.doesNotAnswer({}); clock.run(1000); r.env.timer = 1; clock.run(1700);
+        const gq = r.gave.length; clock.run(400);
+        t('ревью 2.4.25 №3: отсчёт плагина появился после отказа — к следующему плагину через 2,5 с не уходим, берём следующий источник плагина', gq === 0 && r.gave.length === 0 && r.c.switched.join() === 'b');
+        r = mk({ timer: 0, nexts: [] });
+        r.c.doesNotAnswer({}); clock.run(1000); r.env.classic = 1; clock.run(14900);
+        const gc = r.gave.length; clock.run(200);
+        t('ревью 2.4.25 №3: появился классический отсчёт — обычные 16 с с отказа, не 2,5', gc === 0 && r.gave.join() === 'noanswer' && r.c.switched.length === 0);
+        r = mk({ timer: 0, nexts: [], veil: false });
+        r.c.doesNotAnswer({}); clock.run(15000);
+        const g1 = r.gave.length; clock.run(1500);
+        t('скорость: без заставки — прежние 16 с', g1 === 0 && r.gave.join() === 'noanswer');
+        r = mk({ player: true });
+        r.c.doesNotAnswer({}); clock.run(500);
+        t('скорость: плеер уже открыт — источник не переключаем', r.c.switched.length === 0);
+        r = mk();
+        r.c.doesNotAnswer({ accsdb: true, msg: 'нет доступа' }); clock.run(500);
+        const sw = r.c.switched.length; clock.run(2100);
+        t('скорость: «нет доступа» — источники плагина не перебираем, к следующему плагину через 2,5 с (как раньше)', sw === 0 && r.c.switched.length === 0 && r.gave.join() === 'denied');
+        {   // Online Mod: пустой балансер — под заставкой следующий через 0,3 с (было 1,2 с), без заставки — как было
+            const om = (veil) => {
+                clock = mkClock();
+                const calls = [], w = { localStorage: { getItem: () => null, setItem() {} }, BSSources: { here: () => veil, step() {}, giveUp() {} } };
+                let c = null;
+                const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {}, send() {} } }), console: { log() {} }, setTimeout: clock.set, clearTimeout: clock.clear, Date, JSON, Math, Object, String, Array,
+                    $: () => ({ length: 0, last: () => ({ text: () => '' }) }),
+                    Lampa: { Storage: { get: () => '' }, Noty: { show() {} }, Player: { close() {}, opened: () => false }, Activity: { active: () => ({ component: 'online_mod', activity: { component: c } }) } } };
+                ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; vm.createContext(ctx);
+                vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+                c = { changeBalanser(n) { calls.push(n); }, empty() {} };
+                ctx.M._patch(c); c.changeBalanser('zetflix'); c.empty();
+                return calls;
+            };
+            let calls = om(true); clock.run(400);
+            t('скорость: Online Mod под заставкой — следующий балансер через 0,3 с', calls.join() === 'zetflix,collaps');
+            calls = om(false); clock.run(1000);
+            const n0 = calls.length; clock.run(300);
+            t('скорость: Online Mod без заставки — как раньше, через 1,2 с', n0 === 1 && calls.join() === 'zetflix,collaps');
+        }
+    }
+    {   /* 3. bssources.js: источник, что сам не включает (Online Mod, Lordfilm, Showy), показал список — не стоим 8 с */
+        const mk = (o) => {
+            clock = mkClock();
+            const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false' }, (o && o.store) || {}), notes = [], pressed = [], failed = [];
+            const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+            const st = { comp: 'full', items: {}, loading: 0, player: false };
+            const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн', trigger: () => { pressed.push(subtitle); st.comp = comp; } });
+            const card = [b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm'), b('view--online view--modss', "MODS's", 'modss')];
+            const playerEvents = {}, Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(x) },
+                Listener: { follow() {} }, Plugins: { get: () => [] }, Player: { opened: () => st.player, close() {}, listener: { follow: (n, f) => { playerEvents[n] = f; } } },
+                Activity: { active: () => ({ component: st.comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { st.comp = 'full'; } } };
+            const ch = { find: sel => (/buttons--container/.test(sel) ? { each: f => card.forEach(x => f.call(x)) } : sel in st.items ? { length: st.items[sel] } : ch), text: () => ch, prepend: () => ch, attr: () => ch, append: () => ch, css: () => ch, remove: () => ch, length: 0 };
+            const $ = x => (x === '.loading-layer' ? { length: st.loading } : ch);
+            $.trim = x => String(x).trim();
+            const win = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSStream: { wantsEpisode: () => !!(o && o.stream), playFailed: (c, x) => failed.push(x), episodeDrop() {} } };
+            const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date, Math,
+                setTimeout: clock.set, clearTimeout: clock.clear, setInterval: clock.every, clearInterval: clock.stop };
+            win.window = win; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
+            return { S: ctx.M, st, notes, pressed, failed, body: ch, playerEvents, activeIntervals: clock.activeIntervals };
+        };
+        const film = { id: 5, title: 'Фильм' }, show = { id: 5, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
+        let r = mk();
+        r.S.playOn(r.body, film, ''); clock.run(1500);
+        t('скорость: список ещё не показан — заставка на месте', !!r.S._veil() && r.pressed.join() === 'Online Mod');
+        r.st.items['.online.selector'] = 4; clock.run(1500);
+        t('скорость: Online Mod показал список и ждёт выбора — заставку снимаем сразу (не через 8 с)', r.S._veil() === null && r.notes.some(x => /Выберите, что включить в «Online Mod»/.test(x)));
+        r = mk(); r.st.items['.online.selector'] = 4; r.st.loading = 1;
+        r.S.playOn(r.body, film, ''); clock.run(3000);
+        const held = !!r.S._veil(); clock.run(6000);
+        t('скорость: источник грузит ссылку (слой «Загрузка») — не торопим; прежний срок 8 с остаётся запасным', held && r.S._veil() === null);
+        r = mk(); r.st.items['.online.selector'] = 4; r.st.player = true;
+        r.S.playOn(r.body, film, ''); clock.run(3000);
+        t('скорость: плеер открыт — список за ним не считаем ожиданием выбора', !!r.S._veil());
+        r = mk(); r.st.items['.online.selector'] = 4; r.S.playOn(r.body, film, '');
+        r.S._onPlayer('start');
+        t('скорость: старт плеера — опрос готовности списка снят', r.activeIntervals() === 1);
+        r = mk(); r.st.items['.online.selector'] = 4; r.S.playOn(r.body, film, ''); r.st.comp = 'full'; clock.run(3000);
+        t('скорость: на экране не источник (карточка) — его список за ожидание выбора не считаем', !!r.S._veil());
+        r.S.veilOff();
+        t('скорость: заставку сняли — все её интервалы очищены', r.activeIntervals() === 0);
+        // замер 2026-12-05: Z01 не ответил, поиск открыл Online Mod, тот сразу показал список — заставка висела ещё 30 с:
+        // срок шага считался до открытия следующего источника, по прежнему
+        r = mk(); r.S.playOn(r.body, film, ''); clock.run(1000);
+        r.st.items['.lordfilm-item.selector'] = 9; r.S.giveUp('online_mod', 'empty'); clock.run(300 + 1900);
+        t('скорость: следующий источник поиска показал список — заставку снимаем сразу', r.pressed.join() === 'Online Mod,Lordfilm' && r.S._veil() === null && r.notes.some(x => /Выберите, что включить в «Lordfilm»/.test(x)));
+        r = mk({ stream: true }); r.st.items['.online.selector'] = 4; r.st.items['.lordfilm-item.selector'] = 9;
+        r.S.playOn(r.body, show, ''); clock.run(1800);
+        t('скорость: серия из «Стрима», источник ждёт выбора — следующий источник сразу (не через 8 с)', r.pressed.slice(0, 2).join() === 'Online Mod,Lordfilm' && r.failed.length === 0);
+        r = mk({ stream: true }); r.st.items['.online.selector'] = 4; r.st.loading = 1;     // ревью 2.4.25 №4
+        r.S.playOn(r.body, show, ''); clock.run(8000);
+        t('ревью 2.4.25 №4: срок шага вышел — опрос списка этого шага снят (остался только счётчик заставки)', r.pressed.join() === 'Online Mod' && !!r.S._veil() && r.activeIntervals() === 1);
+        r = mk(); r.st.items['.online.selector'] = 4; r.S.playOn(r.body, film, '');
+        Object.defineProperty(r.st, 'player', { get() { throw new Error('плеер ещё не создан'); } });
+        let pollErr = ''; try { clock.run(1500); } catch (e) { pollErr = String(e && e.message); }
+        t('ревью 2.4.25 №4: Lampa.Player.opened() падает — опрос списка не падает, заставку снимаем как обычно', pollErr === '' && r.S._veil() === null);
+        r = mk({ store: { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_modss: 'true' } }); r.st.items['.online.selector'] = 4;
+        r.S.playOn(r.body, film, ''); clock.run(4000);
+        const kept = !!r.S._veil(); clock.run(4500);
+        t('скорость: у плагина без известного списка (MODS) — как раньше, срок 8 с', r.pressed.join() === "MODS's" && kept && r.S._veil() === null);
+        t('скорость: признак списка описан у Online Mod, VOD, Lordfilm, Showy', ['online_mod', 'vod_llpp', 'lordfilm', 'showy'].every(id => typeof r.S.list.filter(s => s.id === id)[0].ready === 'string'));
+    }
+    {   /* 4. bssources.js: адрес плагина — помним, какой открылся; молчащий адрес не ждём 12 с, если зеркало отвечает */
+        const mk = (o) => {
+            o = o || {};
+            clock = mkClock();
+            const myClock = clock, store = o.store || {}, tried = [], probes = [], comps = {};
+            const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+            const Lampa = { Storage: { get: (k, d) => d, set() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] }, Component: { get: n => comps[n] },
+                Utils: { putScriptAsync: (urls, done, bad, ok) => { tried.push(urls[0]); const dead = (o.dead || []).some(h => urls[0].indexOf(h) >= 0), hang = (o.hang || []).some(h => urls[0].indexOf(h) >= 0); if (hang) return; if (dead) bad(urls[0]); else ok(urls[0]); } } };
+            const win = { localStorage: ls, location: { protocol: o.https ? 'https:' : 'http:' } };
+            if (o.fetch !== false) win.fetch = (url, opt) => ({ then: (ok, bad) => { probes.push({ url, opt, ok, bad }); } });
+            const ctx = { window: win, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, JSON, String, Object, Array, Date: { now: () => (o.t0 || 1e12) + myClock.now() }, parseInt, Math,
+                setTimeout: clock.set, clearTimeout: clock.clear };
+            win.window = win; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+            const src = id => ctx.M.list.filter(s => s.id === id)[0];
+            return { S: ctx.M, store, tried, probes, comps, src };
+        };
+        const GH = 'https://nb557.github.io/plugins/online_mod.js', GH_HTTP = 'http://nb557.github.io/plugins/online_mod.js', SURGE = 'https://nb557.surge.sh/online_mod.js';
+        let r = mk({ dead: ['github.io'] }), n = 0;
+        r.S._load(r.src('online_mod'), () => { n++; });
+        t('зеркало: первый запуск — по порядку, до рабочего', r.tried.join() === [GH, GH_HTTP, SURGE].join() && n === 1);
+        const store = r.store;
+        r = mk({ dead: ['github.io'], store, t0: 1e12 + 3600000 });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: следующий запуск — сразу с адреса, что открылся в прошлый раз (не ждём мёртвый основной)', r.tried.join() === SURGE);
+        r = mk({ dead: ['github.io'], store, t0: 1e12 + 4 * 86400000 });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: через 3 дня основной адрес пробуем снова (зеркало не навсегда)', r.tried[0] === GH && r.tried[r.tried.length - 1] === SURGE);
+        r = mk({ dead: ['surge.sh'], store: { bs_src_url_online_mod: (1e12 - 1000) + '|' + SURGE } });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: запомненный адрес не открылся — идём по обычному порядку и помним уже новый рабочий', r.tried.join() === [SURGE, GH].join() && String(r.store.bs_src_url_online_mod).indexOf(GH) > 0);
+        r = mk({ store: { bs_src_url_z01: (1e12 - 1000) + '|http://z01.online/live' } });
+        r.S._load(r.src('z01'), () => {});
+        t('зеркало: запомнен http, а у плагина есть https — https всё равно первым (http-код не подсунуть)', r.tried.join() === 'https://z01.online/live');
+        r = mk({ store: { bs_src_url_showy: (1e12 - 1000) + '|http://smotret24.com/online.js' } });
+        r.S._load(r.src('showy'), () => {});
+        t('зеркало: у плагина только http — запомненное зеркало первым', r.tried.join() === 'http://smotret24.com/online.js');
+        r = mk({ store: { bs_src_url_online_mod: (1e12 - 1000) + '|https://evil.example/online_mod.js' } });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: запомненный адрес не из списка плагина — не грузим его', r.tried.join() === GH);
+        r = mk({ store: { bs_src_url_z01: (1e12 - 1000) + '|http://z01.online/live', bs_src_tls_z01: '1' }, dead: ['z01.online'] });
+        r.S._load(r.src('z01'), () => {});
+        t('зеркало: https уже работал — запомненный http не пробуем вовсе (как раньше)', r.tried.join() === 'https://z01.online/live');
+        // «чёрная дыра»: основной адрес молчит
+        r = mk({ hang: ['github.io'] }); n = 0;
+        r.S._load(r.src('online_mod'), () => { n++; });
+        clock.run(2900);
+        t('молчит: первые 3 с просто ждём — ни запросов-проверок, ни второго адреса', r.tried.length === 1 && r.probes.length === 0);
+        clock.run(200);
+        t('молчит: через 3 с — короткая проверка (HEAD, без чтения ответа) этого адреса и всех запасных разом', r.probes.length === 4 && r.probes.every(p => p.opt && p.opt.method === 'HEAD' && p.opt.mode === 'no-cors') &&
+            r.probes.map(p => p.url).sort().join() === [GH, GH_HTTP, SURGE, 'http://nb557.surge.sh/online_mod.js'].sort().join() && r.tried.length === 1);
+        if (r.probes.length === 4) r.probes.filter(p => p.url === SURGE)[0].ok({});
+        clock.run(2400);
+        t('молчит: зеркало ответило — основному даём ещё 2,5 с', r.tried.length === 1);
+        clock.run(200);
+        t('молчит: основной так и молчит, зеркало живо — грузим с него через ~5,5 с (не через 12 и не через 24)', r.tried.join() === [GH, SURGE].join() && n === 1 && clock.now() < 6000);
+        t('молчит: рабочее зеркало запомнено на следующий запуск', /\|https:\/\/nb557\.surge\.sh\/online_mod\.js$/.test(r.store.bs_src_url_online_mod || ''));
+        r = mk({ hang: ['github.io'] });
+        r.S._load(r.src('online_mod'), () => {});
+        clock.run(3100);
+        r.probes.filter(p => p.url === GH || p.url === SURGE).forEach(p => p.ok({}));
+        clock.run(8000);
+        const slow = r.tried.length; clock.run(1000);
+        t('молчит: сам адрес на проверку ответил (просто медленный) — ждём его прежние 12 с, потом следующий по порядку', slow === 1 && r.tried.length === 2 && r.tried[1] === GH_HTTP);
+        r = mk({ hang: ['github.io'] });
+        r.S._load(r.src('online_mod'), () => {});
+        clock.run(3100);
+        r.probes.filter(p => p.url === SURGE).forEach(p => p.ok({}));
+        r.comps.online_mod = function () {};                                      // скрипт основного адреса всё же выполнился
+        clock.run(3000);
+        t('молчит: плагин успел зарегистрироваться — зеркало не грузим (без второй кнопки)', r.tried.length === 1 && r.probes.length === 4);
+        r = mk({ hang: ['github.io'] });
+        r.S._load(r.src('online_mod'), () => {});
+        clock.run(3100);
+        r.probes.filter(p => p.url !== GH).forEach(p => p.bad(new Error('x')));
+        clock.run(8000);
+        t('молчит: запасные на проверку не ответили — основной не бросаем раньше 12 с', r.tried.length === 1 && r.probes.length === 4);
+        r = mk({ hang: ['github.io'], fetch: false });
+        r.S._load(r.src('online_mod'), () => {});
+        clock.run(11900);
+        const old = r.tried.length; clock.run(200);
+        t('молчит: нет fetch (старый Tizen) — как раньше, 12 с на адрес', old === 1 && r.tried.length === 2 && r.tried[1] === GH_HTTP);
+        r = mk({ hang: ['smotret24.ru'] });
+        r.S._load(r.src('showy'), () => {});
+        clock.run(3100);
+        r.probes.filter(p => /smotret24\.com/.test(p.url)).forEach(p => p.ok({}));
+        clock.run(2600);
+        t('молчит: Showy — smotret24.ru молчит, smotret24.com жив: через ~5,5 с с него', r.tried.join() === 'http://smotret24.ru/online.js,http://smotret24.com/online.js');
+    }
 }
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');

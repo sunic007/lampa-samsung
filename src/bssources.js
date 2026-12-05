@@ -39,10 +39,10 @@ var BSSources = (function () {
           note: 'Есть реклама',
           match: function (b) { return /^Z01\b/i.test(sub(b)); } },
         // запасной адрес — зеркало автора на surge.sh: GitHub закрыт у человека — Online Mod всё равно грузится
-        { id: 'online_mod', key: 'bs_src_online_mod', name: 'Online Mod', url: 'http://nb557.github.io/plugins/online_mod.js', comp: ['online_mod'], group: 'online_mod', on: true, https: true,
+        { id: 'online_mod', key: 'bs_src_online_mod', name: 'Online Mod', url: 'http://nb557.github.io/plugins/online_mod.js', comp: ['online_mod'], group: 'online_mod', on: true, https: true, ready: '.online.selector',
           alt: ['https://nb557.surge.sh/online_mod.js', 'http://nb557.surge.sh/online_mod.js'],
           note: 'Без рекламы', match: hasCls('view--online_mod') },
-        { id: 'vod_llpp', key: 'bs_src_vod_llpp', name: 'VOD (llpp.in)', url: 'http://llpp.in/v/vod.js', comp: ['online_mod'], group: 'online_mod', https: true,
+        { id: 'vod_llpp', key: 'bs_src_vod_llpp', name: 'VOD (llpp.in)', url: 'http://llpp.in/v/vod.js', comp: ['online_mod'], group: 'online_mod', https: true, ready: '.online.selector',
           note: 'Вместо Online Mod', match: hasCls('view--online_mod') },
         // Lordfilm (github.com/lenorio/lenorio, 2.3.79): проверен в браузере — фильм и сериал, видео за доли секунды.
         // Закреплён на коммите, а не @main: автор не подменит код на ТВ незаметно; новую версию берём, проверив её
@@ -50,11 +50,11 @@ var BSSources = (function () {
         { id: 'lordfilm', key: 'bs_src_lordfilm', name: 'Lordfilm', url: 'https://cdn.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js',
           alt: ['https://fastly.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js',
               'https://gcore.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js'],
-          comp: ['lordfilm'], on: true, note: 'Без входа и рекламы', match: hasCls('view--lordfilm') },
+          comp: ['lordfilm'], on: true, note: 'Без входа и рекламы', match: hasCls('view--lordfilm'), ready: '.lordfilm-item.selector' },
         // Showy (showy.online) с 2026-11 без входа через @showybot ничего не показывает — вместо него его версия без
         // регистрации (smotret24, два зеркала; только http). Ключ прежний: кто включал Showy, получит эту.
         { id: 'showy', key: 'bs_src_showy', name: 'Showy без регистрации', url: 'http://smotret24.ru/online.js', alt: ['http://smotret24.com/online.js'],
-          comp: ['smotret24', 'smotret24_ru', 'smotret24_com'], on: true, note: 'Без входа, до 1080p · есть реклама', match: hasCls('smotret24--button') },
+          comp: ['smotret24', 'smotret24_ru', 'smotret24_com'], on: true, note: 'Без входа, до 1080p · есть реклама', match: hasCls('smotret24--button'), ready: '.online-prestige.selector' },
         // MODS's: бесплатно Lumex (1080p) и Filmix (720p), остальное — платная подписка у самого плагина
         { id: 'modss', key: 'bs_src_modss', name: "MODS's", url: 'http://lampa.stream/modss', alt: ['http://modss.tv'], comp: ['modss', 'mods'], https: true,
           note: 'Бесплатно Lumex и Filmix, остальное — платно', match: function (b) { return /mods/i.test(sub(b)) || b.hasClass('view--modss') || b.hasClass('modss--button'); } },
@@ -241,15 +241,52 @@ var BSSources = (function () {
         // (чужой Wi-Fi), мог бы заблокировать 443 и подсунуть свой код по http (пентест 2026-11-05)
         var tls = https || lsGet('bs_src_tls_' + s.id) === '1';
         var out = list.filter(function (u, k) { return list.indexOf(u) === k && (k === 0 || !tls || /^https:/.test(u)); });
+        /* Скорость: какой адрес открылся в прошлый раз — с него и начинаем (bs_src_url_<id> = «время|адрес»): основной
+         * хост закрыт у человека — не ждём его при каждом запуске. Только адрес из разрешённых сейчас (out), http никогда
+         * не встаёт перед https; помним URL_LIFE (потом основной пробуем снова), не открылся — забываем (load). */
+        var saved = '', rec = String(lsGet('bs_src_url_' + s.id) || '').split('|'), at = parseInt(rec[0], 10);
+        if (rec.length === 2 && isFinite(at) && Date.now() >= at && Date.now() - at < URL_LIFE && out.indexOf(rec[1]) >= 0) saved = rec[1];
+        if (saved) {
+            var pos = out.indexOf(saved);
+            if (pos > 0 && (!/^http:/.test(saved) || /^http:/.test(out[0]))) out.unshift(out.splice(pos, 1)[0]);
+        }
         return out.length ? out : list.slice(0, 1);
     }
     /* L1: Lampa ждёт скрипт 60 с — «чёрная дыра» https задерживала запасной адрес на минуту. Ждём сами LOAD_MS и идём
      * дальше; поздний ответ брошенного адреса не считаем (fin). */
-    var LOAD_MS = 12000;
-    function put(url, ok, bad) {
-        var fin = false, t = null;
-        var end = function (good) { if (fin) return; fin = true; if (t !== null) clearTimeout(t); (good ? ok : bad)(); };
+    var LOAD_MS = 12000, URL_LIFE = 3 * 86400000, HEDGE_MS = 3000, PROBE_GRACE = 2500;
+    function rememberUrl(s, url) {
+        var key = 'bs_src_url_' + s.id, old = String(lsGet(key) || '').split('|'), at = parseInt(old[0], 10);
+        if (old.length === 2 && old[1] === url && isFinite(at) && Date.now() - at < URL_LIFE) return;
+        lsSet(key, Date.now() + '|' + url);
+    }
+    /* Скорость: адрес молчит, а запасной жив — не ждём все LOAD_MS. Два скрипта одного плагина разом грузить нельзя
+     * (две кнопки), поэтому через HEDGE_MS спрашиваем хосты коротким запросом (HEAD, no-cors: ответ не читаем, важно
+     * только, что хост ответил) — этот адрес и запасные. Запасной ответил, а этот за PROBE_GRACE после того — нет:
+     * бросаем его и грузим с ответившего (bad(адрес)). Этот ответил — он просто медленный, ждём прежний срок.
+     * Нет fetch (старый Tizen) или никто не ответил — как раньше. */
+    function put(url, ok, bad, s, remaining) {
+        var fin = false, t = null, hedge = null, grace = null;
+        var end = function (good, alternate) { if (fin) return; fin = true; if (t !== null) clearTimeout(t); if (hedge !== null) clearTimeout(hedge); if (grace !== null) clearTimeout(grace); if (good) ok(); else bad(alternate); };
         if (typeof setTimeout === 'function') t = setTimeout(function () { log('не ответил за ' + LOAD_MS / 1000 + ' с', url); end(false); }, LOAD_MS);
+        if (typeof window.fetch === 'function' && remaining && remaining.length && typeof setTimeout === 'function') hedge = setTimeout(function () {
+            if (fin) return;
+            var current = false, alternate = false, alternateUrl = '', probed = [url].concat(remaining), j;
+            function maybeSwitch() {
+                if (fin || current || !alternate || grace !== null) return;
+                grace = setTimeout(function () { if (!fin && !current && alternate && !(s && registered(s))) end(false, alternateUrl); }, PROBE_GRACE);
+            }
+            for (j = 0; j < probed.length; j++) (function (probeUrl) {
+                try {
+                    var req = window.fetch(probeUrl, { method: 'HEAD', mode: 'no-cors', cache: 'no-store' });
+                    if (req && typeof req.then === 'function') req.then(function () {
+                        if (fin) return;
+                        if (probeUrl === url) { current = true; if (grace !== null) { clearTimeout(grace); grace = null; } }
+                        else { alternate = true; if (!alternateUrl) alternateUrl = probeUrl; maybeSwitch(); }
+                    }, function () {});
+                } catch (e) {}
+            })(probed[j]);
+        }, HEDGE_MS);
         try { Lampa.Utils.putScriptAsync([url], null, function () { end(false); }, function () { end(true); }, false); } catch (e) { log('не подключён', url + ' ' + e.message); end(false); }
     }
     /** Плагин уже зарегистрировал свой компонент (поздний <script> брошенного адреса всё же выполнился)? */
@@ -280,11 +317,16 @@ var BSSources = (function () {
                 done[s.id] = 'ok';
                 log('подключён', urls[k]);
                 if (/^https:/.test(urls[k])) lsSet('bs_src_tls_' + s.id, '1');       // запомнить: https здесь работает
+                rememberUrl(s, urls[k]);
                 end();
-            }, function () {
+            }, function (alternate) {
+                try { window.localStorage.removeItem('bs_src_url_' + s.id); } catch (e) { lsSet('bs_src_url_' + s.id, ''); }
                 if (k + 1 >= urls.length) log('не подключён', urls[k]);
+                // запасной, что ответил на проверку, — следующим; остальные адреса остаются в очереди за ним (правило 16)
+                var jump = alternate ? urls.indexOf(alternate) : -1;
+                if (jump > k + 1) { urls.splice(jump, 1); urls.splice(k + 1, 0, alternate); }
                 next(k + 1);
-            });
+            }, s, urls.slice(k + 1));
         })(0);
     }
     function loadAll() {
@@ -559,6 +601,7 @@ var BSSources = (function () {
     function veilOff() {
         var v = veil;
         veil = null;
+        if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; }
         if (!v) return;
         clearTimeout(v.all); clearTimeout(v.step); clearTimeout(v.ext); clearInterval(v.tick);
         ['keydown', 'keyup', 'keypress'].forEach(function (t) { window.removeEventListener(t, v.keys, true); });
@@ -581,7 +624,7 @@ var BSSources = (function () {
     }
     /* Плагины, что сами фильм не включают (не Lampac: Online Mod, Lordfilm, Showy, свои), — список показали и ждут
      * выбора: заставку снимаем через STEP_OTHER, а не через 30 с впустую. */
-    var STEP_OTHER = 8000, AUTOPLAY = ['skaz', 'z01'];
+    var STEP_OTHER = 8000, AUTOPLAY = ['skaz', 'z01'], readyPoll = null;
     function stepWait() {
         var w = '';
         try { w = compOwner(Lampa.Activity.active().component); } catch (e) {}
@@ -589,11 +632,12 @@ var BSSources = (function () {
         return w && AUTOPLAY.indexOf(w) < 0 ? STEP_OTHER : STEP_WAIT;
     }
     /** Новый шаг поиска (открыли источник, закрыли плеер): если STEP_WAIT ничего не играет — источник ждёт выбора. */
-    function veilStep() {
+    function veilStep(nextId) {
         if (!veil) return;
         clearTimeout(veil.step);
+        if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; }
         var wait = stepWait();
-        veil.step = setTimeout(function () {
+        var finishOther = function () {
             if (!veil || veil.playing) return;
             var name = '', comp = '';
             try { comp = Lampa.Activity.active().component; } catch (e) {}
@@ -603,7 +647,38 @@ var BSSources = (function () {
             search = null;                                       // дальше сами не переключаем: заставки нет — всё было бы на виду
             veilOff();
             notyOut(name ? 'Выберите, что включить в «' + name + '»' : 'Выберите источник');
+        };
+        // nextId — поиск сейчас откроет этот источник (giveUp): на экране ещё карточка, а смотреть надо уже его список
+        var source = null;
+        try { source = typeof nextId === 'string' && nextId ? byId(nextId) : wait === STEP_OTHER ? byId(compOwner(Lampa.Activity.active().component) || (search && search.current) || '') : null; } catch (e) {}
+        veil.step = setTimeout(function () {
+            if (!veil || veil.playing) return;
+            // срок шага вышел — опрос списка этого шага больше не нужен (иначе он кончил бы шаг второй раз)
+            if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; }
+            finishOther();
         }, wait);
+        /* Скорость (замер 2026-12-05: Online Mod показал список, а заставка висела ещё 8 с): у плагинов с признаком
+         * списка (ready) смотрим раз в 0,4 с одним поиском в разметке их экрана. Список виден 3 раза подряд, слоя
+         * «Загрузка» нет, плеер закрыт — источник ждёт выбора, шаг кончаем сразу. Признака нет — как раньше, по сроку.
+         * Срок шага (wait) не трогаем: списка нет — всё как раньше. На экране пока не этот источник — ждём его. */
+        if (source && source.ready && AUTOPLAY.indexOf(source.id) < 0) {
+            var stable = 0, pollingVeil = veil;
+            var expectedOwner = compOwner(source.comp[0]);
+            readyPoll = setInterval(function () {
+                var opened = false;
+                try { opened = !!Lampa.Player.opened(); } catch (e) {}
+                if (veil !== pollingVeil || !veil || veil.playing || opened) { clearInterval(readyPoll); readyPoll = null; return; }
+                var activeOwner = '';
+                try { activeOwner = compOwner(Lampa.Activity.active().component); } catch (e) {}
+                if (activeOwner !== expectedOwner) { stable = 0; return; }
+                var count = 0;
+                try { count = $(Lampa.Activity.active().activity.render()).find(source.ready).length; } catch (e) {}
+                var loading = 0;
+                try { loading = $('.loading-layer').length; } catch (e) {}
+                stable = count && !loading ? stable + 1 : 0;
+                if (stable >= 3) { clearInterval(readyPoll); readyPoll = null; clearTimeout(veil.step); finishOther(); }
+            }, 400);
+        }
     }
     function veilGiveUp(t) {
         if (!veil || streamManualStay() || streamFail('Не получилось включить серию — выберите серию или источник')) return;
@@ -652,7 +727,7 @@ var BSSources = (function () {
         }, 300);
     }
     function onPlayer(type) {
-        if (type === 'start') { try { var B = window.BSStream; if (B && typeof B.watchDone === 'function') B.watchDone(); } catch (e) {} }
+        if (type === 'start') { if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; } try { var B = window.BSStream; if (B && typeof B.watchDone === 'function') B.watchDone(); } catch (e) {} }
         // запуск в обход перехвата Player.play (чужой плагин заменил обёртку) — всё равно не даём плееру остаться
         if (type === 'start' && stalePlay()) { log('запоздалый запуск после отмены — закрываю плеер'); setTimeout(function () { try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} }, 0); return; }
         if (!veil) return;
@@ -776,7 +851,7 @@ var BSSources = (function () {
                     // видео не пошло нигде (fallback) — фильм есть, просто не играет: выбрать вручную
                     return notyOut(fb ? 'Рабочий источник не найден — выберите вручную' : 'Фильма нет ни в одном источнике — попробуйте позже или другой фильм');
                 }
-                veilStep();
+                veilStep(list[0].key);
                 s.tried.push(list[0].key);
                 s.current = list[0].key;
                 if (skazOff && byId(list[0].key)) {
@@ -842,6 +917,6 @@ var BSSources = (function () {
     return { start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, veilOn: veilOn, veilOff: veilOff, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
+        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();

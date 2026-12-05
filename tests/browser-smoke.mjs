@@ -1190,6 +1190,162 @@ if (process.argv.includes('--svc-tabs-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+// «Стрим», окно «Мои сервисы», вариант A (владелец 2026-12-05): 1920×1080 и 1280×720 — три раздела («Сервисы», «Подборки»,
+// «Разделы Lampa»); всё в безопасной зоне 5 % и без прокрутки; текст ≥ 28 / 19 px; до каждой плитки и «Готово» доходят
+// стрелки (граф переходов пульта от первой плитки); рамка фокуса плитки ≥ 4 px при 1920 (≥ 2.7 при 1280) и ≥ 3 : 1 к фону,
+// у «Готово» — кольцо; логотип сервиса загрузился или видно название; «Готово» сохраняет, «Назад» — без изменений; вкладка
+// раздела на главной: фокус на ней ничего не открывает, ОК — открывает раздел (главная не перестраивается).
+// Снимки — --shots <папка>. --svp-only
+async function streamSvp(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» «Мои сервисы» ' + width + '×' + height, minPx = width === 1920 ? 28 : 19, ring = 4;
+    const SL = width * 0.05, ST = height * 0.05, SR = width * 0.95, SB = height * 0.95;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamSvp_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'svp-' + n + '-' + width + '.png') }); };
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms === undefined ? 350 : ms); };
+    const MINE = ['netflix', 'kinopoisk', 'okko', 'tr', 'sec_tv', 'sec_relise'];
+    try {
+        await page.addInitScript(mine => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            if (!sessionStorage.getItem('svp_set')) { sessionStorage.setItem('svp_set', '1'); localStorage.setItem('bs_svc_mig1', '1'); localStorage.setItem('bs_svc_mine', JSON.stringify(mine)); localStorage.removeItem('bs_svc_tab'); }
+        } catch (e) {} }, MINE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-tab'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная с вкладками не появилась за 90 с — не проверено');
+        await page.waitForTimeout(2500);
+        const open = async () => {
+            await page.evaluate(() => BSStream._svc.pick());
+            return page.waitForFunction(() => document.querySelectorAll('.bs-svp .bs-svp__t').length > 10, null, { timeout: 10000 }).then(() => true, () => false);
+        };
+        if (!await open()) return fail(name + ': окно не открылось');
+        // логотипы: ждём, пока каждый загрузится или уберётся (не дольше 10 с)
+        await page.waitForFunction(() => [...document.querySelectorAll('.bs-svp img')].every(i => i.complete), null, { timeout: 10000 }).catch(() => {});
+        await page.waitForTimeout(600);
+        const look = rep.look = await page.evaluate(([SL, ST, SR, SB]) => {
+            const w = document.querySelector('.bs-svp'), R = e => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
+            const out = { secs: [...w.querySelectorAll('.bs-svp__sec')].map(e => e.firstChild.textContent.trim()), outside: [], small: [], logos: { loaded: 0, text: 0, bad: [] }, overflow: [] };
+            const els = [...w.querySelectorAll('.bs-svp__title,.bs-svp__sub,.bs-svp__sec,.bs-svp__t,.bs-svp__cnt,.bs-svp__done,.bs-svp__hint')];
+            els.forEach(e => { const r = R(e); if (r.l < SL - 0.5 || r.t < ST - 0.5 || r.r > SR + 0.5 || r.b > SB + 0.5) out.outside.push((e.getAttribute('data-svc') || e.className.split(' ')[0]) + ' ' + [r.l, r.t, r.r, r.b].map(Math.round).join(',')); });
+            out.scroll = w.scrollHeight > w.clientHeight + 1 || document.querySelector('.bs-svp__box').getBoundingClientRect().bottom > innerHeight;
+            const texts = [...w.querySelectorAll('.bs-svp__title,.bs-svp__sub,.bs-svp__sec,.bs-svp__secn,.bs-svp__n,.bs-svp__cnt,.bs-svp__done,.bs-svp__hint,.bs-svp__key')]
+                .filter(e => +getComputedStyle(e).opacity > 0.1 && e.offsetWidth > 0);
+            texts.forEach(e => { const px = parseFloat(getComputedStyle(e).fontSize); out.minPx = Math.min(out.minPx || 99, px); if (px < 0) out.small.push(e.className); });
+            out.small = texts.map(e => [e.className.split(' ')[0] + ' «' + e.textContent.trim().slice(0, 20) + '»', Math.round(parseFloat(getComputedStyle(e).fontSize) * 10) / 10]);
+            [...w.querySelectorAll('.bs-svp__n')].forEach(e => { if (+getComputedStyle(e).opacity > 0.1 && e.scrollWidth > e.clientWidth + 1) out.overflow.push(e.textContent); });
+            [...w.querySelectorAll('.bs-svp__t--svc')].forEach(t => {
+                const im = t.querySelector('img'), n = t.querySelector('.bs-svp__n');
+                const imOk = !!im && im.complete && im.naturalWidth > 0 && t.classList.contains('bs-svp__t--lg') && +getComputedStyle(im).opacity > 0.5;
+                const nOk = !!n && +getComputedStyle(n).opacity > 0.9 && n.textContent.trim().length > 1;
+                if (imOk) out.logos.loaded++; else if (nOk && !(im && t.classList.contains('bs-svp__t--lg'))) out.logos.text++; else out.logos.bad.push(t.getAttribute('data-svc'));
+            });
+            out.sections = [...w.querySelectorAll('.bs-svp__t--sec')].map(t => t.getAttribute('data-svc'));
+            out.count = w.querySelector('.bs-svp__cnt').textContent;
+            return out;
+        }, [SL, ST, SR, SB]);
+        await shot('open');
+        if (look.secs.join('|') !== 'Сервисы|Подборки|Разделы Lampa') fail(name + ': разделы окна — «' + look.secs.join(' · ') + '» (ждали «Сервисы · Подборки · Разделы Lampa»)');
+        if (look.sections.indexOf('sec_relise') < 0 || look.sections.indexOf('sec_tv') < 0) fail(name + ': в «Разделы Lampa» нет «Релизы» или «Телеканалы» (' + look.sections.join(',') + ')');
+        if (look.outside.length) fail(name + ': за безопасной зоной 5 %: ' + look.outside.join('; '));
+        if (look.scroll) fail(name + ': окно не влезает в экран (прокрутка)');
+        look.small.filter(x => x[1] < minPx).forEach(x => fail(name + ': текст ' + x[0] + ' ' + x[1] + ' px (мин ' + minPx + ')'));
+        if (look.overflow.length) fail(name + ': название не влезает в плитку: ' + look.overflow.join(', '));
+        if (look.logos.bad.length) fail(name + ': плитки без логотипа и без названия (или пустой логотип): ' + look.logos.bad.join(', '));
+        if (!look.logos.loaded) report.warnings.push(name + ': ни один логотип не загрузился (TMDB?) — видны названия');
+        // граф пульта: для каждой плитки и «Готово» — куда ведёт каждая стрелка; от первой плитки достижимо всё
+        const ids = await page.evaluate(() => [...document.querySelectorAll('.bs-svp .selector')].map(e => e.getAttribute('data-svc') || 'done'));
+        const sel = id => id === 'done' ? '.bs-svp .bs-svp__done' : '.bs-svp [data-svc="' + id + '"]';
+        const graph = {};
+        for (const id of ids) {
+            graph[id] = [];
+            for (const k of ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp']) {
+                await page.evaluate(s => Lampa.Controller.collectionFocus(document.querySelector(s), document.querySelector('.bs-svp')), sel(id));
+                await key(k, 60);
+                const to = await page.evaluate(() => { const f = document.querySelector('.bs-svp .selector.focus'); return f ? f.getAttribute('data-svc') || 'done' : ''; });
+                if (to && to !== id) graph[id].push(to);
+            }
+        }
+        const seen = new Set([ids[0]]), q = [ids[0]];
+        while (q.length) { const c = q.shift(); (graph[c] || []).forEach(n => { if (!seen.has(n)) { seen.add(n); q.push(n); } }); }
+        const lost = ids.filter(id => !seen.has(id));
+        rep.reach = { total: ids.length, reached: seen.size, lost };
+        if (lost.length) fail(name + ': стрелками не дойти до: ' + lost.join(', '));
+        // рамка фокуса: плитка сервиса, плитка раздела, «Готово»
+        const ringOf = async id => {
+            await page.evaluate(s => Lampa.Controller.collectionFocus(document.querySelector(s), document.querySelector('.bs-svp')), sel(id));
+            await page.waitForTimeout(450);
+            return page.evaluate(s => {
+                const e = document.querySelector(s), cs = getComputedStyle(e), b = getComputedStyle(e, ':before'), r = e.getBoundingClientRect();
+                const sc = r.width / (e.offsetWidth || 1), lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+                const L = c => { const m = (String(c).match(/[\d.]+/g) || [0, 0, 0]).map(Number); return 0.2126 * lin(m[0]) + 0.7152 * lin(m[1]) + 0.0722 * lin(m[2]); };
+                const bg = L(getComputedStyle(document.querySelector('.bs-svp')).backgroundColor);
+                let w = 0, col = '';
+                if (e.classList.contains('bs-svp__done')) { const m = /rgb\(243, 245, 250\) 0px 0px 0px ([\d.]+)px/.exec(cs.boxShadow), m0 = /rgb\(11, 19, 38\) 0px 0px 0px ([\d.]+)px/.exec(cs.boxShadow); w = m && m0 ? (+m[1] - +m0[1]) * sc : 0; col = 'rgb(243,245,250)'; }
+                else if (+b.opacity > 0.9) { w = parseFloat(b.borderTopWidth) * sc; col = b.borderTopColor; }
+                const c = L(col || 'rgb(0,0,0)');
+                return { w: Math.round(w * 10) / 10, cr: Math.round((Math.max(c, bg) + 0.05) / (Math.min(c, bg) + 0.05) * 10) / 10, scale: Math.round(sc * 100) / 100,
+                    r: [r.left, r.top, r.right, r.bottom].map(Math.round) };
+            }, sel(id));
+        };
+        rep.ring = {};
+        for (const [id, tag] of [['netflix', 'focus-service'], ['sec_relise', 'focus-section'], ['done', 'focus-done']]) {
+            if (ids.indexOf(id) < 0) continue;
+            const m = rep.ring[id] = await ringOf(id);
+            await shot(tag);
+            if (m.w < ring - 0.05) fail(name + ': рамка фокуса «' + id + '» ' + m.w + ' px (мин ' + Math.round(ring * 10) / 10 + ')');
+            if (m.cr < 3) fail(name + ': рамка фокуса «' + id + '» к фону ' + m.cr + ' : 1 (мин 3)');
+            if (m.scale < 1.05) fail(name + ': «' + id + '» в фокусе не растёт (' + m.scale + ')');
+            if (m.r[0] < SL - 16 || m.r[2] > SR + 16 || m.r[3] > SB + 16) fail(name + ': «' + id + '» в фокусе далеко за безопасной зоной (' + m.r.join(',') + ')');
+        }
+        // «Готово» сохраняет: отметить Hulu (ОК), снять Okko — «Готово» (ОК)
+        const mine = () => page.evaluate(() => JSON.parse(localStorage.getItem('bs_svc_mine') || '[]').join());
+        const ok = async id => { await page.evaluate(s => Lampa.Controller.collectionFocus(document.querySelector(s), document.querySelector('.bs-svp')), sel(id)); await key('Enter', 250); };
+        await ok('hulu'); await ok('okko');
+        const cnt = await page.evaluate(() => document.querySelector('.bs-svp__cnt').textContent);
+        await ok('done');
+        await page.waitForTimeout(2500);
+        const saved = await mine(), closed = await page.evaluate(() => !document.querySelector('.bs-svp'));
+        rep.save = { saved, closed, cnt };
+        if (!closed || saved !== 'netflix,kinopoisk,tr,sec_tv,sec_relise,hulu') fail(name + ': «Готово» не сохранило (bs_svc_mine «' + saved + '», окно закрыто: ' + closed + ')');
+        // «Назад» — без изменений
+        if (await open()) {
+            await ok('disney');
+            await key('Backspace', 800);
+            const after = await mine(), gone = await page.evaluate(() => !document.querySelector('.bs-svp'));
+            rep.back = { after, gone };
+            if (!gone || after !== saved) fail(name + ': «Назад» изменил выбор или не закрыл окно (' + after + ')');
+        } else fail(name + ': окно не открылось второй раз');
+        // вкладка раздела на главной
+        await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-tab[data-tab="tab:sec_relise"]'), null, { timeout: 20000 }).catch(() => {});
+        const tabs = rep.tabs = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-tab')].map(e => e.getAttribute('data-tab')));
+        if (tabs.join() !== 'tab:all,tab:netflix,tab:kinopoisk,tab:tr,tab:hulu,tab:sec_tv,tab:sec_relise,tab:mine') fail(name + ': вкладки главной — ' + tabs.join(', ') + ' (ждали разделы после сервисов)');
+        const act = () => page.evaluate(() => { const a = Lampa.Activity.active() || {}; return { comp: a.component || '', n: Lampa.Activity.all().length, src: a.source || '' }; });
+        const a0 = await act();
+        await page.evaluate(() => { const a = document.querySelector('.activity--active'), t = a.querySelector('.bs-tab[data-tab="tab:sec_relise"]'); Lampa.Controller.toggle('content'); Lampa.Controller.collectionSet(a); Lampa.Controller.collectionFocus(t, a); });
+        await page.waitForTimeout(1800);                                   // дольше остановки фокуса (SVC_DWELL)
+        await shot('home-tab-section');
+        const a1 = await act();
+        if (a1.comp !== 'main' || a1.n !== a0.n) fail(name + ': фокус на вкладке «Релизы» открыл экран (' + a1.comp + ') — должен только ОК');
+        await key('Enter', 3000);
+        const a2 = rep.sectionOpen = await act();
+        if (a2.comp === 'main' || a2.n <= a0.n) fail(name + ': ОК на вкладке «Релизы» не открыл раздел (экран ' + a2.comp + ', экранов ' + a2.n + ')');
+        else if (a2.comp !== 'relise') report.warnings.push(name + ': ОК на «Релизы» открыл «' + a2.comp + '»');
+        await shot('section-open');
+        await key('Backspace', 2500);
+        const a3 = await act();
+        const focusedTab = await page.evaluate(() => { const e = document.querySelector('.activity--active .bs-tab.focus'); return e && e.getAttribute('data-tab') || ''; });
+        rep.sectionBack = { comp: a3.comp, focusedTab };
+        if (a3.comp !== 'main' || focusedTab !== 'tab:sec_relise') fail(name + ': «Назад» из раздела не вернул фокус на вкладку «Релизы» (' + a3.comp + ', ' + focusedTab + ')');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--svp-only')) {
+    for (const w of [1920, 1280]) { try { await streamSvp(w); } catch (e) { fail('«Стрим» «Мои сервисы» ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 // «Стрим», афиша главной: у фильма с логотипом-картинкой под логотипом есть и название текстом (владелец 2026-12-04:
 // «название как логотип — нужно ещё отдельно письменное название»). Текст виден, равен названию карточки, не мельче
 // 28 px при 1920 (19 px при 1280), не наезжает на логотип; высота блока названия та же, что без логотипа (ничего не прыгает). --hero-title-only
@@ -1354,17 +1510,25 @@ async function streamQa2422(width) {
         }
         await key('ArrowUp', 1000);
 
-        // №5: на вкладках «вправо» ×3 с паузой 450 мс — пока идёт смена вкладки; ни одно нажатие не теряется
+        // №5: на вкладках «вправо», ОК (смена вкладки пошла) и ещё «вправо» ×2 с паузой 450 мс — пока идёт смена; ни одно нажатие
+        // не теряется: фокус — на третьей вкладке, выбрана первая (2.4.25: экран меняет только ОК); ОК — смена на третью
         await key('ArrowUp', 900);
         let s = await tabsNow();
+        const onTab = k => page.waitForFunction(k => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="' + k + '"]') && a.querySelectorAll('.card').length > 3 && !document.getElementById('bs-tab-ghost'); }, k, { timeout: 30000 }).catch(() => {});
         if (await ctrl() !== 'bs_stream_tabs' || !s.focus) { fail(name + ': «вверх» с афиши — не на вкладки (' + await ctrl() + ')'); }
         else {
-            const i0 = s.keys.indexOf(s.focus.key), want = s.keys[i0 + 3];
-            for (let i = 0; i < 3; i++) await key('ArrowRight', 450);
-            await page.waitForFunction(k => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="' + k + '"]') && a.querySelectorAll('.card').length > 3 && !document.getElementById('bs-tab-ghost'); }, want, { timeout: 30000 }).catch(() => {});
+            const i0 = s.keys.indexOf(s.focus.key), first = s.keys[i0 + 1], want = s.keys[i0 + 3];
+            await key('ArrowRight', 100); await key('Enter', 450);
+            for (let i = 0; i < 2; i++) await key('ArrowRight', 450);
+            await onTab(first);
             await page.waitForTimeout(1500);
             s = rep.walk3 = await tabsNow();
-            if (!s.focus || s.focus.key !== want || s.on.indexOf(want) < 0) fail(name + ' №5: «вправо» ×3 по 450 мс — фокус на «' + (s.focus && s.focus.key) + '», выбрана «' + s.on.join(',') + '» (ждали «' + want + '»): нажатие потерялось');
+            if (!s.focus || s.focus.key !== want || s.on.indexOf(first) < 0) fail(name + ' №5: «вправо», ОК, «вправо» ×2 по 450 мс — фокус на «' + (s.focus && s.focus.key) + '», выбрана «' + s.on.join(',') + '» (ждали фокус «' + want + '», выбрана «' + first + '»): нажатие потерялось или экран сменился без ОК');
+            await key('Enter', 300);
+            await onTab(want);
+            await page.waitForTimeout(1500);
+            s = await tabsNow();
+            if (!s.focus || s.focus.key !== want || s.on.indexOf(want) < 0) fail(name + ' №5: ОК на «' + want + '» — фокус на «' + (s.focus && s.focus.key) + '», выбрана «' + s.on.join(',') + '»');
             const k1 = s.keys[s.keys.indexOf(want) + 1];
             await key('ArrowRight', 250);
             s = await tabsNow();
@@ -1381,6 +1545,7 @@ async function streamQa2422(width) {
             for (let i = 0; i < 16; i++) { await key('ArrowLeft', 200); const z = await tabsNow(); tabOk(z, 'шаг ' + (i + 1) + ' влево'); if (z.focus && z.focus.key === 'tab:all') break; }
             // на вкладку сервиса с «Сериалы · Фильмы» (Prime Video — правее середины строки) и дождаться её
             for (let i = 0; i < 16; i++) { const z = await tabsNow(); if (z.focus && z.focus.key === 'tab:amazon') break; await key('ArrowRight', 200); }
+            await key('Enter', 300);                                                // 2.4.25: экран меняет ОК
             await page.waitForFunction(() => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:amazon"]') && !!a.querySelector('.bs-sh__svc') && !document.getElementById('bs-tab-ghost'); }, null, { timeout: 30000 }).catch(() => {});
             await page.waitForTimeout(2500);
             s = rep.amazon = await tabsNow();
@@ -1521,7 +1686,9 @@ async function streamQa2423(width) {
         const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
         const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }, L = p => 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]);
         ok([...document.querySelectorAll(sel)].map(t => {
-            const r = t.getBoundingClientRect(), n = t.querySelector('.bs-svp__n').getBoundingClientRect(), d = g.getImageData(Math.round(n.left), Math.round(n.top), Math.max(1, Math.round(n.width)), Math.max(1, Math.round(n.height))).data;
+            // вариант A (2026-12-05): у сервиса — логотип (загрузился) или название; у подборки и раздела — название
+            const mk = (t.classList.contains('bs-svp__t--lg') && t.querySelector('img')) || t.querySelector('.bs-svp__n');
+            const r = t.getBoundingClientRect(), n = mk.getBoundingClientRect(), d = g.getImageData(Math.round(n.left), Math.round(n.top), Math.max(1, Math.round(n.width)), Math.max(1, Math.round(n.height))).data;
             let hi = 0; for (let i = 0; i < d.length; i += 4) hi = Math.max(hi, L([d[i], d[i + 1], d[i + 2]]));
             const bg = L([...g.getImageData(Math.round(r.left + 8), Math.round(r.top + r.height / 2), 1, 1).data]);
             return { svc: t.getAttribute('data-svc'), on: t.classList.contains('bs-svp__t--on'), bg: Math.round(bg * 1000) / 1000, cr: Math.round((Math.max(hi, bg) + 0.05) / (Math.min(hi, bg) + 0.05) * 100) / 100 };
@@ -1913,6 +2080,21 @@ async function streamTabs2424(width, o) {
     const fades = (s, why, l, r) => { if (s.fadeL !== l || s.fadeR !== r) fail(name + ': ' + why + ' — тени у краёв ленты: слева ' + s.fadeL + ', справа ' + s.fadeR + ' (нужно ' + l + ' / ' + r + ')'); };
     const ready = (tab, kind) => page.waitForFunction(([tab, kind]) => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:' + tab + '"]') && (!kind || !!a.querySelector('.bs-tab--on[data-tab="sub:' + kind + '"]')) &&
         !!a.querySelector('.bs-sh__btn--main') && a.querySelectorAll('.card').length > 3 && !document.getElementById('bs-tab-ghost') && !a.querySelector('.bs-sh__info--empty'); }, [tab, kind || ''], { timeout: 60000 }).then(() => true, () => false);
+    // 2.4.25 (владелец 2026-12-05): экран меняет только ОК. Фокус простоял 1,5 с на невыбранной вкладке / виде — выбранные те же,
+    // заготовки смены нет, вкладка в фокусе выглядит не так, как выбранная (заливка / цвет текста), выбранная видна
+    const stay = async (why, tab, kind) => {
+        await page.waitForTimeout(1500);
+        const z = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), f = a && a.querySelector('.bs-tab.focus'), on = a ? [...a.querySelectorAll('.bs-tab--on')] : [];
+            const st = e => { const c = getComputedStyle(e); return { bg: c.backgroundColor, c: c.color, o: +c.opacity }; };
+            const onRow = on.filter(e => e !== f && (!f || e.parentNode === f.parentNode))[0];
+            return { on: on.map(e => e.getAttribute('data-tab')), ghost: !!document.getElementById('bs-tab-ghost'), f: f ? Object.assign(st(f), { key: f.getAttribute('data-tab') }) : null, sel: onRow ? st(onRow) : null };
+        });
+        rep.stay = rep.stay || []; rep.stay.push(Object.assign({ why }, z));
+        if (z.ghost || z.on.indexOf('tab:' + tab) < 0 || (kind && z.on.indexOf('sub:' + kind) < 0)) return fail(name + ': ' + why + ' — фокус простоял 1,5 с, а экран сменился (выбраны ' + z.on.join(', ') + (z.ghost ? ', идёт смена' : '') + ')');
+        if (z.f && z.sel && (z.f.bg === z.sel.bg && z.f.c === z.sel.c)) fail(name + ': ' + why + ' — вкладка в фокусе и выбранная выглядят одинаково (' + z.f.bg + ' / ' + z.f.c + ')');
+        if (z.sel && (z.sel.o < 0.5 || /rgba\(0, 0, 0, 0\)|transparent/.test(z.sel.bg))) fail(name + ': ' + why + ' — выбранная вкладка без отметки, пока фокус на другой (' + z.sel.bg + ', opacity ' + z.sel.o + ')');
+    };
     try {
         await page.addInitScript(([list, tab, rail]) => { try {
             if (sessionStorage.getItem('bs_tabs2424')) return;
@@ -1953,7 +2135,8 @@ async function streamTabs2424(width, o) {
         await key('ArrowRight', 150);
         s = await lay();
         if (!s.focus || s.focus.key !== 'sub:movie') fail(name + ': «вправо» с последнего вида капсулы ушло со строки (' + (s.focus && s.focus.key) + ')');
-        await key('ArrowLeft', 150);                     // назад на «Сериалы» раньше остановки фокуса (400 мс): вид не меняется
+        await stay('фокус на «Фильмы» в капсуле', start, 'tv');      // 2.4.25: без ОК вид не меняется
+        await key('ArrowLeft', 150);
         s = await lay();
         if (!s.focus || s.focus.key !== 'sub:tv') fail(name + ': «влево» на капсуле — не на «Сериалы» (' + (s.focus && s.focus.key) + ')');
         // 2б) «Назад» с капсулы — туда же, куда «Назад» со строки вкладок (поведение «Назад» не меняли)
@@ -1969,11 +2152,13 @@ async function streamTabs2424(width, o) {
         for (let i = 0; i < 5; i++) { const c = await ctrl(), z = await lay(); if (c === 'bs_stream_tabs' && z.focus && /^tab:/.test(z.focus.key)) break; await key(c === 'bs_stream_top' ? 'ArrowDown' : 'ArrowUp', 700); }
         s = await lay();
         if (!s.focus || !/^tab:/.test(s.focus.key)) return fail(name + ': не вернулись на строку вкладок (' + await ctrl() + ') — дальше не проверено');
-        // 3) вправо до конца («＋ Мои сервисы»), быстро (вкладку не меняем: остановка фокуса — 400 мс); посередине — тени с двух сторон
-        let mid = null;
+        // 3) вправо до конца («＋ Мои сервисы»; вкладку без ОК не меняем); посередине — тени с двух сторон; на первой невыбранной
+        //    вкладке фокус стоит 1,5 с — экран тот же, выбранная отмечена (снимок 2a)
+        let mid = null, stayed = false;
         for (let i = 0; i < mine.length + 3; i++) {
             const a = await lay();
             if (a.focus && a.focus.key === 'tab:mine') break;
+            if (!stayed && a.focus && a.focus.key !== 'tab:' + start) { stayed = true; await stay('фокус на «' + a.focus.key + '»', start); await shot('2a-focus-other'); }
             check(a, 'шаг вправо ' + (i + 1), true);
             if (a.focus && a.focus.key === 'tab:' + mine[mine.length - 2]) mid = a;
             await key('ArrowRight', 300);
@@ -2012,9 +2197,11 @@ async function streamTabs2424(width, o) {
                 if (!s.focus || !/^tab:/.test(s.focus.key)) fail(name + ': «вниз» из меню сверху — не на строку вкладок (' + (s.focus && s.focus.key) + ')');
             }
         } else if (c5 !== 'bs_stream_tabs') fail(name + ': полоса слева: «вверх» со вкладок ушло на ' + c5);
-        // 6) смена вида в капсуле: «вниз» на капсулу, «вправо» на «Фильмы», остановка фокуса — главная «Фильмы», фокус на капсуле
+        // 6) смена вида в капсуле: «вниз» на капсулу, «вправо» на «Фильмы» (1,5 с — вид тот же), ОК — главная «Фильмы», фокус на капсуле
         for (let i = 0; i < 3; i++) { const z = await lay(); if (z.focus && /^sub:/.test(z.focus.key)) break; await key('ArrowDown', 600); }
         await key('ArrowRight', 300);
+        await stay('фокус на «Фильмы» (шаг 6)', start, 'tv');
+        await key('Enter', 300);
         if (!await ready(start, 'movie')) fail(name + ': «Фильмы» в капсуле — главная не перестроилась на фильмы');
         else {
             await page.waitForTimeout(1500);
@@ -2025,6 +2212,8 @@ async function streamTabs2424(width, o) {
         // 7) вкладка «Всё»: капсулы нет, афиша под вкладками; «вниз» — на афишу
         await key('ArrowUp', 600);
         for (let i = 0; i < mine.length + 3; i++) { const a = await lay(); if (a.focus && a.focus.key === 'tab:all') break; await key('ArrowLeft', 120); }
+        await stay('фокус на «Всё»', start, 'movie');
+        await key('Enter', 300);
         if (!await ready('all')) fail(name + ': вкладка «Всё» не открылась');
         await page.waitForTimeout(2000);
         if (await ctrl() === 'bs_stream_tabs') await key('ArrowDown', 900);
@@ -2889,13 +3078,17 @@ async function streamBudget(width) {
             if (!await onTab()) { await page.keyboard.press('Escape'); await page.waitForTimeout(1500); }
         };
         // профиль JS: время своего кода (bsstream.js) и всего JS на нажатие
-        const prof = async (rate, n) => {
+        // deep — вниз по рядам до конца главной (замер «плавно» 2.4.25: чем глубже, тем дольше своё на нажатие — поиск по всему
+        // экрану на каждом нажатии)
+        const deepSeries = async (n, gap) => { for (let i = 0; i < n; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(gap); } return n; };
+        const prof = async (rate, n, deep) => {
             await toStart();
             await cdp.send('Emulation.setCPUThrottlingRate', { rate });
             await cdp.send('Profiler.start');
-            const presses = await series(n, 450);
+            const presses = deep ? await deepSeries(n, 450) : await series(n, 450);
             await page.waitForTimeout(800);
             const { profile } = await cdp.send('Profiler.stop');
+            if (process.env.BUDGET_PROF) fs.writeFileSync(path.join(process.env.BUDGET_PROF, 'budget-' + width + '-x' + rate + (deep ? '-deep' : '') + '.cpuprofile'), JSON.stringify(profile));
             await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
             // по каждому сэмплу: файл верхней функции; наше — ближайшая JS-функция (минуя встроенные и jQuery) из bsstream.js
             // (код ядра Lampa, который мы вызываем, — не наше: у него свой скрипт, хоть и без адреса)
@@ -2921,6 +3114,7 @@ async function streamBudget(width) {
         B.x6 = await prof(6, 15);
         fly.on = false;
         B.x20 = await prof(20, 8);
+        B.deep6 = await prof(6, 15, true);
         // 30 нажатий подряд — потом DOM, картинки, куча
         await toStart();
         // анимации: самое большое число одновременно идущих (CSS-переходы) — в каждом кадре этой серии
@@ -2959,6 +3153,7 @@ async function streamBudget(width) {
         over('картинок в полёте одновременно', B.maxImg, BUDGET.img, true);
         over('запросов API в полёте одновременно', B.maxApi, BUDGET.api, true);
         over('мс своего JS (bsstream.js) на нажатие при CPU ×6', B.x6.ourMs, BUDGET.ourKeyMs6);
+        over('мс своего JS (bsstream.js) на нажатие «вниз» по рядам до конца главной при CPU ×6', B.deep6.ourMs, BUDGET.ourKeyMs6);
         over('мс всего JS на нажатие при CPU ×20', B.x20.allJsMs, BUDGET.keyMs20, true);
         over('МБ JS-кучи после 30 нажатий', B.heapMb, BUDGET.heapMb);
     } finally {
@@ -4660,7 +4855,7 @@ async function streamTabSwap(width, lite) {
             const u = route.request().url(), b = /swb/.test(u), k = (b ? 'b' : 'p') + ([...u].reduce((a, c) => a + c.charCodeAt(0), 0) % 6);
             if (b) net.img.push(u);
             if (!pngs[k]) pngs[k] = tkPng(b ? 1280 : 100, b ? 720 : 150, [[120, 40, 50], [40, 80, 120], [90, 110, 60], [130, 90, 40], [70, 50, 110], [40, 110, 100]][+k.slice(1)]);
-            await new Promise(r => setTimeout(r, b ? TS_IMG_MS : 60));
+            await new Promise(r => setTimeout(r, b ? net.imgMs || TS_IMG_MS : 60));
             return route.fulfill({ status: 200, contentType: 'image/png', headers: cors, body: pngs[k] }).catch(() => {});
         });
         page.on('requestfailed', r => { if (/swb/.test(r.url())) net.imgAborted++; });
@@ -4677,6 +4872,20 @@ async function streamTabSwap(width, lite) {
             const ts = window.__ts = { f: [], on: false, ev: [], lt: [], maxGhost: 0, keys: [] };
             const kl = e => ts.keys.push({ n: e.type, k: e.key, at: Math.round(e.timeStamp), ctrl: (() => { try { return (Lampa.Controller.enabled() || {}).name; } catch (x) { return ''; } })() });
             window.addEventListener('keydown', kl, true); window.addEventListener('keyup', kl, true);
+            // размеры строки вкладок (offsetLeft / offsetWidth / clientWidth у .bs-tabs*), прочитанные прямо в нажатии пульта, —
+            // пересчёт раскладки всей главной в нажатии (замер 2.4.25: первая стрелка по вкладкам 128–221 мс при ×6)
+            ts.lay = []; let inKey = '';
+            // конец нажатия: следующая задача или ближайший кадр — что раньше (ядро ловит нажатие и после нас, на всплытии)
+            const kOn = e => { inKey = e.key; const off = () => { inKey = ''; }; setTimeout(off, 0); requestAnimationFrame(off); };
+            window.addEventListener('keydown', kOn, true); window.addEventListener('keyup', kOn, true);
+            ['offsetLeft', 'offsetWidth', 'clientWidth'].forEach(p => {
+                const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, p), proto = own ? HTMLElement.prototype : Element.prototype, pr = own || Object.getOwnPropertyDescriptor(Element.prototype, p);
+                if (!pr || !pr.get) return;
+                Object.defineProperty(proto, p, { configurable: true, enumerable: pr.enumerable, get() {
+                    if (inKey && /(^| )bs-tab/.test(typeof this.className === 'string' ? this.className : '') && !(this.closest && this.closest('#bs-tab-ghost'))) ts.lay.push(inKey + ' ' + p + ' ' + this.className.split(' ')[0]);
+                    return pr.get.call(this);
+                } });
+            });
             try { new PerformanceObserver(l => l.getEntries().forEach(e => { if (/^key/.test(e.name)) ts.ev.push({ n: e.name, ms: Math.round((e.processingEnd - e.processingStart) * 10) / 10, at: Math.round(e.startTime) }); })).observe({ type: 'event', durationThreshold: 16 }); } catch (e) { ts.noEv = true; }
             try { new PerformanceObserver(l => { if (ts.on) l.getEntries().forEach(e => ts.lt.push(Math.round(e.duration))); }).observe({ entryTypes: ['longtask'] }); } catch (e) {}
             const op = e => { const cs = getComputedStyle(e); return cs.display === 'none' || cs.visibility === 'hidden' ? 0 : parseFloat(cs.opacity); };
@@ -4700,7 +4909,7 @@ async function streamTabSwap(width, lite) {
                         gImg: gOld.length ? Math.max(...gOld.map(op)) : 0, gNew: gNew ? url(gNew) : '', gNewOp: gNew ? op(gNew) : 0, gNewEnd: gNew ? animEnd(gNew) : null,
                         gTitle: gName && op(gName) > 0.05 ? (gName.textContent || '').trim() : '', gCards: !!g && !!g.querySelector('.card__img[src], .card .card__title'),
                         two: a && (g ? (ts.tw = 6) : ts.tw-- > 0) ? { gn: g ? box(g.querySelector('.bs-sh__name')) : null, n: box(a.querySelector('.bs-sh__name')), gt: g ? box(g.querySelector('.bs-tab')) : null, t: box(a.querySelector('.bs-tab')) } : null,
-                        hero: top ? url(top) : '', hOp: top && url(top) ? eff(top) : 0, title: a ? ((a.querySelector('.bs-sh__name') || {}).textContent || '') : '', cards: a ? a.querySelectorAll('.bs-sh .card').length : 0 });
+                        hero: top ? url(top) : '', hOp: top && url(top) ? eff(top) : 0, hCov: a ? 1 - [...a.querySelectorAll('.bs-sh__ground .bs-sh__img')].filter(url).reduce((q, l) => q * (1 - eff(l)), 1) : 0, title: a ? ((a.querySelector('.bs-sh__name') || {}).textContent || '') : '', cards: a ? a.querySelectorAll('.bs-sh .card').length : 0 });
                 }
                 requestAnimationFrame(loop);
             };
@@ -4734,7 +4943,8 @@ async function streamTabSwap(width, lite) {
             const heroMs = comp && (rafMs === null || comp.gNewEnd - t0 < rafMs) ? comp.gNewEnd - t0 : rafMs;
             const first = fr.find(f => (f.ghosts && mine(f.gNew) && f.gNewOp > 0.05) || (f.tab === id && mine(f.hero) && f.hOp > 0.05 && (!f.ghosts || f.gOp < 0.95)));
             // «видно афишу»: в заготовке — прежний или новый кадр (их доля), под ней — афиша главной
-            const cover = fr.map(f => f.ghosts ? f.gOp * Math.max(f.gImg, f.gNewOp) + (1 - f.gOp) * f.hOp : f.hOp);
+            // у главной — все слои кадра вместе (новый проявляется поверх прежнего или поверх кадра, оставленного заготовкой)
+            const cover = fr.map(f => f.ghosts ? f.gOp * Math.max(f.gImg, f.gNewOp) + (1 - f.gOp) * f.hCov : f.hCov);
             const upTo = full ? fr.indexOf(full) : fr.length - 1, covMin = fr.length ? Math.min(...cover.slice(0, upTo + 1)) : 0;
             let oldMs = 0, darkMs = 0, frozenMs = 0, maxGap = 0;
             for (let i = 1; i <= upTo; i++) {
@@ -4791,7 +5001,11 @@ async function streamTabSwap(width, lite) {
 
         await shot('0-all');
         // 1) холодная: «Всё» → Netflix (ничего не загружено заранее)
-        await swap('холодная: Всё → Netflix (ОК)', 'netflix', okTab('tab:netflix'));
+        // кадр афиши новой вкладки из сети дольше, чем держится заготовка (TAB_GHOST_ART 1,5 с): после её снятия до прихода
+        // кадра на экране не должно быть чёрного (замер 2.4.25 при 1280: «Prime Video → Всё» — 1,9 с чёрного)
+        net.imgMs = 2600;
+        await swap('холодная: Всё → Netflix (ОК), кадр из сети 2,6 с', 'netflix', okTab('tab:netflix'));
+        net.imgMs = 0;
         await page.waitForTimeout(1200); await shot('1-netflix');
         // 2) фокус на Prime Video, 250 мс, ОК (загрузка заранее успевает начаться)
         if (!await toTabs()) fail(name + ': не попали на вкладки с афиши Netflix (' + await ctrl() + ')');
@@ -4812,9 +5026,13 @@ async function streamTabSwap(width, lite) {
             return;
         }
         await page.waitForTimeout(1000);
-        // 4) остановка фокуса без ОК: Netflix → Prime Video
-        await toTabs();
-        await swap('остановка фокуса: Netflix → Prime Video', 'amazon', async () => { const t0 = await page.evaluate(() => performance.now()); await page.keyboard.press('ArrowRight'); return t0; });
+        // 4) 2.4.25 (владелец 2026-12-05): фокус простоял на Prime Video 1,5 с — экран не сменился (только загрузка заранее); ОК — смена
+        await toTabs(); await stepTo('tab:amazon');
+        await page.waitForTimeout(1500);
+        const kept = await page.evaluate(() => { const a = document.querySelector('.activity--active'); return { on: !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:netflix"]'), ghost: !!document.getElementById('bs-tab-ghost') }; });
+        R.dwell = kept;
+        if (!kept.on || kept.ghost) fail(name + ': фокус простоял на Prime Video 1,5 с — экран сменился без ОК');
+        await swap('фокус 1,5 с → ОК: Netflix → Prime Video', 'amazon', keyOk());
         await page.waitForTimeout(1000);
         // 5) кадры смены (снимки через ~60 мс) — Prime Video → Netflix
         if (SHOTS) {
@@ -4882,6 +5100,9 @@ async function streamTabSwap(width, lite) {
         const in6 = e => ev.x6.some(p => e.at >= p[0] && e.at <= p[1]), e6 = ev.ev.filter(in6), okEv = e6.filter(e => e.k === 'Enter'), arEv = e6.filter(e => /^Arrow/.test(e.k) && e.ctrl === 'bs_stream_tabs');
         R.okKeyMaxMs = okEv.length ? Math.max(...okEv.map(e => e.ms)) : 0; R.okKeys = okEv.map(e => e.n + ' ' + e.ms);
         R.arrowKeyMaxMs = arEv.length ? Math.max(...arEv.map(e => e.ms)) : 0; R.arrowKeys = arEv.map(e => e.n + ' ' + e.ms); R.keyTimingOff = ev.no;
+        const lay = await page.evaluate(() => __ts.lay.slice());
+        R.layoutInKey = lay.length;
+        if (lay.length) fail(name + ': размеры строки вкладок читаются прямо в нажатии пульта ' + lay.length + ' раз (пересчёт раскладки главной в нажатии; ' + [...new Set(lay)].slice(0, 4).join(', ') + ')');
         R.net = { api: net.api.length, heroImgs: net.img.length, imgAborted: net.imgAborted };
         R.store = await page.evaluate(() => { const v = localStorage.getItem('bs_svc_rows'); return v ? v.length : 0; });
         // пределы

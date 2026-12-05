@@ -84,11 +84,42 @@ var BSFix = (function () {
         if (json.url) return 'ссылка есть: ' + String(json.url).slice(0, 60);
         try { return 'без ссылки: ' + JSON.stringify(json).slice(0, 140); } catch (e) { return 'без ссылки'; }
     }
+    /* ---------- реклама ядра перед фильмом (преролл) — убрана, решение владельца 2026-12-05 ----------
+     * Ядро (Preroll.show в app.js, 3.4.9 и 3.5.0 одинаково) перед фильмом показывает заставку «Реклама»: 3,8 с жёстких
+     * таймеров + загрузка ролика, потом кино (замер: Player.play → 'start' 5,3 с вместо 0,01 с). Рекламу оно берёт из
+     * двух мест, оба закрываем — тогда ядро само сразу зовёт запуск кино (ни таймеров, ни рекламного SDK, ни сети):
+     *  1) свой список — XHR «…/vast?preroll» при запуске и раз в час. Запрос в сеть не пускаем и сразу отвечаем ошибкой:
+     *     ядро перебирает зеркала (их несколько, без сети — мгновенно) и остаётся с пустым списком. Перехват стоит с
+     *     загрузки этого файла — раньше старта ядра. Аккаунт, премиум и настройки человека не трогаем;
+     *  2) реклама от плагина источника — поля vast_* в данных плеера (Z01, Skaz, Online Mod): убираем их в noAds()
+     *     перед Player.play / Player.iptv и у серии из плейлиста плеера.
+     * Баннеры («…/vast?banner») — другое, их не трогаем. */
+    var AD_LIST = /\/vast\?preroll\b/i, AD_KEYS = ['vast_url', 'vast_msg', 'vast_region', 'vast_platform', 'vast_screen'];
+    var AD_BURST = 20, AD_BURST_MS = 60000, AD_SLOW_MS = 30000, adSeen = [];
+    /** Запрос списка рекламы: вместо сети — «ошибка». Ядро, которое на ошибку повторяет без конца, притормаживаем. */
+    function adRefuse(x) {
+        var now = Date.now();
+        while (adSeen.length && now - adSeen[0] > AD_BURST_MS) adSeen.shift();
+        adSeen.push(now);
+        setTimeout(function () { try { if (typeof x.onerror === 'function') x.onerror(); } catch (e) {} }, adSeen.length > AD_BURST ? AD_SLOW_MS : 0);
+    }
+    /** Данные плеера без рекламы плагина. Остальное в объекте не трогаем. */
+    function noAds(d) {
+        if (!d || typeof d !== 'object') return d;
+        for (var i = 0; i < AD_KEYS.length; i++) if (AD_KEYS[i] in d) try { delete d[AD_KEYS[i]]; } catch (e) {}
+        return d;
+    }
+
     (function hookXhr() {
         var XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function (m, u) { this.__bsd = /skaz\.tv\/(lite|lifeevents|rch)\b/i.test(String(u)) ? String(u) : ''; return XO.apply(this, arguments); };
+        XMLHttpRequest.prototype.open = function (m, u) {
+            this.__bsd = /skaz\.tv\/(lite|lifeevents|rch)\b/i.test(String(u)) ? String(u) : '';
+            this.__bsad = AD_LIST.test(String(u));
+            return XO.apply(this, arguments);
+        };
         XMLHttpRequest.prototype.send = function () {
             var x = this, u = x.__bsd, t = Date.now();
+            if (x.__bsad) return adRefuse(x);
             if (u) {
                 var short = shortUrl(u), key = short.replace(/\?.*$/, '');
                 var done = function (kind) {
@@ -227,13 +258,16 @@ var BSFix = (function () {
             var self = this;
             // запоздалый запуск после «Назад» на заставке «Смотреть» (bssources.js) — не включаем
             try { if (window.BSSources && BSSources.stalePlay && BSSources.stalePlay()) { log('play', 'запоздалый запуск после отмены — пропущен'); stopLoading(); return; } } catch (e) {}
+            noAds(args[0]);
             return affordable(args[0], function () { return play.apply(self, args); });
         }, 'play');
+        // ТВ-каналы: ядро показывает рекламу, только если плагин дал vast_url
+        wrapFn(Lampa.Player, 'iptv', '__bsAd', function (iptv, args) { noAds(args[0]); return iptv.apply(this, args); });
         // Плейлист: адрес серии бывает строкой (запуск сразу) или функцией, которая добудет его и вызовет колбэк.
         wrapFn(Lampa.PlayerPlaylist && Lampa.PlayerPlaylist.listener, 'send', '__bs', function (send, args) {
                 var self = this, type = args[0], e = args[1];
                 if (type !== 'select' || !e || !e.item) return send.apply(self, args);
-                var item = e.item, getUrl = item.url;
+                var item = noAds(e.item), getUrl = item.url;
                 try { nextInList(item); } catch (x) { log('next', x.message); }
                 if (typeof getUrl === 'function' && !getUrl.__bs) {
                     item.url = function (cb) {
@@ -251,6 +285,11 @@ var BSFix = (function () {
      * найдено», и дальше сам не ищет. Пусто — сами пробуем следующий балансер (сначала те, что чаще находят), пусто во
      * всех — следующий источник (поиск по всем источникам, bssources.js). Недоступный в этой сборке балансер бросает
      * ошибку сразу — пропускаем. Автосмена выключена (bs_auto_source) — не трогаем. */
+    var BAL_WAIT = 1200, BAL_WAIT_VEIL = 300;
+    /** Идёт поиск «Смотреть» под заставкой (bssources.js) и на экране — источник: человек экран плагина не видит. */
+    function underVeil() {
+        try { return !!(window.BSSources && typeof window.BSSources.here === 'function' && window.BSSources.here()); } catch (e) { return false; }
+    }
     var BAL_ORDER = ['collaps', 'filmix', 'kodik', 'cdnvideohub', 'lumex', 'lumex2', 'rezka2', 'kinobase', 'cdnmovies', 'zetflix', 'fancdn',
         'fancdn2', 'fanserials', 'videoseed', 'vibix', 'redheadsound', 'alloha', 'kinopub', 'animelib', 'anilibria', 'anilibria2'];
     function patchBalancers(c) {
@@ -273,12 +312,16 @@ var BSFix = (function () {
             gaveUp = true;
             try { if (window.BSSources && window.BSSources.giveUp) window.BSSources.giveUp(Lampa.Activity.active().component, 'empty'); } catch (e) {}
         };
+        // emptyForQuery плагина сам зовёт empty — обе обёртки ставили по таймеру, и следующий балансер тут же сменялся
+        // ещё одним (каждый второй пропускался без проверки): в счёт идёт только последняя просьба (seq)
+        var seq = 0;
         ['empty', 'emptyForQuery'].forEach(function (m) {
             var orig = c[m];
             if (typeof orig !== 'function') return;
             c[m] = function () {
-                var r = orig.apply(this, arguments), self = this;
-                setTimeout(function () { nextBal(self); }, 1200);
+                var r = orig.apply(this, arguments), self = this, mine = ++seq;
+                // под заставкой «Подбираю…» подсказку о смене балансера никто не читает — не стоим (BAL_WAIT_VEIL)
+                setTimeout(function () { if (mine === seq) nextBal(self); }, underVeil() ? BAL_WAIT_VEIL : BAL_WAIT);
                 return r;
             };
         });
@@ -327,14 +370,51 @@ var BSFix = (function () {
         /* Поиск по всем источникам (bssources.js): экран сдался — нет доступа (Skaz без CUB), нет фильма, балансеры не
          * отвечают — после паузы просим следующий источник. Пауза — чтобы плагин успел сам перейти на свой следующий
          * балансер: любой новый шаг плагина (отрисовка, новая ошибка) отменяет нашу просьбу. */
-        var surrender = function (self, why, delay) {
+        var surrender = function (self, why, delay, full) {
             var stamp = self.__bsStep = (self.__bsStep || 0) + 1;
             setTimeout(function () {
                 if (self.__bsStep !== stamp || !onScreen(self) || playerOpen() || self.__bsItems > 0) return;
+                // короткий срок (QUICK_MS) брали, потому что отсчёта не было, — а плагин показал его чуть позже: источники
+                // у него ещё есть. Обычный путь: остаток обычного срока, под заставкой отсчёт не ждём (ревью 2.4.25)
+                if (full && (countdown(self) || classicCountdown(self))) {
+                    surrender(self, why, full - delay);
+                    if (underVeil()) skipCountdown(self);
+                    return;
+                }
                 var comp = '';
                 try { comp = Lampa.Activity.active().component; } catch (e) {}
                 try { if (window.BSSources && BSSources.giveUp) BSSources.giveUp(comp, why); } catch (e) { log('поиск', e.message); }
             }, delay);
+        };
+        /* Под заставкой «Подбираю, где посмотреть» (замер 2026-12-05: первый источник Z01 не ответил — список на 6,7 с
+         * вместо 0,7 с). Источник плагина не ответил — Skaz и Z01 (новый вид) показывают отсчёт «через 6 с — следующий
+         * источник» и только потом переключаются; человек отсчёта не видит и отменить его не может, а ждёт все 6 с на
+         * каждый такой источник. Делаем то же, что сделает таймер плагина (switchSource на его же nextSource), сразу:
+         * switchSource сам гасит этот таймер (uiLoading → clearInterval). Отсчёта нет вовсе (ни нового, ни
+         * классического .timeout) — источники плагина кончились, сам он дальше не пойдёт: следующий плагин через
+         * QUICK_MS, а не через 16 с. Без заставки и в классическом виде плагина — всё как раньше. */
+        var QUICK_MS = 2500, SKIP_MS = 300;
+        // ищем в разметке самого экрана плагина (render), а не «активного» экрана: источник может отказать раньше, чем
+        // Lampa сделает экран активным
+        var shown = function (self, sel) {
+            try { if (typeof self.render === 'function' && $(self.render()).find(sel).length > 0) return true; } catch (e) {}
+            try { return $('.activity--active').find(sel).length > 0; } catch (e) { return false; }
+        };
+        var countdown = function (self) { return shown(self, '.mo-info__timer, .skaz-note__timer'); };
+        var classicCountdown = function (self) { return shown(self, '.online-empty .timeout'); };
+        var skipCountdown = function (self) {
+            if (typeof self.nextSource !== 'function' || typeof self.switchSource !== 'function' || !countdown(self)) return false;
+            var stamp = self.__bsStep;
+            setTimeout(function () {
+                // новый шаг плагина, ушли с экрана, заставку сняли, видео пошло или отсчёт уже кончился — не вмешиваемся
+                if (self.__bsStep !== stamp || !onScreen(self) || playerOpen() || !underVeil() || !countdown(self)) return;
+                var next = '';
+                try { next = self.nextSource(); } catch (e) {}
+                if (!next) return;
+                linkAdd('под заставкой: отсчёт плагина не ждём — сразу «' + next + '»');
+                try { self.switchSource(next); } catch (e) { log('следующий источник', e.message); }
+            }, SKIP_MS);
+            return true;
         };
         ['noConnectToServer', 'doesNotAnswer', 'empty'].forEach(function (m) {
             if (typeof c[m] !== 'function') return;
@@ -345,7 +425,11 @@ var BSFix = (function () {
                 // «нет доступа» наверняка — только accsdb/blocked; noConnectToServer бывает и просто сбоем связи
                 // (noconnect: как «нет доступа» в поиске, но 7 дней не помним)
                 var hard = !!(er && (er.accsdb || er.blocked)), denied = hard || m === 'noConnectToServer';
-                surrender(this, hard ? 'denied' : denied ? 'noconnect' : m === 'empty' ? 'empty' : 'noanswer', denied ? 2500 : m === 'empty' ? 9000 : 16000);
+                var wait = denied ? 2500 : m === 'empty' ? 9000 : 16000, veiled = m === 'doesNotAnswer' && !denied && underVeil();
+                var full = 0;
+                if (veiled && onScreen(this) && !countdown(this) && !classicCountdown(this)) { full = wait; wait = QUICK_MS; }
+                surrender(this, hard ? 'denied' : denied ? 'noconnect' : m === 'empty' ? 'empty' : 'noanswer', wait, full);
+                if (veiled) skipCountdown(this);
                 return r;
             };
         });
