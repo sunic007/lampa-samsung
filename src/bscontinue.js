@@ -294,12 +294,28 @@ var BSContinue = (function () {
     }
 
     /** Номер серии, которую включить: из памяти плагина (там источник/озвучка/сезон), +1, если мы видели её досмотренной. */
-    function targetEpisode(card, r) {
-        var w = null;
+    /* Память плагинов «что смотрели последним» (online_watched_last) у каждого плагина своя (bssources.js: общие ключи,
+     * снимки bs_src_snap_<кто>); на карточке действуют ключи Skaz. Смотрели через Z01 — его запись лежит в снимке:
+     * читаем память того источника, где смотрели (src), иначе «Продолжить» брало чужую серию или не знало сезона
+     * (проверка 2026-12-05; так было и в 2.4.24). Источник не известен — действующая память, потом снимки. */
+    function watchedMaps(src) {
+        var S = window.BSSources, own = null, out = [];
+        try { if (src && S && typeof S.sharedOf === 'function') own = S.sharedOf(src, 'online_watched_last'); } catch (e) {}
+        if (typeof own === 'string' && own) { try { own = JSON.parse(own); } catch (e) { own = null; } }
+        if (own && typeof own === 'object') return [own];
+        try { if (!src && S && typeof S.sharedAll === 'function') out = S.sharedAll('online_watched_last'); } catch (e) { out = []; }
+        if (!out.length) { try { out = [Lampa.Storage.cache('online_watched_last', 5000, {}) || {}]; } catch (e) { out = []; } }
+        return out.map(function (m) { if (typeof m === 'string' && m) { try { return JSON.parse(m); } catch (e) { return null; } } return m; }).filter(function (m) { return m && typeof m === 'object'; });
+    }
+    function watchedLast(card, src) {
         try {
-            var id = Lampa.Utils.hash(card.number_of_seasons || card.original_name ? card.original_name : card.original_title);
-            w = (Lampa.Storage.cache('online_watched_last', 5000, {}) || {})[id] || null;
+            var id = Lampa.Utils.hash(card.number_of_seasons || card.original_name ? card.original_name : card.original_title), maps = watchedMaps(src);
+            for (var i = 0; i < maps.length; i++) if (maps[i][id]) return maps[i][id];
         } catch (e) {}
+        return null;
+    }
+    function targetEpisode(card, r) {
+        var w = watchedLast(card, r && r.src);
         var s = w && parseInt(w.season, 10) || (r && r.s) || 0, ep = w && parseInt(w.episode, 10) || (r && r.e) || 0;
         // у нас серия не досмотрена, а в Lampa (в т. ч. с другого устройства через CUB) — досмотрена и свежее: следующая
         if (r && !r.done && r.s === s && r.e === ep) {
@@ -321,14 +337,31 @@ var BSContinue = (function () {
         // номер серии — только когда плагин помнит сезон (иначе включилась бы серия из другого сезона)
         pending = { id: card.id, tv: tv, episode: t && t.known ? t.episode : 0, until: Date.now() + 60000 };
         var tries = 0;
+        var say = function () { quiet(tv && pending && pending.episode ? 'Продолжаю: сезон ' + t.season + ', серия ' + t.episode : 'Продолжаю с места', 3000); };
         (function press() {
+            /* Источник — тот, где смотрели (r.src), нет его — по порядку поиска «Смотреть» (правило 22), под заставкой
+             * (bssources.js playOn). Раньше жали первую кнопку .lampac--button — это Skaz, даже если смотрели через
+             * Z01 или Skaz без подписки (проверка 2026-12-05). playOn нет (старый bssources) — как было. */
+            var S = window.BSSources, can = !!(S && typeof S.playOn === 'function' && e.body), ok = false;
+            // кнопка источника, где смотрели, появляется на карточке не сразу (плагин грузится) — ждём её до 2 с
+            try {
+                if (can && r && r.src && tries < 8 && typeof S.sourcesInfo === 'function') {
+                    var btns = [], there = false;
+                    e.body.find('.buttons--container > .full-start__button').each(function () { btns.push($(this)); });
+                    S.sourcesInfo(btns).forEach(function (x) { if (x.key === r.src && x.loaded) there = true; });
+                    if (!there) { tries++; return setTimeout(press, 250); }
+                }
+            } catch (x) { log('продолжить', x.message); }
+            try { ok = can && !!S.playOn(e.body, card, (r && r.src) || ''); } catch (x) { log('продолжить', x.message); }
+            if (ok) return say();
+            if (can && ++tries < 12) return setTimeout(press, 250);   // кнопки источников ещё не появились на карточке
             var btn = e.body && e.body.find('.lampac--button').first();
             if (!btn || !btn.length) {
                 if (++tries < 12) return setTimeout(press, 250);
                 pending = null;
-                return quiet('Источники Skaz не загрузились — выберите вручную');
+                return quiet('Источники не загрузились — выберите вручную');
             }
-            quiet(tv && pending && pending.episode ? 'Продолжаю: сезон ' + t.season + ', серия ' + t.episode : 'Продолжаю с места', 3000);
+            say();
             btn.trigger('hover:enter');
         })();
     }
@@ -417,8 +450,12 @@ var BSContinue = (function () {
     /** Насколько вариант — русская озвучка: дубляж 3, многоголосый/профессиональный 2, прочая русская 1,
      *  не русская (украинская, оригинал, субтитры, казахская, узбекская, турецкая…) −1. */
     var NOT_RU = /укр|ukr|україн|оригинал|original|англ|\beng\b|english|субтит|\bsub|казах|qaz|узбек|uzb|o'zbek|турец|türk|\btr\b|грузин|армян|белорус/i;
-    function ruScore(it) {
+    var NOT_RU_BUT_ORIG = /укр|ukr|україн|англ|\beng\b|english|субтит|\bsub|казах|qaz|узбек|uzb|o'zbek|турец|türk|грузин|армян|белорус/i;
+    /** ruOrig — фильм снят на русском (original_language 'ru'): «Оригинал» у него и есть русская дорожка (проверка
+     *  2026-12-05: русские фильмы сами не включались — «Русской озвучки нет»). */
+    function ruScore(it, ruOrig) {
         var t = [it.translate, it.voice_name, it.title, it.text, it.details, it.info].filter(function (x) { return typeof x === 'string'; }).join(' ');
+        if (ruOrig && /оригинал|original/i.test(t) && !NOT_RU_BUT_ORIG.test(t)) return 2;
         if (NOT_RU.test(t)) return -1;
         if (/дубл|dub/i.test(t)) return 3;
         if (/многоголос|профессион|mvo/i.test(t)) return 2;
@@ -438,9 +475,9 @@ var BSContinue = (function () {
         catch (e) { return false; }
     }
 
-    function pickRu(list) {
+    function pickRu(list, ruOrig) {
         var best = null, bs = 0;
-        for (var i = 0; i < list.length; i++) { var sc = ruScore(list[i]); if (sc > bs) { bs = sc; best = list[i]; } }
+        for (var i = 0; i < list.length; i++) { var sc = ruScore(list[i], ruOrig); if (sc > bs) { bs = sc; best = list[i]; } }
         return best;
     }
 
@@ -476,9 +513,10 @@ var BSContinue = (function () {
         var playable = flat(all.filter(function (it) { return it.method !== 'link'; }));
         var hit = null, enter = function (it) { enterSoon(params, it, comp); };
         if (pending.ru) {
-            hit = pickRu(playable);
+            var ruOrig = card.original_language === 'ru';
+            hit = pickRu(playable, ruOrig);
             if (!hit && !playable.length && pending.depth < 2) {      // озвучки — папками: в русскую
-                var folder = pickRu(all.filter(function (it) { return it.method === 'link' && !it.similar; }));
+                var folder = pickRu(all.filter(function (it) { return it.method === 'link' && !it.similar; }), ruOrig);
                 if (folder) { pending.depth++; pending.until = Date.now() + 60000; return enter(folder); }
             }
             pending = null;
@@ -781,8 +819,7 @@ var BSContinue = (function () {
     function lampaLast(card) {
         var tl = null, s = 0, e = 0, left = LP_MAX, i;
         try {
-            var id = Lampa.Utils.hash(card.number_of_seasons || card.original_name ? card.original_name : card.original_title);
-            var w = (Lampa.Storage.cache('online_watched_last', 5000, {}) || {})[id] || null;
+            var w = watchedLast(card, '');                           // у любого плагина: смотрели не обязательно через Skaz
             s = w ? parseInt(w.season, 10) || 0 : 0; e = w ? parseInt(w.episode, 10) || 0 : 0;
         } catch (x) { s = e = 0; }
         if (s > 0 && e > 0) { tl = lampaView(card, s, e); left--; if (tl && tl.percent > 0) return { s: s, e: e, tl: tl }; }
@@ -823,6 +860,6 @@ var BSContinue = (function () {
         return (r.s | 0) === (s | 0) && (r.e | 0) === (e | 0) ? r : null;
     }
 
-    return { start: start, onDraw: onDraw, plan: plan, _nextEp: nextEp, _playMeta: playMeta, homeRows: homeRows, _homeContinue: homeContinue, _homeNews: homeNews, _ruScore: ruScore, _pickRu: pickRu, resume: resume, last: last, _record: record, _load: load, _label: label, _newer: newer, hubItems: hubItems, _targetEpisode: targetEpisode, _autoResume: autoResume, _sourceScreen: lampacScreen,
+    return { start: start, onDraw: onDraw, plan: plan, _nextEp: nextEp, _playMeta: playMeta, homeRows: homeRows, _homeContinue: homeContinue, _homeNews: homeNews, _ruScore: ruScore, _targetEpisode: targetEpisode, _handleFull: handleFull, _want: function (w) { want = w; }, _pickRu: pickRu, resume: resume, last: last, _record: record, _load: load, _label: label, _newer: newer, hubItems: hubItems, _targetEpisode: targetEpisode, _autoResume: autoResume, _sourceScreen: lampacScreen,
         _pickLater: pickLater, _mergeTimeline: mergeTimeline, _lampaKey: lampaKey, _lampaView: lampaView, _lampaSave: lampaSave, _onStart: onStart, _onTime: onTime, _onStop: onStop };
 })();

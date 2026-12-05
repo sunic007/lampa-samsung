@@ -894,15 +894,16 @@ var BSFix = (function () {
         if (!w) return null;
         var eps = episodeItems(items);
         if (!eps.length) return null;                            // папки сезонов и озвучек — серий ещё нет
-        var shown = parseInt(eps[0].season, 10) || 0, hasSeason = !shown || shown === w.s, last = 0;
+        var shown = parseInt(eps[0].season, 10) || 0, hasSeason = !shown || shown === w.s, last = 0, lastItem = null;
         for (var i = 0; i < eps.length; i++) {
             var n = parseInt(eps[i].episode, 10);
             if (hasSeason && n === w.e) return null;               // та самая серия — плагин включит её сам
-            if (n > last) last = n;
+            if (n > last) { last = n; lastItem = eps[i]; }
         }
         try { delete w.obj.lampac_continue_episode; } catch (e) { w.obj.lampac_continue_episode = 0; }
         log('серия', 'S' + w.s + ' E' + w.e + ' — в списке ' + (hasSeason ? 'серии до ' + last : 'сезон ' + shown));
-        return { s: w.s, e: w.e, hasSeason: hasSeason, shown: shown, last: last, obj: w.obj };
+        return { s: w.s, e: w.e, hasSeason: hasSeason, shown: shown, last: last, obj: w.obj,
+            lastItem: hasSeason ? lastItem : null, enter: params && typeof params.onEnter === 'function' ? params.onEnter : null };
     }
     /** Серии в списке (не папки сезонов и озвучек, не «похожие»). */
     function episodeItems(items) {
@@ -939,16 +940,35 @@ var BSFix = (function () {
         return m.hasSeason ? 'Серии ' + m.e + ' (сезон ' + m.s + ')' + where + ' ещё нет — есть до ' + m.last + '-й. Выберите серию'
             : 'Сезона ' + m.s + where + ' нет — выберите серию';
     }
+    /** Серия ещё не вышла в озвучке, а сезон в источнике есть: спрашиваем, включить ли последнюю вышедшую (владелец
+     *  2026-12-05: человеку — понятное сообщение, а не чужая серия и не минута поиска). Нечем спросить — подсказка. */
+    function askLast(comp, m) {
+        var back = function () { try { Lampa.Controller.toggle('content'); } catch (e) {} };
+        if (!m.lastItem || !m.enter || !(m.last > 0) || !Lampa.Select || typeof Lampa.Select.show !== 'function') return quiet(missText(m, sourceName()));
+        try {
+            Lampa.Select.show({
+                title: 'Серия ' + m.e + ' ещё не вышла в озвучке',
+                items: [{ title: 'Включить серию ' + m.last, play: true }, { title: 'Выбрать серию самому' }],
+                onBack: back,
+                onSelect: function (a) {
+                    back();
+                    if (!a || !a.play) return;
+                    setTimeout(function () { try { if (onScreen(comp) && !playerOpen()) m.enter(m.lastItem, $('<div></div>')); } catch (e) { log('серия', e.message); } }, 100);
+                }
+            });
+        } catch (e) { log('серия', e.message); quiet(missText(m, sourceName())); }
+    }
     /** Нужной серии в списке нет. Один раз на серию — гонка за ней у других источников плагина; нет и там — следующий
      *  плагин (поиск «Смотреть» под заставкой, bssources.js) или понятная подсказка на этом экране. */
     function episodeMissed(comp, m) {
         var key = m.s + ':' + m.e, P = probe(), bal = '', voice = '';
         var tell = function () {
             if (!onScreen(comp) || playerOpen()) return;         // ушли с экрана или человек уже включил серию сам
-            var name = sourceName(), done = false;
-            try { done = !!(window.BSSources && typeof BSSources.episodeMiss === 'function' &&
-                BSSources.episodeMiss(Lampa.Activity.active().component, { s: m.s, e: m.e, hasSeason: m.hasSeason, last: m.last, name: name })); } catch (e) { log('серия', e.message); }
-            if (!done) quiet(missText(m, name));
+            var name = sourceName(), res = false;
+            try { if (window.BSSources && typeof BSSources.episodeMiss === 'function') res = BSSources.episodeMiss(Lampa.Activity.active().component, { s: m.s, e: m.e, hasSeason: m.hasSeason, last: m.last, name: name }); }
+            catch (e) { log('серия', e.message); }
+            if (res === 'ask' || (!res && m.hasSeason && m.last > 0)) return askLast(comp, m);
+            if (!res) quiet(missText(m, name));
         };
         if (comp.__bsMissKey === key || !P || typeof comp.requestParams !== 'function' || typeof comp.switchSource !== 'function' ||
             lsGetFix('bs_auto_source') === 'false') { comp.__bsMissKey = key; setTimeout(tell, 60); return; }   // не из отрисовки плагина: поиск уйдёт с экрана

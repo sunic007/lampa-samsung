@@ -159,6 +159,8 @@ var BSSources = (function () {
         if (!hit) hit = list[0];
         if (!hit) return false;
         startSearch(card.id, hit.key);
+        // источник назвал человек (экран «Источник» или тот, где он смотрел этот сериал) — см. veilStep finishOther
+        if (search && key && sameSource(hit.key, key)) search.chosen = hit.key;
         veilOn(card);
         hit.btn.trigger('hover:enter');
         return true;
@@ -209,6 +211,28 @@ var BSSources = (function () {
         for (i = 0; i < SHARED.length; i++) storeSet(SHARED[i], saved && saved[SHARED[i]] !== undefined ? saved[SHARED[i]] : '');
         lsSet('bs_src_owner', next);
         return true;
+    }
+    /** Общий ключ k (например, online_watched_last) плагина src: хозяин ключей сейчас он — из памяти Lampa, иначе из его
+     *  снимка (bs_src_snap_<кто>). Снимка ещё нет — null. На карточке хозяин — Skaz, и «Продолжить» читало чужую память. */
+    function sharedOf(src, k) {
+        var s = byId(src), who = src === 'skaz' ? 'skaz' : s ? s.group || s.id : '';
+        for (var i = 0; !who && i < LIST.length; i++) if (LIST[i].group === src) who = src;   // src — уже имя группы (compOwner)
+        if (!who || SHARED.indexOf(k) < 0) return null;
+        if ((lsGet('bs_src_owner') || 'skaz') === who) return storeGet(k);
+        var snap = null;
+        try { snap = JSON.parse(lsGet('bs_src_snap_' + who) || 'null'); } catch (e) { snap = null; }
+        return snap && snap[k] !== undefined ? snap[k] : null;
+    }
+    /** Значения общего ключа k у всех плагинов: сначала действующее, потом из снимков (по порядку поиска). */
+    function sharedAll(k) {
+        var out = [storeGet(k)], cur = lsGet('bs_src_owner') || 'skaz', ids = ['skaz'].concat(LIST.map(function (x) { return x.group || x.id; })), seen = {};
+        for (var i = 0; i < ids.length; i++) {
+            if (ids[i] === cur || seen[ids[i]]) continue;
+            seen[ids[i]] = 1;
+            var v = sharedOf(ids[i], k);
+            if (v) out.push(v);
+        }
+        return out;
     }
     function onActivity(e) {
         if (!e || (e.type !== 'init' && e.type !== 'archive')) return;
@@ -517,28 +541,33 @@ var BSSources = (function () {
     }
     /* Нужной серии в источнике нет (bsfix.js episodeGuard: в списке источника не тот сезон или серия ещё не вышла) —
      * владелец 2026-12-05: «новые сезоны не показываются, вроде есть, но ошибка», «открываются другие серии». Чужую
-     * серию не включаем; помним, где сезон есть и серий больше (search.miss), — когда перебор кончится, человек попадёт
-     * на этот экран и увидит, чего именно нет, а не первый сезон последнего источника. */
+     * серию не включаем. Сезон в источнике есть, а серия ещё не вышла — другие источники не помогут (озвучка у всех
+     * одна; замер: 45–75 с перебора и чужой экран с 1 сезоном): перебор кончаем на этом списке, bsfix.js спросит
+     * «включить последнюю вышедшую?». Сезона нет — идём дальше и помним это (search.miss): в конце человек увидит,
+     * чего именно нет. */
     function missSay(m, name) {
-        if (!m || !(m.s > 0) || !(m.e > 0)) return '';
-        if (m.hasSeason) return 'Серия ' + m.e + ' (сезон ' + m.s + ') в источниках ещё не вышла' + (name && m.last > 0 ? ' — в «' + name + '» есть до ' + m.last + '-й' : '') + '. Выберите серию';
+        if (!m || !(m.s > 0)) return '';
         return 'Сезона ' + m.s + ' в источниках пока нет' + (name ? ' — выберите серию в «' + name + '»' : ' — выберите другую серию');
     }
-    /** Зовёт bsfix.js: на экране comp нет серии info {s, e, hasSeason, last}. true — идём к следующему источнику. */
+    /** Зовёт bsfix.js: на экране comp нет серии info {s, e, hasSeason, last}. 'ask' — перебор кончен, остались на этом
+     *  списке (спросить про последнюю вышедшую); true — идём к следующему источнику; false — поиска нет. */
     function episodeMiss(comp, info) {
         if (!veil || !veil.stream || veil.playing || !search || !info) return false;
-        var who = compOwner(comp) || search.current || '', m = search.miss;
-        if (!m || (info.hasSeason && (!m.hasSeason || info.last > m.last)))
-            search.miss = { who: who, s: info.s | 0, e: info.e | 0, hasSeason: !!info.hasSeason, last: info.last | 0 };
+        if (info.hasSeason && info.last > 0) {
+            var v = veil, B = window.BSStream;
+            search = null;
+            try { if (B && typeof B.episodeDrop === 'function') B.episodeDrop(v.card); } catch (e) {}   // серию больше не навязываем
+            veilOff();
+            return 'ask';
+        }
+        if (!search.miss) search.miss = { who: compOwner(comp) || search.current || '', s: info.s | 0, e: info.e | 0 };
         return giveUp(comp, 'noepisode');
     }
-    /** Перебор кончился на карточке (btns — её кнопки): открыть экран источника, что ждал выбора, — того, где нужный
-     *  сезон есть (miss), иначе последнего. */
+    /** Перебор кончился на карточке (btns — её кнопки): открыть экран последнего источника, что ждал выбора. */
     function streamManualOpen(key, btns, miss, twin) {
-        if (!veil || !veil.stream) return false;
-        var all = candidates(btns), hit = null, i;
-        if (miss && miss.hasSeason && miss.who) for (i = 0; i < all.length && !hit; i++) if (sameSource(all[i].key, miss.who)) hit = all[i];
-        for (i = 0; key && i < all.length && !hit; i++) if (sameSource(all[i].key, key)) hit = all[i];
+        if (!key || !veil || !veil.stream) return false;
+        var all = candidates(btns), hit = null;
+        for (var i = 0; i < all.length && !hit; i++) if (sameSource(all[i].key, key)) hit = all[i];
         if (!hit) return false;
         streamManual(labelOf(hit.key), miss, twin);
         hit.btn.trigger('hover:enter');
@@ -666,7 +695,25 @@ var BSSources = (function () {
             var name = '', comp = '';
             try { comp = Lampa.Activity.active().component; } catch (e) {}
             // серию выбрал «Стрим»: источник её сам не включил (не Lampac или серии нет) — следующий источник, не его список
-            if (veil.stream) { if (!giveUp(comp, 'manual')) streamFail('Не получилось включить серию сразу — выберите серию или источник'); return; }
+            if (veil.stream) {
+                /* Источник выбрал сам человек (владелец 2026-12-05, проверка: выбрал Online Mod, Lordfilm или Showy —
+                 * «не включает серию сам», и включался Z01). Он показал свой список — остаёмся в нём: серию человек
+                 * выберет там, где хотел смотреть. Списка нет (пусто, ошибка) — как раньше, следующий источник. */
+                var own = compOwner(comp), src = byId(own), shown = 0;
+                try { if (src && src.ready) shown = $(Lampa.Activity.active().activity.render()).find(src.ready).length; } catch (e) {}
+                if (search && search.chosen && own && sameSource(search.chosen, own) && shown > 0) {
+                    var w = null, say = 'Выберите серию в «' + labelOf(search.chosen) + '»';
+                    try { w = window.BSStream._state.ep; } catch (e) {}
+                    if (w && w.id == veil.card.id && w.s > 0 && w.e > 0) say += ': сезон ' + w.s + ', серия ' + w.e;
+                    var v0 = veil, B0 = window.BSStream;
+                    search = null;
+                    try { if (B0 && typeof B0.episodeDrop === 'function') B0.episodeDrop(v0.card); } catch (e) {}
+                    veilOff();
+                    return notyOut(say);
+                }
+                if (!giveUp(comp, 'manual')) streamFail('Не получилось включить серию сразу — выберите серию или источник');
+                return;
+            }
             try { name = labelOf(compOwner(comp) || (search && search.current) || ''); } catch (e) {}
             search = null;                                       // дальше сами не переключаем: заставки нет — всё было бы на виду
             veilOff();
@@ -802,7 +849,7 @@ var BSSources = (function () {
         if (twins[key] || !title || !y) return;
         var keys = Object.keys(twins);
         if (keys.length >= TWIN_MAX) delete twins[keys[0]];
-        var rec = twins[key] = { twin: null, done: false };
+        var rec = twins[key] = { twin: null, others: [], done: false };
         var end = function () { rec.done = true; };
         tmdbGet('search/' + (tv ? 'tv' : 'movie') + '?query=' + encodeURIComponent(title), function (json) {
             var list = (json && json.results) || [], want = normTitle(title), hit = null;
@@ -810,18 +857,34 @@ var BSSources = (function () {
                 var r = list[i];
                 if (r && r.id != card.id && normTitle(tv ? r.name : r.title) === want && Math.abs(yearOf(r) - y) <= 1) hit = r;
             }
+            // фильм: тёзки любого года — ремейки («Дюна» 1984 и 2021, «Король Лев» 1994 и 2019); длину берём у первых трёх
+            if (!tv) {
+                var same = [];
+                for (i = 0; i < list.length && same.length < 3; i++) if (list[i] && list[i].id != card.id && normTitle(list[i].title) === want && yearOf(list[i])) same.push(list[i]);
+                same.forEach(function (o) {
+                    var it = { id: o.id, year: yearOf(o), runtime: 0 };
+                    rec.others.push(it);
+                    tmdbGet('movie/' + o.id, function (d) {
+                        it.runtime = +(d && d.runtime) || 0;
+                        if (hit && o.id === hit.id) rec.twin = { id: o.id, name: o.original_title || '', year: it.year, country: (d && d.origin_country && d.origin_country[0]) || '', seasons: {}, runtime: it.runtime };
+                    }, function () {});
+                });
+                if (same.length) log('тёзки фильма', card.id + ': ' + same.map(function (o) { return o.id + ' ' + yearOf(o); }).join(', '));
+                return end();
+            }
             if (!hit) return end();
-            tmdbGet((tv ? 'tv/' : 'movie/') + hit.id, function (d) {
+            tmdbGet('tv/' + hit.id, function (d) {
                 d = d || {};
                 var seasons = {}, all = d.seasons || [];
                 for (var i = 0; i < all.length; i++) if (all[i] && all[i].season_number > 0) seasons[all[i].season_number] = all[i].episode_count | 0;
                 var cc = (d.origin_country && d.origin_country[0]) || (hit.origin_country && hit.origin_country[0]) || '';
-                rec.twin = { id: hit.id, name: (tv ? hit.original_name : hit.original_title) || '', year: yearOf(hit), country: cc, seasons: seasons, runtime: +d.runtime || 0 };
+                rec.twin = { id: hit.id, name: hit.original_name || '', year: yearOf(hit), country: cc, seasons: seasons, runtime: 0 };
                 log('тёзка', card.id + ' и ' + hit.id + ' ' + rec.twin.name + ' ' + rec.twin.year);
                 end();
             }, end);
         }, end);
     }
+    function othersOf(card) { var r = card && card.id > 0 ? twins[twinKey(card)] : null; return (r && r.others) || []; }
     function twinOf(card) { var r = card && card.id > 0 ? twins[twinKey(card)] : null; return r ? r.twin : null; }
     /** Список серий источника — тёзки? В сезоне season источник показал count серий: столько (±1) у тёзки, а у нашего
      *  сериала по TMDB — заметно иначе (от 3 серий). Тёзка или null (не знаем, не сериал, всё сходится). */
@@ -865,29 +928,55 @@ var BSSources = (function () {
         Object.keys(m).filter(function (k) { return now - m[k] < FAKE_LIFE; }).slice(-100).forEach(function (k) { out[k] = m[k]; });
         lsSet('bs_src_fake', JSON.stringify(out));
     }
-    /** Подделка ли: фильм по TMDB (runtime, минуты) от 40 мин, а видео (dur, секунды) короче половины или 10 мин, или
-     *  почти вдвое длиннее (другой фильм с тем же названием).
-     *  Сериалы, неизвестная длина, прямой эфир (Infinity) — не судим. */
-    function fakeVideo(card, dur) {
-        var rt = +(card && card.runtime) || 0;
-        if (isTv(card) || !(dur > 0) || !isFinite(dur)) return false;
-        // тёзка (то же название и год): видео длиной с него (±3 мин), а от нашего фильма — дальше 10 мин
-        var t = twinOf(card);
-        if (t && t.runtime >= 20 && rt >= 20 && Math.abs(dur - t.runtime * 60) <= 180 && Math.abs(dur - rt * 60) >= 600) return true;
+    /** Год в имени файла потока (…/Dune.2021.BDRip…) — не год фильма (±1)? Смотрим части пути, похожие на имя (с буквами:
+     *  папка «/2023/12/» — дата загрузки, не год фильма); год — отдельное число 1930–2049, не часть слова или другого
+     *  числа. Годов нет или хоть один подходит — false. */
+    function yearMismatch(card, url) {
+        var y = yearOf(card), path = String(url || '').split(' or ')[0].replace(/^[a-z]+:\/\/[^\/]+/i, '').split(/[?#]/)[0], found = 0, m;
+        if (!y || !path) return false;
+        try { path = decodeURIComponent(path); } catch (e) {}
+        var parts = path.split('/');
+        for (var i = 0; i < parts.length; i++) {
+            if (parts[i].replace(/\.(mp4|m3u8|mkv|avi|mpd|ts)$/i, '').replace(/[^a-zа-я]/gi, '').length < 3) continue;
+            var re = /(^|[^0-9a-zа-я])(19[3-9]\d|20[0-4]\d)(?![0-9a-zа-я])/gi;
+            while ((m = re.exec(parts[i]))) { if (Math.abs(+m[2] - y) <= 1) return false; found++; re.lastIndex = m.index + m[1].length + 4; }
+        }
+        return found > 0;
+    }
+    /** Подделка ли. Фильм по TMDB (runtime, минуты), видео (dur, секунды), url потока:
+     *  — в имени файла год другого фильма (ремейк, старая экранизация);
+     *  — у фильма есть тёзки (то же название, любой год — twinLook): видео длиной с тёзку (±3 мин), а от нашего — дальше
+     *    10 мин; или просто дальше max(12 мин, 15 %) от нашего — источник, что ищет по названию, отдал другой фильм
+     *    (проверка 2026-12-05, Z01/Filmix: «Дюна» 1984 → 2021, «Король Лев» 1994 → 2019, «Оно» 2017 → 1990);
+     *  — тёзок нет: фильм от 40 мин, а видео короче половины или 10 мин (заглушка, реклама) либо почти вдвое длиннее.
+     *    Строже нельзя: расширенные версии длиннее на треть, и это тот же фильм.
+     *  Сериалы, неизвестная длина, прямой эфир (Infinity) — по длине не судим. */
+    function fakeVideo(card, dur, url) {
+        var rt = +(card && card.runtime) || 0, sec = rt * 60;
+        if (isTv(card)) return false;
+        if (yearMismatch(card, url)) return true;
+        if (!(dur > 0) || !isFinite(dur)) return false;
+        var others = othersOf(card), i;
+        for (i = 0; i < others.length; i++) {
+            var o = others[i].runtime * 60;
+            if (o >= 1200 && sec >= 1200 && Math.abs(dur - o) <= 180 && Math.abs(dur - sec) >= 600) return true;
+        }
         if (rt < 40) return false;
-        return dur < 600 || dur < rt * 60 * 0.5 || dur > rt * 60 * 1.8 + 600;   // много длиннее — тоже другой фильм
+        if (others.length && Math.abs(dur - sec) > Math.max(720, sec * 0.15)) return true;
+        return dur < 600 || dur < sec * 0.5 || dur > sec * 1.8 + 600;   // много длиннее — тоже другой фильм
     }
     /** Сторож плеера: видео пошло (dur — длина в секундах, если знает). 'fake' — подделка: плеер закрываем сами и
      *  ищем дальше; иначе заставку снимаем и отметку «нет доступа» у источника стираем. */
+    var playUrl = '';     // адрес потока последнего запуска плеера (год в имени файла — fakeVideo)
     function played(dur) {
         // длина ещё не известна (сторож плеера зовёт на первой секунде) — решит onTime; -1 — «так и не узнали»
         if (veil && !(dur > 0) && dur !== -1) return '';
         var w = '';
         try { w = compOwner(Lampa.Activity.active().component); } catch (e) {}
-        if (veil && fakeVideo(veil.card, dur)) {
+        if (veil && fakeVideo(veil.card, dur, playUrl)) {
             var v = veil, who = w || (search && search.current) || '';
             markFake(v.card.id, who);
-            log('подделка', who + ' ' + Math.round(dur) + ' с при ' + v.card.runtime + ' мин');
+            log('подделка', who + ' ' + Math.round(dur) + ' с при ' + v.card.runtime + ' мин' + (yearMismatch(v.card, playUrl) ? ', в имени файла другой год' : ''));
             veilSay('В «' + labelOf(who) + '» под этим названием другое видео — ищу дальше');
             v.playing = false;
             // сторож уже сказал bsfix «видео пошло» (на первой картинке) — подделка не в счёт, иначе 3 часа без поиска
@@ -1015,7 +1104,7 @@ var BSSources = (function () {
         // карточка открылась — заранее узнаём, нет ли у неё тёзки (ответ нужен до списка источника)
         try { Lampa.Listener.follow('full', function (e) { try { if (e && (e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) twinLook(e.data.movie); } catch (x) {} }); } catch (e) {}
         // Lampa не кладёт в событие его имя (start — данные видео, destroy — {}): у каждого свой обработчик
-        try { Lampa.Player.listener.follow('start', function () { onPlayer('start'); }); Lampa.Player.listener.follow('destroy', function () { onPlayer('destroy'); }); } catch (e) {}
+        try { Lampa.Player.listener.follow('start', function (d) { playUrl = d && typeof d.url === 'string' ? d.url : ''; onPlayer('start'); }); Lampa.Player.listener.follow('destroy', function () { onPlayer('destroy'); }); } catch (e) {}
         // видео пошло — следим сами, не только через сторож плеера (его можно выключить)
         try { Lampa.PlayerVideo.listener.follow('timeupdate', onTime); } catch (e) {}
         try { loadAll(); } catch (e) { log('подключение', e.message); }
@@ -1024,6 +1113,6 @@ var BSSources = (function () {
     return { start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, episodeMiss: episodeMiss, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, _twinLook: twinLook, _twinOf: twinOf, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
+        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, episodeMiss: episodeMiss, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();

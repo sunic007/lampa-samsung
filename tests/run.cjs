@@ -1764,6 +1764,38 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     st.bs_continue_row = 'true';
 }
 
+/* ---- bscontinue.js: «Продолжить» идёт в источник, где смотрели; русский фильм — «Оригинал» по-русски (проверка 2026-12-05) ---- */
+{
+    const C = load('bscontinue.js', 'BSContinue'), M = C.M;
+    t('русский фильм: «Оригинал» у фильма на русском — русская дорожка', M._ruScore({ translate: 'Оригинал' }, true) > 0 && M._ruScore({ voice_name: 'Original' }, true) > 0);
+    t('русский фильм: у иностранного «Оригинал» — не русская, как раньше', M._ruScore({ translate: 'Оригинал' }) === -1 && M._ruScore({ translate: 'Оригинал' }, false) === -1);
+    t('русский фильм: «Оригинал (субтитры)», украинская — всё равно не русские', M._ruScore({ translate: 'Оригинал + субтитры' }, true) === -1 && M._ruScore({ translate: 'Украинский' }, true) === -1);
+    t('русский фильм: выбор озвучки — «Оригинал» берём, дубляж всё равно первее', (M._pickRu([{ translate: 'Оригинал' }], true) || {}).translate === 'Оригинал' && M._pickRu([{ translate: 'Оригинал' }], false) === null &&
+        M._pickRu([{ translate: 'Оригинал' }, { translate: 'Дубляж' }], true).translate === 'Дубляж');
+    const tv = { id: 7, name: 'Сериал', original_name: 'Show', first_air_date: '2024-01-01', number_of_seasons: 3 };
+    const calls = []; let oldPress = 0;
+    C.ctx.Lampa = { Utils: { hash: x => 'h' + x }, Storage: { cache: () => ({ hShow: { season: 1, episode: 9 } }) }, Noty: { show() {} } };
+    const rec = M._record(tv, 2, 5, 600, 2400, 1000, { src: 'z01' });
+    t('продолжить: есть _targetEpisode и _handleFull', typeof M._targetEpisode === 'function' && typeof M._handleFull === 'function');
+    if (typeof M._targetEpisode === 'function') {
+        C.w.BSSources = { playOn: (b, c, k) => { calls.push(k); return true; }, sharedOf: (src, k) => (src === 'z01' && k === 'online_watched_last' ? { hShow: { season: 2, episode: 5 } } : null), sharedAll: () => [{ hShow: { season: 1, episode: 9 } }] };
+        const te = M._targetEpisode(tv, rec);
+        t('продолжить: смотрели через Z01 — серия из его памяти (сезон 2, серия 5), а не из памяти Skaz (сезон 1, серия 9)', te.season === 2 && te.episode === 5 && te.known === true);
+        const body = { find: () => ({ first: () => ({ length: 1, trigger: () => { oldPress++; } }) }) };
+        if (typeof M._want !== 'function') { M._want = () => {}; M._handleFull = () => {}; }
+        M._want({ id: 7, until: Date.now() + 10000 });
+        M._handleFull({ object: { card: tv }, body });
+        t('продолжить: включаем в источнике, где смотрели (Z01), а не первой кнопкой (Skaz)', calls.join() === 'z01' && oldPress === 0);
+        C.w.BSSources = { sharedOf: () => null };
+        M._want({ id: 7, until: Date.now() + 10000 });
+        M._handleFull({ object: { card: tv }, body });
+        t('продолжить: старый bssources без playOn — кнопка плагина, как раньше', oldPress === 1);
+        delete C.w.BSSources;
+        const te2 = M._targetEpisode(tv, rec);
+        t('продолжить: bssources нет — действующая память, как раньше', te2.season === 1 && te2.episode === 9 && te2.known === true);
+    }
+}
+
 /* ---- bscontinue.js: таймлайн Lampa (Lampa.Timeline) — главный источник, наша память — запасная ---- */
 {
     const mk = (opt) => {
@@ -10777,13 +10809,14 @@ async function serviceTests() {
             const env = Object.assign({ want: 3, memory: 2, stream: null, sources: true, twin: null, race: null }, o || {}), missed = [], wrong = [], notes = [], entered = [], switched = [];
             const obj = { component: 'lampac_z', movie: { id: 7, name: 'Сериал', seasons: [{ season_number: 1, episode_count: 21 }] }, lampac_continue_episode: env.want };
             const w = { localStorage: { getItem: () => null, setItem() {} } };
-            if (env.sources) w.BSSources = { here: () => false, step() {}, episodeMiss: (c, i) => { missed.push(i); return env.sources !== 'idle'; },
+            if (env.sources) w.BSSources = { here: () => false, step() {}, episodeMiss: (c, i) => { missed.push(i); return env.sources === 'ask' ? 'ask' : env.sources !== 'idle'; },
                 twinList: (m, s, n) => (env.twin && n === env.twin.n ? env.twin : null), wrongTitle: (c, t) => { wrong.push(t); return env.sources !== 'idle'; }, twinSay: () => 'под этим названием другой сериал (Россия, 2012)' };
             if (env.stream) w.BSStream = { _state: { ep: env.stream } };
             if (env.race) w.BSProbe = { enabled: () => true, race: (c, ex, want, cb) => { env.raced = want; cb(env.race === 'none' ? null : { name: env.race }); }, preferred: () => '', bad: () => false, state: () => '' };
             const ctx = { window: w, XMLHttpRequest: function () {}, console: { log() {} }, setTimeout: clock.set, clearTimeout: clock.clear, Date, JSON, Math, Object, String, Array, parseInt,
                 $: () => ({ length: 0, last: () => ({ text: () => '' }), find: () => ({ length: 0 }) }),
-                Lampa: { Storage: { get: (k) => (k === 'online_balanser' ? 'veoveo' : '') }, Noty: { show: x => notes.push(x) }, Player: { close() {}, opened: () => false }, Activity: { active: () => obj } } };
+                Lampa: { Storage: { get: (k) => (k === 'online_balanser' ? 'veoveo' : '') }, Noty: { show: x => notes.push(x) }, Player: { close() {}, opened: () => false }, Activity: { active: () => obj }, Controller: { toggle() {} } } };
+            if (env.select) ctx.Lampa.Select = { show: d => { env.dialog = d; } };
             ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; ctx.BSStream = w.BSStream; ctx.BSProbe = w.BSProbe; vm.createContext(ctx);
             vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
             // плагин (Z01, Skaz): после отрисовки включает серию с номером lampac_continue_episode — из того сезона, что в списке
@@ -10840,6 +10873,24 @@ async function serviceTests() {
         r = mk({ race: 'none' });
         r.c.draw(eps(1, 15), {}); clock.run(500);
         t('не та серия: у других источников плагина серии тоже нет — говорим поиску', r.switched.length === 0 && r.missed.length === 1);
+        // серия ещё не вышла, сезон в источнике есть: спрашиваем про последнюю вышедшую (проверка 2026-12-05, пункт 3)
+        {
+            const played = [];
+            r = mk({ want: 11, memory: 5, sources: 'ask', select: true });
+            r.c.draw(eps(5, 10), { onEnter: (it) => played.push('S' + it.season + 'E' + it.episode) }); clock.run(200);
+            const d = r.env.dialog;
+            t('новая серия: сезон есть, серии 11 ещё нет — вопрос «Серия 11 ещё не вышла в озвучке», первым «Включить серию 10»', !!d && d.title === 'Серия 11 ещё не вышла в озвучке' && d.items.length === 2 && d.items[0].title === 'Включить серию 10' && r.entered.length === 0 && r.notes.length === 0);
+            if (d) { d.onSelect(d.items[1]); clock.run(300); }
+            t('новая серия: «Выбрать серию самому» — ничего не включаем', played.length === 0);
+            if (d) { d.onSelect(d.items[0]); clock.run(300); }
+            t('новая серия: «Включить серию 10» — включается последняя вышедшая серия этого сезона', played.join() === 'S5E10');
+            r = mk({ want: 11, memory: 5, sources: 'idle', select: true });
+            r.c.draw(eps(5, 10), { onEnter() {} }); clock.run(200);
+            t('новая серия: без поиска под заставкой (экран источника открыт самим человеком) — тот же вопрос', !!r.env.dialog && r.env.dialog.items[0].title === 'Включить серию 10');
+            r = mk({ want: 3, memory: 2, sources: 'ask', select: true });
+            r.c.draw(eps(1, 15), { onEnter() {} }); clock.run(200);
+            t('нет сезона: про «последнюю вышедшую» не спрашиваем — это серия другого сезона', !r.env.dialog && r.missed.length === 1);
+        }
         // тёзка: в 1 сезоне по TMDB 21 серия, у тёзки 12 — источник показал 12
         r = mk({ want: 1, memory: 1, twin: { n: 12, country: 'RU', year: 2012 } });
         r.c.draw(eps(1, 12), {}); clock.run(200);
@@ -10874,18 +10925,20 @@ async function serviceTests() {
                 setTimeout: clock.set, clearTimeout: clock.clear, setInterval: clock.every, clearInterval: clock.stop };
             win.window = win; vm.createContext(ctx);
             vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
-            return { S: ctx.M, st, notes, pressed, failed, body: ch, asked, follows };
+            return { S: ctx.M, st, notes, pressed, failed, body: ch, asked, follows, playerEvents, store };
         };
         const show = { id: 5, name: 'Восьмидесятые', original_name: 'Seksenler', first_air_date: '2012-01-24', seasons: [{ season_number: 1, episode_count: 21 }, { season_number: 2, episode_count: 48 }] };
         let r = mk();
         t('новая серия: у поиска есть episodeMiss (bsfix.js зовёт его, когда серии в списке источника нет)', typeof r.S.episodeMiss === 'function');
         if (typeof r.S.episodeMiss === 'function') {
             r.S.playOn(r.body, show, ''); clock.run(500);
-            const went = r.S.episodeMiss('lampac_z', { s: 5, e: 11, hasSeason: true, last: 10 }); clock.run(700);
-            t('новая серия: в Z01 сезон есть, серии ещё нет — не стоим 30 с, сразу следующий источник', went === true && r.pressed.join() === 'Z01,Online Mod' && !!r.S._veil());
-            r.S.giveUp('online_mod', 'manual'); clock.run(700);
-            t('новая серия: перебор кончился — открыт источник, где сезон есть (Z01), а не последний', r.pressed.join() === 'Z01,Online Mod,Z01' && r.S._veil() === null && r.failed.length === 0);
-            t('новая серия: человеку сказано, какой серии нет и до какой есть', r.notes.some(x => /Серия 11 \(сезон 5\) в источниках ещё не вышла — в «Z01» есть до 10-й\. Выберите серию/.test(x)));
+            const went = r.S.episodeMiss('lampac_z', { s: 5, e: 11, hasSeason: true, last: 10 }); clock.run(40000);
+            // проверка 2026-12-05 (пункт 3): раньше шли по всем источникам 45–75 с и кончали на чужом экране с 1 сезоном
+            t('новая серия: в Z01 сезон есть, серии ещё нет — перебор кончен на его списке (спросит bsfix.js), другие источники не открываем', went === 'ask' && r.pressed.join() === 'Z01' && r.S._veil() === null && r.failed.length === 0);
+            t('новая серия: слов про «сезона нет» и чужого экрана нет', !r.notes.some(x => /Сезона|Выберите серию в/.test(x)));
+            r = mk();
+            r.S.playOn(r.body, show, ''); clock.run(500);
+            t('нет сезона: идём к следующему источнику', r.S.episodeMiss('lampac_z', { s: 2, e: 3, hasSeason: false, last: 15 }) === true);
             r = mk();
             r.S.playOn(r.body, show, ''); clock.run(500);
             r.S.episodeMiss('lampac_z', { s: 2, e: 3, hasSeason: false, last: 15 }); clock.run(700);
@@ -10893,6 +10946,35 @@ async function serviceTests() {
             t('нет сезона: ни в одном источнике — экран последнего и «Сезона 2 в источниках пока нет»', r.pressed.join() === 'Z01,Online Mod,Online Mod' && r.notes.some(x => /Сезона 2 в источниках пока нет — выберите серию в «Online Mod»/.test(x)));
             r = mk();
             t('новая серия: без заставки поиск не трогаем (подсказку покажет bsfix.js)', r.S.episodeMiss('lampac_z', { s: 2, e: 3, hasSeason: false, last: 15 }) === false);
+        }
+        // источник назвал человек (экран «Источник»): Online Mod серию сам не включает — остаёмся в его списке (пункт 6)
+        {
+            r = mk();
+            r.S.playOn(r.body, show, 'online_mod'); clock.run(500);
+            r.st.items['.online.selector'] = 12;
+            clock.run(40000);
+            t('выбранный источник: Online Mod показал список — остаёмся в нём, Z01 не включаем', r.pressed.join() === 'Online Mod' && r.S._veil() === null && r.failed.length === 0);
+            t('выбранный источник: человеку сказано «Выберите серию в «Online Mod»»', r.notes.some(x => /Выберите серию в «Online Mod»/.test(x)));
+            r = mk();
+            r.S.playOn(r.body, show, 'online_mod'); clock.run(500);
+            clock.run(40000);
+            t('выбранный источник: списка нет (пусто, ошибка) — как раньше, следующий источник', r.pressed.slice(0, 2).join() === 'Online Mod,Z01');
+            r = mk();
+            r.S.playOn(r.body, show, ''); clock.run(500);
+            r.S.giveUp('lampac_z', 'manual'); clock.run(700);
+            r.st.items['.online.selector'] = 12;
+            clock.run(40000);
+            t('источник не выбирали: Online Mod по очереди — его список в конце перебора, как раньше', r.pressed.join() === 'Z01,Online Mod,Online Mod' && r.S._veil() === null);
+        }
+        // «Продолжить»: память плагина, где смотрели, — из его снимка (пункт 4)
+        {
+            r = mk({ store: { bs_src_owner: 'skaz', bs_src_snap_z01: JSON.stringify({ online_watched_last: { h: { season: 3, episode: 7 } } }) } });
+            t('общие ключи: у поиска есть sharedOf', typeof r.S.sharedOf === 'function');
+            if (typeof r.S.sharedOf === 'function') {
+                const z = r.S.sharedOf('z01', 'online_watched_last');
+                t('общие ключи: хозяин — Skaz, память Z01 читаем из его снимка', !!z && !!z.h && z.h.season === 3 && z.h.episode === 7);
+                t('общие ключи: снимка нет — null; чужой ключ — null', r.S.sharedOf('showy', 'online_watched_last') === null && r.S.sharedOf('z01', 'account_email') === null && r.S.sharedOf('', 'online_watched_last') === null);
+            }
         }
         // тёзка
         const twinDb = { 'search/tv': { results: [{ id: 5, name: 'Восьмидесятые', first_air_date: '2012-01-24' }, { id: 62163, name: 'Восьмидесятые', original_name: 'Восьмидесятые', first_air_date: '2012-01-30', origin_country: ['RU'] }, { id: 9, name: 'Восьмидесятые', first_air_date: '1999-01-01' }] },
@@ -10928,6 +11010,33 @@ async function serviceTests() {
             const fm2 = mk({ film: true });
             fm2.S.playOn(fm2.body, film, ''); clock.run(500);
             t('тёзка-фильм: тёзки нет — та же длина не подделка (как раньше)', fm2.S.played(95 * 60 + 40) === '');
+            // ремейки (проверка 2026-12-05, пункт 1): Z01/Filmix ищет по названию — «Дюна» 1984 → 2021
+            const dune = { id: 5, title: 'Дюна', original_title: 'Dune', release_date: '1984-12-14', runtime: 137 };
+            const duneDb = { 'search/movie': { results: [{ id: 5, title: 'Дюна', release_date: '1984-12-14' }, { id: 438631, title: 'Дюна', original_title: 'Dune', release_date: '2021-09-15' }, { id: 3, title: 'Дюна 2', release_date: '2024-02-27' }] }, 'movie/438631': { runtime: 155 } };
+            let d = mk({ film: true, tmdb: duneDb });
+            d.S._twinLook(dune);
+            d.S.playOn(d.body, dune, ''); clock.run(500);
+            t('ремейк: «Дюна» 1984 (137 мин), видео 155 мин — как у «Дюны» 2021: «другое видео», ищем дальше', d.S.played(155 * 60 + 20) === 'fake');
+            d = mk({ film: true, tmdb: duneDb });
+            d.S._twinLook(dune);
+            d.S.playOn(d.body, dune, ''); clock.run(500);
+            t('ремейк: видео своей длины (137 мин ± титры) — не подделка', d.S.played(137 * 60 + 90) === '');
+            d = mk({ film: true, tmdb: { 'search/movie': duneDb['search/movie'] } });      // длину тёзки TMDB не отдал
+            d.S._twinLook(dune);
+            t('ремейк: тёзка есть, видео дальше max(12 мин, 15 %) от нашего — подделка; ближе — нет', d.S._fakeVideo(dune, (137 + 22) * 60, '') === true && d.S._fakeVideo(dune, (137 - 22) * 60, '') === true && d.S._fakeVideo(dune, (137 + 15) * 60, '') === false);
+            d = mk({ film: true });
+            t('ремейк: тёзок нет — расширенная версия (длиннее на треть) не подделка, как раньше', d.S._fakeVideo(dune, 137 * 60 * 1.33, '') === false && d.S._fakeVideo(dune, 137 * 60 * 0.4, '') === true);
+            t('год в имени файла: у «Дюны» 1984 поток …Dune.2021.BDRip… — подделка и без длины', typeof d.S._yearMismatch === 'function' && d.S._fakeVideo(dune, 0, 'https://cdn.example/s/films/Dune.2021.BDRip.1080p.mp4') === true);
+            if (typeof d.S._yearMismatch === 'function') {
+                t('год в имени файла: свой год (±1) — не подделка', !d.S._yearMismatch(dune, 'https://cdn.example/Dune_1984_hd.mp4') && !d.S._yearMismatch(dune, 'https://cdn.example/Dune.(1985).mp4'));
+                t('год в имени файла: папка-дата, разрешение, номер в адресе — не год фильма', !d.S._yearMismatch(dune, 'https://cdn.example/2023/12/abc123/hls.m3u8') && !d.S._yearMismatch(dune, 'https://cdn.example/v/f2021a/1920x1080.mp4') && !d.S._yearMismatch(dune, 'https://cdn.example:2021/x/video.mp4?t=2021'));
+                t('год в имени файла: сериал не судим', d.S._fakeVideo({ id: 6, name: 'Шоу', first_air_date: '2012-01-01' }, 0, 'https://cdn.example/Show.1999.s01e01.mp4') === false);
+                d = mk({ film: true });
+                d.S.start();
+                d.S.playOn(d.body, dune, ''); clock.run(500);
+                if (d.playerEvents.start) d.playerEvents.start({ url: 'https://cdn.example/s/Dune.2021.BDRip.mp4' });
+                t('год в имени файла: адрес потока берём из запуска плеера — played() говорит «fake»', d.S.played(137 * 60) === 'fake');
+            }
         }
     }
 }
