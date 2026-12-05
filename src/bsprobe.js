@@ -44,11 +44,66 @@ var BSProbe = (function () {
         return 'unknown';
     }
 
+    /* Сквозная проверка 2026-12-05: общий плейлист отвечает 200 и #EXTM3U, а видео нет — плейлист качества пустой
+     * (Content-Length: 0 у прокси сервера Lampac) или его куски отвечают 404/410. Плеер на таком молчит до своего срока.
+     * Поэтому за общим плейлистом спрашиваем первый вариант и первый кусок (у куска — только заголовки, тело не качаем):
+     * ответ 404/410/5xx или пустой плейлист — «мёртвая», всё остальное (нет ответа, запрет CORS, 403) — как раньше, решает
+     * плеер. Файл (mp4) с ответом 200 и Content-Length: 0 — тоже мёртвый. Срок общий — CHECK_TIMEOUT. */
+    function resolveUrl(u, base) {
+        u = String(u || '').replace(/^\s+|\s+$/g, '');
+        if (!u) return '';
+        if (/^https?:\/\//i.test(u)) return u;
+        var m = /^(https?:)\/\/[^\/?#]+/i.exec(base || '');
+        if (!m) return '';
+        if (u.indexOf('//') === 0) return m[1] + u;
+        if (u.charAt(0) === '/') return m[0] + u;
+        return String(base).split(/[?#]/)[0].replace(/[^\/]*$/, '') + u;
+    }
+    /** Первый адрес из плейлиста: {url, variant} — вариант качества (после #EXT-X-STREAM-INF) или кусок (после #EXTINF). */
+    function firstEntry(text, base) {
+        var lines = String(text || '').split(/\r?\n/), i, j;
+        for (i = 0; i < lines.length; i++) {
+            var v = lines[i].indexOf('#EXT-X-STREAM-INF') === 0, sgm = lines[i].indexOf('#EXTINF') === 0;
+            if (!v && !sgm) continue;
+            for (j = i + 1; j < lines.length; j++) { var l = lines[j].replace(/^\s+|\s+$/g, ''); if (l && l.charAt(0) !== '#') return { url: resolveUrl(l, base), variant: v }; }
+        }
+        return null;
+    }
+    function deadStatus(st) { return st === 404 || st === 410 || (st >= 500 && st < 600 && st !== 502 && st !== 503 && st !== 504); }
     /** Спросить поток. cb('ok' | 'dead' | 'unknown', статус). */
     function check(url, cb) {
         url = firstUrl(url);
-        var done = false, x = null, t = null;
-        var fin = function (v, st) { if (done) return; done = true; clearTimeout(t); try { if (x && x.readyState < 4) x.abort(); } catch (e) {} cb(v, st); };
+        var done = false, x = null, t = null, live = [];
+        var fin = function (v, st) { if (done) return; done = true; clearTimeout(t); try { if (x && x.readyState < 4) x.abort(); } catch (e) {} for (var i = 0; i < live.length; i++) { try { if (live[i].readyState < 4) live[i].abort(); } catch (e) {} } cb(v, st); };
+        // запрос вглубь: text — нужен ли текст ответа (плейлист) или хватит заголовков (кусок); next(статус, текст, пусто)
+        var ask = function (u, text, next) {
+            var r = null, got = false;
+            var end = function (st, body, empty) { if (got || done) return; got = true; if (!text) { try { r.abort(); } catch (e) {} } next(st, body, empty); };
+            try {
+                r = new XMLHttpRequest(); live.push(r);
+                r.open('GET', u, true);
+                r.onreadystatechange = function () {
+                    if (r.readyState < 2) return;
+                    var st = r.status, len = null;
+                    if (!st) { if (r.readyState === 4) end(0, '', false); return; }
+                    try { len = r.getResponseHeader('Content-Length'); } catch (e) {}
+                    if (!text || st !== 200) return end(st, '', len === '0');
+                    if (r.readyState === 4) end(st, r.responseText, !r.responseText);
+                };
+                r.onerror = function () { end(0, '', false); };
+                r.send();
+            } catch (e) { end(0, '', false); }
+        };
+        // плейлист text по адресу base ответил 200 и #EXTM3U: проверить вариант и первый кусок (depth — не глубже двух)
+        var deeper = function (text, base, depth) {
+            var e = firstEntry(text, base);
+            if (!e || !e.url || depth > 1) return fin('ok', 200);
+            ask(e.url, e.variant, function (st, body, empty) {
+                if (deadStatus(st) || (st === 200 && empty)) return fin('dead', st === 200 ? 204 : st);
+                if (e.variant && st === 200 && /#EXTM3U/.test(String(body).slice(0, 2048))) return deeper(body, e.url, depth + 1);
+                fin('ok', 200);                                  // не знаем про глубину — общий плейлист жив, решит плеер
+            });
+        };
         if (!/^https?:\/\//i.test(url)) return fin('unknown', 0);
         try {
             x = new XMLHttpRequest();
@@ -59,8 +114,17 @@ var BSProbe = (function () {
                 try { type = x.getResponseHeader('Content-Type') || ''; } catch (e) {}
                 var pl = isPlaylist(url, type);
                 if (!st) { if (x.readyState === 4) fin('unknown', 0); return; }
-                if (!pl || st !== 200) return fin(verdict(st, '', pl), st);   // видео — хватит заголовков, качать не будем
-                if (x.readyState === 4) fin(verdict(st, x.responseText, true), st);
+                if (!pl || st !== 200) {                          // видео — хватит заголовков, качать не будем
+                    var len = null;
+                    try { len = x.getResponseHeader('Content-Length'); } catch (e) {}
+                    if (!pl && st === 200 && len === '0') return fin('dead', 204);   // «файл» без единого байта
+                    return fin(verdict(st, '', pl), st);
+                }
+                if (x.readyState === 4) {
+                    var v = verdict(st, x.responseText, true);
+                    if (v !== 'ok') return fin(x.responseText ? v : 'dead', x.responseText ? st : 204);
+                    deeper(x.responseText, url, 0);
+                }
             };
             x.onerror = function () { fin('unknown', 0); };
             t = setTimeout(function () { fin('unknown', -1); }, CHECK_TIMEOUT);
@@ -322,6 +386,6 @@ var BSProbe = (function () {
         enabled: enabled, check: check, race: race, preferred: preferred, first: first, remember: function (name, v) { remember(movieId(), name, v); },
         state: function (name) { return look(movieId(), name); }, bad: bad, is3D: is3D, prefer2D: prefer2D,
         _mark: mark, _candidates: candidates,
-        _verdict: verdict, _decide: decide, _sameVoice: sameVoice, _isSeasonLabel: isSeasonLabel
+        _verdict: verdict, _firstEntry: firstEntry, _resolveUrl: resolveUrl, _decide: decide, _sameVoice: sameVoice, _isSeasonLabel: isSeasonLabel
     };
 })();
