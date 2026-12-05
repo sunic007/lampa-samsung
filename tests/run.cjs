@@ -10246,7 +10246,7 @@ async function serviceTests() {
             clear: x => { list = list.filter(q => q.id !== x); },
             run: ms => { const end = now + ms; for (;;) { list.sort((a, b) => a.at - b.at || a.id - b.id); const x = list[0]; if (!x || x.at > end) break; list.shift(); now = x.at; x.f(); } now = end; },
             every: (f, ms) => { const o = { f }, me = ++id; const loop = () => { list.push({ id: me, at: now + ms, f: () => { if (o.f) { o.f(); if (o.f) loop(); } } }); }; o.stop = () => { o.f = null; list = list.filter(q => q.id !== me); }; c.iv[me] = o; loop(); return me; },
-            stop: x => { if (c.iv[x]) c.iv[x].stop(); },
+            stop: x => { if (c.iv[x]) c.iv[x].stop(); }, activeIntervals: () => Object.keys(c.iv).filter(x => !!c.iv[x].f).length,
             now: () => now };
         return c;
     };
@@ -10287,7 +10287,7 @@ async function serviceTests() {
             const env = Object.assign({ veil: true, timer: 1, classic: 0, nexts: ['b', 'c'], player: false }, o || {}), gave = [];
             const w = { localStorage: { getItem: () => null, setItem() {} }, BSSources: { here: () => env.veil, giveUp: (c, why) => gave.push(why) } };
             const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {}, send() {} } }), console: { log() {} }, setTimeout: clock.set, clearTimeout: clock.clear, Date, JSON, Math, Object, String, Array,
-                $: sel => ({ length: /__timer/.test(String(sel)) ? env.timer : /timeout/.test(String(sel)) ? env.classic : 0, last: () => ({ text: () => '' }) }),
+                $: () => ({ length: 0, last: () => ({ text: () => '' }), find: sel => ({ length: /__timer/.test(String(sel)) ? env.timer : /timeout/.test(String(sel)) ? env.classic : 0 }) }),
                 Lampa: { Storage: { get: () => '' }, Noty: { show() {} }, Player: { close() {}, opened: () => env.player }, Activity: { active: () => ({ component: 'lampac_z', activity: { component: env.screen } }) } } };
             ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; vm.createContext(ctx);
             vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
@@ -10348,8 +10348,8 @@ async function serviceTests() {
             const st = { comp: 'full', items: {}, loading: 0, player: false };
             const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн', trigger: () => { pressed.push(subtitle); st.comp = comp; } });
             const card = [b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm'), b('view--online view--modss', "MODS's", 'modss')];
-            const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(x) },
-                Listener: { follow() {} }, Plugins: { get: () => [] }, Player: { opened: () => st.player, close() {} },
+            const playerEvents = {}, Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(x) },
+                Listener: { follow() {} }, Plugins: { get: () => [] }, Player: { opened: () => st.player, close() {}, listener: { follow: (n, f) => { playerEvents[n] = f; } } },
                 Activity: { active: () => ({ component: st.comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { st.comp = 'full'; } } };
             const ch = { find: sel => (/buttons--container/.test(sel) ? { each: f => card.forEach(x => f.call(x)) } : sel in st.items ? { length: st.items[sel] } : ch), text: () => ch, prepend: () => ch, attr: () => ch, append: () => ch, css: () => ch, remove: () => ch, length: 0 };
             const $ = x => (x === '.loading-layer' ? { length: st.loading } : ch);
@@ -10359,7 +10359,7 @@ async function serviceTests() {
                 setTimeout: clock.set, clearTimeout: clock.clear, setInterval: clock.every, clearInterval: clock.stop };
             win.window = win; vm.createContext(ctx);
             vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
-            return { S: ctx.M, st, notes, pressed, failed, body: ch };
+            return { S: ctx.M, st, notes, pressed, failed, body: ch, playerEvents, activeIntervals: clock.activeIntervals };
         };
         const film = { id: 5, title: 'Фильм' }, show = { id: 5, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
         let r = mk();
@@ -10374,6 +10374,18 @@ async function serviceTests() {
         r = mk(); r.st.items['.online.selector'] = 4; r.st.player = true;
         r.S.playOn(r.body, film, ''); clock.run(3000);
         t('скорость: плеер открыт — список за ним не считаем ожиданием выбора', !!r.S._veil());
+        r = mk(); r.st.items['.online.selector'] = 4; r.S.playOn(r.body, film, '');
+        r.S._onPlayer('start');
+        t('скорость: старт плеера — опрос готовности списка снят', r.activeIntervals() === 1);
+        r = mk(); r.st.items['.online.selector'] = 4; r.S.playOn(r.body, film, ''); r.st.comp = 'full'; clock.run(3000);
+        t('скорость: на экране не источник (карточка) — его список за ожидание выбора не считаем', !!r.S._veil());
+        r.S.veilOff();
+        t('скорость: заставку сняли — все её интервалы очищены', r.activeIntervals() === 0);
+        // замер 2026-12-05: Z01 не ответил, поиск открыл Online Mod, тот сразу показал список — заставка висела ещё 30 с:
+        // срок шага считался до открытия следующего источника, по прежнему
+        r = mk(); r.S.playOn(r.body, film, ''); clock.run(1000);
+        r.st.items['.lordfilm-item.selector'] = 9; r.S.giveUp('online_mod', 'empty'); clock.run(300 + 1900);
+        t('скорость: следующий источник поиска показал список — заставку снимаем сразу', r.pressed.join() === 'Online Mod,Lordfilm' && r.S._veil() === null && r.notes.some(x => /Выберите, что включить в «Lordfilm»/.test(x)));
         r = mk({ stream: true }); r.st.items['.online.selector'] = 4; r.st.items['.lordfilm-item.selector'] = 9;
         r.S.playOn(r.body, show, ''); clock.run(1800);
         t('скорость: серия из «Стрима», источник ждёт выбора — следующий источник сразу (не через 8 с)', r.pressed.slice(0, 2).join() === 'Online Mod,Lordfilm' && r.failed.length === 0);

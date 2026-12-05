@@ -444,6 +444,26 @@ var BSContinue = (function () {
         return best;
     }
 
+    /* Включить вариант it из списка плагина. Раньше — всегда через 600 мс после списка (замер 2026-12-05: это почти
+     * половина времени от ОК на «Смотреть» до запуска плеера). Список фильма плагин рисует сразу (без запросов), ждать
+     * нечего: включаем, как только экран источника активен (список из памяти плагина приходит раньше, чем Lampa
+     * покажет экран) — проверка каждые ENTER_STEP, не дольше прежних ENTER_MAX. Свой фоновый запрос ссылки плагина
+     * (prefetchFileUrl, через 350 мс) отменяем: ссылку сейчас запросит сам onEnter, второй такой же запрос не нужен. */
+    var ENTER_FIRST = 30, ENTER_STEP = 50, ENTER_MAX = 600;
+    function enterSoon(params, it, comp) {
+        var waited = ENTER_FIRST;
+        var ready = function () {
+            if (!comp) return true;
+            try { return Lampa.Activity.active().activity.component === comp; } catch (e) { return true; }
+        };
+        var go = function () {
+            if (!ready() && waited + ENTER_STEP <= ENTER_MAX) { waited += ENTER_STEP; return setTimeout(go, ENTER_STEP); }
+            try { if (comp && typeof comp.prefetchFileUrl === 'function') comp.prefetchFileUrl(null); } catch (e) {}
+            try { params.onEnter(it, $('<div></div>')); } catch (e) { log('onEnter', e.message); }
+        };
+        setTimeout(go, ENTER_FIRST);
+    }
+
     /** Зовёт bsfix.js, когда плагин нарисовал список. Фильм: включить то, что плагин предлагает продолжить,
      *  а не начатый — русскую озвучку (папка озвучки — зайти в неё, не глубже двух раз). */
     function onDraw(items, params, comp) {
@@ -454,7 +474,7 @@ var BSContinue = (function () {
         var flat = window.BSProbe && BSProbe.prefer2D ? BSProbe.prefer2D : function (l) { return l; };
         var all = flat((items || []).filter(function (it) { return it; }));
         var playable = flat(all.filter(function (it) { return it.method !== 'link'; }));
-        var hit = null, enter = function (it) { setTimeout(function () { try { params.onEnter(it, $('<div></div>')); } catch (e) { log('onEnter', e.message); } }, 600); };
+        var hit = null, enter = function (it) { enterSoon(params, it, comp); };
         if (pending.ru) {
             hit = pickRu(playable);
             if (!hit && !playable.length && pending.depth < 2) {      // озвучки — папками: в русскую
