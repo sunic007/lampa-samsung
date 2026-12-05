@@ -71,6 +71,109 @@ var BSFix = (function () {
         diag.push({ key: key || '', n: 1, text: stamp() + mask(line) });
         if (diag.length > DIAG_MAX) diag.shift();
     }
+    /* Вход Skaz по QR («Активировать по QR» / «Войти по QR-коду» — окно и запросы делает плагин Skaz: skaz.tv/lampa/
+     * start.php, потом poll.php раз в 3 с). На любой сбой плагин пишет одно «Нет связи с сервером» — и обрыв связи, и свой
+     * таймаут 10 с, и ответ не в JSON, и 5xx (владелец 2026-12-05: на домашнем ТВ так, в браузере и с ПК запрос проходит).
+     * Пишем исход запроса отдельным коротким списком (опрос lifeevents его не вытеснит). В ответе — код входа, токен, а
+     * после подтверждения почта и ключ: из ответа берём только ok / error / state, из адреса — только длину unic. */
+    var ACT = /skaz\.tv\/lampa\/(start|poll)\.php/i, ACTS_MAX = 8, acts = [];
+    function actAdd(line, key) {
+        var last = acts[acts.length - 1];
+        if (last && last.key === key) { last.n++; last.text = stamp() + line; return; }
+        acts.push({ key: key, n: 1, text: stamp() + line });
+        if (acts.length > ACTS_MAX) acts.shift();
+    }
+    /** Адрес для журнала: без параметров; у start.php — есть ли номер устройства (сам номер не пишем). */
+    function actName(u) {
+        var m = /^(https?):\/\/([^?#]*)/i.exec(String(u)) || [], name = (m[1] === 'http' ? 'http://' : '') + (m[2] || '');
+        var q = /[?&]unic=([^&#]*)/.exec(String(u));
+        if (!q) return name;
+        return name + ' (unic ' + (q[1] ? q[1].length + ' симв.' + (/^[a-z0-9]+$/i.test(q[1]) ? '' : ', не a-z0-9') : 'пустой') + ')';
+    }
+    function actAnswer(text) {
+        var j = null, out = [], keys = ['ok', 'error', 'state'];
+        try { j = JSON.parse(text); } catch (e) {}
+        if (!j || typeof j !== 'object') return 'не JSON: ' + (mask(String(text || '').slice(0, 300).replace(/\s+/g, ' ').slice(0, 60)) || 'пусто');
+        for (var i = 0; i < keys.length; i++) if (keys[i] in j) out.push(keys[i] + '=' + String(j[keys[i]]).slice(0, 30));
+        return out.join(' ') || 'JSON без ok/error/state';
+    }
+    function actWatch(x, u) {
+        var t = Date.now(), name = actName(u);
+        var done = function (kind) {
+            return function () {
+                var ans = '';
+                if (kind === 'ok') { try { ans = ' → ' + actAnswer(x.responseText); } catch (e) { ans = ' → ответ не прочитан'; } }
+                actAdd(kind + ' ' + x.status + ' ' + (Date.now() - t) + 'мс ' + name + ans, kind + x.status + name + ans);
+            };
+        };
+        try {
+            x.addEventListener('load', done('ok'));
+            x.addEventListener('error', done('ОШИБКА'));
+            x.addEventListener('timeout', done('ТАЙМАУТ'));
+            x.addEventListener('abort', done('прервано'));     // так кончается и таймаут самого плагина (10 с)
+        } catch (e) {}
+    }
+    /* Запасной адрес входа по QR (владелец 2026-12-05: на домашнем ТВ «Нет связи с сервером», хотя браузер ТВ тот же
+     * адрес открывает). https://skaz.tv отдаёт сертификат Let's Encrypt нового поколения (YE1 → Root YE → X2 → X1, только
+     * ECDSA) — старый движок приложения до него не достучится. list.skaz.tv — тот же сервер входа (код, выданный одним
+     * адресом, виден опросу на другом) с цепочкой Google Trust Services, которую знают и старые ТВ. Запрос плагина
+     * ($.ajax на https://skaz.tv/lampa/start.php | poll.php) кончился без ответа (status 0: сеть, TLS, таймаут) — тот
+     * же запрос один раз на втором адресе, плагин получает его итог. Ответ сервера (JSON, 5xx, не JSON) и отмена —
+     * не повод: отдаём как есть. Удачный запасной адрес помним (сеанс и 7 дней), чтобы не ждать таймаут на каждом
+     * опросе; перестал отвечать он — так же один раз пробуем основной. Только https. */
+    var ACT_AJAX = /^https:\/\/(skaz\.tv|list\.skaz\.tv)(\/lampa\/(start|poll)\.php(?:[?#].*)?)$/i;
+    var ACT_MAIN = 'skaz.tv', ACT_ALT = 'list.skaz.tv', ACT_KEY = 'bs_skaz_act_host', ACT_KEEP_MS = 7 * 86400000, ACT_RETRY_MS = 8000;
+    var actHost = '';
+    try { var actSaved = JSON.parse(window.localStorage.getItem(ACT_KEY) || 'null'); if (actSaved && actSaved.h === ACT_ALT && Date.now() - actSaved.t < ACT_KEEP_MS && Date.now() >= actSaved.t) actHost = ACT_ALT; } catch (e) {}
+    function actRemember(host) {
+        actHost = host === ACT_ALT ? ACT_ALT : '';
+        try {
+            if (actHost) window.localStorage.setItem(ACT_KEY, JSON.stringify({ h: actHost, t: Date.now() }));
+            else window.localStorage.removeItem(ACT_KEY);
+        } catch (e) {}
+    }
+    function actCopy(o, url, timeout, ok, err) {
+        var c = {}; for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) c[k] = o[k];
+        c.url = url; c.success = ok; c.error = err;
+        if (timeout) c.timeout = timeout;
+        delete c.complete;
+        return c;
+    }
+    function hookAjax(jq) {
+        if (!jq) jq = typeof jQuery !== 'undefined' ? jQuery : typeof $ !== 'undefined' ? $ : null;
+        var orig = jq && jq.ajax;
+        if (typeof orig !== 'function' || orig.__bsAct) return;
+        var wrapped = function (o) {
+            var m = o && typeof o === 'object' && typeof o.url === 'string' && arguments.length === 1 ? ACT_AJAX.exec(o.url) : null;
+            if (!m) return orig.apply(this, arguments);
+            var self = this, ctx = o.context || o, cur = null, dfd = null;
+            var first = actHost || ACT_MAIN, second = first === ACT_MAIN ? ACT_ALT : ACT_MAIN, file = m[3] + '.php';
+            try { if (typeof jq.Deferred === 'function') dfd = jq.Deferred(); } catch (e) {}
+            var call = function (fn, args) { if (typeof fn === 'function') try { fn.apply(ctx, args); } catch (e) { log('вход по QR', e.message); } };
+            var finish = function (good, args, xhr, ts) {
+                call(good ? o.success : o.error, args);
+                call(o.complete, [xhr, ts]);
+                if (dfd) try { (good ? dfd.resolveWith : dfd.rejectWith).call(dfd, ctx, args); } catch (e) {}
+            };
+            var go = function (host, retry) {
+                return orig.call(self, actCopy(o, 'https://' + host + m[2], retry ? Math.min(o.timeout > 0 ? o.timeout : ACT_RETRY_MS, ACT_RETRY_MS) : 0, function (data, ts, xhr) {
+                    // ответил не тот адрес, с которого начинали: запасной — запоминаем, основной — память больше не нужна
+                    if (retry || (host === ACT_MAIN && actHost)) actRemember(host);
+                    finish(true, [data, ts, xhr], xhr, ts);
+                }, function (xhr, ts, err) {
+                    var dead = !!xhr && xhr.status === 0 && (ts === 'error' || ts === 'timeout');
+                    if (retry || !dead) return finish(false, [xhr, ts, err], xhr, ts);
+                    actAdd('нет связи с ' + host + ' (' + ts + ') → ' + second + ': повтор ' + file, 'retry' + host + file + ts);
+                    try { cur = go(second, true); } catch (e) { finish(false, [xhr, ts, err], xhr, ts); }
+                }));
+            };
+            cur = go(first, false);
+            var out = { abort: function () { try { if (cur && cur.abort) cur.abort.apply(cur, arguments); } catch (e) {} return out; } };
+            try { return dfd ? dfd.promise(out) : out; } catch (e) { return out; }
+        };
+        wrapped.__bsAct = true;
+        jq.ajax = wrapped;
+    }
     function linkAdd(line) {
         links.push(stamp() + mask(line));
         if (links.length > LINKS_MAX) links.shift();
@@ -115,11 +218,13 @@ var BSFix = (function () {
         XMLHttpRequest.prototype.open = function (m, u) {
             this.__bsd = /skaz\.tv\/(lite|lifeevents|rch)\b/i.test(String(u)) ? String(u) : '';
             this.__bsad = AD_LIST.test(String(u));
+            this.__bsact = ACT.test(String(u)) ? String(u) : '';
             return XO.apply(this, arguments);
         };
         XMLHttpRequest.prototype.send = function () {
             var x = this, u = x.__bsd, t = Date.now();
             if (x.__bsad) return adRefuse(x);
+            if (x.__bsact) try { actWatch(x, x.__bsact); } catch (e) {}
             if (u) {
                 var short = shortUrl(u), key = short.replace(/\?.*$/, '');
                 var done = function (kind) {
@@ -144,7 +249,8 @@ var BSFix = (function () {
     function diagText() {
         var rch = window.BSRch ? BSRch.stats : null, bw = null;
         try { bw = JSON.parse(lsGetFix('bs_bw') || 'null'); } catch (e) {}
-        var text = 'ССЫЛКИ НА ВИДЕО (новые сверху):\n' + (links.length ? links.slice().reverse().join('\n') : '— ещё не запрашивались') +
+        var act = acts.length ? 'ВХОД SKAZ ПО QR (новые сверху):\n' + acts.slice().reverse().map(function (d) { return d.text + (d.n > 1 ? '  ×' + d.n : ''); }).join('\n') + '\n\n' : '';
+        var text = act + 'ССЫЛКИ НА ВИДЕО (новые сверху):\n' + (links.length ? links.slice().reverse().join('\n') : '— ещё не запрашивались') +
             (bw && bw.bps ? '\n\nСкорость канала (замер плеера): ~' + Math.round(bw.bps / 1e6) + ' Мбит/с, замеров ' + bw.n : '') +
             (rch ? '\n\nRCH: подключений ' + rch.connects + ', удачных ' + rch.ok + ', сбоев ' + rch.fails + (rch.last ? ' (' + rch.last + ')' : '') : '') +
             '\n\nВСЕ ЗАПРОСЫ К SKAZ (новые сверху):\n' +
@@ -1081,6 +1187,7 @@ var BSFix = (function () {
     function start() {
         try { hookNoty(); } catch (e) {}
         try { addSettings(); } catch (e) {}
+        try { hookAjax(); } catch (e) {}
         try { hookLoading(); } catch (e) {}
         try { hookPlay(); } catch (e) {}
         try { Lampa.Player.listener.follow('start', onPlayerStart); } catch (e) {}
@@ -1095,5 +1202,5 @@ var BSFix = (function () {
         try { patch(Lampa.Activity.active().activity.component); } catch (e) {}
     }
 
-    return { start: start, _episodeGuard: episodeGuard, _missText: missText, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
+    return { start: start, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
 })();
