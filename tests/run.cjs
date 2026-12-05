@@ -6534,7 +6534,7 @@ async function serviceTests() {
     const q = c => comp.html.querySelector(c);
     t('афиша: № 1 топа фильмов дня, «ТОП 10 · № 1 среди фильмов сегодня», кнопки: «Смотреть» и значки «Подробнее», «В список», «Трейлер» (владелец 2026-12-04)',
         q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 100' && /№ 1 среди фильмов сегодня/.test(q('.bs-sh__badge').textContent) &&
-        !has(q('.bs-sh__badge'), 'hide') && q('.bs-sh__top').textContent === 'ТОП10' && comp.html.querySelectorAll('.bs-sh__btn').map(b => b.textContent).join('|') === 'Смотреть|||' && comp.html.querySelectorAll('.bs-sh__ibl').map(b => b.textContent).join('|') === 'Подробнее|В список|Трейлер' &&
+        !has(q('.bs-sh__badge'), 'hide') && /^ТОП ?10$/.test(q('.bs-sh__top').textContent) && comp.html.querySelectorAll('.bs-sh__btn').map(b => b.textContent).join('|') === 'Смотреть|||' && comp.html.querySelectorAll('.bs-sh__ibl').map(b => b.textContent).join('|') === 'Подробнее|В список|Трейлер' &&
         has(q('.bs-sh__panel'), 'bs-sh--bill'));
     t('афиша: логотип названия из TMDB (русский png лучше svg и английского)', s.M._pickLogo([{ iso_639_1: 'en', file_path: '/en.png' }, { iso_639_1: 'ru', file_path: '/ru.svg' }, { iso_639_1: 'ru', file_path: '/ru.png' }]) === '/ru.png' &&
         s.calls.reqs.some(u => /movie\/100\/images\?include_image_language=ru,en,null/.test(u)) && /ru\.png/.test(s.store.bs_stream_logos || ''));
@@ -8698,6 +8698,45 @@ async function serviceTests() {
                 b.rep.length === 1 && was === 'tab:netflix' && b.S.tabsFocus === 'tab:mine');
             b.R.adds.bs_stream_tabs.left();
             t('тестер 2.4.22 №5: и «влево» в перестройку — тоже', b.S.tabsFocus === 'tab:amazon');
+        }
+        {   // 2.4.24 (владелец 2026-12-05): капсула «Сериалы · Фильмы» — второй строкой; пульт по двум строкам
+            const a = home();
+            a.x.ctx.Lampa.Controller.collectionFocus = el => { if (el) a.x.$(el).trigger('hover:focus'); };
+            const T = () => a.R.adds.bs_stream_tabs, now = () => a.S.tabNow;
+            const sub = a.cp.html.querySelector('.bs-tabs__sub');
+            t('2.4.24: у Prime Video капсула — в .bs-tabs строкой под окном ленты (bs-tabs--sub), не в ленте',
+                !!sub && /bs-tabs--sub/.test(sub.parentNode.className) && !a.cp.html.querySelector('.bs-tabs__in .bs-tabs__sub'));
+            T().down();
+            t('2.4.24: «вниз» со строки вкладок — на выбранный вид капсулы', now() === 'sub:tv');
+            T().right(); const r1 = now(); T().right(); const r2 = now(); T().left();
+            t('2.4.24: «вправо» / «влево» — только по капсуле (со второго вида «вправо» никуда)', r1 === 'sub:movie' && r2 === 'sub:movie' && now() === 'sub:tv');
+            T().up();
+            t('2.4.24: «вверх» с капсулы — на выбранную вкладку (фокуса на строке ещё не было)', now() === 'tab:amazon');
+            a.focus('tab:netflix'); T().down(); T().up();
+            t('2.4.24: «вверх» с капсулы — на вкладку, где был фокус', now() === 'tab:netflix');
+            T().right(); const rr = now(); T().down(); T().down();
+            t('2.4.24: «вправо» со строки вкладок — по строке (не на капсулу); «вниз» с капсулы — с вкладок уходим (на афишу / ряды)', rr !== 'tab:netflix' && /^tab:/.test(rr) && now() === '');   // leaveTabs: S.tabNow снят (в макете афиши и рядов нет — снова строка)
+            a.cp.bsTabs(); T().toggle();
+            t('2.4.24: «вниз» из меню сверху (toTabs(\'\', top)) — на строку вкладок, даже если фокус был на капсуле', /^tab:/.test(now()) && a.R.toggles.slice(-1)[0] === 'bs_stream_tabs');
+            T().down(); a.cp.bsTabs(); T().toggle();
+            t('2.4.24: фокус на капсуле, «вниз» из меню — на вкладку строки, где был фокус', now() === rr);
+            const was = now();
+            a.md.onDestroy.call(a.cp);
+            let threw = false; try { T().down(); T().up(); } catch (e) { threw = true; }
+            t('2.4.24: главную закрыли (перестройка) — «вверх» / «вниз» на её строке ничего не делают', !threw && now() === was);
+        }
+        {   // ревью 2.4.24: «вниз» на капсулу прежней главной, пока идёт смена вкладки, — вид новой вкладки не меняется
+            const a = home();
+            a.focus('tab:netflix'); a.ck.go(400);                // остановка фокуса: смена на Netflix назначена, ряды ещё идут
+            a.S.tabNow = 'sub:movie';                            // «вниз»: фокус на капсуле прежней главной (там выбран вид «Фильмы»)
+            a.ck.go(700);
+            t('ревью 2.4.24: фокус на капсуле прежней главной — новая главная (Netflix · Сериалы) ставит фокус на свою капсулу с выбранным видом, не на «Фильмы»',
+                a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.rep[0].bs_svc_kind === 'tv' && a.S.tabsFocus === 'sub:tv');
+            const b = home();
+            b.focus('tab:all'); b.ck.go(400);
+            b.S.tabNow = 'sub:movie';
+            b.ck.go(700);
+            t('ревью 2.4.24: у новой вкладки капсулы нет («Всё») — фокус на назначенную вкладку', b.rep.length === 1 && b.S.tabsFocus === 'tab:all');
         }
         {   // тестер 2.4.22 №4: «вниз» из меню сверху на главной со строкой вкладок — на вкладки (не на «Смотреть»)
             const a = home();

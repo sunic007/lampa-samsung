@@ -373,8 +373,9 @@
                 // две строки (владелец 2026-12-05): вкладки сервисов и под ними капсула «Сериалы · Фильмы»; по строке ходим
                 // влево / вправо сами (не по геометрии); вниз: вкладки → капсула → афиша; вверх: капсула → вкладка, где был
                 // фокус (иначе выбранная), со строки вкладок — в меню сверху (topKey: фокус не сдвинулся)
-                up: function () { if (inSub(h.tabLast)) focusTab(h.tabRow || tabEl('tab:' + curTab)); },
-                down: function () { var u = !inSub(h.tabLast) && subOn(); if (u) focusTab(u); else leaveTabs(); },
+                // (главную уже перестраивают — h.dead: строки нет, пульт ждёт новую главную; как tabStep)
+                up: function () { if (h.dead) return; if (inSub(h.tabLast)) focusTab(h.tabRow || tabEl('tab:' + curTab)); },
+                down: function () { if (h.dead) return; var u = !inSub(h.tabLast) && subOn(); if (u) focusTab(u); else leaveTabs(); },
                 left: function () { if (!tabStep(-1) && !S.keyRep) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
                 right: function () { tabStep(1); },
                 back: function () { leaveTabs(); }
@@ -536,6 +537,7 @@
             h.badge.innerHTML = '';
             if (r) heroBadge(h.badge, r);
             $(h.badge).toggleClass('hide', !r);
+            $(h.info).toggleClass('bs-sh__info--rank', !!r);         // CSS: строка «ТОП 10» есть — под капсулой логотип ниже (2.4.24)
             h.meta.innerHTML = '';
             heroMeta(h.meta, a, h.tag);
             // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04

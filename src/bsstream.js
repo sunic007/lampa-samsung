@@ -1242,8 +1242,16 @@ var BSStream = (function () {
             B + '.bs-tn-on .bs-tk--grid:not(.bs-tk--sub) .bs-tk__gwrap{top:12.4em}',
             B + '.bs-tn-on .bs-tk--grid:not(.bs-tk--sub) .bs-tk__gsub{min-height:0;margin:0}',      // пустая подпись места не держит
             B + ' .bs-sh--svc .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh__logo{height:5em}',   // логотип крупнее (владелец 2026-12-04: при 1280 был 70 px)
-            // под вкладками строка «Сериалы · Фильмы» (2.4.24) — место логотипа на .5em ниже (≈ 68 px при 1280), афиша на капсулу не заходит
-            B + ' .bs-sh--svc .bs-tabs--sub~.bs-sh__info .bs-sh__logo{height:4.5em}',
+            // афиша одной высоты (2.4.24, см. 80-settings-css-export.js): описание держит место своих строк (2, со «ТОП 10» — 1);
+            // место логотипа — по тому, что над текстом: капсула «Сериалы · Фильмы» и строка «ТОП 10» — ниже, ничего — до вкладок
+            B + ' .bs-sh--svc .bs-sh--bill .bs-sh__descr,' + B + ' .bs-sh--home .bs-sh--bill .bs-sh__descr{min-height:2.8em}',
+            B + ' .bs-sh--svc .bs-sh--bill .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--home .bs-sh--bill .bs-sh__badge:not(.hide)~.bs-sh__descr{min-height:1.4em}',
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info .bs-sh__descr{-webkit-line-clamp:2;min-height:2.8em}',
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info--rank .bs-sh__descr{-webkit-line-clamp:1;min-height:1.4em}',
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info .bs-sh__logo{height:4.8em}',
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info--rank .bs-sh__logo{height:4em}',
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo{height:7.5em}',
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo{height:5em}',
             // сообщения Lampa — справа сверху под строкой вкладок (при многих сервисах закрывали их), не поверх ряда «Топ 10» (владелец 2026-12-04)
             // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка
             // — нейтральная: «нет трейлера» не «успех»; ошибка ядра (noty--style--error) — красная, как была; фон почти сплошной —
@@ -1946,10 +1954,14 @@ var BSStream = (function () {
         // обрезано и с фокусом на «＋ Мои сервисы»: лента едет только до вкладки в фокусе.)
         var bar = div('bs-tabs'), vp = div('bs-tabs__vp', bar), box = div('bs-tabs__in', vp), row = div('bs-tabs__row', box);
         tabsShift(box, S.tabsX || 0);                               // с того же места, что прежняя строка (новая главная, заготовка)
-        if (S.tabsVp) vp.className = S.tabsVp;          // и с той же тенью у краёв — без мигания при смене вкладки
-        mk(row, 'tab:all', 'Всё', curTab === 'all');
-        svcMine().forEach(function (id) { var s = svcById(id); mk(row, 'tab:' + id, s.tab || s.name, curTab === id); });
-        mk(row, 'tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
+        if (S.tabsVp) vp.className = S.tabsVp;                      // и с той же тенью у краёв, теми же скрытыми вкладками —
+        var cut = S.tabsCut || {}, put = function (key, text, on, cls) {   // без мигания при смене вкладки
+            var t = mk(row, key, text, on, cls);
+            if (cut[key] && t) t.className += ' bs-tab--cut';
+        };
+        put('tab:all', 'Всё', curTab === 'all');
+        svcMine().forEach(function (id) { var s = svcById(id); put('tab:' + id, s.tab || s.name, curTab === id); });
+        put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
             bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
             var sub = div('bs-tabs__sub', bar);
@@ -1968,7 +1980,9 @@ var BSStream = (function () {
     /** Лента вкладок шире своего окна (7+ сервисов; окно кончается у границы безопасной зоны справа — CSS .bs-tabs):
      *  ленту сдвигаем (только transform) так, чтобы вкладка el была видна целиком и с полем до края. Сдвиг помним (S.tabsX):
      *  строка новой главной и заготовки встаёт туда же — без скачка. Всё влезает — сдвига нет. Справа / слева есть
-     *  скрытые вкладки — у окна класс bs-tabs--more-r / --more-l: край уходит в тень (CSS, только opacity), а не режет слово.
+     *  скрытые вкладки — у окна класс bs-tabs--more-r / --more-l: край уходит в тень (CSS, только opacity); вкладка, которую
+     *  край окна режет, — с классом bs-tab--cut (прозрачная): обрезанного слова («Disn», «Ив») не видно (тестер 2.4.24).
+     *  Поле до края (6.5 % окна) шире тени (5 %): вкладка в фокусе не в тени и не обрезана.
      *  Капсулы «Сериалы · Фильмы» здесь нет (она строкой ниже, el из неё — ленту не трогаем).
      *  Размеры (offsetWidth и т. п.) заставляют браузер считать раскладку всей главной прямо в нажатии, а зовут нас на каждый
      *  фокус вкладки и афиши. Поэтому у строки, которая влезает с запасом (обычный случай: до 6 сервисов), меряем один раз
@@ -1980,7 +1994,7 @@ var BSStream = (function () {
         var vw = vp.clientWidth || 0, full = box.offsetWidth || 0;
         if (vw <= 0) return;                                        // строка не видна (экран не построен) — потом
         bar.bsFit = full <= vw * 0.9 ? window.innerWidth : 0;      // запас 10 %: вкладка в фокусе крупнее, шрифт мог догрузиться
-        var x = S.tabsX || 0, pad = Math.round(vw * 0.04), l = el.offsetLeft, r = l + el.offsetWidth;
+        var x = S.tabsX || 0, pad = Math.round(vw * 0.065), l = el.offsetLeft, r = l + el.offsetWidth;
         if (l - x < pad) x = l - pad;
         if (r - x > vw - pad) x = r - vw + pad;
         x = Math.max(0, Math.min(x, full - vw + pad));             // у последней вкладки — то же поле (растёт в фокусе)
@@ -1989,6 +2003,15 @@ var BSStream = (function () {
         var cls = 'bs-tabs__vp' + (x > 0 ? ' bs-tabs--more-l' : '') + (full - x > vw + 1 ? ' bs-tabs--more-r' : '');
         S.tabsVp = cls;
         if (vp.className !== cls) vp.className = cls;
+        var tabs = box.firstChild.childNodes, cut = {}, i, t, tl, on;
+        for (i = 0; i < tabs.length; i++) {
+            t = tabs[i];
+            tl = t.offsetLeft;
+            on = tl < x - 1 || tl + t.offsetWidth > x + vw + 1;
+            if (on) cut[t.getAttribute('data-tab')] = 1;
+            if (on !== /(^| )bs-tab--cut( |$)/.test(t.className)) $(t).toggleClass('bs-tab--cut', on);
+        }
+        S.tabsCut = cut;
     }
     /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку.
      *  Перестройка главной в ядре — сотни мс работы (процессор ×6: 0,5–1,2 с), всё это время экран не обновляется. Поэтому
@@ -2067,7 +2090,12 @@ var BSStream = (function () {
         lsSet(SVC_TAB, g.tab);
         // фокус пока шёл дальше по вкладкам (смену назначили, а человек нажал ещё «вправо») — новая главная ставит его туда,
         // где он сейчас, а не на назначенную вкладку: нажатие не теряется (тестер 2.4.22), остановка фокуса сменит вкладку дальше
-        S.tabsFocus = g.key && S.tabNow ? S.tabNow : g.key;
+        // Фокус на капсуле «Сериалы · Фильмы» прежней главной (нажали «вниз», пока шла смена) — это вид ПРЕЖНЕГО сервиса: на новой
+        // главной — капсула с её выбранным видом (есть) или назначенная вкладка; иначе остановка фокуса на «sub:movie» новой
+        // главной сменила бы вид, который никто не выбирал (ревью 2.4.24)
+        var now = S.tabNow || '';
+        if (now.indexOf('sub:') === 0) now = g.s && svcKinds(g.s).length > 1 ? 'sub:' + g.kind : '';
+        S.tabsFocus = g.key && now ? now : g.key;
         try { Lampa.Activity.replace(g.o); } catch (e) { log('вкладка', e && e.message); tabGhostDrop(true); return; }
         tabGhostWatch();
     }
@@ -2121,6 +2149,7 @@ var BSStream = (function () {
     /** Значок «ТОП 10» и место в топе (афиша главной и заготовка вкладки). */
     function heroBadge(badge, r) {
         var top = div('bs-sh__top', badge, 'ТОП');
+        span(top, ' ', 'bs-sh__topsp');                            // пробел — только в одну строку (под капсулой, CSS; 2.4.24)
         top.appendChild(document.createElement('br'));
         top.appendChild(document.createTextNode('10'));
         div('bs-sh__rank', badge, '№ ' + r.n + ' среди ' + (r.tv ? 'сериалов' : 'фильмов') + ' сегодня');
@@ -2398,6 +2427,7 @@ var BSStream = (function () {
     function svcSaved() {
         var a = null;
         try { a = Lampa.Activity.active(); } catch (e) {}
+        S.tabsX = 0; S.tabsVp = ''; S.tabsCut = null;                 // список другой — сдвиг ленты и тени у краёв мерить заново
         if (!a || a.component !== 'main' || a.source === NP) return;
         var cur = a.source === SVC_SRC ? a.bs_svc : 'all';
         if (cur !== 'all' && svcMine().indexOf(cur) < 0) return svcGo('all', '', 'tab:mine');
@@ -2777,8 +2807,9 @@ var BSStream = (function () {
                 // две строки (владелец 2026-12-05): вкладки сервисов и под ними капсула «Сериалы · Фильмы»; по строке ходим
                 // влево / вправо сами (не по геометрии); вниз: вкладки → капсула → афиша; вверх: капсула → вкладка, где был
                 // фокус (иначе выбранная), со строки вкладок — в меню сверху (topKey: фокус не сдвинулся)
-                up: function () { if (inSub(h.tabLast)) focusTab(h.tabRow || tabEl('tab:' + curTab)); },
-                down: function () { var u = !inSub(h.tabLast) && subOn(); if (u) focusTab(u); else leaveTabs(); },
+                // (главную уже перестраивают — h.dead: строки нет, пульт ждёт новую главную; как tabStep)
+                up: function () { if (h.dead) return; if (inSub(h.tabLast)) focusTab(h.tabRow || tabEl('tab:' + curTab)); },
+                down: function () { if (h.dead) return; var u = !inSub(h.tabLast) && subOn(); if (u) focusTab(u); else leaveTabs(); },
                 left: function () { if (!tabStep(-1) && !S.keyRep) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
                 right: function () { tabStep(1); },
                 back: function () { leaveTabs(); }
@@ -2940,6 +2971,7 @@ var BSStream = (function () {
             h.badge.innerHTML = '';
             if (r) heroBadge(h.badge, r);
             $(h.badge).toggleClass('hide', !r);
+            $(h.info).toggleClass('bs-sh__info--rank', !!r);         // CSS: строка «ТОП 10» есть — под капсулой логотип ниже (2.4.24)
             h.meta.innerHTML = '';
             heroMeta(h.meta, a, h.tag);
             // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
@@ -5474,6 +5506,7 @@ var BSStream = (function () {
             '.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg{max-height:100%}',
             '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.25em}',
             '.bs-sh__top{display:inline-block;border:.08em solid ' + FOG + ';color:' + SCR + ';font-size:1em;font-weight:800;line-height:1;padding:.2em .3em;margin-right:.6em;text-align:center;border-radius:.2em}',
+            '.bs-sh__topsp{display:none}',
             // design2: строка сведений без точек и капса — отступами; рейтинг — светлым и жирным, остальное — «туман»
             // одна строка: пункты без пробелов между собой не переносятся по одному, а с плашкой сервиса строка длиннее — хвост (жанр) уходит в «…»
             // строка шире колонки описания (тестер 2.4.22: обрезалась у 48 % экрана, справа ~900 px пусто): 33.6em строки = 42em Lampa —
@@ -5485,6 +5518,23 @@ var BSStream = (function () {
             '.bs-sh__label{margin-top:.5em;color:' + SCR + ';font-weight:700;font-size:1.25em}',
             '.bs-sh__descr{margin-top:.6em;color:' + SCR + ';line-height:1.4;font-size:1.25em;' + clamp(2) + '}',
             '.bs-sh--bill .bs-sh__descr{-webkit-line-clamp:3}',
+            /* Афиша (вид с кнопками) — одной высоты, какой бы ни был текст (2.4.24, тестер: пустая полоса 75–125 px под вкладками):
+             * блок текста прижат к низу, поэтому описание держит место всех своих строк (min-height = строк × 1.4em), а
+             * место логотипа зависит от того, что над текстом: капсула «Сериалы · Фильмы» под вкладками (.bs-tabs--sub) и строка
+             * «ТОП 10» (.bs-sh__info--rank) — логотип ниже; ни того ни другого — выше, до вкладок. Только в виде с кнопками
+             * (.bs-sh--bill): в рядах блок свой (min-height 13.6em). Меню сверху — свои числа (15-topnav.js). */
+            '.bs-sh--bill .bs-sh__descr{min-height:4.2em}',
+            '.bs-sh--svc .bs-sh--bill .bs-sh__badge:not(.hide)~.bs-sh__descr{min-height:2.8em}',
+            // под капсулой: описание — 2 строки; «ТОП 10» — в одну строку (плашка «ТОП 10» и «№ 1 …» рядом), отступ меньше
+            '.bs-sh--bill .bs-tabs--sub~.bs-sh__info .bs-sh__descr{-webkit-line-clamp:2;min-height:2.8em}',
+            '.bs-tabs--sub~.bs-sh__info .bs-sh__badge{margin-top:.45em}',
+            '.bs-tabs--sub~.bs-sh__info .bs-sh__top br{display:none}',
+            '.bs-tabs--sub~.bs-sh__info .bs-sh__topsp{display:inline}',
+            '.bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info .bs-sh__logo{height:8.5em}',
+            '.bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info--rank .bs-sh__logo{height:6em}',
+            '.bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo,.bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo{height:9.5em}',
+            '.bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo{height:7.4em}',
+            '.bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo{height:5.7em}',   // описание — 3 строки (у сервиса — 2)
             '.bs-sh__btns{display:none;margin-top:1.3em}',
             '.bs-sh--bill .bs-sh__btns{' + flex + '}',
             '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + EVE + ';color:' + BTX + ';font-weight:700;font-size:1.25em;text-shadow:none}',
@@ -5558,12 +5608,14 @@ var BSStream = (function () {
             // лишнее обрезано окном; капсула «Сериалы · Фильмы» — второй строкой под ним, вне окна (владелец 2026-12-05)
             '.bs-tabs{position:absolute;left:2.4em;right:4.3em;top:1.1em;text-align:left;z-index:3;white-space:nowrap;' + tr('transition', 'opacity .25s') + '}',
             '.bs-tabs__vp{position:relative;overflow:hidden;white-space:nowrap}',
-            // за краем окна есть ещё вкладки — край уходит в тень (2.2em: меньше поля tabsScroll 4 % — вкладка в фокусе не в тени);
-            // слои постоянные, меняется только opacity
-            '.bs-tabs__vp:before,.bs-tabs__vp:after{content:"";position:absolute;top:0;bottom:0;width:2.2em;z-index:1;pointer-events:none;opacity:0;' + tr('transition', 'opacity .2s') + '}',
-            '.bs-tabs__vp:before{left:0;' + grad('90deg', 'left', NA('.95') + ' 0%,' + NA(0) + ' 100%') + '}',
-            '.bs-tabs__vp:after{right:0;' + grad('270deg', 'right', NA('.95') + ' 0%,' + NA(0) + ' 100%') + '}',
+            // за краем окна есть ещё вкладки — край уходит в тень: 5 % окна (поле tabsScroll — 6.5 %: вкладка в фокусе не в тени),
+            // к самому краю почти сплошная «ночь» — полоса ленты не обрывается резким краем; вкладка, которую режет край, —
+            // прозрачная (bs-tab--cut): обрезанного слова нет (тестер 2.4.24: «Disn», «Ив»). Слои постоянные, меняется только opacity
+            '.bs-tabs__vp:before,.bs-tabs__vp:after{content:"";position:absolute;top:0;bottom:0;width:5%;z-index:1;pointer-events:none;opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-tabs__vp:before{left:0;' + grad('90deg', 'left', NA('.97') + ' 0%,' + NA('.85') + ' 35%,' + NA(0) + ' 100%') + '}',
+            '.bs-tabs__vp:after{right:0;' + grad('270deg', 'right', NA('.97') + ' 0%,' + NA('.85') + ' 35%,' + NA(0) + ' 100%') + '}',
             '.bs-tabs--more-l:before,.bs-tabs--more-r:after{opacity:1}',
+            '.bs-tabs__row .bs-tab--cut{opacity:0}',
             'body.bs-stream-lite .bs-tabs__vp:before,body.bs-stream-lite .bs-tabs__vp:after,.bs-gh .bs-tabs__vp:before,.bs-gh .bs-tabs__vp:after{' + tr('transition', 'none') + '}',
             '.bs-tabs__in{position:relative;display:inline-block;vertical-align:top;white-space:nowrap;' + trans('transform .2s cubic-bezier(.2,.8,.2,1)') + '}',
             'body.bs-stream-lite .bs-tabs__in,body.no--animation .bs-tabs__in,.bs-gh .bs-tabs__in{' + tr('transition', 'none') + '}',

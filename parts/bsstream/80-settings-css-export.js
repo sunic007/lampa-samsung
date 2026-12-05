@@ -210,6 +210,7 @@
             '.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg{max-height:100%}',
             '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.25em}',
             '.bs-sh__top{display:inline-block;border:.08em solid ' + FOG + ';color:' + SCR + ';font-size:1em;font-weight:800;line-height:1;padding:.2em .3em;margin-right:.6em;text-align:center;border-radius:.2em}',
+            '.bs-sh__topsp{display:none}',
             // design2: строка сведений без точек и капса — отступами; рейтинг — светлым и жирным, остальное — «туман»
             // одна строка: пункты без пробелов между собой не переносятся по одному, а с плашкой сервиса строка длиннее — хвост (жанр) уходит в «…»
             // строка шире колонки описания (тестер 2.4.22: обрезалась у 48 % экрана, справа ~900 px пусто): 33.6em строки = 42em Lampa —
@@ -221,6 +222,23 @@
             '.bs-sh__label{margin-top:.5em;color:' + SCR + ';font-weight:700;font-size:1.25em}',
             '.bs-sh__descr{margin-top:.6em;color:' + SCR + ';line-height:1.4;font-size:1.25em;' + clamp(2) + '}',
             '.bs-sh--bill .bs-sh__descr{-webkit-line-clamp:3}',
+            /* Афиша (вид с кнопками) — одной высоты, какой бы ни был текст (2.4.24, тестер: пустая полоса 75–125 px под вкладками):
+             * блок текста прижат к низу, поэтому описание держит место всех своих строк (min-height = строк × 1.4em), а
+             * место логотипа зависит от того, что над текстом: капсула «Сериалы · Фильмы» под вкладками (.bs-tabs--sub) и строка
+             * «ТОП 10» (.bs-sh__info--rank) — логотип ниже; ни того ни другого — выше, до вкладок. Только в виде с кнопками
+             * (.bs-sh--bill): в рядах блок свой (min-height 13.6em). Меню сверху — свои числа (15-topnav.js). */
+            '.bs-sh--bill .bs-sh__descr{min-height:4.2em}',
+            '.bs-sh--svc .bs-sh--bill .bs-sh__badge:not(.hide)~.bs-sh__descr{min-height:2.8em}',
+            // под капсулой: описание — 2 строки; «ТОП 10» — в одну строку (плашка «ТОП 10» и «№ 1 …» рядом), отступ меньше
+            '.bs-sh--bill .bs-tabs--sub~.bs-sh__info .bs-sh__descr{-webkit-line-clamp:2;min-height:2.8em}',
+            '.bs-tabs--sub~.bs-sh__info .bs-sh__badge{margin-top:.45em}',
+            '.bs-tabs--sub~.bs-sh__info .bs-sh__top br{display:none}',
+            '.bs-tabs--sub~.bs-sh__info .bs-sh__topsp{display:inline}',
+            '.bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info .bs-sh__logo{height:8.5em}',
+            '.bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info--rank .bs-sh__logo{height:6em}',
+            '.bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo,.bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo{height:9.5em}',
+            '.bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo{height:7.4em}',
+            '.bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo{height:5.7em}',   // описание — 3 строки (у сервиса — 2)
             '.bs-sh__btns{display:none;margin-top:1.3em}',
             '.bs-sh--bill .bs-sh__btns{' + flex + '}',
             '.bs-sh__btn{' + row + ';height:2.95em;padding:0 1.2em 0 1em;margin-right:1.5em;border-radius:' + PILL + ';background:' + EVE + ';color:' + BTX + ';font-weight:700;font-size:1.25em;text-shadow:none}',
@@ -294,12 +312,14 @@
             // лишнее обрезано окном; капсула «Сериалы · Фильмы» — второй строкой под ним, вне окна (владелец 2026-12-05)
             '.bs-tabs{position:absolute;left:2.4em;right:4.3em;top:1.1em;text-align:left;z-index:3;white-space:nowrap;' + tr('transition', 'opacity .25s') + '}',
             '.bs-tabs__vp{position:relative;overflow:hidden;white-space:nowrap}',
-            // за краем окна есть ещё вкладки — край уходит в тень (2.2em: меньше поля tabsScroll 4 % — вкладка в фокусе не в тени);
-            // слои постоянные, меняется только opacity
-            '.bs-tabs__vp:before,.bs-tabs__vp:after{content:"";position:absolute;top:0;bottom:0;width:2.2em;z-index:1;pointer-events:none;opacity:0;' + tr('transition', 'opacity .2s') + '}',
-            '.bs-tabs__vp:before{left:0;' + grad('90deg', 'left', NA('.95') + ' 0%,' + NA(0) + ' 100%') + '}',
-            '.bs-tabs__vp:after{right:0;' + grad('270deg', 'right', NA('.95') + ' 0%,' + NA(0) + ' 100%') + '}',
+            // за краем окна есть ещё вкладки — край уходит в тень: 5 % окна (поле tabsScroll — 6.5 %: вкладка в фокусе не в тени),
+            // к самому краю почти сплошная «ночь» — полоса ленты не обрывается резким краем; вкладка, которую режет край, —
+            // прозрачная (bs-tab--cut): обрезанного слова нет (тестер 2.4.24: «Disn», «Ив»). Слои постоянные, меняется только opacity
+            '.bs-tabs__vp:before,.bs-tabs__vp:after{content:"";position:absolute;top:0;bottom:0;width:5%;z-index:1;pointer-events:none;opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-tabs__vp:before{left:0;' + grad('90deg', 'left', NA('.97') + ' 0%,' + NA('.85') + ' 35%,' + NA(0) + ' 100%') + '}',
+            '.bs-tabs__vp:after{right:0;' + grad('270deg', 'right', NA('.97') + ' 0%,' + NA('.85') + ' 35%,' + NA(0) + ' 100%') + '}',
             '.bs-tabs--more-l:before,.bs-tabs--more-r:after{opacity:1}',
+            '.bs-tabs__row .bs-tab--cut{opacity:0}',
             'body.bs-stream-lite .bs-tabs__vp:before,body.bs-stream-lite .bs-tabs__vp:after,.bs-gh .bs-tabs__vp:before,.bs-gh .bs-tabs__vp:after{' + tr('transition', 'none') + '}',
             '.bs-tabs__in{position:relative;display:inline-block;vertical-align:top;white-space:nowrap;' + trans('transform .2s cubic-bezier(.2,.8,.2,1)') + '}',
             'body.bs-stream-lite .bs-tabs__in,body.no--animation .bs-tabs__in,.bs-gh .bs-tabs__in{' + tr('transition', 'none') + '}',
