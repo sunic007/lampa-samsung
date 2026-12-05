@@ -10232,6 +10232,247 @@ async function serviceTests() {
     }
     t('склейка: src/bsstream.js == parts/bsstream/*.js (python tools/join.py --check)', same);
 }
+/* ---- скорость поиска источника (владелец 2026-12-05: «ускорить поиск по источникам») ----
+ * Замер в браузере (tests/browser-smoke.mjs --src-speed-only): от ОК на «Смотреть» до запуска плеера. Здесь — то же на
+ * заглушках и своих часах: где раньше стояли впустую (600 мс перед включением найденного варианта, 6 с отсчёта плагина
+ * под заставкой, 16 с после последнего источника плагина, 8 с у списка, который ждёт выбора, 12 с на мёртвый адрес
+ * плагина при каждом запуске). */
+{
+    let clock = null;
+    const mkClock = () => {
+        let now = 0, list = [], id = 0;
+        const c = { iv: {},
+            set: (f, ms) => { list.push({ id: ++id, at: now + (ms || 0), f }); return id; },
+            clear: x => { list = list.filter(q => q.id !== x); },
+            run: ms => { const end = now + ms; for (;;) { list.sort((a, b) => a.at - b.at || a.id - b.id); const x = list[0]; if (!x || x.at > end) break; list.shift(); now = x.at; x.f(); } now = end; },
+            every: (f, ms) => { const o = { f }, me = ++id; const loop = () => { list.push({ id: me, at: now + ms, f: () => { if (o.f) { o.f(); if (o.f) loop(); } } }); }; o.stop = () => { o.f = null; list = list.filter(q => q.id !== me); }; c.iv[me] = o; loop(); return me; },
+            stop: x => { if (c.iv[x]) c.iv[x].stop(); },
+            now: () => now };
+        return c;
+    };
+    {   /* 1. bscontinue.js: фильм — найденный вариант включаем сразу, как экран источника готов (было: всегда через 600 мс) */
+        const mk = () => {
+            clock = mkClock();
+            const film = { id: 7, title: 'Фильм', original_title: 'Film' }, entered = [], comp = { pre: [], prefetchFileUrl(x) { this.pre.push(x); } }, st = { screen: comp };
+            const ctx = { $: () => ({}), document: { addEventListener() {} }, console: { log() {} }, setTimeout: clock.set, clearTimeout: clock.clear, setInterval: () => 0, clearInterval() {}, Date, Math, JSON, String, Object, Array, parseInt, isNaN,
+                localStorage: { getItem: () => null, setItem() {} },
+                Lampa: { Noty: { show() {} }, Utils: { hash: s => s }, Storage: { get: (k, d) => d, field: () => undefined, cache: () => ({}) },
+                    Activity: { active: () => ({ movie: film, activity: { component: st.screen } }) } } };
+            ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bscontinue.js'), 'utf8') + ';this.M=BSContinue;', ctx);
+            ctx.M._autoResume({ movie: film });                                   // «Смотреть» на новом фильме — сразу по-русски
+            return { C: ctx.M, entered, comp, st, params: { onEnter: it => entered.push(it) }, items: [{ method: 'call', translate: 'Оригинал (ENG)', url: 'a' }, { method: 'call', translate: 'Дубляж', url: 'b' }] };
+        };
+        let r = mk();
+        r.C.onDraw(r.items, r.params, r.comp); clock.run(100);
+        t('скорость: фильм — вариант включается сразу после списка (не через 600 мс)', r.entered.length === 1 && r.entered[0] === r.items[1]);
+        t('скорость: фоновый запрос ссылки плагина отменён — второго такого же запроса не будет', r.comp.pre.length === 1 && !r.comp.pre[0]);
+        clock.run(2000);
+        t('скорость: вариант включается один раз', r.entered.length === 1);
+        r = mk(); r.st.screen = {};                                                // экран источника ещё не на экране (список из памяти плагина)
+        r.C.onDraw(r.items, r.params, r.comp); clock.run(100);
+        const early = r.entered.length;
+        r.st.screen = r.comp; clock.run(100);
+        t('скорость: экран источника ещё не активен — ждём его, потом включаем', early === 0 && r.entered.length === 1);
+        r = mk(); r.st.screen = {};
+        r.C.onDraw(r.items, r.params, r.comp); clock.run(500);
+        const before = r.entered.length; clock.run(200);
+        t('скорость: экран так и не стал активным — включаем не позже прежних 600 мс', before === 0 && r.entered.length === 1);
+        r = mk();
+        r.C.onDraw(r.items, r.params); clock.run(100);
+        t('скорость: экран не передан (старый вызов) — тоже без задержки', r.entered.length === 1);
+    }
+    {   /* 2. bsfix.js: под заставкой отсчёт плагина «через 6 с — следующий источник» не ждём; источники плагина кончились — 2,5 с, не 16 */
+        const mk = (o) => {
+            clock = mkClock();
+            const env = Object.assign({ veil: true, timer: 1, classic: 0, nexts: ['b', 'c'], player: false }, o || {}), gave = [];
+            const w = { localStorage: { getItem: () => null, setItem() {} }, BSSources: { here: () => env.veil, giveUp: (c, why) => gave.push(why) } };
+            const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {}, send() {} } }), console: { log() {} }, setTimeout: clock.set, clearTimeout: clock.clear, Date, JSON, Math, Object, String, Array,
+                $: sel => ({ length: /__timer/.test(String(sel)) ? env.timer : /timeout/.test(String(sel)) ? env.classic : 0, last: () => ({ text: () => '' }) }),
+                Lampa: { Storage: { get: () => '' }, Noty: { show() {} }, Player: { close() {}, opened: () => env.player }, Activity: { active: () => ({ component: 'lampac_z', activity: { component: env.screen } }) } } };
+            ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+            const c = { switched: [], asked: 0, nextSource() { return env.nexts[0] || ''; }, switchSource(n) { this.switched.push(n); env.nexts.shift(); }, setDefaultQuality() {}, doesNotAnswer() { this.asked++; }, empty() {}, noConnectToServer() {} };
+            ctx.M._patch(c); env.screen = c;
+            return { c, env, gave };
+        };
+        let r = mk();
+        r.c.doesNotAnswer({}); clock.run(500);
+        t('скорость: под заставкой отсчёт плагина до следующего источника не ждём — переключаем сразу', r.c.switched.join() === 'b' && r.gave.length === 0);
+        r = mk({ veil: false });
+        r.c.doesNotAnswer({}); clock.run(7000);
+        t('скорость: без заставки отсчёт плагина не трогаем (человек его видит и может отменить)', r.c.switched.length === 0 && r.gave.length === 0);
+        r = mk({ classic: 1, timer: 0 });
+        r.c.doesNotAnswer({}); clock.run(7000);
+        t('скорость: классический вид плагина (свой отсчёт .timeout) — как раньше, сами не переключаем и ждём 16 с', r.c.switched.length === 0 && r.gave.length === 0);
+        r = mk({ timer: 0, nexts: [] });
+        r.c.doesNotAnswer({}); clock.run(2000);
+        const g0 = r.gave.length; clock.run(1000);
+        t('скорость: источники плагина кончились (отсчёта нет) — под заставкой следующий плагин через 2,5 с, не через 16', g0 === 0 && r.gave.join() === 'noanswer');
+        r = mk({ timer: 0, nexts: [], veil: false });
+        r.c.doesNotAnswer({}); clock.run(15000);
+        const g1 = r.gave.length; clock.run(1500);
+        t('скорость: без заставки — прежние 16 с', g1 === 0 && r.gave.join() === 'noanswer');
+        r = mk({ player: true });
+        r.c.doesNotAnswer({}); clock.run(500);
+        t('скорость: плеер уже открыт — источник не переключаем', r.c.switched.length === 0);
+        r = mk();
+        r.c.doesNotAnswer({ accsdb: true, msg: 'нет доступа' }); clock.run(500);
+        const sw = r.c.switched.length; clock.run(2100);
+        t('скорость: «нет доступа» — источники плагина не перебираем, к следующему плагину через 2,5 с (как раньше)', sw === 0 && r.c.switched.length === 0 && r.gave.join() === 'denied');
+        {   // Online Mod: пустой балансер — под заставкой следующий через 0,3 с (было 1,2 с), без заставки — как было
+            const om = (veil) => {
+                clock = mkClock();
+                const calls = [], w = { localStorage: { getItem: () => null, setItem() {} }, BSSources: { here: () => veil, step() {}, giveUp() {} } };
+                let c = null;
+                const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {}, send() {} } }), console: { log() {} }, setTimeout: clock.set, clearTimeout: clock.clear, Date, JSON, Math, Object, String, Array,
+                    $: () => ({ length: 0, last: () => ({ text: () => '' }) }),
+                    Lampa: { Storage: { get: () => '' }, Noty: { show() {} }, Player: { close() {}, opened: () => false }, Activity: { active: () => ({ component: 'online_mod', activity: { component: c } }) } } };
+                ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; vm.createContext(ctx);
+                vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+                c = { changeBalanser(n) { calls.push(n); }, empty() {} };
+                ctx.M._patch(c); c.changeBalanser('zetflix'); c.empty();
+                return calls;
+            };
+            let calls = om(true); clock.run(400);
+            t('скорость: Online Mod под заставкой — следующий балансер через 0,3 с', calls.join() === 'zetflix,collaps');
+            calls = om(false); clock.run(1000);
+            const n0 = calls.length; clock.run(300);
+            t('скорость: Online Mod без заставки — как раньше, через 1,2 с', n0 === 1 && calls.join() === 'zetflix,collaps');
+        }
+    }
+    {   /* 3. bssources.js: источник, что сам не включает (Online Mod, Lordfilm, Showy), показал список — не стоим 8 с */
+        const mk = (o) => {
+            clock = mkClock();
+            const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false' }, (o && o.store) || {}), notes = [], pressed = [], failed = [];
+            const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+            const st = { comp: 'full', items: {}, loading: 0, player: false };
+            const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн', trigger: () => { pressed.push(subtitle); st.comp = comp; } });
+            const card = [b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm'), b('view--online view--modss', "MODS's", 'modss')];
+            const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(x) },
+                Listener: { follow() {} }, Plugins: { get: () => [] }, Player: { opened: () => st.player, close() {} },
+                Activity: { active: () => ({ component: st.comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { st.comp = 'full'; } } };
+            const ch = { find: sel => (/buttons--container/.test(sel) ? { each: f => card.forEach(x => f.call(x)) } : sel in st.items ? { length: st.items[sel] } : ch), text: () => ch, prepend: () => ch, attr: () => ch, append: () => ch, css: () => ch, remove: () => ch, length: 0 };
+            const $ = x => (x === '.loading-layer' ? { length: st.loading } : ch);
+            $.trim = x => String(x).trim();
+            const win = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSStream: { wantsEpisode: () => !!(o && o.stream), playFailed: (c, x) => failed.push(x), episodeDrop() {} } };
+            const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date, Math,
+                setTimeout: clock.set, clearTimeout: clock.clear, setInterval: clock.every, clearInterval: clock.stop };
+            win.window = win; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
+            return { S: ctx.M, st, notes, pressed, failed, body: ch };
+        };
+        const film = { id: 5, title: 'Фильм' }, show = { id: 5, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
+        let r = mk();
+        r.S.playOn(r.body, film, ''); clock.run(1500);
+        t('скорость: список ещё не показан — заставка на месте', !!r.S._veil() && r.pressed.join() === 'Online Mod');
+        r.st.items['.online.selector'] = 4; clock.run(1500);
+        t('скорость: Online Mod показал список и ждёт выбора — заставку снимаем сразу (не через 8 с)', r.S._veil() === null && r.notes.some(x => /Выберите, что включить в «Online Mod»/.test(x)));
+        r = mk(); r.st.items['.online.selector'] = 4; r.st.loading = 1;
+        r.S.playOn(r.body, film, ''); clock.run(3000);
+        const held = !!r.S._veil(); clock.run(6000);
+        t('скорость: источник грузит ссылку (слой «Загрузка») — не торопим; прежний срок 8 с остаётся запасным', held && r.S._veil() === null);
+        r = mk(); r.st.items['.online.selector'] = 4; r.st.player = true;
+        r.S.playOn(r.body, film, ''); clock.run(3000);
+        t('скорость: плеер открыт — список за ним не считаем ожиданием выбора', !!r.S._veil());
+        r = mk({ stream: true }); r.st.items['.online.selector'] = 4; r.st.items['.lordfilm-item.selector'] = 9;
+        r.S.playOn(r.body, show, ''); clock.run(1800);
+        t('скорость: серия из «Стрима», источник ждёт выбора — следующий источник сразу (не через 8 с)', r.pressed.slice(0, 2).join() === 'Online Mod,Lordfilm' && r.failed.length === 0);
+        r = mk({ store: { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_modss: 'true' } }); r.st.items['.online.selector'] = 4;
+        r.S.playOn(r.body, film, ''); clock.run(4000);
+        const kept = !!r.S._veil(); clock.run(4500);
+        t('скорость: у плагина без известного списка (MODS) — как раньше, срок 8 с', r.pressed.join() === "MODS's" && kept && r.S._veil() === null);
+        t('скорость: признак списка описан у Online Mod, VOD, Lordfilm, Showy', ['online_mod', 'vod_llpp', 'lordfilm', 'showy'].every(id => typeof r.S.list.filter(s => s.id === id)[0].ready === 'string'));
+    }
+    {   /* 4. bssources.js: адрес плагина — помним, какой открылся; молчащий адрес не ждём 12 с, если зеркало отвечает */
+        const mk = (o) => {
+            o = o || {};
+            clock = mkClock();
+            const myClock = clock, store = o.store || {}, tried = [], probes = [], comps = {};
+            const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+            const Lampa = { Storage: { get: (k, d) => d, set() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] }, Component: { get: n => comps[n] },
+                Utils: { putScriptAsync: (urls, done, bad, ok) => { tried.push(urls[0]); const dead = (o.dead || []).some(h => urls[0].indexOf(h) >= 0), hang = (o.hang || []).some(h => urls[0].indexOf(h) >= 0); if (hang) return; if (dead) bad(urls[0]); else ok(urls[0]); } } };
+            const win = { localStorage: ls, location: { protocol: o.https ? 'https:' : 'http:' } };
+            if (o.fetch !== false) win.fetch = (url, opt) => ({ then: (ok, bad) => { probes.push({ url, opt, ok, bad }); } });
+            const ctx = { window: win, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, JSON, String, Object, Array, Date: { now: () => (o.t0 || 1e12) + myClock.now() }, parseInt, Math,
+                setTimeout: clock.set, clearTimeout: clock.clear };
+            win.window = win; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+            const src = id => ctx.M.list.filter(s => s.id === id)[0];
+            return { S: ctx.M, store, tried, probes, comps, src };
+        };
+        const GH = 'https://nb557.github.io/plugins/online_mod.js', GH_HTTP = 'http://nb557.github.io/plugins/online_mod.js', SURGE = 'https://nb557.surge.sh/online_mod.js';
+        let r = mk({ dead: ['github.io'] }), n = 0;
+        r.S._load(r.src('online_mod'), () => { n++; });
+        t('зеркало: первый запуск — по порядку, до рабочего', r.tried.join() === [GH, GH_HTTP, SURGE].join() && n === 1);
+        const store = r.store;
+        r = mk({ dead: ['github.io'], store, t0: 1e12 + 3600000 });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: следующий запуск — сразу с адреса, что открылся в прошлый раз (не ждём мёртвый основной)', r.tried.join() === SURGE);
+        r = mk({ dead: ['github.io'], store, t0: 1e12 + 4 * 86400000 });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: через 3 дня основной адрес пробуем снова (зеркало не навсегда)', r.tried[0] === GH && r.tried[r.tried.length - 1] === SURGE);
+        r = mk({ dead: ['surge.sh'], store: { bs_src_url_online_mod: (1e12 - 1000) + '|' + SURGE } });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: запомненный адрес не открылся — идём по обычному порядку и помним уже новый рабочий', r.tried.join() === [SURGE, GH].join() && String(r.store.bs_src_url_online_mod).indexOf(GH) > 0);
+        r = mk({ store: { bs_src_url_z01: (1e12 - 1000) + '|http://z01.online/live' } });
+        r.S._load(r.src('z01'), () => {});
+        t('зеркало: запомнен http, а у плагина есть https — https всё равно первым (http-код не подсунуть)', r.tried.join() === 'https://z01.online/live');
+        r = mk({ store: { bs_src_url_showy: (1e12 - 1000) + '|http://smotret24.com/online.js' } });
+        r.S._load(r.src('showy'), () => {});
+        t('зеркало: у плагина только http — запомненное зеркало первым', r.tried.join() === 'http://smotret24.com/online.js');
+        r = mk({ store: { bs_src_url_online_mod: (1e12 - 1000) + '|https://evil.example/online_mod.js' } });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: запомненный адрес не из списка плагина — не грузим его', r.tried.join() === GH);
+        r = mk({ store: { bs_src_url_z01: (1e12 - 1000) + '|http://z01.online/live', bs_src_tls_z01: '1' }, dead: ['z01.online'] });
+        r.S._load(r.src('z01'), () => {});
+        t('зеркало: https уже работал — запомненный http не пробуем вовсе (как раньше)', r.tried.join() === 'https://z01.online/live');
+        // «чёрная дыра»: основной адрес молчит
+        r = mk({ hang: ['github.io'] }); n = 0;
+        r.S._load(r.src('online_mod'), () => { n++; });
+        clock.run(2900);
+        t('молчит: первые 3 с просто ждём — ни запросов-проверок, ни второго адреса', r.tried.length === 1 && r.probes.length === 0);
+        clock.run(200);
+        t('молчит: через 3 с — короткая проверка (HEAD, без чтения ответа) этого адреса и всех запасных разом', r.probes.length === 4 && r.probes.every(p => p.opt && p.opt.method === 'HEAD' && p.opt.mode === 'no-cors') &&
+            r.probes.map(p => p.url).sort().join() === [GH, GH_HTTP, SURGE, 'http://nb557.surge.sh/online_mod.js'].sort().join() && r.tried.length === 1);
+        if (r.probes.length === 4) r.probes.filter(p => p.url === SURGE)[0].ok({});
+        clock.run(2400);
+        t('молчит: зеркало ответило — основному даём ещё 2,5 с', r.tried.length === 1);
+        clock.run(200);
+        t('молчит: основной так и молчит, зеркало живо — грузим с него через ~5,5 с (не через 12 и не через 24)', r.tried.join() === [GH, SURGE].join() && n === 1 && clock.now() < 6000);
+        t('молчит: рабочее зеркало запомнено на следующий запуск', /\|https:\/\/nb557\.surge\.sh\/online_mod\.js$/.test(r.store.bs_src_url_online_mod || ''));
+        r = mk({ hang: ['github.io'] });
+        r.S._load(r.src('online_mod'), () => {});
+        clock.run(3100);
+        r.probes.filter(p => p.url === GH || p.url === SURGE).forEach(p => p.ok({}));
+        clock.run(8000);
+        const slow = r.tried.length; clock.run(1000);
+        t('молчит: сам адрес на проверку ответил (просто медленный) — ждём его прежние 12 с, потом следующий по порядку', slow === 1 && r.tried.length === 2 && r.tried[1] === GH_HTTP);
+        r = mk({ hang: ['github.io'] });
+        r.S._load(r.src('online_mod'), () => {});
+        clock.run(3100);
+        r.probes.filter(p => p.url === SURGE).forEach(p => p.ok({}));
+        r.comps.online_mod = function () {};                                      // скрипт основного адреса всё же выполнился
+        clock.run(3000);
+        t('молчит: плагин успел зарегистрироваться — зеркало не грузим (без второй кнопки)', r.tried.length === 1 && r.probes.length === 4);
+        r = mk({ hang: ['github.io'] });
+        r.S._load(r.src('online_mod'), () => {});
+        clock.run(3100);
+        r.probes.filter(p => p.url !== GH).forEach(p => p.bad(new Error('x')));
+        clock.run(8000);
+        t('молчит: запасные на проверку не ответили — основной не бросаем раньше 12 с', r.tried.length === 1 && r.probes.length === 4);
+        r = mk({ hang: ['github.io'], fetch: false });
+        r.S._load(r.src('online_mod'), () => {});
+        clock.run(11900);
+        const old = r.tried.length; clock.run(200);
+        t('молчит: нет fetch (старый Tizen) — как раньше, 12 с на адрес', old === 1 && r.tried.length === 2 && r.tried[1] === GH_HTTP);
+        r = mk({ hang: ['smotret24.ru'] });
+        r.S._load(r.src('showy'), () => {});
+        clock.run(3100);
+        r.probes.filter(p => /smotret24\.com/.test(p.url)).forEach(p => p.ok({}));
+        clock.run(2600);
+        t('молчит: Showy — smotret24.ru молчит, smotret24.com жив: через ~5,5 с с него', r.tried.join() === 'http://smotret24.ru/online.js,http://smotret24.com/online.js');
+    }
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);
