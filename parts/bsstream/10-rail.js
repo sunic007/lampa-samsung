@@ -452,6 +452,7 @@
             var c = view.parentNode, ti = c && c.querySelector ? c.querySelector('.card__title') : null;
             placeholder(view, ti ? ti.textContent : '');
         }
-        $(view).toggleClass('bs-img-fail', bad);
+        // каждая загрузка постера — сюда (ряд ядро строит целиком): класс трогаем, только если он меняется, без jQuery
+        if (hasCls(view, 'bs-img-fail') !== bad) $(view).toggleClass('bs-img-fail', bad);
     }
 
