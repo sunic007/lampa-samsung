@@ -406,9 +406,11 @@
             '.bs-svp__hint{right:0}',
             '.bs-svp__key{display:inline-block;min-width:1.44em;padding:0 .33em;margin:0 .3em 0 .78em;line-height:1.33em;border-radius:.28em;background:#222B44;color:#fff;font-weight:700;text-align:center}',
             '.bs-svp__done{position:absolute;left:50%;top:0;width:10.353em;height:2.059em;margin-left:-5.176em;line-height:2.059em;text-align:center;border-radius:1.03em;' +
-                'background-color:#E9EDF5;background-image:linear-gradient(180deg,#FFFFFF,#DCE2EE);color:' + NIGHT + ';font-size:2.125em;font-weight:800;' +
-                'box-shadow:0 .19em .47em rgba(0,0,0,.5),inset 0 -.094em 0 rgba(0,0,0,.12);' + trans(MOVE) + '}',
-            '.bs-svp__done.focus{' + tr('transform', 'scale(1.1)') + ';box-shadow:0 0 0 .1em ' + NIGHT + ',0 0 0 .28em ' + SCR + ',0 .19em .47em rgba(0,0,0,.5)}',
+                // без фокуса — тёмная «таблетка» с тонким контуром (тестер 2.4.25: белая читалась как второй фокус); белая — только в фокусе
+                'background-color:#222B44;color:' + SCR + ';font-size:2.125em;font-weight:800;' +
+                'box-shadow:inset 0 0 0 .06em rgba(169,179,203,.55);' + trans(MOVE) + '}',
+            '.bs-svp__done.focus{' + tr('transform', 'scale(1.1)') + ';background-color:#E9EDF5;background-image:linear-gradient(180deg,#FFFFFF,#DCE2EE);color:' + NIGHT +
+                ';box-shadow:0 0 0 .1em ' + NIGHT + ',0 0 0 .28em ' + SCR + ',0 .19em .47em rgba(0,0,0,.5)}',
             // слабый ТВ: без размытой тени и переходов
             'body.bs-stream-lite .bs-svp__t{box-shadow:inset 0 2px 0 rgba(255,255,255,.22),inset 0 -.25em 0 rgba(0,0,0,.28)}',
             'body.bs-stream-lite .bs-svp__t:after,body.bs-stream-lite .bs-svp__lg,body.bs-stream-lite .bs-svp__done{' + tr('transition', 'none') + '}',

@@ -344,6 +344,28 @@
             var bar = h.tabs = tabsBar(curTab, svc, svcKind, tab);
             h.panel.insertBefore(bar, h.panel.firstChild);
             comp.bsTabs = function () { return toTabs('', true); };   // «вниз» из меню сверху (topDown) — на строку вкладок
+            secLate(0);
+        }
+        /* Отмеченный раздел Lampa, которого при постройке строки ещё не было: пункт меню плагина появляется позже главной
+         * (тестер 2.4.25: «Спорт» cub_sport — вкладки нет после каждого запуска). Перепроверяем через SEC_LATE мс и при
+         * возврате на главную (onController); появился — ставим его вкладку на своё место среди разделов, остальные вкладки
+         * не трогаем. Пока фокус на строке вкладок — ждём (строка под пультом не сдвигается); force — фокус сейчас поставят
+         * заново. Проверка — пара запросов к разметке меню, и только пока есть отмеченный раздел без вкладки. */
+        var SEC_LATE = [1000, 2500, 5000, 10000];
+        function secLate(n, force) {
+            clearTimeout(h.secT);
+            if (h.dead || !h.tabs) return;
+            var mine = svcMine(), row = h.tabs.querySelector ? h.tabs.querySelector('.bs-tabs__row') : null, left = 0, i, j, c, t, at;
+            if (!row) return;
+            for (i = 0; i < mine.length; i++) {
+                c = secById(mine[i]);
+                if (!c || tabEl('tab:' + mine[i])) continue;
+                if ((h.onTabs && !force) || !secAvail(c)) { left++; continue; }
+                t = tab(row, 'tab:' + mine[i], c.name, false, 'bs-tab--sec');
+                for (at = null, j = i + 1; !at && j < mine.length; j++) if (secById(mine[j])) at = tabEl('tab:' + mine[j]);   // порядок — как в «Моих сервисах»
+                row.insertBefore(t, at || tabEl('tab:mine'));
+            }
+            if (left && n < SEC_LATE.length) h.secT = setTimeout(function () { secLate(n + 1); }, SEC_LATE[n]);
         }
         function tabEl(key) {
             var all = h.tabs ? $(h.tabs).find('.bs-tab') : [];
@@ -401,7 +423,7 @@
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); }
+        function offTabs() { clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); secLate(SEC_LATE.length); }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
@@ -727,6 +749,7 @@
                 // главная открылась или вернулись на неё — на афише (как у Netflix), если были на ней
                 ctrl.toggle = function () {
                     // сменили вкладку пультом — фокус снова на вкладках; был на вкладках (ушли в полосу и вернулись) — туда же
+                    try { secLate(SEC_LATE.length, true); } catch (x) {}  // вернулись на главную: раздел мог появиться — его вкладку до фокуса
                     if (S.tabsFocus) { var f = S.tabsFocus; S.tabsFocus = ''; if (toTabs(f)) return; }
                     if (h.onTabs && toTabs()) return;
                     if (kind === 'svc' && h.empty0 && !(comp.items && comp.items.length) && toTabs()) return;   // у сервиса пусто — на вкладки

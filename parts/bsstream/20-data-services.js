@@ -351,7 +351,8 @@
         check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
     };
     var COLL_ICO = { tr: 'crescent', dorama: 'fan', anime: 'sakura' };
-    function bsTv() { var B = window.BSTv; return B && fn(B, 'open') ? B : null; }
+    // «Телеканалы» и «Музыка» идут в плеере IPTV ядра (BSTv.start без него пункт не ставит) — нет его, нет и разделов
+    function bsTv() { var B = window.BSTv, ok = false; try { ok = !!Lampa.Player && fn(Lampa.Player, 'iptv'); } catch (e) {} return ok && B && fn(B, 'open') ? B : null; }
     var SECS = [
         { id: 'sec_tv', name: 'Телеканалы', ico: 'tv', color: '#4FA3FF', has: function () { return !!bsTv(); }, go: function () { bsTv().open(); } },
         { id: 'sec_radio', name: 'Радио', ico: 'radio', color: '#FFB547', act: ['radio'], text: 'Радио', comp: 'radio' },
@@ -402,6 +403,22 @@
         } catch (e) { log('раздел', e && e.message); }
     }
 
+    /** Экран раздела, с которого уже ушли «Назад», пульт не берёт. Ядро уничтожает экран через 200 мс после «Назад», а до
+     *  того он считается запущенным: его данные, пришедшие в эти 200 мс, зовут activity.toggle() — пульт уходил экрану,
+     *  которого уже нет, и на главной фокус пропадал (тестер 2.4.25: ОК и сразу «Назад» на «Релизах»). */
+    function secGuard(o) {
+        var a = o && o.activity, tg;
+        if (!a || a.bsGuard || !fn(a, 'toggle')) return;
+        a.bsGuard = true;
+        tg = a.toggle;
+        a.toggle = function () {
+            var cur = null;
+            try { cur = Lampa.Activity.active(); } catch (e) {}
+            if (cur && cur !== o) return;
+            return tg.apply(this, arguments);
+        };
+    }
+
     /** Фон плашки сервиса в афише: цвет плитки сервиса; светлая плитка (белый текст хуже 4.5 : 1 по WCAG) — темнее
      *  шагами по 12%, пока текст не читается. Считается один раз на сервис. */
     function svcPill(s) {
@@ -439,11 +456,12 @@
         if (isArr(a)) for (var i = 0; i < a.length; i++) if (typeof a[i] === 'string' && (svcById(a[i]) || secById(a[i])) && out.indexOf(a[i]) < 0) out.push(a[i]);
         return out.length ? out : SVC_DEF.slice();
     }
-    /** Сохранить; хотя бы один сервис должен остаться — иначе false и ничего не меняем. */
+    /** Сохранить; хотя бы один сервис или подборка должны остаться (одни разделы Lampa — не главная: у них нет рядов) —
+     *  иначе false и ничего не меняем. */
     function svcSave(list) {
-        var out = [];
-        for (var i = 0; i < (list || []).length; i++) if ((svcById(list[i]) || secById(list[i])) && out.indexOf(list[i]) < 0) out.push(list[i]);
-        if (!out.length) return false;
+        var out = [], real = 0;
+        for (var i = 0; i < (list || []).length; i++) if ((svcById(list[i]) || secById(list[i])) && out.indexOf(list[i]) < 0) { out.push(list[i]); if (svcById(list[i])) real++; }
+        if (!real) return false;
         lsSet(SVC_MINE, JSON.stringify(out));
         return true;
     }
@@ -853,8 +871,15 @@
     var GO_DATA = 500, GO_IMG = 350;
     function svcGo(tab, kind, focusKey) {
         if (svcIsSection(tab)) {                                    // вкладка раздела Lampa: открыть раздел, главная остаётся;
-            S.tabsFocus = focusKey || '';                           // «Назад» из раздела — фокус снова на эту вкладку (onController)
-            return secOpen(tab);
+            // «Назад» из раздела — фокус снова на эту вкладку (onController), но только если раздел открыл свой экран:
+            // у окна поверх главной («Телеканалы», «Музыка») и у «раздела нет» возврата экрана не будет, и запись
+            // сработала бы позже — «Назад» с карточки увёл бы на вкладку раздела (ревью 2.4.25)
+            var was = null, now = null;
+            try { was = Lampa.Activity.active(); } catch (e) {}
+            secOpen(tab);
+            try { now = Lampa.Activity.active(); } catch (e) {}
+            if (now && now !== was) { S.tabsFocus = focusKey || ''; secGuard(now); }
+            return;
         }
         var a = null;
         try { a = Lampa.Activity.active(); } catch (e) {}
@@ -1276,7 +1301,7 @@
         mark();
         var close = function (save) {
             if (!S.pick) return;
-            if (save && !svcSave(sel)) { try { Lampa.Noty.show('Оставьте хотя бы один сервис'); } catch (e) {} return; }
+            if (save && !svcSave(sel)) { try { Lampa.Noty.show('Оставьте хотя бы один сервис или подборку'); } catch (e) {} return; }
             S.pick = null;
             if (win.parentNode) win.parentNode.removeChild(win);
             try { C.toggle(prev); } catch (e) {}
