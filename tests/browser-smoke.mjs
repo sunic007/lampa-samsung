@@ -4998,7 +4998,30 @@ if (process.argv.includes('--stream-only')) {
     process.exit(report.ok ? 0 : 1);
 }
 
+// --shard k/n — полный прогон по частям (2026-12-05): по очереди он идёт 35+ минут и с 2026-12-02 не укладывался в лимит
+// compat-watch, поэтому CI запускает n частей параллельными заданиями и складывает отчёты (compat-watch.yml, задание report). Запуск Lampa +
+// Skaz — всегда в части 1; остальные разделы раскладываются по примерному времени: самый долгий — в самую лёгкую часть (раскладка
+// зависит только от списка разделов, поэтому одинакова во всех заданиях). Без --shard — всё подряд, как раньше.
+const SHARD = (() => {
+    const i = process.argv.indexOf('--shard');
+    if (i < 0) return null;
+    const m = /^(\d+)\/(\d+)$/.exec(process.argv[i + 1] || '');
+    if (!m || +m[1] < 1 || +m[1] > +m[2]) { console.error('--shard k/n: k от 1 до n, например --shard 2/3'); process.exit(2); }
+    return { k: +m[1], n: +m[2] };
+})();
+function shardPick(sections, shard) {
+    if (!shard) return sections;
+    const load = Array.from({ length: shard.n }, (_, i) => i ? 0 : 20), at = new Array(sections.length);   // 20 с — запуск Lampa + Skaz в части 1
+    sections.map((x, i) => i).sort((a, b) => sections[b][1] - sections[a][1] || a - b).forEach(i => {
+        const k = load.indexOf(Math.min(...load));
+        load[k] += sections[i][1]; at[i] = k + 1;
+    });
+    return sections.filter((x, i) => at[i] === shard.k);
+}
 try {
+    // запуск Lampa, наши модули и экран источников Skaz — в полном прогоне и в части 1
+    core: {
+    if (SHARD && SHARD.k !== 1) break core;
     const page = await newPage();
     // отпечатки сторонних скриптов (Skaz, byskaz): изменились — видно в отчёте
     page.on('response', async r => {
@@ -5059,23 +5082,29 @@ try {
         if (!sk.patched) fail('наша обёртка bsfix.js не встала на экран источников Skaz');
         if (sk.missing.length) fail('в плагине Skaz нет функций, которыми пользуется наш код: ' + sk.missing.join(', '));
     }
-    for (const st of ['kinozal', 'podborki', 'vitrina']) for (const [vw, vh] of [[1920, 1080], [1280, 720]]) {
+    } // core
+    // Разделы полного прогона: [имя, примерное время в секундах (замер 2026-12-05 — только для раскладки по частям), запуск].
+    const SECTIONS = [];
+    for (const st of ['kinozal', 'podborki', 'vitrina']) for (const [vw, vh] of [[1920, 1080], [1280, 720]]) SECTIONS.push(['homeStyle', 38, async () => {
         try { await homeStyle(st, vw, vh); } catch (e) { fail('стиль главной «' + st + '» ' + vw + '×' + vh + ': проверка упала: ' + e.message); }
-    }
-    for (const w of [1280, 1920]) { try { await streamStyle(w); } catch (e) { fail('стиль «Стрим» ' + w + ': проверка упала: ' + e.message); } }
-    for (const w of [1280, 1920]) { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }
-    for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } }
-    for (const w of [1280, 1920]) { try { await streamSmooth(w); } catch (e) { fail('«Стрим» плавно ' + w + ': проверка упала: ' + e.message); } }
-    try { await streamSmooth(1280, true); } catch (e) { fail('«Стрим» плавно 1280 (слабый ТВ): проверка упала: ' + e.message); }
-    for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
-    for (const w of [1280, 1920]) { try { await streamRail(w); } catch (e) { fail('«Стрим» полоса ' + w + ': проверка упала: ' + e.message); } }
-    for (const w of [1920, 1280]) { try { await streamTopnav(w); } catch (e) { fail('«Стрим» меню сверху ' + w + ': проверка упала: ' + e.message); } }
-    for (const w of [1280, 1920]) { try { await streamScreens(w); } catch (e) { fail('«Стрим» экраны ' + w + ': проверка упала: ' + e.message); } }
-    for (const w of [1280, 1920]) { try { await streamLight(w); } catch (e) { fail('«Стрим» лёгкая карточка ' + w + ': проверка упала: ' + e.message); } }
-    for (const w of [1280, 1920]) { try { await streamCardGap(w); } catch (e) { fail('«Стрим» карточка без пустой полосы ' + w + ': проверка упала: ' + e.message); } }
-    for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
-    for (const sty of ['', 'stream']) for (const w of [1280, 1920]) { try { await turkCheck(sty, w); } catch (e) { fail('«Турецкие сериалы» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }
-    try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); }
+    }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamStyle', 54, async () => { try { await streamStyle(w); } catch (e) { fail('стиль «Стрим» ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamQa', 191, async () => { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamSearchBack', 61, async () => { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamSmooth', 30, async () => { try { await streamSmooth(w); } catch (e) { fail('«Стрим» плавно ' + w + ': проверка упала: ' + e.message); } }]);
+    SECTIONS.push(['streamSmooth', 30, async () => { try { await streamSmooth(1280, true); } catch (e) { fail('«Стрим» плавно 1280 (слабый ТВ): проверка упала: ' + e.message); } }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamBudget', 41, async () => { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamRail', 68, async () => { try { await streamRail(w); } catch (e) { fail('«Стрим» полоса ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const w of [1920, 1280]) SECTIONS.push(['streamTopnav', 52, async () => { try { await streamTopnav(w); } catch (e) { fail('«Стрим» меню сверху ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamScreens', 138, async () => { try { await streamScreens(w); } catch (e) { fail('«Стрим» экраны ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamLight', 31, async () => { try { await streamLight(w); } catch (e) { fail('«Стрим» лёгкая карточка ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamCardGap', 28, async () => { try { await streamCardGap(w); } catch (e) { fail('«Стрим» карточка без пустой полосы ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const sty of ['', 'stream']) for (const w of [1280, 1920]) SECTIONS.push(['chronoCheck', 55, async () => { try { await chronoCheck(sty, w); } catch (e) { fail('«Хронология» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }]);
+    for (const sty of ['', 'stream']) for (const w of [1280, 1920]) SECTIONS.push(['turkCheck', 56, async () => { try { await turkCheck(sty, w); } catch (e) { fail('«Турецкие сериалы» ' + (sty || 'lampa') + ' ' + w + ': проверка упала: ' + e.message); } }]);
+    SECTIONS.push(['postersDeadMirror', 7, async () => { try { await postersDeadMirror(); } catch (e) { fail('постеры: проверка упала: ' + e.message); } }]);
+    const mine = shardPick(SECTIONS, SHARD);
+    if (SHARD) process.stderr.write('[smoke] часть ' + SHARD.k + '/' + SHARD.n + ': ' + (SHARD.k === 1 ? 'запуск Lampa + Skaz, ' : '') + mine.map(x => x[0]).filter((x, i, a) => a.indexOf(x) === i).join(', ') + '\n');
+    for (const x of mine) await x[2]();
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
 } catch (e) {
     if (!report.problems.length) fail('проверка упала: ' + e.message);

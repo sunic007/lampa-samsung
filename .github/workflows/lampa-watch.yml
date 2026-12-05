@@ -33,6 +33,7 @@ concurrency:
 jobs:
   watch:
     runs-on: ubuntu-latest
+    timeout-minutes: 150         # автотесты ×2 + проверка в браузере (до 75 мин) + сборка, релиз и ожидание jsDelivr; без лимита — 6 часов
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -71,10 +72,12 @@ jobs:
           if node tests/run.cjs > tests.log 2>&1 || node tests/run.cjs > tests.log 2>&1; then
             # проверка в браузере с новой копией ядра (её hash = hash сервера → loader берёт копию из пакета)
             npm i --no-save --no-audit --no-fund playwright@1.48.2 >/dev/null && npx playwright install --with-deps chromium >/dev/null
-            set +e; node tests/browser-smoke.mjs --report smoke-report.json > smoke.log 2>&1; code=$?; set -e
-            tail -40 smoke.log
+            # полный прогон по очереди — 35+ минут; встал или не уложился в 75 — останавливаем (код 124): релиза нет, будет pull request
+            set +e; timeout 75m node tests/browser-smoke.mjs --report smoke-report.json > smoke.log 2>&1; code=$?; set -e
+            tail -60 smoke.log
             # 3 — серверы Skaz/byskaz не ответили: это не поломка нашей стороны, выпускать можно
             if [ "$code" = "0" ] || [ "$code" = "3" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "проверка в браузере: $(python3 -c "import json;print('; '.join(json.load(open('smoke-report.json'))['problems']))" 2>/dev/null)" >> tests.log; fi
+            if [ "$code" = "124" ]; then echo "проверка в браузере не уложилась в 75 минут (последнее: $(grep '^\[smoke' smoke.log | tail -1))" >> tests.log; fi
           fi
           echo "tests=$(tail -1 tests.log)" >> "$GITHUB_OUTPUT"
           # что поменялось у yumata: коммиты lampa-source за 10 дней (точной привязки сборки Skaz к коммиту нет)
