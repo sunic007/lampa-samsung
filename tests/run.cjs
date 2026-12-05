@@ -6534,7 +6534,7 @@ async function serviceTests() {
     const q = c => comp.html.querySelector(c);
     t('афиша: № 1 топа фильмов дня, «ТОП 10 · № 1 среди фильмов сегодня», кнопки: «Смотреть» и значки «Подробнее», «В список», «Трейлер» (владелец 2026-12-04)',
         q('.bs-sh__logo').getAttribute('data-title') === 'Фильм 100' && /№ 1 среди фильмов сегодня/.test(q('.bs-sh__badge').textContent) &&
-        !has(q('.bs-sh__badge'), 'hide') && q('.bs-sh__top').textContent === 'ТОП10' && comp.html.querySelectorAll('.bs-sh__btn').map(b => b.textContent).join('|') === 'Смотреть|||' && comp.html.querySelectorAll('.bs-sh__ibl').map(b => b.textContent).join('|') === 'Подробнее|В список|Трейлер' &&
+        !has(q('.bs-sh__badge'), 'hide') && /^ТОП ?10$/.test(q('.bs-sh__top').textContent) && comp.html.querySelectorAll('.bs-sh__btn').map(b => b.textContent).join('|') === 'Смотреть|||' && comp.html.querySelectorAll('.bs-sh__ibl').map(b => b.textContent).join('|') === 'Подробнее|В список|Трейлер' &&
         has(q('.bs-sh__panel'), 'bs-sh--bill'));
     t('афиша: логотип названия из TMDB (русский png лучше svg и английского)', s.M._pickLogo([{ iso_639_1: 'en', file_path: '/en.png' }, { iso_639_1: 'ru', file_path: '/ru.svg' }, { iso_639_1: 'ru', file_path: '/ru.png' }]) === '/ru.png' &&
         s.calls.reqs.some(u => /movie\/100\/images\?include_image_language=ru,en,null/.test(u)) && /ru\.png/.test(s.store.bs_stream_logos || ''));
@@ -6941,9 +6941,9 @@ async function serviceTests() {
                 const edge = /box-shadow:inset 0 0 0 \.(0[6-9]|1)em rgba\(243,245,250,\.(3[5-9]|[4-6]\d?)\)/;
                 t('сервисы: кнопки афиши без фокуса — сплошной «вечер» без обводки (владелец 2026-12-04); «Смотреть» — синяя (у сервиса — его плитка), значки круглые с подписью ≥ 1.2em',
                     /background:#26345A[;}]/.test(btn) && !edge.test(btn) && /background:#2B4A8F/.test(ruleS('.bs-sh__btn--main')) && /width:2\.95em;padding:0/.test(ruleS('.bs-sh__btn.bs-sh__btn--ic')) && /font-size:1\.22em/.test(ruleS('.bs-sh__ibl')));
-                t('сервисы: «сегменты» (владелец 2026-12-04) — вкладки без фокуса прозрачные, подпись светлая; сервисы и «Сериалы · Фильмы» — тёмные капсулы без обводки на одной строке',
+                t('сервисы: «сегменты» (владелец 2026-12-04) — вкладки без фокуса прозрачные, подпись светлая; сервисы и «Сериалы · Фильмы» — тёмные капсулы без обводки; «Сериалы · Фильмы» — строкой ниже (владелец 2026-12-05)',
                     /background:transparent[;}]/.test(tab) && !edge.test(tab) && /color:#A9B3CB/.test(tab) && !/background:/.test(add) &&
-                    /\.bs-tabs__row,\.bs-tabs__sub\{display:inline-block;[^}]*background:#17213D\}/.test(cssS) && !/\.bs-tabs__row,\.bs-tabs__sub\{[^}]*box-shadow/.test(cssS) && /\.bs-tabs__sub\{margin-left:1\.2em\}/.test(cssS));
+                    /\.bs-tabs__row,\.bs-tabs__sub\{display:inline-block;[^}]*background:#17213D\}/.test(cssS) && !/\.bs-tabs__row,\.bs-tabs__sub\{[^}]*box-shadow/.test(cssS) && /\.bs-tabs__sub\{margin-top:\.35em\}/.test(cssS) && !/\.bs-tabs__sub\{margin-left/.test(cssS));
                 const onBg = (/background:(#[0-9A-F]{6})/.exec(on) || [])[1] || '#000000';
                 t('сервисы: выбранная вкладка без фокуса — закрашена (прочие прозрачные), белый жирный текст, без черты снизу (владелец 2026-12-04); в фокусе — белая заливка',
                     onBg !== '#26345A' && cr('#F3F5FA', onBg) >= 4.5 && /color:#F3F5FA/.test(on) && /font-weight:800/.test(on) &&
@@ -8699,6 +8699,45 @@ async function serviceTests() {
             b.R.adds.bs_stream_tabs.left();
             t('тестер 2.4.22 №5: и «влево» в перестройку — тоже', b.S.tabsFocus === 'tab:amazon');
         }
+        {   // 2.4.24 (владелец 2026-12-05): капсула «Сериалы · Фильмы» — второй строкой; пульт по двум строкам
+            const a = home();
+            a.x.ctx.Lampa.Controller.collectionFocus = el => { if (el) a.x.$(el).trigger('hover:focus'); };
+            const T = () => a.R.adds.bs_stream_tabs, now = () => a.S.tabNow;
+            const sub = a.cp.html.querySelector('.bs-tabs__sub');
+            t('2.4.24: у Prime Video капсула — в .bs-tabs строкой под окном ленты (bs-tabs--sub), не в ленте',
+                !!sub && /bs-tabs--sub/.test(sub.parentNode.className) && !a.cp.html.querySelector('.bs-tabs__in .bs-tabs__sub'));
+            T().down();
+            t('2.4.24: «вниз» со строки вкладок — на выбранный вид капсулы', now() === 'sub:tv');
+            T().right(); const r1 = now(); T().right(); const r2 = now(); T().left();
+            t('2.4.24: «вправо» / «влево» — только по капсуле (со второго вида «вправо» никуда)', r1 === 'sub:movie' && r2 === 'sub:movie' && now() === 'sub:tv');
+            T().up();
+            t('2.4.24: «вверх» с капсулы — на выбранную вкладку (фокуса на строке ещё не было)', now() === 'tab:amazon');
+            a.focus('tab:netflix'); T().down(); T().up();
+            t('2.4.24: «вверх» с капсулы — на вкладку, где был фокус', now() === 'tab:netflix');
+            T().right(); const rr = now(); T().down(); T().down();
+            t('2.4.24: «вправо» со строки вкладок — по строке (не на капсулу); «вниз» с капсулы — с вкладок уходим (на афишу / ряды)', rr !== 'tab:netflix' && /^tab:/.test(rr) && now() === '');   // leaveTabs: S.tabNow снят (в макете афиши и рядов нет — снова строка)
+            a.cp.bsTabs(); T().toggle();
+            t('2.4.24: «вниз» из меню сверху (toTabs(\'\', top)) — на строку вкладок, даже если фокус был на капсуле', /^tab:/.test(now()) && a.R.toggles.slice(-1)[0] === 'bs_stream_tabs');
+            T().down(); a.cp.bsTabs(); T().toggle();
+            t('2.4.24: фокус на капсуле, «вниз» из меню — на вкладку строки, где был фокус', now() === rr);
+            const was = now();
+            a.md.onDestroy.call(a.cp);
+            let threw = false; try { T().down(); T().up(); } catch (e) { threw = true; }
+            t('2.4.24: главную закрыли (перестройка) — «вверх» / «вниз» на её строке ничего не делают', !threw && now() === was);
+        }
+        {   // ревью 2.4.24: «вниз» на капсулу прежней главной, пока идёт смена вкладки, — вид новой вкладки не меняется
+            const a = home();
+            a.focus('tab:netflix'); a.ck.go(400);                // остановка фокуса: смена на Netflix назначена, ряды ещё идут
+            a.S.tabNow = 'sub:movie';                            // «вниз»: фокус на капсуле прежней главной (там выбран вид «Фильмы»)
+            a.ck.go(700);
+            t('ревью 2.4.24: фокус на капсуле прежней главной — новая главная (Netflix · Сериалы) ставит фокус на свою капсулу с выбранным видом, не на «Фильмы»',
+                a.rep.length === 1 && a.rep[0].bs_svc === 'netflix' && a.rep[0].bs_svc_kind === 'tv' && a.S.tabsFocus === 'sub:tv');
+            const b = home();
+            b.focus('tab:all'); b.ck.go(400);
+            b.S.tabNow = 'sub:movie';
+            b.ck.go(700);
+            t('ревью 2.4.24: у новой вкладки капсулы нет («Всё») — фокус на назначенную вкладку', b.rep.length === 1 && b.S.tabsFocus === 'tab:all');
+        }
         {   // тестер 2.4.22 №4: «вниз» из меню сверху на главной со строкой вкладок — на вкладки (не на «Смотреть»)
             const a = home();
             a.R.toggles.length = 0;
@@ -8707,10 +8746,14 @@ async function serviceTests() {
             a.x.M._top.go('home');                               // «Для вас» уже открыт — ОК на нём = «вниз» (topDown)
             t('тестер 2.4.22 №4: «вниз» из меню — на строку вкладок сервисов', typeof a.cp.bsTabs === 'function' && a.R.toggles.slice(-1)[0] === 'bs_stream_tabs');
             const css5 = a.x.M._css();
-            t('тестер 2.4.22 №2: строка вкладок — до безопасной зоны справа, одна строка, лента едет за фокусом (transform)',
-                /(^|\n|\})\.bs-tabs\{position:absolute;left:2\.4em;right:4\.3em;[^}]*overflow:hidden;white-space:nowrap;/.test(css5) &&
+            // (владелец 2026-12-05, 2.4.24: капсула «Сериалы · Фильмы» — не в ленте, а своей строкой под окном ленты)
+            const sub5 = a.cp.html.querySelectorAll('.bs-tabs__sub')[0];
+            t('тестер 2.4.22 №2 / 2.4.24: строка вкладок — до безопасной зоны справа, лента едет за фокусом (transform) в окне .bs-tabs__vp; «Сериалы · Фильмы» — вне ленты, строкой ниже; край с вкладками за ним — в тени (только opacity)',
+                /(^|\n|\})\.bs-tabs\{position:absolute;left:2\.4em;right:4\.3em;[^}]*white-space:nowrap;/.test(css5) && /(^|\n|\})\.bs-tabs__vp\{position:relative;overflow:hidden;white-space:nowrap\}/.test(css5) &&
                 /(^|\n|\})\.bs-tabs__in\{position:relative;display:inline-block;[^}]*white-space:nowrap;-webkit-transition:-webkit-transform \.2s/.test(css5) &&
-                a.cp.html.querySelectorAll('.bs-tabs__in').length === 1 && /bs-tabs__in/.test(a.cp.html.querySelectorAll('.bs-tabs__sub')[0].parentNode.className));
+                /\.bs-tabs--more-l:before,\.bs-tabs--more-r:after\{opacity:1\}/.test(css5) &&
+                a.cp.html.querySelectorAll('.bs-tabs__in').length === 1 && !!sub5 && /(^| )bs-tabs( |$)/.test(sub5.parentNode.className) && /bs-tabs--sub/.test(sub5.parentNode.className) &&
+                /bs-tabs__vp/.test(a.cp.html.querySelector('.bs-tabs__in').parentNode.className));
         }
         {
             const a = home(true);
