@@ -180,7 +180,7 @@
     var RAIL_SELF = { bs_stream_apps: 1, bs_stream_more: 1 };
     function onEnter(e) {
         var t = e && e.target;
-        if (!S.on || !t || !$('body').hasClass('bs-stream-rail')) return;
+        if (!S.on || !t || !hasCls(document.body, 'bs-stream-rail')) return;   // без jQuery: зовут на каждый ОК
         var it = up(t, 'bs-sn'), a = it && up(it, 'menu') ? it.getAttribute('data-action') : '';
         if (!a || RAIL_SELF[a]) return;
         if (a === 'settings') { S.railSet = { el: it, armed: false }; return; }
