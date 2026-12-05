@@ -1354,17 +1354,25 @@ async function streamQa2422(width) {
         }
         await key('ArrowUp', 1000);
 
-        // №5: на вкладках «вправо» ×3 с паузой 450 мс — пока идёт смена вкладки; ни одно нажатие не теряется
+        // №5: на вкладках «вправо», ОК (смена вкладки пошла) и ещё «вправо» ×2 с паузой 450 мс — пока идёт смена; ни одно нажатие
+        // не теряется: фокус — на третьей вкладке, выбрана первая (2.4.25: экран меняет только ОК); ОК — смена на третью
         await key('ArrowUp', 900);
         let s = await tabsNow();
+        const onTab = k => page.waitForFunction(k => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="' + k + '"]') && a.querySelectorAll('.card').length > 3 && !document.getElementById('bs-tab-ghost'); }, k, { timeout: 30000 }).catch(() => {});
         if (await ctrl() !== 'bs_stream_tabs' || !s.focus) { fail(name + ': «вверх» с афиши — не на вкладки (' + await ctrl() + ')'); }
         else {
-            const i0 = s.keys.indexOf(s.focus.key), want = s.keys[i0 + 3];
-            for (let i = 0; i < 3; i++) await key('ArrowRight', 450);
-            await page.waitForFunction(k => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="' + k + '"]') && a.querySelectorAll('.card').length > 3 && !document.getElementById('bs-tab-ghost'); }, want, { timeout: 30000 }).catch(() => {});
+            const i0 = s.keys.indexOf(s.focus.key), first = s.keys[i0 + 1], want = s.keys[i0 + 3];
+            await key('ArrowRight', 100); await key('Enter', 450);
+            for (let i = 0; i < 2; i++) await key('ArrowRight', 450);
+            await onTab(first);
             await page.waitForTimeout(1500);
             s = rep.walk3 = await tabsNow();
-            if (!s.focus || s.focus.key !== want || s.on.indexOf(want) < 0) fail(name + ' №5: «вправо» ×3 по 450 мс — фокус на «' + (s.focus && s.focus.key) + '», выбрана «' + s.on.join(',') + '» (ждали «' + want + '»): нажатие потерялось');
+            if (!s.focus || s.focus.key !== want || s.on.indexOf(first) < 0) fail(name + ' №5: «вправо», ОК, «вправо» ×2 по 450 мс — фокус на «' + (s.focus && s.focus.key) + '», выбрана «' + s.on.join(',') + '» (ждали фокус «' + want + '», выбрана «' + first + '»): нажатие потерялось или экран сменился без ОК');
+            await key('Enter', 300);
+            await onTab(want);
+            await page.waitForTimeout(1500);
+            s = await tabsNow();
+            if (!s.focus || s.focus.key !== want || s.on.indexOf(want) < 0) fail(name + ' №5: ОК на «' + want + '» — фокус на «' + (s.focus && s.focus.key) + '», выбрана «' + s.on.join(',') + '»');
             const k1 = s.keys[s.keys.indexOf(want) + 1];
             await key('ArrowRight', 250);
             s = await tabsNow();
@@ -1381,6 +1389,7 @@ async function streamQa2422(width) {
             for (let i = 0; i < 16; i++) { await key('ArrowLeft', 200); const z = await tabsNow(); tabOk(z, 'шаг ' + (i + 1) + ' влево'); if (z.focus && z.focus.key === 'tab:all') break; }
             // на вкладку сервиса с «Сериалы · Фильмы» (Prime Video — правее середины строки) и дождаться её
             for (let i = 0; i < 16; i++) { const z = await tabsNow(); if (z.focus && z.focus.key === 'tab:amazon') break; await key('ArrowRight', 200); }
+            await key('Enter', 300);                                                // 2.4.25: экран меняет ОК
             await page.waitForFunction(() => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:amazon"]') && !!a.querySelector('.bs-sh__svc') && !document.getElementById('bs-tab-ghost'); }, null, { timeout: 30000 }).catch(() => {});
             await page.waitForTimeout(2500);
             s = rep.amazon = await tabsNow();
@@ -1913,6 +1922,21 @@ async function streamTabs2424(width, o) {
     const fades = (s, why, l, r) => { if (s.fadeL !== l || s.fadeR !== r) fail(name + ': ' + why + ' — тени у краёв ленты: слева ' + s.fadeL + ', справа ' + s.fadeR + ' (нужно ' + l + ' / ' + r + ')'); };
     const ready = (tab, kind) => page.waitForFunction(([tab, kind]) => { const a = document.querySelector('.activity--active'); return !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:' + tab + '"]') && (!kind || !!a.querySelector('.bs-tab--on[data-tab="sub:' + kind + '"]')) &&
         !!a.querySelector('.bs-sh__btn--main') && a.querySelectorAll('.card').length > 3 && !document.getElementById('bs-tab-ghost') && !a.querySelector('.bs-sh__info--empty'); }, [tab, kind || ''], { timeout: 60000 }).then(() => true, () => false);
+    // 2.4.25 (владелец 2026-12-05): экран меняет только ОК. Фокус простоял 1,5 с на невыбранной вкладке / виде — выбранные те же,
+    // заготовки смены нет, вкладка в фокусе выглядит не так, как выбранная (заливка / цвет текста), выбранная видна
+    const stay = async (why, tab, kind) => {
+        await page.waitForTimeout(1500);
+        const z = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), f = a && a.querySelector('.bs-tab.focus'), on = a ? [...a.querySelectorAll('.bs-tab--on')] : [];
+            const st = e => { const c = getComputedStyle(e); return { bg: c.backgroundColor, c: c.color, o: +c.opacity }; };
+            const onRow = on.filter(e => e !== f && (!f || e.parentNode === f.parentNode))[0];
+            return { on: on.map(e => e.getAttribute('data-tab')), ghost: !!document.getElementById('bs-tab-ghost'), f: f ? Object.assign(st(f), { key: f.getAttribute('data-tab') }) : null, sel: onRow ? st(onRow) : null };
+        });
+        rep.stay = rep.stay || []; rep.stay.push(Object.assign({ why }, z));
+        if (z.ghost || z.on.indexOf('tab:' + tab) < 0 || (kind && z.on.indexOf('sub:' + kind) < 0)) return fail(name + ': ' + why + ' — фокус простоял 1,5 с, а экран сменился (выбраны ' + z.on.join(', ') + (z.ghost ? ', идёт смена' : '') + ')');
+        if (z.f && z.sel && (z.f.bg === z.sel.bg && z.f.c === z.sel.c)) fail(name + ': ' + why + ' — вкладка в фокусе и выбранная выглядят одинаково (' + z.f.bg + ' / ' + z.f.c + ')');
+        if (z.sel && (z.sel.o < 0.5 || /rgba\(0, 0, 0, 0\)|transparent/.test(z.sel.bg))) fail(name + ': ' + why + ' — выбранная вкладка без отметки, пока фокус на другой (' + z.sel.bg + ', opacity ' + z.sel.o + ')');
+    };
     try {
         await page.addInitScript(([list, tab, rail]) => { try {
             if (sessionStorage.getItem('bs_tabs2424')) return;
@@ -1953,7 +1977,8 @@ async function streamTabs2424(width, o) {
         await key('ArrowRight', 150);
         s = await lay();
         if (!s.focus || s.focus.key !== 'sub:movie') fail(name + ': «вправо» с последнего вида капсулы ушло со строки (' + (s.focus && s.focus.key) + ')');
-        await key('ArrowLeft', 150);                     // назад на «Сериалы» раньше остановки фокуса (400 мс): вид не меняется
+        await stay('фокус на «Фильмы» в капсуле', start, 'tv');      // 2.4.25: без ОК вид не меняется
+        await key('ArrowLeft', 150);
         s = await lay();
         if (!s.focus || s.focus.key !== 'sub:tv') fail(name + ': «влево» на капсуле — не на «Сериалы» (' + (s.focus && s.focus.key) + ')');
         // 2б) «Назад» с капсулы — туда же, куда «Назад» со строки вкладок (поведение «Назад» не меняли)
@@ -1969,11 +1994,13 @@ async function streamTabs2424(width, o) {
         for (let i = 0; i < 5; i++) { const c = await ctrl(), z = await lay(); if (c === 'bs_stream_tabs' && z.focus && /^tab:/.test(z.focus.key)) break; await key(c === 'bs_stream_top' ? 'ArrowDown' : 'ArrowUp', 700); }
         s = await lay();
         if (!s.focus || !/^tab:/.test(s.focus.key)) return fail(name + ': не вернулись на строку вкладок (' + await ctrl() + ') — дальше не проверено');
-        // 3) вправо до конца («＋ Мои сервисы»), быстро (вкладку не меняем: остановка фокуса — 400 мс); посередине — тени с двух сторон
-        let mid = null;
+        // 3) вправо до конца («＋ Мои сервисы»; вкладку без ОК не меняем); посередине — тени с двух сторон; на первой невыбранной
+        //    вкладке фокус стоит 1,5 с — экран тот же, выбранная отмечена (снимок 2a)
+        let mid = null, stayed = false;
         for (let i = 0; i < mine.length + 3; i++) {
             const a = await lay();
             if (a.focus && a.focus.key === 'tab:mine') break;
+            if (!stayed && a.focus && a.focus.key !== 'tab:' + start) { stayed = true; await stay('фокус на «' + a.focus.key + '»', start); await shot('2a-focus-other'); }
             check(a, 'шаг вправо ' + (i + 1), true);
             if (a.focus && a.focus.key === 'tab:' + mine[mine.length - 2]) mid = a;
             await key('ArrowRight', 300);
@@ -2012,9 +2039,11 @@ async function streamTabs2424(width, o) {
                 if (!s.focus || !/^tab:/.test(s.focus.key)) fail(name + ': «вниз» из меню сверху — не на строку вкладок (' + (s.focus && s.focus.key) + ')');
             }
         } else if (c5 !== 'bs_stream_tabs') fail(name + ': полоса слева: «вверх» со вкладок ушло на ' + c5);
-        // 6) смена вида в капсуле: «вниз» на капсулу, «вправо» на «Фильмы», остановка фокуса — главная «Фильмы», фокус на капсуле
+        // 6) смена вида в капсуле: «вниз» на капсулу, «вправо» на «Фильмы» (1,5 с — вид тот же), ОК — главная «Фильмы», фокус на капсуле
         for (let i = 0; i < 3; i++) { const z = await lay(); if (z.focus && /^sub:/.test(z.focus.key)) break; await key('ArrowDown', 600); }
         await key('ArrowRight', 300);
+        await stay('фокус на «Фильмы» (шаг 6)', start, 'tv');
+        await key('Enter', 300);
         if (!await ready(start, 'movie')) fail(name + ': «Фильмы» в капсуле — главная не перестроилась на фильмы');
         else {
             await page.waitForTimeout(1500);
@@ -2025,6 +2054,8 @@ async function streamTabs2424(width, o) {
         // 7) вкладка «Всё»: капсулы нет, афиша под вкладками; «вниз» — на афишу
         await key('ArrowUp', 600);
         for (let i = 0; i < mine.length + 3; i++) { const a = await lay(); if (a.focus && a.focus.key === 'tab:all') break; await key('ArrowLeft', 120); }
+        await stay('фокус на «Всё»', start, 'movie');
+        await key('Enter', 300);
         if (!await ready('all')) fail(name + ': вкладка «Всё» не открылась');
         await page.waitForTimeout(2000);
         if (await ctrl() === 'bs_stream_tabs') await key('ArrowDown', 900);
@@ -4812,9 +4843,13 @@ async function streamTabSwap(width, lite) {
             return;
         }
         await page.waitForTimeout(1000);
-        // 4) остановка фокуса без ОК: Netflix → Prime Video
-        await toTabs();
-        await swap('остановка фокуса: Netflix → Prime Video', 'amazon', async () => { const t0 = await page.evaluate(() => performance.now()); await page.keyboard.press('ArrowRight'); return t0; });
+        // 4) 2.4.25 (владелец 2026-12-05): фокус простоял на Prime Video 1,5 с — экран не сменился (только загрузка заранее); ОК — смена
+        await toTabs(); await stepTo('tab:amazon');
+        await page.waitForTimeout(1500);
+        const kept = await page.evaluate(() => { const a = document.querySelector('.activity--active'); return { on: !!a && !!a.querySelector('.bs-tab--on[data-tab="tab:netflix"]'), ghost: !!document.getElementById('bs-tab-ghost') }; });
+        R.dwell = kept;
+        if (!kept.on || kept.ghost) fail(name + ': фокус простоял на Prime Video 1,5 с — экран сменился без ОК');
+        await swap('фокус 1,5 с → ОК: Netflix → Prime Video', 'amazon', keyOk());
         await page.waitForTimeout(1000);
         // 5) кадры смены (снимки через ~60 мс) — Prime Video → Netflix
         if (SHOTS) {
