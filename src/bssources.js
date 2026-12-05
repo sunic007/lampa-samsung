@@ -32,15 +32,35 @@ var BSSources = (function () {
     function sub(btn) { return String(btn.attr('data-subtitle') || btn.data('subtitle') || ''); }
     function hasCls(c) { return function (btn) { return btn.hasClass(c); }; }
 
+    /* Серверы Lampac (обычный online.js Lampac): у всех компонент lampac, кнопка lampac--button с подписью «Lampac v1.7.1»
+     * и общий флаг window.lampac_plugin — второй такой скрипт молча не запускается. Поэтому: включить можно один (only);
+     * кнопка и экран наши, только когда работает скрипт нашего источника (claimed) — иначе это свой Lampac человека, и
+     * всё как раньше ('x:подпись'); свой Lampac у человека уже есть — наш не грузим (foreign). У Skaz компонент
+     * lampacskaz и флаг onlyskaz_plugin, у Z01 — lampac_z и lampac_z_plugin: им серверы Lampac не мешают. */
+    var claimed = {};    // only → id источника, чей скрипт работает
+    var attempt = {};    // only → id источника, чей скрипт мы начали грузить (флага до того не было)
+    /** Работает скрипт именно источника s? Скрипт мог выполниться и позже нашего срока ожидания (load) — узнаём тут. */
+    function owned(s) {
+        if (!s || !s.only) return false;
+        if (!claimed[s.only] && attempt[s.only] === s.id) claim(s);
+        return claimed[s.only] === s.id;
+    }
+    function lampacBtn(id) {
+        return function (b) { return owned(byId(id)) && b.hasClass('lampac--button') && /^Lampac\b/i.test($.trim(sub(b))); };
+    }
+
     /* Плагины на выбор. comp — компонент Lampa, который открывает плагин (по нему знаем, чей сейчас экран). group —
-     * плагины с одинаковым компонентом и кнопкой: включить можно только один из группы. */
+     * плагины с одинаковым компонентом и кнопкой: включить можно только один из группы. only — тоже «только один», но
+     * каждый остаётся сам собой (своё имя, свои отметки): общий у них лишь флаг запуска flag (window[flag]). */
     var LIST = [
         { id: 'z01', key: 'bs_src_z01', name: 'Z01', url: 'http://z01.online/live', comp: ['lampac_z'], on: true, https: true,
           note: 'Есть реклама',
           match: function (b) { return /^Z01\b/i.test(sub(b)); } },
         // запасной адрес — зеркало автора на surge.sh: GitHub закрыт у человека — Online Mod всё равно грузится
         { id: 'online_mod', key: 'bs_src_online_mod', name: 'Online Mod', url: 'http://nb557.github.io/plugins/online_mod.js', comp: ['online_mod'], group: 'online_mod', on: true, https: true, ready: '.online.selector',
-          alt: ['https://nb557.surge.sh/online_mod.js', 'http://nb557.surge.sh/online_mod.js'],
+          // третье — тот же файл автора через jsDelivr (raw.githubusercontent.com отдаёт text/plain + nosniff: как скрипт
+          // браузер его не выполнит)
+          alt: ['https://nb557.surge.sh/online_mod.js', 'http://nb557.surge.sh/online_mod.js', 'https://cdn.jsdelivr.net/gh/nb557/plugins@main/online_mod.js'],
           note: 'Без рекламы', match: hasCls('view--online_mod') },
         { id: 'vod_llpp', key: 'bs_src_vod_llpp', name: 'VOD (llpp.in)', url: 'http://llpp.in/v/vod.js', comp: ['online_mod'], group: 'online_mod', https: true, ready: '.online.selector',
           note: 'Вместо Online Mod', match: hasCls('view--online_mod') },
@@ -58,11 +78,20 @@ var BSSources = (function () {
         // MODS's: бесплатно Lumex (1080p) и Filmix (720p), остальное — платная подписка у самого плагина
         { id: 'modss', key: 'bs_src_modss', name: "MODS's", url: 'http://lampa.stream/modss', alt: ['http://modss.tv'], comp: ['modss', 'mods'], https: true,
           note: 'Бесплатно Lumex и Filmix, остальное — платно', match: function (b) { return /mods/i.test(sub(b)) || b.hasClass('view--modss') || b.hasClass('modss--button'); } },
+        // Открытые серверы Lampac (владелец, 2026-12-05): без входа, много балансеров (Collaps, Zetflix, HDVB, Kinobase,
+        // Vibix, Filmix…). Выключены: сервер частный — может пропасть, а его online.js шлёт серверу почту CUB и номер
+        // устройства и выполняет код сервера (RCH). Только https: адрес сервера зашит в скрипт. Серию сами не включают.
+        { id: 'lampac_akter', key: 'bs_src_lampac_akter', name: 'Lampac (akter-black)', url: 'https://lam.akter-black.com/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
+          note: 'Без входа · много балансеров · сервер частный', match: lampacBtn('lampac_akter'), ready: '.online-prestige.selector' },
+        { id: 'lampac_maxvol', key: 'bs_src_lampac_maxvol', name: 'Lampac (maxvol)', url: 'https://lam.maxvol.pro/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
+          note: 'Без входа · много балансеров · сервер частный, отвечает медленно', match: lampacBtn('lampac_maxvol'), ready: '.online-prestige.selector' },
         // arkmv («Онлайн Stream», http://arkmv.ru/vod) убран в 2.3.78: адрес плагина отвечает 404, каталоги пишут «не работает»
     ];
     var SKAZ_COMP = ['lampacskaz'];
 
     function byId(id) { for (var i = 0; i < LIST.length; i++) if (LIST[i].id === id) return LIST[i]; return null; }
+    /** «Только один из них»: имя группы (group) или набора (only), иначе ''. */
+    function excl(s) { return s.group || s.only || ''; }
     // бесплатные Z01 и Online Mod включены по умолчанию — «Смотреть» ищет фильм во всех источниках по очереди
     function enabled(s) { return on(s.key, !!s.on); }
 
@@ -190,7 +219,12 @@ var BSSources = (function () {
     function compOwner(comp) {
         comp = String(comp || '');
         if (SKAZ_COMP.indexOf(comp) >= 0) return 'skaz';
-        for (var i = 0; i < LIST.length; i++) if (LIST[i].comp.indexOf(comp) >= 0) return LIST[i].group || LIST[i].id;
+        for (var i = 0; i < LIST.length; i++) {
+            if (LIST[i].comp.indexOf(comp) < 0) continue;
+            // сервер Lampac: экран наш, только если работает скрипт этого источника (иначе это свой Lampac человека)
+            if (LIST[i].only) { if (owned(LIST[i])) return LIST[i].id; continue; }
+            return LIST[i].group || LIST[i].id;
+        }
         return '';
     }
     function storeGet(k) { try { return Lampa.Storage.get(k, ''); } catch (e) { return lsGet(k) || ''; } }
@@ -326,23 +360,72 @@ var BSSources = (function () {
         } catch (e) {}
         return false;
     }
+    function flagSet(s) { try { return !!(s.flag && window[s.flag]); } catch (e) { return false; } }
+    /** Скрипт источника s работает (его флаг стоит) — кнопка и экран с этого момента его. */
+    function claim(s) { if (s.only && flagSet(s) && !claimed[s.only]) claimed[s.only] = s.id; }
+    /* Включённые плагины из «Расширений» Lampa (ключ plugins и Lampa.Plugins.get()): адреса. */
+    function userPlugins() {
+        var out = [], lists = [], i, k;
+        try { lists.push(JSON.parse(lsGet('plugins') || '[]')); } catch (e) {}
+        try { if (Lampa.Plugins && Lampa.Plugins.get) lists.push(Lampa.Plugins.get()); } catch (e) {}
+        for (k = 0; k < lists.length; k++) {
+            if (Object.prototype.toString.call(lists[k]) !== '[object Array]') continue;
+            for (i = 0; i < lists[k].length; i++) {
+                var p = lists[k][i], url = typeof p === 'string' ? p : p && (p.url || p.link);
+                if (url && (typeof p === 'string' || p.status === undefined || +p.status)) out.push(String(url));
+            }
+        }
+        return out;
+    }
+    function hostOf(u) { var m = /^(?:https?:)?\/\/([^\/:?#]+)/i.exec(String(u)); return m ? m[1].toLowerCase() : ''; }
+    /** Адрес из «Расширений» — плагин из нашего списка (тот же хост или его поддомен: ru.z01.online, smotret24.ru)? */
+    function knownHost(u) {
+        var h = hostOf(u), i, k;
+        for (i = 0; h && i < LIST.length; i++) {
+            var all = [LIST[i].url].concat(LIST[i].alt || []);
+            for (k = 0; k < all.length; k++) { var x = hostOf(all[k]); if (h === x || h.slice(-x.length - 1) === '.' + x) return LIST[i]; }
+        }
+        return null;
+    }
+    /** У человека свой Lampac (или другой плагин с тем же флагом запуска): его скрипт уже работает, либо в «Расширениях»
+     *  стоит чужой …/online.js. Наш сервер тогда не грузим: запустится только один из двух, и чужой плагин человека
+     *  (в том числе Lampac от Skaz, если такой появится) мы бы молча выключили. */
+    function foreign(s) {
+        if (!s.flag || claimed[s.only]) return false;
+        if (flagSet(s)) return true;
+        var list = userPlugins();
+        for (var i = 0; i < list.length; i++) if (/\/online\.js(\?|#|$)/i.test(list[i]) && !knownHost(list[i])) return true;
+        return false;
+    }
+    /** Почему источник s сейчас не подключить: '' — можно; иначе текст для человека. */
+    function blocked(s) {
+        if (!s.only || owned(s)) return '';
+        if (claimed[s.only] && claimed[s.only] !== s.id) return s.name + ' включится после перезапуска Lampa';
+        if (foreign(s)) return 'У вас уже есть свой плагин Lampac — «' + s.name + '» не подключён, чтобы не мешать ему';
+        return '';
+    }
     /** Подключить плагин s (один раз); cb() — когда загружен или все адреса не открылись. */
     function load(s, cb) {
         var urls = urlsFor(s), end = function () { if (cb) cb(); }, i;
         var st = done[s.id];
         if (st === 'busy' || st === 'ok') return end();
         if (typeof st === 'number' && Date.now() - st < RETRY_MS) return end();
-        for (i = 0; i < urls.length; i++) if (loaded(urls[i])) return end();
-        if (loaded(s.url)) return end();
+        for (i = 0; i < urls.length; i++) if (loaded(urls[i])) { claim(s); return end(); }
+        if (loaded(s.url)) { claim(s); return end(); }
+        if (owned(s)) { done[s.id] = 'ok'; return end(); }        // его скрипт выполнился позже срока прошлой попытки
+        var why = blocked(s);
+        if (why) { log('не подключаю ' + s.id, why); return end(); }
+        if (s.only) attempt[s.only] = s.id;
         if (typeof st === 'number') log('повтор', s.id);
         done[s.id] = 'busy';
         (function next(k) {
             // прежний адрес всё-таки выполнился позже нашего срока — второй раз плагин не грузим (две кнопки)
-            if (k > 0 && registered(s)) { done[s.id] = 'ok'; log('подключился с опозданием', urls[k - 1]); return end(); }
+            if (k > 0 && registered(s)) { done[s.id] = 'ok'; claim(s); log('подключился с опозданием', urls[k - 1]); return end(); }
             if (k >= urls.length) { done[s.id] = Date.now(); return end(); }
             if (k > 0) log('не открылся ' + urls[k - 1] + ' — пробую', urls[k]);
             put(urls[k], function () {
                 done[s.id] = 'ok';
+                claim(s);
                 log('подключён', urls[k]);
                 if (/^https:/.test(urls[k])) lsSet('bs_src_tls_' + s.id, '1');       // запомнить: https здесь работает
                 rememberUrl(s, urls[k]);
@@ -361,8 +444,8 @@ var BSSources = (function () {
         var groups = {};
         for (var i = 0; i < LIST.length; i++) {
             var s = LIST[i];
-            if (!enabled(s) || (s.group && groups[s.group])) continue;   // из группы — только первый включённый
-            if (s.group) groups[s.group] = true;
+            if (!enabled(s) || (excl(s) && groups[excl(s)])) continue;   // из группы — только первый включённый
+            if (excl(s)) groups[excl(s)] = true;
             load(s);
         }
     }
@@ -387,13 +470,15 @@ var BSSources = (function () {
                     var want = v === true || v === 'true';
                     lsSet(s.key, String(want));
                     if (!want) return noty(s.name + ' отключится после перезапуска Lampa');
-                    if (s.group) LIST.forEach(function (o) {                 // один плагин из группы — второй выключаем
-                        if (o !== s && o.group === s.group && enabled(o)) {
+                    if (excl(s)) LIST.forEach(function (o) {                 // один плагин из группы — второй выключаем
+                        if (o !== s && excl(o) === excl(s) && enabled(o)) {
                             lsSet(o.key, 'false');
                             try { Lampa.Storage.set(o.key, false); } catch (e) {}
                             noty(o.name + ' выключен — включён ' + s.name);
                         }
                     });
+                    var why = blocked(s);
+                    if (why) noty(why);
                     load(s);
                 }
             });
@@ -423,8 +508,8 @@ var BSSources = (function () {
         if (main !== 'skaz' && sk) ids.push('skaz');
         var groups = {};
         LIST.forEach(function (s) {
-            if (!enabled(s) || (s.group && groups[s.group])) return;
-            if (s.group) groups[s.group] = true;
+            if (!enabled(s) || (excl(s) && groups[excl(s)])) return;
+            if (excl(s)) groups[excl(s)] = true;
             if (ids.indexOf(s.id) < 0) ids.push(s.id);
         });
         if (ids.indexOf('skaz') < 0) ids.push('skaz');            // без входа в Skaz — он последним, после бесплатных

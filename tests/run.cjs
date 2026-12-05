@@ -2536,6 +2536,116 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('без входа: выбор человека важнее — выбрал Skaz, значит Skaz', mk({ account_email: '', bs_src_main: 'skaz' }).S.mainId() === 'skaz');
     t('вошёл в Skaz, но выбрал Lordfilm — Lordfilm', mk({ bs_src_main: 'lordfilm' }).S.mainId() === 'lordfilm');
 }
+/* ---- bssources.js: серверы Lampac (akter-black, maxvol) — новые источники, выключены; Skaz, Z01 и свой Lampac не задеты ---- */
+{
+    // opt: plugins — «Расширения» человека; flag — window.lampac_plugin уже стоит (чужой Lampac загрузился раньше нас)
+    const mk = (store, opt) => {
+        opt = opt || {};
+        const mem = {}, loaded = [], said = [], params = [];
+        if (!('account_email' in store)) store.account_email = 'u@x';   // пользователь Skaz
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const win = { localStorage: ls };
+        if (opt.flag) win.lampac_plugin = true;
+        const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : (d === undefined ? '' : d)), set: (k, v) => { mem[k] = v; } },
+            // настоящий online.js: if (!window.lampac_plugin) startPlugin() — ставит флаг; чужой флаг уже стоит — ничего не делает
+            Utils: { putScriptAsync: (urls, done, bad, ok) => { loaded.push(urls[0]); if (/\/\/lam\./.test(urls[0])) win.lampac_plugin = true; if ((opt.fail || []).some(h => urls[0].indexOf(h) >= 0)) bad(urls[0]); else ok(urls[0]); } },
+            Noty: { show: x => said.push(String(x)) }, Listener: { follow() {} }, Plugins: { get: () => opt.plugins || [] }, SettingsApi: { addParam: p => params.push(p) } };
+        const ctx = { window: win, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, JSON, String, Object, Array };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        return { S: ctx.M, loaded, mem, said, params, store, win };
+    };
+    const btn = (cls, subtitle, text) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => text || '' });
+    const skaz = btn('full-start__button selector view--online lampac--button', 'by Skaz ', 'Онлайн');
+    const z01 = btn('full-start__button selector view--online lampac--button', 'Z01 2.1', 'Онлайн');
+    const lampac = btn('full-start__button selector view--online lampac--button', 'Lampac v1.7.1', 'Онлайн');
+    const keys = (S, list) => S._candidates(list).map(c => c.key).join();
+    const AK = 'https://lam.akter-black.com/online.js', MX = 'https://lam.maxvol.pro/online.js';
+    const off = { bs_src_z01: 'false', bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'false' };
+
+    let r = mk({});
+    const L = r.S.list, ids = L.map(s => s.id), ak = L.filter(s => s.id === 'lampac_akter')[0], mx = L.filter(s => s.id === 'lampac_maxvol')[0];
+    t('Lampac: два сервера в списке — после остальных, выключены, адреса https', !!ak && !!mx && ids.slice(-2).join() === 'lampac_akter,lampac_maxvol' &&
+        !ak.on && !mx.on && ak.url === AK && mx.url === MX && ak.key === 'bs_src_lampac_akter' && mx.key === 'bs_src_lampac_maxvol');
+    t('Lampac: правило 22 — порядок бесплатных прежний (Z01, Online Mod, VOD, Lordfilm, Showy, MODS)', ids.slice(0, 6).join() === 'z01,online_mod,vod_llpp,lordfilm,showy,modss' &&
+        r.S.order().join() === 'skaz,z01,online_mod,lordfilm,showy');
+    r.S._loadAll();
+    t('Lampac: по умолчанию не грузятся', !r.loaded.some(u => /lam\./.test(u)));
+    // без новых источников — всё как было: кнопка чужого Lampac не наша, Skaz и Z01 узнаются по-прежнему
+    t('Lampac выключен: кнопки как раньше (Skaz, Z01, свой Lampac — «x:подпись»)', r.S.owner(skaz) === 'skaz' && r.S.owner(z01) === 'z01' && r.S.owner(lampac) === 'skaz' &&
+        keys(r.S, [lampac, skaz, z01]) === 'skaz,z01,x:Lampac v1.7.1' && r.S.pick([lampac, skaz], false) === skaz);
+    t('Lampac выключен: экран lampac — не наш (как раньше), экраны Skaz и Z01 — прежние', r.S._compOwner('lampac') === '' && r.S._compOwner('lampacskaz') === 'skaz' && r.S._compOwner('lampac_z') === 'z01');
+
+    r = mk({ bs_src_lampac_akter: 'true' });
+    r.S._loadAll();
+    t('Lampac включён: грузится вместе с Z01 (у Z01 свой компонент lampac_z и свой флаг)', r.loaded.indexOf(AK) >= 0 && r.loaded.indexOf('https://z01.online/live') >= 0 && r.loaded.indexOf(MX) < 0);
+    t('Lampac включён: его кнопка — по подписи «Lampac v…»; Skaz и Z01 — прежние', r.S.owner(lampac) === 'lampac_akter' && r.S.owner(skaz) === 'skaz' && r.S.owner(z01) === 'z01');
+    t('Lampac включён: экран lampac — его; Z01 и Skaz — свои', r.S._compOwner('lampac') === 'lampac_akter' && r.S._compOwner('lampac_z') === 'z01' && r.S._compOwner('lampacskaz') === 'skaz');
+    t('Lampac включён: в поиске «Смотреть» — после остальных; главный у пользователя Skaz — Skaz, его кнопка', r.S.order().join() === 'skaz,z01,online_mod,lordfilm,showy,lampac_akter' &&
+        keys(r.S, [lampac, z01, skaz]) === 'skaz,z01,lampac_akter' && r.S.mainId() === 'skaz' && r.S.pick([lampac, z01, skaz], false) === skaz);
+    t('Lampac включён: без входа в Skaz главный по-прежнему Z01', mk({ account_email: '', bs_src_lampac_akter: 'true' }).S.mainId() === 'z01');
+    t('Lampac: имя для подсказок — своё, не «Skaz»', r.S.nameOf('lampac_akter') === 'Lampac (akter-black)' && r.S.nameOf('lampac_maxvol') === 'Lampac (maxvol)');
+    {   // общие ключи (последний балансер…): у сервера Lampac свой набор, выбор Skaz не сбивается
+        r.mem.online_balanser = 'rezka';
+        r.S._onActivity({ type: 'init', component: 'lampac' });
+        const first = r.mem.online_balanser;
+        r.mem.online_balanser = 'collaps';
+        r.S._onActivity({ type: 'archive', component: 'full' });
+        t('Lampac: общие ключи — свой набор, на карточке снова выбор Skaz', first === '' && r.mem.online_balanser === 'rezka' && r.store.bs_src_owner === 'skaz' && /collaps/.test(r.store.bs_src_snap_lampac_akter || ''));
+    }
+
+    // только один сервер Lampac: у обоих компонент lampac и флаг window.lampac_plugin
+    r = mk(Object.assign({ bs_src_lampac_akter: 'true', bs_src_lampac_maxvol: 'true' }, off));
+    r.S._loadAll();
+    t('Lampac: включены оба (память) — грузится только первый', r.loaded.join() === AK && r.S.order().join() === 'skaz,lampac_akter');
+    r = mk(Object.assign({ bs_src_lampac_akter: 'true' }, off));
+    r.S.start();
+    const pm = r.params.filter(p => p.param.name === 'bs_src_lampac_maxvol')[0], pa = r.params.filter(p => p.param.name === 'bs_src_lampac_akter')[0];
+    t('Lampac: оба в настройках источников, выключены по умолчанию, с пометкой', !!pm && !!pa && pm.param['default'] === false && pa.param['default'] === false &&
+        /частный/.test(pa.field.description) && /частный/.test(pm.field.description) && r.params.filter(p => p.param.name === 'bs_src_main')[0].param.values.lampac_akter === 'Lampac (akter-black)');
+    pm.onChange(true);
+    t('Lampac: включили второй сервер — первый выключен; его код уже работает, второй — после перезапуска', r.store.bs_src_lampac_akter === 'false' && r.store.bs_src_lampac_maxvol === 'true' &&
+        r.loaded.join() === AK && r.said.some(x => /akter-black.*выключен/.test(x)) && r.said.some(x => /maxvol.*после перезапуска/.test(x)) && r.S.owner(lampac) === 'lampac_akter');
+
+    // свой Lampac человека (или чей угодно плагин с компонентом lampac) — наш сервер не грузим: второй online.js молча не запустится
+    r = mk(Object.assign({ bs_src_lampac_akter: 'true' }, off), { flag: true });
+    r.S._loadAll();
+    t('Lampac: чужой Lampac уже работает (window.lampac_plugin) — наш не грузим, его кнопка и экран не наши', r.loaded.length === 0 && r.S.owner(lampac) === 'skaz' &&
+        r.S._compOwner('lampac') === '' && keys(r.S, [lampac, skaz]) === 'skaz,x:Lampac v1.7.1');
+    r = mk(Object.assign({ bs_src_lampac_akter: 'true' }, off), { plugins: [{ url: 'http://my.server:9118/online.js', status: 1 }] });
+    r.S._loadAll();
+    t('Lampac: в «Расширениях» свой online.js — наш не грузим (иначе его плагин не запустился бы)', r.loaded.length === 0 && r.S.owner(lampac) === 'skaz');
+    r = mk(Object.assign({ bs_src_lampac_akter: 'true' }, off), { plugins: [{ url: 'http://my.server:9118/online.js', status: 0 }, { url: 'http://smotret24.ru/online.js', status: 1 },
+        { url: 'http://ru.z01.online/online.js', status: 1 }, { url: 'http://skaz.tv/onlines.js', status: 1 }] });
+    r.S._loadAll();
+    t('Lampac: выключенный свой плагин, Showy, Z01 и плагин Skaz в «Расширениях» — не помеха', r.loaded.join() === AK && r.S.owner(lampac) === 'lampac_akter' && r.S.owner(skaz) === 'skaz');
+    r = mk(Object.assign({ bs_src_lampac_maxvol: 'true' }, off), { flag: true, plugins: [{ url: MX, status: 1 }] });
+    r.S._loadAll();
+    t('Lampac: человек сам добавил этот же адрес — второй раз не грузим, кнопка — этого источника', r.loaded.length === 0 && r.S.owner(lampac) === 'lampac_maxvol' && r.S._compOwner('lampac') === 'lampac_maxvol');
+    r = mk(Object.assign({ bs_src_lampac_akter: 'true' }, off), { flag: true });
+    r.S.start();
+    r.params.filter(p => p.param.name === 'bs_src_lampac_akter')[0].onChange(true);
+    t('Lampac: включают при своём Lampac — говорим, почему не подключён', r.loaded.length === 0 && r.said.some(x => /свой плагин Lampac/.test(x)));
+
+    // скрипт выполнился позже нашего срока ожидания (для нас — «не открылся»), флаг поставил он: источник всё равно его
+    r = mk(Object.assign({ bs_src_lampac_akter: 'true' }, off), { fail: ['lam.'] });
+    r.S._loadAll();
+    t('Lampac: скрипт выполнился с опозданием — кнопка и экран его, «чужим Lampac» не считаем', r.loaded.join() === AK && r.S.owner(lampac) === 'lampac_akter' && r.S._compOwner('lampac') === 'lampac_akter');
+    r = mk(Object.assign({ bs_src_lampac_akter: 'true' }, off), { fail: ['lam.'] });
+    r.win.lampac_plugin = false;
+    Object.defineProperty(r.win, 'lampac_plugin', { get: () => false, set() {} });   // сервер не ответил совсем: флага нет
+    r.S._loadAll();
+    t('Lampac: сервер не ответил — кнопки и экрана у источника нет', r.loaded.join() === AK && r.S.owner(lampac) === 'skaz' && r.S._compOwner('lampac') === '');
+
+    // третье зеркало Online Mod: GitHub Pages и surge.sh не открылись — jsDelivr (тот же файл автора)
+    r = mk({ bs_src_z01: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'false' }, { fail: ['github.io', 'surge.sh'] });
+    r.S._loadAll();
+    t('Online Mod: третье зеркало — после surge.sh, по https, отдаётся как скрипт', r.loaded.length === 5 && /^https:\/\/nb557\.surge\.sh\//.test(r.loaded[2]) && /^http:\/\/nb557\.surge\.sh\//.test(r.loaded[3]) &&
+        r.loaded[4] === 'https://cdn.jsdelivr.net/gh/nb557/plugins@main/online_mod.js' && !r.loaded.some(u => /raw\.githubusercontent/.test(u)));
+
+    const lay = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    t('Lampac: пункты в «Sunic Apps → Онлайн-источники» (раскладка loader.js), после MODS', /'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol'\]\]/.test(lay));
+}
 /* ---- bssources.js: поиск по всем источникам (giveUp) ---- */
 {
     const store = { account_email: "u@x" }, notes = [], acts = [];
@@ -10757,9 +10867,9 @@ async function serviceTests() {
         clock.run(2900);
         t('молчит: первые 3 с просто ждём — ни запросов-проверок, ни второго адреса', r.tried.length === 1 && r.probes.length === 0);
         clock.run(200);
-        t('молчит: через 3 с — короткая проверка (HEAD, без чтения ответа) этого адреса и всех запасных разом', r.probes.length === 4 && r.probes.every(p => p.opt && p.opt.method === 'HEAD' && p.opt.mode === 'no-cors') &&
-            r.probes.map(p => p.url).sort().join() === [GH, GH_HTTP, SURGE, 'http://nb557.surge.sh/online_mod.js'].sort().join() && r.tried.length === 1);
-        if (r.probes.length === 4) r.probes.filter(p => p.url === SURGE)[0].ok({});
+        t('молчит: через 3 с — короткая проверка (HEAD, без чтения ответа) этого адреса и всех запасных разом', r.probes.length === 5 && r.probes.every(p => p.opt && p.opt.method === 'HEAD' && p.opt.mode === 'no-cors') &&
+            r.probes.map(p => p.url).sort().join() === [GH, GH_HTTP, SURGE, 'http://nb557.surge.sh/online_mod.js', 'https://cdn.jsdelivr.net/gh/nb557/plugins@main/online_mod.js'].sort().join() && r.tried.length === 1);
+        if (r.probes.length === 5) r.probes.filter(p => p.url === SURGE)[0].ok({});
         clock.run(2400);
         t('молчит: зеркало ответило — основному даём ещё 2,5 с', r.tried.length === 1);
         clock.run(200);
@@ -10778,13 +10888,13 @@ async function serviceTests() {
         r.probes.filter(p => p.url === SURGE).forEach(p => p.ok({}));
         r.comps.online_mod = function () {};                                      // скрипт основного адреса всё же выполнился
         clock.run(3000);
-        t('молчит: плагин успел зарегистрироваться — зеркало не грузим (без второй кнопки)', r.tried.length === 1 && r.probes.length === 4);
+        t('молчит: плагин успел зарегистрироваться — зеркало не грузим (без второй кнопки)', r.tried.length === 1 && r.probes.length === 5);
         r = mk({ hang: ['github.io'] });
         r.S._load(r.src('online_mod'), () => {});
         clock.run(3100);
         r.probes.filter(p => p.url !== GH).forEach(p => p.bad(new Error('x')));
         clock.run(8000);
-        t('молчит: запасные на проверку не ответили — основной не бросаем раньше 12 с', r.tried.length === 1 && r.probes.length === 4);
+        t('молчит: запасные на проверку не ответили — основной не бросаем раньше 12 с', r.tried.length === 1 && r.probes.length === 5);
         r = mk({ hang: ['github.io'], fetch: false });
         r.S._load(r.src('online_mod'), () => {});
         clock.run(11900);

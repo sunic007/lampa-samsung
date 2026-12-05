@@ -31,6 +31,9 @@ TOKEN = os.environ.get('GITHUB_TOKEN', '')
 # SOURCES_SEARCH_TOKEN (fine-grained, только чтение публичного) — тогда ищем и по коду. Без него — поиск по репозиториям.
 SEARCH_TOKEN = os.environ.get('SEARCH_TOKEN', '') or TOKEN
 UA = 'SunicApps-sources-scan/1.0 (+https://sunic.stream)'
+# Адреса плагинов спрашиваем как телевизор: часть хостов (MODS's) отвечает 403 всему, что не похоже на Smart TV,
+# а телевизору — 200; с «компьютерным» именем живой источник выглядел мёртвым. API GitHub — под своим именем (UA).
+TV_UA = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36'
 STATE_URL = 'https://raw.githubusercontent.com/%s/sources/state.json' % REPO
 
 # Поиск: признаки онлайн-плагина Lampa. Code search GitHub — до 10 запросов в минуту, поэтому пауза между ними.
@@ -53,9 +56,9 @@ ONLINE_WORDS = re.compile(r'balans|balanc|videos__item|filmix|rezka|kodik|collap
 ADULT_WORDS = re.compile(r'jable|javhd|njav|123av|porn|xvideos|xhamster|pornhub|\bsisi\b|клубничк|onlyfans|18\+', re.I)
 
 
-def get(url, timeout=15, head=False, data=None, method=None, auth=False):
-    """(status, body bytes, seconds). Сеть не ответила — (0, b'', seconds)."""
-    h = {'User-Agent': UA, 'Accept-Encoding': 'identity'}
+def get(url, timeout=15, head=False, data=None, method=None, auth=False, tv=False):
+    """(status, body bytes, seconds). Сеть не ответила — (0, b'', seconds). tv — назваться телевизором (TV_UA)."""
+    h = {'User-Agent': TV_UA if tv else UA, 'Accept-Encoding': 'identity'}
     if auth and TOKEN:
         h['Authorization'] = 'Bearer ' + (SEARCH_TOKEN if '/search/' in url else TOKEN)
         h['Accept'] = 'application/vnd.github+json'
@@ -108,7 +111,7 @@ def looks_js(body):
 
 
 def check_url(url):
-    st, body, sec = get(url, timeout=20)
+    st, body, sec = get(url, timeout=20, tv=True)
     ok = st == 200 and len(body) > 100 and looks_js(body)
     return {'url': url, 'status': st, 'bytes': len(body), 'sec': round(sec, 2), 'ok': ok}
 
@@ -226,7 +229,7 @@ def analyse(text):
 
 def host_alive(host):
     for scheme in ('https://', 'http://'):
-        st, _, sec = get(scheme + host + '/', timeout=8)
+        st, _, sec = get(scheme + host + '/', timeout=8, tv=True)
         if st and st < 500:                     # сервер ответил (404 на корне — обычное дело) — живой
             return True
     return False
