@@ -113,6 +113,67 @@ var BSFix = (function () {
             x.addEventListener('abort', done('прервано'));     // так кончается и таймаут самого плагина (10 с)
         } catch (e) {}
     }
+    /* Запасной адрес входа по QR (владелец 2026-12-05: на домашнем ТВ «Нет связи с сервером», хотя браузер ТВ тот же
+     * адрес открывает). https://skaz.tv отдаёт сертификат Let's Encrypt нового поколения (YE1 → Root YE → X2 → X1, только
+     * ECDSA) — старый движок приложения до него не достучится. list.skaz.tv — тот же сервер входа (код, выданный одним
+     * адресом, виден опросу на другом) с цепочкой Google Trust Services, которую знают и старые ТВ. Запрос плагина
+     * ($.ajax на https://skaz.tv/lampa/start.php | poll.php) кончился без ответа (status 0: сеть, TLS, таймаут) — тот
+     * же запрос один раз на втором адресе, плагин получает его итог. Ответ сервера (JSON, 5xx, не JSON) и отмена —
+     * не повод: отдаём как есть. Удачный запасной адрес помним (сеанс и 7 дней), чтобы не ждать таймаут на каждом
+     * опросе; перестал отвечать он — так же один раз пробуем основной. Только https. */
+    var ACT_AJAX = /^https:\/\/(skaz\.tv|list\.skaz\.tv)(\/lampa\/(start|poll)\.php(?:[?#].*)?)$/i;
+    var ACT_MAIN = 'skaz.tv', ACT_ALT = 'list.skaz.tv', ACT_KEY = 'bs_skaz_act_host', ACT_KEEP_MS = 7 * 86400000, ACT_RETRY_MS = 8000;
+    var actHost = '';
+    try { var actSaved = JSON.parse(window.localStorage.getItem(ACT_KEY) || 'null'); if (actSaved && actSaved.h === ACT_ALT && Date.now() - actSaved.t < ACT_KEEP_MS && Date.now() >= actSaved.t) actHost = ACT_ALT; } catch (e) {}
+    function actRemember(host) {
+        actHost = host === ACT_ALT ? ACT_ALT : '';
+        try {
+            if (actHost) window.localStorage.setItem(ACT_KEY, JSON.stringify({ h: actHost, t: Date.now() }));
+            else window.localStorage.removeItem(ACT_KEY);
+        } catch (e) {}
+    }
+    function actCopy(o, url, timeout, ok, err) {
+        var c = {}; for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) c[k] = o[k];
+        c.url = url; c.success = ok; c.error = err;
+        if (timeout) c.timeout = timeout;
+        delete c.complete;
+        return c;
+    }
+    function hookAjax(jq) {
+        if (!jq) jq = typeof jQuery !== 'undefined' ? jQuery : typeof $ !== 'undefined' ? $ : null;
+        var orig = jq && jq.ajax;
+        if (typeof orig !== 'function' || orig.__bsAct) return;
+        var wrapped = function (o) {
+            var m = o && typeof o === 'object' && typeof o.url === 'string' && arguments.length === 1 ? ACT_AJAX.exec(o.url) : null;
+            if (!m) return orig.apply(this, arguments);
+            var self = this, ctx = o.context || o, cur = null, dfd = null;
+            var first = actHost || ACT_MAIN, second = first === ACT_MAIN ? ACT_ALT : ACT_MAIN, file = m[3] + '.php';
+            try { if (typeof jq.Deferred === 'function') dfd = jq.Deferred(); } catch (e) {}
+            var call = function (fn, args) { if (typeof fn === 'function') try { fn.apply(ctx, args); } catch (e) { log('вход по QR', e.message); } };
+            var finish = function (good, args, xhr, ts) {
+                call(good ? o.success : o.error, args);
+                call(o.complete, [xhr, ts]);
+                if (dfd) try { (good ? dfd.resolveWith : dfd.rejectWith).call(dfd, ctx, args); } catch (e) {}
+            };
+            var go = function (host, retry) {
+                return orig.call(self, actCopy(o, 'https://' + host + m[2], retry ? Math.min(o.timeout > 0 ? o.timeout : ACT_RETRY_MS, ACT_RETRY_MS) : 0, function (data, ts, xhr) {
+                    // ответил не тот адрес, с которого начинали: запасной — запоминаем, основной — память больше не нужна
+                    if (retry || (host === ACT_MAIN && actHost)) actRemember(host);
+                    finish(true, [data, ts, xhr], xhr, ts);
+                }, function (xhr, ts, err) {
+                    var dead = !!xhr && xhr.status === 0 && (ts === 'error' || ts === 'timeout');
+                    if (retry || !dead) return finish(false, [xhr, ts, err], xhr, ts);
+                    actAdd('нет связи с ' + host + ' (' + ts + ') → ' + second + ': повтор ' + file, 'retry' + host + file + ts);
+                    try { cur = go(second, true); } catch (e) { finish(false, [xhr, ts, err], xhr, ts); }
+                }));
+            };
+            cur = go(first, false);
+            var out = { abort: function () { try { if (cur && cur.abort) cur.abort.apply(cur, arguments); } catch (e) {} return out; } };
+            try { return dfd ? dfd.promise(out) : out; } catch (e) { return out; }
+        };
+        wrapped.__bsAct = true;
+        jq.ajax = wrapped;
+    }
     function linkAdd(line) {
         links.push(stamp() + mask(line));
         if (links.length > LINKS_MAX) links.shift();
@@ -1126,6 +1187,7 @@ var BSFix = (function () {
     function start() {
         try { hookNoty(); } catch (e) {}
         try { addSettings(); } catch (e) {}
+        try { hookAjax(); } catch (e) {}
         try { hookLoading(); } catch (e) {}
         try { hookPlay(); } catch (e) {}
         try { Lampa.Player.listener.follow('start', onPlayerStart); } catch (e) {}
@@ -1140,5 +1202,5 @@ var BSFix = (function () {
         try { patch(Lampa.Activity.active().activity.component); } catch (e) {}
     }
 
-    return { start: start, _episodeGuard: episodeGuard, _missText: missText, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
+    return { start: start, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
 })();

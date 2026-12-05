@@ -431,6 +431,54 @@ t('журнал: почта и токены скрыты', X._mask('a?account_em
     const B = load('bsfix.js', 'BSFix');
     t('вход Skaz по QR: запросов не было — раздела в журнале нет', !/ВХОД SKAZ ПО QR/.test(B.M.diagText()));
 }
+{
+    // вход Skaz по QR: движок wgt не достучался до https://skaz.tv (сеть/TLS) — тот же запрос один раз на list.skaz.tv
+    // (тот же сервер входа, другая цепочка сертификата); владелец 2026-12-05
+    const mk = store => { const A = load('bsfix.js', 'BSFix', store), calls = []; const jq = { ajax(o) { calls.push(o); return { abort() {} }; } }; A.M._hookAjax(jq); return { A, calls, jq }; };
+    const U = 'https://skaz.tv/lampa/start.php?unic=abcd1234&name=Samsung&r=1';
+    let { A, calls, jq } = mk(), got = [];
+    const opts = () => ({ url: U, type: 'GET', dataType: 'json', timeout: 10000, success: r => got.push(['ok', r]), error: (x, ts) => got.push(['err', ts]) });
+    jq.ajax(opts());
+    t('вход по QR: первый запрос идёт на skaz.tv как есть', calls.length === 1 && calls[0].url === U && calls[0].dataType === 'json' && calls[0].timeout === 10000);
+    calls[0].error({ status: 0 }, 'error', '');
+    t('вход по QR: нет связи со skaz.tv — тот же запрос на list.skaz.tv, плагину ошибку пока не говорим',
+        calls.length === 2 && calls[1].url === 'https://list.skaz.tv/lampa/start.php?unic=abcd1234&name=Samsung&r=1' && calls[1].timeout <= 8000 && got.length === 0);
+    calls[1].success({ ok: 1, code: 'QWE123' }, 'success', {});
+    t('вход по QR: ответ list.skaz.tv приходит плагину как успех', got.length === 1 && got[0][0] === 'ok' && got[0][1].code === 'QWE123');
+    t('вход по QR: повтор виден в журнале, кода и номера устройства там нет', /→ list\.skaz\.tv/.test(A.M.diagText()) && !/QWE123|abcd1234/.test(A.M.diagText()));
+    t('вход по QR: удачный запасной адрес запомнен на 7 дней', /list\.skaz\.tv/.test(A.store.bs_skaz_act_host || ''));
+    jq.ajax({ url: 'https://skaz.tv/lampa/poll.php?token=T&r=2', dataType: 'json', timeout: 9000, success() {}, error() {} });
+    t('вход по QR: дальше в этом сеансе — сразу list.skaz.tv', calls.length === 3 && calls[2].url === 'https://list.skaz.tv/lampa/poll.php?token=T&r=2' && calls[2].timeout === 9000);
+    // после перезапуска — из памяти; старше 7 дней — снова skaz.tv
+    let m2 = mk({ bs_skaz_act_host: A.store.bs_skaz_act_host }); m2.jq.ajax(opts());
+    let m3 = mk({ bs_skaz_act_host: JSON.stringify({ h: 'list.skaz.tv', t: Date.now() - 8 * 86400000 }) }); m3.jq.ajax(opts());
+    t('вход по QR: память переживает перезапуск, через 7 дней — снова skaz.tv', /^https:\/\/list\.skaz\.tv\//.test(m2.calls[0].url) && m3.calls[0].url === U);
+    // ответ сервера (JSON, 5xx, не JSON) и отмена — не повод идти на другой адрес
+    let m4 = mk(); got = [];
+    m4.jq.ajax(opts()); m4.calls[0].success({ ok: 0, error: 'too_often' }, 'success', {});
+    m4.jq.ajax(opts()); m4.calls[1].error({ status: 200 }, 'parsererror', '');
+    m4.jq.ajax(opts()); m4.calls[2].error({ status: 502 }, 'error', 'Bad Gateway');
+    m4.jq.ajax(opts()); m4.calls[3].error({ status: 0 }, 'abort', '');
+    t('вход по QR: ответ сервера и отмена — без повтора, плагин получает их как есть',
+        m4.calls.length === 4 && J(got.map(g => g[0] === 'ok' ? g[1].error : g[1])) === J(['too_often', 'parsererror', 'error', 'abort']) && !m4.A.store.bs_skaz_act_host);
+    // таймаут — тоже «нет связи»; оба адреса не ответили — плагин получает одну ошибку, без третьей попытки
+    let m5 = mk(); got = [];
+    m5.jq.ajax(opts()); m5.calls[0].error({ status: 0 }, 'timeout', ''); m5.calls[1].error({ status: 0 }, 'error', '');
+    t('вход по QR: оба адреса молчат — одна ошибка плагину, запросов два, ничего не запомнено', m5.calls.length === 2 && got.length === 1 && got[0][0] === 'err' && !m5.A.store.bs_skaz_act_host);
+    // запомненный list.skaz.tv перестал отвечать — один раз пробуем skaz.tv; ответил — память сбрасываем
+    let m6 = mk({ bs_skaz_act_host: JSON.stringify({ h: 'list.skaz.tv', t: Date.now() }) }); got = [];
+    m6.jq.ajax(opts()); m6.calls[0].error({ status: 0 }, 'error', '');
+    const back = m6.calls.length === 2 && m6.calls[1].url === U; if (back) m6.calls[1].success({ ok: 1 }, 'success', {});
+    m6.jq.ajax(opts());
+    t('вход по QR: запасной адрес упал — обратно на skaz.tv', back && got.length === 1 && got[0][0] === 'ok' && m6.calls[2].url === U);
+    // чужие запросы и http не трогаем (на http не переходим и с http не уводим)
+    let m7 = mk(); const o7 = { url: 'http://skaz.tv/lampa/start.php?unic=x', error() {} }, o8 = { url: 'https://skaz.tv/lite/events', error() {} };
+    m7.jq.ajax(o7); m7.jq.ajax(o8); m7.jq.ajax('https://skaz.tv/lampa/start.php', { dataType: 'json' });
+    t('вход по QR: другие запросы идут мимо обёртки', m7.calls[0] === o7 && m7.calls[1] === o8 && m7.calls[2] === 'https://skaz.tv/lampa/start.php');
+    m7.A.M._hookAjax(m7.jq); m7.jq.ajax(opts()); 
+    t('вход по QR: обёртка ставится один раз', m7.calls.length === 4);
+    t('вход по QR: запасной адрес — только https', m5.calls.concat(m6.calls, calls).every(c => /^https:\/\//.test(c.url)));
+}
 const gc = { urls: [], setDefaultQuality() {}, getFileUrl(f, call) { this.urls.push(f.url); call(f.url.indexOf('online4') > 0 ? { url: 'v' } : false, {}); } };
 X._patch(gc); let got; gc.getFileUrl({ url: 'http://online3.skaz.tv/lite/rezka/movie?e=16' }, j => { got = j; });
 t('ссылка: нет ответа -> один повтор через другой сервер', gc.urls.length === 2 && /online4/.test(gc.urls[1]) && got && got.url === 'v');
