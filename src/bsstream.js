@@ -198,7 +198,7 @@ var BSStream = (function () {
         while ((p = p.previousElementSibling)) if (/(^|\s)card(\s|$)/.test(p.className || '')) return false;
         return true;
     }
-    function noAnim() { return !!document.body && /(^|\s)no--animation(\s|$)/.test(document.body.className || ''); }
+    function noAnim() { return !!document.body && (' ' + (document.body.className || '') + ' ').indexOf(' no--animation ') >= 0; }
 
     /** Включить «Стрим». false — не получилось (вид Lampa). Повторный вызов — ничего не делает. */
     function enable() {
@@ -427,9 +427,11 @@ var BSStream = (function () {
      *  к пункту в фокусе, а после «Ещё» → раздел → Назад полосу никто не фокусирует — её значки оставались сдвинуты за
      *  верх экрана (тестер 2.4.22). Ядро считает сдвиг заново от пункта при каждом фокусе — своего счёта не держим. */
     function railAll(on) {
-        var was = $('body').hasClass('bs-stream-all');
+        // зовётся на каждую смену контроллера (и на каждом «вниз» по рядам): без $('body') и записи класса, если он тот же
+        var was = !!document.body && hasCls(document.body, 'bs-stream-all');
+        if (was === !!on) return;
         bodyClass('bs-stream-all', on);
-        if (on || !was) return;
+        if (on) return;
         try {
             var b = document.querySelector('.wrap__left .scroll__body'), st = b && b.style;
             if (!st) return;
@@ -1365,7 +1367,7 @@ var BSStream = (function () {
     }
 
     /** Логотип названия: TMDB {tv|movie}/{id}/images (ru, en, без языка). cb(url|''); кеш в памяти и маленький в localStorage. */
-    var LOGO_KEY = 'bs_stream_logos', LOGO_MAX = 120;
+    var LOGO_KEY = 'bs_stream_logos', LOGO_MAX = 120, LOGO_SAVE_MS = 3000;
     /** Все логотипы из localStorage — разобраны один раз (logoKnown зовётся на каждое движение фокуса). */
     function logoCache() {
         if (S.logoAll) return S.logoAll;
@@ -1388,7 +1390,11 @@ var BSStream = (function () {
             keys.sort(function (a, b) { return (+all[a].t || 0) - (+all[b].t || 0); });
             for (var i = 0; i < keys.length - LOGO_MAX; i++) delete all[keys[i]];
         }
-        lsSet(LOGO_KEY, JSON.stringify(all));
+        // запись (JSON всех логотипов) — не чаще раза в LOGO_SAVE_MS: логотипы приходят пачкой, пока фокус идёт по ряду
+        // (замер «плавно» 2.4.25: localStorage — заметная доля своего на нажатие при процессоре ×6); первая — сразу
+        var now = Date.now();
+        if (now - (S.logoSaved || 0) >= LOGO_SAVE_MS) { S.logoSaved = now; lsSet(LOGO_KEY, JSON.stringify(all)); }
+        else if (!S.logoSaveT) S.logoSaveT = setTimeout(function () { S.logoSaveT = 0; S.logoSaved = Date.now(); if (S.logoAll) lsSet(LOGO_KEY, JSON.stringify(S.logoAll)); }, LOGO_SAVE_MS);
         S.logos[k] = path ? img(path, 'w500') : '';
     }
     function pickLogo(list) {
@@ -3041,13 +3047,13 @@ var BSStream = (function () {
         function setTitle(a, url) {
             var lg = h.logo, cur = h.logoImg;
             // картинка логотипа одна на все главные (logoImg): другая главная могла забрать её к себе — тогда она уже не наша
-            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; $(lg).removeClass('bs-sh__logo--img'); }
+            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; flip(lg, 'bs-sh__logo--img', false); }
             if (lg.getAttribute('data-title') !== a.title) {
                 lg.setAttribute('data-title', a.title);
                 h.name.textContent = a.title;
                 if (cur && cur.parentNode) cur.parentNode.removeChild(cur);
                 h.logoImg = cur = null;
-                $(lg).removeClass('bs-sh__logo--img');
+                flip(lg, 'bs-sh__logo--img', false);
             }
             if (!url || (cur && cur.bsUrl === url)) return;
             var im = logoImg(url), put = function (now) {
@@ -3055,10 +3061,10 @@ var BSStream = (function () {
                 if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
                 h.logoImg = im;
                 lg.appendChild(im);
-                $(lg).toggleClass('bs-sh__logo--now', !!now);
-                if (now) { $(lg).addClass('bs-sh__logo--img'); return; }
+                flip(lg, 'bs-sh__logo--now', !!now);
+                if (now) { flip(lg, 'bs-sh__logo--img', true); return; }
                 // картинка уже в блоке (прозрачная) — проявить в следующем кадре, иначе переход не сработает
-                frame(function () { if (h.logoImg === im) $(lg).addClass('bs-sh__logo--img'); });
+                frame(function () { if (h.logoImg === im) flip(lg, 'bs-sh__logo--img', true); });
             };
             if (im.bsReady) put(true);
             else im.bsWait.push(function (ok) { if (ok) put(false); });
@@ -3088,7 +3094,7 @@ var BSStream = (function () {
             if (h.dead || h.layers.length < 2) { heroFree(im); return; }
             if (h.fading) { if (h.pend) heroFree(h.pend.im); h.pend = { url: url, im: im || null }; return; }
             var inst = tabGhostOn(), to = 1 - h.front, next = h.layers[to], prev = h.layers[h.front], was = h.front;
-            var ms = noAnim() || inst ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
+            var ms = noAnim() || inst ? 0 : hasCls(document.body, 'bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
             next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
             heroFree(h.imgs[to]);
             h.imgs[to] = im || null;

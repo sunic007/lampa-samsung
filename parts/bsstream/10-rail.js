@@ -93,9 +93,11 @@
      *  к пункту в фокусе, а после «Ещё» → раздел → Назад полосу никто не фокусирует — её значки оставались сдвинуты за
      *  верх экрана (тестер 2.4.22). Ядро считает сдвиг заново от пункта при каждом фокусе — своего счёта не держим. */
     function railAll(on) {
-        var was = $('body').hasClass('bs-stream-all');
+        // зовётся на каждую смену контроллера (и на каждом «вниз» по рядам): без $('body') и записи класса, если он тот же
+        var was = !!document.body && hasCls(document.body, 'bs-stream-all');
+        if (was === !!on) return;
         bodyClass('bs-stream-all', on);
-        if (on || !was) return;
+        if (on) return;
         try {
             var b = document.querySelector('.wrap__left .scroll__body'), st = b && b.style;
             if (!st) return;

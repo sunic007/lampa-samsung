@@ -54,7 +54,7 @@
     }
 
     /** Логотип названия: TMDB {tv|movie}/{id}/images (ru, en, без языка). cb(url|''); кеш в памяти и маленький в localStorage. */
-    var LOGO_KEY = 'bs_stream_logos', LOGO_MAX = 120;
+    var LOGO_KEY = 'bs_stream_logos', LOGO_MAX = 120, LOGO_SAVE_MS = 3000;
     /** Все логотипы из localStorage — разобраны один раз (logoKnown зовётся на каждое движение фокуса). */
     function logoCache() {
         if (S.logoAll) return S.logoAll;
@@ -77,7 +77,11 @@
             keys.sort(function (a, b) { return (+all[a].t || 0) - (+all[b].t || 0); });
             for (var i = 0; i < keys.length - LOGO_MAX; i++) delete all[keys[i]];
         }
-        lsSet(LOGO_KEY, JSON.stringify(all));
+        // запись (JSON всех логотипов) — не чаще раза в LOGO_SAVE_MS: логотипы приходят пачкой, пока фокус идёт по ряду
+        // (замер «плавно» 2.4.25: localStorage — заметная доля своего на нажатие при процессоре ×6); первая — сразу
+        var now = Date.now();
+        if (now - (S.logoSaved || 0) >= LOGO_SAVE_MS) { S.logoSaved = now; lsSet(LOGO_KEY, JSON.stringify(all)); }
+        else if (!S.logoSaveT) S.logoSaveT = setTimeout(function () { S.logoSaveT = 0; S.logoSaved = Date.now(); if (S.logoAll) lsSet(LOGO_KEY, JSON.stringify(S.logoAll)); }, LOGO_SAVE_MS);
         S.logos[k] = path ? img(path, 'w500') : '';
     }
     function pickLogo(list) {

@@ -2899,6 +2899,7 @@ async function streamBudget(width) {
             const presses = deep ? await deepSeries(n, 450) : await series(n, 450);
             await page.waitForTimeout(800);
             const { profile } = await cdp.send('Profiler.stop');
+            if (process.env.BUDGET_PROF) fs.writeFileSync(path.join(process.env.BUDGET_PROF, 'budget-' + width + '-x' + rate + (deep ? '-deep' : '') + '.cpuprofile'), JSON.stringify(profile));
             await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
             // по каждому сэмплу: файл верхней функции; наше — ближайшая JS-функция (минуя встроенные и jQuery) из bsstream.js
             // (код ядра Lampa, который мы вызываем, — не наше: у него свой скрипт, хоть и без адреса)

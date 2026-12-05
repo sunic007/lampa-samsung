@@ -575,13 +575,13 @@
         function setTitle(a, url) {
             var lg = h.logo, cur = h.logoImg;
             // картинка логотипа одна на все главные (logoImg): другая главная могла забрать её к себе — тогда она уже не наша
-            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; $(lg).removeClass('bs-sh__logo--img'); }
+            if (cur && cur.parentNode !== lg) { h.logoImg = cur = null; flip(lg, 'bs-sh__logo--img', false); }
             if (lg.getAttribute('data-title') !== a.title) {
                 lg.setAttribute('data-title', a.title);
                 h.name.textContent = a.title;
                 if (cur && cur.parentNode) cur.parentNode.removeChild(cur);
                 h.logoImg = cur = null;
-                $(lg).removeClass('bs-sh__logo--img');
+                flip(lg, 'bs-sh__logo--img', false);
             }
             if (!url || (cur && cur.bsUrl === url)) return;
             var im = logoImg(url), put = function (now) {
@@ -589,10 +589,10 @@
                 if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
                 h.logoImg = im;
                 lg.appendChild(im);
-                $(lg).toggleClass('bs-sh__logo--now', !!now);
-                if (now) { $(lg).addClass('bs-sh__logo--img'); return; }
+                flip(lg, 'bs-sh__logo--now', !!now);
+                if (now) { flip(lg, 'bs-sh__logo--img', true); return; }
                 // картинка уже в блоке (прозрачная) — проявить в следующем кадре, иначе переход не сработает
-                frame(function () { if (h.logoImg === im) $(lg).addClass('bs-sh__logo--img'); });
+                frame(function () { if (h.logoImg === im) flip(lg, 'bs-sh__logo--img', true); });
             };
             if (im.bsReady) put(true);
             else im.bsWait.push(function (ok) { if (ok) put(false); });
@@ -622,7 +622,7 @@
             if (h.dead || h.layers.length < 2) { heroFree(im); return; }
             if (h.fading) { if (h.pend) heroFree(h.pend.im); h.pend = { url: url, im: im || null }; return; }
             var inst = tabGhostOn(), to = 1 - h.front, next = h.layers[to], prev = h.layers[h.front], was = h.front;
-            var ms = noAnim() || inst ? 0 : $('body').hasClass('bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
+            var ms = noAnim() || inst ? 0 : hasCls(document.body, 'bs-stream-lite') ? FADE_LITE_MS : FADE_MS;
             next.style.backgroundImage = url ? 'url("' + url.replace(/"/g, '%22') + '")' : 'none';
             heroFree(h.imgs[to]);
             h.imgs[to] = im || null;
