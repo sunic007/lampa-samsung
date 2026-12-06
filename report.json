@@ -1,0 +1,106 @@
+{
+ "at": 1796544519,
+ "checked": 6738,
+ "strikes": 3,
+ "lists": {
+  "uz": {
+   "was": 34,
+   "kept": 34,
+   "closed": 0,
+   "dead": 0,
+   "logo": 0
+  },
+  "rus": {
+   "was": 667,
+   "kept": 717,
+   "closed": 18,
+   "dead": 37,
+   "logo": 0,
+   "freetv": 105
+  },
+  "ru": {
+   "was": 522,
+   "kept": 480,
+   "closed": 17,
+   "dead": 25,
+   "logo": 0
+  },
+  "kz": {
+   "was": 49,
+   "kept": 49,
+   "closed": 0,
+   "dead": 0,
+   "logo": 0
+  },
+  "tr": {
+   "was": 184,
+   "kept": 165,
+   "closed": 4,
+   "dead": 15,
+   "logo": 0
+  },
+  "movies": {
+   "was": 746,
+   "kept": 709,
+   "closed": 2,
+   "dead": 35,
+   "logo": 1
+  },
+  "series": {
+   "was": 472,
+   "kept": 451,
+   "closed": 1,
+   "dead": 20,
+   "logo": 0
+  },
+  "kids": {
+   "was": 453,
+   "kept": 424,
+   "closed": 7,
+   "dead": 22,
+   "logo": 0
+  },
+  "animation": {
+   "was": 179,
+   "kept": 174,
+   "closed": 0,
+   "dead": 5,
+   "logo": 0
+  },
+  "documentary": {
+   "was": 244,
+   "kept": 232,
+   "closed": 6,
+   "dead": 6,
+   "logo": 2
+  },
+  "sports": {
+   "was": 526,
+   "kept": 493,
+   "closed": 3,
+   "dead": 30,
+   "logo": 0
+  },
+  "music": {
+   "was": 787,
+   "kept": 720,
+   "closed": 3,
+   "dead": 64,
+   "logo": 0
+  },
+  "news": {
+   "was": 1073,
+   "kept": 1001,
+   "closed": 5,
+   "dead": 67,
+   "logo": 0
+  },
+  "freetv": {
+   "was": 2190,
+   "kept": 1484,
+   "closed": 19,
+   "dead": 687,
+   "logo": 53
+  }
+ }
+}
