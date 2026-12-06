@@ -208,11 +208,19 @@ async function homeStyle(style, vw, vh) {
         const v = foc.querySelector('.card__view') || foc, vb = v.getBoundingClientRect(), sr = sc.getBoundingClientRect(), fr = foc.getBoundingClientRect();
         const ring = Math.max(0, -parseFloat(getComputedStyle(v, '::after').top) || 0) * (vb.height / (v.offsetHeight || vb.height));
         o.row = ti ? ti.textContent.trim() : '';
+        if (o.wide) {
+            const neighbors = [foc.previousElementSibling, foc.nextElementSibling].filter(e => e && e.matches('.card'));
+            o.neighborOverlap = Math.max(0, ...neighbors.map(e => {
+                const b = e.querySelector('.card__view').getBoundingClientRect();
+                if (b.top >= vb.bottom + ring || b.bottom <= vb.top - ring) return 0;
+                return Math.min(b.right, vb.right + ring) - Math.max(b.left, vb.left - ring);
+            }));
+        }
         o.gapEm = +((head.getBoundingClientRect().top - inf.getBoundingClientRect().bottom) / em).toFixed(1);
         o.overPx = ti ? Math.round(ti.getBoundingClientRect().bottom - (vb.top - ring)) : -1;
         // низ карточки: рамка и текст под постером (название, год) — с увеличением темой
         let bottom = vb.bottom + ring;
-        foc.querySelectorAll('.card__title, .card__age').forEach(e => { const r = e.getBoundingClientRect(); if (r.height && e.textContent.trim()) bottom = Math.max(bottom, r.bottom); });
+        foc.querySelectorAll('.card__title, .card__age, .card__promo-title').forEach(e => { const r = e.getBoundingClientRect(); if (r.height && e.textContent.trim()) bottom = Math.max(bottom, r.bottom); });
         o.bottomOut = Math.round(bottom - innerHeight);
         o.rightOut = Math.round(Math.max(vb.right + ring, fr.right) - innerWidth);
         const lines = [...act.querySelectorAll('.items-line')], next = lines[lines.indexOf(line) + 1], nt = next && next.querySelector('.items-line__title');
@@ -234,6 +242,7 @@ async function homeStyle(style, vw, vh) {
         if (o.overPx > 0) fail(name + ': увеличенная карточка в фокусе наезжает на название ряда «' + o.row + '» (' + o.overPx + ' px)');
         if (o.overNext > 0) fail(name + ': увеличенная карточка в фокусе закрывает название следующего ряда под «' + o.row + '» (' + o.overNext + ' px)');
         if (o.bottomOut > 0) fail(name + ': карточка в фокусе в ряду «' + o.row + '» обрезана снизу на ' + o.bottomOut + ' px (не видно названия или года)');
+        if (style !== 'podborki' && o.neighborOverlap > 1) fail(name + ': рамка широкой карточки заходит на соседний кадр на ' + Math.round(o.neighborOverlap) + ' px');
     };
     try {
         await page.addInitScript(st => { try { if (!sessionStorage.getItem('bs_style_init')) { sessionStorage.setItem('bs_style_init', '1'); localStorage.setItem('bs_home_style', st); } } catch (e) {} }, style);
@@ -259,6 +268,22 @@ async function homeStyle(style, vw, vh) {
         }, style);
         const rep = report['homeStyle_' + style + '_' + vw] = st;
         if (!st.body || !st.home) return fail(name + ': нет класса или афиши (' + JSON.stringify(st) + ')');
+        if (style === 'vitrina' || style === 'kinozal') {
+            const layout = await page.evaluate(style => {
+                const home = document.querySelector('.activity--active .bs-home');
+                const selectors = [style === 'vitrina' ? '.bs-tab' : '.bs-hero__btn', '.bs-hero__meta', '.card--wide .card__promo-title'];
+                const sizes = selectors.map(s => parseFloat(getComputedStyle(home.querySelector(s)).fontSize));
+                const titles = [...home.querySelectorAll('.card--wide .card__promo-title')];
+                return { sizes, titles: titles.length, insideImage: titles.filter(t => {
+                    const photo = t.closest('.card__view').getBoundingClientRect();
+                    const label = t.getBoundingClientRect();
+                    return label.height > 0 && label.top < photo.bottom - 1;
+                }).length };
+            }, style);
+            rep.readability = layout;
+            if (layout.sizes.some(px => px < (vw === 1920 ? 28 : 19))) fail(name + ': мелкие подписи афиши ' + layout.sizes.join(', ') + ' px');
+            if (!layout.titles || layout.insideImage) fail(name + ': название широкой карточки должно быть под кадром с оценкой ' + JSON.stringify(layout));
+        }
         if (st.rows[0] !== 'Рекомендуем вам') report.warnings.push(name + ': первый ряд «' + st.rows[0] + '», а не «Рекомендуем вам» (TMDB не ответил?)');
         if (st.small.length) fail(name + ': мелкий текст на панели (меньше 20 px на 1920): ' + st.small.map(f => '«' + f.t + '» ' + f.px + ' px').join(', '));
         if (st.dotsRight > vw * 0.95) fail(name + ': точки афиши в 5% зоне у правого края (' + st.dotsRight + ' px из ' + vw + ')');
