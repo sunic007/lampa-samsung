@@ -4948,6 +4948,58 @@ async function streamButtons(width) {
     } finally { await page.context().close(); }
 }
 
+async function classicMenuFocus(width) {
+    const page = await newPage(width, width * 9 / 16);
+    try {
+        await page.addInitScript(() => localStorage.setItem('bs_home_style', 'lampa'));
+        await page.goto(base + 'index.html', { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.activity--active .card', { timeout: 90000 });
+        await page.evaluate(() => Lampa.Activity.push({url:'', component:'full', id:27205, method:'movie',
+            card:{id:27205, title:'Начало', source:'tmdb'}, source:'tmdb'}));
+        const more = page.locator('.activity--active .button--options');
+        await more.waitFor();
+        await page.waitForTimeout(1500);
+        await more.evaluate(e => { Lampa.Controller.toggle('full_start'); Lampa.Controller.collectionFocus(e, e.parentNode); });
+        await page.keyboard.press('Enter');
+        const focused = page.locator('.selectbox-item.focus');
+        let prev = '';
+        const steps = report['classicMenu_' + width] = [];
+        for (const key of ['open', 'ArrowDown']) {
+            if (key !== 'open') {
+                await page.keyboard.press(key);
+                await page.waitForFunction(prev => document.querySelector('.selectbox-item.focus')?.textContent.trim() !== prev, prev);
+            }
+            await focused.waitFor();
+            const state = await focused.evaluate(e => {
+                const s = getComputedStyle(e), panel = getComputedStyle(e.closest('.selectbox__content'));
+                const luminance = rgb => rgb.match(/\d+/g).slice(0, 3).map(n => {
+                    const v = n / 255;
+                    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+                const ratio = bg => {
+                    const a = luminance(s.outlineColor), b = luminance(bg);
+                    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+                };
+                return { text: e.textContent.trim(), width: parseFloat(s.outlineWidth), offset: parseFloat(s.outlineOffset),
+                    style: s.outlineStyle, contrast: Math.min(ratio(panel.backgroundColor), ratio(s.backgroundColor)) };
+            });
+            steps.push(state);
+            if (state.text === prev || state.width < 4 || state.offset > -state.width || state.style !== 'solid' || state.contrast < 3)
+                fail('Классическое меню ' + width + ', ' + key + ': ' + JSON.stringify(state));
+            prev = state.text;
+            if (SHOTS) await page.screenshot({path:path.join(SHOTS, 'classic-menu-' + key + '-' + width + '.png')});
+            await page.waitForTimeout(250);
+        }
+        await page.keyboard.press('Escape');
+        await focused.waitFor({state:'hidden'});
+        await page.locator('.activity--active .button--options.focus').waitFor();
+    } finally { await page.context().close(); }
+}
+if (process.argv.includes('--classic-menu-only')) {
+    for (const w of [1920,1280]) { try { await classicMenuFocus(w); } catch(e) { fail(String(e)); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report)); process.exit(report.ok ? 0 : 1);
+}
+
 // Меню выбора Lampa (Lampa.Select) в «Стриме» — в новом виде; в «Настройках» — вид Lampa (владелец 2026-12-02: старое оформление
 // допустимо только в настройках). Открываем «⋯» на карточке: тёмная скруглённая панель, строка в фокусе — белая плашка и чёрный
 // текст (контраст >= 4.5), пульт: вниз двигает фокус, ОК выбирает (и чекбокс переключается), Назад закрывает и возвращает
