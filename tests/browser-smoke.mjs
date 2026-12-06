@@ -698,7 +698,8 @@ async function streamFocus(width) {
         if (!last) report.warnings.push(name + ': список «Год» не открылся — не проверено');
         else {
             if (!/1990/.test(last.t)) fail(name + ', список «Год»: внизу не «1990-е и раньше», а «' + last.t + '»');
-            if (last.bottom > height) fail(name + ', список «Год»: «' + last.t + '» обрезан низом экрана (' + (last.bottom - height) + ' px)');
+            if (height - last.bottom < height * .05) fail(name + ', список «Год»: под «' + last.t + '» всего ' + (height - last.bottom) + ' px, нужно ≥ ' + height * .05);
+            if (!first || first.head !== last.head) fail(name + ', список «Год»: заголовок сдвинулся при прокрутке');
             if (first && first.top < first.head) fail(name + ', список «Год»: «' + first.t + '» под заголовком (' + (first.head - first.top) + ' px)');
         }
     } finally {
@@ -4378,6 +4379,17 @@ async function turkCheck(style, width) {
         if (gg.cols < 4) fail(name + ': в сетке мало столбцов (' + gg.cols + ')');
         if (gg.overlapBar || !gg.gridUnderBar) fail(name + ': фильтры наезжают на заголовок или сетку (' + JSON.stringify(gg) + ')');
         if (!gg.pics) fail(name + ': в сетке не загрузились постеры');
+        if (style === 'stream') {
+            const edge = await page.evaluate(() => {
+                const tile = document.querySelector('.activity--active .bs-tk__pcard.focus .bs-tk__pth');
+                if (!tile) return null;
+                const r = tile.getBoundingClientRect(), ring = getComputedStyle(tile, '::after'), scale = r.width / tile.offsetWidth;
+                return { left: r.left + parseFloat(ring.left) * scale, width: parseFloat(ring.borderLeftWidth) * scale };
+            });
+            rep.gridGeo.focusRing = edge;
+            if (!edge || edge.left < width * .05 || edge.width < 4) fail(name + ': кромка первого постера вне безопасного поля или тоньше 4 px (' + JSON.stringify(edge) + ')');
+            await shot('first-poster');
+        }
         await sty('сетка', ['.bs-tk__ghead']);
         for (let i = 0; i < 3; i++) o = await key('ArrowDown', 400);
         if (!o.vis) fail(name + ': вниз по сетке — фокус не виден (' + o.text + ')');

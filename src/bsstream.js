@@ -5709,6 +5709,7 @@ var BSStream = (function () {
         var grad = function (dir, wdir, stops) { return 'background:-webkit-linear-gradient(' + wdir + ',' + stops + ');background:linear-gradient(' + dir + ',' + stops + ')'; };
         var clamp = function (n) { return 'overflow:hidden;display:-webkit-box;-webkit-line-clamp:' + n + ';-webkit-box-orient:vertical'; };
         var SB = 'body.bs-stream:not(.settings--open) ';
+        var TK = 'body.bs-stream.bs-turk-on:not(.settings--open) .selectbox__';
         /* Вид D (владелец 2026-12-03, _docs/mockups/buttons-live-D.gif) — как в Google TV (androidx.tv.material3): фон — ночь,
          * поверхности — сумерки / вечер, текст — экран / туман. Кнопка — «таблетка»: без фокуса вечер .8 и текст .8, в фокусе
          * белая, тёмный текст, рост 1.1, без рамки и свечения. Карточка — скругление 8dp, в фокусе рост 1.1 и светлая рамка
@@ -6251,6 +6252,11 @@ var BSStream = (function () {
             // запас внизу: последний пункт (у «Года» — «1990-е и раньше») доезжает до экрана целиком (11d); сверху и между
             // пунктами — место под кольцо фокуса (design2: зазор и солнце, как у кнопок карточки — задача 17)
             SB + '.selectbox__body .scroll__body{padding-top:.5em;padding-bottom:2.4em}',
+            // Фильтры турецкой сетки: заголовок стоит над прокруткой, последний пункт доезжает выше нижнего поля ТВ.
+            '@media screen and (min-width:768px){' + TK + 'head{padding-top:5vh}' +
+                TK + 'body{height:auto!important;min-height:0;overflow:hidden}' +
+                TK + 'body .scroll__content{padding:5vh 0}' +
+                TK + 'body .scroll__body{padding:0 0 .75em}}',
             SB + '.selectbox-item{margin:.3em 5.2em .3em 1em;padding:.95em 1.1em;border-radius:' + CARD_R + ';color:' + SCR + '}',
             SB + '.selectbox-item__title{font-size:1.45em;font-weight:600;line-height:1.3}',
             SB + '.selectbox-item__subtitle{margin-top:.25em;font-size:1.25em;color:' + FOG + ';' + trans(STEP) + '}',

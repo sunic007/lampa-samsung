@@ -936,7 +936,7 @@ var BSTurk = (function () {
         }
         /** Столбцов — сколько постеров помещается; рядов над фокусом — 1, если два ряда помещаются по высоте. */
         function measure() {
-            var em = emPx(html), w = (wrap.offsetWidth || 1200) / em - 3.4, h = (wrap.offsetHeight || 600) / em;
+            var em = emPx(html), w = (grid.clientWidth || 1200) / em, h = (wrap.offsetHeight || 600) / em;
             cols = Math.max(3, Math.floor((w + (Y.gpx - GW)) / Y.gpx));
             rowsUp = h >= Y.gpy * 2 + Y.gtop ? 1 : 0;
             hEm = h;
@@ -1174,10 +1174,10 @@ var BSTurk = (function () {
                 all(sel, '.focus:before') + '{opacity:1}',
                 lite(sel) + ',' + lite(sel, ':before') + '{-webkit-transition:none;transition:none}'];
         };
-        // карточка: светлая рамка .22em (4,8 px при 1920, 3,2 при 1280) снаружи и тёмный ободок .14em — слой ::after
-        var frame = function (sel) {
+        // Светлая рамка снаружи и тёмный ободок поверх любого постера.
+        var frame = function (sel, edge) {
             return [all(sel) + '{' + move + '}',
-                all(sel, ':after') + '{content:"";position:absolute;left:-.22em;top:-.22em;right:-.22em;bottom:-.22em;z-index:3;border:.22em solid ' + SCR + ';border-radius:.92em;' +
+                all(sel, ':after') + '{content:"";position:absolute;left:-' + edge + ';top:-' + edge + ';right:-' + edge + ';bottom:-' + edge + ';z-index:3;border:' + edge + ' solid ' + SCR + ';border-radius:.92em;' +
                     'box-shadow:0 0 0 .14em ' + NA('.9') + ';pointer-events:none;opacity:0;' + fade + '}',
                 all(sel, '.focus:after') + '{opacity:1}',
                 lite(sel) + ',' + lite(sel, ':after') + '{-webkit-transition:none;transition:none}'];
@@ -1229,7 +1229,7 @@ var BSTurk = (function () {
             X + '.bs-tk__gsub{margin-top:.2em;color:' + FOG + ';font-size:1.3em;min-height:1.25em}',
             G + '.bs-tk__fbar{top:9.4em;left:1.6em;padding:.7em 0 .7em .8em}',
             X + '.bs-tk__fsep{background:' + EVE + ';height:1.9em;margin:0 1.4em 0 .1em}',
-            G + '.bs-tk__gwrap{top:13.4em}',
+            G + '.bs-tk__gwrap{top:13.4em;padding-left:3.4em}',
             X + '.bs-tk__pth{overflow:visible;border-radius:' + R + ';' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
             X + '.bs-tk__pth .bs-tk__img{border-radius:inherit}',
             X + '.bs-tk__pcard.focus{' + tr('transform', 'none') + '}',
@@ -1238,7 +1238,7 @@ var BSTurk = (function () {
             X + '.bs-tk__pt{margin-top:1.1em;font-size:1.3em;height:2.4em;color:' + SCR + '}',
             X + '.bs-tk__ps{font-size:1.3em;color:' + FOG + '}',
             X + '.bs-tk__msg{color:' + FOG + ';font-size:1.3em}'
-        ].concat(fill('.bs-tk__btn', 1.1), fill('.bs-tk__chip', 1.1), frame('.bs-tk__card'), frame('.bs-tk__pth'));
+        ].concat(fill('.bs-tk__btn', 1.1), fill('.bs-tk__chip', 1.1), frame('.bs-tk__card', '.22em'), frame('.bs-tk__pth', '4px'));
     }
     function addCss() {
         var old = document.getElementById(CSS_ID);
