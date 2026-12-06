@@ -1067,11 +1067,12 @@ var BSFix = (function () {
         if (!items || !items.length || (params && params.similars)) return null;
         // walk — серию ищем сами у соседнего балансера (walkNext): включаем её тоже сами, номер плагину не отдаём
         var walk = comp.__bsWant && Date.now() - comp.__bsWant.at < WALK_LIFE ? comp.__bsWant : null;
-        if (walk && walk.bal) {
-            // плагин ещё раз нарисовал прежний балансер (его запрос вернулся позже) — это не список соседа: ждём
+        if (walk && walk.from) {
+            // плагин ещё раз нарисовал прежний балансер (его запрос вернулся позже) — это не список соседа: ждём. Сверяем с
+            // прежним, а не с тем, куда шли: сосед ответил ошибкой — плагин сам берёт следующего, и его список тоже годится
             var balNow = '';
             try { balNow = String(Lampa.Storage.get('online_balanser', '') || ''); } catch (e) {}
-            if (balNow !== walk.bal) return null;
+            if (balNow === walk.from) return null;
         }
         var w = walk ? { s: walk.s, e: walk.e, obj: walk.obj } : wantedEpisode(comp);
         if (!w) return null;
@@ -1156,7 +1157,7 @@ var BSFix = (function () {
         if (!n || wk.seen.indexOf(n) >= 0) return false;
         wk.seen.push(n);
         prepSwitch(comp, m.s, n);
-        var want = comp.__bsWant = { s: m.s, e: m.e, obj: m.obj, at: Date.now(), bal: n };
+        var want = comp.__bsWant = { s: m.s, e: m.e, obj: m.obj, at: Date.now(), bal: n, from: cur };
         walkKeys();
         log('серия S' + m.s + ' E' + m.e + ' — смотрю в соседнем балансере', n);
         if (!underVeil()) quiet('В «' + (sourceName() || cur) + '» сезона ' + m.s + ' нет — смотрю в соседнем источнике…');

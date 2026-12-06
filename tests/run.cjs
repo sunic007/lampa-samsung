@@ -11736,6 +11736,10 @@ async function serviceTests() {
         t('Z01, соседний балансер: список соседа — включаем серию из него', f.switched.join() === 'lordfilm' && f.entered.join() === 'S1E26');
         f = mkFix({ next: ['lordfilm'] });
         f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        f.env.bal = 'hdvb'; f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        t('Z01, соседний балансер: сосед ответил ошибкой, и плагин сам открыл следующего — его список тоже годится (не ждём 7 с)', f.entered.join() === 'S1E26');
+        f = mkFix({ next: ['lordfilm'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
         f.keys.forEach(fn => fn({ code: 40 }));
         f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(9000);
         t('Z01, соседний балансер: человек нажал кнопку пульта — сами уже ничего не включаем', f.switched.join() === 'lordfilm' && f.keys.length > 0 && f.entered.length === 0 && f.own.length === 0);
