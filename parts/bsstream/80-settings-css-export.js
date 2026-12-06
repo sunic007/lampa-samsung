@@ -364,6 +364,8 @@
              * самый мелкий текст 1.8em (28.8 / 19.2 px). Поле — 7em слева и справа (безопасная зона 5 % — 6em; плитка в фокусе
              * с ростом 1.08 и рамкой остаётся в ней). */
             '.bs-svp{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;overflow:hidden;background-color:' + NIGHT + ';background-image:radial-gradient(ellipse at 50% -20%,#1C2747 0%,' + NIGHT + ' 60%);color:' + SCR + ';font-size:16px;line-height:1.2;text-align:left}',
+            // окно непрозрачное во весь экран: Lampa под ним не рисуем (svcPickShow — слои главной в кадрах нажатий)
+            'body.bs-svp-on #app,body.bs-svp-on .bs-tn{visibility:hidden}',
             '.bs-svp__box{position:absolute;left:7em;top:3.375em;width:106em}',
             '.bs-svp__title{font-size:3.5em;font-weight:800;line-height:1.143;letter-spacing:-.02em}',
             '.bs-svp__sub{font-size:1.875em;line-height:1.333;color:' + FOG + '}',
@@ -378,12 +380,12 @@
             '.bs-svp__t--svc:nth-child(7n),.bs-svp__t--sec:nth-child(7n),.bs-svp__t--coll:nth-child(3n){margin-right:0}',
             '.bs-svp__t--coll,.bs-svp__t--sec{background-image:linear-gradient(165deg,#26304A,#161D30 60%,#10162A)}',
             // не отмеченная — под тёмным слоем (:after; :before — рамка фокуса); в фокусе слой слабее
-            '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:rgba(11,16,32,.58);' + tr('transition', 'opacity .15s') + '}',
+            '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:rgba(11,16,32,.58)}',
             '.bs-svp__t--coll:after,.bs-svp__t--sec:after{background:rgba(11,16,32,.35)}',
             '.bs-svp__t--on:after{opacity:0}',
             '.bs-svp__t.focus:not(.bs-svp__t--on):after{opacity:.45}',
             '.bs-svp__n,.bs-svp__lg,.bs-svp__ic{position:absolute;z-index:2}',
-            '.bs-svp__lg{left:50%;top:50%;max-width:58%;max-height:40%;' + tr('transform', 'translate(-50%,-50%)') + ';' + tr('filter', 'brightness(0) invert(1)') + ';opacity:0;' + tr('transition', 'opacity .2s') + '}',
+            '.bs-svp__lg{left:50%;top:50%;max-width:58%;max-height:40%;' + tr('transform', 'translate(-50%,-50%)') + ';' + tr('filter', 'brightness(0) invert(1)') + ';opacity:0}',
             '.bs-svp__lg--wide{max-width:62%}',
             '.bs-svp__lg--plate{' + tr('filter', 'none') + ';max-height:56%}',
             '.bs-svp__t--lg .bs-svp__lg{opacity:1}',
@@ -415,7 +417,13 @@
                 ';box-shadow:0 0 0 .1em ' + NIGHT + ',0 0 0 .28em ' + SCR + ',0 .19em .47em rgba(0,0,0,.5)}',
             // слабый ТВ: без размытой тени и переходов
             'body.bs-stream-lite .bs-svp__t{box-shadow:inset 0 2px 0 rgba(255,255,255,.22),inset 0 -.25em 0 rgba(0,0,0,.28)}',
-            'body.bs-stream-lite .bs-svp__t:after,body.bs-stream-lite .bs-svp__lg,body.bs-stream-lite .bs-svp__done{' + tr('transition', 'none') + '}',
+            /* фокус в окне — без переходов (владелец 2026-12-06, 2.4.28: «в «Мои сервисы» управление с пультом лагает»). Рост
+             * плитки, рамка и слой ставятся сразу: переход transform у плитки без своего слоя — это слой на время перехода (создать,
+             * перерисовать окно, собрать слои) и снова при его конце, у двух плиток на каждое нажатие; при CPU ×6 главный поток
+             * был занят ~80 мс на нажатие, без переходов ~20 (browser-smoke --svc-lag-only). Вид тот же, что после перехода. */
+            '.bs-svp .bs-svp__t,.bs-svp .bs-svp__t:before,.bs-svp .bs-svp__t:after,.bs-svp .bs-svp__lg,.bs-svp .bs-svp__done{' + tr('transition', 'none') + '}',
+            // и без раскладки на нажатие: transform none ↔ scale() — смена блока-контейнера, раскладка плитки; scale(1) ↔ scale(1.08) — нет
+            '.bs-svp__t{' + tr('transform', 'scale(1)') + '}',
             '.bs-sh .card.focus,.bs-sh .card.hover{' + tr('transform-origin', '50% 0') + '!important}',
             // кадр растёт вниз от верхнего края (не на заголовок ряда); первая карточка ряда — ещё и от левого края (не за край текста)
             '.bs-sh .card .card__view{' + tr('transform-origin', '50% 0') + '!important}',

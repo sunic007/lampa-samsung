@@ -1518,6 +1518,152 @@ if (process.argv.includes('--svp-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+// «Стрим», окно «Мои сервисы» — плавность пульта (владелец 2026-12-06, 2.4.28: «во вкладке мои сервисы управление с пультом
+// лагает»). Процессор ×6 (как ТВ Tizen ~Chromium 85), 1920×1080 и 1280×720: стрелки змейкой по всем рядам до «Готово», вверх
+// обратно, ОК — отметка и снятие. По каждому нажатию из трассы Chromium: обработка клавиши (JS вместе с принудительной
+// раскладкой внутри), из неё своё (bsstream.js, по сэмплам профиля), пересчёт стилей, раскладка, отрисовка, слои; длинные
+// задачи; после серии — узлы DOM, декодированные картинки (и их размер), слои. Предел — 16 мс работы главного потока на
+// нажатие при ×6 (стандарт §C2). Разбор по нажатиям — SVCLAG_DUMP=<папка>. --svc-lag-only
+async function streamSvcLag(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» «Мои сервисы» пульт ' + width + '×' + height, LIM = 16;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const R = report['streamSvcLag_' + width] = {};
+    const MINE = ['netflix', 'kinopoisk', 'okko', 'tr', 'sec_tv'];
+    try {
+        await page.addInitScript(mine => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+            localStorage.setItem('bs_svc_mig1', '1'); localStorage.setItem('bs_svc_mine', JSON.stringify(mine)); localStorage.removeItem('bs_svc_tab');
+        } catch (e) {} }, MINE);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-tab'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная с вкладками не появилась за 90 с — не проверено');
+        await page.waitForTimeout(3000);
+        await page.evaluate(() => BSStream._svc.pick());
+        if (!await page.waitForFunction(() => document.querySelectorAll('.bs-svp .bs-svp__t').length > 10, null, { timeout: 10000 }).then(() => true, () => false)) return fail(name + ': окно не открылось');
+        await page.waitForFunction(() => [...document.querySelectorAll('.bs-svp img')].every(i => i.complete), null, { timeout: 10000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+        if (process.env.SVCLAG_EXP) await page.evaluate(js => { (0, eval)(js); }, process.env.SVCLAG_EXP);       // опыт: свой код до замера
+        await page.evaluate(() => { const w = document.querySelector('.bs-svp'); Lampa.Controller.collectionFocus(w.querySelector('.bs-svp__t'), w); });
+        await page.waitForTimeout(500);
+        // первое нажатие клавиатуры после загрузки страницы Chromium пересчитывает стили всего документа (:focus-visible) —
+        // один раз за жизнь страницы, не про окно: делаем его до замера
+        await page.keyboard.press('ArrowRight'); await page.waitForTimeout(600); await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(600);
+        // ряды окна: змейка вправо / влево по каждому ряду, вниз до «Готово», затем вверх до первого ряда; два ОК во втором ряду
+        const rows = await page.evaluate(() => { const ys = []; document.querySelectorAll('.bs-svp .selector').forEach(e => { const t = Math.round(e.getBoundingClientRect().top); if (ys.indexOf(t) < 0) ys.push(t); }); return ys.length; });
+        const keys = [];
+        for (let r = 0; r < rows - 1; r++) { for (let i = 0; i < 6; i++) keys.push(r % 2 ? 'ArrowLeft' : 'ArrowRight'); if (r === 1) keys.push('Enter', 'Enter'); keys.push('ArrowDown'); }
+        for (let r = 0; r < rows; r++) keys.push('ArrowUp');
+        const cdp = await bctx.newCDPSession(page);
+        await cdp.send('Performance.enable');
+        await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+        await page.evaluate(() => { window.__lt = []; try { new PerformanceObserver(l => l.getEntries().forEach(e => __lt.push([e.startTime, e.duration]))).observe({ entryTypes: ['longtask'] }); } catch (e) {} });
+        const mv = (m, k) => (m.find(x => x.name === k) || {}).value || 0, m0 = (await cdp.send('Performance.getMetrics')).metrics;
+        const events = [];
+        cdp.on('Tracing.dataCollected', d => { for (const e of d.value) events.push(e); });
+        const traceDone = new Promise(res => cdp.once('Tracing.tracingComplete', res));
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+        await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline' + (process.env.SVCLAG_INV ? ',disabled-by-default-devtools.timeline.invalidationTracking' : ''), transferMode: 'ReportEvents' });
+        await cdp.send('Profiler.start');
+        const GAP = 400, seq = [];
+        const focused = () => page.evaluate(() => { const f = document.querySelector('.bs-svp .selector.focus'); return f ? f.getAttribute('data-svc') || 'done' : ''; });
+        for (const k of keys) { await page.keyboard.press(k); await page.waitForTimeout(GAP); seq.push({ k, to: await focused() }); }
+        const { profile } = await cdp.send('Profiler.stop');
+        await cdp.send('Tracing.end'); await traceDone;
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        const m1 = (await cdp.send('Performance.getMetrics')).metrics;
+        const isKd = e => e.name === 'EventDispatch' && e.args && e.args.data && e.args.data.type === 'keydown';
+        const kd0 = events.find(e => e.ph === 'X' && isKd(e));
+        if (!kd0) return fail(name + ': в трассе нет нажатий — замер не удался');
+        const ev = events.filter(e => e.pid === kd0.pid && e.tid === kd0.tid && e.ph === 'X');
+        const kd = ev.filter(isKd).sort((a, b) => a.ts - b.ts);
+        // сэмплы профиля (мкс, шкала трассы): чьё — ближайшая JS-функция не из jQuery; bsstream.js — своё
+        const byId = {}, parent = {}; profile.nodes.forEach(nd => { byId[nd.id] = nd; (nd.children || []).forEach(c => { parent[c] = nd.id; }); });
+        const smp = []; let t = profile.startTime;
+        profile.samples.forEach((id, i) => {
+            const d = profile.timeDeltas[i + 1] || 200; t += profile.timeDeltas[i] || 0;
+            const nd = byId[id]; if (!nd || /^\((idle|program|garbage collector|root)\)$/.test(nd.callFrame.functionName)) return;
+            let who = 'other';
+            for (let x = id; x !== undefined; x = parent[x]) { const cf = byId[x] && byId[x].callFrame, u = cf ? cf.url.split('?')[0] : ''; if (!cf || cf.scriptId === '0' || /jquery/.test(u)) continue; who = /bsstream\.js$/.test(u) ? 'ours' : (u.split('/').pop() || 'anon'); break; }
+            smp.push([t, d, who, nd.callFrame.functionName + '@' + (nd.callFrame.url.split('/').pop() || '') + ':' + nd.callFrame.lineNumber]);
+        });
+        const lt = await page.evaluate(() => window.__lt.slice());
+        const r1 = v => Math.round(v * 10) / 10;
+        const per = kd.map((e, i) => {
+            const a = e.ts, b = i + 1 < kd.length ? kd[i + 1].ts : a + GAP * 1000, inK = x => x.ts >= a && x.ts <= a + e.dur;
+            const sum = (n, f) => r1(ev.filter(x => x.name === n && x.ts >= a && x.ts < b && (!f || f(x))).reduce((s, x) => s + (x.dur || 0), 0) / 1000);
+            const inS = smp.filter(s => s[0] >= a && s[0] <= a + e.dur), who = {}, fns = {};
+            inS.forEach(s => { who[s[2]] = (who[s[2]] || 0) + s[1]; fns[s[3]] = (fns[s[3]] || 0) + s[1]; });
+            const p = { k: seq[i] ? seq[i].k : '?', to: seq[i] ? seq[i].to : '', keyMs: r1(e.dur / 1000), oursMs: r1((who.ours || 0) / 1000),
+                forcedLayoutMs: sum('Layout', inK), forcedStyleMs: sum('UpdateLayoutTree', inK),
+                styleMs: sum('UpdateLayoutTree'), layoutMs: sum('Layout'), paintMs: sum('Paint') + sum('PaintImage') * 0, compMs: r1(sum('UpdateLayer') + sum('UpdateLayerTree') + sum('Layerize') + sum('CompositeLayers')),
+                decodeMs: sum('Decode Image') + sum('ImageDecodeTask'),
+                styleEls: ev.filter(x => x.name === 'UpdateLayoutTree' && x.ts >= a && x.ts < b).reduce((s, x) => s + ((x.args && (x.args.elementCount || (x.args.data && x.args.data.elementCount))) || 0), 0),
+                who: Object.keys(who).map(k => k + ' ' + r1(who[k] / 1000)).join(', '),
+                top: Object.keys(fns).sort((x, y) => fns[y] - fns[x]).slice(0, 4).map(k => k + ' ' + r1(fns[k] / 1000)).join(', ') };
+            // работа главного потока на нажатие: обработка клавиши + стили / раскладка вне её + отрисовка + слои
+            p.frameMs = r1(p.keyMs + p.styleMs - p.forcedStyleMs + p.layoutMs - p.forcedLayoutMs + p.paintMs + p.compMs);
+            return p;
+        });
+        const max = f => r1(Math.max(0, ...per.map(f))), avg = f => r1(per.reduce((s, p) => s + f(p), 0) / Math.max(1, per.length));
+        const F = ['keyMs', 'oursMs', 'forcedLayoutMs', 'styleMs', 'layoutMs', 'paintMs', 'compMs', 'frameMs'];
+        R.keys = per.length; R.sent = keys.length; R.max = {}; R.avg = {};
+        F.forEach(f => { R.max[f] = max(p => p[f]); R.avg[f] = avg(p => p[f]); });
+        R.byKind = {};
+        ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter'].forEach(k => { const s = per.filter(p => p.k === k); if (s.length) R.byKind[k] = { n: s.length, keyAvgMs: r1(s.reduce((x, p) => x + p.keyMs, 0) / s.length), frameAvgMs: r1(s.reduce((x, p) => x + p.frameMs, 0) / s.length), frameMaxMs: Math.max(...s.map(p => p.frameMs)) }; });
+        R.longTasks = { n: lt.length, maxMs: Math.round(Math.max(0, ...lt.map(x => x[1]))) };
+        R.counts = { recalcStyle: mv(m1, 'RecalcStyleCount') - mv(m0, 'RecalcStyleCount'), layout: mv(m1, 'LayoutCount') - mv(m0, 'LayoutCount') };
+        R.worst = per.slice().sort((a, b) => b.frameMs - a.frameMs).slice(0, 4);
+        if (process.env.SVCLAG_DUMP) {
+            const inv = process.env.SVCLAG_INV ? events.filter(e => /Invalidation|ScheduleStyle/.test(e.name)).slice(0, 4000).map(e => ({ n: e.name, ts: e.ts, d: e.args && e.args.data })) : [];
+            const big = ev.filter(e => e.dur > 1000 && e.ts >= kd[0].ts).map(e => [e.ts, Math.round(e.dur / 100) / 10, e.name, JSON.stringify((e.args && (e.args.elementCount || e.args.beginData || (e.args.data && (e.args.data.type || e.args.data.functionName || e.args.data.url)))) || '').slice(0, 80)]);
+            fs.writeFileSync(path.join(process.env.SVCLAG_DUMP, 'svclag-' + width + '.json'), JSON.stringify({ per, seq, kd: kd.map(e => e.ts), inv, big }, null, 1));
+        }
+        // DOM, картинки, слои
+        Object.assign(R, await page.evaluate(() => {
+            const w = document.querySelector('.bs-svp'), imgs = [...w.querySelectorAll('img')].filter(i => i.complete && i.naturalWidth > 0);
+            return { domAll: document.getElementsByTagName('*').length, domWin: w.getElementsByTagName('*').length, selectors: w.querySelectorAll('.selector').length,
+                images: imgs.length, imageMpx: Math.round(imgs.reduce((s, i) => s + i.naturalWidth * i.naturalHeight, 0) / 1e4) / 100,
+                imageMaxW: Math.max(0, ...imgs.map(i => i.naturalWidth)), imageShownMaxW: Math.max(0, ...imgs.map(i => Math.round(i.getBoundingClientRect().width))) };
+        }));
+        await cdp.send('LayerTree.enable');
+        R.layers = await new Promise(res => {
+            const to = setTimeout(() => res(-1), 4000);
+            cdp.on('LayerTree.layerTreeDidChange', d => { if (d.layers) { clearTimeout(to); res(d.layers.filter(l => l.drawsContent).length); } });
+            page.evaluate(() => { const w = document.querySelector('.bs-svp'); w.style.outlineColor = 'transparent'; }).catch(() => {});
+        });
+        if (!seq.some(s => s.to === 'done')) fail(name + ': змейка не дошла до «Готово» (' + seq.map(s => s.to).join(' ') + ')');
+        if (seq[seq.length - 1].to === 'done') fail(name + ': «вверх» с «Готово» не вернул к плиткам');
+        if (per.length < keys.length) report.warnings.push(name + ': в трассе ' + per.length + ' нажатий из ' + keys.length);
+        // пределы. Свой JS на нажатие — ≤ 16 мс при ×6 (стандарт §C2) в каждом нажатии; весь JS нажатия (с пультом ядра) — в среднем
+        // (отдельное нажатие на ПК под трассой бывает дольше из-за сборки мусора — предупреждение); слоёв ≤ 20 (§C2). Работа главного
+        // потока на нажатие со стилями, раскладкой и отрисовкой: до исправления 2.4.28 — 65–115 мс в среднем (переходы плиток,
+        // слои главной под окном), после — 16–32; предел 45 в среднем ловит возврат прежнего.
+        const det = ' (JS ' + R.max.keyMs + ', своё ' + R.max.oursMs + ', стили ' + R.max.styleMs + ', раскладка ' + R.max.layoutMs + ', отрисовка ' + R.max.paintMs + ', слои ' + R.max.compMs + ')';
+        if (R.max.oursMs > LIM) fail(name + ': свой JS (bsstream.js) на нажатие до ' + R.max.oursMs + ' мс при CPU ×6 (предел ' + LIM + ')');
+        if (R.avg.keyMs > LIM) fail(name + ': JS нажатия в среднем ' + R.avg.keyMs + ' мс при CPU ×6 (предел ' + LIM + ')');
+        else if (R.max.keyMs > LIM) report.warnings.push(name + ': JS одного нажатия до ' + R.max.keyMs + ' мс при CPU ×6 (среднее ' + R.avg.keyMs + '; пульт ядра / сборка мусора)');
+        if (R.layers > 20) fail(name + ': композитных слоёв при открытом окне ' + R.layers + ' (предел 20)');
+        if (R.avg.frameMs > 45) fail(name + ': главный поток на нажатие в среднем ' + R.avg.frameMs + ' мс при CPU ×6 (предел 45)' + det);
+        else if (R.max.frameMs > 50) report.warnings.push(name + ': главный поток на одно нажатие до ' + R.max.frameMs + ' мс при CPU ×6' + det);
+        if (R.longTasks.n > 3) report.warnings.push(name + ': длинных задач (> 50 мс) при нажатиях: ' + R.longTasks.n + ', до ' + R.longTasks.maxMs + ' мс');
+        // под окном Lampa не рисуется, «Назад» — снова видна
+        const hid = await page.evaluate(() => [getComputedStyle(document.getElementById('app')).visibility, document.querySelector('.bs-svp') ? 1 : 0]);
+        await page.keyboard.press('Backspace'); await page.waitForTimeout(800);
+        const shown = await page.evaluate(() => [getComputedStyle(document.getElementById('app')).visibility, document.querySelector('.bs-svp') ? 1 : 0, document.body.classList.contains('bs-svp-on')]);
+        R.under = { open: hid[0], closed: shown[0] };
+        if (hid[0] !== 'hidden') fail(name + ': под открытым окном Lampa рисуется (#app ' + hid[0] + ')');
+        if (shown[1] || shown[2] || shown[0] !== 'visible') fail(name + ': после «Назад» окно не закрылось или Lampa не видна (' + shown.join(', ') + ')');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--svc-lag-only')) {
+    for (const w of (process.env.SVCLAG_W ? [+process.env.SVCLAG_W] : [1920, 1280])) { try { await streamSvcLag(w); } catch (e) { fail('«Стрим» «Мои сервисы» пульт ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 // Не та серия (владелец 2026-12-05: «в турецких сериалах открываются другие серии», «новых сезонов нет, но ошибка»).
 // Настоящие плагины и сеть. У турецкого сериала просим серию сезона, которого в источниках нет точно (число сезонов по
 // TMDB + 5): до 2.4.26 плагин (Z01) оставался на своём сезоне и включал серию с тем же номером оттуда под «Включаю:
