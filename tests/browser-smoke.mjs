@@ -5654,7 +5654,13 @@ if (process.argv.includes('--search-tabs-only')) { for (const w of [1280, 1920])
 if (process.argv.includes('--search-back-only')) { for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } } await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1); }
 // --home-images-only — настоящие размеры, запросы при навигации и возврат из фона.
 if (process.argv.includes('--home-images-only')) {
-    const { checkHomeImages } = await import('./home-images.mjs');
+    const { checkHomeImages, checkStalledImages, checkScrollPosters } = await import('./home-images.mjs');
+    const stalled = await newPage();
+    try { await checkStalledImages(stalled); } catch (e) { fail('Зависшие картинки: ' + e.message); }
+    finally { await stalled.context().close(); }
+    const mobile = await newPage(390, 844);
+    try { await checkScrollPosters(mobile, base); } catch (e) { fail('Прокрутка без пульта: ' + e.message); }
+    finally { await mobile.context().close(); }
     for (const width of [1920, 1280]) for (const weak of [false, true]) {
         const page = await newPage(width, width * 9 / 16);
         const name = 'homeImages_' + width + (weak ? '_lite' : '');
@@ -5704,7 +5710,7 @@ if (process.argv.includes('--home-window-only')) {
     for (const width of [1920,1280]) {
         const page = await newPage(width,width * 9 / 16);
         try {
-            await (await import('./home-window.mjs')).checkWindow(page, base, SHOTS, width);
+            report['homeWindow_' + width] = await (await import('./home-window.mjs')).checkWindow(page, base, SHOTS, width);
         } catch (e) { fail('Окно рядов ' + width + ': ' + e.message); }
         finally { await page.context().close(); }
     }

@@ -1,4 +1,96 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+    process.argv.push('--home-images-only');
+    import('./browser-smoke.mjs');
+}
+
+// Сервер принимает два запроса Shots и не отвечает. Афиша должна появиться сразу,
+// а после тайм-аута очереди загружается следующий постер с рабочего адреса.
+export async function checkStalledImages(page) {
+    const pending = new Set();
+    const server = http.createServer((req, res) => {
+        if (req.url.startsWith('/hang/')) {
+            pending.add(res);
+            res.on('close', () => pending.delete(res));
+        } else if (req.url === '/') {
+            res.end('<!doctype html><title>Images</title>');
+        } else {
+            res.writeHead(200, {'Content-Type':'image/svg+xml'});
+            res.end('<svg xmlns="http://www.w3.org/2000/svg" width="31" height="31"/>');
+        }
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+        await page.goto('http://127.0.0.1:' + server.address().port);
+        await page.addScriptTag({path:fileURLToPath(new URL('../parts/bsstream/29-home-images.js', import.meta.url))});
+        await page.evaluate(() => {
+            Object.assign(window, { S:{on:true}, frame:requestAnimationFrame.bind(window), fn:(o,k)=>typeof o?.[k] === 'function' });
+            const pair = [new Image(), new Image()];
+            artQueue(pair, () => pair.forEach((im, i) => im.src = '/hang/' + i), 0);
+        });
+        const start = Date.now();
+        while (pending.size !== 2 && Date.now() - start < 2000) await new Promise(r => setTimeout(r, 20));
+        assert.equal(pending.size, 2);
+        await page.evaluate(() => {
+            window.hero = new Image();
+            artImage(hero, () => { hero.src = '/hero.svg'; });
+        });
+        const heroReady = await page.waitForFunction(() => hero.naturalWidth === 31, null, {timeout:1500}).then(() => true, () => false);
+        await page.waitForFunction(() => artRunning.some(job => job.images.length === 2));
+        await page.evaluate(() => {
+            window.poster = new Image();
+            artQueue([poster], () => { poster.src = '/poster.svg'; }, 1);
+        });
+        const posterReady = await page.waitForFunction(() => poster.naturalWidth === 31, null, {timeout:10000}).then(() => true, () => false);
+        await page.waitForFunction(() => !artRunning.length && !artPending.length, null, {timeout:10500});
+        assert.deepEqual({heroReady, posterReady, hung:pending.size}, {heroReady:true, posterReady:true, hung:0});
+        await page.evaluate(() => {
+            window.finished = 0;
+            for (let i = 0; i < 2; i++) {
+                const im = new Image();
+                artImage(im, () => { im.onerror = () => finished++; im.src = '/hang/hero-' + i; });
+            }
+            window.logo = new Image();
+            artImage(logo, () => { logo.src = '/logo.svg'; });
+        });
+        await page.waitForFunction(() => finished === 2 && logo.naturalWidth === 31, null, {timeout:10500});
+    } finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+    }
+}
+
+export async function checkScrollPosters(page, base) {
+    await page.addInitScript(() => {
+        localStorage.setItem('bs_home_style', 'stream');
+        localStorage.setItem('is_true_mobile', 'true');
+    });
+    await page.goto(base + 'index.html');
+    await page.waitForSelector('.activity--active .bs-sh__panel');
+    await page.route('**/_bs_scroll_poster/**', r => r.fulfill({contentType:'image/svg+xml',
+        body:'<svg xmlns="http://www.w3.org/2000/svg" width="31" height="47"><rect width="31" height="47" fill="teal"/></svg>'}));
+    await page.evaluate(() => {
+        const main = Lampa.Api.main;
+        Lampa.Api.main = function (params, ok) {
+            if (!params.bsScrollTest) return main.apply(this, arguments);
+            Lampa.Api.main = main;
+            ok(Array.from({length:5}, (_, r) => ({title:'Scroll ' + r, results:Array.from({length:10}, (_, c) =>
+                ({id:100 + 10*r+c, title:'Movie ' + c, img:location.origin + '/_bs_scroll_poster/' + r + '-' + c}))})));
+            return () => {};
+        };
+        Lampa.Activity.push({component:'main', source:'tmdb', page:1, url:'', bsScrollTest:true});
+    });
+    const row = page.locator('.activity--active .items-line').filter({hasText:'Scroll 3'});
+    await row.waitFor({state:'attached'});
+    assert.equal(await page.evaluate(() => Lampa.Platform.screen('tv')), false);
+    await row.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => [...document.querySelectorAll('.activity--active .card__img')]
+        .some(im => im.src.includes('/_bs_scroll_poster/3-') && im.naturalWidth === 31), null, {timeout:4000});
+    assert.equal(await page.evaluate(() => Lampa.Activity.active().activity.component.active), 0);
+}
 
 // Ядро повторяет загрузку постера с запасного адреса через 2 с. Первичная ошибка ещё не освобождает место.
 async function checkMirrorRetry(page) {
@@ -59,6 +151,11 @@ export async function checkHomeImages(page, shot) {
         for (const key of ['ArrowDown','ArrowDown','ArrowDown','ArrowDown','ArrowDown','ArrowUp','ArrowUp','ArrowUp']) {
             await page.keyboard.press(key);
             await page.waitForTimeout(460);
+            const blank = await page.evaluate(() => {
+                const c = Lampa.Activity.active().activity.component, next = c.items[c.active + 2];
+                return next?.bsSlot && Math.max(0, innerHeight - next.render(true).getBoundingClientRect().top);
+            });
+            assert.ok(!blank, 'На главной видна пустая полоса высотой ' + blank + ' px');
         }
         await page.waitForTimeout(800);
         const metrics = await page.evaluate(() => {
@@ -73,21 +170,32 @@ export async function checkHomeImages(page, shot) {
         const limit = metrics.weak || page.viewportSize().width === 1280 ? 300 : 500;
         assert.ok(metrics.sizes.every(s => +s.slice(1) <= limit), 'размер кадров ' + metrics.sizes + ', предел ' + limit);
         assert.ok(!metrics.shotsTransition || !/(background|all)/.test(metrics.shotsTransition), 'переливается фон Shots');
-        assert.ok(peak <= 4, 'одновременно запрошено картинок: ' + peak);
+        const homePeak = peak;
+        assert.ok(homePeak <= 4, 'одновременно запрошено картинок: ' + homePeak);
         await shot('home-images');
-        // Свернули приложение и вернули; у пульта прежний фильм, его кадр загрузился снова.
+        // Проверяем те же img и во время паузы, и сразу после возврата.
         const selected = page.locator('.activity--active .items-line .card.focus');
         const title = await selected.innerText();
+        const posters = await selected.evaluateHandle(el => [...el.closest('.items-line').querySelectorAll('.card__img')]
+            .filter(im => im.complete && im.naturalWidth).map(im => ({im, src:im.src})));
+        const visible = () => posters.evaluate(list => list.length > 0 && list.every(({im,src}) => im.isConnected && im.complete && im.naturalWidth && im.src === src));
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => Lampa.Activity.active().component === 'full');
+        const keptWhilePaused = await visible();
+        await page.keyboard.press('Escape');
+        await selected.waitFor();
+        assert.ok(keptWhilePaused && await visible(), 'После открытия карточки и Назад исчезли готовые постеры');
+        const src = await selected.locator('.card__img').getAttribute('src');
         await page.evaluate(() => {
             Object.defineProperty(document, 'hidden', { configurable: true, value: true });
             document.dispatchEvent(new Event('visibilitychange'));
         });
-        assert.equal(await selected.locator('.card__img').getAttribute('src'), null);
+        assert.equal(await selected.locator('.card__img').getAttribute('src'), src);
         await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
         await page.waitForFunction(() => document.querySelector('.activity--active .card.focus .card__img')?.naturalWidth > 0);
         assert.equal(await selected.innerText(), title);
         if (page.viewportSize().width === 1280 && !metrics.weak) await checkMirrorRetry(page);
-        return { ...metrics, peak };
+        return { ...metrics, peak:homePeak };
     } finally {
         page.off('request', start);
         page.off('requestfinished', finish);

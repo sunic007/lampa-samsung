@@ -2796,6 +2796,19 @@ var BSStream = (function () {
             var used = 0, j;
             artPending.sort(function (a, b) { return a.priority - b.priority; });
             artRunning.forEach(function (job) { used += job.images.length; });
+            // Если оба места заняты плитками, уступаем одно афише. Прерванная плитка
+            // остаётся в очереди; одновременно по-прежнему загружаются не более двух img.
+            if (used === 2 && artPending.length && artPending[0].priority < 0) {
+                for (var i = artRunning.length - 1; i >= 0; i--) {
+                    j = artRunning[i];
+                    if (j.priority < 0) continue;
+                    artDrop(j);
+                    j.cancel();
+                    artPending.push(j);
+                    // artDrop разбудит очередь в следующем кадре, когда браузер отменит старый запрос.
+                    return;
+                }
+            }
             // Ещё два запроса возможны вне очереди: фон ядра у Shots и показ готового кадра как CSS-фона.
             while (artPending.length && used + artPending[0].images.length <= 2) {
                 j = artPending.shift();
@@ -2816,19 +2829,32 @@ var BSStream = (function () {
         if (j.finish) j.finish();
         artWake();
     }
-    function artQueue(images, start, priority, retry) {
+    function artQueue(images, start, priority, retry, done, cancel) {
         var j = { images: images, priority: priority };
+        j.cancel = function () {
+            if (cancel) cancel();
+            images.forEach(function (im) {
+                if (!im.complete || !im.naturalWidth) im.removeAttribute('src');
+            });
+        };
         j.begin = function () {
             var left = images.slice();
+            var end = function (timedOut) {
+                artDrop(j);
+                if (timedOut) j.cancel();
+                if (done) done(timedOut);
+            };
+            var timer = setTimeout(function () { end(true); }, 9000);
             var ended = function (ev) {
                 // После сетевой ошибки ядро повторяет этот же постер с зеркала или подставляет локальную заглушку.
                 // До её загрузки запрос всё ещё принадлежит карточке.
                 if (retry && ev.type === 'error' && fn(ev.target, 'onerror') &&
                     !/img_broken\.svg(?:$|[?#])/.test(ev.target.getAttribute('src') || '')) return;
                 artRemove(left, ev.target);
-                if (!left.length) artDrop(j);
+                if (!left.length) end(false);
             };
             j.finish = function () {
+                clearTimeout(timer);
                 images.forEach(function (im) {
                     im.removeEventListener('load', ended);
                     im.removeEventListener('error', ended);
@@ -2839,7 +2865,7 @@ var BSStream = (function () {
                 im.addEventListener('load', ended);
                 im.addEventListener('error', ended);
             });
-            try { start(); } catch (e) { artDrop(j); log('картинка', e && e.message); }
+            try { start(); } catch (e) { end(true); log('картинка', e && e.message); }
         };
         artPending.push(j);
         artWake();
@@ -2849,7 +2875,10 @@ var BSStream = (function () {
     function artImage(im, start, reset) {
         if (!fn(im, 'addEventListener') || !S.on) return start();
         artDrop(im.bsArtJob);
-        im.bsArtJob = artQueue([im], start, -1);
+        im.bsArtJob = artQueue([im], start, -1, false, function (timedOut) {
+            im.bsArtJob = null;
+            if (timedOut && fn(im, 'onerror')) im.onerror();
+        });
         im.bsArtJob.suspend = function () {
             im.onload = im.onerror = null;
             if (reset) reset();
@@ -2872,30 +2901,47 @@ var BSStream = (function () {
     }
     function homeArt(comp) {
         var previous = [], paused = false, dead = false, scheduled = false, weak = lite(), wideWidth = 0, viewport = 0;
+        var tv = fn(Lampa.Platform, 'screen') && Lampa.Platform.screen('tv');
         var maker = Lampa.Maker, poster = maker && fn(maker, 'map') && (maker.map('Card') || {}).Card;
         var episode = maker && fn(maker, 'map') && (maker.map('Episode') || {}).Card;
-        // Работу назначает событие visible самого ядра. При быстром ходе остаются текущий ряд и два соседа.
+        // Ядро сообщает о видимости при прокрутке. На ТВ дополнительно учитываем окно пульта.
         function clear(card) {
+            card.timedOut = false;
             if (!card.job) return;
             artDrop(card.job);
+            card.job.cancel();
             card.job = null;
-            clearTimeout(card.item.img_timer);
-            clearTimeout(card.item.img_timer_next);
-            card.images.forEach(function (im) { im.removeAttribute('src'); });
         }
         function sync() {
             scheduled = false;
-            var rows = comp.items || [], i = comp.active || 0, near = dead || paused || document.hidden ? [] : rows.slice(Math.max(0, i - 1), i + 2);
+            var rows = comp.items || [], i = comp.active || 0;
+            var near = [];
+            if (!dead && !paused && !document.hidden) {
+                near = tv ? rows.slice(Math.max(0, i - 1), i + (comp.bsRowWindow ? 3 : 2)) : rows.slice();
+            }
             previous.forEach(function (row) { if (near.indexOf(row) < 0) (row.bsArt || []).forEach(clear); });
             previous = near;
             near.forEach(function (row) {
                 var ahead = rows[i] === row ? 0 : rows[i + 1] === row ? 10 : 20;
                 (row.bsArt || []).forEach(function (card) {
+                    if (card.done) return;
                     var at = row.items.indexOf(card.item);
                     var distance = Math.abs(at - (row.active || 0));
-                    if (!card.visible || at < 0 || distance > 7) return clear(card);
+                    if (!card.visible || at < 0 || (tv && distance > 7)) return clear(card);
+                    if (card.timedOut) return;
                     var priority = ahead + distance;
-                    if (card.job) card.job.priority = priority; else card.job = artQueue(card.images, card.load, priority, true);
+                    if (card.job) {
+                        card.job.priority = priority;
+                        return;
+                    }
+                    card.job = artQueue(card.images, card.load, priority, true, function (timedOut) {
+                        card.job = null;
+                        card.done = !timedOut;
+                        card.timedOut = timedOut;
+                    }, function () {
+                        clearTimeout(card.item.img_timer);
+                        clearTimeout(card.item.img_timer_next);
+                    });
                 });
             });
         }
@@ -3479,6 +3525,8 @@ var BSStream = (function () {
             // как у Netflix: на афише ряды снова с начала — вниз попадёт в первый ряд
             if (comp.active && comp.items && comp.items[0]) {
                 comp.active = 0;
+                if (comp.bsRowWindow) comp.bsRowWindow();
+                art.wake();
                 try { if (fn(comp.scroll, 'update') && fn(comp.items[0], 'render')) comp.scroll.update(comp.items[0].render(true), true); } catch (e) {}
             }
             C.add(BILL, {
@@ -3757,7 +3805,17 @@ var BSStream = (function () {
                     }
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
                     if (item && fn(item, 'use')) item.use({
-                        onActive: function (c, el) { art.wake(); if (h.mode !== 'rows') mode('rows'); show(el, data); },
+                        onActive: function (c, el) {
+                            var fromBill = h.mode === 'bill' && item.bsCardWindow;
+                            art.wake();
+                            if (h.mode !== 'rows') mode('rows');
+                            if (!fromBill) return show(el, data);
+                            // При первой стрелке фокус ставится сразу, сведения о выбранном
+                            // фильме обновляются перед отрисовкой, если он всё ещё выбран.
+                            frame(function () {
+                                if (!h.dead && h.mode === 'rows' && comp.items[comp.active] === item && item.items[item.active] === c) show(el, data);
+                            });
+                        },
                         onInstance: function (c) { try { quietBg(c); art.card(c, item); } catch (e) {} },
                         onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} }
                     });
@@ -3829,11 +3887,14 @@ var BSStream = (function () {
         if (!fn(create, 'onCreateAndAppend') || !modules.Items || !fn(comp, 'has') || !comp.has(create) ||
             !fn(comp.scroll, 'update') || !fn(comp.scroll, 'immediate') || !isArr(comp.components) ||
             comp.components.some(function (m) { return fn(m, 'onlyCreateAndAppend'); })) return;
-        var dead = false, scheduled = false, lastCenter = null, activity = null;
+        var dead = false, scheduled = false, lastCenter = null, activity = null, viewportHeight = 0;
         // После раскладки браузер уже знает высоту ряда. Старые ТВ измеряют его при выгрузке.
         var measure = typeof window.ResizeObserver === 'function' ? new window.ResizeObserver(function (entries) {
             entries.forEach(function (entry) {
-                if (entry.contentRect.height) entry.target.bsRowSize = dimensions(entry.target, false);
+                if (!entry.contentRect.height) return;
+                var node = entry.target, oldHeight = node.bsRowHeight;
+                node.bsRowSize = dimensions(node, false);
+                if (oldHeight && node.bsRowHeight !== oldHeight) laterRows();
             });
         }) : null;
         function buildRow(data) {
@@ -3871,7 +3932,9 @@ var BSStream = (function () {
         }
         function dimensions(node, horizontal) {
             var s = window.getComputedStyle(node), em = parseFloat(s.fontSize) || 1;
-            var size = (horizontal ? node.offsetWidth : node.offsetHeight) / em;
+            var pixels = horizontal ? node.offsetWidth : node.offsetHeight;
+            if (!horizontal) node.bsRowHeight = pixels + (parseFloat(s.marginTop) || 0) + (parseFloat(s.marginBottom) || 0);
+            var size = pixels / em;
             var prop = horizontal ? 'width' : 'height';
             return prop + ':' + size + 'em;flex-shrink:0;-webkit-flex-shrink:0;margin:' +
                 [s.marginTop,s.marginRight,s.marginBottom,s.marginLeft].map(function (v) { return (parseFloat(v) || 0) / em + 'em'; }).join(' ');
@@ -3880,17 +3943,26 @@ var BSStream = (function () {
             var item = list[i], node = item.render(true), place = slot(item.data, css);
             if (measure && list === comp.items) measure.unobserve(node);
             place.index = item.active || 0;
-            node.parentNode.replaceChild(place.render(true), node);
+            if (node.parentNode) node.parentNode.replaceChild(place.render(true), node);
             list[i] = place;
             item.destroy();
             return place;
         }
-        function replace(list, i, build) {
-            var place = list[i], len = list.length, node = place.render(true);
+        function replace(owner, i, build) {
+            var list = owner.items, place = list[i], len = list.length, node = place.render(true);
             build(place.data);
             if (list.length === len) return null;
             var item = list.pop();
-            node.parentNode.replaceChild(item.render(true), node);
+            var el = item.render(true);
+            if (node.parentNode) node.parentNode.replaceChild(el, node);
+            else {
+                // Плагин убрал место ряда/плитки. Сохраняем порядок по ближайшему соседу.
+                for (var n = i + 1; n < list.length; n++) {
+                    var next = list[n].render(true);
+                    if (next.parentNode) { next.parentNode.insertBefore(el, next); break; }
+                }
+                if (n === list.length) owner.scroll.append(el);
+            }
             list[i] = item;
             return item;
         }
@@ -3932,7 +4004,7 @@ var BSStream = (function () {
                         changed = true;
                     }
                     for (i = lo; i < hi; i++) {
-                        if (items[i] && items[i].bsSlot) { replace(items, i, add); changed = true; }
+                        if (items[i] && items[i].bsSlot) { replace(line, i, add); changed = true; }
                     }
                     if (changed && Lampa.Controller.own(line)) {
                         Navigator.setCollection(Array.prototype.slice.call(line.scroll.render(true).querySelectorAll('.selector')));
@@ -3982,7 +4054,7 @@ var BSStream = (function () {
         function materialize(i) {
             var place = comp.items[i];
             if (!place || !place.bsSlot) return place;
-            var item = replace(comp.items, i, buildRow);
+            var item = replace(comp, i, buildRow);
             if (item && place.index && item.bsCardWindow) {
                 item.bsCardWindow(place.index);
                 if (!item.items[place.index] && modules.More && item.has(modules.More)) modules.More.onScroll.call(item);
@@ -4012,15 +4084,27 @@ var BSStream = (function () {
             }
             if (!activity || !hasCls(activity, 'activity--active')) return;
             var center = comp.active || 0, items = comp.items, sizes = [], changed = false, i;
-            // Соседи по обе стороны уже готовы к следующей стрелке. Дальше остаются данные для feed().
+            var first = Math.max(0, center - 1), last = Math.min(items.length - 1, center + 1);
+            if (last + 1 < items.length) {
+                // Размеры готовы после раскладки. На старых ТВ измеряем до перестройки DOM.
+                // Неизвестная высота или два коротких ряда — готовим и начало третьего.
+                var activeRow = items[center].render(true), nextRow = items[last].render(true), height = 0;
+                if (measure && activeRow.bsRowHeight && nextRow.bsRowHeight) height = activeRow.bsRowHeight + nextRow.bsRowHeight;
+                else if (!measure && !items[center].bsSlot && !items[last].bsSlot) height = items[last + 1].render(true).offsetTop - activeRow.offsetTop;
+                if (!viewportHeight) viewportHeight = comp.scroll.render(true).clientHeight;
+                if (!height || height < viewportHeight) {
+                    last++;
+                    first = center;
+                }
+            }
             for (i = 0; i < items.length; i++) {
-                if (!items[i].bsSlot && (i < center - 1 || i > center + 1)) {
+                if (!items[i].bsSlot && (i < first || i > last)) {
                     var row = items[i].render(true);
                     sizes[i] = row.bsRowSize || dimensions(row, false);
                 }
             }
             for (i = 0; i < sizes.length; i++) if (sizes[i]) { wake(park(items, i, sizes[i])); changed = true; }
-            for (i = Math.max(0, center - 1); i < Math.min(items.length, center + 2); i++) {
+            for (i = first; i <= last; i++) {
                 if (items[i].bsSlot) { materialize(i); changed = true; }
             }
             if (changed) Lampa.Layer.update(comp.html);
@@ -4030,6 +4114,7 @@ var BSStream = (function () {
             scheduled = true;
             frame(function () { scheduled = false; update(); });
         }
+        comp.bsRowWindow = update;
         comp.use({
             onlyCreateAndAppend: function (data) {
                 if (comp.items.length <= (comp.active || 0) + 1) return buildRow(data);
@@ -4049,8 +4134,11 @@ var BSStream = (function () {
                     }
                 });
             },
-            onStart: laterRows,
+            onStart: function () { viewportHeight = 0; laterRows(); },
+            onPushLoaded: laterRows,
             onResize: function () {
+                viewportHeight = 0;
+                laterRows();
                 frame(function () {
                     if (dead) return;
                     var line = comp.items[comp.active];

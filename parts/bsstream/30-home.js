@@ -504,6 +504,8 @@
             // как у Netflix: на афише ряды снова с начала — вниз попадёт в первый ряд
             if (comp.active && comp.items && comp.items[0]) {
                 comp.active = 0;
+                if (comp.bsRowWindow) comp.bsRowWindow();
+                art.wake();
                 try { if (fn(comp.scroll, 'update') && fn(comp.items[0], 'render')) comp.scroll.update(comp.items[0].render(true), true); } catch (e) {}
             }
             C.add(BILL, {
@@ -782,7 +784,17 @@
                     }
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
                     if (item && fn(item, 'use')) item.use({
-                        onActive: function (c, el) { art.wake(); if (h.mode !== 'rows') mode('rows'); show(el, data); },
+                        onActive: function (c, el) {
+                            var fromBill = h.mode === 'bill' && item.bsCardWindow;
+                            art.wake();
+                            if (h.mode !== 'rows') mode('rows');
+                            if (!fromBill) return show(el, data);
+                            // При первой стрелке фокус ставится сразу, сведения о выбранном
+                            // фильме обновляются перед отрисовкой, если он всё ещё выбран.
+                            frame(function () {
+                                if (!h.dead && h.mode === 'rows' && comp.items[comp.active] === item && item.items[item.active] === c) show(el, data);
+                            });
+                        },
                         onInstance: function (c) { try { quietBg(c); art.card(c, item); } catch (e) {} },
                         onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} }
                     });

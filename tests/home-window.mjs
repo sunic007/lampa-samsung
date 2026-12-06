@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+    process.argv.push('--home-window-only');
+    import('./browser-smoke.mjs');
+}
 
 // Штатная главная, известный порядок и длина выдачи. Порции после первого экрана приходят с задержкой.
 export async function checkWindow(page, base, shots, width) {
@@ -16,7 +22,8 @@ export async function checkWindow(page, base, shots, width) {
             const rows = Array.from({length:19}, (_, r) => ({title:'Ряд ' + (r+1), url:'movie/popular', type:'movie',
                 total_pages:r === 7 ? 2 : 1, results:Array.from({length:24}, (_, c) =>
                 ({id:r === 7 && c === 20 ? 27205 : 100000 + r * 24 + c,
-                    title:'Фильм ' + (r+1) + ' / ' + (c+1), release_date:'2010-01-01', source:'tmdb'}))}));
+                    title:'Фильм ' + (r+1) + ' / ' + (c+1), release_date:'2010-01-01', source:'tmdb',
+                    params:r % 4 < 2 ? {style:{name:'wide'}} : {}}))}));
             ok(rows.splice(0,3));
             return (next, end) => setTimeout(() => rows.length ? next(rows.splice(0,3)) : end(), 80);
         };
@@ -29,9 +36,31 @@ export async function checkWindow(page, base, shots, width) {
         row: e.closest('.items-line').querySelector('.items-line__title').textContent
     }));
     const press = async (key, pause=320) => { await page.keyboard.press(key); await page.waitForTimeout(pause); };
+    let nearestSlot = Infinity, samples = 0, visibleAhead = 0;
+    const checkAhead = async () => {
+        const next = await page.evaluate(() => {
+            const comp = Lampa.Activity.active().activity.component;
+            const row = comp.items[comp.active + 2];
+            if (!row) return null;
+            const el = row.render(true);
+            return {top:el.getBoundingClientRect().top, slot:!!row.bsSlot, cards:el.querySelectorAll('.card').length};
+        });
+        if (!next) return;
+        if (next.slot) {
+            samples++;
+            nearestSlot = Math.min(nearestSlot, next.top);
+        }
+        if (next.top < page.viewportSize().height) {
+            assert.ok(next.cards, 'На экране пустой ряд active+2: ' + JSON.stringify(next));
+            visibleAhead++;
+        }
+    };
     const go = async (key, wanted, max) => {
         for (let i = 0; i < max; i++) {
-            if (await page.locator(a + focus).count() && wanted(await read())) return;
+            if (await page.locator(a + focus).count()) {
+                if (key === 'ArrowDown' || key === 'ArrowUp') await checkAhead();
+                if (wanted(await read())) return;
+            }
             await press(key);
         }
         throw Error('Пульт ' + key + ' не дошёл до нужной позиции: ' + JSON.stringify(await read()));
@@ -49,6 +78,8 @@ export async function checkWindow(page, base, shots, width) {
         window.bsWindowLastCreates = 0;
         comp.use({onCreateAndAppend(data) { if (data.title === 'Ряд 19') window.bsWindowLastCreates++; }});
     });
+    await go('ArrowDown', s => s.row === 'Ряд 1', 8);
+    assert.equal(await page.locator(a + '.bs-sh__logo').getAttribute('data-title'), (await read()).film);
     await go('ArrowDown', s => s.row === 'Ряд 8', 19);
     await go('ArrowRight', s => s.film === 'Фильм 8 / 21', 28);
     await bounds();
@@ -80,4 +111,20 @@ export async function checkWindow(page, base, shots, width) {
     await bounds();
     await press('Escape');
     await page.waitForSelector('.bs-tn__i.focus');
+    const firstRow = () => page.evaluate(() => {
+        const first = Lampa.Activity.active().activity.component.items[0].render(true);
+        return first.isConnected && !!first.querySelector('.card') && first.getBoundingClientRect().top < innerHeight;
+    });
+    assert.ok(await firstRow(), 'После Назад под афишей нет первого ряда');
+    // Плагин убрал DOM живого ряда, затем DOM заглушки. Переходы остальных рядов продолжаются.
+    await go('ArrowDown', s => s.row === 'Ряд 3', 10);
+    await page.evaluate(() => Lampa.Activity.active().activity.component.items[1].render(true).remove());
+    await press('ArrowDown');
+    await go('ArrowDown', s => s.row === 'Ряд 6', 6);
+    await page.evaluate(() => Lampa.Activity.active().activity.component.items[1].render(true).remove());
+    await press('Escape');
+    assert.ok(await firstRow(), 'Удалённый плагином узел прервал возврат к первому ряду');
+    assert.ok(await page.evaluate(() => Lampa.Activity.active().activity.component.items[1].render(true).isConnected));
+    assert.ok(samples > 0 && visibleAhead > 0);
+    return { samples, nearestSlot, visibleAhead };
 }

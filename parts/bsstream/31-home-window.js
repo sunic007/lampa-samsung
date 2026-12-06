@@ -6,11 +6,14 @@
         if (!fn(create, 'onCreateAndAppend') || !modules.Items || !fn(comp, 'has') || !comp.has(create) ||
             !fn(comp.scroll, 'update') || !fn(comp.scroll, 'immediate') || !isArr(comp.components) ||
             comp.components.some(function (m) { return fn(m, 'onlyCreateAndAppend'); })) return;
-        var dead = false, scheduled = false, lastCenter = null, activity = null;
+        var dead = false, scheduled = false, lastCenter = null, activity = null, viewportHeight = 0;
         // После раскладки браузер уже знает высоту ряда. Старые ТВ измеряют его при выгрузке.
         var measure = typeof window.ResizeObserver === 'function' ? new window.ResizeObserver(function (entries) {
             entries.forEach(function (entry) {
-                if (entry.contentRect.height) entry.target.bsRowSize = dimensions(entry.target, false);
+                if (!entry.contentRect.height) return;
+                var node = entry.target, oldHeight = node.bsRowHeight;
+                node.bsRowSize = dimensions(node, false);
+                if (oldHeight && node.bsRowHeight !== oldHeight) laterRows();
             });
         }) : null;
         function buildRow(data) {
@@ -48,7 +51,9 @@
         }
         function dimensions(node, horizontal) {
             var s = window.getComputedStyle(node), em = parseFloat(s.fontSize) || 1;
-            var size = (horizontal ? node.offsetWidth : node.offsetHeight) / em;
+            var pixels = horizontal ? node.offsetWidth : node.offsetHeight;
+            if (!horizontal) node.bsRowHeight = pixels + (parseFloat(s.marginTop) || 0) + (parseFloat(s.marginBottom) || 0);
+            var size = pixels / em;
             var prop = horizontal ? 'width' : 'height';
             return prop + ':' + size + 'em;flex-shrink:0;-webkit-flex-shrink:0;margin:' +
                 [s.marginTop,s.marginRight,s.marginBottom,s.marginLeft].map(function (v) { return (parseFloat(v) || 0) / em + 'em'; }).join(' ');
@@ -57,17 +62,26 @@
             var item = list[i], node = item.render(true), place = slot(item.data, css);
             if (measure && list === comp.items) measure.unobserve(node);
             place.index = item.active || 0;
-            node.parentNode.replaceChild(place.render(true), node);
+            if (node.parentNode) node.parentNode.replaceChild(place.render(true), node);
             list[i] = place;
             item.destroy();
             return place;
         }
-        function replace(list, i, build) {
-            var place = list[i], len = list.length, node = place.render(true);
+        function replace(owner, i, build) {
+            var list = owner.items, place = list[i], len = list.length, node = place.render(true);
             build(place.data);
             if (list.length === len) return null;
             var item = list.pop();
-            node.parentNode.replaceChild(item.render(true), node);
+            var el = item.render(true);
+            if (node.parentNode) node.parentNode.replaceChild(el, node);
+            else {
+                // Плагин убрал место ряда/плитки. Сохраняем порядок по ближайшему соседу.
+                for (var n = i + 1; n < list.length; n++) {
+                    var next = list[n].render(true);
+                    if (next.parentNode) { next.parentNode.insertBefore(el, next); break; }
+                }
+                if (n === list.length) owner.scroll.append(el);
+            }
             list[i] = item;
             return item;
         }
@@ -109,7 +123,7 @@
                         changed = true;
                     }
                     for (i = lo; i < hi; i++) {
-                        if (items[i] && items[i].bsSlot) { replace(items, i, add); changed = true; }
+                        if (items[i] && items[i].bsSlot) { replace(line, i, add); changed = true; }
                     }
                     if (changed && Lampa.Controller.own(line)) {
                         Navigator.setCollection(Array.prototype.slice.call(line.scroll.render(true).querySelectorAll('.selector')));
@@ -159,7 +173,7 @@
         function materialize(i) {
             var place = comp.items[i];
             if (!place || !place.bsSlot) return place;
-            var item = replace(comp.items, i, buildRow);
+            var item = replace(comp, i, buildRow);
             if (item && place.index && item.bsCardWindow) {
                 item.bsCardWindow(place.index);
                 if (!item.items[place.index] && modules.More && item.has(modules.More)) modules.More.onScroll.call(item);
@@ -189,15 +203,27 @@
             }
             if (!activity || !hasCls(activity, 'activity--active')) return;
             var center = comp.active || 0, items = comp.items, sizes = [], changed = false, i;
-            // Соседи по обе стороны уже готовы к следующей стрелке. Дальше остаются данные для feed().
+            var first = Math.max(0, center - 1), last = Math.min(items.length - 1, center + 1);
+            if (last + 1 < items.length) {
+                // Размеры готовы после раскладки. На старых ТВ измеряем до перестройки DOM.
+                // Неизвестная высота или два коротких ряда — готовим и начало третьего.
+                var activeRow = items[center].render(true), nextRow = items[last].render(true), height = 0;
+                if (measure && activeRow.bsRowHeight && nextRow.bsRowHeight) height = activeRow.bsRowHeight + nextRow.bsRowHeight;
+                else if (!measure && !items[center].bsSlot && !items[last].bsSlot) height = items[last + 1].render(true).offsetTop - activeRow.offsetTop;
+                if (!viewportHeight) viewportHeight = comp.scroll.render(true).clientHeight;
+                if (!height || height < viewportHeight) {
+                    last++;
+                    first = center;
+                }
+            }
             for (i = 0; i < items.length; i++) {
-                if (!items[i].bsSlot && (i < center - 1 || i > center + 1)) {
+                if (!items[i].bsSlot && (i < first || i > last)) {
                     var row = items[i].render(true);
                     sizes[i] = row.bsRowSize || dimensions(row, false);
                 }
             }
             for (i = 0; i < sizes.length; i++) if (sizes[i]) { wake(park(items, i, sizes[i])); changed = true; }
-            for (i = Math.max(0, center - 1); i < Math.min(items.length, center + 2); i++) {
+            for (i = first; i <= last; i++) {
                 if (items[i].bsSlot) { materialize(i); changed = true; }
             }
             if (changed) Lampa.Layer.update(comp.html);
@@ -207,6 +233,7 @@
             scheduled = true;
             frame(function () { scheduled = false; update(); });
         }
+        comp.bsRowWindow = update;
         comp.use({
             onlyCreateAndAppend: function (data) {
                 if (comp.items.length <= (comp.active || 0) + 1) return buildRow(data);
@@ -226,8 +253,11 @@
                     }
                 });
             },
-            onStart: laterRows,
+            onStart: function () { viewportHeight = 0; laterRows(); },
+            onPushLoaded: laterRows,
             onResize: function () {
+                viewportHeight = 0;
+                laterRows();
                 frame(function () {
                     if (dead) return;
                     var line = comp.items[comp.active];
