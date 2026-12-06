@@ -4228,8 +4228,18 @@ var BSStream = (function () {
         function voices(r, p) {
             if (!r || !voiceBox || shown === r) return;            // тот же источник — правую часть не перестраиваем
             shown = r;
-            voiceHead.textContent = 'Озвучка в ' + r.name;
             voiceBox.innerHTML = '';
+            if (!r.ok) {
+                var available = rows.some(function (row) { return row.ok; });
+                voiceHead.textContent = r.name + ' — ' + r.why;
+                hint.textContent = (available ? '↑↓ — выбрать источник · ' : '') + 'Назад — обратно';
+                div('bs-se__empty bs-sx__note', voiceBox, available ?
+                    'Выберите готовый источник слева, чтобы посмотреть ' + (tv ? 'серию' : 'фильм') :
+                    'Вернитесь в настройки: «Sunic Apps» → «Онлайн-источники».');
+                refresh();
+                return;
+            }
+            voiceHead.textContent = 'Озвучка в ' + r.name;
             if (r.here && p.voice) {
                 var v = div('bs-se__season bs-sx__voice bs-sx__src--cur selector', voiceBox);
                 span(v, p.voice, 'bs-sx__name');
@@ -4238,8 +4248,8 @@ var BSStream = (function () {
             }
             // «вправо — озвучка» — только когда справа есть что выбрать (тестер 2026-12-03: подсказка была, а вправо — ничего)
             if (hint) hint.textContent = 'ОК — смотреть из этого источника' + (r.here && p.voice ? ' · вправо — озвучка' : '') + ' · Назад — обратно';
-            div('bs-se__empty bs-sx__note', voiceBox, r.ok ? (r.here && p.voice ? 'Другие озвучки покажет источник — его выбор запомнится сам' :
-                'Список озвучек источник показывает сам, когда включит ' + (tv ? 'серию' : 'фильм') + '; выбор он запомнит') : r.why);
+            div('bs-se__empty bs-sx__note', voiceBox, r.here && p.voice ? 'Другие озвучки покажет источник — его выбор запомнится сам' :
+                'Список озвучек источник показывает сам, когда включит ' + (tv ? 'серию' : 'фильм') + '; выбор он запомнит');
             refresh();
         }
         function target() {

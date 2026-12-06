@@ -5693,6 +5693,7 @@ async function streamScreens(width) {
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
         await page.waitForTimeout(5000);
+        out.sourceHints = await (await import('./source-hints.mjs')).checkSourceHints(page, shot);
         for (const [shotName, obj, ms, needTitle, plugin, empty] of SCREENS) {
             if (shotName === '71-bookmarks-data') await page.evaluate(m => { ['book', 'like', 'wath', 'history'].forEach(t => { try { Lampa.Favorite.add(t, m); } catch (e) {} }); }, movie);
             if (plugin && !(await page.evaluate(c => { try { return !!Lampa.Component.get(c); } catch (e) { return false; } }, plugin))) {
