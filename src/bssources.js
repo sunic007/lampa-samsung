@@ -1121,8 +1121,8 @@ var BSSources = (function () {
      * «1 сезон», серии 1–26, а по TMDB это 15 серий 1-го сезона и 11 — второго); так же считают сайты с озвучкой («23 серия»).
      * Мы искали «сезон 2» и говорили «Сезона 2 в источниках пока нет». Теперь: в источнике один сезон (или сезон не
      * назван), а номера в списке идут дальше, чем серий в сезонах до нужного по TMDB, — нужная серия стоит под сквозным
-     * номером (серий в прежних сезонах + номер серии). Включаем её, только если такой номер в списке есть. Список длиннее,
-     * чем вышло серий по TMDB (серии перемонтированы по 45 минут — счёт другой), — не угадываем. */
+     * номером (серий в прежних сезонах + номер серии). Включаем её, только если такой номер в списке есть и у списка
+     * есть явные признаки сквозного счёта (contList). */
     function seasonCount(card, n) {
         var l = (card && card.seasons) || [], i;
         for (i = 0; i < l.length; i++) if (l[i] && (l[i].season_number | 0) === n) return l[i].episode_count | 0;
@@ -1136,46 +1136,77 @@ var BSSources = (function () {
         for (i = 1; i < s; i++) { n = seasonCount(card, i); if (!(n > 0)) return 0; sum += n; }
         return sum + e;
     }
-    /** Сколько серий вышло всего (сквозной номер последней вышедшей по TMDB); нет её — сколько заявлено. 0 — неизвестно. */
+    /** Сколько серий вышло всего: сквозной номер последней вышедшей по TMDB. 0 — неизвестно (заявленные серии не в счёт:
+     *  сезон на 39 серий, из которых вышло 12, сделал бы «вышедшим» любой длинный список). */
     function airedAbs(card) {
-        var l = card && card.last_episode_to_air, a = l ? absEp(card, l.season_number, l.episode_number) : 0, i, list = (card && card.seasons) || [];
-        if (a) return a;
-        for (i = 0; i < list.length; i++) if (list[i] && (list[i].season_number | 0) > 0) a += list[i].episode_count | 0;
-        return a;
+        var l = card && card.last_episode_to_air;
+        return l ? absEp(card, l.season_number, l.episode_number) : 0;
+    }
+    /* Сквозной ли счёт у списка — только по явным признакам (проверка кода 2026-12-06: по одному «номера ушли дальше 1-го
+     * сезона» включали чужую серию — список «1 сезон 1–16» при 15 сериях по TMDB это лишняя серия или перемонтаж, а не
+     * 2 сезон 1 серия):
+     *   — счёт TMDB известен: серий в прежних сезонах (prev) и сколько вышло всего (air);
+     *   — список кончается там же, где вышедшее: не дальше air + 1 (источник бывает на серию впереди TMDB) и не раньше
+     *     air − CONT_LAG (перемонтаж 1-го сезона «1–24» при 20 вышедших и короткий список при 27 вышедших — мимо);
+     *   — в нужном сезоне по списку уже не меньше CONT_MIN серий (одна-две «лишних» — не признак);
+     *   — номера идут с 1-й серии подряд (без CONT_GAP и больше пропусков) либо все дальше прежних сезонов («Одноголосый:
+     *     серия 27» при 15 сериях 1-го сезона).
+     * Сомневаемся — счёт обычный: «сезона нет», соседний балансер, следующий источник — как до 2.4.31. */
+    var CONT_LAG = 2, CONT_MIN = 3, CONT_GAP = 2;
+    function listStat(eps) {
+        var st = { min: 0, max: 0, n: 0, has: {} }, i, x;
+        for (i = 0; i < (eps || []).length; i++) {
+            x = eps[i] | 0;
+            if (!(x > 0) || st.has[x]) continue;
+            st.has[x] = 1; st.n++;
+            if (x > st.max) st.max = x;
+            if (!st.min || x < st.min) st.min = x;
+        }
+        return st;
+    }
+    /** named — сезон в списке назван нужным («2 сезон: серии 16–27»): тогда номера должны начинаться ровно с prev + 1. */
+    function contList(card, prev, st, named) {
+        var air = airedAbs(card);
+        if (!(prev > 0) || !(air > 0) || !st.max) return false;
+        if (st.max > air + 1 || st.max < air - CONT_LAG) return false;
+        if (named) return st.min === prev + 1 && st.n >= st.max - prev - CONT_GAP;
+        if (st.max - prev < CONT_MIN) return false;
+        return st.min > prev || (st.min === 1 && st.n >= st.max - CONT_GAP);
     }
     /** Под каким номером серия (s, e) стоит в списке источника. shown — сезон списка (0 — не назван), eps — номера его
      *  серий. → {ep: номер в списке (0 — серии нет), off: сдвиг номеров (0 — счёт как у TMDB), last: последняя серия
      *  сезона s в списке, в счёте сезона (0 — сезона s в списке нет)}. */
     function mapEp(card, s, e, shown, eps) {
-        var r = { ep: 0, off: 0, last: 0 }, max = 0, min = 0, i, n, has = {};
+        var r = { ep: 0, off: 0, last: 0 }, st = listStat(eps), has = st.has, max = st.max;
         s |= 0; e |= 0; shown |= 0;
-        for (i = 0; i < (eps || []).length; i++) { n = eps[i] | 0; if (!(n > 0)) continue; has[n] = 1; if (n > max) max = n; if (!min || n < min) min = n; }
         if (!max || !(s > 0) || !(e > 0)) return r;
-        var a = s > 1 ? absEp(card, s, e) : 0, prev = a ? a - e : 0, air = airedAbs(card), fits = prev > 0 && (!air || max <= air + 1);
+        var a = s > 1 ? absEp(card, s, e) : 0, prev = a ? a - e : 0, cnt = seasonCount(card, s);
+        var cont = function () { r.off = prev; r.last = max - prev; if (cnt > 0 && r.last > cnt) r.last = cnt; if (has[a] && !(cnt > 0 && e > cnt && seasonCount(card, s + 1) > 0)) r.ep = a; return r; };
         if (shown === s) {
-            if (has[e]) { r.ep = e; r.last = max; return r; }
-            // «2 сезон: серии 16–27» — сезон назван, а номера сквозные
-            if (fits && min > prev) { r.off = prev; r.last = max - prev; if (has[a]) r.ep = a; return r; }
+            // «2 сезон: серии 16–27» — сезон назван, а номера сквозные (сверяем первым: 16-я такого списка — это 1-я серия)
+            if (contList(card, prev, st, true)) return cont();
+            if (has[e]) r.ep = e;
             r.last = max;
             return r;
         }
-        // один сезон на весь сериал: номера ушли дальше, чем серий в сезонах до нужного
-        if (shown <= 1 && fits && max > prev) { r.off = prev; r.last = max - prev; if (has[a]) r.ep = a; }
+        // один сезон на весь сериал, серии подряд с начала
+        if (shown <= 1 && contList(card, prev, st, false)) return cont();
         return r;
     }
     /** Обратно: серия под номером n в списке со сквозным счётом — какая это серия по TMDB: {s, e}; счёт списка обычный
-     *  (или не разобрать) — null. Плееру и «Продолжить» отдаём счёт TMDB: по нему человек выбирал серию. */
+     *  (или не разобрать — признаки те же, что в mapEp) — null. Плееру и «Продолжить» отдаём счёт TMDB: по нему человек
+     *  выбирал серию. Номер дальше, чем знает TMDB (источник на серию впереди), — следующая серия последнего сезона. */
     function unmapEp(card, shown, eps, n) {
-        var max = 0, min = 0, i, x, s, c, left, air = airedAbs(card);
+        var st = listStat(eps), s, c, left, prev = 0;
         shown |= 0; n |= 0;
-        for (i = 0; i < (eps || []).length; i++) { x = eps[i] | 0; if (!(x > 0)) continue; if (x > max) max = x; if (!min || x < min) min = x; }
-        if (!(n > 0) || !max || (air && max > air + 1)) return null;
+        if (!(n > 0) || !st.max) return null;
         if (shown > 1) {
-            var prev = absEp(card, shown, 1) - 1;
-            return prev > 0 && min > prev && n > prev ? { s: shown, e: n - prev } : null;
+            prev = absEp(card, shown, 1) - 1;
+            return contList(card, prev, st, true) && n > prev ? { s: shown, e: n - prev } : null;
         }
-        for (s = 1, left = n; (c = seasonCount(card, s)) > 0 && left > c; s++) left -= c;
-        return s > 1 && seasonCount(card, s) > 0 ? { s: s, e: left } : null;
+        for (s = 1, left = n; (c = seasonCount(card, s)) > 0 && left > c && seasonCount(card, s + 1) > 0; s++) { left -= c; prev += c; }
+        if (!(s > 1) || !(seasonCount(card, s) > 0)) return null;
+        return contList(card, prev, st, false) ? { s: s, e: left } : null;
     }
     function menus(fn) {
         var S = Lampa.Select, orig = S && S.show, close = S && S.close, calls = [];
@@ -1218,7 +1249,9 @@ var BSSources = (function () {
     /** Следующая озвучка фильтром плагина (серии нет в выбранной озвучке — в другой она может быть: новую серию первой
      *  выкладывает одна студия). tried — {название: 1}, уже смотрели. true — переключили (список перерисуется). */
     var VOICE_MAX = 3;
-    function pickVoice(root, tried) {
+    /** to — название озвучки, которую надо вернуть (перебор кончился ничем: в плагине остаётся выбор человека, а не
+     *  последняя из просмотренных). tried.__first — озвучка, выбранная до перебора, tried.__cur — выбранная нами. */
+    function pickVoice(root, tried, to) {
         var btn = root.find('.filter--filter');
         if (!btn || !btn.length || typeof btn.eq !== 'function') return false;
         return !!menus(function (calls) {
@@ -1230,25 +1263,40 @@ var BSSources = (function () {
                 if (x && x.items && x.items.length > 1 && /перевод|озвуч|voice/i.test(String(x.title || '') + ' ' + String(x.stype || ''))) g = x;
             }
             if (!g) return false;
-            for (i = 0; i < g.items.length; i++) { var t = balClean(g.items[i] && g.items[i].title); if (g.items[i] && g.items[i].selected && t) tried[t] = 1; }
-            for (i in tried) if (tried.hasOwnProperty(i)) n++;
-            if (n > VOICE_MAX) return false;
-            for (i = 0; i < g.items.length && !it; i++) {
-                var name = balClean(g.items[i] && g.items[i].title);
-                if (name && !tried[name] && !/субтитр|subtitle|^sub$|оригинал/i.test(name)) it = g.items[i];   // субтитры — не озвучка
+            if (to) {
+                for (i = 0; i < g.items.length && !it; i++) if (balClean(g.items[i] && g.items[i].title) === to) it = g.items[i];
+                if (!it || it.selected) return false;
+            } else {
+                for (i = 0; i < g.items.length; i++) {
+                    var t = balClean(g.items[i] && g.items[i].title);
+                    if (g.items[i] && g.items[i].selected && t) { tried[t] = 1; if (!tried.__first) tried.__first = t; }
+                }
+                for (i in tried) if (tried.hasOwnProperty(i) && i.indexOf('__') !== 0) n++;
+                if (n > VOICE_MAX) return false;
+                for (i = 0; i < g.items.length && !it; i++) {
+                    var name = balClean(g.items[i] && g.items[i].title);
+                    if (name && !tried[name] && !/субтитр|subtitle|^sub$|оригинал/i.test(name)) it = g.items[i];   // субтитры — не озвучка
+                }
+                if (!it) return false;
+                tried[balClean(it.title)] = 1;
             }
-            if (!it) return false;
-            tried[balClean(it.title)] = 1;
             calls.length = 0;
             p.onSelect(g);
             var p2 = calls[0], hit = null;
             if (!p2 || !p2.items || typeof p2.onSelect !== 'function') return false;
             for (i = 0; i < p2.items.length && !hit; i++) if (balClean(p2.items[i] && p2.items[i].title) === balClean(it.title)) hit = p2.items[i];
             if (!hit) return false;
-            log('поиск: озвучка', String(it.title).slice(0, 40));
+            log('поиск: озвучка' + (to ? ' (возвращаю прежнюю)' : ''), String(it.title).slice(0, 40));
+            tried.__cur = to ? '' : balClean(it.title); tried.__say = to ? '' : $.trim(String(it.title));
             try { p2.onSelect(hit); } catch (e) { log('меню плагина', e.message); }
             return true;
         });
+    }
+    /** Перебор озвучек кончился ничем — возвращаем ту, что была выбрана у человека (плагин запоминает выбор). */
+    function voiceBack(root) {
+        var v = run && run.voices;
+        if (!v || !v.__first || !v.__cur || v.__cur === v.__first) return false;
+        return pickVoice(root, v, v.__first);
     }
     /** Серии списка на экране: {season (0 — не назван), eps: [номера], real: это настоящий список плагина}. Плагины Lampac
      *  дорисовывают в конец списка серии из TMDB, которых в источнике ещё нет (те же пункты, только без ссылки): настоящий
@@ -1377,7 +1425,7 @@ var BSSources = (function () {
             return false;
         }
         balNow(sc.root);
-        var w = wantEp(), idx = 0, i, loose = isLoose(run.cur);
+        var w = wantEp(), idx = 0, i, loose = isLoose(run.cur), mp = null;
         if (isTv(veil.card) && !w) return false;                 // серию выбирает человек
         // VK Видео, Rutube: первый пункт — не обязательно этот фильм; берём первый с его названием, нет такого — дальше
         if (loose && !w) {
@@ -1407,7 +1455,8 @@ var BSSources = (function () {
             idx = find(w.e, w.s);
             // сезон списка: открыли фильтром — он; иначе — что назвал сам список (bsfix.js или текст пунктов)
             var shown = picked ? w.s : run.season === 'single' ? 1 : L.season || (w.s === 1 ? 1 : 0);
-            var mp = mapEp(veil.card, w.s, w.e, shown, L.eps);
+            mp = mapEp(veil.card, w.s, w.e, shown, L.eps);
+            if (idx >= 0) mp.off = 0;                            // нашли под своим номером — счёт обычный
             if (idx < 0 && mp.ep && mp.off && !loose) {
                 idx = find(mp.ep, 0);
                 if (idx >= 0) log('поиск: сквозной номер', 'S' + w.s + ' E' + w.e + ' → серия ' + mp.ep);
@@ -1418,16 +1467,19 @@ var BSSources = (function () {
                 if (have && mp.last > (run.last || 0)) run.last = mp.last;
                 if ((have || run.voices) && !loose) {
                     run.voices = run.voices || {};
-                    if (pickVoice(sc.root, run.voices)) { run.hold = Date.now() + HOLD_MS; veilSay('В «' + src.name + '» смотрю другую озвучку'); veilStep(); return true; }
+                    // после смены озвучки плагин мог открыть другой сезон — сезон сверяем заново
+                    if (pickVoice(sc.root, run.voices)) { run.season = false; run.hold = Date.now() + HOLD_MS; veilSay('В «' + src.name + '» смотрю другую озвучку'); veilStep(); return true; }
                     if (run.last > 0 && w.e > run.last) {
-                        // источник человек выбрал сам — остаёмся в его списке и спрашиваем здесь
+                        // источник человек выбрал сам — остаёмся в его списке и спрашиваем здесь (озвучка — та, где серия нашлась)
                         if (search.chosen && sameSource(search.chosen, src.id)) {
                             var li = have ? find(mp.off + mp.last, mp.off ? 0 : w.s) : -1;
+                            try { if (li >= 0 && mp.off > 0 && window.BSFix && typeof window.BSFix.mappedPick === 'function') window.BSFix.mappedPick(); } catch (e) {}
                             return askLastEl(li >= 0 ? els.eq(li) : null, labelOf(who), w, have ? mp.last : run.last);
                         }
                         askNote(who, w, run.last);
                     }
                 }
+                voiceBack(sc.root);
                 return runFail('noepisode');
             }
             search.miss = null; search.found = true;             // серия в источниках есть — «нет» и «ещё не вышла» в конце уже неправда
@@ -1437,7 +1489,10 @@ var BSSources = (function () {
         run.sig = els.length + '|' + textOf(els.eq(0));
         run.at = Date.now();
         log('поиск: сам включаю', labelOf(who) + ' — ' + textOf(els.eq(idx)).slice(0, 60));
-        veilSay('Включаю из «' + labelOf(who) + '»…');
+        var vo = w && run.voices && run.voices.__cur ? run.voices.__say || run.voices.__cur : '';
+        veilSay('Включаю из «' + labelOf(who) + '»' + (vo ? ' в озвучке «' + vo.slice(0, 30) + '»' : '') + '…');
+        // серию нашли под сквозным номером — bsfix.js отдаст плееру и «Продолжить» счёт TMDB (trueEpisode)
+        try { if (w && mp && mp.off > 0 && mp.ep > 0 && window.BSFix && typeof window.BSFix.mappedPick === 'function') window.BSFix.mappedPick(); } catch (e) {}
         clearTimeout(veil.step);
         linkWait();
         els.eq(idx).trigger('hover:enter');
