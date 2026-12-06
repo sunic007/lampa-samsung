@@ -2657,7 +2657,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const L = r.S.list, ids = L.map(s => s.id), ak = L.filter(s => s.id === 'lampac_akter')[0], mx = L.filter(s => s.id === 'lampac_maxvol')[0];
     t('Lampac: два сервера в списке, адреса https; akter-black включён по умолчанию, maxvol (в проверке не показал ничего) — нет', !!ak && !!mx && ids.indexOf('lampac_akter') < ids.indexOf('lampac_maxvol') &&
         ak.on === true && !mx.on && ak.url === AK && mx.url === MX && ak.key === 'bs_src_lampac_akter' && mx.key === 'bs_src_lampac_maxvol');
-    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol,lampac_mitsu,turkru' &&
+    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol,lampac_mitsu,lampac_g26,turkru' &&
         r.S.order().join() === 'skaz,z01,online_mod,showy,lampac_akter,lordfilm');
     r.S._loadAll();
     t('Lampac: по умолчанию грузится один сервер — akter-black', r.loaded.filter(u => /lam\./.test(u)).join() === AK);
@@ -2737,10 +2737,15 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         r.loaded[4] === 'https://cdn.jsdelivr.net/gh/nb557/plugins@main/online_mod.js' && !r.loaded.some(u => /raw\.githubusercontent/.test(u)));
 
     const lay = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
-    t('Lampac: пункты в «Sunic Apps → Онлайн-источники» (раскладка loader.js), после MODS', /'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu'\]\]/.test(lay));
+    t('Lampac: пункты в «Sunic Apps → Онлайн-источники» (раскладка loader.js), после MODS', /'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu', 'bs_src_lampac_g26'\]\]/.test(lay));
     {   // проверка 2026-12-06: mitsu один включил 58 из 63 новых названий — запасной сервер Lampac, выключен по умолчанию
         const mi = L.filter(s => s.id === 'lampac_mitsu')[0];
         t('Lampac (mitsu): в списке, https, выключен по умолчанию, из той же группы «только один»', !!mi && !mi.on && mi.url === 'https://beta.mitsu.tv/api/online.js' && mi.only === 'lampac' && mi.flag === 'lampac_plugin' && mi.key === 'bs_src_lampac_mitsu');
+    }
+    {   // проверка 2026-12-06: gorsovet26 — Lampac v1.9.2 по https; через «Смотреть» включил 5 из 5 названий
+        const g = L.filter(s => s.id === 'lampac_g26')[0];
+        t('Lampac (gorsovet26): в списке, https, выключен по умолчанию, из группы «только один»', !!g && !g.on && g.url === 'https://lampa.gorsovet26.ru/online.js' &&
+            g.only === 'lampac' && g.flag === 'lampac_plugin' && g.key === 'bs_src_lampac_g26' && g.item === '.online-prestige--full.selector');
     }
 }
 /* ---- bssources.js: поиск по всем источникам (giveUp) ---- */

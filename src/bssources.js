@@ -117,6 +117,13 @@ var BSSources = (function () {
         // случай, когда akter-black пропадёт; включается в настройках вместо него (only: 'lampac' — работает один из трёх).
         { id: 'lampac_mitsu', key: 'bs_src_lampac_mitsu', name: 'Lampac (mitsu)', url: 'https://beta.mitsu.tv/api/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
           note: 'Без входа · много балансеров · сервер частный', match: lampacBtn('lampac_mitsu'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: LAMPAC_BAL, skip: LAMPAC_SKIP },
+        // gorsovet26 (проверка 2026-12-06): Lampac v1.9.2 по https, сервер частный, без входа. Сквозная проверка через
+        // «Смотреть» этой сборки: 5 из 5 названий включились сами (Дюна 2021, Король Лев 1994, Шерлок S1E1, Зимородок S1E1,
+        // Слово пацана S1E1) — 6-17 с до видео. Тот же online.js Lampac, что у akter-black и mitsu (шлёт серверу почту CUB
+        // и номер устройства, выполняет код сервера) — поэтому выключен по умолчанию: запас на случай, когда akter-black
+        // или mitsu пропадут; включается в настройках вместо них (only: 'lampac' — работает один сервер).
+        { id: 'lampac_g26', key: 'bs_src_lampac_g26', name: 'Lampac (gorsovet26)', url: 'https://lampa.gorsovet26.ru/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
+          note: 'Без входа · много балансеров · сервер частный', match: lampacBtn('lampac_g26'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: LAMPAC_BAL, skip: LAMPAC_SKIP },
         // Модуль приложения: дополнительный источник только у сериалов из его таблицы, после основных бесплатных.
         { id: 'turkru', key: 'bs_src_turkru', name: 'Турецкие сериалы', own: true, comp: ['bs_turkru'], on: true,
           note: 'Турецкие сериалы в русской озвучке · без входа', match: hasCls('view--bs_turkru'), ready: '.bs-turkru__row.selector', item: '.bs-turkru__ep.selector',
