@@ -1,0 +1,59 @@
+# Свой источник турецких сериалов (src/bsturkru.js): раз в день tools/turkru_build.py собирает таблицу «номер TMDB → номер
+# сериала у плеера» (карта сайта turserial.ru → страницы сериалов → поиск в TMDB по оригинальному названию и году) и
+# кладёт её в ветку `turkru-data` без истории: map.json (её берёт ТВ), cache.json (разобранные страницы — чтобы завтра
+# читать только новые) и report.txt. ТВ берёт map.json с raw.githubusercontent, jsDelivr или sunic.stream/gh/ — что ответит.
+# Для TMDB сборщик использует публичный ключ ядра Lampa из src/app.js. В журнал не
+# печатается. Сборка не публикуется (старая таблица остаётся), если сайт не ответил, сериалов меньше 200 или стало
+# меньше опубликованного на 15 %.
+name: turkru-build
+
+on:
+  schedule:
+    - cron: '47 1 * * *'      # каждый день, 06:47 в Ташкенте
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: turkru-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Self-test
+        run: python3 tools/turkru_build.py --self-test
+      - name: Build
+        run: python3 tools/turkru_build.py out
+      - name: Check
+        run: |
+          python3 - <<'EOF'
+          import json, os, re, sys
+          j = json.load(open('out/map.json', encoding='utf-8'))
+          m, size = j['m'], os.path.getsize('out/map.json')
+          print('сериалов', len(m), 'байт', size)
+          ok = all(re.fullmatch(r'\d{1,9}', k) and (isinstance(v, int) and v > 0 or isinstance(v, str) and re.fullmatch(r'v\d{1,9}', v)) for k, v in m.items())
+          # меньше 200 сериалов или таблица больше 100 КБ — сборка где-то сломалась: старые данные лучше
+          sys.exit(0 if ok and len(m) >= 200 and size < 100_000 else 1)
+          EOF
+      - name: Summary
+        run: head -c 6000 out/report.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish branch turkru-data
+        run: |
+          cd out
+          git init -q -b turkru-data
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -q -m "Турецкие сериалы: таблица $(date -u +%F)"
+          du -sh . --exclude=.git
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" turkru-data
+      - name: Refresh jsDelivr
+        run: |
+          curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@turkru-data/map.json" > /dev/null || true

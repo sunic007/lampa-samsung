@@ -2309,6 +2309,20 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const rec = { bs_resume: JSON.stringify([{ card: show, s: 1, e: 3, pos: 100, dur: 1000 }]) };
     t('skaz: новый вид — продолжаем сериал сами', run({}, rec, show).ep > 0);
     t('skaz: классический вид с «Предлагать продолжение» — его ответ не перебиваем', run({ skaz_ui_mode: 'classic', lampac_continue_play: true }, rec, show).ep === undefined);
+    for (const fallback of ['online_mod', 'lordfilm']) {
+        const { M, ctx, w } = load('bscontinue.js', 'BSContinue');
+        const notes = [], bot = { id: show.id, until: Date.now() + 60000 };
+        w.BS_BOT_PLAY = bot;
+        w.BSSources = { list: [{ comp: ['bs_turkru'] }, { comp: [fallback] }] };
+        ctx.Lampa = { Activity: { push: o => o }, Noty: { show: msg => notes.push(msg) } };
+        M.start();
+        const own = ctx.Lampa.Activity.push({ component: 'bs_turkru', movie: show });
+        t('запуск из бота: bs_turkru сохраняет задание и не объявляет серию перед ' + fallback,
+            w.BS_BOT_PLAY === bot && own.lampac_continue_episode === undefined && !notes.length);
+        const next = ctx.Lampa.Activity.push({ component: fallback, movie: show });
+        t('запуск из бота: задание переходит к ' + fallback,
+            w.BS_BOT_PLAY === null && next.lampac_continue_episode === 1 && notes.length === 1);
+    }
 }
 /* ---- bstg.js: записи Shots (свой ключ списка) и разовое «что нового» ---- */
 {
@@ -2643,7 +2657,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const L = r.S.list, ids = L.map(s => s.id), ak = L.filter(s => s.id === 'lampac_akter')[0], mx = L.filter(s => s.id === 'lampac_maxvol')[0];
     t('Lampac: два сервера в списке, адреса https; akter-black включён по умолчанию, maxvol (в проверке не показал ничего) — нет', !!ak && !!mx && ids.indexOf('lampac_akter') < ids.indexOf('lampac_maxvol') &&
         ak.on === true && !mx.on && ak.url === AK && mx.url === MX && ak.key === 'bs_src_lampac_akter' && mx.key === 'bs_src_lampac_maxvol');
-    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol,lampac_mitsu' &&
+    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol,lampac_mitsu,turkru' &&
         r.S.order().join() === 'skaz,z01,online_mod,showy,lampac_akter,lordfilm');
     r.S._loadAll();
     t('Lampac: по умолчанию грузится один сервер — akter-black', r.loaded.filter(u => /lam\./.test(u)).join() === AK);
@@ -5241,7 +5255,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSTv' && order.length === 19 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSTv' && order.length === 20 && order.indexOf('BSTurkRu') === order.indexOf('BSTurk') + 1 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
@@ -12205,6 +12219,231 @@ async function serviceTests() {
     }
 }
 /* ==== playaudit:end ==== */
+
+/* ---- bsturkru.js: свой источник «Турецкие сериалы» (плеер militorys.net) — разбор настоящей страницы, счёт серий
+ * (никогда не чужая серия), таблица TMDB → плеер с запасными адресами, запасные адреса плеера, только ТВ Samsung и
+ * Android; запись в списке источников (bssources.js) ---- */
+{
+    const FIX = fs.readFileSync(path.join(__dirname, 'fixtures', 'turkru-1610.html'), 'utf8');
+    // opt: samsung — приложение .wgt; android — приложение Lampa на Android; store — localStorage
+    const mk = (opt) => {
+        opt = opt || {};
+        const store = opt.store || {}, calls = [], timers = [];
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const win = { localStorage: ls };
+        if (opt.samsung) win.BSDevice = { samsungApp: () => true };
+        const Lampa = { Platform: { is: n => !!opt.android && n === 'android' } };
+        const ctx = { window: win, Lampa, console: { log() {} }, JSON, String, Object, Array, Math, Date: opt.clock || Date, Number, parseInt, encodeURIComponent, setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout() {},
+            document: { getElementById: () => null } };
+        if (opt.samsung) ctx.BSDevice = win.BSDevice;
+        win.window = win; win.Lampa = Lampa; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsturkru.js'), 'utf8') + ';this.M=BSTurkRu;', ctx);
+        if (opt.Reguest) {
+            Lampa.Reguest = opt.Reguest;
+            return { T: ctx.M, timers };
+        }
+        // сеть: answers — { 'часть адреса': текст | null (нет ответа) }, по первому совпадению
+        ctx.M._setNet((url, ms, ok, bad) => { calls.push(url); const a = opt.net || {}; for (const k of Object.keys(a)) if (url.indexOf(k) >= 0) return a[k] === null ? bad() : ok(a[k], (opt.final || {})[k] || url); bad(); });
+        return { T: ctx.M, store, calls, opt, win };
+    };
+    const card = (id, seasons, last, extra) => Object.assign({ id, name: 'X', original_name: 'X', first_air_date: '2026-01-01', number_of_seasons: seasons.length,
+        seasons: seasons.map((n, i) => ({ season_number: i + 1, episode_count: n })), last_episode_to_air: last ? { season_number: last[0], episode_number: last[1] } : null }, extra || {});
+    // «Ты тот, кого я люблю» (TMDB 306215): 1 сезон — 15 серий, 2-й — вышло 12 из 39; у плеера серии 1–27 подряд
+    const SEV = card(306215, [15, 39], [2, 12]);
+    const T = mk({}).T, list = T._parse(FIX);
+    const tags = n => list.seasons[1][n].map(v => v.name + '|' + v.tag + '|' + v.id + '|' + v.kind).join(';');
+    t('турецкий источник: настоящая страница плеера разобрана — один «сезон», серии 1–27', !!list && Object.keys(list.seasons).join() === '1' && list.n === 27 && !!list.seasons[1][1] && !!list.seasons[1][27] && !list.seasons[1][28]);
+    t('турецкий источник: озвучки серии — имя, метка, номер видео, вид (26-я: студии AlisaDirilis и Turok1990 + субтитры)',
+        tags(26) === 'AlisaDirilis|oz_alisa|300463|dub;Turok1990|t_1990|300493|dub;Субтитры UA aile production|sub_ua_aile_production|300553|sub');
+    t('турецкий источник: новая серия (27-я) — только «Онлайн озвучка» и оригинал', tags(27) === 'Онлайн озвучка|onl_ozv|300756|live;Оригинал|orig|300755|orig');
+    t('турецкий источник: конец титров из меток плеера — длина серии (1-я: 7319 с)', list.seasons[1][1][0].end === 7319);
+    t('турецкий источник: не страница плеера, обрезанный или испорченный список — null, без исключений', T._parse('') === null && T._parse('<html>404</html>') === null && T._parse(FIX.slice(0, 3000)) === null &&
+        T._parse('setting: "{\\"1\\":oops}",') === null && T._parse('setting: "[]",') === null && T._parse('setting: "{\\"1\\":{\\"1\\":[{\\"video_id\\":\\"<b>\\"}]}}"') === null);
+    t('турецкий источник: вид озвучки — студия, запись с экрана, субтитры, оригинал, не русская', T._voiceKind('oz_alisa', 'AlisaDirilis') === 'dub' && T._voiceKind('onl_ozv', 'Онлайн озвучка') === 'live' &&
+        T._voiceKind('sub_dizi', 'Субтитры DiziMania') === 'sub' && T._voiceKind('rusnet', 'Субтитры Netflix') === 'sub' && T._voiceKind('orig', 'Оригинал') === 'orig' && T._voiceKind('ua_aile_production', 'UA aile production') === 'other' &&
+        T._voiceKind('uz_ozv', 'UZ озвучка') === 'other' && T._voiceKind('ua_sub_netflix', 'UA субтитры netflix') === 'sub' && T._voiceKind('sesdizi', 'SesDizi') === 'dub');
+
+    // счёт серий: плеер считает подряд — номер по TMDB считаем сами и только когда счёт сошёлся
+    const m = T._model(SEV, list, ''), row = n => m.rows.filter(r => r.n === n)[0];
+    t('ручной выбор: меню предлагает оригинал и субтитры, автопоиск сохраняет русскую озвучку', m.voices.some(v => v.tag === 'orig') && m.voices.some(v => v.kind === 'sub') &&
+        T._model(SEV, list, 'orig').rows.find(r => r.n === 27).voices[0].kind === 'live');
+    t('турецкий источник: счёт сошёлся с TMDB (27 серий = 15 + 12 вышедших) — серии в счёте TMDB', m.why === '' && m.rows.length === 27 && T._airedAbs(SEV) === 27 && T._absEp(SEV, 2, 12) === 27);
+    t('турецкий источник: 2 сезон 12 серия — 27-я у плеера, 2 сезон 11 — 26-я, 1 сезон 15 — 15-я', row(27).s === 2 && row(27).e === 12 && row(26).s === 2 && row(26).e === 11 && row(15).s === 1 && row(15).e === 15 && row(16).s === 2 && row(16).e === 1);
+    t('турецкий источник: новая серия только в «Онлайн озвучке» — включаем её (последний выбор), студийная — первой, где есть', row(27).auto && row(27).voices[0].kind === 'live' && row(26).auto && row(26).voices[0].tag === 'oz_alisa');
+    t('турецкий источник: выбранная человеком озвучка — первой; субтитры и оригинал первыми не бывают', T._model(SEV, list, 't_1990').rows.filter(r => r.n === 26)[0].voices[0].tag === 't_1990' &&
+        T._model(SEV, list, 'sub_ua_aile_production').rows.filter(r => r.n === 26)[0].voices[0].tag === 'oz_alisa' && m.rows.every(r => !r.auto || r.voices[0].kind === 'dub' || r.voices[0].kind === 'live'));
+    const mkList = (n, voice, from, end) => { const l = { seasons: { 1: {} }, n: 0 }; for (let i = from || 1; i <= n; i++) { l.seasons[1][i] = [{ id: String(1000 + i), name: voice || 'AlisaDirilis', tag: voice ? 'x' : 'oz_alisa', kind: T._voiceKind(voice ? 'x' : 'oz_alisa', voice || 'AlisaDirilis'), end: end || 0 }]; l.n++; } return l; };
+    // «Далёкий город» (274556): 28 + 35 + вышло 12 = 75
+    const UZ = card(274556, [28, 35, 35], [3, 12]), mu = T._model(UZ, mkList(75), '');
+    t('турецкий источник: 3 сезон 12 серия при сезонах 28 и 35 — 75-я у плеера', mu.why === '' && mu.rows[74].s === 3 && mu.rows[74].e === 12 && mu.rows[27].s === 1 && mu.rows[27].e === 28 && mu.rows[28].s === 2 && mu.rows[28].e === 1 && mu.rows[62].s === 2 && mu.rows[62].e === 35);
+    t('турецкий источник: серию выложили раньше, чем её отметил TMDB (76 при 75), или на день позже (74) — счёт тот же', T._model(UZ, mkList(76), '').why === '' && T._model(UZ, mkList(76), '').rows[75].s === 3 && T._model(UZ, mkList(74), '').why === '');
+    const noAuto = (c, l) => { const x = T._model(c, l, ''); return x.why !== '' && x.rows.every(r => !r.auto && r.s === 0 && r.e === 0); };
+    t('не та серия: у плеера серий больше, чем вышло по TMDB (перемонтаж по 45 минут) — по счёту TMDB не включаем ничего', noAuto(UZ, mkList(150)) && noAuto(SEV, mkList(29)));
+    t('не та серия: серий заметно меньше, чем вышло, а длину не сверить — не включаем', noAuto(UZ, mkList(60)) && noAuto(card(1, [30], [1, 30]), mkList(20)));
+    t('не та серия: серий меньше, но длина серий как у TMDB (источник отстал) — счёт верен; длина другая — нет',
+        T._model(card(1, [30], [1, 30], { episode_run_time: [120] }), mkList(20, '', 1, 7300), '').why === '' && noAuto(card(1, [30], [1, 30], { episode_run_time: [120] }), mkList(20, '', 1, 2700)) &&
+        T._model(card(1, [30], [1, 30], { last_episode_to_air: { season_number: 1, episode_number: 30, runtime: 130 } }), mkList(27, '', 1, 7500), '').why === '');
+    t('не та серия: TMDB не знает, сколько вышло; номера не с первой серии; пропуски в номерах — не включаем', noAuto(card(1, [30], null), mkList(30)) && noAuto(card(1, [30], [1, 30]), mkList(30, '', 3)) &&
+        (() => { const l = mkList(30); for (let i = 5; i < 20; i++) delete l.seasons[1][i]; return noAuto(card(1, [30], [1, 30]), l); })());
+    t('не та серия: у плеера несколько сезонов — счёт не подряд, не включаем', (() => { const l = mkList(15); l.seasons[2] = mkList(12).seasons[1]; return noAuto(SEV, l); })());
+    t('не та серия: страница только второго сезона не считается сквозным списком', noAuto(SEV, { seasons: { 2: list.seasons[1] }, n: 27 }));
+    t('не та серия: в прежнем сезоне TMDB не знает числа серий — номера по TMDB нет', T._absEp(card(1, [0, 10], [2, 3]), 2, 3) === 0 && T._tmdbEp(card(1, [15, 12], [2, 12]), 28) === null && T._tmdbEp(SEV, 0) === null);
+    t('турецкий источник: серия только с субтитрами или в оригинале — «Смотреть» не включает (только руками)', (() => { const x = T._model(card(1, [10], [1, 10]), mkList(10, 'Субтитры AI'), ''); return x.why === '' && x.rows.every(r => !r.auto && r.s === 1); })());
+
+    // только ТВ Samsung (.wgt) и приложение Android: в браузере и MSX источника нет
+    const MAP = JSON.stringify({ v: 1, b: '2026-12-06', h: ['militorys.net', 'tuser.online', 'faversary.top'], m: { 306215: 1610, 274556: 1285 } });
+    const fresh = () => ({ bs_turkru_map: JSON.stringify({ t: Date.now(), b: 'x', h: [], m: { 306215: 1610 } }) });
+    const lookup = extra => mk({ samsung: true, store: fresh() }).T.tagOf(Object.assign({}, SEV, extra));
+    t('карточка: чужой каталог и явно не турецкий сериал с тем же номером пропускаем', !lookup({ source: 'other' }) && !lookup({ origin_country: ['US'], original_language: 'en' }) &&
+        lookup({ source: 'cub', origin_country: ['DE', 'TR'] }) === 1610 && lookup({ source: 'tmdb', original_language: 'tr' }) === 1610);
+    t('устройство: браузер и MSX — источника нет; приложение ТВ Samsung и приложение Android — есть', !mk({}).T.allowed() && mk({ samsung: true }).T.allowed() && mk({ android: true }).T.allowed());
+    t('устройство: в браузере сериал из таблицы — номера нет (кнопки не будет)', mk({ store: fresh() }).T.tagOf(SEV) === 0 && mk({ samsung: true, store: fresh() }).T.tagOf(SEV) === 1610 && mk({ android: true, store: fresh() }).T.tagOf(SEV) === 1610);
+    t('источник выключен в настройках — номера нет; фильм и сериал не из таблицы — тоже', mk({ samsung: true, store: Object.assign(fresh(), { bs_src_turkru: 'false' }) }).T.tagOf(SEV) === 0 &&
+        mk({ samsung: true, store: fresh() }).T.tagOf({ id: 306215, title: 'Фильм', release_date: '2026-01-01' }) === 0 && mk({ samsung: true, store: fresh() }).T.tagOf(UZ) === 0);
+
+    // таблица: адреса по очереди (правило 16), память 12 часов, старая годится, пока нет новой
+    let x = mk({ samsung: true, net: { 'raw.githubusercontent.com': null, 'cdn.jsdelivr.net': '<html>403</html>', 'fastly.jsdelivr.net': MAP } }), got = null;
+    x.T._mapLoad(mp => { got = mp; });
+    t('таблица: raw не ответил, cdn отдал не JSON — взяли с третьего адреса; порядок адресов — как в DATA', !!got && got.m['306215'] === 1610 && x.calls.length === 3 && x.calls.every((u, i) => u === x.T.DATA[i] + 'map.json') &&
+        x.T.DATA.length === 5 && /raw\.githubusercontent\.com.*turkru-data/.test(x.T.DATA[0]) && /sunic\.stream\/gh\//.test(x.T.DATA[4]) && x.T.DATA.filter(u => /jsdelivr/.test(u)).length === 3);
+    t('таблица: запомнена — сериал находится, второй раз в сеть не идём', x.T.tagOf(SEV) === 1610 && !!x.store.bs_turkru_map && (() => { const n = x.calls.length; x.T._mapLoad(() => {}); return x.calls.length === n; })());
+    x = mk({ samsung: true, net: {} }); got = 1; x.T._mapLoad(mp => { got = mp; });
+    t('таблица: не ответил никто — источника пока нет, все 5 адресов спрошены, повтор не сразу', got === null && x.calls.length === 5 && x.T.tagOf(SEV) === 0 && (() => { x.T._mapLoad(() => {}); return x.calls.length === 5; })());
+    x = mk({ samsung: true, net: {}, store: { bs_turkru_map: JSON.stringify({ t: Date.now() - 3 * 86400000, b: 'old', h: [], m: { 306215: 1610 } }) } }); got = null; x.T._mapLoad(mp => { got = mp; });
+    t('таблица: устарела, а сеть молчит — работаем по прежней', x.calls.length === 5 && !!got && got.b === 'old' && x.T.tagOf(SEV) === 1610);
+    const C = T._mapClean({ b: '<b>', h: ['militorys.net', 'evil.com/x', 'a b', 'MILITORYS.NET', 7, 'ok-1.example.org'], m: { 306215: 1610, abc: 5, 7: '12', 8: -1, 9: 1.5, 10: 2 } }, 5);
+    t('таблица: чужое в ответе отброшено — только «число → целое число» и имена хостов', !!C && Object.keys(C.m).join() === '10,306215' && C.h.join() === 'militorys.net,ok-1.example.org' && T._mapClean({ m: {} }) === null && T._mapClean(null) === null && T._mapClean({ m: [1] }) === null);
+
+    x = mk({ samsung: true, net: { 'militorys.net/van/4504852': FIX }, store: { bs_turkru_map: JSON.stringify({ t: Date.now(), b: 'x', h: [], m: { 5: 'v4504852', 6: 'v12x', 7: 'tag/1', 8: 'v' } }) } }); got = null;
+    x.T._pageLoad(x.T.tagOf(card(5, [10], [1, 10])), r => { got = r; }, () => {});
+    t('таблица: у сериала номер Кинопоиска ("v4504852") — страница плеера по адресу /van/4504852; прочие строки отброшены', !!got && got.list.n === 27 && x.calls.join() === 'https://militorys.net/van/4504852' &&
+        x.T.tagOf(card(6, [10], [1, 10])) === 0 && x.T.tagOf(card(7, [10], [1, 10])) === 0 && x.T.tagOf(card(8, [10], [1, 10])) === 0);
+    // страница плеера и ссылка: адреса по очереди — militorys.net → tuser.online → faversary.top; из таблицы — первыми
+    t('адреса плеера: по умолчанию militorys.net, tuser.online, faversary.top; новые из таблицы — первыми', T.HOSTS.join() === 'militorys.net,tuser.online,faversary.top' &&
+        mk({ samsung: true, store: { bs_turkru_map: JSON.stringify({ t: Date.now(), b: 'x', h: ['new.example.org', 'tuser.online'], m: { 1: 2 } }) } }).T._hosts().join() === 'new.example.org,tuser.online,militorys.net,faversary.top');
+    x = mk({ samsung: true, net: { 'militorys.net/tag/': null, 'tuser.online/tag/': '<html>nothing</html>', 'faversary.top/tag/': FIX } }); got = null;
+    x.T._pageLoad(1610, r => { got = r; }, () => { got = 'fail'; });
+    t('страница плеера: первый адрес молчит, второй отдал не то — список с третьего', !!got && got.list && got.list.n === 27 && got.host === 'faversary.top' && x.calls.join() === 'https://militorys.net/tag/1610,https://tuser.online/tag/1610,https://faversary.top/tag/1610');
+    x = mk({ samsung: true, net: { 'tuser.online/tag/': FIX, 'militorys.net/tag/': null }, final: { 'tuser.online/tag/': 'https://faversary.top/tag/1610' } }); got = null;
+    x.T._pageLoad(1610, r => { got = r; }, () => {});
+    t('страница плеера: постоянный адрес перевёл на зеркало — ссылку потом спрашиваем у зеркала', !!got && got.host === 'faversary.top');
+    x = mk({ samsung: true, net: {} }); got = null; x.T._pageLoad(1610, () => { got = 'ok'; }, () => { got = 'fail'; });
+    t('страница плеера: не ответил ни один адрес — отказ (поиск идёт к следующему источнику)', got === 'fail' && x.calls.length === 3);
+    {
+        let time = 1, result = null;
+        const slow = mk({ samsung: true, clock: { now: () => time } }).T;
+        slow._setNet((url, ms, ok, bad) => {
+            if (url.includes('faversary.top')) return ok(FIX, url);
+            time += ms + 5; bad();
+        });
+        slow._pageLoad(1610, r => { result = r.list.n; }, () => {});
+        t('страница плеера: после двух полных таймаутов у третьего зеркала остаётся время', result === 27 && time < 7000);
+    }
+    const SRC1 = 'https://s1.militorys.net/hls/stream/serials/a_300463/hls/index.m3u8';
+    for (const link of [false, true]) {
+        const first = 'tuser.online', budgets = [], order = [];
+        let elapsed = 0, failures = 0;
+        const slow = mk({ samsung: true, clock: { now: () => elapsed }, store: { bs_turkru_host: first } }).T;
+        slow._setNet((url, ms, ok, bad) => {
+            order.push(new URL(url).hostname);
+            budgets.push(ms);
+            elapsed += ms;
+            bad();
+        });
+        const bad = () => { failures++; };
+        if (link) slow._linkLoad('1', 'faversary.top', () => {}, bad);
+        else slow._pageLoad(1610, () => {}, bad);
+        t((link ? 'поток' : 'страница') + ': первый адрес получает полный таймаут, остальные делят остаток',
+            order[0] === (link ? 'faversary.top' : first) && budgets.join() === (link ? '4500,2750,2750' : '3500,1750,1750') &&
+            failures === 1 && elapsed === (link ? 10000 : 7000));
+    }
+    {
+        const requests = [], cleared = [];
+        function Reguest() {
+            this.native = (url, ok, bad) => requests.push({ url, ok, bad });
+            this.clear = () => { cleared.push(this); requests[0].bad(); };
+        }
+        const native = mk({ android: true, Reguest });
+        const results = [];
+        native.T._pageLoad(1610, r => results.push(r.host), () => results.push('fail'));
+        native.timers[0]();
+        requests[0].ok(FIX);
+        requests[1].ok(FIX);
+        t('Android: таймаут отменяет зависший запрос, поздний ответ не мешает следующему зеркалу',
+            cleared.length === 1 && requests.length === 2 && results.join() === 'tuser.online');
+    }
+    x = mk({ samsung: true, net: { 'faversary.top/player/': null, 'militorys.net/player/': JSON.stringify({ src: SRC1, reserve: 'https://d1.kozamoza.org' }) } }); got = null;
+    x.T._linkLoad('300463', 'faversary.top', (u, r) => { got = [u, r]; }, () => { got = 'fail'; });
+    t('ссылка на поток: сначала адрес, с которого пришла страница, потом остальные; запасной адрес потока — d1.kozamoza.org', !!got && got[0] === SRC1 && got[1] === 'https://d1.kozamoza.org/hls/stream/serials/a_300463/hls/index.m3u8' &&
+        x.calls.join() === 'https://faversary.top/player/responce.php?video_id=300463,https://militorys.net/player/responce.php?video_id=300463');
+    x = mk({ samsung: true, net: { 'militorys.net/player/': JSON.stringify({ src: 'javascript:alert(1)//x.m3u8' }), 'tuser.online/player/': '{"src":""}', 'faversary.top/player/': 'not json' } }); got = null;
+    x.T._linkLoad('1', '', () => { got = 'ok'; }, () => { got = 'fail'; });
+    t('ссылка на поток: не адрес m3u8 по http(s), пусто, не JSON — отказ, чужое плееру не отдаём', got === 'fail' && x.calls.length === 3);
+
+    // Дополнительный источник после пяти основных, только на поддерживаемых устройствах.
+    const mkS = (store, turk) => {
+        const mem = {}, loaded = [], params = [];
+        if (!('account_email' in store)) store.account_email = '';
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const win = { localStorage: ls };
+        if (turk !== undefined) win.BSTurkRu = { allowed: () => turk };
+        const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : (d === undefined ? '' : d)), set: (k, v) => { mem[k] = v; } }, Utils: { putScriptAsync: (urls, done, bad, ok) => { loaded.push(urls[0]); ok(urls[0]); } },
+            Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] }, SettingsApi: { addParam: p => params.push(p) } };
+        const ctx = { window: win, Lampa, $: { trim: v => String(v).trim() }, console: { log() {} }, JSON, String, Object, Array, Date, Math };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        return { S: ctx.M, loaded, params, store };
+    };
+    const btn = (cls, subtitle, text) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => text || '' });
+    const bTurk = btn('full-start__button selector view--online view--bs_turkru', 'Турецкие сериалы · русская озвучка', 'Турецкие сериалы');
+    const bZ = btn('full-start__button selector view--online lampac--button', 'Z01 2.1', 'Онлайн'), bOm = btn('full-start__button selector view--online_mod', '', 'Онлайн');
+    let s = mkS({}, true);
+    const src = s.S.list.filter(v => v.id === 'turkru')[0];
+    t('список источников: свой источник после пяти основных, включён по умолчанию, без адреса плагина', !!src && src.own === true && src.on === true && !src.url && src.key === 'bs_src_turkru' && src.comp.join() === 'bs_turkru' &&
+        s.S.order().join() === 'z01,online_mod,showy,lampac_akter,lordfilm,turkru,skaz' && s.S.owner(bTurk) === 'turkru' && s.S._compOwner('bs_turkru') === 'turkru');
+    t('список источников: на карточке турецкого сериала его кнопка — в поиске после Z01 и Online Mod', s.S._candidates([bTurk, bOm, bZ]).map(c => c.key).join() === 'z01,online_mod,turkru');
+    t('список источников: браузер, MSX (модуля нет или устройство не то) — его нет ни в поиске, ни в настройках', mkS({}, false).S.order().indexOf('turkru') < 0 && mkS({}).S.order().indexOf('turkru') < 0 &&
+        (() => { const a = mkS({}, false); a.S.start(); return !a.params.some(p => p.param.name === 'bs_src_turkru'); })());
+    s.S.start();
+    const par = s.params.filter(p => p.param.name === 'bs_src_turkru')[0], main = s.params.filter(p => p.param.name === 'bs_src_main')[0];
+    t('список источников: на ТВ — своя настройка «Источник Турецкие сериалы» (вкл.), в выборе главного его нет, скрипт не грузим', !!par && par.param['default'] === true && /Турецкие сериалы/.test(par.field.name) &&
+        !!main && !('turkru' in main.param.values) && s.loaded.every(u => !/undefined|turkru/.test(String(u))) && s.loaded.length > 0);
+    par.onChange(false);
+    t('список источников: выключили в настройках — из поиска уходит сразу', s.store.bs_src_turkru === 'false' && s.S.order().indexOf('turkru') < 0);
+    t('список источников: главным не бывает — Z01 и Online Mod выключены: главный следующий плагин; выбран в памяти — не берём', mkS({ bs_src_z01: 'false', bs_src_online_mod: 'false' }, true).S.mainId() === 'showy' &&
+        mkS({ bs_src_main: 'turkru' }, true).S.mainId() === 'z01');
+    s = mkS({}, true);
+    t('экран «Источник»: свой источник показан только у сериала с его кнопкой', s.S.sourcesInfo([bZ]).every(v => v.key !== 'turkru') && s.S.sourcesInfo([bZ, bTurk]).some(v => v.key === 'turkru' && v.loaded && v.on));
+
+    // модуль подключён: update.js, loader.js (запуск и место настройки), только ES5
+    const U = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8'), L = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), J = fs.readFileSync(path.join(SRC, 'bsturkru.js'), 'utf8');
+    const loc = (/var LOCAL = \[([^\]]*)\]/.exec(U) || [])[1] || '';
+    const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/turkru-build.yml'), 'utf8');
+    const site = path.join(__dirname, '../.github/msx/site');
+    const htaccess = fs.readFileSync(path.join(site, '.htaccess'), 'utf8');
+    const php = fs.readFileSync(path.join(site, 'gh.php'), 'utf8');
+    const route = new RegExp(htaccess.match(/RewriteRule (\^gh\/\S+) gh\.php\?/)[1]);
+    const refs = new RegExp(php.match(/preg_match\('\/(\^\(v[^']+)\/', \$ref/)[1]);
+    for (const ref of ['main', 'epg', 'chrono-data', 'turkru-data', 'v2.4.30', 'other']) {
+        const url = 'gh/sunic007/lampa-samsung@' + ref + '/map.json', m = route.exec(url);
+        t('зеркало /gh/: Apache и PHP согласованы для ' + ref, ref === 'other' ? !m && !refs.test(ref) :
+            !!m && m.slice(1).join() === ['lampa-samsung', ref, 'map.json'].join() && refs.test(ref));
+    }
+    const cp = require('child_process');
+    for (const py of ['python3', 'python']) {
+        const r = cp.spawnSync(py, ['-B', path.join(SRC, '../tools/turkru_build.py'), '--self-test'], { encoding: 'utf8' });
+        if (r.error || r.status === 9009) continue;
+        t('сборка карты: turkru_build.py --self-test, включая выбор зеркал', r.status === 0 && /self-test ok/.test(r.stdout));
+        break;
+    }
+    t('сборка карты: только встроенные права записи и action по SHA', !/secrets\./i.test(workflow) && /permissions:\s+contents: write/.test(workflow) &&
+        [...workflow.matchAll(/uses:\s+(\S+)/g)].every(m => /@[0-9a-f]{40}$/.test(m[1])));
+    t('турецкий источник: bsturkru.js в списке модулей update.js — после bssources.js, до loader.js', loc.indexOf("'bsturkru.js'") > loc.indexOf("'bssources.js'") && loc.indexOf("'bsturkru.js'") < loc.indexOf("'loader.js'") && loc.indexOf("'bsturkru.js'") > 0);
+    t('турецкий источник: loader.js запускает BSTurkRu (вид строки — для Android) после BSSources', /\['BS turkru', function \(\) \{ BSTurkRu\.start\(\); \}\]/.test(L) && L.indexOf('BSTurkRu.start()') > L.indexOf('BSSources.start()'));
+    t('турецкий источник: настройка — в «Sunic Apps» → «Источники на выбор» (BS_SETTINGS_LAYOUT)', /'#Источники на выбор'[^\]]*'bs_src_turkru'/.test(L));
+    t('турецкий источник: код для старых ТВ — без let/const/стрелок/шаблонных строк', !/\b(let|const)\s|=>|`/.test(J));
+    t('турецкий источник: чужой текст в разметку не вставляем (только textContent и атрибуты)', (J.match(/innerHTML/g) || []).length === 2 && /b\.innerHTML = ICON/.test(J) && /body\.innerHTML = ''/.test(J));
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

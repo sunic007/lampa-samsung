@@ -78,6 +78,13 @@ def main():
     except Exception as e:
         bad.append('/gh/: %s' % e)
     try:
+        path = '/gh/sunic007/lampa-samsung@turkru-data/map.json'
+        table = json.loads(get(path)).get('m')
+        if not isinstance(table, dict) or not table:
+            bad.append(path + ': нет таблицы сериалов')
+    except Exception as e:
+        bad.append(path + ': %s' % e)
+    try:
         page = get('/lampa/')
         base = re.search(r'<base href="([^"]+)"', page)
         local = base and re.fullmatch(r'/lampa/v/(\d+\.\d+\.\d+)/', base.group(1))
