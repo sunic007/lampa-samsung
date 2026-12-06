@@ -1243,17 +1243,17 @@ var BSStream = (function () {
             B + '.bs-tn-on.bs-tn-hide .bs-tn{opacity:0;' + tr('transform', 'translate3d(0,-100%,0)') + '}',
             'body.bs-stream-lite .bs-tn,body.no--animation .bs-tn{-webkit-transition:none!important;transition:none!important}',
             // 1.35em от шрифта Lampa: 30–31 px при 1920, 20–21 px при 1280 (правило 25); поля 96 px при 1920 (5 %)
-            '.bs-tn__row{' + flex + ';' + mid + ';padding:1.3em 3.1em 0 3.1em;font-size:1.35em;line-height:1.2;pointer-events:auto}',
-            I + '{position:relative;z-index:0;margin-right:.35em;padding:.32em .78em .38em;border-radius:1.2em;color:' + FOGA + ';font-weight:600;white-space:nowrap;' +
+            '.bs-tn__row{' + flex + ';' + mid + ';padding:calc(5vh + 3px) 3.1em 0;font-size:1.35em;line-height:1.2;pointer-events:auto}',
+            I + '{position:relative;z-index:0;margin-right:.35em;padding:.2em .78em;border-radius:1.2em;color:' + FOGA + ';font-weight:600;white-space:nowrap;' +
                 '-webkit-transition:-webkit-transform .16s ' + EASE + ',color 0s linear .034s;transition:transform .16s ' + EASE + ',color 0s linear .034s}',
-            I + ':before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;background:' + SCR + ';opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
+            I + ':before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;border:4px solid #74829D;background:' + SCR + ';opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
             I + '.bs-tn__i--on{color:' + SCR + '}',
             I + '.bs-tn__i--on:after{content:"";position:absolute;left:.78em;right:.78em;bottom:.02em;height:.14em;border-radius:.07em;background:' + SCR + '}',
             I + '.focus{color:' + NIGHT + ';' + tr('transform', 'scale(1.08)') + ';-webkit-transition:-webkit-transform .16s ' + EASE + ',color 0s linear .012s;transition:transform .16s ' + EASE + ',color 0s linear .012s}',
             I + '.focus:before{opacity:1}',
             I + '.focus:after{opacity:0}',
             'body.bs-stream-lite ' + I + ',body.bs-stream-lite ' + I + ':before{-webkit-transition:none;transition:none}',
-            '.bs-tn .bs-tn__i--ico{padding:.32em .45em .38em}',
+            '.bs-tn .bs-tn__i--ico{padding:.2em .45em}',
             '.bs-tn .bs-tn__i--ico svg{display:block;width:1.05em;height:1.05em}',
             '.bs-tn .bs-tn__i--apps{width:1.5em;height:1.5em;padding:0;margin-right:.55em;border-radius:.3em;background:' + A + ';color:' + SCR + ';font-weight:800;text-align:center;line-height:1.5em}',
             '.bs-tn .bs-tn__i--apps.focus{color:' + NIGHT + '}',
@@ -5712,7 +5712,7 @@ var BSStream = (function () {
         var TK = 'body.bs-stream.bs-turk-on:not(.settings--open) .selectbox__';
         /* Вид D (владелец 2026-12-03, _docs/mockups/buttons-live-D.gif) — как в Google TV (androidx.tv.material3): фон — ночь,
          * поверхности — сумерки / вечер, текст — экран / туман. Кнопка — «таблетка»: без фокуса вечер .8 и текст .8, в фокусе
-         * белая, тёмный текст, рост 1.1, без рамки и свечения. Карточка — скругление 8dp, в фокусе рост 1.1 и светлая рамка
+         * белая, тёмный текст, рост 1.1 и матовая кромка внутри заливки. Карточка — скругление 8dp, в фокусе рост 1.1 и светлая рамка
          * (.22em: 3 px при 1280, 5 px при 1920), без свечения. Солнце — ТОЛЬКО прогресс и значок «новый». Движется только
          * transform и opacity (.16 с): белая заливка и рамка — слой (::before / ::after), проявляется прозрачностью. Цвет
          * подписи меняется шагом (переход цвета 0 с с задержкой — без промежуточных кадров) в тот момент, когда заливка проявилась
@@ -5745,7 +5745,7 @@ var BSStream = (function () {
             scale = scale === undefined ? 1.1 : scale;
             return [sels(sel, '') + '{position:relative;z-index:0;' + trans(MOVE + ',' + STEP) + '}',
                 sels(sel, ':before') + '{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;' +
-                    'background:' + SCR + ';box-shadow:none;opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
+                    'border:4px solid #74829D;background:' + SCR + ';box-shadow:none;opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
                 sels(sel, '.focus') + '{color:' + NIGHT + ';' + trans(MOVE + ',' + STEP_IN) + (scale ? ';' + tr('transform', 'scale(' + scale + ')') : '') + '}',
                 sels(sel, '.focus:before') + '{opacity:1}',
                 lite(sel) + ',' + lite(sel, '.focus') + ',' + lite(sel, ':before') + '{' + tr('transition', 'none') + '}'];
@@ -5924,7 +5924,7 @@ var BSStream = (function () {
             '.bs-sh__btn.bs-sh__btn--ic{width:2.95em;padding:0;margin:0 auto;' + tr('justify-content', 'center') + ';-webkit-box-pack:center;' + tr('transform-origin', '50% 50%') + '}',
             '.bs-sh__btn.bs-sh__btn--ic span{display:none}',
             '.bs-sh__btn.bs-sh__btn--ic svg{margin:0;width:1.35em;height:1.35em}',
-            '.bs-sh__ibl{margin-top:.35em;font-size:1.22em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6)}',
+            '.bs-sh__ibl{margin-top:.35em;font-size:1.28em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6)}',
             '.bs-sh__ib .bs-sh__btn.focus+.bs-sh__ibl{color:' + SCR + '}',
             // первая кнопка растёт от левого края — не выходит за край текста
             '.bs-sh__btn:first-child{' + tr('transform-origin', '0 50%') + '}',
@@ -6110,6 +6110,12 @@ var BSStream = (function () {
             // не касается соседа, номера и заголовка (browser-smoke --focus-only, --card-focus-only)
             '.bs-sh .card .card__view:after,.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{z-index:2;' + cardBorder(1) + '}',
             '.bs-sh .card.focus .card__view:after{opacity:1}',
+            // Карточка Shots у ядра — отдельный компонент, кадр и подпись растут независимо.
+            '.bs-sh .card-episode{margin-right:2.25em}',
+            '.bs-sh .card-episode .full-episode{' + tr('transform-origin', '50% 0') + '}',
+            '.bs-sh .card-episode:first-child .full-episode{' + tr('transform-origin', '0 0') + '}',
+            '.bs-sh .card-episode.focus .full-episode{' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-sh .card-episode.focus .full-episode:after{left:-4px;right:-4px;top:-4px;bottom:-4px;border-width:4px}',
             '.bs-sh .card.hover:not(.focus) .card__view:after{opacity:.5}',
             'body.bs-stream-lite .bs-sh .card .card__view:after{' + tr('transition', 'none') + '}',
             /* топ 10: большая цифра с обводкой и постер */

@@ -1196,9 +1196,10 @@ if (process.argv.includes('--palette-only')) {
 async function cardFocusCheck(page, name, label, rep, minBorder) {
     await page.waitForTimeout(450);
     const m = await page.evaluate(() => {
-        const act = document.querySelector('.activity--active'), f = act.querySelector('.card.selector.focus');
+        const act = document.querySelector('.activity--active'), f = act.querySelector('.card.selector.focus,.card-episode.selector.focus');
         if (!f) return { none: true, cls: (act.querySelector('.selector.focus') || {}).className };
-        const v = f.querySelector('.card__view'), a = getComputedStyle(v, '::after'), b = v.getBoundingClientRect(), sc = b.width / v.offsetWidth;
+        const view = e => e.querySelector(e.matches('.card-episode') ? '.full-episode' : '.card__view');
+        const v = view(f), a = getComputedStyle(v, '::after'), b = v.getBoundingClientRect(), sc = b.width / v.offsetWidth;
         // тёмный ободок снаружи рамки — сплошной (без размытия), ≥ 2 px: рамка читается и на светлом кадре
         const hm = /rgba\(11, 19, 38, 0\.9\) 0px 0px 0px ([\d.]+)px/.exec(a.boxShadow), halo = hm ? parseFloat(hm[1]) * sc : 0;
         const bw = parseFloat(a.borderTopWidth) * sc, off = (Math.max(0, -(parseFloat(a.top) || 0)) + (hm ? parseFloat(hm[1]) : 0)) * sc;
@@ -1206,9 +1207,9 @@ async function cardFocusCheck(page, name, label, rep, minBorder) {
         const hit = (e, what) => { const r = e.getBoundingClientRect(); if (!r.width) return; const x = Math.min(R.r, r.right) - Math.max(R.l, r.left), y = Math.min(R.b, r.bottom) - Math.max(R.t, r.top); if (x > 0.5 && y > 0.5) cover.push(what + ' «' + (e.textContent || '').trim().slice(0, 18) + '» ' + Math.round(Math.min(x, y)) + ' px'); };
         act.querySelectorAll('.items-line__title').forEach(e => hit(e, 'заголовок ряда'));
         const line = f.closest('.items-line'), next = line && line.nextElementSibling;
-        if (next) next.querySelectorAll('.card__view').forEach(e => hit(e, 'карточку следующего ряда'));
+        if (next) next.querySelectorAll('.card__view,.card-episode .full-episode').forEach(e => hit(e, 'карточку следующего ряда'));
         let gap = 1e9;
-        if (line) line.querySelectorAll('.card').forEach(c => { if (c === f) return; const r = (c.querySelector('.card__view') || c).getBoundingClientRect(); if (!r.width) return; hit(c.querySelector('.card__view') || c, 'соседа'); gap = Math.min(gap, Math.max(r.left - R.r, R.l - r.right)); });
+        if (line) line.querySelectorAll('.items-line__body .scroll__body > .selector').forEach(c => { if (c === f) return; const el = view(c) || c, r = el.getBoundingClientRect(); if (!r.width) return; hit(el, 'соседа'); gap = Math.min(gap, Math.max(r.left - R.r, R.l - r.right)); });
         const title = line && line.querySelector('.items-line__title'), tl = title ? title.getBoundingClientRect().left : 0;
         return { text: (f.textContent || '').trim().slice(0, 24), scale: Math.round(sc * 1000) / 1000, border: Math.round(bw * 10) / 10, color: a.borderTopColor, op: parseFloat(a.opacity), shadow: a.boxShadow, halo: Math.round(halo * 10) / 10, viewShadow: getComputedStyle(v).boxShadow,
             radius: parseFloat(getComputedStyle(v).borderTopLeftRadius), gap: Math.round(gap * 10) / 10, left: Math.round(R.l * 10) / 10, textLeft: Math.round(tl * 10) / 10, first: !f.previousElementSibling, cover };
@@ -4323,7 +4324,7 @@ async function turkCheck(style, width) {
         rep.geo = geo;
         if (geo.panelBottom > geo.listTop + 2) fail(name + ': сведения афиши наезжают на ряды (' + geo.panelBottom + ' > ' + geo.listTop + ')');
         if (geo.panelTop < 0) fail(name + ': афиша уходит за верх экрана (' + geo.panelTop + ')');
-        if (geo.minText < (height === 1080 ? 19 : 12.5)) fail(name + ': мелкий текст ' + geo.minText + ' px — с дивана не прочесть');
+        if (geo.minText < (height === 1080 ? 28 : 19)) fail(name + ': мелкий текст ' + geo.minText + ' px — с дивана не прочесть');
         if (!geo.cardVis) fail(name + ': первый ряд под афишей не виден');
         // вид «Стрима» — только в «Стриме»; «Как в Lampa» — прежний вид (без класса bs-tk--s)
         const sty = async (where, head) => {
@@ -5056,9 +5057,9 @@ async function streamMenu(width) {
     const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 600); };
     const look = () => page.evaluate(() => {
         const c = document.querySelector('.selectbox__content'), f = document.querySelector('.selectbox .selectbox-item.focus'), cs = c && getComputedStyle(c), fs = f && getComputedStyle(f);
-        const t = f && f.querySelector('.selectbox-item__title');
+        const t = f && f.querySelector('.selectbox-item__title'), fill = f && getComputedStyle(f, '::before');
         return { open: document.body.classList.contains('selectbox--open'), bg: cs ? cs.backgroundColor : '', radius: cs ? cs.borderTopLeftRadius : '', radiusB: cs ? cs.borderTopRightRadius : '',
-            fbg: fs ? fs.backgroundColor : '', fcolor: fs ? fs.color : '', ftitle: f && t ? t.textContent.trim() : '', fsize: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
+            fbg: fill && fill.content !== 'none' && +fill.opacity > .99 ? fill.backgroundColor : fs ? fs.backgroundColor : '', fcolor: fs ? fs.color : '', ftitle: f && t ? t.textContent.trim() : '', fsize: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
             items: document.querySelectorAll('.selectbox .selectbox-item').length, foc: (document.querySelector('.selector.focus') || {}).className || '', ctrl: (Lampa.Controller.enabled() || {}).name };
     });
     const lum = c => { const m = String(c).match(/[\d.]+/g).map(Number); return luminance([m[0], m[1], m[2]]); };
@@ -5083,7 +5084,7 @@ async function streamMenu(width) {
         await shot('options');
         const isNew = x => x.radius !== '0px' && !rgbOk(x.bg, [38, 40, 41]);
         if (!isNew(o)) fail(name + ': меню «⋯» в старом виде Lampa (фон ' + o.bg + ', угол ' + o.radius + ')');
-        if (!rgbOk(o.fbg, [255, 255, 255]) || !rgbOk(o.fcolor, [0, 0, 0])) fail(name + ': строка меню в фокусе — не белая плашка с чёрным текстом (' + o.fbg + ' / ' + o.fcolor + ')');
+        if (!rgbOk(o.fbg, [243, 245, 250]) || !rgbOk(o.fcolor, [11, 19, 38])) fail(name + ': строка меню в фокусе — не светлая плашка с тёмным текстом (' + o.fbg + ' / ' + o.fcolor + ')');
         if (o.fsize < 16 * width / 1280) fail(name + ': строки меню мелкие для 3 м (' + o.fsize + ' px)');
         const first = o.ftitle;
         await key('ArrowDown', 500);
@@ -5195,10 +5196,12 @@ async function streamTopnav(width) {
             const f = document.querySelector('#bs-tn .bs-tn__i.focus');
             if (!f) return null;
             const b = getComputedStyle(f, '::before'), m = new DOMMatrix(getComputedStyle(f).transform);
-            return { bg: b.backgroundColor, op: +b.opacity, scale: +m.a.toFixed(2), color: getComputedStyle(f).color };
+            return { bg: b.backgroundColor, op: +b.opacity, scale: +m.a.toFixed(2), color: getComputedStyle(f).color,
+                top: f.getBoundingClientRect().top, edge: parseFloat(b.borderTopWidth) * m.a };
         });
         await shot('menu');
         if (!pill || pill.op < 0.99 || pill.scale < 1.05 || !/243, 245, 250/.test(pill.bg)) fail(name + ': пункт в фокусе — не белая «таблетка» (' + JSON.stringify(pill) + ')');
+        if (pill && (pill.top < height * .05 || pill.edge < 4)) fail(name + ': кромка фокуса у края экрана или тоньше 4 px (' + JSON.stringify(pill) + ')');
         o = await key('ArrowRight', 400);
         if (o.focus !== 'movie') fail(name + ': вправо в меню — не «Фильмы» (' + o.focus + ')');
         o = await key('ArrowLeft', 400);

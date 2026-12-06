@@ -7443,8 +7443,9 @@ async function serviceTests() {
                     /\n\.bs-sh--np \.bs-sh__shade:before\{display:none\}/.test(cssS));
                 const btn = ruleS('.bs-sh__btn'), tab = ruleS('.bs-tab'), on = ruleS('.bs-tab--on'), add = ruleS('.bs-tab--add');
                 const edge = /box-shadow:inset 0 0 0 \.(0[6-9]|1)em rgba\(243,245,250,\.(3[5-9]|[4-6]\d?)\)/;
-                t('сервисы: кнопки афиши без фокуса — сплошной «вечер» без обводки (владелец 2026-12-04); «Смотреть» — синяя (у сервиса — его плитка), значки круглые с подписью ≥ 1.2em',
-                    /background:#26345A[;}]/.test(btn) && !edge.test(btn) && /background:#2B4A8F/.test(ruleS('.bs-sh__btn--main')) && /width:2\.95em;padding:0/.test(ruleS('.bs-sh__btn.bs-sh__btn--ic')) && /font-size:1\.22em/.test(ruleS('.bs-sh__ibl')));
+                const captionEm = /font-size:([\d.]+)em/.exec(ruleS('.bs-sh__ibl'));
+                t('сервисы: кнопки афиши без фокуса — сплошной «вечер» без обводки; «Смотреть» — синяя, значки круглые с подписью ≥ 1.25em',
+                    /background:#26345A[;}]/.test(btn) && !edge.test(btn) && /background:#2B4A8F/.test(ruleS('.bs-sh__btn--main')) && /width:2\.95em;padding:0/.test(ruleS('.bs-sh__btn.bs-sh__btn--ic')) && captionEm && Number(captionEm[1]) >= 1.25);
                 t('сервисы: «сегменты» (владелец 2026-12-04) — вкладки без фокуса прозрачные, подпись светлая; сервисы и «Сериалы · Фильмы» — тёмные капсулы без обводки; «Сериалы · Фильмы» — строкой ниже (владелец 2026-12-05)',
                     /background:transparent[;}]/.test(tab) && !edge.test(tab) && /color:#A9B3CB/.test(tab) && !/background:/.test(add) &&
                     /\.bs-tabs__row,\.bs-tabs__sub\{display:inline-block;[^}]*background:#17213D\}/.test(cssS) && !/\.bs-tabs__row,\.bs-tabs__sub\{[^}]*box-shadow/.test(cssS) && /\.bs-tabs__sub\{margin-top:\.35em\}/.test(cssS) && !/\.bs-tabs__sub\{margin-left/.test(cssS));
