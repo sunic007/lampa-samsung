@@ -675,7 +675,13 @@
     function preKey(tab, kind) { var s = tab === 'all' ? null : svcById(tab); return s ? s.id + '|' + svcKindOf(s, kind) : tab === 'all' ? 'all' : ''; }
     /** Картинка готова к показу: cb(true) после декодирования (или загрузки), cb(false) — не загрузилась. Ровно один раз. */
     function heroLoad(im, url, cb) {
-        var done = false, fin = function (ok) { if (done) return; done = true; im.onload = im.onerror = null; if (ok) im.bsReady = true; cb(ok); };
+        if (im.bsReady) return cb(true);
+        if (im.bsUrl === url) return heroLoadNow(im, url, cb);
+        artImage(im, function () { heroLoadNow(im, url, cb); }, function () { im.bsUrl = ''; im.bsLoad = null; });
+    }
+    function heroLoadNow(im, url, cb) {
+        var fin = function (ok) { if (im.bsLoad !== fin) return; im.bsLoad = null; im.onload = im.onerror = null; if (ok) im.bsReady = true; cb(ok); };
+        im.bsLoad = fin;
         if (im.bsReady) return fin(true);
         var plain = function () { im.onload = function () { frame(function () { fin(true); }); }; };
         im.onerror = function () { fin(false); };
@@ -692,7 +698,7 @@
             });
         } catch (e) { plain(); }
     }
-    function heroFree(im) { if (!im) return; im.onload = im.onerror = null; im.bsReady = false; im.bsUrl = ''; try { im.src = ''; } catch (e) {} }
+    function heroFree(im) { if (!im) return; artFree(im); im.onload = im.onerror = im.bsLoad = null; im.bsReady = false; im.bsUrl = ''; try { im.src = ''; } catch (e) {} }
     function svcPre(tab, kind, mode) {
         var s = tab === 'all' ? null : svcById(tab), k = s ? svcKindOf(s, kind) : '', key = preKey(tab, kind);
         if (!key || mode === 'none' || P.key === key) return;

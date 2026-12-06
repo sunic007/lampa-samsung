@@ -5652,6 +5652,32 @@ if (process.argv.includes('--tab-swap-only')) {
 if (process.argv.includes('--search-tabs-only')) { for (const w of [1280, 1920]) { try { await streamSearchTabs(w); } catch (e) { fail('«Стрим»: поиск с вкладками ' + w + ': проверка упала: ' + e.message); } } await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1); }
 // --search-back-only — только «поиск → фильм → Назад» и пульт на заглушке ядра
 if (process.argv.includes('--search-back-only')) { for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } } await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1); }
+// --home-images-only — настоящие размеры, запросы при навигации и возврат из фона.
+if (process.argv.includes('--home-images-only')) {
+    const { checkHomeImages } = await import('./home-images.mjs');
+    for (const width of [1920, 1280]) for (const weak of [false, true]) {
+        const page = await newPage(width, width * 9 / 16);
+        const name = 'homeImages_' + width + (weak ? '_lite' : '');
+        try {
+            await page.addInitScript(lite => {
+                localStorage.setItem('bs_home_style', 'stream');
+                localStorage.setItem('bs_smooth', String(lite));
+            }, weak);
+            await page.goto(base + 'index.html');
+            await page.waitForSelector('.activity--active .bs-sh__btn--main.focus', { timeout: 90000 });
+            await page.waitForTimeout(1500);
+            report[name] = await checkHomeImages(page, async () => {
+                if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') });
+            });
+        } catch (e) { fail(name + ': ' + e.message); }
+        finally { await page.context().close(); }
+    }
+    await browser.close(); server.close();
+    report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1));
+    process.exit(report.ok ? 0 : 1);
+}
+
 // --topnav-only — только меню сверху «Стрима» (задача 19)
 if (process.argv.includes('--topnav-only')) {
     for (const w of [1920, 1280]) { try { await streamTopnav(w); } catch (e) { fail('«Стрим» меню сверху ' + w + ': проверка упала: ' + e.message); } }

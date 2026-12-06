@@ -299,6 +299,7 @@ var BSStream = (function () {
         try { if (S.imgFollow) { document.removeEventListener('error', S.imgFollow, true); document.removeEventListener('load', S.imgFollow, true); } } catch (e) {}
         try { if (S.keyDown) { document.removeEventListener('keydown', S.keyDown, true); document.removeEventListener('keyup', S.keyUp, true); } } catch (e) {}
         S.keyDown = S.keyUp = null;
+        artOff();
         S.keyRep = S.okReal = false;
         try { tabGhostDrop(true); } catch (e) {}                 // снимок прежней главной (смена вкладки) — убрать сразу
         bodyClass('bs-keyrep', false);

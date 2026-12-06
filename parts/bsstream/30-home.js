@@ -188,12 +188,14 @@
             im.bsWait = [];
             for (var i = 0; i < w.length; i++) { try { w[i](ok); } catch (e) {} }
         };
-        im.onload = function () { fin(true); };
-        im.onerror = function () { fin(false); };
         c.map[url] = im;
         c.keys.push(url);
-        while (c.keys.length > LOGO_IMGS) { var old = c.keys.shift(), o = c.map[old]; delete c.map[old]; if (o && !o.parentNode) o.src = ''; }
-        im.src = url;
+        while (c.keys.length > LOGO_IMGS) { var old = c.keys.shift(), o = c.map[old]; delete c.map[old]; if (o && !o.parentNode) { artFree(o); o.src = ''; } }
+        artImage(im, function () {
+            im.onload = function () { fin(true); };
+            im.onerror = function () { fin(false); };
+            im.src = url;
+        });
         return im;
     }
     /** Память логотипов — освободить («Стрим» выключили, последняя главная закрыта): загрузки прервать, ждущих забыть. */
@@ -204,6 +206,7 @@
         for (var i = 0; i < c.keys.length; i++) {
             var im = c.map[c.keys[i]];
             if (!im) continue;
+            artFree(im);
             im.onload = im.onerror = null;
             im.bsWait = [];
             if (!im.parentNode) im.src = '';
@@ -260,6 +263,7 @@
     }
 
     function homeModule(comp, kind) {
+        var art = homeArt(comp);
         // афиша с кнопками — у домашней главной и у вкладки сервиса; вкладки сверху — у них же (не в «Новое и популярное»)
         var bill = kind === 'home' || kind === 'svc', obj = comp.object || {}, svc = kind === 'svc' ? svcById(obj.bs_svc) : null;
         var svcKind = svc ? svcKindOf(svc, obj.bs_svc_kind) : '', curTab = svc ? svc.id : 'all';
@@ -591,7 +595,7 @@
         function settle(a) {
             picture(a.img);
             if (logoKnown(a.card) === null) logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
-            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead) logoImg(url); }, true); });   // соседи — только при свободной очереди
+            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead && h.data === a && !document.hidden) logoImg(url); }, true); });
         }
         /** Название: текст — сразу; логотип — поверх текста, когда картинка готова (из памяти — в том же кадре, иначе
          *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
@@ -719,6 +723,7 @@
         }
         function stop() {
             h.dead = true;
+            art.stop();
             clearTimeout(h.feedT);
             clearTimeout(h.timer);
             clearTimeout(h.fadeT);
@@ -743,6 +748,9 @@
 
         return {
             onCreate: function () { S.homes = (S.homes || 0) + 1; try { build(); } catch (e) { plain(e); } },
+            onStart: art.resume,
+            onPause: art.pause,
+            onResize: art.resize,
             onController: function (ctrl) {
                 if (h.dead || !ctrl || !bill) return;
                 var t = ctrl.toggle;
@@ -769,8 +777,8 @@
                     }
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
                     if (item && fn(item, 'use')) item.use({
-                        onActive: function (c, el) { if (h.mode !== 'rows') mode('rows'); show(el, data); },
-                        onInstance: function (c) { try { quietBg(c); } catch (e) {} },
+                        onActive: function (c, el) { art.wake(); if (h.mode !== 'rows') mode('rows'); show(el, data); },
+                        onInstance: function (c) { try { quietBg(c); art.card(c, item); } catch (e) {} },
                         onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} }
                     });
                 } catch (e) { log('ряд', e && e.message); }

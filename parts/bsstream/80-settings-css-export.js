@@ -301,8 +301,9 @@
             '.bs-sh .items-line__body>.scroll{overflow:hidden;margin:-1.6em 0 -1.6em .6em;padding:1.6em 0}',
             /* постер не загрузился — заглушка с названием вместо адреса картинки Lampa */
             '.bs-sh .card__img-broken{display:none}',
+            '.bs-sh .full-episode__img{-webkit-transition:none;transition:none}',
             '.bs-ph{display:none;position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;overflow:hidden;' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
-            '.bs-img-fail .bs-ph{display:block}',
+            '.bs-sh .card__img:not([src])+.bs-ph,.bs-img-fail .bs-ph{display:block}',
             '.bs-img-fail .card__img{visibility:hidden}',
             '.bs-ph svg{position:absolute;left:50%;top:38%;width:2.6em;height:2.6em;margin:-1.3em 0 0 -1.3em;color:#5A6A96}',
             '.bs-ph__t{position:absolute;left:.7em;right:.7em;bottom:2.6em;color:#fff;font-weight:800;font-size:1.05em;line-height:1.2;' + clamp(3) + '}',
@@ -537,7 +538,7 @@
             '.bs-sf-btn svg{width:1.3em;height:1.3em}',
             '.bs-sf-btn span{margin-left:.55em}',
             'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{font-weight:800}',
-            // вид D: в фокусе белая «таблетка», рост 1.1, без рамки (focusFill ниже). Отступ между кнопками 1.5em: выросшая кнопка
+            // Вид D: в фокусе светлая «таблетка» с внутренней кромкой, рост 1.1 (focusFill ниже). Отступ 1.5em: выросшая кнопка
             // не ближе 8 px к соседней и при 1280, и при 1920 (browser-smoke --card-buttons-only). Главная кнопка — первая в ряду:
             // растёт от левого края (не выходит за край текста), поэтому отступ после неё больше — на её рост вправо
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play,body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf .full-start-new__buttons>.button--priority,.bs-sf__chip{' + tr('transform-origin', '0 50%') + '}',

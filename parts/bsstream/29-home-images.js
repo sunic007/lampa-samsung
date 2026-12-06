@@ -1,0 +1,192 @@
+//!part Загрузка картинок на главной «Стрима».
+    // Одна очередь на все главные, в том числе при переходе между вкладками. У отрывка два img.
+    var artPending = [], artRunning = [], artHomes = [], artFrame = false;
+    function artWake() {
+        if (artFrame) return;
+        artFrame = true;
+        frame(function () {
+            artFrame = false;
+            if (!S.on || document.hidden) return;
+            var used = 0, j;
+            artPending.sort(function (a, b) { return a.priority - b.priority; });
+            artRunning.forEach(function (job) { used += job.images.length; });
+            // Ещё два запроса возможны вне очереди: фон ядра у Shots и показ готового кадра как CSS-фона.
+            while (artPending.length && used + artPending[0].images.length <= 2) {
+                j = artPending.shift();
+                used += j.images.length;
+                artRunning.push(j);
+                j.begin();
+            }
+        });
+    }
+    function artRemove(list, j) {
+        var i = list.indexOf(j);
+        if (i >= 0) list.splice(i, 1);
+    }
+    function artDrop(j) {
+        if (!j) return;
+        artRemove(artPending, j);
+        artRemove(artRunning, j);
+        if (j.finish) j.finish();
+        artWake();
+    }
+    function artQueue(images, start, priority, retry) {
+        var j = { images: images, priority: priority };
+        j.begin = function () {
+            var left = images.slice();
+            var ended = function (ev) {
+                // После сетевой ошибки ядро повторяет этот же постер с зеркала или подставляет локальную заглушку.
+                // До её загрузки запрос всё ещё принадлежит карточке.
+                if (retry && ev.type === 'error' && fn(ev.target, 'onerror') &&
+                    !/img_broken\.svg(?:$|[?#])/.test(ev.target.getAttribute('src') || '')) return;
+                artRemove(left, ev.target);
+                if (!left.length) artDrop(j);
+            };
+            j.finish = function () {
+                images.forEach(function (im) {
+                    im.removeEventListener('load', ended);
+                    im.removeEventListener('error', ended);
+                });
+                j.finish = null;
+            };
+            images.forEach(function (im) {
+                im.addEventListener('load', ended);
+                im.addEventListener('error', ended);
+            });
+            try { start(); } catch (e) { artDrop(j); log('картинка', e && e.message); }
+        };
+        artPending.push(j);
+        artWake();
+        return j;
+    }
+    /** Логотип и кадр афиши имеют приоритет перед очередной плиткой. До начала задания decode() не вызывается. */
+    function artImage(im, start, reset) {
+        if (!fn(im, 'addEventListener') || !S.on) return start();
+        artDrop(im.bsArtJob);
+        im.bsArtJob = artQueue([im], start, -1);
+        im.bsArtJob.suspend = function () {
+            im.onload = im.onerror = null;
+            if (reset) reset();
+            im.removeAttribute('src');
+        };
+    }
+    function artFree(im) {
+        if (im && im.bsArtJob) { artDrop(im.bsArtJob); im.bsArtJob = null; }
+    }
+    function artOff() {
+        artHomes.slice().forEach(function (screen) { screen.stop(); });
+        artPending.concat(artRunning).forEach(function (j) { artDrop(j); if (j.suspend) j.suspend(); });
+    }
+    /** Ширина кадра в фокусе (масштаб D). У слабого ТВ выбираем меньшую копию; постеры и сторонние адреса сохраняем. */
+    function artPath(path, width, weak) {
+        if (!/\/t\/p\/w780\//.test(path)) return path;
+        var need = width * 1.1;
+        var size = weak || need <= 300 ? 300 : need <= 500 ? 500 : 780;
+        return path.replace('/t/p/w780/', '/t/p/w' + size + '/');
+    }
+    function homeArt(comp) {
+        var previous = [], paused = false, dead = false, scheduled = false, weak = lite(), wideWidth = 0, viewport = 0;
+        var maker = Lampa.Maker, poster = maker && fn(maker, 'map') && (maker.map('Card') || {}).Card;
+        var episode = maker && fn(maker, 'map') && (maker.map('Episode') || {}).Card;
+        // Работу назначает событие visible самого ядра. При быстром ходе остаются текущий ряд и два соседа.
+        function clear(card) {
+            if (!card.job) return;
+            artDrop(card.job);
+            card.job = null;
+            clearTimeout(card.item.img_timer);
+            clearTimeout(card.item.img_timer_next);
+            card.images.forEach(function (im) { im.removeAttribute('src'); });
+        }
+        function sync() {
+            scheduled = false;
+            var rows = comp.items || [], i = comp.active || 0, near = dead || paused || document.hidden ? [] : rows.slice(Math.max(0, i - 1), i + 2);
+            previous.forEach(function (row) { if (near.indexOf(row) < 0) (row.bsArt || []).forEach(clear); });
+            previous = near;
+            near.forEach(function (row) {
+                var ahead = rows[i] === row ? 0 : rows[i + 1] === row ? 10 : 20;
+                (row.bsArt || []).forEach(function (card) {
+                    var at = row.items.indexOf(card.item);
+                    var distance = Math.abs(at - (row.active || 0));
+                    if (!card.visible || at < 0 || distance > 7) return clear(card);
+                    var priority = ahead + distance;
+                    if (card.job) card.job.priority = priority; else card.job = artQueue(card.images, card.load, priority, true);
+                });
+            });
+        }
+        function wake() {
+            if (!scheduled && !dead) { scheduled = true; frame(sync); }
+        }
+        function card(item, row) {
+            // Карточки плагинов со своим onlyVisible оставляем им. Обычный постер и обе картинки Shots
+            // запускает родной onVisible, включая его повторы, запасные адреса и отметку загрузки.
+            var cs = item.components, loader, rec;
+            if (!isArr(cs) || !fn(item, 'use')) return;
+            for (var i = 0; i < cs.length; i++) {
+                if (fn(cs[i], 'onlyVisible')) return;
+                if (cs[i] === poster || cs[i] === episode) loader = cs[i];
+            }
+            if (!loader) return;
+            // Shots посылает visible во время create, до добавления в ряд. Ставим перехват сразу
+            // после создания img ядром, до обработчиков плагина. Действие очереди начнётся в кадре.
+            item.use({
+                onCreate: function () {
+                    var imgs, original = item.getPosterPath;
+                    if (item.img && fn(item, 'getPosterPath')) imgs = [item.img];
+                    else if (item.img_episode && item.img_poster) imgs = [item.img_episode, item.img_poster];
+                    if (!imgs || !fn(imgs[0], 'addEventListener')) return;
+                    imgs.forEach(function (im) {
+                        if (/(?:^|\/)img_load\.svg$/.test(im.getAttribute('src') || '')) im.removeAttribute('src');
+                    });
+                    if (fn(item, 'getPosterPath') && item.params && item.params.style && item.params.style.name === 'wide') {
+                        item.getPosterPath = function () {
+                            var path = original.apply(this, arguments);
+                            if (dead || !S.on) return path;
+                            if (weak) return artPath(path, 0, true);
+                            // Все штатные широкие карточки этого экрана имеют ширину 14,2 em.
+                            // При переходе в следующий ряд не нужна новая синхронная раскладка.
+                            if (!wideWidth || viewport !== window.innerWidth) {
+                                viewport = window.innerWidth;
+                                wideWidth = item.img.offsetWidth;
+                            }
+                            return artPath(path, wideWidth || viewport / 6, false);
+                        };
+                    }
+                    rec = { item: item, images: imgs, job: null, visible: false, load: function () { loader.onVisible.call(item); } };
+                    (row.bsArt || (row.bsArt = [])).push(rec);
+                },
+                onlyVisible: function () {
+                    // После смены вида ядро может ещё держать этот экземпляр в истории.
+                    cs.forEach(function (c) { if (c !== loader && fn(c, 'onVisible')) c.onVisible.call(item); });
+                    if (!rec || dead || !S.on) return loader.onVisible.call(item);
+                    rec.visible = true;
+                    wake();
+                },
+                onDestroy: function () { if (rec) { clear(rec); artRemove(row.bsArt, rec); } }
+            }, cs.indexOf(loader) + 1);
+        }
+        function visibility() {
+            if (!document.hidden) { wake(); artWake(); return; }
+            sync();
+            // Афиша, логотип и предзагрузка вкладки могут быть ещё вне DOM.
+            artRunning.slice().forEach(function (j) {
+                if (!j.suspend) return;
+                artDrop(j);
+                j.suspend();
+                artPending.unshift(j);
+            });
+        }
+        if (fn(document, 'addEventListener')) document.addEventListener('visibilitychange', visibility);
+        var screen = {
+            card: card, wake: wake,
+            resize: function () { wideWidth = 0; wake(); },
+            resume: function () { paused = false; wideWidth = 0; wake(); },
+            pause: function () { paused = true; sync(); },
+            stop: function () {
+                dead = true; sync();
+                artRemove(artHomes, screen);
+                if (fn(document, 'removeEventListener')) document.removeEventListener('visibilitychange', visibility);
+            }
+        };
+        artHomes.push(screen);
+        return screen;
+    }
