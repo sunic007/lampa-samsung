@@ -9809,6 +9809,10 @@ async function serviceTests() {
     sc.S.start();
     t('ревью 2.4.17 #1: схема пришла до показа экрана — при показе (start / toggle) она посередине по высоте',
         top0 === '0px' && track0.style.top === '150px');
+    const fullSize = sc.html.style.fontSize;
+    map0.offsetHeight = 250;
+    sc.S.start();
+    t('хронология: если ветви занимают всю карту, шрифт сохраняет размер', sc.html.style.fontSize === fullSize);
     // D: в шапке Lampa уже «Хронология» — над названием только «как связаны фильмы»; слово — только в «Стриме» (без шапки)
     const kw0 = sc.q('bs-chr__kw')[0];
     t('QA 2.4.17 D: «Хронология ·» над названием — отдельным словом, видно только в «Стриме»',
@@ -9829,16 +9833,17 @@ async function serviceTests() {
     t('QA 2.4.17 A: ✓ и полоска — поверх кадра (z-index), заглушка под загруженным кадром скрыта, притушен только кадр',
         /'\.bs-chr__check\{position:absolute;z-index:1/.test(SRC_CHR) && /'\.bs-chr__bar\{position:absolute;z-index:1/.test(SRC_CHR) &&
         /'\.bs-chr__thumb--pic \.bs-chr__ph\{display:none\}'/.test(SRC_CHR) && /'\.bs-chr__node--done \.bs-chr__img--on\{opacity:\.65\}'/.test(SRC_CHR));
-    // B: кадры у всех видимых колонок (на 1920 их ~7), а не только ±4 от фокуса
+    // Пять видимых колонок и один сосед с каждой стороны, в том числе после дальнего перехода.
     const BIG = { n: 'Большая', m: [], o: 0, x: {} };
     for (let i = 1; i <= 25; i++) { BIG.m.push(100 + i); BIG.x[100 + i] = ['Фильм ' + i, (1990 + i) + '-01-01', '/b' + i + '.jpg', '', 'm', 100 + i]; }
     c = mkChrono({ net: dataNet(null, null, { 'index.json': { v: 2, b: 'B1', t: '', s: 4, g: { 101: BIG.m } }, 'f1.json': { b: 'B1', f: { 101: BIG } } }) });
     sc = scr(c, { id: 101, title: 'Фильм 1', source: 'tmdb' });
-    sc.q('bs-chr__map')[0].offsetWidth = 1800;
+    sc.q('bs-chr__map')[0].offsetWidth = 1312; // 82em карты, как в браузере: у стенда 1em = 16px
     c$(sc.q('bs-chr__node')[0]).trigger('hover:focus');
-    const withImg = sc.q('bs-chr__node').filter(e => e.children[0].children.some(k => ccls(k).indexOf('bs-chr__img') >= 0)).map(e => +e.getAttribute('data-id') - 101);
-    t('QA 2.4.17 B: кадры у всех видимых колонок (1800 px — 10 колонок по 16 px·11.8) и ещё двух, дальних — нет',
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].every(i => withImg.indexOf(i) >= 0) && withImg.indexOf(20) < 0 && Math.max.apply(null, withImg) <= 12);
+    const withImg = () => sc.q('bs-chr__node').filter(e => e.children[0].children.some(k => ccls(k).indexOf('bs-chr__img') >= 0)).map(e => +e.getAttribute('data-id') - 101).join();
+    t('классическая схема: кадры пяти частей и соседа впереди', withImg() === '0,1,2,3,4,5');
+    c$(sc.q('bs-chr__node')[24]).trigger('hover:focus');
+    t('классическая схема: у последней части кадры пяти последних частей и соседа слева', withImg() === '19,20,21,22,23,24');
     // сборщик индекса (tools/chrono_build.py): 7-е поле и один фильм — в одной франшизе (self-test, если есть python)
     {
         const cp = require('child_process');
@@ -9859,7 +9864,7 @@ async function serviceTests() {
     t('хронология: вид «Стрима» — фон ночь, без чёрного, текст ≥ 1.3em, фокус — светлая рамка у узлов и белая заливка у переключателя',
         /'\.bs-chr\.bs-chr--s\{background:' \+ NIGHT/.test(SCC) && /NIGHT = '#0B1326'/.test(SCC) && !/#000\b|rgba\(0,0,0/.test(SCC) &&
         (SCC.match(/font-size:[\d.]+em/g) || []).every(x => parseFloat(x.slice(10)) >= 1.3) && /\.bs-chr__node\.focus:after\{opacity:1\}/.test(SCC) &&
-        /\.bs-chr__mode\.focus:before\{opacity:1\}/.test(SCC) && /s: \{ min: 1,/.test(SRCC));
+        /\.bs-chr__mode\.focus:before\{opacity:1\}/.test(SCC));
 }
 /* ---- loader.js / update.js: «Хронология» зарегистрирована ---- */
 {

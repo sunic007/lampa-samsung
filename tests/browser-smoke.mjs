@@ -3942,7 +3942,12 @@ async function chronoCheck(style, width) {
                 .filter(e => e.offsetParent).map(e => parseFloat(getComputedStyle(e).fontSize))),
             minName: Math.min.apply(null, [...a.querySelectorAll('.bs-chr__name')].map(e => parseFloat(getComputedStyle(e).fontSize))),
             head: getComputedStyle(document.querySelector('.head')).display };
-        const head = R(a.querySelector('.bs-chr__head')), leg = R(a.querySelector('.bs-chr__legend'));
+        const head = R(a.querySelector('.bs-chr__head')), leg = R(a.querySelector('.bs-chr__legend')), map = R(a.querySelector('.bs-chr__map'));
+        o.fullColumns = nodes.filter(e => !e.classList.contains('bs-chr__node--br') && R(e).left >= map.left && R(e).right <= map.right).length;
+        o.legendTop = leg.top;
+        o.bottomMargin = innerHeight - leg.bottom;
+        const info = a.querySelector('.bs-chr__info');
+        o.fullTitleFits = info.scrollHeight <= info.clientHeight + 1 && info.scrollWidth <= info.clientWidth + 1;
         nodes.forEach((e, i) => {
             const r = R(e);
             if (r.top < 0 || r.bottom > innerHeight) o.outV.push(e.getAttribute('data-id'));
@@ -4005,8 +4010,8 @@ async function chronoCheck(style, width) {
         if (g.headHit || g.legHit) fail(name + ': узлы под шапкой (' + g.headHit + ') или легендой (' + g.legHit + ')');
         if (!o.vis) fail(name + ': «Вы здесь» не виден целиком');
         const k = height / 1080;
-        if (g.minText < 19.5 * k) fail(name + ': мелкий текст ' + g.minText.toFixed(1) + ' px (нужно ≥ ' + (20 * k).toFixed(1) + ')');
-        if (g.minName < 23.5 * k) fail(name + ': названия фильмов ' + g.minName.toFixed(1) + ' px (нужно ≥ ' + (24 * k).toFixed(1) + ')');
+        if (g.minText < 28.5 * k || g.minName < 28.5 * k) fail(name + ': мелкий текст на схеме ' + g.minText.toFixed(1) + ' / ' + g.minName.toFixed(1) + ' px');
+        if (style !== 'stream' && (g.fullColumns !== 5 || g.bottomMargin < height * .05 - 1 || !g.fullTitleFits)) fail(name + ': не поместились пять фильмов, полное название или легенда: ' + JSON.stringify(g));
         if (style === 'stream' && g.head !== 'none') fail(name + ': в «Стриме» на экране «Хронологии» видна шапка Lampa');
         // вид «Стрима» — только в «Стриме»; «Как в Лампе» — прежний (без класса bs-chr--s)
         const sty = async where => {
