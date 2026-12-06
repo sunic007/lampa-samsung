@@ -423,7 +423,7 @@ var BSContinue = (function () {
         } catch (e) { return false; }
     }
     function lampacScreen(o) {
-        if (!o || !o.component) return false;
+        if (!o || !o.component || o.component === 'bs_turkru') return false;
         if (o.component === 'lampacskaz') return true;
         var list = window.BSSources && window.BSSources.list || [];
         for (var i = 0; i < list.length; i++) if ((list[i].comp || []).indexOf(o.component) >= 0) return true;

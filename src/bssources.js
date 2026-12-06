@@ -117,6 +117,10 @@ var BSSources = (function () {
         // случай, когда akter-black пропадёт; включается в настройках вместо него (only: 'lampac' — работает один из трёх).
         { id: 'lampac_mitsu', key: 'bs_src_lampac_mitsu', name: 'Lampac (mitsu)', url: 'https://beta.mitsu.tv/api/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
           note: 'Без входа · много балансеров · сервер частный', match: lampacBtn('lampac_mitsu'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: LAMPAC_BAL, skip: LAMPAC_SKIP },
+        // Модуль приложения: дополнительный источник только у сериалов из его таблицы, после основных бесплатных.
+        { id: 'turkru', key: 'bs_src_turkru', name: 'Турецкие сериалы', own: true, comp: ['bs_turkru'], on: true,
+          note: 'Турецкие сериалы в русской озвучке · без входа', match: hasCls('view--bs_turkru'), ready: '.bs-turkru__row.selector', item: '.bs-turkru__ep.selector',
+          avail: function () { return !!(window.BSTurkRu && window.BSTurkRu.allowed()); } },
         // arkmv («Онлайн Stream», http://arkmv.ru/vod) убран в 2.3.78: адрес плагина отвечает 404, каталоги пишут «не работает»
     ];
     var SKAZ_COMP = ['lampacskaz'];
@@ -125,7 +129,7 @@ var BSSources = (function () {
     /** «Только один из них»: имя группы (group) или набора (only), иначе ''. */
     function excl(s) { return s.group || s.only || ''; }
     // бесплатные Z01 и Online Mod включены по умолчанию — «Смотреть» ищет фильм во всех источниках по очереди
-    function enabled(s) { return on(s.key, !!s.on); }
+    function enabled(s) { return on(s.key, !!s.on) && (!s.avail || s.avail()); }
 
     /** Чья это кнопка на карточке: id плагина из списка, 'skaz' или ''. */
     function owner(btn) {
@@ -192,14 +196,14 @@ var BSSources = (function () {
     }
     /** Первый включённый бесплатный источник с доступом — по порядку LIST (Z01, Online Mod, Lordfilm, Showy…) или ''. */
     function firstFree() {
-        for (var i = 0; i < LIST.length; i++) if (enabled(LIST[i]) && !denied(LIST[i].id)) return LIST[i].id;
+        for (var i = 0; i < LIST.length; i++) if (!LIST[i].own && enabled(LIST[i]) && !denied(LIST[i].id)) return LIST[i].id;
         return '';
     }
     /** Главный источник: выбранный человеком (bs_src_main), если он включён и доступен; не выбирал — Skaz у пользователя
      *  Skaz, иначе первый бесплатный. Нет доступа — Skaz (у пользователя Skaz), потом первый доступный бесплатный. */
     function mainId() {
         var sk = skazUser(), id = lsGet('bs_src_main') || (sk ? 'skaz' : firstFree() || 'skaz'), s = byId(id);
-        if (id !== 'skaz' && !(s && enabled(s))) id = sk ? 'skaz' : firstFree() || 'skaz';
+        if (id !== 'skaz' && !(s && enabled(s) && !s.own)) id = sk ? 'skaz' : firstFree() || 'skaz';
         if (!denied(id)) return id;
         if (id !== 'skaz' && sk && !denied('skaz')) return 'skaz';   // подписка Skaz есть — он раньше бесплатных
         return firstFree() || id;
@@ -266,6 +270,7 @@ var BSSources = (function () {
             seen[key] = 1;
             var s = byId(key), btn = null;
             for (var k in have) if (have.hasOwnProperty(k) && sameSource(k, key)) btn = have[k];
+            if (s && s.own && !btn) return;                       // свой источник — только у сериалов из его таблицы
             out.push({ key: key, name: key.indexOf('x:') === 0 ? key.slice(2) : nameOf(key), on: key === 'skaz' || key.indexOf('x:') === 0 || !!(s && enabled(s)),
                 loaded: !!btn, denied: denied(key), skazLogin: key === 'skaz' && !skazUser() });
         };
@@ -444,6 +449,7 @@ var BSSources = (function () {
     function knownHost(u) {
         var h = hostOf(u), i, k;
         for (i = 0; h && i < LIST.length; i++) {
+            if (LIST[i].own) continue;
             var all = [LIST[i].url].concat(LIST[i].alt || []);
             for (k = 0; k < all.length; k++) { var x = hostOf(all[k]); if (h === x || h.slice(-x.length - 1) === '.' + x) return LIST[i]; }
         }
@@ -468,6 +474,7 @@ var BSSources = (function () {
     }
     /** Подключить плагин s (один раз); cb() — когда загружен или все адреса не открылись. */
     function load(s, cb) {
+        if (s.own) { if (cb) cb(); return; }                      // свой источник — модуль приложения, грузить нечего
         var urls = urlsFor(s), end = function () { if (cb) cb(); }, i;
         var st = done[s.id];
         if (st === 'busy' || st === 'ok') return end();
@@ -517,7 +524,7 @@ var BSSources = (function () {
     function addSettings() {
         if (!Lampa.SettingsApi) return;
         var api = Lampa.SettingsApi, C = 'bs_update', names = { skaz: 'Skaz' }, i;
-        for (i = 0; i < LIST.length; i++) names[LIST[i].id] = LIST[i].name;
+        for (i = 0; i < LIST.length; i++) if (!LIST[i].own) names[LIST[i].id] = LIST[i].name;
         api.addParam({
             // по умолчанию показываем тот, что работает сейчас (без входа в Skaz — бесплатный), а не всегда «Skaz»
             component: C, param: { name: 'bs_src_main', type: 'select', values: names, 'default': mainId() },
@@ -525,12 +532,14 @@ var BSSources = (function () {
             onChange: function (v) { lsSet('bs_src_main', String(v || 'skaz')); lsSet('bs_src_main_by', 'user'); clearDenied(String(v || 'skaz')); }
         });
         LIST.forEach(function (s) {
+            if (s.avail && !s.avail()) return;                    // не для этого устройства — и настройки нет (правило 17)
             api.addParam({
                 component: C, param: { name: s.key, type: 'trigger', 'default': !!s.on },
                 field: { name: 'Источник ' + s.name, description: s.note },   // «выключится после перезапуска» — в уведомлении при выключении
                 onChange: function (v) {
                     var want = v === true || v === 'true';
                     lsSet(s.key, String(want));
+                    if (s.own) return;                            // свой источник выключается сразу
                     if (!want) return noty(s.name + ' отключится после перезапуска Lampa');
                     if (excl(s)) LIST.forEach(function (o) {                 // один плагин из группы — второй выключаем
                         if (o !== s && excl(o) === excl(s) && enabled(o)) {

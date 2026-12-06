@@ -34,6 +34,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 
 // BS_SRC — другая папка src (замер «до» на копии прежних файлов)
@@ -44,7 +45,7 @@ const OURS = /\/(bs\w*|playerguard|skazauto|loader|update|polyfills)\.js/;
 const SKAZ_API = ['setDefaultQuality', 'find', 'getFileUrl', 'nextSource', 'switchSource', 'getChoice', 'saveChoice', 'requestParams',
     'seasonMemory', 'seasonIndexByMemory', 'uiSwitch', 'uiDraw', 'uiSourceMenu', 'sourceState', 'sourceOrder', 'doesNotAnswer', 'destroy'];
 const MODULES = ['BSUpdate', 'BSSkaz', 'BSGuard', 'BSFeatures', 'BSPlayer', 'BSRch', 'BSProbe', 'BSFix', 'BSSources', 'BSMenu',
-    'BSContinue', 'BSStream', 'BSStyle', 'BSChrono', 'BSTurk', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
+    'BSContinue', 'BSStream', 'BSStyle', 'BSChrono', 'BSTurk', 'BSTurkRu', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
 // запасные адреса постеров — из самого bsfeatures.js (IMG_ALT), чтобы проверка не расходилась с кодом
 const IMG_ALT_HOSTS = (() => {
     const m = /var IMG_ALT = \[([\s\S]*?)\],/.exec(fs.readFileSync(path.join(ROOT, 'bsfeatures.js'), 'utf8'));
@@ -1721,6 +1722,205 @@ async function turkSrc() {
 if (process.argv.includes('--turk-src-only')) {
     try { await turkSrc(); } catch (e) { fail('не та серия: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
+// Свой источник «Турецкие сериалы» (src/bsturkru.js): на приложении ТВ (заглушка tizen/webapis) у сериала из таблицы есть
+// кнопка источника; «Смотреть» на 2 сезоне 12 серии включает 27-ю серию плеера (счёт подряд) с номером по TMDB; серию,
+// которой у плеера нет (2 сезон 13), не включает — ни её, ни чужую; первый адрес плеера молчит — список со второго;
+// экран списка: шрифт, фокус, пульт, «Назад». В обычном браузере источника нет (ни кнопки, ни в порядке поиска).
+// Сеть подменена: таблица, страница плеера (настоящая, tests/fixtures/turkru-1610.html), ссылка, карточка TMDB. --turkru-only
+const TURKRU_TV_STUB = () => {
+    const nop = () => {};
+    window.tizen = {
+        tvinputdevice: { registerKey: nop, unregisterKey: nop, registerKeyBatch: nop, getSupportedKeys: () => [], getKey: () => null },
+        application: { getCurrentApplication: () => ({ exit: nop, hide: nop, appInfo: { id: '0SG81L944p.Lampa', packageId: '0SG81L944p', version: '2.4.30' }, getRequestedAppControl: () => null }), launchAppControl: (a, b, ok, err) => { if (err) setTimeout(() => err({ name: 'NotFoundError' }), 0); }, getAppsInfo: ok => ok && ok([]), getAppInfo: () => ({ version: '2.4.30' }) },
+        ApplicationControl: function () {}, ApplicationControlData: function () {},
+        systeminfo: { getCapability: () => '6.5', getPropertyValue: (n, ok, err) => { if (err) setTimeout(() => err({}), 0); }, addPropertyValueChangeListener: () => 0 },
+        tvaudiocontrol: { getVolume: () => 10, setVolume: nop, isMute: () => false, setMute: nop, setVolumeChangeListener: nop, unsetVolumeChangeListener: nop, playSound: nop },
+        time: { getCurrentDateTime: () => new Date() },
+    };
+    const av = name => () => (name === 'getState' ? 'NONE' : name === 'getTotalTrackInfo' ? [] : 0);
+    const avplay = {}; ['open', 'close', 'prepare', 'prepareAsync', 'play', 'pause', 'stop', 'seekTo', 'jumpForward', 'jumpBackward', 'getState', 'getDuration', 'getCurrentTime', 'setDisplayRect', 'setDisplayMethod', 'setListener', 'setStreamingProperty', 'getTotalTrackInfo', 'getCurrentStreamInfo', 'setSelectTrack', 'setSilentSubtitle', 'setSpeed', 'suspend', 'restore', 'restoreAsync', 'setTimeoutForBuffering', 'setBufferingParam', 'getAVPlay'].forEach(k => { avplay[k] = av(k); });
+    window.webapis = { avplay, network: { getIp: () => '192.168.1.50', isConnectedToGateway: () => true, getActiveConnectionType: () => 1, getMac: () => '', addNetworkStateChangeListener: () => 0 }, productinfo: { getRealModel: () => 'EMU65', getModel: () => 'EMU65', getFirmware: () => 'T-EMU', getDuid: () => 'EMU', getVersion: () => '1' }, appcommon: { setScreenSaver: nop, AppCommonScreenSaverState: { SCREEN_SAVER_OFF: 0, SCREEN_SAVER_ON: 1 } }, tvinfo: { getVersion: () => '1' } };
+};
+const TURKRU_ID = 9900001;
+// --from-2.4.30: два запуска в одном профиле Chromium. Пакет из настоящего тега, будущий CDN — из рабочей копии.
+async function stageTurkruUpdate(ctx, page) {
+    const old = file => execFileSync('git', ['show', 'v2.4.30:src/' + file], { cwd: ROOT, maxBuffer: 8 * 1024 * 1024 });
+    const local = js => js.match(/var LOCAL = \[([^\]]*)\]/)[1].match(/'[^']+'/g).map(s => s.slice(1, -1));
+    const oldUpdate = old('update.js'), before = local(oldUpdate.toString()), files = local(fs.readFileSync(path.join(ROOT, 'update.js'), 'utf8'));
+    if (files.filter(f => f !== 'bsturkru.js').join() !== before.join() || files.filter(f => f === 'bsturkru.js').length !== 1 || files.at(-1) !== 'loader.js') throw Error('изменился состав или порядок модулей 2.4.30');
+    const version = '9.9.99', prefix = 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@v' + version + '/src/';
+    const headers = { 'Access-Control-Allow-Origin': '*' }, heads = new Set();
+    await ctx.route(base + 'update.js', r => r.fulfill({ contentType: TYPES['.js'], body: oldUpdate }));
+    for (const f of before) await ctx.route(base + f, r => r.fulfill({ contentType: TYPES['.js'], body: old(f) }));
+    await ctx.route('https://raw.githubusercontent.com/sunic007/lampa-samsung/main/version.json*', r => r.fulfill({ headers, json: { version, files } }));
+    await ctx.route(prefix + '*', r => {
+        const f = r.request().url().slice(prefix.length);
+        if (!files.includes(f) && f !== 'bs.css') return r.abort();
+        if (r.request().method() === 'HEAD') heads.add(f);
+        return r.fulfill({ headers, contentType: TYPES[path.extname(f)], path: path.join(ROOT, f) });
+    });
+    await page.goto(base + 'index.html');
+    const staged = await page.evaluate(() => new Promise(resolve => BSUpdate.check(v => resolve(v))));
+    if (staged !== version || heads.size !== files.length + 1) throw Error('пакет 2.4.30 не проверил все модули и CSS');
+    return { prefix, files, version, heads: heads.size };
+}
+function turkruCard(path) {
+    const season = /\/season\/(\d+)/.exec(path);
+    if (season) { const n = +season[1], cnt = n === 1 ? 15 : 12; return { id: 100 + n, season_number: n, name: 'Сезон ' + n, episodes: Array.from({ length: cnt }, (x, i) => ({ id: n * 1000 + i, season_number: n, episode_number: i + 1, name: 'Серия ' + (i + 1), air_date: '2026-0' + n + '-01', runtime: 122, still_path: null })) }; }
+    if (/\/tv\/\d+\/[a-z_]+/.test(path)) return { id: TURKRU_ID, results: [], cast: [], crew: [], backdrops: [], posters: [], logos: [] };
+    return { id: TURKRU_ID, name: 'Проверочный турецкий сериал', original_name: 'Deneme Dizisi', original_language: 'tr', origin_country: ['TR'], first_air_date: '2026-01-10', last_air_date: '2026-12-03', status: 'Returning Series', in_production: true,
+        number_of_seasons: 2, number_of_episodes: 54, episode_run_time: [122], overview: 'Проверка своего источника.', genres: [{ id: 18, name: 'драма' }], vote_average: 7, vote_count: 10, poster_path: null, backdrop_path: null,
+        seasons: [{ id: 101, season_number: 1, episode_count: 15, name: 'Сезон 1', air_date: '2026-01-10' }, { id: 102, season_number: 2, episode_count: 39, name: 'Сезон 2', air_date: '2026-09-10' }],
+        last_episode_to_air: { season_number: 2, episode_number: 12, air_date: '2026-12-03', runtime: 122 }, next_episode_to_air: null, networks: [], production_companies: [], production_countries: [{ iso_3166_1: 'TR', name: 'Турция' }], created_by: [], languages: ['tr'],
+        external_ids: {}, content_ratings: { results: [] }, keywords: { results: [] }, alternative_titles: { results: [] }, videos: { results: [] }, credits: { cast: [], crew: [] }, recommendations: { results: [] }, similar: { results: [] } };
+}
+async function turkruSrc(width, opt) {
+    opt = opt || {};
+    const height = width === 1920 ? 1080 : 720, name = 'свой источник «Турецкие сериалы» ' + (opt.browser ? '(обычный браузер) ' : '') + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['turkru_' + (opt.browser ? 'browser_' : '') + width] = { steps: [] }, cors = { 'Access-Control-Allow-Origin': '*' }, hits = [];
+    const FIX = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'turkru-1610.html'), 'utf8');
+    try {
+        if (!opt.browser) await page.addInitScript(TURKRU_TV_STUB);
+        await page.addInitScript(({ tv, upgrade }) => { try {
+            const ls = { bs_gh_update: upgrade ? 'true' : 'false', bs_look_asked: '1', bs_beta: 'true', bs_home_style: 'stream', bs_src_z01: 'false', bs_src_online_mod: 'false', bs_src_showy: 'false', bs_src_lordfilm: 'false', bs_src_lampac_akter: 'false', bs_turkru_voice: '{"1610":"orig"}' };
+            if (tv) Object.assign(ls, { player: 'inner', player_iptv: 'inner', bs_player_default: '1', bs_player_auto: 'false', player_hls_method: 'hlsjs' });
+            for (const k in ls) localStorage.setItem(k, ls[k]);
+        } catch (e) {} }, { tv: !opt.browser, upgrade: opt.upgrade });
+        await bctx.route(/turkru-data\/map\.json/, r => { hits.push('map'); return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ v: 1, b: 'test', h: ['militorys.net', 'tuser.online', 'faversary.top'], m: { [TURKRU_ID]: 1610 } }) }); });
+        await bctx.route(new RegExp('/tv/' + TURKRU_ID + '(/|\\?|$)'), r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(turkruCard(new URL(r.request().url()).pathname)) }));
+        // первый адрес плеера молчит (opt.firstDead) — страница со второго; ссылку отдаёт тот, с кого пришла страница
+        await bctx.route(/^https:\/\/(militorys\.net|tuser\.online|faversary\.top)\//, r => {
+            const u = new URL(r.request().url());
+            hits.push(u.host + u.pathname + u.search);
+            if (opt.firstDead && u.host === 'militorys.net') return r.abort('connectionrefused');
+            if (u.pathname === '/tag/1610') return r.fulfill({ status: 200, contentType: 'text/html; charset=UTF-8', headers: cors, body: FIX.replaceAll('AlisaDirilis', 'Студия &amp; {tag}') });
+            if (u.pathname === '/player/responce.php') return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ src: 'https://s1.militorys.net/hls/stream/test_' + u.searchParams.get('video_id') + '/hls/index.m3u8', reserve: 'https://d1.kozamoza.org' }) });
+            return r.fulfill({ status: 404, headers: cors, body: '' });
+        });
+        const staged = opt.upgrade ? await stageTurkruUpdate(bctx, page) : null;
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!window.BSTurkRu && !!window.BSSources, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': главная не загрузилась за 90 с');
+        if (staged) {
+            const boot = await page.evaluate(({ prefix, globals }) => ({
+                version: window.BS_REMOTE_VERSION,
+                files: [...document.scripts].filter(s => s.src.startsWith(prefix)).map(s => s.src.slice(prefix.length)),
+                missing: globals.filter(k => !window[k])
+            }), { prefix: staged.prefix, globals: MODULES.concat(['BSDevice', 'BSTv', 'BSLook']) });
+            rep.steps.push({ upgrade: { version: boot.version, heads: staged.heads, scripts: boot.files.length, missing: boot.missing } });
+            if (boot.version !== staged.version || boot.files.join() !== staged.files.join() || boot.missing.length) return fail(name + ': после обновления с 2.4.30 загрузился неполный набор модулей');
+        }
+        await page.waitForTimeout(1500);
+        await page.evaluate(() => {
+            window.__tr = { play: [], noty: [] };
+            Lampa.Player.play = function (d) { window.__tr.play.push({ url: String(d && d.url || ''), rsv: String(d && d.url_reserve || ''), s: d && d.season, e: d && d.episode, title: d && d.title, tl: !!(d && d.timeline && d.timeline.hash) }); };   // проверяем вызов плеера
+            Lampa.Player.playlist = function () {};
+            const N = Lampa.Noty.show; Lampa.Noty.show = function (x) { window.__tr.noty.push(String(x)); return N.apply(this, arguments); };
+        });
+        const openCard = async () => {
+            await page.evaluate(id => Lampa.Activity.push({ url: '', component: 'full', id, method: 'tv', card: { id, source: 'tmdb' }, source: 'tmdb' }), TURKRU_ID);
+            return page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf-play'), null, { timeout: 20000 }).then(() => true, () => false);
+        };
+        if (!await openCard()) return fail(name + ': карточка проверочного сериала не открылась');
+        await page.waitForTimeout(2500);
+        const st = await page.evaluate(() => ({ btn: document.querySelectorAll('.activity--active .buttons--container .view--bs_turkru').length, order: BSSources.order(), allowed: BSTurkRu.allowed() }));
+        rep.steps.push({ card: st });
+        if (opt.browser) {
+            if (st.allowed || st.btn || st.order.indexOf('turkru') >= 0) fail(name + ': в обычном браузере источник есть (кнопок ' + st.btn + ', в порядке поиска: ' + st.order.join() + ') — видео там не включится');
+            if (hits.length) fail(name + ': в обычном браузере были запросы к карте или плееру');
+            return;
+        }
+        if (!st.allowed || st.btn !== 1) return fail(name + ': на ТВ у сериала из таблицы нет кнопки источника (кнопок ' + st.btn + ', устройство подходит: ' + st.allowed + ')');
+        if (st.order.indexOf('turkru') < 0) fail(name + ': источника нет в порядке поиска «Смотреть» (' + st.order.join() + ')');
+        const go = (s, e) => page.evaluate(([s, e]) => { window.__tr.play = []; window.__tr.noty = []; const a = Lampa.Activity.active(), m = a.card || a.movie; BSStream._seriesGo($(a.activity.render()), m, s, e, 'turkru'); }, [s, e]);
+        const wait = async (ms, done) => { const end = Date.now() + ms; let v = null; while (Date.now() < end) { v = await page.evaluate(() => ({ play: window.__tr.play, noty: window.__tr.noty, veil: !!document.querySelector('.bs-veil'), comp: Lampa.Activity.active().component })); if (done(v)) break; await page.waitForTimeout(200); } return v; };
+        // 1. серия есть: 2 сезон 12 серия = 27-я у плеера (15 серий первого сезона + 12)
+        const t0 = Date.now();
+        await go(2, 12);
+        let v = await wait(30000, x => x.play.length > 0);
+        rep.steps.push({ s2e12: v, ms: Date.now() - t0, hits: hits.slice() });
+        const p = v.play[0];
+        if (!p) fail(name + ': 2 сезон 12 серия не включилась (' + v.noty.slice(-3).join(' / ') + '; экран ' + v.comp + ')');
+        else {
+            if (!/test_300756\//.test(p.url)) fail(name + ': 2 сезон 12 серия — включилось не 27-е видео плеера (300756), а ' + p.url);
+            if (p.s !== 2 || p.e !== 12 || !p.tl) fail(name + ': плееру ушёл не счёт TMDB (сезон ' + p.s + ', серия ' + p.e + ', отметка просмотра: ' + p.tl + ')');
+            if (!/2 сезон, серия 12/.test(p.title || '')) fail(name + ': в названии не «2 сезон, серия 12» (' + p.title + ')');
+            if (p.rsv !== p.url.replace('s1.militorys.net', 'd1.kozamoza.org')) fail(name + ': нет запасного адреса потока (' + p.rsv + ')');
+        }
+        if (opt.firstDead && !hits.some(h => /^tuser\.online\/tag\/1610/.test(h))) fail(name + ': первый адрес плеера молчал, а второй не спросили (' + hits.filter(h => /tag/.test(h)).join(', ') + ')');
+        if (opt.firstDead && p && !hits.some(h => /^tuser\.online\/player\/responce\.php\?video_id=300756/.test(h))) fail(name + ': ссылку спросили не у ответившего адреса (' + hits.filter(h => /responce/.test(h)).join(', ') + ')');
+        await page.evaluate(() => { try { BSSources.veilOff(); } catch (e) {} });
+        await page.waitForTimeout(600);
+        // 2. экран списка серий: строки, шрифт, фокус, пульт, «Назад»
+        v = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active .bs-turkru');
+            if (!a) return null;
+            const rows = [...a.querySelectorAll('.bs-turkru__row')], f = a.querySelector('.bs-turkru__row.focus, .bs-turkru__voice.focus'), cs = rows[0] ? getComputedStyle(rows[0]) : null, r = f ? f.getBoundingClientRect() : null;
+            return { rows: rows.length, auto: a.querySelectorAll('.bs-turkru__ep').length, first: rows[0] ? rows[0].textContent : '', last: rows.length ? rows[rows.length - 1].textContent : '', note: rows.length ? rows[rows.length - 1].getAttribute('data-note') : '',
+                px: cs ? parseFloat(cs.fontSize) : 0, border: cs ? parseFloat(cs.borderTopWidth) : 0, focus: f ? f.textContent : '', inView: !!r && r.top >= 0 && r.bottom <= innerHeight, left: r ? Math.round(r.left) : 0, vw: innerWidth, title: (a.querySelector('.bs-turkru__title') || {}).textContent || '' };
+        });
+        rep.steps.push({ screen: v });
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'turkru-' + width + (opt.firstDead ? '-fallback' : '') + '.png') });
+        if (!v) fail(name + ': после запуска серии экран списка серий не открыт');
+        else {
+            if (v.rows !== 27 || v.auto !== 27) fail(name + ': в списке ' + v.rows + ' строк (включаемых ' + v.auto + '), ждали 27');
+            if (v.first !== '1 сезон, серия 1' || v.last !== '2 сезон, серия 12') fail(name + ': строки не в счёте TMDB («' + v.first + '» … «' + v.last + '»)');
+            if (!/Онлайн озвучка/.test(v.note || '')) fail(name + ': у новой серии не подписана озвучка (' + v.note + ')');
+            if (v.px < minPx) fail(name + ': текст строки ' + v.px + ' px (нужно ≥ ' + minPx + ')');
+            if (v.border < 4) fail(name + ': рамка фокуса ' + v.border + ' px (нужно ≥ 4)');
+            if (v.focus !== '2 сезон, серия 12' || !v.inView) fail(name + ': фокус не на включённой серии или она не видна («' + v.focus + '», видна: ' + v.inView + ')');
+            if (v.left < v.vw * 0.045) fail(name + ': строка у самого края экрана (' + v.left + ' px) — вне безопасной зоны');
+            await page.keyboard.press('ArrowUp'); await page.waitForTimeout(350);
+            const f2 = await page.evaluate(() => (document.querySelector('.activity--active .bs-turkru__row.focus') || {}).textContent || '');
+            if (f2 !== '2 сезон, серия 11') fail(name + ': «вверх» с 12-й серии — фокус на «' + f2 + '», ждали «2 сезон, серия 11»');
+            // ОК на серии руками (без заставки): 2 сезон 11 = 26-я, студийная озвучка AlisaDirilis (300463)
+            await page.evaluate(() => { window.__tr.play = []; });
+            await page.keyboard.press('Enter');
+            const m = await wait(8000, x => x.play.length > 0);
+            if (!m.play[0] || !/test_300463\//.test(m.play[0].url) || m.play[0].s !== 2 || m.play[0].e !== 11) fail(name + ': ОК на «2 сезон, серия 11» — включилось ' + JSON.stringify(m.play[0] || null) + ', ждали студийную озвучку 300463');
+            await page.evaluate(() => $('.activity--active .bs-turkru__voice').trigger('hover:enter'));
+            const names = await page.locator('.selectbox-item__title').allTextContents();
+            if (!names.includes('Студия &amp; {tag}')) fail(name + ': название студии изменилось при вставке в меню');
+            if (!names.includes('Оригинал')) {
+                fail(name + ': оригинал отсутствует в меню ручного выбора');
+                await page.keyboard.press('Escape');
+            } else {
+                await page.evaluate(() => {
+                    $('.selectbox-item__title').filter(function () { return this.textContent === 'Оригинал'; }).parent().trigger('hover:enter');
+                    window.__tr.play = [];
+                    $('.activity--active .bs-turkru__row').last().trigger('hover:enter');
+                });
+                const orig = await wait(8000, x => x.play.length > 0);
+                if (!/test_300755\//.test(orig.play[0]?.url || '')) fail(name + ': вручную выбрали оригинал, включилась другая озвучка');
+            }
+            await page.waitForTimeout(350);
+            await page.keyboard.press('Escape'); await page.waitForTimeout(1200);
+            const back = await page.evaluate(() => Lampa.Activity.active().component);
+            if (back !== 'full') fail(name + ': «Назад» со списка серий — экран ' + back + ', ждали карточку');
+        }
+        // 3. серии у плеера нет (2 сезон 13): не включаем ни её, ни чужую
+        const onCard = await page.evaluate(() => Lampa.Activity.active().component === 'full');
+        if (!onCard && !await openCard()) return fail(name + ': карточка не открылась для проверки «серии нет»');
+        await page.waitForTimeout(1500);
+        await go(2, 13);
+        v = await wait(25000, x => x.play.length > 0 || (!x.veil && x.noty.some(n => /Выберите серию|нет|не найден|источник/i.test(n))));
+        rep.steps.push({ s2e13: v });
+        if (v.play.length) fail(name + ': просили 2 сезон 13 серию (её у плеера нет), а плеер запустился: ' + JSON.stringify(v.play[0]));
+        else if (v.veil) fail(name + ': серии нет, а заставка «Подбираю…» так и висит');
+        await page.evaluate(() => { try { BSSources.veilOff(); } catch (e) {} });
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--turkru-only')) {
+    try { await turkruSrc(1280); await turkruSrc(1920, { firstDead: true, upgrade: process.argv.includes('--from-2.4.30') }); await turkruSrc(1280, { browser: true }); } catch (e) { fail('свой источник «Турецкие сериалы»: проверка упала: ' + e.message); }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
