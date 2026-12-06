@@ -241,7 +241,9 @@ var BSStream = (function () {
                 if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
                 var code = e ? e.keyCode || e.which || 0 : 0;
                 // зажатое «влево» доезжает до первой карточки ряда и останавливается; левая полоса — отдельным нажатием
-                if (rep && (code === 37 || code === 4)) { try { if (firstInRow() && e) { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); } } catch (x) {} }
+                if (rep && (code === 37 || code === 4)) { try { if (firstInRow() && e) { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) { e.stopImmediatePropagation(); return; } } } catch (x) {} }
+                // Общее нажатие для вида и верхнего меню: один capture-слушатель пульта.
+                if (TN.on) { try { topKey(e, code); } catch (x) { log('меню сверху:', x && x.message); } }
             };
             S.keyUp = function (e) {
                 if (S.keyRep) { S.keyRep = false; bodyClass('bs-keyrep', false); }
@@ -821,7 +823,7 @@ var BSStream = (function () {
     var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1 };
     var BACK_KEYS = [8, 27, 461, 10009, 88];
     var TN = { on: false, el: null, items: {}, shown: false, cur: '', want: '', prev: '', going: false, fromMenu: false, set: null, foc: null,
-        hidden: false, clockT: 0, keyF: null, focF: null, back: null };
+        hidden: false, clockT: 0, focF: null, back: null };
 
     /** Меню сверху нужно: «Стрим» включён и его не выключили запасным ключом. */
     function topWanted() { return S.on && lsGet(TOP_KEY) !== 'false'; }
@@ -935,8 +937,14 @@ var BSStream = (function () {
                 // на экране фокус не виден, пока пульт в меню (иначе две «таблетки»: «Смотреть» и пункт меню)
                 try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
                 C.collectionSet(TN.el);
-                C.collectionFocus(TN.items[TN.want] || TN.items.home || false, TN.el);
+                var target = TN.items[TN.want] || TN.items.home;
+                // У собственной строки все пункты видимы вместе. Не читаем offsetParent
+                // между сменой режима афиши и отрисовкой уже выбранного пункта.
+                if (!target || !fn(window.Navigator, 'focus') || !Navigator.focus(target)) C.collectionFocus(target || false, TN.el);
                 topLook();
+            },
+            update: function () {
+                frame(function () { if (TN.on && (Lampa.Controller.enabled() || {}).name === TOP) layer(); });
             },
             left: function () { topStep(-1); },
             right: function () { topStep(1); },
@@ -1118,19 +1126,16 @@ var BSStream = (function () {
         return !!panel && !hasCls(panel, 'bs-sh--bill');
     }
 
-    /** Свои слушатели (из enable): пульт — вверх с верхнего ряда и «Назад»; фокус — какой пункт сейчас в фокусе. */
+    /** Фокус верхнего меню. Клавиши принимает общий обработчик пульта в enable. */
     function topStart() {
         if (Lampa.Api && Lampa.Api.sources && !Lampa.Api.sources[MINE]) Lampa.Api.sources[MINE] = mineSource();
-        if (!fn(document, 'addEventListener') || TN.keyF) return;
+        if (!fn(document, 'addEventListener') || TN.focF) return;
         TN.focF = function (e) { TN.foc = e && e.target; };
-        TN.keyF = function (e) { try { topKey(e); } catch (x) { log('меню сверху:', x && x.message); } };
         document.addEventListener('hover:focus', TN.focF, true);
-        document.addEventListener('keydown', TN.keyF, true);
     }
     function topStop() {
-        try { if (TN.keyF) document.removeEventListener('keydown', TN.keyF, true); } catch (e) {}
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
-        TN.keyF = TN.focF = null;
+        TN.focF = null;
         TN.foc = TN.back = TN.set = TN.act = null;
         TL.act = TL.sh = null;
         TN.fromMenu = false;
@@ -1139,9 +1144,15 @@ var BSStream = (function () {
     }
     /** Нажатие пульта (до ядра). Вверх: ничего не сдвинулось (верхний ряд экрана) — в меню. «Назад» с экрана раздела из меню (кроме
      *  главной — у неё своё: с рядов наверх, onlyBack) и из всего меню — в меню. */
-    function topKey(e) {
+    function topKey(e, code) {
         if (!TN.on || !TN.shown || !e) return;
-        var code = e.keyCode || e.which || 0, en = Lampa.Controller.enabled() || {}, name = en.name || '';
+        code = code || e.keyCode || e.which || 0;
+        if (code !== 38 && BACK_KEYS.indexOf(code) < 0) {
+            // На главной режим меняет контроллер: topTake уже обновляет меню.
+            if (TN.cur !== 'home' && (code === 40 || code === 37 || code === 39)) later(topLook);
+            return;
+        }
+        var en = Lampa.Controller.enabled() || {}, name = en.name || '';
         if (code === 38) {
             if (!TOP_LIVE[name] || S.keyRep) { later(topLook); return; }   // зажатое «вверх» в меню не выезжает
             var was = TN.foc, ctrl = en.controller;
@@ -1152,20 +1163,19 @@ var BSStream = (function () {
             });
             return;
         }
-        if (BACK_KEYS.indexOf(code) >= 0) {
-            // главная со своей панелью — «Назад» у неё свой (onlyBack: с рядов наверх и в меню); пустая («Моё») — здесь
-            var a = Lampa.Activity.active(), main = a && a.component === 'main' && !!document.querySelector('.activity--active .bs-sh__panel') && !document.querySelector('.activity--active .empty');
-            var fromMenu = name === 'menu' && TN.fromMenu;
-            // «Назад» в меню — только с экранов разделов, открытых из меню (bs_top: «Фильмы», «Моё»…); экраны глубже («Мой
-            // список», «Ещё» ряда, история) и разделы из всего меню (S) — как в Lampa, назад на прошлый экран
-            if (!fromMenu && (!TOP_LIVE[name] || main || !(a && a.bs_top))) return;
-            if (fromMenu) { TN.fromMenu = false; bodyClass('bs-stream-all', false); }
-            try { e.preventDefault(); } catch (x) {}
-            if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
-            topFocus(fromMenu ? 'apps' : '');
-            return;
+        // Назад из раздела, открытого сверху, возвращает в меню. У главной со своей
+        // панелью это делает onlyBack, у остальных экранов остаётся история Lampa.
+        var fromMenu = name === 'menu' && TN.fromMenu;
+        if (!fromMenu) {
+            var a = Lampa.Activity.active();
+            if (!TOP_LIVE[name] || !(a && a.bs_top)) return;
+            if (a.component === 'main' && document.querySelector('.activity--active .bs-sh__panel') &&
+                !document.querySelector('.activity--active .empty')) return;
         }
-        if (code === 40 || code === 37 || code === 39) later(topLook);
+        if (fromMenu) { TN.fromMenu = false; bodyClass('bs-stream-all', false); }
+        try { e.preventDefault(); } catch (x) {}
+        if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
+        topFocus(fromMenu ? 'apps' : '');
     }
     /** Главная («Для вас», «Моё», «Новое и популярное»): «Назад» ведёт наверх и в меню (onlyBack). false — меню нет (как раньше). */
     function topHomeBack() { return TN.on && TN.shown && !!TN.el; }
@@ -3528,14 +3538,21 @@ var BSStream = (function () {
             var C = Lampa.Controller;
             offTabs();
             mode('bill');
-            paint(h.bill, true);
-            tabsScroll(h.tabs, tabEl('tab:' + curTab));             // выбранная вкладка видна (строка могла уехать за фокусом)
+            function paintBill() {
+                if (h.dead || h.mode !== 'bill') return;
+                paint(h.bill, true);
+                if (!h.onTabs) tabsScroll(h.tabs, tabEl('tab:' + curTab));
+            }
+            if (menuFocus && comp.bsRowWindow) frame(paintBill);
+            else paintBill();
             // как у Netflix: на афише ряды снова с начала — вниз попадёт в первый ряд
             if (comp.active && comp.items && comp.items[0]) {
                 comp.active = 0;
-                if (comp.bsRowWindow) comp.bsRowWindow();
+                if (comp.bsRowWindow) comp.bsRowWindow(true);
+                else {
+                    try { if (fn(comp.scroll, 'update') && fn(comp.items[0], 'render')) comp.scroll.update(comp.items[0].render(true), true); } catch (e) {}
+                }
                 art.wake();
-                try { if (fn(comp.scroll, 'update') && fn(comp.items[0], 'render')) comp.scroll.update(comp.items[0].render(true), true); } catch (e) {}
             }
             C.add(BILL, {
                 link: comp,
@@ -3583,11 +3600,11 @@ var BSStream = (function () {
         /* --- афиша / сведения о карточке в фокусе ---
          *  Текст (название, значок топа, строка сведений, описание) — сразу, в том же кадре, что и фокус. Кадр и логотип —
          *  после остановки фокуса (HERO_MS): при удержании пульта ТВ не грузит и не декодирует каждый промежуточный кадр. */
-        function show(el, data) {
+        function show(el, data, deferDetails) {
             var a = about(el);
             if (!a || h.dead) return;
             a.near = near(el, data);
-            paint(a, false);
+            paint(a, false, deferDetails);
         }
         /** Соседи карточки в ряду — их логотипы загрузим заранее (следующее нажатие покажет логотип сразу). */
         function near(el, data) {
@@ -3600,12 +3617,20 @@ var BSStream = (function () {
         /* paint — на каждое движение фокуса по ряду (в том же нажатии, что и фокус): только то, что изменилось, и без jQuery
          * (поиск $('body') и toggleClass на каждом нажатии) — замер «плавно» 2.4.25: своё на нажатие при процессоре ×6 — до
          * 33 мс при пределе 16 (browser-smoke --budget-only). Что видно — то же самое. */
-        function paint(a, instant) {
+        function paint(a, instant, deferDetails) {
             if (h.dead || !h.panel) return;
             h.data = a;
             if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
             if (h.empty) { flip(h.info, 'bs-sh__info--empty', false); h.empty = false; }
             setTitle(a, logoKnown(a.card));
+            // Название и логотип должны совпадать с фокусом уже в первом кадре.
+            // Остальные сведения обновляем один раз для оставшейся в фокусе карточки.
+            if (deferDetails) frame(function () {
+                if (!h.dead && h.mode === 'rows' && h.data === a) paintDetails(a, false);
+            });
+            else paintDetails(a, instant);
+        }
+        function paintDetails(a, instant) {
             var r = a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) : '';
             if (h.rankKey !== rk) {
                 h.rankKey = rk;
@@ -3816,15 +3841,9 @@ var BSStream = (function () {
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
                     if (item && fn(item, 'use')) item.use({
                         onActive: function (c, el) {
-                            var fromBill = h.mode === 'bill' && item.bsCardWindow;
                             art.wake();
                             if (h.mode !== 'rows') mode('rows');
-                            if (!fromBill) return show(el, data);
-                            // При первой стрелке фокус ставится сразу, сведения о выбранном
-                            // фильме обновляются перед отрисовкой, если он всё ещё выбран.
-                            frame(function () {
-                                if (!h.dead && h.mode === 'rows' && comp.items[comp.active] === item && item.items[item.active] === c) show(el, data);
-                            });
+                            show(el, data, !!item.bsCardWindow);
                         },
                         onInstance: function (c) { try { quietBg(c); art.card(c, item); } catch (e) {} },
                         onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} }
@@ -3958,6 +3977,14 @@ var BSStream = (function () {
             item.destroy();
             return place;
         }
+        // Плагин мог убрать узел или заглушку. Восстанавливаем место по ближайшему соседу.
+        function insertAt(owner, i, el) {
+            for (var n = i + 1; n < owner.items.length; n++) {
+                var next = owner.items[n].render(true);
+                if (next.parentNode) { next.parentNode.insertBefore(el, next); return; }
+            }
+            owner.scroll.append(el);
+        }
         function replace(owner, i, build) {
             var list = owner.items, place = list[i], len = list.length, node = place.render(true);
             build(place.data);
@@ -3965,14 +3992,7 @@ var BSStream = (function () {
             var item = list.pop();
             var el = item.render(true);
             if (node.parentNode) node.parentNode.replaceChild(el, node);
-            else {
-                // Плагин убрал место ряда/плитки. Сохраняем порядок по ближайшему соседу.
-                for (var n = i + 1; n < list.length; n++) {
-                    var next = list[n].render(true);
-                    if (next.parentNode) { next.parentNode.insertBefore(el, next); break; }
-                }
-                if (n === list.length) owner.scroll.append(el);
-            }
+            else insertAt(owner, i, el);
             list[i] = item;
             return item;
         }
@@ -4107,13 +4127,16 @@ var BSStream = (function () {
                     first = center;
                 }
             }
-            for (i = 0; i < items.length; i++) {
+            // «Назад» может сразу показать первый ряд с любой глубины. Его карточки и
+            // загруженные постеры оставляем на месте, остальные ряды по-прежнему выгружаем.
+            for (i = 1; i < items.length; i++) {
                 if (!items[i].bsSlot && (i < first || i > last)) {
                     var row = items[i].render(true);
                     sizes[i] = row.bsRowSize || dimensions(row, false);
                 }
             }
             for (i = 0; i < sizes.length; i++) if (sizes[i]) { wake(park(items, i, sizes[i])); changed = true; }
+            if (first > 0 && items[0].bsSlot) { materialize(0); changed = true; }
             for (i = first; i <= last; i++) {
                 if (items[i].bsSlot) { materialize(i); changed = true; }
             }
@@ -4124,7 +4147,17 @@ var BSStream = (function () {
             scheduled = true;
             frame(function () { scheduled = false; update(); });
         }
-        comp.bsRowWindow = update;
+        comp.bsRowWindow = function (backToFirst) {
+            if (!backToFirst) return update();
+            var row = comp.items[0].render(true);
+            if (!row.parentNode) insertAt(comp, 0, row);
+            // Нулевой ряд уже готов. К первому кадру афиши прокручиваем прямо к нему,
+            // без анимации через заглушки; устаревшую прокрутку отменяет immediate.
+            frame(function () {
+                if (!dead && comp.active === 0 && comp.items[0]) comp.scroll.immediate(comp.items[0].render(true), true);
+            });
+            laterRows();
+        };
         comp.use({
             onlyCreateAndAppend: function (data) {
                 if (comp.items.length <= (comp.active || 0) + 1) return buildRow(data);

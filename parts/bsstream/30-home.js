@@ -506,14 +506,21 @@
             var C = Lampa.Controller;
             offTabs();
             mode('bill');
-            paint(h.bill, true);
-            tabsScroll(h.tabs, tabEl('tab:' + curTab));             // выбранная вкладка видна (строка могла уехать за фокусом)
+            function paintBill() {
+                if (h.dead || h.mode !== 'bill') return;
+                paint(h.bill, true);
+                if (!h.onTabs) tabsScroll(h.tabs, tabEl('tab:' + curTab));
+            }
+            if (menuFocus && comp.bsRowWindow) frame(paintBill);
+            else paintBill();
             // как у Netflix: на афише ряды снова с начала — вниз попадёт в первый ряд
             if (comp.active && comp.items && comp.items[0]) {
                 comp.active = 0;
-                if (comp.bsRowWindow) comp.bsRowWindow();
+                if (comp.bsRowWindow) comp.bsRowWindow(true);
+                else {
+                    try { if (fn(comp.scroll, 'update') && fn(comp.items[0], 'render')) comp.scroll.update(comp.items[0].render(true), true); } catch (e) {}
+                }
                 art.wake();
-                try { if (fn(comp.scroll, 'update') && fn(comp.items[0], 'render')) comp.scroll.update(comp.items[0].render(true), true); } catch (e) {}
             }
             C.add(BILL, {
                 link: comp,
@@ -561,11 +568,11 @@
         /* --- афиша / сведения о карточке в фокусе ---
          *  Текст (название, значок топа, строка сведений, описание) — сразу, в том же кадре, что и фокус. Кадр и логотип —
          *  после остановки фокуса (HERO_MS): при удержании пульта ТВ не грузит и не декодирует каждый промежуточный кадр. */
-        function show(el, data) {
+        function show(el, data, deferDetails) {
             var a = about(el);
             if (!a || h.dead) return;
             a.near = near(el, data);
-            paint(a, false);
+            paint(a, false, deferDetails);
         }
         /** Соседи карточки в ряду — их логотипы загрузим заранее (следующее нажатие покажет логотип сразу). */
         function near(el, data) {
@@ -578,12 +585,20 @@
         /* paint — на каждое движение фокуса по ряду (в том же нажатии, что и фокус): только то, что изменилось, и без jQuery
          * (поиск $('body') и toggleClass на каждом нажатии) — замер «плавно» 2.4.25: своё на нажатие при процессоре ×6 — до
          * 33 мс при пределе 16 (browser-smoke --budget-only). Что видно — то же самое. */
-        function paint(a, instant) {
+        function paint(a, instant, deferDetails) {
             if (h.dead || !h.panel) return;
             h.data = a;
             if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
             if (h.empty) { flip(h.info, 'bs-sh__info--empty', false); h.empty = false; }
             setTitle(a, logoKnown(a.card));
+            // Название и логотип должны совпадать с фокусом уже в первом кадре.
+            // Остальные сведения обновляем один раз для оставшейся в фокусе карточки.
+            if (deferDetails) frame(function () {
+                if (!h.dead && h.mode === 'rows' && h.data === a) paintDetails(a, false);
+            });
+            else paintDetails(a, instant);
+        }
+        function paintDetails(a, instant) {
             var r = a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) : '';
             if (h.rankKey !== rk) {
                 h.rankKey = rk;
@@ -794,15 +809,9 @@
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
                     if (item && fn(item, 'use')) item.use({
                         onActive: function (c, el) {
-                            var fromBill = h.mode === 'bill' && item.bsCardWindow;
                             art.wake();
                             if (h.mode !== 'rows') mode('rows');
-                            if (!fromBill) return show(el, data);
-                            // При первой стрелке фокус ставится сразу, сведения о выбранном
-                            // фильме обновляются перед отрисовкой, если он всё ещё выбран.
-                            frame(function () {
-                                if (!h.dead && h.mode === 'rows' && comp.items[comp.active] === item && item.items[item.active] === c) show(el, data);
-                            });
+                            show(el, data, !!item.bsCardWindow);
                         },
                         onInstance: function (c) { try { quietBg(c); art.card(c, item); } catch (e) {} },
                         onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} }

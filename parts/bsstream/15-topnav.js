@@ -25,7 +25,7 @@
     var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1 };
     var BACK_KEYS = [8, 27, 461, 10009, 88];
     var TN = { on: false, el: null, items: {}, shown: false, cur: '', want: '', prev: '', going: false, fromMenu: false, set: null, foc: null,
-        hidden: false, clockT: 0, keyF: null, focF: null, back: null };
+        hidden: false, clockT: 0, focF: null, back: null };
 
     /** Меню сверху нужно: «Стрим» включён и его не выключили запасным ключом. */
     function topWanted() { return S.on && lsGet(TOP_KEY) !== 'false'; }
@@ -139,8 +139,14 @@
                 // на экране фокус не виден, пока пульт в меню (иначе две «таблетки»: «Смотреть» и пункт меню)
                 try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
                 C.collectionSet(TN.el);
-                C.collectionFocus(TN.items[TN.want] || TN.items.home || false, TN.el);
+                var target = TN.items[TN.want] || TN.items.home;
+                // У собственной строки все пункты видимы вместе. Не читаем offsetParent
+                // между сменой режима афиши и отрисовкой уже выбранного пункта.
+                if (!target || !fn(window.Navigator, 'focus') || !Navigator.focus(target)) C.collectionFocus(target || false, TN.el);
                 topLook();
+            },
+            update: function () {
+                frame(function () { if (TN.on && (Lampa.Controller.enabled() || {}).name === TOP) layer(); });
             },
             left: function () { topStep(-1); },
             right: function () { topStep(1); },
@@ -322,19 +328,16 @@
         return !!panel && !hasCls(panel, 'bs-sh--bill');
     }
 
-    /** Свои слушатели (из enable): пульт — вверх с верхнего ряда и «Назад»; фокус — какой пункт сейчас в фокусе. */
+    /** Фокус верхнего меню. Клавиши принимает общий обработчик пульта в enable. */
     function topStart() {
         if (Lampa.Api && Lampa.Api.sources && !Lampa.Api.sources[MINE]) Lampa.Api.sources[MINE] = mineSource();
-        if (!fn(document, 'addEventListener') || TN.keyF) return;
+        if (!fn(document, 'addEventListener') || TN.focF) return;
         TN.focF = function (e) { TN.foc = e && e.target; };
-        TN.keyF = function (e) { try { topKey(e); } catch (x) { log('меню сверху:', x && x.message); } };
         document.addEventListener('hover:focus', TN.focF, true);
-        document.addEventListener('keydown', TN.keyF, true);
     }
     function topStop() {
-        try { if (TN.keyF) document.removeEventListener('keydown', TN.keyF, true); } catch (e) {}
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
-        TN.keyF = TN.focF = null;
+        TN.focF = null;
         TN.foc = TN.back = TN.set = TN.act = null;
         TL.act = TL.sh = null;
         TN.fromMenu = false;
@@ -343,9 +346,15 @@
     }
     /** Нажатие пульта (до ядра). Вверх: ничего не сдвинулось (верхний ряд экрана) — в меню. «Назад» с экрана раздела из меню (кроме
      *  главной — у неё своё: с рядов наверх, onlyBack) и из всего меню — в меню. */
-    function topKey(e) {
+    function topKey(e, code) {
         if (!TN.on || !TN.shown || !e) return;
-        var code = e.keyCode || e.which || 0, en = Lampa.Controller.enabled() || {}, name = en.name || '';
+        code = code || e.keyCode || e.which || 0;
+        if (code !== 38 && BACK_KEYS.indexOf(code) < 0) {
+            // На главной режим меняет контроллер: topTake уже обновляет меню.
+            if (TN.cur !== 'home' && (code === 40 || code === 37 || code === 39)) later(topLook);
+            return;
+        }
+        var en = Lampa.Controller.enabled() || {}, name = en.name || '';
         if (code === 38) {
             if (!TOP_LIVE[name] || S.keyRep) { later(topLook); return; }   // зажатое «вверх» в меню не выезжает
             var was = TN.foc, ctrl = en.controller;
@@ -356,20 +365,19 @@
             });
             return;
         }
-        if (BACK_KEYS.indexOf(code) >= 0) {
-            // главная со своей панелью — «Назад» у неё свой (onlyBack: с рядов наверх и в меню); пустая («Моё») — здесь
-            var a = Lampa.Activity.active(), main = a && a.component === 'main' && !!document.querySelector('.activity--active .bs-sh__panel') && !document.querySelector('.activity--active .empty');
-            var fromMenu = name === 'menu' && TN.fromMenu;
-            // «Назад» в меню — только с экранов разделов, открытых из меню (bs_top: «Фильмы», «Моё»…); экраны глубже («Мой
-            // список», «Ещё» ряда, история) и разделы из всего меню (S) — как в Lampa, назад на прошлый экран
-            if (!fromMenu && (!TOP_LIVE[name] || main || !(a && a.bs_top))) return;
-            if (fromMenu) { TN.fromMenu = false; bodyClass('bs-stream-all', false); }
-            try { e.preventDefault(); } catch (x) {}
-            if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
-            topFocus(fromMenu ? 'apps' : '');
-            return;
+        // Назад из раздела, открытого сверху, возвращает в меню. У главной со своей
+        // панелью это делает onlyBack, у остальных экранов остаётся история Lampa.
+        var fromMenu = name === 'menu' && TN.fromMenu;
+        if (!fromMenu) {
+            var a = Lampa.Activity.active();
+            if (!TOP_LIVE[name] || !(a && a.bs_top)) return;
+            if (a.component === 'main' && document.querySelector('.activity--active .bs-sh__panel') &&
+                !document.querySelector('.activity--active .empty')) return;
         }
-        if (code === 40 || code === 37 || code === 39) later(topLook);
+        if (fromMenu) { TN.fromMenu = false; bodyClass('bs-stream-all', false); }
+        try { e.preventDefault(); } catch (x) {}
+        if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
+        topFocus(fromMenu ? 'apps' : '');
     }
     /** Главная («Для вас», «Моё», «Новое и популярное»): «Назад» ведёт наверх и в меню (onlyBack). false — меню нет (как раньше). */
     function topHomeBack() { return TN.on && TN.shown && !!TN.el; }

@@ -404,18 +404,30 @@ var BSSkaz = (function () {
          * выбран; новые запросы к Skaz пойдут после плеера — тогда и проверим. */
         /* И пока человек листает (пульт нажимали меньше IDLE_MS назад), не меряем: замер — до 32 запросов с разбором
          * ответов, на слабом ТВ это рывки на главной. Ждём паузы в нажатиях. */
-        var due = false, first = true, lastKey = 0, idleWait = false;
-        try { document.addEventListener('keydown', function () { lastKey = Date.now(); }, true); } catch (e) {}
-        var tryCheck = function () {
-            if (!first && !dueWatch(Date.now())) return;
-            if (first && (!enabled() || !used())) return;
-            if (playerOpen() || document.hidden) { due = true; return; }
-            if (Date.now() - lastKey < IDLE_MS) {
-                if (!idleWait) { idleWait = true; setTimeout(function () { idleWait = false; tryCheck(); }, IDLE_MS); }
+        var due = false, first = true, idleWait = false, lastKey = 0;
+        function markKey() { lastKey = Date.now(); }
+        function needed() { return first ? enabled() && used() : dueWatch(Date.now()); }
+        function afterIdle() {
+            var left = IDLE_MS - (Date.now() - lastKey);
+            if (left > 0 && !playerOpen() && !document.hidden && needed()) {
+                setTimeout(afterIdle, left);
                 return;
             }
+            document.removeEventListener('keydown', markKey, true);
+            idleWait = false;
+            if (!needed()) return;
+            if (playerOpen() || document.hidden) { due = true; return; }
             first = false; due = false; check(false);
-        };
+        }
+        function tryCheck() {
+            if (idleWait || !needed()) return;
+            if (playerOpen() || document.hidden) { due = true; return; }
+            // Слушаем пульт только пока действительно ждём тишины перед замером.
+            idleWait = true;
+            lastKey = Date.now();
+            document.addEventListener('keydown', markKey, true);
+            setTimeout(afterIdle, IDLE_MS);
+        }
         setTimeout(tryCheck, 20000);
         setInterval(tryCheck, WATCH_MS);
         try {

@@ -67,6 +67,14 @@
             item.destroy();
             return place;
         }
+        // Плагин мог убрать узел или заглушку. Восстанавливаем место по ближайшему соседу.
+        function insertAt(owner, i, el) {
+            for (var n = i + 1; n < owner.items.length; n++) {
+                var next = owner.items[n].render(true);
+                if (next.parentNode) { next.parentNode.insertBefore(el, next); return; }
+            }
+            owner.scroll.append(el);
+        }
         function replace(owner, i, build) {
             var list = owner.items, place = list[i], len = list.length, node = place.render(true);
             build(place.data);
@@ -74,14 +82,7 @@
             var item = list.pop();
             var el = item.render(true);
             if (node.parentNode) node.parentNode.replaceChild(el, node);
-            else {
-                // Плагин убрал место ряда/плитки. Сохраняем порядок по ближайшему соседу.
-                for (var n = i + 1; n < list.length; n++) {
-                    var next = list[n].render(true);
-                    if (next.parentNode) { next.parentNode.insertBefore(el, next); break; }
-                }
-                if (n === list.length) owner.scroll.append(el);
-            }
+            else insertAt(owner, i, el);
             list[i] = item;
             return item;
         }
@@ -216,13 +217,16 @@
                     first = center;
                 }
             }
-            for (i = 0; i < items.length; i++) {
+            // «Назад» может сразу показать первый ряд с любой глубины. Его карточки и
+            // загруженные постеры оставляем на месте, остальные ряды по-прежнему выгружаем.
+            for (i = 1; i < items.length; i++) {
                 if (!items[i].bsSlot && (i < first || i > last)) {
                     var row = items[i].render(true);
                     sizes[i] = row.bsRowSize || dimensions(row, false);
                 }
             }
             for (i = 0; i < sizes.length; i++) if (sizes[i]) { wake(park(items, i, sizes[i])); changed = true; }
+            if (first > 0 && items[0].bsSlot) { materialize(0); changed = true; }
             for (i = first; i <= last; i++) {
                 if (items[i].bsSlot) { materialize(i); changed = true; }
             }
@@ -233,7 +237,17 @@
             scheduled = true;
             frame(function () { scheduled = false; update(); });
         }
-        comp.bsRowWindow = update;
+        comp.bsRowWindow = function (backToFirst) {
+            if (!backToFirst) return update();
+            var row = comp.items[0].render(true);
+            if (!row.parentNode) insertAt(comp, 0, row);
+            // Нулевой ряд уже готов. К первому кадру афиши прокручиваем прямо к нему,
+            // без анимации через заглушки; устаревшую прокрутку отменяет immediate.
+            frame(function () {
+                if (!dead && comp.active === 0 && comp.items[0]) comp.scroll.immediate(comp.items[0].render(true), true);
+            });
+            laterRows();
+        };
         comp.use({
             onlyCreateAndAppend: function (data) {
                 if (comp.items.length <= (comp.active || 0) + 1) return buildRow(data);
