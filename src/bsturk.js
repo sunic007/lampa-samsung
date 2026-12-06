@@ -341,7 +341,7 @@ var BSTurk = (function () {
     var LIVE_UP = 1, LIVE_DOWN = 4, WIN = 10, PIC_ROWS = 3, IMG_PAR = 3, LAZY_MS = 40;
     var CW = 13, CH = 7.3, CP = 13.9;                                   // кадр ряда: ширина, высота, шаг (em)
     var RH = 10.7, KH = 5.8;                                            // высота ряда кадров и ряда «По годам» (em) — без замеров на нажатие
-    var GW = 8.4, GPX = 9.5, GPY = 18, GTOP = 0.6;                      // постер сетки: ширина, шаг по x и y (em)
+    var GW = 8.4, GPX = 9.5, GPY = 18, GTOP = 1;                        // постер сетки: ширина, шаг по x и y, запас под рост рамки (em)
     /* «Стрим» (body.bs-stream, вид D): текст крупнее (≥ 1.3em — 28 px при 1920, 19 при 1280, правило 25), карточка в фокусе
      * растёт на 1.1 и получает светлую рамку снаружи — шаг рядов и сетки больше, чтобы она не касалась соседей (зазор ≥ .5em,
      * browser-smoke --turk-only). Вид выбирается при создании экрана (класс bs-tk--s); «Как в Lampa» — прежние размеры. */
@@ -936,7 +936,7 @@ var BSTurk = (function () {
         }
         /** Столбцов — сколько постеров помещается; рядов над фокусом — 1, если два ряда помещаются по высоте. */
         function measure() {
-            var em = emPx(html), w = (wrap.offsetWidth || 1200) / em - 3.4, h = (wrap.offsetHeight || 600) / em;
+            var em = emPx(html), w = (grid.clientWidth || 1200) / em, h = (wrap.offsetHeight || 600) / em;
             cols = Math.max(3, Math.floor((w + (Y.gpx - GW)) / Y.gpx));
             rowsUp = h >= Y.gpy * 2 + Y.gtop ? 1 : 0;
             hEm = h;
@@ -1090,12 +1090,12 @@ var BSTurk = (function () {
             '.bs-tk__kick,.bs-tk__ghead .bs-tk__kick{display:none;font-size:.91em;font-weight:800;letter-spacing:.12em;color:#9A9A9A;text-transform:uppercase;margin-bottom:.4em}',
             'body.bs-stream .bs-tk__kick{display:block}',
             '.bs-tk__name{font-size:2.9em;font-weight:800;line-height:1.05;letter-spacing:-.01em;' + clamp(2) + '}',
-            '.bs-tk__meta{margin-top:.55em;color:#E5E5E5;font-size:1.05em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-            '.bs-tk__descr{margin-top:.5em;color:#D2D2D2;line-height:1.45;font-size:1.05em;min-height:2.9em;' + clamp(3) + '}',
+            '.bs-tk__meta{margin-top:.55em;color:#E5E5E5;font-size:1.3em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-tk__descr{margin-top:.5em;color:#D2D2D2;line-height:1.45;font-size:1.3em;min-height:2.9em;' + clamp(3) + '}',
             '.bs-tk--rows .bs-tk__descr{-webkit-line-clamp:2}',
             '.bs-tk__btns{' + flex + ';margin-top:1.1em;' + tr('transition', 'opacity .25s') + '}',
             '.bs-tk--rows .bs-tk__btns{opacity:0}',
-            '.bs-tk__btn{' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;height:2.6em;padding:0 1.4em 0 1.1em;margin-right:.8em;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.05em;text-shadow:none;' + tr('transition', 'transform .15s') + '}',
+            '.bs-tk__btn{' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;height:2.6em;padding:0 1.4em 0 1.1em;margin-right:.8em;border-radius:.3em;background:rgba(109,109,110,.7);color:#fff;font-weight:700;font-size:1.3em;text-shadow:none;' + tr('transition', 'transform .15s') + '}',
             '.bs-tk__btn svg{width:1.3em;height:1.3em;margin-right:.55em}',
             '.bs-tk__btn--main{background:#fff;color:#000}',
             '.bs-tk__btn.focus{background:#fff;color:#000;' + ring + ';' + tr('transform', 'scale(1.05)') + '}',
@@ -1119,15 +1119,15 @@ var BSTurk = (function () {
             '.bs-tk__ph{position:absolute;left:.6em;right:.6em;top:.5em;color:#8C8C8C;font-weight:800;font-size:.95em;line-height:1.2;' + clamp(2) + '}',
             '.bs-tk--pic .bs-tk__ph{display:none}',
             '.bs-tk__cap{position:absolute;left:0;right:0;bottom:0;padding:1.6em .6em .45em;' + grad('0deg', 'bottom', 'rgba(0,0,0,.92) 0%,rgba(0,0,0,.55) 60%,rgba(0,0,0,0) 100%') + '}',
-            '.bs-tk__ct{font-size:1.02em;font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-            '.bs-tk__cs{font-size:.91em;color:#D2D2D2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-tk__ct{font-size:1.3em;font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-tk__cs{font-size:1.3em;color:#D2D2D2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-tk__badge{position:absolute;left:.45em;top:.45em;background:rgba(0,0,0,.78);color:#fff;padding:.2em .55em;border-radius:.25em;font-weight:700;font-size:.91em}',
             '.bs-tk__bar{position:absolute;left:.6em;right:.6em;bottom:.35em;height:.25em;border-radius:.13em;background:rgba(255,255,255,.35);overflow:hidden}',
             '.bs-tk__bar>div{height:100%;background:' + A + '}',
             '.bs-tk__all{background:#1C1C1C;' + flex + ';-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}',
             '.bs-tk__allt{font-size:1.15em;font-weight:800;color:#E5E5E5}',
             '.bs-tk__all.focus{background:#fff}.bs-tk__all.focus .bs-tk__allt{color:#000}',
-            '.bs-tk__chip{display:inline-block;vertical-align:top;margin-right:.6em;padding:.5em 1.05em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#E5E5E5;font-size:1.05em;font-weight:700;line-height:1.2;' + tr('transition', 'transform .15s') + '}',
+            '.bs-tk__chip{display:inline-block;vertical-align:top;margin-right:.6em;padding:.5em 1.05em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#E5E5E5;font-size:1.3em;font-weight:700;line-height:1.2;' + tr('transition', 'transform .15s') + '}',
             '.bs-tk__chip--all{background:rgba(255,255,255,.22);color:#fff}',
             '.bs-tk__chip--on{background:rgba(255,255,255,.9);color:#000}',
             '.bs-tk__chip.focus{background:#fff;color:#000;' + ring + ';' + tr('transform', 'scale(1.06)') + '}',
@@ -1139,7 +1139,7 @@ var BSTurk = (function () {
             '.bs-tk__fbar{position:absolute;left:2em;right:1em;top:5.6em;white-space:nowrap;overflow:hidden;padding:.6em 0 .6em .8em}',
             'body.bs-stream .bs-tk--grid .bs-tk__fbar{top:7em}',
             '.bs-tk__fsep{display:inline-block;vertical-align:middle;width:.12em;height:1.6em;margin:0 .9em 0 .3em;background:#444}',
-            '.bs-tk__gwrap{position:absolute;left:0;right:0;top:9.2em;bottom:0;overflow:hidden;padding:0 1em 0 2.4em}',
+            '.bs-tk__gwrap{position:absolute;left:0;right:0;top:10em;bottom:0;overflow:hidden;padding:0 1em 0 2.4em}',
             'body.bs-stream .bs-tk--grid .bs-tk__gwrap{top:10.6em}',
             '.bs-tk__grid{position:relative;' + tr('transition', 'transform .3s ease-out') + '}',
             '.bs-tk__pcard{position:absolute;width:' + GW + 'em;' + tr('transition', 'transform .2s') + '}',
@@ -1169,15 +1169,15 @@ var BSTurk = (function () {
         // «таблетка»: белая заливка — слой ::before, текст — ночь, рост scale
         var fill = function (sel, scale) {
             return [all(sel) + '{position:relative;z-index:0;' + move + '}',
-                all(sel, ':before') + '{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;background:' + SCR + ';opacity:0;' + fade + '}',
+                all(sel, ':before') + '{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;border:4px solid #74829D;background:' + SCR + ';opacity:0;' + fade + '}',
                 all(sel, '.focus') + '{color:' + NIGHT + ';box-shadow:none;' + tr('transform', 'scale(' + scale + ')') + '}',
                 all(sel, '.focus:before') + '{opacity:1}',
                 lite(sel) + ',' + lite(sel, ':before') + '{-webkit-transition:none;transition:none}'];
         };
-        // карточка: светлая рамка .22em (4,8 px при 1920, 3,2 при 1280) снаружи и тёмный ободок .14em — слой ::after
-        var frame = function (sel) {
+        // Светлая рамка снаружи и тёмный ободок поверх любого постера.
+        var frame = function (sel, edge) {
             return [all(sel) + '{' + move + '}',
-                all(sel, ':after') + '{content:"";position:absolute;left:-.22em;top:-.22em;right:-.22em;bottom:-.22em;z-index:3;border:.22em solid ' + SCR + ';border-radius:.92em;' +
+                all(sel, ':after') + '{content:"";position:absolute;left:-' + edge + ';top:-' + edge + ';right:-' + edge + ';bottom:-' + edge + ';z-index:3;border:' + edge + ' solid ' + SCR + ';border-radius:.92em;' +
                     'box-shadow:0 0 0 .14em ' + NA('.9') + ';pointer-events:none;opacity:0;' + fade + '}',
                 all(sel, '.focus:after') + '{opacity:1}',
                 lite(sel) + ',' + lite(sel, ':after') + '{-webkit-transition:none;transition:none}'];
@@ -1229,7 +1229,7 @@ var BSTurk = (function () {
             X + '.bs-tk__gsub{margin-top:.2em;color:' + FOG + ';font-size:1.3em;min-height:1.25em}',
             G + '.bs-tk__fbar{top:9.4em;left:1.6em;padding:.7em 0 .7em .8em}',
             X + '.bs-tk__fsep{background:' + EVE + ';height:1.9em;margin:0 1.4em 0 .1em}',
-            G + '.bs-tk__gwrap{top:13.4em}',
+            G + '.bs-tk__gwrap{top:13.4em;padding-left:3.4em}',
             X + '.bs-tk__pth{overflow:visible;border-radius:' + R + ';' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
             X + '.bs-tk__pth .bs-tk__img{border-radius:inherit}',
             X + '.bs-tk__pcard.focus{' + tr('transform', 'none') + '}',
@@ -1238,7 +1238,7 @@ var BSTurk = (function () {
             X + '.bs-tk__pt{margin-top:1.1em;font-size:1.3em;height:2.4em;color:' + SCR + '}',
             X + '.bs-tk__ps{font-size:1.3em;color:' + FOG + '}',
             X + '.bs-tk__msg{color:' + FOG + ';font-size:1.3em}'
-        ].concat(fill('.bs-tk__btn', 1.1), fill('.bs-tk__chip', 1.1), frame('.bs-tk__card'), frame('.bs-tk__pth'));
+        ].concat(fill('.bs-tk__btn', 1.1), fill('.bs-tk__chip', 1.1), frame('.bs-tk__card', '.22em'), frame('.bs-tk__pth', '4px'));
     }
     function addCss() {
         var old = document.getElementById(CSS_ID);

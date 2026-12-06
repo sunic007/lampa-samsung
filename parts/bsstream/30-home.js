@@ -91,7 +91,9 @@
         comp.__bsStyle = 'stream';
         bodyClass('bs-stream-lite', lite());                              // «Плавный режим» могли включить после старта
         if (object.source !== NP) svcStart(object);                      // запомнена вкладка сервиса — сразу она
-        comp.use(homeModule(comp, object.source === NP || object.source === MINE ? 'np' : object.source === SVC_SRC ? 'svc' : 'home'));
+        var kind = object.source === NP || object.source === MINE ? 'np' : object.source === SVC_SRC ? 'svc' : 'home';
+        comp.use(homeModule(comp, kind));
+        if (kind === 'home') homeWindow(comp);
     }
 
     /** Что показать о карточке: info bsstyle.js + рейтинг, логотип, место в топе, подпись «продолжить». */
@@ -188,12 +190,14 @@
             im.bsWait = [];
             for (var i = 0; i < w.length; i++) { try { w[i](ok); } catch (e) {} }
         };
-        im.onload = function () { fin(true); };
-        im.onerror = function () { fin(false); };
         c.map[url] = im;
         c.keys.push(url);
-        while (c.keys.length > LOGO_IMGS) { var old = c.keys.shift(), o = c.map[old]; delete c.map[old]; if (o && !o.parentNode) o.src = ''; }
-        im.src = url;
+        while (c.keys.length > LOGO_IMGS) { var old = c.keys.shift(), o = c.map[old]; delete c.map[old]; if (o && !o.parentNode) { artFree(o); o.src = ''; } }
+        artImage(im, function () {
+            im.onload = function () { fin(true); };
+            im.onerror = function () { fin(false); };
+            im.src = url;
+        });
         return im;
     }
     /** Память логотипов — освободить («Стрим» выключили, последняя главная закрыта): загрузки прервать, ждущих забыть. */
@@ -204,6 +208,7 @@
         for (var i = 0; i < c.keys.length; i++) {
             var im = c.map[c.keys[i]];
             if (!im) continue;
+            artFree(im);
             im.onload = im.onerror = null;
             im.bsWait = [];
             if (!im.parentNode) im.src = '';
@@ -260,6 +265,7 @@
     }
 
     function homeModule(comp, kind) {
+        var art = homeArt(comp);
         // афиша с кнопками — у домашней главной и у вкладки сервиса; вкладки сверху — у них же (не в «Новое и популярное»)
         var bill = kind === 'home' || kind === 'svc', obj = comp.object || {}, svc = kind === 'svc' ? svcById(obj.bs_svc) : null;
         var svcKind = svc ? svcKindOf(svc, obj.bs_svc_kind) : '', curTab = svc ? svc.id : 'all';
@@ -422,7 +428,14 @@
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); secLate(SEC_LATE.length); }
+        function offTabs() {
+            S.tabNow = '';
+            if (!h.onTabs) return;
+            clearTimeout(h.preT);
+            h.onTabs = false;
+            if (h.panel) $(h.panel).removeClass('bs-sh--tabs');
+            secLate(SEC_LATE.length);
+        }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
@@ -488,17 +501,26 @@
         }
 
         /* --- фокус --- */
-        function toBill() {
+        function toBill(menuFocus) {
             if (!bill || !h.bill || h.dead) return false;
             var C = Lampa.Controller;
             offTabs();
             mode('bill');
-            paint(h.bill, true);
-            tabsScroll(h.tabs, tabEl('tab:' + curTab));             // выбранная вкладка видна (строка могла уехать за фокусом)
+            function paintBill() {
+                if (h.dead || h.mode !== 'bill') return;
+                paint(h.bill, true);
+                if (!h.onTabs) tabsScroll(h.tabs, tabEl('tab:' + curTab));
+            }
+            if (menuFocus && comp.bsRowWindow) frame(paintBill);
+            else paintBill();
             // как у Netflix: на афише ряды снова с начала — вниз попадёт в первый ряд
             if (comp.active && comp.items && comp.items[0]) {
                 comp.active = 0;
-                try { if (fn(comp.scroll, 'update') && fn(comp.items[0], 'render')) comp.scroll.update(comp.items[0].render(true), true); } catch (e) {}
+                if (comp.bsRowWindow) comp.bsRowWindow(true);
+                else {
+                    try { if (fn(comp.scroll, 'update') && fn(comp.items[0], 'render')) comp.scroll.update(comp.items[0].render(true), true); } catch (e) {}
+                }
+                art.wake();
             }
             C.add(BILL, {
                 link: comp,
@@ -510,12 +532,18 @@
                 // вверх — на вкладки через ИХ контроллер (toTabs): раньше Navigator сам переносил фокус на вкладку, пульт
                 // оставался у афиши (h.onTabs = false) — и загрузка вкладки заранее (фокус на ней) не работала до первого ОК
                 up: function () { if (!toTabs() && Navigator.canmove('up')) Navigator.move('up'); },
-                down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
+                down: function () {
+                    // Штатные кнопки афиши стоят в одной строке. Под ними всегда первый ряд фильмов.
+                    if (kind === 'home' && h.lastBtn && fn(Navigator, 'getFocusedElement') && Navigator.getFocusedElement() === h.lastBtn) return toRows();
+                    if (Navigator.canmove('down')) Navigator.move('down'); else toRows();
+                },
                 left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else if (!S.keyRep) C.toggle('menu'); },
                 right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
                 back: function () { comp.emit('back'); }
             });
-            C.toggle(BILL);
+            // При Назад из рядов пульт сразу переходит в верхнее меню.
+            // Промежуточный фокус на кнопке афиши заставлял ядро пересчитать раскладку дважды.
+            if (!menuFocus) C.toggle(BILL);
             return true;
         }
         /** Фокус всё ещё там, куда его поставил старт главной: первая карточка первого ряда этой главной. */
@@ -530,17 +558,21 @@
         function toRows() {
             offTabs();
             var it = comp.items && comp.items[comp.active || 0];
+            // Если сохранена первая плитка, штатный выбор первой даст тот же фокус без проверки
+            // offsetParent после снятия фокуса с кнопок афиши (пересчёт всех карточек).
+            if (kind === 'home' && h.mode === 'bill' && it && it.bsCardWindow && it.last && it.active === 0 &&
+                it.scroll.render(true).querySelector('.selector:not(.hide)') === it.last) it.last = null;
             if (it && fn(it, 'toggle')) it.toggle(); else Lampa.Controller.toggle('content');
         }
 
         /* --- афиша / сведения о карточке в фокусе ---
          *  Текст (название, значок топа, строка сведений, описание) — сразу, в том же кадре, что и фокус. Кадр и логотип —
          *  после остановки фокуса (HERO_MS): при удержании пульта ТВ не грузит и не декодирует каждый промежуточный кадр. */
-        function show(el, data) {
+        function show(el, data, deferDetails) {
             var a = about(el);
             if (!a || h.dead) return;
             a.near = near(el, data);
-            paint(a, false);
+            paint(a, false, deferDetails);
         }
         /** Соседи карточки в ряду — их логотипы загрузим заранее (следующее нажатие покажет логотип сразу). */
         function near(el, data) {
@@ -553,12 +585,20 @@
         /* paint — на каждое движение фокуса по ряду (в том же нажатии, что и фокус): только то, что изменилось, и без jQuery
          * (поиск $('body') и toggleClass на каждом нажатии) — замер «плавно» 2.4.25: своё на нажатие при процессоре ×6 — до
          * 33 мс при пределе 16 (browser-smoke --budget-only). Что видно — то же самое. */
-        function paint(a, instant) {
+        function paint(a, instant, deferDetails) {
             if (h.dead || !h.panel) return;
             h.data = a;
             if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
             if (h.empty) { flip(h.info, 'bs-sh__info--empty', false); h.empty = false; }
             setTitle(a, logoKnown(a.card));
+            // Название и логотип должны совпадать с фокусом уже в первом кадре.
+            // Остальные сведения обновляем один раз для оставшейся в фокусе карточки.
+            if (deferDetails) frame(function () {
+                if (!h.dead && h.mode === 'rows' && h.data === a) paintDetails(a, false);
+            });
+            else paintDetails(a, instant);
+        }
+        function paintDetails(a, instant) {
             var r = a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) : '';
             if (h.rankKey !== rk) {
                 h.rankKey = rk;
@@ -569,12 +609,7 @@
             }
             if (h.metaFor !== a) {
                 h.metaFor = a;
-                h.meta.innerHTML = '';
-                heroMeta(h.meta, a, h.tag);
-                // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
-                var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
-                if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
-                h.meta.insertBefore(mn, h.meta.firstChild);
+                heroMeta(h.meta, a, h.tag, svc && svc.color);
             }
             if (h.labelText !== a.label) { h.labelText = a.label; h.label.textContent = a.label; flip(h.label, 'hide', !a.label); }
             if (h.descrText !== a.descr) { h.descrText = a.descr; h.descr.textContent = a.descr; }
@@ -591,7 +626,7 @@
         function settle(a) {
             picture(a.img);
             if (logoKnown(a.card) === null) logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
-            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead) logoImg(url); }, true); });   // соседи — только при свободной очереди
+            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead && h.data === a && !document.hidden) logoImg(url); }, true); });
         }
         /** Название: текст — сразу; логотип — поверх текста, когда картинка готова (из памяти — в том же кадре, иначе
          *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
@@ -679,7 +714,7 @@
             if (!r || !r.appendChild) return;
             var view = r.querySelector ? r.querySelector('.card__view') : null;
             if (data.bs_mark === 'svc') return svcTile(r, view, el);
-            if (view) placeholder(view, el.title || el.name || '');
+            if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : el.title || el.name || '');
             if (data.bs_mark === 'top') {
                 var n = data.results.indexOf(el) + 1;
                 if (n < 1 || n > 10) return;
@@ -719,6 +754,7 @@
         }
         function stop() {
             h.dead = true;
+            art.stop();
             clearTimeout(h.feedT);
             clearTimeout(h.timer);
             clearTimeout(h.fadeT);
@@ -743,6 +779,9 @@
 
         return {
             onCreate: function () { S.homes = (S.homes || 0) + 1; try { build(); } catch (e) { plain(e); } },
+            onStart: art.resume,
+            onPause: art.pause,
+            onResize: art.resize,
             onController: function (ctrl) {
                 if (h.dead || !ctrl || !bill) return;
                 var t = ctrl.toggle;
@@ -769,8 +808,12 @@
                     }
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);
                     if (item && fn(item, 'use')) item.use({
-                        onActive: function (c, el) { if (h.mode !== 'rows') mode('rows'); show(el, data); },
-                        onInstance: function (c) { try { quietBg(c); } catch (e) {} },
+                        onActive: function (c, el) {
+                            art.wake();
+                            if (h.mode !== 'rows') mode('rows');
+                            show(el, data, !!item.bsCardWindow);
+                        },
+                        onInstance: function (c) { try { quietBg(c); art.card(c, item); } catch (e) {} },
                         onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} }
                     });
                 } catch (e) { log('ряд', e && e.message); }
@@ -798,7 +841,7 @@
             // постройка ряда в каждом повторе «вниз» не укладывалась в 16 мс)
             onDown: function () {
                 var c = this;
-                if (!S.keyRep) { try { feed(c, false); } catch (e) { log('ряды', e && e.message); } return; }
+                if (kind !== 'home' && !S.keyRep) { try { feed(c, false); } catch (e) { log('ряды', e && e.message); } return; }
                 if (h.feedF) return;
                 h.feedF = true;
                 frame(function () { h.feedF = false; try { feed(c, false); } catch (e) { log('ряды', e && e.message); } });
@@ -815,7 +858,7 @@
             },
             onlyBack: function () {
                 // меню сверху (15-topnav.js): Назад — наверх (на афишу) и в меню; «Назад» в меню — как в Lampa
-                if (topHomeBack()) { if (bill && h.mode !== 'bill') toBill(); topFocus(); return; }
+                if (topHomeBack()) { if (bill && h.mode !== 'bill') toBill(true); topFocus(); return; }
                 // Назад с рядов — на афишу; с афиши (и в «Новое и популярное») — как в Lampa
                 if (bill && h.mode !== 'bill' && toBill()) return;
                 if (kind === 'svc') return svcGo('all', '', '');          // с афиши сервиса — на «Всё»

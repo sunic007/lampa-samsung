@@ -375,15 +375,17 @@
      *  карточкам — копия (cloneNode). */
     function placeholder(view, text) {
         if (!view || view.querySelector('.bs-ph')) return;
-        var ph = S.phTpl, im = view.querySelector('.card__img');
-        if (ph) ph = ph.cloneNode(true);
+        // У широкого кадра название уже написано под изображением. Ему нужен только значок.
+        var ph, im = view.querySelector('.card__img');
+        if (text === null) ph = div('bs-ph bs-ph--wide');
+        else if (S.phTpl) ph = S.phTpl.cloneNode(true);
         else {
             ph = div('bs-ph');
             ph.innerHTML = ICONS.film;
             div('bs-ph__t', ph, '');
-            if (fn(ph, 'cloneNode')) S.phTpl = ph.cloneNode(true);     // нет cloneNode (старый движок) — каждый раз новая, как раньше
+            if (fn(ph, 'cloneNode')) S.phTpl = ph.cloneNode(true);
         }
-        if (ph.lastChild) ph.lastChild.textContent = text || '';
+        if (text !== null && ph.lastChild) ph.lastChild.textContent = text || '';
         view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
     }
     /** Логотип названия годится: не меньше 400×60 по своему размеру (мелкий растягивался и мылился, тёмный тонкий —

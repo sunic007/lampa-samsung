@@ -25,7 +25,7 @@
     var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1 };
     var BACK_KEYS = [8, 27, 461, 10009, 88];
     var TN = { on: false, el: null, items: {}, shown: false, cur: '', want: '', prev: '', going: false, fromMenu: false, set: null, foc: null,
-        hidden: false, clockT: 0, keyF: null, focF: null, back: null };
+        hidden: false, clockT: 0, focF: null, back: null };
 
     /** Меню сверху нужно: «Стрим» включён и его не выключили запасным ключом. */
     function topWanted() { return S.on && lsGet(TOP_KEY) !== 'false'; }
@@ -139,8 +139,14 @@
                 // на экране фокус не виден, пока пульт в меню (иначе две «таблетки»: «Смотреть» и пункт меню)
                 try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
                 C.collectionSet(TN.el);
-                C.collectionFocus(TN.items[TN.want] || TN.items.home || false, TN.el);
+                var target = TN.items[TN.want] || TN.items.home;
+                // У собственной строки все пункты видимы вместе. Не читаем offsetParent
+                // между сменой режима афиши и отрисовкой уже выбранного пункта.
+                if (!target || !fn(window.Navigator, 'focus') || !Navigator.focus(target)) C.collectionFocus(target || false, TN.el);
                 topLook();
+            },
+            update: function () {
+                frame(function () { if (TN.on && (Lampa.Controller.enabled() || {}).name === TOP) layer(); });
             },
             left: function () { topStep(-1); },
             right: function () { topStep(1); },
@@ -322,19 +328,16 @@
         return !!panel && !hasCls(panel, 'bs-sh--bill');
     }
 
-    /** Свои слушатели (из enable): пульт — вверх с верхнего ряда и «Назад»; фокус — какой пункт сейчас в фокусе. */
+    /** Фокус верхнего меню. Клавиши принимает общий обработчик пульта в enable. */
     function topStart() {
         if (Lampa.Api && Lampa.Api.sources && !Lampa.Api.sources[MINE]) Lampa.Api.sources[MINE] = mineSource();
-        if (!fn(document, 'addEventListener') || TN.keyF) return;
+        if (!fn(document, 'addEventListener') || TN.focF) return;
         TN.focF = function (e) { TN.foc = e && e.target; };
-        TN.keyF = function (e) { try { topKey(e); } catch (x) { log('меню сверху:', x && x.message); } };
         document.addEventListener('hover:focus', TN.focF, true);
-        document.addEventListener('keydown', TN.keyF, true);
     }
     function topStop() {
-        try { if (TN.keyF) document.removeEventListener('keydown', TN.keyF, true); } catch (e) {}
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
-        TN.keyF = TN.focF = null;
+        TN.focF = null;
         TN.foc = TN.back = TN.set = TN.act = null;
         TL.act = TL.sh = null;
         TN.fromMenu = false;
@@ -343,9 +346,15 @@
     }
     /** Нажатие пульта (до ядра). Вверх: ничего не сдвинулось (верхний ряд экрана) — в меню. «Назад» с экрана раздела из меню (кроме
      *  главной — у неё своё: с рядов наверх, onlyBack) и из всего меню — в меню. */
-    function topKey(e) {
+    function topKey(e, code) {
         if (!TN.on || !TN.shown || !e) return;
-        var code = e.keyCode || e.which || 0, en = Lampa.Controller.enabled() || {}, name = en.name || '';
+        code = code || e.keyCode || e.which || 0;
+        if (code !== 38 && BACK_KEYS.indexOf(code) < 0) {
+            // На главной режим меняет контроллер: topTake уже обновляет меню.
+            if (TN.cur !== 'home' && (code === 40 || code === 37 || code === 39)) later(topLook);
+            return;
+        }
+        var en = Lampa.Controller.enabled() || {}, name = en.name || '';
         if (code === 38) {
             if (!TOP_LIVE[name] || S.keyRep) { later(topLook); return; }   // зажатое «вверх» в меню не выезжает
             var was = TN.foc, ctrl = en.controller;
@@ -356,20 +365,19 @@
             });
             return;
         }
-        if (BACK_KEYS.indexOf(code) >= 0) {
-            // главная со своей панелью — «Назад» у неё свой (onlyBack: с рядов наверх и в меню); пустая («Моё») — здесь
-            var a = Lampa.Activity.active(), main = a && a.component === 'main' && !!document.querySelector('.activity--active .bs-sh__panel') && !document.querySelector('.activity--active .empty');
-            var fromMenu = name === 'menu' && TN.fromMenu;
-            // «Назад» в меню — только с экранов разделов, открытых из меню (bs_top: «Фильмы», «Моё»…); экраны глубже («Мой
-            // список», «Ещё» ряда, история) и разделы из всего меню (S) — как в Lampa, назад на прошлый экран
-            if (!fromMenu && (!TOP_LIVE[name] || main || !(a && a.bs_top))) return;
-            if (fromMenu) { TN.fromMenu = false; bodyClass('bs-stream-all', false); }
-            try { e.preventDefault(); } catch (x) {}
-            if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
-            topFocus(fromMenu ? 'apps' : '');
-            return;
+        // Назад из раздела, открытого сверху, возвращает в меню. У главной со своей
+        // панелью это делает onlyBack, у остальных экранов остаётся история Lampa.
+        var fromMenu = name === 'menu' && TN.fromMenu;
+        if (!fromMenu) {
+            var a = Lampa.Activity.active();
+            if (!TOP_LIVE[name] || !(a && a.bs_top)) return;
+            if (a.component === 'main' && document.querySelector('.activity--active .bs-sh__panel') &&
+                !document.querySelector('.activity--active .empty')) return;
         }
-        if (code === 40 || code === 37 || code === 39) later(topLook);
+        if (fromMenu) { TN.fromMenu = false; bodyClass('bs-stream-all', false); }
+        try { e.preventDefault(); } catch (x) {}
+        if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
+        topFocus(fromMenu ? 'apps' : '');
     }
     /** Главная («Для вас», «Моё», «Новое и популярное»): «Назад» ведёт наверх и в меню (onlyBack). false — меню нет (как раньше). */
     function topHomeBack() { return TN.on && TN.shown && !!TN.el; }
@@ -382,51 +390,49 @@
     var MINE_MAX = 30;
     function mineSource() {
         var fav = function (type) {
-            var r = [];
-            try { r = (Lampa.Favorite.get({ type: type }) || []).filter(function (c) { return c && c.id; }); } catch (e) { r = []; }
-            return r.slice(0, MINE_MAX);
+            try {
+                return (Lampa.Favorite.get({ type: type }) || []).filter(function (c) { return c && c.id; }).slice(0, MINE_MAX);
+            } catch (e) { return null; }
         };
         return {
             bsStream: true,
             clear: function () {},
             main: function (params, oncomplete, onerror) {
                 var out = [], cont = [];
-                try { cont = contCards(); } catch (e) { cont = []; }
-                if (cont.length) out.push({ results: cont.slice(0, MINE_MAX), title: T_MINE.cont, bs_mark: 'cont' });
+                try { cont = contCards(true); } catch (e) { cont = null; }
+                if (cont && cont.length) out.push({ results: cont.slice(0, MINE_MAX), title: T_MINE.cont, bs_mark: 'cont' });
                 var book = fav('book'), hist = fav('history');
-                if (book.length) out.push({ results: book, title: T_MINE.list });
-                if (hist.length) out.push({ results: hist, title: T_MINE.hist });
-                if (out.length) oncomplete(out); else onerror();
+                if (book && book.length) out.push({ results: book, title: T_MINE.list });
+                if (hist && hist.length) out.push({ results: hist, title: T_MINE.hist });
+                if (out.length) oncomplete(out); else onerror({ bsMineEmpty: !!(cont && book && hist) });
                 return function () {};
             }
         };
     }
-    var T_MINE = { cont: 'Продолжить просмотр', list: 'Мой список', hist: 'История', empty: 'Здесь пока пусто',
-        descr: 'Здесь будут фильмы и сериалы, которые вы начали смотреть, ваш список и история' };
-    /** Пустое «Моё» (новый человек): понятный текст вместо «Здесь пусто» ядра. Модуль — раньше Simple ядра (как listEmpty). */
+    var T_MINE = { cont: 'Продолжить просмотр', list: 'Мой список', hist: 'История' };
+    /** После Simple ядра: у его кнопки уже есть пульт и возврат фокуса. Повтор нужен только при ошибке чтения. */
     function mineEmptyUse(comp) {
         if (!comp || !fn(comp, 'use') || comp.__bsMine) return;
         comp.__bsMine = true;
         comp.use({
-            onEmpty: function () {
-                if (!S.on || !this.params || typeof this.params !== 'object') return;
-                var p = this.params.empty && typeof this.params.empty === 'object' ? this.params.empty : (this.params.empty = {});
-                p.title = T_MINE.empty;
-                p.descr = T_MINE.descr;
-                later(mineEmptyMark);
+            onEmpty: function (status) {
+                if (!S.on || !this.empty_class) return;
+                var empty = $(this.empty_class.render(true));
+                $(this.html).addClass('bs-sh--empty');
+                if (!(status && status.bsMineEmpty)) {
+                    empty.find('.empty__title').text('Не удалось загрузить «Моё»');
+                    empty.find('.empty__descr').text('Попробуйте обновить список.');
+                    return;
+                }
+                empty.find('.empty__title').text('Здесь появятся ваши фильмы');
+                empty.find('.empty__descr').text('Нажмите «В список» на карточке фильма. Фильмы и сериалы, которые вы начали смотреть, появятся здесь сами.');
+                empty.find('.empty__footer .simple-button').last().text('Выбрать фильм').off('hover:enter').on('hover:enter', function () {
+                    var catalog = topObj('movie');
+                    delete catalog.bs_top;                         // дочерний экран: Назад сразу вернёт кнопку пустой полки
+                    Lampa.Activity.push(catalog);
+                });
             }
-        }, 1);
-    }
-
-    /** Пустое «Моё»: экран главной (.bs-sh) с надписью ядра — класс bs-sh--empty (CSS: надпись по центру под меню, чистый фон). */
-    function mineEmptyMark() {
-        if (!document.querySelectorAll) return;
-        var all = document.querySelectorAll('.bs-sh .empty'), i, p;
-        for (i = 0; i < all.length; i++) {
-            for (p = all[i].parentNode; p && p !== document.body; p = p.parentNode) {
-                if (hasCls(p, 'bs-sh')) { $(p).addClass('bs-sh--empty'); break; }
-            }
-        }
+        });
     }
 
     /* ---------- оформление меню сверху ---------- */
@@ -453,17 +459,17 @@
             B + '.bs-tn-on.bs-tn-hide .bs-tn{opacity:0;' + tr('transform', 'translate3d(0,-100%,0)') + '}',
             'body.bs-stream-lite .bs-tn,body.no--animation .bs-tn{-webkit-transition:none!important;transition:none!important}',
             // 1.35em от шрифта Lampa: 30–31 px при 1920, 20–21 px при 1280 (правило 25); поля 96 px при 1920 (5 %)
-            '.bs-tn__row{' + flex + ';' + mid + ';padding:1.3em 3.1em 0 3.1em;font-size:1.35em;line-height:1.2;pointer-events:auto}',
-            I + '{position:relative;z-index:0;margin-right:.35em;padding:.32em .78em .38em;border-radius:1.2em;color:' + FOGA + ';font-weight:600;white-space:nowrap;' +
+            '.bs-tn__row{' + flex + ';' + mid + ';padding:calc(5vh + 3px) 3.1em 0;font-size:1.35em;line-height:1.2;pointer-events:auto}',
+            I + '{position:relative;z-index:0;margin-right:.35em;padding:.2em .78em;border-radius:1.2em;color:' + FOGA + ';font-weight:600;white-space:nowrap;' +
                 '-webkit-transition:-webkit-transform .16s ' + EASE + ',color 0s linear .034s;transition:transform .16s ' + EASE + ',color 0s linear .034s}',
-            I + ':before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;background:' + SCR + ';opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
+            I + ':before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;border:4px solid #74829D;background:' + SCR + ';opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
             I + '.bs-tn__i--on{color:' + SCR + '}',
             I + '.bs-tn__i--on:after{content:"";position:absolute;left:.78em;right:.78em;bottom:.02em;height:.14em;border-radius:.07em;background:' + SCR + '}',
             I + '.focus{color:' + NIGHT + ';' + tr('transform', 'scale(1.08)') + ';-webkit-transition:-webkit-transform .16s ' + EASE + ',color 0s linear .012s;transition:transform .16s ' + EASE + ',color 0s linear .012s}',
             I + '.focus:before{opacity:1}',
             I + '.focus:after{opacity:0}',
             'body.bs-stream-lite ' + I + ',body.bs-stream-lite ' + I + ':before{-webkit-transition:none;transition:none}',
-            '.bs-tn .bs-tn__i--ico{padding:.32em .45em .38em}',
+            '.bs-tn .bs-tn__i--ico{padding:.2em .45em}',
             '.bs-tn .bs-tn__i--ico svg{display:block;width:1.05em;height:1.05em}',
             '.bs-tn .bs-tn__i--apps{width:1.5em;height:1.5em;padding:0;margin-right:.55em;border-radius:.3em;background:' + A + ';color:' + SCR + ';font-weight:800;text-align:center;line-height:1.5em}',
             '.bs-tn .bs-tn__i--apps.focus{color:' + NIGHT + '}',

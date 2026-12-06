@@ -29,10 +29,10 @@
 
     /** Начатое: карточки bscontinue.js (ОК продолжает с места) + доля просмотра. Включены «Ряды на главной» bscontinue —
      *  сериал с новой серией там в своём ряду «Новые серии», здесь не повторяем (их «Продолжить с места» при «Стриме» нет). */
-    function contCards() {
+    function contCards(reportError) {
         var B = window.BSContinue, cards = [], recs = [], by = {}, skip = {};
         try { if (lsGet('bs_home_rows') === 'true' && fn(B, '_homeNews')) (B._homeNews() || []).forEach(function (c) { if (c && c.id) skip[c.id] = 1; }); } catch (e) {}
-        try { cards = fn(B, '_homeContinue') ? B._homeContinue(skip) || [] : []; } catch (e) { cards = []; }
+        try { cards = fn(B, '_homeContinue') ? B._homeContinue(skip, reportError) || [] : []; } catch (e) { if (reportError) throw e; }
         try { recs = fn(B, '_load') ? B._load() || [] : []; } catch (e) { recs = []; }
         for (var i = 0; i < recs.length; i++) if (recs[i] && recs[i].card && !by[recs[i].card.id]) by[recs[i].card.id] = recs[i];
         contOverview(cards);
@@ -675,7 +675,20 @@
     function preKey(tab, kind) { var s = tab === 'all' ? null : svcById(tab); return s ? s.id + '|' + svcKindOf(s, kind) : tab === 'all' ? 'all' : ''; }
     /** Картинка готова к показу: cb(true) после декодирования (или загрузки), cb(false) — не загрузилась. Ровно один раз. */
     function heroLoad(im, url, cb) {
-        var done = false, fin = function (ok) { if (done) return; done = true; im.onload = im.onerror = null; if (ok) im.bsReady = true; cb(ok); };
+        if (im.bsReady) return cb(true);
+        if (im.bsUrl === url) return heroLoadNow(im, url, cb);
+        artImage(im, function () { heroLoadNow(im, url, cb); }, function () { im.bsUrl = ''; im.bsLoad = null; });
+    }
+    function heroLoadNow(im, url, cb) {
+        var fin = function (ok) {
+            if (im.bsLoad !== fin) return;
+            im.bsLoad = null;
+            im.onload = im.onerror = null;
+            if (ok) im.bsReady = true;
+            else im.bsUrl = '';
+            cb(ok);
+        };
+        im.bsLoad = fin;
         if (im.bsReady) return fin(true);
         var plain = function () { im.onload = function () { frame(function () { fin(true); }); }; };
         im.onerror = function () { fin(false); };
@@ -687,12 +700,13 @@
             if (!p || !fn(p, 'then')) return;
             im.onload = null;
             p.then(function () { fin(true); }, function () {
+                if (im.bsLoad !== fin) return;
                 // decode() отказал: загрузку оборвали (src = '') — тогда нас уже не ждут; иначе картинка могла загрузиться
                 if (im.complete && im.naturalWidth > 0) fin(true); else if (im.bsUrl === url && !im.complete) plain(); else fin(false);
             });
         } catch (e) { plain(); }
     }
-    function heroFree(im) { if (!im) return; im.onload = im.onerror = null; im.bsReady = false; im.bsUrl = ''; try { im.src = ''; } catch (e) {} }
+    function heroFree(im) { if (!im) return; artFree(im); im.onload = im.onerror = im.bsLoad = null; im.bsReady = false; im.bsUrl = ''; try { im.src = ''; } catch (e) {} }
     function svcPre(tab, kind, mode) {
         var s = tab === 'all' ? null : svcById(tab), k = s ? svcKindOf(s, kind) : '', key = preKey(tab, kind);
         if (!key || mode === 'none' || P.key === key) return;
@@ -1045,9 +1059,23 @@
         t.style.borderColor = svc.color;
         return t;
     }
-    function heroMeta(meta, a, tag) {
-        if (tag) meta.appendChild(tag);                              // «Prime Video» · 72% рейтинг · 2022 · Сериал …
-        for (var i = 0; i < a.meta.length; i++) { var s = document.createElement('span'); s.className = a.meta[i].c || ''; s.textContent = a.meta[i].t; meta.appendChild(s); }
+    function heroMeta(meta, a, tag, color) {
+        // Строка следует за фокусом синхронно. Между фильмами меняем её текст, сохраняя готовые span.
+        var name = meta.firstChild, i, node, value, offset = tag ? 2 : 1;
+        if (!hasCls(name, 'bs-sh__mname')) {
+            name = document.createElement('span'); name.className = 'bs-sh__mname';
+            if (color) name.style.borderColor = color;
+            meta.insertBefore(name, meta.firstChild);
+        }
+        if (name.textContent !== a.title) name.textContent = a.title;
+        if (tag && tag.parentNode !== meta) meta.insertBefore(tag, name.nextSibling);
+        for (i = 0; i < a.meta.length; i++) {
+            node = meta.children[offset + i]; value = a.meta[i];
+            if (!node) { node = document.createElement('span'); meta.appendChild(node); }
+            if (node.className !== (value.c || '')) node.className = value.c || '';
+            if (node.textContent !== value.t) node.textContent = value.t;
+        }
+        while (meta.children.length > offset + i) meta.removeChild(meta.lastChild);
     }
     /** Кадр афиши новой вкладки декодирован — проявляется в заготовке поверх прежнего (анимация opacity — у видеокарты). */
     function tabGhostArt(url) {

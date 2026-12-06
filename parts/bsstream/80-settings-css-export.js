@@ -26,9 +26,20 @@
             onChange: function () { step('профиль', profile); }
         });
     }
+    // BSStyle переключает оформление синхронно после BSStream.disable().
+    // Правила «Подборок» живут в его таблице стилей и удаляются вместе с ней.
+    function collectionFocusCss() {
+        var sheet = document.getElementById('bs-style-css');
+        if (!sheet || sheet.bsCollectionFocus || !hasCls(document.body, 'bs-style-podborki')) return;
+        sheet.appendChild(document.createTextNode('.bs-home--podborki .items-line .card.focus{z-index:1}' +
+            // Под афишей помещаются постер ×1,2, три строки названия и год.
+            '.bs-home--podborki .bs-hero{max-height:11em}'));
+        sheet.bsCollectionFocus = true;
+    }
     function start() {
         try { addSettings(); } catch (e) { log('настройки', e && e.message); }
         try { svcForget(); } catch (e) { log('сервис', e && e.message); }
+        if (fn(S2(), 'current') && S2().current() === 'podborki') frame(collectionFocusCss);
     }
 
     /* ---------- оформление: только transform и opacity, без blur и backdrop-filter (слабые ТВ) ---------- */
@@ -38,9 +49,10 @@
         var grad = function (dir, wdir, stops) { return 'background:-webkit-linear-gradient(' + wdir + ',' + stops + ');background:linear-gradient(' + dir + ',' + stops + ')'; };
         var clamp = function (n) { return 'overflow:hidden;display:-webkit-box;-webkit-line-clamp:' + n + ';-webkit-box-orient:vertical'; };
         var SB = 'body.bs-stream:not(.settings--open) ';
+        var TK = 'body.bs-stream.bs-turk-on:not(.settings--open) .selectbox__';
         /* Вид D (владелец 2026-12-03, _docs/mockups/buttons-live-D.gif) — как в Google TV (androidx.tv.material3): фон — ночь,
          * поверхности — сумерки / вечер, текст — экран / туман. Кнопка — «таблетка»: без фокуса вечер .8 и текст .8, в фокусе
-         * белая, тёмный текст, рост 1.1, без рамки и свечения. Карточка — скругление 8dp, в фокусе рост 1.1 и светлая рамка
+         * белая, тёмный текст, рост 1.1 и матовая кромка внутри заливки. Карточка — скругление 8dp, в фокусе рост 1.1 и светлая рамка
          * (.22em: 3 px при 1280, 5 px при 1920), без свечения. Солнце — ТОЛЬКО прогресс и значок «новый». Движется только
          * transform и opacity (.16 с): белая заливка и рамка — слой (::before / ::after), проявляется прозрачностью. Цвет
          * подписи меняется шагом (переход цвета 0 с с задержкой — без промежуточных кадров) в тот момент, когда заливка проявилась
@@ -73,7 +85,7 @@
             scale = scale === undefined ? 1.1 : scale;
             return [sels(sel, '') + '{position:relative;z-index:0;' + trans(MOVE + ',' + STEP) + '}',
                 sels(sel, ':before') + '{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;' +
-                    'background:' + SCR + ';box-shadow:none;opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
+                    'border:4px solid #74829D;background:' + SCR + ';box-shadow:none;opacity:0;' + tr('transition', 'opacity .16s ' + EASE) + '}',
                 sels(sel, '.focus') + '{color:' + NIGHT + ';' + trans(MOVE + ',' + STEP_IN) + (scale ? ';' + tr('transform', 'scale(' + scale + ')') : '') + '}',
                 sels(sel, '.focus:before') + '{opacity:1}',
                 lite(sel) + ',' + lite(sel, '.focus') + ',' + lite(sel, ':before') + '{' + tr('transition', 'none') + '}'];
@@ -252,7 +264,7 @@
             '.bs-sh__btn.bs-sh__btn--ic{width:2.95em;padding:0;margin:0 auto;' + tr('justify-content', 'center') + ';-webkit-box-pack:center;' + tr('transform-origin', '50% 50%') + '}',
             '.bs-sh__btn.bs-sh__btn--ic span{display:none}',
             '.bs-sh__btn.bs-sh__btn--ic svg{margin:0;width:1.35em;height:1.35em}',
-            '.bs-sh__ibl{margin-top:.35em;font-size:1.22em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6)}',
+            '.bs-sh__ibl{margin-top:.35em;font-size:1.28em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6)}',
             '.bs-sh__ib .bs-sh__btn.focus+.bs-sh__ibl{color:' + SCR + '}',
             // первая кнопка растёт от левого края — не выходит за край текста
             '.bs-sh__btn:first-child{' + tr('transform-origin', '0 50%') + '}',
@@ -300,10 +312,12 @@
             '.bs-sh .items-line__body>.scroll{overflow:hidden;margin:-1.6em 0 -1.6em .6em;padding:1.6em 0}',
             /* постер не загрузился — заглушка с названием вместо адреса картинки Lampa */
             '.bs-sh .card__img-broken{display:none}',
+            '.bs-sh .full-episode__img{-webkit-transition:none;transition:none}',
             '.bs-ph{display:none;position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;overflow:hidden;' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
-            '.bs-img-fail .bs-ph{display:block}',
+            '.bs-sh .card__img:not([src])+.bs-ph,.bs-img-fail .bs-ph{display:block}',
             '.bs-img-fail .card__img{visibility:hidden}',
-            '.bs-ph svg{position:absolute;left:50%;top:38%;width:2.6em;height:2.6em;margin:-1.3em 0 0 -1.3em;color:#5A6A96}',
+            '.bs-ph svg,.bs-ph--wide:before{position:absolute;left:50%;top:38%;width:2.6em;height:2.6em;margin:-1.3em 0 0 -1.3em;color:#5A6A96}',
+            '.bs-ph--wide:before{content:"";background:center/contain no-repeat url("data:image/svg+xml,' + encodeURIComponent(ICONS.film.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ').replace('currentColor', '#5A6A96')) + '")}',
             '.bs-ph__t{position:absolute;left:.7em;right:.7em;bottom:2.6em;color:#fff;font-weight:800;font-size:1.05em;line-height:1.2;' + clamp(3) + '}',
             '.bs-sh .card--wide .bs-ph__t{display:none}',
             '.bs-sh .card .card__view,.bs-sh .card .card__img{border-radius:' + CARD_R + '}',
@@ -434,10 +448,24 @@
             '.bs-sh .card .card__view{' + trans(MOVE) + '}',
             'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
             '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-sh--home .items-line .card.focus{z-index:1}',
             // вид D: рамка фокуса — светлая, снаружи по краю кадра, слой ::after (проявляется прозрачностью), без свечения; с ростом 1.1
             // не касается соседа, номера и заголовка (browser-smoke --focus-only, --card-focus-only)
             '.bs-sh .card .card__view:after,.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{z-index:2;' + cardBorder(1) + '}',
             '.bs-sh .card.focus .card__view:after{opacity:1}',
+            // Карточка Shots у ядра — отдельный компонент, кадр и подпись растут независимо.
+            '.bs-sh .card-episode{margin-right:2.25em}',
+            '.bs-sh .card-episode .full-episode{' + tr('transform-origin', '50% 0') + '}',
+            '.bs-sh .card-episode:first-child .full-episode{' + tr('transform-origin', '0 0') + '}',
+            '.bs-sh .card-episode.focus .full-episode{' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-sh .card-episode.focus .full-episode:after{left:-4px;right:-4px;top:-4px;bottom:-4px;border-width:4px}',
+            // При смене окна рядов изображения готовы группой. Рисуем их и кромку сразу,
+            // движение сохраняют скролл и выбранная карточка D.
+            '.bs-sh--home .items-line img,.bs-sh--home .card .card__view:after,.bs-sh--home .card.focus .card__view:after,' +
+                '.bs-sh--home .card:not(.focus) .card__view,.bs-sh--home .bs-sh__logo,.bs-sh--home .bs-tabs,' +
+                '.bs-sh--home .bs-tab:before,.bs-sh--home .bs-sh__btn:before,' +
+                '.bs-sh--home .bs-sh__info,body.bs-stream-home .noty,body.bs-stream-home .bs-tn{' + tr('transition', 'none') + '!important}',
+            '.bs-sh--home .bs-tab,.bs-sh--home .bs-sh__btn{-webkit-transition-property:-webkit-transform!important;transition-property:transform!important}',
             '.bs-sh .card.hover:not(.focus) .card__view:after{opacity:.5}',
             'body.bs-stream-lite .bs-sh .card .card__view:after{' + tr('transition', 'none') + '}',
             /* топ 10: большая цифра с обводкой и постер */
@@ -530,7 +558,7 @@
             '.bs-sf-btn svg{width:1.3em;height:1.3em}',
             '.bs-sf-btn span{margin-left:.55em}',
             'body.bs-stream .bs-sf .full-start__button.bs-watch,body.bs-stream .bs-sf .full-start__button.button--priority{font-weight:800}',
-            // вид D: в фокусе белая «таблетка», рост 1.1, без рамки (focusFill ниже). Отступ между кнопками 1.5em: выросшая кнопка
+            // Вид D: в фокусе светлая «таблетка» с внутренней кромкой, рост 1.1 (focusFill ниже). Отступ 1.5em: выросшая кнопка
             // не ближе 8 px к соседней и при 1280, и при 1920 (browser-smoke --card-buttons-only). Главная кнопка — первая в ряду:
             // растёт от левого края (не выходит за край текста), поэтому отступ после неё больше — на её рост вправо
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play,body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf .full-start-new__buttons>.button--priority,.bs-sf__chip{' + tr('transform-origin', '0 50%') + '}',
@@ -580,6 +608,11 @@
             // запас внизу: последний пункт (у «Года» — «1990-е и раньше») доезжает до экрана целиком (11d); сверху и между
             // пунктами — место под кольцо фокуса (design2: зазор и солнце, как у кнопок карточки — задача 17)
             SB + '.selectbox__body .scroll__body{padding-top:.5em;padding-bottom:2.4em}',
+            // Фильтры турецкой сетки: заголовок стоит над прокруткой, последний пункт доезжает выше нижнего поля ТВ.
+            '@media screen and (min-width:768px){' + TK + 'head{padding-top:5vh}' +
+                TK + 'body{height:auto!important;min-height:0;overflow:hidden}' +
+                TK + 'body .scroll__content{padding:5vh 0}' +
+                TK + 'body .scroll__body{padding:0 0 .75em}}',
             SB + '.selectbox-item{margin:.3em 5.2em .3em 1em;padding:.95em 1.1em;border-radius:' + CARD_R + ';color:' + SCR + '}',
             SB + '.selectbox-item__title{font-size:1.45em;font-weight:600;line-height:1.3}',
             SB + '.selectbox-item__subtitle{margin-top:.25em;font-size:1.25em;color:' + FOG + ';' + trans(STEP) + '}',

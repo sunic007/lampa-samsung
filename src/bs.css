@@ -207,3 +207,14 @@ body.bs-kb-hidden .search__keypad { display: none; }
 
 /* «Загрузка» дольше 5 с (bsfix.js slowHint): под ней — «Источник отвечает долго · Назад — отменить» */
 .loading-layer__text .bs-load-hint { display:block; margin-top:0.35em; font-size:0.72em; opacity:0.75; white-space:nowrap; }
+
+/* Рамка внутри строки сохраняет размеры классического меню при движении пульта. */
+body:not(.bs-stream) .selectbox-item.focus { outline: 4px solid #d9dde2; outline-offset: -4px; }
+
+/* Подписи ТВ в штатной карточке, списке источников и панели плеера. */
+@media (min-width: 768px) {
+  .card .card__age, .card .card__quality,
+  .online .online__quality, .player-panel__timenow, .player-panel__timeend { font-size: 1.28em; }
+  .torrent-filter .simple-button--filter > div { font-size: 1.07em; margin-left: .5em; }
+  .card .card__quality { left: .25em; bottom: 2em; padding: .15em .35em; }
+}

@@ -7172,7 +7172,7 @@ async function serviceTests() {
                 t('афиша C: в рядах логотип-картинка не меньше 85 px из 1080; название при логотипе — первым в строке сведений, а не рядом с логотипом',
                     sc > sc0 && hh * sc * 22.81 >= 85 && /\.bs-sh__logo--img \.bs-sh__name\{display:none\}/.test(cssM) &&
                     /\.bs-sh__meta \.bs-sh__mname\{display:none/.test(cssM) && /\.bs-sh__logo--img~\.bs-sh__meta \.bs-sh__mname\{display:inline-block;[^}]*border:\.1em solid/.test(cssM) &&
-                    /insertBefore\(mn, h\.meta\.firstChild\)/.test(require('fs').readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
+                    q('.bs-sh__meta').firstChild === q('.bs-sh__mname') && q('.bs-sh__mname').textContent === q('.bs-sh__logo').getAttribute('data-title'));
             }
             {   // карточка: под логотипом-картинкой — название текстом (как на афише)
                 const par = k0 => { const p = s.document.createElement('div'), ti = s.document.createElement('div'), nx = s.document.createElement('div'); ti.className = 'full-start-new__title'; nx.className = 'bs-sf__info'; p.appendChild(ti); p.appendChild(nx); ti.bsName = k0; return { p, ti, nx }; };
@@ -7486,8 +7486,9 @@ async function serviceTests() {
                     /\n\.bs-sh--np \.bs-sh__shade:before\{display:none\}/.test(cssS));
                 const btn = ruleS('.bs-sh__btn'), tab = ruleS('.bs-tab'), on = ruleS('.bs-tab--on'), add = ruleS('.bs-tab--add');
                 const edge = /box-shadow:inset 0 0 0 \.(0[6-9]|1)em rgba\(243,245,250,\.(3[5-9]|[4-6]\d?)\)/;
-                t('сервисы: кнопки афиши без фокуса — сплошной «вечер» без обводки (владелец 2026-12-04); «Смотреть» — синяя (у сервиса — его плитка), значки круглые с подписью ≥ 1.2em',
-                    /background:#26345A[;}]/.test(btn) && !edge.test(btn) && /background:#2B4A8F/.test(ruleS('.bs-sh__btn--main')) && /width:2\.95em;padding:0/.test(ruleS('.bs-sh__btn.bs-sh__btn--ic')) && /font-size:1\.22em/.test(ruleS('.bs-sh__ibl')));
+                const captionEm = /font-size:([\d.]+)em/.exec(ruleS('.bs-sh__ibl'));
+                t('сервисы: кнопки афиши без фокуса — сплошной «вечер» без обводки; «Смотреть» — синяя, значки круглые с подписью ≥ 1.25em',
+                    /background:#26345A[;}]/.test(btn) && !edge.test(btn) && /background:#2B4A8F/.test(ruleS('.bs-sh__btn--main')) && /width:2\.95em;padding:0/.test(ruleS('.bs-sh__btn.bs-sh__btn--ic')) && captionEm && Number(captionEm[1]) >= 1.25);
                 t('сервисы: «сегменты» (владелец 2026-12-04) — вкладки без фокуса прозрачные, подпись светлая; сервисы и «Сериалы · Фильмы» — тёмные капсулы без обводки; «Сериалы · Фильмы» — строкой ниже (владелец 2026-12-05)',
                     /background:transparent[;}]/.test(tab) && !edge.test(tab) && /color:#A9B3CB/.test(tab) && !/background:/.test(add) &&
                     /\.bs-tabs__row,\.bs-tabs__sub\{display:inline-block;[^}]*background:#17213D\}/.test(cssS) && !/\.bs-tabs__row,\.bs-tabs__sub\{[^}]*box-shadow/.test(cssS) && /\.bs-tabs__sub\{margin-top:\.35em\}/.test(cssS) && !/\.bs-tabs__sub\{margin-left/.test(cssS));
@@ -9072,6 +9073,78 @@ async function serviceTests() {
                         return { x, V: x.M._svc, reqs, clears, imgs, rep, ck };
         };
         const answer = (rq, from) => rq.ok({ results: cardsOf(from || 1, 12) });
+        const queueImage = () => Object.assign(new EventTarget(), {
+            src: '', removeAttribute() { this.src = ''; }, getAttribute() { return this.src; }
+        });
+        for (const decode of [false, true]) {
+            const a = mk(), im = queueImage(), results = [], url = 'https://img/retry.jpg';
+            if (decode) im.decode = () => ({ then(ok) { im.decoded = ok; } });
+            const retry = ok => {
+                results.push(ok);
+                if (!ok) a.V.heroLoad(im, url, next => results.push(next));
+            };
+            a.V.heroLoad(im, url, retry);
+            a.ck.go(10000);
+            if (im.src === url) {
+                if (decode) im.decoded(); else im.onload();
+                im.dispatchEvent(new Event('load'));
+                a.ck.go(20);
+            }
+            t('афиша: повтор того же URL из callback тайм-аута, decode=' + decode, results.join() === 'false,true');
+        }
+        {
+            const a = mk(), ctx = a.x.ctx;
+            // Та же очередь, отдельный экран с управляемыми картинками и часами.
+            Object.assign(ctx, { S:{on:true}, fn:(o,k) => typeof o?.[k] === 'function',
+                frame:f => ctx.setTimeout(f, 16), lite:() => false });
+            vm.runInContext(fs.readFileSync(path.join(SRC, '../parts/bsstream/29-home-images.js'), 'utf8'), ctx);
+            const starts = [0, 0];
+            starts.forEach((_, i) => ctx.artQueue([queueImage()], () => starts[i]++, i));
+            a.ck.go(50);
+            for (let i = 0; i < 5; i++) {
+                const hero = queueImage();
+                ctx.artImage(hero, () => ctx.setTimeout(() => hero.dispatchEvent(new Event('load')), 20));
+                a.ck.go(100);
+            }
+            t('афиша: быстрые переключения прерывают одну и ту же плитку не более одного раза',
+                starts.every(count => count <= 2));
+            ctx.artOff();
+            ctx.Lampa.Platform.screen = () => false;
+            const item = {}, im = queueImage();
+            let requests = 0;
+            const card = { item, images:[im], visible:true, load() {
+                if (++requests === 2) ctx.setTimeout(() => im.dispatchEvent(new Event('load')), 10);
+            }};
+            const root = new EventTarget();
+            const screen = ctx.homeArt({ html:root, items:[{items:[item], bsArt:[card]}] });
+            screen.wake();
+            a.ck.go(40000);
+            t('постер без пульта: зависшая загрузка освобождает место и ждёт прокрутки', requests === 1 && !card.job);
+            root.dispatchEvent(new Event('scroll'));
+            a.ck.go(100);
+            t('постер без пульта: прокрутка в том же ряду загружает пропавшую картинку', requests === 2 && card.done);
+            screen.stop();
+            // Таймер и отложенный повтор Card.onVisible. В браузерном тесте их запускает само ядро.
+            const tile = {}, poster = queueImage(), broken = [];
+            const record = { item:tile, images:[poster], visible:true, load() {
+                poster.src = 'silent';
+                poster.onerror = () => {
+                    broken.push(poster.src);
+                    ctx.clearTimeout(tile.img_timer);
+                    tile.img_timer_next = ctx.setTimeout(() => {
+                        poster.src = 'mirror';
+                        poster.dispatchEvent(new Event('load'));
+                    }, 2000);
+                };
+                tile.img_timer = ctx.setTimeout(poster.onerror, 15000);
+            }};
+            const posters = ctx.homeArt({ items:[{items:[tile], bsArt:[record]}] });
+            posters.wake();
+            a.ck.go(30000);
+            t('постер: молчащий адрес учтён ядром, загружено рабочее зеркало',
+                broken.join() === 'silent' && poster.src === 'mirror' && record.done);
+            posters.stop();
+        }
         {   // ряд из памяти между запусками — без сети; постарше — сразу и тихое обновление
             const p0 = load('bsstream.js', 'BSStream').M._svc, nf = p0.list[0], path = p0.path(nf, 'tv', 'top');
             const fresh = {}; fresh[path] = { t: NOW - 60000, r: cardsOf(50, 12) };
@@ -9852,6 +9925,10 @@ async function serviceTests() {
     sc.S.start();
     t('ревью 2.4.17 #1: схема пришла до показа экрана — при показе (start / toggle) она посередине по высоте',
         top0 === '0px' && track0.style.top === '150px');
+    const fullSize = sc.html.style.fontSize;
+    map0.offsetHeight = 250;
+    sc.S.start();
+    t('хронология: если ветви занимают всю карту, шрифт сохраняет размер', sc.html.style.fontSize === fullSize);
     // D: в шапке Lampa уже «Хронология» — над названием только «как связаны фильмы»; слово — только в «Стриме» (без шапки)
     const kw0 = sc.q('bs-chr__kw')[0];
     t('QA 2.4.17 D: «Хронология ·» над названием — отдельным словом, видно только в «Стриме»',
@@ -9872,16 +9949,17 @@ async function serviceTests() {
     t('QA 2.4.17 A: ✓ и полоска — поверх кадра (z-index), заглушка под загруженным кадром скрыта, притушен только кадр',
         /'\.bs-chr__check\{position:absolute;z-index:1/.test(SRC_CHR) && /'\.bs-chr__bar\{position:absolute;z-index:1/.test(SRC_CHR) &&
         /'\.bs-chr__thumb--pic \.bs-chr__ph\{display:none\}'/.test(SRC_CHR) && /'\.bs-chr__node--done \.bs-chr__img--on\{opacity:\.65\}'/.test(SRC_CHR));
-    // B: кадры у всех видимых колонок (на 1920 их ~7), а не только ±4 от фокуса
+    // Пять видимых колонок и один сосед с каждой стороны, в том числе после дальнего перехода.
     const BIG = { n: 'Большая', m: [], o: 0, x: {} };
     for (let i = 1; i <= 25; i++) { BIG.m.push(100 + i); BIG.x[100 + i] = ['Фильм ' + i, (1990 + i) + '-01-01', '/b' + i + '.jpg', '', 'm', 100 + i]; }
     c = mkChrono({ net: dataNet(null, null, { 'index.json': { v: 2, b: 'B1', t: '', s: 4, g: { 101: BIG.m } }, 'f1.json': { b: 'B1', f: { 101: BIG } } }) });
     sc = scr(c, { id: 101, title: 'Фильм 1', source: 'tmdb' });
-    sc.q('bs-chr__map')[0].offsetWidth = 1800;
+    sc.q('bs-chr__map')[0].offsetWidth = 1312; // 82em карты, как в браузере: у стенда 1em = 16px
     c$(sc.q('bs-chr__node')[0]).trigger('hover:focus');
-    const withImg = sc.q('bs-chr__node').filter(e => e.children[0].children.some(k => ccls(k).indexOf('bs-chr__img') >= 0)).map(e => +e.getAttribute('data-id') - 101);
-    t('QA 2.4.17 B: кадры у всех видимых колонок (1800 px — 10 колонок по 16 px·11.8) и ещё двух, дальних — нет',
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].every(i => withImg.indexOf(i) >= 0) && withImg.indexOf(20) < 0 && Math.max.apply(null, withImg) <= 12);
+    const withImg = () => sc.q('bs-chr__node').filter(e => e.children[0].children.some(k => ccls(k).indexOf('bs-chr__img') >= 0)).map(e => +e.getAttribute('data-id') - 101).join();
+    t('классическая схема: кадры пяти частей и соседа впереди', withImg() === '0,1,2,3,4,5');
+    c$(sc.q('bs-chr__node')[24]).trigger('hover:focus');
+    t('классическая схема: у последней части кадры пяти последних частей и соседа слева', withImg() === '19,20,21,22,23,24');
     // сборщик индекса (tools/chrono_build.py): 7-е поле и один фильм — в одной франшизе (self-test, если есть python)
     {
         const cp = require('child_process');
@@ -9902,7 +9980,7 @@ async function serviceTests() {
     t('хронология: вид «Стрима» — фон ночь, без чёрного, текст ≥ 1.3em, фокус — светлая рамка у узлов и белая заливка у переключателя',
         /'\.bs-chr\.bs-chr--s\{background:' \+ NIGHT/.test(SCC) && /NIGHT = '#0B1326'/.test(SCC) && !/#000\b|rgba\(0,0,0/.test(SCC) &&
         (SCC.match(/font-size:[\d.]+em/g) || []).every(x => parseFloat(x.slice(10)) >= 1.3) && /\.bs-chr__node\.focus:after\{opacity:1\}/.test(SCC) &&
-        /\.bs-chr__mode\.focus:before\{opacity:1\}/.test(SCC) && /s: \{ min: 1,/.test(SRCC));
+        /\.bs-chr__mode\.focus:before\{opacity:1\}/.test(SCC));
 }
 /* ---- loader.js / update.js: «Хронология» зарегистрирована ---- */
 {
