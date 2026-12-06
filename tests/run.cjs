@@ -11733,7 +11733,7 @@ async function serviceTests() {
         t('Z01, соседний балансер: там серии 1–26 — сами включаем 26-ю', f.entered.join() === 'S1E26' && f.missed.length === 0);
         f = mkFix({ next: ['a', 'b', 'c', 'd', 'e'] });
         f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
-        for (let i = 0; i < 6; i++) { f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(500); }
+        for (let i = 0; i < 6; i++) { f.c.draw(epsI(1, 1, 15 - i), f.params); f.clk.run(500); }
         t('Z01, соседний балансер: сезона нет ни в одном из трёх соседних — дальше не ходим, поиску сказано «сезона нет»', f.switched.length === 3 && f.missed.length >= 1 && f.missed[0].hasSeason === false && f.entered.length === 0 && f.own.length === 0);
         f = mkFix({ next: ['a', 'b'] });
         f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(9000);
@@ -11798,6 +11798,53 @@ async function serviceTests() {
         f.keys.forEach(fn => fn({ code: 40 }));
         f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(9000);
         t('Z01, соседний балансер: человек нажал кнопку пульта — сами уже ничего не включаем', f.switched.join() === 'lordfilm' && f.keys.length > 0 && f.entered.length === 0 && f.own.length === 0);
+        for (const last of [26, 25]) {
+            const f = mkFix({ next: ['lordfilm'] });
+            f.M._hookPlay();
+            f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+            f.c.draw(epsI(1, 1, 26), { onEnter(it) {
+                f.entered.push(it.episode);
+                f.clk.set(() => f.ctx.Lampa.Player.play({ season: it.season, episode: it.episode }), 2000);
+            } });
+            f.clk.run(600);
+            f.c.draw(epsI(1, 1, last), f.params); f.clk.run(2000);
+            const p = f.played[0];
+            t('Z01: список 1–' + last + ' во время загрузки ссылки — привязка к S2E11 действует только для 1–26',
+                f.entered.join() === '26' && f.played.length === 1 && (last === 26 ? p.s === 2 && p.e === 11 : p.s === 1 && p.e === 26));
+            if (last === 26) {
+                f.ctx.Lampa.PlayerPlaylist.listener.send('select', { item: { season: 1, episode: 25 } });
+                t('Z01: после перерисовки при загрузке ссылки переход по плейлисту сохраняет счёт TMDB', f.sel.join() === 'S2E10');
+            }
+        }
+        for (const armed of [false, true]) {
+            const f = mkFix({ next: ['lordfilm', 'hdvb'] });
+            f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+            if (armed) { f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(300); }
+            f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(150);
+            if (!armed) { f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(400); }
+            const onTime = f.entered.join() === 'S1E26' && f.M.listed().eps.length === 26;
+            f.clk.run(9000);
+            t('Z01: поздний список VeoVeo при активном LordFilm ' + (armed ? 'сохраняет назначенный ОК' : 'даёт дождаться списка соседа'),
+                onTime && f.entered.length === 1 && f.switched.join() === 'lordfilm' && !f.missed.length && !f.own.length);
+        }
+        {
+            const f = mkFix({ s: 9, e: 2, next: ['filmix'], bal: 'hdvb' });
+            f.c.draw(epsI(1, 1, 33), f.params); f.clk.run(500);
+            const filmix = epsI(1, 1, 33).map(it => ({ ...it, method: 'play' }));
+            f.c.draw(filmix, f.params); f.clk.run(500);
+            t('Z01: у HDVB и Filmix по 33 серии, но сосед дал прямой запуск вместо запроса ссылки — завершаем поиск без ожидания таймера',
+                f.switched.join() === 'filmix' && !f.entered.length && f.missed.length === 1 && !f.missed[0].hasSeason);
+        }
+        {
+            const f = mkFix({ next: ['lordfilm'] }), twins = [];
+            f.ctx.BSSources.twinList = (movie, season, count) => count === 12 ? { id: 8 } : null;
+            f.ctx.BSSources.wrongTitle = (comp, twin) => { twins.push(twin.id); return true; };
+            f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+            f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(100);
+            f.c.draw(epsI(1, 1, 12), f.params); f.clk.run(9000);
+            t('Z01: обнаружен тёзка во время отложенного ОК — сообщаем один раз и завершаем поиск',
+                twins.join() === '8' && !f.entered.length && !f.missed.length && f.switched.join() === 'lordfilm');
+        }
         for (const change of ['пульт', 'перерисовка', 'прежний балансер', 'только прежний']) {
             f = mkFix({ next: ['lordfilm'] });
             f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);

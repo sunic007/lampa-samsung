@@ -403,7 +403,7 @@ var BSFix = (function () {
             var a = Lampa.Activity.active(), c = a && a.activity && a.activity.component, pick = c && c.__bsMapped;
             if (!pick) return;
             c.__bsMapped = null;
-            var L = pick.list, m = { movie: a.movie, shown: pick.shown, eps: L.eps, comp: c, list: L, row: pick.row }, i;
+            var L = pick.list, m = { movie: a.movie, shown: pick.shown, eps: L.eps, comp: c, list: c.__bsList || L, row: pick.row }, i;
             if (!m.movie || (pick.row && !document.documentElement.contains(pick.row)) || pick.episode !== itemNumber(d, m)) return;
             if (!trueItem(d, m)) return;
             log('серия', 'в списке E' + pick.episode + ' — по TMDB S' + d.season + ' E' + d.episode);
@@ -680,10 +680,14 @@ var BSFix = (function () {
                 return select;
             };
             c.draw = function (items, params) {
-                var miss = null, twin = null;
-                if (this.__bsWant) { clearTimeout(this.__bsWant.enter); this.__bsWant.enter = 0; }
-                this.__bsMapped = null;
-                try { this.__bsList = listOf(items, params); } catch (e) { this.__bsList = null; }
+                var miss = null, twin = null, list = null, walk = this.__bsWant;
+                try { list = listOf(items, params); } catch (e) {}
+                var sig = listSig(list);
+                // После switchSource в Storage уже сосед, но TMDB ещё может вернуть список прежнего балансера.
+                if (walk && sig && sig === walk.fromList) return;
+                if (walk) { clearTimeout(walk.enter); walk.enter = 0; }
+                if (this.__bsMapped && sig !== listSig(this.__bsList)) this.__bsMapped = null;
+                this.__bsList = list;
                 if (this.__bsList && params && typeof params.onEnter === 'function' && params.onEnter.__bsComponent !== c) params.onEnter = trackEnter(params.onEnter);
                 try { twin = twinGuard(this, items, params); } catch (e) { log('тёзка', e.message); }
                 try { if (!twin) miss = episodeGuard(this, items, params); } catch (e) { log('серия', e.message); }
@@ -1163,8 +1167,10 @@ var BSFix = (function () {
         var eps = episodeItems(items), nums = [], i;
         if (!eps.length) return null;
         for (i = 0; i < eps.length; i++) nums.push(parseInt(eps[i].episode, 10));
-        return { season: parseInt(eps[0].season, 10) || 0, eps: nums };
+        return { season: parseInt(eps[0].season, 10) || 0, eps: nums, method: eps[0].method || '' };
     }
+    // У HDVB и Filmix бывают одни и те же номера, но у одного пункты запрашивают ссылку (call), у другого играют сразу (play).
+    function listSig(list) { return list ? list.season + ':' + list.method + ':' + list.eps.join() : ''; }
     /** Список серий, который плагин нарисовал на открытом сейчас экране (для bssources.js autoTry). */
     function listed() {
         try { var c = Lampa.Activity.active().activity.component; return (c && c.__bsList) || null; } catch (e) { return null; }
@@ -1206,7 +1212,7 @@ var BSFix = (function () {
         if (!n || wk.seen.indexOf(n) >= 0) return false;
         wk.seen.push(n);
         prepSwitch(comp, m.s, n);
-        var want = comp.__bsWant = { s: m.s, e: m.e, obj: m.obj, at: Date.now(), bal: n, from: cur };
+        var want = comp.__bsWant = { s: m.s, e: m.e, obj: m.obj, at: Date.now(), bal: n, from: cur, fromList: listSig(comp.__bsList) };
         walkKeys();
         log('серия S' + m.s + ' E' + m.e + ' — смотрю в соседнем балансере', n);
         if (!underVeil()) quiet('В «' + (sourceName() || cur) + '» сезона ' + m.s + ' нет — смотрю в соседнем источнике…');
@@ -1245,6 +1251,7 @@ var BSFix = (function () {
         return t;
     }
     function twinFound(comp, t) {
+        cancelWalk(comp);
         if (comp.__bsTwin) return;
         comp.__bsTwin = true;
         setTimeout(function () {                                 // не из отрисовки плагина: поиск уйдёт с экрана
