@@ -11191,9 +11191,14 @@ async function serviceTests() {
         t('новая серия: у поиска есть episodeMiss (bsfix.js зовёт его, когда серии в списке источника нет)', typeof r.S.episodeMiss === 'function');
         if (typeof r.S.episodeMiss === 'function') {
             r.S.playOn(r.body, show, ''); clock.run(500);
-            const went = r.S.episodeMiss('lampac_z', { s: 5, e: 11, hasSeason: true, last: 10 }); clock.run(40000);
-            // проверка 2026-12-05 (пункт 3): раньше шли по всем источникам 45–75 с и кончали на чужом экране с 1 сезоном
-            t('новая серия: в Z01 сезон есть, серии ещё нет — перебор кончен на его списке (спросит bsfix.js), другие источники не открываем', went === 'ask' && r.pressed.join() === 'Z01' && r.S._veil() === null && r.failed.length === 0);
+            const went = r.S.episodeMiss('lampac_z', { s: 5, e: 11, hasSeason: true, last: 10 }); clock.run(700);
+            // проверка 2026-12-05 (пункт 3): шли по всем источникам 45–75 с и кончали на чужом экране с 1 сезоном — тогда перебор
+            // стали кончать на списке Z01. Замер 2026-12-06 («Ты тот, кого я люблю», 2 сезон 12 серия): новая серия есть
+            // только в одном источнике (Online Mod / CDNVideoHub) — добираем остальные, но спрашиваем на карточке
+            t('новая серия: в Z01 сезон есть, серии ещё нет — смотрим и в остальных источниках (новую серию первой выкладывает один)', went === true && r.pressed.join() === 'Z01,Online Mod' && !!r.S._veil());
+            r.S.giveUp('online_mod', 'manual'); clock.run(700);
+            t('новая серия: нет нигде — остаёмся на карточке: «Серии 11 (сезон 5) в озвучке ещё нет — есть до 10-й»', r.S._veil() === null && r.pressed.join() === 'Z01,Online Mod' && r.failed.length === 0 &&
+                r.notes.some(x => /Серии 11 \(сезон 5\) в озвучке ещё нет — есть до 10-й/.test(x)));
             t('новая серия: слов про «сезона нет» и чужого экрана нет', !r.notes.some(x => /Сезона|Выберите серию в/.test(x)));
             r = mk();
             r.S.playOn(r.body, show, ''); clock.run(500);
@@ -11323,17 +11328,18 @@ async function serviceTests() {
     const mk = (o) => {
         o = o || {};
         const clock = mkClockA();
-        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {}), notes = [], pressed = [], failed = [], clicked = [], shown = [], balPicked = [], seasonPicked = [];
+        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {}), notes = [], pressed = [], failed = [], clicked = [], shown = [], balPicked = [], seasonPicked = [], voicePicked = [], goes = [];
         const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
         // st.lists: компонент → {bal: имя текущего балансера, bals: {имя: [тексты пунктов]}, seasons: {номер: [тексты]}, season}
         const st = { comp: 'full', player: false, loading: 0, lists: o.lists || {} };
         const cur = () => st.lists[st.comp];
-        const items = () => { const L = cur(); if (!L) return []; if (L.seasons) return L.seasons[L.season] || []; return (L.bals && L.bals[L.bal]) || L.items || []; };
+        const items = () => { const L = cur(); if (!L) return []; if (L.voices && (!L.seasons || L.vseason === L.season)) return L.voices[L.voice] || []; if (L.seasons) return L.seasons[L.season] || []; return (L.bals && L.bals[L.bal]) || L.items || []; };
         const elOf = (text, i) => ({ length: 1, text: () => text, find: () => ({ length: 0, text: () => '' }), trigger: () => { clicked.push(st.comp + ':' + (cur().bal || '') + ':' + text); if (o.onClick) o.onClick(text, i, api); } });
         const itemSet = () => { const a = items(); return { length: a.length, eq: i => elOf(a[i], i), text: () => a.join(' ') }; };
         const sortBtn = { length: 1, eq: () => sortBtn, trigger: () => { const L = cur(); Lampa.Select.show({ title: 'Источник', items: Object.keys(L.bals || {}).map(n => ({ title: n.toUpperCase(), source: n, selected: n === L.bal, ghost: (L.ghost || []).indexOf(n) >= 0 })), onSelect: a => { balPicked.push(a.source); L.bal = a.source; Lampa.Select.close(); } }); } };   // как Lampa.Filter: выбрал — закрыл меню
         const filtBtn = { length: 1, eq: () => filtBtn, trigger: () => { const L = cur(); const seas = Object.keys(L.seasons || {}).map(n => ({ title: n + ' сезон', index: +n, selected: +n === L.season }));
-            Lampa.Select.show({ title: 'Фильтр', items: [{ title: 'Сбросить', reset: true }].concat(seas.length ? [{ title: 'Сезон', stype: 'season', items: seas }] : []), onSelect: g => { Lampa.Select.show({ title: g.title, items: g.items, onSelect: b => { seasonPicked.push(b.index); L.season = b.index; } }); } }); } };
+            const vo = Object.keys(L.voices || {}).map(n => ({ title: n, voice: n, selected: n === L.voice }));
+            Lampa.Select.show({ title: 'Фильтр', items: [{ title: 'Сбросить', reset: true }].concat(vo.length ? [{ title: 'Перевод', stype: 'voice', items: vo }] : []).concat(seas.length ? [{ title: 'Сезон', stype: 'season', items: seas }] : []), onSelect: g => { Lampa.Select.show({ title: g.title, items: g.items, onSelect: b => { if (g.stype === 'voice') { voicePicked.push(b.voice); L.voice = b.voice; } else { seasonPicked.push(b.index); L.season = b.index; } } }); } }); } };
         const none = { length: 0, eq: () => none, text: () => '', find: () => none, trigger() {}, each() {} };
         const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн', trigger: () => { pressed.push(subtitle); st.comp = comp; } });
         const card = (o.z01 ? [b('view--online lampac--button', 'Z01 2.1', 'lampac_z')] : []).concat([b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm'), b('view--online smotret24--button', 'Showy', 'smotret24')]);
@@ -11341,7 +11347,7 @@ async function serviceTests() {
         const root = { find: sel => {
             if (/buttons--container/.test(sel)) return { each: f => card.forEach(x => f.call(x)), length: card.length };
             if (sel === '.filter--sort') return cur() && cur().bals ? sortBtn : none;
-            if (sel === '.filter--filter') return cur() && cur().seasons ? filtBtn : none;
+            if (sel === '.filter--filter') return cur() && (cur().seasons || cur().voices) ? filtBtn : none;
             if (sel in ITEM) return ITEM[sel] === st.comp ? itemSet() : none;
             return ch;
         } };
@@ -11354,13 +11360,13 @@ async function serviceTests() {
         const $ = x => (x === '.loading-layer' ? { length: st.loading } : x === 'R' ? root : ch);
         $.trim = x => String(x).trim();
         const ep = o.ep ? { id: 5, s: o.ep[0], e: o.ep[1] } : null;
-        const win = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSFix: { stopLoading() {} },
-            BSStream: { wantsEpisode: () => !!ep, playFailed: (c, x) => failed.push(x), episodeDrop() {}, _state: { ep } } };
+        const win = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSFix: Object.assign({ stopLoading() {} }, o.listed ? { listed: () => o.listed(st) } : {}),
+            BSStream: { wantsEpisode: () => !!ep, playFailed: (c, x) => failed.push(x), episodeDrop() {}, playEpisode: (body, c, s2, e2, key) => goes.push('S' + s2 + 'E' + e2 + ' ' + key), _state: { ep } } };
         const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date: { now: clock.now }, Math, parseInt,
             setTimeout: clock.set, clearTimeout: clock.clear, setInterval: clock.every, clearInterval: clock.stop };
         win.window = win; vm.createContext(ctx);
         vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
-        const api = { S: ctx.M, st, notes, pressed, failed, clicked, shown, balPicked, seasonPicked, body: ch, clock, playerEvents,
+        const api = { S: ctx.M, st, notes, pressed, failed, clicked, shown, balPicked, seasonPicked, voicePicked, goes, store, body: ch, clock, playerEvents,
             play() { st.player = true; ctx.M._onPlayer('start'); }, closePlayer() { st.player = false; ctx.M._onPlayer('destroy'); } };
         return api;
     };
@@ -11504,6 +11510,146 @@ async function serviceTests() {
     r = mk({ lists: om({ a: ['x'] }), store: { bs_auto_source: 'false' } });
     r.S.playOn(r.body, film, ''); r.clock.run(5000);
     t('автосмена выключена: сами ничего не жмём', r.clicked.length === 0 && r.S._veil() === null);
+    /* ---- сквозной номер серии и новая серия (владелец 2026-12-06: «Ты тот, кого я люблю» (Sevdiğim Sensin, TMDB 306215),
+     * 2 сезон — «не включается»). Замер на настоящих источниках 2026-12-06 (TMDB: 1 сезон — 15 серий, 2-й — 39, вышло 12):
+     *   Z01/VeoVeo — «1 сезон», серии 1–7; Z01/LordFilm и Z01/VideoHUB — «1 сезон», серии 1–26 (сквозной счёт: 26 = 2×11);
+     *   akter/Spectre — 2 сезона, во 2-м: AlisaDirilis 1–10, Turok1990 1–11, а плагин дорисовывает на экране серии TMDB 11, 12;
+     *   12-й серии 2 сезона (вышла 3 декабря) в озвучке нет нигде.
+     * Было: 2 сезон 11 серия — «Сезона 2 в источниках пока нет», под заставкой жали пункт без ссылки (12 с впустую). ---- */
+    {
+        const sev = { id: 5, name: 'Ты тот, кого я люблю', original_name: 'Sevdiğim Sensin', first_air_date: '2026-02-12',
+            seasons: [{ season_number: 0, episode_count: 2 }, { season_number: 1, episode_count: 15 }, { season_number: 2, episode_count: 39 }], last_episode_to_air: { season_number: 2, episode_number: 12 } };
+        const nums = (a, b) => Array.from({ length: b - a + 1 }, (x, i) => a + i);
+        const S0 = mk().S, has = typeof S0.mapEp === 'function';
+        t('сквозной номер: bssources.js умеет перевести серию в счёт списка (mapEp)', has);
+        if (has) {
+            let m = S0.mapEp(sev, 2, 11, 1, nums(1, 26));
+            t('сквозной номер: «1 сезон», серии 1–26 — 2 сезон 11 серия стоит под номером 26', m.ep === 26 && m.off === 15 && m.last === 11);
+            m = S0.mapEp(sev, 2, 12, 1, nums(1, 26));
+            t('сквозной номер: 12-й серии там ещё нет — последняя вышедшая 2 сезона — 11-я', m.ep === 0 && m.off === 15 && m.last === 11);
+            m = S0.mapEp(sev, 2, 3, 1, nums(1, 7));
+            t('сквозной номер: в списке только начало 1 сезона (серии 1–7) — 2 сезона там нет', m.ep === 0 && m.last === 0);
+            m = S0.mapEp(sev, 2, 11, 2, nums(1, 10));
+            t('сквозной номер: сезон 2 в источнике назван, серии 1–10 — счёт обычный, 11-й нет', m.ep === 0 && m.off === 0 && m.last === 10);
+            m = S0.mapEp(sev, 2, 11, 2, nums(16, 26));
+            t('сквозной номер: «2 сезон, серии 16–26» — 11 серия стоит под номером 26', m.ep === 26 && m.off === 15 && m.last === 11);
+            t('сквозной номер: список длиннее, чем вышло серий (перемонтаж по 45 минут) — не угадываем', S0.mapEp(sev, 2, 11, 1, nums(1, 80)).ep === 0);
+            t('сквозной номер: счёт серий по сезонам неизвестен — не угадываем', S0.mapEp({ id: 5 }, 2, 11, 1, nums(1, 26)).ep === 0 && S0.mapEp(sev, 3, 1, 1, nums(1, 60)).ep === 0);
+            t('сквозной номер: первый сезон — как раньше, по своему номеру', S0.mapEp(sev, 1, 5, 1, nums(1, 26)).ep === 5 && S0.mapEp(sev, 1, 5, 1, nums(1, 26)).off === 0);
+            const u = S0.unmapEp(sev, 1, nums(1, 26), 26);
+            t('сквозной номер: обратно — 26-я серия такого списка это 2 сезон 11 серия; обычный список не трогаем', !!u && u.s === 2 && u.e === 11 && S0.unmapEp(sev, 1, nums(1, 15), 11) === null && S0.unmapEp(sev, 2, nums(1, 11), 11) === null);
+        }
+        // под заставкой (Online Mod, Showy, Lampac): сами жмём серию списка
+        const epsN = (a, b) => nums(a, b).map(n => 'Серия ' + n + ' 720p / AlisaDirilis');
+        let q = mk({ ep: [2, 11], lists: { online_mod: { bal: 'cdnvideohub', bals: { cdnvideohub: [] }, seasons: { 1: epsN(1, 26) }, season: 1 } } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(4000);
+        t('сквозной номер: в источнике один сезон с сериями 1–26 — жмём серию 26 (а не «сезона 2 нет»)', q.clicked.join() === 'online_mod:cdnvideohub:Серия 26 720p / AlisaDirilis');
+        q = mk({ ep: [2, 11], lists: { lordfilm: { items: epsN(1, 26) } }, store: { bs_src_online_mod: 'false' } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(4000);
+        t('сквозной номер: список без фильтра сезонов — тоже серия 26', q.clicked.join() === 'lordfilm::Серия 26 720p / AlisaDirilis');
+        q = mk({ ep: [2, 11], lists: { lordfilm: { items: epsN(1, 15) } }, store: { bs_src_online_mod: 'false' } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(4000);
+        t('сквозной номер: в списке только 1 сезон (15 серий) — серию 11 из него не включаем', q.clicked.length === 0);
+        q = mk({ ep: [2, 11], lists: { lordfilm: { items: epsN(1, 80) } }, store: { bs_src_online_mod: 'false' } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(4000);
+        t('сквозной номер: перемонтированный список (80 серий при 27 вышедших) — ничего не включаем', q.clicked.length === 0);
+        // плагины Lampac дорисовывают серии из TMDB без ссылки: настоящий список знает bsfix.js (BSFix.listed)
+        const showy = { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'true' };
+        const epsV = (a, b, v) => nums(a, b).map(n => 'Серия ' + n + ' 720p / ' + v);
+        const spectre = () => ({ smotret24: { bal: 'spectre', bals: { spectre: [] }, seasons: { 1: epsN(1, 15), 2: [] }, season: 1, vseason: 2, voice: 'AlisaDirilis',
+            voices: { AlisaDirilis: epsV(1, 12, 'AlisaDirilis'), 'Субтитры': epsV(1, 12, 'Субтитры'), Turok1990: epsV(1, 12, 'Turok1990') } } });   // на экране 12 пунктов: последние дорисованы из TMDB
+        const real = { AlisaDirilis: 10, 'Субтитры': 12, Turok1990: 11 };
+        const listed = st => { const L = st.lists.smotret24; return L && L.season === 2 ? { season: 2, eps: nums(1, real[L.voice]) } : { season: 1, eps: nums(1, 15) }; };
+        q = mk({ ep: [2, 11], lists: spectre(), store: showy, listed });
+        q.S.playOn(q.body, sev, ''); q.clock.run(2500);
+        t('новая серия: открыли 2 сезон фильтром', q.seasonPicked.join() === '2');
+        q.clock.run(6000);
+        t('новая серия: в выбранной озвучке серий 10, 11-я на экране — пункт из TMDB без ссылки: его не жмём; в другой озвучке она есть — включаем (субтитры — не озвучка)',
+            q.voicePicked.join() === 'Turok1990' && q.clicked.join() === 'smotret24:spectre:Серия 11 720p / Turok1990' && !!q.S._veil());
+        q = mk({ ep: [2, 12], lists: spectre(), store: showy, listed });
+        q.S.playOn(q.body, sev, ''); q.clock.run(15000);
+        let dlg = q.shown[q.shown.length - 1];
+        t('новая серия: 12-й нет ни в одной озвучке и ни в одном источнике — ничего не жмём, на карточке спрашиваем «Включить серию 11?»', q.clicked.length === 0 && q.S._veil() === null && q.pressed.join() === 'Showy' && q.st.comp === 'full' &&
+            !!dlg && /Серия 12 ещё не вышла в озвучке/.test(dlg.title) && dlg.items[0].title === 'Включить серию 11');
+        if (dlg && dlg.onSelect) { dlg.onSelect(dlg.items[0]); q.clock.run(500); }
+        t('новая серия: «Включить серию 11» — включаем её через источник, где она есть', q.goes.join() === 'S2E11 showy');
+        q = mk({ ep: [2, 12], lists: spectre(), store: showy, listed });
+        q.S.playOn(q.body, sev, 'showy'); q.clock.run(15000);
+        dlg = q.shown[q.shown.length - 1];
+        t('новая серия: источник выбрал сам человек — остаёмся в его списке и спрашиваем там', q.clicked.length === 0 && q.S._veil() === null && q.st.comp === 'smotret24' && !!dlg && /Серия 12 ещё не вышла/.test(dlg.title) && dlg.items[0].title === 'Включить серию 11');
+        if (dlg && dlg.onSelect) { dlg.onSelect(dlg.items[0]); q.clock.run(500); }
+        t('новая серия: источник выбрал сам человек — «Включить серию 11» жмёт её в этом списке', q.clicked.join() === 'smotret24:spectre:Серия 11 720p / Turok1990');
+        // «ещё не вышла» в первом источнике, а в следующем она есть (замер: Online Mod / CDNVideoHub, озвучка «Одноголосый», серия 27)
+        q = mk({ ep: [2, 12], lists: { online_mod: { bal: 'cdnvideohub', bals: { cdnvideohub: [] }, voice: 'AlisaDirilis', voices: { AlisaDirilis: epsV(1, 26, 'AlisaDirilis'), DiziDenizi: epsV(1, 15, 'DiziDenizi'), 'Субтитры': epsV(1, 25, 'Субтитры'), 'Одноголосый': epsV(27, 27, 'Одноголосый') } } }, store: { bs_src_lordfilm: 'false' } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(12000);
+        t('новая серия: у Online Mod серии идут подряд (1–26), 27-я — только в озвучке «Одноголосый»: находим и включаем её', q.voicePicked.join() === 'DiziDenizi,Одноголосый' && q.clicked.join() === 'online_mod:cdnvideohub:Серия 27 720p / Одноголосый');
+        // «нет доступа» у одного балансера — не у всего источника (akter-black: Kinogo — «войдите через Telegram», Spectre открыт)
+        q = mk({ lists: { smotret24: { bal: 'kinogo', bals: { kinogo: [], spectre: ['Фильм 1080p'], vibix: [] } } }, store: showy });
+        q.S.playOn(q.body, film, ''); q.clock.run(500);
+        const d1 = q.S.giveUp('smotret24', 'denied'); q.clock.run(4000);
+        t('нет доступа у балансера: пробуем соседний балансер того же источника, источник «без доступа» не помечаем', d1 === true && q.balPicked.join() === 'spectre' && q.pressed.join() === 'Showy' && !('bs_src_denied_showy' in q.store) && q.clicked.join() === 'smotret24:spectre:Фильм 1080p');
+        q = mk({ lists: { smotret24: { bal: 'kinogo', bals: { kinogo: [] } }, online_mod: { bal: 'a', bals: { a: ['x'] } } }, store: Object.assign({}, showy, { bs_src_online_mod: 'true' }) });
+        q.S.playOn(q.body, film, 'showy'); q.clock.run(500);
+        q.S.giveUp('smotret24', 'denied'); q.clock.run(1500);
+        t('нет доступа у балансера: соседних нет — как раньше, источник без доступа, идём к следующему', 'bs_src_denied_showy' in q.store && q.pressed.join() === 'Showy,Online Mod');
+        q = mk({ ep: [4, 2], lists: Object.assign({ online_mod: { bal: 'collaps', bals: { collaps: [] }, seasons: { 1: epsN(1, 28), 2: epsN(1, 30) }, season: 1 } }), store: { bs_src_lordfilm: 'false' } });
+        q.S.playOn(q.body, Object.assign({}, sev, { seasons: [{ season_number: 1, episode_count: 28 }, { season_number: 2, episode_count: 30 }, { season_number: 3, episode_count: 30 }, { season_number: 4, episode_count: 10 }], last_episode_to_air: { season_number: 4, episode_number: 5 } }), ''); q.clock.run(6000);
+        t('нет сезона: в источнике сезоны 1 и 2, нужен 4-й — ничего не включаем (сезоны там свои, сквозного счёта нет)', q.clicked.length === 0);
+
+        /* bsfix.js: Z01 и Skaz серию включают сами (lampac_continue_episode); у Z01 гонки по источникам нет — идём по его
+         * балансерам (nextSource) */
+        const mkFix = (o) => {
+            const clk = mkClockA(), env = Object.assign({ s: 2, e: 11, next: [], ask: false }, o || {}), missed = [], notes = [], entered = [], own = [], switched = [], played = [], seen = [];
+            const obj = { component: 'lampac_z', movie: Object.assign({}, sev, { id: 7 }), lampac_continue_episode: env.e };
+            const w = { localStorage: { getItem: () => null, setItem() {} } };
+            w.BSSources = { here: () => false, step() {}, mapEp: S0.mapEp, unmapEp: S0.unmapEp, missSeen: (c, i) => seen.push(i), episodeMiss: (c, i) => { missed.push(i); return env.ask && i.hasSeason && i.e > i.last ? 'ask' : true; }, twinList: () => null };
+            w.BSStream = { _state: { ep: { id: 7, s: env.s, e: env.e } } };
+            w.BSProbe = { enabled: () => true, race: (c, ex, want, cb) => cb(null, []), preferred: () => '', first: () => '', bad: () => false, state: () => '' };
+            const ctx = { window: w, XMLHttpRequest: function () {}, console: { log() {} }, setTimeout: clk.set, clearTimeout: clk.clear, Date: { now: clk.now }, JSON, Math, Object, String, Array, parseInt,
+                $: () => ({ length: 0, last: () => ({ text: () => '' }), find: () => ({ length: 0 }) }),
+                Lampa: { Storage: { get: (k) => (k === 'online_balanser' ? env.bal || 'veoveo' : '') }, Noty: { show: x => notes.push(x) }, Player: { close() {}, opened: () => false, play: d => played.push({ s: d.season, e: d.episode }) }, Activity: { active: () => obj }, Controller: { toggle() {} },
+                    Select: { show: d => { env.dialog = d; } } } };
+            ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; ctx.BSStream = w.BSStream; ctx.BSProbe = w.BSProbe; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+            const c = { setDefaultQuality() {}, seasonMemory(n) { if (n === undefined) return env.s; }, requestParams() {}, getChoice: () => ({ voice_name: '' }), saveChoice() {},
+                nextSource() { return env.next.filter(n => switched.indexOf(n) < 0)[0] || ''; }, switchSource(n) { switched.push(n); env.bal = n; },
+                // плагин: серию с номером lampac_continue_episode включает сам — из того списка, что нарисовал
+                draw(items) { const n = obj.lampac_continue_episode; if (!n) return; delete obj.lampac_continue_episode; const it = items.filter(x => x.episode == n)[0]; if (it) own.push('S' + it.season + 'E' + it.episode); } };
+            ctx.M._patch(c); obj.activity = { component: c };
+            const params = { onEnter: it => entered.push('S' + it.season + 'E' + it.episode) };
+            return { c, obj, env, missed, notes, entered, own, switched, played, seen, clk, M: ctx.M, params, ctx };
+        };
+        const epsI = (s, a, b) => nums(a, b).map(n => ({ method: 'call', season: s, episode: n }));
+        let f = mkFix();
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        t('Z01, сквозной номер: «1 сезон», серии 1–26 — плагин включает 26-ю (2 сезон 11 серия), а не «сезона нет»', f.own.join() === 'S1E26' && f.missed.length === 0 && f.switched.length === 0);
+        t('Z01, сквозной номер: bsfix.js отдаёт настоящий список экрана (BSFix.listed)', typeof f.M.listed === 'function' && !!f.M.listed() && f.M.listed().season === 1 && f.M.listed().eps.length === 26);
+        if (typeof f.M._hookPlay === 'function') {
+            f.M._hookPlay(); f.ctx.Lampa.Player.play({ url: 'http://x/v.m3u8', season: 1, episode: 26 });
+            t('Z01, сквозной номер: плееру и «Продолжить» серия уходит в счёте TMDB — 2 сезон 11 серия', f.played.length === 1 && f.played[0].s === 2 && f.played[0].e === 11);
+            f.ctx.Lampa.Player.play({ url: 'http://x/v.m3u8', season: 1, episode: 5 });
+            t('Z01, сквозной номер: серии первого сезона того же списка — как есть', f.played.length === 2 && f.played[1].s === 1 && f.played[1].e === 5);
+        }
+        f = mkFix({ next: ['lordfilm', 'cdnvideohub'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        t('Z01, соседний балансер: в VeoVeo только 1 сезон (7 серий) — не сдаёмся, открываем следующий балансер плагина', f.switched.join() === 'lordfilm' && f.missed.length === 0 && f.own.length === 0);
+        t('Z01, соседний балансер: номер серии плагину не оставляем (прежний список он дорисовывает позже — включил бы чужую)', !f.obj.lampac_continue_episode);
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        t('Z01, соседний балансер: там серии 1–26 — сами включаем 26-ю', f.entered.join() === 'S1E26' && f.missed.length === 0);
+        f = mkFix({ next: ['a', 'b', 'c', 'd', 'e'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        for (let i = 0; i < 6; i++) { f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(500); }
+        t('Z01, соседний балансер: сезона нет ни в одном из трёх соседних — дальше не ходим, поиску сказано «сезона нет»', f.switched.length === 3 && f.missed.length >= 1 && f.missed[0].hasSeason === false && f.entered.length === 0 && f.own.length === 0);
+        f = mkFix({ next: ['a', 'b'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(9000);
+        t('Z01, соседний балансер: не показал списка за 7 с — следующий, не ждём весь срок', f.switched.join() === 'a,b');
+        f = mkFix({ e: 12, ask: true });
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        t('Z01, новая серия: серии 1–26, нужна 2×12 (27-я) — не включаем ничего; поиску: сезон есть, вышло до 11-й', f.own.length === 0 && f.entered.length === 0 && f.missed.length === 1 && f.missed[0].hasSeason === true && f.missed[0].last === 11 && f.switched.length === 0);
+        t('Z01, новая серия: спрашиваем «Серия 12 ещё не вышла в озвучке — включить серию 11?»', !!f.env.dialog && /Серия 12 ещё не вышла/.test(f.env.dialog.title) && f.env.dialog.items[0].title === 'Включить серию 11');
+        if (f.env.dialog) { f.env.dialog.onSelect(f.env.dialog.items[0]); f.clk.run(500); }
+        t('Z01, новая серия: «Включить серию 11» включает 26-ю серию списка', f.entered.join() === 'S1E26');
+    }
 }
 {   // bsfix.js: уведомление плагина под заставкой доходит до поиска
     const got = [];

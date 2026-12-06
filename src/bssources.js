@@ -692,10 +692,68 @@ var BSSources = (function () {
     }
     /* Нужной серии в источнике нет (bsfix.js episodeGuard: в списке источника не тот сезон или серия ещё не вышла) —
      * владелец 2026-12-05: «новые сезоны не показываются, вроде есть, но ошибка», «открываются другие серии». Чужую
-     * серию не включаем. Сезон в источнике есть, а серия ещё не вышла — другие источники не помогут (озвучка у всех
-     * одна; замер: 45–75 с перебора и чужой экран с 1 сезоном): перебор кончаем на этом списке, bsfix.js спросит
-     * «включить последнюю вышедшую?». Сезона нет — идём дальше и помним это (search.miss): в конце человек увидит,
-     * чего именно нет. */
+     * серию не включаем. Сезон в источнике есть, а серия ещё не вышла: до 2.4.30 перебор кончали на этом списке («озвучка
+     * у всех одна; замер: 45–75 с перебора и чужой экран с 1 сезоном»). Замер 2026-12-06 («Ты тот, кого я люблю», 2 сезон
+     * 12 серия): новую серию первой выкладывает одна студия в одном источнике (CDNVideoHub в Online Mod, озвучка
+     * «Одноголосый»), у остальных — до 11-й. Поэтому помним, до какой серии есть (search.ask), и добираем остальные
+     * источники, но недолго (ASK_MORE); не нашли — на карточке, а не на чужом экране, спрашиваем «включить последнюю
+     * вышедшую?» (askFinal). Источник человек выбрал сам — как раньше, спрашиваем на его списке. Сезона нет — идём дальше
+     * и помним это (search.miss): в конце человек увидит, чего именно нет. */
+    var ASK_MORE = 20000;
+    function askNote(who, w, last) {
+        if (!search || !(last > 0)) return;
+        var a = search.ask;
+        if (!a) a = search.ask = { s: w.s | 0, e: w.e | 0, last: 0, who: '', at: Date.now() };
+        if (last > a.last) { a.last = last; a.who = who || ''; }
+    }
+    /** Серия ещё не вышла в озвучке ни в одном источнике: мы на карточке — спрашиваем, включить ли последнюю вышедшую. */
+    function askFinal(s) {
+        var a = s.ask, v = veil, B = window.BSStream, card = v && v.card, back = function () { try { Lampa.Controller.toggle('content'); } catch (e) {} };
+        runStop();
+        search = null;
+        try { if (card && B && typeof B.episodeDrop === 'function') B.episodeDrop(card); } catch (e) {}
+        veilOff();
+        // found — серия нашлась в одном из источников, но не открылась: тогда не «ещё не вышла», а «не открылась»
+        var say = s.found ? 'Серия ' + a.e + ' (сезон ' + a.s + ') не открылась — есть серии до ' + a.last + '-й' : 'Серии ' + a.e + ' (сезон ' + a.s + ') в озвучке ещё нет — есть до ' + a.last + '-й';
+        log('поиск: ' + (s.found ? 'серия не открылась' : 'серия ещё не вышла'), 'S' + a.s + ' E' + a.e + ', есть до ' + a.last + (a.who ? ' (' + a.who + ')' : ''));
+        if (!card || !B || typeof B.playEpisode !== 'function' || !Lampa.Select || typeof Lampa.Select.show !== 'function') { notyOut(say + '. Выберите другую серию'); return true; }
+        try {
+            Lampa.Select.show({
+                title: s.found ? 'Серия ' + a.e + ' не открылась' : 'Серия ' + a.e + ' ещё не вышла в озвучке',
+                items: [{ title: 'Включить серию ' + a.last, play: true }, { title: 'Выбрать серию самому' }],
+                onBack: back,
+                onSelect: function (x) {
+                    back();
+                    if (!x || !x.play) return;
+                    setTimeout(function () {
+                        try {
+                            var act = Lampa.Activity.active();
+                            if (act.component === 'full' && (act.card || act.movie || {}).id == card.id) B.playEpisode($(act.activity.render()), card, a.s, a.last, a.who);
+                        } catch (e) { log('серия', e.message); }
+                    }, 100);
+                }
+            });
+        } catch (e) { log('серия', e.message); notyOut(say + '. Выберите другую серию'); }
+        return true;
+    }
+    /** То же, когда вышел общий срок заставки, а мы ещё на экране источника: сначала назад на карточку. */
+    function askBack() {
+        var s = search, n = 0;
+        if (!s || !s.ask || !veil || playerOpen()) return false;
+        var onCard = function () { try { var a = Lampa.Activity.active(); return a.component === 'full' && (a.card || a.movie || {}).id == s.id; } catch (e) { return false; } };
+        if (onCard()) return askFinal(s);
+        runStop();
+        try { Lampa.Activity.backward(); } catch (e) {}
+        (function wait() {
+            setTimeout(function () {
+                if (search !== s) return;
+                if (onCard()) return askFinal(s);
+                if (++n < 12) return wait();
+                search = null; veilOff();
+            }, 300);
+        })();
+        return true;
+    }
     function missSay(m, name) {
         if (!m || !(m.s > 0)) return '';
         if (m.hole) return 'Серии ' + m.e + ' (сезон ' + m.s + ') в источниках нет' + (name ? ' — выберите серию в «' + name + '»' : ' — выберите другую серию');
@@ -709,6 +767,11 @@ var BSSources = (function () {
         // (проверка 2026-12-06, «Дораэмон»: у VeoVeo серии 101–192, нужна 1-я — спрашивали «включить серию 192?») — её
         // нет в этом источнике: ищем в других
         if (info.hasSeason && info.last > 0 && info.e > info.last) {
+            var own = compOwner(comp) || search.current || '';
+            if (!(search.chosen && sameSource(search.chosen, own))) {
+                askNote(own, { s: info.s | 0, e: info.e | 0 }, info.last | 0);
+                if (giveUp(comp, 'noepisode')) return true;
+            }
             var v = veil, B = window.BSStream;
             search = null;
             try { if (B && typeof B.episodeDrop === 'function') B.episodeDrop(v.card); } catch (e) {}   // серию больше не навязываем
@@ -717,6 +780,11 @@ var BSSources = (function () {
         }
         if (!search.miss) search.miss = { who: compOwner(comp) || search.current || '', s: info.s | 0, e: info.e | 0, hole: !!(info.hasSeason && info.last > 0) };
         return giveUp(comp, 'noepisode');
+    }
+    /** Зовёт bsfix.js, пока сам ищет серию у соседних балансеров плагина: чего не было — помним для итога поиска. */
+    function missSeen(comp, info) {
+        if (!veil || !veil.stream || veil.playing || !search || !info || search.miss) return;
+        search.miss = { who: compOwner(comp) || search.current || '', s: info.s | 0, e: info.e | 0, hole: !!(info.hasSeason && info.last > 0) };
     }
     /** Перебор кончился на карточке (btns — её кнопки): открыть экран последнего источника, что ждал выбора. */
     function streamManualOpen(key, btns, miss, twin) {
@@ -925,7 +993,7 @@ var BSSources = (function () {
         }
     }
     function veilGiveUp(t) {
-        if (!veil || streamManualStay() || streamFail('Не получилось включить серию — выберите серию или источник')) return;
+        if (!veil || askBack() || streamManualStay() || streamFail('Не получилось включить серию — выберите серию или источник')) return;
         veilOff();
         search = null;
         try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
@@ -1048,6 +1116,67 @@ var BSSources = (function () {
         var m = /(?:^|[^a-zа-я0-9])s(\d+)(?![0-9a-zа-я])|(\d+)\s*сезон|сезон\s*(\d+)/i.exec(textOf(el));
         return m ? parseInt(m[1] || m[2] || m[3], 10) : 0;
     }
+    /* ---------- сквозной номер серии (владелец 2026-12-06: «Ты тот, кого я люблю», 2 сезон — «не включается») ----------
+     * Замер на настоящих источниках: у части балансеров сезонов нет вовсе — серии идут подряд с начала сериала (Z01/LordFilm:
+     * «1 сезон», серии 1–26, а по TMDB это 15 серий 1-го сезона и 11 — второго); так же считают сайты с озвучкой («23 серия»).
+     * Мы искали «сезон 2» и говорили «Сезона 2 в источниках пока нет». Теперь: в источнике один сезон (или сезон не
+     * назван), а номера в списке идут дальше, чем серий в сезонах до нужного по TMDB, — нужная серия стоит под сквозным
+     * номером (серий в прежних сезонах + номер серии). Включаем её, только если такой номер в списке есть. Список длиннее,
+     * чем вышло серий по TMDB (серии перемонтированы по 45 минут — счёт другой), — не угадываем. */
+    function seasonCount(card, n) {
+        var l = (card && card.seasons) || [], i;
+        for (i = 0; i < l.length; i++) if (l[i] && (l[i].season_number | 0) === n) return l[i].episode_count | 0;
+        return 0;
+    }
+    /** Сквозной номер серии e сезона s: серий в сезонах 1…s-1 по TMDB + e. 0 — счёт неизвестен. */
+    function absEp(card, s, e) {
+        var sum = 0, i, n;
+        s |= 0; e |= 0;
+        if (!(s > 0) || !(e > 0)) return 0;
+        for (i = 1; i < s; i++) { n = seasonCount(card, i); if (!(n > 0)) return 0; sum += n; }
+        return sum + e;
+    }
+    /** Сколько серий вышло всего (сквозной номер последней вышедшей по TMDB); нет её — сколько заявлено. 0 — неизвестно. */
+    function airedAbs(card) {
+        var l = card && card.last_episode_to_air, a = l ? absEp(card, l.season_number, l.episode_number) : 0, i, list = (card && card.seasons) || [];
+        if (a) return a;
+        for (i = 0; i < list.length; i++) if (list[i] && (list[i].season_number | 0) > 0) a += list[i].episode_count | 0;
+        return a;
+    }
+    /** Под каким номером серия (s, e) стоит в списке источника. shown — сезон списка (0 — не назван), eps — номера его
+     *  серий. → {ep: номер в списке (0 — серии нет), off: сдвиг номеров (0 — счёт как у TMDB), last: последняя серия
+     *  сезона s в списке, в счёте сезона (0 — сезона s в списке нет)}. */
+    function mapEp(card, s, e, shown, eps) {
+        var r = { ep: 0, off: 0, last: 0 }, max = 0, min = 0, i, n, has = {};
+        s |= 0; e |= 0; shown |= 0;
+        for (i = 0; i < (eps || []).length; i++) { n = eps[i] | 0; if (!(n > 0)) continue; has[n] = 1; if (n > max) max = n; if (!min || n < min) min = n; }
+        if (!max || !(s > 0) || !(e > 0)) return r;
+        var a = s > 1 ? absEp(card, s, e) : 0, prev = a ? a - e : 0, air = airedAbs(card), fits = prev > 0 && (!air || max <= air + 1);
+        if (shown === s) {
+            if (has[e]) { r.ep = e; r.last = max; return r; }
+            // «2 сезон: серии 16–27» — сезон назван, а номера сквозные
+            if (fits && min > prev) { r.off = prev; r.last = max - prev; if (has[a]) r.ep = a; return r; }
+            r.last = max;
+            return r;
+        }
+        // один сезон на весь сериал: номера ушли дальше, чем серий в сезонах до нужного
+        if (shown <= 1 && fits && max > prev) { r.off = prev; r.last = max - prev; if (has[a]) r.ep = a; }
+        return r;
+    }
+    /** Обратно: серия под номером n в списке со сквозным счётом — какая это серия по TMDB: {s, e}; счёт списка обычный
+     *  (или не разобрать) — null. Плееру и «Продолжить» отдаём счёт TMDB: по нему человек выбирал серию. */
+    function unmapEp(card, shown, eps, n) {
+        var max = 0, min = 0, i, x, s, c, left, air = airedAbs(card);
+        shown |= 0; n |= 0;
+        for (i = 0; i < (eps || []).length; i++) { x = eps[i] | 0; if (!(x > 0)) continue; if (x > max) max = x; if (!min || x < min) min = x; }
+        if (!(n > 0) || !max || (air && max > air + 1)) return null;
+        if (shown > 1) {
+            var prev = absEp(card, shown, 1) - 1;
+            return prev > 0 && min > prev && n > prev ? { s: shown, e: n - prev } : null;
+        }
+        for (s = 1, left = n; (c = seasonCount(card, s)) > 0 && left > c; s++) left -= c;
+        return s > 1 && seasonCount(card, s) > 0 ? { s: s, e: left } : null;
+    }
     function menus(fn) {
         var S = Lampa.Select, orig = S && S.show, close = S && S.close, calls = [];
         if (typeof orig !== 'function') return null;
@@ -1059,7 +1188,7 @@ var BSSources = (function () {
         finally { S.show = orig; if (typeof close === 'function') S.close = close; try { Lampa.Controller.toggle('content'); } catch (e) {} }
     }
     /** Открыть сезон s фильтром плагина. 'ok' — переключили (список перерисуется), 'same' — уже он, 'miss' — такого
-     *  сезона в источнике нет, 'none' — фильтра сезонов нет. */
+     *  сезона в источнике нет, 'single' — его нет, а сезон в источнике всего один (первый), 'none' — фильтра сезонов нет. */
     function pickSeason(root, s) {
         var btn = root.find('.filter--filter');
         if (!btn || !btn.length || typeof btn.eq !== 'function') return 'none';
@@ -1073,7 +1202,8 @@ var BSSources = (function () {
             }
             if (!g) return 'none';
             for (i = 0; i < g.items.length && !it; i++) if (num(g.items[i] && g.items[i].title) === s) it = g.items[i];
-            if (!it) return 'miss';
+            // в источнике один сезон — первый: серии там могут идти подряд с начала сериала (сквозной номер, см. mapEp)
+            if (!it) return g.items.length === 1 && num(g.items[0] && g.items[0].title) === 1 && s > 1 ? 'single' : 'miss';
             if (it.selected) return 'same';
             calls.length = 0;
             p.onSelect(g);
@@ -1084,6 +1214,76 @@ var BSSources = (function () {
             try { p2.onSelect(it); } catch (e) { log('меню плагина', e.message); }
             return 'ok';
         }) || 'none';
+    }
+    /** Следующая озвучка фильтром плагина (серии нет в выбранной озвучке — в другой она может быть: новую серию первой
+     *  выкладывает одна студия). tried — {название: 1}, уже смотрели. true — переключили (список перерисуется). */
+    var VOICE_MAX = 3;
+    function pickVoice(root, tried) {
+        var btn = root.find('.filter--filter');
+        if (!btn || !btn.length || typeof btn.eq !== 'function') return false;
+        return !!menus(function (calls) {
+            btn.eq(0).trigger('hover:enter');
+            var p = calls[0], g = null, it = null, i, n = 0;
+            if (!p || !p.items || typeof p.onSelect !== 'function') return false;
+            for (i = 0; i < p.items.length && !g; i++) {
+                var x = p.items[i];
+                if (x && x.items && x.items.length > 1 && /перевод|озвуч|voice/i.test(String(x.title || '') + ' ' + String(x.stype || ''))) g = x;
+            }
+            if (!g) return false;
+            for (i = 0; i < g.items.length; i++) { var t = balClean(g.items[i] && g.items[i].title); if (g.items[i] && g.items[i].selected && t) tried[t] = 1; }
+            for (i in tried) if (tried.hasOwnProperty(i)) n++;
+            if (n > VOICE_MAX) return false;
+            for (i = 0; i < g.items.length && !it; i++) {
+                var name = balClean(g.items[i] && g.items[i].title);
+                if (name && !tried[name] && !/субтитр|subtitle|^sub$|оригинал/i.test(name)) it = g.items[i];   // субтитры — не озвучка
+            }
+            if (!it) return false;
+            tried[balClean(it.title)] = 1;
+            calls.length = 0;
+            p.onSelect(g);
+            var p2 = calls[0], hit = null;
+            if (!p2 || !p2.items || typeof p2.onSelect !== 'function') return false;
+            for (i = 0; i < p2.items.length && !hit; i++) if (balClean(p2.items[i] && p2.items[i].title) === balClean(it.title)) hit = p2.items[i];
+            if (!hit) return false;
+            log('поиск: озвучка', String(it.title).slice(0, 40));
+            try { p2.onSelect(hit); } catch (e) { log('меню плагина', e.message); }
+            return true;
+        });
+    }
+    /** Серии списка на экране: {season (0 — не назван), eps: [номера], real: это настоящий список плагина}. Плагины Lampac
+     *  дорисовывают в конец списка серии из TMDB, которых в источнике ещё нет (те же пункты, только без ссылки): настоящий
+     *  список знает bsfix.js (перехват draw) — по нему и судим; нет его — номера из текста пунктов. */
+    function listNow(els) {
+        var L = null, eps = [], season = 0, i;
+        try { if (window.BSFix && typeof window.BSFix.listed === 'function') L = window.BSFix.listed(); } catch (e) {}
+        if (L && L.eps && L.eps.length) return { season: L.season | 0, eps: L.eps, real: true };
+        for (i = 0; i < els.length; i++) { var el = els.eq(i), n = epOf(el); if (n > 0) eps.push(n); if (!season) season = seasonOf(el); }
+        return { season: season, eps: eps, real: false };
+    }
+    /** Сезон в источнике есть, а серия ещё не вышла ни в одной озвучке: поиск кончаем на этом списке и спрашиваем, включить
+     *  ли последнюю вышедшую (как bsfix.js askLast у Z01 и Skaz). el — её пункт в списке. */
+    function askLastEl(el, name, w, last) {
+        var v = veil, B = window.BSStream, back = function () { try { Lampa.Controller.toggle('content'); } catch (e) {} };
+        runStop();
+        search = null;
+        try { if (v && B && typeof B.episodeDrop === 'function') B.episodeDrop(v.card); } catch (e) {}
+        veilOff();
+        var say = 'Серии ' + w.e + ' (сезон ' + w.s + ') в «' + name + '» ещё нет — есть до ' + last + '-й. Выберите серию';
+        log('поиск: серия ещё не вышла', 'S' + w.s + ' E' + w.e + ', есть до ' + last);
+        if (!el || !Lampa.Select || typeof Lampa.Select.show !== 'function') { notyOut(say); return true; }
+        try {
+            Lampa.Select.show({
+                title: 'Серия ' + w.e + ' ещё не вышла в озвучке',
+                items: [{ title: 'Включить серию ' + last, play: true }, { title: 'Выбрать серию самому' }],
+                onBack: back,
+                onSelect: function (a) {
+                    back();
+                    if (!a || !a.play) return;
+                    setTimeout(function () { try { if (!playerOpen()) el.trigger('hover:enter'); } catch (e) { log('серия', e.message); } }, 100);
+                }
+            });
+        } catch (e) { log('серия', e.message); notyOut(say); }
+        return true;
     }
     function balClean(x) { return String(x || '').replace(/<[^>]+>/g, '').toLowerCase().replace(/[^a-zа-я0-9. ()_-]/g, '').replace(/^\s+|\s+$/g, ''); }
     function balName(it) { return balClean(it && (it.source || it.balanser || it.title)); }
@@ -1133,7 +1333,7 @@ var BSSources = (function () {
             if (!list.length) return false;
             list.sort(function (a, b) { return a.at - b.at; });
             if (onlyBad && (!bad || list[0].at >= 5000)) return false;
-            run.tried[list[0].name] = 1; run.cur = list[0].name; run.bal++; run.clicks = 0; run.season = false; run.hold = Date.now() + HOLD_MS;
+            run.tried[list[0].name] = 1; run.cur = list[0].name; run.bal++; run.clicks = 0; run.season = false; run.voices = null; run.hold = Date.now() + HOLD_MS;
             log('поиск: балансер', list[0].name);
             try { p.onSelect(list[0].it); } catch (e) { log('меню плагина', e.message); }
             return true;
@@ -1192,14 +1392,45 @@ var BSSources = (function () {
                 if (ps === 'ok') { run.hold = Date.now() + HOLD_MS; veilStep(); return true; }
                 if (ps === 'miss') return runFail('noepisode');
             }
-            idx = -1;
-            for (i = 0; i < els.length && idx < 0; i++) {
-                var el = els.eq(i), sn = seasonOf(el);
-                // фильтра сезонов нет, а нужен не первый сезон — берём только пункт, где сезон назван (иначе включили бы
-                // серию с тем же номером из чужого сезона)
-                if (epOf(el) === w.e && (sn ? sn === w.s : run.season !== 'none' || w.s === 1) && (!loose || looseOk(veil.card, textOf(el)))) idx = i;
+            var L = listNow(els), known = {}, picked = run.season === 'ok' || run.season === 'same';
+            for (i = 0; i < L.eps.length; i++) known[L.eps[i]] = 1;
+            var find = function (e, s) {
+                for (var k = 0; k < els.length; k++) {
+                    var el = els.eq(k), sn = seasonOf(el);
+                    if (epOf(el) !== e || (L.real && !known[e])) continue;   // пункт из TMDB без ссылки (серии в источнике ещё нет)
+                    // фильтра сезонов нет, а нужен не первый сезон — берём только пункт, где сезон назван (иначе включили бы
+                    // серию с тем же номером из чужого сезона); s = 0 — сезон не сверяем (сквозной номер)
+                    if ((!s || (sn ? sn === s : run.season !== 'none' && run.season !== 'single' || w.s === 1)) && (!loose || looseOk(veil.card, textOf(el)))) return k;
+                }
+                return -1;
+            };
+            idx = find(w.e, w.s);
+            // сезон списка: открыли фильтром — он; иначе — что назвал сам список (bsfix.js или текст пунктов)
+            var shown = picked ? w.s : run.season === 'single' ? 1 : L.season || (w.s === 1 ? 1 : 0);
+            var mp = mapEp(veil.card, w.s, w.e, shown, L.eps);
+            if (idx < 0 && mp.ep && mp.off && !loose) {
+                idx = find(mp.ep, 0);
+                if (idx >= 0) log('поиск: сквозной номер', 'S' + w.s + ' E' + w.e + ' → серия ' + mp.ep);
             }
-            if (idx < 0) return runFail('noepisode');
+            if (idx < 0) {
+                // сезон в списке есть, серии нет: смотрим другие озвучки; нет ни в одной и она новее последней — «ещё не вышла»
+                var have = mp.last > 0 && (picked || shown === w.s || mp.off > 0);
+                if (have && mp.last > (run.last || 0)) run.last = mp.last;
+                if ((have || run.voices) && !loose) {
+                    run.voices = run.voices || {};
+                    if (pickVoice(sc.root, run.voices)) { run.hold = Date.now() + HOLD_MS; veilSay('В «' + src.name + '» смотрю другую озвучку'); veilStep(); return true; }
+                    if (run.last > 0 && w.e > run.last) {
+                        // источник человек выбрал сам — остаёмся в его списке и спрашиваем здесь
+                        if (search.chosen && sameSource(search.chosen, src.id)) {
+                            var li = have ? find(mp.off + mp.last, mp.off ? 0 : w.s) : -1;
+                            return askLastEl(li >= 0 ? els.eq(li) : null, labelOf(who), w, have ? mp.last : run.last);
+                        }
+                        askNote(who, w, run.last);
+                    }
+                }
+                return runFail('noepisode');
+            }
+            search.miss = null; search.found = true;             // серия в источниках есть — «нет» и «ещё не вышла» в конце уже неправда
         }
         if (run.clicks >= CLICK_MAX) return runFail('nolink');
         run.clicks++;
@@ -1244,7 +1475,8 @@ var BSSources = (function () {
         // источник человек выбрал сам, а серии в нём нет — остаёмся в его списке (finishOther скажет, что выбрать)
         if (why === 'noepisode' && search && search.chosen && src && sameSource(search.chosen, src.id)) { runStop(); return false; }
         if (search && why !== 'noepisode') search.fallback = true;   // фильм в источнике есть — он не включился
-        if (sc.comp === r.comp && src && nextBalancer(sc.root, src)) {
+        var late = !!(search && search.ask && Date.now() - search.ask.at > ASK_MORE);   // «ещё не вышла»: срок добора вышел
+        if (!late && sc.comp === r.comp && src && nextBalancer(sc.root, src)) {
             veilSay('В «' + src.name + '» не открылось — пробую другой вариант');
             veilStep();
             ok = true;
@@ -1468,6 +1700,18 @@ var BSSources = (function () {
     function giveUp(comp, why) {
         // «нет доступа» помним и без поиска «Смотреть» (источник открыли сами) — в следующий раз он последний
         var mainWas = mainId(), fresh = !!search && Date.now() <= search.until && search.id == activeMovieId();
+        /* «Нет доступа» ответил один балансер, а не весь источник (замер 2026-12-06, akter-black: Kinogo, Vibix, VideoHUB,
+         * Filmix — «Вы не авторизовались в telegram», а Spectre, VeoVeo, Collaps у него же открыты; первым плагин берёт
+         * того, кто раньше ответил, — отказ отвечает раньше всех, и источник уходил из поиска на 7 дней). У плагинов с
+         * очередью балансеров сначала пробуем соседний; отказали BAL_MAX подряд — тогда «нет доступа». */
+        if (why === 'denied' && fresh && veil && !veil.playing && autoOn() && !playerOpen()) {
+            var sc0 = screenNow(), src0 = sc0 && sc0.comp === comp ? byId(compOwner(comp)) : null;
+            if (src0 && src0.bal && src0.item) {
+                if (!run || run.comp !== comp || run.id !== veil.card.id) { runStop(); run = { comp: comp, id: veil.card.id, clicks: 0, bal: 0, tried: {} }; }
+                run.checked = true;
+                if (nextBalancer(sc0.root, src0)) { veilSay('В «' + src0.name + '» пробую другой вариант'); veilStep(); return true; }
+            }
+        }
         if (why === 'denied') markDenied(compOwner(comp) || (fresh ? search.current : ''));
         var closed = why === 'denied' || why === 'noconnect';    // для поиска «нет связи» — как «нет доступа»
         if (!fresh) return false;
@@ -1505,6 +1749,7 @@ var BSSources = (function () {
                     list = candidates(btns).filter(function (c) { return !triedHas(c.key); });
                     list = list.filter(function (c) { return !isFake(id, c.key); }).concat(list.filter(function (c) { return isFake(id, c.key); }));
                 } catch (e) { return press(); }
+                if (s.ask && veil && (!list.length || (!s.found && Date.now() - s.ask.at > ASK_MORE))) return askFinal(s);
                 if (!list.length) {
                     var fb = s.fallback;
                     if (streamManualOpen(s.manual, btns, s.miss, s.twin)) return;
@@ -1585,6 +1830,6 @@ var BSSources = (function () {
     return { start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, episodeMiss: episodeMiss, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
+        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();
