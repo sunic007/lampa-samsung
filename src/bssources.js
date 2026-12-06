@@ -1310,7 +1310,7 @@ var BSSources = (function () {
     }
     /** Сезон в источнике есть, а серия ещё не вышла ни в одной озвучке: поиск кончаем на этом списке и спрашиваем, включить
      *  ли последнюю вышедшую (как bsfix.js askLast у Z01 и Skaz). el — её пункт в списке. */
-    function askLastEl(el, name, w, last) {
+    function askLastEl(el, name, w, last, mapped, list, shown) {
         var v = veil, B = window.BSStream, back = function () { try { Lampa.Controller.toggle('content'); } catch (e) {} };
         runStop();
         search = null;
@@ -1327,7 +1327,13 @@ var BSSources = (function () {
                 onSelect: function (a) {
                     back();
                     if (!a || !a.play) return;
-                    setTimeout(function () { try { if (!playerOpen()) el.trigger('hover:enter'); } catch (e) { log('серия', e.message); } }, 100);
+                    setTimeout(function () {
+                        try {
+                            if (playerOpen() || (el[0] && !document.documentElement.contains(el[0]))) return;
+                            if (mapped && window.BSFix && window.BSFix.mappedPick) window.BSFix.mappedPick(null, mapped, list, el[0], shown);
+                            el.trigger('hover:enter');
+                        } catch (e) { log('серия', e.message); }
+                    }, 100);
                 }
             });
         } catch (e) { log('серия', e.message); notyOut(say); }
@@ -1435,12 +1441,24 @@ var BSSources = (function () {
         }
         if (w) {
             if (!run.season) {
+                run.staleSeason = 0;
                 var ps = pickSeason(sc.root, w.s);
                 run.season = ps;
                 if (ps === 'ok') { run.hold = Date.now() + HOLD_MS; veilStep(); return true; }
                 if (ps === 'miss') return runFail('noepisode');
             }
             var L = listNow(els), known = {}, picked = run.season === 'ok' || run.season === 'same';
+            // При расхождении доверяем реальному списку только для доказанного сквозного счёта.
+            var stale = picked && L.real && L.season && L.season !== w.s;
+            var shown = run.season === 'single' ? 1 : L.season || (w.s === 1 ? 1 : 0);
+            if (picked && !stale) shown = w.s;
+            mp = mapEp(veil.card, w.s, w.e, shown, L.eps);
+            if (stale && !mp.off) {
+                if (++run.staleSeason > 2) return runFail('noepisode');
+                veilStep();
+                return true;
+            }
+            run.staleSeason = 0;
             for (i = 0; i < L.eps.length; i++) known[L.eps[i]] = 1;
             var find = function (e, s) {
                 for (var k = 0; k < els.length; k++) {
@@ -1452,12 +1470,8 @@ var BSSources = (function () {
                 }
                 return -1;
             };
-            idx = find(w.e, w.s);
-            // сезон списка: открыли фильтром — он; иначе — что назвал сам список (bsfix.js или текст пунктов)
-            var shown = picked ? w.s : run.season === 'single' ? 1 : L.season || (w.s === 1 ? 1 : 0);
-            mp = mapEp(veil.card, w.s, w.e, shown, L.eps);
-            if (idx >= 0) mp.off = 0;                            // нашли под своим номером — счёт обычный
-            if (idx < 0 && mp.ep && mp.off && !loose) {
+            idx = mp.off ? -1 : find(w.e, w.s);
+            if (mp.ep && mp.off && !loose) {
                 idx = find(mp.ep, 0);
                 if (idx >= 0) log('поиск: сквозной номер', 'S' + w.s + ' E' + w.e + ' → серия ' + mp.ep);
             }
@@ -1473,8 +1487,7 @@ var BSSources = (function () {
                         // источник человек выбрал сам — остаёмся в его списке и спрашиваем здесь (озвучка — та, где серия нашлась)
                         if (search.chosen && sameSource(search.chosen, src.id)) {
                             var li = have ? find(mp.off + mp.last, mp.off ? 0 : w.s) : -1;
-                            try { if (li >= 0 && mp.off > 0 && window.BSFix && typeof window.BSFix.mappedPick === 'function') window.BSFix.mappedPick(); } catch (e) {}
-                            return askLastEl(li >= 0 ? els.eq(li) : null, labelOf(who), w, have ? mp.last : run.last);
+                            return askLastEl(li >= 0 ? els.eq(li) : null, labelOf(who), w, have ? mp.last : run.last, mp.off ? mp.off + mp.last : 0, L, shown);
                         }
                         askNote(who, w, run.last);
                     }
@@ -1492,7 +1505,7 @@ var BSSources = (function () {
         var vo = w && run.voices && run.voices.__cur ? run.voices.__say || run.voices.__cur : '';
         veilSay('Включаю из «' + labelOf(who) + '»' + (vo ? ' в озвучке «' + vo.slice(0, 30) + '»' : '') + '…');
         // серию нашли под сквозным номером — bsfix.js отдаст плееру и «Продолжить» счёт TMDB (trueEpisode)
-        try { if (w && mp && mp.off > 0 && mp.ep > 0 && window.BSFix && typeof window.BSFix.mappedPick === 'function') window.BSFix.mappedPick(); } catch (e) {}
+        try { if (w && mp && mp.off > 0 && mp.ep > 0 && window.BSFix && typeof window.BSFix.mappedPick === 'function') window.BSFix.mappedPick(null, mp.ep, L, els.eq(idx)[0], shown); } catch (e) {}
         clearTimeout(veil.step);
         linkWait();
         els.eq(idx).trigger('hover:enter');
