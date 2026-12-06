@@ -10703,8 +10703,8 @@ async function serviceTests() {
     // 11. стили: Chromium 47, рамка фокуса, только opacity
     const lcss = mkLook().M._css();
     t('выбор вида: стили без flex gap, inset и var(); меняются только opacity и transform (160 мс)', !/\bgap:|inset:|var\(/.test(lcss) && (lcss.match(/[^-]transition:[^;}]*/g) || []).every(x => /transition:(opacity \.16s(,transform \.16s cubic-bezier\(\.2,\.8,\.2,1\))?|none)$/.test(x)));
-    t('выбор вида (вид D): фон #0B1326, карточка в фокусе — рост 1.1 и светлая рамка .26vw слоем (не солнце, без галочки), вторая — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) &&
-        /\.bs-look__card:after\{[^}]*border:\.26vw solid #F3F5FA[^}]*opacity:0/.test(lcss) && /\.bs-look__card\.focus\{opacity:1;-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(lcss) &&
+    t('выбор вида (вид D): фон #0B1326, карточка в фокусе — рост 1.1 и светлая рамка 4px слоем (не солнце, без галочки), вторая — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) &&
+        /\.bs-look__card:after\{[^}]*border:4px solid #F3F5FA[^}]*opacity:0/.test(lcss) && /\.bs-look__card\.focus\{opacity:1;-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(lcss) &&
         /\.bs-look__card\{[^}]*opacity:\.72/.test(lcss) && !/bs-look__check/.test(lcss) && (lcss.match(/#FFB547/g) || []).length === 1 && /\.bs-look__tag\{[^}]*background:#FFB547/.test(lcss));
     t('выбор вида: текст не мельче 1.5vw (28 px на 1920, 19 px на 1280)', (lcss.split('@media')[0].match(/font-size:([\d.]+)vw/g) || []).every(x => parseFloat(x.slice(10)) >= 1.5));
     // 12. регистрация: update.js, loader.js

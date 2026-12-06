@@ -32,6 +32,7 @@
         var sheet = document.getElementById('bs-style-css');
         if (!sheet || sheet.bsCollectionFocus || !hasCls(document.body, 'bs-style-podborki')) return;
         sheet.appendChild(document.createTextNode('.bs-home--podborki .items-line .card.focus{z-index:1}' +
+            '@media(max-width:1600px){.bs-home--podborki .card.focus .card__view:after{border-width:4px}}' +
             // Под афишей помещаются постер ×1,2, три строки названия и год.
             '.bs-home--podborki .bs-hero{max-height:11em}'));
         sheet.bsCollectionFocus = true;
@@ -53,7 +54,7 @@
         /* Вид D (владелец 2026-12-03, _docs/mockups/buttons-live-D.gif) — как в Google TV (androidx.tv.material3): фон — ночь,
          * поверхности — сумерки / вечер, текст — экран / туман. Кнопка — «таблетка»: без фокуса вечер .8 и текст .8, в фокусе
          * белая, тёмный текст, рост 1.1 и матовая кромка внутри заливки. Карточка — скругление 8dp, в фокусе рост 1.1 и светлая рамка
-         * (.22em: 3 px при 1280, 5 px при 1920), без свечения. Солнце — ТОЛЬКО прогресс и значок «новый». Движется только
+         * (4 px при 1280, 5 px при 1920), без свечения. Солнце — ТОЛЬКО прогресс и значок «новый». Движется только
          * transform и opacity (.16 с): белая заливка и рамка — слой (::before / ::after), проявляется прозрачностью. Цвет
          * подписи меняется шагом (переход цвета 0 с с задержкой — без промежуточных кадров) в тот момент, когда заливка проявилась
          * на ~30 %: в фокус — через 12 мс, из фокуса — через 34 мс (заливка гаснет той же кривой). До шага читается прежний цвет
@@ -76,6 +77,7 @@
         // тёмный ободок снаружи светлой рамки (сплошной, без размытия — не свечение): рамка читается и на светлом кадре
         // (_docs/review-2.4.20/5-frames-colour.md, F3); .14em — 2 px при 1280, 3 px при 1920
         var HALO = '0 0 0 .14em rgba(11,19,38,.9)';
+        var rowRing = '.bs-sh .card .card__view:after,.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after';
         var MOVE = 'transform .16s ' + EASE, STEP = 'color 0s linear .034s', STEP_IN = 'color 0s linear .012s';
         var sels = function (sel, sfx) { return sel.split(',').map(function (s) { return s + sfx; }).join(','); };
         var lite = function (sel, sfx) { return sel.split(',').map(function (s) { return (/^body\./.test(s) ? s.replace(/^body/, 'body.bs-stream-lite') : 'body.bs-stream-lite ' + s) + (sfx || ''); }).join(','); };
@@ -448,10 +450,10 @@
             '.bs-sh .card .card__view{' + trans(MOVE) + '}',
             'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
             '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.1)') + '}',
-            '.bs-sh--home .items-line .card.focus{z-index:1}',
+            '.bs-sh .items-line .card.focus,body.bs-stream-list .activity--active .card.focus{z-index:1}',
             // вид D: рамка фокуса — светлая, снаружи по краю кадра, слой ::after (проявляется прозрачностью), без свечения; с ростом 1.1
             // не касается соседа, номера и заголовка (browser-smoke --focus-only, --card-focus-only)
-            '.bs-sh .card .card__view:after,.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{z-index:2;' + cardBorder(1) + '}',
+            rowRing + '{z-index:2;' + cardBorder(1) + '}',
             '.bs-sh .card.focus .card__view:after{opacity:1}',
             // Карточка Shots у ядра — отдельный компонент, кадр и подпись растут независимо.
             '.bs-sh .card-episode{margin-right:2.25em}',
@@ -870,6 +872,9 @@
             focusFill('.bs-ss__rq'),
             ['.bs-ss__rq.focus svg{color:' + NIGHT + '}'],
             focusFill(SB + '.selectbox-item', 1.04));
+        // При 720p штатные .22em дают 3px. Внешняя кромка совпадает с краем слоя и после округления.
+        out.push('@media(max-width:1600px){' + rowRing + ',' +
+            '.bs-sf__tile:before,.bs-se__ep:before,.bs-ss__tile:before,.bs-ss__ai:before{left:-4px;top:-4px;right:-4px;bottom:-4px;border-width:4px}}');
         return out.concat(pagesCss(A, tr, trans(MOVE))).join('\n');
     }
 

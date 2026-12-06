@@ -1238,7 +1238,7 @@ var BSTurk = (function () {
             X + '.bs-tk__pt{margin-top:1.1em;font-size:1.3em;height:2.4em;color:' + SCR + '}',
             X + '.bs-tk__ps{font-size:1.3em;color:' + FOG + '}',
             X + '.bs-tk__msg{color:' + FOG + ';font-size:1.3em}'
-        ].concat(fill('.bs-tk__btn', 1.1), fill('.bs-tk__chip', 1.1), frame('.bs-tk__card', '.22em'), frame('.bs-tk__pth', '4px'));
+        ].concat(fill('.bs-tk__btn', 1.1), fill('.bs-tk__chip', 1.1), frame('.bs-tk__card', '4px'), frame('.bs-tk__pth', '4px'));
     }
     function addCss() {
         var old = document.getElementById(CSS_ID);

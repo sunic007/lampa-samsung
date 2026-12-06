@@ -4830,7 +4830,7 @@ async function streamSearchTabs(width) {
         if (!g) return fail(name + ', ' + label + ': нет фокуса или области результатов');
         if (g.tile && (g.top < g.vt - 0.5 || g.bottom > g.vb + 0.5 || g.left < g.vl - 0.5 || g.right > g.vr + 0.5)) fail(name + ', ' + label + ': плитка в фокусе (с рамкой) не целиком в области результатов (' + [g.top, g.bottom, g.vt, g.vb].map(Math.round).join(', ') + ')');
         if (g.top < 0 || g.bottom > height) fail(name + ', ' + label + ': фокус за краем экрана');
-        if (!g.fill && g.ring < (width === 1920 ? 4 : 2.6)) fail(name + ', ' + label + ': рамка фокуса ' + g.ring + ' px (нужно ≥ 4 при 1920)');
+        if (!g.fill && g.ring < 4) fail(name + ', ' + label + ': рамка фокуса ' + g.ring + ' px (нужно ≥ 4)');
         // безопасная зона ТВ (правило 25): рамка фокуса не ближе 5% к правому и нижнему краю экрана
         if (g.right > width * 0.95 + 0.5) fail(name + ', ' + label + ': рамка фокуса у правого края — ' + Math.round(width - g.right) + ' px (нужно ≥ ' + Math.round(width * 0.05) + ')');
         if (g.tile && g.bottom > height * 0.95 + 0.5) fail(name + ', ' + label + ': рамка фокуса у нижнего края — ' + Math.round(height - g.bottom) + ' px (нужно ≥ ' + Math.round(height * 0.05) + ')');
@@ -4995,7 +4995,7 @@ async function streamSearchTabs(width) {
         if (cnt('Турецкие') < 1) fail(name + ': «Турецкие» в списке — 0');
         if (dd.focus !== 'Везде · ' + nAll) fail(name + ': в списке фокус не на выбранном («' + dd.focus + '»)');
         if (dd.fsMin < minPx) fail(name + ': пункты списка мелко — ' + dd.fsMin + ' px (нужно ≥ ' + Math.round(minPx + 0.5) + ')');
-        if (dd.ring < (width === 1920 ? 4 : 2.6) && !dd.fill) fail(name + ': у пункта списка в фокусе нет заметной рамки/заливки (рамка ' + dd.ring + ' px)');
+        if (dd.ring < 4 && !dd.fill) fail(name + ': у пункта списка в фокусе нет заметной рамки/заливки (рамка ' + dd.ring + ' px)');
         if (dd.bottom > height + 0.5 || dd.right > width + 0.5) fail(name + ': список вылезает за экран (' + Math.round(dd.bottom) + ', ' + Math.round(dd.right) + ')');
         // Назад — закрыть список, фокус на кнопке
         o = await key('Backspace', 600);
@@ -6088,6 +6088,31 @@ if (process.argv.includes('--screens-only')) {
     console.log(JSON.stringify({ ok: report.ok, problems: report.problems, warnings: report.warnings, ourErrors: report.ourErrors }, null, 1));
     process.exit(report.ok ? 0 : 1);
 }
+async function streamRings(width) {
+    const {checkStreamRings} = await import('./home-ring.mjs');
+    const ctx = await browser.newContext({viewport:{width, height:width * 9 / 16}, locale:'ru-RU'});
+    const json = fn => route => route.fulfill({json:fn(route.request().url()), headers:{'Access-Control-Allow-Origin':'*'}});
+    try {
+        await ctx.route(/\/(discover\/(tv|movie)|movie\/(popular|now_playing))\?/, json(tsFake));
+        await ctx.route(/\/discover\/tv\?[^#]*with_original_language=tr/, json(tkFake));
+        await ctx.route(/\/search\/(movie|tv|person|anime)\?/, json(sstFake));
+        const poster = tkPng(40, 60, [145,160,175]);
+        await ctx.route(/\/t\/p\/\w+\/(sw|tk|sst)[pb][\wx]+\.jpg/, r => r.fulfill({contentType:'image/png', body:poster}));
+        const results = report['streamRings_' + width] = {};
+        await checkStreamRings(await ctx.newPage(), base, results, decodePng, luminance);
+        for (const [screen, r] of Object.entries(results)) {
+            if (!(r.width >= 4 && r.contrast >= 3 && r.opacity === 1) || r.blocked.length) fail(width + ' ' + screen + ': ' + JSON.stringify(r));
+        }
+    } catch (e) { fail(width + ': ' + e.message); }
+    finally { await ctx.close(); }
+}
+
+if (process.argv.includes('--stream-ring-only')) {
+    for (const width of [1280, 1920]) await streamRings(width);
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    console.log(JSON.stringify(report)); process.exit(report.ok ? 0 : 1);
+}
+
 // --stream-only — только «Стрим» (быстрая проверка вида)
 /* Экран «Как показывать Lampa?» (bslook.js) не теряет пульт (2.4.21; на 2.4.20 у тех, у кого «Стрим» уже включён, главная
  * через ~100 мс забирала пульт, и экран нельзя было закрыть). 1280×720, настоящие клавиши. Случаи:
@@ -6316,6 +6341,7 @@ try {
     for (const st of ['kinozal', 'podborki', 'vitrina']) for (const [vw, vh] of [[1920, 1080], [1280, 720]]) SECTIONS.push(['homeStyle', 38, async () => {
         try { await homeStyle(st, vw, vh); } catch (e) { fail('стиль главной «' + st + '» ' + vw + '×' + vh + ': проверка упала: ' + e.message); }
     }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamRings', 57, () => streamRings(w)]);
     for (const w of [1280, 1920]) SECTIONS.push(['streamStyle', 54, async () => { try { await streamStyle(w); } catch (e) { fail('стиль «Стрим» ' + w + ': проверка упала: ' + e.message); } }]);
     for (const w of [1280, 1920]) SECTIONS.push(['streamQa', 191, async () => { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }]);
     for (const w of [1280, 1920]) SECTIONS.push(['streamSearchBack', 61, async () => { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } }]);

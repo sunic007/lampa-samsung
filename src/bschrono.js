@@ -1100,7 +1100,7 @@ var BSChrono = (function () {
             // узел: без overflow — рамка фокуса снаружи; кадр скруглён сверху сам
             X + '.bs-chr__node{width:' + LAY.s.nw + 'em;border-radius:' + R + ';overflow:visible;background:' + DUSK + ';' + move + '}',
             X + '.bs-chr__node--here{width:' + LAY.s.hw + 'em;box-shadow:0 0 0 .12em #5A6A96}',
-            X + '.bs-chr__node:after{content:"";position:absolute;left:-.22em;top:-.22em;right:-.22em;bottom:-.22em;border:.22em solid ' + SCR + ';border-radius:.92em;' +
+            X + '.bs-chr__node:after{content:"";position:absolute;left:-4px;top:-4px;right:-4px;bottom:-4px;border:4px solid ' + SCR + ';border-radius:.92em;' +
                 'box-shadow:0 0 0 .14em rgba(11,19,38,.9);pointer-events:none;opacity:0;' + fade + '}',
             X + '.bs-chr__node.focus{box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
             X + '.bs-chr__node.focus:after{opacity:1}',
