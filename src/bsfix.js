@@ -441,6 +441,15 @@ var BSFix = (function () {
         return c;
     }
 
+    /** Ответ источника {accsdb, msg} — «такого фильма нет», а не «нет доступа»: в тексте — «не найдено», а слов про вход,
+     *  подписку и блокировку нет. Без текста или с blocked — не знаем: считаем отказом в доступе, как раньше. */
+    var NF_TEXT = /не удалось найти|не найден|ничего не нашл|не дал результат|нет результат|not found|no results/i, NF_AUTH = /авториз|войдите|вход|подписк|доступ|оплат|premium|telegram|заблокир|token|токен/i;
+    function notFound(er) {
+        if (!er || !er.accsdb || er.blocked) return false;
+        var t = String(er.msg === undefined || er.msg === null ? '' : er.msg).replace(/<[^>]*>/g, ' ');
+        return NF_TEXT.test(t) && !NF_AUTH.test(t);
+    }
+
     function patch(c) {
         if (c && !c.__bsFix && typeof c.setDefaultQuality !== 'function') return patchBalancers(c);
         if (!c || c.__bsFix || typeof c.setDefaultQuality !== 'function') return c;
@@ -537,11 +546,16 @@ var BSFix = (function () {
                 this.__bsItems = 0;
                 // «нет доступа» наверняка — только accsdb/blocked; noConnectToServer бывает и просто сбоем связи
                 // (noconnect: как «нет доступа» в поиске, но 7 дней не помним)
-                var hard = !!(er && (er.accsdb || er.blocked)), denied = hard || m === 'noConnectToServer';
-                var wait = denied ? 2500 : m === 'empty' ? 9000 : 16000, veiled = m === 'doesNotAnswer' && !denied && underVeil();
+                /* accsdb — не всегда «нет доступа» (сквозная проверка 2026-12-06): серверы Lampac (Z01, Showy, akter) тем же
+                 * accsdb отвечают, когда фильма у них просто нет — {accsdb:true, msg:'Не удалось найти онлайн для сериала'}.
+                 * Мы считали это отказом в доступе: источник на 7 дней уходил в конец поиска, а главным навсегда становился
+                 * следующий — после одного ненайденного названия Z01 «пропадал». Такой ответ — «нет фильма» (notFound). */
+                var nf = notFound(er);
+                var hard = !!(er && (er.accsdb || er.blocked)) && !nf, denied = hard || (m === 'noConnectToServer' && !nf);
+                var wait = denied || nf ? 2500 : m === 'empty' ? 9000 : 16000, veiled = m === 'doesNotAnswer' && !denied && !nf && underVeil();
                 var full = 0;
                 if (veiled && onScreen(this) && !countdown(this) && !classicCountdown(this)) { full = wait; wait = QUICK_MS; }
-                surrender(this, hard ? 'denied' : denied ? 'noconnect' : m === 'empty' ? 'empty' : 'noanswer', wait, full);
+                surrender(this, hard ? 'denied' : nf ? 'empty' : denied ? 'noconnect' : m === 'empty' ? 'empty' : 'noanswer', wait, full);
                 if (veiled) skipCountdown(this);
                 return r;
             };
@@ -1050,6 +1064,8 @@ var BSFix = (function () {
     }
     function missText(m, name) {
         var where = name ? ' в «' + name + '»' : '';
+        // серия старше последней в списке — «ещё нет»; её нет в начале или середине списка — в этом источнике её просто нет
+        if (m.hasSeason && m.last > 0 && m.e < m.last) return 'Серии ' + m.e + ' (сезон ' + m.s + ')' + where + ' нет — выберите другую серию или другой источник';
         return m.hasSeason ? 'Серии ' + m.e + ' (сезон ' + m.s + ')' + where + ' ещё нет — есть до ' + m.last + '-й. Выберите серию'
             : 'Сезона ' + m.s + where + ' нет — выберите серию';
     }
@@ -1080,7 +1096,7 @@ var BSFix = (function () {
             var name = sourceName(), res = false;
             try { if (window.BSSources && typeof BSSources.episodeMiss === 'function') res = BSSources.episodeMiss(Lampa.Activity.active().component, { s: m.s, e: m.e, hasSeason: m.hasSeason, last: m.last, name: name }); }
             catch (e) { log('серия', e.message); }
-            if (res === 'ask' || (!res && m.hasSeason && m.last > 0)) return askLast(comp, m);
+            if (res === 'ask' || (!res && m.hasSeason && m.last > 0 && m.e > m.last)) return askLast(comp, m);
             if (!res) quiet(missText(m, name));
         };
         if (comp.__bsMissKey === key || !P || typeof comp.requestParams !== 'function' || typeof comp.switchSource !== 'function' ||
@@ -1212,5 +1228,5 @@ var BSFix = (function () {
         try { patch(Lampa.Activity.active().activity.component); } catch (e) {}
     }
 
-    return { start: start, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
+    return { start: start, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError, _notFound: notFound };
 })();

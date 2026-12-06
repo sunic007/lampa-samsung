@@ -2535,8 +2535,11 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         t('Lordfilm: закреплён на коммите (не @main), cdn не ответил — fastly', l.length === 2 && l.every(u => /lenorio@[0-9a-f]{40}\//.test(u)) &&
             /^https:\/\/cdn\./.test(l[0]) && /^https:\/\/fastly\./.test(l[1]));
         t('Lordfilm: включён по умолчанию (бесплатный выбор людям)', mk({ bs_src_z01: 'false', bs_src_online_mod: 'false' }).S.list.some(s => s.id === 'lordfilm' && s.on === true));
-        l = mk2({ bs_src_online_mod: 'false', bs_src_tls_z01: '1' }, ['z01.online']);
-        t('плагины: https уже работал на этом ТВ — на http не откатываемся (не подсунуть код по http)', l.join() === 'https://z01.online/live');
+        l = mk2({ bs_src_z01: 'false', bs_src_tls_online_mod: '1' }, ['github.io']);
+        t('плагины: https уже работал на этом ТВ — на http не откатываемся (не подсунуть код по http)', l.join() === 'https://nb557.github.io/plugins/online_mod.js,https://nb557.surge.sh/online_mod.js');
+        // Z01: его https-страница — загрузчик, сам код и запросы идут по http; сертификат сменён на новую цепочку Let's Encrypt
+        l = mk2({ bs_src_online_mod: 'false', bs_src_tls_z01: '1' }, ['https://z01.online']);
+        t('Z01: https уже работал, а теперь не открывается (новый сертификат, старый ТВ) — берём http, источник не теряем', l.join() === 'https://z01.online/live,http://z01.online/live');
         const st0 = { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'false' };
         mk(st0).S._loadAll();
         t('плагины: удачная загрузка по https запоминается', st0.bs_src_tls_z01 === '1');
@@ -2640,7 +2643,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const L = r.S.list, ids = L.map(s => s.id), ak = L.filter(s => s.id === 'lampac_akter')[0], mx = L.filter(s => s.id === 'lampac_maxvol')[0];
     t('Lampac: два сервера в списке, адреса https; akter-black включён по умолчанию, maxvol (в проверке не показал ничего) — нет', !!ak && !!mx && ids.indexOf('lampac_akter') < ids.indexOf('lampac_maxvol') &&
         ak.on === true && !mx.on && ak.url === AK && mx.url === MX && ak.key === 'bs_src_lampac_akter' && mx.key === 'bs_src_lampac_maxvol');
-    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol' &&
+    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol,lampac_mitsu' &&
         r.S.order().join() === 'skaz,z01,online_mod,showy,lampac_akter,lordfilm');
     r.S._loadAll();
     t('Lampac: по умолчанию грузится один сервер — akter-black', r.loaded.filter(u => /lam\./.test(u)).join() === AK);
@@ -2720,7 +2723,11 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         r.loaded[4] === 'https://cdn.jsdelivr.net/gh/nb557/plugins@main/online_mod.js' && !r.loaded.some(u => /raw\.githubusercontent/.test(u)));
 
     const lay = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
-    t('Lampac: пункты в «Sunic Apps → Онлайн-источники» (раскладка loader.js), после MODS', /'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol'\]\]/.test(lay));
+    t('Lampac: пункты в «Sunic Apps → Онлайн-источники» (раскладка loader.js), после MODS', /'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu'\]\]/.test(lay));
+    {   // проверка 2026-12-06: mitsu один включил 58 из 63 новых названий — запасной сервер Lampac, выключен по умолчанию
+        const mi = L.filter(s => s.id === 'lampac_mitsu')[0];
+        t('Lampac (mitsu): в списке, https, выключен по умолчанию, из той же группы «только один»', !!mi && !mi.on && mi.url === 'https://beta.mitsu.tv/api/online.js' && mi.only === 'lampac' && mi.flag === 'lampac_plugin' && mi.key === 'bs_src_lampac_mitsu');
+    }
 }
 /* ---- bssources.js: поиск по всем источникам (giveUp) ---- */
 {
@@ -4958,6 +4965,8 @@ async function serviceTests() {
     t('связь: ничего не открывается — «нет интернета», а не DNS', n.got.offline && /Нет интернета/.test(n.hint));
     n = net(['z01.online'], { bs_src_z01: 'true', bs_src_main: 'z01' });
     t('связь: включённый другой источник (Z01) тоже проверяем', n.urls.some(u => /z01\.online/.test(u)) && !n.urls.some(u => /showy/.test(u)) && n.got.blocked.join() === 'Z01');
+    n = net(['https://z01.online']);
+    t('связь: https с новыми сертификатами (старый ТВ может не принять) — строка в отчёте «https Z01 ✗», в «провайдер не пускает» не идёт', /https Z01 ✗/.test(n.got.text) && /https Online Mod ✓/.test(n.got.text) && !n.got.blocked.length && n.hint === '');
 }
 
 /* ---- следующий сезон (bswatch.js + bsfix.js nextSeason) ---- */
@@ -10855,6 +10864,20 @@ async function serviceTests() {
         r.c.doesNotAnswer({ accsdb: true, msg: 'нет доступа' }); clock.run(500);
         const sw = r.c.switched.length; clock.run(2100);
         t('скорость: «нет доступа» — источники плагина не перебираем, к следующему плагину через 2,5 с (как раньше)', sw === 0 && r.c.switched.length === 0 && r.gave.join() === 'denied');
+        // проверка 2026-12-06: Z01, Showy и akter на ненайденный фильм отвечают {accsdb:true, msg:'Не удалось найти онлайн…'} —
+        // мы на 7 дней писали им «нет доступа» и навсегда меняли главный источник
+        r = mk();
+        r.c.doesNotAnswer({ accsdb: true, ready: true, online: [], msg: 'Не удалось найти онлайн для сериала' }); clock.run(2600);
+        t('не найдено: ответ сервера Lampac «Не удалось найти онлайн» (accsdb) — это «нет», а не «нет доступа»', r.gave.join() === 'empty');
+        r = mk();
+        r.c.noConnectToServer({ accsdb: true, msg: 'Не удалось найти онлайн для фильма' }); clock.run(2600);
+        t('не найдено: то же через noConnectToServer — «нет», а не «нет связи»', r.gave.join() === 'empty');
+        r = mk();
+        r.c.doesNotAnswer({ accsdb: true, msg: 'Не найден аккаунт — войдите через Telegram-бота' }); clock.run(2600);
+        t('не найдено: просьба войти, подписка, блокировка — по-прежнему «нет доступа»', r.gave.join() === 'denied');
+        r = mk();
+        r.c.doesNotAnswer({ accsdb: true }); clock.run(2600);
+        t('не найдено: accsdb без текста — «нет доступа», как раньше', r.gave.join() === 'denied');
         {   // Online Mod: пустой балансер — под заставкой следующий через 0,3 с (было 1,2 с), без заставки — как было
             const om = (veil) => {
                 clock = mkClock();
@@ -10971,16 +10994,22 @@ async function serviceTests() {
         t('зеркало: запомненный адрес не открылся — идём по обычному порядку и помним уже новый рабочий', r.tried.join() === [SURGE, GH].join() && String(r.store.bs_src_url_online_mod).indexOf(GH) > 0);
         r = mk({ store: { bs_src_url_z01: (1e12 - 1000) + '|http://z01.online/live' } });
         r.S._load(r.src('z01'), () => {});
-        t('зеркало: запомнен http, а у плагина есть https — https всё равно первым (http-код не подсунуть)', r.tried.join() === 'https://z01.online/live');
+        t('Z01: на этом ТВ открылся только http — в следующий раз сразу с него (https не ждём при каждом запуске)', r.tried.join() === 'http://z01.online/live');
+        r = mk({ store: { bs_src_url_online_mod: (1e12 - 1000) + '|' + GH_HTTP } });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: запомнен http, а у плагина есть https — https всё равно первым (http-код не подсунуть)', r.tried.join() === GH);
         r = mk({ store: { bs_src_url_showy: (1e12 - 1000) + '|http://smotret24.com/online.js' } });
         r.S._load(r.src('showy'), () => {});
         t('зеркало: у плагина только http — запомненное зеркало первым', r.tried.join() === 'http://smotret24.com/online.js');
         r = mk({ store: { bs_src_url_online_mod: (1e12 - 1000) + '|https://evil.example/online_mod.js' } });
         r.S._load(r.src('online_mod'), () => {});
         t('зеркало: запомненный адрес не из списка плагина — не грузим его', r.tried.join() === GH);
-        r = mk({ store: { bs_src_url_z01: (1e12 - 1000) + '|http://z01.online/live', bs_src_tls_z01: '1' }, dead: ['z01.online'] });
+        r = mk({ store: { bs_src_url_online_mod: (1e12 - 1000) + '|' + GH_HTTP, bs_src_tls_online_mod: '1' }, dead: ['github.io'] });
+        r.S._load(r.src('online_mod'), () => {});
+        t('зеркало: https уже работал — запомненный http не пробуем вовсе (как раньше)', r.tried.join() === [GH, SURGE].join());
+        r = mk({ store: { bs_src_url_z01: (1e12 - 1000) + '|http://z01.online/live' }, https: true });
         r.S._load(r.src('z01'), () => {});
-        t('зеркало: https уже работал — запомненный http не пробуем вовсе (как раньше)', r.tried.join() === 'https://z01.online/live');
+        t('Z01: страница по https — http не берём и тут', r.tried.join() === 'https://z01.online/live');
         // «чёрная дыра»: основной адрес молчит
         r = mk({ hang: ['github.io'] }); n = 0;
         r.S._load(r.src('online_mod'), () => { n++; });
@@ -11176,6 +11205,13 @@ async function serviceTests() {
             t('нет сезона: ни в одном источнике — экран последнего и «Сезона 2 в источниках пока нет»', r.pressed.join() === 'Z01,Online Mod,Online Mod' && r.notes.some(x => /Сезона 2 в источниках пока нет — выберите серию в «Online Mod»/.test(x)));
             r = mk();
             t('новая серия: без заставки поиск не трогаем (подсказку покажет bsfix.js)', r.S.episodeMiss('lampac_z', { s: 2, e: 3, hasSeason: false, last: 15 }) === false);
+            // проверка 2026-12-06, «Дораэмон»: в списке серии 101–192, нужна 1-я — спрашивали «Серия 1 ещё не вышла, включить 192?»
+            r = mk();
+            r.S.playOn(r.body, show, ''); clock.run(500);
+            const hole = r.S.episodeMiss('lampac_z', { s: 1, e: 1, hasSeason: true, last: 192 });
+            t('дыра в списке: серии нет в начале списка источника — это не «ещё не вышла»: ищем в других источниках', hole === true && !!r.S._veil());
+            clock.run(700); r.S.giveUp('online_mod', 'manual'); clock.run(700);
+            t('дыра в списке: нет нигде — «Серии 1 (сезон 1) в источниках нет», а не «сезона нет»', r.notes.some(x => /Серии 1 \(сезон 1\) в источниках нет/.test(x)) && !r.notes.some(x => /Сезона 1 в источниках/.test(x)));
         }
         // источник назвал человек (экран «Источник»): Online Mod серию сам не включает — остаёмся в его списке (пункт 6)
         {
@@ -11386,6 +11422,20 @@ async function serviceTests() {
     t('балансеры: балансер за срок шага не показал ни одного варианта — следующий балансер, а не следующий источник', r.balPicked.join() === 'hdvb' && r.pressed.length === 1 && !!r.S._veil());
     r.clock.run(3000);
     t('балансеры: в ответившем балансере жмём вариант', r.clicked.join() === 'smotret24:hdvb:h');
+    {   // проверка 2026-12-06: VK Видео и Rutube ищут по названию — оба «найденных» там фильма оказались чужими роликами
+        const showy = { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'true' };
+        const fall = { id: 5, title: 'Свободное падение', original_title: 'Свободное падение', runtime: 105 };   // часы стенда — 1970 год: дату выхода не задаём
+        r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], vkmovie: ['k'], zetflix: ['z'], fxapi: ['f'] } } }, store: showy });
+        r.S.playOn(r.body, film, ''); r.clock.run(2000); r.clock.run(3000);
+        if (auto) r.S.linkError('Не удалось извлечь ссылку'); r.clock.run(100);
+        t('VK/Rutube: в очереди балансеров — после проверенных и незнакомых (fxapi, zetflix, потом vkmovie)', r.balPicked.join() === 'fxapi,zetflix');
+        r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], vkmovie: ['Свободное падение: Дело против Boeing (2022)', 'Свободное падение — фильм HD'] } } }, store: showy });
+        r.S.playOn(r.body, fall, ''); r.clock.run(2000); r.clock.run(3000);
+        t('VK/Rutube: жмём не первый ролик, а первый с названием фильма', r.balPicked.join() === 'vkmovie' && r.clicked.join() === 'smotret24:vkmovie:Свободное падение — фильм HD');
+        r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], vkmovie: ['Свободное падение: Дело против Boeing (2022)', 'Свободное падение — трейлер'] } } }, store: showy });
+        r.S.playOn(r.body, fall, ''); r.clock.run(2000); r.clock.run(3000);
+        t('VK/Rutube: ролика с этим фильмом нет — ничего не включаем (чужое кино хуже, чем «не нашёл»)', r.balPicked.join() === 'vkmovie' && r.clicked.length === 0);
+    }
 
     // 6. сериал: сезон — фильтром плагина, серия — по номеру; чужую серию не включаем
     const eps = n => Array.from({ length: n }, (x, i) => 'Серия ' + (i + 1) + ' 720p / Voize');
@@ -11527,6 +11577,87 @@ async function serviceTests() {
     t('сторож без заставки: ссылку чужого плагина не проверяем — как раньше', q.asked.length === 0 && q.g.events.indexOf('close') < 0);
     q = mkG(true, 'unknown'); q.g.clock.run(5000);
     t('сторож под заставкой: «не знаем» (403, нет ответа) — плеер не трогаем, решает он', q.g.events.indexOf('close') < 0);
+}
+/* ---- Проверка 2026-12-06 (63 новых названия, владелец: «бесплатные источники не везде правильно работают»). ---- */
+{
+    const mkS = (store) => {
+        const st = store || {}, ls = { getItem: k => (k in st ? st[k] : null), setItem: (k, v) => { st[k] = String(v); }, removeItem: k => { delete st[k]; } };
+        const Lampa = { Storage: { get: (k, d) => (k in st ? st[k] : d === undefined ? '' : d), set: (k, v) => { st[k] = v; } }, Utils: { putScriptAsync() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] } };
+        const win = { localStorage: ls, addEventListener() {}, removeEventListener() {} };
+        const ctx = { window: win, Lampa, $: { trim: x => String(x).trim() }, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date, Math, parseInt, isFinite, setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {} };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        return { S: ctx.M, st };
+    };
+    // 1. ложные «нет доступа» прежних версий снимаем один раз, автоматически сменённый главный источник — тоже
+    let m = mkS({ bs_src_denied_z01: '1765000000000', bs_src_denied_showy: '1765000000000', bs_src_denied_lampac_akter: '1765000000000', bs_src_main: 'online_mod' });
+    const has = typeof m.S._migrate === 'function';
+    t('перенос: bssources.js умеет снять ложные «нет доступа» (_migrate)', has);
+    if (has) {
+        const ch = m.S._migrate();
+        t('перенос: отметки «нет доступа» у Z01, Showy, akter сняты', ch === true && !('bs_src_denied_z01' in m.st) && !('bs_src_denied_showy' in m.st) && !('bs_src_denied_lampac_akter' in m.st));
+        t('перенос: главный источник, сменённый из-за ложного отказа Z01, — снова по умолчанию (Z01)', !m.st.bs_src_main && m.S.mainId() === 'z01');
+        m.st.bs_src_denied_z01 = '1765000000001'; m.st.bs_src_main = 'online_mod';
+        t('перенос: только один раз — новые отметки и выбор не трогаем', m.S._migrate() === false && m.st.bs_src_denied_z01 === '1765000000001' && m.st.bs_src_main === 'online_mod');
+        m = mkS({ bs_src_denied_z01: '1765000000000', bs_src_main: 'online_mod', bs_src_main_by: 'user' });
+        m.S._migrate();
+        t('перенос: главный источник выбрал человек (после 2.4.30) — оставляем, отметку снимаем', m.st.bs_src_main === 'online_mod' && !('bs_src_denied_z01' in m.st));
+        m = mkS({ bs_src_main: 'online_mod' });
+        m.S._migrate();
+        t('перенос: отказов не было — главный источник не трогаем', m.st.bs_src_main === 'online_mod');
+        m = mkS({ bs_src_denied_showy: '1765000000000', bs_src_main: 'z01' });
+        m.S._migrate();
+        t('перенос: главный и так Z01 — остаётся', m.st.bs_src_main === 'z01' && !('bs_src_denied_showy' in m.st));
+    }
+    // 2. VK Видео и Rutube: ролик — тот ли фильм
+    m = mkS();
+    const lo = typeof m.S._looseOk === 'function' ? m.S._looseOk : null;
+    t('VK/Rutube: bssources.js умеет сверить подпись ролика с фильмом (_looseOk)', !!lo);
+    if (lo) {
+        const fall = { id: 1, title: 'Свободное падение', original_title: 'Свободное падение', release_date: '2025-10-02', runtime: 105 };
+        t('VK/Rutube: «Свободное падение: Дело против Boeing (2022)» — не фильм «Свободное падение» 2025 года', lo(fall, 'Свободное падение: Дело против Boeing (2022) документальный') === false && lo(fall, 'Свободное падение: Дело против Boeing 2022') === false);
+        t('VK/Rutube: «Свободное падение (2025) фильм» — он', lo(fall, 'Свободное падение (2025) фильм') === true && lo(fall, 'Свободное падение | Фильм 2025 HD') === true);
+        t('VK/Rutube: трейлер, обзор, «фильм о фильме» — не фильм', !lo(fall, 'Свободное падение (2025) — трейлер') && !lo(fall, 'Обзор: Свободное падение 2025') && !lo(fall, 'Свободное падение 2025 фильм о фильме'));
+        t('VK/Rutube: чужой фильм с названием внутри и соседним годом («Время преступления: Свободное падение (2024)») — не он; свой с соседним годом в начале подписи — он', lo(fall, 'Время преступления: Свободное падение (2024) / CrimeTime: Freefall') === false && lo(fall, 'Время преступления: Свободное падение (2024) / CrimeTime: Freefall 01:24 12 мая 2025') === false && lo(fall, 'Свободное падение (2026) HD') === true);
+        t('VK/Rutube: фильм ещё не вышел — под его названием только подделки', lo({ id: 9, title: 'Одиссея', original_title: 'The Odyssey', release_date: '2099-07-15' }, 'Одиссея (2099) 4K [KM]') === false);
+        t('VK/Rutube: названия в подписи нет — не он', lo(fall, 'Падение (2025)') === false && lo(fall, 'Лучшие фильмы 2025') === false);
+        t('VK/Rutube: год не назван, название из двух слов — верим; из одного короткого («Оно») — только с годом', lo(fall, 'Свободное падение HD') === true &&
+            lo({ id: 2, title: 'Оно', original_title: 'It', release_date: '2017-09-07' }, 'Оно') === false && lo({ id: 2, title: 'Оно', original_title: 'It', release_date: '2017-09-07' }, 'Оно (2017)') === true);
+        t('VK/Rutube: оригинальное название тоже годится', lo({ id: 3, title: 'Мстители: Доктор Дум', original_title: 'Avengers: Doomsday', release_date: '2025-12-16' }, 'Avengers Doomsday 2025 1080p') === true);
+        t('VK/Rutube: какие балансеры «по названию»', m.S._isLoose('vkmovie') && m.S._isLoose('RutubeMovie') && !m.S._isLoose('fxapi') && !m.S._isLoose(''));
+        const doom = { id: 3, title: 'Мстители: Доктор Дум', runtime: 165 };
+        t('VK/Rutube: длина строже — 137 мин при фильме на 165 мин: подделка; у обычного балансера — как раньше, нет', m.S._fakeVideo(doom, 137 * 60, '', true) === true && m.S._fakeVideo(doom, 137 * 60, '') === false);
+        t('VK/Rutube: длина сходится (±8 мин) — не подделка', m.S._fakeVideo(doom, 160 * 60, '', true) === false && m.S._fakeVideo(doom, 171 * 60, '', true) === false);
+    }
+}
+{
+    // 3. https-ссылка сервера Filmix не пошла на ТВ — та же по http
+    const P = guardEnv({ tizen: true }).M._plain;
+    t('http: сторож умеет повторить https-ссылку по http (_plain)', !!P);
+    if (P) {
+        const U = 'https://nl201.werkecdn.me/s/abc/film_720.mp4', H = 'http://nl201.werkecdn.me/s/abc/film_720.mp4';
+        const mkG = () => guardEnv({ tizen: true, playdata: { url: U, quality: { '720p': U, '480p': U.replace('720', '480') } } });
+        const err = x => { x.M._state().errorAt = x.ctx.Date.now() || 1; };
+        let x = mkG();
+        x.fire('player:start', { url: U }); x.clock.run(500); err(x); x.clock.run(3500);
+        t('http: https-ссылка сервера Filmix выдала ошибку до первой картинки — один раз пробуем её же по http', x.events.indexOf('quality ' + H) >= 0 && x.events.indexOf('close') < 0);
+        x.fire('video:timeupdate', { current: 1 }); x.clock.run(500); x.fire('video:timeupdate', { current: 2 });
+        t('http: по http пошло — сервер запомнен', /werkecdn\.me/.test(String(x.ls.bs_tls_plain || '')));
+        const d = { url: U, quality: { '720p': U, '480p': { url: U.replace('720', '480') } } };
+        x.fire('player:start', d);
+        t('http: следующий запуск с этого сервера — сразу по http (ссылка и качества)', d.url === H && d.quality['720p'] === H && /^http:/.test(d.quality['480p'].url));
+        x.clock.run(40000);
+        t('http: запомненный http не запустился — забываем (снова https)', !/werkecdn/.test(String(x.ls.bs_tls_plain || '')));
+        x = mkG();
+        x.fire('player:start', { url: U }); x.clock.run(1000); err(x); x.clock.run(3000);
+        const n1 = x.events.filter(e => e === 'quality ' + H).length;
+        err(x); x.clock.run(3000);
+        t('http: повтор только один раз за просмотр', n1 === 1 && x.events.filter(e => e === 'quality ' + H).length === 1);
+        x = guardEnv({ tizen: true, playdata: { url: 'https://cdn.example.org/film.mp4' } });
+        x.fire('player:start', { url: 'https://cdn.example.org/film.mp4' }); x.clock.run(1000); err(x); x.clock.run(3000);
+        t('http: чужие серверы по http не пробуем', !x.events.some(e => /^quality http:/.test(e)));
+        t('http: только https-ссылки серверов из списка', P.host(U) === true && P.host(H) === false && P.host('https://werkecdn.me.evil.example/x.mp4') === false);
+    }
 }
 /* ==== playaudit:end ==== */
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
