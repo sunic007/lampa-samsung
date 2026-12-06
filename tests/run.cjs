@@ -9030,6 +9030,78 @@ async function serviceTests() {
                         return { x, V: x.M._svc, reqs, clears, imgs, rep, ck };
         };
         const answer = (rq, from) => rq.ok({ results: cardsOf(from || 1, 12) });
+        const queueImage = () => Object.assign(new EventTarget(), {
+            src: '', removeAttribute() { this.src = ''; }, getAttribute() { return this.src; }
+        });
+        for (const decode of [false, true]) {
+            const a = mk(), im = queueImage(), results = [], url = 'https://img/retry.jpg';
+            if (decode) im.decode = () => ({ then(ok) { im.decoded = ok; } });
+            const retry = ok => {
+                results.push(ok);
+                if (!ok) a.V.heroLoad(im, url, next => results.push(next));
+            };
+            a.V.heroLoad(im, url, retry);
+            a.ck.go(10000);
+            if (im.src === url) {
+                if (decode) im.decoded(); else im.onload();
+                im.dispatchEvent(new Event('load'));
+                a.ck.go(20);
+            }
+            t('афиша: повтор того же URL из callback тайм-аута, decode=' + decode, results.join() === 'false,true');
+        }
+        {
+            const a = mk(), ctx = a.x.ctx;
+            // Та же очередь, отдельный экран с управляемыми картинками и часами.
+            Object.assign(ctx, { S:{on:true}, fn:(o,k) => typeof o?.[k] === 'function',
+                frame:f => ctx.setTimeout(f, 16), lite:() => false });
+            vm.runInContext(fs.readFileSync(path.join(SRC, '../parts/bsstream/29-home-images.js'), 'utf8'), ctx);
+            const starts = [0, 0];
+            starts.forEach((_, i) => ctx.artQueue([queueImage()], () => starts[i]++, i));
+            a.ck.go(50);
+            for (let i = 0; i < 5; i++) {
+                const hero = queueImage();
+                ctx.artImage(hero, () => ctx.setTimeout(() => hero.dispatchEvent(new Event('load')), 20));
+                a.ck.go(100);
+            }
+            t('афиша: быстрые переключения прерывают одну и ту же плитку не более одного раза',
+                starts.every(count => count <= 2));
+            ctx.artOff();
+            ctx.Lampa.Platform.screen = () => false;
+            const item = {}, im = queueImage();
+            let requests = 0;
+            const card = { item, images:[im], visible:true, load() {
+                if (++requests === 2) ctx.setTimeout(() => im.dispatchEvent(new Event('load')), 10);
+            }};
+            const root = new EventTarget();
+            const screen = ctx.homeArt({ html:root, items:[{items:[item], bsArt:[card]}] });
+            screen.wake();
+            a.ck.go(40000);
+            t('постер без пульта: зависшая загрузка освобождает место и ждёт прокрутки', requests === 1 && !card.job);
+            root.dispatchEvent(new Event('scroll'));
+            a.ck.go(100);
+            t('постер без пульта: прокрутка в том же ряду загружает пропавшую картинку', requests === 2 && card.done);
+            screen.stop();
+            // Таймер и отложенный повтор Card.onVisible. В браузерном тесте их запускает само ядро.
+            const tile = {}, poster = queueImage(), broken = [];
+            const record = { item:tile, images:[poster], visible:true, load() {
+                poster.src = 'silent';
+                poster.onerror = () => {
+                    broken.push(poster.src);
+                    ctx.clearTimeout(tile.img_timer);
+                    tile.img_timer_next = ctx.setTimeout(() => {
+                        poster.src = 'mirror';
+                        poster.dispatchEvent(new Event('load'));
+                    }, 2000);
+                };
+                tile.img_timer = ctx.setTimeout(poster.onerror, 15000);
+            }};
+            const posters = ctx.homeArt({ items:[{items:[tile], bsArt:[record]}] });
+            posters.wake();
+            a.ck.go(30000);
+            t('постер: молчащий адрес учтён ядром, загружено рабочее зеркало',
+                broken.join() === 'silent' && poster.src === 'mirror' && record.done);
+            posters.stop();
+        }
         {   // ряд из памяти между запусками — без сети; постарше — сразу и тихое обновление
             const p0 = load('bsstream.js', 'BSStream').M._svc, nf = p0.list[0], path = p0.path(nf, 'tv', 'top');
             const fresh = {}; fresh[path] = { t: NOW - 60000, r: cardsOf(50, 12) };

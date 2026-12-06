@@ -10,9 +10,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
 // Сервер принимает два запроса Shots и не отвечает. Афиша должна появиться сразу,
 // а после тайм-аута очереди загружается следующий постер с рабочего адреса.
 export async function checkStalledImages(page) {
-    const pending = new Set();
+    const pending = new Set(), stalledHeroes = new Set();
     const server = http.createServer((req, res) => {
-        if (req.url.startsWith('/hang/')) {
+        const firstHero = req.url.startsWith('/retry-hero/') && !stalledHeroes.has(req.url);
+        if (req.url.startsWith('/hang/') || firstHero) {
+            if (firstHero) stalledHeroes.add(req.url);
             pending.add(res);
             res.on('close', () => pending.delete(res));
         } else if (req.url === '/') {
@@ -26,6 +28,7 @@ export async function checkStalledImages(page) {
     try {
         await page.goto('http://127.0.0.1:' + server.address().port);
         await page.addScriptTag({path:fileURLToPath(new URL('../parts/bsstream/29-home-images.js', import.meta.url))});
+        await page.addScriptTag({path:fileURLToPath(new URL('../parts/bsstream/20-data-services.js', import.meta.url))});
         await page.evaluate(() => {
             Object.assign(window, { S:{on:true}, frame:requestAnimationFrame.bind(window), fn:(o,k)=>typeof o?.[k] === 'function' });
             const pair = [new Image(), new Image()];
@@ -48,15 +51,20 @@ export async function checkStalledImages(page) {
         await page.waitForFunction(() => !artRunning.length && !artPending.length, null, {timeout:10500});
         assert.deepEqual({heroReady, posterReady, hung:pending.size}, {heroReady:true, posterReady:true, hung:0});
         await page.evaluate(() => {
-            window.finished = 0;
+            window.results = [[], []];
             for (let i = 0; i < 2; i++) {
-                const im = new Image();
-                artImage(im, () => { im.onerror = () => finished++; im.src = '/hang/hero-' + i; });
+                const im = new Image(), url = '/retry-hero/' + i;
+                if (!i) im.decode = undefined;
+                heroLoad(im, url, ok => {
+                    results[i].push(ok);
+                    heroLoad(im, url, loaded => results[i].push(loaded && im.naturalWidth));
+                });
             }
             window.logo = new Image();
             artImage(logo, () => { logo.src = '/logo.svg'; });
         });
-        await page.waitForFunction(() => finished === 2 && logo.naturalWidth === 31, null, {timeout:10500});
+        await page.waitForFunction(() => results.every(r => r.length === 2) && logo.naturalWidth === 31, null, {timeout:10500});
+        assert.deepEqual(await page.evaluate(() => results), [[false, 31], [false, 31]]);
     } finally {
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));
@@ -95,10 +103,12 @@ export async function checkScrollPosters(page, base) {
 // Ядро повторяет загрузку постера с запасного адреса через 2 с. Первичная ошибка ещё не освобождает место.
 async function checkMirrorRetry(page) {
     let initial = 0, beforeFirstMirror = null;
+    let silent;
     const route = '**/_bs_image_test/**';
     await page.route(route, req => {
         if (req.request().url().includes('/primary/')) {
             initial++;
+            if (req.request().url().endsWith('/primary/0')) { silent = req; return; }
             return req.fulfill({ status: 503, body: '' });
         }
         if (beforeFirstMirror === null) beforeFirstMirror = initial;
@@ -115,20 +125,26 @@ async function checkMirrorRetry(page) {
                 })) }]);
                 return () => {};
             };
-            // После отказа исходного сервера известен новый адрес (как при переключении зеркала).
-            let switched = 0;
-            document.addEventListener('error', function retry(e) {
-                const card = e.target.closest?.('.card')?.card_data;
-                if (card?.img?.includes('/_bs_image_test/primary/')) {
-                    card.img = card.img.replace('/primary/', '/mirror/');
-                    if (++switched === 6) document.removeEventListener('error', retry, true);
+            // Для зависшего сервера зеркало появляется только после третьего вызова broken самим ядром.
+            window.silentFailures = 0;
+            const broken = Lampa.TMDB.broken;
+            Lampa.TMDB.broken = function (url) {
+                const result = broken.apply(this, arguments);
+                if (url?.includes('/_bs_image_test/primary/')) {
+                    if (!url.endsWith('/0') || ++window.silentFailures === 3) {
+                        const card = [...document.querySelectorAll('.card')].find(el => el.card_data?.img === url);
+                        if (card) card.card_data.img = url.replace('/primary/', '/mirror/');
+                    }
                 }
-            }, true);
+                return result;
+            };
             Lampa.Activity.push({ url: '', component: 'main', source: 'tmdb', page: 1, bsImageTest: true });
         });
         await page.waitForFunction(() => [...document.querySelectorAll('.activity--active .card__img')].filter(i => i.naturalWidth === 31).length === 6);
+        assert.equal(await page.evaluate(() => window.silentFailures), 3);
         assert.ok(beforeFirstMirror > 0 && beforeFirstMirror <= 4, 'до первого повтора уже запущено ' + beforeFirstMirror + ' постеров');
     } finally {
+        if (silent) await silent.abort().catch(() => {});
         await page.unroute(route);
     }
 }

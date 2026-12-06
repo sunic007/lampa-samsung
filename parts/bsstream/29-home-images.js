@@ -1,21 +1,28 @@
 //!part Загрузка картинок на главной «Стрима».
     // Одна очередь на все главные, в том числе при переходе между вкладками. У отрывка два img.
-    var artPending = [], artRunning = [], artHomes = [], artFrame = false;
+    var artPending = [], artRunning = [], artHomes = [], artFrame = false, artAfterAbort = false;
     function artWake() {
         if (artFrame) return;
         artFrame = true;
         frame(function () {
             artFrame = false;
             if (!S.on || document.hidden) return;
+            // После снятия src даём браузеру полный кадр отменить запрос. Иначе повтор
+            // того же URL из callback тайм-аута может присоединиться к зависшей загрузке.
+            if (artAfterAbort) {
+                artAfterAbort = false;
+                artWake();
+                return;
+            }
             var used = 0, j;
             artPending.sort(function (a, b) { return a.priority - b.priority; });
             artRunning.forEach(function (job) { used += job.images.length; });
-            // Если оба места заняты плитками, уступаем одно афише. Прерванная плитка
-            // остаётся в очереди; одновременно по-прежнему загружаются не более двух img.
+            // Каждая плитка уступает афише один раз. После перезапуска даём ей догрузиться.
             if (used === 2 && artPending.length && artPending[0].priority < 0) {
                 for (var i = artRunning.length - 1; i >= 0; i--) {
                     j = artRunning[i];
-                    if (j.priority < 0) continue;
+                    if (j.priority < 0 || j.preempted) continue;
+                    j.preempted = true;
                     artDrop(j);
                     j.cancel();
                     artPending.push(j);
@@ -55,10 +62,16 @@
             var left = images.slice();
             var end = function (timedOut) {
                 artDrop(j);
-                if (timedOut) j.cancel();
+                if (timedOut) {
+                    j.cancel();
+                    artAfterAbort = true;
+                }
                 if (done) done(timedOut);
             };
-            var timer = setTimeout(function () { end(true); }, 9000);
+            // У обычного постера ядро само сообщает об отказе через 15 с и повторяет через 2 с.
+            // Даём закончить всю цепочку. Для пары Shots, логотипа и афиши достаточно 9 с.
+            var timeout = retry && images.length === 1 ? 25000 : 9000;
+            var timer = setTimeout(function () { end(true); }, timeout);
             var ended = function (ev) {
                 // После сетевой ошибки ядро повторяет этот же постер с зеркала или подставляет локальную заглушку.
                 // До её загрузки запрос всё ещё принадлежит карточке.
@@ -115,7 +128,7 @@
     }
     function homeArt(comp) {
         var previous = [], paused = false, dead = false, scheduled = false, weak = lite(), wideWidth = 0, viewport = 0;
-        var tv = fn(Lampa.Platform, 'screen') && Lampa.Platform.screen('tv');
+        var tv = fn(Lampa.Platform, 'screen') && Lampa.Platform.screen('tv'), retryScroll;
         var maker = Lampa.Maker, poster = maker && fn(maker, 'map') && (maker.map('Card') || {}).Card;
         var episode = maker && fn(maker, 'map') && (maker.map('Episode') || {}).Card;
         // Ядро сообщает о видимости при прокрутке. На ТВ дополнительно учитываем окно пульта.
@@ -128,6 +141,10 @@
         }
         function sync() {
             scheduled = false;
+            if (retryScroll) {
+                retryScroll.removeEventListener('scroll', wake, true);
+                retryScroll = null;
+            }
             var rows = comp.items || [], i = comp.active || 0;
             var near = [];
             if (!dead && !paused && !document.hidden) {
@@ -142,7 +159,7 @@
                     var at = row.items.indexOf(card.item);
                     var distance = Math.abs(at - (row.active || 0));
                     if (!card.visible || at < 0 || (tv && distance > 7)) return clear(card);
-                    if (card.timedOut) return;
+                    if (tv && card.timedOut) return;
                     var priority = ahead + distance;
                     if (card.job) {
                         card.job.priority = priority;
@@ -152,6 +169,11 @@
                         card.job = null;
                         card.done = !timedOut;
                         card.timedOut = timedOut;
+                        // В уже видимом ряду ядро не шлёт visible второй раз.
+                        if (timedOut && !tv && !retryScroll && fn(comp.html, 'addEventListener')) {
+                            retryScroll = comp.html;
+                            retryScroll.addEventListener('scroll', wake, true);
+                        }
                     }, function () {
                         clearTimeout(card.item.img_timer);
                         clearTimeout(card.item.img_timer_next);

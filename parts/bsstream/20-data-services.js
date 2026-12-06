@@ -680,7 +680,14 @@
         artImage(im, function () { heroLoadNow(im, url, cb); }, function () { im.bsUrl = ''; im.bsLoad = null; });
     }
     function heroLoadNow(im, url, cb) {
-        var fin = function (ok) { if (im.bsLoad !== fin) return; im.bsLoad = null; im.onload = im.onerror = null; if (ok) im.bsReady = true; cb(ok); };
+        var fin = function (ok) {
+            if (im.bsLoad !== fin) return;
+            im.bsLoad = null;
+            im.onload = im.onerror = null;
+            if (ok) im.bsReady = true;
+            else im.bsUrl = '';
+            cb(ok);
+        };
         im.bsLoad = fin;
         if (im.bsReady) return fin(true);
         var plain = function () { im.onload = function () { frame(function () { fin(true); }); }; };
@@ -693,6 +700,7 @@
             if (!p || !fn(p, 'then')) return;
             im.onload = null;
             p.then(function () { fin(true); }, function () {
+                if (im.bsLoad !== fin) return;
                 // decode() отказал: загрузку оборвали (src = '') — тогда нас уже не ждут; иначе картинка могла загрузиться
                 if (im.complete && im.naturalWidth > 0) fin(true); else if (im.bsUrl === url && !im.complete) plain(); else fin(false);
             });
