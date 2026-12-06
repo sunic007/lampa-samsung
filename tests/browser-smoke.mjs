@@ -1691,25 +1691,47 @@ async function turkSrc() {
                 if (window.__tsHook) return;
                 window.__tsHook = 1;
                 const P = Lampa.Player.play; Lampa.Player.play = function (d) { window.__ts.play.push(String(d && d.url || '').slice(-60)); return P.apply(this, arguments); };
-                const N = Lampa.Noty.show; Lampa.Noty.show = function (x) { window.__ts.noty.push(String(x)); return N.apply(this, arguments); };
+                const N = Lampa.Noty.show; Lampa.Noty.show = function (x) {
+                    const ts = window.__ts;
+                    ts.noty.push(String(x));
+                    if (String(x).includes('Сезона ' + ts.want + ' в источниках пока нет') && ts.messageMs == null) ts.messageMs = Math.round(performance.now() - ts.start);
+                    return N.apply(this, arguments);
+                };
                 const D = BSContinue.onDraw; BSContinue.onDraw = function (items) { if ((items || []).some(i => i && i.episode)) window.__ts.lists++; return D.apply(this, arguments); };
             });
             await page.evaluate(id => Lampa.Activity.push({ url: '', component: 'full', id, method: 'tv', card: { id, source: 'tmdb' }, source: 'tmdb' }), c.id);
             const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf-play'), null, { timeout: 20000 }).then(() => true, () => false);
             if (!ok) { report.warnings.push(name + ', «' + c.name + '»: карточка не открылась — не проверено'); continue; }
             await page.waitForTimeout(3000);
-            const want = await page.evaluate(() => { const a = Lampa.Activity.active(), m = a.card || a.movie, s = (m.number_of_seasons | 0) + 5; BSStream._seriesGo($(a.activity.render()), m, s, 2, 'z01'); return s; });
+            const want = await page.evaluate(() => {
+                const a = Lampa.Activity.active(), m = a.card || a.movie, s = (m.number_of_seasons | 0) + 5;
+                Object.assign(window.__ts, { want: s, start: performance.now() });
+                BSStream._seriesGo($(a.activity.render()), m, s, 2, 'z01'); return s;
+            });
             const end = Date.now() + 60000;
             let st = null;
             while (Date.now() < end) {
-                st = await page.evaluate(() => ({ play: window.__ts.play, noty: window.__ts.noty, lists: window.__ts.lists, veil: !!document.querySelector('.bs-veil'), opened: !!Lampa.Player.opened() }));
+                st = await page.evaluate(() => ({ play: window.__ts.play, noty: window.__ts.noty, lists: window.__ts.lists, messageMs: window.__ts.messageMs, veil: !!document.querySelector('.bs-veil'), opened: !!Lampa.Player.opened() }));
                 if (st.play.length || (!st.veil && st.noty.some(x => /Сезона|Выберите серию|ни в одном источнике|не найден/.test(x)))) break;
                 await page.waitForTimeout(250);
             }
-            rep.push({ title: c.name, season: want, lists: st.lists, play: st.play, noty: st.noty.slice(-4) });
+            // После перебора streamManualOpen может заново открыть источник в момент уведомления.
+            // Сверяем строки на экране и замеряем, когда они видны, включая загрузку открытого заново списка.
+            const screen = st.messageMs == null ? null : await page.waitForFunction(() => {
+                if (document.querySelector('.bs-veil')) return false;
+                const rows = [...document.querySelectorAll('.activity--active .selector:is(.mo-tile, .online-prestige--full, .online, .lordfilm-item)')].filter(el => {
+                    if (!el.querySelector('.online-prestige__episode-number') && !/(?:серия|эпизод)\s*\d+|\d+\s*(?:серия|эпизод)/i.test(el.textContent)) return false;
+                    const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+                    return r.width > 0 && r.height > 0 && x >= 0 && x < innerWidth && y >= 0 && y < innerHeight && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+                });
+                return rows.length && { visibleEpisodeRows: rows.length, afterMessageMs: Math.round(performance.now() - window.__ts.start) - window.__ts.messageMs };
+            }, null, { timeout: 2000 }).then(h => h.jsonValue(), () => null);
+            st.play = await page.evaluate(() => window.__ts.play);
+            rep.push({ title: c.name, season: want, lists: st.lists, messageMs: st.messageMs ?? null, visibleEpisodeRows: screen?.visibleEpisodeRows || 0, afterMessageMs: screen?.afterMessageMs ?? null, play: st.play, noty: st.noty.slice(-4) });
             if (st.play.length) fail(name + ', «' + c.name + '»: просили сезон ' + want + ' (его нет), а плеер запустился — включилась серия другого сезона (' + st.play[0] + ')');
             else if (!st.lists) report.warnings.push(name + ', «' + c.name + '»: Z01 не показал список серий — не проверено');
             else if (!st.noty.some(x => new RegExp('Сезона ' + want + ' в источниках пока нет').test(x))) fail(name + ', «' + c.name + '»: нет понятного сообщения «Сезона ' + want + ' в источниках пока нет» (' + st.noty.slice(-3).join(' / ') + ')');
+            else if (!screen) fail(name + ', «' + c.name + '»: после сообщения на экране не видно строк серий');
             await page.evaluate(() => { try { BSSources.veilOff(); } catch (e) {} try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} });
             await page.waitForTimeout(800);
             for (let i = 0; i < 5; i++) { const cc = await page.evaluate(() => Lampa.Activity.active().component); if (cc === 'main') break; await page.keyboard.press('Escape'); await page.waitForTimeout(1200); }

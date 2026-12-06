@@ -11320,7 +11320,7 @@ async function serviceTests() {
         let now = 1000, timers = [], tid = 0;
         const set = (fn, ms, rep) => { timers.push({ id: ++tid, at: now + (ms || 0), fn, rep: rep ? ms : 0 }); return tid; };
         const drop = id => { timers = timers.filter(x => x.id !== id); };
-        return { set: (f, ms) => set(f, ms), clear: drop, every: (f, ms) => set(f, ms, true), stop: drop, now: () => now,
+        return { set: (f, ms) => set(f, ms), clear: drop, every: (f, ms) => set(f, ms, true), stop: drop, now: () => now, pending: () => timers.length,
             run(ms) { const end = now + ms; for (;;) { timers.sort((a, b) => a.at - b.at); const x = timers[0]; if (!x || x.at > end) break; now = x.at; if (x.rep) x.at += x.rep; else timers.shift(); x.fn(); } now = end; } };
     };
     /* Экран плагина: пункты списка (текст), меню «Источник» (балансеры) и «Фильтр» (сезоны) — как у Lampa.Filter: ОК на
@@ -11681,9 +11681,19 @@ async function serviceTests() {
             ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; ctx.BSStream = w.BSStream; ctx.BSProbe = w.BSProbe; vm.createContext(ctx);
             vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
             const c = { setDefaultQuality() {}, seasonMemory(n) { if (n === undefined) return env.s; }, requestParams() {}, getChoice: () => ({ voice_name: '' }), saveChoice() {},
-                nextSource() { return env.next.filter(n => switched.indexOf(n) < 0)[0] || ''; }, switchSource(n) { switched.push(n); env.bal = n; },
+                nextSource() { return env.next.filter(n => switched.indexOf(n) < 0)[0] || ''; },
+                switchSource(n) { switched.push(n); env.bal = n; env.rows = null; },
+                destroy() {},
                 // плагин: серию с номером lampac_continue_episode включает сам — из того списка, что нарисовал
-                draw(items, params) { env.select = params && params.onEnter; const n = obj.lampac_continue_episode; if (!n) return; delete obj.lampac_continue_episode; const it = items.filter(x => x.episode == n)[0]; if (it) own.push('S' + it.season + 'E' + it.episode); } };
+                draw(items, params) {
+                    env.rows = items;
+                    env.select = params && params.onEnter;
+                    const n = obj.lampac_continue_episode;
+                    if (!n) return;
+                    delete obj.lampac_continue_episode;
+                    const it = items.find(x => x.episode == n);
+                    if (it) own.push('S' + it.season + 'E' + it.episode);
+                } };
             ctx.M._patch(c); obj.activity = { component: c };
             const params = { onEnter: it => entered.push('S' + it.season + 'E' + it.episode) };
             return { c, obj, env, missed, notes, entered, own, switched, played, seen, sel, keys, clk, M: ctx.M, params, ctx };
@@ -11733,8 +11743,53 @@ async function serviceTests() {
         t('Z01, соседний балансер: там серии 1–26 — сами включаем 26-ю', f.entered.join() === 'S1E26' && f.missed.length === 0);
         f = mkFix({ next: ['a', 'b', 'c', 'd', 'e'] });
         f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
-        for (let i = 0; i < 6; i++) { f.c.draw(epsI(1, 1, 15 - i), f.params); f.clk.run(500); }
-        t('Z01, соседний балансер: сезона нет ни в одном из трёх соседних — дальше не ходим, поиску сказано «сезона нет»', f.switched.length === 3 && f.missed.length >= 1 && f.missed[0].hasSeason === false && f.entered.length === 0 && f.own.length === 0);
+        for (const bal of ['a', 'b', 'c']) {
+            t('Z01: дождались перехода на ' + bal, f.env.bal === bal);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(2000);
+        }
+        t('Z01, соседний балансер: сезона нет ни в одном из трёх соседних — дальше не ходим, поиску сказано «сезона нет»', f.switched.join() === 'a,b,c' && f.missed.length === 1 && f.missed[0].hasSeason === false && f.entered.length === 0 && f.own.length === 0);
+        {
+            const f = mkFix({ next: ['a'], noveil: true }), neighbour = epsI(1, 1, 15);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(400);
+            f.c.draw(neighbour, f.params);
+            t('Z01: у соседа тоже S1 1–15 — плагин сразу нарисовал его строки', f.env.bal === 'a' && f.env.rows === neighbour);
+            f.clk.run(1600);
+            t('Z01: за 2 с от начала поиска сообщили «Сезона 2 нет» поверх списка соседа',
+                f.notes.some(x => /^Сезона 2.*нет/.test(x)) && f.env.rows === neighbour && !f.entered.length && !f.own.length);
+        }
+        {
+            const f = mkFix({ next: ['a'] });
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(400);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(900);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(900);
+            const waiting = !f.missed.length;
+            f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(8000);
+            t('Z01: пауза отсчитывается от последней перерисовки, отличный список успевает запустить нужную серию',
+                waiting && f.entered.join() === 'S1E26' && !f.missed.length);
+        }
+        {
+            const f = mkFix({ next: ['a'] });
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(100);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(2000);
+            f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+            t('Z01: перерисовку до переключения не засчитываем за ответ медленного соседа', f.entered.join() === 'S1E26' && !f.missed.length);
+        }
+        for (const stop of ['пульт', 'destroy']) {
+            const f = mkFix({ next: ['a', 'b'] });
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(400);
+            f.c.draw(epsI(1, 1, 15), f.params);
+            if (stop === 'destroy') f.c.destroy(); else f.keys.forEach(fn => fn({ code: 40 }));
+            t('Z01: ' + stop + ' во время ожидания одинакового списка снимает все таймеры перехода', f.clk.pending() === 0 && f.switched.join() === 'a' && !f.missed.length && !f.entered.length);
+        }
+        {
+            const f = mkFix({ next: ['a'] });
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(400);
+            f.c.__bsWant.at -= 30000;
+            f.obj.lampac_continue_episode = 11;
+            const rows = epsI(1, 1, 15);
+            f.c.draw(rows, f.params);
+            t('Z01: истёкший переход пропускает тот же список через проверку нового запроса', f.env.rows === rows && !f.own.length && !f.obj.lampac_continue_episode);
+        }
         f = mkFix({ next: ['a', 'b'] });
         f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(9000);
         t('Z01, соседний балансер: не показал списка за 7 с — следующий, не ждём весь срок', f.switched.join() === 'a,b');
@@ -11820,12 +11875,14 @@ async function serviceTests() {
             const f = mkFix({ next: ['lordfilm', 'hdvb'] });
             f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
             if (armed) { f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(300); }
-            f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(150);
+            const late = epsI(1, 1, 7);
+            f.c.draw(late, f.params); f.clk.run(150);
+            const drawn = f.env.rows === late;
             if (!armed) { f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(400); }
             const onTime = f.entered.join() === 'S1E26' && f.M.listed().eps.length === 26;
             f.clk.run(9000);
             t('Z01: поздний список VeoVeo при активном LordFilm ' + (armed ? 'сохраняет назначенный ОК' : 'даёт дождаться списка соседа'),
-                onTime && f.entered.length === 1 && f.switched.join() === 'lordfilm' && !f.missed.length && !f.own.length);
+                drawn && onTime && f.entered.length === 1 && f.switched.join() === 'lordfilm' && !f.missed.length && !f.own.length);
         }
         {
             const f = mkFix({ s: 9, e: 2, next: ['filmix'], bal: 'hdvb' });

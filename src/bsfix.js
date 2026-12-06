@@ -683,12 +683,21 @@ var BSFix = (function () {
                 var miss = null, twin = null, list = null, walk = this.__bsWant;
                 try { list = listOf(items, params); } catch (e) {}
                 var sig = listSig(list);
-                // После switchSource в Storage уже сосед, но TMDB ещё может вернуть список прежнего балансера.
-                if (walk && sig && sig === walk.fromList) return;
-                if (walk) { clearTimeout(walk.enter); walk.enter = 0; }
+                if (list && params && typeof params.onEnter === 'function' && params.onEnter.__bsComponent !== c) params.onEnter = trackEnter(params.onEnter);
+                if (walk && Date.now() - walk.at < WALK_LIFE) {
+                    clearTimeout(walk.settle);
+                    walk.settle = 0;
+                    if (sig && sig === walk.fromList) {
+                        // TMDB может дорисовать прежний балансер, а сосед — показать те же серии. Рисуем оба.
+                        // Назначенный ОК принадлежит уже подтверждённому списку соседа.
+                        if (!walk.enter && !previousBalancer(walk)) settleWalk(this, walk, list, items, params);
+                        return drawAll.apply(this, arguments);
+                    }
+                    clearTimeout(walk.enter);
+                    walk.enter = 0;
+                } else if (walk) cancelWalk(this);
                 if (this.__bsMapped && sig !== listSig(this.__bsList)) this.__bsMapped = null;
                 this.__bsList = list;
-                if (this.__bsList && params && typeof params.onEnter === 'function' && params.onEnter.__bsComponent !== c) params.onEnter = trackEnter(params.onEnter);
                 try { twin = twinGuard(this, items, params); } catch (e) { log('тёзка', e.message); }
                 try { if (!twin) miss = episodeGuard(this, items, params); } catch (e) { log('серия', e.message); }
                 var r = drawAll.apply(this, arguments);
@@ -1104,13 +1113,7 @@ var BSFix = (function () {
         if (!items || !items.length || (params && params.similars)) return null;
         // walk — серию ищем сами у соседнего балансера (walkNext): включаем её тоже сами, номер плагину не отдаём
         var walk = comp.__bsWant && Date.now() - comp.__bsWant.at < WALK_LIFE ? comp.__bsWant : null;
-        if (walk && walk.from) {
-            // плагин ещё раз нарисовал прежний балансер (его запрос вернулся позже) — это не список соседа: ждём. Сверяем с
-            // прежним, а не с тем, куда шли: сосед ответил ошибкой — плагин сам берёт следующего, и его список тоже годится
-            var balNow = '';
-            try { balNow = String(Lampa.Storage.get('online_balanser', '') || ''); } catch (e) {}
-            if (balNow === walk.from) return null;
-        }
+        if (walk && previousBalancer(walk)) return null;
         var w = walk ? { s: walk.s, e: walk.e, obj: walk.obj } : wantedEpisode(comp);
         if (!w) return null;
         var eps = episodeItems(items);
@@ -1181,13 +1184,29 @@ var BSFix = (function () {
      * Балансер за WALK_WAIT не показал списка (пуст, не отвечает) — не ждём его весь срок шага: следующий или итог.
      * Серию у соседа включаем сами (comp.__bsWant → episodeGuard → enterSoon), номер плагину не отдаём: прежний список он
      * дорисовывает позже (ждёт серии TMDB) и включил бы серию с этим номером из него. */
-    var WALK_MAX = 3, WALK_WAIT = 7000, WALK_LIFE = 30000;
+    var WALK_MAX = 3, WALK_WAIT = 7000, WALK_SETTLE = 1200, WALK_LIFE = 30000;
+    // Плагин может сам выбрать другого соседа после ошибки. Ждём только пока он на прежнем балансере.
+    function previousBalancer(walk) {
+        try { return walk.from && walk.from === String(Lampa.Storage.get('online_balanser', '') || ''); } catch (e) { return false; }
+    }
+    function settleWalk(comp, walk, list, items, params) {
+        walk.settle = setTimeout(function () {
+            walk.settle = 0;
+            if (comp.__bsWant !== walk || Date.now() - walk.at >= WALK_LIFE || !onScreen(comp) || playerOpen()) return;
+            comp.__bsList = list;
+            try {
+                var miss = episodeGuard(comp, items, params);
+                if (miss) episodeMissed(comp, miss, true);
+            } catch (e) { log('серия', e.message); }
+        }, WALK_SETTLE);
+    }
     /** Человек нажал кнопку пульта, пока мы ждём список соседнего балансера, — он выбирает сам: серию за него не включаем. */
     var walkKeysOn = false;
     function cancelWalk(c) {
         var w = c.__bsWant;
         if (!w) return;
         clearTimeout(w.enter);
+        clearTimeout(w.settle);
         clearTimeout(w.switchTimer);
         clearTimeout(w.watchdog);
         c.__bsWant = null;
@@ -1221,10 +1240,10 @@ var BSFix = (function () {
         try { if (window.BSSources && typeof BSSources.missSeen === 'function') BSSources.missSeen(Lampa.Activity.active().component, { s: m.s, e: m.e, hasSeason: false, last: m.last }); } catch (e) {}
         want.switchTimer = setTimeout(function () { try { if (comp.__bsWant === want && onScreen(comp) && !playerOpen()) comp.switchSource(n); } catch (e) { log('серия', e.message); } }, 300);
         // сосед за срок не показал серий (пуст, не отвечает, одни папки) — want ещё наш: следующий или итог с сообщением.
-        // Если список появился перед самым тайм-аутом, даём уже назначенному ОК отработать.
+        // Если список появился перед самым тайм-аутом, даём его проверке или назначенному ОК отработать.
         want.watchdog = setTimeout(function check() {
             if (comp.__bsWant !== want || !onScreen(comp) || playerOpen()) return;
-            if (want.enter && Date.now() - want.at < WALK_LIFE) { want.watchdog = setTimeout(check, 400); return; }
+            if ((want.enter || want.settle) && Date.now() - want.at < WALK_LIFE) { want.watchdog = setTimeout(check, 400); return; }
             log('серия: балансер не показал серий', n);
             cancelWalk(comp);
             comp.__bsMissKey = key;
@@ -1293,7 +1312,7 @@ var BSFix = (function () {
     }
     /** Нужной серии в списке нет. Один раз на серию — гонка за ней у других источников плагина; нет и там — следующий
      *  плагин (поиск «Смотреть» под заставкой, bssources.js) или понятная подсказка на этом экране. */
-    function episodeMissed(comp, m) {
+    function episodeMissed(comp, m, afterDraw) {
         var key = m.s + ':' + m.e, P = probe(), bal = '', voice = '';
         var tell = function () {
             if (!onScreen(comp) || playerOpen()) return;         // ушли с экрана или человек уже включил серию сам
@@ -1305,7 +1324,11 @@ var BSFix = (function () {
             if (!res) quiet(missText(m, name));
         };
         if (comp.__bsMissKey === key || !P || typeof comp.requestParams !== 'function' || typeof comp.switchSource !== 'function' ||
-            lsGetFix('bs_auto_source') === 'false') { comp.__bsMissKey = key; setTimeout(tell, 60); return; }   // не из отрисовки плагина: поиск уйдёт с экрана
+            lsGetFix('bs_auto_source') === 'false') {
+            comp.__bsMissKey = key;
+            if (afterDraw) tell(); else setTimeout(tell, 60);   // не из отрисовки плагина: поиск уйдёт с экрана
+            return;
+        }
         comp.__bsMissKey = key;
         try { bal = String(Lampa.Storage.get('online_balanser', '') || ''); } catch (e) {}
         try { voice = (comp.getChoice() || {}).voice_name || ''; } catch (e) {}
