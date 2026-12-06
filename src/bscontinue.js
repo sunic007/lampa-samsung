@@ -35,9 +35,9 @@ var BSContinue = (function () {
 
     /* ---------- память ---------- */
 
-    function load() {
+    function load(reportError) {
         var list = [];
-        try { list = JSON.parse(lsGet(KEY) || '[]') || []; } catch (e) {}
+        try { list = JSON.parse(window.localStorage.getItem(KEY) || '[]') || []; } catch (e) { if (reportError) throw e; }
         return Object.prototype.toString.call(list) === '[object Array]' ? list.filter(function (r) { return r && r.card && r.card.id; }) : [];
     }
     function save(list) { lsSet(KEY, JSON.stringify(list.slice(0, MAX))); }
@@ -611,9 +611,9 @@ var BSContinue = (function () {
             return rowCard(x.card, 'Новая серия S' + x.s + ' E' + x.e, function () { openCard(x.card); });
         });
     }
-    function homeContinue(skip) {
+    function homeContinue(skip, reportError) {
         skip = skip || {};
-        return load().filter(function (r) { return !skip[r.card.id] || !isTv(r.card); }).slice(0, ROWS_MAX).map(function (r) {
+        return load(reportError).filter(function (r) { return !skip[r.card.id] || !isTv(r.card); }).slice(0, ROWS_MAX).map(function (r) {
             return rowCard(r.card, label(r), function () { resume(r); });
         });
     }

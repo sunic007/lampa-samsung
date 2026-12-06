@@ -29,10 +29,10 @@
 
     /** Начатое: карточки bscontinue.js (ОК продолжает с места) + доля просмотра. Включены «Ряды на главной» bscontinue —
      *  сериал с новой серией там в своём ряду «Новые серии», здесь не повторяем (их «Продолжить с места» при «Стриме» нет). */
-    function contCards() {
+    function contCards(reportError) {
         var B = window.BSContinue, cards = [], recs = [], by = {}, skip = {};
         try { if (lsGet('bs_home_rows') === 'true' && fn(B, '_homeNews')) (B._homeNews() || []).forEach(function (c) { if (c && c.id) skip[c.id] = 1; }); } catch (e) {}
-        try { cards = fn(B, '_homeContinue') ? B._homeContinue(skip) || [] : []; } catch (e) { cards = []; }
+        try { cards = fn(B, '_homeContinue') ? B._homeContinue(skip, reportError) || [] : []; } catch (e) { if (reportError) throw e; }
         try { recs = fn(B, '_load') ? B._load() || [] : []; } catch (e) { recs = []; }
         for (var i = 0; i < recs.length; i++) if (recs[i] && recs[i].card && !by[recs[i].card.id]) by[recs[i].card.id] = recs[i];
         contOverview(cards);

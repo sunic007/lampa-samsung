@@ -382,51 +382,49 @@
     var MINE_MAX = 30;
     function mineSource() {
         var fav = function (type) {
-            var r = [];
-            try { r = (Lampa.Favorite.get({ type: type }) || []).filter(function (c) { return c && c.id; }); } catch (e) { r = []; }
-            return r.slice(0, MINE_MAX);
+            try {
+                return (Lampa.Favorite.get({ type: type }) || []).filter(function (c) { return c && c.id; }).slice(0, MINE_MAX);
+            } catch (e) { return null; }
         };
         return {
             bsStream: true,
             clear: function () {},
             main: function (params, oncomplete, onerror) {
                 var out = [], cont = [];
-                try { cont = contCards(); } catch (e) { cont = []; }
-                if (cont.length) out.push({ results: cont.slice(0, MINE_MAX), title: T_MINE.cont, bs_mark: 'cont' });
+                try { cont = contCards(true); } catch (e) { cont = null; }
+                if (cont && cont.length) out.push({ results: cont.slice(0, MINE_MAX), title: T_MINE.cont, bs_mark: 'cont' });
                 var book = fav('book'), hist = fav('history');
-                if (book.length) out.push({ results: book, title: T_MINE.list });
-                if (hist.length) out.push({ results: hist, title: T_MINE.hist });
-                if (out.length) oncomplete(out); else onerror();
+                if (book && book.length) out.push({ results: book, title: T_MINE.list });
+                if (hist && hist.length) out.push({ results: hist, title: T_MINE.hist });
+                if (out.length) oncomplete(out); else onerror({ bsMineEmpty: !!(cont && book && hist) });
                 return function () {};
             }
         };
     }
-    var T_MINE = { cont: 'Продолжить просмотр', list: 'Мой список', hist: 'История', empty: 'Здесь пока пусто',
-        descr: 'Здесь будут фильмы и сериалы, которые вы начали смотреть, ваш список и история' };
-    /** Пустое «Моё» (новый человек): понятный текст вместо «Здесь пусто» ядра. Модуль — раньше Simple ядра (как listEmpty). */
+    var T_MINE = { cont: 'Продолжить просмотр', list: 'Мой список', hist: 'История' };
+    /** После Simple ядра: у его кнопки уже есть пульт и возврат фокуса. Повтор нужен только при ошибке чтения. */
     function mineEmptyUse(comp) {
         if (!comp || !fn(comp, 'use') || comp.__bsMine) return;
         comp.__bsMine = true;
         comp.use({
-            onEmpty: function () {
-                if (!S.on || !this.params || typeof this.params !== 'object') return;
-                var p = this.params.empty && typeof this.params.empty === 'object' ? this.params.empty : (this.params.empty = {});
-                p.title = T_MINE.empty;
-                p.descr = T_MINE.descr;
-                later(mineEmptyMark);
+            onEmpty: function (status) {
+                if (!S.on || !this.empty_class) return;
+                var empty = $(this.empty_class.render(true));
+                $(this.html).addClass('bs-sh--empty');
+                if (!(status && status.bsMineEmpty)) {
+                    empty.find('.empty__title').text('Не удалось загрузить «Моё»');
+                    empty.find('.empty__descr').text('Попробуйте обновить список.');
+                    return;
+                }
+                empty.find('.empty__title').text('Здесь появятся ваши фильмы');
+                empty.find('.empty__descr').text('Нажмите «В список» на карточке фильма. Фильмы и сериалы, которые вы начали смотреть, появятся здесь сами.');
+                empty.find('.empty__footer .simple-button').last().text('Выбрать фильм').off('hover:enter').on('hover:enter', function () {
+                    var catalog = topObj('movie');
+                    delete catalog.bs_top;                         // дочерний экран: Назад сразу вернёт кнопку пустой полки
+                    Lampa.Activity.push(catalog);
+                });
             }
-        }, 1);
-    }
-
-    /** Пустое «Моё»: экран главной (.bs-sh) с надписью ядра — класс bs-sh--empty (CSS: надпись по центру под меню, чистый фон). */
-    function mineEmptyMark() {
-        if (!document.querySelectorAll) return;
-        var all = document.querySelectorAll('.bs-sh .empty'), i, p;
-        for (i = 0; i < all.length; i++) {
-            for (p = all[i].parentNode; p && p !== document.body; p = p.parentNode) {
-                if (hasCls(p, 'bs-sh')) { $(p).addClass('bs-sh--empty'); break; }
-            }
-        }
+        });
     }
 
     /* ---------- оформление меню сверху ---------- */

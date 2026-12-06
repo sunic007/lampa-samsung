@@ -5225,7 +5225,8 @@ async function streamTopnav(width) {
                     if (me.img && me.img.w < 50) fail(name + ': пустое «Моё»: картинка нулевой ширины');
                 }
                 const dn = await key('ArrowDown', 700);
-                if (dn.hide || !dn.shown) fail(name + ': пустое «Моё»: на «Обновить» меню уехало');
+                if (dn.hide || !dn.shown) fail(name + ': пустое «Моё»: на «Выбрать фильм» меню уехало');
+                await (await import('./mine-empty.mjs')).checkMineAction(page, shot);
                 await key('ArrowUp', 700);
             }
         }
