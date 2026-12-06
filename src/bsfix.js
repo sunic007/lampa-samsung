@@ -359,12 +359,74 @@ var BSFix = (function () {
         T[name] = w;
         return true;
     }
+    /* Серия из списка со сквозным счётом («1 сезон, 26 серия», см. bssources.js mapEp) — плееру, «Продолжить» и подписке
+     * на новые серии отдаём счёт TMDB (2 сезон, 11 серия): по нему человек выбирал серию и по нему её искать снова.
+     * Только когда серию под сквозным номером включили мы сами (episodeGuard, walkNext, bssources.js autoTry —
+     * mappedPick): список, из которого человек выбирает серию сам, не трогаем — там номера такие, какие он видит
+     * (проверка кода 2026-12-06: переводили каждый запуск плеера, и история у обычных списков сбивалась). Вместе с
+     * серией переводим её плейлист и следующие серии из него (PlayerPlaylist 'select'): иначе автопереход записал бы
+     * «1 сезон 27 серия». */
+    var mapPlay = null;                                          // список и сезон, по которым перевели номер для плеера
+    function mappedPick(comp, episode, list, row, shown) {
+        try {
+            var c = comp || Lampa.Activity.active().activity.component;
+            if (!c) return;
+            list = c.__bsList || list;
+            if (!list) return;
+            c.__bsMapped = { episode: episode | 0, list: list, row: row, shown: shown === undefined ? list.season | 0 : shown };
+            // У Online Mod есть только строки на экране. Смена фокуса и ОК в меню качества не выбирают другую серию.
+            if (row && row.parentNode) $(row.parentNode).off('hover:enter.bsMapped').on('hover:enter.bsMapped', '.selector', function () {
+                var pick = c.__bsMapped;
+                if (pick && pick.row && this !== pick.row && this.parentNode === pick.row.parentNode) c.__bsMapped = null;
+            });
+        } catch (e) {}
+    }
+    // Online Mod передаёт плееру «S1 / Серия 27», иногда с качеством и озвучкой, без числовых полей.
+    function itemNumber(d, m) {
+        if (!d) return 0;
+        var season = m.shown || 1;
+        if (d.episode > 0) return (d.season | 0) === season || (!d.season && !m.list.season) ? d.episode | 0 : 0;
+        var title = /^S(\d+)\s*\/\s*Серия\s+(\d+)(?=$|[\s/])/i.exec(d.title || '');
+        return title && +title[1] === season ? +title[2] : 0;
+    }
+    function trueItem(d, m) {
+        var n = itemNumber(d, m);
+        if (!n || d.__bsTrue || m.eps.indexOf(n) < 0) return false;
+        var u = window.BSSources.unmapEp(m.movie, m.shown, m.eps, n);
+        if (!u) return false;
+        d.season = u.s; d.episode = u.e; d.__bsTrue = true;
+        return true;
+    }
+    function trueEpisode(d) {
+        mapPlay = null;
+        try {
+            var a = Lampa.Activity.active(), c = a && a.activity && a.activity.component, pick = c && c.__bsMapped;
+            if (!pick) return;
+            c.__bsMapped = null;
+            var L = pick.list, m = { movie: a.movie, shown: pick.shown, eps: L.eps, comp: c, list: c.__bsList || L, row: pick.row }, i;
+            if (!m.movie || (pick.row && !document.documentElement.contains(pick.row)) || pick.episode !== itemNumber(d, m)) return;
+            if (!trueItem(d, m)) return;
+            log('серия', 'в списке E' + pick.episode + ' — по TMDB S' + d.season + ' E' + d.episode);
+            mapPlay = m;
+            if (d.playlist && d.playlist.length) for (i = 0; i < d.playlist.length; i++) if (d.playlist[i] !== d) trueItem(d.playlist[i], m);
+        } catch (e) {}
+    }
+    /** Следующая серия из плейлиста плеера — пока на экране источника тот же список. */
+    function trueNext(item) {
+        try {
+            var m = mapPlay;
+            if (!m || !item || item.__bsTrue) return;
+            if (!onScreen(m.comp) || (m.row ? !document.documentElement.contains(m.row) : m.comp.__bsList !== m.list)) { mapPlay = null; return; }
+            trueItem(item, m);
+        } catch (e) {}
+    }
     function hookPlay() {
         wrapFn(Lampa.Player, 'play', '__bs', function (play, args) {
             var self = this;
             // запоздалый запуск после «Назад» на заставке «Смотреть» (bssources.js) — не включаем
             try { if (window.BSSources && BSSources.stalePlay && BSSources.stalePlay()) { log('play', 'запоздалый запуск после отмены — пропущен'); stopLoading(); return; } } catch (e) {}
             noAds(args[0]);
+            trueEpisode(args[0]);
             return affordable(args[0], function () { return play.apply(self, args); });
         }, 'play');
         // ТВ-каналы: ядро показывает рекламу, только если плагин дал vast_url
@@ -374,6 +436,7 @@ var BSFix = (function () {
                 var self = this, type = args[0], e = args[1];
                 if (type !== 'select' || !e || !e.item) return send.apply(self, args);
                 var item = noAds(e.item), getUrl = item.url;
+                trueNext(item);
                 try { nextInList(item); } catch (x) { log('next', x.message); }
                 if (typeof getUrl === 'function' && !getUrl.__bs) {
                     item.url = function (cb) {
@@ -565,6 +628,9 @@ var BSFix = (function () {
             c.destroy = function () {
                 if (lastPlay && lastPlay.comp === c) lastPlay = null;
                 if (auto && auto.comp === c) auto = null;
+                if (mapPlay && mapPlay.comp === c) mapPlay = null;
+                c.__bsMapped = null;
+                cancelWalk(c);
                 return destroy.apply(this, arguments);
             };
         }
@@ -604,8 +670,34 @@ var BSFix = (function () {
          * других источников этого плагина (гонка bsprobe.js), не нашли — честно говорим, чего нет (episodeMissed). */
         if (typeof c.draw === 'function') {
             var drawAll = c.draw;
+            var trackEnter = function (enter) {
+                var select = function (it) {
+                    var pick = c.__bsMapped;
+                    if (pick && it && it.episode > 0 && pick.episode !== itemNumber(it, pick)) c.__bsMapped = null;
+                    return enter.apply(this, arguments);
+                };
+                select.__bsComponent = c;
+                return select;
+            };
             c.draw = function (items, params) {
-                var miss = null, twin = null;
+                var miss = null, twin = null, list = null, walk = this.__bsWant;
+                try { list = listOf(items, params); } catch (e) {}
+                var sig = listSig(list);
+                if (list && params && typeof params.onEnter === 'function' && params.onEnter.__bsComponent !== c) params.onEnter = trackEnter(params.onEnter);
+                if (walk && Date.now() - walk.at < WALK_LIFE) {
+                    clearTimeout(walk.settle);
+                    walk.settle = 0;
+                    if (sig && sig === walk.fromList) {
+                        // TMDB может дорисовать прежний балансер, а сосед — показать те же серии. Рисуем оба.
+                        // Назначенный ОК принадлежит уже подтверждённому списку соседа.
+                        if (!walk.enter && !previousBalancer(walk)) settleWalk(this, walk, list, items, params);
+                        return drawAll.apply(this, arguments);
+                    }
+                    clearTimeout(walk.enter);
+                    walk.enter = 0;
+                } else if (walk) cancelWalk(this);
+                if (this.__bsMapped && sig !== listSig(this.__bsList)) this.__bsMapped = null;
+                this.__bsList = list;
                 try { twin = twinGuard(this, items, params); } catch (e) { log('тёзка', e.message); }
                 try { if (!twin) miss = episodeGuard(this, items, params); } catch (e) { log('серия', e.message); }
                 var r = drawAll.apply(this, arguments);
@@ -969,6 +1061,8 @@ var BSFix = (function () {
     }
     /** Вышли из плеера после смены источника в нём — список под плеером тоже на рабочий источник (серию не включаем). */
     function afterPlayer() {
+        mapPlay = null;
+        try { Lampa.Activity.active().activity.component.__bsMapped = null; } catch (e) {}
         var p = inPlayer;
         inPlayer = null;
         if (!p || !onScreen(p.comp)) return;
@@ -1017,20 +1111,145 @@ var BSFix = (function () {
      *  серию не включит) и говорим, чего нет: {s, e, hasSeason, last, obj}. Всё на месте, папки, «похожие», фильм — null. */
     function episodeGuard(comp, items, params) {
         if (!items || !items.length || (params && params.similars)) return null;
-        var w = wantedEpisode(comp);
+        // walk — серию ищем сами у соседнего балансера (walkNext): включаем её тоже сами, номер плагину не отдаём
+        var walk = comp.__bsWant && Date.now() - comp.__bsWant.at < WALK_LIFE ? comp.__bsWant : null;
+        if (walk && previousBalancer(walk)) return null;
+        var w = walk ? { s: walk.s, e: walk.e, obj: walk.obj } : wantedEpisode(comp);
         if (!w) return null;
         var eps = episodeItems(items);
         if (!eps.length) return null;                            // папки сезонов и озвучек — серий ещё нет
-        var shown = parseInt(eps[0].season, 10) || 0, hasSeason = !shown || shown === w.s, last = 0, lastItem = null;
-        for (var i = 0; i < eps.length; i++) {
+        // сезон в списке не назван — считаем нужным (как было); у соседнего балансера (walk) — только если нужен первый
+        var shown = parseInt(eps[0].season, 10) || 0, hasSeason = shown ? shown === w.s : !walk || w.s === 1, last = 0, lastItem = null, i;
+        if (!shown && !walk) shown = w.s;
+        var take = function (it, n) {
+            if (walk) enterSoon(comp, walk, it, params, n, shown);
+            else if (n) { mappedPick(comp, n, null, null, shown); w.obj.lampac_continue_episode = n; }
+            return null;
+        };
+        for (i = 0; i < eps.length; i++) {
             var n = parseInt(eps[i].episode, 10);
-            if (hasSeason && n === w.e) return null;               // та самая серия — плагин включит её сам
             if (n > last) { last = n; lastItem = eps[i]; }
         }
+        /* Сквозной номер (bssources.js mapEp): в источнике один сезон на весь сериал, серии идут подряд с начала («1 сезон»,
+         * серии 1–26 при 15 сериях 1-го сезона по TMDB) — нужная серия стоит под номером «серий в прежних сезонах + её
+         * номер». Есть такая в списке — включаем её; нет — последняя вышедшая считается в счёте нужного сезона. */
+        var mp = null, nums = [], mapped = false;
+        for (i = 0; i < eps.length; i++) nums.push(parseInt(eps[i].episode, 10) || 0);
+        try { if (window.BSSources && typeof BSSources.mapEp === 'function') mp = BSSources.mapEp(w.obj.movie, w.s, w.e, shown, nums); } catch (e) { log('серия', e.message); }
+        if (mp && mp.off > 0 && mp.ep > 0) {
+            log('серия', 'S' + w.s + ' E' + w.e + ' — в списке под сквозным номером ' + mp.ep);
+            for (i = 0; i < eps.length; i++) if (parseInt(eps[i].episode, 10) === mp.ep) return take(eps[i], mp.ep);
+        }
+        if (mp && mp.off > 0 && mp.last > 0) {
+            hasSeason = true; last = mp.last; lastItem = null; mapped = true;
+            for (i = 0; i < eps.length; i++) if (parseInt(eps[i].episode, 10) === mp.off + mp.last) lastItem = eps[i];
+        } else if (hasSeason) {
+            for (i = 0; i < eps.length; i++) if (parseInt(eps[i].episode, 10) === w.e) return take(eps[i], 0);
+        }
+        if (walk) cancelWalk(comp);
         try { delete w.obj.lampac_continue_episode; } catch (e) { w.obj.lampac_continue_episode = 0; }
         log('серия', 'S' + w.s + ' E' + w.e + ' — в списке ' + (hasSeason ? 'серии до ' + last : 'сезон ' + shown));
-        return { s: w.s, e: w.e, hasSeason: hasSeason, shown: shown, last: last, obj: w.obj,
+        return { s: w.s, e: w.e, hasSeason: hasSeason, shown: shown, last: last, obj: w.obj, mapped: mapped,
             lastItem: hasSeason ? lastItem : null, enter: params && typeof params.onEnter === 'function' ? params.onEnter : null };
+    }
+    /** Сами включаем пункт списка плагина — когда он дорисует список (как autoPick). */
+    function enterSoon(comp, walk, it, params, mapped, shown) {
+        if (!params || typeof params.onEnter !== 'function') return;
+        clearTimeout(walk.switchTimer);
+        walk.enter = setTimeout(function () {
+            if (comp.__bsWant !== walk) return;
+            cancelWalk(comp);
+            if (!onScreen(comp) || playerOpen()) return;
+            try { if (mapped) mappedPick(comp, mapped, null, null, shown); params.onEnter(it, $('<div></div>')); } catch (e) { log('серия', e.message); }
+        }, 400);
+    }
+    /** Настоящий список серий плагина: {season, eps: [номера]} или null (папки, «похожие», фильм). Плагины Lampac
+     *  дорисовывают на экране серии из TMDB, которых в источнике нет, — по экрану настоящие от них не отличить. */
+    function listOf(items, params) {
+        if (!items || !items.length || (params && params.similars)) return null;
+        var eps = episodeItems(items), nums = [], i;
+        if (!eps.length) return null;
+        for (i = 0; i < eps.length; i++) nums.push(parseInt(eps[i].episode, 10));
+        return { season: parseInt(eps[0].season, 10) || 0, eps: nums, method: eps[0].method || '' };
+    }
+    // У HDVB и Filmix бывают одни и те же номера, но у одного пункты запрашивают ссылку (call), у другого играют сразу (play).
+    function listSig(list) { return list ? list.season + ':' + list.method + ':' + list.eps.join() : ''; }
+    /** Список серий, который плагин нарисовал на открытом сейчас экране (для bssources.js autoTry). */
+    function listed() {
+        try { var c = Lampa.Activity.active().activity.component; return (c && c.__bsList) || null; } catch (e) { return null; }
+    }
+    /* Сезона в выбранном балансере нет, а гонки по источникам у плагина нет (Z01: список балансеров он держит у себя) —
+     * идём по его же очереди (nextSource): у соседнего балансера сезон может быть или серии идут сквозным номером
+     * (замер 2026-12-06: Z01/VeoVeo — 1 сезон, 7 серий; Z01/LordFilm — серии 1–26). Не больше WALK_MAX на серию.
+     * Балансер за WALK_WAIT не показал списка (пуст, не отвечает) — не ждём его весь срок шага: следующий или итог.
+     * Серию у соседа включаем сами (comp.__bsWant → episodeGuard → enterSoon), номер плагину не отдаём: прежний список он
+     * дорисовывает позже (ждёт серии TMDB) и включил бы серию с этим номером из него. */
+    var WALK_MAX = 3, WALK_WAIT = 7000, WALK_SETTLE = 1200, WALK_LIFE = 30000;
+    // Плагин может сам выбрать другого соседа после ошибки. Ждём только пока он на прежнем балансере.
+    function previousBalancer(walk) {
+        try { return walk.from && walk.from === String(Lampa.Storage.get('online_balanser', '') || ''); } catch (e) { return false; }
+    }
+    function settleWalk(comp, walk, list, items, params) {
+        walk.settle = setTimeout(function () {
+            walk.settle = 0;
+            if (comp.__bsWant !== walk || Date.now() - walk.at >= WALK_LIFE || !onScreen(comp) || playerOpen()) return;
+            comp.__bsList = list;
+            try {
+                var miss = episodeGuard(comp, items, params);
+                if (miss) episodeMissed(comp, miss, true);
+            } catch (e) { log('серия', e.message); }
+        }, WALK_SETTLE);
+    }
+    /** Человек нажал кнопку пульта, пока мы ждём список соседнего балансера, — он выбирает сам: серию за него не включаем. */
+    var walkKeysOn = false;
+    function cancelWalk(c) {
+        var w = c.__bsWant;
+        if (!w) return;
+        clearTimeout(w.enter);
+        clearTimeout(w.settle);
+        clearTimeout(w.switchTimer);
+        clearTimeout(w.watchdog);
+        c.__bsWant = null;
+    }
+    function walkKeys() {
+        if (walkKeysOn) return;
+        try {
+            Lampa.Keypad.listener.follow('keydown', function () {
+                try { var c = Lampa.Activity.active().activity.component; if (c) cancelWalk(c); } catch (e) {}
+            });
+            walkKeysOn = true;
+        } catch (e) {}
+    }
+    function walkNext(comp, m) {
+        if (m.hasSeason || lsGetFix('bs_auto_source') === 'false' || typeof comp.nextSource !== 'function' || typeof comp.switchSource !== 'function') return false;
+        var key = m.s + ':' + m.e, wk = comp.__bsWalk, n = '', cur = '';
+        try { cur = String(Lampa.Storage.get('online_balanser', '') || ''); } catch (e) {}
+        if (!wk || wk.key !== key) wk = comp.__bsWalk = { key: key, seen: [] };
+        if (cur && wk.seen.indexOf(cur) < 0) wk.seen.push(cur);
+        if (wk.seen.length > WALK_MAX) return false;
+        try { n = String(comp.nextSource() || ''); } catch (e) { n = ''; }
+        if (!n || wk.seen.indexOf(n) >= 0) return false;
+        wk.seen.push(n);
+        prepSwitch(comp, m.s, n);
+        var want = comp.__bsWant = { s: m.s, e: m.e, obj: m.obj, at: Date.now(), bal: n, from: cur, fromList: listSig(comp.__bsList) };
+        walkKeys();
+        log('серия S' + m.s + ' E' + m.e + ' — смотрю в соседнем балансере', n);
+        if (!underVeil()) quiet('В «' + (sourceName() || cur) + '» сезона ' + m.s + ' нет — смотрю в соседнем источнике…');
+        try { if (window.BSSources && BSSources.step) BSSources.step(); } catch (e) {}
+        // поиск под заставкой помнит, чего не было (если балансер ответит ошибкой, итог всё равно скажет про сезон)
+        try { if (window.BSSources && typeof BSSources.missSeen === 'function') BSSources.missSeen(Lampa.Activity.active().component, { s: m.s, e: m.e, hasSeason: false, last: m.last }); } catch (e) {}
+        want.switchTimer = setTimeout(function () { try { if (comp.__bsWant === want && onScreen(comp) && !playerOpen()) comp.switchSource(n); } catch (e) { log('серия', e.message); } }, 300);
+        // сосед за срок не показал серий (пуст, не отвечает, одни папки) — want ещё наш: следующий или итог с сообщением.
+        // Если список появился перед самым тайм-аутом, даём его проверке или назначенному ОК отработать.
+        want.watchdog = setTimeout(function check() {
+            if (comp.__bsWant !== want || !onScreen(comp) || playerOpen()) return;
+            if ((want.enter || want.settle) && Date.now() - want.at < WALK_LIFE) { want.watchdog = setTimeout(check, 400); return; }
+            log('серия: балансер не показал серий', n);
+            cancelWalk(comp);
+            comp.__bsMissKey = key;
+            episodeMissed(comp, m);
+        }, 300 + WALK_WAIT);
+        return true;
     }
     /** Серии в списке (не папки сезонов и озвучек, не «похожие»). */
     function episodeItems(items) {
@@ -1051,6 +1270,7 @@ var BSFix = (function () {
         return t;
     }
     function twinFound(comp, t) {
+        cancelWalk(comp);
         if (comp.__bsTwin) return;
         comp.__bsTwin = true;
         setTimeout(function () {                                 // не из отрисовки плагина: поиск уйдёт с экрана
@@ -1072,7 +1292,7 @@ var BSFix = (function () {
     /** Серия ещё не вышла в озвучке, а сезон в источнике есть: спрашиваем, включить ли последнюю вышедшую (владелец
      *  2026-12-05: человеку — понятное сообщение, а не чужая серия и не минута поиска). Нечем спросить — подсказка. */
     function askLast(comp, m) {
-        var back = function () { try { Lampa.Controller.toggle('content'); } catch (e) {} };
+        var list = comp.__bsList, back = function () { try { Lampa.Controller.toggle('content'); } catch (e) {} };
         if (!m.lastItem || !m.enter || !(m.last > 0) || !Lampa.Select || typeof Lampa.Select.show !== 'function') return quiet(missText(m, sourceName()));
         try {
             Lampa.Select.show({
@@ -1082,17 +1302,21 @@ var BSFix = (function () {
                 onSelect: function (a) {
                     back();
                     if (!a || !a.play) return;
-                    setTimeout(function () { try { if (onScreen(comp) && !playerOpen()) m.enter(m.lastItem, $('<div></div>')); } catch (e) { log('серия', e.message); } }, 100);
+                    setTimeout(function () {
+                        if (!onScreen(comp) || comp.__bsList !== list || playerOpen()) return;
+                        try { if (m.mapped) mappedPick(comp, m.lastItem.episode, list, null, m.shown); m.enter(m.lastItem, $('<div></div>')); } catch (e) { log('серия', e.message); }
+                    }, 100);
                 }
             });
         } catch (e) { log('серия', e.message); quiet(missText(m, sourceName())); }
     }
     /** Нужной серии в списке нет. Один раз на серию — гонка за ней у других источников плагина; нет и там — следующий
      *  плагин (поиск «Смотреть» под заставкой, bssources.js) или понятная подсказка на этом экране. */
-    function episodeMissed(comp, m) {
+    function episodeMissed(comp, m, afterDraw) {
         var key = m.s + ':' + m.e, P = probe(), bal = '', voice = '';
         var tell = function () {
             if (!onScreen(comp) || playerOpen()) return;         // ушли с экрана или человек уже включил серию сам
+            if (walkNext(comp, m)) return;
             var name = sourceName(), res = false;
             try { if (window.BSSources && typeof BSSources.episodeMiss === 'function') res = BSSources.episodeMiss(Lampa.Activity.active().component, { s: m.s, e: m.e, hasSeason: m.hasSeason, last: m.last, name: name }); }
             catch (e) { log('серия', e.message); }
@@ -1100,7 +1324,11 @@ var BSFix = (function () {
             if (!res) quiet(missText(m, name));
         };
         if (comp.__bsMissKey === key || !P || typeof comp.requestParams !== 'function' || typeof comp.switchSource !== 'function' ||
-            lsGetFix('bs_auto_source') === 'false') { comp.__bsMissKey = key; setTimeout(tell, 60); return; }   // не из отрисовки плагина: поиск уйдёт с экрана
+            lsGetFix('bs_auto_source') === 'false') {
+            comp.__bsMissKey = key;
+            if (afterDraw) tell(); else setTimeout(tell, 60);   // не из отрисовки плагина: поиск уйдёт с экрана
+            return;
+        }
         comp.__bsMissKey = key;
         try { bal = String(Lampa.Storage.get('online_balanser', '') || ''); } catch (e) {}
         try { voice = (comp.getChoice() || {}).voice_name || ''; } catch (e) {}
@@ -1228,5 +1456,5 @@ var BSFix = (function () {
         try { patch(Lampa.Activity.active().activity.component); } catch (e) {}
     }
 
-    return { start: start, _notFound: notFound, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError, _notFound: notFound };
+    return { start: start, _notFound: notFound, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, listed: listed, mappedPick: mappedPick, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError, _notFound: notFound };
 })();

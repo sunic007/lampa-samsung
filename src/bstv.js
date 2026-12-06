@@ -491,7 +491,7 @@ var BSTv = (function () {
                 '.bstv-shop__grid>.bstv-tile{width:auto;margin:0}}' +
             '.bstv-tile{background:rgba(255,255,255,.07);border-radius:1em;padding:1.2em 1.3em;min-height:5.2em;cursor:pointer;display:flex;flex-direction:column;justify-content:center}' +
             '.bstv-tile__t{font-size:1.3em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-            '.bstv-tile__s{opacity:.55;margin-top:.35em;font-size:.95em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+            '.bstv-tile__s{opacity:.7;margin-top:.35em;font-size:1.28em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
             '.bstv-tile--go{background:rgba(76,217,100,.18)}.bstv-tile--add{border:2px dashed rgba(255,255,255,.25);background:transparent}' +
             '.bstv-tile.focus,.bstv-tile:hover{background:#fff;color:#000}.bstv-tile.focus .bstv-tile__s,.bstv-tile:hover .bstv-tile__s{opacity:.7}' +
             '.bstv-tap{position:absolute;left:0;top:0;right:0;bottom:0}' +

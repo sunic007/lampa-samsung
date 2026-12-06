@@ -2309,6 +2309,20 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const rec = { bs_resume: JSON.stringify([{ card: show, s: 1, e: 3, pos: 100, dur: 1000 }]) };
     t('skaz: новый вид — продолжаем сериал сами', run({}, rec, show).ep > 0);
     t('skaz: классический вид с «Предлагать продолжение» — его ответ не перебиваем', run({ skaz_ui_mode: 'classic', lampac_continue_play: true }, rec, show).ep === undefined);
+    for (const fallback of ['online_mod', 'lordfilm']) {
+        const { M, ctx, w } = load('bscontinue.js', 'BSContinue');
+        const notes = [], bot = { id: show.id, until: Date.now() + 60000 };
+        w.BS_BOT_PLAY = bot;
+        w.BSSources = { list: [{ comp: ['bs_turkru'] }, { comp: [fallback] }] };
+        ctx.Lampa = { Activity: { push: o => o }, Noty: { show: msg => notes.push(msg) } };
+        M.start();
+        const own = ctx.Lampa.Activity.push({ component: 'bs_turkru', movie: show });
+        t('запуск из бота: bs_turkru сохраняет задание и не объявляет серию перед ' + fallback,
+            w.BS_BOT_PLAY === bot && own.lampac_continue_episode === undefined && !notes.length);
+        const next = ctx.Lampa.Activity.push({ component: fallback, movie: show });
+        t('запуск из бота: задание переходит к ' + fallback,
+            w.BS_BOT_PLAY === null && next.lampac_continue_episode === 1 && notes.length === 1);
+    }
 }
 /* ---- bstg.js: записи Shots (свой ключ списка) и разовое «что нового» ---- */
 {
@@ -2643,7 +2657,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const L = r.S.list, ids = L.map(s => s.id), ak = L.filter(s => s.id === 'lampac_akter')[0], mx = L.filter(s => s.id === 'lampac_maxvol')[0];
     t('Lampac: два сервера в списке, адреса https; akter-black включён по умолчанию, maxvol (в проверке не показал ничего) — нет', !!ak && !!mx && ids.indexOf('lampac_akter') < ids.indexOf('lampac_maxvol') &&
         ak.on === true && !mx.on && ak.url === AK && mx.url === MX && ak.key === 'bs_src_lampac_akter' && mx.key === 'bs_src_lampac_maxvol');
-    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol,lampac_mitsu' &&
+    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol,lampac_mitsu,lampac_g26,lampac_3set,lampac_ip,turkru' &&
         r.S.order().join() === 'skaz,z01,online_mod,showy,lampac_akter,lordfilm');
     r.S._loadAll();
     t('Lampac: по умолчанию грузится один сервер — akter-black', r.loaded.filter(u => /lam\./.test(u)).join() === AK);
@@ -2723,11 +2737,40 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         r.loaded[4] === 'https://cdn.jsdelivr.net/gh/nb557/plugins@main/online_mod.js' && !r.loaded.some(u => /raw\.githubusercontent/.test(u)));
 
     const lay = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
-    t('Lampac: пункты в «Sunic Apps → Онлайн-источники» (раскладка loader.js), после MODS', /'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu'\]\]/.test(lay));
+    t('Lampac: пункты в «Sunic Apps → Онлайн-источники» (раскладка loader.js), после MODS', /'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu', 'bs_src_lampac_g26', 'bs_src_lampac_3set', 'bs_src_lampac_ip'\]\]/.test(lay));
     {   // проверка 2026-12-06: mitsu один включил 58 из 63 новых названий — запасной сервер Lampac, выключен по умолчанию
         const mi = L.filter(s => s.id === 'lampac_mitsu')[0];
         t('Lampac (mitsu): в списке, https, выключен по умолчанию, из той же группы «только один»', !!mi && !mi.on && mi.url === 'https://beta.mitsu.tv/api/online.js' && mi.only === 'lampac' && mi.flag === 'lampac_plugin' && mi.key === 'bs_src_lampac_mitsu');
     }
+    {   // проверка 2026-12-06: gorsovet26 — Lampac v1.9.2 по https; через «Смотреть» включил 5 из 5 названий
+        const g = L.filter(s => s.id === 'lampac_g26')[0];
+        t('Lampac (gorsovet26): в списке, https, выключен по умолчанию, из группы «только один»', !!g && !g.on && g.url === 'https://lampa.gorsovet26.ru/online.js' &&
+            g.only === 'lampac' && g.flag === 'lampac_plugin' && g.key === 'bs_src_lampac_g26' && g.item === '.online-prestige--full.selector');
+    }
+    for (const [id, url, subtitle] of [
+        ['lampac_3set', 'https://kino.3set.online/online.js', '3set v1.9.2'],
+        ['lampac_ip', 'http://88.218.62.180:9118/online.js', 'Lampac v1.8.0']
+    ]) {
+        const key = 'bs_src_' + id, run = mk(Object.assign({}, off, { bs_src_lampac_akter: 'false', [key]: 'true' }));
+        const s = run.S.list.find(source => source.id === id);
+        t(id + ': отдельный выключенный сервер, адрес и описание в настройках', !!s && !s.on && s.url === url && s.key === key &&
+            s.only === 'lampac' && s.comp.join() === 'lampac' && s.flag === 'lampac_plugin' && s.ready === '.online-prestige.selector' &&
+            s.item === '.online-prestige--full.selector' && s.note === 'Без входа · сервер частный' + (url.startsWith('http:') ? ' · только http' : ''));
+        const ownButton = btn('view--online lampac--button', subtitle, 'Онлайн');
+        const before = run.S.owner(ownButton);
+        run.S._loadAll();
+        run.win.lampac_plugin = true;
+        t(id + ': после подключения узнаём родную кнопку и экран', before !== id && run.loaded.includes(url) &&
+            run.S.owner(ownButton) === id && run.S._compOwner('lampac') === id && run.S.owner(skaz) === 'skaz');
+    }
+    const ip = L.find(s => s.id === 'lampac_ip');
+    {   // http-сервер на странице https (MSX, sunic.stream, браузер) браузер заблокирует — не предлагать его там
+        const r = mk(Object.assign({}, off)), s = r.S.list.find(x => x.id === 'lampac_ip');
+        r.win.location = { protocol: 'https:' }; const onHttps = !!s.avail && !s.avail();
+        r.win.location = { protocol: 'file:' }; const onTv = !!s.avail && s.avail();
+        t('Lampac по HTTP: скрыт на https-странице, есть на ТВ (file:)', onHttps && onTv);
+    }
+    t('Lampac по HTTP: «Дюна» успевает дойти до ShowyENG после русских балансеров', !!ip && ip.bal.slice(0, 3).join() === 'alloha,kinobase,showyeng');
 }
 /* ---- bssources.js: поиск по всем источникам (giveUp) ---- */
 {
@@ -5241,7 +5284,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSTv' && order.length === 19 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSTv' && order.length === 20 && order.indexOf('BSTurkRu') === order.indexOf('BSTurk') + 1 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
@@ -7129,7 +7172,7 @@ async function serviceTests() {
                 t('афиша C: в рядах логотип-картинка не меньше 85 px из 1080; название при логотипе — первым в строке сведений, а не рядом с логотипом',
                     sc > sc0 && hh * sc * 22.81 >= 85 && /\.bs-sh__logo--img \.bs-sh__name\{display:none\}/.test(cssM) &&
                     /\.bs-sh__meta \.bs-sh__mname\{display:none/.test(cssM) && /\.bs-sh__logo--img~\.bs-sh__meta \.bs-sh__mname\{display:inline-block;[^}]*border:\.1em solid/.test(cssM) &&
-                    /insertBefore\(mn, h\.meta\.firstChild\)/.test(require('fs').readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
+                    q('.bs-sh__meta').firstChild === q('.bs-sh__mname') && q('.bs-sh__mname').textContent === q('.bs-sh__logo').getAttribute('data-title'));
             }
             {   // карточка: под логотипом-картинкой — название текстом (как на афише)
                 const par = k0 => { const p = s.document.createElement('div'), ti = s.document.createElement('div'), nx = s.document.createElement('div'); ti.className = 'full-start-new__title'; nx.className = 'bs-sf__info'; p.appendChild(ti); p.appendChild(nx); ti.bsName = k0; return { p, ti, nx }; };
@@ -7443,8 +7486,9 @@ async function serviceTests() {
                     /\n\.bs-sh--np \.bs-sh__shade:before\{display:none\}/.test(cssS));
                 const btn = ruleS('.bs-sh__btn'), tab = ruleS('.bs-tab'), on = ruleS('.bs-tab--on'), add = ruleS('.bs-tab--add');
                 const edge = /box-shadow:inset 0 0 0 \.(0[6-9]|1)em rgba\(243,245,250,\.(3[5-9]|[4-6]\d?)\)/;
-                t('сервисы: кнопки афиши без фокуса — сплошной «вечер» без обводки (владелец 2026-12-04); «Смотреть» — синяя (у сервиса — его плитка), значки круглые с подписью ≥ 1.2em',
-                    /background:#26345A[;}]/.test(btn) && !edge.test(btn) && /background:#2B4A8F/.test(ruleS('.bs-sh__btn--main')) && /width:2\.95em;padding:0/.test(ruleS('.bs-sh__btn.bs-sh__btn--ic')) && /font-size:1\.22em/.test(ruleS('.bs-sh__ibl')));
+                const captionEm = /font-size:([\d.]+)em/.exec(ruleS('.bs-sh__ibl'));
+                t('сервисы: кнопки афиши без фокуса — сплошной «вечер» без обводки; «Смотреть» — синяя, значки круглые с подписью ≥ 1.25em',
+                    /background:#26345A[;}]/.test(btn) && !edge.test(btn) && /background:#2B4A8F/.test(ruleS('.bs-sh__btn--main')) && /width:2\.95em;padding:0/.test(ruleS('.bs-sh__btn.bs-sh__btn--ic')) && captionEm && Number(captionEm[1]) >= 1.25);
                 t('сервисы: «сегменты» (владелец 2026-12-04) — вкладки без фокуса прозрачные, подпись светлая; сервисы и «Сериалы · Фильмы» — тёмные капсулы без обводки; «Сериалы · Фильмы» — строкой ниже (владелец 2026-12-05)',
                     /background:transparent[;}]/.test(tab) && !edge.test(tab) && /color:#A9B3CB/.test(tab) && !/background:/.test(add) &&
                     /\.bs-tabs__row,\.bs-tabs__sub\{display:inline-block;[^}]*background:#17213D\}/.test(cssS) && !/\.bs-tabs__row,\.bs-tabs__sub\{[^}]*box-shadow/.test(cssS) && /\.bs-tabs__sub\{margin-top:\.35em\}/.test(cssS) && !/\.bs-tabs__sub\{margin-left/.test(cssS));
@@ -9029,6 +9073,78 @@ async function serviceTests() {
                         return { x, V: x.M._svc, reqs, clears, imgs, rep, ck };
         };
         const answer = (rq, from) => rq.ok({ results: cardsOf(from || 1, 12) });
+        const queueImage = () => Object.assign(new EventTarget(), {
+            src: '', removeAttribute() { this.src = ''; }, getAttribute() { return this.src; }
+        });
+        for (const decode of [false, true]) {
+            const a = mk(), im = queueImage(), results = [], url = 'https://img/retry.jpg';
+            if (decode) im.decode = () => ({ then(ok) { im.decoded = ok; } });
+            const retry = ok => {
+                results.push(ok);
+                if (!ok) a.V.heroLoad(im, url, next => results.push(next));
+            };
+            a.V.heroLoad(im, url, retry);
+            a.ck.go(10000);
+            if (im.src === url) {
+                if (decode) im.decoded(); else im.onload();
+                im.dispatchEvent(new Event('load'));
+                a.ck.go(20);
+            }
+            t('афиша: повтор того же URL из callback тайм-аута, decode=' + decode, results.join() === 'false,true');
+        }
+        {
+            const a = mk(), ctx = a.x.ctx;
+            // Та же очередь, отдельный экран с управляемыми картинками и часами.
+            Object.assign(ctx, { S:{on:true}, fn:(o,k) => typeof o?.[k] === 'function',
+                frame:f => ctx.setTimeout(f, 16), lite:() => false });
+            vm.runInContext(fs.readFileSync(path.join(SRC, '../parts/bsstream/29-home-images.js'), 'utf8'), ctx);
+            const starts = [0, 0];
+            starts.forEach((_, i) => ctx.artQueue([queueImage()], () => starts[i]++, i));
+            a.ck.go(50);
+            for (let i = 0; i < 5; i++) {
+                const hero = queueImage();
+                ctx.artImage(hero, () => ctx.setTimeout(() => hero.dispatchEvent(new Event('load')), 20));
+                a.ck.go(100);
+            }
+            t('афиша: быстрые переключения прерывают одну и ту же плитку не более одного раза',
+                starts.every(count => count <= 2));
+            ctx.artOff();
+            ctx.Lampa.Platform.screen = () => false;
+            const item = {}, im = queueImage();
+            let requests = 0;
+            const card = { item, images:[im], visible:true, load() {
+                if (++requests === 2) ctx.setTimeout(() => im.dispatchEvent(new Event('load')), 10);
+            }};
+            const root = new EventTarget();
+            const screen = ctx.homeArt({ html:root, items:[{items:[item], bsArt:[card]}] });
+            screen.wake();
+            a.ck.go(40000);
+            t('постер без пульта: зависшая загрузка освобождает место и ждёт прокрутки', requests === 1 && !card.job);
+            root.dispatchEvent(new Event('scroll'));
+            a.ck.go(100);
+            t('постер без пульта: прокрутка в том же ряду загружает пропавшую картинку', requests === 2 && card.done);
+            screen.stop();
+            // Таймер и отложенный повтор Card.onVisible. В браузерном тесте их запускает само ядро.
+            const tile = {}, poster = queueImage(), broken = [];
+            const record = { item:tile, images:[poster], visible:true, load() {
+                poster.src = 'silent';
+                poster.onerror = () => {
+                    broken.push(poster.src);
+                    ctx.clearTimeout(tile.img_timer);
+                    tile.img_timer_next = ctx.setTimeout(() => {
+                        poster.src = 'mirror';
+                        poster.dispatchEvent(new Event('load'));
+                    }, 2000);
+                };
+                tile.img_timer = ctx.setTimeout(poster.onerror, 15000);
+            }};
+            const posters = ctx.homeArt({ items:[{items:[tile], bsArt:[record]}] });
+            posters.wake();
+            a.ck.go(30000);
+            t('постер: молчащий адрес учтён ядром, загружено рабочее зеркало',
+                broken.join() === 'silent' && poster.src === 'mirror' && record.done);
+            posters.stop();
+        }
         {   // ряд из памяти между запусками — без сети; постарше — сразу и тихое обновление
             const p0 = load('bsstream.js', 'BSStream').M._svc, nf = p0.list[0], path = p0.path(nf, 'tv', 'top');
             const fresh = {}; fresh[path] = { t: NOW - 60000, r: cardsOf(50, 12) };
@@ -9809,6 +9925,10 @@ async function serviceTests() {
     sc.S.start();
     t('ревью 2.4.17 #1: схема пришла до показа экрана — при показе (start / toggle) она посередине по высоте',
         top0 === '0px' && track0.style.top === '150px');
+    const fullSize = sc.html.style.fontSize;
+    map0.offsetHeight = 250;
+    sc.S.start();
+    t('хронология: если ветви занимают всю карту, шрифт сохраняет размер', sc.html.style.fontSize === fullSize);
     // D: в шапке Lampa уже «Хронология» — над названием только «как связаны фильмы»; слово — только в «Стриме» (без шапки)
     const kw0 = sc.q('bs-chr__kw')[0];
     t('QA 2.4.17 D: «Хронология ·» над названием — отдельным словом, видно только в «Стриме»',
@@ -9829,16 +9949,17 @@ async function serviceTests() {
     t('QA 2.4.17 A: ✓ и полоска — поверх кадра (z-index), заглушка под загруженным кадром скрыта, притушен только кадр',
         /'\.bs-chr__check\{position:absolute;z-index:1/.test(SRC_CHR) && /'\.bs-chr__bar\{position:absolute;z-index:1/.test(SRC_CHR) &&
         /'\.bs-chr__thumb--pic \.bs-chr__ph\{display:none\}'/.test(SRC_CHR) && /'\.bs-chr__node--done \.bs-chr__img--on\{opacity:\.65\}'/.test(SRC_CHR));
-    // B: кадры у всех видимых колонок (на 1920 их ~7), а не только ±4 от фокуса
+    // Пять видимых колонок и один сосед с каждой стороны, в том числе после дальнего перехода.
     const BIG = { n: 'Большая', m: [], o: 0, x: {} };
     for (let i = 1; i <= 25; i++) { BIG.m.push(100 + i); BIG.x[100 + i] = ['Фильм ' + i, (1990 + i) + '-01-01', '/b' + i + '.jpg', '', 'm', 100 + i]; }
     c = mkChrono({ net: dataNet(null, null, { 'index.json': { v: 2, b: 'B1', t: '', s: 4, g: { 101: BIG.m } }, 'f1.json': { b: 'B1', f: { 101: BIG } } }) });
     sc = scr(c, { id: 101, title: 'Фильм 1', source: 'tmdb' });
-    sc.q('bs-chr__map')[0].offsetWidth = 1800;
+    sc.q('bs-chr__map')[0].offsetWidth = 1312; // 82em карты, как в браузере: у стенда 1em = 16px
     c$(sc.q('bs-chr__node')[0]).trigger('hover:focus');
-    const withImg = sc.q('bs-chr__node').filter(e => e.children[0].children.some(k => ccls(k).indexOf('bs-chr__img') >= 0)).map(e => +e.getAttribute('data-id') - 101);
-    t('QA 2.4.17 B: кадры у всех видимых колонок (1800 px — 10 колонок по 16 px·11.8) и ещё двух, дальних — нет',
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].every(i => withImg.indexOf(i) >= 0) && withImg.indexOf(20) < 0 && Math.max.apply(null, withImg) <= 12);
+    const withImg = () => sc.q('bs-chr__node').filter(e => e.children[0].children.some(k => ccls(k).indexOf('bs-chr__img') >= 0)).map(e => +e.getAttribute('data-id') - 101).join();
+    t('классическая схема: кадры пяти частей и соседа впереди', withImg() === '0,1,2,3,4,5');
+    c$(sc.q('bs-chr__node')[24]).trigger('hover:focus');
+    t('классическая схема: у последней части кадры пяти последних частей и соседа слева', withImg() === '19,20,21,22,23,24');
     // сборщик индекса (tools/chrono_build.py): 7-е поле и один фильм — в одной франшизе (self-test, если есть python)
     {
         const cp = require('child_process');
@@ -9859,7 +9980,7 @@ async function serviceTests() {
     t('хронология: вид «Стрима» — фон ночь, без чёрного, текст ≥ 1.3em, фокус — светлая рамка у узлов и белая заливка у переключателя',
         /'\.bs-chr\.bs-chr--s\{background:' \+ NIGHT/.test(SCC) && /NIGHT = '#0B1326'/.test(SCC) && !/#000\b|rgba\(0,0,0/.test(SCC) &&
         (SCC.match(/font-size:[\d.]+em/g) || []).every(x => parseFloat(x.slice(10)) >= 1.3) && /\.bs-chr__node\.focus:after\{opacity:1\}/.test(SCC) &&
-        /\.bs-chr__mode\.focus:before\{opacity:1\}/.test(SCC) && /s: \{ min: 1,/.test(SRCC));
+        /\.bs-chr__mode\.focus:before\{opacity:1\}/.test(SCC));
 }
 /* ---- loader.js / update.js: «Хронология» зарегистрирована ---- */
 {
@@ -10582,8 +10703,8 @@ async function serviceTests() {
     // 11. стили: Chromium 47, рамка фокуса, только opacity
     const lcss = mkLook().M._css();
     t('выбор вида: стили без flex gap, inset и var(); меняются только opacity и transform (160 мс)', !/\bgap:|inset:|var\(/.test(lcss) && (lcss.match(/[^-]transition:[^;}]*/g) || []).every(x => /transition:(opacity \.16s(,transform \.16s cubic-bezier\(\.2,\.8,\.2,1\))?|none)$/.test(x)));
-    t('выбор вида (вид D): фон #0B1326, карточка в фокусе — рост 1.1 и светлая рамка .26vw слоем (не солнце, без галочки), вторая — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) &&
-        /\.bs-look__card:after\{[^}]*border:\.26vw solid #F3F5FA[^}]*opacity:0/.test(lcss) && /\.bs-look__card\.focus\{opacity:1;-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(lcss) &&
+    t('выбор вида (вид D): фон #0B1326, карточка в фокусе — рост 1.1 и светлая рамка 4px слоем (не солнце, без галочки), вторая — opacity .72', /\.bs-look\{[^}]*background:#0B1326/.test(lcss) &&
+        /\.bs-look__card:after\{[^}]*border:4px solid #F3F5FA[^}]*opacity:0/.test(lcss) && /\.bs-look__card\.focus\{opacity:1;-webkit-transform:scale\(1\.1\);transform:scale\(1\.1\)\}/.test(lcss) &&
         /\.bs-look__card\{[^}]*opacity:\.72/.test(lcss) && !/bs-look__check/.test(lcss) && (lcss.match(/#FFB547/g) || []).length === 1 && /\.bs-look__tag\{[^}]*background:#FFB547/.test(lcss));
     t('выбор вида: текст не мельче 1.5vw (28 px на 1920, 19 px на 1280)', (lcss.split('@media')[0].match(/font-size:([\d.]+)vw/g) || []).every(x => parseFloat(x.slice(10)) >= 1.5));
     // 12. регистрация: update.js, loader.js
@@ -11191,9 +11312,14 @@ async function serviceTests() {
         t('новая серия: у поиска есть episodeMiss (bsfix.js зовёт его, когда серии в списке источника нет)', typeof r.S.episodeMiss === 'function');
         if (typeof r.S.episodeMiss === 'function') {
             r.S.playOn(r.body, show, ''); clock.run(500);
-            const went = r.S.episodeMiss('lampac_z', { s: 5, e: 11, hasSeason: true, last: 10 }); clock.run(40000);
-            // проверка 2026-12-05 (пункт 3): раньше шли по всем источникам 45–75 с и кончали на чужом экране с 1 сезоном
-            t('новая серия: в Z01 сезон есть, серии ещё нет — перебор кончен на его списке (спросит bsfix.js), другие источники не открываем', went === 'ask' && r.pressed.join() === 'Z01' && r.S._veil() === null && r.failed.length === 0);
+            const went = r.S.episodeMiss('lampac_z', { s: 5, e: 11, hasSeason: true, last: 10 }); clock.run(700);
+            // проверка 2026-12-05 (пункт 3): шли по всем источникам 45–75 с и кончали на чужом экране с 1 сезоном — тогда перебор
+            // стали кончать на списке Z01. Замер 2026-12-06 («Ты тот, кого я люблю», 2 сезон 12 серия): новая серия есть
+            // только в одном источнике (Online Mod / CDNVideoHub) — добираем остальные, но спрашиваем на карточке
+            t('новая серия: в Z01 сезон есть, серии ещё нет — смотрим и в остальных источниках (новую серию первой выкладывает один)', went === true && r.pressed.join() === 'Z01,Online Mod' && !!r.S._veil());
+            r.S.giveUp('online_mod', 'manual'); clock.run(700);
+            t('новая серия: нет нигде — остаёмся на карточке: «Серии 11 (сезон 5) в озвучке ещё нет — есть до 10-й»', r.S._veil() === null && r.pressed.join() === 'Z01,Online Mod' && r.failed.length === 0 &&
+                r.notes.some(x => /Серии 11 \(сезон 5\) в озвучке ещё нет — есть до 10-й/.test(x)));
             t('новая серия: слов про «сезона нет» и чужого экрана нет', !r.notes.some(x => /Сезона|Выберите серию в/.test(x)));
             r = mk();
             r.S.playOn(r.body, show, ''); clock.run(500);
@@ -11315,7 +11441,7 @@ async function serviceTests() {
         let now = 1000, timers = [], tid = 0;
         const set = (fn, ms, rep) => { timers.push({ id: ++tid, at: now + (ms || 0), fn, rep: rep ? ms : 0 }); return tid; };
         const drop = id => { timers = timers.filter(x => x.id !== id); };
-        return { set: (f, ms) => set(f, ms), clear: drop, every: (f, ms) => set(f, ms, true), stop: drop, now: () => now,
+        return { set: (f, ms) => set(f, ms), clear: drop, every: (f, ms) => set(f, ms, true), stop: drop, now: () => now, pending: () => timers.length,
             run(ms) { const end = now + ms; for (;;) { timers.sort((a, b) => a.at - b.at); const x = timers[0]; if (!x || x.at > end) break; now = x.at; if (x.rep) x.at += x.rep; else timers.shift(); x.fn(); } now = end; } };
     };
     /* Экран плагина: пункты списка (текст), меню «Источник» (балансеры) и «Фильтр» (сезоны) — как у Lampa.Filter: ОК на
@@ -11323,17 +11449,18 @@ async function serviceTests() {
     const mk = (o) => {
         o = o || {};
         const clock = mkClockA();
-        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {}), notes = [], pressed = [], failed = [], clicked = [], shown = [], balPicked = [], seasonPicked = [];
+        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {}), notes = [], pressed = [], failed = [], clicked = [], shown = [], balPicked = [], seasonPicked = [], voicePicked = [], goes = [];
         const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
         // st.lists: компонент → {bal: имя текущего балансера, bals: {имя: [тексты пунктов]}, seasons: {номер: [тексты]}, season}
         const st = { comp: 'full', player: false, loading: 0, lists: o.lists || {} };
         const cur = () => st.lists[st.comp];
-        const items = () => { const L = cur(); if (!L) return []; if (L.seasons) return L.seasons[L.season] || []; return (L.bals && L.bals[L.bal]) || L.items || []; };
+        const items = () => { const L = cur(); if (!L) return []; if (L.voices && (!L.seasons || L.vseason === L.season)) return L.voices[L.voice] || []; if (L.seasons) return L.seasons[L.season] || []; return (L.bals && L.bals[L.bal]) || L.items || []; };
         const elOf = (text, i) => ({ length: 1, text: () => text, find: () => ({ length: 0, text: () => '' }), trigger: () => { clicked.push(st.comp + ':' + (cur().bal || '') + ':' + text); if (o.onClick) o.onClick(text, i, api); } });
         const itemSet = () => { const a = items(); return { length: a.length, eq: i => elOf(a[i], i), text: () => a.join(' ') }; };
         const sortBtn = { length: 1, eq: () => sortBtn, trigger: () => { const L = cur(); Lampa.Select.show({ title: 'Источник', items: Object.keys(L.bals || {}).map(n => ({ title: n.toUpperCase(), source: n, selected: n === L.bal, ghost: (L.ghost || []).indexOf(n) >= 0 })), onSelect: a => { balPicked.push(a.source); L.bal = a.source; Lampa.Select.close(); } }); } };   // как Lampa.Filter: выбрал — закрыл меню
         const filtBtn = { length: 1, eq: () => filtBtn, trigger: () => { const L = cur(); const seas = Object.keys(L.seasons || {}).map(n => ({ title: n + ' сезон', index: +n, selected: +n === L.season }));
-            Lampa.Select.show({ title: 'Фильтр', items: [{ title: 'Сбросить', reset: true }].concat(seas.length ? [{ title: 'Сезон', stype: 'season', items: seas }] : []), onSelect: g => { Lampa.Select.show({ title: g.title, items: g.items, onSelect: b => { seasonPicked.push(b.index); L.season = b.index; } }); } }); } };
+            const vo = Object.keys(L.voices || {}).map(n => ({ title: n, voice: n, selected: n === L.voice }));
+            Lampa.Select.show({ title: 'Фильтр', items: [{ title: 'Сбросить', reset: true }].concat(vo.length ? [{ title: 'Перевод', stype: 'voice', items: vo }] : []).concat(seas.length ? [{ title: 'Сезон', stype: 'season', items: seas }] : []), onSelect: g => { Lampa.Select.show({ title: g.title, items: g.items, onSelect: b => { if (g.stype === 'voice') { voicePicked.push(b.voice); L.voice = b.voice; if (L.voiceResetsSeason) L.season = 1; } else { seasonPicked.push(b.index); L.season = b.index; } } }); } }); } };
         const none = { length: 0, eq: () => none, text: () => '', find: () => none, trigger() {}, each() {} };
         const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн', trigger: () => { pressed.push(subtitle); st.comp = comp; } });
         const card = (o.z01 ? [b('view--online lampac--button', 'Z01 2.1', 'lampac_z')] : []).concat([b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm'), b('view--online smotret24--button', 'Showy', 'smotret24')]);
@@ -11341,11 +11468,12 @@ async function serviceTests() {
         const root = { find: sel => {
             if (/buttons--container/.test(sel)) return { each: f => card.forEach(x => f.call(x)), length: card.length };
             if (sel === '.filter--sort') return cur() && cur().bals ? sortBtn : none;
-            if (sel === '.filter--filter') return cur() && cur().seasons ? filtBtn : none;
+            if (sel === '.filter--filter') return cur() && (cur().seasons || cur().voices) ? filtBtn : none;
             if (sel in ITEM) return ITEM[sel] === st.comp ? itemSet() : none;
             return ch;
         } };
-        const ch = { find: sel => root.find(sel), text: () => ch, prepend: () => ch, attr: () => ch, append: () => ch, css: () => ch, remove: () => ch, length: 0 };
+        const said = [];
+        const ch = { find: sel => root.find(sel), text: x => { if (x !== undefined) said.push(String(x)); return ch; }, prepend: () => ch, attr: () => ch, append: () => ch, css: () => ch, remove: () => ch, length: 0 };
         const playerEvents = {};
         const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(String(x)) },
             Listener: { follow() {} }, Plugins: { get: () => [] }, Controller: { toggle() {} }, Select: { show: p => shown.push(p), close: () => { throw new Error("Cannot read properties of undefined (reading 'onBack')"); } },   // меню не открыто — настоящий close падает
@@ -11354,13 +11482,13 @@ async function serviceTests() {
         const $ = x => (x === '.loading-layer' ? { length: st.loading } : x === 'R' ? root : ch);
         $.trim = x => String(x).trim();
         const ep = o.ep ? { id: 5, s: o.ep[0], e: o.ep[1] } : null;
-        const win = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSFix: { stopLoading() {} },
-            BSStream: { wantsEpisode: () => !!ep, playFailed: (c, x) => failed.push(x), episodeDrop() {}, _state: { ep } } };
+        const win = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSFix: { stopLoading() {}, listed: () => o.listed && o.listed(st), mappedPick: o.mappedPick },
+            BSStream: { wantsEpisode: () => !!ep, playFailed: (c, x) => failed.push(x), episodeDrop() {}, playEpisode: (body, c, s2, e2, key) => goes.push('S' + s2 + 'E' + e2 + ' ' + key), _state: { ep } } };
         const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date: { now: clock.now }, Math, parseInt,
             setTimeout: clock.set, clearTimeout: clock.clear, setInterval: clock.every, clearInterval: clock.stop };
         win.window = win; vm.createContext(ctx);
         vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
-        const api = { S: ctx.M, st, notes, pressed, failed, clicked, shown, balPicked, seasonPicked, body: ch, clock, playerEvents,
+        const api = { S: ctx.M, st, notes, pressed, failed, clicked, shown, balPicked, seasonPicked, voicePicked, goes, said, store, body: ch, clock, playerEvents,
             play() { st.player = true; ctx.M._onPlayer('start'); }, closePlayer() { st.player = false; ctx.M._onPlayer('destroy'); } };
         return api;
     };
@@ -11504,6 +11632,449 @@ async function serviceTests() {
     r = mk({ lists: om({ a: ['x'] }), store: { bs_auto_source: 'false' } });
     r.S.playOn(r.body, film, ''); r.clock.run(5000);
     t('автосмена выключена: сами ничего не жмём', r.clicked.length === 0 && r.S._veil() === null);
+    /* ---- сквозной номер серии и новая серия (владелец 2026-12-06: «Ты тот, кого я люблю» (Sevdiğim Sensin, TMDB 306215),
+     * 2 сезон — «не включается»). Замер на настоящих источниках 2026-12-06 (TMDB: 1 сезон — 15 серий, 2-й — 39, вышло 12):
+     *   Z01/VeoVeo — «1 сезон», серии 1–7; Z01/LordFilm и Z01/VideoHUB — «1 сезон», серии 1–26 (сквозной счёт: 26 = 2×11);
+     *   akter/Spectre — 2 сезона, во 2-м: AlisaDirilis 1–10, Turok1990 1–11, а плагин дорисовывает на экране серии TMDB 11, 12;
+     *   12-й серии 2 сезона (вышла 3 декабря) в озвучке нет нигде.
+     * Было: 2 сезон 11 серия — «Сезона 2 в источниках пока нет», под заставкой жали пункт без ссылки (12 с впустую). ---- */
+    {
+        const sev = { id: 5, name: 'Ты тот, кого я люблю', original_name: 'Sevdiğim Sensin', first_air_date: '2026-02-12',
+            seasons: [{ season_number: 0, episode_count: 2 }, { season_number: 1, episode_count: 15 }, { season_number: 2, episode_count: 39 }], last_episode_to_air: { season_number: 2, episode_number: 12 } };
+        const nums = (a, b) => Array.from({ length: b - a + 1 }, (x, i) => a + i);
+        const S0 = mk().S, has = typeof S0.mapEp === 'function';
+        t('сквозной номер: bssources.js умеет перевести серию в счёт списка (mapEp)', has);
+        if (has) {
+            let m = S0.mapEp(sev, 2, 11, 1, nums(1, 26));
+            t('сквозной номер: «1 сезон», серии 1–26 — 2 сезон 11 серия стоит под номером 26', m.ep === 26 && m.off === 15 && m.last === 11);
+            m = S0.mapEp(sev, 2, 12, 1, nums(1, 26));
+            t('сквозной номер: 12-й серии там ещё нет — последняя вышедшая 2 сезона — 11-я', m.ep === 0 && m.off === 15 && m.last === 11);
+            m = S0.mapEp(sev, 2, 3, 1, nums(1, 7));
+            t('сквозной номер: в списке только начало 1 сезона (серии 1–7) — 2 сезона там нет', m.ep === 0 && m.last === 0);
+            m = S0.mapEp(sev, 2, 11, 2, nums(1, 10));
+            t('сквозной номер: сезон 2 в источнике назван, серии 1–10 — счёт обычный, 11-й нет', m.ep === 0 && m.off === 0 && m.last === 10);
+            m = S0.mapEp(sev, 2, 11, 2, nums(16, 26));
+            t('сквозной номер: «2 сезон, серии 16–26» — 11 серия стоит под номером 26', m.ep === 26 && m.off === 15 && m.last === 11);
+            t('сквозной номер: список длиннее, чем вышло серий (перемонтаж по 45 минут) — не угадываем', S0.mapEp(sev, 2, 11, 1, nums(1, 80)).ep === 0);
+            t('сквозной номер: счёт серий по сезонам неизвестен — не угадываем', S0.mapEp({ id: 5 }, 2, 11, 1, nums(1, 26)).ep === 0 && S0.mapEp(sev, 3, 1, 1, nums(1, 60)).ep === 0);
+            t('сквозной номер: первый сезон — как раньше, по своему номеру', S0.mapEp(sev, 1, 5, 1, nums(1, 26)).ep === 5 && S0.mapEp(sev, 1, 5, 1, nums(1, 26)).off === 0);
+            const u = S0.unmapEp(sev, 1, nums(1, 26), 26);
+            t('сквозной номер: обратно — 26-я серия такого списка это 2 сезон 11 серия; обычный список не трогаем', !!u && u.s === 2 && u.e === 11 && S0.unmapEp(sev, 1, nums(1, 15), 11) === null && S0.unmapEp(sev, 2, nums(1, 11), 11) === null);
+            /* Проверка кода 2026-12-06 (e4bb99b6b): «сквозной счёт» угадывали по одному признаку — номера в списке ушли дальше
+             * 1-го сезона. Список «1 сезон, серии 1–16» при 15 сериях по TMDB (лишняя серия, перемонтаж) — и вместо 2×1
+             * включали 16-ю серию первого сезона. Теперь нужны явные признаки: список с 1-й серии подряд (или целиком дальше
+             * прежних сезонов), кончается там же, где вышедшее по TMDB (не дальше +1, не раньше −2), и в нужном сезоне уже
+             * не меньше трёх серий. Сомневаемся — как раньше: «сезона нет», соседний балансер. */
+            const air = (s2, e2, extra) => Object.assign({}, sev, { last_episode_to_air: { season_number: s2, episode_number: e2 } }, extra || {});
+            m = S0.mapEp(air(2, 1), 2, 1, 1, nums(1, 16));
+            t('сквозной номер, признаки: «1 сезон 1–16» при 15 сериях по TMDB, 2 сезон только начался — 16-ю не включаем (может быть лишняя серия 1 сезона)', m.ep === 0 && m.off === 0 && m.last === 0);
+            m = S0.mapEp(sev, 2, 12, 1, nums(1, 16));
+            t('сквозной номер, признаки: тот же список, нужна 2×12 — «включить серию 1» не предлагаем (сезона 2 там нет)', m.ep === 0 && m.off === 0 && m.last === 0);
+            m = S0.mapEp(air(2, 5), 2, 5, 1, nums(1, 24));
+            t('сквозной номер, признаки: «1 сезон 1–24» (перемонтаж 1 сезона, вышло 20) — 20-ю не включаем', m.ep === 0 && m.off === 0 && m.last === 0);
+            m = S0.mapEp(air(2, 12), 2, 5, 1, nums(1, 20));
+            t('сквозной номер, признаки: список кончается намного раньше вышедшего (20 при 27) — не угадываем', m.ep === 0 && m.off === 0);
+            m = S0.mapEp(air(2, 2), 2, 2, 1, nums(1, 17));
+            t('сквозной номер, признаки: во 2 сезоне по списку всего 2 серии — мало, не угадываем', m.ep === 0 && m.off === 0 && m.last === 0);
+            m = S0.mapEp(air(2, 3), 2, 1, 1, nums(1, 18));
+            t('сквозной номер, признаки: три серии 2 сезона, список 1–18 при 18 вышедших — сквозной', m.ep === 16 && m.off === 15 && m.last === 3);
+            m = S0.mapEp(sev, 2, 12, 1, [27]);
+            t('сквозной номер, признаки: в озвучке одна серия — 27-я (вышло 27, в 1 сезоне 15) — это 2×12', m.ep === 27 && m.off === 15 && m.last === 12);
+            m = S0.mapEp(sev, 2, 11, 1, nums(1, 26).filter(n => n !== 13));
+            t('сквозной номер, признаки: в списке 1–26 нет одной серии — всё равно сквозной', m.ep === 26 && m.off === 15);
+            m = S0.mapEp(sev, 2, 11, 1, nums(1, 10).concat(nums(20, 26)));
+            t('сквозной номер, признаки: список с дырой (1–10, 20–26) — не угадываем', m.ep === 0 && m.off === 0);
+            m = S0.mapEp(Object.assign({}, sev, { last_episode_to_air: null }), 2, 11, 1, nums(1, 26));
+            t('сквозной номер, признаки: сколько серий вышло, неизвестно (заявленные 39 не в счёт) — не угадываем', m.ep === 0 && m.off === 0);
+            const two = { id: 5, seasons: [{ season_number: 1, episode_count: 12 }, { season_number: 2, episode_count: 24 }], last_episode_to_air: { season_number: 2, episode_number: 24 } };
+            m = S0.mapEp(two, 2, 3, 2, nums(13, 24));
+            t('сквозной номер, признаки: «2 сезон, серии 13–24» при счёте TMDB (вторая половина сезона) — 3-я серия это не 15-я', m.ep === 0 && m.off === 0 && m.last === 24);
+            m = S0.mapEp(sev, 2, 11, 2, nums(18, 26));
+            t('сквозной номер, признаки: «2 сезон», номера не с первой серии сезона (18–26) — не угадываем', m.ep === 0 && m.off === 0);
+            const three = { id: 5, seasons: [{ season_number: 1, episode_count: 15 }, { season_number: 2, episode_count: 10 }, { season_number: 3, episode_count: 10 }], last_episode_to_air: { season_number: 3, episode_number: 2 } };
+            m = S0.mapEp(three, 2, 11, 1, nums(1, 27));
+            t('сквозной номер: последняя серия сезона — не больше, чем серий в нём по TMDB', m.off === 15 && m.last === 10 && m.ep === 0);
+            t('сквозной номер, обратно: список без признаков сквозного счёта — номера как есть', S0.unmapEp(air(2, 1), 1, nums(1, 16), 16) === null && S0.unmapEp(air(2, 5), 1, nums(1, 24), 20) === null && S0.unmapEp(two, 2, nums(13, 24), 15) === null);
+            const done = { id: 5, seasons: [{ season_number: 1, episode_count: 15 }, { season_number: 2, episode_count: 12 }], last_episode_to_air: { season_number: 2, episode_number: 12 } };
+            const u2 = S0.unmapEp(done, 1, nums(1, 28), 28), u3 = S0.unmapEp(sev, 1, [27], 27);
+            t('сквозной номер, обратно: серия на одну дальше, чем знает TMDB, — следующая серия последнего сезона', !!u2 && u2.s === 2 && u2.e === 13 && !!u3 && u3.s === 2 && u3.e === 12);
+        }
+        // под заставкой (Online Mod, Showy, Lampac): сами жмём серию списка
+        const epsN = (a, b) => nums(a, b).map(n => 'Серия ' + n + ' 720p / AlisaDirilis');
+        let q = mk({ ep: [2, 11], lists: { online_mod: { bal: 'cdnvideohub', bals: { cdnvideohub: [] }, seasons: { 1: epsN(1, 26) }, season: 1 } } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(4000);
+        t('сквозной номер: в источнике один сезон с сериями 1–26 — жмём серию 26 (а не «сезона 2 нет»)', q.clicked.join() === 'online_mod:cdnvideohub:Серия 26 720p / AlisaDirilis');
+        const overlap = Object.assign({}, sev, { last_episode_to_air: { season_number: 2, episode_number: 18 } });
+        let filterSeason;
+        q = mk({ ep: [2, 16], mappedPick: (c, n, L, row, shown) => { filterSeason = shown; }, lists: { online_mod: { bal: 'cdnvideohub', bals: { cdnvideohub: [] }, seasons: { 2: epsN(16, 33) }, season: 2 } } });
+        q.S.playOn(q.body, overlap, 'online_mod'); q.clock.run(4000);
+        t('Online Mod: сквозные 16–33 во втором сезоне — S2E16 это пункт 31', q.clicked.join() === 'online_mod:cdnvideohub:Серия 31 720p / AlisaDirilis');
+        t('Online Mod: в тексте списка сезон не указан — выбранному пункту передаём сезон 2 из фильтра', filterSeason === 2);
+        q = mk({ ep: [2, 11], lists: { lordfilm: { items: epsN(1, 26) } }, store: { bs_src_online_mod: 'false' } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(4000);
+        t('сквозной номер: список без фильтра сезонов — тоже серия 26', q.clicked.join() === 'lordfilm::Серия 26 720p / AlisaDirilis');
+        q = mk({ ep: [2, 11], lists: { lordfilm: { items: epsN(1, 15) } }, store: { bs_src_online_mod: 'false' } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(4000);
+        t('сквозной номер: в списке только 1 сезон (15 серий) — серию 11 из него не включаем', q.clicked.length === 0);
+        q = mk({ ep: [2, 11], lists: { lordfilm: { items: epsN(1, 80) } }, store: { bs_src_online_mod: 'false' } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(4000);
+        t('сквозной номер: перемонтированный список (80 серий при 27 вышедших) — ничего не включаем', q.clicked.length === 0);
+        // плагины Lampac дорисовывают серии из TMDB без ссылки: настоящий список знает bsfix.js (BSFix.listed)
+        const showy = { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'true' };
+        const epsV = (a, b, v) => nums(a, b).map(n => 'Серия ' + n + ' 720p / ' + v);
+        const spectre = () => ({ smotret24: { bal: 'spectre', bals: { spectre: [] }, seasons: { 1: epsN(1, 15), 2: [] }, season: 1, vseason: 2, voice: 'AlisaDirilis',
+            voices: { AlisaDirilis: epsV(1, 12, 'AlisaDirilis'), 'Субтитры': epsV(1, 12, 'Субтитры'), Turok1990: epsV(1, 12, 'Turok1990') } } });   // на экране 12 пунктов: последние дорисованы из TMDB
+        const real = { AlisaDirilis: 10, 'Субтитры': 12, Turok1990: 11 };
+        const listed = st => { const L = st.lists.smotret24; return L && L.season === 2 ? { season: 2, eps: nums(1, real[L.voice]) } : { season: 1, eps: nums(1, 15) }; };
+        q = mk({ ep: [2, 11], lists: spectre(), store: showy, listed: () => ({ season: 1, eps: nums(1, 15) }) });
+        q.S.playOn(q.body, sev, 'showy'); q.clock.run(8000);
+        t('Showy: фильтр уже на втором сезоне, а список ещё от первого — ждём, серию 11 из него не жмём', q.clicked.length === 0 && q.pressed.join() === 'Showy');
+        let reads = 0;
+        q = mk({ ep: [2, 11], lists: spectre(), store: showy, listed: () => ++reads <= 2 ? { season: 1, eps: nums(1, 15) } : { season: 2, eps: nums(1, 11) } });
+        q.S.playOn(q.body, sev, 'showy'); q.clock.run(10000);
+        t('Showy: список второго сезона пришёл через два шага — запускаем после обновления', reads >= 3 && q.clicked.length === 1);
+        q = mk({ ep: [2, 11], lists: { smotret24: { seasons: { 2: epsN(1, 26) }, season: 2 } }, store: showy, listed: () => ({ season: 1, eps: nums(1, 26) }) });
+        q.S.playOn(q.body, sev, 'showy'); q.clock.run(8000);
+        t('Showy: фильтр S2, у всех пунктов сезон 1 и доказан сквозной счёт — выбираем 26, а не 11', q.clicked.join() === 'smotret24::Серия 26 720p / AlisaDirilis');
+        q = mk({ ep: [2, 11], lists: spectre(), store: showy, listed });
+        q.S.playOn(q.body, sev, ''); q.clock.run(2500);
+        t('новая серия: открыли 2 сезон фильтром', q.seasonPicked.join() === '2');
+        q.clock.run(6000);
+        t('новая серия: в выбранной озвучке серий 10, 11-я на экране — пункт из TMDB без ссылки: его не жмём; в другой озвучке она есть — включаем (субтитры — не озвучка)',
+            q.voicePicked.join() === 'Turok1990' && q.clicked.join() === 'smotret24:spectre:Серия 11 720p / Turok1990' && !!q.S._veil());
+        q = mk({ ep: [2, 12], lists: spectre(), store: showy, listed });
+        q.S.playOn(q.body, sev, ''); q.clock.run(15000);
+        let dlg = q.shown[q.shown.length - 1];
+        t('новая серия: 12-й нет ни в одной озвучке и ни в одном источнике — ничего не жмём, на карточке спрашиваем «Включить серию 11?»', q.clicked.length === 0 && q.S._veil() === null && q.pressed.join() === 'Showy' && q.st.comp === 'full' &&
+            !!dlg && /Серия 12 ещё не вышла в озвучке/.test(dlg.title) && dlg.items[0].title === 'Включить серию 11');
+        if (dlg && dlg.onSelect) { dlg.onSelect(dlg.items[0]); q.clock.run(500); }
+        t('новая серия: «Включить серию 11» — включаем её через источник, где она есть', q.goes.join() === 'S2E11 showy');
+        q = mk({ ep: [2, 12], lists: spectre(), store: showy, listed });
+        q.S.playOn(q.body, sev, 'showy'); q.clock.run(15000);
+        dlg = q.shown[q.shown.length - 1];
+        t('новая серия: источник выбрал сам человек — остаёмся в его списке и спрашиваем там', q.clicked.length === 0 && q.S._veil() === null && q.st.comp === 'smotret24' && !!dlg && /Серия 12 ещё не вышла/.test(dlg.title) && dlg.items[0].title === 'Включить серию 11');
+        if (dlg && dlg.onSelect) { dlg.onSelect(dlg.items[0]); q.clock.run(500); }
+        t('новая серия: источник выбрал сам человек — «Включить серию 11» жмёт её в этом списке', q.clicked.join() === 'smotret24:spectre:Серия 11 720p / Turok1990');
+        // «ещё не вышла» в первом источнике, а в следующем она есть (замер: Online Mod / CDNVideoHub, озвучка «Одноголосый», серия 27)
+        q = mk({ ep: [2, 12], lists: { online_mod: { bal: 'cdnvideohub', bals: { cdnvideohub: [] }, voice: 'AlisaDirilis', voices: { AlisaDirilis: epsV(1, 26, 'AlisaDirilis'), DiziDenizi: epsV(1, 15, 'DiziDenizi'), 'Субтитры': epsV(1, 25, 'Субтитры'), 'Одноголосый': epsV(27, 27, 'Одноголосый') } } }, store: { bs_src_lordfilm: 'false' } });
+        q.S.playOn(q.body, sev, ''); q.clock.run(12000);
+        t('новая серия: у Online Mod серии идут подряд (1–26), 27-я — только в озвучке «Одноголосый»: находим и включаем её', q.voicePicked.join() === 'DiziDenizi,Одноголосый' && q.clicked.join() === 'online_mod:cdnvideohub:Серия 27 720p / Одноголосый');
+        // «нет доступа» у одного балансера — не у всего источника (akter-black: Kinogo — «войдите через Telegram», Spectre открыт)
+        q = mk({ lists: { smotret24: { bal: 'kinogo', bals: { kinogo: [], spectre: ['Фильм 1080p'], vibix: [] } } }, store: showy });
+        q.S.playOn(q.body, film, ''); q.clock.run(500);
+        const d1 = q.S.giveUp('smotret24', 'denied'); q.clock.run(4000);
+        t('нет доступа у балансера: пробуем соседний балансер того же источника, источник «без доступа» не помечаем', d1 === true && q.balPicked.join() === 'spectre' && q.pressed.join() === 'Showy' && !('bs_src_denied_showy' in q.store) && q.clicked.join() === 'smotret24:spectre:Фильм 1080p');
+        q = mk({ lists: { smotret24: { bal: 'kinogo', bals: { kinogo: [] } }, online_mod: { bal: 'a', bals: { a: ['x'] } } }, store: Object.assign({}, showy, { bs_src_online_mod: 'true' }) });
+        q.S.playOn(q.body, film, 'showy'); q.clock.run(500);
+        q.S.giveUp('smotret24', 'denied'); q.clock.run(1500);
+        t('нет доступа у балансера: соседних нет — как раньше, источник без доступа, идём к следующему', 'bs_src_denied_showy' in q.store && q.pressed.join() === 'Showy,Online Mod');
+        // проверка кода 2026-12-06: перебор озвучек оставлял выбранной последнюю из них; плагин после смены озвучки мог открыть другой сезон
+        q = mk({ ep: [2, 12], lists: spectre(), store: showy, listed });
+        q.S.playOn(q.body, sev, ''); q.clock.run(15000);
+        t('озвучки: серии нет ни в одной — возвращаем озвучку, что была выбрана у человека', q.voicePicked.join() === 'Turok1990,AlisaDirilis' && q.st.lists.smotret24.voice === 'AlisaDirilis');
+        q = mk({ ep: [2, 11], lists: spectre(), store: showy, listed });
+        q.S.playOn(q.body, sev, ''); q.clock.run(8500);
+        t('озвучки: включаем серию в другой озвучке — говорим, в какой', q.clicked.length === 1 && q.said.some(x => /в озвучке «Turok1990»/.test(x)));
+        const sp2 = spectre(); sp2.smotret24.voiceResetsSeason = true;
+        q = mk({ ep: [2, 11], lists: sp2, store: showy, listed });
+        q.S.playOn(q.body, sev, ''); q.clock.run(12000);
+        t('озвучки: после смены озвучки плагин открыл 1 сезон — сезон проверяем заново, 11-ю серию первого сезона не включаем', q.seasonPicked.join() === '2,2' && q.clicked.join() === 'smotret24:spectre:Серия 11 720p / Turok1990');
+        q = mk({ ep: [2, 1], lists: { lordfilm: { items: epsN(1, 16) } }, store: { bs_src_online_mod: 'false' } });
+        q.S.playOn(q.body, Object.assign({}, sev, { last_episode_to_air: { season_number: 2, episode_number: 1 } }), ''); q.clock.run(6000);
+        t('сквозной номер, признаки: список 1–16 при 15 сериях 1 сезона, нужна 2×1 — ничего не включаем и «включить серию» не предлагаем', q.clicked.length === 0 && q.shown.length === 0 && !q.notes.some(x => /Включить|ещё не вышла|ещё нет/.test(x)));
+        q = mk({ ep: [4, 2], lists: Object.assign({ online_mod: { bal: 'collaps', bals: { collaps: [] }, seasons: { 1: epsN(1, 28), 2: epsN(1, 30) }, season: 1 } }), store: { bs_src_lordfilm: 'false' } });
+        q.S.playOn(q.body, Object.assign({}, sev, { seasons: [{ season_number: 1, episode_count: 28 }, { season_number: 2, episode_count: 30 }, { season_number: 3, episode_count: 30 }, { season_number: 4, episode_count: 10 }], last_episode_to_air: { season_number: 4, episode_number: 5 } }), ''); q.clock.run(6000);
+        t('нет сезона: в источнике сезоны 1 и 2, нужен 4-й — ничего не включаем (сезоны там свои, сквозного счёта нет)', q.clicked.length === 0);
+
+        /* bsfix.js: Z01 и Skaz серию включают сами (lampac_continue_episode); у Z01 гонки по источникам нет — идём по его
+         * балансерам (nextSource) */
+        const mkFix = (o) => {
+            const clk = mkClockA(), env = Object.assign({ s: 2, e: 11, next: [], ask: false }, o || {}), missed = [], notes = [], entered = [], own = [], switched = [], played = [], seen = [], sel = [], keys = [];
+            const obj = { component: 'lampac_z', movie: Object.assign({}, sev, { id: 7 }), lampac_continue_episode: env.e };
+            const w = { localStorage: { getItem: () => null, setItem() {} } };
+            w.BSSources = { here: () => false, step() {}, mapEp: S0.mapEp, unmapEp: S0.unmapEp, missSeen: (c, i) => seen.push(i), episodeMiss: (c, i) => { missed.push(i); return env.noveil ? false : env.ask && i.hasSeason && i.e > i.last ? 'ask' : true; }, twinList: () => null };
+            w.BSStream = { _state: { ep: { id: 7, s: env.s, e: env.e } } };
+            w.BSProbe = { enabled: () => true, race: (c, ex, want, cb) => cb(null, []), preferred: () => '', first: () => '', bad: () => false, state: () => '' };
+            const ctx = { window: w, XMLHttpRequest: function () {}, console: { log() {} }, setTimeout: clk.set, clearTimeout: clk.clear, Date: { now: clk.now }, JSON, Math, Object, String, Array, parseInt,
+                $: () => ({ length: 0, last: () => ({ text: () => '' }), find: () => ({ length: 0 }) }),
+                Lampa: { Storage: { get: (k) => (k === 'online_balanser' ? env.bal || 'veoveo' : '') }, Noty: { show: x => notes.push(x) }, Player: { close() {}, opened: () => false, play: d => played.push({ s: d.season, e: d.episode, pl: (d.playlist || []).map(x => 'S' + x.season + 'E' + x.episode).join() }) }, PlayerPlaylist: { listener: { send: (type, e) => sel.push('S' + e.item.season + 'E' + e.item.episode) } }, Keypad: { listener: { follow: (n, fn) => { keys.push(fn); } } }, Activity: { active: () => obj }, Controller: { toggle() {} },
+                    Select: { show: d => { env.dialog = d; } } } };
+            ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; ctx.BSStream = w.BSStream; ctx.BSProbe = w.BSProbe; vm.createContext(ctx);
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+            const c = { setDefaultQuality() {}, seasonMemory(n) { if (n === undefined) return env.s; }, requestParams() {}, getChoice: () => ({ voice_name: '' }), saveChoice() {},
+                nextSource() { return env.next.filter(n => switched.indexOf(n) < 0)[0] || ''; },
+                switchSource(n) { switched.push(n); env.bal = n; env.rows = null; },
+                destroy() {},
+                // плагин: серию с номером lampac_continue_episode включает сам — из того списка, что нарисовал
+                draw(items, params) {
+                    env.rows = items;
+                    env.select = params && params.onEnter;
+                    const n = obj.lampac_continue_episode;
+                    if (!n) return;
+                    delete obj.lampac_continue_episode;
+                    const it = items.find(x => x.episode == n);
+                    if (it) own.push('S' + it.season + 'E' + it.episode);
+                } };
+            ctx.M._patch(c); obj.activity = { component: c };
+            const params = { onEnter: it => entered.push('S' + it.season + 'E' + it.episode) };
+            return { c, obj, env, missed, notes, entered, own, switched, played, seen, sel, keys, clk, M: ctx.M, params, ctx };
+        };
+        const epsI = (s, a, b) => nums(a, b).map(n => ({ method: 'call', season: s, episode: n }));
+        {
+            const f = mkFix();
+            f.M._hookPlay();
+            const list = { season: 1, eps: [27] };
+            f.M.mappedPick(f.c, 27, list);
+            f.ctx.Lampa.Player.play({ title: 'S1 / Серия 27', url: 'http://x/27' });
+            t('Online Mod: настоящий формат плеера без полей season/episode — выбранная 27-я уходит как S2E12', f.played[0].s === 2 && f.played[0].e === 12);
+            f.M.mappedPick(f.c, 27, list);
+            f.ctx.Lampa.Player.play({ title: 'S1 / Серия 11', url: 'http://x/11' });
+            t('Online Mod: запоздалый ответ с другой серией не получает номер выбранной', !f.played[1].s && !f.played[1].e);
+            for (const [title, mapped] of [['S1 / Серия 27 480p / DeziDenizi', true], ['Трейлер S1 / Серия 27 480p', false], ['S1 / Серия 270p', false]]) {
+                f.M.mappedPick(f.c, 27, list);
+                f.ctx.Lampa.Player.play({ title });
+                const p = f.played.at(-1);
+                t('Online Mod: разбор подписи «' + title + '»', mapped ? p.s === 2 && p.e === 12 : !p.e);
+            }
+            // По тексту сезон неизвестен, короткий список 16–17 распознаётся только как список названного фильтром сезона.
+            f.obj.movie.last_episode_to_air = { season_number: 2, episode_number: 2 };
+            f.M.mappedPick(f.c, 17, { season: 0, eps: [16, 17] }, null, 2);
+            f.ctx.Lampa.Player.play({ title: 'S2 / Серия 17' });
+            t('плееру: обратный пересчёт короткого списка использует тот же сезон фильтра, что и прямой', f.played.at(-1).s === 2 && f.played.at(-1).e === 2);
+        }
+        let f = mkFix({ e: 16 });
+        f.obj.movie.last_episode_to_air = overlap.last_episode_to_air;
+        f.c.draw(epsI(2, 16, 33), f.params);
+        t('Z01: сквозные 16–33 во втором сезоне — S2E16 это пункт 31', f.own.join() === 'S2E31');
+        f = mkFix();
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        t('Z01, сквозной номер: «1 сезон», серии 1–26 — плагин включает 26-ю (2 сезон 11 серия), а не «сезона нет»', f.own.join() === 'S1E26' && f.missed.length === 0 && f.switched.length === 0);
+        t('Z01, сквозной номер: bsfix.js отдаёт настоящий список экрана (BSFix.listed)', typeof f.M.listed === 'function' && !!f.M.listed() && f.M.listed().season === 1 && f.M.listed().eps.length === 26);
+        if (typeof f.M._hookPlay === 'function') {
+            f.M._hookPlay(); f.ctx.Lampa.Player.play({ url: 'http://x/v.m3u8', season: 1, episode: 26 });
+            t('Z01, сквозной номер: плееру и «Продолжить» серия уходит в счёте TMDB — 2 сезон 11 серия', f.played.length === 1 && f.played[0].s === 2 && f.played[0].e === 11);
+            f.ctx.Lampa.Player.play({ url: 'http://x/v.m3u8', season: 1, episode: 5 });
+            t('Z01, сквозной номер: серии первого сезона того же списка — как есть', f.played.length === 2 && f.played[1].s === 1 && f.played[1].e === 5);
+        }
+        f = mkFix({ next: ['lordfilm', 'cdnvideohub'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        t('Z01, соседний балансер: в VeoVeo только 1 сезон (7 серий) — не сдаёмся, открываем следующий балансер плагина', f.switched.join() === 'lordfilm' && f.missed.length === 0 && f.own.length === 0);
+        t('Z01, соседний балансер: номер серии плагину не оставляем (прежний список он дорисовывает позже — включил бы чужую)', !f.obj.lampac_continue_episode);
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        t('Z01, соседний балансер: там серии 1–26 — сами включаем 26-ю', f.entered.join() === 'S1E26' && f.missed.length === 0);
+        f = mkFix({ next: ['a', 'b', 'c', 'd', 'e'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        for (const bal of ['a', 'b', 'c']) {
+            t('Z01: дождались перехода на ' + bal, f.env.bal === bal);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(2000);
+        }
+        t('Z01, соседний балансер: сезона нет ни в одном из трёх соседних — дальше не ходим, поиску сказано «сезона нет»', f.switched.join() === 'a,b,c' && f.missed.length === 1 && f.missed[0].hasSeason === false && f.entered.length === 0 && f.own.length === 0);
+        {
+            const f = mkFix({ next: ['a'], noveil: true }), neighbour = epsI(1, 1, 15);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(400);
+            f.c.draw(neighbour, f.params);
+            t('Z01: у соседа тоже S1 1–15 — плагин сразу нарисовал его строки', f.env.bal === 'a' && f.env.rows === neighbour);
+            f.clk.run(1600);
+            t('Z01: за 2 с от начала поиска сообщили «Сезона 2 нет» поверх списка соседа',
+                f.notes.some(x => /^Сезона 2.*нет/.test(x)) && f.env.rows === neighbour && !f.entered.length && !f.own.length);
+        }
+        {
+            const f = mkFix({ next: ['a'] });
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(400);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(900);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(900);
+            const waiting = !f.missed.length;
+            f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(8000);
+            t('Z01: пауза отсчитывается от последней перерисовки, отличный список успевает запустить нужную серию',
+                waiting && f.entered.join() === 'S1E26' && !f.missed.length);
+        }
+        {
+            const f = mkFix({ next: ['a'] });
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(100);
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(2000);
+            f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+            t('Z01: перерисовку до переключения не засчитываем за ответ медленного соседа', f.entered.join() === 'S1E26' && !f.missed.length);
+        }
+        for (const stop of ['пульт', 'destroy']) {
+            const f = mkFix({ next: ['a', 'b'] });
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(400);
+            f.c.draw(epsI(1, 1, 15), f.params);
+            if (stop === 'destroy') f.c.destroy(); else f.keys.forEach(fn => fn({ code: 40 }));
+            t('Z01: ' + stop + ' во время ожидания одинакового списка снимает все таймеры перехода', f.clk.pending() === 0 && f.switched.join() === 'a' && !f.missed.length && !f.entered.length);
+        }
+        {
+            const f = mkFix({ next: ['a'] });
+            f.c.draw(epsI(1, 1, 15), f.params); f.clk.run(400);
+            f.c.__bsWant.at -= 30000;
+            f.obj.lampac_continue_episode = 11;
+            const rows = epsI(1, 1, 15);
+            f.c.draw(rows, f.params);
+            t('Z01: истёкший переход пропускает тот же список через проверку нового запроса', f.env.rows === rows && !f.own.length && !f.obj.lampac_continue_episode);
+        }
+        f = mkFix({ next: ['a', 'b'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(9000);
+        t('Z01, соседний балансер: не показал списка за 7 с — следующий, не ждём весь срок', f.switched.join() === 'a,b');
+        f = mkFix({ e: 12, ask: true });
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        t('Z01, новая серия: серии 1–26, нужна 2×12 (27-я) — не включаем ничего; поиску: сезон есть, вышло до 11-й', f.own.length === 0 && f.entered.length === 0 && f.missed.length === 1 && f.missed[0].hasSeason === true && f.missed[0].last === 11 && f.switched.length === 0);
+        t('Z01, новая серия: спрашиваем «Серия 12 ещё не вышла в озвучке — включить серию 11?»', !!f.env.dialog && /Серия 12 ещё не вышла/.test(f.env.dialog.title) && f.env.dialog.items[0].title === 'Включить серию 11');
+        if (f.env.dialog) { f.env.dialog.onSelect(f.env.dialog.items[0]); f.clk.run(500); }
+        t('Z01, новая серия: «Включить серию 11» включает 26-ю серию списка', f.entered.join() === 'S1E26');
+        f = mkFix({ e: 12, ask: true });
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        f.env.dialog.onSelect(f.env.dialog.items[0]);
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        t('Z01: список сменился между подтверждением и запуском — пункт прежнего балансера не включаем', f.entered.length === 0);
+        /* Проверка кода 2026-12-06 (e4bb99b6b). */
+        f = mkFix({ s: 2, e: 1 }); f.obj.movie.last_episode_to_air = { season_number: 2, episode_number: 1 };
+        f.c.draw(epsI(1, 1, 16), f.params); f.clk.run(500);
+        t('Z01, признаки: «1 сезон 1–16» при 15 сериях по TMDB, нужна 2×1 — 16-ю плагин не включает, сезона 2 там нет', f.own.length === 0 && f.entered.length === 0 && f.missed.length === 1 && f.missed[0].hasSeason === false);
+        f = mkFix({ e: 12, ask: true });
+        f.c.draw(epsI(1, 1, 16), f.params); f.clk.run(500);
+        t('Z01, признаки: тот же список, нужна 2×12 — «включить серию 1» не предлагаем', f.own.length === 0 && !f.env.dialog && f.missed.length === 1 && f.missed[0].hasSeason === false);
+        if (typeof f.M._hookPlay === 'function') {
+            // человек сам выбрал серию из обычного списка — номера не трогаем
+            f = mkFix(); delete f.obj.lampac_continue_episode;
+            f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+            f.M._hookPlay(); f.ctx.Lampa.Player.play({ url: 'http://x/v.m3u8', season: 1, episode: 26 });
+            t('плееру: серию из списка человек выбрал сам (мы её не искали) — сезон и серия как в списке', f.played.length === 1 && f.played[0].s === 1 && f.played[0].e === 26);
+            f = mkFix();
+            f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+            f.M._hookPlay();
+            f.ctx.Lampa.Player.play({ url: 'http://x/v.m3u8', season: 1, episode: 26, playlist: [{ season: 1, episode: 15, url: 'a' }, { season: 1, episode: 25, url: 'b' }, { season: 1, episode: 26, url: 'c' }] });
+            t('плееру: серию по сквозному номеру включили мы — в счёте TMDB и она, и серии её плейлиста', f.played.length === 1 && f.played[0].s === 2 && f.played[0].e === 11 && f.played[0].pl === 'S1E15,S2E10,S2E11');
+            f.ctx.Lampa.PlayerPlaylist.listener.send('select', { item: { season: 1, episode: 24, url: 'http://x/24.m3u8' } });
+            t('плееру: следующая серия из плейлиста (сама или пультом) — тоже в счёте TMDB', f.sel.join() === 'S2E9');
+            f.ctx.Lampa.Player.play({ url: 'http://x/25', season: 1, episode: 25 });
+            t('плееру: после автозапуска ручной выбор из того же списка сохраняет номер', f.played[1].s === 1 && f.played[1].e === 25);
+            f.M.mappedPick(f.c, 26);
+            f.ctx.Lampa.Player.play({ url: 'http://x/v.m3u8', season: 1, episode: 26 });
+            f.M._afterPlayer();
+            f.ctx.Lampa.PlayerPlaylist.listener.send('select', { item: { season: 1, episode: 25, url: 'http://x/25' } });
+            t('плееру: после закрытия запоздалый select уже не принадлежит плейлисту', f.sel.join() === 'S2E9,S1E25');
+            f.M.mappedPick(f.c, 26);
+            f.ctx.Lampa.Player.play({ url: 'http://x/v.m3u8', season: 1, episode: 26 });
+            f.c.draw(epsI(1, 1, 12), f.params); f.clk.run(500);
+            f.ctx.Lampa.PlayerPlaylist.listener.send('select', { item: { season: 1, episode: 25, url: 'http://x/25' } });
+            t('плееру: список сменился на обычный — номера больше не переводим', f.sel[f.sel.length - 1] === 'S1E25');
+        }
+        f = mkFix({ next: ['lordfilm'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(100);
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(150);
+        t('Z01, соседний балансер: до смены балансера плагин ещё раз нарисовал прежний — в нём ничего не включаем', f.entered.length === 0 && f.own.length === 0 && f.switched.length === 0);
+        f.clk.run(300);
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        t('Z01, соседний балансер: список соседа — включаем серию из него', f.switched.join() === 'lordfilm' && f.entered.join() === 'S1E26');
+        f = mkFix({ next: ['lordfilm'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        f.env.bal = 'hdvb'; f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        t('Z01, соседний балансер: сосед ответил ошибкой, и плагин сам открыл следующего — его список тоже годится (не ждём 7 с)', f.entered.join() === 'S1E26');
+        f = mkFix({ next: ['lordfilm'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        f.keys.forEach(fn => fn({ code: 40 }));
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(9000);
+        t('Z01, соседний балансер: человек нажал кнопку пульта — сами уже ничего не включаем', f.switched.join() === 'lordfilm' && f.keys.length > 0 && f.entered.length === 0 && f.own.length === 0);
+        for (const last of [26, 25]) {
+            const f = mkFix({ next: ['lordfilm'] });
+            f.M._hookPlay();
+            f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+            f.c.draw(epsI(1, 1, 26), { onEnter(it) {
+                f.entered.push(it.episode);
+                f.clk.set(() => f.ctx.Lampa.Player.play({ season: it.season, episode: it.episode }), 2000);
+            } });
+            f.clk.run(600);
+            f.c.draw(epsI(1, 1, last), f.params); f.clk.run(2000);
+            const p = f.played[0];
+            t('Z01: список 1–' + last + ' во время загрузки ссылки — привязка к S2E11 действует только для 1–26',
+                f.entered.join() === '26' && f.played.length === 1 && (last === 26 ? p.s === 2 && p.e === 11 : p.s === 1 && p.e === 26));
+            if (last === 26) {
+                f.ctx.Lampa.PlayerPlaylist.listener.send('select', { item: { season: 1, episode: 25 } });
+                t('Z01: после перерисовки при загрузке ссылки переход по плейлисту сохраняет счёт TMDB', f.sel.join() === 'S2E10');
+            }
+        }
+        for (const armed of [false, true]) {
+            const f = mkFix({ next: ['lordfilm', 'hdvb'] });
+            f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+            if (armed) { f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(300); }
+            const late = epsI(1, 1, 7);
+            f.c.draw(late, f.params); f.clk.run(150);
+            const drawn = f.env.rows === late;
+            if (!armed) { f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(400); }
+            const onTime = f.entered.join() === 'S1E26' && f.M.listed().eps.length === 26;
+            f.clk.run(9000);
+            t('Z01: поздний список VeoVeo при активном LordFilm ' + (armed ? 'сохраняет назначенный ОК' : 'даёт дождаться списка соседа'),
+                drawn && onTime && f.entered.length === 1 && f.switched.join() === 'lordfilm' && !f.missed.length && !f.own.length);
+        }
+        {
+            const f = mkFix({ s: 9, e: 2, next: ['filmix'], bal: 'hdvb' });
+            f.c.draw(epsI(1, 1, 33), f.params); f.clk.run(500);
+            const filmix = epsI(1, 1, 33).map(it => ({ ...it, method: 'play' }));
+            f.c.draw(filmix, f.params); f.clk.run(500);
+            t('Z01: у HDVB и Filmix по 33 серии, но сосед дал прямой запуск вместо запроса ссылки — завершаем поиск без ожидания таймера',
+                f.switched.join() === 'filmix' && !f.entered.length && f.missed.length === 1 && !f.missed[0].hasSeason);
+        }
+        {
+            const f = mkFix({ next: ['lordfilm'] }), twins = [];
+            f.ctx.BSSources.twinList = (movie, season, count) => count === 12 ? { id: 8 } : null;
+            f.ctx.BSSources.wrongTitle = (comp, twin) => { twins.push(twin.id); return true; };
+            f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+            f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(100);
+            f.c.draw(epsI(1, 1, 12), f.params); f.clk.run(9000);
+            t('Z01: обнаружен тёзка во время отложенного ОК — сообщаем один раз и завершаем поиск',
+                twins.join() === '8' && !f.entered.length && !f.missed.length && f.switched.join() === 'lordfilm');
+        }
+        for (const change of ['пульт', 'перерисовка', 'прежний балансер', 'только прежний']) {
+            f = mkFix({ next: ['lordfilm'] });
+            f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+            f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(100);
+            if (change === 'пульт') {
+                for (let i = 0; i < 3; i++) f.keys.forEach(fn => fn({ code: 40, repeat: true }));
+            } else {
+                if (change !== 'перерисовка') {
+                    f.env.bal = 'veoveo'; f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+                }
+                if (change !== 'только прежний') {
+                    f.env.bal = 'lordfilm';
+                    const fresh = epsI(1, 1, 26);
+                    f.c.draw(fresh, { onEnter: it => f.entered.push(it === fresh[25] ? 'новый пункт' : 'устаревший пункт') });
+                }
+            }
+            f.clk.run(9000);
+            const expectPlay = change === 'перерисовка' || change === 'прежний балансер';
+            t('Z01: ' + change + ' во время отложенного ОК — актуальный пункт, отмена пультом или итог поиска', f.entered.join() === (expectPlay ? 'новый пункт' : '') && f.missed.length === (change === 'только прежний' ? 1 : 0) && f.switched.length === 1);
+        }
+        f = mkFix({ next: ['lordfilm'] });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        f.c.draw(epsI(1, 1, 26), f.params); f.clk.run(500);
+        for (const code of [13, 40]) f.keys.forEach(fn => fn({ code }));
+        f.M._hookPlay(); f.ctx.Lampa.Player.play({ season: 1, episode: 26 });
+        t('Z01: ОК и стрелка при получении ссылки сохраняют S2E11 для плеера', f.entered.length === 1 && f.played[0].s === 2 && f.played[0].e === 11);
+        f.M.mappedPick(f.c, 26);
+        f.M._afterPlayer();
+        f.ctx.Lampa.Player.play({ season: 1, episode: 26 });
+        t('закрытие плеера снимает ещё не использованную привязку серии', f.played[1].s === 1 && f.played[1].e === 26);
+        f = mkFix();
+        const rows = epsI(1, 1, 26);
+        f.c.draw(rows, f.params);
+        f.env.select(rows[24]);
+        f.M._hookPlay(); f.ctx.Lampa.Player.play({ season: 1, episode: 26 });
+        t('Z01: после выбора другого пункта поздний ответ прежнего уже не переводится', f.entered.join() === 'S1E25' && f.played[0].s === 1 && f.played[0].e === 26);
+        {
+            const f = mkFix(), row = {}, parent = {}, handlers = {};
+            row.parentNode = parent;
+            f.ctx.document = { documentElement: { contains: () => true } };
+            const jq = f.ctx.$;
+            f.ctx.$ = el => el === parent ? { off() { return this; }, on(event, selector, cb) { handlers.enter = cb; } } : jq(el);
+            f.M.mappedPick(f.c, 27, { season: 1, eps: [27] }, row, 1);
+            if (handlers.enter) handlers.enter.call({ parentNode: parent });
+            f.M._hookPlay(); f.ctx.Lampa.Player.play({ title: 'S1 / Серия 27' });
+            t('Online Mod: выбрана другая строка, запоздалый ответ с прежним номером не получает S2E12', !f.played[0].e);
+        }
+        f = mkFix({ next: ['lordfilm'], noveil: true });
+        f.c.draw(epsI(1, 1, 7), f.params); f.clk.run(500);
+        f.c.draw([{ method: 'link', title: '1 сезон' }], f.params); f.clk.run(9000);
+        t('Z01, соседний балансер без заставки: сосед показал только папки — в конце говорим «Сезона 2 нет»', f.entered.length === 0 && f.notes.some(x => /Сезона 2/.test(x) && /нет/.test(x)));
+    }
 }
 {   // bsfix.js: уведомление плагина под заставкой доходит до поиска
     const got = [];
@@ -11755,6 +12326,231 @@ async function serviceTests() {
     }
 }
 /* ==== playaudit:end ==== */
+
+/* ---- bsturkru.js: свой источник «Турецкие сериалы» (плеер militorys.net) — разбор настоящей страницы, счёт серий
+ * (никогда не чужая серия), таблица TMDB → плеер с запасными адресами, запасные адреса плеера, только ТВ Samsung и
+ * Android; запись в списке источников (bssources.js) ---- */
+{
+    const FIX = fs.readFileSync(path.join(__dirname, 'fixtures', 'turkru-1610.html'), 'utf8');
+    // opt: samsung — приложение .wgt; android — приложение Lampa на Android; store — localStorage
+    const mk = (opt) => {
+        opt = opt || {};
+        const store = opt.store || {}, calls = [], timers = [];
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const win = { localStorage: ls };
+        if (opt.samsung) win.BSDevice = { samsungApp: () => true };
+        const Lampa = { Platform: { is: n => !!opt.android && n === 'android' } };
+        const ctx = { window: win, Lampa, console: { log() {} }, JSON, String, Object, Array, Math, Date: opt.clock || Date, Number, parseInt, encodeURIComponent, setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout() {},
+            document: { getElementById: () => null } };
+        if (opt.samsung) ctx.BSDevice = win.BSDevice;
+        win.window = win; win.Lampa = Lampa; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsturkru.js'), 'utf8') + ';this.M=BSTurkRu;', ctx);
+        if (opt.Reguest) {
+            Lampa.Reguest = opt.Reguest;
+            return { T: ctx.M, timers };
+        }
+        // сеть: answers — { 'часть адреса': текст | null (нет ответа) }, по первому совпадению
+        ctx.M._setNet((url, ms, ok, bad) => { calls.push(url); const a = opt.net || {}; for (const k of Object.keys(a)) if (url.indexOf(k) >= 0) return a[k] === null ? bad() : ok(a[k], (opt.final || {})[k] || url); bad(); });
+        return { T: ctx.M, store, calls, opt, win };
+    };
+    const card = (id, seasons, last, extra) => Object.assign({ id, name: 'X', original_name: 'X', first_air_date: '2026-01-01', number_of_seasons: seasons.length,
+        seasons: seasons.map((n, i) => ({ season_number: i + 1, episode_count: n })), last_episode_to_air: last ? { season_number: last[0], episode_number: last[1] } : null }, extra || {});
+    // «Ты тот, кого я люблю» (TMDB 306215): 1 сезон — 15 серий, 2-й — вышло 12 из 39; у плеера серии 1–27 подряд
+    const SEV = card(306215, [15, 39], [2, 12]);
+    const T = mk({}).T, list = T._parse(FIX);
+    const tags = n => list.seasons[1][n].map(v => v.name + '|' + v.tag + '|' + v.id + '|' + v.kind).join(';');
+    t('турецкий источник: настоящая страница плеера разобрана — один «сезон», серии 1–27', !!list && Object.keys(list.seasons).join() === '1' && list.n === 27 && !!list.seasons[1][1] && !!list.seasons[1][27] && !list.seasons[1][28]);
+    t('турецкий источник: озвучки серии — имя, метка, номер видео, вид (26-я: студии AlisaDirilis и Turok1990 + субтитры)',
+        tags(26) === 'AlisaDirilis|oz_alisa|300463|dub;Turok1990|t_1990|300493|dub;Субтитры UA aile production|sub_ua_aile_production|300553|sub');
+    t('турецкий источник: новая серия (27-я) — только «Онлайн озвучка» и оригинал', tags(27) === 'Онлайн озвучка|onl_ozv|300756|live;Оригинал|orig|300755|orig');
+    t('турецкий источник: конец титров из меток плеера — длина серии (1-я: 7319 с)', list.seasons[1][1][0].end === 7319);
+    t('турецкий источник: не страница плеера, обрезанный или испорченный список — null, без исключений', T._parse('') === null && T._parse('<html>404</html>') === null && T._parse(FIX.slice(0, 3000)) === null &&
+        T._parse('setting: "{\\"1\\":oops}",') === null && T._parse('setting: "[]",') === null && T._parse('setting: "{\\"1\\":{\\"1\\":[{\\"video_id\\":\\"<b>\\"}]}}"') === null);
+    t('турецкий источник: вид озвучки — студия, запись с экрана, субтитры, оригинал, не русская', T._voiceKind('oz_alisa', 'AlisaDirilis') === 'dub' && T._voiceKind('onl_ozv', 'Онлайн озвучка') === 'live' &&
+        T._voiceKind('sub_dizi', 'Субтитры DiziMania') === 'sub' && T._voiceKind('rusnet', 'Субтитры Netflix') === 'sub' && T._voiceKind('orig', 'Оригинал') === 'orig' && T._voiceKind('ua_aile_production', 'UA aile production') === 'other' &&
+        T._voiceKind('uz_ozv', 'UZ озвучка') === 'other' && T._voiceKind('ua_sub_netflix', 'UA субтитры netflix') === 'sub' && T._voiceKind('sesdizi', 'SesDizi') === 'dub');
+
+    // счёт серий: плеер считает подряд — номер по TMDB считаем сами и только когда счёт сошёлся
+    const m = T._model(SEV, list, ''), row = n => m.rows.filter(r => r.n === n)[0];
+    t('ручной выбор: меню предлагает оригинал и субтитры, автопоиск сохраняет русскую озвучку', m.voices.some(v => v.tag === 'orig') && m.voices.some(v => v.kind === 'sub') &&
+        T._model(SEV, list, 'orig').rows.find(r => r.n === 27).voices[0].kind === 'live');
+    t('турецкий источник: счёт сошёлся с TMDB (27 серий = 15 + 12 вышедших) — серии в счёте TMDB', m.why === '' && m.rows.length === 27 && T._airedAbs(SEV) === 27 && T._absEp(SEV, 2, 12) === 27);
+    t('турецкий источник: 2 сезон 12 серия — 27-я у плеера, 2 сезон 11 — 26-я, 1 сезон 15 — 15-я', row(27).s === 2 && row(27).e === 12 && row(26).s === 2 && row(26).e === 11 && row(15).s === 1 && row(15).e === 15 && row(16).s === 2 && row(16).e === 1);
+    t('турецкий источник: новая серия только в «Онлайн озвучке» — включаем её (последний выбор), студийная — первой, где есть', row(27).auto && row(27).voices[0].kind === 'live' && row(26).auto && row(26).voices[0].tag === 'oz_alisa');
+    t('турецкий источник: выбранная человеком озвучка — первой; субтитры и оригинал первыми не бывают', T._model(SEV, list, 't_1990').rows.filter(r => r.n === 26)[0].voices[0].tag === 't_1990' &&
+        T._model(SEV, list, 'sub_ua_aile_production').rows.filter(r => r.n === 26)[0].voices[0].tag === 'oz_alisa' && m.rows.every(r => !r.auto || r.voices[0].kind === 'dub' || r.voices[0].kind === 'live'));
+    const mkList = (n, voice, from, end) => { const l = { seasons: { 1: {} }, n: 0 }; for (let i = from || 1; i <= n; i++) { l.seasons[1][i] = [{ id: String(1000 + i), name: voice || 'AlisaDirilis', tag: voice ? 'x' : 'oz_alisa', kind: T._voiceKind(voice ? 'x' : 'oz_alisa', voice || 'AlisaDirilis'), end: end || 0 }]; l.n++; } return l; };
+    // «Далёкий город» (274556): 28 + 35 + вышло 12 = 75
+    const UZ = card(274556, [28, 35, 35], [3, 12]), mu = T._model(UZ, mkList(75), '');
+    t('турецкий источник: 3 сезон 12 серия при сезонах 28 и 35 — 75-я у плеера', mu.why === '' && mu.rows[74].s === 3 && mu.rows[74].e === 12 && mu.rows[27].s === 1 && mu.rows[27].e === 28 && mu.rows[28].s === 2 && mu.rows[28].e === 1 && mu.rows[62].s === 2 && mu.rows[62].e === 35);
+    t('турецкий источник: серию выложили раньше, чем её отметил TMDB (76 при 75), или на день позже (74) — счёт тот же', T._model(UZ, mkList(76), '').why === '' && T._model(UZ, mkList(76), '').rows[75].s === 3 && T._model(UZ, mkList(74), '').why === '');
+    const noAuto = (c, l) => { const x = T._model(c, l, ''); return x.why !== '' && x.rows.every(r => !r.auto && r.s === 0 && r.e === 0); };
+    t('не та серия: у плеера серий больше, чем вышло по TMDB (перемонтаж по 45 минут) — по счёту TMDB не включаем ничего', noAuto(UZ, mkList(150)) && noAuto(SEV, mkList(29)));
+    t('не та серия: серий заметно меньше, чем вышло, а длину не сверить — не включаем', noAuto(UZ, mkList(60)) && noAuto(card(1, [30], [1, 30]), mkList(20)));
+    t('не та серия: серий меньше, но длина серий как у TMDB (источник отстал) — счёт верен; длина другая — нет',
+        T._model(card(1, [30], [1, 30], { episode_run_time: [120] }), mkList(20, '', 1, 7300), '').why === '' && noAuto(card(1, [30], [1, 30], { episode_run_time: [120] }), mkList(20, '', 1, 2700)) &&
+        T._model(card(1, [30], [1, 30], { last_episode_to_air: { season_number: 1, episode_number: 30, runtime: 130 } }), mkList(27, '', 1, 7500), '').why === '');
+    t('не та серия: TMDB не знает, сколько вышло; номера не с первой серии; пропуски в номерах — не включаем', noAuto(card(1, [30], null), mkList(30)) && noAuto(card(1, [30], [1, 30]), mkList(30, '', 3)) &&
+        (() => { const l = mkList(30); for (let i = 5; i < 20; i++) delete l.seasons[1][i]; return noAuto(card(1, [30], [1, 30]), l); })());
+    t('не та серия: у плеера несколько сезонов — счёт не подряд, не включаем', (() => { const l = mkList(15); l.seasons[2] = mkList(12).seasons[1]; return noAuto(SEV, l); })());
+    t('не та серия: страница только второго сезона не считается сквозным списком', noAuto(SEV, { seasons: { 2: list.seasons[1] }, n: 27 }));
+    t('не та серия: в прежнем сезоне TMDB не знает числа серий — номера по TMDB нет', T._absEp(card(1, [0, 10], [2, 3]), 2, 3) === 0 && T._tmdbEp(card(1, [15, 12], [2, 12]), 28) === null && T._tmdbEp(SEV, 0) === null);
+    t('турецкий источник: серия только с субтитрами или в оригинале — «Смотреть» не включает (только руками)', (() => { const x = T._model(card(1, [10], [1, 10]), mkList(10, 'Субтитры AI'), ''); return x.why === '' && x.rows.every(r => !r.auto && r.s === 1); })());
+
+    // только ТВ Samsung (.wgt) и приложение Android: в браузере и MSX источника нет
+    const MAP = JSON.stringify({ v: 1, b: '2026-12-06', h: ['militorys.net', 'tuser.online', 'faversary.top'], m: { 306215: 1610, 274556: 1285 } });
+    const fresh = () => ({ bs_turkru_map: JSON.stringify({ t: Date.now(), b: 'x', h: [], m: { 306215: 1610 } }) });
+    const lookup = extra => mk({ samsung: true, store: fresh() }).T.tagOf(Object.assign({}, SEV, extra));
+    t('карточка: чужой каталог и явно не турецкий сериал с тем же номером пропускаем', !lookup({ source: 'other' }) && !lookup({ origin_country: ['US'], original_language: 'en' }) &&
+        lookup({ source: 'cub', origin_country: ['DE', 'TR'] }) === 1610 && lookup({ source: 'tmdb', original_language: 'tr' }) === 1610);
+    t('устройство: браузер и MSX — источника нет; приложение ТВ Samsung и приложение Android — есть', !mk({}).T.allowed() && mk({ samsung: true }).T.allowed() && mk({ android: true }).T.allowed());
+    t('устройство: в браузере сериал из таблицы — номера нет (кнопки не будет)', mk({ store: fresh() }).T.tagOf(SEV) === 0 && mk({ samsung: true, store: fresh() }).T.tagOf(SEV) === 1610 && mk({ android: true, store: fresh() }).T.tagOf(SEV) === 1610);
+    t('источник выключен в настройках — номера нет; фильм и сериал не из таблицы — тоже', mk({ samsung: true, store: Object.assign(fresh(), { bs_src_turkru: 'false' }) }).T.tagOf(SEV) === 0 &&
+        mk({ samsung: true, store: fresh() }).T.tagOf({ id: 306215, title: 'Фильм', release_date: '2026-01-01' }) === 0 && mk({ samsung: true, store: fresh() }).T.tagOf(UZ) === 0);
+
+    // таблица: адреса по очереди (правило 16), память 12 часов, старая годится, пока нет новой
+    let x = mk({ samsung: true, net: { 'raw.githubusercontent.com': null, 'cdn.jsdelivr.net': '<html>403</html>', 'fastly.jsdelivr.net': MAP } }), got = null;
+    x.T._mapLoad(mp => { got = mp; });
+    t('таблица: raw не ответил, cdn отдал не JSON — взяли с третьего адреса; порядок адресов — как в DATA', !!got && got.m['306215'] === 1610 && x.calls.length === 3 && x.calls.every((u, i) => u === x.T.DATA[i] + 'map.json') &&
+        x.T.DATA.length === 5 && /raw\.githubusercontent\.com.*turkru-data/.test(x.T.DATA[0]) && /sunic\.stream\/gh\//.test(x.T.DATA[4]) && x.T.DATA.filter(u => /jsdelivr/.test(u)).length === 3);
+    t('таблица: запомнена — сериал находится, второй раз в сеть не идём', x.T.tagOf(SEV) === 1610 && !!x.store.bs_turkru_map && (() => { const n = x.calls.length; x.T._mapLoad(() => {}); return x.calls.length === n; })());
+    x = mk({ samsung: true, net: {} }); got = 1; x.T._mapLoad(mp => { got = mp; });
+    t('таблица: не ответил никто — источника пока нет, все 5 адресов спрошены, повтор не сразу', got === null && x.calls.length === 5 && x.T.tagOf(SEV) === 0 && (() => { x.T._mapLoad(() => {}); return x.calls.length === 5; })());
+    x = mk({ samsung: true, net: {}, store: { bs_turkru_map: JSON.stringify({ t: Date.now() - 3 * 86400000, b: 'old', h: [], m: { 306215: 1610 } }) } }); got = null; x.T._mapLoad(mp => { got = mp; });
+    t('таблица: устарела, а сеть молчит — работаем по прежней', x.calls.length === 5 && !!got && got.b === 'old' && x.T.tagOf(SEV) === 1610);
+    const C = T._mapClean({ b: '<b>', h: ['militorys.net', 'evil.com/x', 'a b', 'MILITORYS.NET', 7, 'ok-1.example.org'], m: { 306215: 1610, abc: 5, 7: '12', 8: -1, 9: 1.5, 10: 2 } }, 5);
+    t('таблица: чужое в ответе отброшено — только «число → целое число» и имена хостов', !!C && Object.keys(C.m).join() === '10,306215' && C.h.join() === 'militorys.net,ok-1.example.org' && T._mapClean({ m: {} }) === null && T._mapClean(null) === null && T._mapClean({ m: [1] }) === null);
+
+    x = mk({ samsung: true, net: { 'militorys.net/van/4504852': FIX }, store: { bs_turkru_map: JSON.stringify({ t: Date.now(), b: 'x', h: [], m: { 5: 'v4504852', 6: 'v12x', 7: 'tag/1', 8: 'v' } }) } }); got = null;
+    x.T._pageLoad(x.T.tagOf(card(5, [10], [1, 10])), r => { got = r; }, () => {});
+    t('таблица: у сериала номер Кинопоиска ("v4504852") — страница плеера по адресу /van/4504852; прочие строки отброшены', !!got && got.list.n === 27 && x.calls.join() === 'https://militorys.net/van/4504852' &&
+        x.T.tagOf(card(6, [10], [1, 10])) === 0 && x.T.tagOf(card(7, [10], [1, 10])) === 0 && x.T.tagOf(card(8, [10], [1, 10])) === 0);
+    // страница плеера и ссылка: адреса по очереди — militorys.net → tuser.online → faversary.top; из таблицы — первыми
+    t('адреса плеера: по умолчанию militorys.net, tuser.online, faversary.top; новые из таблицы — первыми', T.HOSTS.join() === 'militorys.net,tuser.online,faversary.top' &&
+        mk({ samsung: true, store: { bs_turkru_map: JSON.stringify({ t: Date.now(), b: 'x', h: ['new.example.org', 'tuser.online'], m: { 1: 2 } }) } }).T._hosts().join() === 'new.example.org,tuser.online,militorys.net,faversary.top');
+    x = mk({ samsung: true, net: { 'militorys.net/tag/': null, 'tuser.online/tag/': '<html>nothing</html>', 'faversary.top/tag/': FIX } }); got = null;
+    x.T._pageLoad(1610, r => { got = r; }, () => { got = 'fail'; });
+    t('страница плеера: первый адрес молчит, второй отдал не то — список с третьего', !!got && got.list && got.list.n === 27 && got.host === 'faversary.top' && x.calls.join() === 'https://militorys.net/tag/1610,https://tuser.online/tag/1610,https://faversary.top/tag/1610');
+    x = mk({ samsung: true, net: { 'tuser.online/tag/': FIX, 'militorys.net/tag/': null }, final: { 'tuser.online/tag/': 'https://faversary.top/tag/1610' } }); got = null;
+    x.T._pageLoad(1610, r => { got = r; }, () => {});
+    t('страница плеера: постоянный адрес перевёл на зеркало — ссылку потом спрашиваем у зеркала', !!got && got.host === 'faversary.top');
+    x = mk({ samsung: true, net: {} }); got = null; x.T._pageLoad(1610, () => { got = 'ok'; }, () => { got = 'fail'; });
+    t('страница плеера: не ответил ни один адрес — отказ (поиск идёт к следующему источнику)', got === 'fail' && x.calls.length === 3);
+    {
+        let time = 1, result = null;
+        const slow = mk({ samsung: true, clock: { now: () => time } }).T;
+        slow._setNet((url, ms, ok, bad) => {
+            if (url.includes('faversary.top')) return ok(FIX, url);
+            time += ms + 5; bad();
+        });
+        slow._pageLoad(1610, r => { result = r.list.n; }, () => {});
+        t('страница плеера: после двух полных таймаутов у третьего зеркала остаётся время', result === 27 && time < 7000);
+    }
+    const SRC1 = 'https://s1.militorys.net/hls/stream/serials/a_300463/hls/index.m3u8';
+    for (const link of [false, true]) {
+        const first = 'tuser.online', budgets = [], order = [];
+        let elapsed = 0, failures = 0;
+        const slow = mk({ samsung: true, clock: { now: () => elapsed }, store: { bs_turkru_host: first } }).T;
+        slow._setNet((url, ms, ok, bad) => {
+            order.push(new URL(url).hostname);
+            budgets.push(ms);
+            elapsed += ms;
+            bad();
+        });
+        const bad = () => { failures++; };
+        if (link) slow._linkLoad('1', 'faversary.top', () => {}, bad);
+        else slow._pageLoad(1610, () => {}, bad);
+        t((link ? 'поток' : 'страница') + ': первый адрес получает полный таймаут, остальные делят остаток',
+            order[0] === (link ? 'faversary.top' : first) && budgets.join() === (link ? '4500,2750,2750' : '3500,1750,1750') &&
+            failures === 1 && elapsed === (link ? 10000 : 7000));
+    }
+    {
+        const requests = [], cleared = [];
+        function Reguest() {
+            this.native = (url, ok, bad) => requests.push({ url, ok, bad });
+            this.clear = () => { cleared.push(this); requests[0].bad(); };
+        }
+        const native = mk({ android: true, Reguest });
+        const results = [];
+        native.T._pageLoad(1610, r => results.push(r.host), () => results.push('fail'));
+        native.timers[0]();
+        requests[0].ok(FIX);
+        requests[1].ok(FIX);
+        t('Android: таймаут отменяет зависший запрос, поздний ответ не мешает следующему зеркалу',
+            cleared.length === 1 && requests.length === 2 && results.join() === 'tuser.online');
+    }
+    x = mk({ samsung: true, net: { 'faversary.top/player/': null, 'militorys.net/player/': JSON.stringify({ src: SRC1, reserve: 'https://d1.kozamoza.org' }) } }); got = null;
+    x.T._linkLoad('300463', 'faversary.top', (u, r) => { got = [u, r]; }, () => { got = 'fail'; });
+    t('ссылка на поток: сначала адрес, с которого пришла страница, потом остальные; запасной адрес потока — d1.kozamoza.org', !!got && got[0] === SRC1 && got[1] === 'https://d1.kozamoza.org/hls/stream/serials/a_300463/hls/index.m3u8' &&
+        x.calls.join() === 'https://faversary.top/player/responce.php?video_id=300463,https://militorys.net/player/responce.php?video_id=300463');
+    x = mk({ samsung: true, net: { 'militorys.net/player/': JSON.stringify({ src: 'javascript:alert(1)//x.m3u8' }), 'tuser.online/player/': '{"src":""}', 'faversary.top/player/': 'not json' } }); got = null;
+    x.T._linkLoad('1', '', () => { got = 'ok'; }, () => { got = 'fail'; });
+    t('ссылка на поток: не адрес m3u8 по http(s), пусто, не JSON — отказ, чужое плееру не отдаём', got === 'fail' && x.calls.length === 3);
+
+    // Дополнительный источник после пяти основных, только на поддерживаемых устройствах.
+    const mkS = (store, turk) => {
+        const mem = {}, loaded = [], params = [];
+        if (!('account_email' in store)) store.account_email = '';
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const win = { localStorage: ls };
+        if (turk !== undefined) win.BSTurkRu = { allowed: () => turk };
+        const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : (d === undefined ? '' : d)), set: (k, v) => { mem[k] = v; } }, Utils: { putScriptAsync: (urls, done, bad, ok) => { loaded.push(urls[0]); ok(urls[0]); } },
+            Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] }, SettingsApi: { addParam: p => params.push(p) } };
+        const ctx = { window: win, Lampa, $: { trim: v => String(v).trim() }, console: { log() {} }, JSON, String, Object, Array, Date, Math };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        return { S: ctx.M, loaded, params, store };
+    };
+    const btn = (cls, subtitle, text) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => text || '' });
+    const bTurk = btn('full-start__button selector view--online view--bs_turkru', 'Турецкие сериалы · русская озвучка', 'Турецкие сериалы');
+    const bZ = btn('full-start__button selector view--online lampac--button', 'Z01 2.1', 'Онлайн'), bOm = btn('full-start__button selector view--online_mod', '', 'Онлайн');
+    let s = mkS({}, true);
+    const src = s.S.list.filter(v => v.id === 'turkru')[0];
+    t('список источников: свой источник после пяти основных, включён по умолчанию, без адреса плагина', !!src && src.own === true && src.on === true && !src.url && src.key === 'bs_src_turkru' && src.comp.join() === 'bs_turkru' &&
+        s.S.order().join() === 'z01,online_mod,showy,lampac_akter,lordfilm,turkru,skaz' && s.S.owner(bTurk) === 'turkru' && s.S._compOwner('bs_turkru') === 'turkru');
+    t('список источников: на карточке турецкого сериала его кнопка — в поиске после Z01 и Online Mod', s.S._candidates([bTurk, bOm, bZ]).map(c => c.key).join() === 'z01,online_mod,turkru');
+    t('список источников: браузер, MSX (модуля нет или устройство не то) — его нет ни в поиске, ни в настройках', mkS({}, false).S.order().indexOf('turkru') < 0 && mkS({}).S.order().indexOf('turkru') < 0 &&
+        (() => { const a = mkS({}, false); a.S.start(); return !a.params.some(p => p.param.name === 'bs_src_turkru'); })());
+    s.S.start();
+    const par = s.params.filter(p => p.param.name === 'bs_src_turkru')[0], main = s.params.filter(p => p.param.name === 'bs_src_main')[0];
+    t('список источников: на ТВ — своя настройка «Источник Турецкие сериалы» (вкл.), в выборе главного его нет, скрипт не грузим', !!par && par.param['default'] === true && /Турецкие сериалы/.test(par.field.name) &&
+        !!main && !('turkru' in main.param.values) && s.loaded.every(u => !/undefined|turkru/.test(String(u))) && s.loaded.length > 0);
+    par.onChange(false);
+    t('список источников: выключили в настройках — из поиска уходит сразу', s.store.bs_src_turkru === 'false' && s.S.order().indexOf('turkru') < 0);
+    t('список источников: главным не бывает — Z01 и Online Mod выключены: главный следующий плагин; выбран в памяти — не берём', mkS({ bs_src_z01: 'false', bs_src_online_mod: 'false' }, true).S.mainId() === 'showy' &&
+        mkS({ bs_src_main: 'turkru' }, true).S.mainId() === 'z01');
+    s = mkS({}, true);
+    t('экран «Источник»: свой источник показан только у сериала с его кнопкой', s.S.sourcesInfo([bZ]).every(v => v.key !== 'turkru') && s.S.sourcesInfo([bZ, bTurk]).some(v => v.key === 'turkru' && v.loaded && v.on));
+
+    // модуль подключён: update.js, loader.js (запуск и место настройки), только ES5
+    const U = fs.readFileSync(path.join(SRC, 'update.js'), 'utf8'), L = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8'), J = fs.readFileSync(path.join(SRC, 'bsturkru.js'), 'utf8');
+    const loc = (/var LOCAL = \[([^\]]*)\]/.exec(U) || [])[1] || '';
+    const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/turkru-build.yml'), 'utf8');
+    const site = path.join(__dirname, '../.github/msx/site');
+    const htaccess = fs.readFileSync(path.join(site, '.htaccess'), 'utf8');
+    const php = fs.readFileSync(path.join(site, 'gh.php'), 'utf8');
+    const route = new RegExp(htaccess.match(/RewriteRule (\^gh\/\S+) gh\.php\?/)[1]);
+    const refs = new RegExp(php.match(/preg_match\('\/(\^\(v[^']+)\/', \$ref/)[1]);
+    for (const ref of ['main', 'epg', 'chrono-data', 'turkru-data', 'v2.4.30', 'other']) {
+        const url = 'gh/sunic007/lampa-samsung@' + ref + '/map.json', m = route.exec(url);
+        t('зеркало /gh/: Apache и PHP согласованы для ' + ref, ref === 'other' ? !m && !refs.test(ref) :
+            !!m && m.slice(1).join() === ['lampa-samsung', ref, 'map.json'].join() && refs.test(ref));
+    }
+    const cp = require('child_process');
+    for (const py of ['python3', 'python']) {
+        const r = cp.spawnSync(py, ['-B', path.join(SRC, '../tools/turkru_build.py'), '--self-test'], { encoding: 'utf8' });
+        if (r.error || r.status === 9009) continue;
+        t('сборка карты: turkru_build.py --self-test, включая выбор зеркал', r.status === 0 && /self-test ok/.test(r.stdout));
+        break;
+    }
+    t('сборка карты: только встроенные права записи и action по SHA', !/secrets\./i.test(workflow) && /permissions:\s+contents: write/.test(workflow) &&
+        [...workflow.matchAll(/uses:\s+(\S+)/g)].every(m => /@[0-9a-f]{40}$/.test(m[1])));
+    t('турецкий источник: bsturkru.js в списке модулей update.js — после bssources.js, до loader.js', loc.indexOf("'bsturkru.js'") > loc.indexOf("'bssources.js'") && loc.indexOf("'bsturkru.js'") < loc.indexOf("'loader.js'") && loc.indexOf("'bsturkru.js'") > 0);
+    t('турецкий источник: loader.js запускает BSTurkRu (вид строки — для Android) после BSSources', /\['BS turkru', function \(\) \{ BSTurkRu\.start\(\); \}\]/.test(L) && L.indexOf('BSTurkRu.start()') > L.indexOf('BSSources.start()'));
+    t('турецкий источник: настройка — в «Sunic Apps» → «Источники на выбор» (BS_SETTINGS_LAYOUT)', /'#Источники на выбор'[^\]]*'bs_src_turkru'/.test(L));
+    t('турецкий источник: код для старых ТВ — без let/const/стрелок/шаблонных строк', !/\b(let|const)\s|=>|`/.test(J));
+    t('турецкий источник: чужой текст в разметку не вставляем (только textContent и атрибуты)', (J.match(/innerHTML/g) || []).length === 2 && /b\.innerHTML = ICON/.test(J) && /body\.innerHTML = ''/.test(J));
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

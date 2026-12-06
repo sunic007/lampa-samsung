@@ -716,17 +716,10 @@ var BSChrono = (function () {
     function img(path, size) { try { return path ? Lampa.Api.img(path, size) : ''; } catch (e) { return ''; } }
     function year(d) { return String(d || '').slice(0, 4); }
 
-    /* Размеры (em от шрифта экрана). Шрифт экрана — BASE_PX при высоте 1080 (22 px; 1280×720 — 14,7 px), не меньше
-     * MIN_SCALE от него: самый мелкий текст (.91em) — 20 px на 1920×1080 и 13–14 px на 1280×720, названия (1.1em) — 24 px.
-     * Чтобы три ряда помещались по высоте без уменьшения текста: ветки — компактные (низкий кадр, название в одну
-     * строку), линия — кадр 16:9 и название в две строки; полное название фильма в фокусе — в строке внизу. */
-    var BASE_PX = 22, MIN_SCALE = 0.9, PITCH = 11.8, NODE_W = 10, HERE_W = 11, MAIN_H = 11.4, HERE_UP = 0.6, BR_H = 6.8, GAP = 1.6;
-    /* «Стрим» (body.bs-stream, вид D): текст не меньше 1.3em и без уменьшения (28,6 px при 1920, 19 при 1280 — правило 25),
-     * узлы шире и выше под крупный текст, шаг больше — узел в фокусе (рост 1.1 и светлая рамка снаружи) не касается соседей.
-     * Схема с ветками сверху и снизу — 32,6em: помещается в 34em между шапкой и строками внизу и при 1280, и при 1920.
-     * Вид выбирается при создании экрана (класс bs-chr--s); «Как в Лампе» — прежние размеры. */
-    var LAY = { c: { min: MIN_SCALE, pitch: PITCH, nw: NODE_W, hw: HERE_W, mh: MAIN_H, up: HERE_UP, br: BR_H, gap: GAP },
-        s: { min: 1, pitch: 13.6, nw: 11, hw: 12, mh: 12.6, up: 0.6, br: 7.6, gap: 1.8 } };
+    // Шаг и ширина — в em экрана. В классике на ТВ видны пять частей, над ними и под ними — ответвления с низкими кадрами.
+    var BASE_PX = 22;
+    var LAY = { c: { pitch: 15.05, nw: 13.7, hw: 14, mh: 11.5, up: 0.35, br: 6.0, gap: 1.5 },
+        s: { pitch: 13.6, nw: 11, hw: 12, mh: 12.6, up: 0.6, br: 7.6, gap: 1.8 } };
     function look() { try { return $('body').hasClass('bs-stream'); } catch (e) { return false; } }
 
     function Screen(object) {
@@ -881,21 +874,32 @@ var BSChrono = (function () {
             if (!focus || !cellEls[focus.id]) return;
             var el = cellEls[focus.id].el, em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16;
             var base = track.offsetLeft || 0, left = base + el.offsetLeft, right = left + el.offsetWidth, view = map.offsetWidth || 1200, pad = 3 * em;
-            var max = Math.max(0, base + track.offsetWidth - view);
-            if (right - shift > view - pad) shift = right - view + pad;
-            if (left - shift < pad) shift = left - pad;
-            shift = Math.max(0, Math.min(max, shift));
+            var col = Y.pitch * em, first, last;
+            if (sl) {
+                var max = Math.max(0, base + track.offsetWidth - view);
+                if (right - shift > view - pad) shift = right - view + pad;
+                if (left - shift < pad) shift = left - pad;
+                shift = Math.max(0, Math.min(max, shift));
+                first = Math.floor(shift / col);
+                last = Math.ceil((shift + view) / col);
+            } else {
+                // Сдвигаем на целую колонку: начальный фильм и последний всегда с целой рамкой.
+                var count = Math.max(1, Math.floor((view - base - (Y.hw + 2.4) * em) / col) + 1);
+                first = Math.max(0, Math.min(Math.round(shift / col), focus.col, lay.cols - count));
+                first = Math.max(first, focus.col - count + 1);
+                last = first + count - 1;
+                shift = first * col;
+            }
             track.style.webkitTransform = track.style.transform = 'translateX(' + (-shift) + 'px)';
-            pics();
+            pics(first, last);
         }
         /** Кадры — на видимых колонках и ещё IMG_NEAR по краям; ушедшие дальше IMG_FAR — убираем: память ТВ. Кадр — под ✓ и
          *  полоской просмотра; загрузился — надпись-заглушка под ним прячется (сквозь притушенный кадр не видна). */
-        function pics() {
-            var em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16, col = Y.pitch * em;
-            var view = map.offsetWidth || 1200, from = Math.floor(shift / col), to = Math.ceil((shift + view) / col);
+        function pics(from, to) {
+            var near = sl ? IMG_NEAR : 1, far = sl ? IMG_FAR : 1;
             Object.keys(cellEls).forEach(function (id) {
                 var ce = cellEls[id], c = ce.cell.col, d = c < from ? from - c : c > to ? c - to : 0, n = ce.n, pic = n.b || n.p;
-                if (d <= IMG_NEAR && !ce.im && pic) {
+                if (d <= near && !ce.im && pic) {
                     var im = document.createElement('img'), th = ce.th;
                     im.className = 'bs-chr__img';
                     im.onload = function () { $(im).addClass('bs-chr__img--on'); $(th).addClass('bs-chr__thumb--pic'); };
@@ -903,7 +907,7 @@ var BSChrono = (function () {
                     im.src = img(pic, n.b ? 'w300' : 'w200');
                     th.insertBefore(im, th.firstChild);
                     ce.im = im;
-                } else if (d > IMG_FAR && ce.im) {
+                } else if (d > far && ce.im) {
                     ce.im.onload = ce.im.onerror = null;
                     try { ce.im.removeAttribute('src'); } catch (e) {}
                     if (ce.im.parentNode) ce.im.parentNode.removeChild(ce.im);
@@ -923,15 +927,12 @@ var BSChrono = (function () {
             var c = hereCell();
             return c && cellEls[c.id] ? cellEls[c.id].el : false;
         }
-        /** Шрифт экрана — от высоты окна (BASE_PX при 1080), схема выше места — чуть мельче, но не ниже Y.min
-         *  (иначе подписи на ТВ не прочесть); потом — посередине по высоте. */
+        /** Шрифт привязан к высоте экрана; подписи сохраняют размер даже в схеме с двумя ветвями. */
         function fit() {
             try {
                 var h = window.innerHeight || 720, base = BASE_PX * h / 1080;
                 html.style.fontSize = base.toFixed(2) + 'px';
                 track.style.top = '0px';
-                var mh = map.offsetHeight, th = track.offsetHeight;
-                if (mh && th > mh) html.style.fontSize = (base * Math.max(Y.min, mh / th)).toFixed(2) + 'px';
                 track.style.top = Math.max(0, Math.round((map.offsetHeight - track.offsetHeight) / 2)) + 'px';
             } catch (e) {}
         }
@@ -1007,29 +1008,29 @@ var BSChrono = (function () {
         return [
             '.bs-chr{position:relative;overflow:hidden;background:#0B0B0C;color:#fff;font-size:' + BASE_PX + 'px}',
             '.bs-chr__head{position:absolute;left:2.6em;top:1em;right:18em}',
-            '.bs-chr__kick{font-size:.91em;font-weight:800;letter-spacing:.12em;color:#9A9A9A;text-transform:uppercase}',
+            '.bs-chr__kick{font-size:1.34em;font-weight:800;letter-spacing:.12em;color:#9A9A9A;text-transform:uppercase}',
             '.bs-chr__kw{display:none}',
             'body.bs-stream .bs-chr__kw{display:inline}',
             '.bs-chr__title{margin-top:.15em;font-size:1.8em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__toggle{position:absolute;right:2.6em;top:1.5em;white-space:nowrap}',
-            '.bs-chr__mode{display:inline-block;margin-left:.5em;padding:.45em 1em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#DDD;font-size:1em;font-weight:600;' + tr('transition', 'transform .15s') + '}',
+            '.bs-chr__mode{display:inline-block;margin-left:.5em;padding:.45em 1em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#DDD;font-size:1.34em;font-weight:600;' + tr('transition', 'transform .15s') + '}',
             '.bs-chr__mode--on{background:#fff;color:#000;font-weight:800}',
-            '.bs-chr__mode.focus{box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .3em #fff;' + tr('transform', 'scale(1.06)') + '}',
-            '.bs-chr__map{position:absolute;left:0;right:0;top:5em;bottom:4.6em;overflow:hidden}',
+            '.bs-chr__mode.focus{box-shadow:0 0 0 2px #0B0B0C,0 0 0 6px #fff;' + tr('transform', 'scale(1.06)') + '}',
+            '.bs-chr__map{position:absolute;left:0;right:0;top:5.4em;bottom:11.4em;overflow:hidden}',
             '.bs-chr__track{position:absolute;left:1.4em;top:0;' + tr('transition', 'transform .25s ease-out') + '}',
-            '.bs-chr__msg{position:absolute;left:2.6em;top:2em;color:#BDBDBD;font-size:1.1em}',
+            '.bs-chr__msg{position:absolute;left:2em;top:2em;color:#BDBDBD;font-size:1.34em}',
             '.bs-chr__line{position:absolute;height:.22em;background:#444}',
             '.bs-chr__arrow{position:absolute;width:0;height:0;border-top:.6em solid transparent;border-bottom:.6em solid transparent;border-left:.9em solid #444;margin-top:-.1em}',
             '.bs-chr__dash{position:absolute;z-index:0;width:0;border-left:.15em dashed #7AA7FF}',
             '.bs-chr__dashh{position:absolute;z-index:0;height:0;border-top:.15em dashed #7AA7FF}',
-            '.bs-chr__node{position:absolute;z-index:1;width:' + NODE_W + 'em;border-radius:.45em;overflow:hidden;background:#1C1C1C;' + tr('transition', 'transform .15s') + '}',
-            '.bs-chr__node--here{width:' + HERE_W + 'em;box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .3em #fff}',
+            '.bs-chr__node{position:absolute;z-index:1;width:' + LAY.c.nw + 'em;border-radius:.45em;overflow:hidden;background:#1C1C1C;' + tr('transition', 'transform .15s') + '}',
+            '.bs-chr__node--here{width:' + LAY.c.hw + 'em;box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .3em #fff}',
             '.bs-chr__node--soon{opacity:.6}',
-            '.bs-chr__node.focus{opacity:1;box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .36em #fff;' + tr('transform', 'scale(1.06)') + ';z-index:2}',
+            '.bs-chr__node.focus{opacity:1;box-shadow:0 0 0 2px #0B0B0C,0 0 0 6px #fff;' + tr('transform', 'scale(1.06)') + ';z-index:2}',
             '.bs-chr__thumb{position:relative;height:5.6em;background:#2A2A2A;overflow:hidden}',
             '.bs-chr__node--here .bs-chr__thumb{height:6.2em}',
             '.bs-chr__node--br .bs-chr__thumb{height:3.4em}',
-            '.bs-chr__ph{position:absolute;left:.5em;right:.5em;top:.4em;color:#888;font-size:.91em;font-weight:700;line-height:1.2;overflow:hidden;max-height:2.4em}',
+            '.bs-chr__ph{position:absolute;left:.5em;right:.5em;top:.4em;color:#888;font-size:1.34em;font-weight:700;line-height:1.2;overflow:hidden;max-height:2.4em}',
             '.bs-chr__node--br .bs-chr__ph{max-height:1.2em;white-space:nowrap;text-overflow:ellipsis}',
             '.bs-chr__img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;' + tr('transition', 'opacity .2s') + '}',
             '.bs-chr__img--on{opacity:1}',
@@ -1039,10 +1040,10 @@ var BSChrono = (function () {
             '.bs-chr__bar{position:absolute;z-index:1;left:0;right:0;bottom:0;height:.25em;background:rgba(255,255,255,.25)}',
             '.bs-chr__bar>div{height:100%;background:' + COLORS.here + '}',
             '.bs-chr__text{padding:.35em .5em .4em}',
-            '.bs-chr__tag{font-size:.91em;line-height:1.2;font-weight:800;color:#9A9A9A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-            '.bs-chr__name{font-size:1.1em;font-weight:800;line-height:1.15;height:2.3em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
+            '.bs-chr__tag{font-size:1.34em;line-height:1.2;font-weight:800;color:#9A9A9A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-chr__name{font-size:1.4em;font-weight:800;line-height:1.15;height:2.3em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
             '.bs-chr__node--br .bs-chr__name{height:1.15em;display:block;white-space:nowrap;text-overflow:ellipsis}',
-            '.bs-chr__sub{font-size:.91em;line-height:1.2;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-chr__sub{font-size:1.34em;line-height:1.2;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__info{position:absolute;left:2.6em;right:2.6em;bottom:2.4em;font-size:1.1em;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__legend{position:absolute;left:2.6em;right:2.6em;bottom:.8em;font-size:.91em;color:#C8C8C8;white-space:nowrap;overflow:hidden}',
             '.bs-chr__lg{display:inline-block;margin-right:1.6em;vertical-align:middle}',
@@ -1051,6 +1052,16 @@ var BSChrono = (function () {
             '.bs-chr__lg-dash{height:0;border-top:.18em dashed #7AA7FF}',
             '.bs-chr__lg-ok{width:auto!important;color:#46D369;font-weight:800}',
             '.bs-chr__hint{float:right;color:#9A9A9A}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__toggle{right:5vw}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__head{right:23em}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__thumb{height:4.05em}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__node--here .bs-chr__thumb{height:4.4em}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__node--br .bs-chr__thumb{height:2.05em}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__node--br .bs-chr__tag{font-weight:600;letter-spacing:-.025em}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__info{left:1.9em;right:5vw;bottom:4.55em;font-size:1.4em;line-height:1.25;white-space:normal;word-wrap:break-word;padding:.08em 0}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__legend{left:2em;right:5vw;bottom:5.55vh;font-size:1.34em;line-height:1.2}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__lg{margin-right:1.1em}',
+            '.bs-chr:not(.bs-chr--s) .bs-chr__hint{float:none;display:block;margin-top:.18em}',
             '.bs-chrono-btn svg{width:1.4em;height:1.4em}',
             // «Стрим»: сразу за «Смотреть» (там порядок кнопок задаёт CSS)
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-chrono-btn{-webkit-box-ordinal-group:1;-webkit-order:0;order:0}',
@@ -1089,7 +1100,7 @@ var BSChrono = (function () {
             // узел: без overflow — рамка фокуса снаружи; кадр скруглён сверху сам
             X + '.bs-chr__node{width:' + LAY.s.nw + 'em;border-radius:' + R + ';overflow:visible;background:' + DUSK + ';' + move + '}',
             X + '.bs-chr__node--here{width:' + LAY.s.hw + 'em;box-shadow:0 0 0 .12em #5A6A96}',
-            X + '.bs-chr__node:after{content:"";position:absolute;left:-.22em;top:-.22em;right:-.22em;bottom:-.22em;border:.22em solid ' + SCR + ';border-radius:.92em;' +
+            X + '.bs-chr__node:after{content:"";position:absolute;left:-4px;top:-4px;right:-4px;bottom:-4px;border:4px solid ' + SCR + ';border-radius:.92em;' +
                 'box-shadow:0 0 0 .14em rgba(11,19,38,.9);pointer-events:none;opacity:0;' + fade + '}',
             X + '.bs-chr__node.focus{box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
             X + '.bs-chr__node.focus:after{opacity:1}',

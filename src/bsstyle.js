@@ -1169,7 +1169,6 @@ var BSStyle = (function () {
         '.bs-hero__img,.bs-home__img{position:absolute;top:0;left:0;right:0;bottom:0;background-size:cover;background-position:50% 25%;background-repeat:no-repeat;opacity:0;-webkit-transition:opacity .45s;transition:opacity .45s}',
         '.bs-hero__img.bs-on,.bs-home__img.bs-on{opacity:1}',
         '.bs-hero__info{position:relative;z-index:1}',
-        // мелкий текст — не меньше 20 px на 1920 (.9em при шрифте Lampa 22,8 px): читается с дивана
         '.bs-hero__label{font-size:.9em;font-weight:800;letter-spacing:.15em;text-transform:uppercase;margin-bottom:.5em}',
         '.bs-hero__meta{font-weight:600;letter-spacing:.12em;font-size:.9em}',
         '.bs-hero__title{font-weight:800;line-height:1.1;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
@@ -1185,6 +1184,12 @@ var BSStyle = (function () {
         '.bs-tabs__box{display:-webkit-box;display:-webkit-flex;display:flex}',
         '.bs-tab{padding:.5em 1.3em;margin-right:.35em;border-radius:2em;font-weight:600;white-space:nowrap}',
         '.bs-home .card--wide .card__promo-text{display:none}',
+        // У широкой карточки оценка остаётся на кадре. Под ним резервируем две строки для названия, в том числе в двойном ряду.
+        '.bs-home--kinozal .card--wide .card__view,.bs-home--vitrina .card--wide .card__view{margin-bottom:4em}',
+        '.bs-home--kinozal .card--wide .card__promo,.bs-home--vitrina .card--wide .card__promo{top:100%;bottom:auto;padding:.65em 0 0;background:none}',
+        '.bs-home--kinozal .card--wide .card__promo-title,.bs-home--vitrina .card--wide .card__promo-title{font-size:1.28em;font-weight:600;line-height:1.2;word-wrap:break-word}',
+        // На широких кадрах увеличение всей карточки темой в 1,2 раза закрывает соседей. Рамка и подъём самой «Витрины» остаются.
+        '.bs-home--kinozal .card--wide.focus,.bs-home--vitrina .card--wide.focus{-webkit-transform:none!important;transform:none!important}',
         // справа у ряда запас: последняя карточка в фокусе (рамка, увеличение темой) не обрезается краем экрана
         // (пустой элемент в конце ряда: отступ справа у flex-ряда в ширину прокрутки не входит)
         '.bs-home .items-line .scroll--horizontal .scroll__body:after{content:"";display:block;-webkit-flex:0 0 2.5em;flex:0 0 2.5em;width:2.5em;height:1px}',
@@ -1203,21 +1208,20 @@ var BSStyle = (function () {
         '.bs-home--kinozal .bs-hero__shade:after{content:"";position:absolute;left:0;right:0;bottom:0;height:35%;background:-webkit-linear-gradient(bottom,#0B0B0E,rgba(11,11,14,0));background:linear-gradient(0deg,#0B0B0E,rgba(11,11,14,0))}',
         // текст афиши прижат к низу: короче он (одна строка названия, без подписи) — свободно сверху, на кадре, а не над рядами
         '.bs-home--kinozal .bs-hero__info{position:absolute;left:1.5em;bottom:1.2em;width:30em;color:#F4F1EA}',
-        '.bs-home--kinozal .bs-hero__label{color:#0B0B0E;background:#F2A93B;display:inline-block;padding:.2em .6em;border-radius:.3em}',
+        '.bs-home--kinozal .bs-hero__label{color:#0B0B0E;background:#F2A93B;display:inline-block;padding:.2em .6em;border-radius:.3em;font-size:1.28em}',
         // ряд постеров в фокусе — афиша низкая: строка о фильме и название в одну строку (кнопки — когда вернутся на афишу)
         '.bs-home--kinozal.bs-home--compact .bs-hero{height:8em}',
         '.bs-home.bs-home--compact .bs-hero__label,.bs-home.bs-home--compact .bs-hero__descr,.bs-home.bs-home--compact .bs-hero__btns,.bs-home.bs-home--compact .bs-hero__dots{display:none}',
         '.bs-home.bs-home--compact .bs-hero__title{-webkit-line-clamp:1;margin-bottom:0}',
         '.bs-home--kinozal.bs-home--compact .bs-hero__title{font-size:2.2em}',
         '.bs-home--noimg.bs-home--kinozal .bs-hero__bg{background-color:#1A1712}',
-        '.bs-home--kinozal .bs-hero__meta{color:#F2A93B;margin-bottom:.6em}',
+        '.bs-home--kinozal .bs-hero__meta{color:#F2A93B;margin-bottom:.4em;font-size:1.28em;letter-spacing:.04em}',
         '.bs-home--kinozal .bs-hero__title{font-size:2.7em;margin-bottom:.25em}',
-        '.bs-home--kinozal .bs-hero__descr{color:#C9C4BA;font-size:1.05em;-webkit-line-clamp:2}',
+        '.bs-home--kinozal .bs-hero__descr{color:#C9C4BA;font-size:1.28em;line-height:1.3;-webkit-line-clamp:2}',
+        '.bs-home--kinozal .bs-hero__btn{font-size:1.28em;height:2.15em;line-height:2.15em;padding:0 1em}',
         '.bs-home--kinozal .bs-hero__btn--main{background:#F4F1EA;color:#0B0B0E;font-weight:800}',
         '.bs-home--kinozal .bs-hero__btn.focus{box-shadow:0 0 0 .2em #F2A93B}',
         '.bs-home--kinozal .card--wide{width:16em}',
-        '.bs-home--kinozal .card--wide .card__promo{padding:2em .8em .7em}',
-        '.bs-home--kinozal .card--wide .card__promo-title{font-size:1.15em}',
         '.bs-home--kinozal .card.focus .card__view:after,.bs-home--kinozal .card.hover .card__view:after{border-color:#F2A93B}',
         '.bs-home--kinozal .items-line__title{font-size:1.25em}',
 
@@ -1247,25 +1251,23 @@ var BSStyle = (function () {
         '.bs-home--vitrina .bs-home__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:-webkit-linear-gradient(bottom,rgba(10,14,12,.96) 0%,rgba(10,14,12,.8) 42%,rgba(10,14,12,.15) 75%,rgba(10,14,12,.45) 100%);background:linear-gradient(0deg,rgba(10,14,12,.96) 0%,rgba(10,14,12,.8) 42%,rgba(10,14,12,.15) 75%,rgba(10,14,12,.45) 100%)}',
         '.bs-home--vitrina .bs-tabs{text-align:center;padding-top:.3em}',
         '.bs-home--vitrina .bs-tabs__box{display:inline-block;padding:.3em;border-radius:2em;background:rgba(255,255,255,.14);white-space:nowrap}',
-        '.bs-home--vitrina .bs-tab{display:inline-block;color:#fff;margin:0 .1em}',
+        '.bs-home--vitrina .bs-tab{display:inline-block;color:#fff;margin:0 .1em;font-size:1.28em;padding:.36em .9em}',
         '.bs-home--vitrina .bs-tab--active{background:rgba(255,255,255,.92);color:#101412;font-weight:800}',
         '.bs-home--vitrina .bs-tab.focus{background:#fff;color:#101412;box-shadow:0 0 0 .15em rgba(255,255,255,.6)}',
         '.bs-home--vitrina .bs-hero{height:16em}',
         '.bs-home--vitrina.bs-home--compact .bs-hero{height:6.5em}',
         '.bs-home--vitrina.bs-home--compact .bs-hero__title{font-size:2.2em}',
         '.bs-home--vitrina .bs-hero__info{position:absolute;left:1.5em;bottom:.6em;width:34em;color:#fff}',
-        '.bs-home--vitrina .bs-hero__label{color:#DDE3EA}',
+        '.bs-home--vitrina .bs-hero__label{color:#DDE3EA;font-size:1.28em}',
         '.bs-home--vitrina .bs-hero__title{font-size:2.8em}',
-        '.bs-home--vitrina .bs-hero__meta{color:#DDE3EA;letter-spacing:0;font-size:1em;margin-top:.5em}',
-        '.bs-home--vitrina .bs-hero__descr{color:#C8D0C9;margin-top:.5em;-webkit-line-clamp:2}',
+        '.bs-home--vitrina .bs-hero__meta{color:#DDE3EA;letter-spacing:0;font-size:1.28em;margin-top:.4em}',
+        '.bs-home--vitrina .bs-hero__descr{color:#C8D0C9;font-size:1.28em;margin-top:.4em;line-height:1.3;-webkit-line-clamp:2}',
         '.bs-home--vitrina .card--wide{width:19em}',
-        '.bs-home--vitrina .card--wide .card__promo{padding:2em .9em .8em}',
-        '.bs-home--vitrina .card--wide .card__promo-title{font-size:1.2em}',
         '.bs-home--vitrina .card .card__view{-webkit-transition:-webkit-transform .2s;transition:transform .2s;-webkit-transform-origin:50% 50%;transform-origin:50% 50%}',
         '.bs-home--vitrina .card--wide.focus .card__view{-webkit-transform:translateY(-.25em) scale(1.05);transform:translateY(-.25em) scale(1.05)}',
         '.bs-home--vitrina .items-line__head{margin-bottom:1.1em}',   // место для подъёма карточки в фокусе
         '.bs-home--vitrina .bs-hero__info{text-shadow:0 .08em .4em rgba(0,0,0,.55)}',
-        '.bs-home--vitrina .items-line__title{font-size:1.15em;color:#DDE3EA}'
+        '.bs-home--vitrina .items-line__title{font-size:1.28em;color:#DDE3EA}'
     ].join('\n');
 
     return { start: start, current: current, apply: apply, arm: early, openContinue: openContinue, STYLES: STYLES,

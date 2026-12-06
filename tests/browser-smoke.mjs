@@ -34,6 +34,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 
 // BS_SRC — другая папка src (замер «до» на копии прежних файлов)
@@ -44,7 +45,7 @@ const OURS = /\/(bs\w*|playerguard|skazauto|loader|update|polyfills)\.js/;
 const SKAZ_API = ['setDefaultQuality', 'find', 'getFileUrl', 'nextSource', 'switchSource', 'getChoice', 'saveChoice', 'requestParams',
     'seasonMemory', 'seasonIndexByMemory', 'uiSwitch', 'uiDraw', 'uiSourceMenu', 'sourceState', 'sourceOrder', 'doesNotAnswer', 'destroy'];
 const MODULES = ['BSUpdate', 'BSSkaz', 'BSGuard', 'BSFeatures', 'BSPlayer', 'BSRch', 'BSProbe', 'BSFix', 'BSSources', 'BSMenu',
-    'BSContinue', 'BSStream', 'BSStyle', 'BSChrono', 'BSTurk', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
+    'BSContinue', 'BSStream', 'BSStyle', 'BSChrono', 'BSTurk', 'BSTurkRu', 'BSWatch', 'BSHub', 'BSTelegram', 'BSVolume', 'BSReport'];
 // запасные адреса постеров — из самого bsfeatures.js (IMG_ALT), чтобы проверка не расходилась с кодом
 const IMG_ALT_HOSTS = (() => {
     const m = /var IMG_ALT = \[([\s\S]*?)\],/.exec(fs.readFileSync(path.join(ROOT, 'bsfeatures.js'), 'utf8'));
@@ -208,11 +209,19 @@ async function homeStyle(style, vw, vh) {
         const v = foc.querySelector('.card__view') || foc, vb = v.getBoundingClientRect(), sr = sc.getBoundingClientRect(), fr = foc.getBoundingClientRect();
         const ring = Math.max(0, -parseFloat(getComputedStyle(v, '::after').top) || 0) * (vb.height / (v.offsetHeight || vb.height));
         o.row = ti ? ti.textContent.trim() : '';
+        if (o.wide) {
+            const neighbors = [foc.previousElementSibling, foc.nextElementSibling].filter(e => e && e.matches('.card'));
+            o.neighborOverlap = Math.max(0, ...neighbors.map(e => {
+                const b = e.querySelector('.card__view').getBoundingClientRect();
+                if (b.top >= vb.bottom + ring || b.bottom <= vb.top - ring) return 0;
+                return Math.min(b.right, vb.right + ring) - Math.max(b.left, vb.left - ring);
+            }));
+        }
         o.gapEm = +((head.getBoundingClientRect().top - inf.getBoundingClientRect().bottom) / em).toFixed(1);
         o.overPx = ti ? Math.round(ti.getBoundingClientRect().bottom - (vb.top - ring)) : -1;
         // низ карточки: рамка и текст под постером (название, год) — с увеличением темой
         let bottom = vb.bottom + ring;
-        foc.querySelectorAll('.card__title, .card__age').forEach(e => { const r = e.getBoundingClientRect(); if (r.height && e.textContent.trim()) bottom = Math.max(bottom, r.bottom); });
+        foc.querySelectorAll('.card__title, .card__age, .card__promo-title').forEach(e => { const r = e.getBoundingClientRect(); if (r.height && e.textContent.trim()) bottom = Math.max(bottom, r.bottom); });
         o.bottomOut = Math.round(bottom - innerHeight);
         o.rightOut = Math.round(Math.max(vb.right + ring, fr.right) - innerWidth);
         const lines = [...act.querySelectorAll('.items-line')], next = lines[lines.indexOf(line) + 1], nt = next && next.querySelector('.items-line__title');
@@ -234,6 +243,7 @@ async function homeStyle(style, vw, vh) {
         if (o.overPx > 0) fail(name + ': увеличенная карточка в фокусе наезжает на название ряда «' + o.row + '» (' + o.overPx + ' px)');
         if (o.overNext > 0) fail(name + ': увеличенная карточка в фокусе закрывает название следующего ряда под «' + o.row + '» (' + o.overNext + ' px)');
         if (o.bottomOut > 0) fail(name + ': карточка в фокусе в ряду «' + o.row + '» обрезана снизу на ' + o.bottomOut + ' px (не видно названия или года)');
+        if (style !== 'podborki' && o.neighborOverlap > 1) fail(name + ': рамка широкой карточки заходит на соседний кадр на ' + Math.round(o.neighborOverlap) + ' px');
     };
     try {
         await page.addInitScript(st => { try { if (!sessionStorage.getItem('bs_style_init')) { sessionStorage.setItem('bs_style_init', '1'); localStorage.setItem('bs_home_style', st); } } catch (e) {} }, style);
@@ -259,6 +269,22 @@ async function homeStyle(style, vw, vh) {
         }, style);
         const rep = report['homeStyle_' + style + '_' + vw] = st;
         if (!st.body || !st.home) return fail(name + ': нет класса или афиши (' + JSON.stringify(st) + ')');
+        if (style === 'vitrina' || style === 'kinozal') {
+            const layout = await page.evaluate(style => {
+                const home = document.querySelector('.activity--active .bs-home');
+                const selectors = [style === 'vitrina' ? '.bs-tab' : '.bs-hero__btn', '.bs-hero__meta', '.card--wide .card__promo-title'];
+                const sizes = selectors.map(s => parseFloat(getComputedStyle(home.querySelector(s)).fontSize));
+                const titles = [...home.querySelectorAll('.card--wide .card__promo-title')];
+                return { sizes, titles: titles.length, insideImage: titles.filter(t => {
+                    const photo = t.closest('.card__view').getBoundingClientRect();
+                    const label = t.getBoundingClientRect();
+                    return label.height > 0 && label.top < photo.bottom - 1;
+                }).length };
+            }, style);
+            rep.readability = layout;
+            if (layout.sizes.some(px => px < (vw === 1920 ? 28 : 19))) fail(name + ': мелкие подписи афиши ' + layout.sizes.join(', ') + ' px');
+            if (!layout.titles || layout.insideImage) fail(name + ': название широкой карточки должно быть под кадром с оценкой ' + JSON.stringify(layout));
+        }
         if (st.rows[0] !== 'Рекомендуем вам') report.warnings.push(name + ': первый ряд «' + st.rows[0] + '», а не «Рекомендуем вам» (TMDB не ответил?)');
         if (st.small.length) fail(name + ': мелкий текст на панели (меньше 20 px на 1920): ' + st.small.map(f => '«' + f.t + '» ' + f.px + ' px').join(', '));
         if (st.dotsRight > vw * 0.95) fail(name + ': точки афиши в 5% зоне у правого края (' + st.dotsRight + ' px из ' + vw + ')');
@@ -329,6 +355,22 @@ async function homeStyle(style, vw, vh) {
 const SHOTS = (() => { const i = process.argv.indexOf('--shots'); return i > 0 ? process.argv[i + 1] : ''; })();
 // --kbd-shots <папка> — снимки экранной клавиатуры поиска «Стрима» (RU и EN, оба размера)
 const SHOTS_KBD = (() => { const i = process.argv.indexOf('--kbd-shots'); return i > 0 ? process.argv[i + 1] : ''; })();
+if (process.argv.includes('--collection-ring-only') || process.argv.includes('--home-keys-only')) {
+    const budget = process.argv.includes('--home-keys-only');
+    for (const w of [1920,1280]) {
+        const page = await newPage(w,w * 9 / 16);
+        try {
+            if (budget) {
+                const keys = report[w] = await (await import('./home-key-budget.mjs')).homeKeys(page, base);
+                const max = Math.max(...keys.map(k => k.ms));
+                if (max > 16) fail(w + ': MAX ' + max + ' ms > 16 ms');
+            } else report[w] = await (await import('./home-ring.mjs')).checkCollection(page, base, PLUGIN_SCALE, SHOTS);
+        } catch (e) { fail(w + ': ' + e.message); }
+        finally { await page.context().close(); }
+    }
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    console.log(JSON.stringify(report)); process.exit(report.ok ? 0 : 1);
+}
 async function streamStyle(width) {
     const height = width === 1920 ? 1080 : 720, name = 'стиль «Стрим» ' + width + '×' + height;
     const page = await (await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' })).newPage(), ctx = page.context();
@@ -698,7 +740,8 @@ async function streamFocus(width) {
         if (!last) report.warnings.push(name + ': список «Год» не открылся — не проверено');
         else {
             if (!/1990/.test(last.t)) fail(name + ', список «Год»: внизу не «1990-е и раньше», а «' + last.t + '»');
-            if (last.bottom > height) fail(name + ', список «Год»: «' + last.t + '» обрезан низом экрана (' + (last.bottom - height) + ' px)');
+            if (height - last.bottom < height * .05) fail(name + ', список «Год»: под «' + last.t + '» всего ' + (height - last.bottom) + ' px, нужно ≥ ' + height * .05);
+            if (!first || first.head !== last.head) fail(name + ', список «Год»: заголовок сдвинулся при прокрутке');
             if (first && first.top < first.head) fail(name + ', список «Год»: «' + first.t + '» под заголовком (' + (first.head - first.top) + ' px)');
         }
     } finally {
@@ -1170,9 +1213,10 @@ if (process.argv.includes('--palette-only')) {
 async function cardFocusCheck(page, name, label, rep, minBorder) {
     await page.waitForTimeout(450);
     const m = await page.evaluate(() => {
-        const act = document.querySelector('.activity--active'), f = act.querySelector('.card.selector.focus');
+        const act = document.querySelector('.activity--active'), f = act.querySelector('.card.selector.focus,.card-episode.selector.focus');
         if (!f) return { none: true, cls: (act.querySelector('.selector.focus') || {}).className };
-        const v = f.querySelector('.card__view'), a = getComputedStyle(v, '::after'), b = v.getBoundingClientRect(), sc = b.width / v.offsetWidth;
+        const view = e => e.querySelector(e.matches('.card-episode') ? '.full-episode' : '.card__view');
+        const v = view(f), a = getComputedStyle(v, '::after'), b = v.getBoundingClientRect(), sc = b.width / v.offsetWidth;
         // тёмный ободок снаружи рамки — сплошной (без размытия), ≥ 2 px: рамка читается и на светлом кадре
         const hm = /rgba\(11, 19, 38, 0\.9\) 0px 0px 0px ([\d.]+)px/.exec(a.boxShadow), halo = hm ? parseFloat(hm[1]) * sc : 0;
         const bw = parseFloat(a.borderTopWidth) * sc, off = (Math.max(0, -(parseFloat(a.top) || 0)) + (hm ? parseFloat(hm[1]) : 0)) * sc;
@@ -1180,9 +1224,9 @@ async function cardFocusCheck(page, name, label, rep, minBorder) {
         const hit = (e, what) => { const r = e.getBoundingClientRect(); if (!r.width) return; const x = Math.min(R.r, r.right) - Math.max(R.l, r.left), y = Math.min(R.b, r.bottom) - Math.max(R.t, r.top); if (x > 0.5 && y > 0.5) cover.push(what + ' «' + (e.textContent || '').trim().slice(0, 18) + '» ' + Math.round(Math.min(x, y)) + ' px'); };
         act.querySelectorAll('.items-line__title').forEach(e => hit(e, 'заголовок ряда'));
         const line = f.closest('.items-line'), next = line && line.nextElementSibling;
-        if (next) next.querySelectorAll('.card__view').forEach(e => hit(e, 'карточку следующего ряда'));
+        if (next) next.querySelectorAll('.card__view,.card-episode .full-episode').forEach(e => hit(e, 'карточку следующего ряда'));
         let gap = 1e9;
-        if (line) line.querySelectorAll('.card').forEach(c => { if (c === f) return; const r = (c.querySelector('.card__view') || c).getBoundingClientRect(); if (!r.width) return; hit(c.querySelector('.card__view') || c, 'соседа'); gap = Math.min(gap, Math.max(r.left - R.r, R.l - r.right)); });
+        if (line) line.querySelectorAll('.items-line__body .scroll__body > .selector').forEach(c => { if (c === f) return; const el = view(c) || c, r = el.getBoundingClientRect(); if (!r.width) return; hit(el, 'соседа'); gap = Math.min(gap, Math.max(r.left - R.r, R.l - r.right)); });
         const title = line && line.querySelector('.items-line__title'), tl = title ? title.getBoundingClientRect().left : 0;
         return { text: (f.textContent || '').trim().slice(0, 24), scale: Math.round(sc * 1000) / 1000, border: Math.round(bw * 10) / 10, color: a.borderTopColor, op: parseFloat(a.opacity), shadow: a.boxShadow, halo: Math.round(halo * 10) / 10, viewShadow: getComputedStyle(v).boxShadow,
             radius: parseFloat(getComputedStyle(v).borderTopLeftRadius), gap: Math.round(gap * 10) / 10, left: Math.round(R.l * 10) / 10, textLeft: Math.round(tl * 10) / 10, first: !f.previousElementSibling, cover };
@@ -1691,25 +1735,47 @@ async function turkSrc() {
                 if (window.__tsHook) return;
                 window.__tsHook = 1;
                 const P = Lampa.Player.play; Lampa.Player.play = function (d) { window.__ts.play.push(String(d && d.url || '').slice(-60)); return P.apply(this, arguments); };
-                const N = Lampa.Noty.show; Lampa.Noty.show = function (x) { window.__ts.noty.push(String(x)); return N.apply(this, arguments); };
+                const N = Lampa.Noty.show; Lampa.Noty.show = function (x) {
+                    const ts = window.__ts;
+                    ts.noty.push(String(x));
+                    if (String(x).includes('Сезона ' + ts.want + ' в источниках пока нет') && ts.messageMs == null) ts.messageMs = Math.round(performance.now() - ts.start);
+                    return N.apply(this, arguments);
+                };
                 const D = BSContinue.onDraw; BSContinue.onDraw = function (items) { if ((items || []).some(i => i && i.episode)) window.__ts.lists++; return D.apply(this, arguments); };
             });
             await page.evaluate(id => Lampa.Activity.push({ url: '', component: 'full', id, method: 'tv', card: { id, source: 'tmdb' }, source: 'tmdb' }), c.id);
             const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf-play'), null, { timeout: 20000 }).then(() => true, () => false);
             if (!ok) { report.warnings.push(name + ', «' + c.name + '»: карточка не открылась — не проверено'); continue; }
             await page.waitForTimeout(3000);
-            const want = await page.evaluate(() => { const a = Lampa.Activity.active(), m = a.card || a.movie, s = (m.number_of_seasons | 0) + 5; BSStream._seriesGo($(a.activity.render()), m, s, 2, 'z01'); return s; });
+            const want = await page.evaluate(() => {
+                const a = Lampa.Activity.active(), m = a.card || a.movie, s = (m.number_of_seasons | 0) + 5;
+                Object.assign(window.__ts, { want: s, start: performance.now() });
+                BSStream._seriesGo($(a.activity.render()), m, s, 2, 'z01'); return s;
+            });
             const end = Date.now() + 60000;
             let st = null;
             while (Date.now() < end) {
-                st = await page.evaluate(() => ({ play: window.__ts.play, noty: window.__ts.noty, lists: window.__ts.lists, veil: !!document.querySelector('.bs-veil'), opened: !!Lampa.Player.opened() }));
+                st = await page.evaluate(() => ({ play: window.__ts.play, noty: window.__ts.noty, lists: window.__ts.lists, messageMs: window.__ts.messageMs, veil: !!document.querySelector('.bs-veil'), opened: !!Lampa.Player.opened() }));
                 if (st.play.length || (!st.veil && st.noty.some(x => /Сезона|Выберите серию|ни в одном источнике|не найден/.test(x)))) break;
                 await page.waitForTimeout(250);
             }
-            rep.push({ title: c.name, season: want, lists: st.lists, play: st.play, noty: st.noty.slice(-4) });
+            // После перебора streamManualOpen может заново открыть источник в момент уведомления.
+            // Сверяем строки на экране и замеряем, когда они видны, включая загрузку открытого заново списка.
+            const screen = st.messageMs == null ? null : await page.waitForFunction(() => {
+                if (document.querySelector('.bs-veil')) return false;
+                const rows = [...document.querySelectorAll('.activity--active .selector:is(.mo-tile, .online-prestige--full, .online, .lordfilm-item)')].filter(el => {
+                    if (!el.querySelector('.online-prestige__episode-number') && !/(?:серия|эпизод)\s*\d+|\d+\s*(?:серия|эпизод)/i.test(el.textContent)) return false;
+                    const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+                    return r.width > 0 && r.height > 0 && x >= 0 && x < innerWidth && y >= 0 && y < innerHeight && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+                });
+                return rows.length && { visibleEpisodeRows: rows.length, afterMessageMs: Math.round(performance.now() - window.__ts.start) - window.__ts.messageMs };
+            }, null, { timeout: 2000 }).then(h => h.jsonValue(), () => null);
+            st.play = await page.evaluate(() => window.__ts.play);
+            rep.push({ title: c.name, season: want, lists: st.lists, messageMs: st.messageMs ?? null, visibleEpisodeRows: screen?.visibleEpisodeRows || 0, afterMessageMs: screen?.afterMessageMs ?? null, play: st.play, noty: st.noty.slice(-4) });
             if (st.play.length) fail(name + ', «' + c.name + '»: просили сезон ' + want + ' (его нет), а плеер запустился — включилась серия другого сезона (' + st.play[0] + ')');
             else if (!st.lists) report.warnings.push(name + ', «' + c.name + '»: Z01 не показал список серий — не проверено');
             else if (!st.noty.some(x => new RegExp('Сезона ' + want + ' в источниках пока нет').test(x))) fail(name + ', «' + c.name + '»: нет понятного сообщения «Сезона ' + want + ' в источниках пока нет» (' + st.noty.slice(-3).join(' / ') + ')');
+            else if (!screen) fail(name + ', «' + c.name + '»: после сообщения на экране не видно строк серий');
             await page.evaluate(() => { try { BSSources.veilOff(); } catch (e) {} try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} });
             await page.waitForTimeout(800);
             for (let i = 0; i < 5; i++) { const cc = await page.evaluate(() => Lampa.Activity.active().component); if (cc === 'main') break; await page.keyboard.press('Escape'); await page.waitForTimeout(1200); }
@@ -1721,6 +1787,205 @@ async function turkSrc() {
 if (process.argv.includes('--turk-src-only')) {
     try { await turkSrc(); } catch (e) { fail('не та серия: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
+// Свой источник «Турецкие сериалы» (src/bsturkru.js): на приложении ТВ (заглушка tizen/webapis) у сериала из таблицы есть
+// кнопка источника; «Смотреть» на 2 сезоне 12 серии включает 27-ю серию плеера (счёт подряд) с номером по TMDB; серию,
+// которой у плеера нет (2 сезон 13), не включает — ни её, ни чужую; первый адрес плеера молчит — список со второго;
+// экран списка: шрифт, фокус, пульт, «Назад». В обычном браузере источника нет (ни кнопки, ни в порядке поиска).
+// Сеть подменена: таблица, страница плеера (настоящая, tests/fixtures/turkru-1610.html), ссылка, карточка TMDB. --turkru-only
+const TURKRU_TV_STUB = () => {
+    const nop = () => {};
+    window.tizen = {
+        tvinputdevice: { registerKey: nop, unregisterKey: nop, registerKeyBatch: nop, getSupportedKeys: () => [], getKey: () => null },
+        application: { getCurrentApplication: () => ({ exit: nop, hide: nop, appInfo: { id: '0SG81L944p.Lampa', packageId: '0SG81L944p', version: '2.4.30' }, getRequestedAppControl: () => null }), launchAppControl: (a, b, ok, err) => { if (err) setTimeout(() => err({ name: 'NotFoundError' }), 0); }, getAppsInfo: ok => ok && ok([]), getAppInfo: () => ({ version: '2.4.30' }) },
+        ApplicationControl: function () {}, ApplicationControlData: function () {},
+        systeminfo: { getCapability: () => '6.5', getPropertyValue: (n, ok, err) => { if (err) setTimeout(() => err({}), 0); }, addPropertyValueChangeListener: () => 0 },
+        tvaudiocontrol: { getVolume: () => 10, setVolume: nop, isMute: () => false, setMute: nop, setVolumeChangeListener: nop, unsetVolumeChangeListener: nop, playSound: nop },
+        time: { getCurrentDateTime: () => new Date() },
+    };
+    const av = name => () => (name === 'getState' ? 'NONE' : name === 'getTotalTrackInfo' ? [] : 0);
+    const avplay = {}; ['open', 'close', 'prepare', 'prepareAsync', 'play', 'pause', 'stop', 'seekTo', 'jumpForward', 'jumpBackward', 'getState', 'getDuration', 'getCurrentTime', 'setDisplayRect', 'setDisplayMethod', 'setListener', 'setStreamingProperty', 'getTotalTrackInfo', 'getCurrentStreamInfo', 'setSelectTrack', 'setSilentSubtitle', 'setSpeed', 'suspend', 'restore', 'restoreAsync', 'setTimeoutForBuffering', 'setBufferingParam', 'getAVPlay'].forEach(k => { avplay[k] = av(k); });
+    window.webapis = { avplay, network: { getIp: () => '192.168.1.50', isConnectedToGateway: () => true, getActiveConnectionType: () => 1, getMac: () => '', addNetworkStateChangeListener: () => 0 }, productinfo: { getRealModel: () => 'EMU65', getModel: () => 'EMU65', getFirmware: () => 'T-EMU', getDuid: () => 'EMU', getVersion: () => '1' }, appcommon: { setScreenSaver: nop, AppCommonScreenSaverState: { SCREEN_SAVER_OFF: 0, SCREEN_SAVER_ON: 1 } }, tvinfo: { getVersion: () => '1' } };
+};
+const TURKRU_ID = 9900001;
+// --from-2.4.30: два запуска в одном профиле Chromium. Пакет из настоящего тега, будущий CDN — из рабочей копии.
+async function stageTurkruUpdate(ctx, page) {
+    const old = file => execFileSync('git', ['show', 'v2.4.30:src/' + file], { cwd: ROOT, maxBuffer: 8 * 1024 * 1024 });
+    const local = js => js.match(/var LOCAL = \[([^\]]*)\]/)[1].match(/'[^']+'/g).map(s => s.slice(1, -1));
+    const oldUpdate = old('update.js'), before = local(oldUpdate.toString()), files = local(fs.readFileSync(path.join(ROOT, 'update.js'), 'utf8'));
+    if (files.filter(f => f !== 'bsturkru.js').join() !== before.join() || files.filter(f => f === 'bsturkru.js').length !== 1 || files.at(-1) !== 'loader.js') throw Error('изменился состав или порядок модулей 2.4.30');
+    const version = '9.9.99', prefix = 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@v' + version + '/src/';
+    const headers = { 'Access-Control-Allow-Origin': '*' }, heads = new Set();
+    await ctx.route(base + 'update.js', r => r.fulfill({ contentType: TYPES['.js'], body: oldUpdate }));
+    for (const f of before) await ctx.route(base + f, r => r.fulfill({ contentType: TYPES['.js'], body: old(f) }));
+    await ctx.route('https://raw.githubusercontent.com/sunic007/lampa-samsung/main/version.json*', r => r.fulfill({ headers, json: { version, files } }));
+    await ctx.route(prefix + '*', r => {
+        const f = r.request().url().slice(prefix.length);
+        if (!files.includes(f) && f !== 'bs.css') return r.abort();
+        if (r.request().method() === 'HEAD') heads.add(f);
+        return r.fulfill({ headers, contentType: TYPES[path.extname(f)], path: path.join(ROOT, f) });
+    });
+    await page.goto(base + 'index.html');
+    const staged = await page.evaluate(() => new Promise(resolve => BSUpdate.check(v => resolve(v))));
+    if (staged !== version || heads.size !== files.length + 1) throw Error('пакет 2.4.30 не проверил все модули и CSS');
+    return { prefix, files, version, heads: heads.size };
+}
+function turkruCard(path) {
+    const season = /\/season\/(\d+)/.exec(path);
+    if (season) { const n = +season[1], cnt = n === 1 ? 15 : 12; return { id: 100 + n, season_number: n, name: 'Сезон ' + n, episodes: Array.from({ length: cnt }, (x, i) => ({ id: n * 1000 + i, season_number: n, episode_number: i + 1, name: 'Серия ' + (i + 1), air_date: '2026-0' + n + '-01', runtime: 122, still_path: null })) }; }
+    if (/\/tv\/\d+\/[a-z_]+/.test(path)) return { id: TURKRU_ID, results: [], cast: [], crew: [], backdrops: [], posters: [], logos: [] };
+    return { id: TURKRU_ID, name: 'Проверочный турецкий сериал', original_name: 'Deneme Dizisi', original_language: 'tr', origin_country: ['TR'], first_air_date: '2026-01-10', last_air_date: '2026-12-03', status: 'Returning Series', in_production: true,
+        number_of_seasons: 2, number_of_episodes: 54, episode_run_time: [122], overview: 'Проверка своего источника.', genres: [{ id: 18, name: 'драма' }], vote_average: 7, vote_count: 10, poster_path: null, backdrop_path: null,
+        seasons: [{ id: 101, season_number: 1, episode_count: 15, name: 'Сезон 1', air_date: '2026-01-10' }, { id: 102, season_number: 2, episode_count: 39, name: 'Сезон 2', air_date: '2026-09-10' }],
+        last_episode_to_air: { season_number: 2, episode_number: 12, air_date: '2026-12-03', runtime: 122 }, next_episode_to_air: null, networks: [], production_companies: [], production_countries: [{ iso_3166_1: 'TR', name: 'Турция' }], created_by: [], languages: ['tr'],
+        external_ids: {}, content_ratings: { results: [] }, keywords: { results: [] }, alternative_titles: { results: [] }, videos: { results: [] }, credits: { cast: [], crew: [] }, recommendations: { results: [] }, similar: { results: [] } };
+}
+async function turkruSrc(width, opt) {
+    opt = opt || {};
+    const height = width === 1920 ? 1080 : 720, name = 'свой источник «Турецкие сериалы» ' + (opt.browser ? '(обычный браузер) ' : '') + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['turkru_' + (opt.browser ? 'browser_' : '') + width] = { steps: [] }, cors = { 'Access-Control-Allow-Origin': '*' }, hits = [];
+    const FIX = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'turkru-1610.html'), 'utf8');
+    try {
+        if (!opt.browser) await page.addInitScript(TURKRU_TV_STUB);
+        await page.addInitScript(({ tv, upgrade }) => { try {
+            const ls = { bs_gh_update: upgrade ? 'true' : 'false', bs_look_asked: '1', bs_beta: 'true', bs_home_style: 'stream', bs_src_z01: 'false', bs_src_online_mod: 'false', bs_src_showy: 'false', bs_src_lordfilm: 'false', bs_src_lampac_akter: 'false', bs_turkru_voice: '{"1610":"orig"}' };
+            if (tv) Object.assign(ls, { player: 'inner', player_iptv: 'inner', bs_player_default: '1', bs_player_auto: 'false', player_hls_method: 'hlsjs' });
+            for (const k in ls) localStorage.setItem(k, ls[k]);
+        } catch (e) {} }, { tv: !opt.browser, upgrade: opt.upgrade });
+        await bctx.route(/turkru-data\/map\.json/, r => { hits.push('map'); return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ v: 1, b: 'test', h: ['militorys.net', 'tuser.online', 'faversary.top'], m: { [TURKRU_ID]: 1610 } }) }); });
+        await bctx.route(new RegExp('/tv/' + TURKRU_ID + '(/|\\?|$)'), r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(turkruCard(new URL(r.request().url()).pathname)) }));
+        // первый адрес плеера молчит (opt.firstDead) — страница со второго; ссылку отдаёт тот, с кого пришла страница
+        await bctx.route(/^https:\/\/(militorys\.net|tuser\.online|faversary\.top)\//, r => {
+            const u = new URL(r.request().url());
+            hits.push(u.host + u.pathname + u.search);
+            if (opt.firstDead && u.host === 'militorys.net') return r.abort('connectionrefused');
+            if (u.pathname === '/tag/1610') return r.fulfill({ status: 200, contentType: 'text/html; charset=UTF-8', headers: cors, body: FIX.replaceAll('AlisaDirilis', 'Студия &amp; {tag}') });
+            if (u.pathname === '/player/responce.php') return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ src: 'https://s1.militorys.net/hls/stream/test_' + u.searchParams.get('video_id') + '/hls/index.m3u8', reserve: 'https://d1.kozamoza.org' }) });
+            return r.fulfill({ status: 404, headers: cors, body: '' });
+        });
+        const staged = opt.upgrade ? await stageTurkruUpdate(bctx, page) : null;
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!window.BSTurkRu && !!window.BSSources, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': главная не загрузилась за 90 с');
+        if (staged) {
+            const boot = await page.evaluate(({ prefix, globals }) => ({
+                version: window.BS_REMOTE_VERSION,
+                files: [...document.scripts].filter(s => s.src.startsWith(prefix)).map(s => s.src.slice(prefix.length)),
+                missing: globals.filter(k => !window[k])
+            }), { prefix: staged.prefix, globals: MODULES.concat(['BSDevice', 'BSTv', 'BSLook']) });
+            rep.steps.push({ upgrade: { version: boot.version, heads: staged.heads, scripts: boot.files.length, missing: boot.missing } });
+            if (boot.version !== staged.version || boot.files.join() !== staged.files.join() || boot.missing.length) return fail(name + ': после обновления с 2.4.30 загрузился неполный набор модулей');
+        }
+        await page.waitForTimeout(1500);
+        await page.evaluate(() => {
+            window.__tr = { play: [], noty: [] };
+            Lampa.Player.play = function (d) { window.__tr.play.push({ url: String(d && d.url || ''), rsv: String(d && d.url_reserve || ''), s: d && d.season, e: d && d.episode, title: d && d.title, tl: !!(d && d.timeline && d.timeline.hash) }); };   // проверяем вызов плеера
+            Lampa.Player.playlist = function () {};
+            const N = Lampa.Noty.show; Lampa.Noty.show = function (x) { window.__tr.noty.push(String(x)); return N.apply(this, arguments); };
+        });
+        const openCard = async () => {
+            await page.evaluate(id => Lampa.Activity.push({ url: '', component: 'full', id, method: 'tv', card: { id, source: 'tmdb' }, source: 'tmdb' }), TURKRU_ID);
+            return page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf-play'), null, { timeout: 20000 }).then(() => true, () => false);
+        };
+        if (!await openCard()) return fail(name + ': карточка проверочного сериала не открылась');
+        await page.waitForTimeout(2500);
+        const st = await page.evaluate(() => ({ btn: document.querySelectorAll('.activity--active .buttons--container .view--bs_turkru').length, order: BSSources.order(), allowed: BSTurkRu.allowed() }));
+        rep.steps.push({ card: st });
+        if (opt.browser) {
+            if (st.allowed || st.btn || st.order.indexOf('turkru') >= 0) fail(name + ': в обычном браузере источник есть (кнопок ' + st.btn + ', в порядке поиска: ' + st.order.join() + ') — видео там не включится');
+            if (hits.length) fail(name + ': в обычном браузере были запросы к карте или плееру');
+            return;
+        }
+        if (!st.allowed || st.btn !== 1) return fail(name + ': на ТВ у сериала из таблицы нет кнопки источника (кнопок ' + st.btn + ', устройство подходит: ' + st.allowed + ')');
+        if (st.order.indexOf('turkru') < 0) fail(name + ': источника нет в порядке поиска «Смотреть» (' + st.order.join() + ')');
+        const go = (s, e) => page.evaluate(([s, e]) => { window.__tr.play = []; window.__tr.noty = []; const a = Lampa.Activity.active(), m = a.card || a.movie; BSStream._seriesGo($(a.activity.render()), m, s, e, 'turkru'); }, [s, e]);
+        const wait = async (ms, done) => { const end = Date.now() + ms; let v = null; while (Date.now() < end) { v = await page.evaluate(() => ({ play: window.__tr.play, noty: window.__tr.noty, veil: !!document.querySelector('.bs-veil'), comp: Lampa.Activity.active().component })); if (done(v)) break; await page.waitForTimeout(200); } return v; };
+        // 1. серия есть: 2 сезон 12 серия = 27-я у плеера (15 серий первого сезона + 12)
+        const t0 = Date.now();
+        await go(2, 12);
+        let v = await wait(30000, x => x.play.length > 0);
+        rep.steps.push({ s2e12: v, ms: Date.now() - t0, hits: hits.slice() });
+        const p = v.play[0];
+        if (!p) fail(name + ': 2 сезон 12 серия не включилась (' + v.noty.slice(-3).join(' / ') + '; экран ' + v.comp + ')');
+        else {
+            if (!/test_300756\//.test(p.url)) fail(name + ': 2 сезон 12 серия — включилось не 27-е видео плеера (300756), а ' + p.url);
+            if (p.s !== 2 || p.e !== 12 || !p.tl) fail(name + ': плееру ушёл не счёт TMDB (сезон ' + p.s + ', серия ' + p.e + ', отметка просмотра: ' + p.tl + ')');
+            if (!/2 сезон, серия 12/.test(p.title || '')) fail(name + ': в названии не «2 сезон, серия 12» (' + p.title + ')');
+            if (p.rsv !== p.url.replace('s1.militorys.net', 'd1.kozamoza.org')) fail(name + ': нет запасного адреса потока (' + p.rsv + ')');
+        }
+        if (opt.firstDead && !hits.some(h => /^tuser\.online\/tag\/1610/.test(h))) fail(name + ': первый адрес плеера молчал, а второй не спросили (' + hits.filter(h => /tag/.test(h)).join(', ') + ')');
+        if (opt.firstDead && p && !hits.some(h => /^tuser\.online\/player\/responce\.php\?video_id=300756/.test(h))) fail(name + ': ссылку спросили не у ответившего адреса (' + hits.filter(h => /responce/.test(h)).join(', ') + ')');
+        await page.evaluate(() => { try { BSSources.veilOff(); } catch (e) {} });
+        await page.waitForTimeout(600);
+        // 2. экран списка серий: строки, шрифт, фокус, пульт, «Назад»
+        v = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active .bs-turkru');
+            if (!a) return null;
+            const rows = [...a.querySelectorAll('.bs-turkru__row')], f = a.querySelector('.bs-turkru__row.focus, .bs-turkru__voice.focus'), cs = rows[0] ? getComputedStyle(rows[0]) : null, r = f ? f.getBoundingClientRect() : null;
+            return { rows: rows.length, auto: a.querySelectorAll('.bs-turkru__ep').length, first: rows[0] ? rows[0].textContent : '', last: rows.length ? rows[rows.length - 1].textContent : '', note: rows.length ? rows[rows.length - 1].getAttribute('data-note') : '',
+                px: cs ? parseFloat(cs.fontSize) : 0, border: cs ? parseFloat(cs.borderTopWidth) : 0, focus: f ? f.textContent : '', inView: !!r && r.top >= 0 && r.bottom <= innerHeight, left: r ? Math.round(r.left) : 0, vw: innerWidth, title: (a.querySelector('.bs-turkru__title') || {}).textContent || '' };
+        });
+        rep.steps.push({ screen: v });
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'turkru-' + width + (opt.firstDead ? '-fallback' : '') + '.png') });
+        if (!v) fail(name + ': после запуска серии экран списка серий не открыт');
+        else {
+            if (v.rows !== 27 || v.auto !== 27) fail(name + ': в списке ' + v.rows + ' строк (включаемых ' + v.auto + '), ждали 27');
+            if (v.first !== '1 сезон, серия 1' || v.last !== '2 сезон, серия 12') fail(name + ': строки не в счёте TMDB («' + v.first + '» … «' + v.last + '»)');
+            if (!/Онлайн озвучка/.test(v.note || '')) fail(name + ': у новой серии не подписана озвучка (' + v.note + ')');
+            if (v.px < minPx) fail(name + ': текст строки ' + v.px + ' px (нужно ≥ ' + minPx + ')');
+            if (v.border < 4) fail(name + ': рамка фокуса ' + v.border + ' px (нужно ≥ 4)');
+            if (v.focus !== '2 сезон, серия 12' || !v.inView) fail(name + ': фокус не на включённой серии или она не видна («' + v.focus + '», видна: ' + v.inView + ')');
+            if (v.left < v.vw * 0.045) fail(name + ': строка у самого края экрана (' + v.left + ' px) — вне безопасной зоны');
+            await page.keyboard.press('ArrowUp'); await page.waitForTimeout(350);
+            const f2 = await page.evaluate(() => (document.querySelector('.activity--active .bs-turkru__row.focus') || {}).textContent || '');
+            if (f2 !== '2 сезон, серия 11') fail(name + ': «вверх» с 12-й серии — фокус на «' + f2 + '», ждали «2 сезон, серия 11»');
+            // ОК на серии руками (без заставки): 2 сезон 11 = 26-я, студийная озвучка AlisaDirilis (300463)
+            await page.evaluate(() => { window.__tr.play = []; });
+            await page.keyboard.press('Enter');
+            const m = await wait(8000, x => x.play.length > 0);
+            if (!m.play[0] || !/test_300463\//.test(m.play[0].url) || m.play[0].s !== 2 || m.play[0].e !== 11) fail(name + ': ОК на «2 сезон, серия 11» — включилось ' + JSON.stringify(m.play[0] || null) + ', ждали студийную озвучку 300463');
+            await page.evaluate(() => $('.activity--active .bs-turkru__voice').trigger('hover:enter'));
+            const names = await page.locator('.selectbox-item__title').allTextContents();
+            if (!names.includes('Студия &amp; {tag}')) fail(name + ': название студии изменилось при вставке в меню');
+            if (!names.includes('Оригинал')) {
+                fail(name + ': оригинал отсутствует в меню ручного выбора');
+                await page.keyboard.press('Escape');
+            } else {
+                await page.evaluate(() => {
+                    $('.selectbox-item__title').filter(function () { return this.textContent === 'Оригинал'; }).parent().trigger('hover:enter');
+                    window.__tr.play = [];
+                    $('.activity--active .bs-turkru__row').last().trigger('hover:enter');
+                });
+                const orig = await wait(8000, x => x.play.length > 0);
+                if (!/test_300755\//.test(orig.play[0]?.url || '')) fail(name + ': вручную выбрали оригинал, включилась другая озвучка');
+            }
+            await page.waitForTimeout(350);
+            await page.keyboard.press('Escape'); await page.waitForTimeout(1200);
+            const back = await page.evaluate(() => Lampa.Activity.active().component);
+            if (back !== 'full') fail(name + ': «Назад» со списка серий — экран ' + back + ', ждали карточку');
+        }
+        // 3. серии у плеера нет (2 сезон 13): не включаем ни её, ни чужую
+        const onCard = await page.evaluate(() => Lampa.Activity.active().component === 'full');
+        if (!onCard && !await openCard()) return fail(name + ': карточка не открылась для проверки «серии нет»');
+        await page.waitForTimeout(1500);
+        await go(2, 13);
+        v = await wait(25000, x => x.play.length > 0 || (!x.veil && x.noty.some(n => /Выберите серию|нет|не найден|источник/i.test(n))));
+        rep.steps.push({ s2e13: v });
+        if (v.play.length) fail(name + ': просили 2 сезон 13 серию (её у плеера нет), а плеер запустился: ' + JSON.stringify(v.play[0]));
+        else if (v.veil) fail(name + ': серии нет, а заставка «Подбираю…» так и висит');
+        await page.evaluate(() => { try { BSSources.veilOff(); } catch (e) {} });
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--turkru-only')) {
+    try { await turkruSrc(1280); await turkruSrc(1920, { firstDead: true, upgrade: process.argv.includes('--from-2.4.30') }); await turkruSrc(1280, { browser: true }); } catch (e) { fail('свой источник «Турецкие сериалы»: проверка упала: ' + e.message); }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
@@ -3916,7 +4181,12 @@ async function chronoCheck(style, width) {
                 .filter(e => e.offsetParent).map(e => parseFloat(getComputedStyle(e).fontSize))),
             minName: Math.min.apply(null, [...a.querySelectorAll('.bs-chr__name')].map(e => parseFloat(getComputedStyle(e).fontSize))),
             head: getComputedStyle(document.querySelector('.head')).display };
-        const head = R(a.querySelector('.bs-chr__head')), leg = R(a.querySelector('.bs-chr__legend'));
+        const head = R(a.querySelector('.bs-chr__head')), leg = R(a.querySelector('.bs-chr__legend')), map = R(a.querySelector('.bs-chr__map'));
+        o.fullColumns = nodes.filter(e => !e.classList.contains('bs-chr__node--br') && R(e).left >= map.left && R(e).right <= map.right).length;
+        o.legendTop = leg.top;
+        o.bottomMargin = innerHeight - leg.bottom;
+        const info = a.querySelector('.bs-chr__info');
+        o.fullTitleFits = info.scrollHeight <= info.clientHeight + 1 && info.scrollWidth <= info.clientWidth + 1;
         nodes.forEach((e, i) => {
             const r = R(e);
             if (r.top < 0 || r.bottom > innerHeight) o.outV.push(e.getAttribute('data-id'));
@@ -3979,8 +4249,8 @@ async function chronoCheck(style, width) {
         if (g.headHit || g.legHit) fail(name + ': узлы под шапкой (' + g.headHit + ') или легендой (' + g.legHit + ')');
         if (!o.vis) fail(name + ': «Вы здесь» не виден целиком');
         const k = height / 1080;
-        if (g.minText < 19.5 * k) fail(name + ': мелкий текст ' + g.minText.toFixed(1) + ' px (нужно ≥ ' + (20 * k).toFixed(1) + ')');
-        if (g.minName < 23.5 * k) fail(name + ': названия фильмов ' + g.minName.toFixed(1) + ' px (нужно ≥ ' + (24 * k).toFixed(1) + ')');
+        if (g.minText < 28.5 * k || g.minName < 28.5 * k) fail(name + ': мелкий текст на схеме ' + g.minText.toFixed(1) + ' / ' + g.minName.toFixed(1) + ' px');
+        if (style !== 'stream' && (g.fullColumns !== 5 || g.bottomMargin < height * .05 - 1 || !g.fullTitleFits)) fail(name + ': не поместились пять фильмов, полное название или легенда: ' + JSON.stringify(g));
         if (style === 'stream' && g.head !== 'none') fail(name + ': в «Стриме» на экране «Хронологии» видна шапка Lampa');
         // вид «Стрима» — только в «Стриме»; «Как в Лампе» — прежний (без класса bs-chr--s)
         const sty = async where => {
@@ -4292,7 +4562,7 @@ async function turkCheck(style, width) {
         rep.geo = geo;
         if (geo.panelBottom > geo.listTop + 2) fail(name + ': сведения афиши наезжают на ряды (' + geo.panelBottom + ' > ' + geo.listTop + ')');
         if (geo.panelTop < 0) fail(name + ': афиша уходит за верх экрана (' + geo.panelTop + ')');
-        if (geo.minText < (height === 1080 ? 19 : 12.5)) fail(name + ': мелкий текст ' + geo.minText + ' px — с дивана не прочесть');
+        if (geo.minText < (height === 1080 ? 28 : 19)) fail(name + ': мелкий текст ' + geo.minText + ' px — с дивана не прочесть');
         if (!geo.cardVis) fail(name + ': первый ряд под афишей не виден');
         // вид «Стрима» — только в «Стриме»; «Как в Lampa» — прежний вид (без класса bs-tk--s)
         const sty = async (where, head) => {
@@ -4378,6 +4648,17 @@ async function turkCheck(style, width) {
         if (gg.cols < 4) fail(name + ': в сетке мало столбцов (' + gg.cols + ')');
         if (gg.overlapBar || !gg.gridUnderBar) fail(name + ': фильтры наезжают на заголовок или сетку (' + JSON.stringify(gg) + ')');
         if (!gg.pics) fail(name + ': в сетке не загрузились постеры');
+        if (style === 'stream') {
+            const edge = await page.evaluate(() => {
+                const tile = document.querySelector('.activity--active .bs-tk__pcard.focus .bs-tk__pth');
+                if (!tile) return null;
+                const r = tile.getBoundingClientRect(), ring = getComputedStyle(tile, '::after'), scale = r.width / tile.offsetWidth;
+                return { left: r.left + parseFloat(ring.left) * scale, width: parseFloat(ring.borderLeftWidth) * scale };
+            });
+            rep.gridGeo.focusRing = edge;
+            if (!edge || edge.left < width * .05 || edge.width < 4) fail(name + ': кромка первого постера вне безопасного поля или тоньше 4 px (' + JSON.stringify(edge) + ')');
+            await shot('first-poster');
+        }
         await sty('сетка', ['.bs-tk__ghead']);
         for (let i = 0; i < 3; i++) o = await key('ArrowDown', 400);
         if (!o.vis) fail(name + ': вниз по сетке — фокус не виден (' + o.text + ')');
@@ -4549,7 +4830,7 @@ async function streamSearchTabs(width) {
         if (!g) return fail(name + ', ' + label + ': нет фокуса или области результатов');
         if (g.tile && (g.top < g.vt - 0.5 || g.bottom > g.vb + 0.5 || g.left < g.vl - 0.5 || g.right > g.vr + 0.5)) fail(name + ', ' + label + ': плитка в фокусе (с рамкой) не целиком в области результатов (' + [g.top, g.bottom, g.vt, g.vb].map(Math.round).join(', ') + ')');
         if (g.top < 0 || g.bottom > height) fail(name + ', ' + label + ': фокус за краем экрана');
-        if (!g.fill && g.ring < (width === 1920 ? 4 : 2.6)) fail(name + ', ' + label + ': рамка фокуса ' + g.ring + ' px (нужно ≥ 4 при 1920)');
+        if (!g.fill && g.ring < 4) fail(name + ', ' + label + ': рамка фокуса ' + g.ring + ' px (нужно ≥ 4)');
         // безопасная зона ТВ (правило 25): рамка фокуса не ближе 5% к правому и нижнему краю экрана
         if (g.right > width * 0.95 + 0.5) fail(name + ', ' + label + ': рамка фокуса у правого края — ' + Math.round(width - g.right) + ' px (нужно ≥ ' + Math.round(width * 0.05) + ')');
         if (g.tile && g.bottom > height * 0.95 + 0.5) fail(name + ', ' + label + ': рамка фокуса у нижнего края — ' + Math.round(height - g.bottom) + ' px (нужно ≥ ' + Math.round(height * 0.05) + ')');
@@ -4714,7 +4995,7 @@ async function streamSearchTabs(width) {
         if (cnt('Турецкие') < 1) fail(name + ': «Турецкие» в списке — 0');
         if (dd.focus !== 'Везде · ' + nAll) fail(name + ': в списке фокус не на выбранном («' + dd.focus + '»)');
         if (dd.fsMin < minPx) fail(name + ': пункты списка мелко — ' + dd.fsMin + ' px (нужно ≥ ' + Math.round(minPx + 0.5) + ')');
-        if (dd.ring < (width === 1920 ? 4 : 2.6) && !dd.fill) fail(name + ': у пункта списка в фокусе нет заметной рамки/заливки (рамка ' + dd.ring + ' px)');
+        if (dd.ring < 4 && !dd.fill) fail(name + ': у пункта списка в фокусе нет заметной рамки/заливки (рамка ' + dd.ring + ' px)');
         if (dd.bottom > height + 0.5 || dd.right > width + 0.5) fail(name + ': список вылезает за экран (' + Math.round(dd.bottom) + ', ' + Math.round(dd.right) + ')');
         // Назад — закрыть список, фокус на кнопке
         o = await key('Backspace', 600);
@@ -4948,6 +5229,58 @@ async function streamButtons(width) {
     } finally { await page.context().close(); }
 }
 
+async function classicMenuFocus(width) {
+    const page = await newPage(width, width * 9 / 16);
+    try {
+        await page.addInitScript(() => localStorage.setItem('bs_home_style', 'lampa'));
+        await page.goto(base + 'index.html', { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.activity--active .card', { timeout: 90000 });
+        await page.evaluate(() => Lampa.Activity.push({url:'', component:'full', id:27205, method:'movie',
+            card:{id:27205, title:'Начало', source:'tmdb'}, source:'tmdb'}));
+        const more = page.locator('.activity--active .button--options');
+        await more.waitFor();
+        await page.waitForTimeout(1500);
+        await more.evaluate(e => { Lampa.Controller.toggle('full_start'); Lampa.Controller.collectionFocus(e, e.parentNode); });
+        await page.keyboard.press('Enter');
+        const focused = page.locator('.selectbox-item.focus');
+        let prev = '';
+        const steps = report['classicMenu_' + width] = [];
+        for (const key of ['open', 'ArrowDown']) {
+            if (key !== 'open') {
+                await page.keyboard.press(key);
+                await page.waitForFunction(prev => document.querySelector('.selectbox-item.focus')?.textContent.trim() !== prev, prev);
+            }
+            await focused.waitFor();
+            const state = await focused.evaluate(e => {
+                const s = getComputedStyle(e), panel = getComputedStyle(e.closest('.selectbox__content'));
+                const luminance = rgb => rgb.match(/\d+/g).slice(0, 3).map(n => {
+                    const v = n / 255;
+                    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+                const ratio = bg => {
+                    const a = luminance(s.outlineColor), b = luminance(bg);
+                    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+                };
+                return { text: e.textContent.trim(), width: parseFloat(s.outlineWidth), offset: parseFloat(s.outlineOffset),
+                    style: s.outlineStyle, contrast: Math.min(ratio(panel.backgroundColor), ratio(s.backgroundColor)) };
+            });
+            steps.push(state);
+            if (state.text === prev || state.width < 4 || state.offset > -state.width || state.style !== 'solid' || state.contrast < 3)
+                fail('Классическое меню ' + width + ', ' + key + ': ' + JSON.stringify(state));
+            prev = state.text;
+            if (SHOTS) await page.screenshot({path:path.join(SHOTS, 'classic-menu-' + key + '-' + width + '.png')});
+            await page.waitForTimeout(250);
+        }
+        await page.keyboard.press('Escape');
+        await focused.waitFor({state:'hidden'});
+        await page.locator('.activity--active .button--options.focus').waitFor();
+    } finally { await page.context().close(); }
+}
+if (process.argv.includes('--classic-menu-only')) {
+    for (const w of [1920,1280]) { try { await classicMenuFocus(w); } catch(e) { fail(String(e)); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report)); process.exit(report.ok ? 0 : 1);
+}
+
 // Меню выбора Lampa (Lampa.Select) в «Стриме» — в новом виде; в «Настройках» — вид Lampa (владелец 2026-12-02: старое оформление
 // допустимо только в настройках). Открываем «⋯» на карточке: тёмная скруглённая панель, строка в фокусе — белая плашка и чёрный
 // текст (контраст >= 4.5), пульт: вниз двигает фокус, ОК выбирает (и чекбокс переключается), Назад закрывает и возвращает
@@ -4962,9 +5295,9 @@ async function streamMenu(width) {
     const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 600); };
     const look = () => page.evaluate(() => {
         const c = document.querySelector('.selectbox__content'), f = document.querySelector('.selectbox .selectbox-item.focus'), cs = c && getComputedStyle(c), fs = f && getComputedStyle(f);
-        const t = f && f.querySelector('.selectbox-item__title');
+        const t = f && f.querySelector('.selectbox-item__title'), fill = f && getComputedStyle(f, '::before');
         return { open: document.body.classList.contains('selectbox--open'), bg: cs ? cs.backgroundColor : '', radius: cs ? cs.borderTopLeftRadius : '', radiusB: cs ? cs.borderTopRightRadius : '',
-            fbg: fs ? fs.backgroundColor : '', fcolor: fs ? fs.color : '', ftitle: f && t ? t.textContent.trim() : '', fsize: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
+            fbg: fill && fill.content !== 'none' && +fill.opacity > .99 ? fill.backgroundColor : fs ? fs.backgroundColor : '', fcolor: fs ? fs.color : '', ftitle: f && t ? t.textContent.trim() : '', fsize: t ? parseFloat(getComputedStyle(t).fontSize) : 0,
             items: document.querySelectorAll('.selectbox .selectbox-item').length, foc: (document.querySelector('.selector.focus') || {}).className || '', ctrl: (Lampa.Controller.enabled() || {}).name };
     });
     const lum = c => { const m = String(c).match(/[\d.]+/g).map(Number); return luminance([m[0], m[1], m[2]]); };
@@ -4989,7 +5322,7 @@ async function streamMenu(width) {
         await shot('options');
         const isNew = x => x.radius !== '0px' && !rgbOk(x.bg, [38, 40, 41]);
         if (!isNew(o)) fail(name + ': меню «⋯» в старом виде Lampa (фон ' + o.bg + ', угол ' + o.radius + ')');
-        if (!rgbOk(o.fbg, [255, 255, 255]) || !rgbOk(o.fcolor, [0, 0, 0])) fail(name + ': строка меню в фокусе — не белая плашка с чёрным текстом (' + o.fbg + ' / ' + o.fcolor + ')');
+        if (!rgbOk(o.fbg, [243, 245, 250]) || !rgbOk(o.fcolor, [11, 19, 38])) fail(name + ': строка меню в фокусе — не светлая плашка с тёмным текстом (' + o.fbg + ' / ' + o.fcolor + ')');
         if (o.fsize < 16 * width / 1280) fail(name + ': строки меню мелкие для 3 м (' + o.fsize + ' px)');
         const first = o.ftitle;
         await key('ArrowDown', 500);
@@ -5101,10 +5434,12 @@ async function streamTopnav(width) {
             const f = document.querySelector('#bs-tn .bs-tn__i.focus');
             if (!f) return null;
             const b = getComputedStyle(f, '::before'), m = new DOMMatrix(getComputedStyle(f).transform);
-            return { bg: b.backgroundColor, op: +b.opacity, scale: +m.a.toFixed(2), color: getComputedStyle(f).color };
+            return { bg: b.backgroundColor, op: +b.opacity, scale: +m.a.toFixed(2), color: getComputedStyle(f).color,
+                top: f.getBoundingClientRect().top, edge: parseFloat(b.borderTopWidth) * m.a };
         });
         await shot('menu');
         if (!pill || pill.op < 0.99 || pill.scale < 1.05 || !/243, 245, 250/.test(pill.bg)) fail(name + ': пункт в фокусе — не белая «таблетка» (' + JSON.stringify(pill) + ')');
+        if (pill && (pill.top < height * .05 || pill.edge < 4)) fail(name + ': кромка фокуса у края экрана или тоньше 4 px (' + JSON.stringify(pill) + ')');
         o = await key('ArrowRight', 400);
         if (o.focus !== 'movie') fail(name + ': вправо в меню — не «Фильмы» (' + o.focus + ')');
         o = await key('ArrowLeft', 400);
@@ -5173,7 +5508,8 @@ async function streamTopnav(width) {
                     if (me.img && me.img.w < 50) fail(name + ': пустое «Моё»: картинка нулевой ширины');
                 }
                 const dn = await key('ArrowDown', 700);
-                if (dn.hide || !dn.shown) fail(name + ': пустое «Моё»: на «Обновить» меню уехало');
+                if (dn.hide || !dn.shown) fail(name + ': пустое «Моё»: на «Выбрать фильм» меню уехало');
+                await (await import('./mine-empty.mjs')).checkMineAction(page, shot);
                 await key('ArrowUp', 700);
             }
         }
@@ -5554,6 +5890,38 @@ if (process.argv.includes('--tab-swap-only')) {
 if (process.argv.includes('--search-tabs-only')) { for (const w of [1280, 1920]) { try { await streamSearchTabs(w); } catch (e) { fail('«Стрим»: поиск с вкладками ' + w + ': проверка упала: ' + e.message); } } await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1); }
 // --search-back-only — только «поиск → фильм → Назад» и пульт на заглушке ядра
 if (process.argv.includes('--search-back-only')) { for (const w of [1280, 1920]) { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } } await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1); }
+// --home-images-only — настоящие размеры, запросы при навигации и возврат из фона.
+if (process.argv.includes('--home-images-only')) {
+    const { checkHomeImages, checkStalledImages, checkScrollPosters } = await import('./home-images.mjs');
+    const stalled = await newPage();
+    try { await checkStalledImages(stalled); } catch (e) { fail('Зависшие картинки: ' + e.message); }
+    finally { await stalled.context().close(); }
+    const mobile = await newPage(390, 844);
+    try { await checkScrollPosters(mobile, base); } catch (e) { fail('Прокрутка без пульта: ' + e.message); }
+    finally { await mobile.context().close(); }
+    for (const width of [1920, 1280]) for (const weak of [false, true]) {
+        const page = await newPage(width, width * 9 / 16);
+        const name = 'homeImages_' + width + (weak ? '_lite' : '');
+        try {
+            await page.addInitScript(lite => {
+                localStorage.setItem('bs_home_style', 'stream');
+                localStorage.setItem('bs_smooth', String(lite));
+            }, weak);
+            await page.goto(base + 'index.html');
+            await page.waitForSelector('.activity--active .bs-sh__btn--main.focus', { timeout: 90000 });
+            await page.waitForTimeout(1500);
+            report[name] = await checkHomeImages(page, async () => {
+                if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') });
+            });
+        } catch (e) { fail(name + ': ' + e.message); }
+        finally { await page.context().close(); }
+    }
+    await browser.close(); server.close();
+    report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1));
+    process.exit(report.ok ? 0 : 1);
+}
+
 // --topnav-only — только меню сверху «Стрима» (задача 19)
 if (process.argv.includes('--topnav-only')) {
     for (const w of [1920, 1280]) { try { await streamTopnav(w); } catch (e) { fail('«Стрим» меню сверху ' + w + ': проверка упала: ' + e.message); } }
@@ -5576,6 +5944,17 @@ if (process.argv.includes('--rail-only')) {
 }
 
 // --budget-only — только бюджет «Стрима» для слабого ТВ
+if (process.argv.includes('--home-window-only')) {
+    for (const width of [1920,1280]) {
+        const page = await newPage(width,width * 9 / 16);
+        try {
+            report['homeWindow_' + width] = await (await import('./home-window.mjs')).checkWindow(page, base, SHOTS, width);
+        } catch (e) { fail('Окно рядов ' + width + ': ' + e.message); }
+        finally { await page.context().close(); }
+    }
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    console.log(JSON.stringify(report)); process.exit(report.ok ? 0 : 1);
+}
 if (process.argv.includes('--budget-only')) {
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();
@@ -5641,6 +6020,7 @@ async function streamScreens(width) {
         const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
         await page.waitForTimeout(5000);
+        out.sourceHints = await (await import('./source-hints.mjs')).checkSourceHints(page, shot);
         for (const [shotName, obj, ms, needTitle, plugin, empty] of SCREENS) {
             if (shotName === '71-bookmarks-data') await page.evaluate(m => { ['book', 'like', 'wath', 'history'].forEach(t => { try { Lampa.Favorite.add(t, m); } catch (e) {} }); }, movie);
             if (plugin && !(await page.evaluate(c => { try { return !!Lampa.Component.get(c); } catch (e) { return false; } }, plugin))) {
@@ -5708,6 +6088,31 @@ if (process.argv.includes('--screens-only')) {
     console.log(JSON.stringify({ ok: report.ok, problems: report.problems, warnings: report.warnings, ourErrors: report.ourErrors }, null, 1));
     process.exit(report.ok ? 0 : 1);
 }
+async function streamRings(width) {
+    const {checkStreamRings} = await import('./home-ring.mjs');
+    const ctx = await browser.newContext({viewport:{width, height:width * 9 / 16}, locale:'ru-RU'});
+    const json = fn => route => route.fulfill({json:fn(route.request().url()), headers:{'Access-Control-Allow-Origin':'*'}});
+    try {
+        await ctx.route(/\/(discover\/(tv|movie)|movie\/(popular|now_playing))\?/, json(tsFake));
+        await ctx.route(/\/discover\/tv\?[^#]*with_original_language=tr/, json(tkFake));
+        await ctx.route(/\/search\/(movie|tv|person|anime)\?/, json(sstFake));
+        const poster = tkPng(40, 60, [145,160,175]);
+        await ctx.route(/\/t\/p\/\w+\/(sw|tk|sst)[pb][\wx]+\.jpg/, r => r.fulfill({contentType:'image/png', body:poster}));
+        const results = report['streamRings_' + width] = {};
+        await checkStreamRings(await ctx.newPage(), base, results, decodePng, luminance);
+        for (const [screen, r] of Object.entries(results)) {
+            if (!(r.width >= 4 && r.contrast >= 3 && r.opacity === 1) || r.blocked.length) fail(width + ' ' + screen + ': ' + JSON.stringify(r));
+        }
+    } catch (e) { fail(width + ': ' + e.message); }
+    finally { await ctx.close(); }
+}
+
+if (process.argv.includes('--stream-ring-only')) {
+    for (const width of [1280, 1920]) await streamRings(width);
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    console.log(JSON.stringify(report)); process.exit(report.ok ? 0 : 1);
+}
+
 // --stream-only — только «Стрим» (быстрая проверка вида)
 /* Экран «Как показывать Lampa?» (bslook.js) не теряет пульт (2.4.21; на 2.4.20 у тех, у кого «Стрим» уже включён, главная
  * через ~100 мс забирала пульт, и экран нельзя было закрыть). 1280×720, настоящие клавиши. Случаи:
@@ -5936,6 +6341,7 @@ try {
     for (const st of ['kinozal', 'podborki', 'vitrina']) for (const [vw, vh] of [[1920, 1080], [1280, 720]]) SECTIONS.push(['homeStyle', 38, async () => {
         try { await homeStyle(st, vw, vh); } catch (e) { fail('стиль главной «' + st + '» ' + vw + '×' + vh + ': проверка упала: ' + e.message); }
     }]);
+    for (const w of [1280, 1920]) SECTIONS.push(['streamRings', 57, () => streamRings(w)]);
     for (const w of [1280, 1920]) SECTIONS.push(['streamStyle', 54, async () => { try { await streamStyle(w); } catch (e) { fail('стиль «Стрим» ' + w + ': проверка упала: ' + e.message); } }]);
     for (const w of [1280, 1920]) SECTIONS.push(['streamQa', 191, async () => { try { await streamQa(w); } catch (e) { fail('«Стрим» (проверка тестировщика) ' + w + ': проверка упала: ' + e.message); } }]);
     for (const w of [1280, 1920]) SECTIONS.push(['streamSearchBack', 61, async () => { try { await streamSearchBack(w); } catch (e) { fail('«Стрим»: поиск → фильм → Назад ' + w + ': проверка упала: ' + e.message); } }]);

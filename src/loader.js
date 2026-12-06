@@ -1075,7 +1075,7 @@ var BS_SETTINGS_LAYOUT = [
         '#Бот', 'bs_tg_on', 'bs_tg_shots', 'bs_search_qr', 'bs_tg_check',
         '#Люди и доступ', 'bs_tg_approve', 'bs_tg_guest_play', 'bs_tg_invite_reset']],
     ['bs_online', ['#Источники', 'bs_auto_source', 'bs_race', 'bs_torrents', 'bs_srv_title', 'bs_srv_now', 'bs_srv_auto', 'bs_srv_pick',
-        '#Источники на выбор', 'bs_src_main', 'bs_src_z01', 'bs_src_online_mod', 'bs_src_vod_llpp', 'bs_src_lordfilm', 'bs_src_showy', 'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu']]
+        '#Источники на выбор', 'bs_src_main', 'bs_src_z01', 'bs_src_online_mod', 'bs_src_vod_llpp', 'bs_src_turkru', 'bs_src_lordfilm', 'bs_src_showy', 'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu', 'bs_src_lampac_g26', 'bs_src_lampac_3set', 'bs_src_lampac_ip']]
 ];
 // заголовки старой общей вкладки; подсказка про цветные кнопки (на Smart Remote их нет); «Быстрый старт» (техническое,
 // всегда вкл.); журнал запросов (отладка — есть журнал на компьютере); «Название источника» (выкл., просили скрыть)
@@ -1489,6 +1489,7 @@ var bsReadyTimer = setInterval(function () {
         ['BS style', function () { BSStyle.start(); }],                   // «Стиль главной» (по умолчанию — как в Lampa)
         ['BS chrono', function () { BSChrono.start(); }],                 // «Хронология» на карточке фильма
         ['BS turk', function () { BSTurk.start(); }],                     // «Турецкие сериалы» — свой экран раздела
+        ['BS turkru', function () { BSTurkRu.start(); }],                 // свой источник: турецкие сериалы в русской озвучке (ТВ Samsung и Android)
         ['BS watch', function () { BSWatch.start(); }],
         ['BS hub', function () { BSHub.start(); }],
         ['BS telegram', function () { BSTelegram.start(); }],

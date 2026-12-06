@@ -6,13 +6,14 @@
  * Ветка epg — программа передач «Телеканалов»: index.json в кеше на час, c/<канал>.json — насквозь, без диска
  * (в ветке ~4000 файлов, ~48 МБ — это вся квота хостинга; ревью 2026-12-01, H2).
  * Ветка chrono-data — индекс франшиз «Хронологии»: index.json (~80 КБ) в кеше на час, f<N>.json — насквозь, без диска.
+ * Ветка turkru-data — map.json для ТВ в кеше на час, cache.json для сборщика — насквозь, без диска.
  * или GitHub (ветку main — в кеше на 10 минут). Только наши два репозитория, только version.json, src/ и docs/sunic.js.
  */
 ini_set('display_errors', '0');      // ошибки PHP — в журнал хостинга, не посетителю (пути сервера)
 const REPOS = ['lampa-samsung' => 1, 'lampa-android' => 1];
 const LIFE_MAIN = 600;              // @main меняется — 10 минут; @vX.Y.Z не меняется никогда
 const LIFE_EPG = 3600;              // @epg — раз в день, час в кеше хватает
-const LIFE_CHRONO = 3600;           // @chrono-data — час: части f<N>.json идут насквозь, индекс не должен отставать от них надолго
+const LIFE_DATA = 3600;             // индекс chrono-data и таблица turkru-data — час
 const MAX = 3 * 1024 * 1024;
 const FAIL_LIFE = 600;              // неудачный адрес не спрашиваем снова 10 минут
 const FAIL_MAX = 300;               // ...и помним не больше 300 таких адресов (один маленький файл)
@@ -24,10 +25,18 @@ if (!is_string($repo) || !is_string($ref) || !is_string($path)) { http_response_
 if ($ref === 'main' && $path !== 'version.json' && $path !== 'docs/sunic.js') { http_response_code(404); exit; }
 $epg = $ref === 'epg';
 $chrono = $ref === 'chrono-data';
-if (!isset(REPOS[$repo]) || !preg_match('/^(v\d+\.\d+\.\d+|main|epg|chrono-data)$/', $ref)
-    || ($chrono && ($repo !== 'lampa-samsung' || !preg_match('#^(index|f\d{1,2})\.json$#', $path)))
-    || ($chrono ? false : ($epg ? $repo !== 'lampa-samsung' || !preg_match('#^(index\.json|c/[A-Za-z0-9_-]{1,70}\.json)$#', $path)
-        : !preg_match('#^(version\.json|docs/sunic\.js|src/[A-Za-z0-9_./-]{1,200})$#', $path))) || strpos($path, '..') !== false) {
+$turkru = $ref === 'turkru-data';
+if ($turkru) {
+    $allowed = $repo === 'lampa-samsung' && in_array($path, ['map.json', 'cache.json'], true);
+} elseif ($chrono) {
+    $allowed = $repo === 'lampa-samsung' && preg_match('#^(index|f\d{1,2})\.json$#', $path);
+} elseif ($epg) {
+    $allowed = $repo === 'lampa-samsung' && preg_match('#^(index\.json|c/[A-Za-z0-9_-]{1,70}\.json)$#', $path);
+} else {
+    $allowed = preg_match('#^(version\.json|docs/sunic\.js|src/[A-Za-z0-9_./-]{1,200})$#', $path);
+}
+if (!isset(REPOS[$repo]) || !preg_match('/^(v\d+\.\d+\.\d+|main|epg|chrono-data|turkru-data)$/', $ref)
+    || !$allowed || strpos($path, '..') !== false) {
     http_response_code(404); exit;
 }
 $types = ['js' => 'application/javascript', 'json' => 'application/json', 'css' => 'text/css', 'html' => 'text/html',
@@ -38,7 +47,7 @@ $type = $types[$ext] ?? 'application/octet-stream';
 function send($body, $type, $ref) {
     header('Content-Type: ' . $type . (strpos($type, 'image/') === 0 || strpos($type, 'font/') === 0 ? '' : '; charset=utf-8'));
     // CORS ставит .htaccess для всего сайта; второй Access-Control-Allow-Origin браузер отвергает (curl 2026-12-01: было два)
-    header($ref === 'main' || $ref === 'epg' || $ref === 'chrono-data' ? 'Cache-Control: no-cache' : 'Cache-Control: public, max-age=31536000, immutable');
+    header($ref[0] === 'v' ? 'Cache-Control: public, max-age=31536000, immutable' : 'Cache-Control: no-cache');
     header('Content-Length: ' . strlen($body));
     echo $body;
     exit;
@@ -54,9 +63,9 @@ if ($repo === 'lampa-samsung' && $ref !== 'main' && strpos($path, 'src/') === 0)
 // 2. с jsDelivr или GitHub. На диск — только @main (два файла, 10 минут) и @epg/index.json (час): выпуски @vX.Y.Z и
 //    программы каналов @epg/c/* не кешируем, иначе перебором тегов и файлов можно забить диск хостинга
 function fetch_from($repo, $ref, $path) {
-    // ветки (@main, @epg) — сначала GitHub: jsDelivr держит их в кеше днями (зеркало отдавало sunic.js 2.3.13)
+    // Ветки — сначала GitHub: jsDelivr держит их в кеше днями (зеркало отдавало sunic.js 2.3.13)
     $from = ["https://cdn.jsdelivr.net/gh/sunic007/$repo@$ref/$path", "https://raw.githubusercontent.com/sunic007/$repo/$ref/$path"];
-    if ($ref === 'main' || $ref === 'epg' || $ref === 'chrono-data') $from = array_reverse($from);
+    if ($ref[0] !== 'v') $from = array_reverse($from);
     foreach ($from as $u) {
         $h = curl_init($u);
         // 2 × 12 с — укладываемся в 30 с PHP вместе с остальным
@@ -117,8 +126,8 @@ function branch_file($repo, $ref, $path, $life) {
     return is_file($cache) ? file_get_contents($cache) : null;
 }
 
-if ($chrono) {
-    $b = $path === 'index.json' ? branch_file($repo, $ref, $path, LIFE_CHRONO) : fetch_once($repo, $ref, $path);
+if ($chrono || $turkru) {
+    $b = ($path === 'index.json' || $path === 'map.json') ? branch_file($repo, $ref, $path, LIFE_DATA) : fetch_once($repo, $ref, $path);
     if ($b === null) { http_response_code(404); exit; }
     send($b, $type, $ref);
 }

@@ -405,7 +405,7 @@ var BSLook = (function () {
     }
 
     /* Размеры — в vw (1vw = 19,2 px на 1920 и 12,8 px на 1280): текст не меньше 1.5vw = 28 / 19 px. Без flex gap, inset
-     * и var() (Chromium 47); меняется только opacity. Рамка фокуса — псевдоэлемент 5 px, янтарь #FFB547 на #0B1326. */
+     * и var() (Chromium 47). Рамка фокуса — светлый псевдоэлемент 4 px на #0B1326. */
     var CSS = [
         '.bs-look{position:fixed;left:0;top:0;width:100%;height:100%;z-index:9000;background:#0B1326;color:#fff;overflow:hidden;font-family:inherit}',
         '.bs-look__box{position:absolute;left:5%;right:5%;top:50%;text-align:center;-webkit-transform:translateY(-50%);transform:translateY(-50%)}',
@@ -413,10 +413,10 @@ var BSLook = (function () {
         '.bs-look__sub{font-size:1.67vw;color:#A9B3CB;line-height:1.3;margin-bottom:3vw}',
         '.bs-look__row{white-space:nowrap;font-size:0}',
         '.bs-look__card{display:inline-block;vertical-align:top;position:relative;width:37.5vw;margin:0 2.08vw;padding:1.46vw;border-radius:.83vw;background:#17213D;text-align:left;white-space:normal;opacity:.72;cursor:pointer;-webkit-box-sizing:border-box;box-sizing:border-box;-webkit-transition:opacity .16s,-webkit-transform .16s cubic-bezier(.2,.8,.2,1);transition:opacity .16s,transform .16s cubic-bezier(.2,.8,.2,1)}',
-        // вид D (как карточка в Google TV): в фокусе рост 1.1 и светлая рамка (.26vw: 5 px на 1920, 3 px на 1280) — слой, проявляется
+        // вид D (как карточка в Google TV): в фокусе рост 1.1 и светлая рамка 4 px — слой, проявляется
         // прозрачностью; без свечения и без галочки. Солнце — только значок «новый»
         '.bs-look__card.focus{opacity:1;-webkit-transform:scale(1.1);transform:scale(1.1)}',
-        '.bs-look__card:after{content:"";position:absolute;left:-.26vw;top:-.26vw;right:-.26vw;bottom:-.26vw;border:.26vw solid #F3F5FA;border-radius:1.09vw;pointer-events:none;opacity:0;-webkit-transition:opacity .16s;transition:opacity .16s}',
+        '.bs-look__card:after{content:"";position:absolute;left:-4px;top:-4px;right:-4px;bottom:-4px;border:4px solid #F3F5FA;border-radius:1.09vw;pointer-events:none;opacity:0;-webkit-transition:opacity .16s;transition:opacity .16s}',
         '.bs-look__card.focus:after{opacity:1}',
         'body.bs-stream-lite .bs-look__card,body.bs-stream-lite .bs-look__card:after{-webkit-transition:none;transition:none}',
         '.bs-look__pic{position:relative;height:0;padding-top:56.25%;border-radius:.5vw;overflow:hidden;margin-bottom:1.35vw;background:#0B1326}',
