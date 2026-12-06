@@ -442,8 +442,8 @@ var BSFix = (function () {
     }
 
     /** Ответ источника {accsdb, msg} — «такого фильма нет», а не «нет доступа»: в тексте — «не найдено», а слов про вход,
-     *  подписку и блокировку нет. Без текста или с blocked — не знаем: считаем отказом в доступе, как раньше. */
-    var NF_TEXT = /не удалось найти|не найден|ничего не нашл|не дал результат|нет результат|not found|no results/i, NF_AUTH = /авториз|войдите|вход|подписк|доступ|оплат|premium|telegram|заблокир|token|токен/i;
+     *  подписку, блокировку и учётную запись («Аккаунт не найден», «Устройство не найдено», «user not found») нет. Без текста или с blocked — не знаем: считаем отказом в доступе, как раньше. */
+    var NF_TEXT = /не удалось найти|не найден|ничего не нашл|не дал результат|нет результат|not found|no results/i, NF_AUTH = /авториз|войдите|вход|подписк|доступ|оплат|premium|telegram|заблокир|token|токен|аккаунт|пользовател|устройств|регистр|account|user|device|uid|логин|парол/i;
     function notFound(er) {
         if (!er || !er.accsdb || er.blocked) return false;
         var t = String(er.msg === undefined || er.msg === null ? '' : er.msg).replace(/<[^>]*>/g, ' ');
@@ -1228,5 +1228,5 @@ var BSFix = (function () {
         try { patch(Lampa.Activity.active().activity.component); } catch (e) {}
     }
 
-    return { start: start, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError, _notFound: notFound };
+    return { start: start, _notFound: notFound, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError, _notFound: notFound };
 })();

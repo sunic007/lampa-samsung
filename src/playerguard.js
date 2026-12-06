@@ -128,7 +128,9 @@ var BSGuard = (function () {
      * принять сертификат сервера (нет новых корней, нет нужных шифров) — тогда https-ссылка не запускается ни в одном
      * источнике, хотя видео есть. Поэтому: https-ссылка такого сервера не пошла вообще (ошибка плеера или плеер ТВ так
      * и не начал загрузку) — один раз пробуем её же по http. Пошла — запоминаем сервер на PLAIN_LIFE и дальше берём http
-     * сразу (beforeStart); http перестал запускаться — забываем. Только для этих серверов и не на https-странице. */
+     * сразу (beforeStart); http перестал запускаться — забываем. Только для этих серверов и не на https-странице.
+     * Запоминаем, только если первая картинка пришла именно от http-ссылки (s.plainUrl — адрес в плеере): пошло другое
+     * качество или другой источник — сервер «только http» не помечаем (иначе 14 дней зря ходили бы к нему без https). */
     var PLAIN_HOSTS = ['werkecdn.me', 'cdnsqu.com'], PLAIN_KEY = 'bs_tls_plain', PLAIN_LIFE = 14 * 24 * 3600 * 1000;
     function pageHttps() { try { return window.location.protocol === 'https:'; } catch (e) { return false; } }
     function plainHost(u) { return /^https:\/\//i.test(String(u || '')) && PLAIN_HOSTS.indexOf(hostKey(u)) >= 0 && !pageHttps(); }
@@ -157,12 +159,21 @@ var BSGuard = (function () {
         if (/^не отвечает/.test(why)) return false;                 // ссылка мёртвая (проверка потока) — http не поможет
         if (why !== 'выдал ошибку' && !(s.avplay && !s.avSignal)) return false;   // загрузка шла — дело не в соединении
         var u = toPlain(work.url);
-        s.plainTried = true; s.plainHost = hostKey(u);
+        s.plainTried = true; s.plainHost = hostKey(u); s.plainUrl = u;
         s.tried.push(u);
+        s.steps--;                                                  // это не шаг: «одно качество ниже» остаётся в запасе
         log('https-ссылка не пошла — та же по http', s.plainHost);
         switchTo({ name: work.quality_switched || 'auto', url: u });
         return true;
     }
+    /** Сейчас в плеере та самая http-ссылка, которую пробовали вместо https (Lampa при смене потока пишет адрес в playdata). */
+    function plainPlaying() {
+        var w = null;
+        if (!s || !s.plainHost || !s.plainUrl) return false;
+        try { w = Lampa.Player.playdata(); } catch (e) {}
+        return !!w && w.url === s.plainUrl;
+    }
+    function plainForget() { if (s) { s.plainHost = ''; s.plainUrl = ''; } }
     function onTizen() { try { return !!Lampa.Platform.is('tizen'); } catch (e) { return false; } }
     function onTizenPlayer() { return onTizen() && field('player') === 'tizen'; }
     function autoPlayer() { return lsGet('bs_player_auto') !== 'false'; }
@@ -231,7 +242,7 @@ var BSGuard = (function () {
             everPlayed: false,      // видео в этом сеансе хоть раз шло
             paused: false,
             tried: [String(data.url || '')],
-            plainTried: false, plainHost: '',   // https-ссылку уже пробовали по http (plainRetry)
+            plainTried: false, plainHost: '', plainUrl: '',   // https-ссылку уже пробовали по http (plainRetry): сервер и сама http-ссылка
             plainFrom: /^http:/i.test(String(data.url || '')) && plainKnown(data.url) ? hostKey(data.url) : '',   // запуск по запомненному http
             steps: 0,
             errorAt: 0,
@@ -341,7 +352,8 @@ var BSGuard = (function () {
                     try { fake = !!(window.BSSources && BSSources.played && BSSources.played(e.duration) === 'fake'); } catch (err) {}
                     if (fake || s !== sess || !s) return;
                     try { if (window.BSFix && BSFix.played) BSFix.played(); } catch (err) {}   // автоподбор нашёл рабочий
-                    if (s.plainHost) { plainSet(s.plainHost, true); log('по http пошло — сервер запомнен', s.plainHost); }
+                    if (plainPlaying()) { plainSet(s.plainHost, true); log('по http пошло — сервер запомнен', s.plainHost); }
+                    plainForget();
                     log('видео пошло через', ((Date.now() - s.startedAt) / 1000).toFixed(1), 'с,', s.avplay ? 'плеер ТВ' : 'встроенный', s.hls ? 'HLS' : 'файл', s.avSignal ? '(был сигнал загрузки)' : '');
                 }
                 s.played = true; s.everPlayed = true; s.watched = true;   // watched подмена потока не сбрасывает
@@ -442,6 +454,8 @@ var BSGuard = (function () {
 
         // https-ссылка сервера, который отдаёт тот же файл по http, не пошла — один раз по http (старый ТВ и сертификат)
         if (!s.everPlayed && plainRetry(work, why)) return;
+        // http-ссылка тоже не пошла: что бы ни заиграло дальше (качество ниже, другой источник) — сервер не запоминаем
+        if (!s.everPlayed && s.plainHost) { log('по http тоже не пошло', s.plainHost); plainForget(); }
         // запомненный http сам не запустился — забываем: в следующий раз снова https
         if (!s.everPlayed && s.plainFrom) { plainSet(s.plainFrom, false); s.plainFrom = ''; }
 
@@ -521,6 +535,7 @@ var BSGuard = (function () {
                 log('другой источник в плеере:', res.name, res.verdict);
                 // новый поток — как новый запуск: свои качества и счётчики
                 s.tried = [res.url]; s.steps = 0; s.restarted = false; s.everPlayed = false; s.startedAt = Date.now();
+                plainForget();                                    // http-попытка была у прежнего источника
                 s.hls = isHls(res.url); s.avSignal = false; s.hinted = false; s.stalls = 0;
                 try { var w = Lampa.Player.playdata(); if (w) w.quality = null; } catch (e) {}
                 try { $('.player-panel__quality').addClass('hide'); } catch (e) {}   // качества были от прежнего источника

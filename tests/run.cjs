@@ -11435,6 +11435,17 @@ async function serviceTests() {
         r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], vkmovie: ['Свободное падение: Дело против Boeing (2022)', 'Свободное падение — трейлер'] } } }, store: showy });
         r.S.playOn(r.body, fall, ''); r.clock.run(2000); r.clock.run(3000);
         t('VK/Rutube: ролика с этим фильмом нет — ничего не включаем (чужое кино хуже, чем «не нашёл»)', r.balPicked.join() === 'vkmovie' && r.clicked.length === 0);
+        // плагин сам сменил балансер (обратный отсчёт у серверов Lampac) на VK Видео — сверяем по выбранному в меню, а не по тому, что запомнили
+        const self = (items) => mk({ lists: { smotret24: { bal: 'fxapi', bals: { fxapi: ['Свободное падение 1080p'], vkmovie: items } } }, store: showy, onClick: (text, i, api) => { api.st.lists.smotret24.bal = 'vkmovie'; } });
+        r = self(['Свободное падение: Дело против Boeing (2022)', 'Свободное падение — трейлер']);
+        r.S.playOn(r.body, fall, ''); r.clock.run(2500);
+        const cl3 = r.clicked.join();
+        r.clock.run(3000);
+        t('VK/Rutube: плагин сам перешёл на VK Видео — чужой ролик не жмём (балансер читаем из меню перед каждым нажатием)', cl3 === 'smotret24:fxapi:Свободное падение 1080p' && r.clicked.length === 1);
+        r = self(['Свободное падение: Дело против Boeing (2022)', 'Свободное падение — фильм HD']);
+        r.S.playOn(r.body, fall, ''); r.clock.run(2500); r.clock.run(3000);
+        r.play(); r.clock.run(500);
+        t('VK/Rutube: плагин сам перешёл на VK Видео — жмём ролик с названием, а длину сверяем строго (118 мин при 105 — подделка)', r.clicked.join() === 'smotret24:fxapi:Свободное падение 1080p,smotret24:vkmovie:Свободное падение — фильм HD' && r.S.played(118 * 60) === 'fake');
     }
 
     // 6. сериал: сезон — фильтром плагина, серия — по номеру; чужую серию не включаем
@@ -11636,7 +11647,9 @@ async function serviceTests() {
     t('http: сторож умеет повторить https-ссылку по http (_plain)', !!P);
     if (P) {
         const U = 'https://nl201.werkecdn.me/s/abc/film_720.mp4', H = 'http://nl201.werkecdn.me/s/abc/film_720.mp4';
-        const mkG = () => guardEnv({ tizen: true, playdata: { url: U, quality: { '720p': U, '480p': U.replace('720', '480') } } });
+        // как Lampa: смена качества пишет новый адрес в playdata (app.js, PlayerPanel 'quality': work.url = e.url)
+        const mkG = () => { const pd = { url: U, quality: { '720p': U, '480p': U.replace('720', '480') } }, g = guardEnv({ tizen: true, playdata: pd }), send = g.ctx.Lampa.PlayerPanel.listener.send;
+            g.ctx.Lampa.PlayerPanel.listener.send = (ev, d) => { if (ev === 'quality') pd.url = d.url; send(ev, d); }; return g; };
         const err = x => { x.M._state().errorAt = x.ctx.Date.now() || 1; };
         let x = mkG();
         x.fire('player:start', { url: U }); x.clock.run(500); err(x); x.clock.run(3500);
@@ -11657,6 +11670,88 @@ async function serviceTests() {
         x.fire('player:start', { url: 'https://cdn.example.org/film.mp4' }); x.clock.run(1000); err(x); x.clock.run(3000);
         t('http: чужие серверы по http не пробуем', !x.events.some(e => /^quality http:/.test(e)));
         t('http: только https-ссылки серверов из списка', P.host(U) === true && P.host(H) === false && P.host('https://werkecdn.me.evil.example/x.mp4') === false);
+    }
+}
+/* ---- Замечания проверки 2026-12-06 (ветка fix/sources-3) ---- */
+{
+    // 1. http запоминаем, только если пошла именно http-ссылка; 2. повтор по http не съедает шаг «качество ниже»
+    const U = 'https://nl201.werkecdn.me/s/abc/film_720.mp4', H = 'http://nl201.werkecdn.me/s/abc/film_720.mp4', L = U.replace('720', '480');
+    // как Lampa: смена качества меняет адрес в playdata
+    const live = (pd, more) => { const x = guardEnv(Object.assign({ tizen: true, playdata: pd }, more || {})); const send = x.ctx.Lampa.PlayerPanel.listener.send; x.ctx.Lampa.PlayerPanel.listener.send = (ev, d) => { if (ev === 'quality') pd.url = d.url; send(ev, d); }; return x; };
+    const err = x => { const st = x.M._state(); if (st) st.errorAt = x.ctx.Date.now() || 1; };
+    let x = live({ url: U, quality: { '720p': U, '480p': L } });
+    x.fire('player:start', { url: U }); x.clock.run(500); err(x); x.clock.run(3500);
+    const viaHttp = x.events.indexOf('quality ' + H) >= 0;
+    err(x); x.clock.run(3500);                                    // и по http не пошло — качество ниже (https)
+    t('http: и по http не пошло — дальше качество ниже, плеер не закрыт', viaHttp && x.events.indexOf('quality ' + L) >= 0 && x.events.indexOf('close') < 0);
+    x.fire('video:timeupdate', { current: 1 }); x.clock.run(500); x.fire('video:timeupdate', { current: 2 });
+    t('http: пошло другое качество по https, а не http-ссылка — сервер «только http» НЕ запоминаем', viaHttp && !/werkecdn/.test(String(x.ls.bs_tls_plain || '')));
+    x = live({ url: U, quality: { '720p': U, '480p': L } });
+    x.fire('player:start', { url: U }); x.clock.run(500); err(x); x.clock.run(3500);
+    x.fire('video:timeupdate', { current: 1 }); x.clock.run(500); x.fire('video:timeupdate', { current: 2 });
+    t('http: пошла именно http-ссылка (адрес в плеере — она) — сервер запомнен', /werkecdn\.me/.test(String(x.ls.bs_tls_plain || '')));
+    {   // другой источник в плеере после неудачного http — сервер тоже не запоминаем
+        const O = 'https://cdn.example.org/other.mp4', pd = { url: U };
+        x = live(pd, { bsfix: { current: () => ({ name: 'a', balanser: 'b' }), findInPlayer: cb => { x.ctx.setTimeout(() => cb({ name: 'c', title: 'C', url: O, verdict: 'ok' }), 100); return true; }, played() {}, autoNext() {} } });
+        x.fire('player:start', { url: U }); x.clock.run(500); err(x); x.clock.run(3500);
+        const h2 = x.events.indexOf('quality ' + H) >= 0;
+        err(x); x.clock.run(3500); x.clock.run(500);
+        const sw = x.events.indexOf('quality ' + O) >= 0;
+        t('http: после неудачного http — другой источник в плеере, отметка о http-попытке сброшена', h2 && sw && !x.M._state().plainUrl);
+        x.fire('video:timeupdate', { current: 1 }); x.clock.run(500); x.fire('video:timeupdate', { current: 2 });
+        t('http: после неудачного http пошёл другой источник — сервер не запоминаем', h2 && sw && !/werkecdn/.test(String(x.ls.bs_tls_plain || '')));
+    }
+    {   // плагин без своего автоподбора под заставкой: http не помог — ещё одно качество ниже, потом следующий плагин
+        const calls = [], pd = { url: U, quality: { '720p': U, '480p': L } };
+        x = live(pd);
+        x.store.player = 'inner'; x.ls.bs_player_auto = 'false';
+        x.w.BSSources = { fallback: () => true, here: () => true, played: () => '' };
+        x.w.BSFix = { current: () => null, otherPlugin: why => { calls.push(why); return true; } };
+        x.ctx.BSFix = x.w.BSFix; x.ctx.BSSources = x.w.BSSources;
+        x.fire('player:start', { url: U }); x.clock.run(500); err(x); x.clock.run(3500);
+        const h3 = x.events.indexOf('quality ' + H) >= 0;
+        err(x); x.clock.run(3500);
+        t('http: повтор по http не съедает шаг «одно качество ниже» у плагина без автоподбора', h3 && x.events.indexOf('quality ' + L) >= 0 && x.events.indexOf('close') < 0 && calls.length === 0);
+        err(x); x.clock.run(6000);
+        t('http: и качество ниже не пошло — следующий плагин', x.events.indexOf('close') >= 0 && calls.join() === 'noanswer');
+    }
+}
+{
+    // 4. перенос: главный источник, выбранный человеком давно (без отметки bs_src_main_by), не сбрасываем
+    const mkS = (store) => {
+        const st = store || {}, ls = { getItem: k => (k in st ? st[k] : null), setItem: (k, v) => { st[k] = String(v); }, removeItem: k => { delete st[k]; } };
+        const Lampa = { Storage: { get: (k, d) => (k in st ? st[k] : d === undefined ? '' : d), set: (k, v) => { st[k] = v; } }, Utils: { putScriptAsync() {} }, Noty: { show() {} }, Listener: { follow() {} }, Plugins: { get: () => [] } };
+        const win = { localStorage: ls, addEventListener() {}, removeEventListener() {} };
+        const ctx = { window: win, Lampa, $: { trim: x => String(x).trim() }, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date, Math, parseInt, isFinite, setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {} };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        return { S: ctx.M, st };
+    };
+    let m = mkS({ bs_src_denied_z01: '1765000000000', bs_src_main: 'showy' });
+    m.S._migrate();
+    t('перенос: Showy выбран человеком давно (старый баг выбрал бы Online Mod) — не сбрасываем, отметку Z01 снимаем', m.st.bs_src_main === 'showy' && !('bs_src_denied_z01' in m.st));
+    m = mkS({ bs_src_denied_z01: '1765000000000', bs_src_main: 'online_mod' });
+    m.S._migrate();
+    t('перенос: Online Mod при отказе Z01 — это выбор старого бага: сбрасываем', !m.st.bs_src_main && m.S.mainId() === 'z01');
+    m = mkS({ bs_src_denied_z01: '1765000000000', bs_src_denied_online_mod: '1765000000000', bs_src_main: 'online_mod' });
+    m.S._migrate();
+    t('перенос: Online Mod сам был с отказом — баг его выбрать не мог: выбор человека, оставляем', m.st.bs_src_main === 'online_mod');
+    m = mkS({ account_email: 'a@b.c', bs_src_denied_skaz: '1765000000000', bs_src_main: 'lordfilm' });
+    m.S._migrate();
+    t('перенос: пользователь Skaz, отказ Skaz, главный Lordfilm (баг выбрал бы Z01) — выбор человека, оставляем, отметку Skaz не трогаем', m.st.bs_src_main === 'lordfilm' && m.st.bs_src_denied_skaz === '1765000000000');
+    m = mkS({ account_email: 'a@b.c', bs_src_denied_skaz: '1765000000000', bs_src_main: 'z01' });
+    m.S._migrate();
+    t('перенос: пользователь Skaz, отказ Skaz, главный Z01 — выбор старого бага: снова Skaz, его отметка снята', !m.st.bs_src_main && !('bs_src_denied_skaz' in m.st) && m.S.mainId() === 'skaz');
+}
+{
+    // 5. «аккаунт/пользователь/устройство не найдено» — отказ в доступе, а не «фильма нет»
+    const f = X._notFound;
+    t('доступ: bsfix.js отдаёт проверку ответа (_notFound)', typeof f === 'function');
+    if (typeof f === 'function') {
+        const no = m => f({ accsdb: true, msg: m });
+        t('доступ: «Аккаунт не найден», «Пользователь не найден. Зарегистрируйтесь», «Устройство не найдено», «user not found» — отказ, не «фильма нет»',
+            !no('Аккаунт не найден') && !no('Пользователь не найден. Зарегистрируйтесь') && !no('Устройство не найдено') && !no('user not found') && !no('Device not found') && !no('Account not found') && !no('UID не найден') && !no('Логин не найден') && !no('Не найден пароль'));
+        t('доступ: «Не удалось найти онлайн для сериала», «Not found» — по-прежнему «фильма нет»', no('Не удалось найти онлайн для сериала') && no('Not found') && no('Поиск не дал результатов'));
     }
 }
 /* ==== playaudit:end ==== */

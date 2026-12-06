@@ -163,17 +163,23 @@ var BSSources = (function () {
     function skazUser() { return lsFilled('account_email') || lsFilled('skaz_account_key') || ownSkazPlugin(); }
     /* Ложные «нет доступа» прежних версий (до 2.4.30). Серверы Lampac (Z01, Showy, akter) на ненайденный фильм отвечают
      * accsdb — мы помнили это 7 дней как «нет доступа» и навсегда меняли главный источник: после одного такого названия
-     * «Смотреть» начинал с Online Mod, а Z01 шёл последним. Один раз снимаем эти отметки (у бесплатных серверов без входа
-     * настоящего «нет доступа» не бывает; у Skaz настоящий отказ вернётся при первой же попытке) и главный источник,
-     * сменённый тогда автоматически: был отказ у Z01, а главный теперь не Z01 и не Skaz; у пользователя Skaz — отказ
-     * у Skaz, а главный не Skaz. Главный, выбранный человеком после этой версии (bs_src_main_by = user), не трогаем. */
+     * «Смотреть» начинал с Online Mod, а Z01 шёл последним. Один раз снимаем эти отметки у бесплатных источников (у
+     * серверов без входа настоящего «нет доступа» не бывает) и главный источник, сменённый тогда автоматически. Кто его сменил, прежние версии не записывали, поэтому сбрасываем только тот, что
+     * выбрал бы сам старый автомат: первый включённый бесплатный источник без отметки отказа (обычно Online Mod при
+     * отказе Z01) — и только если был отказ у Z01 или, у пользователя Skaz, у Skaz. Любой другой главный источник
+     * (например Showy при отказе Z01) человек выбрал сам, пусть и давно, — не трогаем; выбранный после этой версии
+     * (bs_src_main_by = user) — тоже. Отметку отказа Skaz (он по подписке, отказ может быть настоящим) снимаем, только
+     * когда сбрасываем главный источник: иначе Skaz сразу уступил бы место тому же источнику; настоящий отказ вернётся
+     * при первой же попытке. */
     var MIG_KEY = 'bs_src_mig', MIG_VER = '2';
     function lsDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
     function migrate() {
         if (lsGet(MIG_KEY) === MIG_VER) return false;
         var hadZ = !!lsGet('bs_src_denied_z01'), hadSk = !!lsGet('bs_src_denied_skaz'), main = lsGet('bs_src_main') || '', i, changed = false;
+        var pick = '';                                           // что выбрал бы старый автомат: первый включённый без отметки отказа
+        for (i = 0; i < LIST.length && !pick; i++) if (enabled(LIST[i]) && !lsGet('bs_src_denied_' + LIST[i].id)) pick = LIST[i].id;
         for (i = 0; i < LIST.length; i++) if (lsGet('bs_src_denied_' + LIST[i].id)) { lsDel('bs_src_denied_' + LIST[i].id); changed = true; }
-        var auto = !!main && lsGet('bs_src_main_by') !== 'user' && ((hadZ && main !== 'z01' && main !== 'skaz') || (hadSk && main !== 'skaz' && skazUser()));
+        var auto = !!main && main !== 'skaz' && main === pick && lsGet('bs_src_main_by') !== 'user' && (hadZ || (hadSk && skazUser()));
         if (auto) {
             if (hadSk) lsDel('bs_src_denied_skaz');
             try { Lampa.Storage.set('bs_src_main', ''); } catch (e) {}
@@ -1119,7 +1125,7 @@ var BSSources = (function () {
             for (i = 0; i < p.items.length; i++) {
                 var it = p.items[i], name = balName(it);
                 if (!name) continue;
-                if (it.selected) { run.tried[name] = 1; if (!run.cur) run.cur = name; bad = balAt(skip, it) >= 0; continue; }
+                if (it.selected) { run.tried[name] = 1; run.cur = name; bad = balAt(skip, it) >= 0; continue; }
                 if (it.ghost || run.tried[name]) continue;
                 var at = balAt(pref, it);
                 list.push({ it: it, name: name, at: balAt(skip, it) >= 0 ? 5000 + i : balAt(LOOSE, it) >= 0 ? 3000 + i : at < 0 ? 1000 + i : at });
@@ -1131,6 +1137,24 @@ var BSSources = (function () {
             log('поиск: балансер', list[0].name);
             try { p.onSelect(list[0].it); } catch (e) { log('меню плагина', e.message); }
             return true;
+        });
+    }
+    /** Какой балансер выбран в плагине сейчас — из его меню «Источник» (run.cur). Плагин меняет балансер и сам (серверы
+     *  Lampac — по обратному отсчёту), поэтому запомненному имени не верим: читаем перед каждым нажатием, иначе ролики
+     *  VK Видео и Rutube жали бы без сверки названия, а длину видео сверяли бы нестрого. */
+    function balNow(root) {
+        var btn = null;
+        try { btn = root.find('.filter--sort'); } catch (e) {}
+        if (!run || !btn || !btn.length || typeof btn.eq !== 'function') return;
+        menus(function (calls) {
+            btn.eq(0).trigger('hover:enter');
+            var p = calls[0], i, name;
+            if (!p || !p.items) return;
+            for (i = 0; i < p.items.length; i++) if (p.items[i] && p.items[i].selected && (name = balName(p.items[i]))) {
+                if (run.cur && run.cur !== name) log('поиск: плагин сам сменил балансер', run.cur + ' → ' + name);
+                run.cur = name; run.tried[name] = 1;
+                return;
+            }
         });
     }
     /** Список источника на экране: сами жмём первый вариант (фильм) или нужную серию. true — шаг поиска продолжается
@@ -1152,6 +1176,7 @@ var BSSources = (function () {
             if (src.bal && nextBalancer(sc.root, src)) { veilSay('В «' + src.name + '» пробую другой вариант'); veilStep(); return true; }
             return false;
         }
+        balNow(sc.root);
         var w = wantEp(), idx = 0, i, loose = isLoose(run.cur);
         if (isTv(veil.card) && !w) return false;                 // серию выбирает человек
         // VK Видео, Rutube: первый пункт — не обязательно этот фильм; берём первый с его названием, нет такого — дальше
