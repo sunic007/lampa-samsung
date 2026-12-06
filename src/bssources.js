@@ -45,8 +45,9 @@ var BSSources = (function () {
         if (!claimed[s.only] && attempt[s.only] === s.id) claim(s);
         return claimed[s.only] === s.id;
     }
-    function lampacBtn(id) {
-        return function (b) { return owned(byId(id)) && b.hasClass('lampac--button') && /^Lampac\b/i.test($.trim(sub(b))); };
+    function lampacBtn(id, subtitle) {
+        var pattern = subtitle || /^Lampac\b/i;
+        return function (b) { return owned(byId(id)) && b.hasClass('lampac--button') && pattern.test($.trim(sub(b))); };
     }
 
     /* Плагины на выбор. comp — компонент Lampa, который открывает плагин (по нему знаем, чей сейчас экран). group —
@@ -124,6 +125,10 @@ var BSSources = (function () {
         // или mitsu пропадут; включается в настройках вместо них (only: 'lampac' — работает один сервер).
         { id: 'lampac_g26', key: 'bs_src_lampac_g26', name: 'Lampac (gorsovet26)', url: 'https://lampa.gorsovet26.ru/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
           note: 'Без входа · много балансеров · сервер частный', match: lampacBtn('lampac_g26'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: LAMPAC_BAL, skip: LAMPAC_SKIP },
+        { id: 'lampac_3set', key: 'bs_src_lampac_3set', name: 'Lampac (3set)', url: 'https://kino.3set.online/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
+          note: 'Без входа · сервер частный', match: lampacBtn('lampac_3set', /^3set\b/i), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: ['hdvb', 'phantom'], skip: LAMPAC_SKIP },
+        { id: 'lampac_ip', key: 'bs_src_lampac_ip', name: 'Lampac (88.218.62.180:9118)', url: 'http://88.218.62.180:9118/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
+          note: 'Без входа · сервер частный · только http', match: lampacBtn('lampac_ip'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: ['alloha', 'kinobase', 'showyeng', 'hdvb'], skip: LAMPAC_SKIP },
         // Модуль приложения: дополнительный источник только у сериалов из его таблицы, после основных бесплатных.
         { id: 'turkru', key: 'bs_src_turkru', name: 'Турецкие сериалы', own: true, comp: ['bs_turkru'], on: true,
           note: 'Турецкие сериалы в русской озвучке · без входа', match: hasCls('view--bs_turkru'), ready: '.bs-turkru__row.selector', item: '.bs-turkru__ep.selector',

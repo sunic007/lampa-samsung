@@ -2657,7 +2657,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const L = r.S.list, ids = L.map(s => s.id), ak = L.filter(s => s.id === 'lampac_akter')[0], mx = L.filter(s => s.id === 'lampac_maxvol')[0];
     t('Lampac: два сервера в списке, адреса https; akter-black включён по умолчанию, maxvol (в проверке не показал ничего) — нет', !!ak && !!mx && ids.indexOf('lampac_akter') < ids.indexOf('lampac_maxvol') &&
         ak.on === true && !mx.on && ak.url === AK && mx.url === MX && ak.key === 'bs_src_lampac_akter' && mx.key === 'bs_src_lampac_maxvol');
-    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol,lampac_mitsu,lampac_g26,turkru' &&
+    t('Lampac: порядок источников — по итогам проверки (Z01, Online Mod, VOD, Showy, MODS, Lampac, Lordfilm)', ids.join() === 'z01,online_mod,vod_llpp,showy,modss,lampac_akter,lordfilm,lampac_maxvol,lampac_mitsu,lampac_g26,lampac_3set,lampac_ip,turkru' &&
         r.S.order().join() === 'skaz,z01,online_mod,showy,lampac_akter,lordfilm');
     r.S._loadAll();
     t('Lampac: по умолчанию грузится один сервер — akter-black', r.loaded.filter(u => /lam\./.test(u)).join() === AK);
@@ -2737,7 +2737,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         r.loaded[4] === 'https://cdn.jsdelivr.net/gh/nb557/plugins@main/online_mod.js' && !r.loaded.some(u => /raw\.githubusercontent/.test(u)));
 
     const lay = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
-    t('Lampac: пункты в «Sunic Apps → Онлайн-источники» (раскладка loader.js), после MODS', /'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu', 'bs_src_lampac_g26'\]\]/.test(lay));
+    t('Lampac: пункты в «Sunic Apps → Онлайн-источники» (раскладка loader.js), после MODS', /'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu', 'bs_src_lampac_g26', 'bs_src_lampac_3set', 'bs_src_lampac_ip'\]\]/.test(lay));
     {   // проверка 2026-12-06: mitsu один включил 58 из 63 новых названий — запасной сервер Lampac, выключен по умолчанию
         const mi = L.filter(s => s.id === 'lampac_mitsu')[0];
         t('Lampac (mitsu): в списке, https, выключен по умолчанию, из той же группы «только один»', !!mi && !mi.on && mi.url === 'https://beta.mitsu.tv/api/online.js' && mi.only === 'lampac' && mi.flag === 'lampac_plugin' && mi.key === 'bs_src_lampac_mitsu');
@@ -2747,6 +2747,24 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         t('Lampac (gorsovet26): в списке, https, выключен по умолчанию, из группы «только один»', !!g && !g.on && g.url === 'https://lampa.gorsovet26.ru/online.js' &&
             g.only === 'lampac' && g.flag === 'lampac_plugin' && g.key === 'bs_src_lampac_g26' && g.item === '.online-prestige--full.selector');
     }
+    for (const [id, url, subtitle] of [
+        ['lampac_3set', 'https://kino.3set.online/online.js', '3set v1.9.2'],
+        ['lampac_ip', 'http://88.218.62.180:9118/online.js', 'Lampac v1.8.0']
+    ]) {
+        const key = 'bs_src_' + id, run = mk(Object.assign({}, off, { bs_src_lampac_akter: 'false', [key]: 'true' }));
+        const s = run.S.list.find(source => source.id === id);
+        t(id + ': отдельный выключенный сервер, адрес и описание в настройках', !!s && !s.on && s.url === url && s.key === key &&
+            s.only === 'lampac' && s.comp.join() === 'lampac' && s.flag === 'lampac_plugin' && s.ready === '.online-prestige.selector' &&
+            s.item === '.online-prestige--full.selector' && s.note === 'Без входа · сервер частный' + (url.startsWith('http:') ? ' · только http' : ''));
+        const ownButton = btn('view--online lampac--button', subtitle, 'Онлайн');
+        const before = run.S.owner(ownButton);
+        run.S._loadAll();
+        run.win.lampac_plugin = true;
+        t(id + ': после подключения узнаём родную кнопку и экран', before !== id && run.loaded.includes(url) &&
+            run.S.owner(ownButton) === id && run.S._compOwner('lampac') === id && run.S.owner(skaz) === 'skaz');
+    }
+    const ip = L.find(s => s.id === 'lampac_ip');
+    t('Lampac по HTTP: «Дюна» успевает дойти до ShowyENG после русских балансеров', !!ip && ip.bal.slice(0, 3).join() === 'alloha,kinobase,showyeng');
 }
 /* ---- bssources.js: поиск по всем источникам (giveUp) ---- */
 {
