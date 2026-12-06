@@ -5700,6 +5700,17 @@ if (process.argv.includes('--rail-only')) {
 }
 
 // --budget-only — только бюджет «Стрима» для слабого ТВ
+if (process.argv.includes('--home-window-only')) {
+    for (const width of [1920,1280]) {
+        const page = await newPage(width,width * 9 / 16);
+        try {
+            await (await import('./home-window.mjs')).checkWindow(page, base, SHOTS, width);
+        } catch (e) { fail('Окно рядов ' + width + ': ' + e.message); }
+        finally { await page.context().close(); }
+    }
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    console.log(JSON.stringify(report)); process.exit(report.ok ? 0 : 1);
+}
 if (process.argv.includes('--budget-only')) {
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();

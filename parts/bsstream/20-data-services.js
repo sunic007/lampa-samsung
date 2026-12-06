@@ -1051,9 +1051,23 @@
         t.style.borderColor = svc.color;
         return t;
     }
-    function heroMeta(meta, a, tag) {
-        if (tag) meta.appendChild(tag);                              // «Prime Video» · 72% рейтинг · 2022 · Сериал …
-        for (var i = 0; i < a.meta.length; i++) { var s = document.createElement('span'); s.className = a.meta[i].c || ''; s.textContent = a.meta[i].t; meta.appendChild(s); }
+    function heroMeta(meta, a, tag, color) {
+        // Строка следует за фокусом синхронно. Между фильмами меняем её текст, сохраняя готовые span.
+        var name = meta.firstChild, i, node, value, offset = tag ? 2 : 1;
+        if (!hasCls(name, 'bs-sh__mname')) {
+            name = document.createElement('span'); name.className = 'bs-sh__mname';
+            if (color) name.style.borderColor = color;
+            meta.insertBefore(name, meta.firstChild);
+        }
+        if (name.textContent !== a.title) name.textContent = a.title;
+        if (tag && tag.parentNode !== meta) meta.insertBefore(tag, name.nextSibling);
+        for (i = 0; i < a.meta.length; i++) {
+            node = meta.children[offset + i]; value = a.meta[i];
+            if (!node) { node = document.createElement('span'); meta.appendChild(node); }
+            if (node.className !== (value.c || '')) node.className = value.c || '';
+            if (node.textContent !== value.t) node.textContent = value.t;
+        }
+        while (meta.children.length > offset + i) meta.removeChild(meta.lastChild);
     }
     /** Кадр афиши новой вкладки декодирован — проявляется в заготовке поверх прежнего (анимация opacity — у видеокарты). */
     function tabGhostArt(url) {

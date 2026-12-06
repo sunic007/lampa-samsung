@@ -91,7 +91,9 @@
         comp.__bsStyle = 'stream';
         bodyClass('bs-stream-lite', lite());                              // «Плавный режим» могли включить после старта
         if (object.source !== NP) svcStart(object);                      // запомнена вкладка сервиса — сразу она
-        comp.use(homeModule(comp, object.source === NP || object.source === MINE ? 'np' : object.source === SVC_SRC ? 'svc' : 'home'));
+        var kind = object.source === NP || object.source === MINE ? 'np' : object.source === SVC_SRC ? 'svc' : 'home';
+        comp.use(homeModule(comp, kind));
+        if (kind === 'home') homeWindow(comp);
     }
 
     /** Что показать о карточке: info bsstyle.js + рейтинг, логотип, место в топе, подпись «продолжить». */
@@ -514,7 +516,11 @@
                 // вверх — на вкладки через ИХ контроллер (toTabs): раньше Navigator сам переносил фокус на вкладку, пульт
                 // оставался у афиши (h.onTabs = false) — и загрузка вкладки заранее (фокус на ней) не работала до первого ОК
                 up: function () { if (!toTabs() && Navigator.canmove('up')) Navigator.move('up'); },
-                down: function () { if (Navigator.canmove('down')) Navigator.move('down'); else toRows(); },
+                down: function () {
+                    // Штатные кнопки афиши стоят в одной строке. Под ними всегда первый ряд фильмов.
+                    if (kind === 'home' && h.lastBtn && fn(Navigator, 'getFocusedElement') && Navigator.getFocusedElement() === h.lastBtn) return toRows();
+                    if (Navigator.canmove('down')) Navigator.move('down'); else toRows();
+                },
                 left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else if (!S.keyRep) C.toggle('menu'); },
                 right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
                 back: function () { comp.emit('back'); }
@@ -534,6 +540,10 @@
         function toRows() {
             offTabs();
             var it = comp.items && comp.items[comp.active || 0];
+            // Если сохранена первая плитка, штатный выбор первой даст тот же фокус без проверки
+            // offsetParent после снятия фокуса с кнопок афиши (пересчёт всех карточек).
+            if (kind === 'home' && h.mode === 'bill' && it && it.bsCardWindow && it.last && it.active === 0 &&
+                it.scroll.render(true).querySelector('.selector:not(.hide)') === it.last) it.last = null;
             if (it && fn(it, 'toggle')) it.toggle(); else Lampa.Controller.toggle('content');
         }
 
@@ -573,12 +583,7 @@
             }
             if (h.metaFor !== a) {
                 h.metaFor = a;
-                h.meta.innerHTML = '';
-                heroMeta(h.meta, a, h.tag);
-                // название первым в строке сведений: видно, только когда показан логотип-картинка (CSS), владелец 2026-12-04
-                var mn = document.createElement('span'); mn.className = 'bs-sh__mname'; mn.textContent = a.title;
-                if (svc && svc.color) mn.style.borderColor = svc.color;   // рамка — цвет сервиса (владелец 2026-12-04), без заливки: не путать с плашкой сервиса; на «Всё» — светлая
-                h.meta.insertBefore(mn, h.meta.firstChild);
+                heroMeta(h.meta, a, h.tag, svc && svc.color);
             }
             if (h.labelText !== a.label) { h.labelText = a.label; h.label.textContent = a.label; flip(h.label, 'hide', !a.label); }
             if (h.descrText !== a.descr) { h.descrText = a.descr; h.descr.textContent = a.descr; }
@@ -683,7 +688,7 @@
             if (!r || !r.appendChild) return;
             var view = r.querySelector ? r.querySelector('.card__view') : null;
             if (data.bs_mark === 'svc') return svcTile(r, view, el);
-            if (view) placeholder(view, el.title || el.name || '');
+            if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : el.title || el.name || '');
             if (data.bs_mark === 'top') {
                 var n = data.results.indexOf(el) + 1;
                 if (n < 1 || n > 10) return;
@@ -806,7 +811,7 @@
             // постройка ряда в каждом повторе «вниз» не укладывалась в 16 мс)
             onDown: function () {
                 var c = this;
-                if (!S.keyRep) { try { feed(c, false); } catch (e) { log('ряды', e && e.message); } return; }
+                if (kind !== 'home' && !S.keyRep) { try { feed(c, false); } catch (e) { log('ряды', e && e.message); } return; }
                 if (h.feedF) return;
                 h.feedF = true;
                 frame(function () { h.feedF = false; try { feed(c, false); } catch (e) { log('ряды', e && e.message); } });

@@ -7129,7 +7129,7 @@ async function serviceTests() {
                 t('афиша C: в рядах логотип-картинка не меньше 85 px из 1080; название при логотипе — первым в строке сведений, а не рядом с логотипом',
                     sc > sc0 && hh * sc * 22.81 >= 85 && /\.bs-sh__logo--img \.bs-sh__name\{display:none\}/.test(cssM) &&
                     /\.bs-sh__meta \.bs-sh__mname\{display:none/.test(cssM) && /\.bs-sh__logo--img~\.bs-sh__meta \.bs-sh__mname\{display:inline-block;[^}]*border:\.1em solid/.test(cssM) &&
-                    /insertBefore\(mn, h\.meta\.firstChild\)/.test(require('fs').readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
+                    q('.bs-sh__meta').firstChild === q('.bs-sh__mname') && q('.bs-sh__mname').textContent === q('.bs-sh__logo').getAttribute('data-title'));
             }
             {   // карточка: под логотипом-картинкой — название текстом (как на афише)
                 const par = k0 => { const p = s.document.createElement('div'), ti = s.document.createElement('div'), nx = s.document.createElement('div'); ti.className = 'full-start-new__title'; nx.className = 'bs-sf__info'; p.appendChild(ti); p.appendChild(nx); ti.bsName = k0; return { p, ti, nx }; };

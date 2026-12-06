@@ -305,7 +305,8 @@
             '.bs-ph{display:none;position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;overflow:hidden;' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
             '.bs-sh .card__img:not([src])+.bs-ph,.bs-img-fail .bs-ph{display:block}',
             '.bs-img-fail .card__img{visibility:hidden}',
-            '.bs-ph svg{position:absolute;left:50%;top:38%;width:2.6em;height:2.6em;margin:-1.3em 0 0 -1.3em;color:#5A6A96}',
+            '.bs-ph svg,.bs-ph--wide:before{position:absolute;left:50%;top:38%;width:2.6em;height:2.6em;margin:-1.3em 0 0 -1.3em;color:#5A6A96}',
+            '.bs-ph--wide:before{content:"";background:center/contain no-repeat url("data:image/svg+xml,' + encodeURIComponent(ICONS.film.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ').replace('currentColor', '#5A6A96')) + '")}',
             '.bs-ph__t{position:absolute;left:.7em;right:.7em;bottom:2.6em;color:#fff;font-weight:800;font-size:1.05em;line-height:1.2;' + clamp(3) + '}',
             '.bs-sh .card--wide .bs-ph__t{display:none}',
             '.bs-sh .card .card__view,.bs-sh .card .card__img{border-radius:' + CARD_R + '}',
@@ -446,6 +447,13 @@
             '.bs-sh .card-episode:first-child .full-episode{' + tr('transform-origin', '0 0') + '}',
             '.bs-sh .card-episode.focus .full-episode{' + tr('transform', 'scale(1.1)') + '}',
             '.bs-sh .card-episode.focus .full-episode:after{left:-4px;right:-4px;top:-4px;bottom:-4px;border-width:4px}',
+            // При смене окна рядов изображения готовы группой. Рисуем их и кромку сразу,
+            // движение сохраняют скролл и выбранная карточка D.
+            '.bs-sh--home .items-line img,.bs-sh--home .card .card__view:after,.bs-sh--home .card.focus .card__view:after,' +
+                '.bs-sh--home .card:not(.focus) .card__view,.bs-sh--home .bs-sh__logo,.bs-sh--home .bs-tabs,' +
+                '.bs-sh--home .bs-tab:before,.bs-sh--home .bs-sh__btn:before,' +
+                '.bs-sh--home .bs-sh__info,body.bs-stream-home .noty,body.bs-stream-home .bs-tn{' + tr('transition', 'none') + '!important}',
+            '.bs-sh--home .bs-tab,.bs-sh--home .bs-sh__btn{-webkit-transition-property:-webkit-transform!important;transition-property:transform!important}',
             '.bs-sh .card.hover:not(.focus) .card__view:after{opacity:.5}',
             'body.bs-stream-lite .bs-sh .card .card__view:after{' + tr('transition', 'none') + '}',
             /* топ 10: большая цифра с обводкой и постер */
