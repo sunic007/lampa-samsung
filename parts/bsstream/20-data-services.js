@@ -1312,7 +1312,7 @@
         var C = Lampa.Controller, en = null, sel = svcMine();
         try { en = C.enabled(); } catch (e) {}
         var prev = en && en.name && en.name !== PICK ? en.name : 'content';
-        var win = div('bs-svp'), box = div('bs-svp__box', win), tiles = {}, secs = secList(), cnt, grid, sec;
+        var win = div('bs-svp'), box = div('bs-svp__box', win), tiles = {}, secs = secList(), cnt, grid, sec, map = null;
         var vw = window.innerWidth || 0, vh = window.innerHeight || 0, em = vw > 0 && vh > 0 ? Math.min(vw / 120, vh / 67.5) : 0;
         if (em > 0) win.style.fontSize = Math.round(em * 100) / 100 + 'px';
         div('bs-svp__title', box, 'Мои сервисы');
@@ -1378,34 +1378,63 @@
             if (!S.pick) return;
             if (save && !svcSave(sel)) { try { Lampa.Noty.show('Оставьте хотя бы один сервис или подборку'); } catch (e) {} return; }
             S.pick = null;
+            svcPickShow(false);
             if (win.parentNode) win.parentNode.removeChild(win);
             try { C.toggle(prev); } catch (e) {}
             if (save) svcSaved();
         };
         $(done).on('hover:enter', function () { close(true); });
         document.body.appendChild(win);
+        svcPickShow(true);
         S.pick = { win: win, close: close };
         C.add(PICK, {
             toggle: function () { C.collectionSet(win); C.collectionFocus(tiles[sel[0]] || tiles[SERVICES[0].id], win); },
-            up: function () { vert('up'); },
-            down: function () { vert('down'); },
-            left: function () { if (Navigator.canmove('left')) Navigator.move('left'); },
-            right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
+            up: function () { step('up'); },
+            down: function () { step('down'); },
+            left: function () { step('left'); },
+            right: function () { step('right'); },
             back: function () { close(false); }
         });
-        function vert(dir) {
-            var els = $(win).find('.selector'), boxes = [], cur = -1, i, r, j;
-            for (i = 0; i < els.length; i++) {
-                try { r = els[i].getBoundingClientRect(); } catch (e) { r = null; }
-                boxes.push(r ? { l: r.left, t: r.top, w: r.width, h: r.height } : { l: 0, t: 0, w: 0, h: 0 });
-                if ($(els[i]).hasClass('focus')) cur = i;
+        /* Пульт в окне — по своей карте плиток (владелец 2026-12-06, 2.4.28: «в «Мои сервисы» управление с пультом лагает»).
+         * Раньше каждое нажатие мерило все плитки заново: «вниз» / «вверх» — 25 getBoundingClientRect и поиск по окну
+         * (до 17 мс своего JS при CPU ×6), «влево» / «вправо» — пульт ядра (Navigator.canmove, затем move: дважды все плитки,
+         * 12–22 мс). Окно не прокручивается и плитки не двигаются: карту (offset* от окна — без увеличения в фокусе) снимаем
+         * один раз на первом нажатии, затем шаг — арифметика по ней (browser-smoke --svc-lag-only). */
+        function step(dir) {
+            var cur = -1, i, b, c, j = -1, dx = 1e9, d;
+            if (!map) map = gridMap(win);
+            for (i = 0; i < map.els.length; i++) if (map.els[i].classList.contains('focus')) { cur = i; break; }
+            if (cur < 0) return;
+            if (dir === 'up' || dir === 'down') j = gridStep(map.boxes, cur, dir);
+            else {
+                c = map.boxes[cur];
+                for (i = 0; i < map.boxes.length; i++) {           // тот же ряд, ближайшая в сторону нажатия; с края ряда — никуда
+                    b = map.boxes[i];
+                    if (i === cur || !b.w || Math.abs(b.t + b.h / 2 - (c.t + c.h / 2)) > c.h / 2) continue;
+                    d = dir === 'left' ? c.l - b.l : b.l - c.l;
+                    if (d > 0 && d < dx) { dx = d; j = i; }
+                }
             }
-            j = cur < 0 ? -1 : gridStep(boxes, cur, dir);
-            if (j >= 0) C.collectionFocus(els[j], win);
+            if (j >= 0) C.collectionFocus(map.els[j], win);
         }
         C.toggle(PICK);
     }
-    function svcPickClose() { if (S.pick) { var w = S.pick.win; S.pick = null; if (w && w.parentNode) w.parentNode.removeChild(w); } }
+    function svcPickClose() { if (S.pick) { var w = S.pick.win; S.pick = null; svcPickShow(false); if (w && w.parentNode) w.parentNode.removeChild(w); } }
+    /** Окно открыто — Lampa под ним (#app, меню сверху) не рисуем: окно непрозрачное во весь экран, а главная под ним — ~50
+     *  композитных слоёв (карточки с will-change), которые ТВ иначе собирает в каждом кадре нажатия (стандарт §C2: слоёв
+     *  ≤ ~20). visibility, а не display: размеры и прокрутка главной не меняются, закрыли — та же главная без перестройки. */
+    function svcPickShow(on) { try { document.body.classList.toggle('bs-svp-on', !!on); } catch (e) {} }
+    /** Карта плиток окна: элементы .selector и их место от окна (offset* — без transform, то есть без роста плитки в фокусе). */
+    function gridMap(root) {
+        var els = root.querySelectorAll('.selector'), out = { els: [], boxes: [] }, i, e, l, t;
+        for (i = 0; i < els.length; i++) {
+            l = 0; t = 0;
+            for (e = els[i]; e && e !== root; e = e.offsetParent) { l += e.offsetLeft; t += e.offsetTop; }
+            out.els.push(els[i]);
+            out.boxes.push({ l: l, t: t, w: els[i].offsetWidth, h: els[i].offsetHeight });
+        }
+        return out;
+    }
     /** Сохранили «Мои сервисы»: вкладки сервиса, которого больше нет, — на «Всё»; иначе экран заново (вкладки, ряд плиток). */
     function svcSaved() {
         var a = null;
