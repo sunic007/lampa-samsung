@@ -354,6 +354,22 @@ async function homeStyle(style, vw, vh) {
 const SHOTS = (() => { const i = process.argv.indexOf('--shots'); return i > 0 ? process.argv[i + 1] : ''; })();
 // --kbd-shots <папка> — снимки экранной клавиатуры поиска «Стрима» (RU и EN, оба размера)
 const SHOTS_KBD = (() => { const i = process.argv.indexOf('--kbd-shots'); return i > 0 ? process.argv[i + 1] : ''; })();
+if (process.argv.includes('--collection-ring-only') || process.argv.includes('--home-keys-only')) {
+    const budget = process.argv.includes('--home-keys-only');
+    for (const w of [1920,1280]) {
+        const page = await newPage(w,w * 9 / 16);
+        try {
+            if (budget) {
+                const keys = report[w] = await (await import('./home-key-budget.mjs')).homeKeys(page, base);
+                const max = Math.max(...keys.map(k => k.ms));
+                if (max > 16) fail(w + ': MAX ' + max + ' ms > 16 ms');
+            } else report[w] = await (await import('./home-ring.mjs')).checkCollection(page, base, PLUGIN_SCALE, SHOTS);
+        } catch (e) { fail(w + ': ' + e.message); }
+        finally { await page.context().close(); }
+    }
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    console.log(JSON.stringify(report)); process.exit(report.ok ? 0 : 1);
+}
 async function streamStyle(width) {
     const height = width === 1920 ? 1080 : 720, name = 'стиль «Стрим» ' + width + '×' + height;
     const page = await (await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' })).newPage(), ctx = page.context();

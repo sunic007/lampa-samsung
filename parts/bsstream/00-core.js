@@ -333,6 +333,7 @@ var BSStream = (function () {
         topStop();
         if (was || $('body').hasClass('bs-stream-rail')) unrail();
         removeCss();
+        frame(collectionFocusCss);
     }
     function fallback(why) {
         log('вид Lampa:', why || 'ошибка');

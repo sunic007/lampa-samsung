@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { homeRing } from './home-ring.mjs';
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     process.argv.push('--home-window-only');
@@ -96,6 +97,9 @@ export async function checkWindow(page, base, shots, width) {
     assert.deepEqual(await read(), last);
     await bounds();
     if (shots) await page.screenshot({path:path.join(shots, 'last-row-' + width + '.png')});
+    assert.equal(last.film, 'Фильм 19 / 1');
+    const ring = await homeRing(page.locator(a + focus));
+    assert.ok(ring.opacity === 1 && ring.width > 0 && !ring.blocked.length, JSON.stringify(ring));
     await go('ArrowUp', s => s.row === 'Ряд 8', 18);
     assert.deepEqual(await read(), saved);
     await go('ArrowRight', s => s.more, 8);

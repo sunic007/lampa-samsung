@@ -26,9 +26,20 @@
             onChange: function () { step('профиль', profile); }
         });
     }
+    // BSStyle переключает оформление синхронно после BSStream.disable().
+    // Правила «Подборок» живут в его таблице стилей и удаляются вместе с ней.
+    function collectionFocusCss() {
+        var sheet = document.getElementById('bs-style-css');
+        if (!sheet || sheet.bsCollectionFocus || !hasCls(document.body, 'bs-style-podborki')) return;
+        sheet.appendChild(document.createTextNode('.bs-home--podborki .items-line .card.focus{z-index:1}' +
+            // Под афишей помещаются постер ×1,2, три строки названия и год.
+            '.bs-home--podborki .bs-hero{max-height:11em}'));
+        sheet.bsCollectionFocus = true;
+    }
     function start() {
         try { addSettings(); } catch (e) { log('настройки', e && e.message); }
         try { svcForget(); } catch (e) { log('сервис', e && e.message); }
+        if (fn(S2(), 'current') && S2().current() === 'podborki') frame(collectionFocusCss);
     }
 
     /* ---------- оформление: только transform и opacity, без blur и backdrop-filter (слабые ТВ) ---------- */
@@ -437,6 +448,7 @@
             '.bs-sh .card .card__view{' + trans(MOVE) + '}',
             'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
             '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-sh--home .items-line .card.focus{z-index:1}',
             // вид D: рамка фокуса — светлая, снаружи по краю кадра, слой ::after (проявляется прозрачностью), без свечения; с ростом 1.1
             // не касается соседа, номера и заголовка (browser-smoke --focus-only, --card-focus-only)
             '.bs-sh .card .card__view:after,.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{z-index:2;' + cardBorder(1) + '}',

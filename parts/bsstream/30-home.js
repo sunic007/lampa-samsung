@@ -428,7 +428,14 @@
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); secLate(SEC_LATE.length); }
+        function offTabs() {
+            S.tabNow = '';
+            if (!h.onTabs) return;
+            clearTimeout(h.preT);
+            h.onTabs = false;
+            if (h.panel) $(h.panel).removeClass('bs-sh--tabs');
+            secLate(SEC_LATE.length);
+        }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
@@ -494,7 +501,7 @@
         }
 
         /* --- фокус --- */
-        function toBill() {
+        function toBill(menuFocus) {
             if (!bill || !h.bill || h.dead) return false;
             var C = Lampa.Controller;
             offTabs();
@@ -527,7 +534,9 @@
                 right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
                 back: function () { comp.emit('back'); }
             });
-            C.toggle(BILL);
+            // При Назад из рядов пульт сразу переходит в верхнее меню.
+            // Промежуточный фокус на кнопке афиши заставлял ядро пересчитать раскладку дважды.
+            if (!menuFocus) C.toggle(BILL);
             return true;
         }
         /** Фокус всё ещё там, куда его поставил старт главной: первая карточка первого ряда этой главной. */
@@ -840,7 +849,7 @@
             },
             onlyBack: function () {
                 // меню сверху (15-topnav.js): Назад — наверх (на афишу) и в меню; «Назад» в меню — как в Lampa
-                if (topHomeBack()) { if (bill && h.mode !== 'bill') toBill(); topFocus(); return; }
+                if (topHomeBack()) { if (bill && h.mode !== 'bill') toBill(true); topFocus(); return; }
                 // Назад с рядов — на афишу; с афиши (и в «Новое и популярное») — как в Lampa
                 if (bill && h.mode !== 'bill' && toBill()) return;
                 if (kind === 'svc') return svcGo('all', '', '');          // с афиши сервиса — на «Всё»

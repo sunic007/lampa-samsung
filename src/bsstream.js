@@ -330,6 +330,7 @@ var BSStream = (function () {
         topStop();
         if (was || $('body').hasClass('bs-stream-rail')) unrail();
         removeCss();
+        frame(collectionFocusCss);
     }
     function fallback(why) {
         log('вид Lampa:', why || 'ошибка');
@@ -3449,7 +3450,14 @@ var BSStream = (function () {
             focusTab(n);
             return true;
         }
-        function offTabs() { clearTimeout(h.preT); h.onTabs = false; S.tabNow = ''; if (h.panel) $(h.panel).removeClass('bs-sh--tabs'); secLate(SEC_LATE.length); }
+        function offTabs() {
+            S.tabNow = '';
+            if (!h.onTabs) return;
+            clearTimeout(h.preT);
+            h.onTabs = false;
+            if (h.panel) $(h.panel).removeClass('bs-sh--tabs');
+            secLate(SEC_LATE.length);
+        }
         function leaveTabs() {
             offTabs();
             if (toBill()) return;
@@ -3515,7 +3523,7 @@ var BSStream = (function () {
         }
 
         /* --- фокус --- */
-        function toBill() {
+        function toBill(menuFocus) {
             if (!bill || !h.bill || h.dead) return false;
             var C = Lampa.Controller;
             offTabs();
@@ -3548,7 +3556,9 @@ var BSStream = (function () {
                 right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
                 back: function () { comp.emit('back'); }
             });
-            C.toggle(BILL);
+            // При Назад из рядов пульт сразу переходит в верхнее меню.
+            // Промежуточный фокус на кнопке афиши заставлял ядро пересчитать раскладку дважды.
+            if (!menuFocus) C.toggle(BILL);
             return true;
         }
         /** Фокус всё ещё там, куда его поставил старт главной: первая карточка первого ряда этой главной. */
@@ -3861,7 +3871,7 @@ var BSStream = (function () {
             },
             onlyBack: function () {
                 // меню сверху (15-topnav.js): Назад — наверх (на афишу) и в меню; «Назад» в меню — как в Lampa
-                if (topHomeBack()) { if (bill && h.mode !== 'bill') toBill(); topFocus(); return; }
+                if (topHomeBack()) { if (bill && h.mode !== 'bill') toBill(true); topFocus(); return; }
                 // Назад с рядов — на афишу; с афиши (и в «Новое и популярное») — как в Lampa
                 if (bill && h.mode !== 'bill' && toBill()) return;
                 if (kind === 'svc') return svcGo('all', '', '');          // с афиши сервиса — на «Всё»
@@ -6252,9 +6262,20 @@ var BSStream = (function () {
             onChange: function () { step('профиль', profile); }
         });
     }
+    // BSStyle переключает оформление синхронно после BSStream.disable().
+    // Правила «Подборок» живут в его таблице стилей и удаляются вместе с ней.
+    function collectionFocusCss() {
+        var sheet = document.getElementById('bs-style-css');
+        if (!sheet || sheet.bsCollectionFocus || !hasCls(document.body, 'bs-style-podborki')) return;
+        sheet.appendChild(document.createTextNode('.bs-home--podborki .items-line .card.focus{z-index:1}' +
+            // Под афишей помещаются постер ×1,2, три строки названия и год.
+            '.bs-home--podborki .bs-hero{max-height:11em}'));
+        sheet.bsCollectionFocus = true;
+    }
     function start() {
         try { addSettings(); } catch (e) { log('настройки', e && e.message); }
         try { svcForget(); } catch (e) { log('сервис', e && e.message); }
+        if (fn(S2(), 'current') && S2().current() === 'podborki') frame(collectionFocusCss);
     }
 
     /* ---------- оформление: только transform и opacity, без blur и backdrop-filter (слабые ТВ) ---------- */
@@ -6663,6 +6684,7 @@ var BSStream = (function () {
             '.bs-sh .card .card__view{' + trans(MOVE) + '}',
             'body.bs-stream-lite .bs-sh .card .card__view{' + tr('transition', 'none') + '}',
             '.bs-sh .card.focus .card__view{' + tr('transform', 'scale(1.1)') + '}',
+            '.bs-sh--home .items-line .card.focus{z-index:1}',
             // вид D: рамка фокуса — светлая, снаружи по краю кадра, слой ::after (проявляется прозрачностью), без свечения; с ростом 1.1
             // не касается соседа, номера и заголовка (browser-smoke --focus-only, --card-focus-only)
             '.bs-sh .card .card__view:after,.bs-sh .card.focus .card__view:after,.bs-sh .card.hover .card__view:after{z-index:2;' + cardBorder(1) + '}',
