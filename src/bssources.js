@@ -128,7 +128,8 @@ var BSSources = (function () {
         { id: 'lampac_3set', key: 'bs_src_lampac_3set', name: 'Lampac (3set)', url: 'https://kino.3set.online/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
           note: 'Без входа · сервер частный', match: lampacBtn('lampac_3set', /^3set\b/i), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: ['hdvb', 'phantom'], skip: LAMPAC_SKIP },
         { id: 'lampac_ip', key: 'bs_src_lampac_ip', name: 'Lampac (88.218.62.180:9118)', url: 'http://88.218.62.180:9118/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
-          note: 'Без входа · сервер частный · только http', match: lampacBtn('lampac_ip'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: ['alloha', 'kinobase', 'showyeng', 'hdvb'], skip: LAMPAC_SKIP },
+          note: 'Без входа · сервер частный · только http', match: lampacBtn('lampac_ip'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: ['alloha', 'kinobase', 'showyeng', 'hdvb'], skip: LAMPAC_SKIP,
+          avail: function () { return !pageHttps(); } },          // на https-странице браузер не загрузит http-скрипт,
         // Модуль приложения: дополнительный источник только у сериалов из его таблицы, после основных бесплатных.
         { id: 'turkru', key: 'bs_src_turkru', name: 'Турецкие сериалы', own: true, comp: ['bs_turkru'], on: true,
           note: 'Турецкие сериалы в русской озвучке · без входа', match: hasCls('view--bs_turkru'), ready: '.bs-turkru__row.selector', item: '.bs-turkru__ep.selector',

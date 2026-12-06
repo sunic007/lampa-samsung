@@ -2764,6 +2764,12 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
             run.S.owner(ownButton) === id && run.S._compOwner('lampac') === id && run.S.owner(skaz) === 'skaz');
     }
     const ip = L.find(s => s.id === 'lampac_ip');
+    {   // http-сервер на странице https (MSX, sunic.stream, браузер) браузер заблокирует — не предлагать его там
+        const r = mk(Object.assign({}, off)), s = r.S.list.find(x => x.id === 'lampac_ip');
+        r.win.location = { protocol: 'https:' }; const onHttps = !!s.avail && !s.avail();
+        r.win.location = { protocol: 'file:' }; const onTv = !!s.avail && s.avail();
+        t('Lampac по HTTP: скрыт на https-странице, есть на ТВ (file:)', onHttps && onTv);
+    }
     t('Lampac по HTTP: «Дюна» успевает дойти до ShowyENG после русских балансеров', !!ip && ip.bal.slice(0, 3).join() === 'alloha,kinobase,showyeng');
 }
 /* ---- bssources.js: поиск по всем источникам (giveUp) ---- */
