@@ -120,6 +120,49 @@ var BSGuard = (function () {
         lsSet(LEARN_KEY, JSON.stringify(m));
     }
     function field(k) { try { return Lampa.Storage.field(k); } catch (e) { return null; } }
+
+    /* ---------- та же ссылка по http ---------- */
+
+    /* Серверы видео Filmix (их ссылки дают Z01, Showy, Online Mod, серверы Lampac) отдают один и тот же файл и по https,
+     * и по http (проверено 2026-12-06: ответ 206 на обе). Z01 и Showy дают https, Online Mod — http. Старый ТВ может не
+     * принять сертификат сервера (нет новых корней, нет нужных шифров) — тогда https-ссылка не запускается ни в одном
+     * источнике, хотя видео есть. Поэтому: https-ссылка такого сервера не пошла вообще (ошибка плеера или плеер ТВ так
+     * и не начал загрузку) — один раз пробуем её же по http. Пошла — запоминаем сервер на PLAIN_LIFE и дальше берём http
+     * сразу (beforeStart); http перестал запускаться — забываем. Только для этих серверов и не на https-странице. */
+    var PLAIN_HOSTS = ['werkecdn.me', 'cdnsqu.com'], PLAIN_KEY = 'bs_tls_plain', PLAIN_LIFE = 14 * 24 * 3600 * 1000;
+    function pageHttps() { try { return window.location.protocol === 'https:'; } catch (e) { return false; } }
+    function plainHost(u) { return /^https:\/\//i.test(String(u || '')) && PLAIN_HOSTS.indexOf(hostKey(u)) >= 0 && !pageHttps(); }
+    function toPlain(u) { return String(u).replace(/^https:/i, 'http:'); }
+    function plainMap() { try { return JSON.parse(lsGet(PLAIN_KEY) || '{}') || {}; } catch (e) { return {}; } }
+    function plainKnown(u) { var t = plainMap()[hostKey(u)]; return !!t && Date.now() - t < PLAIN_LIFE; }
+    function plainSet(host, on) {
+        var m = plainMap(), now = Date.now(), k;
+        for (k in m) if (m.hasOwnProperty(k) && now - m[k] > PLAIN_LIFE) delete m[k];
+        if (on) m[host] = now; else delete m[host];
+        lsSet(PLAIN_KEY, JSON.stringify(m));
+    }
+    /** Перед запуском: сервер известен как «только http на этом ТВ» — ссылку и её качества сразу берём по http. */
+    function plainBefore(data) {
+        var k, q = data.quality, done = false;
+        if (typeof data.url === 'string' && plainHost(data.url) && plainKnown(data.url)) { data.url = toPlain(data.url); done = true; }
+        if (q && typeof q === 'object') for (k in q) if (q.hasOwnProperty(k)) {
+            if (typeof q[k] === 'string' && plainHost(q[k]) && plainKnown(q[k])) { q[k] = toPlain(q[k]); done = true; }
+            else if (q[k] && typeof q[k].url === 'string' && plainHost(q[k].url) && plainKnown(q[k].url)) { q[k].url = toPlain(q[k].url); done = true; }
+        }
+        return done;
+    }
+    /** https-ссылка не пошла — та же по http, один раз за сеанс. true — попробовали. */
+    function plainRetry(work, why) {
+        if (!s || s.everPlayed || s.plainTried || s.plainFrom || !work || typeof work.url !== 'string' || !plainHost(work.url)) return false;
+        if (/^не отвечает/.test(why)) return false;                 // ссылка мёртвая (проверка потока) — http не поможет
+        if (why !== 'выдал ошибку' && !(s.avplay && !s.avSignal)) return false;   // загрузка шла — дело не в соединении
+        var u = toPlain(work.url);
+        s.plainTried = true; s.plainHost = hostKey(u);
+        s.tried.push(u);
+        log('https-ссылка не пошла — та же по http', s.plainHost);
+        switchTo({ name: work.quality_switched || 'auto', url: u });
+        return true;
+    }
     function onTizen() { try { return !!Lampa.Platform.is('tizen'); } catch (e) { return false; } }
     function onTizenPlayer() { return onTizen() && field('player') === 'tizen'; }
     function autoPlayer() { return lsGet('bs_player_auto') !== 'false'; }
@@ -160,6 +203,7 @@ var BSGuard = (function () {
     function beforeStart(data) {
         restorePlayer();                        // прошлый просмотр мог оставить свой плеер
         if (!enabled() || !data || !onTizen() || isChannel(data) || isTorrent(data)) return;
+        try { if (plainBefore(data)) log('сервер', hostKey(data.url), '— сразу по http'); } catch (e) {}
         var hard = isHls(data.url) && learned(data.url);
         if (autoPlayer()) {
             if (hard) { if (forcePlayer('inner', 'hlsjs')) log('автовыбор: встроенный (сервер', hostKey(data.url) + ')'); }
@@ -187,6 +231,8 @@ var BSGuard = (function () {
             everPlayed: false,      // видео в этом сеансе хоть раз шло
             paused: false,
             tried: [String(data.url || '')],
+            plainTried: false, plainHost: '',   // https-ссылку уже пробовали по http (plainRetry)
+            plainFrom: /^http:/i.test(String(data.url || '')) && plainKnown(data.url) ? hostKey(data.url) : '',   // запуск по запомненному http
             steps: 0,
             errorAt: 0,
             restarted: false,
@@ -295,6 +341,7 @@ var BSGuard = (function () {
                     try { fake = !!(window.BSSources && BSSources.played && BSSources.played(e.duration) === 'fake'); } catch (err) {}
                     if (fake || s !== sess || !s) return;
                     try { if (window.BSFix && BSFix.played) BSFix.played(); } catch (err) {}   // автоподбор нашёл рабочий
+                    if (s.plainHost) { plainSet(s.plainHost, true); log('по http пошло — сервер запомнен', s.plainHost); }
                     log('видео пошло через', ((Date.now() - s.startedAt) / 1000).toFixed(1), 'с,', s.avplay ? 'плеер ТВ' : 'встроенный', s.hls ? 'HLS' : 'файл', s.avSignal ? '(был сигнал загрузки)' : '');
                 }
                 s.played = true; s.everPlayed = true; s.watched = true;   // watched подмена потока не сбрасывает
@@ -392,6 +439,11 @@ var BSGuard = (function () {
 
         // Плеер ТВ не запустил поток .m3u8 — та же серия во встроенном плеере (hls.js), до смены источника
         if (!s.everPlayed && s.avplay && s.hls && !/^не отвечает/.test(why) && work && work.url && fallbackInner(work)) return;
+
+        // https-ссылка сервера, который отдаёт тот же файл по http, не пошла — один раз по http (старый ТВ и сертификат)
+        if (!s.everPlayed && plainRetry(work, why)) return;
+        // запомненный http сам не запустился — забываем: в следующий раз снова https
+        if (!s.everPlayed && s.plainFrom) { plainSet(s.plainFrom, false); s.plainFrom = ''; }
 
         // Видео ни разу не пошло, а это онлайн-источник с автоподбором — перебор качеств (по 25 с на каждое)
         // только тянет время: сразу другой источник — прямо в плеере, а если так нельзя — через закрытие плеера.
@@ -646,5 +698,5 @@ var BSGuard = (function () {
         }
     }
 
-    return { start: start, cfg: cfg, _hls: { isHls: isHls, hostKey: hostKey, learned: learned, learn: learn }, stalls: function () { return s ? s.stalls : 0; }, _state: function () { return s; }, _inGrace: inGrace, _hookAvplay: hookAvplay };
+    return { start: start, cfg: cfg, _hls: { isHls: isHls, hostKey: hostKey, learned: learned, learn: learn }, stalls: function () { return s ? s.stalls : 0; }, _state: function () { return s; }, _inGrace: inGrace, _hookAvplay: hookAvplay, _plain: { host: plainHost, known: plainKnown, before: plainBefore } };
 })();

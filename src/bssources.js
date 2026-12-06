@@ -57,11 +57,22 @@ var BSSources = (function () {
      * проверке не включил ничего (список показывает, ссылку не даёт): на них срок не тратим. item — пункт списка,
      * который под заставкой жмём сами (autoTry); у Z01 и Skaz свой автоподбор — им item не нужен. */
     var OM_BAL = ['collaps', 'filmix', 'cdnvideohub'], OM_SKIP = ['kodik', 'rezka2', 'hdrezka', 'anilibria', 'anilibria2', 'anilibria.top'];
-    var SHOWY_BAL = ['fxapi', 'hdvb', 'vkmovie', 'rutubemovie', 'kodik', 'veoveo'], SHOWY_SKIP = ['cdnvideohub', 'vibix', 'filmixrezka'];
-    var LAMPAC_BAL = ['hdvb', 'veoveo', 'vkmovie', 'spectre', 'kinobase', 'rutubemovie'],
+    /* VK Видео и Rutube (vkmovie, rutubemovie) ищут по названию среди роликов, которые залили люди. Сквозная проверка
+     * 2026-12-06 (63 новых названия): оба «найденных» там видео — не тот фильм («Свободное падение» → документальный
+     * «Свободное падение: Дело против Boeing»; «Мстители: Доктор Дум» → ролик «…фильм 2026» на 137 мин при 165). Поэтому
+     * они — последние из рабочих (LOOSE): после проверенных и всех остальных; пункт там берём только с названием фильма
+     * (looseOk), а длину сверяем строже (fakeVideo strict). */
+    var LOOSE = ['vkmovie', 'rutubemovie', 'vk', 'rutube', 'vk video', 'vkvideo'];
+    var SHOWY_BAL = ['fxapi', 'hdvb', 'kodik', 'veoveo'], SHOWY_SKIP = ['cdnvideohub', 'vibix', 'filmixrezka'];
+    var LAMPAC_BAL = ['hdvb', 'veoveo', 'spectre', 'kinobase'],
         LAMPAC_SKIP = ['collaps', 'zetflix', 'cdnvideohub', 'kinogo', 'vibix', 'kodik', 'vidlink', 'vidsrc', 'videasy', 'movpi', 'smashystream', 'uakino', 'geosaitebi', 'pizdatoehd', 'kinoflix'];
     var LIST = [
-        { id: 'z01', key: 'bs_src_z01', name: 'Z01', url: 'http://z01.online/live', comp: ['lampac_z'], on: true, https: true,
+        /* plain: откат на http разрешён и там, где https уже открывался. https://z01.online/live — загрузчик в 5 строк: сам
+         * код Z01 он берёт по http (http://ru.z01.online/online.js), и запросы плагина идут по http (s1–s3.z01.online) —
+         * запрет отката (пентест 2026-11-05) здесь ничего не защищает. А 2026-11-22 z01.online сменил сертификат на
+         * Let's Encrypt нового поколения (YE2 → Root YE → X2 → X1, только ECDSA) — как у skaz.tv, до которого приложение на
+         * домашнем ТВ владельца не достучалось: на таких ТВ Z01, «запомнивший» https, не загрузился бы больше никогда. */
+        { id: 'z01', key: 'bs_src_z01', name: 'Z01', url: 'http://z01.online/live', comp: ['lampac_z'], on: true, https: true, plain: true,
           note: 'Есть реклама',
           match: function (b) { return /^Z01\b/i.test(sub(b)); } },
         // запасной адрес — зеркало автора на surge.sh: GitHub закрыт у человека — Online Mod всё равно грузится
@@ -100,6 +111,12 @@ var BSSources = (function () {
           comp: ['lordfilm'], on: true, note: 'Без входа и рекламы', match: hasCls('view--lordfilm'), ready: '.lordfilm-item.selector', item: '.lordfilm-item.selector' },
         { id: 'lampac_maxvol', key: 'bs_src_lampac_maxvol', name: 'Lampac (maxvol)', url: 'https://lam.maxvol.pro/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
           note: 'Без входа · много балансеров · сервер частный, отвечает медленно', match: lampacBtn('lampac_maxvol'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: LAMPAC_BAL, skip: LAMPAC_SKIP },
+        // mitsu («Lumio», сервер Lampac): сквозная проверка 2026-12-06 — один, без остальных источников, включил 50+ из 63
+        // новых названий (Zetflix, Phantom, VeoVeo…), вход не нужен, сертификат с цепочкой RSA. Тот же online.js Lampac, что у
+        // akter-black (шлёт серверу почту CUB и номер устройства, выполняет код сервера) — поэтому выключен: это запас на
+        // случай, когда akter-black пропадёт; включается в настройках вместо него (only: 'lampac' — работает один из трёх).
+        { id: 'lampac_mitsu', key: 'bs_src_lampac_mitsu', name: 'Lampac (mitsu)', url: 'https://beta.mitsu.tv/api/online.js', comp: ['lampac'], only: 'lampac', flag: 'lampac_plugin',
+          note: 'Без входа · много балансеров · сервер частный', match: lampacBtn('lampac_mitsu'), ready: '.online-prestige.selector', item: '.online-prestige--full.selector', bal: LAMPAC_BAL, skip: LAMPAC_SKIP },
         // arkmv («Онлайн Stream», http://arkmv.ru/vod) убран в 2.3.78: адрес плагина отвечает 404, каталоги пишут «не работает»
     ];
     var SKAZ_COMP = ['lampacskaz'];
@@ -144,6 +161,29 @@ var BSSources = (function () {
         return false;
     }
     function skazUser() { return lsFilled('account_email') || lsFilled('skaz_account_key') || ownSkazPlugin(); }
+    /* Ложные «нет доступа» прежних версий (до 2.4.30). Серверы Lampac (Z01, Showy, akter) на ненайденный фильм отвечают
+     * accsdb — мы помнили это 7 дней как «нет доступа» и навсегда меняли главный источник: после одного такого названия
+     * «Смотреть» начинал с Online Mod, а Z01 шёл последним. Один раз снимаем эти отметки (у бесплатных серверов без входа
+     * настоящего «нет доступа» не бывает; у Skaz настоящий отказ вернётся при первой же попытке) и главный источник,
+     * сменённый тогда автоматически: был отказ у Z01, а главный теперь не Z01 и не Skaz; у пользователя Skaz — отказ
+     * у Skaz, а главный не Skaz. Главный, выбранный человеком после этой версии (bs_src_main_by = user), не трогаем. */
+    var MIG_KEY = 'bs_src_mig', MIG_VER = '2';
+    function lsDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
+    function migrate() {
+        if (lsGet(MIG_KEY) === MIG_VER) return false;
+        var hadZ = !!lsGet('bs_src_denied_z01'), hadSk = !!lsGet('bs_src_denied_skaz'), main = lsGet('bs_src_main') || '', i, changed = false;
+        for (i = 0; i < LIST.length; i++) if (lsGet('bs_src_denied_' + LIST[i].id)) { lsDel('bs_src_denied_' + LIST[i].id); changed = true; }
+        var auto = !!main && lsGet('bs_src_main_by') !== 'user' && ((hadZ && main !== 'z01' && main !== 'skaz') || (hadSk && main !== 'skaz' && skazUser()));
+        if (auto) {
+            if (hadSk) lsDel('bs_src_denied_skaz');
+            try { Lampa.Storage.set('bs_src_main', ''); } catch (e) {}
+            lsDel('bs_src_main');                                // ключа быть не должно: mainId() берёт источник по умолчанию
+            changed = true;
+            log('главный источник «' + main + '» был выбран из-за ложного «нет доступа» — снова по умолчанию', mainId());
+        }
+        lsSet(MIG_KEY, MIG_VER);
+        return changed;
+    }
     /** Первый включённый бесплатный источник с доступом — по порядку LIST (Z01, Online Mod, Lordfilm, Showy…) или ''. */
     function firstFree() {
         for (var i = 0; i < LIST.length; i++) if (enabled(LIST[i]) && !denied(LIST[i].id)) return LIST[i].id;
@@ -316,7 +356,7 @@ var BSSources = (function () {
         for (i = 0; s.alt && i < s.alt.length; i++) list.push(s.alt[i]);
         // https у этого плагина уже открывался на этом ТВ — на http больше не откатываемся: иначе тот, кто на пути
         // (чужой Wi-Fi), мог бы заблокировать 443 и подсунуть свой код по http (пентест 2026-11-05)
-        var tls = https || lsGet('bs_src_tls_' + s.id) === '1';
+        var tls = https || (!s.plain && lsGet('bs_src_tls_' + s.id) === '1');
         var out = list.filter(function (u, k) { return list.indexOf(u) === k && (k === 0 || !tls || /^https:/.test(u)); });
         /* Скорость: какой адрес открылся в прошлый раз — с него и начинаем (bs_src_url_<id> = «время|адрес»): основной
          * хост закрыт у человека — не ждём его при каждом запуске. Только адрес из разрешённых сейчас (out), http никогда
@@ -325,7 +365,8 @@ var BSSources = (function () {
         if (rec.length === 2 && isFinite(at) && Date.now() >= at && Date.now() - at < URL_LIFE && out.indexOf(rec[1]) >= 0) saved = rec[1];
         if (saved) {
             var pos = out.indexOf(saved);
-            if (pos > 0 && (!/^http:/.test(saved) || /^http:/.test(out[0]))) out.unshift(out.splice(pos, 1)[0]);
+            // plain (Z01): https на этом ТВ не открывается, а http открылся — с него и начинаем (URL_LIFE, потом https снова)
+            if (pos > 0 && (!/^http:/.test(saved) || /^http:/.test(out[0]) || (s.plain && !https))) out.unshift(out.splice(pos, 1)[0]);
         }
         return out.length ? out : list.slice(0, 1);
     }
@@ -475,7 +516,7 @@ var BSSources = (function () {
             // по умолчанию показываем тот, что работает сейчас (без входа в Skaz — бесплатный), а не всегда «Skaz»
             component: C, param: { name: 'bs_src_main', type: 'select', values: names, 'default': mainId() },
             field: { name: 'Главный источник для «Смотреть»', description: 'Первая кнопка на карточке' },
-            onChange: function (v) { lsSet('bs_src_main', String(v || 'skaz')); clearDenied(String(v || 'skaz')); }
+            onChange: function (v) { lsSet('bs_src_main', String(v || 'skaz')); lsSet('bs_src_main_by', 'user'); clearDenied(String(v || 'skaz')); }
         });
         LIST.forEach(function (s) {
             api.addParam({
@@ -507,6 +548,7 @@ var BSSources = (function () {
         if (!s) return false;
         lsSet(s.key, 'true');
         lsSet('bs_src_main', id);
+        lsSet('bs_src_main_by', 'user');
         try { Lampa.Storage.set(s.key, true); Lampa.Storage.set('bs_src_main', id); } catch (e) {}
         load(s, cb);
         return true;
@@ -650,20 +692,24 @@ var BSSources = (function () {
      * чего именно нет. */
     function missSay(m, name) {
         if (!m || !(m.s > 0)) return '';
+        if (m.hole) return 'Серии ' + m.e + ' (сезон ' + m.s + ') в источниках нет' + (name ? ' — выберите серию в «' + name + '»' : ' — выберите другую серию');
         return 'Сезона ' + m.s + ' в источниках пока нет' + (name ? ' — выберите серию в «' + name + '»' : ' — выберите другую серию');
     }
     /** Зовёт bsfix.js: на экране comp нет серии info {s, e, hasSeason, last}. 'ask' — перебор кончен, остались на этом
      *  списке (спросить про последнюю вышедшую); true — идём к следующему источнику; false — поиска нет. */
     function episodeMiss(comp, info) {
         if (!veil || !veil.stream || veil.playing || !search || !info) return false;
-        if (info.hasSeason && info.last > 0) {
+        // «ещё не вышла» — только когда нужная серия новее последней в списке. Серии нет в начале или середине списка
+        // (проверка 2026-12-06, «Дораэмон»: у VeoVeo серии 101–192, нужна 1-я — спрашивали «включить серию 192?») — её
+        // нет в этом источнике: ищем в других
+        if (info.hasSeason && info.last > 0 && info.e > info.last) {
             var v = veil, B = window.BSStream;
             search = null;
             try { if (B && typeof B.episodeDrop === 'function') B.episodeDrop(v.card); } catch (e) {}   // серию больше не навязываем
             veilOff();
             return 'ask';
         }
-        if (!search.miss) search.miss = { who: compOwner(comp) || search.current || '', s: info.s | 0, e: info.e | 0 };
+        if (!search.miss) search.miss = { who: compOwner(comp) || search.current || '', s: info.s | 0, e: info.e | 0, hole: !!(info.hasSeason && info.last > 0) };
         return giveUp(comp, 'noepisode');
     }
     /** Перебор кончился на карточке (btns — её кнопки): открыть экран последнего источника, что ждал выбора. */
@@ -1037,6 +1083,28 @@ var BSSources = (function () {
     function balName(it) { return balClean(it && (it.source || it.balanser || it.title)); }
     /** Место балансера в списке имён list: по ключу плагина или по подписи в меню. -1 — нет. */
     function balAt(list, it) { var a = list.indexOf(balName(it)); return a >= 0 ? a : list.indexOf(balClean(it && it.title)); }
+    function isLoose(name) { return !!name && LOOSE.indexOf(balClean(name)) >= 0; }
+    /** Пункт балансера «по названию» (VK Видео, Rutube) — тот ли фильм: в подписи есть название карточки (русское или
+     *  оригинальное) целыми словами, нет слов «трейлер», «обзор», «документальный»…, а год, если назван, — год фильма.
+     *  Название из одного короткого слова («Оно», «Она») так не проверить — тогда нужен и год в подписи. */
+    var LOOSE_BAD = /трейлер|тизер|обзор|разбор|реакци|документальн|интервью|фильм о фильме|как снимали|саундтрек|пересказ|краткое содержание|за \d+ минут|все части|нарезк|момент|смешн|клип|trailer|teaser|review|recap|behind the scenes|shorts/i;
+    function looseOk(card, text) {
+        var t = ' ' + normTitle(String(text || '').replace(/<[^>]*>/g, ' ')) + ' ', y = yearOf(card), names = [], i, hit = '';
+        if (!card || LOOSE_BAD.test(String(text || ''))) return false;
+        [card.title, card.name, card.original_title, card.original_name].forEach(function (n) { n = normTitle(n); if (n && names.indexOf(n) < 0) names.push(n); });
+        for (i = 0; i < names.length && !hit; i++) if (t.indexOf(' ' + names[i] + ' ') >= 0) hit = names[i];
+        if (!hit) return false;
+        // фильм ещё не вышел (дата выхода впереди) — в VK и Rutube под его названием только подделки
+        var rd = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(card.release_date || card.first_air_date || ''));
+        if (rd && ((+rd[1] - 1970) * 365.25 + (+rd[2] - 1) * 30.44 + (+rd[3])) * 86400000 > Date.now()) return false;
+        var first = t.indexOf(' ' + hit + ' ') === 0;                // подпись начинается с названия
+        // год — первый после названия (дальше в подписи бывает дата загрузки ролика): тот же; соседний — только когда
+        // подпись начинается с названия («Время преступления: Свободное падение (2024)» при фильме «Свободное падение»
+        // 2025 года — другой фильм)
+        var ym = / (19[3-9]\d|20[0-4]\d) /.exec(t.slice(t.indexOf(' ' + hit + ' ') + hit.length + 1)), yr = ym ? +ym[1] : 0;
+        if (yr && !(y && (yr === y || (first && Math.abs(yr - y) === 1)))) return false;
+        return yr > 0 || hit.length >= 6 || hit.indexOf(' ') > 0;
+    }
     /** Следующий балансер плагина через его меню «Источник»: сначала проверенные (src.bal), потом остальные, как стоят в
      *  меню, последними — те, что в проверке ничего не включили (src.skip). onlyBad — менять, только если сейчас выбран
      *  балансер из src.skip (первый шаг: не тратим срок на заведомо нерабочий). */
@@ -1051,15 +1119,15 @@ var BSSources = (function () {
             for (i = 0; i < p.items.length; i++) {
                 var it = p.items[i], name = balName(it);
                 if (!name) continue;
-                if (it.selected) { run.tried[name] = 1; bad = balAt(skip, it) >= 0; continue; }
+                if (it.selected) { run.tried[name] = 1; if (!run.cur) run.cur = name; bad = balAt(skip, it) >= 0; continue; }
                 if (it.ghost || run.tried[name]) continue;
                 var at = balAt(pref, it);
-                list.push({ it: it, name: name, at: balAt(skip, it) >= 0 ? 5000 + i : at < 0 ? 1000 + i : at });
+                list.push({ it: it, name: name, at: balAt(skip, it) >= 0 ? 5000 + i : balAt(LOOSE, it) >= 0 ? 3000 + i : at < 0 ? 1000 + i : at });
             }
             if (!list.length) return false;
             list.sort(function (a, b) { return a.at - b.at; });
             if (onlyBad && (!bad || list[0].at >= 5000)) return false;
-            run.tried[list[0].name] = 1; run.bal++; run.clicks = 0; run.season = false; run.hold = Date.now() + HOLD_MS;
+            run.tried[list[0].name] = 1; run.cur = list[0].name; run.bal++; run.clicks = 0; run.season = false; run.hold = Date.now() + HOLD_MS;
             log('поиск: балансер', list[0].name);
             try { p.onSelect(list[0].it); } catch (e) { log('меню плагина', e.message); }
             return true;
@@ -1084,8 +1152,14 @@ var BSSources = (function () {
             if (src.bal && nextBalancer(sc.root, src)) { veilSay('В «' + src.name + '» пробую другой вариант'); veilStep(); return true; }
             return false;
         }
-        var w = wantEp(), idx = 0, i;
+        var w = wantEp(), idx = 0, i, loose = isLoose(run.cur);
         if (isTv(veil.card) && !w) return false;                 // серию выбирает человек
+        // VK Видео, Rutube: первый пункт — не обязательно этот фильм; берём первый с его названием, нет такого — дальше
+        if (loose && !w) {
+            idx = -1;
+            for (i = 0; i < els.length && idx < 0; i++) if (looseOk(veil.card, textOf(els.eq(i)))) idx = i;
+            if (idx < 0) { log('поиск: в «' + run.cur + '» нет ролика с названием фильма'); return runFail('fake'); }
+        }
         if (w) {
             if (!run.season) {
                 var ps = pickSeason(sc.root, w.s);
@@ -1098,7 +1172,7 @@ var BSSources = (function () {
                 var el = els.eq(i), sn = seasonOf(el);
                 // фильтра сезонов нет, а нужен не первый сезон — берём только пункт, где сезон назван (иначе включили бы
                 // серию с тем же номером из чужого сезона)
-                if (epOf(el) === w.e && (sn ? sn === w.s : run.season !== 'none' || w.s === 1)) idx = i;
+                if (epOf(el) === w.e && (sn ? sn === w.s : run.season !== 'none' || w.s === 1) && (!loose || looseOk(veil.card, textOf(el)))) idx = i;
             }
             if (idx < 0) return runFail('noepisode');
         }
@@ -1314,11 +1388,14 @@ var BSSources = (function () {
      *  — тёзок нет: фильм от 40 мин, а видео короче половины или 10 мин (заглушка, реклама) либо почти вдвое длиннее.
      *    Строже нельзя: расширенные версии длиннее на треть, и это тот же фильм.
      *  Сериалы, неизвестная длина, прямой эфир (Infinity) — по длине не судим. */
-    function fakeVideo(card, dur, url) {
+    function fakeVideo(card, dur, url, strict) {
         var rt = +(card && card.runtime) || 0, sec = rt * 60;
         if (isTv(card)) return false;
         if (yearMismatch(card, url)) return true;
         if (!(dur > 0) || !isFinite(dur)) return false;
+        // ролик из VK Видео или Rutube (strict): чужое под названием фильма там обычное дело — длина должна сходиться
+        // с TMDB: не дальше 8 мин или 8 % (титры, другая версия перевода)
+        if (strict && rt >= 40 && Math.abs(dur - sec) > Math.max(480, sec * 0.08)) return true;
         var others = othersOf(card), i;
         for (i = 0; i < others.length; i++) {
             var o = others[i].runtime * 60;
@@ -1336,7 +1413,7 @@ var BSSources = (function () {
         if (veil && !(dur > 0) && dur !== -1) return '';
         var w = '';
         try { w = compOwner(Lampa.Activity.active().component); } catch (e) {}
-        if (veil && fakeVideo(veil.card, dur, playUrl)) {
+        if (veil && fakeVideo(veil.card, dur, playUrl, !!(run && isLoose(run.cur)))) {
             var v = veil, who = w || (search && search.current) || '';
             markFake(v.card.id, who);
             log('подделка', who + ' ' + Math.round(dur) + ' с при ' + v.card.runtime + ' мин' + (yearMismatch(v.card, playUrl) ? ', в имени файла другой год' : ''));
@@ -1418,6 +1495,7 @@ var BSSources = (function () {
                 s.current = list[0].key;
                 if (skazOff && byId(list[0].key)) {
                     lsSet('bs_src_main', list[0].key);
+                    lsSet('bs_src_main_by', 'auto');
                     try { Lampa.Storage.set('bs_src_main', list[0].key); } catch (e) {}
                     var said = 'Главный источник теперь «' + labelOf(list[0].key) + '». Вернуть «' + cur + '»: Sunic Apps → Онлайн-источники';
                     if (veil) { veil.after = said; veilSay('Ищу в «' + labelOf(list[0].key) + '»'); } else noty(said);
@@ -1466,6 +1544,7 @@ var BSSources = (function () {
     }
 
     function start() {
+        try { migrate(); } catch (e) { log('перенос настроек', e.message); }
         try { addSettings(); } catch (e) { log('настройки', e.message); }
         try { Lampa.Listener.follow('activity', onActivity); } catch (e) {}
         try { hookBlocked(); } catch (e) { log('заблокированные', e.message); }
@@ -1481,6 +1560,6 @@ var BSSources = (function () {
     return { start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, episodeMiss: episodeMiss, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
+        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, episodeMiss: episodeMiss, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();

@@ -178,6 +178,14 @@ var BSReport = (function () {
         ['skaz', 'Skaz', ['http://skaz.tv/ping.js']],
         ['byskaz', 'byskaz', ['http://lampa.byskaz.ru/lampainit.js']]
     ];
+    /* Только для отчёта (в подсказку и в «провайдер не пускает» не идут): открывает ли этот ТВ https-адреса с новыми
+     * сертификатами Let's Encrypt. С ноября 2026 серверы источников переходят на них (z01.online — цепочка только ECDSA,
+     * nb557.github.io — RSA); старый ТВ может такой сертификат не принять, и тогда источник «не работает» только на нём.
+     * На ПК этого не увидеть — по отчётам станет видно, у кого и на каких ТВ. */
+    var PROBES_INFO = [
+        ['tls_z01', 'https Z01', ['https://z01.online/live'], true],
+        ['tls_om', 'https Online Mod', ['https://nb557.github.io/plugins/online_mod.js'], true]
+    ];
     function reach(url, cb) {
         var x = new XMLHttpRequest(), done = false, t = Date.now();
         var fin = function (ok) { if (done) return; done = true; cb(ok, Date.now() - t); };
@@ -192,7 +200,7 @@ var BSReport = (function () {
     /** cb({internet, tmdb, skaz, byskaz, text, blocked: [имена], offline}) — все проверки сразу, не дольше NET_WAIT. */
     /** Что проверять: интернет, TMDB, Skaz, byskaz и каждый включённый источник на выбор (bssources.js: Z01, Online Mod…). */
     function probes() {
-        var out = PROBES.slice();
+        var out = PROBES.concat(PROBES_INFO);
         try {
             ((window.BSSources && window.BSSources.list) || []).forEach(function (src) {
                 if (lsGet(src.key) === 'true' && src.url) out.push([src.id, src.name, [src.url]]);
@@ -205,14 +213,15 @@ var BSReport = (function () {
         var end = function () {
             if (ended) return;
             ended = true;
-            var blocked = [], parts = [];
+            var blocked = [], parts = [], info = 0;
             list.forEach(function (p) {
                 var r = res[p[0]];
                 parts.push(p[1] + (r && r.ok ? ' ✓' : ' ✗'));
+                if (p[3]) { info++; return; }                    // справка для отчёта — не «провайдер не пускает»
                 if (p[0] !== 'internet' && !(r && r.ok)) blocked.push(p[1]);
             });
             var internet = !!(res.internet && res.internet.ok);
-            cb({ internet: internet, offline: !internet && blocked.length === list.length - 1, blocked: internet ? blocked : [], text: parts.join(', ') });
+            cb({ internet: internet, offline: !internet && blocked.length === list.length - info - 1, blocked: internet ? blocked : [], text: parts.join(', ') });
         };
         list.forEach(function (p) {
             var urls = p[2], i = 0;
