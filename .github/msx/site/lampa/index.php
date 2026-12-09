@@ -161,6 +161,9 @@ function sync_release($store, $cache, $ver) {
     // списки файлов и sha удалённых версий — тоже прочь (копились с октября)
     foreach (array_merge(glob(__DIR__ . '/.cache/files-*.json') ?: [], glob(__DIR__ . '/.cache/sha-*.json') ?: []) as $f)
         if (preg_match('#-(\d+\.\d+\.\d+)\.json$#', $f, $mm) && $mm[1] !== $ver && !is_dir("$store/" . $mm[1])) @unlink($f);
+    // метки прогрева и страницы прошлых версий — тоже (к декабрю их накопилось ~60)
+    foreach (array_merge(glob(__DIR__ . '/.cache/warm-*') ?: [], glob(__DIR__ . '/.cache/page-*.html') ?: []) as $f)
+        if (preg_match('#/(warm|page)-(\d+\.\d+\.\d+)(\.html)?$#', $f, $mm) && $mm[2] !== $ver) @unlink($f);
     return true;
 }
 function rrmdir($d) {
