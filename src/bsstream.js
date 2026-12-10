@@ -1312,6 +1312,14 @@ var BSStream = (function () {
                 '-webkit-box-pack:end;-webkit-justify-content:flex-end;justify-content:flex-end;-webkit-box-align:center;-webkit-align-items:center;align-items:center;' + tr('transform', 'none') + '!important}',
             B + ' .bs-sh--bill .bs-sh__info .bs-sh__logo:before{content:"";position:absolute;z-index:-1;left:-25%;right:-15%;top:-45%;bottom:-45%;' +
                 'background:radial-gradient(closest-side,rgba(10,12,20,.72),rgba(10,12,20,.45) 55%,rgba(10,12,20,0))}',
+            // владелец 2026-12-10: «название текстом подними выше, чем ТОП 10; иконку ТОП 10 убери — просто текстом». Название (капсула
+            // в строке сведений) на афише — отдельной строкой над текстом: span остаётся в .bs-sh__meta, но строка сведений без
+            // position, и название встаёт от края .bs-sh__info (absolute) над первой строкой; без рамки, крупно. Плашка «ТОП 10» — нет.
+            B + ' .bs-sh--bill .bs-sh__info .bs-sh__meta{position:static}',
+            B + ' .bs-sh--bill .bs-sh__info .bs-sh__meta .bs-sh__mname{position:absolute;left:0;bottom:100%;margin-bottom:.35em;max-width:100%;padding:0;border:0!important;background:none;font-size:1.7em;font-weight:800;line-height:1.2}',
+            B + ' .bs-sh__badge .bs-sh__top{display:none}',
+            // вкладка сервиса с капсулой «Сериалы · Фильмы» — текст на 1.6em ниже, чтобы название не легло на капсулу
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info{' + tr('transform', 'translateY(13.2em)') + '}',
             // сообщения Lampa — справа сверху под строкой вкладок (при многих сервисах закрывали их), не поверх ряда «Топ 10» (владелец 2026-12-04)
             // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка
             // — нейтральная: «нет трейлера» не «успех»; ошибка ядра (noty--style--error) — красная, как была; фон почти сплошной —
@@ -6591,12 +6599,14 @@ var BSStream = (function () {
              * его цвет, белый текст ≥ 4,5 : 1; на «Всё» — наш синий); в фокусе — белая, как всё. Остальное — круглые значки
              * (диаметр = высота «Смотреть») с подписью под ними ≥ 28 px при 1920 */
             '.bs-sh__btn--main{padding:0 2em 0 1.6em;background:' + MAINB + ';color:' + SCR + '}',
-            '.bs-sh__ib{display:inline-block;vertical-align:top;margin-right:1.2em;text-align:center}',
+            // владелец 2026-12-10 («чтобы не нарушать симметричность — подпись при наведении»): подпись кнопки-круга видна только
+            // у кнопки в фокусе и не держит ширину — круги стоят на равном шаге; подпись по центру под кругом (только opacity)
+            '.bs-sh__ib{position:relative;display:inline-block;vertical-align:top;margin-right:1.2em;text-align:center}',
             '.bs-sh__btn.bs-sh__btn--ic{width:2.95em;padding:0;margin:0 auto;' + tr('justify-content', 'center') + ';-webkit-box-pack:center;' + tr('transform-origin', '50% 50%') + '}',
             '.bs-sh__btn.bs-sh__btn--ic span{display:none}',
             '.bs-sh__btn.bs-sh__btn--ic svg{margin:0;width:1.35em;height:1.35em}',
-            '.bs-sh__ibl{margin-top:.35em;font-size:1.28em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6)}',
-            '.bs-sh__ib .bs-sh__btn.focus+.bs-sh__ibl{color:' + SCR + '}',
+            '.bs-sh__ibl{position:absolute;left:50%;top:100%;margin-top:.35em;font-size:1.28em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6);opacity:0;' + tr('transform', 'translateX(-50%)') + ';' + tr('transition', 'opacity .15s') + '}',
+            '.bs-sh__ib .bs-sh__btn.focus+.bs-sh__ibl{color:' + SCR + ';opacity:1}',
             // первая кнопка растёт от левого края — не выходит за край текста
             '.bs-sh__btn:first-child{' + tr('transform-origin', '0 50%') + '}',
             '.bs-sh__btn svg{width:1.3em;height:1.3em;margin-right:.6em}',

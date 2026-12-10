@@ -514,6 +514,14 @@
                 '-webkit-box-pack:end;-webkit-justify-content:flex-end;justify-content:flex-end;-webkit-box-align:center;-webkit-align-items:center;align-items:center;' + tr('transform', 'none') + '!important}',
             B + ' .bs-sh--bill .bs-sh__info .bs-sh__logo:before{content:"";position:absolute;z-index:-1;left:-25%;right:-15%;top:-45%;bottom:-45%;' +
                 'background:radial-gradient(closest-side,rgba(10,12,20,.72),rgba(10,12,20,.45) 55%,rgba(10,12,20,0))}',
+            // владелец 2026-12-10: «название текстом подними выше, чем ТОП 10; иконку ТОП 10 убери — просто текстом». Название (капсула
+            // в строке сведений) на афише — отдельной строкой над текстом: span остаётся в .bs-sh__meta, но строка сведений без
+            // position, и название встаёт от края .bs-sh__info (absolute) над первой строкой; без рамки, крупно. Плашка «ТОП 10» — нет.
+            B + ' .bs-sh--bill .bs-sh__info .bs-sh__meta{position:static}',
+            B + ' .bs-sh--bill .bs-sh__info .bs-sh__meta .bs-sh__mname{position:absolute;left:0;bottom:100%;margin-bottom:.35em;max-width:100%;padding:0;border:0!important;background:none;font-size:1.7em;font-weight:800;line-height:1.2}',
+            B + ' .bs-sh__badge .bs-sh__top{display:none}',
+            // вкладка сервиса с капсулой «Сериалы · Фильмы» — текст на 1.6em ниже, чтобы название не легло на капсулу
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info{' + tr('transform', 'translateY(13.2em)') + '}',
             // сообщения Lampa — справа сверху под строкой вкладок (при многих сервисах закрывали их), не поверх ряда «Топ 10» (владелец 2026-12-04)
             // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка
             // — нейтральная: «нет трейлера» не «успех»; ошибка ядра (noty--style--error) — красная, как была; фон почти сплошной —

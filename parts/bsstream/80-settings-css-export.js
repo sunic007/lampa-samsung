@@ -262,12 +262,14 @@
              * его цвет, белый текст ≥ 4,5 : 1; на «Всё» — наш синий); в фокусе — белая, как всё. Остальное — круглые значки
              * (диаметр = высота «Смотреть») с подписью под ними ≥ 28 px при 1920 */
             '.bs-sh__btn--main{padding:0 2em 0 1.6em;background:' + MAINB + ';color:' + SCR + '}',
-            '.bs-sh__ib{display:inline-block;vertical-align:top;margin-right:1.2em;text-align:center}',
+            // владелец 2026-12-10 («чтобы не нарушать симметричность — подпись при наведении»): подпись кнопки-круга видна только
+            // у кнопки в фокусе и не держит ширину — круги стоят на равном шаге; подпись по центру под кругом (только opacity)
+            '.bs-sh__ib{position:relative;display:inline-block;vertical-align:top;margin-right:1.2em;text-align:center}',
             '.bs-sh__btn.bs-sh__btn--ic{width:2.95em;padding:0;margin:0 auto;' + tr('justify-content', 'center') + ';-webkit-box-pack:center;' + tr('transform-origin', '50% 50%') + '}',
             '.bs-sh__btn.bs-sh__btn--ic span{display:none}',
             '.bs-sh__btn.bs-sh__btn--ic svg{margin:0;width:1.35em;height:1.35em}',
-            '.bs-sh__ibl{margin-top:.35em;font-size:1.28em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6)}',
-            '.bs-sh__ib .bs-sh__btn.focus+.bs-sh__ibl{color:' + SCR + '}',
+            '.bs-sh__ibl{position:absolute;left:50%;top:100%;margin-top:.35em;font-size:1.28em;font-weight:600;line-height:1.2;color:' + FOG + ';white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,.6);opacity:0;' + tr('transform', 'translateX(-50%)') + ';' + tr('transition', 'opacity .15s') + '}',
+            '.bs-sh__ib .bs-sh__btn.focus+.bs-sh__ibl{color:' + SCR + ';opacity:1}',
             // первая кнопка растёт от левого края — не выходит за край текста
             '.bs-sh__btn:first-child{' + tr('transform-origin', '0 50%') + '}',
             '.bs-sh__btn svg{width:1.3em;height:1.3em;margin-right:.6em}',
