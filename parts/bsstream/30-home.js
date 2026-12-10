@@ -407,7 +407,7 @@
                 // (главную уже перестраивают — h.dead: строки нет, пульт ждёт новую главную; как tabStep)
                 up: function () { if (h.dead) return; if (inSub(h.tabLast)) focusTab(h.tabRow || tabEl('tab:' + curTab)); },
                 down: function () { if (h.dead) return; var u = !inSub(h.tabLast) && subOn(); if (u) focusTab(u); else leaveTabs(); },
-                left: function () { if (!tabStep(-1) && !S.keyRep) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
+                left: function () { if (!tabStep(-1) && !S.keyRep && !TN.on) C.toggle('menu'); },     // зажатое «влево» в полосу не выезжает
                 right: function () { tabStep(1); },
                 back: function () { leaveTabs(); }
             });
@@ -539,7 +539,9 @@
                     if (kind === 'home' && h.lastBtn && fn(Navigator, 'getFocusedElement') && Navigator.getFocusedElement() === h.lastBtn) return toRows();
                     if (Navigator.canmove('down')) Navigator.move('down'); else toRows();
                 },
-                left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else if (!S.keyRep) C.toggle('menu'); },
+                // меню сверху (15-topnav.js): левой полосы нет — «влево» с края афиши ничего не делает (владелец 2026-12-10: «влево на
+                // «Смотреть» — вспышка левого меню»: ядро открывало спрятанное меню, topTake возвращало фокус)
+                left: function () { if (Navigator.canmove('left')) Navigator.move('left'); else if (!S.keyRep && !TN.on) C.toggle('menu'); },
                 right: function () { if (Navigator.canmove('right')) Navigator.move('right'); },
                 back: function () { comp.emit('back'); }
             });

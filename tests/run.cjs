@@ -7827,7 +7827,9 @@ async function serviceTests() {
         St.keyRep = false; em.length = 0;
         // 7: зажатое «влево» не открывает полосу
         const css7 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
-        t('пульт 7: «влево» у афиши и вкладок не открывает полосу, пока кнопка зажата (S.keyRep)', (css7.match(/!S\.keyRep\) C\.toggle\('menu'\)/g) || []).length === 2 && /firstInRow\(\) && e\)/.test(css7));
+        t('пульт 7: «влево» у афиши и вкладок не открывает полосу, пока кнопка зажата (S.keyRep)', (css7.match(/!S\.keyRep && !TN\.on\) C\.toggle\('menu'\)/g) || []).length === 2 && /firstInRow\(\) && e\)/.test(css7));
+        // владелец 2026-12-10: «на «Смотреть» влево — вспышка левого меню» — с меню сверху (TN.on) левую полосу не открываем вовсе
+        t('пульт 7б: меню сверху — «влево» с края афиши и вкладок левое меню Lampa не открывает', !/!S\.keyRep\) C\.toggle\('menu'\)/.test(css7));
         {   // ревью 2.4.22 (A7): зажатое «влево» гасим у первой карточки ряда, только когда пульт у рядов
             let ctl = 'items_line';
             const R7 = rec(); R7.C.enabled = () => ({ name: ctl });
