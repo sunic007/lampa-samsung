@@ -320,17 +320,35 @@
     function svcLogoUrl(s) { return s && s.logo ? img(s.logo, 'w300') : ''; }
     /** Логотип сервиса s в плитку t (поверх названия-заглушки): загрузился — у плитки класс on; не загрузился — картинку
      *  убираем, остаётся название. cls — класс картинки. */
-    function svcLogo(t, s, cls, on) {
+    function svcLogo(t, s, cls, on, wait) {
         var url = svcLogoUrl(s);
         if (!t || !url) return null;
-        var im = document.createElement('img');
+        var im = document.createElement('img'), timer = 0;
         im.className = cls + (s.plate ? ' ' + cls + '--plate' : '') + (s.wide ? ' ' + cls + '--wide' : '');
         im.setAttribute('alt', '');
-        im.onerror = function () { im.onload = im.onerror = null; $(t).removeClass(on); if (im.parentNode) im.parentNode.removeChild(im); };
-        im.onload = function () { if (!im.naturalWidth) return im.onerror && im.onerror(); im.onload = im.onerror = null; $(t).addClass(on); };
+        /* владелец 2026-12-10: «при открытии меняются лого — сделать статично». Название-заглушку прячем (класс wait), пока
+         * логотип грузится: обычно он уже в памяти (svcLogoWarm) и встаёт сразу; не пришёл за SVC_LOGO_WAIT — название */
+        var shown = function () { clearTimeout(timer); if (wait) $(t).removeClass(wait); };
+        im.onerror = function () { im.onload = im.onerror = null; $(t).removeClass(on); if (im.parentNode) im.parentNode.removeChild(im); shown(); };
+        im.onload = function () { if (!im.naturalWidth) return im.onerror && im.onerror(); im.onload = im.onerror = null; $(t).addClass(on); shown(); };
         t.appendChild(im);
         im.src = url;
+        if (im.complete && im.naturalWidth) im.onload();               // из памяти — сразу, без кадра с названием
+        else if (wait && im.onload) { $(t).addClass(wait); timer = setTimeout(shown, SVC_LOGO_WAIT); }
         return im;
+    }
+    /** Логотипы окна «Мои сервисы» — заранее в память (14 картинок w300 по 2–6 КБ), раз за запуск: окно открывается уже с ними. */
+    var SVC_LOGO_WAIT = 1500;
+    function svcLogoWarm() {
+        if (S.svcLogoWarm) return;
+        S.svcLogoWarm = [];
+        for (var i = 0; i < SERVICES.length; i++) {
+            var url = svcLogoUrl(SERVICES[i]);
+            if (!url) continue;
+            var im = new Image();
+            im.src = url;
+            S.svcLogoWarm.push(im);                                  // держим ссылку — картинка остаётся в памяти браузера
+        }
     }
     /* «Разделы Lampa» в окне «Мои сервисы» (владелец 2026-12-05): отмеченный раздел — вкладка главной после сервисов, ОК на
      * ней открывает сам раздел (главная остаётся главной). Раздел показываем, только если он есть на этом ТВ при открытии
@@ -1375,7 +1393,7 @@
             t.style.backgroundColor = s.tile;
             t.style.backgroundImage = svcGrad(svcShade(s.tile, 0.22), s.tile, svcShade(s.tile, -0.38));
             div('bs-svp__n', t, s.name);                            // название — пока логотип грузится или если не загрузился
-            svcLogo(t, s, 'bs-svp__lg', 'bs-svp__t--lg');
+            svcLogo(t, s, 'bs-svp__lg', 'bs-svp__t--lg', 'bs-svp__t--wait');
             ok(t);
         });
         // «Подборки» — после сервисов, так же отмечаются и становятся вкладкой главной; цвет — у отмеченной

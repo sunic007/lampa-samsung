@@ -406,7 +406,7 @@
             '.bs-svp__lg--plate{' + tr('filter', 'none') + ';max-height:56%}',
             '.bs-svp__t--lg .bs-svp__lg{opacity:1}',
             '.bs-svp__t--lg:not(.bs-svp__t--on):not(.focus) .bs-svp__lg{opacity:.8}',
-            '.bs-svp__t--lg .bs-svp__n{opacity:0}',
+            '.bs-svp__t--lg .bs-svp__n,.bs-svp__t--wait .bs-svp__n{opacity:0}',
             '.bs-svp__t--svc .bs-svp__n{left:.16em;right:.16em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-size:1.9em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-svp__ic svg{display:block;width:100%;height:100%}',
             '.bs-svp__t--coll .bs-svp__ic{left:1.4em;top:50%;width:3.25em;height:3.25em;margin-top:-1.625em}',

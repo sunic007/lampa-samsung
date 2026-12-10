@@ -1280,7 +1280,8 @@ var BSStream = (function () {
             // (строка «Сериалы · Фильмы» встаёт на место подписи «Netflix Сериал»: сервис и так выбран во вкладках)
             // вкладка сервиса (Netflix · Сериалы): вкладки — вторая строка под меню (с зазором), афиша — под ними; тень меню —
             // только за его строкой (иначе она гасит края вкладок), логотип ниже, описание в 2 строки — чтобы всё поместилось
-            B + ' .bs-sh--svc .bs-tabs,' + B + ' .bs-sh--home .bs-tabs{top:4.9em}',
+            // владелец 2026-12-10: «вкладки склеились» с меню — зазор 4 → ~11 px при 1280 (было top:4.9em)
+            B + ' .bs-sh--svc .bs-tabs,' + B + ' .bs-sh--home .bs-tabs{top:5.4em}',
             B + '.bs-tn-short .bs-tn{height:4.9em}',
             // сетка «Турецких» (restyle-tk): заголовок — под меню; строка «Турецкие сериалы» не нужна — раздел выбран в меню
             // воздух под меню ~0.8em (тестер 2.4.23 I: «2026» было в 4–7 px от меню)
@@ -1298,8 +1299,9 @@ var BSStream = (function () {
             B + ' .bs-sh--svc .bs-sh--bill .bs-sh__badge:not(.hide)~.bs-sh__descr,' + B + ' .bs-sh--home .bs-sh--bill .bs-sh__badge:not(.hide)~.bs-sh__descr{min-height:1.4em}',
             B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info .bs-sh__descr{-webkit-line-clamp:2;min-height:2.8em}',
             B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info--rank .bs-sh__descr{-webkit-line-clamp:1;min-height:1.4em}',
-            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info .bs-sh__logo{height:4.8em}',
-            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info--rank .bs-sh__logo{height:4em}',
+            // вкладки ниже на .5em (2026-12-10) — логотип под капсулой «Сериалы · Фильмы» на столько же ниже (было 4.8 и 4em)
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info .bs-sh__logo{height:4.3em}',
+            B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info--rank .bs-sh__logo{height:3.5em}',
             B + ' .bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo{height:7.5em}',
             B + ' .bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo{height:5em}',
             // сообщения Lampa — справа сверху под строкой вкладок (при многих сервисах закрывали их), не поверх ряда «Топ 10» (владелец 2026-12-04)
@@ -1649,17 +1651,35 @@ var BSStream = (function () {
     function svcLogoUrl(s) { return s && s.logo ? img(s.logo, 'w300') : ''; }
     /** Логотип сервиса s в плитку t (поверх названия-заглушки): загрузился — у плитки класс on; не загрузился — картинку
      *  убираем, остаётся название. cls — класс картинки. */
-    function svcLogo(t, s, cls, on) {
+    function svcLogo(t, s, cls, on, wait) {
         var url = svcLogoUrl(s);
         if (!t || !url) return null;
-        var im = document.createElement('img');
+        var im = document.createElement('img'), timer = 0;
         im.className = cls + (s.plate ? ' ' + cls + '--plate' : '') + (s.wide ? ' ' + cls + '--wide' : '');
         im.setAttribute('alt', '');
-        im.onerror = function () { im.onload = im.onerror = null; $(t).removeClass(on); if (im.parentNode) im.parentNode.removeChild(im); };
-        im.onload = function () { if (!im.naturalWidth) return im.onerror && im.onerror(); im.onload = im.onerror = null; $(t).addClass(on); };
+        /* владелец 2026-12-10: «при открытии меняются лого — сделать статично». Название-заглушку прячем (класс wait), пока
+         * логотип грузится: обычно он уже в памяти (svcLogoWarm) и встаёт сразу; не пришёл за SVC_LOGO_WAIT — название */
+        var shown = function () { clearTimeout(timer); if (wait) $(t).removeClass(wait); };
+        im.onerror = function () { im.onload = im.onerror = null; $(t).removeClass(on); if (im.parentNode) im.parentNode.removeChild(im); shown(); };
+        im.onload = function () { if (!im.naturalWidth) return im.onerror && im.onerror(); im.onload = im.onerror = null; $(t).addClass(on); shown(); };
         t.appendChild(im);
         im.src = url;
+        if (im.complete && im.naturalWidth) im.onload();               // из памяти — сразу, без кадра с названием
+        else if (wait && im.onload) { $(t).addClass(wait); timer = setTimeout(shown, SVC_LOGO_WAIT); }
         return im;
+    }
+    /** Логотипы окна «Мои сервисы» — заранее в память (14 картинок w300 по 2–6 КБ), раз за запуск: окно открывается уже с ними. */
+    var SVC_LOGO_WAIT = 1500;
+    function svcLogoWarm() {
+        if (S.svcLogoWarm) return;
+        S.svcLogoWarm = [];
+        for (var i = 0; i < SERVICES.length; i++) {
+            var url = svcLogoUrl(SERVICES[i]);
+            if (!url) continue;
+            var im = new Image();
+            im.src = url;
+            S.svcLogoWarm.push(im);                                  // держим ссылку — картинка остаётся в памяти браузера
+        }
     }
     /* «Разделы Lampa» в окне «Мои сервисы» (владелец 2026-12-05): отмеченный раздел — вкладка главной после сервисов, ОК на
      * ней открывает сам раздел (главная остаётся главной). Раздел показываем, только если он есть на этом ТВ при открытии
@@ -2704,7 +2724,7 @@ var BSStream = (function () {
             t.style.backgroundColor = s.tile;
             t.style.backgroundImage = svcGrad(svcShade(s.tile, 0.22), s.tile, svcShade(s.tile, -0.38));
             div('bs-svp__n', t, s.name);                            // название — пока логотип грузится или если не загрузился
-            svcLogo(t, s, 'bs-svp__lg', 'bs-svp__t--lg');
+            svcLogo(t, s, 'bs-svp__lg', 'bs-svp__t--lg', 'bs-svp__t--wait');
             ok(t);
         });
         // «Подборки» — после сервисов, так же отмечаются и становятся вкладкой главной; цвет — у отмеченной
@@ -3412,6 +3432,8 @@ var BSStream = (function () {
             h.panel.insertBefore(bar, h.panel.firstChild);
             comp.bsTabs = function () { return toTabs('', true); };   // «вниз» из меню сверху (topDown) — на строку вкладок
             secLate(0);
+            // логотипы окна «Мои сервисы» — заранее, когда главная уже показана (не мешаем первому экрану)
+            setTimeout(function () { try { if (!h.dead) svcLogoWarm(); } catch (e) {} }, 4000);
         }
         /* Отмеченный раздел Lampa, которого при постройке строки ещё не было: пункт меню плагина появляется позже главной
          * (тестер 2.4.25: «Спорт» cub_sport — вкладки нет после каждого запуска). Перепроверяем через SEC_LATE мс и при
@@ -6705,7 +6727,7 @@ var BSStream = (function () {
             '.bs-svp__lg--plate{' + tr('filter', 'none') + ';max-height:56%}',
             '.bs-svp__t--lg .bs-svp__lg{opacity:1}',
             '.bs-svp__t--lg:not(.bs-svp__t--on):not(.focus) .bs-svp__lg{opacity:.8}',
-            '.bs-svp__t--lg .bs-svp__n{opacity:0}',
+            '.bs-svp__t--lg .bs-svp__n,.bs-svp__t--wait .bs-svp__n{opacity:0}',
             '.bs-svp__t--svc .bs-svp__n{left:.16em;right:.16em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-size:1.9em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-svp__ic svg{display:block;width:100%;height:100%}',
             '.bs-svp__t--coll .bs-svp__ic{left:1.4em;top:50%;width:3.25em;height:3.25em;margin-top:-1.625em}',
