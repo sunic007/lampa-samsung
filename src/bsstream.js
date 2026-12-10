@@ -1305,10 +1305,10 @@ var BSStream = (function () {
             B + ' .bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo{height:7.5em}',
             B + ' .bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo{height:5em}',
             // афиша (вариант A, владелец 2026-12-10: «логотип фильма не слева, а справа», «текст подними выше»): логотип — справа на
-            // кадре (правый край — в безопасной зоне 4.3em, как часы), из потока текста ушёл — текст афиши выше на 3em. За логотипом —
+            // кадре (правый край — на 95vw, безопасная зона 5 %; 40.2em = ширина .bs-sh__info 36em + её отступ 2.4em родителя в em логотипа; замер на ТВ 1920), из потока текста ушёл — текст афиши выше на 3em. За логотипом —
             // мягкое тёмное пятно (радиальный градиент, без filter/blur: слабые ТВ). Ряды (.bs-sh--rows) — как были, логотип слева.
             B + ' .bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(11.6em)') + '}',
-            B + ' .bs-sh--bill .bs-sh__info .bs-sh__logo{position:absolute;left:auto;right:calc(42.7em - 100vw);top:50%;margin-top:-3.75em;width:24em;height:7.5em!important;' +
+            B + ' .bs-sh--bill .bs-sh__info .bs-sh__logo{position:absolute;left:auto;right:calc(40.2em - 95vw);top:50%;margin-top:-3.75em;width:24em;height:7.5em!important;' +
                 '-webkit-box-pack:end;-webkit-justify-content:flex-end;justify-content:flex-end;-webkit-box-align:center;-webkit-align-items:center;align-items:center;' + tr('transform', 'none') + '!important}',
             B + ' .bs-sh--bill .bs-sh__info .bs-sh__logo:before{content:"";position:absolute;z-index:-1;left:-25%;right:-15%;top:-45%;bottom:-45%;' +
                 'background:radial-gradient(closest-side,rgba(10,12,20,.72),rgba(10,12,20,.45) 55%,rgba(10,12,20,0))}',
