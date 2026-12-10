@@ -157,10 +157,58 @@ var BSSources = (function () {
     var DENIED_LIFE = 7 * 86400000;
     function denied(id, now) {
         var t = parseInt(lsGet('bs_src_denied_' + id) || '0', 10) || 0;
-        return t > 0 && (now || Date.now()) - t < DENIED_LIFE;
+        return (t > 0 && (now || Date.now()) - t < DENIED_LIFE) || (id === 'skaz' && skazQuiet(now));
     }
     function markDenied(id) { if (id && id.indexOf('x:') !== 0) lsSet('bs_src_denied_' + id, String(Date.now())); }
     function clearDenied(id) { try { window.localStorage.removeItem('bs_src_denied_' + id); } catch (e) {} }
+    /* Skaz сказал «нет доступа». Сам ответ бывает ложным: один балансер, сбой сервера Skaz — на «Офис тв» 2026-12-10 подписка
+     * работала, а Skaz неделю стоял последним. Поэтому переспрашиваем сервер Skaz с теми же email и uid, что шлёт его плагин:
+     * accsdb или blocked — подписки правда нет, помним DENIED_LIFE; список видео — доступ есть; нет ответа — не помним. */
+    var SKAZ_CHECK = ['online3.skaz.tv', 'online5.skaz.tv'], SKAZ_CHECK_WAIT = 10000, SKAZ_QUIET = 6 * 3600000, skazChecking = 0;
+    /** Ответ сервера Skaz: 'denied' — accsdb/blocked, 'ok' — список видео, '' — непонятно (ошибка, не JSON, другой объект). */
+    function skazAnswer(text) {
+        var j = null;
+        try { j = JSON.parse(text); } catch (e) { return ''; }
+        if (Object.prototype.toString.call(j) === '[object Array]') return 'ok';
+        return j && (j.accsdb || j.blocked) ? 'denied' : '';
+    }
+    /** Перепроверка не дала ответа (оба сервера молчат, https-страница не пускает http) — SKAZ_QUIET не начинаем с Skaz,
+     *  чтобы человек без подписки не ждал его отказа на каждом «Смотреть»; отказом на 7 дней это не считаем. */
+    function skazQuiet(now) { var t = parseInt(lsGet('bs_src_skaz_quiet') || '0', 10) || 0; return t > 0 && (now || Date.now()) - t < SKAZ_QUIET; }
+    function skazRecheck(done) {
+        if (skazChecking && Date.now() - skazChecking < 3 * (SKAZ_CHECK_WAIT + 2000)) return;
+        skazChecking = Date.now();
+        var email = '', uid = '', was = denied('skaz'), proto = pageHttps() ? 'https://' : 'http://';
+        try { email = String(Lampa.Storage.get('account_email', '') || ''); uid = String(Lampa.Storage.get('lampac_unic_id', '') || ''); } catch (e) {}
+        email = email || lsGet('account_email') || ''; uid = uid || lsGet('lampac_unic_id') || '';
+        var q = '/lite/events?id=550&title=Fight%20Club&original_title=Fight%20Club&serial=0&year=1999' +
+            (email ? '&account_email=' + encodeURIComponent(email) : '') + (uid ? '&uid=' + encodeURIComponent(uid) : '');
+        function finish(r) {
+            skazChecking = 0;
+            if (r === 'denied') { markDenied('skaz'); lsDel('bs_src_skaz_quiet'); }
+            else if (r === 'ok') { clearDenied('skaz'); lsDel('bs_src_skaz_quiet'); }
+            else lsSet('bs_src_skaz_quiet', String(Date.now()));
+            log('Skaz: перепроверка', r === 'denied' ? 'подписки нет' : r === 'ok' ? 'доступ есть' : 'без ответа — отказ не помним');
+            if (r === 'denied' && !was) noty('Skaz — по подписке, её нет. «Смотреть» начинает с бесплатного источника');
+            if (done) done(r);
+        }
+        (function ask(i) {
+            if (i >= SKAZ_CHECK.length) return finish('');
+            var x, over = false, dog = 0;
+            function next() { if (over) return; over = true; clearTimeout(dog); try { x.abort(); } catch (e) {} ask(i + 1); }
+            try { x = new XMLHttpRequest(); x.open('GET', proto + SKAZ_CHECK[i] + q, true); x.timeout = SKAZ_CHECK_WAIT; } catch (e) { return ask(i + 1); }
+            x.onload = function () {
+                if (over) return;
+                var r = x.status === 200 ? skazAnswer(x.responseText) : '';
+                if (!r) return next();
+                over = true; clearTimeout(dog);
+                finish(r);
+            };
+            x.onerror = next; x.ontimeout = next; x.onabort = next;
+            try { x.send(); } catch (e) { return next(); }
+            if (!over) dog = setTimeout(next, SKAZ_CHECK_WAIT + 2000);   // старые движки не знают x.timeout
+        })(0);
+    }
     /* Skaz — по подписке Skaz (владелец, 2026-12-01): без входа «Смотреть» по умолчанию идёт не через Skaz, а через
      * бесплатный источник. Пользователь Skaz — тот, кого узнаёт сам плагин Skaz: SkazUI.loggedIn() в skaz.tv/onlines.js
      * = непустой account_email (вход в CUB или активация устройства Skaz, там же пишется skaz_account_key), — или тот,
@@ -188,10 +236,27 @@ var BSSources = (function () {
      * (bs_src_main_by = user) — тоже. Отметку отказа Skaz (он по подписке, отказ может быть настоящим) снимаем, только
      * когда сбрасываем главный источник: иначе Skaz сразу уступил бы место тому же источнику; настоящий отказ вернётся
      * при первой же попытке. */
-    var MIG_KEY = 'bs_src_mig', MIG_VER = '2';
+    var MIG_KEY = 'bs_src_mig', MIG_VER = '3';
     function lsDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
     function migrate() {
-        if (lsGet(MIG_KEY) === MIG_VER) return false;
+        var was = lsGet(MIG_KEY);
+        if (was === MIG_VER) return false;
+        var changed = was === '2' ? false : migrate2();
+        /* 3 (2.4.33): ложный отказ Skaz до этой версии сам делал главным бесплатный источник навсегда (Офис тв, 2026-12-10:
+         * подписка есть, а главный — Lampac). У пользователя Skaz снимаем и отметку, и такой автоматический выбор; настоящий
+         * отказ вернётся через перепроверку сервера Skaz. Выбранное человеком (bs_src_main_by = user) не трогаем. */
+        if (lsGet('bs_src_main_by') === 'auto' && lsGet('bs_src_denied_skaz') && skazUser()) {
+            var main3 = lsGet('bs_src_main') || '';
+            lsDel('bs_src_denied_skaz'); lsDel('bs_src_main_by');
+            try { Lampa.Storage.set('bs_src_main', ''); } catch (e) {}
+            lsDel('bs_src_main');
+            changed = true;
+            log('главный источник «' + main3 + '» был выбран из-за отказа Skaz — снова Skaz', mainId());
+        }
+        lsSet(MIG_KEY, MIG_VER);
+        return changed;
+    }
+    function migrate2() {
         var hadZ = !!lsGet('bs_src_denied_z01'), hadSk = !!lsGet('bs_src_denied_skaz'), main = lsGet('bs_src_main') || '', i, changed = false;
         var pick = '';                                           // что выбрал бы старый автомат: первый включённый без отметки отказа
         for (i = 0; i < LIST.length && !pick; i++) if (enabled(LIST[i]) && !lsGet('bs_src_denied_' + LIST[i].id)) pick = LIST[i].id;
@@ -204,7 +269,6 @@ var BSSources = (function () {
             changed = true;
             log('главный источник «' + main + '» был выбран из-за ложного «нет доступа» — снова по умолчанию', mainId());
         }
-        lsSet(MIG_KEY, MIG_VER);
         return changed;
     }
     /** Первый включённый бесплатный источник с доступом — по порядку LIST (Z01, Online Mod, Lordfilm, Showy…) или ''. */
@@ -1802,7 +1866,9 @@ var BSSources = (function () {
                 if (nextBalancer(sc0.root, src0)) { veilSay('В «' + src0.name + '» пробую другой вариант'); veilStep(); return true; }
             }
         }
-        if (why === 'denied') markDenied(compOwner(comp) || (fresh ? search.current : ''));
+        var ownerNow = compOwner(comp) || (fresh ? search.current : '');
+        if (why === 'denied' && sameSource(ownerNow, 'skaz')) skazRecheck();   // Skaz: отметку ставит только перепроверка
+        else if (why === 'denied') markDenied(ownerNow);
         var closed = why === 'denied' || why === 'noconnect';    // для поиска «нет связи» — как «нет доступа»
         if (!fresh) return false;
         var who = compOwner(comp) || search.current;
@@ -1813,9 +1879,13 @@ var BSSources = (function () {
         // просто смотреть: идём к бесплатному источнику и делаем его главным, чтобы в следующий раз без этого крюка
         // главный меняем навсегда только при настоящем «нет доступа» (accsdb/blocked); временный сбой связи (noconnect) —
         // нет: иначе один сбой Z01 делал главным Online Mod (браузер, 2026-11-17)
-        var skazOff = why === 'denied' && sameSource(who, mainWas);   // главный без доступа — дальше главным бесплатный
-        if (why === 'denied') markDenied(who);                     // кнопка без экрана (search.current)
-        noty(skazOff ? (who === 'skaz' ? 'Skaz — по подписке, её нет' : 'В «' + cur + '» нет доступа') + '. Включаю бесплатный источник' :
+        var isSkaz = sameSource(who, 'skaz');
+        // Skaz главным навсегда не меняем: ложный отказ (Офис тв, 2026-12-10) отключал его на неделю при живой подписке;
+        // при подтверждённом отказе mainId() сама берёт бесплатный источник, пока живёт отметка
+        var skazOff = why === 'denied' && sameSource(who, mainWas) && !isSkaz;   // главный без доступа — дальше главным бесплатный
+        if (why === 'denied' && !isSkaz) markDenied(who);          // кнопка без экрана (search.current)
+        noty(skazOff ? 'В «' + cur + '» нет доступа. Включаю бесплатный источник' :
+            why === 'denied' && isSkaz ? 'Skaz не дал видео — ищу в других источниках' :
             (why === 'noconnect' ? 'С «' + cur + '» нет связи' : closed ? 'В «' + cur + '» нет доступа' : why === 'fake' ? 'В «' + cur + '» под этим названием другое видео' : why === 'noepisode' ? 'В «' + cur + '» этой серии нет' : why === 'manual' ? '«' + cur + '» не включает серию сам' : why === 'noanswer' ? '«' + cur + '» не отвечает' : why === 'nolink' ? 'В «' + cur + '» видео не открылось' : 'В «' + cur + '» нет') +
             ' — ищу в других источниках');
         log('поиск: ' + who + ' сдался', why);
@@ -1905,6 +1975,8 @@ var BSSources = (function () {
 
     function start() {
         try { migrate(); } catch (e) { log('перенос настроек', e.message); }
+        // отказ Skaz помним 7 дней — а человек мог за это время войти или оплатить: при запуске переспрашиваем сервер
+        try { if (lsGet('bs_src_denied_skaz') && skazUser()) skazRecheck(); } catch (e) { log('Skaz', e.message); }
         try { addSettings(); } catch (e) { log('настройки', e.message); }
         try { Lampa.Listener.follow('activity', onActivity); } catch (e) {}
         try { hookBlocked(); } catch (e) { log('заблокированные', e.message); }
@@ -1917,7 +1989,7 @@ var BSSources = (function () {
         try { loadAll(); } catch (e) { log('подключение', e.message); }
     }
 
-    return { start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
+    return { _skazRecheck: skazRecheck, start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
         played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,

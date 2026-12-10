@@ -33,6 +33,43 @@
    "Сделано автоматически: новая Lampa на сервере Skaz → тесты → выпуск."
   ]
  },
+ "next": {
+  "version": "2.4.33",
+  "files": [
+   "bsdevice.js",
+   "bsreport.js",
+   "skazauto.js",
+   "playerguard.js",
+   "bsfeatures.js",
+   "bsplayer.js",
+   "bsrch.js",
+   "bsprobe.js",
+   "bsfix.js",
+   "bssources.js",
+   "bsmenu.js",
+   "bscontinue.js",
+   "bsstream.js",
+   "bsstyle.js",
+   "bschrono.js",
+   "bsturk.js",
+   "bsturkru.js",
+   "bswatch.js",
+   "bshub.js",
+   "bstg.js",
+   "bsvolume.js",
+   "bstv.js",
+   "bslook.js",
+   "loader.js"
+  ],
+  "pct": 0,
+  "notes": {
+   "title": "Skaz не отключается из-за случайного отказа",
+   "items": [
+    "Если Skaz один раз ответил «нет доступа», Sunic Apps сначала переспрашивает сервер Skaz. Подписка есть — Skaz остаётся главным источником, а не уходит в конец списка на неделю.",
+    "Подписки правда нет — «Смотреть» неделю начинает с бесплатного источника, но выбранный главный источник больше не меняется навсегда."
+   ]
+  }
+ },
  "hold": [
   "2.4.21"
  ]

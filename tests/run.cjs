@@ -2779,12 +2779,43 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: t2 => notes.push(t2) },
         Listener: { follow() {} }, Plugins: { get: () => [] },
         Activity: { active: () => ({ component: 'lampacskaz', movie: { id: 5 } }), backward: () => acts.push('back') } };
-    const ctx = { window: { localStorage: ls }, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, setTimeout: () => 0, JSON, String, Object, Array, Date };
+    // сервер Skaz при перепроверке: skazSays — текст ответа, '' — нет связи; asked — куда спросили
+    let skazSays = '{"accsdb":true,"msg":"У вас нет подписки by Skaz."}';
+    const asked = [];
+    function XHR() {}
+    XHR.prototype.open = function (m, u) { this.u = u; };
+    XHR.prototype.send = function () { asked.push(this.u); if (skazSays) { this.status = 200; this.responseText = skazSays; this.onload(); } else this.onerror(); };
+    const ctx = { window: { localStorage: ls }, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, setTimeout: () => 0, clearTimeout() {}, JSON, String, Object, Array, Date, XMLHttpRequest: XHR, encodeURIComponent };
     ctx.window.window = ctx.window; vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
     const S = ctx.M;
+    // ложный отказ (Офис тв, 2026-12-10): Skaz сказал «нет доступа», а сервер Skaz отдаёт список — Skaz не помечаем
+    skazSays = '[{"name":"KinoPub ~ 4K","balanser":"kinopub"}]';
     S.startSearch(5, 'skaz');
-    t('поиск: Skaz без доступа — назад на карточку, ищем дальше', S.giveUp('lampacskaz', 'denied') === true && acts.join() === 'back' && /Skaz — по подписке, её нет\. Включаю бесплатный источник/.test(notes[0]));
+    t('Skaz: ложный «нет доступа» — сервер Skaz отдаёт список, Skaz без отметки и остаётся главным',
+        S.giveUp('lampacskaz', 'denied') === true && !S._denied('skaz') && S.mainId() === 'skaz' && !('bs_src_main' in store) &&
+        /lite\/events\?id=550.*account_email=u%40x/.test(asked[0]) && /Skaz не дал видео — ищу в других источниках/.test(notes[0]));
+    // сервер Skaz не ответил — отказ тоже не помним
+    skazSays = ''; asked.length = 0; notes.length = 0; acts.length = 0;
+    S.startSearch(5, 'skaz'); S.giveUp('lampacskaz', 'denied');
+    t('Skaz: перепроверка без ответа (оба сервера) — отказ на 7 дней не помним', asked.length === 2 && !('bs_src_denied_skaz' in store) && 'bs_src_skaz_quiet' in store);
+    t('Skaz: без ответа — 6 часов не начинаем с Skaz (человек без подписки не ждёт его на каждом «Смотреть»), потом снова',
+        S._denied('skaz') && !S._denied('skaz', Date.now() + 7 * 3600000));
+    delete store.bs_src_skaz_quiet;
+    // первый сервер ответил не JSON, второй — списком; blocked — как accsdb; «доступ есть» снимает прежнюю отметку
+    const seq = ['<html>502</html>', '[{"balanser":"kinopub"}]']; asked.length = 0;
+    const XHR0 = XHR.prototype.send; XHR.prototype.send = function () { asked.push(this.u); this.status = 200; this.responseText = seq.shift(); this.onload(); };
+    store.bs_src_denied_skaz = String(Date.now());
+    S._skazRecheck();
+    t('Skaz: первый сервер ответил ошибкой — спросили второй; доступ есть — прежняя отметка снята', asked.length === 2 && /online5/.test(asked[1]) && !S._denied('skaz'));
+    XHR.prototype.send = XHR0;
+    skazSays = '{"blocked":true}'; S._skazRecheck();
+    t('Skaz: blocked — как «нет подписки»', S._denied('skaz') && !('bs_src_skaz_quiet' in store));
+    delete store.bs_src_denied_skaz;
+    skazSays = '{"accsdb":true,"msg":"У вас нет подписки by Skaz."}'; notes.length = 0; acts.length = 0;
+    S.startSearch(5, 'skaz');
+    t('поиск: Skaz без доступа — назад на карточку, ищем дальше', S.giveUp('lampacskaz', 'denied') === true && acts.join() === 'back' &&
+        /^Skaz — по подписке, её нет/.test(notes[0]) && /Skaz не дал видео — ищу в других источниках/.test(notes[1]));
     t('поиск: Skaz записан как пробованный', S._search().tried.join() === 'skaz');
     S.startSearch(7, 'skaz');
     t('поиск: на экране другого фильма — не трогаем', S.giveUp('lampacskaz', 'empty') === false);
@@ -2814,14 +2845,17 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         Activity: { active: () => ({ component: comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { backs++; if (!stuckBack) comp = 'full'; else stuckBack--; } } };
     const $ = () => ({ find: () => ({ each: f => card.forEach(x => f.call(x)) }) });
     $.trim = x => String(x).trim();
-    const ctx = { window: { localStorage: ls }, Lampa, $, console: { log() {} }, setTimeout: f => f(), JSON, String, Object, Array, Date };
+    function XHR() {}
+    XHR.prototype.open = function () {};
+    XHR.prototype.send = function () { this.status = 200; this.responseText = '{"accsdb":true}'; this.onload(); };
+    const ctx = { window: { localStorage: ls }, Lampa, $, console: { log() {} }, setTimeout: f => f(), clearTimeout() {}, JSON, String, Object, Array, Date, XMLHttpRequest: XHR, encodeURIComponent };
     ctx.window.window = ctx.window; vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
     const S = ctx.M;
     S.startSearch(5, 'skaz');
     S.giveUp('lampacskaz', 'denied');
-    t('Skaz без подписки: сразу Z01 и он главный, подсказка где вернуть Skaz', pressed.join() === 'Z01 2.1:hover:enter' && store.bs_src_main === 'z01' &&
-        /Главный источник теперь «Z01»\. Вернуть «Skaz»: Sunic Apps → Онлайн-источники/.test(notes[1]));
+    t('Skaz без подписки (сервер подтвердил): сразу Z01; главный навсегда не меняем — на 7 дней главный Z01 по отметке', pressed.join() === 'Z01 2.1:hover:enter' &&
+        !('bs_src_main' in store) && S._denied('skaz') && S.mainId() === 'z01' && !S._denied('skaz', Date.now() + 8 * 86400000));
     // видео не пошло в Z01, свои источники Z01 кончились — сразу следующий плагин, а не «выберите вручную»
     comp = 'lampac_z'; pressed.length = 0; card.push(b('view--online view--online_mod', 'Online Mod', 'Онлайн'));
     t('2.3.94: переход к следующему плагину из плеера выключен (на ТВ шёл по кругу) — ничего не нажимаем', S.fallback('noanswer') === false && pressed.length === 0);
@@ -12190,6 +12224,16 @@ async function serviceTests() {
         m = mkS({ bs_src_denied_showy: '1765000000000', bs_src_main: 'z01' });
         m.S._migrate();
         t('перенос: главный и так Z01 — остаётся', m.st.bs_src_main === 'z01' && !('bs_src_denied_showy' in m.st));
+        // 3 (2.4.33): Офис тв 2026-12-10 — ложный отказ Skaz сделал главным Lampac навсегда; перенос 2 уже прошёл
+        m = mkS({ bs_src_mig: '2', account_email: 'u@x', bs_src_main: 'lampac_akter', bs_src_main_by: 'auto', bs_src_denied_skaz: String(Date.now()) });
+        t('перенос 3: у пользователя Skaz главный, выбранный автоматом после отказа Skaz, снят — снова Skaz',
+            m.S._migrate() === true && !('bs_src_main' in m.st) && !('bs_src_main_by' in m.st) && !('bs_src_denied_skaz' in m.st) && m.S.mainId() === 'skaz' && m.st.bs_src_mig === '3');
+        m = mkS({ bs_src_mig: '2', account_email: 'u@x', bs_src_main: 'lampac_akter', bs_src_main_by: 'user', bs_src_denied_skaz: String(Date.now()) });
+        m.S._migrate();
+        t('перенос 3: главный выбрал человек — не трогаем', m.st.bs_src_main === 'lampac_akter' && 'bs_src_denied_skaz' in m.st);
+        m = mkS({ bs_src_mig: '2', bs_src_main: 'z01', bs_src_main_by: 'auto', bs_src_denied_skaz: String(Date.now()) });
+        m.S._migrate();
+        t('перенос 3: без входа (не пользователь Skaz) — не трогаем', m.st.bs_src_main === 'z01' && 'bs_src_denied_skaz' in m.st);
     }
     // 2. VK Видео и Rutube: ролик — тот ли фильм
     m = mkS();
