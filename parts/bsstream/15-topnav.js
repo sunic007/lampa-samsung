@@ -506,6 +506,14 @@
             B + ' .bs-sh--svc .bs-sh--bill .bs-tabs--sub~.bs-sh__info--rank .bs-sh__logo{height:3.5em}',
             B + ' .bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info .bs-sh__logo{height:7.5em}',
             B + ' .bs-sh--svc .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo,' + B + ' .bs-sh--home .bs-sh--bill .bs-tabs:not(.bs-tabs--sub)~.bs-sh__info--rank .bs-sh__logo{height:5em}',
+            // афиша (вариант A, владелец 2026-12-10: «логотип фильма не слева, а справа», «текст подними выше»): логотип — справа на
+            // кадре (правый край — в безопасной зоне 4.3em, как часы), из потока текста ушёл — текст афиши выше на 3em. За логотипом —
+            // мягкое тёмное пятно (радиальный градиент, без filter/blur: слабые ТВ). Ряды (.bs-sh--rows) — как были, логотип слева.
+            B + ' .bs-sh--bill .bs-sh__info{' + tr('transform', 'translateY(11.6em)') + '}',
+            B + ' .bs-sh--bill .bs-sh__info .bs-sh__logo{position:absolute;left:auto;right:calc(42.7em - 100vw);top:50%;margin-top:-3.75em;width:24em;height:7.5em!important;' +
+                '-webkit-box-pack:end;-webkit-justify-content:flex-end;justify-content:flex-end;-webkit-box-align:center;-webkit-align-items:center;align-items:center;' + tr('transform', 'none') + '!important}',
+            B + ' .bs-sh--bill .bs-sh__info .bs-sh__logo:before{content:"";position:absolute;z-index:-1;left:-25%;right:-15%;top:-45%;bottom:-45%;' +
+                'background:radial-gradient(closest-side,rgba(10,12,20,.72),rgba(10,12,20,.45) 55%,rgba(10,12,20,0))}',
             // сообщения Lampa — справа сверху под строкой вкладок (при многих сервисах закрывали их), не поверх ряда «Топ 10» (владелец 2026-12-04)
             // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка
             // — нейтральная: «нет трейлера» не «успех»; ошибка ядра (noty--style--error) — красная, как была; фон почти сплошной —
