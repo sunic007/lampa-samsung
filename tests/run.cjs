@@ -2781,11 +2781,11 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         Activity: { active: () => ({ component: 'lampacskaz', movie: { id: 5 } }), backward: () => acts.push('back') } };
     // сервер Skaz при перепроверке: skazSays — текст ответа, '' — нет связи; asked — куда спросили
     let skazSays = '{"accsdb":true,"msg":"У вас нет подписки by Skaz."}';
-    const asked = [];
+    const asked = [], timers = [];
     function XHR() {}
     XHR.prototype.open = function (m, u) { this.u = u; };
     XHR.prototype.send = function () { asked.push(this.u); if (skazSays) { this.status = 200; this.responseText = skazSays; this.onload(); } else this.onerror(); };
-    const ctx = { window: { localStorage: ls }, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, setTimeout: () => 0, clearTimeout() {}, JSON, String, Object, Array, Date, XMLHttpRequest: XHR, encodeURIComponent };
+    const ctx = { window: { localStorage: ls }, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, setTimeout: f => timers.push(f), clearTimeout() {}, JSON, String, Object, Array, Date, XMLHttpRequest: XHR, encodeURIComponent };
     ctx.window.window = ctx.window; vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
     const S = ctx.M;
@@ -2795,12 +2795,14 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('Skaz: ложный «нет доступа» — сервер Skaz отдаёт список, Skaz без отметки и остаётся главным',
         S.giveUp('lampacskaz', 'denied') === true && !S._denied('skaz') && S.mainId() === 'skaz' && !('bs_src_main' in store) &&
         /lite\/events\?id=550.*account_email=u%40x/.test(asked[0]) && /Skaz не дал видео — ищу в других источниках/.test(notes[0]));
-    // сервер Skaz не ответил — отказ тоже не помним
-    skazSays = ''; asked.length = 0; notes.length = 0; acts.length = 0;
-    S.startSearch(5, 'skaz'); S.giveUp('lampacskaz', 'denied');
-    t('Skaz: перепроверка без ответа (оба сервера) — отказ на 7 дней не помним', asked.length === 2 && !('bs_src_denied_skaz' in store) && 'bs_src_skaz_quiet' in store);
-    t('Skaz: без ответа — 6 часов не начинаем с Skaz (человек без подписки не ждёт его на каждом «Смотреть»), потом снова',
-        S._denied('skaz') && !S._denied('skaz', Date.now() + 7 * 3600000));
+    // сервер Skaz не ответил — через 30 с спрашиваем ещё раз; снова нет — отказ на 7 дней не помним
+    skazSays = ''; asked.length = 0; timers.length = 0;
+    S._skazRecheck();
+    t('Skaz: оба сервера молчат — повтор позже, пока ничего не помечаем', asked.length === 2 && timers.length === 1 && !('bs_src_skaz_quiet' in store) && !S._denied('skaz'));
+    timers.shift()();
+    t('Skaz: и повтор без ответа — отказ на 7 дней не помним', asked.length === 4 && !('bs_src_denied_skaz' in store) && 'bs_src_skaz_quiet' in store);
+    t('Skaz: без ответа — 2 часа не начинаем с Skaz (человек без подписки не ждёт его на каждом «Смотреть»), потом снова',
+        S._denied('skaz') && !S._denied('skaz', Date.now() + 3 * 3600000));
     delete store.bs_src_skaz_quiet;
     // первый сервер ответил не JSON, второй — списком; blocked — как accsdb; «доступ есть» снимает прежнюю отметку
     const seq = ['<html>502</html>', '[{"balanser":"kinopub"}]']; asked.length = 0;

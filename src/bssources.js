@@ -164,7 +164,7 @@ var BSSources = (function () {
     /* Skaz сказал «нет доступа». Сам ответ бывает ложным: один балансер, сбой сервера Skaz — на «Офис тв» 2026-12-10 подписка
      * работала, а Skaz неделю стоял последним. Поэтому переспрашиваем сервер Skaz с теми же email и uid, что шлёт его плагин:
      * accsdb или blocked — подписки правда нет, помним DENIED_LIFE; список видео — доступ есть; нет ответа — не помним. */
-    var SKAZ_CHECK = ['online3.skaz.tv', 'online5.skaz.tv'], SKAZ_CHECK_WAIT = 10000, SKAZ_QUIET = 6 * 3600000, skazChecking = 0;
+    var SKAZ_CHECK = ['online3.skaz.tv', 'online5.skaz.tv'], SKAZ_CHECK_WAIT = 10000, SKAZ_QUIET = 2 * 3600000, SKAZ_RETRY = 30000, skazChecking = 0;
     /** Ответ сервера Skaz: 'denied' — accsdb/blocked, 'ok' — список видео, '' — непонятно (ошибка, не JSON, другой объект). */
     function skazAnswer(text) {
         var j = null;
@@ -172,11 +172,11 @@ var BSSources = (function () {
         if (Object.prototype.toString.call(j) === '[object Array]') return 'ok';
         return j && (j.accsdb || j.blocked) ? 'denied' : '';
     }
-    /** Перепроверка не дала ответа (оба сервера молчат, https-страница не пускает http) — SKAZ_QUIET не начинаем с Skaz,
+    /** Перепроверка не дала ответа и через SKAZ_RETRY (оба сервера молчат, https-страница не пускает http) — SKAZ_QUIET не начинаем с Skaz,
      *  чтобы человек без подписки не ждал его отказа на каждом «Смотреть»; отказом на 7 дней это не считаем. */
     function skazQuiet(now) { var t = parseInt(lsGet('bs_src_skaz_quiet') || '0', 10) || 0; return t > 0 && (now || Date.now()) - t < SKAZ_QUIET; }
     function skazRecheck(done) {
-        if (skazChecking && Date.now() - skazChecking < 3 * (SKAZ_CHECK_WAIT + 2000)) return;
+        if (skazChecking && Date.now() - skazChecking < SKAZ_RETRY + 5 * (SKAZ_CHECK_WAIT + 2000)) return;
         skazChecking = Date.now();
         var email = '', uid = '', was = denied('skaz'), proto = pageHttps() ? 'https://' : 'http://';
         try { email = String(Lampa.Storage.get('account_email', '') || ''); uid = String(Lampa.Storage.get('lampac_unic_id', '') || ''); } catch (e) {}
@@ -192,8 +192,15 @@ var BSSources = (function () {
             if (r === 'denied' && !was) noty('Skaz — по подписке, её нет. «Смотреть» начинает с бесплатного источника');
             if (done) done(r);
         }
+        var again = false;
         (function ask(i) {
-            if (i >= SKAZ_CHECK.length) return finish('');
+            // сервер Skaz бывает медленным (Офис тв 2026-12-10: первый раз оба молчали 10 с, через минуту — ответ за 0,2 с)
+            if (i >= SKAZ_CHECK.length) {
+                if (again || typeof XMLHttpRequest === 'undefined') return finish('');
+                again = true;
+                try { setTimeout(function () { ask(0); }, SKAZ_RETRY); } catch (e) { finish(''); }
+                return;
+            }
             var x, over = false, dog = 0;
             function next() { if (over) return; over = true; clearTimeout(dog); try { x.abort(); } catch (e) {} ask(i + 1); }
             try { x = new XMLHttpRequest(); x.open('GET', proto + SKAZ_CHECK[i] + q, true); x.timeout = SKAZ_CHECK_WAIT; } catch (e) { return ask(i + 1); }
