@@ -6649,6 +6649,18 @@ var BSStream = (function () {
     /** Подписи меню Lampa.Select идут в разметку как HTML (шаблон {title}) — экранируем. */
     function karEsc(t) { return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function karLow(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е'); }
+    /* Поиск: кириллица и латиница — одно и то же («Фаррух Зокиров» = «Farrux Zokirov» = «Farruh»), узбекские буквы
+     * (o', g', ў, қ, ғ, ҳ) — без значков, двойные буквы — одной (Фаррух/Farux). Владелец 2026-12-11: «Фаррух Зокиров» не находился. */
+    var KAR_TR = { 'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ж': 'j', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm',
+        'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'h', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'sh',
+        'ъ': '', 'ы': 'i', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya', 'ў': 'o', 'қ': 'k', 'ғ': 'g', 'ҳ': 'h' };
+    // кто под каким именем ещё известен (имя исполнителя в каталоге → что ещё ищут)
+    var KAR_AKA = { 'yala': 'faruh zokirov' };
+    function karFold(t) {
+        t = karLow(t).replace(/[а-яўқғҳ]/g, function (c) { return KAR_TR[c]; });
+        return t.replace(/['`\u2018\u2019\u02bb\u02bc]/g, '').replace(/kh|x/g, 'h').replace(/q/g, 'k').replace(/dj/g, 'j').replace(/([a-z])\1+/g, '$1');
+    }
+    function karFindText(x) { var a = karFold(x.a); return karFold(x.s) + ' ' + a + (KAR_AKA.hasOwnProperty(a) ? ' ' + KAR_AKA[a] : ''); }
     function karIds(k) { var v = null; try { v = JSON.parse(lsGet(k) || '[]'); } catch (e) { v = null; } if (!isArr(v)) return []; var o = []; for (var i = 0; i < v.length; i++) if (typeof v[i] === 'string' && KAR_ID.test(v[i]) && o.indexOf(v[i]) < 0) o.push(v[i]); return o; }
     function karSave(k, v) { lsSet(k, JSON.stringify(v.slice(0, 200))); }
     function karDur(sec) { sec = Math.round(+sec || 0); var m = Math.floor(sec / 60), s = sec % 60; return sec ? m + ':' + (s < 10 ? '0' : '') + s : ''; }
@@ -6990,10 +7002,11 @@ var BSStream = (function () {
         function fltSoon() { clearTimeout(fltT); var id = KAR_FLT[fltAt].id; fltT = setTimeout(function () { fltT = 0; if (!dead) fltSet(id); }, 180); }
         function idsToList(ids) { var o = []; for (var i = 0; i < ids.length; i++) if (d.by.hasOwnProperty(ids[i])) o.push(d.by[ids[i]]); return o; }
         function find(q) {
-            var w = karLow(q).split(/\s+/), o = [], i, x, t, j, ok;
+            var w = karFold(q).split(/\s+/), o = [], i, x, t, j, ok;
+            if (!d.f) { d.f = []; for (i = 0; i < d.s.length; i++) d.f.push(d.s[i] ? karFindText(d.s[i]) : ''); }   // один раз на каталог
             for (i = 0; i < d.s.length && o.length < 300; i++) {
                 x = d.s[i]; if (!x || (flt !== 'all' && d.lg[i] !== flt)) continue;
-                t = karLow(x.s + ' ' + x.a); ok = true;
+                t = d.f[i]; ok = true;
                 for (j = 0; j < w.length && ok; j++) if (w[j] && t.indexOf(w[j]) < 0) ok = false;
                 if (ok) o.push(i);
             }
@@ -8399,7 +8412,7 @@ var BSStream = (function () {
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
+        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,

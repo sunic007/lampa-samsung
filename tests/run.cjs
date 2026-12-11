@@ -7690,6 +7690,14 @@ async function serviceTests() {
                         const KP3 = V.kar.prep({ s: [['aaaaaaaaaaa', 'Раз', 'Шахзода', 100], ['bbbbbbbbbbb', 'Два', 'Шахзода', 100], ['ccccccccccc', 'Три', 'Алсу', 100]], c: { uz: [0], ru: [1, 2], pop: [0] } });
                         t('караоке (владелец 2026-12-11: «узбекские песни искать или русские»): язык песни — по разделу; у исполнителя — счёт по языкам',
                             KP3.lg[0] === 'uz' && KP3.lg[1] === 'ru' && KP3.arts.find(x => x.a === 'Шахзода').g.uz === 1 && KP3.arts.find(x => x.a === 'Шахзода').g.ru === 1 && !KP3.arts.find(x => x.a === 'Алсу').g.uz);
+                        {   // владелец 2026-12-11: «набрал фаррух зокиров — не может найти»: в каталоге латиница и «Ялла»
+                            const F = V.kar.fold, T = x => V.kar.findText(x), has = (q, x) => F(q).split(/\s+/).every(w => T(x).indexOf(w) >= 0);
+                            t('караоке: поиск — кириллица = латиница, узбекские буквы и двойные буквы не мешают, «Зокиров» находит «Ялла»',
+                                has('фаррух', { s: 'Bor', a: 'Farruh Fazel' }) && has('Farrux', { s: 'Zina', a: 'Farrux Raimov' }) && has('севара', { s: 'X', a: 'Sevara Nazarxon' }) &&
+                                has("o'zbekiston", { s: 'Oʻzbekiston', a: 'Yalla' }) && has('ўзбекистон', { s: "O'zbekiston", a: 'Yalla' }) &&
+                                has('фаррух зокиров', { s: 'Учкудук', a: 'Ялла' }) && has('Farrux Zokirov', { s: 'Vatanim', a: 'Yalla' }) &&
+                                has('ёлка', { s: 'Ёлочка', a: 'Дети' }) === false && has('елочк', { s: 'Ёлочка', a: 'Дети' }) && !has('шерали', { s: 'Karvon', a: 'Lola' }));
+                        }
                         t('караоке (ревью 2.4.47): исполнители «constructor», «toString» — обычные имена, без ошибки',
                             KP2.arts.map(x => x.a + ':' + x.n.length).join() === 'constructor:1,toString:1');
                         {   // ревью 2.4.47 №1: переход к следующей песне плейлиста — ядро шлёт destroy, затем start (app.js PlayerPlaylist 'select')

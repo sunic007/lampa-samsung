@@ -86,6 +86,18 @@
     /** Подписи меню Lampa.Select идут в разметку как HTML (шаблон {title}) — экранируем. */
     function karEsc(t) { return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function karLow(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е'); }
+    /* Поиск: кириллица и латиница — одно и то же («Фаррух Зокиров» = «Farrux Zokirov» = «Farruh»), узбекские буквы
+     * (o', g', ў, қ, ғ, ҳ) — без значков, двойные буквы — одной (Фаррух/Farux). Владелец 2026-12-11: «Фаррух Зокиров» не находился. */
+    var KAR_TR = { 'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ж': 'j', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm',
+        'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'h', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'sh',
+        'ъ': '', 'ы': 'i', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya', 'ў': 'o', 'қ': 'k', 'ғ': 'g', 'ҳ': 'h' };
+    // кто под каким именем ещё известен (имя исполнителя в каталоге → что ещё ищут)
+    var KAR_AKA = { 'yala': 'faruh zokirov' };
+    function karFold(t) {
+        t = karLow(t).replace(/[а-яўқғҳ]/g, function (c) { return KAR_TR[c]; });
+        return t.replace(/['`\u2018\u2019\u02bb\u02bc]/g, '').replace(/kh|x/g, 'h').replace(/q/g, 'k').replace(/dj/g, 'j').replace(/([a-z])\1+/g, '$1');
+    }
+    function karFindText(x) { var a = karFold(x.a); return karFold(x.s) + ' ' + a + (KAR_AKA.hasOwnProperty(a) ? ' ' + KAR_AKA[a] : ''); }
     function karIds(k) { var v = null; try { v = JSON.parse(lsGet(k) || '[]'); } catch (e) { v = null; } if (!isArr(v)) return []; var o = []; for (var i = 0; i < v.length; i++) if (typeof v[i] === 'string' && KAR_ID.test(v[i]) && o.indexOf(v[i]) < 0) o.push(v[i]); return o; }
     function karSave(k, v) { lsSet(k, JSON.stringify(v.slice(0, 200))); }
     function karDur(sec) { sec = Math.round(+sec || 0); var m = Math.floor(sec / 60), s = sec % 60; return sec ? m + ':' + (s < 10 ? '0' : '') + s : ''; }
@@ -427,10 +439,11 @@
         function fltSoon() { clearTimeout(fltT); var id = KAR_FLT[fltAt].id; fltT = setTimeout(function () { fltT = 0; if (!dead) fltSet(id); }, 180); }
         function idsToList(ids) { var o = []; for (var i = 0; i < ids.length; i++) if (d.by.hasOwnProperty(ids[i])) o.push(d.by[ids[i]]); return o; }
         function find(q) {
-            var w = karLow(q).split(/\s+/), o = [], i, x, t, j, ok;
+            var w = karFold(q).split(/\s+/), o = [], i, x, t, j, ok;
+            if (!d.f) { d.f = []; for (i = 0; i < d.s.length; i++) d.f.push(d.s[i] ? karFindText(d.s[i]) : ''); }   // один раз на каталог
             for (i = 0; i < d.s.length && o.length < 300; i++) {
                 x = d.s[i]; if (!x || (flt !== 'all' && d.lg[i] !== flt)) continue;
-                t = karLow(x.s + ' ' + x.a); ok = true;
+                t = d.f[i]; ok = true;
                 for (j = 0; j < w.length && ok; j++) if (w[j] && t.indexOf(w[j]) < 0) ok = false;
                 if (ok) o.push(i);
             }
