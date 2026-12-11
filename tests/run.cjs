@@ -196,6 +196,104 @@ t('кэш: метка ставится до #, а не во фрагмент', /
 }
 
 {
+    // Сезонное оформление (владелец 2026-12-11): время года по дате, лёгкий эффект, не мешает смотреть
+    const store = {}, follows = {};
+    const mkEl = tag => { const e = { tagName: tag, className: '', id: '', attrs: {}, children: [], parentNode: null, innerHTML: '', textContent: '',
+        setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+        removeChild(c) { this.children = this.children.filter(x => x !== c); c.parentNode = null; return c; } }; return e; };
+    const body = mkEl('body'), head = mkEl('head');
+    let weak = false, anim = true;
+    const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
+        BSDevice: { weak: () => weak } };
+    const doc = { body, head, hidden: false, createElement: mkEl };
+    const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {} } }), Node: function () {}, document: doc, console: { log() {} },
+        setTimeout: f => f(), clearTimeout() {}, setInterval: () => 1, clearInterval() {}, Date, Math, JSON,
+        Lampa: { Noty: { show() {} }, Storage: { field: k => (k === 'animation' ? anim : null), listener: { follow() {} } },
+            Player: { listener: { follow: (n, f) => { follows[n] = f; } } } } };
+    ctx.Node.prototype = { appendChild() {} }; w.window = w; vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'bsseason.js'), 'utf8') + ';this.M=BSSeason;', ctx);
+    const SN = ctx.M, D = (y, m) => new Date(y, m, 15);
+    t('сезон: декабрь, январь, февраль — зима; март–май — весна; июнь–август — лето; сентябрь–ноябрь — осень',
+        [11, 0, 1].every(m => SN._seasonOf(D(2026, m)) === 'winter') && [2, 3, 4].every(m => SN._seasonOf(D(2026, m)) === 'spring') &&
+        [5, 6, 7].every(m => SN._seasonOf(D(2026, m)) === 'summer') && [8, 9, 10].every(m => SN._seasonOf(D(2026, m)) === 'autumn'));
+    t('сезон: по умолчанию — по дате (без настройки — сезон сегодняшнего дня)', SN._seasonWant() === SN._seasonOf(new Date()));
+    store.bs_season = 'spring'; t('сезон: выбран вручную — он и показан', SN._seasonWant() === 'spring');
+    store.bs_season = 'off'; t('сезон: «Выключено» — ничего', SN._seasonWant() === '');
+    store.bs_season = 'auto'; weak = true; t('сезон: слабый ТВ / «Плавный режим» — выключено', SN._seasonWant() === '');
+    weak = false; anim = false; t('сезон: анимация Lampa выключена — выключено', SN._seasonWant() === '');
+    anim = true;
+    store.bs_season = 'winter';
+    SN.start();
+    const layer = () => body.children.find(e => /\bbs-ssn\b/.test(e.className)) || null;
+    const L = layer(), css = (head.children.find(e => e.id === 'bs-season-css') || {}).textContent || '';
+    t('сезон: слой один, класс времени года, для экранного диктора скрыт', !!L && /bs-ssn--winter/.test(L.className) && L.attrs['aria-hidden'] === 'true' &&
+        body.children.filter(e => /\bbs-ssn\b/.test(e.className)).length === 1);
+    t('сезон: три листа (3 слоя), частиц мало — по 13 на экран листа (снег), повтор сверху вниз без шва',
+        (L.innerHTML.match(/class="bs-ssn__s /g) || []).length === 3 && (L.innerHTML.match(/bs-ssn__p/g) || []).length === 78);
+    t('сезон: зима — настоящие снежинки (шесть лучей) и пушистые хлопья, снег наискосок, иней в углах и дымка внизу',
+        /<svg class="bs-ssn__p"/.test(L.innerHTML) && /radial-gradient\(circle,#fff/.test(L.innerHTML) && (SN._seasonFlake().match(/M12 12L/g) || []).length === 6 &&
+        /bs-ssn--winter \.bs-ssn__r\{[^}]*rotate\(12deg\)/.test(css) && /bs-ssn--winter:before\{/.test(css) && /bs-ssn--winter:after\{/.test(css));
+    t('сезон: не мешает — ниже меню сверху и шапки (z 14 < 15), пульт и мышь не ловит, в настройках, окнах и без анимации спрятан',
+        /\.bs-ssn\{[^}]*z-index:14;pointer-events:none/.test(css) && /body\.settings--open \.bs-ssn,body\.selectbox--open \.bs-ssn,body\.no--animation \.bs-ssn/.test(css) &&
+        /prefers-reduced-motion:reduce\)\{\.bs-ssn\{display:none\}/.test(css));
+    t('сезон: правило 25 — анимируются только transform и opacity (листы, шапки); ни filter, ни blur',
+        (css.match(/@(?:-webkit-)?keyframes[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g) || []).every(k => !/(top|left|margin|height|width):/.test(k.replace(/^[^{]*\{/, ''))) &&
+        !/filter|blur/.test(css) && /will-change:transform/.test(css));
+    SN._seasonApply();
+    t('сезон: тот же сезон ещё раз — слой не пересоздаём', layer() === L);
+    follows.start(); t('сезон: началось видео — слоя нет', !layer());
+    follows.destroy(); t('сезон: плеер закрыли — снег снова', !!layer() && /bs-ssn--winter/.test(layer().className));
+    store.bs_season = 'autumn'; SN._season.kind = '-'; SN._seasonApply();
+    t('сезон: сменили на осень — листья (svg), старый слой убран', /bs-ssn--autumn/.test(layer().className) && /<svg class="bs-ssn__p"/.test(layer().innerHTML) &&
+        body.children.filter(e => /\bbs-ssn\b/.test(e.className)).length === 1);
+    store.bs_season = 'summer'; SN._season.kind = '-'; SN._seasonApply();
+    t('сезон: лето — огоньки плывут вверх (своя анимация)', /bs-ssn--summer/.test(layer().className) && /\.bs-ssn--summer \.bs-ssn__s\{[^}]*animation-name:bs-ssn-up/.test(css));
+    const loaderSrc = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    t('сезон: пункт «Сезонное оформление» — в «Sunic Apps → Интерфейс»', /\['bs_iface', \[[^\]]*'bs_season'/.test(loaderSrc));
+    // снег копится на карточках «Топ-10» (владелец 2026-12-11): снежинки падают на край, шапка растёт от них, стекает и осыпается
+    store.bs_season = 'winter'; SN._season.kind = '-'; SN._seasonApply();
+    const caps = SN._capsCss();
+    t('снег на карточках: зимой — класс bs-ssn-caps и обход карточек раз в 1,5 с', /\bbs-ssn-caps\b/.test(body.className) && !!SN._cap.timer);
+    {   // карточки «Топ-10»: снег вставляется в первые 5, один раз
+        const views = [];
+        const mkCard = () => { const v = mkEl('div'); v.className = 'card__view'; v.querySelector = q => (q === '.bs-cap' ? v.children.find(c => /bs-cap/.test(c.className)) || null : null);
+            return { v, card: { querySelector: q => (q === '.card__view' ? v : null) } }; };
+        for (let n = 0; n < 8; n++) views.push(mkCard());
+        doc.querySelectorAll = q => (q === '.activity--active .bs-st-card' ? views.map(x => x.card) : []);
+        doc.createElement = tag => { const e = mkEl(tag); Object.defineProperty(e, 'innerHTML', { set(h) { const m = /^<div class="([^"]+)"/.exec(h); const c = mkEl('div'); c.className = m ? m[1] : ''; c.html = h; e.firstChild = c; }, get() { return ''; } }); return e; };
+        SN._capsTick(); SN._capsTick();
+        const got = views.map(x => x.v.children.length);
+        doc.createElement = mkEl;
+        t('снег на карточках: блок снега в первых 5 карточках (видны на экране), по одному (повторный обход не дублирует), дальше — без',
+            got.slice(0, 5).every(n => n === 1) && got[5] === 0 && got[6] === 0 && got[7] === 0 && /bs-cap bs-cap--4/.test(views[4].v.children[0].className) &&
+            (views[0].v.children[0].html.match(/bs-cap__f\d/g) || []).length === 4 && /bs-cap__d--l/.test(views[0].v.children[0].html) && /bs-cap__c/.test(views[0].v.children[0].html));
+    }
+    t('снег на карточках: снежинка падает и ложится на край (≈1,8 em сверху до края), шапка растёт ступеньками после каждой (.28 → .52 → .76 → 1), потом капли и комочки',
+        /@keyframes bs-cap-f0\{0%,3%\{transform:translate3d\(0,-1\.8em,0\);opacity:0\}/.test(caps) && /10%\{transform:translate3d\(0,-0\.12em,0\);opacity:1\}/.test(caps) && /\.bs-cap--0 \.bs-cap__f0\{-webkit-animation-name:bs-cap-g0/.test(caps) && /@keyframes bs-cap-g0\{0%,3%\{transform:translate3d\(0,-0\.32em,0\)/.test(caps) &&
+        /@keyframes bs-cap-h\{[^@]*scaleY\(\.28\)[^@]*scaleY\(\.52\)[^@]*scaleY\(\.76\)[^@]*scaleY\(1\)/.test(caps) && /@keyframes bs-cap-d\{/.test(caps) && /@keyframes bs-cap-c\{/.test(caps));
+    t('снег на карточках: у карточки свой сдвиг цикла, у всех частей блока один и тот же (снежинка совпадает с шапкой)',
+        /\.bs-cap--3 \.bs-cap__h,[^{]*\.bs-cap--3 \.bs-cap__f,[^{]*\{-webkit-animation-delay:-15\.9s;animation-delay:-15\.9s\}/.test(caps));
+    t('снег на карточках: только transform и opacity; над постером и сбоку (bottom:100%), пульт не ловит; без filter',
+        (caps.match(/@keyframes [^{]*\{(?:[^{}]*\{[^}]*\})*\}/g) || []).every(k => !/(top|left|bottom|height|width|margin|background|filter):/.test(k.replace(/^[^{]*\{/, ''))) &&
+        /\.bs-cap\{display:block;position:absolute;[^}]*bottom:100%[^}]*pointer-events:none/.test(caps) && !/filter|blur/.test(caps) && /\.bs-cap\{display:none\}/.test(caps));
+    store.bs_season_caps = 'false'; SN._season.kind = '-'; SN._seasonApply();
+    t('снег на карточках: выключатель «Снег на карточках» — класса нет (блоки спрятаны CSS), обход остановлен', !/\bbs-ssn-caps\b/.test(body.className) && !SN._cap.timer);
+    delete store.bs_season_caps; store.bs_season = 'spring'; SN._season.kind = '-'; SN._seasonApply();
+    t('снег на карточках: весной — нет', !/\bbs-ssn-caps\b/.test(body.className));
+    // погода для заставки
+    t('погода: коды Open-Meteo (WMO) → ясно, облачно, пасмурно, туман, морось, дождь, ливень, снег, гроза',
+        SN._wmo(0) === 'clear' && SN._wmo(2) === 'partly' && SN._wmo(3) === 'cloudy' && SN._wmo(45) === 'fog' && SN._wmo(53) === 'drizzle' &&
+        SN._wmo(63) === 'rain' && SN._wmo(81) === 'rain' && SN._wmo(73) === 'snow' && SN._wmo(86) === 'snow' && SN._wmo(95) === 'thunder');
+    t('погода: коды wttr.in → те же виды', SN._wwo(113) === 'clear' && SN._wwo(116) === 'partly' && SN._wwo(122) === 'cloudy' && SN._wwo(248) === 'fog' &&
+        SN._wwo(266) === 'drizzle' && SN._wwo(302) === 'rain' && SN._wwo(338) === 'snow' && SN._wwo(371) === 'snow' && SN._wwo(389) === 'thunder');
+    const sc = k => SN._wxScene(k ? { kind: k, day: true } : null), scn = k => SN._wxScene({ kind: k, day: false });
+    t('заставка: снег — снегопад, дождь — косые струи, гроза — вспышки, туман — полосы, пасмурно — облака, ясно днём — солнце, ночью — звёзды и луна',
+        /bs-ssn--winter/.test(sc('snow').fx) && /bs-wx__rain1/.test(sc('rain').fx) && /bs-wx__flash/.test(sc('thunder').fx) && /bs-wx__fog/.test(sc('fog').fx) &&
+        /bs-wx__cloud5/.test(sc('cloudy').fx) && /bs-wx__sun/.test(sc('clear').fx) && !/bs-wx__sun/.test(scn('clear').fx) && /bs-wx__moon/.test(scn('clear').fx) &&
+        scn('clear').sky === 'clear-night' && sc('rain').sky === 'rain');
+    t('заставка: погоды нет — тема по времени года', /^season-(winter|spring|summer|autumn)$/.test(sc(null).sky) && sc(null).sky === 'season-' + SN._seasonOf(new Date()));
+}
+{
     // громкость: память по карточке, ночной предел
     const store = {};
     const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } } };
@@ -5320,7 +5418,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSTv' && order.length === 20 && order.indexOf('BSTurkRu') === order.indexOf('BSTurk') + 1 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSSeason' && order[order.length - 3] === 'BSTv' && order.length === 21 && order.indexOf('BSTurkRu') === order.indexOf('BSTurk') + 1 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
