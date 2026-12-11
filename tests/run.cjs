@@ -7652,7 +7652,7 @@ async function serviceTests() {
                     !/\.bs-tab--sub\.bs-tab--on\{background:rgba/.test(cssS));
                 const V = z.M._svc, all = V.list.concat(V.colls), pills = all.map(v => [v.id, z.M._svcPill(v)]);
                 {   // «Новый год»: клипы и каналы из ny.json (ветка ny-data) — плитки с картинкой; ОК — плеер Lampa (клип — YouTube, ряд плейлистом)
-                    z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [{ id: 'xviBEvbxgZ0', t: 'Дискотека Авария — Новогодняя' }, { id: 'bad', t: 'x' }, { id: 'VWGBOGcrj4s', t: 'Нюша — Это Новый год' }], world: [] },
+                    z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [{ id: 'xviBEvbxgZ0', t: 'Дискотека Авария — Новогодняя' }, { id: 'bad', t: 'x' }, { id: 'VWGBOGcrj4s', t: 'Нюша — Это Новый год' }], world: [] }, music: {}, karaoke: {},
                         ch: [{ n: 'Stingray Holiday Hits', u: 'https://a.b/c.m3u8', l: 'https://l/x.png' }, { n: 'Злой', u: 'javascript:alert(1)' }, { n: 'Лого', u: 'https://a/b.m3u8', l: 'x" onerror="1' }] } });
                     let ru = null, ch = null; V.nyDataRow('yru', r => { ru = r; }); V.nyDataRow('nych', r => { ch = r; });
                     t('новый год: клипы — по одному на верный id YouTube, картинка i.ytimg.com; каналы — только http(s), плохой логотип отброшен',
@@ -7668,10 +7668,17 @@ async function serviceTests() {
                     t('новый год: «Музыка» и «Клипы» — только YouTube и каналы (владелец 2026-12-11: музыка открывалась как фильмы)',
                         V.ny.rowsBy.music.join() === 'mixru,concru,mixworld,concworld,nych' && V.ny.rowsBy.clip.join() === 'yru,yworld' &&
                         V.ny.kinds.join() === 'movie,tv,music,clip,karaoke' && V.ny.rowsBy.karaoke.join() === 'karru,karworld' && V.kindName.karaoke === 'Караоке');
-                    z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] }, music: { mix_ru: [{ id: 'aaaaaaaaaaa', t: 'Новогодние песни', ch: 'Канал', d: 5400 }] } } });
+                    z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] }, karaoke: {}, music: { mix_ru: [{ id: 'aaaaaaaaaaa', t: 'Новогодние песни', ch: 'Канал', d: 5400 }] } } });
                     let mx = null; V.nyDataRow('mixru', r => { mx = r; });
-                    z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] }, karaoke: { ru: [{ id: 'bbbbbbbbbbb', t: 'Ёлочка — караоке', d: 150 }, { id: '<x>', t: 'плохой' }] } } });
+                    z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] }, music: {}, karaoke: { ru: [{ id: 'bbbbbbbbbbb', t: 'Ёлочка — караоке', d: 150 }, { id: '<x>', t: 'плохой' }] } } });
                     let kr = null; V.nyDataRow('karru', r => { kr = r; });
+                    {   // ТВ 2.4.45: вчерашний ny.json без music/karaoke в памяти — не брать, а скачать заново
+                        z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] } } });
+                        const X0 = z.ctx.XMLHttpRequest, urls = []; z.ctx.XMLHttpRequest = function () { this.open = (m, u) => urls.push(u); this.send = () => {}; this.abort = () => {}; };
+                        let old = 'нет'; V.nyDataRow('karru', r => { old = r; });
+                        z.ctx.XMLHttpRequest = X0 || function () { this.open = () => {}; this.send = () => {}; this.abort = () => {}; };   // таймер запроса сработает позже
+                        t('новый год: старые данные без «Караоке» — запрос заново (не пустые ряды на сутки)', urls.length === 1 && old === 'нет');
+                    }
                     t('новый год: «Караоке» — ряд из karaoke.ru, плохой id отброшен', kr.length === 1 && kr[0].bs_about.meta.map(m => m.t).join() === 'YouTube,3 мин');
                     const ab = mx && mx[0] && mx[0].bs_about, pl2 = [], P1 = z.ctx.Lampa.Player;
                     z.ctx.Lampa.Player = { play: o => pl2.push(o), playlist: () => {}, listener: P1 && P1.listener };

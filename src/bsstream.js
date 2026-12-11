@@ -1705,7 +1705,8 @@ var BSStream = (function () {
     /** ny.json: из памяти (не старше суток) или по адресам по очереди; cb(данные или null) — ровно один раз. */
     function nyData(cb) {
         var c = nyRead(), wait = S.nyWait || (S.nyWait = []);
-        if (c && Date.now() - (+c.t || 0) < NY_TTL && Date.now() >= (+c.t || 0)) return cb(c.d);
+        // данные прежней версии (без «Музыки» и «Караоке», 2.4.43–44) — устаревшие: ряды были бы пустыми до суток
+        if (c && c.d.music && c.d.karaoke && Date.now() - (+c.t || 0) < NY_TTL && Date.now() >= (+c.t || 0)) return cb(c.d);
         wait.push(cb);
         if (wait.length > 1) return;
         var fin = function (d) {
