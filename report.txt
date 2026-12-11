@@ -1,0 +1,153 @@
+2026-12-11: сайт turserial.ru + turkru-tv91.com, страниц 1980, с плеером 1702, сериалов в таблице 914 (было 914), спорных 1, без пары в TMDB 148, запросов TMDB 2346, ошибок 0, адреса плеера: militorys.net, tuser.online, faversary.top
+
+Спорные (один номер TMDB у двух страниц или наоборот): 158809
+
+Без пары в TMDB:
+  1001 ночь | Binbir Gece | 2006
+  1001 ночь | Binbir Gece | 2006
+  7 лиц | 7YUZ | 2017
+  7 соседей | 7 Numara | 2000
+  Азиз Махмуд Аль-Хюдаи | Aziz Mahmud Hudayi&#58; Askin Yolculugu | 2024
+  Азиз Махмуд Аль-Хюдаи | Aziz Mahmud Hüdayi | 2024
+  Анталия Гамбит | Antalya Gambiti | 2025
+  Анталия Гамбит | Antalya Gambiti | 2025
+  Арафта | Arafta | 2025
+  Арген | Arjen | 2024
+  Арген | Arjen | 2024
+  Барбароссы. Меч Средиземноморья | Barbaroslar&#58; Akdeniz'in Kilici | 2021
+  Бархатные наручники | Kadife Kelepçe | 2025
+  Билет в одно завтра | Yarina Tek Bilet | 2020
+  Бирюзовое лето | Turquoise Summer | 2026
+  Большой роман из-за Маленькой лжи | Nefes nefese | 2025
+  Большой роман из-за маленькой лжи (2025, все серии) | Nefes nefese | 2025
+  В меня влюбились тетя и сестра | Gizli Baglar | 2025
+  В меня влюбились тётя и сестра (2025, все серии) | Gizli Baglar | 2025
+  Великий Терим | Grande Terim | 2022
+  Вишневый сезон | Kiraz Mevsimi | 2014
+  Вкус Измира | Taste of İzmir | 2026
+  Восхитительный вечер | Enfes Bir Akşam / Old Money / Kuşatma | 2025
+  Время говорить правду (2025, все серии) | Ikinci Gun | 2025
+  Выстрел в голову | Tam Kafadan | 2018
+  Голубая пещера | Mavi Magara | 2024
+  Горький, сладкий, кислый | Aci Tatli Eksi | 2017
+  Гёнлюмдекю Кёльн | Gönlümdeki Köln | 2025
+  Дворовый парень (2025, все серии) |  | 2025
+  Девушка из зелёной долины | Yesil Vadinin Kizi | 2021
+  Девушка из зелёной долины (2021, все серии) | Yesil Vadinin Kizi | 2021
+  Детство | Kimsesizler | 2020
+  Детство | Kimsesizler | 2020
+  Долина волков: Террор | Kurtlar Vadisi&#58; Terör | 2007
+  Дочки-матери | Anneler ile Kızları | 2013
+  Дочки-матери | Anneler ile Kızları | 2013
+  Другая жизнь | Zeytin Ağacı / Another Self | 2022
+  Завоеватель | Fatih | 2018
+  Завоеватель Иерусалима: Салахаддин Айюби | Selahaddin Eyyubi / Selahattin Eyyubi / Kudüs Fatihi Selahaddin Eyyubi | 2023
+  Защитник | The Protector | 2018
+  Защитник | The Protector | 2018
+  Защитники воды: Снова в школу | Su Koruyuculari&#58; Okula Donus | 2023
+  Изгнание жизни | Sürgün Hayatlar | 2008
+  Каппадокия | Kapadokya | 2026
+  Кипр: На пути к победе | Kıbrıs: Zafere Doğru | 2021
+  Клуб чистоты | Temizlik Kulübü | 2025
+  Клуб чистоты | Temizlik Kulübü | 2025
+  Колесо судьбы (2024, все серии) | Kader Çarkı | 2024
+  Кто пришел, кто ушел | Kimler Geldi Kimler Geçti / Thank You, Next | 2024
+  Кусай локти, муж | Sevgili Ben | 2025
+  Кусай локти, муж! (2025, все серии) | Sevgili Ben | 2025
+  Кёльн в моем сердце | Gönlümdeki Köln | 2025
+  Лучник Искендер: Хаос | Tozkoparan İskender&#58; Kaos | 2025
+  Любовница и жена против мужа | Metres | 2025
+  Любовница и жена против мужа (2025, все серии) | Metres | 2025
+  Любовный контракт | Ask Sozlesmesi | 2025
+  Любовный контракт (2025, все серии) | Ask Sozlesmesi | 2025
+  Любовь вне времени | Zamansiz Ask | 2023
+  Любовь вне времени (2023, все серии) | Zamansiz Ask | 2023
+  Любовь, хлеб, мечты | Aşk Ekmek Hayaller | 2013
+  Маленький гений Синай | İbn-i Sina | 2023
+  Маленький гений Синай | İbn-i Sina | 2023
+  Маршрут моего сердца – Чёрное море | Heartbound: Turkish Black Sea | 2026
+  Меня видно? (2025, все серии) | Gor Beni | 2025
+  Месть служанки | Intikamin Sonu Aşk | 2025
+  Месть служанки (2025, все серии) | Intikamin Sonu Aşk | 2025
+  Мечта вчерашнего дня | Dünün Hayali | 2025
+  Мечта твоей матери | Ben Annemin Rüyasıyım | 2025
+  Миллионер за копейки | Kuruşluk milyoner | 2025
+  Мой отец Герой | Kirmizi Kamyon | 2021
+  Мой папа сильно изменился | Iyi Aile Babasi | 2020
+  На вершине | Zirvede | 2024
+  Нам не следовало встречаться (2026, все серии) | 2 CEO Bir Araya Gelmemeliydik | 2026
+  Нелегалы | Nielegalni | 2018
+  Нелегалы | Nielegalni | 2018
+  Неофициальный | Gayriresmi | 2025
+  Ночԣая скâзка | Bir Gece Masali | 2024
+  Одинокий минарет | Yalniz Minare | 2024
+  Одинокий минарет | Yalniz Minare | 2024
+  Однажды в Османской империи: Смута | Bir Zamanlar Osmanli&#58; Kiyam | 2012
+  Она трофей | Kursun Gece | 2025
+  Она – трофей (2025, все серии) | Kursun Gece | 2025
+  Организованные дела | Money Trap: The Karun Treasure / Organize Isler: Karun Hazinesi / Organize İşler | 2026
+  Осада | Kuşatma | 2025
+  Охота за наследником | Yelda | 2025
+  Охота за наследником (2025, все серии) | Yelda | 2025
+  Очень красивые движения 2 (2019, все серии) | Çok Güzel Hareketler 2.Kusak | 2019
+  Плата за любовь (2013, все серии) | Askin Bedeli / Cost Of Love | 2013
+  Платонический | Platonik / Platonic | 2025
+  Подобно греху | Bir Günah | 2011
+  Подобно греху | Bir Günah | 2011
+  Полярная звезда | Kuzey Yildizi | 2019
+  Помни меня (2006, все серии) | Hatirla Sevgil | 2006
+  Последний кадр | Son Kare / Karanlik Oda | 2026
+  Правда или действие? | Dogruluk mu cesaret mi? | 2025
+  Правда или действие? (2025, все серии) | Dogruluk mu cesaret mi? | 2025
+  Прекрасная деревня | GüzelKöy | 2025
+  Примерный семьянин | Iyi Aile Babasi | 2020
+  Пусть победит лучший | İyi Olan Kazansın | 2024
+  Путь Эмира | Emirin Yolu | 2011
+  Путь Эмира | Emirin Yolu | 2011
+  Рассвет Османской империи | Rise of Empires&#58; Ottoman | 2020
+  Рассвет Османской империи | Rise of Empires: Ottoman / Ottoman Rising | 2020
+  Расскажи мне о Трое (2026, все серии) | Tell Me Troy | 2026
+  Сезон любви |  | 2024
+  Серебро (2007, все серии) | Gümüs | 2007
+  Скованный любовью, пленённый законом | Gece Mavis | 2025
+  Скованный любовью, пленённый законом (2025, все серии) | Gece Mavis | 2025
+  Соратники | Rafıklar | 2026
+  Соседская дочь (2022, все серии) | Komşu Kızı | 2022
+  Стамбул моя любовь | İstanbul Aşkım | 2025
+  Стамбул моя любовь | İstanbul Aşkım | 2025
+  Статус отношений: женаты | Iliski Durumu Evli | 2015
+  Статус отношений: женаты | Iliski Durumu Evli | 2016
+  Столкновение (2024, все серии) | Çarpışma | 2024
+  Столкновение 2024 | Çarpışma | 2024
+  Студенческая мечта | Kolej Rüyasi | 2021
+  Тайный возлюбленный | Hidden Lover | 2025
+  Тайный возлюбленный | Hidden Lover | 2025
+  Тема – сосед | Konu Komşu | 2026
+  Тихая буря | Sessiz firtina | 2007
+  Тихая буря | Sessiz firtina | 2007
+  Турецкая страсть | La pasión turca | 2024
+  Турецкая страсть | La pasión turca | 2024
+  Ты - мое заточение | Esaretim Sensin | 2017
+  Ты не выходишь у меня из головы | Aklimdan cikmiy orsun | 2024
+  Ты – мое заточение (2017, все серии) | Esaretim Sensin | 2017
+  Тёмная комната | Karanlik Oda | 2026
+  Тёмное удовольствие (2025, все серии) | Sahibe ecem | 2025
+  Узел: Путь в Анатолию | The Knot: Gateway to Anatolia | 2026
+  Украла его у жены, пока проверяла на верность | O Kadin | 2025
+  Украла его у жены, пока проверяла на верность (2025, все серии) | O Kadin | 2025
+  Уловка 2022 | Katakulli | 2022
+  Фиговое дерево |  | 2019
+  Хайреддин Барбароса: Указ султана | Barbaros Hayreddin&#58; Sultanin Fermani | 2022
+  Цель завоевания - Красное яблоко | Bir Fetih Ülküsü Kızılelma | 2023
+  Цель завоевания - Красное яблоко | Bir Fetih Ülküsü Kızılelma | 2023
+  Что ты хочешь от меня? (2026, все серии) | Ne ki Benden İstediğin? | 2026
+  Чёрная пилюля (2025, все серии) | Incel | 2025
+  Шантаж под маской секса | Maskeli Ceo | 2025
+  Шантаж под маской секса (2025, все серии) | Maskeli Ceo | 2025
+  Шахерезада | Şehrazat | 2024
+  Шепот истоков | Whispers of Origins | 2026
+  Юнус Эмре (2015, все серии) | Yunus Emre | 2015
+  Я как в пустоте | Ben Bu Boslugu Nasil | 2023
+  Я как в пустоте | Ben Bu Boslugu Nasil | 2023
+  Я помню ваше предательство | Koma | 2025
+  Я помню ваше предательство (2025, все серии) | Koma | 2025
