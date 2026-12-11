@@ -41,7 +41,7 @@ NY_WORD = re.compile(r'(нов(ый|ого|огод|огодн)|рождеств
                      r'jingle|snowman|new year|navidad|yangi yil|qor)', re.I)
 KIDS_WORD = re.compile(r'(детск|для детей|мультфильм|м/ф|из мультика|kids)', re.I)
 BAD = re.compile(r'(#shorts|reaction|реакция|урок|tutorial|trailer|трейлер|live stream|трансляц|24/7|топ ?\d+|top ?\d+|'
-                 r'сборник|подборк|mix\b|medley|non ?stop|нон ?стоп|час[а ]|hour)', re.I)
+                 r'сборник|подборк|mix\b|medley|non ?stop|нон ?стоп|час[а ]|hour|угадай|guess the|викторин|quiz|челлендж|challenge)', re.I)
 EMOJI = re.compile('[\U00010000-\U0010FFFF☀-➿⬀-⯿️‍]+')
 # хвосты названий: «(Караоке)», «(Karaoke Version)», «[Караоке]», «● караоке | MnogoNotka», «| Karaoke», «- минус»
 TAIL = re.compile(r'\s*([(\[][^)\]]*(караоке|karaoke|минус|instrumental|lyrics|version|текст|original key|with vocals|'

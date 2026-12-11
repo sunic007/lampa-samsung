@@ -7052,8 +7052,8 @@ async function serviceTests() {
         const md = cp.mods[0];
         if (md) { md.onCreate.call(cp); p.flush(); if (md.onBuild) md.onBuild.call(cp, [{ title: 'Топ', results: [card(1)] }]); p.flush(); }
         const tabs = html.querySelectorAll('.bs-tab');
-        t('мои сервисы A: вкладки главной — «Всё · Турецкие · Новый год · Телеканалы · Релизы · ＋ Мои сервисы» (Радио на этом ТВ нет — вкладки нет)',
-            tabs.map(e => e.textContent).join('|') === 'Всё|Турецкие|Новый год|Телеканалы|Релизы|＋ Мои сервисы' && /bs-tab--sec/.test(tabs[3].className));
+        t('мои сервисы A: вкладки главной — «Всё · Турецкие · Новый год · Караоке · Телеканалы · Релизы · ＋ Мои сервисы» (Радио на этом ТВ нет — вкладки нет)',
+            tabs.map(e => e.textContent).join('|') === 'Всё|Турецкие|Новый год|Караоке|Телеканалы|Релизы|＋ Мои сервисы' && /bs-tab--sec/.test(tabs[3].className) && /bs-tab--sec/.test(tabs[4].className));
         const tabEl = key => tabs.find(e => e.getAttribute('data-tab') === key);
         p.opened.length = 0; delete p.store.bs_svc_tab; const reqs0 = p.calls.reqs.length;
         p.$(tabEl('tab:sec_relise')).trigger('hover:focus'); p.flush();
@@ -7087,7 +7087,7 @@ async function serviceTests() {
             const before = names();
             tx.textContent = 'Спорт'; n.flush();
             t('тестер 2.4.25 A: отмеченный раздел появился позже главной — его вкладка встаёт на своё место без перестройки главной',
-                before === 'Всё|Netflix|Новый год|Релизы|＋ Мои сервисы' && names() === 'Всё|Netflix|Новый год|Спорт|Релизы|＋ Мои сервисы');
+                before === 'Всё|Netflix|Новый год|Караоке|Релизы|＋ Мои сервисы' && names() === 'Всё|Netflix|Новый год|Караоке|Спорт|Релизы|＋ Мои сервисы');
         }
         {
             const n = mkSvp({}, { noIptv: true });
@@ -7679,6 +7679,14 @@ async function serviceTests() {
                         z.ctx.XMLHttpRequest = X0 || function () { this.open = () => {}; this.send = () => {}; this.abort = () => {}; };   // таймер запроса сработает позже
                         t('новый год: старые данные без «Караоке» — запрос заново (не пустые ряды на сутки)', urls.length === 1 && old === 'нет');
                     }
+                    {   // экран «Караоке»: каталог karaoke.json → песни, разделы, исполнители по алфавиту
+                        const KP = V.kar.prep({ s: [['aaaaaaaaaaa', 'Зимний сон', 'Алсу', 258], ['<bad>', 'x', 'y', 1], ['bbbbbbbbbbb', 'Hey Jude', 'The Beatles', 200],
+                            ['ccccccccccc', 'Ёлочка', '', 90], ['ddddddddddd', 'Песня', '@канал', 90], ['eeeeeeeeeee', 'Ещё', 'Ёлка', 100]], c: { ny: [0, 3, 1, 99], world: [2] } });
+                        t('караоке: плохой id и чужой номер отброшены; исполнители — А–Я, потом A–Z; «@канал» и пустой — не исполнители; Ё = Е',
+                            KP.c.ny.join() === '0,3' && KP.c.world.join() === '2' && KP.arts.map(x => x.a).join() === 'Алсу,Ёлка,The Beatles' && KP.arts[1].l === 'Е' && KP.by.bbbbbbbbbbb === 2);
+                        t('караоке: вкладка — раздел, в окне «Мои сервисы» её нет; адреса каталога — те же, что у ny.json',
+                            V.kar.urls().length === V.NY_URLS.length && V.kar.urls().every(u => /karaoke\.json$/.test(u)) && V.kar.COMP === 'bs_karaoke');
+                    }
                     t('новый год: «Караоке» — ряд из karaoke.ru, плохой id отброшен', kr.length === 1 && kr[0].bs_about.meta.map(m => m.t).join() === 'YouTube,3 мин');
                     const ab = mx && mx[0] && mx[0].bs_about, pl2 = [], P1 = z.ctx.Lampa.Player;
                     z.ctx.Lampa.Player = { play: o => pl2.push(o), playlist: () => {}, listener: P1 && P1.listener };
@@ -7703,7 +7711,7 @@ async function serviceTests() {
                     !!html.querySelector('.bs-sh--svc, .bs-sh.bs-sh--svc') || /bs-sh--svc/.test(html.className) ? (!!pill && meta.firstChild.className === 'bs-sh__mname' && /2BB2F0/i.test(meta.firstChild.style.borderColor || '') && meta.children[1] === pill && pill.textContent === 'Prime Video' && /0B4566/i.test(pill.style.backgroundColor || '') && /2BB2F0/i.test(pill.style.borderColor || '') &&
                     !html.querySelector('.bs-sh__tag') && (meta.children.slice(1).map(e => e.textContent).join(' ').match(/Сериал|Фильм/g) || []).length === 1) : false);
                 const tabsS = html.querySelectorAll('.bs-tab').map(e => e.textContent + (/(^| )bs-tab--on( |$)/.test(e.className) ? '*' : ''));
-                t('сервисы: вкладки — «Всё · Netflix · Prime Video* · Новый год · ＋ Мои сервисы», ниже «Сериалы* · Фильмы»', tabsS.join('|') === 'Всё|Netflix|Prime Video*|Новый год|＋ Мои сервисы|Сериалы*|Фильмы');
+                t('сервисы: вкладки — «Всё · Netflix · Prime Video* · Новый год · Караоке · ＋ Мои сервисы», ниже «Сериалы* · Фильмы»', tabsS.join('|') === 'Всё|Netflix|Prime Video*|Новый год|Караоке|＋ Мои сервисы|Сериалы*|Фильмы');
             }
             dots.className = dots.className.replace(' focus', ''); chip.className += ' focus'; ctrlC.down();
             t('карточка C: «вниз» со строки источника — как в ядре (в «Похожее»)', Rc.focus.length === 1 && coreDown === 1);

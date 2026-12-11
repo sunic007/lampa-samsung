@@ -490,7 +490,9 @@
         { id: 'sec_sport', name: 'Спорт', ico: 'sport', color: '#5BE08A', act: ['cub_sport', 'sport'], text: 'Спорт', comp: 'cub_sport' },
         { id: 'sec_cartoon', name: 'Мультфильмы', ico: 'cartoon', color: '#FFD84A', act: ['cartoon'] },
         { id: 'sec_relise', name: 'Релизы', ico: 'hd', color: '#9AA8FF', act: ['relise'] },
-        { id: 'sec_mytorrents', name: 'Торренты', ico: 'torrent', color: '#C7A2FF', act: ['mytorrents'] }
+        { id: 'sec_mytorrents', name: 'Торренты', ico: 'torrent', color: '#C7A2FF', act: ['mytorrents'] },
+        // «Караоке» (владелец 2026-12-11) — всегда вкладкой сразу после «Нового года»; в окне «Мои сервисы» его нет
+        { id: 'sec_karaoke', name: 'Караоке', fixed: true, has: function () { return true; }, go: karOpen }
     ];
     function secById(id) { for (var i = 0; i < SECS.length; i++) if (SECS[i].id === id) return SECS[i]; return null; }
     function svcIsSection(id) { return !!secById(id); }
@@ -518,7 +520,7 @@
         if (c.has) { try { return !!c.has(); } catch (e) { return false; } }
         return !!secItem(c) || secComp(c);
     }
-    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (secAvail(SECS[i])) out.push(SECS[i]); return out; }
+    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (!SECS[i].fixed && secAvail(SECS[i])) out.push(SECS[i]); return out; }
     /** ОК на вкладке раздела: свой модуль, пункт меню Lampa (как ОК на нём — его ловят и ядро, и плагин) или экран компонента. */
     function secOpen(id) {
         var c = secById(id), it;
@@ -974,8 +976,9 @@
         var mine = svcMine();
         mine.forEach(function (id) { var s = svcById(id); if (s) put('tab:' + id, s.tab || s.name, curTab === id); });
         if (mine.indexOf(NY.id) < 0) put('tab:' + NY.id, NY.name, curTab === NY.id);   // «Новый год» — всегда, после сервисов
+        put('tab:sec_karaoke', 'Караоке', false, 'bs-tab--sec');   // «Караоке» — сразу за ним; ОК открывает свой экран
         // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет
-        mine.forEach(function (id) { var c = secById(id); if (c && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
+        mine.forEach(function (id) { var c = secById(id); if (c && !c.fixed && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
         put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
             bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
