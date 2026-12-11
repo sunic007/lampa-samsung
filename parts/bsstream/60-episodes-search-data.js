@@ -424,7 +424,6 @@
     function ssNorm(s) {
         return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[\s\-–—:;,.!?'"«»()\[\]&\/\\_+*#№]+/g, ' ').replace(/^\s+|\s+$/g, '');
     }
-    function ssYear(c) { var m = /^(\d{4})/.exec(String((c && (c.release_date || c.first_air_date)) || '')); return m ? m[1] : ''; }
     function ssTurkish(c) { return !!c && (c.original_language === 'tr' || (isArr(c.origin_country) && c.origin_country.indexOf('TR') >= 0)); }
     /** Карточка фильма или сериала (не актёр, не торрент, не своя карточка ряда) и её тип. */
     function ssKind(c, rowType) {
