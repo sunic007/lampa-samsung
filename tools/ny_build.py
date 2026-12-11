@@ -12,12 +12,14 @@
   python3 tools/ny_build.py out        сборка
   python3 tools/ny_build.py --self-test   проверка разбора без сети
 """
+import concurrent.futures
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -274,12 +276,40 @@ def self_test():
     print('self-test OK')
 
 
+def embeddable(vid):
+    """oEmbed: 200 — видео можно показывать в чужом приложении (плеер YouTube Lampa); 401/403/404 — нельзя или удалено
+    (Sing King, например, запрещает — в Lampa такое не включится). Сеть упала — считаем можно."""
+    u = 'https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=' + vid
+    for _ in range(2):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA}), timeout=15):
+                return True
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403, 404):
+                return False
+        except Exception:
+            time.sleep(1)
+    return True
+
+
+def only_embeddable(groups):
+    """Во всех списках роликов оставить только те, что играют в приложении."""
+    ids = sorted({x['id'] for g in groups for lst in g.values() for x in lst})
+    with concurrent.futures.ThreadPoolExecutor(16) as ex:
+        ok = dict(zip(ids, ex.map(embeddable, ids)))
+    print('нельзя показывать в приложении:', sum(1 for v in ok.values() if not v), 'из', len(ids))
+    for g in groups:
+        for k in list(g):
+            g[k] = [x for x in g[k] if ok.get(x['id'], True)]
+
+
 def main():
     if '--self-test' in sys.argv:
         return self_test()
     out = sys.argv[1] if len(sys.argv) > 1 else 'out'
     os.makedirs(out, exist_ok=True)
     j = {'b': time.strftime('%Y-%m-%d'), 'clips': {'ru': clips('ru'), 'world': clips('world')}, 'music': music(), 'karaoke': {'ru': karaoke('ru'), 'world': karaoke('world')}, 'ch': channels()}
+    only_embeddable([j['clips'], j['music'], j['karaoke']])
     with open(os.path.join(out, 'ny.json'), 'w', encoding='utf-8') as f:
         json.dump(j, f, ensure_ascii=False, separators=(',', ':'))
     print('итог: клипы ru', len(j['clips']['ru']), 'world', len(j['clips']['world']), 'музыка', {k: len(v) for k, v in j['music'].items()},

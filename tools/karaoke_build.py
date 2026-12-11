@@ -28,7 +28,10 @@ CHANNELS = [
     ('UC2XLrPeYgf0n1W2HG4XgXpA', 'Калинка Караоке', 'ru', 1500),
     ('UCfHPrVIc0QavHNRvCwugWbQ', 'MnogoNotka', 'ru', 1000),
     ('UCOZPhZevLZfdFRfQynflx8g', 'Караоке для детей', 'kids', 600),
-    ('UCwTRjvjVge51X-ILJ4i22ew', 'Sing King', 'world', 1500),
+    # Sing King (15 млн) запрещает показ в чужих приложениях (oEmbed 401) — в Lampa не играет; зарубежные — с тех, кто разрешает
+    ('UCYi9TC1HC_U2kaRAK6I4FSQ', 'Stingray Karaoke', 'world', 1200),
+    ('UCrk8mp-ugqtAbjif6JARjlw', 'Zoom Karaoke', 'world', 800),
+    ('UCWLqO9ztz16a_Ko4YB9PnFQ', 'Party Tyme Karaoke', 'world', 800),
     ('UCRR37yX_y353K_05tIQfp9g', 'Milliy Karaoke', 'uz', 800),
 ]
 PER_CAT = {'ru': 900, 'world': 700, 'kids': 300, 'uz': 400}
@@ -41,8 +44,9 @@ BAD = re.compile(r'(#shorts|reaction|реакция|урок|tutorial|trailer|т
                  r'сборник|подборк|mix\b|medley|non ?stop|нон ?стоп|час[а ]|hour)', re.I)
 EMOJI = re.compile('[\U00010000-\U0010FFFF☀-➿⬀-⯿️‍]+')
 # хвосты названий: «(Караоке)», «(Karaoke Version)», «[Караоке]», «● караоке | MnogoNotka», «| Karaoke», «- минус»
-TAIL = re.compile(r'\s*([(\[][^)\]]*(караоке|karaoke|минус|instrumental|lyrics|version|текст|original key|'
-                  r'piano|акустик|acoustic)[^)\]]*[)\]]|[●|•].*$|\b(караоке|karaoke)\b.*$)', re.I)
+TAIL = re.compile(r'\s*([(\[][^)\]]*(караоке|karaoke|минус|instrumental|lyrics|version|текст|original key|with vocals|'
+                  r'piano|акустик|acoustic)[^)\]]*[)\]]|[●|•].*$|(?<=\S)\s+(караоке|karaoke)\b.*$|\s+with lyrics$)', re.I)
+POPBY = re.compile(r'\s*[(\[](?:made )?popular(?:ized)? by ([^)\]]+)[)\]]', re.I)
 EXTRA = re.compile(r'\s*[(\[][^)\]]*(edit|remaster|from |ost|radio|official)[^)\]]*[)\]]', re.I)
 SPLIT = re.compile(r'\s+[-–—]\s+')
 
@@ -58,6 +62,10 @@ def parse(title, kind):
     t = tidy(title)
     if not t or BAD.search(t):
         return None
+    t = re.sub(r'^party tyme karaoke\s*[-–—]\s*', '', t, flags=re.I)
+    by = POPBY.search(t)                              # «Jingle Bell Rock (Made Popular By Bobby Helms)»
+    if by:
+        t = POPBY.sub('', t)
     for _ in range(3):                                # хвостов бывает несколько: «(Karaoke Version) [Lyrics]»
         t2 = TAIL.sub('', t).strip(' -|•·,.:;')
         if t2 == t:
@@ -65,6 +73,8 @@ def parse(title, kind):
         t = t2
     if not t:
         return None
+    if by:
+        return t.strip(' "«»')[:80], by.group(1).strip()[:60]
     m = re.match(r'^[«"](.+?)[»"]\s*\((.+?)\)$', t)  # «"Новый год к нам мчится" (Дискотека Авария - Новогодняя)»
     if m:
         return m.group(1).strip(), SPLIT.split(m.group(2), 1)[0].strip()
@@ -162,6 +172,9 @@ def self_test():
     assert parse('ТОП 10 НОВОГОДНИХ ПЕСЕН ● караоке', 'ru') is None
     assert parse('Новогодние песни караоке сборник 1 час', 'ru') is None
     assert NY_WORD.search('Алсу - Зимний сон') and not NY_WORD.search('Алсу - Весна')
+    assert parse("Fat Larry's Band - Zoom (Karaoke Version) with Lyrics", 'world') == ('Zoom', "Fat Larry's Band")
+    assert parse('Party Tyme Karaoke - Jingle Bell Rock (Made Popular By Bobby Helms) [Karaoke Version]', 'world') == ('Jingle Bell Rock', 'Bobby Helms')
+    assert parse('The Beatles - Hey Jude (Karaoke with Lyrics)', 'world') == ('Hey Jude', 'The Beatles')
     print('self-test OK')
 
 
