@@ -221,6 +221,8 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     store.bs_season = 'off'; t('сезон: «Выключено» — ничего', SN._seasonWant() === '');
     store.bs_season = 'auto'; weak = true; t('сезон: слабый ТВ / «Плавный режим» — выключено', SN._seasonWant() === '');
     weak = false; anim = false; t('сезон: анимация Lampa выключена — выключено', SN._seasonWant() === '');
+    weak = true; store.bs_season = 'winter'; t('сезон: «Зима» выбрана вручную — и на слабом ТВ с выключенной анимацией', SN._seasonWant() === 'winter');
+    weak = false; store.bs_season = 'auto';
     anim = true;
     store.bs_season = 'winter';
     SN.start();
@@ -234,7 +236,7 @@ t('кэш: метка ставится до #, а не во фрагмент', /
         /<svg class="bs-ssn__p"/.test(L.innerHTML) && /radial-gradient\(circle,#fff/.test(L.innerHTML) && (SN._seasonFlake().match(/M12 12L/g) || []).length === 6 &&
         /bs-ssn--winter \.bs-ssn__r\{[^}]*rotate\(12deg\)/.test(css) && /bs-ssn--winter:before\{/.test(css) && /bs-ssn--winter:after\{/.test(css));
     t('сезон: не мешает — ниже меню сверху и шапки (z 14 < 15), пульт и мышь не ловит, в настройках, окнах и без анимации спрятан',
-        /\.bs-ssn\{[^}]*z-index:14;pointer-events:none/.test(css) && /body\.settings--open \.bs-ssn,body\.selectbox--open \.bs-ssn,body\.no--animation \.bs-ssn/.test(css) &&
+        /\.bs-ssn\{[^}]*z-index:14;pointer-events:none/.test(css) && /body\.settings--open \.bs-ssn,body\.selectbox--open \.bs-ssn,body\.bs-ssn-off \.bs-ssn/.test(css) && !/no--animation/.test(css) &&
         /prefers-reduced-motion:reduce\)\{\.bs-ssn\{display:none\}/.test(css));
     t('сезон: правило 25 — анимируются только transform и opacity (листы, шапки); ни filter, ни blur',
         (css.match(/@(?:-webkit-)?keyframes[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g) || []).every(k => !/(top|left|margin|height|width):/.test(k.replace(/^[^{]*\{/, ''))) &&
@@ -7047,8 +7049,8 @@ async function serviceTests() {
         const md = cp.mods[0];
         if (md) { md.onCreate.call(cp); p.flush(); if (md.onBuild) md.onBuild.call(cp, [{ title: 'Топ', results: [card(1)] }]); p.flush(); }
         const tabs = html.querySelectorAll('.bs-tab');
-        t('мои сервисы A: вкладки главной — «Всё · Турецкие · Телеканалы · Релизы · ＋ Мои сервисы» (Радио на этом ТВ нет — вкладки нет)',
-            tabs.map(e => e.textContent).join('|') === 'Всё|Турецкие|Телеканалы|Релизы|＋ Мои сервисы' && /bs-tab--sec/.test(tabs[2].className));
+        t('мои сервисы A: вкладки главной — «Всё · Турецкие · Новый год · Телеканалы · Релизы · ＋ Мои сервисы» (Радио на этом ТВ нет — вкладки нет)',
+            tabs.map(e => e.textContent).join('|') === 'Всё|Турецкие|Новый год|Телеканалы|Релизы|＋ Мои сервисы' && /bs-tab--sec/.test(tabs[3].className));
         const tabEl = key => tabs.find(e => e.getAttribute('data-tab') === key);
         p.opened.length = 0; delete p.store.bs_svc_tab; const reqs0 = p.calls.reqs.length;
         p.$(tabEl('tab:sec_relise')).trigger('hover:focus'); p.flush();
@@ -7082,7 +7084,7 @@ async function serviceTests() {
             const before = names();
             tx.textContent = 'Спорт'; n.flush();
             t('тестер 2.4.25 A: отмеченный раздел появился позже главной — его вкладка встаёт на своё место без перестройки главной',
-                before === 'Всё|Netflix|Релизы|＋ Мои сервисы' && names() === 'Всё|Netflix|Спорт|Релизы|＋ Мои сервисы');
+                before === 'Всё|Netflix|Новый год|Релизы|＋ Мои сервисы' && names() === 'Всё|Netflix|Новый год|Спорт|Релизы|＋ Мои сервисы');
         }
         {
             const n = mkSvp({}, { noIptv: true });
@@ -7661,7 +7663,7 @@ async function serviceTests() {
                     !!html.querySelector('.bs-sh--svc, .bs-sh.bs-sh--svc') || /bs-sh--svc/.test(html.className) ? (!!pill && meta.firstChild.className === 'bs-sh__mname' && /2BB2F0/i.test(meta.firstChild.style.borderColor || '') && meta.children[1] === pill && pill.textContent === 'Prime Video' && /0B4566/i.test(pill.style.backgroundColor || '') && /2BB2F0/i.test(pill.style.borderColor || '') &&
                     !html.querySelector('.bs-sh__tag') && (meta.children.slice(1).map(e => e.textContent).join(' ').match(/Сериал|Фильм/g) || []).length === 1) : false);
                 const tabsS = html.querySelectorAll('.bs-tab').map(e => e.textContent + (/(^| )bs-tab--on( |$)/.test(e.className) ? '*' : ''));
-                t('сервисы: вкладки — «Всё · Netflix · Prime Video* · ＋ Мои сервисы», ниже «Сериалы* · Фильмы»', tabsS.join('|') === 'Всё|Netflix|Prime Video*|＋ Мои сервисы|Сериалы*|Фильмы');
+                t('сервисы: вкладки — «Всё · Netflix · Prime Video* · Новый год · ＋ Мои сервисы», ниже «Сериалы* · Фильмы»', tabsS.join('|') === 'Всё|Netflix|Prime Video*|Новый год|＋ Мои сервисы|Сериалы*|Фильмы');
             }
             dots.className = dots.className.replace(' focus', ''); chip.className += ' focus'; ctrlC.down();
             t('карточка C: «вниз» со строки источника — как в ядре (в «Похожее»)', Rc.focus.length === 1 && coreDown === 1);
@@ -9481,7 +9483,7 @@ async function serviceTests() {
             b.md.onDestroy.call(b.cp);                            // Activity.replace: прежняя главная закрыта, пульт ещё у её строки
             b.R.adds.bs_stream_tabs.right(); b.R.adds.bs_stream_tabs.right();
             t('тестер 2.4.22 №5: «вправо» ×2 в перестройку главной — новая главная поставит фокус на две вкладки правее',
-                b.rep.length === 1 && was === 'tab:netflix' && b.S.tabsFocus === 'tab:mine');
+                b.rep.length === 1 && was === 'tab:netflix' && b.S.tabsFocus === 'tab:ny');
             b.R.adds.bs_stream_tabs.left();
             t('тестер 2.4.22 №5: и «влево» в перестройку — тоже', b.S.tabsFocus === 'tab:amazon');
             // 2.4.25: ОК в перестройку главной — на ту вкладку, куда ушёл фокус (не теряем: смена только по ОК)

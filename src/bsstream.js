@@ -1675,7 +1675,18 @@ var BSStream = (function () {
         { id: 'anime', name: 'Аниме', tile: '#C2306F', color: '#FF5FA2', coll: true, kinds: ['tv', 'movie'], tagName: 'АНИМЕ',
             rows: ['pop', 'new', 'rated'], titles: { pop: 'Популярное аниме', 'new': 'Новое аниме', rated: 'Высокий рейтинг' } }
     ];
-    var ALL_SVC = SERVICES.concat(COLLS), SVC_MIG = 'bs_svc_mig1';
+    /* «Новый год» (владелец 2026-12-11): постоянная вкладка рядом с сервисами — всегда, не только в праздники; в окне «Мои
+     * сервисы» её нет (не снимается). Виды — капсулой под вкладками: Фильмы · Сериалы · Музыка · Клипы. Ряды собираются сами
+     * запросами TMDB discover по новогодним ключевым словам (nyPath) и обновляются как ряды сервисов (память 30 мин – 6 ч);
+     * ручного списка нет. Запросы проверены живыми ответами TMDB 2026-12-11 (непустые). */
+    var NY = { id: 'ny', name: 'Новый год', tile: '#0F5C3C', color: '#FF5A5F', coll: true, fixed: true, kinds: ['movie', 'tv', 'music', 'clip'], tagName: 'НОВЫЙ ГОД',
+        rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['concert', 'song', 'musical'], clip: ['clip', 'short'] },
+        titles: { ussr: 'Советская новогодняя классика', holly: 'Голливудские рождественские фильмы', family: 'Семейные фильмы и мультфильмы',
+            ru: 'Наши новогодние фильмы', fresh: 'Новинки к празднику', show: 'Новогодние сериалы', kids: 'Мультсериалы и семейные сериалы',
+            special: 'Спецвыпуски', concert: 'Новогодние концерты и шоу', song: 'Наши новогодние песни и огоньки', musical: 'Рождественские мюзиклы',
+            clip: 'Новогодние клипы', 'short': 'Песни и короткие музыкальные фильмы' } };
+    var KIND_NAME = { tv: 'Сериалы', movie: 'Фильмы', music: 'Музыка', clip: 'Клипы' };
+    var ALL_SVC = SERVICES.concat(COLLS, [NY]), SVC_MIG = 'bs_svc_mig1';
     /* Логотипы сервисов (окно «Мои сервисы», вариант A — владелец 2026-12-05) — logo_path сетей TMDB, не в
      * репозитории: грузятся при показе через Lampa.Api.img (w300) — как постеры, с прокси TMDB человека. Логотип белый
      * (CSS-фильтр), у Иви — своя плашка (plate). wide — длинный логотип (шире поле). Пока логотип грузится или не
@@ -1826,7 +1837,7 @@ var BSStream = (function () {
         return (s.pill = n > 1 ? ('#' + hex(c[0]) + hex(c[1]) + hex(c[2])).toUpperCase() : s.tile);
     }
     function svcById(id) { for (var i = 0; i < ALL_SVC.length; i++) if (ALL_SVC[i].id === id) return ALL_SVC[i]; return null; }
-    function svcRowsOf(s) { return s && s.rows ? s.rows : SVC_ROWS; }
+    function svcRowsOf(s, kind) { return s && s.rowsBy ? s.rowsBy[svcKindOf(s, kind)] || [] : s && s.rows ? s.rows : SVC_ROWS; }
     /** Один раз (bs_svc_mig1): у кого «Турецкие сериалы» были на полосе «Стрима» и кто ими пользовался (менял настройку пункта,
      *  открывал сетку раздела или начинал турецкий сериал) — «Турецкие сериалы» в мои сервисы. Новым — Netflix, Кинопоиск, Okko. */
     function svcMigrate() {
@@ -1863,13 +1874,14 @@ var BSStream = (function () {
         return out;
     }
     /** Запомненная вкладка: 'all' или id сервиса из моих. */
-    function svcTab() { var t = lsGet(SVC_TAB); return t && t !== 'all' && svcById(t) && svcMine().indexOf(t) >= 0 ? t : 'all'; }
+    function svcTab() { var t = lsGet(SVC_TAB), s = t && t !== 'all' ? svcById(t) : null; return s && (s.fixed || svcMine().indexOf(t) >= 0) ? t : 'all'; }
     function svcKinds(s) { return s && s.kinds ? s.kinds : s && s.prov ? ['tv', 'movie'] : ['tv']; }
     function svcKindOf(s, k) { var ks = svcKinds(s); return ks.indexOf(k) >= 0 ? k : ks[0]; }
     /** Запрос подборки. Турецкие — запросы и фильтр bsturk.js (BSTurk._query: язык tr, без ток-шоу, реалити, новостей и
      *  мультфильмов, от 5 оценок); нет bsturk.js — такой же запрос здесь. Дорамы — ko|zh|ja|th без мультфильмов и шоу;
      *  аниме — жанр 16 + язык ja (сериалы и фильмы). */
     function svcCollPath(s, kind, row, d) {
+        if (s.id === 'ny') return nyPath(kind, row, d);
         var tv = kind === 'tv', date = tv ? 'first_air_date' : 'primary_release_date', K = window.BSTurk;
         if (s.id === 'tr') {
             var q = row === 'new' ? { airFrom: d(-7), airTo: d(0) } : row === 'air' ? { status: 'on', airFrom: d(-45) } : row === 'rated' ? { sort: 'top' } : {};
@@ -1884,6 +1896,30 @@ var BSStream = (function () {
         if (row === 'new') return b + '&sort_by=popularity.desc&' + date + '.gte=' + d(-365) + '&' + date + '.lte=' + d(0);
         if (row === 'rated') return b + '&sort_by=vote_average.desc&vote_count.gte=' + (tv ? 200 : 300);
         return b + '&sort_by=popularity.desc';
+    }
+    /** Ряды «Нового года»: новогодние ключевые слова TMDB (christmas, new year, new year's eve, santa claus, christmas eve,
+     *  happy new year, christmas special). Советская классика — страна SU; голливудские — США и Британия без боевиков, ужасов,
+     *  криминала и войны (иначе «Крепкий орешек» и «Бэтмен» впереди «Один дома»); музыка — жанр 10402; концерты — ключ concert
+     *  и christmas вместе; клипы — музыка до 10 мин, короткие — 11–45 мин. Спецвыпуски — фильмы-спецвыпуски (TMDB не ищет
+     *  отдельные серии). */
+    var NY_KW = '207317%7C252123%7C613%7C1991%7C260365%7C336526%7C255088';
+    function nyPath(kind, row, d) {
+        var m = 'discover/movie?include_adult=false&', k = 'with_keywords=' + NY_KW + '&';
+        switch (row) {
+            case 'ussr': return m + k + 'with_origin_country=SU&sort_by=vote_count.desc';
+            case 'holly': return m + 'with_keywords=207317%7C1991%7C260365&with_origin_country=US%7CGB&without_genres=28,80,27,53,10752&sort_by=vote_count.desc';
+            case 'family': return m + k + 'with_genres=10751%7C16&vote_count.gte=50&sort_by=popularity.desc';
+            case 'ru': return m + k + 'with_original_language=ru&primary_release_date.gte=1992-01-01&sort_by=vote_count.desc';
+            case 'fresh': return m + k + 'primary_release_date.gte=' + d(-400) + '&primary_release_date.lte=' + d(0) + '&sort_by=popularity.desc';
+            case 'show': return 'discover/tv?include_adult=false&' + k + 'without_genres=16,10762,10763,10764,10767&sort_by=popularity.desc';
+            case 'kids': return 'discover/tv?include_adult=false&' + k + 'with_genres=16%7C10751%7C10762&sort_by=popularity.desc';
+            case 'special': return m + 'with_keywords=255088&sort_by=popularity.desc';
+            case 'concert': return m + 'with_keywords=6029,207317&sort_by=popularity.desc';
+            case 'song': return m + k + 'with_genres=10402&with_original_language=ru&sort_by=popularity.desc';
+            case 'musical': return m + k + 'with_genres=10402&with_runtime.gte=60&sort_by=vote_count.desc';
+            case 'clip': return m + k + 'with_genres=10402&with_runtime.lte=10&sort_by=vote_count.desc';
+            default: return m + k + 'with_genres=10402&with_runtime.gte=11&with_runtime.lte=45&sort_by=popularity.desc';
+        }
     }
     /** Запрос TMDB discover для ряда сервиса (без api_key / language — их добавляет svcRow). */
     function svcPath(s, kind, row) {
@@ -2021,7 +2057,8 @@ var BSStream = (function () {
                 for (var i = 0; i < res.length; i++) {
                     var x = res[i];
                     if (!x || have[x.id]) continue;
-                    if (s.id === 'tr' && !turkKeep(x)) continue;   // как в разделе: турецкие, с обложкой, без шоу и мультфильмов
+                    if (s.id === 'tr' && !turkKeep(x)) continue;
+                    if (s.id === 'ny' && !x.poster_path) continue;     // «Новый год»: без обложки — не карточка   // как в разделе: турецкие, с обложкой, без шоу и мультфильмов
                     if (kind === 'tv' && x.name && !x.media_type) x.media_type = 'tv';
                     var c = B && fn(B, '_slim') ? B._slim(x) : x;
                     if (!c) continue;
@@ -2124,7 +2161,7 @@ var BSStream = (function () {
             tell();
         };
         if (!s) { top10('movie', hero); return; }                    // «Всё»: ряды грузит ядро, заранее — только афиша
-        var rows = svcRowsOf(s), n = mode === 'all' ? rows.length : Math.min(2, rows.length);
+        var rows = svcRowsOf(s, k), n = mode === 'all' ? rows.length : Math.min(2, rows.length);
         for (var i = 0; i < n; i++) P.paths.push(svcRow(s, k, rows[i], i ? null : hero, true));
     }
     /** Забыть загруженное заранее. force — даже если на эту вкладку уже переходим (P.hold). */
@@ -2150,7 +2187,7 @@ var BSStream = (function () {
             main: function (params, oncomplete, onerror) {
                 var s = svcById(params && params.bs_svc), kind = svcKindOf(s, params && params.bs_svc_kind);
                 if (!s) { onerror(); return function () {}; }
-                var parts = svcRowsOf(s).map(function (row) {
+                var parts = svcRowsOf(s, kind).map(function (row) {
                     return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'top' ? 'top' : '' }); }); };
                 });
                 // «Турецкие сериалы»: после первого ряда — «Фильтры и поиск» (полный раздел bsturk.js с годом, жанром, статусом и поиск)
@@ -2209,6 +2246,7 @@ var BSStream = (function () {
         put('tab:all', 'Всё', curTab === 'all');
         var mine = svcMine();
         mine.forEach(function (id) { var s = svcById(id); if (s) put('tab:' + id, s.tab || s.name, curTab === id); });
+        if (mine.indexOf(NY.id) < 0) put('tab:' + NY.id, NY.name, curTab === NY.id, 'bs-tab--ny');   // «Новый год» — всегда, после сервисов
         // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет
         mine.forEach(function (id) { var c = secById(id); if (c && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
         put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
@@ -2216,7 +2254,7 @@ var BSStream = (function () {
             bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
             var sub = div('bs-tabs__sub', bar);
             svcKinds(svc).forEach(function (k) {
-                var t = mk(sub, 'sub:' + k, k === 'tv' ? 'Сериалы' : 'Фильмы', k === svcKind, 'bs-tab--sub');
+                var t = mk(sub, 'sub:' + k, KIND_NAME[k] || k, k === svcKind, 'bs-tab--sub');
                 if (k === svcKind) t.style.borderColor = svc.color;
             });
         }
@@ -2430,7 +2468,7 @@ var BSStream = (function () {
         div('bs-sh__btn bs-gh__btn', btns).style.width = '9.2em';
         sc = div('scroll bs-sc--bill', sh);
         b = div('scroll__body', div('scroll__content', sc));
-        skRow(b, !!s && svcRowsOf(s)[0] === 'top');
+        skRow(b, !!s && svcRowsOf(s, kind)[0] === 'top');
         skRow(b, false);
     }
     /** Значок «ТОП 10» и место в топе (афиша главной и заготовка вкладки). */
@@ -2861,7 +2899,7 @@ var BSStream = (function () {
         S.tabsX = 0; S.tabsVp = ''; S.tabsCut = null;                 // список другой — сдвиг ленты и тени у краёв мерить заново
         if (!a || a.component !== 'main' || a.source === NP) return;
         var cur = a.source === SVC_SRC ? a.bs_svc : 'all';
-        if (cur !== 'all' && svcMine().indexOf(cur) < 0) return svcGo('all', '', 'tab:mine');
+        if (cur !== 'all' && !(svcById(cur) || {}).fixed && svcMine().indexOf(cur) < 0) return svcGo('all', '', 'tab:mine');
         S.tabsFocus = 'tab:mine';
         Lampa.Activity.replace({ bs_all: cur === 'all' });       // экран заново: вкладки и ряд «Ваши сервисы» по новому списку
     }
@@ -3622,7 +3660,7 @@ var BSStream = (function () {
                 if (h.waitBill) { h.waitBill = false; if (untouched() && toBill()) return; }
                 if (h.mode === 'bill') paint(h.bill, true);
             };
-            if (svc) return svcRow(svc, svcKind, svcRowsOf(svc)[0], set);
+            if (svc) return svcRow(svc, svcKind, svcRowsOf(svc, svcKind)[0], set);
             top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
         }
 
@@ -7352,7 +7390,7 @@ var BSStream = (function () {
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _svc: { list: SERVICES, colls: COLLS, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
+        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,

@@ -36,8 +36,13 @@ var BSSeason = (function () {
     /** Что показывать сейчас: '' — ничего. */
     function seasonWant() {
         var v = lsGet('bs_season') || 'auto';
-        if (v === 'off' || SEASON.play || dev('weak')) return '';
-        try { if (Lampa.Storage.field('animation') === false) return ''; } catch (e) {}
+        if (v === 'off' || SEASON.play) return '';
+        // «Авто» на слабом ТВ и при выключенной анимации Lampa — без эффекта; сезон, выбранный вручную, — показываем и там
+        // (владелец 2026-12-11: на «Офис тв» — слабый, анимация выключена — снега не было вовсе)
+        if (!SEASONS[v]) {
+            if (dev('weak')) return '';
+            try { if (Lampa.Storage.field('animation') === false) return ''; } catch (e) {}
+        }
         try { if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return ''; } catch (e) {}
         return SEASONS[v] ? v : seasonOf(new Date());
     }
@@ -123,7 +128,7 @@ var BSSeason = (function () {
             '.bs-ssn--winter .bs-ssn__s3{-webkit-animation-duration:44s;animation-duration:44s;opacity:.6;font-size:.7em}' +
             '.bs-ssn--winter:before{content:"";position:absolute;left:0;top:0;right:0;height:38%;background:radial-gradient(ellipse at 0 0,rgba(214,232,255,.24),rgba(214,232,255,0) 45%),radial-gradient(ellipse at 100% 0,rgba(214,232,255,.24),rgba(214,232,255,0) 45%)}' +
             '.bs-ssn--winter:after{content:"";position:absolute;left:0;right:0;bottom:0;height:16%;background:linear-gradient(to top,rgba(230,240,255,.18),rgba(230,240,255,0))}' +
-            'body.settings--open .bs-ssn,body.selectbox--open .bs-ssn,body.no--animation .bs-ssn,body.bs-ssn-off .bs-ssn{display:none}' +
+            'body.settings--open .bs-ssn,body.selectbox--open .bs-ssn,body.bs-ssn-off .bs-ssn{display:none}' +
             '@media (prefers-reduced-motion:reduce){.bs-ssn{display:none}}';
         css += capsCss();
         var st = SEASON.css = document.createElement('style');

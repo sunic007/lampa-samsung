@@ -498,7 +498,7 @@
                 if (h.waitBill) { h.waitBill = false; if (untouched() && toBill()) return; }
                 if (h.mode === 'bill') paint(h.bill, true);
             };
-            if (svc) return svcRow(svc, svcKind, svcRowsOf(svc)[0], set);
+            if (svc) return svcRow(svc, svcKind, svcRowsOf(svc, svcKind)[0], set);
             top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
         }
 
