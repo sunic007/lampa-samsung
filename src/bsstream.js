@@ -5792,7 +5792,6 @@ var BSStream = (function () {
     function ssNorm(s) {
         return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[\s\-–—:;,.!?'"«»()\[\]&\/\\_+*#№]+/g, ' ').replace(/^\s+|\s+$/g, '');
     }
-    function ssYear(c) { var m = /^(\d{4})/.exec(String((c && (c.release_date || c.first_air_date)) || '')); return m ? m[1] : ''; }
     function ssTurkish(c) { return !!c && (c.original_language === 'tr' || (isArr(c.origin_country) && c.origin_country.indexOf('TR') >= 0)); }
     /** Карточка фильма или сериала (не актёр, не торрент, не своя карточка ряда) и её тип. */
     function ssKind(c, rowType) {
@@ -7652,7 +7651,7 @@ var BSStream = (function () {
         // кадре под тенью .8 фон не ярче #3C4251, кромка на «вечере» — #8D95AA: 3.3 : 1)
         // SEL к фону строки вкладок (DUSK #17213D): 3.14 : 1 (тестер 2.4.25: прежний #4F5B7A — 2.35 : 1, меньше 3 : 1 для
         // не-текста); белый текст на SEL — 4.6 : 1; от белой вкладки в фокусе отличается ясно
-        var EDGE = 'box-shadow:inset 0 0 0 .1em rgba(243,245,250,.5)', SEL = '#606E93';
+        var SEL = '#606E93';
         // «Смотреть» на «Всё» — наш синий (белый текст 8 : 1); у вкладки сервиса — его плитка (ALL_SVC: tile)
         var MAINB = '#2B4A8F';
         var BTN = 'rgba(38,52,90,.8)', BTX = 'rgba(243,245,250,.8)', INK = '#46506A', PILL = '1.5em', CARD_R = '.7em';
