@@ -1436,6 +1436,7 @@ var BSStream = (function () {
         return (S.logoAll = o && typeof o === 'object' && !isArr(o) ? o : {});
     }
     function logoKnown(c) {
+        if (c && c.bs_play) return '';                        // ролик YouTube «Нового года» — логотипа нет, название текстом
         var k = kid(c);
         if (S.logos.hasOwnProperty(k)) return S.logos[k];
         var all = logoCache();
@@ -1472,6 +1473,7 @@ var BSStream = (function () {
      *  low — заранее для соседей: только когда очередь свободна, иначе сразу ''. */
     var LOGO_PAR = 2, LOGO_QMAX = 4, LOGO_FAIL_MS = 5 * 60000;
     function logo(c, cb, low) {
+        if (c && c.bs_play) return cb('');
         var have = logoKnown(c);
         if (have !== null) return cb(have);
         var L = window.Lampa;
@@ -1679,18 +1681,24 @@ var BSStream = (function () {
      * сервисы» её нет (не снимается). Виды — капсулой под вкладками: Фильмы · Сериалы · Музыка · Клипы. Ряды собираются сами
      * запросами TMDB discover по новогодним ключевым словам (nyPath) и обновляются как ряды сервисов (память 30 мин – 6 ч);
      * ручного списка нет. Запросы проверены живыми ответами TMDB 2026-12-11 (непустые). */
-    var NY = { id: 'ny', name: 'Новый год', tile: '#0F5C3C', color: '#FF5A5F', coll: true, fixed: true, kinds: ['movie', 'tv', 'music', 'clip'], tagName: 'НОВЫЙ ГОД',
-        rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['concert', 'nych', 'song', 'musical'], clip: ['yru', 'yworld', 'short'] },
+    var NY = { id: 'ny', name: 'Новый год', tile: '#0F5C3C', color: '#FF5A5F', coll: true, fixed: true, kinds: ['movie', 'tv', 'music', 'clip', 'karaoke'], tagName: 'НОВЫЙ ГОД',
+        rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['mixru', 'concru', 'mixworld', 'concworld', 'nych'], clip: ['yru', 'yworld'], karaoke: ['karru', 'karworld'] },
         titles: { ussr: 'Советская новогодняя классика', holly: 'Голливудские рождественские фильмы', family: 'Семейные фильмы и мультфильмы',
             ru: 'Наши новогодние фильмы', fresh: 'Новинки к празднику', show: 'Новогодние сериалы', kids: 'Мультсериалы и семейные сериалы',
             special: 'Спецвыпуски', concert: 'Новогодние концерты и шоу', song: 'Наши новогодние песни и огоньки', musical: 'Рождественские мюзиклы',
             nych: 'Новогодние музыкальные каналы', yru: 'Наши новогодние клипы', yworld: 'Зарубежные новогодние клипы',
+            mixru: 'Наши новогодние сборники песен', mixworld: 'Зарубежные рождественские сборники', concru: 'Новогодние концерты и огоньки',
+            concworld: 'Рождественские концерты', karru: 'Новогоднее караоке', karworld: 'Рождественское караоке на английском',
             'short': 'Песни и короткие музыкальные фильмы' } };
     /* Музыка и клипы «Нового года» — не из TMDB (владелец 2026-12-11: «нет клипов и музыки — в Lampa есть отдельный интерфейс»):
      * ny.json ветки ny-data (tools/ny_build.py, каждый день — workflow ny-build.yml) — клипы YouTube (поиск без ключа) и живые
      * новогодние музыкальные телеканалы из списков IPTV. Клип играет встроенный плеер YouTube Lampa (ряд — плейлистом),
-     * канал — плеер Lampa по ссылке HLS. Адреса по очереди (правило 16); данные помним сутки (bs_ny_data). */
-    var NY_DATA_ROWS = { nych: 'ch', yru: 'ru', yworld: 'world' }, NY_KEY = 'bs_ny_data', NY_TTL = 86400000;
+     * канал — плеер Lampa по ссылке HLS. Адреса по очереди (правило 16); данные помним сутки (bs_ny_data).
+     * «Музыка» — тоже только YouTube (владелец 2026-12-11: «музыка открывается как фильмы — сделать подборку как в клипах»):
+     * сборники песен и концерты целиком (ny.json music.*) и каналы; рядов TMDB у «Музыки» и «Клипов» больше нет.
+     * «Караоке» (владелец 2026-12-11: «ещё раздел — караоке из YouTube») — новогодние песни с текстом (ny.json karaoke.*). */
+    var NY_DATA_ROWS = { nych: 'ch', yru: 'ru', yworld: 'world', mixru: 'music.mix_ru', mixworld: 'music.mix_world', concru: 'music.conc_ru',
+        concworld: 'music.conc_world', karru: 'karaoke.ru', karworld: 'karaoke.world' }, NY_KEY = 'bs_ny_data', NY_TTL = 86400000;
     var NY_URLS = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/ny-data/ny.json', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/ny.json',
         'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/ny.json', 'https://sunic.stream/gh/sunic007/lampa-samsung@ny-data/ny.json'];
     function nyRead() { var j = null; try { j = JSON.parse(lsGet(NY_KEY) || 'null'); } catch (e) { j = null; } return j && j.d && typeof j.d === 'object' ? j : null; }
@@ -1729,7 +1737,8 @@ var BSStream = (function () {
     function nyDataRow(row, cb) {
         nyData(function (d) {
             var key = NY_DATA_ROWS[row], out = [], list = [], i, x;
-            var src = !d ? [] : key === 'ch' ? d.ch : d.clips && d.clips[key];
+            var dot = key.indexOf('.'), grp = dot > 0 ? d && d[key.slice(0, dot)] : null;
+            var src = !d ? [] : key === 'ch' ? d.ch : dot > 0 ? grp && typeof grp === 'object' && grp[key.slice(dot + 1)] : d.clips && d.clips[key];
             if (!isArr(src)) src = [];
             for (i = 0; i < src.length && out.length < 40; i++) {
                 x = src[i];
@@ -1740,17 +1749,32 @@ var BSStream = (function () {
                     if (!x || !NY_ID.test(x.id || '') || !x.t) continue;
                     var it = { title: String(x.t), url: nyYt(x.id), youtube: true };
                     list.push(it);
-                    out.push(nyTile(String(x.t), 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg', it, list, 'clip'));
+                    out.push(nyTile(String(x.t), 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg', it, list, 'clip', nyAbout(x, it, list)));
                 }
             }
             cb(out);
         });
     }
-    function nyTile(name, img, play, list, kind) {
+    function nyTile(name, img, play, list, kind, ab) {
         var t = svcTileItem('ny', name, function () { nyPlay(play, list); }, '#0F3A2A');
         t.bs_tile_img = img;
         t.bs_tile_kind = kind;
+        if (ab) t.bs_about = ab;
         return t;
+    }
+    /** Длительность ролика: «4 мин», «1 ч 25 мин». */
+    function nyDur(sec) {
+        var m = Math.round((+sec || 0) / 60), hh = Math.floor(m / 60);
+        if (m < 1) return '';
+        return hh ? hh + ' ч' + (m % 60 ? ' ' + (m % 60) + ' мин' : '') : m + ' мин';
+    }
+    /** Сведения ролика для афиши и строки над рядами (как у фильма): кадр YouTube, канал, длительность. card.bs_play —
+     *  «Смотреть» включает ролик сразу (карточки фильма у ролика нет; 30-home: watch / openFull / trailerOpen). */
+    function nyAbout(x, it, list) {
+        var meta = [{ t: 'YouTube' }], dur = nyDur(x.d);
+        if (dur) meta.push({ t: dur });
+        return { title: it.title, descr: x.ch ? 'Канал: ' + String(x.ch) : '', img: 'https://i.ytimg.com/vi/' + x.id + '/maxresdefault.jpg',
+            card: { title: it.title, bs_play: function () { nyPlay(it, list); } }, tv: false, rank: null, meta: meta, label: '' };
     }
     function nyPlay(it, list) {
         try {
@@ -1759,7 +1783,7 @@ var BSStream = (function () {
             if (list && list.length > 1 && fn(P, 'playlist')) P.playlist(list.slice(list.indexOf(it)).concat(list.slice(0, list.indexOf(it))));
         } catch (e) { log('новый год', e && e.message); try { Lampa.Noty.show('Не удалось включить'); } catch (x) {} }
     }
-    var KIND_NAME = { tv: 'Сериалы', movie: 'Фильмы', music: 'Музыка', clip: 'Клипы' };
+    var KIND_NAME = { tv: 'Сериалы', movie: 'Фильмы', music: 'Музыка', clip: 'Клипы', karaoke: 'Караоке' };
     var ALL_SVC = SERVICES.concat(COLLS, [NY]), SVC_MIG = 'bs_svc_mig1';
     /* Логотипы сервисов (окно «Мои сервисы», вариант A — владелец 2026-12-05) — logo_path сетей TMDB, не в
      * репозитории: грузятся при показе через Lampa.Api.img (w300) — как постеры, с прокси TMDB человека. Логотип белый
@@ -2220,7 +2244,7 @@ var BSStream = (function () {
         var hero = function (r) {
             if (P.key !== key || P.done) return;
             var a = null;
-            for (var i = 0; i < r.length && !a; i++) if (r[i] && r[i].backdrop_path) a = about(r[i]);
+            a = billOf(r);
             P.done = true;
             P.hero = a;
             if (a && a.img && mode === 'all' && typeof Image !== 'undefined') {
@@ -3266,17 +3290,20 @@ var BSStream = (function () {
     /** «Трейлер» с афиши: трейлеры знает только карточка (ядро грузит их с ней) — открыть карточку и нажать на ней «Трейлер»
      *  (40-card: S.trailerFor). Трейлера нет — карточка остаётся открытой. */
     function trailerOpen(c) {
+        if (c && c.bs_play) return c.bs_play();                 // ролик YouTube «Нового года» — кнопок кроме «Смотреть» нет
         if (!c || !c.id) return;
         S.trailerFor = { id: c.id, at: Date.now() };
         openFull(c);
     }
     function openFull(c) {
+        if (c && c.bs_play) return c.bs_play();
         if (!c || !c.id) return;
         if (Lampa.Router && fn(Lampa.Router, 'call')) Lampa.Router.call('full', c);
         else Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: isTv(c) ? 'tv' : 'movie', card: c, source: c.source || 'tmdb' });
     }
     /** «Смотреть» с афиши: открыть карточку и нажать на ней «Смотреть» (как бот и bsstyle.js) — источник выбирает Sunic Apps. */
     function watch(c) {
+        if (c && c.bs_play) return c.bs_play();
         if (!c || !c.id) return;
         var own = c.params && c.params.emit && (c.params.emit.onlyEnter || c.params.emit.onEnter);
         if (own) return own();                       // «Продолжить просмотр» — с места
@@ -3346,7 +3373,16 @@ var BSStream = (function () {
         return { title: sh.title, descr: '', img: sh.img, card: sh.card, tv: sh.tv, rank: null, meta: meta,
             label: ['Отрывок', sh.season ? seLabel(sh.season, sh.episode) : '', sh.voice].filter(Boolean).join(' · ') };
     }
+    /** Афиша из ряда r: первый фильм с кадром TMDB или ролик YouTube «Нового года» (bs_about с кадром). */
+    function billOf(r) {
+        for (var i = 0; i < (r || []).length; i++) {
+            if (r[i] && r[i].bs_about && r[i].bs_about.img) return r[i].bs_about;
+            if (r[i] && r[i].backdrop_path) return about(r[i]);
+        }
+        return null;
+    }
     function about(el) {
+        if (el && el.bs_about) return el.bs_about;            // ролик YouTube «Нового года» (20-data-services: nyAbout)
         var sh = shotAbout(el);
         if (sh) return sh;
         var i = S2()._info(el);
@@ -3534,9 +3570,9 @@ var BSStream = (function () {
                 h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(h.bill && h.bill.card); });
                 // цвет — плитка сервиса (тёмный его цвет); белая заливка фокуса — слой ::before поверх фона кнопки
                 if (svc && svc.tile) h.btnMain.style.backgroundColor = svc.tile;
-                icoButton(btns, 'Подробнее', 'info', function () { openFull(h.bill && h.bill.card); });
-                h.btnBook = icoButton(btns, 'В список', 'plus', function () { bookToggle(); });
-                icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(h.bill && h.bill.card); });
+                h.ibs = [icoButton(btns, 'Подробнее', 'info', function () { openFull(h.bill && h.bill.card); }),
+                    h.btnBook = icoButton(btns, 'В список', 'plus', function () { bookToggle(); }),
+                    icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(h.bill && h.bill.card); })];
             }
             root.insertBefore(h.panel, ground.nextSibling);
             comp.scroll.minus(h.panel);
@@ -3687,6 +3723,13 @@ var BSStream = (function () {
             return b;
         }
         /** «В список» (закладка Lampa 'book') у карточки афиши: значок ＋ / ✓ и подпись «В список» / «В списке». */
+        /** Афиша — ролик YouTube: «Подробнее», «В список», «Трейлер» у него нет — прячем (и пульт на них не попадает). */
+        function ytBill(on) {
+            for (var i = 0; i < (h.ibs || []).length; i++) {
+                flip(h.ibs[i].parentNode, 'hide', on);
+                flip(h.ibs[i], 'selector', !on);
+            }
+        }
         function bookOn() { var c = h.bill && h.bill.card, on = false; try { on = !!c && !!Lampa.Favorite.check(c).book; } catch (e) {} return on; }
         function bookSync() {
             var b = h.btnBook;
@@ -3727,8 +3770,9 @@ var BSStream = (function () {
         function billboard() {
             var set = function (r) {
                 if (h.dead || h.bill) return;
-                for (var i = 0; i < r.length; i++) if (r[i] && r[i].backdrop_path) { h.bill = about(r[i]); break; }
+                h.bill = billOf(r);
                 if (!h.bill) return;
+                ytBill(!!(h.bill.card && h.bill.card.bs_play));
                 bookSync();
                 // главная открылась раньше афиши (стиль сменили в настройках, медленная сеть) — фокус ушёл в ряды; человек не
                 // двигался — на афишу, как при обычном старте
@@ -3737,7 +3781,9 @@ var BSStream = (function () {
             };
             if (svc) {
                 var rs = svcRowsOf(svc, svcKind), r0 = rs[0];
-                for (var k = 0; k < rs.length; k++) if (!NY_DATA_ROWS[rs[k]]) { r0 = rs[k]; break; }   // афиша — из ряда TMDB (у клипов и каналов кадров TMDB нет)
+                // афиша — из ряда TMDB; у «Музыки» и «Клипов» рядов TMDB нет — из первого ряда роликов (у каналов кадра нет)
+                for (var k = 0; k < rs.length; k++) if (!NY_DATA_ROWS[rs[k]]) { r0 = rs[k]; break; }
+                if (NY_DATA_ROWS[r0]) for (k = 0; k < rs.length; k++) if (NY_DATA_ROWS[rs[k]] !== 'ch') { r0 = rs[k]; break; }
                 return svcRow(svc, svcKind, r0, set);
             }
             top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
@@ -4057,7 +4103,8 @@ var BSStream = (function () {
                 if (h.dead || !data) return;
                 try {
                     if (data.bs_mark === 'svc') {
-                        if (item && fn(item, 'use')) item.use({ onActive: function () { if (h.mode !== 'rows') mode('rows'); }, onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} } });
+                        // ролик YouTube «Нового года» — сведения над рядами следуют за фокусом, как у фильма (у плиток сервисов и каналов их нет)
+                        if (item && fn(item, 'use')) item.use({ onActive: function (c, el) { if (h.mode !== 'rows') mode('rows'); if (el && el.bs_about) show(el, data, !!item.bsCardWindow); }, onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} } });
                         return;
                     }
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);

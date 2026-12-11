@@ -7665,7 +7665,21 @@ async function serviceTests() {
                     t('новый год: ОК на клипе — плеер Lampa со ссылкой YouTube, плейлист ряда с выбранного; на канале — его поток',
                         played[0].url === 'https://www.youtube.com/watch?v=VWGBOGcrj4s' && played[0].youtube === true && lists[0].length === 2 && lists[0][0].url === played[0].url &&
                         played[1].url === 'https://a.b/c.m3u8' && played[1].title === 'Stingray Holiday Hits');
-                    t('новый год: у «Музыки» и «Клипов» есть ряды каналов и клипов', V.ny.rowsBy.music.indexOf('nych') >= 0 && V.ny.rowsBy.clip.join() === 'yru,yworld,short');
+                    t('новый год: «Музыка» и «Клипы» — только YouTube и каналы (владелец 2026-12-11: музыка открывалась как фильмы)',
+                        V.ny.rowsBy.music.join() === 'mixru,concru,mixworld,concworld,nych' && V.ny.rowsBy.clip.join() === 'yru,yworld' &&
+                        V.ny.kinds.join() === 'movie,tv,music,clip,karaoke' && V.ny.rowsBy.karaoke.join() === 'karru,karworld' && V.kindName.karaoke === 'Караоке');
+                    z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] }, music: { mix_ru: [{ id: 'aaaaaaaaaaa', t: 'Новогодние песни', ch: 'Канал', d: 5400 }] } } });
+                    let mx = null; V.nyDataRow('mixru', r => { mx = r; });
+                    z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] }, karaoke: { ru: [{ id: 'bbbbbbbbbbb', t: 'Ёлочка — караоке', d: 150 }, { id: '<x>', t: 'плохой' }] } } });
+                    let kr = null; V.nyDataRow('karru', r => { kr = r; });
+                    t('новый год: «Караоке» — ряд из karaoke.ru, плохой id отброшен', kr.length === 1 && kr[0].bs_about.meta.map(m => m.t).join() === 'YouTube,3 мин');
+                    const ab = mx && mx[0] && mx[0].bs_about, pl2 = [], P1 = z.ctx.Lampa.Player;
+                    z.ctx.Lampa.Player = { play: o => pl2.push(o), playlist: () => {}, listener: P1 && P1.listener };
+                    if (ab) ab.card.bs_play();
+                    z.ctx.Lampa.Player = P1;
+                    t('новый год: сборник из music.mix_ru — афиша ролика (кадр maxres, «YouTube · 1 ч 30 мин»), «Смотреть» включает YouTube',
+                        mx.length === 1 && ab.img === 'https://i.ytimg.com/vi/aaaaaaaaaaa/maxresdefault.jpg' && ab.meta.map(m => m.t).join() === 'YouTube,1 ч 30 мин' &&
+                        ab.descr === 'Канал: Канал' && pl2[0] && pl2[0].url === 'https://www.youtube.com/watch?v=aaaaaaaaaaa' && pl2[0].youtube === true);
                 }
                 t('сервисы: плашка сервиса в афише — цвет плитки сервиса, белый текст читается (контраст ≥ 4.5 у всех ' + all.length + ')',
                     all.length >= 15 && pills.every(x => /^#[0-9A-F]{6}$/i.test(x[1]) && cr('#F3F5FA', x[1]) >= 4.5) && z.M._svcPill(V.list[0]).toUpperCase() === V.list[0].tile.toUpperCase());

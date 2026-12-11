@@ -29,17 +29,20 @@
     /** «Трейлер» с афиши: трейлеры знает только карточка (ядро грузит их с ней) — открыть карточку и нажать на ней «Трейлер»
      *  (40-card: S.trailerFor). Трейлера нет — карточка остаётся открытой. */
     function trailerOpen(c) {
+        if (c && c.bs_play) return c.bs_play();                 // ролик YouTube «Нового года» — кнопок кроме «Смотреть» нет
         if (!c || !c.id) return;
         S.trailerFor = { id: c.id, at: Date.now() };
         openFull(c);
     }
     function openFull(c) {
+        if (c && c.bs_play) return c.bs_play();
         if (!c || !c.id) return;
         if (Lampa.Router && fn(Lampa.Router, 'call')) Lampa.Router.call('full', c);
         else Lampa.Activity.push({ url: '', component: 'full', id: c.id, method: isTv(c) ? 'tv' : 'movie', card: c, source: c.source || 'tmdb' });
     }
     /** «Смотреть» с афиши: открыть карточку и нажать на ней «Смотреть» (как бот и bsstyle.js) — источник выбирает Sunic Apps. */
     function watch(c) {
+        if (c && c.bs_play) return c.bs_play();
         if (!c || !c.id) return;
         var own = c.params && c.params.emit && (c.params.emit.onlyEnter || c.params.emit.onEnter);
         if (own) return own();                       // «Продолжить просмотр» — с места
@@ -109,7 +112,16 @@
         return { title: sh.title, descr: '', img: sh.img, card: sh.card, tv: sh.tv, rank: null, meta: meta,
             label: ['Отрывок', sh.season ? seLabel(sh.season, sh.episode) : '', sh.voice].filter(Boolean).join(' · ') };
     }
+    /** Афиша из ряда r: первый фильм с кадром TMDB или ролик YouTube «Нового года» (bs_about с кадром). */
+    function billOf(r) {
+        for (var i = 0; i < (r || []).length; i++) {
+            if (r[i] && r[i].bs_about && r[i].bs_about.img) return r[i].bs_about;
+            if (r[i] && r[i].backdrop_path) return about(r[i]);
+        }
+        return null;
+    }
     function about(el) {
+        if (el && el.bs_about) return el.bs_about;            // ролик YouTube «Нового года» (20-data-services: nyAbout)
         var sh = shotAbout(el);
         if (sh) return sh;
         var i = S2()._info(el);
@@ -297,9 +309,9 @@
                 h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(h.bill && h.bill.card); });
                 // цвет — плитка сервиса (тёмный его цвет); белая заливка фокуса — слой ::before поверх фона кнопки
                 if (svc && svc.tile) h.btnMain.style.backgroundColor = svc.tile;
-                icoButton(btns, 'Подробнее', 'info', function () { openFull(h.bill && h.bill.card); });
-                h.btnBook = icoButton(btns, 'В список', 'plus', function () { bookToggle(); });
-                icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(h.bill && h.bill.card); });
+                h.ibs = [icoButton(btns, 'Подробнее', 'info', function () { openFull(h.bill && h.bill.card); }),
+                    h.btnBook = icoButton(btns, 'В список', 'plus', function () { bookToggle(); }),
+                    icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(h.bill && h.bill.card); })];
             }
             root.insertBefore(h.panel, ground.nextSibling);
             comp.scroll.minus(h.panel);
@@ -450,6 +462,13 @@
             return b;
         }
         /** «В список» (закладка Lampa 'book') у карточки афиши: значок ＋ / ✓ и подпись «В список» / «В списке». */
+        /** Афиша — ролик YouTube: «Подробнее», «В список», «Трейлер» у него нет — прячем (и пульт на них не попадает). */
+        function ytBill(on) {
+            for (var i = 0; i < (h.ibs || []).length; i++) {
+                flip(h.ibs[i].parentNode, 'hide', on);
+                flip(h.ibs[i], 'selector', !on);
+            }
+        }
         function bookOn() { var c = h.bill && h.bill.card, on = false; try { on = !!c && !!Lampa.Favorite.check(c).book; } catch (e) {} return on; }
         function bookSync() {
             var b = h.btnBook;
@@ -490,8 +509,9 @@
         function billboard() {
             var set = function (r) {
                 if (h.dead || h.bill) return;
-                for (var i = 0; i < r.length; i++) if (r[i] && r[i].backdrop_path) { h.bill = about(r[i]); break; }
+                h.bill = billOf(r);
                 if (!h.bill) return;
+                ytBill(!!(h.bill.card && h.bill.card.bs_play));
                 bookSync();
                 // главная открылась раньше афиши (стиль сменили в настройках, медленная сеть) — фокус ушёл в ряды; человек не
                 // двигался — на афишу, как при обычном старте
@@ -500,7 +520,9 @@
             };
             if (svc) {
                 var rs = svcRowsOf(svc, svcKind), r0 = rs[0];
-                for (var k = 0; k < rs.length; k++) if (!NY_DATA_ROWS[rs[k]]) { r0 = rs[k]; break; }   // афиша — из ряда TMDB (у клипов и каналов кадров TMDB нет)
+                // афиша — из ряда TMDB; у «Музыки» и «Клипов» рядов TMDB нет — из первого ряда роликов (у каналов кадра нет)
+                for (var k = 0; k < rs.length; k++) if (!NY_DATA_ROWS[rs[k]]) { r0 = rs[k]; break; }
+                if (NY_DATA_ROWS[r0]) for (k = 0; k < rs.length; k++) if (NY_DATA_ROWS[rs[k]] !== 'ch') { r0 = rs[k]; break; }
                 return svcRow(svc, svcKind, r0, set);
             }
             top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
@@ -820,7 +842,8 @@
                 if (h.dead || !data) return;
                 try {
                     if (data.bs_mark === 'svc') {
-                        if (item && fn(item, 'use')) item.use({ onActive: function () { if (h.mode !== 'rows') mode('rows'); }, onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} } });
+                        // ролик YouTube «Нового года» — сведения над рядами следуют за фокусом, как у фильма (у плиток сервисов и каналов их нет)
+                        if (item && fn(item, 'use')) item.use({ onActive: function (c, el) { if (h.mode !== 'rows') mode('rows'); if (el && el.bs_about) show(el, data, !!item.bsCardWindow); }, onAppend: function (c, el) { try { card(c, el, data); } catch (e) {} } });
                         return;
                     }
                     if (data.bs_mark !== 'top' && S2()._widen(data, true) && item && item.params && item.params.items) item.params.items.view = Math.min(item.params.items.view || 7, 7);

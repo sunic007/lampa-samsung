@@ -26,12 +26,29 @@ QUERIES = {
     'ru': ['новогодние песни клип', 'новогодние хиты официальный клип', 'новогодняя песня клип премьера', 'песня про новый год клип'],
     'world': ['christmas song official music video', 'christmas hits official video', 'new christmas song official video'],
 }
+# «Музыка» (владелец 2026-12-11: «музыка открывается как фильмы — нужно как в клипах, с YouTube»): длинные сборники песен
+# и концерты, тоже YouTube. мин / макс длина — в секундах; ru — название кириллицей, world — без неё.
+MUSIC_ROWS = {
+    'mix_ru': (['новогодние песни сборник', 'новогодние хиты сборник лучших песен', 'новогодняя дискотека песни'], 1200, 14400, 'ru'),
+    'mix_world': (['christmas songs playlist mix', 'best christmas songs non stop', 'christmas music classic hits mix'], 1200, 14400, 'world'),
+    'conc_ru': (['голубой огонёк новогодний', 'новогодний концерт полностью', 'песня года новогодний концерт'], 1800, 18000, 'ru'),
+    'conc_world': (['christmas concert full show', 'christmas special concert live full'], 1800, 14400, 'world'),
+}
+# «Караоке» (владелец 2026-12-11: «ещё раздел — караоке, находить на YouTube»): новогодние песни с текстом на экране, по одной.
+KARAOKE = {
+    'ru': ['новогодние песни караоке', 'новогодняя песня караоке с текстом', 'детские новогодние песни караоке', 'караоке новый год'],
+    'world': ['christmas karaoke songs with lyrics', 'christmas songs karaoke', 'sing king christmas karaoke'],
+}
+KAR_WORD = re.compile(r'(караоке|karaoke|sing ?along|sing ?king)', re.I)
+KAR_BAD = re.compile(r'(reaction|реакция|урок|tutorial|asmr|#shorts|10 hours|10 часов|трейлер|trailer|live stream|трансляц|24/7)', re.I)
+LONG_BAD = re.compile(r'(караоке|karaoke|минус|instrumental|asmr|lyrics|текст песни|reaction|реакция|урок|tutorial|#shorts|10 hours|10 часов|'
+                      r'sleep|для сна|fireplace|камин|ambience|white noise|трейлер|trailer|анонс)', re.I)
 PIPED = ['https://api.piped.private.coffee', 'https://pipedapi.kavin.rocks', 'https://pipedapi.adminforge.de', 'https://api.piped.yt']
 IPTV = ['https://iptv-org.github.io/iptv/index.m3u']
 BAD_TITLE = re.compile(r'(сборник|подборк|микс|mix\b|non ?stop|нон ?стоп|час[а ]|hour|hours|караоке|karaoke|lyrics|текст песни|'
                        r'full album|альбом|playlist|плейлист|top ?\d+|топ ?\d+|лучшие|best of|live stream|трансляц|#shorts|instrumental|'
                        r'минус|cover|кавер|reaction|реакция|урок|tutorial|asmr|1 ?hour|24/7)', re.I)
-NY_WORD = re.compile(r'(нов(ый|ого|огод|огодн)|рождеств|ёлк|елк|дед мороз|снегурочк|зим|снег|christmas|xmas|santa|holiday|'
+NY_WORD = re.compile(r'(нов(ый|ого|огод|огодн)|рождеств|ёлк|елк|ёлоч|елоч|дед мороз|снегурочк|зим|снег|christmas|xmas|santa|holiday|'
                      r'jingle|snow|winter|new year|navidad|noel)', re.I)
 CH_WORD = re.compile(r'(christmas|xmas|holiday hits|greatest holiday|holidayscapes|новогод|рождеств|weihnacht|navidad|no[eë]l\b|yule)', re.I)
 CH_BAD = re.compile(r'(parliament|országgyűlés|orszaggyules|news|новост)', re.I)
@@ -48,6 +65,19 @@ CYR = re.compile('[а-яё]', re.I)
 MUSIC = re.compile(r'(music|hits|radio|songs|xmas)', re.I)
 
 
+EMOJI = re.compile('[\U00010000-\U0010FFFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u2728\u2744\u2B50]+')
+
+
+def tidy(t):
+    """Название для экрана ТВ: без эмодзи и #хэштегов; хвост после « | » — только если до него хватает слов."""
+    t = EMOJI.sub(' ', t)
+    t = re.sub(r'#[\w-]+', ' ', t)
+    t = re.sub(r'\s+', ' ', t).strip()
+    if ' | ' in t and len(t.split(' | ')[0]) >= 15:
+        t = t.split(' | ')[0]
+    return t.strip(' -|•·,.:;')[:120]
+
+
 def clean(e, lang=None):
     """Видео поиска → {id, t, ch, d, v} или None (не подходит). lang: ru — название кириллицей, world — без неё."""
     vid, title = e.get('id') or '', (e.get('title') or '').strip()
@@ -60,7 +90,62 @@ def clean(e, lang=None):
         return None
     if lang and bool(CYR.search(title)) != (lang == 'ru'):
         return None
-    return {'id': vid, 't': title[:120], 'ch': (e.get('ch') or '')[:60], 'd': int(d), 'v': int(v or 0)}
+    return {'id': vid, 't': tidy(title) or title[:120], 'ch': (e.get('ch') or '')[:60], 'd': int(d), 'v': int(v or 0)}
+
+
+def clean_long(e, lang, dmin, dmax):
+    """Сборник или концерт → {id, t, ch, d, v} или None."""
+    vid, title = e.get('id') or '', (e.get('title') or '').strip()
+    d = e.get('duration')
+    if not re.fullmatch(r'[\w-]{11}', vid) or not title or d is None or not (dmin <= d <= dmax):
+        return None
+    if LONG_BAD.search(title) or not NY_WORD.search(title) or bool(CYR.search(title)) != (lang == 'ru'):
+        return None
+    return {'id': vid, 't': tidy(title) or title[:120], 'ch': (e.get('ch') or '')[:60], 'd': int(d), 'v': int(e.get('views') or 0)}
+
+
+def clean_karaoke(e, lang):
+    """Караоке одной песни (1–8 мин; сборники караоке до 1 ч тоже берём) → {id, t, ch, d, v} или None."""
+    vid, title = e.get('id') or '', (e.get('title') or '').strip()
+    d = e.get('duration')
+    if not re.fullmatch(r'[\w-]{11}', vid) or not title or d is None or not (60 <= d <= 3600):
+        return None
+    if KAR_BAD.search(title) or not KAR_WORD.search(title) or not NY_WORD.search(title) or bool(CYR.search(title)) != (lang == 'ru'):
+        return None
+    return {'id': vid, 't': tidy(title) or title[:120], 'ch': (e.get('ch') or '')[:60], 'd': int(d), 'v': int(e.get('views') or 0)}
+
+
+def karaoke(lang):
+    seen, out = set(), []
+    for q in KARAOKE[lang]:
+        raw = yt_dlp(q) or piped(q)
+        print('караоке', lang, q, '→', len(raw))
+        for e in raw:
+            c = clean_karaoke(e, lang)
+            if c and c['id'] not in seen:
+                seen.add(c['id'])
+                out.append(c)
+        time.sleep(1)
+    out.sort(key=lambda c: -c['v'])
+    return out[:PER]
+
+
+def music():
+    out = {}
+    for key, (qs, dmin, dmax, lang) in MUSIC_ROWS.items():
+        seen, res = set(), []
+        for q in qs:
+            raw = yt_dlp(q) or piped(q)
+            print('музыка', key, q, '→', len(raw))
+            for e in raw:
+                c = clean_long(e, lang, dmin, dmax)
+                if c and c['id'] not in seen:
+                    seen.add(c['id'])
+                    res.append(c)
+            time.sleep(1)
+        res.sort(key=lambda c: -c['v'])
+        out[key] = res[:30]
+    return out
 
 
 def yt_dlp(q):
@@ -176,6 +261,16 @@ def self_test():
                   '#EXTINF:-1 group-title="Entertainment",Merry Christmas from Viafree\nhttps://e/f.m3u8\n')
     assert m[0] == {'n': 'Stingray Holiday Hits', 'l': 'https://l/x.png', 'g': 'Music', 'u': 'https://a/b.m3u8'}, m[0]
     assert [c['n'] for c in pick_channels(m)] == ['Stingray Holiday Hits']
+    assert clean_long({'id': 'QCq8OajDvOk', 'title': 'Новогодние песни — сборник 2026', 'duration': 3600}, 'ru', 1200, 14400)
+    assert clean_long({'id': 'QCq8OajDvOk', 'title': 'Новогодние песни караоке', 'duration': 3600}, 'ru', 1200, 14400) is None
+    assert clean_long({'id': 'QCq8OajDvOk', 'title': 'Christmas fireplace 10 hours', 'duration': 3600}, 'world', 1200, 14400) is None
+    assert clean_long({'id': 'QCq8OajDvOk', 'title': 'Christmas songs mix', 'duration': 600}, 'world', 1200, 14400) is None
+    assert tidy('100 лучших песен🎄Лучшие🎄 #christmas #2024') == '100 лучших песен Лучшие', tidy('100 лучших песен🎄Лучшие🎄 #christmas #2024')
+    assert tidy('Новогодние песни 2026 | Лучшие хиты | Новый год') == 'Новогодние песни 2026'
+    assert clean_karaoke({'id': 'QCq8OajDvOk', 'title': 'В лесу родилась ёлочка — караоке', 'duration': 150}, 'ru')
+    assert clean_karaoke({'id': 'QCq8OajDvOk', 'title': 'Jingle Bells (Karaoke Version)', 'duration': 150}, 'world')
+    assert clean_karaoke({'id': 'QCq8OajDvOk', 'title': 'Jingle Bells (Official Video)', 'duration': 150}, 'world') is None
+    assert clean_karaoke({'id': 'QCq8OajDvOk', 'title': 'Караоке хиты 90-х', 'duration': 150}, 'ru') is None
     print('self-test OK')
 
 
@@ -184,10 +279,11 @@ def main():
         return self_test()
     out = sys.argv[1] if len(sys.argv) > 1 else 'out'
     os.makedirs(out, exist_ok=True)
-    j = {'b': time.strftime('%Y-%m-%d'), 'clips': {'ru': clips('ru'), 'world': clips('world')}, 'ch': channels()}
+    j = {'b': time.strftime('%Y-%m-%d'), 'clips': {'ru': clips('ru'), 'world': clips('world')}, 'music': music(), 'karaoke': {'ru': karaoke('ru'), 'world': karaoke('world')}, 'ch': channels()}
     with open(os.path.join(out, 'ny.json'), 'w', encoding='utf-8') as f:
         json.dump(j, f, ensure_ascii=False, separators=(',', ':'))
-    print('итог: клипы ru', len(j['clips']['ru']), 'world', len(j['clips']['world']), 'каналы', len(j['ch']))
+    print('итог: клипы ru', len(j['clips']['ru']), 'world', len(j['clips']['world']), 'музыка', {k: len(v) for k, v in j['music'].items()},
+          'караоке', {k: len(v) for k, v in j['karaoke'].items()}, 'каналы', len(j['ch']))
 
 
 if __name__ == '__main__':
