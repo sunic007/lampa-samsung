@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0B1326">
+<meta name="referrer" content="no-referrer">
+<title>Караоке — Sunic Apps</title>
+<style>
+:root{--bg:#0B1326;--card:#121A31;--card2:#1A2442;--tx:#F3F5FA;--mu:#A9B3CB;--ac:#FF5A5F;--ok:#3DDC97}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;min-height:100vh}
+button,input{font:inherit;color:inherit}
+.wrap{max-width:640px;margin:0 auto;padding:12px 14px 40px}
+header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding-top:4px}
+h1{margin:0;font-size:26px;line-height:1.2}
+.sub{margin:4px 0 0;color:var(--mu);font-size:16px}
+.langs{display:flex;gap:2px;flex-shrink:0}
+.langs button{min-width:44px;min-height:44px;border:0;background:none;color:var(--mu);font-size:15px;font-weight:600;border-radius:10px;cursor:pointer}
+.langs button.on{color:var(--tx);background:var(--card)}
+label.lbl{display:block;color:var(--mu);font-size:15px;margin:14px 0 6px}
+input.f{width:100%;min-height:48px;padding:10px 14px;border-radius:12px;border:2px solid #26324F;background:var(--card);font-size:17px;outline:none;-webkit-appearance:none;appearance:none}
+input.f:focus{border-color:var(--ac)}
+input.f::placeholder{color:#6F7A96}
+.hint{color:var(--mu);font-size:14px;margin:6px 2px 0}
+.sticky{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 0 6px;margin:0 -14px;padding-left:14px;padding-right:14px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 0 4px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex-shrink:0;min-height:44px;padding:0 16px;border-radius:22px;border:0;background:var(--card);color:var(--tx);font-size:16px;cursor:pointer;white-space:nowrap}
+.chip.on{background:var(--ac);color:#fff;font-weight:600}
+.msg{background:var(--card);border-radius:14px;padding:18px;margin:16px 0;color:var(--tx);font-size:17px;text-align:center}
+.msg .btn{margin-top:12px}
+.btn{min-height:48px;padding:0 20px;border-radius:12px;border:0;background:var(--card2);color:var(--tx);font-size:16px;font-weight:600;cursor:pointer}
+.count{color:var(--mu);font-size:14px;margin:8px 2px}
+ul.list{list-style:none;margin:0;padding:0}
+.row{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:14px;padding:8px;margin:8px 0}
+.thumb{width:96px;height:54px;border-radius:8px;object-fit:cover;background:#0E1530;flex-shrink:0}
+.meta{flex:1;min-width:0}
+.t{font-size:16px;font-weight:600;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.a{color:var(--mu);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.add{width:52px;height:52px;flex-shrink:0;border-radius:50%;border:0;background:var(--ac);color:#fff;font-size:26px;line-height:1;cursor:pointer}
+.add.done{background:var(--ok);color:#0B1326}
+.add:disabled{opacity:.6}
+.more{display:block;width:100%;margin:12px 0}
+h2{font-size:19px;margin:28px 0 6px}
+.sent .row{padding:6px 8px}
+.sent .thumb{width:72px;height:40px}
+.empty{color:var(--mu);font-size:15px;margin:6px 2px}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);background:#F3F5FA;color:#0B1326;padding:12px 18px;border-radius:14px;font-size:16px;font-weight:600;max-width:calc(100% - 28px);text-align:center;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:20;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.err{background:var(--ac);color:#fff}
+footer{margin-top:32px;text-align:center;font-size:14px}
+footer a{color:var(--mu);display:inline-block;padding:12px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="h1">🎤 Караоке</h1>
+      <p class="sub" id="sub"></p>
+    </div>
+    <div class="langs" id="langs">
+      <button type="button" data-l="ru">RU</button>
+      <button type="button" data-l="en">EN</button>
+      <button type="button" data-l="uz">UZ</button>
+    </div>
+  </header>
+
+  <div id="noTopic" class="msg" hidden></div>
+
+  <main id="app" hidden>
+    <label class="lbl" for="name" id="nameLbl"></label>
+    <input class="f" id="name" type="text" maxlength="20" autocomplete="nickname" enterkeyhint="done">
+
+    <div class="sticky">
+      <input class="f" id="q" type="search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+      <p class="hint" id="micHint"></p>
+      <div class="chips" id="chips"></div>
+    </div>
+
+    <div id="status" class="msg" hidden></div>
+    <p class="count" id="count"></p>
+    <ul class="list" id="list"></ul>
+    <button type="button" class="btn more" id="more" hidden></button>
+
+    <section class="sent">
+      <h2 id="sentH"></h2>
+      <p class="empty" id="sentEmpty"></p>
+      <ul class="list" id="sentList"></ul>
+    </section>
+  </main>
+
+  <footer><a href="https://sunic.stream" rel="noopener">Sunic Apps</a></footer>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var CATALOG = [
+    'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/karaoke.json',
+    'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/karaoke.json',
+    'https://raw.githubusercontent.com/sunic007/lampa-samsung/ny-data/karaoke.json',
+    'https://sunic.stream/gh/sunic007/lampa-samsung@ny-data/karaoke.json'
+  ];
+  var RELAYS = ['https://ntfy.sh/', 'https://ntfy.envs.net/', 'https://ntfy.adminforge.de/', 'https://ntfy.hostux.net/'];
+  var TOPIC_RE = /^lampa-kar-[a-z2-9]{20,40}$/;
+  // Wi-Fi mode: the TV itself serves this page at http://<TV>:<port>/k/<secret>; songs go to the TV, not to ntfy
+  var LAN_RE = /^\/k\/([a-z0-9]{16,64})$/;
+  var ID_RE = /^[\w-]{11}$/;
+  var PAGE = 100;
+  var CHIPS = ['all', 'ny', 'pop', 'ru', 'world', 'uz', 'kids'];
+  var LANG_LISTS = ['ru', 'world', 'uz', 'kids'];
+
+  var T = {
+    ru: {
+      sub: 'Песни попадут в очередь на телевизоре',
+      noTopic: 'Откройте эту страницу, отсканировав QR-код на экране «Караоке» телевизора',
+      name: 'Ваше имя (по желанию)', namePh: 'Например, Аня',
+      q: 'Найти песню или исполнителя', mic: 'можно голосом — микрофон на клавиатуре телефона',
+      chips: { all: 'Все', ny: 'Новогодние', pop: 'Популярное', ru: 'Наши', world: 'Зарубежные', uz: 'Узбекские', kids: 'Детские' },
+      loading: 'Загружаем список песен…', loadFail: 'Не удалось загрузить список песен. Проверьте интернет.', retry: 'Повторить',
+      found: 'Найдено: ', shown: 'показано ', more: 'Показать ещё', nothing: 'Ничего не нашлось. Попробуйте другое слово.',
+      add: 'Добавить в очередь', added: 'Добавлено в очередь', sendFail: 'Не удалось отправить, попробуйте ещё раз',
+      wait: 'Чуть-чуть подождите — пара секунд между песнями', hour: 'Вы уже добавили много песен. Дайте спеть другим и попробуйте позже',
+      sentH: 'Вы добавили', sentEmpty: 'Пока ничего. Нажмите «＋» у песни.',
+      lanFail: 'Не удалось отправить. Телефон должен быть в той же Wi-Fi сети, что и телевизор',
+      lanGone: 'Код устарел. Отсканируйте QR-код на телевизоре ещё раз',
+      tvBusy: 'Сейчас добавляют много песен. Подождите минуту и попробуйте ещё раз'
+    },
+    en: {
+      sub: 'Songs go to the queue on the TV',
+      noTopic: 'Open this page by scanning the QR code on the TV\'s «Karaoke» screen',
+      name: 'Your name (optional)', namePh: 'For example, Anna',
+      q: 'Find a song or artist', mic: 'you can use your voice — the mic on your phone keyboard',
+      chips: { all: 'All', ny: 'New Year', pop: 'Popular', ru: 'Russian', world: 'International', uz: 'Uzbek', kids: 'Kids' },
+      loading: 'Loading songs…', loadFail: 'Could not load the song list. Check your internet.', retry: 'Try again',
+      found: 'Found: ', shown: 'shown ', more: 'Show more', nothing: 'Nothing found. Try another word.',
+      add: 'Add to queue', added: 'Added to the queue', sendFail: 'Could not send, please try again',
+      wait: 'Wait a moment — a couple of seconds between songs', hour: 'You have added a lot of songs. Let others sing and try later',
+      sentH: 'You added', sentEmpty: 'Nothing yet. Tap «＋» next to a song.',
+      lanFail: 'Could not send. The phone must be on the same Wi-Fi network as the TV',
+      lanGone: 'The code has expired. Scan the QR code on the TV again',
+      tvBusy: 'Many songs are being added right now. Wait a minute and try again'
+    },
+    uz: {
+      sub: 'Qo\'shiqlar televizordagi navbatga tushadi',
+      noTopic: 'Bu sahifani televizordagi «Karaoke» ekranidagi QR-kodni skanerlab oching',
+      name: 'Ismingiz (ixtiyoriy)', namePh: 'Masalan, Anvar',
+      q: 'Qo\'shiq yoki ijrochini toping', mic: 'ovoz bilan ham bo\'ladi — telefon klaviaturasidagi mikrofon',
+      chips: { all: 'Hammasi', ny: 'Yangi yil', pop: 'Mashhur', ru: 'Ruscha', world: 'Xorijiy', uz: 'O\'zbekcha', kids: 'Bolalar' },
+      loading: 'Qo\'shiqlar ro\'yxati yuklanmoqda…', loadFail: 'Qo\'shiqlar ro\'yxatini yuklab bo\'lmadi. Internetni tekshiring.', retry: 'Qayta urinish',
+      found: 'Topildi: ', shown: 'ko\'rsatildi ', more: 'Yana ko\'rsatish', nothing: 'Hech narsa topilmadi. Boshqa so\'z bilan urinib ko\'ring.',
+      add: 'Navbatga qo\'shish', added: 'Navbatga qo\'shildi', sendFail: 'Yuborib bo\'lmadi, yana urinib ko\'ring',
+      wait: 'Biroz kuting — qo\'shiqlar orasida bir necha soniya', hour: 'Siz ko\'p qo\'shiq qo\'shdingiz. Boshqalar ham kuylasin, keyinroq urinib ko\'ring',
+      sentH: 'Siz qo\'shganlar', sentEmpty: 'Hozircha hech narsa yo\'q. Qo\'shiq yonidagi «＋» ni bosing.',
+      lanFail: 'Yuborib bo\'lmadi. Telefon televizor bilan bir xil Wi-Fi tarmog\'ida bo\'lishi kerak',
+      lanGone: 'Kod eskirgan. Televizordagi QR-kodni qayta skanerlang',
+      tvBusy: 'Hozir ko\'p qo\'shiq qo\'shilmoqda. Bir daqiqa kutib, yana urinib ko\'ring'
+    }
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function ls(k, v) {
+    try {
+      if (v === undefined) return localStorage.getItem(k);
+      localStorage.setItem(k, v);
+    } catch (e) { }
+    return null;
+  }
+  function lsJson(k, def) {
+    try { var v = JSON.parse(ls(k) || 'null'); return v == null ? def : v; } catch (e) { return def; }
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function norm(s) {
+    return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[‘’ʻʼ`´]/g, '\'');
+  }
+  function dur(sec) {
+    sec = Math.max(0, Math.round(+sec || 0));
+    if (!sec) return '';
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  // ---------- language ----------
+  var lang = ls('kar_lang');
+  if (!T[lang]) {
+    var nl = String(navigator.language || 'ru').toLowerCase();
+    lang = nl.indexOf('uz') === 0 ? 'uz' : (nl.indexOf('en') === 0 ? 'en' : 'ru');
+  }
+  function t(k) { return T[lang][k]; }
+
+  // ---------- state ----------
+  var topic = '';
+  var lan = false;     // page opened from the TV over Wi-Fi (/k/<secret>)
+  var songs = [];      // {id, t, a, d, n (normalized), lists: {}}
+  var lists = {};      // name -> [song index]
+  var chip = 'pop';
+  var query = '';
+  var results = [];
+  var shownN = PAGE;
+  var loadState = 'idle'; // idle | loading | ok | fail
+  var sessionSent = {};   // id -> true (this page view)
+  var sent = lsJson('kar_sent', []);
+  if (!Array.isArray(sent)) sent = [];
+
+  function readTopic() {
+    var h = '', lm = LAN_RE.exec(location.pathname || '');
+    lan = !!lm;
+    if (lm) { topic = lm[1]; return; }
+    try { h = decodeURIComponent((location.hash || '').replace(/^#/, '')).trim(); } catch (e) { h = ''; }
+    topic = TOPIC_RE.test(h) ? h : '';
+  }
+
+  // ---------- render static texts ----------
+  function applyLang() {
+    document.documentElement.lang = lang;
+    $('sub').textContent = t('sub');
+    $('noTopic').textContent = t('noTopic');
+    $('nameLbl').textContent = t('name');
+    $('name').placeholder = t('namePh');
+    $('q').placeholder = t('q');
+    $('q').setAttribute('aria-label', t('q'));
+    $('micHint').textContent = '🎙 ' + t('mic');
+    $('sentH').textContent = t('sentH');
+    $('sentEmpty').textContent = t('sentEmpty');
+    $('more').textContent = t('more');
+    var bs = $('langs').querySelectorAll('button');
+    for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].getAttribute('data-l') === lang);
+    renderChips();
+    renderStatus();
+    renderResults();
+    renderSent();
+  }
+
+  function renderChips() {
+    var box = $('chips');
+    box.textContent = '';
+    CHIPS.forEach(function (c) {
+      var b = el('button', 'chip' + (c === chip ? ' on' : ''), t('chips')[c]);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', c === chip ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        if (chip === c) return;
+        chip = c;
+        renderChips();
+        search();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function renderStatus() {
+    var st = $('status');
+    st.textContent = '';
+    if (loadState === 'loading') {
+      st.appendChild(el('div', '', t('loading')));
+      st.hidden = false;
+    } else if (loadState === 'fail') {
+      st.appendChild(el('div', '', t('loadFail')));
+      var b = el('button', 'btn', t('retry'));
+      b.type = 'button';
+      b.addEventListener('click', loadCatalog);
+      st.appendChild(b);
+      st.hidden = false;
+    } else {
+      st.hidden = true;
+    }
+  }
+
+  // ---------- catalog ----------
+  function fetchTimeout(url, opts, ms) {
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var o = opts || {};
+    if (ctl) o.signal = ctl.signal;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, ms);
+    return fetch(url, o).then(function (r) { clearTimeout(timer); return r; },
+      function (e) { clearTimeout(timer); throw e; });
+  }
+
+  function parseCatalog(d) {
+    if (!d || !Array.isArray(d.s)) throw new Error('bad catalog');
+    var map = {}; // original index -> new index
+    songs = [];
+    d.s.forEach(function (r, i) {
+      if (!Array.isArray(r) || !ID_RE.test(String(r[0] || ''))) return;
+      map[i] = songs.length;
+      var title = String(r[1] || ''), artist = String(r[2] || '');
+      songs.push({ id: String(r[0]), t: title, a: artist, d: +r[3] || 0, n: norm(title + ' ' + artist), tn: norm(title), lists: {}, lang: '' });
+    });
+    lists = {};
+    var c = d.c || {};
+    CHIPS.forEach(function (name) {
+      if (name === 'all') return;
+      var src = Array.isArray(c[name]) ? c[name] : [];
+      var out = [], seen = {};
+      src.forEach(function (i) {
+        var j = map[i];
+        if (j === undefined || seen[j]) return;
+        seen[j] = 1;
+        out.push(j);
+        songs[j].lists[name] = 1;
+      });
+      lists[name] = out;
+    });
+    songs.forEach(function (s) {
+      for (var k = 0; k < LANG_LISTS.length; k++) {
+        if (s.lists[LANG_LISTS[k]]) { s.lang = LANG_LISTS[k]; break; }
+      }
+    });
+    if (!songs.length) throw new Error('empty catalog');
+  }
+
+  function loadCatalog() {
+    loadState = 'loading';
+    renderStatus();
+    var i = 0;
+    function next() {
+      if (i >= CATALOG.length) {
+        loadState = 'fail';
+        renderStatus();
+        return;
+      }
+      var url = CATALOG[i++];
+      fetchTimeout(url, { cache: 'no-cache' }, 8000)
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (d) {
+          parseCatalog(d);
+          loadState = 'ok';
+          renderStatus();
+          search();
+        })
+        .catch(function () { next(); });
+    }
+    next();
+  }
+
+  // ---------- search ----------
+  function inChip(s) {
+    if (chip === 'all') return true;
+    return !!s.lists[chip];
+  }
+
+  function search() {
+    if (loadState !== 'ok') return;
+    var words = norm(query).split(/\s+/).filter(Boolean);
+    shownN = PAGE;
+    if (!words.length) {
+      if (chip === 'all') {
+        results = songs.slice();
+      } else {
+        results = (lists[chip] || []).map(function (j) { return songs[j]; });
+      }
+    } else {
+      var hits = [];
+      for (var i = 0; i < songs.length; i++) {
+        var s = songs[i];
+        if (!inChip(s)) continue;
+        var ok = true;
+        for (var w = 0; w < words.length; w++) {
+          if (s.n.indexOf(words[w]) < 0) { ok = false; break; }
+        }
+        if (ok) hits.push(s);
+      }
+      // titles that start with the query first, then titles containing it
+      var q0 = words.join(' ');
+      hits.forEach(function (s, k) {
+        s._r = s.tn.indexOf(q0) === 0 ? 0 : (s.tn.indexOf(words[0]) >= 0 ? 1 : 2);
+        s._k = k;
+      });
+      hits.sort(function (a, b) { return a._r - b._r || a._k - b._k; });
+      results = hits;
+    }
+    renderResults();
+  }
+
+  function songRow(s, small) {
+    var li = el('li', 'row');
+    var img = el('img', 'thumb');
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = '';
+    img.src = 'https://i.ytimg.com/vi/' + s.id + '/mqdefault.jpg';
+    li.appendChild(img);
+    var meta = el('div', 'meta');
+    meta.appendChild(el('div', 't', s.t));
+    var sub = [s.a, dur(s.d)].filter(Boolean).join(' · ');
+    meta.appendChild(el('div', 'a', sub || ' '));
+    li.appendChild(meta);
+    if (!small) {
+      var b = el('button', 'add' + (sessionSent[s.id] ? ' done' : ''), sessionSent[s.id] ? '✓' : '＋');
+      b.type = 'button';
+      b.setAttribute('aria-label', t('add') + ': ' + s.t);
+      b.addEventListener('click', function () { send(s, b); });
+      li.appendChild(b);
+    }
+    return li;
+  }
+
+  function renderResults() {
+    var list = $('list');
+    list.textContent = '';
+    var cnt = $('count');
+    if (loadState !== 'ok') { cnt.textContent = ''; $('more').hidden = true; return; }
+    if (!results.length) {
+      cnt.textContent = t('nothing');
+      $('more').hidden = true;
+      return;
+    }
+    var n = Math.min(shownN, results.length);
+    cnt.textContent = t('found') + results.length + (n < results.length ? ' · ' + t('shown') + n : '');
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < n; i++) frag.appendChild(songRow(results[i]));
+    list.appendChild(frag);
+    $('more').hidden = n >= results.length;
+  }
+
+  function renderSent() {
+    var box = $('sentList');
+    box.textContent = '';
+    $('sentEmpty').hidden = sent.length > 0;
+    for (var i = sent.length - 1; i >= 0; i--) {
+      var x = sent[i];
+      if (!x || !ID_RE.test(String(x.id || ''))) continue;
+      box.appendChild(songRow({ id: x.id, t: String(x.t || ''), a: String(x.a || ''), d: +x.d || 0 }, true));
+    }
+  }
+
+  // ---------- sending ----------
+  var toastTimer = 0;
+  function toast(text, err) {
+    var e = $('toast');
+    e.textContent = text;
+    e.classList.toggle('err', !!err);
+    e.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { e.classList.remove('show'); }, err ? 3500 : 2200);
+  }
+
+  function rateCheck() {
+    var now = Date.now();
+    var times = lsJson('kar_rl', []);
+    if (!Array.isArray(times)) times = [];
+    times = times.filter(function (x) { return typeof x === 'number' && now - x < 3600000 && x <= now + 60000; });
+    if (times.length && now - times[times.length - 1] < 3000) return 'wait';
+    if (times.length >= 30) return 'hour';
+    return '';
+  }
+  function rateMark() {
+    var now = Date.now();
+    var times = lsJson('kar_rl', []);
+    if (!Array.isArray(times)) times = [];
+    times = times.filter(function (x) { return typeof x === 'number' && now - x < 3600000; });
+    times.push(now);
+    ls('kar_rl', JSON.stringify(times.slice(-40)));
+  }
+
+  var busy = false;
+  function send(s, btn) {
+    if (busy || !topic) return;
+    var why = rateCheck();
+    if (why) { toast(t(why), true); return; }
+    busy = true;
+    btn.disabled = true;
+    var name = $('name').value.trim().slice(0, 20);
+    var body = JSON.stringify({ k: 'kar1', id: s.id, n: name });
+    var i = 0;
+    if (lan) {
+      fetchTimeout(location.pathname + '/add', { method: 'POST', body: body, cache: 'no-store', credentials: 'same-origin' }, 8000)
+        .then(function (r) {
+          if (r.ok) return done();
+          busy = false;
+          btn.disabled = false;
+          toast(t(r.status === 404 ? 'lanGone' : r.status === 429 ? 'tvBusy' : 'lanFail'), true);
+        })
+        .catch(function () { busy = false; btn.disabled = false; toast(t('lanFail'), true); });
+      return;
+    }
+    function next() {
+      if (i >= RELAYS.length) {
+        busy = false;
+        btn.disabled = false;
+        toast(t('sendFail'), true);
+        return;
+      }
+      var url = RELAYS[i++] + topic;
+      fetchTimeout(url, { method: 'POST', body: body, cache: 'no-store', credentials: 'omit' }, 8000)
+        .then(function (r) {
+          if (r.ok) return done();
+          // 429, 5xx and anything else unexpected -> next relay
+          next();
+        })
+        .catch(function () { next(); });
+    }
+    function done() {
+      busy = false;
+      btn.disabled = false;
+      rateMark();
+      sessionSent[s.id] = true;
+      btn.textContent = '✓';
+      btn.classList.add('done');
+      sent.push({ id: s.id, t: s.t, a: s.a, d: s.d, ts: Date.now() });
+      if (sent.length > 30) sent = sent.slice(-30);
+      ls('kar_sent', JSON.stringify(sent));
+      renderSent();
+      toast(t('added'));
+    }
+    next();
+  }
+
+  // ---------- wiring ----------
+  function start() {
+    readTopic();
+    $('noTopic').hidden = !!topic;
+    $('app').hidden = !topic;
+    applyLang();
+    if (topic && loadState === 'idle') loadCatalog();
+  }
+
+  $('langs').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-l]');
+    if (!b) return;
+    lang = b.getAttribute('data-l');
+    ls('kar_lang', lang);
+    applyLang();
+  });
+
+  var nameIn = $('name');
+  nameIn.value = String(ls('kar_name') || '').slice(0, 20);
+  nameIn.addEventListener('input', function () { ls('kar_name', nameIn.value.slice(0, 20)); });
+
+  var qTimer = 0;
+  $('q').addEventListener('input', function () {
+    clearTimeout(qTimer);
+    var v = this.value;
+    qTimer = setTimeout(function () { query = v; search(); }, 200);
+  });
+  $('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') this.blur(); });
+
+  $('more').addEventListener('click', function () { shownN += PAGE; renderResults(); });
+
+  window.addEventListener('hashchange', start);
+  start();
+})();
+</script>
+</body>
+</html>

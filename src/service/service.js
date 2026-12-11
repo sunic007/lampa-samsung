@@ -43,13 +43,20 @@
  *  POST /pair/stop {secret}     закрыть его (только с тем же секретом, что в /pair/start)
  *  GET  /pair/status            -> {ok, open, got}: открыт ли, пришёл ли токен (он уже сохранён как секрет tg)
  *
+ *  Песни гостей «Караоке» по Wi-Fi (v6; подробно — «песни с телефона гостей» ниже):
+ *  POST /kar/start {secret}     открыть сервер для телефонов гостей — на 0.0.0.0:8902 (занят — 8903..8905) -> {ok, port, ip, gen};
+ *                               тот же секрет — тот же сервер, новый — прежний закрывается; страницы гостя нет — 503
+ *  GET  /kar/poll?after=&gen=   -> {ok, open, gen, seq, items: [{s: номер, m: {id, n}}]} — песни с номером больше after
+ *  POST /kar/stop {secret}      закрыть его (только с тем же секретом)
+ *  На сервере для гостей: GET /k/<секрет> — страница гостя (service/kar.html), POST /k/<секрет>/add {k:'kar1', id, n}.
+ *
  * ES5 и ничего новее Node 4: на старых ТВ Samsung в службе Node 4. Код службы доходит до ТВ только с новым .wgt
  * (обновления модулей с jsDelivr его не меняют) — поэтому здесь только общий прокси, вся логика — в bstg.js.
  */
 'use strict';
 var http = require('http'), https = require('https'), fs = require('fs'), urlm = require('url'), crypto = require('crypto'), os = require('os');
 
-var VERSION = 5, PORT = 8897, HOST = '127.0.0.1';
+var VERSION = 6, PORT = 8897, HOST = '127.0.0.1';
 var AI = ['groq', 'gemini', 'openrouter'];
 // адреса внешних служб; тесты подменяют их своими (cfg.up)
 var UP = {
@@ -804,6 +811,164 @@ function pairHandle(P, req, res) {
     });
 }
 
+/* ---------- песни с телефона гостей «Караоке» по Wi-Fi (v6) ----------
+ * Владелец 2026-12-11: «Wi-Fi + запасной». Гости добавляют песни в очередь караоке с телефона в той же Wi-Fi: песни идут
+ * прямо в ТВ, не через интернет (список песен и картинки страница гостя всё равно берёт из интернета — с CDN и YouTube).
+ * Запасной путь через ntfy остаётся на странице, кнопкой «Не открывается? Другой способ»:
+ *  • Страница (75-karaoke.js через BSTelegram.karSvc) просит /kar/start {secret} (16..64 знака [a-z0-9]). Служба
+ *    открывает свой сервер на 0.0.0.0:8902 (занят — 8903..8905; порты подключения бота — отдельно) -> {port, ip, gen}.
+ *    Тот же секрет — тот же сервер (ещё открывается — ждём его же); другой секрет («Новый код») — прежний закрывается.
+ *    Страницы гостя в пакете нет — 503: ТВ покажет QR через интернет.
+ *  • На этом сервере только /k/<секрет>: GET — страница гостя (копия kar.html из пакета: service/kar.html, та же, что
+ *    sunic.stream/kar/ и docs/kar.html), POST /k/<секрет>/add — {"k":"kar1","id":"<11 знаков YouTube>","n":"<имя до 40>"}
+ *    (тело до 512 байт и за 10 с). Остальное — 404. Host — только IP:порт (сайт с чужим именем через DNS rebinding — 404).
+ *    Секрет сравниваем за постоянное время; с одного адреса больше 10 неверных за минуту — 429 и соединение рвём
+ *    (сервер не закрываем: иначе любой в сети или старая страница гостя после «Новый код» выключали бы гостей).
+ *    Лимит песен: 10 в минуту на всех (как на ТВ — лишние ТВ не взял бы, а телефон сказал бы «добавлено»), 20 с адреса.
+ *    Соединений не больше 32, молчащее 15 с — закрываем. CORS нет, nosniff, no-store; CSP страницы: только её встроенный
+ *    скрипт (по хешу), картинки i.ytimg.com, запросы — к себе и к адресам каталога.
+ *  • Принятые песни — в памяти (последние 200, у каждой номер s). Страница забирает их /kar/poll?after=<s>&gen=<gen>
+ *    (gen — номер этого открытия сервера: служба перезапустилась или новый код — страница читает с начала).
+ *  • Страница опрашивает раз в 2 с, пока открыт «Караоке» или идёт песня, а перестав — шлёт /kar/stop. 15 минут без
+ *    /kar/start и /kar/poll (Lampa закрыли) — сервер закрывается сам; вернулись — страница откроет его тем же секретом. */
+var KARS = { ports: [8902, 8903, 8904, 8905], host: '0.0.0.0', ttl: 15 * 60000, badMin: 10, max: 200, ipMin: 20, allMin: 10, body: 512, bodyT: 10000, conns: 32, sockT: 15000 };
+function KR(k) { return cfg.kar && cfg.kar[k] !== undefined ? cfg.kar[k] : KARS[k]; }
+var karSrv = null, karPageC = null;   // karSrv: {server, port, secret, gen, wait, bad, at, timer, socks, items, seq, rate, all}
+var KAR_SONG = /^[\w-]{11}$/, KAR_HOST = /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/;
+/** Открыть сервер для гостей. Тот же секрет — он же (ещё открывается — дождаться). cb(karSrv) или cb(null) — ни один порт
+ *  не открылся или пока открывался, его сменил другой секрет. */
+function karOpen(secret, cb) {
+    var K0 = karSrv;
+    if (K0 && same(secret, K0.secret)) { K0.at = mono(); if (K0.server) return cb(K0); K0.wait.push(cb); return; }
+    karClose();
+    var ports = KR('ports').slice(0), K = { server: null, port: 0, secret: secret, gen: crypto.randomBytes(6).toString('hex'), wait: [cb], bad: {}, at: mono(), timer: null,
+        socks: [], items: [], seq: 0, rate: {}, all: [] };
+    var fin = function (ok) { var w = K.wait; K.wait = []; for (var i = 0; i < w.length; i++) w[i](ok ? K : null); };
+    karSrv = K;
+    (function next() {
+        var port = ports.shift(), up = false;
+        if (karSrv !== K) return fin(false);
+        if (port === undefined) { karSrv = null; log('караоке по Wi-Fi: порты заняты', ''); return fin(false); }
+        var s = http.createServer(function (req, res) { try { karHandle(K, req, res); } catch (e) { log('сбой', e.message); karText(res, 500, 'error'); } });
+        s.maxConnections = KR('conns');
+        try { s.setTimeout(KR('sockT'), function (sock) { try { sock.destroy(); } catch (e) {} }); } catch (e) {}
+        s.on('connection', function (sock) {
+            K.socks.push(sock);
+            sock.on('close', function () { var i = K.socks.indexOf(sock); if (i >= 0) K.socks.splice(i, 1); });
+        });
+        s.on('error', function (e) {
+            if (up) return log('караоке по Wi-Fi', e.code);
+            log('порт для гостей занят', port + ' ' + e.code);
+            next();
+        });
+        s.listen(port, KR('host'), function () {
+            up = true;
+            if (karSrv !== K) { try { s.close(); } catch (e) {} return fin(false); }
+            K.server = s; K.port = port;
+            K.timer = setInterval(function () { if (karSrv === K && mono() - K.at > KR('ttl')) { log('караоке по Wi-Fi: давно не спрашивали — закрываю', ''); karClose(); } }, Math.min(60000, KR('ttl')));
+            log('жду песни гостей', KR('host') + ':' + port);
+            fin(true);
+        });
+    })();
+}
+/** Закрыть сервер для гостей и все его соединения. */
+function karClose() {
+    var K = karSrv;
+    karSrv = null;
+    if (!K) return;
+    clearInterval(K.timer);
+    if (K.server) try { K.server.close(); } catch (e) {}
+    K.socks.forEach(function (s) { try { s.destroy(); } catch (e) {} });
+    K.socks = [];
+}
+/** Общие заголовки ответов в Wi-Fi: без CORS, без кэша, без угадывания типа. */
+function karHead(type, len, extra) {
+    var h = { 'Content-Type': type, 'Content-Length': len, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
+    for (var k in extra) if (extra.hasOwnProperty(k)) h[k] = extra[k];
+    return h;
+}
+function karSend(res, code, type, body, extra) {
+    if (res.headersSent) { try { res.end(); } catch (e) {} return; }
+    var b = buf(body, 'utf8');
+    res.sendDate = false;
+    res.writeHead(code, karHead(type, b.length, extra));
+    res.end(b);
+}
+function karText(res, code, text, extra) { karSend(res, code, 'text/plain; charset=utf-8', String(text), extra); }
+function karJson(res, code, obj, extra) { karSend(res, code, 'application/json; charset=utf-8', JSON.stringify(obj), extra); }
+/** Ответить и порвать соединение (тело не дочитано, адрес подбирают). */
+function karDrop(req, res, code, obj) {
+    res.on('finish', function () { try { req.socket.destroy(); } catch (e) {} });
+    karJson(res, code, obj, { 'Connection': 'close' });
+}
+/** Тело песни: не больше limit и не дольше bodyT. Больше или дольше — cb(413 | 408), соединение рвём (дочитывать не будем). */
+function karBody(req, cb) {
+    var parts = [], n = 0, done = false, lim = KR('body'), tm;
+    var end = function (e, b) { if (done) return; done = true; clearTimeout(tm); cb(e, b); };
+    if (parseInt(req.headers['content-length'], 10) > lim) return end(413, null);
+    tm = setTimeout(function () { end(408, null); }, KR('bodyT'));
+    req.on('data', function (d) { if (done) return; n += d.length; if (n > lim) end(413, null); else parts.push(d); });
+    req.on('end', function () { end(0, Buffer.concat(parts, n)); });
+    req.on('error', function () { end(400, null); });
+}
+/** Страница гостя из пакета (service/kar.html) и её CSP: встроенные скрипты — по хешу sha256, запросы — к себе и к адресам
+ *  каталога (CATALOG в самой странице). Читаем один раз. Файла нет — null. */
+function karPage() {
+    if (karPageC) return karPageC;
+    var f = cfg.karPage || (typeof __dirname === 'string' ? __dirname : '.') + '/kar.html', s, hs = [], org = [], m, re = /<script>([\s\S]*?)<\/script>/g;
+    try { s = fs.readFileSync(f, 'utf8'); } catch (e) { log('караоке: нет страницы гостя', e.code || e.message); return null; }
+    while ((m = re.exec(s))) hs.push("'sha256-" + crypto.createHash('sha256').update(m[1], 'utf8').digest('base64') + "'");
+    m = /var CATALOG = \[([\s\S]*?)\]/.exec(s);
+    (m ? m[1].match(/https:\/\/[a-z0-9.-]+/g) || [] : []).forEach(function (o) { if (org.indexOf(o) < 0) org.push(o); });
+    karPageC = { body: s,
+        csp: "default-src 'none'; script-src " + (hs.join(' ') || "'none'") + "; style-src 'unsafe-inline'; img-src https://i.ytimg.com; connect-src 'self'" +
+            (org.length ? ' ' + org.join(' ') : '') + "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
+    return karPageC;
+}
+/** Отметки за последнюю минуту: o[k] — список времён (mono); адресов не больше 256. */
+function karFresh(o, k, now) {
+    if (!o[k] && Object.keys(o).length > 256) for (var x in o) if (o.hasOwnProperty(x)) delete o[x];
+    return (o[k] = (o[k] || []).filter(function (t) { return now - t < 60000; }));
+}
+/** Лимит песен: с одного адреса и на всех за минуту. true — можно. */
+function karRate(K, ip) {
+    var now = mono(), l = karFresh(K.rate, ip, now);
+    K.all = K.all.filter(function (t) { return now - t < 60000; });
+    if (l.length >= KR('ipMin') || K.all.length >= KR('allMin')) return false;
+    l.push(now); K.all.push(now);
+    return true;
+}
+/** Запрос гостя: есть только /k/<секрет> (GET — страница) и /k/<секрет>/add (POST — песня). */
+function karHandle(K, req, res) {
+    var u = parseUrl(req.url), m = /^\/k\/([^\/]{1,128})(\/add)?$/.exec(u.pathname || ''), pg0, ip = String(req.socket && req.socket.remoteAddress || ''), bad;
+    if (karSrv !== K || !m || !KAR_HOST.test(String(req.headers.host || ''))) return karText(res, 404, 'not found');
+    bad = karFresh(K.bad, ip, mono());
+    if (bad.length >= KR('badMin')) return karDrop(req, res, 429, { ok: false, error: 'slow down' });   // подбирают адрес — не сравниваем вовсе
+    if (!same(m[1], K.secret)) { bad.push(mono()); return karText(res, 404, 'not found'); }
+    if (!m[2]) {
+        if (req.method !== 'GET') return karText(res, 404, 'not found');
+        pg0 = karPage();
+        if (!pg0) return karText(res, 503, 'page missing');
+        return karSend(res, 200, 'text/html; charset=utf-8', pg0.body, { 'Content-Security-Policy': pg0.csp, 'X-Frame-Options': 'DENY' });
+    }
+    if (req.method !== 'POST') return karText(res, 404, 'not found');
+    // запрос с чужой страницы (браузер гостя) — нет: Origin, если есть, — только этот же сервер
+    var o = req.headers.origin;
+    if (o && o !== 'http://' + String(req.headers.host || '')) return karJson(res, 403, { ok: false, error: 'origin' });
+    karBody(req, function (err, b) {
+        if (karSrv !== K) return karText(res, 404, 'not found');
+        if (err) return karDrop(req, res, err, { ok: false });
+        var j = null;
+        try { j = JSON.parse(b.toString('utf8')); } catch (e) { j = null; }
+        if (!j || typeof j !== 'object' || j.k !== 'kar1' || typeof j.id !== 'string' || !KAR_SONG.test(j.id) ||
+            (j.n !== undefined && (typeof j.n !== 'string' || j.n.length > 40))) return karJson(res, 400, { ok: false, error: 'bad' });
+        if (!karRate(K, ip)) return karJson(res, 429, { ok: false, error: 'rate' });
+        K.items.push({ s: ++K.seq, m: { id: j.id, n: typeof j.n === 'string' ? j.n : '' } });
+        if (K.items.length > KR('max')) K.items.splice(0, K.items.length - KR('max'));
+        karJson(res, 200, { ok: true });
+    });
+}
+
 /* ---------- бот, пока Lampa закрыта ----------
  * Опрашивать бота (getUpdates) может только один: второй получает от Telegram 409 «Conflict». Поэтому:
  *  • Страница на связи — опрашивает она (через /tg/getUpdates), служба молчит. «На связи»: её getUpdates идёт сейчас,
@@ -1538,6 +1703,14 @@ function handle(req, res) {
     // экран ТВ: on / standby (выключен пультом) / '' — не узнали; странице, чтобы бот не писал «включаю» в тёмный экран
     if (p === '/power' && req.method === 'GET') return power(function (st) { json(res, 200, { ok: true, state: st }); });
     if (p === '/pair/status' && req.method === 'GET') return json(res, 200, { ok: true, open: !!(pairing && pairing.server), got: pairGot });
+    // песни гостей караоке по Wi-Fi (v6): новые после after; gen не тот (служба перезапустилась, новый код) — с начала
+    if (p === '/kar/poll' && req.method === 'GET') {
+        var KQ = karSrv && karSrv.server ? karSrv : null, kq = u.query || {}, ka = parseInt(kq.after, 10) || 0;
+        if (!KQ) return json(res, 200, { ok: true, open: false, items: [] });
+        KQ.at = mono();
+        if (String(kq.gen || '') !== KQ.gen) ka = 0;
+        return json(res, 200, { ok: true, open: true, gen: KQ.gen, seq: KQ.seq, items: KQ.items.filter(function (x) { return x.s > ka; }) });
+    }
     if (req.method !== 'POST') return json(res, 404, { ok: false });
     if (p === '/alive') return alive(req, res);
     if (p === '/pair/start') return readJson(req, function (err, j) {
@@ -1557,6 +1730,23 @@ function handle(req, res) {
         var match = !!pairing && same(String(j.secret || ''), pairing.secret);
         if (match) pairClose();
         json(res, 200, { ok: true, closed: match, got: pairGot });
+    });
+    if (p === '/kar/start') return readJson(req, function (err, j) {
+        if (err) return json(res, err, { ok: false });
+        var secret = String(j.secret || '');
+        if (!/^[a-z0-9]{16,64}$/.test(secret)) return json(res, 400, { ok: false, error: 'secret' });
+        if (!karPage()) return json(res, 503, { ok: false, error: 'page' });   // страницы гостя в пакете нет — ТВ покажет QR через интернет
+        karOpen(secret, function (K) {
+            if (!K) return json(res, 503, { ok: false, error: 'port' });
+            json(res, 200, { ok: true, port: K.port, ip: lanIp(), gen: K.gen });
+        });
+    });
+    // закрыть — только с тем же секретом (старый запрос не закроет новый код)
+    if (p === '/kar/stop') return readJson(req, function (err, j) {
+        if (err) return json(res, err, { ok: false });
+        var match = !!karSrv && same(String(j.secret || ''), karSrv.secret);
+        if (match) karClose();
+        json(res, 200, { ok: true, closed: match });
     });
     if (p === '/pending/ack') return readJson(req, function (err, j) {
         if (err) return json(res, err, { ok: false });
@@ -1615,6 +1805,7 @@ function stop(cb) {
     busStop();
     if (bot) botFlush();
     pairClose();
+    karClose();
     if (!s) { if (cb) cb(); return; }
     try { s.close(function () { if (cb) cb(); }); } catch (e) { if (cb) cb(); }
 }
@@ -1634,7 +1825,7 @@ module.exports._test = {
     config: function (o) {
         for (var k in o) if (o.hasOwnProperty(k)) cfg[k] = o[k];
         secrets = null; secretsBad = false; dirCache = ''; dirKind = ''; dirAt = 0; joinCodes = {}; accessKey = ''; tgBase = null;
-        botHalt(); clearInterval(loop.timer); pairClose(); pairGot = false;
+        botHalt(); clearInterval(loop.timer); pairClose(); pairGot = false; karClose(); karPageC = null;
         bot = null; typing = {}; pg = { at: 0, busy: 0, away: false, max: -1, off: 0, seen: false, okGen: 0 }; tgGen = 0;
         clearTimeout(saveTimer); saveTimer = null;
         loop = { on: false, onAt: 0, gen: 0, req: null, wait: 0, backoff: 0, yielded: false, timer: null, okM: 0, lost: false, more: false, c409: 0,
@@ -1650,5 +1841,7 @@ module.exports._test = {
     looksKey: looksKey, mono: mono, upstream: upstream, pollDeadline: pollDeadline,
     fnv: fnv, derive: derive, joinTopic: joinTopic, codes: function () { return joinCodes; }, PORT: PORT, VERSION: VERSION,
     pair: function () { return { open: !!(pairing && pairing.server), port: pairing ? pairing.port : 0, bad: pairing ? pairing.bad : 0, got: pairGot }; },
+    karPage: function (f) { cfg.karPage = f; karPageC = null; },
+    kar: function () { var K = karSrv; return { open: !!(K && K.server), port: K ? K.port : 0, bad: K ? Object.keys(K.bad).reduce(function (a, k) { return a + K.bad[k].length; }, 0) : 0, n: K ? K.items.length : 0, seq: K ? K.seq : 0 }; }, KARS: KARS,
     PAIR: PAIR, RELAYS: RELAYS, lanIp: lanIp, pairLang: pairLang, joinFrom: joinFrom, joinKeys: joinKeys, x25519: x25519, join4Topic: join4Topic, join4Hellos: join4Hellos, join4Box: join4Box, TG_METHODS: TG_METHODS, cut: cut, flush: botFlush
 };

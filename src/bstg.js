@@ -298,6 +298,23 @@ var BSTelegram = (function () {
             x.send(body === undefined ? null : JSON.stringify(body));
         } catch (e) { end(0, null); }
     }
+    /* «Караоке» (bsstream, 75-karaoke.js): песни гостей с телефона по Wi-Fi — через службу v6 (/kar/start, /kar/poll,
+     * /kar/stop). Ключ доступа наружу не отдаём: модулю — только эти три адреса. Служба не поднята (бот не настроен,
+     * svc.deferred) — поднимаем её на время караоке; svc.deferred не трогаем — без бота её проверки раз в минуту не нужны. */
+    var KAR_LAN_V = 6, KAR_PATH = /^\/kar\/(start|stop|poll)(\?[\w=&.%-]{0,200})?$/;
+    /** cb(true) — служба есть и умеет /kar/* (v6+); false — нет (не Tizen, старый пакет, не ответила за 20 с). */
+    function karReady(cb) {
+        var t0 = Date.now(), fin = function () { cb(!!(svc.up && (svc.v | 0) >= KAR_LAN_V)); };
+        if (svc.up || svc.absent || !onTizen()) return fin();
+        if (!svc.probing) svcStart();
+        (function wait() { if (!svc.probing || svc.up || Date.now() - t0 > 20000) return fin(); setTimeout(wait, 300); })();
+    }
+    function karSvc(method, p, body, cb, wait) {
+        // только строки: объект с toString прошёл бы проверку одним адресом, а в запрос ушёл бы другим (ревью)
+        if (typeof method !== 'string' || typeof p !== 'string' || (method !== 'GET' && method !== 'POST') || !KAR_PATH.test(p)) { if (typeof cb === 'function') cb(0, null); return; }
+        var path = '' + p, how = '' + method;
+        karReady(function (ok) { if (!ok) { if (typeof cb === 'function') cb(0, null); return; } svcAsk(how, path, body, cb, wait || 5000); });
+    }
     /** /health с ключом: cb(ответ — служба наша и ключ подошёл, или null). Ключа нет или он старый — читаем заново. */
     function svcHealth(cb, wait) {
         var ask = function () {
@@ -4867,6 +4884,8 @@ var BSTelegram = (function () {
         state: state, refresh: function () { try { refreshSettings(); } catch (e) {} },
         tvName: tvName,
         homeNews: homeNews,
+        /** «Караоке»: служба умеет песни гостей по Wi-Fi? cb(true|false). И запрос к ней — только /kar/start|stop|poll. */
+        karReady: karReady, karSvc: karSvc,
         _chatFrom: chatFrom, _isNew: isNew, _nextText: nextText, _isLatest: isLatest, _tokenFrom: tokenFrom, _weekLines: weekLines, _weekKey: weekKey, _caption: resultCaption, _slideButtons: slideButtons, _fnv: fnv, _parseQuery: parseQuery, _fromGemini: fromGemini, _isGeminiKey: isGeminiKey, _rankModels: rankModels, _cleanDevName: cleanDevName, _joinFrom: joinFrom, _shotCaption: shotCaption, _clock: clock, _verNum: verNum, _keyKind: keyKind, _groqPick: groqPick, _oaContent: oaContent, _ongoing: ongoing, _pushCard: pushCard, _tvSubscribe: tvSubscribe, _fromGeminiList: fromGeminiList, _geminiBody: geminiBody, _as: as, _geminiRun: geminiRun, _isDescription: isDescription, _chatFrom2: chatFrom, _onUserPart: onUserPart, _guestTracked: guestTracked, _ownerList: ownerList, _nextAfter: nextAfter, _epKnown: epKnown, _lampaSeen: lampaSeen, _mini: mini, _joinMsg: joinMsg, _join4: { code: join4Code, show: join4Show, topic: join4Topic, hellos: join4Hellos, box: join4Box, open: join4Open, send: join4Send, BASE9: BASE9 }, _joinTopic: joinTopic, _joinShow: joinShow, _joinKeys: joinKeys, _aiForget: aiForget, _relaySet: relaySet, _svcSync: svcSync, _tvLabels: tvLabels, _geminiError: geminiError, _geminiSummary: geminiSummary, _menuRows: menuRows, _typedText: typedText, _typeHere: typeHere, _whenVideoEnds: whenVideoEnds, _onVideoClosed: onVideoClosed, _tvPlaying: tvPlaying, _onVideoStarted: onVideoStarted, _askDuringVideo: askDuringVideo, _stopVideo: stopVideo, _leaderStale: leaderStale, _leaderOnScreen: leaderOnScreen, _watchTick: watchTick, _takeoverRank: takeoverRank, _onBus: onBus, _qualityLine: qualityLine, _waitable: waitable, _qualityName: qualityName, _qualityLow: qualityLow, _lateCommand: lateCommand, _botDesc: function (l, s) { return [botDesc(l || 'ru', s), botShort(l || 'ru', s)]; }, _newsSeen: newsSeen, _newsDue: newsDue, _newsPkgFlag: newsPkgFlag, _shotsMigrate: shotsMigrate, _onShot: onShot, _onConflict: onConflict, _cubCards: cubCards, _commands: commands('ru'), _commandsFor: commands, _L: L, _plainOf: plainOf, _isWord: isWord, _kbWords: KB_WORDS, _help: helpText, _tmdbLang: tmdbLang, _tmdbGet: tmdbGet, _blockParse: blockParse, _blockReset: function () { blockIds = null; blockAt = 0; }, _crypt: Crypt, _busOpen: busOpen, _busKey: busKey, _inviteCode: inviteCode, _inviteReset: inviteReset, _active: active, _handle: handle, _tmp: tmp, _sent: sent, _delTick: delTick, _noteServerTime: noteServerTime, _serverNow: serverNow,
         _call: call, _check: check, _remind: remind, _joinCode: joinCode, _randomTopic: randomTopic,
         _busTopic: busTopic, _svc: svc, _svcKey: function (k) { if (window.BS_TEST_HOOKS !== true) return undefined; if (typeof k === 'string') svcKey = k; return svcKey; },

@@ -6755,23 +6755,39 @@ var BSStream = (function () {
      * ТВ показывает QR со страницей sunic.stream/kar/#<комната> (не открывается — та же страница на GitHub Pages). Гость ищет
      * песню на телефоне (там и голосовой ввод клавиатуры телефона) и жмёт «＋»: страница публикует в тему ntfy
      * {"k":"kar1","id":"<id YouTube>","n":"<имя>"}. ТВ слушает тему, пока открыт «Караоке» или идёт песня: ntfy.sh — потоком
-     * (EventSource), запасные серверы — опросом по очереди. Берём только id из нашего каталога, имя — текстом до 20 знаков. */
-    var KAR_ROOM = 'bs_kar_room', KAR_WHO = 'bs_kar_who', KAR_ROOM_RE = /^lampa-kar-[a-z2-9]{24}$/;
+     * (EventSource), запасные серверы — опросом по очереди. Берём только id из нашего каталога, имя — текстом до 20 знаков.
+     * Владелец 2026-12-11 «Wi-Fi + запасной»: сначала — по домашней Wi-Fi (песни идут прямо в ТВ, не через интернет; список песен и
+     * картинки телефон всё равно берёт из интернета): служба Lampa v6 сама
+     * отдаёт телефону страницу http://<ТВ>:<порт>/k/<секрет> и копит песни, ТВ забирает их /kar/poll раз в 2 с (karLan*).
+     * Службы нет, она старая или в сети нет адреса — как раньше, через ntfy; через ntfy и по кнопке «Не открывается? Другой
+     * способ». ntfy слушаем, только если QR через интернет показывали в этой комнате (room.net) — иначе в сеть ни слова. */
+    var KAR_ROOM = 'bs_kar_room', KAR_WHO = 'bs_kar_who', KAR_ROOM_RE = /^lampa-kar-[a-z2-9]{24}$/, KAR_LAN_RE = /^[a-z2-9]{24}$/, KAR_LAN = 'bs_kar_lan';
     var KAR_RELAYS = ['https://ntfy.sh/', 'https://ntfy.envs.net/', 'https://ntfy.adminforge.de/', 'https://ntfy.hostux.net/'];   // как RELAYS в bstg.js
     var KAR_PAGES = ['https://sunic.stream/kar/#', 'https://sunic007.github.io/lampa-samsung/kar.html#'];
     function karMic() { try { return !!(window.SpeechRecognition || window.webkitSpeechRecognition) && Lampa.Platform.screen('tv') && Lampa.Storage.field('keyboard_type') !== 'integrate'; } catch (e) { return false; } }
     function karWho() { var w = null; try { w = JSON.parse(lsGet(KAR_WHO) || '{}'); } catch (e) { w = null; } return w && typeof w === 'object' && !isArr(w) ? w : {}; }
     /** Комната: одна на ТВ на 12 часов (вечеринка), потом новая — старый QR больше не добавляет. */
     function karRoomAlive() { var r = null; try { r = JSON.parse(lsGet(KAR_ROOM) || 'null'); } catch (e) { r = null; } return !!r && KAR_ROOM_RE.test(r.t || '') && Date.now() - (+r.at || 0) < 43200000 && Date.now() >= (+r.at || 0); }
+    /** Запись комнаты {t: тема ntfy, at, s: секрет Wi-Fi, net: QR через интернет показывали, lan: Wi-Fi открывался} — живая или null. */
+    function karRoomRec() { var r = null; try { r = JSON.parse(lsGet(KAR_ROOM) || 'null'); } catch (e) { r = null; } return r && typeof r === 'object' && karRoomAlive() ? r : null; }
+    function karRoomSet(k, v) { var r = karRoomRec(); if (r && r[k] !== v) { r[k] = v; lsSet(KAR_ROOM, JSON.stringify(r)); } }
+    function karRnd(n) {
+        var a = 'abcdefghijkmnpqrstuvwxyz23456789', t = '', b = null, i;
+        try { b = new Uint8Array(n); window.crypto.getRandomValues(b); } catch (e) { b = null; }
+        for (i = 0; i < n; i++) t += a.charAt((b ? b[i] : Math.floor(Math.random() * 256)) % a.length);
+        return t;
+    }
     function karRoom(fresh) {
         if (fresh) lsSet(KAR_ROOM, '');
-        var r = null, a = 'abcdefghijkmnpqrstuvwxyz23456789', t = 'lampa-kar-', b = null, i;
-        try { r = JSON.parse(lsGet(KAR_ROOM) || 'null'); } catch (e) { r = null; }
-        if (r && KAR_ROOM_RE.test(r.t || '') && Date.now() - (+r.at || 0) < 43200000 && Date.now() >= (+r.at || 0)) return r.t;
-        try { b = new Uint8Array(24); window.crypto.getRandomValues(b); } catch (e) { b = null; }
-        for (i = 0; i < 24; i++) t += a.charAt((b ? b[i] : Math.floor(Math.random() * 256)) % a.length);
-        lsSet(KAR_ROOM, JSON.stringify({ t: t, at: Date.now() }));
-        return t;
+        var r = karRoomRec();
+        if (r) {
+            // комната прежней версии (без секрета Wi-Fi) — её QR вёл в интернет: слушать ntfy, как раньше
+            if (!KAR_LAN_RE.test(r.s || '')) { r.s = karRnd(24); r.net = true; lsSet(KAR_ROOM, JSON.stringify(r)); }
+            return r.t;
+        }
+        r = { t: 'lampa-kar-' + karRnd(24), at: Date.now(), s: karRnd(24) };
+        lsSet(KAR_ROOM, JSON.stringify(r));
+        return r.t;
     }
     /** Плейлист плеера = песня, что поётся, + очередь (гость добавил или переставили — следующей споётся она). */
     function karSync() {
@@ -6788,12 +6804,14 @@ var BSStream = (function () {
      *  в минуту на комнату (лимит страницы обходится curl); текст уведомления экранируем (Noty вставляет HTML). */
     function karGuestMsg(text) {
         var K = kar(), d = K.d && K.d.d, m = null, q, w, n, x, now = Date.now(), gs = karGs();
+        gs.why = '';                                           // 'full' / 'rate' — не взяли сейчас, но можно позже (опрос службы повторит)
         try { m = JSON.parse(String(text || '')); } catch (e) { return false; }
         if (!m || m.k !== 'kar1' || typeof m.id !== 'string' || !KAR_ID.test(m.id) || !d || !d.by.hasOwnProperty(m.id)) return false;
         q = karIds(KAR_Q);
-        if (q.indexOf(m.id) >= 0 || m.id === K.now || q.length >= 100) return false;
+        if (q.indexOf(m.id) >= 0 || m.id === K.now) return false;
+        if (q.length >= 100) { gs.why = 'full'; return false; }
         gs.rate = (gs.rate || []).filter(function (t) { return now - t < 60000; });
-        if (gs.rate.length >= 10) return false;
+        if (gs.rate.length >= 10) { gs.why = 'rate'; return false; }
         gs.rate.push(now);
         n = typeof m.n === 'string' ? m.n.replace(/[\u0000-\u001f\u007f<>&"]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 20) : '';
         q.push(m.id); karSave(KAR_Q, q);
@@ -6874,8 +6892,14 @@ var BSStream = (function () {
             karPoll(i);
         }, 5000);
     }
-    /** Включиться самим, если комната уже есть (хозяин показывал QR в эти 12 часов). */
-    function karGuestResume() { if (karRoomAlive()) karGuestOn(); }
+    /** Включиться самим, если комната уже есть (хозяин показывал QR в эти 12 часов): ntfy — только если QR через интернет
+     *  показывали, Wi-Fi — если он открывался. */
+    function karGuestResume() {
+        var r = karRoomRec();
+        if (!r) return;
+        if (r.net || !KAR_LAN_RE.test(r.s || '')) karGuestOn();
+        if (r.lan) karLanOn();
+    }
     function karGuestOff() {
         var g = kar().g;
         if (!g) return;
@@ -6883,26 +6907,164 @@ var BSStream = (function () {
         try { if (g.es) g.es.close(); } catch (e) {}
         kar().g = null;
     }
-    /** Окно с QR. Слушать начинаем сразу и не прекращаем при закрытии окна — гости добавляют, пока идёт караоке. */
+    /* --- по Wi-Fi: через службу Lampa (BSTelegram.karSvc — ключ доступа к службе остаётся в bstg.js) --- */
+    function karApi() { var B = window.BSTelegram; return B && fn(B, 'karSvc') ? B : null; }
+    /** Открыть сервер для гостей (или взять открытый) и опрашивать его раз в 2 с, пока открыт «Караоке» или идёт песня.
+     *  cb(состояние с port и ip) или cb(null) — службы нет, она старая, адреса в сети нет. */
+    function karLanOn(cb) {
+        var K = kar(), B = karApi(), r, L;
+        cb = cb || function () {};
+        karRoom();
+        r = karRoomRec();
+        if (!B || !r) return cb(null);
+        if (K.lan && K.lan.secret === r.s) {
+            K.lan.until = Date.now() + 6 * 3600000;
+            if (K.lan.port) return cb(K.lan);
+            K.lan.wait.push(cb);
+            if (!K.lan.busy && K.lan.fails) { K.lan.retryAt = 0; karLanStart(K.lan); }   // ждёт повтора — спросить сейчас
+            return;
+        }
+        karLanOff(!!K.lan);                                    // другой секрет («Новый код»): ждавших прежнего не будим
+        L = K.lan = { secret: r.s, port: 0, ip: '', gen: '', busy: false, until: Date.now() + 6 * 3600000, wait: [cb], timer: 0, ever: false, fails: 0, retryAt: 0 };
+        L.timer = setInterval(function () {
+            if (K.lan !== L) return clearInterval(L.timer);
+            if ((!K.screen && !K.playing) || Date.now() > L.until || !karRoomAlive()) return karLanOff();
+            if (!L.port) { if (!L.busy && L.fails && Date.now() >= L.retryAt) karLanStart(L); return; }
+            karLanPoll(L);
+        }, 2000);
+        karLanStart(L);
+    }
+    var KAR_LAN_TRIES = 6;
+    function karLanStart(L) {
+        var K = kar(), B = karApi();
+        if (!B) return karLanOff();
+        L.busy = true;
+        B.karSvc('POST', '/kar/start', { secret: L.secret }, function (st, j) {
+            var ok = st === 200 && !!j && j.ok === true && (j.port | 0) > 0 && /^\d{1,3}(\.\d{1,3}){3}$/.test(typeof j.ip === 'string' ? j.ip : ''), w;
+            L.busy = false;
+            if (K.lan !== L) {
+                // ответ для прежнего секрета пришёл позже нового запроса: служба могла открыть сервер старого кода — закрыть его
+                // (/kar/stop закрывает только сервер с этим секретом; новый код опрос откроет снова, увидев open: false)
+                if (st === 200 && j && j.ok) B.karSvc('POST', '/kar/stop', { secret: L.secret });
+                return;
+            }
+            if (ok) { L.port = j.port | 0; L.ip = j.ip; L.gen = String(j.gen || ''); L.ever = true; L.fails = 0; karRoomSet('lan', true); }
+            else if (st === 200 && j && j.ok) { B.karSvc('POST', '/kar/stop', { secret: L.secret }); L.busy = false; L.port = 0; }   // адреса в сети нет — сервер не нужен
+            else if (L.ever && st !== 400 && ++L.fails < KAR_LAN_TRIES) {
+                // открывали уже (служба перезапустилась) — сбой временный: повтор через 2, 4, 8… с (не больше 30)
+                L.retryAt = Date.now() + Math.min(30000, 2000 * Math.pow(2, L.fails - 1));
+                return;
+            }
+            w = L.wait; L.wait = [];
+            if (!ok) karLanOff(false, true);
+            else if (K.lanDraw) K.lanDraw();                    // служба перезапустилась — порт мог смениться: QR заново
+            for (var i = 0; i < w.length; i++) w[i](ok ? L : null);
+        }, 8000);
+    }
+    /** Что уже забрали со службы: {g: номер открытия сервера, s: номер последней песни}. В памяти (K.lanSince) и в
+     *  localStorage — после перезапуска Lampa не повторять; память — главная (localStorage может быть полон). */
+    function karLanSince() {
+        var K = kar(), o = K.lanSince;
+        if (o) return o;
+        try { o = JSON.parse(lsGet(KAR_LAN) || 'null'); } catch (e) { o = null; }
+        return (K.lanSince = o && typeof o.g === 'string' && typeof o.s === 'number' ? { g: o.g, s: o.s } : { g: '', s: 0 });
+    }
+    function karLanPoll(L) {
+        var K = kar(), B = karApi(), was = karLanSince();
+        if (L.busy || !L.port || !B || !(K.d && K.d.d)) return;      // каталог ещё не загружен — песни подождут на службе
+        L.busy = true;
+        B.karSvc('GET', '/kar/poll?after=' + (was.s | 0) + '&gen=' + encodeURIComponent(was.g), undefined, function (st, j) {
+            L.busy = false;
+            if (K.lan !== L || st !== 200 || !j || j.ok !== true) return;
+            if (!j.open) { L.port = 0; L.fails = 0; return karLanStart(L); }    // служба перезапустилась или закрыла сервер по времени — открыть снова
+            var g = String(j.gen || ''), from = g === was.g ? was.s : 0, top = from, items = isArr(j.items) ? j.items.slice() : [], i, x, gs = karGs();
+            items.sort(function (a, b) { return (a && +a.s || 0) - (b && +b.s || 0); });
+            for (i = 0; i < items.length; i++) {
+                x = items[i];
+                if (!x || typeof x.s !== 'number' || x.s <= from || !x.m) continue;
+                // очередь полна или 10 песен в минуту уже взяли — эту и следующие не отмечаем прочитанными: возьмём позже
+                if (!karGuestMsg(JSON.stringify({ k: 'kar1', id: x.m.id, n: x.m.n })) && gs.why) break;
+                top = x.s;
+            }
+            if (g !== was.g || top !== was.s) { K.lanSince = { g: g, s: top }; lsSet(KAR_LAN, JSON.stringify(K.lanSince)); }
+            karGuestDone();
+        }, 5000);
+    }
+    /** Перестать опрашивать. superseded — сменили секрет: ждавших не будим и сервер не трогаем (новый /kar/start его сменит).
+     *  Иначе («Караоке» закрыт и ничего не играет, комната кончилась) — службе /kar/stop: в сети сервер не висит; секрет
+     *  остаётся в комнате — откроем экран снова, karGuestResume откроет тот же адрес. noStop — сервер и так не открылся. */
+    function karLanOff(superseded, noStop) {
+        var K = kar(), L = K.lan, B = karApi(), w;
+        if (!L) return;
+        clearInterval(L.timer);
+        K.lan = null;
+        w = L.wait; L.wait = [];
+        if (superseded) return;
+        if (B && !noStop && (L.port || L.busy)) B.karSvc('POST', '/kar/stop', { secret: L.secret });
+        for (var i = 0; i < w.length; i++) w[i](null);
+    }
+    /** QR через интернет показан: с этой минуты комната слушает ntfy (и после перезапуска — karGuestResume). */
+    function karNetUse() { karRoomSet('net', true); karGuestOn(); }
+
+    /** Окно с QR. Сначала — по Wi-Fi; не вышло или «Другой способ» — через интернет (sunic.stream, потом GitHub Pages). Слушать
+     *  начинаем сразу и не прекращаем при закрытии окна — гости добавляют, пока идёт караоке. */
     function karGuestShow() {
-        var page = 0, topic = karRoom(), body, win = null;
-        karGuestOn();
-        body = $('<div class="bs-kar-guest"><div class="bs-kar-guest__qr"></div><div class="bs-kar-guest__t">' +
-            '<p>Наведите камеру телефона на QR-код.</p><p>На телефоне найдите песню (можно голосом) и нажмите «＋» — она встанет в эту очередь.</p>' +
-            '<p>Добавлять могут все гости. Код действует 12 часов.</p><div class="bs-kar-guest__u"></div></div></div>');
+        var K = kar(), mode = 'wait', page = 0, lanOk = false, lanUrl = '', gone = false, root = div('bs-kar-guest'), q = div('bs-kar-guest__qr', root), t = div('bs-kar-guest__t', root);
+        karRoom();
         var draw = function () {
-            var url = KAR_PAGES[page] + topic;
-            body.find('.bs-kar-guest__u').text(url.replace(/^https:\/\//, '').replace(/#.*$/, ''));
-            try { Lampa.Utils.qrcode(url, body.find('.bs-kar-guest__qr')[0]); } catch (e) { log('караоке qr', e && e.message); }
+            var L = K.lan, r = karRoomRec(), url = '', ps, i, e;
+            if (L && L.port) lanUrl = 'http://' + L.ip + ':' + L.port + '/k/' + L.secret;
+            if (mode === 'lan' && lanUrl) {
+                url = lanUrl;      // служба открывает сервер заново (перезапустилась) — пока прежний адрес
+                ps = ['Наведите камеру телефона на QR-код.', 'Телефон должен быть в той же Wi-Fi сети, что и телевизор.',
+                    'На телефоне найдите песню (можно голосом) и нажмите «＋» — она встанет в эту очередь.'];
+            } else if (mode === 'net') {
+                url = KAR_PAGES[page] + (r ? r.t : karRoom());
+                ps = ['Наведите камеру телефона на QR-код.', 'На телефоне найдите песню (можно голосом) и нажмите «＋» — она встанет в эту очередь.',
+                    'Добавлять могут все гости. Код действует 12 часов.'];
+            } else ps = ['Готовим QR-код…'];   // ждём службу (может подниматься до 20 с) — «Другой способ» работает и сейчас
+            while (t.firstChild) t.removeChild(t.firstChild);
+            for (i = 0; i < ps.length; i++) { e = document.createElement('p'); e.textContent = ps[i]; t.appendChild(e); }
+            div('bs-kar-guest__u', t, url.replace(/^https?:\/\//, '').replace(/#.*$/, ''));
+            while (q.firstChild) q.removeChild(q.firstChild);
+            if (url) { try { Lampa.Utils.qrcode(url, q); } catch (x) { log('караоке qr', x && x.message); } }
+        };
+        var toNet = function (pg) { mode = 'net'; page = pg; karNetUse(); draw(); };
+        var lan = function () {
+            var r0 = karRoomRec(), sec = r0 ? r0.s : '';
+            karLanOn(function (L) {
+                var r1 = karRoomRec();
+                if (!r1 || r1.s !== sec || (L && L.secret !== sec)) return;   // ответ для прежнего кода («Новый код» нажали, пока ждали)
+                lanOk = !!L;
+                if (gone) return;                                  // окно уже закрыли — в интернет сами не переходим
+                if (L && mode === 'wait') mode = 'lan';
+                if (!L && mode !== 'net') return toNet(0);
+                draw();
+            });
         };
         draw();
-        var close = function () { try { Lampa.Modal.close(); } catch (e) {} try { Lampa.Controller.toggle('content'); } catch (e) {} };
+        K.lanDraw = function () { if (mode === 'lan' && !gone) draw(); };
+        var close = function () { gone = true; K.lanDraw = null; try { Lampa.Modal.close(); } catch (e) {} try { Lampa.Controller.toggle('content'); } catch (e) {} };
         try {
-            Lampa.Modal.open({ title: 'Песни с телефона', html: body, size: 'medium', onBack: close,
-                buttons: [{ name: 'Не открывается? Другая ссылка', onSelect: function () { page = 1 - page; draw(); } },
-                    { name: 'Новый код', onSelect: function () { topic = karRoom(true); karGuestOn(); draw(); try { Lampa.Noty.show('Новый код: старый больше не добавляет песни'); } catch (e) {} } },
+            Lampa.Modal.open({ title: 'Песни с телефона', html: $(root), size: 'medium', onBack: close,
+                buttons: [{ name: 'Не открывается? Другой способ', onSelect: function () {
+                    // Wi-Fi → интернет (sunic.stream) → интернет (GitHub Pages) → снова Wi-Fi, если он есть
+                    if (mode !== 'net') return toNet(0);
+                    if (page === 0) return toNet(1);
+                    if (lanOk && K.lan && K.lan.port) { mode = 'lan'; return draw(); }
+                    toNet(0);
+                } },
+                    { name: 'Новый код', onSelect: function () {
+                        karRoom(true);
+                        if (mode === 'net') karNetUse(); else karGuestOff();          // старая тема ntfy больше не нужна
+                        lanUrl = '';
+                        if (karApi()) { if (mode !== 'net') mode = 'wait'; lan(); }   // и новый секрет Wi-Fi (служба закроет старый)
+                        draw();
+                        try { Lampa.Noty.show('Новый код: старый больше не добавляет песни'); } catch (e) {}
+                    } },
                     { name: 'Готово', onSelect: close }] });
         } catch (e) { log('караоке гости', e && e.message); }
+        if (karApi()) lan(); else toNet(0);
     }
 
     /* --- экран --- */
@@ -8412,7 +8574,7 @@ var BSStream = (function () {
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
+        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,

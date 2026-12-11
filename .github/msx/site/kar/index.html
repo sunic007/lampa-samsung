@@ -110,6 +110,8 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
   ];
   var RELAYS = ['https://ntfy.sh/', 'https://ntfy.envs.net/', 'https://ntfy.adminforge.de/', 'https://ntfy.hostux.net/'];
   var TOPIC_RE = /^lampa-kar-[a-z2-9]{20,40}$/;
+  // Wi-Fi mode: the TV itself serves this page at http://<TV>:<port>/k/<secret>; songs go to the TV, not to ntfy
+  var LAN_RE = /^\/k\/([a-z0-9]{16,64})$/;
   var ID_RE = /^[\w-]{11}$/;
   var PAGE = 100;
   var CHIPS = ['all', 'ny', 'pop', 'ru', 'world', 'uz', 'kids'];
@@ -126,7 +128,10 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
       found: 'Найдено: ', shown: 'показано ', more: 'Показать ещё', nothing: 'Ничего не нашлось. Попробуйте другое слово.',
       add: 'Добавить в очередь', added: 'Добавлено в очередь', sendFail: 'Не удалось отправить, попробуйте ещё раз',
       wait: 'Чуть-чуть подождите — пара секунд между песнями', hour: 'Вы уже добавили много песен. Дайте спеть другим и попробуйте позже',
-      sentH: 'Вы добавили', sentEmpty: 'Пока ничего. Нажмите «＋» у песни.'
+      sentH: 'Вы добавили', sentEmpty: 'Пока ничего. Нажмите «＋» у песни.',
+      lanFail: 'Не удалось отправить. Телефон должен быть в той же Wi-Fi сети, что и телевизор',
+      lanGone: 'Код устарел. Отсканируйте QR-код на телевизоре ещё раз',
+      tvBusy: 'Сейчас добавляют много песен. Подождите минуту и попробуйте ещё раз'
     },
     en: {
       sub: 'Songs go to the queue on the TV',
@@ -138,7 +143,10 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
       found: 'Found: ', shown: 'shown ', more: 'Show more', nothing: 'Nothing found. Try another word.',
       add: 'Add to queue', added: 'Added to the queue', sendFail: 'Could not send, please try again',
       wait: 'Wait a moment — a couple of seconds between songs', hour: 'You have added a lot of songs. Let others sing and try later',
-      sentH: 'You added', sentEmpty: 'Nothing yet. Tap «＋» next to a song.'
+      sentH: 'You added', sentEmpty: 'Nothing yet. Tap «＋» next to a song.',
+      lanFail: 'Could not send. The phone must be on the same Wi-Fi network as the TV',
+      lanGone: 'The code has expired. Scan the QR code on the TV again',
+      tvBusy: 'Many songs are being added right now. Wait a minute and try again'
     },
     uz: {
       sub: 'Qo\'shiqlar televizordagi navbatga tushadi',
@@ -150,7 +158,10 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
       found: 'Topildi: ', shown: 'ko\'rsatildi ', more: 'Yana ko\'rsatish', nothing: 'Hech narsa topilmadi. Boshqa so\'z bilan urinib ko\'ring.',
       add: 'Navbatga qo\'shish', added: 'Navbatga qo\'shildi', sendFail: 'Yuborib bo\'lmadi, yana urinib ko\'ring',
       wait: 'Biroz kuting — qo\'shiqlar orasida bir necha soniya', hour: 'Siz ko\'p qo\'shiq qo\'shdingiz. Boshqalar ham kuylasin, keyinroq urinib ko\'ring',
-      sentH: 'Siz qo\'shganlar', sentEmpty: 'Hozircha hech narsa yo\'q. Qo\'shiq yonidagi «＋» ni bosing.'
+      sentH: 'Siz qo\'shganlar', sentEmpty: 'Hozircha hech narsa yo\'q. Qo\'shiq yonidagi «＋» ni bosing.',
+      lanFail: 'Yuborib bo\'lmadi. Telefon televizor bilan bir xil Wi-Fi tarmog\'ida bo\'lishi kerak',
+      lanGone: 'Kod eskirgan. Televizordagi QR-kodni qayta skanerlang',
+      tvBusy: 'Hozir ko\'p qo\'shiq qo\'shilmoqda. Bir daqiqa kutib, yana urinib ko\'ring'
     }
   };
 
@@ -191,6 +202,7 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
 
   // ---------- state ----------
   var topic = '';
+  var lan = false;     // page opened from the TV over Wi-Fi (/k/<secret>)
   var songs = [];      // {id, t, a, d, n (normalized), lists: {}}
   var lists = {};      // name -> [song index]
   var chip = 'pop';
@@ -203,7 +215,9 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
   if (!Array.isArray(sent)) sent = [];
 
   function readTopic() {
-    var h = '';
+    var h = '', lm = LAN_RE.exec(location.pathname || '');
+    lan = !!lm;
+    if (lm) { topic = lm[1]; return; }
     try { h = decodeURIComponent((location.hash || '').replace(/^#/, '')).trim(); } catch (e) { h = ''; }
     topic = TOPIC_RE.test(h) ? h : '';
   }
@@ -461,6 +475,17 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
     var name = $('name').value.trim().slice(0, 20);
     var body = JSON.stringify({ k: 'kar1', id: s.id, n: name });
     var i = 0;
+    if (lan) {
+      fetchTimeout(location.pathname + '/add', { method: 'POST', body: body, cache: 'no-store', credentials: 'same-origin' }, 8000)
+        .then(function (r) {
+          if (r.ok) return done();
+          busy = false;
+          btn.disabled = false;
+          toast(t(r.status === 404 ? 'lanGone' : r.status === 429 ? 'tvBusy' : 'lanFail'), true);
+        })
+        .catch(function () { busy = false; btn.disabled = false; toast(t('lanFail'), true); });
+      return;
+    }
     function next() {
       if (i >= RELAYS.length) {
         busy = false;

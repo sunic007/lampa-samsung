@@ -3669,6 +3669,8 @@ async function serviceTests() {
     }
     t('служба: в config.xml — tizen:service и web.service, файл службы на месте', (c => /<tizen:service id="0SG81L944p\.LampaService" on-boot="true" auto-restart="true">/.test(c) &&
         /<tizen:content src="service\/service\.js"\/>/.test(c) && /http:\/\/tizen\.org\/feature\/web\.service/.test(c) && /privilege\/application\.launch/.test(c))(fs.readFileSync(path.join(SRC, 'config.xml'), 'utf8')));
+    t('караоке: страница гостя — одна и та же в трёх местах (sunic.stream/kar/, docs/kar.html для GitHub Pages, service/kar.html в пакете для Wi-Fi)',
+        (a => a.every(x => x === a[0]) && a[0].indexOf('var LAN_RE = /^\\/k\\/([a-z0-9]{16,64})$/;') >= 0)([path.join(SRC, '..', '.github', 'msx', 'site', 'kar', 'index.html'), path.join(SRC, '..', 'docs', 'kar.html'), path.join(SRC, 'service', 'kar.html')].map(f => fs.readFileSync(f, 'utf8'))));
     t('служба: в update.js её нет — приходит только с пакетом', !/service\.js/.test(fs.readFileSync(path.join(SRC, 'update.js'), 'utf8')));
     // запрос к службе
     const bodies = [];
@@ -3681,7 +3683,7 @@ async function serviceTests() {
         r.on('error', e => res({ st: 0, e })); r.end(b || undefined);
     });
     let r = await ask('GET', '/health');
-    t('служба /health: ok, версия, Node, секретов нет, файл секретов в порядке', r.st === 200 && r.j.ok && r.j.v === 5 && r.j.auth === true && r.j.store === 'ok' && /^v\d+/.test(r.j.node) && r.j.has.tg === false && r.j.has.ai.length === 0 && r.h['access-control-allow-origin'] === '*');
+    t('служба /health: ok, версия, Node, секретов нет, файл секретов в порядке', r.st === 200 && r.j.ok && r.j.v === 6 && r.j.auth === true && r.j.store === 'ok' && /^v\d+/.test(r.j.node) && r.j.has.tg === false && r.j.has.ai.length === 0 && r.h['access-control-allow-origin'] === '*');
     // ключ доступа: в svc.key папки данных (страница читает его как wgt-private/svc.key), без ключа — только /health
     const KEY = SV._test.key();
     t('ключ доступа: 32 байта hex, в svc.key папки данных', /^[0-9a-f]{64}$/.test(KEY) && fs.readFileSync(path.join(dir, 'svc.key'), 'utf8') === KEY);
@@ -4767,7 +4769,8 @@ async function serviceTests() {
     const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'lampa-pair-'));
     const PP = 20400 + Math.floor(Math.random() * 3000);
     const pairCfg = { ports: [PP, PP + 1], host: '127.0.0.1', ttl: 60000, tries: 10, after: 200, wait: 5000 };
-    const lanCfg = { port: SVP, dir: dir3, log: false, lanIp: '127.0.0.1', pair: pairCfg,
+    const KP = PP + 10, karCfg = { ports: [KP, KP + 1], host: '127.0.0.1', ttl: 60000, badMin: 10, max: 200, ipMin: 20, allMin: 60, body: 512, bodyT: 10000, conns: 32, sockT: 15000 };
+    const lanCfg = { port: SVP, dir: dir3, log: false, lanIp: '127.0.0.1', pair: pairCfg, kar: karCfg,
         up: { tg: UPB + '/', ntfy: RB + '/r0/', relays: [RB + '/r0/', RB + '/r1/'], groq: UPB + '/groq/', gemini: UPB + '/gemini/', openrouter: UPB + '/or/' } };
     await new Promise(r2 => SV._test.stop(r2)); SV._test.config(lanCfg); await new Promise(r2 => SV._test.start(r2));
     keyDir = dir3;
@@ -4781,7 +4784,7 @@ async function serviceTests() {
     });
     const SEC = 'abcdefghjkmnpqrstuvw23';
     t('по Wi-Fi: по умолчанию — 0.0.0.0, порты 8898..8901, 15 минут, 10 неверных', SV._test.PAIR.host === '0.0.0.0' && SV._test.PAIR.ports.join() === '8898,8899,8900,8901' && SV._test.PAIR.ttl === 15 * 60000 && SV._test.PAIR.tries === 10);
-    t('по Wi-Fi: /health — версия 5', (await ask('GET', '/health')).j.v === 5);
+    t('по Wi-Fi: /health — версия 6', (await ask('GET', '/health')).j.v === 6);
     t('по Wi-Fi: /pair/start без ключа — 401', (await ask('POST', '/pair/start', { secret: SEC }, { 'X-Lampa-Key': '' })).st === 401);
     t('по Wi-Fi: /pair/start — секрет короткий или не [a-z0-9] — 400', (await ask('POST', '/pair/start', { secret: 'abc' })).st === 400 && (await ask('POST', '/pair/start', { secret: 'ABCDEFGHIJKLMNOPQRS' })).st === 400);
     t('по Wi-Fi: до /pair/start сервера для телефона нет', (await lan('GET', '/p/' + SEC)).st === 0 && (await ask('GET', '/pair/status')).j.open === false);
@@ -4869,7 +4872,7 @@ async function serviceTests() {
     await ask('POST', '/forget', {});
     const xl = [], stP = { bs_tv_id: 'tvP', bs_tg_offset: '777' };
     const P1 = pageP(stP, xl);
-    P1._svcStart(); await until(() => P1._svc.up && P1._svc.v === 5);
+    P1._svcStart(); await until(() => P1._svc.up && P1._svc.v === 6);
     P1._pairPhone(); await until(() => modals.length === 4);
     const lanUrl = qrs[3], lanM = /^http:\/\/127\.0\.0\.1:(\d+)\/p\/([a-z0-9]{22})$/.exec(lanUrl || ''), dl = dollars[dollars.length - 1];
     t('страница: служба v3 — QR на http://<ip ТВ>:<порт>/p/<секрет>, под QR — «Телефон — в той же Wi-Fi, что и телевизор»', !!lanM && +lanM[1] === PP && /Телефон — в той же Wi-Fi, что и телевизор/.test(dl.html) && SV._test.pair().open);
@@ -5053,6 +5056,154 @@ async function serviceTests() {
         PM._join4.send('111222', x => { st = x; });
         await until(() => st !== null, 4000);
         t('главный ТВ: ТВ с таким кодом нет — 404', st === 404);
+    }
+    // ---- «Караоке»: песни гостей по Wi-Fi (служба v6, владелец 2026-12-11 «Wi-Fi + запасной») ----
+    {
+        const KS0 = SV._test.KARS, KSEC = 'karsecretabcdefghjkmnpq2', KSEC2 = 'karsecret2bcdefghjkmnpq3';
+        t('караоке по Wi-Fi: по умолчанию — 0.0.0.0, порты 8902..8905 (не порты бота), 15 минут без опроса, 10 неверных в минуту с адреса, 200 песен, 20 в минуту с адреса и 10 на всех (как на ТВ)',
+            KS0.host === '0.0.0.0' && KS0.ports.join() === '8902,8903,8904,8905' && KS0.ttl === 15 * 60000 && KS0.badMin === 10 && KS0.max === 200 && KS0.ipMin === 20 && KS0.allMin === 10 && KS0.body === 512 && !('tries' in KS0) &&
+            KS0.ports.every(x => SV._test.PAIR.ports.indexOf(x) < 0));
+        t('караоке по Wi-Fi: /health — версия 6', (await ask('GET', '/health')).j.v === 6);
+        t('караоке по Wi-Fi: /kar/start без ключа — 401; секрет короткий или не [a-z0-9] — 400', (await ask('POST', '/kar/start', { secret: KSEC }, { 'X-Lampa-Key': '' })).st === 401 &&
+            (await ask('POST', '/kar/start', { secret: 'abc' })).st === 400 && (await ask('POST', '/kar/start', { secret: 'ABCDEFGHIJKLMNOPQRSTU' })).st === 400 &&
+            (await ask('GET', '/kar/poll?after=0', undefined, { 'X-Lampa-Key': '' })).st === 401);
+        r = await ask('GET', '/kar/poll?after=0');
+        t('караоке по Wi-Fi: до /kar/start сервера нет — poll: open false', r.st === 200 && r.j.ok && r.j.open === false && r.j.items.length === 0 && (await lan('GET', '/k/' + KSEC, undefined, {}, KP)).st === 0);
+        r = await ask('POST', '/kar/start', { secret: KSEC });
+        const G1 = r.j && r.j.gen;
+        t('караоке по Wi-Fi: /kar/start — порт, адрес ТВ в сети, номер открытия', r.st === 200 && r.j.ok && r.j.port === KP && r.j.ip === '127.0.0.1' && /^[0-9a-f]{12}$/.test(G1) && SV._test.kar().open);
+        r = await ask('POST', '/kar/start', { secret: KSEC });
+        t('караоке по Wi-Fi: тот же секрет ещё раз — тот же сервер (порт и номер)', r.j.port === KP && r.j.gen === G1);
+        const KH = await lan('GET', '/k/' + KSEC, undefined, {}, KP), pageSrc = fs.readFileSync(path.join(SRC, 'service', 'kar.html'), 'utf8');
+        const scr = /<script>([\s\S]*?)<\/script>/.exec(pageSrc)[1], hash = nodeCrypto.createHash('sha256').update(scr, 'utf8').digest('base64'), csp = KH.h['content-security-policy'] || '';
+        t('караоке по Wi-Fi: GET /k/<секрет> — страница гостя из пакета (service/kar.html) как есть',
+            KH.st === 200 && /^text\/html/.test(KH.h['content-type']) && KH.s === pageSrc && /LAN_RE/.test(KH.s));
+        t('караоке по Wi-Fi: заголовки — без CORS, nosniff, no-store, no-referrer; CSP: только свой скрипт по хешу, картинки i.ytimg.com, запросы — к себе и адресам каталога',
+            !KH.h['access-control-allow-origin'] && KH.h['x-content-type-options'] === 'nosniff' && KH.h['cache-control'] === 'no-store' && KH.h['referrer-policy'] === 'no-referrer' &&
+            /default-src 'none'/.test(csp) && csp.indexOf("script-src 'sha256-" + hash + "'") >= 0 && !/unsafe-eval|script-src[^;]*unsafe-inline/.test(csp) && /img-src https:\/\/i\.ytimg\.com;/.test(csp) &&
+            /connect-src 'self' https:\/\/cdn\.jsdelivr\.net https:\/\/fastly\.jsdelivr\.net https:\/\/raw\.githubusercontent\.com https:\/\/sunic\.stream;/.test(csp) && /frame-ancestors 'none'/.test(csp) && !/ntfy/.test(csp));
+        t('караоке по Wi-Fi: на сервере для гостей только /k/<секрет> — остальное 404 (и /health, и /kar/poll, и /p/)', (await lan('GET', '/', undefined, {}, KP)).st === 404 &&
+            (await lan('GET', '/health', undefined, {}, KP)).st === 404 && (await lan('GET', '/kar/poll?after=0', undefined, {}, KP)).st === 404 && (await lan('GET', '/p/' + KSEC, undefined, {}, KP)).st === 404 &&
+            (await lan('PUT', '/k/' + KSEC, 'x', {}, KP)).st === 404 && (await lan('GET', '/k/' + KSEC + '/add', undefined, {}, KP)).st === 404 && SV._test.kar().bad === 0);
+        const add = (o, h, sec) => lan('POST', '/k/' + (sec || KSEC) + '/add', typeof o === 'string' ? o : JSON.stringify(o), Object.assign({ 'Content-Type': 'text/plain;charset=UTF-8' }, h || {}), KP);
+        r = await add({ k: 'kar1', id: 'aaaaaaaaaaa', n: 'Аня' });
+        const r2k = await ask('GET', '/kar/poll?after=0&gen=' + G1);
+        t('караоке по Wi-Fi: песня принята; /kar/poll отдаёт её с номером', r.st === 200 && JSON.parse(r.s).ok === true && r2k.j.open === true && r2k.j.gen === G1 &&
+            r2k.j.items.length === 1 && r2k.j.items[0].s === 1 && r2k.j.items[0].m.id === 'aaaaaaaaaaa' && r2k.j.items[0].m.n === 'Аня');
+        await add({ k: 'kar1', id: 'bbbbbbbbbbb' }, { Origin: 'http://127.0.0.1:' + KP, Host: '127.0.0.1:' + KP });
+        r = await ask('GET', '/kar/poll?after=1&gen=' + G1);
+        const rOld = await ask('GET', '/kar/poll?after=2&gen=000000000000');
+        t('караоке по Wi-Fi: poll — только новее after; номер открытия не тот — всё с начала', r.j.items.length === 1 && r.j.items[0].s === 2 && r.j.items[0].m.n === '' && rOld.j.items.length === 2);
+        const bads = [await add({ k: 'kar1', id: 'bad' }), await add({ k: 'kar1', id: ['aaaaaaaaaaa'] }), await add({ k: 'x', id: 'aaaaaaaaaaa' }), await add('{bad'),
+            await add({ k: 'kar1', id: 'aaaaaaaaaaa', n: 'x'.repeat(41) }), await add({ k: 'kar1', id: 'aaaaaaaaaaa', n: 5 }), await add({ k: 'kar1', id: 'javascript:' })];
+        t('караоке по Wi-Fi: плохой id, id-массив, чужой k, мусор, имя длиннее 40 или не строка — 400', bads.every(x => x.st === 400));
+        t('караоке по Wi-Fi: тело больше 512 байт — 413', (await add({ k: 'kar1', id: 'aaaaaaaaaaa', n: 'x', pad: 'y'.repeat(600) })).st === 413);
+        t('караоке по Wi-Fi: Origin чужого сайта — 403', (await add({ k: 'kar1', id: 'aaaaaaaaaaa' }, { Origin: 'https://evil.example' })).st === 403);
+        t('караоке по Wi-Fi: ничего из плохого в очередь не попало', (await ask('GET', '/kar/poll?after=0&gen=' + G1)).j.items.length === 2);
+        // лимит с одного адреса (20 в минуту; здесь 5)
+        karCfg.ipMin = 5;
+        const rl = []; for (let i = 0; i < 4; i++) rl.push((await add({ k: 'kar1', id: 'ccccccccc' + i + 'c' })).st);
+        t('караоке по Wi-Fi: лимит песен в минуту с одного адреса — дальше 429', rl.slice(0, 3).every(x => x === 200) && rl[3] === 429);
+        karCfg.ipMin = 20;
+        // новый код: прежний секрет — уже 404, новый — работает; лимит на всех (здесь 3)
+        karCfg.allMin = 3;
+        r = await ask('POST', '/kar/start', { secret: KSEC2 });
+        const G2 = r.j.gen, oldSec = await lan('GET', '/k/' + KSEC, undefined, {}, KP);
+        const ga = []; for (let i = 0; i < 4; i++) ga.push((await add({ k: 'kar1', id: 'ddddddddd' + i + 'd' }, {}, KSEC2)).st);
+        t('караоке по Wi-Fi: «Новый код» — старый секрет 404, номер открытия новый, очередь новая', r.st === 200 && G2 !== G1 && oldSec.st === 404 && ga[0] === 200);
+        t('караоке по Wi-Fi: лимит на всех гостей в минуту — дальше 429', ga.slice(0, 3).every(x => x === 200) && ga[3] === 429);
+        karCfg.allMin = 60;
+        // не больше max песен в памяти (здесь 3) — старые уходят
+        karCfg.max = 3;
+        r = await ask('POST', '/kar/start', { secret: KSEC });
+        for (let i = 0; i < 5; i++) await add({ k: 'kar1', id: 'eeeeeeeee' + i + 'e' });
+        r = await ask('GET', '/kar/poll?after=0&gen=' + r.j.gen);
+        t('караоке по Wi-Fi: в памяти — последние max песен', r.j.items.map(x => x.s).join() === '3,4,5' && r.j.seq === 5);
+        karCfg.max = 200;
+        // ревью №2: неверные секреты — сервер не закрываем и секрет не «сжигаем»; с одного адреса больше 10 за минуту — 429 и разрыв
+        for (let i = 0; i < 10; i++) await lan('GET', '/k/wrongsecret' + i, undefined, {}, KP);
+        const thr = await lan('GET', '/k/' + KSEC, undefined, {}, KP);
+        r = await ask('POST', '/kar/start', { secret: KSEC });
+        t('караоке по Wi-Fi (ревью №2): 10 неверных с адреса — дальше 429 и соединение закрыто (даже верный), сервер открыт, тот же секрет открывается снова',
+            thr.st === 429 && thr.h.connection === 'close' && SV._test.kar().open && r.st === 200 && r.j.port === KP);
+        r = await ask('POST', '/kar/start', { secret: KSEC2 });
+        t('караоке по Wi-Fi (ревью №2): новый код — счёт неверных с нуля', r.st === 200 && (await lan('GET', '/k/' + KSEC2, undefined, {}, KP)).st === 200);
+        // ревью №11: Host — только IP:порт (DNS rebinding: сайт с чужим именем, указывающим на ТВ)
+        t('караоке по Wi-Fi (ревью №11): Host не IP:порт — 404', (await lan('GET', '/k/' + KSEC2, undefined, { Host: 'evil.example:' + KP }, KP)).st === 404 &&
+            (await lan('GET', '/k/' + KSEC2, undefined, { Host: 'localhost:' + KP }, KP)).st === 404 && (await lan('GET', '/k/' + KSEC2, undefined, { Host: '127.0.0.1:' + KP }, KP)).st === 200);
+        // ревью №6: тело больше 512 байт кусками — 413 и разрыв; тело не дошло за bodyT — 408; молчащий сокет закрыт; не больше conns соединений
+        const raw = (fn) => new Promise(res => { const net = require('net'), c = net.connect(KP, '127.0.0.1'); let data = ''; c.on('data', d => { data += d; }); c.on('close', () => res(data)); c.on('error', () => {}); fn(c); });
+        const big = await raw(c => { c.write('POST /k/' + KSEC2 + '/add HTTP/1.1\r\nHost: 127.0.0.1:' + KP + '\r\nTransfer-Encoding: chunked\r\n\r\n'); for (let i = 0; i < 4; i++) c.write('c8\r\n' + 'x'.repeat(200) + '\r\n'); });
+        karCfg.bodyT = 300;
+        const slow = await raw(c => { c.write('POST /k/' + KSEC2 + '/add HTTP/1.1\r\nHost: 127.0.0.1:' + KP + '\r\nContent-Length: 50\r\n\r\n{"k":'); });
+        karCfg.bodyT = 10000;
+        t('караоке по Wi-Fi (ревью №6): тело больше 512 байт (кусками, без длины) — 413 и соединение закрыто; тело не пришло вовремя — 408 и закрыто',
+            /^HTTP\/1\.1 413/.test(big) && /^HTTP\/1\.1 408/.test(slow));
+        karCfg.sockT = 300; karCfg.conns = 2;
+        r = await ask('POST', '/kar/start', { secret: KSEC });
+        const t0i = Date.now(), idle = await raw(() => {});
+        const held = [], net2 = require('net');
+        for (let i = 0; i < 2; i++) { const c = net2.connect(KP, '127.0.0.1'); c.on('error', () => {}); held.push(c); await new Promise(r3 => c.on('connect', r3)); }
+        await sleep(50);
+        const third = await raw(c => { c.write('GET /k/' + KSEC + ' HTTP/1.1\r\nHost: 127.0.0.1:' + KP + '\r\n\r\n'); });
+        held.forEach(c => c.destroy());
+        t('караоке по Wi-Fi (ревью №6): молчащее соединение закрыто по sockT; сверх conns соединений — отказ', Date.now() - t0i < 3000 && idle === '' && third === '');
+        karCfg.sockT = 15000; karCfg.conns = 32;
+        await ask('POST', '/kar/stop', { secret: KSEC });
+        t('караоке по Wi-Fi (ревью №6): по умолчанию — 32 соединения, 15 с тишины, тело за 10 с', SV._test.KARS.conns === 32 && SV._test.KARS.sockT === 15000 && SV._test.KARS.bodyT === 10000);
+        // ревью №8: тот же секрет, пока сервер ещё открывается, — не закрывать и не открывать заново, а дождаться
+        const [pa, pb] = await Promise.all([ask('POST', '/kar/start', { secret: KSEC2 }), ask('POST', '/kar/start', { secret: KSEC2 })]);
+        t('караоке по Wi-Fi (ревью №8): два /kar/start одним секретом сразу — один сервер (тот же порт и номер)', pa.st === 200 && pb.st === 200 && pa.j.port === pb.j.port && pa.j.gen === pb.j.gen && pa.j.port === KP);
+        // ревью №10: страницы гостя в пакете нет — /kar/start 503 (ТВ покажет QR через интернет)
+        await ask('POST', '/kar/stop', { secret: KSEC2 });
+        SV._test.karPage(path.join(dir3, 'no-such-kar.html'));
+        r = await ask('POST', '/kar/start', { secret: KSEC2 });
+        SV._test.karPage('');
+        t('караоке по Wi-Fi (ревью №10): нет страницы гостя — /kar/start 503, сервер не открыт', r.st === 503 && r.j.error === 'page' && !SV._test.kar().open);
+        await ask('POST', '/kar/start', { secret: KSEC2 });
+        // /kar/stop — только своим секретом
+        const s1 = await ask('POST', '/kar/stop', { secret: KSEC });
+        const s2 = await ask('POST', '/kar/stop', { secret: KSEC2 });
+        t('караоке по Wi-Fi: /kar/stop чужим секретом не закрывает; своим — закрыт, порт свободен', s1.j.closed === false && s2.j.closed === true && !SV._test.kar().open &&
+            (await lan('GET', '/k/' + KSEC2, undefined, {}, KP)).st === 0 && (await ask('GET', '/kar/poll?after=0')).j.open === false);
+        // 15 минут никто не спрашивал — закрывается сам (здесь 300 мс); poll продлевает
+        karCfg.ttl = 300;
+        await ask('POST', '/kar/start', { secret: KSEC2 });
+        await sleep(200); await ask('GET', '/kar/poll?after=0'); await sleep(200);
+        const aliveT = SV._test.kar().open;
+        await sleep(700);
+        t('караоке по Wi-Fi: опрос продлевает жизнь сервера; без опросов — закрывается сам', aliveT && !SV._test.kar().open && (await lan('GET', '/k/' + KSEC2, undefined, {}, KP)).st === 0);
+        karCfg.ttl = 60000;
+        // порт занят — следующий
+        const kb1 = http.createServer(() => {}); await new Promise(r3 => kb1.listen(KP, '127.0.0.1', r3));
+        r = await ask('POST', '/kar/start', { secret: KSEC2 });
+        t('караоке по Wi-Fi: порт занят — следующий', r.st === 200 && r.j.port === KP + 1 && (await lan('GET', '/k/' + KSEC2, undefined, {}, KP + 1)).st === 200);
+        await ask('POST', '/kar/stop', { secret: KSEC2 });
+        kb1.close();
+        // страница (bstg.js): модулю «Караоке» — только /kar/*, ключ не отдаётся
+        const xk = [], PK = pageP({ bs_tv_id: 'tvK' }, xk);
+        PK._svcStart(); await until(() => PK._svc.up && PK._svc.v === 6);
+        let rdy = null; PK.karReady(x => { rdy = x; });
+        let other = null; PK.karSvc('GET', '/pending', undefined, (st, j) => { other = st; });
+        let other2 = null; PK.karSvc('POST', '/secret', { name: 'tg', value: 'x' }, st => { other2 = st; });
+        let n1 = 0; const sneaky = { toString: () => (n1++ ? '/pending' : '/kar/poll?after=0') };
+        let sn = null; PK.karSvc('GET', sneaky, undefined, st => { sn = st; });
+        let sm = null; PK.karSvc({ toString: () => 'GET' }, '/kar/poll?after=0', undefined, st => { sm = st; });
+        await sleep(100);
+        t('страница (ревью №1): karSvc — адрес или метод не строка (объект с меняющимся toString) — отказ, запроса нет', sn === 0 && sm === 0 && n1 === 0 && !xk.some(x => /\/pending/.test(x.url)));
+        let ks = null; PK.karSvc('POST', '/kar/start', { secret: KSEC2 }, (st, j) => { ks = { st, j }; });
+        await until(() => ks !== null);
+        let kp = null; PK.karSvc('GET', '/kar/poll?after=0&gen=' + (ks.j && ks.j.gen), undefined, (st, j) => { kp = { st, j }; });
+        await until(() => kp !== null);
+        t('страница: BSTelegram.karReady — служба v6 есть; karSvc — /kar/start и /kar/poll с ключом, прочие адреса — нет (0, запроса нет)',
+            rdy === true && other === 0 && other2 === 0 && ks.st === 200 && ks.j.port === KP && kp.st === 200 && kp.j.open === true &&
+            !xk.some(x => /\/pending|\/secret/.test(x.url)) && !('key' in PK) && typeof PK.karSvc === 'function');
+        const POld = pageP({ bs_tv_id: 'tvK2' }, []);
+        POld._svc.up = true; POld._svc.v = 5;
+        let rdyOld = null; POld.karReady(x => { rdyOld = x; });
+        t('страница: служба старая (v5) — karReady false (караоке через интернет)', rdyOld === false);
+        await ask('POST', '/kar/stop', { secret: KSEC2 });
+        PK._pairStop(); POld._pairStop();
     }
     rsrv.close();
     try { fs.rmSync(dir3, { recursive: true, force: true }); } catch (e) {}
@@ -7734,6 +7885,131 @@ async function serviceTests() {
                                 arr === false && qa === 'aaaaaaaaaaa' && many.filter(Boolean).length === 10 && JSON.parse(z.store.bs_kar_q).length === 10);
                             const r1 = V.kar.room(), r2 = V.kar.room();
                             t('караоке гости: комната — lampa-kar- и 24 знака, одна и та же 12 часов', /^lampa-kar-[a-z2-9]{24}$/.test(r1) && r1 === r2);
+                            {   // владелец 2026-12-11 «Wi-Fi + запасной»: сначала по домашней Wi-Fi через службу, ntfy — только если показали QR через интернет
+                                const calls = [], qrs = [], modals = [], noties = [], L0 = z.ctx.Lampa;
+                                let pollResp = null, startResp = { ok: true, port: 8902, ip: '192.168.1.5', gen: 'g1' };
+                                let hold = null, startSt = 200;
+                                z.ctx.BSTelegram = { karSvc: (m, p, b, cb) => { cb = cb || (() => {}); calls.push({ m, p, b }); if (p === '/kar/start') { if (hold) return hold.push(() => cb(200, startResp)); return cb(startResp ? startSt : 0, startResp); } if (p === '/kar/stop') return cb(200, { ok: true }); if (/^\/kar\/poll/.test(p)) return cb(200, pollResp); cb(0, null); } };
+                                z.ctx.Lampa = Object.assign({}, L0, { Modal: { open: o => modals.push(o), close() {} }, Utils: Object.assign({}, L0.Utils, { qrcode: u => qrs.push(u) }), Noty: { show: x => noties.push(x) } });
+                                delete z.store.bs_kar_room; delete z.store.bs_kar_lan; KS.g = null; KS.lan = null; KS.gs = null; KS.lanSince = null; z.store.bs_kar_q = '[]';
+                                KS.d = { t: Date.now(), d: D }; KS.screen = { paintQueue() {} };
+                                V.kar.guestShow();
+                                const rec = V.kar.roomRec(), m0 = modals[0], lanQ = qrs[qrs.length - 1];
+                                const txt = (o => { const all = []; const walk = e => { if (e._t) all.push(e._t); if (e.textContent && !e.children.length) all.push(e.textContent); (e.children || []).forEach(walk); }; walk(o); return all.join(' '); });
+                                t('караоке гости по Wi-Fi: служба есть — QR http://<ip ТВ>:<порт>/k/<секрет>, текст «в той же Wi-Fi», ntfy не слушаем',
+                                    !!rec && /^[a-z2-9]{24}$/.test(rec.s) && rec.s !== rec.t.slice(10) && lanQ === 'http://192.168.1.5:8902/k/' + rec.s && rec.lan === true && !rec.net && KS.g === null &&
+                                    calls[0].p === '/kar/start' && calls[0].b.secret === rec.s && /Телефон должен быть в той же Wi-Fi сети, что и телевизор/.test(txt(m0.html[0] || m0.html)) &&
+                                    m0.buttons[0].name === 'Не открывается? Другой способ' && m0.buttons[1].name === 'Новый код');
+                                pollResp = { ok: true, open: true, gen: 'g1', seq: 3, items: [{ s: 1, m: { id: 'bbbbbbbbbbb', n: '<i>Петя</i>' } }, { s: 2, m: { id: 'zzzzzzzzzzz', n: 'x' } }, { s: 3, m: { id: ['aaaaaaaaaaa'] } }] };
+                                V.kar.lanPoll(KS.lan);
+                                const q1 = JSON.parse(z.store.bs_kar_q).join(), since1 = JSON.parse(z.store.bs_kar_lan || 'null');
+                                pollResp = { ok: true, open: true, gen: 'g1', seq: 3, items: [] };
+                                V.kar.lanPoll(KS.lan);
+                                const lastPoll = calls.filter(c => /^\/kar\/poll/.test(c.p)).pop().p;
+                                t('караоке гости по Wi-Fi: песни со службы — через ту же проверку (karGuestMsg): из каталога, без чужих id; прочитанное запомнено (после перезапуска не повторится)',
+                                    q1 === 'bbbbbbbbbbb' && since1 && since1.g === 'g1' && since1.s === 3 && lastPoll === '/kar/poll?after=3&gen=g1' && JSON.parse(z.store.bs_kar_who).bbbbbbbbbbb === 'iПетя/i');
+                                // служба перезапустилась (сервер закрыт) — открыть снова тем же секретом; номер открытия новый — читать с начала
+                                const nStart = calls.filter(c => c.p === '/kar/start').length;
+                                pollResp = { ok: true, open: false, items: [] }; startResp = { ok: true, port: 8903, ip: '192.168.1.5', gen: 'g2' };
+                                V.kar.lanPoll(KS.lan);
+                                pollResp = { ok: true, open: true, gen: 'g2', seq: 1, items: [{ s: 1, m: { id: 'aaaaaaaaaaa', n: '' } }] };
+                                V.kar.lanPoll(KS.lan);
+                                t('караоке гости по Wi-Fi: служба перезапустилась — сервер открыт снова тем же секретом, песни нового открытия приняты',
+                                    calls.filter(c => c.p === '/kar/start').length === nStart + 1 && calls.filter(c => c.p === '/kar/start').pop().b.secret === rec.s && KS.lan.port === 8903 &&
+                                    JSON.parse(z.store.bs_kar_q).join() === 'bbbbbbbbbbb,aaaaaaaaaaa' && JSON.parse(z.store.bs_kar_lan).g === 'g2' && qrs[qrs.length - 1] === 'http://192.168.1.5:8903/k/' + rec.s);
+                                {   // ревью №3: ТВ не взял песню (10 в минуту, очередь полна) — не отмечать прочитанной, взять при следующем опросе
+                                    KS.d = { t: Date.now(), d: V.kar.prep({ s: [['aaaaaaaaaaa', 'Раз', 'А', 100], ['bbbbbbbbbbb', 'Два', 'Б', 100], ['ccccccccccc', 'Три', 'В', 100]], c: {} }) };
+                                    const gs = V.kar.gs ? V.kar.gs() : KS.gs; const rate0 = gs.rate; gs.rate = Array.from({ length: 10 }, () => Date.now());
+                                    pollResp = { ok: true, open: true, gen: 'g2', seq: 2, items: [{ s: 2, m: { id: 'ccccccccccc', n: '' } }] };
+                                    V.kar.lanPoll(KS.lan);
+                                    const held = KS.lanSince.s, qh = JSON.parse(z.store.bs_kar_q).join();
+                                    gs.rate = [];
+                                    V.kar.lanPoll(KS.lan);
+                                    t('караоке гости по Wi-Fi (ревью №3): ТВ упёрся в 10 песен в минуту — песня не потеряна: номер не сдвинут, следующий опрос её берёт',
+                                        held === 1 && qh === 'bbbbbbbbbbb,aaaaaaaaaaa' && KS.lanSince.s === 2 && JSON.parse(z.store.bs_kar_q).join() === 'bbbbbbbbbbb,aaaaaaaaaaa,ccccccccccc');
+                                    gs.rate = rate0;
+                                    // ревью №9: номер прочитанного — в памяти главнее localStorage (полный localStorage не повторяет спетое каждые 2 с)
+                                    z.store.bs_kar_lan = JSON.stringify({ g: 'g2', s: 0 });
+                                    pollResp = { ok: true, open: true, gen: 'g2', seq: 2, items: [] };
+                                    V.kar.lanPoll(KS.lan);
+                                    t('караоке гости по Wi-Fi (ревью №9): номер прочитанного берётся из памяти, не из localStorage', calls.filter(c => /^\/kar\/poll/.test(c.p)).pop().p === '/kar/poll?after=2&gen=g2');
+                                    z.store.bs_kar_q = JSON.stringify(['bbbbbbbbbbb', 'aaaaaaaaaaa']);
+                                }
+                                {   // ревью №5: служба перезапускается — /kar/start временно не отвечает: не бросать, повторять с паузой
+                                    const L = KS.lan, n0 = calls.filter(c => c.p === '/kar/start').length;
+                                    pollResp = { ok: true, open: false, items: [] }; startSt = 503;
+                                    V.kar.lanPoll(L);
+                                    const aliveAfter1 = KS.lan === L && L.fails === 1 && L.retryAt > Date.now();
+                                    L.retryAt = 0; z.calls.intervals.slice().forEach(f => f());
+                                    const aliveAfter2 = KS.lan === L && L.fails === 2;
+                                    startSt = 200; startResp = { ok: true, port: 8903, ip: '192.168.1.5', gen: 'g2' }; L.retryAt = 0;
+                                    pollResp = { ok: true, open: true, gen: 'g2', seq: 2, items: [] };
+                                    z.calls.intervals.slice().forEach(f => f());
+                                    t('караоке гости по Wi-Fi (ревью №5): /kar/start не удался после перезапуска службы — опрос жив, повтор с паузой, потом открылся',
+                                        aliveAfter1 && aliveAfter2 && KS.lan === L && L.port === 8903 && L.fails === 0 && calls.filter(c => c.p === '/kar/start').length === n0 + 3);
+                                    startSt = 400; pollResp = { ok: true, open: false, items: [] };
+                                    V.kar.lanPoll(L);
+                                    const dead400 = KS.lan === null;
+                                    startSt = 200; pollResp = { ok: true, open: true, gen: 'g2', seq: 2, items: [] };
+                                    V.kar.lanOn();
+                                    t('караоке гости по Wi-Fi (ревью №5): 400 — не повторять', dead400 && !!KS.lan && KS.lan.port === 8903);
+                                }
+                                // «Не открывается? Другой способ»: интернет (sunic.stream) → GitHub Pages → снова Wi-Fi
+                                m0.buttons[0].onSelect();
+                                const net1 = qrs[qrs.length - 1], gOn = !!KS.g, netRec = V.kar.roomRec().net;
+                                m0.buttons[0].onSelect();
+                                const net2 = qrs[qrs.length - 1];
+                                m0.buttons[0].onSelect();
+                                const back = qrs[qrs.length - 1];
+                                t('караоке гости: «Другой способ» — QR через интернет (sunic.stream, потом GitHub Pages), только тогда слушаем ntfy; потом снова Wi-Fi',
+                                    net1 === 'https://sunic.stream/kar/#' + rec.t && gOn && netRec === true && net2 === 'https://sunic007.github.io/lampa-samsung/kar.html#' + rec.t && back === 'http://192.168.1.5:8903/k/' + rec.s);
+                                // «Новый код» по Wi-Fi: новый секрет у службы, старая тема ntfy больше не слушается
+                                startResp = { ok: true, port: 8902, ip: '192.168.1.5', gen: 'g3' };
+                                m0.buttons[1].onSelect();
+                                const rec2 = V.kar.roomRec();
+                                t('караоке гости: «Новый код» — новая комната и новый секрет Wi-Fi у службы; ntfy выключен (новую тему в интернет не показывали)',
+                                    rec2.t !== rec.t && rec2.s !== rec.s && calls.filter(c => c.p === '/kar/start').pop().b.secret === rec2.s && KS.g === null && !rec2.net &&
+                                    qrs[qrs.length - 1] === 'http://192.168.1.5:8902/k/' + rec2.s);
+                                // экран открыли снова: Wi-Fi-комната — только опрос службы, ntfy нет
+                                V.kar.lanOff(); KS.g = null; calls.length = 0;
+                                V.kar.resume();
+                                t('караоке гости: экран открыли снова — комната по Wi-Fi: опрос службы, в ntfy ни слова', !!KS.lan && KS.lan.secret === rec2.s && KS.g === null && calls[0].p === '/kar/start');
+                                // экран закрыли и песня не играет — опрос остановлен, сервер у службы закрыт; секрет в комнате остался
+                                KS.screen = null; KS.playing = null; calls.length = 0;
+                                const tm = z.calls.intervals.slice(); tm.forEach(f => f());
+                                t('караоке гости по Wi-Fi (ревью №7): «Караоке» закрыт и песня не играет — опрос остановлен, службе /kar/stop, секрет комнаты тот же',
+                                    KS.lan === null && calls.some(c => c.p === '/kar/stop' && c.b.secret === rec2.s) && V.kar.roomRec().s === rec2.s && V.kar.roomRec().lan === true);
+                                {   // ревью №4: «Новый код», пока первый /kar/start ещё ждёт ответа — окно не уходит в интернет, старый сервер закрывается
+                                    KS.screen = { paintQueue() {} }; modals.length = 0; delete z.store.bs_kar_room; KS.g = null; calls.length = 0;
+                                    hold = [];
+                                    V.kar.guestShow();
+                                    const m4 = modals[0], s1 = V.kar.roomRec().s;
+                                    m4.buttons[1].onSelect();
+                                    const s2 = V.kar.roomRec().s, pend = hold; hold = null;
+                                    pend[1](); pend[0]();                               // ответы в обратном порядке: сначала новый, потом старый
+                                    t('караоке гости (ревью №4): «Новый код» во время ожидания — окно остаётся на Wi-Fi с новым кодом, ntfy не включён, сервер старого кода закрыт',
+                                        s1 !== s2 && KS.g === null && !V.kar.roomRec().net && qrs[qrs.length - 1] === 'http://192.168.1.5:' + KS.lan.port + '/k/' + s2 && KS.lan.secret === s2 &&
+                                        calls.some(c => c.p === '/kar/stop' && c.b.secret === s1) && !calls.some(c => c.p === '/kar/stop' && c.b.secret === s2));
+                                    V.kar.lanOff(true);
+                                }
+                                // службы нет (или старая): сразу интернет, как раньше
+                                startResp = null; modals.length = 0; delete z.store.bs_kar_room; KS.screen = { paintQueue() {} };
+                                V.kar.guestShow();
+                                const r3 = V.kar.roomRec();
+                                t('караоке гости: служба не ответила (нет, старая) — сразу QR через интернет и ntfy',
+                                    qrs[qrs.length - 1] === 'https://sunic.stream/kar/#' + r3.t && r3.net === true && !!KS.g && !KS.lan);
+                                V.kar.guestOff(); KS.g = null;
+                                delete z.ctx.BSTelegram; modals.length = 0; delete z.store.bs_kar_room;
+                                V.kar.guestShow();
+                                t('караоке гости: модуля бота нет — QR через интернет', qrs[qrs.length - 1] === 'https://sunic.stream/kar/#' + V.kar.roomRec().t && !!KS.g);
+                                // комната прежней версии (без секрета Wi-Fi) — её QR вёл в интернет: после обновления ntfy слушаем, как раньше
+                                V.kar.guestOff(); KS.g = null;
+                                z.store.bs_kar_room = JSON.stringify({ t: 'lampa-kar-' + 'a'.repeat(24), at: Date.now() });
+                                V.kar.resume();
+                                t('караоке гости: комната прежней версии — ntfy слушаем, как раньше', !!KS.g && KS.g.topic === 'lampa-kar-' + 'a'.repeat(24) && V.kar.roomRec().net === true);
+                                V.kar.guestOff(); KS.g = null; KS.screen = null;
+                                z.ctx.Lampa = L0; delete z.store.bs_kar_room; delete z.store.bs_kar_lan; KS.lanSince = null; KS.lan = null;
+                            }
                             KS.d = null; z.store.bs_kar_q = '[]';
                         }
                         t('караоке: адреса каталога — те же, что у ny.json',
