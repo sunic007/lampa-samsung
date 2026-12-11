@@ -71,11 +71,17 @@
             for (i = 0; i < d.c[k].length; i++) { c = d.c[k][i]; if (typeof c === 'number' && s[c]) list.push(c); }
             out.c[k] = list;
         }
-        for (a in arts) if (has.call(arts, a)) { k = karLetter(a); out.arts.push({ a: a, n: arts[a], l: k, o: (/[А-Я]/.test(k) ? '1' : /[A-Z]/.test(k) ? '2' : '3') + k + karLow(a) }); }
+        // язык песни — по разделу каталога (Наши, Зарубежные, Узбекские, Детские); песня без них — только во «Всех»
+        out.lg = [];
+        for (k = 0; k < KAR_LANGS.length; k++) for (i = 0; out.c[KAR_LANGS[k]] && i < out.c[KAR_LANGS[k]].length; i++) if (!out.lg[out.c[KAR_LANGS[k]][i]]) out.lg[out.c[KAR_LANGS[k]][i]] = KAR_LANGS[k];
+        for (a in arts) if (has.call(arts, a)) { k = karLetter(a); out.arts.push({ a: a, n: arts[a], g: karLangs(arts[a], out.lg), l: k, o: (/[А-Я]/.test(k) ? '1' : /[A-Z]/.test(k) ? '2' : '3') + k + karLow(a) }); }
         // по алфавиту: сначала А–Я, потом A–Z, потом цифры и знаки — буква в строке букв одна (Ё = Е)
         out.arts.sort(function (p, q) { return p.o < q.o ? -1 : p.o > q.o ? 1 : 0; });
         return out;
     }
+    var KAR_LANGS = ['ru', 'world', 'uz', 'kids'];
+    var KAR_FLT = [{ id: 'all', name: 'Все' }, { id: 'ru', name: 'Наши' }, { id: 'world', name: 'Зарубежные' }, { id: 'uz', name: 'Узбекские' }, { id: 'kids', name: 'Детские' }];
+    function karLangs(n, lg) { var g = {}, i; for (i = 0; i < n.length; i++) if (lg[n[i]]) g[lg[n[i]]] = (g[lg[n[i]]] || 0) + 1; return g; }
     function karLetter(a) { var ch = String(a || '').charAt(0).toUpperCase(); return /[А-ЯЁ]/.test(ch) ? (ch === 'Ё' ? 'Е' : ch) : /[A-Z]/.test(ch) ? ch : '#'; }
     /** Подписи меню Lampa.Select идут в разметку как HTML (шаблон {title}) — экранируем. */
     function karEsc(t) { return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -174,6 +180,9 @@
         var top, searchEl, noteEl, cats = [], catEls = [], headT, headH, abcBox, rowsBox, rows = [], qBox, qCnt, qList, btnSing, btnClear, hint;
         var cat = (K.cat !== 'find' && K.cat) || (new Date().getMonth() === 11 || new Date().getMonth() === 0 ? 'ny' : 'pop');
         var abcIn = null, list = [], off = 0, at = 0, area = 'cats', catAt = 0, abcAt = 0, letters = [], artist = '', query = '', btnAt = 0, artBack = null;
+        /* Выбор языка (владелец 2026-12-11: «хочу узбекские песни искать или русские»): «Все · Наши · Зарубежные · Узбекские ·
+         * Детские» — строкой над буквами в «Исполнителях А–Я» и над найденным в поиске. */
+        var flt = K.flt || 'all', fltAt = 0, fltBox = null, fltEls = [], fltT = 0;
         this.create = function () { try { build(); } catch (e) { log('караоке:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function build() {
@@ -193,6 +202,8 @@
             });
             var head = div('bs-kar__head', mid);
             headT = div('bs-kar__ht', head); headH = div('bs-kar__hh', head);
+            fltBox = div('bs-kar__flt hide', mid);
+            KAR_FLT.forEach(function (f) { fltEls.push(div('bs-kar__f', fltBox, f.name)); });
             abcBox = div('bs-kar__abc hide', mid);
             rowsBox = div('bs-kar__rows', mid);
             for (var i = 0; i < KAR_N; i++) {
@@ -229,7 +240,7 @@
             cat = K.cat = id; artist = ''; query = id === 'find' ? query : '';
             if (!d) return;
             if (id === 'fav' || id === 'rec') list = idsToList(karIds(id === 'fav' ? KAR_FAV : KAR_REC));
-            else if (id === 'art') list = d.arts;
+            else if (id === 'art') list = flt === 'all' ? d.arts : artsOf(flt);
             else if (id === 'find') list = find(query);
             else list = d.c[id] || [];
             if (!keepPos) { off = 0; at = 0; }
@@ -238,13 +249,30 @@
             if (!list.length && area === 'rows') area = 'cats';
             letters = [];
             if (id === 'art') { for (var i = 0; i < list.length; i++) if (!i || list[i].l !== list[i - 1].l) letters.push({ l: list[i].l, i: i }); }
-            paintHead(); paintAbc(); paintRows(); paint();
+            paintHead(); paintFlt(); paintAbc(); paintRows(); paint();
         }
+        function artsOf(g) { var o = [], i; for (i = 0; i < d.arts.length; i++) if (d.arts[i].g[g]) o.push(d.arts[i]); return o; }
+        function artN(v) { return flt === 'all' ? v.n.length : v.g[flt] || 0; }
+        function fltOn() { return (cat === 'art' && !artist) || cat === 'find'; }
+        function paintFlt() {
+            var on = fltOn(), i;
+            flipCls(fltBox, 'hide', !on);
+            if (!on) return;
+            for (i = 0; i < KAR_FLT.length; i++) { flipCls(fltEls[i], 'bs-kar__f--on', KAR_FLT[i].id === flt); if (KAR_FLT[i].id === flt && area !== 'flt') fltAt = i; }
+        }
+        /** Язык выбран (фокус постоял 0,18 с или ОК): список заново, фокус остаётся на строке языков. */
+        function fltSet(id) {
+            clearTimeout(fltT); fltT = 0;
+            if (id === flt) return;
+            flt = K.flt = id;
+            setCat(cat);
+        }
+        function fltSoon() { clearTimeout(fltT); var id = KAR_FLT[fltAt].id; fltT = setTimeout(function () { fltT = 0; if (!dead) fltSet(id); }, 180); }
         function idsToList(ids) { var o = []; for (var i = 0; i < ids.length; i++) if (d.by.hasOwnProperty(ids[i])) o.push(d.by[ids[i]]); return o; }
         function find(q) {
             var w = karLow(q).split(/\s+/), o = [], i, x, t, j, ok;
             for (i = 0; i < d.s.length && o.length < 300; i++) {
-                x = d.s[i]; if (!x) continue;
+                x = d.s[i]; if (!x || (flt !== 'all' && d.lg[i] !== flt)) continue;
                 t = karLow(x.s + ' ' + x.a); ok = true;
                 for (j = 0; j < w.length && ok; j++) if (w[j] && t.indexOf(w[j]) < 0) ok = false;
                 if (ok) o.push(i);
@@ -280,51 +308,79 @@
             if (x) v = 'translate3d(-' + Math.round(x * fs) + 'px,0,0)';   // em буквы ≠ em строки: сдвиг в пикселях
             abcIn.style.webkitTransform = v; abcIn.style.transform = v;
         }
-        function vis() { return cat === 'art' && !artist && letters.length > 1 ? KAR_N - 1 : KAR_N; }
+        function vis() { return KAR_N - (cat === 'art' && !artist && letters.length > 1 ? 1 : 0) - (fltOn() ? 1 : 0); }
+        /** Строки: у каждой — ключ того, что в ней написано; совпал — строку не трогаем (после сдвига списка на одну песню
+         *  меняется одна строка, а не восемь: замер 2.4.48 при CPU ×6 — 20–30 мс пересчёта на шаг). */
         function paintRows() {
-            var q = karIds(KAR_Q), i, r, v, x, n = vis();
+            var q = karIds(KAR_Q), i, r, v, x, n = vis(), key;
             for (i = 0; i < KAR_N; i++) {
                 r = rows[i]; v = i < n ? list[off + i] : undefined;
-                if (v === undefined) { flipCls(r, 'hide', true); continue; }
+                if (v === undefined) { flipCls(r, 'hide', true); r.bsKey = ''; continue; }
                 flipCls(r, 'hide', false);
                 if (cat === 'art' && !artist) {
-                    if (!v || !v.n) { flipCls(r, 'hide', true); continue; }
+                    if (!v || !v.n) { flipCls(r, 'hide', true); r.bsKey = ''; continue; }
+                    key = 'a' + v.a + '|' + artN(v);
+                    if (r.bsKey === key) continue;
+                    r.bsKey = key;
                     flipCls(r, 'bs-kar__row--art', true);
-                    r.bsN.textContent = v.l; r.bsS.textContent = v.a; r.bsA.textContent = karSongs(v.n.length); r.bsD.textContent = ''; r.bsQ.textContent = '›';
+                    r.bsN.textContent = v.l; r.bsS.textContent = v.a; r.bsA.textContent = karSongs(artN(v)); r.bsD.textContent = ''; r.bsQ.textContent = '›';
                     flipCls(r.bsQ, 'bs-kar__qm--in', false);
                     continue;
                 }
-                flipCls(r, 'bs-kar__row--art', false);
                 x = typeof v === 'number' ? d.s[v] : null;
-                if (!x) { flipCls(r, 'hide', true); continue; }
+                if (!x) { flipCls(r, 'hide', true); r.bsKey = ''; continue; }
+                var inq = q.indexOf(x.id) >= 0;
+                key = 's' + v + '|' + (off + i) + '|' + inq;
+                if (r.bsKey === key) continue;
+                r.bsKey = key;
+                flipCls(r, 'bs-kar__row--art', false);
                 r.bsN.textContent = String(off + i + 1);
                 var src = 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg';
                 if (r.bsImg.getAttribute('src') !== src) r.bsImg.setAttribute('src', src);
                 r.bsS.textContent = x.s; r.bsA.textContent = x.a || ' '; r.bsD.textContent = karDur(x.d);
-                var inq = q.indexOf(x.id) >= 0;
                 r.bsQ.textContent = inq ? '✓' : '+';
                 flipCls(r.bsQ, 'bs-kar__qm--in', inq);
             }
         }
+        /* Очередь: строки-заготовки (подпись, «сейчас поёт», 4 песни, «и ещё», пусто) — меняются только текст и картинка.
+         * Раньше панель собиралась заново (innerHTML + новые картинки) на каждый ОК: ~50 мс отрисовки при CPU ×6. */
+        var qs = null;
+        function qMake() {
+            var o = { l1: div('bs-kar__ql-l hide', qList, 'Сейчас поёт'), now: qSlot(true), l2: div('bs-kar__ql-l hide', qList), it: [] };
+            for (var i = 0; i < 4; i++) o.it.push(qSlot(false));
+            o.more = div('bs-kar__ql-more hide', qList); o.empty = div('bs-kar__ql-e hide', qList, 'ОК на песне — и она здесь. Потом «▶ Петь».');
+            return o;
+            function qSlot(cur) {
+                var it = div('bs-kar__qi hide' + (cur ? ' bs-kar__qi--now' : ''), qList);
+                it.bsImg = document.createElement('img'); it.bsImg.className = 'bs-kar__qimg'; it.bsImg.setAttribute('alt', ''); it.appendChild(it.bsImg);
+                var t = div('bs-kar__qt', it); it.bsS = div('bs-kar__qs', t); it.bsA = div('bs-kar__qa', t);
+                return it;
+            }
+        }
+        function qSet(it, x) {
+            flipCls(it, 'hide', !x);
+            if (!x) return;
+            var src = 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg';
+            if (it.bsImg.getAttribute('src') !== src) it.bsImg.setAttribute('src', src);
+            if (it.bsS.textContent !== x.s) it.bsS.textContent = x.s;
+            if (it.bsA.textContent !== (x.a || ' ')) it.bsA.textContent = x.a || ' ';
+        }
+        function qTxt(el, on, t) { flipCls(el, 'hide', !on); if (on && el.textContent !== t) el.textContent = t; }
         this.paintQueue = function () {
             if (dead) return;
-            var q = karIds(KAR_Q), i, x, it, now = K.now && d && d.by.hasOwnProperty(K.now) ? d.s[d.by[K.now]] : null;
-            qList.innerHTML = '';
+            var q = karIds(KAR_Q), i, x, now = K.now && d && d.by.hasOwnProperty(K.now) ? d.s[d.by[K.now]] : null, max = now ? 3 : 4;
+            if (!qs) qs = qMake();
             qCnt.textContent = String(q.length);
             flipCls(qCnt, 'hide', !q.length);
-            if (now) { div('bs-kar__ql-l', qList, 'Сейчас поёт'); qItem(now, true); }
-            if (!d) return;
-            if (q.length) div('bs-kar__ql-l', qList, now ? 'Дальше' : 'Споём');
-            for (i = 0; i < q.length && i < (now ? 3 : 4); i++) { x = d.by.hasOwnProperty(q[i]) ? d.s[d.by[q[i]]] : null; if (x) qItem(x, false); }
-            if (q.length > (now ? 3 : 4)) div('bs-kar__ql-more', qList, 'и ещё ' + karSongs(q.length - (now ? 3 : 4)));
-            if (!q.length && !now) div('bs-kar__ql-e', qList, 'ОК на песне — и она здесь. Потом «▶ Петь».');
-            paintRows();
-            function qItem(s, cur) {
-                it = div('bs-kar__qi' + (cur ? ' bs-kar__qi--now' : ''), qList);
-                var im = document.createElement('img'); im.className = 'bs-kar__qimg'; im.setAttribute('alt', ''); im.src = 'https://i.ytimg.com/vi/' + s.id + '/mqdefault.jpg'; it.appendChild(im);
-                var t = div('bs-kar__qt', it); div('bs-kar__qs', t, s.s); div('bs-kar__qa', t, s.a || ' ');
-            }
+            flipCls(qs.l1, 'hide', !now); qSet(qs.now, now);
+            qTxt(qs.l2, !!d && q.length > 0, now ? 'Дальше' : 'Споём');
+            for (i = 0; i < 4; i++) { x = d && i < max && i < q.length && d.by.hasOwnProperty(q[i]) ? d.s[d.by[q[i]]] : null; qSet(qs.it[i], x); }
+            qTxt(qs.more, !!d && q.length > max, 'и ещё ' + karSongs(q.length - max));
+            flipCls(qs.empty, 'hide', !d || q.length > 0 || !!now);
+            marks(q);
         };
+        /** Только отметки «+ / ✓» у видимых песен (ОК «в очередь» не меняет сам список). */
+        function marks() { if (d && rows.length) paintRows(); }   // ключ строки включает «в очереди» — изменится только отметка
         function flipCls(el, c, on) { if (!el) return; var has = (' ' + el.className + ' ').indexOf(' ' + c + ' ') >= 0; if (has === !!on) return; el.className = on ? el.className + ' ' + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
         /* фокус: свой (без Navigator) — одна строка с классом focus */
         var fEl = null;
@@ -332,6 +388,7 @@
             if (area === 'search') return searchEl;
             if (area === 'cats') return catEls[catAt];
             if (area === 'abc') return abcIn ? abcIn.children[abcAt] : null;
+            if (area === 'flt') return fltEls[fltAt];
             if (area === 'btns') return btnAt ? btnClear : btnSing;
             return rows[at - off];
         }
@@ -340,32 +397,44 @@
             if (fEl && fEl !== el) flipCls(fEl, 'focus', false);
             fEl = el;
             if (el) flipCls(el, 'focus', true);
-            for (var i = 0; i < catEls.length; i++) flipCls(catEls[i], 'bs-kar__cat--on', cats[i].id === cat || (cat === 'find' && false));
+            for (var i = 0; i < catEls.length; i++) flipCls(catEls[i], 'bs-kar__cat--on', cats[i].id === cat);
         }
         function rowsAt(n) {                                   // фокус на песню n: список едет так, чтобы она была видна
             if (n < 0 || n >= list.length) return;
             at = n;
-            if (at < off) off = at; else if (at >= off + vis()) off = at - vis() + 1;
+            var o = off, k = vis();
+            if (at < off) off = at; else if (at >= off + k) off = at - k + 1;
+            if (off === o + 1) { rowsBox.insertBefore(rows[0], rows[k - 1].nextSibling); rows.splice(k - 1, 0, rows.shift()); }   // верхняя строка уходит вниз
+            else if (off === o - 1) { rowsBox.insertBefore(rows[k - 1], rows[0]); rows.unshift(rows.splice(k - 1, 1)[0]); }       // нижняя — наверх
             paintRows();
         }
         function move(dir) {
             if (area === 'search') {
-                if (dir === 'down') area = list.length && cat !== 'art' ? 'rows' : 'cats';
+                if (dir === 'down') area = fltOn() ? 'flt' : list.length && cat !== 'art' ? 'rows' : 'cats';
                 else if (dir === 'right') area = 'btns';
             } else if (area === 'cats') {
-                if (dir === 'up') { if (catAt) { catAt--; setCat(cats[catAt].id); } else area = 'search'; }
-                else if (dir === 'down') { if (catAt < cats.length - 1) { catAt++; setCat(cats[catAt].id); } }
-                else if (dir === 'right') area = list.length ? (letters.length > 1 && cat === 'art' ? 'abc' : 'rows') : 'btns';
+                if (dir === 'up') { if (catAt) { catAt--; catSoon(); } else { catNow(); area = 'search'; } }
+                else if (dir === 'down') { if (catAt < cats.length - 1) { catAt++; catSoon(); } }
+                else if (dir === 'right') { catNow(); area = list.length ? (letters.length > 1 && cat === 'art' ? 'abc' : 'rows') : 'btns'; }
                 if (area === 'rows') rowsAt(at);
                 if (area === 'abc') { abcAt = 0; abcShift(); }
+            } else if (area === 'flt') {
+                if (dir === 'left') { if (fltAt) { fltAt--; fltSoon(); } else { fltSet(KAR_FLT[fltAt].id); area = 'cats'; } }
+                else if (dir === 'right') { if (fltAt < KAR_FLT.length - 1) { fltAt++; fltSoon(); } }
+                else if (dir === 'up') { fltSet(KAR_FLT[fltAt].id); area = 'search'; }
+                else if (dir === 'down') {
+                    fltSet(KAR_FLT[fltAt].id);
+                    if (cat === 'art' && letters.length > 1) { area = 'abc'; abcAt = 0; abcShift(); }
+                    else if (list.length) { area = 'rows'; rowsAt(at); }
+                }
             } else if (area === 'abc') {
                 if (dir === 'left') { if (abcAt) abcAt--; else area = 'cats'; }
                 else if (dir === 'right') { if (abcAt < letters.length - 1) abcAt++; }
                 else if (dir === 'down') { area = 'rows'; rowsAt(at); }
-                else if (dir === 'up') area = 'search';
+                else if (dir === 'up') area = fltOn() ? 'flt' : 'search';
                 abcShift();
             } else if (area === 'rows') {
-                if (dir === 'up') { if (at > 0) rowsAt(at - 1); else area = cat === 'art' && !artist && letters.length > 1 ? 'abc' : 'search'; }
+                if (dir === 'up') { if (at > 0) rowsAt(at - 1); else area = cat === 'art' && !artist && letters.length > 1 ? 'abc' : fltOn() ? 'flt' : 'search'; }
                 else if (dir === 'down') { if (at < list.length - 1) rowsAt(at + 1); }
                 else if (dir === 'left') area = 'cats';
                 else if (dir === 'right') area = 'btns';
@@ -379,6 +448,12 @@
             }
             paint();
         }
+        /* Листаем разделы — сразу двигается только фокус, а список меняется, когда пульт остановился (0,18 с): на слабом ТВ смена
+         * списка — это 8 строк текста и картинок, а за удержанной кнопкой они не успевали (тестер 2.4.47: 35–110 мс на шаг).
+         * Ушли вправо, ОК, «Назад» — список меняется сразу. */
+        var catT = 0;
+        function catSoon() { clearTimeout(catT); catT = setTimeout(function () { catT = 0; if (!dead) catNow(); }, 180); }
+        function catNow() { clearTimeout(catT); catT = 0; if (cats[catAt] && cats[catAt].id !== cat) setCat(cats[catAt].id); }
         function curSong() { var v = list[at]; return d && typeof v === 'number' && d.s[v] ? d.s[v] : null; }
         function toggleQueue(x) {
             var q = karIds(KAR_Q), i = q.indexOf(x.id);
@@ -396,7 +471,8 @@
         }
         function enter() {
             if (area === 'search') return ask();
-            if (area === 'cats') { area = list.length ? (cat === 'art' && letters.length > 1 ? 'abc' : 'rows') : area; if (area === 'rows') rowsAt(at); return paint(); }
+            if (area === 'flt') { fltSet(KAR_FLT[fltAt].id); return paint(); }
+            if (area === 'cats') { catNow(); area = list.length ? (cat === 'art' && letters.length > 1 ? 'abc' : 'rows') : area; if (area === 'rows') rowsAt(at); return paint(); }
             if (area === 'abc') { var L = letters[abcAt]; if (L) { area = 'rows'; off = Math.min(L.i, Math.max(0, list.length - vis())); rowsAt(L.i); } return paint(); }
             if (area === 'btns') {
                 if (!btnAt) return sing();
@@ -414,7 +490,8 @@
             if (!n) return;
             artBack = { cat: cat, at: at, off: off, area: area };
             artist = a; list = n.n.slice(0); off = 0; at = 0; area = 'rows';
-            paintHead(); paintAbc(); paintRows(); paint();
+            if (flt !== 'all' && n.g[flt]) list = list.filter(function (i) { return d.lg[i] === flt; });   // «Узбекские» — его узбекские песни
+            paintHead(); paintFlt(); paintAbc(); paintRows(); paint();
         }
         function long() {
             var x = area === 'rows' ? curSong() : null;
@@ -448,6 +525,7 @@
                     v = String(v || '').replace(/^\s+|\s+$/g, '').slice(0, 60);
                     if (!v || !d) return;
                     query = v; searchEl.textContent = v;
+                    if (KAR_LANGS.indexOf(cat) >= 0) flt = K.flt = cat;   // искали из «Узбекских» — ищем узбекские (можно сменить)
                     setCat('find');
                     area = list.length ? 'rows' : 'search';
                     if (area === 'rows') rowsAt(0);
@@ -458,12 +536,13 @@
         function back() {
             if (artist) {
                 var b = artBack; artist = '';
-                if (b && b.cat === 'art') { list = d.arts; off = b.off; at = b.at; area = b.area; paintHead(); paintAbc(); paintRows(); paint(); }
+                if (b && b.cat === 'art') { list = flt === 'all' ? d.arts : artsOf(flt); paintFlt(); off = b.off; at = b.at; area = b.area; paintHead(); paintAbc(); paintRows(); paint(); }
                 else if (b) { setCat(b.cat); off = b.off; at = b.at; area = b.area; rowsAt(at); paint(); }   // назад в тот же раздел, на ту же песню
                 else setCat(cat);
                 return;
             }
             if (area !== 'cats') { area = 'cats'; return paint(); }
+            clearTimeout(catT); catT = 0;
             Lampa.Activity.backward();
         }
         this.start = function () {
@@ -477,13 +556,17 @@
                 enter: enter, long: long, back: back
             });
             C.toggle('content');
+            karUnder(true);
         };
-        this.pause = function () {};
+        this.pause = function () { karUnder(false); };
         this.stop = function () {};
-        this.destroy = function () { dead = true; if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
+        this.destroy = function () { dead = true; clearTimeout(catT); clearTimeout(fltT); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
         // для проверок (tests/run.cjs, браузер)
         this.bs = { move: move, enter: enter, long: long, back: back, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist }; } };
     }
+    /** Пока открыт «Караоке», экраны Lampa под ним (главная «Стрима» — сотни элементов) не рисуются: экран непрозрачный, а
+     *  браузер ТВ всё равно перерисовывал и пересчитывал их на каждое нажатие (замер 2.4.48 при CPU ×6: до 110 мс). */
+    function karUnder(on) { try { document.body.classList[on ? 'add' : 'remove']('bs-kar-on'); } catch (e) {} }
     function karCss() {
         if (document.getElementById('bs-kar-css')) return;
         var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', DIM = '#7E89A6', RED = '#FF5A5F';
@@ -508,6 +591,10 @@
             '.bs-kar__ht{display:inline;font-size:1.35em;font-weight:800;margin-right:.4em}' +
             '.bs-kar__hh{display:inline;font-size:1.15em;color:' + FOG + '}' +
             '.bs-kar__abc{overflow:hidden;height:2.2em;margin-bottom:.35em;white-space:nowrap}.bs-kar__abcin{white-space:nowrap;padding:.2em 0 0 .2em}' +
+            '.bs-kar__flt{height:2.2em;margin-bottom:.35em;white-space:nowrap;overflow:hidden;padding:.2em 0 0 .2em;box-sizing:border-box}' +
+            '.bs-kar__f{display:inline-block;height:1.6em;line-height:1.6em;border-radius:.8em;padding:0 .65em;margin-right:.35em;background:#141C35;font-size:1.15em;font-weight:700;color:#C9D1E6}' +
+            '.bs-kar__f--on{background:' + EVE + ';color:#fff;box-shadow:inset 0 -.14em 0 ' + RED + '}' +
+            '.bs-kar__f.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
             '.bs-kar__l{display:inline-block;width:1.55em;height:1.6em;line-height:1.6em;text-align:center;border-radius:.4em;background:#141C35;font-size:1.15em;font-weight:700;color:#C9D1E6;margin-right:.276em}' +
             '.bs-kar__l.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
             '.bs-kar__row{' + flex + ';' + mid + ';height:3.15em;border-radius:.65em;background:#121A31;margin-bottom:.3em;padding:0 .8em 0 .4em}' +
@@ -527,7 +614,7 @@
             '.bs-kar__qh{font-size:1.35em;font-weight:800;' + flex + ';' + mid + '}' +
             '.bs-kar__qn{font-size:.85em;background:' + RED + ';border-radius:.7em;padding:0 .45em;margin-left:.45em;line-height:1.4}' +
             '.bs-kar__ql-l{font-size:1.15em;color:' + DIM + ';text-transform:uppercase;letter-spacing:.05em;margin:.6em 0 .2em}' +
-            '.bs-kar__qi{' + flex + ';' + mid + ';padding:.3em;border-radius:.5em}' +
+            '.bs-kar__qi{' + flex + ';' + mid + ';padding:.3em;border-radius:.5em;height:3.15em;box-sizing:border-box}' +
             '.bs-kar__qi--now{background:#1A2547;box-shadow:inset .16em 0 0 ' + RED + '}' +
             '.bs-kar__qimg{width:4.5em;height:2.55em;object-fit:cover;border-radius:.35em;margin-right:.6em}' +
             '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.15em;font-weight:700;' + ell + '}.bs-kar__qa{font-size:1.15em;color:' + FOG + ';' + ell + '}' +
@@ -538,6 +625,9 @@
             '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
             '.bs-kar__hint{margin-top:.7em;font-size:1.15em;color:' + DIM + ';' + ell + '}' +
             '.bs-kar .hide{display:none}' +
+            'body.bs-kar-on .activity:not(.activity--active),body.bs-kar-on .bs-tn{visibility:hidden}' +
+            // строки и блоки — границы пересчёта (размер задан): смена текста пересчитывает строку, а не всю страницу (замер 2.4.48)
+            '.bs-kar__main,.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}' +
             '.bs-kar-next{position:fixed;right:3.5%;top:5%;z-index:9999;max-width:34%;background:rgba(18,26,49,.94);border-radius:.9em;padding:.8em 1.1em;color:' + SCR + ';box-shadow:0 .6em 2em rgba(0,0,0,.5)}' +
             '.bs-kar-next__l{font-size:1.15em;color:' + FOG + '}.bs-kar-next__t{font-size:1.35em;font-weight:800;' + ell + '}';
         var st = document.createElement('style');

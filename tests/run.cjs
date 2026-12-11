@@ -7687,6 +7687,9 @@ async function serviceTests() {
                         t('караоке: плохой id и чужой номер отброшены; исполнители — А–Я, потом A–Z; «@канал» и пустой — не исполнители; Ё = Е',
                             KP.c.ny.join() === '0,3' && KP.c.world.join() === '2' && KP.arts.map(x => x.a).join() === 'Алсу,Ёлка,The Beatles' && KP.arts[1].l === 'Е' && KP.by.bbbbbbbbbbb === 2);
                         const KP2 = V.kar.prep({ s: [['aaaaaaaaaaa', 'Песня', 'constructor', 100], ['bbbbbbbbbbb', 'Два', 'toString', 100]], c: {} });
+                        const KP3 = V.kar.prep({ s: [['aaaaaaaaaaa', 'Раз', 'Шахзода', 100], ['bbbbbbbbbbb', 'Два', 'Шахзода', 100], ['ccccccccccc', 'Три', 'Алсу', 100]], c: { uz: [0], ru: [1, 2], pop: [0] } });
+                        t('караоке (владелец 2026-12-11: «узбекские песни искать или русские»): язык песни — по разделу; у исполнителя — счёт по языкам',
+                            KP3.lg[0] === 'uz' && KP3.lg[1] === 'ru' && KP3.arts.find(x => x.a === 'Шахзода').g.uz === 1 && KP3.arts.find(x => x.a === 'Шахзода').g.ru === 1 && !KP3.arts.find(x => x.a === 'Алсу').g.uz);
                         t('караоке (ревью 2.4.47): исполнители «constructor», «toString» — обычные имена, без ошибки',
                             KP2.arts.map(x => x.a + ':' + x.n.length).join() === 'constructor:1,toString:1');
                         {   // ревью 2.4.47 №1: переход к следующей песне плейлиста — ядро шлёт destroy, затем start (app.js PlayerPlaylist 'select')
