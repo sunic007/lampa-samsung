@@ -92,11 +92,6 @@ var BSContinue = (function () {
         return r;
     }
 
-    function remove(card) {
-        var list = load(), i = find(list, card);
-        if (i >= 0) { list.splice(i, 1); save(list); }
-    }
-
     /** Подпись: «S2 E5 · осталось 23 мин», «S2 E6 — следующая», «осталось 1 ч 05 мин». */
     function label(r) {
         if (r.news) return 'Новая серия S' + r.news.s + ' E' + r.news.e;

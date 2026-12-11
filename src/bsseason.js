@@ -198,7 +198,7 @@ var BSSeason = (function () {
         }
     }
     function capsCss() {
-        var B = 'body.bs-ssn-caps ', s = '', k, L, i, y, dl;
+        var B = 'body.bs-ssn-caps ', s = '', k, i, dl;
         // снежинка k: появляется у верхней границы видимого, падает ~1,9 с, лежит на шапке и тает в ней
         function fall(name, k, h) {
             var L = CAP_LAND[k], y = -(0.12 + k * 0.12).toFixed(2);
