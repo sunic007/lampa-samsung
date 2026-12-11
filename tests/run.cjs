@@ -7718,6 +7718,12 @@ async function serviceTests() {
                             const who = JSON.parse(z.store.bs_kar_who || '{}');
                             t('караоке гости: песня из каталога — в конец очереди; имя без < > и управляющих, до 20 знаков; повтор, чужой id, мусор — нет',
                                 ok1 === true && dup === false && bad.every(b => b === false) && JSON.parse(z.store.bs_kar_q).join() === 'aaaaaaaaaaa' && who.aaaaaaaaaaa === 'bАня/b очень длинное и'.slice(0, 20));
+                            const arr = V.kar.guestMsg(JSON.stringify({ k: 'kar1', id: ['bbbbbbbbbbb'] })), qa = JSON.parse(z.store.bs_kar_q).join();
+                            const many = []; z.store.bs_kar_q = '[]'; KS.gs = null;
+                            const D2 = V.kar.prep({ s: Array.from({ length: 15 }, (_, i) => ['id' + String(i).padStart(9, '0'), 'П' + i, 'И', 100]), c: {} }); KS.d = { t: Date.now(), d: D2 };
+                            for (let i = 0; i < 15; i++) many.push(V.kar.guestMsg(JSON.stringify({ k: 'kar1', id: 'id' + String(i).padStart(9, '0') })));
+                            t('караоке гости (ревью 2.4.50): id-массив не проходит; на ТВ не больше 10 песен в минуту на комнату',
+                                arr === false && qa === 'aaaaaaaaaaa' && many.filter(Boolean).length === 10 && JSON.parse(z.store.bs_kar_q).length === 10);
                             const r1 = V.kar.room(), r2 = V.kar.room();
                             t('караоке гости: комната — lampa-kar- и 24 знака, одна и та же 12 часов', /^lampa-kar-[a-z2-9]{24}$/.test(r1) && r1 === r2);
                             KS.d = null; z.store.bs_kar_q = '[]';

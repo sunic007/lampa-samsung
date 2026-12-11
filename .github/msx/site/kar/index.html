@@ -203,7 +203,8 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
   if (!Array.isArray(sent)) sent = [];
 
   function readTopic() {
-    var h = decodeURIComponent((location.hash || '').replace(/^#/, '')).trim();
+    var h = '';
+    try { h = decodeURIComponent((location.hash || '').replace(/^#/, '')).trim(); } catch (e) { h = ''; }
     topic = TOPIC_RE.test(h) ? h : '';
   }
 

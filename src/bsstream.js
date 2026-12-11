@@ -6649,7 +6649,7 @@ var BSStream = (function () {
     /** Подписи меню Lampa.Select идут в разметку как HTML (шаблон {title}) — экранируем. */
     function karEsc(t) { return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function karLow(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е'); }
-    function karIds(k) { var v = null; try { v = JSON.parse(lsGet(k) || '[]'); } catch (e) { v = null; } if (!isArr(v)) return []; var o = []; for (var i = 0; i < v.length; i++) if (KAR_ID.test(v[i] || '')) o.push(v[i]); return o; }
+    function karIds(k) { var v = null; try { v = JSON.parse(lsGet(k) || '[]'); } catch (e) { v = null; } if (!isArr(v)) return []; var o = []; for (var i = 0; i < v.length; i++) if (typeof v[i] === 'string' && KAR_ID.test(v[i]) && o.indexOf(v[i]) < 0) o.push(v[i]); return o; }
     function karSave(k, v) { lsSet(k, JSON.stringify(v.slice(0, 200))); }
     function karDur(sec) { sec = Math.round(+sec || 0); var m = Math.floor(sec / 60), s = sec % 60; return sec ? m + ':' + (s < 10 ? '0' : '') + s : ''; }
     function karSongs(n) { var m = n % 10, h = n % 100; return n + (m === 1 && h !== 11 ? ' песня' : m >= 2 && m <= 4 && (h < 12 || h > 14) ? ' песни' : ' песен'); }
@@ -6669,6 +6669,7 @@ var BSStream = (function () {
         if (!list.length) return;
         karHook();
         K.playing = list;
+        karGuestResume();
         try {
             Lampa.Player.play(list[0]);
             if (list.length > 1 && fn(Lampa.Player, 'playlist')) Lampa.Player.playlist(list);
@@ -6749,7 +6750,9 @@ var BSStream = (function () {
     function karMic() { try { return !!(window.SpeechRecognition || window.webkitSpeechRecognition) && Lampa.Platform.screen('tv') && Lampa.Storage.field('keyboard_type') !== 'integrate'; } catch (e) { return false; } }
     function karWho() { var w = null; try { w = JSON.parse(lsGet(KAR_WHO) || '{}'); } catch (e) { w = null; } return w && typeof w === 'object' && !isArr(w) ? w : {}; }
     /** Комната: одна на ТВ на 12 часов (вечеринка), потом новая — старый QR больше не добавляет. */
-    function karRoom() {
+    function karRoomAlive() { var r = null; try { r = JSON.parse(lsGet(KAR_ROOM) || 'null'); } catch (e) { r = null; } return !!r && KAR_ROOM_RE.test(r.t || '') && Date.now() - (+r.at || 0) < 43200000 && Date.now() >= (+r.at || 0); }
+    function karRoom(fresh) {
+        if (fresh) lsSet(KAR_ROOM, '');
         var r = null, a = 'abcdefghijkmnpqrstuvwxyz23456789', t = 'lampa-kar-', b = null, i;
         try { r = JSON.parse(lsGet(KAR_ROOM) || 'null'); } catch (e) { r = null; }
         if (r && KAR_ROOM_RE.test(r.t || '') && Date.now() - (+r.at || 0) < 43200000 && Date.now() >= (+r.at || 0)) return r.t;
@@ -6768,58 +6771,99 @@ var BSStream = (function () {
         K.playing = l;
         try { if (fn(Lampa.Player, 'playlist')) Lampa.Player.playlist(l); } catch (e) { log('караоке', e && e.message); }
     }
-    /** Сообщение гостя (текст тела ntfy). Возвращает true, если песня встала в очередь. */
+    /** Сообщение гостя (текст тела ntfy): песня в конец очереди. true — встала. Перерисовка — одна на пачку (karGuestDone).
+     *  Ревью 2.4.50: id — только строка (массив ["id"] проходил проверки приведением типа); на ТВ свой лимит — 10 песен
+     *  в минуту на комнату (лимит страницы обходится curl); текст уведомления экранируем (Noty вставляет HTML). */
     function karGuestMsg(text) {
-        var K = kar(), d = K.d && K.d.d, m = null, q, w, n, x;
+        var K = kar(), d = K.d && K.d.d, m = null, q, w, n, x, now = Date.now(), gs = karGs();
         try { m = JSON.parse(String(text || '')); } catch (e) { return false; }
-        if (!m || m.k !== 'kar1' || !KAR_ID.test(m.id || '') || !d || !d.by.hasOwnProperty(m.id)) return false;
+        if (!m || m.k !== 'kar1' || typeof m.id !== 'string' || !KAR_ID.test(m.id) || !d || !d.by.hasOwnProperty(m.id)) return false;
         q = karIds(KAR_Q);
         if (q.indexOf(m.id) >= 0 || m.id === K.now || q.length >= 100) return false;
-        n = String(m.n || '').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 20);
+        gs.rate = (gs.rate || []).filter(function (t) { return now - t < 60000; });
+        if (gs.rate.length >= 10) return false;
+        gs.rate.push(now);
+        n = typeof m.n === 'string' ? m.n.replace(/[\u0000-\u001f\u007f<>&"]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 20) : '';
         q.push(m.id); karSave(KAR_Q, q);
-        w = karWho(); if (n) w[m.id] = n; else delete w[m.id];
-        var keep = {}, k; for (k in w) if (w.hasOwnProperty(k) && (q.indexOf(k) >= 0 || k === K.now)) keep[k] = w[k];
-        lsSet(KAR_WHO, JSON.stringify(keep));
+        karWhoSet(m.id, n);
         x = d.s[d.by[m.id]];
-        try { Lampa.Noty.show('📱 ' + (n || 'Гость') + ': ' + x.s + ' — в очереди'); } catch (e) {}
-        if (K.screen) K.screen.paintQueue();
-        karSync();
+        try { Lampa.Noty.show(karEsc('📱 ' + (n || 'Гость') + ': ' + x.s + ' — в очереди')); } catch (e) {}
+        gs.dirty = true;
         return true;
     }
+    /** Кто добавил: имя гостя у песни; '' — убрать (хозяин сам поставил или убрал). Храним только для песен в очереди и «сейчас». */
+    function karWhoSet(id, n) {
+        var K = kar(), w = karWho(), q = karIds(KAR_Q), keep = {}, k;
+        if (n) w[id] = n; else delete w[id];
+        for (k in w) if (w.hasOwnProperty(k) && typeof w[k] === 'string' && (q.indexOf(k) >= 0 || k === K.now)) keep[k] = w[k];
+        lsSet(KAR_WHO, JSON.stringify(keep));
+    }
+    function karGuestDone() {
+        var K = kar(), gs = karGs();
+        if (!gs.dirty) return;
+        gs.dirty = false;
+        if (K.screen) K.screen.paintQueue();
+        karSync();
+    }
+    /** Что уже прочитано из комнаты — в K, по теме: повторное открытие окна не возвращает спетые и убранные песни. */
+    function karGs() {
+        var K = kar(), t = K.g ? K.g.topic : '', o = null;
+        if (K.gs && K.gs.topic === t) return K.gs;
+        try { o = JSON.parse(lsGet('bs_kar_since') || 'null'); } catch (e) { o = null; }   // после перезапуска ТВ — с того же места
+        K.gs = { topic: t, since: o && o.t === t && o.s && typeof o.s === 'object' ? o.s : {}, seen: {}, rate: [] };
+        return K.gs;
+    }
+    /** Строка ntfy. Каталог ещё не загружен — не отмечаем прочитанной: опрос вернёт её позже. */
     function karGuestEv(srv, line) {
-        var K = kar(), g = K.g, ev = null;
+        var K = kar(), g = K.g, gs, ev = null;
         try { ev = JSON.parse(line); } catch (e) { return; }
-        if (!g || !ev || ev.event !== 'message' || !ev.id) return;
-        g.since[srv] = ev.id;
-        if (g.seen[srv + ev.id]) return;
-        g.seen[srv + ev.id] = 1;
+        if (!g || !ev || ev.event !== 'message' || !ev.id || !(K.d && K.d.d)) return;
+        gs = karGs();
+        if (gs.since[srv] !== ev.id) { gs.since[srv] = ev.id; if (gs.topic) lsSet('bs_kar_since', JSON.stringify({ t: gs.topic, s: gs.since })); }
+        if (gs.seen[srv + ev.id]) return;
+        gs.seen[srv + ev.id] = 1;
         karGuestMsg(ev.message);
     }
-    /** Слушать комнату: ntfy.sh — потоком, остальные — по одному запросу каждые 5 с. Ушли из «Караоке» и песня не идёт — стоп. */
+    function karPoll(i) {
+        var K = kar(), g = K.g, x;
+        if (!g) return;
+        try {
+            x = new XMLHttpRequest();
+            x.open('GET', KAR_RELAYS[i] + g.topic + '/json?poll=1&since=' + encodeURIComponent(karGs().since[i] || '30m'), true);
+            x.timeout = 8000;
+            x.onload = function () {
+                if (x.status !== 200 || K.g !== g) return;
+                String(x.responseText || '').split('\n').forEach(function (l) { if (l) karGuestEv(i, l); });
+                karGuestDone();
+            };
+            x.send();
+        } catch (e) {}
+    }
+    /** Слушать комнату: ntfy.sh — потоком (открылся заново — сразу один опрос: сообщения, пришедшие при обрыве), все 4 сервера —
+     *  опросом по очереди раз в 5 с (ntfy.sh — пока поток не открыт). Слушаем, пока открыт «Караоке» или идёт песня, и
+     *  комната жива; экран открылся снова или песня началась — включаемся сами (ревью 2.4.50: раньше только из окна QR). */
     function karGuestOn() {
-        var K = kar(), g;
-        if (K.g) return;
-        g = K.g = { topic: karRoom(), since: {}, seen: {}, ri: 1, es: null, until: Date.now() + 6 * 3600000 };
+        var K = kar(), g, t = karRoom();
+        if (K.g && K.g.topic === t) { K.g.until = Date.now() + 6 * 3600000; return; }
+        karGuestOff();
+        g = K.g = { topic: t, ri: 0, es: null, until: Date.now() + 6 * 3600000 };
         try {
             if (window.EventSource) {
                 g.es = new EventSource(KAR_RELAYS[0] + g.topic + '/sse');
-                g.es.onmessage = function (e) { karGuestEv(0, e.data); };
+                g.es.onmessage = function (e) { karGuestEv(0, e.data); karGuestDone(); };
+                g.es.onopen = function () { karPoll(0); };
             }
         } catch (e) { g.es = null; }
         g.timer = setInterval(function () {
-            if ((!K.screen && !K.playing) || Date.now() > g.until) return karGuestOff();
-            var i = g.ri, x;
-            g.ri = g.ri % (KAR_RELAYS.length - 1) + 1;                 // 1, 2, 3, 1, …
-            if (!g.es || g.es.readyState === 2) i = g.ri === 2 ? 0 : i;  // поток ntfy.sh закрыт — опрашиваем и его
-            try {
-                x = new XMLHttpRequest();
-                x.open('GET', KAR_RELAYS[i] + g.topic + '/json?poll=1&since=' + encodeURIComponent(g.since[i] || '2m'), true);
-                x.timeout = 8000;
-                x.onload = function () { if (x.status === 200 && K.g === g) String(x.responseText || '').split('\n').forEach(function (l) { if (l) karGuestEv(i, l); }); };
-                x.send();
-            } catch (e) {}
+            if ((!K.screen && !K.playing) || Date.now() > g.until || !karRoomAlive()) return karGuestOff();
+            var i = g.ri;
+            g.ri = (g.ri + 1) % KAR_RELAYS.length;
+            if (i === 0 && g.es && g.es.readyState === 1) { i = g.ri; g.ri = (g.ri + 1) % KAR_RELAYS.length; }   // поток открыт — ntfy.sh не опрашиваем
+            karPoll(i);
         }, 5000);
     }
+    /** Включиться самим, если комната уже есть (хозяин показывал QR в эти 12 часов). */
+    function karGuestResume() { if (karRoomAlive()) karGuestOn(); }
     function karGuestOff() {
         var g = kar().g;
         if (!g) return;
@@ -6843,7 +6887,9 @@ var BSStream = (function () {
         var close = function () { try { Lampa.Modal.close(); } catch (e) {} try { Lampa.Controller.toggle('content'); } catch (e) {} };
         try {
             Lampa.Modal.open({ title: 'Песни с телефона', html: body, size: 'medium', onBack: close,
-                buttons: [{ name: 'Не открывается? Другая ссылка', onSelect: function () { page = 1 - page; draw(); } }, { name: 'Готово', onSelect: close }] });
+                buttons: [{ name: 'Не открывается? Другая ссылка', onSelect: function () { page = 1 - page; draw(); } },
+                    { name: 'Новый код', onSelect: function () { topic = karRoom(true); karGuestOn(); draw(); try { Lampa.Noty.show('Новый код: старый больше не добавляет песни'); } catch (e) {} } },
+                    { name: 'Готово', onSelect: close }] });
         } catch (e) { log('караоке гости', e && e.message); }
     }
 
@@ -7048,7 +7094,8 @@ var BSStream = (function () {
             if (qAt > q.length - 1) qAt = Math.max(0, q.length - 1);
             if (qAt < qOff) qOff = qAt; else if (qAt >= qOff + max) qOff = qAt - max + 1;
             if (qOff > Math.max(0, q.length - max)) qOff = Math.max(0, q.length - max);
-            if (area === 'q' && !q.length) area = 'btns';
+            if (qOff < 0) qOff = 0;
+            if (area === 'q' && !q.length) { area = 'btns'; btnAt = 1; if (fEl) paint(); }
             qCnt.textContent = String(q.length);
             flipCls(qCnt, 'hide', !q.length);
             flipCls(qs.l1, 'hide', !now); qSet(qs.now, now, now && who[now.id]);
@@ -7163,9 +7210,9 @@ var BSStream = (function () {
                     if (it.v === 'now') return sing(id);
                     l.splice(i, 1);
                     if (it.v === 'first') { l.unshift(id); qAt = 0; }
-                    else if (it.v === 'up') { l.splice(i - 1, 0, id); qAt = i - 1; }
+                    else if (it.v === 'up') { l.splice(Math.max(0, i - 1), 0, id); qAt = Math.max(0, i - 1); }
                     else if (it.v === 'down') { l.splice(i + 1, 0, id); qAt = i + 1; }
-                    else if (qAt > l.length - 1) qAt = l.length - 1;
+                    else { if (qAt > l.length - 1) qAt = Math.max(0, l.length - 1); karWhoSet(id, ''); }
                     karSave(KAR_Q, l);
                     if (!l.length) { area = 'btns'; btnAt = 1; }
                     self.paintQueue(); karSync(); paint();
@@ -7176,7 +7223,7 @@ var BSStream = (function () {
         function toggleQueue(x) {
             var q = karIds(KAR_Q), i = q.indexOf(x.id);
             if (i >= 0) q.splice(i, 1); else q.push(x.id);
-            karSave(KAR_Q, q);
+            karSave(KAR_Q, q); karWhoSet(x.id, '');
             self.paintQueue(); karSync();
             try { Lampa.Noty.show(i >= 0 ? 'Убрали из очереди' : 'В очереди: ' + q.length + ' · «▶ Петь» справа'); } catch (e) {}
         }
@@ -7278,6 +7325,7 @@ var BSStream = (function () {
             });
             C.toggle('content');
             karUnder(true);
+            karGuestResume();
         };
         this.pause = function () { karUnder(false); };
         this.stop = function () {};
