@@ -39,7 +39,6 @@ var BSWatch = (function () {
     // Lampa.Noty вставляет текст как HTML, а названия серий приходят с серверов источников — экранируем
     function noty(t, time) { try { Lampa.Noty.show(String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), { time: time || 4000 }); } catch (e) {} }
     function log(a, b) { try { console.log('BS watch', a, b === undefined ? '' : b); } catch (e) {} }
-    function video() { try { return Lampa.PlayerVideo.video(); } catch (e) { return null; } }
 
     /* ---------- окно поверх плеера ---------- */
 

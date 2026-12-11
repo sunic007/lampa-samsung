@@ -640,7 +640,7 @@ var BSFeatures = (function () {
     var iptvSeedQueue = null, iptvSeeded = false;
     function iptvSeed() {
         if (iptvSeeded) return;
-        var list = iptvList(), mine = [], i, at;
+        var list = iptvList(), mine = [], i;
         for (i = 0; i < list.length; i++) if (list[i] && /^sunic-iptv-/.test(String(list[i].id))) mine.push(list[i]);
         if (!mine.length) return;
         iptvSeeded = true;
@@ -751,10 +751,10 @@ var BSFeatures = (function () {
     function iptvMenuOff() {
         if (!tvOn() || lsGet('bs_iptv_menu_off')) return;
         try {
-            var hide = Lampa.Storage.get('menu_hide', '[]'), sort = Lampa.Storage.get('menu_sort', '[]'), at, tv;
+            var hide = Lampa.Storage.get('menu_hide', '[]'), sort = Lampa.Storage.get('menu_sort', '[]'), tv;
             hide = Object.prototype.toString.call(hide) === '[object Array]' ? hide.slice() : [];
             if (hide.indexOf('IPTV') < 0) { hide.push('IPTV'); Lampa.Storage.set('menu_hide', hide); }
-            if (Object.prototype.toString.call(sort) === '[object Array]' && (at = sort.indexOf('IPTV')) >= 0) {
+            if (Object.prototype.toString.call(sort) === '[object Array]' && sort.indexOf('IPTV') >= 0) {
                 sort = sort.slice();
                 tv = sort.indexOf('Телеканалы');
                 if (tv >= 0) sort.splice(tv, 1);
