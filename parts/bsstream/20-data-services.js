@@ -307,11 +307,85 @@
      * запросами TMDB discover по новогодним ключевым словам (nyPath) и обновляются как ряды сервисов (память 30 мин – 6 ч);
      * ручного списка нет. Запросы проверены живыми ответами TMDB 2026-12-11 (непустые). */
     var NY = { id: 'ny', name: 'Новый год', tile: '#0F5C3C', color: '#FF5A5F', coll: true, fixed: true, kinds: ['movie', 'tv', 'music', 'clip'], tagName: 'НОВЫЙ ГОД',
-        rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['concert', 'song', 'musical'], clip: ['clip', 'short'] },
+        rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['concert', 'nych', 'song', 'musical'], clip: ['yru', 'yworld', 'short'] },
         titles: { ussr: 'Советская новогодняя классика', holly: 'Голливудские рождественские фильмы', family: 'Семейные фильмы и мультфильмы',
             ru: 'Наши новогодние фильмы', fresh: 'Новинки к празднику', show: 'Новогодние сериалы', kids: 'Мультсериалы и семейные сериалы',
             special: 'Спецвыпуски', concert: 'Новогодние концерты и шоу', song: 'Наши новогодние песни и огоньки', musical: 'Рождественские мюзиклы',
-            clip: 'Новогодние клипы', 'short': 'Песни и короткие музыкальные фильмы' } };
+            nych: 'Новогодние музыкальные каналы', yru: 'Наши новогодние клипы', yworld: 'Зарубежные новогодние клипы',
+            'short': 'Песни и короткие музыкальные фильмы' } };
+    /* Музыка и клипы «Нового года» — не из TMDB (владелец 2026-12-11: «нет клипов и музыки — в Lampa есть отдельный интерфейс»):
+     * ny.json ветки ny-data (tools/ny_build.py, каждый день — workflow ny-build.yml) — клипы YouTube (поиск без ключа) и живые
+     * новогодние музыкальные телеканалы из списков IPTV. Клип играет встроенный плеер YouTube Lampa (ряд — плейлистом),
+     * канал — плеер Lampa по ссылке HLS. Адреса по очереди (правило 16); данные помним сутки (bs_ny_data). */
+    var NY_DATA_ROWS = { nych: 'ch', yru: 'ru', yworld: 'world' }, NY_KEY = 'bs_ny_data', NY_TTL = 86400000;
+    var NY_URLS = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/ny-data/ny.json', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/ny.json',
+        'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/ny.json', 'https://sunic.stream/gh/sunic007/lampa-samsung@ny-data/ny.json'];
+    function nyRead() { var j = null; try { j = JSON.parse(lsGet(NY_KEY) || 'null'); } catch (e) { j = null; } return j && j.d && typeof j.d === 'object' ? j : null; }
+    /** ny.json: из памяти (не старше суток) или по адресам по очереди; cb(данные или null) — ровно один раз. */
+    function nyData(cb) {
+        var c = nyRead(), wait = S.nyWait || (S.nyWait = []);
+        if (c && Date.now() - (+c.t || 0) < NY_TTL && Date.now() >= (+c.t || 0)) return cb(c.d);
+        wait.push(cb);
+        if (wait.length > 1) return;
+        var fin = function (d) {
+            var l = S.nyWait || []; S.nyWait = [];
+            if (d) { try { window.localStorage.setItem(NY_KEY, JSON.stringify({ t: Date.now(), d: d })); } catch (e) {} }
+            else if (c) d = c.d;                                   // сеть не ответила — вчерашние данные лучше пустых
+            for (var i = 0; i < l.length; i++) { try { l[i](d || null); } catch (e) { log('новый год', e && e.message); } }
+        };
+        var go = function (i) {
+            if (i >= NY_URLS.length) return fin(null);
+            var x = new XMLHttpRequest(), done = false, end = function (d) { if (done) return; done = true; clearTimeout(t); if (d) fin(d); else go(i + 1); };
+            var t = setTimeout(function () { try { x.abort(); } catch (e) {} end(null); }, NET_MS);
+            try {
+                x.open('GET', NY_URLS[i], true);
+                x.onreadystatechange = function () {
+                    if (x.readyState !== 4) return;
+                    var d = null;
+                    try { d = x.status === 200 ? JSON.parse(x.responseText) : null; } catch (e) { d = null; }
+                    end(d && d.clips && typeof d.clips === 'object' ? d : null);
+                };
+                x.send();
+            } catch (e) { end(null); }
+        };
+        go(0);
+    }
+    var NY_ID = /^[\w-]{11}$/, NY_URL = /^https?:\/\/[^\s"'()<>\\]+$/;
+    function nyYt(id) { return 'https://www.youtube.com/watch?v=' + id; }
+    /** Ряд из ny.json: плитки с картинкой; ОК — плеер Lampa (клипы — плейлист ряда с выбранного). */
+    function nyDataRow(row, cb) {
+        nyData(function (d) {
+            var key = NY_DATA_ROWS[row], out = [], list = [], i, x;
+            var src = !d ? [] : key === 'ch' ? d.ch : d.clips && d.clips[key];
+            if (!isArr(src)) src = [];
+            for (i = 0; i < src.length && out.length < 40; i++) {
+                x = src[i];
+                if (key === 'ch') {
+                    if (!x || !NY_URL.test(x.u || '') || !x.n) continue;
+                    out.push(nyTile(String(x.n), NY_URL.test(x.l || '') ? x.l : '', { title: String(x.n), url: x.u }, null, 'ch'));
+                } else {
+                    if (!x || !NY_ID.test(x.id || '') || !x.t) continue;
+                    var it = { title: String(x.t), url: nyYt(x.id), youtube: true };
+                    list.push(it);
+                    out.push(nyTile(String(x.t), 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg', it, list, 'clip'));
+                }
+            }
+            cb(out);
+        });
+    }
+    function nyTile(name, img, play, list, kind) {
+        var t = svcTileItem('ny', name, function () { nyPlay(play, list); }, '#0F3A2A');
+        t.bs_tile_img = img;
+        t.bs_tile_kind = kind;
+        return t;
+    }
+    function nyPlay(it, list) {
+        try {
+            var P = Lampa.Player;
+            P.play({ title: it.title, url: it.url, youtube: it.youtube });
+            if (list && list.length > 1 && fn(P, 'playlist')) P.playlist(list.slice(list.indexOf(it)).concat(list.slice(0, list.indexOf(it))));
+        } catch (e) { log('новый год', e && e.message); try { Lampa.Noty.show('Не удалось включить'); } catch (x) {} }
+    }
     var KIND_NAME = { tv: 'Сериалы', movie: 'Фильмы', music: 'Музыка', clip: 'Клипы' };
     var ALL_SVC = SERVICES.concat(COLLS, [NY]), SVC_MIG = 'bs_svc_mig1';
     /* Логотипы сервисов (окно «Мои сервисы», вариант A — владелец 2026-12-05) — logo_path сетей TMDB, не в
@@ -577,7 +651,7 @@
      * SVC_OVER знаков; ряд живёт SVC_TTL (6 ч); старше SVC_SOFT (30 мин) — показываем и тихо обновляем из сети (следующий
      * показ — уже свежий). Не больше SVC_KEEP рядов и SVC_BYTES знаков: лишнее — самое старое — вон. Запись — одна,
      * через секунду после последнего ответа (не в нажатии пульта); хранилище полно или выключено — живём без него. */
-    var SVC_STORE = 'bs_svc_rows', SVC_TTL = 6 * 3600000, SVC_SOFT = 30 * 60000, SVC_KEEP = 16, SVC_BYTES = 100000, SVC_OVER = 220;
+    var SVC_STORE = 'bs_svc_rows', SVC_TTL = 6 * 3600000, SVC_SOFT = 30 * 60000, SVC_KEEP = 28, SVC_BYTES = 100000, SVC_OVER = 220;
     var SVC_FIELDS = ['id', 'title', 'name', 'original_title', 'original_name', 'poster_path', 'backdrop_path', 'release_date', 'first_air_date',
         'vote_average', 'genre_ids', 'media_type', 'original_language', 'origin_country', 'source'];
     function svcSlim(c) {
@@ -638,6 +712,7 @@
      *  TMDB. cb — ровно один раз, копии карточек (ядро пишет в них params); cb может не быть (загрузка заранее).
      *  pre — запрос «заранее» (его можно отменить: svcFlyDrop). Ответ — путь запроса. */
     function svcRow(s, kind, row, cb, pre) {
+        if (s && s.id === 'ny' && NY_DATA_ROWS[row]) { nyDataRow(row, function (r) { if (cb) cb(r); }); return 'ny:' + row; }
         var path = svcPath(s, kind, row), mem = S.svcCache || (S.svcCache = {}), done = false;
         var give = function (r) {
             if (done) return;
@@ -684,8 +759,8 @@
                 for (var i = 0; i < res.length; i++) {
                     var x = res[i];
                     if (!x || have[x.id]) continue;
-                    if (s.id === 'tr' && !turkKeep(x)) continue;
-                    if (s.id === 'ny' && !x.poster_path) continue;     // «Новый год»: без обложки — не карточка   // как в разделе: турецкие, с обложкой, без шоу и мультфильмов
+                    if (s.id === 'tr' && !turkKeep(x)) continue;   // как в разделе: турецкие, с обложкой, без шоу и мультфильмов
+                    if (s.id === 'ny' && !x.poster_path) continue;     // «Новый год»: без обложки — не карточка
                     if (kind === 'tv' && x.name && !x.media_type) x.media_type = 'tv';
                     var c = B && fn(B, '_slim') ? B._slim(x) : x;
                     if (!c) continue;
@@ -806,7 +881,7 @@
         P.img = null;
         return im;
     }
-    /** Источник Api ядра для вкладки сервиса: params.bs_svc, params.bs_svc_kind ('tv' | 'movie'). */
+    /** Источник Api ядра для вкладки сервиса: params.bs_svc, params.bs_svc_kind ('tv' | 'movie'; у «Нового года» ещё 'music' | 'clip'). */
     function svcSource() {
         return {
             bsStream: true,
@@ -815,7 +890,7 @@
                 var s = svcById(params && params.bs_svc), kind = svcKindOf(s, params && params.bs_svc_kind);
                 if (!s) { onerror(); return function () {}; }
                 var parts = svcRowsOf(s, kind).map(function (row) {
-                    return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'top' ? 'top' : '' }); }); };
+                    return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'top' ? 'top' : s.id === 'ny' && NY_DATA_ROWS[row] ? 'svc' : '' }); }); };
                 });
                 // «Турецкие сериалы»: после первого ряда — «Фильтры и поиск» (полный раздел bsturk.js с годом, жанром, статусом и поиск)
                 if (s.id === 'tr' && turkTools()) parts.splice(1, 0, function (call) { call(turkTools()); });
@@ -873,7 +948,7 @@
         put('tab:all', 'Всё', curTab === 'all');
         var mine = svcMine();
         mine.forEach(function (id) { var s = svcById(id); if (s) put('tab:' + id, s.tab || s.name, curTab === id); });
-        if (mine.indexOf(NY.id) < 0) put('tab:' + NY.id, NY.name, curTab === NY.id, 'bs-tab--ny');   // «Новый год» — всегда, после сервисов
+        if (mine.indexOf(NY.id) < 0) put('tab:' + NY.id, NY.name, curTab === NY.id);   // «Новый год» — всегда, после сервисов
         // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет
         mine.forEach(function (id) { var c = secById(id); if (c && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
         put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');

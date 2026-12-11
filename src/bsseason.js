@@ -36,7 +36,7 @@ var BSSeason = (function () {
     /** Что показывать сейчас: '' — ничего. */
     function seasonWant() {
         var v = lsGet('bs_season') || 'auto';
-        if (v === 'off' || SEASON.play) return '';
+        if (v === 'off') return '';
         // «Авто» на слабом ТВ и при выключенной анимации Lampa — без эффекта; сезон, выбранный вручную, — показываем и там
         // (владелец 2026-12-11: на «Офис тв» — слабый, анимация выключена — снега не было вовсе)
         if (!SEASONS[v]) {
@@ -128,7 +128,7 @@ var BSSeason = (function () {
             '.bs-ssn--winter .bs-ssn__s3{-webkit-animation-duration:44s;animation-duration:44s;opacity:.6;font-size:.7em}' +
             '.bs-ssn--winter:before{content:"";position:absolute;left:0;top:0;right:0;height:38%;background:radial-gradient(ellipse at 0 0,rgba(214,232,255,.24),rgba(214,232,255,0) 45%),radial-gradient(ellipse at 100% 0,rgba(214,232,255,.24),rgba(214,232,255,0) 45%)}' +
             '.bs-ssn--winter:after{content:"";position:absolute;left:0;right:0;bottom:0;height:16%;background:linear-gradient(to top,rgba(230,240,255,.18),rgba(230,240,255,0))}' +
-            'body.settings--open .bs-ssn,body.selectbox--open .bs-ssn,body.bs-ssn-off .bs-ssn{display:none}' +
+            'body.settings--open>.bs-ssn,body.selectbox--open>.bs-ssn,body.bs-ssn-off>.bs-ssn{display:none}' +
             '@media (prefers-reduced-motion:reduce){.bs-ssn{display:none}}';
         css += capsCss();
         var st = SEASON.css = document.createElement('style');
@@ -139,7 +139,9 @@ var BSSeason = (function () {
     /** Поставить / убрать слой по seasonWant(). Тот же сезон — ничего не трогаем. */
     function seasonApply() {
         var want = seasonWant(), el = SEASON.el;
-        capsLook(want);
+        // видео идёт — слой прячем классом (не пересоздаём ~160 узлов на каждом старте плеера и смене серии, ревью 2.4.42), шапки стоят
+        bodyCls('bs-ssn-off', SEASON.play);
+        capsLook(SEASON.play ? '' : want);
         if (want === SEASON.kind && (!want || (el && el.parentNode))) return;
         if (el && el.parentNode) el.parentNode.removeChild(el);
         SEASON.el = null; SEASON.kind = want;
@@ -167,7 +169,7 @@ var BSSeason = (function () {
     var CAP = { timer: 0 };
     function capsOn() { return lsGet('bs_season_caps') !== 'false'; }
     function capsLook(want) {
-        var on = want === 'winter' && capsOn();
+        var on = want === 'winter' && capsOn() && !dev('weak');   // слабый ТВ — без шапок и при «Зиме», выбранной вручную (ревью 2.4.42)
         bodyCls('bs-ssn-caps', on);
         if (on && !CAP.timer) { capsTick(); CAP.timer = setInterval(function () { try { capsTick(); } catch (e) {} }, 1500); }
         if (!on && CAP.timer) { clearInterval(CAP.timer); CAP.timer = 0; }
@@ -184,8 +186,8 @@ var BSSeason = (function () {
     }
     /** Вставить снег на первые 5 карточек «Топ-10» на экране (уже вставленный не трогаем). */
     function capsTick() {
-        if (document.hidden || !document.body || !hasCls(document.body, 'bs-ssn-caps') || !document.querySelectorAll) return;
-        var cards = document.querySelectorAll('.activity--active .bs-st-card'), i, v, d;
+        if (document.hidden || !document.body || !hasCls(document.body, 'bs-ssn-caps') || !hasCls(document.body, 'bs-stream') || !document.querySelectorAll) return;
+        var cards = document.querySelectorAll('.activity--active .bs-st-card:not(.bs-gh__card)'), i, v, d;
         for (i = 0; i < cards.length && i < CAP_N; i++) {
             v = cards[i].querySelector('.card__view');
             if (!v || v.querySelector('.bs-cap')) continue;
@@ -287,13 +289,14 @@ var BSSeason = (function () {
     /** Место ТВ: {lat, lon, city} или {city} (только для wttr.in) или null. */
     function wxPlace(done) {
         var city = String(lsGet('bs_weather_city') || '').replace(/^\s+|\s+$/g, ''), c = readJson('bs_wx_loc');
-        if (c && c.at && Date.now() - c.at < LOC_TTL && (c.q || '') === city && (c.lat != null || c.city)) return done(c);
-        function keep(p) { if (p) { p.q = city; p.at = Date.now(); lsSet('bs_wx_loc', JSON.stringify(p)); } done(p); }
+        if (c && c.at && Date.now() - c.at < (c.ttl || LOC_TTL) && (c.q || '') === city && (c.lat != null || c.city)) return done(c);
+        // short — сеть не ответила (место неполное): помним 10 мин, а не сутки (ревью 2.4.42)
+        function keep(p, short) { if (p) { p.q = city; p.at = Date.now(); if (short) p.ttl = 600000; lsSet('bs_wx_loc', JSON.stringify(p)); } done(p); }
         if (city) {
             return getJson('https://geocoding-api.open-meteo.com/v1/search?count=1&language=ru&name=' + encodeURIComponent(city), function (r) {
                 var g = r && r.results && r.results[0];
                 if (g && num(g.latitude) != null && num(g.longitude) != null) keep({ lat: num(g.latitude), lon: num(g.longitude), city: g.name || city });
-                else keep({ city: city });                          // координат нет — wttr.in найдёт по названию
+                else keep({ city: city }, !r);                      // координат нет — wttr.in найдёт по названию
             });
         }
         // по IP город приходит латиницей («Tashkent») — русское название у Open-Meteo Geocoding (рядом с теми же координатами)
@@ -304,7 +307,7 @@ var BSSeason = (function () {
                 for (i = 0; i < l.length; i++) {
                     if (Math.abs(num(l[i].latitude) - p.lat) < 0.6 && Math.abs(num(l[i].longitude) - p.lon) < 0.6 && l[i].name) { p.city = l[i].name; break; }
                 }
-                keep(p);
+                keep(p, !r);
             });
         }
         getJson('https://get.geojs.io/v1/ip/geo.json', function (r) {
@@ -342,8 +345,11 @@ var BSSeason = (function () {
         WX.wait.push(done);
         if (WX.busy) return;
         WX.busy = true;
+        var city = lsGet('bs_weather_city') || '';
         function fin(w) {
             WX.busy = false;
+            // пока шёл запрос, город сменили — ответ про старое место не храним, спрашиваем снова (ревью 2.4.42)
+            if ((lsGet('bs_weather_city') || '') !== city) { var l0 = WX.wait; WX.wait = []; wxGet(function (x) { for (var j = 0; j < l0.length; j++) { try { l0[j](x); } catch (e) {} } }, true); return; }
             if (w) { w.at = Date.now(); lsSet('bs_wx', JSON.stringify(w)); }
             var l = WX.wait; WX.wait = [];
             for (var i = 0; i < l.length; i++) { try { l[i](w || null); } catch (e) {} }
@@ -483,6 +489,7 @@ var BSSeason = (function () {
     };
     Saver.prototype.draw = function (w) {
         var sc = wxScene(w);
+        if (dev('weak')) sc.fx = '';                            // слабый ТВ — небо и текст без движения (ревью 2.4.42)
         this.el.className = SC + ' ' + SC + '--' + sc.sky;
         this.el.setAttribute('data-wx', w ? w.kind : 'season');
         this.el.innerHTML = sc.fx + '<div class="' + SC + '__shade"></div><div class="' + SC + '__info"><div class="' + SC + '__time"></div><div class="' + SC + '__date"></div>' + wxInfo(w) + '</div>';
@@ -502,6 +509,19 @@ var BSSeason = (function () {
         this.el = null;
     };
     function saverOn() { return lsGet('bs_ss_weather') !== 'false'; }
+    /** Погода вместо заставки ядра — только если тип заставки не выбран или стоит по умолчанию («Aerial»): выбранный человеком
+     *  CUB или тип другого плагина не подменяем (ревью 2.4.42). */
+    function saverTakes() {
+        if (!saverOn()) return false;
+        var t = '';
+        try { t = lsGet('screensaver_type') || ''; } catch (e) {}
+        return !t || t === 'aerial';
+    }
+    /** Заставка вообще может показаться: включена в Lampa и будет нашей — только тогда погоду грузим заранее. */
+    function saverUse() {
+        try { if (Lampa.Storage.field('screensaver') === false) return false; } catch (e) {}
+        return saverTakes();
+    }
     /** Свой тип заставки в Lampa; по таймеру (без явного типа) и с включённой настройкой — погода. */
     function saverInstall() {
         var S = Lampa.Screensaver;
@@ -510,7 +530,7 @@ var BSSeason = (function () {
         var show = S.show;
         S.bsWeather = true;
         S.show = function (type, params) {
-            if (typeof type !== 'string' && saverOn()) type = 'bs_weather';
+            if (typeof type !== 'string' && saverTakes()) type = 'bs_weather';
             return show.call(this, type, params);
         };
     }
@@ -522,7 +542,7 @@ var BSSeason = (function () {
         api.addParam({
             component: C,
             param: { name: 'bs_season', type: 'select', values: { auto: 'По дате (само)', off: 'Выключено', winter: SEASONS.winter, spring: SEASONS.spring, summer: SEASONS.summer, autumn: SEASONS.autumn }, 'default': 'auto' },
-            field: { name: 'Сезонное оформление', description: 'Снегопад зимой, лепестки весной, огоньки летом, листья осенью. Во время просмотра и на слабых телевизорах выключено' },
+            field: { name: 'Сезонное оформление', description: 'Снегопад зимой, лепестки весной, огоньки летом, листья осенью. Во время просмотра выключено; на слабых телевизорах — только если время года выбрано вручную' },
             onChange: function (v) { lsSet('bs_season', String(v || 'auto')); SEASON.kind = '-'; seasonApply(); }
         });
         api.addParam({
@@ -534,7 +554,7 @@ var BSSeason = (function () {
         api.addParam({
             component: C,
             param: { name: 'bs_ss_weather', type: 'trigger', 'default': true },
-            field: { name: 'Погода на заставке', description: 'Заставка показывает погоду за окном: снег, дождь, солнце, облака. Место — город ниже или по интернету (IP)' },
+            field: { name: 'Погода на заставке', description: 'Заставка показывает погоду за окном: снег, дождь, солнце, облака. Место — город ниже или по интернету (IP). Если в Lampa выбран другой тип заставки (не «Aerial»), остаётся он' },
             onChange: function (v) { lsSet('bs_ss_weather', String(v === true || v === 'true')); }
         });
         api.addParam({
@@ -553,14 +573,15 @@ var BSSeason = (function () {
         try { saverInstall(); } catch (e) { console.log('BS season saver', e && e.message); }
         seasonApply();
         try {
-            Lampa.Player.listener.follow('start', function () { SEASON.play = true; seasonApply(); });
-            Lampa.Player.listener.follow('destroy', function () { SEASON.play = false; seasonApply(); });
+            Lampa.Player.listener.follow('start', function () { if (SEASON.play) return; SEASON.play = true; seasonApply(); });
+            Lampa.Player.listener.follow('destroy', function () { if (!SEASON.play) return; SEASON.play = false; seasonApply(); });
         } catch (e) {}
         try { Lampa.Storage.listener.follow('change', function (e) { if (e && e.name === 'animation') setTimeout(seasonApply, 0); }); } catch (e) {}
         // ТВ стоит включённым неделями: раз в час — не сменился ли сезон; погоду — заранее (заставка открывается сразу)
         SEASON.timer = setInterval(function () { try { if (!document.hidden) seasonApply(); } catch (e) {} }, 3600000);
-        setTimeout(function () { try { if (saverOn()) wxGet(function () {}); } catch (e) {} }, 30000);
-        WX.timer = setInterval(function () { try { if (!document.hidden && saverOn()) wxGet(function () {}); } catch (e) {} }, WX_TTL);
+        // погоду заранее — только если заставка с погодой может показаться (иначе запросов о месте ТВ не шлём, ревью 2.4.42)
+        setTimeout(function () { try { if (saverUse()) wxGet(function () {}); } catch (e) {} }, 30000);
+        WX.timer = setInterval(function () { try { if (!document.hidden && saverUse()) wxGet(function () {}); } catch (e) {} }, WX_TTL);
     }
 
     return { start: start, _seasonOf: seasonOf, _seasonWant: seasonWant, _seasonApply: seasonApply, _season: SEASON, _seasonSheet: seasonSheet, _seasonFlake: seasonFlake,

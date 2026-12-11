@@ -498,7 +498,11 @@
                 if (h.waitBill) { h.waitBill = false; if (untouched() && toBill()) return; }
                 if (h.mode === 'bill') paint(h.bill, true);
             };
-            if (svc) return svcRow(svc, svcKind, svcRowsOf(svc, svcKind)[0], set);
+            if (svc) {
+                var rs = svcRowsOf(svc, svcKind), r0 = rs[0];
+                for (var k = 0; k < rs.length; k++) if (!NY_DATA_ROWS[rs[k]]) { r0 = rs[k]; break; }   // афиша — из ряда TMDB (у клипов и каналов кадров TMDB нет)
+                return svcRow(svc, svcKind, r0, set);
+            }
             top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
         }
 
@@ -738,7 +742,16 @@
             $(r).addClass('bs-svt' + (add ? ' bs-svt--add' : ''));
             if (!view) return;
             if (bg) view.style.backgroundColor = bg;
-            div('bs-svt__n', view, s ? s.name : el.bs_tile_name || el.title || '＋ Добавить');
+            if (el.bs_tile_img) {                                   // «Новый год»: клип или канал — картинка и подпись внизу
+                $(r).addClass('bs-svt--img bs-svt--' + (el.bs_tile_kind || 'clip'));
+                var im = document.createElement('img');
+                im.className = 'bs-svt__img';
+                im.setAttribute('alt', '');
+                im.onerror = function () { if (im.parentNode) im.parentNode.removeChild(im); };
+                im.src = el.bs_tile_img;
+                view.appendChild(im);
+            }
+            div('bs-svt__n', view, s && !el.bs_tile_img ? s.name : el.bs_tile_name || el.title || '＋ Добавить');
         }
         /** Ряды ниже фокуса. Ядро строит следующий ряд только в конце анимации прокрутки (и не чаще раза в 300 мс), а новую
          *  порцию просит, когда прокрутка дошла до конца. Если идти вниз быстрее (зажать «вниз», 10 нажатий по 250 мс), фокус

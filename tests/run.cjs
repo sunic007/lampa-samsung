@@ -236,15 +236,15 @@ t('кэш: метка ставится до #, а не во фрагмент', /
         /<svg class="bs-ssn__p"/.test(L.innerHTML) && /radial-gradient\(circle,#fff/.test(L.innerHTML) && (SN._seasonFlake().match(/M12 12L/g) || []).length === 6 &&
         /bs-ssn--winter \.bs-ssn__r\{[^}]*rotate\(12deg\)/.test(css) && /bs-ssn--winter:before\{/.test(css) && /bs-ssn--winter:after\{/.test(css));
     t('сезон: не мешает — ниже меню сверху и шапки (z 14 < 15), пульт и мышь не ловит, в настройках, окнах и без анимации спрятан',
-        /\.bs-ssn\{[^}]*z-index:14;pointer-events:none/.test(css) && /body\.settings--open \.bs-ssn,body\.selectbox--open \.bs-ssn,body\.bs-ssn-off \.bs-ssn/.test(css) && !/no--animation/.test(css) &&
+        /\.bs-ssn\{[^}]*z-index:14;pointer-events:none/.test(css) && /body\.settings--open>\.bs-ssn,body\.selectbox--open>\.bs-ssn,body\.bs-ssn-off>\.bs-ssn/.test(css) && !/no--animation/.test(css) &&
         /prefers-reduced-motion:reduce\)\{\.bs-ssn\{display:none\}/.test(css));
     t('сезон: правило 25 — анимируются только transform и opacity (листы, шапки); ни filter, ни blur',
         (css.match(/@(?:-webkit-)?keyframes[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g) || []).every(k => !/(top|left|margin|height|width):/.test(k.replace(/^[^{]*\{/, ''))) &&
         !/filter|blur/.test(css) && /will-change:transform/.test(css));
     SN._seasonApply();
     t('сезон: тот же сезон ещё раз — слой не пересоздаём', layer() === L);
-    follows.start(); t('сезон: началось видео — слоя нет', !layer());
-    follows.destroy(); t('сезон: плеер закрыли — снег снова', !!layer() && /bs-ssn--winter/.test(layer().className));
+    follows.start(); t('сезон: началось видео — слой спрятан классом (не пересоздаётся), шапок нет', layer() === L && /\bbs-ssn-off\b/.test(body.className) && !/\bbs-ssn-caps\b/.test(body.className));
+    follows.destroy(); t('сезон: плеер закрыли — снег снова, тот же слой', layer() === L && !/\bbs-ssn-off\b/.test(body.className) && /bs-ssn--winter/.test(layer().className));
     store.bs_season = 'autumn'; SN._season.kind = '-'; SN._seasonApply();
     t('сезон: сменили на осень — листья (svg), старый слой убран', /bs-ssn--autumn/.test(layer().className) && /<svg class="bs-ssn__p"/.test(layer().innerHTML) &&
         body.children.filter(e => /\bbs-ssn\b/.test(e.className)).length === 1);
@@ -261,11 +261,14 @@ t('кэш: метка ставится до #, а не во фрагмент', /
         const mkCard = () => { const v = mkEl('div'); v.className = 'card__view'; v.querySelector = q => (q === '.bs-cap' ? v.children.find(c => /bs-cap/.test(c.className)) || null : null);
             return { v, card: { querySelector: q => (q === '.card__view' ? v : null) } }; };
         for (let n = 0; n < 8; n++) views.push(mkCard());
-        doc.querySelectorAll = q => (q === '.activity--active .bs-st-card' ? views.map(x => x.card) : []);
+        doc.querySelectorAll = q => (q === '.activity--active .bs-st-card:not(.bs-gh__card)' ? views.map(x => x.card) : []);
+        const bc0 = body.className;
+        SN._capsTick(); t('снег на карточках: не в «Стриме» (классический вид) — карточки не обходим', views.every(x => !x.v.children.length));
+        body.className += ' bs-stream';
         doc.createElement = tag => { const e = mkEl(tag); Object.defineProperty(e, 'innerHTML', { set(h) { const m = /^<div class="([^"]+)"/.exec(h); const c = mkEl('div'); c.className = m ? m[1] : ''; c.html = h; e.firstChild = c; }, get() { return ''; } }); return e; };
         SN._capsTick(); SN._capsTick();
         const got = views.map(x => x.v.children.length);
-        doc.createElement = mkEl;
+        doc.createElement = mkEl; body.className = bc0;
         t('снег на карточках: блок снега в первых 5 карточках (видны на экране), по одному (повторный обход не дублирует), дальше — без',
             got.slice(0, 5).every(n => n === 1) && got[5] === 0 && got[6] === 0 && got[7] === 0 && /bs-cap bs-cap--4/.test(views[4].v.children[0].className) &&
             (views[0].v.children[0].html.match(/bs-cap__f\d/g) || []).length === 4 && /bs-cap__d--l/.test(views[0].v.children[0].html) && /bs-cap__c/.test(views[0].v.children[0].html));
@@ -7648,6 +7651,22 @@ async function serviceTests() {
                     !/\n\.bs-tab--on:after\{/.test(cssS) &&
                     !/\.bs-tab--sub\.bs-tab--on\{background:rgba/.test(cssS));
                 const V = z.M._svc, all = V.list.concat(V.colls), pills = all.map(v => [v.id, z.M._svcPill(v)]);
+                {   // «Новый год»: клипы и каналы из ny.json (ветка ny-data) — плитки с картинкой; ОК — плеер Lampa (клип — YouTube, ряд плейлистом)
+                    z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [{ id: 'xviBEvbxgZ0', t: 'Дискотека Авария — Новогодняя' }, { id: 'bad', t: 'x' }, { id: 'VWGBOGcrj4s', t: 'Нюша — Это Новый год' }], world: [] },
+                        ch: [{ n: 'Stingray Holiday Hits', u: 'https://a.b/c.m3u8', l: 'https://l/x.png' }, { n: 'Злой', u: 'javascript:alert(1)' }, { n: 'Лого', u: 'https://a/b.m3u8', l: 'x" onerror="1' }] } });
+                    let ru = null, ch = null; V.nyDataRow('yru', r => { ru = r; }); V.nyDataRow('nych', r => { ch = r; });
+                    t('новый год: клипы — по одному на верный id YouTube, картинка i.ytimg.com; каналы — только http(s), плохой логотип отброшен',
+                        ru.length === 2 && ru[0].bs_tile_img === 'https://i.ytimg.com/vi/xviBEvbxgZ0/mqdefault.jpg' && ru[0].bs_tile_kind === 'clip' &&
+                        ch.length === 2 && ch[0].bs_tile_img === 'https://l/x.png' && ch[1].bs_tile_img === '' && ch[0].bs_tile_kind === 'ch');
+                    const played = [], lists = [], P0 = z.ctx.Lampa.Player;
+                    z.ctx.Lampa.Player = { play: o => played.push(o), playlist: l => lists.push(l), listener: P0 && P0.listener };
+                    ru[1].params.emit.onlyEnter(); ch[0].params.emit.onlyEnter();
+                    z.ctx.Lampa.Player = P0;
+                    t('новый год: ОК на клипе — плеер Lampa со ссылкой YouTube, плейлист ряда с выбранного; на канале — его поток',
+                        played[0].url === 'https://www.youtube.com/watch?v=VWGBOGcrj4s' && played[0].youtube === true && lists[0].length === 2 && lists[0][0].url === played[0].url &&
+                        played[1].url === 'https://a.b/c.m3u8' && played[1].title === 'Stingray Holiday Hits');
+                    t('новый год: у «Музыки» и «Клипов» есть ряды каналов и клипов', V.ny.rowsBy.music.indexOf('nych') >= 0 && V.ny.rowsBy.clip.join() === 'yru,yworld,short');
+                }
                 t('сервисы: плашка сервиса в афише — цвет плитки сервиса, белый текст читается (контраст ≥ 4.5 у всех ' + all.length + ')',
                     all.length >= 15 && pills.every(x => /^#[0-9A-F]{6}$/i.test(x[1]) && cr('#F3F5FA', x[1]) >= 4.5) && z.M._svcPill(V.list[0]).toUpperCase() === V.list[0].tile.toUpperCase());
                 t('сервисы: плашка — в строке сведений (отдельной цветной строки над логотипом нет), не мельче 28 px, строка сведений — одна (хвост в «…»); со значком «ТОП 10» описание — 2 строки (текст не наезжает на «Сериалы · Фильмы»)',
