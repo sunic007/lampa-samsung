@@ -1432,14 +1432,14 @@ var BS_STAGES = {
     'Loading plugins': 'загружаю плагины',
     'Loading language': 'загружаю язык'
 };
-var bsStage = '', bsStageSince = 0;
+var bsStage = '';
 
 var bsStageTimer = setInterval(function () {
     bsNotyPolish();
     if (window.appready) { clearInterval(bsStageTimer); return; }
     var el = document.querySelector('.lp-status'), st = document.querySelector('.lp-step');
     var raw = el ? el.textContent : '';
-    if (raw && raw !== bsStage) { bsStage = raw; bsStageSince = Date.now(); }    // этап — для сообщения «не запустилась»
+    if (raw && raw !== bsStage) bsStage = raw;    // этап — для сообщения «не запустилась»
     if (st || bsLampaOwn) {                                         // Lampa показала свой экран загрузки — дальше только он
         if (!bsLampaOwn) { bsLampaOwn = true; bsHideStatus(); }
         return;
