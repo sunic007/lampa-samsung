@@ -188,7 +188,8 @@ var BSSeason = (function () {
     function capsTick() {
         if (document.hidden || !document.body || !hasCls(document.body, 'bs-ssn-caps') || !hasCls(document.body, 'bs-stream') || !document.querySelectorAll) return;
         var cards = document.querySelectorAll('.activity--active .bs-st-card:not(.bs-gh__card)'), i, v, d;
-        for (i = 0; i < cards.length && i < CAP_N; i++) {
+        // первая карточка — без шапки: над ней название ряда, шапка залезала под текст (тестер 2.4.42); снег — на 2-й…6-й
+        for (i = 1; i < cards.length && i <= CAP_N; i++) {
             v = cards[i].querySelector('.card__view');
             if (!v || v.querySelector('.bs-cap')) continue;
             d = document.createElement('div');
@@ -206,7 +207,7 @@ var BSSeason = (function () {
                 (L + 4) + '%{transform:translate3d(0,' + y + 'em,0);opacity:1}' + (L + 6) + '%,100%{transform:translate3d(0,' + y + 'em,0);opacity:0}');
         }
         // первая карточка стоит под названием ряда — снежинка падает с меньшей высоты, по названию не пролетает
-        for (k = 0; k < CAP_LAND.length; k++) s += fall('bs-cap-f' + k, k, 1.8) + fall('bs-cap-g' + k, k, 0.32);
+        for (k = 0; k < CAP_LAND.length; k++) s += fall('bs-cap-f' + k, k, 1.8);
         // шапка: ступенька после каждой снежинки, потом оседает и тает
         s += kf('bs-cap-h', '0%,' + CAP_LAND[0] + '%{transform:scaleY(.02);opacity:0}' + (CAP_LAND[0] + 1.5) + '%,' + CAP_LAND[1] + '%{transform:scaleY(.28);opacity:1}' +
             (CAP_LAND[1] + 1.5) + '%,' + CAP_LAND[2] + '%{transform:scaleY(.52)}' + (CAP_LAND[2] + 1.5) + '%,' + CAP_LAND[3] + '%{transform:scaleY(.76)}' +
@@ -224,18 +225,17 @@ var BSSeason = (function () {
             B + '.bs-cap__f{bottom:0;margin-left:-.2em;border-radius:50%;opacity:0;background:radial-gradient(circle,#fff 0,#fff 40%,rgba(235,244,255,.6) 64%,rgba(235,244,255,0) 74%)}' +
             B + '.bs-cap__d{bottom:-.55em;width:.24em;height:.62em;border-radius:.12em .12em .14em .14em;background:radial-gradient(ellipse at 50% 72%,#fff 0,#f2f7ff 45%,rgba(214,232,255,.85) 100%);' +
             '-webkit-transform-origin:50% 0;transform-origin:50% 0;opacity:0;' + an('bs-cap-d ' + CAP_P + 's ease-in infinite') + '}' +
-            B + '.bs-cap--0 .bs-cap__h{height:.62em}' + B + '.bs-cap__d--l{left:-.1em}' + B + '.bs-cap__d--r{right:-.1em;-webkit-animation-delay:-1.2s;animation-delay:-1.2s}' +
+            B + '.bs-cap__d--l{left:-.1em}' + B + '.bs-cap__d--r{right:-.1em;-webkit-animation-delay:-1.2s;animation-delay:-1.2s}' +
             B + '.bs-cap__c{right:-.05em;bottom:-.1em;width:.2em;height:.2em;border-radius:50%;background:#fff;opacity:0;box-shadow:-.3em .45em 0 -.02em #f2f7ff,.1em .9em 0 -.04em #fff;' +
             an('bs-cap-c ' + CAP_P + 's linear infinite') + '}';
         for (k = 0; k < CAP_LAND.length; k++) {
-            s += B + '.bs-cap__f' + k + '{' + an('bs-cap-f' + k + ' ' + CAP_P + 's linear infinite') + '}' +
-                B + '.bs-cap--0 .bs-cap__f' + k + '{-webkit-animation-name:bs-cap-g' + k + ';animation-name:bs-cap-g' + k + '}';
+            s += B + '.bs-cap__f' + k + '{' + an('bs-cap-f' + k + ' ' + CAP_P + 's linear infinite') + '}';
         }
         // у каждой карточки свой сдвиг цикла (все части блока — одинаковый, чтобы снежинка и шапка совпадали)
-        for (i = 1; i < CAP_N; i++) {
-            dl = -(i * CAP_STEP).toFixed(1) + 's';
+        for (i = 2; i <= CAP_N; i++) {
+            dl = -((i - 1) * CAP_STEP).toFixed(1) + 's';
             s += B + '.bs-cap--' + i + ' .bs-cap__h,' + B + '.bs-cap--' + i + ' .bs-cap__f,' + B + '.bs-cap--' + i + ' .bs-cap__d--l,' + B + '.bs-cap--' + i + ' .bs-cap__c{-webkit-animation-delay:' + dl + ';animation-delay:' + dl + '}' +
-                B + '.bs-cap--' + i + ' .bs-cap__d--r{-webkit-animation-delay:' + (-(i * CAP_STEP) - 1.2).toFixed(1) + 's;animation-delay:' + (-(i * CAP_STEP) - 1.2).toFixed(1) + 's}';
+                B + '.bs-cap--' + i + ' .bs-cap__d--r{-webkit-animation-delay:' + (-((i - 1) * CAP_STEP) - 1.2).toFixed(1) + 's;animation-delay:' + (-((i - 1) * CAP_STEP) - 1.2).toFixed(1) + 's}';
         }
         return s;
     }
@@ -363,141 +363,84 @@ var BSSeason = (function () {
     function wxCached() { var c = readJson('bs_wx'); return c && c.at && Date.now() - c.at < WX_STALE && WX_TEXT[c.kind] ? c : null; }
 
     /* ---------- заставка ----------
-     * Свой тип заставки Lampa (Screensaver.class_list.bs_weather): небо и погода на весь экран, часы, дата, погода
-     * текстом. Включена «Погода на заставке» — Lampa по таймеру показывает её вместо выбранной (выбор и время не трогаем). */
-    var SC = 'bs-wx';
-    function wxCloud() {
-        return '<svg viewBox="0 0 200 90" preserveAspectRatio="none"><path d="M30 80C10 80 4 62 18 54C12 36 34 26 48 36C54 14 86 8 98 28C110 10 146 14 148 38C170 32 190 46 182 62C196 70 188 82 172 80Z" fill="currentColor"/></svg>';
-    }
-    function wxRain(n, count) {
-        var r = seasonRnd(n * 131 + count), half = '', i;
-        for (i = 0; i < count; i++) half += '<i style="left:' + (r() * 100).toFixed(1) + '%;top:' + (r() * 48).toFixed(1) + '%;height:' + (1.4 + r() * 1.6).toFixed(2) + 'em;opacity:' + (0.35 + r() * 0.4).toFixed(2) + '"></i>';
-        return '<div class="' + SC + '__rain ' + SC + '__rain' + n + '">' + half + half.replace(/top:([0-9.]+)%/g, function (m, t) { return 'top:' + (+t + 50).toFixed(1) + '%'; }) + '</div>';
-    }
-    function wxLayer(kind, a, b, c) {
-        return '<div class="bs-ssn bs-ssn--' + kind + ' ' + SC + '__fx"><div class="bs-ssn__r">' + seasonSheet(kind, 1, a) + seasonSheet(kind, 2, b) + (c ? seasonSheet(kind, 3, c) : '') + '</div></div>';
-    }
-    /** Небо и эффекты для погоды w (или по времени года, если w нет). */
-    function wxScene(w) {
-        var kind = w ? w.kind : '', night = w ? !w.day : false, sky, fx = '', i, r, st = '';
-        if (!w) {
-            var s = seasonOf(new Date());
-            kind = s === 'winter' ? 'snow' : s === 'autumn' ? 'cloudy' : s === 'spring' ? 'partly' : 'clear';
-            sky = 'season-' + s;
-        } else sky = kind + (night ? '-night' : '');
-        var grey = kind === 'cloudy' || kind === 'rain' || kind === 'drizzle' || kind === 'thunder' || kind === 'snow' || kind === 'fog';
-        if ((kind === 'clear' || kind === 'partly') && !night) fx += '<div class="' + SC + '__sun"></div>';
-        if (night && (kind === 'clear' || kind === 'partly')) {
-            r = seasonRnd(77);
-            for (i = 0; i < 70; i++) {
-                var z = (0.12 + r() * 0.16).toFixed(2);
-                st += '<i style="left:' + (r() * 100).toFixed(1) + '%;top:' + (r() * 62).toFixed(1) + '%;opacity:' + (0.35 + r() * 0.6).toFixed(2) + ';width:' + z + 'em;height:' + z + 'em"></i>';
-            }
-            fx += '<div class="' + SC + '__stars">' + st + '</div><div class="' + SC + '__moon"></div>';
-        }
-        if (kind === 'partly' || grey) {
-            var n = kind === 'partly' ? 3 : kind === 'snow' ? 3 : 5;
-            for (i = 0; i < n; i++) fx += '<div class="' + SC + '__cloud ' + SC + '__cloud' + (i + 1) + '">' + wxCloud() + '</div>';
-        }
-        if (kind === 'fog') fx += '<div class="' + SC + '__fog"></div><div class="' + SC + '__fog ' + SC + '__fog--b"></div>';
-        if (kind === 'rain' || kind === 'drizzle' || kind === 'thunder') fx += '<div class="' + SC + '__tilt">' + wxRain(1, kind === 'drizzle' ? 26 : 46) + wxRain(2, kind === 'drizzle' ? 18 : 34) + '</div>';
-        if (kind === 'thunder') fx += '<div class="' + SC + '__flash"></div>';
-        if (kind === 'snow') fx += wxLayer('winter', 22, 20, 18);
-        if (!w && sky === 'season-spring') fx += wxLayer('spring', 9, 8);
-        if (!w && sky === 'season-autumn') fx += wxLayer('autumn', 9, 8);
-        return { sky: sky, fx: fx };
-    }
+     * Свой тип заставки Lampa (Screensaver.class_list.bs_weather), как Ambient Mode в Google TV (владелец 2026-12-11: «не
+     * красиво, нужно именно от самого Google, самому ничего не надо», «как в Google TV — живые фото с погодой»): на весь
+     * экран — лента живых фото Google (та же страница Chromecast, что у заставки «ChromeCast» ядра), поверх в правом нижнем
+     * углу — часы, дата и погода значком погоды Google. Своё небо не рисуем. Страница Google сама пишет внизу справа часы
+     * (12 ч) и «Change your backgrounds…» — рамку делаем выше экрана, эта строка уходит за нижний край; на её месте — наше.
+     * Google не открылся — тёмный фон с теми же часами и погодой. */
+    var SC = 'bs-wx', G_HOME = 'https://clients3.google.com/cast/chromecast/home', G_ICON = 'https://ssl.gstatic.com/onebox/weather/64/';
+    // значки погоды Google (те же, что в поиске Google); ночью «ясно» — без значка (у Google нет ночного)
+    var WX_ICON = { clear: 'sunny', partly: 'partly_cloudy', cloudy: 'cloudy', fog: 'fog', drizzle: 'rain_light', rain: 'rain', snow: 'snow', thunder: 'thunderstorms' };
     function two(n) { return (n < 10 ? '0' : '') + n; }
     var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
     var DAYS = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
     function deg(t) { if (t == null) return ''; t = Math.round(t); return (t > 0 ? '+' : t < 0 ? '−' : '') + Math.abs(t) + '°'; }
+    /** Значок погоды Google для w или ''. */
+    function wxIcon(w) {
+        if (!w || !WX_ICON[w.kind] || (w.kind === 'clear' && w.day === false)) return '';
+        return G_ICON + WX_ICON[w.kind] + '.png';
+    }
     function wxInfo(w) {
         if (!w) return '';
-        var line = deg(w.temp) + ' · ' + WX_TEXT[w.kind] + (w.city ? ' · ' + w.city : ''), sub = [];
-        if (w.feels != null && Math.round(w.feels) !== Math.round(w.temp)) sub.push('ощущается как ' + deg(w.feels));
-        if (w.wind != null) sub.push('ветер ' + Math.round(w.wind) + ' м/с');
-        return '<div class="' + SC + '__wx">' + esc(line) + '</div>' + (sub.length ? '<div class="' + SC + '__sub">' + esc(sub.join(', ')) + '</div>' : '');
+        var ic = wxIcon(w), sub = [WX_TEXT[w.kind]];
+        if (w.city) sub.push(w.city);
+        return '<div class="' + SC + '__wx">' + (ic ? '<img class="' + SC + '__ic" alt="" src="' + esc(ic) + '">' : '') +
+            '<span class="' + SC + '__t">' + esc(deg(w.temp)) + '</span></div><div class="' + SC + '__sub">' + esc(sub.join(' · ')) + '</div>';
     }
     function kf(n, body) { return '@-webkit-keyframes ' + n + '{' + body.replace(/transform:/g, '-webkit-transform:') + '}@keyframes ' + n + '{' + body + '}'; }
     function an(v) { return '-webkit-animation:' + v + ';animation:' + v; }
     function wxCss() {
-        if (document.getElementById && document.getElementById('bs-wx-css')) return;
-        var P = '.' + SC, css = kf('bs-wx-drift', 'from{transform:translate3d(-40em,0,0)}to{transform:translate3d(140em,0,0)}') +
-            kf('bs-wx-rain', 'from{transform:translate3d(0,-50%,0)}to{transform:translate3d(0,0,0)}') +
-            kf('bs-wx-pulse', '0%,100%{opacity:.8}50%{opacity:1}') +
-            kf('bs-wx-flash', '0%,90%,93.5%,96%,100%{opacity:0}91%{opacity:.55}95%{opacity:.35}') +
-            kf('bs-wx-fog', 'from{transform:translate3d(-25%,0,0)}to{transform:translate3d(0,0,0)}') +
-            kf('bs-wx-float', '0%,100%{transform:translate3d(0,0,0)}25%{transform:translate3d(3em,-1.5em,0)}50%{transform:translate3d(6em,0,0)}75%{transform:translate3d(3em,1.2em,0)}') +
-            P + '{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden;color:#fff;background:#1b2433}' +
-            P + '--clear{background:linear-gradient(to bottom,#1f6fc4 0%,#5aa7e6 55%,#bfe0f6 100%)}' +
-            P + '--partly{background:linear-gradient(to bottom,#2d74bd 0%,#79acd9 60%,#c9dced 100%)}' +
-            P + '--clear-night,' + P + '--partly-night{background:linear-gradient(to bottom,#060b1d 0%,#111d3f 60%,#26345e 100%)}' +
-            P + '--cloudy{background:linear-gradient(to bottom,#59636f 0%,#8a949f 60%,#b5bcc4 100%)}' +
-            P + '--cloudy-night,' + P + '--rain-night,' + P + '--drizzle-night,' + P + '--fog-night{background:linear-gradient(to bottom,#12171f 0%,#242c38 60%,#38424f 100%)}' +
-            P + '--fog{background:linear-gradient(to bottom,#8d959c 0%,#b8bec3 55%,#d5d9dc 100%)}' +
-            P + '--rain,' + P + '--drizzle{background:linear-gradient(to bottom,#323a46 0%,#4e5966 60%,#6f7a86 100%)}' +
-            P + '--thunder,' + P + '--thunder-night{background:linear-gradient(to bottom,#14161f 0%,#272b39 60%,#3b4152 100%)}' +
-            P + '--snow{background:linear-gradient(to bottom,#4c5f7a 0%,#7d91ab 60%,#c3cfdd 100%)}' +
-            P + '--snow-night{background:linear-gradient(to bottom,#151d2e 0%,#2b3a55 60%,#55667f 100%)}' +
-            P + '--season-winter{background:linear-gradient(to bottom,#1d2a44 0%,#3b5272 60%,#8098b4 100%)}' +
-            P + '--season-spring{background:linear-gradient(to bottom,#3a7cc2 0%,#8fbbe3 60%,#f1dbe6 100%)}' +
-            P + '--season-summer{background:linear-gradient(to bottom,#1f6fc4 0%,#5aa7e6 55%,#ffe3a8 100%)}' +
-            P + '--season-autumn{background:linear-gradient(to bottom,#3b3a48 0%,#7a6052 60%,#c08a55 100%)}' +
-            P + '__sun{position:absolute;right:4%;top:-6%;width:22em;height:22em;border-radius:50%;' +
-            'background:radial-gradient(circle,#fffbe6 0,#fff2b0 16%,rgba(255,226,120,.5) 32%,rgba(255,214,110,0) 68%);' + an('bs-wx-pulse 7s ease-in-out infinite') + '}' +
-            P + '__moon{position:absolute;right:14%;top:12%;width:6em;height:6em;border-radius:50%;background:radial-gradient(circle at 38% 38%,#fffef5 0,#ecebdd 55%,#c9c8b8 100%);box-shadow:0 0 3em 1em rgba(236,235,221,.18)}' +
-            P + '__stars{position:absolute;left:0;top:0;right:0;bottom:0;' + an('bs-wx-pulse 5s ease-in-out infinite') + '}' + P + '__stars i{position:absolute;display:block;border-radius:50%;background:#fff}' +
-            P + '__cloud{position:absolute;left:0;width:34em;height:13em;color:rgba(255,255,255,.85);will-change:transform;' + an('bs-wx-drift 160s linear infinite') + '}' +
-            P + '__cloud svg{display:block;width:100%;height:100%}' +
-            P + '__cloud1{top:6%;-webkit-animation-delay:-20s;animation-delay:-20s}' +
-            P + '__cloud2{top:20%;width:26em;height:10em;opacity:.8;-webkit-animation-duration:210s;animation-duration:210s;-webkit-animation-delay:-120s;animation-delay:-120s}' +
-            P + '__cloud3{top:2%;width:42em;height:15em;opacity:.7;-webkit-animation-duration:260s;animation-duration:260s;-webkit-animation-delay:-200s;animation-delay:-200s}' +
-            P + '__cloud4{top:30%;width:30em;height:11em;opacity:.6;-webkit-animation-duration:190s;animation-duration:190s;-webkit-animation-delay:-60s;animation-delay:-60s}' +
-            P + '__cloud5{top:12%;width:38em;height:14em;opacity:.65;-webkit-animation-duration:240s;animation-duration:240s;-webkit-animation-delay:-160s;animation-delay:-160s}' +
-            P + '--cloudy ' + P + '__cloud,' + P + '--snow ' + P + '__cloud,' + P + '--fog ' + P + '__cloud,' + P + '--season-winter ' + P + '__cloud{color:rgba(225,230,236,.75)}' +
-            P + '--rain ' + P + '__cloud,' + P + '--drizzle ' + P + '__cloud,' + P + '--thunder ' + P + '__cloud,' + P + '--thunder-night ' + P + '__cloud,' +
-            P + '--cloudy-night ' + P + '__cloud,' + P + '--rain-night ' + P + '__cloud,' + P + '--snow-night ' + P + '__cloud,' + P + '--season-autumn ' + P + '__cloud{color:rgba(90,100,115,.75)}' +
-            P + '__tilt{position:absolute;left:-15%;top:-12%;width:130%;height:124%;-webkit-transform:rotate(10deg);transform:rotate(10deg)}' +
-            P + '__rain{position:absolute;left:0;top:0;width:100%;height:200%;will-change:transform;' + an('bs-wx-rain 1.6s linear infinite') + '}' +
-            P + '__rain2{-webkit-animation-duration:2.4s;animation-duration:2.4s;opacity:.6}' +
-            P + '__rain i{position:absolute;display:block;width:.12em;border-radius:.1em;background:linear-gradient(to bottom,rgba(210,225,245,0),rgba(210,225,245,.85))}' +
-            P + '--drizzle ' + P + '__rain,' + P + '--drizzle-night ' + P + '__rain{-webkit-animation-duration:3s;animation-duration:3s}' +
-            P + '__flash{position:absolute;left:0;top:0;right:0;bottom:0;background:#e9efff;opacity:0;' + an('bs-wx-flash 11s linear infinite') + '}' +
-            P + '__fog{position:absolute;left:0;top:30%;width:200%;height:45%;background:linear-gradient(to bottom,rgba(255,255,255,0),rgba(255,255,255,.45) 50%,rgba(255,255,255,0));' + an('bs-wx-fog 70s linear infinite alternate') + '}' +
-            P + '__fog--b{top:55%;opacity:.7;-webkit-animation-duration:95s;animation-duration:95s}' +
-            P + ' ' + P + '__fx{position:absolute;z-index:auto;font-size:1.3em}' +
-            P + '__shade{position:absolute;left:0;right:0;bottom:0;height:60%;background:linear-gradient(to top,rgba(0,0,0,.55),rgba(0,0,0,0))}' +
-            P + '__info{position:absolute;left:6%;bottom:9%;text-shadow:0 .1em .4em rgba(0,0,0,.45);' + an('bs-wx-float 240s ease-in-out infinite') + '}' +
-            P + '__time{font-size:7em;font-weight:300;line-height:1}' +
-            P + '__date{font-size:1.9em;margin-top:.3em;opacity:.9}' +
-            P + '__wx{font-size:2.6em;font-weight:600;margin-top:.7em}' +
-            P + '__sub{font-size:1.6em;margin-top:.3em;opacity:.85}';
-        var st = document.createElement('style');
+        if (WX.css && WX.css.parentNode) return;
+        var sh = 'text-shadow:0 .05em .4em rgba(0,0,0,.55)';
+        var css = '.' + SC + '{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden;background:#0b0d12;color:#fff;font-family:inherit}' +
+            '.' + SC + '__g{position:absolute;left:0;top:0;width:100%;height:118%;border:0;pointer-events:none}' +
+            // затемнение в углу с часами — текст читается на любом фото (как в Google TV)
+            '.' + SC + '__shade{position:absolute;right:0;bottom:0;width:60%;height:45%;background:radial-gradient(ellipse at 100% 100%,rgba(0,0,0,.55),rgba(0,0,0,0) 70%)}' +
+            '.' + SC + '__info{position:absolute;right:5%;bottom:7%;text-align:right;' + sh + '}' +
+            '.' + SC + '__time{font-size:6em;font-weight:300;line-height:1;letter-spacing:-.02em}' +
+            '.' + SC + '__date{font-size:1.6em;opacity:.9;margin-top:.25em}' +
+            '.' + SC + '__wx{margin-top:.6em;font-size:2.4em;font-weight:400;line-height:1}' +
+            '.' + SC + '__ic{width:1.25em;height:1.25em;vertical-align:middle;margin-right:.25em}' +
+            '.' + SC + '__t{vertical-align:middle}' +
+            '.' + SC + '__sub{font-size:1.45em;opacity:.9;margin-top:.3em}';
+        var st = WX.css = document.createElement('style');
         st.id = 'bs-wx-css';
         st.textContent = css;
         (document.head || document.body).appendChild(st);
     }
     /** Заставка Lampa: new Saver(params); create(); render() → элемент; destroy(). */
-    function Saver() { this.el = null; this.clock = 0; this.dead = false; }
+    function Saver() { this.el = null; this.box = null; this.clock = 0; this.dead = false; }
     Saver.prototype.create = function () {
         var self = this, c = readJson('bs_wx');
-        seasonCss(); wxCss();
+        wxCss();
         this.el = document.createElement('div');
+        this.el.className = SC;
+        this.el.setAttribute('data-wx', 'google');
+        var fr = document.createElement('iframe');
+        fr.className = SC + '__g';
+        fr.setAttribute('scrolling', 'no');
+        fr.setAttribute('tabindex', '-1');
+        fr.src = G_HOME;
+        this.el.appendChild(fr);
+        this.el.appendChild(document.createElement('div')).className = SC + '__shade';
+        this.box = this.el.appendChild(document.createElement('div'));
+        this.box.className = SC + '__info';
         this.draw(wxCached());
         this.clock = setInterval(function () { self.tick(); }, 15000);
         if (!c || !c.at || Date.now() - c.at >= WX_TTL) wxGet(function (w) { if (!self.dead && w) self.draw(w); });
     };
     Saver.prototype.draw = function (w) {
-        var sc = wxScene(w);
-        if (dev('weak')) sc.fx = '';                            // слабый ТВ — небо и текст без движения (ревью 2.4.42)
-        this.el.className = SC + ' ' + SC + '--' + sc.sky;
-        this.el.setAttribute('data-wx', w ? w.kind : 'season');
-        this.el.innerHTML = sc.fx + '<div class="' + SC + '__shade"></div><div class="' + SC + '__info"><div class="' + SC + '__time"></div><div class="' + SC + '__date"></div>' + wxInfo(w) + '</div>';
+        if (!this.box) return;
+        this.el.setAttribute('data-wx', w ? w.kind : 'google');
+        this.box.innerHTML = '<div class="' + SC + '__time"></div><div class="' + SC + '__date"></div>' + wxInfo(w);
+        var im = this.box.querySelector ? this.box.querySelector('.' + SC + '__ic') : null;
+        if (im) im.onerror = function () { if (im.parentNode) im.parentNode.removeChild(im); };
         this.tick();
     };
     Saver.prototype.tick = function () {
-        if (!this.el || !this.el.querySelector) return;
-        var d = new Date(), t = this.el.querySelector('.' + SC + '__time'), dt = this.el.querySelector('.' + SC + '__date');
+        if (!this.box || !this.box.querySelector) return;
+        var d = new Date(), t = this.box.querySelector('.' + SC + '__time'), dt = this.box.querySelector('.' + SC + '__date');
         if (t) t.textContent = two(d.getHours()) + ':' + two(d.getMinutes());
         if (dt) dt.textContent = DAYS[d.getDay()] + ', ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
     };
@@ -506,7 +449,7 @@ var BSSeason = (function () {
         this.dead = true;
         clearInterval(this.clock);
         if (this.el && this.el.parentNode) this.el.parentNode.removeChild(this.el);
-        this.el = null;
+        this.el = this.box = null;
     };
     function saverOn() { return lsGet('bs_ss_weather') !== 'false'; }
     /** Погода вместо заставки ядра — только если тип заставки не выбран или стоит по умолчанию («Aerial»): выбранный человеком
@@ -515,7 +458,8 @@ var BSSeason = (function () {
         if (!saverOn()) return false;
         var t = '';
         try { t = lsGet('screensaver_type') || ''; } catch (e) {}
-        return !t || t === 'aerial';
+        // «Природа» в браузере ставит сам loader.js (bs_ss_web: видео Aerial там не грузится) — человек её не выбирал (тестер 2.4.42)
+        return !t || t === 'aerial' || (t === 'nature' && lsGet('bs_ss_web') === '1' && lsGet('bs_ss_pick') !== '1');
     }
     /** Заставка вообще может показаться: включена в Lampa и будет нашей — только тогда погоду грузим заранее. */
     function saverUse() {
@@ -559,7 +503,7 @@ var BSSeason = (function () {
         });
         api.addParam({
             component: C,
-            param: { name: 'bs_weather_city', type: 'input', values: '', placeholder: 'Ташкент', 'default': '' },
+            param: { name: 'bs_weather_city', type: 'input', values: '', placeholder: 'Например: Ташкент', 'default': '' },
             field: { name: 'Город для погоды', description: 'Пусто — определить по интернету' },
             onChange: function (v) {
                 lsSet('bs_weather_city', String(v || ''));
@@ -585,5 +529,5 @@ var BSSeason = (function () {
     }
 
     return { start: start, _seasonOf: seasonOf, _seasonWant: seasonWant, _seasonApply: seasonApply, _season: SEASON, _seasonSheet: seasonSheet, _seasonFlake: seasonFlake,
-        _capsCss: capsCss, _capsTick: capsTick, _cap: CAP, _wmo: wmoKind, _wwo: wwoKind, _wxGet: wxGet, _wxPlace: wxPlace, _wxScene: wxScene, _Saver: Saver, _saverInstall: saverInstall, _wx: WX };
+        _capsCss: capsCss, _capsTick: capsTick, _cap: CAP, _wmo: wmoKind, _wwo: wwoKind, _wxGet: wxGet, _wxPlace: wxPlace, _wxIcon: wxIcon, _wxInfo: wxInfo, _Saver: Saver, _saverInstall: saverInstall, _wx: WX };
 })();

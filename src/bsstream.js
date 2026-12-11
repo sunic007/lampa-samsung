@@ -1986,7 +1986,7 @@ var BSStream = (function () {
             case 'ru': return m + k + 'with_original_language=ru&primary_release_date.gte=1992-01-01&sort_by=vote_count.desc';
             case 'fresh': return m + k + 'primary_release_date.gte=' + d(-400) + '&primary_release_date.lte=' + d(0) + '&sort_by=popularity.desc';
             case 'show': return 'discover/tv?include_adult=false&' + k + 'without_genres=16,10762,10763,10764,10767&sort_by=popularity.desc';
-            case 'kids': return 'discover/tv?include_adult=false&' + k + 'with_genres=16%7C10751%7C10762&sort_by=popularity.desc';
+            case 'kids': return 'discover/tv?include_adult=false&' + k + 'with_genres=10751%7C10762&sort_by=popularity.desc';   // семейные и детские (без жанра «анимация»: туда попадало аниме для взрослых)
             case 'special': return m + 'with_keywords=255088&sort_by=popularity.desc';
             case 'concert': return m + 'with_keywords=6029,207317&sort_by=popularity.desc';
             case 'song': return m + k + 'with_genres=10402&with_original_language=ru&sort_by=popularity.desc';

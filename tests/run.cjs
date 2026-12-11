@@ -269,15 +269,15 @@ t('кэш: метка ставится до #, а не во фрагмент', /
         SN._capsTick(); SN._capsTick();
         const got = views.map(x => x.v.children.length);
         doc.createElement = mkEl; body.className = bc0;
-        t('снег на карточках: блок снега в первых 5 карточках (видны на экране), по одному (повторный обход не дублирует), дальше — без',
-            got.slice(0, 5).every(n => n === 1) && got[5] === 0 && got[6] === 0 && got[7] === 0 && /bs-cap bs-cap--4/.test(views[4].v.children[0].className) &&
-            (views[0].v.children[0].html.match(/bs-cap__f\d/g) || []).length === 4 && /bs-cap__d--l/.test(views[0].v.children[0].html) && /bs-cap__c/.test(views[0].v.children[0].html));
+        t('снег на карточках: первая карточка без шапки (над ней название ряда), со 2-й по 6-ю — по одному блоку (повторный обход не дублирует), дальше — без',
+            got[0] === 0 && got.slice(1, 6).every(n => n === 1) && got[6] === 0 && got[7] === 0 && /bs-cap bs-cap--5/.test(views[5].v.children[0].className) &&
+            (views[1].v.children[0].html.match(/bs-cap__f\d/g) || []).length === 4 && /bs-cap__d--l/.test(views[1].v.children[0].html) && /bs-cap__c/.test(views[1].v.children[0].html));
     }
     t('снег на карточках: снежинка падает и ложится на край (≈1,8 em сверху до края), шапка растёт ступеньками после каждой (.28 → .52 → .76 → 1), потом капли и комочки',
-        /@keyframes bs-cap-f0\{0%,3%\{transform:translate3d\(0,-1\.8em,0\);opacity:0\}/.test(caps) && /10%\{transform:translate3d\(0,-0\.12em,0\);opacity:1\}/.test(caps) && /\.bs-cap--0 \.bs-cap__f0\{-webkit-animation-name:bs-cap-g0/.test(caps) && /@keyframes bs-cap-g0\{0%,3%\{transform:translate3d\(0,-0\.32em,0\)/.test(caps) &&
+        /@keyframes bs-cap-f0\{0%,3%\{transform:translate3d\(0,-1\.8em,0\);opacity:0\}/.test(caps) && /10%\{transform:translate3d\(0,-0\.12em,0\);opacity:1\}/.test(caps) && !/bs-cap--0/.test(caps) &&
         /@keyframes bs-cap-h\{[^@]*scaleY\(\.28\)[^@]*scaleY\(\.52\)[^@]*scaleY\(\.76\)[^@]*scaleY\(1\)/.test(caps) && /@keyframes bs-cap-d\{/.test(caps) && /@keyframes bs-cap-c\{/.test(caps));
     t('снег на карточках: у карточки свой сдвиг цикла, у всех частей блока один и тот же (снежинка совпадает с шапкой)',
-        /\.bs-cap--3 \.bs-cap__h,[^{]*\.bs-cap--3 \.bs-cap__f,[^{]*\{-webkit-animation-delay:-15\.9s;animation-delay:-15\.9s\}/.test(caps));
+        /\.bs-cap--4 \.bs-cap__h,[^{]*\.bs-cap--4 \.bs-cap__f,[^{]*\{-webkit-animation-delay:-15\.9s;animation-delay:-15\.9s\}/.test(caps) && !/\.bs-cap--1 \.bs-cap__h,/.test(caps));
     t('снег на карточках: только transform и opacity; над постером и сбоку (bottom:100%), пульт не ловит; без filter',
         (caps.match(/@keyframes [^{]*\{(?:[^{}]*\{[^}]*\})*\}/g) || []).every(k => !/(top|left|bottom|height|width|margin|background|filter):/.test(k.replace(/^[^{]*\{/, ''))) &&
         /\.bs-cap\{display:block;position:absolute;[^}]*bottom:100%[^}]*pointer-events:none/.test(caps) && !/filter|blur/.test(caps) && /\.bs-cap\{display:none\}/.test(caps));
@@ -291,12 +291,12 @@ t('кэш: метка ставится до #, а не во фрагмент', /
         SN._wmo(63) === 'rain' && SN._wmo(81) === 'rain' && SN._wmo(73) === 'snow' && SN._wmo(86) === 'snow' && SN._wmo(95) === 'thunder');
     t('погода: коды wttr.in → те же виды', SN._wwo(113) === 'clear' && SN._wwo(116) === 'partly' && SN._wwo(122) === 'cloudy' && SN._wwo(248) === 'fog' &&
         SN._wwo(266) === 'drizzle' && SN._wwo(302) === 'rain' && SN._wwo(338) === 'snow' && SN._wwo(371) === 'snow' && SN._wwo(389) === 'thunder');
-    const sc = k => SN._wxScene(k ? { kind: k, day: true } : null), scn = k => SN._wxScene({ kind: k, day: false });
-    t('заставка: снег — снегопад, дождь — косые струи, гроза — вспышки, туман — полосы, пасмурно — облака, ясно днём — солнце, ночью — звёзды и луна',
-        /bs-ssn--winter/.test(sc('snow').fx) && /bs-wx__rain1/.test(sc('rain').fx) && /bs-wx__flash/.test(sc('thunder').fx) && /bs-wx__fog/.test(sc('fog').fx) &&
-        /bs-wx__cloud5/.test(sc('cloudy').fx) && /bs-wx__sun/.test(sc('clear').fx) && !/bs-wx__sun/.test(scn('clear').fx) && /bs-wx__moon/.test(scn('clear').fx) &&
-        scn('clear').sky === 'clear-night' && sc('rain').sky === 'rain');
-    t('заставка: погоды нет — тема по времени года', /^season-(winter|spring|summer|autumn)$/.test(sc(null).sky) && sc(null).sky === 'season-' + SN._seasonOf(new Date()));
+    t('заставка как в Google TV: значки погоды Google (ssl.gstatic.com), ночью «ясно» — без значка; температура, вид и город в подписи, текст экранирован',
+        SN._wxIcon({ kind: 'snow', day: true }) === 'https://ssl.gstatic.com/onebox/weather/64/snow.png' && SN._wxIcon({ kind: 'clear', day: false }) === '' &&
+        SN._wxIcon({ kind: 'thunder', day: false }) === 'https://ssl.gstatic.com/onebox/weather/64/thunderstorms.png' && SN._wxIcon(null) === '' &&
+        /bs-wx__ic[^>]*src="https:\/\/ssl\.gstatic\.com\/onebox\/weather\/64\/cloudy\.png"/.test(SN._wxInfo({ kind: 'cloudy', temp: 6.4, day: true, city: 'Ташкент' })) &&
+        />\+6°</.test(SN._wxInfo({ kind: 'cloudy', temp: 6.4, day: true, city: 'Ташкент' })) && /Пасмурно · Ташкент/.test(SN._wxInfo({ kind: 'cloudy', temp: 6, day: true, city: 'Ташкент' })) &&
+        !/<b>/.test(SN._wxInfo({ kind: 'cloudy', temp: 1, city: '<b>x</b>' })));
 }
 {
     // громкость: память по карточке, ночной предел
