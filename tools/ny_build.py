@@ -280,16 +280,17 @@ def embeddable(vid):
     """oEmbed: 200 — видео можно показывать в чужом приложении (плеер YouTube Lampa); 401/403/404 — нельзя или удалено
     (Sing King, например, запрещает — в Lampa такое не включится). Сеть упала — считаем можно."""
     u = 'https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=' + vid
-    for _ in range(2):
+    for n in range(3):
         try:
             with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA}), timeout=15):
                 return True
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 404):
                 return False
+            time.sleep(2 + 3 * n)             # 429 / 5xx — YouTube просит подождать: ждём и спрашиваем снова
         except Exception:
             time.sleep(1)
-    return True
+    return True                               # так и не ответил — не знаем; лучше оставить, чем потерять песню
 
 
 def only_embeddable(groups):

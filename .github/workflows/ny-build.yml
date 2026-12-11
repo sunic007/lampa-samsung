@@ -35,25 +35,31 @@ jobs:
         run: python3 tools/ny_build.py out
       - name: Build karaoke
         timeout-minutes: 40
+        continue-on-error: true       # не успел или упал — ниже оставим вчерашний каталог
+        run: python3 tools/karaoke_build.py out
+      - name: Check karaoke
         run: |
-          python3 tools/karaoke_build.py out || true
           python3 - <<'EOF'
-          import json, os, sys, urllib.request
-          n = 0
+          import json, sys, urllib.request
+          n, c = 0, {}
           try:
-              n = len(json.load(open('out/karaoke.json', encoding='utf-8'))['s'])
+              j = json.load(open('out/karaoke.json', encoding='utf-8'))
+              n, c = len(j['s']), {k: len(v) for k, v in j['c'].items()}
           except Exception as e:
               print('караоке не собралось:', e)
-          print('песен караоке', n)
-          if n < 200:
+          print('песен караоке', n, c)
+          # мало песен или пустой раздел (канал не ответил) — вчерашний каталог лучше
+          ok = n >= 200 and all(c.get(k, 0) >= m for k, m in (('ru', 100), ('world', 100), ('kids', 30), ('pop', 30)))
+          if not ok:
               try:
                   old = urllib.request.urlopen('https://raw.githubusercontent.com/${{ github.repository }}/ny-data/karaoke.json', timeout=30).read()
+                  json.loads(old)['s']
                   open('out/karaoke.json', 'wb').write(old)
                   print('оставили вчерашний каталог')
               except Exception as e:
+                  # вчерашнего не достали — не публикуем ветку вовсе (force-push стёр бы каталог у всех ТВ)
                   print('вчерашнего нет:', e)
-                  if os.path.exists('out/karaoke.json'):
-                      os.remove('out/karaoke.json')
+                  sys.exit(1)
           EOF
       - name: Check
         run: |

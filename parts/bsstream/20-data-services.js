@@ -274,7 +274,7 @@
      *  (network/{id} — имя, discover — непустой); у Wink, Иви, Start, KION нет провайдера фильмов в TMDB (RU) — только сериалы.
      *  Экран меняет только ОК на вкладке (владелец 2026-12-05); фокус на ней — только загрузка заранее; ряды сервиса — один раз за запуск (память). */
     var SVC_SRC = 'bs_stream_svc', SVC_TAB = 'bs_svc_tab', SVC_MINE = 'bs_svc_mine', CT_TABS = 'bs_stream_tabs', PICK = 'bs_stream_pick';
-    var SVC_DEF = ['netflix', 'kinopoisk', 'okko'];
+    var SVC_DEF = ['netflix', 'kinopoisk', 'okko', 'ny', 'sec_karaoke'], SVC_MIG2 = 'bs_svc_mig2';
     // tile — фон плитки (белый текст поверх), color — акцент (подчёркивание, значок афиши) на чёрном
     var SERVICES = [
         { id: 'netflix', name: 'Netflix', tile: '#7A0E12', color: '#F0262E', net: '213', prov: 8, region: 'US' },
@@ -304,12 +304,12 @@
         { id: 'anime', name: 'Аниме', tile: '#C2306F', color: '#FF5FA2', coll: true, kinds: ['tv', 'movie'], tagName: 'АНИМЕ',
             rows: ['pop', 'new', 'rated'], titles: { pop: 'Популярное аниме', 'new': 'Новое аниме', rated: 'Высокий рейтинг' } }
     ];
-    /* «Новый год» (владелец 2026-12-11): постоянная вкладка рядом с сервисами — всегда, не только в праздники; в окне «Мои
-     * сервисы» её нет (не снимается). Виды — капсулой под вкладками: Фильмы · Сериалы · Музыка · Клипы. Ряды собираются сами
+    /* «Новый год» (владелец 2026-12-11): вкладка рядом с сервисами; с 2.4.48 (владелец: «в мои сервисы поставить — выбрать
+     * и убрать как остальное») отмечается в окне «Мои сервисы» среди подборок, у всех включена один раз (svcMigrate2). Виды — капсулой под вкладками: Фильмы · Сериалы · Музыка · Клипы. Ряды собираются сами
      * запросами TMDB discover по новогодним ключевым словам (nyPath) и обновляются как ряды сервисов (память 30 мин – 6 ч);
      * ручного списка нет. Запросы проверены живыми ответами TMDB 2026-12-11 (непустые). */
-    var NY = { id: 'ny', name: 'Новый год', tile: '#0F5C3C', color: '#FF5A5F', coll: true, fixed: true, kinds: ['movie', 'tv', 'music', 'clip', 'karaoke'], tagName: 'НОВЫЙ ГОД',
-        rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['mixru', 'concru', 'mixworld', 'concworld', 'nych'], clip: ['yru', 'yworld'], karaoke: ['karru', 'karworld'] },
+    var NY = { id: 'ny', name: 'Новый год', tile: '#0F5C3C', color: '#FF5A5F', coll: true, kinds: ['movie', 'tv', 'music', 'clip'], tagName: 'НОВЫЙ ГОД',
+        rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['mixru', 'concru', 'mixworld', 'concworld', 'nych'], clip: ['yru', 'yworld'] },
         titles: { ussr: 'Советская новогодняя классика', holly: 'Голливудские рождественские фильмы', family: 'Семейные фильмы и мультфильмы',
             ru: 'Наши новогодние фильмы', fresh: 'Новинки к празднику', show: 'Новогодние сериалы', kids: 'Мультсериалы и семейные сериалы',
             special: 'Спецвыпуски', concert: 'Новогодние концерты и шоу', song: 'Наши новогодние песни и огоньки', musical: 'Рождественские мюзиклы',
@@ -323,9 +323,9 @@
      * канал — плеер Lampa по ссылке HLS. Адреса по очереди (правило 16); данные помним сутки (bs_ny_data).
      * «Музыка» — тоже только YouTube (владелец 2026-12-11: «музыка открывается как фильмы — сделать подборку как в клипах»):
      * сборники песен и концерты целиком (ny.json music.*) и каналы; рядов TMDB у «Музыки» и «Клипов» больше нет.
-     * «Караоке» (владелец 2026-12-11: «ещё раздел — караоке из YouTube») — новогодние песни с текстом (ny.json karaoke.*). */
+     * Караоке — свой экран «Караоке» (75-karaoke.js); вид «Караоке» во вкладке «Новый год» убран в 2.4.48 (владелец: «дубль»). */
     var NY_DATA_ROWS = { nych: 'ch', yru: 'ru', yworld: 'world', mixru: 'music.mix_ru', mixworld: 'music.mix_world', concru: 'music.conc_ru',
-        concworld: 'music.conc_world', karru: 'karaoke.ru', karworld: 'karaoke.world' }, NY_KEY = 'bs_ny_data', NY_TTL = 86400000;
+        concworld: 'music.conc_world' }, NY_KEY = 'bs_ny_data', NY_TTL = 86400000;
     var NY_URLS = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/ny-data/ny.json', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/ny.json',
         'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/ny.json', 'https://sunic.stream/gh/sunic007/lampa-samsung@ny-data/ny.json'];
     function nyRead() { var j = null; try { j = JSON.parse(lsGet(NY_KEY) || 'null'); } catch (e) { j = null; } return j && j.d && typeof j.d === 'object' ? j : null; }
@@ -364,7 +364,8 @@
     /** Ряд из ny.json: плитки с картинкой; ОК — плеер Lampa (клипы — плейлист ряда с выбранного). */
     function nyDataRow(row, cb) {
         nyData(function (d) {
-            var key = NY_DATA_ROWS[row], out = [], list = [], i, x;
+            var key = NY_DATA_ROWS[row] || '', out = [], list = [], i, x;
+            if (!key) return cb([]);
             var dot = key.indexOf('.'), grp = dot > 0 ? d && d[key.slice(0, dot)] : null;
             var src = !d ? [] : key === 'ch' ? d.ch : dot > 0 ? grp && typeof grp === 'object' && grp[key.slice(dot + 1)] : d.clips && d.clips[key];
             if (!isArr(src)) src = [];
@@ -476,9 +477,11 @@
         crescent: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M27 8a16 16 0 1 0 0 32 13 13 0 1 1 0-32z"/><path d="M35 18l1.8 4.2 4.5.3-3.5 2.9 1.1 4.4-3.9-2.4-3.9 2.4 1.1-4.4-3.5-2.9 4.5-.3z" fill="currentColor" stroke-width="1"/></svg>',
         fan: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 40L6 20a26 26 0 0 1 36 0z"/><path d="M24 40L15 13M24 40V10M24 40l9-27"/></svg>',
         sakura: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 22c-6-5-6-13 0-16 6 3 6 11 0 16zM26 24c5-6 13-6 16 0-3 6-11 6-16 0zM24 26c6 5 6 13 0 16-6-3-6-11 0-16zM22 24c-5 6-13 6-16 0 3-6 11-6 16 0z"/><circle cx="24" cy="24" r="2" fill="currentColor"/></svg>',
+        tree: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 5l8 11h-5l9 12h-6l9 11H9l9-11h-6l9-12h-5z"/><path d="M24 39v5"/></svg>',
+        mic: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="18" y="6" width="12" height="22" rx="6"/><path d="M10 22a14 14 0 0 0 28 0M24 36v6"/></svg>',
         check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
     };
-    var COLL_ICO = { tr: 'crescent', dorama: 'fan', anime: 'sakura' };
+    var COLL_ICO = { tr: 'crescent', dorama: 'fan', anime: 'sakura', ny: 'tree' };
     // «Телеканалы» и «Музыка» идут в плеере IPTV ядра (BSTv.start без него пункт не ставит) — нет его, нет и разделов
     function bsTv() { var B = window.BSTv, ok = false; try { ok = !!Lampa.Player && fn(Lampa.Player, 'iptv'); } catch (e) {} return ok && B && fn(B, 'open') ? B : null; }
     var SECS = [
@@ -491,8 +494,8 @@
         { id: 'sec_cartoon', name: 'Мультфильмы', ico: 'cartoon', color: '#FFD84A', act: ['cartoon'] },
         { id: 'sec_relise', name: 'Релизы', ico: 'hd', color: '#9AA8FF', act: ['relise'] },
         { id: 'sec_mytorrents', name: 'Торренты', ico: 'torrent', color: '#C7A2FF', act: ['mytorrents'] },
-        // «Караоке» (владелец 2026-12-11) — всегда вкладкой сразу после «Нового года»; в окне «Мои сервисы» его нет
-        { id: 'sec_karaoke', name: 'Караоке', fixed: true, has: function () { return true; }, go: karOpen }
+        // «Караоке» (владелец 2026-12-11) — вкладкой сразу после «Нового года»; с 2.4.48 отмечается в «Мои сервисы», как всё
+        { id: 'sec_karaoke', name: 'Караоке', ico: 'mic', color: '#FF5A5F', tile: '#8C1D2B', own: true, has: function () { return true; }, go: karOpen }
     ];
     function secById(id) { for (var i = 0; i < SECS.length; i++) if (SECS[i].id === id) return SECS[i]; return null; }
     function svcIsSection(id) { return !!secById(id); }
@@ -520,7 +523,7 @@
         if (c.has) { try { return !!c.has(); } catch (e) { return false; } }
         return !!secItem(c) || secComp(c);
     }
-    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (!SECS[i].fixed && secAvail(SECS[i])) out.push(SECS[i]); return out; }
+    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (secAvail(SECS[i])) out.push(SECS[i]); return out; }
     /** ОК на вкладке раздела: свой модуль, пункт меню Lampa (как ОК на нём — его ловят и ядро, и плагин) или экран компонента. */
     function secOpen(id) {
         var c = secById(id), it;
@@ -569,6 +572,7 @@
     /** Один раз (bs_svc_mig1): у кого «Турецкие сериалы» были на полосе «Стрима» и кто ими пользовался (менял настройку пункта,
      *  открывал сетку раздела или начинал турецкий сериал) — «Турецкие сериалы» в мои сервисы. Новым — Netflix, Кинопоиск, Okko. */
     function svcMigrate() {
+        svcMigrate2();
         if (lsGet(SVC_MIG)) return;
         lsSet(SVC_MIG, '1');
         if (lsGet('bs_menu_turk') === 'false') return;
@@ -577,6 +581,17 @@
         if (!used) return;
         var mine = svcMine();
         if (mine.indexOf('tr') < 0) { mine.push('tr'); svcSave(mine); }
+    }
+    /** Один раз (bs_svc_mig2, 2.4.48): «Новый год» и «Караоке» стали отмечаемыми — у кого список уже сохранён, добавить их
+     *  в конец (до того они были у всех всегда); потом человек снимает их, как любой сервис. */
+    function svcMigrate2() {
+        if (lsGet(SVC_MIG2)) return;
+        lsSet(SVC_MIG2, '1');
+        if (!lsGet(SVC_MINE)) return;                               // список не сохранён — по умолчанию они уже есть (SVC_DEF)
+        var mine = svcMine();
+        if (mine.indexOf('ny') < 0) mine.push('ny');
+        if (mine.indexOf('sec_karaoke') < 0) mine.push('sec_karaoke');
+        svcSave(mine);
     }
     /** Мои сервисы (порядок — порядок отметок): сервисы, подборки и разделы Lampa (sec_…); пусто или испорчено — по умолчанию
      *  Netflix, Кинопоиск, Okko. */
@@ -602,7 +617,7 @@
         return out;
     }
     /** Запомненная вкладка: 'all' или id сервиса из моих. */
-    function svcTab() { var t = lsGet(SVC_TAB), s = t && t !== 'all' ? svcById(t) : null; return s && (s.fixed || svcMine().indexOf(t) >= 0) ? t : 'all'; }
+    function svcTab() { var t = lsGet(SVC_TAB), s = t && t !== 'all' ? svcById(t) : null; return s && svcMine().indexOf(t) >= 0 ? t : 'all'; }
     function svcKinds(s) { return s && s.kinds ? s.kinds : s && s.prov ? ['tv', 'movie'] : ['tv']; }
     function svcKindOf(s, k) { var ks = svcKinds(s); return ks.indexOf(k) >= 0 ? k : ks[0]; }
     /** Запрос подборки. Турецкие — запросы и фильтр bsturk.js (BSTurk._query: язык tr, без ток-шоу, реалити, новостей и
@@ -974,11 +989,15 @@
         };
         put('tab:all', 'Всё', curTab === 'all');
         var mine = svcMine();
-        mine.forEach(function (id) { var s = svcById(id); if (s) put('tab:' + id, s.tab || s.name, curTab === id); });
-        if (mine.indexOf(NY.id) < 0) put('tab:' + NY.id, NY.name, curTab === NY.id);   // «Новый год» — всегда, после сервисов
-        put('tab:sec_karaoke', 'Караоке', false, 'bs-tab--sec');   // «Караоке» — сразу за ним; ОК открывает свой экран
+        var kar = mine.indexOf('sec_karaoke') >= 0 && mine.indexOf(NY.id) >= 0;
+        mine.forEach(function (id) {
+            var s = svcById(id);
+            if (!s) return;
+            put('tab:' + id, s.tab || s.name, curTab === id);
+            if (id === NY.id && kar) put('tab:sec_karaoke', 'Караоке', false, 'bs-tab--sec');   // «Караоке» — сразу за «Новым годом»
+        });
         // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет
-        mine.forEach(function (id) { var c = secById(id); if (c && !c.fixed && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
+        mine.forEach(function (id) { var c = secById(id); if (c && !(kar && id === 'sec_karaoke') && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
         put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
             bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
@@ -1499,7 +1518,7 @@
         var C = Lampa.Controller, en = null, sel = svcMine();
         try { en = C.enabled(); } catch (e) {}
         var prev = en && en.name && en.name !== PICK ? en.name : 'content';
-        var win = div('bs-svp'), box = div('bs-svp__box', win), tiles = {}, secs = secList(), cnt, grid, sec, map = null;
+        var win = div('bs-svp'), box = div('bs-svp__box', win), tiles = {}, secs = secList().filter(function (c) { return !c.own; }), cnt, grid, sec, map = null;
         var vw = window.innerWidth || 0, vh = window.innerHeight || 0, em = vw > 0 && vh > 0 ? Math.min(vw / 120, vh / 67.5) : 0;
         if (em > 0) win.style.fontSize = Math.round(em * 100) / 100 + 'px';
         div('bs-svp__title', box, 'Мои сервисы');
@@ -1539,11 +1558,12 @@
         });
         // «Подборки» — после сервисов, так же отмечаются и становятся вкладкой главной; цвет — у отмеченной
         head('Подборки');
-        COLLS.forEach(function (c) {
+        // 2.4.48: и «Новый год», и наш экран «Караоке» — тоже здесь; пять плиток в строку (окно без прокрутки), подпись — короткая
+        COLLS.concat([NY, secById('sec_karaoke')]).forEach(function (c) {
             var t = put(c.id, 'bs-svp__t--coll');
             t.bsBg = svcGrad(svcShade(c.tile, -0.2), svcShade(c.tile, -0.38), svcShade(c.tile, -0.62));   // темнее плитки: белый текст читается
-            ico(t, COLL_ICO[c.id], c.color);
-            div('bs-svp__n', t, c.name);
+            ico(t, COLL_ICO[c.id] || c.ico, c.color);
+            div('bs-svp__n', t, c.tab || c.name);
             ok(t);
         });
         if (secs.length) {
@@ -1629,7 +1649,7 @@
         S.tabsX = 0; S.tabsVp = ''; S.tabsCut = null;                 // список другой — сдвиг ленты и тени у краёв мерить заново
         if (!a || a.component !== 'main' || a.source === NP) return;
         var cur = a.source === SVC_SRC ? a.bs_svc : 'all';
-        if (cur !== 'all' && !(svcById(cur) || {}).fixed && svcMine().indexOf(cur) < 0) return svcGo('all', '', 'tab:mine');
+        if (cur !== 'all' && svcMine().indexOf(cur) < 0) return svcGo('all', '', 'tab:mine');
         S.tabsFocus = 'tab:mine';
         Lampa.Activity.replace({ bs_all: cur === 'all' });       // экран заново: вкладки и ряд «Ваши сервисы» по новому списку
     }

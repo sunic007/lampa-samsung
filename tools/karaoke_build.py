@@ -41,7 +41,7 @@ NY_WORD = re.compile(r'(нов(ый|ого|огод|огодн)|рождеств
                      r'jingle|snowman|new year|navidad|yangi yil|qor)', re.I)
 KIDS_WORD = re.compile(r'(детск|для детей|мультфильм|м/ф|из мультика|kids)', re.I)
 BAD = re.compile(r'(#shorts|reaction|реакция|урок|tutorial|trailer|трейлер|live stream|трансляц|24/7|топ ?\d+|top ?\d+|'
-                 r'сборник|подборк|mix\b|medley|non ?stop|нон ?стоп|час[а ]|hour|угадай|guess the|викторин|quiz|челлендж|challenge)', re.I)
+                 r'сборник|подборк|(?<!little )\bmix\b|medley|non ?stop|нон ?стоп|\d+ ?час|\d+ ?hour|угадай|guess the|викторин|quiz|челлендж|challenge)', re.I)
 EMOJI = re.compile('[\U00010000-\U0010FFFF☀-➿⬀-⯿️‍]+')
 # хвосты названий: «(Караоке)», «(Karaoke Version)», «[Караоке]», «● караоке | MnogoNotka», «| Karaoke», «- минус»
 TAIL = re.compile(r'\s*([(\[][^)\]]*(караоке|karaoke|минус|instrumental|lyrics|version|текст|original key|with vocals|'
@@ -104,16 +104,17 @@ def yt_dlp(cid, n):
 def embeddable(vid):
     """oEmbed: 200 — можно показывать в приложении; 401 — запрещено владельцем; 404 — удалено. Сеть упала — считаем можно."""
     u = 'https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=' + vid
-    for _ in range(2):
+    for n in range(3):
         try:
             with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA}), timeout=15):
                 return True
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 404):
                 return False
+            time.sleep(2 + 3 * n)             # 429 / 5xx — YouTube просит подождать: ждём и спрашиваем снова
         except Exception:
             time.sleep(1)
-    return True
+    return True                               # так и не ответил — не знаем; лучше оставить, чем потерять песню
 
 
 def build():

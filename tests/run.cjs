@@ -6920,8 +6920,8 @@ async function serviceTests() {
         const x = mkStream({ net, store: { bs_home_style: 'stream' } });
         x.tick(); x.Y.start(); x.M.start();
         const V = x.M._svc;
-        t('сервисы: по умолчанию Netflix, Кинопоиск, Okko; испорченное — тоже по умолчанию',
-            V.mine().join() === 'netflix,kinopoisk,okko' && (x.store.bs_svc_mine = '{bad', V.mine().join() === 'netflix,kinopoisk,okko'));
+        t('сервисы: по умолчанию Netflix, Кинопоиск, Okko, «Новый год», «Караоке» (2.4.48: снимаются, как всё); испорченное — тоже по умолчанию',
+            V.mine().join() === 'netflix,kinopoisk,okko,ny,sec_karaoke' && (x.store.bs_svc_mine = '{bad', V.mine().join() === 'netflix,kinopoisk,okko,ny,sec_karaoke'));
         const sel = V.toggle(V.toggle(V.toggle(['netflix'], 'hulu'), 'netflix'), 'apple');
         t('сервисы: отметка — в конец, снятие — убирает (порядок отметок); пустой список не сохраняется',
             sel.join() === 'hulu,apple' && V.save(sel) && V.mine().join() === 'hulu,apple' && V.save([]) === false && V.mine().join() === 'hulu,apple');
@@ -6979,10 +6979,12 @@ async function serviceTests() {
         const m1 = mig({ bs_turk_filter: '{}' }), m2 = mig({}), m3 = mig({ bs_menu_turk: 'false', bs_turk_filter: '{}' }),
             m4 = mig({ bs_menu_turk: 'true', bs_svc_mine: '["hulu"]' }), m5 = mig({ bs_turk_filter: '{}', bs_svc_mig1: '1' });
         t('перенос: пользовался «Турецкими» — они в моих сервисах (после Netflix, Кинопоиска, Okko), флаг bs_svc_mig1',
-            m1.M._svc.mine().join() === 'netflix,kinopoisk,okko,tr' && m1.store.bs_svc_mig1 === '1' && m4.M._svc.mine().join() === 'hulu,tr');
+            m1.M._svc.mine().join() === 'netflix,kinopoisk,okko,ny,sec_karaoke,tr' && m1.store.bs_svc_mig1 === '1' && m4.M._svc.mine().join() === 'hulu,ny,sec_karaoke,tr');
         t('перенос: новый человек — по умолчанию Netflix, Кинопоиск, Okko; пункт выключен — нет; уже переносили — нет',
-            m2.M._svc.mine().join() === 'netflix,kinopoisk,okko' && !('bs_svc_mine' in m2.store) && m2.store.bs_svc_mig1 === '1' &&
-            m3.M._svc.mine().join() === 'netflix,kinopoisk,okko' && m5.M._svc.mine().join() === 'netflix,kinopoisk,okko');
+            m2.M._svc.mine().join() === 'netflix,kinopoisk,okko,ny,sec_karaoke' && !('bs_svc_mine' in m2.store) && m2.store.bs_svc_mig1 === '1' &&
+            m3.M._svc.mine().join() === 'netflix,kinopoisk,okko,ny,sec_karaoke' && m5.M._svc.mine().join() === 'netflix,kinopoisk,okko,ny,sec_karaoke');
+        t('перенос 2.4.48: сохранённый список — «Новый год» и «Караоке» в конец, один раз (флаг bs_svc_mig2); новому — по умолчанию, без записи',
+            m4.store.bs_svc_mig2 === '1' && m2.store.bs_svc_mig2 === '1' && !('bs_svc_mine' in m2.store));
         m1.store.bs_svc_mine = '["netflix"]'; m1.M._svc.migrate();
         t('перенос: второй раз не делается (человек убрал «Турецкие» — не возвращаем)', m1.M._svc.mine().join() === 'netflix');
     }
@@ -7008,7 +7010,7 @@ async function serviceTests() {
         const win = p.body.querySelector('.bs-svp'), secs = win ? win.querySelectorAll('.bs-svp__sec').map(e => e.textContent) : [];
         const ids = cls => (win ? win.querySelectorAll('.' + cls).map(e => e.getAttribute('data-svc')) : []).join();
         t('мои сервисы A: окно — «Сервисы 14», «Подборки», «Разделы Lampa»; 14 сервисов, 3 подборки',
-            secs.join('|') === 'Сервисы14|Подборки|Разделы Lampa' && win.querySelectorAll('.bs-svp__t--svc').length === 14 && ids('bs-svp__t--coll') === 'tr,dorama,anime');
+            secs.join('|') === 'Сервисы14|Подборки|Разделы Lampa' && win.querySelectorAll('.bs-svp__t--svc').length === 14 && ids('bs-svp__t--coll') === 'tr,dorama,anime,ny,sec_karaoke');
         t('мои сервисы A: «Разделы Lampa» — только те, что есть на ТВ (Телеканалы и Музыка — bstv.js, Спорт — пункт плагина по подписи, Релизы — пункт ядра)',
             ids('bs-svp__t--sec') === 'sec_tv,sec_music,sec_sport,sec_relise');
         const nf = win && win.querySelector('[data-svc="netflix"]'), lg = nf && nf.querySelector('img');
@@ -7023,22 +7025,22 @@ async function serviceTests() {
             ok1 && !hb.querySelector('img') && !/bs-svp__t--lg/.test(hb.className) && hb.querySelector('.bs-svp__n').textContent === 'HBO');
         const cnt = () => win.querySelector('.bs-svp__cnt').textContent;
         t('мои сервисы A: «Выбрано: N» — отмеченные из показанных (Радио на этом ТВ нет — не считается); подсказка «OK отметить · Назад без изменений»',
-            cnt() === 'Выбрано: 3' && /OK.*отметить.*Назад.*без изменений/.test(win.querySelector('.bs-svp__hint').innerHTML));
+            cnt() === 'Выбрано: 5' && /OK.*отметить.*Назад.*без изменений/.test(win.querySelector('.bs-svp__hint').innerHTML));
         p.$(win.querySelector('[data-svc="sec_relise"]')).trigger('hover:enter');
         p.$(win.querySelector('[data-svc="netflix"]')).trigger('hover:enter');
         t('мои сервисы A: ОК — отметка (белый кружок), счёт меняется; подборка отмеченная — в своём цвете',
-            cnt() === 'Выбрано: 3' && /bs-svp__t--on/.test(win.querySelector('[data-svc="sec_relise"]').className) && !/bs-svp__t--on/.test(nf.className) &&
+            cnt() === 'Выбрано: 5' && /bs-svp__t--on/.test(win.querySelector('[data-svc="sec_relise"]').className) && !/bs-svp__t--on/.test(nf.className) &&
             /linear-gradient/.test(win.querySelector('[data-svc="tr"]').style.backgroundImage || '') && !(win.querySelector('[data-svc="dorama"]').style.backgroundImage));
         p.$(win.querySelector('.bs-svp__done')).trigger('hover:enter');
         t('мои сервисы A: «Готово» — сохранено; отмеченный раздел, которого на ТВ нет (Радио), не удалён',
-            !p.body.querySelector('.bs-svp') && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise');
+            !p.body.querySelector('.bs-svp') && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,ny,sec_karaoke,sec_relise');
         V.pick();
         p.$(p.body.querySelector('.bs-svp [data-svc="dorama"]')).trigger('hover:enter');
         const back = p.calls.adds.filter(a => a[0] === 'bs_stream_pick').pop();
         back[1].back();
-        t('мои сервисы A: «Назад» — без изменений', !p.body.querySelector('.bs-svp') && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise');
+        t('мои сервисы A: «Назад» — без изменений', !p.body.querySelector('.bs-svp') && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,ny,sec_karaoke,sec_relise');
         t('мои сервисы A: разделы — в моих, но не на вкладке «Всё» и не в ряду «Ваши сервисы»; запомненной вкладкой раздел не бывает',
-            V.mine().join() === 'sec_tv,sec_radio,tr,sec_relise' && V.tiles().results.map(r => r.bs_svc_tile).join() === 'tr,+' && (p.store.bs_svc_tab = 'sec_tv', V.tab() === 'all'));
+            V.mine().join() === 'sec_tv,sec_radio,tr,ny,sec_karaoke,sec_relise' && V.tiles().results.map(r => r.bs_svc_tile).join() === 'tr,ny,+' && (p.store.bs_svc_tab = 'sec_tv', V.tab() === 'all'));
         // строка вкладок главной: разделы после сервисов, только доступные; ОК на вкладке раздела — раздел, фокус на ней — ничего
         const html = p.document.createElement('div'), sc = p.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
         const cp = { html, object: { source: 'tmdb' }, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
@@ -7070,8 +7072,8 @@ async function serviceTests() {
         t('ревью 2.4.25 №1: раздел — окно поверх главной («Телеканалы») — запись о фокусе не остаётся (иначе «Назад» с карточки увёл бы на вкладку раздела)',
             p.M._state.tabsFocus === '');
         t('ревью 2.4.25 №5: одни разделы Lampa без сервиса или подборки не сохраняются; раздел с подборкой — да',
-            V.save(['sec_tv', 'sec_relise']) === false && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,sec_relise' && V.save(['sec_tv', 'tr']) === true &&
-            JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,tr' && V.save(['sec_tv', 'sec_radio', 'tr', 'sec_relise']) === true);
+            V.save(['sec_tv', 'sec_relise']) === false && JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,sec_radio,tr,ny,sec_karaoke,sec_relise' && V.save(['sec_tv', 'tr']) === true &&
+            JSON.parse(p.store.bs_svc_mine).join() === 'sec_tv,tr' && V.save(['sec_tv', 'sec_radio', 'tr', 'ny', 'sec_karaoke', 'sec_relise']) === true);
         {   // тестер 2.4.25 A: пункт меню плагина («Спорт») появился после постройки строки вкладок
             const n = mkSvp({ bs_svc_mine: '["netflix","sec_sport","sec_relise"]' });
             const sportLi = n.list.children.filter(li => !li.getAttribute('data-action'))[0], tx = sportLi.querySelector('.menu__text');
@@ -7091,14 +7093,14 @@ async function serviceTests() {
         }
         {
             const n = mkSvp({}, { noIptv: true });
-            t('ревью 2.4.25 №6: в ядре нет плеера IPTV (Lampa.Player.iptv) — «Телеканалов» и «Музыки» среди разделов нет', n.M._svc.secList().map(c => c.id).join() === 'sec_sport,sec_relise');
+            t('ревью 2.4.25 №6: в ядре нет плеера IPTV (Lampa.Player.iptv) — «Телеканалов» и «Музыки» среди разделов нет', n.M._svc.secList().map(c => c.id).join() === 'sec_sport,sec_relise,sec_karaoke');
         }
         V.secOpen('sec_music'); V.secOpen('sec_sport');
         t('мои сервисы A: «Музыка» — список IPTV music сразу в «Телеканалах»; «Спорт» — ОК на пункте плагина', p.opened.slice(2).join() === 'our:music,sport');
         const q = mkSvp({}, { hasOur: () => false }); delete q.ctx.BSTv.openOur;
-        t('мои сервисы A: нет bstv.js с openOur — «Музыки» нет; нет ни одного раздела — нет и заголовка «Разделы Lampa»',
-            q.M._svc.secList().map(c => c.id).join() === 'sec_tv,sec_sport,sec_relise' && (delete q.ctx.BSTv, q.list.children.forEach(li => li.setAttribute('data-action', 'x')),
-                q.list.children.forEach(li => { const tx = li.querySelector('.menu__text'); if (tx) tx.textContent = 'x'; }), q.M._svc.secList().length === 0) &&
+        t('мои сервисы A: нет bstv.js с openOur — «Музыки» нет; разделов Lampa нет — нет и заголовка «Разделы Lampa» («Караоке» — в «Подборках»)',
+            q.M._svc.secList().map(c => c.id).join() === 'sec_tv,sec_sport,sec_relise,sec_karaoke' && (delete q.ctx.BSTv, q.list.children.forEach(li => li.setAttribute('data-action', 'x')),
+                q.list.children.forEach(li => { const tx = li.querySelector('.menu__text'); if (tx) tx.textContent = 'x'; }), q.M._svc.secList().map(c => c.id).join() === 'sec_karaoke') &&
             (q.M._svc.pick(), q.body.querySelectorAll('.bs-svp__sec').map(e => e.textContent).join('|') === 'Сервисы14|Подборки'));
     }
     a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
@@ -7667,15 +7669,15 @@ async function serviceTests() {
                         played[1].url === 'https://a.b/c.m3u8' && played[1].title === 'Stingray Holiday Hits');
                     t('новый год: «Музыка» и «Клипы» — только YouTube и каналы (владелец 2026-12-11: музыка открывалась как фильмы)',
                         V.ny.rowsBy.music.join() === 'mixru,concru,mixworld,concworld,nych' && V.ny.rowsBy.clip.join() === 'yru,yworld' &&
-                        V.ny.kinds.join() === 'movie,tv,music,clip,karaoke' && V.ny.rowsBy.karaoke.join() === 'karru,karworld' && V.kindName.karaoke === 'Караоке');
+                        V.ny.kinds.join() === 'movie,tv,music,clip' && !V.ny.rowsBy.karaoke);
                     z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] }, karaoke: {}, music: { mix_ru: [{ id: 'aaaaaaaaaaa', t: 'Новогодние песни', ch: 'Канал', d: 5400 }] } } });
                     let mx = null; V.nyDataRow('mixru', r => { mx = r; });
                     z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] }, music: {}, karaoke: { ru: [{ id: 'bbbbbbbbbbb', t: 'Ёлочка — караоке', d: 150 }, { id: '<x>', t: 'плохой' }] } } });
-                    let kr = null; V.nyDataRow('karru', r => { kr = r; });
+                    let kr = null; V.nyDataRow('karru', r => { kr = r; });   // 2.4.48: ряда «Караоке» в «Новом годе» больше нет (дубль экрана «Караоке»)
                     {   // ТВ 2.4.45: вчерашний ny.json без music/karaoke в памяти — не брать, а скачать заново
                         z.store.bs_ny_data = JSON.stringify({ t: Date.now(), d: { clips: { ru: [] } } });
                         const X0 = z.ctx.XMLHttpRequest, urls = []; z.ctx.XMLHttpRequest = function () { this.open = (m, u) => urls.push(u); this.send = () => {}; this.abort = () => {}; };
-                        let old = 'нет'; V.nyDataRow('karru', r => { old = r; });
+                        let old = 'нет'; V.nyDataRow('mixru', r => { old = r; });
                         z.ctx.XMLHttpRequest = X0 || function () { this.open = () => {}; this.send = () => {}; this.abort = () => {}; };   // таймер запроса сработает позже
                         t('новый год: старые данные без «Караоке» — запрос заново (не пустые ряды на сутки)', urls.length === 1 && old === 'нет');
                     }
@@ -7684,10 +7686,28 @@ async function serviceTests() {
                             ['ccccccccccc', 'Ёлочка', '', 90], ['ddddddddddd', 'Песня', '@канал', 90], ['eeeeeeeeeee', 'Ещё', 'Ёлка', 100]], c: { ny: [0, 3, 1, 99], world: [2] } });
                         t('караоке: плохой id и чужой номер отброшены; исполнители — А–Я, потом A–Z; «@канал» и пустой — не исполнители; Ё = Е',
                             KP.c.ny.join() === '0,3' && KP.c.world.join() === '2' && KP.arts.map(x => x.a).join() === 'Алсу,Ёлка,The Beatles' && KP.arts[1].l === 'Е' && KP.by.bbbbbbbbbbb === 2);
-                        t('караоке: вкладка — раздел, в окне «Мои сервисы» её нет; адреса каталога — те же, что у ny.json',
+                        const KP2 = V.kar.prep({ s: [['aaaaaaaaaaa', 'Песня', 'constructor', 100], ['bbbbbbbbbbb', 'Два', 'toString', 100]], c: {} });
+                        t('караоке (ревью 2.4.47): исполнители «constructor», «toString» — обычные имена, без ошибки',
+                            KP2.arts.map(x => x.a + ':' + x.n.length).join() === 'constructor:1,toString:1');
+                        {   // ревью 2.4.47 №1: переход к следующей песне плейлиста — ядро шлёт destroy, затем start (app.js PlayerPlaylist 'select')
+                            const hs = {}, P0 = z.ctx.Lampa.Player, KS = V.kar.st();
+                            const D = V.kar.prep({ s: [['aaaaaaaaaaa', 'Раз', 'А', 100], ['bbbbbbbbbbb', 'Два', 'Б', 100], ['ccccccccccc', 'Три', 'В', 100]], c: {} });
+                            z.ctx.Lampa.Player = { play() {}, playlist() {}, listener: { follow: (n, f) => { (hs[n] = hs[n] || []).push(f); } } };
+                            KS.hooked = false; KS.playing = null; KS.now = '';
+                            z.store.bs_kar_q = JSON.stringify(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']); z.store.bs_kar_recent = '[]';
+                            V.kar.play(D, ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
+                            const fire = (n, d) => (hs[n] || []).forEach(f => f(d));
+                            fire('destroy'); fire('start', { url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb', bs_kar: 'bbbbbbbbbbb' });
+                            const now2 = KS.now, q2 = JSON.parse(z.store.bs_kar_q).join(), r2 = JSON.parse(z.store.bs_kar_recent).join();
+                            fire('destroy'); fire('start', { url: 'https://other/x.m3u8' });
+                            t('караоке (ревью 2.4.47): следующая песня плейлиста (destroy → start) — «сейчас поёт», ушла из очереди, в «Пели недавно»; чужое видео — караоке кончилось',
+                                now2 === 'bbbbbbbbbbb' && q2 === 'ccccccccccc' && r2 === 'bbbbbbbbbbb,aaaaaaaaaaa' && KS.playing === null && KS.now === '');
+                            z.ctx.Lampa.Player = P0; KS.hooked = false; KS.prev = null;
+                        }
+                        t('караоке: адреса каталога — те же, что у ny.json',
                             V.kar.urls().length === V.NY_URLS.length && V.kar.urls().every(u => /karaoke\.json$/.test(u)) && V.kar.COMP === 'bs_karaoke');
                     }
-                    t('новый год: «Караоке» — ряд из karaoke.ru, плохой id отброшен', kr.length === 1 && kr[0].bs_about.meta.map(m => m.t).join() === 'YouTube,3 мин');
+                    t('новый год: вида «Караоке» нет — неизвестный ряд пуст, без ошибки (владелец 2.4.48: «дубль караоке убрать»)', Array.isArray(kr) && kr.length === 0);
                     const ab = mx && mx[0] && mx[0].bs_about, pl2 = [], P1 = z.ctx.Lampa.Player;
                     z.ctx.Lampa.Player = { play: o => pl2.push(o), playlist: () => {}, listener: P1 && P1.listener };
                     if (ab) ab.card.bs_play();

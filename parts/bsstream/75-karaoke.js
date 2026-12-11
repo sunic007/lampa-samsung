@@ -23,11 +23,16 @@
         try { c = JSON.parse(lsGet(KAR_KEY) || 'null'); } catch (e) { c = null; }
         if (c && !karOk(c.d)) c = null;
         if (c && Date.now() - (+c.t || 0) < NY_TTL && Date.now() >= (+c.t || 0)) { K.d = { t: +c.t, d: karPrep(c.d) }; return cb(K.d.d); }
-        K.wait.push(cb);
-        if (K.wait.length > 1) return;
+        if (c) {                                               // вчерашний каталог — сразу на экран, свежий — тихо в фоне (ревью 2.4.47:
+            K.d = { t: Date.now() - NY_TTL + 600000, d: karPrep(c.d) };   // без этого при плохой сети 4 адреса × 12 с пустого экрана)
+            cb(K.d.d); cb = null;
+        }
+        if (cb) K.wait.push(cb);
+        if (K.load) return;
+        K.load = true;
         var urls = karUrls();
         var fin = function (d) {
-            var l = K.wait, i; K.wait = [];
+            var l = K.wait, i; K.wait = []; K.load = false;
             if (d) { lsSet(KAR_KEY, JSON.stringify({ t: Date.now(), d: d })); K.d = { t: Date.now(), d: karPrep(d) }; }
             else if (c) K.d = { t: Date.now() - NY_TTL + 600000, d: karPrep(c.d) };   // через 10 мин попробуем снова
             for (i = 0; i < l.length; i++) { try { l[i](K.d ? K.d.d : null); } catch (e) { log('караоке', e && e.message); } }
@@ -51,27 +56,29 @@
     }
     /** Каталог для экрана: только верные песни; номер песни по id; исполнители по алфавиту. */
     function karPrep(d) {
-        var s = [], by = {}, arts = {}, i, x, a, c, k, list, out = { s: s, by: by, c: {}, arts: [] };
+        var s = [], by = {}, arts = {}, has = Object.prototype.hasOwnProperty, i, x, a, c, k, list, out = { s: s, by: by, c: {}, arts: [] };
         for (i = 0; i < d.s.length; i++) {
             x = d.s[i];
             if (!isArr(x) || !KAR_ID.test(x[0] || '') || !x[1]) { s.push(null); continue; }
             s.push({ id: x[0], s: String(x[1]).slice(0, 90), a: String(x[2] || '').slice(0, 70), d: +x[3] || 0 });
             by[x[0]] = i;
-            a = String(x[2] || '');
-            if (a && a.charAt(0) !== '@' && !/караоке|karaoke/i.test(a)) (arts[a] || (arts[a] = [])).push(i);
+            a = String(x[2] || '').slice(0, 70);                 // исполнитель «constructor», «toString» — тоже просто имя
+            if (a && a.charAt(0) !== '@' && !/караоке|karaoke/i.test(a)) { if (!has.call(arts, a)) arts[a] = []; arts[a].push(i); }
         }
         for (k in d.c) {
-            if (!d.c.hasOwnProperty(k) || !isArr(d.c[k])) continue;
+            if (!has.call(d.c, k) || !isArr(d.c[k])) continue;
             list = [];
             for (i = 0; i < d.c[k].length; i++) { c = d.c[k][i]; if (typeof c === 'number' && s[c]) list.push(c); }
             out.c[k] = list;
         }
-        for (a in arts) if (arts.hasOwnProperty(a)) { k = karLetter(a); out.arts.push({ a: a, n: arts[a], l: k, o: (/[А-Я]/.test(k) ? '1' : /[A-Z]/.test(k) ? '2' : '3') + k + karLow(a) }); }
+        for (a in arts) if (has.call(arts, a)) { k = karLetter(a); out.arts.push({ a: a, n: arts[a], l: k, o: (/[А-Я]/.test(k) ? '1' : /[A-Z]/.test(k) ? '2' : '3') + k + karLow(a) }); }
         // по алфавиту: сначала А–Я, потом A–Z, потом цифры и знаки — буква в строке букв одна (Ё = Е)
         out.arts.sort(function (p, q) { return p.o < q.o ? -1 : p.o > q.o ? 1 : 0; });
         return out;
     }
     function karLetter(a) { var ch = String(a || '').charAt(0).toUpperCase(); return /[А-ЯЁ]/.test(ch) ? (ch === 'Ё' ? 'Е' : ch) : /[A-Z]/.test(ch) ? ch : '#'; }
+    /** Подписи меню Lampa.Select идут в разметку как HTML (шаблон {title}) — экранируем. */
+    function karEsc(t) { return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function karLow(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е'); }
     function karIds(k) { var v = null; try { v = JSON.parse(lsGet(k) || '[]'); } catch (e) { v = null; } if (!isArr(v)) return []; var o = []; for (var i = 0; i < v.length; i++) if (KAR_ID.test(v[i] || '')) o.push(v[i]); return o; }
     function karSave(k, v) { lsSet(k, JSON.stringify(v.slice(0, 200))); }
@@ -88,6 +95,7 @@
     function karItem(d, id) { var x = d.s[d.by[id]]; return x ? { title: x.s + (x.a ? ' — ' + x.a : ''), url: nyYt(id), youtube: true, bs_kar: id } : null; }
     function karPlay(d, ids) {
         var K = kar(), list = [], i, it;
+        if (!d) return;
         for (i = 0; i < ids.length; i++) { it = karItem(d, ids[i]); if (it) list.push(it); }
         if (!list.length) return;
         karHook();
@@ -114,11 +122,20 @@
         if (K.hooked) return;
         K.hooked = true;
         try {
+            // Переход к следующей песне плейлиста ядро делает так: destroy, затем start (app.js, PlayerPlaylist 'select') —
+            // на destroy список не забываем сразу, а держим секунду: пришёл start песни из него — поём дальше (ревью 2.4.47).
             Lampa.Player.listener.follow('start', function (data) {
                 var id = data && (data.bs_kar || karIdOf(data.url));
+                if (!K.playing && K.prev && id && karInList(K.prev, id)) { K.playing = K.prev; }
+                K.prev = null; clearTimeout(K.prevT);
                 if (K.playing && id && karInList(K.playing, id)) karStarted(id); else if (K.playing && data && !data.bs_kar) karEnd();
             });
-            Lampa.Player.listener.follow('destroy', karEnd);
+            Lampa.Player.listener.follow('destroy', function () {
+                var l = K.playing;
+                karEnd();
+                K.prev = l; clearTimeout(K.prevT);
+                if (l) K.prevT = setTimeout(function () { K.prev = null; }, 1500);
+            });
             if (Lampa.PlayerVideo && Lampa.PlayerVideo.listener) Lampa.PlayerVideo.listener.follow('timeupdate', karTime);
         } catch (e) { log('караоке', e && e.message); }
     }
@@ -145,7 +162,8 @@
             div('bs-kar-next__t', el);
         }
         if (!el.parentNode) document.body.appendChild(el);
-        el.firstChild.textContent = 'Дальше через ' + karDur(left);
+        var l = 'Дальше через ' + karDur(left);                // timeupdate — 10 раз в секунду: пишем, только когда сменилась секунда
+        if (el.firstChild.textContent !== l) el.firstChild.textContent = l;
         if (el.lastChild.textContent !== title) el.lastChild.textContent = title;
     }
     function karNextHide() { var el = kar().nextEl; if (el && el.parentNode) el.parentNode.removeChild(el); }
@@ -154,7 +172,7 @@
     function KaraokeScreen(object) {
         var self = this, K = kar(), html = div('bs-kar'), dead = false, d = null;
         var top, searchEl, noteEl, cats = [], catEls = [], headT, headH, abcBox, rowsBox, rows = [], qBox, qCnt, qList, btnSing, btnClear, hint;
-        var cat = K.cat || (new Date().getMonth() === 11 || new Date().getMonth() === 0 ? 'ny' : 'pop');
+        var cat = (K.cat !== 'find' && K.cat) || (new Date().getMonth() === 11 || new Date().getMonth() === 0 ? 'ny' : 'pop');
         var abcIn = null, list = [], off = 0, at = 0, area = 'cats', catAt = 0, abcAt = 0, letters = [], artist = '', query = '', btnAt = 0, artBack = null;
         this.create = function () { try { build(); } catch (e) { log('караоке:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
@@ -215,6 +233,9 @@
             else if (id === 'find') list = find(query);
             else list = d.c[id] || [];
             if (!keepPos) { off = 0; at = 0; }
+            if (at > list.length - 1) at = Math.max(0, list.length - 1);   // сняли последнюю из «Мои песни» — фокус на живой строке
+            if (off > at) off = at;
+            if (!list.length && area === 'rows') area = 'cats';
             letters = [];
             if (id === 'art') { for (var i = 0; i < list.length; i++) if (!i || list[i].l !== list[i - 1].l) letters.push({ l: list[i].l, i: i }); }
             paintHead(); paintAbc(); paintRows(); paint();
@@ -253,7 +274,10 @@
         /** Строка букв — одна; едет (только transform) так, чтобы буква в фокусе была видна. Буква — 2.1em с полем. */
         function abcShift() {
             if (!abcIn) return;
-            var x = Math.max(0, Math.min(abcAt - 9, letters.length - 19)) * 2.1, v = x ? 'translate3d(-' + x + 'em,0,0)' : '';
+            var fs = parseFloat((window.getComputedStyle ? getComputedStyle(abcIn.firstChild || abcIn).fontSize : '') || '') || 0;
+            var w = abcBox.clientWidth, n = fs > 0 && w > 0 ? Math.max(5, Math.floor((w - 0.2 * fs) / (1.826 * fs))) : 15;   // буква 1.55em + .276em
+            var x = Math.max(0, Math.min(abcAt - Math.floor(n / 2), letters.length - n)) * 1.826, v = x ? 'translate3d(-' + x + 'em,0,0)' : '';
+            if (x) v = 'translate3d(-' + Math.round(x * fs) + 'px,0,0)';   // em буквы ≠ em строки: сдвиг в пикселях
             abcIn.style.webkitTransform = v; abcIn.style.transform = v;
         }
         function vis() { return cat === 'art' && !artist && letters.length > 1 ? KAR_N - 1 : KAR_N; }
@@ -264,13 +288,15 @@
                 if (v === undefined) { flipCls(r, 'hide', true); continue; }
                 flipCls(r, 'hide', false);
                 if (cat === 'art' && !artist) {
+                    if (!v || !v.n) { flipCls(r, 'hide', true); continue; }
                     flipCls(r, 'bs-kar__row--art', true);
                     r.bsN.textContent = v.l; r.bsS.textContent = v.a; r.bsA.textContent = karSongs(v.n.length); r.bsD.textContent = ''; r.bsQ.textContent = '›';
                     flipCls(r.bsQ, 'bs-kar__qm--in', false);
                     continue;
                 }
                 flipCls(r, 'bs-kar__row--art', false);
-                x = d.s[v];
+                x = typeof v === 'number' ? d.s[v] : null;
+                if (!x) { flipCls(r, 'hide', true); continue; }
                 r.bsN.textContent = String(off + i + 1);
                 var src = 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg';
                 if (r.bsImg.getAttribute('src') !== src) r.bsImg.setAttribute('src', src);
@@ -363,6 +389,7 @@
         }
         function sing(first) {
             var q = karIds(KAR_Q);
+            if (!d) { try { Lampa.Noty.show('Песни ещё загружаются, подождите'); } catch (e) {} return; }   // тестер 2.4.47: была ошибка JS
             if (first) { if (q.indexOf(first) >= 0) q.splice(q.indexOf(first), 1); q.unshift(first); karSave(KAR_Q, q); }
             if (!q.length) { try { Lampa.Noty.show('Очередь пуста: ОК на песне добавляет её'); } catch (e) {} return; }
             karPlay(d, q);
@@ -381,10 +408,9 @@
             var x = curSong();
             if (x) toggleQueue(x);
         }
+        function artOf(a) { for (var i = 0; d && i < d.arts.length; i++) if (d.arts[i].a === a) return d.arts[i]; return null; }
         function openArtist(a) {
-            if (!d) return;
-            var n = null, i;
-            for (i = 0; i < d.arts.length; i++) if (d.arts[i].a === a) n = d.arts[i];
+            var n = artOf(a);
             if (!n) return;
             artBack = { cat: cat, at: at, off: off, area: area };
             artist = a; list = n.n.slice(0); off = 0; at = 0; area = 'rows';
@@ -395,16 +421,16 @@
             if (!x || (cat === 'art' && !artist)) return enter();
             var q = karIds(KAR_Q), fav = karIds(KAR_FAV), items = [{ title: '▶ Петь сейчас', v: 'now' }, { title: q.indexOf(x.id) >= 0 ? 'Убрать из очереди' : '＋ В очередь', v: 'q' },
                 { title: fav.indexOf(x.id) >= 0 ? 'Убрать из «Мои песни»' : '★ В «Мои песни»', v: 'fav' }];
-            if (x.a && !artist) items.push({ title: '♫ Все песни: ' + x.a, v: 'art' });
+            if (x.a && !artist && artOf(x.a)) items.push({ title: '♫ Все песни: ' + karEsc(x.a), v: 'art' });
             Lampa.Select.show({
-                title: x.s + (x.a ? ' — ' + x.a : ''),
+                title: x.s + (x.a ? ' — ' + x.a : ''),                // заголовок ядро ставит как текст (.text), пункты — как HTML
                 items: items,
                 onBack: function () { Lampa.Controller.toggle('content'); },
                 onSelect: function (it) {
                     Lampa.Controller.toggle('content');
                     if (it.v === 'now') sing(x.id);
                     else if (it.v === 'q') toggleQueue(x);
-                    else if (it.v === 'art') { cat = 'art'; openArtist(x.a); }
+                    else if (it.v === 'art') openArtist(x.a);
                     else {
                         var f = karIds(KAR_FAV), i = f.indexOf(x.id);
                         if (i >= 0) f.splice(i, 1); else f.unshift(x.id);
@@ -433,7 +459,8 @@
             if (artist) {
                 var b = artBack; artist = '';
                 if (b && b.cat === 'art') { list = d.arts; off = b.off; at = b.at; area = b.area; paintHead(); paintAbc(); paintRows(); paint(); }
-                else setCat(b ? b.cat : cat);
+                else if (b) { setCat(b.cat); off = b.off; at = b.at; area = b.area; rowsAt(at); paint(); }   // назад в тот же раздел, на ту же песню
+                else setCat(cat);
                 return;
             }
             if (area !== 'cats') { area = 'cats'; return paint(); }
@@ -462,7 +489,7 @@
         var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', DIM = '#7E89A6', RED = '#FF5A5F';
         var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', mid = '-webkit-box-align:center;-webkit-align-items:center;align-items:center';
         var grow = '-webkit-box-flex:1;-webkit-flex:1;flex:1;min-width:0', ell = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-        var c = '.bs-kar{position:relative;height:100%;box-sizing:border-box;padding:1.3em 3.6em 0 3.6em;color:' + SCR + ';background:' + NIGHT + ';overflow:hidden;font-size:1.08em}' +
+        var c = '.bs-kar{position:relative;height:100%;box-sizing:border-box;padding:1.3em 3.6em 0 3.6em;color:' + SCR + ';background:' + NIGHT + ';overflow:hidden;font-size:1.09em}' +
             '.bs-kar__top{' + flex + ';' + mid + ';height:2.9em}' +
             '.bs-kar__logo{' + flex + ';' + mid + ';font-size:1.7em;font-weight:800;margin-right:1.2em}' +
             '.bs-kar__mic{width:1.25em;height:1.25em;border-radius:50%;background:' + RED + ';' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-right:.45em}' +

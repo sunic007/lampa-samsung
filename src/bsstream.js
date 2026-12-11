@@ -1647,7 +1647,7 @@ var BSStream = (function () {
      *  (network/{id} — имя, discover — непустой); у Wink, Иви, Start, KION нет провайдера фильмов в TMDB (RU) — только сериалы.
      *  Экран меняет только ОК на вкладке (владелец 2026-12-05); фокус на ней — только загрузка заранее; ряды сервиса — один раз за запуск (память). */
     var SVC_SRC = 'bs_stream_svc', SVC_TAB = 'bs_svc_tab', SVC_MINE = 'bs_svc_mine', CT_TABS = 'bs_stream_tabs', PICK = 'bs_stream_pick';
-    var SVC_DEF = ['netflix', 'kinopoisk', 'okko'];
+    var SVC_DEF = ['netflix', 'kinopoisk', 'okko', 'ny', 'sec_karaoke'], SVC_MIG2 = 'bs_svc_mig2';
     // tile — фон плитки (белый текст поверх), color — акцент (подчёркивание, значок афиши) на чёрном
     var SERVICES = [
         { id: 'netflix', name: 'Netflix', tile: '#7A0E12', color: '#F0262E', net: '213', prov: 8, region: 'US' },
@@ -1677,12 +1677,12 @@ var BSStream = (function () {
         { id: 'anime', name: 'Аниме', tile: '#C2306F', color: '#FF5FA2', coll: true, kinds: ['tv', 'movie'], tagName: 'АНИМЕ',
             rows: ['pop', 'new', 'rated'], titles: { pop: 'Популярное аниме', 'new': 'Новое аниме', rated: 'Высокий рейтинг' } }
     ];
-    /* «Новый год» (владелец 2026-12-11): постоянная вкладка рядом с сервисами — всегда, не только в праздники; в окне «Мои
-     * сервисы» её нет (не снимается). Виды — капсулой под вкладками: Фильмы · Сериалы · Музыка · Клипы. Ряды собираются сами
+    /* «Новый год» (владелец 2026-12-11): вкладка рядом с сервисами; с 2.4.48 (владелец: «в мои сервисы поставить — выбрать
+     * и убрать как остальное») отмечается в окне «Мои сервисы» среди подборок, у всех включена один раз (svcMigrate2). Виды — капсулой под вкладками: Фильмы · Сериалы · Музыка · Клипы. Ряды собираются сами
      * запросами TMDB discover по новогодним ключевым словам (nyPath) и обновляются как ряды сервисов (память 30 мин – 6 ч);
      * ручного списка нет. Запросы проверены живыми ответами TMDB 2026-12-11 (непустые). */
-    var NY = { id: 'ny', name: 'Новый год', tile: '#0F5C3C', color: '#FF5A5F', coll: true, fixed: true, kinds: ['movie', 'tv', 'music', 'clip', 'karaoke'], tagName: 'НОВЫЙ ГОД',
-        rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['mixru', 'concru', 'mixworld', 'concworld', 'nych'], clip: ['yru', 'yworld'], karaoke: ['karru', 'karworld'] },
+    var NY = { id: 'ny', name: 'Новый год', tile: '#0F5C3C', color: '#FF5A5F', coll: true, kinds: ['movie', 'tv', 'music', 'clip'], tagName: 'НОВЫЙ ГОД',
+        rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['mixru', 'concru', 'mixworld', 'concworld', 'nych'], clip: ['yru', 'yworld'] },
         titles: { ussr: 'Советская новогодняя классика', holly: 'Голливудские рождественские фильмы', family: 'Семейные фильмы и мультфильмы',
             ru: 'Наши новогодние фильмы', fresh: 'Новинки к празднику', show: 'Новогодние сериалы', kids: 'Мультсериалы и семейные сериалы',
             special: 'Спецвыпуски', concert: 'Новогодние концерты и шоу', song: 'Наши новогодние песни и огоньки', musical: 'Рождественские мюзиклы',
@@ -1696,9 +1696,9 @@ var BSStream = (function () {
      * канал — плеер Lampa по ссылке HLS. Адреса по очереди (правило 16); данные помним сутки (bs_ny_data).
      * «Музыка» — тоже только YouTube (владелец 2026-12-11: «музыка открывается как фильмы — сделать подборку как в клипах»):
      * сборники песен и концерты целиком (ny.json music.*) и каналы; рядов TMDB у «Музыки» и «Клипов» больше нет.
-     * «Караоке» (владелец 2026-12-11: «ещё раздел — караоке из YouTube») — новогодние песни с текстом (ny.json karaoke.*). */
+     * Караоке — свой экран «Караоке» (75-karaoke.js); вид «Караоке» во вкладке «Новый год» убран в 2.4.48 (владелец: «дубль»). */
     var NY_DATA_ROWS = { nych: 'ch', yru: 'ru', yworld: 'world', mixru: 'music.mix_ru', mixworld: 'music.mix_world', concru: 'music.conc_ru',
-        concworld: 'music.conc_world', karru: 'karaoke.ru', karworld: 'karaoke.world' }, NY_KEY = 'bs_ny_data', NY_TTL = 86400000;
+        concworld: 'music.conc_world' }, NY_KEY = 'bs_ny_data', NY_TTL = 86400000;
     var NY_URLS = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/ny-data/ny.json', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/ny.json',
         'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@ny-data/ny.json', 'https://sunic.stream/gh/sunic007/lampa-samsung@ny-data/ny.json'];
     function nyRead() { var j = null; try { j = JSON.parse(lsGet(NY_KEY) || 'null'); } catch (e) { j = null; } return j && j.d && typeof j.d === 'object' ? j : null; }
@@ -1737,7 +1737,8 @@ var BSStream = (function () {
     /** Ряд из ny.json: плитки с картинкой; ОК — плеер Lampa (клипы — плейлист ряда с выбранного). */
     function nyDataRow(row, cb) {
         nyData(function (d) {
-            var key = NY_DATA_ROWS[row], out = [], list = [], i, x;
+            var key = NY_DATA_ROWS[row] || '', out = [], list = [], i, x;
+            if (!key) return cb([]);
             var dot = key.indexOf('.'), grp = dot > 0 ? d && d[key.slice(0, dot)] : null;
             var src = !d ? [] : key === 'ch' ? d.ch : dot > 0 ? grp && typeof grp === 'object' && grp[key.slice(dot + 1)] : d.clips && d.clips[key];
             if (!isArr(src)) src = [];
@@ -1849,9 +1850,11 @@ var BSStream = (function () {
         crescent: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M27 8a16 16 0 1 0 0 32 13 13 0 1 1 0-32z"/><path d="M35 18l1.8 4.2 4.5.3-3.5 2.9 1.1 4.4-3.9-2.4-3.9 2.4 1.1-4.4-3.5-2.9 4.5-.3z" fill="currentColor" stroke-width="1"/></svg>',
         fan: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 40L6 20a26 26 0 0 1 36 0z"/><path d="M24 40L15 13M24 40V10M24 40l9-27"/></svg>',
         sakura: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 22c-6-5-6-13 0-16 6 3 6 11 0 16zM26 24c5-6 13-6 16 0-3 6-11 6-16 0zM24 26c6 5 6 13 0 16-6-3-6-11 0-16zM22 24c-5 6-13 6-16 0 3-6 11-6 16 0z"/><circle cx="24" cy="24" r="2" fill="currentColor"/></svg>',
+        tree: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 5l8 11h-5l9 12h-6l9 11H9l9-11h-6l9-12h-5z"/><path d="M24 39v5"/></svg>',
+        mic: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="18" y="6" width="12" height="22" rx="6"/><path d="M10 22a14 14 0 0 0 28 0M24 36v6"/></svg>',
         check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
     };
-    var COLL_ICO = { tr: 'crescent', dorama: 'fan', anime: 'sakura' };
+    var COLL_ICO = { tr: 'crescent', dorama: 'fan', anime: 'sakura', ny: 'tree' };
     // «Телеканалы» и «Музыка» идут в плеере IPTV ядра (BSTv.start без него пункт не ставит) — нет его, нет и разделов
     function bsTv() { var B = window.BSTv, ok = false; try { ok = !!Lampa.Player && fn(Lampa.Player, 'iptv'); } catch (e) {} return ok && B && fn(B, 'open') ? B : null; }
     var SECS = [
@@ -1864,8 +1867,8 @@ var BSStream = (function () {
         { id: 'sec_cartoon', name: 'Мультфильмы', ico: 'cartoon', color: '#FFD84A', act: ['cartoon'] },
         { id: 'sec_relise', name: 'Релизы', ico: 'hd', color: '#9AA8FF', act: ['relise'] },
         { id: 'sec_mytorrents', name: 'Торренты', ico: 'torrent', color: '#C7A2FF', act: ['mytorrents'] },
-        // «Караоке» (владелец 2026-12-11) — всегда вкладкой сразу после «Нового года»; в окне «Мои сервисы» его нет
-        { id: 'sec_karaoke', name: 'Караоке', fixed: true, has: function () { return true; }, go: karOpen }
+        // «Караоке» (владелец 2026-12-11) — вкладкой сразу после «Нового года»; с 2.4.48 отмечается в «Мои сервисы», как всё
+        { id: 'sec_karaoke', name: 'Караоке', ico: 'mic', color: '#FF5A5F', tile: '#8C1D2B', own: true, has: function () { return true; }, go: karOpen }
     ];
     function secById(id) { for (var i = 0; i < SECS.length; i++) if (SECS[i].id === id) return SECS[i]; return null; }
     function svcIsSection(id) { return !!secById(id); }
@@ -1893,7 +1896,7 @@ var BSStream = (function () {
         if (c.has) { try { return !!c.has(); } catch (e) { return false; } }
         return !!secItem(c) || secComp(c);
     }
-    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (!SECS[i].fixed && secAvail(SECS[i])) out.push(SECS[i]); return out; }
+    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (secAvail(SECS[i])) out.push(SECS[i]); return out; }
     /** ОК на вкладке раздела: свой модуль, пункт меню Lampa (как ОК на нём — его ловят и ядро, и плагин) или экран компонента. */
     function secOpen(id) {
         var c = secById(id), it;
@@ -1942,6 +1945,7 @@ var BSStream = (function () {
     /** Один раз (bs_svc_mig1): у кого «Турецкие сериалы» были на полосе «Стрима» и кто ими пользовался (менял настройку пункта,
      *  открывал сетку раздела или начинал турецкий сериал) — «Турецкие сериалы» в мои сервисы. Новым — Netflix, Кинопоиск, Okko. */
     function svcMigrate() {
+        svcMigrate2();
         if (lsGet(SVC_MIG)) return;
         lsSet(SVC_MIG, '1');
         if (lsGet('bs_menu_turk') === 'false') return;
@@ -1950,6 +1954,17 @@ var BSStream = (function () {
         if (!used) return;
         var mine = svcMine();
         if (mine.indexOf('tr') < 0) { mine.push('tr'); svcSave(mine); }
+    }
+    /** Один раз (bs_svc_mig2, 2.4.48): «Новый год» и «Караоке» стали отмечаемыми — у кого список уже сохранён, добавить их
+     *  в конец (до того они были у всех всегда); потом человек снимает их, как любой сервис. */
+    function svcMigrate2() {
+        if (lsGet(SVC_MIG2)) return;
+        lsSet(SVC_MIG2, '1');
+        if (!lsGet(SVC_MINE)) return;                               // список не сохранён — по умолчанию они уже есть (SVC_DEF)
+        var mine = svcMine();
+        if (mine.indexOf('ny') < 0) mine.push('ny');
+        if (mine.indexOf('sec_karaoke') < 0) mine.push('sec_karaoke');
+        svcSave(mine);
     }
     /** Мои сервисы (порядок — порядок отметок): сервисы, подборки и разделы Lampa (sec_…); пусто или испорчено — по умолчанию
      *  Netflix, Кинопоиск, Okko. */
@@ -1975,7 +1990,7 @@ var BSStream = (function () {
         return out;
     }
     /** Запомненная вкладка: 'all' или id сервиса из моих. */
-    function svcTab() { var t = lsGet(SVC_TAB), s = t && t !== 'all' ? svcById(t) : null; return s && (s.fixed || svcMine().indexOf(t) >= 0) ? t : 'all'; }
+    function svcTab() { var t = lsGet(SVC_TAB), s = t && t !== 'all' ? svcById(t) : null; return s && svcMine().indexOf(t) >= 0 ? t : 'all'; }
     function svcKinds(s) { return s && s.kinds ? s.kinds : s && s.prov ? ['tv', 'movie'] : ['tv']; }
     function svcKindOf(s, k) { var ks = svcKinds(s); return ks.indexOf(k) >= 0 ? k : ks[0]; }
     /** Запрос подборки. Турецкие — запросы и фильтр bsturk.js (BSTurk._query: язык tr, без ток-шоу, реалити, новостей и
@@ -2347,11 +2362,15 @@ var BSStream = (function () {
         };
         put('tab:all', 'Всё', curTab === 'all');
         var mine = svcMine();
-        mine.forEach(function (id) { var s = svcById(id); if (s) put('tab:' + id, s.tab || s.name, curTab === id); });
-        if (mine.indexOf(NY.id) < 0) put('tab:' + NY.id, NY.name, curTab === NY.id);   // «Новый год» — всегда, после сервисов
-        put('tab:sec_karaoke', 'Караоке', false, 'bs-tab--sec');   // «Караоке» — сразу за ним; ОК открывает свой экран
+        var kar = mine.indexOf('sec_karaoke') >= 0 && mine.indexOf(NY.id) >= 0;
+        mine.forEach(function (id) {
+            var s = svcById(id);
+            if (!s) return;
+            put('tab:' + id, s.tab || s.name, curTab === id);
+            if (id === NY.id && kar) put('tab:sec_karaoke', 'Караоке', false, 'bs-tab--sec');   // «Караоке» — сразу за «Новым годом»
+        });
         // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет
-        mine.forEach(function (id) { var c = secById(id); if (c && !c.fixed && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
+        mine.forEach(function (id) { var c = secById(id); if (c && !(kar && id === 'sec_karaoke') && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
         put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
             bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
@@ -2872,7 +2891,7 @@ var BSStream = (function () {
         var C = Lampa.Controller, en = null, sel = svcMine();
         try { en = C.enabled(); } catch (e) {}
         var prev = en && en.name && en.name !== PICK ? en.name : 'content';
-        var win = div('bs-svp'), box = div('bs-svp__box', win), tiles = {}, secs = secList(), cnt, grid, sec, map = null;
+        var win = div('bs-svp'), box = div('bs-svp__box', win), tiles = {}, secs = secList().filter(function (c) { return !c.own; }), cnt, grid, sec, map = null;
         var vw = window.innerWidth || 0, vh = window.innerHeight || 0, em = vw > 0 && vh > 0 ? Math.min(vw / 120, vh / 67.5) : 0;
         if (em > 0) win.style.fontSize = Math.round(em * 100) / 100 + 'px';
         div('bs-svp__title', box, 'Мои сервисы');
@@ -2912,11 +2931,12 @@ var BSStream = (function () {
         });
         // «Подборки» — после сервисов, так же отмечаются и становятся вкладкой главной; цвет — у отмеченной
         head('Подборки');
-        COLLS.forEach(function (c) {
+        // 2.4.48: и «Новый год», и наш экран «Караоке» — тоже здесь; пять плиток в строку (окно без прокрутки), подпись — короткая
+        COLLS.concat([NY, secById('sec_karaoke')]).forEach(function (c) {
             var t = put(c.id, 'bs-svp__t--coll');
             t.bsBg = svcGrad(svcShade(c.tile, -0.2), svcShade(c.tile, -0.38), svcShade(c.tile, -0.62));   // темнее плитки: белый текст читается
-            ico(t, COLL_ICO[c.id], c.color);
-            div('bs-svp__n', t, c.name);
+            ico(t, COLL_ICO[c.id] || c.ico, c.color);
+            div('bs-svp__n', t, c.tab || c.name);
             ok(t);
         });
         if (secs.length) {
@@ -3002,7 +3022,7 @@ var BSStream = (function () {
         S.tabsX = 0; S.tabsVp = ''; S.tabsCut = null;                 // список другой — сдвиг ленты и тени у краёв мерить заново
         if (!a || a.component !== 'main' || a.source === NP) return;
         var cur = a.source === SVC_SRC ? a.bs_svc : 'all';
-        if (cur !== 'all' && !(svcById(cur) || {}).fixed && svcMine().indexOf(cur) < 0) return svcGo('all', '', 'tab:mine');
+        if (cur !== 'all' && svcMine().indexOf(cur) < 0) return svcGo('all', '', 'tab:mine');
         S.tabsFocus = 'tab:mine';
         Lampa.Activity.replace({ bs_all: cur === 'all' });       // экран заново: вкладки и ряд «Ваши сервисы» по новому списку
     }
@@ -6566,11 +6586,16 @@ var BSStream = (function () {
         try { c = JSON.parse(lsGet(KAR_KEY) || 'null'); } catch (e) { c = null; }
         if (c && !karOk(c.d)) c = null;
         if (c && Date.now() - (+c.t || 0) < NY_TTL && Date.now() >= (+c.t || 0)) { K.d = { t: +c.t, d: karPrep(c.d) }; return cb(K.d.d); }
-        K.wait.push(cb);
-        if (K.wait.length > 1) return;
+        if (c) {                                               // вчерашний каталог — сразу на экран, свежий — тихо в фоне (ревью 2.4.47:
+            K.d = { t: Date.now() - NY_TTL + 600000, d: karPrep(c.d) };   // без этого при плохой сети 4 адреса × 12 с пустого экрана)
+            cb(K.d.d); cb = null;
+        }
+        if (cb) K.wait.push(cb);
+        if (K.load) return;
+        K.load = true;
         var urls = karUrls();
         var fin = function (d) {
-            var l = K.wait, i; K.wait = [];
+            var l = K.wait, i; K.wait = []; K.load = false;
             if (d) { lsSet(KAR_KEY, JSON.stringify({ t: Date.now(), d: d })); K.d = { t: Date.now(), d: karPrep(d) }; }
             else if (c) K.d = { t: Date.now() - NY_TTL + 600000, d: karPrep(c.d) };   // через 10 мин попробуем снова
             for (i = 0; i < l.length; i++) { try { l[i](K.d ? K.d.d : null); } catch (e) { log('караоке', e && e.message); } }
@@ -6594,27 +6619,29 @@ var BSStream = (function () {
     }
     /** Каталог для экрана: только верные песни; номер песни по id; исполнители по алфавиту. */
     function karPrep(d) {
-        var s = [], by = {}, arts = {}, i, x, a, c, k, list, out = { s: s, by: by, c: {}, arts: [] };
+        var s = [], by = {}, arts = {}, has = Object.prototype.hasOwnProperty, i, x, a, c, k, list, out = { s: s, by: by, c: {}, arts: [] };
         for (i = 0; i < d.s.length; i++) {
             x = d.s[i];
             if (!isArr(x) || !KAR_ID.test(x[0] || '') || !x[1]) { s.push(null); continue; }
             s.push({ id: x[0], s: String(x[1]).slice(0, 90), a: String(x[2] || '').slice(0, 70), d: +x[3] || 0 });
             by[x[0]] = i;
-            a = String(x[2] || '');
-            if (a && a.charAt(0) !== '@' && !/караоке|karaoke/i.test(a)) (arts[a] || (arts[a] = [])).push(i);
+            a = String(x[2] || '').slice(0, 70);                 // исполнитель «constructor», «toString» — тоже просто имя
+            if (a && a.charAt(0) !== '@' && !/караоке|karaoke/i.test(a)) { if (!has.call(arts, a)) arts[a] = []; arts[a].push(i); }
         }
         for (k in d.c) {
-            if (!d.c.hasOwnProperty(k) || !isArr(d.c[k])) continue;
+            if (!has.call(d.c, k) || !isArr(d.c[k])) continue;
             list = [];
             for (i = 0; i < d.c[k].length; i++) { c = d.c[k][i]; if (typeof c === 'number' && s[c]) list.push(c); }
             out.c[k] = list;
         }
-        for (a in arts) if (arts.hasOwnProperty(a)) { k = karLetter(a); out.arts.push({ a: a, n: arts[a], l: k, o: (/[А-Я]/.test(k) ? '1' : /[A-Z]/.test(k) ? '2' : '3') + k + karLow(a) }); }
+        for (a in arts) if (has.call(arts, a)) { k = karLetter(a); out.arts.push({ a: a, n: arts[a], l: k, o: (/[А-Я]/.test(k) ? '1' : /[A-Z]/.test(k) ? '2' : '3') + k + karLow(a) }); }
         // по алфавиту: сначала А–Я, потом A–Z, потом цифры и знаки — буква в строке букв одна (Ё = Е)
         out.arts.sort(function (p, q) { return p.o < q.o ? -1 : p.o > q.o ? 1 : 0; });
         return out;
     }
     function karLetter(a) { var ch = String(a || '').charAt(0).toUpperCase(); return /[А-ЯЁ]/.test(ch) ? (ch === 'Ё' ? 'Е' : ch) : /[A-Z]/.test(ch) ? ch : '#'; }
+    /** Подписи меню Lampa.Select идут в разметку как HTML (шаблон {title}) — экранируем. */
+    function karEsc(t) { return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function karLow(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е'); }
     function karIds(k) { var v = null; try { v = JSON.parse(lsGet(k) || '[]'); } catch (e) { v = null; } if (!isArr(v)) return []; var o = []; for (var i = 0; i < v.length; i++) if (KAR_ID.test(v[i] || '')) o.push(v[i]); return o; }
     function karSave(k, v) { lsSet(k, JSON.stringify(v.slice(0, 200))); }
@@ -6631,6 +6658,7 @@ var BSStream = (function () {
     function karItem(d, id) { var x = d.s[d.by[id]]; return x ? { title: x.s + (x.a ? ' — ' + x.a : ''), url: nyYt(id), youtube: true, bs_kar: id } : null; }
     function karPlay(d, ids) {
         var K = kar(), list = [], i, it;
+        if (!d) return;
         for (i = 0; i < ids.length; i++) { it = karItem(d, ids[i]); if (it) list.push(it); }
         if (!list.length) return;
         karHook();
@@ -6657,11 +6685,20 @@ var BSStream = (function () {
         if (K.hooked) return;
         K.hooked = true;
         try {
+            // Переход к следующей песне плейлиста ядро делает так: destroy, затем start (app.js, PlayerPlaylist 'select') —
+            // на destroy список не забываем сразу, а держим секунду: пришёл start песни из него — поём дальше (ревью 2.4.47).
             Lampa.Player.listener.follow('start', function (data) {
                 var id = data && (data.bs_kar || karIdOf(data.url));
+                if (!K.playing && K.prev && id && karInList(K.prev, id)) { K.playing = K.prev; }
+                K.prev = null; clearTimeout(K.prevT);
                 if (K.playing && id && karInList(K.playing, id)) karStarted(id); else if (K.playing && data && !data.bs_kar) karEnd();
             });
-            Lampa.Player.listener.follow('destroy', karEnd);
+            Lampa.Player.listener.follow('destroy', function () {
+                var l = K.playing;
+                karEnd();
+                K.prev = l; clearTimeout(K.prevT);
+                if (l) K.prevT = setTimeout(function () { K.prev = null; }, 1500);
+            });
             if (Lampa.PlayerVideo && Lampa.PlayerVideo.listener) Lampa.PlayerVideo.listener.follow('timeupdate', karTime);
         } catch (e) { log('караоке', e && e.message); }
     }
@@ -6688,7 +6725,8 @@ var BSStream = (function () {
             div('bs-kar-next__t', el);
         }
         if (!el.parentNode) document.body.appendChild(el);
-        el.firstChild.textContent = 'Дальше через ' + karDur(left);
+        var l = 'Дальше через ' + karDur(left);                // timeupdate — 10 раз в секунду: пишем, только когда сменилась секунда
+        if (el.firstChild.textContent !== l) el.firstChild.textContent = l;
         if (el.lastChild.textContent !== title) el.lastChild.textContent = title;
     }
     function karNextHide() { var el = kar().nextEl; if (el && el.parentNode) el.parentNode.removeChild(el); }
@@ -6697,7 +6735,7 @@ var BSStream = (function () {
     function KaraokeScreen(object) {
         var self = this, K = kar(), html = div('bs-kar'), dead = false, d = null;
         var top, searchEl, noteEl, cats = [], catEls = [], headT, headH, abcBox, rowsBox, rows = [], qBox, qCnt, qList, btnSing, btnClear, hint;
-        var cat = K.cat || (new Date().getMonth() === 11 || new Date().getMonth() === 0 ? 'ny' : 'pop');
+        var cat = (K.cat !== 'find' && K.cat) || (new Date().getMonth() === 11 || new Date().getMonth() === 0 ? 'ny' : 'pop');
         var abcIn = null, list = [], off = 0, at = 0, area = 'cats', catAt = 0, abcAt = 0, letters = [], artist = '', query = '', btnAt = 0, artBack = null;
         this.create = function () { try { build(); } catch (e) { log('караоке:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
@@ -6758,6 +6796,9 @@ var BSStream = (function () {
             else if (id === 'find') list = find(query);
             else list = d.c[id] || [];
             if (!keepPos) { off = 0; at = 0; }
+            if (at > list.length - 1) at = Math.max(0, list.length - 1);   // сняли последнюю из «Мои песни» — фокус на живой строке
+            if (off > at) off = at;
+            if (!list.length && area === 'rows') area = 'cats';
             letters = [];
             if (id === 'art') { for (var i = 0; i < list.length; i++) if (!i || list[i].l !== list[i - 1].l) letters.push({ l: list[i].l, i: i }); }
             paintHead(); paintAbc(); paintRows(); paint();
@@ -6796,7 +6837,10 @@ var BSStream = (function () {
         /** Строка букв — одна; едет (только transform) так, чтобы буква в фокусе была видна. Буква — 2.1em с полем. */
         function abcShift() {
             if (!abcIn) return;
-            var x = Math.max(0, Math.min(abcAt - 9, letters.length - 19)) * 2.1, v = x ? 'translate3d(-' + x + 'em,0,0)' : '';
+            var fs = parseFloat((window.getComputedStyle ? getComputedStyle(abcIn.firstChild || abcIn).fontSize : '') || '') || 0;
+            var w = abcBox.clientWidth, n = fs > 0 && w > 0 ? Math.max(5, Math.floor((w - 0.2 * fs) / (1.826 * fs))) : 15;   // буква 1.55em + .276em
+            var x = Math.max(0, Math.min(abcAt - Math.floor(n / 2), letters.length - n)) * 1.826, v = x ? 'translate3d(-' + x + 'em,0,0)' : '';
+            if (x) v = 'translate3d(-' + Math.round(x * fs) + 'px,0,0)';   // em буквы ≠ em строки: сдвиг в пикселях
             abcIn.style.webkitTransform = v; abcIn.style.transform = v;
         }
         function vis() { return cat === 'art' && !artist && letters.length > 1 ? KAR_N - 1 : KAR_N; }
@@ -6807,13 +6851,15 @@ var BSStream = (function () {
                 if (v === undefined) { flipCls(r, 'hide', true); continue; }
                 flipCls(r, 'hide', false);
                 if (cat === 'art' && !artist) {
+                    if (!v || !v.n) { flipCls(r, 'hide', true); continue; }
                     flipCls(r, 'bs-kar__row--art', true);
                     r.bsN.textContent = v.l; r.bsS.textContent = v.a; r.bsA.textContent = karSongs(v.n.length); r.bsD.textContent = ''; r.bsQ.textContent = '›';
                     flipCls(r.bsQ, 'bs-kar__qm--in', false);
                     continue;
                 }
                 flipCls(r, 'bs-kar__row--art', false);
-                x = d.s[v];
+                x = typeof v === 'number' ? d.s[v] : null;
+                if (!x) { flipCls(r, 'hide', true); continue; }
                 r.bsN.textContent = String(off + i + 1);
                 var src = 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg';
                 if (r.bsImg.getAttribute('src') !== src) r.bsImg.setAttribute('src', src);
@@ -6906,6 +6952,7 @@ var BSStream = (function () {
         }
         function sing(first) {
             var q = karIds(KAR_Q);
+            if (!d) { try { Lampa.Noty.show('Песни ещё загружаются, подождите'); } catch (e) {} return; }   // тестер 2.4.47: была ошибка JS
             if (first) { if (q.indexOf(first) >= 0) q.splice(q.indexOf(first), 1); q.unshift(first); karSave(KAR_Q, q); }
             if (!q.length) { try { Lampa.Noty.show('Очередь пуста: ОК на песне добавляет её'); } catch (e) {} return; }
             karPlay(d, q);
@@ -6924,10 +6971,9 @@ var BSStream = (function () {
             var x = curSong();
             if (x) toggleQueue(x);
         }
+        function artOf(a) { for (var i = 0; d && i < d.arts.length; i++) if (d.arts[i].a === a) return d.arts[i]; return null; }
         function openArtist(a) {
-            if (!d) return;
-            var n = null, i;
-            for (i = 0; i < d.arts.length; i++) if (d.arts[i].a === a) n = d.arts[i];
+            var n = artOf(a);
             if (!n) return;
             artBack = { cat: cat, at: at, off: off, area: area };
             artist = a; list = n.n.slice(0); off = 0; at = 0; area = 'rows';
@@ -6938,16 +6984,16 @@ var BSStream = (function () {
             if (!x || (cat === 'art' && !artist)) return enter();
             var q = karIds(KAR_Q), fav = karIds(KAR_FAV), items = [{ title: '▶ Петь сейчас', v: 'now' }, { title: q.indexOf(x.id) >= 0 ? 'Убрать из очереди' : '＋ В очередь', v: 'q' },
                 { title: fav.indexOf(x.id) >= 0 ? 'Убрать из «Мои песни»' : '★ В «Мои песни»', v: 'fav' }];
-            if (x.a && !artist) items.push({ title: '♫ Все песни: ' + x.a, v: 'art' });
+            if (x.a && !artist && artOf(x.a)) items.push({ title: '♫ Все песни: ' + karEsc(x.a), v: 'art' });
             Lampa.Select.show({
-                title: x.s + (x.a ? ' — ' + x.a : ''),
+                title: x.s + (x.a ? ' — ' + x.a : ''),                // заголовок ядро ставит как текст (.text), пункты — как HTML
                 items: items,
                 onBack: function () { Lampa.Controller.toggle('content'); },
                 onSelect: function (it) {
                     Lampa.Controller.toggle('content');
                     if (it.v === 'now') sing(x.id);
                     else if (it.v === 'q') toggleQueue(x);
-                    else if (it.v === 'art') { cat = 'art'; openArtist(x.a); }
+                    else if (it.v === 'art') openArtist(x.a);
                     else {
                         var f = karIds(KAR_FAV), i = f.indexOf(x.id);
                         if (i >= 0) f.splice(i, 1); else f.unshift(x.id);
@@ -6976,7 +7022,8 @@ var BSStream = (function () {
             if (artist) {
                 var b = artBack; artist = '';
                 if (b && b.cat === 'art') { list = d.arts; off = b.off; at = b.at; area = b.area; paintHead(); paintAbc(); paintRows(); paint(); }
-                else setCat(b ? b.cat : cat);
+                else if (b) { setCat(b.cat); off = b.off; at = b.at; area = b.area; rowsAt(at); paint(); }   // назад в тот же раздел, на ту же песню
+                else setCat(cat);
                 return;
             }
             if (area !== 'cats') { area = 'cats'; return paint(); }
@@ -7005,7 +7052,7 @@ var BSStream = (function () {
         var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', DIM = '#7E89A6', RED = '#FF5A5F';
         var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', mid = '-webkit-box-align:center;-webkit-align-items:center;align-items:center';
         var grow = '-webkit-box-flex:1;-webkit-flex:1;flex:1;min-width:0', ell = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-        var c = '.bs-kar{position:relative;height:100%;box-sizing:border-box;padding:1.3em 3.6em 0 3.6em;color:' + SCR + ';background:' + NIGHT + ';overflow:hidden;font-size:1.08em}' +
+        var c = '.bs-kar{position:relative;height:100%;box-sizing:border-box;padding:1.3em 3.6em 0 3.6em;color:' + SCR + ';background:' + NIGHT + ';overflow:hidden;font-size:1.09em}' +
             '.bs-kar__top{' + flex + ';' + mid + ';height:2.9em}' +
             '.bs-kar__logo{' + flex + ';' + mid + ';font-size:1.7em;font-weight:800;margin-right:1.2em}' +
             '.bs-kar__mic{width:1.25em;height:1.25em;border-radius:50%;background:' + RED + ';' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-right:.45em}' +
@@ -7458,9 +7505,9 @@ var BSStream = (function () {
             '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;margin:0 1.3333em 1.25em 0;border-radius:1em;background-color:#1B2338;' +
                 'box-shadow:0 .5em 1.25em rgba(0,0,0,.55),inset 0 2px 0 rgba(255,255,255,.22),inset 0 -.25em 0 rgba(0,0,0,.28)}',
             '.bs-svp__t--svc{width:14em;height:7.625em}',
-            '.bs-svp__t--coll{width:29.3333em;height:6.875em}',
+            '.bs-svp__t--coll{width:20.1333em;height:6.875em}',
             '.bs-svp__t--sec{width:14em;height:7.5em}',
-            '.bs-svp__t--svc:nth-child(7n),.bs-svp__t--sec:nth-child(7n),.bs-svp__t--coll:nth-child(3n){margin-right:0}',
+            '.bs-svp__t--svc:nth-child(7n),.bs-svp__t--sec:nth-child(7n),.bs-svp__t--coll:nth-child(5n){margin-right:0}',
             '.bs-svp__t--coll,.bs-svp__t--sec{background-image:linear-gradient(165deg,#26304A,#161D30 60%,#10162A)}',
             // не отмеченная — под тёмным слоем (:after; :before — рамка фокуса); в фокусе слой слабее
             '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:rgba(11,16,32,.58)}',

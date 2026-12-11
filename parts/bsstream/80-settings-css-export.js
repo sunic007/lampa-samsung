@@ -398,9 +398,9 @@
             '.bs-svp__t{position:relative;display:inline-block;vertical-align:top;margin:0 1.3333em 1.25em 0;border-radius:1em;background-color:#1B2338;' +
                 'box-shadow:0 .5em 1.25em rgba(0,0,0,.55),inset 0 2px 0 rgba(255,255,255,.22),inset 0 -.25em 0 rgba(0,0,0,.28)}',
             '.bs-svp__t--svc{width:14em;height:7.625em}',
-            '.bs-svp__t--coll{width:29.3333em;height:6.875em}',
+            '.bs-svp__t--coll{width:20.1333em;height:6.875em}',
             '.bs-svp__t--sec{width:14em;height:7.5em}',
-            '.bs-svp__t--svc:nth-child(7n),.bs-svp__t--sec:nth-child(7n),.bs-svp__t--coll:nth-child(3n){margin-right:0}',
+            '.bs-svp__t--svc:nth-child(7n),.bs-svp__t--sec:nth-child(7n),.bs-svp__t--coll:nth-child(5n){margin-right:0}',
             '.bs-svp__t--coll,.bs-svp__t--sec{background-image:linear-gradient(165deg,#26304A,#161D30 60%,#10162A)}',
             // не отмеченная — под тёмным слоем (:after; :before — рамка фокуса); в фокусе слой слабее
             '.bs-svp__t:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;background:rgba(11,16,32,.58)}',
