@@ -6671,6 +6671,20 @@ async function serviceTests() {
         T.take('items_line'); x.flush(); x.calls.toggles.length = 0;
         const tookMenu = T.take('menu'); x.flush();
         t('меню сверху: «влево» с края экрана — не в спрятанную полосу, фокус остаётся на рядах', tookMenu === true && x.calls.toggles.join() === 'items_line');
+        // владелец 2026-12-11: «влево» у первой карточки ТОП 10 и в других рядах — вспышка левого меню: ядро (ряды, экраны
+        // плагинов) зовёт Controller.toggle('menu'), меню успевает показаться до возврата. С меню сверху его не открываем вовсе
+        {
+            const C = x.ctx.Lampa.Controller;
+            x.calls.toggles.length = 0;
+            C.toggle('menu'); x.flush();
+            const fromRow = x.calls.toggles.slice();
+            x.body.className += ' bs-stream-all';
+            C.toggle('menu'); x.flush();
+            const fromApps = x.calls.toggles.slice(fromRow.length);
+            x.body.className = x.body.className.replace(/ ?bs-stream-all/g, '');
+            t('меню сверху: «влево» с края ряда ядра (ТОП 10, ряды, поиск) — левое меню не открывается вовсе (без вспышки); через «S» — открывается',
+                fromRow.indexOf('menu') < 0 && fromApps.join() === 'menu');
+        }
         // «Назад» с экрана раздела — в меню, ядру не доходит
         let xcAct = { component: 'category', url: 'movie', bs_top: 1 };
         const xc = mkStream({ net, qs: true, store: TNS, lampa: { Activity: { active: () => xcAct, push: o => xc.calls.push.push(o), replace() {}, backward: () => xc.calls.back++, all: () => [] } } });

@@ -331,11 +331,37 @@
     /** Фокус верхнего меню. Клавиши принимает общий обработчик пульта в enable. */
     function topStart() {
         if (Lampa.Api && Lampa.Api.sources && !Lampa.Api.sources[MINE]) Lampa.Api.sources[MINE] = mineSource();
+        topGuard(true);
         if (!fn(document, 'addEventListener') || TN.focF) return;
         TN.focF = function (e) { TN.foc = e && e.target; };
         document.addEventListener('hover:focus', TN.focF, true);
     }
+    /* «Влево» с края экрана: ряды ядра (ТОП 10, «Сейчас смотрят»…), экраны плагинов и наши экраны зовут
+     * Controller.toggle('menu'). Ядро сразу показывает левое меню (menu--open, .wrap__left), а topTake возвращал пульт
+     * только после — вспышка меню (владелец 2026-12-10 / 12-11). Пока меню сверху включено, спрятанное меню не
+     * открываем вовсе: с экрана рядов остаёмся где были, с других экранов — сразу в меню сверху (как раньше, без вспышки).
+     * Всё меню через «S» (bs-stream-all), настройки, окна и шапка идут как в ядре. */
+    var GUARD_PASS = /^(menu|head|select|modal|keyboard|player|settings|bs_stream_top$)/;
+    function topGuard(on) {
+        var C = Lampa.Controller;
+        if (!C || !fn(C, 'toggle')) return;
+        if (!on) { if (C.toggle === TN.guard && TN.guardWas) C.toggle = TN.guardWas; TN.guard = TN.guardWas = null; return; }
+        if (TN.guard && C.toggle === TN.guard) return;
+        var was = TN.guardWas = C.toggle;
+        TN.guard = C.toggle = function (name) {
+            if (name === 'menu' && TN.on && !TN.fromMenu && S.on && !hasCls(document.body, 'bs-stream-all')) {
+                var en = '';
+                try { en = (C.enabled() || {}).name || ''; } catch (e) {}
+                if (en && !GUARD_PASS.test(en)) {
+                    if (!TOP_LIVE[en]) later(function () { topFocus(''); });   // экран без рядов меню — наверх, в меню
+                    return;
+                }
+            }
+            return was.apply(this, arguments);
+        };
+    }
     function topStop() {
+        topGuard(false);
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
         TN.focF = null;
         TN.foc = TN.back = TN.set = TN.act = null;
