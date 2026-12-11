@@ -7707,6 +7707,21 @@ async function serviceTests() {
                                 now2 === 'bbbbbbbbbbb' && q2 === 'ccccccccccc' && r2 === 'bbbbbbbbbbb,aaaaaaaaaaa' && KS.playing === null && KS.now === '');
                             z.ctx.Lampa.Player = P0; KS.hooked = false; KS.prev = null;
                         }
+                        {   // гости с телефона: в очередь — только песня из каталога, имя — текстом до 20 знаков, без повторов
+                            const KS = V.kar.st(), D = V.kar.prep({ s: [['aaaaaaaaaaa', 'Раз', 'А', 100], ['bbbbbbbbbbb', 'Два', 'Б', 100]], c: {} });
+                            KS.d = { t: Date.now(), d: D }; KS.playing = null; KS.now = '';
+                            z.store.bs_kar_q = '[]'; delete z.store.bs_kar_who;
+                            const ok1 = V.kar.guestMsg(JSON.stringify({ k: 'kar1', id: 'aaaaaaaaaaa', n: '<b>Аня</b>\u0007 очень длинное имя гостя' }));
+                            const dup = V.kar.guestMsg(JSON.stringify({ k: 'kar1', id: 'aaaaaaaaaaa', n: 'x' }));
+                            const bad = [V.kar.guestMsg('{bad'), V.kar.guestMsg(JSON.stringify({ k: 'kar1', id: 'zzzzzzzzzzz' })), V.kar.guestMsg(JSON.stringify({ k: 'x', id: 'bbbbbbbbbbb' })),
+                                V.kar.guestMsg(JSON.stringify({ k: 'kar1', id: 'javascript:' }))];
+                            const who = JSON.parse(z.store.bs_kar_who || '{}');
+                            t('караоке гости: песня из каталога — в конец очереди; имя без < > и управляющих, до 20 знаков; повтор, чужой id, мусор — нет',
+                                ok1 === true && dup === false && bad.every(b => b === false) && JSON.parse(z.store.bs_kar_q).join() === 'aaaaaaaaaaa' && who.aaaaaaaaaaa === 'bАня/b очень длинное и'.slice(0, 20));
+                            const r1 = V.kar.room(), r2 = V.kar.room();
+                            t('караоке гости: комната — lampa-kar- и 24 знака, одна и та же 12 часов', /^lampa-kar-[a-z2-9]{24}$/.test(r1) && r1 === r2);
+                            KS.d = null; z.store.bs_kar_q = '[]';
+                        }
                         t('караоке: адреса каталога — те же, что у ny.json',
                             V.kar.urls().length === V.NY_URLS.length && V.kar.urls().every(u => /karaoke\.json$/.test(u)) && V.kar.COMP === 'bs_karaoke');
                     }

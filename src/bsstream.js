@@ -6737,10 +6737,120 @@ var BSStream = (function () {
     }
     function karNextHide() { var el = kar().nextEl; if (el && el.parentNode) el.parentNode.removeChild(el); }
 
+
+    /* --- песни с телефона гостей (владелец 2026-12-11: «очередь с телефона», пункт 2 анализа) ---
+     * ТВ показывает QR со страницей sunic.stream/kar/#<комната> (не открывается — та же страница на GitHub Pages). Гость ищет
+     * песню на телефоне (там и голосовой ввод клавиатуры телефона) и жмёт «＋»: страница публикует в тему ntfy
+     * {"k":"kar1","id":"<id YouTube>","n":"<имя>"}. ТВ слушает тему, пока открыт «Караоке» или идёт песня: ntfy.sh — потоком
+     * (EventSource), запасные серверы — опросом по очереди. Берём только id из нашего каталога, имя — текстом до 20 знаков. */
+    var KAR_ROOM = 'bs_kar_room', KAR_WHO = 'bs_kar_who', KAR_ROOM_RE = /^lampa-kar-[a-z2-9]{24}$/;
+    var KAR_RELAYS = ['https://ntfy.sh/', 'https://ntfy.envs.net/', 'https://ntfy.adminforge.de/', 'https://ntfy.hostux.net/'];   // как RELAYS в bstg.js
+    var KAR_PAGES = ['https://sunic.stream/kar/#', 'https://sunic007.github.io/lampa-samsung/kar.html#'];
+    function karMic() { try { return !!(window.SpeechRecognition || window.webkitSpeechRecognition) && Lampa.Platform.screen('tv') && Lampa.Storage.field('keyboard_type') !== 'integrate'; } catch (e) { return false; } }
+    function karWho() { var w = null; try { w = JSON.parse(lsGet(KAR_WHO) || '{}'); } catch (e) { w = null; } return w && typeof w === 'object' && !isArr(w) ? w : {}; }
+    /** Комната: одна на ТВ на 12 часов (вечеринка), потом новая — старый QR больше не добавляет. */
+    function karRoom() {
+        var r = null, a = 'abcdefghijkmnpqrstuvwxyz23456789', t = 'lampa-kar-', b = null, i;
+        try { r = JSON.parse(lsGet(KAR_ROOM) || 'null'); } catch (e) { r = null; }
+        if (r && KAR_ROOM_RE.test(r.t || '') && Date.now() - (+r.at || 0) < 43200000 && Date.now() >= (+r.at || 0)) return r.t;
+        try { b = new Uint8Array(24); window.crypto.getRandomValues(b); } catch (e) { b = null; }
+        for (i = 0; i < 24; i++) t += a.charAt((b ? b[i] : Math.floor(Math.random() * 256)) % a.length);
+        lsSet(KAR_ROOM, JSON.stringify({ t: t, at: Date.now() }));
+        return t;
+    }
+    /** Плейлист плеера = песня, что поётся, + очередь (гость добавил или переставили — следующей споётся она). */
+    function karSync() {
+        var K = kar(), d = K.d && K.d.d, q, l, i, it;
+        if (!K.playing || !d) return;
+        l = []; it = K.now ? karItem(d, K.now) : null; if (it) l.push(it);
+        q = karIds(KAR_Q); for (i = 0; i < q.length; i++) { it = karItem(d, q[i]); if (it && q[i] !== K.now) l.push(it); }
+        if (!l.length) return;
+        K.playing = l;
+        try { if (fn(Lampa.Player, 'playlist')) Lampa.Player.playlist(l); } catch (e) { log('караоке', e && e.message); }
+    }
+    /** Сообщение гостя (текст тела ntfy). Возвращает true, если песня встала в очередь. */
+    function karGuestMsg(text) {
+        var K = kar(), d = K.d && K.d.d, m = null, q, w, n, x;
+        try { m = JSON.parse(String(text || '')); } catch (e) { return false; }
+        if (!m || m.k !== 'kar1' || !KAR_ID.test(m.id || '') || !d || !d.by.hasOwnProperty(m.id)) return false;
+        q = karIds(KAR_Q);
+        if (q.indexOf(m.id) >= 0 || m.id === K.now || q.length >= 100) return false;
+        n = String(m.n || '').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 20);
+        q.push(m.id); karSave(KAR_Q, q);
+        w = karWho(); if (n) w[m.id] = n; else delete w[m.id];
+        var keep = {}, k; for (k in w) if (w.hasOwnProperty(k) && (q.indexOf(k) >= 0 || k === K.now)) keep[k] = w[k];
+        lsSet(KAR_WHO, JSON.stringify(keep));
+        x = d.s[d.by[m.id]];
+        try { Lampa.Noty.show('📱 ' + (n || 'Гость') + ': ' + x.s + ' — в очереди'); } catch (e) {}
+        if (K.screen) K.screen.paintQueue();
+        karSync();
+        return true;
+    }
+    function karGuestEv(srv, line) {
+        var K = kar(), g = K.g, ev = null;
+        try { ev = JSON.parse(line); } catch (e) { return; }
+        if (!g || !ev || ev.event !== 'message' || !ev.id) return;
+        g.since[srv] = ev.id;
+        if (g.seen[srv + ev.id]) return;
+        g.seen[srv + ev.id] = 1;
+        karGuestMsg(ev.message);
+    }
+    /** Слушать комнату: ntfy.sh — потоком, остальные — по одному запросу каждые 5 с. Ушли из «Караоке» и песня не идёт — стоп. */
+    function karGuestOn() {
+        var K = kar(), g;
+        if (K.g) return;
+        g = K.g = { topic: karRoom(), since: {}, seen: {}, ri: 1, es: null, until: Date.now() + 6 * 3600000 };
+        try {
+            if (window.EventSource) {
+                g.es = new EventSource(KAR_RELAYS[0] + g.topic + '/sse');
+                g.es.onmessage = function (e) { karGuestEv(0, e.data); };
+            }
+        } catch (e) { g.es = null; }
+        g.timer = setInterval(function () {
+            if ((!K.screen && !K.playing) || Date.now() > g.until) return karGuestOff();
+            var i = g.ri, x;
+            g.ri = g.ri % (KAR_RELAYS.length - 1) + 1;                 // 1, 2, 3, 1, …
+            if (!g.es || g.es.readyState === 2) i = g.ri === 2 ? 0 : i;  // поток ntfy.sh закрыт — опрашиваем и его
+            try {
+                x = new XMLHttpRequest();
+                x.open('GET', KAR_RELAYS[i] + g.topic + '/json?poll=1&since=' + encodeURIComponent(g.since[i] || '2m'), true);
+                x.timeout = 8000;
+                x.onload = function () { if (x.status === 200 && K.g === g) String(x.responseText || '').split('\n').forEach(function (l) { if (l) karGuestEv(i, l); }); };
+                x.send();
+            } catch (e) {}
+        }, 5000);
+    }
+    function karGuestOff() {
+        var g = kar().g;
+        if (!g) return;
+        clearInterval(g.timer);
+        try { if (g.es) g.es.close(); } catch (e) {}
+        kar().g = null;
+    }
+    /** Окно с QR. Слушать начинаем сразу и не прекращаем при закрытии окна — гости добавляют, пока идёт караоке. */
+    function karGuestShow() {
+        var page = 0, topic = karRoom(), body, win = null;
+        karGuestOn();
+        body = $('<div class="bs-kar-guest"><div class="bs-kar-guest__qr"></div><div class="bs-kar-guest__t">' +
+            '<p>Наведите камеру телефона на QR-код.</p><p>На телефоне найдите песню (можно голосом) и нажмите «＋» — она встанет в эту очередь.</p>' +
+            '<p>Добавлять могут все гости. Код действует 12 часов.</p><div class="bs-kar-guest__u"></div></div></div>');
+        var draw = function () {
+            var url = KAR_PAGES[page] + topic;
+            body.find('.bs-kar-guest__u').text(url.replace(/^https:\/\//, '').replace(/#.*$/, ''));
+            try { Lampa.Utils.qrcode(url, body.find('.bs-kar-guest__qr')[0]); } catch (e) { log('караоке qr', e && e.message); }
+        };
+        draw();
+        var close = function () { try { Lampa.Modal.close(); } catch (e) {} try { Lampa.Controller.toggle('content'); } catch (e) {} };
+        try {
+            Lampa.Modal.open({ title: 'Песни с телефона', html: body, size: 'medium', onBack: close,
+                buttons: [{ name: 'Не открывается? Другая ссылка', onSelect: function () { page = 1 - page; draw(); } }, { name: 'Готово', onSelect: close }] });
+        } catch (e) { log('караоке гости', e && e.message); }
+    }
+
     /* --- экран --- */
     function KaraokeScreen(object) {
         var self = this, K = kar(), html = div('bs-kar'), dead = false, d = null;
-        var top, searchEl, noteEl, cats = [], catEls = [], headT, headH, abcBox, rowsBox, rows = [], qBox, qCnt, qList, btnSing, btnClear, hint;
+        var btnGuest, qAt = 0, qOff = 0, top, searchEl, noteEl, cats = [], catEls = [], headT, headH, abcBox, rowsBox, rows = [], qBox, qCnt, qList, btnSing, btnClear, hint;
         var cat = (K.cat !== 'find' && K.cat) || (new Date().getMonth() === 11 || new Date().getMonth() === 0 ? 'ny' : 'pop');
         var abcIn = null, list = [], off = 0, at = 0, area = 'cats', catAt = 0, abcAt = 0, letters = [], artist = '', query = '', btnAt = 0, artBack = null;
         /* Выбор языка (владелец 2026-12-11: «хочу узбекские песни искать или русские»): «Все · Наши · Зарубежные · Узбекские ·
@@ -6754,7 +6864,7 @@ var BSStream = (function () {
             var logo = div('bs-kar__logo', top), mic = div('bs-kar__mic', logo);
             mic.innerHTML = ICONS.mic || '';
             div('bs-kar__name', logo, 'Караоке');
-            searchEl = div('bs-kar__search', top, 'Песня или исполнитель');
+            searchEl = div('bs-kar__search', top, karMic() ? 'Песня или исполнитель · можно голосом 🎤' : 'Песня или исполнитель');
             noteEl = div('bs-kar__note', top, 'Песни с YouTube');
             var main = div('bs-kar__main', html), cb = div('bs-kar__cats', main), mid = div('bs-kar__mid', main);
             KAR_CATS.forEach(function (c) {
@@ -6783,6 +6893,7 @@ var BSStream = (function () {
             qCnt = div('bs-kar__qn hide', qh);
             qList = div('bs-kar__ql', qBox);
             var qb = div('bs-kar__qb', qBox);
+            btnGuest = div('bs-kar__b bs-kar__b--guest', qBox, '📱 Добавлять с телефона');
             btnSing = div('bs-kar__b bs-kar__b--main', qb, '▶ Петь');
             btnClear = div('bs-kar__b', qb, 'Очистить');
             hint = div('bs-kar__hint', html);
@@ -6851,7 +6962,7 @@ var BSStream = (function () {
                 headT.textContent = catName(cat);
                 headH.textContent = list.length ? '· ' + karSongs(list.length) : cat === 'fav' ? '· удержите ОК на песне → «В Мои песни»' : cat === 'rec' ? '· здесь будут спетые песни' : '· пока пусто';
             }
-            hint.textContent = cat === 'art' && !artist ? 'ОК — песни исполнителя' : 'ОК — в очередь · удержать ОК — петь сразу, в «Мои песни», все песни исполнителя';
+            hint.textContent = hint.bsText = cat === 'art' && !artist ? 'ОК — песни исполнителя' : 'ОК — в очередь · удержать ОК — петь сразу, в «Мои песни», все песни исполнителя';
         }
         function paintAbc() {
             var on = cat === 'art' && !artist && letters.length > 1;
@@ -6920,25 +7031,30 @@ var BSStream = (function () {
                 return it;
             }
         }
-        function qSet(it, x) {
+        function qSet(it, x, by) {
             flipCls(it, 'hide', !x);
             if (!x) return;
+            var a = (by ? '📱 ' + by + ' · ' : '') + (x.a || ' ');
             var src = 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg';
             if (it.bsImg.getAttribute('src') !== src) it.bsImg.setAttribute('src', src);
             if (it.bsS.textContent !== x.s) it.bsS.textContent = x.s;
-            if (it.bsA.textContent !== (x.a || ' ')) it.bsA.textContent = x.a || ' ';
+            if (it.bsA.textContent !== a) it.bsA.textContent = a;
         }
         function qTxt(el, on, t) { flipCls(el, 'hide', !on); if (on && el.textContent !== t) el.textContent = t; }
         this.paintQueue = function () {
             if (dead) return;
-            var q = karIds(KAR_Q), i, x, now = K.now && d && d.by.hasOwnProperty(K.now) ? d.s[d.by[K.now]] : null, max = now ? 3 : 4;
+            var q = karIds(KAR_Q), i, x, now = K.now && d && d.by.hasOwnProperty(K.now) ? d.s[d.by[K.now]] : null, max = now ? 3 : 4, who = karWho();
             if (!qs) qs = qMake();
+            if (qAt > q.length - 1) qAt = Math.max(0, q.length - 1);
+            if (qAt < qOff) qOff = qAt; else if (qAt >= qOff + max) qOff = qAt - max + 1;
+            if (qOff > Math.max(0, q.length - max)) qOff = Math.max(0, q.length - max);
+            if (area === 'q' && !q.length) area = 'btns';
             qCnt.textContent = String(q.length);
             flipCls(qCnt, 'hide', !q.length);
-            flipCls(qs.l1, 'hide', !now); qSet(qs.now, now);
-            qTxt(qs.l2, !!d && q.length > 0, now ? 'Дальше' : 'Споём');
-            for (i = 0; i < 4; i++) { x = d && i < max && i < q.length && d.by.hasOwnProperty(q[i]) ? d.s[d.by[q[i]]] : null; qSet(qs.it[i], x); }
-            qTxt(qs.more, !!d && q.length > max, 'и ещё ' + karSongs(q.length - max));
+            flipCls(qs.l1, 'hide', !now); qSet(qs.now, now, now && who[now.id]);
+            qTxt(qs.l2, !!d && q.length > 0, qOff ? '↑ ещё ' + qOff : now ? 'Дальше' : 'Споём');
+            for (i = 0; i < 4; i++) { x = d && i < max && qOff + i < q.length && d.by.hasOwnProperty(q[qOff + i]) ? d.s[d.by[q[qOff + i]]] : null; qSet(qs.it[i], x, x && who[x.id]); }
+            qTxt(qs.more, !!d && q.length > qOff + max, 'и ещё ' + karSongs(q.length - qOff - max));
             flipCls(qs.empty, 'hide', !d || q.length > 0 || !!now);
             marks(q);
         };
@@ -6952,7 +7068,8 @@ var BSStream = (function () {
             if (area === 'cats') return catEls[catAt];
             if (area === 'abc') return abcIn ? abcIn.children[abcAt] : null;
             if (area === 'flt') return fltEls[fltAt];
-            if (area === 'btns') return btnAt ? btnClear : btnSing;
+            if (area === 'btns') return btnAt === 0 ? btnGuest : btnAt === 1 ? btnSing : btnClear;
+            if (area === 'q') return qs && qs.it[qAt - qOff] || null;
             return rows[at - off];
         }
         function paint() {
@@ -6961,6 +7078,8 @@ var BSStream = (function () {
             fEl = el;
             if (el) flipCls(el, 'focus', true);
             for (var i = 0; i < catEls.length; i++) flipCls(catEls[i], 'bs-kar__cat--on', cats[i].id === cat);
+            var h = area === 'q' ? 'ОК на песне очереди — петь следующей, выше, ниже, убрать' : area === 'btns' && btnAt === 0 ? 'Гости добавляют песни со своих телефонов по QR-коду' : hint.bsText;
+            if (h && hint.textContent !== h) hint.textContent = h;
         }
         function rowsAt(n) {                                   // фокус на песню n: список едет так, чтобы она была видна
             if (n < 0 || n >= list.length) return;
@@ -6973,12 +7092,12 @@ var BSStream = (function () {
         }
         function move(dir) {
             if (area === 'search') {
+                if (dir === 'right') { toQueue(); return paint(); }
                 if (dir === 'down') area = fltOn() ? 'flt' : list.length && cat !== 'art' ? 'rows' : 'cats';
-                else if (dir === 'right') area = 'btns';
             } else if (area === 'cats') {
                 if (dir === 'up') { if (catAt) { catAt--; catSoon(); } else { catNow(); area = 'search'; } }
                 else if (dir === 'down') { if (catAt < cats.length - 1) { catAt++; catSoon(); } }
-                else if (dir === 'right') { catNow(); area = list.length ? (letters.length > 1 && cat === 'art' ? 'abc' : 'rows') : 'btns'; }
+                else if (dir === 'right') { catNow(); if (list.length) area = letters.length > 1 && cat === 'art' ? 'abc' : 'rows'; else toQueue(); }
                 if (area === 'rows') rowsAt(at);
                 if (area === 'abc') { abcAt = 0; abcShift(); }
             } else if (area === 'flt') {
@@ -7000,13 +7119,19 @@ var BSStream = (function () {
                 if (dir === 'up') { if (at > 0) rowsAt(at - 1); else area = cat === 'art' && !artist && letters.length > 1 ? 'abc' : fltOn() ? 'flt' : 'search'; }
                 else if (dir === 'down') { if (at < list.length - 1) rowsAt(at + 1); }
                 else if (dir === 'left') area = 'cats';
-                else if (dir === 'right') area = 'btns';
+                else if (dir === 'right') toQueue();
+            } else if (area === 'q') {
+                var qn = karIds(KAR_Q).length;
+                if (dir === 'up') { if (qAt > 0) qAt--; else area = 'search'; }
+                else if (dir === 'down') { if (qAt < qn - 1) qAt++; else { area = 'btns'; btnAt = 0; } }
+                else if (dir === 'left') area = list.length ? 'rows' : 'cats';
+                if (area === 'q') self.paintQueue();
+                if (area === 'rows') rowsAt(at);
             } else if (area === 'btns') {
-                if (dir === 'left') area = list.length ? 'rows' : 'cats';
-                else if (dir === 'up' && btnAt) btnAt = 0;
-                else if (dir === 'up') area = 'search';
+                if (dir === 'left') { if (btnAt === 2) btnAt = 1; else area = list.length ? 'rows' : 'cats'; }
+                else if (dir === 'up') { if (btnAt) btnAt = 0; else if (karIds(KAR_Q).length) { area = 'q'; qAt = karIds(KAR_Q).length - 1; self.paintQueue(); } else area = 'search'; }
                 else if (dir === 'down' && !btnAt) btnAt = 1;
-                else if (dir === 'right' && !btnAt) btnAt = 1;
+                else if (dir === 'right' && btnAt === 1) btnAt = 2;
                 if (area === 'rows') rowsAt(at);
             }
             paint();
@@ -7017,12 +7142,42 @@ var BSStream = (function () {
         var catT = 0;
         function catSoon() { clearTimeout(catT); catT = setTimeout(function () { catT = 0; if (!dead) catNow(); }, 180); }
         function catNow() { clearTimeout(catT); catT = 0; if (cats[catAt] && cats[catAt].id !== cat) setCat(cats[catAt].id); }
+        /** Вправо к очереди: есть песни — на первую, нет — на «▶ Петь». */
+        function toQueue() { if (karIds(KAR_Q).length) { area = 'q'; qAt = 0; self.paintQueue(); } else { area = 'btns'; btnAt = 1; } }
+        /** Песня очереди: ОК или удержание — меню (владелец 2026-12-11: «управление очередью»). */
+        function qMenu() {
+            var q = karIds(KAR_Q), id = q[qAt], x = id && d && d.by.hasOwnProperty(id) ? d.s[d.by[id]] : null;
+            if (!x) return;
+            var items = [];
+            if (qAt > 0) items.push({ title: '⤒ Петь следующей', v: 'first' }, { title: '↑ Выше', v: 'up' });
+            if (qAt < q.length - 1) items.push({ title: '↓ Ниже', v: 'down' });
+            items.push({ title: '▶ Петь сейчас', v: 'now' }, { title: '✕ Убрать из очереди', v: 'del' });
+            Lampa.Select.show({
+                title: x.s + (x.a ? ' — ' + x.a : ''),
+                items: items,
+                onBack: function () { Lampa.Controller.toggle('content'); },
+                onSelect: function (it) {
+                    Lampa.Controller.toggle('content');
+                    var l = karIds(KAR_Q), i = l.indexOf(id);
+                    if (i < 0) return;
+                    if (it.v === 'now') return sing(id);
+                    l.splice(i, 1);
+                    if (it.v === 'first') { l.unshift(id); qAt = 0; }
+                    else if (it.v === 'up') { l.splice(i - 1, 0, id); qAt = i - 1; }
+                    else if (it.v === 'down') { l.splice(i + 1, 0, id); qAt = i + 1; }
+                    else if (qAt > l.length - 1) qAt = l.length - 1;
+                    karSave(KAR_Q, l);
+                    if (!l.length) { area = 'btns'; btnAt = 1; }
+                    self.paintQueue(); karSync(); paint();
+                }
+            });
+        }
         function curSong() { var v = list[at]; return d && typeof v === 'number' && d.s[v] ? d.s[v] : null; }
         function toggleQueue(x) {
             var q = karIds(KAR_Q), i = q.indexOf(x.id);
             if (i >= 0) q.splice(i, 1); else q.push(x.id);
             karSave(KAR_Q, q);
-            self.paintQueue();
+            self.paintQueue(); karSync();
             try { Lampa.Noty.show(i >= 0 ? 'Убрали из очереди' : 'В очереди: ' + q.length + ' · «▶ Петь» справа'); } catch (e) {}
         }
         function sing(first) {
@@ -7037,9 +7192,11 @@ var BSStream = (function () {
             if (area === 'flt') { fltSet(KAR_FLT[fltAt].id); return paint(); }
             if (area === 'cats') { catNow(); area = list.length ? (cat === 'art' && letters.length > 1 ? 'abc' : 'rows') : area; if (area === 'rows') rowsAt(at); return paint(); }
             if (area === 'abc') { var L = letters[abcAt]; if (L) { area = 'rows'; off = Math.min(L.i, Math.max(0, list.length - vis())); rowsAt(L.i); } return paint(); }
+            if (area === 'q') return qMenu();
             if (area === 'btns') {
-                if (!btnAt) return sing();
-                karSave(KAR_Q, []); self.paintQueue();
+                if (btnAt === 0) return karGuestShow();
+                if (btnAt === 1) return sing();
+                karSave(KAR_Q, []); self.paintQueue(); karSync();
                 try { Lampa.Noty.show('Очередь очищена'); } catch (e) {}
                 return;
             }
@@ -7057,6 +7214,7 @@ var BSStream = (function () {
             paintHead(); paintFlt(); paintAbc(); paintRows(); paint();
         }
         function long() {
+            if (area === 'q') return qMenu();
             var x = area === 'rows' ? curSong() : null;
             if (!x || (cat === 'art' && !artist)) return enter();
             var q = karIds(KAR_Q), fav = karIds(KAR_FAV), items = [{ title: '▶ Петь сейчас', v: 'now' }, { title: q.indexOf(x.id) >= 0 ? 'Убрать из очереди' : '＋ В очередь', v: 'q' },
@@ -7184,6 +7342,10 @@ var BSStream = (function () {
             '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.15em;color:' + FOG + ';margin-top:.5em}' +
             '.bs-kar__qb{position:absolute;left:.9em;right:.9em;bottom:.9em;' + flex + ';' + mid + '}' +
             '.bs-kar__b{height:2.3em;line-height:2.3em;border-radius:1.15em;background:' + EVE + ';font-size:1.15em;font-weight:700;padding:0 .9em;text-align:center}' +
+            '.bs-kar__b--guest{position:absolute;left:.78em;right:.78em;bottom:3.52em;background:#1A2547}' +
+            '.bs-kar-guest{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center}' +
+            '.bs-kar-guest__qr{width:14em;height:14em;background:#fff;border-radius:.6em;margin-right:1.5em;-webkit-flex-shrink:0;flex-shrink:0}.bs-kar-guest__qr svg{width:100%;height:100%}' +
+            '.bs-kar-guest__t p{font-size:1.15em;margin:0 0 .6em;line-height:1.35}.bs-kar-guest__u{font-size:1.15em;color:#A9B3CB;word-break:break-all}' +
             '.bs-kar__b--main{' + grow + ';background:' + RED + ';margin-right:.5em}' +
             '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
             '.bs-kar__hint{margin-top:.7em;font-size:1.15em;color:' + DIM + ';' + ell + '}' +
@@ -8189,7 +8351,7 @@ var BSStream = (function () {
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
+        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,
