@@ -36,6 +36,43 @@
    "В каталоге караоке теперь около 1700 узбекских песен (было 400)."
   ]
  },
+ "next": {
+  "version": "2.4.54",
+  "files": [
+   "bsdevice.js",
+   "bsreport.js",
+   "skazauto.js",
+   "playerguard.js",
+   "bsfeatures.js",
+   "bsplayer.js",
+   "bsrch.js",
+   "bsprobe.js",
+   "bsfix.js",
+   "bssources.js",
+   "bsmenu.js",
+   "bscontinue.js",
+   "bsstream.js",
+   "bsstyle.js",
+   "bschrono.js",
+   "bsturk.js",
+   "bsturkru.js",
+   "bswatch.js",
+   "bshub.js",
+   "bstg.js",
+   "bsvolume.js",
+   "bstv.js",
+   "bsseason.js",
+   "bslook.js",
+   "loader.js"
+  ],
+  "pct": 0,
+  "notes": {
+   "title": "«Русские» вместо «Наши»",
+   "items": [
+    "В «Караоке» и «Новом годе» подборки и фильтр называются «Русские» вместо «Наши»: «Русские хиты», «Русские новогодние фильмы», «Русские новогодние клипы»."
+   ]
+  }
+ },
  "hold": [
   "2.4.21"
  ]

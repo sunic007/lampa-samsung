@@ -1684,10 +1684,10 @@ var BSStream = (function () {
     var NY = { id: 'ny', name: 'Новый год', tile: '#0F5C3C', color: '#FF5A5F', coll: true, kinds: ['movie', 'tv', 'music', 'clip'], tagName: 'НОВЫЙ ГОД',
         rowsBy: { movie: ['ussr', 'holly', 'family', 'ru', 'fresh'], tv: ['show', 'kids', 'special'], music: ['mixru', 'concru', 'mixworld', 'concworld', 'nych'], clip: ['yru', 'yworld'] },
         titles: { ussr: 'Советская новогодняя классика', holly: 'Голливудские рождественские фильмы', family: 'Семейные фильмы и мультфильмы',
-            ru: 'Наши новогодние фильмы', fresh: 'Новинки к празднику', show: 'Новогодние сериалы', kids: 'Мультсериалы и семейные сериалы',
-            special: 'Спецвыпуски', concert: 'Новогодние концерты и шоу', song: 'Наши новогодние песни и огоньки', musical: 'Рождественские мюзиклы',
-            nych: 'Новогодние музыкальные каналы', yru: 'Наши новогодние клипы', yworld: 'Зарубежные новогодние клипы',
-            mixru: 'Наши новогодние сборники песен', mixworld: 'Зарубежные рождественские сборники', concru: 'Новогодние концерты и огоньки',
+            ru: 'Русские новогодние фильмы', fresh: 'Новинки к празднику', show: 'Новогодние сериалы', kids: 'Мультсериалы и семейные сериалы',
+            special: 'Спецвыпуски', concert: 'Новогодние концерты и шоу', song: 'Русские новогодние песни и огоньки', musical: 'Рождественские мюзиклы',
+            nych: 'Новогодние музыкальные каналы', yru: 'Русские новогодние клипы', yworld: 'Зарубежные новогодние клипы',
+            mixru: 'Русские новогодние сборники песен', mixworld: 'Зарубежные рождественские сборники', concru: 'Новогодние концерты и огоньки',
             concworld: 'Рождественские концерты', karru: 'Новогоднее караоке', karworld: 'Рождественское караоке на английском',
             'short': 'Песни и короткие музыкальные фильмы' } };
     /* Музыка и клипы «Нового года» — не из TMDB (владелец 2026-12-11: «нет клипов и музыки — в Lampa есть отдельный интерфейс»):
@@ -6573,7 +6573,7 @@ var BSStream = (function () {
      * песни в углу — «Дальше через 0:19». Цветные и цифровые кнопки не нужны: на пульте Samsung Smart Remote их нет. */
     var C_KAR = 'bs_karaoke', KAR_KEY = 'bs_kar_data', KAR_Q = 'bs_kar_q', KAR_FAV = 'bs_kar_fav', KAR_REC = 'bs_kar_recent', KAR_N = 8, KAR_NEXT_S = 20;
     var KAR_CATS = [{ id: 'fav', name: '★ Мои песни' }, { id: 'rec', name: 'Пели недавно' }, { sep: 1 }, { id: 'ny', name: 'Новогодние' }, { id: 'kids', name: 'Детские' },
-        { id: 'pop', name: 'Популярное' }, { id: 'ru', name: 'Наши хиты' }, { id: 'world', name: 'Зарубежные' }, { id: 'uz', name: 'Узбекские' }, { sep: 1 }, { id: 'art', name: 'Исполнители А–Я' }];
+        { id: 'pop', name: 'Популярное' }, { id: 'ru', name: 'Русские хиты' }, { id: 'world', name: 'Зарубежные' }, { id: 'uz', name: 'Узбекские' }, { sep: 1 }, { id: 'art', name: 'Исполнители А–Я' }];
     var KAR_ID = /^[\w-]{11}$/;
     function kar() { return S.kar || (S.kar = { d: null, wait: [], playing: null, now: '', hooked: false }); }
     function karUrls() { var o = []; for (var i = 0; i < NY_URLS.length; i++) o.push(NY_URLS[i].replace(/ny\.json$/, 'karaoke.json')); return o; }
@@ -6634,7 +6634,7 @@ var BSStream = (function () {
             for (i = 0; i < d.c[k].length; i++) { c = d.c[k][i]; if (typeof c === 'number' && s[c]) list.push(c); }
             out.c[k] = list;
         }
-        // язык песни — по разделу каталога (Наши, Зарубежные, Узбекские, Детские); песня без них — только во «Всех»
+        // язык песни — по разделу каталога (Русские, Зарубежные, Узбекские, Детские); песня без них — только во «Всех»
         out.lg = [];
         for (k = 0; k < KAR_LANGS.length; k++) for (i = 0; out.c[KAR_LANGS[k]] && i < out.c[KAR_LANGS[k]].length; i++) if (!out.lg[out.c[KAR_LANGS[k]][i]]) out.lg[out.c[KAR_LANGS[k]][i]] = KAR_LANGS[k];
         for (a in arts) if (has.call(arts, a)) { k = karLetter(a); out.arts.push({ a: a, n: arts[a], g: karLangs(arts[a], out.lg), l: k, o: (/[А-Я]/.test(k) ? '1' : /[A-Z]/.test(k) ? '2' : '3') + k + karLow(a) }); }
@@ -6643,7 +6643,7 @@ var BSStream = (function () {
         return out;
     }
     var KAR_LANGS = ['ru', 'world', 'uz', 'kids'];
-    var KAR_FLT = [{ id: 'all', name: 'Все' }, { id: 'ru', name: 'Наши' }, { id: 'world', name: 'Зарубежные' }, { id: 'uz', name: 'Узбекские' }, { id: 'kids', name: 'Детские' }];
+    var KAR_FLT = [{ id: 'all', name: 'Все' }, { id: 'ru', name: 'Русские' }, { id: 'world', name: 'Зарубежные' }, { id: 'uz', name: 'Узбекские' }, { id: 'kids', name: 'Детские' }];
     function karLangs(n, lg) { var g = {}, i; for (i = 0; i < n.length; i++) if (lg[n[i]]) g[lg[n[i]]] = (g[lg[n[i]]] || 0) + 1; return g; }
     function karLetter(a) { var ch = String(a || '').charAt(0).toUpperCase(); return /[А-ЯЁ]/.test(ch) ? (ch === 'Ё' ? 'Е' : ch) : /[A-Z]/.test(ch) ? ch : '#'; }
     /** Подписи меню Lampa.Select идут в разметку как HTML (шаблон {title}) — экранируем. */
@@ -7073,7 +7073,7 @@ var BSStream = (function () {
         var btnGuest, qAt = 0, qOff = 0, top, searchEl, noteEl, cats = [], catEls = [], headT, headH, abcBox, rowsBox, rows = [], qBox, qCnt, qList, btnSing, btnClear, hint;
         var cat = (K.cat !== 'find' && K.cat) || (new Date().getMonth() === 11 || new Date().getMonth() === 0 ? 'ny' : 'pop');
         var abcIn = null, list = [], off = 0, at = 0, area = 'cats', catAt = 0, abcAt = 0, letters = [], artist = '', query = '', btnAt = 0, artBack = null;
-        /* Выбор языка (владелец 2026-12-11: «хочу узбекские песни искать или русские»): «Все · Наши · Зарубежные · Узбекские ·
+        /* Выбор языка (владелец 2026-12-11: «хочу узбекские песни искать или русские»): «Все · Русские · Зарубежные · Узбекские ·
          * Детские» — строкой над буквами в «Исполнителях А–Я» и над найденным в поиске. */
         var flt = K.flt || 'all', fltAt = 0, fltBox = null, fltEls = [], fltT = 0;
         this.create = function () { try { build(); } catch (e) { log('караоке:', e && e.message); } return this.render(); };
