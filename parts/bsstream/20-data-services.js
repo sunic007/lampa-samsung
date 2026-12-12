@@ -932,7 +932,7 @@
                 var s = svcById(params && params.bs_svc), kind = svcKindOf(s, params && params.bs_svc_kind);
                 if (!s) { onerror(); return function () {}; }
                 var parts = svcRowsOf(s, kind).map(function (row) {
-                    return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'top' ? 'top' : s.id === 'ny' && NY_DATA_ROWS[row] ? 'svc' : '' }); }); };
+                    return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'top' ? 'top' : s.id === 'ny' && NY_DATA_ROWS[row] ? 'svc' : '', bs_svc: s.id, bs_svc_kind: kind }); }); };
                 });
                 // «Турецкие сериалы»: после первого ряда — «Фильтры и поиск» (полный раздел bsturk.js с годом, жанром, статусом и поиск)
                 if (s.id === 'tr' && turkTools()) parts.splice(1, 0, function (call) { call(turkTools()); });

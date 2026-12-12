@@ -130,6 +130,21 @@ export async function checkHomeKeys(page, base, shots, width) {
     await press(page, 'ArrowDown');
     s = await state(page);
     assert.ok(s.film && s.row === 'Топ 10 фильмов сегодня', 'Вниз с «Все» — на карточку топа: ' + JSON.stringify(s));
+    // «Все» не делает ряд выше (тестер T6): высота заголовка и ряда — как без кнопки
+    const tall = await page.locator(A + '.bs-top-all').evaluate(b => {
+        const head = b.parentNode, line = b.closest('.items-line'), m = () => [head.offsetHeight, line.offsetHeight];
+        const was = m(); b.style.display = 'none'; const without = m(); b.style.display = '';
+        return { was, without };
+    });
+    assert.deepEqual(tall.was, tall.without, '«Все» не меняет высоту ряда: ' + JSON.stringify(tall));
+    // мышь: нажатие на название ряда, «Назад» — фокус на «Все», как с пульта
+    await page.locator(A + '.bs-top-all__t').evaluate(t => t.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await page.waitForFunction(() => Lampa.Activity.active().component === 'category_full', null, { timeout: 5000 });
+    await page.waitForTimeout(600);
+    await press(page, 'Escape', 1200);
+    s = await state(page);
+    assert.ok(s.all, 'Мышь: «Назад» — фокус на «Все»: ' + JSON.stringify(s));
+    await press(page, 'ArrowDown');
     // зажатое «вверх» «Ещё» / «Все» не ловит: доезжает до верха
     await downTo(page, 'Ряд 4');
     for (let i = 0; i < 4; i++) { await page.keyboard.down('ArrowUp'); await page.waitForTimeout(60); }
@@ -138,7 +153,16 @@ export async function checkHomeKeys(page, base, shots, width) {
     s = await state(page);
     assert.ok(!s.pill, 'Зажатое «вверх» не останавливается на «Ещё»: ' + JSON.stringify(s));
     // мышь / касание: нажатие на название топа
-    await page.evaluate(() => Lampa.Controller.toggle('content'));
+    // весь топ из истории Lampa (после перезапуска памяти нет): главный и топ сервиса запрашиваются снова, без пустого экрана
+    for (const url of ['top_m', 'svc:netflix:tv']) {
+        await page.evaluate(u => Lampa.Activity.push({ component: 'category_full', source: 'bs_stream_topall', url: u, title: 'Топ', page: 1 }), url);
+        await page.waitForFunction(() => Lampa.Activity.active().component === 'category_full' &&
+            document.querySelectorAll('.activity--active .card').length > 0, null, { timeout: 20000 })
+            .catch(() => { throw Error('Весь топ ' + url + ' из истории — пустой экран'); });
+        const n = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-ta-n')].map(e => e.textContent));
+        assert.ok(n.length > 0 && n.length <= 10 && n[0] === '1', 'Топ ' + url + ': номера ' + n);
+        await press(page, 'Escape', 1000);
+    }
     return { ok: true };
 }
 
@@ -166,6 +190,14 @@ export async function checkCategoryKeys(page, base, shots, width) {
     await press(page, 'ArrowUp');
     s = await state(page);
     assert.ok(s.pill && s.row === 'Кат 1', 'Категория: вверх с первого ряда — на «Ещё»: ' + JSON.stringify(s));
+    const cover = await page.locator(A + '.items-line__more.focus').evaluate(el => {
+        const tn = document.querySelector('.bs-tn'), r = el.getBoundingClientRect();
+        const shade = tn && getComputedStyle(tn).display !== 'none' ? tn.getBoundingClientRect().bottom : 0;
+        // тень меню — градиент: нижние 45 % почти прозрачны; кнопка не должна заходить в его тёмную часть
+        const dark = tn ? tn.getBoundingClientRect().top + (shade - tn.getBoundingClientRect().top) * 0.55 : 0;
+        return { ok: r.top >= dark, top: r.top, dark, shade };
+    });
+    assert.ok(cover.ok, 'Категория: «Ещё» в фокусе не под тенью меню: ' + JSON.stringify(cover));
     if (shots) await page.screenshot({ path: path.join(shots, 'cat-more-' + width + '.png') });
     await press(page, 'Enter', 900);
     assert.equal(await page.evaluate(() => Lampa.Activity.active().component), 'category_full');
@@ -186,10 +218,44 @@ export async function checkPhone(browser, base, shots, width) {
     const page = await ctx.newPage();
     try {
         await page.addInitScript(() => { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.setItem('is_true_mobile', 'true'); });
+        // логотипы TMDB: у «Топ 1» только английский (тестер T3: чужой язык — не показывать), у «Топ 2» русский широкий 8 : 1
+        const logoAsks = [];
+        await page.route(/\/(movie|tv)\/9002\d\d\/images/, r => {
+            const id = +/9002(\d\d)/.exec(r.request().url())[1];
+            logoAsks.push({ id, url: r.request().url() });
+            const logos = id === 0 ? [{ iso_639_1: 'en', file_path: '/bs_en_logo.svg', width: 800, height: 100 }]
+                : id === 1 ? [{ iso_639_1: 'en', file_path: '/bs_en_logo.svg', width: 900, height: 100 }, { iso_639_1: 'ru', file_path: '/bs_ru_logo.svg', width: 800, height: 100 }] : [];
+            r.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ id, logos }) });
+        });
+        await page.route(/bs_(ru|en)_logo\.svg/, r => r.fulfill({ contentType: 'image/svg+xml', headers: { 'Access-Control-Allow-Origin': '*' },
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="100"><rect width="800" height="100" fill="gold"/></svg>' }));
         await homeFixture(page, base);
         const row = page.locator(A + '.items-line').filter({ hasText: 'Топ 10 фильмов сегодня' });
         await row.evaluate(l => l.scrollIntoView({ block: 'center' }));
         await page.waitForTimeout(800);
+        await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-st-card')[1]?.querySelector('.bs-st-t--logo'), null, { timeout: 10000 })
+            .catch(() => { throw Error('Русский логотип «Топ 2» не встал: ' + JSON.stringify(logoAsks)); });
+        // «Через N дн.» ядра / Skaz на карточке сериала (тестер T1) — не под цифрой и не на логотипе
+        await row.evaluate(l => { const v = l.querySelectorAll('.bs-st-card')[1].querySelector('.card__view'), b = document.createElement('div');
+            b.className = 'card__badge card__badge--next-episode'; b.textContent = 'Через 3 дн.'; v.appendChild(b); });
+        const g = await row.evaluate(l => {
+            const box = e => e.getBoundingClientRect(), cut = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+            const c0 = l.querySelectorAll('.bs-st-card')[0], c1 = l.querySelectorAll('.bs-st-card')[1];
+            const v1 = box(c1.querySelector('.card__view')), lg = box(c1.querySelector('.bs-st-t__img')), n1 = box(c1.querySelector('.bs-st-num'));
+            const bd = box(c1.querySelector('.card__badge--next-episode'));
+            const all = l.querySelector('.bs-top-all'), ar = box(all), x = ar.left + ar.width / 2;
+            const hit = y => { const e = document.elementFromPoint(x, y); return !!e && (e === all || all.contains(e)); };
+            return { foreign: !!c0.querySelector('.bs-st-t__img') && c0.querySelector('.bs-st-t--logo') !== null,
+                logoW: lg.width / v1.width, logoLeft: lg.left - n1.right, badgeNum: cut(bd, n1), badgeLogo: cut(bd, lg),
+                badgeIn: bd.top >= v1.top - 1 && bd.right <= v1.right + 1,
+                hitTop: hit(ar.top - 9), hitBottom: hit(ar.bottom + 9), hitH: ar.height };
+        });
+        assert.ok(!g.foreign, 'Логотип не на языке интерфейса — не показан, название текстом (T3)');
+        assert.ok(g.logoW >= 0.75, 'Широкий логотип — не меньше 3/4 ширины постера (T4): ' + JSON.stringify(g));
+        assert.ok(g.logoLeft >= -1, 'Логотип справа от цифры (T2): ' + JSON.stringify(g));
+        assert.ok(!g.badgeNum && !g.badgeLogo && g.badgeIn, '«Через N дн.» не под цифрой и не на логотипе (T1): ' + JSON.stringify(g));
+        assert.ok(g.hitTop && g.hitBottom, '«Все» нажимается пальцем в полосе ≥ 44 px (T5): ' + JSON.stringify(g));
+        assert.ok(logoAsks.every(a => /include_image_language=ru(&|$)/.test(a.url)), 'Логотипы — только на языке интерфейса: ' + JSON.stringify(logoAsks[0]));
         const m = await row.evaluate(line => {
             const vw = innerWidth, cards = [...line.querySelectorAll('.bs-st-card')];
             const c0 = cards[0], c1 = cards[1], v0 = c0.querySelector('.card__view').getBoundingClientRect();
@@ -221,10 +287,16 @@ export async function checkPhone(browser, base, shots, width) {
             await row.evaluate(l => { const sc = l.querySelector('.scroll'); sc.scrollLeft = sc.scrollWidth; sc.dispatchEvent(new Event('scroll')); });
             await page.waitForTimeout(350);
         }
-        m.ten = await row.evaluate(l => {
+        const ten = await row.evaluate(l => {
             const c = l.querySelectorAll('.bs-st-card')[9];
-            return c ? c.querySelector('.bs-st-num').getBoundingClientRect().width / c.querySelector('.card__view').getBoundingClientRect().width : 0;
+            if (!c) return {};
+            const n = c.querySelector('.bs-st-num').getBoundingClientRect(), v = c.querySelector('.card__view').getBoundingClientRect();
+            const x = c.querySelector('.bs-st-t__x'), rg = document.createRange();
+            rg.selectNodeContents(x);
+            return { ten: n.width / v.width, textLeft: rg.getBoundingClientRect().left - n.right, over: n.right - v.left };
         });
+        m.ten = ten.ten;
+        assert.ok(ten.textLeft >= -1 && ten.over > 0, '«10»: название справа от цифры (T2), цифра заходит на постер: ' + JSON.stringify(ten));
         if (shots) await page.screenshot({ path: path.join(shots, 'phone-top10-end-' + width + '.png') });
         assert.ok(m.ten > 0 && m.ten < 1.2, '«10» узкая — не шире постера: ' + m.ten);
         assert.equal(m.titleText, 'Топ 1', 'Название на постере');

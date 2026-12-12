@@ -321,6 +321,10 @@ var BSStream = (function () {
         svcPickClose();
         try { svcPreDrop(true); if (S.svcStoreT) svcStoreSave(); } catch (e) {}   // загруженное заранее — отпустить; память рядов — дописать
         S.svcCache = S.svcStore = S.svcFly = S.svcFresh = null;
+        S.ttlQ = S.topAll = S.topAllKeys = S.pillBack = null;     // телефонные логотипы топа, весь топ, возврат на «Ещё»
+        S.ttlRun = false;
+        bodyClass('bs-pill-on', false);
+        S.pillShade = false;
         try { svcForget(); } catch (e) {}                        // источника вкладки сервиса больше нет — и в сохранённом экране
         unFull();
         unCategory();

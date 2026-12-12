@@ -492,31 +492,42 @@
             '.bs-sh .bs-st-card .card__view,.bs-sh .bs-st-card:first-child .card__view{' + tr('transform-origin', '0 0') + '!important}',
             '.bs-st-card.focus .bs-st-num{-webkit-text-stroke-color:' + SCR + '}',
             /* «Ещё» ядра и «Все» топа в заголовке ряда (владелец 2026-12-12): пультом — «вверх» с карточки (31-home-window.js);
-             * не мельче 28 px при 1920, в фокусе — белая «таблетка» и светлая рамка 4 px за тёмным зазором 3 px (стандарт §фокус) */
+             * не мельче 28 px при 1920, в фокусе — белая «таблетка» и светлая рамка 4 px за тёмным зазором 2 px (стандарт §фокус) */
             'body.bs-stream .items-line__head .items-line__more{font-size:1.25em;background:' + BTN + ';color:' + BTX + ';border-radius:' + PILL + ';-webkit-flex-shrink:0;flex-shrink:0}',
-            'body.bs-stream .items-line__head .items-line__more.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 3px ' + NIGHT + ',0 0 0 7px ' + SCR + '}',
+            'body.bs-stream .items-line__head .items-line__more.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 2px ' + NIGHT + ',0 0 0 6px ' + SCR + '}',
             // сразу за названием ряда, а не у правого края (был за безопасной зоной: x до 1885 из 1920)
             'body.bs-stream .items-line__head .items-line__more{margin-left:.8em;margin-right:auto}',
             '.bs-top-all__t{cursor:pointer}',
+            // «Ещё» первого ряда в фокусе — не под тенью меню сверху (тестер T7): тень только за строкой меню
+            'html body.bs-stream-top.bs-pill-on.bs-tn-on .bs-tn{height:4.9em}',
+            // «Все» не выше строки названия: ряд топа той же высоты, что и без кнопки (тестер: +17 px при 1920 сдвигали всё ниже)
+            '.bs-top-all{margin-top:-.4em;margin-bottom:-.4em}',
+            // палец: место нажатия «Все» не меньше 44 px в высоту (кнопка та же, поле нажатия — невидимое, вокруг неё)
+            'body.touch-device .bs-top-all,body.true--mobile .bs-top-all{position:relative;z-index:3}',
+            'body.touch-device .bs-top-all:before,body.true--mobile .bs-top-all:before{content:"";position:absolute;left:-10px;right:-10px;top:-14px;bottom:-14px}',
             /* весь «Топ 10» (category_full со своим источником): номер с обводкой у левого нижнего угла постера */
             '.bs-ta-card .card__view{position:relative}',
             '.bs-ta-card .bs-ph__t{display:none}',
             '.bs-ta-n{position:absolute;left:.06em;bottom:.02em;z-index:3;font-size:5em;font-weight:900;line-height:.8;letter-spacing:-.06em;color:' + NIGHT + ';-webkit-text-stroke:.05em ' + SCR + ';pointer-events:none}',
             '.bs-ta-n--10{font-size:3.9em;letter-spacing:-.1em}',
             /* название на постере топа (только телефоны и сенсорные экраны — 30-home.js topTitle): логотип TMDB или текст на тёмном низе */
-            '.bs-st-t{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:30px 5px 7px 24%;pointer-events:none;' + grad('180deg', 'top', 'rgba(0,0,0,0) 0%,rgba(0,0,0,.82) 62%') + '}',
+            '.bs-st-t{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:30px 4% 7px 11%;pointer-events:none;' + grad('180deg', 'top', 'rgba(0,0,0,0) 0%,rgba(0,0,0,.82) 62%') + '}',
             '.bs-st-t__x{font-size:13px;font-weight:800;line-height:1.15;color:#fff;text-align:center;word-break:break-word;' + clamp(2) + '}',
-            '.bs-st-t__img{display:block;margin:0 auto;max-width:92%;max-height:34px;-o-object-fit:contain;object-fit:contain}',
+            '.bs-st-t__img{display:block;margin:0 auto;max-width:100%;max-height:10vw;-o-object-fit:contain;object-fit:contain}',
             '.bs-st-t--logo .bs-st-t__x{display:none}',
             '.bs-st-tv .bs-ph__t{display:none}',                         // название уже на постере — у заглушки без второго
             /* телефон (≤600 px): ряд топа как у Netflix — ~2,5 карточки на ширину (следующая выглядывает), постер 2:3, большая цифра
              * с белой обводкой заходит на левый нижний угол постера, «10» уже; название ряда ~18 px. ТВ (от 1280) не затронут. */
             '@media screen and (max-width:600px){' +
                 '.bs-sh .bs-st-line .items-line__title{font-size:18px}' +
-                '.bs-sh .bs-st-card{width:34vw;padding-left:9vw;margin-right:2vw}' +
-                '.bs-sh .bs-st-card--10{width:38vw;padding-left:13vw}' +
-                '.bs-sh .bs-st-num{font-size:28vw;left:0;bottom:auto;top:15.6vw;z-index:2;letter-spacing:-.07em;-webkit-text-stroke:3px #fff}' +
-                '.bs-sh .bs-st-num--10{font-size:21vw;top:21.4vw;letter-spacing:-.13em}' +
+                // цифра прижата правым краем к постеру и заходит на него на 10 % ширины постера (2,3vw из 23vw): у широких «4», «10»
+                // не больше, чем у узкой «1», — надпись на постере справа от неё (тестер: «10» закрывала начало логотипа)
+                '.bs-sh .bs-st-card{width:35vw;padding-left:12vw;margin-right:1.6vw}' +
+                '.bs-sh .bs-st-card--10{width:38vw;padding-left:15vw}' +
+                '.bs-sh .bs-st-num{font-size:24vw;left:auto;right:20.7vw;bottom:auto;top:14.9vw;z-index:2;white-space:nowrap;letter-spacing:-.07em;-webkit-text-stroke:3px #fff}' +
+                '.bs-sh .bs-st-num--10{font-size:21vw;top:17.6vw;letter-spacing:-.13em}' +
+                // «Через N дн.» (Skaz) — наверх справа: внизу его закрывала цифра и он лез на логотип
+                '.bs-sh .bs-st-card .card__badge--next-episode{top:.4em;right:.4em;left:auto;bottom:auto;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em)}' +
                 '.bs-sh .bs-st-card .card__vote{display:none}' +
             '}',
             /* полоса просмотра, дата выхода */

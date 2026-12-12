@@ -226,6 +226,7 @@
     function onToggle(e) {
         var name = e && e.name;
         if (!S.on || !name) return;
+        if (name !== 'items_line') pillShade(false);                     // фокус ушёл с рядов — тень меню снова полная
         if (topTake(name)) return;                                        // меню сверху (15-topnav.js): «влево» в полосу, вверх в шапку
         // на главной шапки Lampa нет (как у Netflix): вверх с края — остаёмся, где были; окно поверх экрана ядро закрывает
         // уходом в шапку (настройки, выбор профиля) — её здесь нет: на экран, где был фокус до окна (а не в окно)
@@ -334,6 +335,7 @@
         }
         if (e.type === 'archive') step('полоса', function () { railReturn(o); });
         if (e.type === 'start') {
+            step('ряд: ещё', function () { pillStart(o); });
             step('серия', function () { episodeLeft(o); });
             if (c === 'full') step('карточка', function () { refull(o); });
             if (c === 'full') step('карточка: серия', function () { playRefresh(o); });

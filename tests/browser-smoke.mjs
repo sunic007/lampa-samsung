@@ -5960,7 +5960,7 @@ if (process.argv.includes('--home-window-only')) {
 // --top-rows-only — «Ещё» и «Все» в заголовке ряда пультом, весь «Топ 10», ряд топа на телефоне (tests/top-rows.mjs)
 if (process.argv.includes('--top-rows-only')) {
     const T = await import('./top-rows.mjs');
-    for (const width of [1920, 1280]) {
+    for (const width of process.argv.includes('--phone') ? [] : [1920, 1280]) {   // --phone — только телефоны
         for (const [name, f] of [['home', T.checkHomeKeys], ['category', T.checkCategoryKeys], ['tv', T.checkTvUnchanged]]) {
             const page = await newPage(width, width * 9 / 16);
             try { report['topRows_' + name + '_' + width] = await f(page, base, SHOTS, width); }
