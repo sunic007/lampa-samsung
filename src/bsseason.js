@@ -103,6 +103,83 @@ var BSSeason = (function () {
         // та же половина ещё раз — на 50% ниже
         return '<div class="bs-ssn__s bs-ssn__s' + n + '">' + half + half.replace(/top:([0-9.]+)%/g, function (m, t) { return 'top:' + (+t + 50).toFixed(1) + '%'; }) + '</div>';
     }
+    /* Холст вместо DOM-листов (владелец 2026-12-12: «назад» из видео — чёрный экран, тормозит). Три DOM-листа зимой —
+     * слои композитора 2496×2678 (наклон 12° раздувает их): +86 МБ памяти видеокарты, ровно в момент закрытия плеера,
+     * и на слабой видеокарте карточка оставалась без содержимого. Холст хранит одну картинку в половинном разрешении:
+     * память слоя = размер холста (~5 МБ на лист), ветер — сдвигом листа вбок вместо поворота (лист не больше экрана + 12%).
+     * Старые движки без canvas/Path2D — прежние DOM-листы. */
+    var SEASON_Q = 0.5;
+    function seasonCanvasOk() {
+        try { var c = document.createElement('canvas'); return !!(window.Path2D && c.getContext && c.getContext('2d')); } catch (e) { return false; }
+    }
+    /** Нарисовать частицу на холсте: (x, y) — левый верхний угол в пикселях холста, em — размер em в пикселях холста. */
+    function seasonPaint(ctx, kind, x, y, r, em) {
+        var a = r() * 360, s, op, g, rad;
+        function shape(size, fill) {
+            ctx.save(); ctx.globalAlpha = op;
+            ctx.translate(x + size / 2, y + size / 2); ctx.rotate(Math.round(a) * Math.PI / 180); ctx.scale(size / 24, size / 24); ctx.translate(-12, -12);
+            fill();
+            ctx.restore();
+        }
+        function dot(size, k, stops) {
+            rad = size / 2 * k * Math.SQRT2;   // как CSS radial-gradient(circle) — радиус до дальнего угла
+            g = ctx.createRadialGradient(x + size / 2, y + size / 2, 0, x + size / 2, y + size / 2, rad);
+            for (var i = 0; i < stops.length; i += 2) g.addColorStop(stops[i], stops[i + 1]);
+            ctx.globalAlpha = op; ctx.fillStyle = g;
+            ctx.fillRect(x + size / 2 - rad, y + size / 2 - rad, rad * 2, rad * 2);
+            ctx.globalAlpha = 1;
+        }
+        if (kind === 'winter') {
+            if (r() < 0.45) {
+                s = (0.9 + r() * 0.9) * em; op = 0.7 + r() * 0.25;
+                return shape(s, function () {
+                    var f = new window.Path2D(seasonFlake());
+                    ctx.lineCap = 'round';
+                    ctx.strokeStyle = 'rgba(70,110,170,.45)'; ctx.lineWidth = 3.2; ctx.stroke(f);
+                    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(f);
+                });
+            }
+            s = (0.38 + r() * 0.42) * em; op = 0.65 + r() * 0.3;
+            return dot(s, 1, [0, '#fff', 0.38, '#fff', 0.62, 'rgba(235,244,255,.55)', 0.72, 'rgba(235,244,255,0)']);
+        }
+        if (kind === 'summer') {
+            s = (0.22 + r() * 0.2) * em; op = 0.45 + r() * 0.35;
+            return dot(s, 2.2, [0, '#fff3c4', 0.45, '#ffd66e', 0.72, 'rgba(255,214,110,0)']);
+        }
+        s = (kind === 'autumn' ? 0.8 + r() * 0.5 : 0.6 + r() * 0.35) * em;
+        var c = kind === 'autumn' ? SEASON_LEAF[Math.floor(r() * SEASON_LEAF.length)] : SEASON_PETAL[Math.floor(r() * SEASON_PETAL.length)];
+        var path = kind === 'autumn' ? 'M12 2l2 5 4-2-1 5 4 1-4 3 2 3-5-1-1 5-1-5-5 1 2-3-4-3 4-1-1-5 4 2z' : 'M12 1C18 6 18 15 12 23C6 15 6 6 12 1Z';
+        op = 0.55 + r() * 0.25;
+        shape(s, function () { ctx.fillStyle = c; ctx.fill(new window.Path2D(path)); });
+    }
+    /** Неподвижный иней в верхних углах и дымка внизу (зима) — на маленьком холсте (¼ разрешения: градиенты растягиваются без потерь),
+     * а не на :before/:after слоя (тогда весь слой во весь экран рисуется отдельной текстурой, +8 МБ). */
+    function seasonFrost(cv, W, H) {
+        var q = 0.25, w = cv.width = Math.max(1, Math.round(W * q)), h = cv.height = Math.max(1, Math.round(H * q)), ctx = cv.getContext('2d'), g, k, top = h * 0.38;
+        for (k = 0; k < 2; k++) {
+            ctx.save();
+            ctx.translate(k ? w : 0, 0); ctx.scale(w, top);
+            g = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.SQRT2 * 0.45);
+            g.addColorStop(0, 'rgba(214,232,255,.24)'); g.addColorStop(1, 'rgba(214,232,255,0)');
+            ctx.fillStyle = g; ctx.fillRect(k ? -1 : 0, 0, 1, 1);
+            ctx.restore();
+        }
+        g = ctx.createLinearGradient(0, h, 0, h * 0.84);
+        g.addColorStop(0, 'rgba(230,240,255,.18)'); g.addColorStop(1, 'rgba(230,240,255,0)');
+        ctx.fillStyle = g; ctx.fillRect(0, h * 0.84, w, h * 0.16);
+    }
+    /** Лист-холст n: высотой в два экрана; зимой шире экрана на D (ветер), нижняя половина = верхняя, сдвинутая на D влево. */
+    function seasonCanvas(cv, kind, n, W, H, em) {
+        var D = kind === 'winter' ? Math.round(W * 0.12) : 0, q = SEASON_Q;
+        cv.width = Math.max(1, Math.round((W + D) * q)); cv.height = Math.max(1, Math.round(H * 2 * q));
+        var ctx = cv.getContext('2d'), r = seasonRnd(n * 7919 + kind.length * 131), span = W + 2 * D, cnt = Math.round(SEASON_COUNT[kind] * span / W), i, x, y, seed;
+        em = em * q * (kind === 'winter' && n === 3 ? 0.7 : 1);
+        for (i = 0; i < cnt; i++) {
+            x = (r() * 0.96 + 0.02) * span * q; y = r() * 0.48 * H * 2 * q; seed = Math.floor(r() * 100000);
+            seasonPaint(ctx, kind, x, y, seasonRnd(seed), em);
+            seasonPaint(ctx, kind, x - D * q, y + H * q, seasonRnd(seed), em);
+        }
+    }
     function seasonCss() {
         if (SEASON.css && SEASON.css.parentNode) return;
         var k = '@-webkit-keyframes bs-ssn-down{from{-webkit-transform:translate3d(0,-50%,0)}to{-webkit-transform:translate3d(0,0,0)}}' +
@@ -128,6 +205,13 @@ var BSSeason = (function () {
             '.bs-ssn--winter .bs-ssn__s3{-webkit-animation-duration:44s;animation-duration:44s;opacity:.6;font-size:.7em}' +
             '.bs-ssn--winter:before{content:"";position:absolute;left:0;top:0;right:0;height:38%;background:radial-gradient(ellipse at 0 0,rgba(214,232,255,.24),rgba(214,232,255,0) 45%),radial-gradient(ellipse at 100% 0,rgba(214,232,255,.24),rgba(214,232,255,0) 45%)}' +
             '.bs-ssn--winter:after{content:"";position:absolute;left:0;right:0;bottom:0;height:16%;background:linear-gradient(to top,rgba(230,240,255,.18),rgba(230,240,255,0))}' +
+            // холст: ветер — сдвиг листа вбок (10,714% листа шириной 112% = 12% экрана ≈ tg 12° × высота 16:9), без поворота
+            '@-webkit-keyframes bs-ssn-wind{from{-webkit-transform:translate3d(10.714%,-50%,0)}to{-webkit-transform:translate3d(0,0,0)}}' +
+            '@keyframes bs-ssn-wind{from{transform:translate3d(10.714%,-50%,0)}to{transform:translate3d(0,0,0)}}' +
+            '.bs-ssn--cv .bs-ssn__s{display:block}' +
+            '.bs-ssn--cv.bs-ssn--winter .bs-ssn__s{left:-12%;width:112%;-webkit-animation-name:bs-ssn-wind;animation-name:bs-ssn-wind}' +
+            '.bs-ssn--cv.bs-ssn--winter .bs-ssn__s3{font-size:1em}' +
+            '.bs-ssn--cv:before,.bs-ssn--cv:after{display:none}.bs-ssn__f{position:absolute;left:0;top:0;width:100%;height:100%;display:block;will-change:transform}' +
             'body.settings--open>.bs-ssn,body.selectbox--open>.bs-ssn,body.bs-ssn-off>.bs-ssn{display:none}' +
             '@media (prefers-reduced-motion:reduce){.bs-ssn{display:none}}';
         css += capsCss();
@@ -150,8 +234,23 @@ var BSSeason = (function () {
         el = SEASON.el = document.createElement('div');
         el.className = 'bs-ssn bs-ssn--' + want;
         el.setAttribute('aria-hidden', 'true');
+        if (seasonCanvasOk()) {
+            el.className += ' bs-ssn--cv';
+            el.innerHTML = '<canvas class="bs-ssn__s bs-ssn__s1"></canvas><canvas class="bs-ssn__s bs-ssn__s2"></canvas><canvas class="bs-ssn__s bs-ssn__s3"></canvas>';
+            document.body.appendChild(el);
+            try {
+                var W = el.clientWidth || window.innerWidth, H = el.clientHeight || window.innerHeight,
+                    em = parseFloat(window.getComputedStyle(el).fontSize) || 16, cvs = el.getElementsByTagName('canvas'), i;
+                if (!(W > 0 && H > 0)) throw 0;   // размер окна ещё неизвестен — холсты 1×1 остались бы навсегда: прежние листы (в %)
+                for (i = 0; i < cvs.length; i++) seasonCanvas(cvs[i], want, i + 1, W, H, em);
+                if (want === 'winter') { var f = document.createElement('canvas'); f.className = 'bs-ssn__f'; el.insertBefore(f, el.firstChild); seasonFrost(f, W, H); }
+                return;
+            } catch (e) {
+                el.className = 'bs-ssn bs-ssn--' + want;   // холст не смог — прежние листы
+            }
+        }
         el.innerHTML = '<div class="bs-ssn__r">' + seasonSheet(want, 1) + seasonSheet(want, 2) + seasonSheet(want, 3) + '</div>';
-        document.body.appendChild(el);
+        if (!el.parentNode) document.body.appendChild(el);
     }
 
     /* ---------- снег копится на карточках «Топ-10» (владелец 2026-12-11) ----------
@@ -521,6 +620,9 @@ var BSSeason = (function () {
             Lampa.Player.listener.follow('destroy', function () { if (!SEASON.play) return; SEASON.play = false; seasonApply(); });
         } catch (e) {}
         try { Lampa.Storage.listener.follow('change', function (e) { if (e && e.name === 'animation') setTimeout(seasonApply, 0); }); } catch (e) {}
+        // холст не тянется сам, как листы в %: окно сменило размер (браузер, MSX) — перерисовать (на ТВ размер не меняется)
+        var rsz = 0;
+        try { window.addEventListener('resize', function () { clearTimeout(rsz); rsz = setTimeout(function () { try { if (SEASON.el && hasCls(SEASON.el, 'bs-ssn--cv')) { SEASON.kind = '-'; seasonApply(); } } catch (e) {} }, 500); }); } catch (e) {}
         // ТВ стоит включённым неделями: раз в час — не сменился ли сезон; погоду — заранее (заставка открывается сразу)
         SEASON.timer = setInterval(function () { try { if (!document.hidden) seasonApply(); } catch (e) {} }, 3600000);
         // погоду заранее — только если заставка с погодой может показаться (иначе запросов о месте ТВ не шлём, ревью 2.4.42)

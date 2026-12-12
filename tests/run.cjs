@@ -241,6 +241,14 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     t('сезон: правило 25 — анимируются только transform и opacity (листы, шапки); ни filter, ни blur',
         (css.match(/@(?:-webkit-)?keyframes[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g) || []).every(k => !/(top|left|margin|height|width):/.test(k.replace(/^[^{]*\{/, ''))) &&
         !/filter|blur/.test(css) && /will-change:transform/.test(css));
+    {   // 2.4.55: «Назад» из видео — чёрный экран на слабой видеокарте: снег на холсте в половинном разрешении (память = размер холста),
+        // ветер — сдвигом листа (без поворота, который раздувал слои до 2496×2678); иней — на маленьком холсте с отдельным слоем
+        const src = fs.readFileSync(path.join(SRC, 'bsseason.js'), 'utf8');
+        t('сезон: снег на холсте — половинное разрешение, ветер сдвигом листа, иней на холсте ¼, старые движки — прежние листы',
+            /SEASON_Q = 0\.5/.test(src) && /keyframes bs-ssn-wind\{from\{transform:translate3d\(10\.714%,-50%,0\)/.test(src) &&
+            /\.bs-ssn--cv:before,\.bs-ssn--cv:after\{display:none\}/.test(src) && /bs-ssn__f\{[^}]*will-change:transform/.test(src) &&
+            /seasonCanvasOk\(\)/.test(src) && /bs-ssn__s1/.test(L.innerHTML));
+    }
     SN._seasonApply();
     t('сезон: тот же сезон ещё раз — слой не пересоздаём', layer() === L);
     follows.start(); t('сезон: началось видео — слой спрятан классом (не пересоздаётся), шапок нет', layer() === L && /\bbs-ssn-off\b/.test(body.className) && !/\bbs-ssn-caps\b/.test(body.className));
