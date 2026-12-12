@@ -5476,6 +5476,8 @@ async function streamTopnav(width) {
                 let d = await key('ArrowDown', 800);
                 if (d.ctrl === 'bs_stream_top') fail(name + ': «Фильмы»: вниз из меню не на экран');
                 d = await key('ArrowUp', 800);
+                // у верхнего ряда со страницами «вверх» сначала на «Ещё» в его заголовке (владелец 2026-12-12), второй — в меню
+                if (d.ctrl === 'items_line' && await page.evaluate(() => !!document.querySelector('.activity--active .items-line__more.focus'))) d = await key('ArrowUp', 800);
                 if (d.ctrl !== 'bs_stream_top' || d.focus !== 'movie') fail(name + ': «Фильмы»: вверх с верхнего ряда — не в меню на «Фильмы» (' + d.ctrl + ', ' + d.focus + ')');
                 await key('ArrowDown', 600);
                 d = await key('Escape', 800);
@@ -5954,6 +5956,25 @@ if (process.argv.includes('--home-window-only')) {
     }
     await browser.close(); server.close(); report.ok = !report.problems.length;
     console.log(JSON.stringify(report)); process.exit(report.ok ? 0 : 1);
+}
+// --top-rows-only — «Ещё» и «Все» в заголовке ряда пультом, весь «Топ 10», ряд топа на телефоне (tests/top-rows.mjs)
+if (process.argv.includes('--top-rows-only')) {
+    const T = await import('./top-rows.mjs');
+    for (const width of process.argv.includes('--phone') ? [] : [1920, 1280]) {   // --phone — только телефоны
+        for (const [name, f] of [['home', T.checkHomeKeys], ['category', T.checkCategoryKeys], ['tv', T.checkTvUnchanged]]) {
+            const page = await newPage(width, width * 9 / 16);
+            try { report['topRows_' + name + '_' + width] = await f(page, base, SHOTS, width); }
+            catch (e) { fail('Топ и «Ещё» ' + name + ' ' + width + ': ' + e.message); }
+            finally { await page.context().close(); }
+        }
+    }
+    for (const width of [360, 375, 430]) {
+        try { report['topRows_phone_' + width] = await T.checkPhone(browser, base, SHOTS, width); }
+        catch (e) { fail('Топ на телефоне ' + width + ': ' + e.message); }
+    }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 if (process.argv.includes('--budget-only')) {
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }

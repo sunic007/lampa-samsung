@@ -211,6 +211,8 @@ var BSStream = (function () {
             S.fullFollow = function (e) { onFull(e); };
             Lampa.Listener.follow('activity', S.follow);
             Lampa.Listener.follow('full', S.fullFollow);
+            S.lineFollow = function (e) { onLine(e); };         // «Ещё» / «Все» в заголовке ряда (31-home-window.js)
+            Lampa.Listener.follow('line', S.lineFollow);
             S.favFollow = function (e) { if (e && e.target === 'favorite') bookMarks(); };   // значок закладки — только «Мой список»
             Lampa.Listener.follow('state:changed', S.favFollow);
             // «Смотреть» Sunic Apps (bsmenu.js) встала позже нашей кнопки сериала — убрать её из набора пульта
@@ -287,6 +289,7 @@ var BSStream = (function () {
         var L = window.Lampa;
         try { if (S.follow) L.Listener.remove('activity', S.follow); } catch (e) {}
         try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
+        try { if (S.lineFollow) L.Listener.remove('line', S.lineFollow); } catch (e) {}
         try { if (S.favFollow) L.Listener.remove('state:changed', S.favFollow); } catch (e) {}
         try { if (S.watchFollow) L.Listener.remove('bs_watch', S.watchFollow); } catch (e) {}
         try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
@@ -302,7 +305,7 @@ var BSStream = (function () {
         S.keyRep = S.okReal = false;
         try { tabGhostDrop(true); } catch (e) {}                 // снимок прежней главной (смена вкладки) — убрать сразу
         bodyClass('bs-keyrep', false);
-        S.follow = S.fullFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
+        S.follow = S.fullFollow = S.lineFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
         S.apps = false;
         clearTimeout(S.railT);
         clearTimeout(S.stuckT);
@@ -311,10 +314,14 @@ var BSStream = (function () {
         S.on = false;
         removeRows();
         unHomeMain();
-        try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; if (src && src[SVC_SRC] && src[SVC_SRC].bsStream) delete src[SVC_SRC]; } catch (e) {}
+        try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; if (src && src[SVC_SRC] && src[SVC_SRC].bsStream) delete src[SVC_SRC]; if (src && src[TOP_ALL] && src[TOP_ALL].bsStream) delete src[TOP_ALL]; } catch (e) {}
         svcPickClose();
         try { svcPreDrop(true); if (S.svcStoreT) svcStoreSave(); } catch (e) {}   // загруженное заранее — отпустить; память рядов — дописать
         S.svcCache = S.svcStore = S.svcFly = S.svcFresh = null;
+        S.ttlQ = S.topAll = S.topAllKeys = S.pillBack = null;     // телефонные логотипы топа, весь топ, возврат на «Ещё»
+        S.ttlRun = false;
+        bodyClass('bs-pill-on', false);
+        S.pillShade = false;
         try { svcForget(); } catch (e) {}                        // источника вкладки сервиса больше нет — и в сохранённом экране
         unFull();
         unCategory();
@@ -567,6 +574,7 @@ var BSStream = (function () {
     function onToggle(e) {
         var name = e && e.name;
         if (!S.on || !name) return;
+        if (name !== 'items_line') pillShade(false);                     // фокус ушёл с рядов — тень меню снова полная
         if (topTake(name)) return;                                        // меню сверху (15-topnav.js): «влево» в полосу, вверх в шапку
         // на главной шапки Lampa нет (как у Netflix): вверх с края — остаёмся, где были; окно поверх экрана ядро закрывает
         // уходом в шапку (настройки, выбор профиля) — её здесь нет: на экран, где был фокус до окна (а не в окно)
@@ -668,12 +676,14 @@ var BSStream = (function () {
                     try { decorate(comp, o); S.home = true; } catch (x) { fallback('главная: ' + (x && x.message)); return; }
                 }
             }
+            if (c === 'category_full' && o.source === TOP_ALL) step('топ: все', function () { topAllUse(o.activity && o.activity.component); });
             if (c === 'category' || c === 'actor') step('категория', function () { category(o.activity && o.activity.component); });
             if (c === 'favorite' && o.type === 'book' && o.bs_stream) step('мой список', function () { listEmpty(o.activity && o.activity.component); });
             if (c === 'main' && o.source === MINE) step('моё', function () { mineEmptyUse(o.activity && o.activity.component); });
         }
         if (e.type === 'archive') step('полоса', function () { railReturn(o); });
         if (e.type === 'start') {
+            step('ряд: ещё', function () { pillStart(o); });
             step('серия', function () { episodeLeft(o); });
             if (c === 'full') step('карточка', function () { refull(o); });
             if (c === 'full') step('карточка: серия', function () { playRefresh(o); });
@@ -2305,7 +2315,7 @@ var BSStream = (function () {
                 var s = svcById(params && params.bs_svc), kind = svcKindOf(s, params && params.bs_svc_kind);
                 if (!s) { onerror(); return function () {}; }
                 var parts = svcRowsOf(s, kind).map(function (row) {
-                    return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'top' ? 'top' : s.id === 'ny' && NY_DATA_ROWS[row] ? 'svc' : '' }); }); };
+                    return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'top' ? 'top' : s.id === 'ny' && NY_DATA_ROWS[row] ? 'svc' : '', bs_svc: s.id, bs_svc_kind: kind }); }); };
                 });
                 // «Турецкие сериалы»: после первого ряда — «Фильтры и поиск» (полный раздел bsturk.js с годом, жанром, статусом и поиск)
                 if (s.id === 'tr' && turkTools()) parts.splice(1, 0, function (call) { call(turkTools()); });
@@ -3298,6 +3308,7 @@ var BSStream = (function () {
         }
         if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
         if (L.Api && L.Api.sources && !L.Api.sources[SVC_SRC]) L.Api.sources[SVC_SRC] = svcSource();
+        topAllSrc();                                       // весь «Топ 10» (31-home-window.js) — и для экрана из истории Lampa
     }
     /** Свой поиск; он уже на экране (полоса, «Ещё» → «Поиск», значок шапки) — второй такой экран не открываем. */
     function openSearch() {
@@ -4037,6 +4048,7 @@ var BSStream = (function () {
                 $(r).addClass('bs-st-card' + (n === 10 ? ' bs-st-card--10' : ''));
                 var num = div('bs-st-num' + (n === 10 ? ' bs-st-num--10' : ''), null, String(n));
                 r.insertBefore(num, r.firstChild);
+                if (view && phoneLook()) topTitle(view, el);
             } else if (data.bs_mark === 'cont' && view && el.bs_progress > 0) {
                 var bar = div('bs-sp', view), fill = div('', bar);
                 fill.style.width = Math.round(el.bs_progress * 100) + '%';
@@ -4331,8 +4343,11 @@ var BSStream = (function () {
                         if (items[i] && items[i].bsSlot) { replace(line, i, add); changed = true; }
                     }
                     if (changed && Lampa.Controller.own(line)) {
-                        Navigator.setCollection(Array.prototype.slice.call(line.scroll.render(true).querySelectorAll('.selector')));
-                        Navigator.focused(line.last);
+                        // фокус на «Ещё» / «Все» в заголовке ряда — кнопка остаётся в наборе и в фокусе
+                        var pill = onPill(line), set = Array.prototype.slice.call(line.scroll.render(true).querySelectorAll('.selector'));
+                        if (pill) set.push(pill);
+                        Navigator.setCollection(set);
+                        Navigator.focused(pill || line.last);
                     }
                     // Ядро повторно измеряет даже уже загруженные плитки при обходе всего ряда.
                     for (i = lo; i < hi; i++) {
@@ -4486,6 +4501,253 @@ var BSStream = (function () {
             onInsertLines: laterRows,
             onDestroy: function () { dead = true; lastCenter = null; activity = null; if (measure) measure.disconnect(); }
         });
+    }
+
+    /* ---------- «Ещё» и «Все» в заголовке ряда (владелец 2026-12-12: «Ещё» не нажать пультом — Artel Android TV, Samsung) ----------
+     *  Ядро ставит кнопку «Ещё» (.items-line__more) в заголовок ряда, у которого больше одной страницы (More.onVisible), но
+     *  пульт ряда (Line.toggle) знает только карточки: «вверх» сразу уходит в ряд выше или в меню. Здесь, только в «Стриме»:
+     *  на каждом включении пульта ряда (событие ядра 'line' toggle) — «вверх» с карточки на видимую кнопку заголовка этого
+     *  ряда; с кнопки «вверх» — как было, «вниз» — на ту же карточку, влево / вправо — ничего. Зажатое «вверх» кнопки
+     *  пропускает (идёт по рядам как раньше). ОК на кнопке — экран открылся, «Назад» — фокус снова на кнопке.
+     *  Ряды «Топ 10 … сегодня» (bs_mark 'top'): своя кнопка «Все» — весь топ, ровно 10 с номерами (category_full ядра со
+     *  своим источником TOP_ALL: те же 10 карточек, без запросов TMDB); нажатие мышью / пальцем на название ряда — то же. */
+    var TOP_ALL = 'bs_stream_topall', TOP_ALL_MAX = 8;
+    function headPill(line) {
+        var h = line && line.html && line.html.querySelector ? line.html.querySelector('.items-line__head') : null, m = h && h.querySelector('.items-line__more');
+        return m && (m.offsetWidth || m.offsetHeight) ? m : null;
+    }
+    function navFocused() { try { return fn(Navigator, 'getFocusedElement') ? Navigator.getFocusedElement() : null; } catch (e) { return null; } }
+    /** Фокус сейчас на кнопке заголовка этого ряда. */
+    function onPill(line) { var f = navFocused(); return !!f && hasCls(f, 'items-line__more') && !!line && !!line.html && line.html.contains(f) ? f : null; }
+    function onLine(e) {
+        if (!S.on || !e || !e.line) return;
+        if (e.type === 'create' && e.data && e.data.bs_mark === 'top') step('топ: все', function () { topAllPill(e.line, e.data); });
+        else if (e.type === 'visible') step('ряд: ещё', function () { var m = headPill(e.line); if (m) pillMark(e.line, m); });
+        else if (e.type === 'toggle') step('ряд: ещё', function () { pillNav(e.line); });
+    }
+    /** ОК (пульт, мышь, палец) на кнопке заголовка: запомнить ряд и экран — «Назад» на этот экран вернёт фокус на кнопку. */
+    function pillMark(line, m) {
+        if (m.bsPill) return;
+        m.bsPill = true;
+        m.addEventListener('hover:enter', function () { pillRemember(line); });
+    }
+    function pillRemember(line) {
+        // экран ряда — тот, в чьём дереве ряд: обработчик ядра у «Ещё» (стоит раньше нашего) мог уже открыть новый экран
+        var a = null, all = [];
+        try { all = Lampa.Activity.all() || []; } catch (e) {}
+        for (var i = all.length - 1; i >= 0 && !a; i--) {
+            var r = all[i] && all[i].activity && fn(all[i].activity, 'render') ? all[i].activity.render(true) : null;
+            if (r && r.contains && line.html && r.contains(line.html)) a = all[i];
+        }
+        S.pillBack = a ? { line: line, from: a, to: null } : null;
+    }
+    /** Из onActivity 'start': первый старт после ОК — открытый экран; старт любого третьего экрана (меню, вкладка) — забыть. */
+    function pillStart(o) {
+        var b = S.pillBack;
+        pillShade(false);
+        if (!b) return;
+        if (!b.to && o !== b.from) b.to = o;
+        else if (o !== b.from && o !== b.to) S.pillBack = null;
+    }
+    /** Фокус на кнопку заголовка: в набор пульта и фокус Navigator (родные hover:focus — меню сверху видит, что фокус ушёл).
+     *  false — фокус не встал (кнопку ядро не приняло) — пусть идёт обычное «вверх». */
+    function toPill(line, m) {
+        pillMark(line, m);
+        try {
+            Lampa.Controller.collectionAppend(m);
+            Navigator.focus(m);
+        } catch (e) { return false; }
+        var ok = navFocused() === m;
+        pillShade(ok);
+        return ok;
+    }
+    /** Кнопка в фокусе у самого верха экрана (первый ряд «Фильмов», «Сериалов») — под тенью меню сверху; пока она в фокусе,
+     *  тень только за строкой меню (как у вкладки сервиса, bs-tn-short). */
+    function pillShade(on) { if (!!S.pillShade !== on) { S.pillShade = on; bodyClass('bs-pill-on', on); } }
+    function pillNav(line) {
+        var C = Lampa.Controller, en = C.enabled() || {}, ctrl = en.controller;
+        if (en.name !== 'items_line' || !ctrl || ctrl.link !== line || !fn(Navigator, 'focus') || !line.html || !line.scroll || !fn(line.scroll, 'render')) return;
+        var b = S.pillBack, act = null;
+        try { act = Lampa.Activity.active(); } catch (e) {}
+        if (b && b.line === line && b.from === act) {             // вернулись с экрана, открытого кнопкой, — на неё
+            S.pillBack = null;
+            var back = headPill(line);
+            if (back) toPill(line, back);
+        }
+        if (!onPill(line)) pillShade(false);
+        if (ctrl.bsPill) return;
+        ctrl.bsPill = true;
+        // у старых рядов ядра и плагинов обработчика может не быть (или он не функция) — такие не трогаем
+        var wrap = function (k, make) { var o = ctrl[k]; if (typeof o === 'function') ctrl[k] = make(o); };
+        wrap('up', function (up) {
+            return function () {
+                if (S.on && !S.keyRep && !onPill(line)) {
+                    var m = headPill(line);
+                    if (m && toPill(line, m)) return;
+                } else pillShade(false);
+                return up.apply(this, arguments);
+            };
+        });
+        wrap('down', function (down) {
+            return function () {
+                if (!onPill(line)) return down.apply(this, arguments);
+                pillShade(false);
+                var body = line.scroll.render(true), last = line.last;
+                C.collectionSet(body);                             // кнопку из набора — влево / вправо по карточкам не ловят её
+                C.collectionFocus(last && body.contains(last) ? last : false, body);
+            };
+        });
+        wrap('left', function (left) { return function () { if (!onPill(line)) return left.apply(this, arguments); }; });
+        wrap('right', function (right) { return function () { if (!onPill(line)) return right.apply(this, arguments); }; });
+    }
+
+    /** Кнопка «Все» у названия ряда «Топ 10»; название ряда — тоже нажимается (мышь, палец). */
+    function topAllPill(line, data) {
+        var html = line.html, head = html && html.querySelector ? html.querySelector('.items-line__head') : null;
+        $(html).addClass('bs-st-line');
+        if (!head || head.querySelector('.items-line__more') || !isArr(data.results) || data.results.length < 2) return;
+        var open = function () { if (S.on) topAllOpen(data); };
+        var b = div('items-line__more selector bs-top-all', head, 'Все');
+        pillMark(line, b);
+        $(b).on('hover:enter', open);
+        var t = head.querySelector('.items-line__title');
+        if (t) { $(t).addClass('bs-top-all__t'); t.addEventListener('click', function () { pillRemember(line); open(); }); }
+    }
+    /** Ключ топа — постоянный: по нему экран из истории Lampa (после перезапуска) запросит те же 10 снова. */
+    function topAllKey(data) {
+        if (data.title === T.topm) return 'top_m';
+        if (data.title === T.topt) return 'top_t';
+        if (data.bs_svc) return 'svc:' + data.bs_svc + ':' + (data.bs_svc_kind || '');
+        return 't:' + String(data.title || '');
+    }
+    function topAllOpen(data) {
+        var st = S.topAll || (S.topAll = {}), keys = S.topAllKeys || (S.topAllKeys = []);
+        // главные топы узнаём по названию: после перезапуска (экран из истории Lampa) их можно запросить снова
+        var key = topAllKey(data);
+        st[key] = data.results.slice(0, 10);
+        if (keys.indexOf(key) < 0) keys.push(key);
+        while (keys.length > TOP_ALL_MAX) delete st[keys.shift()];
+        topAllSrc();
+        Lampa.Activity.push({ component: 'category_full', source: TOP_ALL, url: key, title: data.title || 'Топ 10', page: 1 });
+    }
+    /** Источник Api для category_full: те же 10 карточек с номерами; одна страница. */
+    function topAllSrc() {
+        var A = Lampa.Api;
+        if (!A || !A.sources || A.sources[TOP_ALL]) return;
+        A.sources[TOP_ALL] = {
+            bsStream: true,
+            clear: function () {},
+            list: function (params, ok, err) {
+                var key = params && params.url, got = S.topAll && S.topAll[key];
+                var fin = function (r) {
+                    r = isArr(r) ? r.slice(0, 10) : [];
+                    if (!r.length) { if (typeof err === 'function') err(); return; }
+                    ok({ page: 1, total_pages: 1, results: r.map(function (c, i) {
+                        var o = {};
+                        for (var k in c) if (c.hasOwnProperty(k)) o[k] = c[k];
+                        o.bs_rank = i + 1;
+                        if (!o.source || o.source === TOP_ALL) o.source = 'tmdb';
+                        return o;
+                    }) });
+                };
+                if (got) return fin(got);
+                if (key === 'top_m' || key === 'top_t') return top10(key === 'top_t' ? 'tv' : 'movie', fin);
+                var sv = /^svc:([^:]+):(.*)$/.exec(String(key || '')), s = sv && svcById(sv[1]);
+                if (s) return svcRow(s, svcKindOf(s, sv[2]), 'top', fin);
+                fin([]);
+            }
+        };
+    }
+    /** Номер топа на постере сетки. Модуль экрана — на 'activity' init (как у главной). */
+    function topAllUse(comp) {
+        if (!comp || !fn(comp, 'use') || comp.__bsTopAll) return;
+        comp.__bsTopAll = true;
+        comp.use({
+            onAppend: function (item, el) {
+                var r = item && fn(item, 'render') ? item.render(true) : null, v = r && r.querySelector ? r.querySelector('.card__view') : null;
+                if (!v || !el || !(el.bs_rank > 0)) return;
+                $(r).addClass('bs-ta-card');
+                div('bs-ta-n' + (el.bs_rank === 10 ? ' bs-ta-n--10' : ''), v, String(el.bs_rank));
+            }
+        });
+    }
+
+    /* ---------- «Топ 10» на телефоне: название на постере (владелец 2026-12-12: «как Netflix … так же сделай») ----------
+     *  У Netflix название — часть картинки постера (title treatment). У постеров TMDB его часто нет, а подписи под карточкой в
+     *  ряду топа «Стрим» не показывает — на телефоне не видно, что за фильм. Поэтому на постер внизу, на тёмном градиенте —
+     *  логотип названия TMDB (тот же запрос и кеш, что у афиши: logo()), пока его нет или его нет вовсе — название текстом
+     *  (2 строки). Только телефоны и сенсорные экраны: на ТВ узлов и запросов не добавляем (бюджет §C2). */
+    function phoneLook() {
+        try { if (window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) return false; } catch (e) {}
+        try { if (Lampa.Platform.screen('tv')) return false; } catch (e) {}
+        var b = document.body;
+        return (window.innerWidth || 9999) <= 600 || hasCls(b, 'true--mobile') || hasCls(b, 'touch-device');
+    }
+    function topTitle(view, el) {
+        if (view.querySelector('.bs-st-t')) return;
+        var t = div('bs-st-t', view);
+        $(view).addClass('bs-st-tv');
+        div('bs-st-t__x', t, el.title || el.name || '');
+        var put = function (url) {
+            if (!url || !t.parentNode) return;
+            var im = document.createElement('img');
+            im.className = 'bs-st-t__img';
+            im.setAttribute('alt', '');
+            im.onload = function () { im.onload = im.onerror = null; $(t).addClass('bs-st-t--logo'); };
+            im.onerror = function () { im.onload = im.onerror = null; if (im.parentNode) im.parentNode.removeChild(im); };
+            im.src = url;
+            t.appendChild(im);
+        };
+        var k = kid(el), have = S.ttlLogo && S.ttlLogo[k];
+        if (typeof have === 'string') return put(have);
+        // свой запрос по одному: очередь логотипов афиши (LOGO_QMAX) не трогаем
+        var q = S.ttlQ || (S.ttlQ = []);
+        q.push({ c: el, k: k, node: t, put: put, at: Date.now() });
+        if (!S.ttlRun) ttlNext();
+    }
+    /** Язык интерфейса Lampa (как у названия текстом): логотип — только на нём, как у Netflix (локализованная надпись). */
+    function ttlLang() { var l = 'ru'; try { l = String(Lampa.Storage.get('language', 'ru') || 'ru').slice(0, 2); } catch (e) {} return l; }
+    function ttlPick(list, lang) {
+        var best = null;
+        for (var i = 0; i < (list || []).length; i++) {
+            var l = list[i];
+            if (!l || !l.file_path || l.iso_639_1 !== lang) continue;
+            var png = /\.png$/i.test(l.file_path), bpng = best && /\.png$/i.test(best.file_path);
+            if (!best || (png && !bpng) || (png === bpng && (+l.width || 0) > (+best.width || 0))) best = l;
+        }
+        return best ? img(best.file_path, 'w500') : '';
+    }
+    function ttlNext() {
+        var q = S.ttlQ || [], j = null, wait = [], L = window.Lampa, now = Date.now();
+        // карточку ряд ставит в документ чуть позже; не попала за 3 с (ряд убран, экран закрыт) — не запрашиваем
+        while (!j && q.length) {
+            var x = q.shift();
+            if (document.body && document.body.contains(x.node)) j = x;
+            else if (now - x.at < 3000) wait.push(x);
+        }
+        if (wait.length) S.ttlQ = q = wait.concat(q);
+        S.ttlRun = !!j || !!q.length;
+        if (!j) { if (q.length) setTimeout(ttlNext, 300); return; }
+        var m = S.ttlLogo || (S.ttlLogo = {}), n = 0, done = false, timer = 0, lang = ttlLang();
+        var fin = function (url) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            if (url !== null) {
+                for (var x in m) if (m.hasOwnProperty(x)) n++;
+                if (n > 200) m = S.ttlLogo = {};
+                m[j.k] = url;
+            }
+            try { j.put(url || ''); } catch (e) {}
+            setTimeout(ttlNext, 0);
+        };
+        timer = setTimeout(function () { fin(null); }, NET_MS + 3000);
+        try {
+            var net = new L.Reguest();
+            if (fn(net, 'timeout')) net.timeout(NET_MS);
+            net.silent(L.TMDB.api((isTv(j.c) ? 'tv/' : 'movie/') + j.c.id + '/images?include_image_language=' + lang + '&api_key=' + L.TMDB.key()),
+                function (r) { fin(ttlPick(r && r.logos, lang)); }, function () { fin(null); });
+        } catch (e) { fin(null); }
     }
     /* ---------- карточка фильма / сериала (событие Lampa 'full') ---------- */
 
@@ -8072,6 +8334,45 @@ var BSStream = (function () {
             // «Топ 10»: постер растёт от левого края — не на свою цифру
             '.bs-sh .bs-st-card .card__view,.bs-sh .bs-st-card:first-child .card__view{' + tr('transform-origin', '0 0') + '!important}',
             '.bs-st-card.focus .bs-st-num{-webkit-text-stroke-color:' + SCR + '}',
+            /* «Ещё» ядра и «Все» топа в заголовке ряда (владелец 2026-12-12): пультом — «вверх» с карточки (31-home-window.js);
+             * не мельче 28 px при 1920, в фокусе — белая «таблетка» и светлая рамка 4 px за тёмным зазором 2 px (стандарт §фокус) */
+            'body.bs-stream .items-line__head .items-line__more{font-size:1.25em;background:' + BTN + ';color:' + BTX + ';border-radius:' + PILL + ';-webkit-flex-shrink:0;flex-shrink:0}',
+            'body.bs-stream .items-line__head .items-line__more.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 2px ' + NIGHT + ',0 0 0 6px ' + SCR + '}',
+            // сразу за названием ряда, а не у правого края (был за безопасной зоной: x до 1885 из 1920)
+            'body.bs-stream .items-line__head .items-line__more{margin-left:.8em;margin-right:auto}',
+            '.bs-top-all__t{cursor:pointer}',
+            // «Ещё» первого ряда в фокусе — не под тенью меню сверху (тестер T7): тень только за строкой меню
+            'html body.bs-stream-top.bs-pill-on.bs-tn-on .bs-tn{height:4.9em}',
+            // «Все» не выше строки названия: ряд топа той же высоты, что и без кнопки (тестер: +17 px при 1920 сдвигали всё ниже)
+            '.bs-top-all{margin-top:-.4em;margin-bottom:-.4em}',
+            // палец: место нажатия «Все» не меньше 44 px в высоту (кнопка та же, поле нажатия — невидимое, вокруг неё)
+            'body.touch-device .bs-top-all,body.true--mobile .bs-top-all{position:relative;z-index:3}',
+            'body.touch-device .bs-top-all:before,body.true--mobile .bs-top-all:before{content:"";position:absolute;left:-10px;right:-10px;top:-14px;bottom:-14px}',
+            /* весь «Топ 10» (category_full со своим источником): номер с обводкой у левого нижнего угла постера */
+            '.bs-ta-card .card__view{position:relative}',
+            '.bs-ta-card .bs-ph__t{display:none}',
+            '.bs-ta-n{position:absolute;left:.06em;bottom:.02em;z-index:3;font-size:5em;font-weight:900;line-height:.8;letter-spacing:-.06em;color:' + NIGHT + ';-webkit-text-stroke:.05em ' + SCR + ';pointer-events:none}',
+            '.bs-ta-n--10{font-size:3.9em;letter-spacing:-.1em}',
+            /* название на постере топа (только телефоны и сенсорные экраны — 30-home.js topTitle): логотип TMDB или текст на тёмном низе */
+            '.bs-st-t{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:30px 4% 7px 11%;pointer-events:none;' + grad('180deg', 'top', 'rgba(0,0,0,0) 0%,rgba(0,0,0,.82) 62%') + '}',
+            '.bs-st-t__x{font-size:13px;font-weight:800;line-height:1.15;color:#fff;text-align:center;word-break:break-word;' + clamp(2) + '}',
+            '.bs-st-t__img{display:block;margin:0 auto;max-width:100%;max-height:10vw;-o-object-fit:contain;object-fit:contain}',
+            '.bs-st-t--logo .bs-st-t__x{display:none}',
+            '.bs-st-tv .bs-ph__t{display:none}',                         // название уже на постере — у заглушки без второго
+            /* телефон (≤600 px): ряд топа как у Netflix — ~2,5 карточки на ширину (следующая выглядывает), постер 2:3, большая цифра
+             * с белой обводкой заходит на левый нижний угол постера, «10» уже; название ряда ~18 px. ТВ (от 1280) не затронут. */
+            '@media screen and (max-width:600px){' +
+                '.bs-sh .bs-st-line .items-line__title{font-size:18px}' +
+                // цифра прижата правым краем к постеру и заходит на него на 10 % ширины постера (2,3vw из 23vw): у широких «4», «10»
+                // не больше, чем у узкой «1», — надпись на постере справа от неё (тестер: «10» закрывала начало логотипа)
+                '.bs-sh .bs-st-card{width:35vw;padding-left:12vw;margin-right:1.6vw}' +
+                '.bs-sh .bs-st-card--10{width:38vw;padding-left:15vw}' +
+                '.bs-sh .bs-st-num{font-size:24vw;left:auto;right:20.7vw;bottom:auto;top:14.9vw;z-index:2;white-space:nowrap;letter-spacing:-.07em;-webkit-text-stroke:3px #fff}' +
+                '.bs-sh .bs-st-num--10{font-size:21vw;top:17.6vw;letter-spacing:-.13em}' +
+                // «Через N дн.» (Skaz) — наверх справа: внизу его закрывала цифра и он лез на логотип
+                '.bs-sh .bs-st-card .card__badge--next-episode{top:.4em;right:.4em;left:auto;bottom:auto;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em)}' +
+                '.bs-sh .bs-st-card .card__vote{display:none}' +
+            '}',
             /* полоса просмотра, дата выхода */
             // прогресс — солнце на тёмной полосе по низу кадра (design2)
             '.bs-sp{position:absolute;left:0;right:0;bottom:0;height:.32em;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';background:' + NA('.75') + ';z-index:3;overflow:hidden}',

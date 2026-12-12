@@ -13,6 +13,7 @@
         }
         if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
         if (L.Api && L.Api.sources && !L.Api.sources[SVC_SRC]) L.Api.sources[SVC_SRC] = svcSource();
+        topAllSrc();                                       // весь «Топ 10» (31-home-window.js) — и для экрана из истории Lampa
     }
     /** Свой поиск; он уже на экране (полоса, «Ещё» → «Поиск», значок шапки) — второй такой экран не открываем. */
     function openSearch() {
@@ -752,6 +753,7 @@
                 $(r).addClass('bs-st-card' + (n === 10 ? ' bs-st-card--10' : ''));
                 var num = div('bs-st-num' + (n === 10 ? ' bs-st-num--10' : ''), null, String(n));
                 r.insertBefore(num, r.firstChild);
+                if (view && phoneLook()) topTitle(view, el);
             } else if (data.bs_mark === 'cont' && view && el.bs_progress > 0) {
                 var bar = div('bs-sp', view), fill = div('', bar);
                 fill.style.width = Math.round(el.bs_progress * 100) + '%';
