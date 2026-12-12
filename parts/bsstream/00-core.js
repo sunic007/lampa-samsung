@@ -214,6 +214,8 @@ var BSStream = (function () {
             S.fullFollow = function (e) { onFull(e); };
             Lampa.Listener.follow('activity', S.follow);
             Lampa.Listener.follow('full', S.fullFollow);
+            S.lineFollow = function (e) { onLine(e); };         // «Ещё» / «Все» в заголовке ряда (31-home-window.js)
+            Lampa.Listener.follow('line', S.lineFollow);
             S.favFollow = function (e) { if (e && e.target === 'favorite') bookMarks(); };   // значок закладки — только «Мой список»
             Lampa.Listener.follow('state:changed', S.favFollow);
             // «Смотреть» Sunic Apps (bsmenu.js) встала позже нашей кнопки сериала — убрать её из набора пульта
@@ -290,6 +292,7 @@ var BSStream = (function () {
         var L = window.Lampa;
         try { if (S.follow) L.Listener.remove('activity', S.follow); } catch (e) {}
         try { if (S.fullFollow) L.Listener.remove('full', S.fullFollow); } catch (e) {}
+        try { if (S.lineFollow) L.Listener.remove('line', S.lineFollow); } catch (e) {}
         try { if (S.favFollow) L.Listener.remove('state:changed', S.favFollow); } catch (e) {}
         try { if (S.watchFollow) L.Listener.remove('bs_watch', S.watchFollow); } catch (e) {}
         try { if (S.appFollow) L.Listener.remove('app', S.appFollow); } catch (e) {}
@@ -305,7 +308,7 @@ var BSStream = (function () {
         S.keyRep = S.okReal = false;
         try { tabGhostDrop(true); } catch (e) {}                 // снимок прежней главной (смена вкладки) — убрать сразу
         bodyClass('bs-keyrep', false);
-        S.follow = S.fullFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
+        S.follow = S.fullFollow = S.lineFollow = S.watchFollow = S.appFollow = S.toggleFollow = S.storeFollow = S.imgFollow = S.menuFollow = S.headFollow = S.setFollow = null;
         S.apps = false;
         clearTimeout(S.railT);
         clearTimeout(S.stuckT);
@@ -314,7 +317,7 @@ var BSStream = (function () {
         S.on = false;
         removeRows();
         unHomeMain();
-        try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; if (src && src[SVC_SRC] && src[SVC_SRC].bsStream) delete src[SVC_SRC]; } catch (e) {}
+        try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; if (src && src[SVC_SRC] && src[SVC_SRC].bsStream) delete src[SVC_SRC]; if (src && src[TOP_ALL] && src[TOP_ALL].bsStream) delete src[TOP_ALL]; } catch (e) {}
         svcPickClose();
         try { svcPreDrop(true); if (S.svcStoreT) svcStoreSave(); } catch (e) {}   // загруженное заранее — отпустить; память рядов — дописать
         S.svcCache = S.svcStore = S.svcFly = S.svcFresh = null;

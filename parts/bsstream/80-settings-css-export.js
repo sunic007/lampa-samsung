@@ -491,6 +491,34 @@
             // «Топ 10»: постер растёт от левого края — не на свою цифру
             '.bs-sh .bs-st-card .card__view,.bs-sh .bs-st-card:first-child .card__view{' + tr('transform-origin', '0 0') + '!important}',
             '.bs-st-card.focus .bs-st-num{-webkit-text-stroke-color:' + SCR + '}',
+            /* «Ещё» ядра и «Все» топа в заголовке ряда (владелец 2026-12-12): пультом — «вверх» с карточки (31-home-window.js);
+             * не мельче 28 px при 1920, в фокусе — белая «таблетка» и светлая рамка 4 px за тёмным зазором 3 px (стандарт §фокус) */
+            'body.bs-stream .items-line__head .items-line__more{font-size:1.25em;background:' + BTN + ';color:' + BTX + ';border-radius:' + PILL + ';-webkit-flex-shrink:0;flex-shrink:0}',
+            'body.bs-stream .items-line__head .items-line__more.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 3px ' + NIGHT + ',0 0 0 7px ' + SCR + '}',
+            // сразу за названием ряда, а не у правого края (был за безопасной зоной: x до 1885 из 1920)
+            'body.bs-stream .items-line__head .items-line__more{margin-left:.8em;margin-right:auto}',
+            '.bs-top-all__t{cursor:pointer}',
+            /* весь «Топ 10» (category_full со своим источником): номер с обводкой у левого нижнего угла постера */
+            '.bs-ta-card .card__view{position:relative}',
+            '.bs-ta-card .bs-ph__t{display:none}',
+            '.bs-ta-n{position:absolute;left:.06em;bottom:.02em;z-index:3;font-size:5em;font-weight:900;line-height:.8;letter-spacing:-.06em;color:' + NIGHT + ';-webkit-text-stroke:.05em ' + SCR + ';pointer-events:none}',
+            '.bs-ta-n--10{font-size:3.9em;letter-spacing:-.1em}',
+            /* название на постере топа (только телефоны и сенсорные экраны — 30-home.js topTitle): логотип TMDB или текст на тёмном низе */
+            '.bs-st-t{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:30px 5px 7px 24%;pointer-events:none;' + grad('180deg', 'top', 'rgba(0,0,0,0) 0%,rgba(0,0,0,.82) 62%') + '}',
+            '.bs-st-t__x{font-size:13px;font-weight:800;line-height:1.15;color:#fff;text-align:center;word-break:break-word;' + clamp(2) + '}',
+            '.bs-st-t__img{display:block;margin:0 auto;max-width:92%;max-height:34px;-o-object-fit:contain;object-fit:contain}',
+            '.bs-st-t--logo .bs-st-t__x{display:none}',
+            '.bs-st-tv .bs-ph__t{display:none}',                         // название уже на постере — у заглушки без второго
+            /* телефон (≤600 px): ряд топа как у Netflix — ~2,5 карточки на ширину (следующая выглядывает), постер 2:3, большая цифра
+             * с белой обводкой заходит на левый нижний угол постера, «10» уже; название ряда ~18 px. ТВ (от 1280) не затронут. */
+            '@media screen and (max-width:600px){' +
+                '.bs-sh .bs-st-line .items-line__title{font-size:18px}' +
+                '.bs-sh .bs-st-card{width:34vw;padding-left:9vw;margin-right:2vw}' +
+                '.bs-sh .bs-st-card--10{width:38vw;padding-left:13vw}' +
+                '.bs-sh .bs-st-num{font-size:28vw;left:0;bottom:auto;top:15.6vw;z-index:2;letter-spacing:-.07em;-webkit-text-stroke:3px #fff}' +
+                '.bs-sh .bs-st-num--10{font-size:21vw;top:21.4vw;letter-spacing:-.13em}' +
+                '.bs-sh .bs-st-card .card__vote{display:none}' +
+            '}',
             /* полоса просмотра, дата выхода */
             // прогресс — солнце на тёмной полосе по низу кадра (design2)
             '.bs-sp{position:absolute;left:0;right:0;bottom:0;height:.32em;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';background:' + NA('.75') + ';z-index:3;overflow:hidden}',

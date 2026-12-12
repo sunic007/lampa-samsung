@@ -327,6 +327,7 @@
                     try { decorate(comp, o); S.home = true; } catch (x) { fallback('главная: ' + (x && x.message)); return; }
                 }
             }
+            if (c === 'category_full' && o.source === TOP_ALL) step('топ: все', function () { topAllUse(o.activity && o.activity.component); });
             if (c === 'category' || c === 'actor') step('категория', function () { category(o.activity && o.activity.component); });
             if (c === 'favorite' && o.type === 'book' && o.bs_stream) step('мой список', function () { listEmpty(o.activity && o.activity.component); });
             if (c === 'main' && o.source === MINE) step('моё', function () { mineEmptyUse(o.activity && o.activity.component); });
