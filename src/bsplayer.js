@@ -730,6 +730,19 @@ var BSPlayer = (function () {
         return iptv ? { main: 'Канал сейчас не показывает', hint: 'Источник канала не отвечает. ▲ ▼ — другой канал' }
             : { main: 'Видео не загрузилось', hint: 'Источник не отдал видео. Назад — выбрать другой источник' };
     }
+    /* YouTube (караоке, «Новый год», трейлеры): мост Lampa (youtube.html на сервере byskaz) делает плеер вдвое больше
+     * своей рамки и уменьшает (прячет надписи YouTube). YouTube видел «экран» 3840 и брал 4K: первый кусок 16 МБ,
+     * песня начиналась через 8–13 с («Офис тв», 2026-12-12). Рамку делаем вдвое меньше и растягиваем обратно —
+     * на экране то же, YouTube видит 1920 и берёт до 1080p: кусок 2,6 МБ, звук через ~7 с. Только transform, без перерисовки. */
+    function ytCss() {
+        return '.player-video__youtube-bridge-frame{width:50%!important;height:50%!important;transform:scale(2);transform-origin:0 0}';
+    }
+    function ytHalf() {
+        var css = document.createElement('style');
+        css.id = 'bs-yt-half';
+        css.textContent = ytCss();
+        document.head.appendChild(css);
+    }
     function friendlyError() {
         var css = document.createElement('style');
         css.textContent = '.player-video__noise-canvas{display:none!important}.player-video__noise{background:#0d0e10}' +
@@ -751,6 +764,7 @@ var BSPlayer = (function () {
         try { window.localStorage.removeItem('bs_promo'); } catch (e) {}
         try { iptvArrows(); } catch (e) {}
         try { friendlyError(); } catch (e) {}
+        try { ytHalf(); } catch (e) {}
         try {
             Lampa.Player.listener.follow('start', function () { try { hookHls(); } catch (e) {} });
             Lampa.Player.listener.follow('start', begin);
@@ -768,5 +782,5 @@ var BSPlayer = (function () {
 
     function hasEndMark() { return !!(s && s.endMark); }
 
-    return { start: start, hasEndMark: hasEndMark, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo };
+    return { start: start, hasEndMark: hasEndMark, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss };
 })();

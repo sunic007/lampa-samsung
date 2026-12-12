@@ -96,6 +96,11 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
     t('шестерёнка: меню настроек плеера узнаём, чужие списки — нет',P.M._isGearMenu(gear) === true && P.M._isGearMenu({ items: [{ title: 'x' }] }) === false);
     const gi = P.M._gearItems().map(i => i.bs || '#').join();
     t('шестерёнка: «Сон», «День», «Ночь» и выбор кнопок панели', gi === '#,sleep,day,night,btns');
+    {   // YouTube: мост byskaz делает плеер 2× экрана → YouTube брал 4K, первый кусок 16 МБ, песня ждала 8–13 с
+        const c = String(P.M._ytCss && P.M._ytCss());
+        t('YouTube: рамка моста вдвое меньше и растянута обратно — плеер видит экран 1920, качество до 1080p',
+            /\.player-video__youtube-bridge-frame\{[^}]*width:50%!important[^}]*height:50%!important[^}]*transform:scale\(2\)/.test(c) && /transform-origin:0 0/.test(c));
+    }
     t('кнопки плеера: кнопки Lampa тоже (качество, картинка в картинке)', /player-panel__quality/.test(P.M._panelCss(['quality'])) && /player-panel__pip/.test(P.M._panelCss(['pip'])) && !/settings/.test(P.M._panelCss(['quality', 'pip', 'tracks', 'subs', 'flow', 'volume', 'fullscreen', 'sleep', 'day', 'night'])));
 }
 {   /* bsplayer: дорожку, которую hls.js не разбирает (AC3 под видом AAC), — назад на прежнюю */
