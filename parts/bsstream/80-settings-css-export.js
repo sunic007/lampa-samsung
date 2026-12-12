@@ -513,13 +513,14 @@
             /* название на постере топа (только телефоны и сенсорные экраны — 30-home.js topTitle): логотип TMDB или текст на тёмном низе */
             '.bs-st-t{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:30px 4% 7px 11%;pointer-events:none;' + grad('180deg', 'top', 'rgba(0,0,0,0) 0%,rgba(0,0,0,.82) 62%') + '}',
             '.bs-st-t__x{font-size:13px;font-weight:800;line-height:1.15;color:#fff;text-align:center;word-break:break-word;' + clamp(2) + '}',
-            '.bs-st-t__img{display:block;margin:0 auto;max-width:100%;max-height:10vw;-o-object-fit:contain;object-fit:contain}',
+            '.bs-st-t__img{display:block;margin:0 auto;max-width:100%;max-height:34px;-o-object-fit:contain;object-fit:contain}',
             '.bs-st-t--logo .bs-st-t__x{display:none}',
             '.bs-st-tv .bs-ph__t{display:none}',                         // название уже на постере — у заглушки без второго
             /* телефон (≤600 px): ряд топа как у Netflix — ~2,5 карточки на ширину (следующая выглядывает), постер 2:3, большая цифра
              * с белой обводкой заходит на левый нижний угол постера, «10» уже; название ряда ~18 px. ТВ (от 1280) не затронут. */
             '@media screen and (max-width:600px){' +
                 '.bs-sh .bs-st-line .items-line__title{font-size:18px}' +
+                '.bs-st-t__img{max-height:10vw}' +                        // логотип выше только на телефоне (планшет — 34 px, ревью)
                 // цифра прижата правым краем к постеру и заходит на него на 10 % ширины постера (2,3vw из 23vw): у широких «4», «10»
                 // не больше, чем у узкой «1», — надпись на постере справа от неё (тестер: «10» закрывала начало логотипа)
                 '.bs-sh .bs-st-card{width:35vw;padding-left:12vw;margin-right:1.6vw}' +

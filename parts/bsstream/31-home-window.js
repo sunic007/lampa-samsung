@@ -306,7 +306,10 @@
     function onLine(e) {
         if (!S.on || !e || !e.line) return;
         if (e.type === 'create' && e.data && e.data.bs_mark === 'top') step('топ: все', function () { topAllPill(e.line, e.data); });
-        else if (e.type === 'visible') step('ряд: ещё', function () { var m = headPill(e.line); if (m) pillMark(e.line, m); });
+        else if (e.type === 'visible') step('ряд: ещё', function () {     // без offsetWidth: событие идёт внутри нажатия при прокрутке (ревью)
+            var m = e.line.html && e.line.html.querySelector ? e.line.html.querySelector('.items-line__head .items-line__more') : null;
+            if (m) pillMark(e.line, m);
+        });
         else if (e.type === 'toggle') step('ряд: ещё', function () { pillNav(e.line); });
     }
     /** ОК (пульт, мышь, палец) на кнопке заголовка: запомнить ряд и экран — «Назад» на этот экран вернёт фокус на кнопку. */
@@ -327,8 +330,8 @@
     }
     /** Из onActivity 'start': первый старт после ОК — открытый экран; старт любого третьего экрана (меню, вкладка) — забыть. */
     function pillStart(o) {
-        var b = S.pillBack;
-        pillShade(false);
+        var b = S.pillBack, f = navFocused();
+        pillShade(!!f && hasCls(f, 'items-line__more'));          // ядро включает ряд (и фокус на кнопке после «Назад») до события 'start' — тень не гасим
         if (!b) return;
         if (!b.to && o !== b.from) b.to = o;
         else if (o !== b.from && o !== b.to) S.pillBack = null;
