@@ -406,6 +406,7 @@
             card: { title: it.title, bs_play: function () { nyPlay(it, list); } }, tv: false, rank: null, meta: meta, label: '' };
     }
     function nyPlay(it, list) {
+        try { karWarmOff(); } catch (e) {}                          // прогрев «Караоке» ещё идёт — второй плеер YouTube не нужен
         try {
             var P = Lampa.Player;
             P.play({ title: it.title, url: it.url, youtube: it.youtube });
@@ -497,11 +498,73 @@
         // «Караоке» (владелец 2026-12-11) — вкладкой сразу после «Нового года»; с 2.4.48 отмечается в «Мои сервисы», как всё
         { id: 'sec_karaoke', name: 'Караоке', ico: 'mic', color: '#FF5A5F', tile: '#8C1D2B', own: true, has: function () { return true; }, go: karOpen }
     ];
-    function secById(id) { for (var i = 0; i < SECS.length; i++) if (SECS[i].id === id) return SECS[i]; return null; }
+    /* Разделы плагинов (владелец 2026-12-13: «в самой лампе что-то добавляешь — в мои сервисы раздела Lampa не добавляется»):
+     * любой пункт меню Lampa, который поставил плагин (Настройки Lampa → Расширения), — тоже раздел. Не берём пункты ядра,
+     * наши (bs_…) и те, у которых уже есть свой раздел, сервис или подборка с тем же названием. id: по data-action
+     * (sec_a_<действие>), у пункта без него — по подписи (sec_t_<хеш>); пункта сейчас нет — раздел не показываем, из моих
+     * не удаляем (плагин может загрузиться позже). Цвет — из палитры по id, значок — копия значка пункта меню. */
+    var SEC_CORE = ['main', 'feed', 'movie', 'cartoon', 'tv', 'myperson', 'catalog', 'filter', 'relise', 'anime', 'favorite', 'history',
+        'subscribes', 'timetable', 'mytorrents', 'settings', 'about', 'console', 'edit'];
+    var SEC_PAL = ['#4FA3FF', '#FFB547', '#FF6FB1', '#5BE08A', '#9AA8FF', '#C7A2FF', '#4FD6D0', '#FF8A5B'];
+    var SEC_DYN = {};
+    function secTrim(s) { return String(s || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, ''); }
+    function secHash(s) { var h = 5381, i; for (i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
+    // подпись — только из .menu__text (не весь пункт: в значке бывает свой текст); без неё пункт без data-action не берём
+    function secText(el) { var t = el && el.querySelector ? el.querySelector('.menu__text') : null; return secTrim(t ? t.textContent : ''); }
+    function secDynId(el) {
+        var a = el.getAttribute ? el.getAttribute('data-action') : '', tx = secText(el);
+        if (a) return /^[\w-]{1,40}$/.test(a) ? 'sec_a_' + a : 'sec_t_' + secHash('a:' + a);
+        return tx ? 'sec_t_' + secHash(tx) : '';
+    }
+    function secDyn(id) {
+        var c = SEC_DYN[id], m, n;
+        if (c) return c;
+        if (!/^sec_[at]_[\w-]+$/.test(id)) return null;
+        m = 0; for (n = 0; n < id.length; n++) m = (m + id.charCodeAt(n)) % SEC_PAL.length;
+        return (SEC_DYN[id] = { id: id, name: '', dyn: true, color: SEC_PAL[m] });
+    }
+    var SEC_DYN_MAX = 15;                                            // вместе с нашими — не больше трёх рядов окна (окно без прокрутки)
+    function secNames() {
+        var names = {};
+        SECS.concat(ALL_SVC).forEach(function (x) { names[String(x.name || '').toLowerCase()] = 1; if (x.text) names[x.text.toLowerCase()] = 1; if (x.tab) names[String(x.tab).toLowerCase()] = 1; });
+        return names;
+    }
+    /** Пункт меню — свой раздел плагина: виден в меню (скрытые человеком в редакторе меню и наш скрытый «IPTV» — нет), не ядро,
+     *  не наш, нет раздела, сервиса или подборки с таким названием. Один и тот же отбор — для окна и для вкладок (ревью 2.4.59). */
+    function secDynOk(el, names) {
+        var a = el.getAttribute ? el.getAttribute('data-action') || '' : '', tx = secText(el).toLowerCase();
+        if (!tx || hasCls(el, 'hidden') || hasCls(el, 'hide') || SEC_CORE.indexOf(a) >= 0 || /^bs_/.test(a) || names[tx]) return false;
+        for (var i = 0; i < SECS.length; i++) if (SECS[i].act && SECS[i].act.indexOf(a) >= 0) return false;
+        return true;
+    }
+    /** Пункты меню — разделы плагинов: [{c, el}] (узел меню не храним: меню могут перестроить). */
+    function secDynScan() {
+        var out = [], seen = {}, names = secNames(), all, i, id, c;
+        try { all = $('.menu .menu__item'); } catch (e) { all = []; }
+        for (i = 0; i < all.length; i++) {
+            if (!secDynOk(all[i], names)) continue;
+            id = secDynId(all[i]);
+            if (!id || seen[id]) continue;
+            seen[id] = 1;
+            c = secDyn(id);
+            c.name = secText(all[i]);
+            out.push({ c: c, el: all[i] });
+        }
+        return out;
+    }
+    /** Пункт меню раздела плагина сейчас (или null); заодно обновляет его название. */
+    function secDynItem(c) {
+        var l = secDynScan(), i;
+        for (i = 0; i < l.length; i++) if (l[i].c === c) return l[i].el;
+        return null;
+    }
+    function secDynList() { return secDynScan().map(function (x) { return x.c; }); }
+    function secById(id) { for (var i = 0; i < SECS.length; i++) if (SECS[i].id === id) return SECS[i]; return typeof id === 'string' ? secDyn(id) : null; }
     function svcIsSection(id) { return !!secById(id); }
     /** Пункт меню Lampa раздела: по data-action, у пунктов плагинов без него — по подписи. */
     function secItem(c) {
         var i, el, all;
+        if (c && c.dyn) return secDynItem(c);
         try {
             for (i = 0; c.act && i < c.act.length; i++) {
                 el = $('.menu .menu__item[data-action="' + c.act[i] + '"]');
@@ -523,11 +586,11 @@
         if (c.has) { try { return !!c.has(); } catch (e) { return false; } }
         return !!secItem(c) || secComp(c);
     }
-    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (secAvail(SECS[i])) out.push(SECS[i]); return out; }
+    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (secAvail(SECS[i])) out.push(SECS[i]); return out.concat(secDynList()).slice(0, SEC_DYN_MAX + 1); }
     /** ОК на вкладке раздела: свой модуль, пункт меню Lampa (как ОК на нём — его ловят и ядро, и плагин) или экран компонента. */
     function secOpen(id) {
         var c = secById(id), it;
-        if (!c || !secAvail(c)) { try { Lampa.Noty.show('Раздела «' + (c ? c.name : id) + '» на этом ТВ нет'); } catch (e) {} return; }
+        if (!c || !secAvail(c)) { try { Lampa.Noty.show(c && c.name ? 'Раздела «' + karEsc(c.name) + '» на этом ТВ нет' : 'Этого раздела на ТВ сейчас нет'); } catch (e) {} return; }
         try {
             if (c.go) return c.go();
             it = secItem(c);
@@ -1547,6 +1610,13 @@
         };
         var ok = function (t) { var o = div('bs-svp__ok', t); o.innerHTML = SEC_ICO.check; };
         var ico = function (t, name, color) { var i = div('bs-svp__ic', t); i.innerHTML = SEC_ICO[name] || ''; i.style.color = color; };
+        // значок раздела плагина — копия значка его пункта меню (узлы, не разметка строкой); нет значка — пусто
+        var dynIco = function (t, c) {
+            var i = div('bs-svp__ic', t), src = null, k;
+            i.style.color = c.color;
+            try { src = secDynItem(c); src = src && src.querySelector ? src.querySelector('.menu__ico') : null; } catch (e) { src = null; }
+            for (k = 0; src && src.childNodes && k < src.childNodes.length; k++) i.appendChild(src.childNodes[k].cloneNode(true));
+        };
         head('Сервисы', String(SERVICES.length));
         SERVICES.forEach(function (s) {
             var t = put(s.id, 'bs-svp__t--svc');
@@ -1566,12 +1636,13 @@
             div('bs-svp__n', t, c.tab || c.name);
             ok(t);
         });
+        if (secs.length > 7) win.className += ' bs-svp--many';
         if (secs.length) {
             head('Разделы Lampa');
             secs.forEach(function (c) {
                 var t = put(c.id, 'bs-svp__t--sec');
                 t.bsBg = svcGrad(svcShade(c.color, -0.45), svcShade(c.color, -0.68), svcShade(c.color, -0.8));
-                ico(t, c.ico, c.color);
+                if (c.dyn) dynIco(t, c); else ico(t, c.ico, c.color);
                 div('bs-svp__n', t, c.name);
                 ok(t);
             });
@@ -1583,6 +1654,8 @@
         mark();
         var close = function (save) {
             if (!S.pick) return;
+            // раздел плагина, которого в окне нет (плагин удалили), при «Готово» убираем: иначе его не снять никогда (ревью 2.4.59)
+            if (save) sel = sel.filter(function (x) { var c = secById(x); return !(c && c.dyn) || !!tiles[x]; });
             if (save && !svcSave(sel)) { try { Lampa.Noty.show('Оставьте хотя бы один сервис или подборку'); } catch (e) {} return; }
             S.pick = null;
             svcPickShow(false);
@@ -1592,6 +1665,11 @@
         };
         $(done).on('hover:enter', function () { close(true); });
         document.body.appendChild(win);
+        // очень много разделов (плагины) — окно всё равно целиком на экране: уменьшаем общий размер (одно измерение при открытии)
+        try {
+            var bb = box.getBoundingClientRect ? box.getBoundingClientRect() : null, k = bb && vh > 0 && bb.bottom > vh - em ? (vh - em) / bb.bottom : 1;
+            if (em > 0 && k < 1) win.style.fontSize = Math.round(em * Math.max(0.7, k) * 100) / 100 + 'px';
+        } catch (e) {}
         svcPickShow(true);
         S.pick = { win: win, close: close };
         C.add(PICK, {

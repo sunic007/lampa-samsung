@@ -109,6 +109,40 @@
         Lampa.Activity.push({ url: '', title: 'Караоке', component: C_KAR, page: 1 });
     }
 
+    /* Прогрев плеера YouTube (владелец 2026-12-13: «запуск песен очень долгий» → «сделай как правильно, чтобы не ломать логику»).
+     * Первая песня после запуска ждала ~9–10 с, следующие ~6–7: TV один раз загружает и разбирает скрипты YouTube (iframe_api,
+     * embed, base.js). Открыли «Караоке» — через KAR_WARM_AT мс тот же мост Lampa (youtube.html), что и у плеера ядра, только
+     * невидимый, без автозапуска и без звука: скрипты YouTube уже готовы, когда человек выберет песню («Офис тв», 6 запусков: 8,7 → 8,1 с в среднем, от 0,2 до 2 с).
+     * Видео не качается (autoplay=0). Один раз за запуск; через KAR_WARM_MS или при «Петь» рамка убирается — память ТВ
+     * не держим и два плеера YouTube разом не бывают. Плеер и логика ядра не меняются: мост чужой, сообщения от него с
+     * bridgeId bs_warm ядро не слушает. */
+    var KAR_WARM_AT = 1500, KAR_WARM_MS = 20000;
+    function karWarm(id) {
+        var K = kar(), base = '', f;
+        if (K.warmed || K.playing || !KAR_ID.test(id || '') || lite()) return;   // слабый ТВ — без второго документа YouTube
+        try { if (Lampa.Player && fn(Lampa.Player, 'opened') && Lampa.Player.opened()) return; } catch (e) {}
+        try { base = String(Lampa.Manifest.github_lampa || ''); } catch (e) { base = ''; }
+        if (!/^https?:\/\/[^\s"'<>]+\/$/.test(base)) return;
+        K.warmed = true;
+        try {
+            f = document.createElement('iframe');
+            f.className = 'bs-kar-warm';
+            f.setAttribute('tabindex', '-1');
+            f.setAttribute('aria-hidden', 'true');
+            f.style.cssText = 'position:absolute;left:-10px;top:-10px;width:2px;height:2px;border:0;opacity:0;pointer-events:none';
+            f.src = base + 'youtube.html?bridgeId=bs_warm&videoId=' + id + '&autoplay=0&controls=0&mute=1&start=0';
+            document.body.appendChild(f);
+            K.warmF = f;
+            K.warmT = setTimeout(karWarmOff, KAR_WARM_MS);
+        } catch (e) { log('караоке: прогрев', e && e.message); }
+    }
+    function karWarmOff() {
+        var K = kar(), f = K.warmF;
+        K.warmed = true;                                             // песню уже включили — прогрев больше не нужен (и не позже)
+        clearTimeout(K.warmT); K.warmT = 0; K.warmF = null;
+        try { if (f) { f.src = 'about:blank'; if (f.parentNode) f.parentNode.removeChild(f); } } catch (e) {}
+    }
+
     /* --- играть: плейлист Lampa из песен по id; песня началась — из очереди её убираем, в «Пели недавно» кладём --- */
     function karItem(d, id) { var x = d.s[d.by[id]]; return x ? { title: x.s + (x.a ? ' — ' + x.a : ''), url: nyYt(id), youtube: true, bs_kar: id } : null; }
     function karPlay(d, ids) {
@@ -116,6 +150,7 @@
         if (!d) return;
         for (i = 0; i < ids.length; i++) { it = karItem(d, ids[i]); if (it) list.push(it); }
         if (!list.length) return;
+        karWarmOff();
         karHook();
         K.playing = list;
         karGuestResume();
@@ -513,6 +548,7 @@
         /* Выбор языка (владелец 2026-12-11: «хочу узбекские песни искать или русские»): «Все · Русские · Зарубежные · Узбекские ·
          * Детские» — строкой над буквами в «Исполнителях А–Я» и над найденным в поиске. */
         var flt = K.flt || 'all', fltAt = 0, fltBox = null, fltEls = [], fltT = 0;
+        var warmT = 0;
         this.create = function () { try { build(); } catch (e) { log('караоке:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function build() {
@@ -563,6 +599,12 @@
                 if (!d) { headT.textContent = 'Песни не загрузились'; headH.textContent = '· проверьте интернет и откройте «Караоке» ещё раз'; return; }
                 setCat(cat);
                 self.paintQueue();
+                // прогрев плеера — песней из очереди, иначе первой песней на экране; когда экран уже показан
+                if (!K.warmed) warmT = setTimeout(function () {
+                    var q = karIds(KAR_Q), x = q.length ? q[0] : '';
+                    if (!x && list.length && typeof list[0] === 'number' && d.s[list[0]]) x = d.s[list[0]].id;
+                    if (!dead && !K.playing) karWarm(x);
+                }, KAR_WARM_AT);
             });
             self.paintQueue();
         }
@@ -941,7 +983,7 @@
         };
         this.pause = function () { karUnder(false); };
         this.stop = function () {};
-        this.destroy = function () { dead = true; clearTimeout(catT); clearTimeout(fltT); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
+        this.destroy = function () { dead = true; clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
         // для проверок (tests/run.cjs, браузер)
         this.bs = { move: move, enter: enter, long: long, back: back, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist }; } };
     }

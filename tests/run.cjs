@@ -6718,6 +6718,9 @@ async function serviceTests() {
     El.prototype.removeChild = function (c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c; };
     El.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
     El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
+    Object.defineProperty(El.prototype, 'childNodes', { get() { return this.children; } });
+    El.prototype.cloneNode = function (deep) { const c = new El(this.tagName); c.className = this.className; c.attrs = Object.assign({}, this.attrs); c._t = this._t; c._html = this._html;
+        if (deep) this.children.forEach(x => { if (x instanceof El) c.appendChild(x.cloneNode(true)); }); return c; };
     El.prototype.all = function () { const out = []; const walk = e => e.children.forEach(c => { if (c instanceof El) { out.push(c); walk(c); } }); walk(this); return out; };
     El.prototype.contains = function (x) { for (let p = x; p; p = p.parentNode) if (p === this) return true; return false; };
     const cls = e => (e.className || '').split(/\s+/).filter(Boolean);
@@ -7263,9 +7266,38 @@ async function serviceTests() {
         t('мои сервисы A: «Музыка» — список IPTV music сразу в «Телеканалах»; «Спорт» — ОК на пункте плагина', p.opened.slice(2).join() === 'our:music,sport');
         const q = mkSvp({}, { hasOur: () => false }); delete q.ctx.BSTv.openOur;
         t('мои сервисы A: нет bstv.js с openOur — «Музыки» нет; разделов Lampa нет — нет и заголовка «Разделы Lampa» («Караоке» — в «Подборках»)',
-            q.M._svc.secList().map(c => c.id).join() === 'sec_tv,sec_sport,sec_relise,sec_karaoke' && (delete q.ctx.BSTv, q.list.children.forEach(li => li.setAttribute('data-action', 'x')),
+            q.M._svc.secList().map(c => c.id).join() === 'sec_tv,sec_sport,sec_relise,sec_karaoke' && (delete q.ctx.BSTv, q.list.children.forEach(li => li.setAttribute('data-action', 'main')),
                 q.list.children.forEach(li => { const tx = li.querySelector('.menu__text'); if (tx) tx.textContent = 'x'; }), q.M._svc.secList().map(c => c.id).join() === 'sec_karaoke') &&
             (q.M._svc.pick(), q.body.querySelectorAll('.bs-svp__sec').map(e => e.textContent).join('|') === 'Сервисы14|Подборки'));
+        {   // владелец 2026-12-13: «если в самой лампе что-то добавляешь (через настройки Lampa) — в мои сервисы раздела Lampa не
+            // добавляется»: плагин из «Расширений» ставит свой пункт меню — он должен появиться в «Разделах Lampa» сам
+            const z = mkSvp({ bs_svc_mine: '["netflix"]' });
+            const add = (act, text, ico) => { const li = z.ctx.document.createElement('li'); li.className = 'menu__item selector'; if (act) li.setAttribute('data-action', act);
+                if (ico) { const ic = z.ctx.document.createElement('div'); ic.className = 'menu__ico'; const sv = z.ctx.document.createElement('svg'); sv.setAttribute('data-x', '1'); ic.appendChild(sv); li.appendChild(ic); }
+                const tx = z.ctx.document.createElement('div'); tx.className = 'menu__text'; tx.textContent = text; li.appendChild(tx); z.list.appendChild(li); li.h = li.h || {}; return li; };
+            add('movie', 'Фильмы'); add('bs_turk', 'Турецкие сериалы'); add('settings', 'Настройки'); add('okko', 'Okko'); add('', 'Телеканалы');
+            const pl = add('my_plug', 'Мой плагин', '<svg data-x="1"></svg>'), pt = add('', 'Плагин без действия');
+            add('iptv', 'IPTV').className += ' hidden'; add('hid_plug', 'Скрытый в меню').className += ' hide';   // ревью 2.4.59 №1: скрытые пункты — не разделы
+            const opened = [];
+            pl.h['hover:enter'] = [() => opened.push('plug')]; pt.h['hover:enter'] = [() => opened.push('plugt')];
+            const Z = z.M._svc, ids2 = Z.secList().map(c => c.id), dyn = Z.secList().filter(c => c.dyn);
+            t('разделы Lampa: пункт меню плагина (из настроек Lampa) — в «Разделах Lampa»; пункты ядра, наши, «Okko» (есть сервис) и «Телеканалы» (есть свой раздел) — нет',
+                dyn.map(c => c.name).join('|') === 'Мой плагин|Плагин без действия' && ids2.indexOf('sec_a_my_plug') >= 0);
+            Z.pick();
+            const w = z.body.querySelector('.bs-svp'), tl = w && w.querySelector('[data-svc="sec_a_my_plug"]');
+            t('разделы Lampa: плитка плагина — с его значком из меню и названием', !!tl && (tl.querySelector('.bs-svp__ic').children[0] || { getAttribute() {} }).getAttribute('data-x') === '1' && tl.querySelector('.bs-svp__n').textContent === 'Мой плагин');
+            z.$(tl).trigger('hover:enter'); z.$(w.querySelector('[data-svc="' + dyn[1].id + '"]')).trigger('hover:enter'); z.$(w.querySelector('.bs-svp__done')).trigger('hover:enter');
+            const saved = JSON.parse(z.store.bs_svc_mine);
+            t('разделы Lampa: отметили плагины — сохранены', saved.join() === 'netflix,ny,sec_karaoke,sec_a_my_plug,' + dyn[1].id);
+            Z.secOpen('sec_a_my_plug'); Z.secOpen(dyn[1].id);
+            t('разделы Lampa: ОК на вкладке плагина — ОК на его пункте меню', opened.join() === 'plug,plugt');
+            pl.parentNode.removeChild(pl);
+            t('разделы Lampa: плагин выключили — раздела нет, но из моих не удалён (плагин может загрузиться позже)',
+                Z.secList().map(c => c.id).indexOf('sec_a_my_plug') < 0 && Z.mine().indexOf('sec_a_my_plug') >= 0);
+            Z.pick(); z.$(z.body.querySelector('.bs-svp .bs-svp__done')).trigger('hover:enter');
+            t('ревью 2.4.59 №4: открыли окно, плагина нет — при «Готово» его раздел убран из моих (иначе не снять никогда)',
+                JSON.parse(z.store.bs_svc_mine).indexOf('sec_a_my_plug') < 0 && JSON.parse(z.store.bs_svc_mine).indexOf(dyn[1].id) >= 0);
+        }
     }
     a2 = mkStream({ net, store: { bs_home_style: 'stream' } }); a2.tick(); a2.Y.start(); a2.Y.apply('kinozal');
     t('стрим → «Кинозал»: стрим выключен, Кинозал включён', !a2.M.on() && a2.Y._state.on && has(a2.body, 'bs-style-kinozal') && !has(a2.body, 'bs-stream'));
@@ -7878,6 +7910,33 @@ async function serviceTests() {
                             t('караоке (ревью 2.4.47): следующая песня плейлиста (destroy → start) — «сейчас поёт», ушла из очереди, в «Пели недавно»; чужое видео — караоке кончилось',
                                 now2 === 'bbbbbbbbbbb' && q2 === 'ccccccccccc' && r2 === 'bbbbbbbbbbb,aaaaaaaaaaa' && KS.playing === null && KS.now === '');
                             z.ctx.Lampa.Player = P0; KS.hooked = false; KS.prev = null;
+                        }
+                        {   // владелец 2026-12-13: «запуск песен очень долгий» — прогрев плеера: тот же мост Lampa, невидимо, без звука и автозапуска
+                            const KS = V.kar.st(), P0 = z.ctx.Lampa.Player, M0 = z.ctx.Lampa.Manifest;
+                            const D = V.kar.prep({ s: [['aaaaaaaaaaa', 'Раз', 'А', 100]], c: {} });
+                            z.ctx.Lampa.Manifest = { github_lampa: 'http://lampa.byskaz.ru/lampa-main/' };
+                            z.ctx.Lampa.Player = { play() {}, playlist() {}, listener: { follow() {} } };
+                            KS.warmed = false; KS.hooked = false;
+                            const frames = () => z.body.querySelectorAll('.bs-kar-warm');
+                            V.kar.warm('<bad>');
+                            const bad = frames().length;
+                            V.kar.warm('aaaaaaaaaaa');
+                            const f = frames()[0], src = f ? f.src : '';
+                            V.kar.warm('bbbbbbbbbbb');
+                            const once = frames().length;
+                            V.kar.play(D, ['aaaaaaaaaaa']);
+                            t('караоке: прогрев — мост ядра youtube.html без автозапуска и звука, один раз за запуск; «Петь» убирает рамку (два плеера YouTube разом не бывают)',
+                                bad === 0 && src === 'http://lampa.byskaz.ru/lampa-main/youtube.html?bridgeId=bs_warm&videoId=aaaaaaaaaaa&autoplay=0&controls=0&mute=1&start=0' &&
+                                once === 1 && frames().length === 0 && !KS.warmF);
+                            KS.warmed = false; z.ctx.Lampa.Manifest = { github_lampa: 'javascript:alert(1)//' };
+                            V.kar.warm('aaaaaaaaaaa');
+                            t('караоке: прогрев — адрес моста не http(s) — ничего не ставим', frames().length === 0);
+                            z.ctx.Lampa.Manifest = { github_lampa: 'http://lampa.byskaz.ru/lampa-main/' };
+                            KS.warmed = false; KS.playing = [{}]; V.kar.warm('aaaaaaaaaaa'); const whilePlay = frames().length; KS.playing = null;
+                            V.kar.warmOff(); V.kar.warm('aaaaaaaaaaa');
+                            t('ревью 2.4.59 №2: песня уже идёт или прогрев отменили (ОК на песне раньше 1,5 с, ушли с экрана) — рамка не ставится',
+                                whilePlay === 0 && frames().length === 0);
+                            z.ctx.Lampa.Player = P0; z.ctx.Lampa.Manifest = M0; KS.hooked = false; KS.playing = null; KS.now = '';
                         }
                         {   // гости с телефона: в очередь — только песня из каталога, имя — текстом до 20 знаков, без повторов
                             const KS = V.kar.st(), D = V.kar.prep({ s: [['aaaaaaaaaaa', 'Раз', 'А', 100], ['bbbbbbbbbbb', 'Два', 'Б', 100]], c: {} });

@@ -1789,6 +1789,7 @@ var BSStream = (function () {
             card: { title: it.title, bs_play: function () { nyPlay(it, list); } }, tv: false, rank: null, meta: meta, label: '' };
     }
     function nyPlay(it, list) {
+        try { karWarmOff(); } catch (e) {}                          // прогрев «Караоке» ещё идёт — второй плеер YouTube не нужен
         try {
             var P = Lampa.Player;
             P.play({ title: it.title, url: it.url, youtube: it.youtube });
@@ -1880,11 +1881,73 @@ var BSStream = (function () {
         // «Караоке» (владелец 2026-12-11) — вкладкой сразу после «Нового года»; с 2.4.48 отмечается в «Мои сервисы», как всё
         { id: 'sec_karaoke', name: 'Караоке', ico: 'mic', color: '#FF5A5F', tile: '#8C1D2B', own: true, has: function () { return true; }, go: karOpen }
     ];
-    function secById(id) { for (var i = 0; i < SECS.length; i++) if (SECS[i].id === id) return SECS[i]; return null; }
+    /* Разделы плагинов (владелец 2026-12-13: «в самой лампе что-то добавляешь — в мои сервисы раздела Lampa не добавляется»):
+     * любой пункт меню Lampa, который поставил плагин (Настройки Lampa → Расширения), — тоже раздел. Не берём пункты ядра,
+     * наши (bs_…) и те, у которых уже есть свой раздел, сервис или подборка с тем же названием. id: по data-action
+     * (sec_a_<действие>), у пункта без него — по подписи (sec_t_<хеш>); пункта сейчас нет — раздел не показываем, из моих
+     * не удаляем (плагин может загрузиться позже). Цвет — из палитры по id, значок — копия значка пункта меню. */
+    var SEC_CORE = ['main', 'feed', 'movie', 'cartoon', 'tv', 'myperson', 'catalog', 'filter', 'relise', 'anime', 'favorite', 'history',
+        'subscribes', 'timetable', 'mytorrents', 'settings', 'about', 'console', 'edit'];
+    var SEC_PAL = ['#4FA3FF', '#FFB547', '#FF6FB1', '#5BE08A', '#9AA8FF', '#C7A2FF', '#4FD6D0', '#FF8A5B'];
+    var SEC_DYN = {};
+    function secTrim(s) { return String(s || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, ''); }
+    function secHash(s) { var h = 5381, i; for (i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
+    // подпись — только из .menu__text (не весь пункт: в значке бывает свой текст); без неё пункт без data-action не берём
+    function secText(el) { var t = el && el.querySelector ? el.querySelector('.menu__text') : null; return secTrim(t ? t.textContent : ''); }
+    function secDynId(el) {
+        var a = el.getAttribute ? el.getAttribute('data-action') : '', tx = secText(el);
+        if (a) return /^[\w-]{1,40}$/.test(a) ? 'sec_a_' + a : 'sec_t_' + secHash('a:' + a);
+        return tx ? 'sec_t_' + secHash(tx) : '';
+    }
+    function secDyn(id) {
+        var c = SEC_DYN[id], m, n;
+        if (c) return c;
+        if (!/^sec_[at]_[\w-]+$/.test(id)) return null;
+        m = 0; for (n = 0; n < id.length; n++) m = (m + id.charCodeAt(n)) % SEC_PAL.length;
+        return (SEC_DYN[id] = { id: id, name: '', dyn: true, color: SEC_PAL[m] });
+    }
+    var SEC_DYN_MAX = 15;                                            // вместе с нашими — не больше трёх рядов окна (окно без прокрутки)
+    function secNames() {
+        var names = {};
+        SECS.concat(ALL_SVC).forEach(function (x) { names[String(x.name || '').toLowerCase()] = 1; if (x.text) names[x.text.toLowerCase()] = 1; if (x.tab) names[String(x.tab).toLowerCase()] = 1; });
+        return names;
+    }
+    /** Пункт меню — свой раздел плагина: виден в меню (скрытые человеком в редакторе меню и наш скрытый «IPTV» — нет), не ядро,
+     *  не наш, нет раздела, сервиса или подборки с таким названием. Один и тот же отбор — для окна и для вкладок (ревью 2.4.59). */
+    function secDynOk(el, names) {
+        var a = el.getAttribute ? el.getAttribute('data-action') || '' : '', tx = secText(el).toLowerCase();
+        if (!tx || hasCls(el, 'hidden') || hasCls(el, 'hide') || SEC_CORE.indexOf(a) >= 0 || /^bs_/.test(a) || names[tx]) return false;
+        for (var i = 0; i < SECS.length; i++) if (SECS[i].act && SECS[i].act.indexOf(a) >= 0) return false;
+        return true;
+    }
+    /** Пункты меню — разделы плагинов: [{c, el}] (узел меню не храним: меню могут перестроить). */
+    function secDynScan() {
+        var out = [], seen = {}, names = secNames(), all, i, id, c;
+        try { all = $('.menu .menu__item'); } catch (e) { all = []; }
+        for (i = 0; i < all.length; i++) {
+            if (!secDynOk(all[i], names)) continue;
+            id = secDynId(all[i]);
+            if (!id || seen[id]) continue;
+            seen[id] = 1;
+            c = secDyn(id);
+            c.name = secText(all[i]);
+            out.push({ c: c, el: all[i] });
+        }
+        return out;
+    }
+    /** Пункт меню раздела плагина сейчас (или null); заодно обновляет его название. */
+    function secDynItem(c) {
+        var l = secDynScan(), i;
+        for (i = 0; i < l.length; i++) if (l[i].c === c) return l[i].el;
+        return null;
+    }
+    function secDynList() { return secDynScan().map(function (x) { return x.c; }); }
+    function secById(id) { for (var i = 0; i < SECS.length; i++) if (SECS[i].id === id) return SECS[i]; return typeof id === 'string' ? secDyn(id) : null; }
     function svcIsSection(id) { return !!secById(id); }
     /** Пункт меню Lampa раздела: по data-action, у пунктов плагинов без него — по подписи. */
     function secItem(c) {
         var i, el, all;
+        if (c && c.dyn) return secDynItem(c);
         try {
             for (i = 0; c.act && i < c.act.length; i++) {
                 el = $('.menu .menu__item[data-action="' + c.act[i] + '"]');
@@ -1906,11 +1969,11 @@ var BSStream = (function () {
         if (c.has) { try { return !!c.has(); } catch (e) { return false; } }
         return !!secItem(c) || secComp(c);
     }
-    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (secAvail(SECS[i])) out.push(SECS[i]); return out; }
+    function secList() { var out = []; for (var i = 0; i < SECS.length; i++) if (secAvail(SECS[i])) out.push(SECS[i]); return out.concat(secDynList()).slice(0, SEC_DYN_MAX + 1); }
     /** ОК на вкладке раздела: свой модуль, пункт меню Lampa (как ОК на нём — его ловят и ядро, и плагин) или экран компонента. */
     function secOpen(id) {
         var c = secById(id), it;
-        if (!c || !secAvail(c)) { try { Lampa.Noty.show('Раздела «' + (c ? c.name : id) + '» на этом ТВ нет'); } catch (e) {} return; }
+        if (!c || !secAvail(c)) { try { Lampa.Noty.show(c && c.name ? 'Раздела «' + karEsc(c.name) + '» на этом ТВ нет' : 'Этого раздела на ТВ сейчас нет'); } catch (e) {} return; }
         try {
             if (c.go) return c.go();
             it = secItem(c);
@@ -2930,6 +2993,13 @@ var BSStream = (function () {
         };
         var ok = function (t) { var o = div('bs-svp__ok', t); o.innerHTML = SEC_ICO.check; };
         var ico = function (t, name, color) { var i = div('bs-svp__ic', t); i.innerHTML = SEC_ICO[name] || ''; i.style.color = color; };
+        // значок раздела плагина — копия значка его пункта меню (узлы, не разметка строкой); нет значка — пусто
+        var dynIco = function (t, c) {
+            var i = div('bs-svp__ic', t), src = null, k;
+            i.style.color = c.color;
+            try { src = secDynItem(c); src = src && src.querySelector ? src.querySelector('.menu__ico') : null; } catch (e) { src = null; }
+            for (k = 0; src && src.childNodes && k < src.childNodes.length; k++) i.appendChild(src.childNodes[k].cloneNode(true));
+        };
         head('Сервисы', String(SERVICES.length));
         SERVICES.forEach(function (s) {
             var t = put(s.id, 'bs-svp__t--svc');
@@ -2949,12 +3019,13 @@ var BSStream = (function () {
             div('bs-svp__n', t, c.tab || c.name);
             ok(t);
         });
+        if (secs.length > 7) win.className += ' bs-svp--many';
         if (secs.length) {
             head('Разделы Lampa');
             secs.forEach(function (c) {
                 var t = put(c.id, 'bs-svp__t--sec');
                 t.bsBg = svcGrad(svcShade(c.color, -0.45), svcShade(c.color, -0.68), svcShade(c.color, -0.8));
-                ico(t, c.ico, c.color);
+                if (c.dyn) dynIco(t, c); else ico(t, c.ico, c.color);
                 div('bs-svp__n', t, c.name);
                 ok(t);
             });
@@ -2966,6 +3037,8 @@ var BSStream = (function () {
         mark();
         var close = function (save) {
             if (!S.pick) return;
+            // раздел плагина, которого в окне нет (плагин удалили), при «Готово» убираем: иначе его не снять никогда (ревью 2.4.59)
+            if (save) sel = sel.filter(function (x) { var c = secById(x); return !(c && c.dyn) || !!tiles[x]; });
             if (save && !svcSave(sel)) { try { Lampa.Noty.show('Оставьте хотя бы один сервис или подборку'); } catch (e) {} return; }
             S.pick = null;
             svcPickShow(false);
@@ -2975,6 +3048,11 @@ var BSStream = (function () {
         };
         $(done).on('hover:enter', function () { close(true); });
         document.body.appendChild(win);
+        // очень много разделов (плагины) — окно всё равно целиком на экране: уменьшаем общий размер (одно измерение при открытии)
+        try {
+            var bb = box.getBoundingClientRect ? box.getBoundingClientRect() : null, k = bb && vh > 0 && bb.bottom > vh - em ? (vh - em) / bb.bottom : 1;
+            if (em > 0 && k < 1) win.style.fontSize = Math.round(em * Math.max(0.7, k) * 100) / 100 + 'px';
+        } catch (e) {}
         svcPickShow(true);
         S.pick = { win: win, close: close };
         C.add(PICK, {
@@ -6936,6 +7014,40 @@ var BSStream = (function () {
         Lampa.Activity.push({ url: '', title: 'Караоке', component: C_KAR, page: 1 });
     }
 
+    /* Прогрев плеера YouTube (владелец 2026-12-13: «запуск песен очень долгий» → «сделай как правильно, чтобы не ломать логику»).
+     * Первая песня после запуска ждала ~9–10 с, следующие ~6–7: TV один раз загружает и разбирает скрипты YouTube (iframe_api,
+     * embed, base.js). Открыли «Караоке» — через KAR_WARM_AT мс тот же мост Lampa (youtube.html), что и у плеера ядра, только
+     * невидимый, без автозапуска и без звука: скрипты YouTube уже готовы, когда человек выберет песню («Офис тв», 6 запусков: 8,7 → 8,1 с в среднем, от 0,2 до 2 с).
+     * Видео не качается (autoplay=0). Один раз за запуск; через KAR_WARM_MS или при «Петь» рамка убирается — память ТВ
+     * не держим и два плеера YouTube разом не бывают. Плеер и логика ядра не меняются: мост чужой, сообщения от него с
+     * bridgeId bs_warm ядро не слушает. */
+    var KAR_WARM_AT = 1500, KAR_WARM_MS = 20000;
+    function karWarm(id) {
+        var K = kar(), base = '', f;
+        if (K.warmed || K.playing || !KAR_ID.test(id || '') || lite()) return;   // слабый ТВ — без второго документа YouTube
+        try { if (Lampa.Player && fn(Lampa.Player, 'opened') && Lampa.Player.opened()) return; } catch (e) {}
+        try { base = String(Lampa.Manifest.github_lampa || ''); } catch (e) { base = ''; }
+        if (!/^https?:\/\/[^\s"'<>]+\/$/.test(base)) return;
+        K.warmed = true;
+        try {
+            f = document.createElement('iframe');
+            f.className = 'bs-kar-warm';
+            f.setAttribute('tabindex', '-1');
+            f.setAttribute('aria-hidden', 'true');
+            f.style.cssText = 'position:absolute;left:-10px;top:-10px;width:2px;height:2px;border:0;opacity:0;pointer-events:none';
+            f.src = base + 'youtube.html?bridgeId=bs_warm&videoId=' + id + '&autoplay=0&controls=0&mute=1&start=0';
+            document.body.appendChild(f);
+            K.warmF = f;
+            K.warmT = setTimeout(karWarmOff, KAR_WARM_MS);
+        } catch (e) { log('караоке: прогрев', e && e.message); }
+    }
+    function karWarmOff() {
+        var K = kar(), f = K.warmF;
+        K.warmed = true;                                             // песню уже включили — прогрев больше не нужен (и не позже)
+        clearTimeout(K.warmT); K.warmT = 0; K.warmF = null;
+        try { if (f) { f.src = 'about:blank'; if (f.parentNode) f.parentNode.removeChild(f); } } catch (e) {}
+    }
+
     /* --- играть: плейлист Lampa из песен по id; песня началась — из очереди её убираем, в «Пели недавно» кладём --- */
     function karItem(d, id) { var x = d.s[d.by[id]]; return x ? { title: x.s + (x.a ? ' — ' + x.a : ''), url: nyYt(id), youtube: true, bs_kar: id } : null; }
     function karPlay(d, ids) {
@@ -6943,6 +7055,7 @@ var BSStream = (function () {
         if (!d) return;
         for (i = 0; i < ids.length; i++) { it = karItem(d, ids[i]); if (it) list.push(it); }
         if (!list.length) return;
+        karWarmOff();
         karHook();
         K.playing = list;
         karGuestResume();
@@ -7340,6 +7453,7 @@ var BSStream = (function () {
         /* Выбор языка (владелец 2026-12-11: «хочу узбекские песни искать или русские»): «Все · Русские · Зарубежные · Узбекские ·
          * Детские» — строкой над буквами в «Исполнителях А–Я» и над найденным в поиске. */
         var flt = K.flt || 'all', fltAt = 0, fltBox = null, fltEls = [], fltT = 0;
+        var warmT = 0;
         this.create = function () { try { build(); } catch (e) { log('караоке:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function build() {
@@ -7390,6 +7504,12 @@ var BSStream = (function () {
                 if (!d) { headT.textContent = 'Песни не загрузились'; headH.textContent = '· проверьте интернет и откройте «Караоке» ещё раз'; return; }
                 setCat(cat);
                 self.paintQueue();
+                // прогрев плеера — песней из очереди, иначе первой песней на экране; когда экран уже показан
+                if (!K.warmed) warmT = setTimeout(function () {
+                    var q = karIds(KAR_Q), x = q.length ? q[0] : '';
+                    if (!x && list.length && typeof list[0] === 'number' && d.s[list[0]]) x = d.s[list[0]].id;
+                    if (!dead && !K.playing) karWarm(x);
+                }, KAR_WARM_AT);
             });
             self.paintQueue();
         }
@@ -7768,7 +7888,7 @@ var BSStream = (function () {
         };
         this.pause = function () { karUnder(false); };
         this.stop = function () {};
-        this.destroy = function () { dead = true; clearTimeout(catT); clearTimeout(fltT); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
+        this.destroy = function () { dead = true; clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
         // для проверок (tests/run.cjs, браузер)
         this.bs = { move: move, enter: enter, long: long, back: back, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist }; } };
     }
@@ -8261,11 +8381,21 @@ var BSStream = (function () {
             '.bs-svp__t--lg:not(.bs-svp__t--on):not(.focus) .bs-svp__lg{opacity:.8}',
             '.bs-svp__t--lg .bs-svp__n,.bs-svp__t--wait .bs-svp__n{opacity:0}',
             '.bs-svp__t--svc .bs-svp__n{left:.16em;right:.16em;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:center;font-size:1.9em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-            '.bs-svp__ic svg{display:block;width:100%;height:100%}',
+            '.bs-svp__ic svg,.bs-svp__ic img{display:block;width:100%;height:100%}',
             '.bs-svp__t--coll .bs-svp__ic{left:1.4em;top:50%;width:3.25em;height:3.25em;margin-top:-1.625em}',
             '.bs-svp__t--coll .bs-svp__n{left:2.99em;right:1.92em;top:50%;' + tr('transform', 'translateY(-50%)') + ';font-size:1.875em;font-weight:800;line-height:1.12}',
             '.bs-svp__t--sec .bs-svp__ic{left:50%;top:1.05em;width:3em;height:3em;margin-left:-1.5em}',
             '.bs-svp__t--sec .bs-svp__n{left:.1em;right:.1em;bottom:.47em;text-align:center;font-size:1.8em;font-weight:800;line-height:1.11;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            // больше 7 разделов (плагины Lampa, владелец 2026-12-13) — плитки разделов ниже: значок слева, название справа; окно без прокрутки
+            '.bs-svp--many .bs-svp__sub{display:none}',
+            '.bs-svp--many .bs-svp__sec{margin:.3em 0 .25em}',
+            '.bs-svp--many .bs-svp__t--sec{width:20.1333em;height:4.5em;margin-bottom:.9em}',
+            '.bs-svp--many .bs-svp__t--sec:nth-child(7n){margin-right:1.3333em}',
+            '.bs-svp--many .bs-svp__t--sec:nth-child(5n){margin-right:0}',
+            '.bs-svp--many .bs-svp__t--sec .bs-svp__ic{left:.8em;top:50%;width:2.2em;height:2.2em;margin:-1.1em 0 0}',
+            // название — до двух строк («Мультфильмы (cub)»), длинное слово — многоточием
+            '.bs-svp--many .bs-svp__t--sec .bs-svp__n{left:1.84em;right:1.56em;bottom:auto;top:50%;' + tr('transform', 'translateY(-50%)') + ';text-align:left;white-space:normal;line-height:1.05;max-height:2.1em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}',
+            '.bs-svp--many .bs-svp__t--sec .bs-svp__ok{top:50%;margin-top:-1.0625em}',
             '.bs-svp__t--coll:not(.bs-svp__t--on) .bs-svp__n,.bs-svp__t--sec:not(.bs-svp__t--on) .bs-svp__n{color:#B4BDD0}',
             '.bs-svp__t--coll:not(.bs-svp__t--on) .bs-svp__ic,.bs-svp__t--sec:not(.bs-svp__t--on) .bs-svp__ic{opacity:.75}',
             '.bs-svp__ok{position:absolute;z-index:3;right:.55em;top:.55em;width:2.25em;height:2.25em;box-sizing:border-box;border-radius:50%;border:.1875em solid rgba(255,255,255,.55);color:transparent}',
@@ -8878,7 +9008,7 @@ var BSStream = (function () {
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
+        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,
