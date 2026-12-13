@@ -421,7 +421,34 @@ var BSTurk = (function () {
     }
     function toMenu() { try { Lampa.Controller.toggle('menu'); } catch (e) {} }
     function toHead() { if (!stream()) { try { Lampa.Controller.toggle('head'); } catch (e) {} } }
-    function move3d(el, x, y) { el.style.webkitTransform = el.style.transform = 'translate(' + x + ',' + y + ')'; }
+    /** Сдвиг (только transform); тот же сдвиг не пишем ещё раз — на каждое нажатие меньше работы. */
+    function move3d(el, x, y) {
+        var t = 'translate(' + x + ',' + y + ')';
+        if (el.bsT === t) return;
+        el.bsT = t;
+        el.style.webkitTransform = el.style.transform = t;
+    }
+    /** Отложенный вызов f через ms после ПОСЛЕДНЕГО arm (как clearTimeout + setTimeout), но таймер на каждое нажатие не
+     *  пересоздаётся: идёт один, при срабатывании досыпает остаток. Пульт листает — на нажатие только Date.now(). */
+    function debounce(f) {
+        var t = 0, at = 0, due = 0;
+        function tick() {
+            var left = due - at;                                  // таймер шёл до at; нажимали ещё — досыпаем разницу
+            if (left > 1) { at = due; t = setTimeout(tick, left); return; }
+            t = 0;
+            f();
+        }
+        return {
+            arm: function (ms) {
+                due = Date.now() + ms;
+                if (t && at <= due) return;                       // идущий таймер не позже срока — досыпит сам
+                if (t) clearTimeout(t);
+                at = due;
+                t = setTimeout(tick, ms);
+            },
+            cancel: function () { if (t) { clearTimeout(t); t = 0; } }
+        };
+    }
     /** Окно из n (WIN) номеров вокруг i: [lo, hi]. */
     function win(i, len, n) {
         var lo = Math.max(0, i - 2), hi = Math.min(len - 1, lo + n - 1);
@@ -450,7 +477,11 @@ var BSTurk = (function () {
         var panel = div('bs-tk__panel', html), kick = div('bs-tk__kick', panel, TITLE), name = div('bs-tk__name', panel, ' ');
         var metaEl = div('bs-tk__meta', panel), descr = div('bs-tk__descr', panel), btns = div('bs-tk__btns', panel);
         var list = div('bs-tk__list', html), lines = div('bs-tk__lines', list);
-        var L = [], cur = 0, bill = null, failed = false, imgT = 0, lazyT = 0, dirty = true, shown = null, away = false, viewEm = 60, listH = 0, added = [], stale = 0, rowsOn = false;
+        var L = [], cur = 0, bill = null, failed = false, imgC = null, dirty = true, shown = null, away = false, viewEm = 60, listH = 0, added = [], stale = 0, rowsOn = false;
+        // кадр афиши — через IMG_DELAY после последнего нажатия; окно рядов, картинки, коллекция — через LAZY_MS
+        var imgT = debounce(function () { if (!dead && !away && imgC) backdrop(img(imgC.backdrop_path, 'w780')); });
+        // коллекцию — только пока пульт у нас: в меню / шапке её не перехватываем (ревью Fable 2.4.62), вернёмся — toggle соберёт (dirty)
+        var lazyT = debounce(function () { if (!dead && !away) { after(); if (mine(self)) collect(Lampa.Controller, true); else dirty = true; } });
         kick.setAttribute('aria-hidden', 'true');
         shade.setAttribute('aria-hidden', 'true');
 
@@ -605,9 +636,9 @@ var BSTurk = (function () {
             name.textContent = c.name || c.original_name || '';
             metaEl.textContent = meta(c, !it || !it.card ? 'Сейчас выходит' : it.soon && c.first_air_date ? 'Премьера ' + dateRu(c.first_air_date) : it.label || '');
             descr.textContent = c.overview || '';
-            clearTimeout(imgT);
-            var url = img(c.backdrop_path, 'w780');
-            imgT = setTimeout(function () { if (!dead && !away) backdrop(url); }, it ? IMG_DELAY : 0);
+            // адрес кадра — уже в таймере: Lampa.Api.img читает настройки (localStorage), на нажатие это лишнее
+            imgC = c;
+            imgT.arm(it ? IMG_DELAY : 0);
         }
         /** Кадр афиши: новый поверх (opacity), прежний убирается; недогруженные — сразу (не больше 2 в памяти). */
         function backdrop(url) {
@@ -708,14 +739,14 @@ var BSTurk = (function () {
             var C = Lampa.Controller, t = target(), pre = !!(t && t.parentNode), o = L[cur];
             if (pre) { collect(C); C.collectionFocus(t, html); }
             if (rowsOn !== cur > 0) { rowsOn = cur > 0; $(html).toggleClass('bs-tk--rows', rowsOn); }
-            clearTimeout(lazyT);
             if (pre) {
                 // карточка в фокусе уже есть: сейчас — только сдвиги и сведения; окно рядов, картинки, загрузка — после кадра
                 place();
                 show(cur === 0 ? null : o.data[o.idx] || null);
-                lazyT = setTimeout(function () { if (!dead && !away) { after(); collect(Lampa.Controller, true); } }, LAZY_MS);
+                lazyT.arm(LAZY_MS);
                 return;
             }
+            lazyT.cancel();
             after();
             place();
             collect(C);
@@ -726,7 +757,8 @@ var BSTurk = (function () {
         /** Коллекция пульта: новые карточки — дописываем; ушедших накопилось много — собираем заново (одна выборка;
          *  ядро при этом снимает фокус — again: вернуть фокус на карточку). */
         function collect(C, again) {
-            if (dirty || stale > 40 || !fn(C, 'collectionAppend')) {
+            // после нажатия (again) собираем заново уже от 10 ушедших: короче коллекция — дешевле фокус ядра на каждое нажатие
+            if (dirty || stale > (again ? 10 : 40) || !fn(C, 'collectionAppend')) {
                 C.collectionSet(html);
                 dirty = false;
                 stale = 0;
@@ -787,8 +819,8 @@ var BSTurk = (function () {
         /** Ушли на карточку или сетку — картинки рядов и афиши отпускаем (память ТВ), вернулись — грузятся снова. */
         function release() {
             away = true;
-            clearTimeout(imgT);
-            clearTimeout(lazyT);
+            imgT.cancel();
+            lazyT.cancel();
             after();
             unAll(bg);
             shown = null;
@@ -798,8 +830,8 @@ var BSTurk = (function () {
         this.render = function (js) { return js ? html : $(html); };
         this.destroy = function () {
             dead = true;
-            clearTimeout(imgT);
-            clearTimeout(lazyT);
+            imgT.cancel();
+            lazyT.cancel();
             drop(owner);
             unAll(html);
             if (html.parentNode) html.parentNode.removeChild(html);
@@ -1276,7 +1308,7 @@ var BSTurk = (function () {
     return { start: start, ready: ready, open: openSection, openGrid: openGrid, COMP: COMP, GRID: GRID,
         _query: query, _rows: rowsFor, _yearChips: yearChips, _yearRange: yearRange, _phases: phases, _turn: turn, _span: span, _keep: keep, _merge: merge, _isTurkish: isTurkish,
         _addDays: addDays, _get: get, _drop: drop, _cacheGet: cacheGet, _cachePut: cachePut, _filterTitle: filterTitle,
-        _loadFilter: loadFilter, _saveFilter: saveFilter, _contCards: contCards, _css: css, _Screen: Screen, _Grid: Grid,
+        _loadFilter: loadFilter, _saveFilter: saveFilter, _debounce: debounce, _contCards: contCards, _css: css, _Screen: Screen, _Grid: Grid,
         _setNet: function (f) { net = f; }, _reset: function () { mem = {}; memN = 0; Q = []; running = 0; waiting = {}; },
         _queue: function () { return { q: Q.slice(), running: running }; }, _imgMax: function () { return iMax; } };
 })();

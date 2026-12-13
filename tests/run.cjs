@@ -10748,6 +10748,26 @@ async function serviceTests() {
 /* ---- bsturk.js: «Турецкие сериалы» — запросы TMDB, фильтр, кеш и очередь, начатое, регистрация ---- */
 {
     const TK = load('bsturk.js', 'BSTurk', {}), K = TK.M, D = '2026-12-02';
+    // отложенный вызов без нового таймера на каждое нажатие: срабатывает через ms после ПОСЛЕДНЕГО arm, один таймер за раз
+    {
+        let now = 1000, seq = 0, timers = [], calls = 0, made = 0;
+        const c = TK.ctx, was = { st: c.setTimeout, ct: c.clearTimeout, D: c.Date };
+        c.Date = { now: () => now };
+        c.setTimeout = (f, ms) => { made++; const id = ++seq; timers.push({ id, f, at: now + ms }); return id; };
+        c.clearTimeout = id => { timers = timers.filter(x => x.id !== id); };
+        const go = to => { for (;;) { timers.sort((a, b) => a.at - b.at); const x = timers[0]; if (!x || x.at > to) break; timers.shift(); now = x.at; x.f(); } now = to; };
+        const d = K._debounce(() => calls++);
+        d.arm(40); go(1020); d.arm(40); go(1050); d.arm(40);         // три нажатия подряд, последнее в 1050
+        const one = made === 2 && timers.length === 1;                // первый таймер досыпал остаток — второй, по-прежнему один
+        go(1089); const early = calls;
+        go(1091); const fired = calls;
+        d.arm(300); go(1100); d.arm(0); go(1101);                    // срок короче идущего таймера — переносится раньше
+        const sooner = calls === 2;
+        d.arm(40); d.cancel(); go(2000);
+        t('турецкие: отложенный вызов — один таймер на серию нажатий, срабатывает через 40 мс после последнего, короче — раньше, cancel — отменяет',
+            one && early === 0 && fired === 1 && sooner && calls === 2 && !timers.length);
+        c.setTimeout = was.st; c.clearTimeout = was.ct; c.Date = was.D;
+    }
     const qs = u => { const o = {}; u.split('?')[1].split('&').forEach(p => { const [k, v] = p.split('='); o[k] = (k in o) ? o[k] + '|DUP' : v; }); return o; };
     const once = u => !/\|DUP/.test(JSON.stringify(qs(u)));
     let q = qs(K._query({}, D));

@@ -406,6 +406,14 @@ var BSMenu = (function () {
         return btn.hasClass('lampac--button') || /skaz/i.test(sub) || /^(Онлайн|Online)$/i.test(text);
     }
     function cardId() { try { var a = Lampa.Activity.active(); return (a.card || a.movie || {}).id || 0; } catch (e) { return 0; } }
+    /** Пульт сейчас у этой карточки: она — активный экран и включён её контроллер (не окно поверх, не другой экран). */
+    function cardHasRemote(e) {
+        try {
+            var a = Lampa.Activity.active(), en = Lampa.Controller.enabled() || {};
+            if (e.object ? a !== e.object : !e.body.closest('.activity--active').length) return false;
+            return en.name === 'full_start';
+        } catch (err) { return true; }
+    }
     function addWatchButton(e, tries) {
         try {
             var body = e.body, cont = body.find('.full-start-new__buttons');
@@ -442,7 +450,11 @@ var BSMenu = (function () {
             // своя «Смотреть» встала — модули с кнопками рядом (bschrono.js) переставляют свои за неё
             try { Lampa.Listener.send('bs_watch', { type: 'add', body: body, button: clon }); } catch (err) {}
             // Фокус на новую кнопку, если он стоял на «Смотреть» (карточка только открылась)
-            if (hadFocus || !cont.find('.focus').length) {
+            // ...но только пока пульт у этой карточки: за 2 с ожидания плагина человек мог уйти дальше («Хронология» и т. п.) —
+            // тогда чужую коллекцию не трогаем (иначе пульт уезжает на скрытую карточку), кнопку подхватит toggle карточки
+            // запомнить кнопку для возврата — всегда (вернутся на карточку — toggle поставит фокус на неё, ревью Fable 2.4.62)
+            if (hadFocus) try { e.link.items[0].last = clon[0]; } catch (err) {}
+            if ((hadFocus || !cont.find('.focus').length) && cardHasRemote(e)) {
                 try { e.link.items[0].last = clon[0]; } catch (err) {}
                 var start = cont.closest('.full-start-new');
                 Lampa.Controller.collectionSet(start.length ? start : body);
