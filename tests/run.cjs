@@ -7551,7 +7551,7 @@ async function serviceTests() {
             t('безопасная зона C: последняя карточка ряда в фокусе не у края экрана — в конце ряда пустой блок ≥ 3.5 em', +(/width:([\d.]+)em/.exec(rule('.bs-sh .items-line__body>.scroll>.scroll__content>.scroll__body:after')) || [0, 0])[1] >= 3.5);
             t('безопасная зона C: под афишей постеры первого ряда кончаются в безопасной зоне (высота панели + сдвиг рядов — от 29 до 30.4 em)', (v => v > 29 && v <= 30.4)(+(/height:([\d.]+)em/.exec(rule('.bs-sh__panel')) || [0, 0])[1] + +(/translateY\(([\d.]+)em\)/.exec(rule('.bs-sh>.scroll.bs-sc--bill')) || [0, 99])[1]));
             t('шрифты C: плашки «TV» и «4K» на карточке (главная, разделы, списки) — не мельче 28 px',
-                any(/\.bs-sh \.card__type,\.bs-sh \.card__quality,body\.bs-stream-list \.activity--active \.card__type,[^{]*\{font-size:([\d.]+)em/) >= 1.25);
+                any(/\.bs-sh \.card__type,\.bs-sh \.card \.card__quality,body\.bs-stream-list \.activity--active \.card__type,[^{]*\{font-size:([\d.]+)em/) >= 1.25);
             t('шрифты C: «Еще» ряда в разделах — не мельче 28 px и в безопасной зоне справа (отступ шапки ряда ≥ 4.2 em)',
                 any(/body\.bs-stream-cat \.activity--active \.items-line__more\{font-size:([\d.]+)em/) >= 1.25 && any(/body\.bs-stream-cat \.activity--active \.items-line__head\{padding-right:([\d.]+)em/) >= 4.2);
             t('шрифты C: недавние запросы поиска — не мельче 28 px', fs('.bs-ss__rq') >= 1.25);
@@ -8621,8 +8621,8 @@ async function serviceTests() {
         /\.bs-sh \.card__badge--next-episode\{[^}]*bottom:3\.4em[^}]*left:\.4em[^}]*transform:none/.test(cssN) &&
         /\.bs-sh \.card--wide \.card__badge--next-episode\{[^}]*top:\.45em[^}]*right:\.45em[^}]*bottom:auto/.test(cssN));
     t('N3 «4K» и «TV» — внутри карточки вверху слева, у сериала «4K» правее «TV»',
-        /\.bs-sh \.card__quality\{[^}]*left:\.4em[^}]*top:\.45em[^}]*bottom:auto/.test(cssN) && /\.bs-sh \.card__type[^{}]*\{[^}]*left:\.4em[^}]*top:\.45em/.test(cssN) &&
-        /\.bs-sh \.card--tv \.card__quality\{[^}]*left:2\.6em/.test(cssN));   // плашки 28 px (тестер 2.4.22): «TV» шире — «4K» от 2.6 своих em
+        /\.bs-sh \.card \.card__quality\{[^}]*left:\.4em[^}]*top:\.45em[^}]*bottom:auto/.test(cssN) && /\.bs-sh \.card__type[^{}]*\{[^}]*left:\.4em[^}]*top:\.45em/.test(cssN) &&
+        /\.bs-sh \.card\.card--tv \.card__quality\{[^}]*left:2\.6em/.test(cssN));   // плашки 28 px (тестер 2.4.22): «TV» шире — «4K» от 2.6 своих em
     t('N8 «Мой список»: под карточкой место для рамки фокуса — название не закрыто', /body\.bs-stream-list \.activity--active \.card__title\{[^}]*margin-top:/.test(cssN));
 
     // N4–N7 Поиск: фокус в результатах при их смене, голос, раскладка цифр, длинный запрос
@@ -13167,6 +13167,20 @@ async function serviceTests() {
     t('турецкий источник: настройка — в «Sunic Apps» → «Источники на выбор» (BS_SETTINGS_LAYOUT)', /'#Источники на выбор'[^\]]*'bs_src_turkru'/.test(L));
     t('турецкий источник: код для старых ТВ — без let/const/стрелок/шаблонных строк', !/\b(let|const)\s|=>|`/.test(J));
     t('турецкий источник: чужой текст в разметку не вставляем (только textContent и атрибуты)', (J.match(/innerHTML/g) || []).length === 2 && /b\.innerHTML = ICON/.test(J) && /body\.innerHTML = ''/.test(J));
+}
+{   // владелец 2026-12-13 (фото): значки «4K» / «WEBDL» — огромные жёлтые блоки. В «Стриме» значок вверху (top),
+    // а bs.css ставит .card .card__quality{bottom:2em} с той же силой — кто загрузился позже, тот и прав: top + bottom растягивают
+    const spec = sel => { const x = sel.replace(/::?[\w-]+\([^)]*\)/g, m => /^:not/.test(m) ? m.slice(5, -1) : '.p').replace(/::[\w-]+/g, '');
+        return [(x.match(/#[\w-]+/g) || []).length, (x.match(/\.[\w-]+|\[[^\]]+\]|:[\w-]+/g) || []).length, (x.replace(/[.#:][\w-]+|\[[^\]]+\]/g, ' ').match(/(^|[\s>+~])[a-z][\w-]*/gi) || []).length]; };
+    const gt = (a, b) => a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2];
+    const bsCss = fs.readFileSync(path.join(SRC, 'bs.css'), 'utf8'), stJs = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
+    const bot = [], tops = [];
+    bsCss.replace(/([^{}]+)\{([^}]*)\}/g, (m, sel, body) => { if (/bottom\s*:/.test(body)) sel.split(',').forEach(x => { if (/card__quality/.test(x)) bot.push(x.trim()); }); return m; });
+    stJs.replace(/'([^'{}]*card__quality[^'{}]*)\{([^'}]*)\}/g, (m, sel, body) => { if (/(^|;)top\s*:/.test(body)) sel.split(',').forEach(x => { if (/card__quality/.test(x)) tops.push({ sel: x.trim(), body }); }); return m; });
+    t('значок качества: в bs.css есть правило с bottom (иначе тест ничего не проверяет)', bot.length > 0);
+    t('значок качества: в «Стриме» есть правило «вверху» (top)', tops.length > 0);
+    tops.forEach(r => t('значок качества «' + r.sel + '»: top сильнее bottom из bs.css и сбрасывает bottom — не растягивается при любом порядке загрузки',
+        /bottom\s*:\s*auto/.test(r.body) && bot.every(b => gt(spec(r.sel), spec(b)))));
 }
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');

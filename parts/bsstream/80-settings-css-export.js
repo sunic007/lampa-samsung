@@ -549,12 +549,14 @@
             // (у сериала «4K» правее «TV»); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
             // и не мельче 28 px на 1920 (в ядре .8 em = 18 px — тестер 2.4.22); поля меньше — плашка не разрастается
             '.bs-sh .card__type,body.bs-stream-list .activity--active .card__type{left:.4em;top:.45em}',
-            '.bs-sh .card__type,.bs-sh .card__quality,body.bs-stream-list .activity--active .card__type,body.bs-stream-list .activity--active .card__quality{font-size:1.25em;line-height:1.15;padding:.12em .35em}',
+            '.bs-sh .card__type,.bs-sh .card .card__quality,body.bs-stream-list .activity--active .card__type,body.bs-stream-list .activity--active .card__quality{font-size:1.25em;line-height:1.15;padding:.12em .35em}',
             // плашка ядра «card-watched» (тёмный блок «Эп…» поверх кадра карточки в фокусе, в кадре 16:9 обрезан) — в «Стриме»
             // не показываем: просмотр — полоса внизу кадра и строка афиши (тестер 2.4.22)
             'body.bs-stream .card .card-watched{display:none!important}',
-            '.bs-sh .card__quality{left:.4em;top:.45em;bottom:auto}',
-            '.bs-sh .card--tv .card__quality{left:2.6em}',
+            // .card в селекторе — сильнее .card .card__quality{bottom:2em} из bs.css при любом порядке загрузки (фото владельца 2026-12-13:
+            // top + bottom растягивали «4K» в огромный жёлтый блок)
+            '.bs-sh .card .card__quality{left:.4em;top:.45em;bottom:auto}',
+            '.bs-sh .card.card--tv .card__quality{left:2.6em}',
             '.bs-sh .card__badge--next-episode{bottom:3.4em;left:.4em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em);box-sizing:border-box;white-space:nowrap;overflow:hidden}',
             '.bs-sh .card--wide .card__badge--next-episode{top:.45em;right:.45em;left:auto;bottom:auto}',
             '.bs-ssoon{position:absolute;left:.5em;top:.5em;z-index:3;background:' + NA('.78') + ';color:' + SCR + ';padding:.25em .6em;border-radius:.25em;font-weight:700;font-size:.9em}',
