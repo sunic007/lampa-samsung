@@ -7944,6 +7944,8 @@ var BSStream = (function () {
             '.bs-kar__ql-l{font-size:1.15em;color:' + DIM + ';text-transform:uppercase;letter-spacing:.05em;margin:.6em 0 .2em}' +
             '.bs-kar__qi{' + flex + ';' + mid + ';padding:.3em;border-radius:.5em;height:3.15em;box-sizing:border-box}' +
             '.bs-kar__qi--now{background:#1A2547;box-shadow:inset .16em 0 0 ' + RED + '}' +
+            // фокус в очереди (тестировщик 2.4.59: не было видно ничего); кольцо внутри — у строки contain:strict, внешнее обрезалось бы
+            '.bs-kar__qi.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:inset 0 0 0 .2em ' + RED + '}.bs-kar__qi.focus .bs-kar__qa{color:#3C4766}' +
             '.bs-kar__qimg{width:4.5em;height:2.55em;object-fit:cover;border-radius:.35em;margin-right:.6em}' +
             '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.15em;font-weight:700;' + ell + '}.bs-kar__qa{font-size:1.15em;color:' + FOG + ';' + ell + '}' +
             '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.15em;color:' + FOG + ';margin-top:.5em}' +
@@ -8319,7 +8321,7 @@ var BSStream = (function () {
             '.bs-tabs__sub{margin-top:.35em}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
-            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .15em 0 0;padding:.28em .85em;border-radius:' + PILL + ';font-size:1.26em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent}',
+            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .15em 0 0;padding:.28em .85em;border-radius:' + PILL + ';font-size:1.26em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent;max-width:14em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',   // длинное имя раздела плагина — не на полэкрана (тестировщик 2.4.59)
             // (владелец 2026-12-04: «чуть меньше, чем наверху» — 1.26em ≈ 28,7 px при 1920, меню — ≈ 29,4; меньше 28 нельзя — стандарт §B)
             '.bs-tab:last-child{margin-right:0}',
             '.bs-tab:first-child{' + tr('transform-origin', '0 50%') + '}',

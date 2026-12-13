@@ -1058,6 +1058,13 @@ function guardEnv(opt) {
     const fire = (k, d) => (H[k] || []).forEach(f => f(d));
     return { M: ctx.M, clock, fire, notes, events, av, store, plays, ls, doc, w, ctx };
 }
+{   // тестировщик 2.4.59: клип «Новый год» (YouTube) не стартовал за 12 с — сторож писал «Источник не отвечает — выберите другой»
+    for (const d of [{ url: 'https://www.youtube.com/watch?v=abcdefghijk', youtube: true }, { url: 'https://www.youtube.com/watch?v=abcdefghijk' }, { url: 'https://youtu.be/abcdefghijk' }]) {
+        const g = guardEnv({ tizen: true });
+        g.fire('player:start', d); g.clock.run(60000);
+        t('сторож: YouTube (' + d.url.slice(8, 20) + (d.youtube ? ', youtube:true' : '') + ') — не следит, никаких «Источник не отвечает»', g.notes.length === 0 && g.events.length === 0);
+    }
+}
 {
     // Видео шло и встало посреди фильма: сначала подталкиваем на то же место, потом — перезапуск того же потока
     // встроенный плеер: подталкивание помогает (перемотка заново запрашивает кусок)

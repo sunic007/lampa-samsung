@@ -1039,6 +1039,8 @@
             '.bs-kar__ql-l{font-size:1.15em;color:' + DIM + ';text-transform:uppercase;letter-spacing:.05em;margin:.6em 0 .2em}' +
             '.bs-kar__qi{' + flex + ';' + mid + ';padding:.3em;border-radius:.5em;height:3.15em;box-sizing:border-box}' +
             '.bs-kar__qi--now{background:#1A2547;box-shadow:inset .16em 0 0 ' + RED + '}' +
+            // фокус в очереди (тестировщик 2.4.59: не было видно ничего); кольцо внутри — у строки contain:strict, внешнее обрезалось бы
+            '.bs-kar__qi.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:inset 0 0 0 .2em ' + RED + '}.bs-kar__qi.focus .bs-kar__qa{color:#3C4766}' +
             '.bs-kar__qimg{width:4.5em;height:2.55em;object-fit:cover;border-radius:.35em;margin-right:.6em}' +
             '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.15em;font-weight:700;' + ell + '}.bs-kar__qa{font-size:1.15em;color:' + FOG + ';' + ell + '}' +
             '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.15em;color:' + FOG + ';margin-top:.5em}' +

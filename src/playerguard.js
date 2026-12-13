@@ -223,6 +223,7 @@ var BSGuard = (function () {
         }
         if (hard && forceInner()) log('HLS: сервер', hostKey(data.url), '— сразу встроенный плеер');
     }
+    function isYoutube(data) { return !!(data.youtube || /^https?:\/\/([\w-]+\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(String(data.url || ''))); }
     function isTorrent(data) { return !!(data.torrent_hash || /\/stream\/|torrserver|:8090\//i.test(String(data.url || ''))); }
 
     /* ---------- сеанс ---------- */
@@ -233,6 +234,8 @@ var BSGuard = (function () {
         if (isTorrent(data)) { log('torrent — не следим'); return; }
         // «Телеканалы» (bstv.js) переключают каналы сами, мимо playdata — сторож чинил бы первый канал и закрывал плеер
         if (data.bstv) { log('Телеканалы — следят сами'); return; }
+        // YouTube играет свой плеер (мост youtube.html): источников и качеств у нас нет — «Источник не отвечает» ему бессмыслен (тестировщик 2.4.59)
+        if (isYoutube(data)) { log('YouTube — не следим'); return; }
         s = {
             iptv: isChannel(data),
             startedAt: Date.now(),
