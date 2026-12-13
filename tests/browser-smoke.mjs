@@ -466,7 +466,9 @@ async function streamStyle(width) {
             if (o.ctrl !== 'bs_stream_bill') fail(name + ': вниз из меню сверху — не на афишу (' + o.ctrl + ')');
         } else if (o.ctrl !== 'bs_stream_bill' || !o.bill) fail(name + ': Назад с рядов не вернул на афишу (' + o.ctrl + ')');
         o = await key('ArrowDown'); o = await key('ArrowUp');
-        if (o.ctrl !== 'bs_stream_bill') fail(name + ': вверх с первого ряда — не на афишу (' + o.ctrl + ')');
+        // с 2.4.57 (задача 24) «вверх» с ряда сначала на «Все»/«Ещё» над ним, ещё раз — на афишу
+        if (o.ctrl === 'items_line' && await page.evaluate(() => !!document.querySelector('.activity--active .items-line__more.focus'))) o = await key('ArrowUp');
+        if (o.ctrl !== 'bs_stream_bill') fail(name + ': вверх с первого ряда (через «Все») — не на афишу (' + o.ctrl + ')');
         // «Подробнее» → карточка → Назад: снова на афише и на «Подробнее»
         o = await key('ArrowRight');
         await page.keyboard.press('Enter'); await page.waitForTimeout(6000);

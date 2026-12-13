@@ -8,6 +8,8 @@
             comp.components.some(function (m) { return fn(m, 'onlyCreateAndAppend'); })) return;
         var dead = false, scheduled = false, lastCenter = null, activity = null, viewportHeight = 0;
         // После раскладки браузер уже знает высоту ряда. Старые ТВ измеряют его при выгрузке.
+        // есть не на всех ТВ — проверка typeof выше; линтер Chromium 47 этого не видит
+        // eslint-disable-next-line compat/compat
         var measure = typeof window.ResizeObserver === 'function' ? new window.ResizeObserver(function (entries) {
             entries.forEach(function (entry) {
                 if (!entry.contentRect.height) return;
