@@ -340,12 +340,16 @@ var BSTurk = (function () {
      * местам (left / top в em), окно двигается вместе с фокусом. */
     var LIVE_UP = 1, LIVE_DOWN = 4, WIN = 10, PIC_ROWS = 3, IMG_PAR = 3, LAZY_MS = 40;
     var CW = 13, CH = 7.3, CP = 13.9;                                   // кадр ряда: ширина, высота, шаг (em)
-    var RH = 10.7, KH = 5.8;                                            // высота ряда кадров и ряда «По годам» (em) — без замеров на нажатие
-    var GW = 8.4, GPX = 9.5, GPY = 18, GTOP = 1;                        // постер сетки: ширина, шаг по x и y, запас под рост рамки (em)
+    // высота ряда кадров и ряда «По годам» (em) — без замеров на нажатие; заголовок полки — с зазором до рамки карточки
+    // в фокусе (аудит дизайна 2026-12-14 №14, tests/turk-text.mjs)
+    var RH = 11.7, KH = 5.8;
+    // постер сетки: ширина, высота, шаг по x и y, запас под рост рамки (em). Подписи — 1.3em (≥ 28 px при 1920, 19 при 1280,
+    // правило 25), поэтому постер шире: слова названий не рвутся посреди слова, столбцов меньше (аудит №11–13)
+    var GW = 11.4, GH = 16.5, GPX = 12.6, GPY = 24.2, GTOP = 1.2;     // GPX: 6 столбцов, рамка справа — в безопасном поле 5%
     /* «Стрим» (body.bs-stream, вид D): текст крупнее (≥ 1.3em — 28 px при 1920, 19 при 1280, правило 25), карточка в фокусе
      * растёт на 1.1 и получает светлую рамку снаружи — шаг рядов и сетки больше, чтобы она не касалась соседей (зазор ≥ .5em,
      * browser-smoke --turk-only). Вид выбирается при создании экрана (класс bs-tk--s); «Как в Lampa» — прежние размеры. */
-    var LAY = { c: { cp: CP, rh: RH, kh: KH, gpx: GPX, gpy: GPY, gtop: GTOP }, s: { cp: 14.8, rh: 11.6, kh: 7.2, gpx: 9.9, gpy: 20, gtop: 1.3 } };
+    var LAY = { c: { cp: CP, rh: RH, kh: KH, gpx: GPX, gpy: GPY, gtop: GTOP }, s: { cp: 14.8, rh: 12.6, kh: 7.2, gpx: 13, gpy: 25.2, gtop: 1.3 } };
     function look() { try { return $('body').hasClass('bs-stream'); } catch (e) { return false; } }
 
     function div(cls, parent, text) {
@@ -1138,8 +1142,9 @@ var BSTurk = (function () {
             '.bs-tk__track{position:relative;height:' + CH + 'em}',
             '.bs-tk__line--chips .bs-tk__track{height:auto}',
             '.bs-tk__sk{position:absolute;left:0;top:0}',
-            '.bs-tk__lt{padding-left:1.85em;font-size:1.3em;font-weight:700;color:#E5E5E5;line-height:1.2;height:1.2em;margin-bottom:.1em;white-space:nowrap;overflow:hidden}',
-            '.bs-tk__rv{overflow:hidden;padding:.55em 0 .55em 2.4em}',
+            '.bs-tk__lt{padding-left:1.85em;font-size:1.3em;font-weight:700;color:#E5E5E5;line-height:1.2;height:1.2em;margin-bottom:.5em;white-space:nowrap;overflow:hidden}',
+            // поля — под рост карточки в фокусе и кольцо (.22 + .34em): rv режет всё, что за ними
+            '.bs-tk__rv{overflow:hidden;padding:.7em 0 .7em 2.4em}',
             '.bs-tk__track{white-space:nowrap;' + tr('transition', 'transform .25s ease-out') + '}',
             '.bs-tk__card{position:absolute;top:0;width:' + CW + 'em;height:' + CH + 'em;border-radius:.35em;background:#1C1C1C;white-space:normal;' + tr('transition', 'transform .2s') + '}',
             '.bs-tk__card--sk{background:#141414}',
@@ -1175,13 +1180,14 @@ var BSTurk = (function () {
             'body.bs-stream .bs-tk--grid .bs-tk__gwrap{top:10.6em}',
             '.bs-tk__grid{position:relative;' + tr('transition', 'transform .3s ease-out') + '}',
             '.bs-tk__pcard{position:absolute;width:' + GW + 'em;' + tr('transition', 'transform .2s') + '}',
-            '.bs-tk__pth{position:relative;height:12.6em;border-radius:.35em;overflow:hidden;' + grad('135deg', '315deg', '#303030 0%,#141414 100%') + '}',
+            '.bs-tk__pth{position:relative;height:' + GH + 'em;border-radius:.35em;overflow:hidden;' + grad('135deg', '315deg', '#303030 0%,#141414 100%') + '}',
             '.bs-tk__pcard.focus{' + tr('transform', 'scale(1.06)') + ';z-index:2}',
             '.bs-tk__pcard.focus .bs-tk__pth{' + ring + '}',
             // длинное слово («Сердцебиение») не режется сбоку: переносится, а что не влезло в две строки — «…» (тестер 2.4.23 H;
             // text-overflow сбоку в -webkit-box с line-clamp многоточия не рисует)
-            '.bs-tk__pt{margin-top:.45em;font-size:1em;font-weight:700;line-height:1.2;height:2.4em;word-wrap:break-word;' + clamp(2) + '}',
-            '.bs-tk__ps{font-size:.91em;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            // подписи — 1.3em, как в «Стриме» (аудит дизайна №11); год — с отступом от названия, не прилипает к двум строкам (№13)
+            '.bs-tk__pt{margin-top:.55em;font-size:1.3em;font-weight:700;line-height:1.2;height:2.4em;word-wrap:break-word;' + clamp(2) + '}',
+            '.bs-tk__ps{margin-top:.5em;font-size:1.3em;line-height:1.25;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-tk__msg{position:absolute;left:2.4em;top:1.5em;right:2.4em;color:#BDBDBD;font-size:1.15em}'
         ].concat(streamCss(tr, grad)).join('\n');
     }
@@ -1232,7 +1238,7 @@ var BSTurk = (function () {
             X + '.bs-tk__line{height:' + LAY.s.rh + 'em}',
             X + '.bs-tk__line--chips{height:' + LAY.s.kh + 'em}',
             X + '.bs-tk__lt{padding-left:1.6em;font-size:1.5em;color:' + SCR + '}',
-            X + '.bs-tk__rv{padding:.9em 0 .9em 2.4em}',
+            X + '.bs-tk__rv{padding:1.1em 0 .9em 2.4em}',
             X + '.bs-tk__card{border-radius:' + R + ';background:' + DUSK + '}',
             X + '.bs-tk__card--sk{background:' + DUSK + '}',
             // название — в подписи внизу кадра; заглушка с тем же названием сверху не нужна
@@ -1261,13 +1267,13 @@ var BSTurk = (function () {
             X + '.bs-tk__gsub{margin-top:.2em;color:' + FOG + ';font-size:1.3em;min-height:1.25em}',
             G + '.bs-tk__fbar{top:9.4em;left:1.6em;padding:.7em 0 .7em .8em}',
             X + '.bs-tk__fsep{background:' + EVE + ';height:1.9em;margin:0 1.4em 0 .1em}',
-            G + '.bs-tk__gwrap{top:13.4em;padding-left:3.4em}',
+            G + '.bs-tk__gwrap{top:13.4em;padding-left:3.6em}',      // рамка первого постера (рост 1.1) — в безопасном поле 5%
             X + '.bs-tk__pth{overflow:visible;border-radius:' + R + ';' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
             X + '.bs-tk__pth .bs-tk__img{border-radius:inherit}',
             X + '.bs-tk__pcard.focus{' + tr('transform', 'none') + '}',
             X + '.bs-tk__pcard.focus .bs-tk__pth{box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
             X + '.bs-tk__pcard.focus .bs-tk__pth:after{opacity:1}',
-            X + '.bs-tk__pt{margin-top:1.1em;font-size:1.3em;height:2.4em;color:' + SCR + '}',
+            X + '.bs-tk__pt{margin-top:1.25em;font-size:1.3em;height:2.4em;color:' + SCR + '}',
             X + '.bs-tk__ps{font-size:1.3em;color:' + FOG + '}',
             X + '.bs-tk__msg{color:' + FOG + ';font-size:1.3em}'
         ].concat(fill('.bs-tk__btn', 1.1), fill('.bs-tk__chip', 1.1), frame('.bs-tk__card', '4px'), frame('.bs-tk__pth', '4px'));
