@@ -6352,10 +6352,130 @@ var BSStream = (function () {
         var y = c ? String(c.release_date || c.first_air_date || '').slice(0, 4) : '';
         return /^\d{4}$/.test(y) ? y : '';
     }
+    /** Элементы-«selector» прямо в box (без вложенных). */
+    function ssSel(box) {
+        var out = [], i, c;
+        for (i = 0; box && i < box.children.length; i++) { c = box.children[i]; if (/(^|\s)selector(\s|$)/.test(c.className || '')) out.push(c); }
+        return out;
+    }
+    /** Элемент списка, ближайший к el по горизонтали (ряды клавиш сдвинуты, как на клавиатуре): вверх/вниз — тот же столбец. */
+    function ssNear(list, el) {
+        var best = list[0] || null, d = 1e9, x = el.offsetLeft + el.offsetWidth / 2, i, c, dx;
+        for (i = 0; i < list.length; i++) { c = list[i]; dx = Math.abs(c.offsetLeft + c.offsetWidth / 2 - x); if (dx < d) { d = dx; best = c; } }
+        return best;
+    }
+    /** Экранная клавиатура поиска «Стрима»: подпись, поле запроса, ЙЦУКЕН / QWERTY / цифры (KEYS), ряд «Пробел · ⌫ Стереть ·
+     *  Очистить · EN · 123» и голос (voiceOk). Одна на поиск «Стрима» и поиск «Караоке» (владелец 2026-12-14: «поиск в караоке
+     *  … нужно сделать как стрим поиск одинаковым») — тот же вид, те же классы bs-ss__*, тот же пульт.
+     *  Запрос и что с ним делать — у экрана: o.type(c), o.del(), o.clear(), o.heard(текст голосом); o.label — подпись;
+     *  o.bind(b) — события клавиши (поиск «Стрима» — hover:* ядра; «Караоке» — свой фокус); ОК на клавише — b.bsAct(b);
+     *  o.relaid() — раскладка сменилась (клавиши букв новые). Клавиши букв рисует keys() — экран зовёт, когда готов. */
+    function ssKeyboard(kb, o) {
+        var letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, recog = null, vTimer = 0, dead = false, vLabel = null, v = null;
+        div('bs-ss__label', kb, o.label);
+        var qEl = div('bs-ss__q', kb);
+        var qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
+        var grid = div('bs-ss__keys', kb);
+        var row = div('bs-ss__row', kb);
+        key(row, 'Пробел', 'bs-ss__key--wide', function () { o.type(' '); }, 'space');
+        key(row, '⌫ Стереть', 'bs-ss__key--wide', function () { o.del(); }, 'del');
+        key(row, 'Очистить', 'bs-ss__key--wide', function () { o.clear(); }, 'clear');
+        var abc = key(row, 'EN', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; lsSet(KB_KEY, letters); keys(); if (o.relaid) o.relaid(); }, 'lang');
+        var num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); if (o.relaid) o.relaid(); }, 'num');
+        if (voiceOk()) {
+            v = key(kb, '', 'bs-ss__voice', voice);
+            v.innerHTML = ICONS.mic;
+            vLabel = span(v, VOICE);
+        }
+        function key(box, text, cls, act, name) {
+            var b = div('bs-ss__key selector ' + (cls || ''), box, text);
+            if (name) b.setAttribute('data-act', name);
+            b.bsAct = act;
+            if (o.bind) o.bind(b);
+            return b;
+        }
+        function keys() {
+            grid.innerHTML = '';
+            KEYS[layout].forEach(function (r) {
+                var rw = div('bs-ss__krow', grid);
+                r.split('').forEach(function (c) { key(rw, c, '', function () { o.type(c); }); });
+            });
+            // на клавише — куда она переключит: «EN» / «RU»; в цифрах «123» — путь обратно к буквам
+            abc.textContent = letters === 'en' ? 'RU' : 'EN';
+            num.textContent = layout === 'num' ? (letters === 'en' ? 'ABC' : 'АБВ') : '123';
+        }
+        /** Запрос в поле; длинный — виден конец. */
+        function show(q) {
+            qIn.textContent = q || '';
+            $(qEl).toggleClass('bs-ss__q--empty', !q);
+            try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}
+        }
+        function rows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(ssSel(grid.children[i])); return out; }
+        /** Пульт по клавиатуре: клавиши — по рядам (вверх/вниз — ближайший столбец), ряд слов, голос. Ответ: клавиша, 'res' (с
+         *  правого края — к результатам), 'menu' (с левого края), null (дальше некуда), undefined — el не клавиша. */
+        function nav(el, dir) {
+            var rs = rows(), wide = ssSel(row), j = wide.indexOf(el), ri = -1, ci = -1, r, rw;
+            for (r = 0; el && r < rs.length && ri < 0; r++) { ci = rs[r].indexOf(el); if (ci >= 0) ri = r; }
+            if (ri >= 0) {
+                rw = rs[ri];
+                if (dir === 'left') return ci ? rw[ci - 1] : 'menu';
+                if (dir === 'right') return ci + 1 < rw.length ? rw[ci + 1] : 'res';
+                if (dir === 'up') return ri ? ssNear(rs[ri - 1], el) : null;
+                return ri + 1 < rs.length ? ssNear(rs[ri + 1], el) : ssNear(wide, el);
+            }
+            if (j >= 0) {
+                if (dir === 'left') return j ? wide[j - 1] : 'menu';
+                if (dir === 'right') return j + 1 < wide.length ? wide[j + 1] : 'res';
+                if (dir === 'up') return rs.length ? ssNear(rs[rs.length - 1], el) : null;
+                return v;
+            }
+            if (el && el === v) {
+                if (dir === 'left') return 'menu';
+                if (dir === 'right') return 'res';
+                return dir === 'up' ? wide[0] || null : null;
+            }
+            return undefined;
+        }
+        /** Голос: на кнопке «Говорите…», пока слушаем; не расслышали или нет микрофона — кнопка как была и короткая подсказка. */
+        function voice() {
+            var R = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!R) return;
+            var got = false, err = '', done = false;
+            var fin = function () {
+                if (done) return;
+                done = true;
+                if (vLabel) vLabel.textContent = VOICE;
+                if (got || dead) return;
+                try { Lampa.Noty.show(/not-allowed|service-not-allowed|audio-capture/.test(err) ? 'Нет доступа к микрофону' : 'Не расслышали — попробуйте ещё раз'); } catch (x) {}
+            };
+            try {
+                var r = new R();
+                recog = r;
+                r.lang = 'ru-RU';
+                r.onresult = function (e) { try { var s = String(e.results[0][0].transcript || ''); if (s) { got = true; o.heard(s); } } catch (x) {} };
+                r.onerror = function (e) { err = String((e && e.error) || 'error'); };
+                r.onend = function () { if (recog === r) recog = null; fin(); };
+                r.start();
+                if (vLabel) vLabel.textContent = 'Говорите…';
+                // запасной таймер: некоторые движки так и не присылают onend — кнопка не должна застрять на «Говорите…»
+                clearTimeout(vTimer);
+                vTimer = setTimeout(function () { if (done || dead) return; try { r.stop(); } catch (x) {} vTimer = setTimeout(fin, 1500); }, 12000);
+            } catch (e) { log('голос', e && e.message); err = 'error'; fin(); }
+        }
+        /** Экран закрыт: микрофон больше не слушает. */
+        function stop() {
+            dead = true;
+            clearTimeout(vTimer);
+            if (recog) { try { recog.abort(); } catch (e) {} recog = null; }
+        }
+        return { grid: grid, row: row, abc: abc, num: num, voice: v, keys: keys, show: show, rows: rows, nav: nav, stop: stop,
+            first: function () { return $(grid).find('.bs-ss__key')[0] || null; } };
+    }
     function SearchScreen(object) {
         object = object || {};
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
-        var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, qEl, qIn, rTitle, rGrid, vLabel;
+        var q = '', fullAt = 0, timer = 0, dead = false, seq = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, rTitle, rGrid, KB = null;
+        var sel = ssSel, nearest = ssNear;
         var tab = tabOk(object.bs_tab) ? object.bs_tab : tabLast(), tabsEl, view, body, srcEl, store = null, shown = [], mode = '', committed = '', tabT = 0, scrollY = 0, met = null, painted = 0;
         // backKey/backIdx — плитка, к которой вернуться (экран создан заново после карточки); toFirst — после недавнего запроса
         // фокус на первую плитку; stale — набран новый запрос, его ответа ещё нет (прежние плитки не нажимаются); fNow — что в фокусе
@@ -6365,21 +6485,16 @@ var BSStream = (function () {
             return this.render();
         };
         function build() {
-            div('bs-ss__label', kb, 'Поиск фильмов, сериалов, актёров');
-            qEl = div('bs-ss__q', kb);
-            qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
-            grid = div('bs-ss__keys', kb);
-            row = div('bs-ss__row', kb);
-            key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); }, 'space');
-            key(row, '⌫ Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); }, 'del');
-            key(row, 'Очистить', 'bs-ss__key--wide', function () { if (q) { q = ''; changed(); } }, 'clear');
-            self.abc = key(row, 'EN', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; lsSet(KB_KEY, letters); keys(); }, 'lang');
-            self.num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); }, 'num');
-            if (voiceOk()) {
-                var v = key(kb, '', 'bs-ss__voice', voice);
-                v.innerHTML = ICONS.mic;
-                vLabel = span(v, VOICE);
-            }
+            KB = ssKeyboard(kb, {
+                label: 'Поиск фильмов, сериалов, актёров',
+                type: type,
+                del: function () { q = q.slice(0, -1); changed(); },
+                clear: function () { if (q) { q = ''; changed(); } },
+                heard: function (s) { q = s.slice(0, Q_MAX); changed(); },
+                relaid: function () { refresh(); },
+                bind: function (b) { $(b).on('hover:enter', function () { b.bsAct(b); }).on('hover:focus', function () { last = lastKey = fNow = b; }); }
+            });
+            grid = KB.grid; row = KB.row; self.abc = KB.abc; self.num = KB.num;
             tabsEl = div('bs-ss__tabs', res);
             // одна кнопка «Везде · 60 ▾»: ОК — список разделов и источников (владелец 2026-12-03: выпадающий список, не ряд кнопок)
             var pb = div('bs-ss__tab bs-ss__tab--on selector', tabsEl);
@@ -6404,28 +6519,12 @@ var BSStream = (function () {
                 last = lastRes = tl[i - 1] || curTab();
                 askLazy();
             }).on('hover:focus', function () { last = lastRes = fNow = aiEl; reveal(aiEl); });
-            keys();
+            KB.keys();
+            refresh();
             // вернулись к экрану, который ядро создало заново (после карточки): тот же запрос, вкладка и плитка (по ключу, запасной — номер)
             if (object.bs_key || (typeof object.bs_idx === 'number' && object.bs_idx >= 0)) { backKey = String(object.bs_key || ''); backIdx = typeof object.bs_idx === 'number' && object.bs_idx >= 0 ? object.bs_idx : -1; }
             if (object.bs_q) q = String(object.bs_q).slice(0, Q_MAX);
             changed(true);
-        }
-        function key(box, text, cls, act, name) {
-            var b = div('bs-ss__key selector ' + (cls || ''), box, text);
-            if (name) b.setAttribute('data-act', name);
-            $(b).on('hover:enter', function () { act(b); }).on('hover:focus', function () { last = lastKey = fNow = b; });
-            return b;
-        }
-        function keys() {
-            grid.innerHTML = '';
-            KEYS[layout].forEach(function (r) {
-                var rw = div('bs-ss__krow', grid);
-                r.split('').forEach(function (c) { key(rw, c, '', function () { type(c); }); });
-            });
-            // на клавише — куда она переключит: «EN» / «RU»; в цифрах «123» — путь обратно к буквам
-            self.abc.textContent = letters === 'en' ? 'RU' : 'EN';
-            self.num.textContent = layout === 'num' ? (letters === 'en' ? 'ABC' : 'АБВ') : '123';
-            refresh();
         }
         function type(c) {
             if (q.length >= Q_MAX) {                                        // не молча; подсказка — не чаще раза в 3 с
@@ -6436,9 +6535,7 @@ var BSStream = (function () {
             changed();
         }
         function changed(first) {
-            qIn.textContent = q || '';
-            $(qEl).toggleClass('bs-ss__q--empty', !q);
-            try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
+            KB.show(q);
             clearTimeout(timer);
             if (!first) { noBack(); object.bs_q = q; object.bs_key = ''; object.bs_idx = -1; }
             if (q && rec.firstChild) { if (recs().indexOf(last) >= 0) last = alive(lastKey); rec.innerHTML = ''; met = null; }   // набираем — недавние убрать
@@ -6781,32 +6878,6 @@ var BSStream = (function () {
             if (bot - y > m.vh - m.pad - m.sb) y = bot - m.vh + m.pad + m.sb;
             scrollTo(Math.max(0, Math.round(y)));
         }
-        /** Голос: на кнопке «Говорите…», пока слушаем; не расслышали или нет микрофона — кнопка как была и короткая подсказка. */
-        function voice() {
-            var R = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!R) return;
-            var got = false, err = '', done = false;
-            var fin = function () {
-                if (done) return;
-                done = true;
-                if (vLabel) vLabel.textContent = VOICE;
-                if (got || dead) return;
-                try { Lampa.Noty.show(/not-allowed|service-not-allowed|audio-capture/.test(err) ? 'Нет доступа к микрофону' : 'Не расслышали — попробуйте ещё раз'); } catch (x) {}
-            };
-            try {
-                var r = new R();
-                recog = r;
-                r.lang = 'ru-RU';
-                r.onresult = function (e) { try { var s = String(e.results[0][0].transcript || ''); if (s) { got = true; q = s.slice(0, Q_MAX); changed(); } } catch (x) {} };
-                r.onerror = function (e) { err = String((e && e.error) || 'error'); };
-                r.onend = function () { if (recog === r) recog = null; fin(); };
-                r.start();
-                if (vLabel) vLabel.textContent = 'Говорите…';
-                // запасной таймер: некоторые движки так и не присылают onend — кнопка не должна застрять на «Говорите…»
-                clearTimeout(vTimer);
-                vTimer = setTimeout(function () { if (done || dead) return; try { r.stop(); } catch (x) {} vTimer = setTimeout(fin, 1500); }, 12000);
-            } catch (e) { log('голос', e && e.message); err = 'error'; fin(); }
-        }
         /** Фокус и набор элементов пульта. added — плитки только дописаны: фокус тот же — их просто добавить (hover:focus
          *  не стреляет заново на каждый ответ источника). */
         function refresh(added) {
@@ -6820,11 +6891,6 @@ var BSStream = (function () {
             } catch (e) {}
         }
         function alive(el) { return el && document.body.contains(el) ? el : null; }
-        function sel(box) {
-            var out = [], i, c;
-            for (i = 0; box && i < box.children.length; i++) { c = box.children[i]; if (/(^|\s)selector(\s|$)/.test(c.className || '')) out.push(c); }
-            return out;
-        }
         function recs() { var b = rec && rec.lastChild; return b && /bs-ss__rqs/.test(b.className || '') ? sel(b) : []; }
         function curTab() { return sel(tabsEl)[0] || null; }
         function toRes() { return alive(lastRes) || recs()[0] || sel(rGrid)[0] || curTab(); }
@@ -6839,13 +6905,6 @@ var BSStream = (function () {
             return nearest(line, el);
         }
         function toKb() { return alive(lastKey) || $(grid).find('.bs-ss__key')[0] || null; }
-        function kbRows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(sel(grid.children[i])); return out; }
-        /** Клавиша ряда, ближайшая по горизонтали (ряды сдвинуты, как на клавиатуре): вверх/вниз — тот же столбец. */
-        function nearest(list, el) {
-            var best = list[0] || null, d = 1e9, x = el.offsetLeft + el.offsetWidth / 2, i, c, dx;
-            for (i = 0; i < list.length; i++) { c = list[i]; dx = Math.abs(c.offsetLeft + c.offsetWidth / 2 - x); if (dx < d) { d = dx; best = c; } }
-            return best;
-        }
         var RC = 3;                                     // плиток результатов в ряд
         /** Пульт: клавиши — по рядам (вверх/вниз — ближайший столбец), с края — в результаты (3 в ряд) и обратно; над
          *  результатами — вкладки (влево/вправо — по вкладкам, вниз — в результаты, вверх с первого ряда — на вкладку).
@@ -6858,24 +6917,10 @@ var BSStream = (function () {
         }
         function move(dir) {
             noBack();
-            var el = alive(last), rows = kbRows(), wide = sel(row), tl = sel(rGrid), tb = sel(tabsEl), v = $(kb).find('.bs-ss__voice')[0] || null;
-            var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw, rq = recs(), h = rq.indexOf(el), b = tb.indexOf(el);
-            for (r = 0; el && r < rows.length && ri < 0; r++) { ci = rows[r].indexOf(el); if (ci >= 0) ri = r; }
-            if (ri >= 0) {
-                rw = rows[ri];
-                if (dir === 'left') { if (ci) to = rw[ci - 1]; else menu = true; }
-                else if (dir === 'right') to = ci + 1 < rw.length ? rw[ci + 1] : toRes();
-                else if (dir === 'up') to = ri ? nearest(rows[ri - 1], el) : null;
-                else to = ri + 1 < rows.length ? nearest(rows[ri + 1], el) : nearest(wide, el);
-            } else if (j >= 0) {
-                if (dir === 'left') { if (j) to = wide[j - 1]; else menu = true; }
-                else if (dir === 'right') to = j + 1 < wide.length ? wide[j + 1] : toRes();
-                else if (dir === 'up') to = rows.length ? nearest(rows[rows.length - 1], el) : null;
-                else to = v;
-            } else if (el && el === v) {
-                if (dir === 'left') menu = true;
-                else if (dir === 'right') to = toRes();
-                else if (dir === 'up') to = wide[0] || null;
+            var el = alive(last), tl = sel(rGrid), tb = sel(tabsEl), k = KB.nav(el, dir);
+            var t = tl.indexOf(el), m = tl.length, to = null, menu = false, rq = recs(), h = rq.indexOf(el), b = tb.indexOf(el);
+            if (k !== undefined) {                          // клавиатура: общий пульт ssKeyboard
+                if (k === 'menu') menu = true; else to = k === 'res' ? toRes() : k;
             } else if (b >= 0) {
                 if (dir === 'left') to = toKb();
                 else if (dir === 'down') to = rq[0] || tl[0] || null;
@@ -6934,12 +6979,11 @@ var BSStream = (function () {
             dead = true;
             kbOff();
             clearTimeout(timer);
-            clearTimeout(vTimer);
             clearTimeout(keepT);
             clearTimeout(tabT);
             cancel(store);
             try { if (window.BSTurk && fn(BSTurk, '_drop')) BSTurk._drop(self); } catch (e) {}
-            if (recog) { try { recog.abort(); } catch (e) {} recog = null; }     // ушли из поиска — микрофон не слушает дальше
+            if (KB) KB.stop();                                 // ушли из поиска — микрофон не слушает дальше
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         this._type = function (s) { for (var i = 0; i < s.length; i++) type(s.charAt(i)); };
@@ -6960,7 +7004,7 @@ var BSStream = (function () {
      * меняется только их текст: слабым ТВ не строить сотни элементов), справа очередь. ОК — в очередь, удержать ОК — меню.
      * Песни играет встроенный плеер YouTube Lampa (как клипы «Нового года»), очередь — его плейлистом; за 20 с до конца
      * песни в углу — «Дальше через 0:19». Цветные и цифровые кнопки не нужны: на пульте Samsung Smart Remote их нет. */
-    var C_KAR = 'bs_karaoke', KAR_KEY = 'bs_kar_data', KAR_Q = 'bs_kar_q', KAR_FAV = 'bs_kar_fav', KAR_REC = 'bs_kar_recent', KAR_N = 8, KAR_NEXT_S = 20;
+    var C_KAR = 'bs_karaoke', KAR_KEY = 'bs_kar_data', KAR_Q = 'bs_kar_q', KAR_FAV = 'bs_kar_fav', KAR_REC = 'bs_kar_recent', KAR_QS = 'bs_kar_qs', KAR_N = 8, KAR_NEXT_S = 20;
     var KAR_CATS = [{ id: 'fav', name: '★ Мои песни' }, { id: 'rec', name: 'Пели недавно' }, { sep: 1 }, { id: 'ny', name: 'Новогодние' }, { id: 'kids', name: 'Детские' },
         { id: 'pop', name: 'Популярное' }, { id: 'ru', name: 'Русские хиты' }, { id: 'world', name: 'Зарубежные' }, { id: 'uz', name: 'Узбекские' }, { sep: 1 }, { id: 'art', name: 'Исполнители А–Я' }];
     var KAR_ID = /^[\w-]{11}$/;
@@ -7207,7 +7251,6 @@ var BSStream = (function () {
     var KAR_ROOM = 'bs_kar_room', KAR_WHO = 'bs_kar_who', KAR_ROOM_RE = /^lampa-kar-[a-z2-9]{24}$/, KAR_LAN_RE = /^[a-z2-9]{24}$/, KAR_LAN = 'bs_kar_lan';
     var KAR_RELAYS = ['https://ntfy.sh/', 'https://ntfy.envs.net/', 'https://ntfy.adminforge.de/', 'https://ntfy.hostux.net/'];   // как RELAYS в bstg.js
     var KAR_PAGES = ['https://sunic.stream/kar/#', 'https://sunic007.github.io/lampa-samsung/kar.html#'];
-    function karMic() { try { return !!(window.SpeechRecognition || window.webkitSpeechRecognition) && Lampa.Platform.screen('tv') && Lampa.Storage.field('keyboard_type') !== 'integrate'; } catch (e) { return false; } }
     function karWho() { var w = null; try { w = JSON.parse(lsGet(KAR_WHO) || '{}'); } catch (e) { w = null; } return w && typeof w === 'object' && !isArr(w) ? w : {}; }
     /** Комната: одна на ТВ на 12 часов (вечеринка), потом новая — старый QR больше не добавляет. */
     function karRoomAlive() { var r = null; try { r = JSON.parse(lsGet(KAR_ROOM) || 'null'); } catch (e) { r = null; } return !!r && KAR_ROOM_RE.test(r.t || '') && Date.now() - (+r.at || 0) < 43200000 && Date.now() >= (+r.at || 0); }
@@ -7520,6 +7563,11 @@ var BSStream = (function () {
          * Детские» — строкой над буквами в «Исполнителях А–Я» и над найденным в поиске. */
         var flt = K.flt || 'all', fltAt = 0, fltBox = null, fltEls = [], fltT = 0;
         var warmT = 0;
+        /* Поиск — как поиск «Стрима» (владелец 2026-12-14: «поиск в караоке … нужно сделать как стрим поиск одинаковым»): ОК на
+         * поле — слева вместо разделов та же экранная клавиатура (ssKeyboard, 70-search-screen.js), справа найденные песни
+         * сразу по мере набора (KAR_FIND_MS после клавиши); до набора — недавние запросы и «Популярное». Очередь на это время
+         * скрыта (место клавиатуре); «Назад» — к разделам. srch — режим поиска, kbBox/KB — клавиатура, kEl — клавиша в фокусе. */
+        var srch = false, kbBox = null, KB = null, kEl = null, findT = 0, srchBack = null, KAR_FIND_MS = 250, findMs = 0;
         this.create = function () { try { build(); } catch (e) { log('караоке:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function build() {
@@ -7528,9 +7576,20 @@ var BSStream = (function () {
             var logo = div('bs-kar__logo', top), mic = div('bs-kar__mic', logo);
             mic.innerHTML = ICONS.mic || '';
             div('bs-kar__name', logo, 'Караоке');
-            searchEl = div('bs-kar__search', top, karMic() ? 'Песня или исполнитель · можно голосом 🎤' : 'Песня или исполнитель');
+            searchEl = div('bs-kar__search', top, voiceOk() ? 'Песня или исполнитель · можно голосом 🎤' : 'Песня или исполнитель');
             noteEl = div('bs-kar__note', top, 'Песни с YouTube');
-            var main = div('bs-kar__main', html), cb = div('bs-kar__cats', main), mid = div('bs-kar__mid', main);
+            var main = div('bs-kar__main', html);
+            kbBox = div('bs-ss__kb bs-kar__kb', main);
+            var cb = div('bs-kar__cats', main), mid = div('bs-kar__mid', main);
+            KB = ssKeyboard(kbBox, {
+                label: 'Песня или исполнитель',
+                type: kType,
+                del: function () { if (query) { query = query.slice(0, -1); kChanged(); } },
+                clear: function () { if (query) { query = ''; kChanged(); } },
+                heard: function (t) { if (!srch || dead) return; query = t.slice(0, Q_MAX); kChanged(); },
+                relaid: function () { if (area === 'kb' && !alive(kEl)) { kEl = KB.first(); paint(); } }
+            });
+            KB.keys();
             KAR_CATS.forEach(function (c) {
                 if (c.sep) return div('bs-kar__sep', cb);
                 var e = div('bs-kar__cat', cb, c.name);
@@ -7585,12 +7644,12 @@ var BSStream = (function () {
             if (!d) return;
             if (id === 'fav' || id === 'rec') list = idsToList(karIds(id === 'fav' ? KAR_FAV : KAR_REC));
             else if (id === 'art') list = flt === 'all' ? d.arts : artsOf(flt);
-            else if (id === 'find') list = find(query);
+            else if (id === 'find') list = findList();
             else list = d.c[id] || [];
             if (!keepPos) { off = 0; at = 0; }
             if (at > list.length - 1) at = Math.max(0, list.length - 1);   // сняли последнюю из «Мои песни» — фокус на живой строке
             if (off > at) off = at;
-            if (!list.length && area === 'rows') area = 'cats';
+            if (!list.length && area === 'rows') area = srch ? 'kb' : 'cats';
             letters = [];
             if (id === 'art') { for (var i = 0; i < list.length; i++) if (!i || list[i].l !== list[i - 1].l) letters.push({ l: list[i].l, i: i }); }
             paintHead(); paintFlt(); paintAbc(); paintRows(); paint();
@@ -7624,9 +7683,27 @@ var BSStream = (function () {
             }
             return o;
         }
+        /** Набрано меньше 2 букв (как поиск «Стрима») — недавние запросы ({rq}) и «Популярное»; иначе — найденные песни. */
+        function findList() {
+            if (query.replace(/\s/g, '').length >= 2) return find(query);
+            var o = [], r = karQs(), i, p = d.c.pop || [];
+            for (i = 0; i < r.length; i++) o.push({ rq: r[i] });
+            for (i = 0; i < p.length && o.length < 60; i++) if (flt === 'all' || d.lg[p[i]] === flt) o.push(p[i]);
+            return o;
+        }
+        function karQs() { var v = null; try { v = JSON.parse(lsGet(KAR_QS) || '[]'); } catch (e) { v = null; } return isArr(v) ? v.filter(function (x) { return typeof x === 'string' && x; }).slice(0, 5) : []; }
+        /** Запрос «принят» (с найденной песней что-то сделали) — в недавние, новые первыми, без повторов. */
+        function karQsAdd() {
+            var t = query.replace(/\s+/g, ' ').replace(/^\s|\s$/g, ''), r;
+            if (cat !== 'find' || t.replace(/\s/g, '').length < 2) return;
+            r = karQs().filter(function (x) { return x.toLowerCase() !== t.toLowerCase(); });
+            r.unshift(t);
+            lsSet(KAR_QS, JSON.stringify(r.slice(0, 5)));
+        }
         function catName(id) { for (var i = 0; i < cats.length; i++) if (cats[i].id === id) return cats[i].name; return ''; }
         function paintHead() {
             if (artist) { headT.textContent = artist; headH.textContent = '· ' + karSongs(list.length) + ' · «Назад» — к исполнителям'; }
+            else if (cat === 'find' && query.replace(/\s/g, '').length < 2) { headT.textContent = list.length && list[0] && list[0].rq ? 'Недавние запросы и популярное' : 'Популярное'; headH.textContent = query ? '· наберите ещё букву' : '· наберите песню или исполнителя'; }
             else if (cat === 'find') { headT.textContent = '«' + query + '»'; headH.textContent = list.length ? '· найдено: ' + karSongs(list.length) : '· ничего не нашли'; }
             else if (cat === 'art') { headT.textContent = 'Исполнители'; headH.textContent = '· ' + list.length + ' · ОК — песни исполнителя'; }
             else {
@@ -7634,6 +7711,7 @@ var BSStream = (function () {
                 headH.textContent = list.length ? '· ' + karSongs(list.length) : cat === 'fav' ? '· удержите ОК на песне → «В Мои песни»' : cat === 'rec' ? '· здесь будут спетые песни' : '· пока пусто';
             }
             hint.textContent = hint.bsText = cat === 'art' && !artist ? 'ОК — песни исполнителя' : 'ОК — в очередь · удержать ОК — петь сразу, в «Мои песни», все песни исполнителя';
+            if (srch && area === 'kb') hint.textContent = 'Песни ищутся сразу, пока набираете · «Назад» — к разделам';
         }
         function paintAbc() {
             var on = cat === 'art' && !artist && letters.length > 1;
@@ -7657,7 +7735,8 @@ var BSStream = (function () {
         /** Строки: у каждой — ключ того, что в ней написано; совпал — строку не трогаем (после сдвига списка на одну песню
          *  меняется одна строка, а не восемь: замер 2.4.48 при CPU ×6 — 20–30 мс пересчёта на шаг). */
         function paintRows() {
-            var q = karIds(KAR_Q), i, r, v, x, n = vis(), key;
+            var q = karIds(KAR_Q), i, r, v, x, n = vis(), key, rq = 0;
+            while (cat === 'find' && list[rq] && list[rq].rq) rq++;          // песни после недавних запросов — с номера 1
             for (i = 0; i < KAR_N; i++) {
                 r = rows[i]; v = i < n ? list[off + i] : undefined;
                 if (v === undefined) { flipCls(r, 'hide', true); r.bsKey = ''; continue; }
@@ -7672,14 +7751,23 @@ var BSStream = (function () {
                     flipCls(r.bsQ, 'bs-kar__qm--in', false);
                     continue;
                 }
+                if (v && v.rq) {                                     // недавний запрос (поиск, пока ничего не набрано)
+                    key = 'r' + v.rq;
+                    if (r.bsKey === key) continue;
+                    r.bsKey = key;
+                    flipCls(r, 'bs-kar__row--art', true);
+                    r.bsN.textContent = '↺'; r.bsS.textContent = v.rq; r.bsA.textContent = 'Недавний запрос'; r.bsD.textContent = ''; r.bsQ.textContent = '›';
+                    flipCls(r.bsQ, 'bs-kar__qm--in', false);
+                    continue;
+                }
                 x = typeof v === 'number' ? d.s[v] : null;
                 if (!x) { flipCls(r, 'hide', true); r.bsKey = ''; continue; }
                 var inq = q.indexOf(x.id) >= 0;
-                key = 's' + v + '|' + (off + i) + '|' + inq;
+                key = 's' + v + '|' + (off + i - rq) + '|' + inq;
                 if (r.bsKey === key) continue;
                 r.bsKey = key;
                 flipCls(r, 'bs-kar__row--art', false);
-                r.bsN.textContent = String(off + i + 1);
+                r.bsN.textContent = String(off + i + 1 - rq);
                 var src = 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg';
                 if (r.bsImg.getAttribute('src') !== src) r.bsImg.setAttribute('src', src);
                 r.bsS.textContent = x.s; r.bsA.textContent = x.a || ' '; r.bsD.textContent = karDur(x.d);
@@ -7737,6 +7825,7 @@ var BSStream = (function () {
         var fEl = null;
         function focusEl() {
             if (area === 'search') return searchEl;
+            if (area === 'kb') return alive(kEl) || (kEl = KB.first());
             if (area === 'cats') return catEls[catAt];
             if (area === 'abc') return abcIn ? abcIn.children[abcAt] : null;
             if (area === 'flt') return fltEls[fltAt];
@@ -7750,7 +7839,7 @@ var BSStream = (function () {
             fEl = el;
             if (el) flipCls(el, 'focus', true);
             for (var i = 0; i < catEls.length; i++) flipCls(catEls[i], 'bs-kar__cat--on', cats[i].id === cat);
-            var h = area === 'q' ? 'ОК на песне очереди — петь следующей, выше, ниже, убрать' : area === 'btns' && btnAt === 0 ? 'Гости добавляют песни со своих телефонов по QR-коду' : hint.bsText;
+            var h = srch && area === 'kb' ? 'Песни ищутся сразу, пока набираете · «Назад» — к разделам' : area === 'q' ? 'ОК на песне очереди — петь следующей, выше, ниже, убрать' : area === 'btns' && btnAt === 0 ? 'Гости добавляют песни со своих телефонов по QR-коду' : hint.bsText;
             if (h && hint.textContent !== h) hint.textContent = h;
         }
         function rowsAt(n) {                                   // фокус на песню n: список едет так, чтобы она была видна
@@ -7763,6 +7852,7 @@ var BSStream = (function () {
             paintRows();
         }
         function move(dir) {
+            if (srch) return kMove(dir);
             if (area === 'search') {
                 if (dir === 'right') { toQueue(); return paint(); }
                 if (dir === 'down') area = fltOn() ? 'flt' : list.length && cat !== 'art' ? 'rows' : 'cats';
@@ -7808,6 +7898,62 @@ var BSStream = (function () {
             }
             paint();
         }
+        /** Пульт в поиске: клавиатура — общим пультом ssKeyboard (с правого края — к песням), чипы языков над песнями, песни;
+         *  влево с чипов и песен — на клавиатуру (на ту же клавишу), вправо с песен некуда. */
+        function kMove(dir) {
+            var k;
+            if (area === 'kb') {
+                k = KB.nav(alive(kEl) || KB.first(), dir);
+                if (k === 'res') kRes();
+                else if (k && k !== 'menu') kEl = k;
+            } else if (area === 'flt') {
+                if (dir === 'left') { if (fltAt) { fltAt--; fltSoon(); } else { fltSet(KAR_FLT[fltAt].id); area = 'kb'; } }
+                else if (dir === 'right') { if (fltAt < KAR_FLT.length - 1) { fltAt++; fltSoon(); } }
+                else if (dir === 'down') { fltSet(KAR_FLT[fltAt].id); if (list.length) { area = 'rows'; rowsAt(at); } }
+            } else if (area === 'rows') {
+                if (dir === 'up') { if (at > 0) rowsAt(at - 1); else area = 'flt'; }
+                else if (dir === 'down') { if (at < list.length - 1) rowsAt(at + 1); }
+                else if (dir === 'left') area = 'kb';
+            } else area = 'kb';
+            paint();
+        }
+        function kRes() { if (list.length) { area = 'rows'; rowsAt(at); } else area = 'flt'; }
+        function kType(c) {
+            if (query.length >= Q_MAX) { try { Lampa.Noty.show('В запросе не больше ' + Q_MAX + ' букв'); } catch (e) {} return; }
+            query += c;
+            kChanged();
+        }
+        /** Запрос сменился: поле — сразу, песни — через KAR_FIND_MS после последней клавиши (набирают подряд — не ищем на каждую). */
+        function kChanged() {
+            KB.show(query);
+            clearTimeout(findT);
+            findT = setTimeout(function () { findT = 0; if (!dead && srch && d) { var t0 = Date.now(); setCat('find'); paint(); findMs = Date.now() - t0; } }, KAR_FIND_MS);
+        }
+        /** Войти в поиск: клавиатура вместо разделов, очередь скрыта; запрос — пустой, недавние и «Популярное». */
+        function kOpen() {
+            if (!d) { try { Lampa.Noty.show('Песни ещё загружаются, подождите'); } catch (e) {} return; }
+            srchBack = { cat: cat, at: at, off: off };
+            srch = true; query = ''; at = 0; off = 0;
+            if (KAR_LANGS.indexOf(cat) >= 0) flt = K.flt = cat;   // искали из «Узбекских» — ищем узбекские (можно сменить)
+            flipCls(html, 'bs-kar--find', true);
+            KB.show('');
+            area = 'kb'; kEl = KB.first();
+            setCat('find');
+            paint();
+        }
+        function kClose() {
+            var b = srchBack;
+            clearTimeout(findT); findT = 0;
+            srch = false; srchBack = null;
+            flipCls(html, 'bs-kar--find', false);
+            searchEl.textContent = voiceOk() ? 'Песня или исполнитель · можно голосом 🎤' : 'Песня или исполнитель';   // поиск снова — с пустого, как в «Стриме»
+            query = '';
+            if (b) { setCat(b.cat); off = b.off; at = b.at; }
+            area = 'search';
+            if (list.length) rowsAt(at);
+            paint();
+        }
+        function alive(el) { return el && document.body.contains(el) ? el : null; }
         /* Листаем разделы — сразу двигается только фокус, а список меняется, когда пульт остановился (0,18 с): на слабом ТВ смена
          * списка — это 8 строк текста и картинок, а за удержанной кнопкой они не успевали (тестер 2.4.47: 35–110 мс на шаг).
          * Ушли вправо, ОК, «Назад» — список меняется сразу. */
@@ -7849,18 +7995,22 @@ var BSStream = (function () {
             var q = karIds(KAR_Q), i = q.indexOf(x.id);
             if (i >= 0) q.splice(i, 1); else q.push(x.id);
             karSave(KAR_Q, q); karWhoSet(x.id, '');
+            if (srch) karQsAdd();
             self.paintQueue(); karSync();
-            try { Lampa.Noty.show(i >= 0 ? 'Убрали из очереди' : 'В очереди: ' + q.length + ' · «▶ Петь» справа'); } catch (e) {}
+            try { Lampa.Noty.show(i >= 0 ? 'Убрали из очереди' : 'В очереди: ' + q.length + (srch ? ' · «Назад» — к очереди' : ' · «▶ Петь» справа')); } catch (e) {}
         }
         function sing(first) {
             var q = karIds(KAR_Q);
             if (!d) { try { Lampa.Noty.show('Песни ещё загружаются, подождите'); } catch (e) {} return; }   // тестер 2.4.47: была ошибка JS
+            if (first && srch) karQsAdd();
             if (first) { if (q.indexOf(first) >= 0) q.splice(q.indexOf(first), 1); q.unshift(first); karSave(KAR_Q, q); }
             if (!q.length) { try { Lampa.Noty.show('Очередь пуста: ОК на песне добавляет её'); } catch (e) {} return; }
             karPlay(d, q);
         }
         function enter() {
-            if (area === 'search') return ask();
+            if (area === 'search') return kOpen();
+            if (area === 'kb') { var kk = alive(kEl) || KB.first(); if (kk && kk.bsAct) kk.bsAct(kk); return paint(); }
+            if (srch && area === 'rows' && list[at] && list[at].rq) { query = String(list[at].rq).slice(0, Q_MAX); KB.show(query); clearTimeout(findT); setCat('find'); rowsAt(0); return paint(); }
             if (area === 'flt') { fltSet(KAR_FLT[fltAt].id); return paint(); }
             if (area === 'cats') { catNow(); area = list.length ? (cat === 'art' && letters.length > 1 ? 'abc' : 'rows') : area; if (area === 'rows') rowsAt(at); return paint(); }
             if (area === 'abc') { var L = letters[abcAt]; if (L) { area = 'rows'; off = Math.min(L.i, Math.max(0, list.length - vis())); rowsAt(L.i); } return paint(); }
@@ -7880,7 +8030,8 @@ var BSStream = (function () {
         function openArtist(a) {
             var n = artOf(a);
             if (!n) return;
-            artBack = { cat: cat, at: at, off: off, area: area };
+            artBack = { cat: cat, at: at, off: off, area: area, srch: srch };
+            if (srch) { srch = false; flipCls(html, 'bs-kar--find', false); }   // песни исполнителя — обычным экраном; «Назад» — снова в поиск
             artist = a; list = n.n.slice(0); off = 0; at = 0; area = 'rows';
             if (flt !== 'all' && n.g[flt]) list = list.filter(function (i) { return d.lg[i] === flt; });   // «Узбекские» — его узбекские песни
             paintHead(); paintFlt(); paintAbc(); paintRows(); paint();
@@ -7888,6 +8039,7 @@ var BSStream = (function () {
         function long() {
             if (area === 'q') return qMenu();
             var x = area === 'rows' ? curSong() : null;
+            if (area === 'kb') return enter();                      // удержали ОК на клавише — та же буква
             if (!x || (cat === 'art' && !artist)) return enter();
             var q = karIds(KAR_Q), fav = karIds(KAR_FAV), items = [{ title: '▶ Петь сейчас', v: 'now' }, { title: q.indexOf(x.id) >= 0 ? 'Убрать из очереди' : '＋ В очередь', v: 'q' },
                 { title: fav.indexOf(x.id) >= 0 ? 'Убрать из «Мои песни»' : '★ В «Мои песни»', v: 'fav' }];
@@ -7911,29 +8063,16 @@ var BSStream = (function () {
                 }
             });
         }
-        function ask() {
-            try {
-                Lampa.Input.edit({ free: true, title: 'Песня или исполнитель', nosave: true, value: query }, function (v) {
-                    Lampa.Controller.toggle('content');
-                    v = String(v || '').replace(/^\s+|\s+$/g, '').slice(0, 60);
-                    if (!v || !d) return;
-                    query = v; searchEl.textContent = v;
-                    if (KAR_LANGS.indexOf(cat) >= 0) flt = K.flt = cat;   // искали из «Узбекских» — ищем узбекские (можно сменить)
-                    setCat('find');
-                    area = list.length ? 'rows' : 'search';
-                    if (area === 'rows') rowsAt(0);
-                    paint();
-                });
-            } catch (e) { log('караоке поиск', e && e.message); }
-        }
         function back() {
             if (artist) {
                 var b = artBack; artist = '';
                 if (b && b.cat === 'art') { list = flt === 'all' ? d.arts : artsOf(flt); paintFlt(); off = b.off; at = b.at; area = b.area; paintHead(); paintAbc(); paintRows(); paint(); }
+                else if (b && b.srch) { srch = true; flipCls(html, 'bs-kar--find', true); setCat('find'); off = b.off; at = b.at; area = b.area; rowsAt(at); paint(); }
                 else if (b) { setCat(b.cat); off = b.off; at = b.at; area = b.area; rowsAt(at); paint(); }   // назад в тот же раздел, на ту же песню
                 else setCat(cat);
                 return;
             }
+            if (srch) return kClose();
             if (area !== 'cats') { area = 'cats'; return paint(); }
             clearTimeout(catT); catT = 0;
             Lampa.Activity.backward();
@@ -7954,9 +8093,9 @@ var BSStream = (function () {
         };
         this.pause = function () { karUnder(false); };
         this.stop = function () {};
-        this.destroy = function () { dead = true; clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
+        this.destroy = function () { dead = true; clearTimeout(findT); if (KB) KB.stop(); clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
         // для проверок (tests/run.cjs, браузер)
-        this.bs = { move: move, enter: enter, long: long, back: back, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist }; } };
+        this.bs = { move: move, enter: enter, long: long, back: back, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist, srch: srch, query: query, findMs: findMs }; } };
     }
     /** Пока открыт «Караоке», экраны Lampa под ним (главная «Стрима» — сотни элементов) не рисуются: экран непрозрачный, а
      *  браузер ТВ всё равно перерисовывал и пересчитывал их на каждое нажатие (замер 2.4.48 при CPU ×6: до 110 мс). */
@@ -8028,6 +8167,12 @@ var BSStream = (function () {
             '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
             '.bs-kar__hint{margin-top:.7em;font-size:1.28em;color:' + DIM + ';' + ell + '}' +
             '.bs-kar .hide{display:none}' +
+            // поиск: клавиатура «Стрима» (классы и вид bs-ss__* — общие, 80-settings-css-export.js) на месте разделов, очередь
+            // скрыта; шрифт — экрана «Караоке» (×1.09 к поиску «Стрима»: при размере «Меньше» клавиши 29 px при 1920, правило 25 —
+            // ≥28; у «Стрима» 26,7), слова нижнего ряда — как буквы (1.25em давало 18,6 px при 1280)
+            '.bs-kar__kb{display:none}.bs-kar__kb .bs-ss__key--wide{font-size:1.3em}' +
+            '.bs-kar--find .bs-kar__kb{display:block}.bs-kar--find .bs-kar__cats,.bs-kar--find .bs-kar__q{display:none}.bs-kar--find .bs-kar__mid{margin-right:0}' +
+            '.bs-kar--find .bs-kar__search{visibility:hidden}' +
             'body.bs-kar-on .activity:not(.activity--active),body.bs-kar-on .bs-tn{visibility:hidden}' +
             // строки и блоки — границы пересчёта (размер задан): смена текста пересчитывает строку, а не всю страницу (замер 2.4.48)
             '.bs-kar__main,.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}' +

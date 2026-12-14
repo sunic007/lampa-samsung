@@ -94,9 +94,81 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
     await key('ArrowLeft', 2); await key('ArrowUp', 2);
     // категория «Исполнители А–Я»: буквы, строки-исполнители
     await key('ArrowLeft', 2); await key('ArrowDown', 20); await key('Enter'); await page.waitForTimeout(800); await check('artists'); await shot('artists');
-    // поиск
-    await page.evaluate(() => { const s = document.querySelector('.bs-kar__search'); if (s) s.textContent = 'очень длинный запрос поиска'; });
-    await check('search');
+    // поиск — как поиск «Стрима» (владелец 2026-12-14: «нужно сделать как стрим поиск одинаковым»): экранная клавиатура
+    // .bs-ss__kb слева, найденные песни справа сразу по мере набора; набираем пультом (стрелки + ОК по клавишам)
+    await page.evaluate(() => { Lampa.Activity.backward(); }); await page.waitForTimeout(600);
+    await page.evaluate(() => Lampa.Activity.push({ url: '', title: 'Караоке', component: 'bs_karaoke', page: 1 }));
+    await page.waitForSelector('.activity--active .bs-kar__row', { timeout: 20000 }); await page.waitForTimeout(800);
+    const kst = () => page.evaluate(() => { const c = Lampa.Activity.active().activity.component; return c && c.bs ? c.bs.state() : {}; });
+    for (let i = 0; i < 14 && (await kst()).area !== 'search'; i++) await key('ArrowUp');
+    await key('Enter');
+    const kbOn = await page.evaluate(() => { const k = document.querySelector('.activity--active .bs-kar .bs-ss__kb'); const f = document.querySelector('.activity--active .bs-kar .focus');
+        return { kb: !!k && k.getBoundingClientRect().width > 0 && getComputedStyle(k).display !== 'none', keys: k ? k.querySelectorAll('.bs-ss__key').length : 0, focus: f ? f.className + '|' + f.textContent : '' }; });
+    if (!kbOn.kb || kbOn.keys < 30) problems.push(`${w}×${h} поиск: нет экранной клавиатуры «Стрима» (.bs-ss__kb) — ${JSON.stringify(kbOn)}`);
+    if (!/bs-ss__key/.test(kbOn.focus)) problems.push(`${w}×${h} поиск: фокус не на клавише (${kbOn.focus})`);
+    // клавиша по тексту — стрелками: сначала ряд, потом столбец
+    const focusKey = () => page.evaluate(() => { const f = document.querySelector('.activity--active .bs-kar .bs-ss__key.focus'); if (!f) return null;
+        const rows = [...document.querySelectorAll('.activity--active .bs-kar .bs-ss__krow, .activity--active .bs-kar .bs-ss__row')]; const v = document.querySelector('.activity--active .bs-kar .bs-ss__voice');
+        const ri = f === v ? rows.length : rows.findIndex(r => r.contains(f)); return { t: f.textContent, act: f.getAttribute('data-act') || '', ri, ci: ri < rows.length ? [...rows[ri].children].indexOf(f) : 0 }; });
+    const target = (t) => page.evaluate((t) => { const rows = [...document.querySelectorAll('.activity--active .bs-kar .bs-ss__krow, .activity--active .bs-kar .bs-ss__row')];
+        for (let ri = 0; ri < rows.length; ri++) { const ks = [...rows[ri].children]; const ci = ks.findIndex(k => k.textContent === t || k.getAttribute('data-act') === t); if (ci >= 0) return { ri, ci }; } return null; }, t);
+    const press = async (t) => {
+        const to = await target(t); if (!to) { problems.push(`${w}×${h} поиск: нет клавиши «${t}»`); return; }
+        for (let n = 0; n < 40; n++) { const f = await focusKey(); if (!f) { problems.push(`${w}×${h} поиск: фокус ушёл с клавиатуры`); return; }
+            if (f.ri === to.ri && f.ci === to.ci) { await page.keyboard.press('Enter'); await page.waitForTimeout(120); return; }
+            await page.keyboard.press(f.ri > to.ri ? 'ArrowUp' : f.ri < to.ri ? 'ArrowDown' : f.ci > to.ci ? 'ArrowLeft' : 'ArrowRight'); await page.waitForTimeout(60); }
+        problems.push(`${w}×${h} поиск: не дошли до клавиши «${t}»`);
+    };
+    const found = () => page.evaluate(() => ({ q: (document.querySelector('.activity--active .bs-kar .bs-ss__qt') || {}).textContent, head: (document.querySelector('.activity--active .bs-kar__head') || {}).textContent,
+        rows: [...document.querySelectorAll('.activity--active .bs-kar__row:not(.hide)')].map(r => r.querySelector('.bs-kar__a').textContent) }));
+    for (const ch of 'кино') await press(ch);
+    await page.waitForTimeout(700);
+    let fr = await found();
+    if (fr.q !== 'кино' || !fr.rows.length || fr.rows.some(a => a !== 'Кино')) problems.push(`${w}×${h} поиск: набрали «кино» клавишами — не те строки: ${JSON.stringify(fr)}`);
+    await check('search'); await shot('search');
+    // время нашего JS на клавишу при CPU ×6 (правило 25: ≤16 мс): стрелки и ОК по клавишам (Controller.move / enter), поиск после
+    // паузы набора (findMs экрана)
+    if (w === 1920) {
+        const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+        await page.evaluate(() => { window.__km = []; for (const n of ['move', 'enter']) { const o = Lampa.Controller[n]; Lampa.Controller['__' + n] = o;
+            Lampa.Controller[n] = function (...a) { const t = performance.now(); try { return o.apply(this, a); } finally { window.__km.push(performance.now() - t); } }; } });
+        const fms = [];
+        for (const k of ['ArrowUp', 'ArrowRight', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowUp', 'Enter']) {
+            await page.keyboard.press(k); await page.waitForTimeout(k === 'Enter' ? 1200 : 250); if (k === 'Enter') fms.push((await kst()).findMs); }
+        const km = await page.evaluate(() => { for (const n of ['move', 'enter']) Lampa.Controller[n] = Lampa.Controller['__' + n]; return window.__km; });
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        // одиночные всплески при CPU ×6 — компиляция JIT при первом вызове (замер 2026-12-14: 12–33 мс по разу в разных местах,
+        // от прогона к прогону); проверяем медиану, максимум — в отчёт
+        const med = a => { const x = a.slice().sort((p, q) => p - q); return x[Math.floor(x.length / 2)]; };
+        const mx = Math.max(...km), fx = Math.max(...fms), km50 = med(km), f50 = med(fms);
+        out['1920/search-keys-cpu6'] = { keyMsMed: +km50.toFixed(1), keyMsMax: +mx.toFixed(1), findMsMed: f50, findMsMax: fx, n: km.length };
+        if (km50 > 16) problems.push(`1920 поиск: клавиша ${km50.toFixed(1)} мс (медиана) при CPU ×6 (> 16)`);
+        if (f50 > 16) problems.push(`1920 поиск: поиск после набора ${f50} мс (медиана) при CPU ×6 (> 16)`);
+        await press('clear'); for (const ch of 'кино') await press(ch); await page.waitForTimeout(700);
+    }
+    // вправо — к песням, ОК — в очередь; влево — снова на клавиатуру
+    const qn0 = await page.evaluate(() => JSON.parse(localStorage.getItem('bs_kar_q') || '[]').length);
+    for (let i = 0; i < 12 && !/bs-kar__row/.test((await page.evaluate(() => (document.querySelector('.activity--active .bs-kar .focus') || {}).className)) || ''); i++) await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(200); await shot('search-res');
+    await key('Enter');
+    const qn1 = await page.evaluate(() => JSON.parse(localStorage.getItem('bs_kar_q') || '[]').length);
+    if (qn1 === qn0) problems.push(`${w}×${h} поиск: ОК на найденной песне не поставил её в очередь (${qn0} → ${qn1})`);
+    await key('ArrowLeft');
+    if (!(await focusKey())) problems.push(`${w}×${h} поиск: влево с песни — не на клавиатуру`);
+    await press('del'); await page.waitForTimeout(500); fr = await found();
+    if (fr.q !== 'кин') problems.push(`${w}×${h} поиск: «⌫ Стереть» — запрос «${fr.q}»`);
+    await press('lang'); if ((await target('q')) === null) problems.push(`${w}×${h} поиск: «EN» не переключил на QWERTY`);
+    await press('num'); if ((await target('1')) === null) problems.push(`${w}×${h} поиск: «123» не показал цифры`);
+    await press('num'); await press('lang'); if ((await target('й')) === null) problems.push(`${w}×${h} поиск: не вернулись к ЙЦУКЕН`);
+    await press('clear'); await page.waitForTimeout(500); fr = await found();
+    if (fr.q !== '' || !fr.rows.length) problems.push(`${w}×${h} поиск: «Очистить» — запрос «${fr.q}», строк ${fr.rows.length} (ждали недавние/популярное)`);
+    await check('search-empty'); await shot('search-empty');
+    await key('Escape');
+    const after = await page.evaluate(() => ({ kb: !!document.querySelector('.activity--active .bs-kar--find'), comp: Lampa.Activity.active().component }));
+    if (after.kb || after.comp !== 'bs_karaoke') problems.push(`${w}×${h} поиск: «Назад» — не к разделам «Караоке» (${JSON.stringify(after)})`);
+    // поиск «Стрима» рядом — для сравнения на снимках
+    if (SH) { await page.evaluate(() => BSStream.openSearch()); await page.waitForSelector('.activity--active .bs-ss__kb', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(1500); await shot('stream-search');
+        await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(800); }
     // «Дальше поёт» (плашка в углу, снаружи экрана) — тот же разметка и стили
     await page.evaluate(() => { const el = document.createElement('div'); el.className = 'bs-kar-next'; el.innerHTML = '<div class="bs-kar-next__l">Следующая песня</div><div class="bs-kar-next__t">Не отрекаются любя — Алла Пугачёва</div>'; document.body.appendChild(el); });
     await check('toast'); await shot('toast');

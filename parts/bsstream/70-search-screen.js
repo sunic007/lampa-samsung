@@ -6,10 +6,130 @@
         var y = c ? String(c.release_date || c.first_air_date || '').slice(0, 4) : '';
         return /^\d{4}$/.test(y) ? y : '';
     }
+    /** Элементы-«selector» прямо в box (без вложенных). */
+    function ssSel(box) {
+        var out = [], i, c;
+        for (i = 0; box && i < box.children.length; i++) { c = box.children[i]; if (/(^|\s)selector(\s|$)/.test(c.className || '')) out.push(c); }
+        return out;
+    }
+    /** Элемент списка, ближайший к el по горизонтали (ряды клавиш сдвинуты, как на клавиатуре): вверх/вниз — тот же столбец. */
+    function ssNear(list, el) {
+        var best = list[0] || null, d = 1e9, x = el.offsetLeft + el.offsetWidth / 2, i, c, dx;
+        for (i = 0; i < list.length; i++) { c = list[i]; dx = Math.abs(c.offsetLeft + c.offsetWidth / 2 - x); if (dx < d) { d = dx; best = c; } }
+        return best;
+    }
+    /** Экранная клавиатура поиска «Стрима»: подпись, поле запроса, ЙЦУКЕН / QWERTY / цифры (KEYS), ряд «Пробел · ⌫ Стереть ·
+     *  Очистить · EN · 123» и голос (voiceOk). Одна на поиск «Стрима» и поиск «Караоке» (владелец 2026-12-14: «поиск в караоке
+     *  … нужно сделать как стрим поиск одинаковым») — тот же вид, те же классы bs-ss__*, тот же пульт.
+     *  Запрос и что с ним делать — у экрана: o.type(c), o.del(), o.clear(), o.heard(текст голосом); o.label — подпись;
+     *  o.bind(b) — события клавиши (поиск «Стрима» — hover:* ядра; «Караоке» — свой фокус); ОК на клавише — b.bsAct(b);
+     *  o.relaid() — раскладка сменилась (клавиши букв новые). Клавиши букв рисует keys() — экран зовёт, когда готов. */
+    function ssKeyboard(kb, o) {
+        var letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, recog = null, vTimer = 0, dead = false, vLabel = null, v = null;
+        div('bs-ss__label', kb, o.label);
+        var qEl = div('bs-ss__q', kb);
+        var qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
+        var grid = div('bs-ss__keys', kb);
+        var row = div('bs-ss__row', kb);
+        key(row, 'Пробел', 'bs-ss__key--wide', function () { o.type(' '); }, 'space');
+        key(row, '⌫ Стереть', 'bs-ss__key--wide', function () { o.del(); }, 'del');
+        key(row, 'Очистить', 'bs-ss__key--wide', function () { o.clear(); }, 'clear');
+        var abc = key(row, 'EN', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; lsSet(KB_KEY, letters); keys(); if (o.relaid) o.relaid(); }, 'lang');
+        var num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); if (o.relaid) o.relaid(); }, 'num');
+        if (voiceOk()) {
+            v = key(kb, '', 'bs-ss__voice', voice);
+            v.innerHTML = ICONS.mic;
+            vLabel = span(v, VOICE);
+        }
+        function key(box, text, cls, act, name) {
+            var b = div('bs-ss__key selector ' + (cls || ''), box, text);
+            if (name) b.setAttribute('data-act', name);
+            b.bsAct = act;
+            if (o.bind) o.bind(b);
+            return b;
+        }
+        function keys() {
+            grid.innerHTML = '';
+            KEYS[layout].forEach(function (r) {
+                var rw = div('bs-ss__krow', grid);
+                r.split('').forEach(function (c) { key(rw, c, '', function () { o.type(c); }); });
+            });
+            // на клавише — куда она переключит: «EN» / «RU»; в цифрах «123» — путь обратно к буквам
+            abc.textContent = letters === 'en' ? 'RU' : 'EN';
+            num.textContent = layout === 'num' ? (letters === 'en' ? 'ABC' : 'АБВ') : '123';
+        }
+        /** Запрос в поле; длинный — виден конец. */
+        function show(q) {
+            qIn.textContent = q || '';
+            $(qEl).toggleClass('bs-ss__q--empty', !q);
+            try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}
+        }
+        function rows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(ssSel(grid.children[i])); return out; }
+        /** Пульт по клавиатуре: клавиши — по рядам (вверх/вниз — ближайший столбец), ряд слов, голос. Ответ: клавиша, 'res' (с
+         *  правого края — к результатам), 'menu' (с левого края), null (дальше некуда), undefined — el не клавиша. */
+        function nav(el, dir) {
+            var rs = rows(), wide = ssSel(row), j = wide.indexOf(el), ri = -1, ci = -1, r, rw;
+            for (r = 0; el && r < rs.length && ri < 0; r++) { ci = rs[r].indexOf(el); if (ci >= 0) ri = r; }
+            if (ri >= 0) {
+                rw = rs[ri];
+                if (dir === 'left') return ci ? rw[ci - 1] : 'menu';
+                if (dir === 'right') return ci + 1 < rw.length ? rw[ci + 1] : 'res';
+                if (dir === 'up') return ri ? ssNear(rs[ri - 1], el) : null;
+                return ri + 1 < rs.length ? ssNear(rs[ri + 1], el) : ssNear(wide, el);
+            }
+            if (j >= 0) {
+                if (dir === 'left') return j ? wide[j - 1] : 'menu';
+                if (dir === 'right') return j + 1 < wide.length ? wide[j + 1] : 'res';
+                if (dir === 'up') return rs.length ? ssNear(rs[rs.length - 1], el) : null;
+                return v;
+            }
+            if (el && el === v) {
+                if (dir === 'left') return 'menu';
+                if (dir === 'right') return 'res';
+                return dir === 'up' ? wide[0] || null : null;
+            }
+            return undefined;
+        }
+        /** Голос: на кнопке «Говорите…», пока слушаем; не расслышали или нет микрофона — кнопка как была и короткая подсказка. */
+        function voice() {
+            var R = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!R) return;
+            var got = false, err = '', done = false;
+            var fin = function () {
+                if (done) return;
+                done = true;
+                if (vLabel) vLabel.textContent = VOICE;
+                if (got || dead) return;
+                try { Lampa.Noty.show(/not-allowed|service-not-allowed|audio-capture/.test(err) ? 'Нет доступа к микрофону' : 'Не расслышали — попробуйте ещё раз'); } catch (x) {}
+            };
+            try {
+                var r = new R();
+                recog = r;
+                r.lang = 'ru-RU';
+                r.onresult = function (e) { try { var s = String(e.results[0][0].transcript || ''); if (s) { got = true; o.heard(s); } } catch (x) {} };
+                r.onerror = function (e) { err = String((e && e.error) || 'error'); };
+                r.onend = function () { if (recog === r) recog = null; fin(); };
+                r.start();
+                if (vLabel) vLabel.textContent = 'Говорите…';
+                // запасной таймер: некоторые движки так и не присылают onend — кнопка не должна застрять на «Говорите…»
+                clearTimeout(vTimer);
+                vTimer = setTimeout(function () { if (done || dead) return; try { r.stop(); } catch (x) {} vTimer = setTimeout(fin, 1500); }, 12000);
+            } catch (e) { log('голос', e && e.message); err = 'error'; fin(); }
+        }
+        /** Экран закрыт: микрофон больше не слушает. */
+        function stop() {
+            dead = true;
+            clearTimeout(vTimer);
+            if (recog) { try { recog.abort(); } catch (e) {} recog = null; }
+        }
+        return { grid: grid, row: row, abc: abc, num: num, voice: v, keys: keys, show: show, rows: rows, nav: nav, stop: stop,
+            first: function () { return $(grid).find('.bs-ss__key')[0] || null; } };
+    }
     function SearchScreen(object) {
         object = object || {};
         var self = this, html = div('bs-ss'), kb = div('bs-ss__kb', html), res = div('bs-ss__res', html);
-        var q = '', letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, fullAt = 0, timer = 0, dead = false, seq = 0, recog = null, vTimer = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, qEl, qIn, rTitle, rGrid, vLabel;
+        var q = '', fullAt = 0, timer = 0, dead = false, seq = 0, last = null, lastKey = null, lastRes = null, rec, keepT = 0, grid, row, rTitle, rGrid, KB = null;
+        var sel = ssSel, nearest = ssNear;
         var tab = tabOk(object.bs_tab) ? object.bs_tab : tabLast(), tabsEl, view, body, srcEl, store = null, shown = [], mode = '', committed = '', tabT = 0, scrollY = 0, met = null, painted = 0;
         // backKey/backIdx — плитка, к которой вернуться (экран создан заново после карточки); toFirst — после недавнего запроса
         // фокус на первую плитку; stale — набран новый запрос, его ответа ещё нет (прежние плитки не нажимаются); fNow — что в фокусе
@@ -19,21 +139,16 @@
             return this.render();
         };
         function build() {
-            div('bs-ss__label', kb, 'Поиск фильмов, сериалов, актёров');
-            qEl = div('bs-ss__q', kb);
-            qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
-            grid = div('bs-ss__keys', kb);
-            row = div('bs-ss__row', kb);
-            key(row, 'Пробел', 'bs-ss__key--wide', function () { type(' '); }, 'space');
-            key(row, '⌫ Стереть', 'bs-ss__key--wide', function () { q = q.slice(0, -1); changed(); }, 'del');
-            key(row, 'Очистить', 'bs-ss__key--wide', function () { if (q) { q = ''; changed(); } }, 'clear');
-            self.abc = key(row, 'EN', 'bs-ss__key--wide', function () { letters = letters === 'ru' ? 'en' : 'ru'; layout = letters; lsSet(KB_KEY, letters); keys(); }, 'lang');
-            self.num = key(row, '123', 'bs-ss__key--wide', function () { layout = layout === 'num' ? letters : 'num'; keys(); }, 'num');
-            if (voiceOk()) {
-                var v = key(kb, '', 'bs-ss__voice', voice);
-                v.innerHTML = ICONS.mic;
-                vLabel = span(v, VOICE);
-            }
+            KB = ssKeyboard(kb, {
+                label: 'Поиск фильмов, сериалов, актёров',
+                type: type,
+                del: function () { q = q.slice(0, -1); changed(); },
+                clear: function () { if (q) { q = ''; changed(); } },
+                heard: function (s) { q = s.slice(0, Q_MAX); changed(); },
+                relaid: function () { refresh(); },
+                bind: function (b) { $(b).on('hover:enter', function () { b.bsAct(b); }).on('hover:focus', function () { last = lastKey = fNow = b; }); }
+            });
+            grid = KB.grid; row = KB.row; self.abc = KB.abc; self.num = KB.num;
             tabsEl = div('bs-ss__tabs', res);
             // одна кнопка «Везде · 60 ▾»: ОК — список разделов и источников (владелец 2026-12-03: выпадающий список, не ряд кнопок)
             var pb = div('bs-ss__tab bs-ss__tab--on selector', tabsEl);
@@ -58,28 +173,12 @@
                 last = lastRes = tl[i - 1] || curTab();
                 askLazy();
             }).on('hover:focus', function () { last = lastRes = fNow = aiEl; reveal(aiEl); });
-            keys();
+            KB.keys();
+            refresh();
             // вернулись к экрану, который ядро создало заново (после карточки): тот же запрос, вкладка и плитка (по ключу, запасной — номер)
             if (object.bs_key || (typeof object.bs_idx === 'number' && object.bs_idx >= 0)) { backKey = String(object.bs_key || ''); backIdx = typeof object.bs_idx === 'number' && object.bs_idx >= 0 ? object.bs_idx : -1; }
             if (object.bs_q) q = String(object.bs_q).slice(0, Q_MAX);
             changed(true);
-        }
-        function key(box, text, cls, act, name) {
-            var b = div('bs-ss__key selector ' + (cls || ''), box, text);
-            if (name) b.setAttribute('data-act', name);
-            $(b).on('hover:enter', function () { act(b); }).on('hover:focus', function () { last = lastKey = fNow = b; });
-            return b;
-        }
-        function keys() {
-            grid.innerHTML = '';
-            KEYS[layout].forEach(function (r) {
-                var rw = div('bs-ss__krow', grid);
-                r.split('').forEach(function (c) { key(rw, c, '', function () { type(c); }); });
-            });
-            // на клавише — куда она переключит: «EN» / «RU»; в цифрах «123» — путь обратно к буквам
-            self.abc.textContent = letters === 'en' ? 'RU' : 'EN';
-            self.num.textContent = layout === 'num' ? (letters === 'en' ? 'ABC' : 'АБВ') : '123';
-            refresh();
         }
         function type(c) {
             if (q.length >= Q_MAX) {                                        // не молча; подсказка — не чаще раза в 3 с
@@ -90,9 +189,7 @@
             changed();
         }
         function changed(first) {
-            qIn.textContent = q || '';
-            $(qEl).toggleClass('bs-ss__q--empty', !q);
-            try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}       // длинный запрос — виден конец
+            KB.show(q);
             clearTimeout(timer);
             if (!first) { noBack(); object.bs_q = q; object.bs_key = ''; object.bs_idx = -1; }
             if (q && rec.firstChild) { if (recs().indexOf(last) >= 0) last = alive(lastKey); rec.innerHTML = ''; met = null; }   // набираем — недавние убрать
@@ -435,32 +532,6 @@
             if (bot - y > m.vh - m.pad - m.sb) y = bot - m.vh + m.pad + m.sb;
             scrollTo(Math.max(0, Math.round(y)));
         }
-        /** Голос: на кнопке «Говорите…», пока слушаем; не расслышали или нет микрофона — кнопка как была и короткая подсказка. */
-        function voice() {
-            var R = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!R) return;
-            var got = false, err = '', done = false;
-            var fin = function () {
-                if (done) return;
-                done = true;
-                if (vLabel) vLabel.textContent = VOICE;
-                if (got || dead) return;
-                try { Lampa.Noty.show(/not-allowed|service-not-allowed|audio-capture/.test(err) ? 'Нет доступа к микрофону' : 'Не расслышали — попробуйте ещё раз'); } catch (x) {}
-            };
-            try {
-                var r = new R();
-                recog = r;
-                r.lang = 'ru-RU';
-                r.onresult = function (e) { try { var s = String(e.results[0][0].transcript || ''); if (s) { got = true; q = s.slice(0, Q_MAX); changed(); } } catch (x) {} };
-                r.onerror = function (e) { err = String((e && e.error) || 'error'); };
-                r.onend = function () { if (recog === r) recog = null; fin(); };
-                r.start();
-                if (vLabel) vLabel.textContent = 'Говорите…';
-                // запасной таймер: некоторые движки так и не присылают onend — кнопка не должна застрять на «Говорите…»
-                clearTimeout(vTimer);
-                vTimer = setTimeout(function () { if (done || dead) return; try { r.stop(); } catch (x) {} vTimer = setTimeout(fin, 1500); }, 12000);
-            } catch (e) { log('голос', e && e.message); err = 'error'; fin(); }
-        }
         /** Фокус и набор элементов пульта. added — плитки только дописаны: фокус тот же — их просто добавить (hover:focus
          *  не стреляет заново на каждый ответ источника). */
         function refresh(added) {
@@ -474,11 +545,6 @@
             } catch (e) {}
         }
         function alive(el) { return el && document.body.contains(el) ? el : null; }
-        function sel(box) {
-            var out = [], i, c;
-            for (i = 0; box && i < box.children.length; i++) { c = box.children[i]; if (/(^|\s)selector(\s|$)/.test(c.className || '')) out.push(c); }
-            return out;
-        }
         function recs() { var b = rec && rec.lastChild; return b && /bs-ss__rqs/.test(b.className || '') ? sel(b) : []; }
         function curTab() { return sel(tabsEl)[0] || null; }
         function toRes() { return alive(lastRes) || recs()[0] || sel(rGrid)[0] || curTab(); }
@@ -493,13 +559,6 @@
             return nearest(line, el);
         }
         function toKb() { return alive(lastKey) || $(grid).find('.bs-ss__key')[0] || null; }
-        function kbRows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(sel(grid.children[i])); return out; }
-        /** Клавиша ряда, ближайшая по горизонтали (ряды сдвинуты, как на клавиатуре): вверх/вниз — тот же столбец. */
-        function nearest(list, el) {
-            var best = list[0] || null, d = 1e9, x = el.offsetLeft + el.offsetWidth / 2, i, c, dx;
-            for (i = 0; i < list.length; i++) { c = list[i]; dx = Math.abs(c.offsetLeft + c.offsetWidth / 2 - x); if (dx < d) { d = dx; best = c; } }
-            return best;
-        }
         var RC = 3;                                     // плиток результатов в ряд
         /** Пульт: клавиши — по рядам (вверх/вниз — ближайший столбец), с края — в результаты (3 в ряд) и обратно; над
          *  результатами — вкладки (влево/вправо — по вкладкам, вниз — в результаты, вверх с первого ряда — на вкладку).
@@ -512,24 +571,10 @@
         }
         function move(dir) {
             noBack();
-            var el = alive(last), rows = kbRows(), wide = sel(row), tl = sel(rGrid), tb = sel(tabsEl), v = $(kb).find('.bs-ss__voice')[0] || null;
-            var ri = -1, ci = -1, j = wide.indexOf(el), t = tl.indexOf(el), m = tl.length, to = null, menu = false, r, rw, rq = recs(), h = rq.indexOf(el), b = tb.indexOf(el);
-            for (r = 0; el && r < rows.length && ri < 0; r++) { ci = rows[r].indexOf(el); if (ci >= 0) ri = r; }
-            if (ri >= 0) {
-                rw = rows[ri];
-                if (dir === 'left') { if (ci) to = rw[ci - 1]; else menu = true; }
-                else if (dir === 'right') to = ci + 1 < rw.length ? rw[ci + 1] : toRes();
-                else if (dir === 'up') to = ri ? nearest(rows[ri - 1], el) : null;
-                else to = ri + 1 < rows.length ? nearest(rows[ri + 1], el) : nearest(wide, el);
-            } else if (j >= 0) {
-                if (dir === 'left') { if (j) to = wide[j - 1]; else menu = true; }
-                else if (dir === 'right') to = j + 1 < wide.length ? wide[j + 1] : toRes();
-                else if (dir === 'up') to = rows.length ? nearest(rows[rows.length - 1], el) : null;
-                else to = v;
-            } else if (el && el === v) {
-                if (dir === 'left') menu = true;
-                else if (dir === 'right') to = toRes();
-                else if (dir === 'up') to = wide[0] || null;
+            var el = alive(last), tl = sel(rGrid), tb = sel(tabsEl), k = KB.nav(el, dir);
+            var t = tl.indexOf(el), m = tl.length, to = null, menu = false, rq = recs(), h = rq.indexOf(el), b = tb.indexOf(el);
+            if (k !== undefined) {                          // клавиатура: общий пульт ssKeyboard
+                if (k === 'menu') menu = true; else to = k === 'res' ? toRes() : k;
             } else if (b >= 0) {
                 if (dir === 'left') to = toKb();
                 else if (dir === 'down') to = rq[0] || tl[0] || null;
@@ -588,12 +633,11 @@
             dead = true;
             kbOff();
             clearTimeout(timer);
-            clearTimeout(vTimer);
             clearTimeout(keepT);
             clearTimeout(tabT);
             cancel(store);
             try { if (window.BSTurk && fn(BSTurk, '_drop')) BSTurk._drop(self); } catch (e) {}
-            if (recog) { try { recog.abort(); } catch (e) {} recog = null; }     // ушли из поиска — микрофон не слушает дальше
+            if (KB) KB.stop();                                 // ушли из поиска — микрофон не слушает дальше
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         this._type = function (s) { for (var i = 0; i < s.length; i++) type(s.charAt(i)); };
