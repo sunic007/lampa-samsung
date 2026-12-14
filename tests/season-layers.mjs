@@ -34,7 +34,8 @@ try {
         localStorage.setItem('bs_home_style', 'stream'); localStorage.setItem('bs_season', 'winter');
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-    await page.waitForSelector('body > .bs-ssn', { state: 'attached', timeout: 90000 });
+    // слой на главной «Стрима» стоит внутри экрана (.bs-sh), а не прямо в body (дизайн-аудит 2026-12-14, №01)
+    await page.waitForSelector('.bs-ssn', { state: 'attached', timeout: 90000 });
     await page.waitForTimeout(3000);
     const cdp = await page.context().newCDPSession(page);
     let layers = [];

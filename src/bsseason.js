@@ -19,15 +19,15 @@ var BSSeason = (function () {
     }
 
     /* ---------- сезонное оформление (владелец 2026-12-11) ----------
-     * Lampa сама берёт время года по дате и рисует лёгкий эффект поверх экрана: зима — снег, весна — лепестки, лето — тёплые
-     * огоньки (плывут вверх), осень — листья. Не мешать смотреть: слой ниже меню сверху, шапки, настроек, окон и плеера
-     * (z-index 14 < 15), не ловит пульт и мышь (pointer-events:none), частицы мелкие и полупрозрачные; во время видео,
+     * Lampa сама берёт время года по дате и рисует лёгкий эффект за содержимым экрана: зима — снег, весна — лепестки, лето — тёплые
+     * огоньки (плывут вверх), осень — листья. Не мешать смотреть: слой — фон под содержимым (под окном Lampa,
+     * на главной «Стрима» — сразу за её фоном, seasonPlace), на рабочих экранах спрятан, не ловит пульт и мышь (pointer-events:none), частицы мелкие и полупрозрачные; во время видео,
      * на слабых ТВ (BSDevice.weak, «Плавный режим»), при выключенной анимации Lampa и prefers-reduced-motion — выключен.
      * Дёшево для ТВ (правило 25): частицы стоят неподвижно на трёх «листах» высотой в два экрана, двигаются только листы
-     * (transform, бесконечно, разная скорость — глубина): 3 слоя композиции, ни одного пересчёта раскладки и JS на кадр.
+     * (transform, бесконечно, разная скорость — глубина): 3 слоя композиции (в «Стриме» 2), ни одного пересчёта раскладки и JS на кадр.
      * Настройка «Сезонное оформление» (Sunic Apps → Интерфейс): по дате / выключено / любое время года вручную. */
     var SEASONS = { winter: 'Зима — снегопад', spring: 'Весна — лепестки', summer: 'Лето — тёплые огоньки', autumn: 'Осень — листья' };
-    var SEASON = { el: null, kind: '', play: false, timer: 0, css: null };
+    var SEASON = { el: null, kind: '', play: false, timer: 0, css: null, place: 0 };
     /** Время года по месяцу (северное полушарие): декабрь–февраль — зима, март–май — весна, июнь–август — лето, иначе осень. */
     function seasonOf(d) {
         var m = (d || new Date()).getMonth();
@@ -187,7 +187,11 @@ var BSSeason = (function () {
             '@-webkit-keyframes bs-ssn-up{from{-webkit-transform:translate3d(0,0,0)}to{-webkit-transform:translate3d(0,-50%,0)}}' +
             '@keyframes bs-ssn-up{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,-50%,0)}}';
         var css = k +
-            '.bs-ssn{position:fixed;left:0;top:0;right:0;bottom:0;z-index:14;pointer-events:none;overflow:hidden}' +
+            // слой — фон, а не стекло (дизайн-аудит 2026-12-14, №01): у body он под всем окном Lampa (.wrap — z-index 10), на главной «Стрима»
+            // — внутри экрана сразу за его фоном и кадром афиши (.bs-sh__ground — z-index −1), под текстом, рядами и меню (seasonPlace)
+            '.bs-ssn{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9;pointer-events:none;overflow:hidden}' +
+            // (там предок .wrap__content — will-change:transform, fixed считается от него: левый край и ширину окна ставит seasonPlace)
+            '.bs-sh>.bs-ssn{position:absolute;z-index:0}' +
             '.bs-ssn__s{position:absolute;left:0;top:0;width:100%;height:200%;-webkit-animation:bs-ssn-down 24s linear infinite;animation:bs-ssn-down 24s linear infinite;will-change:transform}' +
             '.bs-ssn__s2{-webkit-animation-duration:34s;animation-duration:34s;left:1.5%}' +
             '.bs-ssn__s3{-webkit-animation-duration:48s;animation-duration:48s;left:-1%}' +
@@ -211,8 +215,9 @@ var BSSeason = (function () {
             '.bs-ssn--cv .bs-ssn__s{display:block}' +
             '.bs-ssn--cv.bs-ssn--winter .bs-ssn__s{left:-12%;width:112%;-webkit-animation-name:bs-ssn-wind;animation-name:bs-ssn-wind}' +
             '.bs-ssn--cv.bs-ssn--winter .bs-ssn__s3{font-size:1em}' +
-            '.bs-ssn--cv:before,.bs-ssn--cv:after{display:none}.bs-ssn__f{position:absolute;left:0;top:0;width:100%;height:100%;display:block;will-change:transform}' +
-            'body.settings--open>.bs-ssn,body.selectbox--open>.bs-ssn,body.bs-ssn-off>.bs-ssn{display:none}' +
+            '.bs-ssn--cv:before,.bs-ssn--cv:after{display:none}.bs-ssn__f{position:absolute;left:0;top:0;width:100%;height:100%;display:block}' +
+            // спрятан: настройки, меню выбора, видео, поиск Lampa, рабочие экраны (SEASON_WORK) — где бы слой ни стоял
+            'body.settings--open .bs-ssn,body.selectbox--open .bs-ssn,body.search--open .bs-ssn,body.bs-ssn-off .bs-ssn,body.bs-ssn-work .bs-ssn{display:none}' +
             '@media (prefers-reduced-motion:reduce){.bs-ssn{display:none}}';
         css += capsCss();
         var st = SEASON.css = document.createElement('style');
@@ -234,9 +239,12 @@ var BSSeason = (function () {
         el = SEASON.el = document.createElement('div');
         el.className = 'bs-ssn bs-ssn--' + want;
         el.setAttribute('aria-hidden', 'true');
+        // «Стрим»: слой под текстом афиши — над листами снега браузер держит текст отдельными слоями (+4,6 МБ на 1920×1080,
+        // tests/season-layers.mjs); третий, дальний лист (мелкие бледные снежинки) там не рисуем — память слоёв в пределе
+        var far = !hasCls(document.body, 'bs-stream');
         if (seasonCanvasOk()) {
             el.className += ' bs-ssn--cv';
-            el.innerHTML = '<canvas class="bs-ssn__s bs-ssn__s1"></canvas><canvas class="bs-ssn__s bs-ssn__s2"></canvas><canvas class="bs-ssn__s bs-ssn__s3"></canvas>';
+            el.innerHTML = '<canvas class="bs-ssn__s bs-ssn__s1"></canvas><canvas class="bs-ssn__s bs-ssn__s2"></canvas>' + (far ? '<canvas class="bs-ssn__s bs-ssn__s3"></canvas>' : '');
             document.body.appendChild(el);
             try {
                 var W = el.clientWidth || window.innerWidth, H = el.clientHeight || window.innerHeight,
@@ -244,13 +252,47 @@ var BSSeason = (function () {
                 if (!(W > 0 && H > 0)) throw 0;   // размер окна ещё неизвестен — холсты 1×1 остались бы навсегда: прежние листы (в %)
                 for (i = 0; i < cvs.length; i++) seasonCanvas(cvs[i], want, i + 1, W, H, em);
                 if (want === 'winter') { var f = document.createElement('canvas'); f.className = 'bs-ssn__f'; el.insertBefore(f, el.firstChild); seasonFrost(f, W, H); }
+                seasonPlace();
                 return;
             } catch (e) {
                 el.className = 'bs-ssn bs-ssn--' + want;   // холст не смог — прежние листы
             }
         }
-        el.innerHTML = '<div class="bs-ssn__r">' + seasonSheet(want, 1) + seasonSheet(want, 2) + seasonSheet(want, 3) + '</div>';
+        el.innerHTML = '<div class="bs-ssn__r">' + seasonSheet(want, 1) + seasonSheet(want, 2) + (far ? seasonSheet(want, 3) : '') + '</div>';
         if (!el.parentNode) document.body.appendChild(el);
+        seasonPlace();
+    }
+    /* Рабочие экраны — без снега (дизайн-аудит 2026-12-14, №01: снежинки ложились на буквы клавиатуры, названия, фокус):
+     * поиск «Стрима», «Караоке» (и его поиск), «Хронология», «Источник», «Все серии». Настройки, меню выбора, поиск Lampa и
+     * видео — классами body в CSS (seasonCss). */
+    var SEASON_WORK = { bs_stream_search: 1, bs_karaoke: 1, bs_chrono: 1, bs_stream_source: 1, bs_stream_episodes: 1 };
+    /** Место слоя под активный экран: главная «Стрима» (.bs-sh со своим сплошным фоном) — внутрь неё сразу за фоном, иначе — в body
+     *  (под окном Lampa). Рабочий экран — класс bs-ssn-work. Вызывается при смене экрана, не на каждую клавишу. */
+    function seasonPlace() {
+        var el = SEASON.el, comp = '', act, g, sh;
+        if (!document.body) return;
+        try { comp = (Lampa.Activity.active() || {}).component || ''; } catch (e) {}
+        bodyCls('bs-ssn-work', SEASON_WORK[comp] === 1);
+        if (!el) return;
+        act = document.querySelector ? document.querySelector('.activity--active') : null;
+        g = act && act.querySelector ? act.querySelector('.bs-sh>.bs-sh__ground') : null;
+        sh = g ? g.parentNode : null;
+        if (sh) {
+            if (el.parentNode !== sh || el.previousSibling !== g) sh.insertBefore(el, g.nextSibling);
+            // во всё окно, как у body: холсты нарисованы под размер окна — без растяжения
+            var x = -Math.round(sh.getBoundingClientRect().left) + 'px', w = (window.innerWidth || document.documentElement.clientWidth) + 'px';
+            if (el.style.left !== x) el.style.left = x;
+            if (el.style.width !== w) { el.style.width = w; el.style.right = 'auto'; }
+        } else if (el.parentNode !== document.body) {
+            el.style.left = el.style.width = el.style.right = '';
+            document.body.appendChild(el);
+        }
+    }
+    function seasonPlaceSoon() {
+        clearTimeout(SEASON.place);
+        try { seasonPlace(); } catch (e) {}
+        // главная строит .bs-sh после start (данные рядов) — ещё раз чуть позже
+        SEASON.place = setTimeout(function () { try { seasonPlace(); } catch (e) {} }, 700);
     }
 
     /* ---------- снег копится на карточках «Топ-10» (владелец 2026-12-11) ----------
@@ -620,6 +662,8 @@ var BSSeason = (function () {
             Lampa.Player.listener.follow('destroy', function () { if (!SEASON.play) return; SEASON.play = false; seasonApply(); });
         } catch (e) {}
         try { Lampa.Storage.listener.follow('change', function (e) { if (e && e.name === 'animation') setTimeout(seasonApply, 0); }); } catch (e) {}
+        // смена экрана: слой — под содержимое нового экрана или спрятать (рабочий экран)
+        try { Lampa.Listener.follow('activity', function (e) { if (e && (e.type === 'start' || e.type === 'archive' || e.type === 'destroy')) seasonPlaceSoon(); }); } catch (e) {}
         // холст не тянется сам, как листы в %: окно сменило размер (браузер, MSX) — перерисовать (на ТВ размер не меняется)
         var rsz = 0;
         try { window.addEventListener('resize', function () { clearTimeout(rsz); rsz = setTimeout(function () { try { if (SEASON.el && hasCls(SEASON.el, 'bs-ssn--cv')) { SEASON.kind = '-'; seasonApply(); } } catch (e) {} }, 500); }); } catch (e) {}
@@ -630,6 +674,6 @@ var BSSeason = (function () {
         WX.timer = setInterval(function () { try { if (!document.hidden && saverUse()) wxGet(function () {}); } catch (e) {} }, WX_TTL);
     }
 
-    return { start: start, _seasonOf: seasonOf, _seasonWant: seasonWant, _seasonApply: seasonApply, _season: SEASON, _seasonSheet: seasonSheet, _seasonFlake: seasonFlake,
+    return { start: start, _seasonOf: seasonOf, _seasonWant: seasonWant, _seasonApply: seasonApply, _seasonPlace: seasonPlace, _season: SEASON, _seasonSheet: seasonSheet, _seasonFlake: seasonFlake,
         _capsCss: capsCss, _capsTick: capsTick, _cap: CAP, _wmo: wmoKind, _wwo: wwoKind, _wxGet: wxGet, _wxPlace: wxPlace, _wxIcon: wxIcon, _wxInfo: wxInfo, _Saver: Saver, _saverInstall: saverInstall, _wx: WX };
 })();

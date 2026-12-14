@@ -241,8 +241,10 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     t('сезон: зима — настоящие снежинки (шесть лучей) и пушистые хлопья, снег наискосок, иней в углах и дымка внизу',
         /<svg class="bs-ssn__p"/.test(L.innerHTML) && /radial-gradient\(circle,#fff/.test(L.innerHTML) && (SN._seasonFlake().match(/M12 12L/g) || []).length === 6 &&
         /bs-ssn--winter \.bs-ssn__r\{[^}]*rotate\(12deg\)/.test(css) && /bs-ssn--winter:before\{/.test(css) && /bs-ssn--winter:after\{/.test(css));
-    t('сезон: не мешает — ниже меню сверху и шапки (z 14 < 15), пульт и мышь не ловит, в настройках, окнах и без анимации спрятан',
-        /\.bs-ssn\{[^}]*z-index:14;pointer-events:none/.test(css) && /body\.settings--open>\.bs-ssn,body\.selectbox--open>\.bs-ssn,body\.bs-ssn-off>\.bs-ssn/.test(css) && !/no--animation/.test(css) &&
+    // дизайн-аудит 2026-12-14, №01: снег лежал на буквах, клавиатуре и фокусе (z 14 над всем окном) — теперь фон под содержимым
+    t('сезон: не мешает — фон под окном Lampa (z 9 < .wrap 10), на главной «Стрима» — за фоном экрана (z 0), пульт и мышь не ловит, в настройках, окнах, поиске, на рабочих экранах и без анимации спрятан',
+        /\.bs-ssn\{[^}]*z-index:9;pointer-events:none/.test(css) && /\.bs-sh>\.bs-ssn\{position:absolute;z-index:0\}/.test(css) &&
+        /body\.settings--open \.bs-ssn,body\.selectbox--open \.bs-ssn,body\.search--open \.bs-ssn,body\.bs-ssn-off \.bs-ssn,body\.bs-ssn-work \.bs-ssn\{display:none\}/.test(css) && !/no--animation/.test(css) &&
         /prefers-reduced-motion:reduce\)\{\.bs-ssn\{display:none\}/.test(css));
     t('сезон: правило 25 — анимируются только transform и opacity (листы, шапки); ни filter, ни blur',
         (css.match(/@(?:-webkit-)?keyframes[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g) || []).every(k => !/(top|left|margin|height|width):/.test(k.replace(/^[^{]*\{/, ''))) &&
@@ -252,13 +254,28 @@ t('кэш: метка ставится до #, а не во фрагмент', /
         const src = fs.readFileSync(path.join(SRC, 'bsseason.js'), 'utf8');
         t('сезон: снег на холсте — половинное разрешение, ветер сдвигом листа, иней на холсте ¼, старые движки — прежние листы',
             /SEASON_Q = 0\.5/.test(src) && /keyframes bs-ssn-wind\{from\{transform:translate3d\(10\.714%,-50%,0\)/.test(src) &&
-            /\.bs-ssn--cv:before,\.bs-ssn--cv:after\{display:none\}/.test(src) && /bs-ssn__f\{[^}]*will-change:transform/.test(src) &&
+            /\.bs-ssn--cv:before,\.bs-ssn--cv:after\{display:none\}/.test(src) && /bs-ssn__f\{[^}]*\}/.test(src) && !/bs-ssn__f\{[^}]*will-change/.test(src) &&
             /seasonCanvasOk\(\)/.test(src) && /bs-ssn__s1/.test(L.innerHTML));
     }
+    {   // рабочие экраны (поиск, «Караоке», «Хронология», «Источник», «Все серии») — класс bs-ssn-work; главная — снова снег
+        let comp = 'bs_karaoke';
+        ctx.Lampa.Activity = { active: () => ({ component: comp }) };
+        SN._seasonPlace(); const work = /\bbs-ssn-work\b/.test(body.className);
+        comp = 'main'; SN._seasonPlace();
+        t('сезон: рабочий экран — снег спрятан классом, главная — снова виден; слой тот же', work && !/\bbs-ssn-work\b/.test(body.className) && layer() === L);
+        delete ctx.Lampa.Activity;
+    }
+    {   // «Стрим»: слой под текстом афиши — третий (дальний) лист не рисуем, память слоёв в пределе (tests/season-layers.mjs)
+        body.className += ' bs-stream'; SN._season.kind = '-'; SN._seasonApply();
+        const two = (layer().innerHTML.match(/class="bs-ssn__s /g) || []).length;
+        body.className = body.className.replace(' bs-stream', ''); SN._season.kind = '-'; SN._seasonApply();
+        t('сезон: «Стрим» — два листа, классический вид — три', two === 2 && (layer().innerHTML.match(/class="bs-ssn__s /g) || []).length === 3);
+    }
+    const L2 = layer();
     SN._seasonApply();
-    t('сезон: тот же сезон ещё раз — слой не пересоздаём', layer() === L);
-    follows.start(); t('сезон: началось видео — слой спрятан классом (не пересоздаётся), шапок нет', layer() === L && /\bbs-ssn-off\b/.test(body.className) && !/\bbs-ssn-caps\b/.test(body.className));
-    follows.destroy(); t('сезон: плеер закрыли — снег снова, тот же слой', layer() === L && !/\bbs-ssn-off\b/.test(body.className) && /bs-ssn--winter/.test(layer().className));
+    t('сезон: тот же сезон ещё раз — слой не пересоздаём', layer() === L2);
+    follows.start(); t('сезон: началось видео — слой спрятан классом (не пересоздаётся), шапок нет', layer() === L2 && /\bbs-ssn-off\b/.test(body.className) && !/\bbs-ssn-caps\b/.test(body.className));
+    follows.destroy(); t('сезон: плеер закрыли — снег снова, тот же слой', layer() === L2 && !/\bbs-ssn-off\b/.test(body.className) && /bs-ssn--winter/.test(layer().className));
     store.bs_season = 'autumn'; SN._season.kind = '-'; SN._seasonApply();
     t('сезон: сменили на осень — листья (svg), старый слой убран', /bs-ssn--autumn/.test(layer().className) && /<svg class="bs-ssn__p"/.test(layer().innerHTML) &&
         body.children.filter(e => /\bbs-ssn\b/.test(e.className)).length === 1);
