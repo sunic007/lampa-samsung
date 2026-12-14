@@ -837,8 +837,8 @@
             /* поиск */
             '.bs-ss{' + flex + ';height:100%;color:' + SCR + ';background:' + NIGHT + ';padding:2.6em 0 0 2.4em;box-sizing:border-box}',
             '.bs-ss__kb{position:relative;width:31em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:2em}',
-            '.bs-ss__label{color:' + FOG + ';font-size:1.3em;margin-bottom:.45em}',
-            '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:' + DUSK + ';border-bottom:.18em solid ' + SCR + ';font-size:1.3em;font-weight:600;margin-bottom:.8em}',
+            '.bs-ss__label{color:' + FOG + ';font-size:1.39em;margin-bottom:.45em}',
+            '.bs-ss__q{height:2.4em;line-height:2.4em;padding:0 .8em;background:' + DUSK + ';border-bottom:.18em solid ' + SCR + ';font-size:1.39em;font-weight:600;margin-bottom:.8em}',
             '.bs-ss__qt{height:100%;overflow:hidden;white-space:nowrap}',
             '.bs-ss__q--empty .bs-ss__qt:before{content:"Начните вводить";color:#7D88A6;font-weight:400}',
             // ряды как на клавиатуре: клавиши одной ширины, 2-й и 3-й ряд сдвинуты; крупные буквы — читаются с 3 м;
@@ -846,10 +846,10 @@
             '.bs-ss__krow{white-space:nowrap;margin-bottom:.45em}',
             '.bs-ss__krow:nth-child(2){padding-left:4.1%}',
             '.bs-ss__krow:nth-child(3){padding-left:8.2%}',
-            '.bs-ss__key{display:inline-block;vertical-align:top;width:7.2%;margin-right:1.1%;height:2.2em;line-height:2.2em;text-align:center;border-radius:1.1em;background:' + BTN + ';color:' + BTX + ';font-size:1.3em;font-weight:700;box-sizing:border-box}',
+            '.bs-ss__key{display:inline-block;vertical-align:top;width:7.2%;margin-right:1.1%;height:2.2em;line-height:2.2em;text-align:center;border-radius:1.1em;background:' + BTN + ';color:' + BTX + ';font-size:1.39em;font-weight:700;box-sizing:border-box}',
             // нижний ряд: слова 28 px (были 22 — тестер 2.4.22), ширина клавиши — по слову (flex): «Очистить» в пятую часть ряда не входит
             '.bs-ss__row{' + flex + ';white-space:nowrap;margin-top:.5em}',
-            '.bs-ss__key--wide{display:block;width:auto;-webkit-box-flex:1;-webkit-flex:1 1 auto;flex:1 1 auto;margin-right:1%;padding:0 .35em;font-size:1.25em;font-weight:600;white-space:nowrap}',
+            '.bs-ss__key--wide{display:block;width:auto;-webkit-box-flex:1;-webkit-flex:1 1 auto;flex:1 1 auto;margin-right:1%;padding:0 .35em;font-size:1.39em;font-weight:600;white-space:nowrap}',
             '.bs-ss__row .bs-ss__key--wide:last-child{margin-right:0}',
             '.bs-ss__voice{float:none;width:auto;' + row + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-top:.8em;height:2.6em}',
             '.bs-ss__voice svg{width:1.2em;height:1.2em;margin-right:.6em}',

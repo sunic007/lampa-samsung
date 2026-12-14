@@ -1174,7 +1174,7 @@
             // поиск: клавиатура «Стрима» (классы и вид bs-ss__* — общие, 80-settings-css-export.js) на месте разделов, очередь
             // скрыта; шрифт — экрана «Караоке» (×1.09 к поиску «Стрима»: при размере «Меньше» клавиши 29 px при 1920, правило 25 —
             // ≥28; у «Стрима» 26,7), слова нижнего ряда — как буквы (1.25em давало 18,6 px при 1280)
-            '.bs-kar__kb{display:none}.bs-kar__kb .bs-ss__key--wide{font-size:1.3em}' +
+            '.bs-kar__kb{display:none;font-size:.917em}' +
             '.bs-kar--find .bs-kar__kb{display:block}.bs-kar--find .bs-kar__cats,.bs-kar--find .bs-kar__q{display:none}.bs-kar--find .bs-kar__mid{margin-right:0}' +
             '.bs-kar--find .bs-kar__search{visibility:hidden}' +
             'body.bs-kar-on .activity:not(.activity--active),body.bs-kar-on .bs-tn{visibility:hidden}' +
