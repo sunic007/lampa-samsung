@@ -716,6 +716,8 @@ var BSFeatures = (function () {
         return null;
     }
     function iptvAltIndex(map) { IPTV_ALT = map; iptvAltDone = true; }        // готовый индекс (в тестах)
+    // окно для сторожа плеера (playerguard.js): с 2.3.33 до 2.4.63 его никто не создавал — запасные адреса не пробовались
+    try { window.BSIptv = { warm: iptvAltWarm, alt: iptvAlt }; } catch (e) {}
     /* По умолчанию (один раз, метка bs_iptv_auto): ставим расширение IPTV и кладём в него два списка — Узбекистан
      * и русский (IPTV_DEFAULT): человек открывает IPTV и сразу видит каналы, без настроек. Остальные списки — кнопкой
      * в настройках. Убрал расширение или плейлист сам — больше не возвращаем. */

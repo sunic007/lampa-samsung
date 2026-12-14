@@ -192,6 +192,7 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     const code = fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8') + ';this.M=BSFeatures;';
     vm.runInContext(code, ctx); const open1 = ctx.XMLHttpRequest.prototype.open, ac1 = ctx.Node.prototype.appendChild;
     vm.runInContext(code, ctx);
+    t('IPTV: сторож плеера видит запасные адреса канала (window.BSIptv.warm/alt)', !!w.BSIptv && typeof w.BSIptv.warm === 'function' && typeof w.BSIptv.alt === 'function');
     t('перехваты сети: файл загружен второй раз — не оборачиваем повторно', ctx.XMLHttpRequest.prototype.open === open1 && ctx.Node.prototype.appendChild === ac1 && open1.__bs);
     new ctx.XMLHttpRequest().open('GET', 'http://x/personal1.lampa?x=1');
     t('перехваты сети: без «Без рекламы» адрес personal1 подменяется, как раньше', opened[0] === 'http://x/bs-ads-on.lampa?x=1');
