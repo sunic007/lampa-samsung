@@ -7930,12 +7930,15 @@ async function serviceTests() {
                             KS.hooked = false; KS.playing = null; KS.now = '';
                             z.store.bs_kar_q = JSON.stringify(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']); z.store.bs_kar_recent = '[]';
                             V.kar.play(D, ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
+                            const back1 = !!(KS.backEl && KS.backEl.parentNode) && /Назад/.test(KS.backEl.textContent || (KS.backEl.firstChild && KS.backEl.firstChild.textContent) || '');
                             const fire = (n, d) => (hs[n] || []).forEach(f => f(d));
                             fire('destroy'); fire('start', { url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb', bs_kar: 'bbbbbbbbbbb' });
                             const now2 = KS.now, q2 = JSON.parse(z.store.bs_kar_q).join(), r2 = JSON.parse(z.store.bs_kar_recent).join();
                             fire('destroy'); fire('start', { url: 'https://other/x.m3u8' });
                             t('караоке (ревью 2.4.47): следующая песня плейлиста (destroy → start) — «сейчас поёт», ушла из очереди, в «Пели недавно»; чужое видео — караоке кончилось',
                                 now2 === 'bbbbbbbbbbb' && q2 === 'ccccccccccc' && r2 === 'bbbbbbbbbbb,aaaaaaaaaaa' && KS.playing === null && KS.now === '');
+                            t('караоке (владелец 2026-12-14: «нет кнопки назад»): песня началась — плашка «◀ Назад»; караоке кончилось — плашки нет',
+                                back1 && !KS.backEl.parentNode);
                             z.ctx.Lampa.Player = P0; KS.hooked = false; KS.prev = null;
                         }
                         {   // владелец 2026-12-13: «запуск песен очень долгий» — прогрев плеера: тот же мост Lampa, невидимо, без звука и автозапуска

@@ -7121,6 +7121,7 @@ var BSStream = (function () {
         q = karIds(KAR_Q); if (q.indexOf(id) >= 0) { q.splice(q.indexOf(id), 1); karSave(KAR_Q, q); }
         r = karIds(KAR_REC); if (r.indexOf(id) >= 0) r.splice(r.indexOf(id), 1); r.unshift(id); karSave(KAR_REC, r.slice(0, 50));
         karNextHide();
+        karBackShow();
         if (K.screen) K.screen.paintQueue();
     }
     function karHook() {
@@ -7143,10 +7144,12 @@ var BSStream = (function () {
                 if (l) K.prevT = setTimeout(function () { K.prev = null; }, 1500);
             });
             if (Lampa.PlayerVideo && Lampa.PlayerVideo.listener) Lampa.PlayerVideo.listener.follow('timeupdate', karTime);
+            // любая кнопка пульта во время песни — снова показать «Назад» (сама «Назад» закроет плеер, karEnd плашку уберёт)
+            document.addEventListener('keydown', function () { try { if (K.playing && Lampa.Player.opened()) karBackShow(); } catch (e) {} }, true);
         } catch (e) { log('караоке', e && e.message); }
     }
     function karInList(l, id) { for (var i = 0; i < l.length; i++) if (l[i].bs_kar === id) return true; return false; }
-    function karEnd() { var K = kar(); K.playing = null; K.now = ''; karNextHide(); if (K.screen) K.screen.paintQueue(); }
+    function karEnd() { var K = kar(); K.playing = null; K.now = ''; karNextHide(); karBackHide(); if (K.screen) K.screen.paintQueue(); }
     /** «Дальше через 0:19»: за KAR_NEXT_S секунд до конца песни, если в плейлисте есть следующая. */
     function karTime(e) {
         var K = kar(), v = null, cur, dur, i, nx;
@@ -7173,6 +7176,22 @@ var BSStream = (function () {
         if (el.lastChild.textContent !== title) el.lastChild.textContent = title;
     }
     function karNextHide() { var el = kar().nextEl; if (el && el.parentNode) el.parentNode.removeChild(el); }
+    /* Во время песни на экране только видео — не видно, как вернуться (владелец 2026-12-14: «нет кнопки назад, пользователь
+     * не поймёт»). Плашка «◀ Назад — к списку песен»: при старте каждой песни и на любую кнопку пульта, 5 с; мышью/пальцем — нажать. */
+    function karBackShow() {
+        var K = kar(), el = K.backEl;
+        if (!K.playing) return;
+        if (!el) {
+            el = K.backEl = div('bs-kar-back');
+            div('bs-kar-back__k', el, '◀ Назад');
+            div('bs-kar-back__t', el, 'к списку песен');
+            el.onclick = function () { try { Lampa.Player.close(); } catch (e) {} };
+        }
+        if (!el.parentNode) document.body.appendChild(el);
+        clearTimeout(K.backT);
+        K.backT = setTimeout(karBackHide, 5000);
+    }
+    function karBackHide() { var K = kar(), el = K.backEl; clearTimeout(K.backT); K.backT = 0; if (el && el.parentNode) el.parentNode.removeChild(el); }
 
 
     /* --- песни с телефона гостей (владелец 2026-12-11: «очередь с телефона», пункт 2 анализа) ---
@@ -8013,6 +8032,8 @@ var BSStream = (function () {
             // строки и блоки — границы пересчёта (размер задан): смена текста пересчитывает строку, а не всю страницу (замер 2.4.48)
             '.bs-kar__main,.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}' +
             '.bs-kar-next{position:fixed;right:3.5%;top:5%;z-index:9999;max-width:34%;background:rgba(18,26,49,.94);border-radius:.9em;padding:.8em 1.1em;color:' + SCR + ';box-shadow:0 .6em 2em rgba(0,0,0,.5)}' +
+            '.bs-kar-back{position:fixed;left:3.5%;top:5%;z-index:9999;background:rgba(18,26,49,.94);border-radius:.9em;padding:.55em 1em;color:' + SCR + ';font-size:1.4em;box-shadow:0 .6em 2em rgba(0,0,0,.5);' + flex + ';' + mid + ';cursor:pointer}' +
+            '.bs-kar-back__k{font-weight:800;margin-right:.45em}.bs-kar-back__t{color:' + FOG + '}' +
             '.bs-kar-next__l{font-size:1.4em;color:' + FOG + '}.bs-kar-next__t{font-size:1.5em;font-weight:800;' + ell + '}';
         var st = document.createElement('style');
         st.id = 'bs-kar-css';
