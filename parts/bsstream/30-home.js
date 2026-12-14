@@ -378,9 +378,13 @@
             if (h.dead || !h.tabs) return;
             var mine = svcMine(), row = h.tabs.querySelector ? h.tabs.querySelector('.bs-tabs__row') : null, left = 0, i, j, c, t, at;
             if (!row) return;
+            // вкладки, что уже есть, — одним проходом (проверка идёт и в нажатии «вниз» с вкладок: замер --budget-only)
+            var have = {}, all = h.tabs.querySelectorAll('.bs-tab');
+            for (i = 0; i < all.length; i++) have[all[i].getAttribute('data-tab')] = 1;
             for (i = 0; i < mine.length; i++) {
+                if (have['tab:' + mine[i]]) continue;
                 c = secById(mine[i]);
-                if (!c || tabEl('tab:' + mine[i])) continue;
+                if (!c) continue;
                 if ((h.onTabs && !force) || !secAvail(c)) { left++; continue; }
                 t = tab(row, 'tab:' + mine[i], c.name, false, 'bs-tab--sec');
                 for (at = null, j = i + 1; !at && j < mine.length; j++) if (secById(mine[j])) at = tabEl('tab:' + mine[j]);   // порядок — как в «Моих сервисах»
@@ -389,7 +393,7 @@
             if (left && n < SEC_LATE.length) h.secT = setTimeout(function () { secLate(n + 1); }, SEC_LATE[n]);
         }
         function tabEl(key) {
-            var all = h.tabs ? $(h.tabs).find('.bs-tab') : [];
+            var all = h.tabs && h.tabs.querySelectorAll ? h.tabs.querySelectorAll('.bs-tab') : [];
             for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-tab') === key) return all[i];
             return null;
         }
@@ -730,13 +734,20 @@
                 heroFree(h.imgs[was]);                              // прежний кадр ушёл — его картинку отпускаем
                 h.imgs[was] = null;
                 ghostKeepDrop(next.parentNode);                     // кадр от заготовки вкладки (tabGhostKeep) — под новым, больше не нужен
-                var p = h.pend;
-                h.pend = null;
-                if (!p) return;
-                // следующий кадр ждал конца перехода и ляжет в этот же, только что погашенный слой: без пересчёта стиля
-                // браузер не увидит opacity 0 между «сняли bs-on» и «поставили bs-on» — кадр встал бы рывком, без растворения
-                try { if (fn(window, 'getComputedStyle')) void window.getComputedStyle(prev).opacity; } catch (e) {}
-                swap(p.url, p.im);
+                if (!h.pend) return;
+                // следующий кадр ждал конца перехода и ляжет в этот же, только что погашенный слой: браузер должен увидеть
+                // opacity 0 между «сняли bs-on» и «поставили bs-on», иначе кадр встал бы рывком, без растворения. Не через
+                // getComputedStyle (пересчёт стиля всей страницы внутри задачи — замер --budget-only), а через кадр: после
+                // двух requestAnimationFrame стиль со снятым bs-on браузер уже посчитал сам. Пока ждём — кадр по-прежнему
+                // в h.pend (новый заменяет его, как во время перехода).
+                h.fading = true;
+                frame(function () { frame(function () {
+                    h.fading = false;
+                    var p = h.pend;
+                    h.pend = null;
+                    if (h.dead) { if (p) heroFree(p.im); return; }
+                    if (p) swap(p.url, p.im);
+                }); });
             }, ms + 40);
         }
 

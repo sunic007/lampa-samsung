@@ -18,6 +18,28 @@
                 if (oldHeight && node.bsRowHeight !== oldHeight) laterRows();
             });
         }) : null;
+        // Ширина карточки ряда — так же, после раскладки: при выгрузке карточки ряд не читает раскладку внутри кадра
+        // (замер --budget-only: чтение размеров в sync — 4–5 мс на нажатие при CPU ×6, и потом вторая раскладка кадра).
+        // Одинаковые карточки (класс и размер те же) дают ту же строку — стиль читаем один раз на вид карточки.
+        var cardSizes = {}, cardKinds = 0;
+        // eslint-disable-next-line compat/compat
+        var cardMeasure = measure ? new window.ResizeObserver(function (entries) {
+            entries.forEach(function (entry) {
+                var r = entry.contentRect, node = entry.target;
+                if (!r.width) return;
+                var key = node.className + '|' + r.width + '|' + r.height, size = cardSizes[key];
+                if (!size) {
+                    if (++cardKinds > 50) { cardSizes = {}; cardKinds = 1; }
+                    size = cardSizes[key] = dimensions(node, true);
+                }
+                node.bsCardSize = size;
+            });
+        }) : null;
+        function cardWatch(node) {
+            if (!cardMeasure || !node || node.bsCardWatch) return;
+            node.bsCardWatch = true;
+            cardMeasure.observe(node);
+        }
         function buildRow(data) {
             var count = comp.items.length;
             comp.components.forEach(function (m) {
@@ -63,6 +85,7 @@
         function park(list, i, css) {
             var item = list[i], node = item.render(true), place = slot(item.data, css);
             if (measure && list === comp.items) measure.unobserve(node);
+            else if (node.bsCardWatch) { node.bsCardWatch = false; cardMeasure.unobserve(node); }
             place.index = item.active || 0;
             if (node.parentNode) node.parentNode.replaceChild(place.render(true), node);
             list[i] = place;
@@ -105,10 +128,10 @@
                     var items = line.items, end = data.results.length + first;
                     var lo = Math.max(first, Math.min(position - 2, end - limit)), hi = Math.min(end, lo + limit);
                     var add = function (d) { line.emit('createAndAppend', d); };
-                    var sample = '', sizes = [], i, it, changed = false;
+                    var sample = '', sizes = [], i, it, el, changed = false;
                     for (i = first; i < Math.min(items.length, end); i++) {
                         it = items[i];
-                        if (!it.bsSlot && (i < lo || i >= hi)) sizes[i] = dimensions(it.render(true), true);
+                        if (!it.bsSlot && (i < lo || i >= hi)) { el = it.render(true); sizes[i] = el.bsCardSize || dimensions(el, true); }
                     }
                     for (i = first; i < sizes.length; i++) {
                         if (sizes[i]) {
@@ -137,8 +160,9 @@
                     }
                     // Ядро повторно измеряет даже уже загруженные плитки при обходе всего ряда.
                     for (i = lo; i < hi; i++) {
-                        var el = items[i] && items[i].render(true);
+                        el = items[i] && items[i].render(true);
                         if (el && (!el.called_visible || el.visibility === 'hidden')) Lampa.Layer.visible(el);
+                        if (el && !items[i].bsSlot) cardWatch(el);
                     }
                 } finally { busy = false; }
             }
@@ -167,12 +191,21 @@
                     }
                 },
                 onActive: soon,
+                // карточки ряда — под наблюдение сразу: к первому сдвигу окна их ширина уже известна
+                onAppend: function (card) { if (card && fn(card, 'render')) cardWatch(card.render(true)); },
                 onlyScroll: function () {
                     // Выполняем штатные обработчики плагинов, в том числе добавление кнопки «Ещё».
                     soon();
                     line.components.forEach(function (m) { if (m !== modules.Items && fn(m, 'onScroll')) m.onScroll.call(line); });
                 },
-                onDestroy: function () { gone = true; }
+                onDestroy: function () {
+                    gone = true;
+                    // ряд выгружен или закрыт — его карточки из наблюдения (наблюдатель держал бы их узлы в памяти)
+                    if (cardMeasure) line.items.forEach(function (it) {
+                        var n = it && !it.bsSlot && fn(it, 'render') ? it.render(true) : null;
+                        if (n && n.bsCardWatch) { n.bsCardWatch = false; cardMeasure.unobserve(n); }
+                    });
+                }
             };
             line.use(navigation);
         }
@@ -276,6 +309,7 @@
             onPushLoaded: laterRows,
             onResize: function () {
                 viewportHeight = 0;
+                cardSizes = {}; cardKinds = 0;
                 laterRows();
                 frame(function () {
                     if (dead) return;
@@ -285,7 +319,7 @@
                 });
             },
             onInsertLines: laterRows,
-            onDestroy: function () { dead = true; lastCenter = null; activity = null; if (measure) measure.disconnect(); }
+            onDestroy: function () { dead = true; lastCenter = null; activity = null; if (measure) measure.disconnect(); if (cardMeasure) cardMeasure.disconnect(); }
         });
     }
 
