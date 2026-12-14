@@ -573,7 +573,7 @@
         var self = this, K = kar(), html = div('bs-kar'), dead = false, d = null;
         var btnGuest, qAt = 0, qOff = 0, top, searchEl, noteEl, cats = [], catEls = [], headT, headH, abcBox, rowsBox, rows = [], qBox, qCnt, qList, btnSing, btnClear, hint;
         var cat = (K.cat !== 'find' && K.cat) || (new Date().getMonth() === 11 || new Date().getMonth() === 0 ? 'ny' : 'pop');
-        var abcIn = null, list = [], off = 0, at = 0, area = 'cats', catAt = 0, abcAt = 0, letters = [], artist = '', query = '', btnAt = 0, artBack = null;
+        var abcIn = null, list = [], off = 0, at = 0, lastSz = karSz(), area = 'cats', catAt = 0, abcAt = 0, letters = [], artist = '', query = '', btnAt = 0, artBack = null;
         /* Выбор языка (владелец 2026-12-11: «хочу узбекские песни искать или русские»): «Все · Русские · Зарубежные · Узбекские ·
          * Детские» — строкой над буквами в «Исполнителях А–Я» и над найденным в поиске. */
         var flt = K.flt || 'all', fltAt = 0, fltBox = null, fltEls = [], fltT = 0;
@@ -1097,7 +1097,12 @@
             var C = Lampa.Controller;
             C.add('content', {
                 link: self,
-                toggle: function () { paint(); },
+                toggle: function () {
+                    // размер интерфейса сменили на ходу: число рядов и мест в очереди другое
+                    var sz = karSz();
+                    if (sz !== lastSz) { lastSz = sz; if (at >= off + vis()) off = Math.max(0, at - vis() + 1); paintRows(); self.paintQueue(); }
+                    paint();
+                },
                 up: function () { move('up'); }, down: function () { move('down'); },
                 left: function () { move('left'); }, right: function () { move('right'); },
                 enter: enter, long: long, back: back

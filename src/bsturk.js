@@ -1014,7 +1014,7 @@ var BSTurk = (function () {
             // в конце списка — не дальше последнего ряда: он встаёт к низу окна, а не наверх с пустотой под ним
             // (фокус при этом на экране: окно показывает ряды до последнего включительно)
             var last = Math.floor((data.length - 1) / cols);
-            if (hEm > 0 && data.length) shift = Math.min(shift, Math.max(0, Y.gtop + (last + 1) * Y.gpy - hEm));
+            if (hEm > 0 && data.length) shift = Math.min(shift, Math.max(0, Y.gtop + (last + 1) * Y.gpy + (look() ? 0.8 : 1.8) - hEm));   // запас: год последнего ряда внутри 95%
             move3d(grid, '0', (-shift) + 'em');
         }
         function collect(C) {

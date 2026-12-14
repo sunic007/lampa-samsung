@@ -720,9 +720,9 @@ var BSChrono = (function () {
     // Шаг и ширина — в em экрана. В классике на ТВ видны пять частей, над ними и под ними — ответвления с низкими кадрами.
     var BASE_PX = 22;
     // br — высота узла ответвления: кадр + метка + название в две строки (аудит дизайна 15; было в одну — «Изгой-один: …»);
-    // в «Стриме» кадр ответвления ниже (2.8em), чтобы обе ветви и линия помещались по высоте
+    // в «Стриме» кадр ответвления ниже (2.4em, рамка фокуса верхней ветви не срезается), чтобы обе ветви и линия помещались по высоте
     var LAY = { c: { pitch: 15.05, nw: 13.7, hw: 14, mh: 11.5, up: 0.35, br: 7.65, gap: 1.3 },
-        s: { pitch: 13.6, nw: 11, hw: 12, mh: 12.6, up: 0.6, br: 8.25, gap: 1.5 } };
+        s: { pitch: 13.6, nw: 11, hw: 12, mh: 12.6, up: 0.6, br: 7.85, gap: 1.5 } };
     function look() { try { return $('body').hasClass('bs-stream'); } catch (e) { return false; } }
 
     function Screen(object) {
@@ -866,7 +866,7 @@ var BSChrono = (function () {
                 var when = soon ? (year(n.d) ? 'выйдет в ' + year(n.d) : 'скоро') : year(n.d);
                 // аудит дизайна 15–16: метка узла короткая и целиком в одну строку — «Ветка · 2008», «Вы здесь» отдельно;
                 // «Часть N» у текущего фильма — строкой ниже, с годом; полные слова — в строке внизу (details)
-                var bw = soon ? (year(n.d) ? 'в ' + year(n.d) : 'скоро') : year(n.d);
+                var bw = soon ? (year(n.d) ? String(year(n.d)) : 'скоро') : year(n.d);
                 var lbl = here ? 'Вы здесь' + (c.row && bw ? ' · ' + bw : '') : c.row ? (n.kind === 'spin' ? 'Ветка' : tag) + (bw ? ' · ' + bw : '') : tag;
                 var tg = div('bs-chr__tag', tx, lbl);
                 if (here) tg.style.color = COLORS.hereText; else if (c.row) tg.style.color = COLORS[n.kind];
@@ -1121,7 +1121,7 @@ var BSChrono = (function () {
             X + '.bs-chr__node.focus{box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
             X + '.bs-chr__node.focus:after{opacity:1}',
             X + '.bs-chr__thumb{border-radius:' + R + ' ' + R + ' 0 0;background:' + EVE + '}',
-            X + '.bs-chr__node--br .bs-chr__thumb{height:2.8em}',
+            X + '.bs-chr__node--br .bs-chr__thumb{height:2.4em}',
             X + '.bs-chr__ph{color:' + FOG + ';font-size:1.3em}',
             X + '.bs-chr__check{font-size:1.3em;color:' + NIGHT + '}',
             X + '.bs-chr__bar{height:.3em;background:rgba(11,19,38,.75)}',

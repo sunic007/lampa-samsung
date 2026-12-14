@@ -4240,6 +4240,8 @@ async function chronoCheck(style, width) {
             if (r.top < 0 || r.bottom > innerHeight) o.outV.push(e.getAttribute('data-id'));
             // схема режется краем своей области (overflow:hidden) — узел виден не целиком (аудит 15: ответвления выросли)
             if (r.top < map.top - 1 || r.bottom > map.bottom + 1) o.outV.push(e.getAttribute('data-id') + ' (за краем схемы)');
+            // ревью 2.4.64: рамка фокуса (4 px + отступ) у ответвлений тоже внутри схемы — в «Стриме» верх срезался
+            if (e.classList.contains('bs-chr__node--br') && (r.top - 5 < map.top || r.bottom + 5 > map.bottom)) o.outV.push(e.getAttribute('data-id') + ' (рамка фокуса за краем схемы)');
             if (r.top < head.bottom - 2 && r.right > 0 && r.left < innerWidth) o.headHit++;
             if (r.bottom > leg.top + 2 && r.right > 0 && r.left < innerWidth) o.legHit++;
             for (let j = i + 1; j < nodes.length; j++) {

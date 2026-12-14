@@ -293,11 +293,15 @@ var BSSeason = (function () {
         if (sh) {
             if (el.parentNode !== sh || el.previousSibling !== g) sh.insertBefore(el, g.nextSibling);
             // во всё окно, как у body: холсты нарисованы под размер окна — без растяжения
-            var x = -Math.round(sh.getBoundingClientRect().left) + 'px', w = (window.innerWidth || document.documentElement.clientWidth) + 'px';
+            var rc = sh.getBoundingClientRect(), x = -Math.round(rc.left) + 'px', w = (window.innerWidth || document.documentElement.clientWidth) + 'px';
             if (el.style.left !== x) el.style.left = x;
             if (el.style.width !== w) { el.style.width = w; el.style.right = 'auto'; }
+            // .bs-home ниже шапки: снег по высоте окна, от его верха
+            var home = hasCls(sh, 'bs-home'), y = home ? -Math.round(rc.top) + 'px' : '', hh = home ? (window.innerHeight || document.documentElement.clientHeight) + 'px' : '';
+            if (el.style.top !== y) el.style.top = y;
+            if (el.style.height !== hh) { el.style.height = hh; el.style.bottom = home ? 'auto' : ''; }
         } else if (el.parentNode !== document.body) {
-            el.style.left = el.style.width = el.style.right = '';
+            el.style.left = el.style.width = el.style.right = el.style.top = el.style.height = el.style.bottom = '';
             document.body.appendChild(el);
         }
     }
