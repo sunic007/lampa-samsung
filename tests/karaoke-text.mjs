@@ -18,6 +18,8 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 // размер интерфейса Lampa: small (0.9, по умолчанию на ТВ) — самый мелкий; normal — 1.0
 const SIZE = process.env.KT_SIZE || 'small';
 const MIN = { 1920: 28, 1280: 19 };
+// сколько строк песен видно сразу (аудит дизайна №06/10): крупнее интерфейс — меньше строк, текст не сжимаем
+const ROWS = { small: 6, normal: 5, bigger: 5 };
 
 // фикстура каталога: 60 песен с длинными названиями, 4 языка
 const ids = i => ('SONG' + i + 'xxxxxxx').slice(0, 11).replace(/[^\w-]/g, 'x');
@@ -67,6 +69,23 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
         const flt = root.querySelector('.bs-kar__flt');
         if (flt && vis(flt)) { const fr = flt.getBoundingClientRect(); res.chipOver = [...flt.querySelectorAll('.bs-kar__f')].filter(e => e.getBoundingClientRect().right > fr.right + 1).map(e => e.textContent); }
         const hn = root.querySelector('.bs-kar__hint'); if (hn && vis(hn)) res.hintBottom = Math.round(hn.getBoundingClientRect().bottom);
+        // аудит дизайна №06/07/10: воздух в строках и очереди (в em экрана), сколько строк видно, учтён ли размер интерфейса
+        const kr2 = document.querySelector('.activity--active .bs-kar') || document.querySelector('.bs-kar'), em = parseFloat(getComputedStyle(kr2).fontSize);
+        res.scale = +(em / parseFloat(getComputedStyle(document.body).fontSize)).toFixed(3);
+        const vrows = [...kr2.querySelectorAll('.bs-kar__row')].filter(vis);
+        res.rowsN = vrows.length;
+        const air = (box, a, b) => { const r = box.getBoundingClientRect(); return (r.height - (b.getBoundingClientRect().bottom - a.getBoundingClientRect().top)) / em; };
+        if (vrows.length) res.rowAir = +Math.min(...vrows.map(r => air(r, r.querySelector('.bs-kar__s'), r.querySelector('.bs-kar__a')))).toFixed(2);
+        if (vrows.length > 1) res.rowGap = +Math.min(...vrows.slice(1).map((r, i) => (r.getBoundingClientRect().top - vrows[i].getBoundingClientRect().bottom) / em)).toFixed(2);
+        const qis = [...kr2.querySelectorAll('.bs-kar__qi')].filter(vis);
+        if (qis.length) {
+            res.qAir = +Math.min(...qis.map(q => air(q, q.querySelector('.bs-kar__qs'), q.querySelector('.bs-kar__qa')))).toFixed(2);
+            res.qGap = +Math.min(...qis.map(q => (q.querySelector('.bs-kar__qa').getBoundingClientRect().top - q.querySelector('.bs-kar__qs').getBoundingClientRect().bottom) / em)).toFixed(2);
+        }
+        const lc = [...kr2.querySelectorAll('.bs-kar__cats,.bs-kar__kb,.bs-kar__logo')].filter(vis); if (lc.length) res.left = Math.round(Math.min(...lc.map(e => e.getBoundingClientRect().left)));
+        const ql = kr2.querySelector('.bs-kar__ql'), gb = kr2.querySelector('.bs-kar__b--guest');
+        if (ql && gb && vis(gb)) { const kids = [...ql.children].filter(vis); if (kids.length) res.qFree = +((gb.getBoundingClientRect().top - Math.max(...kids.map(e => e.getBoundingClientRect().bottom))) / em).toFixed(2);
+            const qb = kr2.querySelector('.bs-kar__q').getBoundingClientRect(); res.qBtnOver = [...kr2.querySelectorAll('.bs-kar__q .bs-kar__b')].filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > qb.right + 1).map(e => e.textContent); }
         res.small = res.small;
         return res;
     });
@@ -108,14 +127,28 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
     };
     const shot = async n => { if (SH) await page.screenshot({ path: path.join(SH, `kar-${n}-${w}.png`) }); };
     const check = async (label) => {
-        const r = await measure(); out[`${w}/${label}`] = { min: r.min, sizes: process.env.KT_SIZES ? [...new Set(r.small.map(x => x.cls + '=' + x.fs))] : undefined, html: r.html, root: r.root, qBottom: r.qBottom, mainBottom: r.mainBottom, lastRowBottom: r.lastRowBottom };
+        const r = await measure(); out[`${w}/${label}`] = { min: r.min, sizes: process.env.KT_SIZES ? [...new Set(r.small.map(x => x.cls + '=' + x.fs))] : undefined, html: r.html, root: r.root, qBottom: r.qBottom, mainBottom: r.mainBottom, lastRowBottom: r.lastRowBottom,
+            hintBottom: r.hintBottom, scale: r.scale, rowsN: r.rowsN, rowAir: r.rowAir, rowGap: r.rowGap, qAir: r.qAir, qGap: r.qGap, qFree: r.qFree };
+        // №10: размер интерфейса виден и в «Караоке» (раньше «Обычный»/«Больше» сжимали обратно до пикселей «Меньше»)
+        if (r.scale < 1.08) problems.push(`${w}×${h} ${label}: размер интерфейса «${SIZE}» не учтён (шрифт экрана ×${r.scale} к Lampa, ждали 1.09)`);
+        // №06: строк не больше, чем помещается с воздухом (Меньше 6 · Обычный 5 · Больше 5), воздух в строке и между строками
+        if (r.rowsN > ROWS[SIZE]) problems.push(`${w}×${h} ${label}: видно ${r.rowsN} строк (при «${SIZE}» — не больше ${ROWS[SIZE]})`);
+        if (r.rowAir < 0.6) problems.push(`${w}×${h} ${label}: в строке песни мало воздуха (${r.rowAir}em сверху+снизу, нужно ≥ 0.6)`);
+        if (r.rowGap < 0.5) problems.push(`${w}×${h} ${label}: строки почти слиплись (промежуток ${r.rowGap}em, нужно ≥ 0.5)`);
+        if (r.lastRowBottom > h * 0.95 + 1) problems.push(`${w}×${h} ${label}: последняя строка вне безопасной зоны (низ ${r.lastRowBottom} из ${h})`);
+        // №07: в очереди название и исполнитель раздельно, воздух в строке, до «Добавлять с телефона» — зазор
+        if (r.qGap < 0.12) problems.push(`${w}×${h} ${label}: в очереди название и исполнитель слиплись (${r.qGap}em, нужно ≥ 0.12)`);
+        if (r.qAir < 0.5) problems.push(`${w}×${h} ${label}: в строке очереди мало воздуха (${r.qAir}em, нужно ≥ 0.5)`);
+        if (r.qFree < 0.4) problems.push(`${w}×${h} ${label}: очередь упирается в «Добавлять с телефона» (зазор ${r.qFree}em, нужно ≥ 0.4)`);
+        if (r.qBtnOver && r.qBtnOver.length) problems.push(`${w}×${h} ${label}: кнопки очереди не помещаются: ${r.qBtnOver.join(', ')}`);
         const bad = r.small.filter(x => x.fs < MIN[w]);
         if (bad.length) problems.push(`${w}×${h} ${label}: текст мельче ${MIN[w]} px: ` + [...new Set(bad.map(x => x.cls + '=' + x.fs))].join(', '));
         if (r.clip.length) problems.push(`${w}×${h} ${label}: текст вылез из рамки: ` + JSON.stringify(r.clip.slice(0, 4)));
         if (r.qBottom > h + 1 || r.mainBottom > h + 1 || r.lastRowBottom > h + 1) problems.push(`${w}×${h} ${label}: экран вылез за окно (q ${r.qBottom}, main ${r.mainBottom}, строка ${r.lastRowBottom})`);
         if (r.chipOver && r.chipOver.length) problems.push(`${w}×${h} ${label}: чипы обрезаны: ${r.chipOver.join(', ')}`);
         if (r.hintBottom > h * 0.95 + 1) problems.push(`${w}×${h} ${label}: подсказка вне безопасной зоны (низ ${r.hintBottom} из ${h})`);
-        if (r.qRight > w + 1) problems.push(`${w}×${h} ${label}: очередь за правым краем (${r.qRight})`);
+        if (r.left < w * 0.05 - 1) problems.push(`${w}×${h} ${label}: левый край экрана вне безопасной зоны (${r.left} из ${w})`);
+        if (r.qRight > w * 0.95 + 1) problems.push(`${w}×${h} ${label}: очередь за безопасной зоной справа (${r.qRight} из ${w})`);
     };
     await check('home'); await shot('home');
     // Вправо/вниз по экрану: категории, фильтры «Исполнители», строки
@@ -213,10 +246,30 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
     // поиск «Стрима» рядом — для сравнения на снимках
     if (SH) { await page.evaluate(() => BSStream.openSearch()); await page.waitForSelector('.activity--active .bs-ss__kb', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(1500); await shot('stream-search');
         await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(800); }
-    // «Дальше поёт» (плашка в углу, снаружи экрана) — тот же разметка и стили
-    await page.evaluate(() => { const el = document.createElement('div'); el.className = 'bs-kar-next'; el.innerHTML = '<div class="bs-kar-next__l">Следующая песня</div><div class="bs-kar-next__t">Не отрекаются любя — Алла Пугачёва</div>'; document.body.appendChild(el); });
+    // «Дальше через 0:19» (аудит №08): только поверх видео — без открытого плеера не показывается (иначе закрывает поиск и
+    // «Песни с YouTube»); во время песни — в безопасной зоне справа сверху, не на «◀ Назад», название до 2 строк без обрезки
+    const nx = await page.evaluate(() => { const c = Lampa.Activity.active().activity.component; if (!c || !c.bs || !c.bs.next) return 'нет вызова bs.next';
+        c.bs.next('Не отрекаются любя — Алла Пугачёва', 19); const e = document.querySelector('.bs-kar-next'), v = !!e && e.getBoundingClientRect().width > 0; if (e) e.remove(); return v ? 'видна поверх экрана' : ''; });
+    if (nx) problems.push(`${w}×${h}: «Дальше через» без плеера: ${nx}`);
+    const toastAt = async (title) => {
+        await page.evaluate((t) => { for (const [c, a, b] of [['bs-kar-next', 'Дальше через 0:19', t], ['bs-kar-back', '◀ Назад', 'к списку песен']]) { const el = document.createElement('div'); el.className = c;
+            el.innerHTML = `<div class="${c}__${c === 'bs-kar-next' ? 'l' : 'k'}"></div><div class="${c}__t"></div>`; el.firstChild.textContent = a; el.lastChild.textContent = b; document.body.appendChild(el); } }, title);
+        return page.evaluate(() => { const n = document.querySelector('.bs-kar-next'), b = document.querySelector('.bs-kar-back'), t = n.lastChild, nr = n.getBoundingClientRect(), br = b.getBoundingClientRect();
+            const lh = parseFloat(getComputedStyle(t).lineHeight) || parseFloat(getComputedStyle(t).fontSize) * 1.2;
+            return { n: [nr.left, nr.top, nr.right, nr.bottom].map(Math.round), b: [br.left, br.top, br.right, br.bottom].map(Math.round), lines: Math.round(t.clientHeight / lh),
+                cut: t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1 }; });
+    };
+    const tt = await toastAt('Не отрекаются любя — Алла Пугачёва');
+    out[`${w}/toast-box`] = tt;
+    if (tt.n[2] > w * 0.95 + 1 || tt.n[1] < h * 0.05 - 1 || tt.b[0] < w * 0.05 - 1 || tt.b[1] < h * 0.05 - 1) problems.push(`${w}×${h}: «Дальше через»/«Назад» вне безопасной зоны 5% (${JSON.stringify(tt)})`);
+    if (tt.n[0] < tt.b[2] && tt.b[0] < tt.n[2] && tt.n[1] < tt.b[3] && tt.b[1] < tt.n[3]) problems.push(`${w}×${h}: «Дальше через» наезжает на «◀ Назад» (${JSON.stringify(tt)})`);
+    if (tt.cut || tt.lines > 2) problems.push(`${w}×${h}: название в «Дальше через» обрезано или длиннее 2 строк (${JSON.stringify(tt)})`);
     await check('toast'); await shot('toast');
-    await page.evaluate(() => document.querySelector('.bs-kar-next').remove());
+    await page.evaluate(() => { document.querySelectorAll('.bs-kar-next,.bs-kar-back').forEach(e => e.remove()); });
+    const tl = await toastAt('Birthday Party Long Long Title Of A Song — Очень длинное имя исполнителя Караоке');
+    if (tl.lines > 2 || tl.n[2] > w * 0.95 + 1 || (tl.n[0] < tl.b[2] && tl.n[1] < tl.b[3])) problems.push(`${w}×${h}: длинное название в «Дальше через» — больше 2 строк или вылезло (${JSON.stringify(tl)})`);
+    await shot('toast-long');
+    await page.evaluate(() => { document.querySelectorAll('.bs-kar-next,.bs-kar-back').forEach(e => e.remove()); });
     out[`${w}/focus-seen`] = [...seen].sort().join(' ');
     for (const need of ['kar__cat', 'kar__row', 'kar__f', 'kar__l', 'kar__qi', 'kar__b', 'kar__search', 'ss__key']) if (!seen.has('bs-' + need)) problems.push(`${w}×${h}: фокус на bs-${need} не проверен (не дошли)`);
     problems.push(...ringBad.values());

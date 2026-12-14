@@ -8,7 +8,7 @@
      * меняется только их текст: слабым ТВ не строить сотни элементов), справа очередь. ОК — в очередь, удержать ОК — меню.
      * Песни играет встроенный плеер YouTube Lampa (как клипы «Нового года»), очередь — его плейлистом; за 20 с до конца
      * песни в углу — «Дальше через 0:19». Цветные и цифровые кнопки не нужны: на пульте Samsung Smart Remote их нет. */
-    var C_KAR = 'bs_karaoke', KAR_KEY = 'bs_kar_data', KAR_Q = 'bs_kar_q', KAR_FAV = 'bs_kar_fav', KAR_REC = 'bs_kar_recent', KAR_QS = 'bs_kar_qs', KAR_N = 8, KAR_NEXT_S = 20;
+    var C_KAR = 'bs_karaoke', KAR_KEY = 'bs_kar_data', KAR_Q = 'bs_kar_q', KAR_FAV = 'bs_kar_fav', KAR_REC = 'bs_kar_recent', KAR_QS = 'bs_kar_qs', KAR_N = 6, KAR_NEXT_S = 20;
     var KAR_CATS = [{ id: 'fav', name: '★ Мои песни' }, { id: 'rec', name: 'Пели недавно' }, { sep: 1 }, { id: 'ny', name: 'Новогодние' }, { id: 'kids', name: 'Детские' },
         { id: 'pop', name: 'Популярное' }, { id: 'ru', name: 'Русские хиты' }, { id: 'world', name: 'Зарубежные' }, { id: 'uz', name: 'Узбекские' }, { sep: 1 }, { id: 'art', name: 'Исполнители А–Я' }];
     var KAR_ID = /^[\w-]{11}$/;
@@ -101,6 +101,11 @@
     function karIds(k) { var v = null; try { v = JSON.parse(lsGet(k) || '[]'); } catch (e) { v = null; } if (!isArr(v)) return []; var o = []; for (var i = 0; i < v.length; i++) if (typeof v[i] === 'string' && KAR_ID.test(v[i]) && o.indexOf(v[i]) < 0) o.push(v[i]); return o; }
     function karSave(k, v) { lsSet(k, JSON.stringify(v.slice(0, 200))); }
     function karDur(sec) { sec = Math.round(+sec || 0); var m = Math.floor(sec / 60), s = sec % 60; return sec ? m + ':' + (s < 10 ? '0' : '') + s : ''; }
+    /* Размер интерфейса Lampa: 0 «Меньше» (по умолчанию на ТВ), 1 «Обычный», 2 «Больше». Текст экрана растёт вместе с ним, а
+     * строк видно меньше (аудит дизайна №06/10: раньше «Обычный»/«Больше» сжимали обратно до пикселей «Меньше», а 8 строк
+     * стояли впритык): песен 6 · 5 · 5, в очереди песен 4 · 4 · 3 (и 3 · 2 · 2 под «Сейчас поёт») — высоты в karCss. */
+    function karSz() { var c = ' ' + document.body.className + ' '; return c.indexOf(' size--bigger ') >= 0 ? 2 : c.indexOf(' size--normal ') >= 0 ? 1 : 0; }
+    var KAR_ROWS = [6, 5, 5], KAR_QN = [4, 4, 3], KAR_QNOW = [3, 2, 2];
     function karSongs(n) { var m = n % 10, h = n % 100; return n + (m === 1 && h !== 11 ? ' песня' : m >= 2 && m <= 4 && (h < 12 || h > 14) ? ' песни' : ' песен'); }
     function karOpen() {
         var a = null;
@@ -211,8 +216,11 @@
         if (!nx || dur - cur > KAR_NEXT_S || dur - cur < 0) return karNextHide();
         karNextShow(nx.title, Math.ceil(dur - cur));
     }
+    /** Только поверх видео: на экране «Караоке» плашка закрывала поиск и «Песни с YouTube» (аудит дизайна №08). */
     function karNextShow(title, left) {
-        var K = kar(), el = K.nextEl;
+        var K = kar(), el = K.nextEl, on = false;
+        try { on = !!Lampa.Player.opened(); } catch (e) { on = false; }
+        if (!on) return karNextHide();
         if (!el) {
             el = K.nextEl = div('bs-kar-next');
             div('bs-kar-next__l', el);
@@ -738,7 +746,7 @@
             if (x) v = 'translate3d(-' + Math.round(x * fs) + 'px,0,0)';   // em буквы ≠ em строки: сдвиг в пикселях
             abcIn.style.webkitTransform = v; abcIn.style.transform = v;
         }
-        function vis() { return KAR_N - (cat === 'art' && !artist && letters.length > 1 ? 1 : 0) - (fltOn() ? 1 : 0); }
+        function vis() { return KAR_ROWS[karSz()] - (cat === 'art' && !artist && letters.length > 1 ? 1 : 0) - (fltOn() ? 1 : 0); }
         /** Строки: у каждой — ключ того, что в ней написано; совпал — строку не трогаем (после сдвига списка на одну песню
          *  меняется одна строка, а не восемь: замер 2.4.48 при CPU ×6 — 20–30 мс пересчёта на шаг). */
         function paintRows() {
@@ -809,7 +817,7 @@
         function qTxt(el, on, t) { flipCls(el, 'hide', !on); if (on && el.textContent !== t) el.textContent = t; }
         this.paintQueue = function () {
             if (dead) return;
-            var q = karIds(KAR_Q), i, x, now = K.now && d && d.by.hasOwnProperty(K.now) ? d.s[d.by[K.now]] : null, max = now ? 3 : 4, who = karWho();
+            var q = karIds(KAR_Q), i, x, now = K.now && d && d.by.hasOwnProperty(K.now) ? d.s[d.by[K.now]] : null, sz = karSz(), max = now ? KAR_QNOW[sz] : KAR_QN[sz], who = karWho();
             if (!qs) qs = qMake();
             if (qAt > q.length - 1) qAt = Math.max(0, q.length - 1);
             if (qAt < qOff) qOff = qAt; else if (qAt >= qOff + max) qOff = qAt - max + 1;
@@ -1102,7 +1110,7 @@
         this.stop = function () {};
         this.destroy = function () { dead = true; clearTimeout(findT); if (KB) KB.stop(); clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
         // для проверок (tests/run.cjs, браузер)
-        this.bs = { move: move, enter: enter, long: long, back: back, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist, srch: srch, query: query, findMs: findMs }; } };
+        this.bs = { move: move, enter: enter, long: long, back: back, next: karNextShow, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist, srch: srch, query: query, findMs: findMs }; } };
     }
     /** Пока открыт «Караоке», экраны Lampa под ним (главная «Стрима» — сотни элементов) не рисуются: экран непрозрачный, а
      *  браузер ТВ всё равно перерисовывал и пересчитывал их на каждое нажатие (замер 2.4.48 при CPU ×6: до 110 мс). */
@@ -1116,10 +1124,17 @@
         // (.2em #fff) обрезали предки с overflow/contain:strict — категория у левого края, буквы, поиск, строки при поиске
         // (аудит дизайна №05), и при 1280 оно было 3–3,8 px (правило 25: ≥4)
         var RING = 'box-shadow:inset 0 0 0 4px #74829D';
-        var c = '.bs-kar{position:relative;height:100%;box-sizing:border-box;padding:1.3em 3.6em 0 3.6em;color:' + SCR + ';background:' + NIGHT + ';overflow:hidden;font-size:1.09em}' +
-            // экран рассчитан на размер интерфейса «Меньше» (по умолчанию на ТВ): при «Обычный»/«Больше» те же пиксели — иначе чипы
-            // и подсказка уходили за край (ревью 2.4.63); текст и так ≥28 px при 1920
-            'body.size--normal .bs-kar{font-size:.981em}body.size--bigger .bs-kar{font-size:.934em}' +
+        var c = '.bs-kar{position:relative;height:100%;box-sizing:border-box;padding:1.3em 5vw 0 3.6em;color:' + SCR + ';background:' + NIGHT + ';overflow:hidden;font-size:1.09em}' +
+            // размер интерфейса «Обычный»/«Больше» — текст крупнее (аудит дизайна №10; раньше сжимали до пикселей «Меньше»): по высоте
+            // меньше строк (KAR_ROWS/KAR_QN) и ниже колонки, по ширине — уже очередь и плотнее чипы, чтобы «Все · … · Детские» влезли
+            // (слева у экрана и так ~1,7em отступа Lampa: при «Обычный»/«Больше» край остаётся в безопасной зоне 5%)
+            'body.size--normal .bs-kar__main{height:30.1em}body.size--bigger .bs-kar__main{height:28em}' +
+            'body.size--normal .bs-kar{padding-left:2.6em}body.size--bigger .bs-kar{padding-left:2.4em}' +
+            'body.size--normal .bs-kar__cats,body.size--normal .bs-kar__mid,body.size--bigger .bs-kar__cats,body.size--bigger .bs-kar__mid{margin-right:1em}' +
+            'body.size--normal .bs-kar__q{width:19.6em}body.size--bigger .bs-kar__q{width:19.1em}' +
+            'body.size--normal .bs-kar__b--guest,body.size--bigger .bs-kar__b--guest{padding:0 .4em}' +
+            'body.size--bigger .bs-kar__cats{width:12.2em}body.size--bigger .bs-kar__cat{padding:0 .55em}' +
+            'body.size--normal .bs-kar__f{padding:0 .42em;margin-right:.22em}body.size--bigger .bs-kar__f{padding:0 .34em;margin-right:.15em}' +
             '.bs-kar__top{' + flex + ';' + mid + ';height:2.9em}' +
             '.bs-kar__logo{' + flex + ';' + mid + ';font-size:1.7em;font-weight:800;margin-right:1.2em}' +
             '.bs-kar__mic{width:1.25em;height:1.25em;border-radius:50%;background:' + RED + ';' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-right:.45em}' +
@@ -1144,7 +1159,8 @@
             '.bs-kar__f.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__l{display:inline-block;width:1.39em;height:1.44em;line-height:1.44em;text-align:center;border-radius:.36em;background:#141C35;font-size:1.28em;font-weight:700;color:#C9D1E6;margin-right:.25em}' +
             '.bs-kar__l.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
-            '.bs-kar__row{' + flex + ';' + mid + ';height:3.35em;border-radius:.65em;background:#121A31;margin-bottom:.2em;padding:0 .8em 0 .4em}' +
+            // строка 4em и промежуток .65em (аудит №06: было 3.35 и .2 — текст занимал 3.16em из 3.35, строки слипались)
+            '.bs-kar__row{' + flex + ';' + mid + ';height:4em;border-radius:.65em;background:#121A31;margin-bottom:.65em;padding:0 .8em 0 .4em}' +
             '.bs-kar__row.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__n{width:1.7em;text-align:right;font-size:1.28em;color:' + DIM + ';margin-right:.6em}' +
             '.bs-kar__img{width:4.1em;height:2.3em;object-fit:cover;border-radius:.35em;margin-right:.75em;background:#1A2340}' +
@@ -1160,14 +1176,15 @@
             '.bs-kar__q{width:20.5em;border-radius:.9em;background:#121A31;padding:.9em;box-sizing:border-box;position:relative;height:100%}' +
             '.bs-kar__qh{font-size:1.45em;font-weight:800;' + flex + ';' + mid + '}' +
             '.bs-kar__qn{font-size:.9em;background:' + RED + ';border-radius:.7em;padding:0 .45em;margin-left:.45em;line-height:1.4}' +
-            '.bs-kar__ql-l{font-size:1.28em;color:' + DIM + ';text-transform:uppercase;letter-spacing:.05em;margin:.6em 0 .2em}' +
-            '.bs-kar__qi{' + flex + ';' + mid + ';padding:.2em .3em;border-radius:.5em;height:3.35em;box-sizing:border-box}' +
+            '.bs-kar__ql-l{font-size:1.28em;color:' + DIM + ';text-transform:uppercase;letter-spacing:.05em;margin:.4em 0 .15em}' +
+            // аудит №07: строка очереди 4em, название и исполнитель — с промежутком (было 3.35em, текст 2.94 из 2.95)
+            '.bs-kar__qi{' + flex + ';' + mid + ';padding:.3em;border-radius:.5em;height:4em;box-sizing:border-box}' +
             '.bs-kar__qi--now{background:#1A2547;box-shadow:inset .16em 0 0 ' + RED + '}' +
             // фокус в очереди (тестировщик 2.4.59: не было видно ничего)
             '.bs-kar__qi.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}.bs-kar__qi.focus .bs-kar__qa{color:#3C4766}' +
             '.bs-kar__qimg{width:4.5em;height:2.55em;object-fit:cover;border-radius:.35em;margin-right:.6em}' +
-            '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.28em;font-weight:700;' + ell + ';line-height:1.15}.bs-kar__qa{font-size:1.28em;color:' + FOG + ';' + ell + ';line-height:1.15}' +
-            '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.28em;color:' + FOG + ';margin-top:.5em}' +
+            '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.28em;font-weight:700;' + ell + ';line-height:1.15}.bs-kar__qa{font-size:1.28em;color:' + FOG + ';' + ell + ';line-height:1.15;margin-top:.15em}' +
+            '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.28em;color:' + FOG + ';margin-top:.3em}' +
             '.bs-kar__qb{position:absolute;left:.9em;right:.9em;bottom:.9em;' + flex + ';' + mid + '}' +
             '.bs-kar__b{height:2.07em;line-height:2.07em;border-radius:1.04em;background:' + EVE + ';font-size:1.28em;font-weight:700;padding:0 .8em;text-align:center;' + ell + '}' +
             '.bs-kar__b--guest{position:absolute;left:.7em;right:.7em;bottom:3.52em;background:#1A2547}' +
@@ -1184,16 +1201,19 @@
             // скрыта; шрифт — экрана «Караоке» (×1.09 к поиску «Стрима»: при размере «Меньше» клавиши 29 px при 1920, правило 25 —
             // ≥28; у «Стрима» 26,7), слова нижнего ряда — как буквы (1.25em давало 18,6 px при 1280)
             '.bs-kar__kb{display:none;font-size:.917em}' +
-            '.bs-kar--find .bs-kar__kb{display:block}.bs-kar--find .bs-kar__cats,.bs-kar--find .bs-kar__q{display:none}.bs-kar--find .bs-kar__mid{margin-right:0}' +
+            '.bs-kar--find .bs-kar__kb{display:block}.bs-kar--find .bs-kar__cats,.bs-kar--find .bs-kar__q{display:none}body .bs-kar--find .bs-kar__mid{margin-right:0}' +
             '.bs-kar--find .bs-kar__search{visibility:hidden}' +
             'body.bs-kar-on .activity:not(.activity--active),body.bs-kar-on .bs-tn{visibility:hidden}' +
             // строки и блоки — границы пересчёта (размер задан): смена текста пересчитывает строку, а не всю страницу (замер 2.4.48)
             // у .bs-kar__main — без paint: клавиши поиска растут в фокусе (×1.1, focusFill) и у левого края обрезались бы
             '.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}.bs-kar__main{contain:size layout style}' +
-            '.bs-kar-next{position:fixed;right:3.5%;top:5%;z-index:9999;max-width:34%;background:rgba(18,26,49,.94);border-radius:.9em;padding:.8em 1.1em;color:' + SCR + ';box-shadow:0 .6em 2em rgba(0,0,0,.5)}' +
-            '.bs-kar-back{position:fixed;left:3.5%;top:5%;z-index:9999;background:rgba(18,26,49,.94);border-radius:.9em;padding:.55em 1em;color:' + SCR + ';font-size:1.4em;box-shadow:0 .6em 2em rgba(0,0,0,.5);' + flex + ';' + mid + ';cursor:pointer;pointer-events:auto}' +
+            // плашки поверх видео во время песни: «◀ Назад» слева сверху, «Дальше через …» справа сверху — обе в безопасной зоне 5%,
+            // одного вида; название следующей — до 2 строк (аудит №08: было в 3,5% от края и обрезалось многоточием в одну строку)
+            '.bs-kar-next{position:fixed;right:5%;top:5%;z-index:9999;max-width:45%;box-sizing:border-box;background:rgba(18,26,49,.94);border-radius:.9em;padding:.55em 1em;color:' + SCR + ';box-shadow:0 .6em 2em rgba(0,0,0,.5)}' +
+            '.bs-kar-back{position:fixed;left:5%;top:5%;z-index:9999;background:rgba(18,26,49,.94);border-radius:.9em;padding:.55em 1em;color:' + SCR + ';font-size:1.4em;box-shadow:0 .6em 2em rgba(0,0,0,.5);' + flex + ';' + mid + ';cursor:pointer;pointer-events:auto}' +
             '.bs-kar-back__k{font-weight:800;margin-right:.45em}.bs-kar-back__t{color:' + FOG + '}' +
-            '.bs-kar-next__l{font-size:1.4em;color:' + FOG + '}.bs-kar-next__t{font-size:1.5em;font-weight:800;' + ell + '}';
+            '.bs-kar-next__l{font-size:1.4em;color:' + FOG + '}' +
+            '.bs-kar-next__t{font-size:1.5em;font-weight:800;line-height:1.25;max-height:2.5em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;word-wrap:break-word}';
         var st = document.createElement('style');
         st.id = 'bs-kar-css';
         st.textContent = c;
