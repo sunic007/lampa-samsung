@@ -45,7 +45,7 @@
     /** Отступ от низа экрана для строки в фокусе: безопасная зона ТВ (~5% высоты) и место для рамки и роста строки. */
     function seBottomPad(view) { return Math.max(20, Math.round((+view || 0) * 0.05) + 12); }
     function EpisodesScreen(object) {
-        var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
+        var self = this, card = object.card || {}, html = div('bs-se bs-se--eps'), left = div('bs-se__left', html), right = div('bs-se__right', html);
         var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, chosen = null, lastSeason = null, here = null, shift = 0;
         /* На какую серию поставить фокус, когда серии сезона загрузятся: goEp — номер серии (план просмотра) или -1 (первая:
          * «вправо», нажатое до загрузки), goFor — номер сезона в списке, для которого это задумано, loading — какой сезон
@@ -73,7 +73,8 @@
                 var p = planOf(card), c = chosen || { s: p.s, e: p.e };
                 Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: c.s, bs_e: c.e, page: 1 });
             });
-            div('bs-se__hint', left, 'ОК на серии — смотреть: Sunic Apps откроет источник');
+            // коротко: длинная подсказка с длинным списком сезонов уходила за нижний край (аудит дизайна №18)
+            div('bs-se__hint', left, 'ОК на серии — смотреть');
             if (isArr(card.seasons) && card.seasons.length) draw(card.seasons);
             else load();
         }
@@ -99,7 +100,7 @@
                 var b = div('bs-se__season selector', self.seasonsBox, s.name || ('Сезон ' + s.season_number));
                 b.setAttribute('data-n', s.season_number);
                 if (rec && rec.s === s.season_number) want = i;
-                $(b).on('hover:focus', function () { lastSeason = here = b; if (goFor !== i) goDrop(); clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
+                $(b).on('hover:focus', function () { lastSeason = here = b; seasonShow(b); if (goFor !== i) goDrop(); clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
                     .on('hover:enter', function () {
                         var p = planOf(card), sn = +s.season_number || 0;
                         chosen = { s: sn, e: p && p.s === sn && +p.e > 0 ? +p.e : 1 };   // ОК на сезоне — выбор для «Источника»
@@ -171,6 +172,14 @@
                     play(sn, +ep.episode_number || 1);
                 });
             });
+        }
+        /** Сезон в фокусе виден: длинный список сезонов прокручивается в своей области (колонка слева — по высоте экрана,
+         *  «Источник ▾» и подсказка под ней всегда видны; аудит дизайна №18). Запас — под рост 1.05 и кромку фокуса. */
+        function seasonShow(b) {
+            var box = self.seasonsBox, t = b.offsetTop, h = b.offsetHeight, v = box.clientHeight, pad = 10;
+            if (!v || box.scrollHeight <= v) return;
+            if (t - pad < box.scrollTop) box.scrollTop = Math.max(0, t - pad);
+            else if (t + h + pad > box.scrollTop + v) box.scrollTop = t + h + pad - v;
         }
         /** Серия в фокусе всегда видна: список сдвигается (только transform). */
         function follow(row) {

@@ -5803,7 +5803,7 @@ var BSStream = (function () {
     /** Отступ от низа экрана для строки в фокусе: безопасная зона ТВ (~5% высоты) и место для рамки и роста строки. */
     function seBottomPad(view) { return Math.max(20, Math.round((+view || 0) * 0.05) + 12); }
     function EpisodesScreen(object) {
-        var self = this, card = object.card || {}, html = div('bs-se'), left = div('bs-se__left', html), right = div('bs-se__right', html);
+        var self = this, card = object.card || {}, html = div('bs-se bs-se--eps'), left = div('bs-se__left', html), right = div('bs-se__right', html);
         var list = div('bs-se__list', right), seasons = [], cur = -1, timer = 0, dead = false, last = null, chosen = null, lastSeason = null, here = null, shift = 0;
         /* На какую серию поставить фокус, когда серии сезона загрузятся: goEp — номер серии (план просмотра) или -1 (первая:
          * «вправо», нажатое до загрузки), goFor — номер сезона в списке, для которого это задумано, loading — какой сезон
@@ -5831,7 +5831,8 @@ var BSStream = (function () {
                 var p = planOf(card), c = chosen || { s: p.s, e: p.e };
                 Lampa.Activity.push({ url: '', title: 'Источник', component: C_SRC, card: card, bs_s: c.s, bs_e: c.e, page: 1 });
             });
-            div('bs-se__hint', left, 'ОК на серии — смотреть: Sunic Apps откроет источник');
+            // коротко: длинная подсказка с длинным списком сезонов уходила за нижний край (аудит дизайна №18)
+            div('bs-se__hint', left, 'ОК на серии — смотреть');
             if (isArr(card.seasons) && card.seasons.length) draw(card.seasons);
             else load();
         }
@@ -5857,7 +5858,7 @@ var BSStream = (function () {
                 var b = div('bs-se__season selector', self.seasonsBox, s.name || ('Сезон ' + s.season_number));
                 b.setAttribute('data-n', s.season_number);
                 if (rec && rec.s === s.season_number) want = i;
-                $(b).on('hover:focus', function () { lastSeason = here = b; if (goFor !== i) goDrop(); clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
+                $(b).on('hover:focus', function () { lastSeason = here = b; seasonShow(b); if (goFor !== i) goDrop(); clearTimeout(timer); timer = setTimeout(function () { pick(i); }, IMG_DELAY); })
                     .on('hover:enter', function () {
                         var p = planOf(card), sn = +s.season_number || 0;
                         chosen = { s: sn, e: p && p.s === sn && +p.e > 0 ? +p.e : 1 };   // ОК на сезоне — выбор для «Источника»
@@ -5929,6 +5930,14 @@ var BSStream = (function () {
                     play(sn, +ep.episode_number || 1);
                 });
             });
+        }
+        /** Сезон в фокусе виден: длинный список сезонов прокручивается в своей области (колонка слева — по высоте экрана,
+         *  «Источник ▾» и подсказка под ней всегда видны; аудит дизайна №18). Запас — под рост 1.05 и кромку фокуса. */
+        function seasonShow(b) {
+            var box = self.seasonsBox, t = b.offsetTop, h = b.offsetHeight, v = box.clientHeight, pad = 10;
+            if (!v || box.scrollHeight <= v) return;
+            if (t - pad < box.scrollTop) box.scrollTop = Math.max(0, t - pad);
+            else if (t + h + pad > box.scrollTop + v) box.scrollTop = t + h + pad - v;
         }
         /** Серия в фокусе всегда видна: список сдвигается (только transform). */
         function follow(row) {
@@ -7549,6 +7558,9 @@ var BSStream = (function () {
                         try { Lampa.Noty.show('Новый код: старый больше не добавляет песни'); } catch (e) {}
                     } },
                     { name: 'Готово', onSelect: close }] });
+            // своё окно по центру по высоте (аудит дизайна №09: стояло у верхней кромки; ширина прежняя); общий .modal не трогаем, окно
+            // удаляется при закрытии вместе с классом
+            $(root).closest('.modal').addClass('bs-kar-gm');
         } catch (e) { log('караоке гости', e && e.message); }
         if (karApi()) lan(); else toNet(0);
     }
@@ -8105,6 +8117,10 @@ var BSStream = (function () {
         var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', DIM = '#7E89A6', RED = '#FF5A5F';
         var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', mid = '-webkit-box-align:center;-webkit-align-items:center;align-items:center';
         var grow = '-webkit-box-flex:1;-webkit-flex:1;flex:1;min-width:0', ell = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        // кольцо фокуса — внутри, как вид D «Стрима» (focusFill: светлая заливка, кромка 4 px #74829D, контраст 3,5:1): внешнее
+        // (.2em #fff) обрезали предки с overflow/contain:strict — категория у левого края, буквы, поиск, строки при поиске
+        // (аудит дизайна №05), и при 1280 оно было 3–3,8 px (правило 25: ≥4)
+        var RING = 'box-shadow:inset 0 0 0 4px #74829D';
         var c = '.bs-kar{position:relative;height:100%;box-sizing:border-box;padding:1.3em 3.6em 0 3.6em;color:' + SCR + ';background:' + NIGHT + ';overflow:hidden;font-size:1.09em}' +
             // экран рассчитан на размер интерфейса «Меньше» (по умолчанию на ТВ): при «Обычный»/«Больше» те же пиксели — иначе чипы
             // и подсказка уходили за край (ревью 2.4.63); текст и так ≥28 px при 1920
@@ -8114,13 +8130,13 @@ var BSStream = (function () {
             '.bs-kar__mic{width:1.25em;height:1.25em;border-radius:50%;background:' + RED + ';' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-right:.45em}' +
             '.bs-kar__mic svg{width:.7em;height:.7em;color:#fff}' +
             '.bs-kar__search{' + grow + ';height:2.07em;line-height:2.07em;border-radius:1.04em;background:#1A2340;padding:0 1em;font-size:1.28em;color:' + FOG + ';' + ell + '}' +
-            '.bs-kar__search.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__search.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__note{margin-left:1.1em;font-size:1.28em;color:' + FOG + ';white-space:nowrap}' +
             '.bs-kar__main{' + flex + ';margin-top:1em;height:32.2em}' +
             '.bs-kar__cats{width:13.2em;margin-right:1.3em}' +
             '.bs-kar__cat{height:2.07em;line-height:2.07em;border-radius:.58em;padding:0 .76em;font-size:1.28em;font-weight:600;color:#C9D1E6;' + ell + ';margin-bottom:.25em}' +
             '.bs-kar__cat--on{background:' + EVE + ';color:#fff;box-shadow:inset .2em 0 0 ' + RED + '}' +
-            '.bs-kar__cat.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__cat.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__sep{height:.08em;background:#1E2848;margin:.35em .7em .5em}' +
             '.bs-kar__mid{' + grow + ';margin-right:1.3em}' +
             '.bs-kar__head{' + ell + ';margin-bottom:.35em;height:2em;line-height:2em}' +
@@ -8130,11 +8146,11 @@ var BSStream = (function () {
             '.bs-kar__flt{height:2.4em;margin-bottom:.35em;white-space:nowrap;overflow:hidden;padding:.3em 0 0 .3em;box-sizing:border-box}' +
             '.bs-kar__f{display:inline-block;height:1.44em;line-height:1.44em;border-radius:.72em;padding:0 .58em;margin-right:.32em;background:#141C35;font-size:1.28em;font-weight:700;color:#C9D1E6}' +
             '.bs-kar__f--on{background:' + EVE + ';color:#fff;box-shadow:inset 0 -.14em 0 ' + RED + '}' +
-            '.bs-kar__f.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__f.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__l{display:inline-block;width:1.39em;height:1.44em;line-height:1.44em;text-align:center;border-radius:.36em;background:#141C35;font-size:1.28em;font-weight:700;color:#C9D1E6;margin-right:.25em}' +
-            '.bs-kar__l.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__l.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__row{' + flex + ';' + mid + ';height:3.35em;border-radius:.65em;background:#121A31;margin-bottom:.2em;padding:0 .8em 0 .4em}' +
-            '.bs-kar__row.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__row.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__n{width:1.7em;text-align:right;font-size:1.28em;color:' + DIM + ';margin-right:.6em}' +
             '.bs-kar__img{width:4.1em;height:2.3em;object-fit:cover;border-radius:.35em;margin-right:.75em;background:#1A2340}' +
             '.bs-kar__row--art .bs-kar__img{display:none}' +
@@ -8152,8 +8168,8 @@ var BSStream = (function () {
             '.bs-kar__ql-l{font-size:1.28em;color:' + DIM + ';text-transform:uppercase;letter-spacing:.05em;margin:.6em 0 .2em}' +
             '.bs-kar__qi{' + flex + ';' + mid + ';padding:.2em .3em;border-radius:.5em;height:3.35em;box-sizing:border-box}' +
             '.bs-kar__qi--now{background:#1A2547;box-shadow:inset .16em 0 0 ' + RED + '}' +
-            // фокус в очереди (тестировщик 2.4.59: не было видно ничего); кольцо внутри — у строки contain:strict, внешнее обрезалось бы
-            '.bs-kar__qi.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:inset 0 0 0 .2em ' + RED + '}.bs-kar__qi.focus .bs-kar__qa{color:#3C4766}' +
+            // фокус в очереди (тестировщик 2.4.59: не было видно ничего)
+            '.bs-kar__qi.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}.bs-kar__qi.focus .bs-kar__qa{color:#3C4766}' +
             '.bs-kar__qimg{width:4.5em;height:2.55em;object-fit:cover;border-radius:.35em;margin-right:.6em}' +
             '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.28em;font-weight:700;' + ell + ';line-height:1.15}.bs-kar__qa{font-size:1.28em;color:' + FOG + ';' + ell + ';line-height:1.15}' +
             '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.28em;color:' + FOG + ';margin-top:.5em}' +
@@ -8163,8 +8179,10 @@ var BSStream = (function () {
             '.bs-kar-guest{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center}' +
             '.bs-kar-guest__qr{width:14em;height:14em;background:#fff;border-radius:.6em;margin-right:1.5em;-webkit-flex-shrink:0;flex-shrink:0}.bs-kar-guest__qr svg{width:100%;height:100%}' +
             '.bs-kar-guest__t p{font-size:1.4em;margin:0 0 .6em;line-height:1.35}.bs-kar-guest__u{font-size:1.4em;color:#A9B3CB;word-break:break-all}' +
+            '.modal.bs-kar-gm{' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;padding:5vh 1.5em;box-sizing:border-box}' +
+            '.bs-kar-gm .modal__content{margin:0;width:100%;max-height:90vh;box-sizing:border-box}' +
             '.bs-kar__b--main{' + grow + ';background:' + RED + ';margin-right:.5em}' +
-            '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__hint{margin-top:.7em;font-size:1.28em;color:' + DIM + ';' + ell + '}' +
             '.bs-kar .hide{display:none}' +
             // поиск: клавиатура «Стрима» (классы и вид bs-ss__* — общие, 80-settings-css-export.js) на месте разделов, очередь
@@ -8175,7 +8193,8 @@ var BSStream = (function () {
             '.bs-kar--find .bs-kar__search{visibility:hidden}' +
             'body.bs-kar-on .activity:not(.activity--active),body.bs-kar-on .bs-tn{visibility:hidden}' +
             // строки и блоки — границы пересчёта (размер задан): смена текста пересчитывает строку, а не всю страницу (замер 2.4.48)
-            '.bs-kar__main,.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}' +
+            // у .bs-kar__main — без paint: клавиши поиска растут в фокусе (×1.1, focusFill) и у левого края обрезались бы
+            '.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}.bs-kar__main{contain:size layout style}' +
             '.bs-kar-next{position:fixed;right:3.5%;top:5%;z-index:9999;max-width:34%;background:rgba(18,26,49,.94);border-radius:.9em;padding:.8em 1.1em;color:' + SCR + ';box-shadow:0 .6em 2em rgba(0,0,0,.5)}' +
             '.bs-kar-back{position:fixed;left:3.5%;top:5%;z-index:9999;background:rgba(18,26,49,.94);border-radius:.9em;padding:.55em 1em;color:' + SCR + ';font-size:1.4em;box-shadow:0 .6em 2em rgba(0,0,0,.5);' + flex + ';' + mid + ';cursor:pointer;pointer-events:auto}' +
             '.bs-kar-back__k{font-weight:800;margin-right:.45em}.bs-kar-back__t{color:' + FOG + '}' +
@@ -8998,6 +9017,12 @@ var BSStream = (function () {
             '.bs-sx__vh{font-size:1.6em}',
             '.bs-sx__note{margin-top:1em;color:' + FOG + ';line-height:1.5}',
             '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.25em;line-height:1.4}',
+            // «Все серии»: колонка слева — столбец по высоте экрана с полем снизу 5% (безопасная зона ТВ); сезоны сжимаются и
+            // прокручиваются (seasonShow), «Источник ▾» и подсказка всегда видны (аудит дизайна №18: подсказка уходила под край
+            // при 8+ сезонах). Поле справа и сверху у сезонов — под рост 1.05 строки в фокусе (overflow её иначе обрезал бы)
+            '.bs-se--eps .bs-se__left{' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column;padding-bottom:5vh}',
+            '.bs-se--eps .bs-se__left>*{-webkit-flex-shrink:0;flex-shrink:0}',
+            '.bs-se--eps .bs-se__left>.bs-se__seasons{position:relative;-webkit-flex:0 1 auto;flex:0 1 auto;min-height:0;overflow:hidden;margin:-.4em -1.4em -.4em 0;padding:.4em 1.4em .4em 0}',
             '.bs-se__right{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;overflow:hidden;padding:3em 5.4em 0 1.6em;position:relative}',   // справа — безопасная зона: строка в фокусе (рост 1.03 и рамка) не ближе 5% к краю
             '.bs-se__list{' + tr('transition', 'transform .25s') + '}',
             '.bs-se__ep{' + flex + ';padding:.8em;border-radius:' + CARD_R + ';margin-bottom:.4em;background:transparent}',

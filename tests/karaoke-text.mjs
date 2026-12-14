@@ -70,6 +70,42 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
         res.small = res.small;
         return res;
     });
+    // кольцо фокуса (аудит дизайна №05): ≥4 px, контраст с заливкой ≥3:1 (внутреннее), целиком видно — ни один предок с
+    // overflow или paint containment (contain:strict) его не режет; экран целиком в окне. Проверяем после каждого нажатия.
+    const seen = new Set(), ringBad = new Map();
+    const ring = async (label) => {
+        const r = await page.evaluate(() => {
+            const f = document.querySelector('.activity--active .bs-kar .focus'); if (!f || !f.getBoundingClientRect().width) return null;
+            const lum = c => { const m = (c || '').match(/[\d.]+/g); if (!m) return null; const v = m.slice(0, 3).map(x => { x = x / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+                return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+            const con = (a, b) => { const x = lum(a), y = lum(b); return x === null || y === null ? 99 : (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+            const cs = getComputedStyle(f), bc = cs.backgroundColor; let w = 0, out = 0, c = 99;
+            (cs.boxShadow === 'none' ? [] : cs.boxShadow.split(/,(?![^(]*\))/)).forEach(s => {
+                const col = (s.match(/rgba?\([^)]*\)/) || [''])[0], px = (s.replace(col, '').match(/-?[\d.]+px/g) || []).map(parseFloat);
+                if (px.length < 4 || px[0] || px[1] || px[2] || px[3] <= 0) return;
+                if (/inset/.test(s)) { if (px[3] > w) { w = px[3]; c = con(col, bc); } } else { out = Math.max(out, px[3]); if (px[3] > w) { w = px[3]; c = 99; } }
+            });
+            const b = getComputedStyle(f, ':before');
+            if (b.content !== 'none' && +b.opacity > 0 && parseFloat(b.borderTopWidth) > w) { w = parseFloat(b.borderTopWidth); c = con(b.borderTopColor, b.backgroundColor); }
+            const fr = f.getBoundingClientRect(), box = { l: fr.left - out, t: fr.top - out, r: fr.right + out, b: fr.bottom + out }, cut = [];
+            for (let a = f.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+                const s = getComputedStyle(a);
+                if (s.overflowX === 'visible' && s.overflowY === 'visible' && !/paint|strict|content/.test(s.contain || '')) continue;
+                const ar = a.getBoundingClientRect(), x = ar.left + a.clientLeft, y = ar.top + a.clientTop, cx = x + a.clientWidth, cy = y + a.clientHeight;
+                if (box.l < x - 0.5 || box.t < y - 0.5 || box.r > cx + 0.5 || box.b > cy + 0.5) cut.push(String(a.className).split(' ')[0] + ' ' + [box.l - x, box.t - y, cx - box.r, cy - box.b].map(v => Math.round(v)).join('/'));
+            }
+            if (box.l < 0 || box.t < 0 || box.r > innerWidth || box.b > innerHeight) cut.push('окно');
+            const cls = (String(f.className).match(/bs-(kar__\w+|ss__\w+)/) || [''])[0];
+            return { cls, w: +w.toFixed(1), c: +c.toFixed(2), cut };
+        });
+        if (!r) return;
+        seen.add(r.cls);
+        const why = [];
+        if (r.w < 3.95) why.push(`кольцо ${r.w} px (<4)`);
+        if (r.c < 3) why.push(`контраст кольца ${r.c} (<3)`);
+        if (r.cut.length) why.push('обрезано: ' + r.cut.join(', '));
+        if (why.length && !ringBad.has(r.cls)) ringBad.set(r.cls, `${w}×${h} ${label} фокус ${r.cls}: ` + why.join('; '));
+    };
     const shot = async n => { if (SH) await page.screenshot({ path: path.join(SH, `kar-${n}-${w}.png`) }); };
     const check = async (label) => {
         const r = await measure(); out[`${w}/${label}`] = { min: r.min, sizes: process.env.KT_SIZES ? [...new Set(r.small.map(x => x.cls + '=' + x.fs))] : undefined, html: r.html, root: r.root, qBottom: r.qBottom, mainBottom: r.mainBottom, lastRowBottom: r.lastRowBottom };
@@ -83,17 +119,25 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
     };
     await check('home'); await shot('home');
     // Вправо/вниз по экрану: категории, фильтры «Исполнители», строки
-    const key = async (k, n) => { for (let i = 0; i < (n || 1); i++) { await page.keyboard.press(k); await page.waitForTimeout(150); } await page.waitForTimeout(600); };
+    const key = async (k, n) => { for (let i = 0; i < (n || 1); i++) { await page.keyboard.press(k); await page.waitForTimeout(150); await ring(k); } await page.waitForTimeout(600); await ring(k); };
     await key('ArrowDown', 1); await key('ArrowDown', 3); await key('ArrowRight'); await check('rows'); await shot('rows');
     // окно «Добавлять с телефона»: вправо к очереди, вниз до кнопок, ОК на первой
     for (let i = 0; i < 3; i++) { await key('ArrowRight'); const f = await page.evaluate(() => (document.querySelector('.bs-kar .focus') || {}).className); if (/__q/.test(f || '')) break; }
     await key('ArrowDown', Q.length); await key('Enter'); await page.waitForTimeout(1500);
     await shot('beforeguest'); const g = await page.evaluate(() => !!document.querySelector('.bs-kar-guest'));
-    if (!g) problems.push(`${w}×${h}: окно гостей не открылось`); else { await check('guest'); await shot('guest'); }
+    if (!g) problems.push(`${w}×${h}: окно гостей не открылось`); else { await check('guest'); await shot('guest');
+        // окно QR (аудит №09): по центру по высоте, не у верхней кромки — сверху и снизу ≥5% (безопасная зона)
+        const mr = await page.evaluate(() => { const c = document.querySelector('.bs-kar-guest').closest('.modal__content'), r = c.getBoundingClientRect(); return { t: Math.round(r.top), b: Math.round(r.bottom) }; });
+        out[`${w}/guest-modal`] = mr;
+        if (mr.t < h * 0.05 || mr.b > h * 0.95 || Math.abs(mr.t - (h - mr.b)) > h * 0.06) problems.push(`${w}×${h}: окно QR не по центру или вне безопасной зоны (верх ${mr.t}, низ ${mr.b} из ${h})`); }
     await page.evaluate(() => { try { Lampa.Modal.close(); Lampa.Controller.toggle('content'); } catch (e) {} }); await page.waitForTimeout(500);
     await key('ArrowLeft', 2); await key('ArrowUp', 2);
     // категория «Исполнители А–Я»: буквы, строки-исполнители
     await key('ArrowLeft', 2); await key('ArrowDown', 20); await key('Enter'); await page.waitForTimeout(800); await check('artists'); await shot('artists');
+    // чипы «Все · Русские · …» над буквами: вверх до них, вправо по всем и обратно (кольцо фокуса — после каждого нажатия)
+    const ka = () => page.evaluate(() => { const c = Lampa.Activity.active().activity.component; return c && c.bs ? c.bs.state().area : ''; });
+    await key('ArrowRight'); for (let i = 0; i < 4 && (await ka()) !== 'flt'; i++) await key('ArrowUp');
+    if ((await ka()) === 'flt') { await key('ArrowRight', 4); await shot('chips'); await key('ArrowLeft', 4); }
     // поиск — как поиск «Стрима» (владелец 2026-12-14: «нужно сделать как стрим поиск одинаковым»): экранная клавиатура
     // .bs-ss__kb слева, найденные песни справа сразу по мере набора; набираем пультом (стрелки + ОК по клавишам)
     await page.evaluate(() => { Lampa.Activity.backward(); }); await page.waitForTimeout(600);
@@ -115,7 +159,7 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
     const press = async (t) => {
         const to = await target(t); if (!to) { problems.push(`${w}×${h} поиск: нет клавиши «${t}»`); return; }
         for (let n = 0; n < 40; n++) { const f = await focusKey(); if (!f) { problems.push(`${w}×${h} поиск: фокус ушёл с клавиатуры`); return; }
-            if (f.ri === to.ri && f.ci === to.ci) { await page.keyboard.press('Enter'); await page.waitForTimeout(120); return; }
+            if (f.ri === to.ri && f.ci === to.ci) { await page.waitForTimeout(200); await ring('клавиша ' + t); await page.keyboard.press('Enter'); await page.waitForTimeout(120); return; }
             await page.keyboard.press(f.ri > to.ri ? 'ArrowUp' : f.ri < to.ri ? 'ArrowDown' : f.ci > to.ci ? 'ArrowLeft' : 'ArrowRight'); await page.waitForTimeout(60); }
         problems.push(`${w}×${h} поиск: не дошли до клавиши «${t}»`);
     };
@@ -173,6 +217,9 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
     await page.evaluate(() => { const el = document.createElement('div'); el.className = 'bs-kar-next'; el.innerHTML = '<div class="bs-kar-next__l">Следующая песня</div><div class="bs-kar-next__t">Не отрекаются любя — Алла Пугачёва</div>'; document.body.appendChild(el); });
     await check('toast'); await shot('toast');
     await page.evaluate(() => document.querySelector('.bs-kar-next').remove());
+    out[`${w}/focus-seen`] = [...seen].sort().join(' ');
+    for (const need of ['kar__cat', 'kar__row', 'kar__f', 'kar__l', 'kar__qi', 'kar__b', 'kar__search', 'ss__key']) if (!seen.has('bs-' + need)) problems.push(`${w}×${h}: фокус на bs-${need} не проверен (не дошли)`);
+    problems.push(...ringBad.values());
     await page.close();
 }
 await browser.close(); server.close();

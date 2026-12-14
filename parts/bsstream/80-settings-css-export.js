@@ -814,6 +814,12 @@
             '.bs-sx__vh{font-size:1.6em}',
             '.bs-sx__note{margin-top:1em;color:' + FOG + ';line-height:1.5}',
             '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.25em;line-height:1.4}',
+            // «Все серии»: колонка слева — столбец по высоте экрана с полем снизу 5% (безопасная зона ТВ); сезоны сжимаются и
+            // прокручиваются (seasonShow), «Источник ▾» и подсказка всегда видны (аудит дизайна №18: подсказка уходила под край
+            // при 8+ сезонах). Поле справа и сверху у сезонов — под рост 1.05 строки в фокусе (overflow её иначе обрезал бы)
+            '.bs-se--eps .bs-se__left{' + flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column;padding-bottom:5vh}',
+            '.bs-se--eps .bs-se__left>*{-webkit-flex-shrink:0;flex-shrink:0}',
+            '.bs-se--eps .bs-se__left>.bs-se__seasons{position:relative;-webkit-flex:0 1 auto;flex:0 1 auto;min-height:0;overflow:hidden;margin:-.4em -1.4em -.4em 0;padding:.4em 1.4em .4em 0}',
             '.bs-se__right{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;overflow:hidden;padding:3em 5.4em 0 1.6em;position:relative}',   // справа — безопасная зона: строка в фокусе (рост 1.03 и рамка) не ближе 5% к краю
             '.bs-se__list{' + tr('transition', 'transform .25s') + '}',
             '.bs-se__ep{' + flex + ';padding:.8em;border-radius:' + CARD_R + ';margin-bottom:.4em;background:transparent}',

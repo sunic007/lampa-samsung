@@ -553,6 +553,9 @@
                         try { Lampa.Noty.show('Новый код: старый больше не добавляет песни'); } catch (e) {}
                     } },
                     { name: 'Готово', onSelect: close }] });
+            // своё окно по центру по высоте (аудит дизайна №09: стояло у верхней кромки; ширина прежняя); общий .modal не трогаем, окно
+            // удаляется при закрытии вместе с классом
+            $(root).closest('.modal').addClass('bs-kar-gm');
         } catch (e) { log('караоке гости', e && e.message); }
         if (karApi()) lan(); else toNet(0);
     }
@@ -1109,6 +1112,10 @@
         var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', DIM = '#7E89A6', RED = '#FF5A5F';
         var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', mid = '-webkit-box-align:center;-webkit-align-items:center;align-items:center';
         var grow = '-webkit-box-flex:1;-webkit-flex:1;flex:1;min-width:0', ell = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        // кольцо фокуса — внутри, как вид D «Стрима» (focusFill: светлая заливка, кромка 4 px #74829D, контраст 3,5:1): внешнее
+        // (.2em #fff) обрезали предки с overflow/contain:strict — категория у левого края, буквы, поиск, строки при поиске
+        // (аудит дизайна №05), и при 1280 оно было 3–3,8 px (правило 25: ≥4)
+        var RING = 'box-shadow:inset 0 0 0 4px #74829D';
         var c = '.bs-kar{position:relative;height:100%;box-sizing:border-box;padding:1.3em 3.6em 0 3.6em;color:' + SCR + ';background:' + NIGHT + ';overflow:hidden;font-size:1.09em}' +
             // экран рассчитан на размер интерфейса «Меньше» (по умолчанию на ТВ): при «Обычный»/«Больше» те же пиксели — иначе чипы
             // и подсказка уходили за край (ревью 2.4.63); текст и так ≥28 px при 1920
@@ -1118,13 +1125,13 @@
             '.bs-kar__mic{width:1.25em;height:1.25em;border-radius:50%;background:' + RED + ';' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-right:.45em}' +
             '.bs-kar__mic svg{width:.7em;height:.7em;color:#fff}' +
             '.bs-kar__search{' + grow + ';height:2.07em;line-height:2.07em;border-radius:1.04em;background:#1A2340;padding:0 1em;font-size:1.28em;color:' + FOG + ';' + ell + '}' +
-            '.bs-kar__search.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__search.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__note{margin-left:1.1em;font-size:1.28em;color:' + FOG + ';white-space:nowrap}' +
             '.bs-kar__main{' + flex + ';margin-top:1em;height:32.2em}' +
             '.bs-kar__cats{width:13.2em;margin-right:1.3em}' +
             '.bs-kar__cat{height:2.07em;line-height:2.07em;border-radius:.58em;padding:0 .76em;font-size:1.28em;font-weight:600;color:#C9D1E6;' + ell + ';margin-bottom:.25em}' +
             '.bs-kar__cat--on{background:' + EVE + ';color:#fff;box-shadow:inset .2em 0 0 ' + RED + '}' +
-            '.bs-kar__cat.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__cat.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__sep{height:.08em;background:#1E2848;margin:.35em .7em .5em}' +
             '.bs-kar__mid{' + grow + ';margin-right:1.3em}' +
             '.bs-kar__head{' + ell + ';margin-bottom:.35em;height:2em;line-height:2em}' +
@@ -1134,11 +1141,11 @@
             '.bs-kar__flt{height:2.4em;margin-bottom:.35em;white-space:nowrap;overflow:hidden;padding:.3em 0 0 .3em;box-sizing:border-box}' +
             '.bs-kar__f{display:inline-block;height:1.44em;line-height:1.44em;border-radius:.72em;padding:0 .58em;margin-right:.32em;background:#141C35;font-size:1.28em;font-weight:700;color:#C9D1E6}' +
             '.bs-kar__f--on{background:' + EVE + ';color:#fff;box-shadow:inset 0 -.14em 0 ' + RED + '}' +
-            '.bs-kar__f.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__f.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__l{display:inline-block;width:1.39em;height:1.44em;line-height:1.44em;text-align:center;border-radius:.36em;background:#141C35;font-size:1.28em;font-weight:700;color:#C9D1E6;margin-right:.25em}' +
-            '.bs-kar__l.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__l.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__row{' + flex + ';' + mid + ';height:3.35em;border-radius:.65em;background:#121A31;margin-bottom:.2em;padding:0 .8em 0 .4em}' +
-            '.bs-kar__row.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__row.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__n{width:1.7em;text-align:right;font-size:1.28em;color:' + DIM + ';margin-right:.6em}' +
             '.bs-kar__img{width:4.1em;height:2.3em;object-fit:cover;border-radius:.35em;margin-right:.75em;background:#1A2340}' +
             '.bs-kar__row--art .bs-kar__img{display:none}' +
@@ -1156,8 +1163,8 @@
             '.bs-kar__ql-l{font-size:1.28em;color:' + DIM + ';text-transform:uppercase;letter-spacing:.05em;margin:.6em 0 .2em}' +
             '.bs-kar__qi{' + flex + ';' + mid + ';padding:.2em .3em;border-radius:.5em;height:3.35em;box-sizing:border-box}' +
             '.bs-kar__qi--now{background:#1A2547;box-shadow:inset .16em 0 0 ' + RED + '}' +
-            // фокус в очереди (тестировщик 2.4.59: не было видно ничего); кольцо внутри — у строки contain:strict, внешнее обрезалось бы
-            '.bs-kar__qi.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:inset 0 0 0 .2em ' + RED + '}.bs-kar__qi.focus .bs-kar__qa{color:#3C4766}' +
+            // фокус в очереди (тестировщик 2.4.59: не было видно ничего)
+            '.bs-kar__qi.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}.bs-kar__qi.focus .bs-kar__qa{color:#3C4766}' +
             '.bs-kar__qimg{width:4.5em;height:2.55em;object-fit:cover;border-radius:.35em;margin-right:.6em}' +
             '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.28em;font-weight:700;' + ell + ';line-height:1.15}.bs-kar__qa{font-size:1.28em;color:' + FOG + ';' + ell + ';line-height:1.15}' +
             '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.28em;color:' + FOG + ';margin-top:.5em}' +
@@ -1167,8 +1174,10 @@
             '.bs-kar-guest{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center}' +
             '.bs-kar-guest__qr{width:14em;height:14em;background:#fff;border-radius:.6em;margin-right:1.5em;-webkit-flex-shrink:0;flex-shrink:0}.bs-kar-guest__qr svg{width:100%;height:100%}' +
             '.bs-kar-guest__t p{font-size:1.4em;margin:0 0 .6em;line-height:1.35}.bs-kar-guest__u{font-size:1.4em;color:#A9B3CB;word-break:break-all}' +
+            '.modal.bs-kar-gm{' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;padding:5vh 1.5em;box-sizing:border-box}' +
+            '.bs-kar-gm .modal__content{margin:0;width:100%;max-height:90vh;box-sizing:border-box}' +
             '.bs-kar__b--main{' + grow + ';background:' + RED + ';margin-right:.5em}' +
-            '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
+            '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__hint{margin-top:.7em;font-size:1.28em;color:' + DIM + ';' + ell + '}' +
             '.bs-kar .hide{display:none}' +
             // поиск: клавиатура «Стрима» (классы и вид bs-ss__* — общие, 80-settings-css-export.js) на месте разделов, очередь
@@ -1179,7 +1188,8 @@
             '.bs-kar--find .bs-kar__search{visibility:hidden}' +
             'body.bs-kar-on .activity:not(.activity--active),body.bs-kar-on .bs-tn{visibility:hidden}' +
             // строки и блоки — границы пересчёта (размер задан): смена текста пересчитывает строку, а не всю страницу (замер 2.4.48)
-            '.bs-kar__main,.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}' +
+            // у .bs-kar__main — без paint: клавиши поиска растут в фокусе (×1.1, focusFill) и у левого края обрезались бы
+            '.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}.bs-kar__main{contain:size layout style}' +
             '.bs-kar-next{position:fixed;right:3.5%;top:5%;z-index:9999;max-width:34%;background:rgba(18,26,49,.94);border-radius:.9em;padding:.8em 1.1em;color:' + SCR + ';box-shadow:0 .6em 2em rgba(0,0,0,.5)}' +
             '.bs-kar-back{position:fixed;left:3.5%;top:5%;z-index:9999;background:rgba(18,26,49,.94);border-radius:.9em;padding:.55em 1em;color:' + SCR + ';font-size:1.4em;box-shadow:0 .6em 2em rgba(0,0,0,.5);' + flex + ';' + mid + ';cursor:pointer;pointer-events:auto}' +
             '.bs-kar-back__k{font-weight:800;margin-right:.45em}.bs-kar-back__t{color:' + FOG + '}' +
