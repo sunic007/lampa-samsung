@@ -8863,6 +8863,14 @@ var BSStream = (function () {
             // Только оформление: разметка и пульт ядра не тронуты. В «Настройках» (body.settings--open) остаётся вид Lampa.
             // Движение — только transform и opacity (ядро двигает панель transform 0.2 с; затемнение — opacity), без blur и теней,
             // что анимируются: слабым ТВ тяжело. Мышь и касание: ядро ставит .focus и при наведении, отдельный .hover — тоже.
+            // Настройки Lampa в «Стриме» (аудит дизайна 20): разметка, порядок и пульт — ядра (наши пункты — только в «Sunic Apps»),
+            // меняем лишь читаемость: панель — сумерки, текст — экран; пояснения не прозрачные (у ядра opacity .5 и 1em —
+            // ~23 px при 1920), а туман 1.3em (≥ 28 px при 1920, ≥ 19 px при 1280); в фокусе — цвет текста плашки (белая у
+            // «стекла» — тёмный текст). Фокус без «стекла» — вечер вместо серого #353535 ядра.
+            'body.bs-stream .settings__content{background:' + DUSK + ';color:' + SCR + '}',
+            'body.bs-stream .settings-param__descr{opacity:1;color:' + FOG + ';font-size:1.3em;line-height:1.35;margin-top:.5em}',
+            'body.bs-stream .settings-param.focus .settings-param__descr,body.bs-stream .settings-folder.focus .settings-param__descr{color:inherit}',
+            'body.bs-stream:not(.glass--style) .settings-param.focus,body.bs-stream:not(.glass--style) .settings-folder.focus{background-color:' + EVE + '}',
             SB + '.selectbox__content{background:' + DUSK + ';border-radius:.9em 0 0 .9em;box-shadow:-.4em 0 2.4em rgba(0,0,0,.55)}',
             '@media screen and (max-width:480px){' + SB + '.selectbox__content{border-radius:1.4em 1.4em 0 0}}',
             SB + '.selectbox__layer{background:' + NA('.6') + ';-webkit-animation:bs-sb-fade .2s;animation:bs-sb-fade .2s}',
@@ -8951,9 +8959,10 @@ var BSStream = (function () {
             '.bs-sfm__blk>.bs-sfm__h{margin-top:0}',
             '.bs-sfm__blk{padding:.45em .7em;margin-left:-.7em;border-radius:' + CARD_R + '}',
             '.bs-sfm__blk.focus,.bs-sfm__blk.hover{background:' + EVE + '}',
-            '.bs-sfm__f{' + flex + ';padding:.08em 0}',
-            '.bs-sfm__k{width:11em;-webkit-flex-shrink:0;flex-shrink:0;color:' + FOG + '}',
-            '.bs-sfm__v{color:' + SCR + '}',
+            // сведения: промежуток между полями заметно больше межстрочного (аудит дизайна 19: было .08em — шли сплошным списком)
+            '.bs-sfm__f{' + flex + ';padding:.35em 0}',
+            '.bs-sfm__k{width:12em;padding-right:.6em;box-sizing:border-box;-webkit-flex-shrink:0;flex-shrink:0;color:' + FOG + '}',
+            '.bs-sfm__v{min-width:0;-webkit-box-flex:1;-webkit-flex:1;flex:1;color:' + SCR + '}',
             '.bs-sfm__rev{margin-bottom:.4em;white-space:pre-line}',
             '.bs-sfm__like{display:block;margin-top:.3em;color:' + FOG + ';font-size:.85em}',
             '.bs-sfm__grid{' + flex + ';-webkit-flex-wrap:wrap;flex-wrap:wrap}',

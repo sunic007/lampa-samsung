@@ -40,7 +40,8 @@ var BSChrono = (function () {
         'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/', 'https://gcore.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/',
         'https://sunic.stream/gh/sunic007/lampa-samsung@chrono-data/'];
     var IMG_NEAR = 2, IMG_FAR = 6;                                    // кадры — на видимых колонках и ещё 2 по краям; дальше 6 — убираем
-    var COLORS = { pre: '#7AA7FF', spin: '#F2A93B', here: '#D93A3A' };
+    // here — полоса просмотра; hereText — метка «Вы здесь» (аудит дизайна 16: #D93A3A на тёмном узле ~3.5:1, #FF8A80 — ~7:1)
+    var COLORS = { pre: '#7AA7FF', spin: '#F2A93B', here: '#D93A3A', hereText: '#FF8A80' };
     var ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
         '<path d="M2 12h20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
         '<circle cx="5" cy="12" r="2.6" fill="currentColor"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/>' +
@@ -718,8 +719,10 @@ var BSChrono = (function () {
 
     // Шаг и ширина — в em экрана. В классике на ТВ видны пять частей, над ними и под ними — ответвления с низкими кадрами.
     var BASE_PX = 22;
-    var LAY = { c: { pitch: 15.05, nw: 13.7, hw: 14, mh: 11.5, up: 0.35, br: 6.0, gap: 1.5 },
-        s: { pitch: 13.6, nw: 11, hw: 12, mh: 12.6, up: 0.6, br: 7.6, gap: 1.8 } };
+    // br — высота узла ответвления: кадр + метка + название в две строки (аудит дизайна 15; было в одну — «Изгой-один: …»);
+    // в «Стриме» кадр ответвления ниже (2.8em), чтобы обе ветви и линия помещались по высоте
+    var LAY = { c: { pitch: 15.05, nw: 13.7, hw: 14, mh: 11.5, up: 0.35, br: 7.65, gap: 1.3 },
+        s: { pitch: 13.6, nw: 11, hw: 12, mh: 12.6, up: 0.6, br: 8.25, gap: 1.5 } };
     function look() { try { return $('body').hasClass('bs-stream'); } catch (e) { return false; } }
 
     function Screen(object) {
@@ -787,7 +790,7 @@ var BSChrono = (function () {
             };
             item('bs-chr__lg-line', 'основная линия');
             if (kinds.pre) item('bs-chr__lg-dash', 'приквел / история героя', COLORS.pre);
-            if (kinds.spin) item('bs-chr__lg-dash', 'ответвление', COLORS.spin);
+            if (kinds.spin) item('bs-chr__lg-dash', 'ветка / ответвление', COLORS.spin);
             var ok = item('bs-chr__lg-ok', 'посмотрено');
             ok.firstChild.textContent = '✓';
             var hint = document.createElement('span');
@@ -800,6 +803,12 @@ var BSChrono = (function () {
         function short(n, pre) {
             var t = String(n.t || n.o || '');
             return pre && t.indexOf(pre) === 0 && t.length > pre.length + 1 ? t.slice(pre.length).replace(/^\s+/, '') : t;
+        }
+        /** Название ответвления на узле (аудит дизайна 15): без общего начала линии и без хвоста с именем франшизы —
+         *  «Изгой-один: Звёздные войны. Истории» → «Изгой-один»; полностью — в строке внизу. */
+        function brief(n, pre) {
+            var t = short(n, pre), base = String(pre || '').replace(/[\s:.\u2013\u2014-]+$/, ''), k = t.indexOf(': ');
+            return base.length > 2 && k > 1 && t.slice(k + 2).indexOf(base) >= 0 ? t.slice(0, k) : t;
         }
         function draw() {
             lay = layout(model, mode);
@@ -855,10 +864,14 @@ var BSChrono = (function () {
                 var tx = div('bs-chr__text', el), num = lay.order.indexOf(n.id) + 1;
                 var tag = n.kind === 'pre' && c.row ? 'Приквел' : n.kind === 'spin' && c.row ? 'Ответвление' : 'Часть ' + num;
                 var when = soon ? (year(n.d) ? 'выйдет в ' + year(n.d) : 'скоро') : year(n.d);
-                var tg = div('bs-chr__tag', tx, (here ? 'Вы здесь · ' + tag : tag) + (c.row && when ? ' · ' + when : ''));
-                if (here) tg.style.color = COLORS.here; else if (c.row) tg.style.color = COLORS[n.kind];
-                div('bs-chr__name', tx, c.row ? String(n.t || n.o || '') : short(n, pre));
-                if (!c.row) div('bs-chr__sub', tx, when);
+                // аудит дизайна 15–16: метка узла короткая и целиком в одну строку — «Ветка · 2008», «Вы здесь» отдельно;
+                // «Часть N» у текущего фильма — строкой ниже, с годом; полные слова — в строке внизу (details)
+                var bw = soon ? (year(n.d) ? 'в ' + year(n.d) : 'скоро') : year(n.d);
+                var lbl = here ? 'Вы здесь' + (c.row && bw ? ' · ' + bw : '') : c.row ? (n.kind === 'spin' ? 'Ветка' : tag) + (bw ? ' · ' + bw : '') : tag;
+                var tg = div('bs-chr__tag', tx, lbl);
+                if (here) tg.style.color = COLORS.hereText; else if (c.row) tg.style.color = COLORS[n.kind];
+                div('bs-chr__name', tx, c.row ? brief(n, pre) : short(n, pre));
+                if (!c.row) div('bs-chr__sub', tx, here ? [tag, when].filter(Boolean).join(' · ') : when);
                 cellEls[n.id] = { el: el, cell: c, th: th, n: n, im: null, tag: here ? 'Вы здесь · ' + tag : tag, when: when };
                 $(el).on('hover:focus', function () { focus = c; follow(); details(); })
                     .on('hover:enter', function () { openFilm(n); });
@@ -1025,7 +1038,9 @@ var BSChrono = (function () {
             '.bs-chr__dashh{position:absolute;z-index:0;height:0;border-top:.15em dashed #7AA7FF}',
             '.bs-chr__node{position:absolute;z-index:1;width:' + LAY.c.nw + 'em;border-radius:.45em;overflow:hidden;background:#1C1C1C;' + tr('transition', 'transform .15s') + '}',
             '.bs-chr__node--here{width:' + LAY.c.hw + 'em;box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .3em #fff}',
-            '.bs-chr__node--soon{opacity:.6}',
+            // будущий фильм: тусклый только кадр, текст читается (аудит дизайна 17)
+            '.bs-chr__node--soon .bs-chr__img--on{opacity:.55}',
+            '.bs-chr__node--soon.focus .bs-chr__img--on{opacity:1}',
             '.bs-chr__node.focus{opacity:1;box-shadow:0 0 0 2px #0B0B0C,0 0 0 6px #fff;' + tr('transform', 'scale(1.06)') + ';z-index:2}',
             '.bs-chr__thumb{position:relative;height:5.6em;background:#2A2A2A;overflow:hidden}',
             '.bs-chr__node--here .bs-chr__thumb{height:6.2em}',
@@ -1042,7 +1057,6 @@ var BSChrono = (function () {
             '.bs-chr__text{padding:.35em .5em .4em}',
             '.bs-chr__tag{font-size:1.34em;line-height:1.2;font-weight:800;color:#9A9A9A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__name{font-size:1.4em;font-weight:800;line-height:1.15;height:2.3em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}',
-            '.bs-chr__node--br .bs-chr__name{height:1.15em;display:block;white-space:nowrap;text-overflow:ellipsis}',
             '.bs-chr__sub{font-size:1.34em;line-height:1.2;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__info{position:absolute;left:2.6em;right:2.6em;bottom:2.4em;font-size:1.1em;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__legend{position:absolute;left:2.6em;right:2.6em;bottom:.8em;font-size:.91em;color:#C8C8C8;white-space:nowrap;overflow:hidden}',
@@ -1054,6 +1068,8 @@ var BSChrono = (function () {
             '.bs-chr__hint{float:right;color:#9A9A9A}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__toggle{right:5vw}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__head{right:23em}',
+            // схема ниже до строки с названием (было bottom 11.4em): ответвления в две строки помещаются по высоте (аудит 15)
+            '.bs-chr:not(.bs-chr--s) .bs-chr__map{top:5em;bottom:8.5em}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__thumb{height:4.05em}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__node--here .bs-chr__thumb{height:4.4em}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__node--br .bs-chr__thumb{height:2.05em}',
@@ -1105,7 +1121,7 @@ var BSChrono = (function () {
             X + '.bs-chr__node.focus{box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
             X + '.bs-chr__node.focus:after{opacity:1}',
             X + '.bs-chr__thumb{border-radius:' + R + ' ' + R + ' 0 0;background:' + EVE + '}',
-            X + '.bs-chr__node--br .bs-chr__thumb{height:3.6em}',
+            X + '.bs-chr__node--br .bs-chr__thumb{height:2.8em}',
             X + '.bs-chr__ph{color:' + FOG + ';font-size:1.3em}',
             X + '.bs-chr__check{font-size:1.3em;color:' + NIGHT + '}',
             X + '.bs-chr__bar{height:.3em;background:rgba(11,19,38,.75)}',
