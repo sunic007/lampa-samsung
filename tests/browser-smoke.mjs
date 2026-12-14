@@ -573,7 +573,14 @@ async function streamLight(width) {
         await page.keyboard.press('Enter'); await page.waitForTimeout(2500);
         const sheet = await page.evaluate(() => { const m = document.querySelector('.modal.bs-sfm');
             return m ? { ctrl: (Lampa.Controller.enabled() || {}).name, cast: m.querySelectorAll('.bs-sfm__p').length, text: !!m.querySelector('.bs-sfm__text'), facts: /Режисс/.test(m.textContent),
-                px: parseFloat(getComputedStyle(m.querySelector('.bs-sfm__text')).fontSize) } : null; });
+                px: parseFloat(getComputedStyle(m.querySelector('.bs-sfm__text')).fontSize),
+                // аудит дизайна 19: расстояние между полями сведений (низ текста строки → верх следующей) — в долях шрифта
+                gap: (function () {
+                    const fs = [...m.querySelectorAll('.bs-sfm__f')], box = e => { const r = document.createRange(); r.selectNodeContents(e); const q = [...r.getClientRects()]; return q.length ? { t: q[0].top, b: q[q.length - 1].bottom } : null; };
+                    let min = 99;
+                    for (let i = 1; i < fs.length; i++) { const a = box(fs[i - 1]), b = box(fs[i]); if (a && b) min = Math.min(min, (b.t - a.b) / parseFloat(getComputedStyle(fs[i]).fontSize)); }
+                    return fs.length > 1 ? +min.toFixed(2) : null;
+                })() } : null; });
         if (sheet) sheet.imgs = imgs;
         counting = false;
         lt.sheet = sheet;
@@ -581,6 +588,8 @@ async function streamLight(width) {
         if (!sheet) return fail(name + ': «⋯» → «Подробнее» не открыл окно');
         if (sheet.ctrl !== 'modal' || !sheet.text || !sheet.cast || !sheet.facts) fail(name + ': в окне «Подробнее» нет описания, режиссёра или актёров (' + JSON.stringify(sheet) + ')');
         if (sheet.px < (width === 1920 ? 28 : 18)) fail(name + ': текст окна «Подробнее» мелкий (' + sheet.px + ' px)');
+        if (sheet.gap === null) report.warnings.push(name + ': в окне «Подробнее» меньше двух строк сведений — промежутки не проверены');
+        else if (sheet.gap < .8) fail(name + ': строки сведений в «Подробнее» почти слитно — промежуток ' + sheet.gap + ' em (нужно ≥ 0.8, аудит 19)');
         let o = null;
         for (let i = 0; i < 3; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(400); }
         o = await st();
@@ -3901,6 +3910,20 @@ async function streamRail(width) {
             return { names: sel.map(e => e.getAttribute('data-name') || e.getAttribute('data-component') || ''), profile: !!(b && b.querySelector('[data-name="bs_stream_profile"]')), head: !!document.querySelector('.head .open--profile') }; });
         R.section = sect; R.opened = o;
         await shot('rail-settings');
+        // аудит дизайна 20: пояснения настроек в «Стриме» — не прозрачные, крупные (≥ 28 px при 1920, ≥ 19 px при 1280), контраст ≥ 4.5:1
+        R.descr = await page.evaluate(() => {
+            const rgb = c => (String(c).match(/[\d.]+/g) || [0, 0, 0]).map(Number);
+            const lum = c => { const v = rgb(c).slice(0, 3).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+            const bg = getComputedStyle(document.querySelector('.settings__content')).backgroundColor;
+            const op = e => { let v = 1; for (; e && e.nodeType === 1; e = e.parentNode) v *= +getComputedStyle(e).opacity; return v; };
+            return [...document.querySelectorAll('.settings__body .settings-param__descr')].filter(e => e.offsetParent && e.textContent.trim() && !e.closest('.focus')).map(e => {
+                const x = lum(getComputedStyle(e).color), y = lum(bg);
+                return { t: e.textContent.trim().slice(0, 30), px: parseFloat(getComputedStyle(e).fontSize), op: +op(e).toFixed(2), cr: +((Math.max(x, y) + .05) / (Math.min(x, y) + .05)).toFixed(2) };
+            });
+        });
+        { const lim = width === 1920 ? 28 : 19, bad = R.descr.filter(d => d.px < lim - .5 || d.op < .99 || d.cr < 4.5);
+          if (!R.descr.length) report.warnings.push(name + ': в разделе «Sunic Apps» нет пояснений — читаемость не проверена');
+          if (bad.length) fail(name + ': пояснения настроек бледные или мелкие (аудит 20): ' + bad.slice(0, 3).map(d => d.t + ' ' + d.px + 'px op ' + d.op + ' ' + d.cr + ':1').join(' | ')); }
         if (!o.settings || o.ctrl !== 'settings_component' || sect.names.indexOf('bs_go_bs_player') < 0) fail(name + ': ОК на «Sunic Apps» не открыл раздел «Sunic Apps» (' + JSON.stringify(o) + ' ' + sect.names.slice(0, 4).join(',') + ')');
         if (sect.head && sect.names[0] !== 'bs_stream_profile') fail(name + ': в разделе «Sunic Apps» первым не «Профиль» (' + sect.names.slice(0, 3).join(',') + ')');
         if (!sect.head) report.warnings.push(name + ': у Lampa нет значка профиля — «Профиль» скрыт, не проверен');
@@ -4183,6 +4206,29 @@ async function chronoCheck(style, width) {
                 .filter(e => e.offsetParent).map(e => parseFloat(getComputedStyle(e).fontSize))),
             minName: Math.min.apply(null, [...a.querySelectorAll('.bs-chr__name')].map(e => parseFloat(getComputedStyle(e).fontSize))),
             head: getComputedStyle(document.querySelector('.head')).display };
+        // аудит дизайна 15–17: подписи ответвлений не обрезаны (название — до двух строк, метка — целиком); будущие фильмы —
+        // текст не затемнён (тусклый только кадр); «Вы здесь» — контраст к фону узла не ниже 4.5:1
+        const rgb = c => (String(c).match(/[\d.]+/g) || [0, 0, 0]).map(Number);
+        const lum = c => { const v = rgb(c).slice(0, 3).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+        const ratio = (f, b) => { const x = lum(f), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+        o.brCut = [];
+        nodes.filter(e => e.classList.contains('bs-chr__node--br')).forEach(e => {
+            const nm = e.querySelector('.bs-chr__name'), tg = e.querySelector('.bs-chr__tag');
+            // строк в тексте больше, чем помещается (scrollHeight у -webkit-line-clamp бывает выше на пару пикселей — считаем строки)
+            const lh = nm ? parseFloat(getComputedStyle(nm).lineHeight) || 1 : 1;
+            if (nm && (Math.round(nm.scrollHeight / lh) > Math.round(nm.clientHeight / lh) || nm.scrollWidth > nm.clientWidth + 1)) o.brCut.push(nm.textContent + ' (' + nm.scrollHeight + '/' + nm.clientHeight + ')');
+            if (tg && tg.scrollWidth > tg.clientWidth + 1) o.brCut.push('метка: ' + tg.textContent);
+        });
+        o.brNames = nodes.filter(e => e.classList.contains('bs-chr__node--br')).map(e => (e.querySelector('.bs-chr__name') || {}).textContent);
+        o.soon = nodes.filter(e => e.classList.contains('bs-chr__node--soon')).map(e => {
+            const tx = e.querySelector('.bs-chr__text');
+            return { id: e.getAttribute('data-id'), op: +getComputedStyle(e).opacity, txt: tx ? +getComputedStyle(tx).opacity : 1 };
+        });
+        o.soonDim = o.soon.filter(x => x.op < .99 || x.txt < .99).map(x => x.id + ':' + x.op + '/' + x.txt);
+        const hn = a.querySelector('.bs-chr__node--here'), ht = hn && hn.querySelector('.bs-chr__tag');
+        o.hereTag = ht ? ht.textContent : '';
+        o.hereContrast = ht ? +ratio(getComputedStyle(ht).color, getComputedStyle(hn).backgroundColor).toFixed(2) : 0;
+        o.hereCut = !!ht && ht.scrollWidth > ht.clientWidth + 1;
         const head = R(a.querySelector('.bs-chr__head')), leg = R(a.querySelector('.bs-chr__legend')), map = R(a.querySelector('.bs-chr__map'));
         o.fullColumns = nodes.filter(e => !e.classList.contains('bs-chr__node--br') && R(e).left >= map.left && R(e).right <= map.right).length;
         o.legendTop = leg.top;
@@ -4192,6 +4238,8 @@ async function chronoCheck(style, width) {
         nodes.forEach((e, i) => {
             const r = R(e);
             if (r.top < 0 || r.bottom > innerHeight) o.outV.push(e.getAttribute('data-id'));
+            // схема режется краем своей области (overflow:hidden) — узел виден не целиком (аудит 15: ответвления выросли)
+            if (r.top < map.top - 1 || r.bottom > map.bottom + 1) o.outV.push(e.getAttribute('data-id') + ' (за краем схемы)');
             if (r.top < head.bottom - 2 && r.right > 0 && r.left < innerWidth) o.headHit++;
             if (r.bottom > leg.top + 2 && r.right > 0 && r.left < innerWidth) o.legHit++;
             for (let j = i + 1; j < nodes.length; j++) {
@@ -4254,6 +4302,10 @@ async function chronoCheck(style, width) {
         if (g.minText < 28.5 * k || g.minName < 28.5 * k) fail(name + ': мелкий текст на схеме ' + g.minText.toFixed(1) + ' / ' + g.minName.toFixed(1) + ' px');
         if (style !== 'stream' && (g.fullColumns !== 5 || g.bottomMargin < height * .05 - 1 || !g.fullTitleFits)) fail(name + ': не поместились пять фильмов, полное название или легенда: ' + JSON.stringify(g));
         if (style === 'stream' && g.head !== 'none') fail(name + ': в «Стриме» на экране «Хронологии» видна шапка Lampa');
+        if (g.brCut.length) fail(name + ': подписи ответвлений обрезаны (аудит 15): ' + g.brCut.join(' | '));
+        if (!g.brNames.some(t => /Изгой-один/.test(t))) report.warnings.push(name + ': на схеме нет «Изгоя-один» — длинная подпись ответвления не проверена');
+        if (g.soonDim.length) fail(name + ': будущие фильмы затемнены целиком, текст тусклый (аудит 17): ' + g.soonDim.join(', '));
+        if (g.hereContrast < 4.5 || g.hereCut) fail(name + ': метка «Вы здесь» — контраст ' + g.hereContrast + ':1 (нужно ≥ 4.5) или обрезана («' + g.hereTag + '», аудит 16)');
         // вид «Стрима» — только в «Стриме»; «Как в Лампе» — прежний (без класса bs-chr--s)
         const sty = async where => {
             const s = await page.evaluate(() => !!document.querySelector('.activity--active .bs-chr--s'));
@@ -4327,6 +4379,10 @@ async function chronoCheck(style, width) {
             rep.mcu = { n: gm.n };
             if (gm.n < 20) report.warnings.push(name + ': у MCU меньше 20 фильмов на экране (' + gm.n + ') — длинная линия проверена не полностью');
             if (gm.outV.length || gm.overlap.length) fail(name + ': MCU — узлы за краем или наезжают (' + gm.outV.length + '/' + gm.overlap.length + ')');
+            rep.mcu.soon = gm.soon.length; rep.mcu.brCut = gm.brCut;
+            if (!gm.soon.length) report.warnings.push(name + ': у MCU нет будущих фильмов — затемнение не проверено');
+            if (gm.soonDim.length) fail(name + ': MCU — будущие фильмы затемнены целиком, текст тусклый (аудит 17): ' + gm.soonDim.join(', '));
+            if (gm.brCut.length) report.warnings.push(name + ': MCU — подписи ответвлений длиннее двух строк: ' + gm.brCut.join(' | '));
             // QA 2.4.17 B: кадры — у всех фильмов на экране (было: только ±4 колонки от фокуса — слева серые рамки)
             const pic = await page.evaluate(() => {
                 const ns = [...document.querySelectorAll('.activity--active .bs-chr__node')].filter(e => { const r = e.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; });
