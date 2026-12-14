@@ -6,7 +6,8 @@
 // Проверка: сколько памяти слоёв добавляет сезонный слой (LayerTree из CDP, ширина × высота × 4). Предел — один экран
 // с запасом (стандарт §C2: полноэкранный слой FHD ≈ 8 МБ).
 //
-//   node tests/season-layers.mjs            — выход 0: в пределе; 1: слой дороже предела
+//   node tests/season-layers.mjs [--look stream|lampa|kinozal|podborki|vitrina]   — выход 0: в пределе; 1: слой дороже предела
+//   (по умолчанию «Стрим»; на главных со своим фоном снег под текстом афиши — текст держится своими слоями, проверять все виды)
 //
 // Отдельный файл: в общий прогон browser-smoke.mjs не входит.
 import http from 'node:http';
@@ -16,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
-const LIMIT_MB = 16, W = 1920, H = 1080;
+const LIMIT_MB = 16, W = 1920, H = 1080, LOOK = process.argv.includes('--look') ? process.argv[process.argv.indexOf('--look') + 1] : 'stream';
 const TYPES = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => {
     const p = path.normalize(path.join(ROOT, decodeURIComponent(req.url.split('?')[0])));
@@ -29,10 +30,10 @@ const browser = await chromium.launch();
 let code = 1;
 try {
     const page = await (await browser.newContext({ viewport: { width: W, height: H }, locale: 'ru-RU' })).newPage();
-    await page.addInitScript(() => {
+    await page.addInitScript(look => {
         localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1');
-        localStorage.setItem('bs_home_style', 'stream'); localStorage.setItem('bs_season', 'winter');
-    });
+        localStorage.setItem('bs_home_style', look); localStorage.setItem('bs_season', 'winter');
+    }, LOOK);
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     // слой на главной «Стрима» стоит внутри экрана (.bs-sh), а не прямо в body (дизайн-аудит 2026-12-14, №01)
     await page.waitForSelector('.bs-ssn', { state: 'attached', timeout: 90000 });
@@ -64,7 +65,7 @@ try {
     };
     const off = await measure(true), on = await measure(false);
     const add = on.mb - off.mb;
-    console.log(JSON.stringify({ screen: W + '×' + H, withoutSeason: { layers: off.n, mb: +off.mb.toFixed(1) },
+    console.log(JSON.stringify({ look: LOOK, screen: W + '×' + H, withoutSeason: { layers: off.n, mb: +off.mb.toFixed(1) },
         withSeason: { layers: on.n, mb: +on.mb.toFixed(1), biggerThanScreen: on.big }, seasonAddsMb: +add.toFixed(1), limitMb: LIMIT_MB }, null, 1));
     if (!on.n || !off.n) console.error('FAIL: слои не получены от браузера');
     else if (add > LIMIT_MB) console.error('FAIL: сезонный слой добавляет ' + add.toFixed(1) + ' МБ памяти слоёв (предел ' + LIMIT_MB + ')');

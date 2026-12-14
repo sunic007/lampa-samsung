@@ -984,6 +984,8 @@ var BSStyle = (function () {
                 $(comp.html).removeClass('bs-home bs-home--' + style).children('.bs-home__panel, .bs-home__ground').remove();
                 comp.scroll.minus();
             } catch (x) {}
+            // фона экрана больше нет — сезонный слой (стоял сразу за ним) обратно под окно Lampa, не над рядами
+            try { if (window.BSSeason && typeof BSSeason.place === 'function') BSSeason.place(); } catch (x) {}
             if (e) fallback('главная: ' + (e && e.message));
         }
         function stop() {

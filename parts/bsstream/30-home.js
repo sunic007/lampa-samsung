@@ -828,6 +828,8 @@
                 $(comp.html).removeClass('bs-sh bs-sh--home bs-sh--np bs-sh--svc').children('.bs-sh__panel, .bs-sh__ground').remove();
                 comp.scroll.minus();
             } catch (x) {}
+            // фона экрана больше нет — сезонный слой (стоял сразу за ним) обратно под окно Lampa, не над рядами
+            try { if (fn(window.BSSeason, 'place')) BSSeason.place(); } catch (x) {}
         }
 
         return {

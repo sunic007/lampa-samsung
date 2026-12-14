@@ -4201,6 +4201,8 @@ var BSStream = (function () {
                 $(comp.html).removeClass('bs-sh bs-sh--home bs-sh--np bs-sh--svc').children('.bs-sh__panel, .bs-sh__ground').remove();
                 comp.scroll.minus();
             } catch (x) {}
+            // фона экрана больше нет — сезонный слой (стоял сразу за ним) обратно под окно Lampa, не над рядами
+            try { if (fn(window.BSSeason, 'place')) BSSeason.place(); } catch (x) {}
         }
 
         return {
@@ -5876,6 +5878,7 @@ var BSStream = (function () {
             cur = loading = i;
             var btn = $(self.seasonsBox).find('.bs-se__season')[i] || null;
             $(self.seasonsBox).find('.bs-se__season').removeClass('bs-se__season--on').eq(i).addClass('bs-se__season--on');
+            if (btn) seasonShow(btn);                               // открытый сезон (план просмотра, поздний сезон) — виден в списке
             var n = seasons[i].season_number;
             list.innerHTML = '<div class="bs-se__empty">Загрузка…</div>';
             shift = 0; list.style.webkitTransform = list.style.transform = '';

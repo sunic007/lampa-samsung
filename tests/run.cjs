@@ -242,8 +242,8 @@ t('кэш: метка ставится до #, а не во фрагмент', /
         /<svg class="bs-ssn__p"/.test(L.innerHTML) && /radial-gradient\(circle,#fff/.test(L.innerHTML) && (SN._seasonFlake().match(/M12 12L/g) || []).length === 6 &&
         /bs-ssn--winter \.bs-ssn__r\{[^}]*rotate\(12deg\)/.test(css) && /bs-ssn--winter:before\{/.test(css) && /bs-ssn--winter:after\{/.test(css));
     // дизайн-аудит 2026-12-14, №01: снег лежал на буквах, клавиатуре и фокусе (z 14 над всем окном) — теперь фон под содержимым
-    t('сезон: не мешает — фон под окном Lampa (z 9 < .wrap 10), на главной «Стрима» — за фоном экрана (z 0), пульт и мышь не ловит, в настройках, окнах, поиске, на рабочих экранах и без анимации спрятан',
-        /\.bs-ssn\{[^}]*z-index:9;pointer-events:none/.test(css) && /\.bs-sh>\.bs-ssn\{position:absolute;z-index:0\}/.test(css) &&
+    t('сезон: не мешает — фон под окном Lampa (z 9 < .wrap 10), на главной «Стрима» и «Кинозала» / «Подборок» / «Витрины» — за фоном экрана (z 0), пульт и мышь не ловит, в настройках, окнах, поиске, на рабочих экранах и без анимации спрятан',
+        /\.bs-ssn\{[^}]*z-index:9;pointer-events:none/.test(css) && /\.bs-sh>\.bs-ssn,\.bs-home>\.bs-ssn\{position:absolute;z-index:0\}/.test(css) &&
         /body\.settings--open \.bs-ssn,body\.selectbox--open \.bs-ssn,body\.search--open \.bs-ssn,body\.bs-ssn-off \.bs-ssn,body\.bs-ssn-work \.bs-ssn\{display:none\}/.test(css) && !/no--animation/.test(css) &&
         /prefers-reduced-motion:reduce\)\{\.bs-ssn\{display:none\}/.test(css));
     t('сезон: правило 25 — анимируются только transform и opacity (листы, шапки); ни filter, ни blur',
@@ -254,22 +254,32 @@ t('кэш: метка ставится до #, а не во фрагмент', /
         const src = fs.readFileSync(path.join(SRC, 'bsseason.js'), 'utf8');
         t('сезон: снег на холсте — половинное разрешение, ветер сдвигом листа, иней на холсте ¼, старые движки — прежние листы',
             /SEASON_Q = 0\.5/.test(src) && /keyframes bs-ssn-wind\{from\{transform:translate3d\(10\.714%,-50%,0\)/.test(src) &&
-            /\.bs-ssn--cv:before,\.bs-ssn--cv:after\{display:none\}/.test(src) && /bs-ssn__f\{[^}]*\}/.test(src) && !/bs-ssn__f\{[^}]*will-change/.test(src) &&
+            /\.bs-ssn--cv:before,\.bs-ssn--cv:after\{display:none\}/.test(src) && /bs-ssn__f\{[^}]*will-change:transform/.test(src) &&
             /seasonCanvasOk\(\)/.test(src) && /bs-ssn__s1/.test(L.innerHTML));
     }
     {   // рабочие экраны (поиск, «Караоке», «Хронология», «Источник», «Все серии») — класс bs-ssn-work; главная — снова снег
         let comp = 'bs_karaoke';
+        ctx.Lampa.Activity = { active: () => ({ component: 'bs_turk_grid' }) }; SN._seasonPlace(); const turk = /\bbs-ssn-work\b/.test(body.className);
         ctx.Lampa.Activity = { active: () => ({ component: comp }) };
         SN._seasonPlace(); const work = /\bbs-ssn-work\b/.test(body.className);
         comp = 'main'; SN._seasonPlace();
-        t('сезон: рабочий экран — снег спрятан классом, главная — снова виден; слой тот же', work && !/\bbs-ssn-work\b/.test(body.className) && layer() === L);
+        t('сезон: рабочий экран («Караоке», «Турецкие») — снег спрятан классом, главная — снова виден; слой тот же', turk && work && !/\bbs-ssn-work\b/.test(body.className) && layer() === L);
+        comp = 'full'; SN._seasonPlace(); const cardClassic = /\bbs-ssn-work\b/.test(body.className);
+        t('сезон: карточка фильма в классическом виде — снег есть (свой фон только у карточки «Стрима»)', !cardClassic && layer() === L);
         delete ctx.Lampa.Activity;
     }
     {   // «Стрим»: слой под текстом афиши — третий (дальний) лист не рисуем, память слоёв в пределе (tests/season-layers.mjs)
         body.className += ' bs-stream'; SN._season.kind = '-'; SN._seasonApply();
         const two = (layer().innerHTML.match(/class="bs-ssn__s /g) || []).length;
         body.className = body.className.replace(' bs-stream', ''); SN._season.kind = '-'; SN._seasonApply();
-        t('сезон: «Стрим» — два листа, классический вид — три', two === 2 && (layer().innerHTML.match(/class="bs-ssn__s /g) || []).length === 3);
+        // вид сменили на ходу: при следующей смене экрана слой пересоздаётся с нужным числом листов; карточка «Стрима» — без снега
+        body.className += ' bs-stream'; ctx.Lampa.Activity = { active: () => ({ component: 'full' }) }; SN._seasonPlace();
+        const live = (layer().innerHTML.match(/class="bs-ssn__s /g) || []).length, cardStream = /\bbs-ssn-work\b/.test(body.className);
+        body.className = body.className.replace(' bs-stream', '').replace(' bs-ssn-work', ''); delete ctx.Lampa.Activity; SN._seasonPlace();
+        w.BSStyle = { current: () => 'kinozal' }; SN._seasonPlace();
+        const kino = (layer().innerHTML.match(/class="bs-ssn__s /g) || []).length;
+        delete w.BSStyle; SN._seasonPlace();
+        t('сезон: «Стрим» и «Кинозал» — два листа, классический вид — три; сменили вид на ходу — слой заново; карточка «Стрима» — без снега', two === 2 && live === 2 && cardStream && kino === 2 && (layer().innerHTML.match(/class="bs-ssn__s /g) || []).length === 3);
     }
     const L2 = layer();
     SN._seasonApply();
