@@ -1000,65 +1000,65 @@
             '.bs-kar__logo{' + flex + ';' + mid + ';font-size:1.7em;font-weight:800;margin-right:1.2em}' +
             '.bs-kar__mic{width:1.25em;height:1.25em;border-radius:50%;background:' + RED + ';' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-right:.45em}' +
             '.bs-kar__mic svg{width:.7em;height:.7em;color:#fff}' +
-            '.bs-kar__search{' + grow + ';height:2.3em;line-height:2.3em;border-radius:1.15em;background:#1A2340;padding:0 1.1em;font-size:1.15em;color:' + FOG + ';' + ell + '}' +
+            '.bs-kar__search{' + grow + ';height:2.07em;line-height:2.07em;border-radius:1.04em;background:#1A2340;padding:0 1em;font-size:1.28em;color:' + FOG + ';' + ell + '}' +
             '.bs-kar__search.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
-            '.bs-kar__note{margin-left:1.2em;font-size:1.15em;color:' + FOG + ';white-space:nowrap}' +
-            '.bs-kar__main{' + flex + ';margin-top:1em;height:29.9em}' +
+            '.bs-kar__note{margin-left:1.1em;font-size:1.28em;color:' + FOG + ';white-space:nowrap}' +
+            '.bs-kar__main{' + flex + ';margin-top:1em;height:32.2em}' +
             '.bs-kar__cats{width:13.2em;margin-right:1.3em}' +
-            '.bs-kar__cat{height:2.3em;line-height:2.3em;border-radius:.65em;padding:0 .85em;font-size:1.15em;font-weight:600;color:#C9D1E6;' + ell + ';margin-bottom:.25em}' +
+            '.bs-kar__cat{height:2.07em;line-height:2.07em;border-radius:.58em;padding:0 .76em;font-size:1.28em;font-weight:600;color:#C9D1E6;' + ell + ';margin-bottom:.25em}' +
             '.bs-kar__cat--on{background:' + EVE + ';color:#fff;box-shadow:inset .2em 0 0 ' + RED + '}' +
             '.bs-kar__cat.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
             '.bs-kar__sep{height:.08em;background:#1E2848;margin:.35em .7em .5em}' +
             '.bs-kar__mid{' + grow + ';margin-right:1.3em}' +
-            '.bs-kar__head{' + ell + ';margin-bottom:.45em;height:1.8em;line-height:1.8em}' +
-            '.bs-kar__ht{display:inline;font-size:1.35em;font-weight:800;margin-right:.4em}' +
-            '.bs-kar__hh{display:inline;font-size:1.15em;color:' + FOG + '}' +
+            '.bs-kar__head{' + ell + ';margin-bottom:.35em;height:2em;line-height:2em}' +
+            '.bs-kar__ht{display:inline;font-size:1.45em;font-weight:800;margin-right:.4em}' +
+            '.bs-kar__hh{display:inline;font-size:1.28em;color:' + FOG + '}' +
             '.bs-kar__abc{overflow:hidden;height:2.2em;margin-bottom:.35em;white-space:nowrap}.bs-kar__abcin{white-space:nowrap;padding:.2em 0 0 .2em}' +
             '.bs-kar__flt{height:2.2em;margin-bottom:.35em;white-space:nowrap;overflow:hidden;padding:.2em 0 0 .2em;box-sizing:border-box}' +
-            '.bs-kar__f{display:inline-block;height:1.6em;line-height:1.6em;border-radius:.8em;padding:0 .65em;margin-right:.35em;background:#141C35;font-size:1.15em;font-weight:700;color:#C9D1E6}' +
+            '.bs-kar__f{display:inline-block;height:1.44em;line-height:1.44em;border-radius:.72em;padding:0 .58em;margin-right:.32em;background:#141C35;font-size:1.28em;font-weight:700;color:#C9D1E6}' +
             '.bs-kar__f--on{background:' + EVE + ';color:#fff;box-shadow:inset 0 -.14em 0 ' + RED + '}' +
             '.bs-kar__f.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
-            '.bs-kar__l{display:inline-block;width:1.55em;height:1.6em;line-height:1.6em;text-align:center;border-radius:.4em;background:#141C35;font-size:1.15em;font-weight:700;color:#C9D1E6;margin-right:.276em}' +
+            '.bs-kar__l{display:inline-block;width:1.39em;height:1.44em;line-height:1.44em;text-align:center;border-radius:.36em;background:#141C35;font-size:1.28em;font-weight:700;color:#C9D1E6;margin-right:.25em}' +
             '.bs-kar__l.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
-            '.bs-kar__row{' + flex + ';' + mid + ';height:3.15em;border-radius:.65em;background:#121A31;margin-bottom:.3em;padding:0 .8em 0 .4em}' +
+            '.bs-kar__row{' + flex + ';' + mid + ';height:3.35em;border-radius:.65em;background:#121A31;margin-bottom:.2em;padding:0 .8em 0 .4em}' +
             '.bs-kar__row.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
-            '.bs-kar__n{width:1.9em;text-align:right;font-size:1.15em;color:' + DIM + ';margin-right:.6em}' +
+            '.bs-kar__n{width:1.7em;text-align:right;font-size:1.28em;color:' + DIM + ';margin-right:.6em}' +
             '.bs-kar__img{width:4.1em;height:2.3em;object-fit:cover;border-radius:.35em;margin-right:.75em;background:#1A2340}' +
             '.bs-kar__row--art .bs-kar__img{display:none}' +
             '.bs-kar__t{' + grow + '}' +
-            '.bs-kar__s{font-size:1.2em;font-weight:700;' + ell + ';line-height:1.25}' +
-            '.bs-kar__a{font-size:1.15em;color:' + FOG + ';' + ell + ';line-height:1.25}' +
-            '.bs-kar__d{font-size:1.15em;color:' + FOG + ';margin:0 .8em}' +
-            '.bs-kar__qm{width:2em;height:2em;line-height:1.8em;text-align:center;border-radius:50%;border:.12em solid #3A4870;font-size:1.2em;color:#C9D1E6;box-sizing:border-box}' +
+            '.bs-kar__s{font-size:1.35em;font-weight:700;' + ell + ';line-height:1.2}' +
+            '.bs-kar__a{font-size:1.28em;color:' + FOG + ';' + ell + ';line-height:1.2}' +
+            '.bs-kar__d{font-size:1.28em;color:' + FOG + ';margin:0 .8em}' +
+            '.bs-kar__qm{width:1.7em;height:1.7em;line-height:1.5em;text-align:center;border-radius:50%;border:.12em solid #3A4870;font-size:1.4em;color:#C9D1E6;box-sizing:border-box}' +
             '.bs-kar__qm--in{background:#1F6B4A;border-color:#1F6B4A;color:#fff}' +
             '.bs-kar__row.focus .bs-kar__n,.bs-kar__row.focus .bs-kar__a,.bs-kar__row.focus .bs-kar__d{color:#3C4766}' +
             '.bs-kar__row.focus .bs-kar__qm{border-color:' + NIGHT + ';color:' + NIGHT + '}.bs-kar__row.focus .bs-kar__qm--in{color:#fff}' +
-            '.bs-kar__q{width:19em;border-radius:.9em;background:#121A31;padding:.9em;box-sizing:border-box;position:relative;height:100%}' +
-            '.bs-kar__qh{font-size:1.35em;font-weight:800;' + flex + ';' + mid + '}' +
-            '.bs-kar__qn{font-size:.85em;background:' + RED + ';border-radius:.7em;padding:0 .45em;margin-left:.45em;line-height:1.4}' +
-            '.bs-kar__ql-l{font-size:1.15em;color:' + DIM + ';text-transform:uppercase;letter-spacing:.05em;margin:.6em 0 .2em}' +
-            '.bs-kar__qi{' + flex + ';' + mid + ';padding:.3em;border-radius:.5em;height:3.15em;box-sizing:border-box}' +
+            '.bs-kar__q{width:20.5em;border-radius:.9em;background:#121A31;padding:.9em;box-sizing:border-box;position:relative;height:100%}' +
+            '.bs-kar__qh{font-size:1.45em;font-weight:800;' + flex + ';' + mid + '}' +
+            '.bs-kar__qn{font-size:.9em;background:' + RED + ';border-radius:.7em;padding:0 .45em;margin-left:.45em;line-height:1.4}' +
+            '.bs-kar__ql-l{font-size:1.28em;color:' + DIM + ';text-transform:uppercase;letter-spacing:.05em;margin:.6em 0 .2em}' +
+            '.bs-kar__qi{' + flex + ';' + mid + ';padding:.2em .3em;border-radius:.5em;height:3.35em;box-sizing:border-box}' +
             '.bs-kar__qi--now{background:#1A2547;box-shadow:inset .16em 0 0 ' + RED + '}' +
             // фокус в очереди (тестировщик 2.4.59: не было видно ничего); кольцо внутри — у строки contain:strict, внешнее обрезалось бы
             '.bs-kar__qi.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:inset 0 0 0 .2em ' + RED + '}.bs-kar__qi.focus .bs-kar__qa{color:#3C4766}' +
             '.bs-kar__qimg{width:4.5em;height:2.55em;object-fit:cover;border-radius:.35em;margin-right:.6em}' +
-            '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.15em;font-weight:700;' + ell + '}.bs-kar__qa{font-size:1.15em;color:' + FOG + ';' + ell + '}' +
-            '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.15em;color:' + FOG + ';margin-top:.5em}' +
+            '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.28em;font-weight:700;' + ell + ';line-height:1.1}.bs-kar__qa{font-size:1.28em;color:' + FOG + ';' + ell + ';line-height:1.1}' +
+            '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.28em;color:' + FOG + ';margin-top:.5em}' +
             '.bs-kar__qb{position:absolute;left:.9em;right:.9em;bottom:.9em;' + flex + ';' + mid + '}' +
-            '.bs-kar__b{height:2.3em;line-height:2.3em;border-radius:1.15em;background:' + EVE + ';font-size:1.15em;font-weight:700;padding:0 .9em;text-align:center}' +
+            '.bs-kar__b{height:2.07em;line-height:2.07em;border-radius:1.04em;background:' + EVE + ';font-size:1.28em;font-weight:700;padding:0 .8em;text-align:center;' + ell + '}' +
             '.bs-kar__b--guest{position:absolute;left:.78em;right:.78em;bottom:3.52em;background:#1A2547}' +
             '.bs-kar-guest{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center}' +
             '.bs-kar-guest__qr{width:14em;height:14em;background:#fff;border-radius:.6em;margin-right:1.5em;-webkit-flex-shrink:0;flex-shrink:0}.bs-kar-guest__qr svg{width:100%;height:100%}' +
-            '.bs-kar-guest__t p{font-size:1.15em;margin:0 0 .6em;line-height:1.35}.bs-kar-guest__u{font-size:1.15em;color:#A9B3CB;word-break:break-all}' +
+            '.bs-kar-guest__t p{font-size:1.4em;margin:0 0 .6em;line-height:1.35}.bs-kar-guest__u{font-size:1.4em;color:#A9B3CB;word-break:break-all}' +
             '.bs-kar__b--main{' + grow + ';background:' + RED + ';margin-right:.5em}' +
             '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
-            '.bs-kar__hint{margin-top:.7em;font-size:1.15em;color:' + DIM + ';' + ell + '}' +
+            '.bs-kar__hint{margin-top:.7em;font-size:1.28em;color:' + DIM + ';' + ell + '}' +
             '.bs-kar .hide{display:none}' +
             'body.bs-kar-on .activity:not(.activity--active),body.bs-kar-on .bs-tn{visibility:hidden}' +
             // строки и блоки — границы пересчёта (размер задан): смена текста пересчитывает строку, а не всю страницу (замер 2.4.48)
             '.bs-kar__main,.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}' +
             '.bs-kar-next{position:fixed;right:3.5%;top:5%;z-index:9999;max-width:34%;background:rgba(18,26,49,.94);border-radius:.9em;padding:.8em 1.1em;color:' + SCR + ';box-shadow:0 .6em 2em rgba(0,0,0,.5)}' +
-            '.bs-kar-next__l{font-size:1.15em;color:' + FOG + '}.bs-kar-next__t{font-size:1.35em;font-weight:800;' + ell + '}';
+            '.bs-kar-next__l{font-size:1.4em;color:' + FOG + '}.bs-kar-next__t{font-size:1.5em;font-weight:800;' + ell + '}';
         var st = document.createElement('style');
         st.id = 'bs-kar-css';
         st.textContent = c;
