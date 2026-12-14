@@ -262,7 +262,8 @@ var BSGuard = (function () {
         };
         timer = setInterval(tick, cfg.TICK);
         log('сеанс', s.iptv ? 'канал' : 'фильм', s.avplay ? 'плеер ТВ' : 'встроенный', s.hls ? 'HLS' : 'файл', String(data.url).slice(0, 80));
-        if (s.iptv) { try { if (window.BSIptv && window.BSIptv.warm) window.BSIptv.warm(); } catch (e) {} }   // индекс запасных адресов канала
+        // индекс запасных адресов канала — через 4 с: чтение списков из IndexedDB не мешает старту плеера (ревью 2.4.63)
+        if (s.iptv) setTimeout(function () { try { if (s && window.BSIptv && window.BSIptv.warm) window.BSIptv.warm(); } catch (e) {} }, 4000);
         quickCheck(data.url);
     }
 
@@ -425,6 +426,17 @@ var BSGuard = (function () {
         log('возврат в приложение — пауза сторожа', cfg.RESUME_GRACE / 1000, 'с');
     }
 
+    /** Другой канал в том же плеере: перебранные адреса, шаги и отсчёт — заново, а чинить будем его, а не первый канал. */
+    function chanSwitch(ch) {
+        if (!s || !s.iptv || !ch || !ch.url) return;
+        var url = String(ch.url);
+        if (s.chan ? s.chan.url === url : s.tried[0] === url) return;      // тот же канал (первое событие ядра при старте)
+        s.chan = { title: String(ch.name || ch.title || ''), url: url };
+        s.tried = [url]; s.steps = 0; s.played = false; s.restarted = false; s.hinted = false;
+        s.startedAt = s.lastProgressAt = Date.now(); s.lastTime = -1;
+        log('канал переключён', url.slice(0, 80));
+    }
+
     function escalate(why) {
         if (!s || s.closing) return;
         var work = null;
@@ -433,19 +445,21 @@ var BSGuard = (function () {
         log('зависание:', why, 'шаг', s.steps);
 
         if (s.iptv) {
-            if (s.steps === 1 && work && work.url) {
+            // канал переключили внутри плеера (s.chan) — playdata ядро не обновляет: там всё ещё первый канал сеанса
+            var chUrl = s.chan ? s.chan.url : work && work.url, chName = s.chan ? s.chan.title : work && work.title;
+            if (s.steps === 1 && chUrl) {
                 noty('Канал не отвечает — переподключаюсь');
-                switchTo({ name: work.quality_switched || 'auto', url: work.url });
+                switchTo({ name: (work && work.quality_switched) || 'auto', url: chUrl });
                 return;
             }
             // Переподключение не помогло — пробуем другой адрес того же канала (индекс BSIptv из наших списков)
-            if (work && work.url && s.steps <= 3) {
+            if (chUrl && s.steps <= 3) {
                 var alt = null;
-                try { alt = window.BSIptv && window.BSIptv.alt ? window.BSIptv.alt(work.title, work.url, s.tried) : null; } catch (e) {}
+                try { alt = window.BSIptv && window.BSIptv.alt ? window.BSIptv.alt(chName, chUrl, s.tried) : null; } catch (e) {}
                 if (alt) {
                     noty('Канал не отвечает — пробую другой источник', 6000);
                     log('канал: другой адрес', String(alt).slice(0, 80));
-                    switchTo({ name: work.quality_switched || 'auto', url: alt });
+                    switchTo({ name: (work && work.quality_switched) || 'auto', url: alt });
                     return;
                 }
             }
@@ -654,6 +668,8 @@ var BSGuard = (function () {
             document.addEventListener('visibilitychange', function () {
                 if (s && !document.hidden) onVisible(Date.now());
             });
+            // ТВ-канал переключили в плеере (стрелки, номер): ядро меняет только адрес видео — сеанс сторожа начинаем для нового канала
+            try { Lampa.PlayerIPTV.listener.follow('play', function (e) { chanSwitch(e && e.channel); }); } catch (e) {}
             Lampa.PlayerPanel.listener.follow('quality', function (e) {
                 if (!s || !e) return;          // смена качества пользователем — даём новому потоку время
                 if (s.tried.indexOf(e.url) < 0) s.tried.push(e.url);

@@ -1040,7 +1040,7 @@ function guardEnv(opt) {
     const w = { localStorage: opt.tizen ? { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } } : { getItem: () => null, setItem() {} },
         addEventListener() {}, webapis: { avplay: av } };
     const Lampa = { Noty: { show: t => notes.push(t) }, Player: { listener: { follow: follow('player') }, opened: () => true, playdata: () => (opt.playdata || { url: 'http://cdn/1080.m3u8', quality: { '1080p': 'http://cdn/1080.m3u8', '720p': 'http://cdn/720.m3u8' } }), close() { events.push('close'); } },
-        PlayerVideo: { listener: { follow: follow('video') }, video: () => ({}), to: t2 => events.push('to ' + t2) }, PlayerPanel: { listener: { follow: follow('panel'), send: (ev, d) => { if (opt.tizen) events.push(ev + ' ' + d.url); else throw new Error('нет'); } } }, SettingsApi: null };
+        PlayerVideo: { listener: { follow: follow('video') }, video: () => ({}), to: t2 => events.push('to ' + t2) }, PlayerPanel: { listener: { follow: follow('panel'), send: (ev, d) => { if (opt.tizen) events.push(ev + ' ' + d.url); else throw new Error('нет'); } } }, PlayerIPTV: { listener: { follow: follow('iptv') } }, SettingsApi: null };
     if (opt.tizen) {
         Lampa.Platform = { is: n => n === 'tizen' };
         Lampa.Storage = { field: k => store[k], set: (k, v) => { store[k] = v; } };
@@ -1208,7 +1208,8 @@ function guardEnv(opt) {
     g.ctx.Lampa.PlayerPanel.listener.send = (e, d) => { ev.push(e + ' ' + d.url); if (e === 'quality') g.fire('panel:quality', d); };
     g.ctx.Lampa.Player.playdata = () => pd;
     g.fire('player:start', { title: 'Tashkent HD', url: 'http://ch/1.m3u8', tv: true, iptv: true }); g.clock.run(500);
-    t('канал: при старте строится индекс запасных адресов (BSIptv.warm)', warmed >= 1);
+    const early = warmed; g.clock.run(4000);
+    t('канал: индекс запасных адресов строится через 4 с после старта, не мешая плееру (BSIptv.warm)', early === 0 && warmed >= 1);
     g.fire('video:error', { fatal: true }); g.clock.run(3500);
     t('канал: первая беда — переподключение к тому же адресу',
         ev.indexOf('quality http://ch/1.m3u8') >= 0 && nt.some(n => /переподключаюсь/.test(n)) && g.events.indexOf('close') < 0);
@@ -1220,6 +1221,24 @@ function guardEnv(opt) {
     t('канал: не помог и второй адрес — пробуем третий', ev.indexOf('quality http://ch/3.m3u8') >= 0 && g.events.indexOf('close') < 0);
     g.fire('video:error', { fatal: true }); g.clock.run(7000);
     t('канал: адреса кончились — закрываем плеер с подсказкой', g.events.indexOf('close') >= 0 && nt.some(n => /Канал не работает/.test(n)));
+}
+{
+    // Канал переключили внутри плеера: ядро меняет только адрес видео, playdata — всё ещё первый канал.
+    // Сторож чинит новый канал (переподключение и запасной адрес — его), а не включает первый (ревью 2.4.63).
+    const pd = { title: 'Первый', url: 'http://ch/a1.m3u8', tv: true, iptv: true };
+    const ev = [], nt = [], seen = [];
+    const g = guardEnv({ tizen: true });
+    g.w.BSIptv = { warm() {}, alt(name, url, tried) { seen.push(name + '|' + url); return name === 'Второй' && tried.indexOf('http://ch/b2.m3u8') < 0 ? 'http://ch/b2.m3u8' : name === 'Первый' ? 'http://ch/a2.m3u8' : null; } };
+    g.ctx.Lampa.Noty = { show: t => nt.push(t) };
+    g.ctx.Lampa.PlayerPanel.listener.send = (e, d) => { ev.push(e + ' ' + d.url); if (e === 'quality') g.fire('panel:quality', d); };
+    g.ctx.Lampa.Player.playdata = () => pd;
+    g.fire('player:start', { title: 'Первый', url: 'http://ch/a1.m3u8', tv: true, iptv: true });
+    g.fire('iptv:play', { channel: { name: 'Первый', url: 'http://ch/a1.m3u8' } }); g.clock.run(500);
+    g.fire('iptv:play', { channel: { name: 'Второй', url: 'http://ch/b1.m3u8' } }); g.clock.run(500);
+    g.fire('video:error', { fatal: true }); g.clock.run(3500);
+    t('канал переключён в плеере: переподключение — к новому каналу, не к первому', ev[0] === 'quality http://ch/b1.m3u8' && ev.join().indexOf('a1') < 0);
+    g.fire('video:error', { fatal: true }); g.clock.run(7000);
+    t('канал переключён в плеере: запасной адрес — нового канала', ev.indexOf('quality http://ch/b2.m3u8') >= 0 && seen[0] === 'Второй|http://ch/b1.m3u8' && ev.join().indexOf('a2') < 0);
 }
 {
     // Запасных адресов нет — как раньше: одно переподключение и закрытие

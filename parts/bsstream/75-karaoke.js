@@ -996,6 +996,9 @@
         var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', mid = '-webkit-box-align:center;-webkit-align-items:center;align-items:center';
         var grow = '-webkit-box-flex:1;-webkit-flex:1;flex:1;min-width:0', ell = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
         var c = '.bs-kar{position:relative;height:100%;box-sizing:border-box;padding:1.3em 3.6em 0 3.6em;color:' + SCR + ';background:' + NIGHT + ';overflow:hidden;font-size:1.09em}' +
+            // экран рассчитан на размер интерфейса «Меньше» (по умолчанию на ТВ): при «Обычный»/«Больше» те же пиксели — иначе чипы
+            // и подсказка уходили за край (ревью 2.4.63); текст и так ≥28 px при 1920
+            'body.size--normal .bs-kar{font-size:.981em}body.size--bigger .bs-kar{font-size:.934em}' +
             '.bs-kar__top{' + flex + ';' + mid + ';height:2.9em}' +
             '.bs-kar__logo{' + flex + ';' + mid + ';font-size:1.7em;font-weight:800;margin-right:1.2em}' +
             '.bs-kar__mic{width:1.25em;height:1.25em;border-radius:50%;background:' + RED + ';' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;margin-right:.45em}' +
@@ -1013,8 +1016,8 @@
             '.bs-kar__head{' + ell + ';margin-bottom:.35em;height:2em;line-height:2em}' +
             '.bs-kar__ht{display:inline;font-size:1.45em;font-weight:800;margin-right:.4em}' +
             '.bs-kar__hh{display:inline;font-size:1.28em;color:' + FOG + '}' +
-            '.bs-kar__abc{overflow:hidden;height:2.2em;margin-bottom:.35em;white-space:nowrap}.bs-kar__abcin{white-space:nowrap;padding:.2em 0 0 .2em}' +
-            '.bs-kar__flt{height:2.2em;margin-bottom:.35em;white-space:nowrap;overflow:hidden;padding:.2em 0 0 .2em;box-sizing:border-box}' +
+            '.bs-kar__abc{overflow:hidden;height:2.4em;margin-bottom:.35em;white-space:nowrap}.bs-kar__abcin{white-space:nowrap;padding:.2em 0 0 .2em}' +
+            '.bs-kar__flt{height:2.4em;margin-bottom:.35em;white-space:nowrap;overflow:hidden;padding:.3em 0 0 .3em;box-sizing:border-box}' +
             '.bs-kar__f{display:inline-block;height:1.44em;line-height:1.44em;border-radius:.72em;padding:0 .58em;margin-right:.32em;background:#141C35;font-size:1.28em;font-weight:700;color:#C9D1E6}' +
             '.bs-kar__f--on{background:' + EVE + ';color:#fff;box-shadow:inset 0 -.14em 0 ' + RED + '}' +
             '.bs-kar__f.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:0 0 0 .2em #fff}' +
@@ -1042,11 +1045,11 @@
             // фокус в очереди (тестировщик 2.4.59: не было видно ничего); кольцо внутри — у строки contain:strict, внешнее обрезалось бы
             '.bs-kar__qi.focus{background:' + SCR + ';color:' + NIGHT + ';box-shadow:inset 0 0 0 .2em ' + RED + '}.bs-kar__qi.focus .bs-kar__qa{color:#3C4766}' +
             '.bs-kar__qimg{width:4.5em;height:2.55em;object-fit:cover;border-radius:.35em;margin-right:.6em}' +
-            '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.28em;font-weight:700;' + ell + ';line-height:1.1}.bs-kar__qa{font-size:1.28em;color:' + FOG + ';' + ell + ';line-height:1.1}' +
+            '.bs-kar__qt{' + grow + '}.bs-kar__qs{font-size:1.28em;font-weight:700;' + ell + ';line-height:1.15}.bs-kar__qa{font-size:1.28em;color:' + FOG + ';' + ell + ';line-height:1.15}' +
             '.bs-kar__ql-more,.bs-kar__ql-e{font-size:1.28em;color:' + FOG + ';margin-top:.5em}' +
             '.bs-kar__qb{position:absolute;left:.9em;right:.9em;bottom:.9em;' + flex + ';' + mid + '}' +
             '.bs-kar__b{height:2.07em;line-height:2.07em;border-radius:1.04em;background:' + EVE + ';font-size:1.28em;font-weight:700;padding:0 .8em;text-align:center;' + ell + '}' +
-            '.bs-kar__b--guest{position:absolute;left:.78em;right:.78em;bottom:3.52em;background:#1A2547}' +
+            '.bs-kar__b--guest{position:absolute;left:.7em;right:.7em;bottom:3.52em;background:#1A2547}' +
             '.bs-kar-guest{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center}' +
             '.bs-kar-guest__qr{width:14em;height:14em;background:#fff;border-radius:.6em;margin-right:1.5em;-webkit-flex-shrink:0;flex-shrink:0}.bs-kar-guest__qr svg{width:100%;height:100%}' +
             '.bs-kar-guest__t p{font-size:1.4em;margin:0 0 .6em;line-height:1.35}.bs-kar-guest__u{font-size:1.4em;color:#A9B3CB;word-break:break-all}' +

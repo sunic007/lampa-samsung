@@ -63,6 +63,10 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
         const q = root.querySelector('.bs-kar__q'); if (q) { const b = q.getBoundingClientRect(); res.qBottom = Math.round(b.bottom); res.qRight = Math.round(b.right); }
         const m = root.querySelector('.bs-kar__main'); if (m) res.mainBottom = Math.round(m.getBoundingClientRect().bottom);
         const rows = [...root.querySelectorAll('.bs-kar__row')].filter(vis); if (rows.length) res.lastRowBottom = Math.round(rows[rows.length - 1].getBoundingClientRect().bottom);
+        // чипы целиком в своей строке, подсказка внизу — в безопасной зоне (5% снизу); ревью 2.4.63: при «Обычный»/«Больше» уезжали
+        const flt = root.querySelector('.bs-kar__flt');
+        if (flt && vis(flt)) { const fr = flt.getBoundingClientRect(); res.chipOver = [...flt.querySelectorAll('.bs-kar__f')].filter(e => e.getBoundingClientRect().right > fr.right + 1).map(e => e.textContent); }
+        const hn = root.querySelector('.bs-kar__hint'); if (hn && vis(hn)) res.hintBottom = Math.round(hn.getBoundingClientRect().bottom);
         res.small = res.small;
         return res;
     });
@@ -73,6 +77,8 @@ for (const [w, h] of [[1920, 1080], [1280, 720]]) {
         if (bad.length) problems.push(`${w}×${h} ${label}: текст мельче ${MIN[w]} px: ` + [...new Set(bad.map(x => x.cls + '=' + x.fs))].join(', '));
         if (r.clip.length) problems.push(`${w}×${h} ${label}: текст вылез из рамки: ` + JSON.stringify(r.clip.slice(0, 4)));
         if (r.qBottom > h + 1 || r.mainBottom > h + 1 || r.lastRowBottom > h + 1) problems.push(`${w}×${h} ${label}: экран вылез за окно (q ${r.qBottom}, main ${r.mainBottom}, строка ${r.lastRowBottom})`);
+        if (r.chipOver && r.chipOver.length) problems.push(`${w}×${h} ${label}: чипы обрезаны: ${r.chipOver.join(', ')}`);
+        if (r.hintBottom > h * 0.95 + 1) problems.push(`${w}×${h} ${label}: подсказка вне безопасной зоны (низ ${r.hintBottom} из ${h})`);
         if (r.qRight > w + 1) problems.push(`${w}×${h} ${label}: очередь за правым краем (${r.qRight})`);
     };
     await check('home'); await shot('home');
