@@ -205,9 +205,11 @@ if (!$html) {
 // браузер отдаёт без текста («Script error.») — Lampa показывала бы их уведомлением, понять по нему нечего: глушим такие.
 // referrer — в самой странице: хостинг дописывает свой, слабее нашего из .htaccess, и браузер берёт последний заголовок
 // «На экран «Домой»» (iPhone, Android): открывается как приложение, без панелей браузера — так на iPhone и весь экран
-$app = '<link rel="manifest" href="/lampa/manifest.json"><meta name="apple-mobile-web-app-capable" content="yes">'
+// адреса — полные (//sunic.stream/…): ниже <base> указывает на jsDelivr, и «/lampa/manifest.json» уходил туда — 404 (Lighthouse 2026-12-15)
+$hostSafe = preg_replace('/[^A-Za-z0-9.-]/', '', $_SERVER['HTTP_HOST'] ?? 'sunic.stream') ?: 'sunic.stream';
+$app = '<link rel="manifest" href="//' . $hostSafe . '/lampa/manifest.json"><meta name="apple-mobile-web-app-capable" content="yes">'
     . '<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black">'
-    . '<meta name="apple-mobile-web-app-title" content="Lampa"><link rel="apple-touch-icon" href="/media/logo-180.png">';
+    . '<meta name="apple-mobile-web-app-title" content="Lampa"><link rel="apple-touch-icon" href="//' . $hostSafe . '/media/logo-180.png">';
 $head = '<meta name="referrer" content="no-referrer">' . $app . "\n    " . '<base href="' . $base . '">' . "\n    <script>"
     // файлы — с jsDelivr; не ответил — cookie на сутки и одна перезагрузка: сервер отдаст страницу со своей копией
     . (!$own || $base === $own ? '' : '(function () { var c = ' . json_encode($base) . ', o = ' . json_encode($own) . ';'
