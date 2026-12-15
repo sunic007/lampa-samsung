@@ -365,6 +365,17 @@ var BSGuard = (function () {
             s.lastTime = t;
             progress();
             spinnerOff();
+            // Канал после переподключения или запасного адреса ровно идёт минуту — беда позади: следующий сбой снова
+            // начинается с переподключения, а не сразу с закрытия плеера (аудит 2026-12-14 B1)
+            if (s.iptv && s.steps && s.played) {
+                if (!s.okSince) s.okSince = Date.now();
+                else if (Date.now() - s.okSince > IPTV_OK) {
+                    s.steps = 0; s.okSince = 0; s.restarted = false;
+                    s.tried = [s.chan ? s.chan.url : s.tried[0]];
+                    if (s.cur && s.tried.indexOf(s.cur) < 0) s.tried.push(s.cur);   // рабочий запасной адрес — тоже «свой»
+                    log('канал идёт ровно — счётчик шагов с нуля');
+                }
+            }
         }
     }
     /* Lampa показывает круг по 'waiting' и прячет по 'playing'. После подгрузки посреди фильма 'playing' иногда не
@@ -432,8 +443,11 @@ var BSGuard = (function () {
         var url = String(ch.url);
         if (s.chan ? s.chan.url === url : s.tried[0] === url) return;      // тот же канал (первое событие ядра при старте)
         s.chan = { title: String(ch.name || ch.title || ''), url: url };
-        s.tried = [url]; s.steps = 0; s.played = false; s.restarted = false; s.hinted = false;
+        s.tried = [url]; s.steps = 0; s.played = false; s.restarted = false; s.hinted = false; s.okSince = 0; s.cur = url;
         s.startedAt = s.lastProgressAt = Date.now(); s.lastTime = -1;
+        // «Канал не работает — выберите другой»: человек как раз выбрал другой — закрытие отменяем (аудит B3)
+        if (s.closing) { clearTimeout(s.closing); s.closing = null; }
+        s.errorAt = 0;
         log('канал переключён', url.slice(0, 80));
     }
 
@@ -449,7 +463,8 @@ var BSGuard = (function () {
             var chUrl = s.chan ? s.chan.url : work && work.url, chName = s.chan ? s.chan.title : work && work.title;
             if (s.steps === 1 && chUrl) {
                 noty('Канал не отвечает — переподключаюсь');
-                switchTo({ name: (work && work.quality_switched) || 'auto', url: chUrl });
+                // канал шёл на запасном адресе — переподключаемся к нему, а не к первому (ревью: основной мог быть мёртв)
+                switchTo({ name: (work && work.quality_switched) || 'auto', url: s.cur || chUrl });
                 return;
             }
             // Переподключение не помогло — пробуем другой адрес того же канала (индекс BSIptv из наших списков)
@@ -518,6 +533,12 @@ var BSGuard = (function () {
         if (!s || !work || !work.url) return;
         var pos = s.lastTime;
         s.restarted = true; s.restartedAt = Date.now();
+        // канал переключили в плеере — playdata всё ещё первый канал сеанса (аудит B2); у канала нет «места»
+        if (s.iptv) {
+            noty(reason + ' — переподключаюсь…', 5000);
+            switchTo({ name: work.quality_switched || 'auto', url: s.cur || (s.chan ? s.chan.url : work.url) });
+            return;
+        }
         noty(reason + ' — перезапускаю с ' + fmtPos(pos) + '…', 5000);
         switchTo({ name: work.quality_switched || 'auto', url: work.url });
         s.resumeAt = pos;
@@ -525,6 +546,8 @@ var BSGuard = (function () {
 
     function switchTo(q) {
         s.errorAt = 0;
+        s.okSince = 0;
+        s.cur = q.url;                        // что играет сейчас (канал: запасной адрес, если перешли на него)
         s.lastProgressAt = Date.now();
         s.lastTime = -1;
         s.played = false;
@@ -535,6 +558,7 @@ var BSGuard = (function () {
     /* Другой источник, не выходя из плеера: пока ищем (до ~15 с), сторож ждёт; нашли — подменяем поток (с того же
      * места, если видео уже шло) и пишем, на какой источник; не нашли — закрываем плеер с подсказкой. */
     var SEARCH_WAIT = 20000;
+    var IPTV_OK = 60000;     // канал ровно идёт столько — прошлые шаги починки забываем
     function sourceInPlayer() {
         if (!window.BSFix || typeof BSFix.findInPlayer !== 'function') return false;
         var sess = s, cur = null, from = '', was = '';

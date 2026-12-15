@@ -1065,7 +1065,7 @@ function guardEnv(opt) {
         play() { if (this.throwPlay) { const e = new Error('PLAYER_ERROR_INVALID_STATE'); e.name = 'InvalidStateError'; throw e; } } };
     const ls = {}, store = { player: 'tizen', player_hls_method: 'application' }, plays = [];
     const w = { localStorage: opt.tizen ? { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } } : { getItem: () => null, setItem() {} },
-        addEventListener() {}, webapis: { avplay: av } };
+        addEventListener: (ev, fn) => { (H['win:' + ev] = H['win:' + ev] || []).push(fn); }, webapis: { avplay: av } };
     const Lampa = { Noty: { show: t => notes.push(t) }, Player: { listener: { follow: follow('player') }, opened: () => true, playdata: () => (opt.playdata || { url: 'http://cdn/1080.m3u8', quality: { '1080p': 'http://cdn/1080.m3u8', '720p': 'http://cdn/720.m3u8' } }), close() { events.push('close'); } },
         PlayerVideo: { listener: { follow: follow('video') }, video: () => ({}), to: t2 => events.push('to ' + t2) }, PlayerPanel: { listener: { follow: follow('panel'), send: (ev, d) => { if (opt.tizen) events.push(ev + ' ' + d.url); else throw new Error('нет'); } } }, PlayerIPTV: { listener: { follow: follow('iptv') } }, SettingsApi: null };
     if (opt.tizen) {
@@ -1266,6 +1266,79 @@ function guardEnv(opt) {
     t('канал переключён в плеере: переподключение — к новому каналу, не к первому', ev[0] === 'quality http://ch/b1.m3u8' && ev.join().indexOf('a1') < 0);
     g.fire('video:error', { fatal: true }); g.clock.run(7000);
     t('канал переключён в плеере: запасной адрес — нового канала', ev.indexOf('quality http://ch/b2.m3u8') >= 0 && seen[0] === 'Второй|http://ch/b1.m3u8' && ev.join().indexOf('a2') < 0);
+}
+{
+    // аудит 2026-12-14 B1: канал после переподключения шёл долго — второй сбой снова начинается с переподключения
+    const pd = { title: 'Long', url: 'http://ch/l1.m3u8', tv: true, iptv: true };
+    const ev = [], nt = [];
+    const g = guardEnv({ tizen: true });
+    g.w.BSIptv = { warm() {}, alt: () => null };
+    g.ctx.Lampa.Noty = { show: t => nt.push(t) };
+    g.ctx.Lampa.PlayerPanel.listener.send = (e, d) => { ev.push(e + ' ' + d.url); if (e === 'quality') g.fire('panel:quality', d); };
+    g.ctx.Lampa.Player.playdata = () => pd;
+    g.fire('player:start', { title: 'Long', url: 'http://ch/l1.m3u8', tv: true, iptv: true }); g.clock.run(500);
+    let tm = 0; const play = sec => { for (let i = 0; i < sec; i++) { tm += 1; g.fire('video:timeupdate', { current: tm }); g.clock.run(1000); } };
+    play(10);
+    g.fire('video:error', { fatal: true }); g.clock.run(7000);
+    const first = ev.filter(e => e === 'quality http://ch/l1.m3u8').length;
+    tm = 0; play(300);
+    g.fire('video:error', { fatal: true }); g.clock.run(7000);
+    t('канал: после 5 минут ровной работы второй сбой — снова переподключение, плеер не закрыт (аудит B1)',
+        first === 1 && ev.filter(e => e === 'quality http://ch/l1.m3u8').length === 2 && g.events.indexOf('close') < 0 && !nt.some(n => /Канал не работает/.test(n)));
+}
+{
+    // ревью аудита B1: основной адрес мёртв, канал минуту идёт на запасном — следующий сбой переподключает к запасному
+    const pd = { title: 'Alt', url: 'http://ch/m1.m3u8', tv: true, iptv: true };
+    const ev = [], nt = [];
+    const g = guardEnv({ tizen: true });
+    g.w.BSIptv = { warm() {}, alt: (n, u, tried) => tried.indexOf('http://ch/m2.m3u8') < 0 ? 'http://ch/m2.m3u8' : null };
+    g.ctx.Lampa.Noty = { show: t => nt.push(t) };
+    g.ctx.Lampa.PlayerPanel.listener.send = (e, d) => { ev.push(e + ' ' + d.url); if (e === 'quality') g.fire('panel:quality', d); };
+    g.ctx.Lampa.Player.playdata = () => pd;
+    g.fire('player:start', { title: 'Alt', url: 'http://ch/m1.m3u8', tv: true, iptv: true }); g.clock.run(500);
+    g.fire('video:error', { fatal: true }); g.clock.run(7000);
+    g.fire('video:error', { fatal: true }); g.clock.run(7000);
+    const onAlt = ev[ev.length - 1] === 'quality http://ch/m2.m3u8';
+    let tm = 0; for (let i = 0; i < 90; i++) { tm += 1; g.fire('video:timeupdate', { current: tm }); g.clock.run(1000); }
+    const n0 = ev.length;
+    g.fire('video:error', { fatal: true }); g.clock.run(7000);
+    t('канал: шёл на запасном адресе минуту — новый сбой переподключает к запасному, не к мёртвому основному',
+        onAlt && ev[n0] === 'quality http://ch/m2.m3u8' && g.events.indexOf('close') < 0);
+}
+{
+    // аудит 2026-12-14 B2: канал переключили в плеере, сеть моргнула — возвращаем текущий канал, не первый
+    const pd = { title: 'Первый', url: 'http://ch/n1.m3u8', tv: true, iptv: true };
+    const ev = [];
+    const g = guardEnv({ tizen: true });
+    g.w.BSIptv = { warm() {}, alt: () => null };
+    g.ctx.Lampa.PlayerPanel.listener.send = (e, d) => { ev.push(e + ' ' + d.url); if (e === 'quality') g.fire('panel:quality', d); };
+    g.ctx.Lampa.Player.playdata = () => pd;
+    g.fire('player:start', { title: 'Первый', url: 'http://ch/n1.m3u8', tv: true, iptv: true });
+    g.fire('iptv:play', { channel: { name: 'Первый', url: 'http://ch/n1.m3u8' } }); g.clock.run(500);
+    g.fire('iptv:play', { channel: { name: 'Второй', url: 'http://ch/n2.m3u8' } }); g.clock.run(500);
+    for (let i = 1; i <= 20; i++) { g.fire('video:timeupdate', { current: i }); g.clock.run(1000); }
+    g.fire('win:offline'); g.clock.run(10000);
+    g.fire('win:online'); g.clock.run(3500);
+    t('канал: после возврата сети — тот же (переключённый) канал, не первый (аудит B2)',
+        ev.indexOf('quality http://ch/n2.m3u8') >= 0 && ev.join().indexOf('n1') < 0);
+}
+{
+    // аудит 2026-12-14 B3: «Канал не работает», человек за 4 с переключил канал — плеер не закрываем
+    const pd = { title: 'Dead', url: 'http://ch/d1.m3u8', tv: true, iptv: true };
+    const nt = [];
+    const g = guardEnv({ tizen: true });
+    g.w.BSIptv = { warm() {}, alt: () => null };
+    g.ctx.Lampa.Noty = { show: t => nt.push(t) };
+    g.ctx.Lampa.PlayerPanel.listener.send = (e, d) => { if (e === 'quality') g.fire('panel:quality', d); };
+    g.ctx.Lampa.Player.playdata = () => pd;
+    g.fire('player:start', { title: 'Dead', url: 'http://ch/d1.m3u8', tv: true, iptv: true });
+    g.fire('iptv:play', { channel: { name: 'Dead', url: 'http://ch/d1.m3u8' } }); g.clock.run(500);
+    g.fire('video:error', { fatal: true }); g.clock.run(7000);
+    g.fire('video:error', { fatal: true });
+    let n = 0; while (!nt.some(x => /Канал не работает/.test(x)) && n++ < 40) g.clock.run(500);
+    g.clock.run(1500);
+    g.fire('iptv:play', { channel: { name: 'Alive', url: 'http://ch/z1.m3u8' } }); g.clock.run(5000);
+    t('канал: назначенное закрытие отменяется переключением канала (аудит B3)', nt.some(x => /Канал не работает/.test(x)) && g.events.indexOf('close') < 0);
 }
 {
     // Запасных адресов нет — как раньше: одно переподключение и закрытие
@@ -2679,6 +2752,11 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('смотреть: Z01 ещё не добавил кнопку — ждём (не Skaz)', r.S.pick([skaz], false) === null);
     t('смотреть: Z01 так и не загрузился — последняя попытка берёт Skaz', r.S.pick([other, skaz], true) === skaz);
     const om = btn('view--online view--online_mod', 'online_mod 18.10.2026', 'Онлайн');
+    {   // аудит 2026-12-14 A1 (правило 22): без входа в Skaz Z01 не загрузился за 2 с — «Смотреть» = следующий бесплатный, не Skaz
+        const n = mk({ account_email: '', bs_src_main: 'z01', bs_src_z01: 'true', bs_src_online_mod: 'true' });
+        t('смотреть: без Skaz Z01 не загрузился — последняя попытка берёт Online Mod, не Skaz (аудит A1)', n.S.pick([skaz, om], true) === om);
+        t('смотреть: без Skaz и без кнопки Skaz — кнопка «Смотреть» всё равно есть (Online Mod) (аудит A1)', n.S.pick([om], true) === om);
+    }
     t('смотреть: главный Skaz, а его кнопки нет (страница по https) — последняя попытка берёт другой источник', mk({}).S.pick([om], true) === om && mk({}).S.pick([om], false) === null);
     r = mk({ bs_src_online_mod: 'true', bs_src_vod_llpp: 'true', bs_src_showy: 'true' });
     r.S._loadAll();
@@ -7058,9 +7136,9 @@ async function serviceTests() {
         // строкой под меню, тень меню — только за его строкой; пустое «Моё» — надпись по центру под меню на чистом фоне
         t('меню сверху: без чёрного поля у «Турецких» (их фон NIGHT); вкладки сервиса и главной «Всё» — под меню с зазором (5.4em: владелец 2026-12-04 «нет вкладки Netflix», 2026-12-10 «склеились»), тень меню — 4.9em, логотип 5em (крупнее, владелец 2026-12-04)',
             !/bs-tn-turk/.test(css) && /\.bs-sh--svc \.bs-tabs,[^{]*\.bs-sh--home \.bs-tabs\{top:5\.4em\}/.test(css) && !/\.bs-sh--home \.bs-tabs\{display:none\}/.test(css) && /bs-tn-short \.bs-tn\{height:4\.9em\}/.test(css) && /bs-tn-on \.bs-tk--grid \.bs-tk__ghead\{top:5\.5em\}/.test(css) && /\.bs-sh--svc \.bs-sh__logo,[^{]*\.bs-sh--home \.bs-sh__logo\{height:5em\}/.test(css));
-        t('меню сверху: пустое «Моё» — без афиши, надпись на весь экран с полями под меню, фон NIGHT, пояснение 1.25em (≥ 28 px при 1920)',
+        t('меню сверху: пустое «Моё» — без афиши, надпись на весь экран с полями под меню, фон NIGHT, пояснение 1.39em (≥ 28 px при 1920)',
             /\.bs-sh--empty>\.bs-sh__ground,\.bs-sh--empty>\.bs-sh__panel\{display:none\}/.test(css) && /\.bs-sh--empty \.empty\{position:absolute;left:0;top:0;right:0;bottom:0;[^}]*padding:7em 5% 5%;background:#0B1326/.test(css) &&
-            /\.bs-sh--empty \.empty \.empty__descr\{font-size:1\.25em!important/.test(css));
+            /\.bs-sh--empty \.empty \.empty__descr\{font-size:1\.39em!important/.test(css));
         // запасной вид — полоса: bs_stream_topnav = 'false'; выключили «Стрим» — строки нет, источник «Моё» убран
         const xf = mkStream({ net, store: { bs_home_style: 'stream', bs_stream_topnav: 'false' } }); xf.tick(); xf.Y.start(); xf.M.start();
         t('меню сверху: выключатель bs_stream_topnav = false — прежняя полоса (menu--always, без строки меню)', !bar(xf) && has(xf.body, 'menu--always') && has(xf.body, 'bs-stream-rail') && !has(xf.body, 'bs-stream-top'));
@@ -7968,6 +8046,26 @@ async function serviceTests() {
                                 back1 && !KS.backEl.parentNode);
                             z.ctx.Lampa.Player = P0; KS.hooked = false; KS.prev = null;
                         }
+                        {   // аудит 2026-12-14 B6: плеер не включился (Player.play бросил) — песня не «началась», очередь цела
+                            const KS = V.kar.st(), P0 = z.ctx.Lampa.Player, N0 = z.ctx.Lampa.Noty, nn = [];
+                            const D = V.kar.prep({ s: [['aaaaaaaaaaa', 'Раз', 'А', 100], ['bbbbbbbbbbb', 'Два', 'Б', 100]], c: {} });
+                            z.ctx.Lampa.Player = { play() { throw new Error('нет плеера'); }, playlist() {}, listener: { follow() {} } };
+                            z.ctx.Lampa.Noty = { show: x => nn.push(x) };
+                            KS.hooked = false; KS.playing = null; KS.now = '';
+                            z.store.bs_kar_q = JSON.stringify(['aaaaaaaaaaa', 'bbbbbbbbbbb']); z.store.bs_kar_recent = '[]';
+                            V.kar.play(D, ['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+                            t('караоке: плеер выдал ошибку — очередь цела, «Пели недавно» пусто, караоке не играет (аудит B6)',
+                                JSON.parse(z.store.bs_kar_q).join() === 'aaaaaaaaaaa,bbbbbbbbbbb' && z.store.bs_kar_recent === '[]' && KS.playing === null && KS.now === '' &&
+                                nn.some(x => /Не удалось включить/.test(x)) && !(KS.backEl && KS.backEl.parentNode));
+                            z.store.bs_kar_q = JSON.stringify(['aaaaaaaaaaa', 'bbbbbbbbbbb']); z.store.bs_kar_recent = '[]'; KS.hooked = false;
+                            z.ctx.Lampa.Player = { play() {}, playlist() { throw new Error('нет плейлиста'); }, listener: { follow() {} } };
+                            V.kar.play(D, ['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+                            t('караоке: упал только плейлист — первая песня играет и считается начатой',
+                                KS.now === 'aaaaaaaaaaa' && JSON.parse(z.store.bs_kar_q).join() === 'bbbbbbbbbbb' && JSON.parse(z.store.bs_kar_recent).join() === 'aaaaaaaaaaa');
+                            KS.playing = null; KS.now = ''; z.store.bs_kar_q = '[]'; z.store.bs_kar_recent = '[]';
+                            try { if (KS.backEl && KS.backEl.parentNode) KS.backEl.parentNode.removeChild(KS.backEl); } catch (e) {}
+                            z.ctx.Lampa.Player = P0; z.ctx.Lampa.Noty = N0; KS.hooked = false; KS.prev = null;
+                        }
                         {   // владелец 2026-12-13: «запуск песен очень долгий» — прогрев плеера: тот же мост Lampa, невидимо, без звука и автозапуска
                             const KS = V.kar.st(), P0 = z.ctx.Lampa.Player, M0 = z.ctx.Lampa.Manifest;
                             const D = V.kar.prep({ s: [['aaaaaaaaaaa', 'Раз', 'А', 100]], c: {} });
@@ -8156,7 +8254,7 @@ async function serviceTests() {
                 t('сервисы: плашка сервиса в афише — цвет плитки сервиса, белый текст читается (контраст ≥ 4.5 у всех ' + all.length + ')',
                     all.length >= 15 && pills.every(x => /^#[0-9A-F]{6}$/i.test(x[1]) && cr('#F3F5FA', x[1]) >= 4.5) && z.M._svcPill(V.list[0]).toUpperCase() === V.list[0].tile.toUpperCase());
                 t('сервисы: плашка — в строке сведений (отдельной цветной строки над логотипом нет), не мельче 28 px, строка сведений — одна (хвост в «…»); со значком «ТОП 10» описание — 2 строки (текст не наезжает на «Сериалы · Фильмы»)',
-                    /\n\.bs-sh__svc\{display:inline-block;[^}]*color:#F3F5FA;[^}]*text-shadow:none/.test(cssS) && !/\.bs-sh__tag\{/.test(cssS) && /\n\.bs-sh__meta\{[^}]*font-size:1\.25em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/.test(cssS) &&
+                    /\n\.bs-sh__svc\{display:inline-block;[^}]*color:#F3F5FA;[^}]*text-shadow:none/.test(cssS) && !/\.bs-sh__tag\{/.test(cssS) && /\n\.bs-sh__meta\{[^}]*font-size:1\.39em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/.test(cssS) &&
                     /\n\.bs-sh--svc \.bs-sh__badge:not\(\.hide\)~\.bs-sh__descr\{-webkit-line-clamp:2\}/.test(cssS));
                 const html = z.document.createElement('div'), sc = z.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
                 const cp = { html, object: { source: 'bs_stream_svc', bs_svc: 'amazon', bs_svc_kind: 'tv' }, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
@@ -8667,9 +8765,9 @@ async function serviceTests() {
     t('N1 выключили «Стрим» — слушатель картинок снят', !!s.calls && s.M._state.imgFollow === null);
 
     // N2, N3 подписи Lampa/Skaz на карточках: «Через 4 дн.» не на рейтинге и названии, «4K» не за краем и не на названии
-    t('N2 «Через N дн.» / «Завтра»: у постера — над рейтингом, у кадра 16:9 — вверху справа (не на названии)',
-        /\.bs-sh \.card__badge--next-episode\{[^}]*bottom:3\.4em[^}]*left:\.4em[^}]*transform:none/.test(cssN) &&
-        /\.bs-sh \.card--wide \.card__badge--next-episode\{[^}]*top:\.45em[^}]*right:\.45em[^}]*bottom:auto/.test(cssN));
+    t('N2 «Через N дн.» / «Завтра»: у постера — над рейтингом, у кадра 16:9 — вверху справа (не на названии), шрифт 1.39em (≥ 28 px при 1920 и «маленьком»)',
+        /\.bs-sh \.card__badge--next-episode\{font-size:1\.39em;[^}]*bottom:1\.76em[^}]*left:\.21em[^}]*transform:none/.test(cssN) &&
+        /\.bs-sh \.card--wide \.card__badge--next-episode\{[^}]*top:1\.73em[^}]*right:\.23em[^}]*bottom:auto/.test(cssN));
     t('N3 «4K» и «TV» — внутри карточки вверху слева, у сериала «4K» правее «TV»',
         /\.bs-sh \.card \.card__quality\{[^}]*left:\.4em[^}]*top:\.45em[^}]*bottom:auto/.test(cssN) && /\.bs-sh \.card__type[^{}]*\{[^}]*left:\.4em[^}]*top:\.45em/.test(cssN) &&
         /\.bs-sh \.card\.card--tv \.card__quality\{[^}]*left:2\.6em/.test(cssN));   // плашки 28 px (тестер 2.4.22): «TV» шире — «4K» от 2.6 своих em
@@ -12870,13 +12968,26 @@ async function serviceTests() {
         // 3 (2.4.33): Офис тв 2026-12-10 — ложный отказ Skaz сделал главным Lampac навсегда; перенос 2 уже прошёл
         m = mkS({ bs_src_mig: '2', account_email: 'u@x', bs_src_main: 'lampac_akter', bs_src_main_by: 'auto', bs_src_denied_skaz: String(Date.now()) });
         t('перенос 3: у пользователя Skaz главный, выбранный автоматом после отказа Skaz, снят — снова Skaz',
-            m.S._migrate() === true && !('bs_src_main' in m.st) && !('bs_src_main_by' in m.st) && !('bs_src_denied_skaz' in m.st) && m.S.mainId() === 'skaz' && m.st.bs_src_mig === '3');
+            m.S._migrate() === true && !('bs_src_main' in m.st) && !('bs_src_main_by' in m.st) && !('bs_src_denied_skaz' in m.st) && m.S.mainId() === 'skaz' && m.st.bs_src_mig === '4');
         m = mkS({ bs_src_mig: '2', account_email: 'u@x', bs_src_main: 'lampac_akter', bs_src_main_by: 'user', bs_src_denied_skaz: String(Date.now()) });
         m.S._migrate();
         t('перенос 3: главный выбрал человек — не трогаем', m.st.bs_src_main === 'lampac_akter' && 'bs_src_denied_skaz' in m.st);
         m = mkS({ bs_src_mig: '2', bs_src_main: 'z01', bs_src_main_by: 'auto', bs_src_denied_skaz: String(Date.now()) });
         m.S._migrate();
-        t('перенос 3: без входа (не пользователь Skaz) — не трогаем', m.st.bs_src_main === 'z01' && 'bs_src_denied_skaz' in m.st);
+        t('перенос 3: без входа (не пользователь Skaz) — отметку Skaz не трогаем, главный Z01', m.S.mainId() === 'z01' && 'bs_src_denied_skaz' in m.st);
+        // аудит 2026-12-14 A2 (правило 22): автосмена главного после одного отказа не навсегда
+        m = mkS({ bs_src_mig: '3', account_email: '', bs_src_main: 'online_mod', bs_src_main_by: 'auto' });
+        t('перенос 4: главный, выбранный автоматом, снят — снова Z01 (аудит A2)', m.S._migrate() === true && !('bs_src_main' in m.st) && m.S.mainId() === 'z01' && m.st.bs_src_mig === '4');
+        m = mkS({ bs_src_mig: '3', account_email: 'u@x', bs_src_main: 'online_mod', bs_src_main_by: 'auto' });
+        m.S._migrate();
+        t('перенос 4: вошёл в Skaz после автосмены — главный Skaz (аудит A2)', m.S.mainId() === 'skaz');
+        m = mkS({ bs_src_mig: '3', account_email: '', bs_src_main: 'online_mod', bs_src_main_by: 'user' });
+        m.S._migrate();
+        t('перенос 4: выбранное человеком не трогаем', m.st.bs_src_main === 'online_mod' && m.S.mainId() === 'online_mod');
+        m = mkS({ bs_src_mig: '4', account_email: '', bs_src_main: 'online_mod', bs_src_main_by: 'auto' });
+        t('главный: запись автомата не делает источник главным навсегда (аудит A2)', m.S.mainId() === 'z01');
+        m = mkS({ bs_src_mig: '4', account_email: '', bs_src_denied_z01: String(Date.now()) });
+        t('главный: Z01 с отметкой отказа — пока следующий, через 8 дней снова Z01', m.S.mainId() !== 'z01' && (m.st.bs_src_denied_z01 = String(Date.now() - 8 * 864e5), m.S.mainId() === 'z01'));
     }
     // 2. VK Видео и Rutube: ролик — тот ли фильм
     m = mkS();

@@ -481,19 +481,19 @@ var BSTv = (function () {
             '.bstv-load.hide{display:none}' +
             'body.bstv-input .settings-input{z-index:90!important}' +
             // витрина: как магазин приложений — плитки сеткой, выбранная светлая (как кнопки Lampa)
-            '.bstv-shop{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:#141518;color:#fff;overflow-y:auto;padding:2.2em 3em 3em}' +
+            '.bstv-shop{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:#141518;color:#fff;overflow-y:auto;padding:2.7em 4.8em 3em}' +   // поле 5 % (правило 25): 4.8em ≈ 98 px при 1920, 66 при 1280; сверху 2.7em ≈ 55 / 37 px
             '.bstv-shop__head{font-size:2.2em;font-weight:700;margin-bottom:.6em}' +
-            '.bstv-shop__title{font-size:1.15em;opacity:.6;margin:1.4em 0 .8em}' +
+            '.bstv-shop__title{font-size:1.39em;color:rgba(255,255,255,.75);margin:1.2em 0 .7em}' +   // ≥ 28 px при 1920 / 19 при 1280 и «маленьком» размере; контраст ~10 : 1
             // Tizen 2.4-4.0 (Chromium 38-56) не знает grid — там плитки рядами на flex, иначе встали бы в один столбец
             '.bstv-shop__grid{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap}' +
             '.bstv-shop__grid>.bstv-tile{width:15em;-webkit-box-flex:1;-webkit-flex:1 1 15em;flex:1 1 15em;margin:0 1em 1em 0}' +
             '@supports (display:grid){.bstv-shop__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(15em,1fr));grid-gap:1em}' +
                 '.bstv-shop__grid>.bstv-tile{width:auto;margin:0}}' +
             '.bstv-tile{background:rgba(255,255,255,.07);border-radius:1em;padding:1.2em 1.3em;min-height:5.2em;cursor:pointer;display:flex;flex-direction:column;justify-content:center}' +
-            '.bstv-tile__t{font-size:1.3em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-            '.bstv-tile__s{opacity:.7;margin-top:.35em;font-size:1.28em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+            '.bstv-tile__t{font-size:1.39em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+            '.bstv-tile__s{opacity:.7;margin-top:.35em;font-size:1.39em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
             '.bstv-tile--go{background:rgba(76,217,100,.18)}.bstv-tile--add{border:2px dashed rgba(255,255,255,.25);background:transparent}' +
-            '.bstv-tile.focus,.bstv-tile:hover{background:#fff;color:#000}.bstv-tile.focus .bstv-tile__s,.bstv-tile:hover .bstv-tile__s{opacity:.7}' +
+            '.bstv-tile.focus,.bstv-tile:hover{background:#fff;color:#000;box-shadow:0 0 0 4px #74829D}.bstv-tile.focus .bstv-tile__s,.bstv-tile:hover .bstv-tile__s{opacity:.7}' +
             '.bstv-tap{position:absolute;left:0;top:0;right:0;bottom:0}' +
             '.bstv-touch,.bstv-x{display:none}' +
             '.bstv--touch .bstv-touch{display:flex;flex-wrap:wrap;margin-top:1em}' +

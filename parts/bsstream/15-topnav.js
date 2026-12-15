@@ -573,6 +573,6 @@
             '.bs-sh--empty .empty{position:absolute;left:0;top:0;right:0;bottom:0;height:auto!important;z-index:2;width:auto;max-width:none;margin:0;box-sizing:border-box;padding:7em 5% 5%;background:' + NIGHT + ';' +
                 '-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;-webkit-box-align:center;-webkit-align-items:center;align-items:center;text-align:center}',
             '.bs-sh--empty .empty .empty__img{width:10.5em;-webkit-flex-shrink:0;flex-shrink:0}',
-            '.bs-sh--empty .empty .empty__descr{font-size:1.25em!important;max-width:30em;color:rgba(169,179,203,.95)}'
+            '.bs-sh--empty .empty .empty__descr{font-size:1.39em!important;max-width:27em;color:rgba(169,179,203,.95)}'
         ].join('');
     }

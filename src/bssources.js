@@ -243,22 +243,33 @@ var BSSources = (function () {
      * (bs_src_main_by = user) — тоже. Отметку отказа Skaz (он по подписке, отказ может быть настоящим) снимаем, только
      * когда сбрасываем главный источник: иначе Skaz сразу уступил бы место тому же источнику; настоящий отказ вернётся
      * при первой же попытке. */
-    var MIG_KEY = 'bs_src_mig', MIG_VER = '3';
+    var MIG_KEY = 'bs_src_mig', MIG_VER = '4';
     function lsDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
     function migrate() {
         var was = lsGet(MIG_KEY);
         if (was === MIG_VER) return false;
-        var changed = was === '2' ? false : migrate2();
+        var changed = was === '2' || was === '3' ? false : migrate2();
         /* 3 (2.4.33): ложный отказ Skaz до этой версии сам делал главным бесплатный источник навсегда (Офис тв, 2026-12-10:
          * подписка есть, а главный — Lampac). У пользователя Skaz снимаем и отметку, и такой автоматический выбор; настоящий
          * отказ вернётся через перепроверку сервера Skaz. Выбранное человеком (bs_src_main_by = user) не трогаем. */
-        if (lsGet('bs_src_main_by') === 'auto' && lsGet('bs_src_denied_skaz') && skazUser()) {
+        if (was !== '3' && lsGet('bs_src_main_by') === 'auto' && lsGet('bs_src_denied_skaz') && skazUser()) {
             var main3 = lsGet('bs_src_main') || '';
             lsDel('bs_src_denied_skaz'); lsDel('bs_src_main_by');
             try { Lampa.Storage.set('bs_src_main', ''); } catch (e) {}
             lsDel('bs_src_main');
             changed = true;
             log('главный источник «' + main3 + '» был выбран из-за отказа Skaz — снова Skaz', mainId());
+        }
+        /* 4 (аудит 2026-12-14 A2): один «жёсткий» отказ бесплатного главного источника навсегда делал главным следующий
+         * (bs_src_main_by = auto), и вход в Skaz потом не делал главным Skaz. Теперь отказ живёт 7 дней (mainId обходит
+         * источник с отметкой), а прежнюю запись автомата снимаем. Выбранное человеком (user) не трогаем. */
+        if (lsGet('bs_src_main_by') === 'auto') {
+            var main4 = lsGet('bs_src_main') || '';
+            lsDel('bs_src_main_by');
+            try { Lampa.Storage.set('bs_src_main', ''); } catch (e) {}
+            lsDel('bs_src_main');
+            changed = true;
+            log('главный источник «' + main4 + '» выбрал автомат — снова по умолчанию', mainId());
         }
         lsSet(MIG_KEY, MIG_VER);
         return changed;
@@ -286,7 +297,8 @@ var BSSources = (function () {
     /** Главный источник: выбранный человеком (bs_src_main), если он включён и доступен; не выбирал — Skaz у пользователя
      *  Skaz, иначе первый бесплатный. Нет доступа — Skaz (у пользователя Skaz), потом первый доступный бесплатный. */
     function mainId() {
-        var sk = skazUser(), id = lsGet('bs_src_main') || (sk ? 'skaz' : firstFree() || 'skaz'), s = byId(id);
+        // выбор автомата прежних версий (bs_src_main_by = auto) главным не считаем — правило 22, аудит 2026-12-14 A2
+        var sk = skazUser(), id = (lsGet('bs_src_main_by') !== 'auto' && lsGet('bs_src_main')) || (sk ? 'skaz' : firstFree() || 'skaz'), s = byId(id);
         if (id !== 'skaz' && !(s && enabled(s) && !s.own)) id = sk ? 'skaz' : firstFree() || 'skaz';
         if (!denied(id)) return id;
         if (id !== 'skaz' && sk && !denied('skaz')) return 'skaz';   // подписка Skaz есть — он раньше бесплатных
@@ -304,7 +316,7 @@ var BSSources = (function () {
     function skazSure(btn) { return /skaz/i.test(sub(btn)); }
     /**
      * Кнопка для «Смотреть» среди кнопок карточки (массив jQuery). Сначала точная кнопка Skaz, потом похожая.
-     * fallback — плагин главного источника так и не добавил кнопку (не загрузился): тогда Skaz.
+     * fallback — плагин главного источника так и не добавил кнопку (не загрузился): тогда следующий по порядку поиска.
      */
     function pick(btns, fallback) {
         var main = mainId(), i, loose = null;
@@ -319,6 +331,9 @@ var BSSources = (function () {
             for (i = 0; i < btns.length; i++) { var w = owner(btns[i]); if (w && w !== 'skaz') return btns[i]; }
             return null;
         }
+        // главный не загрузился — следующий по порядку поиска (без входа в Skaz он последний: правило 22, аудит A1)
+        var c = candidates(btns);
+        if (c.length) return c[0].btn;
         for (i = 0; i < btns.length; i++) if (skazSure(btns[i])) return btns[i];
         for (i = 0; i < btns.length; i++) if (owner(btns[i]) === 'skaz') return btns[i];
         return null;
@@ -1889,7 +1904,7 @@ var BSSources = (function () {
         var isSkaz = sameSource(who, 'skaz');
         // Skaz главным навсегда не меняем: ложный отказ (Офис тв, 2026-12-10) отключал его на неделю при живой подписке;
         // при подтверждённом отказе mainId() сама берёт бесплатный источник, пока живёт отметка
-        var skazOff = why === 'denied' && sameSource(who, mainWas) && !isSkaz;   // главный без доступа — дальше главным бесплатный
+        var skazOff = why === 'denied' && sameSource(who, mainWas) && !isSkaz;   // главный без доступа — на 7 дней идёт следующий (отметка), выбор не меняем
         if (why === 'denied' && !isSkaz) markDenied(who);          // кнопка без экрана (search.current)
         noty(skazOff ? 'В «' + cur + '» нет доступа. Включаю бесплатный источник' :
             why === 'denied' && isSkaz ? 'Skaz не дал видео — ищу в других источниках' :
@@ -1930,13 +1945,10 @@ var BSSources = (function () {
                 veilStep(list[0].key);
                 s.tried.push(list[0].key);
                 s.current = list[0].key;
-                if (skazOff && byId(list[0].key)) {
-                    lsSet('bs_src_main', list[0].key);
-                    lsSet('bs_src_main_by', 'auto');
-                    try { Lampa.Storage.set('bs_src_main', list[0].key); } catch (e) {}
-                    var said = 'Главный источник теперь «' + labelOf(list[0].key) + '». Вернуть «' + cur + '»: Sunic Apps → Онлайн-источники';
-                    if (veil) { veil.after = said; veilSay('Ищу в «' + labelOf(list[0].key) + '»'); } else noty(said);
-                } else noty('Ищу в «' + labelOf(list[0].key) + '»');
+                // главный ответил «нет доступа»: его отметка живёт 7 дней (mainId его обходит), сам выбор не меняем —
+                // иначе один отказ навсегда менял главный источник (аудит 2026-12-14 A2, правило 22)
+                if (skazOff && byId(list[0].key) && veil) veilSay('Ищу в «' + labelOf(list[0].key) + '»');
+                else noty('Ищу в «' + labelOf(list[0].key) + '»');
                 veilTick();
                 list[0].btn.trigger('hover:enter');
             }, 300);

@@ -807,7 +807,8 @@ function bsEsc(s) {
 /** Окно «Вышло обновление»: что нового и кнопки «Обновить сейчас» / «Позже». Раньше кнопка сразу перезагружала Lampa,
  *  и человек не успевал понять, что обновляется, - а мог и смотреть что-то. */
 function bsUpdateDialog(gh, info, lampaV, onYes) {
-    var html = '<div style="line-height:1.5">';
+    // текст ≥ 28 px при 1920 и ≥ 19 при 1280 при «маленьком» размере (правило 25; у окна ядра без размера — 20,5 px)
+    var html = '<div class="bs-upd" style="line-height:1.5;font-size:1.39em">';
     if (gh) {
         html += '<p><b>Sunic Apps: ' + bsEsc(window.BS_REMOTE_VERSION || BS_PACKAGE_VERSION) + ' → ' + bsEsc(gh) + '</b>' +
             (info && info.notes && info.notes.title ? ' — ' + bsEsc(info.notes.title) : '') + '</p>';
@@ -822,9 +823,10 @@ function bsUpdateDialog(gh, info, lampaV, onYes) {
     var ctrl = 'settings_component';
     try { ctrl = Lampa.Controller.enabled().name; } catch (e) {}
     var close = function () { try { Lampa.Modal.close(); Lampa.Controller.toggle(ctrl); } catch (e) {} };
+    var body = $(html);
     Lampa.Modal.open({
         title: 'Вышло обновление',
-        html: $(html),
+        html: body,
         size: 'medium',
         buttons_position: 'outside',
         buttons: [
@@ -833,6 +835,17 @@ function bsUpdateDialog(gh, info, lampaV, onYes) {
         ],
         onBack: close
     });
+    // Кнопки снаружи (buttons_position 'outside'): ядро ставит фокус в текст окна, а там нечего выбрать — ни одна кнопка
+    // не подсвечена, пока не нажмёшь «вниз» (аудит B 2026-12-14). Сразу ставим фокус на «Обновить сейчас» так же, как ядро
+    // по «вниз» (collectionSet подвала + collectionFocus); «вверх» и «Назад» работают как раньше. Кнопки — тем же размером, что текст.
+    try {
+        var foot = body.closest('.modal').find('.modal__footer');
+        foot.find('.modal__button').css('font-size', '1.39em');
+        if (foot.find('.selector').length) {
+            Lampa.Controller.collectionSet(foot);
+            Lampa.Controller.collectionFocus(foot.find('.selector')[0], foot);
+        }
+    } catch (e) {}
 }
 
 /** Последняя вышедшая версия Sunic Apps (version.json на GitHub, затем jsDelivr) — чтобы честно сказать «у вас

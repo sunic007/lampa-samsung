@@ -159,10 +159,16 @@
         karHook();
         K.playing = list;
         karGuestResume();
+        var on = false;
         try {
             Lampa.Player.play(list[0]);
+            on = true;
             if (list.length > 1 && fn(Lampa.Player, 'playlist')) Lampa.Player.playlist(list);
-        } catch (e) { log('караоке', e && e.message); try { Lampa.Noty.show('Не удалось включить'); } catch (x) {} }
+        } catch (e) {
+            log('караоке', e && e.message); try { Lampa.Noty.show('Не удалось включить'); } catch (x) {}
+            // плеер не включился — песня не «началась»: очередь и «Пели недавно» не трогаем, опрос гостей не держим (аудит B6)
+            if (!on) { K.warmed = false; karEnd(); return; }   // прогрев снова можно — песня так и не включилась
+        }
         karStarted(list[0].bs_kar);
     }
     function karIdOf(url) { var m = /[?&]v=([\w-]{11})/.exec(String(url || '')); return m ? m[1] : ''; }
@@ -1198,6 +1204,9 @@
             '.bs-kar-guest__t p{font-size:1.4em;margin:0 0 .6em;line-height:1.35}.bs-kar-guest__u{font-size:1.4em;color:#A9B3CB;word-break:break-all}' +
             '.modal.bs-kar-gm{' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;padding:5vh 1.5em;box-sizing:border-box}' +
             '.bs-kar-gm .modal__content{margin:0;width:100%;max-height:90vh;box-sizing:border-box}' +
+            // «Не открывается? Другой способ»: текст ≥28/19 px, фокус — кольцо без увеличения (увеличенную кнопку срезал край окна, аудит B-5)
+            'body .modal.bs-kar-gm .modal__footer .modal__button{font-size:1.39em}' +
+            'body .modal.bs-kar-gm .modal__footer .modal__button.focus{-webkit-transform:none;transform:none;' + RING + '}' +
             '.bs-kar__b--main{' + grow + ';background:' + RED + ';margin-right:.5em}' +
             '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__hint{margin-top:.7em;font-size:1.28em;color:' + DIM + ';' + ell + '}' +

@@ -1381,7 +1381,7 @@ var BSStream = (function () {
             '.bs-sh--empty .empty{position:absolute;left:0;top:0;right:0;bottom:0;height:auto!important;z-index:2;width:auto;max-width:none;margin:0;box-sizing:border-box;padding:7em 5% 5%;background:' + NIGHT + ';' +
                 '-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;-webkit-box-align:center;-webkit-align-items:center;align-items:center;text-align:center}',
             '.bs-sh--empty .empty .empty__img{width:10.5em;-webkit-flex-shrink:0;flex-shrink:0}',
-            '.bs-sh--empty .empty .empty__descr{font-size:1.25em!important;max-width:30em;color:rgba(169,179,203,.95)}'
+            '.bs-sh--empty .empty .empty__descr{font-size:1.39em!important;max-width:27em;color:rgba(169,179,203,.95)}'
         ].join('');
     }
     /* ---------- данные ---------- */
@@ -7167,10 +7167,16 @@ var BSStream = (function () {
         karHook();
         K.playing = list;
         karGuestResume();
+        var on = false;
         try {
             Lampa.Player.play(list[0]);
+            on = true;
             if (list.length > 1 && fn(Lampa.Player, 'playlist')) Lampa.Player.playlist(list);
-        } catch (e) { log('караоке', e && e.message); try { Lampa.Noty.show('Не удалось включить'); } catch (x) {} }
+        } catch (e) {
+            log('караоке', e && e.message); try { Lampa.Noty.show('Не удалось включить'); } catch (x) {}
+            // плеер не включился — песня не «началась»: очередь и «Пели недавно» не трогаем, опрос гостей не держим (аудит B6)
+            if (!on) { K.warmed = false; karEnd(); return; }   // прогрев снова можно — песня так и не включилась
+        }
         karStarted(list[0].bs_kar);
     }
     function karIdOf(url) { var m = /[?&]v=([\w-]{11})/.exec(String(url || '')); return m ? m[1] : ''; }
@@ -8206,6 +8212,9 @@ var BSStream = (function () {
             '.bs-kar-guest__t p{font-size:1.4em;margin:0 0 .6em;line-height:1.35}.bs-kar-guest__u{font-size:1.4em;color:#A9B3CB;word-break:break-all}' +
             '.modal.bs-kar-gm{' + flex + ';' + mid + ';-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;padding:5vh 1.5em;box-sizing:border-box}' +
             '.bs-kar-gm .modal__content{margin:0;width:100%;max-height:90vh;box-sizing:border-box}' +
+            // «Не открывается? Другой способ»: текст ≥28/19 px, фокус — кольцо без увеличения (увеличенную кнопку срезал край окна, аудит B-5)
+            'body .modal.bs-kar-gm .modal__footer .modal__button{font-size:1.39em}' +
+            'body .modal.bs-kar-gm .modal__footer .modal__button.focus{-webkit-transform:none;transform:none;' + RING + '}' +
             '.bs-kar__b--main{' + grow + ';background:' + RED + ';margin-right:.5em}' +
             '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__hint{margin-top:.7em;font-size:1.28em;color:' + DIM + ';' + ell + '}' +
@@ -8455,19 +8464,19 @@ var BSStream = (function () {
             // названия, и сам логотип стал мелким — 68 px из 1080 (тестер 2.4.22); так он 93 px, строка под ним — 29 px
             '.bs-sh--rows .bs-sh__logo.bs-sh__logo--img{' + tr('transform', 'scale(.8)') + '}',
             '.bs-sh--rows .bs-sh__logo--img .bs-sh__logoimg{max-height:100%}',
-            '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.25em}',
+            '.bs-sh__badge{' + row + ';margin-top:.9em;font-weight:700;font-size:1.39em}',
             '.bs-sh__top{display:inline-block;border:.08em solid ' + FOG + ';color:' + SCR + ';font-size:1em;font-weight:800;line-height:1;padding:.2em .3em;margin-right:.6em;text-align:center;border-radius:.2em}',
             '.bs-sh__topsp{display:none}',
             // design2: строка сведений без точек и капса — отступами; рейтинг — светлым и жирным, остальное — «туман»
             // одна строка: пункты без пробелов между собой не переносятся по одному, а с плашкой сервиса строка длиннее — хвост (жанр) уходит в «…»
             // строка шире колонки описания (тестер 2.4.22: обрезалась у 48 % экрана, справа ~900 px пусто): 33.6em строки = 42em Lampa —
             // кончается у ~55 % ширины экрана (1054 из 1920, 703 из 1280); многоточие — только в самом конце
-            '.bs-sh__meta{width:33.6em;margin-top:.7em;color:' + FOG + ';font-size:1.25em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.bs-sh__meta{width:30.2em;margin-top:.7em;color:' + FOG + ';font-size:1.39em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-sh__meta span{margin-right:1em}',
             '.bs-sh__match{color:' + SCR + ';font-weight:700}',
             '.bs-sh__soon{color:' + A + ';font-weight:700}',
-            '.bs-sh__label{margin-top:.5em;color:' + SCR + ';font-weight:700;font-size:1.25em}',
-            '.bs-sh__descr{margin-top:.6em;color:' + SCR + ';line-height:1.4;font-size:1.25em;' + clamp(2) + '}',
+            '.bs-sh__label{margin-top:.5em;color:' + SCR + ';font-weight:700;font-size:1.39em}',
+            '.bs-sh__descr{margin-top:.6em;color:' + SCR + ';line-height:1.4;font-size:1.39em;' + clamp(2) + '}',
             '.bs-sh--bill .bs-sh__descr{-webkit-line-clamp:3}',
             /* Афиша (вид с кнопками) — одной высоты, какой бы ни был текст (2.4.24, тестер: пустая полоса 75–125 px под вкладками):
              * блок текста прижат к низу, поэтому описание держит место всех своих строк (min-height = строк × 1.4em), а
@@ -8584,7 +8593,7 @@ var BSStream = (function () {
             '.bs-tabs__sub{margin-top:.35em}',
             // design2: вкладки — текст; выбранная подчёркнута, «＋ Мои сервисы» — в пунктирной рамке; фокус — белая плашка и
             // кольцо (focusRing ниже), без роста
-            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .15em 0 0;padding:.28em .85em;border-radius:' + PILL + ';font-size:1.26em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent;max-width:14em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',   // длинное имя раздела плагина — не на полэкрана (тестировщик 2.4.59)
+            '.bs-tab{display:inline-block;vertical-align:middle;margin:0 .15em 0 0;padding:.28em .85em;border-radius:' + PILL + ';font-size:1.39em;font-weight:600;line-height:1.25;color:' + FOG + ';background:transparent;max-width:12.7em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',   // длинное имя раздела плагина — не на полэкрана (тестировщик 2.4.59)
             // (владелец 2026-12-04: «чуть меньше, чем наверху» — 1.26em ≈ 28,7 px при 1920, меню — ≈ 29,4; меньше 28 нельзя — стандарт §B)
             '.bs-tab:last-child{margin-right:0}',
             '.bs-tab:first-child{' + tr('transform-origin', '0 50%') + '}',
@@ -8769,7 +8778,7 @@ var BSStream = (function () {
                 '.bs-sh .bs-st-num{font-size:24vw;left:auto;right:20.7vw;bottom:auto;top:14.9vw;z-index:2;white-space:nowrap;letter-spacing:-.07em;-webkit-text-stroke:3px #fff}' +
                 '.bs-sh .bs-st-num--10{font-size:21vw;top:17.6vw;letter-spacing:-.13em}' +
                 // «Через N дн.» (Skaz) — наверх справа: внизу его закрывала цифра и он лез на логотип
-                '.bs-sh .bs-st-card .card__badge--next-episode{top:.4em;right:.4em;left:auto;bottom:auto;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em)}' +
+                '.bs-sh .bs-st-card .card__badge--next-episode{top:.21em;right:.21em;left:auto;bottom:auto;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em)}' +
                 '.bs-sh .bs-st-card .card__vote{display:none}' +
             '}',
             /* полоса просмотра, дата выхода */
@@ -8788,8 +8797,10 @@ var BSStream = (function () {
             // top + bottom растягивали «4K» в огромный жёлтый блок)
             '.bs-sh .card .card__quality{left:.4em;top:.45em;bottom:auto}',
             '.bs-sh .card.card--tv .card__quality{left:2.6em}',
-            '.bs-sh .card__badge--next-episode{bottom:3.4em;left:.4em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .8em);max-width:calc(100% - .8em);box-sizing:border-box;white-space:nowrap;overflow:hidden}',
-            '.bs-sh .card--wide .card__badge--next-episode{top:.45em;right:.45em;left:auto;bottom:auto}',
+            // «Сегодня» / «Через 3 дн.»: у ядра ~.72em — 14,8 px при 1920 (аудит B 2026-12-14); 1.39em от карточки — ≥ 28 / 19 px при «маленьком»
+            '.bs-sh .card__badge--next-episode{font-size:1.39em;bottom:1.76em;left:.21em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em);box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            // у кадра 16:9 — справа под строкой «TV» / «4K» (низ строки ≈ 2.2em карточки): крупная плашка вверху наезжала на «4K»
+            '.bs-sh .card--wide .card__badge--next-episode{top:1.73em;right:.23em;left:auto;bottom:auto}',
             '.bs-ssoon{position:absolute;left:.5em;top:.5em;z-index:3;background:' + NA('.78') + ';color:' + SCR + ';padding:.25em .6em;border-radius:.25em;font-weight:700;font-size:.9em}',
 
             /* карточка фильма: первый экран — кадр, сведения, кнопки, внизу «Похожее»; «Подробно» Lampa и ряды — ниже */
@@ -8815,13 +8826,13 @@ var BSStream = (function () {
                 'background:-webkit-radial-gradient(center,ellipse closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%);' +
                 'background:radial-gradient(closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%)}',
             // design2: строка сведений — отступами, без точек; «Сериал», «4K», «16+» — обведённые плашки над названием
-            '.bs-sf__meta{margin-top:.8em;color:' + FOG + ';font-size:1.25em}',
+            '.bs-sf__meta{margin-top:.8em;color:' + FOG + ';font-size:1.39em}',
             '.bs-sf__meta span{margin-right:1em;display:inline-block;vertical-align:middle}',
             '.bs-sf__match{color:' + SCR + ';font-weight:700}',
             '.bs-sf__tags{margin-bottom:.6em}',
-            '.bs-sf__box{display:inline-block;vertical-align:middle;margin-right:.5em;border:.08em solid #5A6A96;padding:.1em .45em;border-radius:.2em;font-size:1.25em;font-weight:700;line-height:1.3;color:' + SCR + '}',
+            '.bs-sf__box{display:inline-block;vertical-align:middle;margin-right:.5em;border:.08em solid #5A6A96;padding:.1em .45em;border-radius:.2em;font-size:1.39em;font-weight:700;line-height:1.3;color:' + SCR + '}',
             // шрифты карточки по правилу 25: текст ≥ 28 px при 1920 (≥ 19 при 1280), мелкое ≥ 24 (тестировщик 2026-12-03)
-            '.bs-sf__descr{margin-top:.7em;color:' + SCR + ';font-size:1.26em;line-height:1.5;' + clamp(3) + '}',
+            '.bs-sf__descr{margin-top:.7em;color:' + SCR + ';font-size:1.39em;line-height:1.5;' + clamp(3) + '}',
             // со строкой названия под логотипом описание — две строки: «Похожее» внизу первого экрана не уезжает за край
             '.bs-sf__under~.bs-sf__info .bs-sf__descr{-webkit-line-clamp:2}',
             '.bs-sf__more{margin-top:.7em;color:#BCBCBC;line-height:1.6;font-size:1em}',
@@ -8872,8 +8883,8 @@ var BSStream = (function () {
             '.bs-sf__play{margin-top:.1em}',
             '.bs-sf__bar{width:22em;max-width:100%;height:.3em;border-radius:.15em;background:' + EVE + ';overflow:hidden;margin-bottom:.6em}',
             '.bs-sf__bar>div{height:100%;background:' + SUN + '}',
-            '.bs-sf__left{color:' + FOG + ';font-size:1.25em;margin-bottom:.6em}',
-            '.bs-sf__chip{display:inline-block;font-size:1.25em;line-height:1;padding:.7em 1.2em;border:0;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';text-shadow:none;margin-bottom:.6em}',
+            '.bs-sf__left{color:' + FOG + ';font-size:1.39em;margin-bottom:.6em}',
+            '.bs-sf__chip{display:inline-block;font-size:1.39em;line-height:1;padding:.7em 1.2em;border:0;border-radius:' + PILL + ';background:' + BTN + ';color:' + BTX + ';text-shadow:none;margin-bottom:.6em}',
             'body.bs-stream .bs-sf .full-start__button.button--play>span{display:none}',
             'body.bs-stream .bs-sf .full-start__button.button--play:after{content:"Источник и озвучка";margin-left:.55em}',
             'body.bs-stream .bs-sf .full-start__button.button--book>span,body.bs-stream .bs-sf .full-start__button.button--reaction>span,body.bs-stream .bs-sf .full-start__button.button--subscribe>span{display:none}',
@@ -8896,9 +8907,12 @@ var BSStream = (function () {
             // ~23 px при 1920), а туман 1.3em (≥ 28 px при 1920, ≥ 19 px при 1280); в фокусе — цвет текста плашки (белая у
             // «стекла» — тёмный текст). Фокус без «стекла» — вечер вместо серого #353535 ядра.
             'body.bs-stream .settings__content{background:' + DUSK + ';color:' + SCR + '}',
-            'body.bs-stream .settings-param__descr{opacity:1;color:' + FOG + ';font-size:1.3em;line-height:1.35;margin-top:.5em}',
+            'body.bs-stream .settings-param__descr{opacity:1;color:' + FOG + ';font-size:1.39em;line-height:1.35;margin-top:.5em}',
             'body.bs-stream .settings-param.focus .settings-param__descr,body.bs-stream .settings-folder.focus .settings-param__descr{color:inherit}',
             'body.bs-stream:not(.glass--style) .settings-param.focus,body.bs-stream:not(.glass--style) .settings-folder.focus{background-color:' + EVE + '}',
+            // кольцо фокуса (правило 25, аудит B 2026-12-14: одна заливка «вечер» на «сумерках» — 1.3 : 1): 4 px «экран» внутри
+            // края строки (у «стекла» фокус — белая плашка, ей кольцо не нужно) — и при 1280 не тоньше 4 px, контраст к «вечеру» и «сумеркам» > 10 : 1; без размеров и движения
+            'body.bs-stream:not(.glass--style) .settings-param.focus,body.bs-stream:not(.glass--style) .settings-folder.focus{box-shadow:inset 0 0 0 4px ' + SCR + '}',
             SB + '.selectbox__content{background:' + DUSK + ';border-radius:.9em 0 0 .9em;box-shadow:-.4em 0 2.4em rgba(0,0,0,.55)}',
             '@media screen and (max-width:480px){' + SB + '.selectbox__content{border-radius:1.4em 1.4em 0 0}}',
             SB + '.selectbox__layer{background:' + NA('.6') + ';-webkit-animation:bs-sb-fade .2s;animation:bs-sb-fade .2s}',
@@ -8958,7 +8972,7 @@ var BSStream = (function () {
             '.bs-sf__tile{display:inline-block;vertical-align:top;position:relative;width:14.4em;height:8.1em;margin-right:2.3em;border-radius:' + CARD_R + ';background:' + DUSK + ' center/cover no-repeat;white-space:normal}',
             '.bs-sf__tile:first-child{' + tr('transform-origin', '0 50%') + '}',
             '.bs-sf__tile:after{content:"";position:absolute;left:0;right:0;bottom:0;height:80%;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';' + grad('0deg', 'bottom', NA('.95') + ' 0%,' + NA('.85') + ' 45%,' + NA(0) + ' 100%') + '}',
-            '.bs-sf__tilename{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:700;font-size:1.25em;line-height:1.2;text-shadow:0 .06em .3em rgba(0,0,0,.8);' + clamp(2) + '}',
+            '.bs-sf__tilename{position:absolute;left:.6em;right:.6em;bottom:.5em;z-index:1;font-weight:700;font-size:1.39em;line-height:1.2;text-shadow:0 .06em .3em rgba(0,0,0,.8);' + clamp(2) + '}',
             // (рост и рамка плитки в фокусе — focusCard ниже)
             // кадр — на весь экран, под полосой слева и до низа (у Lampa он сдвинут вправо на 8em и поднят на 6em);
             // ниже первого экрана (прокрутка) ядро ставит .dim — кадр тусклее, ряды на тёмном
@@ -9036,8 +9050,8 @@ var BSStream = (function () {
             // панель до края экрана — только с меню сверху; с полосой слева (bs_stream_topnav=false) тень закрашивала её фон (тестер 2.4.23 J)
             'body.bs-stream-top .bs-se__left{box-shadow:-6em 0 0 ' + DUSK + '}',
             '.bs-se__title{font-size:1.9em;font-weight:800;line-height:1.1}',
-            '.bs-se__sub{color:' + FOG + ';margin:.4em 0 1.4em;font-size:1.25em}',
-            '.bs-se__season{' + tr('transform-origin', '0 50%') + ';padding:.7em 1.1em;border-radius:' + PILL + ';color:' + FOG + ';font-size:1.25em;font-weight:600;margin-bottom:.6em}',
+            '.bs-se__sub{color:' + FOG + ';margin:.4em 0 1.4em;font-size:1.39em}',
+            '.bs-se__season{' + tr('transform-origin', '0 50%') + ';padding:.7em 1.1em;border-radius:' + PILL + ';color:' + FOG + ';font-size:1.39em;font-weight:600;margin-bottom:.6em}',
             '.bs-se__season--on{color:' + SCR + ';font-weight:800;background:' + BTN + '}',
             '.bs-se__src{margin-top:1em;background:' + BTN + ';color:' + BTX + '}',
             // «Источник» (задача 12): строки источников — как сезоны «Все серии»; недоступные тусклые, причина справа
@@ -9053,7 +9067,7 @@ var BSStream = (function () {
             '.bs-sx__src.focus .bs-sx__state--ok{color:' + NIGHT + '}',
             '.bs-sx__vh{font-size:1.6em}',
             '.bs-sx__note{margin-top:1em;color:' + FOG + ';line-height:1.5}',
-            '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.25em;line-height:1.4}',
+            '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.39em;line-height:1.4}',
             // «Все серии»: колонка слева — столбец по высоте экрана с полем снизу 5% (безопасная зона ТВ); сезоны сжимаются и
             // прокручиваются (seasonShow), «Источник ▾» и подсказка всегда видны (аудит дизайна №18: подсказка уходила под край
             // при 8+ сезонах). Поле справа и сверху у сезонов — под рост 1.05 строки в фокусе (overflow её иначе обрезал бы)
@@ -9074,11 +9088,11 @@ var BSStream = (function () {
             '.bs-se__body{-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;min-width:0}',
             '.bs-se__top{' + flex + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}',
             // название серии — крупнее описания под ним (1.45 против 1.25 em: 33 и 28 px на 1920; было 26 px — мельче описания, тестер 2.4.22)
-            '.bs-se__name{font-size:1.45em;font-weight:800;line-height:1.2;' + clamp(1) + '}',
-            '.bs-se__dur{color:' + FOG + ';margin-left:1em;-webkit-flex-shrink:0;flex-shrink:0;font-size:1.25em}',
-            '.bs-se__text{color:' + FOG + ';line-height:1.4;margin-top:.35em;font-size:1.25em;' + clamp(2) + '}',
-            '.bs-se__note{margin-top:.35em;color:' + SCR + ';font-weight:700;font-size:1.25em}',
-            '.bs-se__empty{color:' + FOG + ';padding:1em;font-size:1.25em}',
+            '.bs-se__name{font-size:1.6em;font-weight:800;line-height:1.2;' + clamp(1) + '}',
+            '.bs-se__dur{color:' + FOG + ';margin-left:1em;-webkit-flex-shrink:0;flex-shrink:0;font-size:1.39em}',
+            '.bs-se__text{color:' + FOG + ';line-height:1.4;margin-top:.35em;font-size:1.39em;' + clamp(2) + '}',
+            '.bs-se__note{margin-top:.35em;color:' + SCR + ';font-weight:700;font-size:1.39em}',
+            '.bs-se__empty{color:' + FOG + ';padding:1em;font-size:1.39em}',
 
             /* поиск */
             '.bs-ss{' + flex + ';height:100%;color:' + SCR + ';background:' + NIGHT + ';padding:2.6em 0 0 2.4em;box-sizing:border-box}',
@@ -9262,7 +9276,7 @@ var BSStream = (function () {
             E + '__img{height:8em;margin-bottom:1.6em;opacity:.35}',
             E + '__icon svg,' + E + '__icon img{width:12em!important;height:8em!important;margin-bottom:1.6em}',
             E + '__title{font-size:1.9em;font-weight:800;color:' + SCR + '}',
-            E + '__descr{font-size:1.25em;color:' + FOG + '}',
+            E + '__descr{font-size:1.39em;color:' + FOG + '}',
             E + '__footer .simple-button{background:' + BTN + ';color:' + SCR + ';border-radius:' + PILL + ';font-weight:700}',
             F(E + '__footer .simple-button') + '{background:' + SCR + ';color:' + NIGHT + '}',
 
