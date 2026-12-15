@@ -504,7 +504,7 @@
      * (sec_a_<действие>), у пункта без него — по подписи (sec_t_<хеш>); пункта сейчас нет — раздел не показываем, из моих
      * не удаляем (плагин может загрузиться позже). Цвет — из палитры по id, значок — копия значка пункта меню. */
     var SEC_CORE = ['main', 'feed', 'movie', 'cartoon', 'tv', 'myperson', 'catalog', 'filter', 'relise', 'anime', 'favorite', 'history',
-        'subscribes', 'timetable', 'mytorrents', 'settings', 'about', 'console', 'edit'];
+        'subscribes', 'timetable', 'mytorrents', 'settings', 'about', 'console', 'edit', 'achievements'];   // achievements — ядро 3.5.3 (CUB)
     var SEC_PAL = ['#4FA3FF', '#FFB547', '#FF6FB1', '#5BE08A', '#9AA8FF', '#C7A2FF', '#4FD6D0', '#FF8A5B'];
     var SEC_DYN = {};
     function secTrim(s) { return String(s || '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, ''); }

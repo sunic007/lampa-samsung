@@ -1118,6 +1118,25 @@ function guardEnv(opt) {
     const q = g.events.filter(e => /^quality/.test(e));
     t('зависание: снова через 10+ минут — опять перезапуск того же потока, а не сразу хуже качество', q.length === 2 && q[1] === q[0]);
 }
+{   // ядро 3.5.3 (сборка 2026-12-13): «сырой» MPEG-TS идёт через mpegts.js. У прямого эфира длина бесконечна; перемотка на
+    // несуществующее место сбрасывает буфер mpegts — подталкивание превратило бы короткую заминку в настоящее зависание (ревью Fable)
+    const g = guardEnv({ tizen: true }); g.store.player = 'inner'; g.ls.bs_player_auto = 'false';
+    g.ctx.Lampa.PlayerVideo.video = () => ({ paused: false, duration: Infinity });
+    g.fire('player:start', { url: 'http://srv/udp/239.0.0.1:1234' });
+    for (let k = 1; k <= 30; k++) { g.clock.run(1000); g.fire('video:timeupdate', { current: k }); }
+    g.clock.run(9000);
+    t('сторож: прямой эфир (длина бесконечна, mpegts) — без подталкивания перемоткой', !g.events.some(e => /^to /.test(e)));
+    g.clock.run(13000);
+    t('сторож: прямой эфир встал — через ~20 с переподключение того же потока', g.events.filter(e => /^quality/.test(e)).length === 1);
+}
+{   // а прямой эфир HLS (hls.js, длина тоже бесконечна) подталкиваем как раньше — там перемотка в пределах буфера помогает
+    const g = guardEnv({ tizen: true }); g.store.player = 'inner'; g.ls.bs_player_auto = 'false';
+    g.ctx.Lampa.PlayerVideo.video = () => ({ paused: false, duration: Infinity });
+    g.fire('player:start', { url: 'http://srv/live/ch1/index.m3u8' });
+    for (let k = 1; k <= 30; k++) { g.clock.run(1000); g.fire('video:timeupdate', { current: k }); }
+    g.clock.run(9000);
+    t('сторож: прямой эфир HLS — подталкивание как раньше', g.events.indexOf('to 30.1') >= 0);
+}
 {
     // Поток HLS «авто» (общего плейлиста нет в списке качеств): после неудачного перезапуска качество — ВНИЗ, не 2160p
     const g = guardEnv({ tizen: true, playdata: { url: 'http://cdn/master.m3u8', quality: { '2160p': 'http://cdn/2160.m3u8', '1080p': 'http://cdn/1080.m3u8', '720p': 'http://cdn/720.m3u8' } } });
@@ -7407,7 +7426,7 @@ async function serviceTests() {
             const add = (act, text, ico) => { const li = z.ctx.document.createElement('li'); li.className = 'menu__item selector'; if (act) li.setAttribute('data-action', act);
                 if (ico) { const ic = z.ctx.document.createElement('div'); ic.className = 'menu__ico'; const sv = z.ctx.document.createElement('svg'); sv.setAttribute('data-x', '1'); ic.appendChild(sv); li.appendChild(ic); }
                 const tx = z.ctx.document.createElement('div'); tx.className = 'menu__text'; tx.textContent = text; li.appendChild(tx); z.list.appendChild(li); li.h = li.h || {}; return li; };
-            add('movie', 'Фильмы'); add('bs_turk', 'Турецкие сериалы'); add('settings', 'Настройки'); add('okko', 'Okko'); add('', 'Телеканалы');
+            add('movie', 'Фильмы'); add('bs_turk', 'Турецкие сериалы'); add('settings', 'Настройки'); add('achievements', 'Достижения');   // ядро 3.5.3 (CUB) — пункт ядра, не плагин add('okko', 'Okko'); add('', 'Телеканалы');
             const pl = add('my_plug', 'Мой плагин', '<svg data-x="1"></svg>'), pt = add('', 'Плагин без действия');
             add('iptv', 'IPTV').className += ' hidden'; add('hid_plug', 'Скрытый в меню').className += ' hide';   // ревью 2.4.59 №1: скрытые пункты — не разделы
             const opened = [];

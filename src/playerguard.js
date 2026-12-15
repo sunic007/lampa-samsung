@@ -313,6 +313,9 @@ var BSGuard = (function () {
     function nudge() {
         var t = s.lastTime;
         if (!(t > 1)) return;
+        // прямой эфир не HLS (длина бесконечна): ядро 3.5.3 играет «сырой» MPEG-TS через mpegts.js, а перемотка в нём сбрасывает буфер —
+        // короткая заминка стала бы зависанием. Такой поток не подталкиваем: встал надолго — переподключение по PLAY_LIMIT
+        try { var v = Lampa.PlayerVideo.video(); if (v && typeof v.duration === 'number' && !isFinite(v.duration) && !isHls(s.cur || s.tried[0])) { log('прямой эфир — без подталкивания'); return; } } catch (e) {}
         log('видео встало — подталкиваю на', t.toFixed(1));
         s.nudgeT = t; s.nudgeAt = Date.now();
         try { Lampa.PlayerVideo.to(t + 0.1); } catch (e) {}
