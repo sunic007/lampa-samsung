@@ -5998,6 +5998,55 @@ async function serviceTests() {
         t('Телеканалы есть: вернул «IPTV» в меню сам — снова не прячем', JSON.stringify(hide) === '["Лента"]');
         delete c2.BSTv;
     }
+    {   // запуск: ядро не ждёт расширение IPTV на этапе «Loading plugins», когда есть свои «Телеканалы» — оно грузится после запуска
+        const mk = (opt) => {
+            opt = opt || {};
+            const ls = Object.assign({}, opt.ls), timers = [], follows = [], loads = [];
+            const IPTV = 'https://cub.best/plugin/iptv', aw = (opt.aw || ['http://skaz.tv/tv.js', IPTV, './plugins/modification.js']).slice();
+            const stored = JSON.stringify([{ url: IPTV, status: 1 }]);
+            const c3 = { console: { log() {} }, JSON, Math, Date, String, Object, Array, RegExp, setTimeout: (f, ms) => { timers.push([f, ms]); return timers.length; }, setInterval: () => 0, clearInterval() {}, clearTimeout() {},
+                navigator: { userAgent: 'x' }, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {}, send() {} } }), Node: Object.assign(function () {}, { prototype: { appendChild() {} } }),
+                document: { querySelectorAll: () => [], documentElement: {}, addEventListener() {} }, lampa_settings: opt.settings || {},
+                Lampa: { Plugins: { awaits: () => aw, load(call) { loads.push(aw.slice()); if (call) call(); } }, Listener: { follow: (n, f) => follows.push([n, f]) },
+                    Storage: { get: (k, d) => (k === 'activity' ? (opt.activity || false) : k === 'iptv_view_in_main' ? ('inMain' in opt ? opt.inMain : false) : k === 'iptv_play_history_main_board' ? (opt.hist || []) : k === 'plugins' ? JSON.parse(stored) : JSON.parse(d || 'null')), set(k) { c3.sets.push(k); } }, Noty: { show() {} } } };
+            c3.sets = []; c3.window = c3; c3.localStorage = { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } };
+            if (!opt.noTv) c3.BSTv = {};
+            vm.createContext(c3); vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8') + ';this.M=BSFeatures;', c3);
+            return { c3, aw, loads, timers, follows, IPTV, ready() { follows.forEach(f => { if (f[0] === 'app') f[1]({ type: 'ready' }); }); }, run() { const l = timers.splice(0); l.forEach(x => x[0]()); } };
+        };
+        const has = typeof F._iptvDeferWrap === 'function';
+        let e = mk(); let showApp = 0;
+        const w1 = has && e.c3.M._iptvDeferWrap(); e.c3.Lampa.Plugins.load(() => { showApp++; });
+        t('IPTV позже: при запуске ядро грузит плагины без расширения IPTV (остальные — как были), запуск идёт дальше',
+            w1 === true && e.loads.length === 1 && JSON.stringify(e.loads[0]) === JSON.stringify(['http://skaz.tv/tv.js', './plugins/modification.js']) && showApp === 1);
+        t('IPTV позже: до готовности приложения расширение не грузим, список плагинов в памяти не трогаем', e.loads.length === 1 && e.c3.sets.indexOf('plugins') < 0);
+        e.ready(); e.run();
+        t('IPTV позже: после запуска расширение грузится штатным путём ядра (Plugins.load) — только оно, один раз',
+            e.loads.length === 2 && JSON.stringify(e.loads[1]) === JSON.stringify([e.IPTV]));
+        t('IPTV позже: список ожидаемых плагинов ядра возвращён целиком, в прежнем порядке',
+            JSON.stringify(e.aw) === JSON.stringify(['http://skaz.tv/tv.js', e.IPTV, './plugins/modification.js']));
+        e.ready(); e.run(); if (has) e.c3.M._iptvDeferLoad();
+        t('IPTV позже: повторная готовность/страховка — второй раз не грузим', e.loads.length === 2 && e.c3.sets.indexOf('plugins') < 0);
+        t('IPTV позже: обёртка ставится один раз', has && e.c3.M._iptvDeferWrap() === true && e.c3.Lampa.Plugins.load.__bs === true);
+        const same = (o) => { const x = mk(o); if (has) x.c3.M._iptvDeferWrap(); x.c3.Lampa.Plugins.load(() => {}); x.ready(); x.run(); return has && x.loads.length === 1 && x.loads[0].indexOf(x.IPTV) >= 0; };
+        t('IPTV позже: своих «Телеканалов» нет (bstv.js не загружен) — расширение грузится как раньше, вместе со всеми', same({ noTv: true }));
+        t('IPTV позже: выключено меткой bs_iptv_defer=false — как раньше', same({ ls: { bs_iptv_defer: 'false' } }));
+        t('IPTV позже: Lampa стартует с экрана IPTV (последний экран) — как раньше, иначе экрана ещё нет', same({ activity: { component: 'iptv' } }));
+        t('IPTV позже: сборка «только IPTV» (lampa_settings.iptv) — как раньше', same({ settings: { iptv: true } }));
+        t('IPTV позже: включён ряд IPTV на главной (iptv_view_in_main) — как раньше, ряд нужен при первой отрисовке', same({ inMain: true, hist: [{ name: 'A' }] }));
+        // ревью Fable: у расширения ряд на главной включён по умолчанию (default: true) — в хранилище значения нет
+        t('IPTV позже (ревью): ряд на главной не трогали (нет значения), есть недавние каналы — как раньше', same({ inMain: undefined, hist: [{ name: 'A' }] }));
+        t('IPTV позже (ревью): ряд на главной включён, но недавних каналов нет — ряд пуст, откладываем', !same({ inMain: true, hist: [] }));
+
+        t('IPTV позже: пункт «IPTV» — вкладка в «Мои сервисы» (id как у secDynId «Стрима») — как раньше',
+            same({ ls: { bs_svc_mine: JSON.stringify(['netflix', 'sec_t_' + (s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); })('IPTV')]) } }));
+        t('IPTV позже: расширения в списке нет — ничего не меняем', (() => { const x = mk({ aw: ['a.js', './plugins/modification.js'] }); if (has) x.c3.M._iptvDeferWrap(); x.c3.Lampa.Plugins.load(() => {}); x.ready(); x.run(); return has && x.loads.length === 1 && x.loads[0].length === 2; })());
+        t('IPTV позже: кроме расширения грузить нечего — не убираем (ядро не дождалось бы пустого списка)', same({ aw: ['https://cub.best/plugin/iptv'] }));
+        e = mk(); delete e.c3.Lampa.Plugins.awaits;
+        t('IPTV позже: у ядра нет Plugins.awaits (другая сборка) — обёртку не ставим', has && e.c3.M._iptvDeferWrap() === false && !e.c3.Lampa.Plugins.load.__bs);
+        e = mk(); if (has) e.c3.M._iptvDeferWrap(); e.c3.Lampa.Plugins.load(() => {}); e.run();
+        t('IPTV позже: приложение так и не сообщило о готовности — страховка по времени всё равно грузит расширение', e.loads.length === 2 && e.loads[1][0] === e.IPTV);
+    }
     t('IPTV: выбрали ещё раз — убран только наш', F._iptvToggle('uz') === false && saved.length === 1 && saved[0].id === 'mine');
     t('IPTV: неизвестный — ничего не меняет', F._iptvToggle('xx') === false && saved.length === 1);
 }
@@ -6500,6 +6549,38 @@ async function serviceTests() {
     const st2 = mkStyle({ store: { bs_home_style: 'kinozal', bs_style_cache: old }, net: () => null }); st2.tick(); st2.M.start();
     st2.M._recRow(r => { got = r; });
     t('ряды: сети нет — прошлый список из кеша (до 7 дней)', got.length === 5 && got[0].id === 700);
+    {   // запуск на следующий день: кеш старше 6 ч — главная не ждёт TMDB, показывает прошлый список сразу, свежий — тихо в кеш
+        const mkOld = (ageMs, net) => {
+            const x = mkStyle({ store: { bs_home_style: 'kinozal', bs_style_cache: JSON.stringify({ top_m: { t: Date.now() - ageMs, r: many(700, 5) } }) }, net });
+            const timers = []; x.ctx.setTimeout = (f, ms) => { timers.push([f, ms]); return timers.length; };
+            x.run = () => { for (let i = 0; i < 20 && timers.length; i++) timers.splice(0).forEach(q => q[0]()); };
+            x.tick(); x.M.start(); x.calls.reqs.length = 0;
+            return x;
+        };
+        const top = r => (/trending\/movie\/day/.test(r) ? many(900, 6) : null);
+        let x = mkOld(86400000, top), a = null, b = null;
+        x.M._list('top_m', 'trending/movie/day', r => { a = r; });
+        t('старт: список суточной давности отдаётся сразу, до запроса TMDB (раньше главная ждала сеть)', !!a && a.length === 5 && a[0].id === 700 && x.calls.reqs.length === 0);
+        x.run();
+        t('старт: свежий список запрошен после показа и лёг в кеш; показанное не трогаем (cb — один раз)',
+            x.calls.reqs.length === 1 && a[0].id === 700 && JSON.parse(x.store.bs_style_cache).top_m.r[0].id === 900);
+        x.M._list('top_m', 'trending/movie/day', r => { b = r; }); x.run();
+        t('старт: следующая главная — уже свежий список, без нового запроса', !!b && b.length === 6 && b[0].id === 900 && x.calls.reqs.length === 1);
+        x = mkOld(86400000, () => null); a = null; b = null;
+        x.M._list('top_m', 'trending/movie/day', r => { a = r; }); x.run();
+        x.M._list('top_m', 'trending/movie/day', r => { b = r; }); x.run();
+        t('старт: TMDB не ответил — прошлый список остаётся, запрос не повторяем на каждое открытие (раз в 5 мин)',
+            !!a && !!b && b[0].id === 700 && x.calls.reqs.length === 1 && JSON.parse(x.store.bs_style_cache).top_m.r[0].id === 700);
+        x = mkOld(8 * 86400000, top); a = null;
+        x.M._list('top_m', 'trending/movie/day', r => { a = r; });
+        t('старт: кеш старше 7 дней не показываем — как раньше, сначала сеть', !!a && a[0].id === 900 && x.calls.reqs.length === 1);
+        x = mkOld(3600000, top); a = null;
+        x.M._list('top_m', 'trending/movie/day', r => { a = r; }); x.run();
+        t('старт: свежий кеш (до 6 ч) — без запросов, как раньше', !!a && a[0].id === 700 && x.calls.reqs.length === 0);
+        x = mkOld(86400000, top); let n = 0;
+        x.M._list('top_m', 'trending/movie/day', () => { n++; }); x.M._list('top_m', 'trending/movie/day', () => { n++; }); x.run();
+        t('старт: два ряда с одним списком — один фоновый запрос', n === 2 && x.calls.reqs.length === 1);
+    }
     const big = mkStyle({ store: { bs_home_style: 'kinozal' }, net: u => many(1, 20).map(c => Object.assign(c, { overview: 'x'.repeat(3000) })) }); big.tick(); big.M.start();
     ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].forEach(k => big.M._recRow(() => {}));
     big.M._trending(() => {}); big.M._newRow(() => {});
@@ -9487,7 +9568,9 @@ async function serviceTests() {
         x.ctx.Date = D;
         x.M._top10('movie', () => {});
         list = many(500, 12); shift = 7 * 3600000;
-        x.M._top10('movie', () => {});
+        x.M._top10('movie', () => {});                           // прошлый топ — сразу, свежий — фоном в кеш (запуск без ожидания TMDB)
+        t('старт: топ старше 6 ч — прошлые номера показаны сразу, без ожидания сети', !!x.M._state.ranks.m100 && !x.M._state.ranks.m500);
+        x.flush(); x.flush(); x.M._top10('movie', () => {});      // свежий топ лёг в кеш — следующая главная берёт его
         const rk = x.M._state.ranks;
         t('ревью #10: новый топ 10 — номера только новых фильмов (старого «№ 1» нет)', !rk.m100 && rk.m500 && rk.m500.n === 1 && Object.keys(rk).filter(k => /^m/.test(k)).length === 10);
     }

@@ -252,10 +252,41 @@ var BSStyle = (function () {
         net.silent(url, function (j) { ok(j && isArr(j.results) ? j.results : []); }, function () { err(); });
     }
 
-    /** Список по ключу: свежий кеш — сразу; иначе сеть; нет ответа — старый кеш или []. cb зовётся ровно один раз. */
+    /* Прошлый список — сразу, свежий — тихо в кеш. Обычный запуск ТВ — на следующий день: кеш старше 6 ч, и раньше каждый
+     * ряд главной и афиша «Стрима» ждали свой ответ TMDB (до NET_MS + 1,5 с, если TMDB молчит) — экран стоял пустым, хотя
+     * вчерашние списки лежали рядом. Теперь список не старше недели (STALE — тот же срок, что и при «сеть не ответила»)
+     * отдаём сразу, а свежий запрашиваем после показа: по одному, начиная через REFRESH_WAIT (первые кадры и картинки
+     * главной уже идут), и только в кеш — показанные ряды и афишу не перерисовываем (ничего не прыгает, фокус на месте);
+     * свежее увидит следующая главная. Неудачу помним REFRESH_RETRY — мёртвый TMDB не дёргаем на каждое открытие. */
+    var REFRESH_WAIT = 4000, REFRESH_GAP = 300, REFRESH_RETRY = 5 * 60000, refreshQ = [], refreshAt = {}, refreshOn = false;
+    function refresh(k, path) {
+        var now = Date.now();
+        if (refreshAt[k] && now - refreshAt[k] >= 0 && now - refreshAt[k] < REFRESH_RETRY) return;
+        refreshAt[k] = now;
+        refreshQ.push([k, path]);
+        if (!refreshOn) { refreshOn = true; setTimeout(refreshNext, REFRESH_WAIT); }
+    }
+    function refreshNext() {
+        var q = refreshQ.shift(), done = false, guard = 0;
+        if (!q) { refreshOn = false; return; }
+        var next = function () { if (done) return; done = true; clearTimeout(guard); setTimeout(refreshNext, REFRESH_GAP); };
+        guard = setTimeout(next, NET_MS + 1500);
+        try {
+            tmdb(q[1], function (res) {
+                var r = slimAll(res);
+                if (r.length && !done) cachePut(q[0], r);
+                next();
+            }, next);
+        } catch (e) { next(); }
+    }
+
+    /** Список по ключу: свежий кеш — сразу; прошлый (до недели) — тоже сразу, свежий — фоном в кеш (refresh); кеша нет —
+     *  сеть; нет ответа — []. cb зовётся ровно один раз. */
     function list(k, path, cb) {
         var fresh = cacheGet(k, true), done = false, timer = 0;
         if (fresh) return cb(copies(fresh));
+        var old = cacheGet(k, false);
+        if (old) { cb(copies(old)); try { refresh(k, path); } catch (e) {} return; }
         var fin = function (r) { if (done) return; done = true; clearTimeout(timer); cb(copies(r)); };
         var stale = function () { fin(cacheGet(k, false) || []); };
         timer = setTimeout(stale, NET_MS + 1500);

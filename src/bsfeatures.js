@@ -767,6 +767,92 @@ var BSFeatures = (function () {
         } catch (e) { return; }
         lsSet('bs_iptv_menu_off', '1');
     }
+    /* Расширение IPTV — после запуска, а не до него. Ядро на этапе «Loading plugins» ждёт все плагины человека, и
+     * расширение IPTV (208 КБ с cub, замер на «Офис тв»: 0,9 с загрузки + разбор) держит первый экран. Где есть свои
+     * «Телеканалы» (bstv.js), оно для запуска не нужно: играют они через плеер ядра (Lampa.Player.iptv). Поэтому на
+     * время запуска убираем его адрес из списка, который ядро собрало для загрузки (Plugins.awaits() — тот же массив,
+     * что читает Plugins.load), а через 3 с после готовности приложения грузим его тем же Plugins.load: те же параметры
+     * адреса, отметка «подключено», копия в кэше, сообщение об ошибке — всё как у ядра. Список плагинов в памяти
+     * (Storage 'plugins', синхронизация CUB) не трогаем вовсе. Само расширение позднюю загрузку умеет (так его ставят
+     * из «Расширений»): при window.appready сразу добавляет свой пункт меню, а ядро само применяет к нему «скрыть» и
+     * порядок (Editor.observe). Как раньше, вместе со всеми, оно грузится, если: своих «Телеканалов» нет; Lampa
+     * открывается с экрана IPTV (последний экран / сборка «только IPTV») — экран должен быть уже известен; включён ряд
+     * IPTV на главной; пункт «IPTV» стоит вкладкой в «Мои сервисы»; кроме него грузить нечего; у ядра нет Plugins.awaits; метка bs_iptv_defer = 'false'. */
+    var IPTV_PLUGIN = /\/plugin\/iptv(?:[?#]|$)/,   // только расширение CUB (…/plugin/iptv), не чужие iptv.js
+        IPTV_DEFER_AFTER = 3000, IPTV_DEFER_MAX = 30000;
+    var iptvHeld = null, iptvHeldDone = false;
+    function iptvDeferOk() {
+        if (!tvOn() || lsGet('bs_iptv_defer') === 'false') return false;
+        // пункт «IPTV» выбран вкладкой в «Мои сервисы» (sec_t_ + secHash('IPTV'), 20-data-services.js) — вкладке нужен пункт меню сразу
+        if (String(lsGet('bs_svc_mine') || '').indexOf('sec_t_yjpyv2') >= 0) return false;
+        try {
+            if (window.lampa_settings && window.lampa_settings.iptv) return false;
+            if (window.start_deep_link && window.start_deep_link.component === 'iptv') return false;
+            var act = Lampa.Storage.get('activity', 'false'), main = Lampa.Storage.get('iptv_view_in_main', 'true'),
+                hist = Lampa.Storage.get('iptv_play_history_main_board', '[]');
+            if (act && act.component === 'iptv') return false;
+            // ряд «недавние каналы» на главной: у расширения включён по умолчанию (значения в хранилище нет) — нужен при
+            // первой отрисовке, если в нём есть каналы (ревью Fable 2026-12-15)
+            if (main !== false && main !== 'false' && hist && hist.length) return false;
+        } catch (e) { return false; }
+        return true;
+    }
+    /** Перед загрузкой плагинов ядром: убрать расширение IPTV из списка ожидания (на месте). true — убрали. */
+    function iptvDeferHold() {
+        var P = Lampa.Plugins, aw = P.awaits(), i, rest = [], held = [];
+        if (iptvHeld || Object.prototype.toString.call(aw) !== '[object Array]' || !iptvDeferOk()) return false;
+        for (i = 0; i < aw.length; i++) (IPTV_PLUGIN.test(String(aw[i])) ? held : rest).push(aw[i]);
+        if (!held.length || !rest.length) return false;      // нечего откладывать / пустой список ядро не дождётся
+        iptvHeld = { all: aw.slice(), urls: held };
+        aw.length = 0;
+        for (i = 0; i < rest.length; i++) aw.push(rest[i]);
+        return true;
+    }
+    /** После запуска: загрузить отложенное расширение штатным Plugins.load ядра и вернуть список ожидания как был. */
+    function iptvDeferLoad() {
+        if (!iptvHeld || iptvHeldDone) return;
+        iptvHeldDone = true;
+        var P = Lampa.Plugins, aw = P.awaits(), load = P.load.__orig || P.load, i;
+        try {
+            aw.length = 0;
+            for (i = 0; i < iptvHeld.urls.length; i++) aw.push(iptvHeld.urls[i]);
+            load.call(P, function () {});               // список читается сразу, сама загрузка идёт фоном
+        } catch (e) { console.log('BS iptv defer', e && e.message); }
+        aw.length = 0;
+        for (i = 0; i < iptvHeld.all.length; i++) aw.push(iptvHeld.all[i]);
+    }
+    /** Обёртка Plugins.load ядра. true — стоит (или уже стояла); false — у этой сборки ядра нет нужного. */
+    function iptvDeferWrap() {
+        var P = window.Lampa && Lampa.Plugins, orig = P && P.load;
+        if (!P || typeof orig !== 'function' || typeof P.awaits !== 'function') return false;
+        if (orig.__bs) return true;
+        var wrap = function () {
+            var held = false;
+            try { held = iptvDeferHold(); } catch (e) { held = false; }
+            if (held) {
+                try {
+                    Lampa.Listener.follow('app', function (e) { if (e && e.type === 'ready') setTimeout(iptvDeferLoad, IPTV_DEFER_AFTER); });
+                } catch (e) {}
+                setTimeout(iptvDeferLoad, IPTV_DEFER_MAX);     // страховка: «ready» не пришёл — расширение всё равно будет
+            }
+            return orig.apply(this, arguments);
+        };
+        wrap.__bs = true; wrap.__orig = orig;
+        P.load = wrap;
+        return true;
+    }
+    /* Модуль загружается раньше ядра, а start() зовут уже после запуска — поэтому ждём Lampa.Plugins сами: от появления
+     * Lampa до «Loading plugins» проходит несколько секунд (зеркала, чёрный список, аккаунт). Не успели — всё как раньше. */
+    (function iptvDeferWatch() {
+        try {
+            if (typeof setInterval !== 'function') return;
+            var n = 0, timer = setInterval(function () {
+                var stop = ++n > 1200 || window.appready;
+                try { if (!stop && window.Lampa && Lampa.Plugins) { iptvDeferWrap(); stop = true; } } catch (e) { stop = true; }
+                if (stop) clearInterval(timer);
+            }, 50);
+        } catch (e) {}
+    })();
     /* ---------- IPTV: вид ----------
      * Экраны расширения IPTV сделаны под ссылки провайдеров: адреса m3u, «Метод загрузки CUB», совет зайти на cub.best,
      * разделы и названия каналов по-английски с пометками «[Not 24/7]». Для наших плейлистов приводим в порядок:
@@ -1295,7 +1381,7 @@ var BSFeatures = (function () {
     }
 
     return {
-        _iptvToggle: iptvToggle, _iptvLists: IPTV_LISTS, _iptvFix: iptvFix, _iptvInstalled: iptvInstalled, _iptvAuto: iptvAuto, _iptvMenuOff: iptvMenuOff, _iptvGroup: iptvGroup, _iptvChannel: iptvChannel, _iptvLook: iptvLook,
+        _iptvToggle: iptvToggle, _iptvLists: IPTV_LISTS, _iptvFix: iptvFix, _iptvInstalled: iptvInstalled, _iptvAuto: iptvAuto, _iptvMenuOff: iptvMenuOff, _iptvDeferWrap: iptvDeferWrap, _iptvDeferLoad: iptvDeferLoad, _iptvGroup: iptvGroup, _iptvChannel: iptvChannel, _iptvLook: iptvLook,
         _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _stickyWrap: stickyWrap, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _imgLoad: imgLoad, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
         start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
 })();
