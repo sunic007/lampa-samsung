@@ -500,6 +500,32 @@
      *  ряду топа «Стрим» не показывает — на телефоне не видно, что за фильм. Поэтому на постер внизу, на тёмном градиенте —
      *  логотип названия TMDB (тот же запрос и кеш, что у афиши: logo()), пока его нет или его нет вовсе — название текстом
      *  (2 строки). Только телефоны и сенсорные экраны: на ТВ узлов и запросов не добавляем (бюджет §C2). */
+    // null means leave the TV cascade, DOM and request budget entirely alone.
+    function homeViewportValues(width, height, tv, barHeight) {
+        if (tv) return null;
+        var poster = Math.min(220, width * .34), gap = width * .04;
+        return { hero: height * .38, button: Math.max(36, Math.min(52, height * .055)),
+            poster: poster, gap: gap, numeral: poster * .6, bottom: Math.max(0, barHeight) };
+    }
+    function homeViewport(root) {
+        if (!phoneLook()) return;
+        var bar = document.querySelector('.navigation-bar');
+        var v = homeViewportValues(window.innerWidth, window.innerHeight, false, bar ? bar.getBoundingClientRect().height : 0);
+        $(root).addClass('bs-sh--touch');
+        // Inline dimensions are the Chrome 47 fallback for CSS min()/clamp(). No new nodes.
+        var panel = root.querySelector('.bs-sh__panel');
+        if (panel) panel.style.height = v.hero + 'px';
+        var body = root.querySelector('.scroll > .scroll__content > .scroll__body');
+        if (body) body.style.paddingBottom = v.bottom + 'px';
+        var cards = root.querySelectorAll('.card'), nums = root.querySelectorAll('.bs-st-num'), buttons = root.querySelectorAll('.bs-sh__btn');
+        var i;
+        for (i = 0; i < cards.length; i++) { cards[i].style.width = v.poster + 'px'; cards[i].style.marginRight = v.gap + 'px'; }
+        for (i = 0; i < nums.length; i++) nums[i].style.fontSize = v.numeral + 'px';
+        for (i = 0; i < buttons.length; i++) buttons[i].style.height = v.button + 'px';
+        var activity = root;
+        while (activity && !hasCls(activity, 'activity')) activity = activity.parentNode;
+        if (activity) bodyClass('bs-stream-touch-tabs', !!root.querySelector('.bs-tabs'));
+    }
     function phoneLook() {
         try { if (window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) return false; } catch (e) {}
         try { if (Lampa.Platform.screen('tv')) return false; } catch (e) {}

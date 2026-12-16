@@ -966,7 +966,9 @@ var BSStream = (function () {
     /** Строка меню: один раз на включение. */
     function topBuild() {
         if (TN.el && TN.el.parentNode) return TN.el;
-        var bar = TN.el = div('bs-tn'), row = div('bs-tn__row', bar), i, it;
+        // телефон / планшет (phoneLook): строка меню шире экрана — листается пальцем (своя прокрутка браузера, CSS .bs-tn--touch);
+        // на ТВ класса нет — строка как была (владелец 2026-12-16, фото телефона)
+        var bar = TN.el = div('bs-tn' + (phoneLook() ? ' bs-tn--touch' : '')), row = div('bs-tn__row', bar), i, it;
         bar.id = TOP_ID;
         TN.items = {};
         for (i = 0; i < TOP_ITEMS.length; i++) {
@@ -987,7 +989,8 @@ var BSStream = (function () {
     }
     function topBind(el, key) {
         $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
-            .on('hover:focus', function () { TN.want = key; });
+            .on('hover:focus', function () { TN.want = key; if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
+        if (phoneLook() && el.addEventListener) el.addEventListener('click', function () { if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
     }
     /** Часы: раз в минуту, ровно на её смене (без setInterval). */
     function topClock() {
@@ -2753,6 +2756,7 @@ var BSStream = (function () {
                 if (k === svcKind) t.style.borderColor = svc.color;
             });
         }
+        if (phoneLook()) tabsTouch(bar);                            // телефон / планшет: ленту тянут пальцем (на ТВ — ничего)
         return bar;
     }
     function tabsShift(box, x) {
@@ -2776,6 +2780,7 @@ var BSStream = (function () {
     function tabsScroll(bar, el) {
         var vp = bar && bar.firstChild, box = vp && vp.firstChild;
         if (!box || !el || !box.style || !('offsetLeft' in el) || el.parentNode !== box.firstChild) return;
+        if (hasCls(bar, 'bs-tabs--touch')) { touchReveal(vp, el); return; }
         var m = bar.bsM;
         if (!m || m.iw !== window.innerWidth) {
             bar.bsWant = el;
@@ -2821,6 +2826,22 @@ var BSStream = (function () {
         if (vw <= 0) return null;
         for (i = 0; i < tabs.length; i++) if (tabs[i].getAttribute) at[tabs[i].getAttribute('data-tab')] = [tabs[i].offsetLeft, tabs[i].offsetWidth];
         return (bar.bsM = { iw: window.innerWidth, vw: vw, full: full, fit: full <= vw * 0.9, at: at });
+    }
+    // Native phone scrolling leaves the TV transform controller untouched.
+    function touchReveal(vp, el) {
+        if (!vp || !el || !vp.contains(el)) return;
+        var r = vp.getBoundingClientRect(), e = el.getBoundingClientRect(), pad = 8;
+        if (e.left < r.left + pad) vp.scrollLeft -= r.left + pad - e.left;
+        else if (e.right > r.right - pad) vp.scrollLeft += e.right - r.right + pad;
+    }
+    function tabsTouch(bar) {
+        var vp = bar.firstChild;
+        bar.className += ' bs-tabs--touch';
+        if (vp.addEventListener) vp.addEventListener('click', function (e) {
+            var el = e.target;
+            while (el && el !== vp && !hasCls(el, 'bs-tab')) el = el.parentNode;
+            if (el !== vp) touchReveal(vp, el);
+        });
     }
     /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку.
      *  Перестройка главной в ядре — сотни мс работы (процессор ×6: 0,5–1,2 с), всё это время экран не обновляется. Поэтому
@@ -4112,6 +4133,7 @@ var BSStream = (function () {
             $(info).addClass('bs-sh__info--empty');
             h.empty = true;
             if (bill) { tabs(); billboard(); }
+            homeViewport(root);
         }
         /* --- вкладки «Всё · сервисы · ＋ Мои сервисы» и «Сериалы · Фильмы» (задача 16) --- */
         function tab(box, key, text, on, cls) {
@@ -4616,6 +4638,7 @@ var BSStream = (function () {
             if (c.items.length > n && c.items[c.active] && fn(c.scroll, 'update')) c.scroll.update(c.items[c.active].render(true));
         }
         function stop() {
+            if (phoneLook()) bodyClass('bs-stream-touch-tabs', false);
             h.dead = true;
             voteFree(h);
             art.stop();
@@ -4645,9 +4668,9 @@ var BSStream = (function () {
 
         return {
             onCreate: function () { S.homes = (S.homes || 0) + 1; try { build(); } catch (e) { plain(e); } },
-            onStart: art.resume,
-            onPause: art.pause,
-            onResize: art.resize,
+            onStart: function () { art.resume(); homeViewport(comp.html); },
+            onPause: function () { art.pause(); if (phoneLook()) bodyClass('bs-stream-touch-tabs', false); },
+            onResize: function () { art.resize(); homeViewport(comp.html); },
             onController: function (ctrl) {
                 if (h.dead || !ctrl || !bill) return;
                 var t = ctrl.toggle;
@@ -4666,6 +4689,8 @@ var BSStream = (function () {
                 };
             },
             onInstance: function (item, data) {
+                // Rows arrive asynchronously; size their cards after the core appends them.
+                if (phoneLook()) frame(function () { if (!h.dead) homeViewport(comp.html); });
                 if (h.dead || !data) return;
                 try {
                     if (data.bs_mark === 'svc') {
@@ -5246,6 +5271,32 @@ var BSStream = (function () {
      *  ряду топа «Стрим» не показывает — на телефоне не видно, что за фильм. Поэтому на постер внизу, на тёмном градиенте —
      *  логотип названия TMDB (тот же запрос и кеш, что у афиши: logo()), пока его нет или его нет вовсе — название текстом
      *  (2 строки). Только телефоны и сенсорные экраны: на ТВ узлов и запросов не добавляем (бюджет §C2). */
+    // null means leave the TV cascade, DOM and request budget entirely alone.
+    function homeViewportValues(width, height, tv, barHeight) {
+        if (tv) return null;
+        var poster = Math.min(220, width * .34), gap = width * .04;
+        return { hero: height * .38, button: Math.max(36, Math.min(52, height * .055)),
+            poster: poster, gap: gap, numeral: poster * .6, bottom: Math.max(0, barHeight) };
+    }
+    function homeViewport(root) {
+        if (!phoneLook()) return;
+        var bar = document.querySelector('.navigation-bar');
+        var v = homeViewportValues(window.innerWidth, window.innerHeight, false, bar ? bar.getBoundingClientRect().height : 0);
+        $(root).addClass('bs-sh--touch');
+        // Inline dimensions are the Chrome 47 fallback for CSS min()/clamp(). No new nodes.
+        var panel = root.querySelector('.bs-sh__panel');
+        if (panel) panel.style.height = v.hero + 'px';
+        var body = root.querySelector('.scroll > .scroll__content > .scroll__body');
+        if (body) body.style.paddingBottom = v.bottom + 'px';
+        var cards = root.querySelectorAll('.card'), nums = root.querySelectorAll('.bs-st-num'), buttons = root.querySelectorAll('.bs-sh__btn');
+        var i;
+        for (i = 0; i < cards.length; i++) { cards[i].style.width = v.poster + 'px'; cards[i].style.marginRight = v.gap + 'px'; }
+        for (i = 0; i < nums.length; i++) nums[i].style.fontSize = v.numeral + 'px';
+        for (i = 0; i < buttons.length; i++) buttons[i].style.height = v.button + 'px';
+        var activity = root;
+        while (activity && !hasCls(activity, 'activity')) activity = activity.parentNode;
+        if (activity) bodyClass('bs-stream-touch-tabs', !!root.querySelector('.bs-tabs'));
+    }
     function phoneLook() {
         try { if (window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) return false; } catch (e) {}
         try { if (Lampa.Platform.screen('tv')) return false; } catch (e) {}
@@ -11335,6 +11386,15 @@ var BSStream = (function () {
             'body.bs-stream-lite .bs-tabs__vp:before,body.bs-stream-lite .bs-tabs__vp:after,.bs-gh .bs-tabs__vp:before,.bs-gh .bs-tabs__vp:after{' + tr('transition', 'none') + '}',
             '.bs-tabs__in{position:relative;display:inline-block;vertical-align:top;white-space:nowrap;' + trans('transform .2s cubic-bezier(.2,.8,.2,1)') + '}',
             'body.bs-stream-lite .bs-tabs__in,body.no--animation .bs-tabs__in,.bs-gh .bs-tabs__in{' + tr('transition', 'none') + '}',
+            // Phone-only native scrolling, with safe-area insets and room for focus scaling.
+            '.bs-tabs.bs-tabs--touch,body.bs-stream .bs-sh.bs-sh--touch .bs-tabs.bs-tabs--touch{left:4vw;right:4vw;left:calc(4vw + env(safe-area-inset-left,0px));right:calc(4vw + env(safe-area-inset-right,0px))}',
+            'body.bs-stream .bs-tabs--touch .bs-tabs__vp,body.bs-stream .bs-tn--touch .bs-tn__row{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none}',
+            '.bs-tabs--touch .bs-tabs__vp::-webkit-scrollbar,.bs-tn--touch .bs-tn__row::-webkit-scrollbar{display:none}',
+            '.bs-tabs--touch .bs-tabs__in{-webkit-transform:none!important;transform:none!important;padding:8px;box-sizing:content-box}',
+            '.bs-tabs--touch .bs-tabs__row .bs-tab--cut{opacity:1}',
+            '.bs-tabs--touch .bs-tabs__vp:before,.bs-tabs--touch .bs-tabs__vp:after{display:none}',
+            'body.bs-stream .bs-tn--touch .bs-tn__row{margin-left:4vw;margin-right:4vw;margin-left:calc(4vw + env(safe-area-inset-left,0px));margin-right:calc(4vw + env(safe-area-inset-right,0px));padding:calc(5vh + 3px) 8px 8px}',
+            '.bs-tn--touch .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
             // «сегменты» (владелец 2026-12-04, вариант 1 из шести): сервисы — одна общая капсула (фон «сумерки»), выбранный в ней
             // закрашен; «Сериалы · Фильмы» — отдельная капсула с кромкой справа на той же строке
@@ -11533,6 +11593,30 @@ var BSStream = (function () {
                 '.bs-sh .bs-st-card .card__badge--next-episode{top:.21em;right:.21em;left:auto;bottom:auto;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em)}' +
                 '.bs-sh .bs-st-card .card__vote{display:none}' +
             '}',
+            /* Touch home: fluid viewport sizing; JS supplies bounded px values on Chrome 47.
+             * This class is never applied on TV, including touch-capable TVs. */
+            'body.bs-stream-touch-tabs .head__title{visibility:hidden}',
+            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:38vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{left:4vw;right:4vw;bottom:2vh;width:auto;min-height:0;-webkit-transform:none!important;transform:none!important}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logo{height:8vh!important;max-width:92vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logoimg{max-width:65vw;max-height:8vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__name{font-size:3vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__meta{width:92vw;font-size:calc(12px + .3vh);margin-top:.5vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__badge{font-size:calc(12px + .3vh);margin-top:.5vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__descr{font-size:calc(12px + .3vh);min-height:0;max-height:4.8vh;line-height:1.4;margin-top:.7vh;-webkit-line-clamp:2}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btns{margin-top:1.5vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn{font-size:calc(12px + .3vh);margin-right:3vw;padding-left:3vw;padding-right:3vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn--ic{width:5.5vh;padding:0}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__ib{margin-right:0}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-tabs{left:4vw;right:4vw;top:1vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch>.scroll{-webkit-transform:none!important;transform:none!important}',
+            'body.bs-stream .bs-sh.bs-sh--touch .items-line__head{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;padding-left:4vw;padding-right:4vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .items-line__title{font-size:calc(14px + .5vh);-webkit-flex:1 1 auto;flex:1 1 auto;min-width:0;white-space:normal}',
+            'body.bs-stream .bs-sh.bs-sh--touch .items-line__more{position:relative;left:auto;right:auto;margin:.2em 0 .2em .8em;-webkit-flex:0 0 auto;flex:0 0 auto}',
+            'body.bs-stream .bs-sh.bs-sh--touch .items-line__body>.scroll>.scroll__content{padding-left:4vw;padding-right:4vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .card{width:34vw;max-width:220px;margin-right:4vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-st-card{padding-left:0}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-st-num{font-size:20.4vw;left:0;right:auto;top:auto;bottom:.15em;z-index:2;-webkit-text-stroke:2px #fff}',
             /* полоса просмотра, дата выхода */
             // прогресс — солнце на тёмной полосе по низу кадра (design2)
             '.bs-sp{position:absolute;left:0;right:0;bottom:0;height:.32em;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';background:' + NA('.75') + ';z-index:3;overflow:hidden}',

@@ -329,6 +329,7 @@
             $(info).addClass('bs-sh__info--empty');
             h.empty = true;
             if (bill) { tabs(); billboard(); }
+            homeViewport(root);
         }
         /* --- вкладки «Всё · сервисы · ＋ Мои сервисы» и «Сериалы · Фильмы» (задача 16) --- */
         function tab(box, key, text, on, cls) {
@@ -833,6 +834,7 @@
             if (c.items.length > n && c.items[c.active] && fn(c.scroll, 'update')) c.scroll.update(c.items[c.active].render(true));
         }
         function stop() {
+            if (phoneLook()) bodyClass('bs-stream-touch-tabs', false);
             h.dead = true;
             voteFree(h);
             art.stop();
@@ -862,9 +864,9 @@
 
         return {
             onCreate: function () { S.homes = (S.homes || 0) + 1; try { build(); } catch (e) { plain(e); } },
-            onStart: art.resume,
-            onPause: art.pause,
-            onResize: art.resize,
+            onStart: function () { art.resume(); homeViewport(comp.html); },
+            onPause: function () { art.pause(); if (phoneLook()) bodyClass('bs-stream-touch-tabs', false); },
+            onResize: function () { art.resize(); homeViewport(comp.html); },
             onController: function (ctrl) {
                 if (h.dead || !ctrl || !bill) return;
                 var t = ctrl.toggle;
@@ -883,6 +885,8 @@
                 };
             },
             onInstance: function (item, data) {
+                // Rows arrive asynchronously; size their cards after the core appends them.
+                if (phoneLook()) frame(function () { if (!h.dead) homeViewport(comp.html); });
                 if (h.dead || !data) return;
                 try {
                     if (data.bs_mark === 'svc') {
