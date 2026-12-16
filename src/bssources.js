@@ -2310,3 +2310,93 @@ var BSSources = (function () {
         played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline, _pfStart: pfStart, _pfStop: pfStop, _pfRec: pfRec,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();
+
+/* «Дополнительные плагины» (владелец 2026-12-16: «пусть сам пользователь решит»): плагины других авторов, которые люди
+ * просили. Каждый — свой переключатель в «Sunic Apps → Дополнительные плагины» (ключ bs_cand_<id>), по умолчанию
+ * ВЫКЛЮЧЕН и сам никогда не включается. Выключен — ни одного запроса. Включён — его адрес грузится один раз за запуск
+ * (как плагин из «Расширений» Lampa); уже стоит в «Расширениях» — второй раз не грузим. В «Смотреть», автоподбор и
+ * порядок источников (BSSources) они НЕ входят — это ручные плагины: у каждого своя кнопка или свой раздел.
+ * Риск: чужой плагин выполняется на странице Lampa с полным доступом ко всему (настройки, ключи, сеть) — поэтому только
+ * по выбору человека, с честной надписью. Адрес — только тот, что дали (правило 16: зеркал не выдумываем).
+ * Не добавлены (2026-12-16): online_mod.js (уже встроен — «Online Mod»), lampa.stream/modss (встроен — «MODS's»; отсюда
+ * отвечает 403 Cloudflare), showy.online/m.js и smotret24.ru/online.js (встроен «Showy без регистрации»), free.js (не
+ * источник — только флаги dmca). */
+var BSCandidates = (function () {
+    'use strict';
+    function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+    function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
+    function log(a, b) { try { console.log('BS plugins', a, b === undefined ? '' : b); } catch (e) {} }
+    function noty(t) { try { Lampa.Noty.show(t, { time: 5000 }); } catch (e) {} }
+    // kind: online — свой онлайн-кинотеатр (своя кнопка), iptv — телеканалы, torrent — торренты, nas — домашний NAS
+    var LIST = [
+        { id: 'cinemabywolf', kind: 'online', name: 'CinemaByWolf', url: 'https://bywolf88.github.io/lampa-plugins/cinemabywolf.js',
+          note: 'Онлайн-кинотеатр со своей кнопкой на карточке. В «Смотреть» не входит' },
+        { id: 'bylampa_cinema', kind: 'online', name: 'Cinema (bylampa)', url: 'https://bylampa.github.io/cinema.js',
+          warn: 'код плагина намеренно запутан — что он делает, проверить нельзя. Включайте, только если доверяете автору',
+          note: 'Онлайн-кинотеатр со своей кнопкой на карточке' },
+        { id: 'diesel', kind: 'iptv', name: 'Diesel (телеканалы)', url: 'https://andreyurl54.github.io/diesel5/diesel.js',
+          note: 'Для IPTV: проверка скорости, телепрограмма, скрытие каналов, родительский контроль' },
+        { id: 'bylampa_tv', kind: 'iptv', name: 'TV (bylampa)', url: 'https://bylampa.github.io/tv.js',
+          note: 'Телеканалы по своему плейлисту, с архивом передач' },
+        { id: 'rootu_tv', kind: 'iptv', name: 'my_iptv (rootu)', url: 'https://plugin.rootu.top/tv.js',
+          note: 'Телеканалы по своему плейлисту. Код сжат — прочитать его трудно' },
+        { id: 'numparser', kind: 'torrent', name: 'NUMParser (jac-red)', url: 'https://num.jac-red.ru/plugin/nmprs.js',
+          note: 'Только для торрентов: поиск раздач через jac-red. Нужен TorrServer' },
+        { id: 'synology', kind: 'nas', name: 'Synology NAS', url: 'https://and7ey.github.io/lampa/synology_nas.js',
+          note: 'Для тех, у кого есть Synology: фильмы с вашего NAS в домашней сети' }
+    ];
+    var done = {};
+    function key(c) { return 'bs_cand_' + c.id; }
+    function on(c) { return lsGet(key(c)) === 'true'; }
+    function strip(u) { return String(u || '').replace(/^https?:/i, '').toLowerCase(); }
+    /** Человек уже добавил этот адрес в «Расширения» Lampa (http или https — всё равно)? */
+    function userHas(c) {
+        var lists = [], i, k, want = strip(c.url);
+        try { lists.push(JSON.parse(lsGet('plugins') || '[]')); } catch (e) {}
+        try { if (Lampa.Plugins && Lampa.Plugins.get) lists.push(Lampa.Plugins.get()); } catch (e) {}
+        for (k = 0; k < lists.length; k++) {
+            if (Object.prototype.toString.call(lists[k]) !== '[object Array]') continue;
+            for (i = 0; i < lists[k].length; i++) {
+                var p = lists[k][i], url = typeof p === 'string' ? p : p && (p.url || p.link);
+                if (url && strip(url) === want) return true;
+            }
+        }
+        return false;
+    }
+    /** Подключить плагин c — один раз за запуск. */
+    function load(c) {
+        if (done[c.id]) return;
+        done[c.id] = true;
+        if (userHas(c)) { log('уже в «Расширениях»', c.url); return; }
+        try {
+            Lampa.Utils.putScriptAsync([c.url], null, function () { log('не подключён', c.url); }, function () { log('подключён', c.url); }, false);
+        } catch (e) { log('не подключён', c.url + ' ' + e.message); }
+    }
+    function loadAll() { for (var i = 0; i < LIST.length; i++) if (on(LIST[i])) load(LIST[i]); }
+    function describe(c) { return (c.warn ? 'Внимание: ' + c.warn + '. ' : '') + c.note; }
+    function addSettings() {
+        var api = Lampa.SettingsApi;
+        if (!api || !api.addParam) return;
+        api.addParam({
+            component: 'bs_update', param: { name: 'bs_cand_info', type: 'static' },
+            field: { name: 'Плагины других авторов', description: 'Мы их не проверяем и не отвечаем за их работу. Включённый плагин получает полный доступ к Lampa на этом ТВ. Выключенный не загружается' }
+        });
+        LIST.forEach(function (c) {
+            api.addParam({
+                component: 'bs_update', param: { name: key(c), type: 'trigger', 'default': false },
+                field: { name: c.name, description: describe(c) },
+                onChange: function (v) {
+                    var want = v === true || v === 'true';
+                    lsSet(key(c), String(want));
+                    if (!want) return noty(c.name + ' отключится после перезапуска Lampa');
+                    load(c);
+                }
+            });
+        });
+    }
+    function start() {
+        try { addSettings(); } catch (e) { log('настройки', e.message); }
+        try { loadAll(); } catch (e) { log('подключение', e.message); }
+    }
+    return { list: LIST, start: start, _load: load, _loadAll: loadAll, _describe: describe };
+})();

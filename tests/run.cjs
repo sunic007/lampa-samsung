@@ -2746,6 +2746,68 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         ls.setItem = realSet;
     }
 }
+/* ---- bssources.js: «Дополнительные плагины» — чужие плагины, человек включает сам (владелец 2026-12-16) ---- */
+{
+    const mkC = (store, plugins) => {
+        const mem = {}, loaded = [], params = [], fetched = [], noties = [];
+        if (!('account_email' in store)) store.account_email = '';
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : (d === undefined ? '' : d)), set: (k, v) => { mem[k] = v; } },
+            Utils: { protocol: () => 'http://', putScriptAsync: (urls, done, bad, ok) => { loaded.push.apply(loaded, urls); if (ok) ok(urls[0]); if (done) done(); } },
+            Noty: { show: x => noties.push(x) }, Listener: { follow() {} }, Plugins: { get: () => plugins || [] },
+            SettingsApi: { addParam: p => params.push(p) } };
+        const w = { localStorage: ls, fetch: u => { fetched.push(u); return { then() {} }; } };
+        const ctx = { window: w, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, JSON, String, Object, Array, setTimeout: () => 0, clearTimeout() {} };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;this.C=typeof BSCandidates === "undefined" ? null : BSCandidates;', ctx);
+        return { S: ctx.M, C: ctx.C, loaded, params, fetched, noties, store };
+    };
+    let r = mkC({});
+    t('доп. плагины: модуль есть', !!(r.C && r.C.list && r.C.list.length && typeof r.C.start === 'function'));
+    if (r.C) {
+        r.C.start();
+        const cands = r.params.filter(p => /^bs_cand_/.test(p.param.name) && p.param.type === 'trigger');
+        t('доп. плагины: у каждого свой переключатель bs_cand_<id>, по умолчанию выключен', cands.length === r.C.list.length &&
+            r.C.list.every(c => cands.some(p => p.param.name === 'bs_cand_' + c.id && p.param['default'] === false)));
+        t('доп. плагины: все пункты — в «Sunic Apps» (bs_update → раскладка), не в разделах Lampa', r.params.filter(p => /^bs_cand/.test(p.param.name)).every(p => p.component === 'bs_update'));
+        t('доп. плагины: выключены — ни одного запроса (ни скрипта, ни fetch)', r.loaded.length === 0 && r.fetched.length === 0);
+        const one = r.C.list.filter(c => c.id === 'cinemabywolf')[0];
+        r = mkC({ bs_cand_cinemabywolf: 'true' });
+        r.C.start(); r.C.start(); r.C._loadAll();
+        t('доп. плагины: включён один — грузится только его адрес, один раз за запуск', r.loaded.length === 1 && r.loaded[0] === one.url);
+        r = mkC({});
+        r.C.start();
+        const p1 = r.params.filter(p => p.param.name === 'bs_cand_synology')[0], mainWas = r.store.bs_src_main, ord = JSON.stringify(r.S.list.map(s => s.id));
+        p1.onChange(true); p1.onChange(true);
+        t('доп. плагины: включили в настройках — сразу грузится этот адрес, один раз', r.loaded.length === 1 && /synology_nas\.js$/.test(r.loaded[0]) && r.store.bs_cand_synology === 'true');
+        t('доп. плагины: включение не трогает главный источник и список источников «Смотреть»', r.store.bs_src_main === mainWas && r.store.bs_src_main_by === undefined &&
+            JSON.stringify(r.S.list.map(s => s.id)) === ord && !r.S.list.some(s => r.C.list.some(c => c.id === s.id || c.url === s.url)));
+        p1.onChange(false);
+        t('доп. плагины: выключили — честно «после перезапуска», больше не грузим', r.store.bs_cand_synology === 'false' && r.loaded.length === 1 && r.noties.some(x => /перезапуск/.test(x)));
+        r = mkC({ bs_cand_cinemabywolf: 'true' }, [{ url: 'https://bywolf88.github.io/lampa-plugins/cinemabywolf.js', status: 1 }]);
+        r.C.start();
+        t('доп. плагины: человек уже добавил его в «Расширения» — второй раз не грузим', r.loaded.length === 0);
+        r = mkC({});
+        r.C.start();
+        const descr = id => { const p = r.params.filter(x => x.param.name === 'bs_cand_' + id)[0]; return p ? String(p.field.description || '') : ''; };
+        t('доп. плагины: запутанный код (bylampa cinema.js) — предупреждение в описании', /запутан/i.test(descr('bylampa_cinema')) && /^Внимание/.test(descr('bylampa_cinema')));
+        t('доп. плагины: у обычных предупреждения нет', !/^Внимание/.test(descr('cinemabywolf')) && !/^Внимание/.test(descr('synology')));
+        t('доп. плагины: торрентный парсер помечен как торренты, не как источник «Смотреть»', /торрент/i.test(descr('numparser')) && r.C.list.filter(c => c.id === 'numparser')[0].kind === 'torrent');
+        t('доп. плагины: общий пункт честно говорит про риск (полный доступ к Lampa)', r.params.some(p => p.param.name === 'bs_cand_info' && /полный доступ/.test(String(p.field.description))));
+        // не дублируем встроенные источники: адреса из списка владельца, что уже есть (или покрыты своим), не добавляем
+        const strip = u => String(u).replace(/^https?:/i, '').toLowerCase();
+        const builtin = []; r.S.list.forEach(s => { if (s.url) builtin.push(strip(s.url)); (s.alt || []).forEach(a => builtin.push(strip(a))); });
+        t('доп. плагины: ни один не повторяет встроенный источник (адрес или зеркало)', r.C.list.every(c => builtin.indexOf(strip(c.url)) < 0));
+        const skip = ['https://nb557.github.io/plugins/online_mod.js', 'http://showy.online/m.js', 'https://nb557.github.io/plugins/free.js', 'http://smotret24.ru/online.js', 'http://lampa.stream/modss'];
+        t('доп. плагины: online_mod, showy m.js, free.js, smotret24, MODS\'s (lampa.stream) — не добавлены', r.C.list.every(c => skip.map(strip).indexOf(strip(c.url)) < 0));
+        t('доп. плагины: MODS\'s (lampa.stream/modss) уже встроен — свой переключатель в источниках', r.S.list.some(s => s.id === 'modss' && strip(s.url) === '//lampa.stream/modss'));
+        t('доп. плагины: rootu tv.js — один раз (в списке владельца дважды)', r.C.list.filter(c => /plugin\.rootu\.top\/tv\.js$/.test(c.url)).length === 1);
+        t('доп. плагины: id и адреса без повторов', new Set(r.C.list.map(c => c.id)).size === r.C.list.length && new Set(r.C.list.map(c => strip(c.url))).size === r.C.list.length);
+    }
+    const lay = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    t('доп. плагины: свой подраздел в «Sunic Apps» с пунктами bs_cand_*', /\['bs_extra', 'Дополнительные плагины'/.test(lay) && /\['bs_extra', \[[^\]]*'bs_cand_info'[^\]]*'bs_cand_cinemabywolf'/.test(lay));
+    t('доп. плагины: запускаются после источников, отдельным шагом', /\['BS sources'[^\n]*\n\s*\['BS plugins'/.test(lay));
+}
 /* ---- bssources.js: выбор кнопки «Смотреть» и подключение плагинов ---- */
 {
     const mk = (store, plugins, httpsFails) => {
@@ -5738,7 +5800,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSSeason' && order[order.length - 3] === 'BSTv' && order.length === 21 && order.indexOf('BSTurkRu') === order.indexOf('BSTurk') + 1 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSSeason' && order[order.length - 3] === 'BSTv' && order.length === 22 && order.indexOf('BSCandidates') === order.indexOf('BSSources') + 1 && order.indexOf('BSTurkRu') === order.indexOf('BSTurk') + 1 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
