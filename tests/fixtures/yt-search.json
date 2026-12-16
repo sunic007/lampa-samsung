@@ -1,0 +1,110 @@
+{
+  "_note": "Hand-made fixture shaped like youtubei/v1/search (TVHTML5 guest context, 2026-12): lockupViewModel items. Not a real response.",
+  "contents": {
+    "sectionListRenderer": {
+      "contents": [
+        {
+          "shelfRenderer": {
+            "content": {
+              "horizontalListRenderer": {
+                "items": [
+                  {
+                    "lockupViewModel": {
+                      "contentId": "aqz-KE-bpKQ",
+                      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                      "contentImage": {
+                        "thumbnailViewModel": {
+                          "image": {
+                            "sources": [
+                              { "url": "https://i.ytimg.com/vi/aqz-KE-bpKQ/default.jpg", "width": 120, "height": 90 },
+                              { "url": "https://i.ytimg.com/vi/aqz-KE-bpKQ/mqdefault.jpg", "width": 320, "height": 180 },
+                              { "url": "https://i.ytimg.com/vi/aqz-KE-bpKQ/maxresdefault.jpg", "width": 1280, "height": 720 }
+                            ]
+                          },
+                          "overlays": [
+                            { "thumbnailBottomOverlayViewModel": { "badges": [ { "thumbnailBadgeViewModel": { "text": "9:18", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT" } } ] } }
+                          ]
+                        }
+                      },
+                      "metadata": {
+                        "lockupMetadataViewModel": {
+                          "title": { "content": "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film" },
+                          "metadata": {
+                            "contentMetadataViewModel": {
+                              "metadataRows": [
+                                { "metadataParts": [ { "text": { "content": "Blender" } } ] },
+                                { "metadataParts": [ { "text": { "content": "25M views" } }, { "text": { "content": "10 years ago" } } ] }
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      "rendererContext": { "commandContext": { "onTap": { "innertubeCommand": { "watchEndpoint": { "videoId": "aqz-KE-bpKQ" } } } } }
+                    }
+                  },
+                  {
+                    "lockupViewModel": {
+                      "contentId": "LiveNews001",
+                      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                      "contentImage": {
+                        "thumbnailViewModel": {
+                          "image": { "sources": [ { "url": "https://i.ytimg.com/vi/LiveNews001/hqdefault_live.jpg", "width": 480, "height": 360 } ] },
+                          "overlays": [
+                            { "thumbnailBottomOverlayViewModel": { "badges": [ { "thumbnailBadgeViewModel": { "text": "LIVE", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE" } } ] } }
+                          ]
+                        }
+                      },
+                      "metadata": {
+                        "lockupMetadataViewModel": {
+                          "title": { "content": "World News <img src=x onerror=alert(1)> Live" },
+                          "metadata": { "contentMetadataViewModel": { "metadataRows": [ { "metadataParts": [ { "text": { "content": "News <b>Channel</b>" } }, { "text": { "content": "1.2K watching" } } ] } ] } }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "lockupViewModel": {
+                      "contentId": "PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                      "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+                      "metadata": { "lockupMetadataViewModel": { "title": { "content": "A playlist" } } },
+                      "rendererContext": { "commandContext": { "onTap": { "innertubeCommand": { "watchEndpoint": { "videoId": "PlayListVid" } } } } }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "itemSectionRenderer": {
+            "contents": [
+              {
+                "lockupViewModel": {
+                  "contentImage": {
+                    "thumbnailViewModel": {
+                      "image": { "sources": [ { "url": "https://evil.example/vi/x.jpg", "width": 320, "height": 180 }, { "url": "http://i.ytimg.com/vi/NestedVid01/mqdefault.jpg", "width": 320, "height": 180 } ] },
+                      "overlays": [ { "thumbnailBottomOverlayViewModel": { "badges": [ { "thumbnailBadgeViewModel": { "text": "1:02:33" } } ] } } ]
+                    }
+                  },
+                  "metadata": { "lockupMetadataViewModel": { "title": { "content": "  Nested   id\nvideo  " }, "metadata": { "contentMetadataViewModel": { "metadataRows": [ { "metadataParts": [ { "text": { "content": "Канал" } } ] } ] } } } },
+                  "rendererContext": { "commandContext": { "onTap": { "innertubeCommand": { "watchEndpoint": { "videoId": "NestedVid01" } } } } }
+                }
+              },
+              { "lockupViewModel": { "contentId": "aqz-KE-bpKQ", "contentType": "LOCKUP_CONTENT_TYPE_VIDEO", "metadata": { "lockupMetadataViewModel": { "title": { "content": "Duplicate" } } } } },
+              { "lockupViewModel": { "contentId": "bad id!", "metadata": { "lockupMetadataViewModel": { "title": { "content": "Bad id" } } } } },
+              { "lockupViewModel": { "contentId": "NoTitle0001", "contentType": "LOCKUP_CONTENT_TYPE_VIDEO", "metadata": { "lockupMetadataViewModel": { "title": { "content": "" } } } } },
+              {
+                "lockupViewModel": {
+                  "contentId": "ShortClip01",
+                  "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                  "contentImage": { "thumbnailViewModel": { "overlays": [ { "thumbnailBottomOverlayViewModel": { "badges": [ { "thumbnailBadgeViewModel": { "text": "0:45" } } ] } } ] } },
+                  "metadata": { "lockupMetadataViewModel": { "title": { "content": "Short clip" } } }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}
