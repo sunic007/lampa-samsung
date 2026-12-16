@@ -459,28 +459,31 @@
         lsSet(YT_DEVKEY, id);
         return lsGet(YT_DEVKEY) === id ? 'android|' + id : '';
     }
+    /* Ключ и его шифр — только здесь, в замыкании: ни в yt() (он виден через BSStream._yt.st()), ни в экспорте —
+     * иначе любой чужой плагин на странице прочитал бы ключ человека. Запросы с ключом делают только 76/77. */
+    var ytKB, ytKR = null, ytKV = '';
     function ytKeyBox() {
-        var Y = yt(), B = window.BSTelegram, c = B && B.crypt, dev;
-        if (Y.keyBox !== undefined) return Y.keyBox;
+        var B = window.BSTelegram, c = B && B.crypt, dev;
+        if (ytKB !== undefined) return ytKB;
         dev = c && fn(c, 'key') && fn(c, 'seal') && fn(c, 'open') ? ytDev() : '';
-        Y.keyBox = dev ? { c: c, k: c.key('bs-yt-key-v1|' + dev) } : null;
-        return Y.keyBox;
+        ytKB = dev ? { c: c, k: c.key('bs-yt-key-v1|' + dev) } : null;
+        return ytKB;
     }
     function ytKeyPut(key) {
-        var Y = yt(), box = ytKeyBox(), raw = key;
+        var box = ytKeyBox(), raw = key;
         try { if (box) raw = JSON.stringify(box.c.seal(box.k, key)); } catch (e) { raw = key; }
         lsSet(YT_KEY, raw);
-        Y.keyRaw = raw; Y.keyVal = key;
+        ytKR = raw; ytKV = key;
     }
     function ytKeyGet() {
-        var Y = yt(), raw = lsGet(YT_KEY) || '', box, val = '', o = null;
+        var raw = lsGet(YT_KEY) || '', box, val = '', o = null;
         if (!raw) return '';
-        if (Y.keyRaw === raw) return Y.keyVal;
+        if (ytKR === raw) return ytKV;
         if (raw.charAt(0) === '{') {
             box = ytKeyBox();
             try { o = JSON.parse(raw); val = box ? box.c.open(box.k, o) : ''; } catch (e) { val = ''; }
             val = typeof val === 'string' && /^[\w.-]{20,200}$/.test(val) ? val : '';   // чужой телевизор, испорчено — ключа нет
-            Y.keyRaw = raw; Y.keyVal = val;
+            ytKR = raw; ytKV = val;
             return val;
         }
         if (!/^[\w.-]{20,200}$/.test(raw)) return '';
@@ -1147,10 +1150,11 @@
     /* --- ключ Gemini с телефона по QR (как в Sunic Voice): ТВ придумывает тему ntfy и секрет, QR ведёт на страницу
      * sunic.stream/voice/pair.html#<тема>.<секрет>; телефон запечатывает ключ секретом и шлёт в тему; ТВ по очереди
      * опрашивает серверы раз в 2,5 с, 15 минут, и открывает сообщение. Шифр — Crypt из bstg.js (BSTelegram.crypt). --- */
+    var ytPK = null;                                                  // ключ шифра пары — в замыкании, не в yt().pair
     function ytCrypt() { var B = window.BSTelegram, c = B && B.crypt; return c && fn(c, 'key') && fn(c, 'open') && fn(c, 'secret') && fn(c, 'rnd') ? c : null; }
     function ytPairStop() {
         var Y = yt(), p = Y.pair;
-        Y.pair = null;
+        Y.pair = null; ytPK = null;
         if (p) { clearInterval(p.timer); if (p.h) p.h.stop(); p.h = null; }
     }
     /** cbs: note(текст) — подсказка под QR, done() — ключ сохранён, old() — код устарел. Ответ: адрес для QR или ''. */
@@ -1161,8 +1165,9 @@
         try {
             r = C.rnd(16); secret = C.secret();
             for (i = 0; i < r.length; i++) topic += a.charAt(r[i] % a.length);
-            p = Y.pair = { topic: topic, key: C.key('svoice-pair-v1|' + secret), since: {}, ri: 0, until: Date.now() + YT_PAIR_MIN * 60000, h: null, cbs: cbs || {}, timer: 0 };
-        } catch (e) { Y.pair = null; return ''; }
+            ytPK = C.key('svoice-pair-v1|' + secret);
+            p = Y.pair = { topic: topic, since: {}, ri: 0, until: Date.now() + YT_PAIR_MIN * 60000, h: null, cbs: cbs || {}, timer: 0 };
+        } catch (e) { Y.pair = null; ytPK = null; return ''; }
         p.timer = setInterval(ytPairPoll, YT_PAIR_MS);
         ytPairPoll();
         return YT_PAIR_PAGE + '#' + topic + '.' + secret;
@@ -1182,7 +1187,7 @@
                 if (!m || m.event !== 'message' || typeof m.message !== 'string' || m.message.length > 4000) continue;
                 if (typeof m.id === 'string' && /^[\w-]{1,40}$/.test(m.id)) my.since[relay] = m.id;
                 sealed = null; try { sealed = JSON.parse(m.message); } catch (e2) { continue; }
-                opened = C.open(my.key, sealed);                      // чужое или изменённое сообщение — пусто
+                opened = ytPK ? C.open(ytPK, sealed) : null;                      // чужое или изменённое сообщение — пусто
                 if (opened === null || opened === undefined || opened === false || opened === '') continue;
                 key = ytKeyFrom(opened);
                 if (!key) { if (my.cbs.note) my.cbs.note('Это не похоже на ключ Gemini. Скопируйте ключ из Google AI Studio целиком и отправьте ещё раз.'); continue; }
