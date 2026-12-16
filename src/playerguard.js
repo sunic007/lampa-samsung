@@ -234,6 +234,8 @@ var BSGuard = (function () {
         if (isTorrent(data)) { log('torrent — не следим'); return; }
         // «Телеканалы» (bstv.js) переключают каналы сами, мимо playdata — сторож чинил бы первый канал и закрывал плеер
         if (data.bstv) { log('Телеканалы — следят сами'); return; }
+        // «YouTube» с переводом (bsstream, 76-youtube.js): поток YouTube один, источников и качеств у нас нет
+        if (data.bs_yt) { log('YouTube с переводом — не следим'); return; }
         // YouTube играет свой плеер (мост youtube.html): источников и качеств у нас нет — «Источник не отвечает» ему бессмыслен (тестировщик 2.4.59)
         if (isYoutube(data)) { log('YouTube — не следим'); return; }
         s = {

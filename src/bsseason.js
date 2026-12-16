@@ -273,7 +273,7 @@ var BSSeason = (function () {
      * поиск «Стрима», «Караоке» (и его поиск), «Хронология», «Источник», «Все серии». Настройки, меню выбора, поиск Lampa и
      * видео — классами body в CSS (seasonCss). */
     // + «Турецкие сериалы» (src/bsturk.js): сплошной чёрный фон .bs-tk в обоих видах — снег за ним невидим, но анимировался бы
-    var SEASON_WORK = { bs_stream_search: 1, bs_karaoke: 1, bs_chrono: 1, bs_stream_source: 1, bs_stream_episodes: 1, bs_turk: 1, bs_turk_grid: 1 };
+    var SEASON_WORK = { bs_stream_search: 1, bs_karaoke: 1, bs_youtube: 1, bs_chrono: 1, bs_stream_source: 1, bs_stream_episodes: 1, bs_turk: 1, bs_turk_grid: 1 };
     // и карточка фильма «Стрима»: свой сплошной фон — снег за ней невидим, но анимировался бы (ревью 2026-12-14)
     var SEASON_WORK_STREAM = { full: 1 };
     /** Место слоя под активный экран: главная со своим сплошным фоном («Стрим» .bs-sh, «Кинозал» / «Подборки» / «Витрина» .bs-home)
