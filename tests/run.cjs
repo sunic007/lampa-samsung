@@ -14715,6 +14715,133 @@ async function serviceTests() {
         /if \(bsLookGate\(startAppWithDeepLink\)\) return;/.test(src) && (src.match(/!bsStarted && !bsLookGate\(countdown\)/g) || []).length === 2 && /function bsLookGate\(go\) \{[\s\S]{0,900}window\.bsCssWait\(go\) === true/.test(src));
 }
 /* ==== BUG-005:end ==== */
+/* ---- bssources.js: источники проверяем заранее, пока открыта карточка (владелец 2026-12-16, вариант А) ---- */
+{
+    function pfEnv(opt) {
+        opt = opt || {};
+        const store = Object.assign({}, opt.store || {}), timers = [], fetched = [], pending = [];
+        let tid = 0, act = { component: 'full', card: { id: 550, title: 'Бойцовский клуб' } }, opened = false;
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const follows = {};
+        const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show() {} },
+            Listener: { follow: (n, f) => { (follows[n] = follows[n] || []).push(f); } }, Plugins: { get: () => [] },
+            Player: { opened: () => opened, listener: { follow() {} } }, PlayerVideo: { listener: { follow() {} } },
+            Activity: { active: () => act, backward() {} } };
+        const win = { localStorage: ls, location: { protocol: 'file:' },
+            fetch: (u, o) => { fetched.push(u + ' ' + (o && o.method)); return { then: (ok, bad) => { pending.push({ u, ok, bad }); } }; } };
+        if (opt.weak) win.BSDevice = { weak: () => true };
+        if (opt.noFetch) delete win.fetch;
+        const ctx = { window: win, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} },
+            setTimeout: (f, ms) => { const id = ++tid; timers.push({ id, f, ms }); return id; },
+            clearTimeout: id => { const i = timers.findIndex(x => x.id === id); if (i >= 0) timers.splice(i, 1); },
+            setInterval() { return 0; }, clearInterval() {}, JSON, String, Object, Array, Date, Math, encodeURIComponent };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        return { M: ctx.M, store, timers, fetched, pending, follows, setAct: a => { act = a; }, setOpened: v => { opened = v; },
+            tick: () => { const x = timers.shift(); if (x) x.f(); return !!x; },
+            // проверка: все ответы хостов, по одному, с паузами; answer(url) → true (ответил) / false (нет)
+            runAll(answer) { for (let n = 0; n < 100; n++) { if (pending.length) { const p = pending.shift(); if (answer(p.u)) p.ok(); else p.bad(); continue; } if (!this.tick()) break; } } };
+    }
+    const card = { id: 550, title: 'Бойцовский клуб' };
+    const b = (cls, subtitle, text) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => text || '' });
+    const btns = [b('view--online lampac--button', 'Z01 2.1', 'Онлайн'), b('view--online view--online_mod', 'Online Mod', 'Онлайн'),
+        b('view--online smotret24--button', 'Showy', 'Онлайн'), b('view--online view--lordfilm', 'Lordfilm', 'Онлайн'), b('view--torrent', '', 'Торренты'),
+        b('view--online', 'Свой источник', 'Онлайн')];
+
+    // выключатель, слабый ТВ, нет fetch — ничего не запускаем и не спрашиваем
+    let E = pfEnv({ store: { bs_src_prefetch: 'false' } });
+    t('заранее: bs_src_prefetch=false — не проверяем', E.M._pfStart(card) === false && E.timers.length === 0 && E.fetched.length === 0);
+    E = pfEnv({ weak: true });
+    t('заранее: слабый ТВ (lite) — не проверяем', E.M._pfStart(card) === false && E.timers.length === 0);
+    E = pfEnv({ store: { bs_smooth: 'true' } });
+    t('заранее: «Плавный режим» — не проверяем', E.M._pfStart(card) === false && E.timers.length === 0);
+    E = pfEnv({ noFetch: true });
+    t('заранее: нет fetch (старый Tizen) — не проверяем', E.M._pfStart(card) === false);
+
+    // одна карточка — одна проверка: по одному источнику, с паузой, только включённые онлайн-источники
+    E = pfEnv({ store: { bs_src_showy: 'false' } });
+    t('заранее: открыли карточку — проверка начата', E.M._pfStart(card) === true && E.timers.length === 1 && E.fetched.length === 0);
+    t('заранее: второй вызов на той же карточке — не второй круг', E.M._pfStart(card) === false && E.timers.length === 1);
+    E.tick();
+    t('заранее: один запрос за раз (HEAD, ответ не читаем)', E.fetched.length === 1 && / HEAD$/.test(E.fetched[0]) && E.pending.length === 1);
+    t('заранее: на каждый запрос — свой срок 8 с', E.timers.some(x => x.ms === 8000));
+    E.pending.shift().ok();
+    t('заранее: между источниками пауза 300 мс', E.fetched.length === 1 && E.timers.some(x => x.ms === 300));
+    E.runAll(u => !/akter-black/.test(u));
+    const hosts = E.fetched.map(f => f.replace(/^https?:\/\/([^\/]+).*$/, '$1'));
+    t('заранее: проверены только включённые онлайн-источники (без выключенного Showy, без торрентов, без Skaz и своих плагинов)',
+        hosts.join() === 'z01.online,nb557.github.io,lam.akter-black.com,cdn.jsdelivr.net');
+    t('заранее: в адресах нет названия фильма и номера карточки', E.fetched.every(f => !/550|%D0|Бойц/.test(f)));
+    const rec = E.M._pfRec(card);
+    t('заранее: итог записан — ok и dead, время', !!rec && rec.ok.join() === 'z01,online_mod,lordfilm' && rec.dead.join() === 'lampac_akter' && rec.t > 0);
+    t('заранее: запись маленькая — без адресов и названий', !/http|Бойц/.test(E.store.bs_src_pf) && E.store.bs_src_pf.length < 120);
+    t('заранее: после конца проверки таймеров нет', E.timers.length === 0);
+    t('заранее: свежая запись есть — снова не проверяем', E.M._pfStart(card) === false && E.timers.length === 0);
+    t('заранее: ключ как у поиска, с видом (фильм / сериал — у TMDB номера пересекаются)', 'm550' in JSON.parse(E.store.bs_src_pf));
+
+    // ушли с карточки — проверка останавливается, запросов больше нет
+    E = pfEnv();
+    E.M._pfStart(card); E.tick(); E.pending.shift().ok();
+    E.setAct({ component: 'category', card: null });
+    E.M._onActivity({ type: 'start', component: 'category' });
+    t('заранее: ушли с карточки — таймеры сняты', E.timers.length === 0);
+    E.runAll(() => true);
+    t('заранее: ушли с карточки — больше ни одного запроса и записи нет', E.fetched.length === 1 && !E.M._pfRec(card));
+    // ответ хоста пришёл уже после ухода — ничего не начинает
+    E = pfEnv();
+    E.M._pfStart(card); E.tick();
+    E.setAct({ component: 'main' });
+    const late = E.pending.shift(); late.ok();
+    t('заранее: поздний ответ после ухода — следующего запроса нет', E.fetched.length === 1 && E.timers.length === 0);
+    // включили видео — стоп
+    E = pfEnv();
+    E.M._pfStart(card); E.tick(); E.setOpened(true); E.pending.shift().ok(); E.runAll(() => true);
+    t('заранее: включили видео — проверка остановлена', E.fetched.length === 1 && !E.M._pfRec(card));
+    // нажали «Смотреть» (поиск этого фильма) — стоп
+    E = pfEnv();
+    E.M._pfStart(card); E.tick(); E.M.startSearch(550, 'z01'); E.pending.shift().ok(); E.runAll(() => true);
+    t('заранее: начали поиск «Смотреть» — проверка остановлена', E.fetched.length === 1 && E.timers.length === 0);
+    // поиск уже идёт — не начинаем
+    E = pfEnv(); E.M.startSearch(550, 'z01');
+    t('заранее: человек уже ищет этот фильм — не начинаем', E.M._pfStart(card) === false);
+    // хост молчит 8 с — мёртв, идём дальше
+    E = pfEnv();
+    E.M._pfStart(card); E.tick();
+    const dog = E.timers.find(x => x.ms === 8000); E.timers.splice(E.timers.indexOf(dog), 1); dog.f();
+    t('заранее: хост молчит 8 с — помечен и следующий через паузу', E.timers.some(x => x.ms === 300));
+    E.pending.length = 0; E.runAll(() => true);
+    t('заранее: молчавший — в dead', E.M._pfRec(card).dead.join() === 'z01');
+
+    // запись устаревает за сутки; хранится не больше ~200
+    E = pfEnv({ store: { bs_src_pf: JSON.stringify({ m550: { t: Date.now() - 25 * 3600000, ok: ['online_mod'], dead: ['z01'] } }) } });
+    t('заранее: запись старше суток — не берём', E.M._pfRec(card) === null && E.M._candidates(btns).map(c => c.key).join() === 'z01,online_mod,showy,lordfilm,x:Свой источник');
+    t('заранее: устаревшая запись — проверяем снова', E.M._pfStart(card) === true);
+    const many = {}; for (let i = 1; i <= 230; i++) many['m' + i] = { t: Date.now() - (300 - i) * 1000, ok: ['z01'], dead: [] };
+    E = pfEnv({ store: { bs_src_pf: JSON.stringify(many) } });
+    E.setAct({ component: 'full', card: { id: 9999, title: 'X' } }); E.M._pfStart({ id: 9999, title: 'X' }); E.runAll(() => true);
+    const kept = JSON.parse(E.store.bs_src_pf);
+    t('заранее: записей не больше 200, вытесняются старые', Object.keys(kept).length === 200 && 'm9999' in kept && !('m1' in kept) && 'm230' in kept);
+
+    // «Смотреть» со свежей записью: ответившие — первыми, молчавший — последним (но не убран); главный не меняется
+    const fresh = JSON.stringify({ m550: { t: Date.now(), ok: ['online_mod', 'showy', 'lordfilm'], dead: ['z01'] } });
+    E = pfEnv({ store: { bs_src_pf: fresh, bs_src_main: 'z01', bs_src_main_by: 'user' } });
+    t('заранее: «Смотреть» — сначала ответившие, молчавший главный — последним, свой плагин перед ним',
+        E.M._candidates(btns, card).map(c => c.key).join() === 'online_mod,showy,lordfilm,x:Свой источник,z01');
+    t('заранее: без карточки берём открытую (поиск giveUp)', E.M._candidates(btns).map(c => c.key)[0] === 'online_mod');
+    t('заранее: главный источник и порядок в настройках не тронуты', E.store.bs_src_main === 'z01' && E.store.bs_src_main_by === 'user' && E.M.order()[0] === 'z01');
+    // запись есть — при выборе порядка ничего не пишется (ни главный, ни отметки)
+    const before = JSON.stringify(E.store);
+    E.M._candidates(btns, card);
+    t('заранее: чтение записи ничего не пишет', JSON.stringify(E.store) === before);
+    // записи нет — порядок прежний (как до этой версии)
+    E = pfEnv();
+    t('заранее: записи нет — порядок источников прежний', E.M._candidates(btns, card).map(c => c.key).join() === 'z01,online_mod,showy,lordfilm,x:Свой источник');
+    // карточка открылась (событие full) — проверка начинается сама
+    E = pfEnv();
+    E.M.start();
+    E.follows.full.forEach(f => f({ type: 'complite', data: { movie: card } }));
+    t('заранее: событие карточки full — проверка запланирована (не сразу: карточка рисуется)', E.timers.some(x => x.ms === 1500));
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);
