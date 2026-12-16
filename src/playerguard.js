@@ -213,7 +213,7 @@ var BSGuard = (function () {
      *  Без автовыбора — ручная настройка, кроме уже известных таких серверов при плеере ТВ. */
     function beforeStart(data) {
         restorePlayer();                        // прошлый просмотр мог оставить свой плеер
-        if (!enabled() || !data || !onTizen() || isChannel(data) || isTorrent(data)) return;
+        if (!enabled() || !data || !onTizen() || isChannel(data) || isTorrent(data) || data.bs_yt) return;   // «YouTube» выбирает плеер сам, на время видео
         try { if (plainBefore(data)) log('сервер', hostKey(data.url), '— сразу по http'); } catch (e) {}
         var hard = isHls(data.url) && learned(data.url);
         if (autoPlayer()) {

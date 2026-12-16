@@ -478,7 +478,7 @@
     function ytDuck(s) {
         var mode = ytDuckMode(), v, lv;
         if (s.duck || mode === 'off') return;
-        v = ytVideo(); if (!v) return;
+        v = ytVideo(); if (!v || typeof v.volume !== 'number') return;      // плеер Samsung (AVPlay): громкости у него нет
         lv = mode === '30' ? 0.3 : 0.1;
         try { s.duck = { original: v.volume }; v.volume = lv; } catch (e) { s.duck = null; }
         try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(lv); } catch (e2) {}
@@ -760,6 +760,7 @@
     /** Конец сеанса: всё остановить и отпустить — таймер, запросы, соединение, голос, громкость, слушатели, звуковой контекст. */
     function ytEnd(text) {
         var Y = yt(), s = Y.ses, ac = Y.ac;
+        Y.menu = false;                                             // ядро закрывает Select без onBack
         if (!s) return;
         Y.ses = null;
         clearInterval(s.timer); clearTimeout(Y.menuT); Y.menuT = 0;
@@ -850,10 +851,11 @@
     /** Цветные кнопки, пока идёт наше видео: зелёная — перевод вкл/выкл, жёлтая — язык, красная — стоп, синяя — настройки. */
     function ytKey(e) {
         var Y = yt(), s = Y.ses, c = e && e.keyCode, open = false;
-        if (!s || !e || e.repeat || (c !== 403 && c !== 404 && c !== 405 && c !== 406)) return;
+        if (!s || !e || (c !== 403 && c !== 404 && c !== 405 && c !== 406)) return;
         try { open = !!Lampa.Player.opened(); } catch (x) { open = false; }
         if (!open) return;
         try { e.preventDefault(); e.stopImmediatePropagation(); } catch (x2) {}
+        if (e.repeat) return;                                       // удержание кнопки — не наше и не чужое
         if (Y.menu) return;                                         // открыты настройки перевода — там выбирают пультом
         if (c === 404) { if (s.translating) ytTransOff(s); else ytTransOn(s); }
         else if (c === 403) { if (s.translating) ytTransOff(s, 'Перевод остановлен. Зелёная кнопка — включить.'); }
