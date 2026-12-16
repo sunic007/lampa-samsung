@@ -317,7 +317,7 @@ var BSStream = (function () {
                 Lampa.Settings.listener.follow('open', S.setFollow);
             }
             // значок поиска в шапке Lampa (на экранах, где шапка есть) — тоже свой экран
-            S.headFollow = function (e) { try { if (okGuard(e)) return; onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
+            S.headFollow = function (e) { try { secWantDrop(); if (okGuard(e)) return; onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
             if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
             if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
             S.keyDown = function (e) {
@@ -939,6 +939,7 @@ var BSStream = (function () {
             TN.on = true;
             topBuild();
             try { topScreen(Lampa.Activity.active()); } catch (e) {}
+            try { secBarSync(Lampa.Activity.active()); } catch (e) {}   // «Стрим» включили снова на экране раздела — строка тоже
             layer();
         }
         return true;
@@ -1138,8 +1139,10 @@ var BSStream = (function () {
             try { Lampa.Noty.show('Раздел «Турецкие сериалы» недоступен'); } catch (e) {}
             return;
         }
+        secWant('', null);                                 // пункт меню — экран раздела больше не ждём
         if (secAt(a)) {                                    // экран раздела (часть главной, выбрано «Для вас»)
-            if (key === 'home') { S.tabsFocus = ''; return A.backward(); }   // «Для вас» — назад на главную, фокус в меню
+            S.tabsFocus = '';                              // вернёмся на главную не с вкладки раздела
+            if (key === 'home') return A.backward();       // «Для вас» — назад на главную, фокус в меню
             var so = topObj(key);
             if (so) A.replace(so, true);                   // другой пункт — вместо экрана раздела: «Назад» с него — на главную
             return;
@@ -1162,6 +1165,7 @@ var BSStream = (function () {
         var prev = TN.prev;
         TN.prev = name;
         if (!TN.on) return false;
+        secBarPrev(name);                                     // пульт экрана раздела (бывает не 'content') — туда вернёт строка
         if (name === TOP) { bodyClass('bs-tn-focus', true); topLook(); return false; }
         if (name === 'menu') {
             if ($('body').hasClass('bs-stream-all')) { topLook(); return false; }
@@ -1307,10 +1311,13 @@ var BSStream = (function () {
         var en = Lampa.Controller.enabled() || {}, name = en.name || '';
         if (code === 38) {
             if (!TOP_LIVE[name] || S.keyRep) { later(topLook); return; }   // зажатое «вверх» в меню не выезжает
+            // экран раздела (чужой экран): «фокус не сдвинулся» — не повод уходить наверх (плагин двигает фокус сам, позже
+            // или без hover:focus). Наверх — только когда экран сам уходит в шапку (topTake 'head' → строка вкладок)
+            if (SB.el && name !== CT_STABS) { later(topLook); return; }
             var was = TN.foc, ctrl = en.controller;
             later(function () {
                 var now = Lampa.Controller.enabled() || {};
-                if (now.controller === ctrl && TN.foc === was) { if (name === CT_STABS || !secBarFocus(name)) topFocus(); }
+                if (now.controller === ctrl && TN.foc === was) topFocus();
                 else topLook();
             });
             return;
@@ -2156,9 +2163,12 @@ var BSStream = (function () {
     // SB_LEFT — отступ строки слева, как у строки главной (поле меню Lampa 1.8em + отступ строки 2.4em); SB_H — место под меню
     // и строкой (строка кончается на ~8.4em) с зазором — экран раздела начинается ниже
     var CT_STABS = 'bs_stream_sectabs', SB_ID = 'bs-sec-tabs', SB_WAIT = 2000, SB_LEFT = 4.2, SB_H = 9.2;
-    var SB = { el: null, tabs: null, act: null, id: '', last: null, prev: '', want: null };
+    var SB = { el: null, tabs: null, act: null, id: '', last: null, prev: '', want: null, fit: [] };
     /** ОК на вкладке раздела id (с главной home): следующий экран поверх неё — экран раздела. '' — не ждём. */
-    function secWant(id, home) { SB.want = id && home ? { id: id, home: home, at: Date.now() } : null; }
+    function secWant(id, home) { SB.want = id && home ? { id: id, home: home, at: Date.now(), armed: false } : null; }
+    /** Человек нажал ОК на чём-то ещё (карточка, пункт меню) после ОК на вкладке раздела: экран раздела больше не ждём
+     *  (иначе за SB_WAIT мс пометили бы чужой экран). Нажатие самого пункта раздела (secOpen) — до armed, его не считаем. */
+    function secWantDrop() { if (SB.want && SB.want.armed) SB.want = null; }
     /** Экран создаётся ('init', до 'start'; ядро ещё не положило его в список): открыт с вкладки раздела — пометить. */
     function secMark(o) {
         var w = SB.want, a = null;
@@ -2217,10 +2227,30 @@ var BSStream = (function () {
             back: function () { secBarBack(); }
         });
         if (on) tabsScroll(bar, on);                                // много вкладок — выбранная видна
+        frame(function () { if (SB.act === o) secBarFit(); });
         try { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); } catch (e) {}
         topLook();
     }
+    /** Списки экрана раздела (.layer--wheight: высоту им ставит ядро — окно минус шапка, а шапки нет) — не ниже экрана: от
+     *  своего верха до низа окна. У экрана плагина над списком бывает своя шапка — общей поправки CSS (9.2em) мало, низ
+     *  списка уходил за экран. Меряем один раз на кадре (не в нажатии) и при каждом входе на строку; снимаем в secBarOff. */
+    function secBarFit() {
+        var o = SB.act, root = null, els, i, top, h = window.innerHeight || 0;
+        try { root = o && o.activity && fn(o.activity, 'render') ? o.activity.render(true) : null; } catch (e) { root = null; }
+        if (!root || !root.querySelectorAll || !h) return;
+        if (root.jquery) root = root[0];
+        if (!root || !root.querySelectorAll) return;
+        els = root.querySelectorAll('.layer--wheight');
+        for (i = 0; i < els.length; i++) {
+            top = els[i].getBoundingClientRect ? els[i].getBoundingClientRect().top : 0;
+            if (!(top > 0) || top >= h) continue;
+            els[i].style.maxHeight = Math.max(80, Math.round(h - top)) + 'px';
+            if (SB.fit.indexOf(els[i]) < 0) SB.fit.push(els[i]);
+        }
+    }
     function secBarOff() {
+        for (var i = 0; i < SB.fit.length; i++) SB.fit[i].style.maxHeight = '';
+        SB.fit = [];
         if (!SB.el) return;
         try { $(SB.el).remove(); } catch (e) { if (SB.el.parentNode) SB.el.parentNode.removeChild(SB.el); }
         SB.el = SB.tabs = SB.act = SB.last = null;
@@ -2228,10 +2258,14 @@ var BSStream = (function () {
         bodyClass('bs-sec-on', false);
         topLook();
     }
+    /** Пульт экрана раздела (у плагина бывает свой, не 'content'): со строки «вниз» — к нему. Зовёт и topTake на каждое
+     *  переключение, пока строка стоит: окна (select, modal…), меню, шапка и сама строка — не пульт экрана. */
+    function secBarPrev(name) { if (SB.el && name && name !== CT_STABS && name !== TOP && !GUARD_PASS.test(name)) SB.prev = name; }
     /** Пульт — на строку (вверх с экрана, вниз из меню сверху). prev — откуда пришли (туда вернёт «вниз»). */
     function secBarFocus(prev) {
         if (!SB.el || !SB.tabs) return false;
-        if (prev && prev !== CT_STABS && !GUARD_PASS.test(prev)) SB.prev = prev;
+        secBarPrev(prev);
+        secBarFit();
         Lampa.Controller.toggle(CT_STABS);
         return true;
     }
@@ -2810,8 +2844,10 @@ var BSStream = (function () {
             secOpen(tab);
             try { now = Lampa.Activity.active(); } catch (e) {}
             if (now && now !== was) { S.tabsFocus = focusKey || ''; secGuard(now); }
+            if (SB.want) SB.want.armed = true;                      // пункт нажат; следующее ОК человека — уже не он (secWantDrop)
             return;
         }
+        secWant('', null);                                          // вкладка сервиса — экран раздела больше не ждём
         var a = null;
         try { a = Lampa.Activity.active(); } catch (e) {}
         if (!a || a.component !== 'main' || a.source === NP) return;

@@ -43,6 +43,7 @@
             TN.on = true;
             topBuild();
             try { topScreen(Lampa.Activity.active()); } catch (e) {}
+            try { secBarSync(Lampa.Activity.active()); } catch (e) {}   // «Стрим» включили снова на экране раздела — строка тоже
             layer();
         }
         return true;
@@ -242,8 +243,10 @@
             try { Lampa.Noty.show('Раздел «Турецкие сериалы» недоступен'); } catch (e) {}
             return;
         }
+        secWant('', null);                                 // пункт меню — экран раздела больше не ждём
         if (secAt(a)) {                                    // экран раздела (часть главной, выбрано «Для вас»)
-            if (key === 'home') { S.tabsFocus = ''; return A.backward(); }   // «Для вас» — назад на главную, фокус в меню
+            S.tabsFocus = '';                              // вернёмся на главную не с вкладки раздела
+            if (key === 'home') return A.backward();       // «Для вас» — назад на главную, фокус в меню
             var so = topObj(key);
             if (so) A.replace(so, true);                   // другой пункт — вместо экрана раздела: «Назад» с него — на главную
             return;
@@ -266,6 +269,7 @@
         var prev = TN.prev;
         TN.prev = name;
         if (!TN.on) return false;
+        secBarPrev(name);                                     // пульт экрана раздела (бывает не 'content') — туда вернёт строка
         if (name === TOP) { bodyClass('bs-tn-focus', true); topLook(); return false; }
         if (name === 'menu') {
             if ($('body').hasClass('bs-stream-all')) { topLook(); return false; }
@@ -411,10 +415,13 @@
         var en = Lampa.Controller.enabled() || {}, name = en.name || '';
         if (code === 38) {
             if (!TOP_LIVE[name] || S.keyRep) { later(topLook); return; }   // зажатое «вверх» в меню не выезжает
+            // экран раздела (чужой экран): «фокус не сдвинулся» — не повод уходить наверх (плагин двигает фокус сам, позже
+            // или без hover:focus). Наверх — только когда экран сам уходит в шапку (topTake 'head' → строка вкладок)
+            if (SB.el && name !== CT_STABS) { later(topLook); return; }
             var was = TN.foc, ctrl = en.controller;
             later(function () {
                 var now = Lampa.Controller.enabled() || {};
-                if (now.controller === ctrl && TN.foc === was) { if (name === CT_STABS || !secBarFocus(name)) topFocus(); }
+                if (now.controller === ctrl && TN.foc === was) topFocus();
                 else topLook();
             });
             return;

@@ -7633,6 +7633,79 @@ async function serviceTests() {
             V.go('sec_karaoke', '', 'tab:sec_karaoke');
             t('вкладки раздела: «Караоке» (свой экран во весь экран) — без строки', stack.length === 2 && !stack[1].bs_sec && !bar());
             A.backward(); kill();
+            {   // ревью 2026-12-16: у плагина свой пульт (не 'content'); пульт ходит по-настоящему: вверх → строка, вниз → тот же пульт
+                const realEnabled = C.enabled;
+                V.go('sec_a_quality', '', 'tab:sec_a_quality');
+                T.take('plugin_ctrl');                                       // экран плагина взял пульт своим контроллером
+                T.take('select'); T.take('plugin_ctrl');                     // его окно выбора открылось и закрылось
+                z.calls.toggles.length = 0; T.take('head'); z.flush();       // вверх с верхнего ряда: плагин уходит в шапку
+                const upTo = z.calls.toggles.slice(-1)[0];
+                T.take('bs_stream_sectabs');
+                z.calls.toggles.length = 0; sectabs().down();
+                const downTo = z.calls.toggles.slice(-1)[0];
+                T.take('plugin_ctrl');
+                // в меню сверху и обратно: вниз из меню — на строку, со строки вниз — всё тот же пульт плагина
+                z.calls.toggles.length = 0; T.take('head'); z.flush(); T.take('bs_stream_sectabs'); sectabs().up(); T.take('bs_stream_top');
+                z.calls.adds.filter(x => x[0] === 'bs_stream_top').slice(-1)[0][1].down(); T.take('bs_stream_sectabs');
+                z.calls.toggles.length = 0; sectabs().down();
+                const downTo2 = z.calls.toggles.slice(-1)[0];
+                t('ревью: пульт плагина не «content» — вверх (в шапку) → строка вкладок; вниз → снова пульт плагина (и после окна выбора, и через меню сверху)',
+                    upTo === 'bs_stream_sectabs' && downTo === 'plugin_ctrl' && downTo2 === 'plugin_ctrl');
+                // «вверх», а фокус экрана плагина не сдвинулся (плагин двигает его сам, позже) — не уводим наверх
+                const pc = {}; C.enabled = () => ({ name: 'content', controller: pc });
+                T.take("content"); z.flush(); z.calls.toggles.length = 0; T.key({ keyCode: 38 }); z.flush();
+                C.enabled = realEnabled;
+                t('ревью: на экране раздела «вверх» без сдвига фокуса — пульт не уходит ни на строку, ни в меню (экран решает сам)',
+                    z.calls.toggles.indexOf('bs_stream_top') < 0 && z.calls.toggles.indexOf('bs_stream_sectabs') < 0);
+                // в меню сверху не через шапку (сразу из пульта плагина), оттуда вниз на строку и вниз — к пульту плагина, не в 'content'
+                T.take('plugin_ctrl'); T.focus(''); T.take('bs_stream_top');
+                z.calls.adds.filter(x => x[0] === 'bs_stream_top').slice(-1)[0][1].down(); T.take('bs_stream_sectabs');
+                z.calls.toggles.length = 0; sectabs().down();
+                t('ревью: на строку пришли из меню сверху — вниз всё равно к пульту плагина (не тупик в «content»)', z.calls.toggles.slice(-1)[0] === 'plugin_ctrl');
+                // «Назад» со строки — главная, фокус на вкладке раздела (главная ставит его по S.tabsFocus)
+                M._state.tabsFocus = ''; const b0 = z.calls.back; sectabs().back(); kill();
+                t('ревью: «Назад» со строки — Activity.backward, на главной фокус будет на «В качестве»',
+                    z.calls.back === b0 + 1 && stack.length === 1 && M._state.tabsFocus === 'tab:sec_a_quality' && !bar());
+                M._state.tabsFocus = '';
+            }
+            {   // ревью: после ОК на вкладке раздела человек нажал ОК на другом (пункт не открыл экран) — чужой экран не помечаем
+                V.go('sec_a_none', '', 'tab:sec_a_none');
+                M._state.headFollow({ target: z.body });                    // ОК на чём-то ещё (событие hover:enter)
+                A.push({ component: 'other_plugin' });
+                const marked = !!stack[1].bs_sec;
+                A.backward(); kill();
+                V.go('sec_a_none', '', 'tab:sec_a_none'); V.go('netflix', '', 'tab:netflix'); V.ghostDrop(true);   // потом вкладка сервиса
+                A.push({ component: 'other_plugin' });
+                const marked2 = !!stack[1].bs_sec;
+                A.backward(); kill();
+                t('ревью: ОК на другом после вкладки раздела или вкладка сервиса — следующий экран не помечен', !marked && !marked2 && !bar());
+            }
+            {   // ревью: пункт меню сверху на экране раздела — замена экрана, запись о фокусе на вкладку раздела снята
+                V.go('sec_a_quality', '', 'tab:sec_a_quality');
+                const tf = M._state.tabsFocus;
+                T.go('movie'); kill();
+                t('ревью: «Фильмы» в меню на экране раздела — экран «Фильмы» вместо него, «Назад» потом не ведёт на вкладку раздела',
+                    tf === 'tab:sec_a_quality' && stack.length === 2 && stack[1].component === 'category' && !stack[1].bs_sec && M._state.tabsFocus === '' && !bar());
+                A.backward(); kill();
+            }
+            {   // ревью: список экрана с своей шапкой — не ниже окна (max-height от его верха), строку убрали — высоту вернули
+                z.ctx.innerHeight = 720;
+                const root = z.ctx.document.createElement('div'), list = z.ctx.document.createElement('div');
+                list.className = 'scroll layer--wheight'; list.getBoundingClientRect = () => ({ top: 300 }); root.appendChild(list);
+                z.list.children.filter(li => li.getAttribute('data-action') === 'quality')[0].h['hover:enter'] =
+                    [() => A.push({ component: 'quality_plugin', url: '', activity: { render: () => root } })];
+                V.go('sec_a_quality', '', 'tab:sec_a_quality'); z.flush();
+                const fit = list.style.maxHeight;
+                A.backward(); kill();
+                t('ревью: у списка экрана раздела max-height = окно − его верх (720 − 300); ушли — снято', fit === '420px' && list.style.maxHeight === '');
+            }
+            {   // ревью: «Стрим» выключили и включили снова на экране раздела — строка вернулась
+                V.go('sec_a_quality', '', 'tab:sec_a_quality');
+                z.Y.apply('lampa'); const off = !bar();
+                z.Y.apply('stream'); z.flush();
+                t('ревью: «Стрим» выключили — строки нет; включили снова на экране раздела — строка снова есть', off && !!bar() && has(z.body, 'bs-sec-on'));
+                A.backward(); kill();
+            }
             // экран раздела после перезапуска Lampa («последний экран»): пометка есть, главной под ним нет — строки нет
             stack.length = 0; const lone = { component: 'quality_plugin', bs_sec: 'sec_a_quality' }; stack.push(lone); ev('start', lone);
             t('вкладки раздела: помеченный экран без главной под ним (запуск с последнего экрана) — строки нет', !bar() && !has(z.body, 'bs-sec-on'));
