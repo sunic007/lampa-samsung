@@ -5277,7 +5277,7 @@ var BSStream = (function () {
     function homeViewportValues(width, height, tv, barHeight) {
         if (tv) return null;
         var poster = Math.min(220, width * .34), gap = width * .04;
-        return { hero: height * .38, button: Math.max(36, Math.min(52, height * .055)),
+        return { hero: height * .44, button: Math.max(36, Math.min(52, height * .055)),
             poster: poster, gap: gap, numeral: poster * .6, bottom: Math.max(0, barHeight) };
     }
     function homeViewport(root) {
@@ -11598,12 +11598,13 @@ var BSStream = (function () {
             /* Touch home: fluid viewport sizing; JS supplies bounded px values on Chrome 47.
              * This class is never applied on TV, including touch-capable TVs. */
             'body.bs-stream-touch-tabs .head__title{visibility:hidden}',
-            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:38vh}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{left:4vw;right:4vw;bottom:2vh;width:auto;min-height:0;-webkit-transform:none!important;transform:none!important}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logo{height:8vh!important;max-width:92vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:44vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{left:4vw;right:4vw;bottom:1vh;width:auto;min-height:0;-webkit-transform:none!important;transform:none!important}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logo{position:relative!important;left:auto!important;right:auto!important;top:auto!important;bottom:auto!important;height:6.5vh!important;max-width:92vw;margin-bottom:.8vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logoimg{max-width:65vw;max-height:8vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__name{font-size:3vh}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__meta{width:92vw;font-size:calc(12px + .3vh);margin-top:.5vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__meta{width:auto;max-width:100%;font-size:calc(12px + .3vh);margin-top:.5vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__mname{display:none}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__badge{font-size:calc(12px + .3vh);margin-top:.5vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__descr{font-size:calc(12px + .3vh);min-height:0;max-height:4.8vh;line-height:1.4;margin-top:.7vh;-webkit-line-clamp:2}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btns{margin-top:1.5vh}',
