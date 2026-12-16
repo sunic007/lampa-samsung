@@ -5789,6 +5789,14 @@ var BSStream = (function () {
                 refresh();
                 return;
             }
+            // торренты (bssources.js: строка, когда они включены в Lampa) — список раздач ядра, озвучек тут нет
+            if (r.key === 'torrents') {
+                voiceHead.textContent = r.name;
+                if (hint) hint.textContent = 'ОК — открыть торренты · Назад — обратно';
+                div('bs-se__empty bs-sx__note', voiceBox, 'Откроется список раздач этого ' + (tv ? 'сериала' : 'фильма') + ' — раздачу выберете сами');
+                refresh();
+                return;
+            }
             voiceHead.textContent = 'Озвучка в ' + r.name;
             if (r.here && p.voice) {
                 var v = div('bs-se__season bs-sx__voice bs-sx__src--cur selector', voiceBox);
