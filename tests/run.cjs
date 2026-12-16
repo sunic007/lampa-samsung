@@ -10999,6 +10999,13 @@ async function serviceTests() {
             const noCss = part.slice(0, part.indexOf('function ytCss()'));
             t('youtube исходник: текст от YouTube не идёт в разметку — innerHTML только для очистки QR; ключ читается только для проверки «есть ли» и для соединения',
                 (noCss.match(/innerHTML\s*=\s*[^'\s]/g) || []).length === 0 && (noCss.match(/innerHTML = ''/g) || []).length === 2 && (part.match(/lsGet\(YT_KEY\)/g) || []).length === 1 && !/log\([^)]*\bkey\b/.test(part));
+            t('youtube: клипы (тип MUSIC) — тоже карточки; короткие ролики (SHORT) — нет',
+                P.card({ contentType: 'LOCKUP_CONTENT_TYPE_MUSIC', contentId: 'ekr2nIex040', metadata: { lockupMetadataViewModel: { title: { content: 'Клип' } } } }).id === 'ekr2nIex040' &&
+                P.card({ contentType: 'LOCKUP_CONTENT_TYPE_SHORT', contentId: 'ekr2nIex040' }) === null);
+            t('youtube исходник (тестер): цветные кнопки на экране не уходят ядру (окно, stopImmediatePropagation, и при удержании); меню перевода держит фокус на строке; отключение — со второго ОК; экран без шапки Lampa',
+                /if \(en !== 'content' \|\| open\) return;\s+try \{ e\.preventDefault\(\); e\.stopImmediatePropagation\(\); \} catch \(x2\) \{\}[^\n]*\s+if \(e\.repeat \|\| area === 'pair'\) return;/.test(part) &&
+                /window\.addEventListener\('keydown', onKey, true\)/.test(part) && /if \(items\[i\]\.v === at\) items\[i\]\.selected = true;/.test(part) && /again\(a\.v\);/.test(part) &&
+                /a\.v === 'forget' && !Y\.forgetAsk\) \{ Y\.forgetAsk = true; return again\('forget'\); \}/.test(part) && /bs_youtube: 1 \};/.test(fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
             t('youtube исходник: сторож плеера не следит за нашим потоком (bs_yt); раздел — own, только при ytAvail',
                 /if \(data\.bs_yt\) \{ log\('YouTube с переводом — не следим'\); return; \}/.test(guard) && /id: 'sec_youtube', name: 'YouTube'[^}]*own: true, has: function \(\) \{ return ytAvail\(\); \}/.test(fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
         }

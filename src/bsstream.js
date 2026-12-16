@@ -210,7 +210,7 @@ var BSStream = (function () {
     function dayShift(n) { var d = new Date(Date.now() + n * 86400000), m = d.getMonth() + 1, dd = d.getDate(); return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd; }
     function daysFrom(s) { var t = Date.parse(String(s || '').slice(0, 10)); return isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000); }
 
-    var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_stream_source: 1, bs_chrono: 1 };   // экраны без шапки Lampa (как у Netflix); bs_chrono — «Хронология»
+    var NOHEAD = { main: 1, full: 1, bs_stream_search: 1, bs_stream_episodes: 1, bs_stream_source: 1, bs_chrono: 1, bs_youtube: 1 };   // экраны без шапки Lampa (как у Netflix); bs_chrono — «Хронология»
     var S = { on: false, failed: false, follow: null, fullFollow: null, appFollow: null, toggleFollow: null, storeFollow: null, imgFollow: null,
         rows: null, prev: '', live: '', ranks: {}, logos: {}, logoAll: null, ep: null, comps: false, src: false, railT: 0, stuckT: 0, home: false, menuFollow: null, headFollow: null };
 
@@ -8704,7 +8704,7 @@ var BSStream = (function () {
     function ytCard(l) {
         var id = '', im = '', bw = 0, dur = 0, live = false, title = '', ch = '', meta = [], md, rows, i, j, parts, t;
         if (!l || typeof l !== 'object') return null;
-        if (typeof l.contentType === 'string' && l.contentType.indexOf('VIDEO') < 0) return null;     // плейлист, канал, подборка
+        if (typeof l.contentType === 'string' && l.contentType.indexOf('VIDEO') < 0 && l.contentType.indexOf('MUSIC') < 0) return null;     // плейлист, канал, подборка
         if (typeof l.contentId === 'string' && YT_ID.test(l.contentId)) id = l.contentId;
         if (!id) ytWalk(l, 600, function (x) { if (!id && typeof x.videoId === 'string' && YT_ID.test(x.videoId)) id = x.videoId; return !!id; });
         if (!id) return null;
@@ -9365,7 +9365,7 @@ var BSStream = (function () {
             if (!box || box.querySelector('.bs-btn-yt')) return;
             wrap = document.createElement('div'); wrap.className = 'player-panel__box-buttons';
             btn = document.createElement('div'); btn.className = 'button selector bs-panel-btn bs-btn-yt';
-            btn.style.cssText = 'padding:0 .8em;width:auto;font-size:.9em';
+            btn.style.cssText = 'padding:0 .8em;width:auto;font-size:1.1em';   // ≥24 px при 1920
             btn.textContent = 'Перевод';
             wrap.appendChild(btn); box.insertBefore(wrap, box.firstChild);
             window.$(btn).on('hover:enter', function () { if (yt().ses) ytMenu(false); });
@@ -9455,12 +9455,18 @@ var BSStream = (function () {
     }
     /** Настройки перевода (синяя кнопка в плеере, «Перевод» на экране): ОК на строке — следующее значение. Подписи — свои
      *  постоянные строки (в Lampa.Select они идут как HTML — чужого текста здесь нет). */
-    function ytMenu(full, onPair) {
-        var Y = yt(), prev = 'content', items = [], s = Y.ses, has = ytHasKey();
+    function ytMenu(full, onPair, at) {
+        var Y = yt(), prev = 'content', items = [], s = Y.ses, has = ytHasKey(), i;
         try { prev = Lampa.Controller.enabled().name || 'content'; } catch (e) {}
         if (prev === 'select') return;
-        function back() { Y.menu = false; try { Lampa.Controller.toggle(prev); } catch (e) {} }
-        function again() { back(); clearTimeout(Y.menuT); Y.menuT = setTimeout(function () { Y.menuT = 0; ytMenu(full, onPair); }, 60); }
+        function back() {
+            var b;
+            Y.menu = false;
+            try { Lampa.Controller.toggle(prev); } catch (e) {}
+            try { b = prev === 'player_panel' ? document.querySelector('.bs-btn-yt') : null; if (b) Lampa.Controller.collectionFocus(b, Lampa.PlayerPanel.render()); } catch (e2) {}
+        }
+        function again(v) { back(); clearTimeout(Y.menuT); Y.menuT = setTimeout(function () { Y.menuT = 0; ytMenu(full, onPair, v); }, 60); }
+        if (at !== 'forget') Y.forgetAsk = false;
         if (s && !full) items.push({ title: !has ? 'Перевод не подключён — раздел «YouTube», кнопка «Перевод»' : s.translating ? 'Перевод: включён — выключить' : 'Перевод: выключен — включить', v: 'on' });
         items.push({ title: 'Язык перевода: ' + YT_LANG_NAME[ytLang()], v: 'lang' });
         items.push({ title: 'Голос: ' + (ytVoice() || 'обычный'), v: 'voice' });
@@ -9470,8 +9476,9 @@ var BSStream = (function () {
         if (full) {
             items.push({ title: 'Перевод при запуске видео: ' + (ytAuto() ? 'включён' : 'выключен'), v: 'auto' });
             items.push({ title: has ? 'Ключ Gemini подключён — сменить с телефона' : 'Подключить перевод с телефона (QR-код)', v: 'pair' });
-            if (has) items.push({ title: 'Отключить перевод на этом телевизоре', v: 'forget' });
+            if (has) items.push({ title: Y.forgetAsk ? 'Точно отключить? ОК ещё раз — ключ будет удалён с телевизора' : 'Отключить перевод на этом телевизоре', v: 'forget' });
         }
+        for (i = 0; i < items.length; i++) if (items[i].v === at) items[i].selected = true;   // после ОК фокус остаётся на той же строке
         Y.menu = true;
         try {
             Lampa.Select.show({
@@ -9485,9 +9492,10 @@ var BSStream = (function () {
                     else if (a.v === 'q') lsSet(YT_Q, lsGet(YT_Q) === 'auto' ? 'hd' : 'auto');
                     else if (a.v === 'auto') lsSet(YT_AUTO, ytAuto() ? 'false' : 'true');
                     else if (a.v === 'pair') { back(); if (onPair) onPair(); return; }
-                    else if (a.v === 'forget') { try { window.localStorage.removeItem(YT_KEY); } catch (e) {} try { window.localStorage.removeItem(YT_SKIP); } catch (e2) {} if (s && s.translating) ytTransOff(s, 'Перевод отключён.'); }
+                    else if (a.v === 'forget' && !Y.forgetAsk) { Y.forgetAsk = true; return again('forget'); }
+                    else if (a.v === 'forget') { Y.forgetAsk = false; try { window.localStorage.removeItem(YT_KEY); } catch (e) {} try { window.localStorage.removeItem(YT_SKIP); } catch (e2) {} if (s && s.translating) ytTransOff(s, 'Перевод отключён.'); }
                     if (Y.screen) Y.screen.chip();
-                    again();
+                    again(a.v);
                 }
             });
         } catch (e) { Y.menu = false; log('yt: меню', e && e.message); }
@@ -9641,6 +9649,9 @@ var BSStream = (function () {
             rows = list;
             i = reset ? 0 : rows.indexOf(cur);
             rAt = i >= 0 ? i : Math.min(rAt, Math.max(0, rows.length - 1));
+            if (!reset && i < 0 && cur && rows[rAt] && rows[rAt].items) {   // ряд собран заново (убрали из истории) — карточка на том же месте
+                rows[rAt].at = Math.max(0, Math.min(cur.at || 0, rows[rAt].items.length - 1)); rows[rAt].off = Math.max(0, Math.min(cur.off || 0, rows[rAt].at));
+            }
             if (reset) rOff = 0;
             if (rAt < rOff) rOff = rAt; else if (rAt >= rOff + N_ROWS) rOff = rAt - N_ROWS + 1;
             if (rOff > Math.max(0, rows.length - N_ROWS)) rOff = Math.max(0, rows.length - N_ROWS);
@@ -9764,7 +9775,7 @@ var BSStream = (function () {
             if (el) flip(el, 'focus', true);
             h = area === 'pair' ? '«Назад» — закрыть' : area === 'kb' ? 'Видео ищутся, когда вы остановились · вправо — к найденному' :
                 area === 'tabs' ? (tabAt < TABS.length ? 'ОК — открыть вкладку' : 'ОК — язык, голос и громкость перевода') :
-                it && it.id ? (ytResumeAt(ytHistGet(it.id)) ? 'ОК — продолжить просмотр · удержать ОК — с начала' : 'ОК — смотреть') : it ? 'ОК — искать снова' : '«Назад» — к вкладкам';
+                it && it.id ? (ytResumeAt(ytHistGet(it.id)) ? 'ОК — продолжить просмотр · удержать ОК — с начала или убрать' : 'ОК — смотреть') : it ? 'ОК — искать снова' : '«Назад» — к вкладкам';
             if (hintEl && hintEl.bsT) txt(hintEl.bsT, h);
         }
         /** Фокус на карточку n ряда: ряд едет так, чтобы она была видна; сдвиг на одну — крайняя карточка переходит на другой край. */
@@ -9793,6 +9804,7 @@ var BSStream = (function () {
         function toRows() { if (!rows.length) return false; area = 'rows'; rowAt(rAt); return true; }
         function move(dir) {
             var r, k, col;
+            if (yt().opening) return;                               // «получаем видео…» — фокус стоит на карточке
             if (area === 'pair') {
                 if (dir === 'left' && pAt > 0) pAt--; else if (dir === 'right' && pAt < pairBtns.length - 1) pAt++;
             } else if (area === 'tabs') {
@@ -9939,10 +9951,11 @@ var BSStream = (function () {
         /** Цветные кнопки на экране (в плеере — ytKey): зелёная — перевод при запуске, жёлтая — язык, синяя — настройки. */
         function onKey(e) {
             var c = e && e.keyCode, en = '', open = false;
-            if (dead || !e || e.repeat || (c !== 404 && c !== 405 && c !== 406)) return;
+            if (dead || !e || (c !== 404 && c !== 405 && c !== 406)) return;
             try { en = Lampa.Controller.enabled().name; open = !!Lampa.Player.opened(); } catch (x) {}
-            if (en !== 'content' || open || area === 'pair') return;
-            try { e.preventDefault(); } catch (x2) {}
+            if (en !== 'content' || open) return;
+            try { e.preventDefault(); e.stopImmediatePropagation(); } catch (x2) {}   // иначе ядро откроет «Нравится», «Позже», «Историю»
+            if (e.repeat || area === 'pair') return;
             if (c === 404) { if (!ytHasKey()) return pairOpen(); lsSet(YT_AUTO, ytAuto() ? 'false' : 'true'); }
             else if (c === 405) ytNext(YT_LANG, YT_LANGS, ytLang());
             else return ytMenu(true, pairOpen);
@@ -9951,14 +9964,20 @@ var BSStream = (function () {
         function keys(on) {
             if (on === keysOn) return;
             keysOn = on;
-            try { if (on) document.addEventListener('keydown', onKey, true); else document.removeEventListener('keydown', onKey, true); } catch (e) {}
+            try { if (on) window.addEventListener('keydown', onKey, true); else window.removeEventListener('keydown', onKey, true); } catch (e) {}
+        }
+        /** Экран Lampa начинается правее края (полоса меню): левый отступ уменьшаем на этот сдвиг — поля слева и справа равны. */
+        function edge() {
+            var l = 0;
+            try { l = Math.round(html.getBoundingClientRect().left) || 0; } catch (e) {}
+            html.style.paddingLeft = l > 0 && l < 200 ? 'calc(6.4em - ' + l + 'px)' : '';
         }
         this.start = function () {
             if (dead) return;
             var C = Lampa.Controller;
             C.add('content', {
                 link: self,
-                toggle: function () { html.style.fontSize = ytEm() + 'px'; paint(); },
+                toggle: function () { html.style.fontSize = ytEm() + 'px'; edge(); paint(); },
                 up: function () { move('up'); }, down: function () { move('down'); },
                 left: function () { move('left'); }, right: function () { move('right'); },
                 enter: enter, long: long, back: back
@@ -10048,7 +10067,7 @@ var BSStream = (function () {
             // границы пересчёта: смена текста карточки не пересчитывает страницу; без paint — рамка фокуса выходит за карточку
             '.bs-yt__top,.bs-yt__hint{contain:layout style}.bs-yt__row{contain:size layout style}.bs-yt__c{contain:layout style}' +
             // плашка состояния перевода поверх видео: в безопасной зоне; размер текста ставит ytSay (1.8em экрана)
-            '.bs-yt-say{position:fixed;left:5%;bottom:12%;max-width:60%;z-index:9999;background:rgba(23,33,61,.96);color:' + SCR + ';border-left:.22em solid ' + SCR + ';border-radius:.4em;padding:.5em .9em;line-height:1.35;pointer-events:none;box-shadow:0 .3em 1em rgba(0,0,0,.5)}';
+            '.bs-yt-say{position:fixed;left:5%;top:6%;max-width:60%;z-index:9999;background:rgba(23,33,61,.96);color:' + SCR + ';border-left:.22em solid ' + SCR + ';border-radius:.4em;padding:.5em .9em;line-height:1.35;pointer-events:none;box-shadow:0 .3em 1em rgba(0,0,0,.5)}';
         var st = document.createElement('style');
         st.id = 'bs-yt-css';
         st.textContent = c;
