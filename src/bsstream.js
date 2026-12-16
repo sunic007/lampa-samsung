@@ -506,7 +506,9 @@ var BSStream = (function () {
         if (!S.on) return;
         var tv = true;
         try { if (Lampa.Platform && fn(Lampa.Platform, 'screen')) tv = !!Lampa.Platform.screen('tv'); } catch (e) {}
-        if (!tv) { if ($('body').hasClass('bs-stream-rail')) unrail(); topOff(); return; }
+        // телефон / планшет (сенсор или узкий экран, как phoneLook): меню сверху тоже (владелец 2026-12-16: на планшете и телефоне
+        // меню не было — оно выключалось здесь как «не ТВ»). Браузер на компьютере — как было.
+        if (!tv && !(window.innerWidth <= 1000 && phoneLook())) { if ($('body').hasClass('bs-stream-rail')) unrail(); topOff(); return; }
         if (topRail()) return;                                            // меню сверху вместо полосы (15-topnav.js)
         if (!$('body').hasClass('menu--always') || !$('body').hasClass('bs-stream-rail')) {
             $('body').addClass('menu--always bs-stream-rail');
@@ -11608,7 +11610,7 @@ var BSStream = (function () {
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn{font-size:calc(12px + .3vh);margin-right:3vw;padding-left:3vw;padding-right:3vw}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn--ic{width:5.5vh;padding:0}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__ib{margin-right:0}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-tabs{left:4vw;right:4vw;top:1vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-tabs{left:4vw;right:4vw;top:calc(5vh + 37px)}',
             'body.bs-stream .bs-sh.bs-sh--touch>.scroll{-webkit-transform:none!important;transform:none!important}',
             'body.bs-stream .bs-sh.bs-sh--touch .items-line__head{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;padding-left:4vw;padding-right:4vw}',
             'body.bs-stream .bs-sh.bs-sh--touch .items-line__title{font-size:calc(14px + .5vh);-webkit-flex:1 1 auto;flex:1 1 auto;min-width:0;white-space:normal}',
