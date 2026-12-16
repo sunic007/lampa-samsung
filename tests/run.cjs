@@ -10574,6 +10574,36 @@ async function serviceTests() {
             P.audioUri('#EXT-X-MEDIA:TYPE=AUDIO,URI="/root/a.m3u8"\n', 'https://h/dir/m.m3u8') === 'https://h/root/a.m3u8' &&
             P.audioUri('#EXT-X-MEDIA:TYPE=AUDIO,URI="http://h/a.m3u8"\n', 'https://h/m.m3u8') === '' && P.audioUri('#EXT-X-MEDIA:TYPE=AUDIO,URI="javascript:alert(1)"\n', 'https://h/m.m3u8') === '' &&
             P.audioUri('#EXT-X-MEDIA:TYPE=AUDIO,URI="//evil/a.m3u8"\n', 'https://h/m.m3u8') === '');
+        // свой главный плейлист для плеера: одна звуковая группа, в HD — только 720p и выше
+        const M2 = '#EXTM3U\n#EXT-X-INDEPENDENT-SEGMENTS\n' +
+            '#EXT-X-MEDIA:URI="https://m.googlevideo.com/a233.m3u8",TYPE=AUDIO,GROUP-ID="233",NAME="Default",DEFAULT=YES\n' +
+            '#EXT-X-MEDIA:URI="a234.m3u8",TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES\n' +
+            '#EXT-X-STREAM-INF:BANDWIDTH=170056,RESOLUTION=256x144,AUDIO="233"\nhttps://m.googlevideo.com/v144.m3u8\n' +
+            '#EXT-X-STREAM-INF:BANDWIDTH=290733,RESOLUTION=426x240,AUDIO="233"\nhttps://m.googlevideo.com/v240a.m3u8\n' +
+            '#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=426x240,AUDIO="234"\r\nhttps://m.googlevideo.com/v240.m3u8\r\n' +
+            '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=854x480,AUDIO="234"\nhttps://m.googlevideo.com/v480.m3u8\n' +
+            '#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,AUDIO="234"\nv720.m3u8\n' +
+            '#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080,AUDIO="234"\nhttps://m.googlevideo.com/v1080.m3u8\n';
+        const hd = P.masterPick(M2, 'https://m.googlevideo.com/dir/x.m3u8', true), all = P.masterPick(M2, 'https://m.googlevideo.com/dir/x.m3u8', false);
+        t('youtube: плейлист для плеера в HD — только 720p и 1080p группы с большим числом качеств, звук той же группы, адреса полные',
+            hd.indexOf('#EXTM3U\n') === 0 && hd.indexOf('v144') < 0 && hd.indexOf('v240') < 0 && hd.indexOf('v480') < 0 && hd.indexOf('a233') < 0 && hd.indexOf('\r') < 0 &&
+            hd.indexOf('URI="https://m.googlevideo.com/dir/a234.m3u8"') > 0 && hd.indexOf('\nhttps://m.googlevideo.com/dir/v720.m3u8\n') > 0 && hd.indexOf('\nhttps://m.googlevideo.com/v1080.m3u8\n') > 0 &&
+            (hd.match(/#EXT-X-STREAM-INF/g) || []).length === 2, hd);
+        t('youtube: плейлист для плеера «авто» — все 4 качества одной группы, без 144p первой группы',
+            (all.match(/#EXT-X-STREAM-INF/g) || []).length === 4 && all.indexOf('v144') < 0 && all.indexOf('v240a') < 0 && all.indexOf('v480') > 0, all);
+        t('youtube: плейлист для плеера — нет HD: остаются все качества группы; мусор, http и пусто — пустая строка',
+            (P.masterPick(MASTER, 'https://h/m.m3u8', true).match(/#EXT-X-STREAM-INF/g) || []).length === 1 &&
+            P.masterPick('', 'https://h/m.m3u8', true) === '' && P.masterPick(null, '', true) === '' && P.masterPick('<html>', 'https://h/m.m3u8', true) === '' &&
+            P.masterPick('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,AUDIO="1"\nhttp://h/v.m3u8\n', 'https://h/m.m3u8', true) === '' &&
+            P.masterPick('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720\nhttps://h/v.m3u8\n', 'https://h/m.m3u8', true) === '');
+        (function () {
+            const A2 = mkStream({}), P2 = A2.M._yt, St = A2.ctx.Lampa.Storage, orig = St.field, Y = P2.st();
+            let ok = P2.innerOn() && St.field('player') === 'inner' && St.field('player_hls_method') === 'hlsjs' && St.field('menu_always') === false && St.field !== orig;
+            P2.innerOn();                                        // второй вызов не оборачивает дважды
+            P2.innerOff();
+            ok = ok && St.field === orig && !Y.inner;
+            t('youtube: встроенный плеер только на время нашего видео — Storage.field подменён и возвращён как был', ok);
+        })();
         // плейлист звука: запись и эфир
         const VOD = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:5.015,\nhttps://rr1.googlevideo.com/seg/0\n#EXTINF:5.000,\nhttps://rr1.googlevideo.com/seg/1\n#EXTINF:2.5,\r\nhttps://rr1.googlevideo.com/seg/2\r\n#EXT-X-ENDLIST\n';
         const vod = P.segTimes(P.playlist(VOD, 'https://manifest.googlevideo.com/a.m3u8'), false, {});
@@ -10785,10 +10815,31 @@ async function serviceTests() {
             t('youtube: ОК на карточке — запрос потока youtubei/v1/player клиентом IOS_PRODUCER',
                 B.state().area === 'rows' && pr.u === 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false' && pb.videoId === 'aqz-KE-bpKQ' && pb.context.client.clientName === 'IOS_PRODUCER' && pb.contentCheckOk === true && plays.length === 0);
             ans(pr, 200, JSON.stringify({ playabilityStatus: { status: 'OK' }, streamingData: { hlsManifestUrl: 'https://manifest.googlevideo.com/api/manifest/hls_variant/x.m3u8' }, videoDetails: { title: 'BBB', author: 'Blender', isLive: false } }));
-            t('youtube: поток пришёл — плеер Lampa с адресом HLS и пометкой bs_yt (сторож плеера не вмешивается); ролик — в истории, запрос — в недавних',
+            const mr = reqs[reqs.length - 1];
+            t('youtube: поток пришёл — читаем главный плейлист (список качеств), плеер ещё не открыт', mr.u === 'https://manifest.googlevideo.com/api/manifest/hls_variant/x.m3u8' && plays.length === 0 && !V.st().ses);
+            ans(mr, 200, M2);
+            t('youtube: плейлист пришёл — плеер Lampa с адресом HLS и пометкой bs_yt (сторож плеера не вмешивается); ролик — в истории, запрос — в недавних',
                 plays.length === 1 && plays[0].url === 'https://manifest.googlevideo.com/api/manifest/hls_variant/x.m3u8' && plays[0].bs_yt === 'aqz-KE-bpKQ' && V.hist()[0].id === 'aqz-KE-bpKQ' && V.hist()[0].p === 120 &&
-                JSON.parse(s.store.bs_yt_qs).join() === 'коты' && !!V.st().ses);
+                JSON.parse(s.store.bs_yt_qs).join() === 'коты' && !!V.st().ses && plays[0].hls_type === undefined);
             V.end();
+            // есть hls.js — свой список качеств (HD) и встроенный плеер на время видео
+            const blobs = [], gone = [], fld = s.ctx.Lampa.Storage.field;
+            s.ctx.Hls = { isSupported: () => true }; s.ctx.Blob = function (parts, o) { this.text = parts.join(''); this.type = o.type; };
+            s.ctx.URL = { createObjectURL: b => { blobs.push(b); return 'blob:yt' + blobs.length; }, revokeObjectURL: u => gone.push(u) };
+            V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+            ans(reqs[reqs.length - 1], 200, JSON.stringify({ playabilityStatus: { status: 'OK' }, streamingData: { hlsManifestUrl: 'https://manifest.googlevideo.com/api/manifest/hls_variant/x.m3u8' }, videoDetails: { title: 'BBB' } }));
+            ans(reqs[reqs.length - 1], 200, M2);
+            t('youtube: с hls.js плеер получает свой плейлист — только 720p и 1080p, встроенный плеер, настройка человека не тронута',
+                plays.length === 2 && plays[1].url === 'blob:yt1#.m3u8' && plays[1].hls_type === 'hlsjs' && plays[1].bs_yt === 'aqz-KE-bpKQ' && blobs.length === 1 && blobs[0].text.indexOf('v480') < 0 && blobs[0].text.indexOf('v720') > 0 &&
+                s.ctx.Lampa.Storage.field('player') === 'inner' && s.store.player === undefined && !!V.st().ses);
+            V.end();
+            t('youtube: видео закрыто — выбор плеера и адрес плейлиста возвращены', s.ctx.Lampa.Storage.field === fld && gone.join() === 'blob:yt1' && !V.st().inner && !V.st().blob);
+            s.store.bs_yt_q = 'auto';
+            V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+            ans(reqs[reqs.length - 1], 200, JSON.stringify({ playabilityStatus: { status: 'OK' }, streamingData: { hlsManifestUrl: 'https://manifest.googlevideo.com/api/manifest/hls_variant/x.m3u8' }, videoDetails: { title: 'BBB' } }));
+            ans(reqs[reqs.length - 1], 500, '');
+            t('youtube: плейлист не прочитался — видео всё равно идёт, обычным путём', plays.length === 3 && plays[2].url === 'https://manifest.googlevideo.com/api/manifest/hls_variant/x.m3u8' && plays[2].hls_type === undefined && s.ctx.Lampa.Storage.field === fld);
+            V.end(); delete s.store.bs_yt_q; delete s.ctx.Hls;
             scr.destroy();
             t('youtube экран: закрыт — запросы отменены, опрос и сеанс остановлены, экран убран', V.st().screen === null && V.st().ses === null && V.st().pair === null && V.st().q.length === 0 && reqs.filter(x => !x.status && !x.aborted && x.m === 'POST').length === 0);
             const bad = mkYt({ bs_yt: 'true' }, { Player: { opened: () => false } }), reqs2 = [];
@@ -10823,9 +10874,10 @@ async function serviceTests() {
             const tick = () => s.calls.intervals.slice(-1)[0]();
             V.play({ id: 'aqz-KE-bpKQ', t: 'BBB', c: 'Blender' }, { pos: 0 });
             ans(reqs[0], 200, JSON.stringify({ playabilityStatus: { status: 'OK' }, streamingData: { hlsManifestUrl: 'https://manifest.googlevideo.com/v.m3u8' }, videoDetails: { title: 'BBB' } }));
-            const ses = V.st().ses;
-            t('youtube перевод: сеанс начат — слушаем цветные кнопки и закрытие плеера; читаем главный плейлист', !!ses && win.add === 1 && typeof hs.destroy === 'function' && reqs[1].u === 'https://manifest.googlevideo.com/v.m3u8');
+            const mreq = reqs[1].u === 'https://manifest.googlevideo.com/v.m3u8' && !V.st().ses;
             ans(reqs[1], 200, '#EXTM3U\n#EXT-X-MEDIA:URI="https://manifest.googlevideo.com/a.m3u8",TYPE=AUDIO,GROUP-ID="a"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://manifest.googlevideo.com/v1.m3u8\n');
+            const ses = V.st().ses;
+            t('youtube перевод: главный плейлист прочитан один раз — сеанс начат, слушаем цветные кнопки и закрытие плеера', !!ses && mreq && win.add === 1 && typeof hs.destroy === 'function');
             ans(reqs[2], 200, '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:5.0,\nhttps://rr1.googlevideo.com/s0\n#EXTINF:5.0,\nhttps://rr1.googlevideo.com/s1\n#EXTINF:5.0,\nhttps://rr1.googlevideo.com/s2\n#EXT-X-ENDLIST\n');
             t('youtube перевод: звуковая дорожка есть и ключ подключён — соединение с Gemini Live (ключ — только в адресе соединения, не в журнале)',
                 reqs[2].u === 'https://manifest.googlevideo.com/a.m3u8' && ses.translating === true && socks.length === 1 && /^wss:\/\/generativelanguage\.googleapis\.com\/ws\/.*BidiGenerateContent\?key=/.test(socks[0].u) && acs.length === 1);
@@ -10904,6 +10956,7 @@ async function serviceTests() {
             // «Продолжить просмотр»: видео пошло — перемотка на своё место один раз
             V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, { pos: 250 });
             ans(reqs[reqs.length - 1], 200, JSON.stringify({ playabilityStatus: { status: 'OK' }, streamingData: { hlsManifestUrl: 'https://manifest.googlevideo.com/v.m3u8' }, videoDetails: { title: 'BBB' } }));
+            ans(reqs[reqs.length - 1], 200, '#EXTM3U\n');
             video.currentTime = 0.4; tick(); const jumped = video.currentTime; video.currentTime = 251; tick();
             t('youtube: «Продолжить просмотр» — плеер переведён на сохранённое место', jumped === 250 && video.currentTime === 251 && V.st().ses.resume === 0);
             hs.destroy();

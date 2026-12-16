@@ -8516,7 +8516,7 @@ var BSStream = (function () {
      * Ключ Gemini — только с телефона по QR (sunic.stream/voice/pair.html, запечатан секретом из QR, идёт через ntfy);
      * в журнал ключ не пишется никогда. Всё, что пришло от YouTube, — недоверенное: только textContent, id — YT_ID,
      * картинки — только https с i.ytimg.com / yt3.ggpht.com. */
-    var C_YT = 'bs_youtube', YT_FLAG = 'bs_yt', YT_KEY = 'bs_yt_key', YT_LANG = 'bs_yt_lang', YT_HIST = 'bs_yt_hist', YT_CTX = 'bs_yt_ctx', YT_QS = 'bs_yt_qs';
+    var C_YT = 'bs_youtube', YT_FLAG = 'bs_yt', YT_KEY = 'bs_yt_key', YT_LANG = 'bs_yt_lang', YT_HIST = 'bs_yt_hist', YT_CTX = 'bs_yt_ctx', YT_QS = 'bs_yt_qs', YT_Q = 'bs_yt_q';   // bs_yt_q = 'auto' — все качества; иначе только HD (720p и выше)
     var YT_DUCK = 'bs_yt_duck', YT_GAIN = 'bs_yt_gain', YT_VOICE = 'bs_yt_voice', YT_USE = 'bs_yt_use', YT_AUTO = 'bs_yt_auto', YT_SKIP = 'bs_yt_nokey', YT_ADDED = 'bs_yt_added';
     var YT_ID = /^[\w-]{11}$/, YT_CTX_TTL = 6 * 3600000, YT_FIND_TTL = 15 * 60000, YT_NET_MS = 20000, YT_HIST_MAX = 100, YT_ROW_MAX = 30;
     var YT_IOS = 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
@@ -8592,6 +8592,61 @@ var BSStream = (function () {
             if (u) return u;
         }
         return '';
+    }
+    /** Главный плейлист → свой для плеера: одна звуковая группа (та, где больше качеств) и, при hd, только 720p и выше
+     *  (нет таких — все качества группы). YouTube делит качества на две группы по звуку, и родной плеер Samsung берёт
+     *  первую — в ней только 144p и 240p. Адреса — полные, только https. '' — разобрать не удалось. */
+    function ytMasterPick(master, base, hd) {
+        var lines = String(master || '').split('\n'), head = [], vars = [], groups = {}, best = '', i, l, m, u, h, k, out = [];
+        if (lines.length > 400) return '';
+        for (i = 0; i < lines.length; i++) { m = /^#EXT-X-STREAM-INF.*AUDIO="([\w-]{1,40})"/.exec(lines[i]); if (m) groups[m[1]] = (groups[m[1]] || 0) + 1; }
+        for (k in groups) if (groups.hasOwnProperty(k) && (!best || groups[k] > groups[best])) best = k;
+        if (!best) return '';
+        for (i = 0; i < lines.length; i++) {
+            l = String(lines[i]).replace(/\s+$/, '');
+            if (!l) continue;
+            if (l.indexOf('#EXT-X-STREAM-INF') === 0) {
+                u = ytAbs(String(lines[i + 1] || '').replace(/\s+$/, ''), base); i++;
+                if (!u || l.indexOf('AUDIO="' + best + '"') < 0) continue;
+                h = +(/RESOLUTION=\d+x(\d+)/.exec(l) || [0, 0])[1] || 0;
+                vars.push({ h: h, inf: l, url: u });
+                continue;
+            }
+            if (l.indexOf('#EXT-X-MEDIA') === 0) {
+                if (/TYPE=AUDIO/.test(l) && l.indexOf('GROUP-ID="' + best + '"') < 0) continue;
+                m = /URI="([^"]+)"/.exec(l);
+                if (m) { u = ytAbs(m[1], base); if (!u) continue; l = l.replace(m[0], 'URI="' + u + '"'); }
+                head.push(l); continue;
+            }
+            if (l.charAt(0) === '#') head.push(l);
+        }
+        if (hd) { for (i = 0; i < vars.length; i++) if (vars[i].h >= 720) out.push(vars[i]); }
+        if (!out.length) out = vars;
+        if (!out.length || head[0] !== '#EXTM3U') return '';
+        for (i = 0; i < out.length; i++) { head.push(out[i].inf); head.push(out[i].url); }
+        return head.join('\n') + '\n';
+    }
+    /** Встроенный плеер Lampa (hls.js) вместо родного Samsung — только пока идёт наше видео: настройку человека не
+     *  трогаем, подменяем ответ Storage.field на время сеанса. С родным плеером YouTube идёт в 144p–240p. */
+    function ytInnerCan() { try { return !!(window.Hls && Hls.isSupported() && window.URL && URL.createObjectURL && window.Blob); } catch (e) { return false; } }
+    function ytInnerOn() {
+        var Y = yt(), St = window.Lampa && Lampa.Storage;
+        if (!St || !fn(St, 'field')) return false;
+        if (!Y.fieldMine || St.field !== Y.fieldMine) {
+            Y.fieldOrig = St.field;
+            Y.fieldMine = St.field = function (n) {
+                if (yt().inner) { if (n === 'player') return 'inner'; if (n === 'player_hls_method') return 'hlsjs'; }
+                return Y.fieldOrig.apply(this, arguments);
+            };
+        }
+        Y.inner = true;
+        return true;
+    }
+    function ytInnerOff() {
+        var Y = yt(), St = window.Lampa && Lampa.Storage;
+        Y.inner = false;
+        if (Y.fieldMine && St && St.field === Y.fieldMine) { St.field = Y.fieldOrig; Y.fieldMine = Y.fieldOrig = null; }
+        if (Y.blob) { try { URL.revokeObjectURL(Y.blob); } catch (e) {} Y.blob = ''; }
     }
     /** Плейлист звука → [{seq, url, dur}]: номер первого куска — #EXT-X-MEDIA-SEQUENCE (эфир), длина — #EXTINF. */
     function ytPlaylist(text, base) {
@@ -9222,6 +9277,7 @@ var BSStream = (function () {
         try { window.removeEventListener('keydown', ytKey, true); } catch (e) {}
         try { Lampa.Player.listener.remove('destroy', ytOnDestroy); } catch (e2) {}
         Y.ac = null; Y.bus = null; Y.busGain = null;
+        ytInnerOff();
         if (ac) { try { ac.close(); } catch (e3) {} }
         if (text) ytSay(text); else ytSayHide();
         log('yt: сеанс закрыт', text || '');
@@ -9240,7 +9296,7 @@ var BSStream = (function () {
         try { window.addEventListener('keydown', ytKey, true); } catch (e) {}
         try { Lampa.Player.listener.follow('destroy', ytOnDestroy); } catch (e2) {}
         s.timer = setInterval(function () { ytTick(s); }, 200);
-        s.masterH = ytXhr('GET', info.hls, null, '', YT_NET_MS, function (err, master) {
+        function onMaster(err, master) {
             s.masterH = null;
             if (yt().ses !== s) return;
             s.audioWait = false;
@@ -9253,7 +9309,9 @@ var BSStream = (function () {
                 if (ytHasKey() && ytAuto()) ytTransOn(s);
                 else if (ytHasKey()) ytSay('Видео идёт без перевода. Зелёная кнопка — включить перевод.');
             });
-        });
+        }
+        if (typeof info.master === 'string') onMaster('', info.master);          // плейлист уже прочитан при запуске
+        else s.masterH = ytXhr('GET', info.hls, null, '', YT_NET_MS, onMaster);
         return s;
     }
     /** ОК на карточке: поток → плеер Lampa → сеанс перевода. Новое нажатие отменяет прежний запрос. */
@@ -9266,15 +9324,30 @@ var BSStream = (function () {
         ytSay('YouTube: получаем видео…', true);
         my.h = ytStream(id, function (err, info) {
             if (my.dead || Y.opening !== my) return;
-            Y.opening = null;
-            if (err) { ytSay(err); return; }
-            ytSayHide();
-            try {
-                Lampa.Player.play({ url: info.hls, title: card.t || info.title, bs_yt: id });
-                if (fn(Lampa.Player, 'playlist')) Lampa.Player.playlist([]);
-            } catch (e) { log('yt: плеер', e && e.message); ytSay('Не удалось включить видео'); return; }
-            o.rec = ytHistPut({ id: id, t: card.t || info.title, c: card.c || info.channel, im: card.im, d: card.d, l: info.live });
-            ytSession(info, card, o);
+            if (err) { Y.opening = null; ytSay(err); return; }
+            // главный плейлист нужен и плееру (свой список качеств), и переводу (звуковая дорожка) — берём один раз
+            my.h = ytXhr('GET', info.hls, null, '', YT_NET_MS, function (e2, master) {
+                var url = info.hls, pick = '', data;
+                if (my.dead || Y.opening !== my) return;
+                Y.opening = null;
+                ytSayHide();
+                ytEnd();                                               // прежний сеанс закрываем до подмены плеера
+                if (!e2 && typeof master === 'string') {
+                    info.master = master;
+                    if (ytInnerCan()) pick = ytMasterPick(master, info.hls, lsGet(YT_Q) !== 'auto');
+                }
+                data = { url: url, title: card.t || info.title, bs_yt: id };
+                if (pick && ytInnerOn()) {
+                    try { Y.blob = URL.createObjectURL(new Blob([pick], { type: 'application/vnd.apple.mpegurl' })); data.url = Y.blob + '#.m3u8'; data.hls_type = 'hlsjs'; }
+                    catch (e3) { ytInnerOff(); data.url = url; }
+                }
+                try {
+                    Lampa.Player.play(data);
+                    if (fn(Lampa.Player, 'playlist')) Lampa.Player.playlist([]);
+                } catch (e) { ytInnerOff(); log('yt: плеер', e && e.message); ytSay('Не удалось включить видео'); return; }
+                o.rec = ytHistPut({ id: id, t: card.t || info.title, c: card.c || info.channel, im: card.im, d: card.d, l: info.live });
+                ytSession(info, card, o);
+            });
         });
     }
     function ytPlayCancel() { var Y = yt(), p = Y.opening; Y.opening = null; if (p) { p.dead = true; if (p.h) p.h.stop(); ytSayHide(); } }
@@ -9303,6 +9376,7 @@ var BSStream = (function () {
         items.push({ title: 'Голос: ' + (ytVoice() || 'обычный'), v: 'voice' });
         items.push({ title: 'Громкость перевода: ' + ytOpt(YT_GAIN, YT_GAINS, '200') + '%', v: 'gain' });
         items.push({ title: 'Громкость оригинала во время перевода: ' + YT_DUCK_NAME[ytDuckMode()], v: 'duck' });
+        items.push({ title: 'Качество видео: ' + (lsGet(YT_Q) === 'auto' ? 'авто (при слабом интернете)' : 'HD') + (s ? ' — со следующего видео' : ''), v: 'q' });
         if (full) {
             items.push({ title: 'Перевод при запуске видео: ' + (ytAuto() ? 'включён' : 'выключен'), v: 'auto' });
             items.push({ title: has ? 'Ключ Gemini подключён — сменить с телефона' : 'Подключить перевод с телефона (QR-код)', v: 'pair' });
@@ -9317,6 +9391,7 @@ var BSStream = (function () {
                     else if (a.v === 'voice') { ytNext(YT_VOICE, YT_VOICES, ytVoice()); if (s) ytTransRestart(s, 'Голос перевода: ' + (ytVoice() || 'обычный')); }
                     else if (a.v === 'gain') { ytNext(YT_GAIN, YT_GAINS, ytOpt(YT_GAIN, YT_GAINS, '200')); try { if (Y.busGain) Y.busGain.gain.value = ytGain(); } catch (e) {} }
                     else if (a.v === 'duck') { ytNext(YT_DUCK, YT_DUCKS, ytDuckMode()); if (s) ytUnduck(s); }
+                    else if (a.v === 'q') lsSet(YT_Q, lsGet(YT_Q) === 'auto' ? 'hd' : 'auto');
                     else if (a.v === 'auto') lsSet(YT_AUTO, ytAuto() ? 'false' : 'true');
                     else if (a.v === 'pair') { back(); if (onPair) onPair(); return; }
                     else if (a.v === 'forget') { try { window.localStorage.removeItem(YT_KEY); } catch (e) {} try { window.localStorage.removeItem(YT_SKIP); } catch (e2) {} if (s && s.translating) ytTransOff(s, 'Перевод отключён.'); }
@@ -10963,7 +11038,7 @@ var BSStream = (function () {
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _rating: rating, _vote: vote, _votes: function () { return { n: VOTES_N, gen: VOTES_GEN }; }, _okText: okText, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _yt: { st: yt, avail: ytAvail, open: ytOpen, parseId: ytParseId, abs: ytAbs, audioUri: ytAudioUri, playlist: ytPlaylist, segTimes: ytSegTimes, card: ytCard, cards: ytCards, thumbOk: ytThumbOk, thumb: ytThumb,
+        _yt: { st: yt, avail: ytAvail, open: ytOpen, parseId: ytParseId, abs: ytAbs, audioUri: ytAudioUri, masterPick: ytMasterPick, innerOn: ytInnerOn, innerOff: ytInnerOff, playlist: ytPlaylist, segTimes: ytSegTimes, card: ytCard, cards: ytCards, thumbOk: ytThumbOk, thumb: ytThumb,
             durSec: ytDurSec, clock: ytClock, meta: ytMeta, keyFrom: ytKeyFrom, useText: ytUseText, hist: ytHist, histPut: ytHistPut, resumeAt: ytResumeAt, search: ytSearch, drop: ytDrop, play: ytPlay, end: ytEnd, key: ytKey,
             pairStart: ytPairStart, pairStop: ytPairStop, Screen: YoutubeScreen, COMP: C_YT, MODELS: YT_MODELS, LEAD: YT_LEAD, CHUNK: YT_CHUNK },
         _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
