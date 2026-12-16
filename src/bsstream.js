@@ -5150,6 +5150,10 @@ var BSStream = (function () {
         } }); };
         item('Подробнее', cont.bsMore);
         if (fn(cont, 'bsSrc')) item('Источник', cont.bsSrc);                // сериал: экран «Источник» (задача 12)
+        // «Торренты» ядра (кнопка есть, когда включён парсер — сам человек или плагин вроде torr.to): на карточке «Стрима»
+        // она спрятана, и торренты были недоступны совсем (владелец 2026-12-16: «добавил плагин, но нигде его нет»)
+        var tor = fn(h, 'find') ? h.find('.view--torrent')[0] : null;
+        if (tor && !$(tor).hasClass('hide')) item($.trim($(tor).text()) || 'Торренты', function () { press(tor); });
         if (fn(cont, 'bsTrailer')) item('Трейлер', cont.bsTrailer);         // «Трейлер» — здесь, не кнопкой (задача 17)
         var fav = $(cont).find('.button--book')[0];
         if (fav && $(cont).find('.bs-sf-book').length) item('Избранное', function () { press(fav); });   // меню ядра: «Позже», статусы

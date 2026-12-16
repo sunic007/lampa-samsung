@@ -8461,6 +8461,15 @@ async function serviceTests() {
         t('лёгкая карточка: нет «В ролях» / «Жанр» и кнопки ⓘ; «Подробнее», «Трейлер», «Избранное» и «Реакции» — первыми в «⋯», пункты ядра после; чужой ряд плагина спрятан',
             !fm.body.querySelector('.bs-sf__more') && !fm.btns.querySelector('.bs-sf-about') && opts.map(o => o.title).join('|') === 'Подробнее|Трейлер|Избранное|Реакции|Посоветовать' &&
             has(plug, 'bs-sf-x') && !!fm.btns.querySelector('.bs-watch'));
+        {   // торренты включены (парсер, плагин torr.to): кнопка ядра на карточке «Стрима» спрятана — пункт «Торренты» в «⋯»
+            const tb = new El('div'); tb.className = 'full-start__button selector view--torrent'; tb.textContent = 'Торренты'; fm.btns.appendChild(tb);
+            const o2 = [{ title: 'Посоветовать' }]; sl.M._onFull({ type: 'options', link: { html: sl.$(fm.body) }, options: o2 });
+            tb.className += ' hide';
+            const o3 = [{ title: 'Посоветовать' }]; sl.M._onFull({ type: 'options', link: { html: sl.$(fm.body) }, options: o3 });
+            t('карточка «Стрима»: торренты включены — пункт «Торренты» в «⋯» перед «Трейлером»; кнопка ядра скрыта (парсер выключен) — пункта нет',
+                o2.map(o => o.title).join('|') === 'Подробнее|Торренты|Трейлер|Избранное|Реакции|Посоветовать' && o3.map(o => o.title).join('|') === 'Подробнее|Трейлер|Избранное|Реакции|Посоветовать');
+            fm.btns.removeChild ? fm.btns.removeChild(tb) : (tb.className = 'x');
+        }
         t('лёгкая карточка: до ⓘ окна и фото актёров нет', !modal.opened && !sl.document.body.all().some(e => /bs-sfm/.test(e.className)));
         about.trigger();
         const box = modal.opened && modal.opened.html[0], txt = box ? box.all().map(e => e._t || e.textContent || '').join(' ') : '';
