@@ -10,6 +10,7 @@
             L.Component.add(C_EPS, EpisodesScreen);
             L.Component.add(C_SRC, SourceScreen);
             L.Component.add(C_KAR, KaraokeScreen);
+            if (ytAvail()) L.Component.add(C_YT, YoutubeScreen);     // «YouTube» с переводом — только при флаге bs_yt на ТВ Samsung
         }
         if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
         if (L.Api && L.Api.sources && !L.Api.sources[SVC_SRC]) L.Api.sources[SVC_SRC] = svcSource();

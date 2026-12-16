@@ -25,4 +25,6 @@
 | `50-source-more.js` | «Источник» (выбор источника сериала), «Подробнее» |
 | `60-episodes-search-data.js` | «Эпизоды», клавиатура поиска, недавние запросы, источники и вкладки поиска |
 | `70-search-screen.js` | `SearchScreen` целиком |
+| `75-karaoke.js` | экран «Караоке» (каталог, очередь, песни гостей с телефона) |
+| `76-youtube.js` | экран «YouTube» с переводом голосом (только при флаге `bs_yt` на ТВ Samsung): гостевой поиск YouTube, поток HLS в плеер Lampa, Gemini Live Translate, ключ Gemini по QR |
 | `80-settings-css-export.js` | настройки, `start`, `css`, `pagesCss`, `hookSearch()`, `return {…}`, конец IIFE |
