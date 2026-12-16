@@ -722,7 +722,7 @@
             try {
                 ac.decodeAudioData(buf, function (ab) {
                     s.decodeMs = Date.now() - t0;
-                    done({ seq: seg.seq, start: seg.start, end: Math.min(seg.end, seg.start + ab.duration), audio: ab });
+                    done({ seq: seg.seq, start: seg.start, end: Math.min(seg.end, seg.start + ab.duration), segEnd: seg.end, audio: ab });
                 }, function () { done(null); });
             } catch (e) { done(null); }
         });
@@ -746,7 +746,7 @@
      *  Перемотка (прыжок больше 6 с) — старый голос замолкает. */
     function ytPumpTo(s, now) {
         var p = Math.max(now - 0.2, 0), seg = ytSegAt(s, p), q = seg ? seg.seq : null, prev = s.streamPos;
-        if (prev != null && Math.abs(prev - (now + ytLeadOf(s))) > 6) { log('yt: перемотка — голос заново', Math.round(prev) + ' → ' + Math.round(now)); ytVoiceOff(s); ytHold(s, false); }
+        if (s.jumped) { s.jumped = false; if (prev != null) { log('yt: перемотка — голос заново', Math.round(now)); ytVoiceOff(s); ytHold(s, false); } }   // отставание подачи голос не сбрасывает
         if (q !== null && ((s.decoded && s.decoded.seq === q) || (s.next && s.next.seq === q) || s.loading === q)) {
             if (s.decoded && s.decoded.seq !== q) s.decoded = null;
             s.streamPos = p; return;
@@ -763,10 +763,13 @@
             if (ytBufOf(s) > room) { s.buf = room; log('yt: эфир — запас ' + room + ' с'); }
         }
         target = now + ytLeadOf(s);
-        if (s.streamPos == null || s.streamPos < now - 1 || s.streamPos > target + 6) ytPumpTo(s, now);   // начало, перемотка, отставание
+        if (s.jumped || s.streamPos == null || s.streamPos < now - 1 || s.streamPos > target + 6) ytPumpTo(s, now);   // начало, перемотка, отставание
         while (budget > 0 && s.streamPos < target) {
             d = s.decoded;
             if (!d || s.streamPos >= d.end - 1 / 16000 || s.streamPos < d.start - 0.05) {
+                // звук куска после декодирования бывает короче, чем в плейлисте: идём к началу следующего куска,
+                // иначе подача застревала на этом месте на несколько секунд (на ТВ — каждые 10–15 с)
+                if (d && s.streamPos >= d.end - 1 / 16000 && d.segEnd > s.streamPos) s.streamPos = d.segEnd;
                 s.decoded = null;
                 if (s.next && s.streamPos >= s.next.start - 0.05 && s.streamPos < s.next.end) { s.decoded = s.next; s.next = null; continue; }
                 seg = ytSegAt(s, s.streamPos);
@@ -805,6 +808,7 @@
         v = ytVideo();
         if (!v) { if (nowMs - s.created > 15000) ytEnd('Плеер закрыт.'); return; }
         t = +v.currentTime || 0;
+        if (s.lastT >= 0 && Math.abs(t - s.lastT) > 2) s.jumped = true;   // перемотка: время плеера прыгнуло
         if (t !== s.lastT) { s.lastT = t; s.lastTAt = nowMs; }
         paused = nowMs - s.lastTAt > 900;
         if (paused !== s.pausedNow) {

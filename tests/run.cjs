@@ -11022,6 +11022,9 @@ async function serviceTests() {
             const noCss = part.slice(0, part.indexOf('function ytCss()'));
             t('youtube исходник: текст от YouTube не идёт в разметку — innerHTML только для очистки QR; ключ читается только для проверки «есть ли» и для соединения',
                 (noCss.match(/innerHTML\s*=\s*[^'\s]/g) || []).length === 0 && (noCss.match(/innerHTML = ''/g) || []).length === 2 && (part.match(/lsGet\(YT_KEY\)/g) || []).length === 1 && !/log\([^)]*\bkey\b/.test(part));
+            t('youtube исходник: кусок звука короче плейлиста — подача идёт к следующему куску, не застревает; отставание подачи голос не сбрасывает (только перемотка)',
+                /if \(d && s\.streamPos >= d\.end - 1 \/ 16000 && d\.segEnd > s\.streamPos\) s\.streamPos = d\.segEnd;/.test(part) && /segEnd: seg\.end, audio: ab/.test(part) &&
+                /if \(s\.jumped\) \{ s\.jumped = false; if \(prev != null\) \{[^}]*ytVoiceOff\(s\);/.test(part) && /Math\.abs\(t - s\.lastT\) > 2\) s\.jumped = true;/.test(part));
             t('youtube: клипы (тип MUSIC) — тоже карточки; короткие ролики (SHORT) — нет',
                 P.card({ contentType: 'LOCKUP_CONTENT_TYPE_MUSIC', contentId: 'ekr2nIex040', metadata: { lockupMetadataViewModel: { title: { content: 'Клип' } } } }).id === 'ekr2nIex040' &&
                 P.card({ contentType: 'LOCKUP_CONTENT_TYPE_SHORT', contentId: 'ekr2nIex040' }) === null);
