@@ -12,7 +12,7 @@
      * Ключ Gemini — только с телефона по QR (sunic.stream/voice/pair.html, запечатан секретом из QR, идёт через ntfy);
      * в журнал ключ не пишется никогда. Всё, что пришло от YouTube, — недоверенное: только textContent, id — YT_ID,
      * картинки — только https с i.ytimg.com / yt3.ggpht.com. */
-    var C_YT = 'bs_youtube', YT_FLAG = 'bs_yt', YT_KEY = 'bs_yt_key', YT_LANG = 'bs_yt_lang', YT_HIST = 'bs_yt_hist', YT_CTX = 'bs_yt_ctx', YT_QS = 'bs_yt_qs', YT_Q = 'bs_yt_q';   // bs_yt_q = 'auto' — все качества; иначе только HD (720p и выше)
+    var C_YT = 'bs_youtube', YT_FLAG = 'bs_yt', YT_KEY = 'bs_yt_key', YT_LANG = 'bs_yt_lang', YT_HIST = 'bs_yt_hist', YT_CTX = 'bs_yt_ctx', YT_QS = 'bs_yt_qs', YT_Q = 'bs_yt_q', YT_RETRY = [0, 1000, 2000, 4000, 8000, 15000];   // bs_yt_q = 'auto' — все качества; иначе только HD (720p и выше)
     var YT_DUCK = 'bs_yt_duck', YT_GAIN = 'bs_yt_gain', YT_VOICE = 'bs_yt_voice', YT_USE = 'bs_yt_use', YT_AUTO = 'bs_yt_auto', YT_SKIP = 'bs_yt_nokey', YT_ADDED = 'bs_yt_added';
     var YT_ID = /^[\w-]{11}$/, YT_CTX_TTL = 6 * 3600000, YT_FIND_TTL = 15 * 60000, YT_NET_MS = 20000, YT_HIST_MAX = 100, YT_ROW_MAX = 30;
     var YT_IOS = 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
@@ -380,7 +380,45 @@
     }
 
     /* --- настройки перевода и история --- */
-    function ytHasKey() { return !!lsGet(YT_KEY); }
+    /** Ключ Gemini лежит в localStorage запечатанным под этот телевизор (номер устройства + номер приложения Tizen):
+     *  в резервной копии CUB и на другом телевизоре это набор букв, а не ключ. Плагины на этом же ТВ прочитать его
+     *  могут — от них защищает только служба, а соединение с Google открывает страница. Нет шифра или номеров
+     *  устройства — ключ лежит как есть (как раньше). Старый открытый ключ запечатываем при первом чтении. */
+    function ytDev() {
+        var a = '', b = '';
+        try { a = String(window.webapis.productinfo.getDuid() || ''); } catch (e) {}
+        try { b = String(window.tizen.systeminfo.getCapability('http://tizen.org/system/tizenid') || ''); } catch (e2) {}
+        return a.length + b.length >= 8 ? a + '|' + b : '';
+    }
+    function ytKeyBox() {
+        var Y = yt(), B = window.BSTelegram, c = B && B.crypt, dev;
+        if (Y.keyBox !== undefined) return Y.keyBox;
+        dev = c && fn(c, 'key') && fn(c, 'seal') && fn(c, 'open') ? ytDev() : '';
+        Y.keyBox = dev ? { c: c, k: c.key('bs-yt-key-v1|' + dev) } : null;
+        return Y.keyBox;
+    }
+    function ytKeyPut(key) {
+        var Y = yt(), box = ytKeyBox(), raw = key;
+        try { if (box) raw = JSON.stringify(box.c.seal(box.k, key)); } catch (e) { raw = key; }
+        lsSet(YT_KEY, raw);
+        Y.keyRaw = raw; Y.keyVal = key;
+    }
+    function ytKeyGet() {
+        var Y = yt(), raw = lsGet(YT_KEY) || '', box, val = '', o = null;
+        if (!raw) return '';
+        if (Y.keyRaw === raw) return Y.keyVal;
+        if (raw.charAt(0) === '{') {
+            box = ytKeyBox();
+            try { o = JSON.parse(raw); val = box ? box.c.open(box.k, o) : ''; } catch (e) { val = ''; }
+            val = typeof val === 'string' && /^[\w.-]{20,200}$/.test(val) ? val : '';   // чужой телевизор, испорчено — ключа нет
+            Y.keyRaw = raw; Y.keyVal = val;
+            return val;
+        }
+        if (!/^[\w.-]{20,200}$/.test(raw)) return '';
+        ytKeyPut(raw);                                               // лежал открытым — запечатать
+        return raw;
+    }
+    function ytHasKey() { return !!ytKeyGet(); }
     function ytLang() { var l = lsGet(YT_LANG); return YT_LANGS.indexOf(l) >= 0 ? l : 'uz'; }
     function ytOpt(key, list, def) { var v = lsGet(key); return v !== null && list.indexOf(v) >= 0 ? v : def; }
     function ytDuckMode() { return ytOpt(YT_DUCK, YT_DUCKS, '10'); }
@@ -516,7 +554,7 @@
             ytDuck(s);
             clearTimeout(s.duckTimer);
             s.duckTimer = setTimeout(function () { if (yt().ses === s) ytUnduck(s); }, (s.voiceEnd - now) * 1000 + 6000);
-            if (!s.played) { s.played = 1; ytSay('Перевод идёт: ' + YT_LANG_NAME[s.language] + '. Зелёная — выключить, жёлтая — язык, синяя — настройки.'); }
+            if (!s.played) { s.played = 1; ytSay('Перевод идёт: ' + YT_LANG_NAME[s.language] + '. Настройки — кнопка «Перевод» в плеере (на пульте: зелёная — выключить, жёлтая — язык).'); }
         } catch (e) { log('yt: голос', e && e.message); }
     }
 
@@ -524,19 +562,34 @@
     function ytSockOff(s) {
         var ws = s.socket;
         s.socket = null; s.ready = false;
+        clearTimeout(s.retryT); clearTimeout(s.setupT); s.retryT = s.setupT = 0;
         if (ws) { ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null; try { ws.close(); } catch (e) {} }
+    }
+    /** Связь оборвалась (не отказ Google): та же модель и голос, паузы 0–1–2–4–8–15 с, до минуты; потом — стоп. */
+    function ytRetry(s) {
+        var now = Date.now(), wait;
+        if (yt().ses !== s || !s.translating) return;
+        ytSockOff(s);
+        if (s.readyAt && now - s.readyAt > 30000) s.retryN = 0;      // до обрыва работало — считаем заново
+        s.readyAt = 0;
+        if (s.retryN >= 8) { ytFail(s, 'Связь с Google прервана.'); return; }
+        wait = YT_RETRY[Math.min(s.retryN, YT_RETRY.length - 1)]; s.retryN++;
+        if (!wait) { ytConnect(s); return; }
+        ytSay('Перевод: связь прервалась, подключаемся снова…', true);
+        s.retryT = setTimeout(function () { s.retryT = 0; if (yt().ses === s && s.translating) ytConnect(s); }, wait);
     }
     function ytFail(s, text) { log('yt: перевод остановлен', text); ytTransOff(s, text); }
     function ytConnect(s) {
-        var key = lsGet(YT_KEY), now = Date.now(), ws, ready = false, voice = s.voiceOff ? '' : ytVoice();
+        var key = ytKeyGet(), now = Date.now(), ws, ready = false, voice = s.voiceOff ? '' : ytVoice();
         if (!key) { ytSay('Перевод не подключён. Откройте «YouTube» и нажмите «Перевод» вверху.'); return; }
         ytSockOff(s);
         s.reconnects = s.reconnects.filter(function (t) { return now - t < 60000; });
-        if (s.reconnects.length >= 4) { ytFail(s, 'Связь с Google прервана.'); return; }
+        if (s.reconnects.length >= 12) { ytFail(s, 'Связь с Google прервана.'); return; }
         s.reconnects.push(now);
         try { ws = new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(key)); }
         catch (e) { ytFail(s, 'Не удалось открыть соединение с Google.'); return; }
         s.socket = ws; ws.binaryType = 'arraybuffer';
+        s.setupT = setTimeout(function () { s.setupT = 0; if (s.socket === ws && !ready) { log('yt: Gemini не ответил'); ytRetry(s); } }, 12000);
         /** Соединение не поднялось: сначала без выбранного голоса (его могли не принять), потом следующая модель. */
         function next() {
             if (voice) { s.voiceOff = true; s.reconnects.pop(); ytConnect(s); return true; }
@@ -550,13 +603,14 @@
             try { ws.send(JSON.stringify({ setup: { model: YT_MODELS[s.modelIndex], generationConfig: gc } })); } catch (e) {}
         };
         ws.onerror = ws.onclose = function (ev) {
-            var why = ev && typeof ev.reason === 'string' ? ev.reason.slice(0, 300) : '';
+            var why = ev && typeof ev.reason === 'string' ? ev.reason.slice(0, 300) : '', code = ev && +ev.code || 0, said;
             if (s.socket !== ws) return;
+            said = !!why || code === 1007 || code === 1008 || code === 1011;      // закрыл сам Google, а не сеть
             log('yt: соединение закрыто', (ev && ev.code) + ' ' + ytClean(why, 120));
             if (/quota|exceeded|resource.?exhausted|billing/i.test(why)) return ytFail(s, 'Google ограничил квоту. Проверьте проект в Google AI Studio.');
             if (/api.?key|unauthenticated|not valid/i.test(why)) return ytFail(s, 'Google не принял ключ Gemini.');
             if (/permission|denied|not allowed|unsupported.*location/i.test(why)) return ytFail(s, 'Google не разрешил доступ к модели перевода.');
-            if (ready) { ytConnect(s); return; }
+            if (ready || !said) { ytRetry(s); return; }
             if (next()) return;
             ytFail(s, 'Связь с Google прервана.' + (why ? ' Ответ: ' + ytClean(why, 120) : ''));
         };
@@ -572,7 +626,8 @@
                 }
                 if (m.goAway && ready) { ytConnect(s); return; }
                 if (m.setupComplete && !ready) {
-                    ready = true; s.ready = true; s.streamPos = null;
+                    ready = true; s.ready = true; s.readyAt = Date.now(); s.streamPos = null;
+                    clearTimeout(s.setupT); s.setupT = 0;
                     log('yt: Gemini готов', YT_MODELS[s.modelIndex] + ' ' + s.language);
                     if (!s.played) ytSay('Перевод подключён. Ждём голос: ' + YT_LANG_NAME[s.language] + '…');
                 }
@@ -651,16 +706,25 @@
         return s.liveAnchor + t;
     }
     function ytPumpReset(s) { s.streamPos = null; s.decoded = null; s.next = null; s.epoch++; s.loading = null; if (s.segH) { s.segH.stop(); s.segH = null; } }
+    /** Встать на время плеера. Кусок под этим временем уже готов или качается — оставляем его (иначе медленная
+     *  загрузка перезапускалась бы каждую секунду и перевод не начался бы никогда); нет — с чистого листа.
+     *  Перемотка (прыжок больше 6 с) — старый голос замолкает. */
+    function ytPumpTo(s, now) {
+        var p = Math.max(now - 0.2, 0), seg = ytSegAt(s, p), q = seg ? seg.seq : null, prev = s.streamPos;
+        if (prev != null && Math.abs(prev - now) > 6) ytVoiceOff(s);
+        if (q !== null && ((s.decoded && s.decoded.seq === q) || (s.next && s.next.seq === q) || s.loading === q)) {
+            if (s.decoded && s.decoded.seq !== q) s.decoded = null;
+            s.streamPos = p; return;
+        }
+        ytPumpReset(s); s.streamPos = p;
+    }
     /** Отправка звука в Gemini с опережением YT_LEAD: за один шаг — не больше 1,2 с звука кусками по YT_CHUNK. */
     function ytPump(s) {
         var now, target, budget = 1.2, d, seg, from, to, count, audio, rate, step, width, channels, pcm, c, i, k, j, pos, val, used, p, nx;
         if (yt().ses !== s || !s.translating || !s.ready || !s.socket || s.socket.readyState !== 1 || s.pausedNow) return;
         now = ytMediaNow(s); if (now == null) return;
         target = now + YT_LEAD;
-        if (s.streamPos == null || s.streamPos < now - 1 || s.streamPos > now + 12) {     // начало, перемотка, отставание
-            ytPumpReset(s);
-            s.streamPos = Math.max(now - 0.2, 0);
-        }
+        if (s.streamPos == null || s.streamPos < now - 1 || s.streamPos > now + 12) ytPumpTo(s, now);   // начало, перемотка, отставание
         while (budget > 0 && s.streamPos < target) {
             d = s.decoded;
             if (!d || s.streamPos >= d.end - 1 / 16000 || s.streamPos < d.start - 0.05) {
@@ -715,6 +779,7 @@
         }
         if (nowMs - s.saveAt > 15000) ytSesSave(s);
         if (s.live && s.audioUrl && nowMs - s.listAt > 4000) ytListLoad(s);
+        if (s.live && s.liveAnchor == null && !paused && t > 0) ytMediaNow(s);   // привязка эфира — сразу, пока плеер у края
         if (s.translating) ytPump(s);
     }
     function ytResume(s, t) {
@@ -740,7 +805,7 @@
             if (!Y.ac) { Y.ac = new AC(); Y.bus = null; Y.busGain = null; }
             if (Y.ac.resume) Y.ac.resume();
         } catch (e) { ytSay('Звук перевода на этом телевизоре недоступен.'); return; }
-        s.translating = true; s.language = ytLang(); s.modelIndex = 0; s.voiceOff = false; s.reconnects = []; s.played = 0;
+        s.translating = true; s.language = ytLang(); s.modelIndex = 0; s.voiceOff = false; s.reconnects = []; s.retryN = 0; s.readyAt = 0; s.played = 0;
         ytSay('Перевод: подключаемся…', true);
         ytConnect(s);
     }
@@ -748,7 +813,7 @@
         if (!s) return;
         s.translating = false; ytSockOff(s); ytVoiceOff(s);
         ytPumpReset(s);
-        ytSay(text || 'Перевод выключен. Зелёная кнопка — включить.');
+        ytSay(text || 'Перевод выключен. Включить — кнопка «Перевод» в плеере или зелёная на пульте.');
     }
     /** Язык, голос сменили на ходу — переподключиться с новыми. */
     function ytTransRestart(s, text) {
@@ -773,6 +838,7 @@
         ytSesSave(s); ytHistSave();
         try { window.removeEventListener('keydown', ytKey, true); } catch (e) {}
         try { Lampa.Player.listener.remove('destroy', ytOnDestroy); } catch (e2) {}
+        ytPanelOff();
         Y.ac = null; Y.bus = null; Y.busGain = null;
         ytInnerOff();
         if (ac) { try { ac.close(); } catch (e3) {} }
@@ -781,6 +847,26 @@
         if (Y.screen) Y.screen.refresh();
     }
     function ytOnDestroy() { ytEnd(); }
+    /** Кнопка «Перевод» в панели плеера — пока идёт наше видео: настройки и включение без цветных кнопок пульта. */
+    function ytPanelOff() {
+        var l, i;
+        try { l = document.querySelectorAll('.bs-btn-yt'); for (i = l.length - 1; i >= 0; i--) if (l[i].parentNode && l[i].parentNode.parentNode) l[i].parentNode.parentNode.removeChild(l[i].parentNode); } catch (e) {}
+    }
+    function ytPanelOn() {
+        var p, box, wrap, btn;
+        try {
+            if (!window.$ || !Lampa.PlayerPanel || !fn(Lampa.PlayerPanel, 'render')) return;
+            p = Lampa.PlayerPanel.render(); p = p && p[0] ? p[0] : p;
+            box = p && p.querySelector ? p.querySelector('.player-panel__right') : null;
+            if (!box || box.querySelector('.bs-btn-yt')) return;
+            wrap = document.createElement('div'); wrap.className = 'player-panel__box-buttons';
+            btn = document.createElement('div'); btn.className = 'button selector bs-panel-btn bs-btn-yt';
+            btn.style.cssText = 'padding:0 .8em;width:auto;font-size:.9em';
+            btn.textContent = 'Перевод';
+            wrap.appendChild(btn); box.insertBefore(wrap, box.firstChild);
+            window.$(btn).on('hover:enter', function () { if (yt().ses) ytMenu(false); });
+        } catch (e) { log('yt: кнопка плеера', e && e.message); }
+    }
     function ytSession(info, card, o) {
         var Y = yt(), s;
         ytEnd();
@@ -792,6 +878,7 @@
         Y.ses = s;
         try { window.addEventListener('keydown', ytKey, true); } catch (e) {}
         try { Lampa.Player.listener.follow('destroy', ytOnDestroy); } catch (e2) {}
+        ytPanelOn();
         s.timer = setInterval(function () { ytTick(s); }, 200);
         function onMaster(err, master) {
             s.masterH = null;
@@ -804,7 +891,7 @@
                 s.audioWait = false;
                 if (e) { s.audioUrl = ''; if (ytHasKey() && ytAuto()) ytSay('Звуковая дорожка недоступна — видео идёт без перевода.'); return; }
                 if (ytHasKey() && ytAuto()) ytTransOn(s);
-                else if (ytHasKey()) ytSay('Видео идёт без перевода. Зелёная кнопка — включить перевод.');
+                else if (ytHasKey()) ytSay('Видео идёт без перевода. Включить — кнопка «Перевод» в плеере или зелёная на пульте.');
             });
         }
         if (typeof info.master === 'string') onMaster('', info.master);          // плейлист уже прочитан при запуске
@@ -858,7 +945,7 @@
         if (e.repeat) return;                                       // удержание кнопки — не наше и не чужое
         if (Y.menu) return;                                         // открыты настройки перевода — там выбирают пультом
         if (c === 404) { if (s.translating) ytTransOff(s); else ytTransOn(s); }
-        else if (c === 403) { if (s.translating) ytTransOff(s, 'Перевод остановлен. Зелёная кнопка — включить.'); }
+        else if (c === 403) { if (s.translating) ytTransOff(s, 'Перевод остановлен. Включить — кнопка «Перевод» в плеере или зелёная на пульте.'); }
         else if (c === 405) { ytNext(YT_LANG, YT_LANGS, ytLang()); ytTransRestart(s, 'Язык перевода: ' + YT_LANG_NAME[ytLang()]); }
         else ytMenu(false);
     }
@@ -870,6 +957,7 @@
         if (prev === 'select') return;
         function back() { Y.menu = false; try { Lampa.Controller.toggle(prev); } catch (e) {} }
         function again() { back(); clearTimeout(Y.menuT); Y.menuT = setTimeout(function () { Y.menuT = 0; ytMenu(full, onPair); }, 60); }
+        if (s && !full) items.push({ title: !has ? 'Перевод не подключён — раздел «YouTube», кнопка «Перевод»' : s.translating ? 'Перевод: включён — выключить' : 'Перевод: выключен — включить', v: 'on' });
         items.push({ title: 'Язык перевода: ' + YT_LANG_NAME[ytLang()], v: 'lang' });
         items.push({ title: 'Голос: ' + (ytVoice() || 'обычный'), v: 'voice' });
         items.push({ title: 'Громкость перевода: ' + ytOpt(YT_GAIN, YT_GAINS, '200') + '%', v: 'gain' });
@@ -885,7 +973,8 @@
             Lampa.Select.show({
                 title: 'Перевод' + (has ? ' · ' + ytUseText() : ''), items: items, onBack: back,
                 onSelect: function (a) {
-                    if (a.v === 'lang') { ytNext(YT_LANG, YT_LANGS, ytLang()); if (s) ytTransRestart(s, 'Язык перевода: ' + YT_LANG_NAME[ytLang()]); }
+                    if (a.v === 'on') { if (has) { if (s.translating) ytTransOff(s); else ytTransOn(s); } }
+                    else if (a.v === 'lang') { ytNext(YT_LANG, YT_LANGS, ytLang()); if (s) ytTransRestart(s, 'Язык перевода: ' + YT_LANG_NAME[ytLang()]); }
                     else if (a.v === 'voice') { ytNext(YT_VOICE, YT_VOICES, ytVoice()); if (s) ytTransRestart(s, 'Голос перевода: ' + (ytVoice() || 'обычный')); }
                     else if (a.v === 'gain') { ytNext(YT_GAIN, YT_GAINS, ytOpt(YT_GAIN, YT_GAINS, '200')); try { if (Y.busGain) Y.busGain.gain.value = ytGain(); } catch (e) {} }
                     else if (a.v === 'duck') { ytNext(YT_DUCK, YT_DUCKS, ytDuckMode()); if (s) ytUnduck(s); }
@@ -943,7 +1032,7 @@
                 key = ytKeyFrom(opened);
                 if (!key) { if (my.cbs.note) my.cbs.note('Это не похоже на ключ Gemini. Скопируйте ключ из Google AI Studio целиком и отправьте ещё раз.'); continue; }
                 if (key === 'other') { if (my.cbs.note) my.cbs.note('Это ключ другого сервиса. Нужен ключ Gemini из Google AI Studio (начинается на AIza…).'); continue; }
-                lsSet(YT_KEY, key);
+                ytKeyPut(key);
                 log('yt: ключ Gemini получен');                       // сам ключ и его части в журнал не пишем
                 ytPairStop();
                 if (my.cbs.done) my.cbs.done();

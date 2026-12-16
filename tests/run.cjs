@@ -10731,8 +10731,18 @@ async function serviceTests() {
                 atob: x => Buffer.from(x, 'base64').toString('binary'), btoa: x => Buffer.from(x, 'binary').toString('base64'), unescape, escape, encodeURIComponent, decodeURIComponent, Uint8Array };
                 ctx.window = ctx; ctx.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
                 vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bstg.js'), 'utf8') + ';this.M=BSTelegram;', ctx); return ctx.M; })();
-            t('youtube QR: bstg.js отдаёт только чистые функции шифра (ключ из секрета, открыть, секрет, случайные байты) — без seal и без токенов',
-                Object.keys(tg.crypt).sort().join() === 'key,open,rnd,secret' && typeof tg.crypt.open === 'function');
+            t('youtube QR: bstg.js отдаёт только чистые функции шифра (ключ из секрета, запечатать, открыть, секрет, случайные байты) — без токенов',
+                Object.keys(tg.crypt).sort().join() === 'key,open,rnd,seal,secret' && typeof tg.crypt.open === 'function');
+            {   // ключ Gemini в localStorage запечатан под телевизор: в резервной копии и на другом ТВ — не ключ
+                const KEY2 = 'AQ.Ab8RN6-TESTtestTESTtestTESTtestTEST', dev = (k, duid) => { k.ctx.BSTelegram = { crypt: tg.crypt }; k.ctx.webapis = { productinfo: { getDuid: () => duid } }; k.ctx.tizen.systeminfo = { getCapability: () => 'tizenid-abcdef' }; return k; };
+                const k1 = dev(mkYt({ bs_yt: 'true', bs_yt_key: KEY2 }), 'DUID000000001');
+                const got = k1.M._yt.keyGet(), raw = k1.store.bs_yt_key;
+                const k2 = dev(mkYt({ bs_yt: 'true', bs_yt_key: raw }), 'DUID000000001'), k3 = dev(mkYt({ bs_yt: 'true', bs_yt_key: raw }), 'DUID000000002');
+                const k4 = mkYt({ bs_yt: 'true', bs_yt_key: KEY2 });
+                t('youtube ключ: открытый ключ при первом чтении запечатывается под этот телевизор; тот же ТВ открывает, другой — нет; без шифра — как раньше',
+                    got === KEY2 && raw.charAt(0) === '{' && raw.indexOf(KEY2) < 0 && raw.indexOf('Ab8RN6') < 0 && k2.M._yt.keyGet() === KEY2 && k3.M._yt.keyGet() === '' &&
+                    k4.M._yt.keyGet() === KEY2 && k4.store.bs_yt_key === KEY2);
+            }
             const s = mkYt({ bs_yt: 'true', bs_yt_ctx: JSON.stringify({ t: Date.now(), c: { client: { clientName: 'TVHTML5' } } }),
                 bs_yt_hist: JSON.stringify([{ id: 'aqz-KE-bpKQ', t: 'Продолжить <script>', c: 'Канал & Ко', p: 120, d: 600, w: 5 }, { id: 'NestedVid01', t: 'Досмотрел', p: 600, d: 600 }]) },
                 { Utils: { qrcode: (u, el) => { el._qr = u; } }, Player: { opened: () => false } });
@@ -10936,10 +10946,18 @@ async function serviceTests() {
             video.currentTime = 2; tick();
             socks[5].onclose({ code: 1011, reason: 'You exceeded your current quota' });
             t('youtube перевод: Google ограничил квоту — перевод остановлен, причина на плашке, без повторов', ses.translating === false && socks.length === 6 && /квоту/.test(V.st().sayEl.textContent));
-            // частые обрывы: не больше 4 подключений в минуту
+            // обрыв сети до ответа Google: та же модель, с паузой — модель и голос не перебираем
             V.key(ev(404));
-            for (let i = 0; i < 8 && ses.translating; i++) { const w = socks[socks.length - 1]; w.onopen(); w.onmessage({ data: JSON.stringify({ setupComplete: {} }) }); w.onclose({ code: 1006, reason: '' }); }
-            t('youtube перевод: обрывы подряд — не больше 4 подключений в минуту, затем стоп', ses.translating === false && socks.length === 6 + 4 && /Связь с Google прервана/.test(V.st().sayEl.textContent));
+            const nb = socks.length; socks[nb - 1].onclose({ code: 1006, reason: '' });
+            const again0 = socks.length === nb + 1 && ses.modelIndex === 0 && ses.translating;     // первая попытка — сразу
+            socks[nb].onerror({});
+            const waits = socks.length === nb + 1 && ses.translating && /связь прервалась/.test(V.st().sayEl.textContent);   // вторая — после паузы
+            if (!socks[socks.length - 1].onopen) s.flush1();
+            t('youtube перевод: обрыв сети до ответа Google — повтор с той же моделью, второй раз с паузой; перевод не остановлен',
+                again0 && waits && socks.length === nb + 2 && ses.modelIndex === 0 && ses.translating === true);
+            // частые обрывы: паузы 0–1–2–4–8–15 с, восемь повторов, затем стоп
+            for (let i = 0; i < 14 && ses.translating; i++) { const w = socks[socks.length - 1]; w.onopen(); w.onmessage({ data: JSON.stringify({ setupComplete: {} }) }); w.onclose({ code: 1006, reason: '' }); if (ses.translating && !socks[socks.length - 1].onopen) s.flush1(); }
+            t('youtube перевод: обрывы подряд — восемь повторов с растущей паузой, затем стоп', ses.translating === false && socks.length === nb + 8 && /Связь с Google прервана/.test(V.st().sayEl.textContent));
             V.key(ev(404)); const wg = socks[socks.length - 1]; wg.onopen(); wg.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
             const ng = socks.length; wg.onmessage({ data: JSON.stringify({ goAway: { timeLeft: '10s' } }) });
             t('youtube перевод: goAway от сервера — переподключение', socks.length === ng + 1 && ses.translating === true);
@@ -10980,7 +10998,7 @@ async function serviceTests() {
             const part = fs.readFileSync(path.join(__dirname, '..', 'parts', 'bsstream', '76-youtube.js'), 'utf8'), guard = fs.readFileSync(path.join(SRC, 'playerguard.js'), 'utf8');
             const noCss = part.slice(0, part.indexOf('function ytCss()'));
             t('youtube исходник: текст от YouTube не идёт в разметку — innerHTML только для очистки QR; ключ читается только для проверки «есть ли» и для соединения',
-                (noCss.match(/innerHTML\s*=\s*[^'\s]/g) || []).length === 0 && (noCss.match(/innerHTML = ''/g) || []).length === 2 && (part.match(/lsGet\(YT_KEY\)/g) || []).length === 2 && !/log\([^)]*\bkey\b/.test(part));
+                (noCss.match(/innerHTML\s*=\s*[^'\s]/g) || []).length === 0 && (noCss.match(/innerHTML = ''/g) || []).length === 2 && (part.match(/lsGet\(YT_KEY\)/g) || []).length === 1 && !/log\([^)]*\bkey\b/.test(part));
             t('youtube исходник: сторож плеера не следит за нашим потоком (bs_yt); раздел — own, только при ytAvail',
                 /if \(data\.bs_yt\) \{ log\('YouTube с переводом — не следим'\); return; \}/.test(guard) && /id: 'sec_youtube', name: 'YouTube'[^}]*own: true, has: function \(\) \{ return ytAvail\(\); \}/.test(fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8')));
         }
