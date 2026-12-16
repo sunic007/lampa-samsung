@@ -320,6 +320,8 @@ var BSSources = (function () {
      */
     function pick(btns, fallback) {
         var main = mainId(), i, loose = null;
+        // главным человек выбрал торренты — «Смотреть» Sunic Apps (классический вид) открывает их список раздач
+        if (torrentMain() && torrentBtn(btns)) return torrentBtn(btns);
         for (i = 0; i < btns.length; i++) {
             if (main === 'skaz' ? isMain(btns[i]) && skazSure(btns[i]) : isMain(btns[i])) return btns[i];
             if (!loose && isMain(btns[i])) loose = btns[i];
@@ -345,6 +347,12 @@ var BSSources = (function () {
         var btns = [];
         if (!body || !card || !(card.id > 0)) return false;
         body.find('.buttons--container > .full-start__button').each(function () { btns.push($(this)); });
+        /* Торренты выбраны для этого названия (экран «Источник») или главным (настройки) — сразу список раздач ядра, без
+         * заставки и перебора. Выбранный для названия онлайн-источник главнее главного (как у остальных). Торренты потом
+         * выключили (кнопки ядра нет или она спрятана) — выбор не в счёт: ищем по онлайн-источникам. */
+        var tb = torrentBtn(btns);
+        if (tb && (key === TORRENTS || (!key && torrentMain()))) { log('торренты', key ? 'выбраны для этого названия' : 'главный источник'); return torrentOpen(tb, card); }
+        if (key === TORRENTS) key = '';
         var list = candidates(btns), hit = null, i;
         if (key) for (i = 0; i < list.length && !hit; i++) if (sameSource(list[i].key, key)) hit = list[i];
         // источник, где под этим названием другое видео (подделка, тёзка — bs_src_fake), сам первым не берём
@@ -375,7 +383,57 @@ var BSSources = (function () {
         };
         for (i = 0; i < ids.length; i++) add(ids[i]);
         for (i = 0; i < cands.length; i++) add(cands[i].key);
+        // торренты включены (кнопка ядра на карточке видна) — последней строкой: выбор для этого названия, как у остальных
+        if (torrentBtn(btns || [])) out.push({ key: TORRENTS, name: nameOf(TORRENTS), on: true, loaded: true, denied: false, skazLogin: false });
         return out;
+    }
+
+    /* ---------- торренты — последний источник (владелец 2026-12-16: «если пользователи добавляют источники типа
+     * торрента, оно должно в автоподборе стоять, а не отдельной кнопкой») ----------
+     * Торренты включены в Lampa — парсер включил сам человек или плагин (torr.to и т. п.): тогда ядро показывает на карточке
+     * кнопку .view--torrent (без hide). Где ядро торренты прячет (сборка без торрентов, lampa_settings.torrents_use = false,
+     * кнопка с hide), их нет и у нас. Своего поиска раздач нет: открываем экран ядра — его же кнопкой карточки (ОК ядра),
+     * сериал ядро ищет само. Раздачу человек выбирает сам — сами ничего не включаем.
+     *  — экран «Источник» «Стрима»: строка «Торренты» последней (sourcesInfo), выбор — для названия (bs_stream_src);
+     *  — настройки «Главный источник для «Смотреть»»: «Торренты» (bs_src_main = torrents, bs_src_main_by = user) —
+     *    «Смотреть» сразу открывает список раздач (playOn, pick). mainId() остаётся онлайн-источником: им начинается
+     *    автоподбор, если торренты выключат;
+     *  — автоподбор: торренты всегда последние — только когда ни один онлайн-источник не нашёл или не включил видео
+     *    (giveUp, список кончился), и только если автоподбор включён и поиск не отменён «Назад». Главный источник при этом
+     *    не трогаем: выбор человека главнее (правило 22; прежние версии меняли bs_src_main сами — это вредило). */
+    var TORRENTS = 'torrents';
+    function torrentsOn() {
+        try { if (window.lampa_settings && window.lampa_settings.torrents_use === false) return false; } catch (e) {}
+        var v = null;
+        try { v = typeof Lampa.Storage.field === 'function' ? Lampa.Storage.field('parser_use') : Lampa.Storage.get('parser_use', false); } catch (e) { v = lsGet('parser_use'); }
+        return v === true || v === 'true';
+    }
+    /** Главным для «Смотреть» человек выбрал торренты, и они включены. */
+    function torrentMain() { return lsGet('bs_src_main') === TORRENTS && lsGet('bs_src_main_by') !== 'auto' && torrentsOn(); }
+    function isTorrent(btn) { try { return !!(btn && btn.hasClass('view--torrent')); } catch (e) { return false; } }
+    /** Кнопка торрентов ядра среди кнопок карточки — только видимая (ядро прячет её, когда торренты выключены). */
+    function torrentBtn(btns) {
+        for (var i = 0; i < (btns || []).length; i++) if (isTorrent(btns[i]) && !btns[i].hasClass('hide')) return btns[i];
+        return null;
+    }
+    /** Открыть список раздач ядра (его обработчик ОК на кнопке; $.trigger до addEventListener ядра не доходит). */
+    function torrentOpen(btn, card) {
+        if (!btn) return false;
+        var B = window.BSStream, el = btn.jquery ? btn[0] : btn;
+        try { if (B && card && typeof B.episodeDrop === 'function') B.episodeDrop(card); } catch (e) {}   // серию «Стрима» не навязываем
+        try { if (B && typeof B.watchDone === 'function') B.watchDone(); } catch (e) {}
+        try { if (el && el.dispatchEvent && Lampa.Utils && typeof Lampa.Utils.trigger === 'function') { Lampa.Utils.trigger(el, 'hover:enter'); return true; } } catch (e) {}
+        try { btn.trigger('hover:enter'); return true; } catch (e) { return false; }
+    }
+    /** Перебор кончился на карточке (btns — её кнопки), онлайн не нашлось: торренты, если включены. true — открыли. */
+    function torrentLast(s, btns) {
+        var tb = torrentBtn(btns), card = veil && veil.card;
+        if (!tb || !autoOn() || search !== s || wasCancelled(s.id)) return false;
+        search = null;
+        veilOff();
+        log('поиск: онлайн не нашлось — торренты', triedSay(s));
+        notyOut(s.fallback ? 'Онлайн не включилось — показываем торренты' : 'Онлайн не нашлось — показываем торренты');
+        return torrentOpen(tb, card);
     }
 
     /* ---------- свой набор общих ключей у каждого плагина ---------- */
@@ -625,9 +683,13 @@ var BSSources = (function () {
         if (!Lampa.SettingsApi) return;
         var api = Lampa.SettingsApi, C = 'bs_update', names = { skaz: 'Skaz' }, i;
         for (i = 0; i < LIST.length; i++) if (!LIST[i].own) names[LIST[i].id] = LIST[i].name;
+        // «Торренты» — только пока включены; включили или выключили парсер — список меняется сам (ядро держит этот объект)
+        var tor = function () { if (torrentsOn()) names[TORRENTS] = nameOf(TORRENTS); else delete names[TORRENTS]; };
+        tor();
+        try { Lampa.Storage.listener.follow('change', function (e) { if (e && e.name === 'parser_use') tor(); }); } catch (e) {}
         api.addParam({
             // по умолчанию показываем тот, что работает сейчас (без входа в Skaz — бесплатный), а не всегда «Skaz»
-            component: C, param: { name: 'bs_src_main', type: 'select', values: names, 'default': mainId() },
+            component: C, param: { name: 'bs_src_main', type: 'select', values: names, 'default': torrentMain() ? TORRENTS : mainId() },
             field: { name: 'Главный источник для «Смотреть»', description: 'Первая кнопка на карточке' },
             onChange: function (v) { lsSet('bs_src_main', String(v || 'skaz')); lsSet('bs_src_main_by', 'user'); clearDenied(String(v || 'skaz')); }
         });
@@ -709,7 +771,7 @@ var BSSources = (function () {
     }
     /** Один и тот же источник: id совпадают или это плагины одной группы (одинаковая кнопка — Online Mod / VOD). */
     function sameSource(a, b) { var x = byId(a), y = byId(b); return a === b || !!(x && y && x.group && x.group === y.group); }
-    function nameOf(id) { var s = byId(id); return s ? s.name : 'Skaz'; }
+    function nameOf(id) { var s = byId(id); return s ? s.name : id === TORRENTS ? 'Торренты' : 'Skaz'; }
     function activeMovieId() { try { var a = Lampa.Activity.active(); return (a.movie || a.card || {}).id || 0; } catch (e) { return 0; } }
 
     /* Источники, которые человек добавил сам (свои плагины в «Расширениях»), тоже участвуют: на карточке — любая кнопка
@@ -2056,6 +2118,8 @@ var BSSources = (function () {
                 if (!list.length) {
                     var fb = s.fallback;
                     if (streamManualOpen(s.manual, btns, s.miss, s.twin)) return;
+                    // онлайн не нашлось нигде — торренты, если включены (последними, главный источник не трогаем)
+                    if (torrentLast(s, btns)) return;
                     if (streamFail(s.miss && !fb ? missSay(s.miss, '') : fb ? 'Рабочий источник не найден — выберите серию или источник' : 'Серии нет ни в одном источнике — попробуйте позже')) return;
                     search = null;
                     veilOff();
@@ -2130,6 +2194,7 @@ var BSSources = (function () {
     }
 
     return { _skazRecheck: skazRecheck, start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
+        isTorrent: isTorrent, torrentOpen: function (btn) { return torrentOpen(btn, null); }, torrentMain: torrentMain, _torrentsOn: torrentsOn,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
         played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,

@@ -14906,6 +14906,142 @@ async function serviceTests() {
         /if \(bsLookGate\(startAppWithDeepLink\)\) return;/.test(src) && (src.match(/!bsStarted && !bsLookGate\(countdown\)/g) || []).length === 2 && /function bsLookGate\(go\) \{[\s\S]{0,900}window\.bsCssWait\(go\) === true/.test(src));
 }
 /* ==== BUG-005:end ==== */
+/* ==== торренты как источник (владелец 2026-12-16: «должно в автоподборе стоять, а не отдельной кнопкой») ====
+ * Торренты включены в Lampa (парсер: сам человек или плагин вроде torr.to) — кнопка ядра .view--torrent без hide.
+ * Тогда: строка «Торренты» в «Источнике», её можно выбрать (для названия — на экране, главным — в настройках), а
+ * автоподбор открывает список раздач ядра, только когда онлайн не нашлось нигде; главный источник при этом не меняется. */
+{
+    const mkT = o => {
+        o = o || {};
+        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {});
+        const notes = [], pressed = [], failed = [], dropped = [], timers = [], keys = [], params = [], storeEv = [];
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const st = { comp: 'full' };
+        const b = (cls, subtitle, comp, text) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => text || 'Онлайн',
+            trigger: () => { pressed.push(subtitle || text); st.comp = comp; } });
+        const tor = b('full-start__button view--torrent' + (o.torrent === 'hide' ? ' hide' : ' selector'), '', 'torrents', 'Торренты');
+        const card = [b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm')];
+        if (o.torrent) card.unshift(tor);
+        const mem = { parser_use: o.parser === undefined ? !!o.torrent && o.torrent !== 'hide' : o.parser };
+        const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : d === undefined ? '' : d), field: k => mem[k], set: (k, v) => { mem[k] = v; },
+                listener: { follow: (n, f) => storeEv.push(f) } },
+            Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(x) }, SettingsApi: { addParam: p => params.push(p) },
+            Listener: { follow() {} }, Plugins: { get: () => [] }, Player: { opened: () => false, close() {}, listener: { follow() {} } }, PlayerVideo: { listener: { follow() {} } },
+            Activity: { active: () => ({ component: st.comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { st.comp = 'full'; } } };
+        const ch = { find: sel => (/buttons--container/.test(sel) ? { each: f => card.forEach(x => f.call(x)) } : ch), text: () => ch, prepend: () => ch, attr: () => ch,
+            append: () => ch, css: () => ch, remove: () => ch };
+        const $ = () => ch;
+        $.trim = x => String(x).trim();
+        const win = { localStorage: ls, addEventListener: (ty, f) => keys.push({ ty, f }), removeEventListener() {}, lampa_settings: o.settings || { torrents_use: true },
+            BSStream: { wantsEpisode: () => !!o.stream, playFailed: (c, x) => failed.push(x), episodeDrop: c => dropped.push(c.id) } };
+        const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date, Math,
+            setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].f = null; },
+            setInterval: () => 0, clearInterval() {} };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
+        const fire = ms => { for (let i = timers.length - 1; i >= 0; i--) if (timers[i].ms === ms && timers[i].f) { const f = timers[i].f; timers[i].f = null; f(); return true; } return false; };
+        // «Назад» на пульте под заставкой (её свой перехват клавиш)
+        const back = () => keys.filter(k => k.ty === 'keydown').forEach(k => k.f({ type: 'keydown', keyCode: 27, preventDefault() {}, stopPropagation() {} }));
+        // все онлайн-источники сдались по очереди: Online Mod, потом Lordfilm
+        const allFail = (r, why) => { r.S.giveUp('online_mod', why || 'empty'); r.fire(300); r.S.giveUp('lordfilm', why || 'empty'); r.fire(300); };
+        return { S: ctx.M, st, store, mem, notes, pressed, failed, dropped, fire, back, allFail, params, storeEv, body: ch, card, tor };
+    };
+    const film = { id: 5, title: 'Фильм', runtime: 100 };
+    const show = { id: 5, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
+    const noMain = r => !('bs_src_main' in r.store) && !('bs_src_main_by' in r.store);
+    let r;
+
+    // 4. не включены — всё как раньше: нет ни строки, ни запасного пути
+    r = mkT();
+    r.S.playOn(r.body, film, ''); r.allFail(r);
+    t('торренты выключены: онлайн не нашлось — как раньше «Фильма нет ни в одном источнике», торрентов нет',
+        r.pressed.join() === 'Online Mod,Lordfilm' && r.notes.some(x => /Фильма нет ни в одном источнике/.test(x)) && !r.notes.some(x => /торрент/i.test(x)) && r.S._veil() === null);
+    t('торренты выключены: в «Источнике» строки нет', r.S.sourcesInfo(r.card).every(v => v.key !== 'torrents'));
+    // кнопка ядра спрятана (детский профиль, сборка без торрентов, lampa_settings.torrents_use = false) — как выключены
+    r = mkT({ torrent: 'hide', parser: true });
+    r.S.playOn(r.body, film, ''); r.allFail(r);
+    t('торренты: кнопка ядра спрятана (детский профиль, сборка без торрентов) — ни строки, ни запасного пути',
+        r.pressed.join() === 'Online Mod,Lordfilm' && !r.notes.some(x => /торрент/i.test(x)) && r.S.sourcesInfo(r.card).every(v => v.key !== 'torrents'));
+    r = mkT({ torrent: true, settings: { torrents_use: false } });
+    r.S.start();
+    t('торренты: lampa_settings.torrents_use = false — в выборе главного источника их нет',
+        r.params.some(p => p.param.name === 'bs_src_main' && !('torrents' in p.param.values)));
+
+    // 1. включены — строка «Торренты» в «Источнике», последней
+    r = mkT({ torrent: true });
+    const info = r.S.sourcesInfo(r.card), last = info[info.length - 1];
+    t('торренты включены: строка «Торренты» в «Источнике» — последней, готова', !!last && last.key === 'torrents' && last.name === 'Торренты' && last.on && last.loaded && !last.denied && !last.skazLogin);
+    t('торренты: имя для строки источника на карточке', r.S.nameOf('torrents') === 'Торренты');
+    // 3. автоподбор: торренты никогда не первыми
+    r.S.playOn(r.body, film, '');
+    t('торренты в автоподборе: первым — онлайн (Online Mod), а не торренты', r.pressed.join() === 'Online Mod' && !!r.S._veil());
+    r.S.giveUp('online_mod', 'empty'); r.fire(300);
+    t('торренты в автоподборе: после первого отказа — следующий онлайн, не торренты', r.pressed.join() === 'Online Mod,Lordfilm');
+    r.S.giveUp('lordfilm', 'empty'); r.fire(300);
+    t('торренты в автоподборе: онлайн не нашлось нигде — экран торрентов ядра и короткое уведомление; заставка снята, поиск окончен',
+        r.pressed.join() === 'Online Mod,Lordfilm,Торренты' && r.st.comp === 'torrents' && r.notes.some(x => /^Онлайн не нашлось — показываем торренты/.test(x)) &&
+        !r.notes.some(x => /Фильма нет ни в одном источнике/.test(x)) && r.S._veil() === null && r.S._search() === null);
+    t('торренты в автоподборе: главный источник не меняется (ни bs_src_main, ни bs_src_main_by)', noMain(r) && r.S.mainId() === 'online_mod');
+    // видео нашлось, но не включилось нигде — тоже торренты, своими словами
+    r = mkT({ torrent: true });
+    r.S.playOn(r.body, film, ''); r.S._search().fallback = true; r.allFail(r, 'nolink');
+    t('торренты в автоподборе: онлайн не включилось нигде — торренты («Онлайн не включилось»), главный не меняется',
+        r.st.comp === 'torrents' && r.notes.some(x => /^Онлайн не включилось — показываем торренты/.test(x)) && noMain(r));
+    // «Назад» на заставке (2.4.69: отменяет поиск) — отменённый поиск торренты не открывает
+    r = mkT({ torrent: true });
+    r.S.playOn(r.body, film, ''); r.S.giveUp('online_mod', 'empty'); r.fire(300);
+    r.S.giveUp('lordfilm', 'empty'); r.back(); r.fire(300);
+    t('торренты: поиск отменили «Назад» — торренты не открываются', r.pressed.join() === 'Online Mod,Lordfilm' && r.st.comp !== 'torrents' && r.S._search() === null);
+    r.S.giveUp('lordfilm', 'empty'); r.fire(300);
+    t('торренты: запоздалый отказ источника после отмены — тоже не открывает', r.pressed.join() === 'Online Mod,Lordfilm' && r.st.comp !== 'torrents');
+    // автоподбор выключен человеком — сами торренты не открываем
+    r = mkT({ torrent: true, store: { bs_auto_source: 'false' } });
+    r.S.startSearch(5, 'online_mod'); r.st.comp = 'online_mod';
+    r.S.giveUp('online_mod', 'empty'); r.fire(300); r.S.giveUp('lordfilm', 'empty'); r.fire(300);
+    t('торренты: автоподбор выключен в настройках — торренты сами не открываются', r.pressed.join() === 'Lordfilm' && r.st.comp !== 'torrents');
+    // «Стрим», сериал: серия не нашлась нигде — торренты (ядро само ищет по сезону), серию больше не навязываем
+    r = mkT({ torrent: true, stream: true });
+    r.S.playOn(r.body, show, ''); r.allFail(r);
+    t('торренты, сериал в «Стриме»: серии нет ни в одном онлайн-источнике — торренты, а не «Все серии»; серия снята',
+        r.st.comp === 'torrents' && r.failed.length === 0 && r.dropped.indexOf(5) >= 0 && noMain(r));
+
+    // 2. выбор: главным (настройки) и для названия (экран «Источник»)
+    r = mkT({ torrent: true });
+    r.S.start();
+    const sel = r.params.filter(p => p.param.name === 'bs_src_main')[0];
+    t('торренты включены: «Торренты» — в выборе главного источника', !!sel && sel.param.values.torrents === 'Торренты');
+    sel.onChange('torrents');
+    t('торренты главным: выбор человека — bs_src_main = torrents, bs_src_main_by = user', r.store.bs_src_main === 'torrents' && r.store.bs_src_main_by === 'user');
+    t('торренты главным: «Смотреть» сразу открывает список раздач — без заставки и перебора', r.S.playOn(r.body, film, '') === true && r.pressed.join() === 'Торренты' &&
+        r.S._veil() === null && r.S._search() === null);
+    t('торренты главным: порядок онлайн-источников прежний (они не в счёт поиска)', r.S.mainId() === 'online_mod' && r.S.order().indexOf('torrents') < 0);
+    r.pressed.length = 0;
+    t('торренты главным, но для названия выбран онлайн-источник — он', r.S.playOn(r.body, film, 'lordfilm') === true && r.pressed.join() === 'Lordfilm');
+    // классический вид: «Смотреть» Sunic Apps (bsmenu.js) берёт кнопку главного источника — торренты
+    t('торренты главным: классический вид — pick() даёт кнопку торрентов, isTorrent её узнаёт', r.S.pick(r.card, false) === r.tor && r.S.isTorrent(r.tor) && !r.S.isTorrent(r.card[1]));
+    // выключили парсер — выбор остаётся в памяти, но «Смотреть» снова онлайн
+    r.mem.parser_use = false; r.tor.hasClass = c => ['view--torrent', 'hide'].indexOf(c) >= 0; r.pressed.length = 0; r.S.veilOff();
+    t('торренты главным, но их выключили — «Смотреть» снова по онлайн-источникам', r.S.playOn(r.body, film, '') === true && r.pressed.join() === 'Online Mod' && !!r.S._veil());
+    r.storeEv.forEach(f => f({ name: 'parser_use' }));
+    t('торренты выключили — из выбора главного источника уходят сами', !('torrents' in sel.param.values));
+    // экран «Источник» «Стрима»: строка «Торренты» — выбор для названия (как у остальных строк)
+    r = mkT({ torrent: true });
+    t('экран «Источник»: выбрали «Торренты» для названия — открывается список раздач', r.S.playOn(r.body, film, 'torrents') === true && r.pressed.join() === 'Торренты' && noMain(r));
+    r = mkT({ torrent: true, stream: true });
+    t('экран «Источник», сериал: «Торренты» — список раздач, серию «Стрима» больше не навязываем', r.S.playOn(r.body, show, 'torrents') === true && r.pressed.join() === 'Торренты' && r.dropped.indexOf(5) >= 0);
+    r = mkT();
+    t('экран «Источник»: выбор «Торренты» остался, а торренты выключены — по онлайн-источникам', r.S.playOn(r.body, film, 'torrents') === true && r.pressed.join() === 'Online Mod');
+    // «Стрим»: строка «Торренты» на экране «Источник»
+    const X = load('bsstream.js', 'BSStream');
+    const rows = X.M._sourceRows([{ key: 'online_mod', name: 'Online Mod', on: true, loaded: true }, { key: 'torrents', name: 'Торренты', on: true, loaded: true }], { src: '' }, 'torrents');
+    t('экран «Источник» «Стрима»: строка «Торренты» готова и отмечена, если выбрана', rows[1].key === 'torrents' && rows[1].ok && rows[1].cur);
+    const part = fs.readFileSync(path.join(__dirname, '..', 'parts', 'bsstream', '50-source-more.js'), 'utf8');
+    t('экран «Источник» «Стрима»: у строки «Торренты» справа не «Озвучка в Торренты», а что откроется', /r\.key === 'torrents'/.test(part) && /список раздач/.test(part));
+    // классический вид: «Смотреть» Sunic Apps на кнопке торрентов не ставит заставку и не начинает поиск
+    const menu = fs.readFileSync(path.join(SRC, 'bsmenu.js'), 'utf8');
+    t('классический вид: «Смотреть» на торрентах — сразу список раздач (torrentOpen), без поиска и заставки',
+        /BSSources\.isTorrent\(src\)[^\n]*BSSources\.torrentOpen\(src\)/.test(menu));
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);
