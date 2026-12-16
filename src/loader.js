@@ -1154,6 +1154,7 @@ var BS_SECTIONS = [                                            // [раздел,
     ['bs_online', 'Онлайн-источники', 'Источники фильмов и серверы Skaz'],
     ['bs_telegram', 'Telegram-бот', 'Управление Lampa с телефона'],
     ['bs_iface', 'Интерфейс', 'Кнопки на карточке, строки и меню'],
+    ['bs_extra', 'Дополнительные плагины', 'Плагины других авторов — включаете сами'],
     ['bs_update', 'Обновление', 'Версии и автообновление']
 ];
 var BS_SETTINGS_LAYOUT = [
@@ -1164,7 +1165,10 @@ var BS_SETTINGS_LAYOUT = [
         '#Бот', 'bs_tg_on', 'bs_tg_shots', 'bs_search_qr', 'bs_tg_check',
         '#Люди и доступ', 'bs_tg_approve', 'bs_tg_guest_play', 'bs_tg_invite_reset']],
     ['bs_online', ['#Источники', 'bs_auto_source', 'bs_race', 'bs_torrents', 'bs_srv_title', 'bs_srv_now', 'bs_srv_auto', 'bs_srv_pick',
-        '#Источники на выбор', 'bs_src_main', 'bs_src_z01', 'bs_src_online_mod', 'bs_src_vod_llpp', 'bs_src_turkru', 'bs_src_lordfilm', 'bs_src_showy', 'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu', 'bs_src_lampac_g26', 'bs_src_lampac_3set', 'bs_src_lampac_ip']]
+        '#Источники на выбор', 'bs_src_main', 'bs_src_z01', 'bs_src_online_mod', 'bs_src_vod_llpp', 'bs_src_turkru', 'bs_src_lordfilm', 'bs_src_showy', 'bs_src_modss', 'bs_src_lampac_akter', 'bs_src_lampac_maxvol', 'bs_src_lampac_mitsu', 'bs_src_lampac_g26', 'bs_src_lampac_3set', 'bs_src_lampac_ip']],
+    // чужие плагины (bssources.js BSCandidates): все выключены, включает только человек
+    ['bs_extra', ['bs_cand_info', 'bs_cand_cinemabywolf', 'bs_cand_bylampa_cinema', '#Телеканалы', 'bs_cand_diesel', 'bs_cand_bylampa_tv', 'bs_cand_rootu_tv',
+        '#Другое', 'bs_cand_numparser', 'bs_cand_synology']]
 ];
 // заголовки старой общей вкладки; подсказка про цветные кнопки (на Smart Remote их нет); «Быстрый старт» (техническое,
 // всегда вкл.); журнал запросов (отладка — есть журнал на компьютере); «Название источника» (выкл., просили скрыть)
@@ -1572,6 +1576,7 @@ var bsReadyTimer = setInterval(function () {
         ['BS rch', function () { BSRch.start(); }],
         ['BS fix', function () { BSFix.start(); }],
         ['BS sources', function () { BSSources.start(); }],
+        ['BS plugins', function () { if (window.BSCandidates) BSCandidates.start(); }],   // «Дополнительные плагины» — только включённые человеком
         ['BS menu', function () { BSMenu.start(); }],
         ['BS continue', function () { BSContinue.start(); }],
         ['BS stream', function () { BSStream.start(); }],                 // «Стрим (как Netflix)»: настройка цвета; вид включает BSStyle
