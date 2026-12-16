@@ -353,7 +353,7 @@ var BSSources = (function () {
         var tb = torrentBtn(btns);
         if (tb && (key === TORRENTS || (!key && torrentMain()))) { log('торренты', key ? 'выбраны для этого названия' : 'главный источник'); return torrentOpen(tb, card); }
         if (key === TORRENTS) key = '';
-        var list = candidates(btns), hit = null, i;
+        var list = candidates(btns, card), hit = null, i;
         if (key) for (i = 0; i < list.length && !hit; i++) if (sameSource(list[i].key, key)) hit = list[i];
         // источник, где под этим названием другое видео (подделка, тёзка — bs_src_fake), сам первым не берём
         if (!hit) for (i = 0; i < list.length && !hit; i++) if (!isFake(card.id, list[i].key)) hit = list[i];
@@ -492,6 +492,7 @@ var BSSources = (function () {
         return out;
     }
     function onActivity(e) {
+        if (pf && !pfAlive(pf)) pfStop();                        // ушли с карточки — проверка заранее кончается сразу
         if (!e || (e.type !== 'init' && e.type !== 'archive')) return;
         try { if (e.type === 'init') lateScreen(e); } catch (x) {}
         // вне экранов сторонних плагинов ключи — Skaz: их читают «продолжить» и автопереход (bscontinue, bsfix)
@@ -791,9 +792,10 @@ var BSSources = (function () {
         return s ? 'x:' + s : '';
     }
     function labelOf(k) { return k.indexOf('x:') === 0 ? k.slice(2) : nameOf(k); }
-    /** Кнопки источников на карточке по порядку поиска: [{key, btn}]. */
-    function candidates(btns) {
-        var known = [], own = [], ids = order(), i;
+    /** Кнопки источников на карточке по порядку поиска: [{key, btn}]. card — чья карточка (нет — открытая): есть свежая
+     *  проверка заранее (pfRec) — источники, чей хост тогда молчал, идут последними (не убраны), остальные — как были. */
+    function candidates(btns, card) {
+        var known = [], own = [], late = [], ids = order(), rec = pfRec(card || activeCard()), i;
         for (i = 0; i < btns.length; i++) {
             var b = btns[i], k = keyOf(b);
             if (!k || !looksOnline(b) && !byId(k) && k !== 'skaz') continue;
@@ -804,7 +806,113 @@ var BSSources = (function () {
             } else own.push({ key: k, btn: b });
         }
         known.sort(function (a, b) { return a.at - b.at; });
-        return known.concat(own);
+        if (rec && rec.dead.length) {
+            known = known.filter(function (c) { if (rec.dead.indexOf(c.key) < 0) return true; late.push(c); return false; });
+        }
+        return known.concat(own, late);
+    }
+
+    /* ---------- проверка источников заранее (владелец 2026-12-16, вариант А) ----------
+     * Карточка открылась — пока человек читает описание, по очереди (один запрос, пауза PF_PAUSE) спрашиваем хосты
+     * включённых онлайн-источников коротким запросом без названия: HEAD, no-cors, адрес — тот же скрипт плагина, что ТВ
+     * уже грузит при запуске (urlsFor). Ответ не читаем — важно, ответил ли хост за PF_STEP. Итог — на сутки по карточке
+     * (bs_src_pf, ключ twinKey: m550 / t1399; до PF_MAX записей): {t, ok: [id], dead: [id]}. «Смотреть» (candidates)
+     * ставит молчавших последними — не ждём мёртвый сервер первым. Главный источник, порядок в настройках, отметки
+     * «нет доступа» не трогаем. Только на сильных ТВ (не BSDevice.weak / «Плавный режим»), выключатель bs_src_prefetch.
+     * Ушли с карточки, включили видео, начали «Смотреть» — стоп сразу, таймеры сняты, новых запросов нет.
+     * Это проверка «хост жив», а не «фильм есть»: спросить источник о фильме — значит отправить название, а этого
+     * мы до «Смотреть» не делаем. Skaz (свой хост ядра), свои плагины человека и модуль приложения (turkru) не проверяем. */
+    var PF_KEY = 'bs_src_pf', PF_LIFE = 86400000, PF_MAX = 200, PF_DELAY = 1500, PF_STEP = 8000, PF_PAUSE = 300, PF_HOST = 600000;
+    var pf = null;        // идущая проверка: {key, id, ids, i, ok, dead, timer, dog}
+    var pfHost = {};      // id источника → {ok, at}: этот хост уже спрашивали за PF_HOST — второй раз не спрашиваем
+    function activeCard() { try { var a = Lampa.Activity.active(); return a && a.component === 'full' ? a.card || a.movie || null : null; } catch (e) { return null; } }
+    function pfAll() {
+        var m = null;
+        try { m = JSON.parse(lsGet(PF_KEY) || 'null'); } catch (e) {}
+        return m && typeof m === 'object' && !isArr(m) ? m : {};
+    }
+    function isArr(a) { return Object.prototype.toString.call(a) === '[object Array]'; }
+    /** Свежая (до суток) запись проверки для карточки или null. */
+    function pfRec(card) {
+        if (!card || !(card.id > 0)) return null;
+        var r = pfAll()[twinKey(card)], age = r ? Date.now() - (+r.t || 0) : -1;
+        return r && isArr(r.ok) && isArr(r.dead) && age >= 0 && age < PF_LIFE ? r : null;
+    }
+    function pfSave(key, ok, dead) {
+        var all = pfAll(), out = {};
+        all[key] = { t: Date.now(), ok: ok, dead: dead };
+        Object.keys(all).sort(function (a, b) { return (+(all[b] || {}).t || 0) - (+(all[a] || {}).t || 0); }).slice(0, PF_MAX)
+            .forEach(function (k) { out[k] = all[k]; });
+        lsSet(PF_KEY, JSON.stringify(out));
+    }
+    function pfOff() {
+        if (lsGet('bs_src_prefetch') === 'false') return true;
+        try { var v = Lampa.Storage.get('bs_src_prefetch', ''); return v === false || v === 'false'; } catch (e) { return false; }
+    }
+    /** Слабый ТВ — как lite() «Стрима»: BSDevice.weak, без него — «Плавный режим». */
+    function pfWeak() {
+        try { if (window.BSDevice && typeof window.BSDevice.weak === 'function') return !!window.BSDevice.weak(); } catch (e) {}
+        return lsGet('bs_smooth') === 'true';
+    }
+    /** Кого проверять: включённые источники из списка по порядку поиска, кроме Skaz, своих плагинов, модуля приложения и
+     *  тех, кто «нет доступа» (они и так последние). Торренты в списке не бывают. */
+    function pfWho() {
+        return order().filter(function (id) { var s = byId(id); return !!(s && !s.own && enabled(s) && !denied(id)); });
+    }
+    function pfStop() {
+        if (pf) { clearTimeout(pf.timer); clearTimeout(pf.dog); }
+        pf = null;
+    }
+    function pfAlive(job) {
+        if (pf !== job || pfOff() || pfWeak() || veil || playerOpen()) return false;
+        if (search && search.id == job.id && Date.now() <= search.until) return false;
+        var c = activeCard();
+        return !!c && c.id == job.id;
+    }
+    /** Карточка открылась: проверить источники, если можно и нужно. true — проверка запланирована. */
+    function pfStart(card) {
+        if (!card || !(card.id > 0) || pfOff() || pfWeak() || typeof window.fetch !== 'function') return false;
+        var key = twinKey(card);
+        if ((pf && pf.key === key) || pfRec(card) || veil) return false;
+        if (search && search.id == card.id && Date.now() <= search.until) return false;
+        var ids = pfWho();
+        if (!ids.length) return false;
+        pfStop();
+        var job = pf = { key: key, id: card.id, ids: ids, i: 0, ok: [], dead: [], timer: null, dog: null };
+        job.timer = setTimeout(function () { pfNext(job); }, PF_DELAY);       // сначала карточка дорисуется
+        return true;
+    }
+    function pfNext(job) {
+        job.timer = null;
+        if (!pfAlive(job)) { if (pf === job) pfStop(); return; }
+        if (job.i >= job.ids.length) { pf = null; pfSave(job.key, job.ok, job.dead); return; }
+        var id = job.ids[job.i++];
+        pfProbe(job, byId(id), function (good) {
+            if (pf !== job) return;                                      // ушли — ответ не нужен
+            (good ? job.ok : job.dead).push(id);
+            if (!pfAlive(job)) return pfStop();
+            job.timer = setTimeout(function () { pfNext(job); }, PF_PAUSE);
+        });
+    }
+    /** Ответил ли хост источника s (тот адрес плагина, что ТВ грузит). Плагин не загрузился ни с одного адреса — нет. */
+    function pfProbe(job, s, cb) {
+        var memo = pfHost[s.id], now = Date.now(), fin = false;
+        if (memo && now - memo.at >= 0 && now - memo.at < PF_HOST) return cb(memo.ok);
+        if (typeof done[s.id] === 'number') return cb(false);
+        var end = function (ok) {
+            if (fin) return;
+            fin = true;
+            clearTimeout(job.dog);
+            job.dog = null;
+            if (pf === job) pfHost[s.id] = { ok: ok, at: Date.now() };
+            cb(ok);
+        };
+        job.dog = setTimeout(function () { end(false); }, PF_STEP);
+        try {
+            var req = window.fetch(urlsFor(s)[0], { method: 'HEAD', mode: 'no-cors', cache: 'no-store' });
+            if (req && typeof req.then === 'function') req.then(function () { end(true); }, function () { end(false); });
+            else end(false);
+        } catch (e) { end(false); }
     }
     function triedHas(k) {
         for (var i = 0; i < search.tried.length; i++) if (sameSource(search.tried[i], k)) return true;
@@ -1317,6 +1425,7 @@ var BSSources = (function () {
         }, 300);
     }
     function onPlayer(type) {
+        if (type === 'start') pfStop();
         if (type === 'start') { if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; } try { var B = window.BSStream; if (B && typeof B.watchDone === 'function') B.watchDone(); } catch (e) {} }
         // запуск в обход перехвата Player.play (чужой плагин заменил обёртку) — всё равно не даём плееру остаться
         if (type === 'start' && stalePlay()) { log('запоздалый запуск после отмены — закрываю плеер'); setTimeout(function () { try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} }, 0); return; }
@@ -2047,6 +2156,7 @@ var BSSources = (function () {
     /** «Смотреть» нажали: поиск по источникам для этого фильма, первый — first (ключ кнопки). */
     function startSearch(movieId, first) {
         cancelled = { id: 0, at: 0 };
+        pfStop();                                                // проверка заранее не спорит с поиском за сеть
         searchStop();                                            // шаги прежнего поиска (отменённого, оконченного) — не наши
         lastFail = { at: 0, ok: false };
         first = first || mainId();
@@ -2185,7 +2295,7 @@ var BSSources = (function () {
         try { Lampa.Listener.follow('activity', onActivity); } catch (e) {}
         try { hookBlocked(); } catch (e) { log('заблокированные', e.message); }
         // карточка открылась — заранее узнаём, нет ли у неё тёзки (ответ нужен до списка источника)
-        try { Lampa.Listener.follow('full', function (e) { try { if (e && (e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) twinLook(e.data.movie); } catch (x) {} }); } catch (e) {}
+        try { Lampa.Listener.follow('full', function (e) { try { if (e && (e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) { twinLook(e.data.movie); pfStart(e.data.movie); } } catch (x) {} }); } catch (e) {}
         // Lampa не кладёт в событие его имя (start — данные видео, destroy — {}): у каждого свой обработчик
         try { Lampa.Player.listener.follow('start', function (d) { playUrl = d && typeof d.url === 'string' ? d.url : ''; onPlayer('start'); }); Lampa.Player.listener.follow('destroy', function () { onPlayer('destroy'); }); } catch (e) {}
         // видео пошло — следим сами, не только через сторож плеера (его можно выключить)
@@ -2197,6 +2307,6 @@ var BSSources = (function () {
         isTorrent: isTorrent, torrentOpen: function (btn) { return torrentOpen(btn, null); }, torrentMain: torrentMain, _torrentsOn: torrentsOn,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
+        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline, _pfStart: pfStart, _pfStop: pfStop, _pfRec: pfRec,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();
