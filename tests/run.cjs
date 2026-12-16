@@ -10644,7 +10644,7 @@ async function serviceTests() {
         t('youtube: расход за день — «≈ N мин · ≈$X сегодня» (25 токенов/с; вход $3.5, выход $21 за 1 млн)',
             P.useText({ i: 600, o: 300 }) === '≈ 10 мин · ≈$0.21 сегодня' && P.useText({ i: 0, o: 0 }) === '≈ 0 мин · ≈$0.00 сегодня');
         t('youtube: модели перевода и шаги — как в пробе на ТВ (опережение 2,5 с, куски 0,1 с)',
-            P.MODELS.join() === 'models/gemini-3.5-live-translate-preview,models/gemini-4-live-translate' && P.LEAD === 2.5 && P.CHUNK === 0.1);
+            P.MODELS.join() === 'models/gemini-3.5-live-translate-preview,models/gemini-4-live-translate' && P.LEAD === 7.5 && P.VBUF === 5 && P.CHUNK === 0.1);
 
         // включение: по умолчанию раздела нет нигде
         const mkYt = (store, lampa, on) => {
@@ -10910,13 +10910,27 @@ async function serviceTests() {
                 pcm.length >= 12 && pcm.length <= 13 && one.mimeType === 'audio/pcm;rate=16000' && pcm.every(m => Buffer.from(m.realtimeInput.audio.data, 'base64').length <= 3200) && Buffer.from(one.data, 'base64').length >= 3198 &&
                 Buffer.from(one.data, 'base64').readInt16LE(0) === 16384 && ses.sentSeconds > 1.19 && ses.sentSeconds < 1.31);
             video.currentTime = 1.4; tick(); video.currentTime = 1.6; tick(); video.currentTime = 1.8; tick();
-            t('youtube перевод: опережение — не дальше 2,5 с от времени плеера; следующий кусок звука — заранее', ses.streamPos <= 1.8 + 2.5 + 1e-6 && ses.streamPos > 1.8 + 2.3 && reqs[4].u === 'https://rr1.googlevideo.com/s1');
+            t('youtube перевод: опережение — не дальше 7,5 с от времени плеера (2,5 с на ответ + запас голоса 5 с); следующий кусок звука — заранее', ses.streamPos <= 1.8 + 7.5 + 1e-6 && ses.streamPos > 1.8 + 2.3 && reqs[4].u === 'https://rr1.googlevideo.com/s1');
             const voice = n => JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: Buffer.alloc(n * 2, 1).toString('base64') } }] } } });
-            socks[1].onmessage({ data: voice(24000) });
-            t('youtube перевод: голос пришёл — играет поверх; оригинал приглушён до 10% (video.volume и PlayerVideo.volume); громкость голоса 200%',
-                nodes.length === 1 && nodes[0].at >= 0.08 && video.volume === 0.1 && vol.slice(-1)[0] === 0.1 && acs[0].g.gain.value === 2 && Math.abs(ses.voiceSeconds - 1) < 1e-9);
+            // голос пришёл: таймер «голос зазвучал» (через запас) выполняем, таймер «голос кончился» — нет
+            const voiceIn = (sock, n) => { const tm = [], ST = s.ctx.setTimeout; s.ctx.setTimeout = (f, ms) => { tm.push([f, ms]); return 0; }; sock.onmessage({ data: voice(n) }); s.ctx.setTimeout = ST; const early = video.volume; tm.filter(x => Math.abs(x[1] - 5000) < 1).forEach(x => x[0]()); return early; };
+            const duckEarly = voiceIn(socks[1], 24000);         // голос ещё копится — оригинал не приглушён
+            t('youtube перевод: голос пришёл — сначала запас 5 с, потом играет поверх; оригинал приглушён до 10%, когда голос зазвучал; громкость голоса 200%',
+                nodes.length === 1 && nodes[0].at === 5 && duckEarly === 1 && video.volume === 0.1 && vol.slice(-1)[0] === 0.1 && acs[0].g.gain.value === 2 && Math.abs(ses.voiceSeconds - 1) < 1e-9);
             for (let i = 0; i < 4; i++) socks[1].onmessage({ data: voice(24000) });
-            t('youtube перевод: голос отстаёт больше 3 с — быстрее в 1,1', nodes[2].playbackRate.value === 1 && nodes[3].playbackRate.value === 1.1);
+            t('youtube перевод: куски встык; накопилось на 3 с больше запаса — быстрее в 1,1', nodes[1].at === 6 && nodes[3].playbackRate.value === 1 && nodes[4].playbackRate.value === 1.1);
+            {   // пауза видео: очередь голоса не сбрасывается — звуковой контекст приостановлен, потом продолжает
+                const ac0 = acs[0], before = nodes.filter(n => n.stopped).length; let sus = 0, resd = 0;
+                ac0.suspend = () => { sus++; ac0.state = 'suspended'; }; const r0 = ac0.resume; ac0.resume = () => { resd++; ac0.state = 'running'; };
+                const RD = s.ctx.Date.now; let shiftMs = 0; s.ctx.Date.now = () => RD() + shiftMs;
+                shiftMs = 2000; tick();
+                const held = ses.pausedNow === true && sus === 1 && nodes.filter(n => n.stopped).length === before && video.volume === 1;
+                socks[1].onmessage({ data: voice(24000) });
+                const kept = nodes.length === 6;
+                video.currentTime += 0.2; tick();
+                t('youtube перевод: пауза — голос в очереди цел и копится (контекст приостановлен, оригинал в полную громкость); видео пошло — продолжает', held && kept && ses.pausedNow === false && resd === 1 && video.volume === 0.1);
+                s.ctx.Date.now = RD; ac0.resume = r0; delete ac0.suspend; nodes.pop();
+            }
             socks[1].onmessage({ data: 'не JSON' }); socks[1].onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'text/html', data: 'AAAA' } }, { inlineData: { mimeType: 'audio/pcm', data: 'AA==' } }] } } }) });
             t('youtube перевод: плохой кадр и не-звук сеанс не рвут', nodes.length === 5 && ses.translating === true);
             // жёлтая — язык
@@ -10938,7 +10952,7 @@ async function serviceTests() {
             socks[4].onclose({ code: 1007, reason: '' }); socks[5].onopen();
             t('youtube голос: выбранный голос — в настройке; соединение с ним не поднялось — та же модель без голоса',
                 sv.voiceConfig.prebuiltVoiceConfig.voiceName === 'Kore' && socks[5].sent[0].setup.model === 'models/gemini-3.5-live-translate-preview' && !socks[5].sent[0].setup.generationConfig.speechConfig);
-            socks[5].onmessage({ data: JSON.stringify({ setupComplete: {} }) }); socks[5].onmessage({ data: voice(2400) });
+            socks[5].onmessage({ data: JSON.stringify({ setupComplete: {} }) }); voiceIn(socks[5], 2400);
             t('youtube громкость: оригинал 30%', video.volume === 0.3 && vol.slice(-1)[0] === 0.3);
             // пауза: время плеера не идёт — голос молчит (проверяем через часы сеанса)
             ses.lastTAt = Date.now() - 2000; tick();

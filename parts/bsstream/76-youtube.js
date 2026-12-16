@@ -18,7 +18,10 @@
     var YT_IOS = 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
     var YT_MODELS = ['models/gemini-3.5-live-translate-preview', 'models/gemini-4-live-translate'];
     var YT_LANGS = ['uz', 'ru', 'en'], YT_LANG_NAME = { uz: 'узбекский', ru: 'русский', en: 'английский' };
-    var YT_LEAD = 2.5, YT_CHUNK = 0.1;
+    // Запас голоса YT_VBUF (владелец 2026-12-16: «буфер на 5 сек, чтоб перевод не зависал»): Gemini отдаёт голос в темпе речи,
+    // по 0,25 с; без запаса задержка сети в треть секунды рвала фразу. Чтобы голос не отстал от картинки, звук ролика
+    // уходит в Gemini на те же 5 с раньше: опережение YT_LEAD = 2,5 (ответ Gemini) + запас.
+    var YT_VBUF = 5, YT_LEAD = 2.5 + YT_VBUF, YT_CHUNK = 0.1;
     var YT_DUCKS = ['10', 'off', '30'], YT_DUCK_NAME = { '10': '10%', off: 'не приглушать', '30': '30%' };
     var YT_GAINS = ['50', '100', '150', '200'];
     var YT_VOICES = ['', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr'];
@@ -523,11 +526,24 @@
     }
     function ytUnduck(s) {
         var d = s.duck, v;
-        clearTimeout(s.duckTimer); s.duckTimer = 0;
+        clearTimeout(s.duckTimer); s.duckTimer = 0; clearTimeout(s.duckIn); s.duckIn = 0;
         if (!d) return;
         s.duck = null; v = ytVideo();
         try { if (v) v.volume = d.original; } catch (e) {}
         try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(d.original); } catch (e2) {}
+    }
+    /** Пауза видео: очередь голоса не выбрасываем (в ней до YT_LEAD секунд уже готового перевода), а останавливаем
+     *  звуковой контекст; видео пошло — голос продолжает с того же места. Нет suspend — как раньше, очередь сбрасываем. */
+    function ytHold(s, on) {
+        var ac = yt().ac;
+        if (on) {
+            if (ac && ac.suspend && ac.state === 'running') { try { ac.suspend(); s.held = true; ytUnduck(s); return; } catch (e) {} }
+            ytVoiceOff(s); return;
+        }
+        if (!s.held) return;
+        s.held = false;
+        try { if (ac && ac.resume) ac.resume(); } catch (e2) {}
+        if (s.voices.length) ytDuck(s);
     }
     function ytVoiceOff(s) {
         var l = s.voices, i;
@@ -538,20 +554,24 @@
     /** Кусок голоса перевода (PCM 24 кГц): ставим встык за предыдущим; отстали — чуть быстрее, сильно отстали — с чистого листа. */
     function ytVoiceIn(s, pcm) {
         var Y = yt(), ac = Y.ac, now, backlog, speed, ab, out, i, node, at;
-        if (Y.ses !== s || s.pausedNow || !ac || ac.state !== 'running' || !pcm.length) return;
+        if (Y.ses !== s || !ac || !pcm.length) return;
+        if (s.pausedNow ? !s.held : ac.state !== 'running') return;  // пауза: очередь стоит (контекст приостановлен), голос копим
         now = ac.currentTime; backlog = s.voiceEnd - now;
-        if (backlog > 15) { ytVoiceOff(s); backlog = 0; }
-        speed = backlog > 6 ? 1.2 : backlog > 3 ? 1.1 : 1;
+        if (backlog > YT_VBUF + 15) { ytVoiceOff(s); backlog = 0; }
+        // запас держим около YT_VBUF: накопилось лишнее — чуть быстрее, запас тает — чуть медленнее
+        speed = backlog > YT_VBUF + 6 ? 1.2 : backlog > YT_VBUF + 3 ? 1.1 : backlog > 0 && backlog < YT_VBUF / 2 ? 0.94 : 1;
         try {
             ab = ac.createBuffer(1, pcm.length, 24000); out = ab.getChannelData(0);
             for (i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768;
             node = ac.createBufferSource(); node.buffer = ab; node.connect(ytBus());
-            at = Math.max(now + 0.08, s.voiceEnd || 0);
+            at = backlog > 0 ? s.voiceEnd : now + YT_VBUF;           // очередь пуста (начало, после перемотки, обрыв) — сначала копим запас
             node.playbackRate.value = speed; node.start(at);
             s.voiceEnd = at + ab.duration / speed; s.voiceSeconds += ab.duration;
             s.voices.push(node);
             node.onended = function () { var k = s.voices.indexOf(node); if (k >= 0) s.voices.splice(k, 1); try { node.disconnect(); } catch (e) {} };
-            ytDuck(s);
+            clearTimeout(s.duckIn);                                  // оригинал приглушаем, когда голос зазвучит, а не когда пришёл
+            if (at - now > 0.5 && !s.duck) s.duckIn = setTimeout(function () { s.duckIn = 0; if (yt().ses === s && s.voices.length && !s.pausedNow) ytDuck(s); }, (at - now) * 1000);
+            else ytDuck(s);
             clearTimeout(s.duckTimer);
             s.duckTimer = setTimeout(function () { if (yt().ses === s) ytUnduck(s); }, (s.voiceEnd - now) * 1000 + 6000);
             if (!s.played) { s.played = 1; ytSay('Перевод идёт: ' + YT_LANG_NAME[s.language] + '. Настройки — кнопка «Перевод» в плеере (на пульте: зелёная — выключить, жёлтая — язык).'); }
@@ -711,7 +731,7 @@
      *  Перемотка (прыжок больше 6 с) — старый голос замолкает. */
     function ytPumpTo(s, now) {
         var p = Math.max(now - 0.2, 0), seg = ytSegAt(s, p), q = seg ? seg.seq : null, prev = s.streamPos;
-        if (prev != null && Math.abs(prev - now) > 6) ytVoiceOff(s);
+        if (prev != null && Math.abs(prev - (now + YT_LEAD)) > 6) { ytVoiceOff(s); ytHold(s, false); }
         if (q !== null && ((s.decoded && s.decoded.seq === q) || (s.next && s.next.seq === q) || s.loading === q)) {
             if (s.decoded && s.decoded.seq !== q) s.decoded = null;
             s.streamPos = p; return;
@@ -724,7 +744,7 @@
         if (yt().ses !== s || !s.translating || !s.ready || !s.socket || s.socket.readyState !== 1 || s.pausedNow) return;
         now = ytMediaNow(s); if (now == null) return;
         target = now + YT_LEAD;
-        if (s.streamPos == null || s.streamPos < now - 1 || s.streamPos > now + 12) ytPumpTo(s, now);   // начало, перемотка, отставание
+        if (s.streamPos == null || s.streamPos < now - 1 || s.streamPos > now + YT_LEAD + 6) ytPumpTo(s, now);   // начало, перемотка, отставание
         while (budget > 0 && s.streamPos < target) {
             d = s.decoded;
             if (!d || s.streamPos >= d.end - 1 / 16000 || s.streamPos < d.start - 0.05) {
@@ -770,7 +790,7 @@
         paused = nowMs - s.lastTAt > 900;
         if (paused !== s.pausedNow) {
             s.pausedNow = paused;
-            if (paused && s.translating) ytVoiceOff(s);
+            if (s.translating) ytHold(s, paused);
         }
         if (s.resume && !paused && t > 0) ytResume(s, t);            // «Продолжить просмотр»: видео пошло — на своё место, один раз
         if (!s.live && t > 0 && nowMs - s.histAt > 5000) {
@@ -811,7 +831,7 @@
     }
     function ytTransOff(s, text) {
         if (!s) return;
-        s.translating = false; ytSockOff(s); ytVoiceOff(s);
+        s.translating = false; s.held = false; ytSockOff(s); ytVoiceOff(s);
         ytPumpReset(s);
         ytSay(text || 'Перевод выключен. Включить — кнопка «Перевод» в плеере или зелёная на пульте.');
     }
