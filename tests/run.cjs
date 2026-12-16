@@ -10790,10 +10790,11 @@ async function serviceTests() {
             ans(reqs[before], 200, JSON.stringify(FX));
             t('youtube экран: ряд «Новости» — записи длиннее минуты (эфир и короткий ролик — мимо)', shown('.bs-yt__c').map(e => e.querySelector('.bs-yt__ct').textContent).join('|') === 'Продолжить <script>|Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film|Nested id video');
             B.move('down'); B.move('down'); B.move('down');
+            const lateNow = q('.bs-yt__row--wait').length;      // приехавший ряд заполняется следующим кадром, до того скрыт
             soon();
             const more = reqs.slice(before + 1).filter(x => x.m === 'POST').map(x => JSON.parse(x.b).query);
             t('youtube экран: вниз — ряды едут по одному, видны два; запросы — только видимых рядов, разом не больше двух',
-                B.state().rAt === 3 && B.state().rOff === 2 && shown('.bs-yt__rt').map(e => e.textContent).join('|') === 'Наука и техника|Природа и путешествия' && more.join('|') === 'science technology explained|nature travel documentary 4k' && V.st().run === 2);
+                B.state().rAt === 3 && B.state().rOff === 2 && lateNow >= 1 && q('.bs-yt__row--wait').length === 0 && !/appendChild\(s\)|insertBefore\(s, slots/.test(fs.readFileSync(path.join(__dirname, '..', 'parts', 'bsstream', '76-youtube.js'), 'utf8')) && shown('.bs-yt__rt').map(e => e.textContent).join('|') === 'Наука и техника|Природа и путешествия' && more.join('|') === 'science technology explained|nature travel documentary 4k' && V.st().run === 2);
             B.back();
             t('youtube экран: «Назад» из рядов — на вкладки', B.state().area === 'tabs' && /focus/.test(q('.bs-yt__tab')[0].className));
             B.move('right'); B.enter();

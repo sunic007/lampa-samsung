@@ -1054,7 +1054,7 @@
         var self = this, Y = yt(), html = div('bs-yt'), dead = false, net = { dead: false }, find = null;
         var TABS = [{ id: 'home', name: 'Главная' }, { id: 'live', name: 'Эфиры' }, { id: 'hist', name: 'История' }, { id: 'find', name: 'Поиск' }];
         var N_ROWS = 2, N_COLS = 5, FIND_COLS = 3, FIND_MS = 900;
-        var tab = 'home', tabAt = 0, tabEls = [], chipEl, kbBox, KB = null, kEl = null, mainEl, noteEl, hintEl, slots = [], topics = {}, rows = [], rAt = 0, rOff = 0;
+        var lateT = 0, tab = 'home', tabAt = 0, tabEls = [], chipEl, kbBox, KB = null, kEl = null, mainEl, noteEl, hintEl, slots = [], topics = {}, rows = [], rAt = 0, rOff = 0;
         var area = 'rows', fEl = null, query = '', asked = '', findT = 0, loadT = 0, imgT = 0, keysOn = false;
         var pairEl = null, pairQr = null, pairNote = null, pairBtns = [], pAt = 0, pairBack = 'tabs';
         this.create = function () { try { build(); } catch (e) { log('yt:', e && e.message); } return this.render(); };
@@ -1106,8 +1106,32 @@
                 c.bsP = div('bs-yt__pr', c); c.bsT = div('bs-yt__ct', c); c.bsM = div('bs-yt__cm', c); c.bsKey = '';
                 s.bsC.push(c);
             }
+            placeCards(s);
             return s;
         }
+        /** Место ряда и карточки — по номеру в списке, сдвигом; меняем только то, что изменилось. */
+        function shift(el, x, y) {
+            var k = x + '|' + y, v;
+            if (el.bsAt === k) return;
+            el.bsAt = k; v = 'translate(' + x + 'em,' + y + 'em)';
+            el.style.webkitTransform = v; el.style.transform = v;
+        }
+        /** Ряд, приехавший с другого края: на нажатии — только место и фокус, содержимое — следующим кадром
+         *  (текст с новыми буквами на ТВ раскладывается ~9 мс; вместе с нажатием кадр выходил за 16 мс). */
+        function late(s, r) {
+            s.bsRow = r || null; s.bsLate = true;
+            flip(s, 'bs-yt__row--wait', true);
+            if (!lateT) lateT = setTimeout(lateRun, 0);
+        }
+        function lateRun() {
+            var i, s;
+            lateT = 0;
+            if (dead) return;
+            for (i = 0; i < slots.length; i++) { s = slots[i]; if (s.bsLate) { s.bsLate = false; paintSlot(s, s.bsRow); flip(s, 'bs-yt__row--wait', false); } }
+            paint();
+        }
+        function place() { var i; for (i = 0; i < slots.length; i++) shift(slots[i], 0, i * 24.7); }
+        function placeCards(s) { var i; for (i = 0; i < s.bsC.length; i++) shift(s.bsC[i], i * 21.76, 0); }
         function topicRows(list, live) { var o = [], i; for (i = 0; i < list.length; i++) o.push({ name: list[i].name, q: list[i].q, live: live, items: [], st: 'idle', at: 0, off: 0 }); return o; }
         function chunkRows(items, n, name, hist) {
             var o = [], i;
@@ -1219,6 +1243,8 @@
         }
         function paintAll() {
             var i, n = noteText();
+            place();
+            for (i = 0; i < slots.length; i++) if (slots[i].bsLate) { slots[i].bsLate = false; flip(slots[i], 'bs-yt__row--wait', false); }
             for (i = 0; i < tabEls.length; i++) flip(tabEls[i], 'bs-yt__tab--on', TABS[i].id === tab);
             self.chip();
             flip(noteEl, 'hide', !n); txt(noteEl, n);
@@ -1280,9 +1306,9 @@
             if (n < 0 || n >= r.items.length) return;
             r.at = n;
             if (n < r.off) r.off = n; else if (n >= r.off + k) r.off = n - k + 1;
-            if (s && k === N_COLS && r.off === o + 1) { c = s.bsC.shift(); s.bsStrip.appendChild(c); s.bsC.push(c); }
-            else if (s && k === N_COLS && r.off === o - 1) { c = s.bsC.pop(); s.bsStrip.insertBefore(c, s.bsC[0]); s.bsC.unshift(c); }
-            if (s && r.off !== o) paintSlot(s, r);
+            if (s && k === N_COLS && r.off === o + 1) { c = s.bsC.shift(); s.bsC.push(c); placeCards(s); }
+            else if (s && k === N_COLS && r.off === o - 1) { c = s.bsC.pop(); s.bsC.unshift(c); placeCards(s); }
+            if (s && r.off !== o && !s.bsLate) paintSlot(s, r);
         }
         /** Фокус на ряд n: видны два ряда; сдвиг на один — ушедший ряд переходит на другой край и получает новое содержимое. */
         function rowAt(n, col) {
@@ -1290,8 +1316,8 @@
             if (n < 0 || n >= rows.length) return;
             rAt = n;
             if (n < rOff) rOff = n; else if (n >= rOff + N_ROWS) rOff = n - N_ROWS + 1;
-            if (rOff === o + 1) { s = slots.shift(); mainEl.appendChild(s); slots.push(s); paintSlot(s, rows[rOff + N_ROWS - 1]); }
-            else if (rOff === o - 1) { s = slots.pop(); mainEl.insertBefore(s, slots[0]); slots.unshift(s); paintSlot(s, rows[rOff]); }
+            if (rOff === o + 1) { s = slots.shift(); slots.push(s); place(); late(s, rows[rOff + N_ROWS - 1]); }
+            else if (rOff === o - 1) { s = slots.pop(); slots.unshift(s); place(); late(s, rows[rOff]); }
             else if (rOff !== o) paintAll();
             r = rows[rAt];
             if (col !== undefined && r.st === 'ok' && r.items.length) cardAt(r, Math.min(r.off + col, r.items.length - 1));   // тот же столбец
@@ -1486,7 +1512,7 @@
         this.stop = function () {};
         this.destroy = function () {
             dead = true;
-            clearTimeout(findT); clearTimeout(loadT); clearTimeout(imgT);
+            clearTimeout(findT); clearTimeout(loadT); clearTimeout(imgT); clearTimeout(lateT);
             keys(false);
             if (KB) KB.stop();
             ytDrop(net); if (find) ytDrop(find.owner);
@@ -1526,12 +1552,13 @@
             '.bs-yt__kb{display:none;font-size:1.26em}.bs-yt--find .bs-yt__kb{display:block}' +
             '.bs-yt__main{' + grow + ';position:relative}' +
             '.bs-yt__note{font-size:1.8em;color:' + FOG + ';padding-top:1em;max-width:32em}' +
-            '.bs-yt__row{height:23.3em;margin-bottom:1.4em}' +
+            // ряды и карточки стоят на месте, порядок — сдвигом (transform): перестановка в DOM стоила 5–12 мс раскладки на ТВ
+            '.bs-yt__row{position:absolute;left:0;right:0;top:0;height:23.3em}' +
             '.bs-yt__rh{' + flex + ';' + mid + ';height:3.6em;white-space:nowrap}' +
             '.bs-yt__rt{font-size:2em;font-weight:800;margin-right:.6em;' + ell + '}' +
             '.bs-yt__st{font-size:1.8em;color:' + FOG + ';height:1.7em;line-height:1.7em;padding:0 .6em;border-radius:.85em}' +
-            '.bs-yt__strip{' + flex + ';height:19.7em;padding-top:.4em;box-sizing:border-box}' +
-            '.bs-yt__c{width:20.16em;margin-right:1.6em;-webkit-flex-shrink:0;flex-shrink:0;position:relative}' +
+            '.bs-yt__strip{position:relative;height:19.7em}.bs-yt__row--wait{visibility:hidden}' +
+            '.bs-yt__c{position:absolute;left:0;top:.4em;width:20.16em}' +
             // кадр: подложка (и рамка фокуса) — :before карточки; картинка проявляется, когда загрузилась
             '.bs-yt__c:before{content:"";position:absolute;left:0;top:0;width:20.16em;height:11.34em;border-radius:.6em;background:' + DUSK + '}' +
             '.bs-yt__img{display:block;position:relative;width:20.16em;height:11.34em;border-radius:.6em;object-fit:cover;opacity:0}' +
