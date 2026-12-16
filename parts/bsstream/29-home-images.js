@@ -30,14 +30,32 @@
                     return;
                 }
             }
+            // Задание «когда очередь свободна» (idle: логотипы сервисов заранее) уступает любому обычному сразу и каждый раз:
+            // медленный логотип не держит место постеров. Его загрузку обрываем, оно возвращается в конец очереди.
+            if (artPending.length && !artPending[0].idle) {
+                for (var k = artRunning.length - 1; k >= 0; k--) {
+                    j = artRunning[k];
+                    if (!j.idle) continue;
+                    artDrop(j);
+                    j.cancel();
+                    artPending.push(j);
+                    return;                                          // artDrop разбудит очередь в следующем кадре
+                }
+            }
             // Ещё два запроса возможны вне очереди: фон ядра у Shots и показ готового кадра как CSS-фона.
             while (artPending.length && used + artPending[0].images.length <= 2) {
+                // idle — по одному, только в пустую очередь и только пока открыта главная: на карточке фильма и других экранах
+                // чужих запросов не добавляем (бюджет картинок карточки, --stream-only «лёгкая карточка»)
+                if (artPending[0].idle && (used || !artIdleOk())) break;
                 j = artPending.shift();
                 used += j.images.length;
                 artRunning.push(j);
                 j.begin();
             }
         });
+    }
+    function artIdleOk() {
+        try { var a = Lampa.Activity.active(); return !!a && a.component === 'main'; } catch (e) { return false; }
     }
     function artRemove(list, j) {
         var i = list.indexOf(j);
@@ -126,8 +144,10 @@
         var size = weak || need <= 300 ? 300 : need <= 500 ? 500 : 780;
         return path.replace('/t/p/w780/', '/t/p/w' + size + '/');
     }
+    /** Ширина копии TMDB в адресе картинки (…/t/p/w300/… → 300); 0 — адрес не такой. */
+    function artSize(url) { var m = /\/t\/p\/w(\d+)\//.exec(url || ''); return m ? +m[1] : 0; }
     function homeArt(comp) {
-        var previous = [], paused = false, dead = false, scheduled = false, weak = lite(), wideWidth = 0, viewport = 0;
+        var previous = [], paused = false, dead = false, scheduled = false, weak = lite(), wideWidth = 0, viewport = 0, grow = false;
         var tv = fn(Lampa.Platform, 'screen') && Lampa.Platform.screen('tv'), retryScroll;
         var maker = Lampa.Maker, poster = maker && fn(maker, 'map') && (maker.map('Card') || {}).Card;
         var episode = maker && fn(maker, 'map') && (maker.map('Episode') || {}).Card;
@@ -139,8 +159,44 @@
             card.job.cancel();
             card.job = null;
         }
+        /*  Окно браузера стало шире без перезагрузки (QA 2.4.68 BUG-004: 1280 → 1920, кадры 16:9 остались w300 при ширине
+         *  324–356 px). Загруженному кадру нужна копия крупнее — снимаем отметку «готов»: очередь перезапросит его один раз,
+         *  когда его ряд рядом с фокусом (прежняя картинка видна, пока грузится новая). Хватает — не трогаем; окно стало уже —
+         *  тоже. У ТВ размер окна не меняется; слабый ТВ всегда берёт w300 (сюда не доходит). Одно чтение раскладки — в кадре
+         *  после resize (getPosterPath меряет ширину карточки один раз на размер окна). */
+        function upgrade() {
+            (comp.items || []).forEach(function (row) {
+                (row.bsArt || []).forEach(function (card) {
+                    if (!card.wide || !card.done) return;
+                    var have = artSize(card.images[0].getAttribute('src')), want = 0;
+                    if (!have) return;
+                    try { want = artSize(card.item.getPosterPath()); } catch (e) { want = 0; }
+                    if (want > have) { card.done = false; card.up = true; }
+                });
+            });
+        }
+        /*  Копию крупнее грузим в отдельную картинку (не в саму карточку): пришла — ставим её адрес карточке, она встаёт из
+         *  памяти браузера без пустого кадра. Загрузку отменили (ряд ушёл от фокуса) или она не удалась — у карточки остаётся
+         *  прежняя картинка: её src не снимаем, заглушка ядра img_broken.svg не появляется (ревью 2.4.68, BUG-004). Отменённую
+         *  повторим, когда ряд снова рядом; неудачную — только после следующего resize. */
+        function upgradeJob(card, priority) {
+            var probe = new Image(), url = '';
+            if (!fn(probe, 'addEventListener') || !fn(probe, 'removeAttribute')) { card.up = false; card.done = true; return null; }
+            return artQueue([probe], function () {
+                try { url = card.item.getPosterPath(); } catch (e) { url = ''; }
+                if (!url) throw new Error('нет адреса');
+                probe.src = url;
+            }, priority, false, function (timedOut) {
+                card.job = null;
+                card.up = false;
+                card.done = true;
+                if (!timedOut && url && probe.naturalWidth > 0 && !dead && S.on) card.images[0].src = url;
+                probe = null;
+            });
+        }
         function sync() {
             scheduled = false;
+            if (grow) { grow = false; if (!dead && !weak && S.on) upgrade(); }
             if (retryScroll) {
                 retryScroll.removeEventListener('scroll', wake, true);
                 retryScroll = null;
@@ -165,6 +221,7 @@
                         card.job.priority = priority;
                         return;
                     }
+                    if (card.up) { card.job = upgradeJob(card, priority); return; }
                     card.job = artQueue(card.images, card.load, priority, true, function (timedOut) {
                         card.job = null;
                         card.done = !timedOut;
@@ -198,7 +255,7 @@
             // после создания img ядром, до обработчиков плагина. Действие очереди начнётся в кадре.
             item.use({
                 onCreate: function () {
-                    var imgs, original = item.getPosterPath;
+                    var imgs, original = item.getPosterPath, wide = false;
                     if (item.img && fn(item, 'getPosterPath')) imgs = [item.img];
                     else if (item.img_episode && item.img_poster) imgs = [item.img_episode, item.img_poster];
                     if (!imgs || !fn(imgs[0], 'addEventListener')) return;
@@ -206,6 +263,7 @@
                         if (/(?:^|\/)img_load\.svg$/.test(im.getAttribute('src') || '')) im.removeAttribute('src');
                     });
                     if (fn(item, 'getPosterPath') && item.params && item.params.style && item.params.style.name === 'wide') {
+                        wide = true;
                         item.getPosterPath = function () {
                             var path = original.apply(this, arguments);
                             if (dead || !S.on) return path;
@@ -219,7 +277,7 @@
                             return artPath(path, wideWidth || viewport / 6, false);
                         };
                     }
-                    rec = { item: item, images: imgs, job: null, visible: false, load: function () { loader.onVisible.call(item); } };
+                    rec = { item: item, images: imgs, job: null, visible: false, wide: wide, load: function () { loader.onVisible.call(item); } };
                     (row.bsArt || (row.bsArt = [])).push(rec);
                 },
                 onlyVisible: function () {
@@ -237,7 +295,7 @@
             sync();
             // Афиша, логотип и предзагрузка вкладки могут быть ещё вне DOM.
             artRunning.slice().forEach(function (j) {
-                if (!j.suspend) return;
+                if (!j.suspend || j.idle) return;                    // idle (логотипы сервисов) не трогаем: его suspend — только для artOff, иначе новая главная ставила их в очередь второй раз (ревью 2.4.69)
                 artDrop(j);
                 j.suspend();
                 artPending.unshift(j);
@@ -246,8 +304,8 @@
         if (fn(document, 'addEventListener')) document.addEventListener('visibilitychange', visibility);
         var screen = {
             card: card, wake: wake,
-            resize: function () { wideWidth = 0; wake(); },
-            resume: function () { paused = false; wideWidth = 0; wake(); },
+            resize: function () { wideWidth = 0; grow = true; wake(); },
+            resume: function () { paused = false; wideWidth = 0; wake(); artWake(); },   // artWake: отложенные idle-задания
             pause: function () { paused = true; sync(); },
             stop: function () {
                 dead = true; sync();

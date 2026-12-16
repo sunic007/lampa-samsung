@@ -179,11 +179,31 @@
             Lampa.Controller.toggle(S.live && TOP_LIVE[S.live] ? S.live : 'content');
         } finally { TN.going = false; }
     }
-    /** «Назад» в меню: вкладка сервиса — на «Всё» (как раньше с афиши сервиса); иначе как в Lampa — назад / выход. */
+    /** Всё меню Lampa поверх экрана (пункт «S»). byBack — открыли кнопкой «Назад» из меню сверху (topBack). */
+    function topMenuAll(byBack) {
+        var C = Lampa.Controller;
+        TN.fromMenu = true;
+        TN.byBack = !!byBack;
+        bodyClass('bs-stream-all', true);
+        C.toggle('menu');
+        var first = $('.menu .menu__item[data-action="bs_stream_apps"]').first();    // первым — «Sunic Apps»
+        if (first.length && fn(C, 'collectionFocus')) C.collectionFocus(first[0], $('.menu')[0]);
+    }
+    /** «Назад» во всём меню Lampa, открытом кнопкой «Назад» (topBack), ведёт дальше, как в Lampa, — к вопросу «Выйти?»:
+     *  только там, где ядро его задаёт (ТВ и приложения). В браузере и на сайте вопроса нет — меню закрываем (railBackHook). */
+    function topMenuOut() {
+        if (!TN.on || !TN.byBack || !TN.fromMenu) return false;
+        try { var P = Lampa.Platform; return !(P.is('browser') || (fn(P, 'desktop') && P.desktop())); } catch (e) { return false; }
+    }
+    /** «Назад» в меню: вкладка сервиса — на «Всё» (как раньше с афиши сервиса); есть прошлый экран — назад, как в Lampa.
+     *  Первый экран (главная, прошлого нет) — открыть всё меню Lampa (решение владельца 2026-12-04, задача 19: «Назад с
+     *  главной — прежнее меню Lampa»; тестер 2.4.68: «Назад» в меню сверху не делал ничего). Из него «Назад» на ТВ — вопрос
+     *  ядра «Выйти?», на сайте — обратно сюда; из приложения «Назад» сам не выводит. */
     function topBack() {
-        var a = null;
-        try { a = Lampa.Activity.active(); } catch (e) {}
+        var a = null, n = 2;
+        try { a = Lampa.Activity.active(); n = (Lampa.Activity.all() || []).length; } catch (e) {}
         if (a && a.component === 'main' && a.source === SVC_SRC) return svcGo('all', '', '');
+        if (n <= 1 && document.querySelector('.menu .menu__item')) return topMenuAll(true);
         Lampa.Activity.backward();
     }
 
@@ -205,14 +225,7 @@
     function topGo(key) {
         var C = Lampa.Controller, A = Lampa.Activity, a = null, all = [];
         try { a = A.active(); all = A.all() || []; } catch (e) {}
-        if (key === 'apps') {                               // всё меню Lampa поверх экрана; вправо / «Назад» — снова сюда
-            TN.fromMenu = true;
-            bodyClass('bs-stream-all', true);
-            C.toggle('menu');
-            var first = $('.menu .menu__item[data-action="bs_stream_apps"]').first();    // первым — «Sunic Apps»
-            if (first.length && fn(C, 'collectionFocus')) C.collectionFocus(first[0], $('.menu')[0]);
-            return;
-        }
+        if (key === 'apps') return topMenuAll(false);        // всё меню Lampa поверх экрана; вправо / «Назад» — снова сюда
         if (key === 'search') { topFrom(a, 'search'); return openSearch(); }
         if (key === 'set') {                                // настройки Lampa (как пункт меню: с родительским контролем)
             TN.set = { armed: false };
@@ -266,7 +279,10 @@
         if (TN.set && TN.set.armed) { TN.set = null; if (TN.shown && TOP_LIVE[name]) { later(function () { topFocus('set'); }); return false; } }
         if (prev === 'menu' && TN.fromMenu) {                 // из всего меню вправо — снова в меню сверху
             TN.fromMenu = false;
-            if (TN.shown && TOP_LIVE[name]) { later(function () { topFocus('apps'); }); return false; }
+            var byBack = TN.byBack;
+            TN.byBack = false;
+            // меню открывали кнопкой «Назад» с раздела — фокус обратно на этот раздел, а не на «S»
+            if (TN.shown && TOP_LIVE[name]) { later(function () { topFocus(byBack ? '' : 'apps'); }); return false; }
         }
         if (TOP_LIVE[name]) {
             var a = null;
@@ -400,10 +416,14 @@
             if (a.component === 'main' && document.querySelector('.activity--active .bs-sh__panel') &&
                 !document.querySelector('.activity--active .empty')) return;
         }
-        if (fromMenu) { TN.fromMenu = false; bodyClass('bs-stream-all', false); }
+        var byBack = fromMenu && TN.byBack;
+        if (fromMenu) {
+            if (topMenuOut()) return;                           // меню открыто кнопкой «Назад», ТВ: дальше ядро — «Выйти?»
+            TN.fromMenu = TN.byBack = false; bodyClass('bs-stream-all', false);
+        }
         try { e.preventDefault(); } catch (x) {}
         if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
-        topFocus(fromMenu ? 'apps' : '');
+        topFocus(fromMenu && !byBack ? 'apps' : '');
     }
     /** Главная («Для вас», «Моё», «Новое и популярное»): «Назад» ведёт наверх и в меню (onlyBack). false — меню нет (как раньше). */
     function topHomeBack() { return TN.on && TN.shown && !!TN.el; }

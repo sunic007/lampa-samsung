@@ -242,12 +242,23 @@
     /** «Трейлер»: кнопка ядра показывает список YouTube даже при одном трейлере (тестер 2.4.22 №15) — его не показываем,
      *  сразу выбираем лучший тем же действием ядра (onSelect: плеер Lampa или приложение YouTube на Android, плейлист —
      *  остальные). Подмена Select.show — только на время этого нажатия (ядро зовёт её сразу, в том же вызове). */
+    /** Названия роликов — целиком. Для своего списка ядро сокращает их до 50 знаков с многоточием в середине
+     *  («Мстители: Доктор Дум — Р...йлер (4K, Дубляж, 2026)»); списка мы не показываем, а в плеере такое название — заголовок
+     *  (тестер 2.4.68). Полное название — из ответа TMDB (videos.results: key, name); длинное плеер обрежет с конца сам. */
+    function trailerNames(items, videos) {
+        var by = {};
+        ((videos && isArr(videos.results)) ? videos.results : []).forEach(function (v) { if (v && v.key && v.name) by[v.key] = String(v.name); });
+        (isArr(items) ? items : []).forEach(function (it) {
+            if (it && it.id && by[it.id] && typeof it.title === 'string' && it.title !== by[it.id] && it.title.indexOf('...') > 0) it.title = by[it.id];
+        });
+    }
     function trailerPlay(btn, videos) {
         var Sel = Lampa.Select, show = Sel && Sel.show;
         if (fn(Sel, 'show')) Sel.show = function (o) {
             Sel.show = show;
             var it = o && fn(o, 'onSelect') && /youtube/i.test(String(o.title || '')) ? trailerPick(o.items, videos) : null;
             if (!it) return show.apply(Sel, arguments);
+            trailerNames(o.items, videos);
             try { o.onSelect(it); } catch (x) { log('трейлер', x && x.message); return show.apply(Sel, arguments); }
         };
         try { press(btn); } finally { if (Sel && Sel.show !== show) Sel.show = show; }

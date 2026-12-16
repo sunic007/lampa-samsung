@@ -211,16 +211,20 @@ var BSStyle = (function () {
         for (var i = CACHE_MAX; i < keys.length; i++) delete all[keys[i]];
         try { lsSet(CACHE_KEY, JSON.stringify(all)); } catch (e) { log('кеш', e && e.message); }
     }
-    /** Ряду — копии карточек: ядро дописывает им params (Utils.createInstance), в кеш и в другие ряды это попасть не должно. */
-    function copies(r) {
+    /** Ряду — копии карточек: ядро дописывает им params (Utils.createInstance), в кеш и в другие ряды это попасть не должно.
+     *  at — время данных из кеша (bs_vt): «Стрим» по нему знает, что рейтинг из прошлого списка старее пришедшего из сети
+     *  (QA 2.4.68 BUG-002: один фильм — «5.7» в «Топ 10» из недельного кеша и «5.5» в свежем ряду). */
+    function copies(r, at) {
         var out = [], c, k, i;
         for (i = 0; i < (r || []).length; i++) {
             c = {};
             for (k in r[i]) if (Object.prototype.hasOwnProperty.call(r[i], k)) c[k] = r[i][k];
+            if (at > 0) c.bs_vt = at;
             out.push(c);
         }
         return out;
     }
+    function cacheTime(k) { var e = cacheAll()[k]; return e ? +e.t || 0 : 0; }
 
     /** Карточка из ответа TMDB — только нужные поля (кеш маленький); люди и взрослое — нет. */
     function slim(x) {
@@ -284,11 +288,11 @@ var BSStyle = (function () {
      *  сеть; нет ответа — []. cb зовётся ровно один раз. */
     function list(k, path, cb) {
         var fresh = cacheGet(k, true), done = false, timer = 0;
-        if (fresh) return cb(copies(fresh));
+        if (fresh) return cb(copies(fresh, cacheTime(k)));
         var old = cacheGet(k, false);
-        if (old) { cb(copies(old)); try { refresh(k, path); } catch (e) {} return; }
-        var fin = function (r) { if (done) return; done = true; clearTimeout(timer); cb(copies(r)); };
-        var stale = function () { fin(cacheGet(k, false) || []); };
+        if (old) { cb(copies(old, cacheTime(k))); try { refresh(k, path); } catch (e) {} return; }
+        var fin = function (r, at) { if (done) return; done = true; clearTimeout(timer); cb(copies(r, at)); };
+        var stale = function () { fin(cacheGet(k, false) || [], cacheTime(k)); };
         timer = setTimeout(stale, NET_MS + 1500);
         try {
             tmdb(path, function (res) {
@@ -559,7 +563,7 @@ var BSStyle = (function () {
         var meta = [tv ? 'Сериал' : 'Фильм'];
         if (/^\d{4}$/.test(year)) meta.push(year);
         if (g) meta.push(g);
-        if (+d.vote_average > 0) meta.push('★ ' + (+d.vote_average).toFixed(1));
+        if (+d.vote_average > 0) meta.push('★ ' + parseFloat(d.vote_average + '').toFixed(1));   // округление — как у плашки ядра и у «Стрима» (vote)
         var img = '', alt = '';
         try {
             if (d.backdrop_path) img = Lampa.Api.img(d.backdrop_path, 'w780');

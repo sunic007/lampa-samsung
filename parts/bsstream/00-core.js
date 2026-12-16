@@ -92,13 +92,96 @@ var BSStream = (function () {
     }
     /** «60% рейтинг» — одно правило для афиши, рядов и карточки. Списки TMDB и карточка (свежие данные) дают разное
      *  vote_average (6.007 и 5.94): за запуск у фильма одно число — то, что человек увидел первым (тестер 2.4.22 №16). */
-    var VOTES = {}, VOTES_N = 0;
-    function rating(c) {
-        var v = c ? +c.vote_average : 0, k;
-        if (!(v > 0)) return '';
+    /*  QA 2.4.68 (BUG-002): то же число — и на плашке постера в рядах главной (её пишет ядро из своей карточки: «5.7» в
+     *  «Топ 10», «5.5» в ряду актёра), и у афиши («55%»). Число у фильма одно (vote): десятые, одно округление. Данные с
+     *  известным временем (bs_vt: список из кеша bsstyle.js — до недели, начатое из памяти bscontinue.js) уступают более
+     *  свежим и данным «сейчас» (ряд из сети, карточка фильма); из двух «сейчас» остаётся первое — число не скачет.
+     *  Число сменилось — уже нарисованные плашки этого фильма переписываем (votePaint; редкий случай, вне нажатия). Плашки
+     *  помним по ссылке (ряд ядро строит вне документа — поиском по документу их не найти) и только пока число ещё может
+     *  смениться: у числа «сейчас» ссылок нет; не больше VOTE_ELS на фильм. */
+    /*  Тестер 2.4.68: (1) память чисел — два поколения по VOTES_GEN фильмов (прежде: 500 и сброс — на главной ~700 фильмов
+     *  с оценкой, после сброса тот же фильм получал второе число: «6.6» и «6.5» в нижних рядах). Запись, которую спросили
+     *  снова, переходит в новое поколение; старое поколение целиком уходит, когда новое заполнено: памяти — не больше
+     *  2 × VOTES_GEN записей, фильм главной не теряется, пока мимо него не прошло VOTES_GEN других.
+     *  (2) Округление — как у плашки ядра: parseFloat(v).toFixed(1) (5.55 → «5.5»), процент — из этого же числа: экраны,
+     *  которые мы не трогаем (сетки разделов, поиск), показывают то же число, что главная.
+     *  (3) Ссылки на плашки — с меткой своей главной (h): главную разобрали — её ссылки отпускаем (voteFree), одна плашка —
+     *  одна ссылка. Число сменилось — все видимые копии переписываются разом (votePaint). */
+    var VOTES = {}, VOTES_OLD = {}, VOTES_N = 0, VOTES_GEN = 1500, VOTE_LIVE = 9e15, VOTE_ELS = 8;
+    function voteGet(k) {
+        if (VOTES.hasOwnProperty(k)) return VOTES[k];
+        return VOTES_OLD.hasOwnProperty(k) ? votePut(k, VOTES_OLD[k]) : null;
+    }
+    function votePut(k, e) {
+        if (++VOTES_N > VOTES_GEN) { VOTES_OLD = VOTES; VOTES = {}; VOTES_N = 1; }
+        return (VOTES[k] = e);
+    }
+    /** Рейтинг фильма ×10 (целое; 0 — оценки нет). */
+    function vote(c) {
+        var v = c ? parseFloat(c.vote_average + '') : 0, k, t, e, p;
+        if (!(v > 0)) return 0;
+        p = Math.min(100, Math.round(parseFloat(v.toFixed(1)) * 10));
+        if (!(p > 0)) return 0;                                  // 0.04 → «0.0»: ядро плашку не ставит
         k = kid(c);
-        if (!VOTES.hasOwnProperty(k)) { if (++VOTES_N > 500) { VOTES = {}; VOTES_N = 1; } VOTES[k] = Math.round(v * 10); }
-        return VOTES[k] + '% рейтинг';
+        t = +c.bs_vt > 0 ? +c.bs_vt : VOTE_LIVE;
+        e = voteGet(k);
+        if (!e) { votePut(k, { p: p, t: t }); return p; }
+        if (t > e.t) {
+            e.t = t;
+            if (p !== e.p) { e.p = p; try { votePaint(e, k); } catch (x) {} }
+            if (t >= VOTE_LIVE) e.els = null;
+        }
+        return e.p;
+    }
+    function voteText(p) { return p >= 100 ? '10' : (p / 10).toFixed(1); }
+    function rating(c) { var p = vote(c); return p ? p + '% рейтинг' : ''; }
+    /** Плашка рейтинга на постере (её поставило ядро) — число фильма из общей памяти. Рейтинг CUB «Топ 100»
+     *  (cub_hundred_*) — другой источник: его плашку не трогаем. h — главная, чья это плашка (voteFree). */
+    function voteBadge(r, el, h) {
+        if (!r || !r.querySelector || !el || typeof el !== 'object' || el.cub_hundred_rating || el.cub_hundred_fire) return;
+        var p = vote(el), b = p ? r.querySelector('.card__vote') : null, s, e, l, i, keep;
+        if (!b) return;
+        s = voteText(p);
+        if (b.textContent !== s) b.textContent = s;
+        e = voteGet(kid(el));
+        if (!e || e.t >= VOTE_LIVE) return;
+        l = e.els || [];
+        for (keep = [], i = 0; i < l.length; i++) {
+            if (l[i].b === b) return;                              // эта плашка уже записана
+            if (!l[i].h || !l[i].h.dead) keep.push(l[i]);          // плашки разобранных главных — вон
+        }
+        keep.push({ b: b, h: h || null });
+        if (keep.length > VOTE_ELS) keep.shift();
+        e.els = keep;
+        if (h) { if (!h.votes) h.votes = []; if (h.votes.indexOf(e) < 0) h.votes.push(e); }
+    }
+    /** Главную h разобрали — ссылки на её плашки отпускаем (иначе узлы разобранных главных жили бы в памяти чисел). */
+    function voteFree(h) {
+        var l = h && h.votes ? h.votes : [], i, j, e, keep;
+        for (i = 0; i < l.length; i++) {
+            e = l[i];
+            if (!e.els) continue;
+            for (keep = [], j = 0; j < e.els.length; j++) if (e.els[j].h !== h) keep.push(e.els[j]);
+            e.els = keep.length ? keep : null;
+        }
+        if (h) h.votes = null;
+    }
+    function votePaint(e, k) {
+        var l = e.els || [], s = voteText(e.p), i;
+        for (i = 0; i < l.length; i++) if (l[i].b.textContent !== s) l[i].b.textContent = s;
+        // афиша главной, если на ней сейчас этот фильм (heroMeta пишет ключ фильма в bsVoteK): её строка — тем же числом
+        l = fn(document, 'querySelectorAll') ? document.querySelectorAll('.bs-sh__match') : [];
+        s = e.p + '% рейтинг';
+        for (i = 0; i < l.length; i++) if (l[i].bsVoteK === k && l[i].textContent !== s) l[i].textContent = s;
+    }
+    /** Текст, который можно показать: не подпись к пустому полю («Серия undefined», «Сезон NaN», «null», «[object Object]»). */
+    /*  Пустышка — только целой строкой (регистр любой: «Undefined», «NULL») или целым словом в начале / в конце в точном
+     *  написании JavaScript («Серия undefined», «NaN мин», «[object Object]»): так её и даёт склейка строки с пустым полем.
+     *  Название, где такое слово внутри или в другом написании («The Undefined Hour», «Nan Goldin», «Null and Void»), — как есть. */
+    var JUNK_ALL = /^\s*(?:undefined|nan|null|\[object [^\]]*\])\s*$/i, JUNK_EDGE = /^(?:undefined|NaN|null|\[object [^\]]*\])\s|\s(?:undefined|NaN|null|\[object [^\]]*\])$/;
+    function okText(v) {
+        v = v === null || v === undefined ? '' : String(v);
+        return JUNK_ALL.test(v) || JUNK_EDGE.test(v) ? '' : v;
     }
     function div(cls, parent, text) {
         var d = document.createElement('div');
@@ -315,6 +398,7 @@ var BSStream = (function () {
         freeLogoImgs();
         var was = S.on;
         S.on = false;
+        VOTES = {}; VOTES_OLD = {}; VOTES_N = 0;                                 // и ссылки на плашки рейтинга (voteBadge)
         removeRows();
         unHomeMain();
         try { var src = L.Api && L.Api.sources; if (src && src[NP] && src[NP].bsStream) delete src[NP]; if (src && src[SVC_SRC] && src[SVC_SRC].bsStream) delete src[SVC_SRC]; if (src && src[TOP_ALL] && src[TOP_ALL].bsStream) delete src[TOP_ALL]; } catch (e) {}

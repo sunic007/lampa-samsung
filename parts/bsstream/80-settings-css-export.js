@@ -233,6 +233,11 @@
             // кончается у ~55 % ширины экрана (1054 из 1920, 703 из 1280); многоточие — только в самом конце
             '.bs-sh__meta{width:30.2em;margin-top:.7em;color:' + FOG + ';font-size:1.39em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-sh__meta span{margin-right:1em}',
+            // над рядами (малая афиша) строка длиннее: название капсулой, плашка сервиса, рейтинг, год, тип, жанр — в 30em рейтинг
+            // и год уходили в «…» («84% рейти…», тестер 2.4.68, 1280). Строка шире (справа свободно), а у сервиса капсула названия
+            // короче — рейтинг виден при любом названии
+            '.bs-sh--rows .bs-sh__meta{width:40em}',
+            '.bs-sh--svc .bs-sh__logo--img~.bs-sh__meta .bs-sh__mname{max-width:14em}',
             '.bs-sh__match{color:' + SCR + ';font-weight:700}',
             '.bs-sh__soon{color:' + A + ';font-weight:700}',
             '.bs-sh__label{margin-top:.5em;color:' + SCR + ';font-weight:700;font-size:1.39em}',
@@ -667,6 +672,10 @@
             // ~23 px при 1920), а туман 1.3em (≥ 28 px при 1920, ≥ 19 px при 1280); в фокусе — цвет текста плашки (белая у
             // «стекла» — тёмный текст). Фокус без «стекла» — вечер вместо серого #353535 ядра.
             'body.bs-stream .settings__content{background:' + DUSK + ';color:' + SCR + '}',
+            // список настроек ядро делает высотой во всё окно, хотя он начинается под заголовком «Настройки» (ядро вычитает высоту
+            // своей шапки, а в «Стриме» она спрятана): последний пункт («Обновление») уходил за нижний край на 26–39 px
+            // (тестер 2.4.68). Запас внизу списка — на высоту заголовка и поля: пункт в фокусе виден целиком
+            'body.bs-stream .settings__body .scroll__body{padding-bottom:6em}',
             'body.bs-stream .settings-param__descr{opacity:1;color:' + FOG + ';font-size:1.39em;line-height:1.35;margin-top:.5em}',
             'body.bs-stream .settings-param.focus .settings-param__descr,body.bs-stream .settings-folder.focus .settings-param__descr{color:inherit}',
             'body.bs-stream:not(.glass--style) .settings-param.focus,body.bs-stream:not(.glass--style) .settings-folder.focus{background-color:' + EVE + '}',
@@ -789,6 +798,9 @@
             'body.bs-stream-cat .activity--active .items-line__more{background:' + BTN + ';color:' + BTX + ';border-radius:' + PILL + '}',
             'body.bs-stream-cat .activity--active .items-line__more.focus{background:' + SCR + ';color:' + NIGHT + '}',
             'body.bs-stream-cat .activity--active .card__img-broken{display:none}',
+            // сетка («Все» ряда «Топ 10», «Ещё»): её прокрутка у ядра высотой во всё окно, а начинается под меню и заголовком
+            // (~8em) — последний ряд не доезжал: подпись карточки в фокусе резал нижний край (тестер 2.4.68). Запас внизу сетки
+            'body.bs-stream-rail.bs-stream-cat .activity--active .scroll__body>.mapping--grid,body.bs-stream-rail.bs-stream-cat .activity--active .scroll__body>.category-full{padding-bottom:9em}',
             // «Еще» (category_full): карточка в фокусе (её «4K» слева) не обрезается краем экрана
             'body.bs-stream-cat .activity--active .category-full,body.bs-stream-cat .activity--active .mapping--grid{padding-left:2.6em;padding-right:4.3em;box-sizing:border-box}',
             // тестер 2.4.22: тема ×1.2 (ТВ владельца) растила карточку на соседние постеры и подписи, сетка шла до 1885 из 1920.
@@ -1061,13 +1073,13 @@
     hookSearch();
 
     return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
-        _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _top10: top10, _soon: soon,
+        _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _rating: rating, _vote: vote, _votes: function () { return { n: VOTES_N, gen: VOTES_GEN }; }, _okText: okText, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
         _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
-            pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
+            pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
-        wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _logoImg: logoImg,
+        wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _trailerNames: trailerNames, _logoImg: logoImg,
         _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };

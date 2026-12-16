@@ -114,7 +114,8 @@
             if (!c || c.bsBack || !fn(c, 'back')) return;
             c.bsBack = c.back;
             c.back = function () {
-                if (S.on && $('body').hasClass('bs-stream-rail')) { try { Lampa.Controller.toggle('content'); return; } catch (e) {} }
+                // меню открыто кнопкой «Назад» из меню сверху, и ядро здесь спрашивает «Выйти?» (ТВ) — дальше как в Lampa
+                if (S.on && $('body').hasClass('bs-stream-rail') && !topMenuOut()) { try { Lampa.Controller.toggle('content'); return; } catch (e) {} }
                 return c.bsBack.apply(this, arguments);
             };
         } catch (e) {}
@@ -388,7 +389,7 @@
             div('bs-ph__t', ph, '');
             if (fn(ph, 'cloneNode')) S.phTpl = ph.cloneNode(true);
         }
-        if (text !== null && ph.lastChild) ph.lastChild.textContent = text || '';
+        if (text !== null && ph.lastChild) ph.lastChild.textContent = okText(text);
         view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
     }
     /** Логотип названия годится: не меньше 400×60 по своему размеру (мелкий растягивался и мылился, тёмный тонкий —

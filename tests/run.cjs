@@ -7169,6 +7169,39 @@ async function serviceTests() {
         t('меню сверху: вниз — на экран, к рядам, где был фокус', x.calls.toggles.slice(-1)[0] === 'items_line');
         const backs = x.calls.back; ctl.back();
         t('меню сверху: «Назад» в меню — как в Lampa (Activity.backward: назад / выход)', x.calls.back === backs + 1);
+        {   // тестер 2.4.68 (задача 19, владелец 2026-12-04): «Назад» в меню сверху на первом экране (прошлого нет) — всё меню Lampa
+            let hist = [1], plat = 'browser';
+            const xb = mkStream({ net, qs: true, store: TNS, lampa: { Platform: { screen: () => true, is: p => p === plat, desktop: () => false },
+                Activity: { active: () => ({ component: 'main', source: 'tmdb' }), push() {}, replace() {}, backward: () => xb.calls.back++, all: () => hist } } });
+            xb.tick(); xb.Y.start(); xb.M.start();
+            const TB = xb.M._top; TB.focus('home'); TB.take('bs_stream_top');
+            const cb = xb.calls.adds.filter(a => a[0] === 'bs_stream_top').slice(-1)[0][1];
+            xb.calls.toggles.length = 0; cb.back();
+            const opened = xb.calls.toggles.join() === 'menu' && has(xb.body, 'bs-stream-all') && xb.calls.back === 0 && TB.state.fromMenu === true;
+            // «Назад» в этом меню на сайте — закрыть его, фокус на раздел, с которого пришли (не выход, не «S»)
+            xb.ctx.Lampa.Controller.enabled = () => ({ name: 'menu' });
+            let st = 0; TB.key({ keyCode: 8, preventDefault() {}, stopImmediatePropagation() { st++; } });
+            const closedSite = st === 1 && !has(xb.body, 'bs-stream-all') && TB.state.fromMenu === false && TB.state.want === 'home' && xb.calls.back === 0;
+            // ТВ: «Назад» в меню, открытом кнопкой «Назад», — дальше ядро («Выйти?»): нажатие не перехватываем
+            plat = 'tizen'; xb.ctx.Lampa.Controller.enabled = () => ({ name: 'bs_stream_top' }); cb.back();
+            xb.ctx.Lampa.Controller.enabled = () => ({ name: 'menu' });
+            st = 0; TB.key({ keyCode: 8, preventDefault() {}, stopImmediatePropagation() { st++; } });
+            const tvOut = st === 0 && has(xb.body, 'bs-stream-all');
+            // меню открыто пунктом «S» — «Назад» и на ТВ закрывает его (как раньше)
+            xb.body.className = xb.body.className.replace(/ ?bs-stream-all/g, ''); TB.state.fromMenu = TB.state.byBack = false;
+            TB.go('apps'); st = 0; TB.key({ keyCode: 8, preventDefault() {}, stopImmediatePropagation() { st++; } });
+            const viaS = st === 1 && !has(xb.body, 'bs-stream-all');
+            // есть прошлый экран — «Назад» в меню сверху, как в Lampa: на него
+            hist = [1, 2]; xb.ctx.Lampa.Controller.enabled = () => ({ name: 'bs_stream_top' }); xb.calls.toggles.length = 0; cb.back();
+            t('меню сверху: «Назад» на первом экране — всё меню Lampa (не выход); в нём «Назад»: сайт — закрыть (фокус на раздел), ТВ — дальше ядро; через «S» — закрыть; есть прошлый экран — на него (' + [opened, closedSite, tvOut, viaS, xb.calls.back].join(' ') + ')',
+                opened && closedSite && tvOut && viaS && xb.calls.back === 1 && xb.calls.toggles.indexOf('menu') < 0);
+        }
+        {   // тестер 2.4.68, вёрстка: запас внизу списков, которым ядро даёт высоту всего окна; малая афиша — рейтинг не в «…»
+            const c68 = x.M._css();
+            t('вёрстка 2.4.68: настройки и сетка («Все» ряда «Топ 10») — запас внизу, пункт / подпись в фокусе не режет край; над рядами строка сведений шире, капсула названия у сервиса короче',
+                /body\.bs-stream \.settings__body \.scroll__body\{padding-bottom:6em\}/.test(c68) && /body\.bs-stream-rail\.bs-stream-cat \.activity--active \.scroll__body>\.mapping--grid,[^{]*\.category-full\{padding-bottom:9em\}/.test(c68) &&
+                /\.bs-sh--rows \.bs-sh__meta\{width:40em\}/.test(c68) && /\.bs-sh--svc \.bs-sh__logo--img~\.bs-sh__meta \.bs-sh__mname\{max-width:14em\}/.test(c68));
+        }
         // «влево» с края экрана — Lampa открывает меню (полосу), его нет: остаёмся на экране
         T.take('items_line'); x.flush(); x.calls.toggles.length = 0;
         const tookMenu = T.take('menu'); x.flush();
@@ -7864,6 +7897,11 @@ async function serviceTests() {
         const items = [it('a', 'ru', 500), it('b', 'ru', 400), it('c', 'ru', 100), it('d', 'ru', 300), { title: 'Ещё', separator: true }, it('e', 'en', 900)];
         const pk = s.M._trailerPick(items, vids), pe = s.M._trailerPick([it('e', 'en', 900), it('x', 'de', 999)], vids);
         t('тестер 2.4.22 №15: трейлер — русский официальный «Trailer» новее (d), без русских — английский', !!pk && pk.id === 'd' && !!pe && pe.id === 'e' && s.M._trailerPick([], vids) === null);
+        // тестер 2.4.68: ядро сокращает название ролика для своего списка до 50 знаков с «...» в середине — в плеере оно заголовок
+        const full = 'Мстители: Доктор Дум — Русский трейлер (4K, Дубляж, 2026)', cut = full.slice(0, 24) + '...' + full.slice(-23);
+        const tn = [Object.assign(it('k1', 'ru', 1), { title: cut }), Object.assign(it('k2', 'ru', 1), { title: 'Короткое' }), Object.assign(it('k3', 'ru', 1), { title: 'Нет... в ответе TMDB' }), { title: 'Ещё', separator: true }];
+        s.M._trailerNames(tn, { results: [{ key: 'k1', name: full }, { key: 'k2', name: 'Другое имя' }] }); s.M._trailerNames(null, null);
+        t('трейлер: название с «...» в середине (сокращение ядра) — целиком из ответа TMDB; не сокращённые и без ответа — как есть (' + tn[0].title + ')', tn[0].title === full && tn[1].title === 'Короткое' && tn[2].title === 'Нет... в ответе TMDB' && tn[3].title === 'Ещё');
     }
     // тестер 2.4.23 E: метка «Смотреть с афиши» (S.heroWatch) — на одну заставку этого нажатия; снимается запуском плеера
     // и закрытием той карточки. Activity — свой стек (all/active/backward), заставка — как bssources.js (watchVeil, затем отмена).
@@ -8719,6 +8757,91 @@ async function serviceTests() {
     const sh = mkLine(), sd = { title: 'Shots', params: { module: 5 }, results: many(800, 6).map(c => Object.assign(c, { params: { createInstance() {} } })) };
     comp9.mods[0].onInstance(sh, sd);
     t('ряды #17: ряд со своими карточками (createInstance, Shots) — как в Lampa', !sd.results[0].params.style);
+    {   // QA 2.4.68 BUG-006: отрывок CUB «Shots» ядро подписывает «Серия undefined» — в заглушке постера это было видно, пока кадр грузится
+        const shEl = { id: 5, name: 'Серия undefined', card_id: 1234, card_title: 'Пять ночей с Фредди 2', card_type: 'movie', card_year: '2025', screen: 'https://x/s.jpg', params: { createInstance() {} } };
+        const shC = mkCard(); sh.mods[0].onAppend(shC, shEl);
+        const noName = mkCard(); sh.mods[0].onAppend(noName, { id: 6, name: 'Серия undefined', params: { createInstance() {} } });
+        const nan = mkCard(); sh.mods[0].onAppend(nan, { id: 7, title: 'Сезон NaN' });
+        const txt = x => (x.v.querySelector('.bs-ph') || { textContent: '?' }).textContent;
+        t('BUG-006: заглушка отрывка Shots — название фильма, не «Серия undefined» (' + txt(shC) + ')', txt(shC) === 'Пять ночей с Фредди 2');
+        t('BUG-006: названия нет («Серия undefined», «Сезон NaN») — заглушка без текста, а не undefined / NaN', txt(noName) === '' && txt(nan) === '');
+    }
+    {   // QA 2.4.68 BUG-002: один фильм — одно число рейтинга на афише («55% рейтинг») и на плашках постеров во всех рядах
+        const v = mkStream({ net, qs: true, store: { bs_home_style: 'stream' } }); v.tick(); v.Y.start(); v.flush();
+        const cv = mkComp(); v.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: cv } } }); cv.mods[0].onCreate.call(cv); v.flush();
+        const badge = (el) => { const c = mkCard(); if (+(el.cub_hundred_rating || el.vote_average) > 0) { const b = El0('div'); b.className = 'card__vote'; b.textContent = parseFloat(el.cub_hundred_rating || el.vote_average).toFixed(1); c.v.appendChild(b); } v.body.appendChild(c.r); c.b = () => (c.v.querySelector('.card__vote') || { textContent: '' }).textContent; return c; };
+        const row = (title, mark) => { const l = mkLine(), d = { title, results: [], bs_mark: mark || '' }; cv.mods[0].onInstance(l, d); return { l, d, add(el) { d.results.push(el); const c = badge(el); l.mods[0].onAppend(c, el); return c; } }; };
+        const DAY = 86400000, now = Date.now();
+        // «Топ 10» из прошлого списка (кеш bsstyle, 3 дня): 5.7; ряд актёра из сети сейчас: 5.5 — как у «Дюны» в отчёте QA
+        const top = row('Топ 10 фильмов сегодня', 'top'), c1 = top.add(card(9001, { vote_average: 5.74, bs_vt: now - 3 * DAY }));
+        const pct = el => v.M._rating(el);
+        t('BUG-002: один источник — плашка постера и афиша показывают одно число (5.7 и 57%)', c1.b() === '5.7' && pct(top.d.results[0]) === '57% рейтинг');
+        // афиша уже показывает этот фильм по прошлому списку (57%) — её строка тоже получит новое число
+        const heroM = El0('span'); heroM.className = 'bs-sh__match'; heroM.textContent = '57% рейтинг'; heroM.bsVoteK = 'm9001'; v.body.appendChild(heroM);
+        const heroO = El0('span'); heroO.className = 'bs-sh__match'; heroO.textContent = '57% рейтинг'; heroO.bsVoteK = 'm9'; v.body.appendChild(heroO);
+        const ab = v.M._about(card(9001, { vote_average: 5.74, bs_vt: now - 3 * DAY })), abm = ab.meta.find(m => m.c === 'bs-sh__match');
+        const actor = row('Джонни Флинн'), c2 = actor.add(card(9001, { vote_average: 5.5 }));
+        t('BUG-002: афиша с этим фильмом на экране — её «57% рейтинг» становится «55% рейтинг»; афиша другого фильма не тронута', !!abm && abm.k === 'm9001' && abm.t === '57% рейтинг' && heroM.textContent === '55% рейтинг' && heroO.textContent === '57% рейтинг');
+        t('BUG-002: пришли данные свежее (ряд из сети) — у фильма везде новое число: обе плашки 5.5, афиша 55% (' + [c1.b(), c2.b(), pct(top.d.results[0])].join(' ') + ')',
+            c1.b() === '5.5' && c2.b() === '5.5' && pct(top.d.results[0]) === '55% рейтинг' && pct(actor.d.results[0]) === '55% рейтинг');
+        const c3 = row('Продолжить просмотр', 'cont').add(card(9001, { vote_average: 5.9, bs_vt: now - 10 * DAY }));
+        const c4 = row('Комедия').add(card(9001, { vote_average: 5.6 }));
+        t('BUG-002: данные старее (начатое 10 дней назад) и второе «сейчас» числа не меняют — за запуск одно число (' + [c1.b(), c3.b(), c4.b()].join(' ') + ')',
+            c1.b() === '5.5' && c3.b() === '5.5' && c4.b() === '5.5' && pct(card(9001, { vote_average: 6.3 })) === '55% рейтинг');
+        const tvC = row('Сериалы').add(card(9001, { vote_average: 8.1, name: 'Сериал 9001', title: undefined }));
+        t('BUG-002: сериал с тем же номером, что у фильма, — свой рейтинг', tvC.b() === '8.1' && c1.b() === '5.5');
+        const hund = row('Топ 100').add(card(9002, { vote_average: 6.2, cub_hundred_rating: 9.1 }));
+        const none = row('Без оценки').add(card(9003, { vote_average: 0 }));
+        t('BUG-002: рейтинг CUB «Топ 100» — другой источник, его плашку не трогаем; без оценки — плашки нет', hund.b() === '9.1' && none.b() === '' && pct(card(9003, { vote_average: 0 })) === '');
+        t('BUG-002: округление одно — 6.95 → «7.0» и 70%; 9.96 → «10» и 100%', row('Р').add(card(9004, { vote_average: 6.95 })).b() === '7.0' && pct(card(9004, { vote_average: 6.95 })) === '70% рейтинг' &&
+            row('Р2').add(card(9005, { vote_average: 9.96 })).b() === '10' && pct(card(9005, { vote_average: 9.96 })) === '100% рейтинг');
+        // bsstyle: список из кеша несёт время своих данных (bs_vt), список из сети — нет; в кеш метка не попадает
+        const y1 = mkStream({ net }), st = y1.store;
+        let fresh = null; y1.Y._list('qa_k', 'trending/movie/day', r => { fresh = r; });
+        const y2 = mkStream({ net: () => null, store: st }); let cached = null; y2.Y._list('qa_k', 'trending/movie/day', r => { cached = r; });
+        const saved = JSON.parse(st.bs_style_cache || '{}').qa_k || {};
+        t('BUG-002: bsstyle — список из сети без метки времени, из кеша — с временем кеша (bs_vt); в самом кеше метки нет',
+            !!fresh && fresh.length > 0 && fresh.every(c => !c.bs_vt) && !!cached && cached.length === fresh.length && cached.every(c => c.bs_vt === saved.t && saved.t > 0) && saved.r.every(c => !('bs_vt' in c)));
+        t('BUG-002: bsstyle (другие виды главной) — «★ 5.7» тем же округлением, что плашка ядра (5.55 → «★ 5.5»)', (v.Y._info(card(9010, { vote_average: 5.74 })).meta || []).indexOf('★ 5.7') >= 0 && (v.Y._info(card(9011, { vote_average: 5.55 })).meta || []).indexOf('★ 5.5') >= 0);
+        {   // тестер 2.4.68, остатки BUG-002
+            // (a) память чисел не сбрасывается на 500-м фильме: главная ~700 фильмов с оценкой — у фильма по-прежнему одно число
+            const w = mkStream({ net, qs: true, store: { bs_home_style: 'stream' } }); w.tick(); w.Y.start(); w.flush();
+            const P = el => w.M._rating(el);
+            P(card(70001, { vote_average: 6.6 }));
+            for (let i = 0; i < 800; i++) P(card(71000 + i, { vote_average: 5 + (i % 40) / 10 }));
+            const after800 = P(card(70001, { vote_average: 6.5 }));
+            // память ограничена: 6000 разных фильмов — в поколении не больше gen записей; фильм, который спрашивают, не теряется
+            let same = true;
+            for (let i = 0; i < 6000; i++) { P(card(80000 + i, { vote_average: 7 })); if (i % 700 === 0 && P(card(70001, { vote_average: 6.1 })) !== '66% рейтинг') same = false; }
+            const st = w.M._votes();
+            t('BUG-002 (a): 800 других фильмов между двумя показами — число то же (' + after800 + '); 6000 фильмов — память не растёт (' + st.n + ' ≤ ' + st.gen + '), число фильма главной то же',
+                after800 === '66% рейтинг' && same && st.n <= st.gen && st.gen >= 1000 && st.gen <= 3000);
+            // (c) округление — как у плашки ядра parseFloat(v).toFixed(1): 5.55 → «5.5» и 55% (Math.round давал 56%)
+            const cr = row('Округление'), c55 = cr.add(card(9020, { vote_average: 5.55 })), c825 = cr.add(card(9021, { vote_average: '8.25' }));
+            t('BUG-002 (c): число — то же, что печатает ядро: 5.55 → «5.5» и 55%; «8.25» строкой → «8.3» и 83%; 0.04 → оценки нет (' + [c55.b(), pct(card(9020, { vote_average: 5.55 })), c825.b(), pct(card(9021, { vote_average: '8.25' })), pct(card(9022, { vote_average: 0.04 }))].join(' ') + ')',
+                c55.b() === '5.5' && c55.b() === parseFloat('5.55').toFixed(1) && pct(card(9020, { vote_average: 5.55 })) === '55% рейтинг' && c825.b() === '8.3' && pct(card(9021, { vote_average: '8.25' })) === '83% рейтинг' && pct(card(9022, { vote_average: 0.04 })) === '');
+            // (d) число сменилось (свежие данные после кеша) — все видимые копии разом, и больше четырёх тоже
+            const many6 = [1, 2, 3, 4, 5, 6].map(i => row('Ряд ' + i).add(card(9030, { vote_average: 9.3, bs_vt: now - 2 * DAY })));
+            pct(card(9030, { vote_average: 8.8 }));                 // открыли карточку: свежие данные
+            t('BUG-002 (d): число сменилось — все шесть плашек фильма на экране переписаны разом (' + many6.map(c => c.b()).join(' ') + ')', many6.every(c => c.b() === '8.8'));
+            // (b) одна плашка — одна ссылка; главную разобрали — её плашки отпущены (не переписываются, ссылок нет)
+            const old1 = row('Кеш').add(card(9040, { vote_average: 7.1, bs_vt: now - 2 * DAY }));
+            const cv2 = mkComp(); v.M._onActivity({ type: 'init', component: 'main', object: { activity: { component: cv2 } } }); cv2.mods[0].onCreate.call(cv2); v.flush();
+            const l2 = mkLine(), d2 = { title: 'Новая главная', results: [], bs_mark: '' }; cv2.mods[0].onInstance(l2, d2);
+            const el2 = card(9040, { vote_average: 7.1, bs_vt: now - 2 * DAY }), new1 = badge(el2); d2.results.push(el2); l2.mods[0].onAppend(new1, el2); l2.mods[0].onAppend(new1, el2);
+            cv.mods[0].onDestroy.call(cv);                           // прежняя главная разобрана
+            old1.v.querySelector('.card__vote').textContent = 'старая';
+            pct(card(9040, { vote_average: 6.8, bs_vt: now - DAY }));
+            t('BUG-002 (b): главную разобрали — ссылки на её плашки отпущены; плашка живой главной переписана (' + [old1.b(), new1.b()].join(' ') + ')', old1.b() === 'старая' && new1.b() === '6.8');
+        }
+        {   // BUG-006, остаток: пустышка — только целой строкой (любой регистр) или целым словом с краю в написании JavaScript
+            const ok = v.M._okText;
+            t('BUG-006: «Undefined», «NULL», « nan », «[object Object]», «Серия undefined», «NaN мин», «Сезон [object Object]», null — пусто',
+                ['Undefined', 'NULL', ' nan ', '[object Object]', '[OBJECT Window]', 'Серия undefined', 'NaN мин', 'Сезон [object Object]', 'null серия', null, undefined].every(x => ok(x) === ''));
+            t('BUG-006: настоящие названия с таким словом внутри или в другом написании — как есть',
+                ['The Undefined Hour', 'Nan Goldin: вся красота', 'Null and Void', 'Dr. Null', 'Banana', 'Annulled', 'Операция NaNo', 'Undefined behavior', '0', 'Object [object] lesson'].every(x => ok(x) === x) && ok(0) === '0');
+        }
+    }
 
     // #4, #16, #15 Поиск: клавиатура и результаты — пульт без мёртвых мест
     const R3 = rec();
@@ -9966,6 +10089,23 @@ async function serviceTests() {
             t('афиша: быстрые переключения прерывают одну и ту же плитку не более одного раза',
                 starts.every(count => count <= 2));
             ctx.artOff();
+            {   // тестер 2.4.68: логотипы сервисов заранее — через эту же очередь заданиями «когда свободно» (idle): по одному,
+                // только в пустую очередь, постеру уступают сразу (14 new Image() разом давали 14–16 запросов при пределе 4)
+                const logos = [], on = () => logos.filter(l => l.src && !l.done).length; let peakIdle = 0;
+                for (let i = 0; i < 6; i++) { const im = queueImage(); logos.push(im); const j = ctx.artQueue([im], () => { im.src = 'https://img/logo' + i + '.png'; peakIdle = Math.max(peakIdle, on()); }, 1e6, false, null); j.idle = true; }
+                a.ck.go(40);
+                const one = on() === 1;
+                const poster = queueImage(); let posterStarted = 0;
+                ctx.artQueue([poster], () => { posterStarted++; poster.src = 'https://img/p.jpg'; }, 5, true, null);
+                a.ck.go(60);
+                const yielded = posterStarted === 1 && on() === 0;     // логотип оборван (src снят), постер пошёл
+                poster.dispatchEvent(new Event('load')); a.ck.go(40);
+                const back = on() === 1;
+                for (let k = 0; k < 8; k++) { logos.filter(l => l.src && !l.done).forEach(l => { l.done = true; l.complete = true; l.naturalWidth = 300; l.dispatchEvent(new Event('load')); }); a.ck.go(40); }
+                t('очередь картинок: задания idle (логотипы сервисов) — по одному, постеру уступают сразу, после него догружаются все (' + [one, yielded, back, peakIdle, logos.filter(l => l.done).length].join(' ') + ')',
+                    one && yielded && back && peakIdle === 1 && logos.every(l => l.done));
+                ctx.artOff();
+            }
             ctx.Lampa.Platform.screen = () => false;
             const item = {}, im = queueImage();
             let requests = 0;
@@ -10001,6 +10141,64 @@ async function serviceTests() {
             t('постер: молчащий адрес учтён ядром, загружено рабочее зеркало',
                 broken.join() === 'silent' && poster.src === 'mirror' && record.done);
             posters.stop();
+            {   // QA 2.4.68 BUG-004: окно браузера растянули 1280 → 1920 без перезагрузки — у загруженных кадров 16:9 остаётся w300
+                const cardMod = { onVisible() { this.img.src = this.getPosterPath(); ctx.setTimeout(() => this.img.dispatchEvent(new Event('load')), 5); } };
+                const map0 = ctx.Lampa.Maker.map; ctx.Lampa.Maker.map = n => (n === 'Card' ? { Card: cardMod } : {});
+                ctx.isArr = Array.isArray;
+                const mkWide = (id, style) => { const im = queueImage(); im.offsetWidth = 216; im.complete = true; im.naturalWidth = 300; const log = [];
+                    const it = { components: [cardMod], mods: [], use(m) { this.mods.push(m); }, img: im, params: { style: { name: style || 'wide' } },
+                        getPosterPath: () => 'https://img/t/p/' + (style ? 'w300' : 'w780') + '/b' + id + '.jpg' };
+                    Object.defineProperty(im, 'src', { get() { return this._s || ''; }, set(v) { this._s = v; if (v) log.push((/\/(w\d+)\//.exec(v) || [])[1]); } });
+                    return { it, im, log }; };
+                const rowW = { items: [], active: 0 }, compW = { html: new EventTarget(), items: [rowW], active: 0 };
+                ctx.innerWidth = 1280;
+                // копия крупнее грузится в отдельную картинку (new Image); up — что с ней будет: ok / error / ничего (висит)
+                const Image0 = ctx.Image, probes = []; let up = 'ok';
+                ctx.Image = function () { const p = queueImage(); p.naturalWidth = 0; p.complete = false; probes.push(p);
+                    Object.defineProperty(p, 'src', { get() { return this._s || ''; }, set(v) { this._s = v; if (!v) return;
+                        if (up === 'ok') ctx.setTimeout(() => { p.naturalWidth = 500; p.complete = true; p.dispatchEvent(new Event('load')); }, 5);
+                        if (up === 'error') ctx.setTimeout(() => p.dispatchEvent(new Event('error')), 5); } });
+                    return p; };
+                const scr = ctx.homeArt(compW), cards = [mkWide(1), mkWide(2), mkWide(3, 'poster')];
+                cards.forEach(c => { rowW.items.push(c.it); scr.card(c.it, rowW); c.it.mods[0].onCreate.call(c.it); c.it.mods[0].onlyVisible.call(c.it); });
+                a.ck.go(300);
+                const first = cards.map(c => c.log.join());
+                ctx.innerWidth = 1920; cards.forEach(c => { c.im.offsetWidth = 324; });
+                scr.resize(); a.ck.go(300);
+                const grown = cards.map(c => c.log.join());
+                scr.resize(); a.ck.go(300);
+                ctx.innerWidth = 1280; cards.forEach(c => { c.im.offsetWidth = 216; }); scr.resize(); a.ck.go(300);
+                const after = cards.map(c => c.log.join());
+                t('BUG-004: окно стало шире — загруженные кадры 16:9 перезапрошены один раз большей копией (w300 → w500); постер, повторный resize и уменьшение окна — без запросов (' + [first, grown, after].join(' / ') + ')',
+                    first.join() === 'w300,w300,w300' && grown.join() === 'w300,w500,w300,w500,w300' && after.join() === grown.join());
+                {   // ревью 2.4.68: загрузка копии крупнее не удалась или отменена — прежняя картинка остаётся (src не снимаем)
+                    const rowE = { items: [], active: 0 }, compE = { html: new EventTarget(), items: [rowE], active: 0 }, scrE = ctx.homeArt(compE), e1 = mkWide(21), e2 = mkWide(22);
+                    let removed = 0; [e1, e2].forEach(c => { c.im.removeAttribute = function () { removed++; this.src = ''; }; rowE.items.push(c.it); scrE.card(c.it, rowE); c.it.mods[0].onCreate.call(c.it); c.it.mods[0].onlyVisible.call(c.it); });
+                    a.ck.go(300);
+                    ctx.innerWidth = 1920; [e1, e2].forEach(c => { c.im.offsetWidth = 324; });
+                    up = 'error'; scrE.resize(); a.ck.go(300);
+                    const failed = [e1.im.src, e2.im.src].every(u => /\/w300\//.test(u)) && removed === 0;
+                    scrE.resize(); a.ck.go(300);                    // тот же размер: после неудачи не повторяем
+                    const n1 = probes.length;
+                    up = 'hang'; ctx.innerWidth = 1280; scrE.resize(); a.ck.go(100); ctx.innerWidth = 1920; scrE.resize(); a.ck.go(100);
+                    const hanging = probes.length > n1;
+                    scrE.pause(); a.ck.go(100);                     // ряд ушёл: загрузку отменили
+                    const cancelled = [e1.im.src, e2.im.src].every(u => /\/w300\//.test(u)) && removed === 0 && probes.slice(n1).every(p => p.src === '');
+                    up = 'ok'; scrE.resume(); a.ck.go(300);
+                    t('BUG-004: копия крупнее не загрузилась или загрузку отменили — прежняя картинка остаётся (src не снят, не img_broken); отменённая догружается, когда ряд снова рядом (' + [failed, hanging, cancelled, e1.log.join()].join(' ') + ')',
+                        failed && hanging && cancelled && e1.log.join() === 'w300,w500' && e2.log.join() === 'w300,w500');
+                    scrE.stop();
+                }
+                scr.stop(); ctx.Lampa.Maker.map = map0; ctx.Image = Image0;
+                const weakCtx = Object.assign(ctx, { lite: () => true }); ctx.innerWidth = 1280;
+                const rowL = { items: [], active: 0 }, scrL = weakCtx.homeArt({ html: new EventTarget(), items: [rowL], active: 0 });
+                ctx.Lampa.Maker.map = n => (n === 'Card' ? { Card: cardMod } : {});
+                const scrL2 = ctx.homeArt({ html: new EventTarget(), items: [rowL], active: 0 }), wk = mkWide(9);
+                rowL.items.push(wk.it); scrL2.card(wk.it, rowL); wk.it.mods[0].onCreate.call(wk.it); wk.it.mods[0].onlyVisible.call(wk.it); a.ck.go(300);
+                ctx.innerWidth = 1920; wk.im.offsetWidth = 324; scrL2.resize(); a.ck.go(300);
+                t('BUG-004: слабый ТВ («Плавный режим») — кадры остаются w300, после resize запросов нет (' + wk.log.join() + ')', wk.log.join() === 'w300');
+                scrL.stop(); scrL2.stop(); ctx.Lampa.Maker.map = map0; ctx.lite = () => false;
+            }
         }
         {   // ряд из памяти между запусками — без сети; постарше — сразу и тихое обновление
             const p0 = load('bsstream.js', 'BSStream').M._svc, nf = p0.list[0], path = p0.path(nf, 'tv', 'top');
@@ -10175,6 +10373,74 @@ async function serviceTests() {
             const c = home();
             c.ok('tab:netflix'); c.V.go('amazon', 'tv', ''); c.ck.go(200);
             t('смена вкладки: передумали (снова текущая вкладка) — назначенная смена отменена', c.rep.length === 0 && c.V.ghost.go === null);
+            {   // QA 2.4.68 BUG-003: «Всё → Netflix → HBO» быстро. Главная Netflix ещё строится под заготовкой, человек уже выбрал
+                // другую вкладку: заготовку (уже с новой вкладкой) нельзя снимать по готовности ПРЕЖНЕЙ цели — иначе на экране
+                // 100–300 мс афиша, выбранная вкладка и ряды Netflix
+                const d = home(), G = d.V.ghost, el = d.x.document.createElement('div');
+                el.appendChild(d.x.document.createElement('div')); d.x.body.appendChild(el);
+                d.ok('tab:netflix'); d.ck.go(700);
+                G.el = el; d.V.ghostWatch();                            // перестройка на Netflix идёт, заготовка на экране
+                const live0 = G.live === true;
+                d.ok('tab:all');                                        // вторая смена, пока первая не закончилась
+                const held = G.live === false && G.el === el && !!G.go;
+                d.ck.go(60);                           // «главная Netflix готова» — заготовка остаётся: она уже про «Всё»
+                const kept = G.el === el;
+                d.ck.go(700);
+                t('BUG-003: вторая смена вкладки во время перестройки — заготовку по готовности прежней вкладки не снимаем; после своей перестройки — снова следим (' + [live0, held, kept, d.rep.length, G.live].join(' ') + ')',
+                    live0 && held && kept && d.rep.length === 2 && d.rep[1].bs_all === true && G.el === el && G.live === true);
+                d.V.ghostDrop(true);
+            }
+            {   // тестер 2.4.68 (BUG-003 пультом): нажатия идут в порядке Lampa — сначала наш keydown на window (capture), потом
+                // ядро зовёт пульт строки вкладок («вправо») или hover:enter (ОК). «Вправо» и ОК по вкладкам заготовку не снимают
+                const d = home(), G = d.V.ghost, w = d.x.ctx, lis = [], doc = d.x.document;
+                w.addEventListener = (n, f, c) => lis.push([n, f, c]);
+                w.removeEventListener = (n, f) => { const i = lis.findIndex(x => x[1] === f); if (i >= 0) lis.splice(i, 1); };
+                let ctl = 'bs_stream_tabs'; w.Lampa.Controller.enabled = () => ({ name: ctl });
+                const el = doc.createElement('div'), gt = ['tab:all', 'tab:netflix'].map(k => { const p = doc.createElement('div'); p.className = 'bs-tab'; p.setAttribute('data-tab', k); el.appendChild(p); return p; });
+                d.x.body.appendChild(el);
+                const press = (code, core) => { lis.filter(x => x[0] === 'keydown' && x[2] === true).forEach(x => x[1]({ type: 'keydown', keyCode: code })); if (core) core(); };
+                d.ok('tab:netflix'); d.ck.go(700);
+                G.el = el; d.V.ghostWatch();                            // перестройка на Netflix идёт, заготовка на экране
+                const one = lis.length === 1 && lis[0][0] === 'keydown' && lis[0][2] === true;
+                press(39, () => { d.R.adds.bs_stream_tabs.right(); d.focus('tab:all'); });   // «вправо» по вкладкам
+                d.ck.go(1);
+                const afterRight = G.el === el, mirrored = has(gt[0], 'focus') && !has(gt[1], 'focus');
+                press(13, () => d.ok('tab:all'));                       // ОК на следующей вкладке
+                d.ck.go(1);
+                const afterOk = G.el === el && G.live === false && !!G.go;
+                d.ck.go(700);
+                t('BUG-003 пультом: «вправо» и ОК на следующей вкладке под заготовкой её не снимают; фокус виден и в заготовке; вторая перестройка — на «Всё» (' + [one, afterRight, mirrored, afterOk, d.rep.length, G.live].join(' ') + ')',
+                    one && afterRight && mirrored && afterOk && d.rep.length === 2 && d.rep[1].bs_all === true && G.el === el && G.live === true);
+                // срок: 3 с мало (тестер: «назад на Всё» при медленной сети — 4 с голой крутилки) — стоит до готовности, не дольше 12 с
+                d.ck.go(3200);
+                const at3 = G.el === el;
+                press(40, () => { ctl = 'content'; });                  // «вниз» — пульт ушёл со строки вкладок: заготовку снимаем
+                const sync = G.el === el;                               // не в самом нажатии — после ядра
+                d.ck.go(1);
+                t('срок заготовки: через 3 с ещё стоит; нажатие, после которого пульт не на вкладках («вниз», Назад), снимает её — слушатель убран (' + [at3, sync, G.el === null, lis.length].join(' ') + ')',
+                    at3 && sync && G.el === null && lis.length === 0);
+                G.el = el; d.x.body.appendChild(el); d.V.ghostWatch();
+                d.ck.go(11900);
+                const at12 = G.el === el;
+                d.ck.go(200);
+                t('срок заготовки: новая главная так и не нарисована — снимаем через 12 с (страховка), слушатель убран', at12 && G.el === null && lis.length === 0);
+                d.V.ghostDrop(true);
+            }
+        }
+        {   // тестер 2.4.68: вкладка сервиса — «№ N» афиши по «Топ-10» этого сервиса (его ряд), а не по общему топу дня
+            const a = mk(), x = a.x, html = x.document.createElement('div'), sc = x.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
+            const obj = { component: 'main', source: 'bs_stream_svc', bs_svc: 'netflix', bs_svc_kind: 'tv' };
+            const cp = { html, object: obj, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
+            obj.activity = { component: cp }; x.ctx.Lampa.Activity.active = () => obj;
+            x.M._onActivity({ type: 'init', component: 'main', object: obj });
+            const md = cp.mods[0]; md.onCreate.call(cp);
+            x.M._state.ranks.t501 = { n: 3, tv: true };              // в общем топе дня первый сериал сервиса — третий
+            a.reqs.slice().forEach(r => answer(r, 501)); a.ck.go(400);
+            const bd = () => html.querySelector('.bs-sh__badge'), before = bd() ? bd().textContent : '?';
+            md.onBuild.call(cp, [{ bs_mark: 'top', title: 'Топ-10 сериалов Netflix сегодня', results: cardsOf(501, 10) }, { bs_mark: '', results: cardsOf(600, 5) }]); a.ck.go(50);
+            const after = bd().textContent, shown = !has(bd(), 'hide');
+            t('афиша вкладки сервиса: «№ 1 среди сериалов Netflix сегодня» — место в топе сервиса, не «№ 3» общего топа (до ряда: «' + before + '», после: «' + after + '»)',
+                !/№ 3/.test(before) && /№ 1 среди сериалов Netflix сегодня/.test(after) && shown);
         }
         {   // тестер 2.4.22 №5: нажатия, пока главная перестраивается, не теряются
             const a = home();
@@ -13465,6 +13731,480 @@ async function serviceTests() {
     tops.forEach(r => t('значок качества «' + r.sel + '»: top сильнее bottom из bs.css и сбрасывает bottom — не растягивается при любом порядке загрузки',
         /bottom\s*:\s*auto/.test(r.body) && bot.every(b => gt(spec(r.sel), spec(b)))));
 }
+/* ==== BUG-008:begin ==== */
+/* BUG-008 (сайт, 2026-12-15): «Смотреть» → заставка «Подбираю…»; через 11 с — всё ещё 2-й источник из 6 и подсказка
+ * «В «cdnvideohub» нет видео — пробую «collaps-dash»». Сроки шагов, повторы и отмена «Назад»: после отмены — ни плеера,
+ * ни подсказок, ни таймеров; второй «Смотреть» начинает с чистого листа. Время — поддельное (свои setTimeout/Date). */
+{
+    const BACK = 10009, OK = 13;
+    const mk = (o) => {
+        o = o || {};
+        let now = 1000, timers = [], tid = 0;
+        const set = (fn, ms, rep) => { timers.push({ id: ++tid, at: now + (ms || 0), fn, rep: rep ? ms : 0 }); return tid; };
+        const drop = id => { timers = timers.filter(x => x.id !== id); };
+        const clock = { now: () => now, pending: () => timers.length,
+            run(ms) { const end = now + ms; for (;;) { timers.sort((a, b) => a.at - b.at || a.id - b.id); const x = timers[0]; if (!x || x.at > end) break; now = x.at; if (x.rep) x.at += x.rep; else timers.shift(); x.fn(); } now = end; } };
+        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {});
+        const notes = [], pressed = [], clicked = [], balPicked = [], balReq = [], plays = [], backs = [], said = [], wc = [], listeners = {};
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const st = { stack: [{ component: 'full', card: { id: 5 } }], player: false, loading: 0, lists: o.lists || {} };
+        const top = () => st.stack[st.stack.length - 1];
+        const cur = () => st.lists[top().component];
+        const items = () => { const L = cur(); return L ? (L.bals ? L.bals[L.bal] || [] : L.items || []) : []; };
+        const elOf = (text, i) => ({ length: 1, text: () => text, find: () => ({ length: 0, text: () => '' }), trigger: () => { clicked.push(top().component + ':' + (cur().bal || '') + ':' + text); if (o.onClick) o.onClick(text, api); } });
+        const itemSet = () => { const a = items(); return { length: a.length, eq: i => elOf(a[i], i), text: () => a.join(' ') }; };
+        const pickBal = (name, who) => { const L = st.lists.online_mod || cur(); L.bal = name; balReq.push(name); if (o.onBal) o.onBal(name, api, who); };
+        const sortBtn = { length: 1, eq: () => sortBtn, trigger: () => { const L = cur(); Lampa.Select.show({ title: 'Источник', items: Object.keys(L.bals || {}).map(n => ({ title: n.toUpperCase(), source: n, selected: n === L.bal })), onSelect: a => { balPicked.push(a.source); pickBal(a.source, 'search'); } }); } };
+        const none = { length: 0, eq: () => none, text: () => '', find: () => none, trigger() {}, each() {} };
+        const open = (comp, movie) => { const a = { component: comp }; if (movie === undefined) movie = 'lateMovie' in o ? o.lateMovie : { id: 5 }; if (movie) a.movie = movie; st.stack.push(a); try { api.S._onActivity({ type: 'init', component: comp, object: a }); } catch (e) { api.err = e.message; } };
+        const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн', trigger: () => { pressed.push(subtitle); if (o.lateOpen) set(() => open(comp), o.lateOpen); else open(comp); } });
+        const card = (o.z01 ? [b('view--online lampac--button', 'Z01 2.1', 'lampac_z')] : []).concat([b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm')]);
+        const ITEM = { '.online.selector': 'online_mod', '.lordfilm-item.selector': 'lordfilm' };
+        const root = { find: sel => {
+            if (/buttons--container/.test(sel)) return { each: f => card.forEach(x => f.call(x)), length: card.length };
+            if (sel === '.filter--sort') return cur() && cur().bals ? sortBtn : none;
+            if (sel in ITEM) return ITEM[sel] === top().component ? itemSet() : none;
+            return sel === '.filter--filter' ? none : ch;
+        } };
+        const ch = { find: sel => root.find(sel), text: x => { if (x !== undefined) said.push(String(x)); return ch; }, prepend: () => ch, attr: () => ch, append: () => ch, css: () => ch, remove: () => ch, length: 0 };
+        const closePlayer = () => { if (!st.player) return; st.player = false; api.S._onPlayer('destroy'); };
+        const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(String(x)) },
+            Listener: { follow() {} }, Plugins: { get: () => [] }, Controller: { toggle() {} }, Select: { show() {}, close() {} },
+            Player: { opened: () => st.player, close: closePlayer, listener: { follow() {} } }, PlayerVideo: { listener: { follow() {} }, video: () => ({}) },
+            Activity: { active: () => { const a = top(); a.activity = a.activity || { render: () => 'R' }; return a; }, all: () => st.stack.slice(),
+                backward: () => { backs.push(top().component); if (st.stack.length > 1) st.stack.pop(); } } };
+        const $ = x => (x === '.loading-layer' ? { length: st.loading } : x === 'R' ? root : ch);
+        $.trim = x => String(x).trim();
+        const fix = { stopLoading() {} };
+        if (o.fixTried) fix.balTried = n => o.fixTried.indexOf(String(n).toLowerCase()) >= 0;
+        const win = { localStorage: ls, BSFix: fix,
+            addEventListener: (ty, f) => { (listeners[ty] = listeners[ty] || []).push(f); }, removeEventListener: (ty, f) => { listeners[ty] = (listeners[ty] || []).filter(x => x !== f); },
+            BSStream: { wantsEpisode: () => false, watchCancelled: id => { wc.push(id); }, episodeDrop() {} } };
+        const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date: { now: clock.now }, Math, parseInt,
+            setTimeout: (f, ms) => set(f, ms), clearTimeout: drop, setInterval: (f, ms) => set(f, ms, true), clearInterval: drop };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
+        const api = { S: ctx.M, st, top, open, win, notes, pressed, clicked, balPicked, balReq, plays, backs, said, wc, clock, body: ch, pickBal, closePlayer, later: set,
+            key(code, type) { type = type || 'keydown'; (listeners[type] || []).slice().forEach(f => f({ type, keyCode: code, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} })); },
+            back() { api.key(BACK); api.key(BACK, 'keyup'); },
+            listeners: () => Object.keys(listeners).reduce((n, k) => n + listeners[k].length, 0),
+            // как перехват Player.play в bsfix.js (hookPlay): запоздалый запуск после отмены не пропускаем
+            tryPlay(url) { if (api.S.stalePlay()) return false; plays.push(url || 'u'); st.player = true; api.S._onPlayer('start'); return true; } };
+        return api;
+    };
+    const film = { id: 5, title: 'Фильм', runtime: 0 };
+    const om = (bals, bal) => ({ online_mod: { bal: bal || Object.keys(bals)[0], bals }, lordfilm: { items: [] } });
+    /* После «Назад»: 60 с тишины — ни плеера, ни подсказок, ни новых нажатий, ни таймеров; поиска и заставки нет. */
+    const quiet = (name, r, extra, own) => {
+        const was = { plays: r.plays.length, pressed: r.pressed.length, clicked: r.clicked.length, bal: r.balPicked.length };
+        r.back();
+        t('отмена, ' + name + ': заставка и поиск сняты сразу, с экрана источника ушли сразу (не через 0,3 с)', r.S._veil() === null && r.S._search() === null && r.S._run() === null && !r.st.player && (own === 'player' || r.top().component === 'full'));
+        t('отмена, ' + name + ': остался только таймер уборки (≤ 1), остальные сняты', r.clock.pending() <= 1 + (own === 'plugin' ? 1 : 0));   // + таймер самого плагина (в проверке)
+        if (extra) extra();
+        r.clock.run(60000);
+        t('отмена, ' + name + ': 60 с спустя — плеер не включён, подсказок нет', r.plays.length === was.plays && !r.st.player && r.notes.length === 0);
+        t('отмена, ' + name + ': 60 с спустя — ничего не нажимали (источники, варианты, балансеры), мы на карточке', r.pressed.length === was.pressed && r.clicked.length === was.clicked && r.balPicked.length === was.bal && r.top().component === 'full' && r.st.stack.length === 1);
+        t('отмена, ' + name + ': 60 с спустя — таймеров нет', r.clock.pending() === 0);
+    };
+
+    // --- «Назад» на разных стадиях ---
+    let r = mk({ lists: om({ a: [] }) });                              // 1) плагин открыт, списка ещё нет
+    r.S.playOn(r.body, film, ''); r.clock.run(500);
+    t('стадии: плагин открыт, списка нет — заставка на месте', !!r.S._veil() && r.top().component === 'online_mod');
+    quiet('ждём плагин', r, () => { t('отмена, ждём плагин: ссылка, пришедшая в тот же миг, плеер не включает', r.tryPlay() === false); });
+
+    r = mk({ lists: om({ a: ['x'], b: ['y'] }) });                     // 2) между балансерами
+    r.S.playOn(r.body, film, ''); r.clock.run(1300);
+    r.S.linkError('Не удалось извлечь ссылку'); r.clock.run(50);
+    t('стадии: вариант не включился — перешли на следующий балансер', r.clicked.length === 1 && r.balPicked.join() === 'b' && !!r.S._veil());
+    quiet('между балансерами', r);
+
+    r = mk({ lists: om({ a: [] }) });                                  // 3) между источниками (вернулись на карточку, ждём кнопку следующего)
+    r.S.playOn(r.body, film, ''); r.clock.run(8100);
+    t('стадии: Online Mod не ответил — назад на карточку, следующий источник ещё не нажат', r.pressed.join() === 'Online Mod' && r.top().component === 'full' && !!r.S._veil() && !!r.S._search());
+    quiet('между источниками', r);
+
+    r = mk({ lists: om({ a: ['x'] }) });                               // 4) вариант нажат, ждём ссылку
+    r.S.playOn(r.body, film, ''); r.clock.run(1300);
+    t('стадии: вариант нажат, ждём ссылку', r.clicked.length === 1 && !!r.S._veil() && !!r.S._run());
+    quiet('ждём ссылку', r, () => {
+        t('отмена, ждём ссылку: ссылка пришла сразу после «Назад» (ещё не ушли с экрана) — плеер не включаем', r.tryPlay() === false);
+        r.clock.run(100);
+        t('отмена, ждём ссылку: ссылка пришла через 0,1 с — не включаем', r.tryPlay() === false);
+        r.clock.run(5000);
+        t('отмена, ждём ссылку: ссылка пришла через 5 с — не включаем', r.tryPlay() === false);
+    });
+
+    r = mk({ lists: om({ a: ['x'], b: ['y'] }) });                     // 5) плеер открыт под заставкой, идёт проверка потока
+    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.tryPlay(); r.clock.run(700);
+    t('стадии: плеер открыт под заставкой, картинки ещё нет', r.plays.length === 1 && r.st.player && !!r.S._veil() && r.S._veil().playing === true);
+    quiet('проверка потока', r, () => {
+        t('отмена, проверка потока: плеер закрыт сразу; с экрана источника уходим после закрытия плеера (0,3 с), видео до этого не включаем', r.st.player === false && r.top().component === 'online_mod' && r.tryPlay() === false);
+        r.clock.run(600);
+        t('отмена, проверка потока: ушли на карточку', r.top().component === 'full');
+        t('отмена, проверка потока: сторож плеера просит следующий источник — поиска нет, не идём', r.S.fallback('noanswer') === false && r.S.linkError('Ошибка') === false && r.S.played(-1) === '');
+    }, 'player');
+
+    r = mk({ z01: true, store: { bs_src_z01: 'true' }, lists: om({ a: ['x'] }) });   // 6) Z01 ответил ошибкой, ждём его 4 с
+    r.S.playOn(r.body, film, ''); r.clock.run(3000);
+    t('стадии: Z01 ответил ошибкой — ждём его', r.S.linkError('Не удалось извлечь ссылку') === true && r.pressed.join() === 'Z01 2.1');
+    quiet('Z01 думает', r);
+
+    r = mk({ lateOpen: 1000, lists: om({ a: ['x'] }) });               // 7) плагин открыл свой экран уже после «Назад»
+    r.S.playOn(r.body, film, ''); r.clock.run(300);
+    quiet('экран открылся позже', r, () => {
+        r.clock.run(800);
+        t('отмена, экран открылся позже: экран источника открылся через 0,7 с после «Назад» — видео с него не включаем', r.err === undefined && r.tryPlay() === false);
+        r.clock.run(400);
+        t('отмена, экран открылся позже: и с него уходим сами', r.top().component === 'full' && r.backs.join() === 'online_mod');
+    }, 'plugin');
+    r = mk({ lateOpen: 1000, lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(300); r.back(); r.key(OK); r.clock.run(2000);
+    t('отмена: после неё человек сам нажал ОК — экран источника, открытый им, не закрываем и видео не держим', r.top().component === 'online_mod' && r.backs.length === 0 && r.tryPlay() === true);
+
+    // 8) ушли с карточки без «Назад» (другое окно поверх всего: карточки в стопке экранов больше нет)
+    r = mk({ lists: om({ a: [] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(500);
+    r.st.stack = [{ component: 'main' }]; r.clock.run(2500);
+    t('ушли с карточки: заставка и поиск сняты сами, без подсказок', r.S._veil() === null && r.S._search() === null && r.notes.length === 0 && r.backs.length === 0);
+    t('ушли с карточки: запоздалая ссылка плеер не включает', r.tryPlay() === false);
+    r.clock.run(60000);
+    t('ушли с карточки: 60 с спустя — тихо, таймеров нет', r.plays.length === 0 && r.notes.length === 0 && r.pressed.length === 1 && r.clock.pending() === 0 && r.top().component === 'main');
+    r = mk({ lists: om({ a: [] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(5000);
+    t('ушли с карточки: пока карточка в стопке (мы на экране источника) — поиск идёт', !!r.S._veil() && !!r.S._search());
+    r.back(); r.clock.run(1000);
+
+    // 8a) карточка осталась в стопке, но поверх неё открыли другой экран (ссылка из бота, уведомление, чужой плагин — Activity.push)
+    for (const [name, other] of [['другая карточка (ссылка из бота)', { component: 'full', card: { id: 9 }, id: 9 }], ['чужой экран без фильма', { component: 'notice_screen' }]]) {
+        r = mk({ lists: om({ a: [] }) });
+        r.S.playOn(r.body, film, ''); r.clock.run(500);
+        r.st.stack.push(other); r.clock.run(900);
+        t('экран поверх карточки, ' + name + ': один такт — ещё не останавливаем (смена экранов на миг)', !!r.S._veil() && !!r.S._search());
+        r.clock.run(1600);
+        t('экран поверх карточки, ' + name + ': два такта подряд — заставка и поиск сняты молча, чужой экран не трогаем', r.S._veil() === null && r.S._search() === null && r.notes.length === 0 && r.backs.length === 0 && r.top() === other);
+        t('экран поверх карточки, ' + name + ': запоздалая ссылка плеер не включает', r.tryPlay() === false);
+        const p0 = r.pressed.length, c0 = r.clicked.length; r.clock.run(60000);
+        t('экран поверх карточки, ' + name + ': 60 с спустя — тихо, ничего не нажимали, таймеров нет', r.notes.length === 0 && r.pressed.length === p0 && r.clicked.length === c0 && r.clock.pending() === 0 && r.top() === other && r.st.stack.length === 3);
+    }
+    r = mk({ lists: om({ a: [] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(500);
+    const blip = { component: 'notice_screen' }; r.st.stack.push(blip); r.clock.run(1100); r.st.stack.pop(); r.clock.run(3000);
+    t('экран поверх карточки: мелькнул на такт и закрылся — поиск идёт дальше', !!r.S._veil() && !!r.S._search());
+    r.back(); r.clock.run(1000);
+    // не путаем со своим: экран источника этого фильма (и незнакомого плагина тоже), плеер ядра, окно/клавиатура (экран тот же)
+    r = mk({ lists: om({ a: ['x'] }), onClick: (x, a) => { a.later(() => a.tryPlay('u'), 500); } });
+    r.S.playOn(r.body, film, ''); r.clock.run(1300);
+    r.st.stack.push({ component: 'some_new_plugin', movie: { id: 5 } }); r.clock.run(400);
+    t('своё не трогаем: экран незнакомого плагина с этим же фильмом — поиск идёт', !!r.S._veil() && !!r.S._search());
+    r.clock.run(3000);
+    t('своё не трогаем: плеер ядра открыт (под ним что угодно) — заставка ждёт видео, поиск не снят', r.st.player && !!r.S._veil() && r.S._veil().playing === true);
+    r.st.stack.push({ component: 'notice_screen' }); r.clock.run(5000);
+    t('своё не трогаем: пока плеер открыт, чужой экран под ним — не повод останавливать', !!r.S._veil());
+    r.S.played(-1); r.clock.run(1000);
+    r = mk({ lists: om({ a: [] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(500);
+    r.win.modalOpen = true; r.clock.run(5000);                         // окно Lampa.Modal / клавиатура / «Выбор» экран (Activity) не меняют
+    t('своё не трогаем: окно или клавиатура поверх экрана источника (экран тот же) — поиск идёт', !!r.S._veil() && !!r.S._search() && r.top().component === 'online_mod');
+    r.back(); r.clock.run(1000);
+    r = mk({ lists: om({ a: [] }) });
+    r.st.stack = [{ component: 'main' }];                              // «Смотреть» с афиши «Стрима»: карточка ещё не открыта
+    r.S.playOn(r.body, film, ''); const veilAtStart = !!r.S._veil();
+    r.st.stack.pop(); r.st.stack.push({ component: 'main' }, { component: 'full', card: { id: 5 } }); r.clock.run(2600);
+    t('своё не трогаем: заставка поднята раньше, чем открылась карточка (афиша «Стрима») — до карточки не следим, поиск идёт', veilAtStart && !!r.S._veil() && !!r.S._search());
+    r.back(); r.clock.run(1000);
+    r = mk({ lists: om({ a: [] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(500);
+    r.st.stack.push({ component: 'lordfilm', movie: { id: 777 } }); r.clock.run(3000);
+    t('своё не трогаем: экран источника, где фильм записан под другим номером, — всё равно экран источника: поиск не снят молча', !!r.S._veil() || r.notes.length > 0 || r.pressed.length > 1);
+    r.back(); r.clock.run(1000);
+
+    // 7a) экран источника после отмены открыли нарочно (бот «Смотреть») или фильм экрана неизвестен — не закрываем
+    r = mk({ lateOpen: 1000, lateMovie: null, lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(300); r.back(); r.clock.run(3000);
+    t('после отмены: открылся экран источника без сведений о фильме — не закрываем (чей он, неизвестно)', r.top().component === 'online_mod' && r.backs.length === 0);
+    r = mk({ lateOpen: 1000, lateMovie: { id: 0 }, lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(300); r.back(); r.clock.run(3000);
+    t('после отмены: у экрана источника фильм без номера (id 0) — не закрываем', r.top().component === 'online_mod' && r.backs.length === 0);
+    r = mk({ lateOpen: 1000, lateMovie: { id: 9 }, lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(300); r.back(); r.clock.run(3000);
+    t('после отмены: экран источника другого фильма — не закрываем', r.top().component === 'online_mod' && r.backs.length === 0);
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(300); r.back(); r.clock.run(1000);
+    r.win.BS_BOT_PLAY = { id: 5, until: r.clock.now() + 60000 }; r.open('online_mod'); r.clock.run(3000);
+    t('после отмены: бот «Смотреть» открыл экран источника этого же фильма (BS_BOT_PLAY) — не закрываем, видео с него включается', r.err === undefined && r.top().component === 'online_mod' && r.backs.length === 1 && r.tryPlay() === true);
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(300); r.back(); r.clock.run(1000);
+    r.win.BS_BOT_PLAY = { id: 5, until: r.clock.now() - 1 }; r.open('online_mod'); r.clock.run(3000);
+    t('после отмены: метка бота просрочена — экран источника этого фильма закрываем, как раньше', r.top().component === 'full' && r.backs.length === 2);
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(300); r.back(); r.clock.run(1000);
+    const wantedOk = typeof r.S.wanted === 'function' && (r.S.wanted(5), true); r.open('online_mod'); r.clock.run(3000);
+    t('после отмены: BSSources.wanted(id) — экран источника открывают нарочно: не закрываем, видео включается', wantedOk && r.top().component === 'online_mod' && r.backs.length === 1 && r.tryPlay() === true);
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(300); r.back(); r.clock.run(1000);
+    if (typeof r.S.wanted === 'function') r.S.wanted(9); r.open('online_mod'); r.clock.run(3000);
+    t('после отмены: wanted другого фильма этот экран не спасает', r.top().component === 'full' && r.backs.length === 2);
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(300); r.back(); r.clock.run(1000);
+    r.open('online_mod'); r.clock.run(100); r.st.stack.push({ component: 'lordfilm', movie: { id: 5 } }); r.clock.run(3000);
+    t('после отмены: закрываем только тот экран, что открылся сам, — поверх него уже другой: его не трогаем', r.top().component === 'lordfilm' && r.backs.length === 1);
+
+    // 3a) уборка через 0,3 с после «Назад» закрывает только экран, с которого отменяли, — не тот, что открыли за это время
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.back();
+    const left1 = r.top().component === 'full' && r.backs.join() === 'online_mod';
+    r.clock.run(100); r.open('lordfilm', null); r.clock.run(3000);
+    t('отмена: за 0,3 с открыли другой экран источника (не мы) — уборка его не закрывает', left1 && r.top().component === 'lordfilm' && r.backs.join() === 'online_mod');
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.back(); r.key(OK);
+    r.clock.run(100); r.open('online_mod'); r.clock.run(100); r.open('lordfilm'); r.clock.run(3000);
+    t('отмена: человек сам (ОК) открыл экран источника и второй поверх — ни один не закрываем', r.st.stack.length === 3 && r.backs.join() === 'online_mod' && r.tryPlay() === true);
+    r = mk({ lists: om({ a: ['x'] }), onClick: (x, a) => { a.later(() => a.tryPlay('u'), 500); } });
+    r.S.playOn(r.body, film, ''); r.clock.run(2000);
+    const playing = r.st.player; r.back(); const underPlayer = r.top().component; r.clock.run(1000);
+    t('отмена при открытом плеере: плеер закрыт сразу, экран источника под ним — через 0,3 с (как раньше)', playing && underPlayer === 'online_mod' && !r.st.player && r.top().component === 'full' && r.backs.join() === 'online_mod');
+    r = mk({ lists: om({ a: ['x'] }), onClick: (x, a) => { a.later(() => a.tryPlay('u'), 500); } });
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.back(); r.clock.run(100); r.open('lordfilm', null); r.clock.run(3000);
+    t('отмена при открытом плеере: за 0,3 с поверх открыли другой экран — закрываем не его (ничего не закрываем)', r.top().component === 'lordfilm' && r.backs.length === 0);
+
+    // --- второй «Смотреть» после отмены ---
+    r = mk({ lists: om({ a: ['x'] }), onClick: (x, a) => { a.later(() => a.tryPlay('u2'), 500); } });
+    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.back(); r.clock.run(5000);
+    t('второй «Смотреть»: первый отменён до ссылки — плеер не включился', r.plays.length === 0 && r.clicked.length === 1);
+    r.S.playOn(r.body, film, ''); r.clock.run(1300);
+    t('второй «Смотреть»: поиск начат заново — заставка, тот же источник, вариант нажат один раз', !!r.S._veil() && r.pressed.join() === 'Online Mod,Online Mod' && r.clicked.length === 2 && r.S._lateBlocked() === false);
+    r.clock.run(600);
+    t('второй «Смотреть»: его ссылка включает плеер', r.plays.join() === 'u2' && r.S._veil() && r.S._veil().playing === true);
+    r.S.played(-1); r.clock.run(60000);
+    t('второй «Смотреть»: видео пошло — «Нашёл в «Online Mod»», заставки и таймеров нет', r.S._veil() === null && r.notes.length === 1 && /Нашёл в «Online Mod»/.test(r.notes[0]) && r.clock.pending() === 0 && r.st.player);
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.back(); r.clock.run(100);
+    r.S.playOn(r.body, film, ''); r.clock.run(400);
+    t('второй «Смотреть» сразу (через 0,1 с): уборка после отмены не закрывает новый экран источника и не зовёт «Стрим»', r.top().component === 'online_mod' && !!r.S._veil() && r.wc.length === 0);
+    r.clock.run(1000);
+    t('второй «Смотреть» сразу: новый поиск жмёт вариант', r.clicked.length === 2);
+    r.back(); r.clock.run(1000);
+    t('отмена: слушатели пульта не копятся (после двух отмен — не больше двух «ждём ОК»)', r.listeners() <= 4);
+
+    // --- сроки: повторы ---
+    // а) плеер закрыл сторож: о том же отказе узнаём дважды (сами — через 0,7 с после закрытия, и от сторожа — через 0,6 с)
+    r = mk({ lists: om({ a: ['x'], b: ['y'], c: ['z'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.tryPlay(); r.clock.run(2000);
+    r.closePlayer(); r.clock.run(600);
+    const fb = r.S.fallback('noanswer'); r.clock.run(200);
+    t('повторы: поток не пошёл — один отказ, один следующий балансер (было два: второй пропускался без проверки)', fb === true && r.balPicked.join() === 'b');
+    r.clock.run(3000);
+    t('повторы: в следующем балансере жмём его вариант', r.clicked.join() === 'online_mod:a:x,online_mod:b:y');
+    r = mk({ lists: om({ a: ['x'], b: ['y'], c: ['z'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.tryPlay(); r.clock.run(2000);
+    r.closePlayer(); r.clock.run(800);
+    t('повторы: сторож молчит — сами идём к следующему балансеру через 0,7 с, как раньше', r.balPicked.join() === 'b' && r.S.fallback('noanswer') === true && r.balPicked.length === 1);
+
+    // б) пустые балансеры Online Mod перебирает bsfix.js (collaps, filmix — пусто), список дал cdnvideohub, вариант не
+    // включился: поиск снова брал collaps (лучший по проверке) — второй запрос к балансеру, который 3 с назад ответил «пусто»
+    const LAT = 1500, ORDER = ['collaps', 'filmix', 'cdnvideohub', 'collaps-dash'];
+    const dup = (know) => {
+        const tried = ['kodik', 'collaps', 'filmix', 'cdnvideohub'];
+        const q = mk({ fixTried: know ? tried : null, lists: om({ kodik: [], collaps: [], filmix: [], cdnvideohub: ['A 1080p'], 'collaps-dash': ['B 720p'] }, 'cdnvideohub'),
+            onClick: (x, a) => { if (/^A/.test(x)) a.later(() => a.S.linkError('Не удалось извлечь ссылку'), 500); else a.later(() => a.tryPlay('ok'), 500); },
+            // как patchBalancers в bsfix.js: балансер ответил «пусто» (через LAT) — через 0,3 с следующий из первых четырёх
+            onBal: (name, a) => { a.later(() => { const L = a.st.lists.online_mod; if (L.bal !== name || L.bals[name].length || a.top().component !== 'online_mod') return;
+                a.later(() => { const n = ORDER.filter(x => tried.indexOf(x) < 0)[0]; if (!n) return a.S.giveUp('online_mod', 'empty'); tried.push(n); a.pickBal(n, 'fix'); a.S.step(); }, 300); }, LAT); } });
+        q.S.playOn(q.body, film, ''); const t0 = q.clock.now();
+        let at = -1;
+        for (let i = 0; i < 600 && at < 0; i++) { q.clock.run(100); if (q.plays.length) at = q.clock.now() - t0; }
+        return { at, req: q.balReq.slice(), veil: !!q.S._veil() };
+    };
+    const before = dup(false), after = dup(true);
+    if (process.env.BUG008_NUMBERS) console.log('BUG-008 повтор балансера: без знания о пустых — видео через ' + before.at + ' мс, запросы: ' + before.req.join() + '; со знанием — ' + after.at + ' мс, запросы: ' + after.req.join());
+    t('повторы: балансер, уже ответивший «пусто» (знает bsfix.js), поиск второй раз не берёт', after.req.indexOf('collaps') < 0 && after.req.indexOf('filmix') < 0 && after.req.join() === 'collaps-dash');
+    t('повторы: до видео — быстрее на срок лишнего запроса (' + LAT + ' мс ответа + 300 мс), видео включается в обоих случаях', after.at > 0 && before.at > 0 && before.at - after.at >= LAT);
+    {   // bsfix.js отдаёт, какие балансеры экрана уже пробовали (пустые и выбранные): BSFix.balTried
+        const calls = [], w = { localStorage: { getItem: () => null, setItem() {} }, BSSources: { here: () => true, step() {}, giveUp() {} } };
+        let c = null, now = 0, tm = [];
+        const ctx = { window: w, XMLHttpRequest: function () {}, console: { log() {} }, setTimeout: (f, ms) => { tm.push({ at: now + ms, f }); return tm.length; }, clearTimeout() {}, Date, JSON, Math, Object, String, Array,
+            $: () => ({ length: 0, last: () => ({ text: () => '' }) }),
+            Lampa: { Storage: { get: () => 'kodik' }, Noty: { show() {} }, Player: { close() {}, opened: () => false }, Activity: { active: () => ({ component: 'online_mod', activity: { component: c } }) } } };
+        ctx.XMLHttpRequest.prototype = { open() {}, send() {}, setRequestHeader() {} }; w.window = w; ctx.BSSources = w.BSSources; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfix.js'), 'utf8') + ';this.M=BSFix;', ctx);
+        c = { changeBalanser(n) { calls.push(n); }, empty() {} };
+        ctx.M._patch(c);
+        const has = typeof ctx.M.balTried === 'function';
+        t('повторы: bsfix.js отдаёт список опробованных балансеров (BSFix.balTried)', has);
+        if (has) {
+            const none0 = ctx.M.balTried('collaps');
+            c.empty(); now = 400; tm.splice(0).forEach(x => x.f());
+            t('повторы: балансер по умолчанию ответил «пусто» — он и следующий (collaps) опробованы, остальные — нет', none0 === false && calls.join() === 'collaps' && ctx.M.balTried('kodik') && ctx.M.balTried('Collaps') && !ctx.M.balTried('filmix'));
+            c = { changeBalanser() {}, empty() {} };
+            t('повторы: другой экран (не Online Mod с нашей обёрткой) — ничего не опробовано', ctx.M.balTried('collaps') === false);
+        }
+    }
+    // сроки шагов — прежние (успех не режем): шаг источника 8 с / 30 с, ссылка 12 с, общий срок 75 с
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.clock.run(11800);
+    const waitLink = r.pressed.length === 1 && r.S._run() && r.clicked.length === 1;
+    r.clock.run(200);
+    t('сроки: ссылку после нашего ОК ждём 12 с, как раньше, — потом следующий источник', waitLink && r.top().component === 'full' && /Online Mod/.test(r.said.join('|')));
+    r = mk({ lists: om({ a: ['x'] }), onClick: () => {} });
+    r.S.playOn(r.body, film, ''); r.st.loading = 1; r.clock.run(74900);
+    const still = !!r.S._veil() || r.notes.length > 0; r.clock.run(200);
+    t('сроки: общий срок заставки — 75 с: дольше «Подбираю…» не висит ни при каком раскладе', still && r.S._veil() === null && r.clock.run(60000) === undefined && r.clock.pending() === 0);
+}
+/* ==== BUG-008:end ==== */
+/* ==== BUG-005:begin ==== */
+/* ---- BUG-005: белый экран при (пере)загрузке. Стили в <head> держат первый кадр, пока не придут (с jsDelivr — до секунд,
+ *      замер: 5 с задержки стилей = 5 с белого экрана). Файлы стилей остаются в <head> на прежнем месте (порядок каскада
+ *      тот же: app.css, bs.css, потом стили, которые скрипты дописывают в <head>), но с media="print" — кадр не держат;
+ *      пришли — media="all". Тёмный фон и «Загрузка…» — в самой странице; ядро Lampa не запускаем, пока стили не пришли.
+ *      Сбой запуска — карточка с «Повторить». Проверка в браузере: node tests/boot-paint.mjs ---- */
+{
+    const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8'), src = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    const head = (html.match(/<head>([\s\S]*?)<\/head>/) || [])[1] || '', body = (html.match(/<body>([\s\S]*)<\/body>/) || [])[1] || '';
+    t('BUG-005: тёмный фон задан в самой странице (<style> в <head>), без запроса — только body: фон холста, как раньше, берётся с body',
+        /<style>\s*body\s*\{[^}]*background\s*:\s*#1d1f20/.test(head) && !/<style>[^<]*html\s*[,{]/.test(head));
+    const links = head.match(/<link rel="stylesheet"[^>]*>/g) || [];
+    t('BUG-005: все четыре файла стилей — в <head>, в прежнем порядке (каскад не меняется), в <body> их нет',
+        links.length === 4 && !/<link[^>]+rel="stylesheet"/.test(body) &&
+        links.map(l => (/href="([^"]+)"/.exec(l) || [])[1]).join('|') === './vender/scrollbar/jquery.scrollbar.css|./vender/keypad/style.css|css/app.css|bs.css');
+    t('BUG-005: файлы стилей не держат первый кадр (media="print"), пришли или не пришли — bsCss(this)',
+        links.length === 4 && links.every(l => / media="print" onload="bsCss\(this\)" onerror="bsCss\(this\)">$/.test(l)));
+    t('BUG-005: app.css — с тем же адресом (его ищет loader.js bsCssKeep и ядро)', head.indexOf('<link rel="stylesheet" href="css/app.css" ') > 0 && src.indexOf('link[href="css/app.css"]') > 0);
+    const hs = (head.match(/<script type="text\/javascript">([\s\S]*?)<\/script>/) || [])[1] || '';
+    t('BUG-005: <style> страницы и скрипт ожидания стилей стоят в <head> раньше файлов стилей (правила страницы — слабее всех)',
+        head.indexOf('<style>') > 0 && head.indexOf('<style>') < head.indexOf('<link rel="stylesheet"') && head.indexOf('<script type=') > 0 && head.indexOf('<script type=') < head.indexOf('<link rel="stylesheet"') && /window\.bsCss\s*=/.test(hs) && /window\.bsCssWait\s*=/.test(hs));
+    t('BUG-005: скрипт ожидания стилей — ES5 (старые ТВ)', !!hs && !/=>|\blet\s|\bconst\s|`/.test(hs.replace(/\/\*[\s\S]*?\*\//g, '')));
+    const pre = body.indexOf('id="bs-pre"'), firstScript = body.indexOf('<script');
+    t('BUG-005: «Загрузка…» (#bs-pre) стоит в <body> первой, раньше скриптов', pre >= 0 && firstScript > pre && /^\s*<div id="bs-pre">Загрузка…</.test(body));
+    t('BUG-005: пока стили не пришли — видна только «Загрузка…»: карточка, заставка и #app скрыты',
+        /#bs-pre\s*\{[^}]*display\s*:\s*none/.test(head) && /\.bs-css-wait #bs-pre\s*\{[^}]*display\s*:\s*block/.test(head) &&
+        /\.bs-css-wait \.bs-boot\s*,[^{]*\.bs-css-wait \.welcome\s*,[^{]*\{[^}]*visibility\s*:\s*hidden/.test(head));
+    // скрипт ожидания стилей из index.html — на подставном документе
+    const mkCss = (opt) => { opt = opt || {}; const timers = []; let now = 0, seq = 0; const errs = [];
+        const link = n => ({ n, media: 'print', sheet: null, dispatchEvent(e) { errs.push(n + ':' + e.type); if (this.onerror) this.onerror(); } });
+        const ls = [link('a'), link('b'), link('c'), link('d')];
+        const doc = { documentElement: { className: opt.cls || '' }, body: opt.noBody ? null : {},
+            querySelectorAll: () => (opt.parsed === 0 ? [] : ls).filter(l => l.media === 'print'),
+            createEvent: () => ({ type: '', initEvent(tp) { this.type = tp; } }) };
+        const w = {};
+        const ctx = { window: w, document: doc,
+            setTimeout: (fn, ms) => { timers.push({ id: ++seq, at: now + ms, fn }); return seq; },
+            setInterval: (fn, ms) => { timers.push({ id: ++seq, at: now + ms, fn, every: ms }); return seq; },
+            clearInterval: id => { const i = timers.findIndex(x => x.id === id); if (i >= 0) timers.splice(i, 1); }, clearTimeout: () => {} };
+        vm.createContext(ctx);
+        let err = null; try { vm.runInContext(hs, ctx); } catch (e) { err = e; }
+        const run = ms => { const end = now + ms; for (;;) { timers.sort((a, b) => a.at - b.at); const x = timers[0]; if (!x || x.at > end) break; now = x.at; if (x.every) x.at += x.every; else timers.shift(); x.fn(); } now = end; };
+        ls.forEach(l => { l.onerror = () => w.bsCss(l); });
+        return { w, doc, ls, run, errs, err, opt, timers };
+    };
+    let c = mkCss(), went = 0; const go = () => { went++; };
+    t('BUG-005 стили: пока файлы не пришли — на <html> метка bs-css-wait, запуск ядра ждёт', !c.err && /bs-css-wait/.test(c.doc.documentElement.className) && c.w.bsCssWait(go) === true && c.w.bsCssWait(go) === true && went === 0);
+    c.ls.slice(0, 3).forEach(l => c.w.bsCss(l)); c.run(1000);
+    t('BUG-005 стили: пришли три из четырёх — всё ещё ждём; пришедшие уже media="all"', went === 0 && c.ls.slice(0, 3).every(l => l.media === 'all') && c.ls[3].media === 'print' && /bs-css-wait/.test(c.doc.documentElement.className));
+    c.w.bsCss(c.ls[3]);
+    t('BUG-005 стили: пришли все — метка снята, ядро запускается один раз, дальше ожидания нет', went === 1 && !/bs-css-wait/.test(c.doc.documentElement.className) && c.w.bsCssWait(go) === false && c.errs.length === 0);
+    c.run(60000);
+    t('BUG-005 стили: после готовности таймеров не остаётся, повторных запусков нет', went === 1 && c.errs.length === 0 && c.timers.filter(x => x.every).length === 0);
+    c = mkCss({ cls: 'x' }); went = 0; c.w.bsCssWait(go);
+    c.ls.forEach(l => { l.sheet = { cssRules: [1] }; }); c.run(100);
+    t('BUG-005 стили: движок без события load у <link> (старый WebKit) — готовность видна по sheet.cssRules', went === 1 && c.ls.every(l => l.media === 'all') && c.doc.documentElement.className === 'x');
+    c = mkCss(); went = 0; c.w.bsCssWait(go);
+    c.ls.forEach(l => { Object.defineProperty(l, 'sheet', { get() { return { get cssRules() { throw new Error('SecurityError'); } }; } }); }); c.run(1000);
+    t('BUG-005 стили: чужой домен (cssRules недоступен) или файл ещё грузится — по опросу готовым не считаем', went === 0 && c.ls.every(l => l.media === 'print'));
+    c.w.bsCss(c.ls[0]); c.run(13900);
+    const before = went; c.run(200);
+    t('BUG-005 стили: файл не пришёл за 15 с — не ждём вечно: media="all" (применится, когда придёт), ядро запускается',
+        before === 0 && went === 1 && c.ls.every(l => l.media === 'all') && !/bs-css-wait/.test(c.doc.documentElement.className));
+    t('BUG-005 стили: зависшим файлам — событие error (сайт по нему уходит с jsDelivr на свою копию), пришедшему — нет', c.errs.join() === 'b:error,c:error,d:error');
+    c = mkCss({ noBody: true, parsed: 0 }); went = 0;
+    t('BUG-005 стили: <head> ещё разбирается (ссылок и <body> нет) — готовыми стили не считаем', c.w.bsCssWait(go) === true && (c.run(500), went === 0));
+    c = mkCss(); went = 0; c.w.bsCssWait(go); c.ls.forEach(l => l.onerror());
+    t('BUG-005 стили: файл ответил ошибкой — не ждём его (ядро докачает стили само, как раньше)', went === 1);
+    // функции загрузчика — на подставном документе
+    const cut = name => { const a = src.indexOf('function ' + name + '('); return a < 0 ? '' : src.slice(a, src.indexOf('\n}\n', a) + 3); };
+    const mk = (o) => { o = o || {}; const els = {}, keys = []; let now = 0;
+        const el = id => ({ id, children: [], style: {}, parentNode: null, appendChild(c) { c.parentNode = this; this.children.push(c); if (c.id) els[c.id] = c; return c; },
+            removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parentNode = null; if (c.id) delete els[c.id]; },
+            set textContent(v) { this.children.slice().forEach(c => this.removeChild(c)); this._t = v; }, get textContent() { return this._t; } });
+        const bodyEl = el('body'), w = Object.assign({ appready: false, location: { n: 0, reload() { this.n++; } } }, o.w || {});
+        const doc = { body: bodyEl, documentElement: { className: o.cls || '' }, getElementById: id => els[id] || null, querySelector: () => null, createElement: () => el(''),
+            addEventListener: (ev, fn) => { if (ev === 'keydown') keys.push(fn); }, removeEventListener: (ev, fn) => { const i = keys.indexOf(fn); if (ev === 'keydown' && i >= 0) keys.splice(i, 1); } };
+        const ctx = { window: w, document: doc, console, Date: { now: () => now }, navigator: { userAgent: o.ua || 'Mozilla/5.0 Chrome' } }; vm.createContext(ctx);
+        if (o.tizen) ctx.tizen = w.tizen = { application: {} };
+        return { ctx, els, keys, bodyEl, w, doc, add(id) { const e = el(id); bodyEl.appendChild(e); return e; }, tick(ms) { now += ms; },
+            key(code, extra) { keys.slice().forEach(fn => fn(Object.assign({ keyCode: code }, extra || {}))); } };
+    };
+    const RETRY = 'var bsRetryOn = false, bsRetryKey = null, bsRetryAt = 0;' + cut('bsCssWaiting') + cut('bsPreHide') + cut('bsStatus') + cut('bsHideStatus') + cut('bsRetryLive') + cut('bsRetryDrop') + cut('bsRetryOffer') + cut('bsRetryHint');
+    const run = (d, code) => { try { vm.runInContext(code, d.ctx); return true; } catch (e) { return false; } };
+    let d = mk(); d.add('bs-pre');
+    run(d, RETRY + ';bsStatus("Не удалось запустить Lampa", "нет сети", false);');
+    t('BUG-005: карточка состояния убирает «Загрузка…» со страницы (не две надписи сразу)', !d.els['bs-pre'] && !!d.els['bs-status']);
+    d = mk({ cls: 'a bs-css-wait' }); d.add('bs-pre');
+    run(d, RETRY + ';bsStatus("Обновляю", "", 0);');
+    t('BUG-005: стили ещё не пришли (карточка скрыта) — «Загрузка…» остаётся: экран не пустой', !!d.els['bs-pre']);
+    d = mk(); d.add('bs-pre');
+    run(d, RETRY + ';bsHideStatus();');
+    t('BUG-005: Lampa показала свой экран загрузки или поднялась — «Загрузка…» убрана', !d.els['bs-pre']);
+    d = mk(); d.add('bs-status');
+    run(d, RETRY + ';bsRetryOffer(); bsRetryOffer();');
+    let rb = d.els['bs-retry'];
+    t('BUG-005: сбой запуска — на карточке одна кнопка «Повторить»', !!rb && rb.textContent === 'Повторить' && d.els['bs-status'].children.length === 1 && d.keys.length === 1);
+    d.key(13);
+    t('BUG-005 «Повторить»: OK в первую секунду после появления кнопки не считается (зажатая кнопка, повтор после перезагрузки)', d.w.location.n === 0);
+    d.tick(1500); d.key(40); d.key(13, { repeat: true });
+    t('BUG-005 «Повторить»: другие кнопки и автоповтор зажатой OK — не перезагрузка', d.w.location.n === 0);
+    d.key(13);
+    t('BUG-005: «Повторить» кнопкой OK пульта (только она)', d.w.location.n === 1);
+    d.key(13); if (rb.onclick) rb.onclick();
+    t('BUG-005 «Повторить»: перезагрузка одна — второй OK и щелчок её не повторяют, слушатель снят', d.w.location.n === 1 && d.keys.length === 0);
+    d = mk(); d.add('bs-status'); run(d, RETRY + ';bsRetryOffer();'); rb = d.els['bs-retry'];
+    if (rb) rb.onclick();
+    t('BUG-005: «Повторить» мышью — перезагрузка страницы', d.w.location.n === 1);
+    d = mk(); d.add('bs-status'); run(d, RETRY + ';bsRetryOffer();'); rb = d.els['bs-retry']; d.tick(5000);
+    d.w.appready = true; d.key(13); if (rb) rb.onclick();
+    t('BUG-005: Lampa всё же поднялась — OK больше не перезагружает', d.w.location.n === 0 && d.keys.length === 0 && !d.els['bs-retry']);
+    d = mk(); d.add('bs-status'); run(d, RETRY + ';bsRetryOffer();'); d.tick(5000);
+    d.w.show_app = true; d.key(13);
+    t('BUG-005 «Повторить»: приложение уже показано (show_app), хоть и не «готово» — OK принадлежит Lampa: не перезагружаем, слушатель снят', d.w.location.n === 0 && d.keys.length === 0 && !d.els['bs-retry']);
+    d = mk({ w: { show_app: true } }); d.add('bs-status'); run(d, RETRY + ';bsRetryOffer();');
+    t('BUG-005 «Повторить»: приложение показано — кнопку и не предлагаем', !d.els['bs-retry'] && d.keys.length === 0);
+    d = mk(); run(d, RETRY + ';bsStatus("Не удалось запустить Lampa", "x", false); bsRetryOffer();'); d.tick(5000);
+    const had = !!d.els['bs-retry'] && d.keys.length === 1;
+    run(d, 'bsStatus("Загружаю Lampa", "шаг 3");'); d.key(13);
+    t('BUG-005 «Повторить»: простая строка (без update.js) — новая надпись стёрла кнопку: и OK больше не перезагружает', had && !d.els['bs-retry'] && d.keys.length === 0 && d.w.location.n === 0);
+    run(d, 'bsStatus("Не удалось запустить Lampa", "x", false); bsRetryOffer();'); d.tick(5000);
+    t('BUG-005 «Повторить»: после новой ошибки кнопка предлагается снова (одна)', !!d.els['bs-retry'] && d.keys.length === 1 && d.els['bs-status'].children.length === 1);
+    run(d, 'bsHideStatus();'); d.key(13);
+    t('BUG-005 «Повторить»: карточка спрятана — кнопки и слушателя нет', !d.els['bs-retry'] && d.keys.length === 0 && d.w.location.n === 0);
+    d = mk(); d.add('bs-status'); run(d, RETRY + ';bsRetryOffer();'); d.els['bs-status'].removeChild(d.els['bs-retry']); d.tick(5000); d.key(13);
+    t('BUG-005 «Повторить»: кнопки на экране нет (её убрал кто-то ещё) — OK не перезагружает', d.w.location.n === 0 && d.keys.length === 0);
+    t('BUG-005: «Повторить» предлагается и при «Не удалось запустить Lampa», и при «не запустилась за 2,5 минуты»',
+        /bsStatus\('Не удалось запустить Lampa'[^\n]*\n?[^\n]*bsRetryOffer\(\)/.test(src) && /bsStatus\('Lampa не запустилась за 2,5 минуты'[\s\S]{0,260}bsRetryOffer\(\)/.test(src));
+    const hint = o => { const x = mk(o); if (o && o.dev !== undefined) x.ctx.window.BSDevice = { tv: () => o.dev }; let r = ''; x.ctx.out = v => { r = v; }; run(x, RETRY + ';out(bsRetryHint());'); return r; };
+    t('BUG-005 «Повторить»: «(OK на пульте)» — только на ТВ (BSDevice.tv или Tizen), в браузере и на телефоне — без скобок',
+        hint({ dev: true }) === 'нажмите «Повторить» (OK на пульте).' && hint({ dev: false }) === 'нажмите «Повторить».' && hint({ tizen: true }) === 'нажмите «Повторить» (OK на пульте).' && hint() === 'нажмите «Повторить».' &&
+        !/OK на пульте\)\.'\s*,\s*false/.test(src) && (src.match(/bsRetryHint\(\)/g) || []).length >= 3);
+    t('BUG-005: сервер Lampa молчит — через несколько секунд на экране написано, чего ждём: с заглавной буквы и без «я»',
+        /timeLeft === \d+[^\n]*bsStatus\('Сервер Lampa не отвечает', 'Через несколько секунд запустится встроенная версия\.'\)/.test(src));
+    d = mk(); run(d, RETRY + ';bsStatus("Сервер Lampa не отвечает", "Через несколько секунд запустится встроенная версия."); bsStatus2 = 1;');
+    const line1 = d.els['bs-status'] && d.els['bs-status'].textContent;
+    run(d, 'bsStatus("Обновляю Sunic Apps", "загружено 3 из 5");');
+    t('BUG-005: простая строка — подробность с заглавной буквы идёт отдельным предложением, со строчной — через тире',
+        line1 === 'Сервер Lampa не отвечает. Через несколько секунд запустится встроенная версия.' && d.els['bs-status'].textContent === 'Обновляю Sunic Apps — загружено 3 из 5');
+    // запуск ядра ждёт стили (второе условие в bsLookGate — через него идут все три входа запуска ядра)
+    const gate = (w, look) => { const x = mk({ w }); let r; x.ctx.out = v => { r = v; }; if (look) x.w.BSLook = x.ctx.BSLook = look;
+        run(x, 'var bsLookSince = 0, bsLookHeld = 0, bsLookCounted = 0;' + cut('bsLookGate') + ';out([bsLookGate(function () {}), bsLookSince]);'); return r || []; };
+    let asked = 0;
+    t('BUG-005 ядро: старая страница в установленном пакете (без bsCssWait) — запуск не ждёт ни такта', gate({})[0] === false && gate({ bsCssWait: 1 })[0] === false);
+    t('BUG-005 ядро: стили ещё не пришли — запуск ждёт; пришли — нет; сбой ожидания запуск не держит',
+        gate({ bsCssWait: () => { asked++; return true; } })[0] === true && asked === 1 && gate({ bsCssWait: () => false })[0] === false && gate({ bsCssWait: () => { throw new Error('x'); } })[0] === false);
+    asked = 0;
+    t('BUG-005 ядро: ожидание стилей — не «человек выбирает вид»: в счёт выбора не идёт; пока выбирает — стили не спрашиваем',
+        gate({ bsCssWait: () => true })[1] === 0 && (r => r[0] === true && asked === 0)(gate({ bsCssWait: () => { asked++; return true; } }, { hold: () => true })));
+    t('BUG-005 ядро: все три входа запуска ядра идут через это ожидание',
+        /if \(bsLookGate\(startAppWithDeepLink\)\) return;/.test(src) && (src.match(/!bsStarted && !bsLookGate\(countdown\)/g) || []).length === 2 && /function bsLookGate\(go\) \{[\s\S]{0,900}window\.bsCssWait\(go\) === true/.test(src));
+}
+/* ==== BUG-005:end ==== */
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

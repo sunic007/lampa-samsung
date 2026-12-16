@@ -435,6 +435,7 @@ var BSSources = (function () {
     }
     function onActivity(e) {
         if (!e || (e.type !== 'init' && e.type !== 'archive')) return;
+        try { if (e.type === 'init') lateScreen(e); } catch (x) {}
         // вне экранов сторонних плагинов ключи — Skaz: их читают «продолжить» и автопереход (bscontinue, bsfix)
         swapTo(compOwner(e.component) || 'skaz');
         // экран источника открывают и без нашей заставки (кнопка плагина) — о тёзке узнаём и тут (см. twinLook)
@@ -674,6 +675,20 @@ var BSSources = (function () {
      * следующего включённого источника. Только в течение поиска, начатого «Смотреть» (не при ручном выборе). */
     var SEARCH_LIFE = 180000;
     var search = null;   // {id: фильм, tried: [id источника], until}
+    /* Отложенные шаги поиска (вернуться на карточку и нажать следующий источник, «плеер закрылся — следующий балансер»…):
+     * каждый сверяет, тот ли ещё поиск, но после «Назад» на заставке не должен и висеть — BUG-008: отмена снимает всё
+     * сразу (searchStop), а не «таймер сработает и сам поймёт». */
+    var searchTimers = [];
+    function sLater(fn, ms) {
+        var id = setTimeout(function () {
+            var i = searchTimers.indexOf(id);
+            if (i >= 0) searchTimers.splice(i, 1);
+            fn();
+        }, ms);
+        searchTimers.push(id);
+        return id;
+    }
+    function searchStop() { for (var i = 0; i < searchTimers.length; i++) clearTimeout(searchTimers[i]); searchTimers = []; }
     function order() {
         var main = mainId(), ids = [main], sk = skazUser();
         if (main !== 'skaz' && sk) ids.push('skaz');
@@ -853,7 +868,7 @@ var BSSources = (function () {
         runStop();
         try { Lampa.Activity.backward(); } catch (e) {}
         (function wait() {
-            setTimeout(function () {
+            sLater(function () {
                 if (search !== s) return;
                 if (onCard()) return askFinal(s);
                 if (++n < 12) return wait();
@@ -957,6 +972,7 @@ var BSSources = (function () {
             };
             ['keydown', 'keyup', 'keypress'].forEach(function (t) { window.addEventListener(t, keys, true); });
             veil = { el: el, card: card, stream: streamEp(card), keys: keys, down: down, playing: false, step: 0, firstAt: 0, at: Date.now(), all: setTimeout(function () { veilGiveUp('Не нашёл быстро — выберите вручную'); }, VEIL_MAX) };
+            veil.seen = veilWhere(card.id, true) === 1;          // карточка уже на экране — следим, не ушли ли с неё (veilTick)
             veil.tick = setInterval(veilTick, 1000);
             // «Смотреть» с афиши «Стрима»: метка нажатия — только на эту, первую заставку (BSStream.watchVeil)
             try { var B = window.BSStream; if (B && typeof B.watchVeil === 'function') B.watchVeil(card.id); } catch (e) {}
@@ -974,8 +990,44 @@ var BSSources = (function () {
         if (n > total) total = n;
         return { n: n, total: total, name: labelOf(search.current || ''), sec: Math.round(((now || Date.now()) - (veil ? veil.at : Date.now())) / 1000) };
     }
+    /** Что на экране относительно поиска для фильма id: 1 — своё (карточка этого фильма, экран источника, плеер ядра),
+     *  -1 — чужой экран (другая карточка, любой другой экран), 0 — узнать нельзя. Окно (Modal), «Выбор» и клавиатура
+     *  экран не меняют — это по-прежнему «своё». Экран источника — свой всегда (фильм у плагина может быть записан
+     *  по-своему: ложная остановка хуже), экран незнакомого плагина с этим же фильмом — тоже: его открыла кнопка
+     *  источника. screen — плеер не в счёт (нужен сам экран). */
+    function veilWhere(id, screen) {
+        try {
+            if (!screen && playerOpen()) return 1;
+            var a = Lampa.Activity.active(), m;
+            if (!a || !a.component) return 0;
+            m = a.movie || a.card;
+            if (m && m.id && m.id == id) return 1;
+            if (a.component === 'full') return a.id == id ? 1 : (a.id || (m && m.id)) ? -1 : 0;
+            if (compOwner(a.component)) return 1;
+            return -1;
+        } catch (e) { return 0; }
+    }
+    /* С карточки ушли без «Назад» на заставке (пульт ловим мы, но экран может сменить и не человек: ссылка из бота,
+     * уведомление, чужой плагин — Activity.push поверх карточки, она при этом остаётся в стопке экранов) — на экране два
+     * такта подряд не карточка этого фильма, не экран источника для него и не плеер. Искать не для кого: всё
+     * останавливаем молча, как при отмене, — иначе заставка висела над чужим экраном до общего срока, а найденное видео
+     * включалось бы там. Следим с того мига, как карточку или экран источника увидели (афиша «Стрима» поднимает
+     * заставку раньше, чем откроется карточка). Чужой экран не закрываем. */
+    function veilLeft() {
+        log('поиск: с карточки ушли — останавливаю');
+        try { cancelled = { id: veil && veil.card ? veil.card.id : 0, at: Date.now() }; blockLate(); } catch (e) {}
+        veilOff();
+        search = null;
+        searchStop();
+        lastFail = { at: 0, ok: false };
+        try { if (window.BSFix && BSFix.stopLoading) BSFix.stopLoading(); } catch (e) {}
+    }
     function veilTick() {
         if (!veil) return;
+        var w = veilWhere(veil.card.id);
+        if (w === 1 && !veil.seen) veil.seen = veilWhere(veil.card.id, true) === 1;
+        if (w === -1 && veil.seen) { if ((veil.gone = (veil.gone || 0) + 1) >= 2) return veilLeft(); }
+        else veil.gone = 0;
         var p = veilProgress();
         try {
             veil.el.find('.bs-veil__step').text(p ? 'Источник ' + p.n + ' из ' + p.total + (p.name ? ' · ' + p.name : '') + ' · ' + p.sec + ' с' : '');
@@ -1130,20 +1182,76 @@ var BSSources = (function () {
     /** Запуск видео — запоздалый, после отмены «Назад» (заставки нет, экрана источника на экране нет, ОК не нажимали). */
     function stalePlay() {
         if (!cancelled.block || veil || Date.now() - cancelled.at > 60000) return false;
+        // с экрана источника ещё не ушли (или он открылся уже после отмены и мы его закрываем) — ссылка туда тоже запоздалая
+        if (cancelled.leave) return true;
         try { return !compOwner(Lampa.Activity.active().component); } catch (e) { return false; }
     }
+    /* BUG-008: «Назад» останавливает всё сразу. Раньше с экрана источника уходили через 0,3 с: за это время плагин
+     * успевал показать «В «…» нет видео — пробую «…»» (bsfix.js сверяет только «экран ещё открыт»), а пришедшая ссылка
+     * включала плеер (stalePlay не считал её запоздалой, пока на экране источник). Теперь: отложенные шаги поиска
+     * снимаем (searchStop), с экрана источника уходим тут же (плеер открыт — после его закрытия, как раньше), и пока
+     * не ушли — любой запуск видео запоздалый (cancelled.leave). */
+    var LATE_SCREEN = 8000;
+    /** С экрана источника — назад на карточку. only — уйти только с этого экрана (объект Activity.active()): если на
+     *  экране уже другой (его открыл человек или кто-то ещё), не трогаем. */
+    function leaveSource(only) {
+        try {
+            var a = Lampa.Activity.active();
+            if (only && a !== only && !(only.activity && a.activity === only.activity)) return false;
+            if (compOwner(a.component)) { Lampa.Activity.backward(); return true; }
+        } catch (e) {}
+        return false;
+    }
+    function sourceNow() { try { var a = Lampa.Activity.active(); return a && compOwner(a.component) ? a : null; } catch (e) { return null; } }
     function veilCancel() {
-        try { cancelled = { id: veil && veil.card ? veil.card.id : 0, at: Date.now() }; blockLate(); } catch (e) {}
+        var c = { id: veil && veil.card ? veil.card.id : 0, at: Date.now(), leave: true }, wasOpen = playerOpen();
+        var under = wasOpen ? sourceNow() : null;                // экран источника под плеером: с него уйдём после закрытия плеера
+        cancelled = c;
+        try { blockLate(); } catch (e) {}
         veilOff();
         search = null;
+        searchStop();
+        lastFail = { at: 0, ok: false };
         // заставка проглотила «Назад», отмена «Загрузки» Lampa не сработала — слой убираем сами, иначе висит над карточкой
         try { if (window.BSFix && BSFix.stopLoading) BSFix.stopLoading(); } catch (e) {}
-        try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
-        var id = cancelled.id;
+        try { if (wasOpen) Lampa.Player.close(); } catch (e) {}
+        if (!wasOpen) leaveSource();
         setTimeout(function () {
-            try { if (compOwner(Lampa.Activity.active().component)) Lampa.Activity.backward(); } catch (e) {}
+            if (cancelled !== c || veil || search) return;        // уже нажали «Смотреть» снова — новый поиск не трогаем
+            // только тот экран, что был под плеером: экран, открытый за эти 0,3 с (человеком, ботом), — не наш
+            if (under) leaveSource(under);
+            c.leave = false;
             // «Смотреть» нажали на афише «Стрима» — и карточку, открытую ради этой кнопки, закрывает он (сразу главная)
-            try { var B = window.BSStream; if (B && typeof B.watchCancelled === 'function') B.watchCancelled(id); } catch (e) {}
+            try { var B = window.BSStream; if (B && typeof B.watchCancelled === 'function') B.watchCancelled(c.id); } catch (e) {}
+        }, 300);
+    }
+    /** Экран источника для фильма id сейчас откроют нарочно (бот «Смотреть», bstg.js): после недавней отмены его не
+     *  закрываем и видео с него не держим. Действует 90 с — столько бот ждёт карточку. */
+    var wantedFor = { id: 0, until: 0 };
+    function wanted(id) { wantedFor = { id: id, until: Date.now() + 90000 }; }
+    function isWanted(id) {
+        if (!id) return false;
+        if (wantedFor.id == id && Date.now() < wantedFor.until) return true;
+        try { var b = window.BS_BOT_PLAY; return !!(b && b.id == id && Date.now() < b.until); } catch (e) { return false; }
+    }
+    /** Экран источника открылся уже после отмены (плагин открывает его не сразу по ОК, а после своего запроса): человек
+     *  его не просил (ОК после отмены не нажимал — cancelled.block) — закрываем и видео с него не включаем. Только экран
+     *  того же фильма, что отменили: фильм экрана неизвестен (нет movie или id 0) или другой — не наш, не трогаем.
+     *  Открыли нарочно (isWanted: бот «Смотреть») — тоже не трогаем и запрет на запуск видео снимаем. Закрываем именно
+     *  этот экран: поверх него уже другой — оставляем. */
+    function lateScreen(e) {
+        var c = cancelled, id = 0, scr = e.object || null;
+        if (!c.block || c.late || veil || search || Date.now() - c.at > LATE_SCREEN || !compOwner(e.component)) return;
+        try { id = (e.object && e.object.movie && e.object.movie.id) || 0; } catch (x) { id = 0; }
+        if (!id || !c.id || id != c.id) return;
+        if (isWanted(id)) { c.block = false; return; }
+        c.leave = c.late = true;
+        setTimeout(function () {
+            c.leave = false;
+            if (cancelled !== c || !c.block || veil || search) return;
+            log('экран источника открылся после отмены — закрываю');
+            try { if (window.BSFix && BSFix.stopLoading) BSFix.stopLoading(); } catch (x) {}
+            leaveSource(scr);
         }, 300);
     }
     function onPlayer(type) {
@@ -1164,10 +1272,13 @@ var BSSources = (function () {
             // вариант включили мы, а видео не пошло (сторож закрыл плеер): тот же пункт второй раз не жмём — следующий
             // балансер этого плагина или следующий источник (сторож попросит о том же через fallback — см. lastFail)
             if (run && run.started) {
-                var r0 = run, v0 = veil;
+                /* BUG-008: сторож плеера просит о том же раньше нас (fallback через 0,6 с после закрытия, мы — через 0,7 с):
+                 * отказ считали дважды, и второй «следующий балансер» сменял первый без проверки. Отказ уже учтён
+                 * (failSeq вырос) — второй раз не идём. */
+                var r0 = run, v0 = veil, f0 = failSeq;
                 run.started = 0; clearTimeout(veil.step);
                 if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; }
-                setTimeout(function () { if (run === r0 && veil === v0 && !v0.playing && !playerOpen()) runFail('noanswer'); }, 700);
+                sLater(function () { if (run === r0 && veil === v0 && failSeq === f0 && !v0.playing && !playerOpen()) runFail('noanswer'); }, 700);
                 return;
             }
             veilStep();                                          // не пошло — сторож закрыл, ищем дальше
@@ -1199,7 +1310,7 @@ var BSSources = (function () {
      * подменяем show и зовём обработчики пунктов сами (menus). Автосмена выключена (bs_auto_source) — всё как раньше. */
     var AUTO_ERR_WAIT = 4000, LINK_WAIT = 12000, BAL_MAX = 3, CLICK_MAX = 3, HOLD_MS = 1200, LINK_ERR = /не удалось|недоступ|не найден|нет ссылки|ошибка|сбой|error|failed/i;
     var run = null;       // {comp, id, clicks, bal, tried: {балансер: 1}, timer, poll, sig, at, started, season, hold}
-    var lastFail = { at: 0, ok: false };
+    var lastFail = { at: 0, ok: false }, failSeq = 0;
     function runStop() { if (run) { clearTimeout(run.timer); clearInterval(run.poll); } run = null; }
     function autoOn() { return lsGet('bs_auto_source') !== 'false'; }
     function playerOpen() { try { return !!Lampa.Player.opened(); } catch (e) { return false; } }
@@ -1448,6 +1559,12 @@ var BSSources = (function () {
         return true;
     }
     function balClean(x) { return String(x || '').replace(/<[^>]+>/g, '').toLowerCase().replace(/[^a-zа-я0-9. ()_-]/g, '').replace(/^\s+|\s+$/g, ''); }
+    /** Балансер этого экрана уже пробовали — знает bsfix.js (patchBalancers: пустые он перебирает сам, без нас). BUG-008:
+     *  вариант не включился — мы снова брали «лучший по проверке», который секунды назад ответил «пусто»: лишний запрос
+     *  и срок на него, а нетронутые балансеры оставались без попытки. */
+    function fixTried(name) {
+        try { return !!(name && window.BSFix && typeof window.BSFix.balTried === 'function' && window.BSFix.balTried(name)); } catch (e) { return false; }
+    }
     function balName(it) { return balClean(it && (it.source || it.balanser || it.title)); }
     /** Место балансера в списке имён list: по ключу плагина или по подписи в меню. -1 — нет. */
     function balAt(list, it) { var a = list.indexOf(balName(it)); return a >= 0 ? a : list.indexOf(balClean(it && it.title)); }
@@ -1489,6 +1606,7 @@ var BSSources = (function () {
                 if (!name) continue;
                 if (it.selected) { run.tried[name] = 1; run.cur = name; bad = balAt(skip, it) >= 0; continue; }
                 if (it.ghost || run.tried[name]) continue;
+                if (fixTried(name)) { run.tried[name] = 1; continue; }
                 var at = balAt(pref, it);
                 list.push({ it: it, name: name, at: balAt(skip, it) >= 0 ? 5000 + i : balAt(LOOSE, it) >= 0 ? 3000 + i : at < 0 ? 1000 + i : at });
             }
@@ -1644,6 +1762,7 @@ var BSSources = (function () {
     function runFail(why) {
         var r = run, sc = screenNow(), ok = false;
         if (!r || !veil || !sc) return false;
+        failSeq++;
         clearTimeout(r.timer); clearInterval(r.poll);
         r.at = 0;
         try { if (window.BSFix && BSFix.stopLoading) BSFix.stopLoading(); } catch (e) {}
@@ -1688,7 +1807,7 @@ var BSSources = (function () {
         if (!run.at || Date.now() - run.at > LINK_WAIT + 3000) return false;
         log('поиск: источник ответил ошибкой', String(t).replace(/<[^>]*>/g, ' ').slice(0, 80));
         var r = run;
-        setTimeout(function () { if (run === r && veil && !veil.playing && !playerOpen()) runFail('nolink'); }, 0);
+        sLater(function () { if (run === r && veil && !veil.playing && !playerOpen()) runFail('nolink'); }, 0);
         return true;
     }
 
@@ -1855,7 +1974,7 @@ var BSSources = (function () {
             // сторож уже сказал bsfix «видео пошло» (на первой картинке) — подделка не в счёт, иначе 3 часа без поиска
             try { if (window.BSFix && BSFix.unplayed) BSFix.unplayed(); } catch (e) {}
             try { Lampa.Player.close(); } catch (e) {}
-            setTimeout(function () { if (veil === v && !fallback('fake')) veilGiveUp('Рабочий источник не найден — выберите вручную'); }, 900);
+            sLater(function () { if (veil === v && !fallback('fake')) veilGiveUp('Рабочий источник не найден — выберите вручную'); }, 900);
             return 'fake';
         }
         if (w) clearDenied(w);
@@ -1866,6 +1985,8 @@ var BSSources = (function () {
     /** «Смотреть» нажали: поиск по источникам для этого фильма, первый — first (ключ кнопки). */
     function startSearch(movieId, first) {
         cancelled = { id: 0, at: 0 };
+        searchStop();                                            // шаги прежнего поиска (отменённого, оконченного) — не наши
+        lastFail = { at: 0, ok: false };
         first = first || mainId();
         search = movieId ? { id: movieId, tried: [first], current: first, until: Date.now() + SEARCH_LIFE } : null;
     }
@@ -1919,7 +2040,7 @@ var BSSources = (function () {
             // карточку так и не увидели (браузер, 2026-11-17: плеер закрывался в тот же миг — «назад» Lampa не сделала,
             // поиск молча стоял под заставкой) — не стоим: заставку снимаем, выбрать вручную
             if (++tries > 20) { if (veil) veilGiveUp('Рабочий источник не найден — выберите вручную'); return; }
-            setTimeout(function () {
+            sLater(function () {
                 if (search !== s) return;                            // отменили (Назад на заставке) или начали новый поиск
                 var list = null, btns = [];
                 try {
@@ -2011,6 +2132,6 @@ var BSSources = (function () {
     return { _skazRecheck: skazRecheck, start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
+        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();

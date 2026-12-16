@@ -40,6 +40,7 @@
             var r = by[c.id], p = r && r.dur > 0 ? Math.max(0.03, Math.min(1, r.pos / r.dur)) : 0;
             if (r && r.done) p = 1;
             c.bs_progress = p;
+            if (r && +r.at > 0) c.bs_vt = +r.at;                    // рейтинг в памяти «Продолжить» — того дня (vote, 00-core.js)
             return c;
         });
     }
@@ -449,18 +450,23 @@
         else if (wait && im.onload) { $(t).addClass(wait); timer = setTimeout(shown, SVC_LOGO_WAIT); }
         return im;
     }
-    /** Логотипы окна «Мои сервисы» — заранее в память (14 картинок w300 по 2–6 КБ), раз за запуск: окно открывается уже с ними. */
-    var SVC_LOGO_WAIT = 1500;
+    /** Логотипы окна «Мои сервисы» — заранее в память (14 картинок w300 по 2–6 КБ), раз за запуск: окно открывается уже с ними.
+     *  Через общую очередь картинок главной (artQueue) самым низким приоритетом (idle) — по одной, когда постерам и афише очередь
+     *  не нужна (тестер 2.4.68: 14 new Image() разом через 4 с после главной — 14–16 запросов одновременно при пределе 4). */
+    var SVC_LOGO_WAIT = 1500, SVC_LOGO_PRI = 1e6;
     function svcLogoWarm() {
         if (S.svcLogoWarm) return;
-        S.svcLogoWarm = [];
-        for (var i = 0; i < SERVICES.length; i++) {
-            var url = svcLogoUrl(SERVICES[i]);
-            if (!url) continue;
+        var keep = S.svcLogoWarm = [];
+        var one = function (url) {
             var im = new Image();
-            im.src = url;
-            S.svcLogoWarm.push(im);                                  // держим ссылку — картинка остаётся в памяти браузера
-        }
+            keep.push(im);                                           // держим ссылку — картинка остаётся в памяти браузера
+            if (!fn(im, 'addEventListener') || !fn(im, 'removeAttribute')) { im.src = url; return; }
+            // «Стрим» выключили (artOff) — недогруженное забываем: включат снова — начнём заново
+            var j = artQueue([im], function () { im.src = url; }, SVC_LOGO_PRI, false, null);
+            j.idle = true;                                           // по одному и только пока очередь пуста; постеру уступает сразу
+            j.suspend = function () { if (S.svcLogoWarm === keep) S.svcLogoWarm = null; };
+        };
+        for (var i = 0; i < SERVICES.length; i++) if (svcLogoUrl(SERVICES[i])) one(svcLogoUrl(SERVICES[i]));
     }
     /* «Разделы Lampa» в окне «Мои сервисы» (владелец 2026-12-05): отмеченный раздел — вкладка главной после сервисов, ОК на
      * ней открывает сам раздел (главная остаётся главной). Раздел показываем, только если он есть на этом ТВ при открытии
@@ -1177,6 +1183,7 @@
         G.go = { a: a, tab: tab, kind: k, s: s, key: focusKey || '', pk: preKey(tab, kind), at: Date.now(), dataAt: 0, step: 0, wait: false, shown: false, art: 0,
             o: s ? { source: SVC_SRC, bs_svc: s.id, bs_svc_kind: k, bs_home_src: home, bs_all: false, bs_svc_auto: 0 } : { source: home, bs_svc: '', bs_svc_kind: '', bs_all: true } };
         clearTimeout(G.goT);
+        tabGhostHold();
         if (again) { G.goT = setTimeout(svcGoStep, 0); return; }     // смена уже идёт — с начала, на последнюю выбранную вкладку
         frame(svcGoStep);
         G.goT = setTimeout(svcGoStep, 150);                         // кадров нет (вкладка браузера в фоне) — по таймеру
@@ -1246,10 +1253,14 @@
      * кадр афиши тот же, что в заготовке. Текста афиши и кнопок в заготовке нет (у настоящей афиши вместо названия бывает
      * логотип, строк описания разное число — совпасть до пикселя нельзя): текст новой главной проявляется за TAB_GHOST_IN мс
      * на месте плашек. Двух слоёв текста или вкладок со сдвигом нет ни в одном кадре. Слой — из DOM,
-     * его картинки отпускаем. Страховка — TAB_GHOST_MAX мс и любое нажатие пульта. Заготовка не ловит ни пульт, ни мышь.
-     * Без setInterval: цепочка setTimeout. */
-    var TAB_GHOST_ID = 'bs-tab-ghost', TAB_GHOST_MAX = 3000, TAB_GHOST_ART = 1500, TAB_GHOST_TICK = 50, TAB_GHOST_IN = 200;
-    var G = { el: null, t: 0, since: 0, key: null, go: null, goT: 0, live: false, act: null };
+     * его картинки отпускаем. Заготовка не ловит ни пульт, ни мышь. Без setInterval: цепочка setTimeout.
+     * Сроки (тестер 2.4.68): заготовка стоит, пока новая главная не нарисована или не сообщила об отказе (ghostReady), но не
+     * дольше TAB_GHOST_MAX мс — при медленной сети «назад на Всё» строится 4–6 с, и прежний срок 3 с оставлял на это время
+     * голую крутилку без вкладок. Перестройка не началась за TAB_GHOST_START мс — убираем. Нажатие пульта снимает заготовку,
+     * только если пульт после него НЕ на строке вкладок (ушли вниз, Назад, меню): «вправо» и ОК по вкладкам идут под
+     * заготовкой — её вкладка в фокусе сдвигается (tabGhostFocus), следующая смена перезаполняет её (tabGhostHold). */
+    var TAB_GHOST_ID = 'bs-tab-ghost', TAB_GHOST_MAX = 12000, TAB_GHOST_START = 3000, TAB_GHOST_ART = 1500, TAB_GHOST_TICK = 50, TAB_GHOST_IN = 200;
+    var G = { el: null, t: 0, since: 0, key: null, keyT: 0, go: null, goT: 0, live: false, act: null };
     function tabGhostOn() { return !!G.el; }
     /** Пустое место текста (плашка) шириной w. */
     function skBar(box, cls, w) { var b = div('bs-gh__bar ' + cls, box); b.style.width = w; return b; }
@@ -1289,7 +1300,8 @@
         span(top, ' ', 'bs-sh__topsp');                            // пробел — только в одну строку (под капсулой, CSS; 2.4.24)
         top.appendChild(document.createElement('br'));
         top.appendChild(document.createTextNode('10'));
-        div('bs-sh__rank', badge, '№ ' + r.n + ' среди ' + (r.tv ? 'сериалов' : 'фильмов') + ' сегодня');
+        // r.of — сервис, в чьём топе это место (вкладка сервиса): как в названии его ряда «Топ-10 сериалов Netflix сегодня»
+        div('bs-sh__rank', badge, '№ ' + r.n + ' среди ' + (r.tv ? 'сериалов' : 'фильмов') + (r.of ? ' ' + r.of : '') + ' сегодня');
     }
     /** Плашка сервиса для строки сведений. */
     function heroTag(svc) {
@@ -1315,6 +1327,7 @@
             if (!node) { node = document.createElement('span'); meta.appendChild(node); }
             if (node.className !== (value.c || '')) node.className = value.c || '';
             if (node.textContent !== value.t) node.textContent = value.t;
+            if (node.bsVoteK !== (value.k || '')) node.bsVoteK = value.k || '';   // чей рейтинг в строке (votePaint, 00-core.js)
         }
         while (meta.children.length > offset + i) meta.removeChild(meta.lastChild);
     }
@@ -1385,7 +1398,46 @@
         if (G.live) return;                                         // перестройка уже идёт — срок считает tabGhostWatch
         G.since = Date.now();
         clearTimeout(G.t);
-        G.t = setTimeout(tabGhostTick, TAB_GHOST_MAX);              // перестройка не началась (svcGoStep) — всё равно уберём
+        G.t = setTimeout(tabGhostTick, TAB_GHOST_START);            // перестройка не началась (svcGoStep) — всё равно уберём
+    }
+    /** Назначена новая смена вкладки, а главная прежней цели ещё строится под заготовкой (QA 2.4.68 BUG-003: «Всё → Netflix →
+     *  HBO» быстро). Заготовка теперь про новую вкладку (svcGoStep её перезаполнит): по готовности ПРЕЖНЕЙ цели её не снимаем —
+     *  иначе до своей перестройки на экране были афиша, выбранная вкладка и ряды прежней вкладки. Следить начнёт снова
+     *  tabGhostWatch новой перестройки; не началась за TAB_GHOST_START мс — уберём (tabGhostTick). */
+    function tabGhostHold() {
+        if (!G.el || !G.live) return;
+        G.live = false;
+        G.since = Date.now();
+        clearTimeout(G.t);
+        G.t = setTimeout(tabGhostTick, TAB_GHOST_START);
+    }
+    /** Пульт сейчас на строке вкладок (своей или прежней главной, пока новая строится — tabStep). */
+    function tabGhostOnTabs() {
+        try { var en = Lampa.Controller.enabled(); return !!en && en.name === CT_TABS; } catch (e) { return false; }
+    }
+    /** Нажатие пульта при заготовке (слушатель в capture — раньше ядра). Решаем ПОСЛЕ того, как ядро обработало нажатие:
+     *  пульт остался на строке вкладок («влево / вправо», ОК — следующая смена) — заготовка стоит; ушёл с неё — снимаем,
+     *  человек должен видеть, куда идёт. (Тестер 2.4.68, BUG-003: прежде снимало любое нажатие — «вправо» перед ОК на
+     *  следующей вкладке открывало недостроенную прежнюю.) */
+    function tabGhostKey() {
+        if (G.keyT || !G.el) return;
+        // два шага: меню сверху переводит пульт своим setTimeout(0) (topKey → later), он стоит в очереди после нашего первого —
+        // с одним шагом «вверх» со вкладок оставлял заготовку с отметкой фокуса до следующего нажатия (ревью 2.4.69)
+        G.keyT = setTimeout(function () {
+            G.keyT = setTimeout(function () {
+                G.keyT = 0;
+                if (G.el && !tabGhostOnTabs()) tabGhostDrop(false);
+            }, 0);
+        }, 0);
+    }
+    /** Фокус пульта ушёл на другую вкладку, пока главная строится под заготовкой (tabStep прежней главной): та же вкладка
+     *  в фокусе и в заготовке — нажатие видно сразу. */
+    function tabGhostFocus(key) {
+        var l = G.el && G.el.querySelectorAll ? G.el.querySelectorAll('.bs-tab') : [], i, on;
+        for (i = 0; i < l.length; i++) {
+            on = !!key && l[i].getAttribute('data-tab') === key;
+            if (on !== hasCls(l[i], 'focus')) $(l[i])[on ? 'addClass' : 'removeClass']('focus');
+        }
     }
     /** Перестройка главной началась: следим, когда новая готова; прежний кадр под заготовкой притухает (класс bs-gh--wait). */
     function tabGhostWatch() {
@@ -1395,7 +1447,7 @@
         $(G.el).addClass('bs-gh--wait');
         try { var na = Lampa.Activity.active(), ne = na && na.activity && fn(na.activity, 'render') ? na.activity.render() : null; tabGhostCalm(ne && ne[0] ? ne[0] : ne); } catch (e) {}
         if (!G.key) {
-            G.key = function () { tabGhostDrop(false); };
+            G.key = tabGhostKey;
             try { window.addEventListener('keydown', G.key, true); } catch (e) {}
         }
         clearTimeout(G.t);
@@ -1457,6 +1509,8 @@
         var el = G.el;
         clearTimeout(G.t);
         if (G.key) { try { window.removeEventListener('keydown', G.key, true); } catch (e) {} G.key = null; }
+        clearTimeout(G.keyT);
+        G.keyT = 0;
         G.el = null;
         G.live = false;
         if (now) { clearTimeout(G.goT); G.go = null; }

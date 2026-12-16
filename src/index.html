@@ -7,13 +7,70 @@
 
     <meta name="referrer" content="never">
     
-    <link rel="stylesheet" href="./vender/scrollbar/jquery.scrollbar.css">
-    <link rel="stylesheet" href="./vender/keypad/style.css">
+    <!-- Первый кадр — сразу и тёмный. Файлы стилей стоят здесь, на прежнем месте (порядок каскада тот же: app.css, bs.css,
+         потом стили, которые скрипты дописывают в head), но с media="print": такой файл браузер качает, а кадр и скрипты
+         им не держит (раньше экран был белым, пока стили не придут: сайт берёт их с jsDelivr — до секунд). Пришёл —
+         media="all" (bsCss). Пока не пришли все: на html метка bs-css-wait — видна только «Загрузка…» (через 1 с), ядро
+         Lampa не запускается (loader.js, bsCssGate). Файл не пришёл за 15 с — ему событие error (сайт по нему уходит с
+         jsDelivr на свою копию) и запуск без ожидания. Движок без события load у link — готовность по sheet.cssRules. -->
+    <style>body{background:#1d1f20}
+#bs-pre{display:none;position:fixed;left:0;right:0;bottom:9%;text-align:center;font:28px/1.3 sans-serif;color:#fff;opacity:0;-webkit-animation:bs-pre .3s 1s forwards;animation:bs-pre .3s 1s forwards}
+.bs-css-wait #bs-pre{display:block}
+.bs-css-wait .bs-boot,.bs-css-wait .bs-boot-err,.bs-css-wait .welcome,.bs-css-wait #app{visibility:hidden}
+@-webkit-keyframes bs-pre{to{opacity:.7}}
+@keyframes bs-pre{to{opacity:.7}}</style>
+    <script type="text/javascript">
+        (function () {
+            var d = document, root = d.documentElement, wait = [], fin = false, poll = 0;
+            function left() { return d.querySelectorAll('link[rel="stylesheet"][media="print"][onload^="bsCss"]'); }
+            function end() {
+                if (fin) return;
+                fin = true;
+                clearInterval(poll);
+                root.className = root.className.replace(/(^|\s+)bs-css-wait(?=\s|$)/g, '');
+                var q = wait, i;
+                wait = [];
+                for (i = 0; i < q.length; i++) { try { q[i](); } catch (e) {} }
+            }
+            function check() {
+                if (fin) return;
+                var l = left(), i, ok;
+                for (i = 0; i < l.length; i++) {
+                    ok = false;
+                    try { ok = !!(l[i].sheet && l[i].sheet.cssRules); } catch (e) {}
+                    if (ok) l[i].media = 'all';
+                }
+                if (d.body && !left().length) end();
+            }
+            window.bsCss = function (l) { try { l.media = 'all'; } catch (e) {} check(); };
+            /* true — стили ещё не пришли: cb() позовём, когда придут (или выйдет срок); false — можно сразу */
+            window.bsCssWait = function (cb) {
+                check();
+                if (fin) return false;
+                if (wait.indexOf(cb) < 0) wait.push(cb);
+                return true;
+            };
+            root.className += ' bs-css-wait';
+            poll = setInterval(check, 50);
+            setTimeout(function () {
+                if (fin) return;
+                var l = left(), i, e;
+                for (i = 0; i < l.length; i++) {
+                    l[i].media = 'all';
+                    try { e = d.createEvent('Event'); e.initEvent('error', false, false); l[i].dispatchEvent(e); } catch (x) {}
+                }
+                end();
+            }, 15000);
+        })();
+    </script>
+    <link rel="stylesheet" href="./vender/scrollbar/jquery.scrollbar.css" media="print" onload="bsCss(this)" onerror="bsCss(this)">
+    <link rel="stylesheet" href="./vender/keypad/style.css" media="print" onload="bsCss(this)" onerror="bsCss(this)">
 
-    <link rel="stylesheet" href="css/app.css">
-    <link rel="stylesheet" href="bs.css">
+    <link rel="stylesheet" href="css/app.css" media="print" onload="bsCss(this)" onerror="bsCss(this)">
+    <link rel="stylesheet" href="bs.css" media="print" onload="bsCss(this)" onerror="bsCss(this)">
 </head>
 <body>
+    <div id="bs-pre">Загрузка…</div>
     <div class="welcome"></div>
 
     <div id="app">

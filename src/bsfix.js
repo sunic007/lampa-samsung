@@ -466,10 +466,22 @@ var BSFix = (function () {
     var BAL_VEIL = 4;
     var BAL_ORDER = ['collaps', 'filmix', 'cdnvideohub', 'collaps-dash', 'kodik', 'lumex', 'lumex2', 'rezka2', 'kinobase', 'cdnmovies', 'zetflix', 'fancdn',
         'fancdn2', 'fanserials', 'videoseed', 'vibix', 'redheadsound', 'alloha', 'kinopub', 'animelib', 'anilibria', 'anilibria2'];
+    /** Балансер name на открытом экране плагина уже пробовали (ответил «пусто» или был выбран) — поиск «Смотреть»
+     *  (bssources.js nextBalancer) не берёт его второй раз: BUG-008, лишний запрос к балансеру, который только что был пуст. */
+    function balTried(name) {
+        try {
+            var tr = Lampa.Activity.active().activity.component.__bsBalTried, k;
+            name = String(name || '').toLowerCase();
+            if (!tr || !name) return false;
+            for (k in tr) if (tr.hasOwnProperty(k) && tr[k] && String(k).toLowerCase() === name) return true;
+        } catch (e) {}
+        return false;
+    }
     function patchBalancers(c) {
         if (!c || c.__bsBal || typeof c.changeBalanser !== 'function' || typeof c.empty !== 'function' || typeof c.setDefaultQuality === 'function') return c;
         c.__bsBal = true;
         var tried = {}, cur = '', change = c.changeBalanser, gaveUp = false;
+        c.__bsBalTried = tried;                                  // для поиска «Смотреть» (balTried)
         c.changeBalanser = function (name) { cur = name; tried[name] = true; return change.apply(this, arguments); };
         var nextBal = function (self) {
             if (!onScreen(self) || playerOpen() || lsGetFix('bs_auto_source') === 'false') return;
@@ -1456,5 +1468,5 @@ var BSFix = (function () {
         try { patch(Lampa.Activity.active().activity.component); } catch (e) {}
     }
 
-    return { start: start, _notFound: notFound, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, listed: listed, mappedPick: mappedPick, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
+    return { start: start, _notFound: notFound, _hookAjax: hookAjax, _episodeGuard: episodeGuard, _missText: missText, listed: listed, balTried: balTried, mappedPick: mappedPick, show: showDiag, diagText: diagText, nextSeason: nextSeason, findEpisode: findEpisode, note: linkAdd, _hookLoading: hookLoading, stopLoading: stopLoading, _dropSelection: dropSelection, current: current, played: played, unplayed: unplayed, autoNext: autoNext, otherPlugin: otherPlugin, findInPlayer: findInPlayer, _afterPlayer: afterPlayer, openSources: openSources, _autoPick: autoPick, playingBitrate: playingBitrate, _pickQuality: pickQuality, _hookPlay: hookPlay, _hookNoty: hookNoty, _recheck: recheck, _remember: remember, _state: function () { return { lastPlay: lastPlay, auto: auto }; }, _normQuality: normQuality, _patch: patch, _otherServer: otherServer, _fallbackUrl: fallbackUrl, _fallbacks: fallbacks, _mask: mask, _shortError: shortError };
 })();

@@ -173,6 +173,11 @@ export async function checkHomeImages(page, shot) {
             });
             assert.ok(!blank, 'На главной видна пустая полоса высотой ' + blank + ' px');
         }
+        // Ряд Shots ядра (карточки card-episode) встаёт на главной в разные места: дальше нужен ряд обычных карточек.
+        for (let i = 0; i < 3 && !(await page.locator('.activity--active .items-line .card.focus').count()); i++) {
+            await page.keyboard.press('ArrowUp');
+            await page.waitForTimeout(460);
+        }
         await page.waitForTimeout(800);
         const metrics = await page.evaluate(() => {
             const root = document.querySelector('.activity--active .bs-sh');

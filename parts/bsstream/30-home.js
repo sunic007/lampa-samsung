@@ -114,6 +114,13 @@
         return { title: sh.title, descr: '', img: sh.img, card: sh.card, tv: sh.tv, rank: null, meta: meta,
             label: ['Отрывок', sh.season ? seLabel(sh.season, sh.episode) : '', sh.voice].filter(Boolean).join(' · ') };
     }
+    /** Название для заглушки постера. У отрывка «Shots» своё название — подпись ядра к пустому полю («Серия undefined»,
+     *  QA 2.4.68 BUG-006): берём название его фильма; иное «undefined» не показываем (okText). */
+    function phTitle(el) {
+        var sh = null;
+        if (el && el.card_id) { try { sh = S2()._shot(el); } catch (x) { sh = null; } }
+        return sh ? sh.title : okText(el.title) || okText(el.name);
+    }
     /** Афиша из ряда r: первый фильм с кадром TMDB или ролик YouTube «Нового года» (bs_about с кадром). */
     function billOf(r) {
         for (var i = 0; i < (r || []).length; i++) {
@@ -129,7 +136,7 @@
         var i = S2()._info(el);
         if (!i) return null;
         var d = i.card, r = S.ranks[kid(d)], meta = [];
-        if (rating(d)) meta.push({ t: rating(d), c: 'bs-sh__match' });
+        if (rating(d)) meta.push({ t: rating(d), c: 'bs-sh__match', k: kid(d) });
         var year = String(d.release_date || d.first_air_date || '').slice(0, 4);
         if (d.release_date && String(d.release_date) > today()) meta.push({ t: 'Выйдет ' + dateRu(d.release_date), c: 'bs-sh__soon' });
         else if (/^\d{4}$/.test(year)) meta.push({ t: year });
@@ -338,6 +345,7 @@
                 if (key.indexOf('sub:') !== 0) h.tabRow = t;      // вверх с капсулы — сюда
                 h.tabFocus = key;
                 S.tabNow = key;                                     // вкладка в фокусе сейчас — её и поставит новая главная (svcGoStep)
+                if (tabGhostOn()) { try { tabGhostFocus(key); } catch (e) {} }   // заготовка ещё стоит — фокус виден и в ней
                 tabsScroll(h.tabs, t);                              // 7+ сервисов: вкладка в фокусе — всегда целиком на экране
                 clearTimeout(h.preT);
                 var to = tabTo(key);
@@ -443,6 +451,7 @@
                 // новая главная поставит фокус на эту вкладку (S.tabsFocus, onController); ОК сейчас — смена на неё (hover:enter)
                 h.tabLast = n;
                 S.tabsFocus = n.getAttribute('data-tab') || '';
+                try { tabGhostFocus(S.tabsFocus); } catch (e) {}
                 return true;
             }
             focusTab(n);
@@ -634,8 +643,21 @@
             });
             else paintDetails(a, instant);
         }
-        function paintDetails(a, instant) {
-            var r = a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) : '';
+        /** Места в «Топ-10» сервиса этой вкладки (ряд с меткой top) — для строки «ТОП 10» афиши (paintDetails). */
+        function svcRanks(data) {
+            if (h.dead || kind !== 'svc' || !svc || !isArr(data)) return;
+            for (var i = 0, n = 0; i < data.length; i++) {
+                var d = data[i], r = d && d.bs_mark === 'top' && isArr(d.results) ? d.results : null;
+                if (!r) continue;
+                if (!h.ranks) h.ranks = {};
+                for (var j = 0; j < r.length && j < 10; j++) if (r[j] && r[j].id) { h.ranks[kid(r[j])] = { n: j + 1, tv: !!(r[j].name && !r[j].title) || svcKind === 'tv', of: svc.name }; n++; }
+            }
+            if (n && h.data && !h.dead) paintRank(h.data);            // афиша уже нарисована — дописать только её строку (кадр и логотип не трогаем: при удержании кнопки грузились бы для промежуточной карточки — ревью 2.4.69)
+        }
+        function paintRank(a) {
+            // вкладка сервиса: место — в «Топ-10» этого сервиса (его ряд на этой главной), а не в общем топе дня: у первого в
+            // ряду «Топ-10 сериалов Netflix» афиша писала «№ 3 среди сериалов сегодня» (тестер 2.4.68). Нет в топе сервиса — строки нет
+            var r = kind === 'svc' ? (a.card && h.ranks && h.ranks[kid(a.card)]) || null : a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) + (r.of ? '|' + r.of : '') : '';
             if (h.rankKey !== rk) {
                 h.rankKey = rk;
                 h.badge.innerHTML = '';
@@ -643,6 +665,9 @@
                 flip(h.badge, 'hide', !r);
                 flip(h.info, 'bs-sh__info--rank', !!r);              // CSS: строка «ТОП 10» есть — под капсулой логотип ниже (2.4.24)
             }
+        }
+        function paintDetails(a, instant) {
+            paintRank(a);
             if (h.metaFor !== a) {
                 h.metaFor = a;
                 heroMeta(h.meta, a, h.tag, svc && svc.color);
@@ -757,7 +782,8 @@
             if (!r || !r.appendChild) return;
             var view = r.querySelector ? r.querySelector('.card__view') : null;
             if (data.bs_mark === 'svc') return svcTile(r, view, el);
-            if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : el.title || el.name || '');
+            if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : phTitle(el));
+            voteBadge(r, el, h);
             if (data.bs_mark === 'top') {
                 var n = data.results.indexOf(el) + 1;
                 if (n < 1 || n > 10) return;
@@ -807,6 +833,7 @@
         }
         function stop() {
             h.dead = true;
+            voteFree(h);
             art.stop();
             clearTimeout(h.feedT);
             clearTimeout(h.timer);
@@ -876,6 +903,7 @@
             },
             onBuild: function (data) {
                 tabGhostPoke();                                   // ряды пришли — заготовке новой вкладки пора проверить готовность
+                try { svcRanks(data); } catch (e) { log('топ сервиса', e && e.message); }
                 if (h.dead || h.data || bill || !isArr(data)) return;
                 for (var i = 0; i < data.length; i++) {
                     var r = data[i] && data[i].results;

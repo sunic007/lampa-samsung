@@ -141,8 +141,23 @@ try {
  * показала свой экран загрузки (.lp-step). */
 var bsLampaOwn = false;
 
+/** Файлы стилей страницы ещё не пришли (index.html: метка bs-css-wait на html; у старой страницы её нет). */
+function bsCssWaiting() {
+    try { return /(^|\s)bs-css-wait(\s|$)/.test(document.documentElement.className); } catch (e) { return false; }
+}
+
+/** «Загрузка…» из index.html (#bs-pre: видна, пока не пришли файлы стилей) — убрать: дальше экран Lampa или карточка.
+ *  Стили ещё не пришли — оставляем: карточка без стилей скрыта (index.html), экран был бы пустым; придут — надпись
+ *  прячет сама страница. */
+function bsPreHide() {
+    if (bsCssWaiting()) return;
+    try { var p = document.getElementById('bs-pre'); if (p && p.parentNode) p.parentNode.removeChild(p); } catch (e) {}
+}
+
 /** Одна карточка загрузки (update.js, BSBoot): title — что делаем, detail — подробности, part — см. BSBoot.set. */
 function bsStatus(text, detail, part) {
+    bsPreHide();
+    bsRetryDrop();                                            // новая надпись — прежнее «Повторить» уже не к месту
     if (window.BSBoot) return BSBoot.set(text, detail, part);
     var el = document.getElementById('bs-status');            // update.js не загрузился — простая строка, как раньше
     if (!el) {
@@ -152,7 +167,8 @@ function bsStatus(text, detail, part) {
             'font-family:sans-serif;font-size:1.5em;color:rgba(255,255,255,.85);text-shadow:0 1px 3px rgba(0,0,0,.6);padding:0 5%';
         document.body.appendChild(el);
     }
-    el.textContent = text + (detail ? ' — ' + detail : '');
+    // подробность с заглавной буквы — отдельное предложение, со строчной — через тире
+    el.textContent = text + (detail ? (/^[A-ZА-ЯЁ]/.test(detail) ? '. ' : ' — ') + detail : '');
 }
 
 /* Ошибки до готовности Lampa — выводим на экран, чтобы было видно, почему запуск встал. */
@@ -224,13 +240,66 @@ function bsStallCheck() {
     if (bsLookHeld > bsLookCounted) { var more = bsLookHeld - bsLookCounted; bsLookCounted = bsLookHeld; setTimeout(bsStallCheck, more); return; }
     if (!window.appready) {
         bsStatus('Lampa не запустилась за 2,5 минуты', (bsStage ? 'Этап: ' + (BS_STAGES[bsStage] || bsStage) + '. ' : '') +
-            'Сфотографируйте экран и перезапустите приложение.', false);
+            'Сфотографируйте экран и ' + bsRetryHint(), false);
+        bsRetryOffer();
         clearInterval(bsStageTimer);
     }
 }
 setTimeout(bsStallCheck, 150000);
 
+/* Запуск сорвался (ни одна копия Lampa не поднялась или встала на 2,5 минуты) — на карточке кнопка «Повторить»:
+ * мышью, пальцем или OK пульта — перезагрузка страницы. Кнопка и слушатель OK живут, только пока приложение не показано
+ * (ни appready, ни show_app — дальше OK принадлежит Lampa) и пока кнопка на экране: новая надпись (bsStatus) или
+ * спрятанная карточка (bsHideStatus) убирают и то и другое. Перезагрузка — одна на нажатие: автоповтор зажатой OK и
+ * первая секунда после появления кнопки не считаются (иначе зажатая кнопка перезагружала бы страницу по кругу). */
+var bsRetryOn = false, bsRetryKey = null, bsRetryAt = 0;
+function bsRetryLive() {
+    return bsRetryOn && !window.appready && !window.show_app && !!document.getElementById('bs-retry');
+}
+function bsRetryDrop() {
+    if (!bsRetryOn) return;
+    bsRetryOn = false;
+    try { if (bsRetryKey) document.removeEventListener('keydown', bsRetryKey); } catch (e) {}
+    bsRetryKey = null;
+    try { var b = document.getElementById('bs-retry'); if (b && b.parentNode) b.parentNode.removeChild(b); } catch (e) {}
+}
+function bsRetryOffer() {
+    if (bsRetryOn || window.appready || window.show_app) return;
+    try {
+        var host = document.querySelector('.bs-boot') || document.getElementById('bs-status');
+        if (!host) return;                                        // кнопку показать негде — и OK не перехватываем
+        var go = function () {
+            var live = bsRetryLive();
+            bsRetryDrop();
+            if (live) { try { window.location.reload(); } catch (e) {} }
+        };
+        var b = document.createElement('div');
+        b.id = 'bs-retry';
+        b.textContent = 'Повторить';
+        b.style.cssText = 'display:inline-block;margin-top:.8em;padding:.45em 1.6em;border-radius:.5em;background:#fff;' +
+            'color:#1d1f20;font-size:1.25em;font-weight:600;text-shadow:none;cursor:pointer';
+        b.onclick = go;
+        host.appendChild(b);
+        bsRetryOn = true;
+        bsRetryAt = Date.now();
+        bsRetryKey = function (e) {
+            if (!bsRetryLive()) return bsRetryDrop();
+            if (!e || e.keyCode !== 13 || e.repeat || Date.now() - bsRetryAt < 1000) return;
+            go();
+        };
+        document.addEventListener('keydown', bsRetryKey);
+    } catch (e) {}
+}
+/** Что нажать: «(OK на пульте)» — только там, где пульт есть (ТВ и приставки), в браузере и на телефоне — без скобок. */
+function bsRetryHint() {
+    var tv = false;
+    try { tv = window.BSDevice && typeof window.BSDevice.tv === 'function' ? !!window.BSDevice.tv() : !!window.tizen; } catch (e) { tv = false; }
+    return 'нажмите «Повторить»' + (tv ? ' (OK на пульте)' : '') + '.';
+}
+
 function bsHideStatus() {
+    bsPreHide();
+    bsRetryDrop();
     if (window.BSBoot) BSBoot.hide();
     var el = document.getElementById('bs-status');
     if (!el) return;
@@ -572,7 +641,11 @@ function bsLookGate(go) {
     try { held = !!(window.BSLook && typeof BSLook.hold === 'function' && BSLook.hold(go)); } catch (e) { held = false; }
     if (held) { if (!bsLookSince) bsLookSince = Date.now(); }
     else if (bsLookSince) { bsLookHeld += Date.now() - bsLookSince; bsLookSince = 0; }
-    return held;
+    if (held) return true;
+    // Второе условие запуска ядра — файлы стилей страницы (index.html: в head с media="print", первый кадр не держат):
+    // ядро строит экран и меряет его со стилями. Ещё не пришли — ждём: страница позовёт go(), когда придут (или через
+    // 15 с — тогда без них, как при ошибке файла). У старой страницы в установленном пакете bsCssWait нет — не ждём.
+    try { return typeof window.bsCssWait === 'function' && window.bsCssWait(go) === true; } catch (e) { return false; }
 }
 
 /* Ядро с сервера byskaz идёт по открытому http (https у byskaz нет) — подменить его может кто угодно на пути
@@ -623,7 +696,8 @@ function loadFromLocal(source){
     bsCssKeep(null, function () {                                   // стили этой сборки уже на странице
         createScript('app.js', function(){
             console.log('Load local error');
-            bsStatus('Не удалось запустить Lampa', 'Проверьте интернет и перезапустите приложение.', false);
+            bsStatus('Не удалось запустить Lampa', 'Проверьте интернет и ' + bsRetryHint(), false);
+            bsRetryOffer();
         });
     });
 }
@@ -693,6 +767,8 @@ function countdown() {
         bsDropOldCopy();
         return;
     }
+    // сервер молчит уже 6 с (своей копии ядра нет — первый запуск): на заставке пишем, чего ждём; надпись уйдёт с экраном загрузки Lampa
+    if (timeLeft === 9 && !bsStarted && !bsLookSince) bsStatus('Сервер Lampa не отвечает', 'Через несколько секунд запустится встроенная версия.');
     if (checking && timeLeft > 0) { timeLeft--; return; }
 
     if (timeLeft <= 0) {
