@@ -626,6 +626,128 @@
         };
     }
 
+    /* ---------- строка вкладок на экране раздела (владелец 2026-12-16: «захожу в раздел "В качестве" — потом пропадают
+     *  вкладки все, и не только тут») ----------
+     *  Раздел Lampa (пункт меню плагина, «Релизы», «Спорт»…) открывает свой экран поверх главной. На нём — то же меню сверху
+     *  с выбранным «Для вас» и под ним строка вкладок главной с выбранной вкладкой этого раздела: вверх с экрана — на строку,
+     *  влево / вправо — по вкладкам, ОК — как на главной: сервис или «Всё» — назад на главную, на эту вкладку; другой раздел —
+     *  вместо этого экрана (назад на главную и сразу его экран: история не копится); «Назад» — на главную, на вкладку раздела.
+     *  Строка — одна на весь «Стрим» (#bs-sec-tabs у body, как меню сверху), только пока этот экран в работе: открыли поверх
+     *  карточку, поиск, другой экран — строку убираем (вернулись — ставим снова), экран закрыт — убираем; слушатели — у её
+     *  вкладок (уходят с ней), таймеров нет. Экран раздела помечаем при его создании (bs_sec, 'init'): ОК на вкладке
+     *  раздела — следующий экран поверх этой главной за SB_WAIT мс (пункт плагина может открыть экран не сразу). Свои экраны
+     *  во весь экран («Караоке», «YouTube») и окна поверх главной («Телеканалы», «Музыка») — без строки, как раньше.
+     *  Пометка сохраняется с экраном (Lampa: «последний экран» при запуске) — поэтому строка только если прямо под экраном —
+     *  главная со вкладками (после перезапуска её нет — строки нет). */
+    // SB_LEFT — отступ строки слева, как у строки главной (поле меню Lampa 1.8em + отступ строки 2.4em); SB_H — место под меню
+    // и строкой (строка кончается на ~8.4em) с зазором — экран раздела начинается ниже
+    var CT_STABS = 'bs_stream_sectabs', SB_ID = 'bs-sec-tabs', SB_WAIT = 2000, SB_LEFT = 4.2, SB_H = 9.2;
+    var SB = { el: null, tabs: null, act: null, id: '', last: null, prev: '', want: null };
+    /** ОК на вкладке раздела id (с главной home): следующий экран поверх неё — экран раздела. '' — не ждём. */
+    function secWant(id, home) { SB.want = id && home ? { id: id, home: home, at: Date.now() } : null; }
+    /** Экран создаётся ('init', до 'start'; ядро ещё не положило его в список): открыт с вкладки раздела — пометить. */
+    function secMark(o) {
+        var w = SB.want, a = null;
+        if (!w || !o || typeof o !== 'object') return;
+        SB.want = null;                                             // ждём только первый экран после ОК
+        // карточка фильма и наши экраны — не экран раздела (пункт плагина ничего не открыл, а человек за эти 2 с ушёл дальше)
+        if (Date.now() - w.at > SB_WAIT || o === w.home || o.component === 'full' || /^bs_/.test(String(o.component || ''))) return;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        if (a !== w.home) return;                                   // поверх той самой главной (не замена её и не глубже)
+        o.bs_sec = w.id;
+        S.tabsFocus = 'tab:' + w.id;                                // экран открылся и позже ОК (пункт плагина) — «Назад» тоже на вкладку
+        secGuard(o);
+    }
+    /** Вкладка раздела для экрана o ('' — строки нет): помечен, сейчас верхний, под ним — главная со вкладками. */
+    function secAt(o) {
+        if (!o || typeof o !== 'object' || !o.bs_sec || !S.on || !TN.on) return '';
+        var all = [], b, c;
+        try { all = Lampa.Activity.all() || []; } catch (e) {}
+        b = all.length > 1 && all[all.length - 1] === o ? all[all.length - 2] : null;
+        if (!b || b.component !== 'main' || b.source === NP || b.source === MINE) return '';
+        c = secById(o.bs_sec);
+        return c && !c.own && !c.go ? o.bs_sec : '';
+    }
+    /** Экран начался / закрыт: строка — у экрана раздела, у остальных её нет. */
+    function secBarSync(o) {
+        var id = secAt(o);
+        if (!id) return secBarOff();
+        if (SB.el && SB.act === o && SB.id === id) return;
+        secBarOff();
+        var C = Lampa.Controller, wrap = div('bs-stabs'), on = null, bar;
+        wrap.id = SB_ID;
+        bar = tabsBar(id, null, '', function (box, key, text, sel, cls) {
+            var t = div('bs-tab selector' + (sel ? ' bs-tab--on' : '') + (cls ? ' ' + cls : ''), box, text);
+            t.setAttribute('data-tab', key);
+            if (sel) on = t;
+            $(t).on('hover:focus', function () { SB.last = t; tabsScroll(SB.tabs, t); })
+                .on('hover:enter', function () { step('вкладки раздела', function () { secBarGo(key); }); });
+            return t;
+        });
+        wrap.appendChild(bar);
+        SB.el = wrap; SB.tabs = bar; SB.act = o; SB.id = id; SB.last = on;
+        (document.body || document.documentElement).appendChild(wrap);
+        bodyClass('bs-sec-on', true);
+        C.add(CT_STABS, {
+            toggle: function () {
+                if (!SB.tabs) return C.toggle(SB.prev || 'content');
+                // фокус экрана под строкой не виден, пока пульт на ней (иначе две «таблетки»)
+                try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
+                C.collectionSet(SB.tabs);
+                C.collectionFocus(SB.last || false, SB.tabs);
+            },
+            left: function () { secBarStep(-1); },
+            right: function () { secBarStep(1); },
+            up: function () { topFocus(''); },
+            down: function () { C.toggle(SB.prev || 'content'); },
+            back: function () { secBarBack(); }
+        });
+        if (on) tabsScroll(bar, on);                                // много вкладок — выбранная видна
+        try { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); } catch (e) {}
+        topLook();
+    }
+    function secBarOff() {
+        if (!SB.el) return;
+        try { $(SB.el).remove(); } catch (e) { if (SB.el.parentNode) SB.el.parentNode.removeChild(SB.el); }
+        SB.el = SB.tabs = SB.act = SB.last = null;
+        SB.id = SB.prev = '';
+        bodyClass('bs-sec-on', false);
+        topLook();
+    }
+    /** Пульт — на строку (вверх с экрана, вниз из меню сверху). prev — откуда пришли (туда вернёт «вниз»). */
+    function secBarFocus(prev) {
+        if (!SB.el || !SB.tabs) return false;
+        if (prev && prev !== CT_STABS && !GUARD_PASS.test(prev)) SB.prev = prev;
+        Lampa.Controller.toggle(CT_STABS);
+        return true;
+    }
+    function secBarStep(d) {
+        var f = SB.last, line = f && f.parentNode, sib = line && line.querySelectorAll ? line.querySelectorAll('.bs-tab') : [], i;
+        for (i = 0; i < sib.length; i++) if (sib[i] === f) break;
+        var n = sib[i + d];
+        if (!n || i >= sib.length) return;
+        SB.last = n;
+        Lampa.Controller.collectionFocus(n, SB.tabs);
+    }
+    /** «Назад» со строки — как с экрана раздела: на главную, фокус на вкладку раздела. */
+    function secBarBack() {
+        S.tabsFocus = 'tab:' + SB.id;
+        Lampa.Activity.backward();
+    }
+    /** ОК на вкладке строки: назад на главную (фокус — на эту вкладку) и там — как ОК на ней. */
+    function secBarGo(key) {
+        var id = key.indexOf('tab:') === 0 ? key.slice(4) : '', A = Lampa.Activity, all = [], home, a = null;
+        if (!id || !SB.act || id === SB.id) return;                // своя вкладка — ничего (как выбранная на главной)
+        try { all = A.all() || []; } catch (e) {}
+        home = all[all.length - 2];
+        S.tabsFocus = key;
+        A.backward();
+        try { a = A.active(); } catch (e) {}
+        if (!home || a !== home) return;                            // назад не вышло — дальше не идём
+        if (id === 'mine') return svcPick();
+        svcGo(id, '', key);                                          // «Всё», сервис — вкладка главной; раздел — его экран
+    }
+
     /** Фон плашки сервиса в афише: цвет плитки сервиса; светлая плитка (белый текст хуже 4.5 : 1 по WCAG) — темнее
      *  шагами по 12%, пока текст не читается. Считается один раз на сервис. */
     function svcPill(s) {
@@ -1069,10 +1191,11 @@
             var s = svcById(id);
             if (!s) return;
             put('tab:' + id, s.tab || s.name, curTab === id);
-            if (id === NY.id && kar) put('tab:sec_karaoke', 'Караоке', false, 'bs-tab--sec');   // «Караоке» — сразу за «Новым годом»
+            if (id === NY.id && kar) put('tab:sec_karaoke', 'Караоке', curTab === 'sec_karaoke', 'bs-tab--sec');   // «Караоке» — сразу за «Новым годом»
         });
-        // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет
-        mine.forEach(function (id) { var c = secById(id); if (c && !(kar && id === 'sec_karaoke') && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
+        // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет;
+        // выбранной вкладка раздела бывает только в строке на его экране (secBarSync)
+        mine.forEach(function (id) { var c = secById(id); if (c && !(kar && id === 'sec_karaoke') && secAvail(c)) put('tab:' + id, c.name, curTab === id, 'bs-tab--sec'); });
         put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
             bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
@@ -1167,8 +1290,9 @@
             // «Назад» из раздела — фокус снова на эту вкладку (onController), но только если раздел открыл свой экран:
             // у окна поверх главной («Телеканалы», «Музыка») и у «раздела нет» возврата экрана не будет, и запись
             // сработала бы позже — «Назад» с карточки увёл бы на вкладку раздела (ревью 2.4.25)
-            var was = null, now = null;
+            var was = null, now = null, sc = secById(tab);
             try { was = Lampa.Activity.active(); } catch (e) {}
+            secWant(sc && !sc.own && !sc.go ? tab : '', was);       // экран, который раздел откроет, — со строкой вкладок (secMark)
             secOpen(tab);
             try { now = Lampa.Activity.active(); } catch (e) {}
             if (now && now !== was) { S.tabsFocus = focusKey || ''; secGuard(now); }

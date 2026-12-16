@@ -748,6 +748,7 @@ var BSStream = (function () {
         if (c === 'full' && e.type === 'init') { S.fullAt = Date.now(); S.okReal = false; }   // двойной ОК: okGuard (00-core.js); окно — от создания карточки; ОК, открывший её, уже сработал
         if (e.type === 'init') {
             S.live = '';                                           // новый экран: его контроллер ещё не включался
+            step('вкладки раздела', function () { secMark(o); });   // экран открыт с вкладки раздела — пометить (20-data-services.js)
             step('серия', function () { episodeSeed(o); });
             if (c === 'main') {
                 var comp = o.activity && o.activity.component;
@@ -767,6 +768,7 @@ var BSStream = (function () {
             if (c === 'main' && o.source === MINE) step('моё', function () { mineEmptyUse(o.activity && o.activity.component); });
         }
         if (e.type === 'archive') step('полоса', function () { railReturn(o); });
+        if (e.type === 'destroy' && SB.act === o) step('вкладки раздела', secBarOff);
         if (e.type === 'start') {
             step('ряд: ещё', function () { pillStart(o); });
             step('серия', function () { episodeLeft(o); });
@@ -788,6 +790,7 @@ var BSStream = (function () {
             step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
             step('полоса', function () { railItems(); railMark(o); });
             step('меню сверху', function () { topScreen(o); });
+            step('вкладки раздела', function () { secBarSync(o); });
         }
     }
 
@@ -915,7 +918,7 @@ var BSStream = (function () {
     // экраны с меню сверху (те, где была полоса и которые открываются из меню)
     var TOP_SCREENS = { main: 1, category: 1, category_full: 1, bs_turk: 1, bs_turk_grid: 1, favorite: 1, bs_continue: 1 };
     // пульт у экрана (не у окна поверх него): отсюда вверх / «Назад» ведут в меню
-    var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1 };
+    var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1, bs_stream_sectabs: 1 };
     var BACK_KEYS = [8, 27, 461, 10009, 88];
     var TN = { on: false, el: null, items: {}, shown: false, cur: '', want: '', prev: '', going: false, fromMenu: false, set: null, foc: null,
         hidden: false, clockT: 0, focF: null, back: null };
@@ -945,6 +948,8 @@ var BSStream = (function () {
         TN.on = false;
         TN.shown = false;
         clearTimeout(TN.clockT);
+        secWant('', null);
+        secBarOff();                                               // строка вкладок экрана раздела — только с меню сверху
         bodyClass('bs-stream-top', false);
         bodyClass('bs-tn-on', false);
         bodyClass('bs-tn-sec', false);
@@ -1008,11 +1013,12 @@ var BSStream = (function () {
     /** Экран начался ('activity' start): есть ли на нём меню и какой раздел выбран. */
     function topScreen(o) {
         if (!TN.on) return;
-        var c = o && o.component;
-        TN.shown = !!c && TOP_SCREENS.hasOwnProperty(c);
-        TN.cur = TN.shown ? topSection(o) : '';
+        var c = o && o.component, sec = secAt(o);
+        // экран раздела Lampa, открытый с вкладки главной (secBarSync): меню и на нём, выбрано «Для вас» — он часть главной
+        TN.shown = !!c && (TOP_SCREENS.hasOwnProperty(c) || !!sec);
+        TN.cur = sec ? 'home' : TN.shown ? topSection(o) : '';
         bodyClass('bs-tn-on', TN.shown);
-        bodyClass('bs-tn-sec', TN.shown && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
+        bodyClass('bs-tn-sec', TN.shown && !sec && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
         topMark();
         topLook();
     }
@@ -1030,7 +1036,7 @@ var BSStream = (function () {
             toggle: function () {
                 if (!TN.el) return C.toggle('content');
                 // на экране фокус не виден, пока пульт в меню (иначе две «таблетки»: «Смотреть» и пункт меню)
-                try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
+                try { $('.activity--active .selector.focus,#' + SB_ID + ' .selector.focus').removeClass('focus'); } catch (e) {}
                 C.collectionSet(TN.el);
                 var target = TN.items[TN.want] || TN.items.home;
                 // У собственной строки все пункты видимы вместе. Не читаем offsetParent
@@ -1069,6 +1075,7 @@ var BSStream = (function () {
             try { a = Lampa.Activity.active(); } catch (e) {}
             var c = a && a.activity && a.activity.component;
             if (c && fn(c, 'bsTabs') && c.bsTabs()) return;
+            if (SB.el && SB.act === a && secBarFocus('')) return;   // экран раздела: вкладки тоже сразу под меню
             Lampa.Controller.toggle(S.live && TOP_LIVE[S.live] ? S.live : 'content');
         } finally { TN.going = false; }
     }
@@ -1131,6 +1138,12 @@ var BSStream = (function () {
             try { Lampa.Noty.show('Раздел «Турецкие сериалы» недоступен'); } catch (e) {}
             return;
         }
+        if (secAt(a)) {                                    // экран раздела (часть главной, выбрано «Для вас»)
+            if (key === 'home') { S.tabsFocus = ''; return A.backward(); }   // «Для вас» — назад на главную, фокус в меню
+            var so = topObj(key);
+            if (so) A.replace(so, true);                   // другой пункт — вместо экрана раздела: «Назад» с него — на главную
+            return;
+        }
         if (topSection(a) === key) {
             if (key === 'home' && a.source === SVC_SRC) return svcGo('all', '', '');   // «Для вас» с вкладки сервиса — «Всё»
             return topDown();                              // уже здесь — на экран
@@ -1162,6 +1175,8 @@ var BSStream = (function () {
             var key = '';
             if (TN.set && TN.set.armed) key = 'set';
             else if (prev === 'menu' && TN.fromMenu) key = 'apps';
+            // экран раздела: вверх с его верхнего ряда (любой пульт экрана, и плагина) — на строку вкладок под меню
+            else if (SB.el && prev && prev !== CT_STABS && !GUARD_PASS.test(prev)) { later(function () { secBarFocus(prev); }); return true; }
             else if (prev && TOP_LIVE[prev]) key = TN.cur || 'home';       // вверх с верхнего ряда экрана (ядро уходит в шапку)
             if (!key) return false;
             TN.set = null;
@@ -1204,7 +1219,7 @@ var BSStream = (function () {
         else if (en !== TOP && TOP_LIVE[en]) hide = topDeep();
         if (hide !== TN.hidden) { TN.hidden = hide; bodyClass('bs-tn-hide', hide); }
         // вкладка сервиса, сетка «Турецких»: свои строки сразу под меню — тень меню только за его строкой (иначе гасит их)
-        var short = TN.shown && topShort();
+        var short = TN.shown && (!!SB.el || topShort());
         if (short !== !!TN.short) { TN.short = short; bodyClass('bs-tn-short', short); }
     }
     /* topLook — на каждой стрелке. Поиск по экрану класса, которого на нём нет (.bs-sh--empty, .bs-tk--grid), проходит все
@@ -1295,7 +1310,7 @@ var BSStream = (function () {
             var was = TN.foc, ctrl = en.controller;
             later(function () {
                 var now = Lampa.Controller.enabled() || {};
-                if (now.controller === ctrl && TN.foc === was) topFocus();
+                if (now.controller === ctrl && TN.foc === was) { if (name === CT_STABS || !secBarFocus(name)) topFocus(); }
                 else topLook();
             });
             return;
@@ -1424,6 +1439,17 @@ var BSStream = (function () {
             // владелец 2026-12-10: «вкладки склеились» с меню — зазор 4 → ~11 px при 1280 (было top:4.9em)
             B + ' .bs-sh--svc .bs-tabs,' + B + ' .bs-sh--home .bs-tabs{top:5.4em}',
             B + '.bs-tn-short .bs-tn{height:4.9em}',
+            // экран раздела Lampa с вкладки главной (secBarSync): строка вкладок — там же, где на главной (под меню, тот же
+            // отступ слева), поверх экрана; экран — ниже неё: место сверху и списки ядра (высота окна по JS) короче на него.
+            // Меню уехало (всё меню Lampa открыто) — уезжает и строка (только opacity / transform)
+            '#' + SB_ID + '{display:none}',
+            B + '.bs-tn-on.bs-sec-on #' + SB_ID + '{display:block;position:fixed;z-index:16;left:0;top:0;right:0;height:0;' + tr('transform', 'translateZ(0)') +
+                ';-webkit-transition:-webkit-transform .2s ' + EASE + ',opacity .2s ' + EASE + ';transition:transform .2s ' + EASE + ',opacity .2s ' + EASE + '}',
+            B + '.bs-tn-on.bs-sec-on.bs-tn-hide #' + SB_ID + '{opacity:0;' + tr('transform', 'translate3d(0,-9em,0)') + '}',
+            'body.bs-stream-lite #' + SB_ID + ',body.no--animation #' + SB_ID + '{-webkit-transition:none!important;transition:none!important}',
+            '#' + SB_ID + ' .bs-tabs{top:5.4em;left:' + SB_LEFT + 'em}',
+            'html ' + B + '.bs-tn-on.bs-sec-on .activity--active .activity__body:before{content:""!important;display:block!important;padding:0!important;font-size:1em!important;height:' + SB_H + 'em!important}',
+            'html ' + B + '.bs-tn-on.bs-sec-on .activity--active .layer--wheight{max-height:calc(100vh - ' + SB_H + 'em)}',
             // сетка «Турецких» (restyle-tk): заголовок — под меню; строка «Турецкие сериалы» не нужна — раздел выбран в меню
             // воздух под меню ~0.8em (тестер 2.4.23 I: «2026» было в 4–7 px от меню)
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:5.5em}',
@@ -2114,6 +2140,128 @@ var BSStream = (function () {
         };
     }
 
+    /* ---------- строка вкладок на экране раздела (владелец 2026-12-16: «захожу в раздел "В качестве" — потом пропадают
+     *  вкладки все, и не только тут») ----------
+     *  Раздел Lampa (пункт меню плагина, «Релизы», «Спорт»…) открывает свой экран поверх главной. На нём — то же меню сверху
+     *  с выбранным «Для вас» и под ним строка вкладок главной с выбранной вкладкой этого раздела: вверх с экрана — на строку,
+     *  влево / вправо — по вкладкам, ОК — как на главной: сервис или «Всё» — назад на главную, на эту вкладку; другой раздел —
+     *  вместо этого экрана (назад на главную и сразу его экран: история не копится); «Назад» — на главную, на вкладку раздела.
+     *  Строка — одна на весь «Стрим» (#bs-sec-tabs у body, как меню сверху), только пока этот экран в работе: открыли поверх
+     *  карточку, поиск, другой экран — строку убираем (вернулись — ставим снова), экран закрыт — убираем; слушатели — у её
+     *  вкладок (уходят с ней), таймеров нет. Экран раздела помечаем при его создании (bs_sec, 'init'): ОК на вкладке
+     *  раздела — следующий экран поверх этой главной за SB_WAIT мс (пункт плагина может открыть экран не сразу). Свои экраны
+     *  во весь экран («Караоке», «YouTube») и окна поверх главной («Телеканалы», «Музыка») — без строки, как раньше.
+     *  Пометка сохраняется с экраном (Lampa: «последний экран» при запуске) — поэтому строка только если прямо под экраном —
+     *  главная со вкладками (после перезапуска её нет — строки нет). */
+    // SB_LEFT — отступ строки слева, как у строки главной (поле меню Lampa 1.8em + отступ строки 2.4em); SB_H — место под меню
+    // и строкой (строка кончается на ~8.4em) с зазором — экран раздела начинается ниже
+    var CT_STABS = 'bs_stream_sectabs', SB_ID = 'bs-sec-tabs', SB_WAIT = 2000, SB_LEFT = 4.2, SB_H = 9.2;
+    var SB = { el: null, tabs: null, act: null, id: '', last: null, prev: '', want: null };
+    /** ОК на вкладке раздела id (с главной home): следующий экран поверх неё — экран раздела. '' — не ждём. */
+    function secWant(id, home) { SB.want = id && home ? { id: id, home: home, at: Date.now() } : null; }
+    /** Экран создаётся ('init', до 'start'; ядро ещё не положило его в список): открыт с вкладки раздела — пометить. */
+    function secMark(o) {
+        var w = SB.want, a = null;
+        if (!w || !o || typeof o !== 'object') return;
+        SB.want = null;                                             // ждём только первый экран после ОК
+        // карточка фильма и наши экраны — не экран раздела (пункт плагина ничего не открыл, а человек за эти 2 с ушёл дальше)
+        if (Date.now() - w.at > SB_WAIT || o === w.home || o.component === 'full' || /^bs_/.test(String(o.component || ''))) return;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        if (a !== w.home) return;                                   // поверх той самой главной (не замена её и не глубже)
+        o.bs_sec = w.id;
+        S.tabsFocus = 'tab:' + w.id;                                // экран открылся и позже ОК (пункт плагина) — «Назад» тоже на вкладку
+        secGuard(o);
+    }
+    /** Вкладка раздела для экрана o ('' — строки нет): помечен, сейчас верхний, под ним — главная со вкладками. */
+    function secAt(o) {
+        if (!o || typeof o !== 'object' || !o.bs_sec || !S.on || !TN.on) return '';
+        var all = [], b, c;
+        try { all = Lampa.Activity.all() || []; } catch (e) {}
+        b = all.length > 1 && all[all.length - 1] === o ? all[all.length - 2] : null;
+        if (!b || b.component !== 'main' || b.source === NP || b.source === MINE) return '';
+        c = secById(o.bs_sec);
+        return c && !c.own && !c.go ? o.bs_sec : '';
+    }
+    /** Экран начался / закрыт: строка — у экрана раздела, у остальных её нет. */
+    function secBarSync(o) {
+        var id = secAt(o);
+        if (!id) return secBarOff();
+        if (SB.el && SB.act === o && SB.id === id) return;
+        secBarOff();
+        var C = Lampa.Controller, wrap = div('bs-stabs'), on = null, bar;
+        wrap.id = SB_ID;
+        bar = tabsBar(id, null, '', function (box, key, text, sel, cls) {
+            var t = div('bs-tab selector' + (sel ? ' bs-tab--on' : '') + (cls ? ' ' + cls : ''), box, text);
+            t.setAttribute('data-tab', key);
+            if (sel) on = t;
+            $(t).on('hover:focus', function () { SB.last = t; tabsScroll(SB.tabs, t); })
+                .on('hover:enter', function () { step('вкладки раздела', function () { secBarGo(key); }); });
+            return t;
+        });
+        wrap.appendChild(bar);
+        SB.el = wrap; SB.tabs = bar; SB.act = o; SB.id = id; SB.last = on;
+        (document.body || document.documentElement).appendChild(wrap);
+        bodyClass('bs-sec-on', true);
+        C.add(CT_STABS, {
+            toggle: function () {
+                if (!SB.tabs) return C.toggle(SB.prev || 'content');
+                // фокус экрана под строкой не виден, пока пульт на ней (иначе две «таблетки»)
+                try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
+                C.collectionSet(SB.tabs);
+                C.collectionFocus(SB.last || false, SB.tabs);
+            },
+            left: function () { secBarStep(-1); },
+            right: function () { secBarStep(1); },
+            up: function () { topFocus(''); },
+            down: function () { C.toggle(SB.prev || 'content'); },
+            back: function () { secBarBack(); }
+        });
+        if (on) tabsScroll(bar, on);                                // много вкладок — выбранная видна
+        try { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); } catch (e) {}
+        topLook();
+    }
+    function secBarOff() {
+        if (!SB.el) return;
+        try { $(SB.el).remove(); } catch (e) { if (SB.el.parentNode) SB.el.parentNode.removeChild(SB.el); }
+        SB.el = SB.tabs = SB.act = SB.last = null;
+        SB.id = SB.prev = '';
+        bodyClass('bs-sec-on', false);
+        topLook();
+    }
+    /** Пульт — на строку (вверх с экрана, вниз из меню сверху). prev — откуда пришли (туда вернёт «вниз»). */
+    function secBarFocus(prev) {
+        if (!SB.el || !SB.tabs) return false;
+        if (prev && prev !== CT_STABS && !GUARD_PASS.test(prev)) SB.prev = prev;
+        Lampa.Controller.toggle(CT_STABS);
+        return true;
+    }
+    function secBarStep(d) {
+        var f = SB.last, line = f && f.parentNode, sib = line && line.querySelectorAll ? line.querySelectorAll('.bs-tab') : [], i;
+        for (i = 0; i < sib.length; i++) if (sib[i] === f) break;
+        var n = sib[i + d];
+        if (!n || i >= sib.length) return;
+        SB.last = n;
+        Lampa.Controller.collectionFocus(n, SB.tabs);
+    }
+    /** «Назад» со строки — как с экрана раздела: на главную, фокус на вкладку раздела. */
+    function secBarBack() {
+        S.tabsFocus = 'tab:' + SB.id;
+        Lampa.Activity.backward();
+    }
+    /** ОК на вкладке строки: назад на главную (фокус — на эту вкладку) и там — как ОК на ней. */
+    function secBarGo(key) {
+        var id = key.indexOf('tab:') === 0 ? key.slice(4) : '', A = Lampa.Activity, all = [], home, a = null;
+        if (!id || !SB.act || id === SB.id) return;                // своя вкладка — ничего (как выбранная на главной)
+        try { all = A.all() || []; } catch (e) {}
+        home = all[all.length - 2];
+        S.tabsFocus = key;
+        A.backward();
+        try { a = A.active(); } catch (e) {}
+        if (!home || a !== home) return;                            // назад не вышло — дальше не идём
+        if (id === 'mine') return svcPick();
+        svcGo(id, '', key);                                          // «Всё», сервис — вкладка главной; раздел — его экран
+    }
+
     /** Фон плашки сервиса в афише: цвет плитки сервиса; светлая плитка (белый текст хуже 4.5 : 1 по WCAG) — темнее
      *  шагами по 12%, пока текст не читается. Считается один раз на сервис. */
     function svcPill(s) {
@@ -2557,10 +2705,11 @@ var BSStream = (function () {
             var s = svcById(id);
             if (!s) return;
             put('tab:' + id, s.tab || s.name, curTab === id);
-            if (id === NY.id && kar) put('tab:sec_karaoke', 'Караоке', false, 'bs-tab--sec');   // «Караоке» — сразу за «Новым годом»
+            if (id === NY.id && kar) put('tab:sec_karaoke', 'Караоке', curTab === 'sec_karaoke', 'bs-tab--sec');   // «Караоке» — сразу за «Новым годом»
         });
-        // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет
-        mine.forEach(function (id) { var c = secById(id); if (c && !(kar && id === 'sec_karaoke') && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
+        // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет;
+        // выбранной вкладка раздела бывает только в строке на его экране (secBarSync)
+        mine.forEach(function (id) { var c = secById(id); if (c && !(kar && id === 'sec_karaoke') && secAvail(c)) put('tab:' + id, c.name, curTab === id, 'bs-tab--sec'); });
         put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
             bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
@@ -2655,8 +2804,9 @@ var BSStream = (function () {
             // «Назад» из раздела — фокус снова на эту вкладку (onController), но только если раздел открыл свой экран:
             // у окна поверх главной («Телеканалы», «Музыка») и у «раздела нет» возврата экрана не будет, и запись
             // сработала бы позже — «Назад» с карточки увёл бы на вкладку раздела (ревью 2.4.25)
-            var was = null, now = null;
+            var was = null, now = null, sc = secById(tab);
             try { was = Lampa.Activity.active(); } catch (e) {}
+            secWant(sc && !sc.own && !sc.go ? tab : '', was);       // экран, который раздел откроет, — со строкой вкладок (secMark)
             secOpen(tab);
             try { now = Lampa.Activity.active(); } catch (e) {}
             if (now && now !== was) { S.tabsFocus = focusKey || ''; secGuard(now); }
