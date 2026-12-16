@@ -11043,6 +11043,303 @@ async function serviceTests() {
                 socks.length === before && ls.live === true && ls.translating === false && ls.segs.length === 4 && ls.segs[3].start === 15 && lv.M._yt.hist()[0].l === true && lv.M._yt.resumeAt(lv.M._yt.hist()[0]) === 0);
             lv.M._yt.end();
         }
+        // перевод по ссылке (link): Android, на ТВ Samsung — bs_yt_mode = 'link'; Gemini смотрит ролик по ссылке, голос — Gemini TTS
+        {
+            const LK = 'AIzaSyLINKtestTESTtestTESTtestTESTtest2';
+            const wav = (n) => { const b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+                b.writeUInt32LE(24000, 24); b.writeUInt32LE(48000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40); for (let i = 0; i < n; i++) b.writeInt16LE(8192, 44 + i * 2); return b; };
+            const trAns = (list, raw) => JSON.stringify({ steps: [{ type: 'user_input' }, { type: 'model_output', content: [{ type: 'text', text: raw !== undefined ? raw : 'Mana:\n```json\n' + JSON.stringify(list) + '\n```\n' }] }], usage: { total_input_tokens: 78, total_output_tokens: 120 } });
+            const ttsAns = () => JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'audio', mime_type: 'audio/wav', data: wav(240).toString('base64') }] }], usage: { total_input_tokens: 10, total_output_tokens: 150 } });
+            const mkLink = (store, o) => {
+                o = o || {};
+                const h = { logs: [], reqs: [], nodes: [], acs: [], hs: {}, vol: [], setVol: [], plays: [], durs: [], decoded: [], sel: [], base: 1.7e12 };
+                h.clock = h.base;
+                const video = h.video = { currentTime: 0, duration: 600 };
+                Object.defineProperty(video, 'volume', { set: v => h.setVol.push(v), get: () => undefined, configurable: true });   // как мост YouTube ядра
+                const s = h.s = mkYt(Object.assign({ bs_yt: 'true', bs_yt_key: LK, bs_yt_mode: 'link' }, store), {
+                    Player: { opened: () => true, play: d => h.plays.push(d), playlist() {}, listener: { follow: (n, f) => { h.hs[n] = f; }, remove() {} } },
+                    PlayerVideo: { video: () => video, volume: v => h.vol.push(v), to: x => { video.currentTime = x; } },
+                    Select: { show: x => h.sel.push(x) }, Controller: { enabled: () => ({ name: 'player' }), toggle() {}, collectionFocus() {} } }, o.on);
+                h.V = s.M._yt;
+                class FD extends Date { static now() { return h.clock; } }
+                s.ctx.Date = FD;
+                s.ctx.console = { log: (...a) => h.logs.push(a.join(' ')) };
+                s.ctx.atob = x => Buffer.from(x, 'base64').toString('binary'); s.ctx.btoa = x => Buffer.from(x, 'binary').toString('base64');
+                s.ctx.addEventListener = () => {}; s.ctx.removeEventListener = () => {};
+                s.ctx.DataView = DataView; s.ctx.Uint8Array = Uint8Array;
+                s.ctx.XMLHttpRequest = function () { const x = this; x.h = {}; x.open = (m, u) => { x.m = m; x.u = u; }; x.setRequestHeader = (k, v) => { x.h[k] = v; }; x.send = b => { x.b = b; h.reqs.push(x); }; x.abort = () => { x.aborted = true; }; };
+                s.ctx.AudioContext = function () {
+                    const ac = this; h.acs.push(ac); ac.state = 'running'; ac.currentTime = 0; ac.destination = {}; ac.resume = () => {}; ac.close = () => { ac.closed = true; };
+                    ac.createGain = () => (ac.g = { gain: { value: 1 }, connect() {} }); ac.createDynamicsCompressor = () => ({ threshold: {}, knee: {}, ratio: {}, attack: {}, release: {}, connect() {} });
+                    ac.createBuffer = (c, n, r) => ({ duration: n / r, getChannelData: () => new Float32Array(n) });
+                    ac.createBufferSource = () => { const nd = { playbackRate: { value: 1 }, connect() {}, disconnect() { nd.disc = true; }, start(at) { nd.at = at; nd.started = true; }, stop() { nd.stopped = true; } }; h.nodes.push(nd); return nd; };
+                    ac.decodeAudioData = (buf, ok, err) => { h.decoded.push(Buffer.from(buf).slice(0, 4).toString()); if (o.decFail) return err(); ok({ duration: h.durs.length ? h.durs.shift() : 3 }); };
+                };
+                h.api = () => h.reqs.filter(x => x.u === 'https://generativelanguage.googleapis.com/v1beta/interactions');
+                h.body = x => JSON.parse(x.b);
+                h.tr = () => h.api().filter(x => h.body(x).input[0].type === 'video');
+                h.tts = () => h.api().filter(x => h.body(x).input[0].type === 'user_input');
+                h.open = () => h.api().filter(x => !x.status && !x.aborted);
+                h.ans = (x, st, body) => { x.status = st; x.responseText = body; x.onload(); };
+                h.tick = (t, ms) => { if (t !== undefined) video.currentTime = t; h.clock = ms !== undefined ? ms : h.base + video.currentTime * 1000; s.calls.intervals.slice(-1)[0](); };
+                // время идёт как в плеере — шагами по 0,2 с (прыжок больше 2 с — перемотка)
+                h.go = to => { for (let x = h.video.currentTime + 0.2; x < to - 1e-9; x += 0.2) h.tick(Math.round(x * 1000) / 1000); h.tick(to); };
+                h.ses = () => h.V.st().ses;
+                h.say = () => (h.V.st().sayEl ? h.V.st().sayEl.textContent : '');
+                return h;
+            };
+            // выбор способа
+            {
+                const a = mkLink({ bs_yt_mode: '' }), b = mkLink({}), c = mkLink({ bs_yt_mode: '' }, { on: false });
+                c.s.ctx.BS_ANDROID = true; c.s.ctx.AudioContext = function () {};
+                const d = mkLink({ bs_yt_mode: '' }, { on: false }); d.s.ctx.AudioContext = function () {};
+                const e = mkLink({ bs_yt_mode: '', bs_yt: 'false' }, { on: false }); e.s.ctx.BS_ANDROID = true; e.s.ctx.AudioContext = function () {};
+                const f = mkLink({ bs_yt_mode: '' }, { on: false }); f.s.ctx.BS_ANDROID = true; delete f.s.ctx.AudioContext;
+                t('youtube по ссылке: способ — ТВ Samsung «live» (как было), bs_yt_mode = «link» — по ссылке; Android — по ссылке',
+                    a.V.mode() === 'live' && b.V.mode() === 'link' && c.V.mode() === 'link' && a.V.avail() === true);
+                t('youtube по ссылке: раздел есть в Lampa на Android с WebAudio; браузер — нет; bs_yt = «false» и без WebAudio — нет',
+                    c.V.avail() === true && d.V.avail() === false && e.V.avail() === false && f.V.avail() === false);
+            }
+            // основной путь: плеер YouTube ядра, кусок → фразы → голос по времени плеера
+            {
+                const h = mkLink({}), V = h.V;
+                V.play({ id: 'aqz-KE-bpKQ', t: 'BBB', c: 'Blender', d: 600 }, { pos: 0 });
+                const ses = h.ses();
+                t('youtube по ссылке: ОК — плеер YouTube ядра (youtube: true, ссылка watch, пометка bs_yt); поток youtubei/v1/player не спрашиваем; «Перевод готовится…»',
+                    h.plays.length === 1 && h.plays[0].url === 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' && h.plays[0].youtube === true && h.plays[0].bs_yt === 'aqz-KE-bpKQ' &&
+                    h.reqs.every(x => x.u.indexOf('youtube.com') < 0) && !!ses && ses.link === true && ses.translating === true && h.say() === 'Перевод готовится…' && V.hist()[0].id === 'aqz-KE-bpKQ');
+                h.tick(0);
+                const r0 = h.tr()[0], b0 = r0 && h.body(r0);
+                t('youtube по ссылке: первый кусок 0–30 с — POST interactions, ключ только в заголовке x-goog-api-key (не в адресе), модель gemini-3.5-flash-lite, слой transcript',
+                    h.api().length === 1 && r0.m === 'POST' && r0.u.indexOf(LK) < 0 && r0.u.indexOf('key=') < 0 && r0.h['x-goog-api-key'] === LK && r0.h['Content-Type'] === 'application/json' &&
+                    b0.model === 'gemini-3.5-flash-lite' && b0.input[0].uri === 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' && b0.input[0].processing.content_layers.join() === 'transcript' &&
+                    b0.input[0].processing.start_offset === '0s' && b0.input[0].processing.end_offset === '30s' && b0.input[0].processing.type === 'static' && r0.b.indexOf(LK) < 0);
+                t('youtube по ссылке: просьба — язык словом (узбекский — латиницей), время от начала всего видео, JSON-список, речь не длиннее оригинала',
+                    /into Uzbek \(Latin script\)/.test(b0.input[1].text) && /START OF THE WHOLE VIDEO/.test(b0.input[1].text) && /\[\{"s":start,"e":end,"t":"translated phrase"\}\]/.test(b0.input[1].text) && /same time as the original or faster/.test(b0.input[1].text));
+                h.tick(0.2);
+                t('youtube по ссылке: перевод — один запрос разом', h.tr().length === 1);
+                h.ans(r0, 200, trAns([{ s: 1, e: 4, t: 'Salom dunyo' }, { s: 5, e: 11, t: 'Ikkinchi gap' }, { s: 12, e: 16, t: 'Uchinchi' }, { s: 20, e: 24, t: ' ' }, { s: 'x', t: 'y' }, { s: 45, e: 50, t: 'tashqarida' }]));
+                h.tick(0.4);
+                const tts0 = h.tts();
+                t('youtube по ссылке: фразы пришли — голос заказан по порядку, не больше двух разом; следующий кусок 30–90 с — заранее (до него меньше 40 с)',
+                    ses.lk.ph.map(p => p.s + '-' + p.e + ':' + p.t).join('|') === '1-4:Salom dunyo|5-11:Ikkinchi gap|12-16:Uchinchi' && tts0.length === 2 && h.body(tts0[0]).input[0].content[0].text === 'Salom dunyo' &&
+                    h.body(tts0[1]).input[0].content[0].text === 'Ikkinchi gap' && h.body(tts0[0]).model === 'gemini-3.8-flash-lite-tts' && h.body(tts0[0]).generation_config.speech_config[0].voice === 'Kore' &&
+                    h.body(tts0[0]).response_format.type === 'audio' && h.tr().length === 2 && h.body(h.tr()[1]).input[0].processing.start_offset === '30s' && h.body(h.tr()[1]).input[0].processing.end_offset === '90s');
+                h.durs.push(6);
+                h.ans(tts0[0], 200, ttsAns());
+                h.tick(0.6);
+                t('youtube по ссылке: голос пришёл (WAV → decodeAudioData) — место освободилось, заказан третий', h.decoded[0] === 'RIFF' && ses.lk.ph[0].st === 'ok' && h.tts().length === 3 && h.body(h.tts()[2]).input[0].content[0].text === 'Uchinchi');
+                h.tick(0.9);
+                t('youtube по ссылке: до начала фразы — тишина', h.nodes.length === 0);
+                h.tick(1.0);
+                t('youtube по ссылке: плеер дошёл до фразы — голос через общую шину (громкость 200%); длинная для своего места — быстрее, но не больше 1,25; оригинал 10% мосту, в настройку плеера не пишем',
+                    h.nodes.length === 1 && h.nodes[0].started && h.nodes[0].playbackRate.value === 1.25 && h.acs[0].g.gain.value === 2 && h.setVol.slice(-1)[0] === 0.1 && h.vol.length === 0 && /^Перевод идёт: узбекский/.test(h.say()));
+                h.durs.push(3); h.ans(h.tts()[1], 200, ttsAns());
+                h.go(5.3);
+                t('youtube по ссылке: следующая фраза наступила, а прежняя ещё звучит — две разом не звучат', h.nodes.length === 1 && ses.lk.ph[1].st === 'ok');
+                h.go(6.3);
+                t('youtube по ссылке: прежняя кончилась — следующая звучит, хоть и опоздала на 1,3 с (до 1,5 можно); места хватает — обычная скорость',
+                    h.nodes.length === 2 && h.nodes[1].playbackRate.value === 1 && ses.lk.ph[1].st === 'done');
+                h.go(10); h.go(10.8);
+                t('youtube по ссылке: фразы кончились — оригинал в прежней громкости (не сразу: паузы между фразами короче 0,7 с не дёргают)', h.setVol.slice(-1)[0] === 1 && !ses.duck);
+                const t3 = h.tts()[2];
+                h.go(13.6);
+                t('youtube по ссылке: голос опоздал больше чем на 1,5 с — фраза пропущена, заказ отменён', ses.lk.ph[2].st === 'skip' && t3.aborted === true && h.nodes.length === 2);
+                // фразы следующего куска — голос только на 25 с вперёд
+                const r1 = h.tr()[1];
+                h.ans(r1, 200, trAns([{ s: 10, e: 14, t: 'Otnositelno' }, { s: 15, e: 19, t: 'Ikkinchi' }]));   // время от начала куска (30 с)
+                h.go(14);
+                t('youtube по ссылке: время в ответе от начала куска — сдвинуто к началу видео (40 и 45 с); голос для фраз дальше 25 с не заказан',
+                    ses.lk.ph.filter(p => p.n === 1).map(p => p.s).join() === '40,45' && !h.tts().some(x => h.body(x).input[0].content[0].text === 'Otnositelno'));
+                h.go(15.2);
+                t('youtube по ссылке: фраза вошла в 25 с — голос заказан', h.tts().some(x => h.body(x).input[0].content[0].text === 'Otnositelno'));
+                // перемотка назад: голос заново с нового места, готовое не заказываем снова
+                const nTts = h.tts().length, inFlight = h.open().filter(x => h.body(x).input[0].type === 'user_input');
+                h.tick(0.5);
+                t('youtube по ссылке: перемотка — заказанный голос отменён; уже готовые фразы после нового места снова к показу без новых запросов; пропущенная — голос заказан снова',
+                    inFlight.length >= 1 && inFlight.every(x => x.aborted) && ses.lk.ph[0].st === 'ok' && ses.lk.ph[1].st === 'ok' && ses.lk.ph[2].st === 'load' && h.body(h.tts().slice(-1)[0]).input[0].content[0].text === 'Uchinchi');
+                h.tick(1.0);
+                t('youtube по ссылке: после перемотки фраза звучит снова из памяти', h.nodes.length === 3 && h.tts().filter(x => h.body(x).input[0].content[0].text === 'Salom dunyo').length === 1 && h.tts().length >= nTts);
+                // пауза: стоит paused и время не идёт — голос молчит, оригинал в прежней громкости; дальше — с места плеера
+                h.video.paused = true; h.tick(1.0, h.clock + 500);
+                t('youtube по ссылке: пауза — голос остановлен, оригинал в прежней громкости', ses.pausedNow === true && h.nodes[2].stopped === true && h.setVol.slice(-1)[0] === 1);
+                h.video.paused = false; h.tick(1.2);
+                t('youtube по ссылке: видео пошло — прерванная фраза не повторяется', ses.pausedNow === false && h.nodes.length === 3);
+                h.go(5.1);
+                t('youtube по ссылке: дальше — следующая фраза в своё время', h.nodes.length === 4);
+                // долгая перемотка вперёд: кусок под новым местом
+                h.tick(100);
+                const last = h.tr().slice(-1)[0];
+                t('youtube по ссылке: перемотка на 1:40 — голос замолк, готовим кусок 90–150 с', h.nodes[3].stopped === true && h.body(last).input[0].processing.start_offset === '90s' && h.body(last).input[0].processing.end_offset === '150s');
+                // меню и расход
+                V.menu(false);
+                const m = h.sel.slice(-1)[0], vals = m.items.map(x => x.v).join();
+                t('youtube по ссылке: настройки перевода — без «Запаса голоса» и «Качества видео»; расход — минуты видео, без $',
+                    vals === 'on,lang,voice,gain,duck' && /≈ \d+ мин видео переведено сегодня$/.test(m.title) && m.title.indexOf('$') < 0);
+                const open = h.open();
+                h.hs.destroy();
+                const use = JSON.parse(h.s.store.bs_yt_use);
+                t('youtube по ссылке: плеер закрыт — запросы отменены, голос и звуковой контекст закрыты, сеанс отпущен, громкость прежняя',
+                    open.length >= 1 && open.every(x => x.aborted) && V.st().ses === null && V.st().ac === null && h.acs.every(a => a.closed) && ses.lk === null && h.nodes.every(n => n.stopped || !n.started || n.disc) && h.setVol.slice(-1)[0] === 1);
+                t('youtube по ссылке: расход за день — секунды переведённого видео, запросы, токены', use.k === 90 && use.q === 4 && use.t === 716 && V.useText(V.use()) === '≈ 2 мин видео переведено сегодня');
+                t('youtube по ссылке: ключ Gemini ни разу не попал в журнал', h.logs.length > 0 && h.logs.every(l => l.indexOf(LK) < 0 && l.indexOf(LK.slice(0, 10)) < 0 && l.indexOf(LK.slice(-10)) < 0));
+            }
+            // ошибки: перегрузка — пауза 1–2–4–8 с и другая модель; ключ — стоп с понятной причиной
+            {
+                const h = mkLink({}), V = h.V;
+                V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                const ses = h.ses(), T0 = h.base;
+                h.tick(0, T0);
+                h.ans(h.tr()[0], 503, '{"error":{"code":503,"message":"The model is overloaded","status":"UNAVAILABLE"}}');
+                h.tick(0, T0 + 900); const w1 = h.tr().length;
+                h.tick(0, T0 + 1100); const m2 = h.body(h.tr().slice(-1)[0]).model;
+                h.ans(h.tr().slice(-1)[0], 503, ''); h.tick(0, T0 + 3000); const w2 = h.tr().length;
+                h.tick(0, T0 + 3200); const m3 = h.body(h.tr().slice(-1)[0]).model;
+                h.ans(h.tr().slice(-1)[0], 429, '{"error":{"code":429,"message":"Resource exhausted","status":"RESOURCE_EXHAUSTED"}}'); h.tick(0, T0 + 7100); const w3 = h.tr().length;
+                h.tick(0, T0 + 7300); const m4 = h.body(h.tr().slice(-1)[0]).model;
+                t('youtube по ссылке: 503/429 — пауза 1, 2, 4 с и следующая модель (3.5-flash-lite → 3.8-flash → 4-hydrogen → снова 3.5); перевод не остановлен',
+                    w1 === 1 && m2 === 'gemini-3.8-flash' && w2 === 2 && m3 === 'gemini-4-hydrogen' && w3 === 3 && m4 === 'gemini-3.5-flash-lite' && ses.translating === true);
+                h.ans(h.tr().slice(-1)[0], 200, trAns([{ s: 1, e: 3, t: 'Bir' }]));
+                h.tick(0.1, T0 + 7500);
+                h.ans(h.tts()[0], 400, '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}');
+                t('youtube по ссылке: ключ не принят — перевод остановлен, причина на плашке, запросы отменены; ключа нет ни на плашке, ни в журнале',
+                    ses.translating === false && h.say() === 'Google не принял ключ Gemini.' && h.open().length === 0 && h.logs.every(l => l.indexOf(LK) < 0) && h.say().indexOf(LK) < 0);
+                const E = V.link.err;
+                t('youtube по ссылке: разбор ошибок — квота/доступ/ключ стоп; 429, 5xx, сеть, нет модели — повтор; остальное — этот кусок не вышел',
+                    E(400, '{"error":{"message":"You exceeded your current quota"}}').k === 'fatal' && /квоту/.test(E(403, '{"error":{"message":"quota exceeded"}}').text) && E(403, '{"error":{"message":"Permission denied"}}').text === 'Google не разрешил доступ к модели перевода.' &&
+                    E(401, '').text === 'Google не принял ключ Gemini.' && E(429, '{"error":{"message":"You exceeded your current quota"}}').k === 'retry' && E(503, '').k === 'retry' && E(0, '').k === 'retry' && E(404, '').k === 'retry' &&
+                    E(400, '{"error":{"message":"Invalid video"}}').k === 'bad' && E(500, '<html>').k === 'retry');
+                // восемь сбоев подряд — стоп
+                const h2 = mkLink({}); h2.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                let ms = h2.base;
+                for (let i = 0; i < 10 && h2.ses().translating; i++) { h2.tick(0, ms); const o = h2.open()[0]; if (o) h2.ans(o, 503, ''); ms += 9000; }
+                t('youtube по ссылке: перегрузка восемь раз подряд — перевод остановлен с понятной причиной', h2.ses().translating === false && h2.tr().length === 8 && /перегружен/.test(h2.say()));
+                h2.V.end(); V.end();
+            }
+            // субтитров нет — слой audio; не разобрали три куска подряд — стоп
+            {
+                const h = mkLink({}); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                const ses = h.ses();
+                h.tick(0); h.ans(h.tr()[0], 200, trAns(null, 'НЕТ'));
+                h.tick(0.1);
+                const a1 = h.body(h.tr()[1]).input[0].processing;
+                t('youtube по ссылке: слой transcript ничего не дал — тот же кусок ещё раз слоем audio', h.tr().length === 2 && a1.content_layers.join() === 'audio' && a1.start_offset === '0s');
+                h.ans(h.tr()[1], 200, trAns(null, 'не понял'));
+                t('youtube по ссылке: и audio не разобрать — кусок пропущен, перевод идёт дальше', ses.lk.chunks[0].st === 'bad' && ses.translating === true);
+                h.tick(0.2); h.ans(h.tr()[2], 200, trAns([]));
+                h.tick(0.3); h.ans(h.tr()[3], 200, trAns([]));
+                t('youtube по ссылке: тишина (пусто и слоем audio) — кусок готов без фраз, подсказка вместо «готовится»', ses.lk.chunks[1].st === 'ok' && ses.lk.chunks[1].layer === 'audio' && /речи нет/.test(h.say()) && ses.lk.badRun === 0);
+                h.V.end();
+                const h3 = mkLink({}); h3.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                for (let i = 0; i < 30 && h3.ses().translating; i++) { h3.go(i * 2); const o = h3.open()[0]; if (o) h3.ans(o, 200, trAns(null, '???')); }
+                t('youtube по ссылке: три куска подряд не разобрать — стоп с понятной причиной', h3.ses().translating === false && /не смог разобрать это видео/.test(h3.say()));
+                h3.V.end();
+            }
+            // разбор ответа и фраз (чистые функции)
+            {
+                const L = mkLink({}).V.link;
+                t('youtube по ссылке: куски — первый 30 с, дальше по 60 с; за концом видео куска нет',
+                    L.chunkAt(0) === 0 && L.chunkAt(29.9) === 0 && L.chunkAt(30) === 1 && L.chunkAt(89.9) === 1 && L.chunkAt(90) === 2 && JSON.stringify(L.bounds(2, 0)) === '{"a":90,"b":150}' &&
+                    JSON.stringify(L.bounds(1, 70.2)) === '{"a":30,"b":71}' && L.bounds(2, 90.3) === null && L.bounds(-1, 0) === null);
+                t('youtube по ссылке: JSON из ответа — с ```-ограждением, текстом до и после, {phrases:[…]}; «НЕТ» и мусор — null',
+                    L.json('```json\n[{"s":1}]\n```').length === 1 && L.json('Вот: [{"s":1,"t":"a [b]"}] — готово').length === 1 && L.json('{"phrases":[{"s":2}]}')[0].s === 2 && L.json('НЕТ') === null &&
+                    L.json('[1, 2') === null && L.json(null) === null && L.json('[]').length === 0);
+                t('youtube по ссылке: время — число, строка, «1:05»; не время — мимо', L.num(5) === 5 && L.num('12.5') === 12.5 && L.num('1:05') === 65 && L.num('0:01:05') === 65 && L.num('12s') === 12 && isNaN(L.num('abc')) && isNaN(L.num(null)) && isNaN(L.num(Infinity)));
+                const abs = L.norm([{ s: 95, e: 99, t: 'b' }, { s: 91, e: 94, t: 'a' }], 90, 150), rel = L.norm([{ s: 1, e: 4, t: 'a' }, { s: 6, e: 9, t: 'b' }], 90, 150);
+                const mix = L.norm([{ s: 2, e: 5, t: 'a' }, { s: 92, e: 95, t: 'b' }, { s: 100, e: 104, t: 'c' }], 90, 150);
+                t('youtube по ссылке: время от начала видео остаётся, от начала куска — сдвигается; вперемешку — как у большинства; по порядку',
+                    abs.map(p => p.s).join() === '91,95' && rel.map(p => p.s + '-' + p.e).join() === '91-94,96-99' && mix.map(p => p.s).join() === '92,100');
+                const cl = L.norm([{ s: 88, e: 93, t: 'начало раньше' }, { s: 140, e: 170, t: 'за концом' }, { s: 100, t: 'без конца' }, { s: 102, e: 101, t: 'конец раньше' }, { s: 120, e: 130, t: 'x'.repeat(500) }, { s: 149.9, e: 160, t: 'у края' }, { s: '1:55', e: '2:00', t: 'строкой' }], 90, 150);
+                t('youtube по ссылке: фразы прижаты к куску, без конца — 3 с, наложения обрезаны, длинный текст укорочен, у самого края — мимо',
+                    cl.map(p => p.s + '-' + p.e).join() === '90-93,100-102,102-105,115-120,120-130,140-150' && cl[4].t.length === 300 && !cl.some(p => p.t === 'у края'));
+                t('youtube по ссылке: текст ответа и голос — из steps[].content[]',
+                    L.text(JSON.parse(trAns(null, 'abc'))) === 'abc' && L.text({}) === '' && L.text({ steps: 'x' }) === '' && L.audio(JSON.parse(ttsAns())).mime === 'audio/wav' && L.audio({ steps: [{ content: [{ type: 'audio' }] }] }) === null);
+            }
+            // голос: WAV разбираем сами, если decodeAudioData не смог
+            {
+                const h = mkLink({}, { decFail: true }); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                h.tick(0); h.ans(h.tr()[0], 200, trAns([{ s: 1, e: 3, t: 'Bir' }])); h.tick(0.1); h.ans(h.tts()[0], 200, ttsAns());
+                const p = h.ses().lk.ph[0];
+                t('youtube по ссылке: decodeAudioData не смог — WAV разобран сами (24 кГц, 240 отсчётов = 0,01 с)', p.st === 'ok' && Math.abs(p.dur - 0.01) < 1e-9);
+                h.V.end();
+            }
+            // память голоса: не больше 6 минут; ближние 25 с не трогаем
+            {
+                const L = mkLink({}).V.link, ph = [{ s: 1, e: 4, dur: 50, buf: {}, st: 'done' }, { s: 10, e: 14, dur: 150, buf: {}, st: 'ok' }, { s: 60, e: 64, dur: 150, buf: {}, st: 'ok' }, { s: 70, e: 74, dur: 150, buf: {}, st: 'ok' }];
+                const ses = { lk: { held: 500, ph, cur: null } };
+                L.trim(ses, 8);
+                t('youtube по ссылке: голоса больше 6 минут — сначала прозвучавшее, потом дальнее впереди; ближнее не трогаем',
+                    L.KEEP === 360 && ph[0].buf === null && ph[3].buf === null && ph[3].st === 'new' && !!ph[1].buf && !!ph[2].buf && ses.lk.held === 300);
+            }
+            // «Продолжить просмотр»: кусок под сохранённым местом, не с начала
+            {
+                const h = mkLink({}); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, { pos: 250 });
+                h.tick(0);
+                const before = h.tr().length;
+                h.tick(0.4); h.go(251);
+                t('youtube по ссылке: «Продолжить просмотр» — переход на 4:10, перевод сразу с куска 3:30–4:30 (кусок 0–30 с не заказан)',
+                    before === 0 && h.video.currentTime === 251 && h.tr().length === 1 && h.body(h.tr()[0]).input[0].processing.start_offset === '210s' && h.body(h.tr()[0]).input[0].processing.end_offset === '270s');
+                h.V.end();
+            }
+            {   // исходник: ключ только заголовком, в журнал не пишется; текст от Gemini — только в голос и textContent
+                const part = fs.readFileSync(path.join(__dirname, '..', 'parts', 'bsstream', '77-youtube-link.js'), 'utf8');
+                t('youtube по ссылке, исходник: ключ — только заголовком x-goog-api-key (не в адресе), журнал без ключа (маска), innerHTML нет; ES5 (без let/const/=>/Promise/fetch)',
+                    /setRequestHeader\('x-goog-api-key', ytKeyGet\(\)\)/.test(part) && !/[?&]key=/.test(part) && !/log\([^)]*\bkey\b/i.test(part) && /m\.split\(k\)\.join\('\*\*\*'\)/.test(part) &&
+                    part.indexOf('innerHTML') < 0 && !/\b(let|const)\s|=>|\bPromise\b|\bfetch\(|`/.test(part.replace(/```/g, '')));
+            }
+            // эфир по ссылке: видео идёт, перевода нет
+            {
+                const h = mkLink({}); h.V.play({ id: 'LiveNews001', t: 'Live', l: true }, {});
+                h.tick(1); h.tick(2);
+                t('youtube по ссылке: эфир — видео идёт через плеер YouTube, перевода нет, понятная плашка', h.plays.length === 1 && h.plays[0].youtube === true && h.api().length === 0 && h.ses().translating === false &&
+                    h.say() === 'Перевод прямых эфиров на этом устройстве пока недоступен.' && h.V.hist()[0].l === true);
+                h.V.end();
+            }
+            // Android: каталог через native ядра
+            {
+                const h = mkLink({ bs_yt_mode: '' }, { on: false }), s = h.s, V = h.V, nat = [], T = [];
+                s.ctx.BS_ANDROID = true;
+                s.ctx.setTimeout = (f, ms) => { T.push({ f, ms }); return T.length; };
+                s.ctx.Lampa.Reguest = function () { const r = this; r.clear = () => { r.cleared = true; }; r.native = (u, ok, err, post, p) => nat.push({ u, ok, err, post, p, r }); };
+                const TV = '<html><script>ytcfg.set({"INNERTUBE_CONTEXT":{"client":{"clientName":"TVHTML5","clientVersion":"7.1"}},"INNERTUBE_CONTEXT_CLIENT_NAME":7});</script></html>';
+                let got = null; const own = { dead: false };
+                V.search('кот', own, (e, c) => { got = { e, c }; });
+                t('youtube Android: каталог через native ядра (не XMLHttpRequest) — GET youtube.com/tv без тела, текстом, с User-Agent ТВ, со своим сроком',
+                    h.reqs.length === 0 && nat.length === 1 && nat[0].u === 'https://www.youtube.com/tv' && nat[0].post === undefined && nat[0].p.dataType === 'text' && /SMART-TV/.test(nat[0].p.headers['User-Agent']) &&
+                    nat[0].p.timeout === 20000 && !nat[0].p.headers['Content-Type'] && T.some(x => x.ms === 22000));
+                nat[0].ok(TV);
+                const b1 = nat[1] && JSON.parse(nat[1].post);
+                t('youtube Android: поиск — POST (тело JSON строкой, Content-Type JSON) с контекстом страницы', nat.length === 2 && nat[1].u === 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false' && b1.query === 'кот' && b1.context.client.clientName === 'TVHTML5' && nat[1].p.headers['Content-Type'] === 'application/json');
+                nat[1].ok(JSON.stringify(FX));
+                t('youtube Android: ответ поиска — карточки', got && got.e === null && got.c.length === 4);
+                let e2 = null; V.search('q2', own, e => { e2 = e; });
+                nat[2].err({ status: 403, responseText: 'x' });
+                t('youtube Android: ошибка native с кодом 403 — контекст взят заново', nat.length === 4 && nat[3].u === 'https://www.youtube.com/tv' && e2 === null);
+                nat[3].err('Network error');
+                t('youtube Android: native без кода — «нет связи»', e2 === 'нет связи');
+                let e3 = null; V.search('q3', own, e => { e3 = e; });
+                const n4 = nat.length; T.filter(x => x.ms === 22000).slice(-1)[0].f();
+                t('youtube Android: native молчит — «нет ответа» по своему сроку, запрос ядра забыт (clear)', e3 === 'нет ответа' && nat[n4 - 1].r.cleared === true);
+                let e4 = null, n5 = 0; const hh = V.net('GET', 'https://www.youtube.com/tv', null, 1000, e => { e4 = e; n5++; }); hh.stop(); nat[nat.length - 1].ok(TV);
+                t('youtube Android: отмена — один ответ «отмена», поздний ответ ядра не приходит', e4 === 'отмена' && n5 === 1);
+                // ролик: плеер YouTube ядра, youtubei/v1/player не спрашиваем
+                s.ctx.AudioContext = function () { this.resume = () => {}; this.close = () => {}; };
+                const nn = nat.length; V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                t('youtube Android: ролик — плеер YouTube ядра; запроса потока нет ни через native, ни XMLHttpRequest', h.plays.length === 1 && h.plays[0].youtube === true && nat.length === nn && h.reqs.every(x => x.u.indexOf('youtubei/v1/player') < 0));
+                V.end();
+            }
+            {   // ключ на Android: печать номером установки (слабее, чем на ТВ Samsung)
+                const tg2 = (() => { const store = {}; const ctx = { window: {}, console: { log() {} }, Date, Math, JSON, String, Object, Array, parseInt, setTimeout: () => 0, setInterval: () => 0, XMLHttpRequest: function () {},
+                    atob: x => Buffer.from(x, 'base64').toString('binary'), btoa: x => Buffer.from(x, 'binary').toString('base64'), unescape, escape, encodeURIComponent, decodeURIComponent, Uint8Array };
+                    ctx.window = ctx; ctx.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+                    vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bstg.js'), 'utf8') + ';this.M=BSTelegram;', ctx); return ctx.M; })();
+                const andr = st => { const k = mkLink(Object.assign({ bs_yt_mode: '' }, st), { on: false }); k.s.ctx.BS_ANDROID = true; k.s.ctx.AudioContext = function () {}; k.s.ctx.BSTelegram = { crypt: tg2.crypt }; return k; };
+                const a = andr({ bs_yt_key: LK }), got = a.V.keyGet(), raw = a.s.store.bs_yt_key, dk = a.s.store.bs_yt_devkey;
+                const b = andr({ bs_yt_key: raw, bs_yt_devkey: dk }), c = andr({ bs_yt_key: raw, bs_yt_devkey: 'zzzzzzzzzzzzzzzzzzzzzzzz' });
+                t('youtube Android: ключ запечатан номером установки (bs_yt_devkey, 24 знака); та же установка открывает, другая — нет',
+                    got === LK && raw.charAt(0) === '{' && raw.indexOf(LK) < 0 && /^[a-z0-9]{24}$/.test(dk) && b.V.keyGet() === LK && c.V.keyGet() === '');
+            }
+        }
         // исходник: правила проекта
         {
             const part = fs.readFileSync(path.join(__dirname, '..', 'parts', 'bsstream', '76-youtube.js'), 'utf8'), guard = fs.readFileSync(path.join(SRC, 'playerguard.js'), 'utf8');

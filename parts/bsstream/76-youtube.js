@@ -1,10 +1,13 @@
-//!part Часть 76 файла src/bsstream.js (2026-12-16): экран «YouTube» с переводом голосом — на ТВ Samsung (.wgt); с 2.4.70 у всех, localStorage bs_yt = 'false' выключает.
+//!part Часть 76 файла src/bsstream.js (2026-12-16): экран «YouTube» с переводом голосом — на ТВ Samsung (.wgt) и в Lampa на Android; с 2.4.70 у всех, localStorage bs_yt = 'false' выключает.
 //!part Правьте здесь, не в src/bsstream.js; затем соберите: python tools/join.py (сверка: --check).
 //!part Общие имена (S, помощники, константы) — в 00-core.js. Строки //!part в склейку не попадают.
     /* ---------- «YouTube» с переводом ----------
      * Владелец 2026-12-16: раздел «YouTube» в «Стриме» — искать и смотреть ролики и эфиры с переводом голосом без TizenBrew и
-     * режима разработчика. Раздел есть только на ТВ Samsung (ytAvail); где его нет или стоит bs_yt = 'false' — нет ни
-     * вкладки, ни запросов, ни элементов, ни слушателей.
+     * режима разработчика. Раздел есть на ТВ Samsung и в Lampa на Android (ytAvail); где его нет или стоит bs_yt = 'false' —
+     * нет ни вкладки, ни запросов, ни элементов, ни слушателей.
+     * Два способа перевода (ytMode): 'live' — на ТВ Samsung, как описано ниже; 'link' — в Lampa на Android (звук ролика там
+     * не прочитать: CORS), видео играет мост YouTube ядра, Gemini смотрит ролик по ссылке — 77-youtube-link.js.
+     * bs_yt_mode = 'link' включает его и на ТВ Samsung (для пробы). На Android запросы каталога идут через native ядра.
      * Каталог: гостевой поиск YouTube (страница youtube.com/tv даёт контекст, youtubei/v1/search — карточки lockupViewModel).
      * Видео: youtubei/v1/player (клиент IOS_PRODUCER) → HLS в плеер Lampa. Перевод: отдельная звуковая дорожка HLS →
      * decodeAudioData → PCM 16 кГц кусками по 0,1 с → Gemini Live Translate (WebSocket) → PCM 24 кГц → WebAudio поверх видео,
@@ -13,6 +16,9 @@
      * в журнал ключ не пишется никогда. Всё, что пришло от YouTube, — недоверенное: только textContent, id — YT_ID,
      * картинки — только https с i.ytimg.com / yt3.ggpht.com. */
     var C_YT = 'bs_youtube', YT_FLAG = 'bs_yt', YT_KEY = 'bs_yt_key', YT_LANG = 'bs_yt_lang', YT_HIST = 'bs_yt_hist', YT_CTX = 'bs_yt_ctx', YT_QS = 'bs_yt_qs', YT_Q = 'bs_yt_q', YT_RETRY = [0, 1000, 2000, 4000, 8000, 15000];   // bs_yt_q = 'auto' — все качества; иначе только HD (720p и выше)
+    var YT_MODE = 'bs_yt_mode', YT_DEVKEY = 'bs_yt_devkey', YT_NET_SAID = 30000;
+    // страница youtube.com/tv отдаёт контекст ТВ-клиента; на Android запрос идёт не из браузера ТВ — представляемся ТВ Samsung
+    var YT_TV_UA = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36';
     var YT_DUCK = 'bs_yt_duck', YT_GAIN = 'bs_yt_gain', YT_VOICE = 'bs_yt_voice', YT_USE = 'bs_yt_use', YT_AUTO = 'bs_yt_auto', YT_SKIP = 'bs_yt_nokey', YT_ADDED = 'bs_yt_added';
     var YT_ID = /^[\w-]{11}$/, YT_CTX_TTL = 6 * 3600000, YT_FIND_TTL = 15 * 60000, YT_NET_MS = 20000, YT_HIST_MAX = 100, YT_ROW_MAX = 30;
     var YT_IOS = 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
@@ -40,14 +46,19 @@
         { name: 'Спорт в эфире', q: 'sport live' }, { name: 'Эфиры на русском', q: 'прямой эфир' }];
 
     function yt() { return S.yt || (S.yt = { ctx: null, ctxWait: null, ctxH: null, cache: {}, q: [], run: 0, act: [], ses: null, ac: null, bus: null, pair: null, hist: null, opening: null, sayEl: null, sayT: 0, menuT: 0, menu: false, screen: null }); }
-    /** Раздел есть, когда приложение .wgt на ТВ Samsung (не браузер, не MSX, не Android) и есть WebAudio.
-     *  С 2.4.70 включён у всех (владелец 2026-12-16: «Показать „YouTube“ всем»); bs_yt = 'false' — выключатель. */
+    /** Раздел есть, когда приложение .wgt на ТВ Samsung или Lampa на Android (BS_ANDROID ставит lampa-android), и есть
+     *  WebAudio. Браузер и MSX — нет (каталогу нужен запрос мимо CORS). С 2.4.70 включён у всех (владелец 2026-12-16:
+     *  «Показать „YouTube“ всем»); bs_yt = 'false' — выключатель. */
     function ytAvail() {
         var app = false;
         if (lsGet(YT_FLAG) === 'false') return false;
         try { app = window.BSDevice && fn(window.BSDevice, 'samsungApp') ? !!window.BSDevice.samsungApp() : typeof tizen !== 'undefined' && !!tizen.application; } catch (e) { app = false; }
+        if (!app && window.BS_ANDROID) app = true;
         return app && !!(window.AudioContext || window.webkitAudioContext);
     }
+    /** Способ перевода: 'live' — звук ролика в Gemini Live (ТВ Samsung); 'link' — Gemini смотрит ролик по ссылке
+     *  (Android; на ТВ Samsung — bs_yt_mode = 'link', для пробы). */
+    function ytMode() { return lsGet(YT_MODE) === 'link' || window.BS_ANDROID ? 'link' : 'live'; }
     /** Один раз: «YouTube» — в мои сервисы (вкладка главной). Раздела нет (не ТВ Samsung, выключатель) — ничего. */
     function ytMineOnce() {
         if (lsGet(YT_ADDED) || !ytAvail()) return;
@@ -279,6 +290,43 @@
         } catch (e) { fin('нет связи'); }
         return { stop: function () { fin('отмена'); } };
     }
+    /** Каталог на Android: XMLHttpRequest к youtube.com закрыт CORS — запрос идёт через native ядра (Lampa.Reguest). */
+    function ytNative() { return !!window.BS_ANDROID && ytMode() === 'link' && !!(window.Lampa && typeof Lampa.Reguest === 'function'); }
+    /** Текстовый запрос каталога: на Android — через ytNat, иначе ytXhr. Тот же договор: cb(ошибка, текст, код), { stop }. */
+    function ytNet(method, url, body, ms, cb) { return ytNative() ? ytNat(method, url, body, ms, cb) : ytXhr(method, url, body, '', ms, cb); }
+    /** Запрос через ядро: new Lampa.Reguest().native(url, ок, ошибка, тело, { dataType: 'text', headers, timeout }).
+     *  У ядра метод — по наличию тела (есть тело — POST), отмены нет: «отмена» — clear() и свой флаг; свой сторож времени. */
+    function ytNat(method, url, body, ms, cb) {
+        var done = false, t = 0, net = null, h = { 'User-Agent': YT_TV_UA, 'Accept-Language': 'en-US,en;q=0.8' };
+        function fin(err, res, status) {
+            if (done) return;
+            done = true; clearTimeout(t);
+            if (err) { try { if (net) net.clear(); } catch (e) {} }
+            cb(err, res, status || 0);
+        }
+        ms = ms || YT_NET_MS;
+        t = setTimeout(function () { fin('нет ответа'); }, ms + 2000);
+        if (method === 'POST' && body) h['Content-Type'] = 'application/json';
+        try {
+            net = new Lampa.Reguest();
+            net['native'](url, function (res) {
+                var txt = typeof res === 'string' ? res : res && typeof res === 'object' ? JSON.stringify(res) : '';
+                if (!txt) return fin('YouTube ответил пусто');
+                fin(null, txt, 200);
+            }, function (e) {
+                var st = e && typeof e === 'object' ? +e.status || +e.code || 0 : 0;
+                fin(st ? 'HTTP ' + st : 'нет связи', null, st);
+            }, method === 'POST' && body ? body : undefined, { dataType: 'text', headers: h, timeout: ms });
+        } catch (e) { fin('нет связи'); }
+        return { stop: function () { fin('отмена'); } };
+    }
+    /** Каталог не пришёл на Android — понятная плашка (не чаще раза в 30 с), только пока экран открыт. */
+    function ytNetSay(err) {
+        var Y = yt();
+        if (!ytNative() || !Y.screen || err === 'отмена' || Date.now() - (Y.netSaid || 0) < YT_NET_SAID) return;
+        Y.netSaid = Date.now();
+        ytSay('YouTube не ответил на этом устройстве (' + ytClean(err, 40) + '). ОК на ряду — загрузить снова.');
+    }
     function ytCtxOk(c) { return !!c && typeof c === 'object' && !isArr(c) && !!c.client && typeof c.client === 'object' && typeof c.client.clientName === 'string'; }
     function ytCtxDrop() { yt().ctx = null; try { window.localStorage.removeItem(YT_CTX); } catch (e) {} }
     /** Гостевой контекст YouTube: память и localStorage (6 ч), иначе со страницы youtube.com/tv. cb(ошибка, контекст). */
@@ -289,7 +337,7 @@
         if (c && ytCtxOk(c.c) && Date.now() - (+c.t || 0) < YT_CTX_TTL && Date.now() >= (+c.t || 0)) { Y.ctx = { t: +c.t, c: c.c }; return cb(null, c.c); }
         if (Y.ctxWait) { Y.ctxWait.push(cb); return; }
         Y.ctxWait = [cb];
-        Y.ctxH = ytXhr('GET', 'https://www.youtube.com/tv', null, '', YT_NET_MS, function (err, html) {
+        Y.ctxH = ytNet('GET', 'https://www.youtube.com/tv', null, YT_NET_MS, function (err, html) {
             var l = Y.ctxWait || [], i, m, ctx = null, s;
             Y.ctxWait = null; Y.ctxH = null;
             if (!err) {
@@ -301,6 +349,7 @@
                 Y.ctx = { t: Date.now(), c: ctx };
                 try { s = JSON.stringify(Y.ctx); if (s.length < 20000) lsSet(YT_CTX, s); } catch (e) {}
             }
+            if (!ctx) ytNetSay(err || 'нет связи');
             for (i = 0; i < l.length; i++) { try { l[i](ctx ? null : err || 'нет связи', ctx); } catch (e) { log('yt', e && e.message); } }
         });
     }
@@ -337,7 +386,7 @@
             if (over) return;
             if (j.owner && j.owner.dead) return fin('отмена');
             if (err) return fin(err);
-            rec.h = ytXhr('POST', 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false', JSON.stringify({ context: ctx, query: j.q }), '', YT_NET_MS, function (e2, text, status) {
+            rec.h = ytNet('POST', 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false', JSON.stringify({ context: ctx, query: j.q }), YT_NET_MS, function (e2, text, status) {
                 var d = null, cards, k, n = 0, old = '';
                 rec.h = null;
                 if (over) return;
@@ -347,7 +396,7 @@
                     if (j.owner && j.owner.dead) { Y.run--; return ytQueue(); }
                     return ytSearchRun(j, true);
                 }
-                if (e2) return fin(e2);
+                if (e2) { ytNetSay(e2); return fin(e2); }
                 try { d = JSON.parse(text); } catch (e) { d = null; }
                 if (!d || typeof d !== 'object') return fin('YouTube ответил непонятно');
                 cards = ytCards(d, 60);
@@ -394,7 +443,21 @@
         var a = '', b = '';
         try { a = String(window.webapis.productinfo.getDuid() || ''); } catch (e) {}
         try { b = String(window.tizen.systeminfo.getCapability('http://tizen.org/system/tizenid') || ''); } catch (e2) {}
-        return a.length + b.length >= 8 ? a + '|' + b : '';
+        if (a.length + b.length >= 8) return a + '|' + b;
+        return window.BS_ANDROID ? ytInstallId() : '';
+    }
+    /** Android: номеров устройства у страницы нет — свой случайный номер установки (bs_yt_devkey, в отчёт не идёт).
+     *  Защита СЛАБЕЕ, чем на ТВ Samsung: номер лежит в том же localStorage, что и запечатанный ключ, — копия всего
+     *  localStorage (резервная копия CUB, если она берёт всё) откроет ключ. От случайного взгляда на bs_yt_key защищает,
+     *  от того, кто скопировал всё хранилище, — нет. Не сохранился — печати нет, ключ лежит как есть (как раньше). */
+    function ytInstallId() {
+        var id = lsGet(YT_DEVKEY) || '', C = window.BSTelegram && window.BSTelegram.crypt, r = null, i, a = 'abcdefghijklmnopqrstuvwxyz0123456789';
+        if (/^[a-z0-9]{24,64}$/.test(id)) return 'android|' + id;
+        try { r = C && fn(C, 'rnd') ? C.rnd(24) : null; } catch (e) { r = null; }
+        id = '';
+        for (i = 0; i < 24; i++) id += a.charAt((r && r.length > i ? r[i] : Math.floor(Math.random() * 256)) % a.length);
+        lsSet(YT_DEVKEY, id);
+        return lsGet(YT_DEVKEY) === id ? 'android|' + id : '';
     }
     function ytKeyBox() {
         var Y = yt(), B = window.BSTelegram, c = B && B.crypt, dev;
@@ -440,12 +503,14 @@
     function ytUse() {
         var u = null;
         try { u = JSON.parse(lsGet(YT_USE) || 'null'); } catch (e) { u = null; }
-        if (!u || typeof u !== 'object' || u.d !== today()) return { d: today(), i: 0, o: 0 };
-        return { d: u.d, i: Math.max(0, +u.i || 0), o: Math.max(0, +u.o || 0) };
+        if (!u || typeof u !== 'object' || u.d !== today()) return { d: today(), i: 0, o: 0, k: 0, q: 0, t: 0 };
+        // i, o — секунды звука туда и голоса обратно (live); k — секунды видео, переведённые по ссылке, q — запросы, t — токены (link)
+        return { d: u.d, i: Math.max(0, +u.i || 0), o: Math.max(0, +u.o || 0), k: Math.max(0, +u.k || 0), q: Math.max(0, +u.q || 0), t: Math.max(0, +u.t || 0) };
     }
     function ytUseAdd(i, o) { var u = ytUse(); if (!(i > 0) && !(o > 0)) return; u.i = Math.round((u.i + (+i || 0)) * 10) / 10; u.o = Math.round((u.o + (+o || 0)) * 10) / 10; lsSet(YT_USE, JSON.stringify(u)); }
     function ytUseText(u) {
         u = u || ytUse();
+        if (ytMode() === 'link') return '≈ ' + Math.round((+u.k || 0) / 60) + ' мин видео переведено сегодня';   // цены этих моделей неизвестны — без $
         var usd = (u.i * YT_TOKENS_S * YT_USD_IN + u.o * YT_TOKENS_S * YT_USD_OUT) / 1e6;
         return '≈ ' + Math.round(u.i / 60) + ' мин · ≈$' + usd.toFixed(2) + ' сегодня';
     }
@@ -524,20 +589,24 @@
     }
     /** Оригинал тише, пока говорит перевод: 10% или 30%; «не приглушать» — не трогаем. */
     function ytDuck(s) {
-        var mode = ytDuckMode(), v, lv;
+        var mode = ytDuckMode(), v, lv, org;
         if (s.duck || mode === 'off') return;
-        v = ytVideo(); if (!v || typeof v.volume !== 'number') return;      // плеер Samsung (AVPlay): громкости у него нет
+        v = ytVideo(); if (!v) return;
+        // мост YouTube ядра громкость только принимает (volume без чтения) — прежняя громкость из настройки плеера
+        org = typeof v.volume === 'number' ? v.volume : s.link ? ytPlayerVol() : null;
+        if (org === null) return;                                   // плеер Samsung (AVPlay): громкости у него нет
         lv = mode === '30' ? 0.3 : 0.1;
-        try { s.duck = { original: v.volume, level: lv }; v.volume = lv; } catch (e) { s.duck = null; }
-        try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(lv); } catch (e2) {}
+        try { s.duck = { original: org, level: lv }; v.volume = lv; } catch (e) { s.duck = null; }
+        if (!s.link) { try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(lv); } catch (e2) {} }   // по ссылке — не пишем в настройку плеера
     }
+    function ytPlayerVol() { var v = NaN; try { v = parseFloat(Lampa.Storage.get('player_volume', '1')); } catch (e) {} return v >= 0 && v <= 1 ? v : 1; }
     function ytUnduck(s) {
         var d = s.duck, v;
         clearTimeout(s.duckTimer); s.duckTimer = 0; clearTimeout(s.duckIn); s.duckIn = 0;
         if (!d) return;
         s.duck = null; v = ytVideo();
         try { if (v) v.volume = d.original; } catch (e) {}
-        try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(d.original); } catch (e2) {}
+        if (!s.link) { try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(d.original); } catch (e2) {} }
     }
     /** Пауза видео: очередь голоса не выбрасываем (в ней до YT_LEAD секунд уже готового перевода), а останавливаем
      *  звуковой контекст; видео пошло — голос продолжает с того же места. Нет suspend — как раньше, очередь сбрасываем. */
@@ -814,10 +883,10 @@
         t = +v.currentTime || 0;
         if (s.lastT >= 0 && Math.abs(t - s.lastT) > 2) s.jumped = true;   // перемотка: время плеера прыгнуло
         if (t !== s.lastT) { s.lastT = t; s.lastTAt = nowMs; }
-        paused = nowMs - s.lastTAt > 900;
+        paused = s.link ? ylPaused(s, v, nowMs) : nowMs - s.lastTAt > 900;
         if (paused !== s.pausedNow) {
             s.pausedNow = paused;
-            if (s.translating) ytHold(s, paused);
+            if (s.translating) { if (s.link) ylHold(s, paused); else ytHold(s, paused); }
             if (!paused && s.sleep && s.translating) { ytSay('Перевод: подключаемся снова…', true); ytConnect(s); }   // после долгой паузы
         }
         if (s.resume && !paused && t > 0) ytResume(s, t);            // «Продолжить просмотр»: видео пошло — на своё место, один раз
@@ -830,7 +899,7 @@
         if (s.live && s.liveAnchor == null && !paused && t > 0) ytMediaNow(s);   // привязка эфира — сразу, пока плеер у края
         // плеер сам возвращает громкость (смена качества, буферизация) — пока голос звучит, держим приглушение
         if (s.duck && !s.held && typeof v.volume === 'number' && Math.abs(v.volume - s.duck.level) > 0.01) { try { v.volume = s.duck.level; } catch (e) {} }
-        if (s.translating) ytPump(s);
+        if (s.translating) { if (s.link) ylTick(s, v); else ytPump(s); }
     }
     function ytResume(s, t) {
         var to = s.resume;
@@ -842,11 +911,13 @@
         if (s.histDirty) { s.histDirty = false; ytHistSave(); }
         ytUseAdd(s.sentSeconds - s.useIn, s.voiceSeconds - s.useOut);
         s.useIn = s.sentSeconds; s.useOut = s.voiceSeconds;
+        if (s.lk) ylUseSave(s);
     }
 
     /* --- перевод: управление --- */
     function ytTransOn(s) {
         var Y = yt(), AC;
+        if (s && s.link) return ylOn(s);                           // по ссылке — 77-youtube-link.js
         if (!s || s.translating) return;
         if (!s.audioUrl) { ytSay(s.audioWait ? 'Звуковая дорожка ещё загружается — попробуйте через пару секунд.' : 'У этого видео нет отдельной звуковой дорожки — перевод недоступен.'); return; }
         if (!ytHasKey()) { ytSay('Перевод не подключён. Откройте «YouTube» и нажмите «Перевод» вверху.'); return; }
@@ -862,12 +933,14 @@
     }
     function ytTransOff(s, text) {
         if (!s) return;
+        if (s.link) return ylOff(s, text);
         s.translating = false; s.held = false; ytSockOff(s); ytVoiceOff(s);
         ytPumpReset(s);
         ytSay(text || 'Перевод выключен. Включить — кнопка «Перевод» в плеере или зелёная на пульте.');
     }
     /** Язык, голос сменили на ходу — переподключиться с новыми. */
     function ytTransRestart(s, text) {
+        if (s && s.link) return ylRestart(s, text);
         if (!s || !s.translating) { if (text) ytSay(text); return; }
         ytVoiceOff(s); s.language = ytLang(); s.played = 0; s.reconnects = []; s.voiceOff = false; s.modelIndex = 0;
         ytSay(text + '…', true);
@@ -887,6 +960,7 @@
         ytSockOff(s); ytVoiceOff(s);
         s.decoded = null; s.next = null; s.segs = [];
         ytSesSave(s); ytHistSave();
+        ylEnd(s);
         try { window.removeEventListener('keydown', ytKey, true); } catch (e) {}
         try { Lampa.Player.listener.remove('destroy', ytOnDestroy); } catch (e2) {}
         ytPanelOff();
@@ -921,7 +995,7 @@
     function ytSession(info, card, o) {
         var Y = yt(), s;
         ytEnd();
-        s = { created: Date.now(), id: card.id, live: !!info.live, hls: info.hls, audioUrl: '', audioWait: true, segs: [], seq0: null, segDur: 5, liveAnchor: null,
+        s = { created: Date.now(), id: card.id, live: !!info.live, link: !!info.link, lk: null, hls: info.hls, audioUrl: '', audioWait: true, segs: [], seq0: null, segDur: 5, liveAnchor: null,
             listAt: 0, listErrors: 0, listH: null, segH: null, masterH: null, translating: false, ready: false, socket: null, reconnects: [], modelIndex: 0, voiceOff: false, language: ytLang(),
             streamPos: null, decoded: null, next: null, loading: null, epoch: 0, badSeq: null, sent: 0, sentSeconds: 0, received: 0, skipped: 0, bytes: 0, decodeMs: 0,
             voices: [], voiceEnd: 0, voiceSeconds: 0, played: 0, duck: null, duckTimer: 0, lastT: -1, lastTAt: Date.now(), pausedNow: false,
@@ -931,6 +1005,12 @@
         try { Lampa.Player.listener.follow('destroy', ytOnDestroy); } catch (e2) {}
         ytPanelOn();
         s.timer = setInterval(function () { ytTick(s); }, 200);
+        if (s.link) {                                               // по ссылке: потока и звуковой дорожки нет — сразу перевод
+            s.audioWait = false;
+            if (ytHasKey() && ytAuto()) ytTransOn(s);
+            else if (ytHasKey() && !s.live) ytSay('Видео идёт без перевода. Включить — кнопка «Перевод» в плеере или зелёная на пульте.');
+            return s;
+        }
         function onMaster(err, master) {
             s.masterH = null;
             if (yt().ses !== s) return;
@@ -955,6 +1035,7 @@
         o = o || {};
         if (!YT_ID.test(id || '') || !ytAvail()) return;
         ytPlayCancel();
+        if (ytMode() === 'link') return ytPlayLink(card, o);
         my = Y.opening = { dead: false, h: null };
         ytSay('YouTube: получаем видео…', true);
         my.h = ytStream(id, function (err, info) {
@@ -985,6 +1066,19 @@
             });
         });
     }
+    /** По ссылке: видео играет плеер YouTube ядра (мост youtube.html, как «Караоке»); потока у нас нет, youtubei/v1/player
+     *  не спрашиваем. Эфир узнаём по карточке (значок LIVE) или по истории. */
+    function ytPlayLink(card, o) {
+        var id = card.id, data = { url: 'https://www.youtube.com/watch?v=' + id, youtube: true, title: card.t || id, bs_yt: id };
+        ytSayHide();
+        ytEnd();
+        try {
+            Lampa.Player.play(data);
+            if (fn(Lampa.Player, 'playlist')) Lampa.Player.playlist([]);
+        } catch (e) { log('yt: плеер', e && e.message); ytSay('Не удалось включить видео'); return; }
+        o.rec = ytHistPut({ id: id, t: card.t, c: card.c, im: card.im, d: card.d, l: !!card.l });
+        ytSession({ link: true, live: !!card.l }, card, o);
+    }
     function ytPlayCancel() { var Y = yt(), p = Y.opening; Y.opening = null; if (p) { p.dead = true; if (p.h) p.h.stop(); ytSayHide(); } }
     /** Цветные кнопки, пока идёт наше видео: зелёная — перевод вкл/выкл, жёлтая — язык, красная — стоп, синяя — настройки. */
     function ytKey(e) {
@@ -1003,7 +1097,7 @@
     /** Настройки перевода (синяя кнопка в плеере, «Перевод» на экране): ОК на строке — следующее значение. Подписи — свои
      *  постоянные строки (в Lampa.Select они идут как HTML — чужого текста здесь нет). */
     function ytMenu(full, onPair, at) {
-        var Y = yt(), prev = 'content', items = [], s = Y.ses, has = ytHasKey(), i;
+        var Y = yt(), prev = 'content', items = [], s = Y.ses, has = ytHasKey(), i, link = s ? !!s.link : ytMode() === 'link';
         try { prev = Lampa.Controller.enabled().name || 'content'; } catch (e) {}
         if (prev === 'select') return;
         function back() {
@@ -1018,9 +1112,9 @@
         items.push({ title: 'Язык перевода: ' + YT_LANG_NAME[ytLang()], v: 'lang' });
         items.push({ title: 'Голос: ' + (ytVoice() || 'обычный'), v: 'voice' });
         items.push({ title: 'Громкость перевода: ' + ytOpt(YT_GAIN, YT_GAINS, '200') + '%', v: 'gain' });
-        items.push({ title: 'Запас голоса (плавность): ' + ytBufText(s), v: 'buf' });
+        if (!link) items.push({ title: 'Запас голоса (плавность): ' + ytBufText(s), v: 'buf' });   // по ссылке запаса нет: фраза ждёт своего времени
         items.push({ title: 'Громкость оригинала во время перевода: ' + YT_DUCK_NAME[ytDuckMode()], v: 'duck' });
-        items.push({ title: 'Качество видео: ' + (lsGet(YT_Q) === 'auto' ? 'авто (при слабом интернете)' : 'HD') + (s ? ' — со следующего видео' : ''), v: 'q' });
+        if (!link) items.push({ title: 'Качество видео: ' + (lsGet(YT_Q) === 'auto' ? 'авто (при слабом интернете)' : 'HD') + (s ? ' — со следующего видео' : ''), v: 'q' });   // качество выбирает плеер YouTube
         if (full) {
             items.push({ title: 'Перевод при запуске видео: ' + (ytAuto() ? 'включён' : 'выключен'), v: 'auto' });
             items.push({ title: has ? 'Ключ Gemini подключён — сменить с телефона' : 'Подключить перевод с телефона (QR-код)', v: 'pair' });
