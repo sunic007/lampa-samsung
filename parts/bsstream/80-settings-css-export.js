@@ -546,6 +546,30 @@
                 '.bs-sh .bs-st-card .card__badge--next-episode{top:.21em;right:.21em;left:auto;bottom:auto;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em)}' +
                 '.bs-sh .bs-st-card .card__vote{display:none}' +
             '}',
+            /* Touch home: fluid viewport sizing; JS supplies bounded px values on Chrome 47.
+             * This class is never applied on TV, including touch-capable TVs. */
+            'body.bs-stream-touch-tabs .head__title{visibility:hidden}',
+            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:38vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{left:4vw;right:4vw;bottom:2vh;width:auto;min-height:0;-webkit-transform:none!important;transform:none!important}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logo{height:8vh!important;max-width:92vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logoimg{max-width:65vw;max-height:8vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__name{font-size:3vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__meta{width:92vw;font-size:calc(12px + .3vh);margin-top:.5vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__badge{font-size:calc(12px + .3vh);margin-top:.5vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__descr{font-size:calc(12px + .3vh);min-height:0;max-height:4.8vh;line-height:1.4;margin-top:.7vh;-webkit-line-clamp:2}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btns{margin-top:1.5vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn{font-size:calc(12px + .3vh);margin-right:3vw;padding-left:3vw;padding-right:3vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn--ic{width:5.5vh;padding:0}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__ib{margin-right:0}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-tabs{left:4vw;right:4vw;top:1vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch>.scroll{-webkit-transform:none!important;transform:none!important}',
+            'body.bs-stream .bs-sh.bs-sh--touch .items-line__head{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;padding-left:4vw;padding-right:4vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .items-line__title{font-size:calc(14px + .5vh);-webkit-flex:1 1 auto;flex:1 1 auto;min-width:0;white-space:normal}',
+            'body.bs-stream .bs-sh.bs-sh--touch .items-line__more{position:relative;left:auto;right:auto;margin:.2em 0 .2em .8em;-webkit-flex:0 0 auto;flex:0 0 auto}',
+            'body.bs-stream .bs-sh.bs-sh--touch .items-line__body>.scroll>.scroll__content{padding-left:4vw;padding-right:4vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .card{width:34vw;max-width:220px;margin-right:4vw}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-st-card{padding-left:0}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-st-num{font-size:20.4vw;left:0;right:auto;top:auto;bottom:.15em;z-index:2;-webkit-text-stroke:2px #fff}',
             /* полоса просмотра, дата выхода */
             // прогресс — солнце на тёмной полосе по низу кадра (design2)
             '.bs-sp{position:absolute;left:0;right:0;bottom:0;height:.32em;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';background:' + NA('.75') + ';z-index:3;overflow:hidden}',

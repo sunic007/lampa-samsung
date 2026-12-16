@@ -4,6 +4,25 @@ const fs = require('fs'), vm = require('vm'), path = require('path');
 const SRC = path.join(__dirname, '..', 'src');
 let pass = 0, fail = 0;
 function t(name, cond) { if (cond) pass++; else { fail++; console.log('FAIL', name); } }
+// Evaluate the production calculator without a browser or network.
+{
+    const code = fs.readFileSync(path.join(__dirname, '../parts/bsstream/31-home-window.js'), 'utf8');
+    const match = code.match(/    function homeViewportValues\([^]*?\n    }/);
+    t('stream viewport calculator exists', !!match);
+    if (match) {
+        const calc = vm.runInNewContext('(' + match[0].trim() + ')');
+        for (const [w,h,tv] of [[360,800,false],[800,1280,false],[1280,720,true],[1920,1080,true]]) {
+            const v = calc(w,h,tv,76);
+            if (tv) t('stream TV styles untouched '+w, v === null);
+            else {
+                t('stream hero below 45vh '+w, v.hero < h*.45);
+                t('stream numeral relative to poster '+w, v.numeral <= v.poster*.6);
+                t('stream clears measured bar '+w, v.bottom >= 76);
+                t('stream about 2.5 posters '+w, w / (v.poster+v.gap) >= 2.4);
+            }
+        }
+    }
+}
 // Bot API шлётся POST (параметры в теле): для проверок склеиваем адрес и тело, как раньше было в адресе GET
 const tgReq = (u, b) => String(u) + (b ? '?' + b : '');
 const dec = s => { try { return decodeURIComponent(s); } catch (e) { return s; } };
