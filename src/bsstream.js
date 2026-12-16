@@ -9032,7 +9032,7 @@ var BSStream = (function () {
         if (s.duck || mode === 'off') return;
         v = ytVideo(); if (!v || typeof v.volume !== 'number') return;      // плеер Samsung (AVPlay): громкости у него нет
         lv = mode === '30' ? 0.3 : 0.1;
-        try { s.duck = { original: v.volume }; v.volume = lv; } catch (e) { s.duck = null; }
+        try { s.duck = { original: v.volume, level: lv }; v.volume = lv; } catch (e) { s.duck = null; }
         try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(lv); } catch (e2) {}
     }
     function ytUnduck(s) {
@@ -9250,7 +9250,7 @@ var BSStream = (function () {
      *  Перемотка (прыжок больше 6 с) — старый голос замолкает. */
     function ytPumpTo(s, now) {
         var p = Math.max(now - 0.2, 0), seg = ytSegAt(s, p), q = seg ? seg.seq : null, prev = s.streamPos;
-        if (prev != null && Math.abs(prev - (now + ytLeadOf(s))) > 6) { ytVoiceOff(s); ytHold(s, false); }
+        if (prev != null && Math.abs(prev - (now + ytLeadOf(s))) > 6) { log('yt: перемотка — голос заново', Math.round(prev) + ' → ' + Math.round(now)); ytVoiceOff(s); ytHold(s, false); }
         if (q !== null && ((s.decoded && s.decoded.seq === q) || (s.next && s.next.seq === q) || s.loading === q)) {
             if (s.decoded && s.decoded.seq !== q) s.decoded = null;
             s.streamPos = p; return;
@@ -9323,6 +9323,8 @@ var BSStream = (function () {
         if (nowMs - s.saveAt > 15000) ytSesSave(s);
         if (s.live && s.audioUrl && nowMs - s.listAt > 4000) ytListLoad(s);
         if (s.live && s.liveAnchor == null && !paused && t > 0) ytMediaNow(s);   // привязка эфира — сразу, пока плеер у края
+        // плеер сам возвращает громкость (смена качества, буферизация) — пока голос звучит, держим приглушение
+        if (s.duck && !s.held && typeof v.volume === 'number' && Math.abs(v.volume - s.duck.level) > 0.01) { try { v.volume = s.duck.level; } catch (e) {} }
         if (s.translating) ytPump(s);
     }
     function ytResume(s, t) {
