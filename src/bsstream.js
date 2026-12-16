@@ -8854,7 +8854,7 @@ var BSStream = (function () {
     function ytKeyFrom(text) {
         var k = String(text === null || text === undefined ? '' : text).replace(/\s+/g, '');
         if (/^gsk_|^sk-or-/.test(k)) return 'other';
-        return /^[\w-]{20,200}$/.test(k) ? k : '';
+        return /^[\w.-]{20,200}$/.test(k) ? k : '';       // ключи Google бывают с точками («AQ.…»), не только «AIza…»
     }
     /** История: [{ id, t, c, im, p позиция, d длина, l эфир, w когда }], новые первыми, не больше 100. */
     function ytHist() {
@@ -9356,7 +9356,7 @@ var BSStream = (function () {
         if (Date.now() > my.until) { ytPairStop(); if (my.cbs.old) my.cbs.old(); return; }
         relay = YT_RELAYS[my.ri % YT_RELAYS.length]; my.ri++;
         my.h = ytXhr('GET', relay + my.topic + '/json?poll=1&since=' + encodeURIComponent(my.since[relay] || '15m'), null, '', 10000, function (err, text) {
-            var lines, i, m, sealed, key;
+            var lines, i, m, sealed, key, opened;
             my.h = null;
             if (Y.pair !== my || err) return;
             lines = String(text || '').split('\n');
@@ -9365,8 +9365,10 @@ var BSStream = (function () {
                 if (!m || m.event !== 'message' || typeof m.message !== 'string' || m.message.length > 4000) continue;
                 if (typeof m.id === 'string' && /^[\w-]{1,40}$/.test(m.id)) my.since[relay] = m.id;
                 sealed = null; try { sealed = JSON.parse(m.message); } catch (e2) { continue; }
-                key = ytKeyFrom(C.open(my.key, sealed));              // чужое или изменённое сообщение — пусто
-                if (!key) continue;
+                opened = C.open(my.key, sealed);                      // чужое или изменённое сообщение — пусто
+                if (opened === null || opened === undefined || opened === false || opened === '') continue;
+                key = ytKeyFrom(opened);
+                if (!key) { if (my.cbs.note) my.cbs.note('Это не похоже на ключ Gemini. Скопируйте ключ из Google AI Studio целиком и отправьте ещё раз.'); continue; }
                 if (key === 'other') { if (my.cbs.note) my.cbs.note('Это ключ другого сервиса. Нужен ключ Gemini из Google AI Studio (начинается на AIza…).'); continue; }
                 lsSet(YT_KEY, key);
                 log('yt: ключ Gemini получен');                       // сам ключ и его части в журнал не пишем

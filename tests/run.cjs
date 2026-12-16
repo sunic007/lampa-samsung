@@ -10609,6 +10609,8 @@ async function serviceTests() {
         t('youtube: ключ с телефона — без пробелов; ключ Groq / OpenRouter — «чужой»; мусор — пусто',
             P.keyFrom(' AIzaSyA-1234567890abcdefghijklmnopqrstu\n') === 'AIzaSyA-1234567890abcdefghijklmnopqrstu' && P.keyFrom('gsk_abcdefghijklmnopqrstuvwxyz') === 'other' && P.keyFrom('sk-or-v1-abcdefghijklmnopqrstuvwxyz') === 'other' &&
             P.keyFrom('') === '' && P.keyFrom(null) === '' && P.keyFrom('short') === '' && P.keyFrom('<script>alert(1)</script>aaaaaaaaaaaa') === '');
+        t('youtube: ключ Google нового вида «AQ.…» (с точками) принимается',
+            P.keyFrom('AQ.Ab8RN6Ktest_not_real-0123456789abcdefghijklmnopqrstuv') === 'AQ.Ab8RN6Ktest_not_real-0123456789abcdefghijklmnopqrstuv' && P.keyFrom('a.b') === '' && P.keyFrom('AQ.<img src=x>aaaaaaaaaaaaaaaaaaaaaa') === '');
         t('youtube: расход за день — «≈ N мин · ≈$X сегодня» (25 токенов/с; вход $3.5, выход $21 за 1 млн)',
             P.useText({ i: 600, o: 300 }) === '≈ 10 мин · ≈$0.21 сегодня' && P.useText({ i: 0, o: 0 }) === '≈ 0 мин · ≈$0.00 сегодня');
         t('youtube: модели перевода и шаги — как в пробе на ТВ (опережение 2,5 с, куски 0,1 с)',
