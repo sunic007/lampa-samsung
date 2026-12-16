@@ -1,9 +1,9 @@
-//!part Часть 76 файла src/bsstream.js (2026-12-16): экран «YouTube» с переводом голосом — только при localStorage bs_yt = 'true' на ТВ Samsung (.wgt).
+//!part Часть 76 файла src/bsstream.js (2026-12-16): экран «YouTube» с переводом голосом — на ТВ Samsung (.wgt); с 2.4.70 у всех, localStorage bs_yt = 'false' выключает.
 //!part Правьте здесь, не в src/bsstream.js; затем соберите: python tools/join.py (сверка: --check).
 //!part Общие имена (S, помощники, константы) — в 00-core.js. Строки //!part в склейку не попадают.
     /* ---------- «YouTube» с переводом ----------
      * Владелец 2026-12-16: раздел «YouTube» в «Стриме» — искать и смотреть ролики и эфиры с переводом голосом без TizenBrew и
-     * режима разработчика. Первая версия — только тем, у кого вручную стоит bs_yt = 'true' (ytAvail): без флага нет ни
+     * режима разработчика. Раздел есть только на ТВ Samsung (ytAvail); где его нет или стоит bs_yt = 'false' — нет ни
      * вкладки, ни запросов, ни элементов, ни слушателей.
      * Каталог: гостевой поиск YouTube (страница youtube.com/tv даёт контекст, youtubei/v1/search — карточки lockupViewModel).
      * Видео: youtubei/v1/player (клиент IOS_PRODUCER) → HLS в плеер Lampa. Перевод: отдельная звуковая дорожка HLS →
@@ -40,15 +40,15 @@
         { name: 'Спорт в эфире', q: 'sport live' }, { name: 'Эфиры на русском', q: 'прямой эфир' }];
 
     function yt() { return S.yt || (S.yt = { ctx: null, ctxWait: null, ctxH: null, cache: {}, q: [], run: 0, act: [], ses: null, ac: null, bus: null, pair: null, hist: null, opening: null, sayEl: null, sayT: 0, menuT: 0, menu: false, screen: null }); }
-    /** Раздел есть только когда ВСЁ верно: приложение .wgt на ТВ Samsung (не браузер, не MSX, не Android), есть WebAudio и
-     *  вручную поставлен флаг bs_yt = 'true'. В настройках флага нет и по умолчанию его никто не получает. */
+    /** Раздел есть, когда приложение .wgt на ТВ Samsung (не браузер, не MSX, не Android) и есть WebAudio.
+     *  С 2.4.70 включён у всех (владелец 2026-12-16: «Показать „YouTube“ всем»); bs_yt = 'false' — выключатель. */
     function ytAvail() {
         var app = false;
-        if (lsGet(YT_FLAG) !== 'true') return false;
+        if (lsGet(YT_FLAG) === 'false') return false;
         try { app = window.BSDevice && fn(window.BSDevice, 'samsungApp') ? !!window.BSDevice.samsungApp() : typeof tizen !== 'undefined' && !!tizen.application; } catch (e) { app = false; }
         return app && !!(window.AudioContext || window.webkitAudioContext);
     }
-    /** Один раз у того, кому включили флаг: «YouTube» — в мои сервисы (вкладка главной). Без флага — ничего. */
+    /** Один раз: «YouTube» — в мои сервисы (вкладка главной). Раздела нет (не ТВ Samsung, выключатель) — ничего. */
     function ytMineOnce() {
         if (lsGet(YT_ADDED) || !ytAvail()) return;
         lsSet(YT_ADDED, '1');

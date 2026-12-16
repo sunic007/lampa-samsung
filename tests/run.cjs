@@ -10553,7 +10553,7 @@ async function serviceTests() {
                 /#bs-tab-ghost\.bs-gh--wait \.bs-sh__img\.bs-on:not\(\.bs-gh__new\){opacity:\.35;-webkit-transition:opacity \.25s linear \.3s;transition:opacity \.25s linear \.3s\}/.test(css6) && /body \.bs-sh__img\.bs-on\.bs-now,body\.bs-stream-lite \.bs-sh__img\.bs-on\.bs-now\{-webkit-transition:none;transition:none\}/.test(css6));
         }
     }
-    /* ---- «YouTube» с переводом (76-youtube.js, владелец 2026-12-16): раздел только при флаге bs_yt на ТВ Samsung ---- */
+    /* ---- «YouTube» с переводом (76-youtube.js, владелец 2026-12-16): раздел на ТВ Samsung (с 2.4.70 у всех; bs_yt = 'false' выключает) ---- */
     {
         const FX = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'yt-search.json'), 'utf8'));
         const P = mkStream({}).M._yt;
@@ -10655,19 +10655,19 @@ async function serviceTests() {
         {
             const off = mkStream({}), V = off.M._svc;
             off.M.enable();
-            t('youtube: по умолчанию выключен — раздела нет ни в списке, ни во вкладках, экран не зарегистрирован, в мои сервисы не добавлен, запросов и своих элементов нет',
+            t('youtube: не на ТВ Samsung — раздела нет ни в списке, ни во вкладках, экран не зарегистрирован, в мои сервисы не добавлен, запросов и своих элементов нет',
                 off.M._yt.avail() === false && V.secList().every(c => c.id !== 'sec_youtube') && off.calls.comp.indexOf('bs_youtube') < 0 && V.mine().indexOf('sec_youtube') < 0 &&
                 !('bs_yt_added' in off.store) && !off.M._state.yt && !off.document.getElementById('bs-yt-css') && off.calls.comp.indexOf('bs_karaoke') >= 0);
-            const a = mkYt({ bs_yt: 'true' }, undefined, false), b = mkYt({}), c = mkYt({ bs_yt: 'true' }), d = mkYt({ bs_yt: '1' }), e = mkYt({ bs_yt: 'true' });
+            const a = mkYt({ bs_yt: 'true' }, undefined, false), b = mkYt({ bs_yt: 'false' }), c = mkYt({}), d = mkYt({ bs_yt: 'true' }), e = mkYt({ bs_yt: 'true' });
             delete e.ctx.AudioContext; const f = mkYt({ bs_yt: 'true' }); delete f.ctx.AudioContext; f.ctx.webkitAudioContext = function () {};
             const g = mkYt({ bs_yt: 'true' }, undefined, false); g.ctx.BSDevice = { samsungApp: () => false }; g.ctx.tizen = { application: {} }; g.ctx.AudioContext = function () {};
-            t('youtube: раздел есть только когда всё сразу — приложение на ТВ Samsung, WebAudio и флаг bs_yt = «true»',
-                a.M._yt.avail() === false && b.M._yt.avail() === false && c.M._yt.avail() === true && d.M._yt.avail() === false && e.M._yt.avail() === false && f.M._yt.avail() === true && g.M._yt.avail() === false);
+            t('youtube: раздел есть у всех на ТВ Samsung с WebAudio (с 2.4.70, без флага); bs_yt = «false» — выключатель; не ТВ — нет',
+                a.M._yt.avail() === false && b.M._yt.avail() === false && c.M._yt.avail() === true && d.M._yt.avail() === true && e.M._yt.avail() === false && f.M._yt.avail() === true && g.M._yt.avail() === false);
             a.M._yt.open(); b.M._yt.open();
-            t('youtube: без флага или не на ТВ Samsung экран не открывается и ролик не включается', a.calls.push.length === 0 && b.calls.push.length === 0 && (b.M._yt.play({ id: 'aqz-KE-bpKQ', t: 'x' }), !b.M._state.yt || !b.M._state.yt.opening));
+            t('youtube: выключатель или не на ТВ Samsung — экран не открывается и ролик не включается', a.calls.push.length === 0 && b.calls.push.length === 0 && (b.M._yt.play({ id: 'aqz-KE-bpKQ', t: 'x' }), !b.M._state.yt || !b.M._state.yt.opening));
             c.M.enable();
             const Vc = c.M._svc;
-            t('youtube: флаг стоит — раздел в списке, экран зарегистрирован, один раз добавлен в мои сервисы (сняли — сам не возвращается)',
+            t('youtube: на ТВ Samsung без флага — раздел в списке, экран зарегистрирован, один раз добавлен в мои сервисы (сняли — сам не возвращается)',
                 Vc.secList().some(x => x.id === 'sec_youtube') && c.calls.comp.indexOf('bs_youtube') >= 0 && Vc.mine().join() === 'netflix,kinopoisk,okko,ny,sec_karaoke,sec_youtube' && c.store.bs_yt_added === '1' &&
                 (Vc.save(['netflix']), c.M.disable(), c.M.enable(), Vc.mine().join() === 'netflix'));
             c.M._yt.open();

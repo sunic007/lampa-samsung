@@ -505,7 +505,7 @@
         { id: 'sec_mytorrents', name: 'Торренты', ico: 'torrent', color: '#C7A2FF', act: ['mytorrents'] },
         // «Караоке» (владелец 2026-12-11) — вкладкой сразу после «Нового года»; с 2.4.48 отмечается в «Мои сервисы», как всё
         { id: 'sec_karaoke', name: 'Караоке', ico: 'mic', color: '#FF5A5F', tile: '#8C1D2B', own: true, has: function () { return true; }, go: karOpen },
-        // «YouTube» с переводом (владелец 2026-12-16, 76-youtube.js) — только при флаге bs_yt на ТВ Samsung (ytAvail); без него
+        // «YouTube» с переводом (владелец 2026-12-16, 76-youtube.js) — только на ТВ Samsung (ytAvail); без него
         // раздела нет ни во вкладках, ни в «Мои сервисы»
         { id: 'sec_youtube', name: 'YouTube', ico: 'play', color: '#7AA7FF', tile: '#1F3A6E', own: true, has: function () { return ytAvail(); }, go: function () { ytOpen(); } }
     ];
@@ -647,7 +647,7 @@
      *  открывал сетку раздела или начинал турецкий сериал) — «Турецкие сериалы» в мои сервисы. Новым — Netflix, Кинопоиск, Okko. */
     function svcMigrate() {
         svcMigrate2();
-        ytMineOnce();                                               // «YouTube» — только при флаге bs_yt (76-youtube.js)
+        ytMineOnce();                                               // «YouTube» — только на ТВ Samsung (76-youtube.js)
         if (lsGet(SVC_MIG)) return;
         lsSet(SVC_MIG, '1');
         if (lsGet('bs_menu_turk') === 'false') return;
@@ -1689,7 +1689,7 @@
         // «Подборки» — после сервисов, так же отмечаются и становятся вкладкой главной; цвет — у отмеченной
         head('Подборки');
         // 2.4.48: и «Новый год», и наш экран «Караоке» — тоже здесь; пять плиток в строку (окно без прокрутки), подпись — короткая
-        // «YouTube» — шестой плиткой, только когда раздел есть на этом ТВ (флаг bs_yt)
+        // «YouTube» — шестой плиткой, только когда раздел есть на этом ТВ (ytAvail)
         COLLS.concat([NY, secById('sec_karaoke')], secAvail(secById('sec_youtube')) ? [secById('sec_youtube')] : []).forEach(function (c) {
             var t = put(c.id, 'bs-svp__t--coll');
             t.bsBg = svcGrad(svcShade(c.tile, -0.2), svcShade(c.tile, -0.38), svcShade(c.tile, -0.62));   // темнее плитки: белый текст читается
