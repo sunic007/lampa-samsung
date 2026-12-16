@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ALLOWED_SRC = {'http://lampa.byskaz.ru/lampainit.js', 'polyfills.js', 'update.js'}
 ALLOWED_SRC_PREFIX = ('./vender/',)
 # встроенные скрипты: наш из index.php (плеер, «Script error», история, обновление) и защита Smart Hub из index.html
-INLINE_MARKS = ['bs_player_default', 'launchAppControl', 'BS_INIT_AT']   # BS_INIT_AT — загрузчик lampainit.js (2.3.36), адрес проверяем ниже
+INLINE_MARKS = ['bs_player_default', 'launchAppControl', 'BS_INIT_AT', 'bsCssWait']   # BS_INIT_AT — загрузчик lampainit.js (2.3.36), адрес проверяем ниже
 
 
 def get(path):
