@@ -16,7 +16,7 @@
     var YT_DUCK = 'bs_yt_duck', YT_GAIN = 'bs_yt_gain', YT_VOICE = 'bs_yt_voice', YT_USE = 'bs_yt_use', YT_AUTO = 'bs_yt_auto', YT_SKIP = 'bs_yt_nokey', YT_ADDED = 'bs_yt_added';
     var YT_ID = /^[\w-]{11}$/, YT_CTX_TTL = 6 * 3600000, YT_FIND_TTL = 15 * 60000, YT_NET_MS = 20000, YT_HIST_MAX = 100, YT_ROW_MAX = 30;
     var YT_IOS = 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
-    var YT_MODELS = ['models/gemini-3.5-live-translate-preview', 'models/gemini-4-live-translate'];
+    var YT_MODELS = ['models/gemini-4-live-translate', 'models/gemini-3.5-live-translate-preview'];   // первая — та, что в документации Google сейчас; пробная 3.5 — запасная
     var YT_LANGS = ['uz', 'ru', 'en'], YT_LANG_NAME = { uz: 'узбекский', ru: 'русский', en: 'английский' };
     // Запас голоса YT_VBUF (владелец 2026-12-16: «буфер на 5 сек, чтоб перевод не зависал»): Gemini отдаёт голос в темпе речи,
     // по 0,25 с; без запаса задержка сети в треть секунды рвала фразу. Чтобы голос не отстал от картинки, звук ролика
@@ -596,7 +596,7 @@
     /* --- перевод: Gemini Live Translate (WebSocket) --- */
     function ytSockOff(s) {
         var ws = s.socket;
-        s.socket = null; s.ready = false;
+        s.socket = null; s.ready = false; s.sleep = false;
         clearTimeout(s.retryT); clearTimeout(s.setupT); s.retryT = s.setupT = 0;
         if (ws) { ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null; try { ws.close(); } catch (e) {} }
     }
@@ -613,6 +613,9 @@
         ytSay('Перевод: связь прервалась, подключаемся снова…', true);
         s.retryT = setTimeout(function () { s.retryT = 0; if (yt().ses === s && s.translating) ytConnect(s); }, wait);
     }
+    /** Видео на паузе, а связь закрылась: Google сам рвёт сеанс через 120 с без звука от нас (код 1008, без goAway).
+     *  Не переподключаемся по кругу, пока видео стоит, — поднимем связь, когда оно пойдёт (ytTick). */
+    function ytSleep(s) { ytSockOff(s); s.sleep = true; s.retryN = 0; log('yt: пауза — связь с Gemini отпущена'); }
     function ytFail(s, text) { log('yt: перевод остановлен', text); ytTransOff(s, text); }
     function ytConnect(s) {
         var key = ytKeyGet(), now = Date.now(), ws, ready = false, voice = s.voiceOff ? '' : ytVoice();
@@ -645,6 +648,7 @@
             if (/quota|exceeded|resource.?exhausted|billing/i.test(why)) return ytFail(s, 'Google ограничил квоту. Проверьте проект в Google AI Studio.');
             if (/api.?key|unauthenticated|not valid/i.test(why)) return ytFail(s, 'Google не принял ключ Gemini.');
             if (/permission|denied|not allowed|unsupported.*location/i.test(why)) return ytFail(s, 'Google не разрешил доступ к модели перевода.');
+            if (ready && s.pausedNow) { ytSleep(s); return; }
             if (ready || !said) { ytRetry(s); return; }
             if (next()) return;
             ytFail(s, 'Связь с Google прервана.' + (why ? ' Ответ: ' + ytClean(why, 120) : ''));
@@ -659,7 +663,7 @@
                     if (!ready && voice && /voice/i.test(msg) && next()) return;
                     ytFail(s, 'Google: ' + msg); return;
                 }
-                if (m.goAway && ready) { ytConnect(s); return; }
+                if (m.goAway && ready) { if (s.pausedNow) ytSleep(s); else ytConnect(s); return; }
                 if (m.setupComplete && !ready) {
                     ready = true; s.ready = true; s.readyAt = Date.now(); s.streamPos = null;
                     clearTimeout(s.setupT); s.setupT = 0;
@@ -814,6 +818,7 @@
         if (paused !== s.pausedNow) {
             s.pausedNow = paused;
             if (s.translating) ytHold(s, paused);
+            if (!paused && s.sleep && s.translating) { ytSay('Перевод: подключаемся снова…', true); ytConnect(s); }   // после долгой паузы
         }
         if (s.resume && !paused && t > 0) ytResume(s, t);            // «Продолжить просмотр»: видео пошло — на своё место, один раз
         if (!s.live && t > 0 && nowMs - s.histAt > 5000) {

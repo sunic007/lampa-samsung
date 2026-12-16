@@ -10644,7 +10644,7 @@ async function serviceTests() {
         t('youtube: расход за день — «≈ N мин · ≈$X сегодня» (25 токенов/с; вход $3.5, выход $21 за 1 млн)',
             P.useText({ i: 600, o: 300 }) === '≈ 10 мин · ≈$0.21 сегодня' && P.useText({ i: 0, o: 0 }) === '≈ 0 мин · ≈$0.00 сегодня');
         t('youtube: модели перевода и шаги — как в пробе на ТВ (опережение 2,5 с, куски 0,1 с)',
-            P.MODELS.join() === 'models/gemini-3.5-live-translate-preview,models/gemini-4-live-translate' && P.LEAD === 7.5 && P.VBUF === 5 && P.CHUNK === 0.1);
+            P.MODELS.join() === 'models/gemini-4-live-translate,models/gemini-3.5-live-translate-preview' && P.LEAD === 7.5 && P.VBUF === 5 && P.CHUNK === 0.1);
 
         // включение: по умолчанию раздела нет нигде
         const mkYt = (store, lampa, on) => {
@@ -10895,11 +10895,11 @@ async function serviceTests() {
             socks[0].onopen();
             const set0 = socks[0].sent[0].setup;
             t('youtube перевод: настройка — первая модель, звук в ответ, язык узбекский по умолчанию, без голоса по умолчанию',
-                set0.model === 'models/gemini-3.5-live-translate-preview' && set0.generationConfig.responseModalities.join() === 'AUDIO' && set0.generationConfig.translationConfig.targetLanguageCode === 'uz' &&
+                set0.model === 'models/gemini-4-live-translate' && set0.generationConfig.responseModalities.join() === 'AUDIO' && set0.generationConfig.translationConfig.targetLanguageCode === 'uz' &&
                 set0.generationConfig.translationConfig.echoTargetLanguage === false && !set0.generationConfig.speechConfig);
             socks[0].onclose({ code: 1008, reason: '' });
             socks[1].onopen();
-            t('youtube перевод: первая модель не поднялась — вторая', socks.length === 2 && socks[0].closed === true && socks[1].sent[0].setup.model === 'models/gemini-4-live-translate');
+            t('youtube перевод: первая модель не поднялась — вторая', socks.length === 2 && socks[0].closed === true && socks[1].sent[0].setup.model === 'models/gemini-3.5-live-translate-preview');
             socks[1].onmessage({ data: JSON.stringify({ setupComplete: {} }) });
             video.currentTime = 1; tick();
             t('youtube перевод: Gemini готов — качаем кусок звука по времени плеера', ses.ready === true && reqs[3].u === 'https://rr1.googlevideo.com/s0' && reqs[3].responseType === 'arraybuffer' && socks[1].sent.length === 1);
@@ -10946,7 +10946,7 @@ async function serviceTests() {
             const y = ev(405); V.key(y); socks[2].onopen();
             t('youtube кнопки: жёлтая — следующий язык (uz → ru), переподключение с новым; голос прежнего языка замолкает, громкость оригинала возвращена',
                 y.pd === 1 && y.sp === 1 && s.store.bs_yt_lang === 'ru' && socks.length === 3 && socks[2].sent[0].setup.generationConfig.translationConfig.targetLanguageCode === 'ru' &&
-                socks[2].sent[0].setup.model === 'models/gemini-3.5-live-translate-preview' && nodes.every(n => n.stopped) && video.volume === 1);
+                socks[2].sent[0].setup.model === 'models/gemini-4-live-translate' && nodes.every(n => n.stopped) && video.volume === 1);
             V.key(ev(404));
             t('youtube кнопки: зелёная — перевод выключен (соединение закрыто)', ses.translating === false && socks[2].closed === true && ses.socket === null);
             V.key(ev(404)); socks[3].onopen(); socks[3].onmessage({ data: JSON.stringify({ setupComplete: {} }) });
@@ -10959,14 +10959,14 @@ async function serviceTests() {
             const sv = socks[4].sent[0].setup.generationConfig.speechConfig;
             socks[4].onclose({ code: 1007, reason: '' }); socks[5].onopen();
             t('youtube голос: выбранный голос — в настройке; соединение с ним не поднялось — та же модель без голоса',
-                sv.voiceConfig.prebuiltVoiceConfig.voiceName === 'Kore' && socks[5].sent[0].setup.model === 'models/gemini-3.5-live-translate-preview' && !socks[5].sent[0].setup.generationConfig.speechConfig);
+                sv.voiceConfig.prebuiltVoiceConfig.voiceName === 'Kore' && socks[5].sent[0].setup.model === 'models/gemini-4-live-translate' && !socks[5].sent[0].setup.generationConfig.speechConfig);
             socks[5].onmessage({ data: JSON.stringify({ setupComplete: {} }) }); voiceIn(socks[5], 2400);
             t('youtube громкость: оригинал 30%', video.volume === 0.3 && vol.slice(-1)[0] === 0.3);
             // пауза: время плеера не идёт — голос молчит (проверяем через часы сеанса)
             ses.lastTAt = Date.now() - 2000; tick();
             t('youtube пауза: время плеера стоит — голос остановлен, оригинал снова в полную громкость', ses.pausedNow === true && video.volume === 1 && nodes.every(n => n.stopped));
             // квота: перевод останавливается с понятной причиной
-            video.currentTime = 2; tick();
+            video.currentTime = 2.2; tick();      // видео снова идёт
             socks[5].onclose({ code: 1011, reason: 'You exceeded your current quota' });
             t('youtube перевод: Google ограничил квоту — перевод остановлен, причина на плашке, без повторов', ses.translating === false && socks.length === 6 && /квоту/.test(V.st().sayEl.textContent));
             // обрыв сети до ответа Google: та же модель, с паузой — модель и голос не перебираем
@@ -10984,6 +10984,24 @@ async function serviceTests() {
             V.key(ev(404)); const wg = socks[socks.length - 1]; wg.onopen(); wg.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
             const ng = socks.length; wg.onmessage({ data: JSON.stringify({ goAway: { timeLeft: '10s' } }) });
             t('youtube перевод: goAway от сервера — переподключение', socks.length === ng + 1 && ses.translating === true);
+            {   // пауза дольше 120 с: Google закрывает сеанс (1008, без goAway) — не переподключаемся, пока видео стоит
+                const wp = socks[socks.length - 1]; wp.onopen(); wp.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+                ses.lastTAt = Date.now() - 2000; tick();
+                const np = socks.length; wp.onclose({ code: 1008, reason: '' });
+                const slept = ses.pausedNow === true && socks.length === np && ses.sleep === true && ses.translating === true && ses.socket === null && wp.closed === true;
+                tick(); tick();
+                const still = socks.length === np;
+                video.currentTime += 0.2; tick();
+                t('youtube пауза: Google закрыл сеанс на паузе — без переподключений, пока видео стоит; видео пошло — связь снова, та же модель',
+                    slept && still && socks.length === np + 1 && ses.sleep === false && ses.modelIndex === 0 && ses.translating === true);
+                const wq = socks[np]; wq.onopen(); wq.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+                ses.lastTAt = Date.now() - 2000; tick(); wq.onmessage({ data: JSON.stringify({ goAway: { timeLeft: '50s' } }) });
+                const slept2 = socks.length === np + 1 && ses.sleep === true;
+                wq.onclose && wq.onclose({ code: 1006, reason: '' });
+                video.currentTime += 0.2; tick();
+                t('youtube пауза: goAway на паузе — тоже ждём; на ходу закрытие по 1008 — обычный повтор', slept2 && socks.length === np + 2 && (() => {
+                    const w = socks[np + 1]; w.onopen(); w.onmessage({ data: JSON.stringify({ setupComplete: {} }) }); w.onclose({ code: 1008, reason: '' }); return socks.length === np + 3 && ses.sleep === false; })());
+            }
             // продолжить просмотр и закрытие плеера
             video.currentTime = 250; ses.histAt = 0; tick();
             hs.destroy();
@@ -10991,8 +11009,8 @@ async function serviceTests() {
             t('youtube: плеер закрыт — сеанс отпущен: таймер, соединение, слушатели, звуковой контекст; громкость оригинала прежняя',
                 V.st().ses === null && V.st().ac === null && acs.every(a => a.closed) && win.rm === 1 && removed.join() === 'destroy' && socks[socks.length - 1].closed === true && video.volume === 1 && !V.st().sayEl.parentNode);
             t('youtube: позиция и длина — в истории (продолжить с 4:10); расход за день сохранён', h0.id === 'aqz-KE-bpKQ' && h0.p === 250 && h0.d === 600 && JSON.parse(s.store.bs_yt_hist)[0].p === 250 && V.resumeAt(h0) === 250 && use.i > 1 && use.o > 1);
-            const o404 = ev(404); V.key(o404);
-            t('youtube кнопки: сеанса нет — цветные кнопки не наши', !o404.pd && socks.length === ng + 1);
+            const nEnd = socks.length, o404 = ev(404); V.key(o404);
+            t('youtube кнопки: сеанса нет — цветные кнопки не наши', !o404.pd && socks.length === nEnd);
             t('youtube: ключ Gemini ни разу не попал в журнал', logs.length > 0 && logs.every(l => l.indexOf(KEY) < 0 && l.indexOf(KEY.slice(0, 10)) < 0 && l.indexOf(KEY.slice(-10)) < 0));
             // «Продолжить просмотр»: видео пошло — перемотка на своё место один раз
             V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, { pos: 250 });
