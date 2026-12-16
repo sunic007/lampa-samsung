@@ -1232,6 +1232,7 @@
                 if (k === svcKind) t.style.borderColor = svc.color;
             });
         }
+        if (phoneLook()) tabsTouch(bar);                            // телефон / планшет: ленту тянут пальцем (на ТВ — ничего)
         return bar;
     }
     function tabsShift(box, x) {
@@ -1255,6 +1256,7 @@
     function tabsScroll(bar, el) {
         var vp = bar && bar.firstChild, box = vp && vp.firstChild;
         if (!box || !el || !box.style || !('offsetLeft' in el) || el.parentNode !== box.firstChild) return;
+        if (hasCls(bar, 'bs-tabs--touch')) { touchReveal(vp, el); return; }
         var m = bar.bsM;
         if (!m || m.iw !== window.innerWidth) {
             bar.bsWant = el;
@@ -1300,6 +1302,22 @@
         if (vw <= 0) return null;
         for (i = 0; i < tabs.length; i++) if (tabs[i].getAttribute) at[tabs[i].getAttribute('data-tab')] = [tabs[i].offsetLeft, tabs[i].offsetWidth];
         return (bar.bsM = { iw: window.innerWidth, vw: vw, full: full, fit: full <= vw * 0.9, at: at });
+    }
+    // Native phone scrolling leaves the TV transform controller untouched.
+    function touchReveal(vp, el) {
+        if (!vp || !el || !vp.contains(el)) return;
+        var r = vp.getBoundingClientRect(), e = el.getBoundingClientRect(), pad = 8;
+        if (e.left < r.left + pad) vp.scrollLeft -= r.left + pad - e.left;
+        else if (e.right > r.right - pad) vp.scrollLeft += e.right - r.right + pad;
+    }
+    function tabsTouch(bar) {
+        var vp = bar.firstChild;
+        bar.className += ' bs-tabs--touch';
+        if (vp.addEventListener) vp.addEventListener('click', function (e) {
+            var el = e.target;
+            while (el && el !== vp && !hasCls(el, 'bs-tab')) el = el.parentNode;
+            if (el !== vp) touchReveal(vp, el);
+        });
     }
     /** Перейти на вкладку: тот же экран главной (Activity.replace) — «Назад» с карточки вернёт на эту вкладку.
      *  Перестройка главной в ядре — сотни мс работы (процессор ×6: 0,5–1,2 с), всё это время экран не обновляется. Поэтому

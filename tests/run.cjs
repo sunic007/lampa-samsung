@@ -3,6 +3,7 @@
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const SRC = path.join(__dirname, '..', 'src');
 let pass = 0, fail = 0;
+const layoutChecks = [];
 function t(name, cond) { if (cond) pass++; else { fail++; console.log('FAIL', name); } }
 // Evaluate the production calculator without a browser or network.
 {
@@ -6732,6 +6733,7 @@ async function serviceTests() {
     // 9. Раскладка (владелец, ТВ, 2.4.12): нет пустой полосы между афишей и рядом; карточка в фокусе (её может
     //    увеличить тема или плагин) не наезжает на название ряда
     const css = o.M._css();
+
     t('раскладка: у прокрутки главной сверху нет отступа (он у панели) и нет затухания сверху (было 2,5em и маска — пустая полоса)',
         /\.bs-home>\.scroll>\.scroll__content\{padding-top:0\}/.test(css) && /\.bs-home>\.scroll\.scroll--mask\{-webkit-mask-image:-webkit-linear-gradient\(top,#fff 0%/.test(css));
     t('раскладка (Кинозал): текст афиши прижат к низу, а не к верху', /\.bs-home--kinozal \.bs-hero__info\{[^}]*bottom:1\.2em/.test(css) && !/\.bs-home--kinozal \.bs-hero__info\{[^}]*top:/.test(css));
@@ -7213,6 +7215,34 @@ async function serviceTests() {
         t('меню сверху: «Как в Lampa» — строки нет, классов нет (классический вид не меняется)', !bar(plain) && !/bs-stream-top|bs-tn-/.test(plain.body.className));
         const x = mkStream({ net, store: TNS }); x.tick(); x.Y.start(); x.M.start();
         const T = x.M._top;
+        layoutChecks.push((async () => {
+            const browser = await require('playwright').chromium.launch({ headless: true });
+            try {
+                const page = await browser.newPage();
+                const styles = x.M._css() + T.css('#D93A3A');
+                const fixture = touch => '<body class="bs-stream bs-stream-top bs-tn-on"><div class="bs-tn' + (touch ? ' bs-tn--touch' : '') + '"><div class="bs-tn__row">' +
+                    ['Для вас','Фильмы','Сериалы','Мультики','Турецкие','Моё'].map(x => '<div class="bs-tn__i">'+x+'</div>').join('') + '</div></div><div class="bs-sh"><div class="bs-tabs' + (touch ? ' bs-tabs--touch' : '') + '"><div class="bs-tabs__vp"><div class="bs-tabs__in"><div class="bs-tabs__row">' +
+                    ['Всё','Netflix','Кинопоиск','Okko','Новый год','Караоке','＋ Мои сервисы'].map(x => '<div class="bs-tab">'+x+'</div>').join('') + '</div></div></div></div></div></body>';
+                const measure = () => page.evaluate(() => ['.bs-tabs__vp','.bs-tn__row'].map(sel => {
+                    const e = document.querySelector(sel), c = getComputedStyle(e), r = e.getBoundingClientRect();
+                    e.scrollLeft = e.scrollWidth;
+                    const last = e.querySelector(sel === '.bs-tabs__vp' ? '.bs-tab:last-child' : '.bs-tn__i:last-child').getBoundingClientRect();
+                    return { overflow: c.overflowX, visible: e.clientWidth, inner: e.scrollWidth, left: r.left, right: r.right, end: last.right <= r.right + 1, padding: c.padding, transform: c.transform };
+                }));
+                for (const [w,h] of [[360,800],[601,900],[800,1280]]) {
+                    await page.setViewportSize({width:w,height:h});
+                    await page.setContent('<style>'+styles+'</style>'+fixture(true));
+                    (await measure()).forEach((r,i) => t('phone native row '+i+' '+w, r.overflow === 'auto' && (w !== 360 || r.inner > r.visible) && r.left >= 0 && r.right <= w && r.end));
+                }
+                for (const [w,h] of [[1280,720],[1920,1080]]) {
+                    await page.setViewportSize({width:w,height:h});
+                    await page.setContent('<style>'+styles+'</style>'+fixture(false));
+                    const after = await measure();
+                    await page.setContent('<style>'+styles.replace(/[^{}]*(?:bs-tabs--touch|bs-tn--touch)[^{}]*\{[^{}]*\}/g,'')+'</style>'+fixture(false));
+                    t('TV row values unchanged '+w, JSON.stringify(after) === JSON.stringify(await measure()) && after[0].overflow === 'hidden' && after[1].overflow === 'visible');
+                }
+            } finally { await browser.close(); }
+        })().catch(e => { t('phone layout browser: ' + e.message, false); }));
         t('меню сверху: в «Стриме» — строка меню, пункты по порядку: S, поиск, Для вас, Фильмы, Сериалы, Мультики, Турецкие, Моё, настройки',
             !!bar(x) && items(x).map(e => e.getAttribute('data-top')).join() === 'apps,search,home,movie,tv,kids,turk,mine,set' &&
             ['home', 'movie', 'tv', 'kids', 'turk', 'mine'].map(k => item(x, k).textContent).join() === 'Для вас,Фильмы,Сериалы,Мультики,Турецкие,Моё' &&
@@ -15683,7 +15713,7 @@ async function serviceTests() {
     E.follows.full.forEach(f => f({ type: 'complite', data: { movie: card } }));
     t('заранее: событие карточки full — проверка запланирована (не сразу: карточка рисуется)', E.timers.some(x => x.ms === 1500));
 }
-serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
+serviceTests().then(() => Promise.all(layoutChecks)).catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);
 });

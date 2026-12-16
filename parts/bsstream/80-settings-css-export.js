@@ -348,6 +348,15 @@
             'body.bs-stream-lite .bs-tabs__vp:before,body.bs-stream-lite .bs-tabs__vp:after,.bs-gh .bs-tabs__vp:before,.bs-gh .bs-tabs__vp:after{' + tr('transition', 'none') + '}',
             '.bs-tabs__in{position:relative;display:inline-block;vertical-align:top;white-space:nowrap;' + trans('transform .2s cubic-bezier(.2,.8,.2,1)') + '}',
             'body.bs-stream-lite .bs-tabs__in,body.no--animation .bs-tabs__in,.bs-gh .bs-tabs__in{' + tr('transition', 'none') + '}',
+            // Phone-only native scrolling, with safe-area insets and room for focus scaling.
+            '.bs-tabs.bs-tabs--touch,body.bs-stream .bs-sh.bs-sh--touch .bs-tabs.bs-tabs--touch{left:4vw;right:4vw;left:calc(4vw + env(safe-area-inset-left,0px));right:calc(4vw + env(safe-area-inset-right,0px))}',
+            'body.bs-stream .bs-tabs--touch .bs-tabs__vp,body.bs-stream .bs-tn--touch .bs-tn__row{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none}',
+            '.bs-tabs--touch .bs-tabs__vp::-webkit-scrollbar,.bs-tn--touch .bs-tn__row::-webkit-scrollbar{display:none}',
+            '.bs-tabs--touch .bs-tabs__in{-webkit-transform:none!important;transform:none!important;padding:8px;box-sizing:content-box}',
+            '.bs-tabs--touch .bs-tabs__row .bs-tab--cut{opacity:1}',
+            '.bs-tabs--touch .bs-tabs__vp:before,.bs-tabs--touch .bs-tabs__vp:after{display:none}',
+            'body.bs-stream .bs-tn--touch .bs-tn__row{margin-left:4vw;margin-right:4vw;margin-left:calc(4vw + env(safe-area-inset-left,0px));margin-right:calc(4vw + env(safe-area-inset-right,0px));padding:calc(5vh + 3px) 8px 8px}',
+            '.bs-tn--touch .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
             // «сегменты» (владелец 2026-12-04, вариант 1 из шести): сервисы — одна общая капсула (фон «сумерки»), выбранный в ней
             // закрашен; «Сериалы · Фильмы» — отдельная капсула с кромкой справа на той же строке

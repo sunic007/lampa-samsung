@@ -70,7 +70,9 @@
     /** Строка меню: один раз на включение. */
     function topBuild() {
         if (TN.el && TN.el.parentNode) return TN.el;
-        var bar = TN.el = div('bs-tn'), row = div('bs-tn__row', bar), i, it;
+        // телефон / планшет (phoneLook): строка меню шире экрана — листается пальцем (своя прокрутка браузера, CSS .bs-tn--touch);
+        // на ТВ класса нет — строка как была (владелец 2026-12-16, фото телефона)
+        var bar = TN.el = div('bs-tn' + (phoneLook() ? ' bs-tn--touch' : '')), row = div('bs-tn__row', bar), i, it;
         bar.id = TOP_ID;
         TN.items = {};
         for (i = 0; i < TOP_ITEMS.length; i++) {
@@ -91,7 +93,8 @@
     }
     function topBind(el, key) {
         $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
-            .on('hover:focus', function () { TN.want = key; });
+            .on('hover:focus', function () { TN.want = key; if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
+        if (phoneLook() && el.addEventListener) el.addEventListener('click', function () { if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
     }
     /** Часы: раз в минуту, ровно на её смене (без setInterval). */
     function topClock() {
