@@ -21,7 +21,10 @@
     // Запас голоса YT_VBUF (владелец 2026-12-16: «буфер на 5 сек, чтоб перевод не зависал»): Gemini отдаёт голос в темпе речи,
     // по 0,25 с; без запаса задержка сети в треть секунды рвала фразу. Чтобы голос не отстал от картинки, звук ролика
     // уходит в Gemini на те же 5 с раньше: опережение YT_LEAD = 2,5 (ответ Gemini) + запас.
-    var YT_VBUF = 5, YT_LEAD = 2.5 + YT_VBUF, YT_CHUNK = 0.1;
+    // Подстройка (владелец: «балансер… система должна понимать и подстраивать перевод»): запас — у сеанса (s.buf).
+    // «Авто»: начинаем с 5 с; очередь опустела посреди речи (связь не успевает) — запас +2 с, до 10; в прямом эфире
+    // запас не больше того, что эфир успел отдать впереди плеера. Вручную: 3, 5 или 8 с.
+    var YT_VBUF = 5, YT_ANS = 2.5, YT_LEAD = YT_ANS + YT_VBUF, YT_CHUNK = 0.1, YT_BUF = 'bs_yt_buf', YT_BUFS = ['auto', '3', '5', '8'], YT_BUF_MAX = 10;
     var YT_DUCKS = ['10', 'off', '30'], YT_DUCK_NAME = { '10': '10%', off: 'не приглушать', '30': '30%' };
     var YT_GAINS = ['50', '100', '150', '200'];
     var YT_VOICES = ['', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr'];
@@ -424,6 +427,10 @@
     function ytHasKey() { return !!ytKeyGet(); }
     function ytLang() { var l = lsGet(YT_LANG); return YT_LANGS.indexOf(l) >= 0 ? l : 'uz'; }
     function ytOpt(key, list, def) { var v = lsGet(key); return v !== null && list.indexOf(v) >= 0 ? v : def; }
+    function ytBufMode() { return ytOpt(YT_BUF, YT_BUFS, 'auto'); }
+    function ytBufOf(s) { return s && s.buf > 0 ? s.buf : YT_VBUF; }
+    function ytLeadOf(s) { return YT_ANS + ytBufOf(s); }
+    function ytBufText(s) { var m = ytBufMode(); return m === 'auto' ? 'авто' + (s && s.translating ? ' (сейчас ' + Math.round(ytBufOf(s)) + ' с)' : '') : m + ' с'; }
     function ytDuckMode() { return ytOpt(YT_DUCK, YT_DUCKS, '10'); }
     function ytGain() { return +ytOpt(YT_GAIN, YT_GAINS, '200') / 100; }     // 200% — громкость голоса из пробы на ТВ
     function ytVoice() { return ytOpt(YT_VOICE, YT_VOICES, ''); }
@@ -537,7 +544,8 @@
     function ytHold(s, on) {
         var ac = yt().ac;
         if (on) {
-            if (ac && ac.suspend && ac.state === 'running') { try { ac.suspend(); s.held = true; ytUnduck(s); return; } catch (e) {} }
+            if (s.held) return;                                     // suspend и resume — не сразу: по state не судим
+            if (ac && ac.suspend && ac.state !== 'closed') { try { ac.suspend(); s.held = true; ytUnduck(s); return; } catch (e) {} }
             ytVoiceOff(s); return;
         }
         if (!s.held) return;
@@ -553,24 +561,31 @@
     }
     /** Кусок голоса перевода (PCM 24 кГц): ставим встык за предыдущим; отстали — чуть быстрее, сильно отстали — с чистого листа. */
     function ytVoiceIn(s, pcm) {
-        var Y = yt(), ac = Y.ac, now, backlog, speed, ab, out, i, node, at;
+        var Y = yt(), ac = Y.ac, now, backlog, speed, ab, out, i, node, at, buf;
         if (Y.ses !== s || !ac || !pcm.length) return;
-        if (s.pausedNow ? !s.held : ac.state !== 'running') return;  // пауза: очередь стоит (контекст приостановлен), голос копим
+        if ((s.pausedNow && !s.held) || ac.state === 'closed') return;   // пауза: очередь стоит (контекст приостановлен), голос копим
         now = ac.currentTime; backlog = s.voiceEnd - now;
-        if (backlog > YT_VBUF + 15) { ytVoiceOff(s); backlog = 0; }
-        // запас держим около YT_VBUF: накопилось лишнее — чуть быстрее, запас тает — чуть медленнее
-        speed = backlog > YT_VBUF + 6 ? 1.2 : backlog > YT_VBUF + 3 ? 1.1 : backlog > 0 && backlog < YT_VBUF / 2 ? 0.94 : 1;
+        buf = ytBufOf(s);
+        if (backlog > buf + 15) { ytVoiceOff(s); backlog = 0; }
+        // очередь опустела, хотя голос шёл (не начало и не перемотка): связь не успевает — в «авто» запас больше
+        if (backlog <= 0 && s.voiceEnd > 0 && !s.pausedNow) {
+            s.dry = (s.dry || 0) + 1;
+            if (s.bufAuto && buf < YT_BUF_MAX) { buf = s.buf = Math.min(YT_BUF_MAX, buf + 2); log('yt: голос прервался — запас ' + buf + ' с'); }
+        }
+        // запас держим около buf: накопилось лишнее — чуть быстрее (иначе голос отстаёт от картинки), запас тает — чуть медленнее
+        speed = backlog > buf + 6 ? 1.2 : backlog > buf + 3 ? 1.1 : backlog > buf + 1 ? 1.05 : backlog > 0 && backlog < buf / 2 ? 0.94 : 1;
         try {
             ab = ac.createBuffer(1, pcm.length, 24000); out = ab.getChannelData(0);
             for (i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768;
             node = ac.createBufferSource(); node.buffer = ab; node.connect(ytBus());
-            at = backlog > 0 ? s.voiceEnd : now + YT_VBUF;           // очередь пуста (начало, после перемотки, обрыв) — сначала копим запас
+            at = backlog > 0 ? s.voiceEnd : now + buf;           // очередь пуста (начало, после перемотки, обрыв) — сначала копим запас
             node.playbackRate.value = speed; node.start(at);
             s.voiceEnd = at + ab.duration / speed; s.voiceSeconds += ab.duration;
             s.voices.push(node);
             node.onended = function () { var k = s.voices.indexOf(node); if (k >= 0) s.voices.splice(k, 1); try { node.disconnect(); } catch (e) {} };
-            clearTimeout(s.duckIn);                                  // оригинал приглушаем, когда голос зазвучит, а не когда пришёл
-            if (at - now > 0.5 && !s.duck) s.duckIn = setTimeout(function () { s.duckIn = 0; if (yt().ses === s && s.voices.length && !s.pausedNow) ytDuck(s); }, (at - now) * 1000);
+            // оригинал приглушаем, когда голос зазвучит, а не когда пришёл; таймер один — куски идут каждые 0,25 с
+            if (s.duck || s.duckIn) { if (s.duck) ytDuck(s); }
+            else if (at - now > 0.5) s.duckIn = setTimeout(function () { s.duckIn = 0; if (yt().ses === s && s.voices.length && !s.pausedNow) ytDuck(s); }, (at - now) * 1000);
             else ytDuck(s);
             clearTimeout(s.duckTimer);
             s.duckTimer = setTimeout(function () { if (yt().ses === s) ytUnduck(s); }, (s.voiceEnd - now) * 1000 + 6000);
@@ -649,7 +664,7 @@
                     ready = true; s.ready = true; s.readyAt = Date.now(); s.streamPos = null;
                     clearTimeout(s.setupT); s.setupT = 0;
                     log('yt: Gemini готов', YT_MODELS[s.modelIndex] + ' ' + s.language);
-                    if (!s.played) ytSay('Перевод подключён. Ждём голос: ' + YT_LANG_NAME[s.language] + '…');
+                    if (!s.played) ytSay('Перевод подключён: ' + YT_LANG_NAME[s.language] + '. Голос начнётся через несколько секунд — копим запас, чтобы он не прерывался.');
                 }
                 sc = m.serverContent; parts = (sc && sc.modelTurn && sc.modelTurn.parts) || [];
                 for (i = 0; i < parts.length; i++) {
@@ -731,7 +746,7 @@
      *  Перемотка (прыжок больше 6 с) — старый голос замолкает. */
     function ytPumpTo(s, now) {
         var p = Math.max(now - 0.2, 0), seg = ytSegAt(s, p), q = seg ? seg.seq : null, prev = s.streamPos;
-        if (prev != null && Math.abs(prev - (now + YT_LEAD)) > 6) { ytVoiceOff(s); ytHold(s, false); }
+        if (prev != null && Math.abs(prev - (now + ytLeadOf(s))) > 6) { ytVoiceOff(s); ytHold(s, false); }
         if (q !== null && ((s.decoded && s.decoded.seq === q) || (s.next && s.next.seq === q) || s.loading === q)) {
             if (s.decoded && s.decoded.seq !== q) s.decoded = null;
             s.streamPos = p; return;
@@ -740,11 +755,15 @@
     }
     /** Отправка звука в Gemini с опережением YT_LEAD: за один шаг — не больше 1,2 с звука кусками по YT_CHUNK. */
     function ytPump(s) {
-        var now, target, budget = 1.2, d, seg, from, to, count, audio, rate, step, width, channels, pcm, c, i, k, j, pos, val, used, p, nx;
+        var now, target, room, budget = 1.2, d, seg, from, to, count, audio, rate, step, width, channels, pcm, c, i, k, j, pos, val, used, p, nx;
         if (yt().ses !== s || !s.translating || !s.ready || !s.socket || s.socket.readyState !== 1 || s.pausedNow) return;
         now = ytMediaNow(s); if (now == null) return;
-        target = now + YT_LEAD;
-        if (s.streamPos == null || s.streamPos < now - 1 || s.streamPos > now + YT_LEAD + 6) ytPumpTo(s, now);   // начало, перемотка, отставание
+        if (s.live && s.segs.length) {                              // эфир: впереди плеера звука столько, сколько эфир успел отдать
+            room = Math.max(1, Math.floor((s.segs[s.segs.length - 1].end - now - 1 - YT_ANS) * 2) / 2);
+            if (ytBufOf(s) > room) { s.buf = room; log('yt: эфир — запас ' + room + ' с'); }
+        }
+        target = now + ytLeadOf(s);
+        if (s.streamPos == null || s.streamPos < now - 1 || s.streamPos > target + 6) ytPumpTo(s, now);   // начало, перемотка, отставание
         while (budget > 0 && s.streamPos < target) {
             d = s.decoded;
             if (!d || s.streamPos >= d.end - 1 / 16000 || s.streamPos < d.start - 0.05) {
@@ -826,6 +845,7 @@
             if (Y.ac.resume) Y.ac.resume();
         } catch (e) { ytSay('Звук перевода на этом телевизоре недоступен.'); return; }
         s.translating = true; s.language = ytLang(); s.modelIndex = 0; s.voiceOff = false; s.reconnects = []; s.retryN = 0; s.readyAt = 0; s.played = 0;
+        s.bufAuto = ytBufMode() === 'auto'; s.buf = s.bufAuto ? YT_VBUF : +ytBufMode(); s.dry = 0;
         ytSay('Перевод: подключаемся…', true);
         ytConnect(s);
     }
@@ -987,6 +1007,7 @@
         items.push({ title: 'Язык перевода: ' + YT_LANG_NAME[ytLang()], v: 'lang' });
         items.push({ title: 'Голос: ' + (ytVoice() || 'обычный'), v: 'voice' });
         items.push({ title: 'Громкость перевода: ' + ytOpt(YT_GAIN, YT_GAINS, '200') + '%', v: 'gain' });
+        items.push({ title: 'Запас голоса (плавность): ' + ytBufText(s), v: 'buf' });
         items.push({ title: 'Громкость оригинала во время перевода: ' + YT_DUCK_NAME[ytDuckMode()], v: 'duck' });
         items.push({ title: 'Качество видео: ' + (lsGet(YT_Q) === 'auto' ? 'авто (при слабом интернете)' : 'HD') + (s ? ' — со следующего видео' : ''), v: 'q' });
         if (full) {
@@ -1003,6 +1024,7 @@
                     if (a.v === 'on') { if (has) { if (s.translating) ytTransOff(s); else ytTransOn(s); } }
                     else if (a.v === 'lang') { ytNext(YT_LANG, YT_LANGS, ytLang()); if (s) ytTransRestart(s, 'Язык перевода: ' + YT_LANG_NAME[ytLang()]); }
                     else if (a.v === 'voice') { ytNext(YT_VOICE, YT_VOICES, ytVoice()); if (s) ytTransRestart(s, 'Голос перевода: ' + (ytVoice() || 'обычный')); }
+                    else if (a.v === 'buf') { ytNext(YT_BUF, YT_BUFS, ytBufMode()); if (s) ytTransRestart(s, 'Запас голоса: ' + ytBufText(null)); }
                     else if (a.v === 'gain') { ytNext(YT_GAIN, YT_GAINS, ytOpt(YT_GAIN, YT_GAINS, '200')); try { if (Y.busGain) Y.busGain.gain.value = ytGain(); } catch (e) {} }
                     else if (a.v === 'duck') { ytNext(YT_DUCK, YT_DUCKS, ytDuckMode()); if (s) ytUnduck(s); }
                     else if (a.v === 'q') lsSet(YT_Q, lsGet(YT_Q) === 'auto' ? 'hd' : 'auto');

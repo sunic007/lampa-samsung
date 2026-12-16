@@ -10918,7 +10918,15 @@ async function serviceTests() {
             t('youtube перевод: голос пришёл — сначала запас 5 с, потом играет поверх; оригинал приглушён до 10%, когда голос зазвучал; громкость голоса 200%',
                 nodes.length === 1 && nodes[0].at === 5 && duckEarly === 1 && video.volume === 0.1 && vol.slice(-1)[0] === 0.1 && acs[0].g.gain.value === 2 && Math.abs(ses.voiceSeconds - 1) < 1e-9);
             for (let i = 0; i < 4; i++) socks[1].onmessage({ data: voice(24000) });
-            t('youtube перевод: куски встык; накопилось на 3 с больше запаса — быстрее в 1,1', nodes[1].at === 6 && nodes[3].playbackRate.value === 1 && nodes[4].playbackRate.value === 1.1);
+            t('youtube перевод: куски встык; накопилось больше запаса — чуть быстрее (1,05), на 3 с больше — 1,1', nodes[1].at === 6 && nodes[1].playbackRate.value === 1 && nodes[2].playbackRate.value === 1.05 && nodes[4].playbackRate.value === 1.1);
+            {   // подстройка: очередь опустела посреди речи — в «авто» запас растёт на 2 с; вручную — нет
+                const ve = ses.voiceEnd, vs = ses.voiceSeconds, rc = ses.received;
+                acs[0].currentTime = 100; voiceIn(socks[1], 2400);
+                const grew = ses.buf === 7 && ses.dry === 1 && nodes[nodes.length - 1].at === 107;
+                ses.bufAuto = false; ses.voiceEnd = 50; voiceIn(socks[1], 2400);
+                t('youtube подстройка: голос прервался — запас 5 → 7 с и голос снова копится; при ручном запасе он не меняется', grew && ses.buf === 7 && ses.dry === 2 && nodes[nodes.length - 1].at === 107);
+                acs[0].currentTime = 0; ses.buf = 5; ses.bufAuto = true; ses.dry = 0; ses.voiceEnd = ve; ses.voiceSeconds = vs; ses.received = rc; nodes.pop(); nodes.pop(); ses.voices.pop(); ses.voices.pop();
+            }
             {   // пауза видео: очередь голоса не сбрасывается — звуковой контекст приостановлен, потом продолжает
                 const ac0 = acs[0], before = nodes.filter(n => n.stopped).length; let sus = 0, resd = 0;
                 ac0.suspend = () => { sus++; ac0.state = 'suspended'; }; const r0 = ac0.resume; ac0.resume = () => { resd++; ac0.state = 'running'; };
