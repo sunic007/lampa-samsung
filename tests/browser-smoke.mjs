@@ -1412,6 +1412,133 @@ async function streamSvcTabs(width) {
         await bctx.close();
     }
 }
+// Экран раздела Lampa с вкладки главной (владелец 2026-12-16: «захожу в раздел "В качестве" — потом пропадают вкладки все»):
+// пункт меню плагина «В качестве» (category_full; data-action без bs_ — не наш) и «Релизы» ядра (свой компонент, не из меню сверху). На экране раздела —
+// меню сверху с «Для вас» и строка вкладок с выбранным разделом на месте строки главной; экран — под ней; пульт: вверх — на
+// строку, влево / вправо, ОК на «Netflix» — главная на этой вкладке; «Назад» — главная, фокус на вкладке раздела.
+// --sec-tabs-only [--shots <папка>]
+async function streamSecTabs(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Стрим» вкладки на экране раздела ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const R = report['streamSecTabs_' + width] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'sectabs-' + n + '-' + width + '.png') }); };
+    const st = () => page.evaluate(() => {
+        const a = Lampa.Activity.active() || {}, bar = document.getElementById('bs-sec-tabs'), tn = document.getElementById('bs-tn');
+        const f = document.querySelector('#bs-sec-tabs .bs-tab.focus, .activity--active .bs-tab.focus, #bs-tn .bs-tn__i.focus');
+        const on = bar ? [...bar.querySelectorAll('.bs-tab--on')].map(e => e.getAttribute('data-tab')) : [];
+        return { comp: a.component, sec: a.bs_sec || '', depth: Lampa.Activity.all().length, ctrl: (Lampa.Controller.enabled() || {}).name,
+            bar: !!bar && getComputedStyle(bar).display !== 'none', on, focus: f ? f.getAttribute('data-tab') || f.getAttribute('data-top') : '',
+            tnOn: ((tn && tn.querySelector('.bs-tn__i--on')) || {}).getAttribute ? tn.querySelector('.bs-tn__i--on').getAttribute('data-top') : '',
+            tnShown: document.body.classList.contains('bs-tn-on'), homeOn: [...document.querySelectorAll('.activity--active .bs-tabs .bs-tab--on')].map(e => e.getAttribute('data-tab')) };
+    });
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 700); return st(); };
+    try {
+        await page.addInitScript(() => { try {
+            if (sessionStorage.getItem('bs_sec_init')) return;
+            sessionStorage.setItem('bs_sec_init', '1');
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true');
+            localStorage.setItem('bs_home_style', 'stream'); localStorage.removeItem('bs_stream_topnav'); localStorage.setItem('bs_svc_mig1', '1'); localStorage.setItem('bs_svc_mig2', '1');
+            localStorage.setItem('bs_svc_mine', JSON.stringify(['netflix', 'amazon', 'sec_a_qtest', 'sec_relise']));
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!document.querySelector('.activity--active .bs-tab'), null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная с вкладками не появилась за 90 с — не проверено');
+        // «плагин»: пункт меню «В качестве» — свой экран category_full (как многие плагины подборок); вкладка встанет сама (secLate)
+        await page.evaluate(() => {
+            const li = $('<li class="menu__item selector" data-action="qtest"><div class="menu__ico"></div><div class="menu__text">В качестве</div></li>');
+            li.on('hover:enter', () => Lampa.Activity.push({ url: 'movie/now_playing', title: 'В качестве', component: 'category_full', source: 'tmdb', page: 1 }));
+            $('.menu .menu__list').eq(0).append(li);
+            Lampa.Activity.replace({});                             // главная заново — со вкладкой нового раздела
+        });
+        const tabUp = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-tab[data-tab="tab:sec_a_qtest"]'), null, { timeout: 15000 }).then(() => true, () => false);
+        if (!tabUp) return fail(name + ': вкладка раздела плагина «В качестве» не появилась на главной');
+        await page.waitForTimeout(1500);
+        const homeGeo = R.homeGeo = await page.evaluate(() => { const t = document.querySelector('.activity--active .bs-tabs__row'); const r = t.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), b: Math.round(r.bottom) }; });
+        await shot('home');
+        for (const c of [{ id: 'sec_a_qtest', label: 'В качестве', comp: 'category_full' }, { id: 'sec_relise', label: 'Релизы', comp: 'relise' }]) {
+            const tag = name + ': «' + c.label + '»';
+            const ok = await page.evaluate(id => { const t = document.querySelector('.activity--active .bs-tab[data-tab="tab:' + id + '"]'); if (!t) return false; $(t).trigger('hover:enter'); return true; }, c.id);
+            if (!ok) { fail(tag + ' — нет вкладки на главной'); continue; }
+            const opened = await page.waitForFunction(comp => { const a = Lampa.Activity.active(); return !!a && a.component === comp && !!document.querySelector('.activity--active .selector'); }, c.comp, { timeout: 30000 }).then(() => true, () => false);
+            if (!opened) { report.warnings.push(tag + ' — экран раздела не открылся (сеть?) — не проверено'); await key('Backspace', 1500); continue; }
+            await page.waitForTimeout(3000);
+            let o = await st();
+            const g = await page.evaluate(() => {
+                const bar = document.getElementById('bs-sec-tabs'), row = bar && bar.querySelector('.bs-tabs__row'), tn = document.querySelector('#bs-tn .bs-tn__row');
+                const sel = [...document.querySelectorAll('.activity--active .selector')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight; });
+                const top = sel.reduce((m, e) => Math.min(m, e.getBoundingClientRect().top), 1e9);
+                const head = document.querySelector('.head'), tabs = bar ? [...bar.querySelectorAll('.bs-tab')] : [];
+                const r = row && row.getBoundingClientRect(), tr = tn && tn.getBoundingClientRect();
+                return { l: r ? Math.round(r.left) : -1, t: r ? Math.round(r.top) : -1, b: r ? Math.round(r.bottom) : -1, right: r ? Math.round(r.right) : -1, tnB: tr ? Math.round(tr.bottom) : -1,
+                    content: Math.round(top), px: tabs.length ? Math.min.apply(null, tabs.map(e => parseFloat(getComputedStyle(e).fontSize))) : 0,
+                    head: !!head && getComputedStyle(head).display !== 'none', n: tabs.length };
+            });
+            R[c.id] = { state: o, geo: g };
+            await shot(c.comp);
+            if (!o.bar || o.sec !== c.id) { fail(tag + ' — на экране раздела нет строки вкладок (' + JSON.stringify(o) + ')'); await key('Backspace', 1500); continue; }
+            if (o.on.join() !== 'tab:' + c.id) fail(tag + ' — выбрана не вкладка раздела (' + o.on.join() + ')');
+            if (!o.tnShown || o.tnOn !== 'home') fail(tag + ' — меню сверху: видно ' + o.tnShown + ', выбрано «' + o.tnOn + '» (ждали «Для вас»)');
+            if (g.head) fail(tag + ' — видна шапка Lampa');
+            if (Math.abs(g.l - homeGeo.l) > 2 || Math.abs(g.t - homeGeo.t) > 2) fail(tag + ' — строка не на месте строки главной (' + g.l + ',' + g.t + ' против ' + homeGeo.l + ',' + homeGeo.t + ')');
+            if (g.t < g.tnB) fail(tag + ' — строка заходит на меню сверху (' + g.t + ' < ' + g.tnB + ')');
+            if (g.content < g.b + 4) fail(tag + ' — экран раздела под строкой вкладок (верх ' + g.content + ', строка до ' + g.b + ')');
+            if (g.px < minPx) fail(tag + ' — текст вкладок ' + g.px + ' px (мин ' + minPx + ')');
+            if (g.right > width * 0.955 + 1) fail(tag + ' — строка за безопасной зоной справа (' + g.right + ')');
+            // пульт: вверх с экрана — на строку (не дальше, чем 3 нажатия: у экрана бывает свой верхний ряд)
+            for (let i = 0; i < 4 && o.ctrl !== 'bs_stream_sectabs'; i++) o = await key('ArrowUp', 700);
+            R[c.id].up = o;
+            if (o.ctrl !== 'bs_stream_sectabs' || o.focus !== 'tab:' + c.id) fail(tag + ' — вверх с экрана не на строку вкладок (' + o.ctrl + ', ' + o.focus + ')');
+            const ring = await page.evaluate(() => { const f = document.querySelector('#bs-sec-tabs .bs-tab.focus'); if (!f) return null; const b = getComputedStyle(f, '::before'), a = getComputedStyle(f, '::after');
+                return { before: parseFloat(b.borderTopWidth) || 0, after: parseFloat(a.borderTopWidth) || 0, out: parseFloat(getComputedStyle(f).outlineWidth) || 0, shadow: b.boxShadow + ' ' + a.boxShadow }; });
+            R[c.id].ring = ring;
+            await shot(c.comp + '-up');
+            o = await key('ArrowUp', 700);
+            if (o.ctrl !== 'bs_stream_top' || o.focus !== 'home') fail(tag + ' — вверх со строки не в меню на «Для вас» (' + o.ctrl + ', ' + o.focus + ')');
+            o = await key('ArrowDown', 700);
+            if (o.ctrl !== 'bs_stream_sectabs') fail(tag + ' — вниз из меню не на строку (' + o.ctrl + ')');
+            o = await key('ArrowLeft', 500);
+            const leftTo = o.focus;
+            o = await key('ArrowRight', 500);
+            if (!leftTo || leftTo === 'tab:' + c.id || o.focus !== 'tab:' + c.id) fail(tag + ' — влево / вправо по строке (' + leftTo + ' → ' + o.focus + ')');
+            o = await key('ArrowDown', 900);
+            if (o.ctrl === 'bs_stream_sectabs' || o.ctrl === 'bs_stream_top') fail(tag + ' — вниз со строки не на экран (' + o.ctrl + ')');
+            // «Назад» с экрана — главная, фокус на вкладке раздела
+            o = await key('Backspace', 1800);
+            R[c.id].back = o;
+            if (o.comp !== 'main' || o.depth !== 1 || o.bar) fail(tag + ' — «Назад» не на главную (' + JSON.stringify(o) + ')');
+            else if (o.focus !== 'tab:' + c.id) fail(tag + ' — «Назад»: фокус не на вкладке раздела (' + o.focus + ')');
+        }
+        // ОК на «Netflix» со строки экрана раздела — главная на Netflix; со строки на другой раздел — его экран вместо этого
+        const go = id => page.evaluate(id => { const t = document.querySelector('.activity--active .bs-tab[data-tab="tab:' + id + '"]'); if (t) $(t).trigger('hover:enter'); return !!t; }, id);
+        await go('sec_a_qtest');
+        await page.waitForFunction(() => !!document.getElementById('bs-sec-tabs'), null, { timeout: 30000 }).catch(() => {});
+        await page.waitForTimeout(2000);
+        let o = await st();
+        for (let i = 0; i < 4 && o.ctrl !== 'bs_stream_sectabs'; i++) o = await key('ArrowUp', 700);
+        for (let i = 0; i < 4 && o.focus !== 'tab:sec_relise'; i++) o = await key('ArrowRight', 500);
+        o = await key('Enter', 3500);
+        R.swap = o;
+        if (o.comp !== 'relise' || o.depth !== 2 || o.on.join() !== 'tab:sec_relise') fail(name + ': ОК на «Релизы» со строки «В качестве» — не экран «Релизов» над главной (' + JSON.stringify(o) + ')');
+        for (let i = 0; i < 4 && o.ctrl !== 'bs_stream_sectabs'; i++) o = await key('ArrowUp', 700);
+        for (let i = 0; i < 6 && o.focus !== 'tab:netflix'; i++) o = await key('ArrowLeft', 500);
+        o = await key('Enter', 1500);
+        await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-tab--on[data-tab="tab:netflix"]'), null, { timeout: 30000 }).catch(() => {});
+        o = await st();
+        R.netflix = o;
+        await shot('netflix');
+        if (o.comp !== 'main' || o.depth !== 1 || o.bar || o.homeOn.indexOf('tab:netflix') < 0) fail(name + ': ОК на «Netflix» со строки экрана раздела — не главная на Netflix (' + JSON.stringify(o) + ')');
+        R.leftovers = await page.evaluate(() => ({ bars: document.querySelectorAll('#bs-sec-tabs').length, cls: document.body.classList.contains('bs-sec-on') }));
+        if (R.leftovers.bars || R.leftovers.cls) fail(name + ': после ухода с экрана раздела осталась строка / класс (' + JSON.stringify(R.leftovers) + ')');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--sec-tabs-only')) {
+    for (const w of [1920, 1280]) { try { await streamSecTabs(w); } catch (e) { fail('«Стрим» вкладки на экране раздела ' + w + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
 if (process.argv.includes('--svc-tabs-only')) {
     for (const w of [1920, 1280]) { try { await streamSvcTabs(w); } catch (e) { fail('«Стрим» вкладки сервисов ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
@@ -1993,6 +2120,118 @@ async function turkruSrc(width, opt) {
     } finally {
         await bctx.close();
     }
+}
+/* Торренты как источник (владелец 2026-12-16): парсер включён (parser_use) — строка «Торренты» на экране «Источник» «Стрима»,
+ * ОК на ней — список раздач ядра (компонент torrents); автоподбор: онлайн не нашлось нигде — торренты, главный источник не
+ * меняется; «Назад» под заставкой — торренты не открываются; парсер выключен — строки нет. Онлайн-источник — свой
+ * проверочный (кнопка «Тест» на карточке), остальные кнопки онлайн-источников с карточки убраны: исход не зависит от сети.
+ * --torrents-only [--shots <папка>] */
+async function torrentsSrc(width, opt) {
+    opt = opt || {};
+    const height = width === 1920 ? 1080 : 720, minPx = width === 1920 ? 28 : 19, name = 'торренты как источник ' + width + '×' + height + (opt.off ? ' (парсер выключен)' : '');
+    const shots = (() => { const i = process.argv.indexOf('--shots'); return i > 0 ? process.argv[i + 1] : ''; })();
+    const page = await newPage(width, height), rep = report['torrents_' + width + (opt.off ? '_off' : '')] = { steps: [] };
+    await page.addInitScript(on => { try {
+        const ls = { bs_beta: 'true', bs_home_style: 'stream', parser_use: on ? 'true' : 'false' };
+        for (const k in ls) localStorage.setItem(k, ls[k]);
+    } catch (e) {} }, !opt.off);
+    await page.goto(base + 'index.html');
+    if (!await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3 && !!window.BSSources && !!window.BSStream, null, { timeout: 90000 }).then(() => true, () => false))
+        return fail(name + ': главная не загрузилась за 90 с');
+    await page.waitForTimeout(1500);
+    // первый запуск loader.js пишет parser_use = false (умолчания byskaz) — включаем, как человек в настройках
+    await page.evaluate(on => Lampa.Storage.set('parser_use', on), !opt.off);
+    const openCard = async () => {
+        await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 550, method: 'movie', card: { id: 550, source: 'tmdb' }, source: 'tmdb' }));
+        const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf-play'), null, { timeout: 30000 }).then(() => true, () => false);
+        await page.waitForTimeout(2500);                                    // кнопки плагинов
+        // онлайн-источники карточки — только свой проверочный «Тест»: его экран — «Избранное» этого фильма
+        await page.evaluate(() => {
+            window.__t = { noty: [] };
+            const N = Lampa.Noty.show; Lampa.Noty.show = function (x) { window.__t.noty.push(String(x)); return N.apply(this, arguments); };
+            const box = $('.activity--active .buttons--container');
+            box.find('.full-start__button').not('.view--torrent').not('.view--trailer').remove();
+            const b = $('<div class="full-start__button selector view--online" data-subtitle="Тест"><span>Онлайн</span></div>');
+            b.on('hover:enter', () => { const a = Lampa.Activity.active(); Lampa.Activity.push({ url: '', title: 'Тест', component: 'favorite', type: 'book', page: 1, movie: a.card || a.movie }); });
+            box.append(b);
+        });
+        return ok;
+    };
+    const state = () => page.evaluate(() => ({ comp: Lampa.Activity.active().component, veil: !!document.querySelector('.bs-veil'), noty: window.__t.noty.slice(),
+        main: localStorage.getItem('bs_src_main'), by: localStorage.getItem('bs_src_main_by'), search: !!BSSources._search() }));
+    const toCard = async () => { for (let i = 0; i < 6; i++) { if (await page.evaluate(() => Lampa.Activity.active().component === 'full')) return true; await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(600); } return false; };
+    if (!await openCard()) return fail(name + ': карточка фильма не открылась');
+    const card = await page.evaluate(() => ({ btn: $('.activity--active .buttons--container .view--torrent').length, shown: $('.activity--active .buttons--container .view--torrent').not('.hide').length,
+        info: BSSources.sourcesInfo($('.activity--active .buttons--container > .full-start__button').toArray().map(x => $(x))).map(x => x.key) }));
+    rep.steps.push({ card });
+    if (opt.off) {
+        if (card.shown || card.info.indexOf('torrents') >= 0) fail(name + ': парсер выключен, а торренты есть (кнопка видна: ' + card.shown + ', строки: ' + card.info.join() + ')');
+    } else if (!card.shown || card.info[card.info.length - 1] !== 'torrents') return fail(name + ': парсер включён, а строки «Торренты» нет последней (' + card.info.join() + ')');
+    // 1. экран «Источник»
+    await page.evaluate(() => { const a = Lampa.Activity.active(); Lampa.Activity.push({ url: '', title: 'Источник', component: 'bs_stream_source', card: a.card || a.movie, bs_s: 1, bs_e: 1, page: 1 }); });
+    await page.waitForTimeout(1200);
+    const scr = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.activity--active .bs-sx__src')];
+        const tor = rows.filter(r => /Торренты/.test(r.textContent))[0];
+        if (tor) Lampa.Controller.collectionFocus(tor, document.querySelector('.activity--active .bs-sx'));
+        const px = tor ? parseFloat(getComputedStyle(tor.querySelector('.bs-sx__name')).fontSize) : 0;
+        return { rows: rows.map(r => r.textContent), last: !!tor && tor === rows[rows.length - 1], px };
+    });
+    await page.waitForTimeout(400);
+    const right = await page.evaluate(() => ({ head: ($('.activity--active .bs-sx__vh').text() || ''), note: $('.activity--active .bs-sx__voices').text(), hint: $('.activity--active .bs-se__hint').text(),
+        ring: (() => { const f = document.querySelector('.activity--active .bs-sx__src.focus'); return f ? f.textContent : ''; })() }));
+    rep.steps.push({ screen: scr, right });
+    if (shots) await page.screenshot({ path: path.join(shots, 'torrents-source-' + width + (opt.off ? '-off' : '') + '.png') });
+    if (opt.off) {
+        if (scr.rows.some(r => /Торренты/.test(r))) fail(name + ': на экране «Источник» строка «Торренты» при выключенном парсере');
+    } else {
+        if (!scr.last) fail(name + ': на экране «Источник» строки «Торренты» нет или она не последняя (' + scr.rows.join(' | ') + ')');
+        if (scr.px && scr.px < minPx) fail(name + ': текст строки «Торренты» ' + scr.px + ' px (нужно ≥ ' + minPx + ')');
+        if (!/Торренты/.test(right.ring) || !/список раздач/.test(right.note) || /Озвучка/.test(right.head)) fail(name + ': справа у «Торрентов» не то: ' + JSON.stringify(right));
+    }
+    await toCard();
+    if (opt.off) return page.context().close();
+    // 2. автоподбор: «Тест» не нашёл — торренты; главный источник не меняется
+    const go = () => page.evaluate(() => {
+        const a = Lampa.Activity.active(), m = a.card || a.movie, b = $('.activity--active .buttons--container [data-subtitle="Тест"]');
+        BSSources.startSearch(m.id, 'x:Тест'); BSSources.veilOn(m); b.trigger('hover:enter');
+    });
+    await go();
+    await page.waitForTimeout(500);
+    await page.evaluate(() => BSSources.giveUp(Lampa.Activity.active().component, 'empty'));
+    let v = null;
+    for (let i = 0; i < 25; i++) { await page.waitForTimeout(200); v = await state(); if (v.comp === 'torrents') break; }
+    await page.waitForTimeout(800);
+    rep.steps.push({ fallback: v });
+    if (shots) await page.screenshot({ path: path.join(shots, 'torrents-fallback-' + width + '.png') });
+    if (v.comp !== 'torrents') fail(name + ': онлайн не нашлось — торренты не открылись (экран ' + v.comp + '; ' + v.noty.slice(-2).join(' / ') + ')');
+    if (!v.noty.some(x => /Онлайн не нашлось — показываем торренты/.test(x))) fail(name + ': нет уведомления «Онлайн не нашлось — показываем торренты»');
+    if (v.main !== null || v.by !== null || v.veil || v.search) fail(name + ': после торрентов главный источник или поиск не те: ' + JSON.stringify(v));
+    await toCard();
+    // 3. «Назад» под заставкой — торренты не открываются
+    await page.evaluate(() => { window.__t.noty = []; });
+    await go();
+    await page.waitForTimeout(500);
+    await page.evaluate(() => BSSources.giveUp(Lampa.Activity.active().component, 'empty'));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(2500);
+    v = await state();
+    rep.steps.push({ cancel: v });
+    if (v.comp === 'torrents') fail(name + ': поиск отменили «Назад», а торренты открылись');
+    await toCard();
+    // 4. «Торренты» главным (настройки): «Смотреть» — сразу список раздач, без заставки
+    await page.evaluate(() => { localStorage.setItem('bs_src_main', 'torrents'); localStorage.setItem('bs_src_main_by', 'user'); localStorage.removeItem('bs_stream_src'); });
+    await page.evaluate(() => { const p = document.querySelector('.activity--active .bs-sf-play'); Lampa.Utils.trigger(p, 'hover:enter'); });
+    for (let i = 0; i < 20; i++) { await page.waitForTimeout(200); v = await state(); if (v.comp === 'torrents') break; }
+    rep.steps.push({ main: v });
+    if (v.comp !== 'torrents' || v.veil) fail(name + ': главный «Торренты» — «Смотреть» не открыл список раздач сразу (' + JSON.stringify(v) + ')');
+    await page.context().close();
+}
+if (process.argv.includes('--torrents-only')) {
+    for (const w of [1920, 1280]) { try { await torrentsSrc(w); } catch (e) { fail('торренты как источник ' + w + ': проверка упала: ' + e.message); } }
+    try { await torrentsSrc(1280, { off: true }); } catch (e) { fail('торренты (выключены): проверка упала: ' + e.message); }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 if (process.argv.includes('--turkru-only')) {
     try { await turkruSrc(1280); await turkruSrc(1920, { firstDead: true, upgrade: process.argv.includes('--from-2.4.30') }); await turkruSrc(1280, { browser: true }); } catch (e) { fail('свой источник «Турецкие сериалы»: проверка упала: ' + e.message); }

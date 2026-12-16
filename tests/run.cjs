@@ -2746,6 +2746,68 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         ls.setItem = realSet;
     }
 }
+/* ---- bssources.js: «Дополнительные плагины» — чужие плагины, человек включает сам (владелец 2026-12-16) ---- */
+{
+    const mkC = (store, plugins) => {
+        const mem = {}, loaded = [], params = [], fetched = [], noties = [];
+        if (!('account_email' in store)) store.account_email = '';
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : (d === undefined ? '' : d)), set: (k, v) => { mem[k] = v; } },
+            Utils: { protocol: () => 'http://', putScriptAsync: (urls, done, bad, ok) => { loaded.push.apply(loaded, urls); if (ok) ok(urls[0]); if (done) done(); } },
+            Noty: { show: x => noties.push(x) }, Listener: { follow() {} }, Plugins: { get: () => plugins || [] },
+            SettingsApi: { addParam: p => params.push(p) } };
+        const w = { localStorage: ls, fetch: u => { fetched.push(u); return { then() {} }; } };
+        const ctx = { window: w, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} }, JSON, String, Object, Array, setTimeout: () => 0, clearTimeout() {} };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;this.C=typeof BSCandidates === "undefined" ? null : BSCandidates;', ctx);
+        return { S: ctx.M, C: ctx.C, loaded, params, fetched, noties, store };
+    };
+    let r = mkC({});
+    t('доп. плагины: модуль есть', !!(r.C && r.C.list && r.C.list.length && typeof r.C.start === 'function'));
+    if (r.C) {
+        r.C.start();
+        const cands = r.params.filter(p => /^bs_cand_/.test(p.param.name) && p.param.type === 'trigger');
+        t('доп. плагины: у каждого свой переключатель bs_cand_<id>, по умолчанию выключен', cands.length === r.C.list.length &&
+            r.C.list.every(c => cands.some(p => p.param.name === 'bs_cand_' + c.id && p.param['default'] === false)));
+        t('доп. плагины: все пункты — в «Sunic Apps» (bs_update → раскладка), не в разделах Lampa', r.params.filter(p => /^bs_cand/.test(p.param.name)).every(p => p.component === 'bs_update'));
+        t('доп. плагины: выключены — ни одного запроса (ни скрипта, ни fetch)', r.loaded.length === 0 && r.fetched.length === 0);
+        const one = r.C.list.filter(c => c.id === 'cinemabywolf')[0];
+        r = mkC({ bs_cand_cinemabywolf: 'true' });
+        r.C.start(); r.C.start(); r.C._loadAll();
+        t('доп. плагины: включён один — грузится только его адрес, один раз за запуск', r.loaded.length === 1 && r.loaded[0] === one.url);
+        r = mkC({});
+        r.C.start();
+        const p1 = r.params.filter(p => p.param.name === 'bs_cand_synology')[0], mainWas = r.store.bs_src_main, ord = JSON.stringify(r.S.list.map(s => s.id));
+        p1.onChange(true); p1.onChange(true);
+        t('доп. плагины: включили в настройках — сразу грузится этот адрес, один раз', r.loaded.length === 1 && /synology_nas\.js$/.test(r.loaded[0]) && r.store.bs_cand_synology === 'true');
+        t('доп. плагины: включение не трогает главный источник и список источников «Смотреть»', r.store.bs_src_main === mainWas && r.store.bs_src_main_by === undefined &&
+            JSON.stringify(r.S.list.map(s => s.id)) === ord && !r.S.list.some(s => r.C.list.some(c => c.id === s.id || c.url === s.url)));
+        p1.onChange(false);
+        t('доп. плагины: выключили — честно «после перезапуска», больше не грузим', r.store.bs_cand_synology === 'false' && r.loaded.length === 1 && r.noties.some(x => /перезапуск/.test(x)));
+        r = mkC({ bs_cand_cinemabywolf: 'true' }, [{ url: 'https://bywolf88.github.io/lampa-plugins/cinemabywolf.js', status: 1 }]);
+        r.C.start();
+        t('доп. плагины: человек уже добавил его в «Расширения» — второй раз не грузим', r.loaded.length === 0);
+        r = mkC({});
+        r.C.start();
+        const descr = id => { const p = r.params.filter(x => x.param.name === 'bs_cand_' + id)[0]; return p ? String(p.field.description || '') : ''; };
+        t('доп. плагины: запутанный код (bylampa cinema.js) — предупреждение в описании', /запутан/i.test(descr('bylampa_cinema')) && /^Внимание/.test(descr('bylampa_cinema')));
+        t('доп. плагины: у обычных предупреждения нет', !/^Внимание/.test(descr('cinemabywolf')) && !/^Внимание/.test(descr('synology')));
+        t('доп. плагины: торрентный парсер помечен как торренты, не как источник «Смотреть»', /торрент/i.test(descr('numparser')) && r.C.list.filter(c => c.id === 'numparser')[0].kind === 'torrent');
+        t('доп. плагины: общий пункт честно говорит про риск (полный доступ к Lampa)', r.params.some(p => p.param.name === 'bs_cand_info' && /полный доступ/.test(String(p.field.description))));
+        // не дублируем встроенные источники: адреса из списка владельца, что уже есть (или покрыты своим), не добавляем
+        const strip = u => String(u).replace(/^https?:/i, '').toLowerCase();
+        const builtin = []; r.S.list.forEach(s => { if (s.url) builtin.push(strip(s.url)); (s.alt || []).forEach(a => builtin.push(strip(a))); });
+        t('доп. плагины: ни один не повторяет встроенный источник (адрес или зеркало)', r.C.list.every(c => builtin.indexOf(strip(c.url)) < 0));
+        const skip = ['https://nb557.github.io/plugins/online_mod.js', 'http://showy.online/m.js', 'https://nb557.github.io/plugins/free.js', 'http://smotret24.ru/online.js', 'http://lampa.stream/modss'];
+        t('доп. плагины: online_mod, showy m.js, free.js, smotret24, MODS\'s (lampa.stream) — не добавлены', r.C.list.every(c => skip.map(strip).indexOf(strip(c.url)) < 0));
+        t('доп. плагины: MODS\'s (lampa.stream/modss) уже встроен — свой переключатель в источниках', r.S.list.some(s => s.id === 'modss' && strip(s.url) === '//lampa.stream/modss'));
+        t('доп. плагины: rootu tv.js — один раз (в списке владельца дважды)', r.C.list.filter(c => /plugin\.rootu\.top\/tv\.js$/.test(c.url)).length === 1);
+        t('доп. плагины: id и адреса без повторов', new Set(r.C.list.map(c => c.id)).size === r.C.list.length && new Set(r.C.list.map(c => strip(c.url))).size === r.C.list.length);
+    }
+    const lay = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    t('доп. плагины: свой подраздел в «Sunic Apps» с пунктами bs_cand_*', /\['bs_extra', 'Дополнительные плагины'/.test(lay) && /\['bs_extra', \[[^\]]*'bs_cand_info'[^\]]*'bs_cand_cinemabywolf'/.test(lay));
+    t('доп. плагины: запускаются после источников, отдельным шагом', /\['BS sources'[^\n]*\n\s*\['BS plugins'/.test(lay));
+}
 /* ---- bssources.js: выбор кнопки «Смотреть» и подключение плагинов ---- */
 {
     const mk = (store, plugins, httpsFails) => {
@@ -5738,7 +5800,7 @@ async function serviceTests() {
     const ready = src.slice(src.indexOf('var bsReadyTimer'), src.indexOf('countdown();', src.indexOf('var bsReadyTimer')));
     const order = (ready.match(/(BS[A-Za-z]+)\.start\(\)/g) || []).map(x => x.replace('.start()', ''));
     t('старт модулей: по одному за такт, порядок прежний, настройки сводятся после всех',
-        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSSeason' && order[order.length - 3] === 'BSTv' && order.length === 21 && order.indexOf('BSTurkRu') === order.indexOf('BSTurk') + 1 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
+        /setTimeout\(function \(\) \{ next\(i \+ 1\); \}, 0\)/.test(ready) && order[0] === 'BSSkaz' && order[order.length - 1] === 'BSLook' && order[order.length - 2] === 'BSSeason' && order[order.length - 3] === 'BSTv' && order.length === 22 && order.indexOf('BSCandidates') === order.indexOf('BSSources') + 1 && order.indexOf('BSTurkRu') === order.indexOf('BSTurk') + 1 && order.indexOf('BSStream') === order.indexOf('BSStyle') - 1 && order.indexOf('BSChrono') === order.indexOf('BSStyle') + 1 &&
         ready.indexOf('bsFlushSettings') > ready.indexOf('BSTv.start') && ready.indexOf('bsStartAutoUpdate') > ready.indexOf('bsFlushSettings'));
 }
 /* ---- loader.js: упал start() важного модуля — версия функций с GitHub не считается хорошей (M9) ---- */
@@ -7001,6 +7063,13 @@ async function serviceTests() {
         $.trim = s => String(s).trim(); $.contains = (a, b) => { for (let p = b && b.parentNode; p; p = p.parentNode) if (p === a) return true; return false; };
         return $;
     };
+    /** Только для тестов: в собранный файл добавляем _testKey (чтение ключа Gemini). В отгружаемом BSStream._yt его нет —
+     *  чужой плагин на странице не должен читать ключ человека (проверка — в разделе youtube). */
+    const bsTestSrc = () => {
+        const src = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8'), out = src.replace('_yt: { st: yt,', '_yt: { _testKey: ytKeyGet, st: yt,');
+        if (out === src) throw new Error('bsTestSrc: экспорт _yt не найден');
+        return out;
+    };
     const mkStream = (opt) => {
         opt = opt || {};
         const store = Object.assign({ bs_stream_topnav: 'false' }, opt.store || {});   // проверки полосы; меню сверху (задача 19) — opt.store.bs_stream_topnav = 'true'
@@ -7046,7 +7115,7 @@ async function serviceTests() {
             localStorage: ls, document, $, Navigator: { canmove: () => false, move() {} }, Lampa, BSContinue: opt.cont };
         ctx.window = ctx; ctx.appready = opt.appready !== false;
         vm.createContext(ctx);
-        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8') + ';' + fs.readFileSync(path.join(SRC, 'bsstyle.js'), 'utf8') + ';this.M=BSStream;this.Y=BSStyle;', ctx);
+        vm.runInContext(bsTestSrc() + ';' + fs.readFileSync(path.join(SRC, 'bsstyle.js'), 'utf8') + ';this.M=BSStream;this.Y=BSStyle;', ctx);
         const tick = () => { calls.intervals.slice().forEach(f => f()); };
         const flush = () => { for (let i = 0; i < 20 && timers.length; i++) timers.splice(0).forEach(f => f()); };
         // один круг таймеров (отложенный поиск), без таймеров ожидания источников (SRC_MS)
@@ -7534,6 +7603,197 @@ async function serviceTests() {
             q.M._svc.secList().map(c => c.id).join() === 'sec_tv,sec_sport,sec_relise,sec_karaoke' && (delete q.ctx.BSTv, q.list.children.forEach(li => li.setAttribute('data-action', 'main')),
                 q.list.children.forEach(li => { const tx = li.querySelector('.menu__text'); if (tx) tx.textContent = 'x'; }), q.M._svc.secList().map(c => c.id).join() === 'sec_karaoke') &&
             (q.M._svc.pick(), q.body.querySelectorAll('.bs-svp__sec').map(e => e.textContent).join('|') === 'Сервисы14|Подборки'));
+        {   // владелец 2026-12-16 (фото ТВ): «когда захожу в раздел "В качестве" потом пропадают вкладки все и не только тут» —
+            // экран раздела Lampa, открытый с вкладки главной: меню сверху с «Для вас» и строка вкладок с этим разделом остаются
+            const z = mkSvp({ bs_stream_topnav: 'true', bs_svc_mine: '["netflix","sec_a_quality","sec_relise","sec_tv","sec_a_other"]' });
+            const M = z.M, V = M._svc, T = M._top, C = z.ctx.Lampa.Controller;
+            // ядро: init (экрана ещё нет в списке) → в список → start; назад — start прошлого, destroy через 200 мс
+            const home = { component: 'main', source: 'tmdb' }, stack = [home];
+            const ev = (type, o) => M._onActivity({ type, component: o.component, object: o });
+            const A = z.ctx.Lampa.Activity;
+            A.active = () => stack[stack.length - 1]; A.all = () => stack;
+            A.push = o => { ev('init', o); stack.push(o); ev('start', o); };
+            A.backward = () => { z.calls.back++; if (stack.length < 2) return; const cur = stack.pop(); ev('start', stack[stack.length - 1]); z.dead.push(cur); };
+            A.replace = (o, clear) => { const cur = stack.pop(); ev('destroy', cur); A.push(clear ? o : Object.assign({}, cur, o)); };
+            z.dead = [];
+            const kill = () => z.dead.splice(0).forEach(o => ev('destroy', o));
+            // пункты меню плагинов: «В качестве» и ещё один — открывают свой экран; «Релизы» ядра — тоже
+            const addLi = (act, text, comp) => { const li = z.ctx.document.createElement('li'); li.className = 'menu__item selector'; li.setAttribute('data-action', act);
+                const tx = z.ctx.document.createElement('div'); tx.className = 'menu__text'; tx.textContent = text; li.appendChild(tx); z.list.appendChild(li);
+                li.h['hover:enter'] = [() => A.push({ component: comp, url: '', title: text })]; return li; };
+            addLi('quality', 'В качестве', 'quality_plugin'); addLi('other', 'Другой', 'other_plugin');
+            z.list.children.filter(li => li.getAttribute('data-action') === 'relise')[0].h['hover:enter'] = [() => A.push({ component: 'relise', url: '' })];
+            ev('start', home);
+            const bar = () => z.body.children.find(e => e.id === 'bs-sec-tabs') || null;
+            const tabsOf = () => (bar() ? bar().querySelectorAll('.bs-tab') : []);
+            const tabOf = k => tabsOf().find(e => e.getAttribute('data-tab') === k) || null;
+            const top = k => z.body.children.find(e => e.id === 'bs-tn').querySelectorAll('.bs-tn__i').find(i => i.getAttribute('data-top') === k);
+            const sectabs = () => { const a = z.calls.adds.filter(x => x[0] === 'bs_stream_sectabs'); return a.length ? a[a.length - 1][1] : null; };
+            t('вкладки раздела: на главной строки раздела нет', !bar() && !has(z.body, 'bs-sec-on'));
+            V.go('sec_a_quality', '', 'tab:sec_a_quality');
+            const q = stack[stack.length - 1];
+            t('вкладки раздела: ОК на «В качестве» — экран плагина поверх главной, помечен (bs_sec)', stack.length === 2 && q.component === 'quality_plugin' && q.bs_sec === 'sec_a_quality');
+            t('вкладки раздела: на экране раздела — строка вкладок главной (Всё · Netflix · … · ＋ Мои сервисы), выбрана «В качестве»',
+                !!bar() && tabsOf().map(e => e.textContent).join('|') === 'Всё|Netflix|Новый год|Караоке|В качестве|Релизы|Телеканалы|Другой|＋ Мои сервисы' &&
+                tabsOf().filter(e => has(e, 'bs-tab--on')).map(e => e.getAttribute('data-tab')).join() === 'tab:sec_a_quality' && tabsOf().every(e => has(e, 'selector')));
+            t('вкладки раздела: меню сверху видно и на нём, выбрано «Для вас»; шапки Lampa нет; место под строкой (bs-sec-on, bs-tn-short)',
+                has(z.body, 'bs-tn-on') && T.state.cur === 'home' && has(top('home'), 'bs-tn__i--on') && has(z.body, 'bs-sec-on') && has(z.body, 'bs-tn-short') && !has(z.body, 'bs-tn-sec'));
+            // пульт: вверх с верхнего ряда экрана плагина (ядро уходит в шапку) — на строку; вниз — обратно на экран
+            T.take('content'); z.calls.toggles.length = 0; const took = T.take('head'); z.flush();
+            const ct = sectabs();
+            t('вкладки раздела: вверх с экрана (в шапку) — пульт на строке вкладок, фокус на выбранной', took === true && z.calls.toggles.slice(-1)[0] === 'bs_stream_sectabs' && !!ct);
+            z.calls.toggles.length = 0; T.take('bs_stream_sectabs'); ct.up();
+            t('вкладки раздела: вверх со строки — в меню сверху (на «Для вас»)', z.calls.toggles.slice(-1)[0] === 'bs_stream_top' && T.state.want === 'home');
+            const ctop = z.calls.adds.filter(x => x[0] === 'bs_stream_top').slice(-1)[0][1];
+            z.calls.toggles.length = 0; ctop.down();
+            t('вкладки раздела: вниз из меню — снова на строку (она сразу под меню)', z.calls.toggles.slice(-1)[0] === 'bs_stream_sectabs');
+            z.calls.toggles.length = 0; ct.down();
+            t('вкладки раздела: вниз со строки — на экран раздела (туда, откуда пришли)', z.calls.toggles.slice(-1)[0] === 'content');
+            let foc = null; const cf = C.collectionFocus; C.collectionFocus = el => { foc = el; };
+            ct.toggle(); const f0 = foc; ct.right(); ct.right(); const f2 = foc; ct.left(); const f1 = foc;
+            C.collectionFocus = cf;
+            t('вкладки раздела: на строке фокус — на выбранной «В качестве»; вправо / влево — по вкладкам (Релизы, Телеканалы, назад Релизы)',
+                f0 === tabOf('tab:sec_a_quality') && f2 === tabOf('tab:sec_tv') && f1 === tabOf('tab:sec_relise'));
+            // ОК на другом разделе — его экран вместо этого (история не копится), фокус «Назад» — на его вкладку
+            z.$(tabOf('tab:sec_relise')).trigger('hover:enter'); kill();
+            const r = stack[stack.length - 1];
+            t('вкладки раздела: ОК на «Релизы» — экран «Релизов» вместо экрана «В качестве» (под ним главная), строка — с выбранными «Релизами»',
+                stack.length === 2 && stack[0] === home && r.component === 'relise' && r.bs_sec === 'sec_relise' && !!bar() &&
+                tabsOf().filter(e => has(e, 'bs-tab--on')).map(e => e.getAttribute('data-tab')).join() === 'tab:sec_relise' && M._state.tabsFocus === 'tab:sec_relise');
+            t('вкладки раздела: старая строка убрана — одна на экране', z.body.children.filter(e => e.id === 'bs-sec-tabs').length === 1);
+            // карточка поверх экрана раздела — строки нет; вернулись — снова есть
+            A.push({ component: 'full', id: 1 });
+            const onCard = !bar() && !has(z.body, 'bs-sec-on');
+            A.backward(); kill();
+            t('вкладки раздела: поверх открыли карточку — строки нет; «Назад» на экран раздела — снова есть', onCard && !!bar() && has(z.body, 'bs-sec-on') && T.state.cur === 'home');
+            // ОК на «Netflix» — назад на главную и смена вкладки (фокус на Netflix), строки нет
+            z.$(tabOf('tab:netflix')).trigger('hover:enter'); kill();
+            t('вкладки раздела: ОК на «Netflix» — назад на главную, смена её вкладки на Netflix; строка убрана',
+                stack.length === 1 && !bar() && !has(z.body, 'bs-sec-on') && !!V.ghost.go && V.ghost.go.tab === 'netflix' && V.ghost.go.key === 'tab:netflix');
+            V.ghostDrop(true);
+            // «Назад» со строки — на главную, фокус на вкладку раздела
+            V.go('sec_a_other', '', 'tab:sec_a_other');
+            const o2 = stack[stack.length - 1];
+            M._state.tabsFocus = ''; sectabs().back(); kill();
+            t('вкладки раздела: «Назад» со строки — на главную, фокус — на вкладку раздела; строка и её пометка экрана убраны',
+                stack.length === 1 && o2.bs_sec === 'sec_a_other' && M._state.tabsFocus === 'tab:sec_a_other' && !bar() && !has(z.body, 'bs-sec-on'));
+            // «Для вас» в меню на экране раздела — назад на главную
+            V.go('sec_a_quality', '', 'tab:sec_a_quality');
+            T.go('home'); kill();
+            t('вкладки раздела: «Для вас» в меню на экране раздела — назад на главную (не новый экран главной)', stack.length === 1 && !bar());
+            // «＋ Мои сервисы» на строке — назад на главную и окно «Мои сервисы» над ней
+            V.go('sec_a_quality', '', 'tab:sec_a_quality');
+            z.$(tabOf('tab:mine')).trigger('hover:enter'); kill();
+            const pickOk = stack.length === 1 && !bar() && !!z.body.querySelector('.bs-svp') && M._state.tabsFocus === 'tab:mine';
+            z.calls.adds.filter(x => x[0] === 'bs_stream_pick').pop()[1].back();
+            t('вкладки раздела: ОК на «＋ Мои сервисы» — назад на главную, окно «Мои сервисы»', pickOk && !z.body.querySelector('.bs-svp'));
+            // пункт плагина экрана не открыл, а человек сразу открыл карточку — карточка не экран раздела
+            V.go('sec_a_none', '', 'tab:sec_a_none');
+            A.push({ component: 'full', id: 3 });
+            t('вкладки раздела: раздел ничего не открыл, следом открыта карточка — у карточки строки нет', stack.length === 2 && !stack[1].bs_sec && !bar());
+            A.backward(); kill();
+            // «Телеканалы» — окно поверх главной: экрана нет — пометки нет, и следующий экран (карточка) — не раздел
+            V.go('sec_tv', '', 'tab:sec_tv');
+            A.push({ component: 'full', id: 2 });
+            t('вкладки раздела: «Телеканалы» (окно поверх главной) — строки нет; открытая потом карточка — не экран раздела',
+                stack.length === 2 && !stack[1].bs_sec && !bar());
+            A.backward(); kill();
+            // «Караоке» — свой экран во весь экран: без строки (как раньше)
+            V.go('sec_karaoke', '', 'tab:sec_karaoke');
+            t('вкладки раздела: «Караоке» (свой экран во весь экран) — без строки', stack.length === 2 && !stack[1].bs_sec && !bar());
+            A.backward(); kill();
+            {   // ревью 2026-12-16: у плагина свой пульт (не 'content'); пульт ходит по-настоящему: вверх → строка, вниз → тот же пульт
+                const realEnabled = C.enabled;
+                V.go('sec_a_quality', '', 'tab:sec_a_quality');
+                T.take('plugin_ctrl');                                       // экран плагина взял пульт своим контроллером
+                T.take('select'); T.take('plugin_ctrl');                     // его окно выбора открылось и закрылось
+                z.calls.toggles.length = 0; T.take('head'); z.flush();       // вверх с верхнего ряда: плагин уходит в шапку
+                const upTo = z.calls.toggles.slice(-1)[0];
+                T.take('bs_stream_sectabs');
+                z.calls.toggles.length = 0; sectabs().down();
+                const downTo = z.calls.toggles.slice(-1)[0];
+                T.take('plugin_ctrl');
+                // в меню сверху и обратно: вниз из меню — на строку, со строки вниз — всё тот же пульт плагина
+                z.calls.toggles.length = 0; T.take('head'); z.flush(); T.take('bs_stream_sectabs'); sectabs().up(); T.take('bs_stream_top');
+                z.calls.adds.filter(x => x[0] === 'bs_stream_top').slice(-1)[0][1].down(); T.take('bs_stream_sectabs');
+                z.calls.toggles.length = 0; sectabs().down();
+                const downTo2 = z.calls.toggles.slice(-1)[0];
+                t('ревью: пульт плагина не «content» — вверх (в шапку) → строка вкладок; вниз → снова пульт плагина (и после окна выбора, и через меню сверху)',
+                    upTo === 'bs_stream_sectabs' && downTo === 'plugin_ctrl' && downTo2 === 'plugin_ctrl');
+                // «вверх», а фокус экрана плагина не сдвинулся (плагин двигает его сам, позже) — не уводим наверх
+                const pc = {}; C.enabled = () => ({ name: 'content', controller: pc });
+                T.take("content"); z.flush(); z.calls.toggles.length = 0; T.key({ keyCode: 38 }); z.flush();
+                C.enabled = realEnabled;
+                t('ревью: на экране раздела «вверх» без сдвига фокуса — пульт не уходит ни на строку, ни в меню (экран решает сам)',
+                    z.calls.toggles.indexOf('bs_stream_top') < 0 && z.calls.toggles.indexOf('bs_stream_sectabs') < 0);
+                // в меню сверху не через шапку (сразу из пульта плагина), оттуда вниз на строку и вниз — к пульту плагина, не в 'content'
+                T.take('plugin_ctrl'); T.focus(''); T.take('bs_stream_top');
+                z.calls.adds.filter(x => x[0] === 'bs_stream_top').slice(-1)[0][1].down(); T.take('bs_stream_sectabs');
+                z.calls.toggles.length = 0; sectabs().down();
+                t('ревью: на строку пришли из меню сверху — вниз всё равно к пульту плагина (не тупик в «content»)', z.calls.toggles.slice(-1)[0] === 'plugin_ctrl');
+                // «Назад» со строки — главная, фокус на вкладке раздела (главная ставит его по S.tabsFocus)
+                M._state.tabsFocus = ''; const b0 = z.calls.back; sectabs().back(); kill();
+                t('ревью: «Назад» со строки — Activity.backward, на главной фокус будет на «В качестве»',
+                    z.calls.back === b0 + 1 && stack.length === 1 && M._state.tabsFocus === 'tab:sec_a_quality' && !bar());
+                M._state.tabsFocus = '';
+            }
+            {   // ревью: после ОК на вкладке раздела человек нажал ОК на другом (пункт не открыл экран) — чужой экран не помечаем
+                V.go('sec_a_none', '', 'tab:sec_a_none');
+                M._state.headFollow({ target: z.body });                    // ОК на чём-то ещё (событие hover:enter)
+                A.push({ component: 'other_plugin' });
+                const marked = !!stack[1].bs_sec;
+                A.backward(); kill();
+                V.go('sec_a_none', '', 'tab:sec_a_none'); V.go('netflix', '', 'tab:netflix'); V.ghostDrop(true);   // потом вкладка сервиса
+                A.push({ component: 'other_plugin' });
+                const marked2 = !!stack[1].bs_sec;
+                A.backward(); kill();
+                t('ревью: ОК на другом после вкладки раздела или вкладка сервиса — следующий экран не помечен', !marked && !marked2 && !bar());
+            }
+            {   // ревью: пункт меню сверху на экране раздела — замена экрана, запись о фокусе на вкладку раздела снята
+                V.go('sec_a_quality', '', 'tab:sec_a_quality');
+                const tf = M._state.tabsFocus;
+                T.go('movie'); kill();
+                t('ревью: «Фильмы» в меню на экране раздела — экран «Фильмы» вместо него, «Назад» потом не ведёт на вкладку раздела',
+                    tf === 'tab:sec_a_quality' && stack.length === 2 && stack[1].component === 'category' && !stack[1].bs_sec && M._state.tabsFocus === '' && !bar());
+                A.backward(); kill();
+            }
+            {   // ревью: список экрана с своей шапкой — не ниже окна (max-height от его верха), строку убрали — высоту вернули
+                z.ctx.innerHeight = 720;
+                const root = z.ctx.document.createElement('div'), list = z.ctx.document.createElement('div');
+                list.className = 'scroll layer--wheight'; list.getBoundingClientRect = () => ({ top: 300 }); root.appendChild(list);
+                z.list.children.filter(li => li.getAttribute('data-action') === 'quality')[0].h['hover:enter'] =
+                    [() => A.push({ component: 'quality_plugin', url: '', activity: { render: () => root } })];
+                V.go('sec_a_quality', '', 'tab:sec_a_quality'); z.flush();
+                const fit = list.style.maxHeight;
+                A.backward(); kill();
+                t('ревью: у списка экрана раздела max-height = окно − его верх (720 − 300); ушли — снято', fit === '420px' && list.style.maxHeight === '');
+            }
+            {   // ревью: «Стрим» выключили и включили снова на экране раздела — строка вернулась
+                V.go('sec_a_quality', '', 'tab:sec_a_quality');
+                z.Y.apply('lampa'); const off = !bar();
+                z.Y.apply('stream'); z.flush();
+                t('ревью: «Стрим» выключили — строки нет; включили снова на экране раздела — строка снова есть', off && !!bar() && has(z.body, 'bs-sec-on'));
+                A.backward(); kill();
+            }
+            // экран раздела после перезапуска Lampa («последний экран»): пометка есть, главной под ним нет — строки нет
+            stack.length = 0; const lone = { component: 'quality_plugin', bs_sec: 'sec_a_quality' }; stack.push(lone); ev('start', lone);
+            t('вкладки раздела: помеченный экран без главной под ним (запуск с последнего экрана) — строки нет', !bar() && !has(z.body, 'bs-sec-on'));
+            stack.length = 0; stack.push(home); ev('start', home);
+            // экран раздела закрыли (destroy) — строка убрана; «Стрим» выключили — тоже
+            V.go('sec_a_quality', '', 'tab:sec_a_quality');
+            const q2 = stack[stack.length - 1];
+            ev('destroy', q2);
+            const offDestroy = !bar();
+            ev('start', q2);
+            z.Y.apply('lampa');
+            t('вкладки раздела: экран закрыт — строки нет; «Стрим» выключили (классический вид) — строки и класса нет',
+                offDestroy && !bar() && !has(z.body, 'bs-sec-on') && !/bs-tn-|bs-sec-/.test(z.body.className));
+            const css = T.css('#D93A3A');
+            t('вкладки раздела: вид — строка под меню на месте строки главной (5.4em), экран ниже неё; анимация только transform / opacity',
+                /#bs-sec-tabs \.bs-tabs\{top:5\.4em;left:4\.2em\}/.test(css) && /bs-sec-on \.activity--active \.activity__body:before\{content:""!important;[^}]*height:9\.2em!important\}/.test(css) &&
+                /bs-sec-on \.activity--active \.layer--wheight\{max-height:calc\(100vh - 9\.2em\)\}/.test(css) &&
+                /bs-sec-on #bs-sec-tabs\{display:block;position:fixed;[^}]*[^-]transition:transform \.2s [^}]*,opacity \.2s [^}]*\}/.test(css) && !/#bs-sec-tabs[^{]*\{[^}]*transition:[^;}]*(top|height|left|margin)[ ,;]/.test(css));
+        }
         {   // владелец 2026-12-13: «если в самой лампе что-то добавляешь (через настройки Lampa) — в мои сервисы раздела Lampa не
             // добавляется»: плагин из «Расширений» ставит свой пункт меню — он должен появиться в «Разделах Lampa» сам
             const z = mkSvp({ bs_svc_mine: '["netflix"]' });
@@ -10745,12 +11005,12 @@ async function serviceTests() {
             {   // ключ Gemini в localStorage запечатан под телевизор: в резервной копии и на другом ТВ — не ключ
                 const KEY2 = 'AQ.Ab8RN6-TESTtestTESTtestTESTtestTEST', dev = (k, duid) => { k.ctx.BSTelegram = { crypt: tg.crypt }; k.ctx.webapis = { productinfo: { getDuid: () => duid } }; k.ctx.tizen.systeminfo = { getCapability: () => 'tizenid-abcdef' }; return k; };
                 const k1 = dev(mkYt({ bs_yt: 'true', bs_yt_key: KEY2 }), 'DUID000000001');
-                const got = k1.M._yt.keyGet(), raw = k1.store.bs_yt_key;
+                const got = k1.M._yt._testKey(), raw = k1.store.bs_yt_key;
                 const k2 = dev(mkYt({ bs_yt: 'true', bs_yt_key: raw }), 'DUID000000001'), k3 = dev(mkYt({ bs_yt: 'true', bs_yt_key: raw }), 'DUID000000002');
                 const k4 = mkYt({ bs_yt: 'true', bs_yt_key: KEY2 });
                 t('youtube ключ: открытый ключ при первом чтении запечатывается под этот телевизор; тот же ТВ открывает, другой — нет; без шифра — как раньше',
-                    got === KEY2 && raw.charAt(0) === '{' && raw.indexOf(KEY2) < 0 && raw.indexOf('Ab8RN6') < 0 && k2.M._yt.keyGet() === KEY2 && k3.M._yt.keyGet() === '' &&
-                    k4.M._yt.keyGet() === KEY2 && k4.store.bs_yt_key === KEY2);
+                    got === KEY2 && raw.charAt(0) === '{' && raw.indexOf(KEY2) < 0 && raw.indexOf('Ab8RN6') < 0 && k2.M._yt._testKey() === KEY2 && k3.M._yt._testKey() === '' &&
+                    k4.M._yt._testKey() === KEY2 && k4.store.bs_yt_key === KEY2);
             }
             const s = mkYt({ bs_yt: 'true', bs_yt_ctx: JSON.stringify({ t: Date.now(), c: { client: { clientName: 'TVHTML5' } } }),
                 bs_yt_hist: JSON.stringify([{ id: 'aqz-KE-bpKQ', t: 'Продолжить <script>', c: 'Канал & Ко', p: 120, d: 600, w: 5 }, { id: 'NestedVid01', t: 'Досмотрел', p: 600, d: 600 }]) },
@@ -11042,6 +11302,424 @@ async function serviceTests() {
             t('youtube эфир: «перевод при запуске» выключен — соединения с Gemini нет, видео идёт; эфир в истории без позиции',
                 socks.length === before && ls.live === true && ls.translating === false && ls.segs.length === 4 && ls.segs[3].start === 15 && lv.M._yt.hist()[0].l === true && lv.M._yt.resumeAt(lv.M._yt.hist()[0]) === 0);
             lv.M._yt.end();
+        }
+        // перевод по ссылке (link): Android, на ТВ Samsung — bs_yt_mode = 'link'; Gemini смотрит ролик по ссылке, голос — Gemini TTS
+        {
+            const LK = 'AIzaSyLINKtestTESTtestTESTtestTESTtest2';
+            const wav = (n) => { const b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+                b.writeUInt32LE(24000, 24); b.writeUInt32LE(48000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40); for (let i = 0; i < n; i++) b.writeInt16LE(8192, 44 + i * 2); return b; };
+            const trAns = (list, raw) => JSON.stringify({ steps: [{ type: 'user_input' }, { type: 'model_output', content: [{ type: 'text', text: raw !== undefined ? raw : 'Mana:\n```json\n' + JSON.stringify(list) + '\n```\n' }] }], usage: { total_input_tokens: 78, total_output_tokens: 120 } });
+            const ttsAns = () => JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'audio', mime_type: 'audio/wav', data: wav(240).toString('base64') }] }], usage: { total_input_tokens: 10, total_output_tokens: 150 } });
+            const mkLink = (store, o) => {
+                o = o || {};
+                const h = { logs: [], reqs: [], nodes: [], acs: [], hs: {}, vol: [], setVol: [], plays: [], durs: [], decoded: [], sel: [], base: 1.7e12 };
+                h.clock = h.base;
+                const video = h.video = { currentTime: 0, duration: 600 };
+                Object.defineProperty(video, 'volume', { set: v => h.setVol.push(v), get: () => undefined, configurable: true });   // как мост YouTube ядра
+                const s = h.s = mkYt(Object.assign({ bs_yt: 'true', bs_yt_key: LK, bs_yt_mode: 'link' }, store), {
+                    Player: { opened: () => true, play: d => h.plays.push(d), playlist() {}, listener: { follow: (n, f) => { h.hs[n] = f; }, remove() {} } },
+                    PlayerVideo: { video: () => video, volume: v => h.vol.push(v), to: x => { video.currentTime = x; } },
+                    Select: { show: x => h.sel.push(x) }, Controller: { enabled: () => ({ name: 'player' }), toggle() {}, collectionFocus() {} } }, o.on);
+                h.V = s.M._yt;
+                class FD extends Date { static now() { return h.clock; } }
+                s.ctx.Date = FD;
+                s.ctx.console = { log: (...a) => h.logs.push(a.join(' ')) };
+                s.ctx.atob = x => Buffer.from(x, 'base64').toString('binary'); s.ctx.btoa = x => Buffer.from(x, 'binary').toString('base64');
+                s.ctx.addEventListener = () => {}; s.ctx.removeEventListener = () => {};
+                s.ctx.DataView = DataView; s.ctx.Uint8Array = Uint8Array;
+                s.ctx.XMLHttpRequest = function () { const x = this; x.h = {}; x.open = (m, u) => { x.m = m; x.u = u; }; x.setRequestHeader = (k, v) => { x.h[k] = v; }; x.send = b => { x.b = b; h.reqs.push(x); }; x.abort = () => { x.aborted = true; }; x.getResponseHeader = k => (x.rh && x.rh[k]) || null; };
+                s.ctx.AudioContext = function () {
+                    const ac = this; h.acs.push(ac); ac.state = 'running'; ac.currentTime = 0; ac.destination = {}; ac.resume = () => {}; ac.close = () => { ac.closed = true; };
+                    ac.createGain = () => (ac.g = { gain: { value: 1 }, connect() {} }); ac.createDynamicsCompressor = () => ({ threshold: {}, knee: {}, ratio: {}, attack: {}, release: {}, connect() {} });
+                    ac.createBuffer = (c, n, r) => ({ duration: n / r, getChannelData: () => new Float32Array(n) });
+                    ac.createBufferSource = () => { const nd = { playbackRate: { value: 1 }, connect() {}, disconnect() { nd.disc = true; }, start(at) { nd.at = at; nd.started = true; }, stop() { nd.stopped = true; } }; h.nodes.push(nd); return nd; };
+                    ac.decodeAudioData = (buf, ok, err) => { h.decoded.push(Buffer.from(buf).slice(0, 4).toString()); if (o.decFail) return err(); ok({ duration: h.durs.length ? h.durs.shift() : 3 }); };
+                };
+                h.api = () => h.reqs.filter(x => x.u === 'https://generativelanguage.googleapis.com/v1beta/interactions');
+                h.body = x => JSON.parse(x.b);
+                h.tr = () => h.api().filter(x => h.body(x).input[0].type === 'video');
+                h.tts = () => h.api().filter(x => h.body(x).input[0].type === 'user_input');
+                h.open = () => h.api().filter(x => !x.status && !x.aborted);
+                h.ans = (x, st, body, rh) => { x.status = st; x.responseText = body; x.rh = rh; x.onload(); };
+                if (o.timers) { h.T = []; s.ctx.setTimeout = (f, ms) => { h.T.push({ f, ms }); return h.T.length; }; s.ctx.clearTimeout = id => { if (h.T[id - 1]) h.T[id - 1].dead = true; }; }
+                h.ylog = () => h.logs.filter(l => l.indexOf('yt: ') === 0);
+                h.tick = (t, ms) => { if (t !== undefined) video.currentTime = t; h.clock = ms !== undefined ? ms : h.base + video.currentTime * 1000; s.calls.intervals.slice(-1)[0](); };
+                // время идёт как в плеере — шагами по 0,2 с (прыжок больше 2 с — перемотка)
+                h.go = to => { for (let x = h.video.currentTime + 0.2; x < to - 1e-9; x += 0.2) h.tick(Math.round(x * 1000) / 1000); h.tick(to); };
+                h.ses = () => h.V.st().ses;
+                h.say = () => (h.V.st().sayEl ? h.V.st().sayEl.textContent : '');
+                return h;
+            };
+            // выбор способа
+            {
+                const a = mkLink({ bs_yt_mode: '' }), b = mkLink({}), c = mkLink({ bs_yt_mode: '' }, { on: false });
+                c.s.ctx.BS_ANDROID = true; c.s.ctx.AudioContext = function () {};
+                const d = mkLink({ bs_yt_mode: '' }, { on: false }); d.s.ctx.AudioContext = function () {};
+                const e = mkLink({ bs_yt_mode: '', bs_yt: 'false' }, { on: false }); e.s.ctx.BS_ANDROID = true; e.s.ctx.AudioContext = function () {};
+                const f = mkLink({ bs_yt_mode: '' }, { on: false }); f.s.ctx.BS_ANDROID = true; delete f.s.ctx.AudioContext;
+                t('youtube по ссылке: способ — ТВ Samsung «live» (как было), bs_yt_mode = «link» — по ссылке; Android — по ссылке',
+                    a.V.mode() === 'live' && b.V.mode() === 'link' && c.V.mode() === 'link' && a.V.avail() === true);
+                t('youtube по ссылке: раздел есть в Lampa на Android с WebAudio; браузер — нет; bs_yt = «false» и без WebAudio — нет',
+                    c.V.avail() === true && d.V.avail() === false && e.V.avail() === false && f.V.avail() === false);
+            }
+            // основной путь: плеер YouTube ядра, кусок → фразы → блоки → голос блока по времени плеера
+            {
+                const h = mkLink({}), V = h.V;
+                V.play({ id: 'aqz-KE-bpKQ', t: 'BBB', c: 'Blender', d: 600 }, { pos: 0 });
+                const ses = h.ses();
+                t('youtube по ссылке: ОК — плеер YouTube ядра (youtube: true, ссылка watch, пометка bs_yt); поток youtubei/v1/player не спрашиваем; «Перевод готовится…»',
+                    h.plays.length === 1 && h.plays[0].url === 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' && h.plays[0].youtube === true && h.plays[0].bs_yt === 'aqz-KE-bpKQ' &&
+                    h.reqs.every(x => x.u.indexOf('youtube.com') < 0) && !!ses && ses.link === true && ses.translating === true && h.say() === 'Перевод готовится… Голос начнётся через 10–20 секунд.' && V.hist()[0].id === 'aqz-KE-bpKQ');
+                h.tick(0);
+                const r0 = h.tr()[0], b0 = r0 && h.body(r0);
+                t('youtube по ссылке: первый кусок короткий, 0–20 с (начало видео) — POST interactions, ключ только в заголовке x-goog-api-key (не в адресе), модель gemini-3.5-flash-lite, слой transcript',
+                    h.api().length === 1 && r0.m === 'POST' && r0.u.indexOf(LK) < 0 && r0.u.indexOf('key=') < 0 && r0.h['x-goog-api-key'] === LK && r0.h['Content-Type'] === 'application/json' &&
+                    b0.model === 'gemini-3.5-flash-lite' && b0.input[0].uri === 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' && b0.input[0].processing.content_layers.join() === 'transcript' &&
+                    b0.input[0].processing.start_offset === '0s' && b0.input[0].processing.end_offset === '20s' && b0.input[0].processing.type === 'static' && r0.b.indexOf(LK) < 0);
+                t('youtube по ссылке: просьба — язык словом (узбекский — латиницей), время от начала всего видео, JSON-список, речь не длиннее оригинала',
+                    /into Uzbek \(Latin script\)/.test(b0.input[1].text) && /START OF THE WHOLE VIDEO/.test(b0.input[1].text) && /\[\{"s":start,"e":end,"t":"translated phrase"\}\]/.test(b0.input[1].text) && /same time as the original or faster/.test(b0.input[1].text));
+                h.tick(0.2);
+                t('youtube по ссылке: перевод — один запрос разом', h.tr().length === 1);
+                h.ans(r0, 200, trAns([{ s: 4, e: 7, t: 'Salom dunyo' }, { s: 8, e: 13, t: 'Ikkinchi gap' }, { s: 15, e: 19, t: 'Uchinchi' }, { s: 20, e: 24, t: ' ' }, { s: 'x', t: 'y' }, { s: 45, e: 50, t: 'tashqarida' }]));
+                h.tick(0.4);
+                const tts0 = h.tts();
+                t('youtube по ссылке: фразы → блоки (первый блок короткий, до 10 с: 4–13 из двух фраз, 15–19); голос — ОДИН запрос на блок, по одному разом; следующий кусок 20–80 с — заранее',
+                    ses.lk.ph.map(p => p.s + '-' + p.e + ':' + p.t).join('|') === '4-13:Salom dunyo Ikkinchi gap|15-19:Uchinchi' && tts0.length === 1 && h.body(tts0[0]).input[0].content[0].text === 'Salom dunyo Ikkinchi gap' &&
+                    h.body(tts0[0]).model === 'gemini-3.8-flash-lite-tts' && h.body(tts0[0]).generation_config.speech_config[0].voice === 'Kore' && h.body(tts0[0]).response_format.type === 'audio' &&
+                    h.tr().length === 2 && h.body(h.tr()[1]).input[0].processing.start_offset === '20s' && h.body(h.tr()[1]).input[0].processing.end_offset === '80s');
+                t('youtube по ссылке: в журнале — строка «yt: …» на ответ перевода (кусок, модель, слой, код, фраз → блоков)',
+                    h.ylog().some(l => /^yt: перевод 0–20 с \(gemini-3\.5-flash-lite, transcript\): 200 за [\d.]+ с, фраз 3 → блоков 2, токенов 198$/.test(l)));
+                h.durs.push(14);
+                h.ans(tts0[0], 200, ttsAns());
+                h.tick(0.6);
+                t('youtube по ссылке: голос блока пришёл (WAV → decodeAudioData) — заказан голос следующего блока; в журнале строка ответа голоса',
+                    h.decoded[0] === 'RIFF' && ses.lk.ph[0].st === 'ok' && h.tts().length === 2 && h.body(h.tts()[1]).input[0].content[0].text === 'Uchinchi' &&
+                    h.ylog().some(l => /^yt: голос блока 4–13 с \(gemini-3\.8-flash-lite-tts\): 200 за [\d.]+ с, звука 14 с, токенов 160$/.test(l)));
+                h.go(3.9);
+                t('youtube по ссылке: до начала блока — тишина', h.nodes.length === 0);
+                h.tick(4.0);
+                t('youtube по ссылке: плеер дошёл до блока — голос через общую шину (громкость 200%); не влезает до следующего блока — быстрее, но не больше 1,25; оригинал 10% мосту, в настройку плеера не пишем',
+                    h.nodes.length === 1 && h.nodes[0].started && h.nodes[0].playbackRate.value === 1.25 && h.acs[0].g.gain.value === 2 && h.setVol.slice(-1)[0] === 0.1 && h.vol.length === 0 && /^Перевод идёт: узбекский/.test(h.say()));
+                h.durs.push(3); h.ans(h.tts()[1], 200, ttsAns());
+                h.go(15.3);
+                t('youtube по ссылке: следующий блок наступил, а прежний ещё звучит — два разом не звучат', h.nodes.length === 1 && ses.lk.ph[1].st === 'ok');
+                h.go(16);
+                t('youtube по ссылке: прежний кончился — следующий звучит, хоть и опоздал на 0,6 с (до 1,5 можно); места хватает — обычная скорость',
+                    h.nodes.length === 2 && h.nodes[1].playbackRate.value === 1 && ses.lk.ph[1].st === 'done');
+                h.go(19.9);
+                t('youtube по ссылке: блоки кончились — оригинал в прежней громкости (не сразу: паузы короче 0,7 с не дёргают)', h.setVol.slice(-1)[0] === 1 && !ses.duck);
+                // следующий кусок: время от начала куска; голос — только на 30 с вперёд
+                h.ans(h.tr()[1], 200, trAns([{ s: 5, e: 9, t: 'Otnositelno' }, { s: 10, e: 14, t: 'Ikkinchi' }, { s: 40, e: 44, t: 'Uzoq' }]));
+                h.go(20);
+                const t25 = h.tts()[2];
+                t('youtube по ссылке: время в ответе от начала куска — сдвинуто (блоки 25–34 и 60–64); голос блока дальше 30 с не заказан',
+                    ses.lk.ph.map(p => p.s + '-' + p.e).join() === '4-13,15-19,25-34,60-64' && h.tts().length === 3 && h.body(t25).input[0].content[0].text === 'Otnositelno Ikkinchi');
+                h.go(26.6);
+                const ok268 = !t25.aborted;
+                h.go(27);
+                t('youtube по ссылке: голос блока не пришёл, а плеер проехал его начало больше чем на 1,8 с (20 % от 9 с) — запрос отменён, блок пропущен, причина в журнале',
+                    ok268 && t25.aborted === true && ses.lk.ph[2].st === 'skip' && h.nodes.length === 2 && h.ylog().some(l => l === 'yt: голос блока 25–34 с: плеер уже проехал — отменён'));
+                h.go(29.8);
+                const nAt298 = h.tts().length;
+                h.go(30);
+                t('youtube по ссылке: блок 60–64 вошёл в 30 с — голос заказан', nAt298 === 3 && h.tts().length === 4 && h.body(h.tts()[3]).input[0].content[0].text === 'Uzoq');
+                h.go(39.8);
+                const trAt398 = h.tr().length;
+                h.go(42);
+                t('youtube по ссылке: до конца переведённого меньше 40 с — следующий кусок 80–140 с', trAt398 === 2 && h.tr().length === 3 && h.body(h.tr()[2]).input[0].processing.start_offset === '80s' && h.body(h.tr()[2]).input[0].processing.end_offset === '140s');
+                // перемотка назад: заказанное для старого места — в мусор; готовое — из памяти
+                const inFlight = h.open(), nTts = h.tts().length, nTr = h.tr().length;
+                h.tick(0.5);
+                t('youtube по ссылке: перемотка — заказанный голос и перевод куска 80–140 (не отсюда) отменены; готовые блоки снова к показу без новых запросов; пропущенный блок — голос заказан снова',
+                    inFlight.length === 2 && inFlight.every(x => x.aborted) && ses.lk.ph[0].st === 'ok' && ses.lk.ph[1].st === 'ok' && ses.lk.ph[2].st === 'load' && h.tts().length === nTts + 1 &&
+                    h.body(h.tts().slice(-1)[0]).input[0].content[0].text === 'Otnositelno Ikkinchi' && h.tr().length === nTr && h.ylog().some(l => l === 'yt: перемотка на 1 с — перевод с нового места'));
+                h.go(4.0);
+                t('youtube по ссылке: после перемотки блок звучит снова из памяти', h.nodes.length === 3 && h.tts().filter(x => h.body(x).input[0].content[0].text === 'Salom dunyo Ikkinchi gap').length === 1);
+                // пауза: стоит paused и время не идёт — голос молчит, оригинал в прежней громкости; дальше — с места плеера
+                h.video.paused = true; h.tick(4.0, h.clock + 500);
+                t('youtube по ссылке: пауза — голос остановлен, оригинал в прежней громкости', ses.pausedNow === true && h.nodes[2].stopped === true && h.setVol.slice(-1)[0] === 1);
+                h.video.paused = false; h.tick(4.2);
+                t('youtube по ссылке: видео пошло — прерванный блок не повторяется', ses.pausedNow === false && h.nodes.length === 3);
+                h.go(15.1);
+                t('youtube по ссылке: дальше — следующий блок в своё время', h.nodes.length === 4);
+                // долгая перемотка вперёд: перевод от места плеера + 10 с, кусок короткий
+                const ttsOpen = h.open().filter(x => h.body(x).input[0].type === 'user_input');
+                h.tick(100);
+                const last = h.tr().slice(-1)[0];
+                t('youtube по ссылке: перемотка на 1:40 — голос замолк, голос для старого места отменён, перевод с 1:50 (место + 10 с) коротким куском 110–130 с, не с начала',
+                    h.nodes[3].stopped === true && ttsOpen.length === 1 && ttsOpen[0].aborted === true && h.body(last).input[0].processing.start_offset === '110s' && h.body(last).input[0].processing.end_offset === '130s');
+                // меню и расход
+                V.menu(false);
+                const m = h.sel.slice(-1)[0], vals = m.items.map(x => x.v).join();
+                t('youtube по ссылке: настройки перевода — без «Запаса голоса» и «Качества видео»; расход — минуты видео, без $',
+                    vals === 'on,lang,voice,gain,duck' && /≈ \d+ мин видео переведено сегодня$/.test(m.title) && m.title.indexOf('$') < 0);
+                const open = h.open();
+                h.hs.destroy();
+                const use = JSON.parse(h.s.store.bs_yt_use);
+                t('youtube по ссылке: плеер закрыт — запросы отменены, голос и звуковой контекст закрыты, сеанс отпущен, громкость прежняя',
+                    open.length >= 1 && open.every(x => x.aborted) && V.st().ses === null && V.st().ac === null && h.acs.every(a => a.closed) && ses.lk === null && h.nodes.every(n => n.stopped || !n.started || n.disc) && h.setVol.slice(-1)[0] === 1);
+                t('youtube по ссылке: расход за день — секунды переведённого видео, запросы (считаются при отправке, и отменённые), токены', use.k === 80 && use.q === 9 && use.t === 716 && V.useText(V.use()) === '≈ 1 мин видео переведено сегодня');
+                t('youtube по ссылке: ключ Gemini ни разу не попал в журнал', h.logs.length > 0 && h.logs.every(l => l.indexOf(LK) < 0 && l.indexOf(LK.slice(0, 10)) < 0 && l.indexOf(LK.slice(-10)) < 0));
+            }
+            // сколько запросов на минуту видео: сплошная речь (фраза 4 с каждые 5 с), 3 минуты
+            {
+                const h = mkLink({}); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                for (let x = 0; x <= 180.001; x += 0.2) {
+                    h.tick(Math.round(x * 1000) / 1000);
+                    h.open().forEach(r => {
+                        const b = h.body(r);
+                        if (b.input[0].type === 'video') { const a = parseInt(b.input[0].processing.start_offset, 10), e = parseInt(b.input[0].processing.end_offset, 10), l = []; for (let k = a; k + 4 <= e; k += 5) l.push({ s: k, e: k + 4, t: 'Gap ' + k }); h.ans(r, 200, trAns(l)); }
+                        else h.ans(r, 200, ttsAns());
+                    });
+                }
+                const nTr = h.tr().length, nTts = h.tts().length;
+                t('youtube по ссылке: 3 минуты сплошной речи — не больше 5 запросов перевода (с запасом 40 с вперёд) и 14 голоса (≈ 6 в минуту; было ≈ 13: голос на каждую фразу), блоки звучат',
+                    nTr <= 5 && nTts <= 14 && nTts >= 10 && h.nodes.length >= 9 && h.ses().translating === true);
+                h.V.end();
+            }
+            // ошибки перевода: 503 — сразу другая модель; все по кругу — пауза (сколько просит Google); 25 с без ответа — другая модель
+            {
+                const h = mkLink({}), V = h.V;
+                V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                const ses = h.ses(), T0 = h.base;
+                h.tick(0, T0);
+                h.ans(h.tr()[0], 503, '{"error":{"code":503,"message":"The model is overloaded","status":"UNAVAILABLE"}}');
+                h.tick(0, T0 + 100); const n1 = h.tr().length, m2 = h.body(h.tr().slice(-1)[0]).model;
+                h.ans(h.tr().slice(-1)[0], 503, '');
+                h.tick(0, T0 + 200); const n2 = h.tr().length, m3 = h.body(h.tr().slice(-1)[0]).model;
+                h.ans(h.tr().slice(-1)[0], 429, '{"error":{"code":429,"message":"Resource exhausted","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"7s"}]}}');
+                const say3 = h.say();
+                h.tick(0, T0 + 7000); const n3 = h.tr().length;
+                h.tick(0, T0 + 7400); const m4 = h.body(h.tr().slice(-1)[0]).model;
+                t('youtube по ссылке: 503 — сразу следующая модель (3.5-flash-lite → 3.8-flash → 4-hydrogen); все три подряд — пауза, сколько просит Google (7 с), и снова 3.5; честная плашка; перевод не остановлен',
+                    n1 === 2 && m2 === 'gemini-3.8-flash' && n2 === 3 && m3 === 'gemini-4-hydrogen' && n3 === 3 && h.tr().length === 4 && m4 === 'gemini-3.5-flash-lite' && ses.translating === true &&
+                    /ждём 7 с/.test(say3) && h.ylog().some(l => /^yt: перевод 0–20 с \(gemini-3\.5-flash-lite, transcript\): 503 .*overloaded/.test(l)) && h.ylog().some(l => /^yt: перевод: сбой 3 подряд — ждём 7 с, дальше модель gemini-3\.5-flash-lite$/.test(l)));
+                h.ans(h.tr().slice(-1)[0], 200, trAns([{ s: 5, e: 8, t: 'Bir' }]));
+                h.tick(0.1, T0 + 7500);
+                h.ans(h.tts()[0], 400, '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}');
+                t('youtube по ссылке: ключ не принят — перевод остановлен, причина на плашке, запросы отменены; ключа нет ни на плашке, ни в журнале',
+                    ses.translating === false && h.say() === 'Google не принял ключ Gemini.' && h.open().length === 0 && h.logs.every(l => l.indexOf(LK) < 0) && h.say().indexOf(LK) < 0);
+                const E = V.link.err;
+                t('youtube по ссылке: разбор ошибок — квота/доступ/ключ стоп; 429, 5xx, сеть, нет модели — повтор; остальное — этот кусок не вышел',
+                    E(400, '{"error":{"message":"You exceeded your current quota"}}').k === 'fatal' && /квоту/.test(E(403, '{"error":{"message":"quota exceeded"}}').text) && E(403, '{"error":{"message":"Permission denied"}}').text === 'Google не разрешил доступ к модели перевода.' &&
+                    E(401, '').text === 'Google не принял ключ Gemini.' && E(429, '{"error":{"message":"You exceeded your current quota"}}').k === 'retry' && E(503, '').k === 'retry' && E(0, '').k === 'retry' && E(404, '').k === 'retry' &&
+                    E(400, '{"error":{"message":"Invalid video"}}').k === 'bad' && E(500, '<html>').k === 'retry');
+                // 25 с без ответа — запрос брошен, сразу другая модель
+                const g = mkLink({}, { timers: true }); g.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                g.tick(0);
+                const q0 = g.tr()[0], tm = g.T.filter(x => x.ms === 25000 && !x.dead);
+                tm[0].f(); g.tick(0.2);
+                t('youtube по ссылке: перевод молчит 25 с — запрос брошен, тот же кусок сразу у следующей модели; в журнале «нет ответа за 25 с»',
+                    tm.length === 1 && q0.aborted === true && g.tr().length === 2 && h.body(g.tr()[1]).model === 'gemini-3.8-flash' && h.body(g.tr()[1]).input[0].processing.start_offset === '0s' &&
+                    g.ylog().some(l => /^yt: перевод 0–20 с \(gemini-3\.5-flash-lite, transcript\): нет ответа за 25 с/.test(l)) && g.ses().translating === true);
+                g.V.end();
+                // 20 сбоев подряд — стоп (раньше — 8)
+                const h2 = mkLink({}); h2.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                let ms = h2.base, at10 = null;
+                for (let i = 0; i < 30 && h2.ses().translating; i++) { h2.tick(0, ms); const o = h2.open()[0]; if (o) h2.ans(o, 503, ''); if (h2.tr().length === 10) at10 = h2.ses().translating; ms += 31000; }
+                t('youtube по ссылке: перегрузка 10 раз подряд — перевод идёт; 20 раз — остановлен с понятной причиной', at10 === true && h2.ses().translating === false && h2.tr().length === 20 && /перегружен/.test(h2.say()));
+                h2.V.end(); V.end();
+            }
+            // ошибки голоса: по одному запросу; 429 — ждём Retry-After и другую модель; 503 — пауза растёт; стоп только после 20 подряд
+            {
+                const h = mkLink({}); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                h.tick(0); h.ans(h.tr()[0], 200, trAns([{ s: 18, e: 22, t: 'Bir' }]));
+                h.tick(0.2);
+                const v0 = h.tts()[0];
+                h.ans(v0, 429, '{"error":{"code":429,"message":"Rate limit"}}', { 'Retry-After': '9' });
+                h.go(9.0); const w1 = h.tts().length;
+                h.go(9.4); const w2 = h.tts().length, m2 = h.body(h.tts().slice(-1)[0]).model;
+                h.ans(h.tts().slice(-1)[0], 503, '');
+                h.go(13.2); const w3 = h.tts().length;
+                h.go(13.6); const w4 = h.tts().length, m3 = h.body(h.tts().slice(-1)[0]).model;
+                t('youtube по ссылке: голос 429 с Retry-After: 9 — ждём 9 с, потом другая модель голоса; 503 — пауза 4 с и снова первая модель; перевод идёт',
+                    w1 === 1 && w2 === 2 && m2 === 'gemini-3.8-flash-tts' && w3 === 2 && w4 === 3 && m3 === 'gemini-3.8-flash-lite-tts' && h.ses().translating === true &&
+                    h.ylog().some(l => /^yt: голос: сбой 1 подряд — ждём 9 с, дальше модель gemini-3\.8-flash-tts$/.test(l)));
+                h.V.end();
+                const h2 = mkLink({}); h2.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                h2.tick(0); h2.ans(h2.tr()[0], 200, trAns([{ s: 18, e: 22, t: 'Bir' }]));
+                let ms = h2.base + 200, at10 = null, most = 0;
+                for (let i = 0; i < 40 && h2.ses().translating; i++) {
+                    h2.tick(0.2, ms); most = Math.max(most, h2.open().filter(x => h2.body(x).input[0].type === 'user_input').length);
+                    const o = h2.open().filter(x => h2.body(x).input[0].type === 'user_input')[0]; if (o) h2.ans(o, 503, '');
+                    if (h2.tts().length === 10) at10 = h2.ses().translating; ms += 31000;
+                }
+                t('youtube по ссылке: голос перегружен 10 раз подряд — перевод идёт (на ТВ раньше хватало 6–8); 20 раз — стоп; разом не больше одного запроса голоса',
+                    at10 === true && h2.ses().translating === false && h2.tts().length === 20 && most === 1 && /перегружен/.test(h2.say()));
+                h2.V.end();
+            }
+            // кусок, который плеер проехал, пока его переводили, — отменён и не держит следующий
+            {
+                const h = mkLink({}); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                h.tick(0);
+                const q0 = h.tr()[0];
+                h.go(18.8); const n188 = h.tr().length;
+                h.go(19);
+                t('youtube по ссылке: перевод куска 0–20 не пришёл, а плеер уже на 0:19 — запрос отменён, сразу кусок от места плеера (29–49 с); причина в журнале',
+                    n188 === 1 && q0.aborted === true && h.tr().length === 2 && h.body(h.tr()[1]).input[0].processing.start_offset === '29s' && h.body(h.tr()[1]).input[0].processing.end_offset === '49s' &&
+                    h.ylog().some(l => l === 'yt: перевод 0–20 с: плеер уже проехал — отменён'));
+                h.V.end();
+            }
+            // включили перевод посреди видео: с места плеера, не с начала
+            {
+                const h = mkLink({ bs_yt_auto: 'false' }); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                h.go(60);
+                const before = h.api().length;
+                h.V.key({ keyCode: 404, preventDefault() {}, stopImmediatePropagation() {} });
+                h.tick(60);
+                t('youtube по ссылке: перевод включили на 1:00 — первый кусок 70–90 с (место + 10 с, короткий), кусков с начала нет',
+                    before === 0 && h.ses().translating === true && h.tr().length === 1 && h.body(h.tr()[0]).input[0].processing.start_offset === '70s' && h.body(h.tr()[0]).input[0].processing.end_offset === '90s');
+                h.V.end();
+            }
+            // субтитров нет — слой audio; не разобрали три куска подряд — стоп
+            {
+                const h = mkLink({}); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                const ses = h.ses();
+                h.tick(0); h.ans(h.tr()[0], 200, trAns(null, 'НЕТ'));
+                h.tick(0.1);
+                const a1 = h.body(h.tr()[1]).input[0].processing;
+                t('youtube по ссылке: слой transcript ничего не дал — тот же кусок ещё раз слоем audio', h.tr().length === 2 && a1.content_layers.join() === 'audio' && a1.start_offset === '0s');
+                h.ans(h.tr()[1], 200, trAns(null, 'не понял'));
+                t('youtube по ссылке: и audio не разобрать — кусок пропущен, перевод идёт дальше', ses.lk.chunks[0].st === 'bad' && ses.translating === true);
+                h.tick(0.2); h.ans(h.tr()[2], 200, trAns([]));
+                h.tick(0.3); h.ans(h.tr()[3], 200, trAns([]));
+                t('youtube по ссылке: тишина (пусто и слоем audio) — кусок готов без фраз, подсказка вместо «готовится»', ses.lk.chunks[1].st === 'ok' && ses.lk.chunks[1].layer === 'audio' && /речи нет/.test(h.say()) && ses.lk.badRun === 0);
+                h.V.end();
+                const h3 = mkLink({}); h3.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                for (let i = 0; i < 30 && h3.ses().translating; i++) { h3.go(i * 2); const o = h3.open()[0]; if (o) h3.ans(o, 200, trAns(null, '???')); }
+                t('youtube по ссылке: три куска подряд не разобрать — стоп с понятной причиной', h3.ses().translating === false && /не смог разобрать это видео/.test(h3.say()));
+                h3.V.end();
+            }
+            // разбор ответа, фраз, блоков (чистые функции)
+            {
+                const L = mkLink({}).V.link;
+                const ph = [{ s: 1, e: 4, t: 'a' }, { s: 5, e: 9, t: 'b' }, { s: 10, e: 14, t: 'c' }, { s: 15, e: 20, t: 'd' }, { s: 25, e: 28, t: 'e' }];
+                const bl = b => b.map(x => x.s + '-' + x.e + ':' + x.t + ':' + x.k).join('|');
+                const long = L.blocks([{ s: 1, e: 3, t: 'x'.repeat(250) }, { s: 3, e: 5, t: 'y'.repeat(250) }], false);
+                t('youtube по ссылке: блоки — фразы подряд до 18 с речи (первый после включения — до 10 с); пауза больше 2,5 с и больше 400 букв — новый блок',
+                    bl(L.blocks(ph, false)) === '1-14:a b c:3|15-20:d:1|25-28:e:1' && bl(L.blocks(ph, true)) === '1-9:a b:2|10-20:c d:2|25-28:e:1' && long.length === 2 && L.blocks([], true).length === 0);
+                t('youtube по ссылке: опоздание блока — 1,5 с, у длинного 20 % длины, не больше 4 с', L.lateOk({ s: 0, e: 4 }) === 1.5 && L.lateOk({ s: 0, e: 10 }) === 2 && L.lateOk({ s: 0, e: 30 }) === 4);
+                t('youtube по ссылке: сколько ждать — Retry-After в секундах или retryDelay из ошибки Google; не больше 30 с; нет — 0',
+                    L.retryMs('12', '') === 12000 && L.retryMs(null, '{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"23s"}]}}') === 23000 && L.retryMs('', 'x') === 0 && L.retryMs('120', '') === 30000 && L.retryMs('Wed, 21 Oct 2026 07:28:00 GMT', '') === 0);
+                const lk = { chunks: [{ a: 0, b: 20 }, { a: 20, b: 80 }] };
+                t('youtube по ссылке: докуда переведено — куски встык от места плеера; кусок чуть впереди (до 10 с) — тоже; дальше — нет',
+                    L.front(lk, 5) === 80 && L.front(lk, 85) === 85 && L.front({ chunks: [{ a: 24, b: 50 }] }, 15) === 50 && L.front({ chunks: [{ a: 30, b: 50 }] }, 15) === 15);
+                t('youtube по ссылке: JSON из ответа — с ```-ограждением, текстом до и после, {phrases:[…]}; «НЕТ» и мусор — null',
+                    L.json('```json\n[{"s":1}]\n```').length === 1 && L.json('Вот: [{"s":1,"t":"a [b]"}] — готово').length === 1 && L.json('{"phrases":[{"s":2}]}')[0].s === 2 && L.json('НЕТ') === null &&
+                    L.json('[1, 2') === null && L.json(null) === null && L.json('[]').length === 0);
+                t('youtube по ссылке: время — число, строка, «1:05»; не время — мимо', L.num(5) === 5 && L.num('12.5') === 12.5 && L.num('1:05') === 65 && L.num('0:01:05') === 65 && L.num('12s') === 12 && isNaN(L.num('abc')) && isNaN(L.num(null)) && isNaN(L.num(Infinity)));
+                const abs = L.norm([{ s: 95, e: 99, t: 'b' }, { s: 91, e: 94, t: 'a' }], 90, 150), rel = L.norm([{ s: 1, e: 4, t: 'a' }, { s: 6, e: 9, t: 'b' }], 90, 150);
+                const mix = L.norm([{ s: 2, e: 5, t: 'a' }, { s: 92, e: 95, t: 'b' }, { s: 100, e: 104, t: 'c' }], 90, 150);
+                t('youtube по ссылке: время от начала видео остаётся, от начала куска — сдвигается; вперемешку — как у большинства; по порядку',
+                    abs.map(p => p.s).join() === '91,95' && rel.map(p => p.s + '-' + p.e).join() === '91-94,96-99' && mix.map(p => p.s).join() === '92,100');
+                const cl = L.norm([{ s: 88, e: 93, t: 'начало раньше' }, { s: 140, e: 170, t: 'за концом' }, { s: 100, t: 'без конца' }, { s: 102, e: 101, t: 'конец раньше' }, { s: 120, e: 130, t: 'x'.repeat(500) }, { s: 149.9, e: 160, t: 'у края' }, { s: '1:55', e: '2:00', t: 'строкой' }], 90, 150);
+                t('youtube по ссылке: фразы прижаты к куску, без конца — 3 с, наложения обрезаны, длинный текст укорочен, у самого края — мимо',
+                    cl.map(p => p.s + '-' + p.e).join() === '90-93,100-102,102-105,115-120,120-130,140-150' && cl[4].t.length === 300 && !cl.some(p => p.t === 'у края'));
+                t('youtube по ссылке: текст ответа и голос — из steps[].content[]',
+                    L.text(JSON.parse(trAns(null, 'abc'))) === 'abc' && L.text({}) === '' && L.text({ steps: 'x' }) === '' && L.audio(JSON.parse(ttsAns())).mime === 'audio/wav' && L.audio({ steps: [{ content: [{ type: 'audio' }] }] }) === null);
+            }
+            // голос: WAV разбираем сами, если decodeAudioData не смог
+            {
+                const h = mkLink({}, { decFail: true }); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                h.tick(0); h.ans(h.tr()[0], 200, trAns([{ s: 5, e: 8, t: 'Bir' }])); h.tick(0.1); h.ans(h.tts()[0], 200, ttsAns());
+                const p = h.ses().lk.ph[0];
+                t('youtube по ссылке: decodeAudioData не смог — WAV разобран сами (24 кГц, 240 отсчётов = 0,01 с)', p.st === 'ok' && Math.abs(p.dur - 0.01) < 1e-9);
+                h.V.end();
+            }
+            // память голоса: не больше 6 минут; ближние 30 с не трогаем
+            {
+                const L = mkLink({}).V.link, ph = [{ s: 1, e: 4, dur: 50, buf: {}, st: 'done' }, { s: 10, e: 14, dur: 150, buf: {}, st: 'ok' }, { s: 60, e: 64, dur: 150, buf: {}, st: 'ok' }, { s: 70, e: 74, dur: 150, buf: {}, st: 'ok' }];
+                const ses = { lk: { held: 500, ph, cur: null } };
+                L.trim(ses, 8);
+                t('youtube по ссылке: голоса больше 6 минут — сначала прозвучавшее, потом дальнее впереди; ближнее не трогаем',
+                    L.KEEP === 360 && ph[0].buf === null && ph[3].buf === null && ph[3].st === 'new' && !!ph[1].buf && !!ph[2].buf && ses.lk.held === 300);
+            }
+            // «Продолжить просмотр»: перевод от сохранённого места, не с начала
+            {
+                const h = mkLink({}); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, { pos: 250 });
+                h.tick(0);
+                const before = h.tr().length;
+                h.tick(0.4); h.go(251);
+                t('youtube по ссылке: «Продолжить просмотр» — переход на 4:10, перевод с 4:20 (место 4:10 + 10 с) коротким куском; кусок 0–20 с не заказан',
+                    before === 0 && h.video.currentTime === 251 && h.tr().length === 1 && h.body(h.tr()[0]).input[0].processing.start_offset === '260s' && h.body(h.tr()[0]).input[0].processing.end_offset === '280s');
+                h.V.end();
+            }
+            {   // исходник: ключ только заголовком, в журнал не пишется; текст от Gemini — только в голос и textContent
+                const part = fs.readFileSync(path.join(__dirname, '..', 'parts', 'bsstream', '77-youtube-link.js'), 'utf8');
+                t('youtube по ссылке, исходник: ключ — только заголовком x-goog-api-key (не в адресе), журнал без ключа (маска) и только «yt: …», innerHTML нет; ES5 (без let/const/=>/Promise/fetch)',
+                    /setRequestHeader\('x-goog-api-key', ytKeyGet\(\)\)/.test(part) && !/[?&]key=/.test(part) && !/log\([^)]*\bkey\b/i.test(part) && /m\.split\(k\)\.join\('\*\*\*'\)/.test(part) &&
+                    !/[^.\w]log\(/.test(part) && /console\.log\('yt: ' \+ msg\)/.test(part) &&
+                    part.indexOf('innerHTML') < 0 && !/\b(let|const)\s|=>|\bPromise\b|\bfetch\(|`/.test(part.replace(/```/g, '')));
+            }
+            {   // ключ Gemini не виден чужим плагинам: нет в экспорте BSStream._yt, нет в yt() (BSStream._yt.st()), нет у пары по QR
+                const src = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
+                const refs = (src.match(/ytKey(Get|Put)\b.?/g) || []);
+                const shipped = refs;
+                const h = mkLink({}); h.V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {}); h.tick(0);
+                h.s.ctx.BSTelegram = { crypt: { key: () => ({ secretKey: 'K' }), open: () => null, secret: () => 'S', rnd: n => new Array(n).fill(7), seal: () => ({}) } };
+                h.V.pairStart({});
+                const seen = new Set(); let found = [];
+                const walk = (o, p, d) => { if (!o || typeof o !== 'object' || seen.has(o) || d > 6) return; seen.add(o); for (const k of Object.keys(o)) { let v; try { v = o[k]; } catch (e) { continue; } if (typeof v === 'string' && v.indexOf(LK) >= 0) found.push(p + '.' + k); else if (typeof v === 'object') walk(v, p + '.' + k, d + 1); } };
+                walk(h.V.st(), 'st', 0);
+                const Y = h.V.st();
+                t('youtube ключ: в отгружаемом BSStream._yt нет чтения и записи ключа (keyGet/keyPut); ytKeyGet/ytKeyPut только вызываются, наружу не отдаются',
+                    !/\bkeyGet\s*:|\bkeyPut\s*:/.test(src) && shipped.length > 0 && shipped.every(r => /\($/.test(r)) && typeof h.V.keyGet === 'undefined' && typeof h.V.keyPut === 'undefined');
+                t('youtube ключ: в состоянии раздела (BSStream._yt.st()) ключа нет — ни открытым, ни шифром; у пары по QR нет ключа шифра',
+                    h.V._testKey() === LK && found.length === 0 && !('keyBox' in Y) && !('keyRaw' in Y) && !('keyVal' in Y) && !!Y.pair && !('key' in Y.pair));
+                h.V.pairStop(); h.V.end();
+            }
+            // эфир по ссылке: видео идёт, перевода нет
+            {
+                const h = mkLink({}); h.V.play({ id: 'LiveNews001', t: 'Live', l: true }, {});
+                h.tick(1); h.tick(2);
+                t('youtube по ссылке: эфир — видео идёт через плеер YouTube, перевода нет, понятная плашка', h.plays.length === 1 && h.plays[0].youtube === true && h.api().length === 0 && h.ses().translating === false &&
+                    h.say() === 'Перевод прямых эфиров на этом устройстве пока недоступен.' && h.V.hist()[0].l === true);
+                h.V.end();
+            }
+            // Android: каталог через native ядра
+            {
+                const h = mkLink({ bs_yt_mode: '' }, { on: false }), s = h.s, V = h.V, nat = [], T = [];
+                s.ctx.BS_ANDROID = true;
+                s.ctx.setTimeout = (f, ms) => { T.push({ f, ms }); return T.length; };
+                s.ctx.Lampa.Reguest = function () { const r = this; r.clear = () => { r.cleared = true; }; r.native = (u, ok, err, post, p) => nat.push({ u, ok, err, post, p, r }); };
+                const TV = '<html><script>ytcfg.set({"INNERTUBE_CONTEXT":{"client":{"clientName":"TVHTML5","clientVersion":"7.1"}},"INNERTUBE_CONTEXT_CLIENT_NAME":7});</script></html>';
+                let got = null; const own = { dead: false };
+                V.search('кот', own, (e, c) => { got = { e, c }; });
+                t('youtube Android: каталог через native ядра (не XMLHttpRequest) — GET youtube.com/tv без тела, текстом, с User-Agent ТВ, со своим сроком',
+                    h.reqs.length === 0 && nat.length === 1 && nat[0].u === 'https://www.youtube.com/tv' && nat[0].post === undefined && nat[0].p.dataType === 'text' && /SMART-TV/.test(nat[0].p.headers['User-Agent']) &&
+                    nat[0].p.timeout === 20000 && !nat[0].p.headers['Content-Type'] && T.some(x => x.ms === 22000));
+                nat[0].ok(TV);
+                const b1 = nat[1] && JSON.parse(nat[1].post);
+                t('youtube Android: поиск — POST (тело JSON строкой, Content-Type JSON) с контекстом страницы', nat.length === 2 && nat[1].u === 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false' && b1.query === 'кот' && b1.context.client.clientName === 'TVHTML5' && nat[1].p.headers['Content-Type'] === 'application/json');
+                nat[1].ok(JSON.stringify(FX));
+                t('youtube Android: ответ поиска — карточки', got && got.e === null && got.c.length === 4);
+                let e2 = null; V.search('q2', own, e => { e2 = e; });
+                nat[2].err({ status: 403, responseText: 'x' });
+                t('youtube Android: ошибка native с кодом 403 — контекст взят заново', nat.length === 4 && nat[3].u === 'https://www.youtube.com/tv' && e2 === null);
+                nat[3].err('Network error');
+                t('youtube Android: native без кода — «нет связи»', e2 === 'нет связи');
+                let e3 = null; V.search('q3', own, e => { e3 = e; });
+                const n4 = nat.length; T.filter(x => x.ms === 22000).slice(-1)[0].f();
+                t('youtube Android: native молчит — «нет ответа» по своему сроку, запрос ядра забыт (clear)', e3 === 'нет ответа' && nat[n4 - 1].r.cleared === true);
+                let e4 = null, n5 = 0; const hh = V.net('GET', 'https://www.youtube.com/tv', null, 1000, e => { e4 = e; n5++; }); hh.stop(); nat[nat.length - 1].ok(TV);
+                t('youtube Android: отмена — один ответ «отмена», поздний ответ ядра не приходит', e4 === 'отмена' && n5 === 1);
+                // ролик: плеер YouTube ядра, youtubei/v1/player не спрашиваем
+                s.ctx.AudioContext = function () { this.resume = () => {}; this.close = () => {}; };
+                const nn = nat.length; V.play({ id: 'aqz-KE-bpKQ', t: 'BBB' }, {});
+                t('youtube Android: ролик — плеер YouTube ядра; запроса потока нет ни через native, ни XMLHttpRequest', h.plays.length === 1 && h.plays[0].youtube === true && nat.length === nn && h.reqs.every(x => x.u.indexOf('youtubei/v1/player') < 0));
+                V.end();
+            }
+            {   // ключ на Android: печать номером установки (слабее, чем на ТВ Samsung)
+                const tg2 = (() => { const store = {}; const ctx = { window: {}, console: { log() {} }, Date, Math, JSON, String, Object, Array, parseInt, setTimeout: () => 0, setInterval: () => 0, XMLHttpRequest: function () {},
+                    atob: x => Buffer.from(x, 'base64').toString('binary'), btoa: x => Buffer.from(x, 'binary').toString('base64'), unescape, escape, encodeURIComponent, decodeURIComponent, Uint8Array };
+                    ctx.window = ctx; ctx.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+                    vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bstg.js'), 'utf8') + ';this.M=BSTelegram;', ctx); return ctx.M; })();
+                const andr = st => { const k = mkLink(Object.assign({ bs_yt_mode: '' }, st), { on: false }); k.s.ctx.BS_ANDROID = true; k.s.ctx.AudioContext = function () {}; k.s.ctx.BSTelegram = { crypt: tg2.crypt }; return k; };
+                const a = andr({ bs_yt_key: LK }), got = a.V._testKey(), raw = a.s.store.bs_yt_key, dk = a.s.store.bs_yt_devkey;
+                const b = andr({ bs_yt_key: raw, bs_yt_devkey: dk }), c = andr({ bs_yt_key: raw, bs_yt_devkey: 'zzzzzzzzzzzzzzzzzzzzzzzz' });
+                t('youtube Android: ключ запечатан номером установки (bs_yt_devkey, 24 знака); та же установка открывает, другая — нет',
+                    got === LK && raw.charAt(0) === '{' && raw.indexOf(LK) < 0 && /^[a-z0-9]{24}$/.test(dk) && b.V._testKey() === LK && c.V._testKey() === '');
+            }
         }
         // исходник: правила проекта
         {
@@ -14715,6 +15393,277 @@ async function serviceTests() {
         /if \(bsLookGate\(startAppWithDeepLink\)\) return;/.test(src) && (src.match(/!bsStarted && !bsLookGate\(countdown\)/g) || []).length === 2 && /function bsLookGate\(go\) \{[\s\S]{0,900}window\.bsCssWait\(go\) === true/.test(src));
 }
 /* ==== BUG-005:end ==== */
+/* ==== торренты как источник (владелец 2026-12-16: «должно в автоподборе стоять, а не отдельной кнопкой») ====
+ * Торренты включены в Lampa (парсер: сам человек или плагин вроде torr.to) — кнопка ядра .view--torrent без hide.
+ * Тогда: строка «Торренты» в «Источнике», её можно выбрать (для названия — на экране, главным — в настройках), а
+ * автоподбор открывает список раздач ядра, только когда онлайн не нашлось нигде; главный источник при этом не меняется. */
+{
+    const mkT = o => {
+        o = o || {};
+        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {});
+        const notes = [], pressed = [], failed = [], dropped = [], timers = [], keys = [], params = [], storeEv = [];
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const st = { comp: 'full' };
+        const b = (cls, subtitle, comp, text) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => text || 'Онлайн',
+            trigger: () => { pressed.push(subtitle || text); st.comp = comp; } });
+        const tor = b('full-start__button view--torrent' + (o.torrent === 'hide' ? ' hide' : ' selector'), '', 'torrents', 'Торренты');
+        const card = [b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm')];
+        if (o.torrent) card.unshift(tor);
+        const mem = { parser_use: o.parser === undefined ? !!o.torrent && o.torrent !== 'hide' : o.parser };
+        const Lampa = { Storage: { get: (k, d) => (k in mem ? mem[k] : d === undefined ? '' : d), field: k => mem[k], set: (k, v) => { mem[k] = v; },
+                listener: { follow: (n, f) => storeEv.push(f) } },
+            Utils: { putScriptAsync() {} }, Noty: { show: x => notes.push(x) }, SettingsApi: { addParam: p => params.push(p) },
+            Listener: { follow() {} }, Plugins: { get: () => [] }, Player: { opened: () => false, close() {}, listener: { follow() {} } }, PlayerVideo: { listener: { follow() {} } },
+            Activity: { active: () => ({ component: st.comp, movie: { id: 5 }, card: { id: 5 }, activity: { render: () => 'R' } }), backward: () => { st.comp = 'full'; } } };
+        const ch = { find: sel => (/buttons--container/.test(sel) ? { each: f => card.forEach(x => f.call(x)) } : ch), text: () => ch, prepend: () => ch, attr: () => ch,
+            append: () => ch, css: () => ch, remove: () => ch };
+        const $ = () => ch;
+        $.trim = x => String(x).trim();
+        const win = { localStorage: ls, addEventListener: (ty, f) => keys.push({ ty, f }), removeEventListener() {}, lampa_settings: o.settings || { torrents_use: true },
+            BSStream: { wantsEpisode: () => !!o.stream, playFailed: (c, x) => failed.push(x), episodeDrop: c => dropped.push(c.id) } };
+        const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date, Math,
+            setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].f = null; },
+            setInterval: () => 0, clearInterval() {} };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
+        const fire = ms => { for (let i = timers.length - 1; i >= 0; i--) if (timers[i].ms === ms && timers[i].f) { const f = timers[i].f; timers[i].f = null; f(); return true; } return false; };
+        // «Назад» на пульте под заставкой (её свой перехват клавиш)
+        const back = () => keys.filter(k => k.ty === 'keydown').forEach(k => k.f({ type: 'keydown', keyCode: 27, preventDefault() {}, stopPropagation() {} }));
+        // все онлайн-источники сдались по очереди: Online Mod, потом Lordfilm
+        const allFail = (r, why) => { r.S.giveUp('online_mod', why || 'empty'); r.fire(300); r.S.giveUp('lordfilm', why || 'empty'); r.fire(300); };
+        return { S: ctx.M, st, store, mem, notes, pressed, failed, dropped, fire, back, allFail, params, storeEv, body: ch, card, tor };
+    };
+    const film = { id: 5, title: 'Фильм', runtime: 100 };
+    const show = { id: 5, name: 'Сериал', original_name: 'S', first_air_date: '2020-01-01' };
+    const noMain = r => !('bs_src_main' in r.store) && !('bs_src_main_by' in r.store);
+    let r;
+
+    // 4. не включены — всё как раньше: нет ни строки, ни запасного пути
+    r = mkT();
+    r.S.playOn(r.body, film, ''); r.allFail(r);
+    t('торренты выключены: онлайн не нашлось — как раньше «Фильма нет ни в одном источнике», торрентов нет',
+        r.pressed.join() === 'Online Mod,Lordfilm' && r.notes.some(x => /Фильма нет ни в одном источнике/.test(x)) && !r.notes.some(x => /торрент/i.test(x)) && r.S._veil() === null);
+    t('торренты выключены: в «Источнике» строки нет', r.S.sourcesInfo(r.card).every(v => v.key !== 'torrents'));
+    // кнопка ядра спрятана (детский профиль, сборка без торрентов, lampa_settings.torrents_use = false) — как выключены
+    r = mkT({ torrent: 'hide', parser: true });
+    r.S.playOn(r.body, film, ''); r.allFail(r);
+    t('торренты: кнопка ядра спрятана (детский профиль, сборка без торрентов) — ни строки, ни запасного пути',
+        r.pressed.join() === 'Online Mod,Lordfilm' && !r.notes.some(x => /торрент/i.test(x)) && r.S.sourcesInfo(r.card).every(v => v.key !== 'torrents'));
+    r = mkT({ torrent: true, settings: { torrents_use: false } });
+    r.S.start();
+    t('торренты: lampa_settings.torrents_use = false — в выборе главного источника их нет',
+        r.params.some(p => p.param.name === 'bs_src_main' && !('torrents' in p.param.values)));
+
+    // 1. включены — строка «Торренты» в «Источнике», последней
+    r = mkT({ torrent: true });
+    const info = r.S.sourcesInfo(r.card), last = info[info.length - 1];
+    t('торренты включены: строка «Торренты» в «Источнике» — последней, готова', !!last && last.key === 'torrents' && last.name === 'Торренты' && last.on && last.loaded && !last.denied && !last.skazLogin);
+    t('торренты: имя для строки источника на карточке', r.S.nameOf('torrents') === 'Торренты');
+    // 3. автоподбор: торренты никогда не первыми
+    r.S.playOn(r.body, film, '');
+    t('торренты в автоподборе: первым — онлайн (Online Mod), а не торренты', r.pressed.join() === 'Online Mod' && !!r.S._veil());
+    r.S.giveUp('online_mod', 'empty'); r.fire(300);
+    t('торренты в автоподборе: после первого отказа — следующий онлайн, не торренты', r.pressed.join() === 'Online Mod,Lordfilm');
+    r.S.giveUp('lordfilm', 'empty'); r.fire(300);
+    t('торренты в автоподборе: онлайн не нашлось нигде — экран торрентов ядра и короткое уведомление; заставка снята, поиск окончен',
+        r.pressed.join() === 'Online Mod,Lordfilm,Торренты' && r.st.comp === 'torrents' && r.notes.some(x => /^Онлайн не нашлось — показываем торренты/.test(x)) &&
+        !r.notes.some(x => /Фильма нет ни в одном источнике/.test(x)) && r.S._veil() === null && r.S._search() === null);
+    t('торренты в автоподборе: главный источник не меняется (ни bs_src_main, ни bs_src_main_by)', noMain(r) && r.S.mainId() === 'online_mod');
+    // видео нашлось, но не включилось нигде — тоже торренты, своими словами
+    r = mkT({ torrent: true });
+    r.S.playOn(r.body, film, ''); r.S._search().fallback = true; r.allFail(r, 'nolink');
+    t('торренты в автоподборе: онлайн не включилось нигде — торренты («Онлайн не включилось»), главный не меняется',
+        r.st.comp === 'torrents' && r.notes.some(x => /^Онлайн не включилось — показываем торренты/.test(x)) && noMain(r));
+    // «Назад» на заставке (2.4.69: отменяет поиск) — отменённый поиск торренты не открывает
+    r = mkT({ torrent: true });
+    r.S.playOn(r.body, film, ''); r.S.giveUp('online_mod', 'empty'); r.fire(300);
+    r.S.giveUp('lordfilm', 'empty'); r.back(); r.fire(300);
+    t('торренты: поиск отменили «Назад» — торренты не открываются', r.pressed.join() === 'Online Mod,Lordfilm' && r.st.comp !== 'torrents' && r.S._search() === null);
+    r.S.giveUp('lordfilm', 'empty'); r.fire(300);
+    t('торренты: запоздалый отказ источника после отмены — тоже не открывает', r.pressed.join() === 'Online Mod,Lordfilm' && r.st.comp !== 'torrents');
+    // автоподбор выключен человеком — сами торренты не открываем
+    r = mkT({ torrent: true, store: { bs_auto_source: 'false' } });
+    r.S.startSearch(5, 'online_mod'); r.st.comp = 'online_mod';
+    r.S.giveUp('online_mod', 'empty'); r.fire(300); r.S.giveUp('lordfilm', 'empty'); r.fire(300);
+    t('торренты: автоподбор выключен в настройках — торренты сами не открываются', r.pressed.join() === 'Lordfilm' && r.st.comp !== 'torrents');
+    // «Стрим», сериал: серия не нашлась нигде — торренты (ядро само ищет по сезону), серию больше не навязываем
+    r = mkT({ torrent: true, stream: true });
+    r.S.playOn(r.body, show, ''); r.allFail(r);
+    t('торренты, сериал в «Стриме»: серии нет ни в одном онлайн-источнике — торренты, а не «Все серии»; серия снята',
+        r.st.comp === 'torrents' && r.failed.length === 0 && r.dropped.indexOf(5) >= 0 && noMain(r));
+
+    // 2. выбор: главным (настройки) и для названия (экран «Источник»)
+    r = mkT({ torrent: true });
+    r.S.start();
+    const sel = r.params.filter(p => p.param.name === 'bs_src_main')[0];
+    t('торренты включены: «Торренты» — в выборе главного источника', !!sel && sel.param.values.torrents === 'Торренты');
+    sel.onChange('torrents');
+    t('торренты главным: выбор человека — bs_src_main = torrents, bs_src_main_by = user', r.store.bs_src_main === 'torrents' && r.store.bs_src_main_by === 'user');
+    t('торренты главным: «Смотреть» сразу открывает список раздач — без заставки и перебора', r.S.playOn(r.body, film, '') === true && r.pressed.join() === 'Торренты' &&
+        r.S._veil() === null && r.S._search() === null);
+    t('торренты главным: порядок онлайн-источников прежний (они не в счёт поиска)', r.S.mainId() === 'online_mod' && r.S.order().indexOf('torrents') < 0);
+    r.pressed.length = 0;
+    t('торренты главным, но для названия выбран онлайн-источник — он', r.S.playOn(r.body, film, 'lordfilm') === true && r.pressed.join() === 'Lordfilm');
+    // классический вид: «Смотреть» Sunic Apps (bsmenu.js) берёт кнопку главного источника — торренты
+    t('торренты главным: классический вид — pick() даёт кнопку торрентов, isTorrent её узнаёт', r.S.pick(r.card, false) === r.tor && r.S.isTorrent(r.tor) && !r.S.isTorrent(r.card[1]));
+    // выключили парсер — выбор остаётся в памяти, но «Смотреть» снова онлайн
+    r.mem.parser_use = false; r.tor.hasClass = c => ['view--torrent', 'hide'].indexOf(c) >= 0; r.pressed.length = 0; r.S.veilOff();
+    t('торренты главным, но их выключили — «Смотреть» снова по онлайн-источникам', r.S.playOn(r.body, film, '') === true && r.pressed.join() === 'Online Mod' && !!r.S._veil());
+    r.storeEv.forEach(f => f({ name: 'parser_use' }));
+    t('торренты выключили — из выбора главного источника уходят сами', !('torrents' in sel.param.values));
+    // экран «Источник» «Стрима»: строка «Торренты» — выбор для названия (как у остальных строк)
+    r = mkT({ torrent: true });
+    t('экран «Источник»: выбрали «Торренты» для названия — открывается список раздач', r.S.playOn(r.body, film, 'torrents') === true && r.pressed.join() === 'Торренты' && noMain(r));
+    r = mkT({ torrent: true, stream: true });
+    t('экран «Источник», сериал: «Торренты» — список раздач, серию «Стрима» больше не навязываем', r.S.playOn(r.body, show, 'torrents') === true && r.pressed.join() === 'Торренты' && r.dropped.indexOf(5) >= 0);
+    r = mkT();
+    t('экран «Источник»: выбор «Торренты» остался, а торренты выключены — по онлайн-источникам', r.S.playOn(r.body, film, 'torrents') === true && r.pressed.join() === 'Online Mod');
+    // «Стрим»: строка «Торренты» на экране «Источник»
+    const X = load('bsstream.js', 'BSStream');
+    const rows = X.M._sourceRows([{ key: 'online_mod', name: 'Online Mod', on: true, loaded: true }, { key: 'torrents', name: 'Торренты', on: true, loaded: true }], { src: '' }, 'torrents');
+    t('экран «Источник» «Стрима»: строка «Торренты» готова и отмечена, если выбрана', rows[1].key === 'torrents' && rows[1].ok && rows[1].cur);
+    const part = fs.readFileSync(path.join(__dirname, '..', 'parts', 'bsstream', '50-source-more.js'), 'utf8');
+    t('экран «Источник» «Стрима»: у строки «Торренты» справа не «Озвучка в Торренты», а что откроется', /r\.key === 'torrents'/.test(part) && /список раздач/.test(part));
+    // классический вид: «Смотреть» Sunic Apps на кнопке торрентов не ставит заставку и не начинает поиск
+    const menu = fs.readFileSync(path.join(SRC, 'bsmenu.js'), 'utf8');
+    t('классический вид: «Смотреть» на торрентах — сразу список раздач (torrentOpen), без поиска и заставки',
+        /BSSources\.isTorrent\(src\)[^\n]*BSSources\.torrentOpen\(src\)/.test(menu));
+}
+/* ---- bssources.js: источники проверяем заранее, пока открыта карточка (владелец 2026-12-16, вариант А) ---- */
+{
+    function pfEnv(opt) {
+        opt = opt || {};
+        const store = Object.assign({}, opt.store || {}), timers = [], fetched = [], pending = [];
+        let tid = 0, act = { component: 'full', card: { id: 550, title: 'Бойцовский клуб' } }, opened = false;
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const follows = {};
+        const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {} }, Utils: { putScriptAsync() {} }, Noty: { show() {} },
+            Listener: { follow: (n, f) => { (follows[n] = follows[n] || []).push(f); } }, Plugins: { get: () => [] },
+            Player: { opened: () => opened, listener: { follow() {} } }, PlayerVideo: { listener: { follow() {} } },
+            Activity: { active: () => act, backward() {} } };
+        const win = { localStorage: ls, location: { protocol: 'file:' },
+            fetch: (u, o) => { fetched.push(u + ' ' + (o && o.method)); return { then: (ok, bad) => { pending.push({ u, ok, bad }); } }; } };
+        if (opt.weak) win.BSDevice = { weak: () => true };
+        if (opt.noFetch) delete win.fetch;
+        const ctx = { window: win, Lampa, $: { trim: x => String(x).trim() }, console: { log() {} },
+            setTimeout: (f, ms) => { const id = ++tid; timers.push({ id, f, ms }); return id; },
+            clearTimeout: id => { const i = timers.findIndex(x => x.id === id); if (i >= 0) timers.splice(i, 1); },
+            setInterval() { return 0; }, clearInterval() {}, JSON, String, Object, Array, Date, Math, encodeURIComponent };
+        win.window = win; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        return { M: ctx.M, store, timers, fetched, pending, follows, setAct: a => { act = a; }, setOpened: v => { opened = v; },
+            tick: () => { const x = timers.shift(); if (x) x.f(); return !!x; },
+            // проверка: все ответы хостов, по одному, с паузами; answer(url) → true (ответил) / false (нет)
+            runAll(answer) { for (let n = 0; n < 100; n++) { if (pending.length) { const p = pending.shift(); if (answer(p.u)) p.ok(); else p.bad(); continue; } if (!this.tick()) break; } } };
+    }
+    const card = { id: 550, title: 'Бойцовский клуб' };
+    const b = (cls, subtitle, text) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => text || '' });
+    const btns = [b('view--online lampac--button', 'Z01 2.1', 'Онлайн'), b('view--online view--online_mod', 'Online Mod', 'Онлайн'),
+        b('view--online smotret24--button', 'Showy', 'Онлайн'), b('view--online view--lordfilm', 'Lordfilm', 'Онлайн'), b('view--torrent', '', 'Торренты'),
+        b('view--online', 'Свой источник', 'Онлайн')];
+
+    // выключатель, слабый ТВ, нет fetch — ничего не запускаем и не спрашиваем
+    let E = pfEnv({ store: { bs_src_prefetch: 'false' } });
+    t('заранее: bs_src_prefetch=false — не проверяем', E.M._pfStart(card) === false && E.timers.length === 0 && E.fetched.length === 0);
+    E = pfEnv({ weak: true });
+    t('заранее: слабый ТВ (lite) — не проверяем', E.M._pfStart(card) === false && E.timers.length === 0);
+    E = pfEnv({ store: { bs_smooth: 'true' } });
+    t('заранее: «Плавный режим» — не проверяем', E.M._pfStart(card) === false && E.timers.length === 0);
+    E = pfEnv({ noFetch: true });
+    t('заранее: нет fetch (старый Tizen) — не проверяем', E.M._pfStart(card) === false);
+
+    // одна карточка — одна проверка: по одному источнику, с паузой, только включённые онлайн-источники
+    E = pfEnv({ store: { bs_src_showy: 'false' } });
+    t('заранее: открыли карточку — проверка начата', E.M._pfStart(card) === true && E.timers.length === 1 && E.fetched.length === 0);
+    t('заранее: второй вызов на той же карточке — не второй круг', E.M._pfStart(card) === false && E.timers.length === 1);
+    E.tick();
+    t('заранее: один запрос за раз (HEAD, ответ не читаем)', E.fetched.length === 1 && / HEAD$/.test(E.fetched[0]) && E.pending.length === 1);
+    t('заранее: на каждый запрос — свой срок 8 с', E.timers.some(x => x.ms === 8000));
+    E.pending.shift().ok();
+    t('заранее: между источниками пауза 300 мс', E.fetched.length === 1 && E.timers.some(x => x.ms === 300));
+    E.runAll(u => !/akter-black/.test(u));
+    const hosts = E.fetched.map(f => f.replace(/^https?:\/\/([^\/]+).*$/, '$1'));
+    t('заранее: проверены только включённые онлайн-источники (без выключенного Showy, без торрентов, без Skaz и своих плагинов)',
+        hosts.join() === 'z01.online,nb557.github.io,lam.akter-black.com,cdn.jsdelivr.net');
+    t('заранее: в адресах нет названия фильма и номера карточки', E.fetched.every(f => !/550|%D0|Бойц/.test(f)));
+    // слияние 2.4.72: торренты главным (bs_src_main=torrents) — их всё равно не проверяем, проверка идёт по онлайн-источникам
+    {
+        const T = pfEnv({ store: { bs_src_main: 'torrents', bs_src_showy: 'false' } });
+        T.M._pfStart(card); T.runAll(() => true);
+        const rT = T.M._pfRec(card);
+        t('заранее + торренты: торренты главным — в проверке их нет, онлайн-источники проверены',
+            T.fetched.length === 4 && !!rT && rT.ok.concat(rT.dead).indexOf('torrents') < 0 && rT.ok.indexOf('z01') >= 0);
+    }
+    const rec = E.M._pfRec(card);
+    t('заранее: итог записан — ok и dead, время', !!rec && rec.ok.join() === 'z01,online_mod,lordfilm' && rec.dead.join() === 'lampac_akter' && rec.t > 0);
+    t('заранее: запись маленькая — без адресов и названий', !/http|Бойц/.test(E.store.bs_src_pf) && E.store.bs_src_pf.length < 120);
+    t('заранее: после конца проверки таймеров нет', E.timers.length === 0);
+    t('заранее: свежая запись есть — снова не проверяем', E.M._pfStart(card) === false && E.timers.length === 0);
+    t('заранее: ключ как у поиска, с видом (фильм / сериал — у TMDB номера пересекаются)', 'm550' in JSON.parse(E.store.bs_src_pf));
+
+    // ушли с карточки — проверка останавливается, запросов больше нет
+    E = pfEnv();
+    E.M._pfStart(card); E.tick(); E.pending.shift().ok();
+    E.setAct({ component: 'category', card: null });
+    E.M._onActivity({ type: 'start', component: 'category' });
+    t('заранее: ушли с карточки — таймеры сняты', E.timers.length === 0);
+    E.runAll(() => true);
+    t('заранее: ушли с карточки — больше ни одного запроса и записи нет', E.fetched.length === 1 && !E.M._pfRec(card));
+    // ответ хоста пришёл уже после ухода — ничего не начинает
+    E = pfEnv();
+    E.M._pfStart(card); E.tick();
+    E.setAct({ component: 'main' });
+    const late = E.pending.shift(); late.ok();
+    t('заранее: поздний ответ после ухода — следующего запроса нет', E.fetched.length === 1 && E.timers.length === 0);
+    // включили видео — стоп
+    E = pfEnv();
+    E.M._pfStart(card); E.tick(); E.setOpened(true); E.pending.shift().ok(); E.runAll(() => true);
+    t('заранее: включили видео — проверка остановлена', E.fetched.length === 1 && !E.M._pfRec(card));
+    // нажали «Смотреть» (поиск этого фильма) — стоп
+    E = pfEnv();
+    E.M._pfStart(card); E.tick(); E.M.startSearch(550, 'z01'); E.pending.shift().ok(); E.runAll(() => true);
+    t('заранее: начали поиск «Смотреть» — проверка остановлена', E.fetched.length === 1 && E.timers.length === 0);
+    // поиск уже идёт — не начинаем
+    E = pfEnv(); E.M.startSearch(550, 'z01');
+    t('заранее: человек уже ищет этот фильм — не начинаем', E.M._pfStart(card) === false);
+    // хост молчит 8 с — мёртв, идём дальше
+    E = pfEnv();
+    E.M._pfStart(card); E.tick();
+    const dog = E.timers.find(x => x.ms === 8000); E.timers.splice(E.timers.indexOf(dog), 1); dog.f();
+    t('заранее: хост молчит 8 с — помечен и следующий через паузу', E.timers.some(x => x.ms === 300));
+    E.pending.length = 0; E.runAll(() => true);
+    t('заранее: молчавший — в dead', E.M._pfRec(card).dead.join() === 'z01');
+
+    // запись устаревает за сутки; хранится не больше ~200
+    E = pfEnv({ store: { bs_src_pf: JSON.stringify({ m550: { t: Date.now() - 25 * 3600000, ok: ['online_mod'], dead: ['z01'] } }) } });
+    t('заранее: запись старше суток — не берём', E.M._pfRec(card) === null && E.M._candidates(btns).map(c => c.key).join() === 'z01,online_mod,showy,lordfilm,x:Свой источник');
+    t('заранее: устаревшая запись — проверяем снова', E.M._pfStart(card) === true);
+    const many = {}; for (let i = 1; i <= 230; i++) many['m' + i] = { t: Date.now() - (300 - i) * 1000, ok: ['z01'], dead: [] };
+    E = pfEnv({ store: { bs_src_pf: JSON.stringify(many) } });
+    E.setAct({ component: 'full', card: { id: 9999, title: 'X' } }); E.M._pfStart({ id: 9999, title: 'X' }); E.runAll(() => true);
+    const kept = JSON.parse(E.store.bs_src_pf);
+    t('заранее: записей не больше 200, вытесняются старые', Object.keys(kept).length === 200 && 'm9999' in kept && !('m1' in kept) && 'm230' in kept);
+
+    // «Смотреть» со свежей записью: ответившие — первыми, молчавший — последним (но не убран); главный не меняется
+    const fresh = JSON.stringify({ m550: { t: Date.now(), ok: ['online_mod', 'showy', 'lordfilm'], dead: ['z01'] } });
+    E = pfEnv({ store: { bs_src_pf: fresh, bs_src_main: 'z01', bs_src_main_by: 'user' } });
+    t('заранее: «Смотреть» — сначала ответившие, молчавший главный — последним, свой плагин перед ним',
+        E.M._candidates(btns, card).map(c => c.key).join() === 'online_mod,showy,lordfilm,x:Свой источник,z01');
+    t('заранее: без карточки берём открытую (поиск giveUp)', E.M._candidates(btns).map(c => c.key)[0] === 'online_mod');
+    t('заранее: главный источник и порядок в настройках не тронуты', E.store.bs_src_main === 'z01' && E.store.bs_src_main_by === 'user' && E.M.order()[0] === 'z01');
+    // запись есть — при выборе порядка ничего не пишется (ни главный, ни отметки)
+    const before = JSON.stringify(E.store);
+    E.M._candidates(btns, card);
+    t('заранее: чтение записи ничего не пишет', JSON.stringify(E.store) === before);
+    // записи нет — порядок прежний (как до этой версии)
+    E = pfEnv();
+    t('заранее: записи нет — порядок источников прежний', E.M._candidates(btns, card).map(c => c.key).join() === 'z01,online_mod,showy,lordfilm,x:Свой источник');
+    // карточка открылась (событие full) — проверка начинается сама
+    E = pfEnv();
+    E.M.start();
+    E.follows.full.forEach(f => f({ type: 'complite', data: { movie: card } }));
+    t('заранее: событие карточки full — проверка запланирована (не сразу: карточка рисуется)', E.timers.some(x => x.ms === 1500));
+}
 serviceTests().catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

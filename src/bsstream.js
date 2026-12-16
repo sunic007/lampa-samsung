@@ -317,7 +317,7 @@ var BSStream = (function () {
                 Lampa.Settings.listener.follow('open', S.setFollow);
             }
             // значок поиска в шапке Lampa (на экранах, где шапка есть) — тоже свой экран
-            S.headFollow = function (e) { try { if (okGuard(e)) return; onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
+            S.headFollow = function (e) { try { secWantDrop(); if (okGuard(e)) return; onEnter(e); onHeadSearch(e); } catch (x) { log('поиск:', x && x.message); } };
             if (fn(document, 'addEventListener')) document.addEventListener('hover:enter', S.headFollow, true);
             if (fn(document, 'addEventListener')) { document.addEventListener('error', S.imgFollow, true); document.addEventListener('load', S.imgFollow, true); }
             S.keyDown = function (e) {
@@ -748,6 +748,7 @@ var BSStream = (function () {
         if (c === 'full' && e.type === 'init') { S.fullAt = Date.now(); S.okReal = false; }   // двойной ОК: okGuard (00-core.js); окно — от создания карточки; ОК, открывший её, уже сработал
         if (e.type === 'init') {
             S.live = '';                                           // новый экран: его контроллер ещё не включался
+            step('вкладки раздела', function () { secMark(o); });   // экран открыт с вкладки раздела — пометить (20-data-services.js)
             step('серия', function () { episodeSeed(o); });
             if (c === 'main') {
                 var comp = o.activity && o.activity.component;
@@ -767,6 +768,7 @@ var BSStream = (function () {
             if (c === 'main' && o.source === MINE) step('моё', function () { mineEmptyUse(o.activity && o.activity.component); });
         }
         if (e.type === 'archive') step('полоса', function () { railReturn(o); });
+        if (e.type === 'destroy' && SB.act === o) step('вкладки раздела', secBarOff);
         if (e.type === 'start') {
             step('ряд: ещё', function () { pillStart(o); });
             step('серия', function () { episodeLeft(o); });
@@ -788,6 +790,7 @@ var BSStream = (function () {
             step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
             step('полоса', function () { railItems(); railMark(o); });
             step('меню сверху', function () { topScreen(o); });
+            step('вкладки раздела', function () { secBarSync(o); });
         }
     }
 
@@ -915,7 +918,7 @@ var BSStream = (function () {
     // экраны с меню сверху (те, где была полоса и которые открываются из меню)
     var TOP_SCREENS = { main: 1, category: 1, category_full: 1, bs_turk: 1, bs_turk_grid: 1, favorite: 1, bs_continue: 1 };
     // пульт у экрана (не у окна поверх него): отсюда вверх / «Назад» ведут в меню
-    var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1 };
+    var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1, bs_stream_sectabs: 1 };
     var BACK_KEYS = [8, 27, 461, 10009, 88];
     var TN = { on: false, el: null, items: {}, shown: false, cur: '', want: '', prev: '', going: false, fromMenu: false, set: null, foc: null,
         hidden: false, clockT: 0, focF: null, back: null };
@@ -936,6 +939,7 @@ var BSStream = (function () {
             TN.on = true;
             topBuild();
             try { topScreen(Lampa.Activity.active()); } catch (e) {}
+            try { secBarSync(Lampa.Activity.active()); } catch (e) {}   // «Стрим» включили снова на экране раздела — строка тоже
             layer();
         }
         return true;
@@ -945,6 +949,8 @@ var BSStream = (function () {
         TN.on = false;
         TN.shown = false;
         clearTimeout(TN.clockT);
+        secWant('', null);
+        secBarOff();                                               // строка вкладок экрана раздела — только с меню сверху
         bodyClass('bs-stream-top', false);
         bodyClass('bs-tn-on', false);
         bodyClass('bs-tn-sec', false);
@@ -1008,11 +1014,12 @@ var BSStream = (function () {
     /** Экран начался ('activity' start): есть ли на нём меню и какой раздел выбран. */
     function topScreen(o) {
         if (!TN.on) return;
-        var c = o && o.component;
-        TN.shown = !!c && TOP_SCREENS.hasOwnProperty(c);
-        TN.cur = TN.shown ? topSection(o) : '';
+        var c = o && o.component, sec = secAt(o);
+        // экран раздела Lampa, открытый с вкладки главной (secBarSync): меню и на нём, выбрано «Для вас» — он часть главной
+        TN.shown = !!c && (TOP_SCREENS.hasOwnProperty(c) || !!sec);
+        TN.cur = sec ? 'home' : TN.shown ? topSection(o) : '';
         bodyClass('bs-tn-on', TN.shown);
-        bodyClass('bs-tn-sec', TN.shown && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
+        bodyClass('bs-tn-sec', TN.shown && !sec && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
         topMark();
         topLook();
     }
@@ -1030,7 +1037,7 @@ var BSStream = (function () {
             toggle: function () {
                 if (!TN.el) return C.toggle('content');
                 // на экране фокус не виден, пока пульт в меню (иначе две «таблетки»: «Смотреть» и пункт меню)
-                try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
+                try { $('.activity--active .selector.focus,#' + SB_ID + ' .selector.focus').removeClass('focus'); } catch (e) {}
                 C.collectionSet(TN.el);
                 var target = TN.items[TN.want] || TN.items.home;
                 // У собственной строки все пункты видимы вместе. Не читаем offsetParent
@@ -1069,6 +1076,7 @@ var BSStream = (function () {
             try { a = Lampa.Activity.active(); } catch (e) {}
             var c = a && a.activity && a.activity.component;
             if (c && fn(c, 'bsTabs') && c.bsTabs()) return;
+            if (SB.el && SB.act === a && secBarFocus('')) return;   // экран раздела: вкладки тоже сразу под меню
             Lampa.Controller.toggle(S.live && TOP_LIVE[S.live] ? S.live : 'content');
         } finally { TN.going = false; }
     }
@@ -1131,6 +1139,14 @@ var BSStream = (function () {
             try { Lampa.Noty.show('Раздел «Турецкие сериалы» недоступен'); } catch (e) {}
             return;
         }
+        secWant('', null);                                 // пункт меню — экран раздела больше не ждём
+        if (secAt(a)) {                                    // экран раздела (часть главной, выбрано «Для вас»)
+            S.tabsFocus = '';                              // вернёмся на главную не с вкладки раздела
+            if (key === 'home') return A.backward();       // «Для вас» — назад на главную, фокус в меню
+            var so = topObj(key);
+            if (so) A.replace(so, true);                   // другой пункт — вместо экрана раздела: «Назад» с него — на главную
+            return;
+        }
         if (topSection(a) === key) {
             if (key === 'home' && a.source === SVC_SRC) return svcGo('all', '', '');   // «Для вас» с вкладки сервиса — «Всё»
             return topDown();                              // уже здесь — на экран
@@ -1149,6 +1165,7 @@ var BSStream = (function () {
         var prev = TN.prev;
         TN.prev = name;
         if (!TN.on) return false;
+        secBarPrev(name);                                     // пульт экрана раздела (бывает не 'content') — туда вернёт строка
         if (name === TOP) { bodyClass('bs-tn-focus', true); topLook(); return false; }
         if (name === 'menu') {
             if ($('body').hasClass('bs-stream-all')) { topLook(); return false; }
@@ -1162,6 +1179,8 @@ var BSStream = (function () {
             var key = '';
             if (TN.set && TN.set.armed) key = 'set';
             else if (prev === 'menu' && TN.fromMenu) key = 'apps';
+            // экран раздела: вверх с его верхнего ряда (любой пульт экрана, и плагина) — на строку вкладок под меню
+            else if (SB.el && prev && prev !== CT_STABS && !GUARD_PASS.test(prev)) { later(function () { secBarFocus(prev); }); return true; }
             else if (prev && TOP_LIVE[prev]) key = TN.cur || 'home';       // вверх с верхнего ряда экрана (ядро уходит в шапку)
             if (!key) return false;
             TN.set = null;
@@ -1204,7 +1223,7 @@ var BSStream = (function () {
         else if (en !== TOP && TOP_LIVE[en]) hide = topDeep();
         if (hide !== TN.hidden) { TN.hidden = hide; bodyClass('bs-tn-hide', hide); }
         // вкладка сервиса, сетка «Турецких»: свои строки сразу под меню — тень меню только за его строкой (иначе гасит их)
-        var short = TN.shown && topShort();
+        var short = TN.shown && (!!SB.el || topShort());
         if (short !== !!TN.short) { TN.short = short; bodyClass('bs-tn-short', short); }
     }
     /* topLook — на каждой стрелке. Поиск по экрану класса, которого на нём нет (.bs-sh--empty, .bs-tk--grid), проходит все
@@ -1292,6 +1311,9 @@ var BSStream = (function () {
         var en = Lampa.Controller.enabled() || {}, name = en.name || '';
         if (code === 38) {
             if (!TOP_LIVE[name] || S.keyRep) { later(topLook); return; }   // зажатое «вверх» в меню не выезжает
+            // экран раздела (чужой экран): «фокус не сдвинулся» — не повод уходить наверх (плагин двигает фокус сам, позже
+            // или без hover:focus). Наверх — только когда экран сам уходит в шапку (topTake 'head' → строка вкладок)
+            if (SB.el && name !== CT_STABS) { later(topLook); return; }
             var was = TN.foc, ctrl = en.controller;
             later(function () {
                 var now = Lampa.Controller.enabled() || {};
@@ -1424,6 +1446,17 @@ var BSStream = (function () {
             // владелец 2026-12-10: «вкладки склеились» с меню — зазор 4 → ~11 px при 1280 (было top:4.9em)
             B + ' .bs-sh--svc .bs-tabs,' + B + ' .bs-sh--home .bs-tabs{top:5.4em}',
             B + '.bs-tn-short .bs-tn{height:4.9em}',
+            // экран раздела Lampa с вкладки главной (secBarSync): строка вкладок — там же, где на главной (под меню, тот же
+            // отступ слева), поверх экрана; экран — ниже неё: место сверху и списки ядра (высота окна по JS) короче на него.
+            // Меню уехало (всё меню Lampa открыто) — уезжает и строка (только opacity / transform)
+            '#' + SB_ID + '{display:none}',
+            B + '.bs-tn-on.bs-sec-on #' + SB_ID + '{display:block;position:fixed;z-index:16;left:0;top:0;right:0;height:0;' + tr('transform', 'translateZ(0)') +
+                ';-webkit-transition:-webkit-transform .2s ' + EASE + ',opacity .2s ' + EASE + ';transition:transform .2s ' + EASE + ',opacity .2s ' + EASE + '}',
+            B + '.bs-tn-on.bs-sec-on.bs-tn-hide #' + SB_ID + '{opacity:0;' + tr('transform', 'translate3d(0,-9em,0)') + '}',
+            'body.bs-stream-lite #' + SB_ID + ',body.no--animation #' + SB_ID + '{-webkit-transition:none!important;transition:none!important}',
+            '#' + SB_ID + ' .bs-tabs{top:5.4em;left:' + SB_LEFT + 'em}',
+            'html ' + B + '.bs-tn-on.bs-sec-on .activity--active .activity__body:before{content:""!important;display:block!important;padding:0!important;font-size:1em!important;height:' + SB_H + 'em!important}',
+            'html ' + B + '.bs-tn-on.bs-sec-on .activity--active .layer--wheight{max-height:calc(100vh - ' + SB_H + 'em)}',
             // сетка «Турецких» (restyle-tk): заголовок — под меню; строка «Турецкие сериалы» не нужна — раздел выбран в меню
             // воздух под меню ~0.8em (тестер 2.4.23 I: «2026» было в 4–7 px от меню)
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:5.5em}',
@@ -2114,6 +2147,155 @@ var BSStream = (function () {
         };
     }
 
+    /* ---------- строка вкладок на экране раздела (владелец 2026-12-16: «захожу в раздел "В качестве" — потом пропадают
+     *  вкладки все, и не только тут») ----------
+     *  Раздел Lampa (пункт меню плагина, «Релизы», «Спорт»…) открывает свой экран поверх главной. На нём — то же меню сверху
+     *  с выбранным «Для вас» и под ним строка вкладок главной с выбранной вкладкой этого раздела: вверх с экрана — на строку,
+     *  влево / вправо — по вкладкам, ОК — как на главной: сервис или «Всё» — назад на главную, на эту вкладку; другой раздел —
+     *  вместо этого экрана (назад на главную и сразу его экран: история не копится); «Назад» — на главную, на вкладку раздела.
+     *  Строка — одна на весь «Стрим» (#bs-sec-tabs у body, как меню сверху), только пока этот экран в работе: открыли поверх
+     *  карточку, поиск, другой экран — строку убираем (вернулись — ставим снова), экран закрыт — убираем; слушатели — у её
+     *  вкладок (уходят с ней), таймеров нет. Экран раздела помечаем при его создании (bs_sec, 'init'): ОК на вкладке
+     *  раздела — следующий экран поверх этой главной за SB_WAIT мс (пункт плагина может открыть экран не сразу). Свои экраны
+     *  во весь экран («Караоке», «YouTube») и окна поверх главной («Телеканалы», «Музыка») — без строки, как раньше.
+     *  Пометка сохраняется с экраном (Lampa: «последний экран» при запуске) — поэтому строка только если прямо под экраном —
+     *  главная со вкладками (после перезапуска её нет — строки нет). */
+    // SB_LEFT — отступ строки слева, как у строки главной (поле меню Lampa 1.8em + отступ строки 2.4em); SB_H — место под меню
+    // и строкой (строка кончается на ~8.4em) с зазором — экран раздела начинается ниже
+    var CT_STABS = 'bs_stream_sectabs', SB_ID = 'bs-sec-tabs', SB_WAIT = 2000, SB_LEFT = 4.2, SB_H = 9.2;
+    var SB = { el: null, tabs: null, act: null, id: '', last: null, prev: '', want: null, fit: [] };
+    /** ОК на вкладке раздела id (с главной home): следующий экран поверх неё — экран раздела. '' — не ждём. */
+    function secWant(id, home) { SB.want = id && home ? { id: id, home: home, at: Date.now(), armed: false } : null; }
+    /** Человек нажал ОК на чём-то ещё (карточка, пункт меню) после ОК на вкладке раздела: экран раздела больше не ждём
+     *  (иначе за SB_WAIT мс пометили бы чужой экран). Нажатие самого пункта раздела (secOpen) — до armed, его не считаем. */
+    function secWantDrop() { if (SB.want && SB.want.armed) SB.want = null; }
+    /** Экран создаётся ('init', до 'start'; ядро ещё не положило его в список): открыт с вкладки раздела — пометить. */
+    function secMark(o) {
+        var w = SB.want, a = null;
+        if (!w || !o || typeof o !== 'object') return;
+        SB.want = null;                                             // ждём только первый экран после ОК
+        // карточка фильма и наши экраны — не экран раздела (пункт плагина ничего не открыл, а человек за эти 2 с ушёл дальше)
+        if (Date.now() - w.at > SB_WAIT || o === w.home || o.component === 'full' || /^bs_/.test(String(o.component || ''))) return;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        if (a !== w.home) return;                                   // поверх той самой главной (не замена её и не глубже)
+        o.bs_sec = w.id;
+        S.tabsFocus = 'tab:' + w.id;                                // экран открылся и позже ОК (пункт плагина) — «Назад» тоже на вкладку
+        secGuard(o);
+    }
+    /** Вкладка раздела для экрана o ('' — строки нет): помечен, сейчас верхний, под ним — главная со вкладками. */
+    function secAt(o) {
+        if (!o || typeof o !== 'object' || !o.bs_sec || !S.on || !TN.on) return '';
+        var all = [], b, c;
+        try { all = Lampa.Activity.all() || []; } catch (e) {}
+        b = all.length > 1 && all[all.length - 1] === o ? all[all.length - 2] : null;
+        if (!b || b.component !== 'main' || b.source === NP || b.source === MINE) return '';
+        c = secById(o.bs_sec);
+        return c && !c.own && !c.go ? o.bs_sec : '';
+    }
+    /** Экран начался / закрыт: строка — у экрана раздела, у остальных её нет. */
+    function secBarSync(o) {
+        var id = secAt(o);
+        if (!id) return secBarOff();
+        if (SB.el && SB.act === o && SB.id === id) return;
+        secBarOff();
+        var C = Lampa.Controller, wrap = div('bs-stabs'), on = null, bar;
+        wrap.id = SB_ID;
+        bar = tabsBar(id, null, '', function (box, key, text, sel, cls) {
+            var t = div('bs-tab selector' + (sel ? ' bs-tab--on' : '') + (cls ? ' ' + cls : ''), box, text);
+            t.setAttribute('data-tab', key);
+            if (sel) on = t;
+            $(t).on('hover:focus', function () { SB.last = t; tabsScroll(SB.tabs, t); })
+                .on('hover:enter', function () { step('вкладки раздела', function () { secBarGo(key); }); });
+            return t;
+        });
+        wrap.appendChild(bar);
+        SB.el = wrap; SB.tabs = bar; SB.act = o; SB.id = id; SB.last = on;
+        (document.body || document.documentElement).appendChild(wrap);
+        bodyClass('bs-sec-on', true);
+        C.add(CT_STABS, {
+            toggle: function () {
+                if (!SB.tabs) return C.toggle(SB.prev || 'content');
+                // фокус экрана под строкой не виден, пока пульт на ней (иначе две «таблетки»)
+                try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
+                C.collectionSet(SB.tabs);
+                C.collectionFocus(SB.last || false, SB.tabs);
+            },
+            left: function () { secBarStep(-1); },
+            right: function () { secBarStep(1); },
+            up: function () { topFocus(''); },
+            down: function () { C.toggle(SB.prev || 'content'); },
+            back: function () { secBarBack(); }
+        });
+        if (on) tabsScroll(bar, on);                                // много вкладок — выбранная видна
+        frame(function () { if (SB.act === o) secBarFit(); });
+        try { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); } catch (e) {}
+        topLook();
+    }
+    /** Списки экрана раздела (.layer--wheight: высоту им ставит ядро — окно минус шапка, а шапки нет) — не ниже экрана: от
+     *  своего верха до низа окна. У экрана плагина над списком бывает своя шапка — общей поправки CSS (9.2em) мало, низ
+     *  списка уходил за экран. Меряем один раз на кадре (не в нажатии) и при каждом входе на строку; снимаем в secBarOff. */
+    function secBarFit() {
+        var o = SB.act, root = null, els, i, top, h = window.innerHeight || 0;
+        try { root = o && o.activity && fn(o.activity, 'render') ? o.activity.render(true) : null; } catch (e) { root = null; }
+        if (!root || !root.querySelectorAll || !h) return;
+        if (root.jquery) root = root[0];
+        if (!root || !root.querySelectorAll) return;
+        els = root.querySelectorAll('.layer--wheight');
+        for (i = 0; i < els.length; i++) {
+            top = els[i].getBoundingClientRect ? els[i].getBoundingClientRect().top : 0;
+            if (!(top > 0) || top >= h) continue;
+            els[i].style.maxHeight = Math.max(80, Math.round(h - top)) + 'px';
+            if (SB.fit.indexOf(els[i]) < 0) SB.fit.push(els[i]);
+        }
+    }
+    function secBarOff() {
+        for (var i = 0; i < SB.fit.length; i++) SB.fit[i].style.maxHeight = '';
+        SB.fit = [];
+        if (!SB.el) return;
+        try { $(SB.el).remove(); } catch (e) { if (SB.el.parentNode) SB.el.parentNode.removeChild(SB.el); }
+        SB.el = SB.tabs = SB.act = SB.last = null;
+        SB.id = SB.prev = '';
+        bodyClass('bs-sec-on', false);
+        topLook();
+    }
+    /** Пульт экрана раздела (у плагина бывает свой, не 'content'): со строки «вниз» — к нему. Зовёт и topTake на каждое
+     *  переключение, пока строка стоит: окна (select, modal…), меню, шапка и сама строка — не пульт экрана. */
+    function secBarPrev(name) { if (SB.el && name && name !== CT_STABS && name !== TOP && !GUARD_PASS.test(name)) SB.prev = name; }
+    /** Пульт — на строку (вверх с экрана, вниз из меню сверху). prev — откуда пришли (туда вернёт «вниз»). */
+    function secBarFocus(prev) {
+        if (!SB.el || !SB.tabs) return false;
+        secBarPrev(prev);
+        secBarFit();
+        Lampa.Controller.toggle(CT_STABS);
+        return true;
+    }
+    function secBarStep(d) {
+        var f = SB.last, line = f && f.parentNode, sib = line && line.querySelectorAll ? line.querySelectorAll('.bs-tab') : [], i;
+        for (i = 0; i < sib.length; i++) if (sib[i] === f) break;
+        var n = sib[i + d];
+        if (!n || i >= sib.length) return;
+        SB.last = n;
+        Lampa.Controller.collectionFocus(n, SB.tabs);
+    }
+    /** «Назад» со строки — как с экрана раздела: на главную, фокус на вкладку раздела. */
+    function secBarBack() {
+        S.tabsFocus = 'tab:' + SB.id;
+        Lampa.Activity.backward();
+    }
+    /** ОК на вкладке строки: назад на главную (фокус — на эту вкладку) и там — как ОК на ней. */
+    function secBarGo(key) {
+        var id = key.indexOf('tab:') === 0 ? key.slice(4) : '', A = Lampa.Activity, all = [], home, a = null;
+        if (!id || !SB.act || id === SB.id) return;                // своя вкладка — ничего (как выбранная на главной)
+        try { all = A.all() || []; } catch (e) {}
+        home = all[all.length - 2];
+        S.tabsFocus = key;
+        A.backward();
+        try { a = A.active(); } catch (e) {}
+        if (!home || a !== home) return;                            // назад не вышло — дальше не идём
+        if (id === 'mine') return svcPick();
+        svcGo(id, '', key);                                          // «Всё», сервис — вкладка главной; раздел — его экран
+    }
+
     /** Фон плашки сервиса в афише: цвет плитки сервиса; светлая плитка (белый текст хуже 4.5 : 1 по WCAG) — темнее
      *  шагами по 12%, пока текст не читается. Считается один раз на сервис. */
     function svcPill(s) {
@@ -2557,10 +2739,11 @@ var BSStream = (function () {
             var s = svcById(id);
             if (!s) return;
             put('tab:' + id, s.tab || s.name, curTab === id);
-            if (id === NY.id && kar) put('tab:sec_karaoke', 'Караоке', false, 'bs-tab--sec');   // «Караоке» — сразу за «Новым годом»
+            if (id === NY.id && kar) put('tab:sec_karaoke', 'Караоке', curTab === 'sec_karaoke', 'bs-tab--sec');   // «Караоке» — сразу за «Новым годом»
         });
-        // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет
-        mine.forEach(function (id) { var c = secById(id); if (c && !(kar && id === 'sec_karaoke') && secAvail(c)) put('tab:' + id, c.name, false, 'bs-tab--sec'); });
+        // разделы Lampa — после сервисов; ОК открывает раздел (svcGo → secOpen); раздела нет на этом ТВ — вкладки нет;
+        // выбранной вкладка раздела бывает только в строке на его экране (secBarSync)
+        mine.forEach(function (id) { var c = secById(id); if (c && !(kar && id === 'sec_karaoke') && secAvail(c)) put('tab:' + id, c.name, curTab === id, 'bs-tab--sec'); });
         put('tab:mine', '＋ Мои сервисы', false, 'bs-tab--add');
         if (svc && svcKinds(svc).length > 1) {
             bar.className += ' bs-tabs--sub';                       // есть вторая строка (CSS, проверки)
@@ -2655,13 +2838,16 @@ var BSStream = (function () {
             // «Назад» из раздела — фокус снова на эту вкладку (onController), но только если раздел открыл свой экран:
             // у окна поверх главной («Телеканалы», «Музыка») и у «раздела нет» возврата экрана не будет, и запись
             // сработала бы позже — «Назад» с карточки увёл бы на вкладку раздела (ревью 2.4.25)
-            var was = null, now = null;
+            var was = null, now = null, sc = secById(tab);
             try { was = Lampa.Activity.active(); } catch (e) {}
+            secWant(sc && !sc.own && !sc.go ? tab : '', was);       // экран, который раздел откроет, — со строкой вкладок (secMark)
             secOpen(tab);
             try { now = Lampa.Activity.active(); } catch (e) {}
             if (now && now !== was) { S.tabsFocus = focusKey || ''; secGuard(now); }
+            if (SB.want) SB.want.armed = true;                      // пункт нажат; следующее ОК человека — уже не он (secWantDrop)
             return;
         }
+        secWant('', null);                                          // вкладка сервиса — экран раздела больше не ждём
         var a = null;
         try { a = Lampa.Activity.active(); } catch (e) {}
         if (!a || a.component !== 'main' || a.source === NP) return;
@@ -5789,6 +5975,14 @@ var BSStream = (function () {
                 refresh();
                 return;
             }
+            // торренты (bssources.js: строка, когда они включены в Lampa) — список раздач ядра, озвучек тут нет
+            if (r.key === 'torrents') {
+                voiceHead.textContent = r.name;
+                if (hint) hint.textContent = 'ОК — открыть торренты · Назад — обратно';
+                div('bs-se__empty bs-sx__note', voiceBox, 'Откроется список раздач этого ' + (tv ? 'сериала' : 'фильма') + ' — раздачу выберете сами');
+                refresh();
+                return;
+            }
             voiceHead.textContent = 'Озвучка в ' + r.name;
             if (r.here && p.voice) {
                 var v = div('bs-se__season bs-sx__voice bs-sx__src--cur selector', voiceBox);
@@ -8511,8 +8705,11 @@ var BSStream = (function () {
     }
     /* ---------- «YouTube» с переводом ----------
      * Владелец 2026-12-16: раздел «YouTube» в «Стриме» — искать и смотреть ролики и эфиры с переводом голосом без TizenBrew и
-     * режима разработчика. Раздел есть только на ТВ Samsung (ytAvail); где его нет или стоит bs_yt = 'false' — нет ни
-     * вкладки, ни запросов, ни элементов, ни слушателей.
+     * режима разработчика. Раздел есть на ТВ Samsung и в Lampa на Android (ytAvail); где его нет или стоит bs_yt = 'false' —
+     * нет ни вкладки, ни запросов, ни элементов, ни слушателей.
+     * Два способа перевода (ytMode): 'live' — на ТВ Samsung, как описано ниже; 'link' — в Lampa на Android (звук ролика там
+     * не прочитать: CORS), видео играет мост YouTube ядра, Gemini смотрит ролик по ссылке — 77-youtube-link.js.
+     * bs_yt_mode = 'link' включает его и на ТВ Samsung (для пробы). На Android запросы каталога идут через native ядра.
      * Каталог: гостевой поиск YouTube (страница youtube.com/tv даёт контекст, youtubei/v1/search — карточки lockupViewModel).
      * Видео: youtubei/v1/player (клиент IOS_PRODUCER) → HLS в плеер Lampa. Перевод: отдельная звуковая дорожка HLS →
      * decodeAudioData → PCM 16 кГц кусками по 0,1 с → Gemini Live Translate (WebSocket) → PCM 24 кГц → WebAudio поверх видео,
@@ -8521,6 +8718,9 @@ var BSStream = (function () {
      * в журнал ключ не пишется никогда. Всё, что пришло от YouTube, — недоверенное: только textContent, id — YT_ID,
      * картинки — только https с i.ytimg.com / yt3.ggpht.com. */
     var C_YT = 'bs_youtube', YT_FLAG = 'bs_yt', YT_KEY = 'bs_yt_key', YT_LANG = 'bs_yt_lang', YT_HIST = 'bs_yt_hist', YT_CTX = 'bs_yt_ctx', YT_QS = 'bs_yt_qs', YT_Q = 'bs_yt_q', YT_RETRY = [0, 1000, 2000, 4000, 8000, 15000];   // bs_yt_q = 'auto' — все качества; иначе только HD (720p и выше)
+    var YT_MODE = 'bs_yt_mode', YT_DEVKEY = 'bs_yt_devkey', YT_NET_SAID = 30000;
+    // страница youtube.com/tv отдаёт контекст ТВ-клиента; на Android запрос идёт не из браузера ТВ — представляемся ТВ Samsung
+    var YT_TV_UA = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36';
     var YT_DUCK = 'bs_yt_duck', YT_GAIN = 'bs_yt_gain', YT_VOICE = 'bs_yt_voice', YT_USE = 'bs_yt_use', YT_AUTO = 'bs_yt_auto', YT_SKIP = 'bs_yt_nokey', YT_ADDED = 'bs_yt_added';
     var YT_ID = /^[\w-]{11}$/, YT_CTX_TTL = 6 * 3600000, YT_FIND_TTL = 15 * 60000, YT_NET_MS = 20000, YT_HIST_MAX = 100, YT_ROW_MAX = 30;
     var YT_IOS = 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
@@ -8548,14 +8748,19 @@ var BSStream = (function () {
         { name: 'Спорт в эфире', q: 'sport live' }, { name: 'Эфиры на русском', q: 'прямой эфир' }];
 
     function yt() { return S.yt || (S.yt = { ctx: null, ctxWait: null, ctxH: null, cache: {}, q: [], run: 0, act: [], ses: null, ac: null, bus: null, pair: null, hist: null, opening: null, sayEl: null, sayT: 0, menuT: 0, menu: false, screen: null }); }
-    /** Раздел есть, когда приложение .wgt на ТВ Samsung (не браузер, не MSX, не Android) и есть WebAudio.
-     *  С 2.4.70 включён у всех (владелец 2026-12-16: «Показать „YouTube“ всем»); bs_yt = 'false' — выключатель. */
+    /** Раздел есть, когда приложение .wgt на ТВ Samsung или Lampa на Android (BS_ANDROID ставит lampa-android), и есть
+     *  WebAudio. Браузер и MSX — нет (каталогу нужен запрос мимо CORS). С 2.4.70 включён у всех (владелец 2026-12-16:
+     *  «Показать „YouTube“ всем»); bs_yt = 'false' — выключатель. */
     function ytAvail() {
         var app = false;
         if (lsGet(YT_FLAG) === 'false') return false;
         try { app = window.BSDevice && fn(window.BSDevice, 'samsungApp') ? !!window.BSDevice.samsungApp() : typeof tizen !== 'undefined' && !!tizen.application; } catch (e) { app = false; }
+        if (!app && window.BS_ANDROID) app = true;
         return app && !!(window.AudioContext || window.webkitAudioContext);
     }
+    /** Способ перевода: 'live' — звук ролика в Gemini Live (ТВ Samsung); 'link' — Gemini смотрит ролик по ссылке
+     *  (Android; на ТВ Samsung — bs_yt_mode = 'link', для пробы). */
+    function ytMode() { return lsGet(YT_MODE) === 'link' || window.BS_ANDROID ? 'link' : 'live'; }
     /** Один раз: «YouTube» — в мои сервисы (вкладка главной). Раздела нет (не ТВ Samsung, выключатель) — ничего. */
     function ytMineOnce() {
         if (lsGet(YT_ADDED) || !ytAvail()) return;
@@ -8787,6 +8992,43 @@ var BSStream = (function () {
         } catch (e) { fin('нет связи'); }
         return { stop: function () { fin('отмена'); } };
     }
+    /** Каталог на Android: XMLHttpRequest к youtube.com закрыт CORS — запрос идёт через native ядра (Lampa.Reguest). */
+    function ytNative() { return !!window.BS_ANDROID && ytMode() === 'link' && !!(window.Lampa && typeof Lampa.Reguest === 'function'); }
+    /** Текстовый запрос каталога: на Android — через ytNat, иначе ytXhr. Тот же договор: cb(ошибка, текст, код), { stop }. */
+    function ytNet(method, url, body, ms, cb) { return ytNative() ? ytNat(method, url, body, ms, cb) : ytXhr(method, url, body, '', ms, cb); }
+    /** Запрос через ядро: new Lampa.Reguest().native(url, ок, ошибка, тело, { dataType: 'text', headers, timeout }).
+     *  У ядра метод — по наличию тела (есть тело — POST), отмены нет: «отмена» — clear() и свой флаг; свой сторож времени. */
+    function ytNat(method, url, body, ms, cb) {
+        var done = false, t = 0, net = null, h = { 'User-Agent': YT_TV_UA, 'Accept-Language': 'en-US,en;q=0.8' };
+        function fin(err, res, status) {
+            if (done) return;
+            done = true; clearTimeout(t);
+            if (err) { try { if (net) net.clear(); } catch (e) {} }
+            cb(err, res, status || 0);
+        }
+        ms = ms || YT_NET_MS;
+        t = setTimeout(function () { fin('нет ответа'); }, ms + 2000);
+        if (method === 'POST' && body) h['Content-Type'] = 'application/json';
+        try {
+            net = new Lampa.Reguest();
+            net['native'](url, function (res) {
+                var txt = typeof res === 'string' ? res : res && typeof res === 'object' ? JSON.stringify(res) : '';
+                if (!txt) return fin('YouTube ответил пусто');
+                fin(null, txt, 200);
+            }, function (e) {
+                var st = e && typeof e === 'object' ? +e.status || +e.code || 0 : 0;
+                fin(st ? 'HTTP ' + st : 'нет связи', null, st);
+            }, method === 'POST' && body ? body : undefined, { dataType: 'text', headers: h, timeout: ms });
+        } catch (e) { fin('нет связи'); }
+        return { stop: function () { fin('отмена'); } };
+    }
+    /** Каталог не пришёл на Android — понятная плашка (не чаще раза в 30 с), только пока экран открыт. */
+    function ytNetSay(err) {
+        var Y = yt();
+        if (!ytNative() || !Y.screen || err === 'отмена' || Date.now() - (Y.netSaid || 0) < YT_NET_SAID) return;
+        Y.netSaid = Date.now();
+        ytSay('YouTube не ответил на этом устройстве (' + ytClean(err, 40) + '). ОК на ряду — загрузить снова.');
+    }
     function ytCtxOk(c) { return !!c && typeof c === 'object' && !isArr(c) && !!c.client && typeof c.client === 'object' && typeof c.client.clientName === 'string'; }
     function ytCtxDrop() { yt().ctx = null; try { window.localStorage.removeItem(YT_CTX); } catch (e) {} }
     /** Гостевой контекст YouTube: память и localStorage (6 ч), иначе со страницы youtube.com/tv. cb(ошибка, контекст). */
@@ -8797,7 +9039,7 @@ var BSStream = (function () {
         if (c && ytCtxOk(c.c) && Date.now() - (+c.t || 0) < YT_CTX_TTL && Date.now() >= (+c.t || 0)) { Y.ctx = { t: +c.t, c: c.c }; return cb(null, c.c); }
         if (Y.ctxWait) { Y.ctxWait.push(cb); return; }
         Y.ctxWait = [cb];
-        Y.ctxH = ytXhr('GET', 'https://www.youtube.com/tv', null, '', YT_NET_MS, function (err, html) {
+        Y.ctxH = ytNet('GET', 'https://www.youtube.com/tv', null, YT_NET_MS, function (err, html) {
             var l = Y.ctxWait || [], i, m, ctx = null, s;
             Y.ctxWait = null; Y.ctxH = null;
             if (!err) {
@@ -8809,6 +9051,7 @@ var BSStream = (function () {
                 Y.ctx = { t: Date.now(), c: ctx };
                 try { s = JSON.stringify(Y.ctx); if (s.length < 20000) lsSet(YT_CTX, s); } catch (e) {}
             }
+            if (!ctx) ytNetSay(err || 'нет связи');
             for (i = 0; i < l.length; i++) { try { l[i](ctx ? null : err || 'нет связи', ctx); } catch (e) { log('yt', e && e.message); } }
         });
     }
@@ -8845,7 +9088,7 @@ var BSStream = (function () {
             if (over) return;
             if (j.owner && j.owner.dead) return fin('отмена');
             if (err) return fin(err);
-            rec.h = ytXhr('POST', 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false', JSON.stringify({ context: ctx, query: j.q }), '', YT_NET_MS, function (e2, text, status) {
+            rec.h = ytNet('POST', 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false', JSON.stringify({ context: ctx, query: j.q }), YT_NET_MS, function (e2, text, status) {
                 var d = null, cards, k, n = 0, old = '';
                 rec.h = null;
                 if (over) return;
@@ -8855,7 +9098,7 @@ var BSStream = (function () {
                     if (j.owner && j.owner.dead) { Y.run--; return ytQueue(); }
                     return ytSearchRun(j, true);
                 }
-                if (e2) return fin(e2);
+                if (e2) { ytNetSay(e2); return fin(e2); }
                 try { d = JSON.parse(text); } catch (e) { d = null; }
                 if (!d || typeof d !== 'object') return fin('YouTube ответил непонятно');
                 cards = ytCards(d, 60);
@@ -8902,30 +9145,47 @@ var BSStream = (function () {
         var a = '', b = '';
         try { a = String(window.webapis.productinfo.getDuid() || ''); } catch (e) {}
         try { b = String(window.tizen.systeminfo.getCapability('http://tizen.org/system/tizenid') || ''); } catch (e2) {}
-        return a.length + b.length >= 8 ? a + '|' + b : '';
+        if (a.length + b.length >= 8) return a + '|' + b;
+        return window.BS_ANDROID ? ytInstallId() : '';
     }
+    /** Android: номеров устройства у страницы нет — свой случайный номер установки (bs_yt_devkey, в отчёт не идёт).
+     *  Защита СЛАБЕЕ, чем на ТВ Samsung: номер лежит в том же localStorage, что и запечатанный ключ, — копия всего
+     *  localStorage (резервная копия CUB, если она берёт всё) откроет ключ. От случайного взгляда на bs_yt_key защищает,
+     *  от того, кто скопировал всё хранилище, — нет. Не сохранился — печати нет, ключ лежит как есть (как раньше). */
+    function ytInstallId() {
+        var id = lsGet(YT_DEVKEY) || '', C = window.BSTelegram && window.BSTelegram.crypt, r = null, i, a = 'abcdefghijklmnopqrstuvwxyz0123456789';
+        if (/^[a-z0-9]{24,64}$/.test(id)) return 'android|' + id;
+        try { r = C && fn(C, 'rnd') ? C.rnd(24) : null; } catch (e) { r = null; }
+        id = '';
+        for (i = 0; i < 24; i++) id += a.charAt((r && r.length > i ? r[i] : Math.floor(Math.random() * 256)) % a.length);
+        lsSet(YT_DEVKEY, id);
+        return lsGet(YT_DEVKEY) === id ? 'android|' + id : '';
+    }
+    /* Ключ и его шифр — только здесь, в замыкании: ни в yt() (он виден через BSStream._yt.st()), ни в экспорте —
+     * иначе любой чужой плагин на странице прочитал бы ключ человека. Запросы с ключом делают только 76/77. */
+    var ytKB, ytKR = null, ytKV = '';
     function ytKeyBox() {
-        var Y = yt(), B = window.BSTelegram, c = B && B.crypt, dev;
-        if (Y.keyBox !== undefined) return Y.keyBox;
+        var B = window.BSTelegram, c = B && B.crypt, dev;
+        if (ytKB !== undefined) return ytKB;
         dev = c && fn(c, 'key') && fn(c, 'seal') && fn(c, 'open') ? ytDev() : '';
-        Y.keyBox = dev ? { c: c, k: c.key('bs-yt-key-v1|' + dev) } : null;
-        return Y.keyBox;
+        ytKB = dev ? { c: c, k: c.key('bs-yt-key-v1|' + dev) } : null;
+        return ytKB;
     }
     function ytKeyPut(key) {
-        var Y = yt(), box = ytKeyBox(), raw = key;
+        var box = ytKeyBox(), raw = key;
         try { if (box) raw = JSON.stringify(box.c.seal(box.k, key)); } catch (e) { raw = key; }
         lsSet(YT_KEY, raw);
-        Y.keyRaw = raw; Y.keyVal = key;
+        ytKR = raw; ytKV = key;
     }
     function ytKeyGet() {
-        var Y = yt(), raw = lsGet(YT_KEY) || '', box, val = '', o = null;
+        var raw = lsGet(YT_KEY) || '', box, val = '', o = null;
         if (!raw) return '';
-        if (Y.keyRaw === raw) return Y.keyVal;
+        if (ytKR === raw) return ytKV;
         if (raw.charAt(0) === '{') {
             box = ytKeyBox();
             try { o = JSON.parse(raw); val = box ? box.c.open(box.k, o) : ''; } catch (e) { val = ''; }
             val = typeof val === 'string' && /^[\w.-]{20,200}$/.test(val) ? val : '';   // чужой телевизор, испорчено — ключа нет
-            Y.keyRaw = raw; Y.keyVal = val;
+            ytKR = raw; ytKV = val;
             return val;
         }
         if (!/^[\w.-]{20,200}$/.test(raw)) return '';
@@ -8948,12 +9208,14 @@ var BSStream = (function () {
     function ytUse() {
         var u = null;
         try { u = JSON.parse(lsGet(YT_USE) || 'null'); } catch (e) { u = null; }
-        if (!u || typeof u !== 'object' || u.d !== today()) return { d: today(), i: 0, o: 0 };
-        return { d: u.d, i: Math.max(0, +u.i || 0), o: Math.max(0, +u.o || 0) };
+        if (!u || typeof u !== 'object' || u.d !== today()) return { d: today(), i: 0, o: 0, k: 0, q: 0, t: 0 };
+        // i, o — секунды звука туда и голоса обратно (live); k — секунды видео, переведённые по ссылке, q — запросы, t — токены (link)
+        return { d: u.d, i: Math.max(0, +u.i || 0), o: Math.max(0, +u.o || 0), k: Math.max(0, +u.k || 0), q: Math.max(0, +u.q || 0), t: Math.max(0, +u.t || 0) };
     }
     function ytUseAdd(i, o) { var u = ytUse(); if (!(i > 0) && !(o > 0)) return; u.i = Math.round((u.i + (+i || 0)) * 10) / 10; u.o = Math.round((u.o + (+o || 0)) * 10) / 10; lsSet(YT_USE, JSON.stringify(u)); }
     function ytUseText(u) {
         u = u || ytUse();
+        if (ytMode() === 'link') return '≈ ' + Math.round((+u.k || 0) / 60) + ' мин видео переведено сегодня';   // цены этих моделей неизвестны — без $
         var usd = (u.i * YT_TOKENS_S * YT_USD_IN + u.o * YT_TOKENS_S * YT_USD_OUT) / 1e6;
         return '≈ ' + Math.round(u.i / 60) + ' мин · ≈$' + usd.toFixed(2) + ' сегодня';
     }
@@ -9032,20 +9294,24 @@ var BSStream = (function () {
     }
     /** Оригинал тише, пока говорит перевод: 10% или 30%; «не приглушать» — не трогаем. */
     function ytDuck(s) {
-        var mode = ytDuckMode(), v, lv;
+        var mode = ytDuckMode(), v, lv, org;
         if (s.duck || mode === 'off') return;
-        v = ytVideo(); if (!v || typeof v.volume !== 'number') return;      // плеер Samsung (AVPlay): громкости у него нет
+        v = ytVideo(); if (!v) return;
+        // мост YouTube ядра громкость только принимает (volume без чтения) — прежняя громкость из настройки плеера
+        org = typeof v.volume === 'number' ? v.volume : s.link ? ytPlayerVol() : null;
+        if (org === null) return;                                   // плеер Samsung (AVPlay): громкости у него нет
         lv = mode === '30' ? 0.3 : 0.1;
-        try { s.duck = { original: v.volume, level: lv }; v.volume = lv; } catch (e) { s.duck = null; }
-        try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(lv); } catch (e2) {}
+        try { s.duck = { original: org, level: lv }; v.volume = lv; } catch (e) { s.duck = null; }
+        if (!s.link) { try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(lv); } catch (e2) {} }   // по ссылке — не пишем в настройку плеера
     }
+    function ytPlayerVol() { var v = NaN; try { v = parseFloat(Lampa.Storage.get('player_volume', '1')); } catch (e) {} return v >= 0 && v <= 1 ? v : 1; }
     function ytUnduck(s) {
         var d = s.duck, v;
         clearTimeout(s.duckTimer); s.duckTimer = 0; clearTimeout(s.duckIn); s.duckIn = 0;
         if (!d) return;
         s.duck = null; v = ytVideo();
         try { if (v) v.volume = d.original; } catch (e) {}
-        try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(d.original); } catch (e2) {}
+        if (!s.link) { try { if (Lampa.PlayerVideo.volume) Lampa.PlayerVideo.volume(d.original); } catch (e2) {} }
     }
     /** Пауза видео: очередь голоса не выбрасываем (в ней до YT_LEAD секунд уже готового перевода), а останавливаем
      *  звуковой контекст; видео пошло — голос продолжает с того же места. Нет suspend — как раньше, очередь сбрасываем. */
@@ -9322,10 +9588,10 @@ var BSStream = (function () {
         t = +v.currentTime || 0;
         if (s.lastT >= 0 && Math.abs(t - s.lastT) > 2) s.jumped = true;   // перемотка: время плеера прыгнуло
         if (t !== s.lastT) { s.lastT = t; s.lastTAt = nowMs; }
-        paused = nowMs - s.lastTAt > 900;
+        paused = s.link ? ylPaused(s, v, nowMs) : nowMs - s.lastTAt > 900;
         if (paused !== s.pausedNow) {
             s.pausedNow = paused;
-            if (s.translating) ytHold(s, paused);
+            if (s.translating) { if (s.link) ylHold(s, paused); else ytHold(s, paused); }
             if (!paused && s.sleep && s.translating) { ytSay('Перевод: подключаемся снова…', true); ytConnect(s); }   // после долгой паузы
         }
         if (s.resume && !paused && t > 0) ytResume(s, t);            // «Продолжить просмотр»: видео пошло — на своё место, один раз
@@ -9338,7 +9604,7 @@ var BSStream = (function () {
         if (s.live && s.liveAnchor == null && !paused && t > 0) ytMediaNow(s);   // привязка эфира — сразу, пока плеер у края
         // плеер сам возвращает громкость (смена качества, буферизация) — пока голос звучит, держим приглушение
         if (s.duck && !s.held && typeof v.volume === 'number' && Math.abs(v.volume - s.duck.level) > 0.01) { try { v.volume = s.duck.level; } catch (e) {} }
-        if (s.translating) ytPump(s);
+        if (s.translating) { if (s.link) ylTick(s, v); else ytPump(s); }
     }
     function ytResume(s, t) {
         var to = s.resume;
@@ -9350,11 +9616,13 @@ var BSStream = (function () {
         if (s.histDirty) { s.histDirty = false; ytHistSave(); }
         ytUseAdd(s.sentSeconds - s.useIn, s.voiceSeconds - s.useOut);
         s.useIn = s.sentSeconds; s.useOut = s.voiceSeconds;
+        if (s.lk) ylUseSave(s);
     }
 
     /* --- перевод: управление --- */
     function ytTransOn(s) {
         var Y = yt(), AC;
+        if (s && s.link) return ylOn(s);                           // по ссылке — 77-youtube-link.js
         if (!s || s.translating) return;
         if (!s.audioUrl) { ytSay(s.audioWait ? 'Звуковая дорожка ещё загружается — попробуйте через пару секунд.' : 'У этого видео нет отдельной звуковой дорожки — перевод недоступен.'); return; }
         if (!ytHasKey()) { ytSay('Перевод не подключён. Откройте «YouTube» и нажмите «Перевод» вверху.'); return; }
@@ -9370,12 +9638,14 @@ var BSStream = (function () {
     }
     function ytTransOff(s, text) {
         if (!s) return;
+        if (s.link) return ylOff(s, text);
         s.translating = false; s.held = false; ytSockOff(s); ytVoiceOff(s);
         ytPumpReset(s);
         ytSay(text || 'Перевод выключен. Включить — кнопка «Перевод» в плеере или зелёная на пульте.');
     }
     /** Язык, голос сменили на ходу — переподключиться с новыми. */
     function ytTransRestart(s, text) {
+        if (s && s.link) return ylRestart(s, text);
         if (!s || !s.translating) { if (text) ytSay(text); return; }
         ytVoiceOff(s); s.language = ytLang(); s.played = 0; s.reconnects = []; s.voiceOff = false; s.modelIndex = 0;
         ytSay(text + '…', true);
@@ -9395,6 +9665,7 @@ var BSStream = (function () {
         ytSockOff(s); ytVoiceOff(s);
         s.decoded = null; s.next = null; s.segs = [];
         ytSesSave(s); ytHistSave();
+        ylEnd(s);
         try { window.removeEventListener('keydown', ytKey, true); } catch (e) {}
         try { Lampa.Player.listener.remove('destroy', ytOnDestroy); } catch (e2) {}
         ytPanelOff();
@@ -9429,7 +9700,7 @@ var BSStream = (function () {
     function ytSession(info, card, o) {
         var Y = yt(), s;
         ytEnd();
-        s = { created: Date.now(), id: card.id, live: !!info.live, hls: info.hls, audioUrl: '', audioWait: true, segs: [], seq0: null, segDur: 5, liveAnchor: null,
+        s = { created: Date.now(), id: card.id, live: !!info.live, link: !!info.link, lk: null, hls: info.hls, audioUrl: '', audioWait: true, segs: [], seq0: null, segDur: 5, liveAnchor: null,
             listAt: 0, listErrors: 0, listH: null, segH: null, masterH: null, translating: false, ready: false, socket: null, reconnects: [], modelIndex: 0, voiceOff: false, language: ytLang(),
             streamPos: null, decoded: null, next: null, loading: null, epoch: 0, badSeq: null, sent: 0, sentSeconds: 0, received: 0, skipped: 0, bytes: 0, decodeMs: 0,
             voices: [], voiceEnd: 0, voiceSeconds: 0, played: 0, duck: null, duckTimer: 0, lastT: -1, lastTAt: Date.now(), pausedNow: false,
@@ -9439,6 +9710,12 @@ var BSStream = (function () {
         try { Lampa.Player.listener.follow('destroy', ytOnDestroy); } catch (e2) {}
         ytPanelOn();
         s.timer = setInterval(function () { ytTick(s); }, 200);
+        if (s.link) {                                               // по ссылке: потока и звуковой дорожки нет — сразу перевод
+            s.audioWait = false;
+            if (ytHasKey() && ytAuto()) ytTransOn(s);
+            else if (ytHasKey() && !s.live) ytSay('Видео идёт без перевода. Включить — кнопка «Перевод» в плеере или зелёная на пульте.');
+            return s;
+        }
         function onMaster(err, master) {
             s.masterH = null;
             if (yt().ses !== s) return;
@@ -9463,6 +9740,7 @@ var BSStream = (function () {
         o = o || {};
         if (!YT_ID.test(id || '') || !ytAvail()) return;
         ytPlayCancel();
+        if (ytMode() === 'link') return ytPlayLink(card, o);
         my = Y.opening = { dead: false, h: null };
         ytSay('YouTube: получаем видео…', true);
         my.h = ytStream(id, function (err, info) {
@@ -9493,6 +9771,19 @@ var BSStream = (function () {
             });
         });
     }
+    /** По ссылке: видео играет плеер YouTube ядра (мост youtube.html, как «Караоке»); потока у нас нет, youtubei/v1/player
+     *  не спрашиваем. Эфир узнаём по карточке (значок LIVE) или по истории. */
+    function ytPlayLink(card, o) {
+        var id = card.id, data = { url: 'https://www.youtube.com/watch?v=' + id, youtube: true, title: card.t || id, bs_yt: id };
+        ytSayHide();
+        ytEnd();
+        try {
+            Lampa.Player.play(data);
+            if (fn(Lampa.Player, 'playlist')) Lampa.Player.playlist([]);
+        } catch (e) { log('yt: плеер', e && e.message); ytSay('Не удалось включить видео'); return; }
+        o.rec = ytHistPut({ id: id, t: card.t, c: card.c, im: card.im, d: card.d, l: !!card.l });
+        ytSession({ link: true, live: !!card.l }, card, o);
+    }
     function ytPlayCancel() { var Y = yt(), p = Y.opening; Y.opening = null; if (p) { p.dead = true; if (p.h) p.h.stop(); ytSayHide(); } }
     /** Цветные кнопки, пока идёт наше видео: зелёная — перевод вкл/выкл, жёлтая — язык, красная — стоп, синяя — настройки. */
     function ytKey(e) {
@@ -9511,7 +9802,7 @@ var BSStream = (function () {
     /** Настройки перевода (синяя кнопка в плеере, «Перевод» на экране): ОК на строке — следующее значение. Подписи — свои
      *  постоянные строки (в Lampa.Select они идут как HTML — чужого текста здесь нет). */
     function ytMenu(full, onPair, at) {
-        var Y = yt(), prev = 'content', items = [], s = Y.ses, has = ytHasKey(), i;
+        var Y = yt(), prev = 'content', items = [], s = Y.ses, has = ytHasKey(), i, link = s ? !!s.link : ytMode() === 'link';
         try { prev = Lampa.Controller.enabled().name || 'content'; } catch (e) {}
         if (prev === 'select') return;
         function back() {
@@ -9526,9 +9817,9 @@ var BSStream = (function () {
         items.push({ title: 'Язык перевода: ' + YT_LANG_NAME[ytLang()], v: 'lang' });
         items.push({ title: 'Голос: ' + (ytVoice() || 'обычный'), v: 'voice' });
         items.push({ title: 'Громкость перевода: ' + ytOpt(YT_GAIN, YT_GAINS, '200') + '%', v: 'gain' });
-        items.push({ title: 'Запас голоса (плавность): ' + ytBufText(s), v: 'buf' });
+        if (!link) items.push({ title: 'Запас голоса (плавность): ' + ytBufText(s), v: 'buf' });   // по ссылке запаса нет: фраза ждёт своего времени
         items.push({ title: 'Громкость оригинала во время перевода: ' + YT_DUCK_NAME[ytDuckMode()], v: 'duck' });
-        items.push({ title: 'Качество видео: ' + (lsGet(YT_Q) === 'auto' ? 'авто (при слабом интернете)' : 'HD') + (s ? ' — со следующего видео' : ''), v: 'q' });
+        if (!link) items.push({ title: 'Качество видео: ' + (lsGet(YT_Q) === 'auto' ? 'авто (при слабом интернете)' : 'HD') + (s ? ' — со следующего видео' : ''), v: 'q' });   // качество выбирает плеер YouTube
         if (full) {
             items.push({ title: 'Перевод при запуске видео: ' + (ytAuto() ? 'включён' : 'выключен'), v: 'auto' });
             items.push({ title: has ? 'Ключ Gemini подключён — сменить с телефона' : 'Подключить перевод с телефона (QR-код)', v: 'pair' });
@@ -9561,10 +9852,11 @@ var BSStream = (function () {
     /* --- ключ Gemini с телефона по QR (как в Sunic Voice): ТВ придумывает тему ntfy и секрет, QR ведёт на страницу
      * sunic.stream/voice/pair.html#<тема>.<секрет>; телефон запечатывает ключ секретом и шлёт в тему; ТВ по очереди
      * опрашивает серверы раз в 2,5 с, 15 минут, и открывает сообщение. Шифр — Crypt из bstg.js (BSTelegram.crypt). --- */
+    var ytPK = null;                                                  // ключ шифра пары — в замыкании, не в yt().pair
     function ytCrypt() { var B = window.BSTelegram, c = B && B.crypt; return c && fn(c, 'key') && fn(c, 'open') && fn(c, 'secret') && fn(c, 'rnd') ? c : null; }
     function ytPairStop() {
         var Y = yt(), p = Y.pair;
-        Y.pair = null;
+        Y.pair = null; ytPK = null;
         if (p) { clearInterval(p.timer); if (p.h) p.h.stop(); p.h = null; }
     }
     /** cbs: note(текст) — подсказка под QR, done() — ключ сохранён, old() — код устарел. Ответ: адрес для QR или ''. */
@@ -9575,8 +9867,9 @@ var BSStream = (function () {
         try {
             r = C.rnd(16); secret = C.secret();
             for (i = 0; i < r.length; i++) topic += a.charAt(r[i] % a.length);
-            p = Y.pair = { topic: topic, key: C.key('svoice-pair-v1|' + secret), since: {}, ri: 0, until: Date.now() + YT_PAIR_MIN * 60000, h: null, cbs: cbs || {}, timer: 0 };
-        } catch (e) { Y.pair = null; return ''; }
+            ytPK = C.key('svoice-pair-v1|' + secret);
+            p = Y.pair = { topic: topic, since: {}, ri: 0, until: Date.now() + YT_PAIR_MIN * 60000, h: null, cbs: cbs || {}, timer: 0 };
+        } catch (e) { Y.pair = null; ytPK = null; return ''; }
         p.timer = setInterval(ytPairPoll, YT_PAIR_MS);
         ytPairPoll();
         return YT_PAIR_PAGE + '#' + topic + '.' + secret;
@@ -9596,7 +9889,7 @@ var BSStream = (function () {
                 if (!m || m.event !== 'message' || typeof m.message !== 'string' || m.message.length > 4000) continue;
                 if (typeof m.id === 'string' && /^[\w-]{1,40}$/.test(m.id)) my.since[relay] = m.id;
                 sealed = null; try { sealed = JSON.parse(m.message); } catch (e2) { continue; }
-                opened = C.open(my.key, sealed);                      // чужое или изменённое сообщение — пусто
+                opened = ytPK ? C.open(ytPK, sealed) : null;                      // чужое или изменённое сообщение — пусто
                 if (opened === null || opened === undefined || opened === false || opened === '') continue;
                 key = ytKeyFrom(opened);
                 if (!key) { if (my.cbs.note) my.cbs.note('Это не похоже на ключ Gemini. Скопируйте ключ из Google AI Studio целиком и отправьте ещё раз.'); continue; }
@@ -10156,6 +10449,544 @@ var BSStream = (function () {
         st.id = 'bs-yt-css';
         st.textContent = c;
         (document.head || document.body).appendChild(st);
+    }
+    /* ---------- «YouTube»: перевод по ссылке ----------
+     * В Lampa на Android (и в браузере) звук ролика странице не прочитать: серверы видео YouTube не отдают CORS, а видео
+     * играет мост ядра youtube.html (iframe). Поэтому Gemini сам смотрит ролик по ссылке (проба на «Офис тв» 2026-12-16):
+     *  1) кусок видео → POST v1beta/interactions, слой «transcript» (≈5 с на 60 с видео, ≈80 токенов; пусто или не
+     *     разобрать — один раз слоем «audio», ≈17 с, ≈1500 токенов) → JSON-список фраз [{s, e, t}]. Куски идут от места
+     *     плеера: первый — короткий (20 с), начинается на 10 с впереди плеера (успеть перевести и озвучить; в самом начале видео — с 0), дальше по 60 с
+     *     встык; включили перевод посреди видео или перемотали — снова от места плеера, не с начала;
+     *  2) фразы подряд → блоки до ~18 с речи и 400 букв (паузу длиннее 2,5 с не склеиваем) → ОДИН запрос голоса Gemini TTS
+     *     на блок (WAV 24 кГц), по одному разом (на ТВ 4 разом давали 429), только на 30 с вперёд. Было: запрос на каждую
+     *     фразу — ~13 запросов на минуту видео и 429; стало ~5 (1 перевод + ~4 блока);
+     *  3) раз в 200 мс (ytTick): время плеера дошло до начала блока и голос готов — играет через общую шину голоса
+     *     (громкость — та же настройка), оригинал приглушён; не влезает до следующего блока — быстрее, до 1,25; опоздал —
+     *     пропускаем (короткий — больше 1,5 с, длинный — больше 20 % его длины, не больше 4 с); два разом не звучат.
+     * Сбои Google (503, 429, сеть, 25 с без ответа): перевод — сразу следующая модель, по кругу — пауза 2–4–8–16–30 с;
+     * голос — пауза 2…30 с (или сколько просит Google). Остановка — только после 20 сбоев подряд или при ошибке ключа,
+     * квоты, доступа. Кусок или блок, который плеер уже проехал, отменяется и не держит следующий. Голоса держим не
+     * больше 6 минут (слабые устройства). Ключ — только в заголовке x-goog-api-key, не в адресе, не в журнале, не на
+     * плашке. В журнал — строки «yt: …» на каждый ответ и каждый пропуск. Эфиры так не переводятся. */
+    var YL_API = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+    var YL_TR_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen'], YL_TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+    var YL_LEAD = 10, YL_FIRST = 20, YL_CHUNK = 60, YL_AHEAD = 40, YL_TTS_AHEAD = 30, YL_TTS_MAX = 1, YL_LATE = 1.5, YL_LATE_MAX = 4, YL_FAST = 1.25, YL_KEEP = 360;
+    var YL_BLOCK = 18, YL_BLOCK_FIRST = 10, YL_BLOCK_CH = 400, YL_GAP = 2.5;
+    var YL_WAIT_MAX = 30000, YL_FAILS = 20, YL_TR_MS = 25000, YL_TTS_MS = 30000, YL_TTS_EST = 3, YL_PH_MAX = 300, YL_PH_N = 60;
+    var YL_LANG_EN = { uz: 'Uzbek (Latin script)', ru: 'Russian', en: 'English' };
+
+    /* --- куски, ответ Gemini, фразы, блоки (чистые функции, tests/run.cjs) --- */
+    /** Фразы → блоки для одного запроса голоса: подряд, пока блок не длиннее lim с (первый блок после включения — короче,
+     *  чтобы голос пошёл быстрее) и 400 букв; пауза в речи длиннее 2,5 с — новый блок (голос не уезжает от картинки). */
+    function ylBlocks(ph, first) {
+        var out = [], b = null, i, p, lim;
+        for (i = 0; i < ph.length; i++) {
+            p = ph[i];
+            lim = first && !out.length ? YL_BLOCK_FIRST : YL_BLOCK;
+            if (b && (p.s - b.e > YL_GAP || p.e - b.s > lim || b.t.length + 1 + p.t.length > YL_BLOCK_CH)) { out.push(b); b = null; }
+            if (!b) b = { s: p.s, e: p.e, t: p.t, k: 1 };
+            else { b.e = p.e; b.t += ' ' + p.t; b.k++; }
+        }
+        if (b) out.push(b);
+        return out;
+    }
+    /** Насколько блок может опоздать и всё же прозвучать: короткий — 1,5 с, длинный — 20 % длины, не больше 4 с. */
+    function ylLateOk(b) { return Math.min(YL_LATE_MAX, Math.max(YL_LATE, (b.e - b.s) * 0.2)); }
+    /** Сколько ждать после «подождите»: Retry-After (секунды) или RetryInfo.retryDelay «23s» в теле ошибки Google; нет — 0. */
+    function ylRetryMs(header, body) {
+        var s = parseFloat(header), d = null, l, i, m;
+        if (s > 0) return Math.min(YL_WAIT_MAX, s * 1000);
+        try { d = JSON.parse(body); } catch (e) { d = null; }
+        l = d && d.error && isArr(d.error.details) ? d.error.details : [];
+        for (i = 0; i < l.length && i < 10; i++) {
+            m = l[i] && typeof l[i].retryDelay === 'string' ? /^(\d+(?:\.\d+)?)s$/.exec(l[i].retryDelay) : null;
+            if (m) return Math.min(YL_WAIT_MAX, +m[1] * 1000);
+        }
+        return 0;
+    }
+    function ylLog(msg) { try { console.log('yt: ' + msg); } catch (e) {} }
+    function ylSpan(x) { return Math.round(x.a !== undefined ? x.a : x.s) + '–' + Math.round(x.b !== undefined ? x.b : x.e) + ' с'; }
+    /** Просьба к Gemini: одна для всех трёх языков (просьба — по-английски, язык — словом). Время — от начала ВСЕГО видео. */
+    function ylPrompt(lang, a, b) {
+        var L = YL_LANG_EN[lang] || YL_LANG_EN.uz;
+        return 'You get the part of the video from ' + a + ' s to ' + b + ' s. Translate everything said in it into ' + L + ' for a voice-over. ' +
+            'Answer with ONLY a JSON array and nothing else: [{"s":start,"e":end,"t":"translated phrase"}]. ' +
+            '"s" and "e" are seconds counted from the START OF THE WHOLE VIDEO (absolute time, between ' + a + ' and ' + b + '), not from the start of this part. ' +
+            'Split the speech into phrases of 3 to 8 seconds that follow the speaker. Write natural spoken ' + L + ' that can be said in the same time as the original or faster: ' +
+            'short words, no filler. Put only the words to say into "t": no speaker names, no timestamps, no sound descriptions, no notes. ' +
+            'Leave out phrases that are already in ' + L + '. If nobody speaks, answer [].';
+    }
+    function ylTrBody(id, model, layer, a, b, lang) {
+        return { model: model, input: [
+            { type: 'video', uri: 'https://www.youtube.com/watch?v=' + id, processing: { type: 'static', content_layers: [layer], start_offset: a + 's', end_offset: b + 's' } },
+            { type: 'text', text: ylPrompt(lang, a, b) }] };
+    }
+    function ylTtsBody(model, text, voice) {
+        return { model: model, input: [{ type: 'user_input', content: [{ type: 'text', text: text }] }], response_format: { type: 'audio' },
+            generation_config: { speech_config: [{ voice: voice || 'Kore' }] } };
+    }
+    /** Части ответа: steps[] (model_output) → content[]. Форма у новой точки Google может меняться — берём защитно. */
+    function ylParts(d) {
+        var out = [], st = d && isArr(d.steps) ? d.steps : [], i, c, j;
+        for (i = 0; i < st.length && i < 50; i++) {
+            if (!st[i] || typeof st[i] !== 'object' || (st[i].type && st[i].type !== 'model_output')) continue;
+            c = isArr(st[i].content) ? st[i].content : [];
+            for (j = 0; j < c.length && j < 50; j++) if (c[j] && typeof c[j] === 'object') out.push(c[j]);
+        }
+        if (!out.length && d && isArr(d.outputs)) for (i = 0; i < d.outputs.length && i < 50; i++) if (d.outputs[i] && typeof d.outputs[i] === 'object') out.push(d.outputs[i]);
+        return out;
+    }
+    function ylText(d) { var p = ylParts(d), t = '', i; for (i = 0; i < p.length; i++) if (p[i].type === 'text' && typeof p[i].text === 'string') t += p[i].text; return t; }
+    function ylAudio(d) {
+        var p = ylParts(d), i;
+        for (i = 0; i < p.length; i++) if (p[i].type === 'audio' && typeof p[i].data === 'string' && p[i].data.length < 8000000) return { data: p[i].data, mime: String(p[i].mime_type || p[i].mimeType || '') };
+        return null;
+    }
+    /** JSON-список из ответа: без ```-ограждений, с текстом до и после; {phrases:[…]} — тоже. Не нашли — null. */
+    function ylJson(text) {
+        var t = String(text === null || text === undefined ? '' : text), i, j, v, k, n = 0;
+        if (t.length > 200000) return null;
+        t = t.replace(/```[a-z]*/gi, '').replace(/^\s+|\s+$/g, '');
+        try { v = JSON.parse(t); } catch (e) { v = undefined; }
+        if (isArr(v)) return v;
+        if (v && typeof v === 'object') { for (k in v) if (v.hasOwnProperty(k) && isArr(v[k])) return v[k]; return null; }
+        for (i = t.indexOf('['); i >= 0 && n < 40; i = t.indexOf('[', i + 1)) {
+            for (j = t.lastIndexOf(']'); j > i && n < 40; j = t.lastIndexOf(']', j - 1)) {
+                n++;
+                try { v = JSON.parse(t.slice(i, j + 1)); } catch (e2) { continue; }
+                if (isArr(v)) return v;
+            }
+        }
+        return null;
+    }
+    /** Число секунд: 12, «12.5», «1:05», «0:01:05»; не время — NaN. */
+    function ylNum(v) {
+        var m;
+        if (typeof v === 'number') return isFinite(v) ? v : NaN;
+        if (typeof v !== 'string') return NaN;
+        v = v.replace(/^\s+|\s+$|s$/g, '');
+        if (/^\d+(\.\d+)?$/.test(v)) return +v;
+        m = /^(?:(\d{1,2}):)?(\d{1,3}):(\d{2}(?:\.\d+)?)$/.exec(v);
+        return m ? (+m[1] || 0) * 3600 + +m[2] * 60 + +m[3] : NaN;
+    }
+    /** Фразы куска [a, b] → [{s, e, t}] по порядку, внутри куска, без пустых и наложений.
+     *  Время в ответе бывает и от начала видео, и от начала куска (видели оба): что подходит большему числу фраз;
+     *  поровну — от начала видео, как просили. */
+    function ylNorm(list, a, b) {
+        var raw = [], out = [], i, x, s, e, t, abs = 0, rel = 0, shift = 0, span = b - a, p;
+        for (i = 0; isArr(list) && i < list.length && raw.length < 200; i++) {
+            x = list[i];
+            if (!x || typeof x !== 'object') continue;
+            s = ylNum(x.s !== undefined ? x.s : x.start); e = ylNum(x.e !== undefined ? x.e : x.end);
+            t = ytClean(typeof x.t === 'string' ? x.t : typeof x.text === 'string' ? x.text : '', YL_PH_MAX);
+            if (!(s >= 0) || !t || /^[\s.,!?…-]*$/.test(t)) continue;
+            raw.push({ s: s, e: e, t: t });
+        }
+        if (a > 0) {
+            for (i = 0; i < raw.length; i++) { if (raw[i].s >= a - 1 && raw[i].s <= b + 1) abs++; if (raw[i].s <= span + 1) rel++; }
+            if (rel > abs) shift = a;
+        }
+        for (i = 0; i < raw.length; i++) {
+            s = raw[i].s + shift; e = raw[i].e + shift;
+            if (s >= b - 0.2 || s < a - 3 || e <= a) continue;              // не из этого куска
+            s = Math.max(a, s);
+            if (!(e > s + 0.2)) e = s + 3;
+            e = Math.min(b, e);
+            out.push({ s: Math.round(s * 100) / 100, e: Math.round(e * 100) / 100, t: raw[i].t });
+        }
+        out.sort(function (x1, x2) { return x1.s - x2.s; });
+        for (i = 1; i < out.length; i++) {
+            p = out[i - 1];
+            if (out[i].s - p.s < 0.05) { out.splice(i, 1); i--; continue; }   // повтор той же фразы
+            if (out[i].s < p.e) p.e = out[i].s;                               // наложение — прежняя кончается, где началась новая
+        }
+        return out.slice(0, YL_PH_N);
+    }
+    /** Ответ с ошибкой → { k: 'fatal' | 'retry' | 'bad', text }. fatal — перевод остановить (ключ, квота, доступ);
+     *  retry — подождать и спросить другую модель (503, 429, сеть, нет модели); bad — этот кусок или фраза не вышли. */
+    function ylErr(status, body) {
+        var m = '', d = null;
+        try { d = JSON.parse(body); } catch (e) { d = null; }
+        if (d && d.error && typeof d.error === 'object') m = String(d.error.message || '') + ' ' + String(d.error.status || '');
+        else if (typeof body === 'string') m = body.slice(0, 300);
+        if (!status || status === 429 || status >= 500 || status === 404) return { k: 'retry', text: '' };
+        if (status === 400 || status === 401 || status === 403) {
+            if (/api.?key|unauthenticated|not valid|API_KEY/i.test(m) || status === 401) return { k: 'fatal', text: 'Google не принял ключ Gemini.' };
+            if (/quota|exceeded|resource.?exhausted|billing/i.test(m)) return { k: 'fatal', text: 'Google ограничил квоту. Проверьте проект в Google AI Studio.' };
+            if (/permission|denied|not allowed|unsupported.*location|location.*not supported/i.test(m) || status === 403) return { k: 'fatal', text: 'Google не разрешил доступ к модели перевода.' };
+        }
+        return { k: 'bad', text: '' };
+    }
+    /** Запрос к Gemini: ключ — только заголовком. cb(код, текст, сколько ждать мс, истёк срок) — один раз; stop() — без ответа. */
+    function ylPost(body, ms, cb) {
+        var x = null, done = false, t = 0;
+        function fin(status, text, wait, late) {
+            if (done) return;
+            done = true; clearTimeout(t);
+            try { if (x) x.onload = x.onerror = null; } catch (e) {}
+            cb(status, text, wait || 0, !!late);
+        }
+        try {
+            x = new XMLHttpRequest();
+            x.open('POST', YL_API, true);
+            x.setRequestHeader('Content-Type', 'application/json');
+            x.setRequestHeader('x-goog-api-key', ytKeyGet());
+            x.onload = function () {
+                var st = +x.status || 0, txt = typeof x.responseText === 'string' ? x.responseText : typeof x.response === 'string' ? x.response : '', h = '';
+                if (st !== 200) { try { h = typeof x.getResponseHeader === 'function' ? x.getResponseHeader('Retry-After') : ''; } catch (e) { h = ''; } }
+                fin(st, txt, st === 200 ? 0 : ylRetryMs(h, txt));
+            };
+            x.onerror = function () { fin(0, ''); };
+            t = setTimeout(function () { try { x.abort(); } catch (e) {} fin(0, '', 0, true); }, ms);
+            x.send(JSON.stringify(body));
+        } catch (e) { setTimeout(function () { fin(0, ''); }, 0); }
+        return { stop: function () { if (done) return; done = true; clearTimeout(t); try { x.onload = x.onerror = null; x.abort(); } catch (e) {} } };
+    }
+    /** Текст ошибки для журнала: без ключа, коротко. */
+    function ylLogText(status, body) {
+        var k = ytKeyGet(), m = ytClean(String(body || '').slice(0, 400), 160);
+        if (k) m = m.split(k).join('***');
+        return status + (m ? ' ' + m : '');
+    }
+    function ylTokens(lk, d) { var n = d && d.usage ? Math.max(0, +d.usage.total_input_tokens || 0) + Math.max(0, +d.usage.total_output_tokens || 0) : 0; lk.use.t += n; return n; }
+    function ylSec(t0) { return Math.round((Date.now() - t0) / 100) / 10 + ' с'; }
+
+    /* --- сеанс перевода по ссылке: s.lk --- */
+    function ylState(s) {
+        return { lang: s.language, chunks: [], ph: [], tr: null, tts: [], cur: null, held: 0, dur: 0, tm: 0, sm: 0, trWait: 0, ttsWait: 0, trFail: 0, ttsFail: 0,
+            badRun: 0, ttsBad: 0, played: false, unduckAt: 0, use: { k: 0, q: 0, t: 0 }, saved: { k: 0, q: 0, t: 0 } };
+    }
+    function ylOn(s) {
+        var Y = yt(), AC;
+        if (!s || s.translating) return;
+        if (s.live) { ytSay('Перевод прямых эфиров на этом устройстве пока недоступен.'); return; }
+        if (!ytHasKey()) { ytSay('Перевод не подключён. Откройте «YouTube» и нажмите «Перевод» вверху.'); return; }
+        try {
+            AC = window.AudioContext || window.webkitAudioContext;
+            if (!Y.ac) { Y.ac = new AC(); Y.bus = null; Y.busGain = null; }
+            if (Y.ac.resume) Y.ac.resume();
+        } catch (e) { ytSay('Звук перевода на этом устройстве недоступен.'); return; }
+        s.translating = true; s.language = ytLang(); s.jumped = false;
+        if (!s.lk || s.lk.lang !== s.language) s.lk = ylState(s);         // выключили и включили на том же языке — готовое не выбрасываем
+        s.lk.trFail = s.lk.ttsFail = 0; s.lk.trWait = s.lk.ttsWait = 0; s.lk.played = false;
+        ylReopen(s, ylClock(s));
+        ytSay('Перевод готовится… Голос начнётся через 10–20 секунд.', true);
+    }
+    /** Всё, что идёт сейчас, — остановить: запросы, голос; готовые фразы и голос остаются (в пределах YL_KEEP). */
+    function ylStop(s) {
+        var lk = s.lk, i, b;
+        if (!lk) return;
+        ylQuiet(s);
+        if (lk.tr) { lk.tr.h.stop(); if (lk.tr.c.st === 'load') lk.tr.c.st = 'wait'; lk.tr = null; }
+        for (i = 0; i < lk.tts.length; i++) { lk.tts[i].h.stop(); if (lk.tts[i].b.st === 'load') lk.tts[i].b.st = 'new'; }
+        lk.tts = [];
+        for (i = 0; i < lk.ph.length; i++) { b = lk.ph[i]; if (b.st === 'dec') b.st = 'new'; }
+    }
+    function ylOff(s, text) {
+        if (!s) return;
+        s.translating = false;
+        ylStop(s); ytVoiceOff(s);
+        ytSay(text || 'Перевод выключен. Включить — кнопка «Перевод» в плеере или зелёная на пульте.');
+    }
+    function ylFail(s, text) { ylLog('перевод остановлен: ' + text); ylOff(s, text); }
+    /** Язык или голос сменили на ходу. Язык — переводим заново; голос — тот же текст, голос заново. */
+    function ylRestart(s, text) {
+        var lk = s && s.lk, i, b;
+        if (!s || !s.translating) { if (text) ytSay(text); return; }
+        ylStop(s); ytVoiceOff(s);
+        s.language = ytLang();
+        if (!lk || lk.lang !== s.language) s.lk = ylState(s);
+        else for (i = 0; i < lk.ph.length; i++) { b = lk.ph[i]; ylFree(s, b); if (b.st !== 'done' && b.st !== 'skip') b.st = 'new'; }
+        s.lk.played = false;
+        ylReopen(s, ylClock(s));
+        ytSay(text + '…', true);
+    }
+    /** Конец сеанса: всё остановить и отпустить, голос — из памяти. */
+    function ylEnd(s) {
+        var lk = s.lk, i;
+        if (!lk) return;
+        ylUseSave(s);
+        ylStop(s);
+        for (i = 0; i < lk.ph.length; i++) lk.ph[i].buf = null;
+        lk.ph = []; lk.chunks = []; lk.held = 0;
+        s.lk = null;
+    }
+    function ylFree(s, b) { if (b.buf) { s.lk.held = Math.max(0, s.lk.held - b.dur); b.buf = null; } }
+    /** Голоса больше YL_KEEP секунд: сначала уже прозвучавшее (старое первым), потом то, что дальше всего впереди.
+     *  Ближние YL_TTS_AHEAD секунд не трогаем — иначе голос тут же заказывался бы снова. */
+    function ylTrim(s, now) {
+        var lk = s.lk, i, p, list = [];
+        if (lk.held <= YL_KEEP) return;
+        for (i = 0; i < lk.ph.length; i++) { p = lk.ph[i]; if (p.buf && (!lk.cur || lk.cur.p !== p) && (p.e < now || p.s > now + YL_TTS_AHEAD)) list.push(p); }
+        list.sort(function (x, y) { var bx = x.e < now, by = y.e < now; return bx !== by ? (bx ? -1 : 1) : bx ? x.s - y.s : y.s - x.s; });
+        for (i = 0; i < list.length && lk.held > YL_KEEP; i++) { p = list[i]; ylFree(s, p); if (p.st === 'ok') p.st = 'new'; }
+    }
+    /** Время плеера. Мост YouTube сообщает время не каждые 200 мс — между сообщениями досчитываем сами (не больше 1,5 с). */
+    function ylClock(s) {
+        var v = ytVideo(), t = v ? +v.currentTime || 0 : 0;
+        if (s.pausedNow || s.lastT < 0) return t;
+        return Math.max(t, s.lastT + Math.min(1.5, Math.max(0, (Date.now() - s.lastTAt) / 1000)));
+    }
+    /** Пауза моста: стоит paused и время не идёт 0,4 с — пауза; время не идёт 2,5 с (буферизация) — тоже. */
+    function ylPaused(s, v, nowMs) { return (v.paused === true && nowMs - s.lastTAt > 400) || nowMs - s.lastTAt > 2500; }
+    function ylHold(s, on) { if (!on) return; ylQuiet(s); if (s.lk) s.lk.unduckAt = 0; ytUnduck(s); }
+    /** Кусок нужен с места now: ещё не проехан и не слишком далеко впереди. */
+    function ylUseful(c, now) { return c.b > now + 1 && c.a <= now + YL_LEAD + YL_AHEAD; }
+    /** Включение или перемотка: голос молчит; заказанный голос и перевод куска не отсюда — в мусор (не держат новый);
+     *  готовое после нового места — снова к показу. Перевод пойдёт от места плеера (ylNext), не с начала видео. */
+    function ylReopen(s, now) {
+        var lk = s.lk, i, b, c, n = 0;
+        ylQuiet(s);
+        for (i = 0; i < lk.tts.length; i++) { lk.tts[i].h.stop(); if (lk.tts[i].b.st === 'load') lk.tts[i].b.st = 'new'; n++; }
+        lk.tts = [];
+        if (lk.tr && !ylUseful(lk.tr.c, now)) { lk.tr.h.stop(); lk.tr.c.st = 'wait'; lk.tr = null; n++; }
+        for (i = lk.chunks.length - 1; i >= 0; i--) { c = lk.chunks[i]; if (c.st === 'wait' && !ylUseful(c, now)) lk.chunks.splice(i, 1); }   // не переведённое не отсюда — забыть
+        for (i = 0; i < lk.ph.length; i++) {
+            b = lk.ph[i];
+            if (b.s >= now - 0.5 && (b.st === 'done' || b.st === 'skip')) b.st = b.buf ? 'ok' : 'new';
+        }
+        lk.trWait = Math.min(lk.trWait, Date.now()); lk.trFail = 0;
+        if (n) ylLog('с места ' + Math.round(now) + ' с: отменено запросов — ' + n);
+    }
+    function ylQuiet(s) {
+        var lk = s.lk, c = lk && lk.cur;
+        if (!c) return;
+        lk.cur = null;
+        c.node.onended = null;
+        try { c.node.stop(); } catch (e) {}
+        try { c.node.disconnect(); } catch (e2) {}
+        lk.unduckAt = Date.now() + 700;
+    }
+    /** Докуда от now перевод уже есть или готовится: идём по кускам встык (кусок, начинающийся в пределах YL_LEAD
+     *  впереди, тоже считается — его готовим как раз к этому месту). Ничего — сам now. */
+    function ylFront(lk, now) {
+        var t = now, i, c, moved = true, n = 0;
+        while (moved && n++ < 300) {
+            moved = false;
+            for (i = 0; i < lk.chunks.length; i++) { c = lk.chunks[i]; if (c.b > t + 0.5 && c.a <= t + YL_LEAD + 0.5) { t = c.b; moved = true; break; } }
+        }
+        return t;
+    }
+    /** Следующий кусок к переводу: сначала повтор (другой слой, сбой), потом продолжение встык, пока впереди меньше 40 с.
+     *  Ничего не покрывает место плеера — короткий кусок с YL_LEAD впереди (включили посреди видео, перемотали). */
+    function ylNext(s, now) {
+        var lk = s.lk, i, c, f, a, b, fresh;
+        for (i = 0; i < lk.chunks.length; i++) { c = lk.chunks[i]; if (c.st === 'wait' && ylUseful(c, now)) return c; }
+        f = ylFront(lk, now);
+        if (f - now >= YL_AHEAD) return null;
+        fresh = f === now;
+        a = !fresh ? f : now < 2 ? 0 : Math.ceil(now + YL_LEAD);                // в самом начале видео — с 0: плеер ещё грузится
+        if (lk.dur > 0 && a >= lk.dur - 1) return null;
+        b = a + (fresh ? YL_FIRST : YL_CHUNK);
+        if (lk.dur > 0) b = Math.min(b, Math.ceil(lk.dur));
+        for (i = 0; i < lk.chunks.length; i++) if (lk.chunks[i].a >= a && lk.chunks[i].a < b) b = lk.chunks[i].a;   // впереди уже есть — встык
+        if (b - a < 2) return null;
+        c = { a: a, b: b, st: 'wait', layer: 'transcript', first: fresh };
+        lk.chunks.push(c);
+        lk.chunks.sort(function (x, y) { return x.a - y.a; });
+        if (lk.chunks.length > 150) lk.chunks.splice(0, 1);
+        return c;
+    }
+    /** Сбой Google (503, 429, сеть, нет ответа). Перевод: сразу следующая модель; все модели подряд — пауза 2–4–8–16–30 с.
+     *  Голос: пауза 2–4–8–16–30 с (или сколько просит Google) и другая модель голоса. Стоп — только после 20 сбоев подряд. */
+    function ylBack(s, tts, status, ask) {
+        var lk = s.lk, n, wait, L = tts ? YL_TTS_MODELS : YL_TR_MODELS;
+        if (tts) { n = ++lk.ttsFail; lk.sm = (lk.sm + 1) % L.length; wait = Math.max(ask, Math.min(YL_WAIT_MAX, 2000 * Math.pow(2, n - 1))); lk.ttsWait = Date.now() + wait; }
+        else { n = ++lk.trFail; lk.tm = (lk.tm + 1) % L.length; wait = n < L.length ? 0 : Math.max(ask, Math.min(YL_WAIT_MAX, 2000 * Math.pow(2, n - L.length))); lk.trWait = Date.now() + wait; }
+        ylLog((tts ? 'голос' : 'перевод') + ': сбой ' + n + ' подряд — ' + (wait ? 'ждём ' + Math.round(wait / 1000) + ' с, ' : '') + 'дальше модель ' + L[tts ? lk.sm : lk.tm]);
+        if (n >= YL_FAILS) return ylFail(s, status === 404 ? 'Модели перевода Google сейчас недоступны.' : status === 429 || status >= 500 ? 'Google сейчас перегружен. Перевод остановлен — включите его позже.' : 'Связь с Google прервана.');
+        if (!lk.played) ytSay(wait ? 'Перевод: Google перегружен — ждём ' + Math.ceil(wait / 1000) + ' с и пробуем снова…' : 'Перевод: Google не ответил — пробуем другую модель…', true);
+        else if (wait >= 4000) ytSay('Перевод: Google перегружен — голос продолжится через ' + Math.ceil(wait / 1000) + ' с.');
+    }
+    function ylTr(s, c) {
+        var lk = s.lk, model = YL_TR_MODELS[lk.tm], layer = c.layer, job = { c: c, h: null }, t0 = Date.now();
+        c.st = 'load';
+        lk.tr = job; lk.use.q++;
+        job.h = ylPost(ylTrBody(s.id, model, layer, c.a, c.b, lk.lang), YL_TR_MS, function (status, text, ask, late) {
+            var d = null, arr, ph, bl, er, i, tok;
+            if (yt().ses !== s || s.lk !== lk || lk.tr !== job) return;
+            lk.tr = null;
+            if (status !== 200) {
+                er = ylErr(status, text);
+                ylLog('перевод ' + ylSpan(c) + ' (' + model + ', ' + layer + '): ' + (late ? 'нет ответа за ' + YL_TR_MS / 1000 + ' с' : ylLogText(status, text)) + ' за ' + ylSec(t0));
+                if (er.k === 'fatal') return ylFail(s, er.text);
+                if (er.k === 'retry') { c.st = 'wait'; return ylBack(s, false, status, ask); }
+                if (layer === 'transcript') { c.layer = 'audio'; c.st = 'wait'; return; }
+                return ylBad(s, c);
+            }
+            lk.trFail = 0;
+            try { d = JSON.parse(text); } catch (e) { d = null; }
+            tok = ylTokens(lk, d);
+            arr = d ? ylJson(ylText(d)) : null;
+            ph = arr ? ylNorm(arr, c.a, c.b) : null;
+            if ((!ph || !ph.length) && layer === 'transcript') {                // субтитров нет — слушает звук
+                ylLog('перевод ' + ylSpan(c) + ' (' + model + ', transcript): ' + (ph ? 'пусто' : 'не разобрать') + ' за ' + ylSec(t0) + ' — ещё раз слоем audio');
+                c.layer = 'audio'; c.st = 'wait'; return;
+            }
+            if (!ph) { ylLog('перевод ' + ylSpan(c) + ' (' + model + ', audio): ответ не разобрать за ' + ylSec(t0)); return ylBad(s, c); }
+            c.st = 'ok'; lk.badRun = 0; lk.use.k += c.b - c.a;
+            bl = ylBlocks(ph, c.first && !lk.played);
+            for (i = 0; i < bl.length; i++) { bl[i].st = 'new'; bl[i].buf = null; bl[i].dur = 0; lk.ph.push(bl[i]); }
+            lk.ph.sort(function (x, y) { return x.s - y.s; });
+            ylLog('перевод ' + ylSpan(c) + ' (' + model + ', ' + layer + '): 200 за ' + ylSec(t0) + ', фраз ' + ph.length + ' → блоков ' + bl.length + ', токенов ' + tok);
+            if (!ph.length && !lk.played) ytSay('В этой части видео речи нет — голос начнётся, когда заговорят.', true);
+        });
+    }
+    function ylBad(s, c) {
+        var lk = s.lk;
+        c.st = 'bad'; lk.badRun++;
+        if (lk.badRun >= 3) return ylFail(s, 'Gemini не смог разобрать это видео — перевод недоступен.');
+        if (!lk.played) ytSay('Gemini не разобрал речь в этой части видео — переводим дальше…', true);
+    }
+    /** Голос блока — один запрос: WAV из ответа → decodeAudioData; не вышло — разбираем WAV / PCM 16 бит сами. */
+    function ylTts(s, b) {
+        var lk = s.lk, model = YL_TTS_MODELS[lk.sm], job = { b: b, h: null }, t0 = Date.now();
+        b.st = 'load'; lk.use.q++;
+        job.h = ylPost(ylTtsBody(model, b.t, s.voiceOff ? '' : ytVoice()), YL_TTS_MS, function (status, text, ask, late) {
+            var d = null, au, er, bytes, tok;
+            if (yt().ses !== s || s.lk !== lk) return;
+            if (lk.tts.indexOf(job) >= 0) lk.tts.splice(lk.tts.indexOf(job), 1);
+            if (b.st !== 'load') return;
+            if (status !== 200) {
+                er = ylErr(status, text);
+                ylLog('голос блока ' + ylSpan(b) + ' (' + model + '): ' + (late ? 'нет ответа за ' + YL_TTS_MS / 1000 + ' с' : ylLogText(status, text)) + ' за ' + ylSec(t0));
+                if (er.k === 'fatal') return ylFail(s, er.text);
+                if (er.k === 'retry') { b.st = 'new'; return ylBack(s, true, status, ask); }
+                b.st = 'bad';
+                if (++lk.ttsBad >= 3 && !s.voiceOff && ytVoice()) { s.voiceOff = true; lk.ttsBad = 0; ylLog('выбранный голос не принят — обычный'); }
+                return;
+            }
+            lk.ttsFail = 0; lk.ttsBad = 0;
+            try { d = JSON.parse(text); } catch (e) { d = null; }
+            tok = ylTokens(lk, d);
+            au = d ? ylAudio(d) : null;
+            bytes = au ? ylBytes(au.data) : null;
+            if (!bytes || !bytes.length) { b.st = 'bad'; ylLog('голос блока ' + ylSpan(b) + ' (' + model + '): 200, но звука в ответе нет'); return; }
+            b.st = 'dec';
+            ylDecode(bytes, au.mime, function (ab) {
+                if (yt().ses !== s || s.lk !== lk || b.st !== 'dec') return;
+                if (!ab || !(ab.duration > 0)) { b.st = 'bad'; ylLog('голос блока ' + ylSpan(b) + ': звук не разобрать'); return; }
+                b.buf = ab; b.dur = ab.duration; b.st = 'ok'; lk.held += ab.duration;
+                ylLog('голос блока ' + ylSpan(b) + ' (' + model + '): 200 за ' + ylSec(t0) + ', звука ' + Math.round(ab.duration * 10) / 10 + ' с, токенов ' + tok);
+                ylTrim(s, ylClock(s));
+            });
+        });
+        lk.tts.push(job);
+    }
+    function ylBytes(b64) {
+        var raw, out, i;
+        try { raw = atob(String(b64).replace(/\s+/g, '')); } catch (e) { return null; }
+        out = new Uint8Array(raw.length);
+        for (i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+        return out;
+    }
+    /** WAV (RIFF, PCM 16 бит) или голый PCM 16 бит → AudioBuffer; не похоже — null. */
+    function ylPcm(bytes, mime) {
+        var ac = yt().ac, rate = 24000, ch = 1, bits = 16, off = -1, len = 0, p = 12, id, n, dv, ab, i, c, k, out, m;
+        if (!ac || !bytes || bytes.length < 4) return null;
+        dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        if (bytes.length > 44 && String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === 'RIFF') {
+            while (p + 8 <= bytes.length) {
+                id = String.fromCharCode(bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]); n = dv.getUint32(p + 4, true);
+                if (id === 'fmt ') { ch = dv.getUint16(p + 10, true) || 1; rate = dv.getUint32(p + 12, true) || 24000; bits = dv.getUint16(p + 22, true); }
+                else if (id === 'data') { off = p + 8; len = Math.min(n, bytes.length - off); break; }
+                p += 8 + n + (n % 2);
+            }
+        } else if (/pcm|l16/i.test(mime)) { off = 0; len = bytes.length; m = /rate=(\d+)/i.exec(mime); if (m) rate = +m[1]; }
+        if (off < 0 || bits !== 16 || ch < 1 || ch > 2 || rate < 8000 || rate > 96000) return null;
+        n = Math.floor(len / (2 * ch));
+        if (!n) return null;
+        try {
+            ab = ac.createBuffer(ch, n, rate);
+            for (c = 0; c < ch; c++) { out = ab.getChannelData(c); for (i = 0, k = off + c * 2; i < n; i++, k += 2 * ch) out[i] = dv.getInt16(k, true) / 32768; }
+        } catch (e) { return null; }
+        return ab;
+    }
+    function ylDecode(bytes, mime, cb) {
+        var ac = yt().ac, done = false, buf;
+        function fin(ab) { if (done) return; done = true; cb(ab); }
+        if (!ac) return fin(null);
+        if (/pcm|l16/i.test(mime) && !/wav/i.test(mime)) return fin(ylPcm(bytes, mime));
+        try {
+            buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            ac.decodeAudioData(buf, function (ab) { fin(ab); }, function () { fin(ylPcm(bytes, mime)); });
+        } catch (e) { fin(ylPcm(bytes, mime)); }
+    }
+    /** Блок зазвучал: не влезает до начала следующего блока — быстрее, до 1,25. */
+    function ylStart(s, p, i, now) {
+        var Y = yt(), lk = s.lk, next = null, k, slot, rate = 1, node;
+        for (k = i + 1; k < lk.ph.length; k++) if (lk.ph[k].s > p.s + 0.05) { next = lk.ph[k].s; break; }
+        slot = (next !== null ? next : Math.max(p.e, p.s + p.dur)) - now;
+        if (p.dur > slot) rate = slot > 0 ? Math.min(YL_FAST, p.dur / slot) : YL_FAST;
+        p.st = 'done';
+        try {
+            node = Y.ac.createBufferSource(); node.buffer = p.buf; node.connect(ytBus());
+            node.playbackRate.value = rate;
+            node.onended = function () { if (lk.cur && lk.cur.node === node) { lk.cur = null; lk.unduckAt = Date.now() + 700; } try { node.disconnect(); } catch (e) {} };
+            node.start(0);
+        } catch (e) { ylLog('блок ' + ylSpan(p) + ': звук не запустить — ' + (e && e.message)); return; }
+        lk.cur = { node: node, p: p, rate: rate, until: Date.now() + p.dur / rate * 1000 + 400 };
+        lk.unduckAt = 0;
+        ylLog('блок ' + ylSpan(p) + ': звучит' + (now - p.s > 0.3 ? ', опоздание ' + Math.round((now - p.s) * 10) / 10 + ' с' : '') + (rate > 1 ? ', скорость ' + Math.round(rate * 100) / 100 : ''));
+        ytDuck(s);
+        if (!lk.played) { lk.played = true; ytSay('Перевод идёт: ' + YT_LANG_NAME[s.language] + '. Настройки — кнопка «Перевод» в плеере (на пульте: зелёная — выключить, жёлтая — язык).'); }
+    }
+    function ylDrop(lk, c) { var i = lk.chunks.indexOf(c); if (i >= 0) lk.chunks.splice(i, 1); }
+    /** Раз в 200 мс (ytTick): перемотка, отмена проеханного, следующий кусок, голос следующего блока, игра блока. */
+    function ylTick(s, v) {
+        var lk = s.lk, now, d, i, p, c, late;
+        if (!lk || !s.translating || s.resume) return;              // «Продолжить просмотр»: ждём перехода на своё место
+        d = +v.duration; if (d > 0 && isFinite(d)) lk.dur = d;
+        now = ylClock(s);
+        if (s.jumped) { s.jumped = false; ylLog('перемотка на ' + Math.round(now) + ' с — перевод с нового места'); ylReopen(s, now); }
+        // перевод куска, который плеер уже проехал, — отменить: он не держит следующий
+        if (lk.tr && lk.tr.c.b <= now + 1) { c = lk.tr.c; lk.tr.h.stop(); lk.tr = null; ylDrop(lk, c); ylLog('перевод ' + ylSpan(c) + ': плеер уже проехал — отменён'); }
+        for (i = lk.chunks.length - 1; i >= 0; i--) { c = lk.chunks[i]; if (c.st === 'wait' && c.b <= now + 1) { lk.chunks.splice(i, 1); ylLog('перевод ' + ylSpan(c) + ': плеер уже проехал — не нужен'); } }
+        if (!lk.tr && Date.now() >= lk.trWait) { c = ylNext(s, now); if (c) ylTr(s, c); }
+        if (!s.translating) return;
+        // голос, что не успеет к своему блоку, — отменить
+        for (i = 0; i < lk.tts.length; i++) {
+            p = lk.tts[i].b;
+            if (now - p.s > ylLateOk(p)) { lk.tts[i].h.stop(); lk.tts.splice(i, 1); i--; p.st = 'skip'; ylLog('голос блока ' + ylSpan(p) + ': плеер уже проехал — отменён'); }
+        }
+        // голос: по одному запросу разом, блоки по порядку, только на YL_TTS_AHEAD с вперёд
+        if (lk.tts.length < YL_TTS_MAX && Date.now() >= lk.ttsWait) {
+            for (i = 0; i < lk.ph.length; i++) {
+                p = lk.ph[i];
+                if (p.s > now + YL_TTS_AHEAD) break;
+                if (p.st !== 'new' || p.s <= now - 0.5) continue;
+                if (!s.pausedNow && p.s + ylLateOk(p) < now + YL_TTS_EST) { p.st = 'skip'; ylLog('голос блока ' + ylSpan(p) + ': пропуск — к сроку не успеть, не заказываем'); continue; }
+                ylTts(s, p); break;
+            }
+        }
+        if (s.pausedNow || !s.translating) return;
+        if (lk.cur && Date.now() >= lk.cur.until) { lk.cur.node.onended = null; try { lk.cur.node.disconnect(); } catch (e) {} lk.cur = null; lk.unduckAt = Date.now() + 700; }
+        if (!lk.cur) {
+            for (i = 0; i < lk.ph.length; i++) {
+                p = lk.ph[i];
+                if (p.st === 'done' || p.st === 'skip' || p.st === 'bad') continue;
+                if (p.s > now + 0.05) break;
+                late = now - p.s;
+                if (late > ylLateOk(p)) {                                 // опоздал — мимо (и голос, что ещё в пути)
+                    ylLog('блок ' + ylSpan(p) + ': пропуск — ' + (p.st === 'ok' ? 'голос готов, но опоздал на ' + Math.round(late * 10) / 10 + ' с' : 'голос не готов к сроку'));
+                    p.st = 'skip'; ylFree(s, p); continue;
+                }
+                if (p.st === 'ok') ylStart(s, p, i, now);
+                break;
+            }
+        }
+        if (!lk.cur && lk.unduckAt && Date.now() >= lk.unduckAt) { lk.unduckAt = 0; ytUnduck(s); }   // пауза между блоками короче 0,7 с — оригинал не дёргаем
+        ylTrim(s, now);
+    }
+    /** Расход за день: минуты переведённого видео, запросы, токены (цены этих моделей неизвестны — без $). */
+    function ylUseSave(s) {
+        var lk = s.lk, u, dk, dq, dt;
+        if (!lk) return;
+        dk = lk.use.k - lk.saved.k; dq = lk.use.q - lk.saved.q; dt = lk.use.t - lk.saved.t;
+        if (!(dk > 0) && !(dq > 0) && !(dt > 0)) return;
+        u = ytUse(); u.k += dk; u.q += dq; u.t += dt;
+        lsSet(YT_USE, JSON.stringify(u));
+        lk.saved = { k: lk.use.k, q: lk.use.q, t: lk.use.t };
     }
     /* ---------- настройки ---------- */
 
@@ -11232,9 +12063,11 @@ var BSStream = (function () {
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _rating: rating, _vote: vote, _votes: function () { return { n: VOTES_N, gen: VOTES_GEN }; }, _okText: okText, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,
-        _yt: { st: yt, avail: ytAvail, open: ytOpen, parseId: ytParseId, abs: ytAbs, audioUri: ytAudioUri, masterPick: ytMasterPick, keyGet: ytKeyGet, keyPut: ytKeyPut, panelOn: ytPanelOn, innerOn: ytInnerOn, innerOff: ytInnerOff, playlist: ytPlaylist, segTimes: ytSegTimes, card: ytCard, cards: ytCards, thumbOk: ytThumbOk, thumb: ytThumb,
+        _yt: { st: yt, avail: ytAvail, open: ytOpen, parseId: ytParseId, abs: ytAbs, audioUri: ytAudioUri, masterPick: ytMasterPick, panelOn: ytPanelOn, innerOn: ytInnerOn, innerOff: ytInnerOff, playlist: ytPlaylist, segTimes: ytSegTimes, card: ytCard, cards: ytCards, thumbOk: ytThumbOk, thumb: ytThumb,
             durSec: ytDurSec, clock: ytClock, meta: ytMeta, keyFrom: ytKeyFrom, useText: ytUseText, hist: ytHist, histPut: ytHistPut, resumeAt: ytResumeAt, search: ytSearch, drop: ytDrop, play: ytPlay, end: ytEnd, key: ytKey,
-            pairStart: ytPairStart, pairStop: ytPairStop, Screen: YoutubeScreen, COMP: C_YT, MODELS: YT_MODELS, LEAD: YT_LEAD, VBUF: YT_VBUF, CHUNK: YT_CHUNK },
+            pairStart: ytPairStart, pairStop: ytPairStop, Screen: YoutubeScreen, COMP: C_YT, MODELS: YT_MODELS, LEAD: YT_LEAD, VBUF: YT_VBUF, CHUNK: YT_CHUNK,
+            mode: ytMode, net: ytNet, use: ytUse, menu: ytMenu, link: { blocks: ylBlocks, lateOk: ylLateOk, retryMs: ylRetryMs, front: ylFront, prompt: ylPrompt, json: ylJson, num: ylNum, norm: ylNorm, err: ylErr, text: ylText, audio: ylAudio, pcm: ylPcm, trim: ylTrim,
+                TR: YL_TR_MODELS, TTS: YL_TTS_MODELS, API: YL_API, KEEP: YL_KEEP } },
         _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },

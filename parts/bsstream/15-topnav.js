@@ -22,7 +22,7 @@
     // экраны с меню сверху (те, где была полоса и которые открываются из меню)
     var TOP_SCREENS = { main: 1, category: 1, category_full: 1, bs_turk: 1, bs_turk_grid: 1, favorite: 1, bs_continue: 1 };
     // пульт у экрана (не у окна поверх него): отсюда вверх / «Назад» ведут в меню
-    var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1 };
+    var TOP_LIVE = { content: 1, items_line: 1, bs_stream_bill: 1, bs_stream_tabs: 1, bs_stream_sectabs: 1 };
     var BACK_KEYS = [8, 27, 461, 10009, 88];
     var TN = { on: false, el: null, items: {}, shown: false, cur: '', want: '', prev: '', going: false, fromMenu: false, set: null, foc: null,
         hidden: false, clockT: 0, focF: null, back: null };
@@ -43,6 +43,7 @@
             TN.on = true;
             topBuild();
             try { topScreen(Lampa.Activity.active()); } catch (e) {}
+            try { secBarSync(Lampa.Activity.active()); } catch (e) {}   // «Стрим» включили снова на экране раздела — строка тоже
             layer();
         }
         return true;
@@ -52,6 +53,8 @@
         TN.on = false;
         TN.shown = false;
         clearTimeout(TN.clockT);
+        secWant('', null);
+        secBarOff();                                               // строка вкладок экрана раздела — только с меню сверху
         bodyClass('bs-stream-top', false);
         bodyClass('bs-tn-on', false);
         bodyClass('bs-tn-sec', false);
@@ -115,11 +118,12 @@
     /** Экран начался ('activity' start): есть ли на нём меню и какой раздел выбран. */
     function topScreen(o) {
         if (!TN.on) return;
-        var c = o && o.component;
-        TN.shown = !!c && TOP_SCREENS.hasOwnProperty(c);
-        TN.cur = TN.shown ? topSection(o) : '';
+        var c = o && o.component, sec = secAt(o);
+        // экран раздела Lampa, открытый с вкладки главной (secBarSync): меню и на нём, выбрано «Для вас» — он часть главной
+        TN.shown = !!c && (TOP_SCREENS.hasOwnProperty(c) || !!sec);
+        TN.cur = sec ? 'home' : TN.shown ? topSection(o) : '';
         bodyClass('bs-tn-on', TN.shown);
-        bodyClass('bs-tn-sec', TN.shown && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
+        bodyClass('bs-tn-sec', TN.shown && !sec && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
         topMark();
         topLook();
     }
@@ -137,7 +141,7 @@
             toggle: function () {
                 if (!TN.el) return C.toggle('content');
                 // на экране фокус не виден, пока пульт в меню (иначе две «таблетки»: «Смотреть» и пункт меню)
-                try { $('.activity--active .selector.focus').removeClass('focus'); } catch (e) {}
+                try { $('.activity--active .selector.focus,#' + SB_ID + ' .selector.focus').removeClass('focus'); } catch (e) {}
                 C.collectionSet(TN.el);
                 var target = TN.items[TN.want] || TN.items.home;
                 // У собственной строки все пункты видимы вместе. Не читаем offsetParent
@@ -176,6 +180,7 @@
             try { a = Lampa.Activity.active(); } catch (e) {}
             var c = a && a.activity && a.activity.component;
             if (c && fn(c, 'bsTabs') && c.bsTabs()) return;
+            if (SB.el && SB.act === a && secBarFocus('')) return;   // экран раздела: вкладки тоже сразу под меню
             Lampa.Controller.toggle(S.live && TOP_LIVE[S.live] ? S.live : 'content');
         } finally { TN.going = false; }
     }
@@ -238,6 +243,14 @@
             try { Lampa.Noty.show('Раздел «Турецкие сериалы» недоступен'); } catch (e) {}
             return;
         }
+        secWant('', null);                                 // пункт меню — экран раздела больше не ждём
+        if (secAt(a)) {                                    // экран раздела (часть главной, выбрано «Для вас»)
+            S.tabsFocus = '';                              // вернёмся на главную не с вкладки раздела
+            if (key === 'home') return A.backward();       // «Для вас» — назад на главную, фокус в меню
+            var so = topObj(key);
+            if (so) A.replace(so, true);                   // другой пункт — вместо экрана раздела: «Назад» с него — на главную
+            return;
+        }
         if (topSection(a) === key) {
             if (key === 'home' && a.source === SVC_SRC) return svcGo('all', '', '');   // «Для вас» с вкладки сервиса — «Всё»
             return topDown();                              // уже здесь — на экран
@@ -256,6 +269,7 @@
         var prev = TN.prev;
         TN.prev = name;
         if (!TN.on) return false;
+        secBarPrev(name);                                     // пульт экрана раздела (бывает не 'content') — туда вернёт строка
         if (name === TOP) { bodyClass('bs-tn-focus', true); topLook(); return false; }
         if (name === 'menu') {
             if ($('body').hasClass('bs-stream-all')) { topLook(); return false; }
@@ -269,6 +283,8 @@
             var key = '';
             if (TN.set && TN.set.armed) key = 'set';
             else if (prev === 'menu' && TN.fromMenu) key = 'apps';
+            // экран раздела: вверх с его верхнего ряда (любой пульт экрана, и плагина) — на строку вкладок под меню
+            else if (SB.el && prev && prev !== CT_STABS && !GUARD_PASS.test(prev)) { later(function () { secBarFocus(prev); }); return true; }
             else if (prev && TOP_LIVE[prev]) key = TN.cur || 'home';       // вверх с верхнего ряда экрана (ядро уходит в шапку)
             if (!key) return false;
             TN.set = null;
@@ -311,7 +327,7 @@
         else if (en !== TOP && TOP_LIVE[en]) hide = topDeep();
         if (hide !== TN.hidden) { TN.hidden = hide; bodyClass('bs-tn-hide', hide); }
         // вкладка сервиса, сетка «Турецких»: свои строки сразу под меню — тень меню только за его строкой (иначе гасит их)
-        var short = TN.shown && topShort();
+        var short = TN.shown && (!!SB.el || topShort());
         if (short !== !!TN.short) { TN.short = short; bodyClass('bs-tn-short', short); }
     }
     /* topLook — на каждой стрелке. Поиск по экрану класса, которого на нём нет (.bs-sh--empty, .bs-tk--grid), проходит все
@@ -399,6 +415,9 @@
         var en = Lampa.Controller.enabled() || {}, name = en.name || '';
         if (code === 38) {
             if (!TOP_LIVE[name] || S.keyRep) { later(topLook); return; }   // зажатое «вверх» в меню не выезжает
+            // экран раздела (чужой экран): «фокус не сдвинулся» — не повод уходить наверх (плагин двигает фокус сам, позже
+            // или без hover:focus). Наверх — только когда экран сам уходит в шапку (topTake 'head' → строка вкладок)
+            if (SB.el && name !== CT_STABS) { later(topLook); return; }
             var was = TN.foc, ctrl = en.controller;
             later(function () {
                 var now = Lampa.Controller.enabled() || {};
@@ -531,6 +550,17 @@
             // владелец 2026-12-10: «вкладки склеились» с меню — зазор 4 → ~11 px при 1280 (было top:4.9em)
             B + ' .bs-sh--svc .bs-tabs,' + B + ' .bs-sh--home .bs-tabs{top:5.4em}',
             B + '.bs-tn-short .bs-tn{height:4.9em}',
+            // экран раздела Lampa с вкладки главной (secBarSync): строка вкладок — там же, где на главной (под меню, тот же
+            // отступ слева), поверх экрана; экран — ниже неё: место сверху и списки ядра (высота окна по JS) короче на него.
+            // Меню уехало (всё меню Lampa открыто) — уезжает и строка (только opacity / transform)
+            '#' + SB_ID + '{display:none}',
+            B + '.bs-tn-on.bs-sec-on #' + SB_ID + '{display:block;position:fixed;z-index:16;left:0;top:0;right:0;height:0;' + tr('transform', 'translateZ(0)') +
+                ';-webkit-transition:-webkit-transform .2s ' + EASE + ',opacity .2s ' + EASE + ';transition:transform .2s ' + EASE + ',opacity .2s ' + EASE + '}',
+            B + '.bs-tn-on.bs-sec-on.bs-tn-hide #' + SB_ID + '{opacity:0;' + tr('transform', 'translate3d(0,-9em,0)') + '}',
+            'body.bs-stream-lite #' + SB_ID + ',body.no--animation #' + SB_ID + '{-webkit-transition:none!important;transition:none!important}',
+            '#' + SB_ID + ' .bs-tabs{top:5.4em;left:' + SB_LEFT + 'em}',
+            'html ' + B + '.bs-tn-on.bs-sec-on .activity--active .activity__body:before{content:""!important;display:block!important;padding:0!important;font-size:1em!important;height:' + SB_H + 'em!important}',
+            'html ' + B + '.bs-tn-on.bs-sec-on .activity--active .layer--wheight{max-height:calc(100vh - ' + SB_H + 'em)}',
             // сетка «Турецких» (restyle-tk): заголовок — под меню; строка «Турецкие сериалы» не нужна — раздел выбран в меню
             // воздух под меню ~0.8em (тестер 2.4.23 I: «2026» было в 4–7 px от меню)
             B + '.bs-tn-on .bs-tk--grid .bs-tk__ghead{top:5.5em}',

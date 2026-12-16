@@ -316,6 +316,7 @@
         if (c === 'full' && e.type === 'init') { S.fullAt = Date.now(); S.okReal = false; }   // двойной ОК: okGuard (00-core.js); окно — от создания карточки; ОК, открывший её, уже сработал
         if (e.type === 'init') {
             S.live = '';                                           // новый экран: его контроллер ещё не включался
+            step('вкладки раздела', function () { secMark(o); });   // экран открыт с вкладки раздела — пометить (20-data-services.js)
             step('серия', function () { episodeSeed(o); });
             if (c === 'main') {
                 var comp = o.activity && o.activity.component;
@@ -335,6 +336,7 @@
             if (c === 'main' && o.source === MINE) step('моё', function () { mineEmptyUse(o.activity && o.activity.component); });
         }
         if (e.type === 'archive') step('полоса', function () { railReturn(o); });
+        if (e.type === 'destroy' && SB.act === o) step('вкладки раздела', secBarOff);
         if (e.type === 'start') {
             step('ряд: ещё', function () { pillStart(o); });
             step('серия', function () { episodeLeft(o); });
@@ -356,6 +358,7 @@
             step('слой', function () { if (Lampa.Layer && fn(Lampa.Layer, 'update')) Lampa.Layer.update(); });
             step('полоса', function () { railItems(); railMark(o); });
             step('меню сверху', function () { topScreen(o); });
+            step('вкладки раздела', function () { secBarSync(o); });
         }
     }
 

@@ -436,6 +436,8 @@ var BSMenu = (function () {
             if (playLabel.length) playLabel.text('Источники');
             play.removeClass('hide');
             clon.on('hover:enter', function () {
+                // главным выбраны торренты (bssources.js pick) — сразу список раздач ядра: без поиска и заставки
+                if (window.BSSources && BSSources.isTorrent && BSSources.isTorrent(src)) { BSSources.torrentOpen(src); return; }
                 var go = function () {
                     // поиск по всем источникам: этот не нашёл — следующий (bssources.js giveUp)
                     try { if (window.BSSources && BSSources.startSearch) BSSources.startSearch(((e.data || {}).movie || {}).id || cardId(), BSSources.owner(src)); } catch (err) {}
