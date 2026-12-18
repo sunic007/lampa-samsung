@@ -963,6 +963,8 @@ var BSStream = (function () {
         bodyClass('bs-tn-hide', false);
         bodyClass('bs-tn-focus', false);
         bodyClass('bs-tn-short', false);
+        bodyClass('bs-tn-pc', false);
+        bodyClass('bs-tn-web', false);
         TN.short = false;
         TN.hidden = false;                                         // класс сняли — и отметку (иначе при включении меню не уедет)
         if (TN.el && TN.el.parentNode) TN.el.parentNode.removeChild(TN.el);
@@ -975,7 +977,7 @@ var BSStream = (function () {
         if (!TN.tabBound) { document.addEventListener('keydown', topTab, true); TN.tabBound = true; }
         // телефон / планшет (phoneLook): строка меню шире экрана — листается пальцем (своя прокрутка браузера, CSS .bs-tn--touch);
         // на ТВ класса нет — строка как была (владелец 2026-12-16, фото телефона)
-        var bar = TN.el = div('bs-tn' + (phoneLook() ? ' bs-tn--touch' : '')), row = div('bs-tn__row', bar), i, it;
+        var bar = TN.el = div('bs-tn'), row = div('bs-tn__row', bar), i, it;
         bar.id = TOP_ID;
         TN.items = {};
         for (i = 0; i < TOP_ITEMS.length; i++) {
@@ -993,9 +995,22 @@ var BSStream = (function () {
         }
         TN.clock = div('bs-tn__clock', row);
         (document.body || document.documentElement).appendChild(bar);
+        topMode();
         topClock();
         topMark();
         return bar;
+    }
+    /** Вид строки меню по устройству (на каждом экране: окно могли сузить / расширить). ПК (desktopHome: мышь, окно > 1024) —
+     *  bs-tn-pc: одна компактная шапка на всех экранах меню, не только на главной (визуальная проверка 2026-12-18: на «Фильмах»
+     *  шапка ТВ 205 px закрывала первый ряд, шрифт 31 px против 18 px на главной). Телефон / планшет — строка листается пальцем
+     *  (bs-tn--touch); окно ПК 1025–1280 px (phoneLook тоже true) — это ПК, не телефон: иначе поля телефона (4vw) сдвигали
+     *  меню от края экрана (S на 94 px при крае рядов 36). bs-tn-web — не ТВ (ПК или телефон). На ТВ классов нет — как было. */
+    function topMode() {
+        if (!TN.el) return;
+        var pc = desktopHome(), touch = !pc && phoneLook();
+        bodyClass('bs-tn-pc', pc);
+        bodyClass('bs-tn-web', pc || touch);
+        $(TN.el).toggleClass('bs-tn--touch', touch);
     }
     function topBind(el, key) {
         $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
@@ -1071,11 +1086,18 @@ var BSStream = (function () {
         TN.cur = sec ? 'home' : TN.shown ? topSection(o) : '';
         bodyClass('bs-tn-on', TN.shown);
         bodyClass('bs-tn-sec', TN.shown && !sec && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
+        topMode();
         topMark();
         topLook();
     }
     function topMark() {
         for (var k in TN.items) if (TN.items.hasOwnProperty(k)) $(TN.items[k]).toggleClass('bs-tn__i--on', k === TN.cur);
+        // телефон: строка шире экрана — выбранный раздел в видимой части; экрана без раздела («Все» с «Топ 10») — строка с начала,
+        // логотип S целиком (раньше оставалась прошлая прокрутка: от S — полоска у края)
+        if (TN.el && hasCls(TN.el, 'bs-tn--touch') && TN.el.firstChild) {
+            var row = TN.el.firstChild, on = TN.items[TN.cur];
+            if (on) touchReveal(row, on); else row.scrollLeft = 0;
+        }
     }
 
     /** Фокус — в меню (на пункт key; без него — на выбранный раздел). false — меню на этом экране нет. */
@@ -1469,9 +1491,11 @@ var BSStream = (function () {
             /* строка меню */
             '.bs-tn{display:none}',
             B + '.bs-tn-on .bs-tn{display:block;position:fixed;z-index:15;left:0;top:0;right:0;height:9em;pointer-events:none;' +
-                // BUG-036: под градиентом — непрозрачный фон #0B1326 (фон hero не просвечивает сквозь пункты меню; градиент — только тень вниз)
-                'background-color:#0B1326;background-image:-webkit-linear-gradient(top,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
-                'background-image:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
+                // ТВ — как в 2.4.73: тень сверху, к низу 9em прозрачная. Непрозрачный фон BUG-036 нужен только телефону (.bs-tn--touch,
+                // 80-settings-css-export.js) и ПК (там своя шапка 88 px): на всю высоту 9em он резал ряды экранов разделов
+                // («Фильмы»: заголовок «Сейчас смотрят» и верх постеров под сплошной полосой до 205 px, проверка 2026-12-18)
+                'background:-webkit-linear-gradient(top,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
+                'background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
                 tr('transform', 'translateZ(0)') + ';-webkit-transition:-webkit-transform .2s ' + EASE + ',opacity .2s ' + EASE + ';transition:transform .2s ' + EASE + ',opacity .2s ' + EASE + '}',
             B + '.bs-tn-on.bs-tn-hide .bs-tn{opacity:0;' + tr('transform', 'translate3d(0,-100%,0)') + '}',
             'body.bs-stream-lite .bs-tn,body.no--animation .bs-tn{-webkit-transition:none!important;transition:none!important}',
@@ -11433,6 +11457,10 @@ var BSStream = (function () {
             'body.bs-stream .menu .bs-sn--on.focus:after{background:' + NIGHT + '}',
             'body.bs-stream .menu .menu__item[data-action^="bs_stream_"] .menu__ico svg{width:1.6em;height:1.6em}',
             'body.bs-stream.menu--open .wrap__left:before{content:"";position:fixed;left:0;top:0;bottom:0;width:60em;z-index:-1;pointer-events:none;' + grad('90deg', 'left', NA('.98') + ' 0%,' + NA('.98') + ' 42%,' + NA('.7') + ' 68%,' + NA(0) + ' 100%') + '}',
+            // ПК и телефон (bs-tn-web; ТВ — как было): подложка всего меню — на всё окно. Под списком (24em) почти сплошная, правее —
+            // тень .9 до края: текст главной и вкладки сервисов под меню не читаются (было: к 60em подложка гасла до 0 — правее
+            // меню текст и вкладки оставались яркими; проверка 2026-12-18)
+            'body.bs-stream.bs-tn-web.menu--open .wrap__left:before{width:100vw;' + grad('90deg', 'left', NA('.98') + ' 0,' + NA('.98') + ' 26em,' + NA('.9') + ' 36em,' + NA('.9') + ' 100%') + '}',
             'body.bs-stream.menu--open .wrap__content{' + tr('transform', 'none') + '!important}',
             'body.bs-stream.menu--open .wrap__left .menu__text{color:inherit;white-space:nowrap}',
             // «Продолжить просмотр» жирным — целиком (QA 2.4.17); :not(.light--version) — иначе правило Lampa (15em) той же силы
@@ -11661,6 +11689,9 @@ var BSStream = (function () {
             '.bs-tabs--touch .bs-tabs__vp:before,.bs-tabs--touch .bs-tabs__vp:after{display:none}',
             'body.bs-stream .bs-tn--touch .bs-tn__row{margin-left:4vw;margin-right:4vw;margin-left:calc(4vw + env(safe-area-inset-left,0px));margin-right:calc(4vw + env(safe-area-inset-right,0px));padding:calc(5vh + 3px) 8px 8px}',
             '.bs-tn--touch .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}',
+            // BUG-036 (телефон): под строкой меню — непрозрачная «ночь», высотой со строку (пункты 48px выше 4.9em bs-tn-short:
+            // низ фона был на 52px, пунктов — на 93px)
+            'html body.bs-stream-top.bs-tn-on .bs-tn.bs-tn--touch{height:auto;background:#0B1326}',
             '.bs-sh--rows:not(.bs-sh--tabs) .bs-tabs{opacity:0}',
             // «сегменты» (владелец 2026-12-04, вариант 1 из шести): сервисы — одна общая капсула (фон «сумерки»), выбранный в ней
             // закрашен; «Сериалы · Фильмы» — отдельная капсула с кромкой справа на той же строке
@@ -11893,6 +11924,12 @@ var BSStream = (function () {
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__info{position:relative;left:auto;bottom:auto;width:36em;max-width:100%;min-height:0;transform:none!important;-webkit-transform:none!important;transition:none}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__logo{position:relative!important;top:auto!important;bottom:auto!important;height:5em!important}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__descr{min-height:0;-webkit-line-clamp:2}',
+            // режим «афиша» (фокус на кнопках, вкладках, после Esc / прокрутки наверх) — та же раскладка, что у «рядов»: правила ТВ
+            // для афиши (15-topnav.js: логотип справа на кадре, right:calc(40.2em - 95vw); название над текстом, absolute bottom:100%)
+            // здесь не отменялись — логотип уезжал на арт (x≈710–1000 при 1280), название 36 px вставало под вкладки (проверка 2026-12-18)
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh--bill .bs-sh__info .bs-sh__logo{left:auto!important;right:auto!important;margin-top:0!important;height:5em!important;width:auto;-webkit-box-pack:start;-webkit-justify-content:flex-start;justify-content:flex-start}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh--bill .bs-sh__info .bs-sh__logo:before{display:none}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh--bill .bs-sh__info .bs-sh__meta .bs-sh__mname{position:static;bottom:auto;margin-bottom:0;max-width:18em;padding:.14em .75em;border:.1em solid rgba(243,245,250,.6)!important;background:rgba(243,245,250,.1);font-size:1em;font-weight:700;line-height:1.2}',
             'body.bs-stream .bs-sh.bs-sh--desktop>.bs-tabs{position:sticky;top:0;left:auto;right:auto;margin:0;padding:12px 2.4em;background:linear-gradient(180deg,rgba(11,19,38,.85) 0%,rgba(11,19,38,.5) 60%,rgba(11,19,38,0) 100%);opacity:1;visibility:hidden;pointer-events:none}',
             'body.bs-stream .bs-sh.bs-sh--desktop.bs-desktop-up>.bs-tabs{visibility:visible;pointer-events:auto}',
             // прокрутка вниз (bs-desktop-compact): полоса фильтров непрозрачная, как и шапка; наверху арт проходит под ней
@@ -11908,10 +11945,18 @@ var BSStream = (function () {
             'body.bs-stream .bs-sh.bs-sh--desktop>.bs-ssn{-webkit-mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%);mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%)}',
             '@media (min-width:1025px) and (hover:hover) and (pointer:fine){' +
                 /* низ шапки .85 = верх полосы фильтров: один градиент без шва на 88 px */
-                'body.bs-stream-top.bs-tn-on.bs-desktop-home .bs-tn{height:88px;background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.85) 100%);opacity:1;transform:none;-webkit-transform:none}' +
-                'body.bs-stream-top.bs-tn-on.bs-desktop-home .bs-tn__row{padding:20px 2.4em;font-size:18px}' +
-                'body.bs-stream-top.bs-tn-on.bs-desktop-compact .bs-tn{height:64px;background:#0B1326}' +
-                'body.bs-stream-top.bs-tn-on.bs-desktop-compact .bs-tn__row{padding:10px 2.4em;font-size:18px}' +
+                // шапка ПК — на всех экранах меню (bs-tn-pc, 15-topnav.js topMode), не только на главной: на «Фильмах» / «Сериалах» /
+                // «Мультиках» / «Турецких» была шапка ТВ (9em, 205 px при 1920) и шрифт 31 px вместо 18 px (проверка 2026-12-18).
+                // Поле слева — 2.4em шрифта экрана (поле .bs-tn, не строки с её 18 px): S встаёт по краю рядов и афиши (55 px при
+                // 1920, 36 px при 1280; было 43 и 94)
+                'body.bs-stream-top.bs-tn-on.bs-tn-pc .bs-tn{height:88px;padding:0 2.4em;box-sizing:border-box;background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.85) 100%);opacity:1;transform:none;-webkit-transform:none}' +
+                'body.bs-stream-top.bs-tn-on.bs-tn-pc .bs-tn__row{padding:20px 0;font-size:18px}' +
+                'body.bs-stream-top.bs-tn-on.bs-tn-pc.bs-desktop-compact .bs-tn{height:64px;background:#0B1326}' +
+                'body.bs-stream-top.bs-tn-on.bs-tn-pc.bs-desktop-compact .bs-tn__row{padding:10px 0}' +
+                // экран раздела из меню: ряды — от низа шапки 88 px (место 4.7em считалось от шапки ТВ). Шапка здесь сплошная —
+                // ряды под ней не просвечивают (как в компактной шапке главной)
+                'body.bs-stream-top.bs-tn-on.bs-tn-pc:not(.bs-desktop-home) .bs-tn{background:#0B1326}' +
+                'html body.bs-stream-top.bs-tn-on.bs-tn-pc.bs-tn-sec .activity--active .activity__body:before{height:88px}' +
             '}',
             /* полоса просмотра, дата выхода */
             // прогресс — солнце на тёмной полосе по низу кадра (design2)
@@ -12356,8 +12401,15 @@ var BSStream = (function () {
                 'body.bs-stream-top.bs-tn-on .bs-tn--touch .bs-tn__row{font-size:16px;padding-top:calc(5vh + 3px);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}' +
                 'body.bs-stream-top.bs-tn-on .bs-tn--touch .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}' +
                 'body.bs-stream-top .bs-tn--touch .bs-tn__i{min-width:44px;min-height:48px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}' +
-                'body.bs-stream-top .bs-tn--touch .bs-tn__i--mine{-webkit-order:-1;order:-1}' +
-                'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:calc(5vh + 72px)}' +
+                // порядок пунктов — как на ТВ и ПК: S, поиск, «Для вас»… («Моё» первым стояло левее логотипа — визуальная проверка 2026-12-18)
+                // строка меню: сверху 5vh + 3px, пункт 48px, снизу 8px (правила выше) — вкладки сервисов ниже неё (были на 11px под ней,
+                // «Всё» на 90–134 при низе меню 101), афиша — под вкладками (вкладка 44px + поля строки ~5px + зазор)
+                'body.bs-stream-top.bs-tn-on .bs-sh.bs-sh--touch .bs-tabs{top:calc(5vh + 3px + 48px + 8px + 6px)}' +
+                'body.bs-stream-top.bs-tn-on .bs-sh.bs-sh--touch>.bs-sh__panel{padding-top:calc(5vh + 3px + 48px + 8px + 6px + 49px + 10px)}' +
+                // место под строкой меню (её низ — 5vh + 3px + 48px + 8px, фон сплошной) + 8px воздуха: заголовок экрана («Топ 10 фильмов
+                // сегодня» на «Все») и первый ряд раздела («Сейчас смотрят») не уходят под строку (были на 55–76 px и 97 px при её низе 101)
+                'html body.bs-stream-top.bs-tn-on.bs-tn-web .activity--active .activity__body:before{padding-top:calc(5vh + 3px + 48px + 8px + 8px)}' +
+                'html body.bs-stream-top.bs-tn-on.bs-tn-web.bs-tn-sec .activity--active .activity__body:before{height:calc(5vh + 3px + 48px + 8px + 8px)}' +
                 'body.bs-stream .bs-tabs__vp{overflow-x:auto}' +
                 'body.bs-stream .bs-tab{min-height:44px;box-sizing:border-box}' +
             '}',
