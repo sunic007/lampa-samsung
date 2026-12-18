@@ -195,8 +195,9 @@
     }
     /** Текст ошибки для журнала: без ключа, коротко. */
     function ylLogText(status, body) {
-        var k = ytKeyGet(), m = ytClean(String(body || '').slice(0, 400), 160);
+        var k = ytKeyGet(), m = String(body || '');
         if (k) m = m.split(k).join('***');
+        m = ytClean(m.slice(0, 400), 160);
         return status + (m ? ' ' + m : '');
     }
     function ylTokens(lk, d) { var n = d && d.usage ? Math.max(0, +d.usage.total_input_tokens || 0) + Math.max(0, +d.usage.total_output_tokens || 0) : 0; lk.use.t += n; return n; }

@@ -1112,7 +1112,7 @@ var BSSources = (function () {
             '@-webkit-keyframes bsVeilSpin{to{-webkit-transform:rotate(360deg)}}@keyframes bsVeilSpin{to{transform:rotate(360deg)}}' +
             '.bs-veil__step{margin-top:.8em;font-size:1.05em;opacity:.7}' +
             '.bs-veil__bar{width:16em;height:.3em;margin:1em auto 0;border-radius:.2em;background:rgba(255,255,255,.15);overflow:hidden}' +
-            '.bs-veil__fill{height:100%;width:0;background:#fff;-webkit-transition:width .4s;transition:width .4s}';
+            '.bs-veil__fill{height:100%;width:100%;background:#fff;-webkit-transform-origin:left;transform-origin:left;-webkit-transform:scaleX(0);transform:scaleX(0);-webkit-transition:-webkit-transform .4s;transition:transform .4s}';
         document.head.appendChild(st);
     }
     /** Постер через Lampa.TMDB.image — как у карточек: прокси Lampa и наш запасной адрес картинок (bsfeatures.js). */
@@ -1201,7 +1201,7 @@ var BSSources = (function () {
         var p = veilProgress();
         try {
             veil.el.find('.bs-veil__step').text(p ? 'Источник ' + p.n + ' из ' + p.total + (p.name ? ' · ' + p.name : '') + ' · ' + p.sec + ' с' : '');
-            veil.el.find('.bs-veil__fill').css('width', p ? Math.round(p.n / (p.total + 1) * 100) + '%' : '0');
+            veil.el.find('.bs-veil__fill').css({ '-webkit-transform': 'scaleX(' + (p ? p.n / (p.total + 1) : 0) + ')', transform: 'scaleX(' + (p ? p.n / (p.total + 1) : 0) + ')' });
         } catch (e) {}
     }
     function veilOff() {

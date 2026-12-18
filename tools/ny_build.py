@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import time
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,10 +58,10 @@ CH_BAD = re.compile(r'(parliament|országgyűlés|orszaggyules|news|новост
 DMIN, DMAX, PER = 90, 480, 40
 
 
-def get(url, t=20):
+def get(url, t=20, limit=None):
     req = urllib.request.Request(url, headers={'User-Agent': UA})
     with urllib.request.urlopen(req, timeout=t) as r:
-        return r.read()
+        return r.read() if limit is None else r.read(limit)
 
 
 CYR = re.compile('[а-яё]', re.I)
@@ -230,10 +231,19 @@ def pick_channels(items):
 
 
 def alive(u):
-    try:
-        return get(u, 10)[:7] == b'#EXTM3U'
-    except Exception:
-        return False
+    result = [False]
+
+    def probe():
+        try:
+            result[0] = get(u, 10, 7) == b'#EXTM3U'
+        except Exception:
+            pass
+
+    # Общий предел ожидания, включая DNS, заголовки и медленное чтение тела.
+    worker = threading.Thread(target=probe, daemon=True)
+    worker.start()
+    worker.join(10)
+    return not worker.is_alive() and result[0]
 
 
 def channels():
