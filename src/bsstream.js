@@ -5301,9 +5301,12 @@ var BSStream = (function () {
     }
     function phoneLook() {
         try { if (window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) return false; } catch (e) {}
+        // телефон и планшет — окно до 1280 px (1024×768, 1280×800 и т.п.). Lampa.Platform.screen('tv') здесь не спрашиваем:
+        // он считает планшет в альбомной ориентации и любой браузер без касания «телевизором» (проверено 2026-12-18).
+        if ((window.innerWidth || 9999) <= 1280) return true;
         try { if (Lampa.Platform.screen('tv')) return false; } catch (e) {}
         var b = document.body;
-        return (window.innerWidth || 9999) <= 600 || hasCls(b, 'true--mobile') || hasCls(b, 'touch-device');
+        return hasCls(b, 'true--mobile') || hasCls(b, 'touch-device');
     }
     function topTitle(view, el) {
         if (view.querySelector('.bs-st-t')) return;
