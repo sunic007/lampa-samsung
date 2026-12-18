@@ -148,7 +148,9 @@
     function artSize(url) { var m = /\/t\/p\/w(\d+)\//.exec(url || ''); return m ? +m[1] : 0; }
     function homeArt(comp) {
         var previous = [], paused = false, dead = false, scheduled = false, weak = lite(), wideWidth = 0, viewport = 0, grow = false;
-        var tv = fn(Lampa.Platform, 'screen') && Lampa.Platform.screen('tv'), retryScroll;
+        // screen('tv') верно и для браузера на компьютере; на desktop-главной фокус от колеса не двигается —
+        // окно «рядом с фокусом» оставило бы дальние ряды без картинок (BUG-030, 2026-12-18)
+        var tv = fn(Lampa.Platform, 'screen') && Lampa.Platform.screen('tv') && !desktopHome(), retryScroll;
         var maker = Lampa.Maker, poster = maker && fn(maker, 'map') && (maker.map('Card') || {}).Card;
         var episode = maker && fn(maker, 'map') && (maker.map('Episode') || {}).Card;
         // Ядро сообщает о видимости при прокрутке. На ТВ дополнительно учитываем окно пульта.

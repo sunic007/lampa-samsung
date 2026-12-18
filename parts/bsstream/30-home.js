@@ -319,6 +319,14 @@
                     bodyClass('bs-desktop-compact', y > 24);
                     h.desktopY = y;
                     desktopFeed();
+                    // картинки карточек ядро грузит по Layer.visible — его вызывал скролл ядра, на desktop он выключен (2026-12-18)
+                    if (!h.desktopVis) {
+                        h.desktopVis = true;
+                        frame(function () {
+                            h.desktopVis = false;
+                            if (!h.dead && h.root) try { Lampa.Layer.visible(h.root); } catch (e) {}
+                        });
+                    }
                 };
                 root.addEventListener('scroll', h.desktopScroll, false);
                 $(root).addClass('bs-desktop-up');
