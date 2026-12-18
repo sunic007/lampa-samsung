@@ -580,6 +580,25 @@
             'body.bs-stream .bs-sh.bs-sh--touch .card{width:34vw;max-width:220px;margin-right:4vw}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-st-card{padding-left:0}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-st-num{font-size:20.4vw;left:0;right:auto;top:auto;bottom:.15em;z-index:2;-webkit-text-stroke:2px #fff}',
+            /* Desktop home only: one native vertical scroller, with a fixed header reserve.
+             * Never resize the reserve on scroll: returning from a card keeps its position. */
+            'body.bs-stream .bs-sh.bs-sh--desktop{height:calc(100% - 88px);margin-top:88px;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;scroll-padding-top:88px;overflow-anchor:none}',
+            'body.bs-stream .bs-sh.bs-sh--desktop>.bs-sh__panel{height:auto!important;min-height:0;padding:20px 2.4em 24px}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__info{position:relative;left:auto;bottom:auto;width:36em;max-width:100%;min-height:0;transform:none!important;-webkit-transform:none!important;transition:none}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__logo{position:relative!important;top:auto!important;bottom:auto!important;height:5em!important}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__descr{min-height:0;-webkit-line-clamp:2}',
+            'body.bs-stream .bs-sh.bs-sh--desktop>.bs-tabs{position:sticky;top:0;left:auto;right:auto;margin:0;padding:12px 2.4em;background:#0B1326;opacity:1;visibility:hidden;pointer-events:none}',
+            'body.bs-stream .bs-sh.bs-sh--desktop.bs-desktop-up>.bs-tabs{visibility:visible;pointer-events:auto}',
+            'body.bs-stream .bs-sh.bs-sh--desktop>.scroll{height:auto!important;overflow:visible;transform:none!important;-webkit-transform:none!important;transition:none}',
+            'body.bs-stream .bs-sh.bs-sh--desktop>.scroll>.scroll__content{height:auto!important;overflow:visible}',
+            'body.bs-stream .bs-sh.bs-sh--desktop>.scroll>.scroll__content>.scroll__body{height:auto!important;transform:none!important;-webkit-transform:none!important;will-change:auto}',
+            'body.bs-stream .bs-sh.bs-sh--desktop>.scroll:after{display:none}',
+            '@media (min-width:1025px) and (hover:hover) and (pointer:fine){' +
+                'body.bs-stream-top.bs-tn-on.bs-desktop-home .bs-tn{height:88px;background:#0B1326;opacity:1;transform:none;-webkit-transform:none}' +
+                'body.bs-stream-top.bs-tn-on.bs-desktop-home .bs-tn__row{padding:20px 2.4em;font-size:18px}' +
+                'body.bs-stream-top.bs-tn-on.bs-desktop-compact .bs-tn{height:64px;background:#0B1326}' +
+                'body.bs-stream-top.bs-tn-on.bs-desktop-compact .bs-tn__row{padding:10px 2.4em;font-size:18px}' +
+            '}',
             /* полоса просмотра, дата выхода */
             // прогресс — солнце на тёмной полосе по низу кадра (design2)
             '.bs-sp{position:absolute;left:0;right:0;bottom:0;height:.32em;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';background:' + NA('.75') + ';z-index:3;overflow:hidden}',

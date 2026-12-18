@@ -29,6 +29,14 @@
 
     /** Меню сверху нужно: «Стрим» включён и его не выключили запасным ключом. */
     function topWanted() { return S.on && lsGet(TOP_KEY) !== 'false'; }
+    // Platform.screen('tv') also matches desktop browsers; use the device detector instead.
+    function desktopHome() {
+        try {
+            return window.innerWidth > 1024 && window.BSDevice && fn(BSDevice, 'tv') && !BSDevice.tv() &&
+                !hasCls(document.body, 'true--mobile') && !hasCls(document.body, 'touch-device') &&
+                window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+        } catch (e) { return false; }
+    }
     function later(f) { setTimeout(function () { try { f(); } catch (e) { log('меню сверху:', e && e.message); } }, 0); }
     function hasCls(el, c) { return !!el && (' ' + (el.className || '') + ' ').indexOf(' ' + c + ' ') >= 0; }
 
@@ -369,7 +377,7 @@
         var hide = false, en = '';
         try { en = (Lampa.Controller.enabled() || {}).name || ''; } catch (e) {}
         if (!TN.shown || en === 'menu') hide = true;
-        else if (en !== TOP && TOP_LIVE[en]) hide = topDeep();
+        else if (en !== TOP && TOP_LIVE[en] && !hasCls(document.body, 'bs-desktop-home')) hide = topDeep();
         if (hide !== TN.hidden) { TN.hidden = hide; bodyClass('bs-tn-hide', hide); }
         // вкладка сервиса, сетка «Турецких»: свои строки сразу под меню — тень меню только за его строкой (иначе гасит их)
         var short = TN.shown && (!!SB.el || topShort());

@@ -99,7 +99,7 @@
         if (object.source !== NP) svcStart(object);                      // запомнена вкладка сервиса — сразу она
         var kind = object.source === NP || object.source === MINE ? 'np' : object.source === SVC_SRC ? 'svc' : 'home';
         comp.use(homeModule(comp, kind));
-        if (kind === 'home') homeWindow(comp);
+        if (kind === 'home' && !desktopHome()) homeWindow(comp);
     }
 
     /** Что показать о карточке: info bsstyle.js + рейтинг, логотип, место в топе, подпись «продолжить». */
@@ -288,6 +288,7 @@
 
     function homeModule(comp, kind) {
         var art = homeArt(comp);
+        var desktop = desktopHome(), desktopUpdate, desktopMinus;
         // афиша с кнопками — у домашней главной и у вкладки сервиса; вкладки сверху — у них же (не в «Новое и популярное»)
         var bill = kind === 'home' || kind === 'svc', obj = comp.object || {}, svc = kind === 'svc' ? svcById(obj.bs_svc) : null;
         var svcKind = svc ? svcKindOf(svc, obj.bs_svc_kind) : '', curTab = svc ? svc.id : 'all';
@@ -297,9 +298,34 @@
         function build() {
             var root = comp.html, ground, info, btns;
             h.root = root;
+            if (desktop) {
+                bodyClass('bs-desktop-home', true);
+                $(root).addClass('bs-sh--desktop');
+                // Keep the DOM and scrollTop when an activity is archived. Only the vertical
+                // TV scroller is bypassed; horizontal row scrolling still belongs to Lampa.
+                desktopUpdate = comp.scroll.update;
+                desktopMinus = comp.scroll.minus;
+                comp.scroll.update = function () {};
+                comp.scroll.minus = function () {};
+                h.desktopWheel = function (e) {
+                    // Let the browser consume pixel deltas, but keep the global TV wheel
+                    // handler from translating the same gesture into focus commands.
+                    if (!e.ctrlKey) e.stopPropagation();
+                };
+                root.addEventListener('wheel', h.desktopWheel, false);
+                h.desktopScroll = function () {
+                    var y = root.scrollTop;
+                    $(root).toggleClass('bs-desktop-up', y < (h.desktopY || 0) || y < 24);
+                    bodyClass('bs-desktop-compact', y > 24);
+                    h.desktopY = y;
+                    desktopFeed();
+                };
+                root.addEventListener('scroll', h.desktopScroll, false);
+                $(root).addClass('bs-desktop-up');
+            }
             // колесо мыши на главной «Стрим»: ядро шлёт его в «влево/вправо» (фокус по горизонтали), ряды не листались.
             // Вертикальное колесо — пульт вверх/вниз (Navigator ядра), не чаще раза в 250 мс (2026-12-18).
-            if (root && root.addEventListener && !h.wheelOn) {
+            if (!desktop && root && root.addEventListener && !h.wheelOn) {
                 h.wheelOn = true;
                 root.addEventListener('wheel', function (e) {
                     var now = Date.now();
@@ -353,7 +379,13 @@
             $(info).addClass('bs-sh__info--empty');
             h.empty = true;
             if (bill) { tabs(); billboard(); }
-            homeViewport(root);
+            if (desktop && h.tabs) root.insertBefore(h.tabs, h.panel);
+            if (!desktop) homeViewport(root);
+        }
+        function desktopFeed() {
+            if (!desktop || h.dead || h.desktopPaused || !h.root || h.root.scrollHeight - h.root.scrollTop > h.root.clientHeight * 2) return;
+            if (isArr(comp.loaded) && comp.loaded.length) comp.emit('pushLoaded');
+            else if (!comp.next_wait) comp.emit('loadNext');
         }
         /* --- вкладки «Всё · сервисы · ＋ Мои сервисы» и «Сериалы · Фильмы» (задача 16) --- */
         function tab(box, key, text, on, cls) {
@@ -858,6 +890,16 @@
             if (c.items.length > n && c.items[c.active] && fn(c.scroll, 'update')) c.scroll.update(c.items[c.active].render(true));
         }
         function stop() {
+            if (desktop) {
+                bodyClass('bs-desktop-home', false);
+                bodyClass('bs-desktop-compact', false);
+                if (h.root) {
+                    h.root.removeEventListener('wheel', h.desktopWheel, false);
+                    h.root.removeEventListener('scroll', h.desktopScroll, false);
+                }
+                if (desktopUpdate) comp.scroll.update = desktopUpdate;
+                if (desktopMinus) comp.scroll.minus = desktopMinus;
+            }
             if (phoneLook()) bodyClass('bs-stream-touch-tabs', false);
             h.dead = true;
             voteFree(h);
@@ -888,14 +930,15 @@
 
         return {
             onCreate: function () { S.homes = (S.homes || 0) + 1; try { build(); } catch (e) { plain(e); } },
-            onStart: function () { art.resume(); homeViewport(comp.html); },
-            onPause: function () { art.pause(); if (phoneLook()) bodyClass('bs-stream-touch-tabs', false); },
-            onResize: function () { art.resize(); homeViewport(comp.html); },
+            onStart: function () { art.resume(); h.desktopPaused = false; if (desktop) { bodyClass('bs-desktop-home', true); h.desktopScroll(); } else homeViewport(comp.html); },
+            onPause: function () { art.pause(); h.desktopPaused = true; if (desktop) { bodyClass('bs-desktop-home', false); bodyClass('bs-desktop-compact', false); } if (phoneLook()) bodyClass('bs-stream-touch-tabs', false); },
+            onResize: function () { art.resize(); if (!desktop) homeViewport(comp.html); },
             onController: function (ctrl) {
                 if (h.dead || !ctrl || !bill) return;
                 var t = ctrl.toggle;
                 // главная открылась или вернулись на неё — на афише (как у Netflix), если были на ней
                 ctrl.toggle = function () {
+                    if (desktop) return t.apply(this, arguments);
                     // сменили вкладку пультом — фокус снова на вкладках; был на вкладках (ушли в полосу и вернулись) — туда же
                     try { secLate(SEC_LATE.length, true); } catch (x) {}  // вернулись на главную: раздел мог появиться — его вкладку до фокуса
                     if (S.tabsFocus) { var f = S.tabsFocus; S.tabsFocus = ''; if (toTabs(f)) return; }
@@ -910,7 +953,8 @@
             },
             onInstance: function (item, data) {
                 // Rows arrive asynchronously; size their cards after the core appends them.
-                if (phoneLook()) frame(function () { if (!h.dead) homeViewport(comp.html); });
+                if (desktop) frame(function () { desktopFeed(); });
+                else if (phoneLook()) frame(function () { if (!h.dead) homeViewport(comp.html); });
                 if (h.dead || !data) return;
                 try {
                     if (data.bs_mark === 'svc') {
