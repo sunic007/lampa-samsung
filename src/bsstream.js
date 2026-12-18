@@ -1572,6 +1572,9 @@ var BSStream = (function () {
     }
     /* ---------- данные ---------- */
 
+    // A UI selection owns its copy; late catalogue/provider updates cannot rewrite it.
+    function selectedCardCopy(card) { return JSON.parse(JSON.stringify(card || {})); }
+
     /** Топ 10 за день (TMDB trending/{movie|tv}/day, кеш bsstyle 6 ч); номер — в карточке (bs_rank). */
     function top10(type, cb) {
         S2()._list(type === 'tv' ? 'top_t' : 'top_m', 'trending/' + type + '/day', function (r) {
@@ -6884,6 +6887,14 @@ var BSStream = (function () {
             for (i = 0; i < names.length; i++) {
                 x = ssLive(st.names[names[i]]);
                 if (!x || dup.indexOf(x) >= 0) continue;
+                // Keep catalogue deduplication, but never merge conflicting external IDs.
+                var leftIds = ssExt(c), rightIds = ssExt(x.c), conflict = false;
+                leftIds.forEach(function (key) {
+                    rightIds.forEach(function (other) {
+                        if (key.split(':')[0] === other.split(':')[0] && key !== other) conflict = true;
+                    });
+                });
+                if (conflict) continue;
                 // тот же источник, другой id: повтор, если общий id Кинопоиска / IMDb или то же название и та же дата (до дня)
                 if (x.g === g && names[i].charAt(0) !== '#' && !(d && d === ssDate(x.c))) continue;
                 dup.push(x);
@@ -7481,13 +7492,13 @@ var BSStream = (function () {
         function pick(e, t) {
             noBack();
             if (stale) return;                             // плитка прежнего запроса — новый ещё ищется
-            var c = e.c, o, k;
+            var c = selectedCardCopy(e.c), o, k;
             if (q) commit(q);
             askLazy();
             object.bs_q = q; object.bs_tab = tab; object.bs_key = ssKey(e); object.bs_idx = sel(rGrid).indexOf(t);
             // карточка не от TMDB/CUB (плагин, Кинопоиск, AI) — как ядро: onSelect её источника; line — заглушка (у нас нет ряда)
             if (e.s && e.sup === 'x' && fn(e.s, 'onSelect')) {
-                try { e.s.onSelect({ data: e.row || { results: [c] }, line: stubLine(), query: q, element: c, item_data: c }, function () {}); }
+                try { e.s.onSelect({ data: { type: e.k, results: [c] }, line: stubLine(), query: q, element: c, item_data: c }, function () {}); }
                 catch (x) {
                     log('источник поиска onSelect', x && x.message);
                     try { Lampa.Noty.show('Не получилось открыть — попробуйте другой результат'); } catch (y) {}

@@ -519,14 +519,14 @@
             for (i = 0; i < names.length; i++) {
                 x = ssLive(st.names[names[i]]);
                 if (!x || dup.indexOf(x) >= 0) continue;
-                // Cross-catalogue title/year collisions are alternatives, not the same selection.
-                var leftIds = ssExt(c), rightIds = ssExt(x.c), shared = false, conflict = false;
+                // Keep catalogue deduplication, but never merge conflicting external IDs.
+                var leftIds = ssExt(c), rightIds = ssExt(x.c), conflict = false;
                 leftIds.forEach(function (key) {
                     rightIds.forEach(function (other) {
-                        if (key.split(':')[0] === other.split(':')[0]) { if (key === other) shared = true; else conflict = true; }
+                        if (key.split(':')[0] === other.split(':')[0] && key !== other) conflict = true;
                     });
                 });
-                if (x.k !== e.k || conflict || (x.g !== g && !shared)) continue;
+                if (conflict) continue;
                 // тот же источник, другой id: повтор, если общий id Кинопоиска / IMDb или то же название и та же дата (до дня)
                 if (x.g === g && names[i].charAt(0) !== '#' && !(d && d === ssDate(x.c))) continue;
                 dup.push(x);

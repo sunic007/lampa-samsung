@@ -473,13 +473,6 @@ var BSPlayer = (function () {
 
     function begin(data) {
         s = { card: currentCard(data), season: data && data.season, episode: data && data.episode, duration: 0, asked: false, chapters: [], tracks: null };
-        try {
-            var identity = window.BSSources && BSSources.identity && BSSources.identity();
-            if (identity && !identity.cancelled && data && data.__bsIdentitySession === identity.id) {
-                s.identity = JSON.parse(JSON.stringify(identity.card));
-                s.season = identity.card.season; s.episode = identity.card.episode;
-            }
-        } catch (e) {}
         removePanelButton('chapters');
         addPanelButton('night', 'Ночь', nightNext);
         addPanelButton('day', 'День', dayNext);
