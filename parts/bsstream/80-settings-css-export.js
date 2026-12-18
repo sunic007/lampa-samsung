@@ -471,6 +471,22 @@
             '.bs-svp .bs-svp__t,.bs-svp .bs-svp__t:before,.bs-svp .bs-svp__t:after,.bs-svp .bs-svp__lg,.bs-svp .bs-svp__done{' + tr('transition', 'none') + '}',
             // и без раскладки на нажатие: transform none ↔ scale() — смена блока-контейнера, раскладка плитки; scale(1) ↔ scale(1.08) — нет
             '.bs-svp__t{' + tr('transform', 'scale(1)') + '}',
+            /* телефон (svcPick: .bs-svp--phone, 1em ≈ 10 px при 390; визуальная проверка 2026-12-18: окно ТВ сжималось до подписей
+             * 8–10 px): плитки — сеткой во всю ширину (3 в ряд при 390, подборки — 2), окно прокручивается, «Готово» — во всю
+             * ширину, подсказки пульта не нужны */
+            '.bs-svp.bs-svp--phone{overflow-y:auto;-webkit-overflow-scrolling:touch}',
+            '.bs-svp--phone .bs-svp__box{position:relative;left:auto;top:auto;width:auto;margin:0 1.6em;padding:1.6em 0 2.4em}',
+            '.bs-svp--phone .bs-svp__title{font-size:3em}',
+            '.bs-svp--phone .bs-svp__sub{font-size:1.7em}',
+            '.bs-svp--phone .bs-svp__grid{display:-webkit-grid;display:grid;grid-template-columns:repeat(auto-fill,minmax(10.5em,1fr));grid-gap:1em}',
+            '.bs-svp--phone .bs-svp__grid--coll{grid-template-columns:repeat(auto-fill,minmax(16em,1fr))}',
+            'body .bs-svp--phone .bs-svp__t{display:block;width:auto;margin:0}',
+            '.bs-svp--phone .bs-svp__bar{height:auto;margin-top:1.6em}',
+            '.bs-svp--phone .bs-svp__cnt{position:static;display:block;text-align:center;line-height:1.6}',
+            '.bs-svp--phone .bs-svp__hint{display:none}',
+            // длинное слово («Мультфильмы») в узкой плитке раздела не залезает под кружок отметки
+            '.bs-svp--phone .bs-svp__t--sec .bs-svp__n{overflow:hidden}.bs-svp--phone.bs-svp--many .bs-svp__t--sec .bs-svp__n{font-size:1.5em;left:2.21em;right:1.87em}',
+            '.bs-svp--phone .bs-svp__done{position:relative;left:auto;display:block;width:auto;margin:.3em 0 0}',
             '.bs-sh .card.focus,.bs-sh .card.hover{' + tr('transform-origin', '50% 0') + '!important}',
             // кадр растёт вниз от верхнего края (не на заголовок ряда); первая карточка ряда — ещё и от левого края (не за край текста)
             '.bs-sh .card .card__view{' + tr('transform-origin', '50% 0') + '!important}',
@@ -602,6 +618,9 @@
             'body.bs-stream .bs-sh.bs-sh--desktop>.bs-sh__ground{-webkit-mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%);mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%)}',
             // зимний слой (src/bsseason.js) здесь тоже высотой с арт и едет с рядами: его дымка в нижних 16% обрывалась светлой полосой под «Топ 10» — гасим тем же затуханием
             'body.bs-stream .bs-sh.bs-sh--desktop>.bs-ssn{-webkit-mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%);mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%)}',
+            // ряд постеров (2:3) на ПК — не выше трети окна: в «Новом году» первый ряд — постеры ширины ядра (291 px при 1920, 436 px
+            // в высоту), их низ с рейтингом уходил за край окна (визуальная проверка 2026-12-18). Кадры 16:9 и «Топ 10» не трогаем
+            'body.bs-stream .bs-sh.bs-sh--desktop .items-line .card:not(.card--wide):not(.bs-st-card){max-width:24vh}',
             '@media (min-width:1025px) and (hover:hover) and (pointer:fine){' +
                 /* низ шапки .85 = верх полосы фильтров: один градиент без шва на 88 px */
                 'body.bs-stream-top.bs-tn-on.bs-desktop-home .bs-tn{height:88px;background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.85) 100%);opacity:1;transform:none;-webkit-transform:none}' +

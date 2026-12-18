@@ -641,6 +641,7 @@
             btnSing = div('bs-kar__b bs-kar__b--main', qb, '▶ Петь');
             btnClear = div('bs-kar__b', qb, 'Очистить');
             hint = div('bs-kar__hint', html);
+            touchOn();
             for (var j = 0; j < cats.length; j++) if (cats[j].id === cat) catAt = j;
             K.screen = self;
             headT.textContent = 'Загружаем песни…';
@@ -658,6 +659,41 @@
                 }, KAR_WARM_AT);
             });
             self.paintQueue();
+        }
+        /* Касание и мышь (телефон, ПК; визуальная проверка 2026-12-18: экран был только для пульта — у элементов нет «selector»,
+         * касание ничего не делало). Нажатие = фокус на этот элемент + ОК, колесо и смахивание по списку — песни вверх / вниз.
+         * Пульт ТВ этих событий не шлёт: его путь не меняется. */
+        function touchOn() {
+            html.addEventListener('click', function (e) { try { tap(e.target); } catch (x) { log('караоке касание', x && x.message); } }, false);
+            html.addEventListener('wheel', function (e) {
+                if (dead || srch || !list.length || !e.deltaY) return;
+                if (area !== 'rows') { area = 'rows'; rowsAt(at); } else rowsAt(Math.max(0, Math.min(list.length - 1, at + (e.deltaY > 0 ? 1 : -1))));
+                paint();
+            }, false);
+            var y0 = null;
+            rowsBox.addEventListener('touchstart', function (e) { y0 = e.touches && e.touches.length === 1 ? e.touches[0].clientY : null; }, false);
+            rowsBox.addEventListener('touchend', function (e) {
+                var t = e.changedTouches && e.changedTouches[0], dy = t && y0 !== null ? t.clientY - y0 : 0;
+                y0 = null;
+                if (dead || !list.length || Math.abs(dy) < 30) return;
+                var n = vis();                                   // смахнули — страница песен (вверх — дальше по списку)
+                off = Math.max(0, Math.min(Math.max(0, list.length - n), dy < 0 ? off + n : off - n));
+                at = off; area = 'rows'; paintRows(); paint();
+            }, false);
+        }
+        function tap(t) {
+            if (dead) return;
+            var i;
+            for (; t && t !== html; t = t.parentNode) {
+                if (t.bsAct && kbBox.contains(t)) { area = 'kb'; kEl = t; return enter(); }
+                if (t === searchEl) { area = 'search'; return enter(); }
+                if (t === btnGuest || t === btnSing || t === btnClear) { area = 'btns'; btnAt = t === btnGuest ? 0 : t === btnSing ? 1 : 2; paint(); return enter(); }
+                if ((i = catEls.indexOf(t)) >= 0) { area = 'cats'; catAt = i; return enter(); }
+                if ((i = rows.indexOf(t)) >= 0) { if (off + i >= list.length) return; area = 'rows'; rowsAt(off + i); paint(); return enter(); }
+                if ((i = fltEls.indexOf(t)) >= 0) { area = 'flt'; fltAt = i; return enter(); }
+                if (abcIn && t.parentNode === abcIn) { area = 'abc'; abcAt = Array.prototype.indexOf.call(abcIn.children, t); return enter(); }
+                if (qs && (i = qs.it.indexOf(t)) >= 0) { area = 'q'; qAt = qOff + i; self.paintQueue(); paint(); return enter(); }
+            }
         }
         /* список: номера песен (или исполнители в «Исполнители А–Я») */
         function setCat(id, keepPos) {
@@ -1227,7 +1263,25 @@
             '.bs-kar-back{position:fixed;left:5%;top:5%;z-index:9999;background:rgba(18,26,49,.94);border-radius:.9em;padding:.55em 1em;color:' + SCR + ';font-size:1.4em;box-shadow:0 .6em 2em rgba(0,0,0,.5);' + flex + ';' + mid + ';cursor:pointer;pointer-events:auto}' +
             '.bs-kar-back__k{font-weight:800;margin-right:.45em}.bs-kar-back__t{color:' + FOG + '}' +
             '.bs-kar-next__l{font-size:1.4em;color:' + FOG + '}' +
-            '.bs-kar-next__t{font-size:1.5em;font-weight:800;line-height:1.25;max-height:2.5em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;word-wrap:break-word}';
+            '.bs-kar-next__t{font-size:1.5em;font-weight:800;line-height:1.25;max-height:2.5em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;word-wrap:break-word}' +
+            // узкое окно (телефон, ≤720 px; ТВ — 1280/1920, сюда не попадает; визуальная проверка 2026-12-18: при 390 px три колонки
+            // не влезали — строки песен 14 px шириной под «Очередью»): одна колонка с прокруткой — разделы строкой с прокруткой
+            // вбок, песни на всю ширину, очередь и кнопки под ними; подсказки пульта не нужны
+            '@media screen and (max-width:720px){' +
+                'body .bs-kar.bs-kar{padding:.8em 4vw 2em;overflow-y:auto;-webkit-overflow-scrolling:touch}' +
+                'body .bs-kar .bs-kar__note{display:none}' +
+                '.bs-kar__logo{margin-right:.6em}' +
+                'body .bs-kar .bs-kar__main{display:block;height:auto;contain:none;margin-top:.6em}' +
+                'body .bs-kar .bs-kar__cats{width:auto;margin:0 0 .6em;white-space:nowrap;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;padding:.25em .1em}' +
+                'body .bs-kar .bs-kar__cat{display:inline-block;vertical-align:top;margin:0 .35em 0 0;contain:none;overflow:visible}' +
+                '.bs-kar__sep{display:none}' +
+                'body .bs-kar .bs-kar__mid{margin-right:0}' +
+                'body .bs-kar .bs-kar__q{width:auto;height:auto;margin-top:.6em;padding-bottom:.9em}' +
+                'body .bs-kar .bs-kar__b--guest{position:relative;left:auto;right:auto;bottom:auto;display:block;margin-top:.6em}' +
+                '.bs-kar__qb{position:relative;left:auto;right:auto;bottom:auto;margin-top:.6em}' +
+                '.bs-kar__hint{display:none}' +
+                '.bs-kar__d{margin:0 .5em}' +
+            '}';
         var st = document.createElement('style');
         st.id = 'bs-kar-css';
         st.textContent = c;
