@@ -3,6 +3,9 @@
 //!part Общие имена (S, помощники, константы) — в 00-core.js. Строки //!part в склейку не попадают.
     /* ---------- данные ---------- */
 
+    // A UI selection owns its copy; late catalogue/provider updates cannot rewrite it.
+    function selectedCardCopy(card) { return JSON.parse(JSON.stringify(card || {})); }
+
     /** Топ 10 за день (TMDB trending/{movie|tv}/day, кеш bsstyle 6 ч); номер — в карточке (bs_rank). */
     function top10(type, cb) {
         S2()._list(type === 'tv' ? 'top_t' : 'top_m', 'trending/' + type + '/day', function (r) {

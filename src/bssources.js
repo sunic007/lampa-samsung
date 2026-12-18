@@ -21,6 +21,119 @@
 var BSSources = (function () {
     'use strict';
 
+    // BUG-031: catalogue identity and provider IDs have separate namespaces.
+    var identitySeq = 0, identitySession = null;
+    function identityCopy(o) { return JSON.parse(JSON.stringify(o || {})); }
+    function identityNorm(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-z0-9а-я]+/g, ' ').replace(/^\s+|\s+$/g, ''); }
+    function identityOf(c) {
+        c = c || {};
+        var ext = c.external_ids || {}, kp = /^KP_(\d+)$/i.exec(String(c.id || ''));
+        var result = { id: c.id, tmdb: String(c.tmdb_id || ext.tmdb_id || ((c.source === 'tmdb' || c.source === 'cub') ? c.id : '') || ''),
+            imdb: String(c.imdb_id || ext.imdb_id || '').toLowerCase(), kp: String(c.kinopoisk_id || c.kp_id || ext.kinopoisk_id || (kp && kp[1]) || ''),
+            title: identityNorm(c.title || c.name), original: identityNorm(c.original_title || c.original_name),
+            year: parseInt(c.release_date || c.first_air_date || c.year, 10) || 0,
+            type: c.media_type || c.type || (c.original_name || c.first_air_date || c.number_of_seasons ? 'tv' : c.release_date || c.original_title ? 'movie' : ''),
+            runtime: +(c.runtime || c.duration || (c.episode_run_time || [])[0]) || 0,
+            season: c.season === undefined ? c.season_number : c.season, episode: c.episode === undefined ? c.episode_number : c.episode };
+        if (!/^[1-9]\d*$/.test(result.tmdb)) result.tmdb = '';
+        if (!/^[1-9]\d*$/.test(result.kp)) result.kp = '';
+        if (!/^tt\d+$/.test(result.imdb)) result.imdb = '';
+        if (result.type === 'film') result.type = 'movie';
+        if (result.type === 'series' || result.type === 'serial') result.type = 'tv';
+        if (result.type !== 'movie' && result.type !== 'tv') result.type = '';
+        return result;
+    }
+    function identityMatch(selected, candidate) {
+        var a = identityOf(selected), b = identityOf(candidate), conflict = false;
+        ['tmdb', 'imdb', 'kp'].forEach(function (k) { if (a[k] && b[k] && a[k] !== b[k]) conflict = true; });
+        if (conflict || (a.type && b.type && a.type !== b.type)) return false;
+        if (a.year && b.year && Math.abs(a.year - b.year) > 1) return false;
+        if (a.season != null && b.season != null && +a.season !== +b.season || a.episode != null && b.episode != null && +a.episode !== +b.episode) return false;
+        if (a.runtime && b.runtime && Math.abs(a.runtime - b.runtime) > Math.max(3, a.runtime * 0.1)) return false;
+        var title = a.title && (a.title === b.title || a.title === b.original) || a.original && (a.original === b.title || a.original === b.original);
+        return !((a.title || a.original) && (b.title || b.original) && !title);
+    }
+    function identityPick(card, list) {
+        var found = -1;
+        for (var i = 0; i < list.length; i++) if (identityMatch(card, list[i])) {
+            for (var j = 0; j < i; j++) if (identityMatch(card, list[j]) && !identityMatch(list[j], list[i])) return -1;
+            if (found < 0) found = i;
+        }
+        return found;
+    }
+    /** Явный конфликт: общий вид идентификатора (TMDB / IMDb / Кинопоиск) с разным значением, разный тип или год дальше
+     *  ±1. Названия, длину и серию не сверяем: плагины пишут туда «Серия 1», «Дюна (2021) 1080p HDRezka», имя озвучки.
+     *  Нет данных — конфликта нет. Совпал хоть один идентификатор — это тот же фильм. idsOnly — только идентификаторы. */
+    function identityConflict(selected, candidate, idsOnly) {
+        if (!candidate || typeof candidate !== 'object') return false;
+        var a = identityOf(selected), b = identityOf(candidate), same = false, bad = false;
+        ['tmdb', 'imdb', 'kp'].forEach(function (k) { if (a[k] && b[k]) { if (a[k] === b[k]) same = true; else bad = true; } });
+        if (bad) return true;
+        if (same || idsOnly) return false;
+        if (a.type && b.type && a.type !== b.type) return true;
+        return !!(a.year && b.year && Math.abs(a.year - b.year) > 1);
+    }
+    function identityBegin(card) {
+        // прежний поиск сменён новым: проверяем только новый, прежнему держать нечего
+        var prev = identitySession;
+        if (prev) { if (!prev.cancelled) { prev.cancelled = true; prev.cancelAt = Date.now(); } prev.released = true; }
+        var copy = identityCopy(card);
+        function freeze(o) { if (!o || typeof o !== 'object') return; Object.keys(o).forEach(function (k) { freeze(o[k]); }); if (Object.freeze) Object.freeze(o); }
+        freeze(copy);
+        identitySession = { id: ++identitySeq, card: copy, cancelled: false, until: Date.now() + 75000 };
+        return identitySession;
+    }
+    function identityAlive(session, current, now) { return !!session && session === current && !session.cancelled && (now === undefined || session.started || now <= session.until); }
+    /** Поиск кончился сам (видео пошло, заставку сняли, заставка не нужна): дальше Player.play не проверяем. */
+    function identityEnd() { if (identitySession && !identitySession.cancelled) identitySession.ended = true; }
+    /** Отмена поиска: ссылка, запрошенная до неё, видео не включит — пока человек сам не нажал ОК или мышью (blockLate,
+     *  своих слушателей не ставим), не дольше минуты (как stalePlay). Поиск уже кончился сам — держать нечего. */
+    function identityCancel() {
+        var s = identitySession;
+        if (!s || s.cancelled) return;
+        s.cancelled = true; s.cancelAt = Date.now();
+        if (s.ended) s.released = true;
+    }
+    /* Player.play при поиске источника. Не пускаем только: запуск после отмены (см. identityCancel) и — пока поиск идёт —
+     * запуск с карточкой (data.movie / data.card) явно другого фильма. Остальное идёт как есть, данные плеера не трогаем:
+     * у ссылки без карточки, с названием «Серия 1» или «Дюна (2021) 1080p HDRezka» конфликта нет; повторный запуск при
+     * открытом плеере (озвучка, качество, следующая серия) не держим. Запросы ядра и плагинов не оборачиваем. */
+    function identityHooks() {
+        var P = Lampa.Player, play = P.play;
+        if (play.__bsIdentity) return;
+        P.play = function (data) {
+            var session = identitySession, card = data && (data.movie || data.card);
+            if (session && session.cancelled) {
+                if (!session.released && Date.now() - session.cancelAt < 60000) return;
+            }
+            else if (session && !session.ended && identityConflict(session.card, card)) {
+                log('запуск другого фильма — не включаю', (card.title || card.name || '') + ' ' + (card.id || ''));
+                if (search) search.identityConflict = true;
+                if (veil && search) sLater(function () { if (identityAlive(session, identitySession)) fallback('fake'); }, 0);
+                return;
+            }
+            return play.apply(this, arguments);
+        };
+        P.play.__bsIdentity = true;
+    }
+    function identityFailure() {
+        var card = veil ? identityCopy(veil.card) : null;
+        identityCancel(); searchStop(); search = null; veilOff();
+        try { cancelled = { id: card ? card.id : 0, at: Date.now() }; blockLate(); } catch (e) {}   // запоздалая ссылка — до ОК человека
+        try {
+            Lampa.Select.show({ title: 'Не удалось найти подходящий источник для этого фильма.', items: [
+                { title: 'Повторить поиск', action: 'retry' }, { title: 'Выбрать источник', action: 'source' }, { title: 'Назад', action: 'back' }
+            ], onSelect: function (item) {
+                Lampa.Select.close();
+                if (item.action === 'retry' && card) {
+                    try { var a = Lampa.Activity.active(); playOn($(a.activity.render()), card); } catch (e) {}
+                }
+                else if (item.action === 'source') { identitySession = null; try { if (window.BSFix) BSFix.openSources(); } catch (e) {} }
+                else leaveSource();
+            }, onBack: function () { Lampa.Select.close(); } });
+        } catch (e) { notyOut('Не удалось найти подходящий источник для этого фильма.'); }
+    }
+
     function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
     function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
     function on(k, def) { var v = lsGet(k); return v === null ? def : v === 'true'; }
@@ -345,7 +458,7 @@ var BSSources = (function () {
      *  поиска, как «Смотреть»): поиск по источникам, заставка, ОК на кнопке плагина. body — карточка. true — нажали. */
     function playOn(body, card, key) {
         var btns = [];
-        if (!body || !card || !(card.id > 0)) return false;
+        if (!body || !card || !card.id) return false;
         body.find('.buttons--container > .full-start__button').each(function () { btns.push($(this)); });
         /* Торренты выбраны для этого названия (экран «Источник») или главным (настройки) — сразу список раздач ядра, без
          * заставки и перебора. Выбранный для названия онлайн-источник главнее главного (как у остальных). Торренты потом
@@ -494,6 +607,10 @@ var BSSources = (function () {
     function onActivity(e) {
         if (pf && !pfAlive(pf)) pfStop();                        // ушли с карточки — проверка заранее кончается сразу
         if (!e || (e.type !== 'init' && e.type !== 'archive')) return;
+        if (e.type === 'init' && e.component === 'full' && identitySession && !identitySession.ended && !identitySession.cancelled) {
+            var nextCard = e.object && (e.object.movie || e.object.card), nextId = nextCard ? nextCard.id : e.object && e.object.id;
+            if (nextId && nextId != identitySession.card.id) { identityCancel(); try { cancelled = { id: identitySession.card.id, at: Date.now() }; blockLate(); } catch (x) {} searchStop(); search = null; veilOff(); }
+        }
         try { if (e.type === 'init') lateScreen(e); } catch (x) {}
         // вне экранов сторонних плагинов ключи — Skaz: их читают «продолжить» и автопереход (bscontinue, bsfix)
         swapTo(compOwner(e.component) || 'skaz');
@@ -773,7 +890,7 @@ var BSSources = (function () {
     /** Один и тот же источник: id совпадают или это плагины одной группы (одинаковая кнопка — Online Mod / VOD). */
     function sameSource(a, b) { var x = byId(a), y = byId(b); return a === b || !!(x && y && x.group && x.group === y.group); }
     function nameOf(id) { var s = byId(id); return s ? s.name : id === TORRENTS ? 'Торренты' : 'Skaz'; }
-    function activeMovieId() { try { var a = Lampa.Activity.active(); return (a.movie || a.card || {}).id || 0; } catch (e) { return 0; } }
+    function activeMovieId() { if (veil && identityAlive(identitySession, identitySession)) return identitySession.card.id; try { var a = Lampa.Activity.active(); return (a.movie || a.card || {}).id || 0; } catch (e) { return 0; } }
 
     /* Источники, которые человек добавил сам (свои плагины в «Расширениях»), тоже участвуют: на карточке — любая кнопка
      * онлайн-источника. Известные — по порядку order(), свои — за ними, как стоят на карточке. Ключ кнопки: id из списка
@@ -953,7 +1070,7 @@ var BSSources = (function () {
     function isTv(card) { return !!(card && (card.original_name || card.number_of_seasons || card.first_air_date)); }
     /** Ставить ли заставку: фильм — всегда; сериал — только начатый (иначе плагин ждёт выбора серии). */
     function veilWanted(card) {
-        if (!card || !(card.id > 0) || lsGet('bs_auto_source') === 'false') return false;
+        if (!card || !card.id || lsGet('bs_auto_source') === 'false') return false;
         if (!isTv(card) || streamEp(card)) return true;
         try { return (window.BSContinue && BSContinue._load ? BSContinue._load() : []).some(function (r) { return r && r.card && r.card.id == card.id; }); }
         catch (e) { return false; }
@@ -1122,13 +1239,22 @@ var BSSources = (function () {
     }
     function veilOn(card) {
         veilOff();
-        if (!veilWanted(card)) return false;
+        var ep = null, selected = card;
+        try { ep = window.BSStream && window.BSStream._state.ep; } catch (e) {}
+        if (ep && card && ep.id == card.id) {
+            selected = identityCopy(card);
+            selected.season = ep.s; selected.episode = ep.e;
+        }
+        card = identityBegin(selected).card;
+        if (!veilWanted(card)) { identityEnd(); return false; }
         try {
             veilCss();
             var el = $('<div class="bs-veil"><div class="bs-veil__box"><div class="bs-veil__title"></div><div class="bs-veil__spin"></div>' +
                 '<div class="bs-veil__text"></div><div class="bs-veil__step"></div><div class="bs-veil__bar"><div class="bs-veil__fill"></div></div>' +
-                '<div class="bs-veil__hint">Назад — отменить</div></div></div>');
-            el.find('.bs-veil__title').text(card.title || card.name || '');
+                '<button type="button" class="bs-veil__cancel">Отмена</button><div class="bs-veil__hint">Назад — отменить</div></div></div>');
+            el.find('.bs-veil__title').text((card.title || card.name || '') + ' · ' + (identityOf(card).year || '') + ' · ' + (isTv(card) ? 'Сериал' : 'Фильм'));
+            var cancelButton = el.find('.bs-veil__cancel');
+            if (typeof cancelButton.on === 'function') cancelButton.on('click', veilCancel);
             el.find('.bs-veil__text').text('Подбираю, где посмотреть…');
             if (card.poster_path) el.find('.bs-veil__box').prepend($('<img class="bs-veil__img">').attr('src', posterUrl(card.poster_path)));
             $('body').append(el);
@@ -1149,7 +1275,7 @@ var BSSources = (function () {
             veilStep();
             veilTick();
             return true;
-        } catch (e) { log('заставка', e.message); veilOff(); return false; }
+        } catch (e) { log('заставка', e.message); veilOff(); identityEnd(); return false; }
     }
     function veilSay(t) { try { if (veil) veil.el.find('.bs-veil__text').text(String(t)); } catch (e) {} }
     /** «Источник 2 из 5 · Z01 · 12 с» и полоска: какой по счёту источник проверяем (search.tried) из включённых (order),
@@ -1184,6 +1310,7 @@ var BSSources = (function () {
      * включалось бы там. Следим с того мига, как карточку или экран источника увидели (афиша «Стрима» поднимает
      * заставку раньше, чем откроется карточка). Чужой экран не закрываем. */
     function veilLeft() {
+        identityCancel();
         log('поиск: с карточки ушли — останавливаю');
         try { cancelled = { id: veil && veil.card ? veil.card.id : 0, at: Date.now() }; blockLate(); } catch (e) {}
         veilOff();
@@ -1211,6 +1338,7 @@ var BSSources = (function () {
         runStop();
         if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; }
         if (!v) return;
+        identityEnd();                                           // BUG-031: проверка Player.play — только пока идёт поиск под заставкой
         clearTimeout(v.all); clearTimeout(v.step); clearTimeout(v.ext); clearInterval(v.tick);
         ['keydown', 'keyup', 'keypress'].forEach(function (t) { window.removeEventListener(t, v.keys, true); });
         try { v.el.remove(); } catch (e) {}
@@ -1324,6 +1452,7 @@ var BSSources = (function () {
     }
     function veilGiveUp(t) {
         if (!veil || askBack() || streamManualStay() || streamFail('Не получилось включить серию — выберите серию или источник')) return;
+        if (search && search.identityConflict) return identityFailure();
         veilOff();
         search = null;
         try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
@@ -1343,6 +1472,7 @@ var BSSources = (function () {
         var off = function (e) {
             if (e && e.type === 'keydown' && !OK_KEYS[e.keyCode || e.which]) return;
             cancelled.block = false;
+            if (identitySession && identitySession.cancelled) identitySession.released = true;
             window.removeEventListener('keydown', off, true);
             window.removeEventListener('click', off, true);
         };
@@ -1374,6 +1504,7 @@ var BSSources = (function () {
     }
     function sourceNow() { try { var a = Lampa.Activity.active(); return a && compOwner(a.component) ? a : null; } catch (e) { return null; } }
     function veilCancel() {
+        identityCancel();
         var c = { id: veil && veil.card ? veil.card.id : 0, at: Date.now(), leave: true }, wasOpen = playerOpen();
         var under = wasOpen ? sourceNow() : null;                // экран источника под плеером: с него уйдём после закрытия плеера
         cancelled = c;
@@ -1414,7 +1545,7 @@ var BSSources = (function () {
         if (!c.block || c.late || veil || search || Date.now() - c.at > LATE_SCREEN || !compOwner(e.component)) return;
         try { id = (e.object && e.object.movie && e.object.movie.id) || 0; } catch (x) { id = 0; }
         if (!id || !c.id || id != c.id) return;
-        if (isWanted(id)) { c.block = false; return; }
+        if (isWanted(id)) { c.block = false; if (identitySession) identitySession.released = true; return; }
         c.leave = c.late = true;
         setTimeout(function () {
             c.leave = false;
@@ -1810,6 +1941,13 @@ var BSSources = (function () {
     }
     /** Список источника на экране: сами жмём первый вариант (фильм) или нужную серию. true — шаг поиска продолжается
      *  (ждём ссылку, новый список или следующий балансер); false — сами не можем, дальше как раньше. */
+    /** Данные пункта списка плагина (json / movie / card), если плагин их положил; иначе null. */
+    function itemCard(el) {
+        var d = null;
+        try { d = typeof el.data === 'function' ? el.data('json') || el.data('movie') || el.data('card') : null; } catch (e) {}
+        if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { d = null; } }
+        return d && typeof d === 'object' ? d : null;
+    }
     function autoTry() {
         if (!veil || veil.playing || !search || !autoOn() || playerOpen()) return false;
         var sc = screenNow(), who = sc ? compOwner(sc.comp) : '', src = byId(who);
@@ -1830,10 +1968,17 @@ var BSSources = (function () {
         balNow(sc.root);
         var w = wantEp(), idx = 0, i, loose = isLoose(run.cur), mp = null;
         if (isTv(veil.card) && !w) return false;                 // серию выбирает человек
+        // BUG-031: пункт с данными явно другого фильма (другой id, тип, год) не жмём; данных у пункта нет — как раньше, первый
+        var candidates0 = [];
+        if (!w) {
+            for (i = 0; i < els.length; i++) candidates0.push(itemCard(els.eq(i)));
+            for (idx = 0; idx < els.length && identityConflict(veil.card, candidates0[idx]); idx++) {}
+            if (idx >= els.length) { log('поиск: в списке только другие фильмы'); search.identityConflict = true; return runFail('fake'); }
+        }
         // VK Видео, Rutube: первый пункт — не обязательно этот фильм; берём первый с его названием, нет такого — дальше
         if (loose && !w) {
             idx = -1;
-            for (i = 0; i < els.length && idx < 0; i++) if (looseOk(veil.card, textOf(els.eq(i)))) idx = i;
+            for (i = 0; i < els.length && idx < 0; i++) if (looseOk(veil.card, textOf(els.eq(i))) && !identityConflict(veil.card, candidates0[i])) idx = i;
             if (idx < 0) { log('поиск: в «' + run.cur + '» нет ролика с названием фильма'); return runFail('fake'); }
         }
         if (w) {
@@ -1895,6 +2040,8 @@ var BSSources = (function () {
             search.miss = null; search.found = true;             // серия в источниках есть — «нет» и «ещё не вышла» в конце уже неправда
         }
         if (run.clicks >= CLICK_MAX) return runFail('nolink');
+        // серия: номер уже сверен выше (в т. ч. сквозной) — здесь только чужие идентификаторы
+        if (w && identityConflict(veil.card, itemCard(els.eq(idx)), true)) { search.identityConflict = true; return runFail('fake'); }
         run.clicks++;
         run.sig = els.length + '|' + textOf(els.eq(0));
         run.at = Date.now();
@@ -2231,6 +2378,8 @@ var BSSources = (function () {
                     // онлайн не нашлось нигде — торренты, если включены (последними, главный источник не трогаем)
                     if (torrentLast(s, btns)) return;
                     if (streamFail(s.miss && !fb ? missSay(s.miss, '') : fb ? 'Рабочий источник не найден — выберите серию или источник' : 'Серии нет ни в одном источнике — попробуйте позже')) return;
+                    // BUG-031: источники предлагали только другой фильм — говорим об этом вместо «нет нигде»
+                    if (veil && s.identityConflict) return identityFailure();
                     search = null;
                     veilOff();
                     // видео не пошло нигде (fallback) — фильм есть, просто не играет: выбрать вручную
@@ -2288,6 +2437,7 @@ var BSSources = (function () {
     }
 
     function start() {
+        try { identityHooks(); } catch (e) { log('identity', e.message); }
         try { migrate(); } catch (e) { log('перенос настроек', e.message); }
         // отказ Skaz помним 7 дней — а человек мог за это время войти или оплатить: при запуске переспрашиваем сервер
         try { if (lsGet('bs_src_denied_skaz') && skazUser()) skazRecheck(); } catch (e) { log('Skaz', e.message); }
@@ -2303,7 +2453,7 @@ var BSSources = (function () {
         try { loadAll(); } catch (e) { log('подключение', e.message); }
     }
 
-    return { _skazRecheck: skazRecheck, start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
+    return { _identityOf: identityOf, _identityMatch: identityMatch, _identityPick: identityPick, _identityConflict: identityConflict, _identityEnd: identityEnd, _identityBegin: identityBegin, _identityAlive: identityAlive, _identityCancel: identityCancel, identity: function () { return identitySession; }, _skazRecheck: skazRecheck, start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         isTorrent: isTorrent, torrentOpen: function (btn) { return torrentOpen(btn, null); }, torrentMain: torrentMain, _torrentsOn: torrentsOn,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
