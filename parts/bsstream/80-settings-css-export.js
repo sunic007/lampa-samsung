@@ -872,6 +872,7 @@
             '.bs-sx__src.focus .bs-sx__state{color:' + INK + '}',
             '.bs-sx__src.focus .bs-sx__state--ok{color:' + NIGHT + '}',
             '.bs-sx__vh{font-size:1.6em}',
+            '.bs-sx__back{display:none}',
             '.bs-sx__note{margin-top:1em;color:' + FOG + ';line-height:1.5}',
             '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.39em;line-height:1.4}',
             // «Все серии»: колонка слева — столбец по высоте экрана с полем снизу 5% (безопасная зона ТВ); сезоны сжимаются и
@@ -984,7 +985,8 @@
         out = out.concat(
             focusFill('body.bs-stream .menu .menu__item:not(.traverse)', 0),
             focusFill('body.bs-stream .bs-sf .full-start__button,.bs-sf-btn,.bs-sf__chip'),
-            focusFill('.bs-sh__btn'),
+            // Keep the button's hit rectangle fixed; animate only its paint layer.
+            focusFill('.bs-sh__btn', 0),
             focusFill('.bs-tab'),
             focusCard('.bs-svp__t', 0.58, 1.08),                // «Мои сервисы»: рамка .38em — не тоньше 4 px и при 1280 (6 px при 1920), рост 1.08
             focusCard('.bs-sf__tile', 1, 1.1),
@@ -1018,15 +1020,26 @@
                 '.bs-ss__grid>:nth-child(3n){margin-right:4%}' +
                 '.bs-ss__grid>:nth-child(2n){margin-right:0}' +
                 '.bs-ss__name{font-size:18px}' +
-                'body.bs-stream-top.bs-tn-on .bs-tn__row{font-size:16px;padding-top:calc(5vh + 3px);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}' +
-                'body.bs-stream-top.bs-tn-on .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}' +
-                'body.bs-stream-top .bs-tn .bs-tn__i{min-width:44px;min-height:48px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}' +
-                'body.bs-stream-top .bs-tn .bs-tn__i--mine{-webkit-order:-1;order:-1}' +
+                'body.bs-stream-top.bs-tn-on .bs-tn--touch .bs-tn__row{font-size:16px;padding-top:calc(5vh + 3px);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}' +
+                'body.bs-stream-top.bs-tn-on .bs-tn--touch .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}' +
+                'body.bs-stream-top .bs-tn--touch .bs-tn__i{min-width:44px;min-height:48px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}' +
+                'body.bs-stream-top .bs-tn--touch .bs-tn__i--mine{-webkit-order:-1;order:-1}' +
                 'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:calc(5vh + 72px)}' +
                 'body.bs-stream .bs-tabs__vp{overflow-x:auto}' +
                 'body.bs-stream .bs-tab{min-height:44px;box-sizing:border-box}' +
             '}',
+            '@media screen and (max-width:1279px){' +
+                '@supports(display:grid){.bs-ss__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:16px}.bs-ss__grid:after{display:none}.bs-ss__grid>.bs-ss__tile,.bs-ss__grid>.bs-ss__ai{float:none;width:100%;min-width:140px;margin:0!important;padding-bottom:56.25%;box-sizing:border-box}}' +
+            '}',
+            '@media screen and (max-width:360px){body.bs-stream .bs-sf .bs-sf-play__s{display:none}body.bs-stream .bs-sf .bs-sf-play__t{flex-shrink:0}}',
             '@media screen and (max-width:600px){' +
+                '.bs-sx{flex-direction:column;height:100%;overflow-y:auto;font-size:16px;padding-top:12vh;box-sizing:border-box}' +
+                '.bs-sx .bs-sx__back{display:block;min-height:44px;padding:12px;box-sizing:border-box;margin:8px 0}' +
+                '.bs-sx .bs-sx__left,.bs-sx .bs-sx__right{width:100%;max-width:100%;padding:16px;box-sizing:border-box;flex-shrink:0}' +
+                '.bs-sx .bs-sx__left{border-radius:18px 18px 0 0}' +
+                '.bs-sx .bs-sx__src{min-height:44px;box-sizing:border-box;flex-wrap:wrap;padding:12px;max-width:100%}' +
+                '.bs-sx__name,.bs-sx__state{min-width:0;max-width:100%;white-space:normal;overflow-wrap:break-word;word-wrap:break-word}' +
+                '.bs-sx .bs-sx__state{margin-left:0;flex-basis:100%;margin-top:4px}' +
                 '.bs-ss__tile,.bs-ss__ai{width:100%;padding-bottom:56.25%;margin-right:0!important;min-height:150px}' +
                 'body.bs-stream .bs-sf .full-start__buttons,body.bs-stream .bs-sf .full-start-new__buttons{max-width:100%;-webkit-flex-wrap:wrap;flex-wrap:wrap}' +
                 'body.bs-stream .bs-sf .full-start__button{max-width:100%;margin-right:8px;padding-left:12px;padding-right:12px;min-height:48px}' +
@@ -1037,6 +1050,7 @@
                 'body.bs-stream.selectbox--open .selectbox__content{-webkit-transform:translate3d(0,0,0);transform:translate3d(0,0,0)}' +
                 SB + '.selectbox__body{min-height:0;max-height:72vh;overflow-y:auto;height:auto!important}' +
                 SB + '.selectbox-item{margin:4px 16px;min-height:48px;box-sizing:border-box}' +
+                SB + '.selectbox-item__title,' + SB + '.selectbox-item__subtitle{white-space:normal;min-width:0;max-width:100%;overflow-wrap:break-word;word-wrap:break-word}' +
             '}'
         );
         return out.concat(pagesCss(A, tr, trans(MOVE))).join('\n');

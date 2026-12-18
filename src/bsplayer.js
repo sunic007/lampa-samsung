@@ -759,7 +759,67 @@ var BSPlayer = (function () {
         });
     }
 
+    // Browser shortcuts run before Lampa's TV keypad (where F means Stop).
+    function desktopPlayerReady() {
+        try {
+            if (window.BSDevice && window.BSDevice.tv()) return false;
+            return Lampa.Platform.is('browser') && Lampa.Player.opened();
+        } catch (e) { return false; }
+    }
+    function playerEditing(target) {
+        while (target) {
+            if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || '') || target.isContentEditable) return true;
+            target = target.parentNode;
+        }
+        return false;
+    }
+    function desktopPlayerKey(e) {
+        if (!desktopPlayerReady()) return;
+        var code = e.keyCode || e.which;
+        if (playerEditing(e.target)) {
+            return;
+        }
+        if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229) return;
+        var name = (Lampa.Controller.enabled() || {}).name;
+        if (name !== 'player' && name !== 'player_panel') return;
+        if ([32, 37, 38, 39, 40, 77, 70, 27].indexOf(code) < 0) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (e.repeat && (code === 32 || code === 77 || code === 70 || code === 27)) return;
+        var video = Lampa.PlayerVideo.video();
+        if (code === 32) Lampa.PlayerVideo.playpause();
+        else if (code === 37 || code === 39) Lampa.PlayerVideo.rewind(code === 39);
+        else if (code === 38 || code === 40) Lampa.PlayerVideo.volume((video.volume || 0) + (code === 38 ? 0.05 : -0.05));
+        else if (code === 77) video.muted = !video.muted;
+        else if (code === 70) Lampa.Utils.toggleFullscreen();
+        else if (code === 27) Lampa.Player.close();
+    }
+    function desktopPlayerDoubleClick(e) {
+        if (!desktopPlayerReady() || playerEditing(e.target)) return;
+        var node = e.target;
+        while (node && !/(^|\s)player-video(?:\s|$)/.test(node.className || '')) {
+            if (/(^|\s)(selector|player-panel)(\s|$)/.test(node.className || '')) return;
+            node = node.parentNode;
+        }
+        if (!node) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        Lampa.Utils.toggleFullscreen();
+    }
+    var desktopKeysBound = false;
+    function desktopPlayerEditingKey(e) {
+        // Bubble phase: input's own listeners run before blocking the window TV keypad.
+        if (desktopPlayerReady() && playerEditing(e.target)) e.stopPropagation();
+    }
+    function desktopPlayerKeys() {
+        if (desktopKeysBound) return;
+        desktopKeysBound = true;
+        window.addEventListener('keydown', desktopPlayerKey, true);
+        document.addEventListener('keydown', desktopPlayerEditingKey, false);
+        document.addEventListener('keyup', desktopPlayerEditingKey, false);
+        window.addEventListener('dblclick', desktopPlayerDoubleClick, true);
+    }
+
     function start() {
+        desktopPlayerKeys();
         // баннер концерта 13.11.2026 убран (2.4.x): его счётчик на ТВ больше не нужен
         try { window.localStorage.removeItem('bs_promo'); } catch (e) {}
         try { iptvArrows(); } catch (e) {}

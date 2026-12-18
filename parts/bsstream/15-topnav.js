@@ -99,6 +99,9 @@
         $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
             .on('hover:focus', function () { TN.want = key; if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
         if (phoneLook() && el.addEventListener) el.addEventListener('click', function () { if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
+        if (el.addEventListener) el.addEventListener('focus', function () {
+            if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el);
+        });
     }
     // Desktop Tab bridges Lampa's div selectors to native focus. Remote arrows remain owned by Lampa.
     function topTab(e) {
