@@ -379,6 +379,24 @@
             }
         }, 1);
     }
+    /** Кнопка ядра «Еще» в заголовке ряда — словом «Все», как у «Топ 10» (визуальный проход 2026-12-18: два слова для одного
+     *  действия «открыть весь ряд»). Только текст; «Стрим» выключили — слово ядра обратно (pillWordsBack). */
+    var PILL_WORD = 'Все';
+    function pillWord(e) {
+        if (!S.on || !e || !e.line || (e.type !== 'create' && e.type !== 'visible')) return;
+        var h = e.line.html, m = h && h.querySelector ? h.querySelector('.items-line__head .items-line__more') : null;
+        if (!m || hasCls(m, 'bs-top-all') || m.bsWord !== undefined) return;
+        m.bsWord = m.textContent;
+        $(m).addClass('bs-more-w');
+        m.textContent = PILL_WORD;
+    }
+    function pillWordsBack() {
+        var roots = [$('body')];                                   // и экраны в истории (их нет в документе)
+        try { (Lampa.Activity.all() || []).forEach(function (a) { if (a && a.activity && fn(a.activity, 'render')) roots.push($(a.activity.render())); }); } catch (e) {}
+        roots.forEach(function (r) {
+            try { r.find('.bs-more-w').each(function () { if (this.bsWord !== undefined) { this.textContent = this.bsWord; this.bsWord = undefined; } }).removeClass('bs-more-w'); } catch (e) {}
+        });
+    }
     /** Заглушка на месте постера: значок и название (видна с классом bs-img-fail). */
     /*  Заглушка ставится каждой карточке ряда, а ряд ядро строит целиком в одной задаче: разбор значка SVG (innerHTML) на
      *  каждую карточку — заметная доля своего на нажатие «вниз» (замер «плавно» 2.4.25). Значок разбираем один раз,

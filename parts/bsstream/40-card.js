@@ -96,6 +96,7 @@
                 im.src = url;
             });
         });
+        step('карточка: кадр', function () { narrowArt(body, m); });
         step('карточка: кнопки', function () { buttons(e, m); });
         step('карточка: похожее', function () { similar(start, d, e.link); });
         step('карточка: ряды плагинов', function () { plugRows(body, e.link); });
@@ -104,6 +105,22 @@
         setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
             try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) oneLogo(titleEl[0]); if (titleEl[0] && titleEl.find('img:not(.bs-sf__logo-off)').length) logoOn(titleEl[0]); } } catch (x) {}   // мелкий спрятанный — не логотип
         }, 1500);
+    }
+    /** Окно до 790 px (телефон): ядро убирает кадр карточки — у него там постер слева, а в «Стриме» колонка постера спрятана,
+     *  и верх первого экрана был пустым (~270 px, визуальный проход 2026-12-18). Свой кадр тем же классом (раскладка, .dim ядра
+     *  при прокрутке); нет кадра — постер. Условия ядра те же: не лёгкая версия, не «18+». */
+    function narrowArt(body, m) {
+        if (!body[0] || body.find('.full-start__background').length || (window.innerWidth || 0) > 790 || m.adult) return;
+        try { if (Lampa.Storage.field('light_version')) return; } catch (x) {}
+        var url = m.backdrop_path ? img(m.backdrop_path, 'w780') : m.poster_path ? img(m.poster_path, 'w500') : '';
+        if (!url) return;
+        var im = document.createElement('img');
+        im.className = 'full-start__background bs-sf__bg';
+        im.setAttribute('alt', '');
+        im.onload = function () { im.onload = im.onerror = null; $(im).addClass('loaded'); };
+        im.onerror = function () { im.onload = im.onerror = null; if (im.parentNode) im.parentNode.removeChild(im); };
+        im.src = url;
+        body[0].insertBefore(im, body[0].firstChild);
     }
     /** «Похожее» внизу первого экрана карточки: кадры 16:9 из данных, которые Lampa уже загрузила (рекомендации TMDB,
      *  иначе похожие — у TMDB они хуже). Внутри .full-start-new — в наборе пульта кнопок: вниз с кнопок — сюда, вниз отсюда — дальше
@@ -122,16 +139,20 @@
             if (pic) t.style.backgroundImage = 'url("' + pic.replace(/"/g, '%22') + '")';
             if (!c.source) c.source = (d.movie && d.movie.source) || 'tmdb';
             div('bs-sf__tilename', t, c.title || c.name || '');
-            $(t).on('hover:enter', function () { start[0].bsSim = t; openFull(c); }).on('hover:focus', function () {
-                // плитка в фокусе всегда видна: ряд сдвигается (только transform)
+            // плитка в фокусе всегда видна: ряд сдвигается (только transform)
+            var reveal = function () {
                 var vw = box.offsetWidth || 0, l = t.offsetLeft || 0, w = t.offsetWidth || 0;
-                if (vw) {
-                    // справа — запас под рост плитки (5 % ширины) и рамку с ободком: в конце ряда рамка не обрезается
-                    var pad = Math.ceil(w * 0.09) + 2;
-                    if (l + w - shift > vw - pad) shift = l + w - vw + pad;
-                    if (l - shift < 0) shift = Math.max(0, l);
-                    row.style.webkitTransform = row.style.transform = shift ? 'translateX(' + (-shift) + 'px)' : '';
-                }
+                if (!vw) return;
+                // справа — запас под рост плитки (5 % ширины) и рамку с ободком: в конце ряда рамка не обрезается
+                var pad = Math.ceil(w * 0.09) + 2;
+                if (l + w - shift > vw - pad) shift = l + w - vw + pad;
+                if (l - shift < 0) shift = Math.max(0, l);
+                row.style.webkitTransform = row.style.transform = shift ? 'translateX(' + (-shift) + 'px)' : '';
+            };
+            // мышь (ядро: класс focus и hover:hover, без hover:focus): наведённая плитка у края — тоже целиком, иначе её кольцо резал
+            // край ряда («Крид 3» при 1280, визуальный проход 2026-12-18); прокрутку карточки мышью не трогаем
+            $(t).on('hover:enter', function () { start[0].bsSim = t; openFull(c); }).on('hover:hover', reveal).on('hover:focus', function () {
+                reveal();
                 // длинное название, описание, кнопки в два ряда (720p, «Больше» в размере интерфейса) — «Похожее» ниже края
                 // экрана: прокрутка карточки ядра (Scroll.shift) ровно настолько, чтобы ряд был виден
                 try {
@@ -215,7 +236,7 @@
                 r.find('.bs-sf-nosel').removeClass('bs-sf-nosel').addClass('selector');
                 r.find('.bs-sf-x').removeClass('bs-sf-x');
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
-                r.find('.bs-sf__tname').remove();
+                r.find('.bs-sf__tname, .bs-sf__bg').remove();
                 r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
                 r.find('.bs-book').removeClass('bs-book bs-book-on bs-book--own');
                 r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__under, .bs-sf__play').remove();
