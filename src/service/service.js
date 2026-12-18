@@ -644,7 +644,7 @@ function lanIp(all) {
 function pairOpen(secret, cb) {
     pairClose();
     pairGot = false;
-    var ports = PR('ports').slice(0), P = { server: null, port: 0, secret: secret, bad: Object.create(null), busy: false, bot: '', timer: null, socks: [] };
+    var ports = PR('ports').slice(0), P = { server: null, port: 0, secret: secret, bad: 0, busy: false, bot: '', timer: null, socks: [] };
     pairing = P;
     (function next() {
         var port = ports.shift(), up = false;
@@ -773,13 +773,9 @@ function pairPage(res, code, l, kind, bot) {
 function pairHandle(P, req, res) {
     var u = parseUrl(req.url), m = /^\/p\/([^\/]{1,128})$/.exec(u.pathname || ''), l = pairLang(req.headers['accept-language']);
     if (pairing !== P || !m || (req.method !== 'GET' && req.method !== 'POST')) return pairPage(res, 404, l, 'nf');
-    var ip = (req.socket || req.connection || {}).remoteAddress || 'unknown', now = mono();
-    Object.keys(P.bad).forEach(function (k) { if (now - P.bad[k].at >= 60000) delete P.bad[k]; });
-    var bad = P.bad[ip];
-    if (bad && bad.n >= PR('tries')) return pairPage(res, 429, l, 'nf');
     if (!same(m[1], P.secret)) {
-        if (!bad) bad = P.bad[ip] = { at: now, n: 0 };
-        bad.n++;
+        // адрес подбирают — после tries неверных закрываемся (сначала уходит ответ); счётчик общий, как было
+        if (++P.bad >= PR('tries')) { log('подключение по Wi-Fi: много неверных адресов — закрываю', ''); res.on('finish', function () { if (pairing === P) pairClose(); }); }
         return pairPage(res, 404, l, 'nf');
     }
     if (pairGot) return pairPage(res, 200, l, 'done', P.bot);
@@ -789,7 +785,7 @@ function pairHandle(P, req, res) {
         if (pairing !== P) return pairPage(res, 404, l, 'nf');
         if (err) return pairPage(res, err, l, 'bad');
         var tok = pairToken(b.toString('utf8'));
-        b.fill(0); b = null; // очищаем доступную копию тела формы
+        b.fill(0); // очищаем доступную копию тела формы (после разбора)
         if (!tok) return pairPage(res, 400, l, 'bad');
         P.busy = true;
         // токен — проверить у Telegram (в лог — без токена)

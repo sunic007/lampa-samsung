@@ -279,13 +279,28 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
   }
 
   // ---------- catalog ----------
-  function fetchTimeout(url, opts, ms) {
+  function fetchTimeout(url, opts, ms, jsonBody) {
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var o = opts || {};
     if (ctl) o.signal = ctl.signal;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, ms);
-    return fetch(url, o).then(function (r) { clearTimeout(timer); return r; },
-      function (e) { clearTimeout(timer); throw e; });
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      function finish(e, value) {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        if (e) reject(e); else resolve(value);
+      }
+      var timer = setTimeout(function () {
+        finish(new Error('timeout'));
+        if (ctl) ctl.abort();
+      }, ms);
+      fetch(url, o).then(function (r) {
+        if (done) return;
+        if (!jsonBody) return r;
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).then(function (value) { finish(null, value); }, function (e) { finish(e); });
+    });
   }
 
   function parseCatalog(d) {
@@ -332,8 +347,7 @@ footer a{color:var(--mu);display:inline-block;padding:12px}
         return;
       }
       var url = CATALOG[i++];
-      fetchTimeout(url, { cache: 'no-cache' }, 8000)
-        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      fetchTimeout(url, { cache: 'no-cache' }, 8000, true)
         .then(function (d) {
           parseCatalog(d);
           loadState = 'ok';
