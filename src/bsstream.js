@@ -4104,6 +4104,19 @@ var BSStream = (function () {
         function build() {
             var root = comp.html, ground, info, btns;
             h.root = root;
+            // колесо мыши на главной «Стрим»: ядро шлёт его в «влево/вправо» (фокус по горизонтали), ряды не листались.
+            // Вертикальное колесо — пульт вверх/вниз (Navigator ядра), не чаще раза в 250 мс (2026-12-18).
+            if (root && root.addEventListener && !h.wheelOn) {
+                h.wheelOn = true;
+                root.addEventListener('wheel', function (e) {
+                    var now = Date.now();
+                    if (h.dead || !window.Navigator || typeof Navigator.move !== 'function' || !e.deltaY) return;
+                    if (e.preventDefault) e.preventDefault();
+                    if (now - (h.wheelT || 0) < 250) return;
+                    h.wheelT = now;
+                    try { Navigator.move(e.deltaY > 0 ? 'down' : 'up'); } catch (x) {}
+                }, { passive: false });
+            }
             $(root).addClass('bs-sh bs-sh--' + kind);
             ground = div('bs-sh__ground');
             root.insertBefore(ground, root.firstChild);
