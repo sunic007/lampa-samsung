@@ -1000,6 +1000,45 @@
         // При 720p штатные .22em дают 3px. Внешняя кромка совпадает с краем слоя и после округления.
         out.push('@media(max-width:1600px){' + rowRing + ',' +
             '.bs-sf__tile:before,.bs-se__ep:before,.bs-ss__tile:before,.bs-ss__ai:before{left:-4px;top:-4px;right:-4px;bottom:-4px;border-width:4px}}');
+        out.push(
+            'body.bs-stream .selector:focus{outline:4px solid ' + SCR + ';outline-offset:3px}',
+            '.bs-ss.bs-ss--native{-webkit-flex-direction:column;flex-direction:column}',
+            '.bs-ss.bs-ss--native .bs-ss__kb{width:100%;margin-right:0;padding-right:5.2em;box-sizing:border-box}',
+            '.bs-ss--native .bs-ss__q{min-height:48px;box-sizing:border-box}',
+            '.bs-ss--native input.bs-ss__qt{display:block;width:100%;min-width:0;border:0;padding:0;background:transparent;color:inherit;font:inherit;box-sizing:border-box}',
+            '.bs-ss--native input.bs-ss__qt:focus{outline:4px solid ' + SCR + ';outline-offset:4px}',
+            '.bs-ss--native .bs-ss__keys,.bs-ss--native .bs-ss__row,.bs-ss--native .bs-ss__voice{display:none}',
+            '@media screen and (max-width:900px){' +
+                '.bs-ss{display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column;padding:16px;min-height:0;font-size:16px}' +
+                '.bs-ss .bs-ss__kb,.bs-ss.bs-ss--native .bs-ss__kb{width:100%;margin:0 0 12px;padding-right:0;box-sizing:border-box}' +
+                '.bs-ss__res{width:100%;padding:0;min-height:0;-webkit-flex:1 1 auto;flex:1 1 auto}' +
+                '.bs-ss__tabs{overflow-x:auto;padding:6px 4px 12px}' +
+                '.bs-ss__tab{min-height:44px;padding:12px;font-size:16px;box-sizing:border-box;margin-right:8px}' +
+                '.bs-ss__tile,.bs-ss__ai{width:48%;padding-bottom:27%;margin-right:4%;min-height:100px;box-sizing:border-box}' +
+                '.bs-ss__grid>:nth-child(3n){margin-right:4%}' +
+                '.bs-ss__grid>:nth-child(2n){margin-right:0}' +
+                '.bs-ss__name{font-size:18px}' +
+                'body.bs-stream-top.bs-tn-on .bs-tn__row{font-size:16px;padding-top:calc(5vh + 3px);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}' +
+                'body.bs-stream-top.bs-tn-on .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}' +
+                'body.bs-stream-top .bs-tn .bs-tn__i{min-width:44px;min-height:48px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}' +
+                'body.bs-stream-top .bs-tn .bs-tn__i--mine{-webkit-order:-1;order:-1}' +
+                'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:calc(5vh + 72px)}' +
+                'body.bs-stream .bs-tabs__vp{overflow-x:auto}' +
+                'body.bs-stream .bs-tab{min-height:44px;box-sizing:border-box}' +
+            '}',
+            '@media screen and (max-width:600px){' +
+                '.bs-ss__tile,.bs-ss__ai{width:100%;padding-bottom:56.25%;margin-right:0!important;min-height:150px}' +
+                'body.bs-stream .bs-sf .full-start__buttons,body.bs-stream .bs-sf .full-start-new__buttons{max-width:100%;-webkit-flex-wrap:wrap;flex-wrap:wrap}' +
+                'body.bs-stream .bs-sf .full-start__button{max-width:100%;margin-right:8px;padding-left:12px;padding-right:12px;min-height:48px}' +
+                'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play,body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf .full-start-new__buttons>.button--priority{margin-right:8px}' +
+                'body.bs-stream .bs-sf .bs-sf-play{-webkit-flex-wrap:wrap;flex-wrap:wrap;height:auto;padding-top:10px;padding-bottom:10px}' +
+                'body.bs-stream .bs-sf .bs-sf-play__s{white-space:normal;min-width:0;overflow-wrap:break-word}' +
+                SB + '.selectbox__content{width:100%;left:0;top:auto;bottom:0;max-height:90vh;height:auto!important;border-radius:18px 18px 0 0;padding-bottom:env(safe-area-inset-bottom,0px);-webkit-transform:translate3d(0,100%,0);transform:translate3d(0,100%,0)}' +
+                'body.bs-stream.selectbox--open .selectbox__content{-webkit-transform:translate3d(0,0,0);transform:translate3d(0,0,0)}' +
+                SB + '.selectbox__body{min-height:0;max-height:72vh;overflow-y:auto;height:auto!important}' +
+                SB + '.selectbox-item{margin:4px 16px;min-height:48px;box-sizing:border-box}' +
+            '}'
+        );
         return out.concat(pagesCss(A, tr, trans(MOVE))).join('\n');
     }
 

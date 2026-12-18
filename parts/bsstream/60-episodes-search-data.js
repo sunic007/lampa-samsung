@@ -451,7 +451,7 @@
         for (var i = 0; i < b.length; i++) if (b[i] && b[i].id == c.id && b[i].cat === k) return true;    // как ядро (Results.dmca)
         return false;
     }
-    /** Ответы источников в одном списке: без повторов, по порядку прихода (новое — в конец, прежнее не двигается).
+    /** Ответы источников в одном списке: без повторов; релевантность проверяется до лимитов хранения и выдачи.
      *  Повтор: тот же тип и id (TMDB и CUB — общие id TMDB; у других источников id свои), или тот же тип + название
      *  (или оригинальное) + год у карточки другого источника. В одном ответе — по популярности.
      *  Группа — по источнику, который дал карточку: TMDB и CUB — 'tmdb'; другой источник (плагин, Кинопоиск, AI) — 'x:'+название,
@@ -475,9 +475,29 @@
     function ssLive(x) { for (var i = 0; x && x.by && i < 20; i++) x = x.by; return x || null; }
     /** Кто остаётся из повторов: карточка TMDB/CUB (0) раньше чужой (2), с русским названием (0) раньше без него (1). */
     function ssRank(x) { return (x.g === 'tmdb' ? 0 : 2) + (ssRu(x.c) ? 0 : 1); }
+    /** Rank against both displayed and original titles before applying the result limits. */
+    function ssRelevance(c, q) {
+        var query = ssNorm(q), best = 0;
+        if (!query) return best;
+        [c.title, c.name, c.original_title, c.original_name].forEach(function (title) {
+            var t = ssNorm(title), score = 0;
+            if (t === query) score = 3;
+            else if (t.indexOf(query + ' ') === 0) score = 2;
+            else if ((' ' + t + ' ').indexOf(' ' + query + ' ') >= 0) score = 1;
+            best = Math.max(best, score);
+        });
+        return best;
+    }
+    function ssOrder(list, q) {
+        return list.sort(function (a, b) {
+            // сначала совпадение с запросом, потом порядок прихода (тестер 2.4.22: новое — в конец, прежнее не двигается)
+            return ssRelevance(b.c, q) - ssRelevance(a.c, q) || (a.seq || 0) - (b.seq || 0);
+        });
+    }
     /** Запись e встала на место o (сама или цепочкой замен до отрисовки) — плитку можно заменить на месте. */
     function ssWas(e, o) { for (var i = 0, p = e && e.prev; p && i < 20; i++, p = p.prev) if (p === o) return true; return false; }
     function ssKey(e) { return e ? e.g + ':' + e.k + ':' + e.c.id : ''; }
+    var SS_SEQ = 0;
     function ssAdd(st, rows, title, src) {
         var batch = [], n = 0;
         (isArr(rows) ? rows : []).forEach(function (row) {
@@ -503,11 +523,10 @@
                 if (x.g === g && names[i].charAt(0) !== '#' && !(d && d === ssDate(x.c))) continue;
                 dup.push(x);
             }
-            en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row, t: String(title || (src && src.title) || '') };
+            en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row, t: String(title || (src && src.title) || ''), seq: ++SS_SEQ };
             if (!dup.length) {
                 st.ids[id] = en;
                 names.forEach(function (k) { if (!st.names[k]) st.names[k] = en; });
-                if (st.list.length >= SS_KEEP) return;
                 st.list.push(en);
                 n++;
                 return;
@@ -528,9 +547,11 @@
             was = st.list[at];
             if (was === win && dup.length === 1) return;                   // просто повтор — список не меняется
             for (i = st.list.length - 1; i > at; i--) if (dup.indexOf(st.list[i]) >= 0) st.list.splice(i, 1);
-            if (was !== win) { win.prev = was; st.list[at] = win; }
+            if (was !== win) { win.prev = was; win.seq = was.seq; st.list[at] = win; }
             n++;
         });
+        ssOrder(st.list, st.q);
+        if (st.list.length > SS_KEEP) st.list.length = SS_KEEP;
         if (n && title && st.answered.indexOf(title) < 0) st.answered.push(title);
         return n;
     }

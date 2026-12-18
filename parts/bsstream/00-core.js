@@ -90,23 +90,13 @@ var BSStream = (function () {
         try { Lampa.Noty.show(on ? 'Добавлено в «Мой список»' : 'Убрано из «Моего списка»'); } catch (e) {}
         return on;
     }
-    /** «60% рейтинг» — одно правило для афиши, рядов и карточки. Списки TMDB и карточка (свежие данные) дают разное
-     *  vote_average (6.007 и 5.94): за запуск у фильма одно число — то, что человек увидел первым (тестер 2.4.22 №16). */
-    /*  QA 2.4.68 (BUG-002): то же число — и на плашке постера в рядах главной (её пишет ядро из своей карточки: «5.7» в
-     *  «Топ 10», «5.5» в ряду актёра), и у афиши («55%»). Число у фильма одно (vote): десятые, одно округление. Данные с
-     *  известным временем (bs_vt: список из кеша bsstyle.js — до недели, начатое из памяти bscontinue.js) уступают более
-     *  свежим и данным «сейчас» (ряд из сети, карточка фильма); из двух «сейчас» остаётся первое — число не скачет.
-     *  Число сменилось — уже нарисованные плашки этого фильма переписываем (votePaint; редкий случай, вне нажатия). Плашки
-     *  помним по ссылке (ряд ядро строит вне документа — поиском по документу их не найти) и только пока число ещё может
-     *  смениться: у числа «сейчас» ссылок нет; не больше VOTE_ELS на фильм. */
-    /*  Тестер 2.4.68: (1) память чисел — два поколения по VOTES_GEN фильмов (прежде: 500 и сброс — на главной ~700 фильмов
-     *  с оценкой, после сброса тот же фильм получал второе число: «6.6» и «6.5» в нижних рядах). Запись, которую спросили
-     *  снова, переходит в новое поколение; старое поколение целиком уходит, когда новое заполнено: памяти — не больше
-     *  2 × VOTES_GEN записей, фильм главной не теряется, пока мимо него не прошло VOTES_GEN других.
-     *  (2) Округление — как у плашки ядра: parseFloat(v).toFixed(1) (5.55 → «5.5»), процент — из этого же числа: экраны,
-     *  которые мы не трогаем (сетки разделов, поиск), показывают то же число, что главная.
-     *  (3) Ссылки на плашки — с меткой своей главной (h): главную разобрали — её ссылки отпускаем (voteFree), одна плашка —
-     *  одна ссылка. Число сменилось — все видимые копии переписываются разом (votePaint). */
+    /** Единая шкала для афиши, рядов и карточки: vote_average 0..10 → десятые
+     *  → целый процент. Выбор одинаков для одного набора ответов независимо от
+     *  их порядка: источник TMDB, затем свежесть bs_vt (сеть новее кеша), число
+     *  голосов и оценка. IMDb/KP и CUB Top 100 остаются отдельными показателями.
+     *  Память ограничена двумя поколениями; до VOTE_ELS ссылок на фильм.
+     *  При смене выбранных данных обновляем плашки, афишу и открытую карточку.
+     *  voteFree освобождает ссылки разобранной главной. */
     var VOTES = {}, VOTES_OLD = {}, VOTES_N = 0, VOTES_GEN = 1500, VOTE_LIVE = 9e15, VOTE_ELS = 8;
     function voteGet(k) {
         if (VOTES.hasOwnProperty(k)) return VOTES[k];
@@ -116,20 +106,25 @@ var BSStream = (function () {
         if (++VOTES_N > VOTES_GEN) { VOTES_OLD = VOTES; VOTES = {}; VOTES_N = 1; }
         return (VOTES[k] = e);
     }
-    /** Рейтинг фильма ×10 (целое; 0 — оценки нет). */
+    /** Рейтинг ×10. Приоритет не зависит от порядка ответов: TMDB, свежесть,
+     *  число голосов, затем оценка. Не смешиваем отдельные imdb_rating/kp_rating.
+     *  Вход vote_average всегда в шкале 0..10; 77 не означает 7.7. */
     function vote(c) {
-        var v = c ? parseFloat(c.vote_average + '') : 0, k, t, e, p;
-        if (!(v > 0)) return 0;
+        var v = c ? Number(c.vote_average) : 0, k, t, e, p, src, n, better;
+        if (!(v > 0 && v <= 10) || !isFinite(v)) return 0;
         p = Math.min(100, Math.round(parseFloat(v.toFixed(1)) * 10));
         if (!(p > 0)) return 0;                                  // 0.04 → «0.0»: ядро плашку не ставит
         k = kid(c);
         t = +c.bs_vt > 0 ? +c.bs_vt : VOTE_LIVE;
+        src = !c.source || c.source === 'tmdb' ? 2 : c.source === 'cub' ? 1 : 0;
+        n = Math.max(0, +c.vote_count || 0);
         e = voteGet(k);
-        if (!e) { votePut(k, { p: p, t: t }); return p; }
-        if (t > e.t) {
-            e.t = t;
+        if (!e) { votePut(k, { p: p, t: t, src: src, n: n }); return p; }
+        better = src > e.src || (src === e.src && (t > e.t ||
+            (t === e.t && (n > e.n || (n === e.n && p > e.p)))));
+        if (better) {
+            e.t = t; e.src = src; e.n = n;
             if (p !== e.p) { e.p = p; try { votePaint(e, k); } catch (x) {} }
-            if (t >= VOTE_LIVE) e.els = null;
         }
         return e.p;
     }
@@ -144,7 +139,7 @@ var BSStream = (function () {
         s = voteText(p);
         if (b.textContent !== s) b.textContent = s;
         e = voteGet(kid(el));
-        if (!e || e.t >= VOTE_LIVE) return;
+        if (!e) return;
         l = e.els || [];
         for (keep = [], i = 0; i < l.length; i++) {
             if (l[i].b === b) return;                              // эта плашка уже записана
@@ -170,7 +165,7 @@ var BSStream = (function () {
         var l = e.els || [], s = voteText(e.p), i;
         for (i = 0; i < l.length; i++) if (l[i].b.textContent !== s) l[i].b.textContent = s;
         // афиша главной, если на ней сейчас этот фильм (heroMeta пишет ключ фильма в bsVoteK): её строка — тем же числом
-        l = fn(document, 'querySelectorAll') ? document.querySelectorAll('.bs-sh__match') : [];
+        l = fn(document, 'querySelectorAll') ? document.querySelectorAll('.bs-sh__match, .bs-sf__match') : [];
         s = e.p + '% рейтинг';
         for (i = 0; i < l.length; i++) if (l[i].bsVoteK === k && l[i].textContent !== s) l[i].textContent = s;
     }

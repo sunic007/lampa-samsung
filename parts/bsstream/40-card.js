@@ -73,6 +73,7 @@
             tag(quality(m), 'bs-sf__q');
             tag(pg);
             add(rating(m), 'bs-sf__match');
+            if (line.querySelector('.bs-sf__match')) line.querySelector('.bs-sf__match').bsVoteK = kid(m);
             if (isTv(m)) add(runtime(m));
             add(year);
             if (!isTv(m)) add(runtime(m));

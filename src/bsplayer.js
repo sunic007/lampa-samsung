@@ -539,7 +539,7 @@ var BSPlayer = (function () {
      * субтитры), и кнопка вернулась бы. Значок настроек плеера не прячется: через него и качество, и дорожки. */
     var PANEL_BTNS = [
         ['sleep', 'Сон (таймер)', '.bs-btn-sleep'], ['day', 'День (ярче)', '.bs-btn-day'], ['night', 'Ночь (темнее)', '.bs-btn-night'],
-        ['quality', 'Качество (AUTO)', '.player-panel__quality'], ['tracks', 'Звуковые дорожки', '.player-panel__tracks'],
+        ['quality', 'Качество', '.player-panel__quality'], ['tracks', 'Звуковые дорожки', '.player-panel__tracks'],
         ['subs', 'Субтитры', '.player-panel__subs'], ['flow', 'Поток', '.player-panel__flow'], ['pip', 'Картинка в картинке', '.player-panel__pip'],
         ['volume', 'Громкость', '.player-panel__volume'], ['fullscreen', 'Во весь экран', '.player-panel__fullscreen']
     ];

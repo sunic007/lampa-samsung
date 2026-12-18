@@ -87,23 +87,13 @@ var BSStream = (function () {
         try { Lampa.Noty.show(on ? 'Добавлено в «Мой список»' : 'Убрано из «Моего списка»'); } catch (e) {}
         return on;
     }
-    /** «60% рейтинг» — одно правило для афиши, рядов и карточки. Списки TMDB и карточка (свежие данные) дают разное
-     *  vote_average (6.007 и 5.94): за запуск у фильма одно число — то, что человек увидел первым (тестер 2.4.22 №16). */
-    /*  QA 2.4.68 (BUG-002): то же число — и на плашке постера в рядах главной (её пишет ядро из своей карточки: «5.7» в
-     *  «Топ 10», «5.5» в ряду актёра), и у афиши («55%»). Число у фильма одно (vote): десятые, одно округление. Данные с
-     *  известным временем (bs_vt: список из кеша bsstyle.js — до недели, начатое из памяти bscontinue.js) уступают более
-     *  свежим и данным «сейчас» (ряд из сети, карточка фильма); из двух «сейчас» остаётся первое — число не скачет.
-     *  Число сменилось — уже нарисованные плашки этого фильма переписываем (votePaint; редкий случай, вне нажатия). Плашки
-     *  помним по ссылке (ряд ядро строит вне документа — поиском по документу их не найти) и только пока число ещё может
-     *  смениться: у числа «сейчас» ссылок нет; не больше VOTE_ELS на фильм. */
-    /*  Тестер 2.4.68: (1) память чисел — два поколения по VOTES_GEN фильмов (прежде: 500 и сброс — на главной ~700 фильмов
-     *  с оценкой, после сброса тот же фильм получал второе число: «6.6» и «6.5» в нижних рядах). Запись, которую спросили
-     *  снова, переходит в новое поколение; старое поколение целиком уходит, когда новое заполнено: памяти — не больше
-     *  2 × VOTES_GEN записей, фильм главной не теряется, пока мимо него не прошло VOTES_GEN других.
-     *  (2) Округление — как у плашки ядра: parseFloat(v).toFixed(1) (5.55 → «5.5»), процент — из этого же числа: экраны,
-     *  которые мы не трогаем (сетки разделов, поиск), показывают то же число, что главная.
-     *  (3) Ссылки на плашки — с меткой своей главной (h): главную разобрали — её ссылки отпускаем (voteFree), одна плашка —
-     *  одна ссылка. Число сменилось — все видимые копии переписываются разом (votePaint). */
+    /** Единая шкала для афиши, рядов и карточки: vote_average 0..10 → десятые
+     *  → целый процент. Выбор одинаков для одного набора ответов независимо от
+     *  их порядка: источник TMDB, затем свежесть bs_vt (сеть новее кеша), число
+     *  голосов и оценка. IMDb/KP и CUB Top 100 остаются отдельными показателями.
+     *  Память ограничена двумя поколениями; до VOTE_ELS ссылок на фильм.
+     *  При смене выбранных данных обновляем плашки, афишу и открытую карточку.
+     *  voteFree освобождает ссылки разобранной главной. */
     var VOTES = {}, VOTES_OLD = {}, VOTES_N = 0, VOTES_GEN = 1500, VOTE_LIVE = 9e15, VOTE_ELS = 8;
     function voteGet(k) {
         if (VOTES.hasOwnProperty(k)) return VOTES[k];
@@ -113,20 +103,25 @@ var BSStream = (function () {
         if (++VOTES_N > VOTES_GEN) { VOTES_OLD = VOTES; VOTES = {}; VOTES_N = 1; }
         return (VOTES[k] = e);
     }
-    /** Рейтинг фильма ×10 (целое; 0 — оценки нет). */
+    /** Рейтинг ×10. Приоритет не зависит от порядка ответов: TMDB, свежесть,
+     *  число голосов, затем оценка. Не смешиваем отдельные imdb_rating/kp_rating.
+     *  Вход vote_average всегда в шкале 0..10; 77 не означает 7.7. */
     function vote(c) {
-        var v = c ? parseFloat(c.vote_average + '') : 0, k, t, e, p;
-        if (!(v > 0)) return 0;
+        var v = c ? Number(c.vote_average) : 0, k, t, e, p, src, n, better;
+        if (!(v > 0 && v <= 10) || !isFinite(v)) return 0;
         p = Math.min(100, Math.round(parseFloat(v.toFixed(1)) * 10));
         if (!(p > 0)) return 0;                                  // 0.04 → «0.0»: ядро плашку не ставит
         k = kid(c);
         t = +c.bs_vt > 0 ? +c.bs_vt : VOTE_LIVE;
+        src = !c.source || c.source === 'tmdb' ? 2 : c.source === 'cub' ? 1 : 0;
+        n = Math.max(0, +c.vote_count || 0);
         e = voteGet(k);
-        if (!e) { votePut(k, { p: p, t: t }); return p; }
-        if (t > e.t) {
-            e.t = t;
+        if (!e) { votePut(k, { p: p, t: t, src: src, n: n }); return p; }
+        better = src > e.src || (src === e.src && (t > e.t ||
+            (t === e.t && (n > e.n || (n === e.n && p > e.p)))));
+        if (better) {
+            e.t = t; e.src = src; e.n = n;
             if (p !== e.p) { e.p = p; try { votePaint(e, k); } catch (x) {} }
-            if (t >= VOTE_LIVE) e.els = null;
         }
         return e.p;
     }
@@ -141,7 +136,7 @@ var BSStream = (function () {
         s = voteText(p);
         if (b.textContent !== s) b.textContent = s;
         e = voteGet(kid(el));
-        if (!e || e.t >= VOTE_LIVE) return;
+        if (!e) return;
         l = e.els || [];
         for (keep = [], i = 0; i < l.length; i++) {
             if (l[i].b === b) return;                              // эта плашка уже записана
@@ -167,7 +162,7 @@ var BSStream = (function () {
         var l = e.els || [], s = voteText(e.p), i;
         for (i = 0; i < l.length; i++) if (l[i].b.textContent !== s) l[i].b.textContent = s;
         // афиша главной, если на ней сейчас этот фильм (heroMeta пишет ключ фильма в bsVoteK): её строка — тем же числом
-        l = fn(document, 'querySelectorAll') ? document.querySelectorAll('.bs-sh__match') : [];
+        l = fn(document, 'querySelectorAll') ? document.querySelectorAll('.bs-sh__match, .bs-sf__match') : [];
         s = e.p + '% рейтинг';
         for (i = 0; i < l.length; i++) if (l[i].bsVoteK === k && l[i].textContent !== s) l[i].textContent = s;
     }
@@ -969,6 +964,7 @@ var BSStream = (function () {
     /** Строка меню: один раз на включение. */
     function topBuild() {
         if (TN.el && TN.el.parentNode) return TN.el;
+        if (!TN.tabBound) { document.addEventListener('keydown', topTab, true); TN.tabBound = true; }
         // телефон / планшет (phoneLook): строка меню шире экрана — листается пальцем (своя прокрутка браузера, CSS .bs-tn--touch);
         // на ТВ класса нет — строка как была (владелец 2026-12-16, фото телефона)
         var bar = TN.el = div('bs-tn' + (phoneLook() ? ' bs-tn--touch' : '')), row = div('bs-tn__row', bar), i, it;
@@ -979,6 +975,9 @@ var BSStream = (function () {
             if (it[0] === 'set') div('bs-tn__gap', row);
             var el = div('bs-tn__i selector bs-tn__i--' + it[0] + (it[2] || it[0] === 'apps' ? ' bs-tn__i--ico' : ''), row, it[1]);
             el.setAttribute('data-top', it[0]);
+            el.setAttribute('role', 'button');
+            el.setAttribute('tabindex', '0');
+            el.setAttribute('aria-label', it[3] || it[1]);
             if (it[3]) el.setAttribute('title', it[3]);
             if (it[2]) el.innerHTML = it[2] === 'gear' ? TOP_GEAR : ICONS[it[2]];
             topBind(el, it[0]);
@@ -994,6 +993,41 @@ var BSStream = (function () {
         $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
             .on('hover:focus', function () { TN.want = key; if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
         if (phoneLook() && el.addEventListener) el.addEventListener('click', function () { if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
+    }
+    // Desktop Tab bridges Lampa's div selectors to native focus. Remote arrows remain owned by Lampa.
+    function topTab(e) {
+        if (!TN.on || !TN.shown || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+        var target = e.target, tag = target && target.tagName, code = e.keyCode || e.which;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
+        if ((code === 13 || code === 32) && target && (target.getAttribute('data-bs-tab') === '1' || target.getAttribute('data-top'))) {
+            e.preventDefault(); e.stopImmediatePropagation(); $(target).trigger('hover:enter'); return;
+        }
+        if (code !== 9) return;
+        // Do not cross a dialog or player boundary into the home behind it.
+        var name = (Lampa.Controller.enabled() || {}).name || '';
+        if (name !== TOP && !TOP_LIVE[name]) return;
+        var nodes = document.querySelectorAll('.bs-tn .selector,.activity--active .selector'), list = [], at = -1, i, r;
+        for (i = 0; i < nodes.length; i++) {
+            r = nodes[i].getBoundingClientRect();
+            if (!r.width || !r.height || r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) continue;
+            if (window.getComputedStyle(nodes[i]).visibility === 'hidden') continue;
+            nodes[i].setAttribute('tabindex', '0'); nodes[i].setAttribute('data-bs-tab', '1');
+            if (nodes[i] === document.activeElement) at = list.length;
+            list.push(nodes[i]);
+        }
+        if (!list.length) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (at < 0 && e.shiftKey) at = 0;
+        var next = list[(at + (e.shiftKey ? -1 : 1) + list.length) % list.length];
+        var top = next.getAttribute('data-top');
+        if (top) {
+            if (name !== TOP) TN.tabPrev = name;
+            topFocus(top);
+        } else if (name === TOP) {
+            $(next).trigger('hover:focus');
+            Lampa.Controller.toggle(TN.tabPrev && TOP_LIVE[TN.tabPrev] ? TN.tabPrev : 'content');
+        }
+        next.focus(); $(next).trigger('hover:focus');
     }
     /** Часы: раз в минуту, ровно на её смене (без setInterval). */
     function topClock() {
@@ -5462,6 +5496,7 @@ var BSStream = (function () {
             tag(quality(m), 'bs-sf__q');
             tag(pg);
             add(rating(m), 'bs-sf__match');
+            if (line.querySelector('.bs-sf__match')) line.querySelector('.bs-sf__match').bsVoteK = kid(m);
             if (isTv(m)) add(runtime(m));
             add(year);
             if (!isTv(m)) add(runtime(m));
@@ -6760,7 +6795,7 @@ var BSStream = (function () {
         for (var i = 0; i < b.length; i++) if (b[i] && b[i].id == c.id && b[i].cat === k) return true;    // как ядро (Results.dmca)
         return false;
     }
-    /** Ответы источников в одном списке: без повторов, по порядку прихода (новое — в конец, прежнее не двигается).
+    /** Ответы источников в одном списке: без повторов; релевантность проверяется до лимитов хранения и выдачи.
      *  Повтор: тот же тип и id (TMDB и CUB — общие id TMDB; у других источников id свои), или тот же тип + название
      *  (или оригинальное) + год у карточки другого источника. В одном ответе — по популярности.
      *  Группа — по источнику, который дал карточку: TMDB и CUB — 'tmdb'; другой источник (плагин, Кинопоиск, AI) — 'x:'+название,
@@ -6784,9 +6819,29 @@ var BSStream = (function () {
     function ssLive(x) { for (var i = 0; x && x.by && i < 20; i++) x = x.by; return x || null; }
     /** Кто остаётся из повторов: карточка TMDB/CUB (0) раньше чужой (2), с русским названием (0) раньше без него (1). */
     function ssRank(x) { return (x.g === 'tmdb' ? 0 : 2) + (ssRu(x.c) ? 0 : 1); }
+    /** Rank against both displayed and original titles before applying the result limits. */
+    function ssRelevance(c, q) {
+        var query = ssNorm(q), best = 0;
+        if (!query) return best;
+        [c.title, c.name, c.original_title, c.original_name].forEach(function (title) {
+            var t = ssNorm(title), score = 0;
+            if (t === query) score = 3;
+            else if (t.indexOf(query + ' ') === 0) score = 2;
+            else if ((' ' + t + ' ').indexOf(' ' + query + ' ') >= 0) score = 1;
+            best = Math.max(best, score);
+        });
+        return best;
+    }
+    function ssOrder(list, q) {
+        return list.sort(function (a, b) {
+            // сначала совпадение с запросом, потом порядок прихода (тестер 2.4.22: новое — в конец, прежнее не двигается)
+            return ssRelevance(b.c, q) - ssRelevance(a.c, q) || (a.seq || 0) - (b.seq || 0);
+        });
+    }
     /** Запись e встала на место o (сама или цепочкой замен до отрисовки) — плитку можно заменить на месте. */
     function ssWas(e, o) { for (var i = 0, p = e && e.prev; p && i < 20; i++, p = p.prev) if (p === o) return true; return false; }
     function ssKey(e) { return e ? e.g + ':' + e.k + ':' + e.c.id : ''; }
+    var SS_SEQ = 0;
     function ssAdd(st, rows, title, src) {
         var batch = [], n = 0;
         (isArr(rows) ? rows : []).forEach(function (row) {
@@ -6812,11 +6867,10 @@ var BSStream = (function () {
                 if (x.g === g && names[i].charAt(0) !== '#' && !(d && d === ssDate(x.c))) continue;
                 dup.push(x);
             }
-            en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row, t: String(title || (src && src.title) || '') };
+            en = { c: c, k: e.k, g: g, sup: sup, s: src || null, row: e.row, t: String(title || (src && src.title) || ''), seq: ++SS_SEQ };
             if (!dup.length) {
                 st.ids[id] = en;
                 names.forEach(function (k) { if (!st.names[k]) st.names[k] = en; });
-                if (st.list.length >= SS_KEEP) return;
                 st.list.push(en);
                 n++;
                 return;
@@ -6837,9 +6891,11 @@ var BSStream = (function () {
             was = st.list[at];
             if (was === win && dup.length === 1) return;                   // просто повтор — список не меняется
             for (i = st.list.length - 1; i > at; i--) if (dup.indexOf(st.list[i]) >= 0) st.list.splice(i, 1);
-            if (was !== win) { win.prev = was; st.list[at] = win; }
+            if (was !== win) { win.prev = was; win.seq = was.seq; st.list[at] = win; }
             n++;
         });
+        ssOrder(st.list, st.q);
+        if (st.list.length > SS_KEEP) st.list.length = SS_KEEP;
         if (n && title && st.answered.indexOf(title) < 0) st.answered.push(title);
         return n;
     }
@@ -6935,7 +6991,21 @@ var BSStream = (function () {
         var letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, recog = null, vTimer = 0, dead = false, vLabel = null, v = null;
         div('bs-ss__label', kb, o.label);
         var qEl = div('bs-ss__q', kb);
-        var qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
+        var qIn, composing = false;
+        if (o.nativeInput) {
+            qIn = document.createElement('input');
+            qIn.className = 'bs-ss__qt';
+            qIn.type = 'text';
+            qIn.maxLength = Q_MAX;
+            qIn.placeholder = 'Начните вводить';
+            qIn.setAttribute('aria-label', o.label);
+            qIn.setAttribute('autocomplete', 'off');
+            qIn.style.cssText = 'width:100%;min-width:0;box-sizing:border-box;background:transparent;color:inherit;font:inherit;border:0;outline-offset:4px;';
+            qEl.appendChild(qIn);
+            qIn.addEventListener('compositionstart', function () { composing = true; });
+            qIn.addEventListener('compositionend', function () { composing = false; o.heard(qIn.value); });
+            qIn.addEventListener('input', function () { if (!composing) o.heard(qIn.value); });
+        } else qIn = div('bs-ss__qt', qEl);
         var grid = div('bs-ss__keys', kb);
         var row = div('bs-ss__row', kb);
         key(row, 'Пробел', 'bs-ss__key--wide', function () { o.type(' '); }, 'space');
@@ -6967,9 +7037,10 @@ var BSStream = (function () {
         }
         /** Запрос в поле; длинный — виден конец. */
         function show(q) {
-            qIn.textContent = q || '';
+            if (o.nativeInput) { if (qIn.value !== (q || '')) qIn.value = q || ''; }
+            else qIn.textContent = q || '';
             $(qEl).toggleClass('bs-ss__q--empty', !q);
-            try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}
+            if (!o.nativeInput) { try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {} }
         }
         function rows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(ssSel(grid.children[i])); return out; }
         /** Пульт по клавиатуре: клавиши — по рядам (вверх/вниз — ближайший столбец), ряд слов, голос. Ответ: клавиша, 'res' (с
@@ -7029,7 +7100,7 @@ var BSStream = (function () {
             clearTimeout(vTimer);
             if (recog) { try { recog.abort(); } catch (e) {} recog = null; }
         }
-        return { grid: grid, row: row, abc: abc, num: num, voice: v, keys: keys, show: show, rows: rows, nav: nav, stop: stop,
+        return { input: o.nativeInput ? qIn : null, composing: function () { return composing; }, grid: grid, row: row, abc: abc, num: num, voice: v, keys: keys, show: show, rows: rows, nav: nav, stop: stop,
             first: function () { return $(grid).find('.bs-ss__key')[0] || null; } };
     }
     function SearchScreen(object) {
@@ -7046,7 +7117,10 @@ var BSStream = (function () {
             return this.render();
         };
         function build() {
+            var nativeInput = !!(window.matchMedia && (window.matchMedia('(max-width: 900px)').matches || window.matchMedia('(hover: hover) and (pointer: fine)').matches));
+            if (nativeInput) html.className += ' bs-ss--native';
             KB = ssKeyboard(kb, {
+                nativeInput: nativeInput,
                 label: 'Поиск фильмов, сериалов, актёров',
                 type: type,
                 del: function () { q = q.slice(0, -1); changed(); },
@@ -7225,7 +7299,7 @@ var BSStream = (function () {
             if (was) last = lastRes = sel(box)[0];
             return list.length;
         }
-        /** Запрос: все источники сразу; каждый ответ — сразу на экран (новое в конец). */
+        /** Запрос: все источники сразу; каждый ответ — сразу на экран с ранжированием до лимита. */
         function find() {
             var my = ++seq, text = q, st = ssStore(text);
             cancel(store);
@@ -7295,13 +7369,13 @@ var BSStream = (function () {
             var b = curTab(), n = tabCount(tab);
             if (b && b.children[1]) b.children[1].textContent = n >= 0 ? '· ' + n : '';
         }
-        /** Вкладка поверх общего списка: новые — в конец (прежние плитки и фокус на месте); fresh — заново. */
+        /** Вкладка поверх общего списка: ранжируем до лимита; при перестроении сохраняем ключ фокусной карточки. */
         function draw(fresh) {
             if (mode !== 'q' || !store) return;
             var st = store, i, ts = tabSrc(tab);
             // источник, выбранный для прежнего запроса, этому не ответил — «Везде» («ленивый» не спрошен — ждёт ОК)
             if (ts && st.wait <= 0 && st.answered.indexOf(ts) < 0 && !st.lazy.some(function (s) { return String(s.title || '') === ts; })) { tab = 'all'; object.bs_tab = tab; tabMark(); fresh = true; }
-            var list = ssFilter(st.list, tab).slice(0, SS_MAX), same = !fresh && list.length >= shown.length, swap = [];
+            var list = ssOrder(ssFilter(st.list, tab), st.q).slice(0, SS_MAX), same = !fresh && list.length >= shown.length, swap = [];
             for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) { if (ssWas(list[i], shown[i])) swap.push(i); else same = false; }
             if (same) tiles(list.slice(shown.length), true, list, swap.length ? swapTiles(swap, list) : null);
             else if (fresh || list.length || st.wait <= 0) tiles(list, false);     // пока ищем и пусто — прежние плитки не убираем
@@ -7340,7 +7414,7 @@ var BSStream = (function () {
         /** Плитки: add — дописать в конец (all — весь новый список), иначе заменить. Фокус был в результатах — там же.
          *  Вернулись с карточки — фокус на ту же плитку (по ключу; номер — если её нет, когда все ответили). */
         function tiles(list, add, all, extra) {
-            var was = sel(rGrid).indexOf(last), added = extra ? extra.slice() : [], hadAi = rGrid.lastChild === aiEl, i, bi = -1;
+            var was = sel(rGrid).indexOf(last), focusedKey = was >= 0 && shown[was] ? ssKey(shown[was]) : '', added = extra ? extra.slice() : [], hadAi = rGrid.lastChild === aiEl, i, bi = -1;
             if (!add) {
                 if (aiEl.parentNode) aiEl.parentNode.removeChild(aiEl);
                 if (lastRes === aiEl) lastRes = null;          // «Спросить AI» прежнего списка — не место возврата вправо с клавиатуры
@@ -7361,6 +7435,7 @@ var BSStream = (function () {
                 if (shown.length && tl[0]) { last = lastRes = tl[0]; toFirst = false; }
                 else if (done) toFirst = false;            // ничего не нашли — фокус остаётся на клавиатуре
             } else if (was >= 0 && !add) {
+                for (i = 0; focusedKey && i < shown.length; i++) if (ssKey(shown[i]) === focusedKey) { was = i; break; }
                 last = tl[Math.min(was, tl.length - 1)] || alive(lastKey) || null;
                 if (last && last !== lastKey) lastRes = last;
             }
@@ -7445,9 +7520,10 @@ var BSStream = (function () {
             try {
                 var C = Lampa.Controller;
                 if (C.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self || !alive(html)) return;   // ещё не на экране — фокус не трогаем
-                var to = alive(last) || alive(lastKey) || $(grid).find('.bs-ss__key')[0] || false;
+                var to = alive(last) || alive(lastKey) || (KB && KB.input ? curTab() : $(grid).find('.bs-ss__key')[0]) || false;
                 if (added && to && to === fNow) { if (added.length && fn(C, 'collectionAppend')) C.collectionAppend(added); return; }
                 C.collectionSet(html);
+                if (KB && KB.input && document.activeElement === KB.input) return;
                 C.collectionFocus(to, html);
             } catch (e) {}
         }
@@ -7509,7 +7585,7 @@ var BSStream = (function () {
                 link: self,
                 toggle: function () {
                     C.collectionSet(html);
-                    C.collectionFocus(alive(last) || $(grid).find('.bs-ss__key')[0] || false, html);
+                    C.collectionFocus(alive(last) || (KB && KB.input ? curTab() : $(grid).find('.bs-ss__key')[0]) || false, html);
                 },
                 up: function () { move('up'); },
                 down: function () { move('down'); },
@@ -7518,21 +7594,47 @@ var BSStream = (function () {
                 back: function () { Lampa.Activity.backward(); }
             });
             C.toggle('content');
-            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); }
+            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); window.addEventListener('keyup', onNativeKeyUp, true); }
         };
         /** Обычная клавиатура (браузер, MSX на ПК): буквы, цифры и пробел — сразу в запрос. Стрелки, OK и «Назад» — пульт
          *  ядра Lampa (коды «Назад» на разных ТВ разные — их не трогаем). */
         var kbOn = false;
         function onKey(e) {
             var k = e && e.key;
-            if (dead || typeof k !== 'string' || k.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return;
+            if (KB && KB.input && e.target === KB.input) {
+                // Keep browser editing defaults, but do not let Lampa consume text keys or shortcuts.
+                if (k !== 'Escape') {
+                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                    if (k === 'Enter' && !e.isComposing && e.keyCode !== 229 && !KB.composing()) {
+                        if (e.preventDefault) e.preventDefault();
+                        clearTimeout(timer); find();
+                    }
+                }
+                return;
+            }
+            if (e && e.target && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable)) return;
+            if (e && (e.isComposing || e.keyCode === 229)) return;
+            if (dead || typeof k !== 'string' || e.ctrlKey || e.altKey || e.metaKey) return;
             try { if (Lampa.Controller.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return; } catch (x) { return; }
+            // BUG-001: Backspace стирает символ запроса; иначе он уходил в ядро как «Назад» и закрывал поиск.
+            // Пустой запрос — ничего не делаем (Escape закрывает поиск).
+            if (k === 'Backspace' || k === 'Delete') {
+                if (e.preventDefault) e.preventDefault();
+                if (e.stopPropagation) e.stopPropagation();
+                if (k === 'Backspace' && q) { q = q.slice(0, -1); changed(); }
+                return;
+            }
+            if (k.length !== 1) return;
             if (k === ' ' && !q) return;
             if (e.preventDefault) e.preventDefault();
             if (e.stopPropagation) e.stopPropagation();      // буква — в запрос, не в сочетания клавиш ядра
             type(k.toLowerCase());
         }
-        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); } }
+        function onNativeKeyUp(e) {
+            // Lampa activates its selector on keyup, independently of keydown.defaultPrevented.
+            if (KB && KB.input && e.target === KB.input && e.key !== 'Escape' && e.stopImmediatePropagation) e.stopImmediatePropagation();
+        }
+        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onNativeKeyUp, true); } }
         this.pause = function () { kbOff(); };
         this.stop = function () { kbOff(); };
         this.render = function (js) { return js ? html : $(html); };
@@ -12075,6 +12177,45 @@ var BSStream = (function () {
         // При 720p штатные .22em дают 3px. Внешняя кромка совпадает с краем слоя и после округления.
         out.push('@media(max-width:1600px){' + rowRing + ',' +
             '.bs-sf__tile:before,.bs-se__ep:before,.bs-ss__tile:before,.bs-ss__ai:before{left:-4px;top:-4px;right:-4px;bottom:-4px;border-width:4px}}');
+        out.push(
+            'body.bs-stream .selector:focus{outline:4px solid ' + SCR + ';outline-offset:3px}',
+            '.bs-ss.bs-ss--native{-webkit-flex-direction:column;flex-direction:column}',
+            '.bs-ss.bs-ss--native .bs-ss__kb{width:100%;margin-right:0;padding-right:5.2em;box-sizing:border-box}',
+            '.bs-ss--native .bs-ss__q{min-height:48px;box-sizing:border-box}',
+            '.bs-ss--native input.bs-ss__qt{display:block;width:100%;min-width:0;border:0;padding:0;background:transparent;color:inherit;font:inherit;box-sizing:border-box}',
+            '.bs-ss--native input.bs-ss__qt:focus{outline:4px solid ' + SCR + ';outline-offset:4px}',
+            '.bs-ss--native .bs-ss__keys,.bs-ss--native .bs-ss__row,.bs-ss--native .bs-ss__voice{display:none}',
+            '@media screen and (max-width:900px){' +
+                '.bs-ss{display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column;padding:16px;min-height:0;font-size:16px}' +
+                '.bs-ss .bs-ss__kb,.bs-ss.bs-ss--native .bs-ss__kb{width:100%;margin:0 0 12px;padding-right:0;box-sizing:border-box}' +
+                '.bs-ss__res{width:100%;padding:0;min-height:0;-webkit-flex:1 1 auto;flex:1 1 auto}' +
+                '.bs-ss__tabs{overflow-x:auto;padding:6px 4px 12px}' +
+                '.bs-ss__tab{min-height:44px;padding:12px;font-size:16px;box-sizing:border-box;margin-right:8px}' +
+                '.bs-ss__tile,.bs-ss__ai{width:48%;padding-bottom:27%;margin-right:4%;min-height:100px;box-sizing:border-box}' +
+                '.bs-ss__grid>:nth-child(3n){margin-right:4%}' +
+                '.bs-ss__grid>:nth-child(2n){margin-right:0}' +
+                '.bs-ss__name{font-size:18px}' +
+                'body.bs-stream-top.bs-tn-on .bs-tn__row{font-size:16px;padding-top:calc(5vh + 3px);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}' +
+                'body.bs-stream-top.bs-tn-on .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}' +
+                'body.bs-stream-top .bs-tn .bs-tn__i{min-width:44px;min-height:48px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}' +
+                'body.bs-stream-top .bs-tn .bs-tn__i--mine{-webkit-order:-1;order:-1}' +
+                'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:calc(5vh + 72px)}' +
+                'body.bs-stream .bs-tabs__vp{overflow-x:auto}' +
+                'body.bs-stream .bs-tab{min-height:44px;box-sizing:border-box}' +
+            '}',
+            '@media screen and (max-width:600px){' +
+                '.bs-ss__tile,.bs-ss__ai{width:100%;padding-bottom:56.25%;margin-right:0!important;min-height:150px}' +
+                'body.bs-stream .bs-sf .full-start__buttons,body.bs-stream .bs-sf .full-start-new__buttons{max-width:100%;-webkit-flex-wrap:wrap;flex-wrap:wrap}' +
+                'body.bs-stream .bs-sf .full-start__button{max-width:100%;margin-right:8px;padding-left:12px;padding-right:12px;min-height:48px}' +
+                'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play,body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf .full-start-new__buttons>.button--priority{margin-right:8px}' +
+                'body.bs-stream .bs-sf .bs-sf-play{-webkit-flex-wrap:wrap;flex-wrap:wrap;height:auto;padding-top:10px;padding-bottom:10px}' +
+                'body.bs-stream .bs-sf .bs-sf-play__s{white-space:normal;min-width:0;overflow-wrap:break-word}' +
+                SB + '.selectbox__content{width:100%;left:0;top:auto;bottom:0;max-height:90vh;height:auto!important;border-radius:18px 18px 0 0;padding-bottom:env(safe-area-inset-bottom,0px);-webkit-transform:translate3d(0,100%,0);transform:translate3d(0,100%,0)}' +
+                'body.bs-stream.selectbox--open .selectbox__content{-webkit-transform:translate3d(0,0,0);transform:translate3d(0,0,0)}' +
+                SB + '.selectbox__body{min-height:0;max-height:72vh;overflow-y:auto;height:auto!important}' +
+                SB + '.selectbox-item{margin:4px 16px;min-height:48px;box-sizing:border-box}' +
+            '}'
+        );
         return out.concat(pagesCss(A, tr, trans(MOVE))).join('\n');
     }
 
