@@ -292,7 +292,7 @@ var BSStream = (function () {
             S.fullFollow = function (e) { onFull(e); };
             Lampa.Listener.follow('activity', S.follow);
             Lampa.Listener.follow('full', S.fullFollow);
-            S.lineFollow = function (e) { onLine(e); };         // «Ещё» / «Все» в заголовке ряда (31-home-window.js)
+            S.lineFollow = function (e) { onLine(e); step('ряд: все', function () { pillWord(e); }); };   // «Ещё» / «Все» в заголовке ряда (31-home-window.js, 10-rail.js)
             Lampa.Listener.follow('line', S.lineFollow);
             S.favFollow = function (e) { if (e && e.target === 'favorite') bookMarks(); };   // значок закладки — только «Мой список»
             Lampa.Listener.follow('state:changed', S.favFollow);
@@ -407,6 +407,7 @@ var BSStream = (function () {
         try { svcForget(); } catch (e) {}                        // источника вкладки сервиса больше нет — и в сохранённом экране
         unFull();
         unCategory();
+        pillWordsBack();
         try { unrailIcons(); $('.menu [data-action^="bs_stream_"]').remove(); $('.menu .bs-sn').removeClass('bs-sn bs-sn--on ' + snClasses()); } catch (e) {}
         bodyClass('bs-stream', false);
         bodyClass('bs-stream-lite', false);

@@ -555,6 +555,15 @@
                 '.bs-sh .bs-st-card .card__badge--next-episode{top:.21em;right:.21em;left:auto;bottom:auto;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em)}' +
                 '.bs-sh .bs-st-card .card__vote{display:none}' +
             '}',
+            // окно 601–1280 px без пульта (ПК 1280, планшет): название на постере топа — внизу; рейтинг ядра (низ справа) и «Через N дн.»
+            // лежали на его плашке («8.7» под «Эшреф Тек», визуальный проход 2026-12-18). Рейтинг — вверх справа, «Через» — под «TV».
+            // Класс bs-st-tv ставит только topTitle (телефоны и окна без пульта), на ТВ его нет
+            '@media screen and (min-width:601px){' +
+                '.bs-sh .bs-st-card .bs-st-tv .card__vote{top:.3em;bottom:auto}' +
+                '.bs-sh .bs-st-card .bs-st-tv .card__badge--next-episode{top:1.7em;bottom:auto}' +
+            '}',
+            // «Через 4 дн.» шире узкого постера топа: было «Через …» (1920) — теперь в две строки (растёт от своего края, не на рейтинг)
+            '.bs-sh .bs-st-card .card__badge--next-episode{white-space:normal;text-overflow:clip;line-height:1.1}',
             /* Touch home: fluid viewport sizing; JS supplies bounded px values on Chrome 47.
              * This class is never applied on TV, including touch-capable TVs. */
             'body.bs-stream-touch-tabs .head__title{visibility:hidden}',
@@ -597,6 +606,13 @@
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll>.scroll__content{height:auto!important;overflow:visible}',
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll>.scroll__content>.scroll__body{height:auto!important;transform:none!important;-webkit-transform:none!important;will-change:auto}',
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll:after{display:none}',
+            // ПК и телефон (прокрутка окна, а не ядра): ряд ядра и каждая его карточка — свои слои (will-change:transform). Картинки,
+            // пришедшие из памяти браузера, пока ряд под краем окна, Chrome в этих слоях не перерисовывал: «Новинки», «Топ 10
+            // сериалов» оставались заглушками при загруженных картинках, пока что-то не перерисует ряд (визуальный проход
+            // 2026-12-18; Chromium: без обоих слоёв картинки видны сразу, 4 прогона из 4; без одного из них — нет). Сдвиг ряда и рост
+            // карточки — тот же transform, слой на время перехода Chrome даёт сам. ТВ (прокрутка ядра, классы не ставятся) не трогаем
+            'body.bs-stream .bs-sh.bs-sh--desktop .items-line .scroll__body,body.bs-stream .bs-sh.bs-sh--touch .items-line .scroll__body,' +
+                'body.bs-stream .bs-sh.bs-sh--desktop .card,body.bs-stream .bs-sh.bs-sh--touch .card{will-change:auto}',
             // арт hero на ПК прокручивается вместе с рядами: без затухания его низ (667 px) — резкая линия под «Топ 10».
             // Короче и прозрачный к низу: полностью виден до середины окна, исчезает к ~3/4 (владелец 2026-12-18)
             'body.bs-stream .bs-sh.bs-sh--desktop>.bs-sh__ground{-webkit-mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%);mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%)}',
@@ -745,6 +761,9 @@
             // кольцо фокуса (правило 25, аудит B 2026-12-14: одна заливка «вечер» на «сумерках» — 1.3 : 1): 4 px «экран» внутри
             // края строки (у «стекла» фокус — белая плашка, ей кольцо не нужно) — и при 1280 не тоньше 4 px, контраст к «вечеру» и «сумеркам» > 10 : 1; без размеров и движения
             'body.bs-stream:not(.glass--style) .settings-param.focus,body.bs-stream:not(.glass--style) .settings-folder.focus{box-shadow:inset 0 0 0 4px ' + SCR + '}',
+            // панель настроек — у правого края экрана: строка во всю её ширину, правая сторона кольца — на 1918 из 1920 (за безопасной
+            // зоной, визуальный проход 2026-12-18). Строки — с полем справа и скруглением: кольцо целиком внутри
+            'body.bs-stream .settings__body .settings-folder,body.bs-stream .settings__body .settings-param{margin-right:1.2em;border-radius:.6em}',
             SB + '.selectbox__content{background:' + DUSK + ';border-radius:.9em 0 0 .9em;box-shadow:-.4em 0 2.4em rgba(0,0,0,.55)}',
             '@media screen and (max-width:480px){' + SB + '.selectbox__content{border-radius:1.4em 1.4em 0 0}}',
             SB + '.selectbox__layer{background:' + NA('.6') + ';-webkit-animation:bs-sb-fade .2s;animation:bs-sb-fade .2s}',
@@ -850,6 +869,11 @@
 
             /* «Фильмы», «Сериалы» с полосы (экран Lampa 'category'): без шапки, свой заголовок, тёмный фон, кадры 16:9 */
             'body.bs-stream-cat .background{opacity:0}',
+            // экраны со своим заголовком (сетка «Все» / «Ещё», «Мой список», «Продолжить», источники и страницы): непрозрачная тень
+            // меню (BUG-036, высотой 9em) закрывала заголовок под меню — сверху пустая полоса ~90 px (визуальный проход 2026-12-18).
+            // Тень — только за строкой меню, как у bs-tn-short; у разделов из меню (bs-tn-sec) и со строкой вкладок (bs-sec-on) — как было
+            'html body.bs-stream-top.bs-tn-on.bs-stream-cat:not(.bs-tn-sec):not(.bs-sec-on) .bs-tn,html body.bs-stream-top.bs-tn-on.bs-stream-list:not(.bs-sec-on) .bs-tn,' +
+                'html body.bs-stream-top.bs-tn-on.bs-stream-src:not(.bs-sec-on) .bs-tn,html body.bs-stream-top.bs-tn-on.bs-stream-page:not(.bs-sec-on) .bs-tn{height:4.9em}',
             'body.bs-stream-cat .activity--active .activity__body{background:' + NIGHT + '}',
             // под заголовком — отступ и короткое затухание: название ряда, уехавшего вверх, не липнет к заголовку (тестер 2.4.22)
             'body.bs-stream-rail.bs-stream-cat .activity--active .activity__body:before{content:attr(data-bs-title);display:block;padding:1.1em 0 .4em 1.25em;font-size:2em;line-height:1;font-weight:800;color:' + SCR + '}',
@@ -876,6 +900,17 @@
             'body.bs-stream-lite.bs-stream-cat .activity--active .mapping--grid .card .card__view,body.bs-stream-lite.bs-stream-cat .activity--active .category-full .card .card__view{' + tr('transition', 'none') + '}',
             'body.bs-stream-cat .activity--active .mapping--grid .card.focus .card__view,body.bs-stream-cat .activity--active .category-full .card.focus .card__view{' + tr('transform', 'scale(1.05)') + '}',
             'body.bs-stream-cat .activity--active .mapping--grid .card__title,body.bs-stream-cat .activity--active .category-full .card__title{margin-top:1.1em}',
+            // сетка («Все» топа, «Ещё»; визуальный проход 2026-12-18): «TV» и «4K» — внутри постера, как на главной (у ядра —
+            // левее края, у карточки в фокусе торчали из рамки); «Сегодня» / «Через N дн.» — над рейтингом, а не на нём (телефон);
+            // длинное слово в названии («Сверхъестественное») — переносом, а не обрезкой по краю
+            'body.bs-stream-cat .activity--active .card__type{left:.4em;top:.45em}',
+            'body.bs-stream-cat .activity--active .card__type,body.bs-stream-cat .activity--active .card .card__quality{font-size:1.25em;line-height:1.15;padding:.12em .35em}',
+            'body.bs-stream-cat .activity--active .card .card__quality{left:.4em;top:.45em;bottom:auto}',
+            'body.bs-stream-cat .activity--active .card.card--tv .card__quality{left:2.6em}',
+            'body.bs-stream-cat .activity--active .card__badge--next-episode{font-size:1.39em;bottom:1.76em;left:.21em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em);box-sizing:border-box;white-space:normal;line-height:1.1}',
+            // весь «Топ 10»: внизу слева — номер, «Через N дн.» — вверх справа (слева «TV»)
+            'body.bs-stream-cat .activity--active .bs-ta-card .card__badge--next-episode{top:.3em;right:.3em;left:auto;bottom:auto;max-width:-webkit-calc(100% - 3.4em);max-width:calc(100% - 3.4em)}',
+            'body.bs-stream-cat .activity--active .mapping--grid .card__title,body.bs-stream-cat .activity--active .category-full .card__title{overflow-wrap:break-word;word-wrap:break-word;' + clamp(3) + '}',
 
             /* эпизоды */
             '.bs-se{' + flex + ';height:100%;color:' + SCR + ';background:' + NIGHT + '}',
@@ -1054,6 +1089,12 @@
                 'body.bs-stream-top .bs-tn--touch .bs-tn__i{min-width:44px;min-height:48px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}' +
                 'body.bs-stream-top .bs-tn--touch .bs-tn__i--mine{-webkit-order:-1;order:-1}' +
                 'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:calc(5vh + 72px)}' +
+                // заголовок экрана (сетка «Все» / «Ещё», «Мой список»…) — под строкой меню (её низ: 5vh + 3px + пункт 48px), а не на ней;
+                // тень меню — до низа строки (визуальный проход 2026-12-18, 390×844)
+                'html body.bs-stream-top.bs-tn-on.bs-stream-cat:not(.bs-tn-sec):not(.bs-sec-on) .activity--active .activity__body:before,html body.bs-stream-top.bs-tn-on.bs-stream-list:not(.bs-sec-on) .activity--active .activity__body:before,' +
+                    'html body.bs-stream-top.bs-tn-on.bs-stream-src:not(.bs-sec-on) .activity--active .activity__body:before,html body.bs-stream-top.bs-tn-on.bs-stream-page:not(.bs-sec-on) .activity--active .activity__body:before{padding-top:calc(5vh + 60px)}' +
+                'html body.bs-stream-top.bs-tn-on.bs-stream-cat:not(.bs-tn-sec):not(.bs-sec-on) .bs-tn,html body.bs-stream-top.bs-tn-on.bs-stream-list:not(.bs-sec-on) .bs-tn,' +
+                    'html body.bs-stream-top.bs-tn-on.bs-stream-src:not(.bs-sec-on) .bs-tn,html body.bs-stream-top.bs-tn-on.bs-stream-page:not(.bs-sec-on) .bs-tn{height:calc(5vh + 54px)}' +
                 'body.bs-stream .bs-tabs__vp{overflow-x:auto}' +
                 'body.bs-stream .bs-tab{min-height:44px;box-sizing:border-box}' +
             '}',
@@ -1074,6 +1115,11 @@
                 'body.bs-stream .bs-sf .full-start__button{max-width:100%;margin-right:8px;padding-left:12px;padding-right:12px;min-height:48px}' +
                 'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play,body.bs-stream .bs-sf .full-start-new__buttons>.bs-watch,body.bs-stream .bs-sf .full-start-new__buttons>.button--priority{margin-right:8px}' +
                 'body.bs-stream .bs-sf .bs-sf-play{-webkit-flex-wrap:wrap;flex-wrap:wrap;height:auto;padding-top:10px;padding-bottom:10px}' +
+                // «Смотреть» — своей строкой во всю ширину, «Хронология», «+», «Нравится», «⋯» — одной строкой под ней (было: «Нравится»
+                // и «⋯» уезжали на вторую строку отдельно, визуальный проход 2026-12-18)
+                // весь «Топ 10» на телефоне: постер ~90 px — «Через N дн.» строкой под «TV» во всю ширину (справа от «TV» ей места нет)
+                'body.bs-stream-cat .activity--active .bs-ta-card .card__badge--next-episode{top:1.6em;left:.21em;right:auto;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em);white-space:normal}' +
+                'body.bs-stream .bs-sf .full-start-new__buttons>.bs-sf-play{-webkit-box-flex:1;-webkit-flex:1 0 100%;flex:1 0 100%;margin-right:0;margin-bottom:10px;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center}' +
                 'body.bs-stream .bs-sf .bs-sf-play__s{white-space:normal;min-width:0;overflow-wrap:break-word}' +
                 SB + '.selectbox__content{width:100%;left:0;top:auto;bottom:0;max-height:90vh;height:auto!important;border-radius:18px 18px 0 0;padding-bottom:env(safe-area-inset-bottom,0px);-webkit-transform:translate3d(0,100%,0);transform:translate3d(0,100%,0)}' +
                 'body.bs-stream.selectbox--open .selectbox__content{-webkit-transform:translate3d(0,0,0);transform:translate3d(0,0,0)}' +
