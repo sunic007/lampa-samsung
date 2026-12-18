@@ -333,7 +333,11 @@ var BSContinue = (function () {
         pending = { id: card.id, tv: tv, episode: t && t.known ? t.episode : 0, until: Date.now() + 60000 };
         var tries = 0;
         var say = function () { quiet(tv && pending && pending.episode ? 'Продолжаю: сезон ' + t.season + ', серия ' + t.episode : 'Продолжаю с места', 3000); };
+        var curAct = function () { try { return Lampa.Activity.active(); } catch (e) { return null; } };
+        var pressing = pending, origin = curAct();
         (function press() {
+            if (!pending || pending !== pressing || pending.id !== card.id) return;
+            if (curAct() !== origin) { pending = null; return; }
             /* Источник — тот, где смотрели (r.src), нет его — по порядку поиска «Смотреть» (правило 22), под заставкой
              * (bssources.js playOn). Раньше жали первую кнопку .lampac--button — это Skaz, даже если смотрели через
              * Z01 или Skaz без подписки (проверка 2026-12-05). playOn нет (старый bssources) — как было. */
@@ -429,6 +433,7 @@ var BSContinue = (function () {
         var A = Lampa.Activity, push = A.push;
         if (!push || push.__bsCont) return;
         A.push = function (o) {
+            if (pending && !lampacScreen(o)) pending = null;
             try { noteResume(o); } catch (e) {}
             try {
                 if (lampacScreen(o) && pending && pending.tv && pending.episode && Date.now() < pending.until &&
@@ -440,6 +445,8 @@ var BSContinue = (function () {
             return push.apply(this, arguments);
         };
         A.push.__bsCont = true;
+        var backward = A.backward;
+        if (backward) A.backward = function () { pending = null; return backward.apply(this, arguments); };
     }
 
     /** Насколько вариант — русская озвучка: дубляж 3, многоголосый/профессиональный 2, прочая русская 1,

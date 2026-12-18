@@ -5962,9 +5962,17 @@ var BSStream = (function () {
         try { all = Lampa.Activity.all() || []; } catch (x) {}
         for (i = all.length - 1; i >= 0; i--) if (all[i] && all[i].component === 'full' && idOf(all[i]) == card.id) { at = i; break; }
         if (at < 0) { if (fn(B, '_watchFor')) B._watchFor(card.id); return openFull(card); }
-        var target = all[at], steps = all.length - 1 - at;
+        var target = all[at], steps = all.length - 1 - at, expected = all.slice(0);
         (function back() {
-            if (steps-- > 0) { try { Lampa.Activity.backward(); } catch (x) {} return setTimeout(back, 250); }
+            var current;
+            try { current = Lampa.Activity.all() || []; } catch (x) { return; }
+            if (current.length !== expected.length) return;
+            for (var j = 0; j < current.length; j++) if (current[j] !== expected[j]) return;
+            if (steps-- > 0) {
+                expected.pop();
+                try { Lampa.Activity.backward(); } catch (x) { return; }
+                return setTimeout(back, 250);
+            }
             if (!fn(B, '_watchFor')) return;
             var alive = !!(target.activity && fn(target.activity, 'render'));
             if (alive) B._watchFor(card.id, target); else B._watchFor(card.id);
@@ -6276,8 +6284,15 @@ var BSStream = (function () {
             if (back) Lampa.Controller.toggle('full_start');               // фокус — на ⓘ (restoreFull: кнопка «открывает»)
         };
         box = moreBuild(e.data || {}, m, function () { close(false); });
-        Lampa.Modal.open({ title: m.title || m.name || '', html: $(box), size: 'large', scroll_to_center: true, onBack: function () { close(true); } });
-        try { var r = Lampa.Modal.render(); if (r) r.addClass('bs-sfm'); } catch (x) {}
+        Lampa.Modal.open({ title: '', html: $(box), size: 'large', scroll_to_center: true, onBack: function () { close(true); } });
+        try {
+            var r = Lampa.Modal.render(), title = m.title || m.name || '';
+            if (r) {
+                r.addClass('bs-sfm').toggleClass('modal--empty-title', !title);
+                var head = r.find('.modal__title')[0];
+                if (head) head.textContent = title;
+            }
+        } catch (x) {}
     }
 
     /* ---------- «Эпизоды»: сезоны слева, серии справа ---------- */
@@ -10701,8 +10716,9 @@ var BSStream = (function () {
     }
     /** Текст ошибки для журнала: без ключа, коротко. */
     function ylLogText(status, body) {
-        var k = ytKeyGet(), m = ytClean(String(body || '').slice(0, 400), 160);
+        var k = ytKeyGet(), m = String(body || '');
         if (k) m = m.split(k).join('***');
+        m = ytClean(m.slice(0, 400), 160);
         return status + (m ? ' ' + m : '');
     }
     function ylTokens(lk, d) { var n = d && d.usage ? Math.max(0, +d.usage.total_input_tokens || 0) + Math.max(0, +d.usage.total_output_tokens || 0) : 0; lk.use.t += n; return n; }

@@ -615,10 +615,11 @@ function join4(res, code, msg, sent) {
  *  • На этом сервере есть только /p/<секрет>: GET — лёгкая страница (поле «Токен бота от @BotFather» и «Отправить»,
  *    без скриптов и внешних файлов, язык — по Accept-Language: ru / en / uz, иначе ru), POST — токен (форма или текст,
  *    не больше 4 КБ). Остальное — 404. Ключа доступа и проверки Origin/Host тут нет — сервер для телефона; защита —
- *    секрет в адресе (сравнение за постоянное время; 10 неверных — сервер закрывается) и 15 минут жизни.
+ *    секрет в адресе (сравнение за постоянное время; 10 неверных адресов — сервер закрывается) и 15 минут жизни.
  *  • Токен проверяем у Telegram (getMe): не принял — «проверьте и вставьте ещё раз»; принял — сохраняем секретом tg
  *    (как /secret), got = true, на телефоне «Готово», и сервер закрывается. Страница видит got в /pair/status и
  *    продолжает как обычно (ждёт первое сообщение боту). Токен не возвращается и не показывается нигде. */
+// Транспорт остаётся HTTP в локальной сети: перехват токена — известный риск, здесь не решаем.
 var PAIR = { ports: [8898, 8899, 8900, 8901], host: '0.0.0.0', ttl: 15 * 60000, tries: 10, after: 1500, wait: 20000 };
 var LIMIT_PAIR = 4096, PAIR_TOKEN = /^\d{6,12}:[A-Za-z0-9_-]{30,}$/;
 function PR(k) { return cfg.pair && cfg.pair[k] !== undefined ? cfg.pair[k] : PAIR[k]; }
@@ -649,7 +650,7 @@ function pairOpen(secret, cb) {
         var port = ports.shift(), up = false;
         if (pairing !== P) return cb(null);
         if (port === undefined) { pairing = null; log('подключение по Wi-Fi: порты заняты', ''); return cb(null); }
-        var s = http.createServer(function (req, res) { try { pairHandle(P, req, res); } catch (e) { log('сбой', e.message); pairPage(res, 500, 'ru', 'save'); } });
+        var s = http.createServer(function (req, res) { try { pairHandle(P, req, res); } catch (e) { log('сбой подключения по Wi-Fi', ''); pairPage(res, 500, 'ru', 'save'); } });
         s.on('connection', function (sock) {
             P.socks.push(sock);
             sock.on('close', function () { var i = P.socks.indexOf(sock); if (i >= 0) P.socks.splice(i, 1); });
@@ -773,7 +774,7 @@ function pairHandle(P, req, res) {
     var u = parseUrl(req.url), m = /^\/p\/([^\/]{1,128})$/.exec(u.pathname || ''), l = pairLang(req.headers['accept-language']);
     if (pairing !== P || !m || (req.method !== 'GET' && req.method !== 'POST')) return pairPage(res, 404, l, 'nf');
     if (!same(m[1], P.secret)) {
-        // адрес подбирают — после tries неверных закрываемся (сначала уходит ответ)
+        // адрес подбирают — после tries неверных закрываемся (сначала уходит ответ); счётчик общий, как было
         if (++P.bad >= PR('tries')) { log('подключение по Wi-Fi: много неверных адресов — закрываю', ''); res.on('finish', function () { if (pairing === P) pairClose(); }); }
         return pairPage(res, 404, l, 'nf');
     }
@@ -784,28 +785,33 @@ function pairHandle(P, req, res) {
         if (pairing !== P) return pairPage(res, 404, l, 'nf');
         if (err) return pairPage(res, err, l, 'bad');
         var tok = pairToken(b.toString('utf8'));
+        b.fill(0); // очищаем доступную копию тела формы (после разбора)
         if (!tok) return pairPage(res, 400, l, 'bad');
         P.busy = true;
         // токен — проверить у Telegram (в лог — без токена)
         upstream('GET', cfg.up.tg + 'bot' + tok + '/getMe', {}, null, PR('wait'), function (e, x) {
-            if (e) { P.busy = false; log('подключение по Wi-Fi: Telegram не ответил', e.code || ''); return pairPage(res, 502, l, 'net'); }
+            if (e) { tok = ''; P.busy = false; log('подключение по Wi-Fi: Telegram не ответил', ''); return pairPage(res, 502, l, 'net'); }
             var parts = [], n = 0;
             x.on('data', function (d) { n += d.length; if (n <= LIMIT_SMALL) parts.push(d); });
-            x.on('aborted', function () { P.busy = false; pairPage(res, 502, l, 'net'); });
+            x.on('aborted', function () { tok = ''; P.busy = false; pairPage(res, 502, l, 'net'); });
             x.on('end', function () {
                 P.busy = false;
-                if (pairing !== P) return pairPage(res, 404, l, 'nf');            // пока проверяли — закрыли (отмена на ТВ)
-                var j = null;
-                try { j = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (er) {}
-                noteTg(x);
-                if (x.statusCode >= 500 && !(j && j.ok)) return pairPage(res, 502, l, 'net');
-                if (!(x.statusCode === 200 && j && j.ok)) { log('подключение по Wi-Fi: Telegram не принял токен', x.statusCode); return pairPage(res, 400, l, 'reject'); }
-                try { setSecret({ k: 'tg' }, tok); } catch (er) { log('подключение по Wi-Fi: токен не сохранился', er.code || er.message); return pairPage(res, 500, l, 'save'); }
-                pairGot = true;
-                P.bot = j.result && /^\w{3,64}$/.test(String(j.result.username || '')) ? String(j.result.username) : '';
-                log('токен с телефона принят', '');
-                setTimeout(function () { if (pairing === P) pairClose(); }, PR('after'));
-                pairPage(res, 200, l, 'done', P.bot);
+                var accepted = tok; tok = ''; // локальную копию отпускаем на всех выходах ниже
+                try {
+                    if (!accepted) return pairPage(res, 502, l, 'net');             // после обрыва токена нет — ничего не сохраняем
+                    if (pairing !== P) return pairPage(res, 404, l, 'nf');            // пока проверяли — закрыли (отмена на ТВ)
+                    var j = null;
+                    try { j = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (er) {}
+                    noteTg(x);
+                    if (x.statusCode >= 500 && !(j && j.ok)) return pairPage(res, 502, l, 'net');
+                    if (!(x.statusCode === 200 && j && j.ok)) { log('подключение по Wi-Fi: Telegram не принял токен', x.statusCode); return pairPage(res, 400, l, 'reject'); }
+                    try { setSecret({ k: 'tg' }, accepted); } catch (er) { log('подключение по Wi-Fi: токен не сохранился', ''); return pairPage(res, 500, l, 'save'); }
+                    pairGot = true;
+                    P.bot = j.result && /^\w{3,64}$/.test(String(j.result.username || '')) ? String(j.result.username) : '';
+                    log('токен с телефона принят', '');
+                    setTimeout(function () { if (pairing === P) pairClose(); }, PR('after'));
+                    pairPage(res, 200, l, 'done', P.bot);
+                } finally { accepted = ''; }
             });
         });
     });
