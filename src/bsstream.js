@@ -11985,8 +11985,9 @@ var BSStream = (function () {
             /* весь «Топ 10» (category_full со своим источником): номер с обводкой у левого нижнего угла постера */
             '.bs-ta-card .card__view{position:relative}',
             '.bs-ta-card .bs-ph__t{display:none}',
-            '.bs-ta-n{position:absolute;left:.06em;bottom:.02em;z-index:3;font-size:5em;font-weight:900;line-height:.8;letter-spacing:-.06em;color:' + NIGHT + ';-webkit-text-stroke:.05em ' + SCR + ';pointer-events:none}',
-            '.bs-ta-n--10{font-size:3.9em;letter-spacing:-.1em}',
+            // номер меньше (было 5em / 3.9em): закрывал логотип-название внизу постера («ЧЕЛОВЕК-ПАУК», «AVENGERS» — повторный проход 2026-12-18)
+            '.bs-ta-n{position:absolute;left:.12em;bottom:.08em;z-index:3;font-size:3.2em;font-weight:900;line-height:.8;letter-spacing:-.06em;color:' + NIGHT + ';-webkit-text-stroke:.05em ' + SCR + ';text-shadow:0 .04em .25em rgba(11,19,38,.8);pointer-events:none}',
+            '.bs-ta-n--10{font-size:2.6em;letter-spacing:-.1em}',
             /* название на постере топа (только телефоны и сенсорные экраны — 30-home.js topTitle): логотип TMDB или текст на тёмном низе */
             '.bs-st-t{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:30px 4% 7px 11%;pointer-events:none;' + grad('180deg', 'top', 'rgba(0,0,0,0) 0%,rgba(0,0,0,.82) 62%') + '}',
             '.bs-st-t__x{font-size:13px;font-weight:800;line-height:1.15;color:#fff;text-align:center;word-break:break-word;' + clamp(2) + '}',
@@ -12017,6 +12018,9 @@ var BSStream = (function () {
             '}',
             // «Через 4 дн.» шире узкого постера топа: было «Через …» (1920) — теперь в две строки (растёт от своего края, не на рейтинг)
             '.bs-sh .bs-st-card .card__badge--next-episode{white-space:normal;text-overflow:clip;line-height:1.1}',
+            // ПК и телефон (bs-tn-web, не ТВ): на узком постере топа «Через 4 дн.» в две строки по 30 px закрывал треть постера и логотип
+            // (повторный проход 2026-12-18) — мельче, одной строкой, под значком «TV»
+            'body.bs-tn-web .bs-sh .bs-st-card .card__badge--next-episode{font-size:.9em;white-space:nowrap;top:2.6em;bottom:auto;left:.3em;right:auto}',
             /* Touch home: fluid viewport sizing; JS supplies bounded px values on Chrome 47.
              * This class is never applied on TV, including touch-capable TVs. */
             'body.bs-stream-touch-tabs .head__title{visibility:hidden}',
@@ -12051,6 +12055,11 @@ var BSStream = (function () {
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__info{position:relative;left:auto;bottom:auto;width:36em;max-width:100%;min-height:0;transform:none!important;-webkit-transform:none!important;transition:none}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__logo{position:relative!important;top:auto!important;bottom:auto!important;height:5em!important}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__descr{min-height:0;-webkit-line-clamp:2}',
+            // строка сведений на ПК: название рамкой рядом с логотипом — повтор логотипа, из-за него жанр резался до «Ф…» (1920);
+            // без него и с переносом целыми пунктами сведения видны все (повторный проход 2026-12-18)
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__info .bs-sh__meta .bs-sh__mname{display:none}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__meta{width:auto;max-width:100%;white-space:normal;overflow:visible}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__meta>span{white-space:nowrap;display:inline-block}',
             // режим «афиша» (фокус на кнопках, вкладках, после Esc / прокрутки наверх) — та же раскладка, что у «рядов»: правила ТВ
             // для афиши (15-topnav.js: логотип справа на кадре, right:calc(40.2em - 95vw); название над текстом, absolute bottom:100%)
             // здесь не отменялись — логотип уезжал на арт (x≈710–1000 при 1280), название 36 px вставало под вкладки (проверка 2026-12-18)
@@ -12555,6 +12564,8 @@ var BSStream = (function () {
                 '.bs-ss__grid>:nth-child(2n){margin-right:0}' +
                 '.bs-ss__name{font-size:18px}' +
                 'body.bs-stream-top.bs-tn-on .bs-tn--touch .bs-tn__row{font-size:16px;padding-top:calc(5vh + 3px);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}' +
+                // строка шире экрана — правый край гаснет: видно, что её можно листать (обрезанные «Сериалы» — повторный проход 2026-12-18)
+                'body.bs-stream-top.bs-tn-on .bs-tn--touch .bs-tn__row{-webkit-mask-image:linear-gradient(90deg,#fff 0,#fff 84%,transparent 100%);mask-image:linear-gradient(90deg,#fff 0,#fff 84%,transparent 100%)}' +
                 'body.bs-stream-top.bs-tn-on .bs-tn--touch .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}' +
                 'body.bs-stream-top .bs-tn--touch .bs-tn__i{min-width:44px;min-height:48px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}' +
                 // порядок пунктов — как на ТВ и ПК: S, поиск, «Для вас»… («Моё» первым стояло левее логотипа — визуальная проверка 2026-12-18)
