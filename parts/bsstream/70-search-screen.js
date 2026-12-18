@@ -28,7 +28,21 @@
         var letters = lsGet(KB_KEY) === 'en' ? 'en' : 'ru', layout = letters, recog = null, vTimer = 0, dead = false, vLabel = null, v = null;
         div('bs-ss__label', kb, o.label);
         var qEl = div('bs-ss__q', kb);
-        var qIn = div('bs-ss__qt', qEl);                // текст — в своей коробке: отступы поля не уезжают при прокрутке
+        var qIn, composing = false;
+        if (o.nativeInput) {
+            qIn = document.createElement('input');
+            qIn.className = 'bs-ss__qt';
+            qIn.type = 'text';
+            qIn.maxLength = Q_MAX;
+            qIn.placeholder = 'Начните вводить';
+            qIn.setAttribute('aria-label', o.label);
+            qIn.setAttribute('autocomplete', 'off');
+            qIn.style.cssText = 'width:100%;min-width:0;box-sizing:border-box;background:transparent;color:inherit;font:inherit;border:0;outline-offset:4px;';
+            qEl.appendChild(qIn);
+            qIn.addEventListener('compositionstart', function () { composing = true; });
+            qIn.addEventListener('compositionend', function () { composing = false; o.heard(qIn.value); });
+            qIn.addEventListener('input', function () { if (!composing) o.heard(qIn.value); });
+        } else qIn = div('bs-ss__qt', qEl);
         var grid = div('bs-ss__keys', kb);
         var row = div('bs-ss__row', kb);
         key(row, 'Пробел', 'bs-ss__key--wide', function () { o.type(' '); }, 'space');
@@ -60,9 +74,10 @@
         }
         /** Запрос в поле; длинный — виден конец. */
         function show(q) {
-            qIn.textContent = q || '';
+            if (o.nativeInput) { if (qIn.value !== (q || '')) qIn.value = q || ''; }
+            else qIn.textContent = q || '';
             $(qEl).toggleClass('bs-ss__q--empty', !q);
-            try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {}
+            if (!o.nativeInput) { try { qIn.scrollLeft = qIn.scrollWidth; } catch (e) {} }
         }
         function rows() { var out = [], i; for (i = 0; i < grid.children.length; i++) out.push(ssSel(grid.children[i])); return out; }
         /** Пульт по клавиатуре: клавиши — по рядам (вверх/вниз — ближайший столбец), ряд слов, голос. Ответ: клавиша, 'res' (с
@@ -122,7 +137,7 @@
             clearTimeout(vTimer);
             if (recog) { try { recog.abort(); } catch (e) {} recog = null; }
         }
-        return { grid: grid, row: row, abc: abc, num: num, voice: v, keys: keys, show: show, rows: rows, nav: nav, stop: stop,
+        return { input: o.nativeInput ? qIn : null, composing: function () { return composing; }, grid: grid, row: row, abc: abc, num: num, voice: v, keys: keys, show: show, rows: rows, nav: nav, stop: stop,
             first: function () { return $(grid).find('.bs-ss__key')[0] || null; } };
     }
     function SearchScreen(object) {
@@ -139,7 +154,10 @@
             return this.render();
         };
         function build() {
+            var nativeInput = !!(window.matchMedia && (window.matchMedia('(max-width: 900px)').matches || window.matchMedia('(hover: hover) and (pointer: fine)').matches));
+            if (nativeInput) html.className += ' bs-ss--native';
             KB = ssKeyboard(kb, {
+                nativeInput: nativeInput,
                 label: 'Поиск фильмов, сериалов, актёров',
                 type: type,
                 del: function () { q = q.slice(0, -1); changed(); },
@@ -318,7 +336,7 @@
             if (was) last = lastRes = sel(box)[0];
             return list.length;
         }
-        /** Запрос: все источники сразу; каждый ответ — сразу на экран (новое в конец). */
+        /** Запрос: все источники сразу; каждый ответ — сразу на экран с ранжированием до лимита. */
         function find() {
             var my = ++seq, text = q, st = ssStore(text);
             cancel(store);
@@ -388,13 +406,13 @@
             var b = curTab(), n = tabCount(tab);
             if (b && b.children[1]) b.children[1].textContent = n >= 0 ? '· ' + n : '';
         }
-        /** Вкладка поверх общего списка: новые — в конец (прежние плитки и фокус на месте); fresh — заново. */
+        /** Вкладка поверх общего списка: ранжируем до лимита; при перестроении сохраняем ключ фокусной карточки. */
         function draw(fresh) {
             if (mode !== 'q' || !store) return;
             var st = store, i, ts = tabSrc(tab);
             // источник, выбранный для прежнего запроса, этому не ответил — «Везде» («ленивый» не спрошен — ждёт ОК)
             if (ts && st.wait <= 0 && st.answered.indexOf(ts) < 0 && !st.lazy.some(function (s) { return String(s.title || '') === ts; })) { tab = 'all'; object.bs_tab = tab; tabMark(); fresh = true; }
-            var list = ssFilter(st.list, tab).slice(0, SS_MAX), same = !fresh && list.length >= shown.length, swap = [];
+            var list = ssOrder(ssFilter(st.list, tab), st.q).slice(0, SS_MAX), same = !fresh && list.length >= shown.length, swap = [];
             for (i = 0; same && i < shown.length; i++) if (list[i] !== shown[i]) { if (ssWas(list[i], shown[i])) swap.push(i); else same = false; }
             if (same) tiles(list.slice(shown.length), true, list, swap.length ? swapTiles(swap, list) : null);
             else if (fresh || list.length || st.wait <= 0) tiles(list, false);     // пока ищем и пусто — прежние плитки не убираем
@@ -433,7 +451,7 @@
         /** Плитки: add — дописать в конец (all — весь новый список), иначе заменить. Фокус был в результатах — там же.
          *  Вернулись с карточки — фокус на ту же плитку (по ключу; номер — если её нет, когда все ответили). */
         function tiles(list, add, all, extra) {
-            var was = sel(rGrid).indexOf(last), added = extra ? extra.slice() : [], hadAi = rGrid.lastChild === aiEl, i, bi = -1;
+            var was = sel(rGrid).indexOf(last), focusedKey = was >= 0 && shown[was] ? ssKey(shown[was]) : '', added = extra ? extra.slice() : [], hadAi = rGrid.lastChild === aiEl, i, bi = -1;
             if (!add) {
                 if (aiEl.parentNode) aiEl.parentNode.removeChild(aiEl);
                 if (lastRes === aiEl) lastRes = null;          // «Спросить AI» прежнего списка — не место возврата вправо с клавиатуры
@@ -454,6 +472,7 @@
                 if (shown.length && tl[0]) { last = lastRes = tl[0]; toFirst = false; }
                 else if (done) toFirst = false;            // ничего не нашли — фокус остаётся на клавиатуре
             } else if (was >= 0 && !add) {
+                for (i = 0; focusedKey && i < shown.length; i++) if (ssKey(shown[i]) === focusedKey) { was = i; break; }
                 last = tl[Math.min(was, tl.length - 1)] || alive(lastKey) || null;
                 if (last && last !== lastKey) lastRes = last;
             }
@@ -538,9 +557,10 @@
             try {
                 var C = Lampa.Controller;
                 if (C.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self || !alive(html)) return;   // ещё не на экране — фокус не трогаем
-                var to = alive(last) || alive(lastKey) || $(grid).find('.bs-ss__key')[0] || false;
+                var to = alive(last) || alive(lastKey) || (KB && KB.input ? curTab() : $(grid).find('.bs-ss__key')[0]) || false;
                 if (added && to && to === fNow) { if (added.length && fn(C, 'collectionAppend')) C.collectionAppend(added); return; }
                 C.collectionSet(html);
+                if (KB && KB.input && document.activeElement === KB.input) return;
                 C.collectionFocus(to, html);
             } catch (e) {}
         }
@@ -602,7 +622,7 @@
                 link: self,
                 toggle: function () {
                     C.collectionSet(html);
-                    C.collectionFocus(alive(last) || $(grid).find('.bs-ss__key')[0] || false, html);
+                    C.collectionFocus(alive(last) || (KB && KB.input ? curTab() : $(grid).find('.bs-ss__key')[0]) || false, html);
                 },
                 up: function () { move('up'); },
                 down: function () { move('down'); },
@@ -611,21 +631,47 @@
                 back: function () { Lampa.Activity.backward(); }
             });
             C.toggle('content');
-            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); }
+            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); window.addEventListener('keyup', onNativeKeyUp, true); }
         };
         /** Обычная клавиатура (браузер, MSX на ПК): буквы, цифры и пробел — сразу в запрос. Стрелки, OK и «Назад» — пульт
          *  ядра Lampa (коды «Назад» на разных ТВ разные — их не трогаем). */
         var kbOn = false;
         function onKey(e) {
             var k = e && e.key;
-            if (dead || typeof k !== 'string' || k.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return;
+            if (KB && KB.input && e.target === KB.input) {
+                // Keep browser editing defaults, but do not let Lampa consume text keys or shortcuts.
+                if (k !== 'Escape') {
+                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                    if (k === 'Enter' && !e.isComposing && e.keyCode !== 229 && !KB.composing()) {
+                        if (e.preventDefault) e.preventDefault();
+                        clearTimeout(timer); find();
+                    }
+                }
+                return;
+            }
+            if (e && e.target && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable)) return;
+            if (e && (e.isComposing || e.keyCode === 229)) return;
+            if (dead || typeof k !== 'string' || e.ctrlKey || e.altKey || e.metaKey) return;
             try { if (Lampa.Controller.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return; } catch (x) { return; }
+            // BUG-001: Backspace стирает символ запроса; иначе он уходил в ядро как «Назад» и закрывал поиск.
+            // Пустой запрос — ничего не делаем (Escape закрывает поиск).
+            if (k === 'Backspace' || k === 'Delete') {
+                if (e.preventDefault) e.preventDefault();
+                if (e.stopPropagation) e.stopPropagation();
+                if (k === 'Backspace' && q) { q = q.slice(0, -1); changed(); }
+                return;
+            }
+            if (k.length !== 1) return;
             if (k === ' ' && !q) return;
             if (e.preventDefault) e.preventDefault();
             if (e.stopPropagation) e.stopPropagation();      // буква — в запрос, не в сочетания клавиш ядра
             type(k.toLowerCase());
         }
-        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); } }
+        function onNativeKeyUp(e) {
+            // Lampa activates its selector on keyup, independently of keydown.defaultPrevented.
+            if (KB && KB.input && e.target === KB.input && e.key !== 'Escape' && e.stopImmediatePropagation) e.stopImmediatePropagation();
+        }
+        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onNativeKeyUp, true); } }
         this.pause = function () { kbOff(); };
         this.stop = function () { kbOff(); };
         this.render = function (js) { return js ? html : $(html); };

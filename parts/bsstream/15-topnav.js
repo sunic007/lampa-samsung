@@ -70,6 +70,7 @@
     /** Строка меню: один раз на включение. */
     function topBuild() {
         if (TN.el && TN.el.parentNode) return TN.el;
+        if (!TN.tabBound) { document.addEventListener('keydown', topTab, true); TN.tabBound = true; }
         // телефон / планшет (phoneLook): строка меню шире экрана — листается пальцем (своя прокрутка браузера, CSS .bs-tn--touch);
         // на ТВ класса нет — строка как была (владелец 2026-12-16, фото телефона)
         var bar = TN.el = div('bs-tn' + (phoneLook() ? ' bs-tn--touch' : '')), row = div('bs-tn__row', bar), i, it;
@@ -80,6 +81,9 @@
             if (it[0] === 'set') div('bs-tn__gap', row);
             var el = div('bs-tn__i selector bs-tn__i--' + it[0] + (it[2] || it[0] === 'apps' ? ' bs-tn__i--ico' : ''), row, it[1]);
             el.setAttribute('data-top', it[0]);
+            el.setAttribute('role', 'button');
+            el.setAttribute('tabindex', '0');
+            el.setAttribute('aria-label', it[3] || it[1]);
             if (it[3]) el.setAttribute('title', it[3]);
             if (it[2]) el.innerHTML = it[2] === 'gear' ? TOP_GEAR : ICONS[it[2]];
             topBind(el, it[0]);
@@ -95,6 +99,41 @@
         $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
             .on('hover:focus', function () { TN.want = key; if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
         if (phoneLook() && el.addEventListener) el.addEventListener('click', function () { if (hasCls(TN.el, 'bs-tn--touch')) touchReveal(el.parentNode, el); });
+    }
+    // Desktop Tab bridges Lampa's div selectors to native focus. Remote arrows remain owned by Lampa.
+    function topTab(e) {
+        if (!TN.on || !TN.shown || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+        var target = e.target, tag = target && target.tagName, code = e.keyCode || e.which;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
+        if ((code === 13 || code === 32) && target && (target.getAttribute('data-bs-tab') === '1' || target.getAttribute('data-top'))) {
+            e.preventDefault(); e.stopImmediatePropagation(); $(target).trigger('hover:enter'); return;
+        }
+        if (code !== 9) return;
+        // Do not cross a dialog or player boundary into the home behind it.
+        var name = (Lampa.Controller.enabled() || {}).name || '';
+        if (name !== TOP && !TOP_LIVE[name]) return;
+        var nodes = document.querySelectorAll('.bs-tn .selector,.activity--active .selector'), list = [], at = -1, i, r;
+        for (i = 0; i < nodes.length; i++) {
+            r = nodes[i].getBoundingClientRect();
+            if (!r.width || !r.height || r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) continue;
+            if (window.getComputedStyle(nodes[i]).visibility === 'hidden') continue;
+            nodes[i].setAttribute('tabindex', '0'); nodes[i].setAttribute('data-bs-tab', '1');
+            if (nodes[i] === document.activeElement) at = list.length;
+            list.push(nodes[i]);
+        }
+        if (!list.length) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (at < 0 && e.shiftKey) at = 0;
+        var next = list[(at + (e.shiftKey ? -1 : 1) + list.length) % list.length];
+        var top = next.getAttribute('data-top');
+        if (top) {
+            if (name !== TOP) TN.tabPrev = name;
+            topFocus(top);
+        } else if (name === TOP) {
+            $(next).trigger('hover:focus');
+            Lampa.Controller.toggle(TN.tabPrev && TOP_LIVE[TN.tabPrev] ? TN.tabPrev : 'content');
+        }
+        next.focus(); $(next).trigger('hover:focus');
     }
     /** Часы: раз в минуту, ровно на её смене (без setInterval). */
     function topClock() {
@@ -515,6 +554,8 @@
             'html ' + B + '.bs-stream-rail .wrap__left{width:1.8em}',
             'html ' + B + '.bs-stream-rail:not(.menu--open) .wrap__left,html ' + B + '.bs-stream-rail:not(.menu--open) .wrap__left--hidden{visibility:hidden}',
             'html ' + B + '.bs-stream-rail.menu--open .wrap__left{visibility:visible}',
+            // скрытое меню не занимает место: иначе 1.8em пустой полосы слева (видно в браузере, 1280 px, 2026-12-18)
+            'html ' + B + ':not(.menu--open) .wrap__left{position:absolute;left:0;top:0;bottom:0}',
             B + ' .menu [data-action="bs_stream_more"]{display:none}',
             B + '.bs-tn-on .head{display:none}',
             'html ' + B + '.bs-tn-on .wrap__content{padding-top:0}',
@@ -546,6 +587,9 @@
             /* заголовок экрана (Lampa без шапки) — под меню; у раздела из меню («Фильмы», «Сериалы», «Мультики») — только место */
             'html ' + B + '.bs-tn-on .activity--active .activity__body:before{padding-top:2.6em}',
             'html ' + B + '.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{content:"";display:block;padding:0;font-size:1em;height:4.7em}',
+            // QA 2026-12-18 BUG-014: на планшете 768×1024 строка меню (текст до ~5vh + 3px + 1.35em·1.2) налезала на первый ряд
+            // «Сейчас смотрят». Отступ под меню — по высоте её текста; большие экраны (ТВ) не меняем.
+            '@media screen and (max-width:1024px){html ' + B + '.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:calc(5vh + 3px + 3.6em)}}',
             /* главная («Всё») и вкладка сервиса: вкладки сервисов — вторая строка под меню */
             // (строка «Сериалы · Фильмы» встаёт на место подписи «Netflix Сериал»: сервис и так выбран во вкладках)
             // вкладка сервиса (Netflix · Сериалы): вкладки — вторая строка под меню (с зазором), афиша — под ними; тень меню —
