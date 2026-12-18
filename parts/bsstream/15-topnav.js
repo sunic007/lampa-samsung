@@ -587,6 +587,9 @@
             /* заголовок экрана (Lampa без шапки) — под меню; у раздела из меню («Фильмы», «Сериалы», «Мультики») — только место */
             'html ' + B + '.bs-tn-on .activity--active .activity__body:before{padding-top:2.6em}',
             'html ' + B + '.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{content:"";display:block;padding:0;font-size:1em;height:4.7em}',
+            // QA 2026-12-18 BUG-014: на планшете 768×1024 строка меню (текст до ~5vh + 3px + 1.35em·1.2) налезала на первый ряд
+            // «Сейчас смотрят». Отступ под меню — по высоте её текста; большие экраны (ТВ) не меняем.
+            '@media screen and (max-width:1024px){html ' + B + '.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:calc(5vh + 3px + 3.6em)}}',
             /* главная («Всё») и вкладка сервиса: вкладки сервисов — вторая строка под меню */
             // (строка «Сериалы · Фильмы» встаёт на место подписи «Netflix Сериал»: сервис и так выбран во вкладках)
             // вкладка сервиса (Netflix · Сериалы): вкладки — вторая строка под меню (с зазором), афиша — под ними; тень меню —

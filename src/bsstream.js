@@ -1481,6 +1481,9 @@ var BSStream = (function () {
             /* заголовок экрана (Lampa без шапки) — под меню; у раздела из меню («Фильмы», «Сериалы», «Мультики») — только место */
             'html ' + B + '.bs-tn-on .activity--active .activity__body:before{padding-top:2.6em}',
             'html ' + B + '.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{content:"";display:block;padding:0;font-size:1em;height:4.7em}',
+            // QA 2026-12-18 BUG-014: на планшете 768×1024 строка меню (текст до ~5vh + 3px + 1.35em·1.2) налезала на первый ряд
+            // «Сейчас смотрят». Отступ под меню — по высоте её текста; большие экраны (ТВ) не меняем.
+            '@media screen and (max-width:1024px){html ' + B + '.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:calc(5vh + 3px + 3.6em)}}',
             /* главная («Всё») и вкладка сервиса: вкладки сервисов — вторая строка под меню */
             // (строка «Сериалы · Фильмы» встаёт на место подписи «Netflix Сериал»: сервис и так выбран во вкладках)
             // вкладка сервиса (Netflix · Сериалы): вкладки — вторая строка под меню (с зазором), афиша — под ними; тень меню —
@@ -4152,6 +4155,17 @@ var BSStream = (function () {
                     h.wheelT = now;
                     try { Navigator.move(e.deltaY > 0 ? 'down' : 'up'); } catch (x) {}
                 }, { passive: false });
+            }
+            // QA 2026-12-18 BUG-009: Tab уводил фокус браузера (BODY / случайный элемент), а фокус Lampa не двигался.
+            // Tab / Shift+Tab — тот же шаг фокуса Lampa (вправо / влево); браузер не получает свой фокус.
+            if (root && root.addEventListener && !h.tabOn) {
+                h.tabOn = true;
+                root.addEventListener('keydown', function (e) {
+                    if (h.dead || (e.key !== 'Tab' && e.keyCode !== 9) || e.ctrlKey || e.altKey || e.metaKey) return;
+                    if (e.preventDefault) e.preventDefault();
+                    if (!window.Navigator || typeof Navigator.move !== 'function') return;
+                    try { Navigator.move(e.shiftKey ? 'left' : 'right'); } catch (x) {}
+                }, false);
             }
             $(root).addClass('bs-sh bs-sh--' + kind);
             ground = div('bs-sh__ground');
