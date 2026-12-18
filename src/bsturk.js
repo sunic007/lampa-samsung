@@ -1216,8 +1216,8 @@ var BSTurk = (function () {
             /* меню сверху (15-topnav.js: непрозрачная полоса .bs-tn поверх экрана): строка «Турецкие сериалы» уходила под неё
              * (визуальная проверка 2026-12-18: обрезана полосой на 1920 и 1280). Раздел и так выбран в меню — строку не показываем
              * (как у сетки), название — в одну строку: высота сведений не зависит от названия и остаётся ниже полосы меню */
-            'body.bs-stream-top.bs-tn-on .bs-tk--s .bs-tk__panel .bs-tk__kick{display:none}',
-            'body.bs-stream-top.bs-tn-on .bs-tk--s .bs-tk__name{-webkit-line-clamp:1}',
+            'body.bs-stream-top.bs-tn-on.bs-tn-web .bs-tk--s .bs-tk__panel .bs-tk__kick{display:none}',
+            'body.bs-stream-top.bs-tn-on.bs-tn-web .bs-tk--s .bs-tk__name{-webkit-line-clamp:1}',
             /* узкий портрет (телефон): сведения и кнопки — во всю ширину экрана (было 40em = 690 px на экране 390), кнопки — в
              * несколько строк; шрифт экрана при этом — от ширины (fit) */
             '@media screen and (max-width:720px) and (orientation:portrait){' +
