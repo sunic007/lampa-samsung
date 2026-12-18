@@ -78,6 +78,10 @@
         function build() {
             var p = planOf(card), chosen = srcMap()[kid(card)], info = [];
             div('bs-se__title', left, 'Источник');
+            var backButton = div('bs-sx__back selector', left, 'Назад');
+            if (backButton.setAttribute) { backButton.setAttribute('role', 'button'); backButton.setAttribute('tabindex', '0'); }
+            $(backButton).on('hover:enter', function () { Lampa.Activity.backward(); });
+            if (backButton.addEventListener) backButton.addEventListener('click', function () { $(backButton).trigger('hover:enter'); });
             div('bs-se__sub', left, [card.name || card.title || '', tv ? seLabel(s, ep) : '', 'выбор запомнится для этого ' + (tv ? 'сериала' : 'фильма')].filter(Boolean).join(' · '));
             try { if (window.BSSources && fn(BSSources, 'sourcesInfo')) info = BSSources.sourcesInfo(cardButtons(card.id)); } catch (x) { log('источник:', x && x.message); }
             rows = sourceRows(info, p, chosen && chosen.k);
