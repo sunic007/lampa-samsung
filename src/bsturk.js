@@ -414,7 +414,29 @@ var BSTurk = (function () {
     /** Картинка карточки (первый потомок — коробка кадра) — убрать, если есть; без поиска по DOM. */
     function unCell(el) { var th = el && el.firstChild; if (th && th.bsIm) unImg(th.bsIm); }
     function fit(html) {
-        try { html.style.fontSize = (BASE_PX * (window.innerHeight || 720) / 1080).toFixed(2) + 'px'; } catch (e) {}
+        try {
+            var w = window.innerWidth || 0, h = window.innerHeight || 720, px = BASE_PX * h / 1080;
+            // узкий портрет (телефон ≤720 px; визуальная проверка 2026-12-18: при 390 px шрифт от высоты — 17 px, сведения и кнопки
+            // шли до 729 px и обрезались) — от ширины, не мельче 12 px; ТВ и ПК (альбомные) — как было
+            if (w > 0 && w <= 720 && w < h) px = Math.min(px, Math.max(12, w / 30));
+            html.style.fontSize = px.toFixed(2) + 'px';
+        } catch (e) {}
+    }
+    /** Колесо мыши и тачпад (ПК; визуальная проверка 2026-12-18: экран двигался только пультом) — как стрелки вверх / вниз, не
+     *  чаще шага в WHEEL_MS; фокус был в меню сверху — сначала в экран. Пульт ТВ колеса не шлёт: его путь не меняется. */
+    var WHEEL_MS = 180;
+    function wheel(html, self, move) {
+        var at = 0;
+        if (!html || typeof html.addEventListener !== 'function') return;
+        html.addEventListener('wheel', function (e) {
+            var dy = e.deltaY || 0, now = Date.now(), a = null;
+            if (!dy || Math.abs(dy) < Math.abs(e.deltaX || 0) || now - at < WHEEL_MS) return;
+            try { a = Lampa.Activity.active(); } catch (x) {}
+            if (!a || !a.activity || a.activity.component !== self) return;
+            at = now;
+            if (!mine(self)) { try { Lampa.Controller.toggle('content'); } catch (x) {} }
+            try { move(dy > 0 ? 'down' : 'up'); } catch (x) { log('колесо', x && x.message); }
+        }, false);
     }
     function emPx(html) { return parseFloat(html.style.fontSize) || BASE_PX; }
     function mine(self) {
@@ -795,6 +817,7 @@ var BSTurk = (function () {
 
         this.create = function () {
             fit(html);
+            wheel(html, self, move);
             show(null);
             // афиша — из «Сейчас выходят»: этот ряд — первым в очереди
             for (var i = 1; i < L.length; i++) if (L[i].row && L[i].row.id === 'air') load(L[i], true);
@@ -1065,6 +1088,7 @@ var BSTurk = (function () {
 
         this.create = function () {
             fit(html);
+            wheel(html, self, move);
             drawBar();
             reset();
             return this.render();
@@ -1188,7 +1212,20 @@ var BSTurk = (function () {
             // подписи — 1.3em, как в «Стриме» (аудит дизайна №11); год — с отступом от названия, не прилипает к двум строкам (№13)
             '.bs-tk__pt{margin-top:.55em;font-size:1.3em;font-weight:700;line-height:1.2;height:2.4em;word-wrap:break-word;' + clamp(2) + '}',
             '.bs-tk__ps{margin-top:.5em;font-size:1.3em;line-height:1.25;color:#A3A3A3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-            '.bs-tk__msg{position:absolute;left:2.4em;top:1.5em;right:2.4em;color:#BDBDBD;font-size:1.15em}'
+            '.bs-tk__msg{position:absolute;left:2.4em;top:1.5em;right:2.4em;color:#BDBDBD;font-size:1.15em}',
+            /* меню сверху (15-topnav.js: непрозрачная полоса .bs-tn поверх экрана): строка «Турецкие сериалы» уходила под неё
+             * (визуальная проверка 2026-12-18: обрезана полосой на 1920 и 1280). Раздел и так выбран в меню — строку не показываем
+             * (как у сетки), название — в одну строку: высота сведений не зависит от названия и остаётся ниже полосы меню */
+            'body.bs-stream-top.bs-tn-on .bs-tk--s .bs-tk__panel .bs-tk__kick{display:none}',
+            'body.bs-stream-top.bs-tn-on .bs-tk--s .bs-tk__name{-webkit-line-clamp:1}',
+            /* узкий портрет (телефон): сведения и кнопки — во всю ширину экрана (было 40em = 690 px на экране 390), кнопки — в
+             * несколько строк; шрифт экрана при этом — от ширины (fit) */
+            '@media screen and (max-width:720px) and (orientation:portrait){' +
+                'body .bs-tk .bs-tk__panel{left:1.2em;right:1.2em;width:auto}' +
+                'body .bs-tk .bs-tk__btns{-webkit-flex-wrap:wrap;flex-wrap:wrap}' +
+                'body .bs-tk .bs-tk__btn{margin:0 1.2em .6em 0}' +
+                'body .bs-tk .bs-tk__bg,body .bs-tk .bs-tk__shade{width:100%}' +
+            '}'
         ].concat(streamCss(tr, grad)).join('\n');
     }
     /** Вид «Стрима» (вид D, parts/bsstream/80-settings-css-export.js): фон — ночь, панели — сумерки / вечер, текст — экран /

@@ -1817,6 +1817,12 @@
         var prev = en && en.name && en.name !== PICK ? en.name : 'content';
         var win = div('bs-svp'), box = div('bs-svp__box', win), tiles = {}, secs = secList().filter(function (c) { return !c.own; }), cnt, grid, sec, map = null;
         var vw = window.innerWidth || 0, vh = window.innerHeight || 0, em = vw > 0 && vh > 0 ? Math.min(vw / 120, vh / 67.5) : 0;
+        // телефон (меньшая сторона окна ≤600 px, не ТВ; визуальная проверка 2026-12-18: при 390 px окно ТВ уменьшалось до 1em = 3 px —
+        // подписи 8–10 px в верхних 200 px, ниже пусто): своя сетка во всю ширину с прокруткой (.bs-svp--phone), 1em — от меньшей
+        // стороны (≈10 px при 390: подписи от 17 px)
+        var phone = false;
+        try { phone = vw > 0 && vh > 0 && Math.min(vw, vh) <= 600 && !(window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()); } catch (e) {}
+        if (phone) { em = Math.min(vw, vh) / 40; win.className += ' bs-svp--phone'; }
         if (em > 0) win.style.fontSize = Math.round(em * 100) / 100 + 'px';
         div('bs-svp__title', box, 'Мои сервисы');
         div('bs-svp__sub', box, 'Отметьте, чем пользуетесь — они станут вкладками на главной');
@@ -1862,6 +1868,7 @@
         });
         // «Подборки» — после сервисов, так же отмечаются и становятся вкладкой главной; цвет — у отмеченной
         head('Подборки');
+        grid.className += ' bs-svp__grid--coll';                    // телефон: подборки и длинные разделы — по 2 в ряд (CSS .bs-svp--phone)
         // 2.4.48: и «Новый год», и наш экран «Караоке» — тоже здесь; пять плиток в строку (окно без прокрутки), подпись — короткая
         // «YouTube» — шестой плиткой, только когда раздел есть на этом ТВ (ytAvail)
         COLLS.concat([NY, secById('sec_karaoke')], secAvail(secById('sec_youtube')) ? [secById('sec_youtube')] : []).forEach(function (c) {
@@ -1874,6 +1881,7 @@
         if (secs.length > 7) win.className += ' bs-svp--many';
         if (secs.length) {
             head('Разделы Lampa');
+            if (secs.length > 7) grid.className += ' bs-svp__grid--coll';
             secs.forEach(function (c) {
                 var t = put(c.id, 'bs-svp__t--sec');
                 t.bsBg = svcGrad(svcShade(c.color, -0.45), svcShade(c.color, -0.68), svcShade(c.color, -0.8));
@@ -1903,7 +1911,7 @@
         // очень много разделов (плагины) — окно всё равно целиком на экране: уменьшаем общий размер (одно измерение при открытии)
         try {
             var bb = box.getBoundingClientRect ? box.getBoundingClientRect() : null, k = bb && vh > 0 && bb.bottom > vh - em ? (vh - em) / bb.bottom : 1;
-            if (em > 0 && k < 1) win.style.fontSize = Math.round(em * Math.max(0.7, k) * 100) / 100 + 'px';
+            if (em > 0 && k < 1 && !phone) win.style.fontSize = Math.round(em * Math.max(0.7, k) * 100) / 100 + 'px';
         } catch (e) {}
         svcPickShow(true);
         S.pick = { win: win, close: close };
