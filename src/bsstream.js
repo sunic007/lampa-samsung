@@ -1467,8 +1467,9 @@ var BSStream = (function () {
             /* строка меню */
             '.bs-tn{display:none}',
             B + '.bs-tn-on .bs-tn{display:block;position:fixed;z-index:15;left:0;top:0;right:0;height:9em;pointer-events:none;' +
-                'background:-webkit-linear-gradient(top,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
-                'background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
+                // BUG-036: строка меню — непрозрачная плашка #0B1326 (фон hero не просвечивает сквозь пункты), ниже неё — тень-переход
+                'background:#0B1326;background:-webkit-linear-gradient(top,#0B1326 0,#0B1326 calc(5vh + 3px + 2.4em),rgba(11,19,38,0) 100%);' +
+                'background:linear-gradient(180deg,#0B1326 0,#0B1326 calc(5vh + 3px + 2.4em),rgba(11,19,38,0) 100%);' +
                 tr('transform', 'translateZ(0)') + ';-webkit-transition:-webkit-transform .2s ' + EASE + ',opacity .2s ' + EASE + ';transition:transform .2s ' + EASE + ',opacity .2s ' + EASE + '}',
             B + '.bs-tn-on.bs-tn-hide .bs-tn{opacity:0;' + tr('transform', 'translate3d(0,-100%,0)') + '}',
             'body.bs-stream-lite .bs-tn,body.no--animation .bs-tn{-webkit-transition:none!important;transition:none!important}',
