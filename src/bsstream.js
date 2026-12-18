@@ -11901,6 +11901,11 @@ var BSStream = (function () {
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll>.scroll__content{height:auto!important;overflow:visible}',
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll>.scroll__content>.scroll__body{height:auto!important;transform:none!important;-webkit-transform:none!important;will-change:auto}',
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll:after{display:none}',
+            // арт hero на ПК прокручивается вместе с рядами: без затухания его низ (667 px) — резкая линия под «Топ 10».
+            // Короче и прозрачный к низу: полностью виден до середины окна, исчезает к ~3/4 (владелец 2026-12-18)
+            'body.bs-stream .bs-sh.bs-sh--desktop>.bs-sh__ground{-webkit-mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%);mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%)}',
+            // зимний слой (src/bsseason.js) здесь тоже высотой с арт и едет с рядами: его дымка в нижних 16% обрывалась светлой полосой под «Топ 10» — гасим тем же затуханием
+            'body.bs-stream .bs-sh.bs-sh--desktop>.bs-ssn{-webkit-mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%);mask-image:linear-gradient(180deg,#fff 0,#fff 48%,transparent 74%)}',
             '@media (min-width:1025px) and (hover:hover) and (pointer:fine){' +
                 /* низ шапки .85 = верх полосы фильтров: один градиент без шва на 88 px */
                 'body.bs-stream-top.bs-tn-on.bs-desktop-home .bs-tn{height:88px;background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.85) 100%);opacity:1;transform:none;-webkit-transform:none}' +
