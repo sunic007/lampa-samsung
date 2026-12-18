@@ -34,6 +34,45 @@
    "Телевизоры не изменились."
   ]
  },
+ "next": {
+  "version": "2.4.74",
+  "files": [
+   "bsdevice.js",
+   "bsreport.js",
+   "skazauto.js",
+   "playerguard.js",
+   "bsfeatures.js",
+   "bsplayer.js",
+   "bsrch.js",
+   "bsprobe.js",
+   "bsfix.js",
+   "bssources.js",
+   "bsmenu.js",
+   "bscontinue.js",
+   "bsstream.js",
+   "bsstyle.js",
+   "bschrono.js",
+   "bsturk.js",
+   "bsturkru.js",
+   "bswatch.js",
+   "bshub.js",
+   "bstg.js",
+   "bsvolume.js",
+   "bstv.js",
+   "bsseason.js",
+   "bslook.js",
+   "loader.js"
+  ],
+  "pct": 0,
+  "notes": {
+   "title": "планшет: вид как у телефона",
+   "items": [
+    "«Стрим» на планшете (окно до 1280 px, например 1024×768 и 1280×800): верхнее меню в одну строку, которую листают пальцем, без наложений друг на друга.",
+    "Главный экран на планшете: логотип фильма, описание и кнопки в своих местах, ряды постеров крупнее, а не ТВ-размера.",
+    "Телефон не изменился. Телевизоры не изменились."
+   ]
+  }
+ },
  "hold": [
   "2.4.21"
  ]
