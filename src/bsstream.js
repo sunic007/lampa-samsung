@@ -4154,6 +4154,19 @@ var BSStream = (function () {
         var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabFocus: '', tabLast: null, tabRow: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
             layers: [], imgs: [null, null], preT: 0, front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
+        // Раскладка от текущего окна: телефонный вид или сброс (см. homeViewport). Для окна на ПК не трогаем.
+        function sizing() {
+            if (desktop || h.dead) return;
+            if (phoneLook()) homeViewport(comp.html); else homeViewportReset(comp.html);
+        }
+        // Окно перешло между «ПК» и «телефон» (граница 1024 px): раскладка и поведение экрана собираются при открытии,
+        // поэтому экран пересоздаём ядром (тот же объект, та же вкладка). Один раз на экран; сразу после — тот же вид.
+        function modeSwitch() {
+            if (h.dead || h.remade || desktopHome() === desktop) return false;
+            h.remade = true;
+            setTimeout(function () { try { Lampa.Activity.replace({}, false); } catch (e) { log('главная', e && e.message); } }, 0);
+            return true;
+        }
         function build() {
             var root = comp.html, ground, info, btns;
             h.root = root;
@@ -4247,7 +4260,7 @@ var BSStream = (function () {
             h.empty = true;
             if (bill) { tabs(); billboard(); }
             if (desktop && h.tabs) root.insertBefore(h.tabs, h.panel);
-            if (!desktop) homeViewport(root);
+            sizing();
         }
         function desktopFeed() {
             if (!desktop || h.dead || h.desktopPaused || !h.root || h.root.scrollHeight - h.root.scrollTop > h.root.clientHeight * 2) return;
@@ -4797,9 +4810,9 @@ var BSStream = (function () {
 
         return {
             onCreate: function () { S.homes = (S.homes || 0) + 1; try { build(); } catch (e) { plain(e); } },
-            onStart: function () { art.resume(); h.desktopPaused = false; if (desktop) { bodyClass('bs-desktop-home', true); h.desktopScroll(); } else homeViewport(comp.html); },
+            onStart: function () { art.resume(); h.desktopPaused = false; if (desktop) { bodyClass('bs-desktop-home', true); h.desktopScroll(); } else sizing(); },
             onPause: function () { art.pause(); h.desktopPaused = true; if (desktop) { bodyClass('bs-desktop-home', false); bodyClass('bs-desktop-compact', false); } if (phoneLook()) bodyClass('bs-stream-touch-tabs', false); },
-            onResize: function () { art.resize(); if (!desktop) homeViewport(comp.html); },
+            onResize: function () { art.resize(); if (!modeSwitch()) sizing(); },
             onController: function (ctrl) {
                 if (h.dead || !ctrl || !bill) return;
                 var t = ctrl.toggle;
@@ -4821,7 +4834,7 @@ var BSStream = (function () {
             onInstance: function (item, data) {
                 // Rows arrive asynchronously; size their cards after the core appends them.
                 if (desktop) frame(function () { desktopFeed(); });
-                else if (phoneLook()) frame(function () { if (!h.dead) homeViewport(comp.html); });
+                else frame(function () { sizing(); });
                 if (h.dead || !data) return;
                 try {
                     if (data.bs_mark === 'svc') {
@@ -5409,14 +5422,31 @@ var BSStream = (function () {
         return { hero: height * .44, button: Math.max(36, Math.min(52, height * .055)),
             poster: poster, gap: gap, numeral: poster * .6, bottom: Math.max(0, barHeight) };
     }
+    // Раскладка телефона зависит только от текущего окна: при выходе из телефонного окна (ресайз, поворот) снимаем
+    // всё, что мы выставляли inline и классом, иначе высота hero и отступы прежнего окна остаются и поднимают контент
+    // на шапку (BUG-035). Повторный вызов — то же состояние, что и при первом.
+    function homeViewportReset(root) {
+        if (!root) return;
+        $(root).removeClass('bs-sh--touch');
+        var panel = root.querySelector('.bs-sh__panel');
+        if (panel) panel.style.minHeight = '';
+        var body = root.querySelector('.scroll > .scroll__content > .scroll__body');
+        if (body) body.style.paddingBottom = '';
+        var cards = root.querySelectorAll('.card'), nums = root.querySelectorAll('.bs-st-num'), buttons = root.querySelectorAll('.bs-sh__btn');
+        var i;
+        for (i = 0; i < cards.length; i++) { cards[i].style.width = ''; cards[i].style.marginRight = ''; }
+        for (i = 0; i < nums.length; i++) nums[i].style.fontSize = '';
+        for (i = 0; i < buttons.length; i++) buttons[i].style.height = '';
+        bodyClass('bs-stream-touch-tabs', false);
+    }
     function homeViewport(root) {
-        if (!phoneLook()) return;
+        if (!phoneLook()) { homeViewportReset(root); return; }
         var bar = document.querySelector('.navigation-bar');
         var v = homeViewportValues(window.innerWidth, window.innerHeight, false, bar ? bar.getBoundingClientRect().height : 0);
         $(root).addClass('bs-sh--touch');
         // Inline dimensions are the Chrome 47 fallback for CSS min()/clamp(). No new nodes.
         var panel = root.querySelector('.bs-sh__panel');
-        if (panel) panel.style.height = v.hero + 'px';
+        if (panel) panel.style.minHeight = v.hero + 'px';
         var body = root.querySelector('.scroll > .scroll__content > .scroll__body');
         if (body) body.style.paddingBottom = v.bottom + 'px';
         var cards = root.querySelectorAll('.card'), nums = root.querySelectorAll('.bs-st-num'), buttons = root.querySelectorAll('.bs-sh__btn');
@@ -11818,9 +11848,9 @@ var BSStream = (function () {
             /* Touch home: fluid viewport sizing; JS supplies bounded px values on Chrome 47.
              * This class is never applied on TV, including touch-capable TVs. */
             'body.bs-stream-touch-tabs .head__title{visibility:hidden}',
-            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:44vh}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{left:4vw;right:4vw;bottom:1vh;width:auto;min-height:0;-webkit-transform:none!important;transform:none!important}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logo{position:relative!important;left:auto!important;right:auto!important;top:auto!important;bottom:auto!important;height:6.5vh!important;max-width:92vw;margin-bottom:.8vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:auto;min-height:44vh;box-sizing:border-box;padding-top:calc(5vh + 108px);padding-bottom:1vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{position:relative;left:auto;right:auto;bottom:auto;margin-left:4vw;margin-right:4vw;width:auto;min-height:0;-webkit-transform:none!important;transform:none!important}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logo{position:relative!important;left:auto!important;right:auto!important;top:auto!important;bottom:auto!important;margin-top:0!important;height:6.5vh!important;max-width:92vw;margin-bottom:.8vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logoimg{max-width:65vw;max-height:8vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__name{font-size:3vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__meta{width:auto;max-width:100%;font-size:calc(12px + .3vh);margin-top:.5vh}',

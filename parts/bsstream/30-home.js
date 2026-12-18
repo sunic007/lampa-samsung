@@ -295,6 +295,19 @@
         var h = { dead: false, mode: bill ? 'bill' : 'rows', tabs: null, tabFocus: '', tabLast: null, tabRow: null, onTabs: false, tag: null, bill: null, waitBill: false, data: null, timer: 0, want: '', loader: null,
             layers: [], imgs: [null, null], preT: 0, front: 0, fading: false, fadeT: 0, pend: null, lastBtn: null, root: null, panel: null, info: null, empty: true, name: null, logoImg: null };
 
+        // Раскладка от текущего окна: телефонный вид или сброс (см. homeViewport). Для окна на ПК не трогаем.
+        function sizing() {
+            if (desktop || h.dead) return;
+            if (phoneLook()) homeViewport(comp.html); else homeViewportReset(comp.html);
+        }
+        // Окно перешло между «ПК» и «телефон» (граница 1024 px): раскладка и поведение экрана собираются при открытии,
+        // поэтому экран пересоздаём ядром (тот же объект, та же вкладка). Один раз на экран; сразу после — тот же вид.
+        function modeSwitch() {
+            if (h.dead || h.remade || desktopHome() === desktop) return false;
+            h.remade = true;
+            setTimeout(function () { try { Lampa.Activity.replace({}, false); } catch (e) { log('главная', e && e.message); } }, 0);
+            return true;
+        }
         function build() {
             var root = comp.html, ground, info, btns;
             h.root = root;
@@ -388,7 +401,7 @@
             h.empty = true;
             if (bill) { tabs(); billboard(); }
             if (desktop && h.tabs) root.insertBefore(h.tabs, h.panel);
-            if (!desktop) homeViewport(root);
+            sizing();
         }
         function desktopFeed() {
             if (!desktop || h.dead || h.desktopPaused || !h.root || h.root.scrollHeight - h.root.scrollTop > h.root.clientHeight * 2) return;
@@ -938,9 +951,9 @@
 
         return {
             onCreate: function () { S.homes = (S.homes || 0) + 1; try { build(); } catch (e) { plain(e); } },
-            onStart: function () { art.resume(); h.desktopPaused = false; if (desktop) { bodyClass('bs-desktop-home', true); h.desktopScroll(); } else homeViewport(comp.html); },
+            onStart: function () { art.resume(); h.desktopPaused = false; if (desktop) { bodyClass('bs-desktop-home', true); h.desktopScroll(); } else sizing(); },
             onPause: function () { art.pause(); h.desktopPaused = true; if (desktop) { bodyClass('bs-desktop-home', false); bodyClass('bs-desktop-compact', false); } if (phoneLook()) bodyClass('bs-stream-touch-tabs', false); },
-            onResize: function () { art.resize(); if (!desktop) homeViewport(comp.html); },
+            onResize: function () { art.resize(); if (!modeSwitch()) sizing(); },
             onController: function (ctrl) {
                 if (h.dead || !ctrl || !bill) return;
                 var t = ctrl.toggle;
@@ -962,7 +975,7 @@
             onInstance: function (item, data) {
                 // Rows arrive asynchronously; size their cards after the core appends them.
                 if (desktop) frame(function () { desktopFeed(); });
-                else if (phoneLook()) frame(function () { if (!h.dead) homeViewport(comp.html); });
+                else frame(function () { sizing(); });
                 if (h.dead || !data) return;
                 try {
                     if (data.bs_mark === 'svc') {
