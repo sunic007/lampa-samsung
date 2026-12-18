@@ -69,6 +69,8 @@
         bodyClass('bs-tn-hide', false);
         bodyClass('bs-tn-focus', false);
         bodyClass('bs-tn-short', false);
+        bodyClass('bs-tn-pc', false);
+        bodyClass('bs-tn-web', false);
         TN.short = false;
         TN.hidden = false;                                         // класс сняли — и отметку (иначе при включении меню не уедет)
         if (TN.el && TN.el.parentNode) TN.el.parentNode.removeChild(TN.el);
@@ -81,7 +83,7 @@
         if (!TN.tabBound) { document.addEventListener('keydown', topTab, true); TN.tabBound = true; }
         // телефон / планшет (phoneLook): строка меню шире экрана — листается пальцем (своя прокрутка браузера, CSS .bs-tn--touch);
         // на ТВ класса нет — строка как была (владелец 2026-12-16, фото телефона)
-        var bar = TN.el = div('bs-tn' + (phoneLook() ? ' bs-tn--touch' : '')), row = div('bs-tn__row', bar), i, it;
+        var bar = TN.el = div('bs-tn'), row = div('bs-tn__row', bar), i, it;
         bar.id = TOP_ID;
         TN.items = {};
         for (i = 0; i < TOP_ITEMS.length; i++) {
@@ -99,9 +101,22 @@
         }
         TN.clock = div('bs-tn__clock', row);
         (document.body || document.documentElement).appendChild(bar);
+        topMode();
         topClock();
         topMark();
         return bar;
+    }
+    /** Вид строки меню по устройству (на каждом экране: окно могли сузить / расширить). ПК (desktopHome: мышь, окно > 1024) —
+     *  bs-tn-pc: одна компактная шапка на всех экранах меню, не только на главной (визуальная проверка 2026-12-18: на «Фильмах»
+     *  шапка ТВ 205 px закрывала первый ряд, шрифт 31 px против 18 px на главной). Телефон / планшет — строка листается пальцем
+     *  (bs-tn--touch); окно ПК 1025–1280 px (phoneLook тоже true) — это ПК, не телефон: иначе поля телефона (4vw) сдвигали
+     *  меню от края экрана (S на 94 px при крае рядов 36). bs-tn-web — не ТВ (ПК или телефон). На ТВ классов нет — как было. */
+    function topMode() {
+        if (!TN.el) return;
+        var pc = desktopHome(), touch = !pc && phoneLook();
+        bodyClass('bs-tn-pc', pc);
+        bodyClass('bs-tn-web', pc || touch);
+        $(TN.el).toggleClass('bs-tn--touch', touch);
     }
     function topBind(el, key) {
         $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
@@ -177,11 +192,18 @@
         TN.cur = sec ? 'home' : TN.shown ? topSection(o) : '';
         bodyClass('bs-tn-on', TN.shown);
         bodyClass('bs-tn-sec', TN.shown && !sec && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
+        topMode();
         topMark();
         topLook();
     }
     function topMark() {
         for (var k in TN.items) if (TN.items.hasOwnProperty(k)) $(TN.items[k]).toggleClass('bs-tn__i--on', k === TN.cur);
+        // телефон: строка шире экрана — выбранный раздел в видимой части; экрана без раздела («Все» с «Топ 10») — строка с начала,
+        // логотип S целиком (раньше оставалась прошлая прокрутка: от S — полоска у края)
+        if (TN.el && hasCls(TN.el, 'bs-tn--touch') && TN.el.firstChild) {
+            var row = TN.el.firstChild, on = TN.items[TN.cur];
+            if (on) touchReveal(row, on); else row.scrollLeft = 0;
+        }
     }
 
     /** Фокус — в меню (на пункт key; без него — на выбранный раздел). false — меню на этом экране нет. */
@@ -575,9 +597,11 @@
             /* строка меню */
             '.bs-tn{display:none}',
             B + '.bs-tn-on .bs-tn{display:block;position:fixed;z-index:15;left:0;top:0;right:0;height:9em;pointer-events:none;' +
-                // BUG-036: под градиентом — непрозрачный фон #0B1326 (фон hero не просвечивает сквозь пункты меню; градиент — только тень вниз)
-                'background-color:#0B1326;background-image:-webkit-linear-gradient(top,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
-                'background-image:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
+                // ТВ — как в 2.4.73: тень сверху, к низу 9em прозрачная. Непрозрачный фон BUG-036 нужен только телефону (.bs-tn--touch,
+                // 80-settings-css-export.js) и ПК (там своя шапка 88 px): на всю высоту 9em он резал ряды экранов разделов
+                // («Фильмы»: заголовок «Сейчас смотрят» и верх постеров под сплошной полосой до 205 px, проверка 2026-12-18)
+                'background:-webkit-linear-gradient(top,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
+                'background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
                 tr('transform', 'translateZ(0)') + ';-webkit-transition:-webkit-transform .2s ' + EASE + ',opacity .2s ' + EASE + ';transition:transform .2s ' + EASE + ',opacity .2s ' + EASE + '}',
             B + '.bs-tn-on.bs-tn-hide .bs-tn{opacity:0;' + tr('transform', 'translate3d(0,-100%,0)') + '}',
             'body.bs-stream-lite .bs-tn,body.no--animation .bs-tn{-webkit-transition:none!important;transition:none!important}',
