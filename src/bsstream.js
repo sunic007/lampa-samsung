@@ -508,7 +508,8 @@ var BSStream = (function () {
         try { if (Lampa.Platform && fn(Lampa.Platform, 'screen')) tv = !!Lampa.Platform.screen('tv'); } catch (e) {}
         // телефон / планшет (сенсор или узкий экран, как phoneLook): меню сверху тоже (владелец 2026-12-16: на планшете и телефоне
         // меню не было — оно выключалось здесь как «не ТВ»). Браузер на компьютере — как было.
-        if (!tv && !(window.innerWidth <= 1000 && phoneLook())) { if ($('body').hasClass('bs-stream-rail')) unrail(); topOff(); return; }
+        // порог — тот же, что у phoneLook (до 1280 px): планшет 1024×768 не должен остаться без меню (2026-12-18)
+        if (!tv && !phoneLook()) { if ($('body').hasClass('bs-stream-rail')) unrail(); topOff(); return; }
         if (topRail()) return;                                            // меню сверху вместо полосы (15-topnav.js)
         if (!$('body').hasClass('menu--always') || !$('body').hasClass('bs-stream-rail')) {
             $('body').addClass('menu--always bs-stream-rail');
