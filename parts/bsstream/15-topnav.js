@@ -566,7 +566,9 @@
             'html ' + B + '.bs-stream-rail:not(.menu--open) .wrap__left,html ' + B + '.bs-stream-rail:not(.menu--open) .wrap__left--hidden{visibility:hidden}',
             'html ' + B + '.bs-stream-rail.menu--open .wrap__left{visibility:visible}',
             // скрытое меню не занимает место: иначе 1.8em пустой полосы слева (видно в браузере, 1280 px, 2026-12-18)
-            'html ' + B + ':not(.menu--open) .wrap__left{position:absolute;left:0;top:0;bottom:0}',
+            // и нулевой ширины: ядро (frameUpdate, menu--always) вычитает ширину .wrap__left из ширины экрана — скрытое меню
+            // 1.8em давало пустую полосу справа на всех экранах: 41 px на 1920, 19 px на 390 (BUG-032, 2026-12-18)
+            'html ' + B + ':not(.menu--open) .wrap__left{position:absolute;left:0;top:0;bottom:0;width:0;min-width:0;overflow:hidden}',
             B + ' .menu [data-action="bs_stream_more"]{display:none}',
             B + '.bs-tn-on .head{display:none}',
             'html ' + B + '.bs-tn-on .wrap__content{padding-top:0}',
