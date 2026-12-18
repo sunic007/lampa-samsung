@@ -1222,7 +1222,13 @@ var BSSources = (function () {
         st.textContent = '.bs-veil{position:fixed;left:0;top:0;right:0;bottom:0;z-index:100000;background:#0b0d10;display:flex;align-items:center;justify-content:center;color:#fff}' +
             '.bs-veil__box{text-align:center;max-width:70%}.bs-veil__img{width:12em;border-radius:.6em;margin-bottom:1.5em;box-shadow:0 1em 3em rgba(0,0,0,.6)}' +
             '.bs-veil__title{font-size:1.8em;font-weight:600;margin-bottom:.6em}.bs-veil__text{font-size:1.3em;opacity:.85}' +
-            '.bs-veil__hint{margin-top:2em;font-size:1em;opacity:.5}' +
+            '.bs-veil__hint{margin-top:1.4em;font-size:1em;opacity:.5}' +
+            // «Отмена» — кнопка «Стрима», а не кнопка браузера: текст как у «Подбираю…» (≥28 px на 1920, ≥19 на 1280),
+            // отступ от полоски, кольцо фокуса .24em (≥4 px). Пульт: «вниз» — фокус, ОК — отмена (veilOn keys)
+            '.bs-veil__cancel{display:inline-block;margin:1.3em 0 0;padding:.5em 1.7em;border:0;outline:0;border-radius:2em;font:inherit;font-size:1.3em;line-height:1.3;' +
+            'color:#fff;background:rgba(255,255,255,.14);cursor:pointer;-webkit-appearance:none;appearance:none}' +
+            '.bs-veil__cancel:hover{background:rgba(255,255,255,.24)}' +
+            '.bs-veil__cancel.focus,.bs-veil__cancel.focus:hover{background:#fff;color:#0B1326;box-shadow:0 0 0 .14em #0B1326,0 0 0 .38em #fff}' +
             // крутилка (Chromium 47 понимает и без -webkit-, префикс — для совсем старых), шаг поиска и секунды
             '.bs-veil__spin{width:2.6em;height:2.6em;margin:0 auto 1.2em;border-radius:50%;border:.28em solid rgba(255,255,255,.18);' +
             'border-top-color:#fff;-webkit-animation:bsVeilSpin .9s linear infinite;animation:bsVeilSpin .9s linear infinite}' +
@@ -1264,7 +1270,12 @@ var BSSources = (function () {
                 var k = e.keyCode || e.which;
                 e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation();
                 if (e.type === 'keydown') down[k] = 1; else if (e.type === 'keyup') delete down[k];
-                if (e.type === 'keydown' && BACK_KEYS.indexOf(k) >= 0 && !e.repeat) veilCancel();
+                if (e.type !== 'keydown' || e.repeat) return;
+                if (BACK_KEYS.indexOf(k) >= 0) return veilCancel();
+                // «Отмена» с пульта: «вниз» — фокус на кнопку, «вверх» — снять, ОК на ней — отмена. Без фокуса ОК молчит:
+                // второе нажатие ОК после «Смотреть» не должно отменять поиск
+                if (k === 40 || k === 38) { veil.cancelFocus = k === 40; try { cancelButton.toggleClass('focus', veil.cancelFocus); } catch (x) {} }
+                else if (OK_KEYS[k] && veil.cancelFocus) veilCancel();
             };
             ['keydown', 'keyup', 'keypress'].forEach(function (t) { window.addEventListener(t, keys, true); });
             veil = { el: el, card: card, stream: streamEp(card), keys: keys, down: down, playing: false, step: 0, firstAt: 0, at: Date.now(), all: setTimeout(function () { veilGiveUp('Не нашёл быстро — выберите вручную'); }, VEIL_MAX) };
