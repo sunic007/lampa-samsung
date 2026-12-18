@@ -507,14 +507,31 @@
         return { hero: height * .44, button: Math.max(36, Math.min(52, height * .055)),
             poster: poster, gap: gap, numeral: poster * .6, bottom: Math.max(0, barHeight) };
     }
+    // Раскладка телефона зависит только от текущего окна: при выходе из телефонного окна (ресайз, поворот) снимаем
+    // всё, что мы выставляли inline и классом, иначе высота hero и отступы прежнего окна остаются и поднимают контент
+    // на шапку (BUG-035). Повторный вызов — то же состояние, что и при первом.
+    function homeViewportReset(root) {
+        if (!root) return;
+        $(root).removeClass('bs-sh--touch');
+        var panel = root.querySelector('.bs-sh__panel');
+        if (panel) panel.style.minHeight = '';
+        var body = root.querySelector('.scroll > .scroll__content > .scroll__body');
+        if (body) body.style.paddingBottom = '';
+        var cards = root.querySelectorAll('.card'), nums = root.querySelectorAll('.bs-st-num'), buttons = root.querySelectorAll('.bs-sh__btn');
+        var i;
+        for (i = 0; i < cards.length; i++) { cards[i].style.width = ''; cards[i].style.marginRight = ''; }
+        for (i = 0; i < nums.length; i++) nums[i].style.fontSize = '';
+        for (i = 0; i < buttons.length; i++) buttons[i].style.height = '';
+        bodyClass('bs-stream-touch-tabs', false);
+    }
     function homeViewport(root) {
-        if (!phoneLook()) return;
+        if (!phoneLook()) { homeViewportReset(root); return; }
         var bar = document.querySelector('.navigation-bar');
         var v = homeViewportValues(window.innerWidth, window.innerHeight, false, bar ? bar.getBoundingClientRect().height : 0);
         $(root).addClass('bs-sh--touch');
         // Inline dimensions are the Chrome 47 fallback for CSS min()/clamp(). No new nodes.
         var panel = root.querySelector('.bs-sh__panel');
-        if (panel) panel.style.height = v.hero + 'px';
+        if (panel) panel.style.minHeight = v.hero + 'px';
         var body = root.querySelector('.scroll > .scroll__content > .scroll__body');
         if (body) body.style.paddingBottom = v.bottom + 'px';
         var cards = root.querySelectorAll('.card'), nums = root.querySelectorAll('.bs-st-num'), buttons = root.querySelectorAll('.bs-sh__btn');

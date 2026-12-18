@@ -558,9 +558,9 @@
             /* Touch home: fluid viewport sizing; JS supplies bounded px values on Chrome 47.
              * This class is never applied on TV, including touch-capable TVs. */
             'body.bs-stream-touch-tabs .head__title{visibility:hidden}',
-            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:44vh}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{left:4vw;right:4vw;bottom:1vh;width:auto;min-height:0;-webkit-transform:none!important;transform:none!important}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logo{position:relative!important;left:auto!important;right:auto!important;top:auto!important;bottom:auto!important;height:6.5vh!important;max-width:92vw;margin-bottom:.8vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:auto;min-height:44vh;box-sizing:border-box;padding-top:calc(5vh + 108px);padding-bottom:1vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{position:relative;left:auto;right:auto;bottom:auto;margin-left:4vw;margin-right:4vw;width:auto;min-height:0;-webkit-transform:none!important;transform:none!important}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logo{position:relative!important;left:auto!important;right:auto!important;top:auto!important;bottom:auto!important;margin-top:0!important;height:6.5vh!important;max-width:92vw;margin-bottom:.8vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logoimg{max-width:65vw;max-height:8vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__name{font-size:3vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__meta{width:auto;max-width:100%;font-size:calc(12px + .3vh);margin-top:.5vh}',
