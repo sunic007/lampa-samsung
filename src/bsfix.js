@@ -1402,6 +1402,17 @@ var BSFix = (function () {
      * «Message: … In: … Stack: …», ошибку сети — со всей HTML-страницей ответа (502/503 источника). Подробности —
      * в журнал (console → «Сообщить о проблеме», bsreport.js). null — текст оставить как есть. */
     var NOTY_MAX = 220, NOTY_ERR = /(ошибк|не удалось|не загрузил|недоступ|не отвечает|не работает|нет связи|error|failed)/i;
+    var SCRIPT_ERR = 'Сбой в источнике — выберите другой источник';
+    /** Упавший скрипт относится к запуску видео: идёт подбор после «Смотреть» (заставка, поиск), открыт плеер, на экране
+     *  экран источника или с него только что включали видео. Иначе это сбой экрана Lampa, человек источник не выбирал:
+     *  «Сбой в источнике» над главной или поиском — неправда (2026-12-18: ошибка ядра на пустой полке «Моё»). */
+    function sourceContext() {
+        if (playerOpen()) return true;
+        try { var S = window.BSSources; if (S && ((S._veil && S._veil()) || (S._search && S._search()))) return true; } catch (e) {}
+        try { if (current()) return true; } catch (e) {}
+        try { var c = Lampa.Activity.active().activity.component; if (c && (c.__bsFix || typeof c.setDefaultQuality === 'function')) return true; } catch (e) {}
+        return false;
+    }
     function shortError(t) {
         t = String(t === undefined || t === null ? '' : t);
         var plain = t.replace(/<br\s*\/?>/gi, '\n').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ')
@@ -1409,7 +1420,7 @@ var BSFix = (function () {
         if (/(^|\n)\s*Message:/.test(plain) && /(^|\n)\s*(Stack|In):/.test(plain)) {
             linkAdd('ошибка скрипта: ' + plain.replace(/\n/g, ' | ').slice(0, 300));
             try { console.warn('[bs] ошибка скрипта:', plain.replace(/\n/g, ' | ').slice(0, 1500)); } catch (e) {}
-            return 'Сбой в источнике — выберите другой источник';
+            return SCRIPT_ERR;
         }
         var page = /<(html|!doctype|head|body)\b/i.test(t);
         if (!page && !(plain.length > NOTY_MAX && NOTY_ERR.test(plain))) return null;   // обычные длинные тексты не режем
@@ -1426,6 +1437,8 @@ var BSFix = (function () {
             // недоступен») — отказ варианта, поиск сразу идёт дальше (bssources.js linkError), а не ждёт срока
             try { if (window.BSSources && typeof window.BSSources.linkError === 'function') window.BSSources.linkError(String(text === undefined || text === null ? '' : text).replace(/<[^>]*>/g, ' ')); } catch (e) {}
             try { s = shortError(text); } catch (e) {}
+            // не при запуске видео — молчим: подробности уже в журнале (shortError), а источник тут ни при чём
+            if (s === SCRIPT_ERR && !sourceContext()) return;
             if (s) {
                 a[0] = s;
                 if (params === undefined || params === null || typeof params === 'object') {
@@ -1440,7 +1453,25 @@ var BSFix = (function () {
     }
     // Component.create без busy: patch() повторно ничего не делает, а вложенное создание компонента должно пройти через нас.
     function hookCreate() {
-        return wrapFn(Lampa.Component, 'create', '__bs', function (create, args) { return patch(create.apply(this, args)); });
+        return wrapFn(Lampa.Component, 'create', '__bs', function (create, args) { var c = create.apply(this, args); emptyWheel(c); return patch(c); });
+    }
+    /* Ошибка ядра: пустой экран строк (Main, например пустая полка «Моё») и колесо мыши — Items.onDown берёт
+     * items[-1].toggle() → «Cannot read properties of undefined (reading 'toggle')» и уведомление об ошибке на каждый
+     * щелчок колеса. Пока строк нет, колесо листает сам экран (как без onWheel), строки появились — как в ядре. */
+    function emptyWheel(c) {
+        try {
+            if (!c || c.__bsEmptyWheel || typeof c.use !== 'function' || !c.scroll) return;
+            c.__bsEmptyWheel = true;
+            c.use({ onEmpty: function () {
+                var self = this, sc = self.scroll, wheel = sc && sc.onWheel;
+                if (typeof wheel !== 'function' || wheel.__bsEmpty) return;
+                sc.onWheel = function (step) {
+                    if (self.items && self.items.length) return wheel.apply(this, arguments);
+                    try { if (typeof sc.wheel === 'function') sc.wheel(step); } catch (e) {}
+                };
+                sc.onWheel.__bsEmpty = true;
+            } });
+        } catch (e) {}
     }
     /** M8: наши перехваты на месте? Нет — ставим заново поверх того, что стоит сейчас. */
     function recheck() {

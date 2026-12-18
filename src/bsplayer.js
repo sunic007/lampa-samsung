@@ -775,6 +775,8 @@ var BSPlayer = (function () {
     }
     function desktopPlayerKey(e) {
         if (!desktopPlayerReady()) return;
+        // заставка «Подбираю…» (bssources.js) поверх плеера: клавиши её — Esc отменяет поиск, а не только закрывает плеер
+        try { if (window.BSSources && window.BSSources._veil && window.BSSources._veil()) return; } catch (x) {}
         var code = e.keyCode || e.which;
         if (playerEditing(e.target)) {
             return;

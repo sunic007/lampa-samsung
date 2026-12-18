@@ -3652,7 +3652,12 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     F.ctx.Lampa.Noty = { show: function () { got.push([].slice.call(arguments)); } };
     F.ctx.Lampa.Noty.show.__bs = true;
     F.M.start();
+    // сбой скрипта вне запуска видео (главная, поиск, пустая полка «Моё») — «Сбой в источнике» не показываем
+    F.ctx.Lampa.Noty.show('Message: x<br>In: y<br>Stack: z', { time: 8000 });
+    t('ошибки: сбой скрипта не при запуске видео — без «Сбой в источнике»', got.length === 0);
+    F.env.screen = { setDefaultQuality() {} };                   // на экране источник
     F.ctx.Lampa.Noty.show('Message: x<br>In: y<br>Stack: z', { time: 8000 }, 'extra');
+    F.env.screen = null;
     F.ctx.Lampa.Noty.show('Привет', 5000);
     t('ошибки: обёртка уведомлений — коротко, красной точкой, время и лишние аргументы на месте', got[0][0] === 'Сбой в источнике — выберите другой источник' && got[0][1].style === 'error' && got[0][1].time === 8000 && got[0][2] === 'extra');
     t('ошибки: обычное уведомление и чужой формат параметров — как есть, метки других обёрток целы', got[1][0] === 'Привет' && got[1][1] === 5000 && F.ctx.Lampa.Noty.show.__bs === true);
