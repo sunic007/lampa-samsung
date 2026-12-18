@@ -1,4 +1,5 @@
 // Read-only visual audit. Run: node tests/design-audit.mjs
+// Optional: DESIGN_ONLY=search (comma-separated screen names); DESIGN_OUT=output-directory.
 // Requires the same installed Playwright/Chromium as browser-smoke.mjs.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -237,9 +238,12 @@ async function activate(page, mode, selector) {
 }
 
 const screens = ['home', 'rows-1', 'rows-2', 'rows-3', 'movies', 'series', 'services', 'top10-all', 'movie', 'search', 'turkish', 'karaoke', 'new-year', 'mine', 'settings'];
+const only = (process.env.DESIGN_ONLY || '').split(',').map(s => s.trim()).filter(Boolean);
+for (const screen of only) if (!screens.includes(screen)) throw new Error('Unknown DESIGN_ONLY screen: ' + screen);
+const selectedScreens = only.length ? screens.filter(s => only.includes(s)) : screens;
 async function openScreen(page, mode, screen, base) {
     // Reset through the real app to isolate failed navigation and open modal screens.
-    if (!screen.startsWith('rows-')) {
+    if (!screen.startsWith('rows-') || only.length) {
         await page.goto(base + 'index.html', { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => window.Lampa?.Activity && document.querySelector('.activity--active .bs-sh__panel') && document.querySelector('.activity--active .card'), null, { timeout: 60000 });
         await page.waitForTimeout(1200);
@@ -247,7 +251,13 @@ async function openScreen(page, mode, screen, base) {
     const push = o => page.evaluate(o => Lampa.Activity.push({ url: '', page: 1, ...o }), o);
     let expected = '.activity--active .bs-sh__panel';
     if (screen.startsWith('rows-')) {
-        if (mode === 'tv') await page.keyboard.press('ArrowDown');
+        if (mode === 'tv') {
+            const moves = only.length ? Number(screen.at(-1)) : 1;
+            for (let n = 0; n < moves; n++) {
+                await page.keyboard.press('ArrowDown');
+                await page.waitForTimeout(300);
+            }
+        }
         else {
             const row = page.locator('.activity--active .items-line').nth(Number(screen.at(-1)) - 1);
             await row.scrollIntoViewIfNeeded();
@@ -265,7 +275,25 @@ async function openScreen(page, mode, screen, base) {
     } else if (screen === 'movie') {
         await push({ component: 'full', id: 550, method: 'movie', source: 'tmdb', card: { id: 550, title: 'Бойцовский клуб', source: 'tmdb' } }); expected = '.activity--active .bs-sf';
     } else if (screen === 'search') {
-        await push({ component: 'bs_stream_search', title: 'Поиск', bs_q: 'матрица' }); expected = '.activity--active .bs-ss .selector';
+        await page.evaluate(() => BSStream.openSearch());
+        await page.locator('.activity--active .bs-ss').waitFor({ state: 'visible', timeout: 18000 });
+        // The native layout hides the on-screen keys, including the first .selector.
+        const input = page.locator('.activity--active .bs-ss input.bs-ss__qt');
+        if (await input.isVisible()) await input.fill('матрица');
+        else {
+            // Same remote-control typing path as browser-smoke's search tabs check.
+            for (const ch of 'матрица') {
+                await page.evaluate(ch => {
+                    const root = document.querySelector('.activity--active .bs-ss');
+                    const key = [...root.querySelectorAll('.bs-ss__keys .bs-ss__key')].find(e => e.textContent.trim() === ch);
+                    if (!key) throw new Error('Search key missing: ' + ch);
+                    Lampa.Controller.collectionFocus(key, root);
+                }, ch);
+                await page.keyboard.press('Enter');
+                await page.waitForTimeout(80);
+            }
+        }
+        expected = '.activity--active .bs-ss__tile:visible';
     } else if (screen === 'turkish') {
         await push({ component: 'bs_turk', title: 'Турецкие сериалы' }); expected = '.activity--active .card, .activity--active .bs-tk';
     } else if (screen === 'karaoke' || screen === 'new-year') {
@@ -297,7 +325,7 @@ try {
             page = await newPage(browser, mode, w, h);
             page.on('pageerror', e => { if (errors.length < 30) errors.push(String(e.stack || e).slice(0, 600)); });
             page.on('console', m => { if (m.type() === 'error' && errors.length < 30) errors.push(m.text().slice(0, 600)); });
-            for (const screen of screens) {
+            for (const screen of selectedScreens) {
                 errors = [];
                 const item = { mode, w, h, screen, opened: false, screenshot: null, fonts: { min: null, median: null, small: [] }, contrast: [], focus: null, safeZone: [], clipping: [], overlap: [], tapTargets: [], overflowX: null, anims: [], errors: [] };
                 if (Date.now() >= deadline) {
@@ -318,7 +346,7 @@ try {
                 item.errors = errors.slice(0, 30); report.items.push(item); save();
             }
         } catch (e) {
-            for (const screen of screens) if (!report.items.some(i => i.mode === mode && i.w === w && i.screen === screen)) report.items.push({ mode, w, h, screen, opened: false, screenshot: null, fonts: { min: null, median: null, small: [] }, contrast: [], focus: null, safeZone: [], clipping: [], overlap: [], tapTargets: [], overflowX: null, anims: [], errors: [String(e.stack || e)] });
+            for (const screen of selectedScreens) if (!report.items.some(i => i.mode === mode && i.w === w && i.screen === screen)) report.items.push({ mode, w, h, screen, opened: false, screenshot: null, fonts: { min: null, median: null, small: [] }, contrast: [], focus: null, safeZone: [], clipping: [], overlap: [], tapTargets: [], overflowX: null, anims: [], errors: [String(e.stack || e)] });
             save();
         } finally { if (page) await page.context().close().catch(() => {}); }
     }
