@@ -1469,8 +1469,9 @@ var BSStream = (function () {
             /* строка меню */
             '.bs-tn{display:none}',
             B + '.bs-tn-on .bs-tn{display:block;position:fixed;z-index:15;left:0;top:0;right:0;height:9em;pointer-events:none;' +
-                'background:-webkit-linear-gradient(top,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
-                'background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
+                // BUG-036: под градиентом — непрозрачный фон #0B1326 (фон hero не просвечивает сквозь пункты меню; градиент — только тень вниз)
+                'background-color:#0B1326;background-image:-webkit-linear-gradient(top,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
+                'background-image:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 55%,rgba(11,19,38,0) 100%);' +
                 tr('transform', 'translateZ(0)') + ';-webkit-transition:-webkit-transform .2s ' + EASE + ',opacity .2s ' + EASE + ';transition:transform .2s ' + EASE + ',opacity .2s ' + EASE + '}',
             B + '.bs-tn-on.bs-tn-hide .bs-tn{opacity:0;' + tr('transform', 'translate3d(0,-100%,0)') + '}',
             'body.bs-stream-lite .bs-tn,body.no--animation .bs-tn{-webkit-transition:none!important;transition:none!important}',
@@ -11890,14 +11891,16 @@ var BSStream = (function () {
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__info{position:relative;left:auto;bottom:auto;width:36em;max-width:100%;min-height:0;transform:none!important;-webkit-transform:none!important;transition:none}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__logo{position:relative!important;top:auto!important;bottom:auto!important;height:5em!important}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__descr{min-height:0;-webkit-line-clamp:2}',
-            'body.bs-stream .bs-sh.bs-sh--desktop>.bs-tabs{position:sticky;top:0;left:auto;right:auto;margin:0;padding:12px 2.4em;background:#0B1326;opacity:1;visibility:hidden;pointer-events:none}',
+            'body.bs-stream .bs-sh.bs-sh--desktop>.bs-tabs{position:sticky;top:0;left:auto;right:auto;margin:0;padding:12px 2.4em;background:linear-gradient(180deg,rgba(11,19,38,.85) 0%,rgba(11,19,38,.5) 60%,rgba(11,19,38,0) 100%);opacity:1;visibility:hidden;pointer-events:none}',
             'body.bs-stream .bs-sh.bs-sh--desktop.bs-desktop-up>.bs-tabs{visibility:visible;pointer-events:auto}',
+            // прокрутка вниз (bs-desktop-compact): полоса фильтров непрозрачная, как и шапка; наверху арт проходит под ней
+            'body.bs-stream.bs-desktop-compact .bs-sh.bs-sh--desktop>.bs-tabs{background:#0B1326}',
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll{height:auto!important;overflow:visible;transform:none!important;-webkit-transform:none!important;transition:none}',
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll>.scroll__content{height:auto!important;overflow:visible}',
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll>.scroll__content>.scroll__body{height:auto!important;transform:none!important;-webkit-transform:none!important;will-change:auto}',
             'body.bs-stream .bs-sh.bs-sh--desktop>.scroll:after{display:none}',
             '@media (min-width:1025px) and (hover:hover) and (pointer:fine){' +
-                'body.bs-stream-top.bs-tn-on.bs-desktop-home .bs-tn{height:88px;background:#0B1326;opacity:1;transform:none;-webkit-transform:none}' +
+                'body.bs-stream-top.bs-tn-on.bs-desktop-home .bs-tn{height:88px;background:linear-gradient(180deg,rgba(11,19,38,.92) 0%,rgba(11,19,38,.6) 60%,rgba(11,19,38,0) 100%);opacity:1;transform:none;-webkit-transform:none}' +
                 'body.bs-stream-top.bs-tn-on.bs-desktop-home .bs-tn__row{padding:20px 2.4em;font-size:18px}' +
                 'body.bs-stream-top.bs-tn-on.bs-desktop-compact .bs-tn{height:64px;background:#0B1326}' +
                 'body.bs-stream-top.bs-tn-on.bs-desktop-compact .bs-tn__row{padding:10px 2.4em;font-size:18px}' +
