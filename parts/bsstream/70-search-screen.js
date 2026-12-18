@@ -497,13 +497,13 @@
         function pick(e, t) {
             noBack();
             if (stale) return;                             // плитка прежнего запроса — новый ещё ищется
-            var c = e.c, o, k;
+            var c = selectedCardCopy(e.c), o, k;
             if (q) commit(q);
             askLazy();
             object.bs_q = q; object.bs_tab = tab; object.bs_key = ssKey(e); object.bs_idx = sel(rGrid).indexOf(t);
             // карточка не от TMDB/CUB (плагин, Кинопоиск, AI) — как ядро: onSelect её источника; line — заглушка (у нас нет ряда)
             if (e.s && e.sup === 'x' && fn(e.s, 'onSelect')) {
-                try { e.s.onSelect({ data: e.row || { results: [c] }, line: stubLine(), query: q, element: c, item_data: c }, function () {}); }
+                try { e.s.onSelect({ data: { type: e.k, results: [c] }, line: stubLine(), query: q, element: c, item_data: c }, function () {}); }
                 catch (x) {
                     log('источник поиска onSelect', x && x.message);
                     try { Lampa.Noty.show('Не получилось открыть — попробуйте другой результат'); } catch (y) {}

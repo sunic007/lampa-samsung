@@ -21,6 +21,124 @@
 var BSSources = (function () {
     'use strict';
 
+    // BUG-031: catalogue identity and provider IDs have separate namespaces.
+    var identitySeq = 0, identitySession = null;
+    function identityCopy(o) { return JSON.parse(JSON.stringify(o || {})); }
+    function identityNorm(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-z0-9а-я]+/g, ' ').replace(/^\s+|\s+$/g, ''); }
+    function identityOf(c) {
+        c = c || {};
+        var ext = c.external_ids || {}, kp = /^KP_(\d+)$/i.exec(String(c.id || ''));
+        var result = { id: c.id, tmdb: String(c.tmdb_id || ext.tmdb_id || ((c.source === 'tmdb' || c.source === 'cub') ? c.id : '') || ''),
+            imdb: String(c.imdb_id || ext.imdb_id || '').toLowerCase(), kp: String(c.kinopoisk_id || c.kp_id || ext.kinopoisk_id || (kp && kp[1]) || ''),
+            title: identityNorm(c.title || c.name), original: identityNorm(c.original_title || c.original_name),
+            year: parseInt(c.release_date || c.first_air_date || c.year, 10) || 0,
+            type: c.media_type || c.type || (c.original_name || c.first_air_date || c.number_of_seasons ? 'tv' : c.title || c.original_title ? 'movie' : ''),
+            runtime: +(c.runtime || c.duration || (c.episode_run_time || [])[0]) || 0,
+            season: c.season === undefined ? c.season_number : c.season, episode: c.episode === undefined ? c.episode_number : c.episode };
+        if (!/^[1-9]\d*$/.test(result.tmdb)) result.tmdb = '';
+        if (!/^[1-9]\d*$/.test(result.kp)) result.kp = '';
+        if (!/^tt\d+$/.test(result.imdb)) result.imdb = '';
+        if (result.type === 'film') result.type = 'movie';
+        if (result.type === 'series' || result.type === 'serial') result.type = 'tv';
+        return result;
+    }
+    function identityMatch(selected, candidate) {
+        var a = identityOf(selected), b = identityOf(candidate), same = false, conflict = false;
+        ['tmdb', 'imdb', 'kp'].forEach(function (k) { if (a[k] && b[k]) { if (a[k] !== b[k]) conflict = true; else same = true; } });
+        if (conflict || !a.type || !b.type || a.type !== b.type) return false;
+        if (a.year && b.year && Math.abs(a.year - b.year) > 1) return false;
+        if (a.season !== undefined && +a.season !== +b.season || a.episode !== undefined && +a.episode !== +b.episode) return false;
+        if (a.runtime && b.runtime && Math.abs(a.runtime - b.runtime) > Math.max(3, a.runtime * 0.1)) return false;
+        if (same) return true;
+        var title = a.title && (a.title === b.title || a.title === b.original) || a.original && (a.original === b.title || a.original === b.original);
+        // A regional year difference needs duration corroboration; title alone never proves identity.
+        return !!(title && a.type && a.type === b.type && a.year && b.year &&
+            (a.year === b.year || Math.abs(a.year - b.year) === 1 && a.runtime && b.runtime) && a.runtime && b.runtime);
+    }
+    function identityPick(card, list) {
+        var found = -1;
+        for (var i = 0; i < list.length; i++) if (identityMatch(card, list[i])) { if (found >= 0) return -1; found = i; }
+        return found;
+    }
+    function identityBegin(card) {
+        identityCancel();
+        var copy = identityCopy(card);
+        function freeze(o) { if (!o || typeof o !== 'object') return; Object.keys(o).forEach(function (k) { freeze(o[k]); }); if (Object.freeze) Object.freeze(o); }
+        freeze(copy);
+        identitySession = { id: ++identitySeq, card: copy, cancelled: false, until: Date.now() + 75000 };
+        return identitySession;
+    }
+    function identityAlive(session, current, now) { return !!session && session === current && !session.cancelled && (now === undefined || session.started || now <= session.until); }
+    function identityCancel() {
+        if (!identitySession) return;
+        identitySession.cancelled = true;
+        (identitySession.requests || []).forEach(function (r) { try { r.abort(); } catch (e) {} });
+        identitySession.requests = [];
+    }
+    function identityHooks() {
+        var P = Lampa.Player, play = P.play;
+        if (!play.__bsIdentity) {
+            P.play = function (data) {
+                var session = identitySession;
+                if (session) {
+                    var candidate = data && (data.movie || data.card || data);
+                    if (!identityAlive(session, identitySession, Date.now()) || !identityMatch(session.card, candidate)) {
+                        if (veil && search) sLater(function () { if (identityAlive(session, identitySession)) fallback('fake'); }, 0);
+                        return;
+                    }
+                    if (session.started && playerOpen()) return;
+                    session.started = true;
+                    // Provider metadata must never replace catalogue artwork or identity.
+                    var outgoing = {}, key;
+                    for (key in data) if (Object.prototype.hasOwnProperty.call(data, key)) outgoing[key] = data[key];
+                    data = outgoing;
+                    data.movie = identityCopy(session.card);
+                    data.card = identityCopy(session.card);
+                    data.title = session.card.title || session.card.name;
+                    data.poster = session.card.poster_path;
+                    data.backdrop = session.card.backdrop_path;
+                    data.season = session.card.season;
+                    data.episode = session.card.episode;
+                    data.__bsIdentitySession = session.id;
+                }
+                return play.apply(this, [data]);
+            };
+            P.play.__bsIdentity = true;
+        }
+        var proto = Lampa.Reguest && Lampa.Reguest.prototype;
+        ['silent', 'native'].forEach(function (name) {
+            var original = proto && proto[name];
+            if (!original || original.__bsIdentity) return;
+            proto[name] = function () {
+                var session = identitySession, source = search && search.current, args = Array.prototype.slice.call(arguments);
+                if (session && veil) args = args.map(function (arg) {
+                    if (typeof arg !== 'function') return arg;
+                    return function () { if (identityAlive(session, identitySession, Date.now()) && (!search || source === search.current)) return arg.apply(this, arguments); };
+                });
+                var result = original.apply(this, args);
+                if (session && veil && result && typeof result.abort === 'function') (session.requests || (session.requests = [])).push(result);
+                return result;
+            };
+            proto[name].__bsIdentity = true;
+        });
+    }
+    function identityFailure() {
+        var card = veil ? identityCopy(veil.card) : null;
+        identityCancel(); searchStop(); search = null; veilOff();
+        try {
+            Lampa.Select.show({ title: 'Не удалось найти подходящий источник для этого фильма.', items: [
+                { title: 'Повторить поиск', action: 'retry' }, { title: 'Выбрать источник', action: 'source' }, { title: 'Назад', action: 'back' }
+            ], onSelect: function (item) {
+                Lampa.Select.close();
+                if (item.action === 'retry' && card) {
+                    try { var a = Lampa.Activity.active(); playOn($(a.activity.render()), card); } catch (e) {}
+                }
+                else if (item.action === 'source') { identitySession = null; try { if (window.BSFix) BSFix.openSources(); } catch (e) {} }
+                else leaveSource();
+            }, onBack: function () { Lampa.Select.close(); } });
+        } catch (e) { notyOut('Не удалось найти подходящий источник для этого фильма.'); }
+    }
+
     function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
     function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
     function on(k, def) { var v = lsGet(k); return v === null ? def : v === 'true'; }
@@ -345,7 +463,7 @@ var BSSources = (function () {
      *  поиска, как «Смотреть»): поиск по источникам, заставка, ОК на кнопке плагина. body — карточка. true — нажали. */
     function playOn(body, card, key) {
         var btns = [];
-        if (!body || !card || !(card.id > 0)) return false;
+        if (!body || !card || !card.id) return false;
         body.find('.buttons--container > .full-start__button').each(function () { btns.push($(this)); });
         /* Торренты выбраны для этого названия (экран «Источник») или главным (настройки) — сразу список раздач ядра, без
          * заставки и перебора. Выбранный для названия онлайн-источник главнее главного (как у остальных). Торренты потом
@@ -494,6 +612,10 @@ var BSSources = (function () {
     function onActivity(e) {
         if (pf && !pfAlive(pf)) pfStop();                        // ушли с карточки — проверка заранее кончается сразу
         if (!e || (e.type !== 'init' && e.type !== 'archive')) return;
+        if (e.type === 'init' && e.component === 'full' && identitySession) {
+            var nextCard = e.object && (e.object.movie || e.object.card), nextId = nextCard ? nextCard.id : e.object && e.object.id;
+            if (nextId && nextId != identitySession.card.id) { identityCancel(); searchStop(); search = null; veilOff(); }
+        }
         try { if (e.type === 'init') lateScreen(e); } catch (x) {}
         // вне экранов сторонних плагинов ключи — Skaz: их читают «продолжить» и автопереход (bscontinue, bsfix)
         swapTo(compOwner(e.component) || 'skaz');
@@ -773,7 +895,7 @@ var BSSources = (function () {
     /** Один и тот же источник: id совпадают или это плагины одной группы (одинаковая кнопка — Online Mod / VOD). */
     function sameSource(a, b) { var x = byId(a), y = byId(b); return a === b || !!(x && y && x.group && x.group === y.group); }
     function nameOf(id) { var s = byId(id); return s ? s.name : id === TORRENTS ? 'Торренты' : 'Skaz'; }
-    function activeMovieId() { try { var a = Lampa.Activity.active(); return (a.movie || a.card || {}).id || 0; } catch (e) { return 0; } }
+    function activeMovieId() { if (veil && identityAlive(identitySession, identitySession)) return identitySession.card.id; try { var a = Lampa.Activity.active(); return (a.movie || a.card || {}).id || 0; } catch (e) { return 0; } }
 
     /* Источники, которые человек добавил сам (свои плагины в «Расширениях»), тоже участвуют: на карточке — любая кнопка
      * онлайн-источника. Известные — по порядку order(), свои — за ними, как стоят на карточке. Ключ кнопки: id из списка
@@ -953,7 +1075,7 @@ var BSSources = (function () {
     function isTv(card) { return !!(card && (card.original_name || card.number_of_seasons || card.first_air_date)); }
     /** Ставить ли заставку: фильм — всегда; сериал — только начатый (иначе плагин ждёт выбора серии). */
     function veilWanted(card) {
-        if (!card || !(card.id > 0) || lsGet('bs_auto_source') === 'false') return false;
+        if (!card || !card.id || lsGet('bs_auto_source') === 'false') return false;
         if (!isTv(card) || streamEp(card)) return true;
         try { return (window.BSContinue && BSContinue._load ? BSContinue._load() : []).some(function (r) { return r && r.card && r.card.id == card.id; }); }
         catch (e) { return false; }
@@ -1122,13 +1244,24 @@ var BSSources = (function () {
     }
     function veilOn(card) {
         veilOff();
+        var session = identityBegin(card);
+        var ep = null;
+        try { ep = window.BSStream && window.BSStream._state.ep; } catch (e) {}
+        if (ep && ep.id == card.id) {
+            var selected = identityCopy(card);
+            selected.season = ep.s; selected.episode = ep.e;
+            session = identityBegin(selected);
+        }
+        card = session.card;
         if (!veilWanted(card)) return false;
         try {
             veilCss();
             var el = $('<div class="bs-veil"><div class="bs-veil__box"><div class="bs-veil__title"></div><div class="bs-veil__spin"></div>' +
                 '<div class="bs-veil__text"></div><div class="bs-veil__step"></div><div class="bs-veil__bar"><div class="bs-veil__fill"></div></div>' +
-                '<div class="bs-veil__hint">Назад — отменить</div></div></div>');
-            el.find('.bs-veil__title').text(card.title || card.name || '');
+                '<button type="button" class="bs-veil__cancel">Отмена</button><div class="bs-veil__hint">Назад — отменить</div></div></div>');
+            el.find('.bs-veil__title').text((card.title || card.name || '') + ' · ' + (identityOf(card).year || '') + ' · ' + (isTv(card) ? 'Сериал' : 'Фильм'));
+            var cancelButton = el.find('.bs-veil__cancel');
+            if (typeof cancelButton.on === 'function') cancelButton.on('click', veilCancel);
             el.find('.bs-veil__text').text('Подбираю, где посмотреть…');
             if (card.poster_path) el.find('.bs-veil__box').prepend($('<img class="bs-veil__img">').attr('src', posterUrl(card.poster_path)));
             $('body').append(el);
@@ -1184,6 +1317,7 @@ var BSSources = (function () {
      * включалось бы там. Следим с того мига, как карточку или экран источника увидели (афиша «Стрима» поднимает
      * заставку раньше, чем откроется карточка). Чужой экран не закрываем. */
     function veilLeft() {
+        identityCancel();
         log('поиск: с карточки ушли — останавливаю');
         try { cancelled = { id: veil && veil.card ? veil.card.id : 0, at: Date.now() }; blockLate(); } catch (e) {}
         veilOff();
@@ -1323,6 +1457,7 @@ var BSSources = (function () {
         }
     }
     function veilGiveUp(t) {
+        if (veil && identitySession) return identityFailure();
         if (!veil || askBack() || streamManualStay() || streamFail('Не получилось включить серию — выберите серию или источник')) return;
         veilOff();
         search = null;
@@ -1374,6 +1509,7 @@ var BSSources = (function () {
     }
     function sourceNow() { try { var a = Lampa.Activity.active(); return a && compOwner(a.component) ? a : null; } catch (e) { return null; } }
     function veilCancel() {
+        identityCancel();
         var c = { id: veil && veil.card ? veil.card.id : 0, at: Date.now(), leave: true }, wasOpen = playerOpen();
         var under = wasOpen ? sourceNow() : null;                // экран источника под плеером: с него уйдём после закрытия плеера
         cancelled = c;
@@ -1829,9 +1965,19 @@ var BSSources = (function () {
         }
         balNow(sc.root);
         var w = wantEp(), idx = 0, i, loose = isLoose(run.cur), mp = null;
+        if (!w) {
+            var candidates0 = [];
+            for (i = 0; i < els.length; i++) {
+                var item0 = els.eq(i), data0 = typeof item0.data === 'function' ? item0.data('json') || item0.data('movie') || item0.data('card') || {} : {};
+                if (typeof data0 === 'string') { try { data0 = JSON.parse(data0); } catch (ignore) { data0 = {}; } }
+                candidates0.push(data0);
+            }
+            idx = identityPick(veil.card, candidates0);
+            if (idx < 0) return runFail('fake');
+        }
         if (isTv(veil.card) && !w) return false;                 // серию выбирает человек
         // VK Видео, Rutube: первый пункт — не обязательно этот фильм; берём первый с его названием, нет такого — дальше
-        if (loose && !w) {
+        if (loose && !w && idx < 0) {
             idx = -1;
             for (i = 0; i < els.length && idx < 0; i++) if (looseOk(veil.card, textOf(els.eq(i)))) idx = i;
             if (idx < 0) { log('поиск: в «' + run.cur + '» нет ролика с названием фильма'); return runFail('fake'); }
@@ -1895,6 +2041,11 @@ var BSSources = (function () {
             search.miss = null; search.found = true;             // серия в источниках есть — «нет» и «ещё не вышла» в конце уже неправда
         }
         if (run.clicks >= CLICK_MAX) return runFail('nolink');
+        if (w) {
+            var episodeItem = els.eq(idx), episodeData = typeof episodeItem.data === 'function' ? episodeItem.data('json') || episodeItem.data('movie') || episodeItem.data('card') : null;
+            if (typeof episodeData === 'string') { try { episodeData = JSON.parse(episodeData); } catch (ignoreEpisode) { episodeData = null; } }
+            if (!episodeData || !identityMatch(veil.card, episodeData)) return runFail('fake');
+        }
         run.clicks++;
         run.sig = els.length + '|' + textOf(els.eq(0));
         run.at = Date.now();
@@ -2226,6 +2377,7 @@ var BSSources = (function () {
                 } catch (e) { return press(); }
                 if (s.ask && veil && (!list.length || (!s.found && Date.now() - s.ask.at > ASK_MORE))) return askFinal(s);
                 if (!list.length) {
+                    if (veil && identitySession) return identityFailure();
                     var fb = s.fallback;
                     if (streamManualOpen(s.manual, btns, s.miss, s.twin)) return;
                     // онлайн не нашлось нигде — торренты, если включены (последними, главный источник не трогаем)
@@ -2288,6 +2440,7 @@ var BSSources = (function () {
     }
 
     function start() {
+        try { identityHooks(); } catch (e) { log('identity', e.message); }
         try { migrate(); } catch (e) { log('перенос настроек', e.message); }
         // отказ Skaz помним 7 дней — а человек мог за это время войти или оплатить: при запуске переспрашиваем сервер
         try { if (lsGet('bs_src_denied_skaz') && skazUser()) skazRecheck(); } catch (e) { log('Skaz', e.message); }
@@ -2303,7 +2456,7 @@ var BSSources = (function () {
         try { loadAll(); } catch (e) { log('подключение', e.message); }
     }
 
-    return { _skazRecheck: skazRecheck, start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
+    return { _identityOf: identityOf, _identityMatch: identityMatch, _identityPick: identityPick, _identityBegin: identityBegin, _identityAlive: identityAlive, _identityCancel: identityCancel, identity: function () { return identitySession; }, _skazRecheck: skazRecheck, start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
         isTorrent: isTorrent, torrentOpen: function (btn) { return torrentOpen(btn, null); }, torrentMain: torrentMain, _torrentsOn: torrentsOn,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
