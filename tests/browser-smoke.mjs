@@ -85,6 +85,13 @@ if (CORE_BUNDLED) {
     };
     process.stderr.write('[smoke] BS_CORE=bundled: Lampa ' + ver + ' из пакета (' + hash + ')\n');
 }
+// BS_UA=tv — прогон как на телевизоре Samsung (Tizen в userAgent): в обычном Chromium с мышью 1920/1280 включается
+// режим компьютера (desktopHome), и проверки пульта меряют уже его.
+if (process.env.BS_UA === 'tv') {
+    const makeUa = browser.newContext.bind(browser);
+    browser.newContext = o => makeUa(Object.assign({ userAgent: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36' }, o || {}));
+    process.stderr.write('[smoke] BS_UA=tv: userAgent телевизора Tizen 6.5\n');
+}
 
 async function newPage(vw, vh) {
     const page = await (await browser.newContext({ viewport: { width: vw || 1280, height: vh || 720 }, locale: 'ru-RU' })).newPage();
@@ -5127,7 +5134,7 @@ async function streamSearchTabs(width) {
         const fc = await focusCheck(page);
         rep.steps.push(label + ' — ' + JSON.stringify(g && { t: Math.round(g.top), b: Math.round(g.bottom), vt: Math.round(g.vt), vb: Math.round(g.vb), ring: g.ring }));
         if (!g) return fail(name + ', ' + label + ': нет фокуса или области результатов');
-        if (g.tile && (g.top < g.vt - 0.5 || g.bottom > g.vb + 0.5 || g.left < g.vl - 0.5 || g.right > g.vr + 0.5)) fail(name + ', ' + label + ': плитка в фокусе (с рамкой) не целиком в области результатов (' + [g.top, g.bottom, g.vt, g.vb].map(Math.round).join(', ') + ')');
+        if (g.tile && (g.top < g.vt - 0.5 || g.bottom > g.vb + 0.5 || g.left < g.vl - 0.5 || g.right > g.vr + 0.5)) fail(name + ', ' + label + ': плитка в фокусе (с рамкой) не целиком в области результатов (' + [g.top, g.bottom, g.vt, g.vb, g.left, g.right, g.vl, g.vr].map(x => Math.round(x * 10) / 10).join(', ') + ')');
         if (g.top < 0 || g.bottom > height) fail(name + ', ' + label + ': фокус за краем экрана');
         if (!g.fill && g.ring < 4) fail(name + ', ' + label + ': рамка фокуса ' + g.ring + ' px (нужно ≥ 4)');
         // безопасная зона ТВ (правило 25): рамка фокуса не ближе 5% к правому и нижнему краю экрана
