@@ -1570,6 +1570,7 @@ var BSSources = (function () {
         if (type === 'start') pfStop();
         if (type === 'start') { if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; } try { var B = window.BSStream; if (B && typeof B.watchDone === 'function') B.watchDone(); } catch (e) {} }
         // запуск в обход перехвата Player.play (чужой плагин заменил обёртку) — всё равно не даём плееру остаться
+        if (type === 'destroy') cardBack();
         if (type === 'start' && stalePlay()) { log('запоздалый запуск после отмены — закрываю плеер'); setTimeout(function () { try { if (Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {} }, 0); return; }
         if (!veil) return;
         if (type === 'start') {
@@ -2307,13 +2308,37 @@ var BSSources = (function () {
             return 'fake';
         }
         if (w) clearDenied(w);
-        if (veil) { veilOff(); if (w) notyOut('Нашёл в «' + labelOf(w) + '»'); }
+        if (veil) {
+            // фильм включили мы под заставкой, и он идёт: экран источника под плеером человек не открывал и не видел —
+            // после плеера вернём его сразу на карточку (cardBack). Сериал — нет: там список серий
+            autoDone = w && !isTv(veil.card) ? { id: veil.card.id, scr: sourceNow() } : null;
+            veilOff();
+            if (w) notyOut('Нашёл в «' + labelOf(w) + '»');
+        }
         return '';
+    }
+    /* «Назад» из плеера (аудит 2026-12-19, владелец разрешил смену поведения): «Смотреть» → фильм идёт → «Назад» вёл на
+     * список источника, которого человек не видел (он был под заставкой), и до главной было три нажатия вместо двух.
+     * Теперь после плеера — сразу карточка. Только когда: фильм (не сериал — там выбирают серию), видео пошло (played —
+     * не подделка), включили его мы под заставкой (вариант, выбранный вручную со списка, — список остаётся: там же
+     * выбирают другой), на экране всё тот же экран источника, плеер закрыт и новой заставки нет. Плеер закрыл не
+     * человек, а сторож после сбоя («выберите вручную») — он зовёт stay(): список нужен. */
+    var autoDone = null;  // {id, scr} — фильм, что идёт после нашего автозапуска, и экран источника под плеером
+    function stay() { autoDone = null; }
+    function cardBack() {
+        var d = autoDone;
+        autoDone = null;
+        if (!d || !d.scr || veil) return;
+        setTimeout(function () {
+            if (veil || autoDone || playerOpen()) return;
+            if (leaveSource(d.scr)) log('после плеера — на карточку (фильм шёл)');
+        }, 0);
     }
 
     /** «Смотреть» нажали: поиск по источникам для этого фильма, первый — first (ключ кнопки). */
     function startSearch(movieId, first) {
         cancelled = { id: 0, at: 0 };
+        autoDone = null;
         pfStop();                                                // проверка заранее не спорит с поиском за сеть
         searchStop();                                            // шаги прежнего поиска (отменённого, оконченного) — не наши
         lastFail = { at: 0, ok: false };
@@ -2468,7 +2493,7 @@ var BSSources = (function () {
         isTorrent: isTorrent, torrentOpen: function (btn) { return torrentOpen(btn, null); }, torrentMain: torrentMain, _torrentsOn: torrentsOn,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline, _pfStart: pfStart, _pfStop: pfStop, _pfRec: pfRec,
+        played: played, stay: stay, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline, _pfStart: pfStart, _pfStop: pfStop, _pfRec: pfRec,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
 })();
 

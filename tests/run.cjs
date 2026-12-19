@@ -15293,6 +15293,54 @@ async function serviceTests() {
     r.S.playOn(r.body, film, ''); r.st.loading = 1; r.clock.run(74900);
     const still = !!r.S._veil() || r.notes.length > 0; r.clock.run(200);
     t('сроки: общий срок заставки — 75 с: дольше «Подбираю…» не висит ни при каком раскладе', still && r.S._veil() === null && r.clock.run(60000) === undefined && r.clock.pending() === 0);
+
+    // --- «Назад» из плеера (аудит 2026-12-19, владелец разрешил): фильм включили мы под заставкой и он пошёл — после
+    // плеера сразу карточка, а не список источника (его человек не открывал и не видел). Было: плеер → список → карточка.
+    const autoPlay = { lists: om({ a: ['x'] }), onClick: (x, a) => { a.later(() => a.tryPlay('u'), 500); } };
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    t('назад из плеера: фильм включён под заставкой и идёт — под плеером экран источника', r.st.player && r.S._veil() === null && r.top().component === 'online_mod' && r.backs.length === 0);
+    r.closePlayer(); r.clock.run(100);
+    t('назад из плеера: фильм шёл — после плеера сразу карточка фильма (один «Назад», а не два)', r.top().component === 'full' && r.backs.join() === 'online_mod' && r.st.stack.length === 1);
+    r.clock.run(60000);
+    t('назад из плеера: дальше тихо — с карточки никуда не уходим, таймеров нет', r.top().component === 'full' && r.backs.length === 1 && r.clock.pending() === 0);
+    // видео не пошло (плеер закрыт до первой картинки) — список нужен: идём по источникам как раньше, сами назад не жмём
+    r = mk({ lists: om({ a: ['x'] }), onClick: (x, a) => { a.later(() => a.tryPlay('u'), 500); } });
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.closePlayer(); r.clock.run(100);
+    t('назад из плеера: видео не пошло — с экрана источника сами не уходим (идёт поиск под заставкой)', r.top().component === 'online_mod' && r.backs.length === 0 && !!r.S._veil());
+    r.back(); r.clock.run(1000);
+    // фильм шёл, но плеер закрыл сторож («поток оборвался — выберите вручную»): список остаётся — человеку выбирать
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    t('назад из плеера: сторож плеера может попросить оставить список (BSSources.stay)', typeof r.S.stay === 'function');
+    if (typeof r.S.stay === 'function') r.S.stay();
+    r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: плеер закрыл сторож после сбоя — остаёмся на списке источника', r.top().component === 'online_mod' && r.backs.length === 0);
+    // вариант человек выбрал сам (заставки не было) — после плеера список, как раньше: там он выбирает другой
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.open('online_mod'); r.tryPlay('hand'); r.S.played(5400); r.clock.run(5000); r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: вариант выбран вручную — остаёмся на списке источника', r.top().component === 'online_mod' && r.backs.length === 0);
+    // сериал: список серий нужен — остаёмся
+    r = mk(autoPlay);
+    r.win.BSStream.wantsEpisode = () => true;
+    r.S.playOn(r.body, { id: 5, name: 'Сериал', number_of_seasons: 2 }, '');
+    const tvVeil = !!r.S._veil();
+    r.clock.run(2000); if (!r.st.player) r.tryPlay('ep');
+    r.S.played(-1); r.clock.run(5000);
+    const tvScr = r.top().component, tvBacks = r.backs.length;   // серию нашли в одном из источников (по дороге поиск мог сменить источник)
+    r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: сериал — после серии остаёмся на экране источника (выбор серии)', tvVeil && r.S._veil() === null && tvScr !== 'full' && r.top().component === tvScr && r.backs.length === tvBacks);
+    // после плеера на экране уже другой экран (бот открыл карточку) — его не закрываем
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    const other2 = { component: 'full', card: { id: 9 } }; r.st.stack.push(other2);
+    r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: поверх источника уже другой экран — не трогаем', r.top() === other2 && r.backs.length === 0);
+    // второй запуск того же фильма вручную со списка — метка первого запуска не действует
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(1000); r.closePlayer(); r.clock.run(100);
+    r.open('online_mod'); r.tryPlay('hand2'); r.S.played(5400); r.clock.run(1000); r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: потом открыли список сами и выбрали вариант — остаёмся на списке', r.top().component === 'online_mod' && r.backs.length === 1);
 }
 /* ==== BUG-008:end ==== */
 /* ==== BUG-005:begin ==== */

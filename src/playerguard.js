@@ -621,6 +621,8 @@ var BSGuard = (function () {
         s.closing = setTimeout(function () {
             if (!s) return;
             s.closing = null;
+            // плеер закрываем мы после сбоя, а не человек: список источника под ним нужен — выбрать другой (bssources.js cardBack)
+            try { if (window.BSSources && BSSources.stay) BSSources.stay(); } catch (e) {}
             try { Lampa.Player.close(); } catch (e) { log('close', e.message); }
             stop();
             if (after) setTimeout(after, 600);
