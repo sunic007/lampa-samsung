@@ -1254,6 +1254,13 @@
             '.bs-kar--find .bs-kar__kb{display:block}.bs-kar--find .bs-kar__cats,.bs-kar--find .bs-kar__q{display:none}body .bs-kar--find .bs-kar__mid{margin-right:0}' +
             '.bs-kar--find .bs-kar__search{visibility:hidden}' +
             'body.bs-kar-on .activity:not(.activity--active),body.bs-kar-on .bs-tn{visibility:hidden}' +
+            // ТВ, вид «Стрим» (не ПК и не телефон — как у афиши: :not(.bs-tn-web)): шапка ядра и левая колонка — в безопасной зоне 5 %
+            // (проверка 2026-12-19: логотип x=32, часы до x=1886 и y=12 при 1920, колонка x=65). Шапка ниже на 5vh, место под неё —
+            // 5vh + её высота (кнопки ядра 2.8em) + зазор; свой верхний отступ экрана убран, чтобы подсказка внизу осталась в зоне
+            'body.bs-stream.bs-kar-on:not(.bs-tn-web) .head__body{padding:5vh 5vw 0}' +
+            'body.bs-stream.bs-kar-on:not(.bs-tn-web) .head__time{margin-top:0}' +
+            'body.bs-stream.bs-kar-on:not(.bs-tn-web) .wrap__content{padding-top:calc(5vh + 3.1em)}' +
+            'body.bs-stream:not(.bs-tn-web) .bs-kar{padding-top:0;padding-left:5vw}' +
             // строки и блоки — границы пересчёта (размер задан): смена текста пересчитывает строку, а не всю страницу (замер 2.4.48)
             // у .bs-kar__main — без paint: клавиши поиска растут в фокусе (×1.1, focusFill) и у левого края обрезались бы
             '.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}.bs-kar__main{contain:size layout style}' +
