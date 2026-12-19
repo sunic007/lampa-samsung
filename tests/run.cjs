@@ -15364,6 +15364,20 @@ async function serviceTests() {
     t('назад из плеера: потом открыли список сами и выбрали вариант — остаёмся на списке', r.top().component === 'online_mod' && r.backs.length === 1);
 }
 /* ==== BUG-008:end ==== */
+/* ---- аудит 2026-12-19, касание: цели ≥ 44 px, экран «Источник» на телефоне (живую вёрстку смотрит tests/touch-audit.mjs) ---- */
+{
+    const css = fs.readFileSync(path.join(SRC, 'bs.css'), 'utf8'), st = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
+    const part = fs.readFileSync(path.join(SRC, '..', 'parts', 'bsstream', '50-source-more.js'), 'utf8');
+    const nav = /html body\.true--mobile \.navigation-bar \.navigation-bar__item \{([^}]*)\}/g, navRules = [];
+    for (let m; (m = nav.exec(css));) navRules.push(m[1]);
+    t('касание: пункт нижней панели ядра — не меньше 44×44 px на телефоне и планшете (правило вне @media по ширине)', navRules.some(r => /min-width:\s*44px/.test(r) && /min-height:\s*44px/.test(r)));
+    const coarse = /@media \(hover:none\),\(pointer:coarse\)\{/.test(st);
+    t('касание: цели ≥ 44 px — и по главному указателю (палец), не только по ширине окна до 1024 px', coarse && /@media screen and \(max-width:1024px\)\{/.test(st));
+    t('касание: правила для пальца — только вне ТВ (класс bs-tn-web): ТВ с «грубым» указателем не меняется',
+        (st.match(/@media \(hover:none\),\(pointer:coarse\)\{' \+ taps \+([\s\S]*?)'\}';/) || ['', ''])[1].split('\n').filter(l => /^\s*'/.test(l)).every(l => /bs-tn-web/.test(l)));
+    t('источник: с касанием подсказка без кнопок пульта, с пультом — прежняя', /Нажмите на источник, чтобы смотреть из него/.test(part) && /say\('ОК — смотреть из этого источника'/.test(part) && !/hint\.textContent = [^!]/.test(part.replace(/hint\.textContent = !touchUi/, '')));
+    t('источник: место под нижнюю панель телефона — по настоящей панели (.navigation-bar), не числом', /querySelector\('\.navigation-bar'\)/.test(part) && /\.bs-sx \.bs-sx__pad\{display:block\}/.test(st) && /'\.bs-sx__pad\{display:none/.test(st));
+}
 /* ==== BUG-005:begin ==== */
 /* ---- BUG-005: белый экран при (пере)загрузке. Стили в <head> держат первый кадр, пока не придут (с jsDelivr — до секунд,
  *      замер: 5 с задержки стилей = 5 с белого экрана). Файлы стилей остаются в <head> на прежнем месте (порядок каскада

@@ -70,7 +70,31 @@
     function SourceScreen(object) {
         var self = this, card = object.card || {}, s = object.bs_s | 0 || 1, ep = object.bs_e | 0 || 1, tv = isTv(card);
         var html = div('bs-se bs-sx'), left = div('bs-se__left bs-sx__left', html), right = div('bs-se__right bs-sx__right', html);
-        var rows = [], lastRow = null, here = null, voiceBox = null, voiceHead = null, hint = null, dead = false, shown = null;
+        var rows = [], lastRow = null, here = null, voiceBox = null, voiceHead = null, hint = null, dead = false, shown = null, pad = null;
+        /* Телефон и планшет (касание, не ТВ): подсказка говорила про кнопки пульта («ОК — смотреть…», «↑↓», «вправо», «Назад —
+         * обратно»), которых там нет (аудит 2026-12-19). С касанием — одна подсказка про нажатие; ТВ и ПК с клавиатурой — как было. */
+        var touchUi = false;
+        // касание — по главному указателю (палец, нет наведения) или по классам ядра; «есть сенсор» не годится: у ноутбука с
+        // сенсорным экраном главные — мышь и клавиатура
+        try {
+            touchUi = !(window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) && (hasCls(document.body, 'true--mobile') || hasCls(document.body, 'touch-device') ||
+                !!(window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches));
+        } catch (x) { touchUi = false; }
+        function say(remote) {
+            if (!hint) return;
+            hint.textContent = !touchUi ? remote : rows.some(function (row) { return row.ok; }) ? 'Нажмите на источник, чтобы смотреть из него' : '';
+        }
+        /** Нижняя панель ядра на телефоне лежит поверх экрана: последний текст уходил под неё и не дочитывался. В конце экрана —
+         *  пустое место высотой с панель (по настоящей панели: её верх до низа окна); панели нет или она сбоку — ноль. */
+        function navPad() {
+            if (!pad) return;
+            var h = 0;
+            try {
+                var nav = document.querySelector('.navigation-bar'), r = nav && nav.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+                if (r && r.height && r.width > W / 2 && r.top > H / 2 && r.top < H && getComputedStyle(nav).display !== 'none') h = Math.ceil(H - r.top + H * .01);
+            } catch (x) { h = 0; }
+            pad.style.height = h ? h + 'px' : '0';                    // виден только в вёрстке столбцом (телефон, CSS до 600 px)
+        }
         this.create = function () {
             try { build(); } catch (x) { log('источник:', x && x.message); }
             return this.render();
@@ -98,6 +122,7 @@
             hint = div('bs-se__hint', left, '');
             voiceHead = div('bs-se__title bs-sx__vh', right, '');
             voiceBox = div('bs-sx__voices', right);
+            pad = div('bs-sx__pad', html);
             var first = null;
             rows.forEach(function (r) { if (!first && r.cur) first = r; });
             voices(first || rows[0], p);
@@ -115,9 +140,9 @@
             if (!r.ok) {
                 var available = rows.some(function (row) { return row.ok; });
                 voiceHead.textContent = r.name + ' — ' + r.why;
-                hint.textContent = (available ? '↑↓ — выбрать источник · ' : '') + 'Назад — обратно';
+                say((available ? '↑↓ — выбрать источник · ' : '') + 'Назад — обратно');
                 div('bs-se__empty bs-sx__note', voiceBox, available ?
-                    'Выберите готовый источник слева, чтобы посмотреть ' + (tv ? 'серию' : 'фильм') :
+                    'Выберите готовый источник' + (touchUi ? '' : ' слева') + ', чтобы посмотреть ' + (tv ? 'серию' : 'фильм') :
                     'Вернитесь в настройки: «Sunic Apps» → «Онлайн-источники».');
                 refresh();
                 return;
@@ -125,7 +150,7 @@
             // торренты (bssources.js: строка, когда они включены в Lampa) — список раздач ядра, озвучек тут нет
             if (r.key === 'torrents') {
                 voiceHead.textContent = r.name;
-                if (hint) hint.textContent = 'ОК — открыть торренты · Назад — обратно';
+                say('ОК — открыть торренты · Назад — обратно');
                 div('bs-se__empty bs-sx__note', voiceBox, 'Откроется список раздач этого ' + (tv ? 'сериала' : 'фильма') + ' — раздачу выберете сами');
                 refresh();
                 return;
@@ -138,7 +163,7 @@
                 $(v).on('hover:focus', function () { here = v; }).on('hover:enter', function () { go(r); });
             }
             // «вправо — озвучка» — только когда справа есть что выбрать (тестер 2026-12-03: подсказка была, а вправо — ничего)
-            if (hint) hint.textContent = 'ОК — смотреть из этого источника' + (r.here && p.voice ? ' · вправо — озвучка' : '') + ' · Назад — обратно';
+            say('ОК — смотреть из этого источника' + (r.here && p.voice ? ' · вправо — озвучка' : '') + ' · Назад — обратно');
             div('bs-se__empty bs-sx__note', voiceBox, r.here && p.voice ? 'Другие озвучки покажет источник — его выбор запомнится сам' :
                 'Список озвучек источник показывает сам, когда включит ' + (tv ? 'серию' : 'фильм') + '; выбор он запомнит');
             refresh();
@@ -160,6 +185,7 @@
         this.start = function () {
             if (dead) return;
             var C = Lampa.Controller;
+            navPad();                                                  // панель ядра могла появиться / уйти (поворот телефона)
             C.add('content', {
                 link: self,
                 toggle: function () { C.collectionSet(html); C.collectionFocus(target(), html); },

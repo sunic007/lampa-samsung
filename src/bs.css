@@ -205,6 +205,15 @@ body.bs-kb-hidden .search__keypad { display: none; }
   html body.true--mobile .navigation-bar .navigation-bar__label { display: none !important; }
 }
 
+/*
+ * Нижняя панель Lampa на телефоне и планшете: пункты были меньше пальца (телефон 33×42 px, планшет 36×35 и 31×30 —
+ * аудит 2026-12-19). Каждый пункт — не меньше 44×44 px: растёт только область касания (значок и подпись по центру),
+ * сама панель чуть выше. Ядро (app.css) не трогаем.
+ */
+html body.true--mobile .navigation-bar .navigation-bar__item { min-width: 44px; min-height: 44px; -webkit-box-sizing: border-box; box-sizing: border-box;
+  display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-orient: vertical; -webkit-flex-direction: column; flex-direction: column;
+  -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center; -webkit-box-align: center; -webkit-align-items: center; align-items: center; }
+
 /* «Загрузка» дольше 5 с (bsfix.js slowHint): под ней — «Источник отвечает долго · Назад — отменить» */
 .loading-layer__text .bs-load-hint { display:block; margin-top:0.35em; font-size:0.72em; opacity:0.75; white-space:nowrap; }
 

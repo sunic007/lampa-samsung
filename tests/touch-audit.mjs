@@ -28,7 +28,7 @@ const DEFAULT = 'tv:1920x1080,tv:1280x720,pc:1920x1080,pc:1024x768,phone:390x844
 const modes = (process.env.TOUCH_MODES || DEFAULT).split(',').map(s => { const m = /^(tv|pc|phone|tablet|pctouch):(\d+)x(\d+)$/.exec(s.trim()); if (!m) throw new Error('Bad mode ' + s); return [m[1], +m[2], +m[3]]; });
 const only = (process.env.TOUCH_ONLY || '').split(',').map(s => s.trim()).filter(Boolean);
 const want = s => !only.length || only.includes(s);
-const report = [], problems = [];
+const report = [], problems = [], innerW = w => w;
 const say = (ok, mode, text, extra) => { const line = (ok ? 'ok   ' : 'FAIL ') + mode + ' ' + text + (extra ? ' ' + JSON.stringify(extra) : ''); console.log(line); report.push(line); if (!ok) problems.push(line); };
 
 /** Цели касания меньше 44 px среди видимых на экране (в окне просмотра, не перекрытые прокруткой). */
@@ -103,16 +103,31 @@ try {
                 const m = await page.evaluate(() => {
                     const box = document.querySelector('.activity--active .bs-sx'), nav = document.querySelector('.navigation-bar');
                     const rows = box.querySelectorAll('.bs-sx__src'), last = rows[rows.length - 1], hint = box.querySelector('.bs-se__hint'), note = box.querySelector('.bs-sx__note');
-                    const nr = nav && getComputedStyle(nav).display !== 'none' ? nav.getBoundingClientRect() : null, vis = e => { if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height) }; };
+                    const nr = nav && getComputedStyle(nav).display !== 'none' ? nav.getBoundingClientRect() : null, vis = e => { if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height), w: Math.round(r.width) }; };
                     const navTop = nr && nr.height && nr.width > innerWidth / 2 && nr.top < innerHeight ? Math.round(nr.top) : innerHeight;
                     return { rows: rows.length, last: vis(last), hint: hint ? hint.textContent : '', hintBox: vis(hint), note: vis(note), navTop, H: innerHeight };
                 });
                 say(m.rows > 0, tag, 'источник: строки есть', { rows: m.rows });
                 if (m.last) say(m.last.bottom <= m.navTop && m.last.top >= 0, tag, 'источник: последняя строка целиком над нижней панелью после прокрутки до конца', { last: m.last, navTop: m.navTop });
                 if (m.note) say(m.note.bottom <= m.navTop, tag, 'источник: текст под озвучкой (последний на экране) целиком над нижней панелью', { note: m.note, navTop: m.navTop });
+                if (m.note) say(m.note.w >= Math.min(300, innerW(w) * .6), tag, 'источник: правая часть не сжата (текст шире 300 px или 60 % окна)', { note: m.note });
                 if (touch && mode !== 'pctouch') say(!/ОК|↑↓|вправо|Назад —/.test(m.hint), tag, 'источник: подсказка без кнопок пульта', { hint: m.hint });
                 if (mode === 'tv') say(/ОК|Назад/.test(m.hint), tag, 'источник: на ТВ подсказка про пульт — как была', { hint: m.hint });
                 if (touch) { const t = await page.evaluate(smallTaps); say(!t.length, tag, 'источник: цели касания ≥ 44 px', t.slice(0, 12)); }
+            });
+            await step('source-ready', async () => {
+                // источники «готовы» (подмена сведений, как в tests/source-hints.mjs): подсказка про включение
+                await home();
+                await page.evaluate(() => {
+                    BSSources.sourcesInfo = () => [{ key: 'z01', name: 'Z01', on: true, loaded: true }, { key: 'online_mod', name: 'Online Mod', on: true, loaded: true }, { key: 'skaz', name: 'Skaz', on: true, loaded: true, skazLogin: true }];
+                    Lampa.Activity.push({ url: '', page: 1, title: 'Источник', component: 'bs_stream_source', card: { id: 550, title: 'Бойцовский клуб', source: 'tmdb' } });
+                });
+                await page.locator('.activity--active .bs-sx .bs-sx__src').first().waitFor({ state: 'visible', timeout: 20000 });
+                await page.waitForTimeout(1200);
+                await shot('source-ready');
+                const hint = await page.evaluate(() => (document.querySelector('.activity--active .bs-sx .bs-se__hint') || {}).textContent || '');
+                if (mode === 'tv' || mode === 'pc') say(/ОК — смотреть из этого источника.*Назад — обратно/.test(hint), tag, 'источник готов: с пультом / клавиатурой подсказка прежняя', { hint });
+                else say(hint === 'Нажмите на источник, чтобы смотреть из него', tag, 'источник готов: с касанием подсказка про нажатие', { hint });
             });
             await step('karaoke', async () => {
                 await home();
