@@ -237,7 +237,7 @@ var BSFeatures = (function () {
         // открыто меню (главы, качество, дорожки) поверх плеера — красная закрыла бы плеер, а меню осталось бы висеть
         try { if (!/^player/.test(Lampa.Controller.enabled().name)) return; } catch (err) {}
         var done = false;
-        if (color === 'red') { noty('Выберите другой источник'); try { Lampa.Player.close(); } catch (err) {} done = true; }
+        if (color === 'red') { noty('Выберите другой источник'); try { if (window.BSSources && BSSources.stay) BSSources.stay(); } catch (err) {} try { Lampa.Player.close(); } catch (err) {} done = true; }
         if (color === 'green') done = panelButton('quality') || (noty('Других качеств нет'), true);
         if (color === 'yellow') done = panelButton('tracks') || (noty('Других озвучек нет'), true);
         if (color === 'blue') done = panelButton('subs') || (noty('Субтитров нет'), true);

@@ -1069,6 +1069,23 @@ var BSStream = (function () {
         }
         css = 'html body.bs-stream.bs-stream-top .noty{right:' + Math.ceil(right) + 'px!important;' +
             (hero ? 'top:' + Math.ceil(top) + 'px!important;bottom:auto!important;max-width:45vw!important}' : 'bottom:' + Math.ceil(bottom) + 'px!important}');
+        /* «Караоке» на ТВ и ПК: в нижнем правом углу — «▶ Петь» и «Очистить», сообщение ядра («Lampa запущена») закрывало их
+         * ~3 с (аудит 2026-12-19). Свободное место экрана — строка шапки ядра между названием «Караоке» и её значками: ставим
+         * туда, по настоящим элементам (значки шапки, название, первая строка экрана, высота самого сообщения). Шапки нет или
+         * места меньше ширины сообщения — как на остальных экранах. Телефон и планшет: сообщение над нижней панелью, кнопок
+         * там нет — не трогаем. */
+        var kar = !hero && !hasCls(TN.el, 'bs-tn--touch') ? document.querySelector('.activity--active .bs-kar') : null;
+        if (kar && noticeShown(kar)) {
+            var ha = noticeShown(document.querySelector('.head .head__actions')), ht = noticeShown(document.querySelector('.head .head__title'));
+            var first = kar.querySelector('.bs-kar__top') || kar, fr = first.getBoundingClientRect(), nt = document.querySelector('.noty'), nh = nt ? nt.offsetHeight : 0;
+            var gap = W * .015, from = ht ? ht.right + gap : W * .05, room = ha ? ha.left - gap - from : 0;
+            if (ha && ha.left > W * .4 && room > W * .15 && (!nt || !nt.offsetWidth || nt.offsetWidth <= room)) {
+                // по высоте — в строке значков; ниже первой строки «Караоке» (поиск) не опускаем: сдвигаем вверх, но не выше 2,5 % экрана
+                top = Math.max(H * .025, Math.min(Math.max(H * .05, ha.top), fr.top - nh - H * .005));
+                css = 'html body.bs-stream.bs-stream-top .noty{right:' + Math.ceil(W - ha.left + gap) + 'px!important;top:' + Math.floor(top) +
+                    'px!important;bottom:auto!important;max-width:' + Math.floor(room) + 'px!important}';
+            }
+        }
         if (!TN.noticeStyle) { TN.noticeStyle = document.createElement('style'); document.head.appendChild(TN.noticeStyle); }
         if (TN.noticeStyle.textContent !== css) TN.noticeStyle.textContent = css;
     }
@@ -6334,7 +6351,31 @@ var BSStream = (function () {
     function SourceScreen(object) {
         var self = this, card = object.card || {}, s = object.bs_s | 0 || 1, ep = object.bs_e | 0 || 1, tv = isTv(card);
         var html = div('bs-se bs-sx'), left = div('bs-se__left bs-sx__left', html), right = div('bs-se__right bs-sx__right', html);
-        var rows = [], lastRow = null, here = null, voiceBox = null, voiceHead = null, hint = null, dead = false, shown = null;
+        var rows = [], lastRow = null, here = null, voiceBox = null, voiceHead = null, hint = null, dead = false, shown = null, pad = null;
+        /* Телефон и планшет (касание, не ТВ): подсказка говорила про кнопки пульта («ОК — смотреть…», «↑↓», «вправо», «Назад —
+         * обратно»), которых там нет (аудит 2026-12-19). С касанием — одна подсказка про нажатие; ТВ и ПК с клавиатурой — как было. */
+        var touchUi = false;
+        // касание — по главному указателю (палец, нет наведения) или по классам ядра; «есть сенсор» не годится: у ноутбука с
+        // сенсорным экраном главные — мышь и клавиатура
+        try {
+            touchUi = !(window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) && (hasCls(document.body, 'true--mobile') || hasCls(document.body, 'touch-device') ||
+                !!(window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches));
+        } catch (x) { touchUi = false; }
+        function say(remote) {
+            if (!hint) return;
+            hint.textContent = !touchUi ? remote : rows.some(function (row) { return row.ok; }) ? 'Нажмите на источник, чтобы смотреть из него' : '';
+        }
+        /** Нижняя панель ядра на телефоне лежит поверх экрана: последний текст уходил под неё и не дочитывался. В конце экрана —
+         *  пустое место высотой с панель (по настоящей панели: её верх до низа окна); панели нет или она сбоку — ноль. */
+        function navPad() {
+            if (!pad) return;
+            var h = 0;
+            try {
+                var nav = document.querySelector('.navigation-bar'), r = nav && nav.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+                if (r && r.height && r.width > W / 2 && r.top > H / 2 && r.top < H && getComputedStyle(nav).display !== 'none') h = Math.ceil(H - r.top + H * .01);
+            } catch (x) { h = 0; }
+            pad.style.height = h ? h + 'px' : '0';                    // виден только в вёрстке столбцом (телефон, CSS до 600 px)
+        }
         this.create = function () {
             try { build(); } catch (x) { log('источник:', x && x.message); }
             return this.render();
@@ -6362,6 +6403,7 @@ var BSStream = (function () {
             hint = div('bs-se__hint', left, '');
             voiceHead = div('bs-se__title bs-sx__vh', right, '');
             voiceBox = div('bs-sx__voices', right);
+            pad = div('bs-sx__pad', html);
             var first = null;
             rows.forEach(function (r) { if (!first && r.cur) first = r; });
             voices(first || rows[0], p);
@@ -6379,9 +6421,9 @@ var BSStream = (function () {
             if (!r.ok) {
                 var available = rows.some(function (row) { return row.ok; });
                 voiceHead.textContent = r.name + ' — ' + r.why;
-                hint.textContent = (available ? '↑↓ — выбрать источник · ' : '') + 'Назад — обратно';
+                say((available ? '↑↓ — выбрать источник · ' : '') + 'Назад — обратно');
                 div('bs-se__empty bs-sx__note', voiceBox, available ?
-                    'Выберите готовый источник слева, чтобы посмотреть ' + (tv ? 'серию' : 'фильм') :
+                    'Выберите готовый источник' + (touchUi ? '' : ' слева') + ', чтобы посмотреть ' + (tv ? 'серию' : 'фильм') :
                     'Вернитесь в настройки: «Sunic Apps» → «Онлайн-источники».');
                 refresh();
                 return;
@@ -6389,7 +6431,7 @@ var BSStream = (function () {
             // торренты (bssources.js: строка, когда они включены в Lampa) — список раздач ядра, озвучек тут нет
             if (r.key === 'torrents') {
                 voiceHead.textContent = r.name;
-                if (hint) hint.textContent = 'ОК — открыть торренты · Назад — обратно';
+                say('ОК — открыть торренты · Назад — обратно');
                 div('bs-se__empty bs-sx__note', voiceBox, 'Откроется список раздач этого ' + (tv ? 'сериала' : 'фильма') + ' — раздачу выберете сами');
                 refresh();
                 return;
@@ -6402,7 +6444,7 @@ var BSStream = (function () {
                 $(v).on('hover:focus', function () { here = v; }).on('hover:enter', function () { go(r); });
             }
             // «вправо — озвучка» — только когда справа есть что выбрать (тестер 2026-12-03: подсказка была, а вправо — ничего)
-            if (hint) hint.textContent = 'ОК — смотреть из этого источника' + (r.here && p.voice ? ' · вправо — озвучка' : '') + ' · Назад — обратно';
+            say('ОК — смотреть из этого источника' + (r.here && p.voice ? ' · вправо — озвучка' : '') + ' · Назад — обратно');
             div('bs-se__empty bs-sx__note', voiceBox, r.here && p.voice ? 'Другие озвучки покажет источник — его выбор запомнится сам' :
                 'Список озвучек источник показывает сам, когда включит ' + (tv ? 'серию' : 'фильм') + '; выбор он запомнит');
             refresh();
@@ -6424,6 +6466,7 @@ var BSStream = (function () {
         this.start = function () {
             if (dead) return;
             var C = Lampa.Controller;
+            navPad();                                                  // панель ядра могла появиться / уйти (поворот телефона)
             C.add('content', {
                 link: self,
                 toggle: function () { C.collectionSet(html); C.collectionFocus(target(), html); },
@@ -12155,13 +12198,24 @@ var BSStream = (function () {
             'body.bs-stream:not(.bs-tn-web) .bs-sf .full-start-new__body{padding-left:calc(5vw - 1.5em)}',
             'body.bs-stream:not(.bs-tn-web) .bs-sf__sim{margin-left:calc(5vw - 2.7em)}',
             'body.bs-stream .card__type{background:#c62828}',
-            '@media screen and (max-width:1024px){' +
-                'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
-                'body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all{display:inline-flex;align-items:center;justify-content:center}' +
-                'body.bs-stream.bs-tn-web .head__menu-icon{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}' +
-                'body.bs-stream.bs-tn-web .bs-top-all:before{display:none}' +
-                'body.bs-stream.bs-tn-web .navigation-bar__label,body.bs-stream.bs-tn-web .card__age{font-size:12px}' +
-            '}',
+            // цели касания ≥ 44 px: окно до 1024 px (телефон, планшет, узкое окно ПК) и — любой ширины — устройство с касанием без ТВ
+            // (планшет 1280×800: условие по ширине его не ловило; аудит 2026-12-19). Класс bs-tn-web на ТВ не ставится.
+            (function () {
+                var taps =
+                    'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
+                    'body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all{display:inline-flex;align-items:center;justify-content:center}' +
+                    'body.bs-stream.bs-tn-web .head__menu-icon{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}' +
+                    'body.bs-stream.bs-tn-web .bs-top-all:before{display:none}';
+                return '@media screen and (max-width:1024px){' + taps + 'body.bs-stream.bs-tn-web .navigation-bar__label,body.bs-stream.bs-tn-web .card__age{font-size:12px}' + '}' +
+                    '@media (hover:none),(pointer:coarse){' + taps +
+                        // строка меню и вкладки сервисов — как на телефоне (там это уже так до 900 px): пункт 48 px, вкладка 44 px
+                        'body.bs-stream-top.bs-tn-web .bs-tn--touch .bs-tn__i{min-width:44px;min-height:48px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}' +
+                        'body.bs-stream-top.bs-tn-on.bs-tn-web .bs-tn--touch .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}' +
+                        'body.bs-stream-top.bs-tn-on.bs-tn-web .bs-sh.bs-sh--touch .bs-tabs{top:calc(5vh + 3px + 48px + 8px + 6px)}' +
+                        'body.bs-stream.bs-tn-web .bs-tab{min-height:44px;box-sizing:border-box;padding-top:calc((44px - 1.25em)/2);padding-bottom:calc((44px - 1.25em)/2)}' +
+                        'body.bs-stream.bs-tn-web .bs-sx .bs-sx__src{min-height:44px;box-sizing:border-box;-webkit-align-items:center;align-items:center}' +
+                    '}';
+            })(),
             // окно 601–1280 px без пульта (ПК 1280, планшет): название на постере топа — внизу; рейтинг ядра (низ справа) и «Через N дн.»
             // лежали на его плашке («8.7» под «Эшреф Тек», визуальный проход 2026-12-18). Рейтинг — вверх справа, «Через» — под «TV».
             // Класс bs-st-tv ставит только topTitle (телефоны и окна без пульта), на ТВ его нет
@@ -12569,6 +12623,7 @@ var BSStream = (function () {
             '.bs-sx__src.focus .bs-sx__state--ok{color:' + NIGHT + '}',
             '.bs-sx__vh{font-size:1.6em}',
             '.bs-sx__back{display:none}',
+            '.bs-sx__pad{display:none;-webkit-flex-shrink:0;flex-shrink:0;width:100%}',
             '.bs-sx__note{margin-top:1em;color:' + FOG + ';line-height:1.5}',
             '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.39em;line-height:1.4}',
             // «Все серии»: колонка слева — столбец по высоте экрана с полем снизу 5% (безопасная зона ТВ); сезоны сжимаются и
@@ -12747,6 +12802,7 @@ var BSStream = (function () {
                 '.bs-sx .bs-sx__src{min-height:44px;box-sizing:border-box;flex-wrap:wrap;padding:12px;max-width:100%}' +
                 '.bs-sx__name,.bs-sx__state{min-width:0;max-width:100%;white-space:normal;overflow-wrap:break-word;word-wrap:break-word}' +
                 '.bs-sx .bs-sx__state{margin-left:0;flex-basis:100%;margin-top:4px}' +
+                '.bs-sx .bs-sx__pad{display:block}' +
                 '.bs-ss__tile,.bs-ss__ai{width:100%;padding-bottom:56.25%;margin-right:0!important;min-height:150px}' +
                 'body.bs-stream .bs-sf .full-start__buttons,body.bs-stream .bs-sf .full-start-new__buttons{max-width:100%;-webkit-flex-wrap:wrap;flex-wrap:wrap}' +
                 'body.bs-stream .bs-sf .full-start__button{max-width:100%;margin-right:8px;padding-left:12px;padding-right:12px;min-height:48px}' +

@@ -2168,7 +2168,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
             Lampa: { Noty: { show() {} }, Utils: { hash: x => 'h:' + x }, Timeline: T, Activity: { active: () => ({}) },
                 Storage: { get: (k, d) => d, field: () => undefined, cache: () => opt.watched || {} } } };
         ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bscontinue.js'), 'utf8') + ';this.M=BSContinue;', ctx);
-        return { M: ctx.M, store, updates, views };
+        return { M: ctx.M, store, updates, views, ctx };
     };
     const show = { id: 7, name: 'Шоу', original_name: 'Show', number_of_seasons: 2 };
     const film = { id: 9, title: 'Фильм', original_title: 'Film' };
@@ -2212,6 +2212,28 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     e = mk({ noTimeline: true });
     e.M._onStart({ card: film }); e.M._onTime({ current: 3000, duration: 7200 }); e.M._onStop();
     t('без Timeline (старая Lampa) — только наша память', e.updates.length === 0 && e.M._load().length === 1 && e.M._load()[0].pos === 3000);
+    // BUG-005 (аудит 2026-12-19): под метками источника «1080p» и «4K» шло видео 1280×533 — качество в строке источника
+    // («Z01 · Дубляж · 1080p») берём по настоящему кадру, а не со слов источника; кадра не видели — качество не пишем
+    {
+        const play = (w, q, url, old, h) => {
+            const m = mk(old ? { store: { bs_resume: JSON.stringify([old]) } } : {});
+            m.ctx.BSSources = { _compOwner: () => 'z01' };
+            m.ctx.Lampa.Activity.active = () => ({ component: 'lampac_z' });
+            m.ctx.Lampa.PlayerVideo = { video: () => ({ videoWidth: w, videoHeight: h || 533 }) };
+            m.M._onStart({ card: film, url, quality: q });
+            m.M._onTime({ current: 3000, duration: 7200 }); m.M._onStop();
+            return m.M._load()[0] || {};
+        };
+        const Q = { '720p': 'u1', '1080p': 'u2', '4K': { url: 'u4' } };
+        t('качество: источник назвал адрес «1080p», кадр 1280×533 — пишем 720p (что идёт на самом деле)', play(1280, Q, 'u2').q === '720p' && play(1280, Q, 'u2').src === 'z01');
+        t('качество: источник назвал «4K», кадр 1280 — тоже 720p', play(1280, Q, 'u4').q === '720p');
+        t('качество: кадр 1920×800 (кино 2,39:1) — 1080p, 3840 — 4K: по ширине', play(1920, Q, 'u2').q === '1080p' && play(3840, Q, 'u4').q === '4K');
+        t('качество: источник метку не дал, кадр известен — качество по кадру', play(1920, null, 'u9').q === '1080p');
+        t('качество: анаморф 1440×1080 — 1080p, DVD 720×480 — 480p (ступень и по высоте, ревью Codex)', play(1440, null, 'u9', null, 1080).q === '1080p' && play(720, null, 'u9', null, 480).q === '480p');
+        t('качество: размер кадра плеер не отдал — качество не пишем (метке источника не верим)', play(0, Q, 'u2').q === undefined);
+        t('качество: размер кадра не узнали — и прежнюю метку (от прошлого запуска) не переносим', play(0, Q, 'u2', { card: film, s: 0, e: 0, pos: 900, dur: 7200, at: 1, done: false, src: 'showy', voice: 'Дубляж', q: '4K' }).q === undefined &&
+            play(0, Q, 'u2', { card: film, s: 0, e: 0, pos: 900, dur: 7200, at: 1, done: false, src: 'showy', voice: 'Дубляж', q: '4K' }).voice === 'Дубляж');
+    }
     // какая серия: у нас S1E3 не досмотрена, в Lampa — досмотрена и свежее → следующая
     const rec = { card: show, s: 1, e: 3, pos: 600, dur: 2400, at: 1000, done: false };
     const w = { 'h:Show': { season: 1, episode: 3 } };
@@ -12739,7 +12761,7 @@ async function serviceTests() {
     p = M.plan(tv);
     t('план: в Lampa место свежее — продолжить с него', p.mode === 'cont' && p.pos === 1800 && p.left === 600);
     const meta = M._playMeta({ url: 'u2', quality: { '720p': 'u1', '1080p': { url: 'u2' }, 'Авто': 'u2' } }, { comp: { getChoice: () => ({ voice_name: 'HDRezka Studio' }) } });
-    t('откуда играет: качество — метка играющего адреса, озвучка — выбор плагина', meta.q === '1080p' && meta.voice === 'HDRezka Studio');
+    t('откуда играет: метка источника у играющего адреса — только обещание (qc), качеством её не считаем; озвучка — выбор плагина', meta.qc === '1080p' && meta.q === undefined && meta.voice === 'HDRezka Studio');
 }
 /* ---- задача 12: bssources.js — серию выбрал «Стрим»: заставка и «не вышло» — в «Все серии» ---- */
 {
@@ -15293,8 +15315,82 @@ async function serviceTests() {
     r.S.playOn(r.body, film, ''); r.st.loading = 1; r.clock.run(74900);
     const still = !!r.S._veil() || r.notes.length > 0; r.clock.run(200);
     t('сроки: общий срок заставки — 75 с: дольше «Подбираю…» не висит ни при каком раскладе', still && r.S._veil() === null && r.clock.run(60000) === undefined && r.clock.pending() === 0);
+
+    // --- «Назад» из плеера (аудит 2026-12-19, владелец разрешил): фильм включили мы под заставкой и он пошёл — после
+    // плеера сразу карточка, а не список источника (его человек не открывал и не видел). Было: плеер → список → карточка.
+    const autoPlay = { lists: om({ a: ['x'] }), onClick: (x, a) => { a.later(() => a.tryPlay('u'), 500); } };
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    t('назад из плеера: фильм включён под заставкой и идёт — под плеером экран источника', r.st.player && r.S._veil() === null && r.top().component === 'online_mod' && r.backs.length === 0);
+    r.closePlayer(); r.clock.run(100);
+    t('назад из плеера: фильм шёл — после плеера сразу карточка фильма (один «Назад», а не два)', r.top().component === 'full' && r.backs.join() === 'online_mod' && r.st.stack.length === 1);
+    r.clock.run(60000);
+    t('назад из плеера: дальше тихо — с карточки никуда не уходим, таймеров нет', r.top().component === 'full' && r.backs.length === 1 && r.clock.pending() === 0);
+    // видео не пошло (плеер закрыт до первой картинки) — список нужен: идём по источникам как раньше, сами назад не жмём
+    r = mk({ lists: om({ a: ['x'] }), onClick: (x, a) => { a.later(() => a.tryPlay('u'), 500); } });
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.closePlayer(); r.clock.run(100);
+    t('назад из плеера: видео не пошло — с экрана источника сами не уходим (идёт поиск под заставкой)', r.top().component === 'online_mod' && r.backs.length === 0 && !!r.S._veil());
+    r.back(); r.clock.run(1000);
+    // фильм шёл, но плеер закрыл сторож («поток оборвался — выберите вручную»): список остаётся — человеку выбирать
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    t('назад из плеера: сторож плеера может попросить оставить список (BSSources.stay)', typeof r.S.stay === 'function');
+    if (typeof r.S.stay === 'function') r.S.stay();
+    r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: плеер закрыл сторож после сбоя — остаёмся на списке источника', r.top().component === 'online_mod' && r.backs.length === 0);
+    // вариант человек выбрал сам (заставки не было) — после плеера список, как раньше: там он выбирает другой
+    r = mk({ lists: om({ a: ['x'] }) });
+    r.open('online_mod'); r.tryPlay('hand'); r.S.played(5400); r.clock.run(5000); r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: вариант выбран вручную — остаёмся на списке источника', r.top().component === 'online_mod' && r.backs.length === 0);
+    // сериал: список серий нужен — остаёмся
+    r = mk(autoPlay);
+    r.win.BSStream.wantsEpisode = () => true;
+    r.S.playOn(r.body, { id: 5, name: 'Сериал', number_of_seasons: 2 }, '');
+    const tvVeil = !!r.S._veil();
+    r.clock.run(2000); if (!r.st.player) r.tryPlay('ep');
+    r.S.played(-1); r.clock.run(5000);
+    const tvScr = r.top().component, tvBacks = r.backs.length;   // серию нашли в одном из источников (по дороге поиск мог сменить источник)
+    r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: сериал — после серии остаёмся на экране источника (выбор серии)', tvVeil && r.S._veil() === null && tvScr !== 'full' && r.top().component === tvScr && r.backs.length === tvBacks);
+    // после плеера на экране уже другой экран (бот открыл карточку) — его не закрываем
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    const other2 = { component: 'full', card: { id: 9 } }; r.st.stack.push(other2);
+    r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: поверх источника уже другой экран — не трогаем', r.top() === other2 && r.backs.length === 0);
+    // переключение внутри плеера (плейлист ядра: destroy и сразу новый запуск) — не закрытие: ждём настоящего закрытия
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    r.S._onPlayer('destroy'); r.S._onPlayer('start'); r.clock.run(1000);
+    t('назад из плеера: переключение внутри плеера — никуда не уходим', r.st.player && r.top().component === 'online_mod' && r.backs.length === 0);
+    r.closePlayer(); r.clock.run(100);
+    t('назад из плеера: после переключения плеер закрыли — карточка', r.top().component === 'full' && r.backs.join() === 'online_mod');
+    // второй запуск того же фильма вручную со списка — метка первого запуска не действует
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(1000); r.closePlayer(); r.clock.run(100);
+    r.open('online_mod'); r.tryPlay('hand2'); r.S.played(5400); r.clock.run(1000); r.closePlayer(); r.clock.run(1000);
+    t('назад из плеера: потом открыли список сами и выбрали вариант — остаёмся на списке', r.top().component === 'online_mod' && r.backs.length === 1);
+    // сторож или красная кнопка попросили список уже после закрытия, но до отложенного шага — шаг отменён (ревью Codex)
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    r.S._onPlayer('destroy'); r.S.stay(); r.st.player = false; r.clock.run(1000);
+    t('назад из плеера: stay() до отложенного шага — остаёмся на списке', r.top().component === 'online_mod' && r.backs.length === 0);
 }
 /* ==== BUG-008:end ==== */
+/* ---- аудит 2026-12-19, касание: цели ≥ 44 px, экран «Источник» на телефоне (живую вёрстку смотрит tests/touch-audit.mjs) ---- */
+{
+    const css = fs.readFileSync(path.join(SRC, 'bs.css'), 'utf8'), st = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
+    const part = fs.readFileSync(path.join(SRC, '..', 'parts', 'bsstream', '50-source-more.js'), 'utf8');
+    const nav = /html body\.true--mobile \.navigation-bar \.navigation-bar__item \{([^}]*)\}/g, navRules = [];
+    for (let m; (m = nav.exec(css));) navRules.push(m[1]);
+    t('касание: пункт нижней панели ядра — не меньше 44×44 px на телефоне и планшете (правило вне @media по ширине)', navRules.some(r => /min-width:\s*44px/.test(r) && /min-height:\s*44px/.test(r)));
+    const coarse = /@media \(hover:none\),\(pointer:coarse\)\{/.test(st);
+    t('касание: цели ≥ 44 px — и по главному указателю (палец), не только по ширине окна до 1024 px', coarse && /@media screen and \(max-width:1024px\)\{/.test(st));
+    t('касание: правила для пальца — только вне ТВ (класс bs-tn-web): ТВ с «грубым» указателем не меняется',
+        (st.match(/@media \(hover:none\),\(pointer:coarse\)\{' \+ taps \+([\s\S]*?)'\}';/) || ['', ''])[1].split('\n').filter(l => /^\s*'/.test(l)).every(l => /bs-tn-web/.test(l)));
+    t('источник: с касанием подсказка без кнопок пульта, с пультом — прежняя', /Нажмите на источник, чтобы смотреть из него/.test(part) && /say\('ОК — смотреть из этого источника'/.test(part) && !/hint\.textContent = [^!]/.test(part.replace(/hint\.textContent = !touchUi/, '')));
+    t('источник: место под нижнюю панель телефона — по настоящей панели (.navigation-bar), не числом', /querySelector\('\.navigation-bar'\)/.test(part) && /\.bs-sx \.bs-sx__pad\{display:block\}/.test(st) && /'\.bs-sx__pad\{display:none/.test(st));
+}
 /* ==== BUG-005:begin ==== */
 /* ---- BUG-005: белый экран при (пере)загрузке. Стили в <head> держат первый кадр, пока не придут (с jsDelivr — до секунд,
  *      замер: 5 с задержки стилей = 5 с белого экрана). Файлы стилей остаются в <head> на прежнем месте (порядок каскада

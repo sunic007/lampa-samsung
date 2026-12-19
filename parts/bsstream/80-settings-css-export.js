@@ -590,13 +590,24 @@
             'body.bs-stream:not(.bs-tn-web) .bs-sf .full-start-new__body{padding-left:calc(5vw - 1.5em)}',
             'body.bs-stream:not(.bs-tn-web) .bs-sf__sim{margin-left:calc(5vw - 2.7em)}',
             'body.bs-stream .card__type{background:#c62828}',
-            '@media screen and (max-width:1024px){' +
-                'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
-                'body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all{display:inline-flex;align-items:center;justify-content:center}' +
-                'body.bs-stream.bs-tn-web .head__menu-icon{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}' +
-                'body.bs-stream.bs-tn-web .bs-top-all:before{display:none}' +
-                'body.bs-stream.bs-tn-web .navigation-bar__label,body.bs-stream.bs-tn-web .card__age{font-size:12px}' +
-            '}',
+            // цели касания ≥ 44 px: окно до 1024 px (телефон, планшет, узкое окно ПК) и — любой ширины — устройство с касанием без ТВ
+            // (планшет 1280×800: условие по ширине его не ловило; аудит 2026-12-19). Класс bs-tn-web на ТВ не ставится.
+            (function () {
+                var taps =
+                    'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
+                    'body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all{display:inline-flex;align-items:center;justify-content:center}' +
+                    'body.bs-stream.bs-tn-web .head__menu-icon{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}' +
+                    'body.bs-stream.bs-tn-web .bs-top-all:before{display:none}';
+                return '@media screen and (max-width:1024px){' + taps + 'body.bs-stream.bs-tn-web .navigation-bar__label,body.bs-stream.bs-tn-web .card__age{font-size:12px}' + '}' +
+                    '@media (hover:none),(pointer:coarse){' + taps +
+                        // строка меню и вкладки сервисов — как на телефоне (там это уже так до 900 px): пункт 48 px, вкладка 44 px
+                        'body.bs-stream-top.bs-tn-web .bs-tn--touch .bs-tn__i{min-width:44px;min-height:48px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}' +
+                        'body.bs-stream-top.bs-tn-on.bs-tn-web .bs-tn--touch .bs-tn__row>*{-webkit-flex-shrink:0;flex-shrink:0}' +
+                        'body.bs-stream-top.bs-tn-on.bs-tn-web .bs-sh.bs-sh--touch .bs-tabs{top:calc(5vh + 3px + 48px + 8px + 6px)}' +
+                        'body.bs-stream.bs-tn-web .bs-tab{min-height:44px;box-sizing:border-box;padding-top:calc((44px - 1.25em)/2);padding-bottom:calc((44px - 1.25em)/2)}' +
+                        'body.bs-stream.bs-tn-web .bs-sx .bs-sx__src{min-height:44px;box-sizing:border-box;-webkit-align-items:center;align-items:center}' +
+                    '}';
+            })(),
             // окно 601–1280 px без пульта (ПК 1280, планшет): название на постере топа — внизу; рейтинг ядра (низ справа) и «Через N дн.»
             // лежали на его плашке («8.7» под «Эшреф Тек», визуальный проход 2026-12-18). Рейтинг — вверх справа, «Через» — под «TV».
             // Класс bs-st-tv ставит только topTitle (телефоны и окна без пульта), на ТВ его нет
@@ -1004,6 +1015,7 @@
             '.bs-sx__src.focus .bs-sx__state--ok{color:' + NIGHT + '}',
             '.bs-sx__vh{font-size:1.6em}',
             '.bs-sx__back{display:none}',
+            '.bs-sx__pad{display:none;-webkit-flex-shrink:0;flex-shrink:0;width:100%}',
             '.bs-sx__note{margin-top:1em;color:' + FOG + ';line-height:1.5}',
             '.bs-se__hint{margin-top:1.6em;color:' + FOG + ';font-size:1.39em;line-height:1.4}',
             // «Все серии»: колонка слева — столбец по высоте экрана с полем снизу 5% (безопасная зона ТВ); сезоны сжимаются и
@@ -1182,6 +1194,7 @@
                 '.bs-sx .bs-sx__src{min-height:44px;box-sizing:border-box;flex-wrap:wrap;padding:12px;max-width:100%}' +
                 '.bs-sx__name,.bs-sx__state{min-width:0;max-width:100%;white-space:normal;overflow-wrap:break-word;word-wrap:break-word}' +
                 '.bs-sx .bs-sx__state{margin-left:0;flex-basis:100%;margin-top:4px}' +
+                '.bs-sx .bs-sx__pad{display:block}' +
                 '.bs-ss__tile,.bs-ss__ai{width:100%;padding-bottom:56.25%;margin-right:0!important;min-height:150px}' +
                 'body.bs-stream .bs-sf .full-start__buttons,body.bs-stream .bs-sf .full-start-new__buttons{max-width:100%;-webkit-flex-wrap:wrap;flex-wrap:wrap}' +
                 'body.bs-stream .bs-sf .full-start__button{max-width:100%;margin-right:8px;padding-left:12px;padding-right:12px;min-height:48px}' +
