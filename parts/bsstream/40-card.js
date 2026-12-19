@@ -97,6 +97,12 @@
             });
         });
         step('карточка: кадр', function () { narrowArt(body, m); });
+        step('карточка: место под кадр', function () {
+            var art = body.find('.full-start__background')[0], available = !!(m.backdrop_path || m.poster_path || m.background_image), failed = false;
+            var sync = function () { body.toggleClass('bs-sf--no-art', failed || !available || !art || !art.naturalWidth || /img_broken\.svg/.test(art.src || '')); };
+            sync();
+            if (art && art.addEventListener) { art.addEventListener('load', sync, false); art.addEventListener('error', function () { failed = true; sync(); }, false); }
+        });
         step('карточка: кнопки', function () { buttons(e, m); });
         step('карточка: похожее', function () { similar(start, d, e.link); });
         step('карточка: ряды плагинов', function () { plugRows(body, e.link); });

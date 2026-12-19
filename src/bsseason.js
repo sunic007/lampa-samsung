@@ -37,8 +37,8 @@ var BSSeason = (function () {
     function seasonWant() {
         var v = lsGet('bs_season') || 'auto';
         if (v === 'off') return '';
-        // «Авто» на слабом ТВ и при выключенной анимации Lampa — без эффекта; сезон, выбранный вручную, — показываем и там
-        // (владелец 2026-12-11: на «Офис тв» — слабый, анимация выключена — снега не было вовсе)
+        // Keep the explicitly selected season on weak devices. seasonApply also
+        // checks the animation switch before creating any moving layers.
         if (!SEASONS[v]) {
             if (dev('weak')) return '';
             try { if (Lampa.Storage.field('animation') === false) return ''; } catch (e) {}
@@ -219,7 +219,7 @@ var BSSeason = (function () {
             '.bs-ssn--cv:before,.bs-ssn--cv:after{display:none}.bs-ssn__f{position:absolute;left:0;top:0;width:100%;height:100%;display:block;will-change:transform}' +
             // спрятан: настройки, меню выбора, видео, поиск Lampa, рабочие экраны (SEASON_WORK) — где бы слой ни стоял
             'body.settings--open .bs-ssn,body.selectbox--open .bs-ssn,body.search--open .bs-ssn,body.bs-ssn-off .bs-ssn,body.bs-ssn-work .bs-ssn{display:none}' +
-            '@media (prefers-reduced-motion:reduce){.bs-ssn{display:none}}';
+            '@media (prefers-reduced-motion:reduce){.bs-ssn{display:none}.bs-cap{display:none!important}.bs-ssn__s,.bs-cap i{-webkit-animation:none!important;animation:none!important}}';
         css += capsCss();
         var st = SEASON.css = document.createElement('style');
         st.id = 'bs-season-css';
@@ -229,6 +229,7 @@ var BSSeason = (function () {
     /** Поставить / убрать слой по seasonWant(). Тот же сезон — ничего не трогаем. */
     function seasonApply() {
         var want = seasonWant(), el = SEASON.el;
+        try { if (Lampa.Storage.field('animation') === false) want = ''; } catch (e) {}
         // видео идёт — слой прячем классом (не пересоздаём ~160 узлов на каждом старте плеера и смене серии, ревью 2.4.42), шапки стоят
         bodyCls('bs-ssn-off', SEASON.play);
         capsLook(SEASON.play ? '' : want);
@@ -679,6 +680,12 @@ var BSSeason = (function () {
             Lampa.Player.listener.follow('destroy', function () { if (!SEASON.play) return; SEASON.play = false; seasonApply(); });
         } catch (e) {}
         try { Lampa.Storage.listener.follow('change', function (e) { if (e && e.name === 'animation') setTimeout(seasonApply, 0); }); } catch (e) {}
+        // Apply changes immediately, including old Tizen's MediaQueryList API.
+        try {
+            var motion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+            if (motion && motion.addEventListener) motion.addEventListener('change', seasonApply);
+            else if (motion && motion.addListener) motion.addListener(seasonApply);
+        } catch (e) {}
         // смена экрана: слой — под содержимое нового экрана или спрятать (рабочий экран)
         try { Lampa.Listener.follow('activity', function (e) { if (e && (e.type === 'start' || e.type === 'archive' || e.type === 'destroy')) seasonPlaceSoon(); }); } catch (e) {}
         // холст не тянется сам, как листы в %: окно сменило размер (браузер, MSX) — перерисовать (на ТВ размер не меняется)

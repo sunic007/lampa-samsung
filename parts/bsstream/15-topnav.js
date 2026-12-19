@@ -74,6 +74,10 @@
         TN.short = false;
         TN.hidden = false;                                         // класс сняли — и отметку (иначе при включении меню не уедет)
         if (TN.el && TN.el.parentNode) TN.el.parentNode.removeChild(TN.el);
+        if (TN.reserveStyle && TN.reserveStyle.parentNode) TN.reserveStyle.parentNode.removeChild(TN.reserveStyle);
+        TN.reserveStyle = null;
+        if (TN.noticeStyle && TN.noticeStyle.parentNode) TN.noticeStyle.parentNode.removeChild(TN.noticeStyle);
+        TN.noticeStyle = null;
         TN.el = null;
         TN.items = {};
     }
@@ -117,6 +121,26 @@
         bodyClass('bs-tn-pc', pc);
         bodyClass('bs-tn-web', pc || touch);
         $(TN.el).toggleClass('bs-tn--touch', touch);
+        later(topReserve);
+    }
+    // Measure only on screen/viewport changes, never on remote focus moves. The
+    // category scrollport starts below the actual navigation, including its gap.
+    function topReserve() {
+        if (!TN.on || !TN.el) return;
+        var nav = document.querySelector('.navigation-bar'), r = nav && nav.getBoundingClientRect();
+        var bottom = window.innerHeight * .05, right = window.innerWidth * .05;
+        if (r && r.width && r.height && r.top < window.innerHeight && r.left < window.innerWidth) {
+            if (r.width > window.innerWidth / 2) bottom = Math.max(bottom, window.innerHeight - r.top + window.innerHeight * .02);
+            else if (r.left > window.innerWidth / 2) right = Math.max(right, window.innerWidth - r.left + window.innerWidth * .02);
+        }
+        if (!TN.noticeStyle) { TN.noticeStyle = document.createElement('style'); document.head.appendChild(TN.noticeStyle); }
+        TN.noticeStyle.textContent = 'html body.bs-stream.bs-stream-top .noty{bottom:' + Math.ceil(bottom) + 'px!important;right:' + Math.ceil(right) + 'px!important}';
+        if (!hasCls(document.body, 'bs-tn-sec')) return;
+        var height = Math.ceil(TN.el.offsetHeight + (parseFloat(getComputedStyle(TN.el).fontSize) || 0));
+        if (!TN.reserveStyle) { TN.reserveStyle = document.createElement('style'); document.head.appendChild(TN.reserveStyle); }
+        var css = 'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:' + height + 'px!important;flex:0 0 ' + height + 'px;-webkit-flex:0 0 ' + height + 'px}';
+        if (TN.reserveStyle.textContent !== css) TN.reserveStyle.textContent = css;
+        try { layer(); } catch (e) {}
     }
     function topBind(el, key) {
         $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
@@ -442,6 +466,7 @@
         if (!fn(document, 'addEventListener') || TN.focF) return;
         TN.focF = function (e) { TN.foc = e && e.target; };
         document.addEventListener('hover:focus', TN.focF, true);
+        if (!TN.resizeF && fn(window, 'addEventListener')) { TN.resizeF = function () { later(topReserve); }; window.addEventListener('resize', TN.resizeF, false); }
     }
     /* «Влево» с края экрана: ряды ядра (ТОП 10, «Сейчас смотрят»…), экраны плагинов и наши экраны зовут
      * Controller.toggle('menu'). Ядро сразу показывает левое меню (menu--open, .wrap__left), а topTake возвращал пульт
@@ -471,6 +496,8 @@
         topGuard(false);
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
         TN.focF = null;
+        if (TN.resizeF && fn(window, 'removeEventListener')) window.removeEventListener('resize', TN.resizeF, false);
+        TN.resizeF = null;
         TN.foc = TN.back = TN.set = TN.act = null;
         TL.act = TL.sh = null;
         TN.fromMenu = false;
@@ -687,7 +714,7 @@
             // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка
             // — нейтральная: «нет трейлера» не «успех»; ошибка ядра (noty--style--error) — красная, как была; фон почти сплошной —
             // если всё же ляжет на что-то — текст под ним не просвечивает)
-            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:4.3em!important;top:8.4em!important;bottom:auto!important;max-width:32em!important;min-width:0!important;background:rgba(12,14,22,.96)!important;' + tr('transform', 'translateY(-.6em)') + '!important}',
+            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:5vw!important;top:auto!important;bottom:5vh!important;max-width:90vw!important;min-width:0!important;background:rgba(12,14,22,.96)!important;' + tr('transform', 'translateY(.6em)') + '!important}',
             'html ' + B + ' .noty.noty--visible{' + tr('transform', 'none') + '!important}',
             'html ' + B + ' .noty .noty__text{font-size:1.28em!important}',
             'html ' + B + ' .noty .noty__text:before{background:' + FOGA + '}',
