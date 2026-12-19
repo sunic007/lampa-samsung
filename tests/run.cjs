@@ -2168,7 +2168,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
             Lampa: { Noty: { show() {} }, Utils: { hash: x => 'h:' + x }, Timeline: T, Activity: { active: () => ({}) },
                 Storage: { get: (k, d) => d, field: () => undefined, cache: () => opt.watched || {} } } };
         ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bscontinue.js'), 'utf8') + ';this.M=BSContinue;', ctx);
-        return { M: ctx.M, store, updates, views };
+        return { M: ctx.M, store, updates, views, ctx };
     };
     const show = { id: 7, name: 'Шоу', original_name: 'Show', number_of_seasons: 2 };
     const film = { id: 9, title: 'Фильм', original_title: 'Film' };
@@ -2212,6 +2212,27 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     e = mk({ noTimeline: true });
     e.M._onStart({ card: film }); e.M._onTime({ current: 3000, duration: 7200 }); e.M._onStop();
     t('без Timeline (старая Lampa) — только наша память', e.updates.length === 0 && e.M._load().length === 1 && e.M._load()[0].pos === 3000);
+    // BUG-005 (аудит 2026-12-19): под метками источника «1080p» и «4K» шло видео 1280×533 — качество в строке источника
+    // («Z01 · Дубляж · 1080p») берём по настоящему кадру, а не со слов источника; кадра не видели — качество не пишем
+    {
+        const play = (w, q, url, old) => {
+            const m = mk(old ? { store: { bs_resume: JSON.stringify([old]) } } : {});
+            m.ctx.BSSources = { _compOwner: () => 'z01' };
+            m.ctx.Lampa.Activity.active = () => ({ component: 'lampac_z' });
+            m.ctx.Lampa.PlayerVideo = { video: () => ({ videoWidth: w, videoHeight: 533 }) };
+            m.M._onStart({ card: film, url, quality: q });
+            m.M._onTime({ current: 3000, duration: 7200 }); m.M._onStop();
+            return m.M._load()[0] || {};
+        };
+        const Q = { '720p': 'u1', '1080p': 'u2', '4K': { url: 'u4' } };
+        t('качество: источник назвал адрес «1080p», кадр 1280×533 — пишем 720p (что идёт на самом деле)', play(1280, Q, 'u2').q === '720p' && play(1280, Q, 'u2').src === 'z01');
+        t('качество: источник назвал «4K», кадр 1280 — тоже 720p', play(1280, Q, 'u4').q === '720p');
+        t('качество: кадр 1920×800 (кино 2,39:1) — 1080p, 3840 — 4K: по ширине', play(1920, Q, 'u2').q === '1080p' && play(3840, Q, 'u4').q === '4K');
+        t('качество: источник метку не дал, кадр известен — качество по кадру', play(1920, null, 'u9').q === '1080p');
+        t('качество: размер кадра плеер не отдал — качество не пишем (метке источника не верим)', play(0, Q, 'u2').q === undefined);
+        t('качество: размер кадра не узнали — и прежнюю метку (от прошлого запуска) не переносим', play(0, Q, 'u2', { card: film, s: 0, e: 0, pos: 900, dur: 7200, at: 1, done: false, src: 'showy', voice: 'Дубляж', q: '4K' }).q === undefined &&
+            play(0, Q, 'u2', { card: film, s: 0, e: 0, pos: 900, dur: 7200, at: 1, done: false, src: 'showy', voice: 'Дубляж', q: '4K' }).voice === 'Дубляж');
+    }
     // какая серия: у нас S1E3 не досмотрена, в Lampa — досмотрена и свежее → следующая
     const rec = { card: show, s: 1, e: 3, pos: 600, dur: 2400, at: 1000, done: false };
     const w = { 'h:Show': { season: 1, episode: 3 } };
@@ -12739,7 +12760,7 @@ async function serviceTests() {
     p = M.plan(tv);
     t('план: в Lampa место свежее — продолжить с него', p.mode === 'cont' && p.pos === 1800 && p.left === 600);
     const meta = M._playMeta({ url: 'u2', quality: { '720p': 'u1', '1080p': { url: 'u2' }, 'Авто': 'u2' } }, { comp: { getChoice: () => ({ voice_name: 'HDRezka Studio' }) } });
-    t('откуда играет: качество — метка играющего адреса, озвучка — выбор плагина', meta.q === '1080p' && meta.voice === 'HDRezka Studio');
+    t('откуда играет: метка источника у играющего адреса — только обещание (qc), качеством её не считаем; озвучка — выбор плагина', meta.qc === '1080p' && meta.q === undefined && meta.voice === 'HDRezka Studio');
 }
 /* ---- задача 12: bssources.js — серию выбрал «Стрим»: заставка и «не вышло» — в «Все серии» ---- */
 {

@@ -85,6 +85,9 @@ var BSContinue = (function () {
         if (old && old.checked) r.checked = old.checked;
         for (var k = 0; k < META.length; k++) {
             var mv = meta && meta[META[k]] ? meta[META[k]] : old && old[META[k]];
+            // качество — только проверенное по кадру этого запуска (realQ): знаем, откуда играет сейчас (meta.src), а кадра
+            // не видели — прежнюю метку не переносим (она от другого запуска, возможно другого источника)
+            if (META[k] === 'q' && meta && meta.src && !meta.q) mv = '';
             if (mv) r[META[k]] = String(mv).slice(0, 40);
         }
         list.unshift(r);
@@ -194,7 +197,10 @@ var BSContinue = (function () {
     }
 
     /** Откуда играет (для «Продолжить» и строки источника на карточке «Стрима»): плагин — по экрану под плеером
-     *  (bssources.js), озвучка — выбор плагина (getChoice), качество — метка того адреса, что играет. Не знаем — нет поля. */
+     *  (bssources.js), озвучка — выбор плагина (getChoice). Качество: qc — метка источника у адреса, что играет («1080p»,
+     *  «4K») — это его обещание, людям её не показываем; q ставит onTime по настоящему кадру (realQ). Аудит 2026-12-19
+     *  (BUG-005): под метками «1080» и «4K» шло видео 1280×533 — строка источника на карточке обещала то, чего нет.
+     *  Не знаем — нет поля. */
     function playMeta(data, lp) {
         var m = {};
         try {
@@ -211,13 +217,22 @@ var BSContinue = (function () {
                 for (var k in qs) {
                     if (!Object.prototype.hasOwnProperty.call(qs, k)) continue;
                     var u = qs[k] && typeof qs[k] === 'object' ? qs[k].url : qs[k];
-                    if (u === url && /^(\d{3,4}p|[248]K)$/i.test(k)) { m.q = k; break; }
+                    if (u === url && /^(\d{3,4}p|[248]K)$/i.test(k)) { m.qc = k; break; }
                 }
             }
         } catch (e) {}
         return m;
     }
 
+    /** Качество по настоящему кадру: ширина видео (у кино 2,39:1 высота меньше «своей»: 1920×800 — это 1080p), те же
+     *  границы, что у сторожа плеера (playerguard.js playingQuality). Ширины нет (плеер её не отдаёт) — ''. */
+    function realQ() {
+        var w = 0, v = null;
+        try { v = Lampa.PlayerVideo.video(); w = +(v && v.videoWidth) || 0; } catch (e) {}
+        if (!(w > 0)) { try { v = document.querySelector('video'); w = +(v && v.videoWidth) || 0; } catch (e) {} }
+        if (!(w > 0)) return '';
+        return w >= 3200 ? '4K' : w >= 2200 ? '1440p' : w >= 1700 ? '1080p' : w >= 1100 ? '720p' : w >= 760 ? '480p' : '360p';
+    }
     function onStart(data) {
         // следующая серия в том же плеере — 'destroy' не было, сохраняем прежнюю
         if (cur && cur.dur > 120) {
@@ -251,6 +266,8 @@ var BSContinue = (function () {
         var d = typeof e.duration === 'number' ? e.duration : 0, c = typeof e.current === 'number' ? e.current : 0;
         if (d > 0 && isFinite(d)) cur.dur = d;
         if (c > 0) cur.pos = c;
+        // качество — по кадру: пока не узнали — на каждом такте, дальше — перед записью (авто-поток меняет качество на ходу)
+        if (cur.meta && (!cur.meta.q || Date.now() - cur.saved > 15000)) { var rq = realQ(); if (rq) cur.meta.q = rq; }
         if (Date.now() - cur.saved > 15000 && cur.dur > 120 && cur.pos > 30) { cur.saved = Date.now(); record(cur.card, cur.s, cur.e, cur.pos, cur.dur, 0, cur.meta); }
         if (cur.lk && Date.now() - cur.lsaved > 60000 && cur.dur > 120 && cur.pos > 30) { cur.lsaved = Date.now(); lampaSave(cur.lk, cur.pos, cur.dur); }
     }
@@ -862,6 +879,6 @@ var BSContinue = (function () {
         return (r.s | 0) === (s | 0) && (r.e | 0) === (e | 0) ? r : null;
     }
 
-    return { start: start, onDraw: onDraw, plan: plan, _nextEp: nextEp, _playMeta: playMeta, homeRows: homeRows, _homeContinue: homeContinue, _homeNews: homeNews, _ruScore: ruScore, _targetEpisode: targetEpisode, _handleFull: handleFull, _want: function (w) { want = w; }, _pickRu: pickRu, resume: resume, last: last, _record: record, _load: load, _label: label, _newer: newer, hubItems: hubItems, _targetEpisode: targetEpisode, _autoResume: autoResume, _sourceScreen: lampacScreen,
+    return { start: start, onDraw: onDraw, plan: plan, _nextEp: nextEp, _playMeta: playMeta, _realQ: realQ, homeRows: homeRows, _homeContinue: homeContinue, _homeNews: homeNews, _ruScore: ruScore, _targetEpisode: targetEpisode, _handleFull: handleFull, _want: function (w) { want = w; }, _pickRu: pickRu, resume: resume, last: last, _record: record, _load: load, _label: label, _newer: newer, hubItems: hubItems, _targetEpisode: targetEpisode, _autoResume: autoResume, _sourceScreen: lampacScreen,
         _pickLater: pickLater, _mergeTimeline: mergeTimeline, _lampaKey: lampaKey, _lampaView: lampaView, _lampaSave: lampaSave, _onStart: onStart, _onTime: onTime, _onStop: onStop };
 })();
