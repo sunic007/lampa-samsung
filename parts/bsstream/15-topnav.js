@@ -156,6 +156,23 @@
         }
         css = 'html body.bs-stream.bs-stream-top .noty{right:' + Math.ceil(right) + 'px!important;' +
             (hero ? 'top:' + Math.ceil(top) + 'px!important;bottom:auto!important;max-width:45vw!important}' : 'bottom:' + Math.ceil(bottom) + 'px!important}');
+        /* «Караоке» на ТВ и ПК: в нижнем правом углу — «▶ Петь» и «Очистить», сообщение ядра («Lampa запущена») закрывало их
+         * ~3 с (аудит 2026-12-19). Свободное место экрана — строка шапки ядра между названием «Караоке» и её значками: ставим
+         * туда, по настоящим элементам (значки шапки, название, первая строка экрана, высота самого сообщения). Шапки нет или
+         * места меньше ширины сообщения — как на остальных экранах. Телефон и планшет: сообщение над нижней панелью, кнопок
+         * там нет — не трогаем. */
+        var kar = !hero && !hasCls(TN.el, 'bs-tn--touch') ? document.querySelector('.activity--active .bs-kar') : null;
+        if (kar && noticeShown(kar)) {
+            var ha = noticeShown(document.querySelector('.head .head__actions')), ht = noticeShown(document.querySelector('.head .head__title'));
+            var first = kar.querySelector('.bs-kar__top') || kar, fr = first.getBoundingClientRect(), nt = document.querySelector('.noty'), nh = nt ? nt.offsetHeight : 0;
+            var gap = W * .015, from = ht ? ht.right + gap : W * .05, room = ha ? ha.left - gap - from : 0;
+            if (ha && ha.left > W * .4 && room > W * .15 && (!nt || !nt.offsetWidth || nt.offsetWidth <= room)) {
+                // по высоте — в строке значков; ниже первой строки «Караоке» (поиск) не опускаем: сдвигаем вверх, но не выше 2,5 % экрана
+                top = Math.max(H * .025, Math.min(Math.max(H * .05, ha.top), fr.top - nh - H * .005));
+                css = 'html body.bs-stream.bs-stream-top .noty{right:' + Math.ceil(W - ha.left + gap) + 'px!important;top:' + Math.floor(top) +
+                    'px!important;bottom:auto!important;max-width:' + Math.floor(room) + 'px!important}';
+            }
+        }
         if (!TN.noticeStyle) { TN.noticeStyle = document.createElement('style'); document.head.appendChild(TN.noticeStyle); }
         if (TN.noticeStyle.textContent !== css) TN.noticeStyle.textContent = css;
     }
