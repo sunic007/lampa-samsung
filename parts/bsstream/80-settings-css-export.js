@@ -585,6 +585,10 @@
             'body.bs-stream:not(.bs-tn-web) .bs-sh .items-line__body>.scroll>.scroll__content{padding-left:calc(5vw - .6em + 1px)}',
             'body.bs-stream:not(.bs-tn-web) .bs-sh .full-episode__date{font-size:1.5vw;line-height:1.2;white-space:normal;overflow-wrap:break-word}',
             'body.bs-stream:not(.bs-tn-web) .head__time-date,body.bs-stream:not(.bs-tn-web) .head__time-week{font-size:1.5vw}',
+            // экран фильма на ТВ: текст, кнопки и «Похожее» — от 5 % ширины (было 80–93 px при 1920 и 53–62 при 1280, по размеру
+            // интерфейса; проверка 2026-12-19). 1.5em — отступ ядра у .full-start-new, 1.2em — свой отступ ряда под кольцо фокуса
+            'body.bs-stream:not(.bs-tn-web) .bs-sf .full-start-new__body{padding-left:calc(5vw - 1.5em)}',
+            'body.bs-stream:not(.bs-tn-web) .bs-sf__sim{margin-left:calc(5vw - 2.7em)}',
             'body.bs-stream .card__type{background:#c62828}',
             '@media screen and (max-width:1024px){' +
                 'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
@@ -619,7 +623,7 @@
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__descr{font-size:calc(12px + .3vh);min-height:0;max-height:4.8vh;line-height:1.4;margin-top:.7vh;-webkit-line-clamp:2}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btns{margin-top:1.5vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn{font-size:calc(12px + .3vh);margin-right:3vw;padding-left:3vw;padding-right:3vw}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn--ic{width:5.5vh;padding:0}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn--ic{width:5.5vh;min-width:44px;padding:0}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__ib{margin-right:0}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-tabs{left:4vw;right:4vw;top:calc(5vh + 37px)}',
             'body.bs-stream .bs-sh.bs-sh--touch>.scroll{-webkit-transform:none!important;transform:none!important}',
@@ -1166,7 +1170,8 @@
                 'body.bs-stream .bs-tab{min-height:44px;box-sizing:border-box}' +
             '}',
             '@media screen and (max-width:1279px){' +
-                '@supports(display:grid){.bs-ss__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}.bs-ss__grid:after{display:none}.bs-ss__grid>.bs-ss__tile,.bs-ss__grid>.bs-ss__ai{float:none;width:100%;min-width:140px;margin:0 0 16px!important;padding-bottom:56.25%;box-sizing:border-box}}' +
+                // между плитками по горизонтали — 8 px (стояли вплотную, 0 px: проверка 2026-12-19, BUG-028); при 320 px — всё ещё 2 в ряд
+                '@supports(display:grid){.bs-ss__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));grid-column-gap:8px;column-gap:8px}.bs-ss__grid:after{display:none}.bs-ss__grid>.bs-ss__tile,.bs-ss__grid>.bs-ss__ai{float:none;width:100%;min-width:140px;margin:0 0 16px!important;padding-bottom:56.25%;box-sizing:border-box}}' +
             '}',
             '@media screen and (max-width:360px){body.bs-stream .bs-sf .bs-sf-play__s{display:none}body.bs-stream .bs-sf .bs-sf-play__t{flex-shrink:0}}',
             '@media screen and (max-width:600px){' +

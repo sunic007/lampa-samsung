@@ -78,6 +78,7 @@
         TN.reserveStyle = null;
         if (TN.noticeStyle && TN.noticeStyle.parentNode) TN.noticeStyle.parentNode.removeChild(TN.noticeStyle);
         TN.noticeStyle = null;
+        if (TN.noticeObs) { try { TN.noticeObs.disconnect(); } catch (e) {} TN.noticeObs = null; }
         TN.el = null;
         TN.items = {};
     }
@@ -123,18 +124,59 @@
         $(TN.el).toggleClass('bs-tn--touch', touch);
         later(topReserve);
     }
+    // Сообщение ядра (.noty). Телефон: внизу над нижней панелью навигации. ТВ и ПК на экране с афишей (главная, вкладка
+    // сервиса): справа под строками меню и вкладок — там только арт афиши (на экране фильма — справа сверху); внизу оно закрывало ряд «Топ-10» с фокусом
+    // (владелец 2026-12-04; проверка 2026-12-19). Остальные экраны — нижний правый угол безопасной зоны. Место считается по
+    // настоящим элементам в момент показа сообщения и при смене экрана/размера окна, не на нажатие пульта.
+    function noticeShown(el) {
+        if (!el || !fn(el, 'getBoundingClientRect')) return null;
+        var r = el.getBoundingClientRect(), cs;
+        if (!r.width || !r.height || r.bottom <= 0 || r.top > window.innerHeight / 2) return null;
+        try { cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return null; } catch (e) {}
+        return r;
+    }
+    function noticePlace() {
+        if (!TN.on || !TN.el) return;
+        var W = window.innerWidth, H = window.innerHeight, nav = document.querySelector('.navigation-bar'), r = nav && nav.getBoundingClientRect();
+        var bottom = H * .05, right = W * .05, top = 0, css, i, list, q;
+        if (r && r.width && r.height && r.top < H && r.left < W) {
+            if (r.width > W / 2) bottom = Math.max(bottom, H - r.top + H * .02);
+            else if (r.left > W / 2) right = Math.max(right, W - r.left + W * .02);
+        }
+        // экран с афишей: главная / вкладка сервиса (панель афиши) или экран фильма (арт справа сверху, внизу — ряд «Похожее»)
+        var hero = !hasCls(TN.el, 'bs-tn--touch') && !hasCls(document.body, 'bs-tn-sec') &&
+            (noticeShown(document.querySelector('.activity--active .bs-sh__panel')) || noticeShown(document.querySelector('.activity--active .bs-sf')));
+        if (hero) {
+            top = H * .05;
+            list = [];
+            if (TN.shown && !hasCls(document.body, 'bs-tn-hide')) { list.push(TN.el.querySelector('.bs-tn__row')); list.push(document.getElementById(SB_ID)); }
+            q = document.querySelectorAll('.activity--active .bs-tabs');
+            for (i = 0; i < q.length; i++) list.push(q[i]);
+            for (i = 0; i < list.length; i++) { r = noticeShown(list[i]); if (r) top = Math.max(top, r.bottom + H * .015); }
+        }
+        css = 'html body.bs-stream.bs-stream-top .noty{right:' + Math.ceil(right) + 'px!important;' +
+            (hero ? 'top:' + Math.ceil(top) + 'px!important;bottom:auto!important;max-width:45vw!important}' : 'bottom:' + Math.ceil(bottom) + 'px!important}');
+        if (!TN.noticeStyle) { TN.noticeStyle = document.createElement('style'); document.head.appendChild(TN.noticeStyle); }
+        if (TN.noticeStyle.textContent !== css) TN.noticeStyle.textContent = css;
+    }
+    function noticeWatch() {
+        if (TN.noticeObs || typeof MutationObserver !== 'function') return;
+        var el = document.querySelector('.noty');
+        if (!el) return;
+        TN.noticeWas = hasCls(el, 'noty--visible');
+        TN.noticeObs = new MutationObserver(function () {
+            var on = hasCls(el, 'noty--visible');
+            if (on && !TN.noticeWas) { try { noticePlace(); } catch (e) {} }
+            TN.noticeWas = on;
+        });
+        TN.noticeObs.observe(el, { attributes: true, attributeFilter: ['class'] });
+    }
     // Measure only on screen/viewport changes, never on remote focus moves. The
     // category scrollport starts below the actual navigation, including its gap.
     function topReserve() {
         if (!TN.on || !TN.el) return;
-        var nav = document.querySelector('.navigation-bar'), r = nav && nav.getBoundingClientRect();
-        var bottom = window.innerHeight * .05, right = window.innerWidth * .05;
-        if (r && r.width && r.height && r.top < window.innerHeight && r.left < window.innerWidth) {
-            if (r.width > window.innerWidth / 2) bottom = Math.max(bottom, window.innerHeight - r.top + window.innerHeight * .02);
-            else if (r.left > window.innerWidth / 2) right = Math.max(right, window.innerWidth - r.left + window.innerWidth * .02);
-        }
-        if (!TN.noticeStyle) { TN.noticeStyle = document.createElement('style'); document.head.appendChild(TN.noticeStyle); }
-        TN.noticeStyle.textContent = 'html body.bs-stream.bs-stream-top .noty{bottom:' + Math.ceil(bottom) + 'px!important;right:' + Math.ceil(right) + 'px!important}';
+        noticePlace();
+        noticeWatch();
         if (!hasCls(document.body, 'bs-tn-sec')) return;
         var height = Math.ceil(TN.el.offsetHeight + (parseFloat(getComputedStyle(TN.el).fontSize) || 0));
         if (!TN.reserveStyle) { TN.reserveStyle = document.createElement('style'); document.head.appendChild(TN.reserveStyle); }

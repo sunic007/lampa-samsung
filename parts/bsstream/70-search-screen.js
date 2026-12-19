@@ -635,7 +635,7 @@
                 back: function () { Lampa.Activity.backward(); }
             });
             C.toggle('content');
-            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); window.addEventListener('keyup', onNativeKeyUp, true); }
+            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); window.addEventListener('keyup', onNativeKeyUp, true); window.addEventListener('paste', onPaste, true); }
         };
         /** Обычная клавиатура (браузер, MSX на ПК): буквы, цифры и пробел — сразу в запрос. Стрелки, OK и «Назад» — пульт
          *  ядра Lampa (коды «Назад» на разных ТВ разные — их не трогаем). */
@@ -655,6 +655,11 @@
             }
             if (e && e.target && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable)) return;
             if (e && (e.isComposing || e.keyCode === 229)) return;
+            // Ctrl+V / Cmd+V: ядро гасит клавишу (preventDefault), и браузер не присылает «paste» — до ядра её не пускаем
+            if (!dead && e && (e.ctrlKey || e.metaKey) && !e.altKey && e.keyCode === 86) {
+                try { if (Lampa.Controller.enabled().name === 'content' && Lampa.Activity.active().activity.component === self && e.stopImmediatePropagation) e.stopImmediatePropagation(); } catch (x) {}
+                return;
+            }
             if (dead || typeof k !== 'string' || e.ctrlKey || e.altKey || e.metaKey) return;
             try { if (Lampa.Controller.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return; } catch (x) { return; }
             // BUG-001: Backspace стирает символ запроса; иначе он уходил в ядро как «Назад» и закрывал поиск.
@@ -675,7 +680,21 @@
             // Lampa activates its selector on keyup, independently of keydown.defaultPrevented.
             if (KB && KB.input && e.target === KB.input && e.key !== 'Escape' && e.stopImmediatePropagation) e.stopImmediatePropagation();
         }
-        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onNativeKeyUp, true); } }
+        /** Вставка текста (Ctrl+V на ПК) при экранной клавиатуре — в запрос (BUG-003: вставка не работала). В своё поле
+         *  ввода (телефон) браузер вставляет сам. Только строка: переводы строк — пробелы, лишнее сверх Q_MAX отбрасываем. */
+        function onPaste(e) {
+            if (dead || !e || (KB && KB.input && e.target === KB.input)) return;
+            if (e.target && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable)) return;
+            try { if (Lampa.Controller.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return; } catch (x) { return; }
+            var t = '';
+            try { t = String((e.clipboardData || window.clipboardData).getData('text') || ''); } catch (x) { return; }
+            t = t.replace(/\s+/g, ' ').replace(/^ +| +$/g, '').toLowerCase();
+            if (!t) return;
+            if (e.preventDefault) e.preventDefault();
+            q = (q + t).slice(0, Q_MAX);
+            changed();
+        }
+        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onNativeKeyUp, true); window.removeEventListener('paste', onPaste, true); } }
         this.pause = function () { kbOff(); };
         this.stop = function () { kbOff(); };
         this.render = function (js) { return js ? html : $(html); };
