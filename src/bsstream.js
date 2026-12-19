@@ -1038,7 +1038,7 @@ var BSStream = (function () {
         later(topReserve);
     }
     // Сообщение ядра (.noty). Телефон: внизу над нижней панелью навигации. ТВ и ПК на экране с афишей (главная, вкладка
-    // сервиса): справа под строками меню и вкладок — там только арт афиши; внизу оно закрывало ряд «Топ-10» с фокусом
+    // сервиса): справа под строками меню и вкладок — там только арт афиши (на экране фильма — справа сверху); внизу оно закрывало ряд «Топ-10» с фокусом
     // (владелец 2026-12-04; проверка 2026-12-19). Остальные экраны — нижний правый угол безопасной зоны. Место считается по
     // настоящим элементам в момент показа сообщения и при смене экрана/размера окна, не на нажатие пульта.
     function noticeShown(el) {
@@ -1056,7 +1056,9 @@ var BSStream = (function () {
             if (r.width > W / 2) bottom = Math.max(bottom, H - r.top + H * .02);
             else if (r.left > W / 2) right = Math.max(right, W - r.left + W * .02);
         }
-        var hero = !hasCls(TN.el, 'bs-tn--touch') && !hasCls(document.body, 'bs-tn-sec') && noticeShown(document.querySelector('.activity--active .bs-sh__panel'));
+        // экран с афишей: главная / вкладка сервиса (панель афиши) или экран фильма (арт справа сверху, внизу — ряд «Похожее»)
+        var hero = !hasCls(TN.el, 'bs-tn--touch') && !hasCls(document.body, 'bs-tn-sec') &&
+            (noticeShown(document.querySelector('.activity--active .bs-sh__panel')) || noticeShown(document.querySelector('.activity--active .bs-sf')));
         if (hero) {
             top = H * .05;
             list = [];
@@ -7900,7 +7902,7 @@ var BSStream = (function () {
                 back: function () { Lampa.Activity.backward(); }
             });
             C.toggle('content');
-            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); window.addEventListener('keyup', onNativeKeyUp, true); }
+            if (!kbOn && window.addEventListener) { kbOn = true; window.addEventListener('keydown', onKey, true); window.addEventListener('keyup', onNativeKeyUp, true); window.addEventListener('paste', onPaste, true); }
         };
         /** Обычная клавиатура (браузер, MSX на ПК): буквы, цифры и пробел — сразу в запрос. Стрелки, OK и «Назад» — пульт
          *  ядра Lampa (коды «Назад» на разных ТВ разные — их не трогаем). */
@@ -7920,6 +7922,11 @@ var BSStream = (function () {
             }
             if (e && e.target && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable)) return;
             if (e && (e.isComposing || e.keyCode === 229)) return;
+            // Ctrl+V / Cmd+V: ядро гасит клавишу (preventDefault), и браузер не присылает «paste» — до ядра её не пускаем
+            if (!dead && e && (e.ctrlKey || e.metaKey) && !e.altKey && e.keyCode === 86) {
+                try { if (Lampa.Controller.enabled().name === 'content' && Lampa.Activity.active().activity.component === self && e.stopImmediatePropagation) e.stopImmediatePropagation(); } catch (x) {}
+                return;
+            }
             if (dead || typeof k !== 'string' || e.ctrlKey || e.altKey || e.metaKey) return;
             try { if (Lampa.Controller.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return; } catch (x) { return; }
             // BUG-001: Backspace стирает символ запроса; иначе он уходил в ядро как «Назад» и закрывал поиск.
@@ -7940,7 +7947,21 @@ var BSStream = (function () {
             // Lampa activates its selector on keyup, independently of keydown.defaultPrevented.
             if (KB && KB.input && e.target === KB.input && e.key !== 'Escape' && e.stopImmediatePropagation) e.stopImmediatePropagation();
         }
-        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onNativeKeyUp, true); } }
+        /** Вставка текста (Ctrl+V на ПК) при экранной клавиатуре — в запрос (BUG-003: вставка не работала). В своё поле
+         *  ввода (телефон) браузер вставляет сам. Только строка: переводы строк — пробелы, лишнее сверх Q_MAX отбрасываем. */
+        function onPaste(e) {
+            if (dead || !e || (KB && KB.input && e.target === KB.input)) return;
+            if (e.target && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable)) return;
+            try { if (Lampa.Controller.enabled().name !== 'content' || Lampa.Activity.active().activity.component !== self) return; } catch (x) { return; }
+            var t = '';
+            try { t = String((e.clipboardData || window.clipboardData).getData('text') || ''); } catch (x) { return; }
+            t = t.replace(/\s+/g, ' ').replace(/^ +| +$/g, '').toLowerCase();
+            if (!t) return;
+            if (e.preventDefault) e.preventDefault();
+            q = (q + t).slice(0, Q_MAX);
+            changed();
+        }
+        function kbOff() { if (kbOn) { kbOn = false; window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onNativeKeyUp, true); window.removeEventListener('paste', onPaste, true); } }
         this.pause = function () { kbOff(); };
         this.stop = function () { kbOff(); };
         this.render = function (js) { return js ? html : $(html); };
@@ -12129,6 +12150,10 @@ var BSStream = (function () {
             'body.bs-stream:not(.bs-tn-web) .bs-sh .items-line__body>.scroll>.scroll__content{padding-left:calc(5vw - .6em + 1px)}',
             'body.bs-stream:not(.bs-tn-web) .bs-sh .full-episode__date{font-size:1.5vw;line-height:1.2;white-space:normal;overflow-wrap:break-word}',
             'body.bs-stream:not(.bs-tn-web) .head__time-date,body.bs-stream:not(.bs-tn-web) .head__time-week{font-size:1.5vw}',
+            // экран фильма на ТВ: текст, кнопки и «Похожее» — от 5 % ширины (было 80–93 px при 1920 и 53–62 при 1280, по размеру
+            // интерфейса; проверка 2026-12-19). 1.5em — отступ ядра у .full-start-new, 1.2em — свой отступ ряда под кольцо фокуса
+            'body.bs-stream:not(.bs-tn-web) .bs-sf .full-start-new__body{padding-left:calc(5vw - 1.5em)}',
+            'body.bs-stream:not(.bs-tn-web) .bs-sf__sim{margin-left:calc(5vw - 2.7em)}',
             'body.bs-stream .card__type{background:#c62828}',
             '@media screen and (max-width:1024px){' +
                 'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
@@ -12163,7 +12188,7 @@ var BSStream = (function () {
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__descr{font-size:calc(12px + .3vh);min-height:0;max-height:4.8vh;line-height:1.4;margin-top:.7vh;-webkit-line-clamp:2}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btns{margin-top:1.5vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn{font-size:calc(12px + .3vh);margin-right:3vw;padding-left:3vw;padding-right:3vw}',
-            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn--ic{width:5.5vh;padding:0}',
+            'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn--ic{width:5.5vh;min-width:44px;padding:0}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__ib{margin-right:0}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-tabs{left:4vw;right:4vw;top:calc(5vh + 37px)}',
             'body.bs-stream .bs-sh.bs-sh--touch>.scroll{-webkit-transform:none!important;transform:none!important}',
@@ -12710,7 +12735,8 @@ var BSStream = (function () {
                 'body.bs-stream .bs-tab{min-height:44px;box-sizing:border-box}' +
             '}',
             '@media screen and (max-width:1279px){' +
-                '@supports(display:grid){.bs-ss__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}.bs-ss__grid:after{display:none}.bs-ss__grid>.bs-ss__tile,.bs-ss__grid>.bs-ss__ai{float:none;width:100%;min-width:140px;margin:0 0 16px!important;padding-bottom:56.25%;box-sizing:border-box}}' +
+                // между плитками по горизонтали — 8 px (стояли вплотную, 0 px: проверка 2026-12-19, BUG-028); при 320 px — всё ещё 2 в ряд
+                '@supports(display:grid){.bs-ss__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));grid-column-gap:8px;column-gap:8px}.bs-ss__grid:after{display:none}.bs-ss__grid>.bs-ss__tile,.bs-ss__grid>.bs-ss__ai{float:none;width:100%;min-width:140px;margin:0 0 16px!important;padding-bottom:56.25%;box-sizing:border-box}}' +
             '}',
             '@media screen and (max-width:360px){body.bs-stream .bs-sf .bs-sf-play__s{display:none}body.bs-stream .bs-sf .bs-sf-play__t{flex-shrink:0}}',
             '@media screen and (max-width:600px){' +

@@ -125,7 +125,7 @@
         later(topReserve);
     }
     // Сообщение ядра (.noty). Телефон: внизу над нижней панелью навигации. ТВ и ПК на экране с афишей (главная, вкладка
-    // сервиса): справа под строками меню и вкладок — там только арт афиши; внизу оно закрывало ряд «Топ-10» с фокусом
+    // сервиса): справа под строками меню и вкладок — там только арт афиши (на экране фильма — справа сверху); внизу оно закрывало ряд «Топ-10» с фокусом
     // (владелец 2026-12-04; проверка 2026-12-19). Остальные экраны — нижний правый угол безопасной зоны. Место считается по
     // настоящим элементам в момент показа сообщения и при смене экрана/размера окна, не на нажатие пульта.
     function noticeShown(el) {
@@ -143,7 +143,9 @@
             if (r.width > W / 2) bottom = Math.max(bottom, H - r.top + H * .02);
             else if (r.left > W / 2) right = Math.max(right, W - r.left + W * .02);
         }
-        var hero = !hasCls(TN.el, 'bs-tn--touch') && !hasCls(document.body, 'bs-tn-sec') && noticeShown(document.querySelector('.activity--active .bs-sh__panel'));
+        // экран с афишей: главная / вкладка сервиса (панель афиши) или экран фильма (арт справа сверху, внизу — ряд «Похожее»)
+        var hero = !hasCls(TN.el, 'bs-tn--touch') && !hasCls(document.body, 'bs-tn-sec') &&
+            (noticeShown(document.querySelector('.activity--active .bs-sh__panel')) || noticeShown(document.querySelector('.activity--active .bs-sf')));
         if (hero) {
             top = H * .05;
             list = [];
