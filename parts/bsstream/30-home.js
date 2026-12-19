@@ -321,13 +321,15 @@
                 comp.scroll.update = function () {};
                 comp.scroll.minus = function () {};
                 h.desktopWheel = function (e) {
-                    h.desktopInteracted = true;
+                    h.desktopInteracted = false;
                     // Let the browser consume pixel deltas, but keep the global TV wheel
                     // handler from translating the same gesture into focus commands.
                     if (!e.ctrlKey) e.stopPropagation();
                 };
                 root.addEventListener('wheel', h.desktopWheel, false);
-                h.desktopIntent = function () { if (!h.desktopPaused) h.desktopInteracted = true; };
+                // Автопрокрутка к фокусу — только после клавиш (стрелки); мышь и колесо её выключают: наведение мыши на
+                // карточку у края не должно двигать страницу.
+                h.desktopIntent = function (e) { h.desktopInteracted = !!(e && e.type === 'keydown' && !h.desktopPaused); };
                 root.addEventListener('mousemove', h.desktopIntent, false);
                 document.addEventListener('keydown', h.desktopIntent, true);
                 h.desktopScroll = function () {
@@ -877,7 +879,7 @@
             var view = r.querySelector ? r.querySelector('.card__view') : null;
             // Native desktop scrolling must also reveal keyboard/mouse focus. TV
             // keeps its existing transform controller and does no extra layout work.
-            if (desktop) $(r).on('hover:focus hover:hover', function () { desktopReveal(view || r); });
+            if (desktop) $(r).on('hover:focus', function () { desktopReveal(view || r); });
             if (data.bs_mark === 'svc') return svcTile(r, view, el);
             if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : phTitle(el));
             voteBadge(r, el, h);

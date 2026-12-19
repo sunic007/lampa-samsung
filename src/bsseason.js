@@ -37,8 +37,8 @@ var BSSeason = (function () {
     function seasonWant() {
         var v = lsGet('bs_season') || 'auto';
         if (v === 'off') return '';
-        // Keep the explicitly selected season on weak devices. seasonApply also
-        // checks the animation switch before creating any moving layers.
+        // «Авто» на слабом ТВ и при выключенной анимации Lampa — без эффекта; сезон, выбранный вручную, — показываем и там
+        // (владелец 2026-12-11: на «Офис тв» — слабый, анимация выключена — снега не было вовсе)
         if (!SEASONS[v]) {
             if (dev('weak')) return '';
             try { if (Lampa.Storage.field('animation') === false) return ''; } catch (e) {}
@@ -229,7 +229,6 @@ var BSSeason = (function () {
     /** Поставить / убрать слой по seasonWant(). Тот же сезон — ничего не трогаем. */
     function seasonApply() {
         var want = seasonWant(), el = SEASON.el;
-        try { if (Lampa.Storage.field('animation') === false) want = ''; } catch (e) {}
         // видео идёт — слой прячем классом (не пересоздаём ~160 узлов на каждом старте плеера и смене серии, ревью 2.4.42), шапки стоят
         bodyCls('bs-ssn-off', SEASON.play);
         capsLook(SEASON.play ? '' : want);

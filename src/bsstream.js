@@ -4264,13 +4264,15 @@ var BSStream = (function () {
                 comp.scroll.update = function () {};
                 comp.scroll.minus = function () {};
                 h.desktopWheel = function (e) {
-                    h.desktopInteracted = true;
+                    h.desktopInteracted = false;
                     // Let the browser consume pixel deltas, but keep the global TV wheel
                     // handler from translating the same gesture into focus commands.
                     if (!e.ctrlKey) e.stopPropagation();
                 };
                 root.addEventListener('wheel', h.desktopWheel, false);
-                h.desktopIntent = function () { if (!h.desktopPaused) h.desktopInteracted = true; };
+                // Автопрокрутка к фокусу — только после клавиш (стрелки); мышь и колесо её выключают: наведение мыши на
+                // карточку у края не должно двигать страницу.
+                h.desktopIntent = function (e) { h.desktopInteracted = !!(e && e.type === 'keydown' && !h.desktopPaused); };
                 root.addEventListener('mousemove', h.desktopIntent, false);
                 document.addEventListener('keydown', h.desktopIntent, true);
                 h.desktopScroll = function () {
@@ -4820,7 +4822,7 @@ var BSStream = (function () {
             var view = r.querySelector ? r.querySelector('.card__view') : null;
             // Native desktop scrolling must also reveal keyboard/mouse focus. TV
             // keeps its existing transform controller and does no extra layout work.
-            if (desktop) $(r).on('hover:focus hover:hover', function () { desktopReveal(view || r); });
+            if (desktop) $(r).on('hover:focus', function () { desktopReveal(view || r); });
             if (data.bs_mark === 'svc') return svcTile(r, view, el);
             if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : phTitle(el));
             voteBadge(r, el, h);
@@ -12701,9 +12703,7 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start-new{min-height:0;padding-top:5vh;-webkit-box-pack:start;-webkit-justify-content:flex-start;justify-content:flex-start}',
             'body.bs-stream .bs-sf.bs-sf--no-art .full-start-new{padding-top:0}',
             'body.bs-stream .bs-sf .full-start-new__right{margin:0;padding:0;overflow:visible}',
-            // Artwork and title occupy separate columns at wide sizes. Contain keeps
-            // any lettering baked into the image inside its own column.
-            'body.bs-stream .bs-sh:not(.bs-sh--touch) .bs-sh__img{width:55%;background-size:contain;background-position:100% 15%;-webkit-mask-image:linear-gradient(90deg,transparent,#fff 16%);mask-image:linear-gradient(90deg,transparent,#fff 16%)}',
+            // Арт афиши — на весь фон, как был (вписанный в колонку давал резкий нижний край — владелец не любит обрезки фона).
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__info{width:42%;max-width:42%}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__btns{' + flex + '}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__logo{right:auto!important;max-width:100%;width:auto}',

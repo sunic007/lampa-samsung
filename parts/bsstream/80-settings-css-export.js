@@ -1206,9 +1206,7 @@
             'body.bs-stream .bs-sf .full-start-new{min-height:0;padding-top:5vh;-webkit-box-pack:start;-webkit-justify-content:flex-start;justify-content:flex-start}',
             'body.bs-stream .bs-sf.bs-sf--no-art .full-start-new{padding-top:0}',
             'body.bs-stream .bs-sf .full-start-new__right{margin:0;padding:0;overflow:visible}',
-            // Artwork and title occupy separate columns at wide sizes. Contain keeps
-            // any lettering baked into the image inside its own column.
-            'body.bs-stream .bs-sh:not(.bs-sh--touch) .bs-sh__img{width:55%;background-size:contain;background-position:100% 15%;-webkit-mask-image:linear-gradient(90deg,transparent,#fff 16%);mask-image:linear-gradient(90deg,transparent,#fff 16%)}',
+            // Арт афиши — на весь фон, как был (вписанный в колонку давал резкий нижний край — владелец не любит обрезки фона).
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__info{width:42%;max-width:42%}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__btns{' + flex + '}',
             'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__logo{right:auto!important;max-width:100%;width:auto}',
