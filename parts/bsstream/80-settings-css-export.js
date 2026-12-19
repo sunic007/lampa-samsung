@@ -579,6 +579,20 @@
                 '.bs-sh .bs-st-card .card__badge--next-episode{top:.21em;right:.21em;left:auto;bottom:auto;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em)}' +
                 '.bs-sh .bs-st-card .card__vote{display:none}' +
             '}',
+            // TV safe margins; bs-tn-web marks PC and phone layouts.
+            'body.bs-stream:not(.bs-tn-web) .bs-sh__info,body.bs-stream:not(.bs-tn-web) .bs-tabs{left:5vw}',
+            'body.bs-stream:not(.bs-tn-web) .bs-sh .items-line__head{padding-left:5vw}',
+            'body.bs-stream:not(.bs-tn-web) .bs-sh .items-line__body>.scroll>.scroll__content{padding-left:calc(5vw - .6em + 1px)}',
+            'body.bs-stream:not(.bs-tn-web) .bs-sh .full-episode__date{font-size:1.5vw;line-height:1.2;white-space:normal;overflow-wrap:break-word}',
+            'body.bs-stream:not(.bs-tn-web) .head__time-date,body.bs-stream:not(.bs-tn-web) .head__time-week{font-size:1.5vw}',
+            'body.bs-stream .card__type{background:#c62828}',
+            '@media screen and (max-width:600px){' +
+                'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
+                'body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all{display:inline-flex;align-items:center;justify-content:center}' +
+                'body.bs-stream.bs-tn-web .head__menu-icon{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}' +
+                'body.bs-stream.bs-tn-web .bs-top-all:before{display:none}' +
+                'body.bs-stream.bs-tn-web .navigation-bar__label,body.bs-stream.bs-tn-web .card__age{font-size:12px}' +
+            '}',
             // окно 601–1280 px без пульта (ПК 1280, планшет): название на постере топа — внизу; рейтинг ядра (низ справа) и «Через N дн.»
             // лежали на его плашке («8.7» под «Эшреф Тек», визуальный проход 2026-12-18). Рейтинг — вверх справа, «Через» — под «TV».
             // Класс bs-st-tv ставит только topTitle (телефоны и окна без пульта), на ТВ его нет
@@ -594,7 +608,7 @@
             /* Touch home: fluid viewport sizing; JS supplies bounded px values on Chrome 47.
              * This class is never applied on TV, including touch-capable TVs. */
             'body.bs-stream-touch-tabs .head__title{visibility:hidden}',
-            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:auto;min-height:44vh;box-sizing:border-box;padding-top:calc(5vh + 108px);padding-bottom:1vh}',
+            'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{height:auto;min-height:44vh;box-sizing:border-box;padding-top:0;padding-bottom:1vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{position:relative;left:auto;right:auto;bottom:auto;margin-left:4vw;margin-right:4vw;width:auto;min-height:0;-webkit-transform:none!important;transform:none!important}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logo{position:relative!important;left:auto!important;right:auto!important;top:auto!important;bottom:auto!important;margin-top:0!important;height:6.5vh!important;max-width:92vw;margin-bottom:.8vh}',
             'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__logoimg{max-width:65vw;max-height:8vh}',
@@ -1142,7 +1156,6 @@
                 // строка меню: сверху 5vh + 3px, пункт 48px, снизу 8px (правила выше) — вкладки сервисов ниже неё (были на 11px под ней,
                 // «Всё» на 90–134 при низе меню 101), афиша — под вкладками (вкладка 44px + поля строки ~5px + зазор)
                 'body.bs-stream-top.bs-tn-on .bs-sh.bs-sh--touch .bs-tabs{top:calc(5vh + 3px + 48px + 8px + 6px)}' +
-                'body.bs-stream-top.bs-tn-on .bs-sh.bs-sh--touch>.bs-sh__panel{padding-top:calc(5vh + 3px + 48px + 8px + 6px + 49px + 10px)}' +
                 // место под строкой меню (её низ — 5vh + 3px + 48px + 8px, фон сплошной) + 8px воздуха: заголовок экрана («Топ 10 фильмов
                 // сегодня» на «Все») и первый ряд раздела («Сейчас смотрят») не уходят под строку (были на 55–76 px и 97 px при её низе 101)
                 'html body.bs-stream-top.bs-tn-on.bs-tn-web .activity--active .activity__body:before{padding-top:calc(5vh + 3px + 48px + 8px + 8px)}' +

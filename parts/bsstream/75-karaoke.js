@@ -1243,7 +1243,7 @@
             // «Не открывается? Другой способ»: текст ≥28/19 px, фокус — кольцо без увеличения (увеличенную кнопку срезал край окна, аудит B-5)
             'body .modal.bs-kar-gm .modal__footer .modal__button{font-size:1.39em}' +
             'body .modal.bs-kar-gm .modal__footer .modal__button.focus{-webkit-transform:none;transform:none;' + RING + '}' +
-            '.bs-kar__b--main{' + grow + ';background:' + RED + ';margin-right:.5em}' +
+            '.bs-kar__b--main{' + grow + ';background:#b52b35;margin-right:.5em}' +
             '.bs-kar__b.focus{background:' + SCR + ';color:' + NIGHT + ';' + RING + '}' +
             '.bs-kar__hint{margin-top:.7em;font-size:1.28em;color:' + DIM + ';' + ell + '}' +
             '.bs-kar .hide{display:none}' +
