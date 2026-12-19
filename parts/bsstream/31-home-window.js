@@ -514,7 +514,7 @@
         if (!root) return;
         $(root).removeClass('bs-sh--touch');
         var panel = root.querySelector('.bs-sh__panel');
-        if (panel) panel.style.minHeight = '';
+        if (panel) { panel.style.minHeight = ''; panel.style.paddingTop = ''; }
         var body = root.querySelector('.scroll > .scroll__content > .scroll__body');
         if (body) body.style.paddingBottom = '';
         var cards = root.querySelectorAll('.card'), nums = root.querySelectorAll('.bs-st-num'), buttons = root.querySelectorAll('.bs-sh__btn');
@@ -531,7 +531,15 @@
         $(root).addClass('bs-sh--touch');
         // Inline dimensions are the Chrome 47 fallback for CSS min()/clamp(). No new nodes.
         var panel = root.querySelector('.bs-sh__panel');
-        if (panel) panel.style.minHeight = v.hero + 'px';
+        if (panel) {
+            panel.style.minHeight = v.hero + 'px';
+            // Include the optional service sub-row in the navigation reserve.
+            var tabs = root.querySelector('.bs-tabs'), nav = document.querySelector('.bs-tn--touch .bs-tn__row');
+            var edge = panel.getBoundingClientRect().top, bottom = edge;
+            if (nav) bottom = Math.max(bottom, nav.getBoundingClientRect().bottom);
+            if (tabs) bottom = Math.max(bottom, tabs.getBoundingClientRect().bottom);
+            panel.style.paddingTop = Math.ceil(bottom - edge + window.innerHeight * .012) + 'px';
+        }
         var body = root.querySelector('.scroll > .scroll__content > .scroll__body');
         if (body) body.style.paddingBottom = v.bottom + 'px';
         var cards = root.querySelectorAll('.card'), nums = root.querySelectorAll('.bs-st-num'), buttons = root.querySelectorAll('.bs-sh__btn');
