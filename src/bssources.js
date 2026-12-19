@@ -2330,7 +2330,9 @@ var BSSources = (function () {
         autoDone = null;
         if (!d || !d.scr || veil) return;
         setTimeout(function () {
-            if (veil || autoDone || playerOpen()) return;
+            if (veil || autoDone) return;
+            // плеер уже снова открыт: это было переключение внутри плеера (плейлист), а не закрытие — метку возвращаем
+            if (playerOpen()) { autoDone = d; return; }
             if (leaveSource(d.scr)) log('после плеера — на карточку (фильм шёл)');
         }, 0);
     }

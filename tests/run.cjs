@@ -15357,6 +15357,13 @@ async function serviceTests() {
     const other2 = { component: 'full', card: { id: 9 } }; r.st.stack.push(other2);
     r.closePlayer(); r.clock.run(1000);
     t('назад из плеера: поверх источника уже другой экран — не трогаем', r.top() === other2 && r.backs.length === 0);
+    // переключение внутри плеера (плейлист ядра: destroy и сразу новый запуск) — не закрытие: ждём настоящего закрытия
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    r.S._onPlayer('destroy'); r.S._onPlayer('start'); r.clock.run(1000);
+    t('назад из плеера: переключение внутри плеера — никуда не уходим', r.st.player && r.top().component === 'online_mod' && r.backs.length === 0);
+    r.closePlayer(); r.clock.run(100);
+    t('назад из плеера: после переключения плеер закрыли — карточка', r.top().component === 'full' && r.backs.join() === 'online_mod');
     // второй запуск того же фильма вручную со списка — метка первого запуска не действует
     r = mk(autoPlay);
     r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(1000); r.closePlayer(); r.clock.run(100);
