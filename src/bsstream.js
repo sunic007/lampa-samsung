@@ -7324,7 +7324,10 @@ var BSStream = (function () {
             return this.render();
         };
         function build() {
-            var nativeInput = !!(window.matchMedia && (window.matchMedia('(max-width: 900px)').matches || window.matchMedia('(hover: hover) and (pointer: fine)').matches));
+            // Поле ввода системы — только на узком экране (телефон: своя клавиатура). ПК и ТВ — экранная клавиатура как у
+            // YouTube (владелец 2026-12-19: «поиск нужно вернуть как в YouTube»); буквы с обычной клавиатуры ПК идут в запрос (onKey).
+            // Условие «мышь» (hover/pointer:fine) убрано: его давали ПК и ТВ с указкой — у них пропадала экранная клавиатура.
+            var nativeInput = !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
             if (nativeInput) html.className += ' bs-ss--native';
             KB = ssKeyboard(kb, {
                 nativeInput: nativeInput,
