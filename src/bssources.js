@@ -2324,15 +2324,24 @@ var BSSources = (function () {
      * выбирают другой), на экране всё тот же экран источника, плеер закрыт и новой заставки нет. Плеер закрыл не
      * человек, а сторож после сбоя («выберите вручную») — он зовёт stay(): список нужен. */
     var autoDone = null;  // {id, scr} — фильм, что идёт после нашего автозапуска, и экран источника под плеером
-    function stay() { autoDone = null; }
+    var autoGen = 0;      // stay() и новый поиск отменяют и отложенный шаг cardBack (ревью Codex 2026-12-19)
+    function stay() { autoDone = null; autoGen++; }
+    /** Экран под плеером — всё тот же экран источника этого фильма (не сериал) */
+    function sameMovieScreen(d) {
+        try {
+            var a = sourceNow(), c = a && (a.movie || a.card);
+            return !!(a && (a === d.scr || (d.scr.activity && a.activity === d.scr.activity)) && c && c.id === d.id && !isTv(c));
+        } catch (e) { return false; }
+    }
     function cardBack() {
-        var d = autoDone;
+        var d = autoDone, gen = autoGen;
         autoDone = null;
         if (!d || !d.scr || veil) return;
         setTimeout(function () {
-            if (veil || autoDone) return;
-            // плеер уже снова открыт: это было переключение внутри плеера (плейлист), а не закрытие — метку возвращаем
-            if (playerOpen()) { autoDone = d; return; }
+            if (gen !== autoGen || veil || autoDone) return;
+            // плеер уже снова открыт: переключение внутри плеера (плейлист), а не закрытие — метку возвращаем, только
+            // если под плеером всё тот же экран этого фильма
+            if (playerOpen()) { if (sameMovieScreen(d)) autoDone = d; return; }
             if (leaveSource(d.scr)) log('после плеера — на карточку (фильм шёл)');
         }, 0);
     }
@@ -2340,7 +2349,7 @@ var BSSources = (function () {
     /** «Смотреть» нажали: поиск по источникам для этого фильма, первый — first (ключ кнопки). */
     function startSearch(movieId, first) {
         cancelled = { id: 0, at: 0 };
-        autoDone = null;
+        autoDone = null; autoGen++;
         pfStop();                                                // проверка заранее не спорит с поиском за сеть
         searchStop();                                            // шаги прежнего поиска (отменённого, оконченного) — не наши
         lastFail = { at: 0, ok: false };

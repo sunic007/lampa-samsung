@@ -227,11 +227,16 @@ var BSContinue = (function () {
     /** Качество по настоящему кадру: ширина видео (у кино 2,39:1 высота меньше «своей»: 1920×800 — это 1080p), те же
      *  границы, что у сторожа плеера (playerguard.js playingQuality). Ширины нет (плеер её не отдаёт) — ''. */
     function realQ() {
-        var w = 0, v = null;
-        try { v = Lampa.PlayerVideo.video(); w = +(v && v.videoWidth) || 0; } catch (e) {}
-        if (!(w > 0)) { try { v = document.querySelector('video'); w = +(v && v.videoWidth) || 0; } catch (e) {} }
+        var w = 0, h = 0, v = null;
+        try { v = Lampa.PlayerVideo.video(); w = +(v && v.videoWidth) || 0; h = +(v && v.videoHeight) || 0; } catch (e) {}
+        if (!(w > 0)) { try { v = document.querySelector('video'); w = +(v && v.videoWidth) || 0; h = +(v && v.videoHeight) || 0; } catch (e) {} }
         if (!(w > 0)) return '';
-        return w >= 3200 ? '4K' : w >= 2200 ? '1440p' : w >= 1700 ? '1080p' : w >= 1100 ? '720p' : w >= 760 ? '480p' : '360p';
+        // ступень — по большей из оценок: ширина (кино 2,39:1 — 1920×800 это 1080p) и высота (анаморф 1440×1080 — 1080p,
+        // DVD 720×480 — 480p; ревью Codex 2026-12-19)
+        var T = ['360p', '480p', '720p', '1080p', '1440p', '4K'];
+        var bw = w >= 3200 ? 5 : w >= 2200 ? 4 : w >= 1700 ? 3 : w >= 1100 ? 2 : w >= 700 ? 1 : 0;
+        var bh = h >= 2000 ? 5 : h >= 1300 ? 4 : h >= 1000 ? 3 : h >= 700 ? 2 : h >= 460 ? 1 : 0;
+        return T[Math.max(bw, bh)];
     }
     function onStart(data) {
         // следующая серия в том же плеере — 'destroy' не было, сохраняем прежнюю

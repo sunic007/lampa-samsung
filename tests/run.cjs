@@ -2215,11 +2215,11 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     // BUG-005 (аудит 2026-12-19): под метками источника «1080p» и «4K» шло видео 1280×533 — качество в строке источника
     // («Z01 · Дубляж · 1080p») берём по настоящему кадру, а не со слов источника; кадра не видели — качество не пишем
     {
-        const play = (w, q, url, old) => {
+        const play = (w, q, url, old, h) => {
             const m = mk(old ? { store: { bs_resume: JSON.stringify([old]) } } : {});
             m.ctx.BSSources = { _compOwner: () => 'z01' };
             m.ctx.Lampa.Activity.active = () => ({ component: 'lampac_z' });
-            m.ctx.Lampa.PlayerVideo = { video: () => ({ videoWidth: w, videoHeight: 533 }) };
+            m.ctx.Lampa.PlayerVideo = { video: () => ({ videoWidth: w, videoHeight: h || 533 }) };
             m.M._onStart({ card: film, url, quality: q });
             m.M._onTime({ current: 3000, duration: 7200 }); m.M._onStop();
             return m.M._load()[0] || {};
@@ -2229,6 +2229,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         t('качество: источник назвал «4K», кадр 1280 — тоже 720p', play(1280, Q, 'u4').q === '720p');
         t('качество: кадр 1920×800 (кино 2,39:1) — 1080p, 3840 — 4K: по ширине', play(1920, Q, 'u2').q === '1080p' && play(3840, Q, 'u4').q === '4K');
         t('качество: источник метку не дал, кадр известен — качество по кадру', play(1920, null, 'u9').q === '1080p');
+        t('качество: анаморф 1440×1080 — 1080p, DVD 720×480 — 480p (ступень и по высоте, ревью Codex)', play(1440, null, 'u9', null, 1080).q === '1080p' && play(720, null, 'u9', null, 480).q === '480p');
         t('качество: размер кадра плеер не отдал — качество не пишем (метке источника не верим)', play(0, Q, 'u2').q === undefined);
         t('качество: размер кадра не узнали — и прежнюю метку (от прошлого запуска) не переносим', play(0, Q, 'u2', { card: film, s: 0, e: 0, pos: 900, dur: 7200, at: 1, done: false, src: 'showy', voice: 'Дубляж', q: '4K' }).q === undefined &&
             play(0, Q, 'u2', { card: film, s: 0, e: 0, pos: 900, dur: 7200, at: 1, done: false, src: 'showy', voice: 'Дубляж', q: '4K' }).voice === 'Дубляж');
@@ -15369,6 +15370,11 @@ async function serviceTests() {
     r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(1000); r.closePlayer(); r.clock.run(100);
     r.open('online_mod'); r.tryPlay('hand2'); r.S.played(5400); r.clock.run(1000); r.closePlayer(); r.clock.run(1000);
     t('назад из плеера: потом открыли список сами и выбрали вариант — остаёмся на списке', r.top().component === 'online_mod' && r.backs.length === 1);
+    // сторож или красная кнопка попросили список уже после закрытия, но до отложенного шага — шаг отменён (ревью Codex)
+    r = mk(autoPlay);
+    r.S.playOn(r.body, film, ''); r.clock.run(2000); r.S.played(-1); r.clock.run(5000);
+    r.S._onPlayer('destroy'); r.S.stay(); r.st.player = false; r.clock.run(1000);
+    t('назад из плеера: stay() до отложенного шага — остаёмся на списке', r.top().component === 'online_mod' && r.backs.length === 0);
 }
 /* ==== BUG-008:end ==== */
 /* ---- аудит 2026-12-19, касание: цели ≥ 44 px, экран «Источник» на телефоне (живую вёрстку смотрит tests/touch-audit.mjs) ---- */
