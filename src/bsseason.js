@@ -219,7 +219,7 @@ var BSSeason = (function () {
             '.bs-ssn--cv:before,.bs-ssn--cv:after{display:none}.bs-ssn__f{position:absolute;left:0;top:0;width:100%;height:100%;display:block;will-change:transform}' +
             // спрятан: настройки, меню выбора, видео, поиск Lampa, рабочие экраны (SEASON_WORK) — где бы слой ни стоял
             'body.settings--open .bs-ssn,body.selectbox--open .bs-ssn,body.search--open .bs-ssn,body.bs-ssn-off .bs-ssn,body.bs-ssn-work .bs-ssn{display:none}' +
-            '@media (prefers-reduced-motion:reduce){.bs-ssn{display:none}}';
+            '@media (prefers-reduced-motion:reduce){.bs-ssn{display:none}.bs-cap{display:none!important}.bs-ssn__s,.bs-cap i{-webkit-animation:none!important;animation:none!important}}';
         css += capsCss();
         var st = SEASON.css = document.createElement('style');
         st.id = 'bs-season-css';
@@ -679,6 +679,12 @@ var BSSeason = (function () {
             Lampa.Player.listener.follow('destroy', function () { if (!SEASON.play) return; SEASON.play = false; seasonApply(); });
         } catch (e) {}
         try { Lampa.Storage.listener.follow('change', function (e) { if (e && e.name === 'animation') setTimeout(seasonApply, 0); }); } catch (e) {}
+        // Apply changes immediately, including old Tizen's MediaQueryList API.
+        try {
+            var motion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+            if (motion && motion.addEventListener) motion.addEventListener('change', seasonApply);
+            else if (motion && motion.addListener) motion.addListener(seasonApply);
+        } catch (e) {}
         // смена экрана: слой — под содержимое нового экрана или спрятать (рабочий экран)
         try { Lampa.Listener.follow('activity', function (e) { if (e && (e.type === 'start' || e.type === 'archive' || e.type === 'destroy')) seasonPlaceSoon(); }); } catch (e) {}
         // холст не тянется сам, как листы в %: окно сменило размер (браузер, MSX) — перерисовать (на ТВ размер не меняется)

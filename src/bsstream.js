@@ -987,6 +987,10 @@ var BSStream = (function () {
         TN.short = false;
         TN.hidden = false;                                         // класс сняли — и отметку (иначе при включении меню не уедет)
         if (TN.el && TN.el.parentNode) TN.el.parentNode.removeChild(TN.el);
+        if (TN.reserveStyle && TN.reserveStyle.parentNode) TN.reserveStyle.parentNode.removeChild(TN.reserveStyle);
+        TN.reserveStyle = null;
+        if (TN.noticeStyle && TN.noticeStyle.parentNode) TN.noticeStyle.parentNode.removeChild(TN.noticeStyle);
+        TN.noticeStyle = null;
         TN.el = null;
         TN.items = {};
     }
@@ -1030,6 +1034,26 @@ var BSStream = (function () {
         bodyClass('bs-tn-pc', pc);
         bodyClass('bs-tn-web', pc || touch);
         $(TN.el).toggleClass('bs-tn--touch', touch);
+        later(topReserve);
+    }
+    // Measure only on screen/viewport changes, never on remote focus moves. The
+    // category scrollport starts below the actual navigation, including its gap.
+    function topReserve() {
+        if (!TN.on || !TN.el) return;
+        var nav = document.querySelector('.navigation-bar'), r = nav && nav.getBoundingClientRect();
+        var bottom = window.innerHeight * .05, right = window.innerWidth * .05;
+        if (r && r.width && r.height && r.top < window.innerHeight && r.left < window.innerWidth) {
+            if (r.width > window.innerWidth / 2) bottom = Math.max(bottom, window.innerHeight - r.top + window.innerHeight * .02);
+            else if (r.left > window.innerWidth / 2) right = Math.max(right, window.innerWidth - r.left + window.innerWidth * .02);
+        }
+        if (!TN.noticeStyle) { TN.noticeStyle = document.createElement('style'); document.head.appendChild(TN.noticeStyle); }
+        TN.noticeStyle.textContent = 'html body.bs-stream.bs-stream-top .noty{bottom:' + Math.ceil(bottom) + 'px!important;right:' + Math.ceil(right) + 'px!important}';
+        if (!hasCls(document.body, 'bs-tn-sec')) return;
+        var height = Math.ceil(TN.el.offsetHeight + (parseFloat(getComputedStyle(TN.el).fontSize) || 0));
+        if (!TN.reserveStyle) { TN.reserveStyle = document.createElement('style'); document.head.appendChild(TN.reserveStyle); }
+        var css = 'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .activity__body:before{height:' + height + 'px!important;flex:0 0 ' + height + 'px;-webkit-flex:0 0 ' + height + 'px}';
+        if (TN.reserveStyle.textContent !== css) TN.reserveStyle.textContent = css;
+        try { layer(); } catch (e) {}
     }
     function topBind(el, key) {
         $(el).on('hover:enter', function () { step('меню сверху', function () { topGo(key); }); })
@@ -1355,6 +1379,7 @@ var BSStream = (function () {
         if (!fn(document, 'addEventListener') || TN.focF) return;
         TN.focF = function (e) { TN.foc = e && e.target; };
         document.addEventListener('hover:focus', TN.focF, true);
+        if (!TN.resizeF && fn(window, 'addEventListener')) { TN.resizeF = function () { later(topReserve); }; window.addEventListener('resize', TN.resizeF, false); }
     }
     /* «Влево» с края экрана: ряды ядра (ТОП 10, «Сейчас смотрят»…), экраны плагинов и наши экраны зовут
      * Controller.toggle('menu'). Ядро сразу показывает левое меню (menu--open, .wrap__left), а topTake возвращал пульт
@@ -1384,6 +1409,8 @@ var BSStream = (function () {
         topGuard(false);
         try { if (TN.focF) document.removeEventListener('hover:focus', TN.focF, true); } catch (e) {}
         TN.focF = null;
+        if (TN.resizeF && fn(window, 'removeEventListener')) window.removeEventListener('resize', TN.resizeF, false);
+        TN.resizeF = null;
         TN.foc = TN.back = TN.set = TN.act = null;
         TL.act = TL.sh = null;
         TN.fromMenu = false;
@@ -1600,7 +1627,7 @@ var BSStream = (function () {
             // (тестер 2.4.22: правый край — в безопасной зоне, как часы: 4.3em от края; текст ≥ 28 px при 1920 / 19 при 1280; точка
             // — нейтральная: «нет трейлера» не «успех»; ошибка ядра (noty--style--error) — красная, как была; фон почти сплошной —
             // если всё же ляжет на что-то — текст под ним не просвечивает)
-            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:4.3em!important;top:8.4em!important;bottom:auto!important;max-width:32em!important;min-width:0!important;background:rgba(12,14,22,.96)!important;' + tr('transform', 'translateY(-.6em)') + '!important}',
+            'html ' + B + ' .noty,html ' + B + '.bs-panel-up .noty{left:auto!important;right:5vw!important;top:auto!important;bottom:5vh!important;max-width:90vw!important;min-width:0!important;background:rgba(12,14,22,.96)!important;' + tr('transform', 'translateY(.6em)') + '!important}',
             'html ' + B + ' .noty.noty--visible{' + tr('transform', 'none') + '!important}',
             'html ' + B + ' .noty .noty__text{font-size:1.28em!important}',
             'html ' + B + ' .noty .noty__text:before{background:' + FOGA + '}',
@@ -4237,11 +4264,17 @@ var BSStream = (function () {
                 comp.scroll.update = function () {};
                 comp.scroll.minus = function () {};
                 h.desktopWheel = function (e) {
+                    h.desktopInteracted = false;
                     // Let the browser consume pixel deltas, but keep the global TV wheel
                     // handler from translating the same gesture into focus commands.
                     if (!e.ctrlKey) e.stopPropagation();
                 };
                 root.addEventListener('wheel', h.desktopWheel, false);
+                // Автопрокрутка к фокусу — только после клавиш (стрелки); мышь и колесо её выключают: наведение мыши на
+                // карточку у края не должно двигать страницу.
+                h.desktopIntent = function (e) { h.desktopInteracted = !!(e && e.type === 'keydown' && !h.desktopPaused); };
+                root.addEventListener('mousemove', h.desktopIntent, false);
+                document.addEventListener('keydown', h.desktopIntent, true);
                 h.desktopScroll = function () {
                     var y = root.scrollTop;
                     $(root).toggleClass('bs-desktop-up', y < (h.desktopY || 0) || y < 24);
@@ -4303,12 +4336,12 @@ var BSStream = (function () {
                 btns = div('bs-sh__btns', info);
                 // владелец 2026-12-04: «Смотреть» — крупная, цвета сервиса (на «Всё» — наш синий); остальное — круглые значки
                 // с подписью под ними: «Подробнее», «В список», «Трейлер»
-                h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(h.bill && h.bill.card); });
+                h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(actionCard()); });
                 // цвет — плитка сервиса (тёмный его цвет); белая заливка фокуса — слой ::before поверх фона кнопки
                 if (svc && svc.tile) h.btnMain.style.backgroundColor = svc.tile;
-                h.ibs = [icoButton(btns, 'Подробнее', 'info', function () { openFull(h.bill && h.bill.card); }),
+                h.ibs = [icoButton(btns, 'Подробнее', 'info', function () { openFull(actionCard()); }),
                     h.btnBook = icoButton(btns, 'В список', 'plus', function () { bookToggle(); }),
-                    icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(h.bill && h.bill.card); })];
+                    icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(actionCard()); })];
             }
             root.insertBefore(h.panel, ground.nextSibling);
             comp.scroll.minus(h.panel);
@@ -4479,7 +4512,8 @@ var BSStream = (function () {
                 flip(h.ibs[i], 'selector', !on);
             }
         }
-        function bookOn() { var c = h.bill && h.bill.card, on = false; try { on = !!c && !!Lampa.Favorite.check(c).book; } catch (e) {} return on; }
+        function actionCard() { var a = desktop && h.data ? h.data : h.bill; return a && a.card; }
+        function bookOn() { var c = actionCard(), on = false; try { on = !!c && !!Lampa.Favorite.check(c).book; } catch (e) {} return on; }
         function bookSync() {
             var b = h.btnBook;
             if (!b || h.dead) return;
@@ -4491,7 +4525,7 @@ var BSStream = (function () {
             $(b).toggleClass('bs-sh__btn--on', on);
         }
         function bookToggle() {
-            var c = h.bill && h.bill.card;
+            var c = actionCard();
             if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return;
             bookFlip(c);
             bookSync();
@@ -4628,7 +4662,7 @@ var BSStream = (function () {
         function paint(a, instant, deferDetails) {
             if (h.dead || !h.panel) return;
             h.data = a;
-            if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
+            if (desktop || a === h.bill) bookSync();             // desktop actions follow the displayed title
             if (h.empty) { flip(h.info, 'bs-sh__info--empty', false); h.empty = false; }
             setTitle(a, logoKnown(a.card));
             // Название и логотип должны совпадать с фокусом уже в первом кадре.
@@ -4772,10 +4806,23 @@ var BSStream = (function () {
         }
 
         /* --- карточки в рядах: топ, начатое, скоро --- */
+        function desktopReveal(view) {
+            if (!desktop || !h.desktopInteracted || h.dead || !h.root || !view) return;
+            var box = view.getBoundingClientRect(), viewport = h.root.getBoundingClientRect();
+            var nav = TN.el && TN.el.getBoundingClientRect(), tabs = h.tabs && h.tabs.getBoundingClientRect();
+            var pad = Math.max(8, view.offsetHeight * .08), top = Math.max(viewport.top, nav ? nav.bottom : 0) + pad;
+            if (tabs && hasCls(h.root, 'bs-desktop-up')) top = Math.max(top, tabs.bottom + pad);
+            var bottom = Math.min(viewport.bottom, window.innerHeight * .95) - pad;
+            if (box.top < top) h.root.scrollTop -= top - box.top;
+            else if (box.bottom > bottom) h.root.scrollTop += box.bottom - bottom;
+        }
         function card(item, el, data) {
             var r = item && fn(item, 'render') ? item.render(true) : null;
             if (!r || !r.appendChild) return;
             var view = r.querySelector ? r.querySelector('.card__view') : null;
+            // Native desktop scrolling must also reveal keyboard/mouse focus. TV
+            // keeps its existing transform controller and does no extra layout work.
+            if (desktop) $(r).on('hover:focus', function () { desktopReveal(view || r); });
             if (data.bs_mark === 'svc') return svcTile(r, view, el);
             if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : phTitle(el));
             voteBadge(r, el, h);
@@ -4833,7 +4880,9 @@ var BSStream = (function () {
                 if (h.root) {
                     h.root.removeEventListener('wheel', h.desktopWheel, false);
                     h.root.removeEventListener('scroll', h.desktopScroll, false);
+                    h.root.removeEventListener('mousemove', h.desktopIntent, false);
                 }
+                if (h.desktopIntent && fn(document, 'removeEventListener')) document.removeEventListener('keydown', h.desktopIntent, true);
                 if (desktopUpdate) comp.scroll.update = desktopUpdate;
                 if (desktopMinus) comp.scroll.minus = desktopMinus;
             }
@@ -5476,7 +5525,7 @@ var BSStream = (function () {
     function homeViewportValues(width, height, tv, barHeight) {
         if (tv) return null;
         var poster = Math.min(220, width * .34), gap = width * .04;
-        return { hero: height * .44, button: Math.max(36, Math.min(52, height * .055)),
+        return { hero: height * .44, button: Math.max(44, Math.min(52, height * .055)),
             poster: poster, gap: gap, numeral: poster * .6, bottom: Math.max(0, barHeight) };
     }
     // Раскладка телефона зависит только от текущего окна: при выходе из телефонного окна (ресайз, поворот) снимаем
@@ -5694,6 +5743,12 @@ var BSStream = (function () {
             });
         });
         step('карточка: кадр', function () { narrowArt(body, m); });
+        step('карточка: место под кадр', function () {
+            var art = body.find('.full-start__background')[0], available = !!(m.backdrop_path || m.poster_path || m.background_image), failed = false;
+            var sync = function () { body.toggleClass('bs-sf--no-art', failed || !available || !art || !art.naturalWidth || /img_broken\.svg/.test(art.src || '')); };
+            sync();
+            if (art && art.addEventListener) { art.addEventListener('load', sync, false); art.addEventListener('error', function () { failed = true; sync(); }, false); }
+        });
         step('карточка: кнопки', function () { buttons(e, m); });
         step('карточка: похожее', function () { similar(start, d, e.link); });
         step('карточка: ряды плагинов', function () { plugRows(body, e.link); });
@@ -7329,6 +7384,7 @@ var BSStream = (function () {
             // Условие «мышь» (hover/pointer:fine) убрано: его давали ПК и ТВ с указкой — у них пропадала экранная клавиатура.
             var nativeInput = !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
             if (nativeInput) html.className += ' bs-ss--native';
+            if (window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) html.className += ' bs-ss--tv';
             KB = ssKeyboard(kb, {
                 nativeInput: nativeInput,
                 label: 'Поиск фильмов, сериалов, актёров',
@@ -12027,7 +12083,7 @@ var BSStream = (function () {
             'body.bs-stream:not(.bs-tn-web) .bs-sh .full-episode__date{font-size:1.5vw;line-height:1.2;white-space:normal;overflow-wrap:break-word}',
             'body.bs-stream:not(.bs-tn-web) .head__time-date,body.bs-stream:not(.bs-tn-web) .head__time-week{font-size:1.5vw}',
             'body.bs-stream .card__type{background:#c62828}',
-            '@media screen and (max-width:600px){' +
+            '@media screen and (max-width:1024px){' +
                 'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
                 'body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all{display:inline-flex;align-items:center;justify-content:center}' +
                 'body.bs-stream.bs-tn-web .head__menu-icon{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}' +
@@ -12634,6 +12690,42 @@ var BSStream = (function () {
                 SB + '.selectbox__body{min-height:0;max-height:72vh;overflow-y:auto;height:auto!important}' +
                 SB + '.selectbox-item{margin:4px 16px;min-height:48px;box-sizing:border-box}' +
                 SB + '.selectbox-item__title,' + SB + '.selectbox-item__subtitle{white-space:normal;min-width:0;max-width:100%;overflow-wrap:break-word;word-wrap:break-word}' +
+            '}'
+        );
+        out.push(
+            // Categories have their own bounded scrollport. Padding a full-height
+            // scroller only moved its origin; cards could still pass under the nav.
+            'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .activity__body{height:100%;display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column}',
+            'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .bs-sh--cat{height:0;min-height:0;-webkit-flex:1 1 0;flex:1 1 0;overflow:hidden}',
+            'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .bs-sh--cat>.scroll{max-height:100%;box-sizing:border-box}',
+            'body.bs-stream-top.bs-tn-on.bs-tn-sec .bs-tn{height:auto;padding-bottom:.75em;background:' + NIGHT + '}',
+            // Compact details follow their content; absent/failed art never reserves a hero.
+            'body.bs-stream .bs-sf .full-start-new{min-height:0;padding-top:5vh;-webkit-box-pack:start;-webkit-justify-content:flex-start;justify-content:flex-start}',
+            'body.bs-stream .bs-sf.bs-sf--no-art .full-start-new{padding-top:0}',
+            'body.bs-stream .bs-sf .full-start-new__right{margin:0;padding:0;overflow:visible}',
+            // Арт афиши — на весь фон, как был (вписанный в колонку давал резкий нижний край — владелец не любит обрезки фона).
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__info{width:42%;max-width:42%}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__btns{' + flex + '}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__logo{right:auto!important;max-width:100%;width:auto}',
+            'body.bs-stream .bs-sh--home:not(.bs-sh--touch):not(.bs-sh--desktop) .bs-sh--bill .bs-sh__info{top:calc(5vh + 7em);bottom:auto;width:42%;min-height:0;-webkit-transform:none!important;transform:none!important}',
+            'body.bs-stream .bs-sh--home:not(.bs-sh--touch):not(.bs-sh--desktop) .bs-sh--bill .bs-sh__info .bs-sh__logo{position:relative;left:auto;right:auto;top:auto;margin-top:0;width:100%;height:3.5em!important;-webkit-justify-content:flex-start;justify-content:flex-start}',
+            'body.bs-stream .bs-sh--home:not(.bs-sh--touch):not(.bs-sh--desktop) .bs-sh--bill .bs-sh__logo:before{display:none}',
+            'body.bs-stream .bs-sh--home:not(.bs-sh--touch):not(.bs-sh--desktop) .bs-sh--bill .bs-sh__mname{display:none}',
+            'body.bs-stream .bs-sh:not(.bs-sh--touch) .bs-sh__logoimg{max-width:100%}',
+            '.bs-ss.bs-ss--tv{padding-left:5vw;padding-right:5vw}',
+            '.bs-ss--tv .bs-ss__q{border:4px solid ' + SCR + ';box-sizing:border-box}',
+            '@media (max-height:500px) and (orientation:landscape){' +
+                'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{min-height:0!important;padding-bottom:4px}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__descr,body.bs-stream .bs-sh.bs-sh--touch .bs-sh__badge{display:none}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{max-width:65%;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-align-items:center;align-items:center}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info .bs-sh__logo{height:8vh!important;min-height:24px;max-height:32px;width:45%!important;margin:0 5% 4px 0;-webkit-justify-content:flex-start;justify-content:flex-start}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__meta{width:50%;margin:0;overflow:hidden}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__name{font-size:20px}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btns{margin-top:4px;width:100%}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn--ic{width:44px;min-width:44px}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-st-card{width:18vh!important}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-st-num{font-size:11vh!important;bottom:0}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__img{width:50%;height:100%;background-size:contain;background-position:right top}' +
             '}'
         );
         return out.concat(pagesCss(A, tr, trans(MOVE))).join('\n');

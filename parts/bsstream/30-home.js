@@ -321,11 +321,17 @@
                 comp.scroll.update = function () {};
                 comp.scroll.minus = function () {};
                 h.desktopWheel = function (e) {
+                    h.desktopInteracted = false;
                     // Let the browser consume pixel deltas, but keep the global TV wheel
                     // handler from translating the same gesture into focus commands.
                     if (!e.ctrlKey) e.stopPropagation();
                 };
                 root.addEventListener('wheel', h.desktopWheel, false);
+                // Автопрокрутка к фокусу — только после клавиш (стрелки); мышь и колесо её выключают: наведение мыши на
+                // карточку у края не должно двигать страницу.
+                h.desktopIntent = function (e) { h.desktopInteracted = !!(e && e.type === 'keydown' && !h.desktopPaused); };
+                root.addEventListener('mousemove', h.desktopIntent, false);
+                document.addEventListener('keydown', h.desktopIntent, true);
                 h.desktopScroll = function () {
                     var y = root.scrollTop;
                     $(root).toggleClass('bs-desktop-up', y < (h.desktopY || 0) || y < 24);
@@ -387,12 +393,12 @@
                 btns = div('bs-sh__btns', info);
                 // владелец 2026-12-04: «Смотреть» — крупная, цвета сервиса (на «Всё» — наш синий); остальное — круглые значки
                 // с подписью под ними: «Подробнее», «В список», «Трейлер»
-                h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(h.bill && h.bill.card); });
+                h.btnMain = button(btns, 'Смотреть', 'play', 'bs-sh__btn--main', function () { watch(actionCard()); });
                 // цвет — плитка сервиса (тёмный его цвет); белая заливка фокуса — слой ::before поверх фона кнопки
                 if (svc && svc.tile) h.btnMain.style.backgroundColor = svc.tile;
-                h.ibs = [icoButton(btns, 'Подробнее', 'info', function () { openFull(h.bill && h.bill.card); }),
+                h.ibs = [icoButton(btns, 'Подробнее', 'info', function () { openFull(actionCard()); }),
                     h.btnBook = icoButton(btns, 'В список', 'plus', function () { bookToggle(); }),
-                    icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(h.bill && h.bill.card); })];
+                    icoButton(btns, 'Трейлер', 'film', function () { trailerOpen(actionCard()); })];
             }
             root.insertBefore(h.panel, ground.nextSibling);
             comp.scroll.minus(h.panel);
@@ -563,7 +569,8 @@
                 flip(h.ibs[i], 'selector', !on);
             }
         }
-        function bookOn() { var c = h.bill && h.bill.card, on = false; try { on = !!c && !!Lampa.Favorite.check(c).book; } catch (e) {} return on; }
+        function actionCard() { var a = desktop && h.data ? h.data : h.bill; return a && a.card; }
+        function bookOn() { var c = actionCard(), on = false; try { on = !!c && !!Lampa.Favorite.check(c).book; } catch (e) {} return on; }
         function bookSync() {
             var b = h.btnBook;
             if (!b || h.dead) return;
@@ -575,7 +582,7 @@
             $(b).toggleClass('bs-sh__btn--on', on);
         }
         function bookToggle() {
-            var c = h.bill && h.bill.card;
+            var c = actionCard();
             if (!c || !c.id || !Lampa.Favorite || !fn(Lampa.Favorite, 'toggle')) return;
             bookFlip(c);
             bookSync();
@@ -712,7 +719,7 @@
         function paint(a, instant, deferDetails) {
             if (h.dead || !h.panel) return;
             h.data = a;
-            if (a === h.bill) bookSync();                       // закладку могли поставить на карточке — значок заново
+            if (desktop || a === h.bill) bookSync();             // desktop actions follow the displayed title
             if (h.empty) { flip(h.info, 'bs-sh__info--empty', false); h.empty = false; }
             setTitle(a, logoKnown(a.card));
             // Название и логотип должны совпадать с фокусом уже в первом кадре.
@@ -856,10 +863,23 @@
         }
 
         /* --- карточки в рядах: топ, начатое, скоро --- */
+        function desktopReveal(view) {
+            if (!desktop || !h.desktopInteracted || h.dead || !h.root || !view) return;
+            var box = view.getBoundingClientRect(), viewport = h.root.getBoundingClientRect();
+            var nav = TN.el && TN.el.getBoundingClientRect(), tabs = h.tabs && h.tabs.getBoundingClientRect();
+            var pad = Math.max(8, view.offsetHeight * .08), top = Math.max(viewport.top, nav ? nav.bottom : 0) + pad;
+            if (tabs && hasCls(h.root, 'bs-desktop-up')) top = Math.max(top, tabs.bottom + pad);
+            var bottom = Math.min(viewport.bottom, window.innerHeight * .95) - pad;
+            if (box.top < top) h.root.scrollTop -= top - box.top;
+            else if (box.bottom > bottom) h.root.scrollTop += box.bottom - bottom;
+        }
         function card(item, el, data) {
             var r = item && fn(item, 'render') ? item.render(true) : null;
             if (!r || !r.appendChild) return;
             var view = r.querySelector ? r.querySelector('.card__view') : null;
+            // Native desktop scrolling must also reveal keyboard/mouse focus. TV
+            // keeps its existing transform controller and does no extra layout work.
+            if (desktop) $(r).on('hover:focus', function () { desktopReveal(view || r); });
             if (data.bs_mark === 'svc') return svcTile(r, view, el);
             if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : phTitle(el));
             voteBadge(r, el, h);
@@ -917,7 +937,9 @@
                 if (h.root) {
                     h.root.removeEventListener('wheel', h.desktopWheel, false);
                     h.root.removeEventListener('scroll', h.desktopScroll, false);
+                    h.root.removeEventListener('mousemove', h.desktopIntent, false);
                 }
+                if (h.desktopIntent && fn(document, 'removeEventListener')) document.removeEventListener('keydown', h.desktopIntent, true);
                 if (desktopUpdate) comp.scroll.update = desktopUpdate;
                 if (desktopMinus) comp.scroll.minus = desktopMinus;
             }

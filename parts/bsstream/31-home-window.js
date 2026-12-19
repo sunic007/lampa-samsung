@@ -504,7 +504,7 @@
     function homeViewportValues(width, height, tv, barHeight) {
         if (tv) return null;
         var poster = Math.min(220, width * .34), gap = width * .04;
-        return { hero: height * .44, button: Math.max(36, Math.min(52, height * .055)),
+        return { hero: height * .44, button: Math.max(44, Math.min(52, height * .055)),
             poster: poster, gap: gap, numeral: poster * .6, bottom: Math.max(0, barHeight) };
     }
     // Раскладка телефона зависит только от текущего окна: при выходе из телефонного окна (ресайз, поворот) снимаем

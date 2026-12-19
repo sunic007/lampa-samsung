@@ -159,6 +159,7 @@
             // Условие «мышь» (hover/pointer:fine) убрано: его давали ПК и ТВ с указкой — у них пропадала экранная клавиатура.
             var nativeInput = !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
             if (nativeInput) html.className += ' bs-ss--native';
+            if (window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) html.className += ' bs-ss--tv';
             KB = ssKeyboard(kb, {
                 nativeInput: nativeInput,
                 label: 'Поиск фильмов, сериалов, актёров',

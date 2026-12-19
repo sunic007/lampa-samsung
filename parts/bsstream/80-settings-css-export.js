@@ -586,7 +586,7 @@
             'body.bs-stream:not(.bs-tn-web) .bs-sh .full-episode__date{font-size:1.5vw;line-height:1.2;white-space:normal;overflow-wrap:break-word}',
             'body.bs-stream:not(.bs-tn-web) .head__time-date,body.bs-stream:not(.bs-tn-web) .head__time-week{font-size:1.5vw}',
             'body.bs-stream .card__type{background:#c62828}',
-            '@media screen and (max-width:600px){' +
+            '@media screen and (max-width:1024px){' +
                 'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
                 'body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all{display:inline-flex;align-items:center;justify-content:center}' +
                 'body.bs-stream.bs-tn-web .head__menu-icon{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}' +
@@ -1193,6 +1193,42 @@
                 SB + '.selectbox__body{min-height:0;max-height:72vh;overflow-y:auto;height:auto!important}' +
                 SB + '.selectbox-item{margin:4px 16px;min-height:48px;box-sizing:border-box}' +
                 SB + '.selectbox-item__title,' + SB + '.selectbox-item__subtitle{white-space:normal;min-width:0;max-width:100%;overflow-wrap:break-word;word-wrap:break-word}' +
+            '}'
+        );
+        out.push(
+            // Categories have their own bounded scrollport. Padding a full-height
+            // scroller only moved its origin; cards could still pass under the nav.
+            'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .activity__body{height:100%;display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column}',
+            'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .bs-sh--cat{height:0;min-height:0;-webkit-flex:1 1 0;flex:1 1 0;overflow:hidden}',
+            'html body.bs-stream-top.bs-tn-on.bs-tn-sec .activity--active .bs-sh--cat>.scroll{max-height:100%;box-sizing:border-box}',
+            'body.bs-stream-top.bs-tn-on.bs-tn-sec .bs-tn{height:auto;padding-bottom:.75em;background:' + NIGHT + '}',
+            // Compact details follow their content; absent/failed art never reserves a hero.
+            'body.bs-stream .bs-sf .full-start-new{min-height:0;padding-top:5vh;-webkit-box-pack:start;-webkit-justify-content:flex-start;justify-content:flex-start}',
+            'body.bs-stream .bs-sf.bs-sf--no-art .full-start-new{padding-top:0}',
+            'body.bs-stream .bs-sf .full-start-new__right{margin:0;padding:0;overflow:visible}',
+            // Арт афиши — на весь фон, как был (вписанный в колонку давал резкий нижний край — владелец не любит обрезки фона).
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__info{width:42%;max-width:42%}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__btns{' + flex + '}',
+            'body.bs-stream .bs-sh.bs-sh--desktop .bs-sh__logo{right:auto!important;max-width:100%;width:auto}',
+            'body.bs-stream .bs-sh--home:not(.bs-sh--touch):not(.bs-sh--desktop) .bs-sh--bill .bs-sh__info{top:calc(5vh + 7em);bottom:auto;width:42%;min-height:0;-webkit-transform:none!important;transform:none!important}',
+            'body.bs-stream .bs-sh--home:not(.bs-sh--touch):not(.bs-sh--desktop) .bs-sh--bill .bs-sh__info .bs-sh__logo{position:relative;left:auto;right:auto;top:auto;margin-top:0;width:100%;height:3.5em!important;-webkit-justify-content:flex-start;justify-content:flex-start}',
+            'body.bs-stream .bs-sh--home:not(.bs-sh--touch):not(.bs-sh--desktop) .bs-sh--bill .bs-sh__logo:before{display:none}',
+            'body.bs-stream .bs-sh--home:not(.bs-sh--touch):not(.bs-sh--desktop) .bs-sh--bill .bs-sh__mname{display:none}',
+            'body.bs-stream .bs-sh:not(.bs-sh--touch) .bs-sh__logoimg{max-width:100%}',
+            '.bs-ss.bs-ss--tv{padding-left:5vw;padding-right:5vw}',
+            '.bs-ss--tv .bs-ss__q{border:4px solid ' + SCR + ';box-sizing:border-box}',
+            '@media (max-height:500px) and (orientation:landscape){' +
+                'body.bs-stream .bs-sh.bs-sh--touch>.bs-sh__panel{min-height:0!important;padding-bottom:4px}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__descr,body.bs-stream .bs-sh.bs-sh--touch .bs-sh__badge{display:none}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info{max-width:65%;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-align-items:center;align-items:center}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__info .bs-sh__logo{height:8vh!important;min-height:24px;max-height:32px;width:45%!important;margin:0 5% 4px 0;-webkit-justify-content:flex-start;justify-content:flex-start}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__meta{width:50%;margin:0;overflow:hidden}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__name{font-size:20px}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btns{margin-top:4px;width:100%}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__btn--ic{width:44px;min-width:44px}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-st-card{width:18vh!important}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-st-num{font-size:11vh!important;bottom:0}' +
+                'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__img{width:50%;height:100%;background-size:contain;background-position:right top}' +
             '}'
         );
         return out.concat(pagesCss(A, tr, trans(MOVE))).join('\n');
