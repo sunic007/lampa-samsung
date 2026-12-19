@@ -991,6 +991,7 @@ var BSStream = (function () {
         TN.reserveStyle = null;
         if (TN.noticeStyle && TN.noticeStyle.parentNode) TN.noticeStyle.parentNode.removeChild(TN.noticeStyle);
         TN.noticeStyle = null;
+        if (TN.noticeObs) { try { TN.noticeObs.disconnect(); } catch (e) {} TN.noticeObs = null; }
         TN.el = null;
         TN.items = {};
     }
@@ -1036,18 +1037,57 @@ var BSStream = (function () {
         $(TN.el).toggleClass('bs-tn--touch', touch);
         later(topReserve);
     }
+    // Сообщение ядра (.noty). Телефон: внизу над нижней панелью навигации. ТВ и ПК на экране с афишей (главная, вкладка
+    // сервиса): справа под строками меню и вкладок — там только арт афиши; внизу оно закрывало ряд «Топ-10» с фокусом
+    // (владелец 2026-12-04; проверка 2026-12-19). Остальные экраны — нижний правый угол безопасной зоны. Место считается по
+    // настоящим элементам в момент показа сообщения и при смене экрана/размера окна, не на нажатие пульта.
+    function noticeShown(el) {
+        if (!el || !fn(el, 'getBoundingClientRect')) return null;
+        var r = el.getBoundingClientRect(), cs;
+        if (!r.width || !r.height || r.bottom <= 0 || r.top > window.innerHeight / 2) return null;
+        try { cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return null; } catch (e) {}
+        return r;
+    }
+    function noticePlace() {
+        if (!TN.on || !TN.el) return;
+        var W = window.innerWidth, H = window.innerHeight, nav = document.querySelector('.navigation-bar'), r = nav && nav.getBoundingClientRect();
+        var bottom = H * .05, right = W * .05, top = 0, css, i, list, q;
+        if (r && r.width && r.height && r.top < H && r.left < W) {
+            if (r.width > W / 2) bottom = Math.max(bottom, H - r.top + H * .02);
+            else if (r.left > W / 2) right = Math.max(right, W - r.left + W * .02);
+        }
+        var hero = !hasCls(TN.el, 'bs-tn--touch') && !hasCls(document.body, 'bs-tn-sec') && noticeShown(document.querySelector('.activity--active .bs-sh__panel'));
+        if (hero) {
+            top = H * .05;
+            list = [];
+            if (TN.shown && !hasCls(document.body, 'bs-tn-hide')) { list.push(TN.el.querySelector('.bs-tn__row')); list.push(document.getElementById(SB_ID)); }
+            q = document.querySelectorAll('.activity--active .bs-tabs');
+            for (i = 0; i < q.length; i++) list.push(q[i]);
+            for (i = 0; i < list.length; i++) { r = noticeShown(list[i]); if (r) top = Math.max(top, r.bottom + H * .015); }
+        }
+        css = 'html body.bs-stream.bs-stream-top .noty{right:' + Math.ceil(right) + 'px!important;' +
+            (hero ? 'top:' + Math.ceil(top) + 'px!important;bottom:auto!important;max-width:45vw!important}' : 'bottom:' + Math.ceil(bottom) + 'px!important}');
+        if (!TN.noticeStyle) { TN.noticeStyle = document.createElement('style'); document.head.appendChild(TN.noticeStyle); }
+        if (TN.noticeStyle.textContent !== css) TN.noticeStyle.textContent = css;
+    }
+    function noticeWatch() {
+        if (TN.noticeObs || typeof MutationObserver !== 'function') return;
+        var el = document.querySelector('.noty');
+        if (!el) return;
+        TN.noticeWas = hasCls(el, 'noty--visible');
+        TN.noticeObs = new MutationObserver(function () {
+            var on = hasCls(el, 'noty--visible');
+            if (on && !TN.noticeWas) { try { noticePlace(); } catch (e) {} }
+            TN.noticeWas = on;
+        });
+        TN.noticeObs.observe(el, { attributes: true, attributeFilter: ['class'] });
+    }
     // Measure only on screen/viewport changes, never on remote focus moves. The
     // category scrollport starts below the actual navigation, including its gap.
     function topReserve() {
         if (!TN.on || !TN.el) return;
-        var nav = document.querySelector('.navigation-bar'), r = nav && nav.getBoundingClientRect();
-        var bottom = window.innerHeight * .05, right = window.innerWidth * .05;
-        if (r && r.width && r.height && r.top < window.innerHeight && r.left < window.innerWidth) {
-            if (r.width > window.innerWidth / 2) bottom = Math.max(bottom, window.innerHeight - r.top + window.innerHeight * .02);
-            else if (r.left > window.innerWidth / 2) right = Math.max(right, window.innerWidth - r.left + window.innerWidth * .02);
-        }
-        if (!TN.noticeStyle) { TN.noticeStyle = document.createElement('style'); document.head.appendChild(TN.noticeStyle); }
-        TN.noticeStyle.textContent = 'html body.bs-stream.bs-stream-top .noty{bottom:' + Math.ceil(bottom) + 'px!important;right:' + Math.ceil(right) + 'px!important}';
+        noticePlace();
+        noticeWatch();
         if (!hasCls(document.body, 'bs-tn-sec')) return;
         var height = Math.ceil(TN.el.offsetHeight + (parseFloat(getComputedStyle(TN.el).fontSize) || 0));
         if (!TN.reserveStyle) { TN.reserveStyle = document.createElement('style'); document.head.appendChild(TN.reserveStyle); }
@@ -9179,6 +9219,13 @@ var BSStream = (function () {
             '.bs-kar--find .bs-kar__kb{display:block}.bs-kar--find .bs-kar__cats,.bs-kar--find .bs-kar__q{display:none}body .bs-kar--find .bs-kar__mid{margin-right:0}' +
             '.bs-kar--find .bs-kar__search{visibility:hidden}' +
             'body.bs-kar-on .activity:not(.activity--active),body.bs-kar-on .bs-tn{visibility:hidden}' +
+            // ТВ, вид «Стрим» (не ПК и не телефон — как у афиши: :not(.bs-tn-web)): шапка ядра и левая колонка — в безопасной зоне 5 %
+            // (проверка 2026-12-19: логотип x=32, часы до x=1886 и y=12 при 1920, колонка x=65). Шапка ниже на 5vh, место под неё —
+            // 5vh + её высота (кнопки ядра 2.8em) + зазор; свой верхний отступ экрана убран, чтобы подсказка внизу осталась в зоне
+            'body.bs-stream.bs-kar-on:not(.bs-tn-web) .head__body{padding:5vh 5vw 0}' +
+            'body.bs-stream.bs-kar-on:not(.bs-tn-web) .head__time{margin-top:0}' +
+            'body.bs-stream.bs-kar-on:not(.bs-tn-web) .wrap__content{padding-top:calc(5vh + 3.1em)}' +
+            'body.bs-stream:not(.bs-tn-web) .bs-kar{padding-top:0;padding-left:5vw}' +
             // строки и блоки — границы пересчёта (размер задан): смена текста пересчитывает строку, а не всю страницу (замер 2.4.48)
             // у .bs-kar__main — без paint: клавиши поиска растут в фокусе (×1.1, focusFill) и у левого края обрезались бы
             '.bs-kar__top,.bs-kar__head,.bs-kar__abc,.bs-kar__flt,.bs-kar__row,.bs-kar__cat,.bs-kar__qi{contain:strict}.bs-kar__main{contain:size layout style}' +

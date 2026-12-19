@@ -319,7 +319,12 @@ try {
     const base = `http://127.0.0.1:${server.address().port}/`;
     browser = await chromium.launch();
     // All modes always run; BS_UA is intentionally not a global override.
-    for (const [mode, w, h] of [['tv', 1920, 1080], ['tv', 1280, 720], ['pc', 1920, 1080], ['pc', 1280, 720], ['phone', 390, 844]]) {
+    // DESIGN_MODES=tv:1920x1080,phone:320x568 replaces the default list (extra viewport sizes).
+    const modes = (process.env.DESIGN_MODES || '').split(',').map(s => s.trim()).filter(Boolean).map(s => {
+        const m = /^(tv|pc|phone):(\d+)x(\d+)$/.exec(s); if (!m) throw new Error('Bad DESIGN_MODES entry: ' + s);
+        return [m[1], +m[2], +m[3]];
+    });
+    for (const [mode, w, h] of modes.length ? modes : [['tv', 1920, 1080], ['tv', 1280, 720], ['pc', 1920, 1080], ['pc', 1280, 720], ['phone', 390, 844]]) {
         let page, errors = [];
         try {
             page = await newPage(browser, mode, w, h);
