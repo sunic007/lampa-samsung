@@ -931,7 +931,12 @@ var BSStream = (function () {
     var TOP_GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>';
     // [ключ, подпись, значок, что сказать голосом / подсказка]
     var TOP_ITEMS = [['apps', 'S', '', 'Sunic Apps и всё меню'], ['search', '', 'search', 'Поиск'], ['home', 'Для вас'], ['movie', 'Фильмы'],
-        ['tv', 'Сериалы'], ['kids', 'Мультики'], ['turk', 'Турецкие'], ['mine', 'Моё'], ['set', '', 'gear', 'Настройки']];
+        ['tv', 'Сериалы'], ['kids', 'Мультики'], ['turk', 'Турецкие'], ['mine', 'Моё'], ['look', 'Классический', '', 'Вид главной: включить классический'],
+        ['set', '', 'gear', 'Настройки']];
+    // «Классический» (issue #27, Telegram 2026-12-23: «прям на главном экране где то в углу менять тему»): справа, перед
+    // настройками, — вправо с последнего раздела; только на главной («Для вас», вкладки сервисов) и если не выключен
+    // (Sunic Apps → Интерфейс → Кнопка смены вида, bs_look_btn). ОК — BSLook.toggle(): тот же путь, что «Стиль главной».
+    var TOP_LOOK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3.5" width="18" height="9" rx="1.5"/><rect x="3" y="15.5" width="4.6" height="5" rx="1"/><rect x="9.7" y="15.5" width="4.6" height="5" rx="1"/><rect x="16.4" y="15.5" width="4.6" height="5" rx="1"/></svg>';
     // экраны с меню сверху (те, где была полоса и которые открываются из меню)
     var TOP_SCREENS = { main: 1, category: 1, category_full: 1, bs_turk: 1, bs_turk_grid: 1, favorite: 1, bs_continue: 1 };
     // пульт у экрана (не у окна поверх него): отсюда вверх / «Назад» ведут в меню
@@ -1006,7 +1011,7 @@ var BSStream = (function () {
         TN.items = {};
         for (i = 0; i < TOP_ITEMS.length; i++) {
             it = TOP_ITEMS[i];
-            if (it[0] === 'set') div('bs-tn__gap', row);
+            if (it[0] === 'look') div('bs-tn__gap', row);
             var el = div('bs-tn__i selector bs-tn__i--' + it[0] + (it[2] || it[0] === 'apps' ? ' bs-tn__i--ico' : ''), row, it[1]);
             el.setAttribute('data-top', it[0]);
             el.setAttribute('role', 'button');
@@ -1014,6 +1019,7 @@ var BSStream = (function () {
             el.setAttribute('aria-label', it[3] || it[1]);
             if (it[3]) el.setAttribute('title', it[3]);
             if (it[2]) el.innerHTML = it[2] === 'gear' ? TOP_GEAR : ICONS[it[2]];
+            if (it[0] === 'look') { el.innerHTML = TOP_LOOK; div('bs-tn__lt', el, it[1]); }
             topBind(el, it[0]);
             TN.items[it[0]] = el;
         }
@@ -1022,6 +1028,7 @@ var BSStream = (function () {
         topMode();
         topClock();
         topMark();
+        lookSync();
         return bar;
     }
     /** Вид строки меню по устройству (на каждом экране: окно могли сузить / расширить). ПК (desktopHome: мышь, окно > 1024) —
@@ -1190,7 +1197,22 @@ var BSStream = (function () {
         bodyClass('bs-tn-sec', TN.shown && !sec && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
         topMode();
         topMark();
+        lookSync();
         topLook();
+    }
+    /** Пункт «Классический»: виден на главной, если кнопка не выключена в настройках (BSLook.btnOn). На экране — раз в смену
+     *  экрана и из настроек (BSLook зовёт BSStream.lookSync), не на нажатие пульта. */
+    function lookSync() {
+        var el = TN.items.look, on = false, a = null;
+        if (!el) return;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        try { on = TN.shown && !!a && a.component === 'main' && TN.cur === 'home' && !!window.BSLook && fn(BSLook, 'toggle') && BSLook.btnOn(); } catch (e) { on = false; }
+        TN.lookOn = on;
+        $(el).toggleClass('hide', !on);
+        if (!on && TN.want === 'look') {                        // пункт пропал под фокусом — на настройки рядом
+            TN.want = 'set';
+            try { if ((Lampa.Controller.enabled() || {}).name === TOP) Lampa.Controller.collectionFocus(TN.items.set, TN.el); } catch (e) {}
+        }
     }
     function topMark() {
         for (var k in TN.items) if (TN.items.hasOwnProperty(k)) $(TN.items[k]).toggleClass('bs-tn__i--on', k === TN.cur);
@@ -1237,6 +1259,7 @@ var BSStream = (function () {
         var keys = [], i, at = -1;
         for (i = 0; i < TOP_ITEMS.length; i++) { keys.push(TOP_ITEMS[i][0]); if (TOP_ITEMS[i][0] === TN.want) at = i; }
         var n = keys[at + d];
+        if (n === 'look' && !TN.lookOn) n = keys[at + d + d];     // спрятанный пункт пропускаем
         if (at < 0 || !n || !TN.items[n]) return;
         TN.want = n;
         Lampa.Controller.collectionFocus(TN.items[n], TN.el);
@@ -1303,6 +1326,10 @@ var BSStream = (function () {
         try { a = A.active(); all = A.all() || []; } catch (e) {}
         if (key === 'apps') return topMenuAll(false);        // всё меню Lampa поверх экрана; вправо / «Назад» — снова сюда
         if (key === 'search') { topFrom(a, 'search'); return openSearch(); }
+        if (key === 'look') {                               // вид главной — классический (BSLook: сообщение, пульт главной)
+            if (window.BSLook && fn(BSLook, 'toggle')) BSLook.toggle();
+            return;
+        }
         if (key === 'set') {                                // настройки Lampa (как пункт меню: с родительским контролем)
             TN.set = { armed: false };
             var PC = Lampa.ParentalControl;
@@ -1620,6 +1647,10 @@ var BSStream = (function () {
             '.bs-tn .bs-tn__i--apps{width:1.5em;height:1.5em;padding:0;margin-right:.55em;border-radius:.3em;background:' + A + ';color:' + SCR + ';font-weight:800;text-align:center;line-height:1.5em}',
             '.bs-tn .bs-tn__i--apps.focus{color:' + NIGHT + '}',
             '.bs-tn .bs-tn__gap{-webkit-box-flex:1;-webkit-flex:1 1 auto;flex:1 1 auto}',
+            // «Классический»: значок и слово в одной «таблетке» (без flex gap — Chromium 47); слово — тем же шрифтом, что разделы;
+            // поле справа шире: пункт длиннее разделов, в фокусе (рост 1.08) не наезжает на настройки
+            '.bs-tn .bs-tn__i--look{' + flex + ';' + mid + ';margin-right:.7em}',
+            '.bs-tn .bs-tn__i--look svg{display:block;width:1.05em;height:1.05em;margin-right:.4em;-webkit-flex-shrink:0;flex-shrink:0}',
             '.bs-tn .bs-tn__clock{margin-left:.6em;color:' + SCR + ';font-weight:700;font-variant-numeric:tabular-nums}',
             /* заголовок экрана (Lampa без шапки) — под меню; у раздела из меню («Фильмы», «Сериалы», «Мультики») — только место */
             'html ' + B + '.bs-tn-on .activity--active .activity__body:before{padding-top:2.6em}',
@@ -12316,7 +12347,7 @@ var BSStream = (function () {
             '.bs-sp{position:absolute;left:0;right:0;bottom:0;height:.32em;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';background:' + NA('.75') + ';z-index:3;overflow:hidden}',
             '.bs-sp>div{height:100%;background:' + SUN + '}',
             // подписи Lampa и плагинов на карточке — внутри кадра и не на рейтинге / названии: «TV» и «4K» вверху слева
-            // (у сериала «4K» правее «TV»); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
+            // (есть обе — вторая строкой ниже, issue #28); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
             // и не мельче 28 px на 1920 (в ядре .8 em = 18 px — тестер 2.4.22); поля меньше — плашка не разрастается
             '.bs-sh .card__type,body.bs-stream-list .activity--active .card__type{left:.4em;top:.45em}',
             '.bs-sh .card__type,.bs-sh .card .card__quality,body.bs-stream-list .activity--active .card__type,body.bs-stream-list .activity--active .card__quality{font-size:1.25em;line-height:1.15;padding:.12em .35em}',
@@ -12326,7 +12357,11 @@ var BSStream = (function () {
             // .card в селекторе — сильнее .card .card__quality{bottom:2em} из bs.css при любом порядке загрузки (фото владельца 2026-12-13:
             // top + bottom растягивали «4K» в огромный жёлтый блок)
             '.bs-sh .card .card__quality{left:.4em;top:.45em;bottom:auto}',
-            '.bs-sh .card.card--tv .card__quality{left:2.6em}',
+            // issue #28 (Telegram 2026-12-23): «Фильм» / «Сериал» / «Мульт» от плагинов подписей — и у фильмов, со «4K» в одном
+            // углу. Прежний сдвиг «4K» вправо (left:2.6em у .card--tv) годился только для «TV» ядра. Теперь: есть обе плашки —
+            // вторая по порядку в DOM встаёт строкой ниже (top = .45 + высота плашки 1.15 + 2 × .12 + зазор .21 = 2.05 своих em),
+            // по ширине слова ничего не считаем; подписи, добавленные плагином позже, — тоже (CSS, без JS на карточку)
+            '.bs-sh .card .card__type~.card__quality,.bs-sh .card .card__quality~.card__type{left:.4em;top:2.05em;bottom:auto}',
             // «Сегодня» / «Через 3 дн.»: у ядра ~.72em — 14,8 px при 1920 (аудит B 2026-12-14); 1.39em от карточки — ≥ 28 / 19 px при «маленьком»
             '.bs-sh .card__badge--next-episode{font-size:1.39em;bottom:1.76em;left:.21em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em);box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             // у кадра 16:9 — справа под строкой «TV» / «4K» (низ строки ≈ 2.2em карточки): крупная плашка вверху наезжала на «4K»
@@ -12592,7 +12627,7 @@ var BSStream = (function () {
             'body.bs-stream-cat .activity--active .card__type{left:.4em;top:.45em}',
             'body.bs-stream-cat .activity--active .card__type,body.bs-stream-cat .activity--active .card .card__quality{font-size:1.25em;line-height:1.15;padding:.12em .35em}',
             'body.bs-stream-cat .activity--active .card .card__quality{left:.4em;top:.45em;bottom:auto}',
-            'body.bs-stream-cat .activity--active .card.card--tv .card__quality{left:2.6em}',
+            'body.bs-stream-cat .activity--active .card .card__type~.card__quality,body.bs-stream-cat .activity--active .card .card__quality~.card__type{left:.4em;top:2.05em;bottom:auto}',
             'body.bs-stream-cat .activity--active .card__badge--next-episode{font-size:1.39em;bottom:1.76em;left:.21em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em);box-sizing:border-box;white-space:normal;line-height:1.1}',
             // весь «Топ 10»: внизу слева — номер, «Через N дн.» — вверх справа (слева «TV»)
             'body.bs-stream-cat .activity--active .bs-ta-card .card__badge--next-episode{top:.3em;right:.3em;left:auto;bottom:auto;max-width:-webkit-calc(100% - 3.4em);max-width:calc(100% - 3.4em)}',
@@ -12963,7 +12998,7 @@ var BSStream = (function () {
 
     hookSearch();
 
-    return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList,
+    return { start: start, enable: enable, disable: disable, on: isOn, openSearch: openSearch, openNp: openNp, openList: openList, lookSync: function () { try { lookSync(); } catch (e) {} },
         _state: S, _missing: missing, _decorate: decorate, _homeModule: homeModule, _about: about, _rating: rating, _vote: vote, _votes: function () { return { n: VOTES_N, gen: VOTES_GEN }; }, _okText: okText, _top10: top10, _soon: soon,
         _contCards: contCards, _pickLogo: pickLogo, _plainText: plainText, _logo: logo, _rowCall: rowCall, _onActivity: onActivity, _onToggle: onToggle, _onEnter: onEnter, _recentList: recentList, _recentAdd: recentAdd, _recentClear: recentClear,
         _searchSources: searchSources, _wrapSearch: wrapSearch, _ssStore: ssStore, _ssAdd: ssAdd, _ssFilter: ssFilter, _tabFor: tabFor, _tabRemember: tabRemember, _tabLast: tabLast,

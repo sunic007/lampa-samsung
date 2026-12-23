@@ -18,7 +18,12 @@
     var TOP_GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>';
     // [ключ, подпись, значок, что сказать голосом / подсказка]
     var TOP_ITEMS = [['apps', 'S', '', 'Sunic Apps и всё меню'], ['search', '', 'search', 'Поиск'], ['home', 'Для вас'], ['movie', 'Фильмы'],
-        ['tv', 'Сериалы'], ['kids', 'Мультики'], ['turk', 'Турецкие'], ['mine', 'Моё'], ['set', '', 'gear', 'Настройки']];
+        ['tv', 'Сериалы'], ['kids', 'Мультики'], ['turk', 'Турецкие'], ['mine', 'Моё'], ['look', 'Классический', '', 'Вид главной: включить классический'],
+        ['set', '', 'gear', 'Настройки']];
+    // «Классический» (issue #27, Telegram 2026-12-23: «прям на главном экране где то в углу менять тему»): справа, перед
+    // настройками, — вправо с последнего раздела; только на главной («Для вас», вкладки сервисов) и если не выключен
+    // (Sunic Apps → Интерфейс → Кнопка смены вида, bs_look_btn). ОК — BSLook.toggle(): тот же путь, что «Стиль главной».
+    var TOP_LOOK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3.5" width="18" height="9" rx="1.5"/><rect x="3" y="15.5" width="4.6" height="5" rx="1"/><rect x="9.7" y="15.5" width="4.6" height="5" rx="1"/><rect x="16.4" y="15.5" width="4.6" height="5" rx="1"/></svg>';
     // экраны с меню сверху (те, где была полоса и которые открываются из меню)
     var TOP_SCREENS = { main: 1, category: 1, category_full: 1, bs_turk: 1, bs_turk_grid: 1, favorite: 1, bs_continue: 1 };
     // пульт у экрана (не у окна поверх него): отсюда вверх / «Назад» ведут в меню
@@ -93,7 +98,7 @@
         TN.items = {};
         for (i = 0; i < TOP_ITEMS.length; i++) {
             it = TOP_ITEMS[i];
-            if (it[0] === 'set') div('bs-tn__gap', row);
+            if (it[0] === 'look') div('bs-tn__gap', row);
             var el = div('bs-tn__i selector bs-tn__i--' + it[0] + (it[2] || it[0] === 'apps' ? ' bs-tn__i--ico' : ''), row, it[1]);
             el.setAttribute('data-top', it[0]);
             el.setAttribute('role', 'button');
@@ -101,6 +106,7 @@
             el.setAttribute('aria-label', it[3] || it[1]);
             if (it[3]) el.setAttribute('title', it[3]);
             if (it[2]) el.innerHTML = it[2] === 'gear' ? TOP_GEAR : ICONS[it[2]];
+            if (it[0] === 'look') { el.innerHTML = TOP_LOOK; div('bs-tn__lt', el, it[1]); }
             topBind(el, it[0]);
             TN.items[it[0]] = el;
         }
@@ -109,6 +115,7 @@
         topMode();
         topClock();
         topMark();
+        lookSync();
         return bar;
     }
     /** Вид строки меню по устройству (на каждом экране: окно могли сузить / расширить). ПК (desktopHome: мышь, окно > 1024) —
@@ -277,7 +284,22 @@
         bodyClass('bs-tn-sec', TN.shown && !sec && c === 'category' && !!TN.cur);   // раздел из меню: его название — в меню, заголовка нет
         topMode();
         topMark();
+        lookSync();
         topLook();
+    }
+    /** Пункт «Классический»: виден на главной, если кнопка не выключена в настройках (BSLook.btnOn). На экране — раз в смену
+     *  экрана и из настроек (BSLook зовёт BSStream.lookSync), не на нажатие пульта. */
+    function lookSync() {
+        var el = TN.items.look, on = false, a = null;
+        if (!el) return;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        try { on = TN.shown && !!a && a.component === 'main' && TN.cur === 'home' && !!window.BSLook && fn(BSLook, 'toggle') && BSLook.btnOn(); } catch (e) { on = false; }
+        TN.lookOn = on;
+        $(el).toggleClass('hide', !on);
+        if (!on && TN.want === 'look') {                        // пункт пропал под фокусом — на настройки рядом
+            TN.want = 'set';
+            try { if ((Lampa.Controller.enabled() || {}).name === TOP) Lampa.Controller.collectionFocus(TN.items.set, TN.el); } catch (e) {}
+        }
     }
     function topMark() {
         for (var k in TN.items) if (TN.items.hasOwnProperty(k)) $(TN.items[k]).toggleClass('bs-tn__i--on', k === TN.cur);
@@ -324,6 +346,7 @@
         var keys = [], i, at = -1;
         for (i = 0; i < TOP_ITEMS.length; i++) { keys.push(TOP_ITEMS[i][0]); if (TOP_ITEMS[i][0] === TN.want) at = i; }
         var n = keys[at + d];
+        if (n === 'look' && !TN.lookOn) n = keys[at + d + d];     // спрятанный пункт пропускаем
         if (at < 0 || !n || !TN.items[n]) return;
         TN.want = n;
         Lampa.Controller.collectionFocus(TN.items[n], TN.el);
@@ -390,6 +413,10 @@
         try { a = A.active(); all = A.all() || []; } catch (e) {}
         if (key === 'apps') return topMenuAll(false);        // всё меню Lampa поверх экрана; вправо / «Назад» — снова сюда
         if (key === 'search') { topFrom(a, 'search'); return openSearch(); }
+        if (key === 'look') {                               // вид главной — классический (BSLook: сообщение, пульт главной)
+            if (window.BSLook && fn(BSLook, 'toggle')) BSLook.toggle();
+            return;
+        }
         if (key === 'set') {                                // настройки Lampa (как пункт меню: с родительским контролем)
             TN.set = { armed: false };
             var PC = Lampa.ParentalControl;
@@ -707,6 +734,10 @@
             '.bs-tn .bs-tn__i--apps{width:1.5em;height:1.5em;padding:0;margin-right:.55em;border-radius:.3em;background:' + A + ';color:' + SCR + ';font-weight:800;text-align:center;line-height:1.5em}',
             '.bs-tn .bs-tn__i--apps.focus{color:' + NIGHT + '}',
             '.bs-tn .bs-tn__gap{-webkit-box-flex:1;-webkit-flex:1 1 auto;flex:1 1 auto}',
+            // «Классический»: значок и слово в одной «таблетке» (без flex gap — Chromium 47); слово — тем же шрифтом, что разделы;
+            // поле справа шире: пункт длиннее разделов, в фокусе (рост 1.08) не наезжает на настройки
+            '.bs-tn .bs-tn__i--look{' + flex + ';' + mid + ';margin-right:.7em}',
+            '.bs-tn .bs-tn__i--look svg{display:block;width:1.05em;height:1.05em;margin-right:.4em;-webkit-flex-shrink:0;flex-shrink:0}',
             '.bs-tn .bs-tn__clock{margin-left:.6em;color:' + SCR + ';font-weight:700;font-variant-numeric:tabular-nums}',
             /* заголовок экрана (Lampa без шапки) — под меню; у раздела из меню («Фильмы», «Сериалы», «Мультики») — только место */
             'html ' + B + '.bs-tn-on .activity--active .activity__body:before{padding-top:2.6em}',
