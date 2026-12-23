@@ -9337,9 +9337,15 @@ async function serviceTests() {
     t('N2 «Через N дн.» / «Завтра»: у постера — над рейтингом, у кадра 16:9 — вверху справа (не на названии), шрифт 1.39em (≥ 28 px при 1920 и «маленьком»)',
         /\.bs-sh \.card__badge--next-episode\{font-size:1\.39em;[^}]*bottom:1\.76em[^}]*left:\.21em[^}]*transform:none/.test(cssN) &&
         /\.bs-sh \.card--wide \.card__badge--next-episode\{[^}]*top:1\.73em[^}]*right:\.23em[^}]*bottom:auto/.test(cssN));
-    t('N3 «4K» и «TV» — внутри карточки вверху слева, у сериала «4K» правее «TV»',
+    t('N3 «4K» и «TV» — внутри карточки вверху слева; есть обе плашки — вторая строкой ниже (issue #28: «Фильм» плагина закрывал «4K»)',
         /\.bs-sh \.card \.card__quality\{[^}]*left:\.4em[^}]*top:\.45em[^}]*bottom:auto/.test(cssN) && /\.bs-sh \.card__type[^{}]*\{[^}]*left:\.4em[^}]*top:\.45em/.test(cssN) &&
-        /\.bs-sh \.card\.card--tv \.card__quality\{[^}]*left:2\.6em/.test(cssN));   // плашки 28 px (тестер 2.4.22): «TV» шире — «4K» от 2.6 своих em
+        /\.bs-sh \.card \.card__type~\.card__quality,\.bs-sh \.card \.card__quality~\.card__type\{left:\.4em;top:2\.05em;bottom:auto\}/.test(cssN) &&
+        /body\.bs-stream-cat \.activity--active \.card \.card__type~\.card__quality,body\.bs-stream-cat \.activity--active \.card \.card__quality~\.card__type\{left:\.4em;top:2\.05em;bottom:auto\}/.test(cssN) &&
+        !/card--tv \.card__quality\{[^}]*left:2\.6em/.test(cssN));   // сдвиг вправо по ширине «TV» не годился для «Фильм» / «Мультсериал»
+    {   // вторая строка = первая + высота плашки (line-height + 2 × padding по вертикали) + зазор: не меньше, чем нужно
+        const m = /\.bs-sh \.card__type,\.bs-sh \.card \.card__quality,[^{]*\{font-size:[\d.]+em;line-height:([\d.]+);padding:([\d.]+)em/.exec(cssN);
+        t('N3 вторая плашка ниже первой целиком (2.05em ≥ .45 + высота плашки)', !!m && 2.05 >= .45 + (+m[1]) + 2 * (+m[2]) + .1);
+    }
     t('N8 «Мой список»: под карточкой место для рамки фокуса — название не закрыто', /body\.bs-stream-list \.activity--active \.card__title\{[^}]*margin-top:/.test(cssN));
 
     // N4–N7 Поиск: фокус в результатах при их смене, голос, раскладка цифр, длинный запрос

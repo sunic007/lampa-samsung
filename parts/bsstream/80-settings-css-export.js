@@ -708,7 +708,7 @@
             '.bs-sp{position:absolute;left:0;right:0;bottom:0;height:.32em;border-radius:0 0 ' + CARD_R + ' ' + CARD_R + ';background:' + NA('.75') + ';z-index:3;overflow:hidden}',
             '.bs-sp>div{height:100%;background:' + SUN + '}',
             // подписи Lampa и плагинов на карточке — внутри кадра и не на рейтинге / названии: «TV» и «4K» вверху слева
-            // (у сериала «4K» правее «TV»); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
+            // (есть обе — вторая строкой ниже, issue #28); «Через 4 дн.» / «Завтра» (Skaz) — у постера над рейтингом, у кадра 16:9 вверху справа
             // и не мельче 28 px на 1920 (в ядре .8 em = 18 px — тестер 2.4.22); поля меньше — плашка не разрастается
             '.bs-sh .card__type,body.bs-stream-list .activity--active .card__type{left:.4em;top:.45em}',
             '.bs-sh .card__type,.bs-sh .card .card__quality,body.bs-stream-list .activity--active .card__type,body.bs-stream-list .activity--active .card__quality{font-size:1.25em;line-height:1.15;padding:.12em .35em}',
@@ -718,7 +718,11 @@
             // .card в селекторе — сильнее .card .card__quality{bottom:2em} из bs.css при любом порядке загрузки (фото владельца 2026-12-13:
             // top + bottom растягивали «4K» в огромный жёлтый блок)
             '.bs-sh .card .card__quality{left:.4em;top:.45em;bottom:auto}',
-            '.bs-sh .card.card--tv .card__quality{left:2.6em}',
+            // issue #28 (Telegram 2026-12-23): «Фильм» / «Сериал» / «Мульт» от плагинов подписей — и у фильмов, со «4K» в одном
+            // углу. Прежний сдвиг «4K» вправо (left:2.6em у .card--tv) годился только для «TV» ядра. Теперь: есть обе плашки —
+            // вторая по порядку в DOM встаёт строкой ниже (top = .45 + высота плашки 1.15 + 2 × .12 + зазор .21 = 2.05 своих em),
+            // по ширине слова ничего не считаем; подписи, добавленные плагином позже, — тоже (CSS, без JS на карточку)
+            '.bs-sh .card .card__type~.card__quality,.bs-sh .card .card__quality~.card__type{left:.4em;top:2.05em;bottom:auto}',
             // «Сегодня» / «Через 3 дн.»: у ядра ~.72em — 14,8 px при 1920 (аудит B 2026-12-14); 1.39em от карточки — ≥ 28 / 19 px при «маленьком»
             '.bs-sh .card__badge--next-episode{font-size:1.39em;bottom:1.76em;left:.21em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em);box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             // у кадра 16:9 — справа под строкой «TV» / «4K» (низ строки ≈ 2.2em карточки): крупная плашка вверху наезжала на «4K»
@@ -984,7 +988,7 @@
             'body.bs-stream-cat .activity--active .card__type{left:.4em;top:.45em}',
             'body.bs-stream-cat .activity--active .card__type,body.bs-stream-cat .activity--active .card .card__quality{font-size:1.25em;line-height:1.15;padding:.12em .35em}',
             'body.bs-stream-cat .activity--active .card .card__quality{left:.4em;top:.45em;bottom:auto}',
-            'body.bs-stream-cat .activity--active .card.card--tv .card__quality{left:2.6em}',
+            'body.bs-stream-cat .activity--active .card .card__type~.card__quality,body.bs-stream-cat .activity--active .card .card__quality~.card__type{left:.4em;top:2.05em;bottom:auto}',
             'body.bs-stream-cat .activity--active .card__badge--next-episode{font-size:1.39em;bottom:1.76em;left:.21em;right:auto;top:auto;-webkit-transform:none;transform:none;max-width:-webkit-calc(100% - .42em);max-width:calc(100% - .42em);box-sizing:border-box;white-space:normal;line-height:1.1}',
             // весь «Топ 10»: внизу слева — номер, «Через N дн.» — вверх справа (слева «TV»)
             'body.bs-stream-cat .activity--active .bs-ta-card .card__badge--next-episode{top:.3em;right:.3em;left:auto;bottom:auto;max-width:-webkit-calc(100% - 3.4em);max-width:calc(100% - 3.4em)}',

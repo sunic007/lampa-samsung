@@ -6282,6 +6282,21 @@ if (process.argv.includes('--top-rows-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
+// --card-labels-only — подпись типа («Фильм», «TV») и значок качества («4K») не наезжают друг на друга (issue #28, tests/card-labels.mjs)
+if (process.argv.includes('--card-labels-only')) {
+    const T = await import('./card-labels.mjs');
+    for (const width of [1920, 1280]) {
+        for (const [name, f] of [['home', T.checkHome], ['grid', T.checkGrid]]) {
+            const page = await newPage(width, width * 9 / 16);
+            try { report['cardLabels_' + name + '_' + width] = await f(page, base, SHOTS, width); }
+            catch (e) { fail('Подписи карточки ' + name + ' ' + width + ': ' + e.message); }
+            finally { await page.context().close(); }
+        }
+    }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
 if (process.argv.includes('--budget-only')) {
     for (const w of [1280, 1920]) { try { await streamBudget(w); } catch (e) { fail('«Стрим» бюджет ' + w + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close();
