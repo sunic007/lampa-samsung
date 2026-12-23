@@ -6282,6 +6282,21 @@ if (process.argv.includes('--top-rows-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length;
     console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
+// --look-btn-only — кнопка смены вида: «Классический вид» в меню «Стрима», «Стрим» в шапке классического (issue #27, tests/look-btn.mjs)
+if (process.argv.includes('--look-btn-only')) {
+    const T = await import('./look-btn.mjs');
+    for (const width of process.argv.includes('--phone') ? [] : [1920, 1280]) {
+        const page = await newPage(width, width * 9 / 16);
+        try { report['lookBtn_tv_' + width] = await T.checkTv(page, base, SHOTS, width); }
+        catch (e) { fail('Кнопка вида ' + width + ': ' + e.message); }
+        finally { await page.context().close(); }
+    }
+    // телефон — в обычном прогоне (с BS_UA=tv userAgent телевизора: телефонного вида нет)
+    if (process.env.BS_UA !== 'tv') { try { report.lookBtn_phone = await T.checkPhone(browser, base, SHOTS); } catch (e) { fail('Кнопка вида телефон: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
 // --card-labels-only — подпись типа («Фильм», «TV») и значок качества («4K») не наезжают друг на друга (issue #28, tests/card-labels.mjs)
 if (process.argv.includes('--card-labels-only')) {
     const T = await import('./card-labels.mjs');

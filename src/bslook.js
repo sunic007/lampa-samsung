@@ -33,11 +33,21 @@
  *  обновившийся с GitHub без нового пакета, Android, MSX и браузер берут их с jsDelivr → sunic.stream/gh. Ниоткуда не
  *  пришли — под картинкой простой рисунок вида из CSS, экран работает и без сети.
  *
+ *  Быстрая смена вида (issue #27, Telegram 2026-12-23: «прям на главном экране где то в углу менять тему»): в классическом
+ *  виде — кнопка «Стрим» в шапке Lampa справа (как значки ядра: Lampa.Head.addElement, вверх с главной), только на главной;
+ *  в «Стриме» — пункт «Классический» в меню сверху (parts/bsstream/15-topnav.js зовёт BSLook.toggle). ОК — вид сразу
+ *  другой (тот же путь, что пункт «Стиль главной»: BSStyle.apply), сообщение говорит, как вернуть. На слабом ТВ при
+ *  переходе на «Стрим» — та же подсказка, что на экране выбора: «Для этого ТВ легче классический». Спрятать кнопки —
+ *  «Sunic Apps → Интерфейс → Кнопка смены вида» (bs_look_btn, по умолчанию вкл.).
+ *
  *  Всё здесь — свой код (MIT).
  */
 var BSLook = (function () {
     var KEY = 'bs_home_style', ASKED = 'bs_look_asked', CTRL = 'bs_look', CSS_ID = 'bs-look-css', ROOT_ID = 'bs-look';
     var STREAM = 'stream', CLASSIC = 'lampa';
+    var BTN_KEY = 'bs_look_btn', BTN_CSS_ID = 'bs-look-btn-css';
+    // значок «вид экрана»: большая плитка сверху и три маленькие снизу (свой рисунок)
+    var BTN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3.5" width="18" height="9" rx="1.5"/><rect x="3" y="15.5" width="4.6" height="5" rx="1"/><rect x="9.7" y="15.5" width="4.6" height="5" rx="1"/><rect x="16.4" y="15.5" width="4.6" height="5" rx="1"/></svg>';
     var HOME_CTRL = ['content', 'head', 'menu', 'items_line', 'bs_home_panel', 'bs_stream_bill'];
     var TRY_MS = 700, TRY_MAX = 28;
     var IDLE = 90000;            // столько ждём ответа без единого нажатия, потом убираем экран (до запуска Lampa — запускаем как есть)
@@ -51,7 +61,11 @@ var BSLook = (function () {
         weak: 'Для этого ТВ легче классический',
         stream: ['Стрим', 'Как в онлайн-кинотеатрах: большая обложка, ряды, «Мои сервисы», продолжить с места'],
         classic: ['Классический', 'Привычная Lampa: меню слева, ряды постеров. Легче для старых ТВ'],
-        tag: 'новый'
+        tag: 'новый',
+        btn: 'Стрим',
+        btnHint: 'Вид главной: включить «Стрим»',
+        toStream: 'Вид главной: «Стрим». Вернуть классический — кнопкой вверху справа или в Sunic Apps → Интерфейс',
+        toClassic: 'Вид главной: классический. Вернуть «Стрим» — кнопкой вверху справа или в Sunic Apps → Интерфейс'
     };
 
     function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
@@ -327,7 +341,79 @@ var BSLook = (function () {
         close(changed);
     }
 
+    /* ---------- быстрая смена вида (issue #27) ---------- */
+
+    function btnOn() { return lsGet(BTN_KEY) !== 'false'; }
+    /** Кнопка смены вида: «Стрим» ↔ «Классический». Как choose(): «Классический» из «Стрима» — вид Lampa; из классического
+     *  (в том числе «Кинозал», «Подборки», «Витрина») — «Стрим». Главная перестраивается, когда пульт вернулся к ней — пульт
+     *  и отдаём ей сразу. */
+    function toggle() {
+        var cur = current(), want = cur === STREAM ? CLASSIC : STREAM, msg = want === STREAM ? TEXT.toStream : TEXT.toClassic;
+        lsSet(KEY, want);
+        if (window.BSStyle && fn(BSStyle, 'apply')) BSStyle.apply(want);
+        if (want === STREAM && weak()) msg = TEXT.weak + '. ' + msg;
+        btnSync();
+        try { if (window.Lampa && Lampa.Controller && fn(Lampa.Controller, 'toggle')) Lampa.Controller.toggle('content'); } catch (e) { log('пульт', e && e.message); }
+        try { if (window.Lampa && Lampa.Noty && fn(Lampa.Noty, 'show')) Lampa.Noty.show(msg); } catch (e) {}
+        return want;
+    }
+    /** Кнопка в шапке Lampa (классический вид): один раз, как значки ядра (поиск, уведомления) — Head.addElement. */
+    function btnMake() {
+        if (S.btn || !btnOn() || !window.Lampa || !Lampa.Head || !fn(Lampa.Head, 'addElement') || typeof window.$ !== 'function') return S.btn;
+        if (!document.getElementById(BTN_CSS_ID)) {
+            var st = document.createElement('style');
+            st.id = BTN_CSS_ID;
+            st.type = 'text/css';
+            st.appendChild(document.createTextNode(BTN_CSS));
+            (document.head || document.body).appendChild(st);
+        }
+        var b = document.createElement('div'), t = document.createElement('span');
+        b.className = 'head__action selector bs-look-btn hide';
+        b.setAttribute('role', 'button');
+        b.setAttribute('tabindex', '0');
+        b.setAttribute('aria-label', TEXT.btnHint);
+        b.setAttribute('title', TEXT.btnHint);
+        b.innerHTML = BTN_ICON;
+        t.className = 'bs-look-btn__t';
+        t.textContent = TEXT.btn;
+        b.appendChild(t);
+        Lampa.Head.addElement($(b), function () { try { toggle(); } catch (e) { log('кнопка', e && e.message); } });
+        S.btn = b;
+        return b;
+    }
+    /** Видна ли кнопка шапки: включена в настройках, вид классический, открыта главная. И меню сверху «Стрима» — тоже. */
+    function btnSync() {
+        var a = null, show;
+        try { a = Lampa.Activity.active(); } catch (e) {}
+        show = btnOn() && current() !== STREAM && !!a && a.component === 'main';
+        if (show) btnMake();
+        if (S.btn) {
+            $(S.btn).toggleClass('hide', !show);
+            // кнопка была в фокусе и пропала (вид сменили, кнопку выключили) — фокус у шапки ядро поставит заново
+            if (!show) $(S.btn).removeClass('focus');
+        }
+        try { if (window.BSStream && fn(BSStream, 'lookSync')) BSStream.lookSync(); } catch (e) {}
+    }
+    function btnStart() {
+        if (!window.Lampa) return;
+        if (Lampa.SettingsApi && fn(Lampa.SettingsApi, 'addParam') && !S.btnSet) {
+            S.btnSet = true;
+            Lampa.SettingsApi.addParam({
+                component: 'bs_update',
+                param: { name: BTN_KEY, type: 'trigger', 'default': true },
+                field: { name: 'Кнопка смены вида', description: 'На главной: в классическом виде — «Стрим» в шапке справа, в «Стриме» — «Классический» в меню сверху' },
+                onChange: function (v) { lsSet(BTN_KEY, String(v === true || v === 'true')); btnSync(); }
+            });
+        }
+        if (!S.btnFollow && Lampa.Listener && fn(Lampa.Listener, 'follow')) {
+            S.btnFollow = function (e) { if (e && e.type === 'start') { try { btnSync(); } catch (x) {} } };
+            Lampa.Listener.follow('activity', S.btnFollow);
+        }
+        btnSync();
+    }
+
     function start() {
+        try { btnStart(); } catch (e) { log('кнопка вида', e && e.message); }
         if (asked() || S.done || S.open || S.timer) return;
         S.tries = 0;
         S.timer = setTimeout(attempt, TRY_MS);
@@ -445,8 +531,17 @@ var BSLook = (function () {
         '.bs-look__descr{font-size:3.6vw;min-height:0}.bs-look__hint,.bs-look__foot{font-size:3.4vw}}'
     ].join('\n');
 
+    /* кнопка в шапке: как .head__action.watch-history__filter ядра — «таблетка» со значком и словом; слово 1.4em шапки —
+     * не мельче 28 px на 1920 и 19 px на 1280; на телефоне (true--mobile) высота ядра 3em ≥ 44 px */
+    var BTN_CSS = [
+        '.head__action.bs-look-btn{width:auto;padding:0 .9em 0 .75em;border-radius:2em;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;white-space:nowrap}',
+        '.head__action.bs-look-btn svg{width:1.5em;height:1.5em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:.45em}',
+        '.head__action.bs-look-btn .bs-look-btn__t{font-size:1.4em;font-weight:600;line-height:1}',
+        'body.true--mobile .head__action.bs-look-btn{width:auto;min-height:44px;min-width:44px}'
+    ].join('\n');
+
     try { if (earlyNeed()) showEarly(); } catch (e) { log('первым', e && e.message); try { close(false, true); } catch (x) {} }
 
-    return { start: start, show: show, hold: hold, _early: function () { return S.early; }, _key: onKey, _notHome: notHome, _state: S, _verdict: verdict, _attempt: attempt, _choose: choose, _close: close, _focus: focus,
+    return { start: start, show: show, hold: hold, toggle: toggle, btnOn: btnOn, _btnSync: btnSync, _btnCss: function () { return BTN_CSS; }, _early: function () { return S.early; }, _key: onKey, _notHome: notHome, _state: S, _verdict: verdict, _attempt: attempt, _choose: choose, _close: close, _focus: focus,
         _firstFocus: firstFocus, _sources: sources, _css: function () { return CSS; }, _old: function () { return OLD_USER; } };
 })();

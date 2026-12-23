@@ -7271,10 +7271,72 @@ async function serviceTests() {
                 }
             } finally { await browser.close(); }
         })().catch(e => { t('phone layout browser: ' + e.message, false); }));
-        t('меню сверху: в «Стриме» — строка меню, пункты по порядку: S, поиск, Для вас, Фильмы, Сериалы, Мультики, Турецкие, Моё, настройки',
-            !!bar(x) && items(x).map(e => e.getAttribute('data-top')).join() === 'apps,search,home,movie,tv,kids,turk,mine,set' &&
+        t('меню сверху: в «Стриме» — строка меню, пункты по порядку: S, поиск, Для вас, Фильмы, Сериалы, Мультики, Турецкие, Моё, «Классический вид» (issue #27), настройки',
+            !!bar(x) && items(x).map(e => e.getAttribute('data-top')).join() === 'apps,search,home,movie,tv,kids,turk,mine,look,set' &&
             ['home', 'movie', 'tv', 'kids', 'turk', 'mine'].map(k => item(x, k).textContent).join() === 'Для вас,Фильмы,Сериалы,Мультики,Турецкие,Моё' &&
             item(x, 'apps').textContent === 'S');
+        {   // issue #27 (Telegram 2026-12-23): «прям на главном экране где то в углу менять тему». В «Стриме» — «Классический вид»
+            // в меню сверху (вправо с «Моё»), в классическом — «Стрим» в шапке Lampa; ОК — тот же путь, что «Стиль главной»
+            let act = { component: 'main', source: 'tmdb' }, weakF = false;
+            const fol = [], notes = [];
+            const xl = mkStream({ net, store: Object.assign({ bs_look_asked: '1' }, TNS), lampa: {
+                Head: { addElement: (w, f) => { xl.body.querySelector('.head').appendChild(w[0]); w.on('hover:enter', f); return w; } },
+                Listener: { follow: (n, f) => fol.push([n, f]), remove() {} },
+                Activity: { active: () => act, push() {}, replace() {}, backward() {}, all: () => [1] },
+                Noty: { show: m => notes.push(m) } } });
+            xl.ctx.BSDevice = { weak: () => weakF, tv: () => true };
+            vm.runInContext(fs.readFileSync(path.join(SRC, 'bslook.js'), 'utf8') + ';this.LK=BSLook;', xl.ctx);
+            const LK = xl.ctx.LK, TL = xl.M._top;
+            xl.tick(); xl.Y.start(); xl.M.start(); LK.start(); xl.flush();
+            const fire = () => fol.filter(f => f[0] === 'activity').forEach(f => f[1]({ type: 'start', component: act.component, object: act }));
+            xl.M._onActivity({ type: 'start', component: 'main', object: act }); fire();
+            const look = () => item(xl, 'look'), hbtn = () => xl.body.querySelector('.bs-look-btn');
+            const ctlL = () => xl.calls.adds.filter(z => z[0] === 'bs_stream_top').slice(-1)[0][1];
+            const set = xl.calls.settings.find(p => p.param && p.param.name === 'bs_look_btn');
+            t('смена вида: настройка «Кнопка смены вида» (bs_look_btn, вкл. по умолчанию) — в «Sunic Apps → Интерфейс» после «Стиля главной» и акцента',
+                !!set && set.param.type === 'trigger' && set.param['default'] === true && set.component === 'bs_update' && /Кнопка смены вида/.test(set.field.name) &&
+                /'bs_home_style', 'bs_stream_accent', 'bs_look_btn'/.test(fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8')));
+            t('смена вида: «Стрим», главная — «Классический вид» в меню сверху (значок + слово), кнопки в шапке нет',
+                !!look() && !has(look(), 'hide') && look().textContent === 'Классический' && /<svg/.test(look().innerHTML) && !hbtn());
+            TL.focus('mine'); TL.take('bs_stream_top'); ctlL().right();
+            const r1 = TL.state.want; ctlL().right(); const r2 = TL.state.want; ctlL().left();
+            t('смена вида: пультом — вправо с «Моё» на «Классический вид», дальше настройки, влево — обратно', r1 === 'look' && r2 === 'set' && TL.state.want === 'look');
+            xl.calls.toggles.length = 0;
+            TL.go('look');
+            t('смена вида: ОК на «Классический вид» — bs_home_style = lampa, «Стрим» выключен, пульт — главной, сообщение как вернуть',
+                xl.store.bs_home_style === 'lampa' && !xl.M.on() && !has(xl.body, 'bs-stream') && xl.calls.toggles.indexOf('content') >= 0 &&
+                /классический\. Вернуть «Стрим» — кнопкой вверху справа или в Sunic Apps → Интерфейс/.test(notes.slice(-1)[0] || ''));
+            t('смена вида: классический, главная — в шапке кнопка «Стрим» (head__action selector, подсказка), видна',
+                !!hbtn() && has(hbtn(), 'head__action') && has(hbtn(), 'selector') && !has(hbtn(), 'hide') && hbtn().textContent === 'Стрим' &&
+                hbtn().getAttribute('aria-label') === 'Вид главной: включить «Стрим»');
+            act = { component: 'category', url: 'movie' }; fire();
+            const offMain = has(hbtn(), 'hide');
+            act = { component: 'main', source: 'tmdb' }; fire();
+            t('смена вида: кнопка шапки — только на главной (на других экранах спрятана)', offMain && !has(hbtn(), 'hide'));
+            xl.calls.toggles.length = 0;
+            xl.$(hbtn()).trigger('hover:enter');
+            t('смена вида: ОК на «Стрим» в шапке — bs_home_style = stream, «Стрим» включён, кнопка шапки спрятана, сообщение как вернуть',
+                xl.store.bs_home_style === 'stream' && xl.M.on() && has(hbtn(), 'hide') && xl.calls.toggles.indexOf('content') >= 0 &&
+                /«Стрим»\. Вернуть классический/.test(notes.slice(-1)[0]) && !/легче/.test(notes.slice(-1)[0]));
+            LK.toggle(); weakF = true; LK.toggle();
+            t('смена вида: слабый ТВ — на «Стрим» переключаем, но с той же подсказкой, что экран выбора: «Для этого ТВ легче классический»',
+                xl.store.bs_home_style === 'stream' && /^Для этого ТВ легче классический\. Вид главной: «Стрим»/.test(notes.slice(-1)[0]));
+            weakF = false;
+            set.onChange(false);
+            xl.M._onActivity({ type: 'start', component: 'main', object: act });
+            TL.focus('mine'); TL.take('bs_stream_top'); ctlL().right();
+            t('смена вида: кнопку выключили — пункта в меню нет, вправо с «Моё» сразу на настройки', xl.store.bs_look_btn === 'false' && has(look(), 'hide') && TL.state.want === 'set');
+            LK.toggle(); fire();
+            t('смена вида: кнопку выключили — в шапке классического вида её тоже нет', !hbtn() || has(hbtn(), 'hide'));
+            set.onChange(true); xl.store.bs_home_style = 'kinozal'; LK.toggle();
+            t('смена вида: из «Кинозала» (классическое семейство) — на «Стрим»', xl.store.bs_home_style === 'stream');
+            act = { component: 'category', url: 'movie' }; xl.M._onActivity({ type: 'start', component: 'category', object: act });
+            t('смена вида: в «Стриме» на экране раздела «Фильмы» пункта нет (только главная)', has(look(), 'hide'));
+            const bcss = LK._btnCss(), tcss = TL.css('#D93A3A');
+            t('смена вида: стили без flex gap / var(); слово кнопки шапки 1.4em (≥ 28 px при 1920), на телефоне цель ≥ 44 px; пункт меню — flex с -webkit-',
+                !/\bgap:|var\(/.test(bcss) && /bs-look-btn__t\{font-size:1\.4em/.test(bcss) && /true--mobile \.head__action\.bs-look-btn\{[^}]*min-height:44px;min-width:44px/.test(bcss) &&
+                /\.bs-tn__i--look\{display:-webkit-box;display:-webkit-flex;display:flex/.test(tcss) && !/bs-tn__i--look[^}]*gap:/.test(tcss));
+        }
         const css = T.css('#D93A3A');
         t('меню сверху: полосы нет — класс bs-stream-top, меню Lampa — невидимое поле 1,8em (видно только открытым через S), «Ещё» спрятан, шапки Lampa нет',
             has(x.body, 'bs-stream-top') && has(x.body, 'bs-stream-rail') && /\.wrap__left\{width:1\.8em\}/.test(css) &&
