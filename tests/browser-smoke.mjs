@@ -4821,7 +4821,11 @@ async function chronoCheck(style, width) {
             vis: r ? r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1 : false,
             // обзор 2026-12-24 B7: узел в фокусе — в безопасной зоне 5 % по ширине (был в 38–50 px от края при 1920)
             safe: r ? r.left >= innerWidth * .05 - 1 && r.right <= innerWidth * .95 + 1 : false, left: r ? Math.round(r.left) : null,
-            card: ((Lampa.Activity.active() || {}).card || {}).id };
+            card: ((Lampa.Activity.active() || {}).card || {}).id,
+            // скриншот 1920: строка «КАК СВЯЗАНЫ ФИЛЬМЫ · ПОСМОТРЕНО …» заходила под «Следующий: …» — шапка не наезжает на кнопки
+            headOver: (() => { const hd = a && a.querySelector('.bs-chr__head'), tg = a && a.querySelector('.bs-chr__toggle'); if (!hd || !tg) return false;
+                return [].some.call(hd.children, e => { const x = e.getBoundingClientRect(); return [].some.call(tg.children, b => { const y = b.getBoundingClientRect();
+                    return y.width > 0 && x.right > y.left + 1 && x.left < y.right - 1 && x.bottom > y.top + 1 && x.top < y.bottom - 1; }); }); })() };
     });
     const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 600); return st(); };
     const openCard = async (id, title) => {
@@ -4837,7 +4841,7 @@ async function chronoCheck(style, width) {
     // разметка экрана: узлы на экране по вертикали и не наезжают друг на друга, шапка и легенда не наезжают на узлы
     const geom = () => page.evaluate(() => {
         const a = document.querySelector('.activity--active'), nodes = [...a.querySelectorAll('.bs-chr__node')], R = e => e.getBoundingClientRect();
-        const o = { n: nodes.length, here: a.querySelectorAll('.bs-chr__node--here').length, modes: a.querySelectorAll('.bs-chr__mode').length,
+        const o = { n: nodes.length, here: a.querySelectorAll('.bs-chr__node--here').length, modes: a.querySelectorAll('.bs-chr__mode:not(.bs-chr__mode--next)').length,
             title: (a.querySelector('.bs-chr__title') || {}).textContent || '', legend: (a.querySelector('.bs-chr__legend') || {}).textContent || '',
             pre: a.querySelectorAll('.bs-chr__node--pre').length, spin: a.querySelectorAll('.bs-chr__node--spin').length, outV: [], overlap: [], headHit: 0, legHit: 0,
             // самый мелкий текст и названия фильмов (px) — читаемость с дивана (QA9: подписи 9–15 px)
@@ -4936,6 +4940,7 @@ async function chronoCheck(style, width) {
         if (!/основная линия/.test(g.legend) || !/посмотрено/.test(g.legend)) fail(name + ': нет легенды');
         if (!/Звёздн/i.test(g.title)) fail(name + ': заголовок экрана не «Звёздные войны» (' + g.title + ')');
         if (g.outV.length) fail(name + ': узлы за краем экрана по вертикали: ' + g.outV.join(', '));
+        if (o.headOver) fail(name + ': шапка («Как связаны фильмы», название) наезжает на кнопки «Следующий / По сюжету / По выходу»');
         if (g.overlap.length) fail(name + ': узлы наезжают друг на друга: ' + g.overlap.slice(0, 5).join(', '));
         if (g.headHit || g.legHit) fail(name + ': узлы под шапкой (' + g.headHit + ') или легендой (' + g.legHit + ')');
         if (!o.vis) fail(name + ': «Вы здесь» не виден целиком');
@@ -5889,7 +5894,7 @@ async function chronoPhone(style, width, height) {
             if (key === 'mcu' && g1.vis.length && g1.visImg < Math.min(g1.vis.length, 2)) fail(name + ' ' + key + ': после свайпа у видимых фильмов нет кадров (' + g1.visImg + ' из ' + g1.vis.length + ')');
             // касание фильма на экране — его карточка
             const target = await page.evaluate(() => {
-                const ns = [...document.querySelectorAll('.activity--active .bs-chr__node:not(.bs-chr__node--br):not(.bs-chr__node--here)')].filter(e => { const b = e.getBoundingClientRect(); return b.left > 10 && b.right < innerWidth - 10 && b.top > 0 && b.bottom < innerHeight - 60; });
+                const ns = [...document.querySelectorAll('.activity--active .bs-chr__node:not(.bs-chr__node--br):not(.bs-chr__node--here)')].filter(e => { const b = e.getBoundingClientRect(); return b.left > 10 && b.right < innerWidth - 10 && b.top > 0 && b.bottom < innerHeight - (innerWidth > innerHeight ? 4 : 60); });
                 const e = ns[0]; if (!e) return null; const b = e.getBoundingClientRect(); return { id: e.getAttribute('data-id'), x: b.left + b.width / 2, y: b.top + b.height / 3 };
             });
             if (!target) { fail(name + ' ' + key + ': после свайпа нет фильма целиком на экране для касания'); continue; }

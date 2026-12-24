@@ -275,8 +275,8 @@ var BSChrono = (function () {
         // «по сюжету» — ровно фильмы линии, без повторов; иначе переключателя нет
         for (var i = 0; story && i < story.length; i++) { if (main.indexOf(story[i]) < 0 || seen[story[i]]) story = null; else seen[story[i]] = 1; }
         Object.keys(nodes).forEach(function (id) { if (nodes[id].kind !== 'main' && main.indexOf(nodes[id].at) < 0) nodes[id].at = main[0]; });
-        // ru — русское название франшизы, shared / nonum — вселенная или сборник (без «Часть N»): поля новых сборок, старые — без них
-        return { title: str(f.n, 120), ru: str(f.ru, 120), shared: !!(f.shared || f.nonum), main: main, story: story, nodes: nodes };
+        // ru — русское название франшизы, u (сборщик с 2026-12-25) / shared / nonum — вселенная или сборник (без «Часть N»): поля новых сборок, старые — без них
+        return { title: str(f.n, 120), ru: str(f.ru, 120), shared: !!(f.u || f.shared || f.nonum), main: main, story: story, nodes: nodes };
     }
     /** Wikidata с ТВ — только по нажатию, для фильма не из индекса; после любой ошибки — полчаса тишины. */
     function wdCooling() { var t = +(lsGet(KEY_WD_COOL) || 0); return t > 0 && now() - t < WD_COOL; }
@@ -581,6 +581,93 @@ var BSChrono = (function () {
         return p > 0 ? Math.round(p) : 0;
     }
 
+    /** Следующий по порядку: первый не просмотренный (не ✓) вышедший фильм линии после последнего досмотренного — по сюжету,
+     *  если выбран и есть, иначе по выходу; всё вышедшее досмотрено — null. */
+    function nextOf(model, mode, skip) {
+        var order = mode === 'story' && model.story ? model.story : model.main, day = today(), last = -1, i, n;
+        // после последнего просмотренного (посмотрел «Эпизод IV» — дальше «Эпизод V», а не «Эпизод I»); дальше нечего — с начала
+        for (i = 0; i < order.length; i++) if ((n = model.nodes[order[i]]) && watched(n) === 'done') last = i;
+        for (var k = 1; k <= order.length; k++) {
+            n = model.nodes[order[(last + k) % order.length]];
+            // skip — фильм, с которого открыт экран: кнопка «Следующий» на него же бессмысленна
+            if (n && !soonOf(n, day) && watched(n) !== 'done' && String(n.id) !== String(skip)) return n;
+        }
+        return null;
+    }
+    /** Посмотрено из вышедших фильмов линии: { done, total }. */
+    function progress(model) {
+        var day = today(), o = { done: 0, total: 0 };
+        model.main.forEach(function (id) {
+            var n = model.nodes[id];
+            if (!n || soonOf(n, day)) return;
+            o.total++;
+            if (watched(n) === 'done') o.done++;
+        });
+        return o;
+    }
+    /** Схема фильма, уже лежащая в кеше (индекс в памяти): без запросов; нет — null. */
+    function cached(id) {
+        var fid = inIndex(id), c = fid >= 0 && idx ? cacheGet('F' + idx.b + ':' + fid) : cacheGet('m' + id);
+        return c && okModel(c) && c.nodes[id] ? c : null;
+    }
+
+    /* ---------- ряд «Продолжить историю» на главной «Стрима» (обзор 2026-12-24, п. 10) ----------
+     *  Франшизы из индекса, где человек досмотрел фильм (история Lampa и память «Продолжить» bscontinue — по ✓ Lampa), и
+     *  у которых есть вышедший не просмотренный фильм: карточка — следующий по порядку. Только свои данные: индекс и схемы
+     *  франшиз из кеша; чего нет — догружаем после показа главной, отложенно, не больше STORY_FETCH файлов за запуск
+     *  (дальше — кеш 7 дней). Пусто — ряда нет. Выключается в «Sunic Apps → Интерфейс» (bs_chrono_row). */
+    var KEY_ROW = 'bs_chrono_row', STORY_FETCH = 3, STORY_CANDS = 80, STORY_MAX = 20, STORY_WAIT = 4000, storyRun = false, storyGot = 0;
+    function storyOn() { return lsGet(KEY_ROW) !== 'false'; }
+    /** Досмотренные фильмы из индекса — по одному на франшизу, свежие первыми: [{ fid, id }]. */
+    function storyCands() {
+        if (!idx) return [];
+        var list = [], out = [], seen = {}, i;
+        try { list = (Lampa.Favorite && fn(Lampa.Favorite, 'get') ? Lampa.Favorite.get({ type: 'history' }) : []) || []; } catch (e) { list = []; }
+        var recs = [];
+        try { recs = window.BSContinue && fn(window.BSContinue, '_load') ? window.BSContinue._load() || [] : []; } catch (e) { recs = []; }
+        var done = {};
+        for (i = 0; i < recs.length; i++) if (recs[i] && recs[i].card && recs[i].done) { done[recs[i].card.id] = 1; list = list.concat([recs[i].card]); }
+        for (i = 0; i < list.length && i < STORY_CANDS; i++) {
+            var c = list[i] || {}, id = tmdbId(c), fid = id ? inIndex(id) : -1;
+            if (fid < 0 || seen[fid]) continue;
+            if (!done[id] && watched({ id: id, t: str(c.title || c.original_title, 120), o: str(c.original_title, 120), d: c.release_date }) !== 'done') continue;
+            seen[fid] = 1;
+            out.push({ fid: fid, id: id });
+        }
+        return out;
+    }
+    /** Карточки ряда — синхронно, только из кеша (на главной сеть не ждём). */
+    function storyCards() {
+        if (storyOn() && !idx) indexReady(function () {});           // индекс из localStorage — сразу (сеть — как при запуске)
+        if (!storyOn() || !idx) return [];
+        var out = [], mode = lsGet(KEY_MODE) === 'release' ? 'release' : 'story';
+        storyCands().forEach(function (c) {
+            if (out.length >= STORY_MAX) return;
+            var m = cacheGet('F' + idx.b + ':' + c.fid);
+            if (!m || !okModel(m) || !m.nodes[c.id]) return;
+            var n = nextOf(m, mode);
+            if (n) out.push({ id: n.id, title: n.t, original_title: n.o || n.t, release_date: n.d, poster_path: n.p, backdrop_path: n.b, source: 'tmdb', bs_story: niceTitle(m) });
+        });
+        return out;
+    }
+    /** Недостающие схемы франшиз — после показа главной, один раз за запуск, по одной, не больше STORY_FETCH. */
+    function storyWarm() {
+        if (storyRun || !storyOn()) return;
+        storyRun = true;
+        setTimeout(function () {
+            indexReady(function (ix) {
+                if (!ix) return;
+                var need = storyCands().filter(function (c) { var m = cacheGet('F' + ix.b + ':' + c.fid); return !m || !okModel(m) || !m.nodes[c.id]; });
+                (function next() {
+                    var c = need.shift();
+                    if (!c || storyGot >= STORY_FETCH) return;
+                    storyGot++;
+                    franchise(c.fid, c.id, function () { next(); });
+                })();
+            });
+        }, STORY_WAIT);
+    }
+
     /* ---------- загрузка схемы ---------- */
 
     function curOf(m) {
@@ -670,7 +757,9 @@ var BSChrono = (function () {
         var b = document.createElement('div'), span = document.createElement('span');
         b.className = 'full-start__button selector bs-chrono-btn';
         b.innerHTML = ICON;
-        span.textContent = 'Хронология';
+        // схема франшизы уже в кеше (открывали «Хронологию») и что-то посмотрено — «Хронология · 3/11»; запросов нет
+        var cm = cached(tmdbId(m)), pg = cm ? progress(cm) : null;
+        span.textContent = 'Хронология' + (pg && pg.done ? ' · ' + pg.done + '/' + pg.total : '');
         b.appendChild(span);
         var btn = $(b), link = function () { try { if (e.link && e.link.items && e.link.items[0]) e.link.items[0].last = b; } catch (x) {} };
         btn.on('hover:focus', link).on('hover:enter', function () { link(); open(m); });
@@ -841,7 +930,12 @@ var BSChrono = (function () {
             html.addEventListener('hover:enter', function () { enterAt = now(); }, true);
         }
         div('bs-chr__kw', kick, 'Хронология · ');                     // в шапке Lampa «Хронология» уже есть — слово только в «Стриме»
-        kick.appendChild(document.createTextNode('как связаны фильмы'));
+        var kd = document.createElement('span');                      // «как связаны фильмы» — уступает место «посмотрено N из M»
+        kd.textContent = 'как связаны фильмы';
+        kick.appendChild(kd);
+        var prog = document.createElement('span'), nextEl = null, nextNode = null;
+        prog.className = 'bs-chr__prog';
+        kick.appendChild(prog);
         this.create = function () {
             load(card, function (m, err) {
                 if (dead) return;
@@ -857,13 +951,37 @@ var BSChrono = (function () {
                 draw();
                 toggleBox();
                 legendBox();
+                story();
                 refresh(true);
             });
             return this.render();
         };
+        /** «Посмотрено N из M» в шапке и «Следующий: …» — первый не просмотренный вышедший фильм в выбранном порядке
+         *  (обзор 2026-12-24, п. 9); пересчёт — после смены порядка и при возврате на экран. */
+        function story() {
+            var p = progress(model), n = nextOf(model, mode, card.id), at = btns.indexOf(nextEl);
+            // одна строка над названием: прогресс важнее подписи (вместе не помещались рядом с кнопками при 1920 в классике)
+            prog.textContent = p.done ? 'посмотрено ' + p.done + ' из ' + p.total : '';
+            kd.textContent = p.done ? '' : 'как связаны фильмы';
+            nextNode = n;
+            if (!nextEl) return;
+            if (n) {
+                nextEl.textContent = 'Следующий: ' + String(labels(model, lay ? lay.order : model.main)[n.id] || n.t || n.o || '');
+                nextEl.style.display = '';
+                if (at < 0) btns.unshift(nextEl);
+            } else {
+                nextEl.style.display = 'none';
+                if (at >= 0) btns.splice(at, 1);
+            }
+            $(html).removeClass('bs-chr--tog1').removeClass('bs-chr--tog2').addClass(n ? (model.story ? 'bs-chr--tog2' : 'bs-chr--tog1') : 'bs-chr--tog0');
+            headFit();
+        }
         function toggleBox() {
             tog.innerHTML = '';
             btns = [];
+            nextEl = div('bs-chr__mode bs-chr__mode--next selector', tog);
+            btns.push(nextEl);
+            $(nextEl).on('hover:enter', function () { if (nextNode) openFilm(nextNode); });
             if (!model.story) return;
             [['story', 'По сюжету'], ['release', 'По выходу']].forEach(function (x) {
                 var b = div('bs-chr__mode selector' + (mode === x[0] ? ' bs-chr__mode--on' : ''), tog, x[1]);
@@ -877,6 +995,7 @@ var BSChrono = (function () {
                     $(b).addClass('bs-chr__mode--on');
                     var keep = focus ? focus.id : 0;
                     draw();
+                    story();
                     focus = keep && cellEls[keep] ? cellEls[keep].cell : null;
                     refresh(false, b);
                 });
@@ -1079,6 +1198,15 @@ var BSChrono = (function () {
                 html.style.fontSize = base.toFixed(2) + 'px';
                 track.style.top = '0px';
                 track.style.top = Math.max(0, Math.round((map.offsetHeight - track.offsetHeight) / 2)) + 'px';
+                headFit();
+            } catch (e) {}
+        }
+        /** Шапка кончается перед рядом кнопок справа (ширина «Следующий: …» зависит от названия и шрифта): по замеру. */
+        function headFit() {
+            try {
+                if (tu) { head.style.right = ''; return; }
+                var t = tog.getBoundingClientRect(), r = html.getBoundingClientRect();
+                if (t.width > 0 && r.width > 0) head.style.right = Math.ceil(r.right - t.left + 16) + 'px';
             } catch (e) {}
         }
         function refresh(first, el) {
@@ -1128,7 +1256,7 @@ var BSChrono = (function () {
         this.start = function () {
             if (dead) return;
             var C = Lampa.Controller;
-            if (model && lay) remark();
+            if (model && lay) { remark(); story(); }
             C.add('content', {
                 link: self,
                 // схема из кеша рисуется ещё до показа экрана (высота 0) — размер и середину считаем, когда он на экране
@@ -1154,13 +1282,18 @@ var BSChrono = (function () {
         return [
             '.bs-chr{position:relative;overflow:hidden;background:#0B0B0C;color:#fff;font-size:' + BASE_PX + 'px}',
             '.bs-chr__head{position:absolute;left:2.6em;top:1em;right:18em}',
-            '.bs-chr__kick{font-size:1.34em;font-weight:800;letter-spacing:.12em;color:#9A9A9A;text-transform:uppercase}',
+            '.bs-chr__kick{font-size:1.34em;font-weight:800;letter-spacing:.12em;color:#9A9A9A;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__kw{display:none}',
             'body.bs-stream .bs-chr__kw{display:inline}',
             '.bs-chr__title{margin-top:.15em;font-size:1.8em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__toggle{position:absolute;right:2.6em;top:1.5em;white-space:nowrap}',
             '.bs-chr__mode{display:inline-block;margin-left:.5em;padding:.45em 1em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#DDD;font-size:1.34em;font-weight:600;' + tr('transition', 'transform .15s') + '}',
             '.bs-chr__mode--on{background:#fff;color:#000;font-weight:800}',
+            // «Следующий: …» — первым в ряду переключателя; длинное название — с многоточием (полностью — на карточке)
+            '.bs-chr__mode--next{max-width:15em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:top;margin-left:0}',
+            // шапка уступает место ряду кнопок справа: только «Следующий» / «Следующий» + «По сюжету · По выходу»
+            '.bs-chr.bs-chr--tog1 .bs-chr__head{right:30em}',
+            '.bs-chr.bs-chr--tog2 .bs-chr__head{right:46em}',
             '.bs-chr__mode.focus{box-shadow:0 0 0 2px #0B0B0C,0 0 0 6px #fff;' + tr('transform', 'scale(1.06)') + '}',
             '.bs-chr__map{position:absolute;left:0;right:0;top:5.4em;bottom:11.4em;overflow:hidden}',
             '.bs-chr__track{position:absolute;left:1.4em;top:0;' + tr('transition', 'transform .25s ease-out') + '}',
@@ -1230,6 +1363,7 @@ var BSChrono = (function () {
         return [
             'body .bs-chr.bs-chr--touch{font-size:1em;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch}',
             X + '.bs-chr__head{position:relative;left:auto;right:auto;top:auto;padding:1.5em 1.5em .5em}',
+            X + '.bs-chr__kick{white-space:normal}',
             X + '.bs-chr__title{white-space:normal}',
             X + '.bs-chr__toggle{position:relative;right:auto;top:auto;padding:.5em 1.5em 0;white-space:normal}',
             X + '.bs-chr__mode{margin:0 .75em .75em 0}',
@@ -1319,6 +1453,12 @@ var BSChrono = (function () {
             field: { name: 'Кнопка «Хронология»', description: 'На карточке фильма: все части по порядку, приквелы и ответвления' },
             onChange: function (v) { lsSet(KEY_BTN, String(v === true || v === 'true')); }
         });
+        Lampa.SettingsApi.addParam({
+            component: 'bs_update',
+            param: { name: KEY_ROW, type: 'trigger', 'default': true },
+            field: { name: 'Ряд «Продолжить историю»', description: 'На главной «Стрима»: следующий фильм серии, которую вы смотрите' },
+            onChange: function (v) { lsSet(KEY_ROW, String(v === true || v === 'true')); }
+        });
     }
     function start() {
         if (started) return;
@@ -1334,8 +1474,8 @@ var BSChrono = (function () {
         } catch (e) { log('запуск', e && e.message); }
     }
 
-    return { start: start, probe: probe, load: load, open: open,
+    return { start: start, probe: probe, load: load, open: open, storyCards: storyCards, storyWarm: storyWarm, _nextOf: nextOf, _progress: progress,
         _sparql: sparql, _commonPrefix: commonPrefix, _labels: labels, _niceTitle: niceTitle, _shared: shared, _soon: soonOf, _fromIndex: fromIndex, _idxBuild: idxBuild, _indexReady: indexReady, DATA: DATA, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
         _collName: collName, _tmdbUrls: tmdbUrls, _cacheGet: cacheGet, _cachePut: cachePut, _onFull: onFull, _curOf: curOf,
-        _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; dataBase = mirrorSaved(); }, _idx: function () { return idx; }, WD_URLS: WD_URLS };
+        _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; dataBase = mirrorSaved(); storyRun = false; storyGot = 0; }, _idx: function () { return idx; }, WD_URLS: WD_URLS };
 })();
