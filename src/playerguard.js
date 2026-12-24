@@ -39,7 +39,12 @@ var BSGuard = (function () {
 
     // Noty вставляет текст как HTML, а названия качеств приходят с серверов источников
     function noty(t, time) { try { Lampa.Noty.show(String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), { time: time || 5000 }); } catch (e) {} }
-    function log() { try { console.log.apply(console, ['BSGuard'].concat([].slice.call(arguments))); } catch (e) {} }
+    function log() {
+        var a = [].slice.call(arguments);
+        try { console.log.apply(console, ['BSGuard'].concat(a)); } catch (e) {}
+        // журнал «Статистики для сисадмина» (bsplayer.js): адреса там заменяются сервером
+        try { var P = window.BSPlayer; if (P && P.note) P.note('guard', 'сторож: ' + a.join(' ')); } catch (e) {}
+    }
 
     function playerOpen() {
         try { return !!Lampa.Player.opened(); } catch (e) { return false; }

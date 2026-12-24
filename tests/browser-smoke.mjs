@@ -2473,6 +2473,157 @@ if (process.argv.includes('--voice-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+/* «Статистика для сисадмина» (bsplayer.js, владелец 2026-12-24): включается в шестерёнке плеера, окно поверх видео слева —
+ * не перекрывает кнопки панели плеера и сообщения справа под часами, текст ≥28 px при 1920 (≥19 при 1280), в безопасной
+ * зоне; адреса потока целиком в окне нет (только сервер); после выхода из плеера окна и таймера нет.
+ * --pstats-only [--shots <папка>] */
+async function pstatsPlayer(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Статистика для сисадмина» ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const clip = await voiceClip();
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['pstats_' + width] = { steps: [] }, cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+    try {
+        await page.addInitScript(() => { try {
+            const ls = { bs_gh_update: 'false', bs_look_asked: '1', player: 'inner', bs_player_default: '1', bs_player_auto: 'false', player_timecode: 'continue', bs_resume_ask: 'off', bs_noads: 'true' };
+            for (const k in ls) localStorage.setItem(k, ls[k]);
+        } catch (e) {} });
+        await bctx.route(/^http:\/\/pstats\.test\//, r => r.fulfill({ status: 200, contentType: 'video/webm', headers: cors, body: clip }));
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => !!window.Lampa && !!Lampa.Player && !!window.BSPlayer && !!window.appready, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': Lampa не загрузилась за 90 с');
+        await page.waitForTimeout(2500);
+        await page.evaluate(() => Lampa.Player.play({ url: 'http://pstats.test/v/film.webm?token=SECRET123', title: 'Проверка статистики', timeline: Lampa.Timeline.view(Lampa.Utils.hash('pstats-test')) }));
+        const t = () => page.evaluate(() => { const v = document.querySelector('.player video'); return v ? v.currentTime : -1; });
+        for (let i = 0; i < 60 && (await t()) < 2; i++) await page.waitForTimeout(250);
+        if ((await t()) < 2) return fail(name + ': проверочное видео не пошло');
+        const off = await page.evaluate(() => ({ box: !!document.querySelector('.bs-pstats'), ls: localStorage.getItem('bs_pstats') }));
+        if (off.box) fail(name + ': окно статистики видно без включения (по умолчанию должно быть выключено)');
+        // шестерёнка плеера → «Статистика для сисадмина»
+        await page.evaluate(() => { Lampa.PlayerPanel.show(true); $('.player-panel .player-panel__settings').trigger('hover:enter'); });
+        await page.waitForTimeout(600);
+        const items = await page.evaluate(() => [...document.querySelectorAll('.selectbox-item__title')].map(e => e.textContent.trim()));
+        rep.steps.push({ gear: items });
+        if (items.indexOf('Статистика для сисадмина') < 0) return fail(name + ': в шестерёнке плеера нет «Статистика для сисадмина» (' + items.join(' | ') + ')');
+        await page.evaluate(() => { const el = [...document.querySelectorAll('.selectbox-item')].filter(e => (e.querySelector('.selectbox-item__title') || {}).textContent.trim() === 'Статистика для сисадмина')[0]; $(el).trigger('hover:enter'); });
+        await page.waitForTimeout(700);
+        await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+        await page.waitForTimeout(2300);                     // два-три тика окна
+        await page.evaluate(() => { Lampa.Noty.show('Проверка места сообщения'); Lampa.PlayerPanel.show(true); Lampa.PlayerPanel.visible(true); });
+        await page.waitForTimeout(700);
+        const g = await page.evaluate(() => {
+            const b = document.querySelector('.bs-pstats');
+            if (!b) return null;
+            const r = b.getBoundingClientRect(), cs = getComputedStyle(b), over = (a, c) => !!c && c.width > 0 && a.bottom > c.top && a.top < c.bottom && a.right > c.left && a.left < c.right;
+            const btns = [...document.querySelectorAll('.player-panel .button, .player-panel .player-panel__timeline, .player-panel__left > *, .player-panel__center > *, .player-panel__right > *')].map(e => e.getBoundingClientRect()).filter(x => x.width > 0);
+            const noty = document.querySelector('.noty'), nr = noty && getComputedStyle(noty).opacity > 0.5 ? noty.getBoundingClientRect() : null;
+            // название, плашки качества и времени ядра (.player-info) — листья с текстом
+            const info = [...document.querySelectorAll('.player-info *')].filter(e => !e.children.length && e.textContent.trim()).map(e => e.getBoundingClientRect()).filter(x => x.width > 0);
+            const px = [...b.querySelectorAll('.bs-pstats__head,.bs-pstats__k,.bs-pstats__v')].map(e => parseFloat(getComputedStyle(e).fontSize));
+            const top = document.elementFromPoint(r.left + 10, r.top + 10);
+            return { ls: localStorage.getItem('bs_pstats'), box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], vw: innerWidth, vh: innerHeight,
+                pe: cs.pointerEvents, minPx: Math.min.apply(null, px), overPanel: btns.some(x => over(r, x)), overNoty: over(r, nr), overInfo: info.some(x => over(r, x)),
+                safe: r.left >= innerWidth * 0.045 && r.top >= innerHeight * 0.045 && r.right <= innerWidth * 0.955 && r.bottom <= innerHeight * 0.955,
+                onTop: !!top && !!top.closest && !!top.closest('.bs-pstats'), text: b.textContent, ctrl: Lampa.Controller.enabled().name };
+        });
+        rep.steps.push({ on: g && Object.assign({}, g, { text: undefined }) });
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'pstats-' + width + '.png') });
+        if (!g) return fail(name + ': после пункта в шестерёнке окна статистики нет');
+        if (g.ls !== 'true') fail(name + ': выбор не запомнен (bs_pstats=' + g.ls + ')');
+        if (g.pe !== 'none') fail(name + ': окно ловит нажатия (pointer-events ' + g.pe + ')');
+        if (g.minPx < minPx) fail(name + ': текст окна ' + g.minPx + ' px (нужно ≥ ' + minPx + ')');
+        if (g.overPanel) fail(name + ': окно перекрывает панель плеера (' + JSON.stringify(g.box) + ')');
+        if (g.overNoty) fail(name + ': окно перекрывает сообщение справа (' + JSON.stringify(g.box) + ')');
+        if (g.overInfo) fail(name + ': окно перекрывает название или плашки ядра вверху (' + JSON.stringify(g.box) + ')');
+        if (!g.safe) fail(name + ': окно выходит из безопасной зоны 5% (' + JSON.stringify(g.box) + ')');
+        if (!/^player/.test(g.ctrl)) fail(name + ': пульт не у плеера («' + g.ctrl + '»)');
+        if (/SECRET123|\/v\/film/.test(g.text)) fail(name + ': в окне адрес потока целиком (путь или токен)');
+        if (!/pstats\.test \(http\)/.test(g.text) || !/встроенный/.test(g.text) || !/до кадра \d/.test(g.text)) fail(name + ': в окне нет сервера, плеера или времени до кадра (' + g.text.slice(0, 300) + ')');
+        rep.text = g.text;
+        // бюджет: одно обновление окна ≤ 2 мс при процессоре ×6 (стандарт ТВ §C2)
+        {
+            const cdp = await bctx.newCDPSession(page);
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+            const tm = await page.evaluate(() => { const T = window.BSPlayer._ps.tick, l = []; for (let i = 0; i < 40; i++) { const a = performance.now(); T(); l.push(performance.now() - a); } l.sort((x, y) => x - y); return { med: +l[20].toFixed(2), max: +l[39].toFixed(2) }; });
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+            rep.tickX6 = tm;
+            if (tm.med > 2) fail(name + ': обновление окна ' + tm.med + ' мс при CPU ×6 (нужно ≤ 2)');
+        }
+        // страницы 2 и 3 — пунктом шестерёнки «Статистика: страница …»; события — как от поиска и сторожа
+        await page.evaluate(() => { const P = window.BSPlayer; P.note('src', 'В «Z01» не открылось — пробую другой вариант'); P.note('guard', 'сторож: ссылка мёртвая 404 https://bad.example/x.m3u8?token=SECRET123');
+            P.note('src', 'Включаю из «Online Mod» в озвучке «LostFilm» — очень длинное сообщение, чтобы проверить обрезку строки журнала многоточием'); });
+        const gearPick = async (re) => {
+            await page.evaluate(() => { Lampa.PlayerPanel.show(true); $('.player-panel .player-panel__settings').trigger('hover:enter'); });
+            await page.waitForTimeout(600);
+            const hit = await page.evaluate(src => { const re = new RegExp(src); const el = [...document.querySelectorAll('.selectbox-item')].filter(e => re.test((e.querySelector('.selectbox-item__title') || {}).textContent || ''))[0]; if (!el) return false; $(el).trigger('hover:enter'); return true; }, re.source);
+            await page.waitForTimeout(700);
+            return hit;
+        };
+        const geo = () => page.evaluate(() => {
+            const b = document.querySelector('.bs-pstats');
+            if (!b) return null;
+            const r = b.getBoundingClientRect(), over = (a, c) => !!c && c.width > 0 && a.bottom > c.top && a.top < c.bottom && a.right > c.left && a.left < c.right;
+            const btns = [...document.querySelectorAll('.player-panel .button, .player-panel .player-panel__timeline, .player-panel__left > *, .player-panel__center > *, .player-panel__right > *')].map(e => e.getBoundingClientRect()).filter(x => x.width > 0);
+            const noty = document.querySelector('.noty'), nr = noty && getComputedStyle(noty).opacity > 0.5 ? noty.getBoundingClientRect() : null;
+            const px = [...b.querySelectorAll('.bs-pstats__head,.bs-pstats__k,.bs-pstats__v')].filter(e => e.offsetWidth > 0).map(e => parseFloat(getComputedStyle(e).fontSize));
+            return { head: b.querySelector('.bs-pstats__head').textContent, box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], minPx: Math.min.apply(null, px),
+                overPanel: btns.some(x => over(r, x)), overNoty: over(r, nr), safe: r.left >= innerWidth * 0.045 && r.top >= innerHeight * 0.045 && r.right <= innerWidth * 0.955 && r.bottom <= innerHeight * 0.955, text: b.innerText };
+        });
+        for (const pg of [2, 3]) {
+            if (!(await gearPick(/^Статистика: страница/))) { fail(name + ': в шестерёнке нет «Статистика: страница …»'); break; }
+            await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
+            await page.evaluate(() => { Lampa.Noty.show('Проверка места сообщения'); Lampa.PlayerPanel.show(true); Lampa.PlayerPanel.visible(true); });
+            await page.waitForTimeout(700);
+            const q = await geo();
+            rep.steps.push({ ['page' + pg]: q && Object.assign({}, q, { text: q.text.slice(0, 400) }) });
+            if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'pstats-p' + pg + '-' + width + '.png') });
+            if (!q || q.head.indexOf(pg + '/3') < 0) { fail(name + ': страница ' + pg + ' не открылась (' + (q && q.head) + ')'); continue; }
+            if (q.minPx < minPx) fail(name + ': страница ' + pg + ': текст ' + q.minPx + ' px');
+            if (q.overPanel || q.overNoty || !q.safe) fail(name + ': страница ' + pg + ' перекрывает панель/сообщение или вне безопасной зоны (' + JSON.stringify(q.box) + ')');
+            if (/SECRET123|token=|\/x\.m3u8/.test(q.text)) fail(name + ': страница ' + pg + ': в окне адрес целиком');
+            if (pg === 2 && !/ссылка мёртвая 404 bad\.example/.test(q.text)) fail(name + ': в журнале нет события сторожа с сервером (' + q.text.slice(0, 300) + ')');
+            if (pg === 2 && !/HTTP 404×1/.test(q.text)) fail(name + ': счётчик HTTP 404 не вырос');
+            if (pg === 3 && !/Sunic Apps .* · ядро Lampa \d/.test(q.text)) fail(name + ': на странице 3 нет версий');
+        }
+        // отчёт QR-кодом
+        if (!(await gearPick(/^Статистика: отчёт QR-кодом/))) fail(name + ': в шестерёнке нет «Статистика: отчёт QR-кодом»');
+        else {
+            await page.waitForTimeout(800);
+            const qr = await page.evaluate(() => { const m = document.querySelector('.modal'), code = document.querySelector('.bs-pstats-qr__code'), tx = document.querySelector('.bs-pstats-qr__text'), b = document.querySelector('.bs-pstats');
+                if (!code || !tx) return null; const r = code.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return { svg: !!code.querySelector('svg'), size: [Math.round(r.width), Math.round(r.height)], visible: r.width > 150 && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && getComputedStyle(code).visibility === 'visible' && getComputedStyle(m || code).display !== 'none', px: parseFloat(getComputedStyle(tx).fontSize), text: tx.textContent, bytes: unescape(encodeURIComponent(tx.textContent)).length, overlay: b ? getComputedStyle(b).display : 'none', ctrl: Lampa.Controller.enabled().name }; });
+            rep.steps.push({ qr: qr && Object.assign({}, qr, { text: undefined }) });
+            rep.qrText = qr && qr.text;
+            if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'pstats-qr-' + width + '.png') });
+            if (!qr) fail(name + ': окно отчёта QR не открылось');
+            else {
+                if (!qr.svg || !qr.visible) fail(name + ': QR-код не нарисован или закрыт (' + JSON.stringify(qr.size) + ')');
+                if (qr.px < minPx) fail(name + ': текст отчёта ' + qr.px + ' px (нужно ≥ ' + minPx + ')');
+                if (/SECRET123|token|https?:\/\//.test(qr.text)) fail(name + ': в отчёте адрес или токен');
+                if (qr.bytes > 700) fail(name + ': отчёт длиннее 700 байт (' + qr.bytes + ')');
+                if (qr.overlay !== 'none') fail(name + ': окно статистики поверх отчёта');
+            }
+            await page.keyboard.press('Escape'); await page.waitForTimeout(700);
+            const back = await page.evaluate(() => ({ modal: !!document.querySelector('.bs-pstats-qr'), overlay: (document.querySelector('.bs-pstats') || {}).style ? document.querySelector('.bs-pstats').style.display : 'gone', ctrl: Lampa.Controller.enabled().name, open: !!Lampa.Player.opened() }));
+            rep.steps.push({ qrBack: back });
+            if (back.modal || back.overlay !== '' || !/^player/.test(back.ctrl) || !back.open) fail(name + ': «Назад» из отчёта — не вернулись в плеер со статистикой (' + JSON.stringify(back) + ')');
+        }
+        await page.evaluate(() => Lampa.Player.close());
+        await page.waitForTimeout(1500);
+        const after = await page.evaluate(() => ({ box: !!document.querySelector('.bs-pstats'), timer: window.BSPlayer._ps.timer(), open: !!Lampa.Player.opened() }));
+        rep.steps.push({ after });
+        if (after.box || after.timer) fail(name + ': после выхода из плеера окно или таймер остались (' + JSON.stringify(after) + ')');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--pstats-only')) {
+    for (const w of [1280, 1920]) { try { await pstatsPlayer(w); } catch (e) { fail('«Статистика для сисадмина» ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 if (process.argv.includes('--turkru-only')) {
     try { await turkruSrc(1280); await turkruSrc(1920, { firstDead: true, upgrade: process.argv.includes('--from-2.4.30') }); await turkruSrc(1280, { browser: true }); } catch (e) { fail('свой источник «Турецкие сериалы»: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));

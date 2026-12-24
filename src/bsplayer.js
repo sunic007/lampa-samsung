@@ -1089,8 +1089,12 @@ var BSPlayer = (function () {
             { title: 'Сон', subtitle: 'Выключить: ' + (sleepText() || 'выключен'), bs: 'sleep' },
             { title: 'День — ярче', subtitle: dayLevel() ? 'ярче на ' + dayLevel() + '%' : 'выключен', bs: 'day' },
             { title: 'Ночь — темнее', subtitle: nightLevel() ? 'затемнение ' + nightLevel() + '%' : 'выключена', bs: 'night' },
-            { title: 'Кнопки на панели', subtitle: 'Вынести «Сон», «День», «Ночь» и другие на панель или убрать', bs: 'btns' }
-        ];
+            { title: 'Кнопки на панели', subtitle: 'Вынести «Сон», «День», «Ночь» и другие на панель или убрать', bs: 'btns' },
+            { title: 'Статистика для сисадмина', subtitle: psOn() ? 'Включена — нажмите, чтобы выключить' : 'Выключена — поверх видео: где задержка', bs: 'stats' }
+        ].concat(psOn() ? [
+            { title: 'Статистика: страница ' + (psPageNow() + 1) + ' из ' + PS_PAGES.length, subtitle: PS_PAGES[psPageNow()].name + ' — нажмите, чтобы листать', bs: 'stats_page' },
+            { title: 'Статистика: отчёт QR-кодом', subtitle: 'Сводка и события для сисадмина — сфотографировать телефоном, без интернета', bs: 'stats_qr' }
+        ] : []);
     }
     function isGearMenu(p) {
         if (!p || !p.items || !p.items.length || p.__bs) return false;
@@ -1100,10 +1104,13 @@ var BSPlayer = (function () {
     }
     function gearAction(key) {
         if (key === 'btns') return choosePanelBtns();
+        if (key === 'stats_qr') { try { return psQr(); } catch (e) { log('статистика: отчёт', e.message); return; } }
         try {
             if (key === 'sleep' && window.BSFeatures && BSFeatures._sleepNext) BSFeatures._sleepNext();
             if (key === 'day') dayNext();
             if (key === 'night') nightNext();
+            if (key === 'stats') psToggle(!psOn());
+            if (key === 'stats_page') psNextPage();
         } catch (e) { log('шестерёнка', e.message); }
         gearAgain();
     }
@@ -1126,6 +1133,593 @@ var BSPlayer = (function () {
         };
         S.show.__bs = true;
     }
+
+    /* ---------- «Статистика для сисадмина» (как у YouTube) ----------
+     * Владелец 2026-12-24: поверх видео видно, где задержка — поиск источника, сервер видео (CDN), сеть, буфер,
+     * декодирование, само приложение. Включается в шестерёнке плеера (и в «Sunic Apps → Плеер»), ключ bs_pstats,
+     * по умолчанию выключено. Три страницы (bs_pstats_page, листаются пунктом шестерёнки — пульт окно не ловит):
+     * 1 «Задержка», 2 «События и ошибки», 3 «Устройство и дорожки». «Отчёт QR-кодом» — сводка для сисадмина без
+     * отправки по сети: телефоном с экрана.
+     * Метки времени запуска, остановки, журнал событий и счётчики собираем всегда — это несколько чисел и до 15 строк на
+     * сеанс из событий ядра (Lampa.PlayerVideo.listener), hls.js (перехват trigger), сторожа (playerguard.js log) и
+     * заставки поиска (bssources.js veilSay); своих обработчиков на видео не вешаем. Окно, таймер (раз в секунду, один)
+     * и наблюдатель долгих задач — только пока включено и открыт плеер. Адрес потока не показываем нигде: только сервер
+     * (host) и http/https — без пути, параметров и токенов; в журнале адреса заменяются сервером (psClean).
+     * Сторож считает остановки только у плеера ТВ (onbufferingstart AVPlay), поэтому свой счёт — по 'waiting'/'playing'
+     * ядра: их шлют и встроенный плеер, и обёртка AVPlay. */
+    var ps = null;                                   // замеры текущего сеанса плеера
+    var psBox = null, psVals = null, psRowsEl = null, psHeadEl = null, psPage = 0, psTimer = 0, psObs = null, psLong = [], psHls = null, psAv = null, psAvAt = 0;
+    var psLog = [], psCnt = null, psDev = null, psDevAt = 0, psSubs = null, psRes = null, psResAt = 0;
+    /* Своя пауза после возврата в приложение (Smart Hub): Lampa восстанавливает AVPlay (tizen_lifecycle), вызовы AVPlay в это
+     * время запрещены. Сторож (playerguard.js) держит такую же паузу, но его может не быть (bs_guard=false, ТВ-каналы) —
+     * поэтому своя, той же длины, что у сторожа (cfg.RESUME_GRACE, 25 с). */
+    var PS_RESUME_GRACE = 25000, psResumeUntil = 0;
+    function psResumed(now) { psResumeUntil = now + PS_RESUME_GRACE; }
+    var PS_LOG_MAX = 15, PS_LOG_SHOW = 10, PS_AV_EVERY = 5000, PS_DEV_EVERY = 30000, PS_QR_BYTES = 700;
+    var PS_PAGES = [
+        { name: 'Задержка', rows: [['player', 'Плеер'], ['source', 'Источник'], ['start', 'Запуск'], ['buffer', 'Буфер'], ['net', 'Сеть'], ['frames', 'Кадры'], ['app', 'Приложение'], ['verdict', 'Где задержка']] },
+        { name: 'События и ошибки', rows: [['errors', 'Ошибки'], ['quality', 'Качество'], ['log', 'События']] },
+        { name: 'Устройство и дорожки', rows: [['device', 'ТВ'], ['versions', 'Версии'], ['link', 'Подключение'], ['audio', 'Звук'], ['voice', 'Озвучка'], ['subs', 'Субтитры'], ['verdict', 'Где задержка']] }
+    ];
+    var PS_KIND = { tizen: 'Tizen (AVPlay)', hls: 'встроенный + hls.js', dash: 'встроенный + dash.js', html5: 'встроенный (html5)' };
+    function psOn() { return lsGet('bs_pstats') === 'true'; }
+    function psPageNow() { var p = parseInt(lsGet('bs_pstats_page'), 10) || 0; return p >= 0 && p < PS_PAGES.length ? p : 0; }
+    /** Сервер потока без пути и параметров: «cdn.example.net (https)». blob: — поток собирает hls.js/dash.js в памяти. */
+    function psHost(u) {
+        u = String(u || '');
+        if (/^blob:/i.test(u)) return 'blob (поток в памяти)';
+        var m = /^([a-z][a-z0-9+.\-]*):\/\/(?:[^\/?#@]*@)?(\[[^\]\/?#]+\]|[^\/:?#]+)/i.exec(u);
+        return m ? m[2].toLowerCase() + ' (' + m[1].toLowerCase() + ')' : '';
+    }
+    function psBareHost(u) { var m = /^[a-z][a-z0-9+.\-]*:\/\/(?:[^\/?#@]*@)?(\[[^\]\/?#]+\]|[^\/:?#]+)/i.exec(String(u || '')); return m ? m[1].toLowerCase() : ''; }
+    /** Через прокси ли поток: сервер с «proxy»/«cors» в имени, путь /proxy… (Lampac /proxy/, /proxyimg/) или второй адрес
+     *  внутри пути (cors.byskaz.ru/http…, …/https://…, http%3A%2F%2F…). {via, to} — сервер прокси и, если виден, сервер видео. */
+    function psProxy(u) {
+        u = String(u || '');
+        var via = psBareHost(u);
+        if (!via) return null;
+        var rest = u.replace(/^[a-z][a-z0-9+.\-]*:\/\/[^\/?#]*/i, ''), inner = '';
+        try { inner = decodeURIComponent(rest); } catch (e) { inner = rest; }
+        var m = /(https?):\/*([^\/:?#\s]+\.[a-z0-9\-]+)/i.exec(inner);
+        var to = m ? m[2].toLowerCase() : '';
+        if (to || /(^|[.\-])(proxy|cors)/i.test(via) || /^\/(proxy|cors)/i.test(rest)) return { via: via, to: to && to !== via ? to : '' };
+        return null;
+    }
+    /** Текст для журнала и отчёта: адреса — только сервером, без почты и длинных ключей. */
+    function psClean(t) {
+        return String(t === undefined || t === null ? '' : t)
+            .replace(/[a-z][a-z0-9+.\-]*:\/\/[^\s'"<>]*/gi, function (u) { return psBareHost(u) || '…'; })
+            // адрес без протокола: //cdn.example/v.m3u8?token=…
+            .replace(/(^|[\s(\[«"'=])\/\/((?:[a-z0-9\-]+\.)+[a-z0-9\-]+)(?::\d+)?[^\s'"<>»)]*/gi, function (x, p, h) { return p + h.toLowerCase(); })
+            // явные поля ключей и входа: token=…, sig=…, password: …, Bearer …, Basic …
+            .replace(/\b(access_token|refresh_token|api_key|apikey|token|key|sig|signature|auth|password|passwd|pass|secret)(\s*[=:]\s*)[^\s&'"<>,;]+/gi, '$1$2…')
+            .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=\-]+/gi, '$1 …')
+            // голый сервер с путём или параметрами: cdn.example.net/hls/v.m3u8?sig=1 → cdn.example.net
+            .replace(/(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?::\d+)?[\/?][^\s'"<>»)]*/gi, function (x, p, h) { return p + h.toLowerCase(); })
+            .replace(/[^\s@'"<>]+@[^\s@'"<>]+\.[a-z]{2,}/gi, '…')
+            .replace(/[A-Za-z0-9_\-]{24,}/g, function (x) { return /\d/.test(x) && /[a-z]/i.test(x) ? '…' : x; })   // ключи и токены (буквы с цифрами)
+            .replace(/\s+/g, ' ').replace(/^ | $/g, '');
+    }
+    function psNum(x, d) { return x.toFixed(d).replace('.', ','); }
+    function psSec(ms) { return typeof ms === 'number' && ms >= 0 ? psNum(ms / 1000, 1) + ' с' : '—'; }
+    function psMbit(bps) { return bps > 0 ? psNum(bps / 1e6, 1) + ' Мбит/с' : '—'; }
+    function psClock(t) { var d = new Date(t), h = d.getHours(), mi = d.getMinutes(); return (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi; }
+    function psCur() { try { var v = Lampa.PlayerVideo.video(); return v && typeof v.currentTime === 'number' ? v.currentTime : -1; } catch (e) { return -1; } }
+
+    /* ---- журнал событий и счётчики ----
+     * Счётчики — на один «запуск»: от нажатия «Смотреть» (заставка поиска) или старта плеера без неё. Новый запуск —
+     * счётчики с нуля, журнал (кольцо на 15 строк) показывает только события этого запуска. */
+    function psRunNow() {
+        try { var B = window.BSSources, v = B && B._veil ? B._veil() : null; if (v && v.at) return v.at; } catch (e) {}
+        return ps ? ps.watch || ps.start : 0;
+    }
+    function psCntFresh(run) { return { run: run, http: {}, retries: 0, switches: 0, guard: 0, errors: 0, qsw: 0, qlast: null }; }
+    function psRunCheck() {
+        var r = psRunNow();
+        if (!psCnt) psCnt = psCntFresh(r);
+        else if (r && r !== psCnt.run) psCnt = psCntFresh(r);
+    }
+    var PS_GUARD_QUIET = /^(сторож: )?(сеанс|видео пошло|torrent|Телеканалы|YouTube|не подключился|канал идёт ровно|возврат)/;
+    /** Событие в журнал. kind: src (поиск источника), guard (сторож), hls, err (ошибка плеера), q (качество), stall, play.
+     *  code — HTTP-код, если известен (в счётчик ошибок по кодам). */
+    function psNote(kind, text, code, at) {
+        psRunCheck();
+        text = psClean(text).slice(0, 90);
+        if (!text) return;
+        var now = at || Date.now(), last = psLog[psLog.length - 1];
+        if (code === undefined || code === null) { var cm = /(мёртвая|HTTP|код|status)\D{0,12}([45]\d\d)\b/i.exec(text); if (cm) code = +cm[2]; }
+        if (at) for (var j = 0; j < psLog.length; j++) if (psLog[j].t === at && psLog[j].text === text) return;
+        if (last && last.text === text && !at) { last.n++; last.t = now; }
+        else {
+            var e = { t: now, kind: kind, text: text, n: 1 }, i = psLog.length;
+            while (i > 0 && psLog[i - 1].t > now) i--;          // событие задним числом (нажатие «Смотреть») — на своё место
+            psLog.splice(i, 0, e);
+            if (psLog.length > PS_LOG_MAX) psLog.shift();
+        }
+        if (code >= 400 && code < 600) psCnt.http[code] = (psCnt.http[code] || 0) + 1;
+        if (kind === 'src' && /другой вариант|другую озвучку|ищу дальше|Ищу в /i.test(text)) psCnt.switches++;
+        if (kind === 'guard' && !PS_GUARD_QUIET.test(text)) psCnt.guard++;
+        if (kind === 'err') psCnt.errors++;
+    }
+    function psEvents(run) {
+        var out = [];
+        for (var i = 0; i < psLog.length; i++) if (!run || psLog[i].t >= run - 500) out.push(psLog[i]);
+        return out;
+    }
+    function psEventText(e, run) { return (run ? '+' + psNum(Math.max(0, e.t - run) / 1000, 1) : psClock(e.t)) + ' ' + e.text + (e.n > 1 ? ' ×' + e.n : ''); }
+    /** Смена качества: 1080→720, когда и почему (вручную / сеть / авто). */
+    function psQuality(h, now) {
+        if (!ps || !(h > 0)) return;
+        if (!ps.qH) { ps.qH = h; return; }
+        if (h === ps.qH) return;
+        psRunCheck();
+        var why = ps.manualAt && now - ps.manualAt < 15000 ? 'вручную' : (ps.stallAt && now - ps.stallAt < 30000) ? 'сеть' : 'авто';
+        psCnt.qsw++;
+        psCnt.qlast = { from: ps.qH, to: h, t: now, why: why };
+        psNote('q', 'качество ' + ps.qH + '→' + h + ' (' + why + ')');
+        ps.qH = h;
+    }
+
+    /* Начало сеанса (Player 'start'): когда нажали «Смотреть» — заставка поиска (bssources.js, veil.at), когда источник
+     * отдал ссылку — BSFix.current().time; сам старт плеера — сейчас. Первая картинка — первое время больше 0,2 с. */
+    function psBegin(data) {
+        var now = Date.now(), veil = null, lp = null;
+        try { var B = window.BSSources; veil = B && B._veil ? B._veil() : null; } catch (e) {}
+        try { var F = window.BSFix; lp = F && F.current ? F.current() : null; } catch (e) {}
+        ps = { start: now, watch: veil && veil.at > 0 && veil.at <= now ? veil.at : 0, link: lp && lp.time > 0 && lp.time <= now ? lp.time : 0, frame: 0,
+            name: lp && lp.name ? String(lp.name) : '', bal: lp && lp.balanser ? String(lp.balanser) : '', voice: lp && lp.voice ? String(lp.voice) : '',
+            url: data && typeof data.url === 'string' ? data.url : '',
+            stalls: 0, stallMs: 0, lastStall: 0, stallAt: 0, waitAt: 0, waitT: -1, lastT: -1, pct: -1, frag: null, fragHost: '', plTtfb: -1, qH: 0, manualAt: 0 };
+        if (ps.link && ps.watch && ps.link < ps.watch) ps.link = 0;   // ссылка от прошлого запуска — не наша
+        psAv = null; psAvAt = 0; psSubs = null; psRes = null; psResAt = 0;
+        psRunCheck();
+        if (ps.watch) psNote('src', 'нажали «Смотреть»', null, ps.watch);
+        var px = psProxy(ps.url);
+        psNote('play', 'старт плеера: ' + (ps.name || 'источник —') + (ps.bal && ps.bal !== ps.name ? ' / ' + ps.bal : '') + ' · ' + (psBareHost(ps.url) || '—') + (px ? ' (через прокси)' : ''));
+        if (psOn()) psShow();
+    }
+    function psWait() {
+        if (!ps || !ps.frame || ps.waitAt) return;
+        ps.waitAt = Date.now(); ps.waitT = psCur(); ps.pct = -1;
+        // перемотка: время ушло от последнего показанного — это не остановка на подгрузку
+        ps.seek = ps.waitT >= 0 && ps.lastT >= 0 && Math.abs(ps.waitT - ps.lastT) > 3;
+    }
+    function psResume(t) {
+        if (!ps || !ps.waitAt) return;
+        var d = Date.now() - ps.waitAt;
+        if (typeof t === 'number' && t >= 0 && ps.waitT >= 0 && Math.abs(t - ps.waitT) > 3) ps.seek = true;
+        if (!ps.seek && d >= 300) { ps.stalls++; ps.stallMs += d; ps.lastStall = d; ps.stallAt = Date.now(); psNote('stall', 'остановка на подгрузку ' + psSec(d)); }
+        ps.waitAt = 0; ps.seek = false; ps.pct = -1;
+    }
+    function psTime(e) {
+        if (!ps) return;
+        var t = e && typeof e.current === 'number' ? e.current : psCur();
+        if (!(t >= 0)) return;
+        if (!ps.frame && t > 0.2) { ps.frame = Date.now(); psNote('play', 'первая картинка через ' + psSec(ps.frame - ps.start) + ' после старта плеера'); }
+        // 'playing' после подгрузки приходит не всегда (см. сторож) — время пошло дальше, значит, подгрузка кончилась
+        if (ps.waitAt && ps.lastT >= 0 && (t > ps.lastT + 0.2 || Math.abs(t - ps.waitT) > 3)) psResume(t);
+        ps.lastT = t;
+    }
+    function psProgress(e) { if (ps && ps.waitAt && e && typeof e.percent === 'number' && e.percent > 0) ps.pct = e.percent; }
+    function psError(e) {
+        var er = e && e.error, code = er && typeof er === 'object' ? er.code : null;
+        var text = er && typeof er === 'object' ? (er.message || er.code || '') : er;
+        psNote('err', 'ошибка плеера' + (code !== null && code !== undefined ? ' [' + code + ']' : '') + ': ' + psClean(text).slice(0, 60) + (e && e.fatal ? ' (fatal)' : ''),
+            typeof code === 'number' && code >= 400 ? code : null);
+    }
+    function psSubsEvent(e) { if (e && e.subs && typeof e.subs.length === 'number') psSubs = e.subs; }
+    function psStats(st) {
+        st = st || {};
+        var ld = st.loading || {}, t0 = ld.start || st.trequest || 0, t1 = ld.end || st.tload || 0, tf = ld.first || st.tfirst || 0;
+        return { ms: t1 > t0 && t0 ? t1 - t0 : -1, ttfb: tf > t0 && t0 ? tf - t0 : -1, bytes: st.loaded || st.total || 0 };
+    }
+    /* hls.js: последний скачанный кусок видео (время, первый байт, размер, сервер), плейлист, смены качества и ошибки.
+     * Поля у hls.js 1.x — frag.stats.loading, у старых — stats.trequest/tfirst/tload; берём что есть. Зовётся из перехвата
+     * trigger (hookHls), раз на кусок/событие. */
+    function psHlsEvent(h, ev, d) {
+        if (ev === 'hlsMediaAttached' || ev === 'hlsManifestLoading') psHls = h;
+        if (!ps || !d) return;
+        if (ev === 'hlsFragLoaded' && d.frag && (!d.frag.type || d.frag.type === 'main')) {
+            psHls = h;
+            ps.frag = psStats(d.frag.stats || d.stats);
+            ps.fragHost = psHost(d.frag.url);
+        } else if (ev === 'hlsManifestLoaded' || ev === 'hlsLevelLoaded') {
+            var p = psStats(d.stats || (d.details && d.details.stats));
+            if (p.ttfb >= 0) ps.plTtfb = p.ttfb;
+        } else if (ev === 'hlsLevelSwitched' && typeof d.level === 'number') {
+            var lv = h.levels && h.levels[d.level];
+            if (lv && lv.height) psQuality(lv.height, Date.now());
+        } else if (ev === 'hlsError') {
+            psRunCheck();
+            var code = (d.response && d.response.code) || (d.networkDetails && d.networkDetails.status) || 0;
+            if (!d.fatal) psCnt.retries++;
+            psNote('hls', 'hls.js ' + (d.details || d.type || 'ошибка') + (code ? ' HTTP ' + code : '') + (d.fatal ? ' (fatal)' : ''), code || null);
+        }
+    }
+    function psKind(v) {
+        if (!v) return '';
+        if (String(v.tagName || '').toUpperCase() === 'OBJECT' || /avplayer/i.test(String(v.type || ''))) return 'tizen';
+        if (psHls && psHls.media && psHls.media === v) return 'hls';
+        if (ps && /\.mpd(\?|#|$)/i.test(ps.url)) return 'dash';
+        return 'html5';
+    }
+    /** Плеер ТВ: скорость канала, кадр, кодек, битрейт, язык звука. Только когда AVPlay играет или на паузе и Lampa не
+     *  восстанавливает его после Smart Hub (тогда вызовы AVPlay запрещены — playerguard.js inGrace). Каждый вызов —
+     *  в try: не на всех Tizen есть. */
+    function psAvInfo() {
+        var av = window.webapis && window.webapis.avplay, o = {};
+        if (!av || Date.now() < psResumeUntil) return o;
+        try { var G = window.BSGuard; if (G && G._inGrace && G._state && G._inGrace(G._state(), Date.now())) return o; } catch (e) {}
+        try { var st = av.getState ? av.getState() : ''; if (st !== 'PLAYING' && st !== 'PAUSED') return o; } catch (e) { return o; }
+        try { if (av.getStreamingProperty) o.bw = parseInt(av.getStreamingProperty('CURRENT_BANDWIDTH'), 10) || 0; } catch (e) {}
+        try {
+            var info = av.getCurrentStreamInfo ? av.getCurrentStreamInfo() : null;
+            for (var i = 0; info && i < info.length; i++) {
+                var x = null;
+                try { x = JSON.parse(info[i].extra_info || '{}') || {}; } catch (e) { x = {}; }
+                if (info[i] && info[i].type === 'VIDEO') {
+                    o.w = parseInt(x.Width, 10) || 0; o.h = parseInt(x.Height, 10) || 0;
+                    o.codec = String(x.fourCC || '').slice(0, 12); o.br = parseInt(x.Bit_rate, 10) || 0;
+                } else if (info[i] && info[i].type === 'AUDIO') {
+                    o.audio = String(x.language || x.Language || '').slice(0, 12) + (x.fourCC ? ' ' + String(x.fourCC).slice(0, 8) : '');
+                }
+            }
+        } catch (e) {}
+        return o;
+    }
+    function psHlsBw(h) {
+        try { if (h.bandwidthEstimate > 0) return h.bandwidthEstimate; } catch (e) {}
+        try { var b = h.abrController.bwEstimator.getEstimate(); if (b > 0) return b; } catch (e) {}
+        return 0;
+    }
+    /** Сколько секунд видео уже скачано впереди. -1 — плеер не говорит (AVPlay). */
+    function psAhead(v) {
+        try {
+            var b = v.buffered, t = v.currentTime;
+            if (!b || typeof b.length !== 'number') return -1;
+            for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 0.3 && b.end(i) >= t) return b.end(i) - t;
+            return 0;
+        } catch (e) { return -1; }
+    }
+    function psFrames(v) {
+        try {
+            if (v.getVideoPlaybackQuality) { var q = v.getVideoPlaybackQuality(); return { dropped: q.droppedVideoFrames | 0, total: q.totalVideoFrames | 0 }; }
+            if (typeof v.webkitDroppedFrameCount === 'number') return { dropped: v.webkitDroppedFrameCount | 0, total: (v.webkitDecodedFrameCount | 0) + (v.webkitDroppedFrameCount | 0) };
+        } catch (e) {}
+        return null;
+    }
+    /** Первый байт ответа сервера видео у встроенного плеера без hls.js: последняя запись Resource Timing с этого сервера
+     *  (responseStart − requestStart). Чужой сервер без Timing-Allow-Origin даёт 0 — тогда «—». Раз в 5 с. */
+    function psResTtfb(host, now) {
+        if (psRes !== null && now - psResAt < PS_AV_EVERY) return psRes;
+        psResAt = now; psRes = -1;
+        try {
+            var list = window.performance && performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
+            for (var i = list.length - 1, n = 0; i >= 0 && n < 60; i--, n++) {
+                if (psBareHost(list[i].name) !== host) continue;
+                var d = list[i].responseStart - list[i].requestStart;
+                if (d > 0) { psRes = d; break; }
+            }
+        } catch (e) {}
+        return psRes;
+    }
+    function psLongMax(now) {
+        if (!psObs) return -1;
+        var mx = 0;
+        for (var i = psLong.length - 1; i >= 0 && now - psLong[i].t < 10000; i--) if (psLong[i].d > mx) mx = psLong[i].d;
+        return mx;
+    }
+    /* ---- устройство: модель, Tizen, версии, Wi-Fi/кабель. tizen.systeminfo асинхронный — спрашиваем при показе окна и не
+     * чаще раза в 30 с; ответ приходит в psDev. SSID и адреса не показываем. ---- */
+    function psDevice(now) {
+        if (psDev && now - psDevAt < PS_DEV_EVERY) return psDev;
+        var d = psDev || {};
+        psDev = d; psDevAt = now;
+        var W = window.webapis, T = window.tizen, SI = T && T.systeminfo;
+        try { if (W && W.productinfo) d.model = String(W.productinfo.getRealModel() || W.productinfo.getModel() || '').slice(0, 24); } catch (e) {}
+        try { if (SI) d.tizen = String(SI.getCapability('http://tizen.org/feature/platform.version') || '').slice(0, 10); } catch (e) {}
+        try { d.app = String(window.BS_PACKAGE_VERSION || ''); } catch (e) {}
+        try { d.core = String(Lampa.Manifest.app_version || ''); } catch (e) {}
+        try {
+            if (SI && SI.getPropertyValue) {
+                SI.getPropertyValue('NETWORK', function (n) {
+                    d.link = String((n && n.networkType) || '').toUpperCase();
+                    if (d.link === 'WIFI') {
+                        try { SI.getPropertyValue('WIFI_NETWORK', function (w) { d.wifi = w && typeof w.signalStrength === 'number' ? Math.round(w.signalStrength * 100) : -1; }, function () {}); } catch (e) {}
+                    } else d.wifi = -1;
+                }, function () {});
+            } else {
+                var c = navigator.connection;
+                if (c) d.link = c.type ? String(c.type).toUpperCase() : c.effectiveType ? 'качество связи ~' + String(c.effectiveType).toUpperCase() : '';
+            }
+        } catch (e) {}
+        return d;
+    }
+    function psAudio(kind) {
+        try {
+            if (kind === 'tizen') return psAv && psAv.audio ? psAv.audio : '';
+            if (kind === 'hls' && psHls && psHls.audioTracks && psHls.audioTracks[psHls.audioTrack]) { var a = psHls.audioTracks[psHls.audioTrack]; return String(a.name || a.lang || '').slice(0, 40); }
+            var tr = s && s.tracks;
+            for (var i = 0; tr && i < tr.length; i++) if (tr[i].selected === true || tr[i].enabled === true) return String(tr[i].label || tr[i].name || tr[i].language || '').slice(0, 40);
+        } catch (e) {}
+        return '';
+    }
+    function psSubsNow() {
+        if (!psSubs) return '';
+        for (var i = 0; i < psSubs.length; i++) { var x = psSubs[i]; if (x && (x.selected === true || x.mode === 'showing')) return String(x.label || x.language || x.name || 'вкл').slice(0, 40); }
+        return psSubs.length ? 'выкл (есть ' + psSubs.length + ')' : '';
+    }
+    /** Все замеры сейчас. Чего плеер не говорит — -1 / пусто (в окне «—»). Ни один отказ API не роняет остальное. */
+    function psCollect(now) {
+        var m = { kind: '', w: 0, h: 0, codec: '', br: 0, bw: 0, buf: -1, frames: null, heap: -1, longMax: psLongMax(now),
+            search: -1, link: -1, toFrame: -1, total: -1, waiting: -1, stalls: 0, stallMs: 0, lastStall: 0, recent: false, pct: -1,
+            name: '', bal: '', host: '', proxy: null, fragHost: '', frag: null, ttfb: -1, plTtfb: -1, audio: '', voice: '', subs: '', cnt: null, events: [], run: 0 };
+        var v = null;
+        try { v = Lampa.PlayerVideo.video(); } catch (e) {}
+        m.kind = psKind(v);
+        if (m.kind === 'tizen') {
+            if (!psAv || now - psAvAt >= PS_AV_EVERY) { psAv = psAvInfo(); psAvAt = now; if (psAv.h) psQuality(psAv.h, now); }
+            m.w = psAv.w || 0; m.h = psAv.h || 0; m.codec = psAv.codec || ''; m.br = psAv.br || 0; m.bw = psAv.bw || 0;
+        } else if (v) {
+            try { m.w = v.videoWidth | 0; m.h = v.videoHeight | 0; } catch (e) {}
+            m.buf = psAhead(v);
+            m.frames = psFrames(v);
+            if (m.kind === 'hls' && psHls) {
+                m.bw = psHlsBw(psHls);
+                try { var lv = psHls.levels && psHls.levels[psHls.currentLevel]; if (lv) { m.br = lv.bitrate || 0; m.codec = String(lv.videoCodec || '').slice(0, 12); } } catch (e) {}
+            } else if (m.h) psQuality(m.h, now);
+        }
+        if (!m.br) try { var F = window.BSFix; if (F && F.playingBitrate) m.br = F.playingBitrate() || 0; } catch (e) {}
+        try { if (window.performance && performance.memory && performance.memory.usedJSHeapSize) m.heap = performance.memory.usedJSHeapSize; } catch (e) {}
+        m.audio = psClean(psAudio(m.kind)); m.subs = psClean(psSubsNow()); m.codec = psClean(m.codec);   // имена дорожек и кодека — с чужих серверов
+        psRunCheck();
+        m.cnt = psCnt; m.run = psCnt.run; m.events = psEvents(m.run);
+        if (ps) {
+            var from = ps.watch || ps.link || ps.start, got = ps.link || ps.start;
+            if (ps.watch) m.search = got - ps.watch;
+            if (ps.link) m.link = ps.start - ps.link;
+            if (ps.frame) { m.toFrame = ps.frame - ps.start; m.total = ps.frame - from; } else m.waiting = now - ps.start;
+            m.stalls = ps.stalls; m.stallMs = ps.stallMs; m.lastStall = ps.lastStall; m.pct = ps.pct;
+            m.recent = !!((ps.stallAt && now - ps.stallAt < 60000) || (ps.waitAt && now - ps.waitAt > 1000));
+            if (ps.waitAt && !ps.seek) m.stallNow = now - ps.waitAt;
+            m.name = psClean(ps.name).slice(0, 40); m.bal = psClean(ps.bal).slice(0, 40); m.voice = psClean(ps.voice).slice(0, 40); m.frag = ps.frag; m.fragHost = ps.fragHost; m.plTtfb = ps.plTtfb;
+            var u = ps.url;
+            try { var pd = Lampa.Player.playdata(); if (pd && typeof pd.url === 'string') u = pd.url; } catch (e) {}
+            m.host = psHost(u); m.proxy = psProxy(u);
+            if (m.frag && m.frag.ttfb >= 0) m.ttfb = m.frag.ttfb;
+            else if (m.kind === 'html5' || m.kind === 'dash') m.ttfb = psResTtfb(psBareHost(u), now);
+        }
+        return m;
+    }
+    /* Где задержка — простые правила по порядку, в строке не больше двух причин:
+     *  1. пропущено больше 5% кадров (из 300 и больше) — декодирование: ТВ не успевает;
+     *  2. видео вставало на подгрузку последнюю минуту (или стоит сейчас дольше 1 с) и впереди меньше 5 с (или не знаем):
+     *     скорость известна и меньше битрейта × 1,2 — сеть; иначе — сервер видео (CDN);
+     *  3. долгая задача JS больше 200 мс за последние 10 с — приложение;
+     *  4. запуск: картинки ещё нет дольше 8 с — сервер видео не отдаёт первый кусок; поиск источника дольше 5 с; от старта
+     *     плеера до картинки дольше 5 с — сервер видео (первый кусок); от ссылки до старта плеера дольше 3 с — приложение.
+     *  Ничего — «задержек не видно». */
+    function psVerdict(m) {
+        var r = [];
+        if (m.frames && m.frames.total >= 300 && m.frames.dropped / m.frames.total > 0.05) r.push('декодирование — ТВ не успевает (качество ниже или плеер Tizen)');
+        if (m.recent && (m.buf < 0 || m.buf < 5)) r.push(m.bw > 0 && m.br > 0 && m.bw < m.br * 1.2 ? 'сеть — скорость ниже битрейта видео' : 'сервер видео (CDN) отдаёт медленно');
+        if (m.longMax > 200) r.push('приложение — долгая задача JS ' + Math.round(m.longMax) + ' мс');
+        if (m.toFrame < 0 && m.waiting > 8000) r.push('сервер видео не отдаёт первый кусок');
+        if (m.search > 5000) r.push('поиск источника (' + psSec(m.search) + ')');
+        if (m.toFrame > 5000) r.push('сервер видео — долгий первый кусок (' + psSec(m.toFrame) + ')');
+        if (m.link > 3000) r.push('приложение — долгий запуск плеера (' + psSec(m.link) + ')');
+        return r.length ? r.slice(0, 2).join('; ') : 'задержек не видно';
+    }
+    /** Запас канала: скорость / битрейт видео. Меньше 1,2× — мало (видео будет вставать). */
+    function psHeadroom(m) { return m.bw > 0 && m.br > 0 ? m.bw / m.br : -1; }
+    function psHttpText(c) {
+        var k, l = [];
+        for (k in c.http) if (c.http.hasOwnProperty(k)) l.push(k + '×' + c.http[k]);
+        return l.length ? l.join(', ') : 'нет';
+    }
+    function psSourceText(m) {
+        var part = [m.name || '—'];
+        if (m.bal && m.bal !== m.name) part.push('балансер ' + m.bal);
+        part.push(m.host || '—');
+        part.push(m.proxy ? 'через прокси ' + m.proxy.via + (m.proxy.to ? ' → ' + m.proxy.to : '') : m.host ? 'напрямую' : '—');
+        if (m.fragHost && m.fragHost !== m.host) part.push('куски: ' + m.fragHost);
+        return part.join(' · ');
+    }
+    /** Текст строк окна по замерам (все страницы сразу — дёшево, строки короткие). warn — строки, которые выделить цветом. */
+    function psText(m) {
+        var o = { warn: {} }, part, hr = psHeadroom(m), c = m.cnt || psCntFresh(0), d = psDev || {};
+        part = [PS_KIND[m.kind] || '—'];
+        if (m.w && m.h) part.push(m.w + '×' + m.h + (m.codec ? ' ' + m.codec : ''));
+        if (m.br) part.push('битрейт ' + psMbit(m.br));
+        try { part.push('экран ' + Math.round(window.innerWidth * (window.devicePixelRatio || 1)) + '×' + Math.round(window.innerHeight * (window.devicePixelRatio || 1))); } catch (e) {}
+        o.player = part.join(' · ');
+        o.source = psSourceText(m);
+        o.start = 'поиск ' + psSec(m.search) + ' · ссылка→плеер ' + psSec(m.link) + ' · до кадра ' +
+            (m.toFrame >= 0 ? psSec(m.toFrame) : m.waiting >= 0 ? 'ждём ' + psSec(m.waiting) : '—') + ' · всего ' + psSec(m.total);
+        part = ['впереди ' + (m.buf >= 0 ? psSec(m.buf * 1000) : '—')];
+        if (m.stallNow >= 0) part.push('подгрузка ' + psSec(m.stallNow) + (m.pct > 0 ? ' (' + Math.round(m.pct) + '%)' : ''));
+        part.push('остановок ' + m.stalls + (m.stalls ? ' (' + psSec(m.stallMs) + '), последняя ' + psSec(m.lastStall) : ''));
+        o.buffer = part.join(' · ');
+        part = ['сеть ' + psMbit(m.bw), 'фильм ' + psMbit(m.br), 'запас ' + (hr > 0 ? psNum(hr, 1) + '×' + (hr < 1.2 ? ' — мало' : '') : '—')];
+        if (m.frag) part.push('кусок ' + (m.frag.bytes ? psNum(m.frag.bytes / 1048576, 1) + ' МБ' : '—') + ' за ' + psSec(m.frag.ms));
+        part.push('ответ сервера ' + (m.ttfb >= 0 ? Math.round(m.ttfb) + ' мс' : '—') + (m.plTtfb >= 0 ? ', плейлист ' + Math.round(m.plTtfb) + ' мс' : ''));
+        o.net = part.join(' · ');
+        if (hr > 0 && hr < 1.2) o.warn.net = true;
+        o.frames = m.frames && m.frames.total > 0 ? 'пропущено ' + m.frames.dropped + ' из ' + m.frames.total + ' (' + psNum(m.frames.dropped * 100 / m.frames.total, 1) + '%)' : '—';
+        o.app = 'память JS ' + (m.heap > 0 ? Math.round(m.heap / 1048576) + ' МБ' : '—') + ' · долгая задача ' + (m.longMax >= 0 ? Math.round(m.longMax) + ' мс за 10 с' : '—');
+        o.verdict = psVerdict(m);
+        o.errors = 'HTTP ' + psHttpText(c) + ' · повторов ' + c.retries + ' · смен источника/варианта ' + c.switches + ' · сторож ' + c.guard + ' · ошибок плеера ' + c.errors;
+        o.quality = 'смен ' + c.qsw + (c.qlast ? ' · последняя ' + c.qlast.from + '→' + c.qlast.to + ' в ' + psClock(c.qlast.t) + ' (' + c.qlast.why + ')' : '');
+        o.log = [];
+        var ev = m.events || [], from = Math.max(0, ev.length - PS_LOG_SHOW);
+        for (var i = from; i < ev.length; i++) o.log.push(psEventText(ev[i], m.run));
+        o.device = (d.model || '—') + ' · Tizen ' + (d.tizen || '—');
+        o.versions = 'Sunic Apps ' + (d.app || '—') + ' · ядро Lampa ' + (d.core || '—');
+        o.link = !d.link ? '—' : d.link === 'WIFI' ? 'Wi-Fi' + (d.wifi >= 0 ? ', сигнал ' + d.wifi + '%' : '') : d.link === 'ETHERNET' ? 'кабель (Ethernet)' : d.link;
+        if (d.link === 'WIFI' && d.wifi >= 0 && d.wifi < 40) o.warn.link = true;
+        o.audio = m.audio || '—';
+        o.voice = m.voice || '—';
+        o.subs = m.subs || '—';
+        return o;
+    }
+    /** Сводка для сисадмина (QR-код): простой текст, без адресов, почты и ключей, не длиннее PS_QR_BYTES байт UTF-8 —
+     *  чтобы QR читался телефоном с экрана. Не влезло — сначала убираем старые события, потом обрезаем. */
+    function psBytes(t) { try { return unescape(encodeURIComponent(t)).length; } catch (e) { return t.length * 2; } }
+    function psReport(m) {
+        var o = psText(m), d = psDev || {}, c = m.cnt || psCntFresh(0), hr = psHeadroom(m), x = [];
+        var http = psHttpText(c);
+        var head = [
+            'Sunic Apps ' + (d.app || '—') + ', Lampa ' + (d.core || '—') + ', ' + (d.model || '—') + ', Tizen ' + (d.tizen || '—') + ', ' + o.link,
+            'Задержка: ' + o.verdict,
+            'Плеер: ' + (PS_KIND[m.kind] || '—') + (m.w && m.h ? ' ' + m.w + 'x' + m.h : '') + (m.codec ? ' ' + m.codec : ''),
+            'Источник: ' + (m.name || '—') + (m.bal && m.bal !== m.name ? '/' + m.bal : '') + ', ' + (psBareHost('x://' + String(m.host).split(' ')[0]) || '—') +
+                (m.proxy ? ', прокси ' + m.proxy.via : ', напрямую'),
+            'Старт: поиск ' + psSec(m.search) + ', до кадра ' + psSec(m.toFrame) + ', всего ' + psSec(m.total),
+            'Буфер ' + (m.buf >= 0 ? psSec(m.buf * 1000) : '—') + ', остановок ' + m.stalls + (m.stalls ? ' (' + psSec(m.stallMs) + ')' : ''),
+            'Сеть ' + psMbit(m.bw) + ', фильм ' + psMbit(m.br) + ', запас ' + (hr > 0 ? psNum(hr, 1) + 'x' : '—') + ', ответ ' + (m.ttfb >= 0 ? Math.round(m.ttfb) + ' мс' : '—'),
+            'Ошибки: HTTP ' + http + ', повторов ' + c.retries + ', смен ист. ' + c.switches + ', сторож ' + c.guard + ', плеер ' + c.errors +
+                (c.qsw ? ', качество ' + c.qsw + 'x' + (c.qlast ? ' ' + c.qlast.from + '>' + c.qlast.to : '') : '')
+        ];
+        for (var i = 0; i < head.length; i++) x.push(psClean(head[i]).slice(0, 110));
+        var ev = o.log.slice(), text;
+        for (var j = 0; j < ev.length; j++) ev[j] = psClean(ev[j]).slice(0, 60);
+        for (;;) {
+            text = x.join('\n') + (ev.length ? '\nСобытия:\n' + ev.join('\n') : '');
+            if (psBytes(text) <= PS_QR_BYTES || !ev.length) break;
+            ev.shift();                                          // сначала уходят старые события
+        }
+        while (psBytes(text) > PS_QR_BYTES) text = text.slice(0, text.length - 10);
+        return text;
+    }
+    /** QR-код с уровнем коррекции L (влезает больше текста, чем у Lampa.Utils.qrcode с H); нет библиотеки — как у Lampa. */
+    function psQrDraw(text, el, fail) {
+        try {
+            if (typeof window.qrcode === 'function') {
+                var qr = window.qrcode(0, 'L');
+                qr.addData(unescape(encodeURIComponent(text)), 'Byte');
+                qr.make();
+                el.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 4 });
+                return;
+            }
+        } catch (e) {}
+        try { Lampa.Utils.qrcode(text, el, fail); } catch (e) { fail(); }
+    }
+    function psLongStart() {
+        var PO = window.PerformanceObserver;
+        if (psObs || typeof PO !== 'function') return;
+        try {
+            if (PO.supportedEntryTypes && PO.supportedEntryTypes.indexOf('longtask') < 0) return;
+            psObs = new PO(function (list) {
+                var e = list.getEntries(), now = Date.now();
+                for (var i = 0; i < e.length; i++) psLong.push({ t: now, d: e[i].duration });
+                if (psLong.length > 40) psLong.splice(0, psLong.length - 40);
+            });
+            psObs.observe({ entryTypes: ['longtask'] });
+        } catch (e) { psObs = null; }
+    }
+    function psSet(el, tx) { if (el && el.__t !== tx) { el.__t = tx; el.textContent = tx; } }
+    function psWarn(row, on) {
+        if (!row || row.__w === !!on) return;
+        row.__w = !!on;
+        row.className = row.className.replace(/ bs-pstats__row--warn/g, '') + (on ? ' bs-pstats__row--warn' : '');
+    }
+    function psTick() {
+        if (!playerOpen()) return psHide();
+        if (!psVals || document.hidden || (psBox && psBox.__qr)) return;
+        var now = Date.now();
+        if (psPage === 2) psDevice(now);
+        var o = psText(psCollect(now)), rows = PS_PAGES[psPage].rows;
+        for (var i = 0; i < rows.length; i++) {
+            var k = rows[i][0];
+            if (k === 'log') {
+                for (var j = 0; j < PS_LOG_SHOW; j++) {
+                    var lt = o.log[j] || (j || o.log.length ? '' : '—'), lr = psRowsEl['log' + j];
+                    psSet(psVals['log' + j], lt);
+                    if (lr && lr.__e !== !lt) { lr.__e = !lt; lr.style.display = lt ? '' : 'none'; }   // пустые строки места не занимают
+                }
+                continue;
+            }
+            psSet(psVals[k], o[k] || '—');                       // только изменившиеся строки, без перестройки окна
+            psWarn(psRowsEl[k], o.warn[k]);
+        }
+    }
+    function psRow(box, key, label) {
+        var row = document.createElement('div'), k = document.createElement('span'), v = document.createElement('span');
+        row.className = 'bs-pstats__row bs-pstats__row--' + key;
+        k.className = 'bs-pstats__k'; k.textContent = label ? label + ':' : '';
+        v.className = 'bs-pstats__v'; v.textContent = '—';
+        row.appendChild(k); row.appendChild(v); box.appendChild(row);
+        psVals[key] = v; psRowsEl[key] = row;
+    }
+    /** Строки окна для страницы psPage (окно создаётся заново при смене страницы — это редкое действие из шестерёнки). */
+    function psBuild() {
+        var box = document.createElement('div'), head = document.createElement('div'), pg = PS_PAGES[psPage];
+        box.className = 'bs-pstats bs-pstats--p' + (psPage + 1); box.id = 'bs-pstats';
+        head.className = 'bs-pstats__head'; head.textContent = 'Статистика для сисадмина · ' + (psPage + 1) + '/' + PS_PAGES.length + ' ' + pg.name;
+        box.appendChild(head);
+        psVals = {}; psRowsEl = {}; psHeadEl = head;
+        for (var i = 0; i < pg.rows.length; i++) {
+            if (pg.rows[i][0] === 'log') {
+                var lh = document.createElement('div');
+                lh.className = 'bs-pstats__row bs-pstats__k'; lh.textContent = 'События (время от «Смотреть»):';
+                box.appendChild(lh);
+                for (var j = 0; j < PS_LOG_SHOW; j++) psRow(box, 'log' + j, '');
+                continue;
+            }
+            psRow(box, pg.rows[i][0], pg.rows[i][1]);
+        }
+        return box;
+    }
+    /** Показать окно (плеер открыт и статистика включена). Второй раз не создаёт ни окна, ни таймера. */
+    function psShow() {
+        if (!playerOpen() || !document.body) return;
+        var p = psPageNow();
+        if (psBox && psPage !== p) { if (psBox.parentNode) psBox.parentNode.removeChild(psBox); psBox = null; }
+        psPage = p;
+        if (!psBox) { psBox = psBuild(); document.body.appendChild(psBox); }
+        if (psPage === 2) psDevice(Date.now());
+        psLongStart();
+        if (!psTimer) psTimer = setInterval(psTick, 1000);
+        psTick();
+    }
+    function psHide() {
+        if (psTimer) clearInterval(psTimer);
+        psTimer = 0;
+        if (psObs) { try { psObs.disconnect(); } catch (e) {} }
+        psObs = null; psLong = [];
+        if (psBox && psBox.parentNode) psBox.parentNode.removeChild(psBox);
+        psBox = null; psVals = null; psRowsEl = null; psHeadEl = null;
+    }
+    function psToggle(v) {
+        lsSet('bs_pstats', String(!!v));
+        if (v) psShow(); else psHide();
+    }
+    function psNextPage() {
+        lsSet('bs_pstats_page', String((psPageNow() + 1) % PS_PAGES.length));
+        if (psOn()) psShow();
+    }
+    /** «Отчёт QR-кодом»: сводка и последние события — QR (телефоном с экрана) и тот же текст рядом. Ничего не отправляет.
+     *  Окно статистики на это время прячем (оно над всеми слоями плеера). Назад — закрыть, пульт снова у плеера. */
+    function psQr() {
+        var ctrl = 'player';
+        try { ctrl = Lampa.Controller.enabled().name || 'player'; } catch (e) {}
+        if (ctrl === 'select') ctrl = 'player';               // пункт выбран в шестерёнке — назад в плеер, а не в закрытое меню
+        var now = Date.now();
+        psDevice(now);
+        var text = psReport(psCollect(now));
+        var body = $('<div class="bs-pstats-qr"><div class="bs-pstats-qr__code"></div><div class="bs-pstats-qr__text"></div></div>');
+        body.find('.bs-pstats-qr__text').text(text);
+        psQrDraw(text, body.find('.bs-pstats-qr__code')[0], function () { body.find('.bs-pstats-qr__code').text('QR не построился — сфотографируйте текст'); });
+        if (psBox) { psBox.__qr = true; psBox.style.display = 'none'; }
+        var close = function () {
+            try { Lampa.Modal.close(); } catch (e) {}
+            if (psBox) { psBox.__qr = false; psBox.style.display = ''; }
+            try { Lampa.Controller.toggle(ctrl); } catch (e) {}
+        };
+        try { Lampa.Modal.open({ title: 'Отчёт для сисадмина — наведите камеру телефона', html: body, size: 'large', onBack: close }); }
+        catch (e) { close(); noty(text.slice(0, 200), 9000); }
+    }
+    function psEnd() { psHide(); ps = null; psHls = null; psAv = null; psSubs = null; }
 
     function addSettings() {
         var C = 'bs_update', api = Lampa.SettingsApi;
@@ -1153,6 +1747,11 @@ var BSPlayer = (function () {
             component: C, param: { name: 'bs_voice_btn', type: 'trigger', 'default': true },
             field: { name: 'Озвучка в плеере', description: 'Кнопка «Аудиодорожки» в плеере и жёлтая кнопка пульта: другая студия перевода, не выходя из плеера. Работает с источниками Skaz, Z01 и Lampac' },
             onChange: function (v) { lsSet('bs_voice_btn', String(v === true || v === 'true')); }
+        });
+        api.addParam({
+            component: C, param: { name: 'bs_pstats', type: 'trigger', 'default': false },
+            field: { name: 'Статистика для сисадмина', description: 'Поверх видео, как у YouTube: плеер, источник, время запуска, буфер, сеть, кадры и где задержка. Включается и в шестерёнке плеера' },
+            onChange: function (v) { psToggle(v === true || v === 'true'); }
         });
     }
 
@@ -1188,6 +1787,7 @@ var BSPlayer = (function () {
         var orig = H.prototype.trigger;
         H.prototype.trigger = function (ev, d) {
             try { audioGuard(this, ev, d); } catch (e) {}
+            try { psHlsEvent(this, ev, d); } catch (e) {}
             return orig.apply(this, arguments);
         };
         H.prototype.trigger.__bs = true;
@@ -1336,7 +1936,18 @@ var BSPlayer = (function () {
             // панели плеера (владелец 2026-12-24: «в баре плеера, если хочешь зайти в кнопки, иногда перекрывает надпись»); bs.css
             Lampa.Player.listener.follow('start', function () { playerOpenCls(true); });
             Lampa.Player.listener.follow('destroy', function () { playerOpenCls(false); });
+            // «Статистика для сисадмина»: метки запуска и остановки — всегда (дёшево), окно — если включено
+            Lampa.Player.listener.follow('start', function (d) { try { psBegin(d); } catch (e) {} });
+            Lampa.Player.listener.follow('destroy', function () { try { psEnd(); } catch (e) {} });
             var v = Lampa.PlayerVideo.listener;
+            v.follow('timeupdate', function (e) { try { psTime(e); } catch (err) {} });
+            v.follow('waiting', function () { try { psWait(); } catch (err) {} });
+            v.follow('playing', function () { try { psResume(); } catch (err) {} });
+            v.follow('progress', function (e) { try { psProgress(e); } catch (err) {} });
+            v.follow('error', function (e) { try { psError(e); } catch (err) {} });
+            v.follow('subs', function (e) { try { psSubsEvent(e); } catch (err) {} });
+            try { Lampa.PlayerPanel.listener.follow('quality', function () { if (ps) ps.manualAt = Date.now(); }); } catch (e) {}
+            try { document.addEventListener('visibilitychange', function () { if (!document.hidden) psResumed(Date.now()); }); } catch (e) {}
             v.follow('timeupdate', onTime);
             v.follow('tracks', onTracks);
             setInterval(function () { if (s) rememberTrack(); }, 15000);
@@ -1350,5 +1961,10 @@ var BSPlayer = (function () {
     function hasEndMark() { return !!(s && s.endMark); }
 
     return { start: start, hasEndMark: hasEndMark, voiceMenu: voiceKey,
-        _voice: { hook: hookGear, begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss };
+        _voice: { hook: hookGear, begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss,
+        _ps: { host: psHost, verdict: psVerdict, text: psText, collect: psCollect, begin: psBegin, end: psEnd, show: psShow, hide: psHide, toggle: psToggle, on: psOn,
+            wait: psWait, resume: psResume, time: psTime, hls: psHlsEvent, avInfo: psAvInfo, state: function () { return ps; }, timer: function () { return psTimer; }, box: function () { return psBox; }, tick: psTick,
+            note: psNote, clean: psClean, proxy: psProxy, report: psReport, bytes: psBytes, next: psNextPage, qr: psQr, error: psError, device: psDevice, cnt: function () { return psCnt; }, resumed: psResumed, RESUME_GRACE: PS_RESUME_GRACE, log: function () { return psLog; }, QR_BYTES: PS_QR_BYTES },
+        /** Событие для «Статистики для сисадмина» (сторож, поиск источника). Адреса в тексте заменяются сервером. */
+        note: function (kind, text, code) { try { psNote(kind, text, code); } catch (e) {} } };
 })();
