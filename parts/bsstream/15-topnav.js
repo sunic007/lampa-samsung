@@ -15,10 +15,11 @@
      *  bs_turk, «Моё» — главная со своим источником MINE (продолжить, мой список, история). Раздел, открытый из меню,
      *  заменяет предыдущий раздел (Activity.replace), а не копится в истории: «Назад» из раздела — на «Для вас». */
     var TOP = 'bs_stream_top', MINE = 'bs_stream_mine', TOP_ID = 'bs-tn', TOP_KEY = 'bs_stream_topnav';
-    var TOP_GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>';
+    // шестерёнка (рисунок Feather Icons «settings», MIT): прежний значок — круг с лучами — был похож на солнце (владелец 2026-12-24)
+    var TOP_GEAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
     // [ключ, подпись, значок, что сказать голосом / подсказка]
     var TOP_ITEMS = [['apps', 'S', '', 'Sunic Apps и всё меню'], ['search', '', 'search', 'Поиск'], ['home', 'Для вас'], ['movie', 'Фильмы'],
-        ['tv', 'Сериалы'], ['kids', 'Мультики'], ['turk', 'Турецкие'], ['mine', 'Моё'], ['look', 'Классический', '', 'Вид главной: включить классический'],
+        ['tv', 'Сериалы'], ['kids', 'Мультики'], ['turk', 'Турецкие'], ['mine', 'Моё'], ['look', '', 'look', 'Вид главной: включить классический'],
         ['set', '', 'gear', 'Настройки']];
     // «Классический» (issue #27, Telegram 2026-12-23: «прям на главном экране где то в углу менять тему»): справа, перед
     // настройками, — вправо с последнего раздела; только на главной («Для вас», вкладки сервисов) и если не выключен
@@ -105,8 +106,8 @@
             el.setAttribute('tabindex', '0');
             el.setAttribute('aria-label', it[3] || it[1]);
             if (it[3]) el.setAttribute('title', it[3]);
-            if (it[2]) el.innerHTML = it[2] === 'gear' ? TOP_GEAR : ICONS[it[2]];
-            if (it[0] === 'look') { el.innerHTML = TOP_LOOK; div('bs-tn__lt', el, it[1]); }
+            // «Классический» — только значок (владелец 2026-12-24: «вместо надписи оставить только иконку»); слово — в aria-label / подсказке
+            if (it[2]) el.innerHTML = it[2] === 'gear' ? TOP_GEAR : it[2] === 'look' ? TOP_LOOK : ICONS[it[2]];
             topBind(el, it[0]);
             TN.items[it[0]] = el;
         }
@@ -734,10 +735,8 @@
             '.bs-tn .bs-tn__i--apps{width:1.5em;height:1.5em;padding:0;margin-right:.55em;border-radius:.3em;background:' + A + ';color:' + SCR + ';font-weight:800;text-align:center;line-height:1.5em}',
             '.bs-tn .bs-tn__i--apps.focus{color:' + NIGHT + '}',
             '.bs-tn .bs-tn__gap{-webkit-box-flex:1;-webkit-flex:1 1 auto;flex:1 1 auto}',
-            // «Классический»: значок и слово в одной «таблетке» (без flex gap — Chromium 47); слово — тем же шрифтом, что разделы;
-            // поле справа шире: пункт длиннее разделов, в фокусе (рост 1.08) не наезжает на настройки
-            '.bs-tn .bs-tn__i--look{' + flex + ';' + mid + ';margin-right:.7em}',
-            '.bs-tn .bs-tn__i--look svg{display:block;width:1.05em;height:1.05em;margin-right:.4em;-webkit-flex-shrink:0;flex-shrink:0}',
+            // «Классический» — значок, как у настроек (bs-tn__i--ico); зазор до шестерёнки — в фокусе (рост 1.08) не наезжает
+            '.bs-tn .bs-tn__i--look{margin-right:.35em}',
             '.bs-tn .bs-tn__clock{margin-left:.6em;color:' + SCR + ';font-weight:700;font-variant-numeric:tabular-nums}',
             /* заголовок экрана (Lampa без шапки) — под меню; у раздела из меню («Фильмы», «Сериалы», «Мультики») — только место */
             'html ' + B + '.bs-tn-on .activity--active .activity__body:before{padding-top:2.6em}',

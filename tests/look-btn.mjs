@@ -30,7 +30,7 @@ const box = (page, sel) => page.evaluate(sel => {
     if (!el) return null;
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el), t = el.querySelector('.bs-tn__lt,.bs-look-btn__t') || el;
     return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, shown: cs.display !== 'none' && r.width > 0,
-        fs: parseFloat(getComputedStyle(t).fontSize), text: el.textContent.trim(), W: innerWidth, H: innerHeight };
+        fs: parseFloat(getComputedStyle(t).fontSize), text: el.textContent.trim(), aria: el.getAttribute('aria-label') || '', svg: (el.querySelector('svg') || { getBoundingClientRect: () => ({ width: 0 }) }).getBoundingClientRect().width, W: innerWidth, H: innerHeight };
 }, sel);
 // соседние пункты строки не пересекаются с нашим
 const neighbours = (page, sel, others) => page.evaluate(([sel, others]) => {
@@ -46,8 +46,9 @@ export async function checkTv(page, base, shots, width) {
     const L = '.bs-tn__i--look';
     let b = await box(page, L);
     assert.ok(b && b.shown, '«Классический вид» в меню сверху на главной: ' + JSON.stringify(b));
-    assert.equal(b.text, 'Классический');
-    assert.ok(b.fs >= minFs(width), 'Текст ≥ 28 / 19 px (ТВ): ' + b.fs);
+    assert.equal(b.text, '', 'Только значок, без слова');
+    assert.ok(/классический/.test(b.aria), 'Слово — в aria-label: ' + b.aria);
+    assert.ok(b.svg >= minFs(width), 'Значок не мельче текста разделов (≥ 28 / 19 px): ' + b.svg);
     assert.ok(b.r <= b.W * .97 && b.t >= 0, 'Внутри экрана: ' + JSON.stringify(b));
     assert.deepEqual(await neighbours(page, L, '.bs-tn__i,.bs-tn__clock'), [], 'Не наезжает на соседние пункты и часы');
     if (shots) await page.screenshot({ path: path.join(shots, 'look-stream-' + (TV ? 'tv-' : 'pc-') + width + '.png') });

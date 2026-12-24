@@ -22,6 +22,13 @@ var BSPlayer = (function () {
     function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
     function on(k, def) { var v = lsGet(k); return v === null ? def : v === 'true'; }
     // Lampa.Noty вставляет текст как HTML, а названия звуковых дорожек приходят из плейлиста потока — экранируем
+    function playerOpenCls(on) {
+        var b = document.body;
+        if (!b) return;
+        var has = (' ' + b.className + ' ').indexOf(' bs-player-open ') >= 0;
+        if (on && !has) b.className += ' bs-player-open';
+        else if (!on && has) b.className = (' ' + b.className + ' ').replace(' bs-player-open ', ' ').replace(/^ +| +$/g, '');
+    }
     function noty(t, time) { try { Lampa.Noty.show(String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), { time: time || 4000 }); } catch (e) {} }
     function log() { try { console.log.apply(console, ['BSPlayer'].concat([].slice.call(arguments))); } catch (e) {} }
 
@@ -1325,6 +1332,10 @@ var BSPlayer = (function () {
             Lampa.Player.listener.follow('start', function () { try { hookHls(); } catch (e) {} });
             Lampa.Player.listener.follow('start', begin);
             Lampa.Player.listener.follow('destroy', function () { rememberTrack(); s = null; voiceEnd(); voiceAfter(); });
+            // пока открыт плеер — сообщения («Источник не найден», «Озвучка: …») вверху по центру, а не внизу поверх кнопок
+            // панели плеера (владелец 2026-12-24: «в баре плеера, если хочешь зайти в кнопки, иногда перекрывает надпись»); bs.css
+            Lampa.Player.listener.follow('start', function () { playerOpenCls(true); });
+            Lampa.Player.listener.follow('destroy', function () { playerOpenCls(false); });
             var v = Lampa.PlayerVideo.listener;
             v.follow('timeupdate', onTime);
             v.follow('tracks', onTracks);

@@ -2437,11 +2437,30 @@ async function voicePlayer(width) {
         if (!/lost-e3\.webm/.test(v.src)) fail(name + ': следующая серия включилась не в новой озвучке (' + v.src + '; ' + v.noty.join(' / ') + ')');
         const btn2 = await btnOf();
         if (!btn2 || btn2.hide || btn2.own) fail(name + ': у следующей серии кнопка дорожек не показана (' + JSON.stringify(btn2) + ')');
+        // владелец 2026-12-24: сообщение («Источник не найден» и т. п.) закрывало кнопки панели плеера — теперь вверху
+        {
+            await page.evaluate(() => { Lampa.Noty.show('Источник не найден — проверка места сообщения'); Lampa.PlayerPanel.show(true); Lampa.PlayerPanel.visible(true); });
+            await page.waitForTimeout(700);
+            const nb = await page.evaluate(() => { const n = document.querySelector('.noty'), p = document.querySelector('.player-panel'); if (!n || !p) return null;
+                const a = n.getBoundingClientRect(), b = p.getBoundingClientRect(), cs = getComputedStyle(n), ttl = document.querySelector('.player-info__name'), tb = ttl && ttl.getBoundingClientRect();
+                return { cls: document.body.className.indexOf('bs-player-open') >= 0, vis: +cs.opacity > 0.5, noty: [Math.round(a.left), Math.round(a.top), Math.round(a.width), Math.round(a.height)], panelTop: Math.round(b.top),
+                    over: a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right, overTitle: !!tb && tb.width > 0 && a.bottom > tb.top && a.top < tb.bottom && a.right > tb.left && a.left < tb.right, inside: a.top >= 0 && a.left >= 0 && a.right <= innerWidth }; });
+            rep.steps.push({ notice: nb });
+            if (!nb) fail(name + ': нет .noty или .player-panel для проверки места сообщения');
+            else {
+                if (!nb.cls) fail(name + ': у body нет класса bs-player-open при открытом плеере');
+                if (nb.over) fail(name + ': сообщение перекрывает панель плеера (' + JSON.stringify(nb) + ')');
+                if (nb.overTitle) fail(name + ': сообщение перекрывает название в плеере (' + JSON.stringify(nb) + ')');
+                if (!nb.inside) fail(name + ': сообщение выходит за экран (' + JSON.stringify(nb) + ')');
+            }
+            if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'voice-notice-' + width + '.png') });
+        }
         // вышли из плеера — список серий под ним запрошен в новой озвучке
         await page.evaluate(() => { window.__vt.requests = []; Lampa.Player.close(); });
         await page.waitForTimeout(2600);
         const after = await page.evaluate(() => ({ req: window.__vt.requests, comp: Lampa.Activity.active().component, open: !!Lampa.Player.opened() }));
         rep.steps.push({ after });
+        if (await page.evaluate(() => document.body.className.indexOf('bs-player-open') >= 0)) fail(name + ': после выхода из плеера у body остался класс bs-player-open');
         if (after.open || after.comp !== 'lampac_voice_test') fail(name + ': после «Назад» из плеера не экран источника (' + JSON.stringify(after) + ')');
         if (after.req.join() !== 'reset,' + S + '?id=5&s=2&t=2') fail(name + ': список серий под плеером не перерисован в новой озвучке (' + after.req.join() + ')');
     } finally {
