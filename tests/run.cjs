@@ -16082,6 +16082,48 @@ async function serviceTests() {
     t('озвучка: после выхода из плеера список серий — в новой озвучке (тем же запросом, что плагин)', E.resets === 1 && E.reqd === V2 && E.replaced === 0);
     E = voiceEnv().begin(); E.M._voice.end(); E.open = false; E.M._voice.after(); E.fire(1500);
     t('озвучка: не меняли — список под плеером не трогаем', E.replaced === 0 && !E.timers.some(q => q.ms === 1500));
+    // ревью Codex 2026-12-24: три гонки при смене озвучки
+    {
+        const three = () => { const R = voiceEnv().begin(); R.pages[V3] = btns(2) + eps(3, [1, 2, 3]);
+            R.pages[S + '/video?s=2&e=2&t=3'] = JSON.stringify({ url: 'http://cdn.test/rezka-e2-1080.m3u8', quality: { '1080p': 'http://cdn.test/rezka-e2-1080.m3u8' } });
+            R.buttons.voice(); R.flush(); R.pick('LostFilm'); R.flush(); return R; };
+        const played = R => { R.M._voice.time({ current: 1234.2, duration: 3000 }); R.M._voice.time({ current: 1234.7, duration: 3000 }); R.M._voice.time({ current: 1235.2, duration: 3000 }); };
+        // №3: B ещё не подтвердилась (время не пошло), выбирают C — не даём: иначе запасной стала бы непроверенная B
+        let R = three(), n = R.requests.length;
+        R.buttons.voice(); R.pick('HDrezka Studio'); R.flush();
+        t('озвучка (ревью №3): прежняя смена ещё не подтверждена — новую не начинаем, просим подождать', R.sent.length === 1 && R.requests.length === n && R.note(/Подождите, озвучка ещё включается/) && R.saved.length === 1);
+        R.fire(15000);
+        t('озвучка (ревью №3): B не пошла — возврат на проверенную A, а не на B', R.sent.length === 2 && R.sent[1][1].url === 'http://cdn.test/dub-e2-1080.m3u8' && R.saved[R.saved.length - 1].voice_name === 'Дубляж');
+        // №2: A → B пошла, B → C не пошла — назад всё от B: поток, выбор, плейлист следующих серий, перерисовка списка
+        R = voiceEnv({ comp: { reset() { R.resets = (R.resets || 0) + 1; }, request(u) { R.reqd = u; } } }).begin(); R.pages[V3] = btns(2) + eps(3, [1, 2, 3]);
+        R.pages[S + '/video?s=2&e=2&t=3'] = JSON.stringify({ url: 'http://cdn.test/rezka-e2-1080.m3u8', quality: { '1080p': 'http://cdn.test/rezka-e2-1080.m3u8' } });
+        R.buttons.voice(); R.flush(); R.pick('LostFilm'); R.flush(); played(R);
+        R.buttons.voice(); R.pick('HDrezka Studio'); R.flush();
+        t('озвучка (ревью №2): вторая смена прошла (C играет вместо B)', R.sent.length === 2 && R.sent[1][1].url === 'http://cdn.test/rezka-e2-1080.m3u8');
+        R.M._voice.time({ current: 0, duration: 0 }); R.fire(15000);
+        t('озвучка (ревью №2): C не пошла — поток и выбор плагина от B', R.sent.length === 3 && R.sent[2][1].url === 'http://cdn.test/lost-e2-1080.m3u8' && R.saved[R.saved.length - 1].voice_name === 'LostFilm' && R.saved[R.saved.length - 1].voice_url === V2);
+        { let called = 0; const u = R.playlist[1].url; if (typeof u === 'function') u(() => { called++; }); R.flush();
+          t('озвучка (ревью №2): следующая серия плейлиста — тоже от B, а не от A', called === 1 && R.playlist[1].url === 'http://cdn.test/lost-e3-1080.m3u8'); }
+        R.M._voice.end(); R.open = false; R.M._voice.after(); R.fire(1500);
+        t('озвучка (ревью №2): список серий после выхода — перерисован в B', R.resets === 1 && R.reqd === V2);
+        // №1: ссылка следующей серии ещё ищется — озвучку менять не даём; серия включается один раз, в B
+        R = three(); played(R);
+        { let called = 0; n = R.sent.length; R.playlist[1].url(() => { called++; });
+          const before = R.requests.length;
+          R.buttons.voice(); R.pick('HDrezka Studio');
+          t('озвучка (ревью №1): серия плейлиста ещё включается — смену озвучки не начинаем, просим подождать', R.note(/Подождите, включается другая серия/) && R.requests.length === before);
+          R.flush();
+          t('озвучка (ревью №1): серия включилась один раз, поток текущей не подменяли', called === 1 && R.sent.length === n && R.playlist[1].url === 'http://cdn.test/lost-e3-1080.m3u8'); }
+        // №1: пока искали ссылку серии, озвучку вернули (B не пошла) — устаревший ответ не включает серию в B;
+        // ядру отвечаем всё равно (иначе плейлист плеера завис бы до закрытия: wait_for_loading_url) — ссылкой нынешней озвучки
+        R = three();
+        { let called = 0; R.playlist[1].url(() => { called++; }); R.M._voice.time({ current: 0, duration: 0 }); R.fire(15000); R.flush();
+          t('озвучка (ревью №1): озвучку вернули, пока искали серию, — серия включается в прежней (A), плейлист не завис', called === 1 && R.playlist[1].url === 'http://cdn.test/dub-e3-1080.m3u8'); }
+        // ссылку-функцию обернул другой модуль (в браузере с настоящим ядром так и есть) — это не «устарела»
+        R = three(); played(R);
+        { let called = 0; const g = R.playlist[1].url, n0 = R.requests.length; R.playlist[1].url = cb => g(cb); R.playlist[1].url(() => { called++; }); R.flush();
+          t('озвучка (ревью №1): ссылка-функция в обёртке другого модуля — серия включается с одного запроса', called === 1 && R.requests.length === n0 + 2 && R.playlist[1].url === 'http://cdn.test/lost-e3-1080.m3u8'); }
+    }
     // гонка источников (bsprobe.js resolve) после выноса общего прохода — как раньше
     {
         const R = voiceEnv(); let win = null;

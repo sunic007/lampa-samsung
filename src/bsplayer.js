@@ -486,7 +486,7 @@ var BSPlayer = (function () {
      * Следующие серии плейлиста плеера: их ссылки — от прежней озвучки, поэтому переводим их на новую (ссылка добывается
      * в момент перехода; нет серии в этой озвучке — прежняя ссылка и подсказка). Выбор плагина (voice_name) сохраняем —
      * список серий под плеером и «Продолжить» идут за новой озвучкой; список перерисовываем после выхода из плеера. */
-    var vs = null, vgen = 0, vcache = {}, vlast = null, vrefresh = null;
+    var vs = null, vgen = 0, vcache = {}, vlast = null, vrefresh = null, vplay = null;
     var VOICE_TITLE = 'Выбор студии';   // без «озвуч» / «перевод» в названии — см. voiceShow (Showy пересортировывает такие меню)
     var VOICE_LIFE = 10 * 60000, VOICE_BUDGET = 7000, VOICE_START = 15000;
 
@@ -518,7 +518,7 @@ var BSPlayer = (function () {
         } catch (e) {}
         if (!starts.length || !id) return null;
         return { comp: c, lp: lp, starts: starts, base: base, season: lp.season | 0, episode: lp.episode | 0,
-            key: id + '|' + lp.balanser + '|' + (lp.season | 0), nets: [], busy: false, none: false, seek: null, pending: null };
+            key: id + '|' + lp.balanser + '|' + (lp.season | 0), nets: [], busy: false, none: false, seek: null, pending: null, lazy: 0 };
     }
 
     function voiceBegin() {
@@ -672,6 +672,11 @@ var BSPlayer = (function () {
 
     function voicePick(c, v, from) {
         if (!vs || vs.busy) return;
+        // прежняя смена ещё не подтверждена (время не пошло) — ждём: иначе «прежней» для возврата стала бы непроверенная
+        // озвучка, а её таймер возврата был бы снят (ревью 2026-12-24 №3)
+        if (vs.pending) { noty('Подождите, озвучка ещё включается', 3000); return; }
+        // ядро ждёт ссылку серии из плейлиста — смена озвучки сейчас включила бы серию в прежней (№1)
+        if (vs.lazy > 0) { noty('Подождите, включается другая серия', 3000); return; }
         var sess = vs, gen = ++vgen, ended = false;
         vs.busy = true;
         noty('Включаю озвучку «' + v.title + '»…', 4000);
@@ -733,13 +738,15 @@ var BSPlayer = (function () {
         if (!work || !work.url) return false;
         var q = voiceQuality(vs.comp, f, work);
         if (!/^https?:\/\//i.test(q.url)) return false;
-        var old = { url: work.url, map: work.quality || null, name: work.quality_switched || 'auto', choice: v.item ? null : choiceGet(vs.comp), last: vlast, title: from ? from.title : '' };
+        // всё, что вернём, если новая не пойдёт: поток, выбор плагина, озвучка плейлиста и перерисовка списка — от прежней
+        var old = { url: work.url, map: work.quality || null, name: work.quality_switched || 'auto', choice: v.item ? null : choiceGet(vs.comp), last: vlast, title: from ? from.title : '',
+            play: voicePlayNow(), refresh: vrefresh };
         setStream(q, work);
         if (!v.item) choiceSet(vs.comp, { voice_name: v.title, voice_url: v.url, voice: v.index });
         vlast = { key: vs.key, name: v.title };
         vs.seek = pos > 5 ? { to: pos, until: Date.now() + 60000 } : null;
         voicePlaylist(c, v);
-        vrefresh = v.item ? null : { comp: vs.comp, url: v.url };
+        if (!v.item) vrefresh = { comp: vs.comp, url: v.url };
         noty('Озвучка: ' + v.title, 4000);
         log('озвучка сменена', v.title);
         // новая озвучка не пошла — возвращаем прежнюю (один таймер, без опроса)
@@ -765,8 +772,8 @@ var BSPlayer = (function () {
         log('озвучка не пошла — назад');
         vlast = p.old.last;
         if (p.old.choice) choiceSet(vs.comp, p.old.choice);
-        vrefresh = null;
-        voicePlaylist(null, null);
+        vrefresh = p.old.refresh;
+        if (p.old.play) voicePlaylist(p.old.play.c, p.old.play.v); else voicePlaylist(null, null);
         vs.seek = p.pos > 5 ? { to: p.pos, until: Date.now() + 60000 } : null;
         try { setStream({ url: p.old.url, name: p.old.name, map: p.old.map }, work); } catch (e) { log('озвучка: назад', e.message); }
     }
@@ -802,13 +809,24 @@ var BSPlayer = (function () {
             if (!v || v.item || !vs || !(it.episode > 0)) continue;
             voiceLazy(it, c, v);
         }
+        // фильм (v.item) плейлист не трогает — озвучка плейлиста остаётся прежней
+        if (!v || !v.item) vplay = v && vs ? { key: vs.key, c: c, v: v } : null;
+    }
+    /** Озвучка, на которую сейчас переведён плейлист плеера ({c, v}), — только если наши ссылки в нём и правда стоят
+     *  (плеер открыли заново из списка плагина — плейлист уже свой, прежнюю запись не берём). */
+    function voicePlayNow() {
+        var list = [], i;
+        if (!vplay || !vs || vplay.key !== vs.key) return null;
+        try { list = Lampa.PlayerPlaylist.get() || []; } catch (e) {}
+        for (i = 0; i < list.length; i++) if (list[i] && list[i].__bsVoice) return vplay;
+        return null;
     }
     function voiceLazy(it, c, v) {
-        var orig = it.url, comp = vs.comp;
+        var orig = it.url, comp = vs.comp, mark = { orig: orig };
         var getter = function (call) {
             var sess = vs, ended = false, timer = 0;
             var old = function () {
-                if (it.__bsVoice && it.__bsVoice.orig === orig) it.__bsVoice = null;
+                if (it.__bsVoice === mark) it.__bsVoice = null;
                 it.url = orig;
                 if (typeof orig === 'function') return orig.call(it, call);
                 call();
@@ -817,7 +835,16 @@ var BSPlayer = (function () {
                 if (ended) return;
                 ended = true;
                 clearTimeout(timer);
+                if (sess) sess.lazy--;
                 if (vs !== sess) return;                                 // плеер закрыли — серию не включаем
+                // пока искали, озвучку плейлиста сменили или вернули (метка записи — уже не наша): ответ устарел,
+                // серию в прежней озвучке не включаем. Но ядру ответить надо: оно ждёт ссылку (wait_for_loading_url в app.js
+                // снимается только в destroy плеера) и до закрытия плеера не включило бы ни одной серии — отдаём ссылку
+                // нынешней озвучки (ревью 2026-12-24 №1). Сверяем по своей метке, а не по ссылке: функцию-ссылку оборачивают и другие модули
+                if (it.__bsVoice !== mark) {
+                    if (typeof it.url === 'function') return it.url(call);
+                    return call();
+                }
                 if (r === 'ok' && f && f.url) {
                     var q = voiceQuality(comp, f, null);
                     if (/^https?:\/\//i.test(q.url)) { it.__bsVoice = null; it.url = q.url; it.quality = q.map; return call(); }
@@ -827,10 +854,11 @@ var BSPlayer = (function () {
                 old();
             };
             if (!sess || !vProbe()) return old();
+            sess.lazy++;
             timer = setTimeout(function () { end('noanswer'); }, VOICE_BUDGET + 500);
             voiceLink(sess, c, v, it.season || sess.season, it.episode, end);
         };
-        it.__bsVoice = { orig: orig };
+        it.__bsVoice = mark;
         it.url = getter;
     }
 
@@ -1240,5 +1268,5 @@ var BSPlayer = (function () {
     function hasEndMark() { return !!(s && s.endMark); }
 
     return { start: start, hasEndMark: hasEndMark, voiceMenu: voiceOpen,
-        _voice: { begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss };
+        _voice: { begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss };
 })();
