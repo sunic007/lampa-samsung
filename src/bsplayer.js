@@ -319,13 +319,13 @@ var BSPlayer = (function () {
 
     /* ---------- кнопки в панели плеера ---------- */
 
-    function addPanelButton(id, title, action) {
+    function addPanelButton(id, title, action, size) {
         try {
             var panel = Lampa.PlayerPanel.render();
             if (!panel || panel.find('.bs-btn-' + id).length) return;
             var box = panel.find('.player-panel__right').first();
             if (!box.length) return;
-            var btn = $('<div class="player-panel__box-buttons"><div class="button selector bs-panel-btn bs-btn-' + id + '" style="padding:0 .8em;width:auto;font-size:.9em">' + title + '</div></div>');
+            var btn = $('<div class="player-panel__box-buttons"><div class="button selector bs-panel-btn bs-btn-' + id + '" style="padding:0 .8em;width:auto;font-size:' + (size || '.9em') + '">' + title + '</div></div>');
             btn.find('.selector').on('hover:enter', action);
             box.prepend(btn);
         } catch (e) { log('button', e.message); }
@@ -469,6 +469,390 @@ var BSPlayer = (function () {
         lsSet('bs_track_index', JSON.stringify(list));
     }
 
+    /* ---------- «Озвучка» в плеере (задача №31) ----------
+     * Чтобы сравнить озвучки (студии перевода), приходилось выходить из плеера к списку серий. Теперь — кнопка «Озвучка»
+     * на панели (и жёлтая кнопка пульта, и пункт в шестерёнке): список озвучек, которые этот же источник даёт для этой
+     * серии, текущая отмечена; выбрали — та же серия с того же места в новой озвучке, плеер не закрывается.
+     *
+     * Только источники семейства Lampac (Skaz, Z01, серверы Lampac — экраны lampac*): озвучки у них — кнопки
+     * .videos__button на странице списка серий, её разбирает bsprobe.js (walk — до серии, fileOf — ссылка). У фильма
+     * кнопок нет — варианты перевода идут записями списка. У остальных плагинов кнопки нет, жёлтая — как раньше, дорожки.
+     * Источник с RCH (нужно своё подключение) в фоне не спросить: узнаём по ответу, кнопку убираем, жёлтая — дорожки.
+     *
+     * Подмена потока — как смена качества (событие 'quality' панели: так же сторож меняет источник в плеере): ядро
+     * возвращает на место по своей отметке времени, мы подстраховываем (seek). Сторож (playerguard.js) на 'quality'
+     * сам даёт новому потоку время. Новая озвучка не пошла за VOICE_START — возвращаем прежнюю.
+     * Запросы — только по нажатию, по одному; список помним 10 минут; плеер закрыли — ответы не нужны (поколение vgen).
+     * Следующие серии плейлиста плеера: их ссылки — от прежней озвучки, поэтому переводим их на новую (ссылка добывается
+     * в момент перехода; нет серии в этой озвучке — прежняя ссылка и подсказка). Выбор плагина (voice_name) сохраняем —
+     * список серий под плеером и «Продолжить» идут за новой озвучкой; список перерисовываем после выхода из плеера. */
+    var vs = null, vgen = 0, vcache = {}, vlast = null, vrefresh = null;
+    var VOICE_TITLE = 'O' + 'звучка';   // первая буква — латинская, см. voiceShow
+    var VOICE_LIFE = 10 * 60000, VOICE_BUDGET = 7000, VOICE_START = 15000;
+
+    function trim(t) { return String(t === undefined || t === null ? '' : t).replace(/\s+/g, ' ').replace(/^ | $/g, ''); }
+    function vProbe() { var P = window.BSProbe; return P && typeof P.walk === 'function' && typeof P.fileOf === 'function' ? P : null; }
+    function ctrlName() { try { return String(Lampa.Controller.enabled().name || ''); } catch (e) { return ''; } }
+    function qUrl(v) { return String((v && typeof v === 'object' ? v.url : v) || '').split(' or ')[0].replace(/^\s+|\s+$/g, ''); }
+
+    /** Что играет и можно ли у него спросить озвучки: {comp, lp, starts, base, key, season, episode} | null. */
+    function voiceSource() {
+        if (!on('bs_voice_btn', true)) return null;
+        var P = vProbe(), lp = null, c = null, act = null, starts = [], base = '', id = 0;
+        try { lp = window.BSFix && BSFix.current && BSFix.current(); } catch (e) {}
+        c = lp && lp.comp;
+        if (!P || !c || typeof c.requestParams !== 'function' || typeof c.getChoice !== 'function' || typeof c.saveChoice !== 'function') return null;
+        try { act = Lampa.Activity.active(); } catch (e) {}
+        if (!act || !act.activity || act.activity.component !== c || !/^lampac/i.test(String(act.component || ''))) return null;
+        id = (act.movie || act.card || {}).id || 0;
+        // страница, которую плагин показал последней (сезон и озвучка выбраны) — запомнил bsfix.js; запасной путь — от
+        // начала источника (список источников Skaz), как гонка источников
+        if (typeof c.__bsReqUrl === 'string' && /^https?:\/\//i.test(c.__bsReqUrl)) { starts.push(c.__bsReqUrl); base = c.__bsReqUrl; }
+        try {
+            var list = (P.sources && P.sources()) || [];
+            for (var i = 0; i < list.length; i++) if (list[i] && list[i].key === lp.balanser && list[i].url) {
+                var root = c.requestParams(list[i].url);
+                if (root && starts.indexOf(root) < 0) starts.push(root);
+                base = base || list[i].url;
+            }
+        } catch (e) {}
+        if (!starts.length || !id) return null;
+        return { comp: c, lp: lp, starts: starts, base: base, season: lp.season | 0, episode: lp.episode | 0,
+            key: id + '|' + lp.balanser + '|' + (lp.season | 0), nets: [], busy: false, none: false, seek: null, pending: null };
+    }
+
+    function voiceBegin() {
+        voiceEnd();
+        removePanelButton('voice');
+        try { vs = voiceSource(); } catch (e) { log('озвучка', e.message); vs = null; }
+        // текст не мельче 28 px на 1920 и 19 px на 1280 (стандарт ТВ; у панели 22,8 и 15,2 px)
+        if (vs) addPanelButton('voice', 'Озвучка', function () { voiceOpen(); }, '1.27em');
+    }
+    /** Плеер закрыли или включили другое: запросы отменяем, поздние ответы не нужны. */
+    function voiceEnd() {
+        vgen++;
+        if (!vs) return;
+        for (var i = 0; i < vs.nets.length; i++) { try { vs.nets[i].clear(); } catch (e) {} }
+        if (vs.pending) clearTimeout(vs.pending.timer);
+        clearTimeout(vs.timer);
+        vs = null;
+    }
+    function voiceOff(text) {
+        if (!vs) return;
+        vs.none = true;
+        removePanelButton('voice');
+        // дорожки видео — как жёлтая кнопка раньше; открыто другое меню (пока ждали ответ) — только подсказка
+        if (!/^player/.test(ctrlName()) || !tracksMenu()) noty(text, 4000);
+    }
+
+    /** Звуковые дорожки самого видео (меню Lampa) — как жёлтая кнопка раньше. true — меню открыто. */
+    function hasTracks() { try { var el = document.querySelector('.player-panel__tracks'); return !!el && !/\bhide\b/.test(el.className); } catch (e) { return false; } }
+    function tracksMenu() {
+        if (!hasTracks()) return false;
+        try { Lampa.PlayerPanel.show(true); } catch (e) {}
+        try { $(document.querySelector('.player-panel__tracks')).trigger('hover:enter'); } catch (e) { return false; }
+        return true;
+    }
+
+    /** Название озвучки, что играет: наш прошлый выбор в этом сезоне, иначе выбор плагина. '' — не знаем (тогда active). */
+    function voiceNow() {
+        if (vs && vlast && vlast.key === vs.key) return vlast.name;
+        try { return trim((vs.comp.getChoice() || {}).voice_name); } catch (e) { return ''; }
+    }
+    /** Озвучки со страницы источника: [{title, url, index, item}] — кнопки (сериал) или записи списка (фильм). */
+    function voiceList(page, episode, P) {
+        var out = [], b = (page && page.buttons) || [], i, seen = {};
+        for (i = 0; i < b.length; i++) {
+            var t = trim(b[i].text);
+            if (!t || !b[i].url || P.isSeasonLabel(t)) continue;
+            out.push({ title: t, url: b[i].url, index: i, active: !!b[i].active });
+        }
+        if (out.length || episode) return out;
+        var it = (page && page.items) || [];
+        for (i = 0; i < it.length; i++) {
+            if (!it[i] || (it[i].method !== 'play' && it[i].method !== 'call') || !it[i].url) continue;
+            var n = trim(it[i].translate || it[i].voice_name || it[i].text || it[i].title);
+            if (!n || seen[n]) continue;
+            seen[n] = true;
+            out.push({ title: n, item: it[i], index: -1, active: false });
+        }
+        return out;
+    }
+    function voiceCurrent(list, P) {
+        var now = voiceNow(), i;
+        for (i = 0; now && i < list.length; i++) if (list[i].title === now) return i;
+        for (i = 0; now && i < list.length; i++) if (P.sameVoice(list[i].title, now)) return i;
+        for (i = 0; !now && i < list.length; i++) if (list[i].active) return i;
+        // фильм: запись, которую включили (её подпись запомнил bsfix.js)
+        var text = vs && vs.lp ? trim(vs.lp.voice || vs.lp.text) : '';
+        for (i = 0; text && i < list.length; i++) if (list[i].item && (list[i].title === text || trim(list[i].item.text) === text)) return i;
+        return -1;
+    }
+
+    /** Кнопка «Озвучка», жёлтая кнопка пульта, пункт шестерёнки. false — озвучек у этого видео не спросить. */
+    function voiceOpen() {
+        if (!vs || vs.none) return false;
+        var P = vProbe(), sess = vs, c = vcache[vs.key];
+        if (!P) return false;
+        if (vs.busy) { noty('Ищем озвучки…', 2000); return true; }
+        if (c && Date.now() - c.at < VOICE_LIFE) { voiceShow(c); return true; }
+        var gen = ++vgen, tryAt = 0, ctrl = ctrlName(), ended = false;
+        vs.busy = true;
+        noty('Ищем озвучки…', 3000);
+        var done = function (list, page) {
+            if (ended) return;
+            ended = true;
+            clearTimeout(sess.timer);
+            if (vs !== sess || gen !== vgen) return;
+            vs.busy = false;
+            if (list === 'skip') return voiceOff('У этого источника озвучку можно сменить только в списке серий');
+            if (!list) return noty('Список озвучек не получен — попробуйте ещё раз', 4000);
+            if (list.length < 2) return voiceOff('Других озвучек у источника нет');
+            c = vcache[vs.key] = { at: Date.now(), list: list, base: page.url };
+            for (var k in vcache) if (vcache.hasOwnProperty(k) && Date.now() - vcache[k].at > VOICE_LIFE) delete vcache[k];
+            // пока искали, человек открыл другое меню (качество, шестерёнка) — не перебиваем: список готов к следующему нажатию
+            if (ctrlName() !== ctrl && !/^player/.test(ctrlName())) return;
+            voiceShow(c);
+        };
+        var next = function () {
+            var start = sess.starts[tryAt++];
+            P.walk(start, sess.base || start, { season: sess.season, episode: sess.episode, voice: voiceNow() }, Date.now() + VOICE_BUDGET, sess.nets, function (v, d) {
+                if (vs !== sess || gen !== vgen) return;
+                if (v === 'skip') return done('skip');
+                var list = d && d.page ? voiceList(d.page, sess.episode, P) : [];
+                if ((v !== 'item' || list.length < 2) && tryAt < sess.starts.length) return next();   // страница не та — от начала источника
+                if (v === 'noanswer' && !list.length) return done(null);
+                done(list, d || {});
+            });
+        };
+        sess.timer = setTimeout(function () { voiceCancel(sess); done(null); }, VOICE_BUDGET + 1500);
+        next();
+        return true;
+    }
+    function voiceCancel(sess) {
+        for (var i = 0; i < sess.nets.length; i++) { try { sess.nets[i].clear(); } catch (e) {} }
+        sess.nets.length = 0;
+    }
+
+    function voiceShow(c) {
+        var P = vProbe(), cur = voiceCurrent(c.list, P), ctrl = /^player/.test(ctrlName()) ? ctrlName() : 'player';
+        var items = c.list.map(function (v, i) { return { title: esc(v.title.slice(0, 80)), selected: i === cur, voice: i }; });
+        if (hasTracks()) items.push({ title: 'Аудиодорожки…', subtitle: 'Дорожки внутри этого видео', tracks: true });
+        /* Заголовок «Озвучка» — с латинской «O» в начале (на экране то же самое). Плагин Showy (smotret24, online.js:
+         * isVoiceMenu / wrappedShow) оборачивает Lampa.Select.show для всех и любое меню, в названии которого есть «озвуч»
+         * или «перевод», пересортировывает как свой список озвучек (проверка в браузере 2026-12-24: порядок расходился с
+         * источником, «Аудиодорожки…» уехали бы в середину). Наше меню — в порядке источника. */
+        Lampa.Select.show({
+            title: VOICE_TITLE,
+            items: items,
+            onBack: function () { Lampa.Controller.toggle(ctrl); },
+            onSelect: function (a) {
+                Lampa.Controller.toggle(ctrl);
+                if (a.tracks) { tracksMenu(); return; }
+                if (a.voice === cur || !c.list[a.voice]) return;
+                voicePick(c, c.list[a.voice], cur >= 0 ? c.list[cur] : null);
+            }
+        });
+    }
+
+    /** Ссылка той же серии в озвучке v: cb(итог, {url, quality}) — 'ok' | 'missing' | 'other' | 'nolink' | 'skip' | 'noanswer'. */
+    function voiceLink(sess, c, v, season, episode, cb) {
+        var P = vProbe(), deadline = Date.now() + VOICE_BUDGET;
+        if (!P) return cb('nolink');
+        if (v.item) return P.fileOf(v.item, c.base, deadline, sess.nets, cb);
+        P.walk(v.url, c.base || sess.base, { season: season, episode: episode, voice: v.title }, deadline, sess.nets, function (r, d) {
+            if (r !== 'item') return cb(r);
+            // сервер отдал список другой озвучки (отмечена не та) — не включаем молча не то, что выбрали
+            var b = (d.page && d.page.buttons) || [], act = null;
+            for (var i = 0; i < b.length; i++) if (b[i].active && !P.isSeasonLabel(trim(b[i].text))) act = b[i];
+            if (act && !P.sameVoice(trim(act.text), v.title) && trim(act.text) !== v.title) return cb('other');
+            P.fileOf(d.item, d.url, deadline, sess.nets, cb);
+        });
+    }
+
+    function voicePick(c, v, from) {
+        if (!vs || vs.busy) return;
+        var sess = vs, gen = ++vgen, ended = false;
+        vs.busy = true;
+        noty('Включаю озвучку «' + v.title + '»…', 4000);
+        var end = function (r, f) {
+            if (ended) return;
+            ended = true;
+            clearTimeout(sess.timer);
+            if (vs !== sess || gen !== vgen) return;
+            vs.busy = false;
+            if (r === 'ok' && f && f.url) { try { if (voiceSwap(c, v, from, f)) return; } catch (e) { log('озвучка', e.message); } }
+            noty(r === 'missing' ? 'В озвучке «' + v.title + '» этой серии нет — остаёмся на текущей' : 'Не удалось включить озвучку «' + v.title + '», остаёмся на текущей', 6000);
+        };
+        sess.timer = setTimeout(function () { voiceCancel(sess); end('noanswer'); }, VOICE_BUDGET + 500);
+        voiceLink(sess, c, v, sess.season, sess.episode, end);
+    }
+
+    /** Качество для новой ссылки: то же, что играло (подпись), иначе — по умолчанию плагина. {url, name, map}. */
+    function voiceQuality(comp, f, work) {
+        var d = { url: f.url, quality: f.quality && typeof f.quality === 'object' ? f.quality : null }, k, name = '', was = '';
+        try { comp.setDefaultQuality(d); } catch (e) {}
+        var url = qUrl(d.url), map = d.quality, has = false;
+        if (map) {
+            for (k in map) if (map.hasOwnProperty(k)) has = true;
+            if (work && work.quality && typeof work.quality === 'object') for (k in work.quality) if (work.quality.hasOwnProperty(k) && qUrl(work.quality[k]) === qUrl(work.url)) was = k;
+            was = was || String((work && work.quality_switched) || '');
+            if (was && map.hasOwnProperty(was) && qUrl(map[was])) url = qUrl(map[was]);
+            for (k in map) if (map.hasOwnProperty(k) && qUrl(map[k]) === url) name = k;
+        }
+        return { url: url, name: name || 'auto', map: has ? map : null };
+    }
+
+    function choiceGet(comp) { try { var ch = comp.getChoice() || {}; return { voice_name: ch.voice_name, voice_url: ch.voice_url, voice: ch.voice }; } catch (e) { return null; } }
+    /* Как сам плагин при выборе озвучки в фильтре: voice_name, voice_url (по нему он ищет первым делом) и номер кнопки. */
+    function choiceSet(comp, o) {
+        try {
+            var ch = comp.getChoice();
+            if (!ch) return;
+            ch.voice_name = o.voice_name || '';
+            if (o.voice_url === undefined) delete ch.voice_url; else ch.voice_url = o.voice_url;
+            if (typeof o.voice === 'number' && o.voice >= 0) ch.voice = o.voice;
+            comp.saveChoice(ch);
+        } catch (e) { log('озвучка: выбор', e.message); }
+    }
+
+    function setStream(q, work) {
+        if (work) work.quality = q.map;
+        try {
+            if (q.map) Lampa.PlayerPanel.quality(q.map, q.url);
+            else $('.player-panel__quality').addClass('hide');           // качества были от прежней озвучки
+        } catch (e) {}
+        Lampa.PlayerPanel.listener.send('quality', { name: q.name, url: q.url });
+    }
+
+    /** Подменить поток в открытом плеере. true — подменили. */
+    function voiceSwap(c, v, from, f) {
+        var work = null, pos = 0, sess = vs;
+        try { work = Lampa.Player.playdata(); } catch (e) {}
+        try { pos = Lampa.PlayerVideo.video().currentTime || 0; } catch (e) {}
+        if (!work || !work.url) return false;
+        var q = voiceQuality(vs.comp, f, work);
+        if (!/^https?:\/\//i.test(q.url)) return false;
+        var old = { url: work.url, map: work.quality || null, name: work.quality_switched || 'auto', choice: v.item ? null : choiceGet(vs.comp), last: vlast, title: from ? from.title : '' };
+        setStream(q, work);
+        if (!v.item) choiceSet(vs.comp, { voice_name: v.title, voice_url: v.url, voice: v.index });
+        vlast = { key: vs.key, name: v.title };
+        vs.seek = pos > 5 ? { to: pos, until: Date.now() + 60000 } : null;
+        voicePlaylist(c, v);
+        vrefresh = v.item ? null : { comp: vs.comp, url: v.url };
+        noty('Озвучка: ' + v.title, 4000);
+        log('озвучка сменена', v.title);
+        // новая озвучка не пошла — возвращаем прежнюю (один таймер, без опроса)
+        if (vs.pending) clearTimeout(vs.pending.timer);
+        vs.pending = { old: old, title: v.title, pos: pos, last: -1, ok: 0 };
+        var wait = function () {
+            if (vs !== sess || !sess.pending) return;
+            var paused = false;
+            try { paused = Lampa.PlayerVideo.video().paused === true; } catch (e) {}
+            if (paused && !sess.pending.again) { sess.pending.again = true; sess.pending.timer = setTimeout(wait, VOICE_START); return; }
+            voiceBack();
+        };
+        vs.pending.timer = setTimeout(wait, VOICE_START);
+        return true;
+    }
+    function voiceBack() {
+        var p = vs && vs.pending, work = null;
+        if (!p) return;
+        vs.pending = null;
+        try { work = Lampa.Player.playdata(); } catch (e) {}
+        if (!work) return;
+        noty('Озвучка «' + p.title + '» не запустилась — вернул прежнюю', 6000);
+        log('озвучка не пошла — назад');
+        vlast = p.old.last;
+        if (p.old.choice) choiceSet(vs.comp, p.old.choice);
+        vrefresh = null;
+        voicePlaylist(null, null);
+        vs.seek = p.pos > 5 ? { to: p.pos, until: Date.now() + 60000 } : null;
+        try { setStream({ url: p.old.url, name: p.old.name, map: p.old.map }, work); } catch (e) { log('озвучка: назад', e.message); }
+    }
+    /** Время пошло — новая озвучка играет; и возврат на место, если ядро не вернуло само. */
+    function voiceTime(e) {
+        if (!vs || !e) return;
+        var t = typeof e.current === 'number' ? e.current : NaN, sk = vs.seek, p = vs.pending;
+        if (isNaN(t)) return;
+        if (sk) {
+            if (Date.now() > sk.until || t >= sk.to - 5) vs.seek = null;
+            else if ((e.duration || 0) > sk.to) { vs.seek = null; try { Lampa.PlayerVideo.to(sk.to); } catch (err) {} return; }
+        }
+        if (p) {
+            // «пошло» — время дважды сдвинулось понемногу (прыжок на место после подмены — ещё не воспроизведение)
+            if (p.last >= 0 && t > p.last && t - p.last < 3) p.ok++;
+            p.last = t;
+            if (p.ok >= 2) { clearTimeout(p.timer); vs.pending = null; }
+        }
+    }
+
+    /* Следующие серии в плейлисте плеера — в новой озвучке: ссылку добываем при переходе (ядро умеет ссылку-функцию).
+     * v = null — вернуть ссылки как были. Плеер закрыли, пока искали, — не отвечаем (иначе ядро открыло бы плеер снова). */
+    function voicePlaylist(c, v) {
+        var list = [], i, work = null;
+        try { list = Lampa.PlayerPlaylist.get() || []; } catch (e) {}
+        try { work = Lampa.Player.playdata(); } catch (e) {}
+        for (i = 0; i < list.length; i++) {
+            var it = list[i];
+            // запись того, что играет, — тот же объект, что у плеера (плагин кладёт его и в плейлист): его ссылку не трогаем,
+            // по ней сторож перезапускает поток
+            if (!it || typeof it !== 'object' || it === work) continue;
+            if (it.__bsVoice) { it.url = it.__bsVoice.orig; it.__bsVoice = null; }
+            if (!v || v.item || !vs || !(it.episode > 0)) continue;
+            voiceLazy(it, c, v);
+        }
+    }
+    function voiceLazy(it, c, v) {
+        var orig = it.url, comp = vs.comp;
+        var getter = function (call) {
+            var sess = vs, ended = false, timer = 0;
+            var old = function () {
+                if (it.__bsVoice && it.__bsVoice.orig === orig) it.__bsVoice = null;
+                it.url = orig;
+                if (typeof orig === 'function') return orig.call(it, call);
+                call();
+            };
+            var end = function (r, f) {
+                if (ended) return;
+                ended = true;
+                clearTimeout(timer);
+                if (vs !== sess) return;                                 // плеер закрыли — серию не включаем
+                if (r === 'ok' && f && f.url) {
+                    var q = voiceQuality(comp, f, null);
+                    if (/^https?:\/\//i.test(q.url)) { it.__bsVoice = null; it.url = q.url; it.quality = q.map; return call(); }
+                }
+                noty('В озвучке «' + v.title + '» ' + (r === 'missing' ? 'этой серии нет' : 'серия не открылась') + ' — включаю прежнюю озвучку', 6000);
+                if (vlast && sess && vlast.key === sess.key) vlast = null;
+                old();
+            };
+            if (!sess || !vProbe()) return old();
+            timer = setTimeout(function () { end('noanswer'); }, VOICE_BUDGET + 500);
+            voiceLink(sess, c, v, it.season || sess.season, it.episode, end);
+        };
+        it.__bsVoice = { orig: orig };
+        it.url = getter;
+    }
+
+    /* Вышли из плеера после смены озвучки: список серий под плеером — всё ещё прежней озвучки (нажали бы серию —
+     * включилась бы она). Перерисовываем его: тем же запросом, что плагин (reset + request страницы озвучки), иначе —
+     * перезагрузкой экрана (выбор озвучки сохранён). Идёт переход на следующий сезон (bswatch.js) — не мешаем. */
+    function voiceAfter() {
+        var r = vrefresh;
+        vrefresh = null;
+        if (!r) return;
+        setTimeout(function () {
+            try {
+                var act = Lampa.Activity.active();
+                // плеер снова открыт (следующая серия из плейлиста) — перерисуем, когда из него выйдут
+                if (playerOpen()) { if (!vrefresh) vrefresh = r; return; }
+                if (!act || !act.activity || act.activity.component !== r.comp || act.lampac_continue_episode) return;
+                if (typeof r.comp.reset === 'function' && typeof r.comp.request === 'function' && typeof r.comp.__bsReqUrl === 'string') { r.comp.reset(); r.comp.request(r.url); }
+                else Lampa.Activity.replace();
+            } catch (e) { log('озвучка: список', e.message); }
+        }, 1500);
+    }
+
     /* ---------- сеанс ---------- */
 
     function begin(data) {
@@ -487,6 +871,7 @@ var BSPlayer = (function () {
             }
         } catch (e) {}
         nightApply();
+        voiceBegin();
         log('сеанс', s.card && s.card.id, 's' + (s.season | 0) + 'e' + (s.episode | 0));
     }
 
@@ -520,6 +905,7 @@ var BSPlayer = (function () {
     function otherVideo(prev, d) { return !!prev && Math.abs(d - prev) > Math.max(30, prev * 0.05); }
     function onTime(e) {
         if (!s) return;
+        try { voiceTime(e); } catch (err) {}
         try { sampleBandwidth(); } catch (err) {}
         // видео пересоздаётся при смене качества и плеера — «День» ставим заново (раз в 2 с хватает)
         if (Date.now() - dayCheckAt > 2000) { dayCheckAt = Date.now(); dayApply(); }
@@ -539,6 +925,7 @@ var BSPlayer = (function () {
      * субтитры), и кнопка вернулась бы. Значок настроек плеера не прячется: через него и качество, и дорожки. */
     var PANEL_BTNS = [
         ['sleep', 'Сон (таймер)', '.bs-btn-sleep'], ['day', 'День (ярче)', '.bs-btn-day'], ['night', 'Ночь (темнее)', '.bs-btn-night'],
+        ['voice', 'Озвучка (другая студия)', '.bs-btn-voice'],
         ['quality', 'Качество', '.player-panel__quality'], ['tracks', 'Звуковые дорожки', '.player-panel__tracks'],
         ['subs', 'Субтитры', '.player-panel__subs'], ['flow', 'Поток', '.player-panel__flow'], ['pip', 'Картинка в картинке', '.player-panel__pip'],
         ['volume', 'Громкость', '.player-panel__volume'], ['fullscreen', 'Во весь экран', '.player-panel__fullscreen']
@@ -590,12 +977,13 @@ var BSPlayer = (function () {
     function sleepText() { try { return window.BSFeatures && BSFeatures._sleepLabel ? BSFeatures._sleepLabel() : ''; } catch (e) { return ''; } }
     function gearItems() {
         return [
-            { title: 'Sunic Apps', separator: true },
+            { title: 'Sunic Apps', separator: true }
+        ].concat(vs && !vs.none ? [{ title: 'Озвучка', subtitle: 'Другая студия перевода у этого источника', bs: 'voice' }] : []).concat([
             { title: 'Сон', subtitle: 'Выключить: ' + (sleepText() || 'выключен'), bs: 'sleep' },
             { title: 'День — ярче', subtitle: dayLevel() ? 'ярче на ' + dayLevel() + '%' : 'выключен', bs: 'day' },
             { title: 'Ночь — темнее', subtitle: nightLevel() ? 'затемнение ' + nightLevel() + '%' : 'выключена', bs: 'night' },
             { title: 'Кнопки на панели', subtitle: 'Вынести «Сон», «День», «Ночь» и другие на панель или убрать', bs: 'btns' }
-        ];
+        ]);
     }
     function isGearMenu(p) {
         if (!p || !p.items || !p.items.length || p.__bs) return false;
@@ -605,6 +993,8 @@ var BSPlayer = (function () {
     }
     function gearAction(key) {
         if (key === 'btns') return choosePanelBtns();
+        // меню шестерёнки закрыто — пульт возвращаем панели: список озвучек придёт позже (запрос) и откроется поверх неё
+        if (key === 'voice') { try { Lampa.Controller.toggle('player_panel'); } catch (e) {} voiceOpen(); return; }
         try {
             if (key === 'sleep' && window.BSFeatures && BSFeatures._sleepNext) BSFeatures._sleepNext();
             if (key === 'day') dayNext();
@@ -652,6 +1042,11 @@ var BSPlayer = (function () {
             component: C, param: { name: 'bs_track_memory', type: 'trigger', 'default': true },
             field: { name: 'Помнить дорожку сериала', description: 'Та же озвучка в следующих сериях' },
             onChange: function (v) { lsSet('bs_track_memory', String(v === true || v === 'true')); }
+        });
+        api.addParam({
+            component: C, param: { name: 'bs_voice_btn', type: 'trigger', 'default': true },
+            field: { name: 'Озвучка в плеере', description: 'Кнопка «Озвучка» и жёлтая кнопка пульта: другая студия перевода, не выходя из плеера. Работает с источниками Skaz, Z01 и Lampac' },
+            onChange: function (v) { lsSet('bs_voice_btn', String(v === true || v === 'true')); }
         });
     }
 
@@ -830,7 +1225,7 @@ var BSPlayer = (function () {
         try {
             Lampa.Player.listener.follow('start', function () { try { hookHls(); } catch (e) {} });
             Lampa.Player.listener.follow('start', begin);
-            Lampa.Player.listener.follow('destroy', function () { rememberTrack(); s = null; });
+            Lampa.Player.listener.follow('destroy', function () { rememberTrack(); s = null; voiceEnd(); removePanelButton('voice'); voiceAfter(); });
             var v = Lampa.PlayerVideo.listener;
             v.follow('timeupdate', onTime);
             v.follow('tracks', onTracks);
@@ -844,5 +1239,6 @@ var BSPlayer = (function () {
 
     function hasEndMark() { return !!(s && s.endMark); }
 
-    return { start: start, hasEndMark: hasEndMark, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss };
+    return { start: start, hasEndMark: hasEndMark, voiceMenu: voiceOpen,
+        _voice: { begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss };
 })();

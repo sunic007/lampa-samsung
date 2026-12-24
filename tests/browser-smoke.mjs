@@ -33,6 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
@@ -2240,6 +2241,174 @@ if (process.argv.includes('--torrents-only')) {
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
+/* «Озвучка» в плеере (задача №31) на настоящем ядре: свой проверочный источник в формате Lampac (экран lampac_voice_test,
+ * страницы списка с кнопками .videos__button — подменены, сеть не нужна), два коротких видео (запись пустой страницы,
+ * webm). Проверяем: кнопка «Озвучка» на панели и её размер текста; жёлтая кнопка пульта открывает список студий, текущая
+ * отмечена; «Назад» возвращает пульт плееру; выбор студии пультом — плеер остаётся открытым, играет новая ссылка с того
+ * же места (±5 с), выбор плагина сохранён; после выхода из плеера список серий запрошен в новой озвучке.
+ * --voice-only [--shots <папка>] */
+async function voiceClip() {
+    const file = path.join(os.tmpdir(), 'bs-voice-test-30s.webm');
+    if (fs.existsSync(file) && fs.statSync(file).size > 2000) return fs.readFileSync(file);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bs-voice-'));
+    const ctx = await browser.newContext({ viewport: { width: 320, height: 180 }, recordVideo: { dir, size: { width: 320, height: 180 } } });
+    const pg = await ctx.newPage();
+    await pg.setContent('<body style="margin:0;background:#123"><h1 id="t" style="color:#fff;font:40px sans-serif"></h1><script>setInterval(function(){document.getElementById("t").textContent=(performance.now()/1000).toFixed(1)},100)</script>');
+    await pg.waitForTimeout(30000);
+    const video = pg.video();
+    await ctx.close();
+    const made = await video.path();
+    fs.copyFileSync(made, file);
+    return fs.readFileSync(file);
+}
+async function voicePlayer(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Озвучка» в плеере ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const clip = await voiceClip();
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['voice_' + width] = { steps: [] }, cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, hits = [];
+    const S = 'http://voice.test/lite/b';
+    const tag = (cls, d, text, attrs) => '<div class="' + cls + '" ' + (attrs || '') + " data-json='" + JSON.stringify(d) + "'>" + text + '</div>';
+    const pageOf = t => [['Дубляж', 1], ['LostFilm', 2], ['Студия <b>&amp;</b> Ко', 3]].map(v => tag('videos__button selector' + (v[1] === t ? ' active' : ''), { method: 'link', url: S + '?id=5&s=2&t=' + v[1] }, v[0])).join('') +
+        [1, 2, 3].map(e => tag('videos__item videos__episode selector', { method: 'call', url: S + '/video?s=2&e=' + e + '&t=' + t }, e + ' серия', 's="2" e="' + e + '"')).join('');
+    try {
+        await page.addInitScript(() => { try {
+            const ls = { bs_gh_update: 'false', bs_look_asked: '1', player: 'inner', bs_player_default: '1', bs_player_auto: 'false', player_timecode: 'continue', bs_resume_ask: 'off', bs_noads: 'true' };
+            for (const k in ls) localStorage.setItem(k, ls[k]);
+        } catch (e) {} });
+        await bctx.route(/^http:\/\/voice\.test\//, r => {
+            const u = new URL(r.request().url());
+            hits.push(u.pathname + u.search.replace(/&?(account_email|uid)=[^&]*/g, ''));
+            if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors, body: '' });
+            if (u.pathname === '/lite/b') return r.fulfill({ status: 200, contentType: 'text/html; charset=UTF-8', headers: cors, body: pageOf(+u.searchParams.get('t') || 1) });
+            if (u.pathname === '/lite/b/video') { const who = { 2: 'lost', 3: 'std' }[u.searchParams.get('t')] || 'dub', e = u.searchParams.get('e'); return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ method: 'play', url: 'http://voice.test/v/' + who + '-e' + e + '.webm', quality: { '720p': 'http://voice.test/v/' + who + '-e' + e + '.webm' } }) }); }
+            if (/^\/v\/.+\.webm$/.test(u.pathname)) return r.fulfill({ status: 200, contentType: 'video/webm', headers: cors, body: clip });
+            return r.fulfill({ status: 404, headers: cors, body: '' });
+        });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => !!window.Lampa && !!Lampa.Player && !!Lampa.Component && !!window.BSPlayer && !!window.BSFix && !!window.BSProbe && !!window.appready, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': Lampa не загрузилась за 90 с');
+        await page.waitForTimeout(2500);
+        // проверочный источник: тот же набор функций, что у online.js Lampac (их и оборачивает bsfix.js)
+        await page.evaluate(S => {
+            window.__vt = { noty: [], requests: [], saved: [], choice: { season: 0, voice: 0, voice_name: 'Дубляж', voice_url: S + '?id=5&s=2&t=1' } };
+            const N = Lampa.Noty.show; Lampa.Noty.show = function (x) { window.__vt.noty.push(String(x)); return N.apply(this, arguments); };
+            Lampa.Component.add('lampac_voice_test', function (object) {
+                const html = $('<div style="padding:3em"><div class="selector vt-ep">2 серия</div></div>'), self = this;
+                this.create = function () { this.request(S + '?id=5&s=2&t=1'); return this.render(); };
+                this.render = function () { return html; };
+                this.start = function () { Lampa.Controller.add('content', { toggle: function () { Lampa.Controller.collectionSet(html); Lampa.Controller.collectionFocus(html.find('.selector')[0], html); }, back: function () { Lampa.Activity.backward(); } }); Lampa.Controller.toggle('content'); };
+                this.pause = this.stop = function () {};
+                this.destroy = function () { html.remove(); };
+                this.setDefaultQuality = function () {};
+                this.requestParams = function (u) { return u + '?id=5'; };
+                this.getChoice = function () { return window.__vt.choice; };
+                this.saveChoice = function (c) { window.__vt.choice = c; window.__vt.saved.push(JSON.parse(JSON.stringify(c))); };
+                this.reset = function () { window.__vt.requests.push('reset'); };
+                this.request = function (u) { window.__vt.requests.push(u); };
+                this.getFileUrl = function (file, call) { $.ajax({ url: file.url, dataType: 'json', success: function (j) { call(j, {}); }, error: function () { call(false, {}); } }); };
+                this.playEp = function () {
+                    const file = { url: S + '/video?s=2&e=2&t=1', season: 2, episode: 2, text: '2 серия', voice_name: 'Дубляж' };
+                    self.getFileUrl(file, function (j) {
+                        if (!j || !j.url) return;
+                        const first = { url: j.url, quality: j.quality, title: 'Проверка озвучки — 2 серия', season: 2, episode: 2, card: object.movie, timeline: Lampa.Timeline.view(Lampa.Utils.hash('voice-test-2')) };
+                        first.timeline.percent = 0; first.timeline.time = 0;
+                        Lampa.Player.play(first);
+                        Lampa.Player.playlist([first, { url: 'http://voice.test/v/dub-e3.webm', title: 'Проверка озвучки — 3 серия', season: 2, episode: 3, timeline: Lampa.Timeline.view(Lampa.Utils.hash('voice-test-3')) }]);
+                    });
+                };
+            });
+            Lampa.Activity.push({ url: '', title: 'Проверка озвучки', component: 'lampac_voice_test', movie: { id: 5, name: 'Проверка озвучки', original_name: 'Voice test', source: 'tmdb', number_of_seasons: 2 }, page: 1 });
+        }, S);
+        await page.waitForTimeout(1200);
+        const st0 = await page.evaluate(() => { const a = Lampa.Activity.active(), c = a.activity.component; return { comp: a.component, wrapped: !!c.__bsFix, req: c.__bsReqUrl || '' }; });
+        rep.steps.push({ screen: st0 });
+        if (st0.comp !== 'lampac_voice_test' || !st0.wrapped || !st0.req) return fail(name + ': проверочный источник не открылся или bsfix.js его не обернул (' + JSON.stringify(st0) + ')');
+        await page.evaluate(() => Lampa.Activity.active().activity.component.playEp());
+        const st = () => page.evaluate(() => { const v = document.querySelector('.player video'), w = Lampa.Player.playdata() || {}; return { open: !!Lampa.Player.opened(), t: v ? v.currentTime : -1, src: v ? String(v.currentSrc || v.src) : '', dur: v ? v.duration : 0, paused: v ? v.paused : null, url: String(w.url || ''), ctrl: Lampa.Controller.enabled().name, noty: window.__vt.noty.slice(-6), select: !document.body.classList.contains('selectbox--open') ? [] : [...document.querySelectorAll('.selectbox-item')].map(e => ({ title: (e.querySelector('.selectbox-item__title') || {}).innerHTML || '', sel: /selected/.test(e.className), focus: /focus/.test(e.className) })) }; });
+        const until = async (ms, ok) => { const end = Date.now() + ms; let v = null; while (Date.now() < end) { v = await st(); if (ok(v)) break; await page.waitForTimeout(250); } return v; };
+        let v = await until(20000, x => x.open && x.t > 1);
+        rep.steps.push({ started: v });
+        if (!v.open || !(v.t > 1) || !/dub-e2\.webm/.test(v.src)) return fail(name + ': проверочное видео не пошло (' + JSON.stringify(v) + ')');
+        if (!(v.dur > 20) || !isFinite(v.dur)) return fail(name + ': у проверочного видео нет длительности (' + v.dur + ') — место не проверить');
+        // смотрим до 6-й секунды — с этого места должна продолжиться новая озвучка (не с начала)
+        v = await until(9000, x => x.t > 6);
+        if (!(v.t > 6)) return fail(name + ': проверочное видео встало на ' + v.t.toFixed(1) + ' с');
+        const btn = await page.evaluate(() => { const b = document.querySelector('.player-panel .bs-btn-voice'); if (!b) return null; Lampa.PlayerPanel.show(true); const r = b.getBoundingClientRect(); return { text: b.textContent, px: parseFloat(getComputedStyle(b).fontSize), w: Math.round(r.width), inView: r.left >= 0 && r.right <= innerWidth }; });
+        rep.steps.push({ button: btn });
+        if (!btn || btn.text !== 'Озвучка') return fail(name + ': кнопки «Озвучка» на панели плеера нет');
+        if (btn.px < minPx) fail(name + ': текст кнопки «Озвучка» ' + btn.px + ' px (нужно ≥ ' + minPx + ')');
+        if (!btn.inView || !btn.w) fail(name + ': кнопка «Озвучка» не видна на панели');
+        const sizes = () => page.evaluate(() => [...document.querySelectorAll('.selectbox-item__title')].map(e => parseFloat(getComputedStyle(e).fontSize)));
+        // жёлтая кнопка пульта — список студий
+        const before = hits.length;
+        await page.evaluate(() => { const e = new Event('keydown', { bubbles: true, cancelable: true }); e.keyCode = 405; document.dispatchEvent(e); });
+        v = await until(8000, x => x.select.length >= 3);
+        rep.steps.push({ menu: v.select, hits: hits.slice(before) });
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'voice-menu-' + width + '.png') });
+        const head = await page.evaluate(() => (document.querySelector('.selectbox__title') || {}).textContent || '');
+        if (head.replace(/^O/, 'О') !== 'Озвучка') fail(name + ': заголовок списка не «Озвучка» («' + head + '»)');
+        if (v.select.length !== 3) return fail(name + ': жёлтая кнопка — списка озвучек нет (' + JSON.stringify(v.select) + '; ' + v.noty.join(' / ') + ')');
+        if (hits.length - before !== 1) fail(name + ': список озвучек — не один запрос (' + hits.slice(before).join(', ') + ')');
+        if (v.select.map(i => i.title + (i.sel ? '*' : '')).join() !== 'Дубляж*,LostFilm,Студия &amp; Ко') fail(name + ': в списке не «Дубляж (отмечен), LostFilm, Студия & Ко» — порядок источника, название без разметки (' + JSON.stringify(v.select) + ')');
+        if (!v.select[0].focus) fail(name + ': фокус в списке не на текущей озвучке');
+        const px = await sizes();
+        if (Math.min.apply(null, px) < minPx) fail(name + ': текст списка озвучек ' + Math.min.apply(null, px) + ' px (нужно ≥ ' + minPx + ')');
+        await page.keyboard.press('Escape');
+        v = await until(3000, x => x.select.length === 0 && /^player/.test(x.ctrl));
+        if (v.select.length || !/^player/.test(v.ctrl) || !v.open) fail(name + ': «Назад» в списке озвучек — пульт не вернулся плееру (пульт у «' + v.ctrl + '», плеер открыт: ' + v.open + ')');
+        // кнопка панели → пультом вниз на LostFilm → OK
+        const at = (await st()).t;
+        await page.evaluate(() => $('.player-panel .bs-btn-voice').trigger('hover:enter'));
+        v = await until(5000, x => x.select.length >= 3);
+        if (hits.length - before !== 1) fail(name + ': второе открытие списка — снова запрос (' + hits.slice(before).join(', ') + ')');
+        if (v.select.length < 3) return fail(name + ': кнопка «Озвучка» — список не открылся');
+        await page.keyboard.press('ArrowDown'); await page.waitForTimeout(300);
+        v = await st();
+        if (!(v.select[1] && v.select[1].focus && v.select[1].title === 'LostFilm')) fail(name + ': «вниз» в списке — фокус не на LostFilm (' + JSON.stringify(v.select) + ')');
+        await page.keyboard.press('Enter');
+        v = await until(15000, x => /lost-e2\.webm/.test(x.src) && x.t > at + 0.5);
+        rep.steps.push({ swapped: v, from: at, hits: hits.slice(before) });
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'voice-swapped-' + width + '.png') });
+        if (!v.open) return fail(name + ': после выбора озвучки плеер закрылся');
+        if (!/lost-e2\.webm/.test(v.src) || !/lost-e2\.webm/.test(v.url)) fail(name + ': после выбора LostFilm играет не её ссылка (' + v.src + ')');
+        else if (!(at > 6 && v.t > at - 5 && v.t < at + 12)) fail(name + ': новая озвучка идёт не с того же места (было ' + at.toFixed(1) + ' с, стало ' + v.t.toFixed(1) + ' с)');
+        if (!v.noty.some(n => /^Озвучка: LostFilm$/.test(n))) fail(name + ': нет подсказки «Озвучка: LostFilm» (' + v.noty.join(' / ') + ')');
+        if (!/^player/.test(v.ctrl)) fail(name + ': после выбора пульт не у плеера («' + v.ctrl + '»)');
+        const ch = await page.evaluate(() => ({ choice: window.__vt.choice, pl: (Lampa.PlayerPlaylist.get() || []).map(i => typeof i.url) }));
+        rep.steps.push({ choice: ch });
+        if (ch.choice.voice_name !== 'LostFilm' || !/t=2$/.test(ch.choice.voice_url || '')) fail(name + ': выбор плагина не сохранён (' + JSON.stringify(ch.choice) + ')');
+        if (ch.pl[0] !== 'string') fail(name + ': ссылка того, что играет, подменена функцией — сторож не сможет перезапустить поток');
+        if (ch.pl[1] !== 'function') fail(name + ': следующая серия плейлиста осталась со ссылкой прежней озвучки');
+        // новая играет дальше 16 с — прежнюю не возвращаем
+        await page.waitForTimeout(16500);
+        v = await st();
+        if (!/lost-e2\.webm/.test(v.src) || v.noty.some(n => /вернул прежнюю/.test(n))) fail(name + ': новая озвучка шла, а её вернули на прежнюю (' + v.noty.join(' / ') + ')');
+        // следующая серия из плейлиста — в новой озвучке
+        await page.evaluate(() => Lampa.PlayerPlaylist.next());
+        v = await until(15000, x => /-e3\.webm/.test(x.src) && x.t > 0.5);
+        rep.steps.push({ next: { src: v.src, t: v.t, noty: v.noty } });
+        if (!/lost-e3\.webm/.test(v.src)) fail(name + ': следующая серия включилась не в новой озвучке (' + v.src + '; ' + v.noty.join(' / ') + ')');
+        const btn2 = await page.evaluate(() => !!document.querySelector('.player-panel .bs-btn-voice'));
+        if (!btn2) fail(name + ': у следующей серии кнопки «Озвучка» нет');
+        // вышли из плеера — список серий под ним запрошен в новой озвучке
+        await page.evaluate(() => { window.__vt.requests = []; Lampa.Player.close(); });
+        await page.waitForTimeout(2600);
+        const after = await page.evaluate(() => ({ req: window.__vt.requests, comp: Lampa.Activity.active().component, open: !!Lampa.Player.opened() }));
+        rep.steps.push({ after });
+        if (after.open || after.comp !== 'lampac_voice_test') fail(name + ': после «Назад» из плеера не экран источника (' + JSON.stringify(after) + ')');
+        if (after.req.join() !== 'reset,' + S + '?id=5&s=2&t=2') fail(name + ': список серий под плеером не перерисован в новой озвучке (' + after.req.join() + ')');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--voice-only')) {
+    for (const w of [1280, 1920]) { try { await voicePlayer(w); } catch (e) { fail('«Озвучка» в плеере ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 if (process.argv.includes('--turkru-only')) {
     try { await turkruSrc(1280); await turkruSrc(1920, { firstDead: true, upgrade: process.argv.includes('--from-2.4.30') }); await turkruSrc(1280, { browser: true }); } catch (e) { fail('свой источник «Турецкие сериалы»: проверка упала: ' + e.message); }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));

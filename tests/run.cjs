@@ -15883,6 +15883,226 @@ async function serviceTests() {
     E.follows.full.forEach(f => f({ type: 'complite', data: { movie: card } }));
     t('заранее: событие карточки full — проверка запланирована (не сразу: карточка рисуется)', E.timers.some(x => x.ms === 1500));
 }
+{   /* «Озвучка» в плеере (задача №31): список студий источника, смена не выходя из плеера (bsplayer.js + bsprobe.js) */
+    // страница источника, как её отдаёт Lampac: записи .videos__item и кнопки .videos__button с data-json
+    const tag = (cls, d, text, attrs) => '<div class="' + cls + '" ' + (attrs || '') + " data-json='" + JSON.stringify(d) + "'>" + text + '</div>';
+    const parseHtml = text => {
+        const out = { items: [], buttons: [] }, re = /<div class="videos__(item|button)([^"]*)"([^>]*?)data-json='([^']*)'>([^<]*)</g;
+        let m;
+        while ((m = re.exec(String(text)))) {
+            const d = JSON.parse(m[4]), s = / s="(\d+)"/.exec(m[3]), e = / e="(\d+)"/.exec(m[3]);
+            if (s) d.season = +s[1];
+            if (e) d.episode = +e[1];
+            d.text = m[5]; d.active = /\bactive\b/.test(m[2]);
+            out[m[1] === 'item' ? 'items' : 'buttons'].push(d);
+        }
+        return out;
+    };
+    const S = 'http://s.test/lite/b', LIST = S + '?id=5&s=2&t=1', V2 = S + '?id=5&s=2&t=2', V3 = S + '?id=5&s=2&t=3';
+    const eps = (t, list) => list.map(e => tag('videos__item videos__episode selector', { method: 'call', url: S + '/video?s=2&e=' + e + '&t=' + t }, e + ' серия', 's="2" e="' + e + '"')).join('');
+    const btns = act => tag('videos__button selector', { method: 'link', url: S + '?id=5&s=1' }, '1 сезон') + tag('videos__button selector active', { method: 'link', url: S + '?id=5&s=2' }, '2 сезон') +
+        [['Дубляж', LIST], ['LostFilm', V2], ['HDrezka Studio', V3]].map((v, i) => tag('videos__button selector' + (i === act ? ' active' : ''), { method: 'link', url: v[1] }, v[0])).join('');
+    const PAGES = () => ({
+        [LIST]: btns(0) + eps(1, [1, 2, 3]), [V2]: btns(1) + eps(2, [1, 2, 3]), [V3]: btns(2) + eps(3, [1]),
+        [S + '/video?s=2&e=2&t=2']: JSON.stringify({ url: 'http://cdn.test/lost-e2-1080.m3u8', quality: { '1080p': 'http://cdn.test/lost-e2-1080.m3u8', '720p': 'http://cdn.test/lost-e2-720.m3u8' } }),
+        [S + '/video?s=2&e=3&t=2']: JSON.stringify({ url: 'http://cdn.test/lost-e3-1080.m3u8', quality: { '1080p': 'http://cdn.test/lost-e3-1080.m3u8' } })
+    });
+    function voiceEnv(o) {
+        o = o || {};
+        const store = o.store || {}, E = { store, pages: o.pages || PAGES(), requests: [], waiting: [], timers: [], notes: [], sent: [], selects: [], seeks: [], buttons: {}, toggled: [], saved: [], triggered: [],
+            ctrl: 'player_panel', open: true, tracks: !!o.tracks, replaced: 0,
+            work: { url: 'http://cdn.test/dub-e2-1080.m3u8', quality: { '1080p': 'http://cdn.test/dub-e2-1080.m3u8', '720p': 'http://cdn.test/dub-e2-720.m3u8' } },
+            video: { currentTime: 1234, paused: false },
+            playlist: [null, { season: 2, episode: 3, url: 'http://cdn.test/dub-e3-1080.m3u8' }] };
+        E.work.season = 2; E.work.episode = 2; E.playlist[0] = E.work;   // как у плагина: запись, что играет, — тот же объект в плейлисте
+        E.choice = { season: 1, voice: 2, voice_name: 'Дубляж', voice_url: LIST };
+        E.comp = Object.assign({ __bsReqUrl: LIST, requestParams: u => u + '?id=5', getChoice: () => E.choice, saveChoice: c => { E.saved.push(JSON.parse(JSON.stringify(c))); }, setDefaultQuality() {} }, o.comp || {});
+        if (o.noReq) delete E.comp.__bsReqUrl;
+        E.lp = Object.assign({ comp: E.comp, season: 2, episode: 2, balanser: 'b', text: '2 серия', voice: 'Дубляж' }, o.lp || {});
+        E.act = { component: o.component || 'lampac_z', movie: { id: 5 }, activity: { component: E.comp } };
+        const panel = { find: sel => {
+            const m = /\.bs-btn-(\w+)/.exec(sel);
+            if (m) return { length: E.buttons[m[1]] ? 1 : 0, parent: () => ({ remove() { delete E.buttons[m[1]]; } }), text() {} };
+            if (sel === '.player-panel__right') return { length: 1, first() { return this; }, prepend(b) { E.buttons[b.id] = b.action; } };
+            return { length: 0, first() { return this; }, text() {}, trigger() {} };
+        } };
+        const $ = a => {
+            if (typeof a === 'string' && a.charAt(0) === '<') { const b = { id: (/bs-btn-(\w+)/.exec(a) || [])[1], find: () => ({ on: (ev, fn) => { b.action = fn; } }) }; return b; }
+            return { addClass(c) { E.triggered.push('class:' + c); }, trigger(ev) { E.triggered.push(a && a.sel ? a.sel + ':' + ev : ev); }, find: () => ({ length: 0 }), length: 0 };
+        };
+        function Reguest() {
+            this.timeout = () => {}; this.clear = () => { this.dead = true; };
+            this['native'] = (url, ok, fail) => { E.requests.push(url); E.waiting.push(() => { if (this.dead) return; const p = E.pages[url]; if (p === undefined) fail(); else ok(p); }); };
+        }
+        const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } } };
+        const ctx = { window: w, $, console: { log() {} }, JSON, Math, Date, String, Array, Object, Number, parseInt, parseFloat, isNaN, Infinity,
+            XMLHttpRequest: function () { this.readyState = 0; this.status = 0; this.open = () => {}; this.getResponseHeader = () => 'video/mp4'; this.abort = () => {};
+                this.send = () => { this.readyState = 4; this.status = 200; this.responseText = ''; this.onreadystatechange(); }; },
+            navigator: { userAgent: 'test', onLine: true }, location: {},
+            document: { hidden: false, addEventListener() {}, querySelector: sel => (sel === '.player-panel__tracks' ? { sel, className: 'player-panel__tracks' + (E.tracks ? '' : ' hide') } : null) },
+            setTimeout: (fn, ms) => { const id = E.timers.length + 1; E.timers.push({ fn, ms, id }); return id; }, clearTimeout: id => { const x = E.timers.filter(q => q.id === id)[0]; if (x) x.off = true; },
+            setInterval: () => 0, clearInterval() {} };
+        ctx.Lampa = { Reguest, Storage: { get: () => '', cache: () => ({ 5: { list: [{ key: 'b', name: 'B', url: S }] } }) }, Activity: { active: () => E.act, replace: () => { E.replaced++; } },
+            Controller: { enabled: () => ({ name: E.ctrl }), toggle: n => { E.ctrl = n; E.toggled.push(n); } }, Select: { show: p => { E.ctrl = 'select'; E.selects.push(p); } },
+            Noty: { show: x => E.notes.push(String(x)) }, Player: { opened: () => E.open, playdata: () => E.work },
+            PlayerVideo: { video: () => E.video, to: x => E.seeks.push(x) }, PlayerPlaylist: { get: () => E.playlist },
+            PlayerPanel: { render: () => panel, show() {}, quality: (m, u) => { E.panelQ = [m, u]; }, listener: { send: (type, e) => { E.sent.push([type, e]); if (type === 'quality') E.work.url = e.url; } } } };
+        w.window = w; w.BSFix = ctx.BSFix = { current: () => E.lp }; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsprobe.js'), 'utf8') + ';window.BSProbe=BSProbe;BSProbe._parser(this.__parse);', Object.assign(ctx, { __parse: parseHtml }));
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsplayer.js'), 'utf8') + ';window.BSPlayer=BSPlayer;this.M=BSPlayer;', ctx);
+        E.M = ctx.M; E.P = w.BSProbe; E.ctx = ctx;
+        E.flush = () => { let n = 0; while (E.waiting.length && n++ < 50) E.waiting.shift()(); };
+        E.fire = ms => { E.timers.filter(q => !q.off && q.ms === ms).forEach(q => { q.off = true; q.fn(); }); };
+        E.note = re => E.notes.some(x => re.test(x));
+        E.begin = () => { E.M._voice.begin(); return E; };
+        E.pick = title => { const sel = E.selects[E.selects.length - 1]; sel.onSelect(sel.items.filter(i => i.title === title)[0]); };
+        return E;
+    }
+    // 1. кнопка — только у источников Lampac с тем, что нужно для запроса
+    let E = voiceEnv().begin();
+    t('озвучка: у источника Lampac (Z01) кнопка «Озвучка» на панели', typeof E.buttons.voice === 'function' && E.requests.length === 0);
+    t('озвучка: Skaz и серверы Lampac — тоже', !!voiceEnv({ component: 'lampacskaz' }).begin().buttons.voice && !!voiceEnv({ component: 'lampac' }).begin().buttons.voice);
+    t('озвучка: Online Mod, Showy, Lordfilm — кнопки нет', !voiceEnv({ component: 'online_mod' }).begin().buttons.voice && !voiceEnv({ component: 'smotret24' }).begin().buttons.voice && !voiceEnv({ component: 'lordfilm' }).begin().buttons.voice);
+    t('озвучка: плагин без requestParams или без выбора озвучки — кнопки нет', !voiceEnv({ comp: { requestParams: null } }).begin().buttons.voice && !voiceEnv({ comp: { saveChoice: null } }).begin().buttons.voice);
+    {
+        const K = voiceEnv({ store: { bs_voice_btn: 'false' } }).begin();
+        t('озвучка: выключена в настройках — кнопки нет, жёлтая кнопка — дорожки, как раньше', !K.buttons.voice && K.M.voiceMenu() === false && K.requests.length === 0);
+        const N = voiceEnv(); N.lp = null; N.begin();
+        t('озвучка: не знаем, что играет (торрент, ТВ-канал) — кнопки нет', !N.buttons.voice && N.M.voiceMenu() === false);
+        const G = voiceEnv().begin();
+        t('озвучка: пункт «Озвучка» в шестерёнке плеера — только когда есть кнопка', G.M._gearItems().some(i => i.bs === 'voice') && !K.M._gearItems().some(i => i.bs === 'voice'));
+    }
+    // 2. нажали: один запрос страницы списка, список студий, текущая отмечена
+    E.buttons.voice();
+    t('озвучка: нажали — один запрос страницы, которую показал плагин', E.requests.join() === LIST && E.note(/Ищем озвучки/));
+    E.buttons.voice();
+    t('озвучка: второе нажатие, пока ищем, — второго запроса нет', E.requests.length === 1);
+    E.flush();
+    let sel = E.selects[0];
+    t('озвучка: список студий со страницы (.videos__button), сезоны — не озвучки', !!sel && sel.title.replace(/^O/, 'О') === 'Озвучка' && sel.items.map(i => i.title).join() === 'Дубляж,LostFilm,HDrezka Studio');
+    t('озвучка: текущая отмечена', sel && sel.items[0].selected === true && !sel.items[1].selected);
+    t('озвучка: заголовок меню чужие плагины не примут за свой список озвучек (Showy пересортировывает меню с «озвуч»/«перевод»)', sel.title.toLowerCase().indexOf('озвуч') < 0 && sel.title.toLowerCase().indexOf('перевод') < 0);
+    sel.onBack();
+    t('озвучка: «Назад» закрывает список и возвращает пульт плееру', E.ctrl === 'player_panel' && E.sent.length === 0);
+    {
+        const T = voiceEnv({ tracks: true }).begin(); T.M.voiceMenu(); T.flush();
+        const last = T.selects[0].items[T.selects[0].items.length - 1];
+        t('озвучка: у видео несколько дорожек — пункт «Аудиодорожки…»', last.tracks === true && /Аудиодорожки/.test(last.title));
+        T.selects[0].onSelect(last);
+        t('озвучка: «Аудиодорожки…» открывает прежнее меню дорожек Lampa', T.triggered.indexOf('.player-panel__tracks:hover:enter') >= 0 && T.sent.length === 0);
+    }
+    // 3. выбрали студию: та же серия, новая ссылка, то же место, выбор плагина сохранён
+    E.buttons.voice();
+    t('озвучка: список помним — повторное нажатие без запроса', E.requests.length === 1 && E.selects.length === 2);
+    E.pick('LostFilm');
+    E.flush();
+    t('озвучка: запросы — страница студии и ссылка той же серии', E.requests.slice(1).join() === [V2, S + '/video?s=2&e=2&t=2'].join());
+    t('озвучка: поток подменён как смена качества — новая ссылка, то же качество (1080p)', E.sent.length === 1 && E.sent[0][0] === 'quality' && E.sent[0][1].url === 'http://cdn.test/lost-e2-1080.m3u8' && E.sent[0][1].name === '1080p');
+    t('озвучка: качества плеера — от новой озвучки', E.work.quality['720p'] === 'http://cdn.test/lost-e2-720.m3u8' && E.panelQ && E.panelQ[1] === 'http://cdn.test/lost-e2-1080.m3u8');
+    t('озвучка: выбор плагина сохранён (название, адрес, номер) — следующие серии и «Продолжить» в ней же', E.saved.length === 1 && E.saved[0].voice_name === 'LostFilm' && E.saved[0].voice_url === V2 && E.saved[0].voice === 3);
+    t('озвучка: сказали, какая включена', E.note(/^Озвучка: LostFilm$/));
+    E.M._voice.time({ current: 0, duration: 0 });
+    t('озвучка: длительность ещё не известна — не перематываем', E.seeks.length === 0);
+    E.M._voice.time({ current: 0.4, duration: 3000 });
+    E.M._voice.time({ current: 0.8, duration: 3000 });
+    t('озвучка: возврат на место, где были (один раз)', E.seeks.join() === '1234');
+    E.M._voice.time({ current: 1234.2, duration: 3000 }); E.M._voice.time({ current: 1234.7, duration: 3000 }); E.M._voice.time({ current: 1235.2, duration: 3000 });
+    E.fire(15000);
+    t('озвучка: новая пошла — прежнюю не возвращаем', E.sent.length === 1 && E.M._voice.state().pending === null);
+    E.buttons.voice();
+    sel = E.selects[E.selects.length - 1];
+    t('озвучка: в списке отмечена новая', sel.items[1].selected === true && !sel.items[0].selected && E.requests.length === 3);
+    // следующая серия плейлиста плеера — тоже в новой озвучке (ссылка добывается при переходе)
+    {
+        let called = 0;
+        t('озвучка: серии плейлиста плеера переведены на новую озвучку', typeof E.playlist[1].url === 'function');
+        t('озвучка: ссылка того, что играет, остаётся ссылкой (по ней сторож перезапускает поток)', E.work.url === 'http://cdn.test/lost-e2-1080.m3u8' && E.playlist[0] === E.work);
+        E.playlist[1].url(() => { called++; });
+        E.flush();
+        t('озвучка: следующая серия — ссылка новой озвучки, а не прежней', called === 1 && E.playlist[1].url === 'http://cdn.test/lost-e3-1080.m3u8' && E.requests.slice(3).join() === [V2, S + '/video?s=2&e=3&t=2'].join());
+    }
+    // 4. плеер закрыли, пока шёл запрос, — ответ не нужен
+    E = voiceEnv().begin(); E.buttons.voice(); E.M._voice.end(); E.flush();
+    t('озвучка: плеер закрыли, пока искали список, — меню не открываем', E.selects.length === 0);
+    E = voiceEnv().begin(); E.buttons.voice(); E.flush(); E.pick('LostFilm'); E.M._voice.end(); E.flush();
+    t('озвучка: плеер закрыли, пока искали ссылку, — поток не трогаем, выбор не меняем', E.sent.length === 0 && E.saved.length === 0);
+    E = voiceEnv().begin(); E.buttons.voice(); E.flush(); E.pick('LostFilm'); E.M._voice.end(); E.M._voice.begin(); E.flush();
+    t('озвучка: включили другое видео — поздний ответ прежнего не подменяет поток', E.sent.length === 0);
+    // 5. не вышло — остаёмся на текущей
+    E = voiceEnv().begin(); E.buttons.voice(); E.flush(); E.pick('HDrezka Studio'); E.flush();
+    t('озвучка: в этой студии нет серии — остаёмся на текущей и говорим об этом', E.sent.length === 0 && E.saved.length === 0 && E.note(/В озвучке «HDrezka Studio» этой серии нет — остаёмся на текущей/));
+    E = voiceEnv().begin(); E.buttons.voice(); E.flush(); delete E.pages[S + '/video?s=2&e=2&t=2']; E.pick('LostFilm'); E.flush();
+    t('озвучка: источник не дал ссылку — остаёмся на текущей', E.sent.length === 0 && E.saved.length === 0 && E.note(/Не удалось включить озвучку «LostFilm», остаёмся на текущей/) && E.work.url === 'http://cdn.test/dub-e2-1080.m3u8');
+    E = voiceEnv().begin(); E.buttons.voice(); E.flush(); E.pick('LostFilm'); E.fire(7500); E.flush();
+    t('озвучка: ссылки нет 7 с — остаёмся на текущей, поздний ответ не включаем', E.sent.length === 0 && E.note(/Не удалось включить озвучку/));
+    E = voiceEnv().begin(); E.pages[V2] = btns(0) + eps(1, [1, 2, 3]); E.buttons.voice(); E.flush(); E.pick('LostFilm'); E.flush();
+    t('озвучка: сервер отдал список другой студии — молча не включаем не то', E.sent.length === 0 && E.saved.length === 0 && E.note(/остаёмся на текущей/));
+    // новая озвучка не запустилась — возвращаем прежнюю
+    E = voiceEnv().begin(); E.buttons.voice(); E.flush(); E.pick('LostFilm'); E.flush();
+    E.M._voice.time({ current: 0, duration: 0 });
+    E.fire(15000);
+    t('озвучка: новая не пошла за 15 с — прежняя ссылка и качества, с того же места', E.sent.length === 2 && E.sent[1][1].url === 'http://cdn.test/dub-e2-1080.m3u8' && E.work.quality['720p'] === 'http://cdn.test/dub-e2-720.m3u8' && E.note(/не запустилась — вернул прежнюю/));
+    t('озвучка: выбор плагина и плейлист — как были', E.saved.length === 2 && E.saved[1].voice_name === 'Дубляж' && E.saved[1].voice_url === LIST && E.playlist[1].url === 'http://cdn.test/dub-e3-1080.m3u8');
+    E.M._voice.time({ current: 0.5, duration: 3000 });
+    t('озвучка: после возврата — снова на место', E.seeks.join() === '1234');
+    // следующая серия: в новой озвучке её нет — прежняя ссылка, плеер закрыли — не включаем
+    E = voiceEnv().begin(); delete E.pages[S + '/video?s=2&e=3&t=2']; E.buttons.voice(); E.flush(); E.pick('LostFilm'); E.flush();
+    { let called = 0; E.playlist[1].url(() => { called++; }); E.flush();
+      t('озвучка: следующей серии в новой озвучке нет — включается прежняя с подсказкой, плейлист не зависает', called === 1 && E.playlist[1].url === 'http://cdn.test/dub-e3-1080.m3u8' && E.note(/включаю прежнюю озвучку/)); }
+    E = voiceEnv().begin(); E.buttons.voice(); E.flush(); E.pick('LostFilm'); E.flush();
+    { let called = 0; E.playlist[1].url(() => { called++; }); E.M._voice.end(); E.flush(); E.fire(7500);
+      t('озвучка: плеер закрыли, пока искали следующую серию, — плеер снова не открываем', called === 0); }
+    // 6. озвучек нет или источник с RCH — кнопку убираем, жёлтая кнопка — дорожки
+    E = voiceEnv({ tracks: true }).begin(); E.pages[LIST] = tag('videos__button selector active', { method: 'link', url: LIST }, 'Дубляж') + eps(1, [1, 2, 3]); E.pages[S + '?id=5'] = E.pages[LIST];
+    t('озвучка: жёлтая кнопка — список озвучек (запрос пошёл)', E.M.voiceMenu() === true);
+    E.flush();
+    t('озвучка: студия одна — меню дорожек Lampa, кнопку убрали', E.selects.length === 0 && E.triggered.indexOf('.player-panel__tracks:hover:enter') >= 0 && !E.buttons.voice);
+    t('озвучка: дальше жёлтая кнопка — сразу дорожки (как раньше)', E.M.voiceMenu() === false);
+    E = voiceEnv().begin(); E.pages[LIST] = '{"rch":true,"ws":"x"}'; E.M.voiceMenu(); E.flush();
+    t('озвучка: источнику нужно своё подключение (RCH) — кнопку убрали, подсказка', !E.buttons.voice && E.selects.length === 0 && E.note(/только в списке серий/) && E.M.voiceMenu() === false);
+    E = voiceEnv().begin(); delete E.pages[LIST]; E.pages[S + '?id=5'] = undefined; E.M.voiceMenu(); E.flush();
+    t('озвучка: источник не ответил — кнопка остаётся, можно повторить', !!E.buttons.voice && E.note(/попробуйте ещё раз/) && E.M.voiceMenu() === true);
+    // плагин Skaz: страницу не запомнили — идём от начала источника (список источников), как гонка
+    E = voiceEnv({ noReq: true }).begin();
+    E.pages[S + '?id=5'] = tag('videos__item selector', { method: 'link', url: S + '?id=5&s=1' }, '1 сезон') + tag('videos__item selector', { method: 'link', url: LIST }, '2 сезон');
+    E.buttons.voice(); E.flush();
+    t('озвучка: без запомненной страницы — от начала источника до нужного сезона', E.requests.join() === [S + '?id=5', LIST].join() && E.selects.length === 1 && E.selects[0].items.length === 3);
+    // фильм: варианты перевода — записи списка
+    E = voiceEnv({ lp: { season: 0, episode: 0, text: 'Дубляж', voice: '' } }); E.choice = { voice_name: '' };
+    E.pages[LIST] = tag('videos__item videos__movie selector', { method: 'play', url: 'http://cdn.test/film-dub.mp4', translate: 'Дубляж' }, 'Дубляж') +
+        tag('videos__item videos__movie selector', { method: 'play', url: 'http://cdn.test/film-avo.mp4', translate: 'Авторский' }, 'Авторский');
+    E.work = { url: 'http://cdn.test/film-dub.mp4' }; E.playlist = [];
+    E.begin(); E.buttons.voice(); E.flush();
+    t('озвучка: фильм — переводы из записей списка, текущий отмечен', E.selects.length === 1 && E.selects[0].items.map(i => i.title).join() === 'Дубляж,Авторский' && E.selects[0].items[0].selected === true);
+    E.pick('Авторский');
+    t('озвучка: фильм — ссылка из записи, без запроса; выбор сериала не трогаем', E.sent.length === 1 && E.sent[0][1].url === 'http://cdn.test/film-avo.mp4' && E.requests.length === 1 && E.saved.length === 0);
+    // вышли из плеера после смены — список серий под плеером перерисовываем в новой озвучке
+    E = voiceEnv({ comp: { reset() { E.resets = (E.resets || 0) + 1; }, request(u) { E.reqd = u; } } }).begin(); E.buttons.voice(); E.flush(); E.pick('LostFilm'); E.flush();
+    E.M._voice.end(); E.open = false; E.M._voice.after(); E.fire(1500);
+    t('озвучка: после выхода из плеера список серий — в новой озвучке (тем же запросом, что плагин)', E.resets === 1 && E.reqd === V2 && E.replaced === 0);
+    E = voiceEnv().begin(); E.M._voice.end(); E.open = false; E.M._voice.after(); E.fire(1500);
+    t('озвучка: не меняли — список под плеером не трогаем', E.replaced === 0 && !E.timers.some(q => q.ms === 1500));
+    // гонка источников (bsprobe.js resolve) после выноса общего прохода — как раньше
+    {
+        const R = voiceEnv(); let win = null;
+        R.pages[S + '?id=5'] = tag('videos__item selector', { method: 'play', url: 'http://cdn.test/film.mp4' }, 'Фильм');
+        R.P.race({ requestParams: u => u + '?id=5' }, [], { season: 0, episode: 0, voice: '' }, w => { win = w; });
+        R.flush();
+        t('гонка: общий проход списков — победитель с проверенной ссылкой, как раньше', !!win && win.name === 'b' && win.verdict === 'ok' && win.url === 'http://cdn.test/film.mp4');
+        let none = 0; R.pages[S + '?id=5'] = '{"rch":true}';
+        const R2 = voiceEnv(); R2.pages[S + '?id=5'] = '{"rch":true}';
+        R2.P.race({ requestParams: u => u + '?id=5' }, [], { season: 1, episode: 1 }, w => { none = w === null ? 1 : 2; }); R2.flush();
+        t('гонка: источник с RCH пропускаем, как раньше', none === 1);
+    }
+}
+{   /* bsfix: страница списка, которую плагин запросил последней, и подпись озвучки записи — для «Озвучки» в плеере */
+    const F = fixCtx(), c = { setDefaultQuality() {}, getFileUrl(f, cb) { cb({ url: 'v' }, {}); }, destroy() {}, asked: [], request(u) { this.asked.push(u); return 7; } };
+    F.M._patch(c); F.env.screen = c;
+    const r = c.request('http://s.test/lite/b?id=5&t=2');
+    t('озвучка: bsfix помнит последнюю запрошенную страницу плагина и не мешает запросу', c.__bsReqUrl === 'http://s.test/lite/b?id=5&t=2' && c.asked.length === 1 && r === 7);
+    c.getFileUrl({ url: 'http://s.test/lite/b/video?e=2', season: 2, episode: 2, voice_name: 'LostFilm' }, () => {});
+    t('озвучка: bsfix помнит подпись озвучки включённой записи', F.M.current().voice === 'LostFilm');
+}
 serviceTests().then(() => Promise.all(layoutChecks)).catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);
