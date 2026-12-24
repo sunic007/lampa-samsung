@@ -65,7 +65,7 @@ var BSStream = (function () {
      * а не 260 мс (design2), чтобы прокрутка не отставала от фокуса. */
     var KEY_REP_MS = 170;
     var T = { cont: 'Продолжить просмотр', topm: 'Топ 10 фильмов сегодня', topt: 'Топ 10 сериалов сегодня', rec: 'Рекомендуем вам',
-        fresh: 'Новинки', soon: 'Скоро', hot: 'Все смотрят', np: 'Новое и популярное', list: 'Мой список', search: 'Поиск' };
+        fresh: 'Новинки', soon: 'Скоро', hot: 'Все смотрят', np: 'Новое и популярное', list: 'Мой список', search: 'Поиск', story: 'Продолжить историю' };
     var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 
     function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
@@ -1955,6 +1955,19 @@ var BSStream = (function () {
             };
         };
     }
+    /** «Продолжить историю» (bschrono.js, обзор «Хронологии» 2026-12-24 п. 10): следующий фильм франшиз, где человек
+     *  досмотрел фильм, — сразу за «Продолжить просмотр». Карточки — только из кеша «Хронологии» (на главной сеть не ждём);
+     *  недостающие схемы она догружает сама после показа главной (не больше 3 за запуск). Нет карточек — ряда нет. */
+    function storyRow(params, screen) {
+        if (!S.on || screen !== 'main') return;
+        var cards = [];
+        try {
+            if (fn(window.BSChrono, 'storyWarm')) BSChrono.storyWarm();
+            cards = fn(window.BSChrono, 'storyCards') ? BSChrono.storyCards() || [] : [];
+        } catch (e) { log('ряд истории', e && e.message); cards = []; }
+        if (!cards.length) return;
+        return function (call) { call({ results: cards, title: T.story, bs_mark: 'story' }); };
+    }
     function addRows() {
         if (S.rows) return true;
         var CR = Lampa.ContentRows, B = S2();
@@ -1965,6 +1978,7 @@ var BSStream = (function () {
             { name: 'bs_stream_top_t', title: T.topt, index: 0, screen: ['main'], call: rowCall(function (cb) { top10('tv', cb); }, T.topt, 'top') },
             { name: 'bs_stream_rec', title: T.rec, index: 0, screen: ['main'], call: rowCall(B._recRow, T.rec) },
             { name: 'bs_stream_top_m', title: T.topm, index: 0, screen: ['main'], call: rowCall(function (cb) { top10('movie', cb); }, T.topm, 'top') },
+            { name: 'bs_stream_story', title: T.story, index: 0, screen: ['main'], call: storyRow },
             { name: 'bs_stream_cont', title: T.cont, index: 0, screen: ['main'], call: rowCall(null, T.cont, 'cont') }
         ];
         for (var i = 0; i < S.rows.length; i++) CR.add(S.rows[i]);

@@ -4819,7 +4819,13 @@ async function chronoCheck(style, width) {
         return { ctrl: (Lampa.Controller.enabled() || {}).name, comp: (Lampa.Activity.active() || {}).component, cls: f ? String(f.className) : '',
             id: f ? f.getAttribute('data-id') : null, text: f ? f.textContent.trim().replace(/\s+/g, ' ').slice(0, 80) : '',
             vis: r ? r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1 : false,
-            card: ((Lampa.Activity.active() || {}).card || {}).id };
+            // обзор 2026-12-24 B7: узел в фокусе — в безопасной зоне 5 % по ширине (был в 38–50 px от края при 1920)
+            safe: r ? r.left >= innerWidth * .05 - 1 && r.right <= innerWidth * .95 + 1 : false, left: r ? Math.round(r.left) : null,
+            card: ((Lampa.Activity.active() || {}).card || {}).id,
+            // скриншот 1920: строка «КАК СВЯЗАНЫ ФИЛЬМЫ · ПОСМОТРЕНО …» заходила под «Следующий: …» — шапка не наезжает на кнопки
+            headOver: (() => { const hd = a && a.querySelector('.bs-chr__head'), tg = a && a.querySelector('.bs-chr__toggle'); if (!hd || !tg) return false;
+                return [].some.call(hd.children, e => { const x = e.getBoundingClientRect(); return [].some.call(tg.children, b => { const y = b.getBoundingClientRect();
+                    return y.width > 0 && x.right > y.left + 1 && x.left < y.right - 1 && x.bottom > y.top + 1 && x.top < y.bottom - 1; }); }); })() };
     });
     const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 600); return st(); };
     const openCard = async (id, title) => {
@@ -4835,7 +4841,7 @@ async function chronoCheck(style, width) {
     // разметка экрана: узлы на экране по вертикали и не наезжают друг на друга, шапка и легенда не наезжают на узлы
     const geom = () => page.evaluate(() => {
         const a = document.querySelector('.activity--active'), nodes = [...a.querySelectorAll('.bs-chr__node')], R = e => e.getBoundingClientRect();
-        const o = { n: nodes.length, here: a.querySelectorAll('.bs-chr__node--here').length, modes: a.querySelectorAll('.bs-chr__mode').length,
+        const o = { n: nodes.length, here: a.querySelectorAll('.bs-chr__node--here').length, modes: a.querySelectorAll('.bs-chr__mode:not(.bs-chr__mode--next)').length,
             title: (a.querySelector('.bs-chr__title') || {}).textContent || '', legend: (a.querySelector('.bs-chr__legend') || {}).textContent || '',
             pre: a.querySelectorAll('.bs-chr__node--pre').length, spin: a.querySelectorAll('.bs-chr__node--spin').length, outV: [], overlap: [], headHit: 0, legHit: 0,
             // самый мелкий текст и названия фильмов (px) — читаемость с дивана (QA9: подписи 9–15 px)
@@ -4934,9 +4940,11 @@ async function chronoCheck(style, width) {
         if (!/основная линия/.test(g.legend) || !/посмотрено/.test(g.legend)) fail(name + ': нет легенды');
         if (!/Звёздн/i.test(g.title)) fail(name + ': заголовок экрана не «Звёздные войны» (' + g.title + ')');
         if (g.outV.length) fail(name + ': узлы за краем экрана по вертикали: ' + g.outV.join(', '));
+        if (o.headOver) fail(name + ': шапка («Как связаны фильмы», название) наезжает на кнопки «Следующий / По сюжету / По выходу»');
         if (g.overlap.length) fail(name + ': узлы наезжают друг на друга: ' + g.overlap.slice(0, 5).join(', '));
         if (g.headHit || g.legHit) fail(name + ': узлы под шапкой (' + g.headHit + ') или легендой (' + g.legHit + ')');
         if (!o.vis) fail(name + ': «Вы здесь» не виден целиком');
+        if (style === 'stream' && !o.safe) fail(name + ': «Вы здесь» вне безопасной зоны 5 % (левый край ' + o.left + ' px)');
         const k = height / 1080;
         if (g.minText < 28.5 * k || g.minName < 28.5 * k) fail(name + ': мелкий текст на схеме ' + g.minText.toFixed(1) + ' / ' + g.minName.toFixed(1) + ' px');
         if (style !== 'stream' && (g.fullColumns !== 5 || g.bottomMargin < height * .05 - 1 || !g.fullTitleFits)) fail(name + ': не поместились пять фильмов, полное название или легенда: ' + JSON.stringify(g));
@@ -4963,7 +4971,9 @@ async function chronoCheck(style, width) {
         const here = o.id;
         o = await key('ArrowRight');
         if (o.id === here || !o.id) fail(name + ': вправо — фокус не сдвинулся по линии');
-        for (let i = 0; i < 12; i++) { o = await key('ArrowRight', 350); if (!o.vis) { fail(name + ': вправо по линии — фокус ушёл за край (' + o.text + ')'); break; } }
+        for (let i = 0; i < 12; i++) { o = await key('ArrowRight', 350); if (!o.vis) { fail(name + ': вправо по линии — фокус ушёл за край (' + o.text + ')'); break; } if (style === 'stream' && !o.safe) { fail(name + ': вправо по линии — фокус вне безопасной зоны 5 % (' + o.left + ' px, ' + o.text + ')'); break; } }
+        for (let i = 0; i < 12; i++) { o = await key('ArrowLeft', 350); if (style === 'stream' && /bs-chr__node/.test(o.cls) && !o.safe) { fail(name + ': влево по линии — фокус вне безопасной зоны 5 % (' + o.left + ' px, ' + o.text + ')'); break; } }
+        for (let i = 0; i < 12; i++) o = await key('ArrowRight', 250);
         o = await key('ArrowLeft');
         const onLine = o.id;
         if (g.pre + g.spin) {
@@ -4971,6 +4981,7 @@ async function chronoCheck(style, width) {
             rep.branches = { d, u0, u };
             if (!/bs-chr__node--(spin|pre)/.test(d.cls) && !/bs-chr__node--(spin|pre)/.test(u.cls)) fail(name + ': ↑↓ не переходят на ответвления (с ' + onLine + ')');
             if (!d.vis || !u.vis) fail(name + ': ответвление в фокусе не видно целиком');
+            if (style === 'stream' && [d, u0, u].some(x => /bs-chr__node/.test(x.cls) && !x.safe)) fail(name + ': ↑↓ — фокус вне безопасной зоны 5 % (' + [d, u0, u].map(x => x.left).join('/') + ' px)');
             await sty('ответвление');
             await shot('branch');
             o = await key('ArrowDown');
@@ -5810,6 +5821,111 @@ async function streamSearchTabs(width) {
     } finally {
         await bctx.close();
     }
+}
+
+// «Хронология» на телефоне (владелец 2026-12-25: «на телефоне хронология открывается не корректно и не двигается по экрану
+// при сенсорном управлении»): Android UA, касания (hasTouch, isMobile), 412×892 и 892×412; LOTR и MCU — экран открывается
+// касанием кнопки, схема в окне (шапка не наезжает на схему, текст не мельче ядра 10.6 px), линия листается пальцем (свайп
+// влево — видны дальние фильмы и у них подгружаются кадры), касание фильма — его карточка, «Назад» нижней панели ядра —
+// снова схема. --chrono-phone-only — только она.
+async function chronoPhone(style, width, height) {
+    const name = '«Хронология» на телефоне (' + (style || 'как в Lampa') + ') ' + width + '×' + height;
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU', hasTouch: true, isMobile: true, deviceScaleFactor: 1,
+        userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' });
+    const page = await bctx.newPage(), cdp = await bctx.newCDPSession(page);
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['chronoPhone_' + (style || 'lampa') + '_' + width + 'x' + height] = {};
+    const tag = (style || 'lampa') + '-' + width + 'x' + height;
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'phone-' + tag + '-' + n + '.png') }); };
+    const comp = () => page.evaluate(() => ({ comp: (Lampa.Activity.active() || {}).component, card: ((Lampa.Activity.active() || {}).card || {}).id }));
+    const tapEl = async sel => {
+        const r = await page.evaluate(s => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + Math.min(b.height / 2, 30) }; }, sel);
+        if (!r) return false;
+        await page.touchscreen.tap(r.x, r.y);
+        return true;
+    };
+    const swipe = async (x0, y, dx) => {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] });
+        for (let i = 1; i <= 12; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + dx * i / 12, y }] }); await page.waitForTimeout(16); }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await page.waitForTimeout(700);
+    };
+    const geo = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), R = e => e.getBoundingClientRect(), nodes = [...a.querySelectorAll('.bs-chr__node')];
+        const vis = nodes.filter(e => { const r = R(e); return r.right > 4 && r.left < innerWidth - 4 && r.bottom > 0 && r.top < innerHeight; });
+        const map = a.querySelector('.bs-chr__map'), mr = map ? R(map) : null, head = a.querySelector('.bs-chr__head'), hr = head ? R(head) : null;
+        const txt = [...a.querySelectorAll('.bs-chr__name, .bs-chr__tag, .bs-chr__title')].filter(e => e.offsetParent).map(e => parseFloat(getComputedStyle(e).fontSize));
+        return { n: nodes.length, vis: vis.map(e => e.getAttribute('data-id')), visImg: vis.filter(e => e.querySelector('.bs-chr__img')).length,
+            minText: txt.length ? Math.min.apply(null, txt) : 0, map: mr && { l: Math.round(mr.left), r: Math.round(mr.right), t: Math.round(mr.top), b: Math.round(mr.bottom) },
+            headOverMap: !!(hr && mr && hr.bottom > mr.top + 2), first: nodes[0] ? Math.round(R(nodes[0]).left) : null,
+            nodeH: nodes[0] ? Math.round(R(nodes[0]).height) : 0, nodeW: nodes[0] ? Math.round(R(nodes[0]).width) : 0 };
+    });
+    try {
+        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('bs_chr_init')) { sessionStorage.setItem('bs_chr_init', '1'); if (s) localStorage.setItem('bs_home_style', s); } } catch (e) {} }, style);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => window.Lampa && Lampa.Activity && Lampa.Activity.active && window.BSChrono && document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': главная не загрузилась за 90 с — не проверено');
+        await page.waitForTimeout(2500);
+        for (const [id, title, key] of [[120, 'Властелин колец: Братство Кольца', 'lotr'], [1726, 'Железный человек', 'mcu']]) {
+            await page.evaluate(o => Lampa.Activity.push({ url: '', component: 'full', id: o.id, method: 'movie', card: { id: o.id, title: o.title, source: 'tmdb' }, source: 'tmdb' }), { id, title });
+            if (!await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-chrono-btn'), null, { timeout: 25000 }).then(() => true, () => false)) { report.warnings.push(name + ' ' + key + ': нет кнопки «Хронология» (карточка не открылась?)'); continue; }
+            await page.waitForTimeout(1500);
+            await page.evaluate(() => { const b = document.querySelector('.activity--active .bs-chrono-btn'); b.scrollIntoView({ block: 'center', inline: 'center' }); });
+            await page.waitForTimeout(400);
+            await tapEl('.activity--active .bs-chrono-btn');
+            const opened = await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-chr__node').length > 1, null, { timeout: 30000 }).then(() => true, () => false);
+            if (!opened) { fail(name + ' ' + key + ': касание «Хронологии» — экран не открылся (' + JSON.stringify(await comp()) + ')'); continue; }
+            await page.waitForTimeout(1500);
+            const g0 = await geo();
+            await shot(key + '-open');
+            const r = rep[key] = { g0 };
+            if (g0.minText < 10.5) fail(name + ' ' + key + ': текст мельче, чем у ядра на телефоне (' + g0.minText.toFixed(1) + ' px < 10.6)');
+            if (g0.headOverMap) fail(name + ' ' + key + ': шапка экрана наезжает на схему');
+            if (!g0.map || g0.map.b <= g0.map.t + 40) fail(name + ' ' + key + ': схема не видна (' + JSON.stringify(g0.map) + ')');
+            // свайп влево по линии — дальние фильмы видны, кадры у них подгружаются
+            const mid = await page.evaluate(() => { const n = document.querySelector('.activity--active .bs-chr__node:not(.bs-chr__node--br)'); const b = n.getBoundingClientRect(); return Math.round(b.top + b.height / 2); });
+            for (let i = 0; i < 3; i++) await swipe(Math.round(width * 0.8), mid, -Math.round(width * 0.6));
+            // палец отпустили — линия ещё катится по инерции (касание во время прокрутки браузер считает остановкой, а не нажатием)
+            for (let i = 0, last = -1; i < 20; i++) { const sx = await page.evaluate(() => (document.querySelector('.activity--active .bs-chr__map') || {}).scrollLeft); if (sx === last) break; last = sx; await page.waitForTimeout(250); }
+            const g1 = await geo();
+            r.g1 = g1;
+            await shot(key + '-swiped');
+            if (g1.first === g0.first || (key === 'mcu' && !g1.vis.some(id2 => g0.vis.indexOf(id2) < 0))) fail(name + ' ' + key + ': свайп по линии ничего не сдвинул (было ' + g0.vis.join(',') + ', стало ' + g1.vis.join(',') + ')');
+            if (key === 'mcu' && g1.vis.length && g1.visImg < Math.min(g1.vis.length, 2)) fail(name + ' ' + key + ': после свайпа у видимых фильмов нет кадров (' + g1.visImg + ' из ' + g1.vis.length + ')');
+            // касание фильма на экране — его карточка
+            const target = await page.evaluate(() => {
+                const ns = [...document.querySelectorAll('.activity--active .bs-chr__node:not(.bs-chr__node--br):not(.bs-chr__node--here)')].filter(e => { const b = e.getBoundingClientRect(); return b.left > 10 && b.right < innerWidth - 10 && b.top > 0 && b.bottom < innerHeight - (innerWidth > innerHeight ? 4 : 60); });
+                const e = ns[0]; if (!e) return null; const b = e.getBoundingClientRect(); return { id: e.getAttribute('data-id'), x: b.left + b.width / 2, y: b.top + b.height / 3 };
+            });
+            if (!target) { fail(name + ' ' + key + ': после свайпа нет фильма целиком на экране для касания'); continue; }
+            await page.touchscreen.tap(target.x, target.y);
+            await page.waitForTimeout(3500);
+            const c1 = await comp();
+            r.tap = { want: target.id, got: c1 };
+            if (c1.comp !== 'full' || String(c1.card) !== String(target.id)) fail(name + ' ' + key + ': касание фильма — не его карточка (' + JSON.stringify(c1) + ' ≠ ' + target.id + ')');
+            await shot(key + '-film');
+            // «Назад» — нижняя панель ядра (на телефоне её видно), иначе системная кнопка
+            const hasBar = await page.evaluate(() => { const b = document.querySelector('.navigation-bar__item[data-action="back"]'); return !!(b && b.offsetParent); });
+            if (hasBar) await tapEl('.navigation-bar__item[data-action="back"]'); else await page.evaluate(() => Lampa.Controller.back());
+            await page.waitForTimeout(2000);
+            const c2 = await comp();
+            r.back = { bar: hasBar, got: c2 };
+            if (c2.comp !== 'bs_chrono') fail(name + ' ' + key + ': «Назад» с карточки — не на «Хронологию» (' + c2.comp + ')');
+            await shot(key + '-back');
+            if (hasBar) await tapEl('.navigation-bar__item[data-action="back"]'); else await page.evaluate(() => Lampa.Controller.back());
+            await page.waitForTimeout(1500);
+        }
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--chrono-phone-only')) {
+    for (const sty of ['', 'stream']) for (const [w, h] of [[412, 892], [892, 412]]) { try { await chronoPhone(sty, w, h); } catch (e) { fail('«Хронология» на телефоне ' + (sty || 'lampa') + ' ' + w + '×' + h + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close();
+    report.ok = !report.problems.length;
+    console.log(JSON.stringify(report, null, 1));
+    process.exit(report.ok ? 0 : 1);
 }
 
 // --chrono-only — только «Хронология» (оба вида, оба размера)

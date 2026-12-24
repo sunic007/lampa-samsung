@@ -8047,10 +8047,10 @@ async function serviceTests() {
     s.tick(); s.Y.start(); s.M.start(); s.Y.start(); s.Y.apply('stream');
     const fol = n => s.calls.follow.filter(x => x === n).length;
     t('стрим: класс bs-stream, слушатели activity/full/toggle по одному, 5 рядов, стили один раз',
-        s.M.on() && has(s.body, 'bs-stream') && fol('activity') === 1 && fol('full') === 1 && s.calls.ctrlFns.filter(f => f === s.M._state.toggleFollow).length === 1 && s.calls.rows.length === 5 && cssEl(s).length === 1);
+        s.M.on() && has(s.body, 'bs-stream') && fol('activity') === 1 && fol('full') === 1 && s.calls.ctrlFns.filter(f => f === s.M._state.toggleFollow).length === 1 && s.calls.rows.length === 6 && cssEl(s).length === 1);
     t('стрим: свои стили bsstyle выключены (нет bs-style-*, bsstyle не включён)', !/bs-style-/.test(s.body.className) && !s.Y._state.on);
-    t('стрим: ряды — «Продолжить», «Топ 10 фильмов», «Рекомендуем вам», «Топ 10 сериалов», «Новинки» (с конца, index 0, только главная)',
-        s.calls.rows.map(r => r.title).reverse().join('|') === 'Продолжить просмотр|Топ 10 фильмов сегодня|Рекомендуем вам|Топ 10 сериалов сегодня|Новинки' &&
+    t('стрим: ряды — «Продолжить», «Продолжить историю», «Топ 10 фильмов», «Рекомендуем вам», «Топ 10 сериалов», «Новинки» (с конца, index 0, только главная)',
+        s.calls.rows.map(r => r.title).reverse().join('|') === 'Продолжить просмотр|Продолжить историю|Топ 10 фильмов сегодня|Рекомендуем вам|Топ 10 сериалов сегодня|Новинки' &&
         s.calls.rows.every(r => r.index === 0 && r.screen.join() === 'main'));
     t('стрим: полоса — menu--always только классом (настройку Lampa не трогаем)', has(s.body, 'menu--always') && has(s.body, 'bs-stream-rail') && !('menu_always' in s.store));
     const acts = s.list.children.map(x => x.getAttribute('data-action'));
@@ -8062,7 +8062,7 @@ async function serviceTests() {
     s.Y.apply('lampa');
     t('стрим → «Как в Lampa»: класс, стили, слушатели, ряды, свои пункты и menu--always убраны',
         !s.M.on() && !/bs-stream/.test(s.body.className) && !/menu--always/.test(s.body.className) && s.calls.remove.indexOf('activity') >= 0 &&
-        s.calls.remove.indexOf('full') >= 0 && s.calls.ctrlRemove >= 1 && !s.M._state.toggleFollow && s.calls.rowsRemoved.length === 5 && cssEl(s).length === 0 &&
+        s.calls.remove.indexOf('full') >= 0 && s.calls.ctrlRemove >= 1 && !s.M._state.toggleFollow && s.calls.rowsRemoved.length === 6 && cssEl(s).length === 0 &&
         !s.list.children.some(x => /^bs_stream_/.test(x.getAttribute('data-action') || '') || has(x, 'bs-sn')));
     let a2 = mkStream({ net, store: { bs_home_style: 'stream' }, always: true }); a2.tick(); a2.Y.start(); a2.Y.apply('lampa');
     t('стрим: у человека «Всегда показывать левое меню» — menu--always остаётся', has(a2.body, 'menu--always'));
@@ -12990,6 +12990,7 @@ async function serviceTests() {
     Object.defineProperty(CEl.prototype, 'firstChild', { get() { return this.children[0] || null; } });
     CEl.prototype.offsetLeft = 0; CEl.prototype.offsetWidth = 0; CEl.prototype.offsetHeight = 0;
     CEl.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+    CEl.prototype.addEventListener = function (n, f) { (this.ev = this.ev || {})[n] = (this.ev[n] || []).concat(f); };
     CEl.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
     const ccls = e => (e.className || '').split(/\s+/).filter(Boolean);
     const callEls = e => { const o = []; const w = x => x.children.forEach(c => { o.push(c); w(c); }); w(e); return o; };
@@ -13359,7 +13360,7 @@ async function serviceTests() {
     c = mkChrono({ net: fastNet });
     c.M.start(); c.M.start();
     t('хронология: запуск — экран, слушатель карточки и пункт настроек по одному разу; пункт включён по умолчанию',
-        c.calls.comp.join() === 'bs_chrono' && c.calls.follow.length === 2 && c.calls.follow[0][0] === 'full' && c.calls.follow[1][0] === 'bs_watch' && c.calls.settings.length === 1 &&
+        c.calls.comp.join() === 'bs_chrono' && c.calls.follow.length === 2 && c.calls.follow[0][0] === 'full' && c.calls.follow[1][0] === 'bs_watch' && c.calls.settings.length === 2 &&
         c.calls.settings[0].param.name === 'bs_chrono_btn' && c.calls.settings[0].param['default'] === true && c.calls.settings[0].component === 'bs_update');
     let f = fullEv(c);
     c.calls.follow[0][1](f.ev);
@@ -13494,6 +13495,170 @@ async function serviceTests() {
     t('классическая схема: кадры пяти частей и соседа впереди', withImg() === '0,1,2,3,4,5');
     c$(sc.q('bs-chr__node')[24]).trigger('hover:focus');
     t('классическая схема: у последней части кадры пяти последних частей и соседа слева', withImg() === '19,20,21,22,23,24');
+    // телефон (владелец 2026-12-25: «на телефоне хронология открывается не корректно и не двигается по экрану при сенсорном
+    // управлении»): касание и не ТВ — класс bs-chr--touch, шрифт ядра (без своего px от высоты), область схемы по высоте
+    // дорожки, линия листается пальцем — кадры по месту прокрутки (scrollLeft), а не только у фокуса
+    t('телефон: на ТВ (нет касания) — вид как был, без bs-chr--touch и со своим шрифтом от высоты', ccls(sc.html).indexOf('bs-chr--touch') < 0 && /px$/.test(sc.html.style.fontSize));
+    c = mkChrono({ net: dataNet(null, null, { 'index.json': { v: 2, b: 'B1', t: '', s: 4, g: { 101: BIG.m } }, 'f1.json': { b: 'B1', f: { 101: BIG } } }) });
+    c.ctx.ontouchstart = null;
+    sc = scr(c, { id: 101, title: 'Фильм 1', source: 'tmdb' });
+    const tMap = sc.q('bs-chr__map')[0], tTrack = sc.q('bs-chr__track')[0];
+    tMap.offsetWidth = 412; tTrack.offsetHeight = 230; tMap.scrollLeft = 0;
+    sc.S.start();
+    c$(sc.q('bs-chr__node')[0]).trigger('hover:focus');
+    const imgAt = () => sc.q('bs-chr__node').filter(e => e.children[0].children.some(k => ccls(k).indexOf('bs-chr__img') >= 0)).map(e => +e.getAttribute('data-id') - 101);
+    const tImg0 = imgAt().join();
+    t('телефон: касание — bs-chr--touch, шрифт ядра (свой px не ставим), область схемы по высоте дорожки',
+        ccls(sc.html).indexOf('bs-chr--touch') >= 0 && sc.html.style.fontSize === '' && tMap.style.height === '230px' && !!(tMap.ev && tMap.ev.scroll));
+    tMap.scrollLeft = 16 * 13.7 * 15;                                 // палец пролистал линию на ~15 колонок
+    tMap.ev.scroll.forEach(f => f()); c.flush();
+    const tImg1 = imgAt();
+    t('телефон: линия пролистана пальцем — кадры у колонок на месте прокрутки, у начала убраны', /^0,1,2/.test(tImg0) && tImg1.indexOf(15) >= 0 && tImg1.indexOf(0) < 0);
+    t('телефон: свои правила касания — линия листается (overflow-x:auto), экран листается по вертикали, подсказки пульта нет',
+        (CSS_T => /\.bs-chr\.bs-chr--touch \.bs-chr__map\{[^}]*overflow-x:auto/.test(CSS_T) && /body \.bs-chr\.bs-chr--touch\{font-size:1em;overflow-x:hidden;overflow-y:auto/.test(CSS_T) &&
+            /\.bs-chr\.bs-chr--touch \.bs-chr__hint\{display:none\}/.test(CSS_T))(c.document.head.children.map(e => e.textContent).join('\n')));
+    // ---- обзор 2026-12-24, группа Б (владелец «Делай по порядку») ----
+    const cssOf = cc => cc.document.head.children.map(e => e.textContent).join('\n');
+    // 5. «Как в Lampa»: «Вы здесь» — не белая рамка (она только у фокуса), а цветная полоса сверху и красная метка
+    c = mkChrono({ net: dataNet() }); c.M.start();
+    const CSS5 = cssOf(c), hereRule = (CSS5.match(/(^|\n)\.bs-chr__node--here\{[^}]*\}/) || [''])[0];
+    t('Б5: «Вы здесь» в «Как в Lampa» без белой рамки (белая — только у фокуса), отмечен цветной полосой сверху',
+        !!hereRule && !/#fff/i.test(hereRule) && /\.bs-chr:not\(\.bs-chr--s\) \.bs-chr__node--here:before\{[^}]*background:#D93A3A/.test(CSS5) &&
+        /\.bs-chr__node\.focus\{[^}]*0 0 0 6px #fff/.test(CSS5));
+    // 6. названия на узлах: общее начало у соседей («Властелин колец: …», «Хоббит: …») и имя франшизы срезаются
+    const lotrX = { 120: ['Властелин колец: Братство Кольца', '2001-12-18', '', '', 'm', 120], 121: ['Властелин колец: Две крепости', '2002-12-18', '', '', 'm', 121],
+        122: ['Властелин колец: Возвращение короля', '2003-12-01', '', '', 'm', 122], 49051: ['Хоббит: Нежданное путешествие', '2012-11-26', '', '', 'm', 49051],
+        57158: ['Хоббит: Пустошь Смауга', '2013-12-11', '', '', 'm', 57158], 122917: ['Хоббит: Битва пяти воинств', '2014-12-10', '', '', 'm', 122917],
+        839033: ['Властелин Колец: Война рохирримов', '2024-12-05', '', '', 'p', 120] };
+    const LOTR = c.M._fromIndex({ n: 'серия фильмов Питера Джексона о Средиземье', m: [120, 121, 122, 49051, 57158, 122917], o: 0, x: lotrX });
+    const lab = c.M._labels(LOTR, LOTR.main);
+    t('Б6: «Властелин колец» + «Хоббит» — на узлах различимая часть, без общего начала соседей; у приквела — тоже',
+        [120, 121, 122, 49051, 57158, 122917, 839033].map(i => lab[i]).join('|') === 'Братство Кольца|Две крепости|Возвращение короля|Нежданное путешествие|Пустошь Смауга|Битва пяти воинств|Война рохирримов');
+    const lab2 = c.M._labels(c.M._fromIndex({ n: 'Звёздные войны', m: [1, 2, 3], o: 0, x: { 1: ['Звёздные войны: Эпизод 1 - Скрытая угроза', '1999', '', '', 'm', 1],
+        2: ['Звёздные войны: Эпизод 2 - Атака клонов', '2002', '', '', 'm', 2], 3: ['Миссия: Икс', '2005', '', '', 'm', 3] } }), [1, 2, 3]);
+    const lab3 = c.M._labels(c.M._fromIndex({ n: 'Форсаж', m: [1, 2, 3], o: 0, x: { 1: ['Форсаж', '2001', '', '', 'm', 1], 2: ['Двойной форсаж', '2003', '', '', 'm', 2], 3: ['Форсаж: Хоббс и Шоу', '2019', '', '', 'm', 3] } }), [1, 2, 3]);
+    t('Б6: общее начало двух соседей («Звёздные войны:») срезается, разные («Эпизод 1 -», «Эпизод 2 -») — нет; начало = имя франшизы («Форсаж: Хоббс и Шоу») — срезается; одно слово — как есть',
+        lab2[1] === 'Эпизод 1 - Скрытая угроза' && lab2[2] === 'Эпизод 2 - Атака клонов' && lab2[3] === 'Миссия: Икс' &&
+        lab3[1] === 'Форсаж' && lab3[2] === 'Двойной форсаж' && lab3[3] === 'Хоббс и Шоу');
+    // 7. название франшизы: с заглавной, без « Collection»; русское (поле ru), если есть; латиница — общее русское начало линии
+    t('Б7: название франшизы — с заглавной буквы, без «Collection», русское из данных (ru), иначе общее русское начало линии',
+        c.M._niceTitle(LOTR) === 'Серия фильмов Питера Джексона о Средиземье' && c.M._niceTitle({ title: 'Avengers Grimm Collection', main: [], nodes: {} }) === 'Avengers Grimm' &&
+        c.M._niceTitle(c.M._fromIndex({ n: 'MonsterVerse', ru: 'Монстрверс', m: [1, 2], o: 0, x: { 1: ['А', '2001', '', '', 'm', 1], 2: ['Б', '2002', '', '', 'm', 2] } })) === 'Монстрверс' &&
+        c.M._niceTitle(c.M._fromIndex({ n: 'Godzilla Collection', m: [1, 2], o: 0, x: { 1: ['Годзилла: Король монстров', '2001', '', '', 'm', 1], 2: ['Годзилла: Финальные войны', '2004', '', '', 'm', 2] } })) === 'Годзилла' &&
+        c.M._niceTitle({ title: 'WWE SummerSlam Colección', main: [], nodes: {} }) === 'WWE SummerSlam');
+    // 8a. ✓ обновляется, когда досмотрели фильм и вернулись на «Хронологию» (экран снова активен — start)
+    const favB = {};
+    c = mkChrono({ net: dataNet(), fav: favB });
+    sc = scr(c, { id: 11, title: 'Звёздные войны', source: 'tmdb' });
+    sc.S.start();
+    const done1891 = () => { const e = sc.q('bs-chr__node').find(x => x.getAttribute('data-id') === '1891'); return !!e && ccls(e).indexOf('bs-chr__node--done') >= 0 && e.children[0].children.some(k => ccls(k).indexOf('bs-chr__check') >= 0); };
+    const before8 = done1891();
+    favB[1891] = { viewed: true };
+    sc.S.start();
+    t('Б8: досмотрели фильм и вернулись — ✓ появляется без перезахода (отметки перечитываются при возврате на экран)', !before8 && done1891());
+    // 8c. «Часть N» — только у одной истории; у вселенной (флаг данных shared / nonum, больше 12 фильмов или не продолжения) — год
+    const mkLine = (n, ttl, extra) => { const x = {}, m = []; for (let i = 1; i <= n; i++) { m.push(i); x[i] = [ttl(i), (1990 + i) + '-01-01', '', '', 'm', i]; } return c.M._fromIndex(Object.assign({ n: 'Серия', m, o: 0, x }, extra || {})); };
+    t('Б8: «Часть N» — у продолжений одной истории; вселенная (13+ фильмов, флаг shared/nonum, названия не продолжения) — без номеров',
+        !c.M._shared(mkLine(5, i => 'Ёлки ' + i), [1, 2, 3, 4, 5]) && c.M._shared(mkLine(13, i => 'Ёлки ' + i), null) &&
+        c.M._shared(mkLine(3, i => 'Ёлки ' + i, { shared: 1 }), null) && c.M._shared(mkLine(3, i => 'Ёлки ' + i, { u: 1 }), null) && !c.M._shared(mkLine(3, i => 'Ёлки ' + i, { u: 0 }), null) && c.M._shared(mkLine(3, i => 'Ёлки ' + i, { nonum: 1 }), null) &&
+        c.M._shared(mkLine(6, i => ['Железный человек', 'Невероятный Халк', 'Тор', 'Первый мститель', 'Мстители', 'Доктор Стрэндж'][i - 1]), null) &&
+        !c.M._shared(c.M._fromIndex(SW_FR), null));
+    const BIGU = { n: 'Вселенная', m: [], o: 0, x: {} };
+    for (let i = 1; i <= 14; i++) { BIGU.m.push(200 + i); BIGU.x[200 + i] = ['Герой ' + i + ' фильм', (1990 + i) + '-01-01', '', '', 'm', 200 + i]; }
+    c = mkChrono({ net: dataNet(null, null, { 'index.json': { v: 2, b: 'B1', t: '', s: 4, g: { 201: BIGU.m } }, 'f1.json': { b: 'B1', f: { 201: BIGU } } }) });
+    sc = scr(c, { id: 203, title: 'Герой 3 фильм', source: 'tmdb' });
+    const tags = sc.q('bs-chr__tag').map(e => e.textContent);
+    t('Б8: у вселенной на узлах год вместо «Часть 42»', tags.length === 14 && !tags.some(x => /Часть/.test(x)) && tags.indexOf('1991') >= 0 && tags.indexOf('Вы здесь') >= 0);
+    // 8b. «Стрим»: дорожка и строки — в безопасной зоне 5 % (фокус не у края экрана)
+    t('Б8: «Стрим» — дорожка, шапка и строки внизу от 5 % ширины; сдвиг к фокусу держит поле 5 %',
+        /\.bs-chr--s \.bs-chr__track\{left:5vw\}/.test(CSS5) && /\.bs-chr--s \.bs-chr__head\{[^}]*left:5vw/.test(CSS5) && /\.bs-chr--s \.bs-chr__info\{[^}]*left:5vw/.test(CSS5) &&
+        /\.bs-chr--s \.bs-chr__legend\{[^}]*left:5vw/.test(CSS5) && /SAFE = 0\.05/.test(SRC_CHR));
+
+    // ---- обзор 2026-12-24, группа В ----
+    // 9. «Посмотрено N из M» в шапке и «Следующий: …» (первый не просмотренный вышедший в выбранном порядке) — открывает карточку
+    const SWm = c.M._fromIndex(SW_FR);
+    c = mkChrono({ fav: { 11: { viewed: true } } });
+    t('В9: следующий — первый не просмотренный вышедший фильм после последнего досмотренного (дальше нечего — с начала); прогресс — по вышедшим фильмам линии',
+        c.M._nextOf(SWm, 'story').id === 1891 && c.M._nextOf(SWm, 'release').id === 1891 && JSON.stringify(c.M._progress(SWm)) === '{"done":1,"total":3}' &&
+        mkChrono({ fav: { 11: { viewed: true }, 1891: { viewed: true }, 1893: { viewed: true } } }).M._nextOf(SWm, 'story') === null &&
+        mkChrono().M._nextOf(c.M._fromIndex({ n: 'X', m: [1, 2], o: 0, x: { 1: ['А', '2001-01-01', '', '', 'm', 1], 2: ['Б', '2999-01-01', '', '', 'm', 2] } }), 'release').id === 1 &&
+        mkChrono({ fav: { 1: { viewed: true } } }).M._nextOf(c.M._fromIndex({ n: 'X', m: [1, 2], o: 0, x: { 1: ['А', '2001-01-01', '', '', 'm', 1], 2: ['Б', '2999-01-01', '', '', 'm', 2] } }), 'release') === null &&
+        mkChrono().M._nextOf(c.M._fromIndex({ n: 'X', m: [1, 2], o: 0, x: { 1: ['А', '2001-01-01', '', '', 'm', 1], 2: ['Б', '2002-01-01', '', '', 'm', 2] } }), 'release', 1).id === 2 &&
+        mkChrono({ fav: { 2: { viewed: true } } }).M._nextOf(c.M._fromIndex({ n: 'X', m: [1, 2, 3], o: 0, x: { 1: ['А', '2001-01-01', '', '', 'm', 1], 2: ['Б', '2002-01-01', '', '', 'm', 2], 3: ['В', '2003-01-01', '', '', 'm', 3] } }), 'release').id === 3 &&
+        mkChrono({ fav: { 3: { viewed: true } } }).M._nextOf(c.M._fromIndex({ n: 'X', m: [1, 2, 3], o: 0, x: { 1: ['А', '2001-01-01', '', '', 'm', 1], 2: ['Б', '2002-01-01', '', '', 'm', 2], 3: ['В', '2003-01-01', '', '', 'm', 3] } }), 'release').id === 1);
+    const favV = { 11: { viewed: true } };
+    c = mkChrono({ net: dataNet(), fav: favV });
+    sc = scr(c, { id: 11, title: 'Звёздные войны', source: 'tmdb' });
+    sc.S.start();
+    const nextBtn = () => sc.q('bs-chr__mode--next')[0];
+    const kickT = () => sc.q('bs-chr__kick')[0].textContent;
+    t('В9: в шапке «посмотрено 1 из 3», кнопка «Следующий: Эпизод V» (по сюжету после IV, не «Эпизод I») — в ряду переключателя, выбирается пультом',
+        kickT() === 'Хронология · посмотрено 1 из 3' && !!nextBtn() && nextBtn().textContent === 'Следующий: Эпизод V' && /selector/.test(nextBtn().className) &&
+        sc.q('bs-chr__toggle')[0].children[0] === nextBtn() && sc.q('bs-chr__mode').filter(e => !/--next/.test(e.className)).length === 2);
+    c$(nextBtn()).trigger('hover:enter');
+    t('В9: ОК на «Следующий» — карточка этого фильма', c.calls.push.length === 1 && c.calls.push[0].component === 'full' && c.calls.push[0].id === 1891);
+    c$(sc.q('bs-chr__mode').find(e => e.getAttribute('data-mode') === 'release')).trigger('hover:enter');
+    t('В9: «По выходу» — следующий по выходу («Эпизод V»)', nextBtn().textContent === 'Следующий: Эпизод V');
+    favV[1891] = { viewed: true };
+    sc.S.start();
+    t('В9: досмотрели и вернулись — прогресс и «Следующий» обновились (после V дальше нечего — с начала: «Эпизод I»)', /посмотрено 2 из 3/.test(kickT()) && nextBtn().textContent === 'Следующий: Эпизод I');
+    c = mkChrono({ net: dataNet() });
+    sc = scr(c, { id: 11, title: 'Звёздные войны', source: 'tmdb' });
+    t('В9: ничего не смотрели — без «посмотрено 0 из 3», «Следующий» — с первого по порядку', !/посмотрено/.test(kickT()) && nextBtn().textContent === 'Следующий: Эпизод I');
+    // скриншот 1920 (классика): «Следующий: Звёздные в…» наезжал на строку «КАК СВЯЗАНЫ ФИЛЬМЫ · ПОСМОТРЕНО» —
+    // название без общего начала франшизы, шапка кончается перед кнопками по замеру, строка в одну линию с многоточием
+    t('В9: «Следующий» — название без общего начала франшизы; шапка по замеру ряда кнопок; надзаголовок в одну строку',
+        /'Следующий: ' \+ String\(labels\(model, lay \? lay\.order : model\.main\)\[n\.id\]/.test(SRC_CHR) && /function headFit\(\)/.test(SRC_CHR) &&
+        /head\.style\.right = Math\.ceil\(r\.right - t\.left/.test(SRC_CHR) && /\.bs-chr__kick\{[^}]*white-space:nowrap[^}]*text-overflow:ellipsis/.test(SRC_CHR));
+    // на карточке фильма: схема франшизы уже в кеше — на кнопке «Хронология · 1/3» (без запросов)
+    c = mkChrono({ net: dataNet(), fav: { 11: { viewed: true } } });
+    c.M.load(part(11, 'Звёздные войны', '1977-05-25'), () => {});
+    c.M.start();
+    const nReq = c.reqs.length;
+    f = fullEv(c); f.ev.data.movie = part(1891, 'Эпизод V', '1980-05-21'); f.ev.data.collection = null;
+    c.calls.follow[0][1](f.ev);
+    const chrBtn = f.cont.children.find(e => /bs-chrono-btn/.test(e.className));
+    t('В9: на карточке — «Хронология · 1/3», когда схема франшизы уже в кеше и что-то посмотрено (без запросов)', !!chrBtn && chrBtn.textContent === 'Хронология · 1/3' && c.reqs.length === nReq);
+    // 10. ряд «Продолжить историю» на главной «Стрима»: франшизы, где досмотрен фильм, — следующий фильм по порядку
+    const mkStory = (o) => mkChrono(Object.assign({ lampa: { Favorite: { check: cd => ((o.fav || {})[cd.id] || {}), get: q => (q && q.type === 'history' ? o.hist || [] : []) } } }, o));
+    const h = (id, title) => ({ id, title, original_title: title, release_date: '2000-01-01' });
+    c = mkStory({ net: dataNet(), fav: { 11: { viewed: true } }, hist: [h(11, 'Эпизод IV'), h(604, 'Матрица 2')] });
+    c.M.start();
+    const cards0 = c.M.storyCards(), fReq0 = c.reqs.filter(u => /\/f\d+\.json$/.test(u)).length;
+    c.M.storyWarm(); c.M.storyWarm();
+    const fReqWait = c.reqs.filter(u => /\/f\d+\.json$/.test(u)).length;
+    c.flush();
+    const cards1 = c.M.storyCards();
+    t('В10: схемы франшизы ещё нет — ряда нет; после показа главной (отложенно, один раз) — файл франшизы, ряд со следующим фильмом',
+        cards0.length === 0 && fReq0 === 0 && fReqWait === 0 && cards1.length === 1 && cards1[0].id === 1891 && cards1[0].title === 'Эпизод V' && cards1[0].source === 'tmdb' &&
+        c.reqs.filter(u => /\/f\d+\.json$/.test(u)).length === 1);
+    c.M._mem();
+    const nR = c.reqs.length;
+    t('В10: следующий запуск — ряд сразу из кеша, без запросов', c.M.storyCards().length === 1 && c.reqs.length === nR);
+    // не больше 3 файлов франшиз за запуск
+    const FR = id => ({ n: 'Ф' + id, m: [id, id + 1], o: 0, x: { [id]: ['Ф' + id + ' 1', '2001-01-01', '/b.jpg', '', 'm', id], [id + 1]: ['Ф' + id + ' 2', '2002-01-01', '/b.jpg', '', 'm', id + 1] } });
+    const IDX5 = { v: 2, b: 'B1', t: '', s: 4, g: { 11: [11, 1891, 1893], 701: [701, 702], 802: [802, 803], 903: [903, 904], 1004: [1004, 1005] } };
+    const F5 = { b: 'B1', f: { 11: SW_FR, 701: FR(701), 802: FR(802), 903: FR(903), 1004: FR(1004) } };
+    c = mkStory({ net: dataNet(null, null, { 'index.json': IDX5, 'f0.json': F5, 'f1.json': F5, 'f2.json': F5, 'f3.json': F5 }),
+        fav: { 11: { viewed: true }, 701: { viewed: true }, 802: { viewed: true }, 903: { viewed: true }, 1004: { viewed: true } },
+        hist: [h(11, 'Эпизод IV'), h(701, 'Ф701 1'), h(802, 'Ф802 1'), h(903, 'Ф903 1'), h(1004, 'Ф1004 1')] });
+    c.M.start(); c.M.storyCards(); c.M.storyWarm(); c.flush();
+    t('В10: за запуск — не больше 3 файлов франшиз', c.reqs.filter(u => /\/f\d+\.json$/.test(u)).length === 3 && c.M.storyCards().length === 3);
+    c = mkStory({ net: dataNet(), fav: { 11: { viewed: true } }, hist: [h(11, 'Эпизод IV')], store: { bs_chrono_row: 'false' } });
+    c.M.start(); c.M.storyWarm(); c.flush();
+    t('В10: ряд выключен в «Sunic Apps» — ни ряда, ни запросов франшиз', c.M.storyCards().length === 0 && !c.reqs.some(u => /\/f\d+\.json$/.test(u)));
+    c = mkStory({ net: dataNet(), fav: { 11: { viewed: true }, 1891: { viewed: true }, 1893: { viewed: true } }, hist: [h(11, 'Эпизод IV')] });
+    c.M.start(); c.M.storyWarm(); c.flush();
+    t('В10: всё вышедшее досмотрено — франшизы в ряду нет', c.M.storyCards().length === 0);
+    c.M.start();
+    t('В10: пункт «Ряд «Продолжить историю»» — в «Sunic Apps», по умолчанию включён', c.calls.settings.some(p => p.param.name === 'bs_chrono_row' && p.param['default'] === true));
+    {
+        const SS = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8'), L2 = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+        t('В10: «Стрим» — ряд «Продолжить историю» сразу после «Продолжить просмотр» (регистрация с конца), данные — BSChrono.storyCards, ряд — только когда есть карточки',
+            /story: 'Продолжить историю'/.test(SS) && /\{ name: 'bs_stream_story'[^\n]*\n\s*\{ name: 'bs_stream_cont'/.test(SS) && /BSChrono[^\n]*storyCards/.test(SS) && /storyWarm/.test(SS));
+        t('В10: пункт ряда — в «Интерфейсе» сразу после кнопки «Хронология»', /'bs_chrono_btn', 'bs_chrono_row'/.test(L2));
+    }
+
     // сборщик индекса (tools/chrono_build.py): 7-е поле и один фильм — в одной франшизе (self-test, если есть python)
     {
         const cp = require('child_process');
