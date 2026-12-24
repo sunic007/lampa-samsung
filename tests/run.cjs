@@ -361,6 +361,59 @@ t('кэш: метка ставится до #, а не во фрагмент', /
         !/<b>/.test(SN._wxInfo({ kind: 'cloudy', temp: 1, city: '<b>x</b>' })));
 }
 {
+    // владелец 2026-12-24: «убери зимнюю тему вообще для ТВ» — на телевизоре (BSDevice.tv) никакого сезонного слоя, шапок,
+    // пунктов настроек и новогодних плагинов CUB (снег, колпак на логотипе, Санта); погода на заставке остаётся
+    const load = (isTv) => {
+        const store = {}, params = [], scripts = [];
+        const mkEl = tag => { const e = { tagName: tag, className: '', id: '', attrs: {}, children: [], parentNode: null, innerHTML: '', textContent: '',
+            setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+            removeChild(c) { this.children = this.children.filter(x => x !== c); c.parentNode = null; return c; } }; return e; };
+        const body = mkEl('body'), head = mkEl('head');
+        const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
+            BSDevice: { weak: () => false, tv: () => isTv } };
+        const doc = { body, head, hidden: false, createElement: mkEl };
+        const Lampa = { Noty: { show() {} }, Storage: { field: k => (k === 'animation' ? true : null), listener: { follow() {} } },
+            Player: { listener: { follow() {} } }, SettingsApi: { addParam: p => params.push(p.param.name) } };
+        const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {} } }), Node: function () {}, document: doc, console: { log() {} },
+            setTimeout: f => f(), clearTimeout() {}, setInterval: () => 1, clearInterval() {}, Date, Math, JSON, Lampa };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsseason.js'), 'utf8') + ';this.M=BSSeason;', ctx);
+        // ядро поднялось после модуля: Lampa.Utils появился — обёртку ставит наблюдатель (тут зовём его шаг сами)
+        Lampa.Utils = { putScriptOfMirrors: (items, done) => { items.forEach(u => scripts.push(u)); if (done) done(); } };
+        w.Lampa = Lampa;
+        return { SN: ctx.M, w, store, params, scripts, body, head, Lampa };
+    };
+    const T = load(true), P = load(false);
+    T.store.bs_season = 'auto';
+    const tvAuto = T.SN._seasonWant();
+    T.store.bs_season = 'winter'; const tvWinter = T.SN._seasonWant();
+    T.store.bs_season = 'spring'; const tvSpring = T.SN._seasonWant();
+    T.SN.start();
+    t('ТВ без зимы: сезонный слой не ставится ни «по дате», ни вручную (зима, весна), шапок «Топ-10» нет',
+        tvAuto === '' && tvWinter === '' && tvSpring === '' && !T.body.children.some(e => /\bbs-ssn\b/.test(e.className)) &&
+        !/\bbs-ssn-caps\b/.test(T.body.className) && !T.SN._cap.timer);
+    t('ТВ без зимы: пунктов «Сезонное оформление» и «Снег на карточках» нет, «Погода на заставке» и город — есть',
+        T.params.indexOf('bs_season') < 0 && T.params.indexOf('bs_season_caps') < 0 && T.params.indexOf('bs_ss_weather') >= 0 && T.params.indexOf('bs_weather_city') >= 0);
+    T.SN._coreGuard(); T.SN._coreGuard();
+    let done = 0;
+    T.Lampa.Utils.putScriptOfMirrors(['http://cub.best/plugin/snow', 'http://cub.best/plugin/new-year', 'http://cub.best/plugin/halloween', 'http://cub.best/plugin/iptv'], () => { done++; });
+    t('ТВ без зимы: новогодние плагины ядра (CUB /plugin/snow, /plugin/new-year) не грузятся, остальные события и IPTV — как были, обёртка одна',
+        T.scripts.join() === 'http://cub.best/plugin/halloween,http://cub.best/plugin/iptv' && done === 1 && !!T.Lampa.Utils.putScriptOfMirrors.__bsNoWinter &&
+        !T.Lampa.Utils.putScriptOfMirrors.__orig.__bsNoWinter);
+    T.Lampa.Utils.putScriptOfMirrors(['http://cub.best/plugin/snow'], () => { done++; });
+    t('ТВ без зимы: все адреса — новогодние — ядро всё равно получает «готово»', done === 2 && T.scripts.length === 2);
+    const tcss = (T.head.children.find(e => e.id === 'bs-season-tv') || {}).textContent || '';
+    t('ТВ без зимы: плагины CUB — выключены их же флагами (lampa_snow, new_year) до загрузки; если успели — колпак, снег и кнопка спрятаны CSS',
+        !!T.w.lampa_snow && T.w.new_year === true && /\.head__logo-cap/.test(tcss) && /\.snow-effects/.test(tcss) && /\.new-year__button/.test(tcss) && /display:none/.test(tcss));
+    P.store.bs_season = 'winter';
+    P.SN.start();
+    P.Lampa.Utils.putScriptOfMirrors(['http://cub.best/plugin/snow', 'http://cub.best/plugin/new-year'], () => {});
+    t('ПК и телефон — как раньше: зима, шапки, оба пункта настроек, плагины CUB грузятся, флагов и CSS нет',
+        P.SN._seasonWant() === 'winter' && P.body.children.some(e => /\bbs-ssn--winter\b/.test(e.className)) && /\bbs-ssn-caps\b/.test(P.body.className) &&
+        P.params.indexOf('bs_season') >= 0 && P.params.indexOf('bs_season_caps') >= 0 && P.scripts.length === 2 &&
+        !P.w.lampa_snow && !P.w.new_year && !P.head.children.some(e => e.id === 'bs-season-tv') && !P.Lampa.Utils.putScriptOfMirrors.__bsNoWinter);
+}
+{
     // громкость: память по карточке, ночной предел
     const store = {};
     const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } } };
