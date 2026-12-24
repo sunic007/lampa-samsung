@@ -150,6 +150,7 @@
         // фокус на первую плитку; stale — набран новый запрос, его ответа ещё нет (прежние плитки не нажимаются); fNow — что в фокусе
         var backKey = '', backIdx = -1, toFirst = false, stale = false, fNow = null, srcList = null, aiEl = null, Q_MS = 900;
         this.create = function () {
+            recentRefresh();
             try { build(); } catch (e) { log('поиск:', e && e.message); }
             return this.render();
         };
