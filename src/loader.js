@@ -13,6 +13,8 @@ var BS_PACKAGE_VERSION = 'dev';   // версия пакета .wgt — pack.py 
 if (window.BS_REMOTE_VERSION) BS_PACKAGE_VERSION = window.BS_REMOTE_VERSION;   // модули пришли с GitHub (update.js)
 var BS_BUNDLED_VERSION = '3.5.4'; // версия встроенной копии app.js — update_bundled.py
 var BS_BUNDLED_HASH = '677bc137434888c7842feca11e0e3fe9'; // hash из assembly.json этой копии — update_bundled.py
+// версия ядра этого выпуска (как в строке выше, до подмены на версию пакета): с ней сверены hls/dash/qrcode в пакете — bsfeatures.js
+var BS_RELEASE_CORE = BS_BUNDLED_VERSION;
 // loader.js пришёл с GitHub, а пакет на ТВ старее: app.js в пакете — та сборка, что записана в update.js пакета
 if (window.BS_REMOTE_VERSION && window.BS_PKG_APP && window.BS_PKG_APP.hash) {
     BS_BUNDLED_HASH = window.BS_PKG_APP.hash;

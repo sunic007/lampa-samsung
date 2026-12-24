@@ -45,14 +45,86 @@ var BSFeatures = (function () {
         return url + (url.indexOf('?') < 0 ? '?' : '&') + '_bs=' + Math.floor(Date.now() / 86400000) + (salt ? '-' + salt : '') + hash;
     }
 
-    /* Видеобиблиотеки. На file:// Lampa берёт hls/dash/qrcode с сервера (~0,5 МБ на каждом старте), хотя они
-     * лежат в пакете побайтно такими же (проверено md5). Берём из пакета — но только когда и сама Lampa из пакета
-     * (bsSource 'local'/'bundled'): с новой сборкой с сервера могут прийти и новые библиотеки. */
+    /* Видеобиблиотеки. На file:// Lampa берёт hls/dash/qrcode с сервера (~1,1 МБ; с меткой дня — заново каждый день),
+     * хотя они лежат в пакете побайтно такими же (md5; не менялись с пакета 1.7.38 — тест «библиотеки: … (md5)»).
+     * Берём из пакета, когда:
+     *  - сама Lampa из пакета (bsSource 'local'/'bundled') — файлы одной сборки;
+     *  - Lampa с сервера или своя копия, и её версия не новее той, с которой сверен наш выпуск (BS_RELEASE_CORE в
+     *    loader.js — версия ядра выпуска; update_bundled.py берёт vender/ той же сборки, тест сверяет md5). Вышла Lampa
+     *    новее — библиотеки снова идут с сервера, пока не выйдет наш выпуск с ней: вдруг с ней пришли новые.
+     * Выключатель: localStorage bs_vender_local = 'false'. Файл из пакета не загрузился — тот же файл с сервера. */
+    function verNum(v) { var m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')); return m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0; }
+    function venderKnownCore() {
+        if (!on('bs_vender_local', true)) return false;
+        var rel = verNum(typeof BS_RELEASE_CORE !== 'undefined' ? BS_RELEASE_CORE : ''), run = 0;
+        try { run = verNum(window.Lampa.Manifest.app_version); } catch (e) {}
+        return rel > 0 && run > 0 && run <= rel;
+    }
     function localVender(url) {
         var m = /^https?:\/\/lampa\.byskaz\.ru\/lampa-main\/vender\/((hls|dash|qrcode)\/[a-z]+\.js)/.exec(String(url || ''));
         if (!m) return '';
         var src = typeof bsSource !== 'undefined' ? bsSource : '';
-        return src === 'local' || src === 'bundled' ? 'vender/' + m[1] : '';
+        return src === 'local' || src === 'bundled' || ((src === 'cache' || src === 'server') && venderKnownCore()) ? 'vender/' + m[1] : '';
+    }
+    /** Файл из пакета не загрузился (нет в старом пакете, не прочитался) — один раз тот же адрес с сервера; ядру уходит итог. */
+    function venderFallback(n, url, parent, append) {
+        var load = n.onload, error = n.onerror, done = false;
+        n.onerror = function () {
+            if (done) return;
+            done = true;
+            try {
+                var s = document.createElement('script');
+                s.onload = load; s.onerror = error; s.async = true; s.__bsSrv = true;
+                s.setAttribute('src', url);
+                append.call(parent, s);
+            } catch (e) { if (typeof error === 'function') error.call(n); }
+        };
+    }
+
+    /* dash.js (653 КБ) нужен только для .mpd, а Lampa грузит и разбирает его при каждом запуске. Когда библиотеки идут
+     * из пакета (см. выше), при запуске его пропускаем (ядру отвечаем «загружено» — его очередь идёт дальше), а перед
+     * первым .mpd читаем из пакета сразу, до плеера ядра (PlayerVideo.url проверяет typeof dashjs): путь .mpd тот же,
+     * что и раньше. Файл не прочитался — это видео идёт как без dash.js, а библиотека грузится с сервера к следующему.
+     * Выключатель: localStorage bs_dash_defer = 'false'. */
+    var dashDeferred = false, dashAsked = false;
+    function dashSkip(url) { return /\/vender\/dash\/dash\.js/.test(String(url || '')) && on('bs_dash_defer', true) && !!localVender(url); }
+    function dashNow() {
+        if (typeof dashjs !== 'undefined') return true;
+        try {
+            var x = new XMLHttpRequest();
+            x.open('GET', 'vender/dash/dash.js', false);
+            x.send(null);
+            var code = String(x.responseText || '');
+            if ((x.status === 200 || x.status === 0) && code.length > 100000) {
+                var s = document.createElement('script');
+                s.type = 'text/javascript';
+                s.text = code;
+                document.body.appendChild(s);
+                if (s.parentNode) s.parentNode.removeChild(s);
+            }
+        } catch (e) { console.log('BS dash', e && e.message); }
+        if (typeof dashjs !== 'undefined') return true;
+        if (!dashAsked) {
+            dashAsked = true;
+            try {
+                var f = document.createElement('script');
+                f.async = true; f.__bsSrv = true;
+                f.setAttribute('src', (typeof BS_SERVER !== 'undefined' ? BS_SERVER : 'http://lampa.byskaz.ru/lampa-main/') + 'vender/dash/dash.js');
+                document.body.appendChild(f);
+            } catch (e) {}
+        }
+        return false;
+    }
+    function installDash() {
+        var PV = Lampa.PlayerVideo, orig = PV.url;
+        if (!orig || PV.__bsDash) return;
+        PV.__bsDash = true;
+        var wrap = function (src) {
+            try { if (dashDeferred && /\.mpd/.test(String(src))) dashNow(); } catch (e) {}
+            return orig.apply(this, arguments);
+        };
+        if (orig.__bs) wrap.__bs = true;
+        PV.url = wrap;
     }
 
     /* Глобальные перехваты: ставим один раз (файл могут загрузить повторно — двойная обёртка), только если есть что
@@ -75,8 +147,13 @@ var BSFeatures = (function () {
             NP.appendChild = function (n) {
                 try {
                     if (n && n.tagName === 'SCRIPT' && n.src) {
-                        var local = localVender(n.getAttribute('src'));
-                        if (local) n.setAttribute('src', local);
+                        var url = n.getAttribute('src'), local = n.__bsSrv ? '' : localVender(url);
+                        if (local && dashSkip(url)) {
+                            dashDeferred = true;
+                            setTimeout(function () { try { if (typeof n.onload === 'function') n.onload(); } catch (e) {} }, 0);
+                            return n;
+                        }
+                        if (local) { venderFallback(n, url, this, NP.appendChild); n.setAttribute('src', local); }
                         var bust = freshUrl(n.getAttribute('src'));
                         if (bust) n.setAttribute('src', bust);
                     }
@@ -1379,6 +1456,7 @@ var BSFeatures = (function () {
         try { webKeys(); } catch (e) {}
         try { noticesAbovePanel(); } catch (e) {}
         try { lazyYouTube(); } catch (e) {}
+        try { installDash(); } catch (e) { console.log('BS dash', e.message); }
         try { installFastStart(); } catch (e) { console.log('BS fast start', e.message); }
         setTimeout(statPing, 15000);                                // после запуска, чтобы не мешать ему
         setInterval(function () { try { if (!document.hidden) statPing(); } catch (e) {} }, 600000);
@@ -1402,5 +1480,5 @@ var BSFeatures = (function () {
     return {
         _iptvToggle: iptvToggle, _iptvLists: IPTV_LISTS, _iptvFix: iptvFix, _iptvInstalled: iptvInstalled, _iptvAuto: iptvAuto, _iptvMenuOff: iptvMenuOff, _iptvDeferWrap: iptvDeferWrap, _iptvDeferLoad: iptvDeferLoad, _iptvGroup: iptvGroup, _iptvChannel: iptvChannel, _iptvLook: iptvLook,
         _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _stickyWrap: stickyWrap, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _imgLoad: imgLoad, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
-        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
+        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _installDash: installDash, _dashDeferred: function () { return dashDeferred; }, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
 })();

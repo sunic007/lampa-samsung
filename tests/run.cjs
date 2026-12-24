@@ -807,16 +807,121 @@ t('мультики: поиск — мультфильмы и детские, н
 
 
 /* ---- быстрый старт: библиотеки из пакета, память дорожек ---- */
-function featuresWith(src) {
-    const w = { localStorage: { getItem: () => null, setItem() {} } };
-    const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {}, send() {} } }), Node: function () {}, document: {}, console, bsSource: src };
-    ctx.XMLHttpRequest.prototype = { open() {} }; ctx.Node.prototype = { appendChild() {} }; w.window = w; vm.createContext(ctx);
+/* o: { src: bsSource, rel: BS_RELEASE_CORE (нет — старый loader.js), core: версия запущенной Lampa, ls: localStorage,
+ *      xhr: текст пакетного dash.js для синхронного чтения (нет — «файла нет») } */
+function featuresWith(o) {
+    if (typeof o === 'string') o = { src: o };
+    const store = o.ls || {}, added = [], env = { added, xhr: [], ran: [] };
+    const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem() {} } };
+    function XHR() {}
+    XHR.prototype = {
+        open(m, u, async) { this.u = u; this.sync = async === false; },
+        send() { env.xhr.push(this.u + (this.sync ? ' sync' : '')); if (o.xhr == null) throw new Error('нет файла'); this.status = 0; this.responseText = o.xhr; }
+    };
+    const body = {};
+    const ctx = { window: w, XMLHttpRequest: XHR, Node: function () {}, console, bsSource: o.src, setTimeout: f => f(),
+        document: { body, createElement: () => ({ tagName: 'SCRIPT', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; if (k === 'src') this.src = v; }, getAttribute(k) { return this.attrs[k]; } }) } };
+    // «настоящий» appendChild: скрипт с текстом выполняется сразу (как в браузере) — тут он «определяет dashjs»
+    ctx.Node.prototype = { appendChild(n) { added.push(n); if (n.text) { env.ran.push(n.text); if (/dashjs/.test(n.text)) ctx.dashjs = {}; } return n; } };
+    if (o.rel) ctx.BS_RELEASE_CORE = o.rel;
+    if (o.core) w.Lampa = { Manifest: { app_version: o.core } };
+    w.window = w; vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8') + ';this.M=BSFeatures;', ctx);
-    return ctx.M;
+    body.appendChild = ctx.Node.prototype.appendChild;
+    env.M = ctx.M; env.ctx = ctx;
+    /** Как ядро (putScriptAsync): <script src> с onload/onerror → document.body.appendChild. */
+    env.put = url => { const s = ctx.document.createElement(); s.log = []; s.onload = () => s.log.push('load'); s.onerror = () => s.log.push('error'); s.setAttribute('src', url); ctx.Node.prototype.appendChild.call(body, s); return s; };
+    return env;
 }
-const HLS = 'http://lampa.byskaz.ru/lampa-main/vender/hls/hls.js?_bs=1';
-t('библиотеки: Lampa из пакета -> hls из пакета', featuresWith('local')._localVender(HLS) === 'vender/hls/hls.js');
-t('библиотеки: Lampa с сервера -> hls с сервера', featuresWith('server')._localVender(HLS) === '');
+const VSRV = 'http://lampa.byskaz.ru/lampa-main/vender/';
+const HLS = VSRV + 'hls/hls.js?_bs=1';
+const DASH_BIG = 'var dashjs={};' + new Array(120000).join(' ');
+t('библиотеки: Lampa из пакета -> hls из пакета', featuresWith('local').M._localVender(HLS) === 'vender/hls/hls.js' && featuresWith('bundled').M._localVender(HLS) === 'vender/hls/hls.js');
+t('библиотеки: Lampa с сервера, какая — неизвестно -> hls с сервера', featuresWith('server').M._localVender(HLS) === '' && featuresWith({ src: 'cache', rel: '3.5.4' }).M._localVender(HLS) === '');
+t('библиотеки: своя копия/сервер, ядро не новее сверенного выпуском -> из пакета',
+    featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' }).M._localVender(HLS) === 'vender/hls/hls.js'
+    && featuresWith({ src: 'server', rel: '3.5.4', core: '3.5.3' }).M._localVender(VSRV + 'qrcode/qrcode.js') === 'vender/qrcode/qrcode.js'
+    && featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' }).M._localVender(VSRV + 'dash/dash.js') === 'vender/dash/dash.js');
+t('библиотеки: ядро новее сверенного (вышла новая Lampa) -> с сервера, как раньше',
+    featuresWith({ src: 'server', rel: '3.5.4', core: '3.5.5' }).M._localVender(HLS) === '' && featuresWith({ src: 'cache', rel: '3.5.4', core: '3.6.0' }).M._localVender(HLS) === '');
+t('библиотеки: старый loader.js (нет BS_RELEASE_CORE) или версия ядра непонятна -> с сервера',
+    featuresWith({ src: 'cache', core: '3.5.4' }).M._localVender(HLS) === '' && featuresWith({ src: 'cache', rel: '3.5.4', core: 'x' }).M._localVender(HLS) === '');
+t('библиотеки: выключатель bs_vender_local=false -> с сервера (кроме Lampa из пакета)',
+    featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', ls: { bs_vender_local: 'false' } }).M._localVender(HLS) === ''
+    && featuresWith({ src: 'local', ls: { bs_vender_local: 'false' } }).M._localVender(HLS) === 'vender/hls/hls.js');
+t('библиотеки: чужие адреса и другие библиотеки не трогаем', (() => {
+    const M = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' }).M;
+    return M._localVender(VSRV + 'mpegts/mpegts.js') === '' && M._localVender(VSRV + 'vast/vast.js') === '' && M._localVender('http://evil.example/lampa-main/vender/hls/hls.js') === ''
+        && M._localVender('./vender/hls/hls.js') === '';
+})());
+t('библиотеки: файла в пакете нет (onerror) -> тот же файл с сервера, один раз, с обработчиками ядра', (() => {
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' }), s = e.put(VSRV + 'hls/hls.js');
+    if (s.src !== 'vender/hls/hls.js' || e.added.length !== 1) return false;
+    s.onerror();
+    const s2 = e.added[1];
+    if (!s2 || !/^http:\/\/lampa\.byskaz\.ru\/lampa-main\/vender\/hls\/hls\.js\?_bs=/.test(s2.src) || s.log.length) return false;
+    s2.onload();
+    if (s.log.join() !== 'load') return false;
+    const e2 = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' }), a = e2.put(VSRV + 'qrcode/qrcode.js');
+    a.onerror(); e2.added[1].onerror();
+    return e2.added.length === 2 && a.log.join() === 'error';                      // сервер тоже не дал — ошибка уходит ядру, без круга
+})());
+t('библиотеки: файл из пакета загрузился -> обработчик ядра, сервер не трогаем', (() => {
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' }), s = e.put(VSRV + 'hls/hls.js');
+    s.onload();
+    return e.added.length === 1 && s.log.join() === 'load';
+})());
+t('dash: при запуске не грузим (ядру — «загружено»), hls и qrcode идут из пакета', (() => {
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' });
+    const d = e.put(VSRV + 'dash/dash.js'), h = e.put(VSRV + 'hls/hls.js');
+    return e.added.length === 1 && e.added[0] === h && d.log.join() === 'load' && e.M._dashDeferred() === true;
+})());
+t('dash: ядро новее сверенного / выключатель bs_dash_defer=false -> грузится при запуске, как раньше', (() => {
+    const a = featuresWith({ src: 'server', rel: '3.5.4', core: '3.5.5' }), sa = a.put(VSRV + 'dash/dash.js');
+    const b = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', ls: { bs_dash_defer: 'false' } }), sb = b.put(VSRV + 'dash/dash.js');
+    return a.added.length === 1 && /^http:\/\/lampa\.byskaz\.ru\//.test(sa.src) && !a.M._dashDeferred()
+        && b.added.length === 1 && sb.src === 'vender/dash/dash.js' && !b.M._dashDeferred();
+})());
+t('dash: перед .mpd библиотека читается из пакета сразу (до плеера ядра), один раз; не .mpd — не читается', (() => {
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', xhr: DASH_BIG });
+    e.put(VSRV + 'dash/dash.js');
+    const seen = [], PV = { url(src) { seen.push(src + ':' + typeof e.ctx.dashjs); return 'r'; } };
+    e.ctx.window.Lampa.PlayerVideo = PV; e.ctx.Lampa = e.ctx.window.Lampa;
+    e.M._installDash(); e.M._installDash();
+    PV.url('http://x/a.m3u8'); PV.url('http://x/a.mp4');
+    if (e.xhr.length || seen.join() !== 'http://x/a.m3u8:undefined,http://x/a.mp4:undefined') return false;
+    const r = PV.url('http://x/a.mpd?t=1', false); PV.url('http://x/b.mpd');
+    return r === 'r' && e.xhr.join() === 'vender/dash/dash.js sync' && e.ran.length === 1 && seen.slice(2).join() === 'http://x/a.mpd?t=1:object,http://x/b.mpd:object';
+})());
+t('dash: файла в пакете нет -> видео запускается как без dash, а библиотека идёт с сервера к следующему разу', (() => {
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' });
+    e.put(VSRV + 'dash/dash.js');
+    const seen = [], PV = { url(src) { seen.push(src); } };
+    e.ctx.window.Lampa.PlayerVideo = PV; e.ctx.Lampa = e.ctx.window.Lampa;
+    e.M._installDash();
+    PV.url('http://x/a.mpd'); PV.url('http://x/b.mpd');
+    const srv = e.added.filter(n => n.src && /^http:\/\/lampa\.byskaz\.ru\/lampa-main\/vender\/dash\/dash\.js/.test(n.src));
+    return seen.join() === 'http://x/a.mpd,http://x/b.mpd' && srv.length === 1;
+})());
+t('dash: не откладывали (ядро само загрузило) -> плеер не трогаем', (() => {
+    const e = featuresWith({ src: 'server', rel: '3.5.4', core: '3.5.5', xhr: DASH_BIG });
+    e.put(VSRV + 'dash/dash.js');
+    const PV = { url() {} }; e.ctx.window.Lampa.PlayerVideo = PV; e.ctx.Lampa = e.ctx.window.Lampa;
+    e.M._installDash(); PV.url('http://x/a.mpd');
+    return e.xhr.length === 0;
+})());
+/* Библиотеки в пакете не менялись с 1.7.38 — поэтому у любого установленного .wgt они те же, что на сервере Skaz, и
+ * bsfeatures.js вправе брать их из пакета на любом ТВ. Тест упал = update_bundled.py принёс с новой Lampa новые
+ * библиотеки: у старых пакетов на ТВ остались прежние. Тогда в localVender() нужна проверка версии пакета
+ * (BS_PKG_APP.version — версия ядра в установленном .wgt), и только потом — новые md5 сюда. */
+const VENDER_MD5 = { 'hls/hls.js': '3f470b7c9dc3fb0647b1520e0376bfc2', 'dash/dash.js': '3802d0357b05d05d30879af7714e742b', 'qrcode/qrcode.js': 'fbb6b69bce6abf116d6eb147ad5484a5' };
+t('библиотеки: hls/dash/qrcode в пакете те же, что во всех прошлых пакетах (md5)', Object.keys(VENDER_MD5).every(f =>
+    require('crypto').createHash('md5').update(fs.readFileSync(path.join(SRC, 'vender', f))).digest('hex') === VENDER_MD5[f]));
+t('библиотеки: loader.js запоминает версию ядра выпуска до подмены на версию пакета', (() => {
+    const ld = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
+    const a = ld.indexOf("var BS_BUNDLED_VERSION = '"), b = ld.indexOf('var BS_RELEASE_CORE = BS_BUNDLED_VERSION;'), c = ld.indexOf('BS_BUNDLED_VERSION = window.BS_PKG_APP.version');
+    return a > 0 && b > a && c > b;
+})());
 const PT = load('bsplayer.js', 'BSPlayer');
 for (let i = 1; i <= 105; i++) { PT.store['bs_track_' + i] = '{}'; PT.M._trimTracks('bs_track_' + i); }
 t('дорожки: хранится не больше 100 сериалов', !('bs_track_5' in PT.store) && ('bs_track_6' in PT.store) && JSON.parse(PT.store.bs_track_index).length === 100);
