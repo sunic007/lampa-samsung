@@ -116,13 +116,144 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
     }
     t('шестерёнка: меню настроек плеера узнаём, чужие списки — нет',P.M._isGearMenu(gear) === true && P.M._isGearMenu({ items: [{ title: 'x' }] }) === false);
     const gi = P.M._gearItems().map(i => i.bs || '#').join();
-    t('шестерёнка: «Сон», «День», «Ночь» и выбор кнопок панели', gi === '#,sleep,day,night,btns');
+    t('шестерёнка: «Сон», «День», «Ночь», выбор кнопок панели и «Статистика для сисадмина»', gi === '#,sleep,day,night,btns,stats');
     {   // YouTube: мост byskaz делает плеер 2× экрана → YouTube брал 4K, первый кусок 16 МБ, песня ждала 8–13 с
         const c = String(P.M._ytCss && P.M._ytCss());
         t('YouTube: рамка моста вдвое меньше и растянута обратно — плеер видит экран 1920, качество до 1080p',
             /\.player-video__youtube-bridge-frame\{[^}]*width:50%!important[^}]*height:50%!important[^}]*transform:scale\(2\)/.test(c) && /transform-origin:0 0/.test(c));
     }
     t('кнопки плеера: кнопки Lampa тоже (качество, картинка в картинке)', /player-panel__quality/.test(P.M._panelCss(['quality'])) && /player-panel__pip/.test(P.M._panelCss(['pip'])) && !/settings/.test(P.M._panelCss(['quality', 'pip', 'tracks', 'subs', 'flow', 'volume', 'fullscreen', 'sleep', 'day', 'night'])));
+}
+{   /* bsplayer: «Статистика для сисадмина» поверх видео (владелец 2026-12-24: где задержка — источник, сеть, буфер, ТВ, приложение) */
+    function psEnv(o) {
+        o = o || {};
+        const store = Object.assign({}, o.store || {});
+        const E = { open: true, intervals: [], cleared: [], follows: {}, vfollows: {}, nodes: [] };
+        const mk = tag => { const n = { tagName: tag.toUpperCase(), children: [], className: '', id: '', textContent: '', parentNode: null,
+            appendChild(c) { c.parentNode = n; n.children.push(c); return c; }, removeChild(c) { n.children = n.children.filter(x => x !== c); c.parentNode = null; } }; E.nodes.push(n); return n; };
+        E.body = mk('body');
+        const P = load('bsplayer.js', 'BSPlayer', store);
+        const c = P.ctx;
+        c.document = { hidden: false, body: E.body, createElement: mk, addEventListener() {}, head: mk('head'), getElementById: () => null };
+        c.setInterval = (fn, ms) => { E.intervals.push({ fn, ms }); return E.intervals.length; };
+        c.clearInterval = id => { E.cleared.push(id); };
+        E.video = o.video || null;
+        c.Lampa = { Player: { opened: () => E.open, playdata: () => ({ url: o.url || 'https://cdn7.video.example:8443/hls/abc/index.m3u8?token=SECRET&uid=42' }) },
+            PlayerVideo: { video: () => E.video } };
+        Object.assign(P.w, o.win || {});
+        P.w.innerWidth = 1920; P.w.innerHeight = 1080;
+        E.P = P; E.M = P.M._ps; E.store = store;
+        return E;
+    }
+    let E = psEnv();
+    const H = E.M.host;
+    t('статистика: адрес потока — только сервер и протокол, без пути, параметров и токенов',
+        H('https://cdn7.video.example:8443/hls/abc/index.m3u8?token=SECRET&uid=42') === 'cdn7.video.example (https)' &&
+        H('http://user:pass@Video.Host.NET/a?b=c') === 'video.host.net (http)' && H('blob:https://x/1') === 'blob (поток в памяти)' && H('') === '' && H(undefined) === '' && H('just text') === '');
+    t('статистика: по умолчанию выключена', E.M.on() === false);
+    E.M.begin({ url: 'https://cdn.example/v.mp4?sig=SECRET' });
+    t('статистика: выключена — окна и таймера нет, метки запуска собираются', !E.M.box() && E.M.timer() === 0 && E.intervals.length === 0 && E.M.state() && E.M.state().start > 0);
+    E.M.toggle(true);
+    t('статистика: включили — помнится (bs_pstats), окно поверх плеера, один таймер раз в секунду', E.store.bs_pstats === 'true' && !!E.M.box() && E.M.box().parentNode === E.body &&
+        E.intervals.length === 1 && E.intervals[0].ms === 1000 && E.M.box().className === 'bs-pstats');
+    E.M.show(); E.M.show();
+    t('статистика: повторный показ — второго окна и таймера нет', E.intervals.length === 1 && E.body.children.length === 1);
+    const txt = E.nodes.filter(n => n.className === 'bs-pstats__v').map(n => n.textContent).join('\n');
+    t('статистика: без видео и API — «—», без исключений; адрес потока в окне только сервером', /Плеер|—/.test(txt) && txt.indexOf('SECRET') < 0 && txt.indexOf('/hls/') < 0 && /cdn7\.video\.example \(https\)/.test(txt));
+    E.M.end();
+    t('статистика: плеер закрыли — окно убрано, таймер остановлен, сеанс забыт', !E.M.box() && E.body.children.length === 0 && E.M.timer() === 0 && E.cleared.length === 1 && E.M.state() === null);
+    E.M.begin({ url: 'x' });
+    t('статистика: включена — следующий запуск плеера сам показывает окно', !!E.M.box() && E.intervals.length === 2);
+    E.open = false; E.intervals[1].fn();
+    t('статистика: тик после закрытия плеера (destroy не пришёл) — окно и таймер убираются сами', !E.M.box() && E.M.timer() === 0);
+    E.open = true; E.M.toggle(false);
+    t('статистика: выключили — bs_pstats=false, окна нет', E.store.bs_pstats === 'false' && !E.M.box());
+    {   // остановки на подгрузку: после первой картинки, перемотка не считается
+        const F = psEnv(); F.video = { currentTime: 0 };
+        F.M.begin({ url: 'x' });
+        F.M.wait(); t('статистика: «waiting» до первой картинки — не остановка', F.M.state().waitAt === 0);
+        F.M.time({ current: 0.5 }); F.M.time({ current: 10 });
+        const st = F.M.state(); st.frame -= 2000;
+        F.video.currentTime = 10; F.M.wait(); st.waitAt -= 1500; F.M.resume();
+        t('статистика: остановка на подгрузку посчитана (число, длина)', st.stalls === 1 && st.lastStall >= 1500 && st.stallMs >= 1500);
+        F.video.currentTime = 600; F.M.wait(); st.waitAt -= 1500; F.M.time({ current: 600.5 });
+        t('статистика: перемотка (время ушло далеко) — не остановка', st.stalls === 1);
+        F.M.time({ current: 601 }); F.video.currentTime = 601; F.M.wait(); st.waitAt -= 2000; F.M.time({ current: 601.5 });
+        t('статистика: время пошло без «playing» — остановка закончилась', st.stalls === 2 && st.waitAt === 0);
+    }
+    {   // правила «где задержка»
+        const V = E.M.verdict, base = { frames: null, recent: false, buf: -1, bw: 0, br: 0, longMax: -1, toFrame: 1000, waiting: -1, search: 1000, link: 100 };
+        const m = x => Object.assign({}, base, x);
+        t('где задержка: всё быстро — «задержек не видно»', V(m({})) === 'задержек не видно');
+        t('где задержка: поиск источника дольше 5 с', /^поиск источника/.test(V(m({ search: 7200 }))));
+        t('где задержка: остановки, мало буфера, скорость ниже битрейта — сеть', /^сеть/.test(V(m({ recent: true, buf: 1, bw: 3e6, br: 5e6 }))));
+        t('где задержка: остановки, скорость в норме или не известна — сервер видео (CDN)', /CDN/.test(V(m({ recent: true, buf: 1, bw: 50e6, br: 5e6 }))) && /CDN/.test(V(m({ recent: true }))));
+        t('где задержка: остановки были, но буфер полный — не сеть', V(m({ recent: true, buf: 30 })) === 'задержек не видно');
+        t('где задержка: пропущено больше 5% кадров — декодирование', /^декодирование/.test(V(m({ frames: { dropped: 60, total: 1000 } }))) && V(m({ frames: { dropped: 20, total: 100 } })) === 'задержек не видно');
+        t('где задержка: долгая задача JS больше 200 мс — приложение', /^приложение/.test(V(m({ longMax: 350 }))) && V(m({ longMax: 150 })) === 'задержек не видно');
+        t('где задержка: картинки нет дольше 8 с — сервер видео не отдаёт первый кусок', /первый кусок/.test(V(m({ toFrame: -1, waiting: 9000 }))));
+        t('где задержка: не больше двух причин', V(m({ frames: { dropped: 100, total: 1000 }, recent: true, longMax: 500, search: 9000 })).split('; ').length === 2);
+    }
+    {   // AVPlay: всё через try; нет API — пусто, не исключение; во время восстановления после Smart Hub — не трогаем
+        const calls = [];
+        const av = { getState: () => 'PLAYING', getStreamingProperty: k => { calls.push(k); return '12000000'; },
+            getCurrentStreamInfo: () => [{ type: 'AUDIO', extra_info: '{}' }, { type: 'VIDEO', extra_info: '{"fourCC":"H264","Width":"1920","Height":"1080","Bit_rate":"6000000"}' }] };
+        let A = psEnv({ win: { webapis: { avplay: av } } });
+        const i1 = A.M.avInfo();
+        t('статистика AVPlay: скорость, кадр, кодек, битрейт', i1.bw === 12000000 && i1.w === 1920 && i1.h === 1080 && i1.codec === 'H264' && i1.br === 6000000);
+        A = psEnv({ win: { webapis: { avplay: { getState: () => 'PLAYING', getStreamingProperty() { throw new Error('no'); }, getCurrentStreamInfo() { throw new Error('no'); } } } } });
+        t('статистика AVPlay: API бросает — пусто, без исключений', JSON.stringify(A.M.avInfo()) === '{}');
+        A = psEnv({ win: { webapis: { avplay: { getState: () => 'IDLE', getStreamingProperty: () => { calls.push('idle'); return '1'; } } } } });
+        t('статистика AVPlay: не играет — не спрашиваем', JSON.stringify(A.M.avInfo()) === '{}' && calls.indexOf('idle') < 0);
+        A = psEnv({ win: { webapis: { avplay: av }, BSGuard: { _state: () => ({ graceUntil: Date.now() + 9999 }), _inGrace: (s, n) => n < s.graceUntil } } });
+        const before = calls.length; A.M.avInfo();
+        t('статистика AVPlay: Lampa восстанавливает плеер после Smart Hub — вызовов нет', calls.length === before);
+        A = psEnv({ win: { webapis: { avplay: av } } });
+        A.video = { tagName: 'OBJECT', type: 'application/avplayer' };
+        A.M.begin({ url: 'https://tv.example/x.m3u8' });
+        const tx = A.M.text(A.M.collect(Date.now()));
+        t('статистика AVPlay: строка плеера — Tizen, кадр и битрейт; буфера и кадров AVPlay не даёт — «—»', /^Tizen \(AVPlay\) · 1920×1080 H264 · битрейт 6,0 Мбит\/с/.test(tx.player) && /впереди —/.test(tx.buffer) && tx.frames === '—' && /скорость 12,0 Мбит\/с/.test(tx.net));
+    }
+    {   // встроенный плеер + hls.js: буфер, кадры, скорость, кусок
+        const v = { tagName: 'VIDEO', currentTime: 100, videoWidth: 1280, videoHeight: 720, buffered: { length: 1, start: () => 90, end: () => 112.5 },
+            getVideoPlaybackQuality: () => ({ droppedVideoFrames: 3, totalVideoFrames: 3000 }) };
+        const B = psEnv({ video: v });
+        const h = { media: v, bandwidthEstimate: 8e6, currentLevel: 0, levels: [{ bitrate: 2.5e6, videoCodec: 'avc1.64001f' }] };
+        B.M.begin({ url: 'https://a.example/master.m3u8?t=SECRET' });
+        B.M.hls(h, 'hlsMediaAttached', {});
+        B.M.hls(h, 'hlsFragLoaded', { frag: { type: 'main', url: 'https://seg.cdn.example/s/1.ts?k=SECRET', stats: { loaded: 2097152, loading: { start: 1000, first: 1120, end: 1800 } } } });
+        const tx = B.M.text(B.M.collect(Date.now()));
+        t('статистика hls.js: плеер, кадр, битрейт уровня', /^встроенный \+ hls\.js · 1280×720 avc1\.64001f · битрейт 2,5 Мбит\/с/.test(tx.player));
+        t('статистика hls.js: впереди 12,5 с, кадры 3 из 3000, скорость и кусок (2,0 МБ за 0,8 с, первый байт 120 мс)', /впереди 12,5 с/.test(tx.buffer) && /пропущено 3 из 3000 \(0,1%\)/.test(tx.frames) &&
+            /скорость 8,0 Мбит\/с/.test(tx.net) && /кусок 2,0 МБ за 0,8 с, первый байт 120 мс/.test(tx.net));
+        t('статистика hls.js: сервер кусков показан отдельно, без пути и ключа', /куски: seg\.cdn\.example \(https\)/.test(tx.source) && JSON.stringify(tx).indexOf('SECRET') < 0);
+        const st = B.M.state(); st.watch = st.start - 6500; st.link = st.start - 400; st.frame = st.start + 2100;
+        const tx2 = B.M.text(B.M.collect(Date.now()));
+        t('статистика: запуск — поиск, ссылка→плеер, до кадра, всего', /поиск 6,1 с · ссылка→плеер 0,4 с · до кадра 2,1 с · всего 8,6 с/.test(tx2.start) && /^поиск источника/.test(tx2.verdict));
+        B.M.hls(h, 'hlsFragLoaded', { frag: { type: 'audio', url: 'https://aud.example/a.aac', stats: {} } });
+        t('статистика hls.js: кусок звука не подменяет кусок видео', /куски: seg\.cdn\.example/.test(B.M.text(B.M.collect(Date.now())).source));
+        B.M.hls(h, 'hlsFragLoaded', { frag: { type: 'main', url: 'https://seg.cdn.example/2.ts' }, stats: { trequest: 10, tfirst: 60, tload: 510, loaded: 1048576 } });
+        t('статистика hls.js старый (0.x): stats.trequest/tfirst/tload', /кусок 1,0 МБ за 0,5 с, первый байт 50 мс/.test(B.M.text(B.M.collect(Date.now())).net));
+    }
+    {   // метки запуска берём у заставки поиска (bssources.js) и у источника (BSFix.current)
+        const now = Date.now();
+        const K = psEnv({ win: { BSSources: { _veil: () => ({ at: now - 5000 }) }, BSFix: { current: () => ({ time: now - 300, name: 'Z01', balanser: 'filmix' }) } } });
+        K.M.begin({ url: 'https://h.example/v.mp4' });
+        const st = K.M.state();
+        t('статистика: «Смотреть» нажали — время заставки, ссылка — время источника, имя и балансер', st.watch === now - 5000 && st.link === now - 300 && st.name === 'Z01' && st.bal === 'filmix' &&
+            /^Z01 · балансер filmix · /.test(K.M.text(K.M.collect(Date.now())).source));
+        const K2 = psEnv({ win: { BSSources: { _veil: () => ({ at: now - 5000 }) }, BSFix: { current: () => ({ time: now - 60000, name: 'Old' }) } } });
+        K2.M.begin({ url: 'x' });
+        t('статистика: ссылка старше заставки (прошлый запуск) — не считаем', K2.M.state().link === 0);
+    }
+    {   // тик обновляет только изменившиеся строки
+        const G = psEnv(); G.M.toggle(true); G.M.begin({ url: 'x' });
+        const vals = G.nodes.filter(n => n.className === 'bs-pstats__v');
+        let writes = 0; vals.forEach(n => { let t0 = n.textContent; Object.defineProperty(n, 'textContent', { get: () => t0, set: x => { writes++; t0 = x; } }); });
+        G.M.tick(); G.M.tick();
+        t('статистика: тик раз в секунду не переписывает неизменившиеся строки', writes <= 3);
+        G.M.end();
+    }
 }
 {   /* bsplayer: дорожку, которую hls.js не разбирает (AC3 под видом AAC), — назад на прежнюю */
     const P = load('bsplayer.js', 'BSPlayer', {});

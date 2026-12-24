@@ -43,6 +43,31 @@ html body.bs-player-open div.noty.noty.noty--visible {
   -webkit-transform: translate(0, 0) !important;
           transform: translate(0, 0) !important;
 }
+/* «Статистика для сисадмина» (bsplayer.js, шестерёнка плеера): поверх видео слева, под названием фильма и выше кнопок
+ * панели; справа (от 63,5% ширины) — сообщения под часами, туда не заходим. Нажатий и пульта не ловит. Над плеером
+ * (z-index 50), под меню Lampa (55) и сообщениями (99). Текст ≥28 px при 1920 (1.4em). Сверху 20% — ниже названия
+ * и плашки качества ядра (.player-info). */
+.bs-pstats {
+  position: fixed;
+  left: 5%;
+  top: 20%;
+  z-index: 52;
+  width: 52%;
+  padding: 0.5em 0.8em;
+  border-radius: 0.4em;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 1.4em;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  -webkit-box-sizing: border-box;
+          box-sizing: border-box;
+}
+.bs-pstats__head { opacity: 0.65; margin-bottom: 0.2em; }
+.bs-pstats__row { margin-top: 0.1em; }
+.bs-pstats__k { color: #9fd3ff; margin-right: 0.45em; }
+.bs-pstats__row--verdict .bs-pstats__v { color: #ffd27a; }
 html body .noty .noty__body {
   padding: 0.9em 1.6em 0.95em !important;
   text-align: center !important;
