@@ -1317,14 +1317,36 @@ var BSTv = (function () {
     function closeShop(keep) {
         if (!shop) return '';
         var prev = shop.prev;
+        if (shop.skazStop) { try { shop.skazStop(); } catch (e) {} shop.skazStop = null; }
         shop.root.remove();
         shop = null;
         if (!keep) try { Lampa.Controller.toggle(prev); } catch (e) {}
         return prev;
     }
+    /** Плагины Skaz в этом запуске откладывали «после главной» (bsfeatures.js, skazHold) — их пункт меню может прийти позже. */
+    function skazDeferred() { try { return !!(window.BSFeatures && window.BSFeatures.skazDeferred && window.BSFeatures.skazDeferred()); } catch (e) { return false; } }
+    /** Ждать пункт «TV Skaz», пока витрина открыта: alive() — она ещё та же; has() — пункт появился; add() — поставить плитку.
+     *  Не дольше SKAZ_TILE_WAIT; один таймер за раз. Возвращает stop() — снять опрос (закрытие витрины). */
+    var SKAZ_TILE_STEP = 500, SKAZ_TILE_WAIT = 20000;
+    function skazTileWatch(alive, has, add) {
+        var left = SKAZ_TILE_WAIT, timer = null, over = false;
+        function stop() { over = true; if (timer) { clearTimeout(timer); timer = null; } }
+        function tick() {
+            timer = null;
+            if (over || !alive()) return stop();
+            var ok = false;
+            try { ok = !!has(); } catch (e) {}
+            if (ok) { stop(); try { add(); } catch (e) { log('skaz tile', e && e.message); } return; }
+            left -= SKAZ_TILE_STEP;
+            if (left <= 0) return stop();
+            timer = setTimeout(tick, SKAZ_TILE_STEP);
+        }
+        timer = setTimeout(tick, SKAZ_TILE_STEP);
+        return stop;
+    }
     function open() {
         if (S || shop) return;
-        // плагины Skaz ещё придержаны до «после главной» (bsfeatures.js, skazHold) — здесь нужен их пункт «TV Skaz»: грузим сейчас
+        // плагины Skaz ещё придержаны до «после главной» — здесь нужен их пункт «TV Skaz»: грузим сейчас (плитка — ниже, когда придёт)
         try { if (window.BSFeatures && window.BSFeatures.skazNow) window.BSFeatures.skazNow('Телеканалы'); } catch (e) {}
         css();
         var prev = 'content';
@@ -1350,10 +1372,28 @@ var BSTv = (function () {
         for (i = 0; i < pls.length; i++) (function (p) {
             tile(g, '', p.name, p.key ? 'Sunic Apps' : 'ваш плейлист', function () { openPlaylist(p.id, closeShop(true)); });
         })(pls[i]);
-        if (skazItem().length) tile(g, 'bstv-tile--skaz', 'TV Skaz', 'каналы Skaz', function () { closeShop(true); openSkaz(); });
+        var skazGo = function () { closeShop(true); openSkaz(); };
+        if (skazItem().length) tile(g, 'bstv-tile--skaz', 'TV Skaz', 'каналы Skaz', skazGo);
         tile(g, 'bstv-tile--add', '+ Добавить свой', 'ссылка на плейлист m3u', function () {
             addPlaylist('bstv_shop', function (id) { openPlaylist(id, closeShop(true)); });
         });
+        /* Витрину открыли раньше, чем пришли отложенные плагины Skaz: пункта меню ещё нет — плитки нет. Ждём его, пока витрина
+         * открыта, и ставим плитку на её обычное место (перед «+ Добавить свой»). Сетку не перестраиваем и фокус не двигаем:
+         * пульту только обновляем набор плиток, а выбранной остаётся та же. */
+        if (!skazItem().length && skazDeferred()) {
+            var me = shop, g0 = g;
+            shop.skazStop = skazTileWatch(function () { return shop === me; }, function () { return skazItem().length > 0; }, function () {
+                var t = shopTile('bstv-tile--skaz', 'TV Skaz', 'каналы Skaz'), cur = null;
+                t.on('hover:enter', skazGo).on('hover:focus', function () { try { t[0].scrollIntoView({ block: 'nearest' }); } catch (e) {} });
+                g0.find('.bstv-tile--add').first().before(t);
+                try {
+                    if (Lampa.Controller.enabled().name !== 'bstv_shop') return;      // поверх витрины другое окно — набор обновит её toggle
+                    cur = root.find('.selector.focus')[0];
+                    Lampa.Controller.collectionSet(root);
+                    if (cur) Lampa.Controller.collectionFocus(cur, root);
+                } catch (e) {}
+            });
+        }
         var more = [];
         for (i = 0; i < cat.length; i++) if (!have['sunic-iptv-' + cat[i].key]) more.push(cat[i]);
         if (more.length) {
@@ -1463,5 +1503,5 @@ var BSTv = (function () {
 
     return { start: start, open: open, openOur: openOur, hasOur: function (key) { return !!ourItem(key); }, _parse: parse, _playlists: playlists, _norm: tvNorm, _arcUrl: arcUrl, _epgNow: epgNow,
         _t: { get: function () { return S; }, set: function (s) { S = s; }, hashData: hashData, fromHash: fromHash, choosePlaylist: choosePlaylist,
-            switchPlaylist: switchPlaylist, reload: reload, openEpg: openEpg, actions: actions, epgGet: epgGet } };
+            skazTileWatch: skazTileWatch, switchPlaylist: switchPlaylist, reload: reload, openEpg: openEpg, actions: actions, epgGet: epgGet } };
 })();

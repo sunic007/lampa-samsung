@@ -86,16 +86,17 @@ var BSFeatures = (function () {
      * сборка «только IPTV»); главная строится не из cub/tmdb (источник kp даёт kp.js); тема Skaz (interface_mod);
      * раздел плагина стоит вкладкой в «Мои сервисы»; старый Tizen без document.currentScript; метка bs_skaz_defer = 'false'.
      * Плагины Skaz позднюю загрузку умеют (window.appready), кроме тех, что ждут только событие 'app ready' (радио,
-     * season-episode, сам privateinit): им, пока цепочка грузится, отдаём это событие сами (skazReplayHook; чей
-     * обработчик — по document.currentScript, хосты FRESH_HOSTS). */
+     * season-episode, сам privateinit): им отдаём это событие сами (skazReplayHook; чей обработчик — по
+     * document.currentScript, хосты FRESH_HOSTS). Без срока: цепочка вставлена после 'app ready', значит, каждый её
+     * скрипт, когда бы ни пришёл (медленная сеть — и через минуту), настоящего события уже не увидит. */
     var SKAZ_INIT = /^https?:\/\/([a-z0-9-]+\.)*byskaz\.ru\/plugins\/privateinit\.js/i,
         SKAZ_OWN = /^(https?:)?\/\/([a-z0-9-]+\.)*(skaz\.tv|skaztv\.online|skaztv\.top|skaz\.team)\//i;
-    var SK_AFTER = 3000, SK_IDLE = 1500, SK_STEP = 500, SK_MAX = 20000, SK_HARD = 45000, SK_REPLAY = 30000, SK_USE_LIFE = 7 * 24 * 3600 * 1000;
+    var SK_AFTER = 3000, SK_IDLE = 1500, SK_STEP = 500, SK_MAX = 20000, SK_HARD = 45000, SK_USE_LIFE = 7 * 24 * 3600 * 1000;
     // экраны ядра, с которых Lampa может открыться при «начинать с последнего» без плагинов Skaz
     var SK_CORE_START = ['main', 'full', 'category', 'category_full', 'actor', 'favorite', 'torrents', 'mytorrents', 'relise', 'timetable', 'subscribes', 'company', 'feed',
         'bookmarks', 'episodes', 'myperson', 'ai_facts', 'ai_recommendations', 'discuss', 'recomend', 'watch_history', 'friend', 'achievements'],
         SK_COMP = /skaz|radiovera|porborki/i;      // экраны плагинов Skaz (tvskaz, lampacskaz, skazcard, радио, подборки)
-    var skz = null;      // {state: 'held' | 'fired', node, parent, heldAt, readyAt, lastKey, timer, keys, want, why, firedAt}
+    var skz = null;      // {state: 'held' | 'fired', node, parent, heldAt, readyAt, lastKey, timer, keys, want, why, firedAt, replay, seen}
     function lsFilled(k) { var v = lsGet(k); return !!v && v !== '""' && v !== 'null' && v !== 'false'; }
     /** Человек пользуется Skaz — то же, что skazUser() в bssources.js (вход в CUB или Skaz, свой плагин Skaz в
      *  «Расширениях»), плюс: Skaz выбран главным источником или через него недавно смотрели (bs_srv_lastuse, skazauto.js). */
@@ -165,7 +166,7 @@ var BSFeatures = (function () {
         if (d.timer) { clearTimeout(d.timer); d.timer = null; }
         try { window.removeEventListener('keydown', d.keys, true); } catch (e) {}
         console.log('BS skaz', 'подключаю плагины Skaz:', why);
-        try { if (window.appready) skazReplayHook(); } catch (e) {}
+        try { if (window.appready) { d.replay = true; d.seen = []; skazReplayHook(); } } catch (e) {}
         var n = d.node, parent = d.parent;
         d.node = d.parent = d.keys = null;
         // через текущий appendChild (наш перехват и чужие): skz уже есть — второй раз не придержим, метка дня (freshUrl) ставится как раньше
@@ -193,15 +194,17 @@ var BSFeatures = (function () {
     function skazScript() {
         try { var s = document.currentScript; return !!(s && FRESH_HOSTS.test(String(s.src || s.getAttribute('src') || ''))); } catch (e) { return false; }
     }
-    /** Цепочка грузится после 'app ready': обработчикам этого события из плагинов Skaz отдаём его сами — один раз каждому,
-     *  только пока цепочка грузится (SK_REPLAY). Обёртку не снимаем (как hookFollow в bssources.js): вне окна она прозрачна. */
+    /** Цепочку вставили после 'app ready' (d.replay): обработчикам этого события из плагинов Skaz отдаём его сами — один раз
+     *  каждому (d.seen), без срока. Цепочку не откладывали или вставили до 'app ready' — обёртки нет вовсе. Не снимаем её
+     *  (как hookFollow в bssources.js): для чужих скриптов и других событий она прозрачна. */
     function skazReplayHook() {
         var L = Lampa.Listener, F = L && L.follow;
         if (typeof F !== 'function' || F.__bsSkaz) return;
         var wrap = function (name, fn) {
             try {
                 var d = skz;
-                if (name === 'app' && typeof fn === 'function' && d && d.firedAt && Date.now() - d.firedAt < SK_REPLAY && skazScript()) {
+                if (name === 'app' && typeof fn === 'function' && d && d.replay && d.seen.indexOf(fn) < 0 && skazScript()) {
+                    d.seen.push(fn);
                     setTimeout(function () { try { fn({ type: 'ready' }); } catch (e) { console.log('BS skaz ready', e && e.message); } }, 0);
                 }
             } catch (e) {}
@@ -1677,5 +1680,5 @@ var BSFeatures = (function () {
     return {
         _iptvToggle: iptvToggle, _iptvLists: IPTV_LISTS, _iptvFix: iptvFix, _iptvInstalled: iptvInstalled, _iptvAuto: iptvAuto, _iptvMenuOff: iptvMenuOff, _iptvDeferWrap: iptvDeferWrap, _iptvDeferLoad: iptvDeferLoad, _iptvGroup: iptvGroup, _iptvChannel: iptvChannel, _iptvLook: iptvLook,
         _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _stickyWrap: stickyWrap, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _imgLoad: imgLoad, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
-        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _installDash: installDash, skazNow: skazNow, skazHeld: function () { return !!skz && skz.state === 'held'; }, _skazUser: skazUser, _skazDeferOk: skazDeferOk, _skazTick: skazTick, _skazSoon: skazSoon, _skazState: function () { return skz; }, _dashDeferred: function () { return dashDeferred; }, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
+        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _installDash: installDash, skazNow: skazNow, skazHeld: function () { return !!skz && skz.state === 'held'; }, skazDeferred: function () { return !!skz; }, _skazUser: skazUser, _skazDeferOk: skazDeferOk, _skazTick: skazTick, _skazSoon: skazSoon, _skazState: function () { return skz; }, _dashDeferred: function () { return dashDeferred; }, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
 })();
