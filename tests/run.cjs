@@ -9738,7 +9738,8 @@ async function serviceTests() {
             get: () => prof.slice(),
             add: v => { calls.push('add:' + v); prof = prof.filter(a => !same(a, v)).concat([v]).slice(-50); },
             remove: v => { calls.push('remove:' + v); prof = prof.filter(a => !same(a, v)); },
-            refresh: () => { calls.push('refresh'); }
+            refresh: () => { calls.push('refresh'); },
+            listener: { subs: [], follow(n, f) { if (n === 'change') this.subs.push(f); }, remove(n, f) { this.subs = this.subs.filter(x => x !== f); } }
         } });
         t('история 3.5.4: недавние — из истории профиля ядра (новые первыми), а не из общего ключа', JSON.stringify(r.M._recentList()) === '["дюна 2","Дюна","матрица"]');
         r.M._recentAdd('  Матрица ');
@@ -9747,9 +9748,15 @@ async function serviceTests() {
         t('история 3.5.4: одна буква не запоминается', calls.length === 1);
         const sc = new r.M._Search({}); sc.create();
         t('история 3.5.4: экран поиска просит ядро обновить список (refresh) и показывает историю профиля', calls.indexOf('refresh') >= 0 && sc._recent()[0] === 'Матрица');
+        // ревью Codex: история профиля пришла из CUB уже после открытия экрана — «Недавние» перерисовываются (как поиск ядра)
+        const L = r.ctx.Lampa.Account.SearchHistory.listener;
+        prof = prof.concat(['из облака']); L.subs.forEach(f => f({}));
+        t('история 3.5.4: изменение истории (CUB) после открытия — «Недавние» обновились', L.subs.length === 1 && sc._recent()[0] === 'из облака');
+        sc.destroy();
+        t('история 3.5.4: экран закрыт — подписка на изменения снята', L.subs.length === 0);
         calls.length = 0;
         r.M._recentClear();
-        t('история 3.5.4: «Очистить историю» — remove каждому запросу профиля, общий ключ цел', calls.slice().sort().join('|') === 'remove:Дюна|remove:Матрица|remove:дюна 2' && r.M._recentList().length === 0 && r.store.search_history === JSON.stringify(['из общего']));
+        t('история 3.5.4: «Очистить историю» — remove каждому запросу профиля, общий ключ цел', calls.slice().sort().join('|') === 'remove:Дюна|remove:Матрица|remove:дюна 2|remove:из облака' && r.M._recentList().length === 0 && r.store.search_history === JSON.stringify(['из общего']));
         r.ctx.Lampa.Account.SearchHistory = { get: () => { throw new Error('сломано'); } };
         t('история 3.5.4: неполный SearchHistory (нет add/remove) — старый общий ключ', r.M._recentList()[0] === 'из общего');
     }
