@@ -12990,6 +12990,7 @@ async function serviceTests() {
     Object.defineProperty(CEl.prototype, 'firstChild', { get() { return this.children[0] || null; } });
     CEl.prototype.offsetLeft = 0; CEl.prototype.offsetWidth = 0; CEl.prototype.offsetHeight = 0;
     CEl.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+    CEl.prototype.addEventListener = function (n, f) { (this.ev = this.ev || {})[n] = (this.ev[n] || []).concat(f); };
     CEl.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
     const ccls = e => (e.className || '').split(/\s+/).filter(Boolean);
     const callEls = e => { const o = []; const w = x => x.children.forEach(c => { o.push(c); w(c); }); w(e); return o; };
@@ -13494,6 +13495,28 @@ async function serviceTests() {
     t('классическая схема: кадры пяти частей и соседа впереди', withImg() === '0,1,2,3,4,5');
     c$(sc.q('bs-chr__node')[24]).trigger('hover:focus');
     t('классическая схема: у последней части кадры пяти последних частей и соседа слева', withImg() === '19,20,21,22,23,24');
+    // телефон (владелец 2026-12-25: «на телефоне хронология открывается не корректно и не двигается по экрану при сенсорном
+    // управлении»): касание и не ТВ — класс bs-chr--touch, шрифт ядра (без своего px от высоты), область схемы по высоте
+    // дорожки, линия листается пальцем — кадры по месту прокрутки (scrollLeft), а не только у фокуса
+    t('телефон: на ТВ (нет касания) — вид как был, без bs-chr--touch и со своим шрифтом от высоты', ccls(sc.html).indexOf('bs-chr--touch') < 0 && /px$/.test(sc.html.style.fontSize));
+    c = mkChrono({ net: dataNet(null, null, { 'index.json': { v: 2, b: 'B1', t: '', s: 4, g: { 101: BIG.m } }, 'f1.json': { b: 'B1', f: { 101: BIG } } }) });
+    c.ctx.ontouchstart = null;
+    sc = scr(c, { id: 101, title: 'Фильм 1', source: 'tmdb' });
+    const tMap = sc.q('bs-chr__map')[0], tTrack = sc.q('bs-chr__track')[0];
+    tMap.offsetWidth = 412; tTrack.offsetHeight = 230; tMap.scrollLeft = 0;
+    sc.S.start();
+    c$(sc.q('bs-chr__node')[0]).trigger('hover:focus');
+    const imgAt = () => sc.q('bs-chr__node').filter(e => e.children[0].children.some(k => ccls(k).indexOf('bs-chr__img') >= 0)).map(e => +e.getAttribute('data-id') - 101);
+    const tImg0 = imgAt().join();
+    t('телефон: касание — bs-chr--touch, шрифт ядра (свой px не ставим), область схемы по высоте дорожки',
+        ccls(sc.html).indexOf('bs-chr--touch') >= 0 && sc.html.style.fontSize === '' && tMap.style.height === '230px' && !!(tMap.ev && tMap.ev.scroll));
+    tMap.scrollLeft = 16 * 13.7 * 15;                                 // палец пролистал линию на ~15 колонок
+    tMap.ev.scroll.forEach(f => f()); c.flush();
+    const tImg1 = imgAt();
+    t('телефон: линия пролистана пальцем — кадры у колонок на месте прокрутки, у начала убраны', /^0,1,2/.test(tImg0) && tImg1.indexOf(15) >= 0 && tImg1.indexOf(0) < 0);
+    t('телефон: свои правила касания — линия листается (overflow-x:auto), экран листается по вертикали, подсказки пульта нет',
+        (CSS_T => /\.bs-chr\.bs-chr--touch \.bs-chr__map\{[^}]*overflow-x:auto/.test(CSS_T) && /body \.bs-chr\.bs-chr--touch\{font-size:1em;overflow-x:hidden;overflow-y:auto/.test(CSS_T) &&
+            /\.bs-chr\.bs-chr--touch \.bs-chr__hint\{display:none\}/.test(CSS_T))(c.document.head.children.map(e => e.textContent).join('\n')));
     // сборщик индекса (tools/chrono_build.py): 7-е поле и один фильм — в одной франшизе (self-test, если есть python)
     {
         const cp = require('child_process');

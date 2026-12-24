@@ -724,14 +724,55 @@ var BSChrono = (function () {
     var LAY = { c: { pitch: 15.05, nw: 13.7, hw: 14, mh: 11.5, up: 0.35, br: 7.65, gap: 1.3 },
         s: { pitch: 13.6, nw: 11, hw: 12, mh: 12.6, up: 0.6, br: 7.85, gap: 1.5 } };
     function look() { try { return $('body').hasClass('bs-stream'); } catch (e) { return false; } }
+    /** Телефон / планшет (не ТВ и есть касание; src/bsdevice.js): схема листается пальцем (родная прокрутка, как у рядов
+     *  ядра на телефоне), размеры — от шрифта ядра (body: innerWidth / 84.17, не меньше 10.6 px), а не от высоты экрана ТВ.
+     *  ТВ и пульт — как было. */
+    function touchUi() {
+        try { if (window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) return false; } catch (e) {}
+        try {
+            var b = document.body, c = ' ' + ((b && b.className) || '') + ' ';
+            return c.indexOf(' true--mobile ') >= 0 || c.indexOf(' touch-device ') >= 0 || 'ontouchstart' in window || (navigator.maxTouchPoints | 0) > 0;
+        } catch (e) { return false; }
+    }
 
     function Screen(object) {
-        var sl = look(), Y = sl ? LAY.s : LAY.c;
-        var self = this, card = object.card || {}, html = div('bs-chr layer--wheight' + (sl ? ' bs-chr--s' : '')), dead = false, model = null, mode = 'story';
+        var sl = look(), Y = sl ? LAY.s : LAY.c, tu = touchUi(), scrollT = 0, touchAt = 0, tap = null, enterAt = 0;
+        var self = this, card = object.card || {}, html = div('bs-chr layer--wheight' + (sl ? ' bs-chr--s' : '') + (tu ? ' bs-chr--touch' : '')), dead = false, model = null, mode = 'story';
         var head = div('bs-chr__head', html), kick = div('bs-chr__kick', head), h1 = div('bs-chr__title', head, card.title || '');
         var tog = div('bs-chr__toggle', html), map = div('bs-chr__map', html), track = div('bs-chr__track', map), info = div('bs-chr__info', html), legend = div('bs-chr__legend', html);
         var msg = div('bs-chr__msg', map, 'Загрузка…'), lay = null, cellEls = {}, focus = null, shift = 0, btns = [];
         kick.setAttribute('aria-hidden', 'true');
+        // касание: линия листается пальцем — кадры подгружаются по месту прокрутки, а не только у фокуса пульта
+        if (tu && map.addEventListener) {
+            map.addEventListener('scroll', function () {
+                if (scrollT || dead) return;
+                scrollT = setTimeout(function () { scrollT = 0; if (!dead && lay) picsAt(); }, 120);
+            });
+            // фокус от касания (ядро ставит его на touchstart) линию не двигает: сдвиг под пальцем отменил бы нажатие
+            html.addEventListener('touchstart', function (e) {
+                var p = e.touches && e.touches[0];
+                touchAt = now();
+                tap = p && e.touches.length === 1 ? { x: p.clientX, y: p.clientY, t: touchAt, el: e.target } : null;
+            }, true);
+            html.addEventListener('touchmove', function (e) {
+                var p = e.touches && e.touches[0];
+                if (tap && p && Math.abs(p.clientX - tap.x) + Math.abs(p.clientY - tap.y) > 12) tap = null;
+            }, true);
+            // первое касание после прокрутки по инерции браузер считает остановкой линии и нажатия (click) не даёт —
+            // палец не двигался и ядро нажатие так и не прислало: нажимаем сами (один раз, как ОК)
+            html.addEventListener('touchend', function () {
+                var t = tap;
+                tap = null;
+                if (!t || now() - t.t > 600) return;
+                setTimeout(function () {
+                    if (dead || enterAt >= t.t) return;
+                    var el = t.el;
+                    while (el && el !== html && !(' ' + (el.className || '') + ' ').match(/ selector /)) el = el.parentNode;
+                    if (el && el !== html) { enterAt = now(); $(el).trigger('hover:enter'); }
+                }, 400);
+            }, true);
+            html.addEventListener('hover:enter', function () { enterAt = now(); }, true);
+        }
         div('bs-chr__kw', kick, 'Хронология · ');                     // в шапке Lampa «Хронология» уже есть — слово только в «Стриме»
         kick.appendChild(document.createTextNode('как связаны фильмы'));
         this.create = function () {
@@ -888,6 +929,16 @@ var BSChrono = (function () {
             var el = cellEls[focus.id].el, em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16;
             var base = track.offsetLeft || 0, left = base + el.offsetLeft, right = left + el.offsetWidth, view = map.offsetWidth || 1200, pad = 3 * em;
             var col = Y.pitch * em, first, last;
+            if (tu) {
+                // касание: родная прокрутка области схемы; фокус (пульт / клавиатура на планшете) — в видимой части
+                var sx = map.scrollLeft || 0;
+                if (now() - touchAt < 1500) return picsAt();
+                if (right - sx > view - pad) sx = right - view + pad;
+                if (left - sx < pad) sx = left - pad;
+                sx = Math.max(0, sx);
+                if (sx !== (map.scrollLeft || 0)) map.scrollLeft = sx;
+                return picsAt();
+            }
             if (sl) {
                 var max = Math.max(0, base + track.offsetWidth - view);
                 if (right - shift > view - pad) shift = right - view + pad;
@@ -906,10 +957,16 @@ var BSChrono = (function () {
             track.style.webkitTransform = track.style.transform = 'translateX(' + (-shift) + 'px)';
             pics(first, last);
         }
+        /** Касание: видимые колонки — по месту прокрутки области схемы (map.scrollLeft). */
+        function picsAt() {
+            var em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16, col = Y.pitch * em;
+            var sx = (map.scrollLeft || 0) - (track.offsetLeft || 0), view = map.offsetWidth || 400;
+            pics(Math.max(0, Math.floor(sx / col)), Math.ceil((sx + view) / col));
+        }
         /** Кадры — на видимых колонках и ещё IMG_NEAR по краям; ушедшие дальше IMG_FAR — убираем: память ТВ. Кадр — под ✓ и
          *  полоской просмотра; загрузился — надпись-заглушка под ним прячется (сквозь притушенный кадр не видна). */
         function pics(from, to) {
-            var near = sl ? IMG_NEAR : 1, far = sl ? IMG_FAR : 1;
+            var near = sl || tu ? IMG_NEAR : 1, far = sl || tu ? IMG_FAR : 1;
             Object.keys(cellEls).forEach(function (id) {
                 var ce = cellEls[id], c = ce.cell.col, d = c < from ? from - c : c > to ? c - to : 0, n = ce.n, pic = n.b || n.p;
                 if (d <= near && !ce.im && pic) {
@@ -943,6 +1000,13 @@ var BSChrono = (function () {
         /** Шрифт привязан к высоте экрана; подписи сохраняют размер даже в схеме с двумя ветвями. */
         function fit() {
             try {
+                if (tu) {
+                    // касание: шрифт ядра (body), область схемы — по высоте дорожки, экран листается по вертикали сам
+                    html.style.fontSize = '';
+                    track.style.top = '0px';
+                    map.style.height = (track.offsetHeight || 0) + 'px';
+                    return;
+                }
                 var h = window.innerHeight || 720, base = BASE_PX * h / 1080;
                 html.style.fontSize = base.toFixed(2) + 'px';
                 track.style.top = '0px';
@@ -1083,7 +1147,30 @@ var BSChrono = (function () {
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-chrono-btn{-webkit-box-ordinal-group:1;-webkit-order:0;order:0}',
             // «Стрим» показывает подписи кнопок всегда (макет «Chrono-Row»); «Как в Lampa» — подпись в фокусе, как у родных
             'body.bs-stream .bs-sf .full-start-new__buttons .bs-chrono-btn span{display:inline}'
-        ].concat(streamCss(tr)).join('\n');
+        ].concat(streamCss(tr), touchCss()).join('\n');
+    }
+    /** Телефон и планшет (bs-chr--touch, оба вида; на ТВ класса нет): поля и шрифт — как у ядра Lampa на телефоне
+     *  (src/css/app.css: поля экрана 1.5em, шрифт — от body ядра, внизу место под панель «Назад / Главная» — как у серий
+     *  «Стрима» в phoneCss 80-settings-css-export.js), экран — колонкой, листается по вертикали; схема листается пальцем
+     *  по горизонтали (родная прокрутка); подсказка про пульт не нужна. Последним — поверх правил ТВ и «Стрима». */
+    function touchCss() {
+        var X = 'body .bs-chr.bs-chr--touch ';
+        return [
+            'body .bs-chr.bs-chr--touch{font-size:1em;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch}',
+            X + '.bs-chr__head{position:relative;left:auto;right:auto;top:auto;padding:1.5em 1.5em .5em}',
+            X + '.bs-chr__title{white-space:normal}',
+            X + '.bs-chr__toggle{position:relative;right:auto;top:auto;padding:.5em 1.5em 0;white-space:normal}',
+            X + '.bs-chr__mode{margin:0 .75em .75em 0}',
+            X + '.bs-chr__map{position:relative;left:auto;right:auto;top:auto;bottom:auto;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}',
+            X + '.bs-chr__track{left:.5em;-webkit-transition:none;transition:none;-webkit-transform:none!important;transform:none!important}',
+            X + '.bs-chr__info{position:relative;left:auto;right:auto;bottom:auto;padding:.5em 1.5em 0;white-space:normal}',
+            X + '.bs-chr__legend{position:relative;left:auto;right:auto;bottom:auto;padding:.75em 1.5em 7em;white-space:normal}',
+            X + '.bs-chr__lg{margin:0 1.1em .4em 0}',
+            X + '.bs-chr__hint{display:none}',
+            // альбомная ориентация: панель ядра справа (body.true--mobile.orientation--landscape .navigation-bar) — поле под неё
+            'body.orientation--landscape .bs-chr.bs-chr--touch{padding-right:7em}',
+            'body.orientation--landscape .bs-chr.bs-chr--touch .bs-chr__legend{padding-bottom:1.5em}'
+        ];
     }
     /** Вид «Стрима» (вид D, parts/bsstream/80-settings-css-export.js): фон — ночь, узлы — сумерки, кадр — вечер, текст — экран /
      *  туман, полоса просмотра — солнце. Переключатель «По сюжету / По выходу» — «таблетки»: выбранная — вечер, жирный текст и
