@@ -26,6 +26,56 @@ var BSSeason = (function () {
      * Дёшево для ТВ (правило 25): частицы стоят неподвижно на трёх «листах» высотой в два экрана, двигаются только листы
      * (transform, бесконечно, разная скорость — глубина): 3 слоя композиции (на главных со своим фоном 2), ни одного пересчёта раскладки и JS на кадр.
      * Настройка «Сезонное оформление» (Sunic Apps → Интерфейс): по дате / выключено / любое время года вручную. */
+    /* ---------- телевизор — без зимней темы (владелец 2026-12-24: «убери зимнюю тему вообще для ТВ, он не нужен вообще») ----------
+     * На ТВ (BSDevice.tv: Samsung .wgt, ТВ-браузеры и MSX на ТВ, Android-приставки без сенсора) нет ни нашего сезонного слоя
+     * и шапок на «Топ-10» (что бы ни стояло в bs_season), ни их пунктов в настройках, ни новогодних плагинов ядра: Lampa
+     * с 12-20 по 01-07 грузит с CUB /plugin/snow (снег на холсте поверх всего, колпак на логотипе, пролёт Санты со звуком,
+     * пасхалки) и с 01-01 по 01-05 /plugin/new-year (кнопка в шапке и заставка). Три слоя защиты: 1) флаги, которыми эти
+     * плагины сами проверяют повторный запуск (window.lampa_snow, window.new_year), ставим ещё до ядра — модуль грузится
+     * раньше loader.js; 2) как только появился Lampa.Utils (ядро выполнилось, до ServiceEvents.init ещё секунды загрузки),
+     * обёртка putScriptOfMirrors выкидывает эти два адреса — 110 КБ не качаем; 3) если плагин всё же успел (Android: ядро
+     * поднялось раньше модулей) — его элементы спрятаны CSS. Погода на заставке — не зимняя тема, остаётся. Хеллоуин,
+     * «Чёрная пятница», 8 марта — как были. */
+    var CUB_WINTER = /\/plugin\/(?:snow|new-year)(?:[?#]|$)/;
+    function noWinter() { return dev('tv'); }
+    /** Обёртка загрузчика скриптов ядра: новогодние плагины CUB — мимо. true — стоит (или уже стояла). */
+    function coreGuard() {
+        var U = window.Lampa && window.Lampa.Utils, orig = U && U.putScriptOfMirrors;
+        if (typeof orig !== 'function') return false;
+        if (orig.__bsNoWinter) return true;
+        var wrap = function (items) {
+            var args = Array.prototype.slice.call(arguments), keep = [], i;
+            if (Object.prototype.toString.call(items) === '[object Array]') {
+                for (i = 0; i < items.length; i++) if (!CUB_WINTER.test(String(items[i] || ''))) keep.push(items[i]);
+                if (keep.length < items.length) { console.log('BS season', 'ТВ: новогодние плагины CUB не грузим'); args[0] = keep; }
+            }
+            return orig.apply(this, args);
+        };
+        wrap.__bsNoWinter = true; wrap.__orig = orig;
+        U.putScriptOfMirrors = wrap;
+        return true;
+    }
+    function tvCss() {
+        try { if (document.getElementById('bs-season-tv')) return; } catch (e) {}
+        var st = document.createElement('style');
+        st.id = 'bs-season-tv';
+        st.textContent = '.head__logo-cap,.snow-effects,.snow-particles,.santa-gifts,.snow-brick,.snow-holes,.snow-paint,.new-year,.new-year__button{display:none!important}';
+        (document.head || document.body).appendChild(st);
+    }
+    (function tvNoWinter() {
+        try {
+            if (!noWinter()) return;
+            if (!window.lampa_snow) window.lampa_snow = { bs_off: true };
+            window.new_year = true;
+            if (typeof setInterval !== 'function') return;
+            var n = 0, timer = setInterval(function () {
+                var stop = ++n > 1200 || window.appready;
+                try { if (!stop && coreGuard()) stop = true; } catch (e) { stop = true; }
+                if (stop) clearInterval(timer);
+            }, 50);
+        } catch (e) {}
+    })();
+
     var SEASONS = { winter: 'Зима — снегопад', spring: 'Весна — лепестки', summer: 'Лето — тёплые огоньки', autumn: 'Осень — листья' };
     var SEASON = { el: null, kind: '', play: false, timer: 0, css: null, place: 0, far: true };
     /** Время года по месяцу (северное полушарие): декабрь–февраль — зима, март–май — весна, июнь–август — лето, иначе осень. */
@@ -36,7 +86,7 @@ var BSSeason = (function () {
     /** Что показывать сейчас: '' — ничего. */
     function seasonWant() {
         var v = lsGet('bs_season') || 'auto';
-        if (v === 'off') return '';
+        if (v === 'off' || noWinter()) return '';
         // «Авто» на слабом ТВ и при выключенной анимации Lampa — без эффекта; сезон, выбранный вручную, — показываем и там
         // (владелец 2026-12-11: на «Офис тв» — слабый, анимация выключена — снега не было вовсе)
         if (!SEASONS[v]) {
@@ -327,7 +377,7 @@ var BSSeason = (function () {
     var CAP = { timer: 0 };
     function capsOn() { return lsGet('bs_season_caps') !== 'false'; }
     function capsLook(want) {
-        var on = want === 'winter' && capsOn() && !dev('weak');   // слабый ТВ — без шапок и при «Зиме», выбранной вручную (ревью 2.4.42)
+        var on = want === 'winter' && capsOn() && !dev('weak') && !noWinter();   // слабый ТВ — без шапок и при «Зиме», выбранной вручную (ревью 2.4.42)
         bodyCls('bs-ssn-caps', on);
         if (on && !CAP.timer) { capsTick(); CAP.timer = setInterval(function () { try { capsTick(); } catch (e) {} }, 1500); }
         if (!on && CAP.timer) { clearInterval(CAP.timer); CAP.timer = 0; }
@@ -641,13 +691,14 @@ var BSSeason = (function () {
     function addSettings() {
         var api = Lampa.SettingsApi, C = 'bs_update';
         if (!api || typeof api.addParam !== 'function') return;
-        api.addParam({
+        // ТВ — без зимней темы: пунктов сезона и снега на карточках нет (погода на заставке — есть)
+        if (!noWinter()) api.addParam({
             component: C,
             param: { name: 'bs_season', type: 'select', values: { auto: 'По дате (само)', off: 'Выключено', winter: SEASONS.winter, spring: SEASONS.spring, summer: SEASONS.summer, autumn: SEASONS.autumn }, 'default': 'auto' },
             field: { name: 'Сезонное оформление', description: 'Снегопад зимой, лепестки весной, огоньки летом, листья осенью. Во время просмотра выключено; на слабых телевизорах — только если время года выбрано вручную' },
             onChange: function (v) { lsSet('bs_season', String(v || 'auto')); SEASON.kind = '-'; seasonApply(); }
         });
-        api.addParam({
+        if (!noWinter()) api.addParam({
             component: C,
             param: { name: 'bs_season_caps', type: 'trigger', 'default': true },
             field: { name: 'Снег на карточках', description: 'Зимой снег оседает на карточках «Топ-10» и осыпается с краёв' },
@@ -672,6 +723,7 @@ var BSSeason = (function () {
     }
     function start() {
         try { addSettings(); } catch (e) { console.log('BS season settings', e && e.message); }
+        if (noWinter()) { try { tvCss(); coreGuard(); } catch (e) {} }
         try { saverInstall(); } catch (e) { console.log('BS season saver', e && e.message); }
         seasonApply();
         try {
@@ -697,6 +749,6 @@ var BSSeason = (function () {
         WX.timer = setInterval(function () { try { if (!document.hidden && saverUse()) wxGet(function () {}); } catch (e) {} }, WX_TTL);
     }
 
-    return { start: start, _seasonOf: seasonOf, _seasonWant: seasonWant, _seasonApply: seasonApply, _seasonPlace: seasonPlace, place: seasonPlaceSoon, _season: SEASON, _seasonSheet: seasonSheet, _seasonFlake: seasonFlake,
+    return { start: start, _coreGuard: coreGuard, _seasonOf: seasonOf, _seasonWant: seasonWant, _seasonApply: seasonApply, _seasonPlace: seasonPlace, place: seasonPlaceSoon, _season: SEASON, _seasonSheet: seasonSheet, _seasonFlake: seasonFlake,
         _capsCss: capsCss, _capsTick: capsTick, _cap: CAP, _wmo: wmoKind, _wwo: wwoKind, _wxGet: wxGet, _wxPlace: wxPlace, _wxIcon: wxIcon, _wxInfo: wxInfo, _Saver: Saver, _saverInstall: saverInstall, _wx: WX };
 })();
