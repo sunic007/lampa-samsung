@@ -293,6 +293,36 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
         const src = fs.readFileSync(path.join(SRC, 'playerguard.js'), 'utf8'), ss = fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8');
         t('журнал: сторож (log) и заставка поиска (veilSay) передают события в BSPlayer.note', /P\.note\('guard', 'сторож: ' \+ a\.join\(' '\)\)/.test(src) && /P\.note\('src', String\(t\)\)/.test(ss));
     }
+    {   // ревью Codex: всё чужое — через psClean (окно, журнал, QR); чистим до обрезки; явные поля ключей
+        const C = E.M.clean;
+        t('очистка: token=… / key / sig / password / access_token / api_key — значение убрано', ['token=SECRET123', 'x?key=SECRET123&a=1', 'sig=SECRET123', 'signature=SECRET123', 'auth=SECRET123', 'password=SECRET123', 'access_token=SECRET123', 'api_key: SECRET123'].every(x => C(x).indexOf('SECRET123') < 0));
+        t('очистка: Bearer/Basic …', C('Authorization: Bearer abcDEF123xyz') .indexOf('abcDEF123xyz') < 0 && C('Basic dXNlcjpwYXNz').indexOf('dXNlcjpwYXNz') < 0);
+        t('очистка: адрес без протокола (//cdn…) и голый сервер/путь — только сервер', C('url //cdn.example/v.m3u8?token=SECRET123') === 'url cdn.example' && C('cdn.example.net/hls/v.m3u8?sig=1 end') === 'cdn.example.net end');
+        t('очистка: обычный текст не портится', C('В «Z01» не открылось — пробую другой вариант') === 'В «Z01» не открылось — пробую другой вариант' && C('видео пошло через 0.3 с') === 'видео пошло через 0.3 с');
+        const PE2 = psEnv(); PE2.M.begin({ url: 'x' });
+        PE2.M.error({ error: { code: 2, message: 'network failed after waiting for the server, mail ' + 'user@example.com' } });
+        t('ошибка плеера: сначала очистка, потом обрезка — почта не проходит обрезанной', PE2.M.log().every(e => !/user@|examp/.test(e.text)));
+        const v = { tagName: 'VIDEO', currentTime: 1 };
+        const X = psEnv({ video: v, url: 'https://cdn.example/a.m3u8', win: { BSFix: { current: () => ({ time: Date.now(), name: 'Src user@example.com', balanser: 'https://bal.example/p?token=SECRET123', voice: 'Студия token=SECRET123' }) } } });
+        X.M.begin({ url: 'https://cdn.example/a.m3u8' });
+        X.M.hls({ media: v, audioTracks: [{ name: 'user@example.com' }], audioTrack: 0, levels: [] }, 'hlsMediaAttached', {});
+        X.P.ctx.Lampa.PlayerVideo.video = () => v;
+        const xt = X.M.text(X.M.collect(Date.now())), xr = X.M.report(X.M.collect(Date.now()));
+        const dirty = /user@example\.com|SECRET123|https?:\/\/|bal\.example\/p/;
+        t('окно и QR: имя источника, балансер, звук, озвучка — без почты, адресов и ключей', !dirty.test(JSON.stringify(xt)) && !dirty.test(xr) && /bal\.example/.test(xt.source));
+    }
+    {   // ревью Codex: своя пауза после возврата в приложение — без сторожа (bs_guard=false, ТВ-каналы) AVPlay не трогаем
+        const calls = [];
+        const av = { getState: () => { calls.push('state'); return 'PLAYING'; }, getStreamingProperty: () => { calls.push('bw'); return '1'; }, getCurrentStreamInfo: () => { calls.push('info'); return []; } };
+        const R = psEnv({ win: { webapis: { avplay: av } } });
+        R.M.resumed(Date.now());
+        R.M.avInfo();
+        t('возврат из Smart Hub: ' + R.M.RESUME_GRACE / 1000 + ' с AVPlay не вызываем, даже без сторожа', calls.length === 0 && R.M.RESUME_GRACE === 25000);
+        R.M.resumed(Date.now() - 26000); R.M.avInfo();
+        t('возврат из Smart Hub: пауза прошла — снова спрашиваем', calls.indexOf('bw') >= 0);
+        const src = fs.readFileSync(path.join(SRC, 'bsplayer.js'), 'utf8');
+        t('возврат из Smart Hub: пауза ставится по visibilitychange (видимо)', /addEventListener\('visibilitychange', function \(\) \{ if \(!document\.hidden\) psResumed\(Date\.now\(\)\); \}/.test(src));
+    }
     {   // страницы и пункты шестерёнки
         const W = psEnv();
         t('шестерёнка: статистика выключена — один пункт', W.P.M._gearItems().filter(i => /^stats/.test(i.bs || '')).map(i => i.bs).join() === 'stats');

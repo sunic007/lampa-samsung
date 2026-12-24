@@ -1150,6 +1150,11 @@ var BSPlayer = (function () {
     var ps = null;                                   // замеры текущего сеанса плеера
     var psBox = null, psVals = null, psRowsEl = null, psHeadEl = null, psPage = 0, psTimer = 0, psObs = null, psLong = [], psHls = null, psAv = null, psAvAt = 0;
     var psLog = [], psCnt = null, psDev = null, psDevAt = 0, psSubs = null, psRes = null, psResAt = 0;
+    /* Своя пауза после возврата в приложение (Smart Hub): Lampa восстанавливает AVPlay (tizen_lifecycle), вызовы AVPlay в это
+     * время запрещены. Сторож (playerguard.js) держит такую же паузу, но его может не быть (bs_guard=false, ТВ-каналы) —
+     * поэтому своя, той же длины, что у сторожа (cfg.RESUME_GRACE, 25 с). */
+    var PS_RESUME_GRACE = 25000, psResumeUntil = 0;
+    function psResumed(now) { psResumeUntil = now + PS_RESUME_GRACE; }
     var PS_LOG_MAX = 15, PS_LOG_SHOW = 10, PS_AV_EVERY = 5000, PS_DEV_EVERY = 30000, PS_QR_BYTES = 700;
     var PS_PAGES = [
         { name: 'Задержка', rows: [['player', 'Плеер'], ['source', 'Источник'], ['start', 'Запуск'], ['buffer', 'Буфер'], ['net', 'Сеть'], ['frames', 'Кадры'], ['app', 'Приложение'], ['verdict', 'Где задержка']] },
@@ -1184,6 +1189,13 @@ var BSPlayer = (function () {
     function psClean(t) {
         return String(t === undefined || t === null ? '' : t)
             .replace(/[a-z][a-z0-9+.\-]*:\/\/[^\s'"<>]*/gi, function (u) { return psBareHost(u) || '…'; })
+            // адрес без протокола: //cdn.example/v.m3u8?token=…
+            .replace(/(^|[\s(\[«"'=])\/\/((?:[a-z0-9\-]+\.)+[a-z0-9\-]+)(?::\d+)?[^\s'"<>»)]*/gi, function (x, p, h) { return p + h.toLowerCase(); })
+            // явные поля ключей и входа: token=…, sig=…, password: …, Bearer …, Basic …
+            .replace(/\b(access_token|refresh_token|api_key|apikey|token|key|sig|signature|auth|password|passwd|pass|secret)(\s*[=:]\s*)[^\s&'"<>,;]+/gi, '$1$2…')
+            .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=\-]+/gi, '$1 …')
+            // голый сервер с путём или параметрами: cdn.example.net/hls/v.m3u8?sig=1 → cdn.example.net
+            .replace(/(^|[^a-z0-9@.\-])((?:[a-z0-9\-]+\.)+[a-z]{2,})(?::\d+)?[\/?][^\s'"<>»)]*/gi, function (x, p, h) { return p + h.toLowerCase(); })
             .replace(/[^\s@'"<>]+@[^\s@'"<>]+\.[a-z]{2,}/gi, '…')
             .replace(/[A-Za-z0-9_\-]{24,}/g, function (x) { return /\d/.test(x) && /[a-z]/i.test(x) ? '…' : x; })   // ключи и токены (буквы с цифрами)
             .replace(/\s+/g, ' ').replace(/^ | $/g, '');
@@ -1292,7 +1304,7 @@ var BSPlayer = (function () {
     function psError(e) {
         var er = e && e.error, code = er && typeof er === 'object' ? er.code : null;
         var text = er && typeof er === 'object' ? (er.message || er.code || '') : er;
-        psNote('err', 'ошибка плеера' + (code !== null && code !== undefined ? ' [' + code + ']' : '') + ': ' + String(text || '').slice(0, 60) + (e && e.fatal ? ' (fatal)' : ''),
+        psNote('err', 'ошибка плеера' + (code !== null && code !== undefined ? ' [' + code + ']' : '') + ': ' + psClean(text).slice(0, 60) + (e && e.fatal ? ' (fatal)' : ''),
             typeof code === 'number' && code >= 400 ? code : null);
     }
     function psSubsEvent(e) { if (e && e.subs && typeof e.subs.length === 'number') psSubs = e.subs; }
@@ -1336,7 +1348,7 @@ var BSPlayer = (function () {
      *  в try: не на всех Tizen есть. */
     function psAvInfo() {
         var av = window.webapis && window.webapis.avplay, o = {};
-        if (!av) return o;
+        if (!av || Date.now() < psResumeUntil) return o;
         try { var G = window.BSGuard; if (G && G._inGrace && G._state && G._inGrace(G._state(), Date.now())) return o; } catch (e) {}
         try { var st = av.getState ? av.getState() : ''; if (st !== 'PLAYING' && st !== 'PAUSED') return o; } catch (e) { return o; }
         try { if (av.getStreamingProperty) o.bw = parseInt(av.getStreamingProperty('CURRENT_BANDWIDTH'), 10) || 0; } catch (e) {}
@@ -1459,7 +1471,7 @@ var BSPlayer = (function () {
         }
         if (!m.br) try { var F = window.BSFix; if (F && F.playingBitrate) m.br = F.playingBitrate() || 0; } catch (e) {}
         try { if (window.performance && performance.memory && performance.memory.usedJSHeapSize) m.heap = performance.memory.usedJSHeapSize; } catch (e) {}
-        m.audio = psAudio(m.kind); m.subs = psSubsNow();
+        m.audio = psClean(psAudio(m.kind)); m.subs = psClean(psSubsNow()); m.codec = psClean(m.codec);   // имена дорожек и кодека — с чужих серверов
         psRunCheck();
         m.cnt = psCnt; m.run = psCnt.run; m.events = psEvents(m.run);
         if (ps) {
@@ -1470,7 +1482,7 @@ var BSPlayer = (function () {
             m.stalls = ps.stalls; m.stallMs = ps.stallMs; m.lastStall = ps.lastStall; m.pct = ps.pct;
             m.recent = !!((ps.stallAt && now - ps.stallAt < 60000) || (ps.waitAt && now - ps.waitAt > 1000));
             if (ps.waitAt && !ps.seek) m.stallNow = now - ps.waitAt;
-            m.name = ps.name; m.bal = ps.bal; m.voice = ps.voice; m.frag = ps.frag; m.fragHost = ps.fragHost; m.plTtfb = ps.plTtfb;
+            m.name = psClean(ps.name).slice(0, 40); m.bal = psClean(ps.bal).slice(0, 40); m.voice = psClean(ps.voice).slice(0, 40); m.frag = ps.frag; m.fragHost = ps.fragHost; m.plTtfb = ps.plTtfb;
             var u = ps.url;
             try { var pd = Lampa.Player.playdata(); if (pd && typeof pd.url === 'string') u = pd.url; } catch (e) {}
             m.host = psHost(u); m.proxy = psProxy(u);
@@ -1935,6 +1947,7 @@ var BSPlayer = (function () {
             v.follow('error', function (e) { try { psError(e); } catch (err) {} });
             v.follow('subs', function (e) { try { psSubsEvent(e); } catch (err) {} });
             try { Lampa.PlayerPanel.listener.follow('quality', function () { if (ps) ps.manualAt = Date.now(); }); } catch (e) {}
+            try { document.addEventListener('visibilitychange', function () { if (!document.hidden) psResumed(Date.now()); }); } catch (e) {}
             v.follow('timeupdate', onTime);
             v.follow('tracks', onTracks);
             setInterval(function () { if (s) rememberTrack(); }, 15000);
@@ -1951,7 +1964,7 @@ var BSPlayer = (function () {
         _voice: { hook: hookGear, begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss,
         _ps: { host: psHost, verdict: psVerdict, text: psText, collect: psCollect, begin: psBegin, end: psEnd, show: psShow, hide: psHide, toggle: psToggle, on: psOn,
             wait: psWait, resume: psResume, time: psTime, hls: psHlsEvent, avInfo: psAvInfo, state: function () { return ps; }, timer: function () { return psTimer; }, box: function () { return psBox; }, tick: psTick,
-            note: psNote, clean: psClean, proxy: psProxy, report: psReport, bytes: psBytes, next: psNextPage, qr: psQr, error: psError, device: psDevice, cnt: function () { return psCnt; }, log: function () { return psLog; }, QR_BYTES: PS_QR_BYTES },
+            note: psNote, clean: psClean, proxy: psProxy, report: psReport, bytes: psBytes, next: psNextPage, qr: psQr, error: psError, device: psDevice, cnt: function () { return psCnt; }, resumed: psResumed, RESUME_GRACE: PS_RESUME_GRACE, log: function () { return psLog; }, QR_BYTES: PS_QR_BYTES },
         /** Событие для «Статистики для сисадмина» (сторож, поиск источника). Адреса в тексте заменяются сервером. */
         note: function (kind, text, code) { try { psNote(kind, text, code); } catch (e) {} } };
 })();
