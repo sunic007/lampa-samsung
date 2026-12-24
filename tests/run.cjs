@@ -8499,7 +8499,7 @@ async function serviceTests() {
             t('сервисы: сериалы русских сервисов по популярности — без новостей, реалити и ток-шоу, без порога оценок («Дом-2»)', /with_networks=3827&sort_by=popularity\.desc&without_genres=10763,10764,10767$/.test(V.path(svc('kinopoisk'), 'tv', 'top')));
             t('подборки: свои названия без «сегодня» и «Топ»', V.colls.concat([V.ny]).every(c => Object.keys(c.titles).every(k => !/сегодня|топ/i.test(c.titles[k]))));
             // 12 сервисов без открытого чарта (исследование 2026-12-24): первым — «Сейчас выходит» / «Новые фильмы»
-            const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+            const day = n => { const d = new Date(Date.now() + n * 86400000); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };   // местная дата, как dayShift() в 00-core.js (не UTC)
             const twelve = V.list.filter(sv => sv.id !== 'netflix' && sv.id !== 'apple');
             t('сервисы: у 12 сервисов первый ряд — now: «Сейчас выходит на Кинопоиске» / «Новые фильмы на Кинопоиске», «Сейчас выходит в KION»',
                 twelve.length === 12 && twelve.every(sv => V.rowsOf(sv, 'tv').join() === 'now,top,pop,rated') &&
@@ -8526,7 +8526,7 @@ async function serviceTests() {
             t('сервисы: «Сейчас выходит» — хватает (≥ 10) — один запрос', nowM.length === 12 && yM.calls.reqs.filter(u => /with_networks=5806/.test(u)).length === 1);
         }
         {   // настоящий «Топ-10 Netflix за неделю»: netflix.json ветки tops-data (tools/netflix_top_build.py)
-            const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+            const day = n => { const d = new Date(Date.now() + n * 86400000); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };   // местная дата, как dayShift() в 00-core.js (не UTC)
             const nfc = (id, o) => Object.assign({ id, title: 'Фильм ' + id, poster_path: '/n' + id + '.jpg', backdrop_path: '/nb' + id + '.jpg', release_date: '2026-12-01', vote_average: 7, overview: 'О', nf: { r: 1, w: 5 } }, o || {});
             const chart = (week, extra) => Object.assign({ v: 1, src: 'netflix-global', week, t: Date.now(),
                 movie: [nfc(11), nfc(12, { poster_path: null }), nfc(11), nfc('13'), nfc(14)].concat(Array.from({ length: 6 }, (_, i) => nfc(20 + i))).map((c, i) => Object.assign(c, { nf: { r: Math.min(i + 1, 10), w: 5 } })),
