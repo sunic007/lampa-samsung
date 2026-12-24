@@ -34,6 +34,44 @@
    "Внутри обновлена Lampa до 3.5.5: уведомления о новых фильмах актёров, на которых вы подписаны, клавиатура Lampa ходит влево-вправо по кругу, просмотры из «Моих торрентов» попадают в историю."
   ]
  },
+ "next": {
+  "version": "2.4.89",
+  "files": [
+   "bsdevice.js",
+   "bsreport.js",
+   "skazauto.js",
+   "playerguard.js",
+   "bsfeatures.js",
+   "bsplayer.js",
+   "bsrch.js",
+   "bsprobe.js",
+   "bsfix.js",
+   "bssources.js",
+   "bsmenu.js",
+   "bscontinue.js",
+   "bsstream.js",
+   "bsstyle.js",
+   "bschrono.js",
+   "bsturk.js",
+   "bsturkru.js",
+   "bswatch.js",
+   "bshub.js",
+   "bstg.js",
+   "bsvolume.js",
+   "bstv.js",
+   "bsseason.js",
+   "bslook.js",
+   "loader.js"
+  ],
+  "pct": 0,
+  "notes": {
+   "title": "запуск быстрее, если вы не пользуетесь Skaz",
+   "items": [
+    "Если вы не входили в Skaz, его плагины теперь загружаются через несколько секунд после появления главной, а не во время запуска — главная показывается быстрее. Откроете настройки, меню или «Телеканалы» — Skaz загрузит…",
+    "У тех, кто вошёл в Skaz или поставил его плагин, всё как раньше."
+   ]
+  }
+ },
  "hold": [
   "2.4.21"
  ]
