@@ -811,7 +811,7 @@ t('мультики: поиск — мультфильмы и детские, н
  *      xhr: текст пакетного dash.js для синхронного чтения (нет — «файла нет») } */
 function featuresWith(o) {
     if (typeof o === 'string') o = { src: o };
-    const store = o.ls || {}, added = [], env = { added, xhr: [], ran: [] };
+    const store = o.ls || {}, added = [], env = { added, xhr: [], ran: [], timers: [] };
     const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem() {} } };
     function XHR() {}
     XHR.prototype = {
@@ -819,7 +819,10 @@ function featuresWith(o) {
         send() { env.xhr.push(this.u + (this.sync ? ' sync' : '')); if (o.xhr == null) throw new Error('нет файла'); this.status = 0; this.responseText = o.xhr; }
     };
     const body = {};
-    const ctx = { window: w, XMLHttpRequest: XHR, Node: function () {}, console, bsSource: o.src, setTimeout: f => f(),
+    const ctx = { window: w, XMLHttpRequest: XHR, Node: function () {}, console, bsSource: o.src,
+        // o.timers — таймеры не срабатывают сами: env.timers[i].f() вручную (ms — задержка); иначе сразу
+        setTimeout: (f, ms) => { if (!o.timers) { f(); return 0; } env.timers.push({ f, ms, on: true }); return env.timers.length; },
+        clearTimeout: id => { if (id && env.timers[id - 1]) env.timers[id - 1].on = false; },
         document: { body, createElement: () => ({ tagName: 'SCRIPT', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; if (k === 'src') this.src = v; }, getAttribute(k) { return this.attrs[k]; } }) } };
     // «настоящий» appendChild: скрипт с текстом выполняется сразу (как в браузере) — тут он «определяет dashjs»
     ctx.Node.prototype = { appendChild(n) { added.push(n); if (n.text) { env.ran.push(n.text); if (/dashjs/.test(n.text)) ctx.dashjs = {}; } return n; } };
@@ -855,14 +858,14 @@ t('библиотеки: чужие адреса и другие библиот�
         && M._localVender('./vender/hls/hls.js') === '';
 })());
 t('библиотеки: файла в пакете нет (onerror) -> тот же файл с сервера, один раз, с обработчиками ядра', (() => {
-    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' }), s = e.put(VSRV + 'hls/hls.js');
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', timers: true }), s = e.put(VSRV + 'hls/hls.js');
     if (s.src !== 'vender/hls/hls.js' || e.added.length !== 1) return false;
     s.onerror();
     const s2 = e.added[1];
     if (!s2 || !/^http:\/\/lampa\.byskaz\.ru\/lampa-main\/vender\/hls\/hls\.js\?_bs=/.test(s2.src) || s.log.length) return false;
     s2.onload();
     if (s.log.join() !== 'load') return false;
-    const e2 = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' }), a = e2.put(VSRV + 'qrcode/qrcode.js');
+    const e2 = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', timers: true }), a = e2.put(VSRV + 'qrcode/qrcode.js');
     a.onerror(); e2.added[1].onerror();
     return e2.added.length === 2 && a.log.join() === 'error';                      // сервер тоже не дал — ошибка уходит ядру, без круга
 })());
@@ -893,15 +896,81 @@ t('dash: перед .mpd библиотека читается из пакета
     const r = PV.url('http://x/a.mpd?t=1', false); PV.url('http://x/b.mpd');
     return r === 'r' && e.xhr.join() === 'vender/dash/dash.js sync' && e.ran.length === 1 && seen.slice(2).join() === 'http://x/a.mpd?t=1:object,http://x/b.mpd:object';
 })());
-t('dash: файла в пакете нет -> видео запускается как без dash, а библиотека идёт с сервера к следующему разу', (() => {
-    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4' });
-    e.put(VSRV + 'dash/dash.js');
-    const seen = [], PV = { url(src) { seen.push(src); } };
-    e.ctx.window.Lampa.PlayerVideo = PV; e.ctx.Lampa = e.ctx.window.Lampa;
+/* Запасной путь с сервером, который молчит: ядро ставит на свой <script> сторожа на 60 с (putScriptAsync: s.onerror()),
+ * а очередь библиотек идёт по одной — ядро должно получить ровно один ответ, и не позже нашего срока. */
+t('библиотеки: сервер после сбоя пакета молчит -> наш срок, ядру одна ошибка; поздний ответ сервера не считается', (() => {
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', timers: true }), s = e.put(VSRV + 'hls/hls.js');
+    s.onerror();
+    const tm = e.timers.filter(x => x.on);
+    if (e.added.length !== 2 || tm.length !== 1 || !(tm[0].ms > 0 && tm[0].ms <= 30000) || s.log.length) return false;
+    tm[0].f();
+    if (s.log.join() !== 'error') return false;
+    e.added[1].onload && e.added[1].onload(); s.onerror && s.onerror(); s.onload && s.onload();
+    return s.log.join() === 'error' && e.added.length === 2;
+})());
+t('библиотеки: сторож ядра (60 с) во время запасной загрузки -> ядру одна ошибка, срок снят', (() => {
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', timers: true }), s = e.put(VSRV + 'hls/hls.js');
+    s.onerror(); s.onerror();                                   // 1-й — файл пакета, 2-й — сторож ядра
+    if (s.log.join() !== 'error' || e.timers.filter(x => x.on).length) return false;
+    e.added[1].onload && e.added[1].onload(); e.added[1].onerror && e.added[1].onerror();
+    return s.log.join() === 'error' && e.added.length === 2;
+})());
+t('библиотеки: сервер ответил после сбоя пакета -> ядру одна загрузка, срок снят, сторож ядра уже ничего не меняет', (() => {
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', timers: true }), s = e.put(VSRV + 'hls/hls.js');
+    s.onerror(); e.added[1].onload();
+    if (s.log.join() !== 'load' || e.timers.filter(x => x.on).length) return false;
+    s.onerror && s.onerror(); e.timers.forEach(x => x.f());
+    return s.log.join() === 'load';
+})());
+/** Плеер для проверок dash: PV.url пишет адрес и «есть ли dashjs»; opened — открыт ли плеер. */
+function dashEnv(o) {
+    const e = featuresWith(Object.assign({ src: 'cache', rel: '3.5.4', core: '3.5.4', timers: true }, o || {}));
+    e.put(VSRV + 'dash/dash.js'); e.timers.forEach(x => x.on && x.f()); e.timers.length = 0;
+    e.seen = []; e.opened = true;
+    e.PV = { url(src, q) { e.seen.push(src + ':' + typeof e.ctx.dashjs + (q ? ':q' : '') + (this === e.PV ? '' : ':this?')); return 'r'; } };
+    e.ctx.window.Lampa.PlayerVideo = e.PV; e.ctx.window.Lampa.Player = { opened: () => e.opened }; e.ctx.Lampa = e.ctx.window.Lampa;
     e.M._installDash();
-    PV.url('http://x/a.mpd'); PV.url('http://x/b.mpd');
-    const srv = e.added.filter(n => n.src && /^http:\/\/lampa\.byskaz\.ru\/lampa-main\/vender\/dash\/dash\.js/.test(n.src));
-    return seen.join() === 'http://x/a.mpd,http://x/b.mpd' && srv.length === 1;
+    e.srv = () => e.added.filter(n => n.src && /^http:\/\/lampa\.byskaz\.ru\/lampa-main\/vender\/dash\/dash\.js/.test(n.src));
+    return e;
+}
+t('dash: файла в пакете нет -> ждём библиотеку с сервера и запускаем .mpd уже с ней (тот же вызов)', (() => {
+    const e = dashEnv();
+    e.PV.url('http://x/a.mpd', true);
+    if (e.seen.length || e.srv().length !== 1) return false;
+    e.ctx.dashjs = {}; e.srv()[0].onload();
+    if (e.seen.join() !== 'http://x/a.mpd:object:q') return false;
+    e.timers.forEach(x => x.on && x.f());                                           // срок уже снят
+    e.PV.url('http://x/b.mpd');
+    return e.seen.join() === 'http://x/a.mpd:object:q,http://x/b.mpd:object' && e.srv().length === 1 && e.xhr.length === 1;
+})());
+t('dash: сервер молчит -> через наш срок видео запускается как без dash, один раз', (() => {
+    const e = dashEnv();
+    e.PV.url('http://x/a.mpd');
+    const tm = e.timers.filter(x => x.on);
+    if (e.seen.length || tm.length !== 1 || !(tm[0].ms > 0 && tm[0].ms <= 15000)) return false;
+    tm[0].f();
+    if (e.seen.join() !== 'http://x/a.mpd:undefined') return false;
+    e.ctx.dashjs = {}; if (e.srv()[0].onload) e.srv()[0].onload();                   // поздний ответ — повторно не запускаем
+    return e.seen.length === 1;
+})());
+t('dash: сервер не дал библиотеку -> видео запускается сразу, а следующий .mpd пробует снова', (() => {
+    const e = dashEnv();
+    e.PV.url('http://x/a.mpd'); e.srv()[0].onerror();
+    if (e.seen.join() !== 'http://x/a.mpd:undefined' || e.timers.filter(x => x.on).length) return false;
+    e.PV.url('http://x/b.mpd');
+    if (e.srv().length !== 2 || e.seen.length !== 1) return false;
+    e.ctx.dashjs = {}; e.srv()[1].onload();
+    return e.seen.join() === 'http://x/a.mpd:undefined,http://x/b.mpd:object';
+})());
+t('dash: пока ждём, открыли другое видео или закрыли плеер -> отложенный запуск отменён', (() => {
+    const e = dashEnv();
+    e.PV.url('http://x/a.mpd'); e.PV.url('http://x/c.m3u8');
+    if (e.seen.join() !== 'http://x/c.m3u8:undefined') return false;
+    e.ctx.dashjs = {}; e.srv()[0].onload();
+    if (e.seen.length !== 1) return false;
+    const f = dashEnv();
+    f.PV.url('http://x/a.mpd'); f.opened = false; f.ctx.dashjs = {}; f.srv()[0].onload();
+    return f.seen.length === 0 && f.srv().length === 1;
 })());
 t('dash: не откладывали (ядро само загрузило) -> плеер не трогаем', (() => {
     const e = featuresWith({ src: 'server', rel: '3.5.4', core: '3.5.5', xhr: DASH_BIG });

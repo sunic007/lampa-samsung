@@ -50,8 +50,11 @@ var BSFeatures = (function () {
      * Берём из пакета, когда:
      *  - сама Lampa из пакета (bsSource 'local'/'bundled') — файлы одной сборки;
      *  - Lampa с сервера или своя копия, и её версия не новее той, с которой сверен наш выпуск (BS_RELEASE_CORE в
-     *    loader.js — версия ядра выпуска; update_bundled.py берёт vender/ той же сборки, тест сверяет md5). Вышла Lampa
-     *    новее — библиотеки снова идут с сервера, пока не выйдет наш выпуск с ней: вдруг с ней пришли новые.
+     *    loader.js). Вышла Lampa новее — библиотеки снова идут с сервера, пока не выйдет наш выпуск с ней.
+     * BS_RELEASE_CORE говорит только о выпуске модулей (с каким ядром он сверен), а не о файлах vender/ в установленном
+     * .wgt: пакет на ТВ может быть старее. Что файлы во всех пакетах одни и те же, держит тест с закреплёнными md5
+     * («библиотеки: hls/dash/qrcode в пакете те же…» в tests/run.cjs) — он падает, если update_bundled.py принёс другие;
+     * тогда сюда нужна проверка версии пакета. Сервер сверяет tools/vender_check.py (lampa-watch).
      * Выключатель: localStorage bs_vender_local = 'false'. Файл из пакета не загрузился — тот же файл с сервера. */
     function verNum(v) { var m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')); return m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0; }
     function venderKnownCore() {
@@ -66,28 +69,49 @@ var BSFeatures = (function () {
         var src = typeof bsSource !== 'undefined' ? bsSource : '';
         return src === 'local' || src === 'bundled' || ((src === 'cache' || src === 'server') && venderKnownCore()) ? 'vender/' + m[1] : '';
     }
-    /** Файл из пакета не загрузился (нет в старом пакете, не прочитался) — один раз тот же адрес с сервера; ядру уходит итог. */
+    /** Файл из пакета не загрузился (нет в старом пакете, не прочитался) — один раз тот же адрес с сервера. Ядро получает
+     * ровно один ответ (onload или onerror): у него на этом <script> свой сторож на 60 с (putScriptAsync зовёт s.onerror()),
+     * а библиотеки идут очередью по одной — молчащий сервер не должен её держать. Поэтому у запасной загрузки свой срок,
+     * а повторный onerror (сторож ядра) во время неё сразу отдаёт ядру ошибку. */
+    var VENDER_WAIT_MS = 20000;
     function venderFallback(n, url, parent, append) {
-        var load = n.onload, error = n.onerror, done = false;
-        n.onerror = function () {
+        var load = n.onload, error = n.onerror, started = false, done = false, timer = null;
+        function fin(ok) {
             if (done) return;
             done = true;
+            if (timer) { try { clearTimeout(timer); } catch (e) {} timer = null; }
+            var f = ok ? load : error;
+            try { if (typeof f === 'function') f.call(n); } catch (e) {}
+        }
+        n.onload = function () { fin(true); };
+        n.onerror = function () {
+            if (done) return;
+            if (started) return fin(false);                       // сторож ядра: запасная загрузка так и не ответила
+            started = true;
             try {
                 var s = document.createElement('script');
-                s.onload = load; s.onerror = error; s.async = true; s.__bsSrv = true;
+                s.onload = function () { fin(true); };
+                s.onerror = function () { fin(false); };
+                s.async = true; s.__bsSrv = true;
                 s.setAttribute('src', url);
+                timer = setTimeout(function () { timer = null; fin(false); }, VENDER_WAIT_MS);
                 append.call(parent, s);
-            } catch (e) { if (typeof error === 'function') error.call(n); }
+            } catch (e) { fin(false); }
         };
     }
 
     /* dash.js (653 КБ) нужен только для .mpd, а Lampa грузит и разбирает его при каждом запуске. Когда библиотеки идут
      * из пакета (см. выше), при запуске его пропускаем (ядру отвечаем «загружено» — его очередь идёт дальше), а перед
      * первым .mpd читаем из пакета сразу, до плеера ядра (PlayerVideo.url проверяет typeof dashjs): путь .mpd тот же,
-     * что и раньше. Файл не прочитался — это видео идёт как без dash.js, а библиотека грузится с сервера к следующему.
+     * что и раньше, вызов остаётся синхронным.
+     * Файл из пакета не прочитался — без dash.js ядро отдало бы .mpd браузеру, и видео не пошло бы. Поэтому этот вызов
+     * PlayerVideo.url откладываем, пока библиотека не придёт с сервера (не дольше DASH_WAIT_MS; потом — как без неё).
+     * За это время открыли другое видео или закрыли плеер — отложенный запуск отменяется. Сервер не дал библиотеку
+     * или не уложился в срок — следующий .mpd пробует заново.
      * Выключатель: localStorage bs_dash_defer = 'false'. */
-    var dashDeferred = false, dashAsked = false;
+    var dashDeferred = false, dashScript = null, dashCbs = [], DASH_WAIT_MS = 10000;
     function dashSkip(url) { return /\/vender\/dash\/dash\.js/.test(String(url || '')) && on('bs_dash_defer', true) && !!localVender(url); }
+    /** Сразу, из пакета. true — dashjs есть. */
     function dashNow() {
         if (typeof dashjs !== 'undefined') return true;
         try {
@@ -103,25 +127,49 @@ var BSFeatures = (function () {
                 if (s.parentNode) s.parentNode.removeChild(s);
             }
         } catch (e) { console.log('BS dash', e && e.message); }
-        if (typeof dashjs !== 'undefined') return true;
-        if (!dashAsked) {
-            dashAsked = true;
+        return typeof dashjs !== 'undefined';
+    }
+    function dashEnd(f) {
+        if (f !== dashScript) return;
+        dashScript = null;
+        f.onload = f.onerror = null;
+        var list = dashCbs, i;
+        dashCbs = [];
+        for (i = 0; i < list.length; i++) { try { list[i](); } catch (e) {} }
+    }
+    /** С сервера. cb — один раз: библиотека пришла, сервер отказал или вышел срок (тогда эта попытка брошена). */
+    function dashFetch(cb) {
+        var done = false, timer = null, f = dashScript;
+        function once() {
+            if (done) return;
+            done = true;
+            if (timer) { try { clearTimeout(timer); } catch (e) {} timer = null; }
+            cb();
+        }
+        dashCbs.push(once);
+        if (!f) {
             try {
-                var f = document.createElement('script');
+                f = dashScript = document.createElement('script');
                 f.async = true; f.__bsSrv = true;
+                f.onload = function () { dashEnd(f); };
+                f.onerror = function () { dashEnd(f); };
                 f.setAttribute('src', (typeof BS_SERVER !== 'undefined' ? BS_SERVER : 'http://lampa.byskaz.ru/lampa-main/') + 'vender/dash/dash.js');
                 document.body.appendChild(f);
-            } catch (e) {}
+            } catch (e) { if (f) dashEnd(f); else { dashCbs = []; once(); } return; }
         }
-        return false;
+        if (!done) timer = setTimeout(function () { timer = null; if (f === dashScript) dashEnd(f); else once(); }, DASH_WAIT_MS);
     }
     function installDash() {
-        var PV = Lampa.PlayerVideo, orig = PV.url;
+        var PV = Lampa.PlayerVideo, orig = PV.url, seq = 0;
         if (!orig || PV.__bsDash) return;
         PV.__bsDash = true;
         var wrap = function (src) {
-            try { if (dashDeferred && /\.mpd/.test(String(src))) dashNow(); } catch (e) {}
-            return orig.apply(this, arguments);
+            var my = ++seq, self = this, args = arguments, wait = false;
+            try { wait = dashDeferred && /\.mpd/.test(String(src)) && !dashNow(); } catch (e) { wait = false; }
+            if (!wait) return orig.apply(this, arguments);
+            try {
+                dashFetch(function () { if (my === seq && playerOpen()) orig.apply(self, args); });
+            } catch (e) { return orig.apply(this, arguments); }
         };
         if (orig.__bs) wrap.__bs = true;
         PV.url = wrap;
