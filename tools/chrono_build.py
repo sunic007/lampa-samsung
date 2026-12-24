@@ -175,7 +175,8 @@ class Tmdb:
         return None
 
 
-def wd_query(q):
+def wd_query(q, fatal=True):
+    """Строки ответа SPARQL; ни один адрес не ответил — выход (fatal) или None (необязательный шаг)."""
     for u in WD_URLS:
         try:
             j = http_json(u + '?' + urllib.parse.urlencode({'query': PFX + q}), 'application/sparql-results+json', timeout=180, tries=2)
@@ -183,6 +184,8 @@ def wd_query(q):
                 return j['results']['bindings']
         except RuntimeError as e:
             log('Wikidata:', str(e)[:160])
+    if not fatal:
+        return None
     sys.exit('Wikidata не ответила ни по одному адресу')
 
 
@@ -323,9 +326,14 @@ def fetch(limit, today):
         if t:
             films[i]['t'] = t
     rest = [i for i in need_ru if not CYR.search(films[i]['t'])]
+    D['warn'] = []
     for k in range(0, len(rest), 150):
         vals = ' '.join('"%d"' % i for i in rest[k:k + 150])
-        for r in wd_query('SELECT ?t ?l WHERE { VALUES ?t { ' + vals + ' } ?f wdt:P4947 ?t ; rdfs:label ?l . FILTER(LANG(?l) = "ru") }'):
+        rows = wd_query('SELECT ?t ?l WHERE { VALUES ?t { ' + vals + ' } ?f wdt:P4947 ?t ; rdfs:label ?l . FILTER(LANG(?l) = "ru") }', fatal=False)
+        if rows is None:                       # шаг необязательный: остаются оригинальные названия
+            D['warn'].append('Wikidata не ответила на русские названия (пачка %d) — остались оригинальные' % (k // 150 + 1))
+            continue
+        for r in rows:
             t, lab = r['t']['value'], r['l']['value'].strip()
             if t.isdigit() and int(t) in films and CYR.search(lab) and not CYR.search(films[int(t)]['t']):
                 films[int(t)]['t'] = lab
@@ -432,6 +440,8 @@ def assemble(D, today, ov):
             join([top] + rest)
         elif len(rest) >= 2:
             join(rest)                                 # остальные — своей франшизой, без запечатанной
+        elif rest and rest[0] not in par:
+            join([top] + rest)                         # одинокий новый фильм не теряется — веткой запечатанной
 
     for e in ov['lines']:
         free = [i for i in e['ids'] if i not in par]   # фильм двух ручных линий («Дэдпул и Росомаха») — в первой
@@ -499,14 +509,20 @@ def build(out, limit=0):
     D = fetch(limit, today)
     T = D['T']
     pairs, warn = assemble(D, today, overrides())
+    warn = D.get('warn', []) + warn
     fr = [m for m, _ in pairs]
-    # проверки перед записью: доля ошибок TMDB и сравнение с опубликованным индексом
-    nfilms = sum(len(m['x']) for m in fr)
+    # проверки перед записью: доля ошибок TMDB и сравнение с опубликованным индексом (уникальные фильмы — фильм может
+    # стоять в схемах двух франшиз, а в индексе он один)
+    nfilms = len({int(i) for m in fr for i in m['x']})
     if T.n and T.err > ERR_MAX * T.n:
         sys.exit('ошибок TMDB %d из %d (больше %d %%) — индекс неполный, не публикуем' % (T.err, T.n, ERR_MAX * 100))
     if not limit and os.environ.get('CHRONO_NO_COMPARE') != '1':
         old = published()
-        if old:
+        if not old:
+            # не прочитали опубликованный индекс — не с чем сравнить: не публикуем (первая сборка или сознательно —
+            # CHRONO_NO_COMPARE=1)
+            sys.exit('опубликованный индекс не прочитан — сравнение невозможно, не публикуем (CHRONO_NO_COMPARE=1 — без сравнения)')
+        else:
             of, on = old
             if len(fr) < (1 - DROP_MAX) * of or nfilms < (1 - DROP_MAX) * on:
                 sys.exit('франшиз %d (было %d), фильмов %d (было %d) — меньше на 15 %%+, не публикуем' % (len(fr), of, nfilms, on))
@@ -576,16 +592,16 @@ def index_of(frs):
 
 
 def published():
-    """(франшиз, фильмов) в опубликованном индексе; None — его нет (первая сборка) или не прочитался."""
+    """(франшиз, уникальных фильмов) в опубликованном индексе; None — его нет (первая сборка) или не прочитался."""
     try:
         j = _http_json(PUBLISHED, 'application/json', 60, 2)
     except RuntimeError:
         return None
     g = j.get('g') if isinstance(j, dict) else None
     if isinstance(g, dict):
-        return len(g), sum(len(v) for v in g.values())
+        return len(g), len({i for v in g.values() for i in v})
     if isinstance(g, list):
-        return len(g), sum(len(v) for v in g)
+        return len(g), len({i for v in g for i in v})
     return None
 
 
@@ -686,7 +702,10 @@ def model(comp, colls, groups, ords, names, films, today, ov=None, kinds=None):
     story = 0
     if entry:
         ids = [i for i in entry['ids'] if i in films]
-        extra = sorted((i for i in main if i not in ids and entry['asof'] and (not films[i]['d'] or films[i]['d'] > entry['asof'])), key=key)
+        # фильмы других ручных франшиз (вся серия Wikidata может их включать) в «вышедшие позже» не берём
+        other = ov.get('line_ids', set()) - comp
+        extra = sorted((i for i in main if i not in ids and i not in other and entry['asof'] and
+                        (not films[i]['d'] or films[i]['d'] > entry['asof'])), key=key)
         main = set(ids) | set(extra)
         line = sorted(main, key=key)
         if entry['story']:
@@ -829,6 +848,39 @@ def self_test():
     assert not set(big['m']) & ovl['line_ids'], big['m']      # авто-линия «Big» без фильмов ручных линий
     ix = index_of(pairs)
     assert sum(1 for v in ix.values() if 4 in v) == 1 and 4 in ix[str(fid_of(u, by['Вселенная'][1]))], ix
+    # ревью Codex 1: ручная линия [1, 2] + коллекция [2, 3] — фильм 3 не теряется (ветка запечатанной франшизы)
+    fl = {i: G(i, '%d-01-01' % (2000 + i), o='', ol='en') for i in range(1, 6)}
+    D3 = {'films': fl, 'meta': {}, 'kinds': {}, 'ords': {}, 'names': {}, 'colls': {1: {'n': 'C', 'parts': [2, 3]}}, 'groups': {}}
+    ov3 = {'pre': set(), 'spin': set(), 'drop': set(), 'lines': [{'n': 'L', 'ids': [1, 2], 'story': False, 'asof': '', 'u': 0}]}
+    ov3['line_ids'] = {1, 2}
+    pairs, _ = assemble(D3, '2026-12-02', ov3)
+    ix = index_of(pairs)
+    assert any(3 in v for v in ix.values()), ix
+    # ревью Codex 2: линия с asof не забирает фильмы другой ручной линии из общей серии Wikidata
+    fl[3]['d'], fl[4]['d'] = '2025-01-01', '2026-01-01'
+    D3 = {'films': fl, 'meta': {}, 'kinds': {'Qa': 's'}, 'ords': {}, 'names': {}, 'colls': {}, 'groups': {'Qa': {1, 2, 3, 4, 5}}}
+    ov3 = {'pre': set(), 'spin': set(), 'drop': set(), 'lines': [
+        {'n': 'A', 'ids': [1, 2], 'story': True, 'asof': '2003-01-01', 'u': 0},
+        {'n': 'B', 'ids': [3, 4], 'story': False, 'asof': '', 'u': 0}]}
+    ov3['line_ids'] = {1, 2, 3, 4}
+    pairs, _ = assemble(D3, '2026-12-02', ov3)
+    am = [m for m, c in pairs if m['n'] == 'A'][0]
+    assert not {3, 4} & set(am['m']) and 5 in am['m'], am['m']   # 5 — новый фильм серии после asof, 3 и 4 — у «B»
+    # ревью Codex 3–5: необязательный запрос Wikidata без ответа — None, а не выход; опубликованный индекс — уникальные
+    # фильмы; не прочитался — None (build() тогда не публикует без CHRONO_NO_COMPARE=1)
+    g = globals()
+    keep = g['http_json'], g['_http_json']
+
+    def boom(*a, **k):
+        raise RuntimeError('нет сети')
+    g['http_json'] = g['_http_json'] = boom
+    try:
+        assert wd_query('SELECT 1', fatal=False) is None
+        assert published() is None
+        g['_http_json'] = lambda *a, **k: {'g': {'1': [1, 2], '5': [5, 1]}}
+        assert published() == (2, 3), published()
+    finally:
+        g['http_json'], g['_http_json'] = keep
     # названия: без «Collection», с заглавной; английское — по русским названиям фильмов, если с него начинаются два
     films = {1: G(1, '2014-01-01', t='Годзилла'), 2: G(2, '2019-01-01', t='Годзилла 2: Король монстров'), 3: G(3, '1961-01-01', t='Санто против всех')}
     assert nice_name('MonsterVerse', [], [1, 2], films) == 'Годзилла'
