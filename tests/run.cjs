@@ -15979,7 +15979,7 @@ async function serviceTests() {
     t('озвучка: второе нажатие, пока ищем, — второго запроса нет', E.requests.length === 1);
     E.flush();
     let sel = E.selects[0];
-    t('озвучка: список студий со страницы (.videos__button), сезоны — не озвучки', !!sel && sel.title.replace(/^O/, 'О') === 'Озвучка' && sel.items.map(i => i.title).join() === 'Дубляж,LostFilm,HDrezka Studio');
+    t('озвучка: список студий со страницы (.videos__button), сезоны — не озвучки', !!sel && sel.title === 'Выбор студии' && sel.items.map(i => i.title).join() === 'Дубляж,LostFilm,HDrezka Studio');
     t('озвучка: текущая отмечена', sel && sel.items[0].selected === true && !sel.items[1].selected);
     t('озвучка: заголовок меню чужие плагины не примут за свой список озвучек (Showy пересортировывает меню с «озвуч»/«перевод»)', sel.title.toLowerCase().indexOf('озвуч') < 0 && sel.title.toLowerCase().indexOf('перевод') < 0);
     sel.onBack();

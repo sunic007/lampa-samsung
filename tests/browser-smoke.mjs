@@ -2348,7 +2348,7 @@ async function voicePlayer(width) {
         rep.steps.push({ menu: v.select, hits: hits.slice(before) });
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'voice-menu-' + width + '.png') });
         const head = await page.evaluate(() => (document.querySelector('.selectbox__title') || {}).textContent || '');
-        if (head.replace(/^O/, 'О') !== 'Озвучка') fail(name + ': заголовок списка не «Озвучка» («' + head + '»)');
+        if (head !== 'Выбор студии') fail(name + ': заголовок списка не «Выбор студии» («' + head + '»)');
         if (v.select.length !== 3) return fail(name + ': жёлтая кнопка — списка озвучек нет (' + JSON.stringify(v.select) + '; ' + v.noty.join(' / ') + ')');
         if (hits.length - before !== 1) fail(name + ': список озвучек — не один запрос (' + hits.slice(before).join(', ') + ')');
         if (v.select.map(i => i.title + (i.sel ? '*' : '')).join() !== 'Дубляж*,LostFilm,Студия &amp; Ко') fail(name + ': в списке не «Дубляж (отмечен), LostFilm, Студия & Ко» — порядок источника, название без разметки (' + JSON.stringify(v.select) + ')');

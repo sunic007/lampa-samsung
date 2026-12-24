@@ -487,7 +487,7 @@ var BSPlayer = (function () {
      * в момент перехода; нет серии в этой озвучке — прежняя ссылка и подсказка). Выбор плагина (voice_name) сохраняем —
      * список серий под плеером и «Продолжить» идут за новой озвучкой; список перерисовываем после выхода из плеера. */
     var vs = null, vgen = 0, vcache = {}, vlast = null, vrefresh = null;
-    var VOICE_TITLE = 'O' + 'звучка';   // первая буква — латинская, см. voiceShow
+    var VOICE_TITLE = 'Выбор студии';   // без «озвуч» / «перевод» в названии — см. voiceShow (Showy пересортировывает такие меню)
     var VOICE_LIFE = 10 * 60000, VOICE_BUDGET = 7000, VOICE_START = 15000;
 
     function trim(t) { return String(t === undefined || t === null ? '' : t).replace(/\s+/g, ' ').replace(/^ | $/g, ''); }
@@ -638,7 +638,7 @@ var BSPlayer = (function () {
         var P = vProbe(), cur = voiceCurrent(c.list, P), ctrl = /^player/.test(ctrlName()) ? ctrlName() : 'player';
         var items = c.list.map(function (v, i) { return { title: esc(v.title.slice(0, 80)), selected: i === cur, voice: i }; });
         if (hasTracks()) items.push({ title: 'Аудиодорожки…', subtitle: 'Дорожки внутри этого видео', tracks: true });
-        /* Заголовок «Озвучка» — с латинской «O» в начале (на экране то же самое). Плагин Showy (smotret24, online.js:
+        /* Заголовок — «Выбор студии», без «озвуч» / «перевод». Плагин Showy (smotret24, online.js:
          * isVoiceMenu / wrappedShow) оборачивает Lampa.Select.show для всех и любое меню, в названии которого есть «озвуч»
          * или «перевод», пересортировывает как свой список озвучек (проверка в браузере 2026-12-24: порядок расходился с
          * источником, «Аудиодорожки…» уехали бы в середину). Наше меню — в порядке источника. */
