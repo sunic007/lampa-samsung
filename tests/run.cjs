@@ -16157,7 +16157,19 @@ async function serviceTests() {
         if (o.noReq) delete E.comp.__bsReqUrl;
         E.lp = Object.assign({ comp: E.comp, season: 2, episode: 2, balanser: 'b', text: '2 серия', voice: 'Дубляж' }, o.lp || {});
         E.act = { component: o.component || 'lampac_z', movie: { id: 5 }, activity: { component: E.comp } };
+        // кнопка дорожек ядра: спрятана, пока у видео нет нескольких дорожек; обработчик ядра — первый, наш — после него
+        E.coreTracks = o.tracks ? [{ title: '1 / Русский', selected: true }, { title: '2 / English' }] : [];
+        E.tel = { length: 1, hidden: !o.tracks, ours: null, tip: 'Аудиодорожки', find: () => ({ text(x) { E.tel.tip = x; } }), hasClass: c => c === 'hide' && E.tel.hidden, addClass(c) { if (c === 'hide') E.tel.hidden = true; }, removeClass(c) { if (c === 'hide') E.tel.hidden = false; },
+            off() { E.tel.ours = null; return E.tel; }, on(ev, fn) { if (/^hover:enter/.test(ev)) E.tel.ours = fn; return E.tel; },
+            trigger() {
+                E.triggered.push('.player-panel__tracks:hover:enter');
+                if (E.coreTracks.length) { const en = E.ctrl; ctx.Lampa.Select.show({ title: 'Аудиодорожки', items: E.coreTracks,
+                    onSelect: a => { E.coreTracks.forEach(x => { x.selected = false; }); a.selected = true; E.trackPicked = a.title; E.ctrl = en; }, onBack: () => { E.ctrl = en; } }); }
+                if (E.tel.ours) E.tel.ours();
+            } };
+        Object.defineProperty(E.buttons, 'voice', { get: () => (E.tel.ours && !E.tel.hidden ? () => E.tel.trigger() : undefined) });
         const panel = { find: sel => {
+            if (sel === '.player-panel__tracks') return E.tel;
             const m = /\.bs-btn-(\w+)/.exec(sel);
             if (m) return { length: E.buttons[m[1]] ? 1 : 0, parent: () => ({ remove() { delete E.buttons[m[1]]; } }), text() {} };
             if (sel === '.player-panel__right') return { length: 1, first() { return this; }, prepend(b) { E.buttons[b.id] = b.action; } };
@@ -16179,11 +16191,11 @@ async function serviceTests() {
             document: { hidden: false, addEventListener() {}, querySelector: sel => (sel === '.player-panel__tracks' ? { sel, className: 'player-panel__tracks' + (E.tracks ? '' : ' hide') } : null) },
             setTimeout: (fn, ms) => { const id = E.timers.length + 1; E.timers.push({ fn, ms, id }); return id; }, clearTimeout: id => { const x = E.timers.filter(q => q.id === id)[0]; if (x) x.off = true; },
             setInterval: () => 0, clearInterval() {} };
-        ctx.Lampa = { Reguest, Storage: { get: () => '', cache: () => ({ 5: { list: [{ key: 'b', name: 'B', url: S }] } }) }, Activity: { active: () => E.act, replace: () => { E.replaced++; } },
+        ctx.Lampa = { Lang: { translate: k => (k === 'player_tracks' ? 'Аудиодорожки' : k) }, Reguest, Storage: { get: () => '', cache: () => ({ 5: { list: [{ key: 'b', name: 'B', url: S }] } }) }, Activity: { active: () => E.act, replace: () => { E.replaced++; } },
             Controller: { enabled: () => ({ name: E.ctrl }), toggle: n => { E.ctrl = n; E.toggled.push(n); } }, Select: { show: p => { E.ctrl = 'select'; E.selects.push(p); } },
             Noty: { show: x => E.notes.push(String(x)) }, Player: { opened: () => E.open, playdata: () => E.work },
             PlayerVideo: { video: () => E.video, to: x => E.seeks.push(x) }, PlayerPlaylist: { get: () => E.playlist },
-            PlayerPanel: { render: () => panel, show() {}, quality: (m, u) => { E.panelQ = [m, u]; }, listener: { send: (type, e) => { E.sent.push([type, e]); if (type === 'quality') E.work.url = e.url; } } } };
+            PlayerPanel: { render: () => panel, show() {}, quality: (m, u) => { E.panelQ = [m, u]; }, listener: { send: (type, e) => { E.sent.push([type, e]); if (type === 'quality') { E.work.url = e.url; if (!E.coreTracks.length) E.tel.hidden = true; } } } } };
         w.window = w; w.BSFix = ctx.BSFix = { current: () => E.lp }; vm.createContext(ctx);
         vm.runInContext(fs.readFileSync(path.join(SRC, 'bsprobe.js'), 'utf8') + ';window.BSProbe=BSProbe;BSProbe._parser(this.__parse);', Object.assign(ctx, { __parse: parseHtml }));
         vm.runInContext(fs.readFileSync(path.join(SRC, 'bsplayer.js'), 'utf8') + ';window.BSPlayer=BSPlayer;this.M=BSPlayer;', ctx);
@@ -16191,23 +16203,28 @@ async function serviceTests() {
         E.flush = () => { let n = 0; while (E.waiting.length && n++ < 50) E.waiting.shift()(); };
         E.fire = ms => { E.timers.filter(q => !q.off && q.ms === ms).forEach(q => { q.off = true; q.fn(); }); };
         E.note = re => E.notes.some(x => re.test(x));
-        E.begin = () => { E.M._voice.begin(); return E; };
+        E.begin = () => { E.M._voice.hook(); E.M._voice.begin(); return E; };
         E.pick = title => { const sel = E.selects[E.selects.length - 1]; sel.onSelect(sel.items.filter(i => i.title === title)[0]); };
         return E;
     }
     // 1. кнопка — только у источников Lampac с тем, что нужно для запроса
     let E = voiceEnv().begin();
-    t('озвучка: у источника Lampac (Z01) кнопка «Озвучка» на панели', typeof E.buttons.voice === 'function' && E.requests.length === 0);
+    t('озвучка: у источника Lampac (Z01) кнопка дорожек Lampa показана (у видео одна дорожка — ядро её прячет) и ведёт к нам; своей кнопки нет', typeof E.buttons.voice === 'function' && E.tel.hidden === false && E.requests.length === 0 && Object.keys(E.buttons).length === 0);
+    t('озвучка: подсказка под кнопкой — «Озвучка»; плеер закрыли — снова как у ядра', E.tel.tip === 'Озвучка' && (K0 => (K0.M._voice.end(), K0.tel.tip === 'Аудиодорожки'))(voiceEnv().begin()));
     t('озвучка: Skaz и серверы Lampac — тоже', !!voiceEnv({ component: 'lampacskaz' }).begin().buttons.voice && !!voiceEnv({ component: 'lampac' }).begin().buttons.voice);
     t('озвучка: Online Mod, Showy, Lordfilm — кнопки нет', !voiceEnv({ component: 'online_mod' }).begin().buttons.voice && !voiceEnv({ component: 'smotret24' }).begin().buttons.voice && !voiceEnv({ component: 'lordfilm' }).begin().buttons.voice);
     t('озвучка: плагин без requestParams или без выбора озвучки — кнопки нет', !voiceEnv({ comp: { requestParams: null } }).begin().buttons.voice && !voiceEnv({ comp: { saveChoice: null } }).begin().buttons.voice);
     {
         const K = voiceEnv({ store: { bs_voice_btn: 'false' } }).begin();
-        t('озвучка: выключена в настройках — кнопки нет, жёлтая кнопка — дорожки, как раньше', !K.buttons.voice && K.M.voiceMenu() === false && K.requests.length === 0);
+        t('озвучка: выключена в настройках — кнопки нет, жёлтая кнопка — дорожки, как раньше', !K.buttons.voice && K.tel.hidden === true && K.M.voiceMenu() === false && K.requests.length === 0);
+        const K2 = voiceEnv({ store: { bs_voice_btn: 'false' }, tracks: true }).begin(); K2.tel.trigger();
+        t('озвучка: выключена в настройках — кнопка дорожек целиком как у ядра (сразу его меню, без запросов)', K2.selects.length === 1 && K2.selects[0].title === 'Аудиодорожки' && K2.selects[0].items === K2.coreTracks && K2.requests.length === 0 && K2.timers.length === 0);
+        const O = voiceEnv({ component: 'online_mod', tracks: true }).begin(); O.tel.trigger();
+        t('озвучка: другой источник (Online Mod) — кнопка дорожек целиком как у ядра', O.selects.length === 1 && O.selects[0].items === O.coreTracks && O.requests.length === 0 && O.tel.ours === null);
         const N = voiceEnv(); N.lp = null; N.begin();
-        t('озвучка: не знаем, что играет (торрент, ТВ-канал) — кнопки нет', !N.buttons.voice && N.M.voiceMenu() === false);
+        t('озвучка: не знаем, что играет (торрент, ТВ-канал) — кнопку ядра не трогаем', !N.buttons.voice && N.tel.hidden === true && N.M.voiceMenu() === false);
         const G = voiceEnv().begin();
-        t('озвучка: пункт «Озвучка» в шестерёнке плеера — только когда есть кнопка', G.M._gearItems().some(i => i.bs === 'voice') && !K.M._gearItems().some(i => i.bs === 'voice'));
+        t('озвучка: одно место — своего пункта в шестерёнке и в «Кнопках на панели» нет (пункт «Аудиодорожки» шестерёнки ядра нажимает ту же кнопку)', !G.M._gearItems().some(i => i.bs === 'voice') && G.M._panelCss(['voice']).indexOf('voice') < 0);
     }
     // 2. нажали: один запрос страницы списка, список студий, текущая отмечена
     E.buttons.voice();
@@ -16222,11 +16239,25 @@ async function serviceTests() {
     sel.onBack();
     t('озвучка: «Назад» закрывает список и возвращает пульт плееру', E.ctrl === 'player_panel' && E.sent.length === 0);
     {
-        const T = voiceEnv({ tracks: true }).begin(); T.M.voiceMenu(); T.flush();
-        const last = T.selects[0].items[T.selects[0].items.length - 1];
-        t('озвучка: у видео несколько дорожек — пункт «Аудиодорожки…»', last.tracks === true && /Аудиодорожки/.test(last.title));
-        T.selects[0].onSelect(last);
-        t('озвучка: «Аудиодорожки…» открывает прежнее меню дорожек Lampa', T.triggered.indexOf('.player-panel__tracks:hover:enter') >= 0 && T.sent.length === 0);
+        // у видео несколько дорожек: ядро открыло бы своё меню — забираем его и показываем одно общее
+        const T = voiceEnv({ tracks: true }).begin(); T.buttons.voice();
+        t('озвучка: меню дорожек ядра не показано — ждём список студий (один запрос)', T.selects.length === 0 && T.requests.length === 1);
+        T.flush(); T.fire(0);
+        const m = T.selects[0], it = m.items;
+        t('озвучка: одно общее меню — студии, затем «Дорожки в этом видео» с пунктами ядра', T.selects.length === 1 && m.title === 'Выбор студии' &&
+            it.map(i => (i.separator ? '[' + i.title + ']' : i.title)).join() === '[Студии перевода],Дубляж,LostFilm,HDrezka Studio,[Дорожки в этом видео],1 / Русский,2 / English' && it[5] === T.coreTracks[0] && it[1].selected === true);
+        m.onSelect(it[6]);
+        t('озвучка: выбрали дорожку — её включает ядро (его onSelect: отметка и переключение), поток не трогаем, запросов нет', T.trackPicked === '2 / English' && T.coreTracks[1].selected === true && !T.coreTracks[0].selected && T.sent.length === 0 && T.requests.length === 1 && /^player/.test(T.ctrl));
+        T.M.voiceMenu(); T.fire(0);
+        t('озвучка: жёлтая кнопка — то же общее меню (нажимает кнопку дорожек), новая дорожка отмечена', T.selects.length === 2 && T.selects[1].items.length === 7 && T.selects[1].items[6].selected === true && T.requests.length === 1);
+        // дорожка со своим onSelect (так их отдаёт HLS): меню Lampa зовёт его само — как в меню ядра
+        const own = { title: '3 / Deutsch', onSelect() {} }; T.coreTracks.push(own); T.buttons.voice();
+        t('озвучка: пункт дорожки — тот же объект ядра со своим onSelect', T.selects[2].items[7] === own && typeof T.selects[2].items[7].onSelect === 'function');
+        // меню с названием «Аудиодорожки» показал кто-то другой (нажатия кнопки не было) — не глотаем
+        const X = voiceEnv().begin(); X.ctx.Lampa.Select.show({ title: 'Аудиодорожки', items: [{ title: 'чужое' }] });
+        t('озвучка: чужое меню с тем же названием — пока держим', X.selects.length === 0);
+        X.fire(0);
+        t('озвучка: чужое меню с тем же названием (кнопку не нажимали) — показано как есть, запросов нет', X.selects.length === 1 && X.selects[0].items[0].title === 'Чужое'.toLowerCase() && X.requests.length === 0);
     }
     // 3. выбрали студию: та же серия, новая ссылка, то же место, выбор плагина сохранён
     E.buttons.voice();
@@ -16246,6 +16277,7 @@ async function serviceTests() {
     E.M._voice.time({ current: 1234.2, duration: 3000 }); E.M._voice.time({ current: 1234.7, duration: 3000 }); E.M._voice.time({ current: 1235.2, duration: 3000 });
     E.fire(15000);
     t('озвучка: новая пошла — прежнюю не возвращаем', E.sent.length === 1 && E.M._voice.state().pending === null);
+    t('озвучка: после подмены потока кнопка дорожек на месте (ядро прячет её до сведений о новом видео)', E.tel.hidden === false && typeof E.buttons.voice === 'function');
     E.buttons.voice();
     sel = E.selects[E.selects.length - 1];
     t('озвучка: в списке отмечена новая', sel.items[1].selected === true && !sel.items[0].selected && E.requests.length === 3);
@@ -16293,12 +16325,20 @@ async function serviceTests() {
     E = voiceEnv({ tracks: true }).begin(); E.pages[LIST] = tag('videos__button selector active', { method: 'link', url: LIST }, 'Дубляж') + eps(1, [1, 2, 3]); E.pages[S + '?id=5'] = E.pages[LIST];
     t('озвучка: жёлтая кнопка — список озвучек (запрос пошёл)', E.M.voiceMenu() === true);
     E.flush();
-    t('озвучка: студия одна — меню дорожек Lampa, кнопку убрали', E.selects.length === 0 && E.triggered.indexOf('.player-panel__tracks:hover:enter') >= 0 && !E.buttons.voice);
-    t('озвучка: дальше жёлтая кнопка — сразу дорожки (как раньше)', E.M.voiceMenu() === false);
+    E.fire(0);
+    t('озвучка: студия одна, дорожек несколько — меню дорожек ядра как есть, кнопка остаётся (она ядра)', E.selects.length === 1 && E.selects[0].title === 'Аудиодорожки' && E.selects[0].items === E.coreTracks && E.tel.hidden === false);
+    t('озвучка: дальше жёлтая кнопка — не наша (bsfeatures нажмёт кнопку дорожек, как раньше)', E.M.voiceMenu() === false);
+    { const n = E.requests.length; E.ctrl = 'player_panel'; E.tel.trigger();
+      t('озвучка: дальше кнопка — сразу меню ядра, без запросов и ожидания', E.selects.length === 2 && E.selects[1].items === E.coreTracks && E.requests.length === n); }
+    E = voiceEnv().begin(); E.pages[LIST] = tag('videos__button selector active', { method: 'link', url: LIST }, 'Дубляж') + eps(1, [1, 2, 3]); E.pages[S + '?id=5'] = E.pages[LIST];
+    E.buttons.voice(); E.flush(); E.fire(0);
+    t('озвучка: студия одна и дорожка одна — «Других озвучек нет», кнопку прячем обратно, как у ядра', E.selects.length === 0 && E.note(/Других озвучек у источника нет/) && E.tel.hidden === true && E.M.voiceMenu() === false);
     E = voiceEnv().begin(); E.pages[LIST] = '{"rch":true,"ws":"x"}'; E.M.voiceMenu(); E.flush();
-    t('озвучка: источнику нужно своё подключение (RCH) — кнопку убрали, подсказка', !E.buttons.voice && E.selects.length === 0 && E.note(/только в списке серий/) && E.M.voiceMenu() === false);
+    t('озвучка: источнику нужно своё подключение (RCH) — кнопку прячем обратно, подсказка', E.tel.hidden === true && E.selects.length === 0 && E.note(/только в списке серий/) && E.M.voiceMenu() === false);
     E = voiceEnv().begin(); delete E.pages[LIST]; E.pages[S + '?id=5'] = undefined; E.M.voiceMenu(); E.flush();
     t('озвучка: источник не ответил — кнопка остаётся, можно повторить', !!E.buttons.voice && E.note(/попробуйте ещё раз/) && E.M.voiceMenu() === true);
+    E = voiceEnv({ tracks: true }).begin(); delete E.pages[LIST]; E.pages[S + '?id=5'] = undefined; E.buttons.voice(); E.flush();
+    t('озвучка: источник не ответил, а дорожки у видео есть — меню дорожек ядра, чтобы дорожки не пропали', E.note(/попробуйте ещё раз/) && E.selects.length === 1 && E.selects[0].items === E.coreTracks);
     // плагин Skaz: страницу не запомнили — идём от начала источника (список источников), как гонка
     E = voiceEnv({ noReq: true }).begin();
     E.pages[S + '?id=5'] = tag('videos__item selector', { method: 'link', url: S + '?id=5&s=1' }, '1 сезон') + tag('videos__item selector', { method: 'link', url: LIST }, '2 сезон');
