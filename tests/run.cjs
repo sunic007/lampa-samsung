@@ -3181,6 +3181,8 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     d.Lampa.Listener.follow('full', e => got.push(e));
     d.doc.currentScript = null; d.run(1);
     t('источники позже: с карточки ушли — событие не отдаём', got.length === 0);
+    d.run(31000); d.follows.full.forEach(f => f(ev));
+    t('источники позже: через 30 с после загрузки карточку не помним (не держим её DOM)', d.S._lastFull() === null);
 }
 /* ---- bssources.js: серверы Lampac (akter-black, maxvol); Skaz, Z01 и свой Lampac не задеты. С 2026-12-05 (владелец: «не надо их
  * отключать… он автоматом должен») akter-black включён по умолчанию; maxvol в сквозной проверке не показал ничего — выключен ---- */

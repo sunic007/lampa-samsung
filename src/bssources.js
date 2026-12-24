@@ -892,13 +892,15 @@ var BSSources = (function () {
         try { src = cs ? cs.src || cs.getAttribute('src') || '' : ''; } catch (e) {}
         return src ? knownHost(src) : null;
     }
+    /** Ещё ловим обработчики плагинов (до загрузки и DEFER_CATCH после её начала); потом карточку не помним (не держим её DOM). */
+    function deferCatching() { return !!defer && (defer.state === 'wait' || Date.now() - defer.firedAt < DEFER_CATCH); }
     function hookFollow() {
         var L = Lampa.Listener, F = L && L.follow;
         if (typeof F !== 'function' || F.__bsDefer) return;
         var wrap = function (name, fn) {
             try {
                 var d = defer;
-                if (name === 'full' && typeof fn === 'function' && d && d.state !== 'wait' && Date.now() - d.firedAt < DEFER_CATCH) {
+                if (name === 'full' && typeof fn === 'function' && deferCatching() && d.state !== 'wait') {
                     var s = scriptOwner();
                     if (s) setTimeout(function () { deferReplay(s, fn); }, 0);   // после того, как скрипт плагина выполнится целиком
                 }
@@ -2617,7 +2619,7 @@ var BSSources = (function () {
         try { Lampa.Listener.follow('activity', onActivity); } catch (e) {}
         try { hookBlocked(); } catch (e) { log('заблокированные', e.message); }
         // карточка открылась — заранее узнаём, нет ли у неё тёзки (ответ нужен до списка источника)
-        try { Lampa.Listener.follow('full', function (e) { try { if (e && (e.type === 'complite' || e.type === 'complete')) lastFull = e; if (e && (e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) { twinLook(e.data.movie); pfStart(e.data.movie); } } catch (x) {} }); } catch (e) {}
+        try { Lampa.Listener.follow('full', function (e) { try { if (e && (e.type === 'complite' || e.type === 'complete')) lastFull = deferCatching() ? e : null; if (e && (e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) { twinLook(e.data.movie); pfStart(e.data.movie); } } catch (x) {} }); } catch (e) {}
         // Lampa не кладёт в событие его имя (start — данные видео, destroy — {}): у каждого свой обработчик
         try { Lampa.Player.listener.follow('start', function (d) { playUrl = d && typeof d.url === 'string' ? d.url : ''; deferFire('плеер'); onPlayer('start'); }); Lampa.Player.listener.follow('destroy', function () { onPlayer('destroy'); }); } catch (e) {}
         // видео пошло — следим сами, не только через сторож плеера (его можно выключить)
