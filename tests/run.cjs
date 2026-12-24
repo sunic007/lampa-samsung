@@ -7480,8 +7480,11 @@ async function serviceTests() {
         t('меню сверху: «Как в Lampa» — строки нет, классов нет (классический вид не меняется)', !bar(plain) && !/bs-stream-top|bs-tn-/.test(plain.body.className));
         const x = mkStream({ net, store: TNS }); x.tick(); x.Y.start(); x.M.start();
         const T = x.M._top;
-        layoutChecks.push((async () => {
-            const browser = await require('playwright').chromium.launch({ headless: true });
+        // playwright есть не везде (CI ставит его только для browser-smoke): без него эту проверку вёрстки пропускаем,
+        // иначе красными стоят Check и автовыпуск Lampa (lampa-watch) — с 2026-12-19
+        let pwMod = null; try { pwMod = require('playwright'); } catch (e) { console.log('SKIP phone layout browser: нет playwright'); }
+        if (pwMod) layoutChecks.push((async () => {
+            const browser = await pwMod.chromium.launch({ headless: true });
             try {
                 const page = await browser.newPage();
                 const styles = x.M._css() + T.css('#D93A3A');
