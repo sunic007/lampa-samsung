@@ -598,10 +598,12 @@ var BSPlayer = (function () {
         if (c && Date.now() - c.at < VOICE_LIFE) { voiceShow(c); return true; }
         var gen = ++vgen, tryAt = 0, ctrl = ctrlName(), ended = false;
         vs.busy = true;
-        noty('Ищем озвучки…', 3000);
+        // подсказка — только если список не пришёл сразу (обычно 0,2–0,5 с): иначе она висит поверх открытого меню
+        var hint = setTimeout(function () { if (!ended) noty('Ищем озвучки…', 3000); }, 600);
         var done = function (list, page) {
             if (ended) return;
             ended = true;
+            clearTimeout(hint);
             clearTimeout(sess.timer);
             if (vs !== sess || gen !== vgen) return;
             vs.busy = false;
