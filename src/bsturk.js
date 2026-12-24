@@ -1225,7 +1225,11 @@ var BSTurk = (function () {
                 'body .bs-tk .bs-tk__btns{-webkit-flex-wrap:wrap;flex-wrap:wrap}' +
                 'body .bs-tk .bs-tk__btn{margin:0 1.2em .6em 0}' +
                 'body .bs-tk .bs-tk__bg,body .bs-tk .bs-tk__shade{width:100%}' +
-            '}'
+            '}',
+            // название сериала на телефоне — как .full-start-new__title ядра (app.css: 2.8em до 580 px, 2.6em до 480 px); было 3em.
+            // Только bs-tn-web (телефон / ПК; на ТВ класса нет)
+            '@media screen and (max-width:580px){html body.bs-tn-web .bs-tk.bs-tk--s .bs-tk__name{font-size:2.8em}}',
+            '@media screen and (max-width:480px){html body.bs-tn-web .bs-tk.bs-tk--s .bs-tk__name{font-size:2.6em}}'
         ].concat(streamCss(tr, grad)).join('\n');
     }
     /** Вид «Стрима» (вид D, parts/bsstream/80-settings-css-export.js): фон — ночь, панели — сумерки / вечер, текст — экран /
