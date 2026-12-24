@@ -286,9 +286,15 @@
     // https://developer.apple.com/design/human-interface-guidelines/search-fields ; Android TV: при фокусе — история).
     // Хранятся там же, где история поиска Lampa ('search_history': массив строк, новые в конце, синхронизация CUB) —
     // одна история и в поиске Lampa, и в «Стриме». Без повторов (без учёта регистра), не больше 10.
+    // Ядро 3.5.4: история у каждого профиля своя (Lampa.Account.SearchHistory: ключ search_history_<профиль>, очередь в CUB,
+    // перенос общего ключа — всё внутри неё). Есть она — читаем, добавляем и удаляем только через неё; нет (3.5.3) — общий ключ.
     var RECENT_KEY = 'search_history', RECENT_MAX = 10;
+    function recentCore() {
+        try { var A = Lampa.Account, H = A && A.SearchHistory; return H && fn(H, 'get') && fn(H, 'add') && fn(H, 'remove') ? H : null; } catch (e) { return null; }
+    }
     function recentRaw() {
-        var v = null;
+        var v = null, H = recentCore();
+        if (H) { try { v = H.get(); } catch (e) { v = []; } return isArr(v) ? v : []; }
         try { v = Lampa.Storage.get(RECENT_KEY, '[]'); } catch (e) { try { v = JSON.parse(lsGet(RECENT_KEY) || '[]'); } catch (x) { v = []; } }
         return isArr(v) ? v : [];
     }
@@ -309,15 +315,22 @@
     function recentAdd(q) {
         q = String(q || '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
         if (q.replace(/\s/g, '').length < 2) return;
+        var H = recentCore();
+        if (H) { try { H.add(q); } catch (e) {} return; }   // ядро само: без повторов (без учёта регистра), в конец, не больше 50
         var raw = recentRaw(), out = [], k = q.toLowerCase(), i;
         for (i = 0; i < raw.length; i++) if (String(raw[i]).replace(/\s+/g, ' ').replace(/^\s|\s$/g, '').toLowerCase() !== k) out.push(raw[i]);
         out.push(q);
         recentSave(out.slice(-50));
     }
     function recentClear() {
-        var raw = recentRaw();
+        var raw = recentRaw(), H = recentCore();
+        if (H) { try { for (var j = 0; j < raw.length; j++) H.remove(raw[j]); } catch (e) {} return; }   // у ядра «очистить» нет: удаляем по одному (уйдёт и в CUB)
         recentSave([]);
         try { for (var i = 0; i < raw.length; i++) Lampa.Storage.remove(RECENT_KEY, raw[i]); } catch (e) {}   // как ядро: удаление уходит в синхронизацию
+    }
+    /** Экран поиска открыт: пусть ядро подтянет историю профиля из CUB (само решает, пора ли; без Premium — ничего не делает). */
+    function recentRefresh() {
+        try { var H = recentCore(); if (H && fn(H, 'refresh')) H.refresh(); } catch (e) {}
     }
     /** Родительский контроль Lampa включён (или детский профиль) — недавние запросы не показываем. */
     function parental() {

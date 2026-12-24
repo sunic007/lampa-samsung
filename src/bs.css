@@ -144,10 +144,12 @@ html body.bs-panel-up .bs-toast {
    клавише текст и значок пропадали. Выбранная клавиша - всегда тёмный текст и значок. */
 .simple-keyboard .hg-button.focus, .simple-keyboard .hg-button.focus span,
 .simple-keyboard .hg-button.hg-activeButton, .simple-keyboard .hg-button.hg-activeButton span { color: #000 !important; }
-.simple-keyboard .hg-button.focus svg { color: #000 !important; fill: currentColor; }
+/* Ядро 3.5.4: значки клавиш контурные (svg fill="none" + stroke) - их не заливаем, чёрным становится контур (currentColor). */
+.simple-keyboard .hg-button.focus svg { color: #000 !important; }
+.simple-keyboard .hg-button.focus svg:not([fill="none"]) { fill: currentColor; }
 .simple-keyboard .hg-button[data-skbtn^="{"] { background: rgba(255, 255, 255, 0.16); }
 .simple-keyboard .hg-button[data-skbtn^="{"].focus { background: #fff; }
-.search__keypad .simple-keyboard .hg-button-SPACE { min-width: 9em; }
+/* Пробел: своей ширины не задаём - ядро 3.5.4 раскладывает клавиши сеткой (hg-span-N), а 3.5.3 само даёт ему 7em (от 991 px). */
 .search__keypad { padding: 0.6em 1.5em 0.3em; }
 
 /* Telegram: подключение с телефона по QR (bstg.js) */

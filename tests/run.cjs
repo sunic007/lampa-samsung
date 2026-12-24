@@ -2268,11 +2268,22 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('таймлайн: нет Timeline.link — хеш без привязки', (k => k.hash === 'h:Film' && k.meta === null)(mk({ noLink: true }).M._lampaKey(film, 0, 0)));
     const v = mk({ tl: { 'h:Film': { percent: 40, time: 2880, duration: 7200, updated: 5 } } }).M._lampaView(film, 0, 0);
     t('таймлайн: из Timeline.view берём только числа — без handler', v.time === 2880 && v.percent === 40 && v.updated === 5 && !('handler' in v) && Object.keys(v).every(k => typeof v[k] === 'number'));
-    const P = e.M._pickLater;
+    const P = e.M._pickLater, M2x = e.M._mergeTimeline;
     t('кто свежее: у Lampa штамп новее — Lampa', P({ pos: 900, dur: 2400, at: 1000 }, { time: 300, percent: 12, updated: 2000 }) === 'lampa');
     t('кто свежее: наша запись новее — наша', P({ pos: 300, dur: 2400, at: 3000 }, { time: 900, percent: 37, updated: 2000 }) === 'ours');
     t('кто свежее: у Lampa нет штампа (старая сборка) — где дальше', P({ pos: 900, dur: 2400, at: 3000 }, { time: 300, percent: 12, updated: 0 }) === 'ours' && P({ pos: 100, dur: 2400, at: 3000 }, { time: 300, updated: 0 }) === 'lampa');
     t('кто свежее: у Lampa только процент — считаем по длительности', P({ pos: 900, dur: 2400, at: 1 }, { time: 0, percent: 50, updated: 0 }) === 'lampa');
+    // Ядро 3.5.4 штампует серии «минута + сезон·1000 + серия» (секунды теряются): в одной минуте по штампу не решить
+    {
+        const min = 28000000 * 60000, st354 = min + 2 * 1000 + 5;             // серия 2×5, Lampa сохранила в этой минуте (например, в :50)
+        t('кто свежее (3.5.4): штамп серии округлён до минуты, наша запись в той же минуте (:40) — Lampa не затираем', P({ pos: 300, dur: 2400, at: min + 40000 }, { time: 900, percent: 37, updated: st354 }, 2, 5) === 'lampa');
+        t('кто свежее (3.5.4): наша запись в следующей минуте — наша', P({ pos: 300, dur: 2400, at: min + 60000 + 5 }, { time: 900, percent: 37, updated: st354 }, 2, 5) === 'ours');
+        t('кто свежее (3.5.4): наша запись в прошлой минуте — Lampa', P({ pos: 900, dur: 2400, at: min - 1 }, { time: 300, percent: 12, updated: st354 }, 2, 5) === 'lampa');
+        t('кто свежее (3.5.3): точный штамп серии в той же минуте — как раньше, по времени', P({ pos: 300, dur: 2400, at: min + 40000 }, { time: 900, percent: 37, updated: min + 30123 }, 2, 5) === 'ours' && P({ pos: 300, dur: 2400, at: min + 40000 }, { time: 900, percent: 37, updated: min + 50123 }, 2, 5) === 'lampa');
+        t('кто свежее: фильм (нет серии) — штамп точный, как раньше', P({ pos: 300, dur: 2400, at: min + 40000 }, { time: 900, percent: 37, updated: min + 2005 }) === 'ours');
+        const tl354 = { time: 300, percent: 12, duration: 2400, updated: st354 };
+        t('место (3.5.4): та же минута — timeline Lampa не поправляем', !M2x(tl354, { pos: 1200, dur: 2400, at: min + 40000, s: 2, e: 5 }) && tl354.time === 300);
+    }
     t('кто свежее: пусто с обеих сторон', P(null, { time: 0, percent: 0 }) === '' && P({ pos: 10, dur: 100, at: 1 }, null) === 'ours');
     const M2 = e.M._mergeTimeline;
     let tl = { time: 300, percent: 12, duration: 2400, updated: 1000, handler() {} };
@@ -7478,10 +7489,36 @@ async function serviceTests() {
         const item = (x, k) => items(x).find(i => i.getAttribute('data-top') === k) || null;
         const plain = mkStream({ net, store: { bs_stream_topnav: 'true' } }); plain.tick(); plain.M.start(); plain.Y.start();
         t('меню сверху: «Как в Lampa» — строки нет, классов нет (классический вид не меняется)', !bar(plain) && !/bs-stream-top|bs-tn-/.test(plain.body.className));
+        // ядро 3.5.4 гасит заставку сразу (0 мс + 250 вместо 1000 + 500): шапка Lampa (.head) не должна мелькнуть до первого экрана
+        {
+            let act = null; const fns = {};
+            const lam = { Listener: { follow: (n, f) => { fns[n] = f; }, remove() {} }, Activity: { active: () => act, push() {}, replace() {}, backward() {} } };
+            const b = mkStream({ net, store: TNS, appready: false, lampa: lam });
+            const boot = z => /(^|\s)bs-tn-boot(\s|$)/.test(z.document.documentElement.className || '');
+            const bootCss = z => z.document.getElementById('bs-tn-boot-css');
+            const cssText = z => (bootCss(z) ? bootCss(z).children.map(c => c._t || '').join('') : '');
+            t('шапка 3.5.4: «Стрим» с меню сверху — шапка Lampa спрятана сразу при загрузке модуля', boot(b) && /html\.bs-tn-boot \.head\{display:none\}/.test(cssText(b)));
+            b.tick();
+            t('шапка 3.5.4: «Стрим» включился до первого экрана — шапка всё ещё спрятана', boot(b) && /bs-stream-top/.test(b.body.className));
+            act = { component: 'main' };
+            if (fns.activity) fns.activity({ type: 'start', component: 'main', object: act });
+            t('шапка 3.5.4: первый экран — класс и стиль сняты, шапку дальше прячет bs-tn-on', !boot(b) && !bootCss(b) && /(^|\s)bs-tn-on(\s|$)/.test(b.body.className));
+            const cl = mkStream({ net, store: { bs_stream_topnav: 'true' }, appready: false });
+            t('шапка 3.5.4: классический вид — шапку не прячем', !boot(cl) && !bootCss(cl));
+            const rl = mkStream({ net, store: { bs_home_style: 'stream', bs_stream_topnav: 'false' }, appready: false });
+            t('шапка 3.5.4: «Стрим» с полосой (меню сверху выключено) — шапку не прячем', !boot(rl));
+            const q = mkStream({ net, store: { bs_home_style: '"stream"', bs_stream_topnav: 'true' }, appready: false, lampa: { Activity: { active: () => null, push() {}, replace() {}, backward() {} } } });
+            t('шапка 3.5.4: значение в кавычках (Lampa.Storage) — тоже «Стрим»', boot(q));
+            q.M.enable(); q.M.disable();
+            t('шапка 3.5.4: «Стрим» выключили до первого экрана — шапку больше не прячем', !boot(q) && !bootCss(q));
+        }
         const x = mkStream({ net, store: TNS }); x.tick(); x.Y.start(); x.M.start();
         const T = x.M._top;
-        layoutChecks.push((async () => {
-            const browser = await require('playwright').chromium.launch({ headless: true });
+        // playwright есть не везде (CI ставит его только для browser-smoke): без него эту проверку вёрстки пропускаем,
+        // иначе красными стоят Check и автовыпуск Lampa (lampa-watch) — с 2026-12-19
+        let pwMod = null; try { pwMod = require('playwright'); } catch (e) { console.log('SKIP phone layout browser: нет playwright'); }
+        if (pwMod) layoutChecks.push((async () => {
+            const browser = await pwMod.chromium.launch({ headless: true });
             try {
                 const page = await browser.newPage();
                 const styles = x.M._css() + T.css('#D93A3A');
@@ -9713,6 +9750,38 @@ async function serviceTests() {
         r.ctx.Lampa.ParentalControl = { enabled: () => true };
         const sp = new r.M._Search({}); sp.create();
         t('недавние: родительский контроль Lampa включён — не показываем', sp._recent().length === 0);
+    }
+    // Ядро 3.5.4: история поиска у каждого профиля своя (Lampa.Account.SearchHistory, ключ search_history_<профиль>) —
+    // «Недавние» в «Стриме» читают, добавляют и удаляют через неё; общий ключ search_history не трогаем
+    {
+        const r = mkStream({ net, store: { bs_home_style: 'stream', search_history: JSON.stringify(['из общего']) } }); r.tick(); r.Y.start(); r.flush();
+        const calls = []; let prof = ['матрица', 'Дюна', 'дюна 2'];
+        const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+        r.ctx.Lampa.Account = Object.assign(r.ctx.Lampa.Account || {}, { SearchHistory: {
+            get: () => prof.slice(),
+            add: v => { calls.push('add:' + v); prof = prof.filter(a => !same(a, v)).concat([v]).slice(-50); },
+            remove: v => { calls.push('remove:' + v); prof = prof.filter(a => !same(a, v)); },
+            refresh: () => { calls.push('refresh'); },
+            listener: { subs: [], follow(n, f) { if (n === 'change') this.subs.push(f); }, remove(n, f) { this.subs = this.subs.filter(x => x !== f); } }
+        } });
+        t('история 3.5.4: недавние — из истории профиля ядра (новые первыми), а не из общего ключа', JSON.stringify(r.M._recentList()) === '["дюна 2","Дюна","матрица"]');
+        r.M._recentAdd('  Матрица ');
+        t('история 3.5.4: запрос добавляется через ядро (add), общий ключ не меняется', calls.join('|') === 'add:Матрица' && JSON.stringify(r.M._recentList()) === '["Матрица","дюна 2","Дюна"]' && r.store.search_history === JSON.stringify(['из общего']));
+        r.M._recentAdd('я');
+        t('история 3.5.4: одна буква не запоминается', calls.length === 1);
+        const sc = new r.M._Search({}); sc.create();
+        t('история 3.5.4: экран поиска просит ядро обновить список (refresh) и показывает историю профиля', calls.indexOf('refresh') >= 0 && sc._recent()[0] === 'Матрица');
+        // ревью Codex: история профиля пришла из CUB уже после открытия экрана — «Недавние» перерисовываются (как поиск ядра)
+        const L = r.ctx.Lampa.Account.SearchHistory.listener;
+        prof = prof.concat(['из облака']); L.subs.forEach(f => f({}));
+        t('история 3.5.4: изменение истории (CUB) после открытия — «Недавние» обновились', L.subs.length === 1 && sc._recent()[0] === 'из облака');
+        sc.destroy();
+        t('история 3.5.4: экран закрыт — подписка на изменения снята', L.subs.length === 0);
+        calls.length = 0;
+        r.M._recentClear();
+        t('история 3.5.4: «Очистить историю» — remove каждому запросу профиля, общий ключ цел', calls.slice().sort().join('|') === 'remove:Дюна|remove:Матрица|remove:дюна 2|remove:из облака' && r.M._recentList().length === 0 && r.store.search_history === JSON.stringify(['из общего']));
+        r.ctx.Lampa.Account.SearchHistory = { get: () => { throw new Error('сломано'); } };
+        t('история 3.5.4: неполный SearchHistory (нет add/remove) — старый общий ключ', r.M._recentList()[0] === 'из общего');
     }
     // Задача 10: поиск по всем источникам ядра, вкладки «Везде · Фильмы · Сериалы · Турецкие», память вкладки
     {
@@ -15698,6 +15767,16 @@ async function serviceTests() {
 }
 /* ---- 2026-12-24 владелец: в открытом плеере сообщение («Источник не найден» и т. п.) закрывало кнопки панели внизу ---- */
 {
+    // Ядро 3.5.4: значки клавиатуры — контурные (svg fill="none" + stroke). Наше правило для выбранной клавиши не должно
+    // заливать их (fill: currentColor на таком svg превращал «Стереть», «Найти», Shift в чёрные пятна)
+    const kcss = fs.readFileSync(path.join(SRC, 'bs.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rules = []; kcss.replace(/([^{}]+)\{([^{}]*)\}/g, (m, sel, body) => { rules.push({ sel: sel.trim(), body }); return m; });
+    const kb = rules.filter(r => /\.simple-keyboard[^,{]*\.hg-button\.focus\s+svg/.test(r.sel));
+    const fills = kb.filter(r => /(^|[;\s])fill\s*:/.test(r.body));
+    t('клавиатура 3.5.4: выбранная клавиша — значок чёрный (color)', kb.some(r => /color\s*:\s*#000\s*!important/.test(r.body)));
+    t('клавиатура 3.5.4: заливка — только значкам без fill="none" (контурные остаются контуром)', fills.length > 0 && fills.every(r => r.sel.split(',').every(s1 => !/\.hg-button\.focus\s+svg/.test(s1) || /svg:not\(\[fill=["\']?none["\']?\]\)/.test(s1))));
+}
+{
     const css = fs.readFileSync(path.join(SRC, 'bs.css'), 'utf8'), pl = fs.readFileSync(path.join(SRC, 'bsplayer.js'), 'utf8');
     const rule = (css.match(/html body\.bs-player-open div\.noty\.noty \{([^}]*)\}/) || ['', ''])[1];
     t('плеер открыт: сообщение справа под часами (top, bottom:auto), не внизу над панелью и не над названием слева', /top:\s*15%\s*!important/.test(rule) && /bottom:\s*auto\s*!important/.test(rule) && /right:\s*2\.5%/.test(rule) && /max-width:\s*34%/.test(rule));
@@ -16429,6 +16508,33 @@ async function serviceTests() {
     t('озвучка: bsfix помнит последнюю запрошенную страницу плагина и не мешает запросу', c.__bsReqUrl === 'http://s.test/lite/b?id=5&t=2' && c.asked.length === 1 && r === 7);
     c.getFileUrl({ url: 'http://s.test/lite/b/video?e=2', season: 2, episode: 2, voice_name: 'LostFilm' }, () => {});
     t('озвучка: bsfix помнит подпись озвучки включённой записи', F.M.current().voice === 'LostFilm');
+}
+{   /* ядро 3.5.4: мелкие поправки (аудит 2026-12-24) */
+    const rd = f => fs.readFileSync(path.join(SRC, f), 'utf8');
+    const tg = rd('bstg.js'), ld = rd('loader.js'), bcss = rd('bs.css'), st = rd('bsstream.js');
+    {   // клавиатура поиска: строка недавних запросов над ней (контроллер 'search_history') — клавиатуру не прячем
+        const m = tg.match(/var KB_KEEP = (\{[^}]*\});/);
+        const keep = m ? vm.runInNewContext('(' + m[1] + ')') : {};
+        t('поиск 3.5.4: вверх на недавние запросы (search_history) клавиатура не прячется', !!keep.search_history && !!keep.keybord && !!keep.search && /!KB_KEEP\.hasOwnProperty\(e && e\.name\)/.test(tg));
+    }
+    {   // этап загрузки 3.5.4 — по-русски
+        const a = ld.indexOf('var BS_STAGES'), stg = vm.runInNewContext('(' + ld.slice(ld.indexOf('{', a), ld.indexOf('};', a) + 1) + ')');
+        t('загрузка 3.5.4: этап «Plugins, proxy and account initialization» по-русски', stg['Plugins, proxy and account initialization'] === 'готовлю плагины, прокси и аккаунт' && stg['Account initialization'] === 'вход в аккаунт');
+    }
+    t('клавиатура 3.5.4: своей ширины пробела нет (ломала сетку hg-span)', !/hg-button-SPACE\s*\{[^}]*min-width/.test(bcss));
+    t('ввод 3.5.4: в «Стриме» у поля ввода нет черты снизу и нет invert для картинок-значков клавиш',
+        !/settings-input__input\{[^}]*border-bottom/.test(st) && !/settings-input \.simple-keyboard \.hg-button\.focus:after/.test(st) && /settings-input__input\{font-weight:700\}/.test(st));
+    {   // папки торрентов: парсер ядра включён (plugin torr.to) — видны и при выключенных «Торрентах»
+        const a = ld.indexOf('function bsLsOn'), b = ld.indexOf('];', ld.indexOf('var BS_SETTINGS_HIDE_IF')) + 2;
+        const hideIf = store => {
+            const ctx = { window: { localStorage: { getItem: k => (k in store ? store[k] : null) } } };
+            vm.createContext(ctx); vm.runInContext(ld.slice(a, b) + ';this.H=BS_SETTINGS_HIDE_IF;', ctx);
+            const r = ctx.H.find(x => x.sel.indexOf('player_torrent') >= 0); return !!r.when();
+        };
+        t('торренты: по умолчанию папки парсера и TorrServer спрятаны', hideIf({}) === true && hideIf({ parser_use: 'false' }) === true);
+        t('торренты: парсер ядра включён (parser_use) — папки видны («Другой торрент-сервер» 3.5.4)', hideIf({ parser_use: 'true' }) === false);
+        t('торренты: «Торренты» Sunic Apps включены — папки видны, как раньше', hideIf({ bs_torrents: 'true' }) === false);
+    }
 }
 serviceTests().then(() => Promise.all(layoutChecks)).catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');

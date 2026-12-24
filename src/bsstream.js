@@ -946,6 +946,40 @@ var BSStream = (function () {
     var TN = { on: false, el: null, items: {}, shown: false, cur: '', want: '', prev: '', going: false, fromMenu: false, set: null, foc: null,
         hidden: false, clockT: 0, focF: null, back: null };
 
+    /* Шапка Lampa до первого экрана (ядро 3.5.4: заставка гаснет сразу — 0 мс + 250 мс вместо 1000 + 500). Меню сверху прячет
+     * .head только классом bs-tn-on, а его ставит первый экран; до него на миг видна шапка ядра (логотип, поиск, колокольчик,
+     * профиль). Выбран «Стрим» с меню сверху — прячем шапку сразу при загрузке модуля (класс на html и свой маленький стиль:
+     * стили модуля ставятся только при включении). Снимается на первом экране (topScreen), при выключении меню (topOff) и
+     * через 30 с на всякий случай. Классический вид, настройки и «Назад» не трогает: класса там нет. */
+    var BOOT_CLS = 'bs-tn-boot', BOOT_CSS_ID = 'bs-tn-boot-css';
+    function bootOn() {
+        try {
+            var d = document.documentElement, v = lsGet('bs_home_style'), st;
+            if (v && v.charAt(0) === '"') v = v.slice(1, -1);              // Lampa.Storage может записать строку в кавычках
+            if (!d || v !== 'stream' || lsGet(TOP_KEY) === 'false') return;
+            if (!document.getElementById(BOOT_CSS_ID)) {
+                st = document.createElement('style');
+                st.id = BOOT_CSS_ID;
+                st.type = 'text/css';
+                st.appendChild(document.createTextNode('html.' + BOOT_CLS + ' .head{display:none}'));
+                (document.head || document.getElementsByTagName('head')[0] || d).appendChild(st);
+            }
+            if (!hasCls(d, BOOT_CLS)) d.className = (d.className ? d.className + ' ' : '') + BOOT_CLS;
+            clearTimeout(TN.bootT);
+            TN.bootT = setTimeout(bootOff, 30000);
+        } catch (e) {}
+    }
+    function bootOff() {
+        try {
+            clearTimeout(TN.bootT);
+            TN.bootT = 0;
+            var d = document.documentElement, st = document.getElementById(BOOT_CSS_ID);
+            if (d && hasCls(d, BOOT_CLS)) d.className = (' ' + d.className + ' ').replace(' ' + BOOT_CLS + ' ', ' ').replace(/^\s+|\s+$/g, '');
+            if (st && st.parentNode) st.parentNode.removeChild(st);
+        } catch (e) {}
+    }
+    bootOn();
+
     /** Меню сверху нужно: «Стрим» включён и его не выключили запасным ключом. */
     function topWanted() { return S.on && lsGet(TOP_KEY) !== 'false'; }
     // Platform.screen('tv') also matches desktop browsers; use the device detector instead.
@@ -977,6 +1011,7 @@ var BSStream = (function () {
     }
     /** Меню сверху убрать (не ТВ, «Стрим» выключили, выключатель): классы и сама строка. */
     function topOff() {
+        bootOff();                                                 // шапку Lampa до первого экрана больше не прячем
         TN.on = false;
         TN.shown = false;
         clearTimeout(TN.clockT);
@@ -1191,6 +1226,7 @@ var BSStream = (function () {
     function topScreen(o) {
         if (!TN.on) return;
         var c = o && o.component, sec = secAt(o);
+        if (c) bootOff();                                          // первый экран: шапку дальше ведёт bs-tn-on
         // экран раздела Lampa, открытый с вкладки главной (secBarSync): меню и на нём, выбрано «Для вас» — он часть главной
         TN.shown = !!c && (TOP_SCREENS.hasOwnProperty(c) || !!sec);
         TN.cur = sec ? 'home' : TN.shown ? topSection(o) : '';
@@ -7007,9 +7043,15 @@ var BSStream = (function () {
     // https://developer.apple.com/design/human-interface-guidelines/search-fields ; Android TV: при фокусе — история).
     // Хранятся там же, где история поиска Lampa ('search_history': массив строк, новые в конце, синхронизация CUB) —
     // одна история и в поиске Lampa, и в «Стриме». Без повторов (без учёта регистра), не больше 10.
+    // Ядро 3.5.4: история у каждого профиля своя (Lampa.Account.SearchHistory: ключ search_history_<профиль>, очередь в CUB,
+    // перенос общего ключа — всё внутри неё). Есть она — читаем, добавляем и удаляем только через неё; нет (3.5.3) — общий ключ.
     var RECENT_KEY = 'search_history', RECENT_MAX = 10;
+    function recentCore() {
+        try { var A = Lampa.Account, H = A && A.SearchHistory; return H && fn(H, 'get') && fn(H, 'add') && fn(H, 'remove') ? H : null; } catch (e) { return null; }
+    }
     function recentRaw() {
-        var v = null;
+        var v = null, H = recentCore();
+        if (H) { try { v = H.get(); } catch (e) { v = []; } return isArr(v) ? v : []; }
         try { v = Lampa.Storage.get(RECENT_KEY, '[]'); } catch (e) { try { v = JSON.parse(lsGet(RECENT_KEY) || '[]'); } catch (x) { v = []; } }
         return isArr(v) ? v : [];
     }
@@ -7030,15 +7072,22 @@ var BSStream = (function () {
     function recentAdd(q) {
         q = String(q || '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
         if (q.replace(/\s/g, '').length < 2) return;
+        var H = recentCore();
+        if (H) { try { H.add(q); } catch (e) {} return; }   // ядро само: без повторов (без учёта регистра), в конец, не больше 50
         var raw = recentRaw(), out = [], k = q.toLowerCase(), i;
         for (i = 0; i < raw.length; i++) if (String(raw[i]).replace(/\s+/g, ' ').replace(/^\s|\s$/g, '').toLowerCase() !== k) out.push(raw[i]);
         out.push(q);
         recentSave(out.slice(-50));
     }
     function recentClear() {
-        var raw = recentRaw();
+        var raw = recentRaw(), H = recentCore();
+        if (H) { try { for (var j = 0; j < raw.length; j++) H.remove(raw[j]); } catch (e) {} return; }   // у ядра «очистить» нет: удаляем по одному (уйдёт и в CUB)
         recentSave([]);
         try { for (var i = 0; i < raw.length; i++) Lampa.Storage.remove(RECENT_KEY, raw[i]); } catch (e) {}   // как ядро: удаление уходит в синхронизацию
+    }
+    /** Экран поиска открыт: пусть ядро подтянет историю профиля из CUB (само решает, пора ли; без Premium — ничего не делает). */
+    function recentRefresh() {
+        try { var H = recentCore(); if (H && fn(H, 'refresh')) H.refresh(); } catch (e) {}
     }
     /** Родительский контроль Lampa включён (или детский профиль) — недавние запросы не показываем. */
     function parental() {
@@ -7499,8 +7548,17 @@ var BSStream = (function () {
         var backKey = '', backIdx = -1, toFirst = false, stale = false, fNow = null, srcList = null, aiEl = null, Q_MS = 900;
         this.create = function () {
             try { build(); } catch (e) { log('поиск:', e && e.message); }
+            // ядро 3.5.4 подтягивает историю профиля из CUB позже (и с других устройств) — перерисуем «Недавние», как поиск ядра
+            try { var H = recentCore(); if (H && H.listener && fn(H.listener, 'follow')) { recHist = H; H.listener.follow('change', onRecChange); } } catch (e) {}
+            recentRefresh();
             return this.render();
         };
+        var recHist = null;
+        /** История поиска сменилась (CUB, другое устройство): пустой запрос и фокус не на самих «Недавних» — перерисовать. */
+        function onRecChange() {
+            if (dead || q || !rec || recs().indexOf(fNow) >= 0) return;
+            try { recent(); refresh(); } catch (e) {}
+        }
         function build() {
             // Поле ввода системы — только на узком экране (телефон: своя клавиатура). ПК и ТВ — экранная клавиатура как у
             // YouTube (владелец 2026-12-19: «поиск нужно вернуть как в YouTube»); буквы с обычной клавиатуры ПК идут в запрос (onKey).
@@ -8048,6 +8106,8 @@ var BSStream = (function () {
         this.render = function (js) { return js ? html : $(html); };
         this.destroy = function () {
             dead = true;
+            try { if (recHist) recHist.listener.remove('change', onRecChange); } catch (e) {}
+            recHist = null;
             kbOff();
             clearTimeout(timer);
             clearTimeout(keepT);
@@ -12992,10 +13052,12 @@ var BSStream = (function () {
             NS + '.modal__button{background:' + BTN + ';border-radius:' + PILL + ';font-weight:700}',
             F(NS + '.modal__button') + '{background:' + SCR + ';color:' + NIGHT + '}',
             NS + '.settings-input__content{background:' + DUSK + '}',
-            NS + '.settings-input__input{font-weight:700;border-bottom:.12em solid ' + SCR + '}',
+            // без своей черты снизу: в ядре 3.5.4 поле ввода — полоса со своим фоном, черта ложилась внутрь неё (в 3.5.3 поле и без неё видно)
+            NS + '.settings-input__input{font-weight:700}',
             NS + '.settings-input .simple-keyboard .hg-button{background:' + EVE + ';border-radius:.5em;font-weight:600}',
             NS + '.settings-input .simple-keyboard .hg-button.focus,' + NS + '.settings-input .simple-keyboard .hg-button:hover{background:' + SCR + ';color:' + NIGHT + '}',
-            NS + '.settings-input .simple-keyboard .hg-button.focus:after,' + NS + '.settings-input .simple-keyboard .hg-button:hover:after{-webkit-filter:invert(1);filter:invert(1)}',
+            // значки клавиш в 3.5.4 — svg цвета текста (на белой клавише тёмные сами); прежнее :after{filter:invert} — для картинок-значков
+            // 3.5.3, их в 3.5.4 нет; для 3.5.3 клавишу в фокусе и так обращает общее правило bs.css (.hg-button.focus:after)
             NS + '.pincode{background:' + NIGHT + '}',
             NS + '.pincode__title{font-weight:800}',
             NS + '.pincode__code>div{background:' + EVE + '}',

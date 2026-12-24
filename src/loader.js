@@ -11,8 +11,8 @@ console.log('Start load');
 var BS_SERVER = 'http://lampa.byskaz.ru/lampa-main/';
 var BS_PACKAGE_VERSION = 'dev';   // версия пакета .wgt — pack.py подставляет её из config.xml
 if (window.BS_REMOTE_VERSION) BS_PACKAGE_VERSION = window.BS_REMOTE_VERSION;   // модули пришли с GitHub (update.js)
-var BS_BUNDLED_VERSION = '3.5.3'; // версия встроенной копии app.js — update_bundled.py
-var BS_BUNDLED_HASH = '836d47cb21c1b4b124dcea35f8330471'; // hash из assembly.json этой копии — update_bundled.py
+var BS_BUNDLED_VERSION = '3.5.4'; // версия встроенной копии app.js — update_bundled.py
+var BS_BUNDLED_HASH = '677bc137434888c7842feca11e0e3fe9'; // hash из assembly.json этой копии — update_bundled.py
 // loader.js пришёл с GitHub, а пакет на ТВ старее: app.js в пакете — та сборка, что записана в update.js пакета
 if (window.BS_REMOTE_VERSION && window.BS_PKG_APP && window.BS_PKG_APP.hash) {
     BS_BUNDLED_HASH = window.BS_PKG_APP.hash;
@@ -1189,7 +1189,9 @@ function bsLsOn(k, def) { var v = null; try { v = window.localStorage.getItem(k)
 var BS_SETTINGS_HIDE_IF = [
     { sel: '[data-name="player"], [data-name="player_hls_method"]', when: function () { return bsLsOn('bs_player_auto', true); } },
     { sel: '[data-name="player_torrent"], .settings-folder[data-component="parser"], .settings-folder[data-component="server"]',
-        when: function () { return !bsLsOn('bs_torrents', false); } },
+        // парсер ядра уже включён (plugin torr.to и т. п. ставит parser_use сам) — папки видны: иначе не дойти до «Другой
+        // торрент-сервер» ядра 3.5.4 и сервера TorrServer
+        when: function () { return !bsLsOn('bs_torrents', false) && !bsLsOn('parser_use', false); } },
     { sel: '[data-name="sisi_pin_manage"]', when: function () { return true; } }
 ];
 function bsSettingsHideLampa(body) {
@@ -1522,6 +1524,7 @@ var BS_STAGES = {
     'Plugins initialization': 'готовлю плагины',
     'Proxy initialization': 'проверяю регион и прокси',
     'Account initialization': 'вход в аккаунт',
+    'Plugins, proxy and account initialization': 'готовлю плагины, прокси и аккаунт',   // ядро 3.5.4: один этап вместо трёх
     'Loading plugins': 'загружаю плагины',
     'Loading language': 'загружаю язык'
 };

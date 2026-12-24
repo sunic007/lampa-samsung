@@ -151,8 +151,17 @@
         var backKey = '', backIdx = -1, toFirst = false, stale = false, fNow = null, srcList = null, aiEl = null, Q_MS = 900;
         this.create = function () {
             try { build(); } catch (e) { log('поиск:', e && e.message); }
+            // ядро 3.5.4 подтягивает историю профиля из CUB позже (и с других устройств) — перерисуем «Недавние», как поиск ядра
+            try { var H = recentCore(); if (H && H.listener && fn(H.listener, 'follow')) { recHist = H; H.listener.follow('change', onRecChange); } } catch (e) {}
+            recentRefresh();
             return this.render();
         };
+        var recHist = null;
+        /** История поиска сменилась (CUB, другое устройство): пустой запрос и фокус не на самих «Недавних» — перерисовать. */
+        function onRecChange() {
+            if (dead || q || !rec || recs().indexOf(fNow) >= 0) return;
+            try { recent(); refresh(); } catch (e) {}
+        }
         function build() {
             // Поле ввода системы — только на узком экране (телефон: своя клавиатура). ПК и ТВ — экранная клавиатура как у
             // YouTube (владелец 2026-12-19: «поиск нужно вернуть как в YouTube»); буквы с обычной клавиатуры ПК идут в запрос (onKey).
@@ -700,6 +709,8 @@
         this.render = function (js) { return js ? html : $(html); };
         this.destroy = function () {
             dead = true;
+            try { if (recHist) recHist.listener.remove('change', onRecChange); } catch (e) {}
+            recHist = null;
             kbOff();
             clearTimeout(timer);
             clearTimeout(keepT);
