@@ -587,6 +587,8 @@ var BSChrono = (function () {
         var order = mode === 'story' && model.story ? model.story : model.main, day = today(), last = -1, i, n;
         // после последнего просмотренного (посмотрел «Эпизод IV» — дальше «Эпизод V», а не «Эпизод I»); дальше нечего — с начала
         for (i = 0; i < order.length; i++) if ((n = model.nodes[order[i]]) && watched(n) === 'done') last = i;
+        // ничего не досмотрено — дальше фильма, с которого открыт экран (открыл B из A → B → C — «Следующий» C, а не A)
+        if (last < 0 && skip != null) for (i = 0; i < order.length; i++) if (String(order[i]) === String(skip)) last = i;
         for (var k = 1; k <= order.length; k++) {
             n = model.nodes[order[(last + k) % order.length]];
             // skip — фильм, с которого открыт экран: кнопка «Следующий» на него же бессмысленна
@@ -1191,7 +1193,8 @@ var BSChrono = (function () {
                     // касание: шрифт ядра (body), область схемы — по высоте дорожки, экран листается по вертикали сам
                     html.style.fontSize = '';
                     track.style.top = '0px';
-                    map.style.height = (track.offsetHeight || 0) + 'px';
+                    // дорожка ещё пуста (загрузка) или ошибка — не 0px, иначе надпись «Загрузка…»/ошибка обрезана
+                    map.style.height = track.offsetHeight > 0 ? track.offsetHeight + 'px' : '12em';
                     return;
                 }
                 var h = window.innerHeight || 720, base = BASE_PX * h / 1080;
