@@ -1324,6 +1324,8 @@ var BSTv = (function () {
     }
     function open() {
         if (S || shop) return;
+        // плагины Skaz ещё придержаны до «после главной» (bsfeatures.js, skazHold) — здесь нужен их пункт «TV Skaz»: грузим сейчас
+        try { if (window.BSFeatures && window.BSFeatures.skazNow) window.BSFeatures.skazNow('Телеканалы'); } catch (e) {}
         css();
         var prev = 'content';
         try { prev = Lampa.Controller.enabled().name || prev; } catch (e) {}
