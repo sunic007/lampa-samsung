@@ -45,14 +45,140 @@ var BSFeatures = (function () {
         return url + (url.indexOf('?') < 0 ? '?' : '&') + '_bs=' + Math.floor(Date.now() / 86400000) + (salt ? '-' + salt : '') + hash;
     }
 
-    /* Видеобиблиотеки. На file:// Lampa берёт hls/dash/qrcode с сервера (~0,5 МБ на каждом старте), хотя они
-     * лежат в пакете побайтно такими же (проверено md5). Берём из пакета — но только когда и сама Lampa из пакета
-     * (bsSource 'local'/'bundled'): с новой сборкой с сервера могут прийти и новые библиотеки. */
+    /* Видеобиблиотеки. На file:// Lampa берёт hls/dash/qrcode с сервера (~1,1 МБ; с меткой дня — заново каждый день),
+     * хотя они лежат в пакете побайтно такими же (md5; не менялись с пакета 1.7.38 — тест «библиотеки: … (md5)»).
+     * Берём из пакета, когда:
+     *  - сама Lampa из пакета (bsSource 'local'/'bundled') — файлы одной сборки;
+     *  - Lampa с сервера или своя копия, и её версия не новее той, с которой сверен наш выпуск (BS_RELEASE_CORE в
+     *    loader.js). Вышла Lampa новее — библиотеки снова идут с сервера, пока не выйдет наш выпуск с ней.
+     * BS_RELEASE_CORE говорит только о выпуске модулей (с каким ядром он сверен), а не о файлах vender/ в установленном
+     * .wgt: пакет на ТВ может быть старее. Что файлы во всех пакетах одни и те же, держит тест с закреплёнными md5
+     * («библиотеки: hls/dash/qrcode в пакете те же…» в tests/run.cjs) — он падает, если update_bundled.py принёс другие;
+     * тогда сюда нужна проверка версии пакета. Сервер сверяет tools/vender_check.py (lampa-watch).
+     * Выключатель: localStorage bs_vender_local = 'false'. Файл из пакета не загрузился — тот же файл с сервера. */
+    function verNum(v) { var m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')); return m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0; }
+    function venderKnownCore() {
+        if (!on('bs_vender_local', true)) return false;
+        var rel = verNum(typeof BS_RELEASE_CORE !== 'undefined' ? BS_RELEASE_CORE : ''), run = 0;
+        try { run = verNum(window.Lampa.Manifest.app_version); } catch (e) {}
+        return rel > 0 && run > 0 && run <= rel;
+    }
     function localVender(url) {
         var m = /^https?:\/\/lampa\.byskaz\.ru\/lampa-main\/vender\/((hls|dash|qrcode)\/[a-z]+\.js)/.exec(String(url || ''));
         if (!m) return '';
         var src = typeof bsSource !== 'undefined' ? bsSource : '';
-        return src === 'local' || src === 'bundled' ? 'vender/' + m[1] : '';
+        return src === 'local' || src === 'bundled' || ((src === 'cache' || src === 'server') && venderKnownCore()) ? 'vender/' + m[1] : '';
+    }
+    /** Файл из пакета не загрузился (нет в старом пакете, не прочитался) — один раз тот же адрес с сервера. Ядро получает
+     * ровно один ответ (onload или onerror): у него на этом <script> свой сторож на 60 с (putScriptAsync зовёт s.onerror()),
+     * а библиотеки идут очередью по одной — молчащий сервер не должен её держать. Поэтому у запасной загрузки свой срок,
+     * а повторный onerror (сторож ядра) во время неё сразу отдаёт ядру ошибку. */
+    var VENDER_WAIT_MS = 20000;
+    function venderFallback(n, url, parent, append) {
+        var load = n.onload, error = n.onerror, started = false, done = false, timer = null, srv = null;
+        function fin(ok) {
+            if (done) return;
+            done = true;
+            if (timer) { try { clearTimeout(timer); } catch (e) {} timer = null; }
+            var f = ok ? load : error;
+            // итог отдан — обработчики снимаем с обоих <script> и ссылки на функции ядра не держим (узлы остаются в DOM)
+            load = error = null;
+            try { n.onload = n.onerror = null; if (srv) srv.onload = srv.onerror = null; } catch (e) {}
+            srv = null;
+            try { if (typeof f === 'function') f.call(n); } catch (e) {}
+        }
+        n.onload = function () { fin(true); };
+        n.onerror = function () {
+            if (done) return;
+            if (started) return fin(false);                       // сторож ядра: запасная загрузка так и не ответила
+            started = true;
+            try {
+                var s = srv = document.createElement('script');
+                s.onload = function () { fin(true); };
+                s.onerror = function () { fin(false); };
+                s.async = true; s.__bsSrv = true;
+                s.setAttribute('src', url);
+                timer = setTimeout(function () { timer = null; fin(false); }, VENDER_WAIT_MS);
+                append.call(parent, s);
+            } catch (e) { fin(false); }
+        };
+    }
+
+    /* dash.js (653 КБ) нужен только для .mpd, а Lampa грузит и разбирает его при каждом запуске. Когда библиотеки идут
+     * из пакета (см. выше), при запуске его пропускаем (ядру отвечаем «загружено» — его очередь идёт дальше), а перед
+     * первым .mpd читаем из пакета сразу, до плеера ядра (PlayerVideo.url проверяет typeof dashjs): путь .mpd тот же,
+     * что и раньше, вызов остаётся синхронным.
+     * Файл из пакета не прочитался — без dash.js ядро отдало бы .mpd браузеру, и видео не пошло бы. Поэтому этот вызов
+     * PlayerVideo.url откладываем, пока библиотека не придёт с сервера (не дольше DASH_WAIT_MS; потом — как без неё).
+     * За это время открыли другое видео или закрыли плеер — отложенный запуск отменяется (закрытие плеера меняет
+     * dashSeq: иначе плеер, открытый заново до своего url — IPTV с замком на канале, — получил бы брошенное видео). Сервер не дал библиотеку
+     * или не уложился в срок — следующий .mpd пробует заново.
+     * Выключатель: localStorage bs_dash_defer = 'false'. */
+    var dashDeferred = false, dashSeq = 0, dashScript = null, dashCbs = [], DASH_WAIT_MS = 10000;
+    function dashSkip(url) { return /\/vender\/dash\/dash\.js/.test(String(url || '')) && on('bs_dash_defer', true) && !!localVender(url); }
+    /** Сразу, из пакета. true — dashjs есть. */
+    function dashNow() {
+        if (typeof dashjs !== 'undefined') return true;
+        try {
+            var x = new XMLHttpRequest();
+            x.open('GET', 'vender/dash/dash.js', false);
+            x.send(null);
+            var code = String(x.responseText || '');
+            if ((x.status === 200 || x.status === 0) && code.length > 100000) {
+                var s = document.createElement('script');
+                s.type = 'text/javascript';
+                s.text = code;
+                document.body.appendChild(s);
+                if (s.parentNode) s.parentNode.removeChild(s);
+            }
+        } catch (e) { console.log('BS dash', e && e.message); }
+        return typeof dashjs !== 'undefined';
+    }
+    function dashEnd(f) {
+        if (f !== dashScript) return;
+        dashScript = null;
+        f.onload = f.onerror = null;
+        var list = dashCbs, i;
+        dashCbs = [];
+        for (i = 0; i < list.length; i++) { try { list[i](); } catch (e) {} }
+    }
+    /** С сервера. cb — один раз: библиотека пришла, сервер отказал или вышел срок (тогда эта попытка брошена). */
+    function dashFetch(cb) {
+        var done = false, timer = null, f = dashScript;
+        function once() {
+            if (done) return;
+            done = true;
+            if (timer) { try { clearTimeout(timer); } catch (e) {} timer = null; }
+            cb();
+        }
+        dashCbs.push(once);
+        if (!f) {
+            try {
+                f = dashScript = document.createElement('script');
+                f.async = true; f.__bsSrv = true;
+                f.onload = function () { dashEnd(f); };
+                f.onerror = function () { dashEnd(f); };
+                f.setAttribute('src', (typeof BS_SERVER !== 'undefined' ? BS_SERVER : 'http://lampa.byskaz.ru/lampa-main/') + 'vender/dash/dash.js');
+                document.body.appendChild(f);
+            } catch (e) { if (f) dashEnd(f); else { dashCbs = []; once(); } return; }
+        }
+        if (!done) timer = setTimeout(function () { timer = null; if (f === dashScript) dashEnd(f); else once(); }, DASH_WAIT_MS);
+    }
+    function installDash() {
+        var PV = Lampa.PlayerVideo, orig = PV.url;
+        if (!orig || PV.__bsDash) return;
+        PV.__bsDash = true;
+        try { Lampa.Player.listener.follow('destroy', function () { dashSeq++; }); } catch (e) {}
+        var wrap = function (src) {
+            var my = ++dashSeq, self = this, args = arguments, wait = false;
+            try { wait = dashDeferred && /\.mpd/.test(String(src)) && !dashNow(); } catch (e) { wait = false; }
+            if (!wait) return orig.apply(this, arguments);
+            try {
+                dashFetch(function () { if (my === dashSeq && playerOpen()) orig.apply(self, args); });
+            } catch (e) { return orig.apply(this, arguments); }
+        };
+        if (orig.__bs) wrap.__bs = true;
+        PV.url = wrap;
     }
 
     /* Глобальные перехваты: ставим один раз (файл могут загрузить повторно — двойная обёртка), только если есть что
@@ -75,8 +201,13 @@ var BSFeatures = (function () {
             NP.appendChild = function (n) {
                 try {
                     if (n && n.tagName === 'SCRIPT' && n.src) {
-                        var local = localVender(n.getAttribute('src'));
-                        if (local) n.setAttribute('src', local);
+                        var url = n.getAttribute('src'), local = n.__bsSrv ? '' : localVender(url);
+                        if (local && dashSkip(url)) {
+                            dashDeferred = true;
+                            setTimeout(function () { try { if (typeof n.onload === 'function') n.onload(); } catch (e) {} }, 0);
+                            return n;
+                        }
+                        if (local) { venderFallback(n, url, this, NP.appendChild); n.setAttribute('src', local); }
                         var bust = freshUrl(n.getAttribute('src'));
                         if (bust) n.setAttribute('src', bust);
                     }
@@ -1379,6 +1510,7 @@ var BSFeatures = (function () {
         try { webKeys(); } catch (e) {}
         try { noticesAbovePanel(); } catch (e) {}
         try { lazyYouTube(); } catch (e) {}
+        try { installDash(); } catch (e) { console.log('BS dash', e.message); }
         try { installFastStart(); } catch (e) { console.log('BS fast start', e.message); }
         setTimeout(statPing, 15000);                                // после запуска, чтобы не мешать ему
         setInterval(function () { try { if (!document.hidden) statPing(); } catch (e) {} }, 600000);
@@ -1402,5 +1534,5 @@ var BSFeatures = (function () {
     return {
         _iptvToggle: iptvToggle, _iptvLists: IPTV_LISTS, _iptvFix: iptvFix, _iptvInstalled: iptvInstalled, _iptvAuto: iptvAuto, _iptvMenuOff: iptvMenuOff, _iptvDeferWrap: iptvDeferWrap, _iptvDeferLoad: iptvDeferLoad, _iptvGroup: iptvGroup, _iptvChannel: iptvChannel, _iptvLook: iptvLook,
         _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _stickyWrap: stickyWrap, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _imgLoad: imgLoad, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
-        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
+        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _installDash: installDash, _dashDeferred: function () { return dashDeferred; }, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
 })();
