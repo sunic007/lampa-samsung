@@ -717,6 +717,15 @@ var BSFix = (function () {
                 return r;
             };
         }
+        /* Адрес списка, который плагин запросил последним (сезон и озвучка в нём уже выбраны): с него кнопка «Озвучка»
+         * в плеере (bsplayer.js) берёт озвучки этой серии — один запрос вместо прохода от начала источника. */
+        if (typeof c.request === 'function') {
+            var request = c.request;
+            c.request = function (url) {
+                if (typeof url === 'string' && url) this.__bsReqUrl = url;
+                return request.apply(this, arguments);
+            };
+        }
         if (typeof c.getFileUrl === 'function') {
             var gfu = c.getFileUrl;
             /* Плагин зовёт getFileUrl(item, cb, true) уже с флагом «RCH пробовали»: ответ {rch:true} сразу
@@ -864,6 +873,7 @@ var BSFix = (function () {
 
     function remember(comp, file) {
         lastPlay = { comp: comp, season: file.season, episode: file.episode, text: file.text || file.title || '',
+            voice: typeof file.voice_name === 'string' ? file.voice_name : typeof file.translate === 'string' ? file.translate : '',   // «Озвучка» в плеере (bsplayer.js)
             name: sourceName(), balanser: (function () { try { return Lampa.Storage.get('online_balanser', ''); } catch (e) { return ''; } })(),
             time: Date.now(), bound: false };
     }

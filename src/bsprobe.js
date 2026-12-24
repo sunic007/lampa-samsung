@@ -224,6 +224,8 @@ var BSProbe = (function () {
         return out;
     }
 
+    var parse = parseLists;   // тесты без браузера подставляют свой разбор (_parser)
+
     function withAccount(url) {
         try {
             var U = Lampa.Utils, email = Lampa.Storage.get('account_email', ''), uid = Lampa.Storage.get('lampac_unic_id', '');
@@ -239,44 +241,73 @@ var BSProbe = (function () {
         return m && url.charAt(0) === '/' ? m[1] + url : '';
     }
 
-    /** Найти серию у источника и проверить поток. done({name, verdict: ok|unknown|dead|nolink|missing|skip|noanswer, url}). */
-    function resolve(comp, src, want, deadline, nets, done) {
-        var steps = 0, seen = {}, state = {}, finished = false;
-        var fin = function (v, url) { if (finished) return; finished = true; done({ name: src.key, title: src.name, verdict: v, url: url || '' }); };
-        var get = function (url, ok) {
-            if (Date.now() > deadline) return fin('noanswer');
-            var net = new Lampa.Reguest();
-            nets.push(net);
-            net.timeout(REQ_TIMEOUT);
-            net['native'](withAccount(url), function (t) { ok(typeof t === 'string' ? t : JSON.stringify(t || {})); }, function () { fin('noanswer'); }, false,
-                { dataType: 'text', headers: { 'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '') } });
-        };
+    /* Запрос страницы источника — как у плагина. fail() — нет ответа. Запросы копятся в nets: отмена — net.clear(). */
+    function fetchText(url, nets, ok, fail) {
+        var net = new Lampa.Reguest();
+        nets.push(net);
+        net.timeout(REQ_TIMEOUT);
+        net['native'](withAccount(url), function (t) { ok(typeof t === 'string' ? t : JSON.stringify(t || {})); }, function () { fail(); }, false,
+            { dataType: 'text', headers: { 'X-Kit-AesGcm': Lampa.Storage.get('aesgcmkey', '') } });
+    }
+    function isRch(text) { return /"rch"\s*:\s*true|"accsdb"|"blocked"/.test(String(text).slice(0, 300)); }
+
+    /**
+     * Пройти списки источника от адреса start до серии (фильма): сезон → озвучка want.voice → серия (decide).
+     * done(итог, данные): 'item' — нашли, данные {item, page: {items, buttons}, url — адрес страницы со списком};
+     * 'missing' — нет (данные — последняя страница, если была); 'skip' — RCH или нет доступа; 'noanswer'.
+     */
+    function walk(start, base, want, deadline, nets, done) {
+        var steps = 0, seen = {}, state = {}, finished = false, last = null;
+        var fin = function (v, d) { if (finished) return; finished = true; done(v, d || last); };
         var step = function (url) {
-            url = absolute(url, src.url);
+            url = absolute(url, base);
             if (!url || ++steps > STEPS || seen[url]) return fin('missing');
             seen[url] = true;
-            get(url, function (text) {
-                if (/"rch"\s*:\s*true|"accsdb"|"blocked"/.test(text.slice(0, 300))) return fin('skip');
-                var L = parseLists(text), r = decide(L.items, L.buttons, want, state);
+            if (Date.now() > deadline) return fin('noanswer');
+            fetchText(url, nets, function (text) {
+                if (isRch(text)) return fin('skip');
+                var L = parse(text), r = decide(L.items, L.buttons, want, state);
+                last = { item: null, page: L, url: url };
                 if (r.go) return step(r.go);
                 if (!r.item) return fin('missing');
-                if (r.item.method === 'play') return test(r.item.url);
-                get(absolute(r.item.url, url), function (t2) {
-                    var j = null;
-                    try { j = JSON.parse(t2); } catch (e) {}
-                    if (j && j.rch) return fin('skip');
-                    var u = j && (typeof j.url === 'string' ? j.url : j.url && j.url.url);
-                    if (!u) return fin('nolink');
-                    test(u);
-                });
-            });
+                fin('item', { item: r.item, page: L, url: url });
+            }, function () { fin('noanswer'); });
         };
-        var test = function (u) {
+        step(start);
+    }
+
+    /**
+     * Ссылка на видео у найденной серии: 'play' — она в самой записи, 'call' — отдельный запрос (ответ {url, quality…}).
+     * done(итог, {url, quality, subtitles}): 'ok' | 'nolink' | 'skip' (RCH) | 'noanswer'.
+     */
+    function fileOf(item, pageUrl, deadline, nets, done) {
+        if (!item) return done('nolink');
+        if (item.method === 'play') return done(firstUrl(item.url) ? 'ok' : 'nolink', { url: firstUrl(item.url), quality: item.quality, subtitles: item.subtitles });
+        if (Date.now() > deadline) return done('noanswer');
+        fetchText(absolute(item.url, pageUrl), nets, function (t2) {
+            var j = null;
+            try { j = JSON.parse(t2); } catch (e) {}
+            if (j && j.rch) return done('skip');
+            var u = j && (typeof j.url === 'string' ? j.url : j.url && j.url.url);
             u = firstUrl(u);
-            if (!u) return fin('nolink');
-            check(u, function (v) { fin(v, u); });
-        };
-        try { step(comp.requestParams(src.url)); } catch (e) { fin('missing'); }
+            if (!u) return done('nolink');
+            done('ok', { url: u, quality: j.quality, subtitles: j.subtitles });
+        }, function () { done('noanswer'); });
+    }
+
+    /** Найти серию у источника и проверить поток. done({name, verdict: ok|unknown|dead|nolink|missing|skip|noanswer, url}). */
+    function resolve(comp, src, want, deadline, nets, done) {
+        var finished = false;
+        var fin = function (v, url) { if (finished) return; finished = true; done({ name: src.key, title: src.name, verdict: v, url: url || '' }); };
+        var start = '';
+        try { start = comp.requestParams(src.url); } catch (e) { return fin('missing'); }
+        walk(start, src.url, want, deadline, nets, function (v, d) {
+            if (v !== 'item') return fin(v);
+            fileOf(d.item, d.url, deadline, nets, function (fv, f) {
+                if (fv !== 'ok') return fin(fv);
+                check(f.url, function (cv) { fin(cv, f.url); });
+            });
+        });
     }
 
     /* ---------- источники фильма и итоги проверок ---------- */
@@ -385,7 +416,8 @@ var BSProbe = (function () {
     return {
         enabled: enabled, check: check, race: race, preferred: preferred, first: first, remember: function (name, v) { remember(movieId(), name, v); },
         state: function (name) { return look(movieId(), name); }, bad: bad, is3D: is3D, prefer2D: prefer2D,
-        _mark: mark, _candidates: candidates,
+        walk: walk, fileOf: fileOf, sameVoice: sameVoice, isSeasonLabel: isSeasonLabel, sources: function () { return sourceList(movieId()); },
+        _mark: mark, _candidates: candidates, _parser: function (f) { parse = f || parseLists; },
         _verdict: verdict, _firstEntry: firstEntry, _resolveUrl: resolveUrl, _decide: decide, _sameVoice: sameVoice, _isSeasonLabel: isSeasonLabel
     };
 })();

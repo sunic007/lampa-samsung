@@ -231,6 +231,8 @@ var BSFeatures = (function () {
         return true;
     }
 
+    function voiceMenu() { try { return !!(window.BSPlayer && BSPlayer.voiceMenu && BSPlayer.voiceMenu()); } catch (e) { return false; } }
+
     function onColorKey(e) {
         var color = KEYS[e.keyCode];
         if (!color || !playerOpen()) return;
@@ -239,7 +241,8 @@ var BSFeatures = (function () {
         var done = false;
         if (color === 'red') { noty('Выберите другой источник'); try { if (window.BSSources && BSSources.stay) BSSources.stay(); } catch (err) {} try { Lampa.Player.close(); } catch (err) {} done = true; }
         if (color === 'green') done = panelButton('quality') || (noty('Других качеств нет'), true);
-        if (color === 'yellow') done = panelButton('tracks') || (noty('Других озвучек нет'), true);
+        // источник даёт несколько озвучек (студий) — их список (bsplayer.js, в нём же «Аудиодорожки…»); иначе, как раньше, дорожки видео
+        if (color === 'yellow') done = voiceMenu() || panelButton('tracks') || (noty('Других озвучек нет'), true);
         if (color === 'blue') done = panelButton('subs') || (noty('Субтитров нет'), true);
         if (done) { e.preventDefault(); e.stopPropagation(); }
     }
