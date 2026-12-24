@@ -12986,6 +12986,50 @@ var BSStream = (function () {
                 W + '.activity--active .mapping--grid>.card,' + W + '.activity--active .category-full>.card{padding:0 .5em 1em .5em}' +
                 // заголовок экрана над сеткой — у края постеров (1em + .5em ядра; шрифт заголовка 2em → .75em)
                 'html body.bs-stream-rail.bs-stream-cat.bs-tn-web .activity--active .activity__body:before,html body.bs-stream-rail.bs-stream-page.bs-tn-web .activity--active .activity__body:before{padding-left:.75em}' +
+                // ряды главной и разделов — от 1.5em, как .items-line__head ядра (padding 0 1.5em) и его карточки (1.5em от края);
+                // было 2.4em (x = 25 из 412) в разделах и 4vw + .6em на главной (название и постеры не по одной линии).
+                // У прокрутки ряда «Стрима» margin-left .6em (место под рамку фокуса) — поле содержимого 1.5em − .6em = .9em
+                W + '.bs-sh .items-line__head{padding-left:1.5em;padding-right:1.5em}' +
+                W + '.bs-sh .items-line__body>.scroll>.scroll__content{padding-left:.9em}' +
+                // карточка фильма: колонка — по полям ядра (.full-start-new padding 1.5em с обеих сторон), без своего отступа
+                // слева 2.4em (было: текст с x = 41, «Смотреть» до правого поля 16 px — кнопка шире колонки текста)
+                W + '.bs-sf .full-start-new__body{padding-left:0}' +
+                // «Похожее» — от того же края (было .95em + 1.2em)
+                W + '.bs-sf__sim{margin-left:0;padding-left:0}' +
+                // кнопки карточки — как .full-start__button ядра: шрифт 1.3em, высота 2.8em, padding .3em 1em, между ними .75em;
+                // круглые — ширина = высота. Было 1.25em / 2.95em / отступ 1.5em и min-height 44–48 px. Касание ≥ 44 px —
+                // прозрачной зоной :before по высоте (не у .loading: там :before — значок загрузки ядра)
+                W + '.bs-sf .full-start__button,' + W + '.bs-sf .bs-sf-btn{font-size:1.3em;height:2.8em;min-height:0;padding:.3em 1em;margin-right:.75em;position:relative}' +
+                W + '.bs-sf .full-start__button.button--book,' + W + '.bs-sf .full-start__button.button--reaction,' + W + '.bs-sf .full-start__button.button--options,' + W + '.bs-sf .full-start__button.button--subscribe,' + W + '.bs-sf .bs-sf-btn--round{width:2.8em;min-width:0;padding:0}' +
+                W + '.bs-sf .full-start-new__buttons>.bs-sf-play{height:auto;min-height:2.8em;padding:.3em 1em}' +
+                W + '.bs-sf .full-start__button:not(.loading):before,' + W + '.bs-sf .bs-sf-btn:before{content:"";position:absolute;left:0;right:0;top:-webkit-calc(50% - 22px);top:calc(50% - 22px);bottom:-webkit-calc(50% - 22px);bottom:calc(50% - 22px)}' +
+                // «Источник» — у ядра такой кнопки нет; ближайшая — та же .full-start__button: 1.3em, высота 2.8em, padding 0 1em
+                // (было 1.39em и .7em 1.2em — 44 px)
+                W + '.bs-sf .bs-sf__chip{font-size:1.3em;line-height:2.8em;height:2.8em;padding:0 1em;min-height:0;position:relative}' +
+                W + '.bs-sf .bs-sf__chip:before{content:"";position:absolute;left:0;right:0;top:-webkit-calc(50% - 22px);top:calc(50% - 22px);bottom:-webkit-calc(50% - 22px);bottom:calc(50% - 22px)}' +
+            '}',
+            // серии на узком экране: у ядра на телефоне серии — одна колонка во всю ширину (body.true--mobile .full-episode__body
+            // flex: кадр и текст строкой), у «Стрима» — две колонки ТВ (сезоны 19em слева), и на 412 px у серий не оставалось места
+            // под название, а список прокручивался только фокусом пульта (overflow hidden + transform). До 767 px (порог ядра):
+            // сезоны — строкой сверху (листается пальцем), серии — списком ниже, экран листается сам; размеры текста — как у
+            // .full-episode ядра: название 1.3em, дата и прочее 1em, номер 2em. Подсказка «ОК на серии» — для пульта, здесь не нужна
+            '@media screen and (max-width:767px){' +
+                W + '.bs-se{-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column;overflow-y:auto;-webkit-overflow-scrolling:touch}' +
+                W + '.bs-se .bs-se__left{width:auto;padding:1.5em 1.5em .5em;box-shadow:none;-webkit-flex-shrink:0;flex-shrink:0}' +
+                W + '.bs-se.bs-se--eps .bs-se__left{padding-bottom:.5em}' +
+                W + '.bs-se .bs-se__title{font-size:2.6em}' +                               // как .full-start-new__title ядра до 480 px
+                W + '.bs-se .bs-se__sub{font-size:1.3em;margin-bottom:.8em}' +
+                W + '.bs-se.bs-se--eps .bs-se__left>.bs-se__seasons{display:-webkit-flex;display:flex;overflow-x:auto;overflow-y:hidden;margin:0 -1.5em;padding:.4em 1.5em}' +
+                W + '.bs-se .bs-se__season{-webkit-flex-shrink:0;flex-shrink:0;margin:0 .5em 0 0;font-size:1.3em;padding:.3em 1em;line-height:2.2em}' +
+                W + '.bs-se .bs-se__src{-webkit-align-self:flex-start;align-self:flex-start;margin-top:.6em}' +
+                W + '.bs-se .bs-se__hint{display:none}' +
+                W + '.bs-se .bs-se__right{overflow:visible;padding:.5em 1.5em 7em}' +    // снизу — место под панель «Назад / Главная»
+                W + '.bs-se .bs-se__list{-webkit-transform:none!important;transform:none!important}' +
+                W + '.bs-se .bs-se__ep{padding:.5em 0}' +
+                W + '.bs-se .bs-se__num{font-size:2em;width:1.5em}' +
+                W + '.bs-se .bs-se__thumb{width:12em;height:6.75em;margin:0 1em 0 .3em}' +
+                W + '.bs-se .bs-se__name{font-size:1.3em;-webkit-line-clamp:2}' +
+                W + '.bs-se .bs-se__dur,' + W + '.bs-se .bs-se__text,' + W + '.bs-se .bs-se__note{font-size:1em}' +
             '}',
             // карточка фильма: до 480 px ядро делает .full-start-new__right панелью (тёмный градиент, скругление 2em сверху,
             // margin -1.5em, margin-top -20vh) — она наезжает на постер ядра. В «Стриме» постера нет, кадр на весь фон, и панель

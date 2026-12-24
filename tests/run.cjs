@@ -7881,6 +7881,15 @@ async function serviceTests() {
                 /\.items-line__more\{font-size:1em;padding:\.4em 1em;border-radius:2em;min-height:0/.test(blk) && /\.items-line__more:before\{[^}]*top:calc\(50% - 22px\)/.test(blk));
             t('телефон по ядру: сетка «Все» — padding 0 1em, карточка 0 .5em 1em (как .mapping--grid ядра); заголовок ряда 1.6em',
                 /\.category-full\{padding-left:1em;padding-right:1em\}/.test(blk) && /\.category-full>\.card\{padding:0 \.5em 1em \.5em\}/.test(blk) && /\.items-line__title\{font-size:1\.6em\}/.test(blk));
+            t('телефон по ядру: кнопки карточки как .full-start__button ядра (1.3em, высота 2.8em, padding .3em 1em, отступ .75em), касание 44 px — :before, кроме .loading',
+                /\.bs-sf \.bs-sf-btn\{font-size:1\.3em;height:2\.8em;min-height:0;padding:\.3em 1em;margin-right:\.75em/.test(blk) && /\.full-start__button:not\(\.loading\):before/.test(blk) &&
+                /\.bs-sf \.full-start-new__body\{padding-left:0\}/.test(blk) && /\.bs-sh \.items-line__head\{padding-left:1\.5em;padding-right:1\.5em\}/.test(blk));
+            {   // серии до 767 px: одна колонка, листается сама, список без сдвига пультом; селекторы — только bs-tn-web
+                const j = css.indexOf('@media screen and (max-width:767px){html body.bs-stream.bs-tn-web .bs-se{'), eb = j >= 0 ? css.slice(j, css.indexOf('\n', j)) : '';
+                t('телефон по ядру: серии до 767 px — колонкой, прокрутка пальцем, название 1.3em как .full-episode__name ядра',
+                    /flex-direction:column;overflow-y:auto/.test(eb) && /\.bs-se__list\{-webkit-transform:none!important;transform:none!important\}/.test(eb) && /\.bs-se__name\{font-size:1\.3em/.test(eb) &&
+                    eb.replace(/^@media[^{]*\{/, '').split('}').map(r => r.split('{')[0]).filter(Boolean).join(',').split(',').every(s => /\.bs-tn-web /.test(s)));
+            }
             t('телефон по ядру: до 480 px панель ядра .full-start-new__right в карточке «Стрима» без фона и скругления (не режет кадр)',
                 /@media screen and \(max-width:480px\)\{html body\.bs-stream\.bs-tn-web \.bs-sf \.full-start-new__right\{background:none;border-radius:0;margin:0\}/.test(css));
         }
