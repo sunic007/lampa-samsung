@@ -1300,13 +1300,17 @@ if (process.argv.includes('--card-focus-only')) {
 // строке сведений, читается (≥ 4.5 : 1) и не мельче 28 / 19 px; текст афиши не наезжает на вкладки; под текстом кадр тёмный
 // (белый текст ≥ 4.5 : 1 у правого края колонки); край каждой плашки без фокуса (вкладки, «Подробнее») отличим от кадра
 // вокруг (кромка ≥ 3 : 1 — по пикселям снимка); выбранная вкладка без фокуса — светлее прочих и с чертой. --svc-tabs-only
-const SVC_CASES = [{ id: 'netflix', name: 'Netflix' }, { id: 'amazon', name: 'Prime Video' }];
+// Apple TV+ — владелец 2026-12-24: «Топ-10 Apple TV сегодня» показывал «Интерстеллар» и «Титаник» (теперь — Apple Originals)
+const SVC_CASES = [{ id: 'netflix', name: 'Netflix' }, { id: 'amazon', name: 'Prime Video' }, { id: 'apple', name: 'Apple TV+' }];
 async function streamSvcTabs(width) {
     const height = width === 1920 ? 1080 : 720, name = '«Стрим» вкладки сервисов ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
     const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
     const page = await bctx.newPage();
     page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
     const rep = report['streamSvcTabs_' + width] = [];
+    // топ Netflix: TOPS_DATA=<папка сборки tools/netflix_top_build.py> — отдаём её netflix.json вместо ветки tops-data
+    if (process.env.TOPS_DATA) await bctx.route(/tops-data\/netflix\.json$/, route => route.fulfill({ status: 200, contentType: 'application/json',
+        headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(process.env.TOPS_DATA, 'netflix.json')) }));
     try {
         await page.addInitScript(() => { try {
             localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
@@ -1331,7 +1335,10 @@ async function streamSvcTabs(width) {
             // фокус — на «Смотреть» афиши: вкладки и «Подробнее» без фокуса
             await page.evaluate(() => { const a = document.querySelector('.activity--active'), b = a.querySelector('.bs-sh__btn--main'); if (b && !b.classList.contains('focus')) { Lampa.Controller.collectionSet(a); Lampa.Controller.collectionFocus(b, a); } });
             await page.waitForTimeout(700);
-            const shot = (await page.screenshot({ type: 'png' })).toString('base64');
+            const shotBuf = await page.screenshot({ type: 'png' }), shot = shotBuf.toString('base64');
+            if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); fs.writeFileSync(path.join(SHOTS, 'svc-' + c.id + '-' + kind + '-' + width + '.png'), shotBuf);
+                const rows = await page.evaluate(() => [...document.querySelectorAll('.activity--active .items-line__title')].map(e => e.textContent.trim()));
+                rep.push({ screen: c.name + ' · ' + kind + ' ряды', rows }); }
             const m = await page.evaluate(async ([b64, svcName]) => {
                 const img = new Image();
                 await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = 'data:image/png;base64,' + b64; });

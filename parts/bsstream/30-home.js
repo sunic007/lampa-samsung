@@ -624,7 +624,7 @@
                 // афиша — из ряда TMDB; у «Музыки» и «Клипов» рядов TMDB нет — из первого ряда роликов (у каналов кадра нет)
                 for (var k = 0; k < rs.length; k++) if (!NY_DATA_ROWS[rs[k]]) { r0 = rs[k]; break; }
                 if (NY_DATA_ROWS[r0]) for (k = 0; k < rs.length; k++) if (NY_DATA_ROWS[rs[k]] !== 'ch') { r0 = rs[k]; break; }
-                return svcRow(svc, svcKind, r0, set);
+                return r0 === 'chart' ? svcBillRow(svc, svcKind, set) : svcRow(svc, svcKind, r0, set);   // чарта нет — афиша из следующего ряда
             }
             top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
         }
@@ -736,13 +736,14 @@
                 var d = data[i], r = d && d.bs_mark === 'top' && isArr(d.results) ? d.results : null;
                 if (!r) continue;
                 if (!h.ranks) h.ranks = {};
-                for (var j = 0; j < r.length && j < 10; j++) if (r[j] && r[j].id) { h.ranks[kid(r[j])] = { n: j + 1, tv: !!(r[j].name && !r[j].title) || svcKind === 'tv', of: svc.name }; n++; }
+                for (var j = 0; j < r.length && j < 10; j++) if (r[j] && r[j].id) { h.ranks[kid(r[j])] = { n: r[j].bs_rank > 0 ? r[j].bs_rank : j + 1, tv: !!(r[j].name && !r[j].title) || svcKind === 'tv', of: svc.name }; n++; }
             }
             if (n && h.data && !h.dead) paintRank(h.data);            // афиша уже нарисована — дописать только её строку (кадр и логотип не трогаем: при удержании кнопки грузились бы для промежуточной карточки — ревью 2.4.69)
         }
         function paintRank(a) {
             // вкладка сервиса: место — в «Топ-10» этого сервиса (его ряд на этой главной), а не в общем топе дня: у первого в
-            // ряду «Топ-10 сериалов Netflix» афиша писала «№ 3 среди сериалов сегодня» (тестер 2.4.68). Нет в топе сервиса — строки нет
+            // ряду «Топ-10 сериалов Netflix» афиша писала «№ 3 среди сериалов сегодня» (тестер 2.4.68). Нет в топе сервиса — строки нет;
+            // ряд с номерами у сервиса теперь только настоящий недельный чарт (chart) — «№ N среди … Netflix за неделю»
             var r = kind === 'svc' ? (a.card && h.ranks && h.ranks[kid(a.card)]) || null : a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) + (r.of ? '|' + r.of : '') : '';
             if (h.rankKey !== rk) {
                 h.rankKey = rk;
@@ -884,7 +885,8 @@
             if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : phTitle(el));
             voteBadge(r, el, h);
             if (data.bs_mark === 'top') {
-                var n = data.results.indexOf(el) + 1;
+                // настоящее место в чарте (bs_rank, ряд Netflix: № 1 мог не найтись), иначе — порядок в ряду
+                var n = el.bs_rank > 0 ? el.bs_rank : data.results.indexOf(el) + 1;
                 if (n < 1 || n > 10) return;
                 $(r).addClass('bs-st-card' + (n === 10 ? ' bs-st-card--10' : ''));
                 var num = div('bs-st-num' + (n === 10 ? ' bs-st-num--10' : ''), null, String(n));

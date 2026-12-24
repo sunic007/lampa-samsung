@@ -7,13 +7,14 @@
  * (в ветке ~4000 файлов, ~48 МБ — это вся квота хостинга; ревью 2026-12-01, H2).
  * Ветка chrono-data — индекс франшиз «Хронологии»: index.json (~80 КБ) в кеше на час, f<N>.json — насквозь, без диска.
  * Ветка turkru-data — map.json для ТВ в кеше на час, cache.json для сборщика — насквозь, без диска.
+ * Ветка tops-data — netflix.json («Топ-10 Netflix за неделю» вкладки Netflix, ~12 КБ) в кеше на час.
  * или GitHub (ветку main — в кеше на 10 минут). Только наши два репозитория, только version.json, src/ и docs/sunic.js.
  */
 ini_set('display_errors', '0');      // ошибки PHP — в журнал хостинга, не посетителю (пути сервера)
 const REPOS = ['lampa-samsung' => 1, 'lampa-android' => 1];
 const LIFE_MAIN = 600;              // @main меняется — 10 минут; @vX.Y.Z не меняется никогда
 const LIFE_EPG = 3600;              // @epg — раз в день, час в кеше хватает
-const LIFE_DATA = 3600;             // индекс chrono-data и таблица turkru-data — час
+const LIFE_DATA = 3600;             // индекс chrono-data, таблица turkru-data и топ tops-data — час
 const MAX = 3 * 1024 * 1024;
 const FAIL_LIFE = 600;              // неудачный адрес не спрашиваем снова 10 минут
 const FAIL_MAX = 300;               // ...и помним не больше 300 таких адресов (один маленький файл)
@@ -26,7 +27,10 @@ if ($ref === 'main' && $path !== 'version.json' && $path !== 'docs/sunic.js') { 
 $epg = $ref === 'epg';
 $chrono = $ref === 'chrono-data';
 $turkru = $ref === 'turkru-data';
-if ($turkru) {
+$tops = $ref === 'tops-data';
+if ($tops) {
+    $allowed = $repo === 'lampa-samsung' && $path === 'netflix.json';
+} elseif ($turkru) {
     $allowed = $repo === 'lampa-samsung' && in_array($path, ['map.json', 'cache.json'], true);
 } elseif ($chrono) {
     $allowed = $repo === 'lampa-samsung' && preg_match('#^(index|f\d{1,2})\.json$#', $path);
@@ -35,7 +39,7 @@ if ($turkru) {
 } else {
     $allowed = preg_match('#^(version\.json|docs/sunic\.js|src/[A-Za-z0-9_./-]{1,200})$#', $path);
 }
-if (!isset(REPOS[$repo]) || !preg_match('/^(v\d+\.\d+\.\d+|main|epg|chrono-data|turkru-data)$/', $ref)
+if (!isset(REPOS[$repo]) || !preg_match('/^(v\d+\.\d+\.\d+|main|epg|chrono-data|turkru-data|tops-data)$/', $ref)
     || !$allowed || strpos($path, '..') !== false) {
     http_response_code(404); exit;
 }
@@ -126,8 +130,8 @@ function branch_file($repo, $ref, $path, $life) {
     return is_file($cache) ? file_get_contents($cache) : null;
 }
 
-if ($chrono || $turkru) {
-    $b = ($path === 'index.json' || $path === 'map.json') ? branch_file($repo, $ref, $path, LIFE_DATA) : fetch_once($repo, $ref, $path);
+if ($chrono || $turkru || $tops) {
+    $b = ($path === 'index.json' || $path === 'map.json' || $tops) ? branch_file($repo, $ref, $path, LIFE_DATA) : fetch_once($repo, $ref, $path);
     if ($b === null) { http_response_code(404); exit; }
     send($b, $type, $ref);
 }
