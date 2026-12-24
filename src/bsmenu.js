@@ -428,7 +428,12 @@ var BSMenu = (function () {
             try { wait = !!(window.BSSources && BSSources.pending && BSSources.pending()); } catch (err) {}
             if (window.BSSources) src = BSSources.pick(btns, tries >= 8 && !wait);
             else for (var i = 0; i < btns.length && !src; i++) if (isSkazButton(btns[i])) src = btns[i];
-            if (!src) { if (tries < 8 || (wait && tries < 80)) setTimeout(function () { addWatchButton(e, tries + 1); }, 250); return; }  // плагин ещё не добавил
+            if (!src) {                                                                  // плагин ещё не добавил
+                // грузятся: когда загрузка кончится (settled) — последняя попытка с запасным источником (правило 22)
+                if (wait && !e.bsSettled && typeof BSSources.settled === 'function') { e.bsSettled = true; BSSources.settled(function () { addWatchButton(e, 8); }); }
+                if (tries < 8 || (wait && tries < 80)) setTimeout(function () { addWatchButton(e, tries + 1); }, 250);
+                return;
+            }
             var play = cont.find('.button--play'), hadFocus = play.hasClass('focus');
             var clon = src.clone().removeClass('focus hide view--torrent').addClass('selector button--priority bs-watch');
             // подпись — «Смотреть» (у плагина «Онлайн»); родное «Смотреть» Lampa (меню источников) остаётся второй кнопкой

@@ -609,6 +609,8 @@ var BSSources = (function () {
     }
     function onActivity(e) {
         if (pf && !pfAlive(pf)) pfStop();                        // ушли с карточки — проверка заранее кончается сразу
+        // запомненная карточка закрылась — её событие (и DOM) не держим
+        try { if (e && e.type === 'destroy' && lastFull && e.object === lastFull.object) lastFull = null; } catch (x) {}
         // карточка или экран источника открылись — отложенные плагины нужны сейчас (ссылка с ТВ, бот, «Продолжить»)
         try { if (e && e.type === 'init' && (e.component === 'full' || compOwner(e.component))) deferFire('карточка'); } catch (x) {}
         if (!e || (e.type !== 'init' && e.type !== 'archive')) return;
@@ -818,8 +820,9 @@ var BSSources = (function () {
      * по document.currentScript, тот же хост, что в LIST) и отдаём им последнее событие открытой карточки, если кнопки
      * этого источника на ней ещё нет. «Смотреть» тем временем ждёт (pending): bsmenu.js и «Стрим» не берут запасной
      * источник, пока главный ещё грузится, — с уведомлением «Подключаю источники…». */
-    var DEFER_AFTER = 3000, DEFER_IDLE = 1500, DEFER_STEP = 500, DEFER_MAX = 20000, DEFER_GRACE = 3000, DEFER_CATCH = 30000;
+    var DEFER_AFTER = 3000, DEFER_IDLE = 1500, DEFER_STEP = 500, DEFER_MAX = 20000, DEFER_GRACE = 12000, DEFER_CATCH = 30000;
     var defer = null;     // {state: 'wait' | 'busy' | 'done', start, firedAt, doneAt, lastKey, timer, keys, said}
+    var settledCbs = [], settleTimer = null;   // ждут, когда загрузка отложенных плагинов кончится (settled)
     var lastFull = null;  // последнее событие 'full' complite (открытая карточка) — для плагинов, пришедших позже
     function deferOff() {
         if (lsGet('bs_src_defer') === 'false') return true;
@@ -859,19 +862,39 @@ var BSSources = (function () {
         d.state = 'busy';
         d.firedAt = Date.now();
         log('подключаю источники:', why);
-        loadAll(function () { d.state = 'done'; d.doneAt = Date.now(); });
+        loadAll(function () { d.state = 'done'; d.doneAt = Date.now(); settleCheck(); });
+        // окно, в котором ловим обработчики плагинов, кончилось — открытую тогда карточку больше не держим
+        setTimeout(function () { lastFull = null; }, DEFER_CATCH);
         return true;
     }
+    /** Загрузка кончилась (каждый плагин загружен или не открылся) и плагины успели зарегистрироваться — зовём ждущих. */
+    function settleCheck() {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+        if (deferPending()) { settleTimer = setTimeout(settleCheck, 250); return; }
+        var q = settledCbs;
+        settledCbs = [];
+        for (var i = 0; i < q.length; i++) { try { q[i](); } catch (e) { log('settled', e && e.message); } }
+    }
+    /** cb() — когда отложенные плагины источников загрузились или не открылись (сразу, если ждать нечего). Плагины ещё
+     *  не начинали грузиться — начинаем: кто ждёт, тому они нужны. Потом — обычный порядок источников (правило 22). */
+    function settled(cb) {
+        if (typeof cb !== 'function') return;
+        if (!deferPending()) { cb(); return; }
+        settledCbs.push(cb);
+        deferFire('ждут источники');
+    }
     /** Плагины ещё грузятся (или ещё не начинали): «Смотреть» ждёт главный источник, а не берёт запасной. После загрузки
-     *  скрипта-загрузчика (Z01: z01.online/live грузит ru.z01.online) ещё DEFER_GRACE ждём, пока плагин не зарегистрирует
-     *  свой экран. */
+     *  скрипта-загрузчика (Z01: z01.online/live грузит ru.z01.online — 234 КБ без кэша, замер до 3+ с) ещё до DEFER_GRACE
+     *  ждём, пока главный источник не зарегистрирует свой экран. Только главный: Lordfilm регистрирует экран лишь по
+     *  нажатию — ждать остальных бессмысленно, а кнопка главного — то, чего ждут «Смотреть» и «Продолжить». */
     function deferPending() {
-        var d = defer, i;
+        var d = defer;
         if (!d) return false;
         if (d.state !== 'done') return true;
         if (Date.now() - d.doneAt > DEFER_GRACE) return false;
-        for (i = 0; i < LIST.length; i++) if (!LIST[i].own && done[LIST[i].id] === 'ok' && enabled(LIST[i]) && !registered(LIST[i])) return true;
-        return false;
+        var m = byId(mainId());
+        return !!(m && !m.own && done[m.id] === 'ok' && enabled(m) && !registered(m));
     }
     /** «Смотреть», а плагины ещё не все: нужного источника (key, иначе главного) нет среди кнопок — начать загрузку, если
      *  не начали, сказать один раз и ждать. true — ждать. */
@@ -913,7 +936,8 @@ var BSSources = (function () {
     /** Отдать обработчику fn плагина s событие уже открытой карточки — если она ещё открыта и кнопки s на ней нет. */
     function deferReplay(s, fn) {
         var e = lastFull, body = null, has = false;
-        if (!e || !e.object) return false;
+        if (!deferCatching()) lastFull = null;
+        if (!e || !e.object || !lastFull) return false;
         try { if (Lampa.Activity.active() !== e.object) return false; } catch (x) { return false; }
         try { body = e.body || e.object.activity.render(); } catch (x) { body = null; }
         if (!body || !body.find) return false;
@@ -2634,7 +2658,7 @@ var BSSources = (function () {
         played: played, stay: stay, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline, _pfStart: pfStart, _pfStop: pfStop, _pfRec: pfRec,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked,
         /** Отложенные плагины источников ещё грузятся (или не начинали) — «Смотреть» ждёт главный (bsmenu.js, «Стрим»). */
-        pending: deferPending, _deferStart: deferStart, _deferTick: deferTick, _deferFire: deferFire, _deferReplay: deferReplay, _deferWaitFor: deferWaitFor,
+        pending: deferPending, settled: settled, _deferStart: deferStart, _deferTick: deferTick, _deferFire: deferFire, _deferReplay: deferReplay, _deferWaitFor: deferWaitFor,
         _defer: function () { return defer; }, _lastFull: function (e) { if (arguments.length) lastFull = e; return lastFull; } };
 })();
 

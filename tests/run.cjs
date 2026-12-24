@@ -2225,6 +2225,15 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         M._want({ id: 7, until: Date.now() + 10000 });
         M._handleFull({ object: { card: tv }, body });
         t('продолжить: старый bssources без playOn — кнопка плагина, как раньше', oldPress === 1);
+        {   // ревью Codex: «Продолжить» сразу после запуска — плагины ещё грузятся: ждём settled, попытки не тратим, кнопку Skaz не жмём
+            let pend = true, cb = null; calls.length = 0;
+            C.w.BSSources = { pending: () => pend, settled: f => { cb = f; }, playOn: (b, c, k) => { calls.push(k); return true; }, sharedOf: () => null };
+            M._want({ id: 7, until: Date.now() + 10000 });
+            M._handleFull({ object: { card: tv }, body });
+            t('продолжить: плагины грузятся — не включаем и не жмём первую кнопку, ждём', calls.length === 0 && oldPress === 1 && typeof cb === 'function');
+            pend = false; cb();
+            t('продолжить: загрузка кончилась — включаем в источнике, где смотрели', calls.join() === 'z01' && oldPress === 1);
+        }
         delete C.w.BSSources;
         const te2 = M._targetEpisode(tv, rec);
         t('продолжить: bssources нет — действующая память, как раньше', te2.season === 1 && te2.episode === 9 && te2.known === true);
@@ -3183,6 +3192,39 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('источники позже: с карточки ушли — событие не отдаём', got.length === 0);
     d.run(31000); d.follows.full.forEach(f => f(ev));
     t('источники позже: через 30 с после загрузки карточку не помним (не держим её DOM)', d.S._lastFull() === null);
+
+    // ревью Codex: карточка закрылась — событие не держим; окно кончилось — тоже, даже без новой карточки
+    d = mkD({}); d.S.start(); d.S._deferFire('тест');
+    const c2 = { activity: {} }; d.act.cur = c2;
+    const ev2 = { type: 'complite', object: c2, body, data: { movie: { id: 8 } } };
+    d.follows.full.forEach(f => f(ev2));
+    t('источники позже: открытую при загрузке карточку помним', d.S._lastFull() === ev2);
+    d.follows.activity.forEach(f => f({ type: 'destroy', component: 'full', object: c2 }));
+    t('источники позже: карточка закрылась — забыли', d.S._lastFull() === null);
+    d.follows.full.forEach(f => f(ev2)); d.run(30100);
+    t('источники позже: окно 30 с кончилось — забыли и без новой карточки', d.S._lastFull() === null);
+
+    // settled: ждущие («Продолжить», «Смотреть», «Стрим») узнают, что загрузка кончилась, — потом обычный порядок (правило 22)
+    let calls = 0;
+    t('settled: ждать нечего (как раньше) — сразу', (() => { const x = mkD({ bs_src_defer: 'false' }); x.S.start(); let n = 0; x.S.settled(() => n++); return n === 1; })());
+    d = mkD({}); d.S.start();
+    d.S.settled(() => calls++);
+    t('settled: ждут до загрузки — начинаем грузить, не зовём раньше', d.loaded.length === 5 && calls === 0);
+    d.S.settled(() => calls++);
+    d.ok.slice(0, 4).forEach(f => f());
+    d.run(300);
+    t('settled: один плагин ещё грузится — не зовём', calls === 0);
+    d.ok[4]();
+    d.run(300);
+    d.run(3500);
+    t('settled: скрипты загружены, главный (Z01: загрузчик тянет ru.z01) ещё не зарегистрировался — ждём', calls === 0 && d.S.pending() === true);
+    d.comps.lampac_z = function () {}; d.run(300);
+    t('settled: главный зарегистрировался — зовём каждого один раз (Lordfilm без экрана до нажатия — не ждём)', calls === 2 && d.S.pending() === false);
+    {   const x = mkD({}); x.S.start(); let n = 0; x.S.settled(() => n++); x.ok.forEach(f => f()); x.run(11000);
+        const before = n; x.run(1500);
+        t('settled: главный так и не зарегистрировался — через 12 с всё равно зовём (дальше обычный порядок)', before === 0 && n === 1); }
+    d.S.settled(() => calls++);
+    t('settled: после загрузки — сразу', calls === 3);
 }
 /* ---- bssources.js: серверы Lampac (akter-black, maxvol); Skaz, Z01 и свой Lampac не задеты. С 2026-12-05 (владелец: «не надо их
  * отключать… он автоматом должен») akter-black включён по умолчанию; maxvol в сквозной проверке не показал ничего — выключен ---- */
