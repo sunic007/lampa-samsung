@@ -4819,6 +4819,8 @@ async function chronoCheck(style, width) {
         return { ctrl: (Lampa.Controller.enabled() || {}).name, comp: (Lampa.Activity.active() || {}).component, cls: f ? String(f.className) : '',
             id: f ? f.getAttribute('data-id') : null, text: f ? f.textContent.trim().replace(/\s+/g, ' ').slice(0, 80) : '',
             vis: r ? r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1 : false,
+            // обзор 2026-12-24 B7: узел в фокусе — в безопасной зоне 5 % по ширине (был в 38–50 px от края при 1920)
+            safe: r ? r.left >= innerWidth * .05 - 1 && r.right <= innerWidth * .95 + 1 : false, left: r ? Math.round(r.left) : null,
             card: ((Lampa.Activity.active() || {}).card || {}).id };
     });
     const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 600); return st(); };
@@ -4937,6 +4939,7 @@ async function chronoCheck(style, width) {
         if (g.overlap.length) fail(name + ': узлы наезжают друг на друга: ' + g.overlap.slice(0, 5).join(', '));
         if (g.headHit || g.legHit) fail(name + ': узлы под шапкой (' + g.headHit + ') или легендой (' + g.legHit + ')');
         if (!o.vis) fail(name + ': «Вы здесь» не виден целиком');
+        if (style === 'stream' && !o.safe) fail(name + ': «Вы здесь» вне безопасной зоны 5 % (левый край ' + o.left + ' px)');
         const k = height / 1080;
         if (g.minText < 28.5 * k || g.minName < 28.5 * k) fail(name + ': мелкий текст на схеме ' + g.minText.toFixed(1) + ' / ' + g.minName.toFixed(1) + ' px');
         if (style !== 'stream' && (g.fullColumns !== 5 || g.bottomMargin < height * .05 - 1 || !g.fullTitleFits)) fail(name + ': не поместились пять фильмов, полное название или легенда: ' + JSON.stringify(g));
@@ -4963,7 +4966,9 @@ async function chronoCheck(style, width) {
         const here = o.id;
         o = await key('ArrowRight');
         if (o.id === here || !o.id) fail(name + ': вправо — фокус не сдвинулся по линии');
-        for (let i = 0; i < 12; i++) { o = await key('ArrowRight', 350); if (!o.vis) { fail(name + ': вправо по линии — фокус ушёл за край (' + o.text + ')'); break; } }
+        for (let i = 0; i < 12; i++) { o = await key('ArrowRight', 350); if (!o.vis) { fail(name + ': вправо по линии — фокус ушёл за край (' + o.text + ')'); break; } if (style === 'stream' && !o.safe) { fail(name + ': вправо по линии — фокус вне безопасной зоны 5 % (' + o.left + ' px, ' + o.text + ')'); break; } }
+        for (let i = 0; i < 12; i++) { o = await key('ArrowLeft', 350); if (style === 'stream' && /bs-chr__node/.test(o.cls) && !o.safe) { fail(name + ': влево по линии — фокус вне безопасной зоны 5 % (' + o.left + ' px, ' + o.text + ')'); break; } }
+        for (let i = 0; i < 12; i++) o = await key('ArrowRight', 250);
         o = await key('ArrowLeft');
         const onLine = o.id;
         if (g.pre + g.spin) {
@@ -4971,6 +4976,7 @@ async function chronoCheck(style, width) {
             rep.branches = { d, u0, u };
             if (!/bs-chr__node--(spin|pre)/.test(d.cls) && !/bs-chr__node--(spin|pre)/.test(u.cls)) fail(name + ': ↑↓ не переходят на ответвления (с ' + onLine + ')');
             if (!d.vis || !u.vis) fail(name + ': ответвление в фокусе не видно целиком');
+            if (style === 'stream' && [d, u0, u].some(x => /bs-chr__node/.test(x.cls) && !x.safe)) fail(name + ': ↑↓ — фокус вне безопасной зоны 5 % (' + [d, u0, u].map(x => x.left).join('/') + ' px)');
             await sty('ответвление');
             await shot('branch');
             o = await key('ArrowDown');

@@ -39,7 +39,7 @@ var BSChrono = (function () {
     var DATA = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/chrono-data/', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/',
         'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/', 'https://gcore.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/',
         'https://sunic.stream/gh/sunic007/lampa-samsung@chrono-data/'];
-    var IMG_NEAR = 2, IMG_FAR = 6;                                    // кадры — на видимых колонках и ещё 2 по краям; дальше 6 — убираем
+    var IMG_NEAR = 2, IMG_FAR = 6, SAFE = 0.05;                                    // кадры — на видимых колонках и ещё 2 по краям; дальше 6 — убираем
     // here — полоса просмотра; hereText — метка «Вы здесь» (аудит дизайна 16: #D93A3A на тёмном узле ~3.5:1, #FF8A80 — ~7:1)
     var COLORS = { pre: '#7AA7FF', spin: '#F2A93B', here: '#D93A3A', hereText: '#FF8A80' };
     var ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
@@ -275,7 +275,8 @@ var BSChrono = (function () {
         // «по сюжету» — ровно фильмы линии, без повторов; иначе переключателя нет
         for (var i = 0; story && i < story.length; i++) { if (main.indexOf(story[i]) < 0 || seen[story[i]]) story = null; else seen[story[i]] = 1; }
         Object.keys(nodes).forEach(function (id) { if (nodes[id].kind !== 'main' && main.indexOf(nodes[id].at) < 0) nodes[id].at = main[0]; });
-        return { title: str(f.n, 120), main: main, story: story, nodes: nodes };
+        // ru — русское название франшизы, shared / nonum — вселенная или сборник (без «Часть N»): поля новых сборок, старые — без них
+        return { title: str(f.n, 120), ru: str(f.ru, 120), shared: !!(f.shared || f.nonum), main: main, story: story, nodes: nodes };
     }
     /** Wikidata с ТВ — только по нажатию, для фильма не из индекса; после любой ошибки — полчаса тишины. */
     function wdCooling() { var t = +(lsGet(KEY_WD_COOL) || 0); return t > 0 && now() - t < WD_COOL; }
@@ -705,7 +706,73 @@ var BSChrono = (function () {
         for (i = 0; i < t.length; i++) if (!t[i].slice(p.length).replace(/^\s+/, '')) return '';
         return p;
     }
-
+    function fold(s) { return String(s || '').toLowerCase().replace(/\u0451/g, '\u0435').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, ''); }
+    /** Начало названия до первого разделителя («Хоббит: Пустошь Смауга» → Хоббит / Пустошь Смауга); нет — null. */
+    function headOf(t) { var m = /^(.{2,}?)(: | \u2013 | \u2014 | - )(.{2,})$/.exec(String(t || '')); return m ? { head: m[1], rest: m[3] } : null; }
+    function cut(n, pre) {
+        var t = String(n.t || n.o || '');
+        return pre && t.indexOf(pre) === 0 && t.length > pre.length + 1 ? t.slice(pre.length).replace(/^\s+/, '') : t;
+    }
+    /**
+     * Названия на узлах (обзор 2026-12-24, B4: «Властелин колец:…» ×3 — не различить): общее начало всей линии
+     * («Звёздные войны:»); иначе начало до разделителя, если оно такое же у соседа по линии или это имя франшизы
+     * («Властелин колец: Две крепости» → «Две крепости», «Форсаж: Хоббс и Шоу» → «Хоббс и Шоу»). Ответвления — без
+     * начала линии и без хвоста с именем франшизы («Изгой-один: Звёздные войны. Истории» → «Изгой-один») или без начала,
+     * общего с линией. Полное название — в строке внизу. Вернёт { id: название }.
+     */
+    function labels(model, order) {
+        order = order || model.main;
+        var titles = order.map(function (id) { return String((model.nodes[id] || {}).t || ''); }), pre = commonPrefix(titles), out = {}, heads = {}, ft = fold(model.title);
+        var hs = titles.map(function (t) { var h = headOf(t); if (h) heads[fold(h.head)] = 1; return h; });
+        order.forEach(function (id, i) {
+            var n = model.nodes[id], t = cut(n, pre), h = hs[i];
+            if (t === String(n.t || n.o || '') && h) {
+                var f = fold(h.head), near = (i > 0 && hs[i - 1] && fold(hs[i - 1].head) === f) || (i < hs.length - 1 && hs[i + 1] && fold(hs[i + 1].head) === f);
+                if (near || f === ft) t = h.rest;
+            }
+            out[id] = t;
+        });
+        Object.keys(model.nodes).forEach(function (id) {
+            var n = model.nodes[id];
+            if (own(out, id)) return;
+            var t = cut(n, pre), base = String(pre || '').replace(/[\s:.\u2013\u2014-]+$/, ''), k = t.indexOf(': '), h;
+            if (base.length > 2 && k > 1 && t.slice(k + 2).indexOf(base) >= 0) t = t.slice(0, k);
+            else if (t === String(n.t || n.o || '') && (h = headOf(t)) && (heads[fold(h.head)] || fold(h.head) === ft)) t = h.rest;
+            out[id] = t;
+        });
+        return out;
+    }
+    /** Название франшизы на экране (B5): русское из данных (ru), если есть; без «Collection»; латиница — общее русское
+     *  начало названий линии («Godzilla Collection» → «Годзилла»); первая буква заглавная. */
+    function niceTitle(model) {
+        var cyr = /[\u0430-\u044f\u0451]/i, t = model.ru && cyr.test(model.ru) ? model.ru : String(model.title || '');
+        t = collName(t).replace(/\s*(Colecci[o\u00f3]n|Collection|\u041a\u043e\u043b\u043b\u0435\u043a\u0446\u0438\u044f)\s*$/i, '');
+        if (!cyr.test(t) && isArr(model.main) && model.main.length > 1) {
+            var p = commonPrefix(model.main.map(function (id) { return String((model.nodes[id] || {}).t || ''); })).replace(/[\s:.\u2013\u2014-]+$/, '');
+            if (cyr.test(p)) t = p;
+        }
+        return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+    }
+    /** Вселенная или сборник, а не одна история (B8: «Часть 42» у MCU, «Часть 5» у Бонда): флаг данных (shared / nonum),
+     *  больше 12 фильмов на линии или названия линии не продолжения друг друга (меньше половины делят слово от 4 букв
+     *  с другим фильмом линии или с именем франшизы). Тогда на узлах год вместо «Часть N». */
+    function shared(model, order) {
+        order = order || model.main;
+        if (model.shared) return true;
+        if (order.length > 12) return true;
+        if (order.length < 3) return false;
+        var words = function (t) { return fold(t).split(/[^a-z\u0430-\u044f0-9]+/).filter(function (w) { return w.length >= 4; }); };
+        var sets = order.map(function (id) { return words((model.nodes[id] || {}).t); }), tw = words(model.title), linked = 0;
+        sets.forEach(function (ws, i) {
+            var hit = ws.some(function (w) {
+                if (tw.indexOf(w) >= 0) return true;
+                for (var j = 0; j < sets.length; j++) if (j !== i && sets[j].indexOf(w) >= 0) return true;
+                return false;
+            });
+            if (hit) linked++;
+        });
+        return linked < order.length / 2;
+    }
 
     function div(cls, parent, text) {
         var d = document.createElement('div');
@@ -786,7 +853,7 @@ var BSChrono = (function () {
                 msg.textContent = '';
                 var saved = lsGet(KEY_MODE);
                 mode = model.story ? (saved === 'release' ? 'release' : 'story') : 'release';
-                h1.textContent = model.title || card.title || '';
+                h1.textContent = niceTitle(model) || card.title || '';
                 draw();
                 toggleBox();
                 legendBox();
@@ -839,23 +906,11 @@ var BSChrono = (function () {
             hint.textContent = 'ОК — открыть фильм · ←→ — по линии' + (kinds.pre || kinds.spin ? ' · ↑↓ — ответвления' : '');
             legend.appendChild(hint);
         }
-        /** Общее начало названий линии («Звёздные войны: …») — на узлах без него; полностью — в строке внизу. */
-        function prefix() { return commonPrefix((lay ? lay.order : []).map(function (id) { return String(model.nodes[id].t || ''); })); }
-        function short(n, pre) {
-            var t = String(n.t || n.o || '');
-            return pre && t.indexOf(pre) === 0 && t.length > pre.length + 1 ? t.slice(pre.length).replace(/^\s+/, '') : t;
-        }
-        /** Название ответвления на узле (аудит дизайна 15): без общего начала линии и без хвоста с именем франшизы —
-         *  «Изгой-один: Звёздные войны. Истории» → «Изгой-один»; полностью — в строке внизу. */
-        function brief(n, pre) {
-            var t = short(n, pre), base = String(pre || '').replace(/[\s:.\u2013\u2014-]+$/, ''), k = t.indexOf(': ');
-            return base.length > 2 && k > 1 && t.slice(k + 2).indexOf(base) >= 0 ? t.slice(0, k) : t;
-        }
         function draw() {
             lay = layout(model, mode);
             track.innerHTML = '';
             cellEls = {};
-            var hasUp = false, hasDown = false, pre = prefix();
+            var hasUp = false, hasDown = false, names = labels(model, lay.order), uni = shared(model, lay.order);
             lay.cells.forEach(function (c) { if (c.row < 0) hasUp = true; if (c.row > 0) hasDown = true; });
             var top0 = hasUp ? Y.br + Y.gap + Y.up : Y.up, downTop = top0 + Y.mh + Y.gap;
             track.style.height = (downTop + (hasDown ? Y.br : -Y.gap) + 0.6) + 'em';
@@ -899,25 +954,36 @@ var BSChrono = (function () {
                 el.setAttribute('data-id', n.id);
                 var th = div('bs-chr__thumb', el);
                 div('bs-chr__ph', th, n.t || '');
-                var wv = soon ? 0 : watched(n);
-                if (wv === 'done') { div('bs-chr__check', th, '✓'); $(el).addClass('bs-chr__node--done'); }
-                else if (wv > 0) { var bar = div('bs-chr__bar', th), f = div('', bar); f.style.width = Math.min(100, wv) + '%'; }
                 var tx = div('bs-chr__text', el), num = lay.order.indexOf(n.id) + 1;
-                var tag = n.kind === 'pre' && c.row ? 'Приквел' : n.kind === 'spin' && c.row ? 'Ответвление' : 'Часть ' + num;
+                // вселенная (uni) — без «Часть N»: на узле год (B8)
+                var tag = n.kind === 'pre' && c.row ? 'Приквел' : n.kind === 'spin' && c.row ? 'Ответвление' : uni ? '' : 'Часть ' + num;
                 var when = soon ? (year(n.d) ? 'выйдет в ' + year(n.d) : 'скоро') : year(n.d);
                 // аудит дизайна 15–16: метка узла короткая и целиком в одну строку — «Ветка · 2008», «Вы здесь» отдельно;
                 // «Часть N» у текущего фильма — строкой ниже, с годом; полные слова — в строке внизу (details)
                 var bw = soon ? (year(n.d) ? String(year(n.d)) : 'скоро') : year(n.d);
-                var lbl = here ? 'Вы здесь' + (c.row && bw ? ' · ' + bw : '') : c.row ? (n.kind === 'spin' ? 'Ветка' : tag) + (bw ? ' · ' + bw : '') : tag;
+                var lbl = here ? 'Вы здесь' + (c.row && bw ? ' · ' + bw : '') : c.row ? (n.kind === 'spin' ? 'Ветка' : tag) + (bw ? ' · ' + bw : '') : tag || when;
                 var tg = div('bs-chr__tag', tx, lbl);
                 if (here) tg.style.color = COLORS.hereText; else if (c.row) tg.style.color = COLORS[n.kind];
-                div('bs-chr__name', tx, c.row ? brief(n, pre) : short(n, pre));
-                if (!c.row) div('bs-chr__sub', tx, here ? [tag, when].filter(Boolean).join(' · ') : when);
-                cellEls[n.id] = { el: el, cell: c, th: th, n: n, im: null, tag: here ? 'Вы здесь · ' + tag : tag, when: when };
+                div('bs-chr__name', tx, names[n.id] || String(n.t || n.o || ''));
+                if (!c.row) div('bs-chr__sub', tx, here ? [tag, when].filter(Boolean).join(' · ') : tag ? when : '');
+                cellEls[n.id] = { el: el, cell: c, th: th, n: n, im: null, tag: here ? ['Вы здесь', tag].filter(Boolean).join(' · ') : tag, when: when, soon: soon };
+                mark(cellEls[n.id]);
                 $(el).on('hover:focus', function () { focus = c; follow(); details(); })
                     .on('hover:enter', function () { openFilm(n); });
             });
         }
+        /** ✓ досмотрен или полоска начатого — поверх кадра. Тот же результат — DOM не трогаем: при возврате на экран
+         *  (досмотрели фильм и нажали «Назад», B6) отметки перечитываются у всех узлов, меняются только изменившиеся. */
+        function mark(ce) {
+            var wv = ce.soon ? 0 : watched(ce.n);
+            if (wv === ce.wv) return;
+            ce.wv = wv;
+            if (ce.mk) { if (ce.mk.parentNode) ce.mk.parentNode.removeChild(ce.mk); ce.mk = null; }
+            if (wv === 'done') { ce.mk = div('bs-chr__check', ce.th, '✓'); $(ce.el).addClass('bs-chr__node--done'); return; }
+            $(ce.el).removeClass('bs-chr__node--done');
+            if (wv > 0) { ce.mk = div('bs-chr__bar', ce.th); div('', ce.mk).style.width = Math.min(100, wv) + '%'; }
+        }
+        function remark() { Object.keys(cellEls).forEach(function (id) { mark(cellEls[id]); }); }
         /** Строка внизу: полное название фильма в фокусе, год, место в истории. */
         function details() {
             var ce = focus && cellEls[focus.id];
@@ -940,6 +1006,8 @@ var BSChrono = (function () {
                 return picsAt();
             }
             if (sl) {
+                // поле — безопасная зона 5 % ширины и запас на рост узла в фокусе (1.1) с рамкой
+                pad = Math.max(pad, SAFE * (window.innerWidth || view) + 0.8 * em);
                 var max = Math.max(0, base + track.offsetWidth - view);
                 if (right - shift > view - pad) shift = right - view + pad;
                 if (left - shift < pad) shift = left - pad;
@@ -1060,6 +1128,7 @@ var BSChrono = (function () {
         this.start = function () {
             if (dead) return;
             var C = Lampa.Controller;
+            if (model && lay) remark();
             C.add('content', {
                 link: self,
                 // схема из кеша рисуется ещё до показа экрана (высота 0) — размер и середину считаем, когда он на экране
@@ -1101,7 +1170,8 @@ var BSChrono = (function () {
             '.bs-chr__dash{position:absolute;z-index:0;width:0;border-left:.15em dashed #7AA7FF}',
             '.bs-chr__dashh{position:absolute;z-index:0;height:0;border-top:.15em dashed #7AA7FF}',
             '.bs-chr__node{position:absolute;z-index:1;width:' + LAY.c.nw + 'em;border-radius:.45em;overflow:hidden;background:#1C1C1C;' + tr('transition', 'transform .15s') + '}',
-            '.bs-chr__node--here{width:' + LAY.c.hw + 'em;box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .3em #fff}',
+            // «Вы здесь» — не рамкой (белая рамка — только у фокуса, иначе на экране два «выбранных», обзор 2026-12-24 B3)
+            '.bs-chr__node--here{width:' + LAY.c.hw + 'em}',
             // будущий фильм: тусклый только кадр, текст читается (аудит дизайна 17)
             '.bs-chr__node--soon .bs-chr__img--on{opacity:.55}',
             '.bs-chr__node--soon.focus .bs-chr__img--on{opacity:1}',
@@ -1141,6 +1211,8 @@ var BSChrono = (function () {
             '.bs-chr:not(.bs-chr--s) .bs-chr__info{left:1.9em;right:5vw;bottom:4.55em;font-size:1.4em;line-height:1.25;white-space:normal;word-wrap:break-word;padding:.08em 0}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__legend{left:2em;right:5vw;bottom:5.55vh;font-size:1.34em;line-height:1.2}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__lg{margin-right:1.1em}',
+            // «Как в Lampa»: «Вы здесь» — красная полоса по верху узла (цвет полосы просмотра) и красная метка
+            '.bs-chr:not(.bs-chr--s) .bs-chr__node--here:before{content:"";position:absolute;z-index:2;left:0;top:0;right:0;height:.3em;background:' + COLORS.here + ';pointer-events:none}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__hint{float:none;display:block;margin-top:.18em}',
             '.bs-chrono-btn svg{width:1.4em;height:1.4em}',
             // «Стрим»: сразу за «Смотреть» (там порядок кнопок задаёт CSS)
@@ -1185,10 +1257,12 @@ var BSChrono = (function () {
         return [
             '.bs-chr.bs-chr--s{background:' + NIGHT + ';color:' + SCR + '}',
             // шапка — как заголовок экранов «Стрима» («Фильмы»), ниже края на 5 %
-            X + '.bs-chr__head{top:2.5em}',
+            X + '.bs-chr__head{top:2.5em;left:5vw}',
             X + '.bs-chr__kick{font-size:1.3em;font-weight:700;letter-spacing:.02em;text-transform:none;color:' + FOG + '}',
             X + '.bs-chr__title{margin-top:.1em;font-size:2.05em;color:' + SCR + '}',
-            X + '.bs-chr__toggle{top:2.7em}',
+            X + '.bs-chr__toggle{top:2.7em;right:5vw}',
+            // дорожка от безопасной зоны 5 % (B7: фокус был в 38–50 px от края при 1920); сдвиг к фокусу держит то же поле (follow)
+            X + '.bs-chr__track{left:5vw}',
             X + '.bs-chr__mode{position:relative;z-index:0;margin-left:1.2em;padding:.5em 1.1em;border-radius:999px;background:' + BTN + ';color:' + FOG + ';font-size:1.3em;font-weight:600;' + move + '}',
             X + '.bs-chr__mode:before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;background:' + SCR + ';opacity:0;' + fade + '}',
             X + '.bs-chr__mode--on{background:' + EVE + ';color:' + SCR + ';font-weight:800}',
@@ -1218,8 +1292,8 @@ var BSChrono = (function () {
             X + '.bs-chr__name{font-size:1.3em;color:' + SCR + '}',
             X + '.bs-chr__sub{font-size:1.3em;color:' + FOG + '}',
             // строки внизу (в своём шрифте 1.3em): название в фокусе; под ним — условные знаки и подсказка пульта (две строки)
-            X + '.bs-chr__info{left:2em;right:2em;bottom:5.1em;font-size:1.3em;line-height:1.25;color:' + SCR + '}',
-            X + '.bs-chr__legend{left:2em;right:2em;bottom:1.95em;font-size:1.3em;line-height:1.3;color:' + FOG + '}',
+            X + '.bs-chr__info{left:5vw;right:5vw;bottom:5.1em;font-size:1.3em;line-height:1.25;color:' + SCR + '}',
+            X + '.bs-chr__legend{left:5vw;right:5vw;bottom:1.95em;font-size:1.3em;line-height:1.3;color:' + FOG + '}',
             X + '.bs-chr__lg-line{background:' + FOG + '}',
             X + '.bs-chr__hint{float:none;display:block;margin-top:.2em;color:' + FOG + '}',
             'body.bs-stream-lite .bs-chr--s .bs-chr__mode,' + LITE + '.bs-chr__mode:before,' + LITE + '.bs-chr__node,' + LITE + '.bs-chr__node:after{-webkit-transition:none;transition:none}'
@@ -1261,7 +1335,7 @@ var BSChrono = (function () {
     }
 
     return { start: start, probe: probe, load: load, open: open,
-        _sparql: sparql, _commonPrefix: commonPrefix, _soon: soonOf, _fromIndex: fromIndex, _idxBuild: idxBuild, _indexReady: indexReady, DATA: DATA, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
+        _sparql: sparql, _commonPrefix: commonPrefix, _labels: labels, _niceTitle: niceTitle, _shared: shared, _soon: soonOf, _fromIndex: fromIndex, _idxBuild: idxBuild, _indexReady: indexReady, DATA: DATA, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
         _collName: collName, _tmdbUrls: tmdbUrls, _cacheGet: cacheGet, _cachePut: cachePut, _onFull: onFull, _curOf: curOf,
         _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; dataBase = mirrorSaved(); }, _idx: function () { return idx; }, WD_URLS: WD_URLS };
 })();
