@@ -26,6 +26,22 @@ html body .noty.noty--visible {
   -webkit-transform: translate(-50%, 0) !important;
           transform: translate(-50%, 0) !important;
 }
+/* Открыт плеер: внизу — полоса и кнопки панели плеера (и «Следующая серия»), сообщение там закрывало кнопки (владелец
+ * 2026-12-24). Пока плеер открыт (класс bs-player-open — bsplayer.js), сообщение вверху по центру, ниже края безопасной
+ * зоны; селектор сильнее правила «Стрима» (body.bs-stream.bs-stream-top .noty, нижний правый угол). */
+html body.bs-player-open div.noty.noty {
+  left: 50% !important;
+  right: auto !important;
+  top: 6% !important;
+  bottom: auto !important;
+  max-width: 50% !important;
+  -webkit-transform: translate(-50%, -1.2em) !important;
+          transform: translate(-50%, -1.2em) !important;
+}
+html body.bs-player-open div.noty.noty.noty--visible {
+  -webkit-transform: translate(-50%, 0) !important;
+          transform: translate(-50%, 0) !important;
+}
 html body .noty .noty__body {
   padding: 0.9em 1.6em 0.95em !important;
   text-align: center !important;

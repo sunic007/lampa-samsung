@@ -15696,6 +15696,14 @@ async function serviceTests() {
     t('источник: с касанием подсказка без кнопок пульта, с пультом — прежняя', /Нажмите на источник, чтобы смотреть из него/.test(part) && /say\('ОК — смотреть из этого источника'/.test(part) && !/hint\.textContent = [^!]/.test(part.replace(/hint\.textContent = !touchUi/, '')));
     t('источник: место под нижнюю панель телефона — по настоящей панели (.navigation-bar), не числом', /querySelector\('\.navigation-bar'\)/.test(part) && /\.bs-sx \.bs-sx__pad\{display:block\}/.test(st) && /'\.bs-sx__pad\{display:none/.test(st));
 }
+/* ---- 2026-12-24 владелец: в открытом плеере сообщение («Источник не найден» и т. п.) закрывало кнопки панели внизу ---- */
+{
+    const css = fs.readFileSync(path.join(SRC, 'bs.css'), 'utf8'), pl = fs.readFileSync(path.join(SRC, 'bsplayer.js'), 'utf8');
+    const rule = (css.match(/html body\.bs-player-open div\.noty\.noty \{([^}]*)\}/) || ['', ''])[1];
+    t('плеер открыт: сообщение вверху (top, bottom:auto), не внизу над панелью', /top:\s*6%\s*!important/.test(rule) && /bottom:\s*auto\s*!important/.test(rule) && /left:\s*50%/.test(rule));
+    t('плеер открыт: правило сильнее правила «Стрима» (body.bs-stream.bs-stream-top .noty) и без z-index', /html body\.bs-player-open div\.noty\.noty/.test(css) && !/z-index/.test(rule));
+    t('плеер: класс bs-player-open ставится на start и снимается на destroy', /follow\('start', function \(\) \{ playerOpenCls\(true\); \}\)/.test(pl) && /follow\('destroy', function \(\) \{ playerOpenCls\(false\); \}\)/.test(pl));
+}
 /* ==== BUG-005:begin ==== */
 /* ---- BUG-005: белый экран при (пере)загрузке. Стили в <head> держат первый кадр, пока не придут (с jsDelivr — до секунд,
  *      замер: 5 с задержки стилей = 5 с белого экрана). Файлы стилей остаются в <head> на прежнем месте (порядок каскада
