@@ -928,7 +928,7 @@ function dashEnv(o) {
     e.put(VSRV + 'dash/dash.js'); e.timers.forEach(x => x.on && x.f()); e.timers.length = 0;
     e.seen = []; e.opened = true;
     e.PV = { url(src, q) { e.seen.push(src + ':' + typeof e.ctx.dashjs + (q ? ':q' : '') + (this === e.PV ? '' : ':this?')); return 'r'; } };
-    e.ctx.window.Lampa.PlayerVideo = e.PV; e.ctx.window.Lampa.Player = { opened: () => e.opened }; e.ctx.Lampa = e.ctx.window.Lampa;
+    e.ctx.window.Lampa.PlayerVideo = e.PV; e.follow = {}; e.ctx.window.Lampa.Player = { opened: () => e.opened, listener: { follow(n, f) { e.follow[n] = f; } } }; e.ctx.Lampa = e.ctx.window.Lampa;
     e.M._installDash();
     e.srv = () => e.added.filter(n => n.src && /^http:\/\/lampa\.byskaz\.ru\/lampa-main\/vender\/dash\/dash\.js/.test(n.src));
     return e;
@@ -971,6 +971,24 @@ t('dash: пока ждём, открыли другое видео или зак
     const f = dashEnv();
     f.PV.url('http://x/a.mpd'); f.opened = false; f.ctx.dashjs = {}; f.srv()[0].onload();
     return f.seen.length === 0 && f.srv().length === 1;
+})());
+t('dash: закрыли плеер, пока ждём, и открыли снова (IPTV) -> брошенное видео не запускается', (() => {
+    const e = dashEnv();
+    e.PV.url('http://x/a.mpd');
+    if (typeof e.follow.destroy !== 'function') return false;
+    e.opened = false; e.follow.destroy({}); e.opened = true;                       // закрыт и снова открыт, url ещё не звали
+    e.ctx.dashjs = {}; e.srv()[0].onload();
+    return e.seen.length === 0;
+})());
+t('библиотеки: после итога обработчики сняты с обоих <script> (ядро не держим через узлы)', (() => {
+    const e = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', timers: true }), s = e.put(VSRV + 'hls/hls.js');
+    s.onerror(); const s2 = e.added[1]; s2.onload();
+    const a = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', timers: true }), n = a.put(VSRV + 'hls/hls.js');
+    n.onload();
+    const b = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', timers: true }), m = b.put(VSRV + 'hls/hls.js');
+    m.onerror(); const m2 = b.added[1]; b.timers.filter(x => x.on)[0].f();
+    return s.log.join() === 'load' && !s.onload && !s.onerror && !s2.onload && !s2.onerror && n.log.join() === 'load' && !n.onload && !n.onerror
+        && m.log.join() === 'error' && !m.onload && !m.onerror && !m2.onload && !m2.onerror;
 })());
 t('dash: не откладывали (ядро само загрузило) -> плеер не трогаем', (() => {
     const e = featuresWith({ src: 'server', rel: '3.5.4', core: '3.5.5', xhr: DASH_BIG });

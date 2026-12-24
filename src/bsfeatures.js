@@ -75,12 +75,16 @@ var BSFeatures = (function () {
      * а повторный onerror (сторож ядра) во время неё сразу отдаёт ядру ошибку. */
     var VENDER_WAIT_MS = 20000;
     function venderFallback(n, url, parent, append) {
-        var load = n.onload, error = n.onerror, started = false, done = false, timer = null;
+        var load = n.onload, error = n.onerror, started = false, done = false, timer = null, srv = null;
         function fin(ok) {
             if (done) return;
             done = true;
             if (timer) { try { clearTimeout(timer); } catch (e) {} timer = null; }
             var f = ok ? load : error;
+            // итог отдан — обработчики снимаем с обоих <script> и ссылки на функции ядра не держим (узлы остаются в DOM)
+            load = error = null;
+            try { n.onload = n.onerror = null; if (srv) srv.onload = srv.onerror = null; } catch (e) {}
+            srv = null;
             try { if (typeof f === 'function') f.call(n); } catch (e) {}
         }
         n.onload = function () { fin(true); };
@@ -89,7 +93,7 @@ var BSFeatures = (function () {
             if (started) return fin(false);                       // сторож ядра: запасная загрузка так и не ответила
             started = true;
             try {
-                var s = document.createElement('script');
+                var s = srv = document.createElement('script');
                 s.onload = function () { fin(true); };
                 s.onerror = function () { fin(false); };
                 s.async = true; s.__bsSrv = true;
@@ -106,10 +110,11 @@ var BSFeatures = (function () {
      * что и раньше, вызов остаётся синхронным.
      * Файл из пакета не прочитался — без dash.js ядро отдало бы .mpd браузеру, и видео не пошло бы. Поэтому этот вызов
      * PlayerVideo.url откладываем, пока библиотека не придёт с сервера (не дольше DASH_WAIT_MS; потом — как без неё).
-     * За это время открыли другое видео или закрыли плеер — отложенный запуск отменяется. Сервер не дал библиотеку
+     * За это время открыли другое видео или закрыли плеер — отложенный запуск отменяется (закрытие плеера меняет
+     * dashSeq: иначе плеер, открытый заново до своего url — IPTV с замком на канале, — получил бы брошенное видео). Сервер не дал библиотеку
      * или не уложился в срок — следующий .mpd пробует заново.
      * Выключатель: localStorage bs_dash_defer = 'false'. */
-    var dashDeferred = false, dashScript = null, dashCbs = [], DASH_WAIT_MS = 10000;
+    var dashDeferred = false, dashSeq = 0, dashScript = null, dashCbs = [], DASH_WAIT_MS = 10000;
     function dashSkip(url) { return /\/vender\/dash\/dash\.js/.test(String(url || '')) && on('bs_dash_defer', true) && !!localVender(url); }
     /** Сразу, из пакета. true — dashjs есть. */
     function dashNow() {
@@ -160,15 +165,16 @@ var BSFeatures = (function () {
         if (!done) timer = setTimeout(function () { timer = null; if (f === dashScript) dashEnd(f); else once(); }, DASH_WAIT_MS);
     }
     function installDash() {
-        var PV = Lampa.PlayerVideo, orig = PV.url, seq = 0;
+        var PV = Lampa.PlayerVideo, orig = PV.url;
         if (!orig || PV.__bsDash) return;
         PV.__bsDash = true;
+        try { Lampa.Player.listener.follow('destroy', function () { dashSeq++; }); } catch (e) {}
         var wrap = function (src) {
-            var my = ++seq, self = this, args = arguments, wait = false;
+            var my = ++dashSeq, self = this, args = arguments, wait = false;
             try { wait = dashDeferred && /\.mpd/.test(String(src)) && !dashNow(); } catch (e) { wait = false; }
             if (!wait) return orig.apply(this, arguments);
             try {
-                dashFetch(function () { if (my === seq && playerOpen()) orig.apply(self, args); });
+                dashFetch(function () { if (my === dashSeq && playerOpen()) orig.apply(self, args); });
             } catch (e) { return orig.apply(this, arguments); }
         };
         if (orig.__bs) wrap.__bs = true;
