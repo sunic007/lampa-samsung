@@ -879,6 +879,172 @@ t('dash: при запуске не грузим (ядру — «загруже�
     const d = e.put(VSRV + 'dash/dash.js'), h = e.put(VSRV + 'hls/hls.js');
     return e.added.length === 1 && e.added[0] === h && d.log.join() === 'load' && e.M._dashDeferred() === true;
 })());
+/* ---- плагины Skaz — после главной (bsfeatures.js, skazHold): privateinit.js byskaz держим до готовой главной ---- */
+const SKAZ_PI = 'http://lampa.byskaz.ru/plugins/privateinit.js?v=3';
+/* o: { ls: localStorage, deep: start_deep_link, noCs: у движка нет document.currentScript, srcBusy: BSSources.pending() } */
+function skazEnv(o) {
+    o = o || {};
+    const e = featuresWith({ src: 'server', ls: o.ls || {}, timers: true }), c = e.ctx, w = c.window;
+    c.console = { log() {} };
+    e.now = 1700000000000; e.follows = []; e.keys = []; e.busy = !!o.srcBusy; e.hooks = { settings: [], toggle: [] };
+    vm.runInContext('Date', c).now = () => e.now;
+    if (!o.noCs) c.document.currentScript = null;
+    if (o.deep) w.start_deep_link = o.deep;
+    w.addEventListener = (n, f) => { if (n === 'keydown') e.keys.push(f); };
+    w.removeEventListener = (n, f) => { e.keys = e.keys.filter(x => x !== f); };
+    w.BSSources = { pending: () => e.busy, mainId: () => o.main || 'z01' };
+    w.Lampa = c.Lampa = {
+        Listener: { follow(n, f) { e.follows.push({ n, f }); } },
+        Settings: { listener: { follow(n, f) { e.hooks.settings.push(f); } } },
+        Controller: { listener: { follow(n, f) { e.hooks.toggle.push(f); } } }
+    };
+    /** Прошло ms: по шагу 500 мс срабатывают заведённые таймеры (как в браузере, по одному разу каждый). */
+    e.pass = ms => { for (let left = ms; left > 0; left -= 500) { e.now += 500; e.timers.filter(x => x.on && x.ms <= 500).forEach(x => { x.on = false; x.f(); }); } };
+    e.ready = () => { w.appready = true; };
+    e.count = () => e.added.filter(n => /privateinit/.test(n.src)).length;
+    e.event = (n, ev) => e.follows.filter(x => x.n === n).forEach(x => x.f(ev));
+    return e;
+}
+t('Skaz после главной: без входа в Skaz privateinit.js до готовой главной не грузится (было: сразу при запуске)', (() => {
+    const e = skazEnv(); e.put(SKAZ_PI);
+    const before = e.count(); e.pass(2000);
+    return before === 0 && e.count() === 0 && e.M.skazHeld() === true;
+})());
+t('Skaz после главной: главная готова, пульт молчит -> через 3 с тот же <script>, один раз, с меткой дня', (() => {
+    const e = skazEnv(), s = e.put(SKAZ_PI);
+    e.pass(1500); e.ready(); e.pass(2500);
+    const early = e.count(); e.pass(1500);
+    const once = e.count(); e.pass(30000);
+    return early === 0 && once === 1 && e.count() === 1 && e.added[0] === s && /privateinit\.js\?v=3&_bs=/.test(s.src) && s.log.length === 0 && e.M.skazHeld() === false;
+})());
+t('Skaz после главной: вход в CUB / ключ Skaz / свой плагин Skaz / главный источник Skaz / недавно смотрел -> сразу, как раньше', (() => {
+    const now = e => e.put(SKAZ_PI) && e.count() === 1 && e.M.skazHeld() === false;
+    const lastuse = skazEnv({ ls: { bs_srv_lastuse: String(1700000000000 - 3600000) } }), old = skazEnv({ ls: { bs_srv_lastuse: String(1700000000000 - 8 * 24 * 3600000) } });
+    old.put(SKAZ_PI);
+    return now(skazEnv({ ls: { account_email: 'a@b.c' } })) && now(skazEnv({ ls: { skaz_account_key: 'k' } }))
+        && now(skazEnv({ ls: { plugins: JSON.stringify([{ url: 'http://skaz.tv/onlines.js', status: 1 }]) } }))
+        && now(skazEnv({ ls: { bs_src_main: 'skaz', bs_src_main_by: 'user' } })) && now(skazEnv({ main: 'skaz' })) && now(lastuse)
+        && old.count() === 0;
+})());
+t('Skaz после главной: вход пустой («""», false) и выключенный свой плагин — не пользователь Skaz', (() => {
+    const e = skazEnv({ ls: { account_email: '""', skaz_account_key: 'false', plugins: JSON.stringify([{ url: 'http://skaz.tv/onlines.js', status: 0 }, { url: 'http://lampa.byskaz.ru/plugins/p.js', status: 1 }]) } });
+    e.put(SKAZ_PI);
+    return e.count() === 0;
+})());
+t('Skaz после главной: выключатель bs_skaz_defer=false / нет document.currentScript -> сразу, как раньше', (() => {
+    const a = skazEnv({ ls: { bs_skaz_defer: 'false' } }), b = skazEnv({ noCs: true });
+    a.put(SKAZ_PI); b.put(SKAZ_PI);
+    return a.count() === 1 && b.count() === 1 && !a.M.skazHeld() && !b.M.skazHeld();
+})());
+t('Skaz после главной: Lampa открывается не с главной (ссылка, экран плагина, источник kp, тема Skaz, раздел плагина вкладкой) -> сразу', (() => {
+    const now = o => { const e = skazEnv(o); e.put(SKAZ_PI); return e.count() === 1; };
+    return now({ deep: { component: 'full' } }) && now({ ls: { start_page: 'last', activity: JSON.stringify({ component: 'tvskaz' }) } })
+        && now({ ls: { source: 'kp' } }) && now({ ls: { theme_select: 'neon' } }) && now({ ls: { bs_svc_mine: 'netflix,sec_a_radio' } })
+        && !now({ ls: { start_page: 'last', activity: JSON.stringify({ component: 'bs_turk' }), source: 'cub', theme_select: 'default', bs_svc_mine: 'netflix,sec_tv' } });
+})());
+t('Skaz после главной: листают пультом — ждём тишины, но не дольше 20 с после запуска', (() => {
+    const e = skazEnv(); e.put(SKAZ_PI); e.ready(); e.pass(500);
+    for (let i = 0; i < 38; i++) { e.keys.forEach(f => f()); e.pass(500); }
+    const held = e.count() === 0; e.keys.forEach(f => f()); e.pass(1000);
+    return held && e.count() === 1 && e.keys.length === 0;
+})());
+t('Skaz после главной: бесплатные источники ещё подключаются — сначала они', (() => {
+    const e = skazEnv({ srcBusy: true }); e.put(SKAZ_PI); e.ready(); e.pass(6000);
+    const held = e.count() === 0; e.busy = false; e.pass(500);
+    return held && e.count() === 1;
+})());
+t('Skaz после главной: «app ready» так и не пришёл — всё равно грузим (раньше сторожа ядра на 60 с)', (() => {
+    const e = skazEnv(); e.put(SKAZ_PI); e.pass(44000);
+    const held = e.count() === 0; e.pass(1500);
+    return held && e.count() === 1;
+})());
+t('Skaz после главной: по требованию — настройки, меню, BSFeatures.skazNow() -> сразу и один раз', (() => {
+    const a = skazEnv(), b = skazEnv(), c = skazEnv(), d = skazEnv();
+    [a, b, c, d].forEach(e => { e.put(SKAZ_PI); e.ready(); e.pass(500); });
+    a.hooks.settings.forEach(f => f({ name: 'main' }));
+    b.hooks.toggle.forEach(f => f({ name: 'content' })); const notYet = b.count() === 0; b.hooks.toggle.forEach(f => f({ name: 'menu' }));
+    const r1 = c.M.skazNow('тест'), r2 = c.M.skazNow('тест');
+    d.event('activity', { type: 'start', component: 'tvskaz' });
+    [a, b, c, d].forEach(e => e.pass(30000));
+    return a.count() === 1 && notYet && b.count() === 1 && r1 === true && r2 === false && c.count() === 1 && d.count() === 1;
+})());
+t('Skaz после главной: открыли карточку — не ждём тишины пульта, но после бесплатных источников; другие экраны не торопят', (() => {
+    const e = skazEnv({ srcBusy: true }); e.put(SKAZ_PI); e.ready(); e.pass(500);
+    e.event('activity', { type: 'start', component: 'category_full' }); e.event('activity', { type: 'start', component: 'full' });
+    e.pass(500); const held = e.count() === 0; e.busy = false; e.pass(500);
+    const x = skazEnv(); x.put(SKAZ_PI); x.ready(); x.pass(500); x.event('activity', { type: 'start', component: 'lampac_z' }); x.pass(500);
+    return held && e.count() === 1 && x.count() === 0;
+})());
+t('Skaz после главной: плагину Skaz, который ждёт «app ready», отдаём событие сами — один раз каждому, и через минуту тоже (медленная сеть); чужим — нет', (() => {
+    const e = skazEnv(); e.put(SKAZ_PI); e.ready(); e.pass(4000);
+    const L = e.ctx.window.Lampa.Listener, got = [];
+    e.ctx.document.currentScript = { src: 'http://lampa.byskaz.ru/plugins/record.js?_bs=1' };
+    L.follow('app', ev => got.push('skaz:' + ev.type)); L.follow('full', () => got.push('full'));
+    e.ctx.document.currentScript = { src: 'http://z01.online/live' };
+    L.follow('app', ev => got.push('z01:' + ev.type));
+    e.ctx.document.currentScript = null;
+    L.follow('app', ev => got.push('none:' + ev.type));
+    e.pass(500);
+    const first = got.join(); e.pass(61000);
+    e.ctx.document.currentScript = { src: 'http://skaz.tv/tv.js' };
+    const late = ev => got.push('late:' + ev.type);
+    L.follow('app', late); L.follow('app', late); e.pass(500);
+    return first === 'skaz:ready' && got.join() === 'skaz:ready,late:ready' && e.follows.filter(x => x.n === 'app').length === 5;
+})());
+t('Skaz после главной: загрузили до «app ready» (по требованию/сразу) — событие не подменяем', (() => {
+    const e = skazEnv(); e.put(SKAZ_PI); e.M.skazNow('тест');
+    const a = skazEnv({ ls: { account_email: 'a@b.c' } }); a.put(SKAZ_PI); a.ready(); a.pass(5000);
+    return !e.ctx.window.Lampa.Listener.follow.__bsSkaz && !a.ctx.window.Lampa.Listener.follow.__bsSkaz;
+})());
+t('Skaz после главной: другие скрипты byskaz/Skaz и второй privateinit.js не держим', (() => {
+    const e = skazEnv(); e.put('http://lampa.byskaz.ru/plugins/p.js'); e.put('http://skaz.tv/tv.js?reset=1'); e.put(SKAZ_PI); e.put(SKAZ_PI);
+    return e.added.length === 3 && e.count() === 1;
+})());
+/* «Телеканалы» (bstv.js) открыли раньше, чем пришла цепочка Skaz: плитка «TV Skaz» добавляется на открытую витрину, когда
+ * появился пункт меню; не дольше 20 с и только пока витрина открыта. */
+function tvWatchEnv() {
+    const e = { timers: [], alive: true, has: false, added: 0 };
+    const ctx = { console: { log() {} }, JSON, Math, Date, String, Object, Array, RegExp, parseInt, isNaN, Lampa: {}, $: () => ({ length: 0 }),
+        setTimeout: (f, ms) => { e.timers.push({ f, ms, on: true }); return e.timers.length; }, clearTimeout: id => { if (id && e.timers[id - 1]) e.timers[id - 1].on = false; } };
+    ctx.window = ctx; ctx.location = { protocol: 'http:', hash: '' }; ctx.localStorage = { getItem: () => null, setItem() {} };
+    vm.createContext(ctx); vm.runInContext(fs.readFileSync(path.join(SRC, 'bstv.js'), 'utf8') + ';this.M=BSTv;', ctx);
+    e.watch = ctx.M._t.skazTileWatch;
+    e.step = n => { for (let i = 0; i < n; i++) e.timers.filter(x => x.on).forEach(x => { x.on = false; x.f(); }); };
+    e.live = () => e.timers.filter(x => x.on).length;
+    e.start = () => e.watch(() => e.alive, () => e.has, () => { e.added++; });
+    return e;
+}
+t('Телеканалы и Skaz после главной: пункт «TV Skaz» появился при открытой витрине — плитка добавлена один раз, опрос кончился', (() => {
+    const e = tvWatchEnv(); if (typeof e.watch !== 'function') return false;
+    e.start(); e.step(3); const none = e.added === 0 && e.live() === 1;
+    e.has = true; e.step(1); e.step(5);
+    return none && e.added === 1 && e.live() === 0;
+})());
+t('Телеканалы и Skaz после главной: витрину закрыли / прошло 20 с — плитку не ставим, таймеров не остаётся', (() => {
+    const a = tvWatchEnv(), b = tvWatchEnv(), c = tvWatchEnv(); if (typeof a.watch !== 'function') return false;
+    a.start(); a.step(2); a.alive = false; a.has = true; a.step(3);
+    const stop = b.start(); b.step(1); stop(); b.has = true; b.step(3);
+    c.start(); c.step(60); const quiet = c.live() === 0; c.has = true; c.step(3);
+    const total = c.timers.reduce((x, y) => x + y.ms, 0);
+    return a.added === 0 && a.live() === 0 && b.added === 0 && b.live() === 0 && quiet && c.added === 0 && total <= 20500 && total >= 19500;
+})());
+t('Телеканалы и Skaz после главной: витрина следит за пунктом, только когда цепочку откладывали; закрытие снимает опрос; фокус не трогаем', (() => {
+    const src = fs.readFileSync(path.join(SRC, 'bstv.js'), 'utf8'), open = src.slice(src.indexOf('    function open() {'), src.indexOf("Lampa.Controller.toggle('bstv_shop');"));
+    const close = src.slice(src.indexOf('    function closeShop(keep) {'), src.indexOf('    function open() {'));
+    return /skazDeferred\(\)/.test(open) && /shop\.skazStop = skazTileWatch\(/.test(open) && /skazStop\(\)/.test(close)
+        && /insertBefore|\.before\(/.test(open) && !/collectionFocus\(false/.test(open.slice(open.indexOf('skazTileWatch('), open.indexOf('$(\'body\').append(root)')));
+})());
+t('Skaz после главной: BSFeatures.skazDeferred() — только когда цепочку придерживали', (() => {
+    const a = skazEnv(), b = skazEnv({ ls: { bs_skaz_defer: 'false' } });
+    const before = a.M.skazDeferred(); a.put(SKAZ_PI); b.put(SKAZ_PI); a.M.skazNow('тест');
+    return before === false && a.M.skazDeferred() === true && b.M.skazDeferred() === false;
+})());
+t('Skaz после главной: «пользователь Skaz» совпадает с bssources.js (вход, ключ, свой плагин)', (() => {
+    const cases = [{}, { account_email: 'a@b.c' }, { account_email: '""' }, { skaz_account_key: 'k' }, { skaz_account_key: 'null' },
+        { plugins: JSON.stringify(['https://skaztv.online/tv.js']) }, { plugins: JSON.stringify([{ url: 'http://skaz.team/x.js', status: 0 }]) },
+        { plugins: JSON.stringify([{ url: 'http://lampa.byskaz.ru/plugins/p.js', status: 1 }]) }, { plugins: '{oops' }];
+    return cases.every(ls => load('bssources.js', 'BSSources', Object.assign({}, ls)).M._skazUser() === skazEnv({ ls }).M._skazUser());
+})());
 t('dash: ядро новее сверенного / выключатель bs_dash_defer=false -> грузится при запуске, как раньше', (() => {
     const a = featuresWith({ src: 'server', rel: '3.5.4', core: '3.5.5' }), sa = a.put(VSRV + 'dash/dash.js');
     const b = featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', ls: { bs_dash_defer: 'false' } }), sb = b.put(VSRV + 'dash/dash.js');

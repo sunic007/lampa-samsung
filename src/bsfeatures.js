@@ -69,6 +69,151 @@ var BSFeatures = (function () {
         var src = typeof bsSource !== 'undefined' ? bsSource : '';
         return src === 'local' || src === 'bundled' || ((src === 'cache' || src === 'server') && venderKnownCore()) ? 'vender/' + m[1] : '';
     }
+    /* ---------- плагины Skaz — после главной (2.4.89, владелец: «купил или авторизовался в Сказ — пусть через Сказ») ----------
+     * lampainit.js byskaz делает два дела: (1) ставит window.lampa_settings — это нужно до запуска Lampa, остаётся как было
+     * (loader.js ждёт его, bsInitWait); (2) как только появилась Lampa, грузит plugins/privateinit.js, а тот — всю цепочку
+     * Skaz: стиль меню, радио, подборки, каталог, bundle.js, прокси TMDB, kp.js, tv.js (377 КБ) и из него onlines.js
+     * (324 КБ). Замер (Chromium, UA Tizen, CPU ×6): privateinit 683–839 мс, tv.js 200–257 мс, onlines 108–275 мс работы
+     * главного потока — ровно когда строится главная. Откладываем одно место — сам <script> privateinit.js (держим
+     * узел, который ядро отдало в appendChild, и вставляем его позже: адрес и обработчики — те же, загрузка одна):
+     *  (а) главная готова: через SK_AFTER после 'app ready', пульт молчит SK_IDLE, бесплатные источники (BSSources)
+     *      уже подключились; листают дольше — всё равно через SK_MAX; 'ready' не пришёл — через SK_HARD (у ядра на
+     *      этом <script> свой сторож на 60 с — успеваем раньше);
+     *  (б) сразу — открыли настройки Lampa или левое меню (там пункты и раздел Skaz), наши «Телеканалы» (TV Skaz),
+     *      либо позвали BSFeatures.skazNow(); открыли карточку — как только подключатся бесплатные источники.
+     * Как раньше, сразу при запуске (skazDeferOk): человек пользуется Skaz (вход в CUB/Skaz, свой плагин Skaz, главный
+     * источник — Skaz, недавно смотрел через Skaz); Lampa открывается не с главной (ссылка, последний экран плагина,
+     * сборка «только IPTV»); главная строится не из cub/tmdb (источник kp даёт kp.js); тема Skaz (interface_mod);
+     * раздел плагина стоит вкладкой в «Мои сервисы»; старый Tizen без document.currentScript; метка bs_skaz_defer = 'false'.
+     * Плагины Skaz позднюю загрузку умеют (window.appready), кроме тех, что ждут только событие 'app ready' (радио,
+     * season-episode, сам privateinit): им отдаём это событие сами (skazReplayHook; чей обработчик — по
+     * document.currentScript, хосты FRESH_HOSTS). Без срока: цепочка вставлена после 'app ready', значит, каждый её
+     * скрипт, когда бы ни пришёл (медленная сеть — и через минуту), настоящего события уже не увидит. */
+    var SKAZ_INIT = /^https?:\/\/([a-z0-9-]+\.)*byskaz\.ru\/plugins\/privateinit\.js/i,
+        SKAZ_OWN = /^(https?:)?\/\/([a-z0-9-]+\.)*(skaz\.tv|skaztv\.online|skaztv\.top|skaz\.team)\//i;
+    var SK_AFTER = 3000, SK_IDLE = 1500, SK_STEP = 500, SK_MAX = 20000, SK_HARD = 45000, SK_USE_LIFE = 7 * 24 * 3600 * 1000;
+    // экраны ядра, с которых Lampa может открыться при «начинать с последнего» без плагинов Skaz
+    var SK_CORE_START = ['main', 'full', 'category', 'category_full', 'actor', 'favorite', 'torrents', 'mytorrents', 'relise', 'timetable', 'subscribes', 'company', 'feed',
+        'bookmarks', 'episodes', 'myperson', 'ai_facts', 'ai_recommendations', 'discuss', 'recomend', 'watch_history', 'friend', 'achievements'],
+        SK_COMP = /skaz|radiovera|porborki/i;      // экраны плагинов Skaz (tvskaz, lampacskaz, skazcard, радио, подборки)
+    var skz = null;      // {state: 'held' | 'fired', node, parent, heldAt, readyAt, lastKey, timer, keys, want, why, firedAt, replay, seen}
+    function lsFilled(k) { var v = lsGet(k); return !!v && v !== '""' && v !== 'null' && v !== 'false'; }
+    /** Человек пользуется Skaz — то же, что skazUser() в bssources.js (вход в CUB или Skaz, свой плагин Skaz в
+     *  «Расширениях»), плюс: Skaz выбран главным источником или через него недавно смотрели (bs_srv_lastuse, skazauto.js). */
+    function skazUser() {
+        if (lsFilled('account_email') || lsFilled('skaz_account_key')) return true;
+        var list = null, i, p, url, t;
+        try { list = JSON.parse(lsGet('plugins') || '[]'); } catch (e) { list = null; }
+        if (Object.prototype.toString.call(list) === '[object Array]') {
+            for (i = 0; i < list.length; i++) {
+                p = list[i]; url = typeof p === 'string' ? p : p && (p.url || p.link);
+                if (url && SKAZ_OWN.test(String(url)) && (typeof p === 'string' || p.status === undefined || +p.status)) return true;
+            }
+        }
+        if (lsGet('bs_src_main') === 'skaz' && lsGet('bs_src_main_by') !== 'auto') return true;
+        try { if (window.BSSources && typeof window.BSSources.mainId === 'function' && window.BSSources.mainId() === 'skaz') return true; } catch (e) {}
+        t = parseInt(lsGet('bs_srv_lastuse'), 10) || 0;
+        return t > 0 && Date.now() - t < SK_USE_LIFE;
+    }
+    /** Откладывать ли цепочку Skaz в этом запуске (причины «нет» — в описании выше). */
+    function skazDeferOk() {
+        var v, act = null;
+        if (lsGet('bs_skaz_defer') === 'false') return false;
+        try { if (!('currentScript' in document)) return false; } catch (e) { return false; }
+        if (skazUser()) return false;
+        try { if (window.start_deep_link || (window.lampa_settings && window.lampa_settings.iptv)) return false; } catch (e) { return false; }
+        v = lsGet('source');
+        if (v && v !== 'cub' && v !== 'tmdb') return false;
+        v = lsGet('theme_select');
+        if (v && v !== 'default') return false;
+        if (/sec_[at]_/.test(String(lsGet('bs_svc_mine') || ''))) return false;
+        if (lsGet('start_page') === 'last') {
+            try { act = JSON.parse(lsGet('activity') || 'null'); } catch (e) { return false; }
+            if (act && act.component && SK_CORE_START.indexOf(String(act.component)) < 0 && !/^bs/.test(String(act.component))) return false;
+            if (act && act.source && act.source !== 'cub' && act.source !== 'tmdb') return false;
+        }
+        return true;
+    }
+    function skazSrcBusy() { try { return !!(window.BSSources && typeof window.BSSources.pending === 'function' && window.BSSources.pending()); } catch (e) { return false; } }
+    /** Из appendChild: это <script> privateinit.js и его надо придержать — true (узел не вставлен, вставим в skazFire). */
+    function skazHold(n, parent) {
+        if (skz || !SKAZ_INIT.test(String(n.getAttribute('src') || '')) || !skazDeferOk()) return false;
+        var d = skz = { state: 'held', node: n, parent: parent, heldAt: Date.now(), readyAt: 0, lastKey: 0, timer: null, keys: null, want: false, why: '', firedAt: 0 };
+        d.keys = function () { d.lastKey = Date.now(); };
+        try { window.addEventListener('keydown', d.keys, true); } catch (e) {}
+        d.timer = setTimeout(skazTick, SK_STEP);
+        console.log('BS skaz', 'плагины Skaz — после главной');
+        return true;
+    }
+    function skazTick() {
+        var d = skz, now = Date.now();
+        if (!d || d.state !== 'held') return;
+        d.timer = null;
+        if (now - d.heldAt >= SK_HARD) return skazFire('срок');
+        if (!d.readyAt && window.appready) { d.readyAt = now; try { skazWatch(); } catch (e) {} }
+        if (d.readyAt) {
+            if (now - d.readyAt >= SK_MAX) return skazFire('срок после запуска');
+            if (!skazSrcBusy() && (d.want || (now - d.readyAt >= SK_AFTER && now - d.lastKey >= SK_IDLE))) return skazFire(d.want ? d.why : 'главная готова');
+        }
+        d.timer = setTimeout(skazTick, SK_STEP);
+    }
+    /** Вставить придержанный <script> (один раз). true — вставили сейчас. */
+    function skazFire(why) {
+        var d = skz;
+        if (!d || d.state !== 'held') return false;
+        d.state = 'fired';
+        d.firedAt = Date.now();
+        if (d.timer) { clearTimeout(d.timer); d.timer = null; }
+        try { window.removeEventListener('keydown', d.keys, true); } catch (e) {}
+        console.log('BS skaz', 'подключаю плагины Skaz:', why);
+        try { if (window.appready) { d.replay = true; d.seen = []; skazReplayHook(); } } catch (e) {}
+        var n = d.node, parent = d.parent;
+        d.node = d.parent = d.keys = null;
+        // через текущий appendChild (наш перехват и чужие): skz уже есть — второй раз не придержим, метка дня (freshUrl) ставится как раньше
+        try { Node.prototype.appendChild.call(parent, n); } catch (e) { console.log('BS skaz', e && e.message); }
+        return true;
+    }
+    /** Нужны сейчас (настройки, меню, «Телеканалы»): true — цепочка была придержана и пошла грузиться. */
+    function skazNow(why) { return skazFire(why || 'по требованию'); }
+    /** Нужны скоро (открыта карточка): без ожидания тишины пульта, но после бесплатных источников. */
+    function skazSoon(why) { var d = skz; if (d && d.state === 'held' && !d.want) { d.want = true; d.why = why || 'карточка'; } }
+    /** После запуска Lampa: что из открытого требует плагины Skaz сразу. */
+    function skazWatch() {
+        try { Lampa.Settings.listener.follow('open', function () { skazNow('настройки'); }); } catch (e) {}
+        try { Lampa.Controller.listener.follow('toggle', function (e) { if (e && e.name === 'menu') skazNow('меню'); }); } catch (e) {}
+        try {
+            Lampa.Listener.follow('activity', function (e) {
+                if (!e || e.type !== 'start' || !skz || skz.state !== 'held') return;
+                var c = String(e.component || '');
+                if (c === 'full') skazSoon('карточка');
+                else if (SK_COMP.test(c)) skazNow('экран ' + c);
+            });
+        } catch (e) {}
+    }
+    /** Скрипт, который сейчас выполняется, — плагин byskaz/Skaz. */
+    function skazScript() {
+        try { var s = document.currentScript; return !!(s && FRESH_HOSTS.test(String(s.src || s.getAttribute('src') || ''))); } catch (e) { return false; }
+    }
+    /** Цепочку вставили после 'app ready' (d.replay): обработчикам этого события из плагинов Skaz отдаём его сами — один раз
+     *  каждому (d.seen), без срока. Цепочку не откладывали или вставили до 'app ready' — обёртки нет вовсе. Не снимаем её
+     *  (как hookFollow в bssources.js): для чужих скриптов и других событий она прозрачна. */
+    function skazReplayHook() {
+        var L = Lampa.Listener, F = L && L.follow;
+        if (typeof F !== 'function' || F.__bsSkaz) return;
+        var wrap = function (name, fn) {
+            try {
+                var d = skz;
+                if (name === 'app' && typeof fn === 'function' && d && d.replay && d.seen.indexOf(fn) < 0 && skazScript()) {
+                    d.seen.push(fn);
+                    setTimeout(function () { try { fn({ type: 'ready' }); } catch (e) { console.log('BS skaz ready', e && e.message); } }, 0);
+                }
+            } catch (e) {}
+            return F.apply(this, arguments);
+        };
+        wrap.__bsSkaz = true;
+        L.follow = wrap;
+    }
+
     /** Файл из пакета не загрузился (нет в старом пакете, не прочитался) — один раз тот же адрес с сервера. Ядро получает
      * ровно один ответ (onload или onerror): у него на этом <script> свой сторож на 60 с (putScriptAsync зовёт s.onerror()),
      * а библиотеки идут очередью по одной — молчащий сервер не должен её держать. Поэтому у запасной загрузки свой срок,
@@ -201,6 +346,7 @@ var BSFeatures = (function () {
             NP.appendChild = function (n) {
                 try {
                     if (n && n.tagName === 'SCRIPT' && n.src) {
+                        if (skazHold(n, this)) return n;       // privateinit.js byskaz — после главной (см. skazHold)
                         var url = n.getAttribute('src'), local = n.__bsSrv ? '' : localVender(url);
                         if (local && dashSkip(url)) {
                             dashDeferred = true;
@@ -1534,5 +1680,5 @@ var BSFeatures = (function () {
     return {
         _iptvToggle: iptvToggle, _iptvLists: IPTV_LISTS, _iptvFix: iptvFix, _iptvInstalled: iptvInstalled, _iptvAuto: iptvAuto, _iptvMenuOff: iptvMenuOff, _iptvDeferWrap: iptvDeferWrap, _iptvDeferLoad: iptvDeferLoad, _iptvGroup: iptvGroup, _iptvChannel: iptvChannel, _iptvLook: iptvLook,
         _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _stickyWrap: stickyWrap, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _imgLoad: imgLoad, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
-        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _installDash: installDash, _dashDeferred: function () { return dashDeferred; }, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
+        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _installDash: installDash, skazNow: skazNow, skazHeld: function () { return !!skz && skz.state === 'held'; }, skazDeferred: function () { return !!skz; }, _skazUser: skazUser, _skazDeferOk: skazDeferOk, _skazTick: skazTick, _skazSoon: skazSoon, _skazState: function () { return skz; }, _dashDeferred: function () { return dashDeferred; }, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
 })();
