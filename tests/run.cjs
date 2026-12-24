@@ -221,6 +221,33 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     let res = null; try { res = ctx.Node.prototype.appendChild.call({}, bad); } catch (e) { res = 'throw'; }
     t('перехваты сети: ошибка в нашей части — appendChild всё равно выполнен', res === bad && appended[0] === bad);
 }
+{
+    // Фон Lampa на ТВ по умолчанию выключен (замер: классика −68 % работы на кнопку, три холста ~25 МБ); разово, выбор человека важнее
+    const run = (store, o) => {
+        o = o || {};
+        const sets = [];
+        const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } } };
+        if (o.tv !== undefined) w.BSDevice = { tv: () => o.tv, weak: () => false };
+        const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {} } }), Node: function () {}, document: {}, console: { log() {} },
+            setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, Date, Math, JSON };
+        if (o.lampa) { ctx.Lampa = { Storage: { set: (k, v) => { sets.push([k, v]); store[k] = String(v); } } }; w.Lampa = ctx.Lampa; }
+        ctx.Node.prototype = { appendChild() {} }; w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8') + ';this.M=BSFeatures;', ctx);
+        return { store, sets };
+    };
+    let r = run({}, { tv: true });
+    t('фон на ТВ: не настраивали — выключен до старта Lampa (строкой false)', r.store.background === 'false' && r.store.bs_bg_tv1 === '1');
+    r = run({ background: 'true' }, { tv: true });
+    t('фон на ТВ: человек включал сам — не трогаем', r.store.background === 'true' && r.store.bs_bg_tv1 === '1');
+    r = run({ bs_bg_tv1: '1' }, { tv: true });
+    t('фон на ТВ: разово — потом включил/сбросил, второй раз не выключаем', !('background' in r.store));
+    r = run({}, { tv: false });
+    t('фон на ТВ: телефон/браузер — как раньше', !('background' in r.store) && !('bs_bg_tv1' in r.store));
+    r = run({}, {});
+    t('фон на ТВ: нет bsdevice.js — ничего не меняем', !('background' in r.store));
+    r = run({}, { tv: true, lampa: true });
+    t('фон на ТВ: Lampa уже запущена (плагин Android) — через Lampa.Storage.set, чтобы она применила сразу', r.sets.length === 1 && r.sets[0][0] === 'background' && r.sets[0][1] === 'false');
+}
 
 {
     // Сезонное оформление (владелец 2026-12-11): время года по дате, лёгкий эффект, не мешает смотреть

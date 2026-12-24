@@ -87,6 +87,22 @@ var BSFeatures = (function () {
         }
     })();
 
+    /* Фон Lampa на телевизоре по умолчанию выключен (2.4.85). Размытый фон — три полноэкранных canvas (~25 МБ) и
+     * перерисовка через секунду на каждой карточке. Замер (Chromium, UA Tizen, CPU ×6, 16 кнопок на главной):
+     * классический вид 12,1 → 4,0 с работы главного потока, отрисовка 7,8 → 0,7 с; «Стрим» (свой фон, ядро и так
+     * прячет под opacity:0) 9,7 → 8,1 с. Разово (bs_bg_tv1): только если человек сам фон не настраивал — в
+     * localStorage нет 'background'; включал («true») — не трогаем. Настройка Lampa «Фон» остаётся — вернуть можно.
+     * Пишем до старта Lampa, строкой, как «Плавный режим»; Lampa уже запущена (плагин Android) — через Storage.set. */
+    function bgTvDefault() {
+        if (lsGet('bs_bg_tv1') || !dev('tv')) return false;
+        lsSet('bs_bg_tv1', '1');
+        if (lsGet('background') !== null) return false;
+        try { if (window.Lampa && Lampa.Storage && typeof Lampa.Storage.set === 'function') { Lampa.Storage.set('background', 'false'); return true; } } catch (e) {}
+        lsSet('background', 'false');
+        return true;
+    }
+    try { bgTvDefault(); } catch (e) {}
+
     /* ---------- 1. Быстрый старт ---------- */
 
     function installFastStart() {
