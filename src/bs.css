@@ -68,6 +68,15 @@ html body.bs-player-open div.noty.noty.noty--visible {
 .bs-pstats__row { margin-top: 0.1em; }
 .bs-pstats__k { color: #9fd3ff; margin-right: 0.45em; }
 .bs-pstats__row--verdict .bs-pstats__v { color: #ffd27a; }
+.bs-pstats__row--warn .bs-pstats__v { color: #ff9a8a; }
+/* журнал событий (страница 2): строка — одна линия, длинное обрезается многоточием; пустые строки не занимают места */
+.bs-pstats__row[class*="bs-pstats__row--log"] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bs-pstats__row[class*="bs-pstats__row--log"] .bs-pstats__k { display: none; }
+/* «Отчёт QR-кодом»: QR слева (белое поле — для камеры телефона), тот же текст справа */
+.bs-pstats-qr { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-align: start; -webkit-align-items: flex-start; align-items: flex-start; }
+.bs-pstats-qr__code { -webkit-flex: none; flex: none; width: 21em; height: 21em; padding: 0.5em; margin-right: 1.2em; background: #fff; border-radius: 0.4em; color: #000; }
+.bs-pstats-qr__code svg { width: 100%; height: 100%; display: block; }
+.bs-pstats-qr__text { white-space: pre-wrap; font-size: 1.3em; line-height: 1.3; word-break: break-word; }
 html body .noty .noty__body {
   padding: 0.9em 1.6em 0.95em !important;
   text-align: center !important;

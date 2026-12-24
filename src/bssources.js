@@ -1441,7 +1441,11 @@ var BSSources = (function () {
             return true;
         } catch (e) { log('заставка', e.message); veilOff(); identityEnd(); return false; }
     }
-    function veilSay(t) { try { if (veil) veil.el.find('.bs-veil__text').text(String(t)); } catch (e) {} }
+    function veilSay(t) {
+        try { if (veil) veil.el.find('.bs-veil__text').text(String(t)); } catch (e) {}
+        // журнал «Статистики для сисадмина» (bsplayer.js): какой источник и вариант пробовали, что не открылось
+        try { var P = window.BSPlayer; if (veil && P && P.note) P.note('src', String(t)); } catch (e) {}
+    }
     /** «Источник 2 из 5 · Z01 · 12 с» и полоска: какой по счёту источник проверяем (search.tried) из включённых (order),
      *  секунды — с начала поиска; полоска — доля пройденных источников. */
     function veilProgress(now) {
