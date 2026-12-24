@@ -3225,6 +3225,14 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         t('settled: главный так и не зарегистрировался — через 12 с всё равно зовём (дальше обычный порядок)', before === 0 && n === 1); }
     d.S.settled(() => calls++);
     t('settled: после загрузки — сразу', calls === 3);
+    {   // ревью Codex: загрузка кончилась, опрос остановлен, а главным выбрали незарегистрированный плагин (Lordfilm) в течение
+        // 12 с — pending снова true; ждущий не должен повиснуть навсегда
+        const x = mkD({}); x.S.start(); x.S._deferFire('тест'); x.ok.forEach(f => f()); x.comps.lampac_z = function () {}; x.run(300);
+        x.store.bs_src_main = 'lordfilm'; x.store.bs_src_main_by = 'user';
+        let n = 0; x.S.settled(() => n++);
+        const early = n; x.run(13000);
+        t('settled: главный сменили после загрузки — ждущий всё равно получит ответ (не позже срока 12 с)', early === 0 && n === 1);
+    }
 }
 /* ---- bssources.js: серверы Lampac (akter-black, maxvol); Skaz, Z01 и свой Lampac не задеты. С 2026-12-05 (владелец: «не надо их
  * отключать… он автоматом должен») akter-black включён по умолчанию; maxvol в сквозной проверке не показал ничего — выключен ---- */

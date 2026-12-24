@@ -882,7 +882,9 @@ var BSSources = (function () {
         if (typeof cb !== 'function') return;
         if (!deferPending()) { cb(); return; }
         settledCbs.push(cb);
-        deferFire('ждут источники');
+        // ещё не грузили — начинаем (settleCheck позовёт загрузка); уже загружено, а опрос стоит (главный сменили на плагин
+        // без экрана) — опрашиваем снова: deferPending сам станет false не позже DEFER_GRACE, ждущий не повиснет
+        if (!deferFire('ждут источники') && defer && defer.state === 'done' && settleTimer === null) settleCheck();
     }
     /** Плагины ещё грузятся (или ещё не начинали): «Смотреть» ждёт главный источник, а не берёт запасной. После загрузки
      *  скрипта-загрузчика (Z01: z01.online/live грузит ru.z01.online — 234 КБ без кэша, замер до 3+ с) ещё до DEFER_GRACE
