@@ -2442,14 +2442,15 @@ async function voicePlayer(width) {
             await page.evaluate(() => { Lampa.Noty.show('Источник не найден — проверка места сообщения'); Lampa.PlayerPanel.show(true); Lampa.PlayerPanel.visible(true); });
             await page.waitForTimeout(700);
             const nb = await page.evaluate(() => { const n = document.querySelector('.noty'), p = document.querySelector('.player-panel'); if (!n || !p) return null;
-                const a = n.getBoundingClientRect(), b = p.getBoundingClientRect(), cs = getComputedStyle(n);
+                const a = n.getBoundingClientRect(), b = p.getBoundingClientRect(), cs = getComputedStyle(n), ttl = document.querySelector('.player-info__name'), tb = ttl && ttl.getBoundingClientRect();
                 return { cls: document.body.className.indexOf('bs-player-open') >= 0, vis: +cs.opacity > 0.5, noty: [Math.round(a.left), Math.round(a.top), Math.round(a.width), Math.round(a.height)], panelTop: Math.round(b.top),
-                    over: a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right, inside: a.top >= 0 && a.left >= 0 && a.right <= innerWidth }; });
+                    over: a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right, overTitle: !!tb && tb.width > 0 && a.bottom > tb.top && a.top < tb.bottom && a.right > tb.left && a.left < tb.right, inside: a.top >= 0 && a.left >= 0 && a.right <= innerWidth }; });
             rep.steps.push({ notice: nb });
             if (!nb) fail(name + ': нет .noty или .player-panel для проверки места сообщения');
             else {
                 if (!nb.cls) fail(name + ': у body нет класса bs-player-open при открытом плеере');
                 if (nb.over) fail(name + ': сообщение перекрывает панель плеера (' + JSON.stringify(nb) + ')');
+                if (nb.overTitle) fail(name + ': сообщение перекрывает название в плеере (' + JSON.stringify(nb) + ')');
                 if (!nb.inside) fail(name + ': сообщение выходит за экран (' + JSON.stringify(nb) + ')');
             }
             if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'voice-notice-' + width + '.png') });

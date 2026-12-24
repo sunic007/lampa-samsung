@@ -15700,7 +15700,7 @@ async function serviceTests() {
 {
     const css = fs.readFileSync(path.join(SRC, 'bs.css'), 'utf8'), pl = fs.readFileSync(path.join(SRC, 'bsplayer.js'), 'utf8');
     const rule = (css.match(/html body\.bs-player-open div\.noty\.noty \{([^}]*)\}/) || ['', ''])[1];
-    t('плеер открыт: сообщение вверху (top, bottom:auto), не внизу над панелью', /top:\s*6%\s*!important/.test(rule) && /bottom:\s*auto\s*!important/.test(rule) && /left:\s*50%/.test(rule));
+    t('плеер открыт: сообщение справа под часами (top, bottom:auto), не внизу над панелью и не над названием слева', /top:\s*15%\s*!important/.test(rule) && /bottom:\s*auto\s*!important/.test(rule) && /right:\s*2\.5%/.test(rule) && /max-width:\s*34%/.test(rule));
     t('плеер открыт: правило сильнее правила «Стрима» (body.bs-stream.bs-stream-top .noty) и без z-index', /html body\.bs-player-open div\.noty\.noty/.test(css) && !/z-index/.test(rule));
     t('плеер: класс bs-player-open ставится на start и снимается на destroy', /follow\('start', function \(\) \{ playerOpenCls\(true\); \}\)/.test(pl) && /follow\('destroy', function \(\) \{ playerOpenCls\(false\); \}\)/.test(pl));
 }
