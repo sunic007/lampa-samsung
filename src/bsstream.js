@@ -946,6 +946,40 @@ var BSStream = (function () {
     var TN = { on: false, el: null, items: {}, shown: false, cur: '', want: '', prev: '', going: false, fromMenu: false, set: null, foc: null,
         hidden: false, clockT: 0, focF: null, back: null };
 
+    /* Шапка Lampa до первого экрана (ядро 3.5.4: заставка гаснет сразу — 0 мс + 250 мс вместо 1000 + 500). Меню сверху прячет
+     * .head только классом bs-tn-on, а его ставит первый экран; до него на миг видна шапка ядра (логотип, поиск, колокольчик,
+     * профиль). Выбран «Стрим» с меню сверху — прячем шапку сразу при загрузке модуля (класс на html и свой маленький стиль:
+     * стили модуля ставятся только при включении). Снимается на первом экране (topScreen), при выключении меню (topOff) и
+     * через 30 с на всякий случай. Классический вид, настройки и «Назад» не трогает: класса там нет. */
+    var BOOT_CLS = 'bs-tn-boot', BOOT_CSS_ID = 'bs-tn-boot-css';
+    function bootOn() {
+        try {
+            var d = document.documentElement, v = lsGet('bs_home_style'), st;
+            if (v && v.charAt(0) === '"') v = v.slice(1, -1);              // Lampa.Storage может записать строку в кавычках
+            if (!d || v !== 'stream' || lsGet(TOP_KEY) === 'false') return;
+            if (!document.getElementById(BOOT_CSS_ID)) {
+                st = document.createElement('style');
+                st.id = BOOT_CSS_ID;
+                st.type = 'text/css';
+                st.appendChild(document.createTextNode('html.' + BOOT_CLS + ' .head{display:none}'));
+                (document.head || document.getElementsByTagName('head')[0] || d).appendChild(st);
+            }
+            if (!hasCls(d, BOOT_CLS)) d.className = (d.className ? d.className + ' ' : '') + BOOT_CLS;
+            clearTimeout(TN.bootT);
+            TN.bootT = setTimeout(bootOff, 30000);
+        } catch (e) {}
+    }
+    function bootOff() {
+        try {
+            clearTimeout(TN.bootT);
+            TN.bootT = 0;
+            var d = document.documentElement, st = document.getElementById(BOOT_CSS_ID);
+            if (d && hasCls(d, BOOT_CLS)) d.className = (' ' + d.className + ' ').replace(' ' + BOOT_CLS + ' ', ' ').replace(/^\s+|\s+$/g, '');
+            if (st && st.parentNode) st.parentNode.removeChild(st);
+        } catch (e) {}
+    }
+    bootOn();
+
     /** Меню сверху нужно: «Стрим» включён и его не выключили запасным ключом. */
     function topWanted() { return S.on && lsGet(TOP_KEY) !== 'false'; }
     // Platform.screen('tv') also matches desktop browsers; use the device detector instead.
@@ -977,6 +1011,7 @@ var BSStream = (function () {
     }
     /** Меню сверху убрать (не ТВ, «Стрим» выключили, выключатель): классы и сама строка. */
     function topOff() {
+        bootOff();                                                 // шапку Lampa до первого экрана больше не прячем
         TN.on = false;
         TN.shown = false;
         clearTimeout(TN.clockT);
@@ -1191,6 +1226,7 @@ var BSStream = (function () {
     function topScreen(o) {
         if (!TN.on) return;
         var c = o && o.component, sec = secAt(o);
+        if (c) bootOff();                                          // первый экран: шапку дальше ведёт bs-tn-on
         // экран раздела Lampa, открытый с вкладки главной (secBarSync): меню и на нём, выбрано «Для вас» — он часть главной
         TN.shown = !!c && (TOP_SCREENS.hasOwnProperty(c) || !!sec);
         TN.cur = sec ? 'home' : TN.shown ? topSection(o) : '';
@@ -13016,10 +13052,12 @@ var BSStream = (function () {
             NS + '.modal__button{background:' + BTN + ';border-radius:' + PILL + ';font-weight:700}',
             F(NS + '.modal__button') + '{background:' + SCR + ';color:' + NIGHT + '}',
             NS + '.settings-input__content{background:' + DUSK + '}',
-            NS + '.settings-input__input{font-weight:700;border-bottom:.12em solid ' + SCR + '}',
+            // без своей черты снизу: в ядре 3.5.4 поле ввода — полоса со своим фоном, черта ложилась внутрь неё (в 3.5.3 поле и без неё видно)
+            NS + '.settings-input__input{font-weight:700}',
             NS + '.settings-input .simple-keyboard .hg-button{background:' + EVE + ';border-radius:.5em;font-weight:600}',
             NS + '.settings-input .simple-keyboard .hg-button.focus,' + NS + '.settings-input .simple-keyboard .hg-button:hover{background:' + SCR + ';color:' + NIGHT + '}',
-            NS + '.settings-input .simple-keyboard .hg-button.focus:after,' + NS + '.settings-input .simple-keyboard .hg-button:hover:after{-webkit-filter:invert(1);filter:invert(1)}',
+            // значки клавиш в 3.5.4 — svg цвета текста (на белой клавише тёмные сами); прежнее :after{filter:invert} — для картинок-значков
+            // 3.5.3, их в 3.5.4 нет; для 3.5.3 клавишу в фокусе и так обращает общее правило bs.css (.hg-button.focus:after)
             NS + '.pincode{background:' + NIGHT + '}',
             NS + '.pincode__title{font-weight:800}',
             NS + '.pincode__code>div{background:' + EVE + '}',

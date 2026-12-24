@@ -1346,10 +1346,12 @@
             NS + '.modal__button{background:' + BTN + ';border-radius:' + PILL + ';font-weight:700}',
             F(NS + '.modal__button') + '{background:' + SCR + ';color:' + NIGHT + '}',
             NS + '.settings-input__content{background:' + DUSK + '}',
-            NS + '.settings-input__input{font-weight:700;border-bottom:.12em solid ' + SCR + '}',
+            // без своей черты снизу: в ядре 3.5.4 поле ввода — полоса со своим фоном, черта ложилась внутрь неё (в 3.5.3 поле и без неё видно)
+            NS + '.settings-input__input{font-weight:700}',
             NS + '.settings-input .simple-keyboard .hg-button{background:' + EVE + ';border-radius:.5em;font-weight:600}',
             NS + '.settings-input .simple-keyboard .hg-button.focus,' + NS + '.settings-input .simple-keyboard .hg-button:hover{background:' + SCR + ';color:' + NIGHT + '}',
-            NS + '.settings-input .simple-keyboard .hg-button.focus:after,' + NS + '.settings-input .simple-keyboard .hg-button:hover:after{-webkit-filter:invert(1);filter:invert(1)}',
+            // значки клавиш в 3.5.4 — svg цвета текста (на белой клавише тёмные сами); прежнее :after{filter:invert} — для картинок-значков
+            // 3.5.3, их в 3.5.4 нет; для 3.5.3 клавишу в фокусе и так обращает общее правило bs.css (.hg-button.focus:after)
             NS + '.pincode{background:' + NIGHT + '}',
             NS + '.pincode__title{font-weight:800}',
             NS + '.pincode__code>div{background:' + EVE + '}',

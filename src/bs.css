@@ -149,7 +149,7 @@ html body.bs-panel-up .bs-toast {
 .simple-keyboard .hg-button.focus svg:not([fill="none"]) { fill: currentColor; }
 .simple-keyboard .hg-button[data-skbtn^="{"] { background: rgba(255, 255, 255, 0.16); }
 .simple-keyboard .hg-button[data-skbtn^="{"].focus { background: #fff; }
-.search__keypad .simple-keyboard .hg-button-SPACE { min-width: 9em; }
+/* Пробел: своей ширины не задаём - ядро 3.5.4 раскладывает клавиши сеткой (hg-span-N), а 3.5.3 само даёт ему 7em (от 991 px). */
 .search__keypad { padding: 0.6em 1.5em 0.3em; }
 
 /* Telegram: подключение с телефона по QR (bstg.js) */

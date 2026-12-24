@@ -1189,7 +1189,9 @@ function bsLsOn(k, def) { var v = null; try { v = window.localStorage.getItem(k)
 var BS_SETTINGS_HIDE_IF = [
     { sel: '[data-name="player"], [data-name="player_hls_method"]', when: function () { return bsLsOn('bs_player_auto', true); } },
     { sel: '[data-name="player_torrent"], .settings-folder[data-component="parser"], .settings-folder[data-component="server"]',
-        when: function () { return !bsLsOn('bs_torrents', false); } },
+        // парсер ядра уже включён (plugin torr.to и т. п. ставит parser_use сам) — папки видны: иначе не дойти до «Другой
+        // торрент-сервер» ядра 3.5.4 и сервера TorrServer
+        when: function () { return !bsLsOn('bs_torrents', false) && !bsLsOn('parser_use', false); } },
     { sel: '[data-name="sisi_pin_manage"]', when: function () { return true; } }
 ];
 function bsSettingsHideLampa(body) {
@@ -1522,6 +1524,7 @@ var BS_STAGES = {
     'Plugins initialization': 'готовлю плагины',
     'Proxy initialization': 'проверяю регион и прокси',
     'Account initialization': 'вход в аккаунт',
+    'Plugins, proxy and account initialization': 'готовлю плагины, прокси и аккаунт',   // ядро 3.5.4: один этап вместо трёх
     'Loading plugins': 'загружаю плагины',
     'Loading language': 'загружаю язык'
 };

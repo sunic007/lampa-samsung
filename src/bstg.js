@@ -1745,7 +1745,9 @@ var BSTelegram = (function () {
     }
     /** Экранная клавиатура поиска: набрали текст и ушли вниз (история, источники, результаты) - прячется, результаты
      *  поднимаются наверх; вернулись к вводу - появляется снова. Lampa сама её не прячет. Контроллер клавиатуры в
-     *  Lampa называется 'keybord'. */
+     *  Lampa называется 'keybord'. Ядро 3.5.4: недавние запросы и микрофон — строка над клавиатурой (контроллер
+     *  'search_history'); вверх на неё клавиатуру не прячем, иначе результаты прыгают. */
+    var KB_KEEP = { keybord: 1, search: 1, search_history: 1 };
     function searchKeypad() {
         if (searchKeypad.on || !Lampa.Controller || !Lampa.Controller.listener) return;
         searchKeypad.on = true;
@@ -1754,7 +1756,7 @@ var BSTelegram = (function () {
                 var body = $('body'), input = $('.search .search__input');
                 if (!body.hasClass('search--open')) return body.removeClass('bs-kb-hidden');
                 var typed = input.hasClass('filled') && $.trim(input.text()) !== '';
-                body.toggleClass('bs-kb-hidden', !!typed && e.name !== 'keybord' && e.name !== 'search');
+                body.toggleClass('bs-kb-hidden', !!typed && !KB_KEEP.hasOwnProperty(e && e.name));
             } catch (x) {}
         });
     }

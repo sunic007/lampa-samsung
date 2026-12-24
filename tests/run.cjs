@@ -7489,6 +7489,29 @@ async function serviceTests() {
         const item = (x, k) => items(x).find(i => i.getAttribute('data-top') === k) || null;
         const plain = mkStream({ net, store: { bs_stream_topnav: 'true' } }); plain.tick(); plain.M.start(); plain.Y.start();
         t('меню сверху: «Как в Lampa» — строки нет, классов нет (классический вид не меняется)', !bar(plain) && !/bs-stream-top|bs-tn-/.test(plain.body.className));
+        // ядро 3.5.4 гасит заставку сразу (0 мс + 250 вместо 1000 + 500): шапка Lampa (.head) не должна мелькнуть до первого экрана
+        {
+            let act = null; const fns = {};
+            const lam = { Listener: { follow: (n, f) => { fns[n] = f; }, remove() {} }, Activity: { active: () => act, push() {}, replace() {}, backward() {} } };
+            const b = mkStream({ net, store: TNS, appready: false, lampa: lam });
+            const boot = z => /(^|\s)bs-tn-boot(\s|$)/.test(z.document.documentElement.className || '');
+            const bootCss = z => z.document.getElementById('bs-tn-boot-css');
+            const cssText = z => (bootCss(z) ? bootCss(z).children.map(c => c._t || '').join('') : '');
+            t('шапка 3.5.4: «Стрим» с меню сверху — шапка Lampa спрятана сразу при загрузке модуля', boot(b) && /html\.bs-tn-boot \.head\{display:none\}/.test(cssText(b)));
+            b.tick();
+            t('шапка 3.5.4: «Стрим» включился до первого экрана — шапка всё ещё спрятана', boot(b) && /bs-stream-top/.test(b.body.className));
+            act = { component: 'main' };
+            if (fns.activity) fns.activity({ type: 'start', component: 'main', object: act });
+            t('шапка 3.5.4: первый экран — класс и стиль сняты, шапку дальше прячет bs-tn-on', !boot(b) && !bootCss(b) && /(^|\s)bs-tn-on(\s|$)/.test(b.body.className));
+            const cl = mkStream({ net, store: { bs_stream_topnav: 'true' }, appready: false });
+            t('шапка 3.5.4: классический вид — шапку не прячем', !boot(cl) && !bootCss(cl));
+            const rl = mkStream({ net, store: { bs_home_style: 'stream', bs_stream_topnav: 'false' }, appready: false });
+            t('шапка 3.5.4: «Стрим» с полосой (меню сверху выключено) — шапку не прячем', !boot(rl));
+            const q = mkStream({ net, store: { bs_home_style: '"stream"', bs_stream_topnav: 'true' }, appready: false, lampa: { Activity: { active: () => null, push() {}, replace() {}, backward() {} } } });
+            t('шапка 3.5.4: значение в кавычках (Lampa.Storage) — тоже «Стрим»', boot(q));
+            q.M.enable(); q.M.disable();
+            t('шапка 3.5.4: «Стрим» выключили до первого экрана — шапку больше не прячем', !boot(q) && !bootCss(q));
+        }
         const x = mkStream({ net, store: TNS }); x.tick(); x.Y.start(); x.M.start();
         const T = x.M._top;
         // playwright есть не везде (CI ставит его только для browser-smoke): без него эту проверку вёрстки пропускаем,
@@ -16485,6 +16508,33 @@ async function serviceTests() {
     t('озвучка: bsfix помнит последнюю запрошенную страницу плагина и не мешает запросу', c.__bsReqUrl === 'http://s.test/lite/b?id=5&t=2' && c.asked.length === 1 && r === 7);
     c.getFileUrl({ url: 'http://s.test/lite/b/video?e=2', season: 2, episode: 2, voice_name: 'LostFilm' }, () => {});
     t('озвучка: bsfix помнит подпись озвучки включённой записи', F.M.current().voice === 'LostFilm');
+}
+{   /* ядро 3.5.4: мелкие поправки (аудит 2026-12-24) */
+    const rd = f => fs.readFileSync(path.join(SRC, f), 'utf8');
+    const tg = rd('bstg.js'), ld = rd('loader.js'), bcss = rd('bs.css'), st = rd('bsstream.js');
+    {   // клавиатура поиска: строка недавних запросов над ней (контроллер 'search_history') — клавиатуру не прячем
+        const m = tg.match(/var KB_KEEP = (\{[^}]*\});/);
+        const keep = m ? vm.runInNewContext('(' + m[1] + ')') : {};
+        t('поиск 3.5.4: вверх на недавние запросы (search_history) клавиатура не прячется', !!keep.search_history && !!keep.keybord && !!keep.search && /!KB_KEEP\.hasOwnProperty\(e && e\.name\)/.test(tg));
+    }
+    {   // этап загрузки 3.5.4 — по-русски
+        const a = ld.indexOf('var BS_STAGES'), stg = vm.runInNewContext('(' + ld.slice(ld.indexOf('{', a), ld.indexOf('};', a) + 1) + ')');
+        t('загрузка 3.5.4: этап «Plugins, proxy and account initialization» по-русски', stg['Plugins, proxy and account initialization'] === 'готовлю плагины, прокси и аккаунт' && stg['Account initialization'] === 'вход в аккаунт');
+    }
+    t('клавиатура 3.5.4: своей ширины пробела нет (ломала сетку hg-span)', !/hg-button-SPACE\s*\{[^}]*min-width/.test(bcss));
+    t('ввод 3.5.4: в «Стриме» у поля ввода нет черты снизу и нет invert для картинок-значков клавиш',
+        !/settings-input__input\{[^}]*border-bottom/.test(st) && !/settings-input \.simple-keyboard \.hg-button\.focus:after/.test(st) && /settings-input__input\{font-weight:700\}/.test(st));
+    {   // папки торрентов: парсер ядра включён (plugin torr.to) — видны и при выключенных «Торрентах»
+        const a = ld.indexOf('function bsLsOn'), b = ld.indexOf('];', ld.indexOf('var BS_SETTINGS_HIDE_IF')) + 2;
+        const hideIf = store => {
+            const ctx = { window: { localStorage: { getItem: k => (k in store ? store[k] : null) } } };
+            vm.createContext(ctx); vm.runInContext(ld.slice(a, b) + ';this.H=BS_SETTINGS_HIDE_IF;', ctx);
+            const r = ctx.H.find(x => x.sel.indexOf('player_torrent') >= 0); return !!r.when();
+        };
+        t('торренты: по умолчанию папки парсера и TorrServer спрятаны', hideIf({}) === true && hideIf({ parser_use: 'false' }) === true);
+        t('торренты: парсер ядра включён (parser_use) — папки видны («Другой торрент-сервер» 3.5.4)', hideIf({ parser_use: 'true' }) === false);
+        t('торренты: «Торренты» Sunic Apps включены — папки видны, как раньше', hideIf({ bs_torrents: 'true' }) === false);
+    }
 }
 serviceTests().then(() => Promise.all(layoutChecks)).catch(e => { fail++; console.log('FAIL служба: исключение', e && e.stack); }).then(() => {
     console.log(pass + ' passed, ' + fail + ' failed');
