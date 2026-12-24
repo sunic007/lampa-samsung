@@ -137,13 +137,27 @@ var BSContinue = (function () {
         } catch (x) { return null; }
     }
 
-    /** Чья запись главнее: ours — {pos, dur, at}, tl — {time, percent, duration, updated}. 'ours' | 'lampa' | ''. */
-    function pickLater(ours, tl) {
+    /** Ядро 3.5.4 штампует свои отметки серий не точным временем, а «начало минуты + сезон·1000 + серия» (секунды
+     *  теряются; 3.5.3 и фильмы — точные мс). Такой штамп узнаём по остатку от минуты. s, e — сезон и серия записи. */
+    function minuteStamp(updated, s, e) {
+        s = s | 0; e = e | 0;
+        return e > 0 && s >= 0 && s * 1000 + e < 60000 && updated % 60000 === s * 1000 + e;
+    }
+
+    /** Чья запись главнее: ours — {pos, dur, at[, s, e]}, tl — {time, percent, duration, updated}. 'ours' | 'lampa' | ''.
+     *  s, e — сезон и серия, если их нет в ours. Штамп Lampa округлён до минуты (ядро 3.5.4) и наша запись в той же
+     *  минуте — по времени не решить: оставляем место Lampa (его пишет сам плеер ядра и синхронизация CUB; ошибёмся —
+     *  потеряем меньше минуты, а затерев — свежее место, возможно с другого устройства). */
+    function pickLater(ours, tl, s, e) {
         var tlTime = tl ? (+tl.time || 0) || (tl.percent > 0 && (tl.duration || (ours && ours.dur)) ? Math.round(tl.percent / 100 * (tl.duration || ours.dur)) : 0) : 0;
         var has = !!(tl && (tlTime > 0 || tl.percent > 0));
         if (!ours || !(ours.pos > 0)) return has ? 'lampa' : '';
         if (!has) return 'ours';
-        if (tl.updated > 0 && ours.at > 0) return ours.at > tl.updated ? 'ours' : 'lampa';
+        if (tl.updated > 0 && ours.at > 0) {
+            if (minuteStamp(tl.updated, s === undefined ? ours.s : s, e === undefined ? ours.e : e) &&
+                Math.floor(ours.at / 60000) === Math.floor(tl.updated / 60000)) return 'lampa';
+            return ours.at > tl.updated ? 'ours' : 'lampa';
+        }
         return ours.pos > tlTime ? 'ours' : 'lampa';
     }
 
