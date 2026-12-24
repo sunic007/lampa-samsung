@@ -7881,8 +7881,8 @@ async function serviceTests() {
                 /\.items-line__more\{font-size:1em;padding:\.4em 1em;border-radius:2em;min-height:0/.test(blk) && /\.items-line__more:before\{[^}]*top:calc\(50% - 22px\)/.test(blk));
             t('телефон по ядру: сетка «Все» — padding 0 1em, карточка 0 .5em 1em (как .mapping--grid ядра); заголовок ряда 1.6em',
                 /\.category-full\{padding-left:1em;padding-right:1em\}/.test(blk) && /\.category-full>\.card\{padding:0 \.5em 1em \.5em\}/.test(blk) && /\.items-line__title\{font-size:1\.6em\}/.test(blk));
-            t('телефон по ядру: кнопки карточки как .full-start__button ядра (1.3em, высота 2.8em, padding .3em 1em, отступ .75em), касание 44 px — :before, кроме .loading',
-                /\.bs-sf \.bs-sf-btn\{font-size:1\.3em;height:2\.8em;min-height:0;padding:\.3em 1em;margin-right:\.75em/.test(blk) && /\.full-start__button:not\(\.loading\):before/.test(blk) &&
+            t('телефон по ядру: кнопки карточки как .full-start__button ядра (1.3em, высота 2.8em, padding .3em 1em, отступ .75em), без растянутого :before (это заливка фокуса, ревью Codex)',
+                /\.bs-sf \.bs-sf-btn\{font-size:1\.3em;height:2\.8em;min-height:0;padding:\.3em 1em;margin-right:\.75em/.test(blk) && !/\.full-start__button:not\(\.loading\):before/.test(blk) && !/\.bs-sf__chip:before/.test(blk) &&
                 /\.bs-sf \.full-start-new__body\{padding-left:0\}/.test(blk) && /\.bs-sh \.items-line__head\{padding-left:1\.5em;padding-right:1\.5em\}/.test(blk));
             {   // серии до 767 px: одна колонка, листается сама, список без сдвига пультом; селекторы — только bs-tn-web
                 const j = css.indexOf('@media screen and (max-width:767px){html body.bs-stream.bs-tn-web .bs-se{'), eb = j >= 0 ? css.slice(j, css.indexOf('\n', j)) : '';

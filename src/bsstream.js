@@ -12997,16 +12997,14 @@ var BSStream = (function () {
                 // «Похожее» — от того же края (было .95em + 1.2em)
                 W + '.bs-sf__sim{margin-left:0;padding-left:0}' +
                 // кнопки карточки — как .full-start__button ядра: шрифт 1.3em, высота 2.8em, padding .3em 1em, между ними .75em;
-                // круглые — ширина = высота. Было 1.25em / 2.95em / отступ 1.5em и min-height 44–48 px. Касание ≥ 44 px —
-                // прозрачной зоной :before по высоте (не у .loading: там :before — значок загрузки ядра)
+                // круглые — ширина = высота. Было 1.25em / 2.95em / отступ 1.5em и min-height 44–48 px. Своей зоны касания нет — как у
+                // ядра (:before у этих кнопок — заливка фокуса focusFill с pointer-events:none; растягивать её нельзя, ревью Codex)
                 W + '.bs-sf .full-start__button,' + W + '.bs-sf .bs-sf-btn{font-size:1.3em;height:2.8em;min-height:0;padding:.3em 1em;margin-right:.75em;position:relative}' +
                 W + '.bs-sf .full-start__button.button--book,' + W + '.bs-sf .full-start__button.button--reaction,' + W + '.bs-sf .full-start__button.button--options,' + W + '.bs-sf .full-start__button.button--subscribe,' + W + '.bs-sf .bs-sf-btn--round{width:2.8em;min-width:0;padding:0}' +
                 W + '.bs-sf .full-start-new__buttons>.bs-sf-play{height:auto;min-height:2.8em;padding:.3em 1em}' +
-                W + '.bs-sf .full-start__button:not(.loading):before,' + W + '.bs-sf .bs-sf-btn:before{content:"";position:absolute;left:0;right:0;top:-webkit-calc(50% - 22px);top:calc(50% - 22px);bottom:-webkit-calc(50% - 22px);bottom:calc(50% - 22px)}' +
                 // «Источник» — у ядра такой кнопки нет; ближайшая — та же .full-start__button: 1.3em, высота 2.8em, padding 0 1em
                 // (было 1.39em и .7em 1.2em — 44 px)
                 W + '.bs-sf .bs-sf__chip{font-size:1.3em;line-height:2.8em;height:2.8em;padding:0 1em;min-height:0;position:relative}' +
-                W + '.bs-sf .bs-sf__chip:before{content:"";position:absolute;left:0;right:0;top:-webkit-calc(50% - 22px);top:calc(50% - 22px);bottom:-webkit-calc(50% - 22px);bottom:calc(50% - 22px)}' +
             '}',
             // серии на узком экране: у ядра на телефоне серии — одна колонка во всю ширину (body.true--mobile .full-episode__body
             // flex: кадр и текст строкой), у «Стрима» — две колонки ТВ (сезоны 19em слева), и на 412 px у серий не оставалось места
