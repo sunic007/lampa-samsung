@@ -485,7 +485,19 @@ var BSPlayer = (function () {
      * Запросы — только по нажатию, по одному; список помним 10 минут; плеер закрыли — ответы не нужны (поколение vgen).
      * Следующие серии плейлиста плеера: их ссылки — от прежней озвучки, поэтому переводим их на новую (ссылка добывается
      * в момент перехода; нет серии в этой озвучке — прежняя ссылка и подсказка). Выбор плагина (voice_name) сохраняем —
-     * список серий под плеером и «Продолжить» идут за новой озвучкой; список перерисовываем после выхода из плеера. */
+     * список серий под плеером и «Продолжить» идут за новой озвучкой; список перерисовываем после выхода из плеера.
+     *
+     * Кнопка — одна, своя у Lampa («Аудиодорожки», .player-panel__tracks; владелец 2026-12-25: отдельная «Озвучка» рядом
+     * с ней лишняя). Её разметку и обработчик ядра не трогаем, цепляемся с двух сторон:
+     *  1) свой обработчик hover:enter на той же кнопке (voicePress). Ядро повесило свой при запуске, раньше нас, —
+     *     обработчики одного элемента идут в порядке добавления, так что наш всегда после него;
+     *  2) меню дорожек ядро показывает через Lampa.Select.show — его перехватываем там же, где шестерёнку (hookGear):
+     *     узнаём по названию Lang 'player_tracks', не показываем, а запоминаем (voiceCatch) и вставляем его пункты в своё
+     *     меню под студиями. Выбор дорожки делает само ядро (его же пункты и его onSelect) — своей логики дорожек нет.
+     * Дорожек 0–1 — ядро меню не открывает и кнопку прячет: для источника Lampac показываем её сами (voiceButton).
+     * Нажатие не дошло до нас (меню с тем же названием показал кто-то ещё) — через 0 мс показываем меню как есть.
+     * Ядро поменяет название, класс кнопки или способ показа — перехват просто не сработает: меню дорожек ядра
+     * откроется как раньше, плеер не ломается. */
     var vs = null, vgen = 0, vcache = {}, vlast = null, vrefresh = null, vplay = null;
     var VOICE_TITLE = 'Выбор студии';   // без «озвуч» / «перевод» в названии — см. voiceShow (Showy пересортировывает такие меню)
     var VOICE_LIFE = 10 * 60000, VOICE_BUDGET = 7000, VOICE_START = 15000;
@@ -523,10 +535,12 @@ var BSPlayer = (function () {
 
     function voiceBegin() {
         voiceEnd();
-        removePanelButton('voice');
+        var el = tracksEl();
+        try { if (el) el.off('hover:enter.bsvoice'); } catch (e) {}
         try { vs = voiceSource(); } catch (e) { log('озвучка', e.message); vs = null; }
-        // текст не мельче 28 px на 1920 и 19 px на 1280 (стандарт ТВ; у панели 22,8 и 15,2 px)
-        if (vs) addPanelButton('voice', 'Озвучка', function () { voiceOpen(); }, '1.27em');
+        if (!vs || !el) { vs = null; return; }
+        try { el.on('hover:enter.bsvoice', voicePress); } catch (e) { log('озвучка', e.message); vs = null; return; }
+        voiceButton();
     }
     /** Плеер закрыли или включили другое: запросы отменяем, поздние ответы не нужны. */
     function voiceEnd() {
@@ -535,23 +549,74 @@ var BSPlayer = (function () {
         for (var i = 0; i < vs.nets.length; i++) { try { vs.nets[i].clear(); } catch (e) {} }
         if (vs.pending) clearTimeout(vs.pending.timer);
         clearTimeout(vs.timer);
+        clearTimeout(vs.coreTimer);
         vs = null;
+        voiceTip(false);
+    }
+    /** Кнопка дорожек Lampa на панели плеера (jQuery) | null. */
+    function tracksEl() { try { var el = Lampa.PlayerPanel.render().find('.player-panel__tracks'); return el && el.length ? el : null; } catch (e) { return null; } }
+    function tracksTitle() { try { return String(Lampa.Lang.translate('player_tracks') || ''); } catch (e) { return ''; } }
+    /** У видео одна дорожка — ядро кнопку прячет; студии источника мы ещё не спрашивали (запрос только по нажатию) — показываем. */
+    function voiceButton() {
+        var el = tracksEl();
+        try { if (vs && !vs.none && el && el.hasClass('hide')) { el.removeClass('hide'); vs.unhid = true; } } catch (e) {}
+        voiceTip(!!vs && !vs.none);
+    }
+    /** Подсказка под кнопкой: у источника со студиями — «Озвучка», иначе — как у ядра («Аудиодорожки»). */
+    function voiceTip(ours) {
+        var el = tracksEl(), t = ours ? 'Озвучка' : tracksTitle();
+        try { if (el && t) el.find('.tooltip').text(t); } catch (e) {}
+    }
+    /** Ядро показывает меню дорожек — забираем его себе (см. выше). true — забрали. */
+    function voiceCatch(p, self, show) {
+        if (!vs || vs.none || !p || p.__bs || !p.items || !p.items.length || !playerOpen()) return false;
+        var title = tracksTitle(), sess = vs;
+        if (!title || p.title !== title) return false;
+        clearTimeout(sess.coreTimer);
+        sess.caught = p;
+        sess.coreTimer = setTimeout(function () {
+            if (sess.caught !== p) return;
+            sess.caught = null;
+            if (vs === sess && playerOpen()) show.call(self, p);
+        }, 0);
+        return true;
+    }
+    /** Нажали кнопку дорожек (ОК, мышь, палец, жёлтая кнопка, пункт шестерёнки): обработчик ядра уже отработал. */
+    function voicePress() {
+        if (!vs || vs.none) return;
+        clearTimeout(vs.coreTimer);
+        vs.core = vs.caught || null;
+        vs.caught = null;
+        voiceOpen();
+    }
+    /** Меню дорожек ядра — как есть (студий нет или список не пришёл). true — показали. */
+    function voiceCore() {
+        var p = vs && vs.core, o = {}, k;
+        if (!p || !/^player/.test(ctrlName())) return false;
+        for (k in p) if (p.hasOwnProperty(k)) o[k] = p[k];
+        o.__bs = true;
+        try { Lampa.Select.show(o); } catch (e) { return false; }
+        return true;
+    }
+    /** Жёлтая кнопка пульта: то же, что нажать кнопку дорожек. false — озвучки у этого видео не спросить. */
+    function voiceKey() {
+        var el = tracksEl();
+        if (!vs || vs.none || !el) return false;
+        voiceButton();
+        try { Lampa.PlayerPanel.show(true); } catch (e) {}
+        try { el.trigger('hover:enter'); } catch (e) { return false; }
+        return true;
     }
     function voiceOff(text) {
         if (!vs) return;
-        vs.none = true;
-        removePanelButton('voice');
-        // дорожки видео — как жёлтая кнопка раньше; открыто другое меню (пока ждали ответ) — только подсказка
-        if (!/^player/.test(ctrlName()) || !tracksMenu()) noty(text, 4000);
-    }
-
-    /** Звуковые дорожки самого видео (меню Lampa) — как жёлтая кнопка раньше. true — меню открыто. */
-    function hasTracks() { try { var el = document.querySelector('.player-panel__tracks'); return !!el && !/\bhide\b/.test(el.className); } catch (e) { return false; } }
-    function tracksMenu() {
-        if (!hasTracks()) return false;
-        try { Lampa.PlayerPanel.show(true); } catch (e) {}
-        try { $(document.querySelector('.player-panel__tracks')).trigger('hover:enter'); } catch (e) { return false; }
-        return true;
+        vs.none = true;            // дальше кнопка — целиком как у ядра
+        voiceTip(false);
+        // у видео есть дорожки — показываем их меню, как показало бы ядро; открыто другое меню (пока ждали ответ) — ничего
+        if (voiceCore()) return;
+        // дорожек нет: кнопку показали мы — прячем обратно, как у ядра
+        var el = tracksEl();
+        try { if (vs.unhid && !vs.core && el) el.addClass('hide'); } catch (e) {}
+        noty(text, 4000);
     }
 
     /** Название озвучки, что играет: наш прошлый выбор в этом сезоне, иначе выбор плагина. '' — не знаем (тогда active). */
@@ -608,7 +673,7 @@ var BSPlayer = (function () {
             if (vs !== sess || gen !== vgen) return;
             vs.busy = false;
             if (list === 'skip') return voiceOff('У этого источника озвучку можно сменить только в списке серий');
-            if (!list) return noty('Список озвучек не получен — попробуйте ещё раз', 4000);
+            if (!list) { noty('Список озвучек не получен — попробуйте ещё раз', 4000); voiceCore(); return; }
             if (list.length < 2) return voiceOff('Других озвучек у источника нет');
             c = vcache[vs.key] = { at: Date.now(), list: list, base: page.url };
             for (var k in vcache) if (vcache.hasOwnProperty(k) && Date.now() - vcache[k].at > VOICE_LIFE) delete vcache[k];
@@ -639,18 +704,23 @@ var BSPlayer = (function () {
     function voiceShow(c) {
         var P = vProbe(), cur = voiceCurrent(c.list, P), ctrl = /^player/.test(ctrlName()) ? ctrlName() : 'player';
         var items = c.list.map(function (v, i) { return { title: esc(v.title.slice(0, 80)), selected: i === cur, voice: i }; });
-        if (hasTracks()) items.push({ title: 'Аудиодорожки…', subtitle: 'Дорожки внутри этого видео', tracks: true });
+        // дорожки самого видео — пункты ядра как есть (подпись, отметка, свой onSelect): выбор делает ядро
+        var core = vs && vs.core, tr = core && core.items && core.items.length > 1 ? core.items : [];
+        if (tr.length) { items.unshift({ title: 'Студии перевода', separator: true }); items.push({ title: 'Дорожки в этом видео', separator: true }); items = items.concat(tr); }
         /* Заголовок — «Выбор студии», без «озвуч» / «перевод». Плагин Showy (smotret24, online.js:
          * isVoiceMenu / wrappedShow) оборачивает Lampa.Select.show для всех и любое меню, в названии которого есть «озвуч»
          * или «перевод», пересортировывает как свой список озвучек (проверка в браузере 2026-12-24: порядок расходился с
-         * источником, «Аудиодорожки…» уехали бы в середину). Наше меню — в порядке источника. */
+         * источником, дорожки видео уехали бы в середину). Наше меню — в порядке источника. */
         Lampa.Select.show({
             title: VOICE_TITLE,
             items: items,
+            // подписи разделов у ядра мельче стандарта ТВ (15 px на 1280, 23 px на 1920) — здесь 19,8 и 29,6 px
+            onFullDraw: function (scroll) { try { scroll.render().find('.settings-param-title > span').css('font-size', '1.56em'); } catch (e) {} },
             onBack: function () { Lampa.Controller.toggle(ctrl); },
             onSelect: function (a) {
                 Lampa.Controller.toggle(ctrl);
-                if (a.tracks) { tracksMenu(); return; }
+                // дорожка видео (пункт ядра без своего onSelect) — отдаём меню ядра: оно отмечает выбранную и включает её
+                if (typeof a.voice !== 'number') { if (tr.indexOf(a) >= 0 && core.onSelect) core.onSelect(a); return; }
                 if (a.voice === cur || !c.list[a.voice]) return;
                 voicePick(c, c.list[a.voice], cur >= 0 ? c.list[cur] : null);
             }
@@ -744,6 +814,7 @@ var BSPlayer = (function () {
         var old = { url: work.url, map: work.quality || null, name: work.quality_switched || 'auto', choice: v.item ? null : choiceGet(vs.comp), last: vlast, title: from ? from.title : '',
             play: voicePlayNow(), refresh: vrefresh };
         setStream(q, work);
+        voiceButton();             // подмена потока: ядро могло спрятать кнопку дорожек до новых сведений о видео
         if (!v.item) choiceSet(vs.comp, { voice_name: v.title, voice_url: v.url, voice: v.index });
         vlast = { key: vs.key, name: v.title };
         vs.seek = pos > 5 ? { to: pos, until: Date.now() + 60000 } : null;
@@ -778,6 +849,7 @@ var BSPlayer = (function () {
         if (p.old.play) voicePlaylist(p.old.play.c, p.old.play.v); else voicePlaylist(null, null);
         vs.seek = p.pos > 5 ? { to: p.pos, until: Date.now() + 60000 } : null;
         try { setStream({ url: p.old.url, name: p.old.name, map: p.old.map }, work); } catch (e) { log('озвучка: назад', e.message); }
+        voiceButton();
     }
     /** Время пошло — новая озвучка играет; и возврат на место, если ядро не вернуло само. */
     function voiceTime(e) {
@@ -955,8 +1027,7 @@ var BSPlayer = (function () {
      * субтитры), и кнопка вернулась бы. Значок настроек плеера не прячется: через него и качество, и дорожки. */
     var PANEL_BTNS = [
         ['sleep', 'Сон (таймер)', '.bs-btn-sleep'], ['day', 'День (ярче)', '.bs-btn-day'], ['night', 'Ночь (темнее)', '.bs-btn-night'],
-        ['voice', 'Озвучка (другая студия)', '.bs-btn-voice'],
-        ['quality', 'Качество', '.player-panel__quality'], ['tracks', 'Звуковые дорожки', '.player-panel__tracks'],
+        ['quality', 'Качество', '.player-panel__quality'], ['tracks', 'Озвучка и звуковые дорожки', '.player-panel__tracks'],
         ['subs', 'Субтитры', '.player-panel__subs'], ['flow', 'Поток', '.player-panel__flow'], ['pip', 'Картинка в картинке', '.player-panel__pip'],
         ['volume', 'Громкость', '.player-panel__volume'], ['fullscreen', 'Во весь экран', '.player-panel__fullscreen']
     ];
@@ -1007,13 +1078,12 @@ var BSPlayer = (function () {
     function sleepText() { try { return window.BSFeatures && BSFeatures._sleepLabel ? BSFeatures._sleepLabel() : ''; } catch (e) { return ''; } }
     function gearItems() {
         return [
-            { title: 'Sunic Apps', separator: true }
-        ].concat(vs && !vs.none ? [{ title: 'Озвучка', subtitle: 'Другая студия перевода у этого источника', bs: 'voice' }] : []).concat([
+            { title: 'Sunic Apps', separator: true },
             { title: 'Сон', subtitle: 'Выключить: ' + (sleepText() || 'выключен'), bs: 'sleep' },
             { title: 'День — ярче', subtitle: dayLevel() ? 'ярче на ' + dayLevel() + '%' : 'выключен', bs: 'day' },
             { title: 'Ночь — темнее', subtitle: nightLevel() ? 'затемнение ' + nightLevel() + '%' : 'выключена', bs: 'night' },
             { title: 'Кнопки на панели', subtitle: 'Вынести «Сон», «День», «Ночь» и другие на панель или убрать', bs: 'btns' }
-        ]);
+        ];
     }
     function isGearMenu(p) {
         if (!p || !p.items || !p.items.length || p.__bs) return false;
@@ -1023,8 +1093,6 @@ var BSPlayer = (function () {
     }
     function gearAction(key) {
         if (key === 'btns') return choosePanelBtns();
-        // меню шестерёнки закрыто — пульт возвращаем панели: список озвучек придёт позже (запрос) и откроется поверх неё
-        if (key === 'voice') { try { Lampa.Controller.toggle('player_panel'); } catch (e) {} voiceOpen(); return; }
         try {
             if (key === 'sleep' && window.BSFeatures && BSFeatures._sleepNext) BSFeatures._sleepNext();
             if (key === 'day') dayNext();
@@ -1037,6 +1105,7 @@ var BSPlayer = (function () {
         if (!show || show.__bs) return;
         S.show = function (p) {
             try {
+                if (voiceCatch(p, this, show)) return;
                 if (isGearMenu(p)) {
                     var o = {}, k, onSel = p.onSelect;
                     for (k in p) if (p.hasOwnProperty(k)) o[k] = p[k];
@@ -1075,7 +1144,7 @@ var BSPlayer = (function () {
         });
         api.addParam({
             component: C, param: { name: 'bs_voice_btn', type: 'trigger', 'default': true },
-            field: { name: 'Озвучка в плеере', description: 'Кнопка «Озвучка» и жёлтая кнопка пульта: другая студия перевода, не выходя из плеера. Работает с источниками Skaz, Z01 и Lampac' },
+            field: { name: 'Озвучка в плеере', description: 'Кнопка «Аудиодорожки» в плеере и жёлтая кнопка пульта: другая студия перевода, не выходя из плеера. Работает с источниками Skaz, Z01 и Lampac' },
             onChange: function (v) { lsSet('bs_voice_btn', String(v === true || v === 'true')); }
         });
     }
@@ -1255,7 +1324,7 @@ var BSPlayer = (function () {
         try {
             Lampa.Player.listener.follow('start', function () { try { hookHls(); } catch (e) {} });
             Lampa.Player.listener.follow('start', begin);
-            Lampa.Player.listener.follow('destroy', function () { rememberTrack(); s = null; voiceEnd(); removePanelButton('voice'); voiceAfter(); });
+            Lampa.Player.listener.follow('destroy', function () { rememberTrack(); s = null; voiceEnd(); voiceAfter(); });
             var v = Lampa.PlayerVideo.listener;
             v.follow('timeupdate', onTime);
             v.follow('tracks', onTracks);
@@ -1269,6 +1338,6 @@ var BSPlayer = (function () {
 
     function hasEndMark() { return !!(s && s.endMark); }
 
-    return { start: start, hasEndMark: hasEndMark, voiceMenu: voiceOpen,
-        _voice: { begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss };
+    return { start: start, hasEndMark: hasEndMark, voiceMenu: voiceKey,
+        _voice: { hook: hookGear, begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss };
 })();

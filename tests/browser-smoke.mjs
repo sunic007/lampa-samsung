@@ -2335,35 +2335,80 @@ async function voicePlayer(width) {
         // смотрим до 6-й секунды — с этого места должна продолжиться новая озвучка (не с начала)
         v = await until(9000, x => x.t > 6);
         if (!(v.t > 6)) return fail(name + ': проверочное видео встало на ' + v.t.toFixed(1) + ' с');
-        const btn = await page.evaluate(() => { const b = document.querySelector('.player-panel .bs-btn-voice'); if (!b) return null; Lampa.PlayerPanel.show(true); const r = b.getBoundingClientRect(); return { text: b.textContent, px: parseFloat(getComputedStyle(b).fontSize), w: Math.round(r.width), inView: r.left >= 0 && r.right <= innerWidth }; });
+        // своей кнопки «Озвучка» нет: одна кнопка — «Аудиодорожки» самой Lampa (у проверочного видео одна дорожка — ядро её прячет, показываем мы)
+        const btnOf = () => page.evaluate(() => { const b = document.querySelector('.player-panel .player-panel__tracks'); if (!b) return null; Lampa.PlayerPanel.show(true); const r = b.getBoundingClientRect();
+            return { own: !!document.querySelector('.player-panel .bs-btn-voice'), hide: b.classList.contains('hide'), w: Math.round(r.width), h: Math.round(r.height), focus: b.classList.contains('focus'), inView: r.left >= 0 && r.right <= innerWidth && r.width > 0 }; });
+        let btn = await btnOf();
         rep.steps.push({ button: btn });
-        if (!btn || btn.text !== 'Озвучка') return fail(name + ': кнопки «Озвучка» на панели плеера нет');
-        if (btn.px < minPx) fail(name + ': текст кнопки «Озвучка» ' + btn.px + ' px (нужно ≥ ' + minPx + ')');
-        if (!btn.inView || !btn.w) fail(name + ': кнопка «Озвучка» не видна на панели');
-        const sizes = () => page.evaluate(() => [...document.querySelectorAll('.selectbox-item__title')].map(e => parseFloat(getComputedStyle(e).fontSize)));
-        // жёлтая кнопка пульта — список студий
+        if (!btn || btn.own) return fail(name + ': на панели осталась своя кнопка «Озвучка» (или нет кнопки дорожек Lampa)');
+        if (btn.hide || !btn.inView) return fail(name + ': кнопка дорожек Lampa у источника Lampac не показана (' + JSON.stringify(btn) + ')');
+        const sizes = () => page.evaluate(() => [...document.querySelectorAll('.selectbox-item__title,.selectbox .settings-param-title > span')].map(e => parseFloat(getComputedStyle(e).fontSize)));
+        const seps = () => page.evaluate(() => [...document.querySelectorAll('.selectbox .settings-param-title')].map(e => e.textContent.trim()));
+        // пультом: панель → вправо до кнопки дорожек → OK
+        await page.evaluate(() => { Lampa.PlayerPanel.show(true); Lampa.Controller.toggle('player_panel'); });
+        await page.waitForTimeout(300);
+        for (let i = 0; i < 10 && !(btn = await btnOf()).focus; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(150); }
+        if (!btn.focus) fail(name + ': пультом до кнопки дорожек не дойти (вправо по панели)');
+        // панель сама прячется через 3 с — для снимка показываем её штатной функцией ядра
+        await page.evaluate(() => Lampa.PlayerPanel.visible(true)); await page.waitForTimeout(400);
+        const seen = await page.evaluate(() => { const b = document.querySelector('.player-panel .player-panel__tracks'), r = b.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); const cs = getComputedStyle(document.querySelector('.player-panel')); return { on: cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.9 && r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, tip: (b.querySelector('.tooltip') || {}).textContent || '', top: top ? top.className : '', box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], vw: innerWidth, vh: innerHeight }; });
+        rep.steps.push({ seen });
+        if (!seen.on) fail(name + ': кнопка дорожек на показанной панели не видна или вне экрана (' + JSON.stringify(seen) + ')');
+        if (seen.tip !== 'Озвучка') fail(name + ': подсказка под кнопкой не «Озвучка» («' + seen.tip + '»)');
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'voice-button-' + width + '.png') });
         const before = hits.length;
-        await page.evaluate(() => { const e = new Event('keydown', { bubbles: true, cancelable: true }); e.keyCode = 405; document.dispatchEvent(e); });
+        if (btn.focus) await page.keyboard.press('Enter'); else await page.evaluate(() => $('.player-panel .player-panel__tracks').trigger('hover:enter'));
         v = await until(8000, x => x.select.length >= 3);
         rep.steps.push({ menu: v.select, hits: hits.slice(before) });
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'voice-menu-' + width + '.png') });
         const head = await page.evaluate(() => (document.querySelector('.selectbox__title') || {}).textContent || '');
         if (head !== 'Выбор студии') fail(name + ': заголовок списка не «Выбор студии» («' + head + '»)');
-        if (v.select.length !== 3) return fail(name + ': жёлтая кнопка — списка озвучек нет (' + JSON.stringify(v.select) + '; ' + v.noty.join(' / ') + ')');
+        if (v.select.length !== 3) return fail(name + ': ОК на кнопке дорожек — списка озвучек нет (' + JSON.stringify(v.select) + '; ' + v.noty.join(' / ') + ')');
         if (hits.length - before !== 1) fail(name + ': список озвучек — не один запрос (' + hits.slice(before).join(', ') + ')');
         if (v.select.map(i => i.title + (i.sel ? '*' : '')).join() !== 'Дубляж*,LostFilm,Студия &amp; Ко') fail(name + ': в списке не «Дубляж (отмечен), LostFilm, Студия & Ко» — порядок источника, название без разметки (' + JSON.stringify(v.select) + ')');
         if (!v.select[0].focus) fail(name + ': фокус в списке не на текущей озвучке');
-        const px = await sizes();
+        if ((await seps()).length) fail(name + ': у видео одна дорожка, а в меню есть разделы (' + (await seps()).join() + ')');
+        let px = await sizes();
         if (Math.min.apply(null, px) < minPx) fail(name + ': текст списка озвучек ' + Math.min.apply(null, px) + ' px (нужно ≥ ' + minPx + ')');
         await page.keyboard.press('Escape');
         v = await until(3000, x => x.select.length === 0 && /^player/.test(x.ctrl));
         if (v.select.length || !/^player/.test(v.ctrl) || !v.open) fail(name + ': «Назад» в списке озвучек — пульт не вернулся плееру (пульт у «' + v.ctrl + '», плеер открыт: ' + v.open + ')');
-        // кнопка панели → пультом вниз на LostFilm → OK
-        const at = (await st()).t;
-        await page.evaluate(() => $('.player-panel .bs-btn-voice').trigger('hover:enter'));
+        // жёлтая кнопка пульта — то же меню, без нового запроса
+        await page.evaluate(() => { const e = new Event('keydown', { bubbles: true, cancelable: true }); e.keyCode = 405; document.dispatchEvent(e); });
         v = await until(5000, x => x.select.length >= 3);
-        if (hits.length - before !== 1) fail(name + ': второе открытие списка — снова запрос (' + hits.slice(before).join(', ') + ')');
-        if (v.select.length < 3) return fail(name + ': кнопка «Озвучка» — список не открылся');
+        if (v.select.length !== 3 || hits.length - before !== 1) fail(name + ': жёлтая кнопка — не то же меню студий или новый запрос (' + v.select.length + '; ' + hits.slice(before).join(', ') + ')');
+        await page.keyboard.press('Escape');
+        await until(3000, x => x.select.length === 0);
+        // у видео две дорожки (даём их панели тем же путём, что ядро: PlayerPanel.setTracks) — мышью по кнопке: одно общее меню
+        await page.evaluate(() => { window.__vtTracks = [{ language: 'ru', label: 'Дубляж 5.1', selected: true, enabled: true }, { language: 'en', label: 'Original' }]; Lampa.PlayerPanel.setTracks(window.__vtTracks); Lampa.PlayerPanel.show(true); });
+        await page.waitForTimeout(300);
+        const pt = await page.evaluate(() => { Lampa.PlayerPanel.show(true); Lampa.PlayerPanel.visible(true); const r = document.querySelector('.player-panel .player-panel__tracks').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+        await page.mouse.move(pt.x, pt.y); await page.waitForTimeout(250);
+        await page.mouse.click(pt.x, pt.y);
+        v = await until(5000, x => x.select.length >= 5);
+        rep.steps.push({ combined: v.select, seps: await seps() });
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'voice-menu-tracks-' + width + '.png') });
+        if (v.select.length !== 5 || (await seps()).join() !== 'Студии перевода,Дорожки в этом видео') return fail(name + ': мышью по кнопке дорожек — не общее меню «студии + дорожки» (' + JSON.stringify(v.select) + '; ' + (await seps()).join() + ')');
+        if (!/Дубляж 5\.1/.test(v.select[3].title) || !v.select[3].sel || !/Original/.test(v.select[4].title) || !v.select[0].sel) fail(name + ': в общем меню дорожки ядра не на месте или не отмечены (' + JSON.stringify(v.select) + ')');
+        if (!v.select[0].focus) fail(name + ': общее меню — фокус не на текущей студии (' + JSON.stringify(v.select) + ')');
+        px = await sizes();
+        if (Math.min.apply(null, px) < minPx) fail(name + ': текст общего меню ' + Math.min.apply(null, px) + ' px (нужно ≥ ' + minPx + ')');
+        for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(200); }
+        v = await st();
+        if (!(v.select[4] && v.select[4].focus)) fail(name + ': пультом вниз до второй дорожки не дойти (' + JSON.stringify(v.select) + ')');
+        const srcWas = v.src;
+        await page.keyboard.press('Enter');
+        v = await until(3000, x => x.select.length === 0 && /^player/.test(x.ctrl));
+        const trk = await page.evaluate(() => window.__vtTracks.map(t => !!t.selected + '/' + !!t.enabled).join());
+        rep.steps.push({ track: trk });
+        if (trk !== 'false/false,true/true') fail(name + ': выбор дорожки в общем меню — ядро её не отметило (' + trk + ')');
+        if (v.select.length || !/^player/.test(v.ctrl) || !v.open || v.src !== srcWas) fail(name + ': после выбора дорожки пульт не у плеера или поток сменился (' + v.ctrl + ', ' + v.src + ')');
+        // кнопка → пультом вниз на LostFilm → OK
+        const at = (await st()).t;
+        await page.evaluate(() => $('.player-panel .player-panel__tracks').trigger('hover:enter'));
+        v = await until(5000, x => x.select.length >= 3);
+        if (hits.length - before !== 1) fail(name + ': повторное открытие списка — снова запрос (' + hits.slice(before).join(', ') + ')');
+        if (v.select.length < 3) return fail(name + ': кнопка дорожек — список не открылся');
         await page.keyboard.press('ArrowDown'); await page.waitForTimeout(300);
         v = await st();
         if (!(v.select[1] && v.select[1].focus && v.select[1].title === 'LostFilm')) fail(name + ': «вниз» в списке — фокус не на LostFilm (' + JSON.stringify(v.select) + ')');
@@ -2390,8 +2435,8 @@ async function voicePlayer(width) {
         v = await until(15000, x => /-e3\.webm/.test(x.src) && x.t > 0.5);
         rep.steps.push({ next: { src: v.src, t: v.t, noty: v.noty } });
         if (!/lost-e3\.webm/.test(v.src)) fail(name + ': следующая серия включилась не в новой озвучке (' + v.src + '; ' + v.noty.join(' / ') + ')');
-        const btn2 = await page.evaluate(() => !!document.querySelector('.player-panel .bs-btn-voice'));
-        if (!btn2) fail(name + ': у следующей серии кнопки «Озвучка» нет');
+        const btn2 = await btnOf();
+        if (!btn2 || btn2.hide || btn2.own) fail(name + ': у следующей серии кнопка дорожек не показана (' + JSON.stringify(btn2) + ')');
         // вышли из плеера — список серий под ним запрошен в новой озвучке
         await page.evaluate(() => { window.__vt.requests = []; Lampa.Player.close(); });
         await page.waitForTimeout(2600);
