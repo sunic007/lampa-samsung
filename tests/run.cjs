@@ -3077,6 +3077,111 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     t('без входа: выбор человека важнее — выбрал Skaz, значит Skaz', mk({ account_email: '', bs_src_main: 'skaz' }).S.mainId() === 'skaz');
     t('вошёл в Skaz, но выбрал Lordfilm — Lordfilm', mk({ bs_src_main: 'lordfilm' }).S.mainId() === 'lordfilm');
 }
+/* ---- bssources.js: плагины источников — после главной (2.4.85; замер: −11 запросов на старте, скриптов −150…−770 мс) ---- */
+{
+    const mkD = (store, o) => {
+        o = o || {};
+        store = Object.assign({ account_email: '' }, store);
+        let now = 1e12;
+        const loaded = [], timers = [], follows = {}, pfollows = {}, keyL = [], comps = {}, notys = [], ok = [];
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const doc = o.noCurrentScript ? {} : { currentScript: null };
+        const act = { cur: o.active || { component: 'main' } };
+        const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {}, field: () => false, listener: { follow() {} } }, Noty: { show: t => notys.push(t) },
+            Listener: { follow: (n, f) => { (follows[n] = follows[n] || []).push(f); }, send() {} }, Plugins: { get: () => [] }, Component: { get: n => comps[n] },
+            Activity: { active: () => act.cur }, Player: { opened: () => !!o.player, listener: { follow: (n, f) => { pfollows[n] = f; } } }, PlayerVideo: { listener: { follow() {} } },
+            Utils: { putScriptAsync: (urls, done, bad, good) => { loaded.push(urls[0]); ok.push(() => good(urls[0])); } } };
+        const w = { localStorage: ls, addEventListener: (t, f) => { if (t === 'keydown') keyL.push(f); }, removeEventListener: (t, f) => { const i = keyL.indexOf(f); if (i >= 0) keyL.splice(i, 1); } };
+        if (o.deep) w.start_deep_link = { component: 'full', id: 1 };
+        const ctx = { window: w, document: doc, Lampa, $: Object.assign(x => x, { trim: x => String(x).trim() }), console: { log() {} }, JSON, String, Object, Array, Math,
+            Date: { now: () => now }, setTimeout: (f, ms) => { timers.push({ f, ms, at: now + (ms || 0) }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].f = null; } };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        const run = ms => {             // часы вперёд на ms, сработавшие таймеры — по порядку
+            const end = now + ms;
+            for (;;) {
+                const due = timers.filter(x => x.f && x.at <= end).sort((a, b) => a.at - b.at)[0];
+                if (!due) break;
+                now = Math.max(now, due.at); const f = due.f; due.f = null; f();
+            }
+            now = end;
+        };
+        return { S: ctx.M, ctx, Lampa, loaded, follows, pfollows, keyL, comps, notys, ok, act, doc, run, key: () => keyL.slice().forEach(f => f({})), store };
+    };
+    let d = mkD({});
+    d.S.start();
+    t('источники позже: на главной при запуске плагины не грузятся, pending', d.loaded.length === 0 && d.S.pending() === true);
+    d.run(2900);
+    t('источники позже: до 3 с — ничего', d.loaded.length === 0);
+    d.run(200);
+    t('источники позже: главная готова, пульт молчит — грузим все бесплатные', d.loaded.length === 5 && d.loaded[0] === 'https://z01.online/live' && d.keyL.length === 0);
+    d.S._deferFire('ещё раз'); d.follows.activity.forEach(f => f({ type: 'init', component: 'full' }));
+    t('источники позже: второй раз не грузим (ни по «Смотреть», ни по карточке)', d.loaded.length === 5);
+    t('источники позже: пока скрипты грузятся — pending', d.S.pending() === true);
+    d.ok.forEach(f => f());
+    d.comps.lampac_z = d.comps.online_mod = d.comps.smotret24 = d.comps.lampac = d.comps.lordfilm = function () {};
+    t('источники позже: загрузились и зарегистрировались — не pending', d.S.pending() === false);
+
+    d = mkD({}); d.S.start();
+    d.run(2000); d.key(); d.run(1000);
+    t('источники позже: листают пультом — ждём паузу', d.loaded.length === 0);
+    d.run(1600);
+    t('источники позже: пауза 1,5 с — грузим', d.loaded.length === 5);
+    d = mkD({}); d.S.start();
+    for (let i = 0; i < 50; i++) { d.run(400); d.key(); }
+    t('источники позже: листают без пауз — всё равно через 20 с', d.loaded.length === 5);
+
+    d = mkD({}); d.S.start(); d.run(1000);
+    d.follows.activity.forEach(f => f({ type: 'init', component: 'full', object: {} }));
+    t('источники позже: открылась карточка раньше — грузим сразу', d.loaded.length === 5);
+    d = mkD({}); d.S.start(); d.run(500);
+    d.pfollows.start({ url: 'http://x/v.m3u8' });
+    t('источники позже: включился плеер (бот, «Продолжить») — грузим сразу', d.loaded.length === 5);
+    t('источники позже: Lampa открыта по ссылке с ТВ — сразу, как раньше', (() => { const x = mkD({}, { deep: true }); x.S.start(); return x.loaded.length === 5 && x.S.pending() === false; })());
+    t('источники позже: Lampa открылась на карточке — сразу', (() => { const x = mkD({}, { active: { component: 'full' } }); x.S.start(); return x.loaded.length === 5; })());
+    t('источники позже: метка bs_src_defer=false — как раньше, сразу', (() => { const x = mkD({ bs_src_defer: 'false' }); x.S.start(); return x.loaded.length === 5 && x.S.pending() === false && x.keyL.length === 0; })());
+    t('источники позже: движок без document.currentScript — сразу, как раньше', (() => { const x = mkD({}, { noCurrentScript: true }); x.S.start(); return x.loaded.length === 5; })());
+
+    // «Смотреть», пока грузятся: ждём главный (Z01), а не берём запасной; одно уведомление
+    d = mkD({}); d.S.start();
+    const bt = (cls, sub) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => sub, data: () => sub, text: () => 'Онлайн' });
+    const zb = bt('view--online lampac--button', 'Z01 2.1'), skb = bt('view--online lampac--button', 'Онлайн by Skaz');
+    const W = d.S._deferWaitFor;
+    t('источники позже: «Смотреть» до загрузки, кнопки Z01 нет — ждём и начинаем грузить', W([{ key: 'skaz', btn: skb }], '') === true && d.loaded.length === 5 && d.notys.length === 1);
+    t('источники позже: ждём молча после первого уведомления', W([], '') === true && d.notys.length === 1);
+    t('источники позже: кнопка главного уже есть — не ждём', W([{ key: 'z01', btn: zb }], '') === false);
+    t('источники позже: выбран Skaz или свой плагин — не ждём', W([], 'skaz') === false && W([], 'x:Своё') === false);
+    t('источники позже: загрузка кончилась — не ждём', (() => { d.ok.forEach(f => f()); d.comps.lampac_z = d.comps.online_mod = d.comps.smotret24 = d.comps.lampac = d.comps.lordfilm = function () {}; return W([], '') === false; })());
+
+    // карточка открылась раньше плагина: его обработчик 'full' получает событие открытой карточки (Online Mod, Lordfilm)
+    d = mkD({}); d.S.start();
+    const card = { activity: {} }; d.act.cur = card;
+    const btns = [];
+    const body = { find: () => ({ each: f => btns.forEach(b => f.call(b)) }) };
+    const ev = { type: 'complite', object: card, body, data: { movie: { id: 7 } } };
+    d.follows.full.forEach(f => f(ev));
+    d.follows.activity.forEach(f => f({ type: 'init', component: 'full', object: card }));
+    let got = [];
+    d.doc.currentScript = { src: 'https://nb557.github.io/plugins/online_mod.js' };
+    d.Lampa.Listener.follow('full', e => got.push(e));
+    d.doc.currentScript = null;
+    t('источники позже: обработчик плагина — не сразу, а когда его скрипт выполнится', got.length === 0);
+    d.run(1);
+    t('источники позже: Online Mod получил событие уже открытой карточки', got.length === 1 && got[0] === ev);
+    got = [];
+    btns.push(zb);
+    d.doc.currentScript = { src: 'http://ru.z01.online/online.js' };
+    d.Lampa.Listener.follow('full', e => got.push(e));
+    d.doc.currentScript = null; d.run(1);
+    t('источники позже: кнопка Z01 уже стоит (он ставит сам) — второй раз не отдаём', got.length === 0);
+    d.Lampa.Listener.follow('full', e => got.push(e)); d.run(1);
+    t('источники позже: обработчики не плагинов (свои модули, без currentScript) не трогаем', got.length === 0);
+    d.act.cur = { component: 'main' };
+    d.doc.currentScript = { src: 'https://cdn.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js' };
+    d.Lampa.Listener.follow('full', e => got.push(e));
+    d.doc.currentScript = null; d.run(1);
+    t('источники позже: с карточки ушли — событие не отдаём', got.length === 0);
+}
 /* ---- bssources.js: серверы Lampac (akter-black, maxvol); Skaz, Z01 и свой Lampac не задеты. С 2026-12-05 (владелец: «не надо их
  * отключать… он автоматом должен») akter-black включён по умолчанию; maxvol в сквозной проверке не показал ничего — выключен ---- */
 {

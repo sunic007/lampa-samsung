@@ -468,6 +468,9 @@ var BSSources = (function () {
         if (key === TORRENTS) key = '';
         var list = candidates(btns, card), hit = null, i;
         if (key) for (i = 0; i < list.length && !hit; i++) if (sameSource(list[i].key, key)) hit = list[i];
+        // плагины ещё грузятся (источники после главной), а кнопки нужного (выбранного или главного) нет — ждём его, а не
+        // запасной: false — «Стрим» спросит снова (seriesGo/filmPlay, пока pending)
+        if (!hit && deferWaitFor(list, key)) return false;
         // источник, где под этим названием другое видео (подделка, тёзка — bs_src_fake), сам первым не берём
         if (!hit) for (i = 0; i < list.length && !hit; i++) if (!isFake(card.id, list[i].key)) hit = list[i];
         if (!hit) hit = list[0];
@@ -606,6 +609,8 @@ var BSSources = (function () {
     }
     function onActivity(e) {
         if (pf && !pfAlive(pf)) pfStop();                        // ушли с карточки — проверка заранее кончается сразу
+        // карточка или экран источника открылись — отложенные плагины нужны сейчас (ссылка с ТВ, бот, «Продолжить»)
+        try { if (e && e.type === 'init' && (e.component === 'full' || compOwner(e.component))) deferFire('карточка'); } catch (x) {}
         if (!e || (e.type !== 'init' && e.type !== 'archive')) return;
         if (e.type === 'init' && e.component === 'full' && identitySession && !identitySession.ended && !identitySession.cancelled) {
             var nextCard = e.object && (e.object.movie || e.object.card), nextId = nextCard ? nextCard.id : e.object && e.object.id;
@@ -785,14 +790,134 @@ var BSSources = (function () {
             }, s, urls.slice(k + 1));
         })(0);
     }
-    function loadAll() {
-        var groups = {};
+    /** Подключить все включённые; cb() — когда каждый загружен или все его адреса не открылись. */
+    function loadAll(cb) {
+        var groups = {}, left = 1, fin = function () { if (--left === 0 && cb) cb(); };
         for (var i = 0; i < LIST.length; i++) {
             var s = LIST[i];
             if (!enabled(s) || (excl(s) && groups[excl(s)])) continue;   // из группы — только первый включённый
             if (excl(s)) groups[excl(s)] = true;
-            load(s);
+            left++;
+            load(s, fin);
         }
+        fin();
+    }
+
+    /* ---------- источники — после главной (2.4.85) ----------
+     * Плагины бесплатных источников (Z01, Online Mod, Showy, Lampac, Lordfilm — ~660 КБ, smotret24 и ru.z01 без
+     * кэша: качаются на каждом запуске) раньше грузились сразу при запуске — вместе с постерами главной. Замер (Chromium,
+     * UA Tizen, CPU ×6, задержка 20 с): на 11 запросов меньше на старте, скриптов −150…−770 мс. Теперь — что раньше:
+     *  (а) главная готова: через DEFER_AFTER после запуска модулей, когда пульт молчит DEFER_IDLE (листают дольше —
+     *      всё равно через DEFER_MAX);
+     *  (б) открылась карточка ('full'), экран источника или плеер (бот «включи», «Продолжить», ссылка с ТВ);
+     *  (в) нажали «Смотреть» (playOn).
+     * Сразу, как раньше: Lampa открылась на карточке/плеере или по ссылке (start_deep_link), метка bs_src_defer = 'false',
+     * у движка нет document.currentScript (старый Tizen — см. ниже). Грузим один раз (load помнит done).
+     * Карточка открылась раньше плагина: Z01, Showy и Lampac сами ставят кнопку на открытую карточку, Online Mod и Lordfilm —
+     * только по событию 'full' complite, которое уже было. Поэтому, пока грузим, ловим их Listener.follow('full') (чей —
+     * по document.currentScript, тот же хост, что в LIST) и отдаём им последнее событие открытой карточки, если кнопки
+     * этого источника на ней ещё нет. «Смотреть» тем временем ждёт (pending): bsmenu.js и «Стрим» не берут запасной
+     * источник, пока главный ещё грузится, — с уведомлением «Подключаю источники…». */
+    var DEFER_AFTER = 3000, DEFER_IDLE = 1500, DEFER_STEP = 500, DEFER_MAX = 20000, DEFER_GRACE = 3000, DEFER_CATCH = 30000;
+    var defer = null;     // {state: 'wait' | 'busy' | 'done', start, firedAt, doneAt, lastKey, timer, keys, said}
+    var lastFull = null;  // последнее событие 'full' complite (открытая карточка) — для плагинов, пришедших позже
+    function deferOff() {
+        if (lsGet('bs_src_defer') === 'false') return true;
+        try { return !('currentScript' in document); } catch (e) { return true; }
+    }
+    /** Lampa уже на карточке, экране источника или в плеере, или открыта по ссылке — плагины нужны сейчас. */
+    function deferNow() {
+        try { if (window.start_deep_link) return true; } catch (e) {}
+        try { var a = Lampa.Activity.active(); if (a && (a.component === 'full' || compOwner(a.component))) return true; } catch (e) {}
+        return playerOpen();
+    }
+    /** При запуске модуля: true — отложили; false — грузим сразу (как раньше). */
+    function deferStart() {
+        if (defer) return defer.state === 'wait';
+        if (deferOff() || deferNow()) { loadAll(); return false; }
+        var d = defer = { state: 'wait', start: Date.now(), firedAt: 0, doneAt: 0, lastKey: 0, timer: null, said: false };
+        d.keys = function () { d.lastKey = Date.now(); };
+        try { window.addEventListener('keydown', d.keys, true); } catch (e) {}
+        d.timer = setTimeout(deferTick, DEFER_AFTER);
+        try { hookFollow(); } catch (e) {}
+        return true;
+    }
+    function deferTick() {
+        var d = defer;
+        if (!d || d.state !== 'wait') return;
+        var now = Date.now();
+        if (now - d.start >= DEFER_MAX || now - d.lastKey >= DEFER_IDLE) return deferFire('главная готова');
+        d.timer = setTimeout(deferTick, DEFER_STEP);
+    }
+    /** Начать загрузку отложенных плагинов (один раз). true — начали сейчас. */
+    function deferFire(why) {
+        var d = defer;
+        if (!d || d.state !== 'wait') return false;
+        clearTimeout(d.timer);
+        d.timer = null;
+        try { window.removeEventListener('keydown', d.keys, true); } catch (e) {}
+        d.state = 'busy';
+        d.firedAt = Date.now();
+        log('подключаю источники:', why);
+        loadAll(function () { d.state = 'done'; d.doneAt = Date.now(); });
+        return true;
+    }
+    /** Плагины ещё грузятся (или ещё не начинали): «Смотреть» ждёт главный источник, а не берёт запасной. После загрузки
+     *  скрипта-загрузчика (Z01: z01.online/live грузит ru.z01.online) ещё DEFER_GRACE ждём, пока плагин не зарегистрирует
+     *  свой экран. */
+    function deferPending() {
+        var d = defer, i;
+        if (!d) return false;
+        if (d.state !== 'done') return true;
+        if (Date.now() - d.doneAt > DEFER_GRACE) return false;
+        for (i = 0; i < LIST.length; i++) if (!LIST[i].own && done[LIST[i].id] === 'ok' && enabled(LIST[i]) && !registered(LIST[i])) return true;
+        return false;
+    }
+    /** «Смотреть», а плагины ещё не все: нужного источника (key, иначе главного) нет среди кнопок — начать загрузку, если
+     *  не начали, сказать один раз и ждать. true — ждать. */
+    function deferWaitFor(list, key) {
+        if (!deferPending()) return false;
+        var want = key || mainId(), s = byId(want), i;
+        // ждём только отложенный плагин из списка: Skaz, свои плагины человека, свой модуль и не открывшийся — не ждём
+        if (!s || s.own || !enabled(s) || typeof done[s.id] === 'number') return false;
+        for (i = 0; i < list.length; i++) if (sameSource(list[i].key, want)) return false;
+        deferFire('Смотреть');
+        if (defer && !defer.said) { defer.said = true; noty('Подключаю источники…'); }
+        return true;
+    }
+    /** Источник по скрипту, который сейчас выполняется (document.currentScript), или null. */
+    function scriptOwner() {
+        var cs = null, src = '';
+        try { cs = document.currentScript; } catch (e) {}
+        try { src = cs ? cs.src || cs.getAttribute('src') || '' : ''; } catch (e) {}
+        return src ? knownHost(src) : null;
+    }
+    function hookFollow() {
+        var L = Lampa.Listener, F = L && L.follow;
+        if (typeof F !== 'function' || F.__bsDefer) return;
+        var wrap = function (name, fn) {
+            try {
+                var d = defer;
+                if (name === 'full' && typeof fn === 'function' && d && d.state !== 'wait' && Date.now() - d.firedAt < DEFER_CATCH) {
+                    var s = scriptOwner();
+                    if (s) setTimeout(function () { deferReplay(s, fn); }, 0);   // после того, как скрипт плагина выполнится целиком
+                }
+            } catch (e) {}
+            return F.apply(this, arguments);
+        };
+        wrap.__bsDefer = true;
+        L.follow = wrap;
+    }
+    /** Отдать обработчику fn плагина s событие уже открытой карточки — если она ещё открыта и кнопки s на ней нет. */
+    function deferReplay(s, fn) {
+        var e = lastFull, body = null, has = false;
+        if (!e || !e.object) return false;
+        try { if (Lampa.Activity.active() !== e.object) return false; } catch (x) { return false; }
+        try { body = e.body || e.object.activity.render(); } catch (x) { body = null; }
+        if (!body || !body.find) return false;
+        try { body.find('.full-start__button').each(function () { if (!has && s.match && s.match($(this))) has = true; }); } catch (x) {}
+        if (has) return false;
+        try { fn(e); log('кнопка на открытой карточке', s.id); return true; } catch (x) { log('кнопка ' + s.id, x && x.message); return false; }
     }
 
     /* ---------- настройки ---------- */
@@ -2492,12 +2617,12 @@ var BSSources = (function () {
         try { Lampa.Listener.follow('activity', onActivity); } catch (e) {}
         try { hookBlocked(); } catch (e) { log('заблокированные', e.message); }
         // карточка открылась — заранее узнаём, нет ли у неё тёзки (ответ нужен до списка источника)
-        try { Lampa.Listener.follow('full', function (e) { try { if (e && (e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) { twinLook(e.data.movie); pfStart(e.data.movie); } } catch (x) {} }); } catch (e) {}
+        try { Lampa.Listener.follow('full', function (e) { try { if (e && (e.type === 'complite' || e.type === 'complete')) lastFull = e; if (e && (e.type === 'complite' || e.type === 'complete') && e.data && e.data.movie) { twinLook(e.data.movie); pfStart(e.data.movie); } } catch (x) {} }); } catch (e) {}
         // Lampa не кладёт в событие его имя (start — данные видео, destroy — {}): у каждого свой обработчик
-        try { Lampa.Player.listener.follow('start', function (d) { playUrl = d && typeof d.url === 'string' ? d.url : ''; onPlayer('start'); }); Lampa.Player.listener.follow('destroy', function () { onPlayer('destroy'); }); } catch (e) {}
+        try { Lampa.Player.listener.follow('start', function (d) { playUrl = d && typeof d.url === 'string' ? d.url : ''; deferFire('плеер'); onPlayer('start'); }); Lampa.Player.listener.follow('destroy', function () { onPlayer('destroy'); }); } catch (e) {}
         // видео пошло — следим сами, не только через сторож плеера (его можно выключить)
         try { Lampa.PlayerVideo.listener.follow('timeupdate', onTime); } catch (e) {}
-        try { loadAll(); } catch (e) { log('подключение', e.message); }
+        try { deferStart(); } catch (e) { log('подключение', e.message); if (!defer) try { loadAll(); } catch (x) {} }
     }
 
     return { _identityOf: identityOf, _identityMatch: identityMatch, _identityPick: identityPick, _identityConflict: identityConflict, _identityEnd: identityEnd, _identityBegin: identityBegin, _identityAlive: identityAlive, _identityCancel: identityCancel, identity: function () { return identitySession; }, _skazRecheck: skazRecheck, start: start, owner: owner, mainId: mainId, isMain: isMain, pick: pick, list: LIST, useMain: useMain,
@@ -2505,7 +2630,10 @@ var BSSources = (function () {
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
         played: played, stay: stay, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline, _pfStart: pfStart, _pfStop: pfStop, _pfRec: pfRec,
-        _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked };
+        _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked,
+        /** Отложенные плагины источников ещё грузятся (или не начинали) — «Смотреть» ждёт главный (bsmenu.js, «Стрим»). */
+        pending: deferPending, _deferStart: deferStart, _deferTick: deferTick, _deferFire: deferFire, _deferReplay: deferReplay, _deferWaitFor: deferWaitFor,
+        _defer: function () { return defer; }, _lastFull: function (e) { if (arguments.length) lastFull = e; return lastFull; } };
 })();
 
 /* «Дополнительные плагины» (владелец 2026-12-16: «пусть сам пользователь решит»): плагины других авторов, которые люди

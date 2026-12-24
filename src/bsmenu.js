@@ -422,10 +422,13 @@ var BSMenu = (function () {
             // (hash кнопки, которой больше нет) — тогда Lampa ничего не выносит, а мы выносим.
             var src = null, btns = [];
             body.find('.buttons--container > .full-start__button').not('.hide').each(function () { btns.push($(this)); });
-            // главный источник; не загрузился (последняя попытка) — Skaz
-            if (window.BSSources) src = BSSources.pick(btns, tries >= 8);
+            // главный источник; не загрузился (последняя попытка) — Skaz. Плагины источников грузятся после главной
+            // (bssources.js, pending) — запасной не берём, ждём главный дольше (до 20 с)
+            var wait = false;
+            try { wait = !!(window.BSSources && BSSources.pending && BSSources.pending()); } catch (err) {}
+            if (window.BSSources) src = BSSources.pick(btns, tries >= 8 && !wait);
             else for (var i = 0; i < btns.length && !src; i++) if (isSkazButton(btns[i])) src = btns[i];
-            if (!src) { if (tries < 8) setTimeout(function () { addWatchButton(e, tries + 1); }, 250); return; }  // плагин ещё не добавил
+            if (!src) { if (tries < 8 || (wait && tries < 80)) setTimeout(function () { addWatchButton(e, tries + 1); }, 250); return; }  // плагин ещё не добавил
             var play = cont.find('.button--play'), hadFocus = play.hasClass('focus');
             var clon = src.clone().removeClass('focus hide view--torrent').addClass('selector button--priority bs-watch');
             // подпись — «Смотреть» (у плагина «Онлайн»); родное «Смотреть» Lampa (меню источников) остаётся второй кнопкой
