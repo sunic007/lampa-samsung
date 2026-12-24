@@ -624,7 +624,7 @@
                 // афиша — из ряда TMDB; у «Музыки» и «Клипов» рядов TMDB нет — из первого ряда роликов (у каналов кадра нет)
                 for (var k = 0; k < rs.length; k++) if (!NY_DATA_ROWS[rs[k]]) { r0 = rs[k]; break; }
                 if (NY_DATA_ROWS[r0]) for (k = 0; k < rs.length; k++) if (NY_DATA_ROWS[rs[k]] !== 'ch') { r0 = rs[k]; break; }
-                return svcRow(svc, svcKind, r0, set);
+                return r0 === 'chart' ? svcBillRow(svc, svcKind, set) : svcRow(svc, svcKind, r0, set);   // чарта нет — афиша из следующего ряда
             }
             top10('movie', function (r) { set(r); if (!h.bill) hot(set); });
         }
@@ -742,7 +742,8 @@
         }
         function paintRank(a) {
             // вкладка сервиса: место — в «Топ-10» этого сервиса (его ряд на этой главной), а не в общем топе дня: у первого в
-            // ряду «Топ-10 сериалов Netflix» афиша писала «№ 3 среди сериалов сегодня» (тестер 2.4.68). Нет в топе сервиса — строки нет
+            // ряду «Топ-10 сериалов Netflix» афиша писала «№ 3 среди сериалов сегодня» (тестер 2.4.68). Нет в топе сервиса — строки нет;
+            // ряд с номерами у сервиса теперь только настоящий недельный чарт (chart) — «№ N среди … Netflix за неделю»
             var r = kind === 'svc' ? (a.card && h.ranks && h.ranks[kid(a.card)]) || null : a.rank, rk = r ? r.n + '|' + (r.tv ? 1 : 0) + (r.of ? '|' + r.of : '') : '';
             if (h.rankKey !== rk) {
                 h.rankKey = rk;

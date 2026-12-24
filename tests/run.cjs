@@ -8199,7 +8199,7 @@ async function serviceTests() {
             sel.join() === 'hulu,apple' && V.save(sel) && V.mine().join() === 'hulu,apple' && V.save([]) === false && V.mine().join() === 'hulu,apple');
         const svc = id => V.list.find(s => s.id === id);
         t('сервисы: сериалы — with_networks, фильмы — with_watch_providers + watch_region (RU для русских)',
-            /^discover\/tv\?.*with_networks=213&sort_by=popularity\.desc$/.test(V.path(svc('netflix'), 'tv', 'top')) &&
+            /^discover\/tv\?.*with_networks=213&sort_by=popularity\.desc&without_genres=10763,10764,10767&vote_count\.gte=50$/.test(V.path(svc('netflix'), 'tv', 'top')) &&
             /with_watch_providers=117&watch_region=RU/.test(V.path(svc('kinopoisk'), 'movie', 'pop')) &&
             /with_watch_providers=8&watch_region=US/.test(V.path(svc('netflix'), 'movie', 'new')));
         t('сервисы: у Wink только сериалы (нет провайдера фильмов) — «Фильмы» не выбрать', V.kindOf(svc('wink'), 'movie') === 'tv' && V.kindOf(svc('okko'), 'movie') === 'movie');
@@ -8212,8 +8212,102 @@ async function serviceTests() {
         const src = V.source();
         let rows = null;
         src.main({ bs_svc: 'okko', bs_svc_kind: 'movie' }, d => { rows = d; }, () => { rows = 'err'; });
-        t('сервисы: вкладка сервиса — ряды «Топ-10 фильмов Okko сегодня», «Популярное», «Новое», «Высокий рейтинг»',
-            Array.isArray(rows) && rows.map(r => r.title).join('|') === 'Топ-10 фильмов Okko сегодня|Популярное на Okko|Новое на Okko|Высокий рейтинг на Okko' && rows[0].bs_mark === 'top');
+        t('сервисы (вариант Б, 2026-12-24): у Okko нет настоящего чарта — ряды «Новые фильмы», «Популярное», «Новое», «Высокий рейтинг» («в Okko»), без номеров',
+            Array.isArray(rows) && rows.map(r => r.title).join('|') === 'Новые фильмы в Okko|Популярное в Okko|Новое в Okko|Высокий рейтинг в Okko' && rows.every(r => r.bs_mark !== 'top'));
+        {   // владелец 2026-12-24: «Топ-10 фильмов Apple TV сегодня» — «Интерстеллар», «Титаник»: это популярность TMDB по каталогу, а не топ
+            const titles = [];
+            V.list.forEach(sv => ['movie', 'tv'].forEach(k => V.rowsOf(sv, k).forEach(r => titles.push([sv.id, k, r, V.title(sv, V.kindOf(sv, k), r)]))));
+            const bad = titles.filter(x => /сегодня|топ/i.test(x[3]) && x[2] !== 'chart');
+            t('сервисы: ни один ряд сервиса не называется «Топ…» или «…сегодня», кроме настоящего чарта (' + bad.map(x => x.join(':')).join(', ') + ')', titles.length > 40 && bad.length === 0);
+            t('сервисы: настоящий чарт — только у Netflix, «Топ-10 фильмов / сериалов Netflix за неделю», первым рядом',
+                V.list.filter(sv => V.rowsOf(sv, 'movie')[0] === 'chart').map(sv => sv.id).join() === 'netflix' &&
+                V.title(svc('netflix'), 'movie', 'chart') === 'Топ-10 фильмов Netflix за неделю' && V.title(svc('netflix'), 'tv', 'chart') === 'Топ-10 сериалов Netflix за неделю' &&
+                V.rowsOf(svc('netflix'), 'tv').join() === 'chart,pop,top,new,rated');
+            const ap = k => V.rowsOf(svc('apple'), k).map(r => V.path(svc('apple'), k, r));
+            t('сервисы: Apple TV+ — фильмы во всех рядах только Apple Originals (with_companies=194232 «Apple Studios»), без каталога по подписке; сериалы — сеть 2552; первый ряд «Популярное на Apple TV+»',
+                ap('movie').length === 4 && ap('movie').every(p => /^discover\/movie\?include_adult=false&with_companies=194232&/.test(p) && !/with_watch_providers/.test(p)) &&
+                ap('tv').every(p => /with_networks=2552/.test(p)) && V.title(svc('apple'), 'movie', V.rowsOf(svc('apple'), 'movie')[0]) === 'Популярное на Apple TV+');
+            t('сервисы: «Новое на X» — по дате выхода, свежие первыми, не позже сегодня; «Вышло за год» — популярное за 365 дней',
+                /sort_by=primary_release_date\.desc&primary_release_date\.lte=\d{4}-\d\d-\d\d&vote_count\.gte=10$/.test(V.path(svc('netflix'), 'movie', 'pop')) &&
+                /sort_by=first_air_date\.desc&first_air_date\.lte=\d{4}-\d\d-\d\d&vote_count\.gte=1$/.test(V.path(svc('wink'), 'tv', 'pop')) &&
+                /sort_by=popularity\.desc&primary_release_date\.gte=.*primary_release_date\.lte=/.test(V.path(svc('netflix'), 'movie', 'new')));
+            t('сервисы: сериалы русских сервисов по популярности — без новостей, реалити и ток-шоу, без порога оценок («Дом-2»)', /with_networks=3827&sort_by=popularity\.desc&without_genres=10763,10764,10767$/.test(V.path(svc('kinopoisk'), 'tv', 'top')));
+            t('подборки: свои названия без «сегодня» и «Топ»', V.colls.concat([V.ny]).every(c => Object.keys(c.titles).every(k => !/сегодня|топ/i.test(c.titles[k]))));
+            // 12 сервисов без открытого чарта (исследование 2026-12-24): первым — «Сейчас выходит» / «Новые фильмы»
+            const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+            const twelve = V.list.filter(sv => sv.id !== 'netflix' && sv.id !== 'apple');
+            t('сервисы: у 12 сервисов первый ряд — now: «Сейчас выходит на Кинопоиске» / «Новые фильмы на Кинопоиске», «Сейчас выходит в KION»',
+                twelve.length === 12 && twelve.every(sv => V.rowsOf(sv, 'tv').join() === 'now,top,pop,rated') &&
+                V.title(svc('kinopoisk'), 'tv', 'now') === 'Сейчас выходит на Кинопоиске' && V.title(svc('kinopoisk'), 'movie', 'now') === 'Новые фильмы на Кинопоиске' && V.title(svc('kion'), 'tv', 'now') === 'Сейчас выходит в KION');
+            const nowTv = V.path(svc('premier'), 'tv', 'now');
+            t('сервисы: «Сейчас выходит» — сеть, серии за 45 дней (и на неделю вперёд), без новостей, реалити и ток-шоу, по популярности',
+                nowTv === 'discover/tv?include_adult=false&with_networks=2859&without_genres=10763,10764,10767&air_date.gte=' + day(-45) + '&air_date.lte=' + day(7) + '&sort_by=popularity.desc');
+            t('сервисы: «Новые фильмы» — свои студии сервиса за 18 месяцев (Кинопоиск 293648|119413, Okko 175169, Prime Video 210099 …)',
+                V.path(svc('kinopoisk'), 'movie', 'now') === 'discover/movie?include_adult=false&with_companies=293648%7C119413&primary_release_date.gte=' + day(-548) + '&primary_release_date.lte=' + day(0) + '&sort_by=popularity.desc' &&
+                /with_companies=175169&/.test(V.path(svc('okko'), 'movie', 'now')) && /with_companies=210099&/.test(V.path(svc('amazon'), 'movie', 'now')) &&
+                /with_companies=185582%7C119813&/.test(V.path(svc('premier'), 'movie', 'now')));
+            t('сервисы: у HBO, Disney+, Hulu, Paramount+ своей студии нет — каталог по подписке, но только вышедшее за 18 месяцев и от 50 оценок',
+                ['hbo', 'disney', 'hulu', 'paramount'].every(id => { const p = V.path(svc(id), 'movie', 'now'); return /with_watch_providers=\d+&watch_region=US&with_watch_monetization_types=flatrate&vote_count\.gte=50&primary_release_date\.gte=/.test(p) && p.indexOf('primary_release_date.gte=' + day(-548)) > 0; }));
+            // добор: серий за 45 дней меньше 10 — сериалы, вышедшие за 18 месяцев, без повторов
+            const few = u => /air_date\.gte/.test(u) && !/first_air_date\.gte/.test(u) ? many(500, 3) : /first_air_date\.gte/.test(u) ? many(501, 12) : net(u);
+            const yF = mkStream({ net: few, store: { bs_home_style: 'stream' } }); yF.tick(); yF.Y.start(); yF.M.start();
+            let nowR = null; yF.M._svc.row(yF.M._svc.list.find(v => v.id === 'wink'), 'tv', 'now', r => { nowR = r; });
+            const fr = yF.calls.reqs.filter(u => /with_networks=5806/.test(u));
+            t('сервисы: «Сейчас выходит» — меньше 10 сериалов за 45 дней: добираем вышедшими за 18 месяцев, без повторов (' + (nowR || []).length + ')',
+                fr.length === 2 && /air_date\.gte=/.test(fr[0]) && /first_air_date\.gte=/.test(fr[1]) && nowR.length === 13 && nowR.map(c => c.id).join().indexOf('500,501,502,503,504') === 0 &&
+                new Set(nowR.map(c => c.id)).size === nowR.length);
+            const yM = mkStream({ net, store: { bs_home_style: 'stream' } }); yM.tick(); yM.Y.start(); yM.M.start();
+            let nowM = null; yM.M._svc.row(yM.M._svc.list.find(v => v.id === 'wink'), 'tv', 'now', r => { nowM = r; });
+            t('сервисы: «Сейчас выходит» — хватает (≥ 10) — один запрос', nowM.length === 12 && yM.calls.reqs.filter(u => /with_networks=5806/.test(u)).length === 1);
+        }
+        {   // настоящий «Топ-10 Netflix за неделю»: netflix.json ветки tops-data (tools/netflix_top_build.py)
+            const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+            const nfc = (id, o) => Object.assign({ id, title: 'Фильм ' + id, poster_path: '/n' + id + '.jpg', backdrop_path: '/nb' + id + '.jpg', release_date: '2026-12-01', vote_average: 7, overview: 'О', nf: { r: 1, w: 5 } }, o || {});
+            const chart = (week, extra) => Object.assign({ v: 1, src: 'netflix-global', week, t: Date.now(),
+                movie: [nfc(11), nfc(12, { poster_path: null }), nfc(11), nfc('13'), nfc(14)].concat(Array.from({ length: 10 }, (_, i) => nfc(20 + i))),
+                tv: Array.from({ length: 10 }, (_, i) => nfc(60 + i, { title: undefined, name: 'Сериал ' + (60 + i) })), miss: [] }, extra || {});
+            const mkC = store => { const y = mkStream({ net, store: Object.assign({ bs_home_style: 'stream' }, store || {}) }); y.tick(); y.Y.start(); y.M.start(); return y; };
+            const rowsOf = (y, kind) => { let got = null; y.M._svc.source().main({ bs_svc: 'netflix', bs_svc_kind: kind }, d => { got = d; }, () => { got = 'err'; }); return got; };
+            const y1 = mkC({ bs_tops_data: JSON.stringify({ t: Date.now() - 60000, d: chart(day(-4)) }) });
+            const r1 = rowsOf(y1, 'movie'), r1t = rowsOf(y1, 'tv'), reqChart = y1.calls.reqs.filter(u => /chart|tops-data/.test(u));
+            t('Netflix: чарт в памяти — первый ряд «Топ-10 фильмов Netflix за неделю» с номерами, места по порядку, плохие карточки (без обложки, повтор, id строкой) отброшены, 10 штук',
+                Array.isArray(r1) && r1[0].title === 'Топ-10 фильмов Netflix за неделю' && r1[0].bs_mark === 'top' && r1[0].results.length === 10 &&
+                r1[0].results.map(c => c.id).slice(0, 3).join() === '11,14,20' && r1[0].results.every(c => !('nf' in c)) && reqChart.length === 0);
+            t('Netflix: дальше — «Новое на Netflix», «Популярное на Netflix», «Вышло за год», «Высокий рейтинг» (без номеров)',
+                r1.slice(1).map(r => r.title).join('|') === 'Новое на Netflix|Популярное на Netflix|Вышло за год на Netflix|Высокий рейтинг на Netflix' && r1.slice(1).every(r => r.bs_mark !== 'top'));
+            t('Netflix: сериалы — «Топ-10 сериалов Netflix за неделю», карточки — сериалы (name, без title)',
+                r1t[0].title === 'Топ-10 сериалов Netflix за неделю' && r1t[0].results.length === 10 && r1t[0].results.every(c => c.name && !c.title));
+            let bill = null; y1.M._svc.billRow(y1.M._svc.list[0], 'movie', r => { bill = r; });
+            t('Netflix: афиша вкладки — из чарта (№ 1 недели)', bill && bill[0].id === 11);
+            // старый чарт (неделя 20 дней назад) — «исходя от времени выхода»: первым «Новое на Netflix», номеров нет
+            const y2 = mkC({ bs_tops_data: JSON.stringify({ t: Date.now() - 60000, d: chart(day(-20)) }) });
+            const r2 = rowsOf(y2, 'movie');
+            t('Netflix: чарт старше 14 дней — не показываем; первым ряд «Новое на Netflix» (по дате выхода), рядов с номерами нет',
+                Array.isArray(r2) && r2[0].title === 'Новое на Netflix' && r2.every(r => r.bs_mark !== 'top' && !/Топ/.test(r.title)) && r2.length === 4 &&
+                y2.calls.reqs.some(u => /with_watch_providers=8.*sort_by=primary_release_date\.desc&primary_release_date\.lte=/.test(u)));
+            let bill2 = null; y2.M._svc.billRow(y2.M._svc.list[0], 'movie', r => { bill2 = r; });
+            t('Netflix: чарта нет — афиша из следующего ряда («Новое на Netflix»), не пустая', bill2 && bill2.length > 0 && bill2[0].id === 400);
+            t('Netflix: свежесть чарта — 14 дней; часы ТВ ушли назад — чарт не прячем', y2.M._svc.chart.fresh({ week: day(-13) }) && !y2.M._svc.chart.fresh({ week: day(-15) }) && y2.M._svc.chart.fresh({ week: day(30) }));
+            // загрузка: адреса по очереди (правило 16), плохой ответ — следующий адрес, запомнили в localStorage
+            const y3 = mkC(), urls = [], answers = [null, '{bad', JSON.stringify({ v: 2 }), JSON.stringify(chart(day(-3)))];
+            y3.ctx.XMLHttpRequest = function () { const me = this; this.open = (m, u) => { me.u = u; urls.push(u); }; this.abort = () => {};
+                this.send = () => { const a = answers[urls.length - 1]; me.readyState = 4; me.status = a === null ? 404 : 200; me.responseText = a || ''; me.onreadystatechange(); }; };
+            const r3 = rowsOf(y3, 'movie');
+            t('Netflix: netflix.json — raw.githubusercontent, jsDelivr, fastly, sunic.stream/gh по очереди; 404, битый и чужой ответ — дальше; запомнен на 6 ч',
+                urls.length === 4 && /raw\.githubusercontent\.com\/sunic007\/lampa-samsung\/tops-data\/netflix\.json$/.test(urls[0]) && /cdn\.jsdelivr\.net\/gh\/sunic007\/lampa-samsung@tops-data\/netflix\.json$/.test(urls[1]) &&
+                /sunic\.stream\/gh\/sunic007\/lampa-samsung@tops-data\/netflix\.json$/.test(urls[3]) && r3[0].title === 'Топ-10 фильмов Netflix за неделю' &&
+                JSON.parse(y3.store.bs_tops_data).d.week === day(-3) && y3.M._svc.chart.TTL === 6 * 3600000);
+            rowsOf(y3, 'tv');
+            t('Netflix: второй вид и повторный показ — без новых запросов', urls.length === 4);
+            // память старше 6 ч, сеть молчит — прежняя копия (неделя ещё свежая)
+            const y4 = mkC({ bs_tops_data: JSON.stringify({ t: Date.now() - 7 * 3600000, d: chart(day(-5)) }) }), u4 = [];
+            y4.ctx.XMLHttpRequest = function () { const me = this; this.open = (m, u) => u4.push(u); this.abort = () => {}; this.send = () => { me.readyState = 4; me.status = 0; me.onreadystatechange(); }; };
+            const r4 = rowsOf(y4, 'movie');
+            t('Netflix: память старше 6 ч — спрашиваем сеть; сеть молчит — прежняя копия', u4.length === 4 && r4[0].title === 'Топ-10 фильмов Netflix за неделю');
+            // без XMLHttpRequest и без памяти — без чарта, без ошибок
+            const r5 = rowsOf(mkC(), 'tv');
+            t('Netflix: чарта нет вовсе — вкладка без «Топ-10», первым «Новое на Netflix»', Array.isArray(r5) && r5[0].title === 'Новое на Netflix' && r5.every(r => r.bs_mark !== 'top'));
+        }
         const tl = V.tiles();
         t('сервисы: ряд «Ваши сервисы» — мои сервисы + «＋ Добавить», ОК — своё', tl.title === 'Ваши сервисы' && tl.bs_mark === 'svc' &&
             tl.results.map(r => r.bs_svc_tile).join() === 'hulu,apple,+' && tl.results.every(r => typeof r.params.emit.onlyEnter === 'function'));
@@ -11338,7 +11432,8 @@ async function serviceTests() {
             const b = mk();
             b.V.pre('netflix', '', 'data');
             answer(b.reqs[0]);
-            t('заранее, «Плавный режим»: только первые два ряда, без картинки', b.reqs.length === 2 && b.imgs.length === 0);
+            // первые два ряда Netflix — недельный чарт (готовый файл, без запроса TMDB) и «Новое на Netflix»
+            t('заранее, «Плавный режим»: только первые два ряда (чарт без запроса TMDB + «Новое»), без картинки', b.reqs.length === 1 && b.imgs.length === 0);
             const c = mk();
             c.V.pre('netflix', '', 'none'); c.V.pre('нет такого', '', 'all');
             t('заранее: «ничего» и неизвестная вкладка — ни запросов, ни картинок', c.reqs.length === 0 && c.imgs.length === 0 && c.V.preState.key === '');
@@ -11441,7 +11536,7 @@ async function serviceTests() {
                 t('смена вкладки: кадр афиши не успел за 350 мс — перестраиваем без него', before === 0 && u.rep.length === 1);
                 const l = home(true);
                 l.ok('tab:netflix'); l.ck.go(40);
-                t('смена вкладки, «Плавный режим»: не ждём ни рядов, ни кадра (кадр заранее не грузим)', l.rep.length === 1 && l.imgs.filter(i => i.src).length === 0 && l.reqs.length === 2);
+                t('смена вкладки, «Плавный режим»: не ждём ни рядов, ни кадра (кадр заранее не грузим; чарт Netflix — без запроса TMDB)', l.rep.length === 1 && l.imgs.filter(i => i.src).length === 0 && l.reqs.length === 1);
             }
             const b = home();
             b.ok('tab:netflix');
@@ -11515,10 +11610,10 @@ async function serviceTests() {
             x.M._state.ranks.t501 = { n: 3, tv: true };              // в общем топе дня первый сериал сервиса — третий
             a.reqs.slice().forEach(r => answer(r, 501)); a.ck.go(400);
             const bd = () => html.querySelector('.bs-sh__badge'), before = bd() ? bd().textContent : '?';
-            md.onBuild.call(cp, [{ bs_mark: 'top', title: 'Топ-10 сериалов Netflix сегодня', results: cardsOf(501, 10) }, { bs_mark: '', results: cardsOf(600, 5) }]); a.ck.go(50);
+            md.onBuild.call(cp, [{ bs_mark: 'top', title: 'Топ-10 сериалов Netflix за неделю', results: cardsOf(501, 10) }, { bs_mark: '', results: cardsOf(600, 5) }]); a.ck.go(50);
             const after = bd().textContent, shown = !has(bd(), 'hide');
-            t('афиша вкладки сервиса: «№ 1 среди сериалов Netflix сегодня» — место в топе сервиса, не «№ 3» общего топа (до ряда: «' + before + '», после: «' + after + '»)',
-                !/№ 3/.test(before) && /№ 1 среди сериалов Netflix сегодня/.test(after) && shown);
+            t('афиша вкладки сервиса: «№ 1 среди сериалов Netflix за неделю» — место в недельном чарте сервиса, не «№ 3» общего топа дня (до ряда: «' + before + '», после: «' + after + '»)',
+                !/№ 3/.test(before) && /№ 1 среди сериалов Netflix за неделю/.test(after) && !/сегодня/.test(after) && shown);
         }
         {   // тестер 2.4.22 №5: нажатия, пока главная перестраивается, не теряются
             const a = home();
@@ -11613,7 +11708,7 @@ async function serviceTests() {
             const a = home(true);
             a.focus('tab:netflix'); a.ck.go(150);
             a.reqs.forEach((r, i) => answer(r, 100 + i * 20));
-            t('«Плавный режим»: по остановке фокуса — только два ряда, без картинки', a.reqs.length === 2 && a.imgs.filter(i => i.src).length === 0);
+            t('«Плавный режим»: по остановке фокуса — только два ряда (чарт Netflix без запроса TMDB + «Новое»), без картинки', a.reqs.length === 1 && a.imgs.filter(i => i.src).length === 0);
             const src6 = fs.readFileSync(path.join(SRC, 'bsstream.js'), 'utf8');
             const drop6 = (/function tabGhostDrop\(now\) \{[\s\S]*?\n    \}/.exec(src6) || [''])[0];
             t('заготовку вкладки убираем сразу, без растворения (двух слоёв текста со сдвигом не бывает ни в одном кадре)', /\n        gone\(\);\n/.test(drop6) && !/opacity:0|setTimeout\(gone/.test(drop6));
@@ -13680,7 +13775,7 @@ async function serviceTests() {
         X.ctx.setTimeout = f => { set.push(f); return 100 + set.length; };
         X.ctx.clearTimeout = id => cleared.push(id);
         let got = 0;
-        const s0 = V.list[0], row0 = V.rowsOf(s0)[0], res = id => ({ results: [{ id, name: 'A' + id, poster_path: '/p.jpg', origin_country: ['TR'], original_language: 'tr', genre_ids: [18] }] });
+        const s0 = V.list[0], row0 = V.rowsOf(s0).filter(r => r !== 'chart')[0], res = id => ({ results: [{ id, name: 'A' + id, poster_path: '/p.jpg', origin_country: ['TR'], original_language: 'tr', genre_ids: [18] }] });
         V.row(s0, 'tv', row0, () => got++);
         reqs[0].ok(res(1));
         t('ревью 8: ответ пришёл — запасной таймер ряда снят (второй таймер — запись памяти рядов через секунду)', got === 1 && set.length === 2 && cleared.indexOf(101) >= 0 && cleared.indexOf(102) < 0);
@@ -15694,7 +15789,7 @@ async function serviceTests() {
     const php = fs.readFileSync(path.join(site, 'gh.php'), 'utf8');
     const route = new RegExp(htaccess.match(/RewriteRule (\^gh\/\S+) gh\.php\?/)[1]);
     const refs = new RegExp(php.match(/preg_match\('\/(\^\(v[^']+)\/', \$ref/)[1]);
-    for (const ref of ['main', 'epg', 'chrono-data', 'turkru-data', 'v2.4.30', 'other']) {
+    for (const ref of ['main', 'epg', 'chrono-data', 'turkru-data', 'tops-data', 'v2.4.30', 'other']) {
         const url = 'gh/sunic007/lampa-samsung@' + ref + '/map.json', m = route.exec(url);
         t('зеркало /gh/: Apache и PHP согласованы для ' + ref, ref === 'other' ? !m && !refs.test(ref) :
             !!m && m.slice(1).join() === ['lampa-samsung', ref, 'map.json'].join() && refs.test(ref));
@@ -15708,6 +15803,20 @@ async function serviceTests() {
     }
     t('сборка карты: только встроенные права записи и action по SHA', !/secrets\./i.test(workflow) && /permissions:\s+contents: write/.test(workflow) &&
         [...workflow.matchAll(/uses:\s+(\S+)/g)].every(m => /@[0-9a-f]{40}$/.test(m[1])));
+    {   // «Топ-10 Netflix за неделю» (владелец 2026-12-24): сборка netflix.json и её публикация
+        const wf = fs.readFileSync(path.join(__dirname, '../.github/workflows/tops-build.yml'), 'utf8');
+        t('топ Netflix: workflow — права только contents: write, action по SHA, самопроверка до сборки, проверка перед публикацией, ветка tops-data',
+            /permissions:\s+contents: write/.test(wf) && [...wf.matchAll(/uses:\s+(\S+)/g)].every(m => /@[0-9a-f]{40}$/.test(m[1])) &&
+            wf.indexOf('--self-test') < wf.indexOf('netflix_top_build.py out') && wf.indexOf('name: Check') < wf.indexOf('git push') && /git push -q -f [^\n]+ tops-data/.test(wf) &&
+            /purge\.jsdelivr\.net\/gh\/\$\{\{ github\.repository \}\}@tops-data\/netflix\.json/.test(wf));
+        t('топ Netflix: зеркало sunic.stream/gh отдаёт из tops-data только netflix.json', /\$tops = \$ref === 'tops-data';\r?\nif \(\$tops\) \{\r?\n\s+\$allowed = \$repo === 'lampa-samsung' && \$path === 'netflix\.json';/.test(php));
+        for (const py of ['python3', 'python']) {
+            const r = cp.spawnSync(py, ['-B', path.join(SRC, '../tools/netflix_top_build.py'), '--self-test'], { encoding: 'utf8', env: Object.assign({}, process.env, { PYTHONUTF8: '1' }) });
+            if (r.error || r.status === 9009) continue;
+            t('топ Netflix: netflix_top_build.py --self-test (разбор таблицы, слияние English + Non-English по просмотрам, сезоны, сопоставление с TMDB, старая неделя)', r.status === 0 && /self-test ok/.test(r.stdout));
+            break;
+        }
+    }
     t('турецкий источник: bsturkru.js в списке модулей update.js — после bssources.js, до loader.js', loc.indexOf("'bsturkru.js'") > loc.indexOf("'bssources.js'") && loc.indexOf("'bsturkru.js'") < loc.indexOf("'loader.js'") && loc.indexOf("'bsturkru.js'") > 0);
     t('турецкий источник: loader.js запускает BSTurkRu (вид строки — для Android) после BSSources', /\['BS turkru', function \(\) \{ BSTurkRu\.start\(\); \}\]/.test(L) && L.indexOf('BSTurkRu.start()') > L.indexOf('BSSources.start()'));
     t('турецкий источник: настройка — в «Sunic Apps» → «Источники на выбор» (BS_SETTINGS_LAYOUT)', /'#Источники на выбор'[^\]]*'bs_src_turkru'/.test(L));

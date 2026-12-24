@@ -281,22 +281,37 @@
     var SVC_DEF = ['netflix', 'kinopoisk', 'okko', 'ny', 'sec_karaoke'], SVC_MIG2 = 'bs_svc_mig2';
     // tile — фон плитки (белый текст поверх), color — акцент (подчёркивание, значок афиши) на чёрном
     var SERVICES = [
-        { id: 'netflix', name: 'Netflix', tile: '#7A0E12', color: '#F0262E', net: '213', prov: 8, region: 'US' },
-        { id: 'kinopoisk', name: 'Кинопоиск', tile: '#6E3208', color: '#FF7A1A', net: '3827', prov: 117, region: 'RU' },
-        { id: 'okko', name: 'Okko', tile: '#3A1E78', color: '#A27BFF', net: '3871', prov: 115, region: 'RU' },
-        { id: 'apple', name: 'Apple TV+', tile: '#3A3A3E', color: '#E5E5EA', net: '2552', prov: 350, region: 'US' },
-        { id: 'hbo', name: 'HBO', tile: '#3C1F74', color: '#B08CFF', net: '49|3186', prov: 1899, region: 'US' },
-        { id: 'amazon', name: 'Prime Video', tile: '#0B4566', color: '#2BB2F0', net: '1024', prov: 9, region: 'US' },
-        { id: 'disney', name: 'Disney+', tile: '#10296A', color: '#5C95FF', net: '2739', prov: 337, region: 'US' },
-        { id: 'hulu', name: 'Hulu', tile: '#0B5530', color: '#1CE783', net: '453', prov: 15, region: 'US' },
-        { id: 'paramount', name: 'Paramount+', tile: '#0B3A86', color: '#4B93FF', net: '4330', prov: 2303, region: 'US' },
-        { id: 'premier', name: 'Premier', tile: '#4E4A08', color: '#F0DC2A', net: '2859', prov: 570, region: 'RU' },
-        { id: 'wink', name: 'Wink', tile: '#6A2A0E', color: '#FF8248', net: '5806', prov: 0, region: 'RU' },
-        { id: 'ivi', name: 'Иви', tile: '#6A0E2A', color: '#F2416B', net: '3923', prov: 0, region: 'RU' },
-        { id: 'start', name: 'Start', tile: '#5A470A', color: '#F5C518', net: '2493', prov: 0, region: 'RU' },
-        { id: 'kion', name: 'KION', tile: '#5A0A3A', color: '#FF4F9A', net: '4085', prov: 0, region: 'RU' }
+        { id: 'netflix', name: 'Netflix', on: 'на Netflix', tile: '#7A0E12', color: '#F0262E', net: '213', prov: 8, region: 'US', chart: 'netflix' },
+        { id: 'kinopoisk', name: 'Кинопоиск', on: 'на Кинопоиске', tile: '#6E3208', color: '#FF7A1A', net: '3827', prov: 117, region: 'RU', comp: '293648|119413' },
+        { id: 'okko', name: 'Okko', on: 'в Okko', tile: '#3A1E78', color: '#A27BFF', net: '3871', prov: 115, region: 'RU', comp: '175169' },
+        { id: 'apple', name: 'Apple TV+', on: 'на Apple TV+', tile: '#3A3A3E', color: '#E5E5EA', net: '2552', prov: 350, region: 'US', orig: '194232' },
+        { id: 'hbo', name: 'HBO', on: 'на HBO', tile: '#3C1F74', color: '#B08CFF', net: '49|3186', prov: 1899, region: 'US' },
+        { id: 'amazon', name: 'Prime Video', on: 'на Prime Video', tile: '#0B4566', color: '#2BB2F0', net: '1024', prov: 9, region: 'US', comp: '210099' },
+        { id: 'disney', name: 'Disney+', on: 'на Disney+', tile: '#10296A', color: '#5C95FF', net: '2739', prov: 337, region: 'US' },
+        { id: 'hulu', name: 'Hulu', on: 'на Hulu', tile: '#0B5530', color: '#1CE783', net: '453', prov: 15, region: 'US' },
+        { id: 'paramount', name: 'Paramount+', on: 'на Paramount+', tile: '#0B3A86', color: '#4B93FF', net: '4330', prov: 2303, region: 'US' },
+        { id: 'premier', name: 'Premier', on: 'на Premier', tile: '#4E4A08', color: '#F0DC2A', net: '2859', prov: 570, region: 'RU', comp: '185582|119813' },
+        { id: 'wink', name: 'Wink', on: 'в Wink', tile: '#6A2A0E', color: '#FF8248', net: '5806', prov: 0, region: 'RU', comp: '224306' },
+        { id: 'ivi', name: 'Иви', on: 'на Иви', tile: '#6A0E2A', color: '#F2416B', net: '3923', prov: 0, region: 'RU', comp: '144130' },
+        { id: 'start', name: 'Start', on: 'на Start', tile: '#5A470A', color: '#F5C518', net: '2493', prov: 0, region: 'RU', comp: '114676|134291' },
+        { id: 'kion', name: 'KION', on: 'в KION', tile: '#5A0A3A', color: '#FF4F9A', net: '4085', prov: 0, region: 'RU', comp: '294156' }
     ];
-    var SVC_ROWS = ['top', 'pop', 'new', 'rated'];
+    /* Ряды вкладки сервиса (владелец 2026-12-24, вариант Б: «Топ-10 … сегодня» был неправдой — это популярность TMDB по
+     * всему каталогу: у Apple TV+ «Интерстеллар» и «Титаник», у сериалов Netflix — CID 1998 года и WWE RAW). Названия —
+     * только то, что ряд правда показывает: top — «Популярное на X» (популярность TMDB, без номеров), pop — «Новое на X»
+     * (по дате выхода, свежие первыми, не позже сегодня), new — «Вышло за год на X» (популярное из вышедшего за 365 дней),
+     * rated — «Высокий рейтинг на X». Номера на постерах и «Топ-10» — только у настоящего чарта (chart): пока он есть
+     * только у Netflix — официальный недельный топ Netflix (ветка tops-data, tools/netflix_top_build.py). Чарта нет
+     * (сеть, старше 14 дней) — ряд chart пустой и ядро его не рисует: первым идёт «Новое на Netflix» (по дате выхода).
+     * Apple TV+ (orig): фильмы во всех рядах — только Apple Originals (with_companies 194232 «Apple Studios», проверено живыми
+     * запросами TMDB 2026-12-24: F1, «Ущелье», «Тенцинг», «Убийцы цветочной луны», «Наполеон» — как в топе tv.apple.com).
+     * Остальные 12 сервисов (исследование _docs/research-service-tops-2026-12-24.md: открытого чарта нет, собирать с сайтов
+     * Кинопоиска, Wink, Premier запрещают их условия) — первым рядом now: сериалы «Сейчас выходит на X» (сеть, серии за
+     * последние 45 дней, без новостей, реалити и ток-шоу; меньше 10 — добираем вышедшими за 18 месяцев), фильмы «Новые
+     * фильмы на X» (свои студии сервиса comp за 18 месяцев; у HBO, Disney+, Hulu, Paramount+ студии нет — каталог по
+     * подписке, но только вышедшее за 18 месяцев и от 50 оценок: турецкий «Recep İvedik 8» с 23 оценками был первым у Disney+ и Hulu). on — «на Кинопоиске», «в Okko» (склонение, правило 15). */
+    var SVC_ROWS = ['top', 'pop', 'new', 'rated'], CHART_ROWS = ['chart', 'pop', 'top', 'new', 'rated'], NOW_ROWS = ['now', 'top', 'pop', 'rated'];
+    var NOW_DAYS = 45, NOW_BACK = 548, NOW_MIN = 10, NOW_NO = 'without_genres=10763,10764,10767';
     /* «Подборки» в том же окне «Мои сервисы» (владелец 2026-12-03: не плодить пункты меню вроде «Турецких сериалов») —
      * отмечаются и становятся вкладкой главной так же, как сервисы. coll — подборка: свои ряды (rows), запросы (svcCollPath),
      * виды (kinds), подпись афиши (tagName). Запросы проверены живыми запросами TMDB 2026-12-03 (непустые). */
@@ -794,7 +809,7 @@
         return (s.pill = n > 1 ? ('#' + hex(c[0]) + hex(c[1]) + hex(c[2])).toUpperCase() : s.tile);
     }
     function svcById(id) { for (var i = 0; i < ALL_SVC.length; i++) if (ALL_SVC[i].id === id) return ALL_SVC[i]; return null; }
-    function svcRowsOf(s, kind) { return s && s.rowsBy ? s.rowsBy[svcKindOf(s, kind)] || [] : s && s.rows ? s.rows : SVC_ROWS; }
+    function svcRowsOf(s, kind) { return s && s.rowsBy ? s.rowsBy[svcKindOf(s, kind)] || [] : s && s.rows ? s.rows : s && s.chart ? CHART_ROWS : s && s.orig ? SVC_ROWS : NOW_ROWS; }
     /** Один раз (bs_svc_mig1): у кого «Турецкие сериалы» были на полосе «Стрима» и кто ими пользовался (менял настройку пункта,
      *  открывал сетку раздела или начинал турецкий сериал) — «Турецкие сериалы» в мои сервисы. Новым — Netflix, Кинопоиск, Okko. */
     function svcMigrate() {
@@ -893,21 +908,36 @@
     }
     /** Запрос TMDB discover для ряда сервиса (без api_key / language — их добавляет svcRow). */
     function svcPath(s, kind, row) {
-        var tv = kind === 'tv', ru = s.region === 'RU', B = S2(), d = function (n) { return B && fn(B, '_day') ? B._day(n) : today(); };
+        var tv = kind === 'tv', ru = s.region === 'RU', B = S2(), d = function (n) { return B && fn(B, '_day') ? B._day(n) : n ? dayShift(n) : today(); };
         if (s.coll) return svcCollPath(s, kind, row, function (n) { return B && fn(B, '_day') ? B._day(n) : n ? dayShift(n) : today(); });
         var date = tv ? 'first_air_date' : 'primary_release_date';
-        var p = 'discover/' + (tv ? 'tv' : 'movie') + '?include_adult=false&' + (tv ? 'with_networks=' + s.net :
-            'with_watch_providers=' + s.prov + '&watch_region=' + s.region + '&with_watch_monetization_types=flatrate');
-        if (row === 'top') return p + '&sort_by=popularity.desc';
-        if (row === 'pop') return p + '&sort_by=popularity.desc&page=2';
+        if (row === 'chart') return 'chart:' + s.chart + ':' + kind;     // не запрос TMDB: готовый топ (chartRow)
+        var prov = 'with_watch_providers=' + s.prov + '&watch_region=' + s.region + '&with_watch_monetization_types=flatrate';
+        if (row === 'now' || row === 'now2') {
+            // «Сейчас выходит» / «Новые фильмы»: now2 — добор сериалов, вышедших за 18 месяцев (svcRow, если now меньше 10)
+            if (tv) return 'discover/tv?include_adult=false&with_networks=' + s.net + '&' + NOW_NO + (row === 'now' ?
+                '&air_date.gte=' + d(-NOW_DAYS) + '&air_date.lte=' + d(7) : '&first_air_date.gte=' + d(-NOW_BACK) + '&first_air_date.lte=' + d(0)) + '&sort_by=popularity.desc';
+            return 'discover/movie?include_adult=false&' + (s.comp ? 'with_companies=' + s.comp.replace(/\|/g, '%7C') : prov + '&vote_count.gte=50') +
+                '&primary_release_date.gte=' + d(-NOW_BACK) + '&primary_release_date.lte=' + d(0) + '&sort_by=popularity.desc';
+        }
+        // фильмы Apple TV+ — Apple Originals (студия), а не каталог по подписке (там «Интерстеллар» и «Титаник»)
+        var p = 'discover/' + (tv ? 'tv' : 'movie') + '?include_adult=false&' + (tv ? 'with_networks=' + s.net : s.orig ? 'with_companies=' + s.orig : prov);
+        // сериалы по популярности: без новостей, реалити и ток-шоу (у американских — и от 50 оценок): иначе у Netflix первыми
+        // шли индийский CID (1998), WWE RAW и «Улица Сезам», у российских — «Дом-2» (ежедневные выпуски набирают популярность TMDB)
+        if (row === 'top') return p + '&sort_by=popularity.desc' + (tv ? '&' + NOW_NO + (ru ? '' : '&vote_count.gte=50') : '');
+        // «Новое на X»: по дате выхода, свежие первыми; немного оценок — чтобы не шли пустые карточки без описания
+        if (row === 'pop') return p + '&sort_by=' + date + '.desc&' + date + '.lte=' + d(0) + '&vote_count.gte=' + (ru ? (tv ? 1 : 3) : 10);
         if (row === 'new') return p + '&sort_by=popularity.desc&' + date + '.gte=' + d(-365) + '&' + date + '.lte=' + d(0);
         return p + '&sort_by=vote_average.desc&vote_count.gte=' + (ru ? (tv ? 5 : 50) : (tv ? 100 : 300));
     }
     function svcTitle(s, kind, row) {
         var tv = kind === 'tv';
         if (s.titles && s.titles[row]) return s.titles[row];
-        if (row === 'top') return 'Топ-10 ' + (tv ? 'сериалов ' : 'фильмов ') + s.name + ' сегодня';
-        return (row === 'pop' ? 'Популярное на ' : row === 'new' ? 'Новое на ' : 'Высокий рейтинг на ') + s.name;
+        // настоящий недельный топ (Netflix публикует его по вторникам за прошлую неделю) — не «сегодня»
+        if (row === 'chart') return 'Топ-10 ' + (tv ? 'сериалов ' : 'фильмов ') + s.name + ' за неделю';
+        var on = s.on || 'на ' + s.name;
+        if (row === 'now') return tv ? 'Сейчас выходит ' + on : 'Новые фильмы ' + on;
+        return (row === 'top' ? 'Популярное ' : row === 'pop' ? 'Новое ' : row === 'new' ? 'Вышло за год ' : 'Высокий рейтинг ') + on;
     }
     function turkKeep(x) {
         var K = window.BSTurk;
@@ -982,6 +1012,21 @@
      *  pre — запрос «заранее» (его можно отменить: svcFlyDrop). Ответ — путь запроса. */
     function svcRow(s, kind, row, cb, pre) {
         if (s && s.id === 'ny' && NY_DATA_ROWS[row]) { nyDataRow(row, function (r) { if (cb) cb(r); }); return 'ny:' + row; }
+        if (row === 'chart') { chartRow(s, kind, function (r) { if (cb) cb(r); }); return svcPath(s, kind, row); }
+        if (row === 'now' && kind === 'tv') {
+            // сериалов с сериями за 45 дней у российских сетей в TMDB мало (3–12): меньше 10 — добираем вышедшими за 18 месяцев
+            return svcRow(s, kind, 'now1', function (a) {
+                if (!cb) return;
+                if (a.length >= NOW_MIN) return cb(a);
+                svcRow(s, kind, 'now2', function (b) {
+                    var have = {}, out = [], i;
+                    for (i = 0; i < a.length; i++) { have[a[i].id] = 1; out.push(a[i]); }
+                    for (i = 0; i < b.length && out.length < 20; i++) if (!have[b[i].id]) { have[b[i].id] = 1; out.push(b[i]); }
+                    cb(out);
+                });
+            }, pre);
+        }
+        if (row === 'now1') row = 'now';
         var path = svcPath(s, kind, row), mem = S.svcCache || (S.svcCache = {}), done = false;
         var give = function (r) {
             if (done) return;
@@ -1054,6 +1099,79 @@
         f.cbs = [];
         try { if (f.net && fn(f.net, 'clear')) f.net.clear(); } catch (e) {}
         return true;
+    }
+
+    /* ---------- настоящий «Топ-10 Netflix за неделю» (ряд chart, владелец 2026-12-24) ----------
+     *  netflix.json ветки tops-data (tools/netflix_top_build.py, каждый день — workflow tops-build.yml): официальная
+     *  недельная таблица Netflix (мировая — в RU/UZ Netflix нет), названия сопоставлены с TMDB, карточки уже по-русски —
+     *  ряду не нужно ни одного запроса TMDB. Адреса по очереди (правило 16), память — CHART_TTL (6 ч; сеть не ответила —
+     *  прежняя копия). Неделя старше CHART_OLD (14 дней: Netflix перестал обновлять, сборка сломалась) — чарта нет, ряд
+     *  пустой: на вкладке первым идёт «Новое на Netflix» (по дате выхода) — старый топ под видом нынешнего не показываем. */
+    var CHART_KEY = 'bs_tops_data', CHART_TTL = 6 * 3600000, CHART_OLD = 14 * 86400000;
+    var CHART_URLS = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/tops-data/netflix.json', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@tops-data/netflix.json',
+        'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@tops-data/netflix.json', 'https://sunic.stream/gh/sunic007/lampa-samsung@tops-data/netflix.json'];
+    /** Похоже на netflix.json: версия 1, неделя датой, списки фильмов и сериалов. */
+    function chartOk(d) { return !!d && d.v === 1 && /^\d{4}-\d\d-\d\d$/.test(d.week || '') && isArr(d.movie) && isArr(d.tv); }
+    /** Неделя чарта не старше CHART_OLD (часы ТВ ушли назад — тоже свежий: не прятать топ из-за неверных часов). */
+    function chartFresh(d, now) {
+        var w = String(d.week).split('-'), t = Date.UTC(+w[0], +w[1] - 1, +w[2]);
+        return !isNaN(t) && (now || Date.now()) - t <= CHART_OLD;
+    }
+    function chartRead() { var j = null; try { j = JSON.parse(lsGet(CHART_KEY) || 'null'); } catch (e) { j = null; } return j && chartOk(j.d) ? j : null; }
+    /** netflix.json: из памяти (не старше CHART_TTL) или по адресам по очереди; cb(данные или null) — ровно один раз. */
+    function chartData(cb) {
+        var c = chartRead(), wait = S.chartWait || (S.chartWait = []), age = c ? Date.now() - (+c.t || 0) : -1;
+        if (c && age >= 0 && age < CHART_TTL) return cb(c.d);
+        wait.push(cb);
+        if (wait.length > 1) return;
+        var fin = function (d) {
+            var l = S.chartWait || []; S.chartWait = [];
+            if (d) { try { window.localStorage.setItem(CHART_KEY, JSON.stringify({ t: Date.now(), d: d })); } catch (e) {} }
+            else if (c) d = c.d;                                   // сеть не ответила — прежняя копия (свежесть недели проверит chartRow)
+            for (var i = 0; i < l.length; i++) { try { l[i](d || null); } catch (e) { log('топ', e && e.message); } }
+        };
+        if (typeof XMLHttpRequest === 'undefined') return fin(null);
+        var go = function (i) {
+            if (i >= CHART_URLS.length) return fin(null);
+            var x = new XMLHttpRequest(), done = false, end = function (d) { if (done) return; done = true; clearTimeout(t); if (d) fin(d); else go(i + 1); };
+            var t = setTimeout(function () { try { x.abort(); } catch (e) {} end(null); }, NET_MS);
+            try {
+                x.open('GET', CHART_URLS[i], true);
+                x.onreadystatechange = function () {
+                    if (x.readyState !== 4) return;
+                    var d = null;
+                    try { d = x.status === 200 ? JSON.parse(x.responseText) : null; } catch (e) { d = null; }
+                    end(chartOk(d) ? d : null);
+                };
+                x.send();
+            } catch (e) { end(null); }
+        };
+        go(0);
+    }
+    /** Ряд чарта: до 10 карточек вида kind по местам; чарта нет или он старый — []. cb — ровно один раз. */
+    function chartRow(s, kind, cb) {
+        if (!s || s.chart !== 'netflix') return cb([]);
+        chartData(function (d) {
+            var out = [], have = {}, B = S2(), src = d && chartFresh(d) ? d[kind === 'tv' ? 'tv' : 'movie'] : [];
+            for (var i = 0; i < src.length && out.length < 10; i++) {
+                var x = src[i];
+                if (!x || typeof x.id !== 'number' || have[x.id] || typeof x.poster_path !== 'string' || !(x.title || x.name)) continue;
+                var o = {};
+                for (var k in x) if (x.hasOwnProperty(k) && k !== 'nf') o[k] = x[k];
+                if (kind === 'tv' && !o.media_type) o.media_type = 'tv';
+                var c = B && fn(B, '_slim') ? B._slim(o) : o;
+                if (!c) continue;
+                have[x.id] = 1;
+                out.push(c);
+            }
+            cb(out);
+        });
+    }
+    /** Ряд для афиши вкладки: первый ряд; у чарта, если он пуст, — следующий ряд (иначе афиша без кадра). */
+    function svcBillRow(s, kind, cb, pre) {
+        var rows = svcRowsOf(s, kind);
+        if (rows[0] !== 'chart' || rows.length < 2) return svcRow(s, kind, rows[0], cb, pre);
+        return svcRow(s, kind, 'chart', function (r) { if (r.length) cb(r); else svcRow(s, kind, rows[1], cb, pre); }, pre);
     }
 
     /* ---------- загрузка заранее и кадр афиши (задача 21) ----------
@@ -1133,7 +1251,7 @@
         };
         if (!s) { top10('movie', hero); return; }                    // «Всё»: ряды грузит ядро, заранее — только афиша
         var rows = svcRowsOf(s, k), n = mode === 'all' ? rows.length : Math.min(2, rows.length);
-        for (var i = 0; i < n; i++) P.paths.push(svcRow(s, k, rows[i], i ? null : hero, true));
+        for (var i = 0; i < n; i++) P.paths.push(i ? svcRow(s, k, rows[i], null, true) : svcBillRow(s, k, hero, true));
     }
     /** Забыть загруженное заранее. force — даже если на эту вкладку уже переходим (P.hold). */
     function svcPreDrop(force) {
@@ -1159,7 +1277,8 @@
                 var s = svcById(params && params.bs_svc), kind = svcKindOf(s, params && params.bs_svc_kind);
                 if (!s) { onerror(); return function () {}; }
                 var parts = svcRowsOf(s, kind).map(function (row) {
-                    return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'top' ? 'top' : s.id === 'ny' && NY_DATA_ROWS[row] ? 'svc' : '', bs_svc: s.id, bs_svc_kind: kind }); }); };
+                    // номера на постерах (bs_mark top) — только у настоящего чарта
+                    return function (call) { svcRow(s, kind, row, function (r) { call({ results: r, title: svcTitle(s, kind, row), bs_mark: row === 'chart' ? 'top' : s.id === 'ny' && NY_DATA_ROWS[row] ? 'svc' : '', bs_svc: s.id, bs_svc_kind: kind }); }); };
                 });
                 // «Турецкие сериалы»: после первого ряда — «Фильтры и поиск» (полный раздел bsturk.js с годом, жанром, статусом и поиск)
                 if (s.id === 'tr' && turkTools()) parts.splice(1, 0, function (call) { call(turkTools()); });
@@ -1471,7 +1590,7 @@
         div('bs-sh__btn bs-gh__btn', btns).style.width = '9.2em';
         sc = div('scroll bs-sc--bill', sh);
         b = div('scroll__body', div('scroll__content', sc));
-        skRow(b, !!s && svcRowsOf(s, kind)[0] === 'top');
+        skRow(b, !!s && svcRowsOf(s, kind)[0] === 'chart');
         skRow(b, false);
     }
     /** Значок «ТОП 10» и место в топе (афиша главной и заготовка вкладки). */
@@ -1480,8 +1599,9 @@
         span(top, ' ', 'bs-sh__topsp');                            // пробел — только в одну строку (под капсулой, CSS; 2.4.24)
         top.appendChild(document.createElement('br'));
         top.appendChild(document.createTextNode('10'));
-        // r.of — сервис, в чьём топе это место (вкладка сервиса): как в названии его ряда «Топ-10 сериалов Netflix сегодня»
-        div('bs-sh__rank', badge, '№ ' + r.n + ' среди ' + (r.tv ? 'сериалов' : 'фильмов') + (r.of ? ' ' + r.of : '') + ' сегодня');
+        // r.of — сервис, в чьём топе это место (вкладка сервиса): как в названии его ряда «Топ-10 сериалов Netflix за неделю»;
+        // без r.of — общий топ дня главной (TMDB trending/day)
+        div('bs-sh__rank', badge, '№ ' + r.n + ' среди ' + (r.tv ? 'сериалов' : 'фильмов') + (r.of ? ' ' + r.of + ' за неделю' : ' сегодня'));
     }
     /** Плашка сервиса для строки сведений. */
     function heroTag(svc) {
