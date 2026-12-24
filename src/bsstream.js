@@ -6202,6 +6202,8 @@ var BSStream = (function () {
         if (c && c.k && (!p || !p.src || !(p.at > 0) || c.at >= p.at)) return c.k;
         return (p && p.src) || '';
     }
+    /** Плагины источников ещё грузятся (bssources.js: после главной; кончится — BSSources.settled) — ждём, а не сдаёмся. */
+    function srcPending() { try { return !!(window.BSSources && fn(BSSources, 'pending') && BSSources.pending()); } catch (x) { return false; } }
     /** Включить серию s/e через источник key (пусто — по правилу 22). Кнопки плагинов ещё не пришли — ждём до 3 с. */
     function seriesGo(body, m, s, e, key) {
         // второй ОК, пока ждём кнопки плагинов, второй круг не начинает; метка — на самой карточке (ушли с экрана —
@@ -6214,6 +6216,9 @@ var BSStream = (function () {
         (function go() {
             var ok = false;
             try { ok = !!(window.BSSources && fn(BSSources, 'playOn') && BSSources.playOn(body, m, key)); } catch (x) { log('смотреть:', x && x.message); }
+            // плагины грузятся — ждём, пока загрузка не кончится (pending ограничен сроками загрузки), без счёта попыток;
+            // кончилась — ещё до 3 с, потом playOn сам берёт по правилу 22, а не вышло — прежний запасной путь
+            if (!ok && srcPending() && onScreen(body)) { tries = 0; return setTimeout(go, 250); }
             if (!ok && ++tries < 12 && onScreen(body)) return setTimeout(go, 250);
             if (el) el.bsGoing = false;
             if (!ok) playFailed(m, 'Источники не загрузились — выберите серию позже');
@@ -6229,6 +6234,9 @@ var BSStream = (function () {
         (function go() {
             var ok = false;
             try { ok = !!(window.BSSources && fn(BSSources, 'playOn') && BSSources.playOn(body, m, key)); } catch (x) { log('смотреть:', x && x.message); }
+            // плагины грузятся — ждём, пока загрузка не кончится (pending ограничен сроками загрузки), без счёта попыток;
+            // кончилась — ещё до 3 с, потом playOn сам берёт по правилу 22, а не вышло — прежний запасной путь
+            if (!ok && srcPending() && onScreen(body)) { tries = 0; return setTimeout(go, 250); }
             if (!ok && ++tries < 12 && onScreen(body)) return setTimeout(go, 250);
             if (el) el.bsGoing = false;
             if (ok || !onScreen(body)) return;

@@ -221,6 +221,33 @@ t('кэш: метка ставится до #, а не во фрагмент', /
     let res = null; try { res = ctx.Node.prototype.appendChild.call({}, bad); } catch (e) { res = 'throw'; }
     t('перехваты сети: ошибка в нашей части — appendChild всё равно выполнен', res === bad && appended[0] === bad);
 }
+{
+    // Фон Lampa на ТВ по умолчанию выключен (замер: классика −68 % работы на кнопку, три холста ~25 МБ); разово, выбор человека важнее
+    const run = (store, o) => {
+        o = o || {};
+        const sets = [];
+        const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } } };
+        if (o.tv !== undefined) w.BSDevice = { tv: () => o.tv, weak: () => false };
+        const ctx = { window: w, XMLHttpRequest: Object.assign(function () {}, { prototype: { open() {} } }), Node: function () {}, document: {}, console: { log() {} },
+            setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, Date, Math, JSON };
+        if (o.lampa) { ctx.Lampa = { Storage: { set: (k, v) => { sets.push([k, v]); store[k] = String(v); } } }; w.Lampa = ctx.Lampa; }
+        ctx.Node.prototype = { appendChild() {} }; w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8') + ';this.M=BSFeatures;', ctx);
+        return { store, sets };
+    };
+    let r = run({}, { tv: true });
+    t('фон на ТВ: не настраивали — выключен до старта Lampa (строкой false)', r.store.background === 'false' && r.store.bs_bg_tv1 === '1');
+    r = run({ background: 'true' }, { tv: true });
+    t('фон на ТВ: человек включал сам — не трогаем', r.store.background === 'true' && r.store.bs_bg_tv1 === '1');
+    r = run({ bs_bg_tv1: '1' }, { tv: true });
+    t('фон на ТВ: разово — потом включил/сбросил, второй раз не выключаем', !('background' in r.store));
+    r = run({}, { tv: false });
+    t('фон на ТВ: телефон/браузер — как раньше', !('background' in r.store) && !('bs_bg_tv1' in r.store));
+    r = run({}, {});
+    t('фон на ТВ: нет bsdevice.js — ничего не меняем', !('background' in r.store));
+    r = run({}, { tv: true, lampa: true });
+    t('фон на ТВ: Lampa уже запущена (плагин Android) — через Lampa.Storage.set, чтобы она применила сразу', r.sets.length === 1 && r.sets[0][0] === 'background' && r.sets[0][1] === 'false');
+}
 
 {
     // Сезонное оформление (владелец 2026-12-11): время года по дате, лёгкий эффект, не мешает смотреть
@@ -2198,6 +2225,15 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         M._want({ id: 7, until: Date.now() + 10000 });
         M._handleFull({ object: { card: tv }, body });
         t('продолжить: старый bssources без playOn — кнопка плагина, как раньше', oldPress === 1);
+        {   // ревью Codex: «Продолжить» сразу после запуска — плагины ещё грузятся: ждём settled, попытки не тратим, кнопку Skaz не жмём
+            let pend = true, cb = null; calls.length = 0;
+            C.w.BSSources = { pending: () => pend, settled: f => { cb = f; }, playOn: (b, c, k) => { calls.push(k); return true; }, sharedOf: () => null };
+            M._want({ id: 7, until: Date.now() + 10000 });
+            M._handleFull({ object: { card: tv }, body });
+            t('продолжить: плагины грузятся — не включаем и не жмём первую кнопку, ждём', calls.length === 0 && oldPress === 1 && typeof cb === 'function');
+            pend = false; cb();
+            t('продолжить: загрузка кончилась — включаем в источнике, где смотрели', calls.join() === 'z01' && oldPress === 1);
+        }
         delete C.w.BSSources;
         const te2 = M._targetEpisode(tv, rec);
         t('продолжить: bssources нет — действующая память, как раньше', te2.season === 1 && te2.episode === 9 && te2.known === true);
@@ -3049,6 +3085,154 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         mk({ account_email: '', bs_src_z01: 'false' }).S.mainId() === 'online_mod');
     t('без входа: выбор человека важнее — выбрал Skaz, значит Skaz', mk({ account_email: '', bs_src_main: 'skaz' }).S.mainId() === 'skaz');
     t('вошёл в Skaz, но выбрал Lordfilm — Lordfilm', mk({ bs_src_main: 'lordfilm' }).S.mainId() === 'lordfilm');
+}
+/* ---- bssources.js: плагины источников — после главной (2.4.85; замер: −11 запросов на старте, скриптов −150…−770 мс) ---- */
+{
+    const mkD = (store, o) => {
+        o = o || {};
+        store = Object.assign({ account_email: '' }, store);
+        let now = 1e12;
+        const loaded = [], timers = [], follows = {}, pfollows = {}, keyL = [], comps = {}, notys = [], ok = [];
+        const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+        const doc = o.noCurrentScript ? {} : { currentScript: null };
+        const act = { cur: o.active || { component: 'main' } };
+        const Lampa = { Storage: { get: (k, d) => (d === undefined ? '' : d), set() {}, field: () => false, listener: { follow() {} } }, Noty: { show: t => notys.push(t) },
+            Listener: { follow: (n, f) => { (follows[n] = follows[n] || []).push(f); }, send() {} }, Plugins: { get: () => [] }, Component: { get: n => comps[n] },
+            Activity: { active: () => act.cur }, Player: { opened: () => !!o.player, listener: { follow: (n, f) => { pfollows[n] = f; } } }, PlayerVideo: { listener: { follow() {} } },
+            Utils: { putScriptAsync: (urls, done, bad, good) => { loaded.push(urls[0]); ok.push(() => good(urls[0])); } } };
+        const w = { localStorage: ls, addEventListener: (t, f) => { if (t === 'keydown') keyL.push(f); }, removeEventListener: (t, f) => { const i = keyL.indexOf(f); if (i >= 0) keyL.splice(i, 1); } };
+        if (o.deep) w.start_deep_link = { component: 'full', id: 1 };
+        const ctx = { window: w, document: doc, Lampa, $: Object.assign(x => x, { trim: x => String(x).trim() }), console: { log() {} }, JSON, String, Object, Array, Math,
+            Date: { now: () => now }, setTimeout: (f, ms) => { timers.push({ f, ms, at: now + (ms || 0) }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].f = null; } };
+        w.window = w; vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8') + ';this.M=BSSources;', ctx);
+        const run = ms => {             // часы вперёд на ms, сработавшие таймеры — по порядку
+            const end = now + ms;
+            for (;;) {
+                const due = timers.filter(x => x.f && x.at <= end).sort((a, b) => a.at - b.at)[0];
+                if (!due) break;
+                now = Math.max(now, due.at); const f = due.f; due.f = null; f();
+            }
+            now = end;
+        };
+        return { S: ctx.M, ctx, Lampa, loaded, follows, pfollows, keyL, comps, notys, ok, act, doc, run, key: () => keyL.slice().forEach(f => f({})), store };
+    };
+    let d = mkD({});
+    d.S.start();
+    t('источники позже: на главной при запуске плагины не грузятся, pending', d.loaded.length === 0 && d.S.pending() === true);
+    d.run(2900);
+    t('источники позже: до 3 с — ничего', d.loaded.length === 0);
+    d.run(200);
+    t('источники позже: главная готова, пульт молчит — грузим все бесплатные', d.loaded.length === 5 && d.loaded[0] === 'https://z01.online/live' && d.keyL.length === 0);
+    d.S._deferFire('ещё раз'); d.follows.activity.forEach(f => f({ type: 'init', component: 'full' }));
+    t('источники позже: второй раз не грузим (ни по «Смотреть», ни по карточке)', d.loaded.length === 5);
+    t('источники позже: пока скрипты грузятся — pending', d.S.pending() === true);
+    d.ok.forEach(f => f());
+    d.comps.lampac_z = d.comps.online_mod = d.comps.smotret24 = d.comps.lampac = d.comps.lordfilm = function () {};
+    t('источники позже: загрузились и зарегистрировались — не pending', d.S.pending() === false);
+
+    d = mkD({}); d.S.start();
+    d.run(2000); d.key(); d.run(1000);
+    t('источники позже: листают пультом — ждём паузу', d.loaded.length === 0);
+    d.run(1600);
+    t('источники позже: пауза 1,5 с — грузим', d.loaded.length === 5);
+    d = mkD({}); d.S.start();
+    for (let i = 0; i < 50; i++) { d.run(400); d.key(); }
+    t('источники позже: листают без пауз — всё равно через 20 с', d.loaded.length === 5);
+
+    d = mkD({}); d.S.start(); d.run(1000);
+    d.follows.activity.forEach(f => f({ type: 'init', component: 'full', object: {} }));
+    t('источники позже: открылась карточка раньше — грузим сразу', d.loaded.length === 5);
+    d = mkD({}); d.S.start(); d.run(500);
+    d.pfollows.start({ url: 'http://x/v.m3u8' });
+    t('источники позже: включился плеер (бот, «Продолжить») — грузим сразу', d.loaded.length === 5);
+    t('источники позже: Lampa открыта по ссылке с ТВ — сразу, как раньше', (() => { const x = mkD({}, { deep: true }); x.S.start(); return x.loaded.length === 5 && x.S.pending() === false; })());
+    t('источники позже: Lampa открылась на карточке — сразу', (() => { const x = mkD({}, { active: { component: 'full' } }); x.S.start(); return x.loaded.length === 5; })());
+    t('источники позже: метка bs_src_defer=false — как раньше, сразу', (() => { const x = mkD({ bs_src_defer: 'false' }); x.S.start(); return x.loaded.length === 5 && x.S.pending() === false && x.keyL.length === 0; })());
+    t('источники позже: движок без document.currentScript — сразу, как раньше', (() => { const x = mkD({}, { noCurrentScript: true }); x.S.start(); return x.loaded.length === 5; })());
+
+    // «Смотреть», пока грузятся: ждём главный (Z01), а не берём запасной; одно уведомление
+    d = mkD({}); d.S.start();
+    const bt = (cls, sub) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => sub, data: () => sub, text: () => 'Онлайн' });
+    const zb = bt('view--online lampac--button', 'Z01 2.1'), skb = bt('view--online lampac--button', 'Онлайн by Skaz');
+    const W = d.S._deferWaitFor;
+    t('источники позже: «Смотреть» до загрузки, кнопки Z01 нет — ждём и начинаем грузить', W([{ key: 'skaz', btn: skb }], '') === true && d.loaded.length === 5 && d.notys.length === 1);
+    t('источники позже: ждём молча после первого уведомления', W([], '') === true && d.notys.length === 1);
+    t('источники позже: кнопка главного уже есть — не ждём', W([{ key: 'z01', btn: zb }], '') === false);
+    t('источники позже: выбран Skaz или свой плагин — не ждём', W([], 'skaz') === false && W([], 'x:Своё') === false);
+    t('источники позже: загрузка кончилась — не ждём', (() => { d.ok.forEach(f => f()); d.comps.lampac_z = d.comps.online_mod = d.comps.smotret24 = d.comps.lampac = d.comps.lordfilm = function () {}; return W([], '') === false; })());
+
+    // карточка открылась раньше плагина: его обработчик 'full' получает событие открытой карточки (Online Mod, Lordfilm)
+    d = mkD({}); d.S.start();
+    const card = { activity: {} }; d.act.cur = card;
+    const btns = [];
+    const body = { find: () => ({ each: f => btns.forEach(b => f.call(b)) }) };
+    const ev = { type: 'complite', object: card, body, data: { movie: { id: 7 } } };
+    d.follows.full.forEach(f => f(ev));
+    d.follows.activity.forEach(f => f({ type: 'init', component: 'full', object: card }));
+    let got = [];
+    d.doc.currentScript = { src: 'https://nb557.github.io/plugins/online_mod.js' };
+    d.Lampa.Listener.follow('full', e => got.push(e));
+    d.doc.currentScript = null;
+    t('источники позже: обработчик плагина — не сразу, а когда его скрипт выполнится', got.length === 0);
+    d.run(1);
+    t('источники позже: Online Mod получил событие уже открытой карточки', got.length === 1 && got[0] === ev);
+    got = [];
+    btns.push(zb);
+    d.doc.currentScript = { src: 'http://ru.z01.online/online.js' };
+    d.Lampa.Listener.follow('full', e => got.push(e));
+    d.doc.currentScript = null; d.run(1);
+    t('источники позже: кнопка Z01 уже стоит (он ставит сам) — второй раз не отдаём', got.length === 0);
+    d.Lampa.Listener.follow('full', e => got.push(e)); d.run(1);
+    t('источники позже: обработчики не плагинов (свои модули, без currentScript) не трогаем', got.length === 0);
+    d.act.cur = { component: 'main' };
+    d.doc.currentScript = { src: 'https://cdn.jsdelivr.net/gh/lenorio/lenorio@79710d2b24b5633265e9905684700e5bd4bf5724/plugins/lordfilm.js' };
+    d.Lampa.Listener.follow('full', e => got.push(e));
+    d.doc.currentScript = null; d.run(1);
+    t('источники позже: с карточки ушли — событие не отдаём', got.length === 0);
+    d.run(31000); d.follows.full.forEach(f => f(ev));
+    t('источники позже: через 30 с после загрузки карточку не помним (не держим её DOM)', d.S._lastFull() === null);
+
+    // ревью Codex: карточка закрылась — событие не держим; окно кончилось — тоже, даже без новой карточки
+    d = mkD({}); d.S.start(); d.S._deferFire('тест');
+    const c2 = { activity: {} }; d.act.cur = c2;
+    const ev2 = { type: 'complite', object: c2, body, data: { movie: { id: 8 } } };
+    d.follows.full.forEach(f => f(ev2));
+    t('источники позже: открытую при загрузке карточку помним', d.S._lastFull() === ev2);
+    d.follows.activity.forEach(f => f({ type: 'destroy', component: 'full', object: c2 }));
+    t('источники позже: карточка закрылась — забыли', d.S._lastFull() === null);
+    d.follows.full.forEach(f => f(ev2)); d.run(30100);
+    t('источники позже: окно 30 с кончилось — забыли и без новой карточки', d.S._lastFull() === null);
+
+    // settled: ждущие («Продолжить», «Смотреть», «Стрим») узнают, что загрузка кончилась, — потом обычный порядок (правило 22)
+    let calls = 0;
+    t('settled: ждать нечего (как раньше) — сразу', (() => { const x = mkD({ bs_src_defer: 'false' }); x.S.start(); let n = 0; x.S.settled(() => n++); return n === 1; })());
+    d = mkD({}); d.S.start();
+    d.S.settled(() => calls++);
+    t('settled: ждут до загрузки — начинаем грузить, не зовём раньше', d.loaded.length === 5 && calls === 0);
+    d.S.settled(() => calls++);
+    d.ok.slice(0, 4).forEach(f => f());
+    d.run(300);
+    t('settled: один плагин ещё грузится — не зовём', calls === 0);
+    d.ok[4]();
+    d.run(300);
+    d.run(3500);
+    t('settled: скрипты загружены, главный (Z01: загрузчик тянет ru.z01) ещё не зарегистрировался — ждём', calls === 0 && d.S.pending() === true);
+    d.comps.lampac_z = function () {}; d.run(300);
+    t('settled: главный зарегистрировался — зовём каждого один раз (Lordfilm без экрана до нажатия — не ждём)', calls === 2 && d.S.pending() === false);
+    {   const x = mkD({}); x.S.start(); let n = 0; x.S.settled(() => n++); x.ok.forEach(f => f()); x.run(11000);
+        const before = n; x.run(1500);
+        t('settled: главный так и не зарегистрировался — через 12 с всё равно зовём (дальше обычный порядок)', before === 0 && n === 1); }
+    d.S.settled(() => calls++);
+    t('settled: после загрузки — сразу', calls === 3);
+    {   // ревью Codex: загрузка кончилась, опрос остановлен, а главным выбрали незарегистрированный плагин (Lordfilm) в течение
+        // 12 с — pending снова true; ждущий не должен повиснуть навсегда
+        const x = mkD({}); x.S.start(); x.S._deferFire('тест'); x.ok.forEach(f => f()); x.comps.lampac_z = function () {}; x.run(300);
+        x.store.bs_src_main = 'lordfilm'; x.store.bs_src_main_by = 'user';
+        let n = 0; x.S.settled(() => n++);
+        const early = n; x.run(13000);
+        t('settled: главный сменили после загрузки — ждущий всё равно получит ответ (не позже срока 12 с)', early === 0 && n === 1);
+    }
 }
 /* ---- bssources.js: серверы Lampac (akter-black, maxvol); Skaz, Z01 и свой Lampac не задеты. С 2026-12-05 (владелец: «не надо их
  * отключать… он автоматом должен») akter-black включён по умолчанию; maxvol в сквозной проверке не показал ничего — выключен ---- */

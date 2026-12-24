@@ -356,7 +356,7 @@ var BSContinue = (function () {
         var tries = 0;
         var say = function () { quiet(tv && pending && pending.episode ? 'Продолжаю: сезон ' + t.season + ', серия ' + t.episode : 'Продолжаю с места', 3000); };
         var curAct = function () { try { return Lampa.Activity.active(); } catch (e) { return null; } };
-        var pressing = pending, origin = curAct();
+        var pressing = pending, origin = curAct(), waited = false;
         (function press() {
             if (!pending || pending !== pressing || pending.id !== card.id) return;
             if (curAct() !== origin) { pending = null; return; }
@@ -364,6 +364,9 @@ var BSContinue = (function () {
              * (bssources.js playOn). Раньше жали первую кнопку .lampac--button — это Skaz, даже если смотрели через
              * Z01 или Skaz без подписки (проверка 2026-12-05). playOn нет (старый bssources) — как было. */
             var S = window.BSSources, can = !!(S && typeof S.playOn === 'function' && e.body), ok = false;
+            // плагины источников грузятся после главной (bssources.js): «Продолжить» сразу после запуска ждёт, пока загрузка
+            // кончится (settled), и только потом выбирает источник — тот, где смотрели, иначе по правилу 22; попытки не тратим
+            try { if (can && typeof S.pending === 'function' && typeof S.settled === 'function' && S.pending()) { if (!waited) { waited = true; S.settled(function () { waited = false; press(); }); } return; } } catch (x) {}
             // кнопка источника, где смотрели, появляется на карточке не сразу (плагин грузится) — ждём её до 2 с
             try {
                 if (can && r && r.src && tries < 8 && typeof S.sourcesInfo === 'function') {
