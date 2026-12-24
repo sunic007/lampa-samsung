@@ -269,6 +269,11 @@ jobs:
           try: urllib.request.urlopen('https://api.telegram.org/bot%s/sendMessage' % os.environ['TG_TOKEN'], d, timeout=20)
           except Exception as e: print('telegram:', e)
           PY
+      - name: Vender libs guard
+        # hls/dash/qrcode телевизоры берут из пакета (bsfeatures.js localVender): на сервере Skaz они должны быть теми же.
+        # В конце и всегда: обновление ядра выше не задерживает; отличаются — задание красное (письмо владельцу).
+        if: always() && !inputs.notify_test
+        run: python3 tools/vender_check.py
       - name: Owner notification test
         # показать владельцу, как выглядит сообщение: изменения yumata за 10 дней → тот же owner_notice.py
         if: github.event_name == 'workflow_dispatch' && inputs.notify_test
