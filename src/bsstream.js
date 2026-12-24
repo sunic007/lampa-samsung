@@ -12959,7 +12959,43 @@ var BSStream = (function () {
                 'body.bs-stream .bs-sh.bs-sh--touch .bs-sh__img{width:50%;height:100%;background-size:contain;background-position:right top}' +
             '}'
         );
-        return out.concat(pagesCss(A, tr, trans(MOVE))).join('\n');
+        return out.concat(pagesCss(A, tr, trans(MOVE)), phoneCss()).join('\n');
+    }
+
+    /** ТЕЛЕФОН И ПЛАНШЕТ — размеры как у ядра Lampa (владелец 2026-12-24: «бери, исходя из кода лампы, и внедряй под наш
+     *  интерфейс»; S25 Ultra: «Все» с высоту заголовка, сетка «Все» сдвинута влево, фон карточки обрезан панелью).
+     *  «Стрим» задан в em под ТВ (крупнее для 3 м); ядро на телефоне берёт тот же em (body: innerWidth / 84.17, не меньше
+     *  10.6 px) и свои множители — здесь множители ядра для тех же элементов, на тех же порогах ширины (src/css/app.css:
+     *  991 / 767 / 580 / 480 / 400 px). Только окна до 991 px и только bs-tn-web (на ТВ этого класса нет, ширина ТВ — 1280/1920):
+     *  вид ТВ не меняется. Последним в списке — поверх правил «Стрима» выше. */
+    function phoneCss() {
+        var W = 'html body.bs-stream.bs-tn-web ';
+        return [
+            '@media screen and (max-width:991px){' +
+                // заголовок ряда — как .items-line__title ядра (font-size 1.6em); было 1.3em в разделах и calc(14px + .5vh) на главной
+                W + '.items-line__head .items-line__title{font-size:1.6em}' +
+                // «Все» / «Ещё» у названия ряда — как .items-line__more ядра: шрифт ряда (1em), padding .4em 1em, скругление 2em,
+                // отступ от названия 2em (справа auto — у названия, как было в «Стриме»). Было 1.25em и min-height 44 px — пилюля в 3 раза выше строки названия.
+                // Цель касания ≥ 44 px остаётся — прозрачной зоной :before вокруг (видимый размер — как у ядра)
+                W + '.items-line__head .items-line__more{font-size:1em;padding:.4em 1em;border-radius:2em;min-height:0;min-width:0;margin:0 auto 0 2em;position:relative;line-height:1.2}' +
+                W + '.items-line__head .items-line__more:before{content:"";display:block;position:absolute;left:-4px;right:-4px;top:-webkit-calc(50% - 22px);top:calc(50% - 22px);bottom:-webkit-calc(50% - 22px);bottom:calc(50% - 22px)}' +
+                // сетка «Все» / «Ещё» и сетки закладок / истории — как .mapping--grid ядра: padding 0 1em, у карточки 0 .5em 1em
+                // (число столбцов — классы ядра cols--6: 6 / 5 до 767 / 4 до 580 / 3 до 480). Было 2.6em слева и 4.3em справа
+                // (безопасная зона ТВ) — на телефоне сетка уезжала влево, справа пусто, столбцы уже, названия в 3 строки
+                W + '.activity--active .mapping--grid,' + W + '.activity--active .category-full{padding-left:1em;padding-right:1em}' +
+                W + '.activity--active .mapping--grid>.card,' + W + '.activity--active .category-full>.card{padding:0 .5em 1em .5em}' +
+                // заголовок экрана над сеткой — у края постеров (1em + .5em ядра; шрифт заголовка 2em → .75em)
+                'html body.bs-stream-rail.bs-stream-cat.bs-tn-web .activity--active .activity__body:before,html body.bs-stream-rail.bs-stream-page.bs-tn-web .activity--active .activity__body:before{padding-left:.75em}' +
+            '}',
+            // карточка фильма: до 480 px ядро делает .full-start-new__right панелью (тёмный градиент, скругление 2em сверху,
+            // margin -1.5em, margin-top -20vh) — она наезжает на постер ядра. В «Стриме» постера нет, кадр на весь фон, и панель
+            // шириной колонки текста давала видимый край справа и «обрезанный» фон (S25 Ultra). Панель ядра здесь не нужна
+            '@media screen and (max-width:480px){' +
+                W + '.bs-sf .full-start-new__right{background:none;border-radius:0;margin:0}' +
+            '}',
+            // скрытая строка вкладок сервисов (opacity 0) не перехватывает касания (ветка fix/stream-touch, 2ed6440807)
+            'body.bs-stream .bs-sh--rows:not(.bs-sh--tabs).bs-sh--touch .bs-tabs{pointer-events:none}'
+        ];
     }
 
     /** Вид прочих экранов (2.4.19, классы ставит onActivity: bs-stream-src — источники и торренты, bs-stream-page — закладки,
