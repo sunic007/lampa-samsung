@@ -7533,8 +7533,8 @@ async function serviceTests() {
             t('смена вида: настройка «Кнопка смены вида» (bs_look_btn, вкл. по умолчанию) — в «Sunic Apps → Интерфейс» после «Стиля главной» и акцента',
                 !!set && set.param.type === 'trigger' && set.param['default'] === true && set.component === 'bs_update' && /Кнопка смены вида/.test(set.field.name) &&
                 /'bs_home_style', 'bs_stream_accent', 'bs_look_btn'/.test(fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8')));
-            t('смена вида: «Стрим», главная — «Классический вид» в меню сверху (значок + слово), кнопки в шапке нет',
-                !!look() && !has(look(), 'hide') && look().textContent === 'Классический' && /<svg/.test(look().innerHTML) && !hbtn());
+            t('смена вида: «Стрим», главная — «Классический вид» в меню сверху (только значок, слово — в aria-label), кнопки в шапке нет',
+                !!look() && !has(look(), 'hide') && look().textContent === '' && /<svg/.test(look().innerHTML) && /классический/.test(look().getAttribute('aria-label') || '') && !hbtn());
             TL.focus('mine'); TL.take('bs_stream_top'); ctlL().right();
             const r1 = TL.state.want; ctlL().right(); const r2 = TL.state.want; ctlL().left();
             t('смена вида: пультом — вправо с «Моё» на «Классический вид», дальше настройки, влево — обратно', r1 === 'look' && r2 === 'set' && TL.state.want === 'look');
@@ -7570,9 +7570,9 @@ async function serviceTests() {
             act = { component: 'category', url: 'movie' }; xl.M._onActivity({ type: 'start', component: 'category', object: act });
             t('смена вида: в «Стриме» на экране раздела «Фильмы» пункта нет (только главная)', has(look(), 'hide'));
             const bcss = LK._btnCss(), tcss = TL.css('#D93A3A');
-            t('смена вида: стили без flex gap / var(); слово кнопки шапки 1.4em (≥ 28 px при 1920), на телефоне цель ≥ 44 px; пункт меню — flex с -webkit-',
+            t('смена вида: стили без flex gap / var(); слово кнопки шапки 1.4em (≥ 28 px при 1920), на телефоне цель ≥ 44 px; пункт меню — значок (bs-tn__i--ico) с зазором до настроек',
                 !/\bgap:|var\(/.test(bcss) && /bs-look-btn__t\{font-size:1\.4em/.test(bcss) && /true--mobile \.head__action\.bs-look-btn\{[^}]*min-height:44px;min-width:44px/.test(bcss) &&
-                /\.bs-tn__i--look\{display:-webkit-box;display:-webkit-flex;display:flex/.test(tcss) && !/bs-tn__i--look[^}]*gap:/.test(tcss));
+                /\.bs-tn__i--look\{margin-right:/.test(tcss) && !/bs-tn__i--look[^}]*gap:/.test(tcss));
         }
         const css = T.css('#D93A3A');
         t('меню сверху: полосы нет — класс bs-stream-top, меню Lampa — невидимое поле 1,8em (видно только открытым через S), «Ещё» спрятан, шапки Lampa нет',
