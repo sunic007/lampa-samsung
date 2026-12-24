@@ -736,7 +736,7 @@
                 var d = data[i], r = d && d.bs_mark === 'top' && isArr(d.results) ? d.results : null;
                 if (!r) continue;
                 if (!h.ranks) h.ranks = {};
-                for (var j = 0; j < r.length && j < 10; j++) if (r[j] && r[j].id) { h.ranks[kid(r[j])] = { n: j + 1, tv: !!(r[j].name && !r[j].title) || svcKind === 'tv', of: svc.name }; n++; }
+                for (var j = 0; j < r.length && j < 10; j++) if (r[j] && r[j].id) { h.ranks[kid(r[j])] = { n: r[j].bs_rank > 0 ? r[j].bs_rank : j + 1, tv: !!(r[j].name && !r[j].title) || svcKind === 'tv', of: svc.name }; n++; }
             }
             if (n && h.data && !h.dead) paintRank(h.data);            // афиша уже нарисована — дописать только её строку (кадр и логотип не трогаем: при удержании кнопки грузились бы для промежуточной карточки — ревью 2.4.69)
         }
@@ -885,7 +885,8 @@
             if (view) placeholder(view, kind === 'home' && hasCls(r, 'card--wide') ? null : phTitle(el));
             voteBadge(r, el, h);
             if (data.bs_mark === 'top') {
-                var n = data.results.indexOf(el) + 1;
+                // настоящее место в чарте (bs_rank, ряд Netflix: № 1 мог не найтись), иначе — порядок в ряду
+                var n = el.bs_rank > 0 ? el.bs_rank : data.results.indexOf(el) + 1;
                 if (n < 1 || n > 10) return;
                 $(r).addClass('bs-st-card' + (n === 10 ? ' bs-st-card--10' : ''));
                 var num = div('bs-st-num' + (n === 10 ? ' bs-st-num--10' : ''), null, String(n));

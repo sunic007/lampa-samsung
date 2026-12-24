@@ -468,7 +468,7 @@
                     ok({ page: 1, total_pages: 1, results: r.map(function (c, i) {
                         var o = {};
                         for (var k in c) if (c.hasOwnProperty(k)) o[k] = c[k];
-                        o.bs_rank = i + 1;
+                        if (!(o.bs_rank > 0)) o.bs_rank = i + 1;   // у чарта Netflix — настоящее место, без перенумерации
                         if (!o.source || o.source === TOP_ALL) o.source = 'tmdb';
                         return o;
                     }) });

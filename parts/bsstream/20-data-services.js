@@ -1108,6 +1108,9 @@
      *  прежняя копия). Неделя старше CHART_OLD (14 дней: Netflix перестал обновлять, сборка сломалась) — чарта нет, ряд
      *  пустой: на вкладке первым идёт «Новое на Netflix» (по дате выхода) — старый топ под видом нынешнего не показываем. */
     var CHART_KEY = 'bs_tops_data', CHART_TTL = 6 * 3600000, CHART_OLD = 14 * 86400000;
+    // ревью Codex: ответ больше CHART_MAX знаков не разбираем (наш файл ~12 КБ), в списке смотрим не больше CHART_SCAN
+    // карточек; вся цепочка адресов не ответила — CHART_BACK не спрашиваем снова (каждая смена вкладки — 4 запроса)
+    var CHART_MAX = 65536, CHART_SCAN = 50, CHART_BACK = 10 * 60000, OWN = Object.prototype.hasOwnProperty;
     var CHART_URLS = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/tops-data/netflix.json', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@tops-data/netflix.json',
         'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@tops-data/netflix.json', 'https://sunic.stream/gh/sunic007/lampa-samsung@tops-data/netflix.json'];
     /** Похоже на netflix.json: версия 1, неделя датой, списки фильмов и сериалов. */
@@ -1117,17 +1120,30 @@
         var w = String(d.week).split('-'), t = Date.UTC(+w[0], +w[1] - 1, +w[2]);
         return !isNaN(t) && (now || Date.now()) - t <= CHART_OLD;
     }
-    function chartRead() { var j = null; try { j = JSON.parse(lsGet(CHART_KEY) || 'null'); } catch (e) { j = null; } return j && chartOk(j.d) ? j : null; }
+    /** Копия чарта: память модуля (localStorage мог не принять запись — полон или выключен), иначе localStorage. */
+    function chartRead() {
+        if (S.chartMem) return S.chartMem;
+        var j = null, raw = lsGet(CHART_KEY) || '';
+        try { j = raw && raw.length <= CHART_MAX * 2 ? JSON.parse(raw) : null; } catch (e) { j = null; }
+        return j && chartOk(j.d) ? (S.chartMem = j) : null;
+    }
     /** netflix.json: из памяти (не старше CHART_TTL) или по адресам по очереди; cb(данные или null) — ровно один раз. */
     function chartData(cb) {
-        var c = chartRead(), wait = S.chartWait || (S.chartWait = []), age = c ? Date.now() - (+c.t || 0) : -1;
+        var c = chartRead(), wait = S.chartWait || (S.chartWait = []), now = Date.now(), age = c ? now - (+c.t || 0) : -1;
         if (c && age >= 0 && age < CHART_TTL) return cb(c.d);
+        if (S.chartFail && now - S.chartFail >= 0 && now - S.chartFail < CHART_BACK) return cb(c ? c.d : null);   // недавно не ответил никто
         wait.push(cb);
         if (wait.length > 1) return;
         var fin = function (d) {
             var l = S.chartWait || []; S.chartWait = [];
-            if (d) { try { window.localStorage.setItem(CHART_KEY, JSON.stringify({ t: Date.now(), d: d })); } catch (e) {} }
-            else if (c) d = c.d;                                   // сеть не ответила — прежняя копия (свежесть недели проверит chartRow)
+            if (d) {
+                S.chartFail = 0;
+                S.chartMem = { t: Date.now(), d: d };
+                try { var str = JSON.stringify(S.chartMem); if (str.length <= CHART_MAX * 2) window.localStorage.setItem(CHART_KEY, str); } catch (e) {}
+            } else {
+                S.chartFail = Date.now();
+                if (c) d = c.d;                                    // сеть не ответила — прежняя копия (свежесть недели проверит chartRow)
+            }
             for (var i = 0; i < l.length; i++) { try { l[i](d || null); } catch (e) { log('топ', e && e.message); } }
         };
         if (typeof XMLHttpRequest === 'undefined') return fin(null);
@@ -1139,8 +1155,8 @@
                 x.open('GET', CHART_URLS[i], true);
                 x.onreadystatechange = function () {
                     if (x.readyState !== 4) return;
-                    var d = null;
-                    try { d = x.status === 200 ? JSON.parse(x.responseText) : null; } catch (e) { d = null; }
+                    var d = null, txt = x.status === 200 ? x.responseText : '';
+                    try { d = typeof txt === 'string' && txt && txt.length <= CHART_MAX ? JSON.parse(txt) : null; } catch (e) { d = null; }
                     end(chartOk(d) ? d : null);
                 };
                 x.send();
@@ -1148,22 +1164,30 @@
         };
         go(0);
     }
-    /** Ряд чарта: до 10 карточек вида kind по местам; чарта нет или он старый — []. cb — ровно один раз. */
+    /** Место карточки в чарте Netflix (nf.r, 1–10) или 0. Номер — настоящий: не нашлась № 1 — первая карточка остаётся № 2. */
+    function chartRank(x) { var r = x && x.nf && typeof x.nf === 'object' ? x.nf.r : 0; return typeof r === 'number' && r >= 1 && r <= 10 && r % 1 === 0 ? r : 0; }
+    /** Ряд чарта: до 10 карточек вида kind по местам (bs_rank — место у Netflix); чарта нет или он старый — []. cb — ровно один раз,
+     *  что бы ни лежало в файле (иначе partNext ядра ждёт ряд вечно). */
     function chartRow(s, kind, cb) {
         if (!s || s.chart !== 'netflix') return cb([]);
         chartData(function (d) {
-            var out = [], have = {}, B = S2(), src = d && chartFresh(d) ? d[kind === 'tv' ? 'tv' : 'movie'] : [];
-            for (var i = 0; i < src.length && out.length < 10; i++) {
-                var x = src[i];
-                if (!x || typeof x.id !== 'number' || have[x.id] || typeof x.poster_path !== 'string' || !(x.title || x.name)) continue;
-                var o = {};
-                for (var k in x) if (x.hasOwnProperty(k) && k !== 'nf') o[k] = x[k];
-                if (kind === 'tv' && !o.media_type) o.media_type = 'tv';
-                var c = B && fn(B, '_slim') ? B._slim(o) : o;
-                if (!c) continue;
-                have[x.id] = 1;
-                out.push(c);
-            }
+            var out = [], have = {}, place = {}, B = S2();
+            try {
+                var src = d && chartFresh(d) ? d[kind === 'tv' ? 'tv' : 'movie'] : [];
+                for (var i = 0; i < src.length && i < CHART_SCAN && out.length < 10; i++) {
+                    var x = src[i], rank = chartRank(x);
+                    if (!x || typeof x !== 'object' || !rank || place[rank] || typeof x.id !== 'number' || have[x.id] || typeof x.poster_path !== 'string' || !(x.title || x.name)) continue;
+                    var o = {};
+                    for (var k in x) if (OWN.call(x, k) && k !== 'nf') o[k] = x[k];
+                    if (kind === 'tv' && !o.media_type) o.media_type = 'tv';
+                    var c = B && fn(B, '_slim') ? B._slim(o) : o;
+                    if (!c) continue;
+                    c.bs_rank = rank;
+                    have[x.id] = place[rank] = 1;
+                    out.push(c);
+                }
+                out.sort(function (a, b) { return a.bs_rank - b.bs_rank; });
+            } catch (e) { log('топ', e && e.message); out = []; }
             cb(out);
         });
     }

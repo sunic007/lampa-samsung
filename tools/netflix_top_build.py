@@ -36,7 +36,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 UA = 'SunicApps-tops/1.0 (https://sunic.stream)'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -162,9 +162,14 @@ def norm(t):
     return t
 
 
-def year_of(c):
+def date_of(c):
     d = c.get('release_date') or c.get('first_air_date') or ''
-    return int(d[:4]) if re.match(r'^\d{4}', d) else 0
+    return d[:10] if re.match(r'^\d{4}-\d\d-\d\d', d) else ''
+
+
+def week_end(week):
+    """Последний день недели чарта (+1 день на часовые пояса дат TMDB): вышедшее позже — не то, что смотрели в эту неделю."""
+    return (date.fromisoformat(week) + timedelta(days=1)).isoformat()
 
 
 def on_netflix(det):
@@ -186,16 +191,17 @@ def match(api, kind, title, week):
     q = urllib.parse.quote(re.sub(r'\s*\((international cut)\)\s*$', '', title, flags=re.I))
     j = api.get('search/' + kind + '?query=' + q + '&include_adult=false', lang='en-US')
     res = (j or {}).get('results') or []
-    want, wy = norm(title), int(week[:4])
+    want, last = norm(title), week_end(week)
     same = [c for c in res[:10] if want and want in (norm(c.get('title') or c.get('name')), norm(c.get('original_title') or c.get('original_name')))]
-    same = [c for c in same if not year_of(c) or year_of(c) <= wy + 1]      # ещё не вышедший тёзка — не он
+    # тёзка, который выходит после недели чарта (ревью Codex: «до года + 1» пропускал ещё не вышедший 2027-й), — не он
+    same = [c for c in same if not date_of(c) or date_of(c) <= last]
     if not same:
         # «Dr. Seuss' The Grinch» у Netflix — «The Grinch» у TMDB: одно название — хвост другого (от двух слов) и он на Netflix
         for c in res[:5]:
             got = norm(c.get('title') or c.get('name'))
             if not got or len(got.split()) < 2 and len(want.split()) < 2 or got == want:
                 continue
-            if (want.endswith(' ' + got) or got.endswith(' ' + want)) and (not year_of(c) or year_of(c) <= wy + 1):
+            if (want.endswith(' ' + got) or got.endswith(' ' + want)) and (not date_of(c) or date_of(c) <= last):
                 det = api.get(kind + '/' + str(c['id']) + '?append_to_response=watch/providers', lang='en-US')
                 if on_netflix(det):
                     return c['id'], 'part-nf'
@@ -206,9 +212,10 @@ def match(api, kind, title, week):
     scored = []
     for c in same[:5]:
         det = api.get(kind + '/' + str(c['id']) + '?append_to_response=watch/providers', lang='en-US')
-        scored.append((1 if on_netflix(det) else 0, year_of(c), c.get('popularity') or 0, c))
-    scored.sort(key=lambda s: (s[0], s[1], s[2]), reverse=True)
-    return scored[0][3]['id'], 'exact-nf' if scored[0][0] else 'exact'
+        # на Netflix → с известной датой выхода (уже вышел) → вышедший ближе к неделе → популярнее
+        scored.append((1 if on_netflix(det) else 0, 1 if date_of(c) else 0, date_of(c), c.get('popularity') or 0, c))
+    scored.sort(key=lambda s: s[:4], reverse=True)
+    return scored[0][4]['id'], 'exact-nf' if scored[0][0] else 'exact'
 
 
 def card(api, kind, tid, row):
@@ -256,8 +263,7 @@ def build(text, api, today=None):
             else:
                 out['miss'].append({'k': kind, 'r': i + 1, 'n': row['title']})
             report.append('%s %2d %-40s %s %s' % (kind, i + 1, row['title'][:40], tid or '-', why if c else (why if not tid else 'нет карточки/обложки или повтор')))
-        for j, c in enumerate(out[kind]):
-            c['nf']['r'] = j + 1                        # пропущенные не оставляют дыр в номерах
+        # места не перенумеровываем (ревью Codex): не нашёлся № 1 — первая карточка остаётся № 2, ТВ так и покажет
         if len(out[kind]) < MIN_CARDS:
             return None, '%s: карточек %d < %d\n%s' % (kind, len(out[kind]), MIN_CARDS, '\n'.join(report))
     out['report'] = report
@@ -335,6 +341,8 @@ def self_test():
                 res.insert(0, {'id': 777, 'title': 'Film E3', 'release_date': '2026-01-01', 'popularity': 50})
             if q == 'Film E2':
                 res.insert(0, {'id': 778, 'title': 'Film E2', 'release_date': '2029-01-01', 'popularity': 90})
+            if q == 'Film E4':           # тёзка того же года, но выходит после недели чарта (ревью Codex P2-5)
+                res.insert(0, {'id': 779, 'title': 'Film E4', 'release_date': '2026-12-25', 'popularity': 99})
             return json.dumps({'results': res}).encode()
         m = re.match(r'(movie|tv)/(\d+)$', p)
         if m:
@@ -348,9 +356,11 @@ def self_test():
     data, why = build(tsv, api, today=date(2026, 12, 24))
     assert data, why
     ids = [c['id'] for c in data['movie']]
-    assert 777 not in ids and 1003 in ids and 1002 in ids and 778 not in ids, ids
+    assert 777 not in ids and 1003 in ids and 1002 in ids and 778 not in ids and 779 not in ids and 1004 in ids, ids
     assert len(data['movie']) == 9 and data['miss'] and data['miss'][0]['n'] == 'Film E5', data['miss']
-    assert [c['nf']['r'] for c in data['movie']] == list(range(1, 10)) and 1051 in ids     # «(International Cut)» найден без хвоста
+    # № 5 (Film E5) не нашёлся — места не перенумерованы (ревью Codex P2-4): после № 4 идёт № 6
+    assert [c['nf']['r'] for c in data['movie']] == [1, 2, 3, 4, 6, 7, 8, 9, 10], [c['nf']['r'] for c in data['movie']]
+    assert 1051 in ids     # «(International Cut)» найден без хвоста
     assert all(len(c['overview']) == OVER for c in data['movie']) and data['tv'][0]['media_type'] == 'tv'
     assert data['week'] == '2026-12-20' and data['src'] == 'netflix-global'
     old, why = build(tsv, api, today=date(2027, 1, 10))

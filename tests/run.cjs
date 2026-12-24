@@ -8264,15 +8264,15 @@ async function serviceTests() {
             const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
             const nfc = (id, o) => Object.assign({ id, title: 'Фильм ' + id, poster_path: '/n' + id + '.jpg', backdrop_path: '/nb' + id + '.jpg', release_date: '2026-12-01', vote_average: 7, overview: 'О', nf: { r: 1, w: 5 } }, o || {});
             const chart = (week, extra) => Object.assign({ v: 1, src: 'netflix-global', week, t: Date.now(),
-                movie: [nfc(11), nfc(12, { poster_path: null }), nfc(11), nfc('13'), nfc(14)].concat(Array.from({ length: 10 }, (_, i) => nfc(20 + i))),
-                tv: Array.from({ length: 10 }, (_, i) => nfc(60 + i, { title: undefined, name: 'Сериал ' + (60 + i) })), miss: [] }, extra || {});
+                movie: [nfc(11), nfc(12, { poster_path: null }), nfc(11), nfc('13'), nfc(14)].concat(Array.from({ length: 6 }, (_, i) => nfc(20 + i))).map((c, i) => Object.assign(c, { nf: { r: Math.min(i + 1, 10), w: 5 } })),
+                tv: Array.from({ length: 10 }, (_, i) => nfc(60 + i, { title: undefined, name: 'Сериал ' + (60 + i), nf: { r: i + 1, w: 5 } })), miss: [] }, extra || {});
             const mkC = store => { const y = mkStream({ net, store: Object.assign({ bs_home_style: 'stream' }, store || {}) }); y.tick(); y.Y.start(); y.M.start(); return y; };
             const rowsOf = (y, kind) => { let got = null; y.M._svc.source().main({ bs_svc: 'netflix', bs_svc_kind: kind }, d => { got = d; }, () => { got = 'err'; }); return got; };
             const y1 = mkC({ bs_tops_data: JSON.stringify({ t: Date.now() - 60000, d: chart(day(-4)) }) });
             const r1 = rowsOf(y1, 'movie'), r1t = rowsOf(y1, 'tv'), reqChart = y1.calls.reqs.filter(u => /chart|tops-data/.test(u));
-            t('Netflix: чарт в памяти — первый ряд «Топ-10 фильмов Netflix за неделю» с номерами, места по порядку, плохие карточки (без обложки, повтор, id строкой) отброшены, 10 штук',
-                Array.isArray(r1) && r1[0].title === 'Топ-10 фильмов Netflix за неделю' && r1[0].bs_mark === 'top' && r1[0].results.length === 10 &&
-                r1[0].results.map(c => c.id).slice(0, 3).join() === '11,14,20' && r1[0].results.every(c => !('nf' in c)) && reqChart.length === 0);
+            t('Netflix: чарт в памяти — первый ряд «Топ-10 фильмов Netflix за неделю» с номерами — настоящими местами; плохие карточки (без обложки, повтор, id строкой, повтор места) отброшены',
+                Array.isArray(r1) && r1[0].title === 'Топ-10 фильмов Netflix за неделю' && r1[0].bs_mark === 'top' && r1[0].results.length === 7 &&
+                r1[0].results.map(c => c.id).join() === '11,14,20,21,22,23,24' && r1[0].results.map(c => c.bs_rank).join() === '1,5,6,7,8,9,10' && r1[0].results.every(c => !('nf' in c)) && reqChart.length === 0);
             t('Netflix: дальше — «Новое на Netflix», «Популярное на Netflix», «Вышло за год», «Высокий рейтинг» (без номеров)',
                 r1.slice(1).map(r => r.title).join('|') === 'Новое на Netflix|Популярное на Netflix|Вышло за год на Netflix|Высокий рейтинг на Netflix' && r1.slice(1).every(r => r.bs_mark !== 'top'));
             t('Netflix: сериалы — «Топ-10 сериалов Netflix за неделю», карточки — сериалы (name, без title)',
@@ -8307,6 +8307,45 @@ async function serviceTests() {
             // без XMLHttpRequest и без памяти — без чарта, без ошибок
             const r5 = rowsOf(mkC(), 'tv');
             t('Netflix: чарта нет вовсе — вкладка без «Топ-10», первым «Новое на Netflix»', Array.isArray(r5) && r5[0].title === 'Новое на Netflix' && r5.every(r => r.bs_mark !== 'top'));
+            // ревью Codex feat/real-tops
+            const xhrOf = (y, answer, urls) => { y.ctx.XMLHttpRequest = function () { const me = this; this.open = (m, u) => urls.push(u); this.abort = () => {};
+                this.send = () => { const a = answer(urls.length - 1); me.readyState = 4; me.status = a === null ? 0 : 200; me.responseText = a || ''; me.onreadystatechange(); }; }; };
+            {   // P2-1: карточка {"hasOwnProperty": null} — ряд всё равно отвечает (partNext не ждёт вечно), чужое поле не ломает остальные
+                const y = mkC(), u = [], bad = chart(day(-3)); bad.movie.splice(1, 0, Object.assign(nfc(99), { hasOwnProperty: null, nf: { r: 2, w: 1 } }));
+                xhrOf(y, () => JSON.stringify(bad), u);
+                let got = null; y.M._svc.chart.row(y.M._svc.list[0], 'movie', r => { got = r; });
+                t('ревью P2-1: карточка с полем hasOwnProperty — ответ ряда пришёл, карточки на месте', Array.isArray(got) && got.length >= 7 && got.some(c => c.id === 11) && got.some(c => c.id === 99));
+            }
+            {   // P2-2: localStorage не пишет — память модуля; вся цепочка упала — 10 минут не спрашиваем снова
+                const y = mkC(), u = [];
+                y.ctx.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+                xhrOf(y, () => JSON.stringify(chart(day(-3))), u);
+                const a1 = rowsOf(y, 'movie'); rowsOf(y, 'tv'); rowsOf(y, 'movie');
+                t('ревью P2-2: хранилище полно — чарт в памяти модуля, смена вкладки не качает его снова', a1[0].bs_mark === 'top' && u.length === 1);
+                const z = mkC(), uz = [];
+                xhrOf(z, () => null, uz);
+                rowsOf(z, 'movie'); const n1 = uz.length; rowsOf(z, 'tv'); rowsOf(z, 'movie');
+                t('ревью P2-2: все адреса молчат — следующие 10 минут не спрашиваем (' + n1 + ' → ' + uz.length + ')', n1 === 4 && uz.length === 4);
+            }
+            {   // P2-3: ответ больше 64 КБ — не разбираем, следующий адрес; в разборе — не больше 50 карточек
+                const y = mkC(), u = [], big = chart(day(-3)); big.miss = Array.from({ length: 3000 }, (_, i) => ({ k: 'movie', r: 1, n: 'x'.repeat(30) + i }));
+                xhrOf(y, i => (i === 0 ? JSON.stringify(big) : JSON.stringify(chart(day(-2)))), u);
+                const r = rowsOf(y, 'movie');
+                t('ревью P2-3: ответ больше 64 КБ отброшен — взят следующий адрес', JSON.stringify(big).length > 65536 && u.length === 2 && r[0].bs_mark === 'top' && JSON.parse(y.store.bs_tops_data).d.week === day(-2));
+                const w = mkC(), uw = [], many = chart(day(-3)); many.movie = Array.from({ length: 60 }, (_, i) => nfc(1000 + i, { poster_path: null })).concat([nfc(5000, { nf: { r: 1, w: 1 } })]);
+                xhrOf(w, () => JSON.stringify(many), uw);
+                let g = null; w.M._svc.chart.row(w.M._svc.list[0], 'movie', rr => { g = rr; });
+                t('ревью P2-3: смотрим не больше 50 карточек списка', Array.isArray(g) && g.length === 0);
+            }
+            {   // P2-4: № 1 недели не нашёлся — второй не становится «№ 1»: номер карточки — её настоящее место у Netflix
+                const gap = chart(day(-3));
+                gap.movie = Array.from({ length: 9 }, (_, i) => nfc(300 + i, { nf: { r: i + 2, w: 1 } }));
+                gap.movie.push(nfc(400, { nf: { r: 0, w: 1 } }), nfc(401, { nf: { r: 2, w: 1 } }), nfc(402, { nf: undefined }));   // без места, повтор места, без nf — мимо
+                const y = mkC({ bs_tops_data: JSON.stringify({ t: Date.now(), d: gap }) });
+                const r = rowsOf(y, 'movie');
+                t('ревью P2-4: места карточек — настоящие места Netflix (2…10), без перенумерации; без места или с повтором — мимо',
+                    r[0].bs_mark === 'top' && r[0].results.map(c => c.bs_rank).join() === '2,3,4,5,6,7,8,9,10' && r[0].results[0].id === 300);
+            }
         }
         const tl = V.tiles();
         t('сервисы: ряд «Ваши сервисы» — мои сервисы + «＋ Добавить», ОК — своё', tl.title === 'Ваши сервисы' && tl.bs_mark === 'svc' &&
@@ -11614,6 +11653,21 @@ async function serviceTests() {
             const after = bd().textContent, shown = !has(bd(), 'hide');
             t('афиша вкладки сервиса: «№ 1 среди сериалов Netflix за неделю» — место в недельном чарте сервиса, не «№ 3» общего топа дня (до ряда: «' + before + '», после: «' + after + '»)',
                 !/№ 3/.test(before) && /№ 1 среди сериалов Netflix за неделю/.test(after) && !/сегодня/.test(after) && shown);
+        }
+        {   // ревью Codex P2-4: № 1 недели Netflix в ряд не попал — у первой карточки её настоящее место («№ 2»), не «№ 1»
+            const a = mk(), x = a.x, html = x.document.createElement('div'), sc = x.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
+            const obj = { component: 'main', source: 'bs_stream_svc', bs_svc: 'netflix', bs_svc_kind: 'tv' };
+            const cp = { html, object: obj, scroll: { minus() {}, render: () => sc }, mods: [], use(m) { this.mods.push(m); }, items: [], active: 0 };
+            obj.activity = { component: cp }; x.ctx.Lampa.Activity.active = () => obj;
+            x.M._onActivity({ type: 'init', component: 'main', object: obj });
+            const md = cp.mods[0]; md.onCreate.call(cp);
+            x.M._state.ranks.t501 = { n: 3, tv: true };              // в общем топе дня первый сериал сервиса — третий
+            a.reqs.slice().forEach(r => answer(r, 501)); a.ck.go(400);
+            const bd = () => html.querySelector('.bs-sh__badge'), before = bd() ? bd().textContent : '?';
+            md.onBuild.call(cp, [{ bs_mark: 'top', title: 'Топ-10 сериалов Netflix за неделю', results: cardsOf(501, 9).map((c, i) => Object.assign(c, { bs_rank: i + 2 })) }, { bs_mark: '', results: cardsOf(600, 5) }]); a.ck.go(50);
+            const after = bd().textContent, shown = !has(bd(), 'hide');
+            t('афиша вкладки сервиса (ревью P2-4): место — настоящее место карточки в чарте (bs_rank 2), а не порядок в ряду (' + after + ')',
+                /№ 2 среди сериалов Netflix за неделю/.test(after) && !/№ 1 /.test(after) && shown);
         }
         {   // тестер 2.4.22 №5: нажатия, пока главная перестраивается, не теряются
             const a = home();
