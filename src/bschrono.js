@@ -39,7 +39,7 @@ var BSChrono = (function () {
     var DATA = ['https://raw.githubusercontent.com/sunic007/lampa-samsung/chrono-data/', 'https://cdn.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/',
         'https://fastly.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/', 'https://gcore.jsdelivr.net/gh/sunic007/lampa-samsung@chrono-data/',
         'https://sunic.stream/gh/sunic007/lampa-samsung@chrono-data/'];
-    var IMG_NEAR = 2, IMG_FAR = 6;                                    // кадры — на видимых колонках и ещё 2 по краям; дальше 6 — убираем
+    var IMG_NEAR = 2, IMG_FAR = 6, SAFE = 0.05;                                    // кадры — на видимых колонках и ещё 2 по краям; дальше 6 — убираем
     // here — полоса просмотра; hereText — метка «Вы здесь» (аудит дизайна 16: #D93A3A на тёмном узле ~3.5:1, #FF8A80 — ~7:1)
     var COLORS = { pre: '#7AA7FF', spin: '#F2A93B', here: '#D93A3A', hereText: '#FF8A80' };
     var ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
@@ -275,7 +275,8 @@ var BSChrono = (function () {
         // «по сюжету» — ровно фильмы линии, без повторов; иначе переключателя нет
         for (var i = 0; story && i < story.length; i++) { if (main.indexOf(story[i]) < 0 || seen[story[i]]) story = null; else seen[story[i]] = 1; }
         Object.keys(nodes).forEach(function (id) { if (nodes[id].kind !== 'main' && main.indexOf(nodes[id].at) < 0) nodes[id].at = main[0]; });
-        return { title: str(f.n, 120), main: main, story: story, nodes: nodes };
+        // ru — русское название франшизы, u (сборщик с 2026-12-25) / shared / nonum — вселенная или сборник (без «Часть N»): поля новых сборок, старые — без них
+        return { title: str(f.n, 120), ru: str(f.ru, 120), shared: !!(f.u || f.shared || f.nonum), main: main, story: story, nodes: nodes };
     }
     /** Wikidata с ТВ — только по нажатию, для фильма не из индекса; после любой ошибки — полчаса тишины. */
     function wdCooling() { var t = +(lsGet(KEY_WD_COOL) || 0); return t > 0 && now() - t < WD_COOL; }
@@ -580,6 +581,95 @@ var BSChrono = (function () {
         return p > 0 ? Math.round(p) : 0;
     }
 
+    /** Следующий по порядку: первый не просмотренный (не ✓) вышедший фильм линии после последнего досмотренного — по сюжету,
+     *  если выбран и есть, иначе по выходу; всё вышедшее досмотрено — null. */
+    function nextOf(model, mode, skip) {
+        var order = mode === 'story' && model.story ? model.story : model.main, day = today(), last = -1, i, n;
+        // после последнего просмотренного (посмотрел «Эпизод IV» — дальше «Эпизод V», а не «Эпизод I»); дальше нечего — с начала
+        for (i = 0; i < order.length; i++) if ((n = model.nodes[order[i]]) && watched(n) === 'done') last = i;
+        // ничего не досмотрено — дальше фильма, с которого открыт экран (открыл B из A → B → C — «Следующий» C, а не A)
+        if (last < 0 && skip != null) for (i = 0; i < order.length; i++) if (String(order[i]) === String(skip)) last = i;
+        for (var k = 1; k <= order.length; k++) {
+            n = model.nodes[order[(last + k) % order.length]];
+            // skip — фильм, с которого открыт экран: кнопка «Следующий» на него же бессмысленна
+            if (n && !soonOf(n, day) && watched(n) !== 'done' && String(n.id) !== String(skip)) return n;
+        }
+        return null;
+    }
+    /** Посмотрено из вышедших фильмов линии: { done, total }. */
+    function progress(model) {
+        var day = today(), o = { done: 0, total: 0 };
+        model.main.forEach(function (id) {
+            var n = model.nodes[id];
+            if (!n || soonOf(n, day)) return;
+            o.total++;
+            if (watched(n) === 'done') o.done++;
+        });
+        return o;
+    }
+    /** Схема фильма, уже лежащая в кеше (индекс в памяти): без запросов; нет — null. */
+    function cached(id) {
+        var fid = inIndex(id), c = fid >= 0 && idx ? cacheGet('F' + idx.b + ':' + fid) : cacheGet('m' + id);
+        return c && okModel(c) && c.nodes[id] ? c : null;
+    }
+
+    /* ---------- ряд «Продолжить историю» на главной «Стрима» (обзор 2026-12-24, п. 10) ----------
+     *  Франшизы из индекса, где человек досмотрел фильм (история Lampa и память «Продолжить» bscontinue — по ✓ Lampa), и
+     *  у которых есть вышедший не просмотренный фильм: карточка — следующий по порядку. Только свои данные: индекс и схемы
+     *  франшиз из кеша; чего нет — догружаем после показа главной, отложенно, не больше STORY_FETCH файлов за запуск
+     *  (дальше — кеш 7 дней). Пусто — ряда нет. Выключается в «Sunic Apps → Интерфейс» (bs_chrono_row). */
+    var KEY_ROW = 'bs_chrono_row', STORY_FETCH = 3, STORY_CANDS = 80, STORY_MAX = 20, STORY_WAIT = 4000, storyRun = false, storyGot = 0;
+    function storyOn() { return lsGet(KEY_ROW) !== 'false'; }
+    /** Досмотренные фильмы из индекса — по одному на франшизу, свежие первыми: [{ fid, id }]. */
+    function storyCands() {
+        if (!idx) return [];
+        var list = [], out = [], seen = {}, i;
+        try { list = (Lampa.Favorite && fn(Lampa.Favorite, 'get') ? Lampa.Favorite.get({ type: 'history' }) : []) || []; } catch (e) { list = []; }
+        var recs = [];
+        try { recs = window.BSContinue && fn(window.BSContinue, '_load') ? window.BSContinue._load() || [] : []; } catch (e) { recs = []; }
+        var done = {};
+        for (i = 0; i < recs.length; i++) if (recs[i] && recs[i].card && recs[i].done) { done[recs[i].card.id] = 1; list = list.concat([recs[i].card]); }
+        for (i = 0; i < list.length && i < STORY_CANDS; i++) {
+            var c = list[i] || {}, id = tmdbId(c), fid = id ? inIndex(id) : -1;
+            if (fid < 0 || seen[fid]) continue;
+            if (!done[id] && watched({ id: id, t: str(c.title || c.original_title, 120), o: str(c.original_title, 120), d: c.release_date }) !== 'done') continue;
+            seen[fid] = 1;
+            out.push({ fid: fid, id: id });
+        }
+        return out;
+    }
+    /** Карточки ряда — синхронно, только из кеша (на главной сеть не ждём). */
+    function storyCards() {
+        if (storyOn() && !idx) indexReady(function () {});           // индекс из localStorage — сразу (сеть — как при запуске)
+        if (!storyOn() || !idx) return [];
+        var out = [], mode = lsGet(KEY_MODE) === 'release' ? 'release' : 'story';
+        storyCands().forEach(function (c) {
+            if (out.length >= STORY_MAX) return;
+            var m = cacheGet('F' + idx.b + ':' + c.fid);
+            if (!m || !okModel(m) || !m.nodes[c.id]) return;
+            var n = nextOf(m, mode);
+            if (n) out.push({ id: n.id, title: n.t, original_title: n.o || n.t, release_date: n.d, poster_path: n.p, backdrop_path: n.b, source: 'tmdb', bs_story: niceTitle(m) });
+        });
+        return out;
+    }
+    /** Недостающие схемы франшиз — после показа главной, один раз за запуск, по одной, не больше STORY_FETCH. */
+    function storyWarm() {
+        if (storyRun || !storyOn()) return;
+        storyRun = true;
+        setTimeout(function () {
+            indexReady(function (ix) {
+                if (!ix) return;
+                var need = storyCands().filter(function (c) { var m = cacheGet('F' + ix.b + ':' + c.fid); return !m || !okModel(m) || !m.nodes[c.id]; });
+                (function next() {
+                    var c = need.shift();
+                    if (!c || storyGot >= STORY_FETCH) return;
+                    storyGot++;
+                    franchise(c.fid, c.id, function () { next(); });
+                })();
+            });
+        }, STORY_WAIT);
+    }
+
     /* ---------- загрузка схемы ---------- */
 
     function curOf(m) {
@@ -669,7 +759,9 @@ var BSChrono = (function () {
         var b = document.createElement('div'), span = document.createElement('span');
         b.className = 'full-start__button selector bs-chrono-btn';
         b.innerHTML = ICON;
-        span.textContent = 'Хронология';
+        // схема франшизы уже в кеше (открывали «Хронологию») и что-то посмотрено — «Хронология · 3/11»; запросов нет
+        var cm = cached(tmdbId(m)), pg = cm ? progress(cm) : null;
+        span.textContent = 'Хронология' + (pg && pg.done ? ' · ' + pg.done + '/' + pg.total : '');
         b.appendChild(span);
         var btn = $(b), link = function () { try { if (e.link && e.link.items && e.link.items[0]) e.link.items[0].last = b; } catch (x) {} };
         btn.on('hover:focus', link).on('hover:enter', function () { link(); open(m); });
@@ -705,7 +797,73 @@ var BSChrono = (function () {
         for (i = 0; i < t.length; i++) if (!t[i].slice(p.length).replace(/^\s+/, '')) return '';
         return p;
     }
-
+    function fold(s) { return String(s || '').toLowerCase().replace(/\u0451/g, '\u0435').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, ''); }
+    /** Начало названия до первого разделителя («Хоббит: Пустошь Смауга» → Хоббит / Пустошь Смауга); нет — null. */
+    function headOf(t) { var m = /^(.{2,}?)(: | \u2013 | \u2014 | - )(.{2,})$/.exec(String(t || '')); return m ? { head: m[1], rest: m[3] } : null; }
+    function cut(n, pre) {
+        var t = String(n.t || n.o || '');
+        return pre && t.indexOf(pre) === 0 && t.length > pre.length + 1 ? t.slice(pre.length).replace(/^\s+/, '') : t;
+    }
+    /**
+     * Названия на узлах (обзор 2026-12-24, B4: «Властелин колец:…» ×3 — не различить): общее начало всей линии
+     * («Звёздные войны:»); иначе начало до разделителя, если оно такое же у соседа по линии или это имя франшизы
+     * («Властелин колец: Две крепости» → «Две крепости», «Форсаж: Хоббс и Шоу» → «Хоббс и Шоу»). Ответвления — без
+     * начала линии и без хвоста с именем франшизы («Изгой-один: Звёздные войны. Истории» → «Изгой-один») или без начала,
+     * общего с линией. Полное название — в строке внизу. Вернёт { id: название }.
+     */
+    function labels(model, order) {
+        order = order || model.main;
+        var titles = order.map(function (id) { return String((model.nodes[id] || {}).t || ''); }), pre = commonPrefix(titles), out = {}, heads = {}, ft = fold(model.title);
+        var hs = titles.map(function (t) { var h = headOf(t); if (h) heads[fold(h.head)] = 1; return h; });
+        order.forEach(function (id, i) {
+            var n = model.nodes[id], t = cut(n, pre), h = hs[i];
+            if (t === String(n.t || n.o || '') && h) {
+                var f = fold(h.head), near = (i > 0 && hs[i - 1] && fold(hs[i - 1].head) === f) || (i < hs.length - 1 && hs[i + 1] && fold(hs[i + 1].head) === f);
+                if (near || f === ft) t = h.rest;
+            }
+            out[id] = t;
+        });
+        Object.keys(model.nodes).forEach(function (id) {
+            var n = model.nodes[id];
+            if (own(out, id)) return;
+            var t = cut(n, pre), base = String(pre || '').replace(/[\s:.\u2013\u2014-]+$/, ''), k = t.indexOf(': '), h;
+            if (base.length > 2 && k > 1 && t.slice(k + 2).indexOf(base) >= 0) t = t.slice(0, k);
+            else if (t === String(n.t || n.o || '') && (h = headOf(t)) && (heads[fold(h.head)] || fold(h.head) === ft)) t = h.rest;
+            out[id] = t;
+        });
+        return out;
+    }
+    /** Название франшизы на экране (B5): русское из данных (ru), если есть; без «Collection»; латиница — общее русское
+     *  начало названий линии («Godzilla Collection» → «Годзилла»); первая буква заглавная. */
+    function niceTitle(model) {
+        var cyr = /[\u0430-\u044f\u0451]/i, t = model.ru && cyr.test(model.ru) ? model.ru : String(model.title || '');
+        t = collName(t).replace(/\s*(Colecci[o\u00f3]n|Collection|\u041a\u043e\u043b\u043b\u0435\u043a\u0446\u0438\u044f)\s*$/i, '');
+        if (!cyr.test(t) && isArr(model.main) && model.main.length > 1) {
+            var p = commonPrefix(model.main.map(function (id) { return String((model.nodes[id] || {}).t || ''); })).replace(/[\s:.\u2013\u2014-]+$/, '');
+            if (cyr.test(p)) t = p;
+        }
+        return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+    }
+    /** Вселенная или сборник, а не одна история (B8: «Часть 42» у MCU, «Часть 5» у Бонда): флаг данных (shared / nonum),
+     *  больше 12 фильмов на линии или названия линии не продолжения друг друга (меньше половины делят слово от 4 букв
+     *  с другим фильмом линии или с именем франшизы). Тогда на узлах год вместо «Часть N». */
+    function shared(model, order) {
+        order = order || model.main;
+        if (model.shared) return true;
+        if (order.length > 12) return true;
+        if (order.length < 3) return false;
+        var words = function (t) { return fold(t).split(/[^a-z\u0430-\u044f0-9]+/).filter(function (w) { return w.length >= 4; }); };
+        var sets = order.map(function (id) { return words((model.nodes[id] || {}).t); }), tw = words(model.title), linked = 0;
+        sets.forEach(function (ws, i) {
+            var hit = ws.some(function (w) {
+                if (tw.indexOf(w) >= 0) return true;
+                for (var j = 0; j < sets.length; j++) if (j !== i && sets[j].indexOf(w) >= 0) return true;
+                return false;
+            });
+            if (hit) linked++;
+        });
+        return linked < order.length / 2;
+    }
 
     function div(cls, parent, text) {
         var d = document.createElement('div');
@@ -724,16 +882,62 @@ var BSChrono = (function () {
     var LAY = { c: { pitch: 15.05, nw: 13.7, hw: 14, mh: 11.5, up: 0.35, br: 7.65, gap: 1.3 },
         s: { pitch: 13.6, nw: 11, hw: 12, mh: 12.6, up: 0.6, br: 7.85, gap: 1.5 } };
     function look() { try { return $('body').hasClass('bs-stream'); } catch (e) { return false; } }
+    /** Телефон / планшет (не ТВ и есть касание; src/bsdevice.js): схема листается пальцем (родная прокрутка, как у рядов
+     *  ядра на телефоне), размеры — от шрифта ядра (body: innerWidth / 84.17, не меньше 10.6 px), а не от высоты экрана ТВ.
+     *  ТВ и пульт — как было. */
+    function touchUi() {
+        try { if (window.BSDevice && fn(BSDevice, 'tv') && BSDevice.tv()) return false; } catch (e) {}
+        try {
+            var b = document.body, c = ' ' + ((b && b.className) || '') + ' ';
+            return c.indexOf(' true--mobile ') >= 0 || c.indexOf(' touch-device ') >= 0 || 'ontouchstart' in window || (navigator.maxTouchPoints | 0) > 0;
+        } catch (e) { return false; }
+    }
 
     function Screen(object) {
-        var sl = look(), Y = sl ? LAY.s : LAY.c;
-        var self = this, card = object.card || {}, html = div('bs-chr layer--wheight' + (sl ? ' bs-chr--s' : '')), dead = false, model = null, mode = 'story';
+        var sl = look(), Y = sl ? LAY.s : LAY.c, tu = touchUi(), scrollT = 0, touchAt = 0, tap = null, enterAt = 0;
+        var self = this, card = object.card || {}, html = div('bs-chr layer--wheight' + (sl ? ' bs-chr--s' : '') + (tu ? ' bs-chr--touch' : '')), dead = false, model = null, mode = 'story';
         var head = div('bs-chr__head', html), kick = div('bs-chr__kick', head), h1 = div('bs-chr__title', head, card.title || '');
         var tog = div('bs-chr__toggle', html), map = div('bs-chr__map', html), track = div('bs-chr__track', map), info = div('bs-chr__info', html), legend = div('bs-chr__legend', html);
         var msg = div('bs-chr__msg', map, 'Загрузка…'), lay = null, cellEls = {}, focus = null, shift = 0, btns = [];
         kick.setAttribute('aria-hidden', 'true');
+        // касание: линия листается пальцем — кадры подгружаются по месту прокрутки, а не только у фокуса пульта
+        if (tu && map.addEventListener) {
+            map.addEventListener('scroll', function () {
+                if (scrollT || dead) return;
+                scrollT = setTimeout(function () { scrollT = 0; if (!dead && lay) picsAt(); }, 120);
+            });
+            // фокус от касания (ядро ставит его на touchstart) линию не двигает: сдвиг под пальцем отменил бы нажатие
+            html.addEventListener('touchstart', function (e) {
+                var p = e.touches && e.touches[0];
+                touchAt = now();
+                tap = p && e.touches.length === 1 ? { x: p.clientX, y: p.clientY, t: touchAt, el: e.target } : null;
+            }, true);
+            html.addEventListener('touchmove', function (e) {
+                var p = e.touches && e.touches[0];
+                if (tap && p && Math.abs(p.clientX - tap.x) + Math.abs(p.clientY - tap.y) > 12) tap = null;
+            }, true);
+            // первое касание после прокрутки по инерции браузер считает остановкой линии и нажатия (click) не даёт —
+            // палец не двигался и ядро нажатие так и не прислало: нажимаем сами (один раз, как ОК)
+            html.addEventListener('touchend', function () {
+                var t = tap;
+                tap = null;
+                if (!t || now() - t.t > 600) return;
+                setTimeout(function () {
+                    if (dead || enterAt >= t.t) return;
+                    var el = t.el;
+                    while (el && el !== html && !(' ' + (el.className || '') + ' ').match(/ selector /)) el = el.parentNode;
+                    if (el && el !== html) { enterAt = now(); $(el).trigger('hover:enter'); }
+                }, 400);
+            }, true);
+            html.addEventListener('hover:enter', function () { enterAt = now(); }, true);
+        }
         div('bs-chr__kw', kick, 'Хронология · ');                     // в шапке Lampa «Хронология» уже есть — слово только в «Стриме»
-        kick.appendChild(document.createTextNode('как связаны фильмы'));
+        var kd = document.createElement('span');                      // «как связаны фильмы» — уступает место «посмотрено N из M»
+        kd.textContent = 'как связаны фильмы';
+        kick.appendChild(kd);
+        var prog = document.createElement('span'), nextEl = null, nextNode = null;
+        prog.className = 'bs-chr__prog';
+        kick.appendChild(prog);
         this.create = function () {
             load(card, function (m, err) {
                 if (dead) return;
@@ -745,17 +949,41 @@ var BSChrono = (function () {
                 msg.textContent = '';
                 var saved = lsGet(KEY_MODE);
                 mode = model.story ? (saved === 'release' ? 'release' : 'story') : 'release';
-                h1.textContent = model.title || card.title || '';
+                h1.textContent = niceTitle(model) || card.title || '';
                 draw();
                 toggleBox();
                 legendBox();
+                story();
                 refresh(true);
             });
             return this.render();
         };
+        /** «Посмотрено N из M» в шапке и «Следующий: …» — первый не просмотренный вышедший фильм в выбранном порядке
+         *  (обзор 2026-12-24, п. 9); пересчёт — после смены порядка и при возврате на экран. */
+        function story() {
+            var p = progress(model), n = nextOf(model, mode, card.id), at = btns.indexOf(nextEl);
+            // одна строка над названием: прогресс важнее подписи (вместе не помещались рядом с кнопками при 1920 в классике)
+            prog.textContent = p.done ? 'посмотрено ' + p.done + ' из ' + p.total : '';
+            kd.textContent = p.done ? '' : 'как связаны фильмы';
+            nextNode = n;
+            if (!nextEl) return;
+            if (n) {
+                nextEl.textContent = 'Следующий: ' + String(labels(model, lay ? lay.order : model.main)[n.id] || n.t || n.o || '');
+                nextEl.style.display = '';
+                if (at < 0) btns.unshift(nextEl);
+            } else {
+                nextEl.style.display = 'none';
+                if (at >= 0) btns.splice(at, 1);
+            }
+            $(html).removeClass('bs-chr--tog1').removeClass('bs-chr--tog2').addClass(n ? (model.story ? 'bs-chr--tog2' : 'bs-chr--tog1') : 'bs-chr--tog0');
+            headFit();
+        }
         function toggleBox() {
             tog.innerHTML = '';
             btns = [];
+            nextEl = div('bs-chr__mode bs-chr__mode--next selector', tog);
+            btns.push(nextEl);
+            $(nextEl).on('hover:enter', function () { if (nextNode) openFilm(nextNode); });
             if (!model.story) return;
             [['story', 'По сюжету'], ['release', 'По выходу']].forEach(function (x) {
                 var b = div('bs-chr__mode selector' + (mode === x[0] ? ' bs-chr__mode--on' : ''), tog, x[1]);
@@ -769,6 +997,7 @@ var BSChrono = (function () {
                     $(b).addClass('bs-chr__mode--on');
                     var keep = focus ? focus.id : 0;
                     draw();
+                    story();
                     focus = keep && cellEls[keep] ? cellEls[keep].cell : null;
                     refresh(false, b);
                 });
@@ -798,23 +1027,11 @@ var BSChrono = (function () {
             hint.textContent = 'ОК — открыть фильм · ←→ — по линии' + (kinds.pre || kinds.spin ? ' · ↑↓ — ответвления' : '');
             legend.appendChild(hint);
         }
-        /** Общее начало названий линии («Звёздные войны: …») — на узлах без него; полностью — в строке внизу. */
-        function prefix() { return commonPrefix((lay ? lay.order : []).map(function (id) { return String(model.nodes[id].t || ''); })); }
-        function short(n, pre) {
-            var t = String(n.t || n.o || '');
-            return pre && t.indexOf(pre) === 0 && t.length > pre.length + 1 ? t.slice(pre.length).replace(/^\s+/, '') : t;
-        }
-        /** Название ответвления на узле (аудит дизайна 15): без общего начала линии и без хвоста с именем франшизы —
-         *  «Изгой-один: Звёздные войны. Истории» → «Изгой-один»; полностью — в строке внизу. */
-        function brief(n, pre) {
-            var t = short(n, pre), base = String(pre || '').replace(/[\s:.\u2013\u2014-]+$/, ''), k = t.indexOf(': ');
-            return base.length > 2 && k > 1 && t.slice(k + 2).indexOf(base) >= 0 ? t.slice(0, k) : t;
-        }
         function draw() {
             lay = layout(model, mode);
             track.innerHTML = '';
             cellEls = {};
-            var hasUp = false, hasDown = false, pre = prefix();
+            var hasUp = false, hasDown = false, names = labels(model, lay.order), uni = shared(model, lay.order);
             lay.cells.forEach(function (c) { if (c.row < 0) hasUp = true; if (c.row > 0) hasDown = true; });
             var top0 = hasUp ? Y.br + Y.gap + Y.up : Y.up, downTop = top0 + Y.mh + Y.gap;
             track.style.height = (downTop + (hasDown ? Y.br : -Y.gap) + 0.6) + 'em';
@@ -858,25 +1075,36 @@ var BSChrono = (function () {
                 el.setAttribute('data-id', n.id);
                 var th = div('bs-chr__thumb', el);
                 div('bs-chr__ph', th, n.t || '');
-                var wv = soon ? 0 : watched(n);
-                if (wv === 'done') { div('bs-chr__check', th, '✓'); $(el).addClass('bs-chr__node--done'); }
-                else if (wv > 0) { var bar = div('bs-chr__bar', th), f = div('', bar); f.style.width = Math.min(100, wv) + '%'; }
                 var tx = div('bs-chr__text', el), num = lay.order.indexOf(n.id) + 1;
-                var tag = n.kind === 'pre' && c.row ? 'Приквел' : n.kind === 'spin' && c.row ? 'Ответвление' : 'Часть ' + num;
+                // вселенная (uni) — без «Часть N»: на узле год (B8)
+                var tag = n.kind === 'pre' && c.row ? 'Приквел' : n.kind === 'spin' && c.row ? 'Ответвление' : uni ? '' : 'Часть ' + num;
                 var when = soon ? (year(n.d) ? 'выйдет в ' + year(n.d) : 'скоро') : year(n.d);
                 // аудит дизайна 15–16: метка узла короткая и целиком в одну строку — «Ветка · 2008», «Вы здесь» отдельно;
                 // «Часть N» у текущего фильма — строкой ниже, с годом; полные слова — в строке внизу (details)
                 var bw = soon ? (year(n.d) ? String(year(n.d)) : 'скоро') : year(n.d);
-                var lbl = here ? 'Вы здесь' + (c.row && bw ? ' · ' + bw : '') : c.row ? (n.kind === 'spin' ? 'Ветка' : tag) + (bw ? ' · ' + bw : '') : tag;
+                var lbl = here ? 'Вы здесь' + (c.row && bw ? ' · ' + bw : '') : c.row ? (n.kind === 'spin' ? 'Ветка' : tag) + (bw ? ' · ' + bw : '') : tag || when;
                 var tg = div('bs-chr__tag', tx, lbl);
                 if (here) tg.style.color = COLORS.hereText; else if (c.row) tg.style.color = COLORS[n.kind];
-                div('bs-chr__name', tx, c.row ? brief(n, pre) : short(n, pre));
-                if (!c.row) div('bs-chr__sub', tx, here ? [tag, when].filter(Boolean).join(' · ') : when);
-                cellEls[n.id] = { el: el, cell: c, th: th, n: n, im: null, tag: here ? 'Вы здесь · ' + tag : tag, when: when };
+                div('bs-chr__name', tx, names[n.id] || String(n.t || n.o || ''));
+                if (!c.row) div('bs-chr__sub', tx, here ? [tag, when].filter(Boolean).join(' · ') : tag ? when : '');
+                cellEls[n.id] = { el: el, cell: c, th: th, n: n, im: null, tag: here ? ['Вы здесь', tag].filter(Boolean).join(' · ') : tag, when: when, soon: soon };
+                mark(cellEls[n.id]);
                 $(el).on('hover:focus', function () { focus = c; follow(); details(); })
                     .on('hover:enter', function () { openFilm(n); });
             });
         }
+        /** ✓ досмотрен или полоска начатого — поверх кадра. Тот же результат — DOM не трогаем: при возврате на экран
+         *  (досмотрели фильм и нажали «Назад», B6) отметки перечитываются у всех узлов, меняются только изменившиеся. */
+        function mark(ce) {
+            var wv = ce.soon ? 0 : watched(ce.n);
+            if (wv === ce.wv) return;
+            ce.wv = wv;
+            if (ce.mk) { if (ce.mk.parentNode) ce.mk.parentNode.removeChild(ce.mk); ce.mk = null; }
+            if (wv === 'done') { ce.mk = div('bs-chr__check', ce.th, '✓'); $(ce.el).addClass('bs-chr__node--done'); return; }
+            $(ce.el).removeClass('bs-chr__node--done');
+            if (wv > 0) { ce.mk = div('bs-chr__bar', ce.th); div('', ce.mk).style.width = Math.min(100, wv) + '%'; }
+        }
+        function remark() { Object.keys(cellEls).forEach(function (id) { mark(cellEls[id]); }); }
         /** Строка внизу: полное название фильма в фокусе, год, место в истории. */
         function details() {
             var ce = focus && cellEls[focus.id];
@@ -888,7 +1116,19 @@ var BSChrono = (function () {
             var el = cellEls[focus.id].el, em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16;
             var base = track.offsetLeft || 0, left = base + el.offsetLeft, right = left + el.offsetWidth, view = map.offsetWidth || 1200, pad = 3 * em;
             var col = Y.pitch * em, first, last;
+            if (tu) {
+                // касание: родная прокрутка области схемы; фокус (пульт / клавиатура на планшете) — в видимой части
+                var sx = map.scrollLeft || 0;
+                if (now() - touchAt < 1500) return picsAt();
+                if (right - sx > view - pad) sx = right - view + pad;
+                if (left - sx < pad) sx = left - pad;
+                sx = Math.max(0, sx);
+                if (sx !== (map.scrollLeft || 0)) map.scrollLeft = sx;
+                return picsAt();
+            }
             if (sl) {
+                // поле — безопасная зона 5 % ширины и запас на рост узла в фокусе (1.1) с рамкой
+                pad = Math.max(pad, SAFE * (window.innerWidth || view) + 0.8 * em);
                 var max = Math.max(0, base + track.offsetWidth - view);
                 if (right - shift > view - pad) shift = right - view + pad;
                 if (left - shift < pad) shift = left - pad;
@@ -906,10 +1146,16 @@ var BSChrono = (function () {
             track.style.webkitTransform = track.style.transform = 'translateX(' + (-shift) + 'px)';
             pics(first, last);
         }
+        /** Касание: видимые колонки — по месту прокрутки области схемы (map.scrollLeft). */
+        function picsAt() {
+            var em = parseFloat(window.getComputedStyle ? getComputedStyle(track).fontSize : 16) || 16, col = Y.pitch * em;
+            var sx = (map.scrollLeft || 0) - (track.offsetLeft || 0), view = map.offsetWidth || 400;
+            pics(Math.max(0, Math.floor(sx / col)), Math.ceil((sx + view) / col));
+        }
         /** Кадры — на видимых колонках и ещё IMG_NEAR по краям; ушедшие дальше IMG_FAR — убираем: память ТВ. Кадр — под ✓ и
          *  полоской просмотра; загрузился — надпись-заглушка под ним прячется (сквозь притушенный кадр не видна). */
         function pics(from, to) {
-            var near = sl ? IMG_NEAR : 1, far = sl ? IMG_FAR : 1;
+            var near = sl || tu ? IMG_NEAR : 1, far = sl || tu ? IMG_FAR : 1;
             Object.keys(cellEls).forEach(function (id) {
                 var ce = cellEls[id], c = ce.cell.col, d = c < from ? from - c : c > to ? c - to : 0, n = ce.n, pic = n.b || n.p;
                 if (d <= near && !ce.im && pic) {
@@ -943,10 +1189,27 @@ var BSChrono = (function () {
         /** Шрифт привязан к высоте экрана; подписи сохраняют размер даже в схеме с двумя ветвями. */
         function fit() {
             try {
+                if (tu) {
+                    // касание: шрифт ядра (body), область схемы — по высоте дорожки, экран листается по вертикали сам
+                    html.style.fontSize = '';
+                    track.style.top = '0px';
+                    // дорожка ещё пуста (загрузка) или ошибка — не 0px, иначе надпись «Загрузка…»/ошибка обрезана
+                    map.style.height = track.offsetHeight > 0 ? track.offsetHeight + 'px' : '12em';
+                    return;
+                }
                 var h = window.innerHeight || 720, base = BASE_PX * h / 1080;
                 html.style.fontSize = base.toFixed(2) + 'px';
                 track.style.top = '0px';
                 track.style.top = Math.max(0, Math.round((map.offsetHeight - track.offsetHeight) / 2)) + 'px';
+                headFit();
+            } catch (e) {}
+        }
+        /** Шапка кончается перед рядом кнопок справа (ширина «Следующий: …» зависит от названия и шрифта): по замеру. */
+        function headFit() {
+            try {
+                if (tu) { head.style.right = ''; return; }
+                var t = tog.getBoundingClientRect(), r = html.getBoundingClientRect();
+                if (t.width > 0 && r.width > 0) head.style.right = Math.ceil(r.right - t.left + 16) + 'px';
             } catch (e) {}
         }
         function refresh(first, el) {
@@ -996,6 +1259,7 @@ var BSChrono = (function () {
         this.start = function () {
             if (dead) return;
             var C = Lampa.Controller;
+            if (model && lay) { remark(); story(); }
             C.add('content', {
                 link: self,
                 // схема из кеша рисуется ещё до показа экрана (высота 0) — размер и середину считаем, когда он на экране
@@ -1021,13 +1285,18 @@ var BSChrono = (function () {
         return [
             '.bs-chr{position:relative;overflow:hidden;background:#0B0B0C;color:#fff;font-size:' + BASE_PX + 'px}',
             '.bs-chr__head{position:absolute;left:2.6em;top:1em;right:18em}',
-            '.bs-chr__kick{font-size:1.34em;font-weight:800;letter-spacing:.12em;color:#9A9A9A;text-transform:uppercase}',
+            '.bs-chr__kick{font-size:1.34em;font-weight:800;letter-spacing:.12em;color:#9A9A9A;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__kw{display:none}',
             'body.bs-stream .bs-chr__kw{display:inline}',
             '.bs-chr__title{margin-top:.15em;font-size:1.8em;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.bs-chr__toggle{position:absolute;right:2.6em;top:1.5em;white-space:nowrap}',
             '.bs-chr__mode{display:inline-block;margin-left:.5em;padding:.45em 1em;border-radius:1.4em;background:rgba(255,255,255,.12);color:#DDD;font-size:1.34em;font-weight:600;' + tr('transition', 'transform .15s') + '}',
             '.bs-chr__mode--on{background:#fff;color:#000;font-weight:800}',
+            // «Следующий: …» — первым в ряду переключателя; длинное название — с многоточием (полностью — на карточке)
+            '.bs-chr__mode--next{max-width:15em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:top;margin-left:0}',
+            // шапка уступает место ряду кнопок справа: только «Следующий» / «Следующий» + «По сюжету · По выходу»
+            '.bs-chr.bs-chr--tog1 .bs-chr__head{right:30em}',
+            '.bs-chr.bs-chr--tog2 .bs-chr__head{right:46em}',
             '.bs-chr__mode.focus{box-shadow:0 0 0 2px #0B0B0C,0 0 0 6px #fff;' + tr('transform', 'scale(1.06)') + '}',
             '.bs-chr__map{position:absolute;left:0;right:0;top:5.4em;bottom:11.4em;overflow:hidden}',
             '.bs-chr__track{position:absolute;left:1.4em;top:0;' + tr('transition', 'transform .25s ease-out') + '}',
@@ -1037,7 +1306,8 @@ var BSChrono = (function () {
             '.bs-chr__dash{position:absolute;z-index:0;width:0;border-left:.15em dashed #7AA7FF}',
             '.bs-chr__dashh{position:absolute;z-index:0;height:0;border-top:.15em dashed #7AA7FF}',
             '.bs-chr__node{position:absolute;z-index:1;width:' + LAY.c.nw + 'em;border-radius:.45em;overflow:hidden;background:#1C1C1C;' + tr('transition', 'transform .15s') + '}',
-            '.bs-chr__node--here{width:' + LAY.c.hw + 'em;box-shadow:0 0 0 .15em #0B0B0C,0 0 0 .3em #fff}',
+            // «Вы здесь» — не рамкой (белая рамка — только у фокуса, иначе на экране два «выбранных», обзор 2026-12-24 B3)
+            '.bs-chr__node--here{width:' + LAY.c.hw + 'em}',
             // будущий фильм: тусклый только кадр, текст читается (аудит дизайна 17)
             '.bs-chr__node--soon .bs-chr__img--on{opacity:.55}',
             '.bs-chr__node--soon.focus .bs-chr__img--on{opacity:1}',
@@ -1077,13 +1347,39 @@ var BSChrono = (function () {
             '.bs-chr:not(.bs-chr--s) .bs-chr__info{left:1.9em;right:5vw;bottom:4.55em;font-size:1.4em;line-height:1.25;white-space:normal;word-wrap:break-word;padding:.08em 0}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__legend{left:2em;right:5vw;bottom:5.55vh;font-size:1.34em;line-height:1.2}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__lg{margin-right:1.1em}',
+            // «Как в Lampa»: «Вы здесь» — красная полоса по верху узла (цвет полосы просмотра) и красная метка
+            '.bs-chr:not(.bs-chr--s) .bs-chr__node--here:before{content:"";position:absolute;z-index:2;left:0;top:0;right:0;height:.3em;background:' + COLORS.here + ';pointer-events:none}',
             '.bs-chr:not(.bs-chr--s) .bs-chr__hint{float:none;display:block;margin-top:.18em}',
             '.bs-chrono-btn svg{width:1.4em;height:1.4em}',
             // «Стрим»: сразу за «Смотреть» (там порядок кнопок задаёт CSS)
             'body.bs-stream .bs-sf .full-start-new__buttons>.bs-chrono-btn{-webkit-box-ordinal-group:1;-webkit-order:0;order:0}',
             // «Стрим» показывает подписи кнопок всегда (макет «Chrono-Row»); «Как в Lampa» — подпись в фокусе, как у родных
             'body.bs-stream .bs-sf .full-start-new__buttons .bs-chrono-btn span{display:inline}'
-        ].concat(streamCss(tr)).join('\n');
+        ].concat(streamCss(tr), touchCss()).join('\n');
+    }
+    /** Телефон и планшет (bs-chr--touch, оба вида; на ТВ класса нет): поля и шрифт — как у ядра Lampa на телефоне
+     *  (src/css/app.css: поля экрана 1.5em, шрифт — от body ядра, внизу место под панель «Назад / Главная» — как у серий
+     *  «Стрима» в phoneCss 80-settings-css-export.js), экран — колонкой, листается по вертикали; схема листается пальцем
+     *  по горизонтали (родная прокрутка); подсказка про пульт не нужна. Последним — поверх правил ТВ и «Стрима». */
+    function touchCss() {
+        var X = 'body .bs-chr.bs-chr--touch ';
+        return [
+            'body .bs-chr.bs-chr--touch{font-size:1em;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch}',
+            X + '.bs-chr__head{position:relative;left:auto;right:auto;top:auto;padding:1.5em 1.5em .5em}',
+            X + '.bs-chr__kick{white-space:normal}',
+            X + '.bs-chr__title{white-space:normal}',
+            X + '.bs-chr__toggle{position:relative;right:auto;top:auto;padding:.5em 1.5em 0;white-space:normal}',
+            X + '.bs-chr__mode{margin:0 .75em .75em 0}',
+            X + '.bs-chr__map{position:relative;left:auto;right:auto;top:auto;bottom:auto;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}',
+            X + '.bs-chr__track{left:.5em;-webkit-transition:none;transition:none;-webkit-transform:none!important;transform:none!important}',
+            X + '.bs-chr__info{position:relative;left:auto;right:auto;bottom:auto;padding:.5em 1.5em 0;white-space:normal}',
+            X + '.bs-chr__legend{position:relative;left:auto;right:auto;bottom:auto;padding:.75em 1.5em 7em;white-space:normal}',
+            X + '.bs-chr__lg{margin:0 1.1em .4em 0}',
+            X + '.bs-chr__hint{display:none}',
+            // альбомная ориентация: панель ядра справа (body.true--mobile.orientation--landscape .navigation-bar) — поле под неё
+            'body.orientation--landscape .bs-chr.bs-chr--touch{padding-right:7em}',
+            'body.orientation--landscape .bs-chr.bs-chr--touch .bs-chr__legend{padding-bottom:1.5em}'
+        ];
     }
     /** Вид «Стрима» (вид D, parts/bsstream/80-settings-css-export.js): фон — ночь, узлы — сумерки, кадр — вечер, текст — экран /
      *  туман, полоса просмотра — солнце. Переключатель «По сюжету / По выходу» — «таблетки»: выбранная — вечер, жирный текст и
@@ -1098,10 +1394,12 @@ var BSChrono = (function () {
         return [
             '.bs-chr.bs-chr--s{background:' + NIGHT + ';color:' + SCR + '}',
             // шапка — как заголовок экранов «Стрима» («Фильмы»), ниже края на 5 %
-            X + '.bs-chr__head{top:2.5em}',
+            X + '.bs-chr__head{top:2.5em;left:5vw}',
             X + '.bs-chr__kick{font-size:1.3em;font-weight:700;letter-spacing:.02em;text-transform:none;color:' + FOG + '}',
             X + '.bs-chr__title{margin-top:.1em;font-size:2.05em;color:' + SCR + '}',
-            X + '.bs-chr__toggle{top:2.7em}',
+            X + '.bs-chr__toggle{top:2.7em;right:5vw}',
+            // дорожка от безопасной зоны 5 % (B7: фокус был в 38–50 px от края при 1920); сдвиг к фокусу держит то же поле (follow)
+            X + '.bs-chr__track{left:5vw}',
             X + '.bs-chr__mode{position:relative;z-index:0;margin-left:1.2em;padding:.5em 1.1em;border-radius:999px;background:' + BTN + ';color:' + FOG + ';font-size:1.3em;font-weight:600;' + move + '}',
             X + '.bs-chr__mode:before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;background:' + SCR + ';opacity:0;' + fade + '}',
             X + '.bs-chr__mode--on{background:' + EVE + ';color:' + SCR + ';font-weight:800}',
@@ -1131,8 +1429,8 @@ var BSChrono = (function () {
             X + '.bs-chr__name{font-size:1.3em;color:' + SCR + '}',
             X + '.bs-chr__sub{font-size:1.3em;color:' + FOG + '}',
             // строки внизу (в своём шрифте 1.3em): название в фокусе; под ним — условные знаки и подсказка пульта (две строки)
-            X + '.bs-chr__info{left:2em;right:2em;bottom:5.1em;font-size:1.3em;line-height:1.25;color:' + SCR + '}',
-            X + '.bs-chr__legend{left:2em;right:2em;bottom:1.95em;font-size:1.3em;line-height:1.3;color:' + FOG + '}',
+            X + '.bs-chr__info{left:5vw;right:5vw;bottom:5.1em;font-size:1.3em;line-height:1.25;color:' + SCR + '}',
+            X + '.bs-chr__legend{left:5vw;right:5vw;bottom:1.95em;font-size:1.3em;line-height:1.3;color:' + FOG + '}',
             X + '.bs-chr__lg-line{background:' + FOG + '}',
             X + '.bs-chr__hint{float:none;display:block;margin-top:.2em;color:' + FOG + '}',
             'body.bs-stream-lite .bs-chr--s .bs-chr__mode,' + LITE + '.bs-chr__mode:before,' + LITE + '.bs-chr__node,' + LITE + '.bs-chr__node:after{-webkit-transition:none;transition:none}'
@@ -1158,6 +1456,12 @@ var BSChrono = (function () {
             field: { name: 'Кнопка «Хронология»', description: 'На карточке фильма: все части по порядку, приквелы и ответвления' },
             onChange: function (v) { lsSet(KEY_BTN, String(v === true || v === 'true')); }
         });
+        Lampa.SettingsApi.addParam({
+            component: 'bs_update',
+            param: { name: KEY_ROW, type: 'trigger', 'default': true },
+            field: { name: 'Ряд «Продолжить историю»', description: 'На главной «Стрима»: следующий фильм серии, которую вы смотрите' },
+            onChange: function (v) { lsSet(KEY_ROW, String(v === true || v === 'true')); }
+        });
     }
     function start() {
         if (started) return;
@@ -1173,8 +1477,8 @@ var BSChrono = (function () {
         } catch (e) { log('запуск', e && e.message); }
     }
 
-    return { start: start, probe: probe, load: load, open: open,
-        _sparql: sparql, _commonPrefix: commonPrefix, _soon: soonOf, _fromIndex: fromIndex, _idxBuild: idxBuild, _indexReady: indexReady, DATA: DATA, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
+    return { start: start, probe: probe, load: load, open: open, storyCards: storyCards, storyWarm: storyWarm, _nextOf: nextOf, _progress: progress,
+        _sparql: sparql, _commonPrefix: commonPrefix, _labels: labels, _niceTitle: niceTitle, _shared: shared, _soon: soonOf, _fromIndex: fromIndex, _idxBuild: idxBuild, _indexReady: indexReady, DATA: DATA, _parseWd: parseWd, _merge: merge, _layout: layout, _step: step, _watched: watched, _kwFlags: kwFlags,
         _collName: collName, _tmdbUrls: tmdbUrls, _cacheGet: cacheGet, _cachePut: cachePut, _onFull: onFull, _curOf: curOf,
-        _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; dataBase = mirrorSaved(); }, _idx: function () { return idx; }, WD_URLS: WD_URLS };
+        _setNet: function (f) { net = f; }, _mem: function () { mem = {}; disk = null; idx = null; idxFailAt = 0; dataBase = mirrorSaved(); storyRun = false; storyGot = 0; }, _idx: function () { return idx; }, WD_URLS: WD_URLS };
 })();
