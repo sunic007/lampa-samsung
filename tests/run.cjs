@@ -4420,7 +4420,7 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         Object.assign(ctx, { sdk, vast, started: [],
             _classCallCheck() {}, _createClass(C, p) { p.forEach(d => { C.prototype[d.key] = d.value; }); return C; },
             Arrays: { extend(a, b) { for (const k in b) if (a[k] === undefined) a[k] = b[k]; }, isArray: Array.isArray, getKeys: Object.keys },
-            Timer: { add() {} }, object$2: { cub_mirrors: ['cub.rip', 'durex.monster', 'cubnotrip.top'], github_lampa: 'http://lampa/' },
+            Timer: { add() {} }, object$2: { cub_mirrors: ['cub.rip', 'durex.monster', 'cubnotrip.top'], cub_mirrors_allowed: ['cub.rip', 'durex.monster', 'cubnotrip.top'], github_lampa: 'http://lampa/' },
             Utils$1: { protocol: () => 'http://', putScriptAsync(list) { sdk.push(list[0]); }, guid: () => 'g', uid: () => 'u' },
             Storage: { get: () => ({}), set() {}, field: () => '' }, Platform: { get: () => 'tizen', screen: () => true }, vpn: { code: () => 'ru' },
             Account: { hasPremium: () => false }, Personal: { confirm: () => false }, ServiceMetric: { counter() {} }, Torserver: { ip: () => '' }, Activity: { active: () => ({ component: 'full' }) },
