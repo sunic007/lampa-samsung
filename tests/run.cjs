@@ -11548,20 +11548,44 @@ async function serviceTests() {
             }
             t('афиша: повтор того же URL из callback тайм-аута, decode=' + decode, results.join() === 'false,true');
         }
+        for (const weak of [true, false]) {   // слабый ТВ: 2 места; обычный вид: 4 (perf/posters, ревью Codex)
+            const a = mk(), ctx = a.x.ctx;
+            Object.assign(ctx, { S:{on:true}, fn:(o,k) => typeof o?.[k] === 'function',
+                frame:f => ctx.setTimeout(f, 16), lite:() => weak });
+            vm.runInContext(fs.readFileSync(path.join(SRC, '../parts/bsstream/29-home-images.js'), 'utf8'), ctx);
+            const slots = weak ? 2 : 4, starts = Array(slots + 1).fill(0);
+            starts.forEach((_, i) => ctx.artQueue([queueImage()], () => starts[i]++, i));
+            a.ck.go(50);
+            const running = starts.filter(n => n === 1).length;
+            t('очередь картинок: мест ' + slots + (weak ? ' (слабый ТВ)' : ''), running === slots && ctx.artRunning.length === slots);
+            const heroes = [];
+            const hero = queueImage();
+            ctx.artImage(hero, () => { heroes.push(1); });
+            a.ck.go(50);
+            // все места заняты плитками — афиша вытесняет одну (preempt), а не встаёт в свободное место
+            t('афиша вытесняет плитку, когда все ' + slots + ' места заняты', heroes.length === 1 && ctx.artRunning.length === slots &&
+                ctx.artRunning.filter(j => j.preempted).length === 0 && ctx.artPending.some(j => j.preempted));
+            hero.dispatchEvent(new Event('load'));
+            a.ck.go(50);
+            ctx.artOff();
+        }
         {
             const a = mk(), ctx = a.x.ctx;
             // Та же очередь, отдельный экран с управляемыми картинками и часами.
             Object.assign(ctx, { S:{on:true}, fn:(o,k) => typeof o?.[k] === 'function',
                 frame:f => ctx.setTimeout(f, 16), lite:() => false });
             vm.runInContext(fs.readFileSync(path.join(SRC, '../parts/bsstream/29-home-images.js'), 'utf8'), ctx);
-            const starts = [0, 0];
+            const starts = [0, 0, 0, 0];   // все 4 места обычного вида заняты — афиша каждый раз идёт через preempt
             starts.forEach((_, i) => ctx.artQueue([queueImage()], () => starts[i]++, i));
             a.ck.go(50);
+            let preempts = 0;
             for (let i = 0; i < 5; i++) {
                 const hero = queueImage();
                 ctx.artImage(hero, () => ctx.setTimeout(() => hero.dispatchEvent(new Event('load')), 20));
                 a.ck.go(100);
+                if (ctx.artPending.concat(ctx.artRunning).some(j => j.preempted)) preempts++;
             }
+            t('афиша: preempt действительно срабатывает при занятых местах', preempts > 0);
             t('афиша: быстрые переключения прерывают одну и ту же плитку не более одного раза',
                 starts.every(count => count <= 2));
             ctx.artOff();

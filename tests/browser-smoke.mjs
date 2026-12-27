@@ -6708,9 +6708,11 @@ if (process.argv.includes('--search-back-only')) { for (const w of [1280, 1920])
 // --home-images-only — настоящие размеры, запросы при навигации и возврат из фона.
 if (process.argv.includes('--home-images-only')) {
     const { checkHomeImages, checkStalledImages, checkScrollPosters } = await import('./home-images.mjs');
-    const stalled = await newPage();
-    try { await checkStalledImages(stalled); } catch (e) { fail('Зависшие картинки: ' + e.message); }
-    finally { await stalled.context().close(); }
+    for (const weak of [false, true]) {
+        const stalled = await newPage();
+        try { await checkStalledImages(stalled, weak); } catch (e) { fail('Зависшие картинки' + (weak ? ' (слабый ТВ)' : '') + ': ' + e.message); }
+        finally { await stalled.context().close(); }
+    }
     const mobile = await newPage(390, 844);
     try { await checkScrollPosters(mobile, base); } catch (e) { fail('Прокрутка без пульта: ' + e.message); }
     finally { await mobile.context().close(); }
