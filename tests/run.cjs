@@ -281,6 +281,64 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
         const PE = psEnv(); PE.M.begin({ url: 'x' }); PE.M.error({ error: { code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED' }, fatal: true });
         t('счётчики: ошибка плеера с кодом — в журнал и счётчик', PE.M.cnt().errors === 1 && PE.M.log().some(e => /ошибка плеера \[4\]: MEDIA_ERR_SRC_NOT_SUPPORTED \(fatal\)/.test(e.text)));
     }
+    {   // одна НЕ фатальная ошибка hls.js — один счётчик (владелец 2026-12-27: «повторов» и «ошибок плеера» росли вместе).
+        // Ядро шлёт её и в trigger hls.js (перехват), и в PlayerVideo 'error' как «details [fragLoadError] fatal [false]».
+        const O = psEnv(); O.M.begin({ url: 'x' });
+        const h = { levels: [{ height: 402 }, { height: 714 }] };
+        O.M.hls(h, 'hlsError', { details: 'fragLoadError', fatal: false, frag: { type: 'main', level: 1, sn: 23, url: 'https://cdn9.hdvb.example/hls/x/seg-23.ts?token=SECRET' } });
+        O.M.error({ error: 'details [fragLoadError] fatal [false]', fatal: false });
+        let c = O.M.cnt(), lg = O.M.log().map(e => e.text);
+        t('ошибка hls.js не фатальная: «повторов» +1, «ошибок плеера» 0, одна строка в журнале', c.retries === 1 && c.errors === 0 && lg.filter(x => /fragLoadError/.test(x)).length === 1);
+        t('ошибка hls.js: в строке тип куска, уровень и сервер, без адреса и токена', lg.some(x => x === 'hls.js fragLoadError (main, ур. 1 714p, cdn9.hdvb.example)') && lg.join().indexOf('SECRET') < 0 && lg.join().indexOf('/hls/') < 0);
+        O.M.hls(h, 'hlsError', { details: 'fragLoadError', fatal: false, frag: { type: 'subtitle', level: 0, url: 'https://subs.example/s.vtt' } });
+        O.M.error({ error: 'details [fragLoadError] fatal [false]', fatal: false });
+        c = O.M.cnt(); lg = O.M.log().map(e => e.text);
+        t('ошибка hls.js субтитров: тип subtitle; снова один счётчик', c.retries === 2 && c.errors === 0 && lg.some(x => /fragLoadError \(subtitle, ур\. 0 402p, subs\.example\)/.test(x)));
+        O.M.hls(h, 'hlsError', { details: 'manifestLoadError', fatal: true, url: 'https://pl.example/m.m3u8?t=1', context: { type: 'manifest', url: 'https://pl.example/m.m3u8?t=1' } });
+        O.M.error({ error: 'details [manifestLoadError] fatal [true]', fatal: true });
+        c = O.M.cnt();
+        t('фатальная ошибка hls.js: «повторов» не растёт, «ошибка плеера» +1 (плеер встал)', c.retries === 2 && c.errors === 1);
+        O.M.error({ error: 'details [bufferStalledError] fatal [false]', fatal: false });
+        t('не фатальная от ядра без события hls.js (перехват не стоял) — не теряется, считается ошибкой плеера', O.M.cnt().errors === 2);
+    }
+    {   // тайм-аут xhr ядра — только плейлистам (tests/hls-timeout.mjs — то же в настоящем Chrome)
+        const X = load('bsplayer.js', 'BSPlayer', {}), G = X.M._hlsSeg;
+        const mkH = () => {
+            function H(cfg) { this.config = Object.assign({}, cfg); this.url = null; this.levels = []; this.audioTracks = []; this.subtitleTracks = []; }
+            H.prototype.loadSource = function (u) { this.url = u; this.loaded = (this.loaded || 0) + 1; };
+            H.prototype.trigger = function () {};
+            return H;
+        };
+        const coreCfg = () => ({ xhrSetup: function (xhr) { xhr.timeout = 10000; xhr.ontimeout = function () {}; } });
+        const H = mkH();
+        t('тайм-аут hls: перехват ставится один раз (повторный вызов — тот же loadSource)', G.hook(H) === true && (() => { const f = H.prototype.loadSource; G.hook(H); return H.prototype.loadSource === f; })());
+        const h = new H(coreCfg()); h.loadSource('https://p.example/proxy?u=master');
+        h.levels = [{ url: ['https://p.example/lvl/1?x=2'] }]; h.audioTracks = [{ url: 'https://p.example/aud/1' }]; h.subtitleTracks = [{ uri: 'https://p.example/subs/ru' }];
+        const run = u => { const xhr = {}; h.config.xhrSetup(xhr, u); return xhr; };
+        t('тайм-аут hls: плейлисты — 10 с ядра остаются (.m3u8, главный без .m3u8, уровни, звук, субтитры)',
+            run('https://c.example/i.m3u8?t=1').timeout === 10000 && run('https://c.example/a.M3U8').timeout === 10000 && run('https://p.example/proxy?u=master').timeout === 10000 &&
+            run('https://p.example/lvl/1?x=2').timeout === 10000 && run('https://p.example/aud/1').timeout === 10000 && run('https://p.example/subs/ru').timeout === 10000);
+        const seg = run('https://c.example/seg-1.ts?src=a.m3u8'), key = run('https://c.example/key.bin'), vtt = run('https://c.example/s/1.vtt');
+        t('тайм-аут hls: куски, ключи, субтитры-куски — без тайм-аута xhr (правила самого hls.js)', seg.timeout === 0 && seg.ontimeout === null && key.timeout === 0 && vtt.timeout === 0);
+        t('тайм-аут hls: config обёрнут один раз (второй loadSource не оборачивает обёртку)', (() => { const f = h.config.xhrSetup; h.loadSource('https://p.example/proxy?u=master'); return h.config.xhrSetup === f && h.loaded === 2; })());
+        const X2 = load('bsplayer.js', 'BSPlayer', { bs_hls_seg_timeout: 'false' }), H2 = mkH();
+        X2.M._hlsSeg.hook(H2);
+        const h2 = new H2(coreCfg()); h2.loadSource('https://c.example/i.m3u8'); const x2 = {}; h2.config.xhrSetup(x2, 'https://c.example/seg-1.ts');
+        t('тайм-аут hls: выключатель bs_hls_seg_timeout=false — как в ядре (10 с и на куски)', x2.timeout === 10000);
+        const segWith = v => { const Xv = load('bsplayer.js', 'BSPlayer', { bs_hls_seg_timeout: v }), Hv = mkH(); Xv.M._hlsSeg.hook(Hv);
+            const hv = new Hv(coreCfg()); hv.loadSource('https://c.example/i.m3u8'); const xv = {}; hv.config.xhrSetup(xv, 'https://c.example/seg-1.ts'); return xv.timeout; };
+        t('тайм-аут hls: выключает только строка «false» — «0», «no», «true», «False» правку не выключают',
+            segWith('0') === 0 && segWith('no') === 0 && segWith('true') === 0 && segWith('False') === 0 && segWith('false') === 10000);
+        const H5 = mkH(); G.hook(H5); let calls = 0;
+        const own = function (xhr) { calls++; xhr.withCredentials = true; };
+        const h5 = new H5({ xhrSetup: own }); h5.loadSource('https://c.example/i.m3u8');
+        const x5 = { timeout: 7000 }; h5.config.xhrSetup(x5, 'https://c.example/seg-1.ts');
+        t('тайм-аут hls: чужой xhrSetup (без xhr.timeout, не ядро) не оборачиваем', h5.config.xhrSetup === own && x5.timeout === 7000 && calls === 1);
+        const H3 = mkH(); G.hook(H3); const h3 = new H3({}); h3.loadSource('https://c.example/i.m3u8');
+        t('тайм-аут hls: нет xhrSetup у ядра — ничего не добавляем', h3.config.xhrSetup === undefined && h3.loaded === 1);
+        const H4 = mkH(); H4.prototype.trigger.__bs = true; X.w.Hls = H4; G.hookHls();
+        t('тайм-аут hls: новый window.Hls (vender загружен позже) — hookHls ставит перехват и на него', H4.prototype.loadSource.__bsSeg === true);
+    }
     {   // звук, озвучка, субтитры
         const v = { tagName: 'VIDEO', currentTime: 1 };
         const A = psEnv({ video: v, win: { BSFix: { current: () => ({ time: Date.now(), name: 'Z01', voice: 'LostFilm' }) } } });
@@ -1056,7 +1114,8 @@ t('мультики: поиск — мультфильмы и детские, н
 function featuresWith(o) {
     if (typeof o === 'string') o = { src: o };
     const store = o.ls || {}, added = [], env = { added, xhr: [], ran: [], timers: [] };
-    const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem() {} } };
+    const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem(k, v) { if (o.lsWrite) store[k] = String(v); } } };
+    if (o.upd) w.BSUpdate = o.upd;
     function XHR() {}
     XHR.prototype = {
         open(m, u, async) { this.u = u; this.sync = async === false; },
@@ -1093,6 +1152,65 @@ t('библиотеки: ядро новее сверенного (вышла н
     featuresWith({ src: 'server', rel: '3.5.4', core: '3.5.5' }).M._localVender(HLS) === '' && featuresWith({ src: 'cache', rel: '3.5.4', core: '3.6.0' }).M._localVender(HLS) === '');
 t('библиотеки: старый loader.js (нет BS_RELEASE_CORE) или версия ядра непонятна -> с сервера',
     featuresWith({ src: 'cache', core: '3.5.4' }).M._localVender(HLS) === '' && featuresWith({ src: 'cache', rel: '3.5.4', core: 'x' }).M._localVender(HLS) === '');
+/* Сервер Skaz отдаёт ядро новее BS_RELEASE_CORE, но его hls/dash/qrcode побайтно те же (lampa-watch, vender_check.py
+ * --record → version.json "vender_ok" → bs_vender_ok на ТВ): тогда библиотеки из пакета. Номер не сверен — с сервера. */
+t('библиотеки: ядро новее выпуска, но сверено по md5 (bs_vender_ok) -> из пакета',
+    featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.7', ls: { bs_vender_ok: '3.5.6,3.5.7' } }).M._localVender(HLS) === 'vender/hls/hls.js'
+    && featuresWith({ src: 'cache', rel: '3.5.5', core: '3.5.7', ls: { bs_vender_ok: '3.5.7' } }).M._localVender(VSRV + 'dash/dash.js') === 'vender/dash/dash.js');
+t('библиотеки: ядро новее выпуска и не сверено -> с сервера (и мусор в bs_vender_ok не помогает)',
+    featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.8', ls: { bs_vender_ok: '3.5.6,3.5.7' } }).M._localVender(HLS) === ''
+    && featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.8', ls: { bs_vender_ok: '3.5.8x,13.5.8,3.5' } }).M._localVender(HLS) === ''
+    && featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.8', ls: { bs_vender_ok: '' } }).M._localVender(HLS) === '');
+t('библиотеки: сверено, но выключатель bs_vender_local=false -> с сервера',
+    featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.7', ls: { bs_vender_ok: '3.5.7', bs_vender_local: 'false' } }).M._localVender(HLS) === '');
+t('библиотеки: список сверенных ядер берём из version.json (BSUpdate._manifest), не чаще раза в 6 ч', (() => {
+    let calls = 0, answer = { version: '2.4.92', files: ['a.js'], vender_ok: ['3.5.6', '3.5.7', 'x', 5, '<b>'] };
+    const upd = { _manifest(cb) { calls++; cb(answer, 0); } }, ls = {};
+    const e = featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.7', ls, lsWrite: true, upd });
+    e.M._venderRefresh();
+    if (ls.bs_vender_ok !== '3.5.6,3.5.7' || !(+ls.bs_vender_ok_at > 0) || calls !== 1) return false;
+    if (e.M._localVender(HLS) !== 'vender/hls/hls.js') return false;
+    e.M._venderRefresh();                                    // только что спрашивали — не идём снова
+    if (calls !== 1) return false;
+    ls.bs_vender_ok_at = String(Date.now() - 7 * 3600e3);    // прошло 7 ч, в ответе поля нет — список пуст
+    answer = { version: '2.4.92', files: ['a.js'] };
+    e.M._venderRefresh();
+    return calls === 2 && ls.bs_vender_ok === '' && e.M._localVender(HLS) === '';
+})());
+t('библиотеки: копия version.json с CDN (src>0) номера только убирает, добавляет только GitHub', (() => {
+    const ls = { bs_vender_ok: '3.5.6,3.5.7' };
+    featuresWith({ src: 'server', ls, lsWrite: true, upd: { _manifest(cb) { cb({ vender_ok: ['3.5.7', '3.5.8'] }, 2); } } }).M._venderRefresh();
+    if (ls.bs_vender_ok !== '3.5.7') return false;
+    ls.bs_vender_ok_at = '0';
+    featuresWith({ src: 'server', ls, lsWrite: true, upd: { _manifest(cb) { cb({ vender_ok: ['3.5.7', '3.5.8'] }, 0); } } }).M._venderRefresh();
+    return ls.bs_vender_ok === '3.5.7,3.5.8';
+})());
+t('библиотеки: проверка обновлений выключена (bs_gh_update=false) -> version.json не спрашиваем', (() => {
+    let calls = 0;
+    featuresWith({ src: 'server', ls: { bs_gh_update: 'false' }, lsWrite: true, upd: { _manifest() { calls++; } } }).M._venderRefresh();
+    return calls === 0;
+})());
+t('библиотеки: vender_check.py --self-test (record: добавить/убрать, KEEP, порядок ключей; md5 из этого файла)', (() => {
+    const cp = require('child_process');
+    let r = null;
+    for (const py of ['python3', 'python']) { r = cp.spawnSync(py, ['-B', path.join(SRC, '../tools/vender_check.py'), '--self-test'], { encoding: 'utf8', env: Object.assign({}, process.env, { PYTHONUTF8: '1' }) }); if (!r.error && r.status !== 9009) break; }
+    if (!r || r.error || r.status === 9009) { console.log('  (python нет — self-test vender_check.py пропущен)'); return true; }
+    if (r.status !== 0) console.log(r.stdout, r.stderr);
+    return r.status === 0;
+})());
+t('библиотеки: vender_ok — последний ключ version.json (так пишут vender_check.py, pack.py, rollout.py; check.yml)', (() => {
+    const v = JSON.parse(fs.readFileSync(path.join(SRC, '../version.json'), 'utf8')), k = Object.keys(v);
+    const pk = fs.readFileSync(path.join(SRC, '../tools/pack.py'), 'utf8');
+    const a = pk.indexOf("data['vender_ok'] = old['vender_ok']"), b = pk.indexOf("data['hold'] = old['hold']"), c = pk.indexOf("with open(os.path.join(ROOT, 'version.json'), 'w'");
+    return (!('vender_ok' in v) || k[k.length - 1] === 'vender_ok') && a > b && b > 0 && c > a
+        && /m\['vender_ok'\] = m\.pop\('vender_ok'\)/.test(fs.readFileSync(path.join(SRC, '../tools/rollout.py'), 'utf8'));
+})());
+t('библиотеки: version.json не пришёл или нет update.js -> список не трогаем', (() => {
+    const ls = { bs_vender_ok: '3.5.7' };
+    featuresWith({ src: 'server', ls, lsWrite: true, upd: { _manifest(cb) { cb(null); } } }).M._venderRefresh();
+    featuresWith({ src: 'server', ls, lsWrite: true }).M._venderRefresh();
+    return ls.bs_vender_ok === '3.5.7';
+})());
 t('библиотеки: выключатель bs_vender_local=false -> с сервера (кроме Lampa из пакета)',
     featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', ls: { bs_vender_local: 'false' } }).M._localVender(HLS) === ''
     && featuresWith({ src: 'local', ls: { bs_vender_local: 'false' } }).M._localVender(HLS) === 'vender/hls/hls.js');
@@ -11569,6 +11687,17 @@ async function serviceTests() {
             a.ck.go(50);
             ctx.artOff();
         }
+        {   // аудит скорости 2026-12-27, п. 4: постер главной — наименьшая копия TMDB не меньше ширины × dpr, только вниз от w300
+            const a = mk(), ctx = a.x.ctx;
+            Object.assign(ctx, { S:{on:true}, fn:(o,k) => typeof o?.[k] === 'function', frame:f => ctx.setTimeout(f, 16), lite:() => false });
+            vm.runInContext(fs.readFileSync(path.join(SRC, '../parts/bsstream/29-home-images.js'), 'utf8'), ctx);
+            const P = 'https://imagetmdb.example/t/p/w300/abc.jpg', at = (w, dpr) => { ctx.window.devicePixelRatio = dpr; return ctx.posterPath(P, w).split('/')[5]; };
+            const got = [at(176, 1), at(117, 1), at(80, 1), at(186, 1), at(140, 2), at(140, 3), at(0, 1)].join(' ');
+            const keep = ctx.posterPath('https://x/t/p/w500/abc.jpg', 100) + ' ' + ctx.posterPath('https://x/t/p/w200/abc.jpg', 100) + ' ' + ctx.posterPath('./img/img_broken.svg', 100);
+            t('постеры главной: размер копии по ширине (' + got + ')', got === 'w185 w154 w92 w300 w300 w300 w300');
+            t('постеры главной: w500/w200 из настройки и чужие адреса не трогаем', keep === 'https://x/t/p/w500/abc.jpg https://x/t/p/w200/abc.jpg ./img/img_broken.svg');
+            delete ctx.window.devicePixelRatio;
+        }
         {
             const a = mk(), ctx = a.x.ctx;
             // Та же очередь, отдельный экран с управляемыми картинками и часами.
@@ -11698,6 +11827,36 @@ async function serviceTests() {
                 ctx.innerWidth = 1920; wk.im.offsetWidth = 324; scrL2.resize(); a.ck.go(300);
                 t('BUG-004: слабый ТВ («Плавный режим») — кадры остаются w300, после resize запросов нет (' + wk.log.join() + ')', wk.log.join() === 'w300');
                 scrL.stop(); scrL2.stop(); ctx.Lampa.Maker.map = map0; ctx.lite = () => false;
+            }
+            {   // ревью perf/poster185 P1: на ТВ ширина постера общая для рядов, но у «Топ-10» (bs-st-card) постер уже —
+                // ряд «Топ-10» выше обычного не должен давать обычным постерам w154/w92 (мыло); 0 — не мерить в каждом вызове;
+                // resume (размер интерфейса) — мерить заново
+                const cardMod = { onVisible() {} }, map0 = ctx.Lampa.Maker.map, screen0 = ctx.Lampa.Platform.screen, dh0 = ctx.desktopHome;
+                ctx.Lampa.Maker.map = n => (n === 'Card' ? { Card: cardMod } : {}); ctx.Lampa.Platform.screen = k => k === 'tv'; ctx.desktopHome = () => false;
+                ctx.isArr = Array.isArray; ctx.innerWidth = 1920; ctx.window.devicePixelRatio = 1;
+                let reads = 0;
+                const mkP = (id, w, top) => { const im = queueImage(); let width = w;
+                    Object.defineProperty(im, 'offsetWidth', { get() { reads++; return width; } });
+                    const it = { components: [cardMod], mods: [], use(m) { this.mods.push(m); }, img: im, html: { className: 'card' + (top ? ' bs-st-card' : '') },
+                        data: { poster_path: '/p' + id + '.jpg' }, params: { style: { name: 'default' } }, getPosterPath: () => 'https://img/t/p/w300/p' + id + '.jpg' };
+                    return { it, size: () => (/\/(w\d+)\//.exec(it.getPosterPath()) || [])[1], setW(v) { width = v; } }; };
+                const screenOf = rows => ctx.homeArt({ html: new EventTarget(), items: rows, active: 0 });
+                const add = (scr, row, c) => { row.items.push(c.it); scr.card(c.it, row); c.it.mods[0].onCreate.call(c.it); return c; };
+                const rTop = { items: [], active: 0 }, rN = { items: [], active: 0 }, scr = screenOf([rTop, rN]);
+                const top = add(scr, rTop, mkP(1, 106, true)), top10 = add(scr, rTop, mkP(10, 106, true)), n1 = add(scr, rN, mkP(2, 176)), n2 = add(scr, rN, mkP(3, 176));
+                const sizes = [top.size(), top10.size(), n1.size(), n2.size()].join(), readsKinds = reads;
+                const rowZ = { items: [], active: 0 }, scrZ = screenOf([rowZ]), z1 = add(scrZ, rowZ, mkP(5, 0)), z2 = add(scrZ, rowZ, mkP(6, 0));
+                reads = 0; const zs = [z1.size(), z2.size(), z1.size()].join(), zReads = reads;
+                z1.setW(176); z2.setW(176); scrZ.wake(); a.ck.go(50);
+                const laid = [z1.size(), z2.size()].join();
+                n1.setW(117); n2.setW(117); scr.resume(); a.ck.go(50);
+                const resumed = n2.size();
+                t('постеры главной на ТВ: «Топ-10» и обычные мерятся отдельно (' + sizes + ', чтений ' + readsKinds + ')', sizes === 'w154,w154,w185,w185' && readsKinds === 2);
+                t('постеры главной: ширина 0 — адрес ядра, одно чтение на кадр, после раскладки — по ширине (' + [zs, zReads, laid].join(' / ') + ')',
+                    zs === 'w300,w300,w300' && zReads === 1 && laid === 'w185,w185');
+                t('постеры главной: resume (размер интерфейса) — ширина заново (' + resumed + ')', resumed === 'w154');
+                scr.stop(); scrZ.stop();
+                ctx.Lampa.Maker.map = map0; ctx.Lampa.Platform.screen = screen0; ctx.desktopHome = dh0; delete ctx.window.devicePixelRatio;
             }
         }
         {   // ряд из памяти между запусками — без сети; постарше — сразу и тихое обновление
@@ -16769,6 +16928,28 @@ async function serviceTests() {
 {
     const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8'), src = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
     const head = (html.match(/<head>([\s\S]*?)<\/head>/) || [])[1] || '', body = (html.match(/<body>([\s\S]*)<\/body>/) || [])[1] || '';
+    t('Прогрев: index.html держит dns-prefetch (imagetmdb.com, image.tmdb.org), без preconnect; loader.js bsPreconnect при готовом ядре: один адрес, без crossorigin, схема ядра, запасной адрес главнее зеркала; список адресов = IMG_ALT',
+        (() => {
+            if (head.indexOf('<link rel="dns-prefetch" href="//image.tmdb.org">') < 0 || head.indexOf('<link rel="dns-prefetch" href="//imagetmdb.com">') < 0 || /rel="preconnect"/.test(head)) return false;
+            const m = src.match(/function bsPreconnect\(\) \{[\s\S]*?\n\}\n/);
+            if (!m || !/bsReadyTimer[\s\S]*?bsPreconnect\(\);/.test(src) || /crossOrigin/.test(m[0])) return false;
+            const bf = fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8');
+            const ia = (bf.match(/var IMG_ALT = \[([\s\S]*?)\],\s*imgAlt/) || [])[1] || '';
+            if ((ia.match(/h: '([^']+)'/g) || []).map(x => x.slice(4, -1)).join() !== 'image.tmdb.org,nl.imagetmdb.com,images.weserv.nl') return false;
+            const mk = (store, proto) => { const added = []; const c = { window: { location: { protocol: proto || 'https:' }, localStorage: { getItem: k => (k in store ? store[k] : null) } }, Date, JSON,
+                document: { head: { appendChild: l => added.push(l.rel + ' ' + l.href + (l.crossOrigin !== undefined ? ' CO' : '')) }, createElement: () => ({}) } };
+                vm.createContext(c); vm.runInContext('var bsPreconnected = false;' + m[0] + ';bsPreconnect();bsPreconnect();', c); return added.join(); };
+            const live = { i: 1, u: Date.now() + 1e6 };
+            return mk({ proxy_tmdb: 'true' }) === 'preconnect https://imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', tmdb_img_mirror: 'de.imagetmdb.com/' }) === 'preconnect https://de.imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', tmdb_img_mirror: 'de.imagetmdb.com/', bs_img_alt: JSON.stringify(live) }) === 'preconnect https://nl.imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', bs_img_alt: JSON.stringify({ i: 1, u: 1 }) }) === 'preconnect https://imagetmdb.com'
+                && mk({ proxy_tmdb: 'false' }) === 'preconnect https://image.tmdb.org'
+                && mk({ proxy_tmdb: 'true', bs_img_alt: JSON.stringify({ i: 0, u: Date.now() + 1e6 }) }) === 'preconnect https://image.tmdb.org'
+                && mk({ proxy_tmdb: 'true', protocol: 'http' }, 'file:') === 'preconnect http://imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', protocol: 'http' }, 'https:') === 'preconnect https://imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', tmdb_img_mirror: 'ev"il.com/x' }) === '';
+        })());
     t('BUG-005: тёмный фон задан в самой странице (<style> в <head>), без запроса — только body: фон холста, как раньше, берётся с body',
         /<style>\s*body\s*\{[^}]*background\s*:\s*#1d1f20/.test(head) && !/<style>[^<]*html\s*[,{]/.test(head));
     const links = head.match(/<link rel="stylesheet"[^>]*>/g) || [];

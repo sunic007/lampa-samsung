@@ -272,8 +272,32 @@ jobs:
       - name: Vender libs guard
         # hls/dash/qrcode телевизоры берут из пакета (bsfeatures.js localVender): на сервере Skaz они должны быть теми же.
         # В конце и всегда: обновление ядра выше не задерживает; отличаются — задание красное (письмо владельцу).
+        # Совпали — номер ядра сервера идёт в version.json "vender_ok" (ТВ с ядром новее BS_RELEASE_CORE берут библиотеки
+        # из пакета, bsfeatures.js venderKnownCore), отличаются — номер оттуда убирается. Сверка и коммит — в отдельной
+        # копии свежего main: рабочая папка после шагов выше может быть грязной или на другой ветке.
         if: always() && !inputs.notify_test
-        run: python3 tools/vender_check.py
+        run: |
+          git fetch -q origin main
+          rm -rf ../vok && git worktree add -q --detach ../vok origin/main
+          cd ../vok
+          rc=0; python3 tools/vender_check.py --record version.json || rc=$?
+          if ! git diff --quiet -- version.json; then
+            git config user.name sunic007
+            git config user.email 199752350+sunic007@users.noreply.github.com
+            git commit -qm "Библиотеки hls/dash/qrcode сверены с сервером Skaz: vender_ok (автоматически)" -- version.json
+            pushed=
+            for i in 1 2 3; do
+              if git push -q origin HEAD:main; then pushed=1; break; fi
+              sleep 5; git pull -q --rebase origin main || { git rebase --abort 2>/dev/null; break; }
+            done
+            if [ -n "$pushed" ]; then
+              # ТВ, у которых GitHub закрыт, читают копию @main на jsDelivr (update.js) — обновить её сразу
+              curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/version.json" > /dev/null || true
+            else
+              echo "::warning::version.json (vender_ok) не отправлен в main после 3 попыток — повторится в следующий час"
+            fi
+          fi
+          exit $rc
       - name: Owner notification test
         # показать владельцу, как выглядит сообщение: изменения yumata за 10 дней → тот же owner_notice.py
         if: github.event_name == 'workflow_dispatch' && inputs.notify_test
