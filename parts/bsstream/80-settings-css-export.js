@@ -208,8 +208,8 @@
             '.bs-sh__logo--img .bs-sh__logoimg{opacity:1}',
             // тёмный контур у картинки-логотипа (афиша и карточка): тёмно-серый логотип читается и на тёмном, светлый — на светлом;
             // фильтр постоянный, без перехода; на слабом ТВ (bs-stream-lite) — без фильтра, там хватает плотной тени слева
-            '.bs-sh__logoimg,body.bs-stream .bs-sf .full-start-new__title img{-webkit-filter:drop-shadow(0 0 .25em rgba(11,19,38,.9));filter:drop-shadow(0 0 .25em rgba(11,19,38,.9))}',
-            'body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sf .full-start-new__title img{-webkit-filter:none;filter:none}',
+            '.bs-sh__logoimg{-webkit-filter:drop-shadow(0 0 .25em rgba(11,19,38,.9));filter:drop-shadow(0 0 .25em rgba(11,19,38,.9))}',
+            'body.bs-stream-lite .bs-sh__logoimg{-webkit-filter:none;filter:none}',
             '.bs-sh__logo--img .bs-sh__name{opacity:0}',
             '.bs-sh__logo--now .bs-sh__logoimg,.bs-sh__logo--now .bs-sh__name,body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sh__name{' + tr('transition', 'none') + '}',
             '.bs-sh--rows .bs-sh__logo .bs-sh__name{font-size:3.6em}',
@@ -740,17 +740,11 @@
             'body.bs-stream .bs-sf .full-start-new__body{padding-left:2.4em}',
             'body.bs-stream .bs-sf .full-start-new__right{padding-top:2em;text-shadow:0 .06em .5em rgba(0,0,0,.7)}',
             '.bs-sf__info{max-width:40em}',
-            'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.02;letter-spacing:-.01em;margin-bottom:.1em;-webkit-line-clamp:2;max-width:10em}',
-            'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:1.4em;max-width:6.5em;width:auto;height:auto;display:block}',
-            'body.bs-stream .bs-sf .full-start-new__title img.bs-sf__logo-off{display:none!important}',
-            // под логотипом-картинкой — название текстом, одной строкой (29 px на 1920), как на афише главной
-            '.bs-sf__under{margin-top:.3em;font-size:1.3em;font-weight:700;line-height:1.2;color:' + SCR + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:28em}',
-            // тёмный логотип на тёмном кадре (QA7: «Тринити») — мягкий светлый ореол фоном самой картинки (виден сквозь её
-            // прозрачные места; без filter). Логотип ставят и плагины (позже нас) — правило на любую картинку в названии
-            'body.bs-stream .bs-sf .full-start-new__title.bs-sf__logo{overflow:visible;display:block;-webkit-line-clamp:none;line-height:1}',
-            'body.bs-stream .bs-sf .full-start-new__title img{padding:.1em 0;margin-left:0!important;' +
-                'background:-webkit-radial-gradient(center,ellipse closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%);' +
-                'background:radial-gradient(closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%)}',
+            // название — всегда текстом, крупно и жирно, не больше двух строк с многоточием; размер задан с первого кадра
+            // (владелец 2026-12-28: логотип-картинка «шатал» название — убран; картинки ядра и плагинов в названии спрятаны)
+            'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.08;letter-spacing:-.01em;margin-bottom:.1em;max-width:10em;color:#fff;' +
+                clamp(2) + ';text-shadow:0 .03em .08em rgba(0,0,0,.85),0 0 .4em rgba(0,0,0,.55)}',
+            'body.bs-stream .bs-sf .full-start-new__title img{display:none!important}',
             // design2: строка сведений — отступами, без точек; «Сериал», «4K», «16+» — обведённые плашки над названием
             '.bs-sf__meta{margin-top:.8em;color:' + FOG + ';font-size:1.39em}',
             '.bs-sf__meta span{margin-right:1em;display:inline-block;vertical-align:middle}',
@@ -759,8 +753,6 @@
             '.bs-sf__box{display:inline-block;vertical-align:middle;margin-right:.5em;border:.08em solid #5A6A96;padding:.1em .45em;border-radius:.2em;font-size:1.39em;font-weight:700;line-height:1.3;color:' + SCR + '}',
             // шрифты карточки по правилу 25: текст ≥ 28 px при 1920 (≥ 19 при 1280), мелкое ≥ 24 (тестировщик 2026-12-03)
             '.bs-sf__descr{margin-top:.7em;color:' + SCR + ';font-size:1.39em;line-height:1.5;' + clamp(3) + '}',
-            // со строкой названия под логотипом описание — две строки: «Похожее» внизу первого экрана не уезжает за край
-            '.bs-sf__under~.bs-sf__info .bs-sf__descr{-webkit-line-clamp:2}',
             '.bs-sf__more{margin-top:.7em;color:#BCBCBC;line-height:1.6;font-size:1em}',
             '.bs-sf__more>div{' + clamp(1) + '}',
             // описание уже в шапке карточки — в «Подробно» Lampa не повторяем (остальные сведения там остаются)
@@ -1452,7 +1444,7 @@
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _trailerNames: trailerNames, _logoImg: logoImg,
-        _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
+        _ghostReady: ghostReady, _ssYear: ssYear, _titleText: titleText, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };
 })();

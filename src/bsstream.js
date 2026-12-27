@@ -844,64 +844,31 @@ var BSStream = (function () {
         if (text !== null && ph.lastChild) ph.lastChild.textContent = okText(text);
         view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
     }
-    /** Логотип названия годится: не меньше 400×60 по своему размеру (мелкий растягивался и мылился, тёмный тонкий —
-     *  не читался, QA8). Тёмный ли он — не узнать: картинки с чужого адреса холст не отдаёт. */
-    var LOGO_W = 400, LOGO_H = 60;
-    function logoBig(im) { return (+im.naturalWidth || 0) >= LOGO_W && (+im.naturalHeight || 0) >= LOGO_H; }
-    /** Логотип в названии карточки поставил плагин (позже нас). Крупный — оставляем (без обрезки по строке); мелкий —
-     *  название текстом, а вместо него — свой логотип из TMDB (крупнее), если он годится. */
-    /** В названии виден один логотип: ядро (3.5) или плагин кладёт свой позже нашего из TMDB (или наоборот) — второй
-     *  прячем (владелец 2026-12-03: «Агенты Щ.И.Т.» с двумя логотипами). Возвращает true, если видимый логотип уже есть. */
-    function oneLogo(ti) {
-        var seen = false;
-        $(ti).find('img').each(function () {
-            if ($(this).hasClass('bs-sf__logo-off')) return;
-            if (seen) $(this).addClass('bs-sf__logo-off'); else seen = true;
-        });
-        return seen;
+    /** Название карточки — всегда текстом, без логотипа-картинки (владелец 2026-12-28: «логотип вообще убери, он его шатает
+     *  туда-сюда»: сначала крупное название, потом логотип — и оно уменьшалось). Картинки, которые кладут в название ядро или
+     *  плагины, прячет CSS; если текст они убрали (заменили картинкой) — возвращаем название своей строкой bs-sf__tname. */
+    function titleText(ti) {
+        if (!ti) return;
+        var tn = null, c;
+        for (c = ti.firstChild; c && !tn; c = c.nextSibling) if (/(^|\s)bs-sf__tname(\s|$)/.test(c.className || '')) tn = c;
+        var other = String(ti.textContent || '').replace(tn ? String(tn.textContent || '') : '', '');   // текст, кроме своей строки
+        if ($.trim(other)) { if (tn) ti.removeChild(tn); return; }        // текст ядра на месте — своей строки не надо
+        var name = $.trim(String(ti.bsName || ''));
+        if (!tn && name) span(ti, name, 'bs-sf__tname');
     }
-    /** Название карточки стало логотипом-картинкой: под ним — название текстом, одной строкой (как на афише главной,
-     *  владелец 2026-12-04: логотип бывает на другом языке или нечитаемый). Строка — сосед названия, не внутри него. */
-    function logoOn(ti) {
-        $(ti).addClass('bs-sf__logo');
-        var name = $.trim(String(ti.bsName || '')), p = ti.parentNode, u = ti.nextSibling;
-        if (!name || !p) return;
-        if (!u || !/(^|\s)bs-sf__under(\s|$)/.test(u.className || '')) { u = div('bs-sf__under'); p.insertBefore(u, ti.nextSibling); }
-        u.textContent = name;
-    }
-    function logoOff(ti) {
-        $(ti).removeClass('bs-sf__logo');
-        var u = ti.nextSibling;
-        if (u && u.parentNode && /(^|\s)bs-sf__under(\s|$)/.test(u.className || '')) u.parentNode.removeChild(u);
-    }
-    function titleLogo(ti, im) {
-        if (oneLogo(ti) && $(im).hasClass('bs-sf__logo-off')) return;   // этот — второй, спрятан
-        if (logoBig(im)) { logoOn(ti); return; }
-        $(im).addClass('bs-sf__logo-off');
-        logoOff(ti);
-        if (!$(ti).find('.bs-sf__tname').length) span(ti, ti.bsName || '', 'bs-sf__tname');
-        var m = ti.bsMovie;
-        if (!m || !m.id || ti.bsOwnTry) return;
-        ti.bsOwnTry = 1;
-        logo(m, function (url) {
-            if (!url) return;
-            var own = new Image();
-            own.onload = function () {
-                if (!S.on || !logoBig(own) || $(ti).find('img:not(.bs-sf__logo-off)').length) return;   // уже есть видимый
-                $(ti).find('.bs-sf__tname').remove();
-                ti.appendChild(own);
-                logoOn(ti);
-            };
-            own.src = url;
-        });
+    /** Следит за названием карточки: ядро или плагин меняют его (картинка вместо текста) — текст вернётся до отрисовки кадра. */
+    function titleWatch(ti) {
+        if (!ti || ti.bsMo || typeof window.MutationObserver !== 'function') return;
+        ti.bsMo = new window.MutationObserver(function () { if (S.on && $(ti).closest('.bs-sf').length) titleText(ti); });
+        ti.bsMo.observe(ti, { childList: true, subtree: true, characterData: true });
     }
     /** Постер не загрузился (или ядро поставило свою «битую» картинку с адресом) — заглушка с названием, на любом экране
      *  «Стрима» (главная, «Мой список», «Продолжить просмотр»). Событие картинок не всплывает — ловим на погружении. */
     function onImg(e) {
         var t = e && e.target;
-        // логотип в названии карточки (наш или плагина, который ставит его позже нас) — название без обрезки по строке
+        // картинка в названии карточки (логотип ядра или плагина) спрятана CSS — название остаётся текстом (запас без MutationObserver)
         if (S.on && t && t.tagName === 'IMG' && e.type === 'load' && t.parentNode && /(^|\s)full-start-new__title(\s|$)/.test(t.parentNode.className || '')) {
-            titleLogo(t.parentNode, t);
+            titleText(t.parentNode);
             return;
         }
         if (!S.on || !t || t.tagName !== 'IMG' || !/(^|\s)card__img(\s|$)/.test(t.className || '') || !t.parentNode) return;
@@ -6054,19 +6021,14 @@ var BSStream = (function () {
             if (t0 && t0.parentNode) { t0.parentNode.insertBefore(box, t0.nextSibling); t0.parentNode.insertBefore(tags, t0); }
             else if (r0) { r0.insertBefore(box, r0.firstChild); r0.insertBefore(tags, box); }
         });
-        step('карточка: логотип', function () {
+        step('карточка: название', function () {
+            // название — всегда текстом, крупно (владелец 2026-12-28: без логотипа — он «шатал» название); картинки ядра
+            // и плагинов в названии прячет CSS, текст вернёт titleText
             var t0 = titleEl[0];
-            if (t0) { t0.bsName = m.title || m.name || $.trim(t0.textContent || ''); t0.bsMovie = m; }
-            if (t0 && !titleEl.find('img').length && m.id) logo(m, function (url) {        // логотипа у Lampa нет — свой из TMDB
-                if (!url || titleEl.find('img').length) return;
-                var im = new Image();
-                im.onload = function () {
-                    if (!S.on || !logoBig(im) || titleEl.find('img').length) return;   // мелкий — текстом; ядро успело — его
-                    if (t0.bsText === undefined) t0.bsText = t0.textContent;    // выключат «Стрим» — вернём название текстом
-                    t0.innerHTML = ''; t0.appendChild(im); logoOn(t0);
-                };
-                im.src = url;
-            });
+            if (!t0) return;
+            t0.bsName = m.title || m.name || $.trim(t0.textContent || '');
+            titleText(t0);
+            titleWatch(t0);
         });
         step('карточка: кадр', function () { narrowArt(body, m); });
         step('карточка: место под кадр', function () {
@@ -6080,8 +6042,8 @@ var BSStream = (function () {
         step('карточка: ряды плагинов', function () { plugRows(body, e.link); });
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
         // выходили огромными, QA7)
-        setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
-            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) oneLogo(titleEl[0]); if (titleEl[0] && titleEl.find('img:not(.bs-sf__logo-off)').length) logoOn(titleEl[0]); } } catch (x) {}   // мелкий спрятанный — не логотип
+        setTimeout(function () {                                         // кнопки (и картинки в названии) плагинов появляются позже
+            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) titleText(titleEl[0]); } } catch (x) {}
         }, 1500);
     }
     /** Окно до 790 px (телефон): ядро убирает кадр карточки — у него там постер слева, а в «Стриме» колонка постера спрятана,
@@ -6205,7 +6167,7 @@ var BSStream = (function () {
         } catch (x) { return false; }
     }
     /** «Стрим» выключили — открытые карточки (и те, что в истории экранов) снова как в Lampa: без нашей строки,
-     *  кнопок и логотипа вместо названия. */
+     *  кнопок и своей строки названия. */
     function unFull() {
         var roots = [$('body')];
         try { (Lampa.Activity.all() || []).forEach(function (a) { if (a && a.activity && fn(a.activity, 'render')) roots.push($(a.activity.render())); }); } catch (e) {}
@@ -6215,10 +6177,8 @@ var BSStream = (function () {
                 r.find('.bs-sf-x').removeClass('bs-sf-x');
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname, .bs-sf__bg').remove();
-                r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
                 r.find('.bs-book').removeClass('bs-book bs-book-on bs-book--own');
-                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__under, .bs-sf__play').remove();
-                r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
+                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__play').remove();
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv bs-sf--play');
                 if (r.hasClass('bs-sf')) r.removeClass('bs-sf bs-sf--tv bs-sf--play');
             } catch (e) {}
@@ -12115,8 +12075,8 @@ var BSStream = (function () {
             '.bs-sh__logo--img .bs-sh__logoimg{opacity:1}',
             // тёмный контур у картинки-логотипа (афиша и карточка): тёмно-серый логотип читается и на тёмном, светлый — на светлом;
             // фильтр постоянный, без перехода; на слабом ТВ (bs-stream-lite) — без фильтра, там хватает плотной тени слева
-            '.bs-sh__logoimg,body.bs-stream .bs-sf .full-start-new__title img{-webkit-filter:drop-shadow(0 0 .25em rgba(11,19,38,.9));filter:drop-shadow(0 0 .25em rgba(11,19,38,.9))}',
-            'body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sf .full-start-new__title img{-webkit-filter:none;filter:none}',
+            '.bs-sh__logoimg{-webkit-filter:drop-shadow(0 0 .25em rgba(11,19,38,.9));filter:drop-shadow(0 0 .25em rgba(11,19,38,.9))}',
+            'body.bs-stream-lite .bs-sh__logoimg{-webkit-filter:none;filter:none}',
             '.bs-sh__logo--img .bs-sh__name{opacity:0}',
             '.bs-sh__logo--now .bs-sh__logoimg,.bs-sh__logo--now .bs-sh__name,body.bs-stream-lite .bs-sh__logoimg,body.bs-stream-lite .bs-sh__name{' + tr('transition', 'none') + '}',
             '.bs-sh--rows .bs-sh__logo .bs-sh__name{font-size:3.6em}',
@@ -12647,17 +12607,11 @@ var BSStream = (function () {
             'body.bs-stream .bs-sf .full-start-new__body{padding-left:2.4em}',
             'body.bs-stream .bs-sf .full-start-new__right{padding-top:2em;text-shadow:0 .06em .5em rgba(0,0,0,.7)}',
             '.bs-sf__info{max-width:40em}',
-            'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.02;letter-spacing:-.01em;margin-bottom:.1em;-webkit-line-clamp:2;max-width:10em}',
-            'body.bs-stream .bs-sf .full-start-new__title img,.bs-sf__logo img{max-height:1.4em;max-width:6.5em;width:auto;height:auto;display:block}',
-            'body.bs-stream .bs-sf .full-start-new__title img.bs-sf__logo-off{display:none!important}',
-            // под логотипом-картинкой — название текстом, одной строкой (29 px на 1920), как на афише главной
-            '.bs-sf__under{margin-top:.3em;font-size:1.3em;font-weight:700;line-height:1.2;color:' + SCR + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:28em}',
-            // тёмный логотип на тёмном кадре (QA7: «Тринити») — мягкий светлый ореол фоном самой картинки (виден сквозь её
-            // прозрачные места; без filter). Логотип ставят и плагины (позже нас) — правило на любую картинку в названии
-            'body.bs-stream .bs-sf .full-start-new__title.bs-sf__logo{overflow:visible;display:block;-webkit-line-clamp:none;line-height:1}',
-            'body.bs-stream .bs-sf .full-start-new__title img{padding:.1em 0;margin-left:0!important;' +
-                'background:-webkit-radial-gradient(center,ellipse closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%);' +
-                'background:radial-gradient(closest-side,rgba(255,255,255,.45) 0%,rgba(255,255,255,.2) 60%,rgba(255,255,255,0) 100%)}',
+            // название — всегда текстом, крупно и жирно, не больше двух строк с многоточием; размер задан с первого кадра
+            // (владелец 2026-12-28: логотип-картинка «шатал» название — убран; картинки ядра и плагинов в названии спрятаны)
+            'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.08;letter-spacing:-.01em;margin-bottom:.1em;max-width:10em;color:#fff;' +
+                clamp(2) + ';text-shadow:0 .03em .08em rgba(0,0,0,.85),0 0 .4em rgba(0,0,0,.55)}',
+            'body.bs-stream .bs-sf .full-start-new__title img{display:none!important}',
             // design2: строка сведений — отступами, без точек; «Сериал», «4K», «16+» — обведённые плашки над названием
             '.bs-sf__meta{margin-top:.8em;color:' + FOG + ';font-size:1.39em}',
             '.bs-sf__meta span{margin-right:1em;display:inline-block;vertical-align:middle}',
@@ -12666,8 +12620,6 @@ var BSStream = (function () {
             '.bs-sf__box{display:inline-block;vertical-align:middle;margin-right:.5em;border:.08em solid #5A6A96;padding:.1em .45em;border-radius:.2em;font-size:1.39em;font-weight:700;line-height:1.3;color:' + SCR + '}',
             // шрифты карточки по правилу 25: текст ≥ 28 px при 1920 (≥ 19 при 1280), мелкое ≥ 24 (тестировщик 2026-12-03)
             '.bs-sf__descr{margin-top:.7em;color:' + SCR + ';font-size:1.39em;line-height:1.5;' + clamp(3) + '}',
-            // со строкой названия под логотипом описание — две строки: «Похожее» внизу первого экрана не уезжает за край
-            '.bs-sf__under~.bs-sf__info .bs-sf__descr{-webkit-line-clamp:2}',
             '.bs-sf__more{margin-top:.7em;color:#BCBCBC;line-height:1.6;font-size:1em}',
             '.bs-sf__more>div{' + clamp(1) + '}',
             // описание уже в шапке карточки — в «Подробно» Lampa не повторяем (остальные сведения там остаются)
@@ -13359,7 +13311,7 @@ var BSStream = (function () {
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _trailerNames: trailerNames, _logoImg: logoImg,
-        _ghostReady: ghostReady, _ssYear: ssYear, _logoOn: logoOn, _logoOff: logoOff, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
+        _ghostReady: ghostReady, _ssYear: ssYear, _titleText: titleText, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };
 })();

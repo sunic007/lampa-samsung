@@ -9337,18 +9337,21 @@ async function serviceTests() {
                     /\.bs-sh__meta \.bs-sh__mname\{display:none/.test(cssM) && /\.bs-sh__logo--img~\.bs-sh__meta \.bs-sh__mname\{display:inline-block;[^}]*border:\.1em solid/.test(cssM) &&
                     q('.bs-sh__meta').firstChild === q('.bs-sh__mname') && q('.bs-sh__mname').textContent === q('.bs-sh__logo').getAttribute('data-title'));
             }
-            {   // карточка: под логотипом-картинкой — название текстом (как на афише)
-                const par = k0 => { const p = s.document.createElement('div'), ti = s.document.createElement('div'), nx = s.document.createElement('div'); ti.className = 'full-start-new__title'; nx.className = 'bs-sf__info'; p.appendChild(ti); p.appendChild(nx); ti.bsName = k0; return { p, ti, nx }; };
-                const a = par('Дюна: Часть вторая'); s.M._logoOn(a.ti); s.M._logoOn(a.ti);
-                const un = a.p.querySelectorAll('.bs-sf__under');
-                t('карточка C: логотип-картинка — под ним название текстом (одна строка, сразу за названием, не дважды)',
-                    /bs-sf__logo/.test(a.ti.className) && un.length === 1 && un[0].textContent === 'Дюна: Часть вторая' && a.ti.nextSibling === un[0] && un[0].nextSibling === a.nx);
-                s.M._logoOff(a.ti);
-                t('карточка C: логотип убран (мелкий, название текстом) — строка под ним убрана', !/bs-sf__logo/.test(a.ti.className) && a.p.querySelectorAll('.bs-sf__under').length === 0 && a.ti.nextSibling === a.nx);
-                const b = par(''); s.M._logoOn(b.ti);
-                t('карточка C: названия нет — пустую строку не ставим', b.p.querySelectorAll('.bs-sf__under').length === 0);
-                t('карточка C: строка названия под логотипом не мельче 28 px, в одну строку', fs('.bs-sf__under') >= 1.25 && /white-space:nowrap/.test(rule('.bs-sf__under')));
-                t('карточка C: со строкой названия описание — две строки (ряд «Похожее» остаётся на первом экране)', /line-clamp:2/.test(rule('.bs-sf__under~.bs-sf__info .bs-sf__descr')));
+            {   // карточка: название всегда текстом, без логотипа-картинки (владелец 2026-12-28: логотип «шатал» название)
+                const mk = (k0, html) => { const ti = s.document.createElement('div'); ti.className = 'full-start-new__title'; if (html) ti.innerHTML = html; ti.bsName = k0; return ti; };
+                const a = mk('Дюна: Часть вторая', '<img src="x.png">'); s.M._titleText(a); s.M._titleText(a);
+                const tn = a.querySelectorAll('.bs-sf__tname');
+                t('карточка C: плагин заменил название картинкой — название возвращено текстом (одна строка, не дважды)', tn.length === 1 && tn[0].textContent === 'Дюна: Часть вторая');
+                const b = mk('Дюна: Часть вторая'); b.textContent = 'Дюна: Часть вторая'; b.appendChild(s.document.createElement('img')); s.M._titleText(b);
+                t('карточка C: текст ядра на месте рядом с картинкой — своей строки не добавляем', !b.querySelector('.bs-sf__tname'));
+                a.insertBefore(s.document.createTextNode('Дюна'), a.firstChild); s.M._titleText(a);
+                t('карточка C: текст вернулся — своя строка убрана', !a.querySelector('.bs-sf__tname'));
+                const c = mk('', '<img src="x.png">'); s.M._titleText(c);
+                t('карточка C: названия нет — пустую строку не ставим', !c.querySelector('.bs-sf__tname'));
+                const tr = rule('body.bs-stream .bs-sf .full-start-new__title');
+                t('карточка C: название крупное (4.2em), жирное, с тенью, не больше двух строк; картинки в названии спрятаны; строки «под логотипом» нет',
+                    /font-size:4\.2em/.test(tr) && /font-weight:800/.test(tr) && /line-clamp:2/.test(tr) && /text-shadow:/.test(tr) &&
+                    /body\.bs-stream \.bs-sf \.full-start-new__title img\{display:none!important\}/.test(cssM) && !/bs-sf__under|bs-sf__logo/.test(cssM));
             }
             t('серии C: строка в фокусе — в безопасной зоне (снизу не меньше 5% высоты и место рамке, справа отступ ≥ 5.2 em)',
                 s.M._seBottomPad(1080) >= 54 + 8 && s.M._seBottomPad(720) >= 36 + 8 && s.M._seBottomPad(0) >= 20 && +(/padding:3em ([\d.]+)em/.exec(rule('.bs-se__right')) || [0, 0])[1] >= 5.2);
@@ -9646,9 +9649,9 @@ async function serviceTests() {
                 const at = pc => { let a = 1, p0 = 0; for (const st of stops) { const m = /,([\d.]+)\) (\d+)%/.exec(st), a1 = +m[1], p1 = +m[2]; if (pc <= p1) return a + (a1 - a) * (pc - p0) / (p1 - p0 || 1); a = a1; p0 = p1; } return a; };
                 t('сервисы: тень слева под текстом афиши — «ночь» не слабее .9 до 30% ширины кадра (логотип и строки не сливаются с кадром), к 70% — прозрачно',
                     stops.length >= 3 && at(15) >= .9 && at(30) >= .9 && at(34) >= .8 && at(70) === 0);
-                t('сервисы: логотип названия (афиша и карточка) — тёмный контур (drop-shadow, без перехода); на слабом ТВ — без фильтра',
-                    /\n\.bs-sh__logoimg,body\.bs-stream \.bs-sf \.full-start-new__title img\{-webkit-filter:drop-shadow\(0 0 \.25em rgba\(11,19,38,\.9\)\);filter:drop-shadow\(0 0 \.25em rgba\(11,19,38,\.9\)\)\}/.test(cssS) &&
-                    /\nbody\.bs-stream-lite \.bs-sh__logoimg,body\.bs-stream-lite \.bs-sf \.full-start-new__title img\{-webkit-filter:none;filter:none\}/.test(cssS) && !/transition:[^;}]*filter/.test(cssS));
+                t('сервисы: логотип названия на афише — тёмный контур (drop-shadow, без перехода); на слабом ТВ — без фильтра (в карточке логотипа нет с 2026-12-28)',
+                    /\n\.bs-sh__logoimg\{-webkit-filter:drop-shadow\(0 0 \.25em rgba\(11,19,38,\.9\)\);filter:drop-shadow\(0 0 \.25em rgba\(11,19,38,\.9\)\)\}/.test(cssS) &&
+                    /\nbody\.bs-stream-lite \.bs-sh__logoimg\{-webkit-filter:none;filter:none\}/.test(cssS) && !/transition:[^;}]*filter/.test(cssS));
                 t('сервисы: тень сверху под вкладками — «ночь» не слабее .8 на высоту двух рядов вкладок; в «Новое и популярное» (вкладок нет) её нет',
                     /\n\.bs-sh__shade:before\{content:"";position:absolute;left:0;right:0;top:0;height:3\d%;[^}]*linear-gradient\(180deg,rgba\(11,19,38,\.8[0-9]*\) 0%,rgba\(11,19,38,\.8[0-9]*\) 5\d%,rgba\(11,19,38,0\) 100%\)/.test(cssS) &&
                     /\n\.bs-sh--np \.bs-sh__shade:before\{display:none\}/.test(cssS));
@@ -11486,21 +11489,10 @@ async function serviceTests() {
         x.body.appendChild(d3.html); x.M.disable();
         t('QA7 #2: выключили «Стрим» — описание снова выбирается', has(d3.txt, 'selector'));
         const cssQ = mkStream({ net, store: { bs_home_style: 'stream' } }).M._css();
-        // 2026-12-04 (владелец, вкладки сервисов): к ореолу добавлен тёмный контур drop-shadow — постоянный, не на слабом ТВ; blur — по-прежнему нет
-        t('QA7 #3: тёмный логотип названия читается — светлый ореол за ним (radial-gradient, без blur; контур drop-shadow — не на слабом ТВ)',
-            /\.full-start-new__title img\{[^}]*radial-gradient/.test(cssQ) && !/blur\(/.test(cssQ) && /body\.bs-stream-lite \.bs-sf \.full-start-new__title img\{-webkit-filter:none;filter:none\}/.test(cssQ));
-        // логотип в названии ставит плагин позже нас — название не режется по строке (onImg, загрузка картинки на погружении)
-        {
-            const y = mkStream({ net, store: { bs_home_style: 'stream' } });
-            const cap = {}; y.document.addEventListener = (n, f, c) => { if (c) cap[n] = f; };
-            y.tick(); y.Y.start(); y.flush();
-            const ti = E('div'); ti.className = 'full-start-new__title'; const im = y.document.createElement('img'); ti.appendChild(im); im.naturalWidth = 600; im.naturalHeight = 160;
-            if (cap.load) cap.load({ type: 'load', target: im });
-            t('QA7 #3: логотип плагина в названии — класс bs-sf__logo (без обрезки), правило с ореолом есть', !!cap.load && has(ti, 'bs-sf__logo') &&
-                /\.full-start-new__title\.bs-sf__logo\{overflow:visible/.test(cssQ));
-        }
-        // QA8: логотип плагина мелкий (300×28: растянут, мутный, тёмный не читается) — название текстом, свой логотип TMDB,
-        // если он крупный; крупный логотип плагина — как есть. Логотип не растягиваем и не сдвигаем левее текста.
+        // 2026-12-28 (владелец: логотип «шатал» название карточки) — в названии карточки только текст: картинки ядра и плагинов
+        // спрятаны, свой логотип TMDB не ставим; убрал текст плагин — название возвращается строкой bs-sf__tname
+        t('название карточки: любая картинка в названии спрятана, ореола и контура для неё нет',
+            /body\.bs-stream \.bs-sf \.full-start-new__title img\{display:none!important\}/.test(cssQ) && !/\.full-start-new__title img\{[^}]*radial-gradient/.test(cssQ) && !/blur\(/.test(cssQ));
         {
             const y = mkStream({ net, store: { bs_home_style: 'stream' } });
             const cap = {}; y.document.addEventListener = (n, f, c) => { if (c) cap[n] = f; };
@@ -11508,34 +11500,25 @@ async function serviceTests() {
             y.tick(); y.Y.start(); y.flush();
             const f8 = mkFull(y); y.body.appendChild(f8.body);
             y.M._onFull({ type: 'complite', body: y.$(f8.body), data: { movie: card(880, { title: 'Тринити' }) } });
+            y.flush();
             const ti8 = f8.body.querySelector('.full-start-new__title');
-            const small = y.document.createElement('img'); small.naturalWidth = 300; small.naturalHeight = 28; ti8.appendChild(small);
-            if (cap.load) cap.load({ type: 'load', target: small });
+            t('название карточки: свой логотип TMDB не запрашиваем и не ставим', !imgs.some(i => /w500\//.test(i.src)) && !ti8.querySelector('img') && !has(ti8, 'bs-sf__logo'));
+            ti8.innerHTML = ''; const big = y.document.createElement('img'); big.naturalWidth = 600; big.naturalHeight = 160; ti8.appendChild(big);
+            if (cap.load) cap.load({ type: 'load', target: big });
             const nm = ti8.querySelector('.bs-sf__tname');
-            t('QA8: мелкий логотип плагина — спрятан, название текстом «Тринити»', has(small, 'bs-sf__logo-off') && !!nm && nm.textContent === 'Тринити' && !has(ti8, 'bs-sf__logo'));
-            const own = imgs.filter(i => /w500\/ru\.png/.test(i.src)).slice(-1)[0];
-            if (own) { own.naturalWidth = 500; own.naturalHeight = 140; own.onload(); }
-            t('QA8: вместо мелкого — свой логотип TMDB 500×140 (текст убран)', !!own && own.parentNode === ti8 && !ti8.querySelector('.bs-sf__tname') && has(ti8, 'bs-sf__logo'));
-            const f9 = mkFull(y); y.body.appendChild(f9.body);
-            y.M._onFull({ type: 'complite', body: y.$(f9.body), data: { movie: card(881) } });
-            const ti9 = f9.body.querySelector('.full-start-new__title'), big = y.document.createElement('img'); big.naturalWidth = 600; big.naturalHeight = 160; ti9.appendChild(big);
-            cap.load({ type: 'load', target: big });
-            t('QA8: крупный логотип плагина — как есть', has(ti9, 'bs-sf__logo') && !has(big, 'bs-sf__logo-off'));
-            // ревью 2.4.17 #8: через 1,5 с (кнопки плагинов) спрятанный мелкий логотип не делает название «логотипом» снова
+            t('название карточки: плагин заменил название крупным логотипом — название снова текстом «Тринити», без bs-sf__logo и строки под ним',
+                !!cap.load && !!nm && nm.textContent === 'Тринити' && !has(ti8, 'bs-sf__logo') && !f8.body.querySelector('.bs-sf__under'));
+            // через 1,5 с (кнопки плагинов) — название так и остаётся текстом
             const fa = mkFull(y); y.body.appendChild(fa.body);
             const act0 = y.ctx.Lampa.Activity.active;
             y.ctx.Lampa.Activity.active = () => ({ activity: { render: () => fa.body } });
             y.M._onFull({ type: 'complite', body: y.$(fa.body), data: { movie: card(882, { title: 'Мелкий' }) } });
-            const tia = fa.body.querySelector('.full-start-new__title'), sm = y.document.createElement('img'); sm.naturalWidth = 300; sm.naturalHeight = 28; tia.appendChild(sm);
-            cap.load({ type: 'load', target: sm });
+            const tia = fa.body.querySelector('.full-start-new__title');
+            tia.innerHTML = '<img>';
             y.flush();
             y.ctx.Lampa.Activity.active = act0;
-            t('ревью 2.4.17 #8: мелкий логотип спрятан — через 1,5 с название так и остаётся текстом (без bs-sf__logo)',
-                has(sm, 'bs-sf__logo-off') && !has(tia, 'bs-sf__logo') && !!tia.querySelector('.bs-sf__tname'));
-            t('QA8: TMDB — из логотипов одного языка берём самый широкий', y.M._pickLogo([{ iso_639_1: 'ru', file_path: '/a.png', width: 300 }, { iso_639_1: 'ru', file_path: '/b.png', width: 1200 }, { iso_639_1: 'en', file_path: '/c.png', width: 2000 }]) === '/b.png');
-            const c8 = y.M._css();
-            t('QA8: логотип не растягивается и не левее текста', /\.full-start-new__title img,\.bs-sf__logo img\{[^}]*width:auto;height:auto/.test(c8) &&
-                !/\.full-start-new__title img\{[^}]*margin-left:-/.test(c8));
+            t('название карточки: через 1,5 с картинка вместо текста — название возвращено текстом', !!tia.querySelector('.bs-sf__tname') && tia.querySelector('.bs-sf__tname').textContent === 'Мелкий' && !has(tia, 'bs-sf__logo'));
+            t('QA8: TMDB — из логотипов одного языка берём самый широкий (афиша)', y.M._pickLogo([{ iso_639_1: 'ru', file_path: '/a.png', width: 300 }, { iso_639_1: 'ru', file_path: '/b.png', width: 1200 }, { iso_639_1: 'en', file_path: '/c.png', width: 2000 }]) === '/b.png');
         }
         t('QA7 #4: «Еще» (category_full) — отступ слева, подпись «4K» карточки в фокусе не обрезана', /bs-stream-cat [^{]*\.mapping--grid\{[^}]*padding-left:/.test(cssQ));
     }

@@ -82,19 +82,14 @@
             if (t0 && t0.parentNode) { t0.parentNode.insertBefore(box, t0.nextSibling); t0.parentNode.insertBefore(tags, t0); }
             else if (r0) { r0.insertBefore(box, r0.firstChild); r0.insertBefore(tags, box); }
         });
-        step('карточка: логотип', function () {
+        step('карточка: название', function () {
+            // название — всегда текстом, крупно (владелец 2026-12-28: без логотипа — он «шатал» название); картинки ядра
+            // и плагинов в названии прячет CSS, текст вернёт titleText
             var t0 = titleEl[0];
-            if (t0) { t0.bsName = m.title || m.name || $.trim(t0.textContent || ''); t0.bsMovie = m; }
-            if (t0 && !titleEl.find('img').length && m.id) logo(m, function (url) {        // логотипа у Lampa нет — свой из TMDB
-                if (!url || titleEl.find('img').length) return;
-                var im = new Image();
-                im.onload = function () {
-                    if (!S.on || !logoBig(im) || titleEl.find('img').length) return;   // мелкий — текстом; ядро успело — его
-                    if (t0.bsText === undefined) t0.bsText = t0.textContent;    // выключат «Стрим» — вернём название текстом
-                    t0.innerHTML = ''; t0.appendChild(im); logoOn(t0);
-                };
-                im.src = url;
-            });
+            if (!t0) return;
+            t0.bsName = m.title || m.name || $.trim(t0.textContent || '');
+            titleText(t0);
+            titleWatch(t0);
         });
         step('карточка: кадр', function () { narrowArt(body, m); });
         step('карточка: место под кадр', function () {
@@ -108,8 +103,8 @@
         step('карточка: ряды плагинов', function () { plugRows(body, e.link); });
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
         // выходили огромными, QA7)
-        setTimeout(function () {                                         // кнопки (и логотип) плагинов появляются позже
-            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) oneLogo(titleEl[0]); if (titleEl[0] && titleEl.find('img:not(.bs-sf__logo-off)').length) logoOn(titleEl[0]); } } catch (x) {}   // мелкий спрятанный — не логотип
+        setTimeout(function () {                                         // кнопки (и картинки в названии) плагинов появляются позже
+            try { if (S.on && onScreen(body)) { buttons(e, m); plugRows(body, e.link); if (titleEl[0]) titleText(titleEl[0]); } } catch (x) {}
         }, 1500);
     }
     /** Окно до 790 px (телефон): ядро убирает кадр карточки — у него там постер слева, а в «Стриме» колонка постера спрятана,
@@ -233,7 +228,7 @@
         } catch (x) { return false; }
     }
     /** «Стрим» выключили — открытые карточки (и те, что в истории экранов) снова как в Lampa: без нашей строки,
-     *  кнопок и логотипа вместо названия. */
+     *  кнопок и своей строки названия. */
     function unFull() {
         var roots = [$('body')];
         try { (Lampa.Activity.all() || []).forEach(function (a) { if (a && a.activity && fn(a.activity, 'render')) roots.push($(a.activity.render())); }); } catch (e) {}
@@ -243,10 +238,8 @@
                 r.find('.bs-sf-x').removeClass('bs-sf-x');
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname, .bs-sf__bg').remove();
-                r.find('.bs-sf__logo-off').removeClass('bs-sf__logo-off');
                 r.find('.bs-book').removeClass('bs-book bs-book-on bs-book--own');
-                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__under, .bs-sf__play').remove();
-                r.find('.bs-sf__logo').each(function () { if (this.bsText !== undefined) { this.textContent = this.bsText; this.bsText = undefined; } }).removeClass('bs-sf__logo');
+                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__play').remove();
                 r.find('.bs-sf').removeClass('bs-sf bs-sf--tv bs-sf--play');
                 if (r.hasClass('bs-sf')) r.removeClass('bs-sf bs-sf--tv bs-sf--play');
             } catch (e) {}
