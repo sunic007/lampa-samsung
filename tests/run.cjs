@@ -325,6 +325,15 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
         X2.M._hlsSeg.hook(H2);
         const h2 = new H2(coreCfg()); h2.loadSource('https://c.example/i.m3u8'); const x2 = {}; h2.config.xhrSetup(x2, 'https://c.example/seg-1.ts');
         t('тайм-аут hls: выключатель bs_hls_seg_timeout=false — как в ядре (10 с и на куски)', x2.timeout === 10000);
+        const segWith = v => { const Xv = load('bsplayer.js', 'BSPlayer', { bs_hls_seg_timeout: v }), Hv = mkH(); Xv.M._hlsSeg.hook(Hv);
+            const hv = new Hv(coreCfg()); hv.loadSource('https://c.example/i.m3u8'); const xv = {}; hv.config.xhrSetup(xv, 'https://c.example/seg-1.ts'); return xv.timeout; };
+        t('тайм-аут hls: выключает только строка «false» — «0», «no», «true», «False» правку не выключают',
+            segWith('0') === 0 && segWith('no') === 0 && segWith('true') === 0 && segWith('False') === 0 && segWith('false') === 10000);
+        const H5 = mkH(); G.hook(H5); let calls = 0;
+        const own = function (xhr) { calls++; xhr.withCredentials = true; };
+        const h5 = new H5({ xhrSetup: own }); h5.loadSource('https://c.example/i.m3u8');
+        const x5 = { timeout: 7000 }; h5.config.xhrSetup(x5, 'https://c.example/seg-1.ts');
+        t('тайм-аут hls: чужой xhrSetup (без xhr.timeout, не ядро) не оборачиваем', h5.config.xhrSetup === own && x5.timeout === 7000 && calls === 1);
         const H3 = mkH(); G.hook(H3); const h3 = new H3({}); h3.loadSource('https://c.example/i.m3u8');
         t('тайм-аут hls: нет xhrSetup у ядра — ничего не добавляем', h3.config.xhrSetup === undefined && h3.loaded === 1);
         const H4 = mkH(); H4.prototype.trigger.__bs = true; X.w.Hls = H4; G.hookHls();

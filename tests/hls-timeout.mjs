@@ -9,11 +9,14 @@
 //   core — выключатель bs_hls_seg_timeout=false (как ядро без нас): кусок, который качается 11,5 с, рвётся — fragLoadError,
 //          буфер кончается, видео встаёт (waiting после первой картинки);
 //   fix  — наш перехват: ни одной ошибки hls.js, ни одной остановки после первой картинки, буфер не меньше 2 с;
-//   hang — плейлист, который не отвечает, по-прежнему даёт ошибку примерно через 10 с (тайм-аут плейлистов не убран).
+//   hang — плейлист, который не отвечает, по-прежнему рвётся тайм-аутом xhr ядра примерно через 10 с (у hls.js здесь
+//          свой manifestLoadTimeout поднят до 30 с, чтобы сработать мог только тайм-аут xhr — он и проверяется).
 // Поток — tests/fixtures/hls-slow (3 куска по 16 с, 160×90, ffmpeg testsrc, ~86 КБ); первый кусок отдаётся сразу,
 // остальные — по капле 11,5 с.
 //
-//   node tests/hls-timeout.mjs   — выход 0: всё так; 1: нет; 3: нет Chrome с H.264 (проверка пропущена)
+//   node tests/hls-timeout.mjs   — выход 0: всё так; 1: нет; 3: SKIPPED — нет системного Chrome с H.264 (проверка
+//   пропущена; на Chromium из playwright не откатываемся — там нет H.264, «зелёное» было бы ложным).
+// В CI не подключён (нужен системный Chrome); запускать вручную перед выпуском правок плеера.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,7 +48,8 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const BASE = 'http://127.0.0.1:' + server.address().port;
 
 let browser;
-try { browser = await chromium.launch({ channel: 'chrome' }); } catch (e) { browser = await chromium.launch(); }
+const SKIP = () => { console.log('SKIPPED: нет Chrome с H.264 (tests/hls-timeout.mjs)'); server.close(); process.exit(3); };
+try { browser = await chromium.launch({ channel: 'chrome' }); } catch (e) { SKIP(); }
 
 /** Страница как плеер Lampa: hls.js из пакета, наш bsplayer.js с перехватом, Hls с тем же config, что у ядра. */
 async function run(mode) {
@@ -62,7 +66,7 @@ async function run(mode) {
         // как src/app.js createProgram (ядро 3.5.x): тот же config и xhrSetup
         const timeout = 10000;
         const h = window.h = new Hls({
-            manifestLoadTimeout: timeout,
+            manifestLoadTimeout: mode === 'hang' ? 30000 : timeout,   // hang: пусть рвёт только тайм-аут xhr
             manifestLoadMaxRetryTimeout: 30000,
             renderTextTracksNatively: false,
             xhrSetup: function xhrSetup(xhr) { xhr.timeout = timeout; xhr.ontimeout = function () { S.xhrTimeouts++; }; }
@@ -92,7 +96,7 @@ let fail = 0, pass = 0;
 const t = (name, cond, info) => { if (cond) pass++; else { fail++; console.log('FAIL', name, info ? JSON.stringify(info) : ''); } };
 try {
     const [core, fix, hang] = await Promise.all([run('core'), run('fix'), run('hang')]);
-    if (!core || !fix || !hang) { console.log('hls-timeout: нет Chrome с H.264 в MSE — проверка пропущена'); process.exitCode = 3; }
+    if (!core || !fix || !hang) { console.log('SKIPPED: нет Chrome с H.264 (tests/hls-timeout.mjs)'); process.exitCode = 3; }
     else {
         t('core (bs_hls_seg_timeout=false): кусок 11,5 с рвётся тайм-аутом xhr ядра — fragLoadError', core.err.some(e => /^fragLoad/.test(e)) && core.xhrTimeouts > 0, core);
         t('core: буфер кончается, видео встаёт после первой картинки', core.first > 0 && (core.waitAfterFirst > 0 || core.minAhead < 0.5), core);
@@ -100,10 +104,10 @@ try {
         t('fix: ни одной ошибки hls.js и ни одного тайм-аута xhr на кусках', fix.err.length === 0 && fix.xhrTimeouts === 0, fix);
         t('fix: первая картинка есть, после неё ни одной остановки', fix.first > 0 && fix.first < 5000 && fix.waitAfterFirst === 0, fix);
         t('fix: буфер не опускается ниже 2 с', fix.minAhead > 2 && fix.t > 20, fix);
-        t('hang: плейлист без ответа — ошибка примерно через 10 с (тайм-аут плейлистов остался)', hang.err.length > 0 && hang.errAt > 9000 && hang.errAt < 12500 && /manifestLoad/.test(hang.err[0]), hang);
+        t('hang: плейлист без ответа — сработал тайм-аут xhr ядра, ошибка примерно через 10 с (тайм-аут плейлистов остался)', hang.xhrTimeouts > 0 && hang.err.length > 0 && hang.errAt > 9000 && hang.errAt < 12500 && /manifestLoad/.test(hang.err[0]), hang);
         console.log('hls-timeout: core', JSON.stringify({ err: core.err.length, xhrTo: core.xhrTimeouts, wait: core.waitAfterFirst, minBuf: +core.minAhead.toFixed(2) }),
             '· fix', JSON.stringify({ err: fix.err.length, first: Math.round(fix.first), wait: fix.waitAfterFirst, minBuf: +fix.minAhead.toFixed(2) }),
-            '· hang', JSON.stringify({ errAt: Math.round(hang.errAt), err: hang.err[0] }));
+            '· hang', JSON.stringify({ errAt: Math.round(hang.errAt), xhrTo: hang.xhrTimeouts, err: hang.err[0] }));
         console.log('hls-timeout: ' + pass + ' passed, ' + fail + ' failed');
         process.exitCode = fail ? 1 : 0;
     }

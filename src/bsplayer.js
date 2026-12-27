@@ -1832,8 +1832,12 @@ var BSPlayer = (function () {
     function hlsSegCfg(h) {
         var c = h && h.config, x = c && c.xhrSetup;
         if (typeof x !== 'function') return false;
-        if (!on('bs_hls_seg_timeout', true)) { if (x.__bsSeg) c.xhrSetup = x.__bsSeg; return false; }
+        // выключает только строка 'false'; любое другое значение (и отсутствие) — правка работает
+        if (lsGet('bs_hls_seg_timeout') === 'false') { if (x.__bsSeg) c.xhrSetup = x.__bsSeg; return false; }
         if (x.__bsSeg) return true;
+        // только xhrSetup ядра (он ставит xhr.timeout = …); чужие xhrSetup (плагины со своими заголовками и т. п.) не трогаем
+        var src = ''; try { src = Function.prototype.toString.call(x); } catch (e) {}
+        if (!/\.timeout\s*=/.test(src)) return false;
         var f = function (xhr, url) {
             var r = x.apply(this, arguments);
             if (!xhr || hlsIsPlaylist(h, url)) return r;
