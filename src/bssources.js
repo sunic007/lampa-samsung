@@ -1529,6 +1529,11 @@ var BSSources = (function () {
     /* Плагины, что сами фильм не включают (не Lampac: Online Mod, Lordfilm, Showy, свои), — список показали и ждут
      * выбора: заставку снимаем через STEP_OTHER, а не через 30 с впустую. */
     var STEP_OTHER = 8000, AUTOPLAY = ['skaz', 'z01'], readyPoll = null;
+    // READY_FAST чуть меньше шага опроса: два опроса подряд дают 249–251 мс по Date.now() — при 250 каждый второй раз
+    // ждали бы лишний опрос; опоздавшие опросы «подряд» (слабый ТВ) идут через считаные миллисекунды и не проходят
+    var READY_TICK = 250, READY_FAST = 200, READY_SLOW = 800, STEP_FLOOR = 1200;
+    /** Узел ещё в документе. Узнать нельзя — считаем, что да (прежний список «ещё на экране»: ждём полный срок). */
+    function inDoc(node) { try { return document.documentElement.contains(node); } catch (e) { return true; } }
     function stepWait() {
         var w = '';
         try { w = compOwner(Lampa.Activity.active().component); } catch (e) {}
@@ -1536,11 +1541,11 @@ var BSSources = (function () {
         return w && AUTOPLAY.indexOf(w) < 0 ? STEP_OTHER : STEP_WAIT;
     }
     /** Новый шаг поиска (открыли источник, закрыли плеер): если STEP_WAIT ничего не играет — источник ждёт выбора. */
-    function veilStep(nextId) {
+    function veilStep(nextId, floor) {
         if (!veil) return;
         clearTimeout(veil.step);
         if (readyPoll !== null) { clearInterval(readyPoll); readyPoll = null; }
-        var wait = stepWait();
+        var wait = stepWait(), notBefore = Date.now() + (floor > 0 ? floor : 0);
         var finishOther = function () {
             if (!veil || veil.playing) return;
             // владелец 2026-12-05: «он автоматом должен» — список есть: сами жмём первый вариант (нужную серию), см. autoTry
@@ -1596,26 +1601,53 @@ var BSSources = (function () {
             finishOther();
         }, wait);
         /* Скорость (замер 2026-12-05: Online Mod показал список, а заставка висела ещё 8 с): у плагинов с признаком
-         * списка (ready) смотрим раз в 0,4 с одним поиском в разметке их экрана. Список виден 3 раза подряд, слоя
-         * «Загрузка» нет, плеер закрыт — источник ждёт выбора, шаг кончаем сразу. Признака нет — как раньше, по сроку.
-         * Срок шага (wait) не трогаем: списка нет — всё как раньше. На экране пока не этот источник — ждём его. */
+         * списка (ready) смотрим в разметке их экрана раз в READY_TICK. Слоя «Загрузка» нет, плеер закрыт, список не
+         * меняется — источник ждёт выбора, шаг кончаем сразу. Признака нет — как раньше, по сроку. Срок шага (wait)
+         * не трогаем: списка нет — всё как раньше. На экране пока не этот источник — ждём его.
+         * 2026-12-28 (было: «виден 3 опроса по 0,4 с» = 1,2 с на каждый шаг, что бы ни было на экране):
+         *   — варианты (item) на экране, и список тот же (те же узлы, то же число) два опроса подряд — кончаем шаг.
+         *     Плагины рисуют список одним куском, пункты появляются последними;
+         *   — вариантов нет, есть только признак (папки «похожие»; у Lampac — строка «вы смотрели», пока он ждёт серии
+         *     TMDB, пункты придут вторым шагом) — прежний срок READY_SLOW: на полусобранный список не бросаемся;
+         *   — считаем время, а не опросы: на слабом ТВ опоздавшие опросы идут подряд, «два раза видел» — не «стоит»;
+         *   — после смены балансера, сезона, озвучки (run.hold) прежний список мог остаться: раньше срока HOLD_MS верим
+         *     только списку из новых узлов (узел прежнего первого пункта из документа убран — holdOn); иначе ждём срок;
+         *   — floor: раньше этого срока шаг не кончаем (вызовы, где важна прежняя пауза 1,2 с, — STEP_FLOOR). */
         if (source && source.ready && AUTOPLAY.indexOf(source.id) < 0) {
-            var stable = 0, pollingVeil = veil;
+            var pollingVeil = veil, seen = 0, since = 0, sig = '', first = null, last = null;
             var expectedOwner = compOwner(source.comp[0]);
             readyPoll = setInterval(function () {
                 var opened = false;
                 try { opened = !!Lampa.Player.opened(); } catch (e) {}
                 if (veil !== pollingVeil || !veil || veil.playing || opened) { clearInterval(readyPoll); readyPoll = null; return; }
-                var activeOwner = '';
-                try { activeOwner = compOwner(Lampa.Activity.active().component); } catch (e) {}
-                if (activeOwner !== expectedOwner) { stable = 0; return; }
-                var count = 0;
-                try { count = $(Lampa.Activity.active().activity.render()).find(source.ready).length; } catch (e) {}
-                var loading = 0;
+                var activeOwner = '', comp = '';
+                try { comp = Lampa.Activity.active().component; activeOwner = compOwner(comp); } catch (e) {}
+                if (activeOwner !== expectedOwner) { seen = 0; return; }
+                var count = 0, n = 0, its = null, list = null, loading = 0, now = Date.now();
+                try {
+                    var root = $(Lampa.Activity.active().activity.render());
+                    list = root.find(source.ready); count = list.length;
+                    its = source.item === source.ready ? list : source.item ? root.find(source.item) : null;
+                    n = its ? its.length : 0;
+                } catch (e) { count = 0; }
                 try { loading = $('.loading-layer').length; } catch (e) {}
-                stable = count && !loading ? stable + 1 : 0;
-                if (stable >= 3) { clearInterval(readyPoll); readyPoll = null; clearTimeout(veil.step); finishOther(); }
-            }, 400);
+                if (!count || loading) { seen = 0; return; }
+                // тот же ли список, что в прошлый опрос: число пунктов и сами узлы (первый и последний); узлов нет — текст первого
+                var shown = n ? its : list, f = null, l = null, s = count + '|' + n;
+                try { f = shown[0]; l = shown[shown.length - 1]; } catch (e) {}
+                if (!f || typeof f !== 'object') { f = l = null; try { s += '|' + textOf(shown.eq(0)); } catch (e) {} }
+                if (!seen || s !== sig || f !== first || l !== last || now < since) { sig = s; first = f; last = l; since = now; seen = 1; }
+                else seen++;
+                // только что сменили балансер, сезон или озвучку: до срока — только заведомо новый список
+                var fresh = false;
+                if (run && run.hold && now < run.hold && run.comp === comp) {
+                    try { fresh = !!run.mark && n > 0 && its[0] !== run.mark && !inDoc(run.mark); } catch (e) { fresh = false; }
+                    if (!fresh) return;
+                }
+                if (seen < 2 || now - since < (n ? READY_FAST : READY_SLOW) || now < notBefore) return;
+                if (fresh) { run.hold = 0; run.mark = null; }
+                clearInterval(readyPoll); readyPoll = null; clearTimeout(veil.step); finishOther();
+            }, READY_TICK);
         }
     }
     function veilGiveUp(t) {
@@ -1752,7 +1784,9 @@ var BSSources = (function () {
                 sLater(function () { if (run === r0 && veil === v0 && failSeq === f0 && !v0.playing && !playerOpen()) runFail('noanswer'); }, 700);
                 return;
             }
-            veilStep();                                          // не пошло — сторож закрыл, ищем дальше
+            // не пошло — сторож закрыл, ищем дальше. Список уже на экране: прежняя пауза — сторож просит о том же
+            // отказе через 0,6 с (fallback), раньше него пункт не жмём
+            veilStep(undefined, STEP_FLOOR);
         }
     }
     /** Видео идёт под заставкой: длина известна — судим (played); не известна 8 с хода — снимаем заставку без суда. */
@@ -1780,9 +1814,18 @@ var BSSources = (function () {
      * Меню плагина не показываем: Lampa.Filter по ОК на кнопке зовёт Lampa.Select.show(пункты) — на время вызова
      * подменяем show и зовём обработчики пунктов сами (menus). Автосмена выключена (bs_auto_source) — всё как раньше. */
     var AUTO_ERR_WAIT = 4000, LINK_WAIT = 12000, BAL_MAX = 3, CLICK_MAX = 3, HOLD_MS = 1200, LINK_ERR = /не удалось|недоступ|не найден|нет ссылки|ошибка|сбой|error|failed/i;
-    var run = null;       // {comp, id, clicks, bal, tried: {балансер: 1}, timer, poll, sig, at, started, season, hold}
+    var run = null;       // {comp, id, clicks, bal, tried: {балансер: 1}, timer, poll, sig, at, started, season, hold, mark}
     var lastFail = { at: 0, ok: false }, failSeq = 0;
     function runStop() { if (run) { clearTimeout(run.timer); clearInterval(run.poll); } run = null; }
+    /** Сейчас сменим (или только что сменили) балансер, сезон, озвучку — на экране ещё может быть прежний список: HOLD_MS
+     *  его не трогаем. els — пункты прежнего списка, взятые ДО смены: узел первого из них запоминаем (run.mark). Плагин
+     *  убрал его из документа и нарисовал другие узлы — список новый, срок можно не досиживать (опрос в veilStep).
+     *  Прежний список был пуст или узлов не видно — метки нет: ждём весь срок, как раньше. */
+    function holdOn(els) {
+        if (!run) return;
+        run.hold = Date.now() + HOLD_MS; run.mark = null;
+        try { if (els && els.length && els[0] && typeof els[0] === 'object') run.mark = els[0]; } catch (e) {}
+    }
     function autoOn() { return lsGet('bs_auto_source') !== 'false'; }
     function playerOpen() { try { return !!Lampa.Player.opened(); } catch (e) { return false; } }
     function screenNow() { try { var a = Lampa.Activity.active(); return { comp: a.component, root: $(a.activity.render()) }; } catch (e) { return null; } }
@@ -2084,7 +2127,10 @@ var BSSources = (function () {
             if (!list.length) return false;
             list.sort(function (a, b) { return a.at - b.at; });
             if (onlyBad && (!bad || list[0].at >= 5000)) return false;
-            run.tried[list[0].name] = 1; run.cur = list[0].name; run.bal++; run.clicks = 0; run.season = false; run.voices = null; run.hold = Date.now() + HOLD_MS;
+            run.tried[list[0].name] = 1; run.cur = list[0].name; run.bal++; run.clicks = 0; run.season = false; run.voices = null;
+            var was = null;
+            try { if (src.item) was = root.find(src.item); } catch (e) {}
+            holdOn(was);
             log('поиск: балансер', list[0].name);
             try { p.onSelect(list[0].it); } catch (e) { log('меню плагина', e.message); }
             return true;
@@ -2155,7 +2201,7 @@ var BSSources = (function () {
                 run.staleSeason = 0;
                 var ps = pickSeason(sc.root, w.s);
                 run.season = ps;
-                if (ps === 'ok') { run.hold = Date.now() + HOLD_MS; veilStep(); return true; }
+                if (ps === 'ok') { holdOn(els); veilStep(); return true; }
                 if (ps === 'miss') return runFail('noepisode');
             }
             var L = listNow(els), known = {}, picked = run.season === 'ok' || run.season === 'same';
@@ -2166,7 +2212,7 @@ var BSSources = (function () {
             mp = mapEp(veil.card, w.s, w.e, shown, L.eps);
             if (stale && !mp.off) {
                 if (++run.staleSeason > 2) return runFail('noepisode');
-                veilStep();
+                veilStep(undefined, STEP_FLOOR);                 // ждём перерисовку списка плагином — прежняя пауза
                 return true;
             }
             run.staleSeason = 0;
@@ -2193,7 +2239,7 @@ var BSSources = (function () {
                 if ((have || run.voices) && !loose) {
                     run.voices = run.voices || {};
                     // после смены озвучки плагин мог открыть другой сезон — сезон сверяем заново
-                    if (pickVoice(sc.root, run.voices)) { run.season = false; run.hold = Date.now() + HOLD_MS; veilSay('В «' + src.name + '» смотрю другую озвучку'); veilStep(); return true; }
+                    if (pickVoice(sc.root, run.voices)) { run.season = false; holdOn(els); veilSay('В «' + src.name + '» смотрю другую озвучку'); veilStep(); return true; }
                     if (run.last > 0 && w.e > run.last) {
                         // источник человек выбрал сам — остаёмся в его списке и спрашиваем здесь (озвучка — та, где серия нашлась)
                         if (search.chosen && sameSource(search.chosen, src.id)) {
@@ -2661,7 +2707,7 @@ var BSSources = (function () {
         isTorrent: isTorrent, torrentOpen: function (btn) { return torrentOpen(btn, null); }, torrentMain: torrentMain, _torrentsOn: torrentsOn,
         startSearch: startSearch, giveUp: giveUp, fallback: fallback, playOn: playOn, sourcesInfo: sourcesInfo, nameOf: nameOf, _streamEp: streamEp, _streamFail: streamFail,
         /** Видео пошло: этот источник доступен (купили подписку) — отметку «нет доступа» снимаем. */
-        played: played, stay: stay, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: veilStep, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline, _pfStart: pfStart, _pfStop: pfStop, _pfRec: pfRec,
+        played: played, stay: stay, _veilProgress: veilProgress, wasCancelled: wasCancelled, wanted: wanted, stalePlay: stalePlay, _blockLate: blockLate, _lateBlocked: function () { return !!cancelled.block; }, step: function () { veilStep(undefined, STEP_FLOOR); }, linkError: linkError, balTried: function (n) { return !!(run && run.tried && run.tried[String(n || '').toLowerCase()]); }, _run: function () { return run; }, _epOf: epOf, _seasonOf: seasonOf, absEp: absEp, mapEp: mapEp, unmapEp: unmapEp, _pickVoice: pickVoice, episodeMiss: episodeMiss, missSeen: missSeen, _missSay: missSay, twinList: twinList, wrongTitle: wrongTitle, twinSay: twinSay, sharedOf: sharedOf, sharedAll: sharedAll, _twinLook: twinLook, _twinOf: twinOf, _yearMismatch: yearMismatch, veilOn: veilOn, veilOff: veilOff, _onPlayer: onPlayer, veilWanted: veilWanted, _veil: function () { return veil; }, _isFake: isFake, _fakeVideo: fakeVideo, _looseOk: looseOk, _isLoose: isLoose, _migrate: migrate, _urlsFor: urlsFor, here: function () { if (!veil) return false; try { return !!compOwner(Lampa.Activity.active().component); } catch (e) { return false; } }, _denied: denied, _sortDenied: sortDenied, order: order, _search: function () { return search; }, _candidates: candidates, _looksOnline: looksOnline, _pfStart: pfStart, _pfStop: pfStop, _pfRec: pfRec,
         _skazUser: skazUser, _posterUrl: posterUrl, _swapTo: swapTo, _compOwner: compOwner, _onActivity: onActivity, _loadAll: loadAll, _load: load, _dropBlocked: dropBlocked,
         /** Отложенные плагины источников ещё грузятся (или не начинали) — «Смотреть» ждёт главный (bsmenu.js, «Стрим»). */
         pending: deferPending, settled: settled, _deferStart: deferStart, _deferTick: deferTick, _deferFire: deferFire, _deferReplay: deferReplay, _deferWaitFor: deferWaitFor,
