@@ -1149,7 +1149,7 @@ var BSPlayer = (function () {
      * ядра: их шлют и встроенный плеер, и обёртка AVPlay. */
     var ps = null;                                   // замеры текущего сеанса плеера
     var psBox = null, psVals = null, psRowsEl = null, psHeadEl = null, psPage = 0, psTimer = 0, psObs = null, psLong = [], psHls = null, psHlsErr = null, psAv = null, psAvAt = 0;
-    var psLog = [], psCnt = null, psDev = null, psDevAt = 0, psSubs = null, psRes = null, psResAt = 0;
+    var psLog = [], psAbrAt = 0, psCnt = null, psDev = null, psDevAt = 0, psSubs = null, psRes = null, psResAt = 0;
     /* Своя пауза после возврата в приложение (Smart Hub): Lampa восстанавливает AVPlay (tizen_lifecycle), вызовы AVPlay в это
      * время запрещены. Сторож (playerguard.js) держит такую же паузу, но его может не быть (bs_guard=false, ТВ-каналы) —
      * поэтому своя, той же длины, что у сторожа (cfg.RESUME_GRACE, 25 с). */
@@ -1213,7 +1213,7 @@ var BSPlayer = (function () {
         try { var B = window.BSSources, v = B && B._veil ? B._veil() : null; if (v && v.at) return v.at; } catch (e) {}
         return ps ? ps.watch || ps.start : 0;
     }
-    function psCntFresh(run) { return { run: run, http: {}, retries: 0, switches: 0, guard: 0, errors: 0, qsw: 0, qlast: null }; }
+    function psCntFresh(run) { return { run: run, http: {}, retries: 0, switches: 0, guard: 0, errors: 0, qsw: 0, qlast: null, up: 0 }; }
     function psRunCheck() {
         var r = psRunNow();
         if (!psCnt) psCnt = psCntFresh(r);
@@ -1253,7 +1253,8 @@ var BSPlayer = (function () {
         if (!ps.qH) { ps.qH = h; return; }
         if (h === ps.qH) return;
         psRunCheck();
-        var why = ps.manualAt && now - ps.manualAt < 15000 ? 'вручную' : (ps.stallAt && now - ps.stallAt < 30000) ? 'сеть' : 'авто';
+        var why = ps.manualAt && now - ps.manualAt < 15000 ? 'вручную' : (ps.stallAt && now - ps.stallAt < 30000) ? 'сеть' :
+            psAbrAt && now - psAbrAt < 60000 && h > ps.qH ? 'по буферу' : 'авто';
         psCnt.qsw++;
         psCnt.qlast = { from: ps.qH, to: h, t: now, why: why };
         psNote('q', 'качество ' + ps.qH + '→' + h + ' (' + why + ')');
@@ -1567,7 +1568,8 @@ var BSPlayer = (function () {
         o.app = 'память JS ' + (m.heap > 0 ? Math.round(m.heap / 1048576) + ' МБ' : '—') + ' · долгая задача ' + (m.longMax >= 0 ? Math.round(m.longMax) + ' мс за 10 с' : '—');
         o.verdict = psVerdict(m);
         o.errors = 'HTTP ' + psHttpText(c) + ' · повторов ' + c.retries + ' · смен источника/варианта ' + c.switches + ' · сторож ' + c.guard + ' · ошибок плеера ' + c.errors;
-        o.quality = 'смен ' + c.qsw + (c.qlast ? ' · последняя ' + c.qlast.from + '→' + c.qlast.to + ' в ' + psClock(c.qlast.t) + ' (' + c.qlast.why + ')' : '');
+        o.quality = 'смен ' + c.qsw + (c.qlast ? ' · последняя ' + c.qlast.from + '→' + c.qlast.to + ' в ' + psClock(c.qlast.t) + ' (' + c.qlast.why + ')' : '') +
+            (c.up ? ' · шагов вверх ' + c.up : '');
         o.log = [];
         var ev = m.events || [], from = Math.max(0, ev.length - PS_LOG_SHOW);
         for (var i = from; i < ev.length; i++) o.log.push(psEventText(ev[i], m.run));
@@ -1596,7 +1598,7 @@ var BSPlayer = (function () {
             'Буфер ' + (m.buf >= 0 ? psSec(m.buf * 1000) : '—') + ', остановок ' + m.stalls + (m.stalls ? ' (' + psSec(m.stallMs) + ')' : ''),
             'Сеть ' + psMbit(m.bw) + ', фильм ' + psMbit(m.br) + ', запас ' + (hr > 0 ? psNum(hr, 1) + 'x' : '—') + ', ответ ' + (m.ttfb >= 0 ? Math.round(m.ttfb) + ' мс' : '—'),
             'Ошибки: HTTP ' + http + ', повторов ' + c.retries + ', смен ист. ' + c.switches + ', сторож ' + c.guard + ', плеер ' + c.errors +
-                (c.qsw ? ', качество ' + c.qsw + 'x' + (c.qlast ? ' ' + c.qlast.from + '>' + c.qlast.to : '') : '')
+                (c.qsw ? ', качество ' + c.qsw + 'x' + (c.qlast ? ' ' + c.qlast.from + '>' + c.qlast.to : '') : '') + (c.up ? ', вверх ' + c.up : '')
         ];
         for (var i = 0; i < head.length; i++) x.push(psClean(head[i]).slice(0, 110));
         var ev = o.log.slice(), text;
@@ -1861,6 +1863,99 @@ var BSPlayer = (function () {
         P.loadSource = w;
         return true;
     }
+    /* Шаг качества вверх по буферу (владелец 2026-12-28, «Ёлки 1914» через VeoVeo: 402p до конца, хотя сервер отдавал
+     * ~1,9 Мбит/с, верхнее качество ~1,7 Мбит/с, буфер 37 с, остановок нет). hls.js идёт вверх, только если битрейт
+     * ≤ abrBandWidthUpFactor (0,7) × оценка сети; CDN, который отдаёт поток почти со скоростью фильма, такой оценки не
+     * даёт никогда. dash.js в этом случае решает по буферу (BOLA) — делаем так же: буфер впереди ≥ 25 с, 2 мин без
+     * остановок, уровень ниже верхнего разрешённого (hls.maxAutoLevel — учитывает autoLevelCapping/capLevelToPlayerSize/
+     * HDCP) — на один уровень вверх, не чаще раза в 30 с. Ставим hls.loadLevel (следующий скачиваемый кусок), а не
+     * nextLevel/currentLevel: те сбрасывают уже скачанный буфер (nextLevelSwitch → flushMainBuffer). Остановка или буфер
+     * < 10 с после нашего шага — назад в авто (loadLevel = -1, у hls.js снова работает аварийный шаг вниз) и 10 мин без
+     * шагов. Перемотка — назад в авто без штрафа. Качество, выбранное человеком вручную, не трогаем. Только hls.js
+     * (внутренний плеер); AVPlay не трогаем. Выключатель: localStorage bs_hls_abr_up = 'false'. Проверка: tests/hls-abr-up.mjs. */
+    var ABR_UP = { up: 25, down: 10, quiet: 120000, every: 30000, penalty: 600000, tick: 1000 };
+    /** Решение (чистая функция). st: { buf, playing, seeking, cur, max, manual, ours, startAt, lastStall, lastStep, offUntil }.
+     *  Ответ: 'up' — на уровень вверх, 'auto' — назад в авто со штрафом, 'user' — человек выбрал качество сам, '' — ничего. */
+    function abrUpDecide(st, now, cfg) {
+        cfg = cfg || ABR_UP;
+        if (!st) return '';
+        if (st.manual !== -1 && st.manual !== st.ours) return 'user';
+        if (st.ours >= 0 && !st.seeking && st.buf < cfg.down) return 'auto';
+        if (now < st.offUntil || !st.playing || st.seeking) return '';
+        if (st.buf < cfg.up || now - Math.max(st.startAt, st.lastStall) < cfg.quiet || now - st.lastStep < cfg.every) return '';
+        if (!(st.cur >= 0) || !(st.max > st.cur)) return '';
+        return 'up';
+    }
+    function abrFwd(v) {
+        try {
+            var bf = v.buffered, t = v.currentTime;
+            for (var i = 0; i < bf.length; i++) if (bf.start(i) <= t + 0.3 && bf.end(i) >= t) return bf.end(i) - t;
+        } catch (e) {}
+        return 0;
+    }
+    function abrAuto(h, g, now, why, penalty) {
+        g.ours = -1;
+        if (penalty) g.offUntil = now + ABR_UP.penalty;
+        try { h.loadLevel = -1; } catch (e) {}
+        log('качество: назад в авто —', why);
+    }
+    function abrStall(h, g) {
+        var now = Date.now();
+        g.lastStall = now;
+        if (g.ours >= 0) abrAuto(h, g, now, 'остановка после шага вверх, 10 мин без шагов', true);
+    }
+    function abrTick(h) {
+        var g = h.__bsAbr, v = g && g.media;
+        if (!g || !v || h.media !== v) { abrStop(h); return; }
+        if (lsGet('bs_hls_abr_up') === 'false') { if (g.ours >= 0) abrAuto(h, g, Date.now(), 'выключено', false); return; }
+        if (g.offUntil === Infinity) return;
+        var lv = h.levels, now = Date.now(), cur = -1, max = -1, manual = -1;
+        if (!lv || lv.length < 2) return;
+        try { cur = h.loadLevel; max = h.maxAutoLevel; manual = h.autoLevelEnabled ? -1 : h.manualLevel; } catch (e) { return; }
+        if (typeof manual !== 'number') manual = -1;
+        var buf = abrFwd(v), playing = !v.paused && !v.ended && v.readyState >= 3;
+        // остановка без события waiting (старые движки): играем, а буфера нет
+        if (g.started && !v.paused && !v.ended && !v.seeking && buf < 0.5 && v.readyState < 3) abrStall(h, g);
+        if (playing) g.started = true;
+        var act = abrUpDecide({ buf: buf, playing: playing, seeking: v.seeking, cur: cur, max: max, manual: manual, ours: g.ours,
+            startAt: g.startAt, lastStall: g.lastStall, lastStep: g.lastStep, offUntil: g.offUntil }, now, ABR_UP);
+        if (act === 'user') { g.ours = -1; g.offUntil = Infinity; log('качество выбрано вручную — шаги вверх выключены'); }
+        else if (act === 'auto') abrAuto(h, g, now, 'буфер ' + buf.toFixed(1) + ' с после шага вверх, 10 мин без шагов', true);
+        else if (act === 'up') {
+            var to = cur + 1, a = lv[cur] || {}, b = lv[to] || {}, from = a.height ? a.height + 'p' : 'ур. ' + cur, dest = b.height ? b.height + 'p' : 'ур. ' + to;
+            try { h.loadLevel = to; } catch (e) { return; }
+            g.ours = to; g.lastStep = now; g.steps++;
+            psAbrAt = now;
+            log('качество: шаг вверх по буферу', from + '→' + dest, 'буфер ' + Math.round(buf) + ' с');
+            if (ps) { psRunCheck(); psCnt.up++; psNote('q', 'шаг вверх по буферу ' + from + '→' + dest + ' (буфер ' + Math.round(buf) + ' с)'); }
+        }
+    }
+    function abrStop(h) {
+        var g = h && h.__bsAbr;
+        if (!g) return;
+        clearInterval(g.timer); g.timer = 0;
+        if (g.media) { try { g.media.removeEventListener('waiting', g.onWait); g.media.removeEventListener('seeking', g.onSeek); } catch (e) {} }
+        g.media = null; g.onWait = g.onSeek = null;
+        h.__bsAbr = null;
+    }
+    function abrStart(h, v) {
+        abrStop(h);
+        if (!v || typeof v.addEventListener !== 'function' || lsGet('bs_hls_abr_up') === 'false') return;
+        var g = h.__bsAbr = { media: v, ours: -1, startAt: Date.now(), lastStall: 0, lastStep: 0, offUntil: 0, steps: 0, started: false, timer: 0 };
+        g.onWait = function () { if (!v.seeking && g.started && abrFwd(v) < 0.5) abrStall(h, g); };
+        // перемотка: буфер с нуля — не остановка сети; наш уровень отпускаем без штрафа, тишину считаем заново
+        g.onSeek = function () { g.started = false; g.startAt = Date.now(); if (g.ours >= 0) abrAuto(h, g, Date.now(), 'перемотка', false); };
+        v.addEventListener('waiting', g.onWait);
+        v.addEventListener('seeking', g.onSeek);
+        g.timer = setInterval(function () { try { abrTick(h); } catch (e) { abrStop(h); } }, ABR_UP.tick);
+    }
+    function abrUpEvent(h, ev, d) {
+        if (ev === 'hlsMediaAttached') abrStart(h, (d && d.media) || h.media);
+        else if (ev === 'hlsMediaDetaching' || ev === 'hlsDestroying') abrStop(h);
+        else if (!h.__bsAbr) return;
+        else if (ev === 'hlsManifestLoading') { var g = h.__bsAbr; g.ours = -1; g.lastStep = g.lastStall = g.offUntil = 0; g.steps = 0; g.startAt = Date.now(); g.started = false; }
+        else if (ev === 'hlsError' && d && d.details === 'bufferStalledError') abrStall(h, h.__bsAbr);
+    }
     function hookHls() {
         var H = window.Hls;
         if (!H || !H.prototype) return;
@@ -1870,6 +1965,7 @@ var BSPlayer = (function () {
         H.prototype.trigger = function (ev, d) {
             try { audioGuard(this, ev, d); } catch (e) {}
             try { psHlsEvent(this, ev, d); } catch (e) {}
+            try { abrUpEvent(this, ev, d); } catch (e) {}
             return orig.apply(this, arguments);
         };
         H.prototype.trigger.__bs = true;
@@ -2044,6 +2140,7 @@ var BSPlayer = (function () {
 
     return { start: start, hasEndMark: hasEndMark, voiceMenu: voiceKey,
         _voice: { hook: hookGear, begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss, _hlsSeg: { hook: hlsSegTimeout, cfg: hlsSegCfg, isPlaylist: hlsIsPlaylist, hookHls: hookHls },
+        _abrUp: { cfg: ABR_UP, decide: abrUpDecide, event: abrUpEvent, tick: abrTick, stop: abrStop, state: function (h) { return h && h.__bsAbr ? h.__bsAbr : null; } },
         _ps: { host: psHost, verdict: psVerdict, text: psText, collect: psCollect, begin: psBegin, end: psEnd, show: psShow, hide: psHide, toggle: psToggle, on: psOn,
             wait: psWait, resume: psResume, time: psTime, hls: psHlsEvent, avInfo: psAvInfo, state: function () { return ps; }, timer: function () { return psTimer; }, box: function () { return psBox; }, tick: psTick,
             note: psNote, clean: psClean, proxy: psProxy, report: psReport, bytes: psBytes, next: psNextPage, qr: psQr, error: psError, device: psDevice, cnt: function () { return psCnt; }, resumed: psResumed, RESUME_GRACE: PS_RESUME_GRACE, log: function () { return psLog; }, QR_BYTES: PS_QR_BYTES },
