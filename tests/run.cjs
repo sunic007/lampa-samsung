@@ -16769,19 +16769,18 @@ async function serviceTests() {
 {
     const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8'), src = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
     const head = (html.match(/<head>([\s\S]*?)<\/head>/) || [])[1] || '', body = (html.match(/<body>([\s\S]*)<\/body>/) || [])[1] || '';
-    t('Прогрев соединения: index.html в <head> подсказывает preconnect и dns-prefetch к image.tmdb.org (первый постер без нового TLS), не больше 3 адресов, скрипт ES5 и без исключений при пустом localStorage',
+    t('Прогрев: index.html держит dns-prefetch к image.tmdb.org, а preconnect (не больше 2 адресов) открывает loader.js bsPreconnect при готовом ядре — не при старте',
         (() => {
-            const pre = head.match(/<link rel="preconnect"[^>]*>/g) || [];
-            if (pre.length !== 1 || pre[0].indexOf('https://image.tmdb.org') < 0 || head.indexOf('<link rel="dns-prefetch" href="//image.tmdb.org">') < 0) return false;
-            const code = (head.match(/<script type="text\/javascript">\s*(\(function \(\) \{\s*try \{\s*var ls[\s\S]*?)<\/script>/) || [])[1];
-            if (!code) return false;
-            const mk = store => { const added = []; const c = { window: { localStorage: { getItem: k => (k in store ? store[k] : null) } }, Date,
+            if (head.indexOf('<link rel="dns-prefetch" href="//image.tmdb.org">') < 0 || /rel="preconnect"/.test(head)) return false;
+            const m = src.match(/function bsPreconnect\(\) \{[\s\S]*?\n\}\n/);
+            if (!m || !/bsReadyTimer[\s\S]*?bsPreconnect\(\);/.test(src)) return false;
+            const mk = store => { const added = []; const c = { window: { localStorage: { getItem: k => (k in store ? store[k] : null) } }, Date, JSON,
                 document: { head: { appendChild: l => added.push(l.rel + ' ' + l.href) }, createElement: () => ({}) } };
-                vm.createContext(c); vm.runInContext(code, c); return added; };
+                vm.createContext(c); vm.runInContext('var bsPreconnected = false;' + m[0] + ';bsPreconnect();bsPreconnect();', c); return added; };
             const none = mk({}), alt = mk({ bs_img_alt: JSON.stringify({ i: 1, u: Date.now() + 1e6 }) }),
                 old = mk({ bs_img_alt: JSON.stringify({ i: 1, u: 1 }) }), mir = mk({ proxy_tmdb: 'true', tmdb_img_mirror: 'de.imagetmdb.com/' });
-            return none.length === 0 && old.length === 0 && alt.join() === 'preconnect https://nl.imagetmdb.com,dns-prefetch https://nl.imagetmdb.com'
-                && mir[0] === 'preconnect https://de.imagetmdb.com';
+            return none.join() === 'preconnect https://image.tmdb.org' && old.length === 1 && alt.length === 2 && alt[1] === 'preconnect https://nl.imagetmdb.com'
+                && mir.length === 2 && mir[1] === 'preconnect https://de.imagetmdb.com';
         })());
     t('BUG-005: тёмный фон задан в самой странице (<style> в <head>), без запроса — только body: фон холста, как раньше, берётся с body',
         /<style>\s*body\s*\{[^}]*background\s*:\s*#1d1f20/.test(head) && !/<style>[^<]*html\s*[,{]/.test(head));

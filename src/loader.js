@@ -1562,11 +1562,33 @@ function bsStartFailed(fails) {
     return true;
 }
 
+/* Соединение с адресом постеров — перед самой загрузкой главной (ядро готово), а не при старте страницы: простаивающее
+ * соединение Chromium закрывает через ~10 с, а постеры на ТВ приходят через 7–10 с. Адрес: зеркало ядра (proxy_tmdb), запомненный
+ * запасной адрес (bs_img_alt, bsfeatures.js) или image.tmdb.org. Один раз за запуск. Не больше двух адресов. */
+var bsPreconnected = false;
+function bsPreconnect() {
+    if (bsPreconnected) return;
+    bsPreconnected = true;
+    try {
+        var ls = window.localStorage, h = '', o, alt = ['image.tmdb.org', 'nl.imagetmdb.com', 'images.weserv.nl'], hosts = ['image.tmdb.org'], i;
+        function raw(k) { var v = ls.getItem(k); return v == null ? '' : String(v).replace(/^"|"$/g, ''); }
+        if (raw('proxy_tmdb') === 'true' && /^[a-z0-9.\-]+\//i.test(raw('tmdb_img_mirror'))) h = raw('tmdb_img_mirror').split('/')[0];
+        else if ((o = JSON.parse(ls.getItem('bs_img_alt') || 'null')) && o.u > Date.now() && alt[o.i]) h = alt[o.i];
+        if (h && h !== hosts[0] && /^[a-z0-9.\-]+$/i.test(h)) hosts.push(h);
+        for (i = 0; i < hosts.length; i++) {
+            var l = document.createElement('link');
+            l.rel = 'preconnect'; l.href = 'https://' + hosts[i]; l.crossOrigin = '';
+            document.head.appendChild(l);
+        }
+    } catch (e) {}
+}
+
 var bsReadyTimer = setInterval(function () {
     if (!window.appready || !window.Lampa) return;
     clearInterval(bsReadyTimer);
     try { window.localStorage.removeItem('bs_upd_intr'); } catch (e) {}      // поднялась — счёт прерванных запусков с нуля
     try { bsKeepOursOnCacheClear(Lampa.Storage); } catch (e) {}
+    bsPreconnect();
     bsHideStatus();
     var err = document.getElementById('bs-error');
     if (err && err.parentNode) err.parentNode.removeChild(err);

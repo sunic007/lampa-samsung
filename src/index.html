@@ -63,29 +63,10 @@
             }, 15000);
         })();
     </script>
-    <!-- Ранний прогрев соединения с адресом постеров: первый постер ждал нового TLS-подключения (первый байт ~0,6 с
-         против ~0,17 с по готовому). preconnect — Chromium 47+, dns-prefetch — запасной для старых движков; где подсказка
-         не знакома, она просто игнорируется. Адрес ядра по умолчанию — статически; запасной (bs_img_alt из bsfeatures.js)
-         или зеркало ядра (tmdb_img_mirror при proxy_tmdb) — скрипт ниже, если они запомнены. Не больше двух адресов. -->
-    <link rel="preconnect" href="https://image.tmdb.org" crossorigin>
+    <!-- Прогрев DNS адреса постеров (дёшево, кэш DNS живёт долго; Chromium 47+, старые движки подсказку игнорируют).
+         Само соединение (preconnect) loader.js открывает, когда ядро готово (bsPreconnect): на ТВ главная и постеры
+         появляются через 7–10 с после запуска, а простаивающее соединение Chromium закрывает примерно через 10 с. -->
     <link rel="dns-prefetch" href="//image.tmdb.org">
-    <script type="text/javascript">
-        (function () {
-            try {
-                var ls = window.localStorage, h = '', v, o, alt = ['image.tmdb.org', 'nl.imagetmdb.com', 'images.weserv.nl'];
-                function raw(k) { v = ls.getItem(k); return v == null ? '' : String(v).replace(/^"|"$/g, ''); }
-                if (raw('proxy_tmdb') === 'true' && /^[a-z0-9.\-]+\//i.test(raw('tmdb_img_mirror'))) h = raw('tmdb_img_mirror').split('/')[0];
-                else if ((o = JSON.parse(ls.getItem('bs_img_alt') || 'null')) && o.u > Date.now() && alt[o.i]) h = alt[o.i];
-                if (h && h !== 'image.tmdb.org' && /^[a-z0-9.\-]+$/i.test(h)) {
-                    ['preconnect', 'dns-prefetch'].forEach(function (r) {
-                        var l = document.createElement('link');
-                        l.rel = r; l.href = 'https://' + h; if (r === 'preconnect') l.crossOrigin = '';
-                        document.head.appendChild(l);
-                    });
-                }
-            } catch (e) {}
-        })();
-    </script>
     <link rel="stylesheet" href="./vender/scrollbar/jquery.scrollbar.css" media="print" onload="bsCss(this)" onerror="bsCss(this)">
     <link rel="stylesheet" href="./vender/keypad/style.css" media="print" onload="bsCss(this)" onerror="bsCss(this)">
 
