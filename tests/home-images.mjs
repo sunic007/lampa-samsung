@@ -192,7 +192,8 @@ export async function checkHomeImages(page, shot) {
         assert.ok(metrics.sizes.every(s => +s.slice(1) <= limit), 'размер кадров ' + metrics.sizes + ', предел ' + limit);
         assert.ok(!metrics.shotsTransition || !/(background|all)/.test(metrics.shotsTransition), 'переливается фон Shots');
         const homePeak = peak;
-        assert.ok(homePeak <= 4, 'одновременно запрошено картинок: ' + homePeak);
+        // 4 места очереди + 2 запроса вне её (фон Shots, готовый кадр); больше 6 на адрес браузер ставит в свою очередь
+        assert.ok(homePeak <= 6, 'одновременно запрошено картинок: ' + homePeak);
         await shot('home-images');
         // Проверяем те же img и во время паузы, и сразу после возврата.
         const selected = page.locator('.activity--active .items-line .card.focus');
