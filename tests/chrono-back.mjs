@@ -3,10 +3,12 @@
 // потом «Назад» по одному: каждое — на шаг назад, до главной; вопрос «Выйти?» — только с главной.
 //   node tests/chrono-back.mjs [--style stream|lampa] [--width 1280] [--variant film|next|again] [--card 57809 (Ёлки)]
 //     [--watch — настоящая «Смотреть» с источником] [--fast <мс> — быстрые «Назад»] [--cpu 6] [--pages 1..5 — «Сохранение
-//     страниц» ядра] [--shot <папка>] [--verbose]     (BS_UA=tv — как на ТВ)
+//     страниц» ядра] [--tab ny — начать с вкладки сервиса «Новый год»] [--rowcard [--row-title Ёлки] — карточка из ряда
+//     вкладки пультом] [--home-backs N — дальше «Назад» на главной до «Выйти?»] [--shot <папка>] [--verbose]  (BS_UA=tv — как на ТВ)
 // Варианты: film — ОК на фильме схемы; next — «Следующий»; again — с карточки фильма снова «Хронология» (стек > 5, ядро
 // архивирует нижние экраны и пересоздаёт их на «Назад»). 2026-12-28: в Chromium все варианты проходят — ошибка владельца
-// здесь не воспроизвелась (см. отчёт в fix/chrono-back).
+// здесь не воспроизвелась (см. отчёт в fix/chrono-back); так же с вкладки «Новый год» и карточки из её ряда (Ёлки 57809):
+// главная [ny] → «Назад» → меню сверху → «Всё» → меню Lampa → «Выйти?».
 // Выход 0 — всё хорошо, 1 — поломка, 3 — сеть (TMDB/CUB) не ответила.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -53,15 +55,68 @@ async function run(style, width, variant) {
         });
         const st = () => page.evaluate(() => {
             const all = Lampa.Activity.all() || [];
-            return { stack: all.map(a => a.component + (a.card && a.card.id ? ':' + a.card.id : '') + (a.activity ? '' : '(arch)')),
+            return { stack: all.map(a => a.component + (a.card && a.card.id ? ':' + a.card.id : '') + (a.bs_svc ? '[' + a.bs_svc + ']' : '') + (a.activity ? '' : '(arch)')),
                 ctrl: (Lampa.Controller.enabled() || {}).name, out: window.__cb.out, player: !!(Lampa.Player.opened && Lampa.Player.opened()),
                 select: !!document.querySelector('.selectbox, body.selectbox--open') && document.body.classList.contains('selectbox--open'),
                 focus: (() => { const f = document.querySelector('.activity--active .selector.focus'); return f ? (f.getAttribute('data-id') || f.textContent.trim().slice(0, 30)) : ''; })() };
         });
         const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 1200); return st(); };
+        if (arg('--tab', '')) {
+            // вкладка сервиса («Новый год» — ny): как пультом — фокус на вкладку, ОК
+            const tab = arg('--tab');
+            const ok = await page.evaluate(t => {
+                const el = document.querySelector('.activity--active .bs-tab[data-tab="tab:' + t + '"]');
+                if (!el) return false;
+                Lampa.Controller.toggle('bs_stream_tabs');
+                Lampa.Controller.collectionFocus(el, el.parentNode);
+                return true;
+            }, tab);
+            if (!ok) { fail(name + ': нет вкладки ' + tab); return 'ok'; }
+            await page.waitForTimeout(500);
+            await page.keyboard.press('Enter');
+            const on = await page.waitForFunction(t => { const a = Lampa.Activity.active(); return a && a.component === 'main' && a.bs_svc === t && document.querySelectorAll('.activity--active .card').length > 2; }, tab, { timeout: 30000 }).then(() => true, () => false);
+            if (!on) { fail(name + ': вкладка ' + tab + ' не открылась'); return 'ok'; }
+            await page.waitForTimeout(2500);
+        }
         const s0 = await st();
         say(name, 'home', JSON.stringify(s0));
         // карточка «Звёздных войн» с главной (как ОК на карточке)
+        if (process.argv.includes('--rowcard')) {
+            // карточка из ряда вкладки: ОК на карточке ряда (событие ядра hover:enter), ищем фильм с «Хронологией»
+            let found = false;
+            const onCard = () => page.evaluate(() => { const f = document.querySelector('.activity--active .card.focus, .activity--active .selector.focus'); return !!(f && f.classList.contains('card')); });
+            for (let i = 0; i < 6 && !await onCard(); i++) await key('ArrowDown', 1500);
+            // фильм ряда по названию (--row-title, по умолчанию «Ёлки»): вправо по ряду, потом ряд ниже
+            const want = arg('--row-title', 'Ёлки');
+            for (let r = 0; r < 8 && !found; r++) {
+                let last = '';
+                for (let c = 0; c < 30; c++) {
+                    if (!await onCard()) break;
+                    const f = (await st()).focus;
+                    if (f.indexOf(want) >= 0) {
+                        const o = await key('Enter', 4000);
+                        found = o.stack[o.stack.length - 1].indexOf('full') === 0 && await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-chrono-btn'), null, { timeout: 8000 }).then(() => true, () => false);
+                        steps.push('row ' + r + ' card ' + c + ' «' + f + '» ' + o.stack.join(' > ') + (found ? ' + Хронология' : ''));
+                        if (!found && o.stack.length > 1) await key('Escape', 3000);
+                        break;
+                    }
+                    await key('ArrowRight', 350);
+                    const g = (await st()).focus;
+                    if (g === f || g === last) break;           // конец ряда
+                    last = f;
+                }
+                if (!found) {
+                    await key('ArrowDown', 1200);
+                    for (let i = 0; i < 30; i++) {
+                        const f = (await st()).focus;
+                        await key('ArrowLeft', 300);
+                        if (!await onCard()) { await key('ArrowRight', 600); break; }
+                        if ((await st()).focus === f) break;
+                    }
+                }
+            }
+            if (!found) { fail(name + ': в рядах вкладки нет фильма с «Хронологией»'); return 'ok'; }
+        } else
         await page.evaluate(CARD => Lampa.Activity.push({ url: '', component: 'full', id: CARD, method: 'movie', card: { id: CARD, title: 'x', source: 'tmdb' }, source: 'tmdb' }), CARD);
         const card = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-chrono-btn'), null, { timeout: 25000 }).then(() => true, () => false);
         if (!card) return 'net';
@@ -133,9 +188,20 @@ async function run(style, width, variant) {
                 break;
             }
             if (o.stack.length === 1 && /^main/.test(o.stack[0])) { backs.push('HOME'); break; }
+            if (o.stack.length === 0) { fail(name + ': «Назад» — экранов не осталось'); break; }
             if (o.stack.length >= prev.stack.length && o.ctrl === prev.ctrl) { fail(name + ': «Назад» ничего не сделал (' + o.stack.join(' > ') + ', ' + o.ctrl + ')'); break; }
             prev = o;
         }
+        // на главной (вкладке сервиса) — дальше «Назад»: вкладка → «Всё» / меню сверху → меню Lampa → «Выйти?»
+        const hb = [];
+        for (let i = 0; i < +arg('--home-backs', 0); i++) {
+            const o = await key('Escape', 1800);
+            const x = await page.evaluate(() => ({ top: (document.querySelector('.bs-tn .focus, .bs-tn__item.focus') || {}).textContent || '', menu: document.body.classList.contains('menu--open') || document.body.classList.contains('bs-stream-all'),
+                sel: document.body.classList.contains('selectbox--open'), title: ((document.querySelector('.selectbox__title') || {}).textContent || '').trim() }));
+            hb.push(o.stack.join(' > ') + ' ctrl=' + o.ctrl + ' out=' + o.out + ' focus=' + o.focus + ' ' + JSON.stringify(x));
+            if (x.sel) { await key('Escape', 800); break; }
+        }
+        if (hb.length) backs.push('home backs:', ...hb);
         const last = await st();
         if (arg('--shot', '')) await page.screenshot({ path: arg('--shot') + '/' + name.replace(/ /g, '_') + '.png' });
         last.home = await page.evaluate(() => { const a = document.querySelector('.activity--active'); return a ? { cls: a.className, bill: !!a.querySelector('.bs-bill, .bs-sh, [class*="bs-home"]'), vis: a.getBoundingClientRect().width, menu: document.body.classList.contains('menu--open') } : null; });
@@ -148,6 +214,7 @@ async function run(style, width, variant) {
 const styles = arg('--style', '') ? [arg('--style') === 'lampa' ? '' : arg('--style')] : ['stream', ''];
 const widths = [+arg('--width', 1280)];
 const variants = arg('--variant', '') ? [arg('--variant')] : ['film', 'next', 'again'];
+// с вкладки сервиса: в конце главная — та же вкладка или «Всё» (она — тоже главная)
 let net = 0;
 for (const s of styles) for (const w of widths) for (const v of variants) {
     try { if (await run(s, w, v) === 'net') { net++; console.error('сеть: ' + s + ' ' + w + ' ' + v + ' — не проверено'); } }
