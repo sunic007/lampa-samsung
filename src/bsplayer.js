@@ -1623,6 +1623,7 @@ var BSPlayer = (function () {
         try { Lampa.Utils.qrcode(text, el, fail); } catch (e) { fail(); }
     }
     function psLongStart() {
+        // eslint-disable-next-line compat/compat -- проверено typeof ниже, на старых ТВ просто нет
         var PO = window.PerformanceObserver;
         if (psObs || typeof PO !== 'function') return;
         try {

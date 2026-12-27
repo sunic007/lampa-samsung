@@ -1575,7 +1575,7 @@ function bsPreconnect() {
     bsPreconnected = true;
     try {
         var ls = window.localStorage, h = '', o, alt = ['image.tmdb.org', 'nl.imagetmdb.com', 'images.weserv.nl'], pr, l;
-        function raw(k) { var v = ls.getItem(k); return v == null ? '' : String(v).replace(/^"|"$/g, ''); }
+        var raw = function (k) { var v = ls.getItem(k); return v == null ? '' : String(v).replace(/^"|"$/g, ''); };
         if ((o = JSON.parse(ls.getItem('bs_img_alt') || 'null')) && o.u > Date.now() && alt[o.i]) h = alt[o.i];
         else if (raw('proxy_tmdb') === 'true') h = (raw('tmdb_img_mirror').split('/')[0]) || 'imagetmdb.com';
         else h = alt[0];
