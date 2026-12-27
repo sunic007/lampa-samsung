@@ -742,10 +742,14 @@
             '.bs-sf__info{max-width:40em}',
             // «Главная» наверху карточки (владелец 2026-12-28; 40-card.js homeBtn): «таблетка» над плашками «Фильм / 4K», у края
             // текста (5 % на ТВ); в DOM она в конце колонки (первый .selector ядро фокусирует само), наверх её ставит absolute,
-            // место над плашками — padding колонки (3.5em: кнопка 3em и зазор — «Похожее» остаётся на первом экране, --card-gap-only). Шрифт 1.25em — 28,6 px при 1920 / 19 при 1280, как кнопки; рост в фокусе —
+            // место над плашками — верхнее поле карточки и padding колонки (кнопка 3em и зазор). Шрифт 1.25em — 28,6 px при 1920 / 19 при 1280, как кнопки; рост в фокусе —
             // вправо (transform-origin слева), заливка и кольцо 4 px — focusFill ниже, как у кнопок
-            'body.bs-stream .bs-sf.bs-sf--home .full-start-new__right{position:relative;padding-top:3.5em}',
-            'body.bs-stream .bs-sf .bs-sf-home{position:absolute;left:0;top:0;' + row + ';height:2.4em;padding:0 1.1em 0 .9em;border-radius:' + PILL + ';border:0;' +
+            // кнопка — в верхнем поле карточки (padding-top 5vh у .full-start-new, край безопасной зоны), колонке остаётся добавить
+            // только то, что ниже поля (ревью: с полными 3.5em «Похожее» уходило за низ экрана при длинном названии)
+            'body.bs-stream .bs-sf.bs-sf--home .full-start-new__right{position:relative;padding-top:3.5em;padding-top:-webkit-calc(3.5em - 5vh);padding-top:calc(3.5em - 5vh)}',
+            'body.bs-stream .bs-sf.bs-sf--home.bs-sf--no-art .full-start-new__right{padding-top:3.5em}',
+            'body.bs-stream .bs-sf.bs-sf--no-art .bs-sf-home{top:0}',
+            'body.bs-stream .bs-sf .bs-sf-home{position:absolute;left:0;top:-5vh;' + row + ';height:2.4em;padding:0 1.1em 0 .9em;border-radius:' + PILL + ';border:0;' +
                 'font-weight:700;font-size:1.25em;line-height:1;text-shadow:none;box-shadow:none;box-sizing:border-box;white-space:nowrap;' + tr('transform-origin', '0 50%') + '}',
             // цвет — простым классом: в фокусе его меняет focusFill (.bs-sf-home.focus), правило сильнее его перебило бы
             '.bs-sf-home{background:' + BTN + ';color:' + BTX + '}',
@@ -1305,6 +1309,7 @@
                 W + '.bs-sf .bs-sf__chip{font-size:1.3em;line-height:2.8em;height:2.8em;padding:0 1em;min-height:0;position:relative}' +
                 // «Главная» наверху: высота касания 44 px (список taps) — место над плашками под неё
                 W + '.bs-sf.bs-sf--home .full-start-new__right{padding-top:-webkit-calc(44px + .9em);padding-top:calc(44px + .9em)}' +
+                W + '.bs-sf .bs-sf-home{top:0}' +
             '}',
             // серии на узком экране: у ядра на телефоне серии — одна колонка во всю ширину (body.true--mobile .full-episode__body
             // flex: кадр и текст строкой), у «Стрима» — две колонки ТВ (сезоны 19em слева), и на 412 px у серий не оставалось места

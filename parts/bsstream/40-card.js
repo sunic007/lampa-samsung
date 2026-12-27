@@ -236,30 +236,75 @@
      * (bschrono.js зовёт BSStream.home). */
 
     /** Куда вернуться: all — история экранов ядра (Activity.all). Главная — самый нижний экран 'main' (вкладка сервиса — та
-     *  же главная; «Новинки» и «Моё» — нет). {back: сколько экранов закрыть, fresh: главной в истории нет — после закрытия
-     *  открыть её вместо нижнего экрана}. Чистая функция (тесты). */
+     *  же главная; «Новинки» и «Моё» — нет; «Все» у Топ-10 — category_full, не 'main'). {at: её место (-1 — нет), back:
+     *  сколько экранов над ней, fresh: главной в истории нет — открыть её вместо всех экранов}. Чистая функция (тесты). */
     function homePlan(all) {
         var n = isArr(all) ? all.length : 0, i;
-        for (i = 0; i < n; i++) if (topSection(all[i]) === 'home') return { back: n - 1 - i, fresh: false };
-        return { back: Math.max(0, n - 1), fresh: true };
+        for (i = 0; i < n; i++) if (topSection(all[i]) === 'home') return { at: i, back: n - 1 - i, fresh: false };
+        return { at: -1, back: Math.max(0, n - 1), fresh: true };
     }
-    /** ОК на «Главной»: закрыть экраны до главной (как «Назад» нужное число раз — ядро само уничтожает закрытые, вопроса
-     *  «Выйти?» нет: backward на последнем экране ничего не делает); плеер открыт — закрыть. Главной в истории нет (открыли по
-     *  ссылке) — на месте нижнего экрана открыть главную, как пункт меню «Главная». */
+    /** Вырезать экраны list[from..to] из истории ядра: живые уничтожить, как это делает само ядро (destroy и событие
+     *  'destroy'). Ни один не запускается и ничего не грузит (ревью P1: «Назад» подряд пересоздавал экран на 5 ниже —
+     *  pages_save_total — и запускал промежуточные; их поздние данные забирали пульт у главной). */
+    function homeCut(list, from, to) {
+        if (to < from) return;
+        var gone = list.splice(from, to - from + 1), act = [];
+        // из истории — сразу; уничтожение — после перехода, по одному экрану за задачу (слабый ТВ: не одним куском с постройкой
+        // главной). Ядро так же уничтожает закрытый экран через 200 мс. Слайды вырезанных прячем сразу — не мелькают
+        gone.forEach(function (o) {
+            if (!o || !o.activity) return;
+            act.push({ o: o, a: o.activity });
+            o.activity = null;
+            try { $(act[act.length - 1].a.render()).removeClass('activity--active').addClass('hide'); } catch (e) {}
+        });
+        act.forEach(function (x, i) {
+            setTimeout(function () {
+                try { x.a.destroy(); } catch (e) { log('главная', e && e.message); }
+                try { Lampa.Listener.send('activity', { component: x.o.component, type: 'destroy', object: x.o }); } catch (e) {}
+            }, 250 + i * 60);
+        });
+    }
+    /** Второй ОК сразу за первым (человек жмёт дважды) не нажимает «Смотреть» на афише главной (ревью P2): ОК пульта — HOME_GUARD
+     *  мс после перехода — мимо. Коды ОК — как у ядра (Keypad isEnter); ядро жмёт ОК на keyup — гасим и keydown, и keyup. */
+    var HOME_GUARD = 700;
+    function homeKey(e) {
+        if (!S.homeAt || Date.now() - S.homeAt > HOME_GUARD) return;
+        var k = e && (e.keyCode || e.which);
+        if (k !== 13 && k !== 29443 && k !== 117 && k !== 65385) return;
+        try { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else e.stopPropagation(); } catch (x) {}
+    }
+    function homeGuard() {
+        S.homeAt = Date.now();
+        if (S.homeKeyOn || !fn(window, 'addEventListener')) return;
+        S.homeKeyOn = true;
+        window.addEventListener('keydown', homeKey, true);              // раньше ядра: его обработчики — не в фазе захвата
+        window.addEventListener('keyup', homeKey, true);
+    }
+    /** ОК на «Главной»: экраны между главной и этим — вырезать из истории (homeCut), этот закрыть одним «Назад» ядра — ядро само
+     *  запустит главную (уничтожена — построит заново, с той же вкладкой); вопроса «Выйти?» нет — в истории два экрана. Главной
+     *  в истории нет (открыли по ссылке) — вырезать все нижние и этот заменить главной, как пункт меню «Главная». Плеер открыт —
+     *  закрыть. Activity.all() вдруг копия — по-старому, «Назад» по одному. */
     function goHome() {
-        var A = Lampa.Activity, all = [], p, i, n;
+        var A = Lampa.Activity, all = [], p, n, i, o;
         try { all = A.all() || []; } catch (e) { return; }
         p = homePlan(all);
+        n = all.length;
         try { if (Lampa.Player && fn(Lampa.Player, 'opened') && Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
         S.tabsFocus = '';                                               // на главной — фокус на её содержимом, не на вкладке раздела
-        for (i = 0; i < p.back; i++) {
-            n = (A.all() || []).length;
+        homeGuard();
+        if (!n || (!p.fresh && !p.back)) return;
+        if (A.all() === all) {
+            if (p.fresh) { homeCut(all, 0, n - 2); o = topObj('home'); if (o) A.replace(o, true); return; }
+            homeCut(all, p.at + 1, n - 2);
             A.backward();
-            if ((A.all() || []).length !== n - 1) break;                // ядро не закрыло экран (окно поверх, другой обработчик) — дальше не идём
+            return;
         }
-        if (!p.fresh) return;
-        var o = topObj('home');
-        if (o) A.replace(o, true);
+        for (i = 0; i < p.back; i++) {
+            var len = (A.all() || []).length;
+            A.backward();
+            if ((A.all() || []).length !== len - 1) return;             // ядро не закрыло экран — дальше не идём (и не заменяем не тот)
+        }
+        if (p.fresh) { o = topObj('home'); if (o) A.replace(o, true); }
     }
     /** Фокус — в верхней строке ряда (rects: [{top, height}] видимых кнопок ряда, f — кнопка в фокусе): выше неё в ряду
      *  кнопок нет (на телефоне ряд переносится — со второй строки «вверх» остаётся у ядра). Чистая функция (тесты). */

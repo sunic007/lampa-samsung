@@ -9446,11 +9446,11 @@ async function serviceTests() {
         const main = { component: 'main', source: 'tmdb' }, svc = { component: 'main', source: 'bs_stream_svc', bs_svc: 'ny' }, full = { component: 'full' }, chr = { component: 'bs_chrono' };
         const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
         t('«Главная»: главная внизу истории (и вкладка сервиса) — закрыть все экраны над ней',
-            eq(P([main, full, chr, full, full]), { back: 4, fresh: false }) && eq(P([svc, full]), { back: 1, fresh: false }) && eq(P([main]), { back: 0, fresh: false }));
+            eq(P([main, full, chr, full, full]), { at: 0, back: 4, fresh: false }) && eq(P([svc, full]), { at: 0, back: 1, fresh: false }) && eq(P([main]), { at: 0, back: 0, fresh: false }));
         t('«Главная»: нижняя главная, даже если выше есть ещё одна; «Новинки» и «Моё» — не главная',
-            eq(P([main, full, main, full]), { back: 3, fresh: false }) && eq(P([{ component: 'main', source: 'bs_stream_np' }, full]), { back: 1, fresh: true }) &&
-            eq(P([{ component: 'main', source: 'bs_stream_mine' }, main, full]), { back: 1, fresh: false }));
-        t('«Главная»: главной в истории нет (ссылка, поиск) — закрыть всё до нижнего экрана и открыть главную', eq(P([full, full]), { back: 1, fresh: true }) && eq(P([full]), { back: 0, fresh: true }) && eq(P([]), { back: 0, fresh: true }));
+            eq(P([main, full, main, full]), { at: 0, back: 3, fresh: false }) && eq(P([{ component: 'main', source: 'bs_stream_np' }, full]), { at: -1, back: 1, fresh: true }) &&
+            eq(P([{ component: 'main', source: 'bs_stream_mine' }, main, full]), { at: 1, back: 1, fresh: false }) && eq(P([full, { component: 'category_full', source: 'bs_stream_topall' }, full]), { at: -1, back: 2, fresh: true }));
+        t('«Главная»: главной в истории нет (ссылка, поиск) — закрыть всё до нижнего экрана и открыть главную', eq(P([full, full]), { at: -1, back: 1, fresh: true }) && eq(P([full]), { at: -1, back: 0, fresh: true }) && eq(P([]), { at: -1, back: 0, fresh: true }));
         const r = (top, h) => ({ top: top, height: h || 50 });
         t('«Главная»: вверх ведёт на неё только с верхней строки ряда кнопок (на телефоне ряд переносится)',
             R([r(100), r(100), r(160)], r(100)) && R([r(100), r(102)], r(102)) && !R([r(100), r(160)], r(160)) && !R([], r(100)) && !R([r(100)], null));

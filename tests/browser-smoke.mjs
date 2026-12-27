@@ -1441,8 +1441,73 @@ async function streamCardHome(width, height, phone) {
         await bctx.close();
     }
 }
+// Глубокая история (ревью feat/card-home P1/P2): 8 карточек подряд — ниже 5 экранов ядро уже уничтожило (pages_save_total),
+// главную тоже. ОК на «Главной» и сразу второй ОК (человек жмёт дважды): одна главная с той же вкладкой, пульт у неё
+// (не у карточки — full_start, не пустой content), фокус на видимом элементе, стрелка его двигает; второй ОК не включил
+// плеер и не открыл карточку. И то же при процессоре ×6 (слабый ТВ): ОК не дольше 300 мс.
+async function streamCardHomeDeep(cpu) {
+    const name = '«Стрим» кнопка «Главная»: 8 экранов' + (cpu ? ', процессор ×' + cpu : '');
+    const bctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamCardHomeDeep' + (cpu ? '_cpu' + cpu : '')] = {};
+    try {
+        await page.addInitScript(() => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(2500);
+        const tab = await page.evaluate(() => { const t = [...document.querySelectorAll('.activity--active .bs-tab[data-tab]')].map(x => String(x.getAttribute('data-tab')).replace(/^tab:/, '')); if (t.indexOf('ny') >= 0) BSStream._svc.go('ny', '', ''); return t.indexOf('ny') >= 0 ? 'ny' : ''; });
+        if (tab) await page.waitForFunction(() => (Lampa.Activity.active() || {}).bs_svc === 'ny', null, { timeout: 20000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+        const home0 = await page.evaluate(() => { const a = Lampa.Activity.active(); a.__bsHomeMark = 1; return { svc: a.bs_svc || '' }; });
+        for (const id of [11, 1891, 1892, 181808, 140607, 330459, 348350]) {
+            await page.evaluate(id => Lampa.Activity.push({ url: '', component: 'full', id, method: 'movie', card: { id, title: 't' + id, source: 'tmdb' }, source: 'tmdb' }), id);
+            await page.waitForFunction(id => { const a = Lampa.Activity.active(); return a && String(a.id) === String(id) && !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'); }, id, { timeout: 25000 }).catch(() => {});
+            await page.waitForTimeout(700);
+        }
+        await page.waitForTimeout(1500);
+        rep.before = await page.evaluate(() => ({ n: Lampa.Activity.all().length, alive: Lampa.Activity.all().map(a => !!a.activity).join('') }));
+        if (rep.before.n < 7) return report.warnings.push(name + ': открылось только ' + rep.before.n + ' экранов — не проверено');
+        const cdp = cpu ? await bctx.newCDPSession(page) : null;
+        if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
+        let s = '';
+        for (let i = 0; i < 6 && !/bs-sf-home/.test(s); i++) { await page.keyboard.press('ArrowUp'); await page.waitForTimeout(cpu ? 900 : 400); s = await page.evaluate(() => { const f = document.querySelector('.activity--active .selector.focus'); return f ? String(f.className) : ''; }); }
+        if (!/bs-sf-home/.test(s)) return fail(name + ': вверх не доходит до «Главной» (' + s + ')');
+        // время ОК: от нажатия до конца обработчика (долгая задача — замирание экрана)
+        await page.evaluate(() => { window.__bsLong = 0; try { new PerformanceObserver(l => l.getEntries().forEach(e => { if (e.duration > window.__bsLong) window.__bsLong = e.duration; })).observe({ entryTypes: ['longtask'] }); } catch (e) {} });
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(120);
+        await page.keyboard.press('Enter');                                   // второй ОК сразу же
+        await page.waitForTimeout(cpu ? 6000 : 3500);
+        const end = rep.end = await page.evaluate(() => {
+            const all = Lampa.Activity.all(), a = Lampa.Activity.active(), f = document.querySelector('.selector.focus'), act = document.querySelector('.activity--active');
+            return { n: all.length, comp: a && a.component, mark: !!(a && a.__bsHomeMark), svc: a && a.bs_svc || '', ctrl: (Lampa.Controller.enabled() || {}).name,
+                focus: f ? String(f.className).slice(0, 60) : '', focusIn: !!(f && document.body.contains(f) && f.offsetWidth > 0 && ((act && act.contains(f)) || f.closest('.bs-tn,.bs-sh,.bs-stabs'))),
+                player: !!(Lampa.Player && Lampa.Player.opened && Lampa.Player.opened()), modal: !!document.querySelector('.modal'), select: document.body.classList.contains('selectbox--open'),
+                slides: [...document.querySelectorAll('.activity')].filter(e => !e.parentElement.closest('.activity')).length, long: Math.round(window.__bsLong || 0) };
+        });
+        await page.keyboard.press('ArrowDown');
+        await page.waitForTimeout(cpu ? 1200 : 600);
+        rep.moved = await page.evaluate(f0 => { const f = document.querySelector('.selector.focus'); return { ctrl: (Lampa.Controller.enabled() || {}).name, focus: f ? String(f.className).slice(0, 60) : '', changed: !!f && String(f.className).slice(0, 60) !== f0 }; }, end.focus);
+        if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        if (end.n !== 1 || end.comp !== 'main' || !end.mark) fail(name + ': после «Главной» не одна та же главная (' + end.n + ' экр., ' + end.comp + ', метка ' + end.mark + ')');
+        if (home0.svc && end.svc !== home0.svc) fail(name + ': вкладка сменилась «' + home0.svc + '» → «' + end.svc + '»');
+        if (/^full_start$|^full_descr$/.test(end.ctrl || '') || !end.focusIn) fail(name + ': пульт главной мёртв — ' + end.ctrl + ', фокус «' + end.focus + '»');
+        if (end.player) fail(name + ': второй ОК включил плеер');
+        if (end.modal || end.select) fail(name + ': после «Главной» открыто окно');
+        if (end.slides > 1) fail(name + ': в документе остались экраны (' + end.slides + ')');
+        if (!rep.moved.changed) fail(name + ': стрелка вниз на главной не двигает фокус (' + rep.moved.ctrl + ', «' + rep.moved.focus + '»)');
+        if (cpu && end.long > 300) fail(name + ': замирание ' + end.long + ' мс после ОК (можно ≤ 300)');
+    } finally {
+        await bctx.close();
+    }
+}
 if (process.argv.includes('--card-home-only')) {
     for (const s of [[1920, 1080], [1280, 720], [412, 915, true]]) { try { await streamCardHome(s[0], s[1], s[2]); } catch (e) { fail('«Стрим» кнопка «Главная» ' + s[0] + ': проверка упала: ' + e.message); } }
+    for (const c of [0, 6]) { try { await streamCardHomeDeep(c); } catch (e) { fail('«Стрим» кнопка «Главная»: 8 экранов ' + c + ': проверка упала: ' + e.message); } }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
