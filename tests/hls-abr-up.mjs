@@ -144,6 +144,7 @@ try {
         t('on: поднялся до верхнего уровня (1000 кбит/с)', on.maxLvl === 2, on);
         const tail = (s, n) => s.frags.slice(-n).map(f => f[1]);
         t('on: после первого куска 1000 — авто hls.js, и он остаётся на 1000 (без штрафа)', on.off === false && on.auto === true && on.ours === -1 && tail(on, 2).join() === '2,2', on);
+        t('on: наш loadLevel не принят за выбор человека (буфер не сбрасывается)', on.offInf === false, on);
         t('on: остановок нет', on.first > 0 && on.waitAfterFirst === 0, on);
         t('stall: после нашего шага сеть упала — назад в авто', stall.slowAt > 0 && stall.backAt > stall.slowAt && stall.auto === true && stall.ours === -1, stall);
         t('stall: шаги выключены на 10 мин — больше шагов нет', stall.off === true && stall.steps === stall.stepsAtSlow, stall);
