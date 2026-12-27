@@ -1636,15 +1636,18 @@ var BSSources = (function () {
                 var shown = n ? its : list, f = null, l = null, s = count + '|' + n;
                 try { f = shown[0]; l = shown[shown.length - 1]; } catch (e) {}
                 if (!f || typeof f !== 'object') { f = l = null; try { s += '|' + textOf(shown.eq(0)); } catch (e) {} }
+                // now < since — часы ТВ перевели назад (сверка времени после включения): считаем заново. Зависнуть шаг не
+                // может и при переводе вперёд-назад: его всегда кончает срок шага (veil.step, 8 с) — он на setTimeout
                 if (!seen || s !== sig || f !== first || l !== last || now < since) { sig = s; first = f; last = l; since = now; seen = 1; }
                 else seen++;
                 // только что сменили балансер, сезон или озвучку: до срока — только заведомо новый список
                 var fresh = false;
-                if (run && run.hold && now < run.hold && run.comp === comp) {
+                // (срок дальше HOLD_MS — часы перевели назад, он не настоящий: не ждём его)
+                if (run && run.hold && now < run.hold && run.hold - now <= HOLD_MS && run.comp === comp) {
                     try { fresh = !!run.mark && n > 0 && its[0] !== run.mark && !inDoc(run.mark); } catch (e) { fresh = false; }
                     if (!fresh) return;
                 }
-                if (seen < 2 || now - since < (n ? READY_FAST : READY_SLOW) || now < notBefore) return;
+                if (seen < 2 || now - since < (n ? READY_FAST : READY_SLOW) || (now < notBefore && notBefore - now <= STEP_FLOOR)) return;
                 if (fresh) { run.hold = 0; run.mark = null; }
                 clearInterval(readyPoll); readyPoll = null; clearTimeout(veil.step); finishOther();
             }, READY_TICK);
@@ -2171,8 +2174,14 @@ var BSSources = (function () {
         try { els = sc.root.find(src.item); } catch (e) {}
         if (!els || typeof els.eq !== 'function') return false;
         if (!run || run.comp !== sc.comp || run.id !== veil.card.id) { runStop(); run = { comp: sc.comp, id: veil.card.id, clicks: 0, bal: 0, tried: {} }; }
-        // только что сменили балансер или сезон — на экране ещё мог остаться прежний список: ждём новый
-        if (run.hold && Date.now() < run.hold) { run.hold = 0; veilStep(); return true; }
+        /* Только что сменили балансер или сезон — на экране ещё мог остаться прежний список: ждём новый. Опрос veilStep
+         * сам сюда раньше срока не зовёт; зовут другие (опрос после нашего нажатия — linkWait, giveUp('denied') его не
+         * снимает). Срок не обнуляем — новый шаг досиживает остаток: по метке holdOn или по сроку (раньше обнуляли, и шаг
+         * кончался через один опрос). Срок дальше HOLD_MS — часы ТВ перевели назад: такой срок не настоящий, снимаем. */
+        if (run.hold && Date.now() < run.hold) {
+            if (run.hold - Date.now() > HOLD_MS) run.hold = 0;
+            else { veilStep(); return true; }
+        }
         // выбранный в плагине балансер в проверке не включил ничего (у серверов Lampac — первый в их списке) — сразу лучший
         if (!run.checked) { run.checked = true; if (nextBalancer(sc.root, src, true)) { veilStep(); return true; } }
         // за срок шага балансер не показал ни одного варианта (не отвечает) — следующий балансер, а не следующий источник
