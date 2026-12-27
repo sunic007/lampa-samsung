@@ -83,7 +83,7 @@ def bump(kind):
 def check_sources():
     xml.dom.minidom.parse(CONFIG)
     html = open(os.path.join(SRC, 'index.html'), encoding='utf-8').read()
-    refs = [r for r in re.findall(r'(?:src|href)="([^"]+)"', html) if not r.startswith(('http', '$WEBAPIS'))]
+    refs = [r for r in re.findall(r'(?:src|href)="([^"]+)"', html) if not r.startswith(('http', '//', '$WEBAPIS'))]   # '//host' — dns-prefetch, не файл пакета
     missing = [r for r in refs if not os.path.exists(os.path.join(SRC, r.lstrip('./')))]
     if missing:
         die('index.html ссылается на отсутствующие файлы: %s' % missing)
