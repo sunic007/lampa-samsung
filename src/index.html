@@ -63,6 +63,11 @@
             }, 15000);
         })();
     </script>
+    <!-- Прогрев DNS адреса постеров (дёшево, кэш DNS живёт долго; Chromium 47+, старые движки подсказку игнорируют).
+         Само соединение (preconnect) loader.js открывает, когда ядро готово (bsPreconnect): на ТВ главная и постеры
+         появляются через 7–10 с после запуска, а простаивающее соединение Chromium закрывает примерно через 10 с. -->
+    <link rel="dns-prefetch" href="//imagetmdb.com">
+    <link rel="dns-prefetch" href="//image.tmdb.org">
     <link rel="stylesheet" href="./vender/scrollbar/jquery.scrollbar.css" media="print" onload="bsCss(this)" onerror="bsCss(this)">
     <link rel="stylesheet" href="./vender/keypad/style.css" media="print" onload="bsCss(this)" onerror="bsCss(this)">
 

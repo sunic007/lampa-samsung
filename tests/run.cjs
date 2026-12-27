@@ -16887,6 +16887,28 @@ async function serviceTests() {
 {
     const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8'), src = fs.readFileSync(path.join(SRC, 'loader.js'), 'utf8');
     const head = (html.match(/<head>([\s\S]*?)<\/head>/) || [])[1] || '', body = (html.match(/<body>([\s\S]*)<\/body>/) || [])[1] || '';
+    t('Прогрев: index.html держит dns-prefetch (imagetmdb.com, image.tmdb.org), без preconnect; loader.js bsPreconnect при готовом ядре: один адрес, без crossorigin, схема ядра, запасной адрес главнее зеркала; список адресов = IMG_ALT',
+        (() => {
+            if (head.indexOf('<link rel="dns-prefetch" href="//image.tmdb.org">') < 0 || head.indexOf('<link rel="dns-prefetch" href="//imagetmdb.com">') < 0 || /rel="preconnect"/.test(head)) return false;
+            const m = src.match(/function bsPreconnect\(\) \{[\s\S]*?\n\}\n/);
+            if (!m || !/bsReadyTimer[\s\S]*?bsPreconnect\(\);/.test(src) || /crossOrigin/.test(m[0])) return false;
+            const bf = fs.readFileSync(path.join(SRC, 'bsfeatures.js'), 'utf8');
+            const ia = (bf.match(/var IMG_ALT = \[([\s\S]*?)\],\s*imgAlt/) || [])[1] || '';
+            if ((ia.match(/h: '([^']+)'/g) || []).map(x => x.slice(4, -1)).join() !== 'image.tmdb.org,nl.imagetmdb.com,images.weserv.nl') return false;
+            const mk = (store, proto) => { const added = []; const c = { window: { location: { protocol: proto || 'https:' }, localStorage: { getItem: k => (k in store ? store[k] : null) } }, Date, JSON,
+                document: { head: { appendChild: l => added.push(l.rel + ' ' + l.href + (l.crossOrigin !== undefined ? ' CO' : '')) }, createElement: () => ({}) } };
+                vm.createContext(c); vm.runInContext('var bsPreconnected = false;' + m[0] + ';bsPreconnect();bsPreconnect();', c); return added.join(); };
+            const live = { i: 1, u: Date.now() + 1e6 };
+            return mk({ proxy_tmdb: 'true' }) === 'preconnect https://imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', tmdb_img_mirror: 'de.imagetmdb.com/' }) === 'preconnect https://de.imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', tmdb_img_mirror: 'de.imagetmdb.com/', bs_img_alt: JSON.stringify(live) }) === 'preconnect https://nl.imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', bs_img_alt: JSON.stringify({ i: 1, u: 1 }) }) === 'preconnect https://imagetmdb.com'
+                && mk({ proxy_tmdb: 'false' }) === 'preconnect https://image.tmdb.org'
+                && mk({ proxy_tmdb: 'true', bs_img_alt: JSON.stringify({ i: 0, u: Date.now() + 1e6 }) }) === 'preconnect https://image.tmdb.org'
+                && mk({ proxy_tmdb: 'true', protocol: 'http' }, 'file:') === 'preconnect http://imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', protocol: 'http' }, 'https:') === 'preconnect https://imagetmdb.com'
+                && mk({ proxy_tmdb: 'true', tmdb_img_mirror: 'ev"il.com/x' }) === '';
+        })());
     t('BUG-005: тёмный фон задан в самой странице (<style> в <head>), без запроса — только body: фон холста, как раньше, берётся с body',
         /<style>\s*body\s*\{[^}]*background\s*:\s*#1d1f20/.test(head) && !/<style>[^<]*html\s*[,{]/.test(head));
     const links = head.match(/<link rel="stylesheet"[^>]*>/g) || [];
