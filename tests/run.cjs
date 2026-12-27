@@ -11569,6 +11569,17 @@ async function serviceTests() {
             a.ck.go(50);
             ctx.artOff();
         }
+        {   // аудит скорости 2026-12-27, п. 4: постер главной — наименьшая копия TMDB не меньше ширины × dpr, только вниз от w300
+            const a = mk(), ctx = a.x.ctx;
+            Object.assign(ctx, { S:{on:true}, fn:(o,k) => typeof o?.[k] === 'function', frame:f => ctx.setTimeout(f, 16), lite:() => false });
+            vm.runInContext(fs.readFileSync(path.join(SRC, '../parts/bsstream/29-home-images.js'), 'utf8'), ctx);
+            const P = 'https://imagetmdb.example/t/p/w300/abc.jpg', at = (w, dpr) => { ctx.window.devicePixelRatio = dpr; return ctx.posterPath(P, w).split('/')[5]; };
+            const got = [at(176, 1), at(117, 1), at(80, 1), at(186, 1), at(140, 2), at(140, 3), at(0, 1)].join(' ');
+            const keep = ctx.posterPath('https://x/t/p/w500/abc.jpg', 100) + ' ' + ctx.posterPath('https://x/t/p/w200/abc.jpg', 100) + ' ' + ctx.posterPath('./img/img_broken.svg', 100);
+            t('постеры главной: размер копии по ширине (' + got + ')', got === 'w185 w154 w92 w300 w300 w300 w300');
+            t('постеры главной: w500/w200 из настройки и чужие адреса не трогаем', keep === 'https://x/t/p/w500/abc.jpg https://x/t/p/w200/abc.jpg ./img/img_broken.svg');
+            delete ctx.window.devicePixelRatio;
+        }
         {
             const a = mk(), ctx = a.x.ctx;
             // Та же очередь, отдельный экран с управляемыми картинками и часами.

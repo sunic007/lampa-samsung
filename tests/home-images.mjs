@@ -191,12 +191,26 @@ export async function checkHomeImages(page, shot) {
             const wide = [...root.querySelectorAll('.card--wide .card__img')].filter(img => img.naturalWidth && /\/t\/p\/w\d+\//.test(img.src));
             const sizes = [...new Set(wide.map(img => /\/t\/p\/(w\d+)\//.exec(img.src)[1]))];
             const shots = root.querySelector('.full-episode__img');
+            // Постеры (вертикальные карточки): копия TMDB не крупнее нужной — наименьшая из w92/w154/w185 не меньше
+            // ширины на экране × devicePixelRatio, иначе прежняя w300 (аудит скорости 2026-12-27, пункт 4).
+            const dpr = devicePixelRatio || 1, posterImgs = [...root.querySelectorAll('.card:not(.card--wide):not(.card--collection) .card__img')]
+                .filter(img => img.naturalWidth && img.offsetWidth && /\/t\/p\/w\d+\//.test(img.src));
+            const posters = posterImgs.map(img => {
+                const need = img.offsetWidth * dpr, size = +/\/t\/p\/w(\d+)\//.exec(img.src)[1];
+                return { w: img.offsetWidth, size, limit: [92, 154, 185].filter(s => s >= need)[0] || 300, px: img.naturalWidth * img.naturalHeight };
+            });
             return { sizes, weak: document.body.classList.contains('bs-stream-lite'), loadedWide: wide.length,
+                posterSizes: [...new Set(posters.map(p => 'w' + p.size + '@' + p.w))], loadedPosters: posters.length,
+                posterWidths: [...new Set([...root.querySelectorAll('.card:not(.card--wide):not(.card--collection) .card__img')].map(img => img.offsetWidth).filter(Boolean))],
+                posterOver: posters.filter(p => p.size > p.limit).map(p => 'w' + p.size + '>' + p.limit + '@' + p.w),
+                posterDecodedKB: posters.length ? Math.round(posters.reduce((s, p) => s + p.px * 4, 0) / posters.length / 1024) : 0,
                 shotsTransition: shots && getComputedStyle(shots).transitionProperty, enabled: Lampa.Controller.enabled().name };
         });
         assert.ok(metrics.loadedWide, 'после возврата ряд без загруженных кадров');
         const limit = metrics.weak || page.viewportSize().width === 1280 ? 300 : 500;
         assert.ok(metrics.sizes.every(s => +s.slice(1) <= limit), 'размер кадров ' + metrics.sizes + ', предел ' + limit);
+        assert.ok(metrics.loadedPosters, 'на главной нет загруженных постеров');
+        assert.ok(!metrics.posterOver.length, 'постеры крупнее нужного: ' + [...new Set(metrics.posterOver)].join(', '));
         assert.ok(!metrics.shotsTransition || !/(background|all)/.test(metrics.shotsTransition), 'переливается фон Shots');
         const homePeak = peak;
         // Обычный вид: 4 места очереди + 2 запроса вне её (фон Shots, готовый кадр) = 6, предел браузера на адрес.
