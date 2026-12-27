@@ -15105,7 +15105,7 @@ async function serviceTests() {
             const $ = x => (x === '.loading-layer' ? { length: st.loading } : ch);
             $.trim = x => String(x).trim();
             const win = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSStream: { wantsEpisode: () => !!(o && o.stream), playFailed: (c, x) => failed.push(x), episodeDrop() {} } };
-            const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date, Math,
+            const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date: { now: () => clock.now() }, Math,
                 setTimeout: clock.set, clearTimeout: clock.clear, setInterval: clock.every, clearInterval: clock.stop };
             win.window = win; vm.createContext(ctx);
             vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
@@ -15508,29 +15508,43 @@ async function serviceTests() {
  * того же плагина играет. Под заставкой сами жмём вариант, ошибку плагина и мёртвую ссылку считаем отказом и идём дальше. ---- */
 {
     const mkClockA = () => {
-        let now = 1000, timers = [], tid = 0;
+        let now = 1000, timers = [], tid = 0, skew = 0;
         const set = (fn, ms, rep) => { timers.push({ id: ++tid, at: now + (ms || 0), fn, rep: rep ? ms : 0 }); return tid; };
         const drop = id => { timers = timers.filter(x => x.id !== id); };
         return { set: (f, ms) => set(f, ms), clear: drop, every: (f, ms) => set(f, ms, true), stop: drop, now: () => now, pending: () => timers.length,
-            run(ms) { const end = now + ms; for (;;) { timers.sort((a, b) => a.at - b.at); const x = timers[0]; if (!x || x.at > end) break; now = x.at; if (x.rep) x.at += x.rep; else timers.shift(); x.fn(); } now = end; } };
+            // stall: слабый ТВ — время прошло, а таймеры не успели: опоздавшие потом идут подряд, в один и тот же миг
+            stall(ms) { now += ms; },
+            // skew: часы (Date.now) перевели, таймеры идут как шли
+            skew(ms) { skew += ms; }, date: () => now + skew,
+            run(ms) { const end = now + ms; for (;;) { timers.sort((a, b) => a.at - b.at); const x = timers[0]; if (!x || x.at > end) break; now = Math.max(now, x.at); if (x.rep) x.at += x.rep; else timers.shift(); x.fn(); } now = end; } };
     };
     /* Экран плагина: пункты списка (текст), меню «Источник» (балансеры) и «Фильтр» (сезоны) — как у Lampa.Filter: ОК на
      * кнопке зовёт Lampa.Select.show({items, onSelect}); выбор балансера/сезона меняет список. */
     const mk = (o) => {
         o = o || {};
         const clock = mkClockA();
-        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {}), notes = [], pressed = [], failed = [], clicked = [], shown = [], balPicked = [], seasonPicked = [], voicePicked = [], goes = [];
+        const store = Object.assign({ account_email: '', bs_src_z01: 'false', bs_src_showy: 'false', bs_src_lampac_akter: 'false' }, o.store || {}), notes = [], pressed = [], failed = [], clicked = [], shown = [], balPicked = [], seasonPicked = [], voicePicked = [], goes = [], balAt = [], clickAt = [];
         const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
         // st.lists: компонент → {bal: имя текущего балансера, bals: {имя: [тексты пунктов]}, seasons: {номер: [тексты]}, season}
         const st = { comp: 'full', player: false, loading: 0, lists: o.lists || {} };
         const cur = () => st.lists[st.comp];
-        const items = () => { const L = cur(); if (!L) return []; if (L.voices && (!L.seasons || L.vseason === L.season)) return L.voices[L.voice] || []; if (L.seasons) return L.seasons[L.season] || []; return (L.bals && L.bals[L.bal]) || L.items || []; };
-        const elOf = (text, i) => ({ length: 1, text: () => text, find: () => ({ length: 0, text: () => '' }), trigger: () => { clicked.push(st.comp + ':' + (cur().bal || '') + ':' + text); if (o.onClick) o.onClick(text, i, api); } });
-        const itemSet = () => { const a = items(); return { length: a.length, eq: i => elOf(a[i], i), text: () => a.join(' ') }; };
-        const sortBtn = { length: 1, eq: () => sortBtn, trigger: () => { const L = cur(); Lampa.Select.show({ title: 'Источник', items: Object.keys(L.bals || {}).map(n => ({ title: n.toUpperCase(), source: n, selected: n === L.bal, ghost: (L.ghost || []).indexOf(n) >= 0 })), onSelect: a => { balPicked.push(a.source); L.bal = a.source; Lampa.Select.close(); } }); } };   // как Lampa.Filter: выбрал — закрыл меню
+        /* Узлы пунктов (как els[0] у jQuery): пока список тот же — те же объекты; плагин перерисовал (сменили балансер,
+         * сезон, озвучку — L.gen растёт; сменился состав) — другие, прежние «убраны из документа». o.noNodes — узлов
+         * не видно. L.view — что на экране на самом деле (плагин ещё не перерисовал список или рисует в два шага);
+         * L.extra — строк с признаком списка (ready), которые не варианты (у Lampac — «вы смотрели»). */
+        const tokens = new Map();
+        const nodes = () => { const L = cur(); if (!L || o.noNodes) return null; if (L.nodes) return L.nodes; const a = items(), key = [st.comp, L.view ? 'view' + (L.viewGen || 0) : [L.bal, L.season, L.voice, L.gen || 0].join('|'), a.join('\u0001')].join('|');
+            if (!tokens.has(key)) tokens.set(key, a.map((x, i) => ({ node: key + '#' + i }))); return tokens.get(key); };
+        const extraNodes = [{ node: 'watched' }, { node: 'folder' }];
+        const items = () => { const L = cur(); if (!L) return []; if (L.view) return L.view; if (L.voices && (!L.seasons || L.vseason === L.season)) return L.voices[L.voice] || []; if (L.seasons) return L.seasons[L.season] || []; return (L.bals && L.bals[L.bal]) || L.items || []; };
+        const elOf = (text, i) => ({ length: 1, text: () => text, find: () => ({ length: 0, text: () => '' }), trigger: () => { clicked.push(st.comp + ':' + (cur().bal || '') + ':' + text); clickAt.push(clock.now()); if (o.onClick) o.onClick(text, i, api); } });
+        const itemSet = (extra) => { const a = items(), nd = nodes(), set = { length: a.length + (extra || 0), eq: i => (i < (extra || 0) ? elOf('', i) : elOf(a[i - (extra || 0)], i - (extra || 0))), text: () => a.join(' ') };
+            if (nd) for (let i = 0; i < set.length; i++) set[i] = i < (extra || 0) ? extraNodes[i] : nd[i - (extra || 0)];
+            return set; };
+        const sortBtn = { length: 1, eq: () => sortBtn, trigger: () => { const L = cur(); Lampa.Select.show({ title: 'Источник', items: Object.keys(L.bals || {}).map(n => ({ title: n.toUpperCase(), source: n, selected: n === L.bal, ghost: (L.ghost || []).indexOf(n) >= 0 })), onSelect: a => { balPicked.push(a.source); balAt.push(clock.now()); L.bal = a.source; L.gen = (L.gen || 0) + 1; if (o.onBal) o.onBal(a.source, L, api); Lampa.Select.close(); } }); } };   // как Lampa.Filter: выбрал — закрыл меню
         const filtBtn = { length: 1, eq: () => filtBtn, trigger: () => { const L = cur(); const seas = Object.keys(L.seasons || {}).map(n => ({ title: n + ' сезон', index: +n, selected: +n === L.season }));
             const vo = Object.keys(L.voices || {}).map(n => ({ title: n, voice: n, selected: n === L.voice }));
-            Lampa.Select.show({ title: 'Фильтр', items: [{ title: 'Сбросить', reset: true }].concat(vo.length ? [{ title: 'Перевод', stype: 'voice', items: vo }] : []).concat(seas.length ? [{ title: 'Сезон', stype: 'season', items: seas }] : []), onSelect: g => { Lampa.Select.show({ title: g.title, items: g.items, onSelect: b => { if (g.stype === 'voice') { voicePicked.push(b.voice); L.voice = b.voice; if (L.voiceResetsSeason) L.season = 1; } else { seasonPicked.push(b.index); L.season = b.index; } } }); } }); } };
+            Lampa.Select.show({ title: 'Фильтр', items: [{ title: 'Сбросить', reset: true }].concat(vo.length ? [{ title: 'Перевод', stype: 'voice', items: vo }] : []).concat(seas.length ? [{ title: 'Сезон', stype: 'season', items: seas }] : []), onSelect: g => { Lampa.Select.show({ title: g.title, items: g.items, onSelect: b => { if (g.stype === 'voice') { voicePicked.push(b.voice); L.voice = b.voice; if (L.voiceResetsSeason) L.season = 1; } else { seasonPicked.push(b.index); L.season = b.index; } L.gen = (L.gen || 0) + 1; if (o.onFilter) o.onFilter(g.stype, L, api); } }); } }); } };
         const none = { length: 0, eq: () => none, text: () => '', find: () => none, trigger() {}, each() {} };
         const b = (cls, subtitle, comp) => ({ hasClass: c => cls.split(' ').indexOf(c) >= 0, attr: () => subtitle, data: () => subtitle, text: () => 'Онлайн', trigger: () => { pressed.push(subtitle); st.comp = comp; } });
         const card = (o.z01 ? [b('view--online lampac--button', 'Z01 2.1', 'lampac_z')] : []).concat([b('view--online view--online_mod', 'Online Mod', 'online_mod'), b('view--online view--lordfilm', 'Lordfilm', 'lordfilm'), b('view--online smotret24--button', 'Showy', 'smotret24')]);
@@ -15539,7 +15553,7 @@ async function serviceTests() {
             if (/buttons--container/.test(sel)) return { each: f => card.forEach(x => f.call(x)), length: card.length };
             if (sel === '.filter--sort') return cur() && cur().bals ? sortBtn : none;
             if (sel === '.filter--filter') return cur() && (cur().seasons || cur().voices) ? filtBtn : none;
-            if (sel in ITEM) return ITEM[sel] === st.comp ? itemSet() : none;
+            if (sel in ITEM) return ITEM[sel] === st.comp ? itemSet(sel === '.online-prestige.selector' ? cur() && cur().extra : 0) : none;
             return ch;
         } };
         const said = [];
@@ -15554,11 +15568,11 @@ async function serviceTests() {
         const ep = o.ep ? { id: 5, s: o.ep[0], e: o.ep[1] } : null;
         const win = { localStorage: ls, addEventListener() {}, removeEventListener() {}, BSFix: { stopLoading() {}, listed: () => o.listed && o.listed(st), mappedPick: o.mappedPick },
             BSStream: { wantsEpisode: () => !!ep, playFailed: (c, x) => failed.push(x), episodeDrop() {}, playEpisode: (body, c, s2, e2, key) => goes.push('S' + s2 + 'E' + e2 + ' ' + key), _state: { ep } } };
-        const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}) }, console: { log() {} }, JSON, String, Object, Array, Date: { now: clock.now }, Math, parseInt,
+        const ctx = { window: win, Lampa, $, document: { getElementById: () => ({}), documentElement: { contains: n => { if (cur() && cur().inDoc) return cur().inDoc(n); const nd = nodes(); return !!nd && nd.indexOf(n) >= 0; } } }, console: { log() {} }, JSON, String, Object, Array, Date: { now: clock.date }, Math, parseInt,
             setTimeout: clock.set, clearTimeout: clock.clear, setInterval: clock.every, clearInterval: clock.stop };
         win.window = win; vm.createContext(ctx);
         vm.runInContext(fs.readFileSync(path.join(SRC, 'bssources.js'), 'utf8').replace(/\$\(this\)/g, 'this') + ';this.M=BSSources;', ctx);
-        const api = { S: ctx.M, st, notes, pressed, failed, clicked, shown, balPicked, seasonPicked, voicePicked, goes, said, store, body: ch, clock, playerEvents,
+        const api = { S: ctx.M, st, notes, pressed, failed, clicked, shown, balPicked, seasonPicked, voicePicked, goes, said, store, body: ch, clock, playerEvents, balAt, clickAt,
             play() { st.player = true; ctx.M._onPlayer('start'); }, closePlayer() { st.player = false; ctx.M._onPlayer('destroy'); } };
         return api;
     };
@@ -15610,7 +15624,7 @@ async function serviceTests() {
 
     // 5. нерабочие балансеры (по проверке) не берём; выключенные плагином (ghost) — тоже
     r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], vibix: ['v'], hdvb: ['h'], vkmovie: ['k'], fxapi: ['f'] }, ghost: ['hdvb'] } }, store: { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'true' } });
-    r.S.playOn(r.body, film, ''); r.clock.run(2000);
+    r.S.playOn(r.body, film, ''); r.clock.run(600);              // список виден с 0 с: шаг кончается на 0,5 с (было 1,2 с)
     t('балансеры: в плагине выбран тот, что в проверке ничего не включил (cdnvideohub у Showy) — не жмём его, сразу лучший (fxapi)', r.balPicked.join() === 'fxapi' && r.clicked.length === 0);
     r.clock.run(3000);
     if (auto) r.S.linkError('Не удалось извлечь ссылку'); r.clock.run(100);
@@ -15646,10 +15660,137 @@ async function serviceTests() {
         t('VK/Rutube: плагин сам перешёл на VK Видео — жмём ролик с названием, а длину сверяем строго (118 мин при 105 — подделка)', r.clicked.join() === 'smotret24:fxapi:Свободное падение 1080p,smotret24:vkmovie:Свободное падение — фильм HD' && r.S.played(118 * 60) === 'fake');
     }
 
+    {   /* 5а. Свои паузы поиска (2026-12-28, «Смотреть» 4,9 с до видео): список «стоит 3 опроса по 0,4 с» = 1,2 с на каждый
+         * шаг и ещё столько же после смены балансера. Срезаем только там, где список заведомо готов: варианты на экране
+         * и не меняются; после смены — только список из новых узлов. Полусобранный и прежний списки не жмём. */
+        const showy = { bs_src_online_mod: 'false', bs_src_lordfilm: 'false', bs_src_showy: 'true' };
+        const T0 = 1000;                                              // часы стенда стартуют с 1000
+        r = mk({ lists: om({ cdnvideohub: ['HDrezka Studio 1080p'] }) });
+        r.S.playOn(r.body, film, ''); r.clock.run(3000);
+        const tList = r.clickAt[0] - T0;
+        if (process.env.BS_SRC_WAIT) console.log('замер: список виден сразу → наше нажатие через ' + tList + ' мс');
+        t('паузы: список с вариантами стоит — жмём через 0,5 с, а не через 1,2 с', r.clicked.length === 1 && tList >= 500 && tList <= 600);
+        // плагин при смене балансера чистит список сразу, новый приходит через 100 мс
+        const clears = ms => (name, L, a) => { L.view = []; a.clock.set(() => { L.view = null; }, ms); };
+        r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], fxapi: ['f'] } } }, store: showy, onBal: clears(100) });
+        r.S.playOn(r.body, film, ''); r.clock.run(5000);
+        if (process.env.BS_SRC_WAIT) console.log('замер: «плохой» балансер в начале → смена через ' + (r.balAt[0] - T0) + ' мс, нажатие в новом через ' + (r.clickAt[0] - T0) + ' мс (новый список — через 100 мс после смены)');
+        t('паузы: после смены балансера список из новых узлов — срок 1,2 с не досиживаем', r.clicked.join() === 'smotret24:fxapi:f' && r.clickAt[0] - r.balAt[0] <= 600 && r.clickAt[0] - r.balAt[0] >= 350);
+        // то же, но узлов не видно (не jQuery): доказать, что список новый, нечем — весь срок, как раньше
+        r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], fxapi: ['f'] } } }, store: showy, onBal: clears(100), noNodes: true });
+        r.S.playOn(r.body, film, ''); r.clock.run(5000);
+        t('паузы: узлов списка не видно — после смены балансера ждём весь срок 1,2 с', r.clicked.join() === 'smotret24:fxapi:f' && r.clickAt[0] - r.balAt[0] >= 1200);
+        // плагин после смены балансера ещё 1,1 с держит прежний список (те же узлы), потом рисует новый
+        const keeps = ms => (name, L, a) => { L.view = ['x']; L.viewGen = 0; a.clock.set(() => { L.view = null; }, ms); };
+        r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], fxapi: ['f'] } } }, store: showy });
+        r.st.lists.smotret24.view = ['x']; r.st.lists.smotret24.viewGen = 0;      // тот же список и до смены: узлы те же
+        r.S.playOn(r.body, film, ''); r.clock.run(450);
+        r.clock.set(() => { r.st.lists.smotret24.view = null; }, 50 + 1100);
+        r.clock.run(5000);
+        t('паузы: после смены балансера на экране ещё прежний список — его пункт не жмём, ждём новый', r.balPicked.join() === 'fxapi' && r.clicked.join() === 'smotret24:fxapi:f' && r.clickAt[0] - r.balAt[0] >= 1200);
+        // прежний список так и остался (плагин не перерисовал): по сроку — как раньше, жмём что есть
+        r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], fxapi: ['f'] } } }, store: showy });
+        r.st.lists.smotret24.view = ['x']; r.st.lists.smotret24.viewGen = 0;
+        r.S.playOn(r.body, film, ''); r.clock.run(5000);
+        t('паузы: плагин список не перерисовал вовсе — не раньше срока 1,2 с (как раньше)', r.clicked.length === 1 && r.clickAt[0] - r.balAt[0] >= 1200 && r.clickAt[0] - r.balAt[0] <= 1500);
+        // Lampac, сериал: сначала строка «вы смотрели» (признак списка есть, вариантов нет), серии — после ответа TMDB
+        const twoStep = ms => { const q = mk({ ep: [1, 2], lists: { smotret24: { bal: 'fxapi', bals: { fxapi: ['Серия 1', 'Серия 2'], hdvb: ['Серия 1', 'Серия 2'] }, extra: 1, view: [] } }, store: showy });
+            q.S.playOn(q.body, show, ''); q.clock.set(() => { q.st.lists.smotret24.view = null; }, ms); q.clock.run(6000); return q; };
+        r = twoStep(700);
+        t('паузы: список в два шага (строка «вы смотрели», серии через 0,7 с) — балансер не меняем, жмём серию этого', r.balPicked.length === 0 && r.clicked.join() === 'smotret24:fxapi:Серия 2' && r.clickAt[0] - T0 >= 950 && r.clickAt[0] - T0 <= 1300);
+        r = twoStep(4000);
+        t('паузы: одна строка-признак без вариантов 0,8 с и дольше — как раньше, следующий балансер (не раньше)', r.balPicked.join() === 'hdvb' && r.balAt[0] - T0 >= 1000 && r.balAt[0] - T0 <= 1300);
+        // список растёт (варианты приходят порциями чаще, чем раз в 0,25 с) — ждём, пока встанет; первый пункт тот же
+        r = mk({ lists: om({ a: ['v1'] }) });
+        r.st.lists.online_mod.view = ['v1']; r.st.lists.online_mod.viewGen = 0;
+        [200, 400, 600, 800].forEach((ms, i) => r.clock.set(() => { r.st.lists.online_mod.view = ['v1', 'a', 'b', 'c', 'd'].slice(0, i + 2); r.st.lists.online_mod.viewGen = i + 1; }, ms));
+        r.S.playOn(r.body, film, ''); r.clock.run(5000);
+        t('паузы: список ещё дорисовывается — ждём, пока встанет, потом жмём первый вариант', r.clicked.join() === 'online_mod:a:v1' && r.clickAt[0] - T0 >= 1050 && r.clickAt[0] - T0 <= 1300);
+        // слабый ТВ: экран стоял 2 с, опоздавшие опросы пришли подряд — «видел дважды» в один миг не считается
+        r = mk({ lists: om({ a: ['x'] }) });
+        r.st.lists.online_mod.view = [];
+        r.S.playOn(r.body, film, ''); r.clock.run(300);
+        r.st.lists.online_mod.view = null; r.clock.stall(2000); r.clock.run(0);
+        const early = r.clicked.length; r.clock.run(500);
+        t('паузы: слабый ТВ — опоздавшие опросы подряд не засчитываем как «список стоит»; жмём, когда простоит 0,25 с', early === 0 && r.clicked.length === 1);
+        // слой «Загрузка», открытый плеер, «Назад» на заставке посреди опроса — не жмём
+        r = mk({ lists: om({ a: ['x'] }) }); r.st.loading = 1;
+        r.S.playOn(r.body, film, ''); r.clock.run(3000);
+        const underLoad = r.clicked.length; r.st.loading = 0; r.clock.run(600);
+        t('паузы: слой «Загрузка» — не жмём; сняли — жмём через 0,5 с', underLoad === 0 && r.clicked.length === 1);
+        r = mk({ lists: om({ a: ['x'] }) });
+        r.S.playOn(r.body, film, ''); r.clock.run(300); r.S.veilOff(); r.clock.run(3000);
+        t('паузы: заставку сняли посреди опроса (до второго взгляда на список) — ничего не жмём', r.clicked.length === 0);
+        r = mk({ lists: om({ a: ['x'] }) });
+        r.S.playOn(r.body, film, ''); r.clock.run(300); r.st.player = true; r.clock.run(3000);
+        t('паузы: плеер открылся посреди опроса — список за ним не жмём', r.clicked.length === 0);
+        // плеер открыли не мы и сторож его закрыл: прежняя пауза 1,2 с (сторож просит о том же отказе через 0,6 с)
+        r = mk({ lists: om({ a: ['x'], collaps: ['y'] }) }); r.st.player = true;
+        r.S.playOn(r.body, film, ''); r.clock.run(300); r.play(); r.clock.run(1000);
+        const tClose = r.clock.now(); r.closePlayer(); r.clock.run(5000);
+        t('паузы: плеер закрыт сторожем, список уже на экране — раньше 1,2 с пункт не жмём', r.clicked.length === 1 && r.clickAt[0] - tClose >= 1200 && r.clickAt[0] - tClose <= 1500);
+        // шаг, начатый bsfix.js (BSSources.step): тоже не раньше 1,2 с
+        r = mk({ lists: om({ a: ['x'] }) }); r.st.lists.online_mod.view = [];
+        r.S.playOn(r.body, film, ''); r.clock.run(2000); r.st.lists.online_mod.view = null;
+        const tStep = r.clock.now(); r.S.step(); r.clock.run(5000);
+        t('паузы: шаг начал bsfix.js (step) — не раньше 1,2 с от него', r.clicked.length === 1 && r.clickAt[0] - tStep >= 1200 && r.clickAt[0] - tStep <= 1500);
+        {   /* проверка кода 2026-12-28: каждое условие опроса и метки — своим тестом (L.nodes — узлы пунктов как есть,
+             * L.inDoc — что ответит document.contains) */
+            const bad = () => ({ smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], fxapi: ['f'] } } });
+            // новый список нарисован, но прежний первый пункт ещё в документе (плагин дописал новое рядом со старым)
+            r = mk({ lists: bad(), store: showy, onBal: (name, L, a) => { L.inDoc = () => true; a.clock.set(() => { L.inDoc = null; }, 1100); } });
+            r.S.playOn(r.body, film, ''); r.clock.run(5000);
+            t('паузы: первый пункт другой, но прежний узел ещё в документе — срок 1,2 с досиживаем', r.clicked.join() === 'smotret24:fxapi:f' && r.clickAt[0] - r.balAt[0] >= 1200);
+            // прежний узел «убран», а первым пунктом стоит он же — список не новый
+            r = mk({ lists: bad(), store: showy });
+            Object.assign(r.st.lists.smotret24, { view: ['x'], nodes: [{ node: 'old' }], inDoc: () => false });
+            r.S.playOn(r.body, film, ''); r.clock.run(5000);
+            t('паузы: первым пунктом тот же узел — список не новый, срок 1,2 с досиживаем', r.balPicked.join() === 'fxapi' && r.clicked.length === 1 && r.clickAt[0] - r.balAt[0] >= 1200);
+            // список перерисовывают раз в 0,2 с: число пунктов то же, узлы другие (все / только первый / только последний)
+            const redraw = which => { const q = mk({ lists: om({ a: ['v1', 'v2', 'v3'] }) }), L = q.st.lists.online_mod; L.view = ['v1', 'v2', 'v3']; L.nodes = [{ n: 0 }, { n: 1 }, { n: 2 }];
+                [200, 400, 600, 800].forEach(ms => q.clock.set(() => { L.nodes = L.nodes.map((x, i) => (which === 'all' || (which === 'first' && i === 0) || (which === 'last' && i === 2) ? { n: i, ms } : x)); }, ms));
+                q.S.playOn(q.body, film, ''); q.clock.run(5000); return q.clicked.length === 1 && q.clickAt[0] - T0 >= 1050 && q.clickAt[0] - T0 <= 1300; };
+            t('паузы: список перерисовывают теми же пунктами (узлы новые) — ждём, пока встанет', redraw('all'));
+            t('паузы: меняется только первый узел — ждём', redraw('first'));
+            t('паузы: меняется только последний узел — ждём', redraw('last'));
+            // пункты вставляют в середину: первый и последний узлы те же, число растёт
+            r = mk({ lists: om({ a: ['v1'] }) });
+            const Lm = r.st.lists.online_mod, A = { n: 'a' }, B = { n: 'b' }; Lm.view = ['v1', 'v9']; Lm.nodes = [A, B];
+            [200, 400, 600, 800].forEach((ms, i) => r.clock.set(() => { Lm.view = ['v1'].concat(Array.from({ length: i + 1 }, (x, k) => 'm' + k), ['v9']); Lm.nodes = [A].concat(Lm.view.slice(1, -1).map(x => ({ n: x })), [B]); }, ms));
+            r.S.playOn(r.body, film, ''); r.clock.run(5000);
+            t('паузы: пункты вставляют в середину (края те же, число растёт) — ждём', r.clicked.length === 1 && r.clickAt[0] - T0 >= 1050 && r.clickAt[0] - T0 <= 1300);
+            // «в списке ещё прежний сезон»: плагин перерисовывает список 2,3 с — три попытки не должны уложиться в 1,5 с
+            let rs = null; const epsQ = n => Array.from({ length: n }, (x, i) => 'Серия ' + (i + 1) + ' 720p / Voize');
+            rs = mk({ ep: [3, 12], lists: { online_mod: { bal: 'collaps', bals: { collaps: [] }, seasons: { 1: epsQ(28), 3: epsQ(12) }, season: 1 } },
+                listed: () => (rs && rs.seasonPicked.length && rs.clock.now() < T0 + 2300 ? { season: 1, eps: Array.from({ length: 28 }, (x, i) => i + 1) } : null) });
+            rs.S.playOn(rs.body, show, ''); rs.clock.run(8000);
+            t('паузы: сезон сменили, плагин 2,3 с отдаёт список прежнего — ждём по 1,2 с и жмём серию нужного', rs.clicked.join() === 'online_mod:collaps:Серия 12 720p / Voize' && rs.pressed.length === 1);
+            // срок после смены балансера не обнуляем, кто бы ни позвал autoTry (опрос после нашего нажатия — linkWait)
+            r = mk({ lists: om({ a: ['x'], collaps: ['y'] }), noNodes: true });
+            r.S.playOn(r.body, film, ''); r.clock.run(880);          // нажали на 0,5 с; опрос linkWait — на 0,9 и 1,3 с
+            const den = r.S.giveUp('online_mod', 'denied'); r.clock.run(5000);
+            t('паузы: балансер сменили во время ожидания ссылки — срок 1,2 с не обнуляется (узлов не видно)', den === true && r.balPicked.join() === 'collaps' && r.clicked.length === 2 && r.clickAt[1] - r.balAt[0] >= 1200 && r.clickAt[1] - r.balAt[0] <= 1500);
+            // часы ТВ перевели назад на час посреди поиска — шаг не виснет
+            r = mk({ lists: { smotret24: { bal: 'cdnvideohub', bals: { cdnvideohub: ['x'], fxapi: ['f'] } } }, store: showy, noNodes: true });
+            r.S.playOn(r.body, film, ''); r.clock.run(600); r.clock.skew(-3600000); r.clock.run(9000);
+            t('паузы: часы перевели назад после смены балансера — срок «на час» не ждём, вариант нажат', r.balPicked.join() === 'fxapi' && r.clicked.join() === 'smotret24:fxapi:f');
+        }
+        // сериал: сменили сезон — список сезона из новых узлов, жмём серию без досиживания срока
+        r = mk({ ep: [3, 12], lists: { online_mod: { bal: 'collaps', bals: { collaps: [] }, seasons: { 1: ((n) => Array.from({ length: n }, (x, i) => 'Серия ' + (i + 1) + ' 720p / Voize'))(28), 3: ((n) => Array.from({ length: n }, (x, i) => 'Серия ' + (i + 1) + ' 720p / Voize'))(12) }, season: 1 } }, onFilter: (kind, L, a) => { L.view = []; a.clock.set(() => { L.view = null; }, 100); } });
+        r.S.playOn(r.body, show, ''); r.clock.run(5000);
+        if (process.env.BS_SRC_WAIT) console.log('замер: сериал, смена сезона → серия нажата через ' + (r.clickAt[0] - T0) + ' мс (новый список — через 100 мс после смены)');
+        t('паузы: сменили сезон — жмём серию нового списка, не прежнего', r.seasonPicked.join() === '3' && r.clicked.join() === 'online_mod:collaps:Серия 12 720p / Voize' && r.clickAt[0] - T0 <= 1300);
+        // сезон сменили, а плагин 1 с держит список прежнего сезона (в нём тоже есть 12-я серия) — её не жмём
+        r = mk({ ep: [3, 12], lists: { online_mod: { bal: 'collaps', bals: { collaps: [] }, seasons: { 1: ((n) => Array.from({ length: n }, (x, i) => 'Серия ' + (i + 1) + ' 720p / Voize'))(28).map(x => x + ' S1'), 3: ((n) => Array.from({ length: n }, (x, i) => 'Серия ' + (i + 1) + ' 720p / Voize'))(12) }, season: 1 } } });
+        const L1 = r.st.lists.online_mod; L1.view = L1.seasons[1]; L1.viewGen = 0;
+        r.S.playOn(r.body, show, ''); r.clock.run(450); r.clock.set(() => { L1.view = null; }, 50 + 1000); r.clock.run(5000);
+        t('паузы: сменили сезон, на экране ещё прежний — серию с тем же номером из него не жмём', r.clicked.join() === 'online_mod:collaps:Серия 12 720p / Voize');
+    }
+
     // 6. сериал: сезон — фильтром плагина, серия — по номеру; чужую серию не включаем
     const eps = n => Array.from({ length: n }, (x, i) => 'Серия ' + (i + 1) + ' 720p / Voize');
     r = mk({ ep: [3, 12], lists: { online_mod: { bal: 'collaps', bals: { collaps: [] }, seasons: { 1: eps(28), 2: eps(30), 3: eps(12) }, season: 1 } } });
-    r.S.playOn(r.body, show, ''); r.clock.run(2000);
+    r.S.playOn(r.body, show, ''); r.clock.run(600);
     t('серия: нужен 3 сезон — открываем его фильтром плагина (меню не показываем)', r.seasonPicked.join() === '3' && r.shown.length === 0 && r.clicked.length === 0);
     r.clock.run(4000);
     t('серия: в списке сезона жмём серию 12', r.clicked.join() === 'online_mod:collaps:Серия 12 720p / Voize');
@@ -16911,9 +17052,9 @@ async function serviceTests() {
 
     // --- второй «Смотреть» после отмены ---
     r = mk({ lists: om({ a: ['x'] }), onClick: (x, a) => { a.later(() => a.tryPlay('u2'), 500); } });
-    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.back(); r.clock.run(5000);
+    r.S.playOn(r.body, film, ''); r.clock.run(600); r.back(); r.clock.run(5000);   // нажали на 0,5 с, ссылка — на 1,0 с
     t('второй «Смотреть»: первый отменён до ссылки — плеер не включился', r.plays.length === 0 && r.clicked.length === 1);
-    r.S.playOn(r.body, film, ''); r.clock.run(1300);
+    r.S.playOn(r.body, film, ''); r.clock.run(600);
     t('второй «Смотреть»: поиск начат заново — заставка, тот же источник, вариант нажат один раз', !!r.S._veil() && r.pressed.join() === 'Online Mod,Online Mod' && r.clicked.length === 2 && r.S._lateBlocked() === false);
     r.clock.run(600);
     t('второй «Смотреть»: его ссылка включает плеер', r.plays.join() === 'u2' && r.S._veil() && r.S._veil().playing === true);
@@ -16983,7 +17124,7 @@ async function serviceTests() {
     }
     // сроки шагов — прежние (успех не режем): шаг источника 8 с / 30 с, ссылка 12 с, общий срок 75 с
     r = mk({ lists: om({ a: ['x'] }) });
-    r.S.playOn(r.body, film, ''); r.clock.run(1300); r.clock.run(11800);
+    r.S.playOn(r.body, film, ''); r.clock.run(600); r.clock.run(11800);   // нажали на 0,5 с — ссылку ждём до 12,5 с
     const waitLink = r.pressed.length === 1 && r.S._run() && r.clicked.length === 1;
     r.clock.run(200);
     t('сроки: ссылку после нашего ОК ждём 12 с, как раньше, — потом следующий источник', waitLink && r.top().component === 'full' && /Online Mod/.test(r.said.join('|')));
