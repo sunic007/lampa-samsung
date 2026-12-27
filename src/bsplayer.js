@@ -1868,23 +1868,41 @@ var BSPlayer = (function () {
      * ≤ abrBandWidthUpFactor (0,7) × оценка сети; CDN, который отдаёт поток почти со скоростью фильма, такой оценки не
      * даёт никогда. dash.js в этом случае решает по буферу (BOLA) — делаем так же: буфер впереди ≥ 25 с, 2 мин без
      * остановок, уровень ниже верхнего разрешённого (hls.maxAutoLevel — учитывает autoLevelCapping/capLevelToPlayerSize/
-     * HDCP) — на один уровень вверх, не чаще раза в 30 с. Ставим hls.loadLevel (следующий скачиваемый кусок), а не
-     * nextLevel/currentLevel: те сбрасывают уже скачанный буфер (nextLevelSwitch → flushMainBuffer). Остановка или буфер
-     * < 10 с после нашего шага — назад в авто (loadLevel = -1, у hls.js снова работает аварийный шаг вниз) и 10 мин без
-     * шагов. Перемотка — назад в авто без штрафа. Качество, выбранное человеком вручную, не трогаем. Только hls.js
-     * (внутренний плеер); AVPlay не трогаем. Выключатель: localStorage bs_hls_abr_up = 'false'. Проверка: tests/hls-abr-up.mjs. */
-    var ABR_UP = { up: 25, down: 10, quiet: 120000, every: 30000, penalty: 600000, tick: 1000 };
-    /** Решение (чистая функция). st: { buf, playing, seeking, cur, max, manual, ours, startAt, lastStall, lastStep, offUntil }.
-     *  Ответ: 'up' — на уровень вверх, 'auto' — назад в авто со штрафом, 'user' — человек выбрал качество сам, '' — ничего. */
+     * HDCP; уровень с другим CODECS или с ошибками загрузки пропускаем) — на один уровень вверх, не чаще раза в 30 с.
+     * Ставим hls.loadLevel (следующий скачиваемый кусок), а не nextLevel/currentLevel: те сбрасывают уже скачанный буфер
+     * (nextLevelSwitch → flushMainBuffer). Держим уровень вручную только до первого скачанного куска этого уровня, потом
+     * loadLevel = -1: в авто hls.js для уже скачанного уровня берёт множитель 0,95, а не 0,7 (findBestLevel: уровень
+     * ≤ lastLoadedFragLevel), то есть остаётся на нём, если сеть тянет, — и снова работают его аварийный шаг вниз
+     * (_abandonRulesCheck) и поиск другого уровня при ошибках загрузки (в ручном режиме их нет). Штраф — 10 мин без
+     * шагов: остановка, буфер < 10 с или hls.js опустил ниже нашего шага в течение минуты после шага; ошибка загрузки,
+     * пока держим уровень. Перемотка — назад в авто без штрафа (сдвиг < 2 с — это hls.js перепрыгнул дырку, не перемотка).
+     * Качество, выбранное человеком, не трогаем. Прямой эфир — без шагов. Только hls.js (внутренний плеер); AVPlay не
+     * трогаем. Выключатель: localStorage bs_hls_abr_up = 'false'. Проверка: tests/hls-abr-up.mjs. */
+    var ABR_UP = { up: 25, down: 10, quiet: 120000, every: 30000, hold: 60000, penalty: 600000, tick: 1000 };
+    var abrUserAt = 0;
+    var ABR_LOAD_ERR = /^(frag|level|key)Load(Error|TimeOut)$/;
+    /** Решение (чистая функция). st: { buf, playing, seeking, cur, max, manual, ours, recent, atEnd, live, startAt, lastStall,
+     *  lastStep, offUntil }; max — уровень, на который можно шагнуть (-1 — некуда), ours — уровень, который держим сейчас
+     *  вручную, recent — наш шаг был меньше минуты назад. Ответ: 'up' — на уровень вверх, 'auto' — назад в авто со штрафом,
+     *  'user' — человек выбрал качество сам, '' — ничего. */
     function abrUpDecide(st, now, cfg) {
         cfg = cfg || ABR_UP;
         if (!st) return '';
         if (st.manual !== -1 && st.manual !== st.ours) return 'user';
-        if (st.ours >= 0 && !st.seeking && st.buf < cfg.down) return 'auto';
-        if (now < st.offUntil || !st.playing || st.seeking) return '';
+        if ((st.ours >= 0 || st.recent) && !st.seeking && !st.atEnd && st.buf < cfg.down) return 'auto';
+        if (now < st.offUntil || !st.playing || st.seeking || st.live) return '';
         if (st.buf < cfg.up || now - Math.max(st.startAt, st.lastStall) < cfg.quiet || now - st.lastStep < cfg.every) return '';
         if (!(st.cur >= 0) || !(st.max > st.cur)) return '';
         return 'up';
+    }
+    /** Следующий уровень выше cur (не выше max): тот же CODECS, без ошибок загрузки; -1 — некуда. */
+    function abrNext(lv, cur, max) {
+        var base = lv && lv[cur] && lv[cur].codecSet;
+        for (var j = cur + 1; lv && j <= max && j < lv.length; j++) {
+            var l = lv[j];
+            if (l && (!base || !l.codecSet || l.codecSet === base) && !(l.loadError > 0)) return j;
+        }
+        return -1;
     }
     function abrFwd(v) {
         try {
@@ -1893,47 +1911,64 @@ var BSPlayer = (function () {
         } catch (e) {}
         return 0;
     }
+    function abrRelease(h) { try { if (!h.autoLevelEnabled) h.loadLevel = -1; } catch (e) {} }
     function abrAuto(h, g, now, why, penalty) {
         g.ours = -1;
-        if (penalty) g.offUntil = now + ABR_UP.penalty;
-        try { h.loadLevel = -1; } catch (e) {}
+        if (penalty) { g.offUntil = now + ABR_UP.penalty; g.stepTo = -1; }
+        abrRelease(h);
         log('качество: назад в авто —', why);
     }
+    function abrRecent(g, now) { return g.stepTo >= 0 && now - g.lastStep < ABR_UP.hold; }
     function abrStall(h, g) {
         var now = Date.now();
         g.lastStall = now;
-        if (g.ours >= 0) abrAuto(h, g, now, 'остановка после шага вверх, 10 мин без шагов', true);
+        if (g.ours >= 0 || abrRecent(g, now)) abrAuto(h, g, now, 'остановка после шага вверх, 10 мин без шагов', true);
     }
     function abrTick(h) {
         var g = h.__bsAbr, v = g && g.media;
         if (!g || !v || h.media !== v) { abrStop(h); return; }
         if (lsGet('bs_hls_abr_up') === 'false') { if (g.ours >= 0) abrAuto(h, g, Date.now(), 'выключено', false); return; }
         if (g.offUntil === Infinity) return;
-        var lv = h.levels, now = Date.now(), cur = -1, max = -1, manual = -1;
+        var lv = h.levels, now = Date.now(), cur = -1, max = -1, manual = -1, auto = true;
         if (!lv || lv.length < 2) return;
-        try { cur = h.loadLevel; max = h.maxAutoLevel; manual = h.autoLevelEnabled ? -1 : h.manualLevel; } catch (e) { return; }
+        try { cur = h.loadLevel; max = h.maxAutoLevel; auto = h.autoLevelEnabled; manual = auto ? -1 : h.manualLevel; } catch (e) { return; }
         if (typeof manual !== 'number') manual = -1;
-        var buf = abrFwd(v), playing = !v.paused && !v.ended && v.readyState >= 3;
+        var buf = abrFwd(v), playing = !v.paused && !v.ended && v.readyState >= 3, dur = v.duration, d = lv[cur] && lv[cur].details;
+        g.lastT = v.currentTime;
         // остановка без события waiting (старые движки): играем, а буфера нет
         if (g.started && !v.paused && !v.ended && !v.seeking && buf < 0.5 && v.readyState < 3) abrStall(h, g);
         if (playing) g.started = true;
-        var act = abrUpDecide({ buf: buf, playing: playing, seeking: v.seeking, cur: cur, max: max, manual: manual, ours: g.ours,
+        // человек выбрал качество в меню плеера после начала просмотра (в том числе тот же уровень, что держим мы)
+        if (abrUserAt > g.startAt && manual !== -1) { g.ours = -1; g.offUntil = Infinity; log('качество выбрано вручную — шаги вверх выключены'); return; }
+        // hls.js в авто опустил ниже нашего шага вскоре после него — сеть не тянет: штраф (уровень выбирает hls.js)
+        if (auto && g.ours < 0 && abrRecent(g, now) && cur >= 0 && cur < g.stepTo) {
+            g.offUntil = now + ABR_UP.penalty; g.stepTo = -1;
+            log('качество: hls.js опустил после шага вверх — 10 мин без шагов');
+            return;
+        }
+        var to = cur >= 0 ? abrNext(lv, cur, max) : -1;
+        var act = abrUpDecide({ buf: buf, playing: playing, seeking: v.seeking, cur: cur, max: to, manual: manual, ours: g.ours,
+            recent: abrRecent(g, now), atEnd: isFinite(dur) && dur > 0 && dur - v.currentTime - buf < 1, live: !isFinite(dur) || !!(d && d.live),
             startAt: g.startAt, lastStall: g.lastStall, lastStep: g.lastStep, offUntil: g.offUntil }, now, ABR_UP);
         if (act === 'user') { g.ours = -1; g.offUntil = Infinity; log('качество выбрано вручную — шаги вверх выключены'); }
         else if (act === 'auto') abrAuto(h, g, now, 'буфер ' + buf.toFixed(1) + ' с после шага вверх, 10 мин без шагов', true);
         else if (act === 'up') {
-            var to = cur + 1, a = lv[cur] || {}, b = lv[to] || {}, from = a.height ? a.height + 'p' : 'ур. ' + cur, dest = b.height ? b.height + 'p' : 'ур. ' + to;
+            var a = lv[cur] || {}, b = lv[to] || {}, from = a.height ? a.height + 'p' : 'ур. ' + cur, dest = b.height ? b.height + 'p' : 'ур. ' + to;
             try { h.loadLevel = to; } catch (e) { return; }
-            g.ours = to; g.lastStep = now; g.steps++;
+            g.ours = g.stepTo = to; g.lastStep = now; g.steps++;
             psAbrAt = now;
             log('качество: шаг вверх по буферу', from + '→' + dest, 'буфер ' + Math.round(buf) + ' с');
             if (ps) { psRunCheck(); psCnt.up++; psNote('q', 'шаг вверх по буферу ' + from + '→' + dest + ' (буфер ' + Math.round(buf) + ' с)'); }
         }
     }
-    function abrStop(h) {
+    /** Снять таймер и слушатели. Уровень, который держим вручную, отпускаем в авто (кроме hls.destroy): ядро отключает и
+     *  снова подключает видео (заставка на паузе), и без этого hls.js остался бы на нём до конца фильма. */
+    function abrStop(h, destroying) {
         var g = h && h.__bsAbr;
         if (!g) return;
         clearInterval(g.timer); g.timer = 0;
+        if (g.ours >= 0 && !destroying) abrRelease(h);
+        g.ours = -1;
         if (g.media) { try { g.media.removeEventListener('waiting', g.onWait); g.media.removeEventListener('seeking', g.onSeek); } catch (e) {} }
         g.media = null; g.onWait = g.onSeek = null;
         h.__bsAbr = null;
@@ -1941,20 +1976,33 @@ var BSPlayer = (function () {
     function abrStart(h, v) {
         abrStop(h);
         if (!v || typeof v.addEventListener !== 'function' || lsGet('bs_hls_abr_up') === 'false') return;
-        var g = h.__bsAbr = { media: v, ours: -1, startAt: Date.now(), lastStall: 0, lastStep: 0, offUntil: 0, steps: 0, started: false, timer: 0 };
+        var g = h.__bsAbr = { media: v, ours: -1, stepTo: -1, startAt: Date.now(), lastStall: 0, lastStep: 0, offUntil: 0, steps: 0, started: false, lastT: -1, timer: 0 };
         g.onWait = function () { if (!v.seeking && g.started && abrFwd(v) < 0.5) abrStall(h, g); };
-        // перемотка: буфер с нуля — не остановка сети; наш уровень отпускаем без штрафа, тишину считаем заново
-        g.onSeek = function () { g.started = false; g.startAt = Date.now(); if (g.ours >= 0) abrAuto(h, g, Date.now(), 'перемотка', false); };
+        // перемотка: буфер с нуля — не остановка сети; наш уровень отпускаем без штрафа, тишину считаем заново.
+        // Сдвиг меньше 2 с — это hls.js перепрыгнул дырку в буфере (gap-controller), не человек
+        g.onSeek = function () {
+            if (g.lastT >= 0 && Math.abs(v.currentTime - g.lastT) < 2) return;
+            g.started = false; g.startAt = Date.now();
+            if (g.ours >= 0) abrAuto(h, g, Date.now(), 'перемотка', false);
+        };
         v.addEventListener('waiting', g.onWait);
         v.addEventListener('seeking', g.onSeek);
         g.timer = setInterval(function () { try { abrTick(h); } catch (e) { abrStop(h); } }, ABR_UP.tick);
     }
     function abrUpEvent(h, ev, d) {
-        if (ev === 'hlsMediaAttached') abrStart(h, (d && d.media) || h.media);
-        else if (ev === 'hlsMediaDetaching' || ev === 'hlsDestroying') abrStop(h);
-        else if (!h.__bsAbr) return;
-        else if (ev === 'hlsManifestLoading') { var g = h.__bsAbr; g.ours = -1; g.lastStep = g.lastStall = g.offUntil = 0; g.steps = 0; g.startAt = Date.now(); g.started = false; }
-        else if (ev === 'hlsError' && d && d.details === 'bufferStalledError') abrStall(h, h.__bsAbr);
+        if (ev === 'hlsMediaAttached') { abrStart(h, (d && d.media) || h.media); return; }
+        if (ev === 'hlsMediaDetaching' || ev === 'hlsDestroying') { abrStop(h, ev === 'hlsDestroying'); return; }
+        var g = h.__bsAbr;
+        if (!g) return;
+        if (ev === 'hlsManifestLoading') { g.ours = g.stepTo = -1; g.lastStep = g.lastStall = g.offUntil = 0; g.steps = 0; g.startAt = Date.now(); g.started = false; }
+        else if (ev === 'hlsFragLoaded' && g.ours >= 0 && d && d.frag && (!d.frag.type || d.frag.type === 'main') && d.frag.level === g.ours) {
+            // кусок нашего уровня скачан — дальше авто (если человек сам не выбрал это качество в меню)
+            if (abrUserAt > g.lastStep) { g.ours = -1; g.offUntil = Infinity; return; }
+            g.ours = -1; abrRelease(h);
+        }
+        else if (ev === 'hlsError' && d && d.details === 'bufferStalledError') abrStall(h, g);
+        else if (ev === 'hlsError' && d && g.ours >= 0 && ABR_LOAD_ERR.test(String(d.details || '')))
+            abrAuto(h, g, Date.now(), 'ошибка загрузки ' + d.details + ' на нашем уровне, 10 мин без шагов', true);
     }
     function hookHls() {
         var H = window.Hls;
@@ -2124,7 +2172,7 @@ var BSPlayer = (function () {
             v.follow('progress', function (e) { try { psProgress(e); } catch (err) {} });
             v.follow('error', function (e) { try { psError(e); } catch (err) {} });
             v.follow('subs', function (e) { try { psSubsEvent(e); } catch (err) {} });
-            try { Lampa.PlayerPanel.listener.follow('quality', function () { if (ps) ps.manualAt = Date.now(); }); } catch (e) {}
+            try { Lampa.PlayerPanel.listener.follow('quality', function () { abrUserAt = Date.now(); if (ps) ps.manualAt = abrUserAt; }); } catch (e) {}
             try { document.addEventListener('visibilitychange', function () { if (!document.hidden) psResumed(Date.now()); }); } catch (e) {}
             v.follow('timeupdate', onTime);
             v.follow('tracks', onTracks);
@@ -2140,7 +2188,7 @@ var BSPlayer = (function () {
 
     return { start: start, hasEndMark: hasEndMark, voiceMenu: voiceKey,
         _voice: { hook: hookGear, begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss, _hlsSeg: { hook: hlsSegTimeout, cfg: hlsSegCfg, isPlaylist: hlsIsPlaylist, hookHls: hookHls },
-        _abrUp: { cfg: ABR_UP, decide: abrUpDecide, event: abrUpEvent, tick: abrTick, stop: abrStop, state: function (h) { return h && h.__bsAbr ? h.__bsAbr : null; } },
+        _abrUp: { cfg: ABR_UP, decide: abrUpDecide, next: abrNext, user: function () { abrUserAt = Date.now(); }, event: abrUpEvent, tick: abrTick, stop: abrStop, state: function (h) { return h && h.__bsAbr ? h.__bsAbr : null; } },
         _ps: { host: psHost, verdict: psVerdict, text: psText, collect: psCollect, begin: psBegin, end: psEnd, show: psShow, hide: psHide, toggle: psToggle, on: psOn,
             wait: psWait, resume: psResume, time: psTime, hls: psHlsEvent, avInfo: psAvInfo, state: function () { return ps; }, timer: function () { return psTimer; }, box: function () { return psBox; }, tick: psTick,
             note: psNote, clean: psClean, proxy: psProxy, report: psReport, bytes: psBytes, next: psNextPage, qr: psQr, error: psError, device: psDevice, cnt: function () { return psCnt; }, resumed: psResumed, RESUME_GRACE: PS_RESUME_GRACE, log: function () { return psLog; }, QR_BYTES: PS_QR_BYTES },

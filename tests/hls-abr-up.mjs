@@ -3,14 +3,19 @@
 // остановок нет, буфер 37 с. hls.js идёт вверх, только если битрейт ≤ abrBandWidthUpFactor (0,7) × оценка сети, а CDN,
 // который отдаёт поток почти со скоростью фильма, такую оценку не даёт никогда. dash.js в этом случае решает по буферу
 // (BOLA). Наш шаг: буфер впереди ≥ 25 с, 2 мин без остановок, качество ниже верхнего разрешённого — на один уровень вверх
-// (hls.loadLevel, без сброса буфера), не чаще раза в 30 с; остановка или буфер < 10 с после нашего шага — назад в авто и
-// 10 мин без шагов.
+// (hls.loadLevel, без сброса буфера), не чаще раза в 30 с; уровень держим вручную только до первого его куска, дальше —
+// авто hls.js (для уже скачанного уровня множитель 0,95, а не 0,7 — остаётся, если сеть тянет); остановка, буфер < 10 с
+// или ошибка загрузки после нашего шага — назад в авто и 10 мин без шагов.
 //
 // Проверка в настоящем Chrome (нужен H.264 в MSE — у Chromium из playwright его нет, берём channel 'chrome'):
-//   off   — выключатель bs_hls_abr_up=false (как без нас): сеть 1,3 Мбит/с, уровни 300/600/1000 кбит/с — буфер полный,
-//           остановок нет, а hls.js сидит на 600 и до 1000 не поднимается (1000 > 0,7 × 1,3 М);
-//   on    — наш шаг: поднимается до 1000, остановок нет;
-//   stall — после нашего шага сеть падает до 0,4 Мбит/с: буфер тает — возврат в авто, шаги выключены на 10 мин.
+//   off      — выключатель bs_hls_abr_up=false (как без нас): сеть 1,5 Мбит/с (оценка hls.js ~1,2 М), уровни 300/600/1000
+//              кбит/с — буфер полный, остановок нет, а hls.js сидит на 600 и до 1000 не поднимается (1000 > 0,7 × 1,2 М);
+//   on       — наш шаг: поднимается до 1000, после первого куска 1000 отпускаем в авто — hls.js остаётся на 1000
+//              (0,95 × 1,2 М > 1000), остановок нет;
+//   stall    — после нашего шага сеть падает до 0,4 Мбит/с: буфер тает — возврат в авто со штрафом, hls.js опускается сам,
+//              настоящая остановка (если есть) — уже после возврата в авто, шагов больше нет;
+//   reattach — сразу после шага видео отключают и подключают снова (так ядро делает с заставкой на паузе) — авто, а не
+//              «выбрано вручную» до конца фильма.
 // Пороги в проверке ускорены (BSPlayer._abrUp.cfg: буфер 20/5 с, тишина 10 с, шаг раз в 8 с) — логика та же.
 // Поток — куски tests/fixtures/hls-slow (16 с, ~28 КБ), повторены 10 раз через EXT-X-DISCONTINUITY; каждый уровень —
 // те же куски, добитые пустыми пакетами TS (PID 0x1FFF) до размера «битрейт × 16 с», отдаются по капле со скоростью сети.
@@ -24,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), SRC = path.join(HERE, '..', 'src'), FX = path.join(HERE, 'fixtures', 'hls-slow');
-const LEVELS = [300000, 600000, 1000000], NET = 1300000, NET_SLOW = 400000, SEG = 16, LOOPS = 10, RUN_MS = 60000;
+const LEVELS = [300000, 600000, 1000000], NET = 1500000, NET_SLOW = 400000, SEG = 16, LOOPS = 10, RUN_MS = 60000;
 const BASE_TS = [0, 1, 2].map(n => fs.readFileSync(path.join(FX, 's' + n + '.ts')));
 const NULL_PKT = Buffer.alloc(188, 0xff); NULL_PKT[0] = 0x47; NULL_PKT[1] = 0x1f; NULL_PKT[2] = 0xff; NULL_PKT[3] = 0x10;
 const padded = {};
@@ -98,7 +103,7 @@ async function run(mode) {
         const A = window.BSPlayer && BSPlayer._abrUp;
         if (A && A.cfg) { A.cfg.up = 20; A.cfg.down = 5; A.cfg.quiet = 10000; A.cfg.every = 8000; }
         if (window.BSPlayer && BSPlayer._hlsSeg && BSPlayer._hlsSeg.hookHls) BSPlayer._hlsSeg.hookHls();
-        const t0 = performance.now(), S = window.S = { mode, hasAbr: !!A, first: 0, waitAfterFirst: 0, frags: [], maxBuf: 0, maxLvl: -1, slowAt: 0, err: [] };
+        const t0 = performance.now(), S = window.S = { mode, hasAbr: !!A, first: 0, waitAfterFirst: 0, frags: [], maxBuf: 0, maxLvl: -1, slowAt: 0, err: [], waits: [] };
         const timeout = 10000;
         const h = window.h = new Hls({ manifestLoadTimeout: timeout, manifestLoadMaxRetryTimeout: 30000, renderTextTracksNatively: false,
             xhrSetup: function xhrSetup(xhr) { xhr.timeout = timeout; } });
@@ -107,14 +112,15 @@ async function run(mode) {
         h.on(Hls.Events.ERROR, (_, d) => { S.err.push(d.details + (d.fatal ? ' fatal' : '')); });
         h.loadSource('/p/' + mode + '/master.m3u8'); h.attachMedia(v);
         h.on(Hls.Events.MANIFEST_PARSED, () => { v.play().catch(() => {}); });
-        v.addEventListener('waiting', () => { if (S.first && !v.seeking) S.waitAfterFirst++; });
+        v.addEventListener('waiting', () => { if (S.first && !v.seeking) { S.waitAfterFirst++; S.waits.push(Math.round(performance.now() - t0)); } });
         v.addEventListener('timeupdate', () => { if (!S.first && v.currentTime > 0.2) S.first = performance.now() - t0; });
         setInterval(() => {
             const bf = v.buffered; let a = 0;
             for (let i = 0; i < bf.length; i++) if (bf.start(i) <= v.currentTime + 0.3 && bf.end(i) >= v.currentTime) a = bf.end(i) - v.currentTime;
             S.buf = a; if (a > S.maxBuf) S.maxBuf = a; S.t = v.currentTime; S.auto = h.autoLevelEnabled; S.bw = Math.round(h.bandwidthEstimate || 0);
             const st = A && A.state ? A.state(h) : null;
-            S.steps = st ? st.steps : 0; S.off = st ? st.offUntil > Date.now() : false; S.ours = st ? st.ours : -1;
+            S.steps = st ? st.steps : 0; S.off = st ? st.offUntil > Date.now() : false; S.offInf = st ? st.offUntil === Infinity : false; S.ours = st ? st.ours : -1; S.lastStall = st ? st.lastStall : 0;
+            if (mode === 'reattach' && S.steps > 0 && S.ours >= 0 && !S.reAt) { S.reAt = performance.now() - t0; S.manualAtRe = !h.autoLevelEnabled; h.detachMedia(); h.attachMedia(v); }
             if (mode === 'stall' && S.steps > 0 && !S.slowAt) { S.slowAt = performance.now() - t0; S.stepsAtSlow = S.steps; fetch('/p/stall/rate?' + NET_SLOW); }
             if (S.slowAt && S.off && !S.backAt) { S.backAt = performance.now() - t0; S.bufAtBack = +a.toFixed(1); }
         }, 250);
@@ -127,19 +133,25 @@ async function run(mode) {
 
 let fail = 0, pass = 0;
 const t = (name, cond, info) => { if (cond) pass++; else { fail++; console.log('FAIL', name, info ? JSON.stringify(info) : ''); } };
-const brief = s => JSON.stringify({ maxLvl: s.maxLvl, maxBuf: +s.maxBuf.toFixed(1), wait: s.waitAfterFirst, bw: s.bw, auto: s.auto, steps: s.steps, ours: s.ours, off: s.off, slowAt: s.slowAt, backAt: s.backAt, bufAtBack: s.bufAtBack, frags: s.frags.map(f => f[1]).join('') });
+const brief = s => JSON.stringify({ reAt: s.reAt, waits: s.waits, maxLvl: s.maxLvl, maxBuf: +s.maxBuf.toFixed(1), wait: s.waitAfterFirst, bw: s.bw, auto: s.auto, steps: s.steps, ours: s.ours, off: s.off, slowAt: s.slowAt, backAt: s.backAt, bufAtBack: s.bufAtBack, frags: s.frags.map(f => f[1]).join('') });
 try {
-    const [off, on, stall] = await Promise.all([run('off'), run('on'), run('stall')]);
-    if (!off || !on || !stall) { console.log('SKIPPED: нет Chrome с H.264 (tests/hls-abr-up.mjs)'); process.exitCode = 3; }
+    const [off, on, stall, re] = await Promise.all([run('off'), run('on'), run('stall'), run('reattach')]);
+    if (!off || !on || !stall || !re) { console.log('SKIPPED: нет Chrome с H.264 (tests/hls-abr-up.mjs)'); process.exitCode = 3; }
     else {
         t('off (bs_hls_abr_up=false): буфер полный (≥ 20 с), остановок нет', off.maxBuf >= 20 && off.first > 0 && off.waitAfterFirst === 0, off);
         t('off: hls.js сам до верхнего уровня не поднимается (проблема владельца)', off.maxLvl < 2, off);
         t('on: шаг вверх есть (BSPlayer._abrUp)', on.hasAbr === true && on.steps >= 1, on);
         t('on: поднялся до верхнего уровня (1000 кбит/с)', on.maxLvl === 2, on);
-        t('on: на верхнем уровне держится — возврата в авто со штрафом нет', on.off === false && on.ours === 2, on);
+        const tail = (s, n) => s.frags.slice(-n).map(f => f[1]);
+        t('on: после первого куска 1000 — авто hls.js, и он остаётся на 1000 (без штрафа)', on.off === false && on.auto === true && on.ours === -1 && tail(on, 2).join() === '2,2', on);
         t('on: остановок нет', on.first > 0 && on.waitAfterFirst === 0, on);
         t('stall: после нашего шага сеть упала — назад в авто', stall.slowAt > 0 && stall.backAt > stall.slowAt && stall.auto === true && stall.ours === -1, stall);
         t('stall: шаги выключены на 10 мин — больше шагов нет', stall.off === true && stall.steps === stall.stepsAtSlow, stall);
+        t('stall: hls.js в авто сам опустился ниже 1000', stall.frags.filter(f => f[0] > stall.backAt).every(f => f[1] < 2) && stall.frags.some(f => f[0] > stall.backAt), stall);
+        t('stall: настоящая остановка (если была) — уже после возврата в авто, записана как остановка', stall.waits.every(w => w > stall.backAt) && (!stall.waits.length || stall.lastStall > 0), stall);
+        t('reattach: шаг был, видео переподключено, пока держали уровень', re.reAt > 0 && re.manualAtRe === true, re);
+        t('reattach: после переподключения — авто, не «выбрано вручную»', re.auto === true && re.offInf === false, re);
+        console.log('            reattach', brief(re));
         console.log('hls-abr-up: off', brief(off), '\n            on', brief(on), '\n            stall', brief(stall));
         console.log('hls-abr-up: ' + pass + ' passed, ' + fail + ' failed');
         process.exitCode = fail ? 1 : 0;

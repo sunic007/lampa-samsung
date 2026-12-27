@@ -341,70 +341,125 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
     }
     {   // шаг качества вверх по буферу (tests/hls-abr-up.mjs — то же в настоящем Chrome)
         const X = load('bsplayer.js', 'BSPlayer', {}), A = X.M._abrUp, C = A.cfg, D = A.decide, N = 1e7;
-        const st = o => Object.assign({ buf: 30, playing: true, seeking: false, cur: 0, max: 2, manual: -1, ours: -1, startAt: N - 200000, lastStall: 0, lastStep: 0, offUntil: 0 }, o);
+        const st = o => Object.assign({ buf: 30, playing: true, seeking: false, cur: 0, max: 2, manual: -1, ours: -1, recent: false, atEnd: false, live: false,
+            startAt: N - 200000, lastStall: 0, lastStep: 0, offUntil: 0 }, o);
         t('шаг вверх: пороги как в задаче — буфер 25/10 с, 2 мин тишины, раз в 30 с, штраф 10 мин',
-            C.up === 25 && C.down === 10 && C.quiet === 120000 && C.every === 30000 && C.penalty === 600000);
+            C.up === 25 && C.down === 10 && C.quiet === 120000 && C.every === 30000 && C.penalty === 600000 && C.hold >= C.every);
         t('шаг вверх: буфер ≥ 25 с, 2 мин без остановок, ниже верхнего — вверх', D(st(), N) === 'up' && D(st({ buf: 25 }), N) === 'up');
         t('шаг вверх: буфер 24 с — ждём', D(st({ buf: 24 }), N) === '');
         t('шаг вверх: остановка минуту назад — ждём; запуск минуту назад — ждём', D(st({ lastStall: N - 60000 }), N) === '' && D(st({ startAt: N - 60000 }), N) === '');
-        t('шаг вверх: прошлый шаг 20 с назад — ждём, 31 с — можно', D(st({ lastStep: N - 20000, ours: 1, cur: 1, manual: 1 }), N) === '' && D(st({ lastStep: N - 31000, ours: 1, cur: 1, manual: 1 }), N) === 'up');
-        t('шаг вверх: уже верхний разрешённый (maxAutoLevel) — ничего', D(st({ cur: 2, max: 2 }), N) === '' && D(st({ cur: 1, max: 1 }), N) === '');
-        t('шаг вверх: пауза, перемотка, штраф — ничего', D(st({ playing: false }), N) === '' && D(st({ seeking: true }), N) === '' && D(st({ offUntil: N + 1 }), N) === '');
-        t('шаг вверх: после нашего шага буфер < 10 с — назад в авто', D(st({ ours: 1, manual: 1, cur: 1, buf: 9 }), N) === 'auto' && D(st({ ours: 1, manual: 1, cur: 1, buf: 10 }), N) === '');
+        t('шаг вверх: прошлый шаг 20 с назад — ждём, 31 с — можно', D(st({ lastStep: N - 20000, cur: 1, recent: true }), N) === '' && D(st({ lastStep: N - 31000, cur: 1, recent: true }), N) === 'up');
+        t('шаг вверх: уже верхний разрешённый (maxAutoLevel) — ничего', D(st({ cur: 2, max: 2 }), N) === '' && D(st({ cur: 1, max: 1 }), N) === '' && D(st({ max: -1 }), N) === '');
+        t('шаг вверх: пауза, перемотка, штраф, прямой эфир — ничего', D(st({ playing: false }), N) === '' && D(st({ seeking: true }), N) === '' && D(st({ offUntil: N + 1 }), N) === '' && D(st({ live: true }), N) === '');
+        t('шаг вверх: держим наш уровень — буфер < 10 с — назад в авто', D(st({ ours: 1, manual: 1, cur: 1, buf: 9 }), N) === 'auto' && D(st({ ours: 1, manual: 1, cur: 1, buf: 10 }), N) === '');
+        t('шаг вверх: уже в авто, но шаг недавно — буфер < 10 с — штраф', D(st({ recent: true, cur: 1, buf: 9 }), N) === 'auto');
+        t('шаг вверх: конец фильма (буфер до конца) — не «назад в авто»', D(st({ ours: 1, manual: 1, cur: 1, buf: 3, atEnd: true }), N) === '' && D(st({ recent: true, buf: 3, atEnd: true }), N) === '');
         t('шаг вверх: буфер < 10 с без нашего шага — не трогаем (это решает hls.js)', D(st({ buf: 3 }), N) === '');
         t('шаг вверх: качество выбрано вручную (не нами) — «user»', D(st({ manual: 1 }), N) === 'user' && D(st({ manual: 0, ours: 1 }), N) === 'user');
+        const Nx = A.next;
+        t('шаг вверх: следующий уровень — без другого CODECS и без ошибок загрузки',
+            Nx([{ codecSet: 'avc1' }, { codecSet: 'hvc1' }, { codecSet: 'avc1' }], 0, 2) === 2 && Nx([{}, { loadError: 1 }, {}], 0, 2) === 2 &&
+            Nx([{}, { loadError: 2 }], 0, 1) === -1 && Nx([{}, {}, {}], 0, 2) === 1 && Nx([{}, {}], 1, 1) === -1);
 
-        // жизнь на поддельном hls.js: шаг, возврат, перемотка, выключатель, уборка
-        const mkMedia = () => { const L = {}; return { L, paused: false, ended: false, seeking: false, readyState: 4, currentTime: 100, fwd: 30,
+        // жизнь на поддельном hls.js
+        const mkMedia = () => { const L = {}; return { L, paused: false, ended: false, seeking: false, readyState: 4, currentTime: 100, duration: 5000, fwd: 30,
             get buffered() { const s = this; return { length: 1, start: () => 0, end: () => s.currentTime + s.fwd }; },
             addEventListener(e, f) { (L[e] = L[e] || []).push(f); }, removeEventListener(e, f) { L[e] = (L[e] || []).filter(x => x !== f); } }; };
         const mkHls = v => ({ media: v, levels: [{ height: 360 }, { height: 720 }, { height: 1080 }], maxAutoLevel: 2, _ld: 0, _man: -1, sets: [],
             get loadLevel() { return this._ld; }, set loadLevel(x) { this.sets.push(x); this._man = x; if (x >= 0) this._ld = x; },
             get autoLevelEnabled() { return this._man === -1; }, get manualLevel() { return this._man; } });
+        const frag = (h, lvl) => A.event(h, 'hlsFragLoaded', { frag: { type: 'main', level: lvl } });
         const ticks = [], cleared = [];
         X.ctx.setInterval = f => { ticks.push(f); return ticks.length; }; X.ctx.clearInterval = id => { cleared.push(id); };
         let now = N; X.ctx.Date = { now: () => now };
-        const v = mkMedia(), h = mkHls(v);
-        A.event(h, 'hlsMediaAttached', { media: v });
-        const g = A.state(h), tick = ticks[ticks.length - 1];
+        const attach = () => { const v = mkMedia(), h = mkHls(v); A.event(h, 'hlsMediaAttached', { media: v }); return { v, h, g: A.state(h), tick: ticks[ticks.length - 1] }; };
+
+        let { v, h, g, tick } = attach();
         t('шаг вверх: при подключении видео — таймер и слушатели waiting/seeking', !!g && typeof tick === 'function' && v.L.waiting.length === 1 && v.L.seeking.length === 1);
         now += 60000; tick();
         t('шаг вверх: первая минута — шага нет', h.sets.length === 0);
         now += 61000; tick();
-        t('шаг вверх: 2 мин, буфер 30 с — loadLevel = 1 (не nextLevel/currentLevel), счётчик шагов', h.sets.join() === '1' && g.ours === 1 && g.steps === 1);
+        t('шаг вверх: 2 мин, буфер 30 с — loadLevel = 1 (не nextLevel/currentLevel), счётчик шагов', h.sets.join() === '1' && g.ours === 1 && g.stepTo === 1 && g.steps === 1);
+        frag(h, 0);
+        t('шаг вверх: кусок прежнего уровня — держим наш', h.sets.join() === '1' && !h.autoLevelEnabled);
+        frag(h, 1);
+        t('шаг вверх: кусок нашего уровня скачан — сразу назад в авто (у hls.js снова аварийный шаг вниз), без штрафа', h.sets.join() === '1,-1' && h.autoLevelEnabled && g.ours === -1 && g.offUntil === 0);
         now += 10000; tick();
-        t('шаг вверх: через 10 с второго шага нет', h.sets.join() === '1');
+        t('шаг вверх: через 10 с второго шага нет', h.sets.join() === '1,-1');
         now += 21000; tick();
-        t('шаг вверх: через 31 с — ещё на уровень (до 1080)', h.sets.join() === '1,2' && g.ours === 2);
-        now += 31000; tick();
-        t('шаг вверх: выше верхнего не идём', h.sets.join() === '1,2');
-        v.fwd = 0.2; v.readyState = 2; v.L.waiting[0]();
-        t('шаг вверх: остановка после нашего шага — назад в авто (loadLevel = -1), штраф 10 мин', h.sets.join() === '1,2,-1' && g.ours === -1 && g.offUntil === now + 600000 && h.autoLevelEnabled);
-        v.fwd = 30; v.readyState = 4; h._ld = 1; now += 300000; tick();
-        t('шаг вверх: в штраф (5 мин) — шагов нет', h.sets.join() === '1,2,-1');
-        now += 301000 + 120000; tick();
-        t('шаг вверх: штраф и 2 мин тишины прошли — снова можно', h.sets.join() === '1,2,-1,2' && g.ours === 2);
-        v.seeking = true; v.L.seeking[0]();
-        t('шаг вверх: перемотка — назад в авто без штрафа', h.sets.join() === '1,2,-1,2,-1' && g.ours === -1 && g.offUntil < now);
-        v.seeking = false; h._ld = 0; h._man = 1; now += 200000; tick();
-        t('шаг вверх: качество вручную — больше не трогаем', h.sets.join() === '1,2,-1,2,-1' && g.offUntil === Infinity);
+        t('шаг вверх: через 31 с — ещё на уровень (до 1080)', h.sets.join() === '1,-1,2' && g.ours === 2 && g.stepTo === 2);
+        frag(h, 2); now += 31000; tick();
+        t('шаг вверх: выше верхнего не идём', h.sets.join() === '1,-1,2,-1');
+        now += 1000; h._ld = 1; tick();
+        t('шаг вверх: hls.js в авто опустил ниже нашего шага вскоре после него — штраф 10 мин, сам уровень не трогаем', h.sets.join() === '1,-1,2,-1' && g.offUntil === now + 600000);
         A.event(h, 'hlsDestroying', {});
         t('шаг вверх: hls.destroy — таймер снят, слушатели сняты, ссылок на видео нет', cleared.length >= 1 && v.L.waiting.length === 0 && v.L.seeking.length === 0 && A.state(h) === null && g.media === null);
 
-        const v2 = mkMedia(), h2 = mkHls(v2);
-        A.event(h2, 'hlsMediaAttached', { media: v2 });
-        const g2 = A.state(h2), tick2 = ticks[ticks.length - 1];
-        v2.fwd = 4; now += 130000; tick2(); h2.loadLevel = 1; g2.ours = 1; tick2();
-        t('шаг вверх: буфер 4 с после нашего шага — назад в авто со штрафом', h2.sets.join() === '1,-1' && g2.offUntil > now);
-        A.event(h2, 'hlsMediaDetaching', {});
-        t('шаг вверх: отключение видео (смена источника) — всё снято', A.state(h2) === null && v2.L.waiting.length === 0);
+        // P1: заставка на паузе — ядро отключает и снова подключает видео, пока держим наш уровень
+        ({ v, h, g, tick } = attach());
+        now += 121000; tick();
+        A.event(h, 'hlsMediaDetaching', {});
+        t('шаг вверх: отключение видео, пока держим наш уровень — уровень отпущен в авто', h.sets.join() === '1,-1' && h.autoLevelEnabled && A.state(h) === null && v.L.waiting.length === 0);
+        A.event(h, 'hlsMediaAttached', { media: v }); g = A.state(h); tick = ticks[ticks.length - 1]; tick();
+        t('шаг вверх: после повторного подключения — авто, а не «выбрано вручную»', h.autoLevelEnabled && g.offUntil !== Infinity);
+        A.event(h, 'hlsDestroying', {});
+        ({ v, h, g, tick } = attach());
+        now += 121000; tick(); h.media = {}; tick();
+        t('шаг вверх: видео подменили (h.media другой) — уровень отпущен, всё снято', h.sets.join() === '1,-1' && A.state(h) === null);
 
-        const v3 = mkMedia(), h3 = mkHls(v3);
-        A.event(h3, 'hlsMediaAttached', { media: v3 });
-        const g3 = A.state(h3);
-        h3.loadLevel = 1; g3.ours = 1; A.event(h3, 'hlsError', { details: 'bufferStalledError', fatal: false });
-        t('шаг вверх: bufferStalledError hls.js после нашего шага — назад в авто', h3.sets.join() === '1,-1' && g3.ours === -1 && g3.offUntil > now);
-        A.event(h3, 'hlsDestroying', {});
+        // P2-1: ошибка загрузки, пока держим уровень (в ручном режиме hls.js другой уровень не ищет — ошибка стала бы фатальной)
+        ({ v, h, g, tick } = attach());
+        now += 121000; tick(); A.event(h, 'hlsError', { details: 'fragLoadError', fatal: false });
+        t('шаг вверх: fragLoadError, пока держим уровень — назад в авто со штрафом', h.sets.join() === '1,-1' && g.ours === -1 && g.offUntil > now);
+        A.event(h, 'hlsDestroying', {});
+        ({ v, h, g, tick } = attach());
+        now += 121000; tick(); A.event(h, 'hlsError', { details: 'levelLoadTimeOut', fatal: false });
+        t('шаг вверх: levelLoadTimeOut, пока держим уровень — назад в авто со штрафом', h.sets.join() === '1,-1' && g.offUntil > now);
+        A.event(h, 'hlsDestroying', {});
+
+        // остановка и буфер
+        ({ v, h, g, tick } = attach());
+        now += 121000; tick(); frag(h, 1);
+        v.fwd = 0.2; v.readyState = 2; v.L.waiting[0]();
+        t('шаг вверх: остановка вскоре после шага (уже в авто) — штраф 10 мин', g.offUntil === now + 600000 && g.lastStall === now);
+        A.event(h, 'hlsDestroying', {});
+        ({ v, h, g, tick } = attach());
+        now += 121000; tick(); A.event(h, 'hlsError', { details: 'bufferStalledError', fatal: false });
+        t('шаг вверх: bufferStalledError hls.js, пока держим уровень — назад в авто', h.sets.join() === '1,-1' && g.ours === -1 && g.offUntil > now);
+        A.event(h, 'hlsDestroying', {});
+        ({ v, h, g, tick } = attach());
+        now += 121000; tick(); v.fwd = 4; tick();
+        t('шаг вверх: буфер 4 с, пока держим уровень — назад в авто со штрафом', h.sets.join() === '1,-1' && g.offUntil > now);
+        A.event(h, 'hlsDestroying', {});
+        ({ v, h, g, tick } = attach());
+        v.currentTime = 4990; v.fwd = 10; now += 121000; v.fwd = 30; v.currentTime = 4950; tick(); v.currentTime = 4995; v.fwd = 5; tick();
+        t('шаг вверх: конец фильма — буфер до конца, «назад в авто» не пишем, уровень держим до куска', h.sets.join() === '1' && g.offUntil === 0);
+        A.event(h, 'hlsDestroying', {});
+
+        // перемотка
+        ({ v, h, g, tick } = attach());
+        now += 121000; tick(); v.currentTime += 0.5; v.L.seeking[0]();
+        t('шаг вверх: маленький сдвиг (hls.js перепрыгнул дырку) — не перемотка, уровень держим', h.sets.join() === '1' && g.ours === 1);
+        v.currentTime += 60; v.seeking = true; v.L.seeking[0]();
+        t('шаг вверх: перемотка — назад в авто без штрафа', h.sets.join() === '1,-1' && g.ours === -1 && g.offUntil < now);
+        v.seeking = false;
+        A.event(h, 'hlsDestroying', {});
+
+        ({ v, h, g, tick } = attach());
+        now += 121000; tick(); now += 1000; A.user(); h._man = 1; frag(h, 1); tick();
+        t('шаг вверх: человек выбрал в меню тот же уровень, что держим мы, — не отпускаем в авто, шаги выключены', h.sets.join() === '1' && !h.autoLevelEnabled && g.offUntil === Infinity);
+        A.event(h, 'hlsDestroying', {});
+        t('шаг вверх: hls.destroy уровень не трогает (hls.js и так уничтожен)', h.sets.join() === '1');
+
+        // прямой эфир и ручной выбор
+        ({ v, h, g, tick } = attach());
+        v.duration = Infinity; now += 121000; tick();
+        t('шаг вверх: прямой эфир (duration = Infinity) — шагов нет', h.sets.length === 0);
+        A.event(h, 'hlsDestroying', {});
+        ({ v, h, g, tick } = attach());
+        h._man = 1; now += 121000; tick();
+        t('шаг вверх: качество вручную — больше не трогаем', h.sets.length === 0 && g.offUntil === Infinity);
+        A.event(h, 'hlsDestroying', {});
 
         const X2 = load('bsplayer.js', 'BSPlayer', { bs_hls_abr_up: 'false' }); let n2 = 0;
         X2.ctx.setInterval = () => ++n2;
