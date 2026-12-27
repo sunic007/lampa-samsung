@@ -28,6 +28,8 @@ def load():
 
 
 def save(m):
+    if 'vender_ok' in m:                 # всегда последним ключом — как vender_check.py и pack.py (check.yml сверяет)
+        m['vender_ok'] = m.pop('vender_ok')
     with open(PATH, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(m, f, ensure_ascii=False, indent=1)
         f.write('\n')

@@ -55,13 +55,43 @@ var BSFeatures = (function () {
      * .wgt: пакет на ТВ может быть старее. Что файлы во всех пакетах одни и те же, держит тест с закреплёнными md5
      * («библиотеки: hls/dash/qrcode в пакете те же…» в tests/run.cjs) — он падает, если update_bundled.py принёс другие;
      * тогда сюда нужна проверка версии пакета. Сервер сверяет tools/vender_check.py (lampa-watch).
+     *  - Lampa новее, но её номер есть в списке сверенных (2.4.93, аудит скорости 2026-12-27: Skaz выпускает ядро чаще
+     *    нас, и выигрыш 2.4.88 был выключен у всех). lampa-watch каждый час сверяет hls/dash/qrcode сервера с src/vender
+     *    по md5 (tools/vender_check.py --record) и пишет номер ядра в version.json "vender_ok"; отличаются — номер оттуда
+     *    убирает. ТВ берёт список из version.json (BSUpdate._manifest: GitHub, затем копии на CDN) не чаще раза в 6 ч,
+     *    после запуска, и держит в bs_vender_ok — срабатывает со следующего запуска. Номера нет — с сервера, как раньше.
      * Выключатель: localStorage bs_vender_local = 'false'. Файл из пакета не загрузился — тот же файл с сервера. */
     function verNum(v) { var m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')); return m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0; }
+    var VER_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+    function venderOk(run) {
+        var l = String(lsGet('bs_vender_ok') || '').split(','), i;
+        for (i = 0; i < l.length; i++) if (VER_RE.test(l[i]) && verNum(l[i]) === run) return true;
+        return false;
+    }
     function venderKnownCore() {
         if (!on('bs_vender_local', true)) return false;
         var rel = verNum(typeof BS_RELEASE_CORE !== 'undefined' ? BS_RELEASE_CORE : ''), run = 0;
         try { run = verNum(window.Lampa.Manifest.app_version); } catch (e) {}
-        return rel > 0 && run > 0 && run <= rel;
+        return run > 0 && ((rel > 0 && run <= rel) || venderOk(run));
+    }
+    var VENDER_OK_EVERY = 6 * 3600 * 1000;
+    /** Список ядер со сверенными библиотеками из version.json → bs_vender_ok. Ответа нет — список прежний.
+     *  Добавлять номера может только сам GitHub (src 0); копии на CDN бывают старее — по ним только убираем (как hold
+     *  в update.js). Проверка обновлений выключена (bs_gh_update=false) — не спрашиваем. */
+    function venderRefresh() {
+        var U = window.BSUpdate, at = +lsGet('bs_vender_ok_at') || 0, now = Date.now();
+        if (!U || typeof U._manifest !== 'function' || lsGet('bs_gh_update') === 'false') return;
+        if (at && now - at < VENDER_OK_EVERY && now >= at) return;
+        U._manifest(function (m, src) {
+            if (!m) return;
+            var l = Object.prototype.toString.call(m.vender_ok) === '[object Array]' ? m.vender_ok : [], out = [], i;
+            var had = ',' + String(lsGet('bs_vender_ok') || '') + ',';
+            for (i = 0; i < l.length && out.length < 40; i++) {
+                if (typeof l[i] === 'string' && VER_RE.test(l[i]) && (src === 0 || had.indexOf(',' + l[i] + ',') >= 0)) out.push(l[i]);
+            }
+            lsSet('bs_vender_ok', out.join(','));
+            lsSet('bs_vender_ok_at', String(Date.now()));
+        });
     }
     function localVender(url) {
         var m = /^https?:\/\/lampa\.byskaz\.ru\/lampa-main\/vender\/((hls|dash|qrcode)\/[a-z]+\.js)/.exec(String(url || ''));
@@ -1659,7 +1689,11 @@ var BSFeatures = (function () {
         try { installDash(); } catch (e) { console.log('BS dash', e.message); }
         try { installFastStart(); } catch (e) { console.log('BS fast start', e.message); }
         setTimeout(statPing, 15000);                                // после запуска, чтобы не мешать ему
-        setInterval(function () { try { if (!document.hidden) statPing(); } catch (e) {} }, 600000);
+        setTimeout(function () { try { venderRefresh(); } catch (e) {} }, 40000);   // после проверки обновления (update.js, 20 с)
+        setInterval(function () {
+            try { if (!document.hidden) statPing(); } catch (e) {}
+            try { venderRefresh(); } catch (e) {}                   // ТВ сутками не выключают; сам спросит раз в 6 ч
+        }, 600000);
         try { addSettings(); } catch (e) { console.log('BS features settings', e.message); }
         iptvLook();
         setTimeout(function () { try { iptvAuto(); iptvMenuOff(); iptvUrlsFix(); iptvFresh(); iptvProbe(); iptvSeed(); } catch (e) {} }, 8000);   // IPTV по умолчанию: два списка, зеркало, подсадка
@@ -1680,5 +1714,5 @@ var BSFeatures = (function () {
     return {
         _iptvToggle: iptvToggle, _iptvLists: IPTV_LISTS, _iptvFix: iptvFix, _iptvInstalled: iptvInstalled, _iptvAuto: iptvAuto, _iptvMenuOff: iptvMenuOff, _iptvDeferWrap: iptvDeferWrap, _iptvDeferLoad: iptvDeferLoad, _iptvGroup: iptvGroup, _iptvChannel: iptvChannel, _iptvLook: iptvLook,
         _iptvSource: iptvSourceSet, _iptvDefault: IPTV_DEFAULT, _iptvUrl: iptvUrl, _iptvParse: iptvParse, _iptvParseAsync: iptvParseAsync, _stickyWrap: stickyWrap, _imgAltUrl: imgAltUrl, _imgNetError: imgNetError, _imgGrace: function (ms) { IMG_GRACE = ms; }, _imgLoad: imgLoad, _tmdbAltUrl: tmdbAltUrl,_tmdbNetError: tmdbNetError, _tmdbGrace: function (ms) { TMDB_GRACE = ms; }, _iptvParseRun: iptvParseRun, _iptvAlt: iptvAlt, _iptvAltIndex: iptvAltIndex, _iptvNormName: iptvNormName,
-        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _installDash: installDash, skazNow: skazNow, skazHeld: function () { return !!skz && skz.state === 'held'; }, skazDeferred: function () { return !!skz; }, _skazUser: skazUser, _skazDeferOk: skazDeferOk, _skazTick: skazTick, _skazSoon: skazSoon, _skazState: function () { return skz; }, _dashDeferred: function () { return dashDeferred; }, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
+        start: start, _kbWrapTarget: keyboardWrapTarget, _kbWrap: keyboardWrap, _freshUrl: freshUrl, _localVender: localVender, _venderRefresh: venderRefresh, _installDash: installDash, skazNow: skazNow, skazHeld: function () { return !!skz && skz.state === 'held'; }, skazDeferred: function () { return !!skz; }, _skazUser: skazUser, _skazDeferOk: skazDeferOk, _skazTick: skazTick, _skazSoon: skazSoon, _skazState: function () { return skz; }, _dashDeferred: function () { return dashDeferred; }, _sleepSet: sleepSet, _sleepLabel: sleepLabel, _sleepNext: sleepNext, _sleepMode: sleepMode };
 })();
