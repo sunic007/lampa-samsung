@@ -11710,6 +11710,36 @@ async function serviceTests() {
                 t('BUG-004: слабый ТВ («Плавный режим») — кадры остаются w300, после resize запросов нет (' + wk.log.join() + ')', wk.log.join() === 'w300');
                 scrL.stop(); scrL2.stop(); ctx.Lampa.Maker.map = map0; ctx.lite = () => false;
             }
+            {   // ревью perf/poster185 P1: на ТВ ширина постера общая для рядов, но у «Топ-10» (bs-st-card) постер уже —
+                // ряд «Топ-10» выше обычного не должен давать обычным постерам w154/w92 (мыло); 0 — не мерить в каждом вызове;
+                // resume (размер интерфейса) — мерить заново
+                const cardMod = { onVisible() {} }, map0 = ctx.Lampa.Maker.map, screen0 = ctx.Lampa.Platform.screen, dh0 = ctx.desktopHome;
+                ctx.Lampa.Maker.map = n => (n === 'Card' ? { Card: cardMod } : {}); ctx.Lampa.Platform.screen = k => k === 'tv'; ctx.desktopHome = () => false;
+                ctx.isArr = Array.isArray; ctx.innerWidth = 1920; ctx.window.devicePixelRatio = 1;
+                let reads = 0;
+                const mkP = (id, w, top) => { const im = queueImage(); let width = w;
+                    Object.defineProperty(im, 'offsetWidth', { get() { reads++; return width; } });
+                    const it = { components: [cardMod], mods: [], use(m) { this.mods.push(m); }, img: im, html: { className: 'card' + (top ? ' bs-st-card' : '') },
+                        data: { poster_path: '/p' + id + '.jpg' }, params: { style: { name: 'default' } }, getPosterPath: () => 'https://img/t/p/w300/p' + id + '.jpg' };
+                    return { it, size: () => (/\/(w\d+)\//.exec(it.getPosterPath()) || [])[1], setW(v) { width = v; } }; };
+                const screenOf = rows => ctx.homeArt({ html: new EventTarget(), items: rows, active: 0 });
+                const add = (scr, row, c) => { row.items.push(c.it); scr.card(c.it, row); c.it.mods[0].onCreate.call(c.it); return c; };
+                const rTop = { items: [], active: 0 }, rN = { items: [], active: 0 }, scr = screenOf([rTop, rN]);
+                const top = add(scr, rTop, mkP(1, 106, true)), top10 = add(scr, rTop, mkP(10, 106, true)), n1 = add(scr, rN, mkP(2, 176)), n2 = add(scr, rN, mkP(3, 176));
+                const sizes = [top.size(), top10.size(), n1.size(), n2.size()].join(), readsKinds = reads;
+                const rowZ = { items: [], active: 0 }, scrZ = screenOf([rowZ]), z1 = add(scrZ, rowZ, mkP(5, 0)), z2 = add(scrZ, rowZ, mkP(6, 0));
+                reads = 0; const zs = [z1.size(), z2.size(), z1.size()].join(), zReads = reads;
+                z1.setW(176); z2.setW(176); scrZ.wake(); a.ck.go(50);
+                const laid = [z1.size(), z2.size()].join();
+                n1.setW(117); n2.setW(117); scr.resume(); a.ck.go(50);
+                const resumed = n2.size();
+                t('постеры главной на ТВ: «Топ-10» и обычные мерятся отдельно (' + sizes + ', чтений ' + readsKinds + ')', sizes === 'w154,w154,w185,w185' && readsKinds === 2);
+                t('постеры главной: ширина 0 — адрес ядра, одно чтение на кадр, после раскладки — по ширине (' + [zs, zReads, laid].join(' / ') + ')',
+                    zs === 'w300,w300,w300' && zReads === 1 && laid === 'w185,w185');
+                t('постеры главной: resume (размер интерфейса) — ширина заново (' + resumed + ')', resumed === 'w154');
+                scr.stop(); scrZ.stop();
+                ctx.Lampa.Maker.map = map0; ctx.Lampa.Platform.screen = screen0; ctx.desktopHome = dh0; delete ctx.window.devicePixelRatio;
+            }
         }
         {   // ряд из памяти между запусками — без сети; постарше — сразу и тихое обновление
             const p0 = load('bsstream.js', 'BSStream').M._svc, nf = p0.list[0], path = p0.path(nf, 'tv', 'top');

@@ -156,7 +156,9 @@
      *  на экране постер 176 px при 1920 и 117 px при 1280. Берём наименьшую копию TMDB для постеров (w92/w154/w185) не меньше
      *  ширины на экране × devicePixelRatio: w185 — на 55 % меньше байт, декодированная картинка 540 → 206 КБ. Меняем только
      *  w300 по умолчанию и только в меньшую сторону: w200/w500, выбранные человеком, и телефоны с dpr 2–3 (нужно > 300)
-     *  остаются как были. Адрес зеркала (TMDB.image) сохраняется — меняется только размер в пути. */
+     *  остаются как были. Адрес зеркала (TMDB.image) сохраняется — меняется только размер в пути. Увеличение карточки в фокусе
+     *  (×1.1) не учитываем — решение: при 1920 w185 растягивается до 194 px (~5 % только у карточки в фокусе), зато экономия;
+     *  с запасом ×1.1 вышла бы w342 — больше прежней w300. */
     function posterPath(path, width) {
         if (!width || !/\/t\/p\/w300\//.test(path)) return path;
         var need = width * (window.devicePixelRatio || 1);
@@ -166,7 +168,7 @@
     /** Ширина копии TMDB в адресе картинки (…/t/p/w300/… → 300); 0 — адрес не такой. */
     function artSize(url) { var m = /\/t\/p\/w(\d+)\//.exec(url || ''); return m ? +m[1] : 0; }
     function homeArt(comp) {
-        var previous = [], paused = false, dead = false, scheduled = false, weak = lite(), wideWidth = 0, viewport = 0, grow = false, posterBox = {};
+        var previous = [], paused = false, dead = false, scheduled = false, weak = lite(), wideWidth = 0, viewport = 0, grow = false, posterBox = {}, posterEpoch = 0, frameNo = 0;
         // screen('tv') верно и для браузера на компьютере; на desktop-главной фокус от колеса не двигается —
         // окно «рядом с фокусом» оставило бы дальние ряды без картинок (BUG-030, 2026-12-18)
         var tv = fn(Lampa.Platform, 'screen') && Lampa.Platform.screen('tv') && !desktopHome(), retryScroll;
@@ -218,6 +220,7 @@
         }
         function sync() {
             scheduled = false;
+            frameNo++;
             if (grow) { grow = false; if (!dead && !weak && S.on) upgrade(); }
             if (retryScroll) {
                 retryScroll.removeEventListener('scroll', wake, true);
@@ -300,18 +303,21 @@
                         };
                     } else if (fn(item, 'getPosterPath') && item.data && item.data.poster_path && !(item.params && item.params.style &&
                             item.params.style.name === 'collection')) {
-                        // На ТВ постеры всех рядов главной одной ширины: одно чтение раскладки на экран и размер окна, как у
-                        // кадров (чтение на каждый новый ряд — +3–5 мс на нажатие при CPU ×6 в budget deep6). Телефон и
-                        // компьютер: на ряд (ряды «Топ-10» на телефоне крупнее). Ширина 0 (ещё не в раскладке) — адрес ядра.
+                        // Ширина постера — одно чтение раскладки на вид карточки и размер окна (чтение на каждый ряд — +3–5 мс на
+                        // нажатие при CPU ×6 в budget deep6). Вид: «Топ-10» (bs-st-card, постер 7.7em рядом с цифрой) или
+                        // обычный; на ТВ — общий для всех рядов главной, на телефоне и компьютере — на ряд (ряды «Топ-10» на
+                        // телефоне крупнее). Ширина 0 (ещё не в раскладке) — адрес ядра без изменений и новое чтение не раньше
+                        // следующего кадра очереди. resume/resize (размер интерфейса) — мерим заново (posterEpoch).
                         sized = true;
                         item.getPosterPath = function () {
-                            var path = original.apply(this, arguments), box = tv ? posterBox : row;
+                            var path = original.apply(this, arguments);
                             if (dead || !S.on) return path;
-                            if (!box.bsPosterW || box.bsPosterVp !== window.innerWidth) {
-                                box.bsPosterVp = window.innerWidth;
-                                box.bsPosterW = item.img.offsetWidth || 0;
+                            var html = item.html, kind = html && /(?:^|\s)bs-st-card(?:\s|$)/.test(html.className || '') ? 'st' : 'n';
+                            var holder = tv ? posterBox : (row.bsPosterBox || (row.bsPosterBox = {})), box = holder[kind];
+                            if (!box || box.epoch !== posterEpoch || box.vp !== window.innerWidth || (!box.w && box.frame !== frameNo)) {
+                                box = holder[kind] = { epoch: posterEpoch, vp: window.innerWidth, frame: frameNo, w: item.img.offsetWidth || 0 };
                             }
-                            return posterPath(path, box.bsPosterW);
+                            return posterPath(path, box.w);
                         };
                     }
                     rec = { item: item, images: imgs, job: null, visible: false, sized: sized, load: function () { loader.onVisible.call(item); } };
@@ -341,8 +347,8 @@
         if (fn(document, 'addEventListener')) document.addEventListener('visibilitychange', visibility);
         var screen = {
             card: card, wake: wake,
-            resize: function () { wideWidth = 0; grow = true; wake(); },
-            resume: function () { paused = false; wideWidth = 0; wake(); artWake(); },   // artWake: отложенные idle-задания
+            resize: function () { wideWidth = 0; posterEpoch++; grow = true; wake(); },
+            resume: function () { paused = false; wideWidth = 0; posterEpoch++; wake(); artWake(); },   // artWake: отложенные idle-задания
             pause: function () { paused = true; sync(); },
             stop: function () {
                 dead = true; sync();
