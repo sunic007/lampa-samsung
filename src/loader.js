@@ -1563,23 +1563,28 @@ function bsStartFailed(fails) {
 }
 
 /* Соединение с адресом постеров — перед самой загрузкой главной (ядро готово), а не при старте страницы: простаивающее
- * соединение Chromium закрывает через ~10 с, а постеры на ТВ приходят через 7–10 с. Адрес: зеркало ядра (proxy_tmdb), запомненный
- * запасной адрес (bs_img_alt, bsfeatures.js) или image.tmdb.org. Один раз за запуск. Не больше двух адресов. */
+ * соединение Chromium закрывает через ~10 с, а постеры на ТВ приходят через 7–10 с. Адрес — тот, с которого ядро
+ * реально грузит картинки: 1) запомненный запасной bs_img_alt (bsfeatures.js IMG_ALT; пишется ровно тогда, когда зеркало
+ * мёртво), 2) при proxy_tmdb (по умолчанию включён) зеркало ядра tmdb_img_mirror, пусто — первое зеркало ядра imagetmdb.com,
+ * 3) image.tmdb.org — прокси выключен или запасной №0. Схема — как у ядра (Utils.protocol: на https-странице https, иначе
+ * localStorage protocol, по умолчанию https). Без crossorigin: постеры — обычные <img>, анонимное соединение — другой пул.
+ * Один раз за запуск, один адрес. */
 var bsPreconnected = false;
 function bsPreconnect() {
     if (bsPreconnected) return;
     bsPreconnected = true;
     try {
-        var ls = window.localStorage, h = '', o, alt = ['image.tmdb.org', 'nl.imagetmdb.com', 'images.weserv.nl'], hosts = ['image.tmdb.org'], i;
+        var ls = window.localStorage, h = '', o, alt = ['image.tmdb.org', 'nl.imagetmdb.com', 'images.weserv.nl'], pr, l;
         function raw(k) { var v = ls.getItem(k); return v == null ? '' : String(v).replace(/^"|"$/g, ''); }
-        if (raw('proxy_tmdb') === 'true' && /^[a-z0-9.\-]+\//i.test(raw('tmdb_img_mirror'))) h = raw('tmdb_img_mirror').split('/')[0];
-        else if ((o = JSON.parse(ls.getItem('bs_img_alt') || 'null')) && o.u > Date.now() && alt[o.i]) h = alt[o.i];
-        if (h && h !== hosts[0] && /^[a-z0-9.\-]+$/i.test(h)) hosts.push(h);
-        for (i = 0; i < hosts.length; i++) {
-            var l = document.createElement('link');
-            l.rel = 'preconnect'; l.href = 'https://' + hosts[i]; l.crossOrigin = '';
-            document.head.appendChild(l);
-        }
+        if ((o = JSON.parse(ls.getItem('bs_img_alt') || 'null')) && o.u > Date.now() && alt[o.i]) h = alt[o.i];
+        else if (raw('proxy_tmdb') === 'true') h = (raw('tmdb_img_mirror').split('/')[0]) || 'imagetmdb.com';
+        else h = alt[0];
+        if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(h)) return;
+        pr = window.location.protocol === 'https:' ? 'https' : (raw('protocol') || 'https');
+        if (pr !== 'http' && pr !== 'https') pr = 'https';
+        l = document.createElement('link');
+        l.rel = 'preconnect'; l.href = pr + '://' + h;
+        document.head.appendChild(l);
     } catch (e) {}
 }
 
