@@ -3914,8 +3914,10 @@ var BSStream = (function () {
      *  (замер 2026-12-27 из Ташкента), а постер весит 10–40 КБ — время уходит на ожидание ответа, не на канал. Афиша с
      *  логотипом занимали оба места, постеры первого ряда шли по два: 5 видимых — 2,7 с после главной при ответе 0,7 с.
      *  4 места + 2 запроса вне очереди (см. ниже) = 6 — предел соединений браузера на один адрес (HTTP/1.1): сверх него
-     *  браузер ставил бы запросы в свою очередь без нашего приоритета «сначала видимое». tests/poster-timing.mjs --check. */
-    var ART_SLOTS = 4;
+     *  браузер ставил бы запросы в свою очередь без нашего приоритета «сначала видимое». tests/poster-timing.mjs --check.
+     *  Слабый ТВ (lite: BSDevice.weak / «Плавный режим») оставляет прежние 2 места — всего не больше 4 запросов (ревью Codex). */
+    var ART_SLOTS = 4, ART_SLOTS_LITE = 2;
+    function artSlots() { return typeof lite === 'function' && lite() ? ART_SLOTS_LITE : ART_SLOTS; }
     function artWake() {
         if (artFrame) return;
         artFrame = true;
@@ -3929,11 +3931,11 @@ var BSStream = (function () {
                 artWake();
                 return;
             }
-            var used = 0, j;
+            var used = 0, j, slots = artSlots();
             artPending.sort(function (a, b) { return a.priority - b.priority; });
             artRunning.forEach(function (job) { used += job.images.length; });
             // Каждая плитка уступает афише один раз. После перезапуска даём ей догрузиться.
-            if (used >= ART_SLOTS && artPending.length && artPending[0].priority < 0) {
+            if (used >= slots && artPending.length && artPending[0].priority < 0) {
                 for (var i = artRunning.length - 1; i >= 0; i--) {
                     j = artRunning[i];
                     if (j.priority < 0 || j.preempted) continue;
@@ -3958,7 +3960,7 @@ var BSStream = (function () {
                 }
             }
             // Ещё два запроса возможны вне очереди: фон ядра у Shots и показ готового кадра как CSS-фона.
-            while (artPending.length && used + artPending[0].images.length <= ART_SLOTS) {
+            while (artPending.length && used + artPending[0].images.length <= slots) {
                 // idle — по одному, только в пустую очередь и только пока открыта главная: на карточке фильма и других экранах
                 // чужих запросов не добавляем (бюджет картинок карточки, --stream-only «лёгкая карточка»)
                 if (artPending[0].idle && (used || !artIdleOk())) break;

@@ -9,7 +9,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
 
 // Сервер принимает два запроса Shots и не отвечает. Афиша должна появиться сразу,
 // а после тайм-аута очереди загружается следующий постер с рабочего адреса.
-export async function checkStalledImages(page) {
+// weak — слабый ТВ (lite): 2 места в очереди; обычный вид — 4. Заполняем все места зависшими запросами до афиши,
+// чтобы афиша шла через вытеснение плитки (preempt), а не в свободное место.
+export async function checkStalledImages(page, weak) {
+    const slots = weak ? 2 : 4;
     const pending = new Set(), stalledHeroes = new Set();
     const server = http.createServer((req, res) => {
         const firstHero = req.url.startsWith('/retry-hero/') && !stalledHeroes.has(req.url);
@@ -29,19 +32,23 @@ export async function checkStalledImages(page) {
         await page.goto('http://127.0.0.1:' + server.address().port);
         await page.addScriptTag({path:fileURLToPath(new URL('../parts/bsstream/29-home-images.js', import.meta.url))});
         await page.addScriptTag({path:fileURLToPath(new URL('../parts/bsstream/20-data-services.js', import.meta.url))});
-        await page.evaluate(() => {
-            Object.assign(window, { S:{on:true}, frame:requestAnimationFrame.bind(window), fn:(o,k)=>typeof o?.[k] === 'function' });
+        await page.evaluate(slots => {
+            Object.assign(window, { S:{on:true}, frame:requestAnimationFrame.bind(window), fn:(o,k)=>typeof o?.[k] === 'function',
+                lite:() => slots === 2 });
             const pair = [new Image(), new Image()];
             artQueue(pair, () => pair.forEach((im, i) => im.src = '/hang/' + i), 0);
-        });
+            for (let i = 2; i < slots; i++) { const im = new Image(); artQueue([im], () => { im.src = '/hang/' + i; }, i); }
+        }, slots);
         const start = Date.now();
-        while (pending.size !== 2 && Date.now() - start < 2000) await new Promise(r => setTimeout(r, 20));
-        assert.equal(pending.size, 2);
+        while (pending.size !== slots && Date.now() - start < 2000) await new Promise(r => setTimeout(r, 20));
+        assert.equal(pending.size, slots);
+        assert.equal(await page.evaluate(() => artRunning.reduce((n, j) => n + j.images.length, 0)), slots, 'заняты не все места очереди');
         await page.evaluate(() => {
             window.hero = new Image();
             artImage(hero, () => { hero.src = '/hero.svg'; });
         });
         const heroReady = await page.waitForFunction(() => hero.naturalWidth === 31, null, {timeout:1500}).then(() => true, () => false);
+        assert.ok(await page.evaluate(() => artRunning.concat(artPending).some(j => j.preempted)), 'афиша не вытеснила плитку при занятых местах');
         await page.waitForFunction(() => artRunning.some(job => job.images.length === 2));
         await page.evaluate(() => {
             window.poster = new Image();
@@ -192,8 +199,10 @@ export async function checkHomeImages(page, shot) {
         assert.ok(metrics.sizes.every(s => +s.slice(1) <= limit), 'размер кадров ' + metrics.sizes + ', предел ' + limit);
         assert.ok(!metrics.shotsTransition || !/(background|all)/.test(metrics.shotsTransition), 'переливается фон Shots');
         const homePeak = peak;
-        // 4 места очереди + 2 запроса вне её (фон Shots, готовый кадр); больше 6 на адрес браузер ставит в свою очередь
-        assert.ok(homePeak <= 6, 'одновременно запрошено картинок: ' + homePeak);
+        // Обычный вид: 4 места очереди + 2 запроса вне её (фон Shots, готовый кадр) = 6, предел браузера на адрес.
+        // Слабый ТВ: 2 места + 2 = 4, как раньше (ревью Codex perf/posters).
+        const peakLimit = metrics.weak ? 4 : 6;
+        assert.ok(homePeak <= peakLimit, 'одновременно запрошено картинок: ' + homePeak + ', предел ' + peakLimit);
         await shot('home-images');
         // Проверяем те же img и во время паузы, и сразу после возврата.
         const selected = page.locator('.activity--active .items-line .card.focus');
