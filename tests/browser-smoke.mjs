@@ -1137,6 +1137,385 @@ if (process.argv.includes('--card-buttons-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+// «Стрим», карточка: название — всегда текстом, без логотипа-картинки (владелец 2026-12-28: «логотип вообще убери, он его
+// шатает туда-сюда: при открытии большое название, потом появляется логотип, и оно уменьшается»). У фильма есть логотип
+// TMDB (подменён: 800×200), через 2,5 с «ядро» кладёт свой логотип рядом с текстом, через 4 с «плагин» заменяет текст
+// картинкой. Каждый кадр (requestAnimationFrame) с первого показа: в названии нет видимой картинки, текст есть, высота
+// и ширина блока те же (±2 px); шрифт крупный (≥ 2 × 28 / 19 px) и жирный; название не налезает на строку сведений и
+// кнопки; длинное — не больше двух строк. 1920×1080, 1280×720 и телефон 412×915. --card-title-only
+const CT_LOGO = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200"><rect width="800" height="200" fill="#e50914"/></svg>';
+async function streamCardTitle(width, height, phone) {
+    const name = '«Стрим» карточка: название текстом ' + width + '×' + height, minPx = phone ? 24 : (width >= 1920 ? 56 : 37);
+    const bctx = await browser.newContext(Object.assign({ viewport: { width, height }, locale: 'ru-RU' }, phone ? { hasTouch: true, isMobile: true, deviceScaleFactor: 1,
+        userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } : {}));
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamCardTitle_' + width + 'x' + height] = {};
+    try {
+        await page.route(/\/(movie|tv)\/\d+\/images\?/, route => route.fulfill({ status: 200, contentType: 'application/json',
+            body: JSON.stringify({ id: 693134, logos: [{ file_path: '/bscardtitle-logo.png', iso_639_1: 'ru', width: 800, height: 200, aspect_ratio: 4 }], backdrops: [], posters: [] }) }));
+        await page.route(/bscardtitle-logo\.png/, route => route.fulfill({ status: 200, contentType: 'image/svg+xml', body: CT_LOGO }));
+        await page.addInitScript(() => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+        } catch (e) {}
+            window.__ts = [];
+            const vis = i => { const s = getComputedStyle(i); return i.offsetWidth > 0 && i.offsetHeight > 0 && s.display !== 'none' && s.visibility !== 'hidden' && +s.opacity > 0; };
+            const loop = () => { try {
+                const t = window.__tsOn && document.querySelector('.activity--active .bs-sf .full-start-new__title');
+                if (t) { const r = t.getBoundingClientRect(); window.__ts.push({ t: Math.round(performance.now()), h: Math.round(r.height * 10) / 10, w: Math.round(r.width * 10) / 10,
+                    img: [].filter.call(t.querySelectorAll('img'), vis).length, text: (t.innerText || '').replace(/\s+/g, ' ').trim(), under: document.querySelectorAll('.activity--active .bs-sf__under').length }); }
+            } catch (e) {} requestAnimationFrame(loop); };
+            requestAnimationFrame(loop);
+        });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(2500);
+        await page.evaluate(() => { window.__ts = []; window.__tsOn = true; Lampa.Activity.push({ url: '', component: 'full', id: 693134, method: 'movie', card: { id: 693134, title: 'Дюна: Часть вторая', source: 'tmdb' }, source: 'tmdb' }); });
+        const ok = await page.waitForFunction(() => !!document.querySelector('.activity--active .bs-sf .full-start-new__title'), null, { timeout: 20000 }).then(() => true, () => false);
+        if (!ok) return report.warnings.push(name + ': карточка не открылась (TMDB?) — не проверено');
+        const svg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(CT_LOGO);
+        await page.waitForTimeout(2500);
+        await page.evaluate(svg => { const t = document.querySelector('.activity--active .full-start-new__title'), im = document.createElement('img'); im.src = svg; t.appendChild(im); }, svg);   // как ядро
+        await page.waitForTimeout(1500);
+        await page.evaluate(svg => { document.querySelector('.activity--active .full-start-new__title').innerHTML = '<img src="' + svg + '">'; }, svg);                             // как плагин
+        await page.waitForTimeout(2500);                                    // и проверка ядра через 1,5 с
+        const ts = await page.evaluate(() => { window.__tsOn = false; return window.__ts; });
+        const st = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), t = a.querySelector('.full-start-new__title'), cs = getComputedStyle(t), r = t.getBoundingClientRect();
+            const box = s => { const e = a.querySelector(s); if (!e || !e.offsetWidth) return null; const b = e.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left) }; };
+            return { px: parseFloat(cs.fontSize), weight: parseInt(cs.fontWeight, 10) || (cs.fontWeight === 'bold' ? 700 : 400), lh: parseFloat(cs.lineHeight), shadow: cs.textShadow, color: cs.color,
+                top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), info: box('.bs-sf__info'), meta: box('.bs-sf__meta'), btns: box('.full-start-new__buttons'), tags: box('.bs-sf__tags') };
+        });
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cardtitle-' + width + 'x' + height + '.png') });
+        // длинное название: не больше двух строк, с многоточием, не налезает на сведения
+        const lg = await page.evaluate(() => {
+            const a = document.querySelector('.activity--active'), t = a.querySelector('.full-start-new__title');
+            const keep = t.innerHTML;
+            t.textContent = 'Очень длинное название фильма для проверки двух строк заголовка карточки фильма в Стриме';
+            const cs = getComputedStyle(t), r = t.getBoundingClientRect(), i = a.querySelector('.bs-sf__info'), ir = i && i.getBoundingClientRect(), b = a.querySelector('.full-start-new__buttons'), br = b && b.getBoundingClientRect();
+            const out = { h: Math.round(r.height), lh: parseFloat(cs.lineHeight), clipped: t.scrollHeight > t.clientHeight + 1, display: cs.display, clamp: cs.webkitLineClamp, top: Math.round(r.top), bottom: Math.round(r.bottom), info: ir ? Math.round(ir.top) : null, btns: br ? Math.round(br.top) : null };
+            return { out, keep };
+        });
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cardtitle-long-' + width + 'x' + height + '.png') });
+        Object.assign(rep, { frames: ts.length, first: ts[0], last: ts[ts.length - 1], style: st, long: lg.out });
+        if (!ts.length) { fail(name + ': название карточки не найдено ни в одном кадре'); return; }
+        const withImg = ts.filter(x => x.img), noText = ts.filter(x => !x.text), under = ts.filter(x => x.under);
+        if (withImg.length) fail(name + ': в названии видна картинка-логотип (' + withImg.length + ' из ' + ts.length + ' кадров, первый на ' + (withImg[0].t - ts[0].t) + ' мс)');
+        if (noText.length) fail(name + ': название без текста в ' + noText.length + ' из ' + ts.length + ' кадров');
+        if (under.length) fail(name + ': под названием строка «bs-sf__under» (старый вид с логотипом)');
+        const hs = ts.map(x => x.h), ws = ts.map(x => x.w), dh = Math.max.apply(null, hs) - Math.min.apply(null, hs), dw = Math.max.apply(null, ws) - Math.min.apply(null, ws);
+        rep.dh = dh; rep.dw = dw;
+        if (dh > 2 || dw > 2) fail(name + ': блок названия меняет размер (высота ' + Math.min.apply(null, hs) + '…' + Math.max.apply(null, hs) + ', ширина ' + Math.min.apply(null, ws) + '…' + Math.max.apply(null, ws) + ' px)');
+        if (st.px < minPx) fail(name + ': название ' + st.px + ' px (нужно ≥ ' + minPx + ')');
+        if (st.weight < 700) fail(name + ': название не жирное (' + st.weight + ')');
+        if (!st.shadow || st.shadow === 'none') fail(name + ': у названия нет тени — плохо читается на светлом кадре');
+        const below = [st.info, st.meta, st.btns].filter(Boolean);
+        below.forEach(b => { if (st.bottom > b.top + 1) fail(name + ': название налезает на блок ниже (низ ' + st.bottom + ' > ' + b.top + ')'); });
+        if (st.tags && st.tags.bottom > st.top + 1) fail(name + ': плашки над названием налезают на него');
+        if (st.top < 0 || st.right > width + 1) fail(name + ': название за краем экрана (' + st.top + ', ' + st.right + ')');
+        const L = lg.out;
+        if (L.h > L.lh * 2 + 2) fail(name + ': длинное название выше двух строк (' + L.h + ' px при строке ' + L.lh + ')');
+        // Chrome новых версий показывает -webkit-box с line-clamp как flow-root
+        if (!L.clipped || !/box|flow-root/.test(L.display) || String(L.clamp) !== '2') fail(name + ': длинное название не обрезано многоточием на 2-й строке (display ' + L.display + ', line-clamp ' + L.clamp + ')');
+        if (L.info !== null && L.bottom > L.info + 1) fail(name + ': длинное название налезает на сведения (' + L.bottom + ' > ' + L.info + ')');
+        if (L.btns !== null && L.bottom > L.btns + 1) fail(name + ': длинное название налезает на кнопки');
+    } finally {
+        await bctx.close();
+    }
+}
+// «Стрим», кнопка «Главная» наверху карточки и «Хронологии» (владелец 2026-12-28: «поставь в каждой карточке на главный
+// экран наверху, чтоб пользователь сам поднимал пультом и возвращал» — после нескольких фильмов подряд люди терялись в
+// «Назад»). Как телевизор (BS_UA=tv). Главная → вкладка «Новый год» (нет — любая сервиса) → «Звёздные войны IV» →
+// «Хронология» (там: вверх с переключателя — на «Главную», вниз — обратно) → фильм со схемы → фильм из «Похожего». Вверх с
+// кнопок — фокус на «Главную»; ещё вверх — фокус там же; вниз — снова кнопки; ОК — история экранов — одна главная, та же
+// (и та же вкладка), фокус на главной, без вопроса «Выйти?». Кнопка: в безопасной зоне, над плашками и названием, не
+// налезает на них, текст ≥ 28 / 19 px, кольцо фокуса ≥ 4 px. При 1280 ОК — с «Хронологии». Телефон: касание. --card-home-only
+async function streamCardHome(width, height, phone) {
+    const name = '«Стрим» кнопка «Главная» ' + width + '×' + height, minPx = phone ? 13 : (width >= 1920 ? 28 : 19);
+    const bctx = await browser.newContext(Object.assign({ viewport: { width, height }, locale: 'ru-RU' }, phone ? { hasTouch: true, isMobile: true, deviceScaleFactor: 1,
+        userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } : {}));
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamCardHome_' + width + 'x' + height] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cardhome-' + n + '-' + width + 'x' + height + '.png') }); };
+    const st = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), f = a && a.querySelector('.selector.focus');
+        return { ctrl: (Lampa.Controller.enabled() || {}).name, comp: (Lampa.Activity.active() || {}).component, n: (Lampa.Activity.all() || []).length,
+            cls: f ? String(f.className) : '', text: f ? f.textContent.trim().replace(/\s+/g, ' ').slice(0, 50) : '' };
+    });
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 500); return st(); };
+    const isHome = s => /\bbs-(sf|chr)-home\b/.test(s.cls);
+    // кнопка «Главная» на активном экране: место, шрифт, кольцо фокуса, наезды на плашки / название / шапку
+    const look = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), b = a && a.querySelector('.bs-sf-home,.bs-chr-home');
+        if (!b || !b.offsetWidth) return null;
+        const R = e => { const r = e.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; };
+        const t = b.querySelector('span'), bf = getComputedStyle(b, ':before'), cs = getComputedStyle(b);
+        const hit = [];
+        const br = b.getBoundingClientRect();
+        a.querySelectorAll('.bs-sf__tags,.full-start-new__title,.bs-sf__info,.full-start-new__buttons,.bs-chr__kick,.bs-chr__title,.bs-chr__toggle .selector,.bs-chr__map .bs-chr__node').forEach(e => {
+            if (!e.offsetWidth) return;
+            const q = e.getBoundingClientRect();
+            if (br.left < q.right - 1 && q.left < br.right - 1 && br.top < q.bottom - 1 && q.top < br.bottom - 1) hit.push(e.className.split(' ')[0]);
+        });
+        const tags = a.querySelector('.bs-sf__tags'), title = a.querySelector('.full-start-new__title');
+        return { box: R(b), px: t ? parseFloat(getComputedStyle(t).fontSize) : 0, text: (b.textContent || '').trim(), svg: !!b.querySelector('svg'),
+            ring: parseFloat(bf.borderTopWidth) || 0, ringColor: bf.borderTopColor, focus: b.classList.contains('focus'), fillOp: +bf.opacity, transition: cs.transitionProperty,
+            color: cs.color, fill: bf.backgroundColor,
+            hit: hit, above: tags && tags.offsetWidth ? br.bottom <= tags.getBoundingClientRect().top + 1 : (title && !a.querySelector('.bs-chr') ? br.bottom <= title.getBoundingClientRect().top + 1 : true),
+            vw: innerWidth, vh: innerHeight };
+    });
+    const checkLook = (L, where) => {
+        if (!L) return fail(name + ' (' + where + '): кнопки «Главная» нет');
+        rep[where] = L;
+        if (L.text !== 'Главная') fail(name + ' (' + where + '): подпись «' + L.text + '», нужна «Главная»');
+        if (!L.svg) fail(name + ' (' + where + '): нет значка');
+        if (L.px < minPx) fail(name + ' (' + where + '): подпись ' + L.px + ' px (нужно ≥ ' + minPx + ')');
+        if (L.hit.length) fail(name + ' (' + where + '): налезает на ' + L.hit.join(', '));
+        if (!L.above) fail(name + ' (' + where + '): не над плашками / названием');
+        if (!phone) {
+            const sx = L.vw * 0.05 - 1, sy = L.vh * 0.05 - 1;
+            if (L.box.l < sx || L.box.t < sy) fail(name + ' (' + where + '): вне безопасной зоны 5 % (' + L.box.l + ', ' + L.box.t + ')');
+        } else if (L.box.l < 0 || L.box.t < 0) fail(name + ' (' + where + '): за краем экрана');
+        if (phone && L.box.b - L.box.t < 40) fail(name + ' (' + where + '): кнопка ниже 40 px — трудно попасть пальцем');
+        // в фокусе подпись тёмная на белой заливке (контраст ≥ 4.5 : 1), без фокуса — светлая на тёмной
+        const rgb = c => (String(c).match(/[\d.]+/g) || [0, 0, 0]).map(Number);
+        const lum = c => { const v = rgb(c).slice(0, 3).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+        if (L.focus && L.fillOp > 0.5) {
+            const k = (Math.max(lum(L.color), lum(L.fill)) + .05) / (Math.min(lum(L.color), lum(L.fill)) + .05);
+            L.contrast = +k.toFixed(2);
+            if (k < 4.5) fail(name + ' (' + where + '): подпись в фокусе не читается (' + L.color + ' на ' + L.fill + ', ' + k.toFixed(2) + ' : 1)');
+        }
+        if (/\b(left|top|width|height|margin|padding|all)\b/.test(L.transition)) fail(name + ' (' + where + '): анимируется не transform/opacity: ' + L.transition);
+    };
+    try {
+        await page.addInitScript(() => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(2500);
+        // вкладка «Новый год» (есть в «Моих сервисах») — иначе первая вкладка сервиса
+        const tab = await page.evaluate(() => {
+            const tabs = [...document.querySelectorAll('.activity--active .bs-tab[data-tab]')].map(t => String(t.getAttribute('data-tab')).replace(/^tab:/, ''));
+            const id = tabs.indexOf('ny') >= 0 ? 'ny' : tabs.filter(t => t && t !== 'all' && t !== 'mine' && !/^sec_/.test(t))[0] || '';
+            if (id) BSStream._svc.go(id, '', '');
+            return { id, tabs };
+        });
+        rep.tab = tab;
+        if (tab.id) await page.waitForFunction(id => (Lampa.Activity.active() || {}).bs_svc === id, tab.id, { timeout: 20000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+        const home0 = await page.evaluate(() => { const a = Lampa.Activity.active(); a.__bsHomeMark = 1; return { comp: a.component, svc: a.bs_svc || '', source: a.source, n: Lampa.Activity.all().length }; });
+        rep.home0 = home0;
+        if (tab.id && home0.svc !== tab.id) report.warnings.push(name + ': вкладка «' + tab.id + '» не включилась (' + home0.svc + ')');
+        const openCard = async (id, title) => {
+            await page.evaluate(o => Lampa.Activity.push({ url: '', component: 'full', id: o.id, method: 'movie', card: { id: o.id, title: o.title, source: 'tmdb' }, source: 'tmdb' }), { id, title });
+            return page.waitForFunction(id => { const a = Lampa.Activity.active(); return a && a.component === 'full' && String(a.id) === String(id) && !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'); }, id, { timeout: 25000 }).then(() => true, () => false);
+        };
+        if (!await openCard(11, 'Звёздные войны: Эпизод 4 – Новая надежда')) return report.warnings.push(name + ': карточка не открылась (TMDB?) — не проверено');
+        await page.waitForTimeout(2000);
+        if (width === 1280 && !phone) {
+            // 1280: ОК будет с «Хронологии» — кнопку на карточке смотрим здесь (место, шрифт, кольцо), вниз — обратно
+            let s0 = await st();
+            for (let i = 0; i < 6 && !isHome(s0); i++) s0 = await key('ArrowUp');
+            if (!isHome(s0)) fail(name + ': на карточке вверх не доходит до «Главной» (фокус: ' + s0.cls + ' / ' + s0.ctrl + ')');
+            else {
+                const L = await look();
+                checkLook(L, 'карточка');
+                if (L && L.ring < 4) fail(name + ': кольцо фокуса ' + L.ring + ' px (нужно ≥ 4)');
+                await shot('card');
+                const d = await key('ArrowDown');
+                if (isHome(d) || !/full-start__button|bs-sf-btn/.test(d.cls)) fail(name + ': вниз с «Главной» — не на кнопки (' + d.cls + ')');
+            }
+        }
+        // «Хронология»
+        const chr = await page.evaluate(() => { const b = document.querySelector('.activity--active .bs-chrono-btn'); if (!b) return false; Lampa.Controller.collectionFocus(b, b.parentNode); return true; });
+        let chronoOk = false;
+        if (chr) {
+            await page.waitForTimeout(400);
+            if (phone) await page.evaluate(() => $(document.querySelector('.activity--active .bs-chrono-btn')).trigger('hover:enter'));
+            else await page.keyboard.press('Enter');
+            chronoOk = await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-chr__node').length > 1 && document.querySelectorAll('.activity--active .bs-chr__mode').length > 0, null, { timeout: 30000 }).then(() => true, () => false);
+        }
+        if (!chronoOk) report.warnings.push(name + ': «Хронология» не открылась — её кнопка не проверена');
+        else if (!phone) {
+            await page.waitForTimeout(1200);
+            // вверх: узел → переключатель → «Главная»
+            let s = await st();
+            for (let i = 0; i < 4 && !isHome(s); i++) s = await key('ArrowUp');
+            rep.chronoUp = s;
+            if (!isHome(s)) fail(name + ': на «Хронологии» вверх не доходит до «Главной» (фокус: ' + s.cls + ')');
+            else {
+                checkLook(await look(), 'хронология');
+                await shot('chrono');
+                const s2 = await key('ArrowUp');
+                if (!isHome(s2)) fail(name + ': на «Хронологии» вверх с «Главной» увёл фокус (' + s2.cls + ' / ' + s2.ctrl + ')');
+                const s3 = await key('ArrowDown');
+                if (isHome(s3) || !/bs-chr__mode|bs-chr__node/.test(s3.cls)) fail(name + ': на «Хронологии» вниз с «Главной» — не к переключателю (' + s3.cls + ')');
+            }
+        } else {
+            await page.waitForTimeout(1200);
+            checkLook(await look(), 'хронология (телефон)');
+            await shot('chrono');
+        }
+        // при 1280: ОК — с «Хронологии»
+        let homeFrom = 'card';
+        if (chronoOk && width === 1280 && !phone) homeFrom = 'chrono';
+        else {
+            if (chronoOk) {
+                // фильм со схемы (не текущий)
+                const id = await page.evaluate(() => {
+                    const n = [...document.querySelectorAll('.activity--active .bs-chr__node:not(.bs-chr__node--here):not(.bs-chr__node--soon)')][0];
+                    if (!n) return '';
+                    $(n).trigger('hover:enter');
+                    return n.getAttribute('data-id');
+                });
+                if (id) await page.waitForFunction(id => { const a = Lampa.Activity.active(); return a && a.component === 'full' && String(a.id) === String(id) && !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'); }, id, { timeout: 25000 }).catch(() => {});
+                await page.waitForTimeout(1500);
+            }
+            // фильм из «Похожего»
+            const n0 = (await st()).n;
+            const sim = await page.evaluate(() => { const t = document.querySelector('.activity--active .bs-sf__tile'); if (!t) return false; $(t).trigger('hover:enter'); return true; });
+            if (sim) {
+                await page.waitForFunction(n => Lampa.Activity.all().length > n && !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'), n0, { timeout: 25000 }).catch(() => {});
+                await page.waitForTimeout(1500);
+            } else if (!(await openCard(1891, 'Звёздные войны: Эпизод 5 – Империя наносит ответный удар'))) return report.warnings.push(name + ': вторая карточка не открылась — не проверено');
+            await page.waitForTimeout(1500);
+        }
+        let s = await st();
+        rep.stackBefore = s.n;
+        if (s.n < 3) report.warnings.push(name + ': в истории только ' + s.n + ' экрана');
+        if (homeFrom === 'card') {
+            if (phone) {
+                const L0 = await look();
+                checkLook(L0, 'карточка (телефон)');
+                await shot('card');
+                // касание в середину кнопки (page.tap ждёт «стабильности» и спорит с прокруткой карточки ядра)
+                if (L0) await page.touchscreen.tap((L0.box.l + L0.box.r) / 2, (L0.box.t + L0.box.b) / 2);
+            } else {
+                // фокус на кнопках карточки (как после открытия) и вверх, пока не «Главная»
+                for (let i = 0; i < 6 && !isHome(s); i++) s = await key('ArrowUp');
+                rep.cardUp = s;
+                if (!isHome(s)) return fail(name + ': на карточке вверх не доходит до «Главной» (фокус: ' + s.cls + ' / ' + s.ctrl + ')');
+                const L = await look();
+                checkLook(L, 'карточка');
+                if (L && L.ring < 4) fail(name + ': кольцо фокуса ' + L.ring + ' px (нужно ≥ 4)');
+                if (L && !(L.fillOp > 0.5)) fail(name + ': «Главная» в фокусе без заливки');
+                await shot('card');
+                const s2 = await key('ArrowUp');
+                if (!isHome(s2)) fail(name + ': вверх с «Главной» увёл фокус (' + s2.cls + ' / ' + s2.ctrl + ')');
+                const s3 = await key('ArrowDown');
+                rep.cardDown = s3;
+                if (isHome(s3) || !/full-start__button|bs-sf-btn/.test(s3.cls)) fail(name + ': вниз с «Главной» — не на кнопки (' + s3.cls + ')');
+                const s4 = await key('ArrowUp');
+                if (!isHome(s4)) fail(name + ': второй раз вверх с кнопок — не «Главная» (' + s4.cls + ')');
+                await page.keyboard.press('Enter');
+            }
+        } else {
+            for (let i = 0; i < 4 && !isHome(s); i++) s = await key('ArrowUp');
+            if (!isHome(s)) return fail(name + ': на «Хронологии» вверх не доходит до «Главной»');
+            await page.keyboard.press('Enter');
+        }
+        await page.waitForTimeout(2500);
+        const end = await page.evaluate(() => {
+            const all = Lampa.Activity.all(), a = Lampa.Activity.active(), f = document.querySelector('.selector.focus');
+            const act = document.querySelector('.activity--active');
+            return { n: all.length, comp: a && a.component, mark: !!(a && a.__bsHomeMark), svc: a && a.bs_svc || '', ctrl: (Lampa.Controller.enabled() || {}).name,
+                focusIn: !!(f && ((act && act.contains(f)) || f.closest('.bs-tn,.bs-sh'))), focus: f ? String(f.className).slice(0, 60) : '',
+                modal: !!document.querySelector('.modal'), select: document.body.classList.contains('selectbox--open') };
+        });
+        rep.end = end;
+        await shot('home');
+        if (end.n !== 1) fail(name + ': после «Главной» в истории ' + end.n + ' экран(ов), нужен 1');
+        if (end.comp !== 'main' || !end.mark) fail(name + ': после «Главной» на экране не та главная (' + end.comp + ')');
+        if (tab.id && end.svc !== home0.svc) fail(name + ': вкладка главной сменилась: «' + home0.svc + '» → «' + end.svc + '»');
+        if (end.modal || end.select || /select|modal/.test(end.ctrl || '')) fail(name + ': после «Главной» открыто окно (вопрос «Выйти?»?) — ' + end.ctrl);
+        if (!phone && !end.focusIn) fail(name + ': после «Главной» фокус не на главной (' + end.focus + ' / ' + end.ctrl + ')');
+        await page.waitForTimeout(600);
+        const slides = await page.evaluate(() => [...document.querySelectorAll('.activity')].filter(e => !e.parentElement.closest('.activity')).length);
+        rep.slides = slides;
+        if (slides > 1) fail(name + ': после «Главной» в документе остались экраны (' + slides + ')');
+    } finally {
+        await bctx.close();
+    }
+}
+// Глубокая история (ревью feat/card-home P1/P2): 8 карточек подряд — ниже 5 экранов ядро уже уничтожило (pages_save_total),
+// главную тоже. ОК на «Главной» и сразу второй ОК (человек жмёт дважды): одна главная с той же вкладкой, пульт у неё
+// (не у карточки — full_start, не пустой content), фокус на видимом элементе, стрелка его двигает; второй ОК не включил
+// плеер и не открыл карточку. И то же при процессоре ×6 (слабый ТВ): ОК не дольше 300 мс.
+async function streamCardHomeDeep(cpu) {
+    const name = '«Стрим» кнопка «Главная»: 8 экранов' + (cpu ? ', процессор ×' + cpu : '');
+    const bctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamCardHomeDeep' + (cpu ? '_cpu' + cpu : '')] = {};
+    try {
+        await page.addInitScript(() => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(2500);
+        const tab = await page.evaluate(() => { const t = [...document.querySelectorAll('.activity--active .bs-tab[data-tab]')].map(x => String(x.getAttribute('data-tab')).replace(/^tab:/, '')); if (t.indexOf('ny') >= 0) BSStream._svc.go('ny', '', ''); return t.indexOf('ny') >= 0 ? 'ny' : ''; });
+        if (tab) await page.waitForFunction(() => (Lampa.Activity.active() || {}).bs_svc === 'ny', null, { timeout: 20000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+        const home0 = await page.evaluate(() => { const a = Lampa.Activity.active(); a.__bsHomeMark = 1; return { svc: a.bs_svc || '' }; });
+        for (const id of [11, 1891, 1892, 181808, 140607, 330459, 348350]) {
+            await page.evaluate(id => Lampa.Activity.push({ url: '', component: 'full', id, method: 'movie', card: { id, title: 't' + id, source: 'tmdb' }, source: 'tmdb' }), id);
+            await page.waitForFunction(id => { const a = Lampa.Activity.active(); return a && String(a.id) === String(id) && !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'); }, id, { timeout: 25000 }).catch(() => {});
+            await page.waitForTimeout(700);
+        }
+        await page.waitForTimeout(1500);
+        rep.before = await page.evaluate(() => ({ n: Lampa.Activity.all().length, alive: Lampa.Activity.all().map(a => !!a.activity).join('') }));
+        if (rep.before.n < 7) return report.warnings.push(name + ': открылось только ' + rep.before.n + ' экранов — не проверено');
+        const cdp = cpu ? await bctx.newCDPSession(page) : null;
+        if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
+        let s = '';
+        for (let i = 0; i < 6 && !/bs-sf-home/.test(s); i++) { await page.keyboard.press('ArrowUp'); await page.waitForTimeout(cpu ? 900 : 400); s = await page.evaluate(() => { const f = document.querySelector('.activity--active .selector.focus'); return f ? String(f.className) : ''; }); }
+        if (!/bs-sf-home/.test(s)) return fail(name + ': вверх не доходит до «Главной» (' + s + ')');
+        // время ОК: от нажатия до конца обработчика (долгая задача — замирание экрана)
+        await page.evaluate(() => { window.__bsLong = 0; try { new PerformanceObserver(l => l.getEntries().forEach(e => { if (e.duration > window.__bsLong) window.__bsLong = e.duration; })).observe({ entryTypes: ['longtask'] }); } catch (e) {} });
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(120);
+        await page.keyboard.press('Enter');                                   // второй ОК сразу же
+        await page.waitForTimeout(cpu ? 6000 : 3500);
+        const end = rep.end = await page.evaluate(() => {
+            const all = Lampa.Activity.all(), a = Lampa.Activity.active(), f = document.querySelector('.selector.focus'), act = document.querySelector('.activity--active');
+            return { n: all.length, comp: a && a.component, mark: !!(a && a.__bsHomeMark), svc: a && a.bs_svc || '', ctrl: (Lampa.Controller.enabled() || {}).name,
+                focus: f ? String(f.className).slice(0, 60) : '', focusIn: !!(f && document.body.contains(f) && f.offsetWidth > 0 && ((act && act.contains(f)) || f.closest('.bs-tn,.bs-sh,.bs-stabs'))),
+                player: !!(Lampa.Player && Lampa.Player.opened && Lampa.Player.opened()), modal: !!document.querySelector('.modal'), select: document.body.classList.contains('selectbox--open'),
+                slides: [...document.querySelectorAll('.activity')].filter(e => !e.parentElement.closest('.activity')).length, long: Math.round(window.__bsLong || 0) };
+        });
+        await page.keyboard.press('ArrowDown');
+        await page.waitForTimeout(cpu ? 1200 : 600);
+        rep.moved = await page.evaluate(f0 => { const f = document.querySelector('.selector.focus'); return { ctrl: (Lampa.Controller.enabled() || {}).name, focus: f ? String(f.className).slice(0, 60) : '', changed: !!f && String(f.className).slice(0, 60) !== f0 }; }, end.focus);
+        if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        if (end.n !== 1 || end.comp !== 'main' || !end.mark) fail(name + ': после «Главной» не одна та же главная (' + end.n + ' экр., ' + end.comp + ', метка ' + end.mark + ')');
+        if (home0.svc && end.svc !== home0.svc) fail(name + ': вкладка сменилась «' + home0.svc + '» → «' + end.svc + '»');
+        if (/^full_start$|^full_descr$/.test(end.ctrl || '') || !end.focusIn) fail(name + ': пульт главной мёртв — ' + end.ctrl + ', фокус «' + end.focus + '»');
+        if (end.player) fail(name + ': второй ОК включил плеер');
+        if (end.modal || end.select) fail(name + ': после «Главной» открыто окно');
+        if (end.slides > 1) fail(name + ': в документе остались экраны (' + end.slides + ')');
+        if (!rep.moved.changed) fail(name + ': стрелка вниз на главной не двигает фокус (' + rep.moved.ctrl + ', «' + rep.moved.focus + '»)');
+        if (cpu && end.long > 300) fail(name + ': замирание ' + end.long + ' мс после ОК (можно ≤ 300)');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--card-home-only')) {
+    for (const s of [[1920, 1080], [1280, 720], [412, 915, true]]) { try { await streamCardHome(s[0], s[1], s[2]); } catch (e) { fail('«Стрим» кнопка «Главная» ' + s[0] + ': проверка упала: ' + e.message); } }
+    for (const c of [0, 6]) { try { await streamCardHomeDeep(c); } catch (e) { fail('«Стрим» кнопка «Главная»: 8 экранов ' + c + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+if (process.argv.includes('--card-title-only')) {
+    for (const s of [[1920, 1080], [1280, 720], [412, 915, true]]) { try { await streamCardTitle(s[0], s[1], s[2]); } catch (e) { fail('«Стрим» карточка: название ' + s[0] + ': проверка упала: ' + e.message); } }
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 // «Стрим», палитра (владелец 2026-12-03: «Фильмы» / «Сериалы» — чёрный фон при синей полосе). На каждом экране «Стрима» —
 // главная, «Фильмы», «Сериалы», карточка, «Все серии», «Источник», поиск, «Мои сервисы», меню выбора, окно — фон всех больших
 // слоёв (≥ 60 % экрана по ширине и высоте, видимых, от body до содержимого) — цвет палитры: ночь #0B1326, сумерки #17213D,
@@ -4070,7 +4449,7 @@ async function streamQa(width) {
         page.off('console', onLog);
         await key('Escape', 1500);
 
-        // QA8: «Тринити» — у плагина мелкий тёмный логотип (300×28): название текстом или крупный логотип, без растяжения,
+        // QA8: «Тринити» — у плагина мелкий тёмный логотип (300×28): название текстом (с 2026-12-28 — всегда текстом),
         // левый край — по колонке текста
         await page.evaluate(() => Lampa.Activity.push({ url: '', component: 'full', id: 294607, method: 'tv', card: { id: 294607, name: 'Тринити', source: 'tmdb' }, source: 'tmdb' }));
         await page.waitForTimeout(9000);
@@ -4084,8 +4463,7 @@ async function streamQa(width) {
         await shot('logo-small');
         if (!lg) report.warnings.push(name + ': QA8 — карточка «Тринити» не открылась — не проверено');
         else {
-            if (lg.img && (lg.nw < 400 || lg.nh < 60)) fail(name + ' QA8: мелкий логотип названия (' + lg.nw + '×' + lg.nh + ') — нужен текст');
-            if (lg.img && lg.w > lg.nw + 1) fail(name + ' QA8: логотип растянут (' + lg.w + ' > ' + lg.nw + ')');
+            if (lg.img) fail(name + ' QA8: в названии карточки картинка-логотип (' + lg.nw + '×' + lg.nh + ') — с 2026-12-28 только текст');
             if (!lg.img && !/Тринити/i.test(lg.text)) fail(name + ' QA8: вместо логотипа нет названия текстом (' + lg.text + ')');
             if (Math.abs(lg.dx) > 6) fail(name + ' QA8: название не по колонке текста (сдвиг ' + lg.dx + ' px)');
         }

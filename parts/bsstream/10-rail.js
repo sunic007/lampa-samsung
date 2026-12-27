@@ -21,7 +21,9 @@
         cplay: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M10 8l6 4-6 4z" fill="currentColor"/></svg>',
         ceps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M8 8.5h8M8 12h8M8 15.5h8"/></svg>',
         clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
-        mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>'
+        mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+        // «Главная» наверху карточки (40-card.js homeBtn) и «Хронологии» (bschrono.js)
+        home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M3 11.5L12 4l9 7.5"/><path d="M5.5 10v10h5v-6h3v6h5V10"/></svg>'
     };
     // порядок полосы: [data-action, свой пункт: название, значок, действие]; без названия, но со значком — пункт другого
     // модуля со своим значком на полосе. «Турецкие сериалы» (bs_turk, bsmenu.js) на полосе больше нет (владелец 2026-12-03):
@@ -416,64 +418,31 @@
         if (text !== null && ph.lastChild) ph.lastChild.textContent = okText(text);
         view.insertBefore(ph, im ? im.nextSibling : view.firstChild);     // значки и рейтинг Lampa — поверх
     }
-    /** Логотип названия годится: не меньше 400×60 по своему размеру (мелкий растягивался и мылился, тёмный тонкий —
-     *  не читался, QA8). Тёмный ли он — не узнать: картинки с чужого адреса холст не отдаёт. */
-    var LOGO_W = 400, LOGO_H = 60;
-    function logoBig(im) { return (+im.naturalWidth || 0) >= LOGO_W && (+im.naturalHeight || 0) >= LOGO_H; }
-    /** Логотип в названии карточки поставил плагин (позже нас). Крупный — оставляем (без обрезки по строке); мелкий —
-     *  название текстом, а вместо него — свой логотип из TMDB (крупнее), если он годится. */
-    /** В названии виден один логотип: ядро (3.5) или плагин кладёт свой позже нашего из TMDB (или наоборот) — второй
-     *  прячем (владелец 2026-12-03: «Агенты Щ.И.Т.» с двумя логотипами). Возвращает true, если видимый логотип уже есть. */
-    function oneLogo(ti) {
-        var seen = false;
-        $(ti).find('img').each(function () {
-            if ($(this).hasClass('bs-sf__logo-off')) return;
-            if (seen) $(this).addClass('bs-sf__logo-off'); else seen = true;
-        });
-        return seen;
+    /** Название карточки — всегда текстом, без логотипа-картинки (владелец 2026-12-28: «логотип вообще убери, он его шатает
+     *  туда-сюда»: сначала крупное название, потом логотип — и оно уменьшалось). Картинки, которые кладут в название ядро или
+     *  плагины, прячет CSS; если текст они убрали (заменили картинкой) — возвращаем название своей строкой bs-sf__tname. */
+    function titleText(ti) {
+        if (!ti) return;
+        var tn = null, c;
+        for (c = ti.firstChild; c && !tn; c = c.nextSibling) if (/(^|\s)bs-sf__tname(\s|$)/.test(c.className || '')) tn = c;
+        var other = String(ti.textContent || '').replace(tn ? String(tn.textContent || '') : '', '');   // текст, кроме своей строки
+        if ($.trim(other)) { if (tn) ti.removeChild(tn); return; }        // текст ядра на месте — своей строки не надо
+        var name = $.trim(String(ti.bsName || ''));
+        if (!tn && name) span(ti, name, 'bs-sf__tname');
     }
-    /** Название карточки стало логотипом-картинкой: под ним — название текстом, одной строкой (как на афише главной,
-     *  владелец 2026-12-04: логотип бывает на другом языке или нечитаемый). Строка — сосед названия, не внутри него. */
-    function logoOn(ti) {
-        $(ti).addClass('bs-sf__logo');
-        var name = $.trim(String(ti.bsName || '')), p = ti.parentNode, u = ti.nextSibling;
-        if (!name || !p) return;
-        if (!u || !/(^|\s)bs-sf__under(\s|$)/.test(u.className || '')) { u = div('bs-sf__under'); p.insertBefore(u, ti.nextSibling); }
-        u.textContent = name;
-    }
-    function logoOff(ti) {
-        $(ti).removeClass('bs-sf__logo');
-        var u = ti.nextSibling;
-        if (u && u.parentNode && /(^|\s)bs-sf__under(\s|$)/.test(u.className || '')) u.parentNode.removeChild(u);
-    }
-    function titleLogo(ti, im) {
-        if (oneLogo(ti) && $(im).hasClass('bs-sf__logo-off')) return;   // этот — второй, спрятан
-        if (logoBig(im)) { logoOn(ti); return; }
-        $(im).addClass('bs-sf__logo-off');
-        logoOff(ti);
-        if (!$(ti).find('.bs-sf__tname').length) span(ti, ti.bsName || '', 'bs-sf__tname');
-        var m = ti.bsMovie;
-        if (!m || !m.id || ti.bsOwnTry) return;
-        ti.bsOwnTry = 1;
-        logo(m, function (url) {
-            if (!url) return;
-            var own = new Image();
-            own.onload = function () {
-                if (!S.on || !logoBig(own) || $(ti).find('img:not(.bs-sf__logo-off)').length) return;   // уже есть видимый
-                $(ti).find('.bs-sf__tname').remove();
-                ti.appendChild(own);
-                logoOn(ti);
-            };
-            own.src = url;
-        });
+    /** Следит за названием карточки: ядро или плагин меняют его (картинка вместо текста) — текст вернётся до отрисовки кадра. */
+    function titleWatch(ti) {
+        if (!ti || ti.bsMo || typeof window.MutationObserver !== 'function') return;
+        ti.bsMo = new window.MutationObserver(function () { if (S.on && $(ti).closest('.bs-sf').length) titleText(ti); });
+        ti.bsMo.observe(ti, { childList: true, subtree: true, characterData: true });
     }
     /** Постер не загрузился (или ядро поставило свою «битую» картинку с адресом) — заглушка с названием, на любом экране
      *  «Стрима» (главная, «Мой список», «Продолжить просмотр»). Событие картинок не всплывает — ловим на погружении. */
     function onImg(e) {
         var t = e && e.target;
-        // логотип в названии карточки (наш или плагина, который ставит его позже нас) — название без обрезки по строке
+        // картинка в названии карточки (логотип ядра или плагина) спрятана CSS — название остаётся текстом (запас без MutationObserver)
         if (S.on && t && t.tagName === 'IMG' && e.type === 'load' && t.parentNode && /(^|\s)full-start-new__title(\s|$)/.test(t.parentNode.className || '')) {
-            titleLogo(t.parentNode, t);
+            titleText(t.parentNode);
             return;
         }
         if (!S.on || !t || t.tagName !== 'IMG' || !/(^|\s)card__img(\s|$)/.test(t.className || '') || !t.parentNode) return;
