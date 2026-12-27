@@ -281,6 +281,55 @@ x2 = decide2({}, res({}, DEAD_DIRECT)); t('источники: прямые ме
         const PE = psEnv(); PE.M.begin({ url: 'x' }); PE.M.error({ error: { code: 4, message: 'MEDIA_ERR_SRC_NOT_SUPPORTED' }, fatal: true });
         t('счётчики: ошибка плеера с кодом — в журнал и счётчик', PE.M.cnt().errors === 1 && PE.M.log().some(e => /ошибка плеера \[4\]: MEDIA_ERR_SRC_NOT_SUPPORTED \(fatal\)/.test(e.text)));
     }
+    {   // одна НЕ фатальная ошибка hls.js — один счётчик (владелец 2026-12-27: «повторов» и «ошибок плеера» росли вместе).
+        // Ядро шлёт её и в trigger hls.js (перехват), и в PlayerVideo 'error' как «details [fragLoadError] fatal [false]».
+        const O = psEnv(); O.M.begin({ url: 'x' });
+        const h = { levels: [{ height: 402 }, { height: 714 }] };
+        O.M.hls(h, 'hlsError', { details: 'fragLoadError', fatal: false, frag: { type: 'main', level: 1, sn: 23, url: 'https://cdn9.hdvb.example/hls/x/seg-23.ts?token=SECRET' } });
+        O.M.error({ error: 'details [fragLoadError] fatal [false]', fatal: false });
+        let c = O.M.cnt(), lg = O.M.log().map(e => e.text);
+        t('ошибка hls.js не фатальная: «повторов» +1, «ошибок плеера» 0, одна строка в журнале', c.retries === 1 && c.errors === 0 && lg.filter(x => /fragLoadError/.test(x)).length === 1);
+        t('ошибка hls.js: в строке тип куска, уровень и сервер, без адреса и токена', lg.some(x => x === 'hls.js fragLoadError (main, ур. 1 714p, cdn9.hdvb.example)') && lg.join().indexOf('SECRET') < 0 && lg.join().indexOf('/hls/') < 0);
+        O.M.hls(h, 'hlsError', { details: 'fragLoadError', fatal: false, frag: { type: 'subtitle', level: 0, url: 'https://subs.example/s.vtt' } });
+        O.M.error({ error: 'details [fragLoadError] fatal [false]', fatal: false });
+        c = O.M.cnt(); lg = O.M.log().map(e => e.text);
+        t('ошибка hls.js субтитров: тип subtitle; снова один счётчик', c.retries === 2 && c.errors === 0 && lg.some(x => /fragLoadError \(subtitle, ур\. 0 402p, subs\.example\)/.test(x)));
+        O.M.hls(h, 'hlsError', { details: 'manifestLoadError', fatal: true, url: 'https://pl.example/m.m3u8?t=1', context: { type: 'manifest', url: 'https://pl.example/m.m3u8?t=1' } });
+        O.M.error({ error: 'details [manifestLoadError] fatal [true]', fatal: true });
+        c = O.M.cnt();
+        t('фатальная ошибка hls.js: «повторов» не растёт, «ошибка плеера» +1 (плеер встал)', c.retries === 2 && c.errors === 1);
+        O.M.error({ error: 'details [bufferStalledError] fatal [false]', fatal: false });
+        t('не фатальная от ядра без события hls.js (перехват не стоял) — не теряется, считается ошибкой плеера', O.M.cnt().errors === 2);
+    }
+    {   // тайм-аут xhr ядра — только плейлистам (tests/hls-timeout.mjs — то же в настоящем Chrome)
+        const X = load('bsplayer.js', 'BSPlayer', {}), G = X.M._hlsSeg;
+        const mkH = () => {
+            function H(cfg) { this.config = Object.assign({}, cfg); this.url = null; this.levels = []; this.audioTracks = []; this.subtitleTracks = []; }
+            H.prototype.loadSource = function (u) { this.url = u; this.loaded = (this.loaded || 0) + 1; };
+            H.prototype.trigger = function () {};
+            return H;
+        };
+        const coreCfg = () => ({ xhrSetup: function (xhr) { xhr.timeout = 10000; xhr.ontimeout = function () {}; } });
+        const H = mkH();
+        t('тайм-аут hls: перехват ставится один раз (повторный вызов — тот же loadSource)', G.hook(H) === true && (() => { const f = H.prototype.loadSource; G.hook(H); return H.prototype.loadSource === f; })());
+        const h = new H(coreCfg()); h.loadSource('https://p.example/proxy?u=master');
+        h.levels = [{ url: ['https://p.example/lvl/1?x=2'] }]; h.audioTracks = [{ url: 'https://p.example/aud/1' }]; h.subtitleTracks = [{ uri: 'https://p.example/subs/ru' }];
+        const run = u => { const xhr = {}; h.config.xhrSetup(xhr, u); return xhr; };
+        t('тайм-аут hls: плейлисты — 10 с ядра остаются (.m3u8, главный без .m3u8, уровни, звук, субтитры)',
+            run('https://c.example/i.m3u8?t=1').timeout === 10000 && run('https://c.example/a.M3U8').timeout === 10000 && run('https://p.example/proxy?u=master').timeout === 10000 &&
+            run('https://p.example/lvl/1?x=2').timeout === 10000 && run('https://p.example/aud/1').timeout === 10000 && run('https://p.example/subs/ru').timeout === 10000);
+        const seg = run('https://c.example/seg-1.ts?src=a.m3u8'), key = run('https://c.example/key.bin'), vtt = run('https://c.example/s/1.vtt');
+        t('тайм-аут hls: куски, ключи, субтитры-куски — без тайм-аута xhr (правила самого hls.js)', seg.timeout === 0 && seg.ontimeout === null && key.timeout === 0 && vtt.timeout === 0);
+        t('тайм-аут hls: config обёрнут один раз (второй loadSource не оборачивает обёртку)', (() => { const f = h.config.xhrSetup; h.loadSource('https://p.example/proxy?u=master'); return h.config.xhrSetup === f && h.loaded === 2; })());
+        const X2 = load('bsplayer.js', 'BSPlayer', { bs_hls_seg_timeout: 'false' }), H2 = mkH();
+        X2.M._hlsSeg.hook(H2);
+        const h2 = new H2(coreCfg()); h2.loadSource('https://c.example/i.m3u8'); const x2 = {}; h2.config.xhrSetup(x2, 'https://c.example/seg-1.ts');
+        t('тайм-аут hls: выключатель bs_hls_seg_timeout=false — как в ядре (10 с и на куски)', x2.timeout === 10000);
+        const H3 = mkH(); G.hook(H3); const h3 = new H3({}); h3.loadSource('https://c.example/i.m3u8');
+        t('тайм-аут hls: нет xhrSetup у ядра — ничего не добавляем', h3.config.xhrSetup === undefined && h3.loaded === 1);
+        const H4 = mkH(); H4.prototype.trigger.__bs = true; X.w.Hls = H4; G.hookHls();
+        t('тайм-аут hls: новый window.Hls (vender загружен позже) — hookHls ставит перехват и на него', H4.prototype.loadSource.__bsSeg === true);
+    }
     {   // звук, озвучка, субтитры
         const v = { tagName: 'VIDEO', currentTime: 1 };
         const A = psEnv({ video: v, win: { BSFix: { current: () => ({ time: Date.now(), name: 'Z01', voice: 'LostFilm' }) } } });

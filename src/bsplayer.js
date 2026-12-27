@@ -1148,7 +1148,7 @@ var BSPlayer = (function () {
      * Сторож считает остановки только у плеера ТВ (onbufferingstart AVPlay), поэтому свой счёт — по 'waiting'/'playing'
      * ядра: их шлют и встроенный плеер, и обёртка AVPlay. */
     var ps = null;                                   // замеры текущего сеанса плеера
-    var psBox = null, psVals = null, psRowsEl = null, psHeadEl = null, psPage = 0, psTimer = 0, psObs = null, psLong = [], psHls = null, psAv = null, psAvAt = 0;
+    var psBox = null, psVals = null, psRowsEl = null, psHeadEl = null, psPage = 0, psTimer = 0, psObs = null, psLong = [], psHls = null, psHlsErr = null, psAv = null, psAvAt = 0;
     var psLog = [], psCnt = null, psDev = null, psDevAt = 0, psSubs = null, psRes = null, psResAt = 0;
     /* Своя пауза после возврата в приложение (Smart Hub): Lampa восстанавливает AVPlay (tizen_lifecycle), вызовы AVPlay в это
      * время запрещены. Сторож (playerguard.js) держит такую же паузу, но его может не быть (bs_guard=false, ТВ-каналы) —
@@ -1304,6 +1304,10 @@ var BSPlayer = (function () {
     function psError(e) {
         var er = e && e.error, code = er && typeof er === 'object' ? er.code : null;
         var text = er && typeof er === 'object' ? (er.message || er.code || '') : er;
+        // Ядро шлёт в 'error' и НЕ фатальные ошибки hls.js («details [fragLoadError] fatal [false]»). Их уже записал перехват
+        // trigger (строка «hls.js …», счётчик «повторов») — вторую запись и «ошибку плеера» не добавляем: одна ошибка — один счётчик.
+        var hm = !(e && e.fatal) && typeof text === 'string' ? /^details \[([^\]]*)\] fatal \[false\]/.exec(text) : null;
+        if (hm && psHlsErr && psHlsErr.details === hm[1] && Date.now() - psHlsErr.t < 3000) return;
         psNote('err', 'ошибка плеера' + (code !== null && code !== undefined ? ' [' + code + ']' : '') + ': ' + psClean(text).slice(0, 60) + (e && e.fatal ? ' (fatal)' : ''),
             typeof code === 'number' && code >= 400 ? code : null);
     }
@@ -1333,8 +1337,22 @@ var BSPlayer = (function () {
             psRunCheck();
             var code = (d.response && d.response.code) || (d.networkDetails && d.networkDetails.status) || 0;
             if (!d.fatal) psCnt.retries++;
-            psNote('hls', 'hls.js ' + (d.details || d.type || 'ошибка') + (code ? ' HTTP ' + code : '') + (d.fatal ? ' (fatal)' : ''), code || null);
+            psHlsErr = { t: Date.now(), details: String(d.details || '') };
+            psNote('hls', 'hls.js ' + (d.details || d.type || 'ошибка') + psHlsWhere(h, d) + (code ? ' HTTP ' + code : '') + (d.fatal ? ' (fatal)' : ''), code || null);
         }
+    }
+    /** Где ошибка hls.js: тип куска (main/audio/subtitle), уровень качества, сервер — без адреса. */
+    function psHlsWhere(h, d) {
+        var f = d.frag, out = [], lvl = f && typeof f.level === 'number' ? f.level : (typeof d.level === 'number' ? d.level : -1);
+        if (f && f.type) out.push(String(f.type));
+        else if (d.context && d.context.type) out.push(String(d.context.type));
+        if (lvl >= 0) {
+            var lv = null; try { lv = h && h.levels && h.levels[lvl]; } catch (e) {}
+            out.push('ур. ' + lvl + (lv && lv.height ? ' ' + lv.height + 'p' : ''));
+        }
+        var host = psBareHost((f && f.url) || d.url || (d.context && d.context.url) || '');
+        if (host) out.push(host);
+        return out.length ? ' (' + out.join(', ') + ')' : '';
     }
     function psKind(v) {
         if (!v) return '';
@@ -1719,7 +1737,7 @@ var BSPlayer = (function () {
         try { Lampa.Modal.open({ title: 'Отчёт для сисадмина — наведите камеру телефона', html: body, size: 'large', onBack: close }); }
         catch (e) { close(); noty(text.slice(0, 200), 9000); }
     }
-    function psEnd() { psHide(); ps = null; psHls = null; psAv = null; psSubs = null; }
+    function psEnd() { psHide(); ps = null; psHls = null; psHlsErr = null; psAv = null; psSubs = null; }
 
     function addSettings() {
         var C = 'bs_update', api = Lampa.SettingsApi;
@@ -1781,9 +1799,69 @@ var BSPlayer = (function () {
             setTimeout(function () { g.back = false; }, 15000);
         }
     }
+    /* Тайм-аут xhr ядра — только плейлистам (владелец 2026-12-27: HDVB во внутреннем плеере — раз в ~10 с ошибка hls.js,
+     * куски перекачиваются, качество скачет, остановки при сети в 5 раз быстрее фильма). Ядро (app.js createProgram)
+     * даёт hls.js xhrSetup с xhr.timeout = hls_manifest_timeout || 10000 на КАЖДЫЙ запрос: кусок 4 МБ обязан скачаться
+     * целиком за 10 с, иначе обрыв (у самого hls.js на кусок 120 с, на первый байт 10 с). Ядро не правим — его меняют
+     * обновления: перед loadSource оборачиваем config.xhrSetup экземпляра, и после ядра снимаем тайм-аут со всего, что
+     * не плейлист (куски, ключи, субтитры — у них свои правила hls.js). Плейлист, который не отвечает, рвётся через 10 с,
+     * как раньше. Выключатель: localStorage bs_hls_seg_timeout = 'false' — как в ядре. Проверка: tests/hls-timeout.mjs. */
+    function hlsUrlIn(url, list) {
+        if (!list || typeof list.length !== 'number') return false;
+        for (var i = 0; i < list.length; i++) {
+            var it = list[i]; if (!it) continue;
+            var u = it.url, j;
+            if (u && typeof u === 'object' && typeof u.length === 'number') { for (j = 0; j < u.length; j++) if (u[j] === url) return true; }
+            else if (u === url) return true;
+            if (it.uri === url) return true;
+        }
+        return false;
+    }
+    function hlsIsPlaylist(h, url) {
+        url = String(url || '');
+        if (!url) return true;                                  // не знаем, что это, — как в ядре
+        if (/\.m3u8?$/i.test(url.split(/[?#]/)[0])) return true;
+        if (!h) return false;
+        if (h.url === url) return true;                         // главный плейлист (адрес без .m3u8, через прокси)
+        try { return hlsUrlIn(url, h.levels) || hlsUrlIn(url, h.audioTracks) || hlsUrlIn(url, h.subtitleTracks); } catch (e) { return false; }
+    }
+    function hlsNoCap(xhr) {
+        try { xhr.timeout = 0; } catch (e) {}
+        try { xhr.ontimeout = null; } catch (e) {}
+    }
+    function hlsSegCfg(h) {
+        var c = h && h.config, x = c && c.xhrSetup;
+        if (typeof x !== 'function') return false;
+        if (!on('bs_hls_seg_timeout', true)) { if (x.__bsSeg) c.xhrSetup = x.__bsSeg; return false; }
+        if (x.__bsSeg) return true;
+        var f = function (xhr, url) {
+            var r = x.apply(this, arguments);
+            if (!xhr || hlsIsPlaylist(h, url)) return r;
+            if (r && typeof r.then === 'function') return r.then(function (v) { hlsNoCap(xhr); return v; });
+            hlsNoCap(xhr);
+            return r;
+        };
+        f.__bsSeg = x;
+        c.xhrSetup = f;
+        return true;
+    }
+    function hlsSegTimeout(H) {
+        var P = H && H.prototype, orig = P && P.loadSource;
+        if (typeof orig !== 'function') return false;
+        if (orig.__bsSeg) return true;
+        var w = function () {
+            try { hlsSegCfg(this); } catch (e) {}
+            return orig.apply(this, arguments);
+        };
+        w.__bsSeg = true;
+        P.loadSource = w;
+        return true;
+    }
     function hookHls() {
         var H = window.Hls;
-        if (!H || !H.prototype || H.prototype.trigger.__bs) return;
+        if (!H || !H.prototype) return;
+        try { hlsSegTimeout(H); } catch (e) {}
+        if (typeof H.prototype.trigger !== 'function' || H.prototype.trigger.__bs) return;
         var orig = H.prototype.trigger;
         H.prototype.trigger = function (ev, d) {
             try { audioGuard(this, ev, d); } catch (e) {}
@@ -1961,7 +2039,7 @@ var BSPlayer = (function () {
     function hasEndMark() { return !!(s && s.endMark); }
 
     return { start: start, hasEndMark: hasEndMark, voiceMenu: voiceKey,
-        _voice: { hook: hookGear, begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss,
+        _voice: { hook: hookGear, begin: voiceBegin, end: voiceEnd, state: function () { return vs; }, time: voiceTime, list: voiceList, after: voiceAfter, cache: function () { return vcache; }, reset: function () { vcache = {}; vlast = null; vrefresh = null; vplay = null; } }, _toLampa: toLampa, _parseChapters: parseChapters, _feedLampa: feedLampa, _state: function () { return s; }, _session: function (o) { s = o; }, _ask: ask, _trimTracks: trimTracks, _night: nightNext, _bwUsable: bwUsable, _audioGuard: audioGuard, _panelCss: panelCss, _togglePanelBtn: togglePanelBtn, _hiddenBtns: hiddenBtns, _isGearMenu: isGearMenu, _gearItems: gearItems, _iptvArrowDir: iptvArrowDir, _errorText: errorText, _otherVideo: otherVideo, _ytCss: ytCss, _hlsSeg: { hook: hlsSegTimeout, cfg: hlsSegCfg, isPlaylist: hlsIsPlaylist, hookHls: hookHls },
         _ps: { host: psHost, verdict: psVerdict, text: psText, collect: psCollect, begin: psBegin, end: psEnd, show: psShow, hide: psHide, toggle: psToggle, on: psOn,
             wait: psWait, resume: psResume, time: psTime, hls: psHlsEvent, avInfo: psAvInfo, state: function () { return ps; }, timer: function () { return psTimer; }, box: function () { return psBox; }, tick: psTick,
             note: psNote, clean: psClean, proxy: psProxy, report: psReport, bytes: psBytes, next: psNextPage, qr: psQr, error: psError, device: psDevice, cnt: function () { return psCnt; }, resumed: psResumed, RESUME_GRACE: PS_RESUME_GRACE, log: function () { return psLog; }, QR_BYTES: PS_QR_BYTES },
