@@ -75,14 +75,20 @@ var BSFeatures = (function () {
         return run > 0 && ((rel > 0 && run <= rel) || venderOk(run));
     }
     var VENDER_OK_EVERY = 6 * 3600 * 1000;
-    /** Список ядер со сверенными библиотеками из version.json → bs_vender_ok. Ответа нет — список прежний. */
+    /** Список ядер со сверенными библиотеками из version.json → bs_vender_ok. Ответа нет — список прежний.
+     *  Добавлять номера может только сам GitHub (src 0); копии на CDN бывают старее — по ним только убираем (как hold
+     *  в update.js). Проверка обновлений выключена (bs_gh_update=false) — не спрашиваем. */
     function venderRefresh() {
         var U = window.BSUpdate, at = +lsGet('bs_vender_ok_at') || 0, now = Date.now();
-        if (!U || typeof U._manifest !== 'function' || (at && now - at < VENDER_OK_EVERY && now >= at)) return;
-        U._manifest(function (m) {
+        if (!U || typeof U._manifest !== 'function' || lsGet('bs_gh_update') === 'false') return;
+        if (at && now - at < VENDER_OK_EVERY && now >= at) return;
+        U._manifest(function (m, src) {
             if (!m) return;
             var l = Object.prototype.toString.call(m.vender_ok) === '[object Array]' ? m.vender_ok : [], out = [], i;
-            for (i = 0; i < l.length && out.length < 40; i++) if (typeof l[i] === 'string' && VER_RE.test(l[i])) out.push(l[i]);
+            var had = ',' + String(lsGet('bs_vender_ok') || '') + ',';
+            for (i = 0; i < l.length && out.length < 40; i++) {
+                if (typeof l[i] === 'string' && VER_RE.test(l[i]) && (src === 0 || had.indexOf(',' + l[i] + ',') >= 0)) out.push(l[i]);
+            }
             lsSet('bs_vender_ok', out.join(','));
             lsSet('bs_vender_ok_at', String(Date.now()));
         });
@@ -1684,7 +1690,10 @@ var BSFeatures = (function () {
         try { installFastStart(); } catch (e) { console.log('BS fast start', e.message); }
         setTimeout(statPing, 15000);                                // после запуска, чтобы не мешать ему
         setTimeout(function () { try { venderRefresh(); } catch (e) {} }, 40000);   // после проверки обновления (update.js, 20 с)
-        setInterval(function () { try { if (!document.hidden) statPing(); } catch (e) {} }, 600000);
+        setInterval(function () {
+            try { if (!document.hidden) statPing(); } catch (e) {}
+            try { venderRefresh(); } catch (e) {}                   // ТВ сутками не выключают; сам спросит раз в 6 ч
+        }, 600000);
         try { addSettings(); } catch (e) { console.log('BS features settings', e.message); }
         iptvLook();
         setTimeout(function () { try { iptvAuto(); iptvMenuOff(); iptvUrlsFix(); iptvFresh(); iptvProbe(); iptvSeed(); } catch (e) {} }, 8000);   // IPTV по умолчанию: два списка, зеркало, подсадка

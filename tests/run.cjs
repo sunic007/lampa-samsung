@@ -1119,6 +1119,34 @@ t('библиотеки: список сверенных ядер берём и�
     e.M._venderRefresh();
     return calls === 2 && ls.bs_vender_ok === '' && e.M._localVender(HLS) === '';
 })());
+t('библиотеки: копия version.json с CDN (src>0) номера только убирает, добавляет только GitHub', (() => {
+    const ls = { bs_vender_ok: '3.5.6,3.5.7' };
+    featuresWith({ src: 'server', ls, lsWrite: true, upd: { _manifest(cb) { cb({ vender_ok: ['3.5.7', '3.5.8'] }, 2); } } }).M._venderRefresh();
+    if (ls.bs_vender_ok !== '3.5.7') return false;
+    ls.bs_vender_ok_at = '0';
+    featuresWith({ src: 'server', ls, lsWrite: true, upd: { _manifest(cb) { cb({ vender_ok: ['3.5.7', '3.5.8'] }, 0); } } }).M._venderRefresh();
+    return ls.bs_vender_ok === '3.5.7,3.5.8';
+})());
+t('библиотеки: проверка обновлений выключена (bs_gh_update=false) -> version.json не спрашиваем', (() => {
+    let calls = 0;
+    featuresWith({ src: 'server', ls: { bs_gh_update: 'false' }, lsWrite: true, upd: { _manifest() { calls++; } } }).M._venderRefresh();
+    return calls === 0;
+})());
+t('библиотеки: vender_check.py --self-test (record: добавить/убрать, KEEP, порядок ключей; md5 из этого файла)', (() => {
+    const cp = require('child_process');
+    let r = null;
+    for (const py of ['python3', 'python']) { r = cp.spawnSync(py, ['-B', path.join(SRC, '../tools/vender_check.py'), '--self-test'], { encoding: 'utf8', env: Object.assign({}, process.env, { PYTHONUTF8: '1' }) }); if (!r.error && r.status !== 9009) break; }
+    if (!r || r.error || r.status === 9009) { console.log('  (python нет — self-test vender_check.py пропущен)'); return true; }
+    if (r.status !== 0) console.log(r.stdout, r.stderr);
+    return r.status === 0;
+})());
+t('библиотеки: vender_ok — последний ключ version.json (так пишут vender_check.py, pack.py, rollout.py; check.yml)', (() => {
+    const v = JSON.parse(fs.readFileSync(path.join(SRC, '../version.json'), 'utf8')), k = Object.keys(v);
+    const pk = fs.readFileSync(path.join(SRC, '../tools/pack.py'), 'utf8');
+    const a = pk.indexOf("data['vender_ok'] = old['vender_ok']"), b = pk.indexOf("data['hold'] = old['hold']"), c = pk.indexOf("with open(os.path.join(ROOT, 'version.json'), 'w'");
+    return (!('vender_ok' in v) || k[k.length - 1] === 'vender_ok') && a > b && b > 0 && c > a
+        && /m\['vender_ok'\] = m\.pop\('vender_ok'\)/.test(fs.readFileSync(path.join(SRC, '../tools/rollout.py'), 'utf8'));
+})());
 t('библиотеки: version.json не пришёл или нет update.js -> список не трогаем', (() => {
     const ls = { bs_vender_ok: '3.5.7' };
     featuresWith({ src: 'server', ls, lsWrite: true, upd: { _manifest(cb) { cb(null); } } }).M._venderRefresh();

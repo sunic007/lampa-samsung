@@ -14,7 +14,9 @@ import hashlib, json, os, re, sys, urllib.request
 BASE = 'http://lampa.byskaz.ru/lampa-main/'
 SERVER = BASE + 'vender/'
 LIBS = ['hls/hls.js', 'dash/dash.js', 'qrcode/qrcode.js']
-ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'vender')
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.join(REPO, 'src', 'vender')
+TESTS = os.path.join(REPO, 'tests', 'run.cjs')
 KEEP = 30          # столько последних номеров держим в списке (ТВ читает до 40)
 VER = re.compile(r'\d{1,3}\.\d{1,3}\.\d{1,3}')
 
@@ -38,6 +40,23 @@ def server_core():
     return v if isinstance(v, str) and VER.fullmatch(v) else ''
 
 
+def pinned():
+    """Закреплённые md5 из tests/run.cjs (const VENDER_MD5 = {...}) — один источник правды; не нашли — {}."""
+    try:
+        m = re.search(r'const VENDER_MD5 = \{([^}]*)\}', open(TESTS, encoding='utf-8').read())
+        return dict(re.findall(r"'([a-z]+/[a-z]+\.js)': '([0-9a-f]{32})'", m.group(1))) if m else {}
+    except OSError:
+        return {}
+
+
+def put_last(data):
+    """vender_ok — всегда последний ключ version.json: так пишут record(), pack.py и rollout.py (check.yml сверяет
+    version.json после pack.py побайтно)."""
+    if 'vender_ok' in data:
+        data['vender_ok'] = data.pop('vender_ok')
+    return data
+
+
 def vkey(v):
     return tuple(int(x) for x in v.split('.'))
 
@@ -48,23 +67,67 @@ def record(path, core, ok):
         data = json.load(f)
     old = [v for v in data.get('vender_ok') or [] if isinstance(v, str) and VER.fullmatch(v)]
     new = sorted(set(old) | {core}, key=vkey)[-KEEP:] if ok else [v for v in old if v != core]
-    if new == (data.get('vender_ok') or []):
+    if new == (data.get('vender_ok') or []) and (not new or list(data)[-1] == 'vender_ok'):
         return False
+    data.pop('vender_ok', None)
     if new:
         data['vender_ok'] = new
-    else:
-        data.pop('vender_ok', None)
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
+        json.dump(put_last(data), f, ensure_ascii=False, indent=1)
         f.write('\n')
     print('%s: vender_ok = %s' % (os.path.basename(path), new))
     return True
 
 
+def selftest():
+    import tempfile
+    fails = []
+
+    def check(name, ok):
+        if not ok:
+            fails.append(name)
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, 'version.json')
+
+    def put(obj):
+        with open(p, 'w', encoding='utf-8') as f:
+            json.dump(obj, f)
+
+    def get():
+        with open(p, encoding='utf-8') as f:
+            return json.load(f)
+    put({'version': '1.0.0', 'files': ['a.js'], 'hold': ['0.9.0']})
+    check('добавляет номер, ключ последним', record(p, '3.5.7', True) and get()['vender_ok'] == ['3.5.7']
+          and list(get())[-1] == 'vender_ok')
+    check('повтор — без изменений', not record(p, '3.5.7', True))
+    check('по возрастанию номеров', record(p, '3.5.10', True) and record(p, '3.5.8', True)
+          and get()['vender_ok'] == ['3.5.7', '3.5.8', '3.5.10'])
+    check('убирает при расхождении', record(p, '3.5.8', False) and get()['vender_ok'] == ['3.5.7', '3.5.10'])
+    check('убрать отсутствующий — без изменений', not record(p, '9.9.9', False))
+    record(p, '3.5.7', False)
+    check('пустой список — поля нет', record(p, '3.5.10', False) and 'vender_ok' not in get())
+    put({'version': '1.0.0', 'vender_ok': ['3.5.1', 'x', 5, '1.2'], 'hold': ['0.9.0']})
+    check('мусор выброшен, порядок исправлен', record(p, '3.5.2', True) and get()['vender_ok'] == ['3.5.1', '3.5.2']
+          and list(get()) == ['version', 'hold', 'vender_ok'])
+    put({'version': '1.0.0', 'vender_ok': ['1.0.%d' % i for i in range(40)]})
+    record(p, '2.0.0', True)
+    v = get()['vender_ok']
+    check('держим последние KEEP', len(v) == KEEP and v[-1] == '2.0.0' and v[0] == '1.0.11')
+    check('закреплённые md5 из tests/run.cjs найдены', sorted(pinned()) == sorted(LIBS))
+    for f in fails:
+        print('FAIL', f)
+    print('vender_check self-test:', 'ok' if not fails else '%d failed' % len(fails))
+    return 1 if fails else 0
+
+
 def main(argv):
+    if '--self-test' in argv:
+        return selftest()
     rec = argv[argv.index('--record') + 1] if '--record' in argv else ''
     core = server_core() if rec else ''
-    bad, down = [], []
+    bad, down, pin = [], [], pinned()
+    if not pin:
+        print('::warning::закреплённые md5 (tests/run.cjs VENDER_MD5) не найдены — сверка только с src/vender')
     for lib in LIBS:
         with open(os.path.join(ROOT, *lib.split('/')), 'rb') as f:
             mine = md5(f.read())
@@ -75,7 +138,7 @@ def main(argv):
             continue
         theirs = md5(data)
         print('%-18s пакет %s | сервер %s | %s' % (lib, mine, theirs, 'те же' if mine == theirs else 'ОТЛИЧАЮТСЯ'))
-        if mine != theirs:
+        if mine != theirs or (pin and pin.get(lib) != theirs):
             bad.append(lib)
     for d in down:
         print('::warning::библиотека не скачалась с сервера Skaz, сверка пропущена: ' + d)

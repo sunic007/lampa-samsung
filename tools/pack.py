@@ -172,12 +172,14 @@ def write_manifest(version):
         data['next'] = {'version': version, 'files': update_modules(), 'pct': keep}
         if notes:
             data['next']['notes'] = notes
-    if old.get('vender_ok'):     # ядра Skaz со сверенными hls/dash/qrcode (tools/vender_check.py --record, bsfeatures.js)
-        data['vender_ok'] = old['vender_ok']
     if old.get('hold'):
         data['hold'] = old['hold']
         if not data.get('next') and data['version'] in old['hold']:
             die('версия %s остановлена (hold) — всем её не выпускаем; снять: tools/rollout.py unhold %s' % (version, version))
+    # ядра Skaz со сверенными hls/dash/qrcode (tools/vender_check.py --record, bsfeatures.js) — всегда последним ключом,
+    # как пишет vender_check.py: иначе check.yml (pack.py && git diff --exit-code version.json) красный
+    if old.get('vender_ok'):
+        data['vender_ok'] = old['vender_ok']
     with open(os.path.join(ROOT, 'version.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
         f.write('\n')

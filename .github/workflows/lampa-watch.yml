@@ -285,7 +285,17 @@ jobs:
             git config user.name sunic007
             git config user.email 199752350+sunic007@users.noreply.github.com
             git commit -qm "Библиотеки hls/dash/qrcode сверены с сервером Skaz: vender_ok (автоматически)" -- version.json
-            for i in 1 2 3; do git push -q origin HEAD:main && break; sleep 5; git pull -q --rebase origin main; done
+            pushed=
+            for i in 1 2 3; do
+              if git push -q origin HEAD:main; then pushed=1; break; fi
+              sleep 5; git pull -q --rebase origin main || { git rebase --abort 2>/dev/null; break; }
+            done
+            if [ -n "$pushed" ]; then
+              # ТВ, у которых GitHub закрыт, читают копию @main на jsDelivr (update.js) — обновить её сразу
+              curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/version.json" > /dev/null || true
+            else
+              echo "::warning::version.json (vender_ok) не отправлен в main после 3 попыток — повторится в следующий час"
+            fi
           fi
           exit $rc
       - name: Owner notification test
