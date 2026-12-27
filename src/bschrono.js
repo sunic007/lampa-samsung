@@ -46,6 +46,8 @@ var BSChrono = (function () {
         '<path d="M2 12h20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
         '<circle cx="5" cy="12" r="2.6" fill="currentColor"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/>' +
         '<circle cx="19" cy="12" r="2.6" fill="currentColor"/><path d="M12 9V4M12 15v5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2 2"/></svg>';
+    // «Главная» в шапке экрана в «Стриме» — тот же домик, что на карточке (bsstream.js ICONS.home)
+    var HOME_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M3 11.5L12 4l9 7.5"/><path d="M5.5 10v10h5v-6h3v6h5V10"/></svg>';
 
     function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
     function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
@@ -896,7 +898,20 @@ var BSChrono = (function () {
     function Screen(object) {
         var sl = look(), Y = sl ? LAY.s : LAY.c, tu = touchUi(), scrollT = 0, touchAt = 0, tap = null, enterAt = 0;
         var self = this, card = object.card || {}, html = div('bs-chr layer--wheight' + (sl ? ' bs-chr--s' : '') + (tu ? ' bs-chr--touch' : '')), dead = false, model = null, mode = 'story';
-        var head = div('bs-chr__head', html), kick = div('bs-chr__kick', head), h1 = div('bs-chr__title', head, card.title || '');
+        // «Главная» (владелец 2026-12-28, как на карточке «Стрима» — BSStream.home): в «Стриме» — «таблетка» слева в шапке,
+        // вверх с переключателя — на неё, ОК — на главную, что внизу истории экранов
+        var homeEl = sl && window.BSStream && fn(BSStream, 'home') ? div('bs-chr-home selector') : null;
+        var head = div('bs-chr__head', html), hbox = homeEl ? div('bs-chr__hb', head) : head;
+        var kick = div('bs-chr__kick', hbox), h1 = div('bs-chr__title', hbox, card.title || '');
+        if (homeEl) {
+            head.insertBefore(homeEl, hbox);
+            homeEl.innerHTML = HOME_ICON;
+            var homeTx = document.createElement('span');
+            homeTx.textContent = 'Главная';
+            homeEl.appendChild(homeTx);
+            $(homeEl).on('hover:enter', function () { try { BSStream.home(); } catch (e) { log('главная', e && e.message); } });
+            $(html).addClass('bs-chr--home');
+        }
         var tog = div('bs-chr__toggle', html), map = div('bs-chr__map', html), track = div('bs-chr__track', map), info = div('bs-chr__info', html), legend = div('bs-chr__legend', html);
         var msg = div('bs-chr__msg', map, 'Загрузка…'), lay = null, cellEls = {}, focus = null, shift = 0, btns = [];
         kick.setAttribute('aria-hidden', 'true');
@@ -1236,23 +1251,37 @@ var BSChrono = (function () {
             Lampa.Activity.push({ url: '', component: 'full', id: n.id, method: 'movie', card: c, source: 'tmdb' });
         }
         function onToggle() { var f = $(tog).find('.focus'); return f.length ? f[0] : null; }
+        /** Переключатель в фокусе — выбранный, иначе первый видимый («Следующий» бывает спрятан). */
+        function togTarget() {
+            var on = $(tog).find('.bs-chr__mode--on')[0];
+            if (on) return on;
+            for (var i = 0; i < btns.length; i++) if (btns[i].style.display !== 'none') return btns[i];
+            return null;
+        }
         function move(dir) {
             var C = Lampa.Controller, t = onToggle();
+            if (homeEl && $(homeEl).hasClass('focus')) {               // «Главная»: выше и левее — ничего, вниз / вправо — к переключателю
+                if (dir === 'down' || dir === 'right') { var d = togTarget() || target(); if (d) C.collectionFocus(d, html); }
+                return;
+            }
             if (t) {
                 var i = btns.indexOf(t);
                 if (dir === 'left' && i > 0) return C.collectionFocus(btns[i - 1], html);
                 if (dir === 'right' && i < btns.length - 1) return C.collectionFocus(btns[i + 1], html);
                 if (dir === 'down') { var f = target(); if (f) C.collectionFocus(f, html); }
+                if (dir === 'up' && homeEl) C.collectionFocus(homeEl, html);
                 return;
             }
             if (!lay || !focus) {                                       // ещё грузится или ошибка — к меню и шапке
                 if (dir === 'left') { try { C.toggle('menu'); } catch (e) {} }
+                else if (dir === 'up' && homeEl) C.collectionFocus(homeEl, html);
                 else if (dir === 'up') { try { C.toggle('head'); } catch (e) {} }
                 return;
             }
             var nx = step(lay, focus, dir);
             if (nx && cellEls[nx.id]) return C.collectionFocus(cellEls[nx.id].el, html);
-            if (dir === 'up' && btns.length) C.collectionFocus($(tog).find('.bs-chr__mode--on')[0] || btns[0], html);
+            if (dir === 'up' && togTarget()) C.collectionFocus(togTarget(), html);
+            else if (dir === 'up' && homeEl) C.collectionFocus(homeEl, html);
             else if (dir === 'up') { try { C.toggle('head'); } catch (e) {} }
             else if (dir === 'left') { try { C.toggle('menu'); } catch (e) {} }
         }
@@ -1368,6 +1397,7 @@ var BSChrono = (function () {
             X + '.bs-chr__head{position:relative;left:auto;right:auto;top:auto;padding:1.5em 1.5em .5em}',
             X + '.bs-chr__kick{white-space:normal}',
             X + '.bs-chr__title{white-space:normal}',
+            X + '.bs-chr-home{height:auto;min-height:44px}',                       // «Главная»: цель касания 44 px
             X + '.bs-chr__toggle{position:relative;right:auto;top:auto;padding:.5em 1.5em 0;white-space:normal}',
             X + '.bs-chr__mode{margin:0 .75em .75em 0}',
             X + '.bs-chr__map{position:relative;left:auto;right:auto;top:auto;bottom:auto;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}',
@@ -1407,6 +1437,18 @@ var BSChrono = (function () {
             X + '.bs-chr__mode.focus{color:' + NIGHT + ';box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
             X + '.bs-chr__mode.focus:before{opacity:1}',
             X + '.bs-chr__mode--on.focus:after{opacity:0}',
+            // «Главная» (как на карточке «Стрима»): «таблетка» слева в шапке, шрифт 1.3em (28,6 / 19 px), в фокусе — белая заливка
+            // слоем ::before с кольцом 4 px и рост 1.1 вправо (transform-origin слева); шапка — строкой: кнопка, справа подпись и название
+            '.bs-chr--s.bs-chr--home .bs-chr__head{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:start;-webkit-align-items:flex-start;align-items:flex-start}',
+            X + '.bs-chr__hb{min-width:0;-webkit-box-flex:1;-webkit-flex:1 1 auto;flex:1 1 auto}',
+            X + '.bs-chr-home{position:relative;z-index:0;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;' +
+                '-webkit-flex-shrink:0;flex-shrink:0;margin:.15em 1.2em 0 0;height:2.15em;padding:0 .85em 0 .7em;box-sizing:border-box;border-radius:999px;background:' + BTN + ';color:rgba(243,245,250,.8);' +
+                'font-size:1.3em;font-weight:700;line-height:1;white-space:nowrap;' + tr('transform-origin', '0 50%') + ';' + move + '}',
+            X + '.bs-chr-home:before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;border-radius:inherit;pointer-events:none;box-sizing:border-box;border:4px solid #74829D;background:' + SCR + ';opacity:0;' + fade + '}',
+            X + '.bs-chr-home.focus{color:' + NIGHT + ';box-shadow:none;' + tr('transform', 'scale(1.1)') + '}',
+            X + '.bs-chr-home.focus:before{opacity:1}',
+            X + '.bs-chr-home svg{width:1.2em;height:1.2em;-webkit-flex-shrink:0;flex-shrink:0}',
+            X + '.bs-chr-home span{margin-left:.45em}',
             X + '.bs-chr__map{top:6.6em;bottom:8.3em}',
             X + '.bs-chr__msg{left:2em;top:1.5em;color:' + FOG + ';font-size:1.3em}',
             X + '.bs-chr__line{height:.25em;background:' + EVE + '}',
@@ -1433,7 +1475,7 @@ var BSChrono = (function () {
             X + '.bs-chr__legend{left:5vw;right:5vw;bottom:1.95em;font-size:1.3em;line-height:1.3;color:' + FOG + '}',
             X + '.bs-chr__lg-line{background:' + FOG + '}',
             X + '.bs-chr__hint{float:none;display:block;margin-top:.2em;color:' + FOG + '}',
-            'body.bs-stream-lite .bs-chr--s .bs-chr__mode,' + LITE + '.bs-chr__mode:before,' + LITE + '.bs-chr__node,' + LITE + '.bs-chr__node:after{-webkit-transition:none;transition:none}'
+            'body.bs-stream-lite .bs-chr--s .bs-chr__mode,' + LITE + '.bs-chr__mode:before,' + LITE + '.bs-chr__node,' + LITE + '.bs-chr__node:after,' + LITE + '.bs-chr-home,' + LITE + '.bs-chr-home:before{-webkit-transition:none;transition:none}'
         ];
     }
     function addCss() {

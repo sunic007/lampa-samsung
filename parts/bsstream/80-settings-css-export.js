@@ -594,7 +594,7 @@
             // (планшет 1280×800: условие по ширине его не ловило; аудит 2026-12-19). Класс bs-tn-web на ТВ не ставится.
             (function () {
                 var taps =
-                    'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
+                    'body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__btn,body.bs-stream.bs-tn-web .bs-svp__t--sec,body.bs-stream.bs-tn-web .bs-kar__b,body.bs-stream.bs-tn-web .bs-tk--s .bs-tk__chip,body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all,body.bs-stream.bs-tn-web .bs-sf .full-start__button,body.bs-stream.bs-tn-web .bs-sf-btn,body.bs-stream.bs-tn-web .bs-sf__chip,body.bs-stream.bs-tn-web .bs-sf-home,body.bs-stream.bs-tn-web .empty__footer .simple-button,body.bs-stream.bs-tn-web .head__action{min-width:44px;min-height:44px;box-sizing:border-box}' +
                     'body.bs-stream.bs-tn-web .items-line__more,body.bs-stream.bs-tn-web .bs-top-all{display:inline-flex;align-items:center;justify-content:center}' +
                     'body.bs-stream.bs-tn-web .head__menu-icon{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}' +
                     'body.bs-stream.bs-tn-web .bs-top-all:before{display:none}';
@@ -740,6 +740,17 @@
             'body.bs-stream .bs-sf .full-start-new__body{padding-left:2.4em}',
             'body.bs-stream .bs-sf .full-start-new__right{padding-top:2em;text-shadow:0 .06em .5em rgba(0,0,0,.7)}',
             '.bs-sf__info{max-width:40em}',
+            // «Главная» наверху карточки (владелец 2026-12-28; 40-card.js homeBtn): «таблетка» над плашками «Фильм / 4K», у края
+            // текста (5 % на ТВ); в DOM она в конце колонки (первый .selector ядро фокусирует само), наверх её ставит absolute,
+            // место над плашками — padding колонки (3.5em: кнопка 3em и зазор — «Похожее» остаётся на первом экране, --card-gap-only). Шрифт 1.25em — 28,6 px при 1920 / 19 при 1280, как кнопки; рост в фокусе —
+            // вправо (transform-origin слева), заливка и кольцо 4 px — focusFill ниже, как у кнопок
+            'body.bs-stream .bs-sf.bs-sf--home .full-start-new__right{position:relative;padding-top:3.5em}',
+            'body.bs-stream .bs-sf .bs-sf-home{position:absolute;left:0;top:0;' + row + ';height:2.4em;padding:0 1.1em 0 .9em;border-radius:' + PILL + ';border:0;' +
+                'font-weight:700;font-size:1.25em;line-height:1;text-shadow:none;box-shadow:none;box-sizing:border-box;white-space:nowrap;' + tr('transform-origin', '0 50%') + '}',
+            // цвет — простым классом: в фокусе его меняет focusFill (.bs-sf-home.focus), правило сильнее его перебило бы
+            '.bs-sf-home{background:' + BTN + ';color:' + BTX + '}',
+            '.bs-sf-home svg{width:1.2em;height:1.2em;-webkit-flex-shrink:0;flex-shrink:0}',
+            '.bs-sf-home span{margin-left:.5em}',
             // название — всегда текстом, крупно и жирно, не больше двух строк с многоточием; размер задан с первого кадра
             // (владелец 2026-12-28: логотип-картинка «шатал» название — убран; картинки ядра и плагинов в названии спрятаны)
             'body.bs-stream .bs-sf .full-start-new__title{font-size:4.2em;font-weight:800;line-height:1.08;letter-spacing:-.01em;margin-bottom:.1em;max-width:10em;color:#fff;' +
@@ -1124,6 +1135,7 @@
         out = out.concat(
             focusFill('body.bs-stream .menu .menu__item:not(.traverse)', 0),
             focusFill('body.bs-stream .bs-sf .full-start__button,.bs-sf-btn,.bs-sf__chip'),
+            focusFill('.bs-sf-home'),                           // «Главная» наверху карточки — как кнопки
             // Keep the button's hit rectangle fixed; animate only its paint layer.
             focusFill('.bs-sh__btn', 0),
             focusFill('.bs-tab'),
@@ -1291,6 +1303,8 @@
                 // «Источник» — у ядра такой кнопки нет; ближайшая — та же .full-start__button: 1.3em, высота 2.8em, padding 0 1em
                 // (было 1.39em и .7em 1.2em — 44 px)
                 W + '.bs-sf .bs-sf__chip{font-size:1.3em;line-height:2.8em;height:2.8em;padding:0 1em;min-height:0;position:relative}' +
+                // «Главная» наверху: высота касания 44 px (список taps) — место над плашками под неё
+                W + '.bs-sf.bs-sf--home .full-start-new__right{padding-top:-webkit-calc(44px + .9em);padding-top:calc(44px + .9em)}' +
             '}',
             // серии на узком экране: у ядра на телефоне серии — одна колонка во всю ширину (body.true--mobile .full-episode__body
             // flex: кадр и текст строкой), у «Стрима» — две колонки ТВ (сезоны 19em слева), и на 412 px у серий не оставалось места
@@ -1444,7 +1458,7 @@
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _trailerNames: trailerNames, _logoImg: logoImg,
-        _ghostReady: ghostReady, _ssYear: ssYear, _titleText: titleText, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
+        _ghostReady: ghostReady, _ssYear: ssYear, _titleText: titleText, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, home: goHome, _homePlan: homePlan, _homeRow: homeRow, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
         _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };
 })();

@@ -9441,6 +9441,23 @@ async function serviceTests() {
     if (typeof fp.btns.bsTrailer === 'function') fp.btns.bsTrailer();
     s.$(fp.btns.querySelector('.bs-sf-like')).trigger('hover:enter');
     t('карточка: «Трейлер» нажимает родную кнопку трейлеров, «Нравится» — закладка Lampa like', trig === 1 && s.calls.fav.join() === 'like');
+    {   // владелец 2026-12-28: «Главная» наверху карточки — куда возвращаться и когда «вверх» ведёт на неё
+        const P = s.M._homePlan, R = s.M._homeRow;
+        const main = { component: 'main', source: 'tmdb' }, svc = { component: 'main', source: 'bs_stream_svc', bs_svc: 'ny' }, full = { component: 'full' }, chr = { component: 'bs_chrono' };
+        const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        t('«Главная»: главная внизу истории (и вкладка сервиса) — закрыть все экраны над ней',
+            eq(P([main, full, chr, full, full]), { back: 4, fresh: false }) && eq(P([svc, full]), { back: 1, fresh: false }) && eq(P([main]), { back: 0, fresh: false }));
+        t('«Главная»: нижняя главная, даже если выше есть ещё одна; «Новинки» и «Моё» — не главная',
+            eq(P([main, full, main, full]), { back: 3, fresh: false }) && eq(P([{ component: 'main', source: 'bs_stream_np' }, full]), { back: 1, fresh: true }) &&
+            eq(P([{ component: 'main', source: 'bs_stream_mine' }, main, full]), { back: 1, fresh: false }));
+        t('«Главная»: главной в истории нет (ссылка, поиск) — закрыть всё до нижнего экрана и открыть главную', eq(P([full, full]), { back: 1, fresh: true }) && eq(P([full]), { back: 0, fresh: true }) && eq(P([]), { back: 0, fresh: true }));
+        const r = (top, h) => ({ top: top, height: h || 50 });
+        t('«Главная»: вверх ведёт на неё только с верхней строки ряда кнопок (на телефоне ряд переносится)',
+            R([r(100), r(100), r(160)], r(100)) && R([r(100), r(102)], r(102)) && !R([r(100), r(160)], r(160)) && !R([], r(100)) && !R([r(100)], null));
+        const hb = fp.body.querySelector('.bs-sf-home');
+        t('«Главная»: кнопка на карточке «Стрима» — после кнопок в DOM (первый .selector ядро фокусирует само), подпись «Главная»',
+            !!hb && /\bselector\b/.test(hb.className) && /Главная/.test(hb.textContent) && has(fp.body, 'bs-sf--home'));
+    }
     {   // тестер 2.4.22 №15: несколько трейлеров — сразу лучший: русский, официальный «Trailer», новее
         const it = (id, code, time) => ({ id, code, time, url: 'https://www.youtube.com/watch?v=' + id, title: id });
         const vids = { results: [{ key: 'a', type: 'Teaser', official: true }, { key: 'b', type: 'Trailer', official: false }, { key: 'c', type: 'Trailer', official: true }, { key: 'd', type: 'Trailer', official: true }, { key: 'e', type: 'Trailer', official: true }] };
@@ -13839,7 +13856,7 @@ async function serviceTests() {
     // 11. Тексты TMDB / Wikidata — только textContent: innerHTML только для своего значка и очистки; без blur
     const SRCC = fs.readFileSync(path.join(SRC, 'bschrono.js'), 'utf8');
     const inner = SRCC.match(/\.innerHTML\s*=\s*[^;]+;/g) || [];
-    t('хронология: innerHTML — только свой значок и очистка (данные — textContent)', inner.length > 0 && inner.every(s => /=\s*(ICON|'')\s*;/.test(s)));
+    t('хронология: innerHTML — только свой значок и очистка (данные — textContent)', inner.length > 0 && inner.every(s => /=\s*(ICON|HOME_ICON|'')\s*;/.test(s)));
     t('хронология: без blur и backdrop-filter; анимации — только transform и opacity',
         !/filter\s*:\s*blur|backdrop-filter/.test(SRCC) && (SRCC.match(/tr\('transition', '[^']+'\)/g) || []).every(s => /'(transform|opacity) /.test(s)));
     // вид «Стрима» (правило 25, вид D): только внутри .bs-chr--s, фон — ночь, без чёрного, текст ≥ 1.3em и без уменьшения схемы

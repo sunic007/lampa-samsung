@@ -1224,6 +1224,228 @@ async function streamCardTitle(width, height, phone) {
         await bctx.close();
     }
 }
+// «Стрим», кнопка «Главная» наверху карточки и «Хронологии» (владелец 2026-12-28: «поставь в каждой карточке на главный
+// экран наверху, чтоб пользователь сам поднимал пультом и возвращал» — после нескольких фильмов подряд люди терялись в
+// «Назад»). Как телевизор (BS_UA=tv). Главная → вкладка «Новый год» (нет — любая сервиса) → «Звёздные войны IV» →
+// «Хронология» (там: вверх с переключателя — на «Главную», вниз — обратно) → фильм со схемы → фильм из «Похожего». Вверх с
+// кнопок — фокус на «Главную»; ещё вверх — фокус там же; вниз — снова кнопки; ОК — история экранов — одна главная, та же
+// (и та же вкладка), фокус на главной, без вопроса «Выйти?». Кнопка: в безопасной зоне, над плашками и названием, не
+// налезает на них, текст ≥ 28 / 19 px, кольцо фокуса ≥ 4 px. При 1280 ОК — с «Хронологии». Телефон: касание. --card-home-only
+async function streamCardHome(width, height, phone) {
+    const name = '«Стрим» кнопка «Главная» ' + width + '×' + height, minPx = phone ? 13 : (width >= 1920 ? 28 : 19);
+    const bctx = await browser.newContext(Object.assign({ viewport: { width, height }, locale: 'ru-RU' }, phone ? { hasTouch: true, isMobile: true, deviceScaleFactor: 1,
+        userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } : {}));
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const rep = report['streamCardHome_' + width + 'x' + height] = {};
+    const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cardhome-' + n + '-' + width + 'x' + height + '.png') }); };
+    const st = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), f = a && a.querySelector('.selector.focus');
+        return { ctrl: (Lampa.Controller.enabled() || {}).name, comp: (Lampa.Activity.active() || {}).component, n: (Lampa.Activity.all() || []).length,
+            cls: f ? String(f.className) : '', text: f ? f.textContent.trim().replace(/\s+/g, ' ').slice(0, 50) : '' };
+    });
+    const key = async (k, ms) => { await page.keyboard.press(k); await page.waitForTimeout(ms || 500); return st(); };
+    const isHome = s => /\bbs-(sf|chr)-home\b/.test(s.cls);
+    // кнопка «Главная» на активном экране: место, шрифт, кольцо фокуса, наезды на плашки / название / шапку
+    const look = () => page.evaluate(() => {
+        const a = document.querySelector('.activity--active'), b = a && a.querySelector('.bs-sf-home,.bs-chr-home');
+        if (!b || !b.offsetWidth) return null;
+        const R = e => { const r = e.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; };
+        const t = b.querySelector('span'), bf = getComputedStyle(b, ':before'), cs = getComputedStyle(b);
+        const hit = [];
+        const br = b.getBoundingClientRect();
+        a.querySelectorAll('.bs-sf__tags,.full-start-new__title,.bs-sf__info,.full-start-new__buttons,.bs-chr__kick,.bs-chr__title,.bs-chr__toggle .selector,.bs-chr__map .bs-chr__node').forEach(e => {
+            if (!e.offsetWidth) return;
+            const q = e.getBoundingClientRect();
+            if (br.left < q.right - 1 && q.left < br.right - 1 && br.top < q.bottom - 1 && q.top < br.bottom - 1) hit.push(e.className.split(' ')[0]);
+        });
+        const tags = a.querySelector('.bs-sf__tags'), title = a.querySelector('.full-start-new__title');
+        return { box: R(b), px: t ? parseFloat(getComputedStyle(t).fontSize) : 0, text: (b.textContent || '').trim(), svg: !!b.querySelector('svg'),
+            ring: parseFloat(bf.borderTopWidth) || 0, ringColor: bf.borderTopColor, focus: b.classList.contains('focus'), fillOp: +bf.opacity, transition: cs.transitionProperty,
+            color: cs.color, fill: bf.backgroundColor,
+            hit: hit, above: tags && tags.offsetWidth ? br.bottom <= tags.getBoundingClientRect().top + 1 : (title && !a.querySelector('.bs-chr') ? br.bottom <= title.getBoundingClientRect().top + 1 : true),
+            vw: innerWidth, vh: innerHeight };
+    });
+    const checkLook = (L, where) => {
+        if (!L) return fail(name + ' (' + where + '): кнопки «Главная» нет');
+        rep[where] = L;
+        if (L.text !== 'Главная') fail(name + ' (' + where + '): подпись «' + L.text + '», нужна «Главная»');
+        if (!L.svg) fail(name + ' (' + where + '): нет значка');
+        if (L.px < minPx) fail(name + ' (' + where + '): подпись ' + L.px + ' px (нужно ≥ ' + minPx + ')');
+        if (L.hit.length) fail(name + ' (' + where + '): налезает на ' + L.hit.join(', '));
+        if (!L.above) fail(name + ' (' + where + '): не над плашками / названием');
+        if (!phone) {
+            const sx = L.vw * 0.05 - 1, sy = L.vh * 0.05 - 1;
+            if (L.box.l < sx || L.box.t < sy) fail(name + ' (' + where + '): вне безопасной зоны 5 % (' + L.box.l + ', ' + L.box.t + ')');
+        } else if (L.box.l < 0 || L.box.t < 0) fail(name + ' (' + where + '): за краем экрана');
+        if (phone && L.box.b - L.box.t < 40) fail(name + ' (' + where + '): кнопка ниже 40 px — трудно попасть пальцем');
+        // в фокусе подпись тёмная на белой заливке (контраст ≥ 4.5 : 1), без фокуса — светлая на тёмной
+        const rgb = c => (String(c).match(/[\d.]+/g) || [0, 0, 0]).map(Number);
+        const lum = c => { const v = rgb(c).slice(0, 3).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+        if (L.focus && L.fillOp > 0.5) {
+            const k = (Math.max(lum(L.color), lum(L.fill)) + .05) / (Math.min(lum(L.color), lum(L.fill)) + .05);
+            L.contrast = +k.toFixed(2);
+            if (k < 4.5) fail(name + ' (' + where + '): подпись в фокусе не читается (' + L.color + ' на ' + L.fill + ', ' + k.toFixed(2) + ' : 1)');
+        }
+        if (/\b(left|top|width|height|margin|padding|all)\b/.test(L.transition)) fail(name + ' (' + where + '): анимируется не transform/opacity: ' + L.transition);
+    };
+    try {
+        await page.addInitScript(() => { try {
+            localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); localStorage.removeItem('bs_upd'); localStorage.setItem('bs_beta', 'true'); localStorage.setItem('bs_home_style', 'stream');
+        } catch (e) {} });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return report.warnings.push(name + ': карточки главной не появились за 90 с — не проверено');
+        await page.waitForTimeout(2500);
+        // вкладка «Новый год» (есть в «Моих сервисах») — иначе первая вкладка сервиса
+        const tab = await page.evaluate(() => {
+            const tabs = [...document.querySelectorAll('.activity--active .bs-tab[data-tab]')].map(t => String(t.getAttribute('data-tab')).replace(/^tab:/, ''));
+            const id = tabs.indexOf('ny') >= 0 ? 'ny' : tabs.filter(t => t && t !== 'all' && t !== 'mine' && !/^sec_/.test(t))[0] || '';
+            if (id) BSStream._svc.go(id, '', '');
+            return { id, tabs };
+        });
+        rep.tab = tab;
+        if (tab.id) await page.waitForFunction(id => (Lampa.Activity.active() || {}).bs_svc === id, tab.id, { timeout: 20000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+        const home0 = await page.evaluate(() => { const a = Lampa.Activity.active(); a.__bsHomeMark = 1; return { comp: a.component, svc: a.bs_svc || '', source: a.source, n: Lampa.Activity.all().length }; });
+        rep.home0 = home0;
+        if (tab.id && home0.svc !== tab.id) report.warnings.push(name + ': вкладка «' + tab.id + '» не включилась (' + home0.svc + ')');
+        const openCard = async (id, title) => {
+            await page.evaluate(o => Lampa.Activity.push({ url: '', component: 'full', id: o.id, method: 'movie', card: { id: o.id, title: o.title, source: 'tmdb' }, source: 'tmdb' }), { id, title });
+            return page.waitForFunction(id => { const a = Lampa.Activity.active(); return a && a.component === 'full' && String(a.id) === String(id) && !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'); }, id, { timeout: 25000 }).then(() => true, () => false);
+        };
+        if (!await openCard(11, 'Звёздные войны: Эпизод 4 – Новая надежда')) return report.warnings.push(name + ': карточка не открылась (TMDB?) — не проверено');
+        await page.waitForTimeout(2000);
+        if (width === 1280 && !phone) {
+            // 1280: ОК будет с «Хронологии» — кнопку на карточке смотрим здесь (место, шрифт, кольцо), вниз — обратно
+            let s0 = await st();
+            for (let i = 0; i < 6 && !isHome(s0); i++) s0 = await key('ArrowUp');
+            if (!isHome(s0)) fail(name + ': на карточке вверх не доходит до «Главной» (фокус: ' + s0.cls + ' / ' + s0.ctrl + ')');
+            else {
+                const L = await look();
+                checkLook(L, 'карточка');
+                if (L && L.ring < 4) fail(name + ': кольцо фокуса ' + L.ring + ' px (нужно ≥ 4)');
+                await shot('card');
+                const d = await key('ArrowDown');
+                if (isHome(d) || !/full-start__button|bs-sf-btn/.test(d.cls)) fail(name + ': вниз с «Главной» — не на кнопки (' + d.cls + ')');
+            }
+        }
+        // «Хронология»
+        const chr = await page.evaluate(() => { const b = document.querySelector('.activity--active .bs-chrono-btn'); if (!b) return false; Lampa.Controller.collectionFocus(b, b.parentNode); return true; });
+        let chronoOk = false;
+        if (chr) {
+            await page.waitForTimeout(400);
+            if (phone) await page.evaluate(() => $(document.querySelector('.activity--active .bs-chrono-btn')).trigger('hover:enter'));
+            else await page.keyboard.press('Enter');
+            chronoOk = await page.waitForFunction(() => document.querySelectorAll('.activity--active .bs-chr__node').length > 1 && document.querySelectorAll('.activity--active .bs-chr__mode').length > 0, null, { timeout: 30000 }).then(() => true, () => false);
+        }
+        if (!chronoOk) report.warnings.push(name + ': «Хронология» не открылась — её кнопка не проверена');
+        else if (!phone) {
+            await page.waitForTimeout(1200);
+            // вверх: узел → переключатель → «Главная»
+            let s = await st();
+            for (let i = 0; i < 4 && !isHome(s); i++) s = await key('ArrowUp');
+            rep.chronoUp = s;
+            if (!isHome(s)) fail(name + ': на «Хронологии» вверх не доходит до «Главной» (фокус: ' + s.cls + ')');
+            else {
+                checkLook(await look(), 'хронология');
+                await shot('chrono');
+                const s2 = await key('ArrowUp');
+                if (!isHome(s2)) fail(name + ': на «Хронологии» вверх с «Главной» увёл фокус (' + s2.cls + ' / ' + s2.ctrl + ')');
+                const s3 = await key('ArrowDown');
+                if (isHome(s3) || !/bs-chr__mode|bs-chr__node/.test(s3.cls)) fail(name + ': на «Хронологии» вниз с «Главной» — не к переключателю (' + s3.cls + ')');
+            }
+        } else {
+            await page.waitForTimeout(1200);
+            checkLook(await look(), 'хронология (телефон)');
+            await shot('chrono');
+        }
+        // при 1280: ОК — с «Хронологии»
+        let homeFrom = 'card';
+        if (chronoOk && width === 1280 && !phone) homeFrom = 'chrono';
+        else {
+            if (chronoOk) {
+                // фильм со схемы (не текущий)
+                const id = await page.evaluate(() => {
+                    const n = [...document.querySelectorAll('.activity--active .bs-chr__node:not(.bs-chr__node--here):not(.bs-chr__node--soon)')][0];
+                    if (!n) return '';
+                    $(n).trigger('hover:enter');
+                    return n.getAttribute('data-id');
+                });
+                if (id) await page.waitForFunction(id => { const a = Lampa.Activity.active(); return a && a.component === 'full' && String(a.id) === String(id) && !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'); }, id, { timeout: 25000 }).catch(() => {});
+                await page.waitForTimeout(1500);
+            }
+            // фильм из «Похожего»
+            const n0 = (await st()).n;
+            const sim = await page.evaluate(() => { const t = document.querySelector('.activity--active .bs-sf__tile'); if (!t) return false; $(t).trigger('hover:enter'); return true; });
+            if (sim) {
+                await page.waitForFunction(n => Lampa.Activity.all().length > n && !!document.querySelector('.activity--active .bs-sf .full-start-new__buttons .selector'), n0, { timeout: 25000 }).catch(() => {});
+                await page.waitForTimeout(1500);
+            } else if (!(await openCard(1891, 'Звёздные войны: Эпизод 5 – Империя наносит ответный удар'))) return report.warnings.push(name + ': вторая карточка не открылась — не проверено');
+            await page.waitForTimeout(1500);
+        }
+        let s = await st();
+        rep.stackBefore = s.n;
+        if (s.n < 3) report.warnings.push(name + ': в истории только ' + s.n + ' экрана');
+        if (homeFrom === 'card') {
+            if (phone) {
+                const L0 = await look();
+                checkLook(L0, 'карточка (телефон)');
+                await shot('card');
+                // касание в середину кнопки (page.tap ждёт «стабильности» и спорит с прокруткой карточки ядра)
+                if (L0) await page.touchscreen.tap((L0.box.l + L0.box.r) / 2, (L0.box.t + L0.box.b) / 2);
+            } else {
+                // фокус на кнопках карточки (как после открытия) и вверх, пока не «Главная»
+                for (let i = 0; i < 6 && !isHome(s); i++) s = await key('ArrowUp');
+                rep.cardUp = s;
+                if (!isHome(s)) return fail(name + ': на карточке вверх не доходит до «Главной» (фокус: ' + s.cls + ' / ' + s.ctrl + ')');
+                const L = await look();
+                checkLook(L, 'карточка');
+                if (L && L.ring < 4) fail(name + ': кольцо фокуса ' + L.ring + ' px (нужно ≥ 4)');
+                if (L && !(L.fillOp > 0.5)) fail(name + ': «Главная» в фокусе без заливки');
+                await shot('card');
+                const s2 = await key('ArrowUp');
+                if (!isHome(s2)) fail(name + ': вверх с «Главной» увёл фокус (' + s2.cls + ' / ' + s2.ctrl + ')');
+                const s3 = await key('ArrowDown');
+                rep.cardDown = s3;
+                if (isHome(s3) || !/full-start__button|bs-sf-btn/.test(s3.cls)) fail(name + ': вниз с «Главной» — не на кнопки (' + s3.cls + ')');
+                const s4 = await key('ArrowUp');
+                if (!isHome(s4)) fail(name + ': второй раз вверх с кнопок — не «Главная» (' + s4.cls + ')');
+                await page.keyboard.press('Enter');
+            }
+        } else {
+            for (let i = 0; i < 4 && !isHome(s); i++) s = await key('ArrowUp');
+            if (!isHome(s)) return fail(name + ': на «Хронологии» вверх не доходит до «Главной»');
+            await page.keyboard.press('Enter');
+        }
+        await page.waitForTimeout(2500);
+        const end = await page.evaluate(() => {
+            const all = Lampa.Activity.all(), a = Lampa.Activity.active(), f = document.querySelector('.selector.focus');
+            const act = document.querySelector('.activity--active');
+            return { n: all.length, comp: a && a.component, mark: !!(a && a.__bsHomeMark), svc: a && a.bs_svc || '', ctrl: (Lampa.Controller.enabled() || {}).name,
+                focusIn: !!(f && ((act && act.contains(f)) || f.closest('.bs-tn,.bs-sh'))), focus: f ? String(f.className).slice(0, 60) : '',
+                modal: !!document.querySelector('.modal'), select: document.body.classList.contains('selectbox--open') };
+        });
+        rep.end = end;
+        await shot('home');
+        if (end.n !== 1) fail(name + ': после «Главной» в истории ' + end.n + ' экран(ов), нужен 1');
+        if (end.comp !== 'main' || !end.mark) fail(name + ': после «Главной» на экране не та главная (' + end.comp + ')');
+        if (tab.id && end.svc !== home0.svc) fail(name + ': вкладка главной сменилась: «' + home0.svc + '» → «' + end.svc + '»');
+        if (end.modal || end.select || /select|modal/.test(end.ctrl || '')) fail(name + ': после «Главной» открыто окно (вопрос «Выйти?»?) — ' + end.ctrl);
+        if (!phone && !end.focusIn) fail(name + ': после «Главной» фокус не на главной (' + end.focus + ' / ' + end.ctrl + ')');
+        await page.waitForTimeout(600);
+        const slides = await page.evaluate(() => [...document.querySelectorAll('.activity')].filter(e => !e.parentElement.closest('.activity')).length);
+        rep.slides = slides;
+        if (slides > 1) fail(name + ': после «Главной» в документе остались экраны (' + slides + ')');
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--card-home-only')) {
+    for (const s of [[1920, 1080], [1280, 720], [412, 915, true]]) { try { await streamCardHome(s[0], s[1], s[2]); } catch (e) { fail('«Стрим» кнопка «Главная» ' + s[0] + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length);
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
 if (process.argv.includes('--card-title-only')) {
     for (const s of [[1920, 1080], [1280, 720], [412, 915, true]]) { try { await streamCardTitle(s[0], s[1], s[2]); } catch (e) { fail('«Стрим» карточка: название ' + s[0] + ': проверка упала: ' + e.message); } }
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);

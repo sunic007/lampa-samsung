@@ -35,7 +35,7 @@
         if (S.on && e && e.type === 'options' && isArr(e.options)) return step('карточка: меню ⋯', function () { optionsMenu(e); });
         if (S.on && e && e.type === 'build' && e.name === 'description' && e.item) return step('карточка: подробно', function () { descrModule(e.item); });
         if (S.on && e && e.type === 'start' && e.link) return step('карточка: лёгкая', function () { light(e.link); });
-        if (S.on && e && e.type === 'build' && e.name === 'start' && e.item) return step('карточка: лёгкая', function () { lastDown(e.item, e.link); noPoster(e.item); });
+        if (S.on && e && e.type === 'build' && e.name === 'start' && e.item) return step('карточка: лёгкая', function () { lastDown(e.item, e.link); noPoster(e.item); homeKeys(e.item); });
         if (!S.on || !e || !e.body || (e.type !== 'complite' && e.type !== 'complete')) return;
         try { fullPage(e); } catch (x) { log('карточка', x && x.message); }
     }
@@ -99,6 +99,7 @@
             if (art && art.addEventListener) { art.addEventListener('load', sync, false); art.addEventListener('error', function () { failed = true; sync(); }, false); }
         });
         step('карточка: кнопки', function () { buttons(e, m); });
+        step('карточка: главная', function () { homeBtn(body, start); });
         step('карточка: похожее', function () { similar(start, d, e.link); });
         step('карточка: ряды плагинов', function () { plugRows(body, e.link); });
         // ряды Lampa ниже («Рекомендации», «Похожие») — постеры Lampa: те же фильмы уже в «Похожем» (кадры 16:9 там
@@ -227,6 +228,106 @@
             return !!(el && r && document.body.contains(el) && (r === el || (fn(r, 'contains') && r.contains(el))));
         } catch (x) { return false; }
     }
+    /* ---------- «Главная» наверху карточки (владелец 2026-12-28: «поставь в каждой карточке на главный экран наверху, чтоб
+     * пользователь сам поднимал пультом и возвращал») ----------
+     * После нескольких фильмов подряд («Новый год» → карточка → «Хронология» → фильм → фильм…) люди терялись в «Назад».
+     * Кнопка-«таблетка» над плашками «Фильм / 4K»: вверх с верхнего ряда кнопок — на неё, вниз — обратно на ту кнопку,
+     * ОК — на главную, что внизу истории экранов (с той же вкладкой). «Назад» — как было. Тот же переход — у «Хронологии»
+     * (bschrono.js зовёт BSStream.home). */
+
+    /** Куда вернуться: all — история экранов ядра (Activity.all). Главная — самый нижний экран 'main' (вкладка сервиса — та
+     *  же главная; «Новинки» и «Моё» — нет). {back: сколько экранов закрыть, fresh: главной в истории нет — после закрытия
+     *  открыть её вместо нижнего экрана}. Чистая функция (тесты). */
+    function homePlan(all) {
+        var n = isArr(all) ? all.length : 0, i;
+        for (i = 0; i < n; i++) if (topSection(all[i]) === 'home') return { back: n - 1 - i, fresh: false };
+        return { back: Math.max(0, n - 1), fresh: true };
+    }
+    /** ОК на «Главной»: закрыть экраны до главной (как «Назад» нужное число раз — ядро само уничтожает закрытые, вопроса
+     *  «Выйти?» нет: backward на последнем экране ничего не делает); плеер открыт — закрыть. Главной в истории нет (открыли по
+     *  ссылке) — на месте нижнего экрана открыть главную, как пункт меню «Главная». */
+    function goHome() {
+        var A = Lampa.Activity, all = [], p, i, n;
+        try { all = A.all() || []; } catch (e) { return; }
+        p = homePlan(all);
+        try { if (Lampa.Player && fn(Lampa.Player, 'opened') && Lampa.Player.opened()) Lampa.Player.close(); } catch (e) {}
+        S.tabsFocus = '';                                               // на главной — фокус на её содержимом, не на вкладке раздела
+        for (i = 0; i < p.back; i++) {
+            n = (A.all() || []).length;
+            A.backward();
+            if ((A.all() || []).length !== n - 1) break;                // ядро не закрыло экран (окно поверх, другой обработчик) — дальше не идём
+        }
+        if (!p.fresh) return;
+        var o = topObj('home');
+        if (o) A.replace(o, true);
+    }
+    /** Фокус — в верхней строке ряда (rects: [{top, height}] видимых кнопок ряда, f — кнопка в фокусе): выше неё в ряду
+     *  кнопок нет (на телефоне ряд переносится — со второй строки «вверх» остаётся у ядра). Чистая функция (тесты). */
+    function homeRow(rects, f) {
+        if (!f || !isArr(rects) || !rects.length) return false;
+        var top = Infinity;
+        rects.forEach(function (r) { if (r && r.height > 0 && r.top < top) top = r.top; });
+        return f.top - top < Math.max(4, f.height / 2);
+    }
+    function homeBtn(body, start) {
+        if (!start || !start[0] || start.find('.bs-sf-home').length) return;
+        var right = start.find('.full-start-new__right').first()[0] || start[0];
+        // в конце блока, а не первым: ядро без запомненной кнопки фокусирует первый .selector блока — это была бы «Главная»;
+        // наверх её ставит CSS (position:absolute над плашками)
+        var b = div('bs-sf-home selector', right);
+        b.innerHTML = ICONS.home;
+        span(b, 'Главная');
+        b.setAttribute('data-bs-title', 'Главная');
+        $(b).on('hover:enter', function () { step('карточка: главная', goHome); });
+        body.addClass('bs-sf--home');
+    }
+    /** Где «Главная» и фокус в блоке кнопок карточки (item — модуль 'start' ядра). */
+    function homeAt(item) {
+        try {
+            var r = $(item.render()), root = r.hasClass('full-start-new') ? r[0] : r.find('.full-start-new').first()[0];
+            var el = root ? $(root).find('.bs-sf-home')[0] : null;
+            if (!el || !shown(el)) return null;
+            var f = $(root).find('.selector.focus')[0], cont = $(root).find('.full-start-new__buttons')[0], row = false;
+            if (f && f !== el && cont && cont.contains(f)) {
+                var rects = [];
+                $(cont).find('.selector').each(function () { if (shown(this)) rects.push(this.getBoundingClientRect()); });
+                row = homeRow(rects, f.getBoundingClientRect());
+            }
+            return { el: el, root: root, f: f, on: f === el, row: row };
+        } catch (e) { return null; }
+    }
+    /** Пульт блока кнопок: вверх с верхней строки ряда — на «Главную» (откуда пришли — помним), вверх с неё — ничего, вниз —
+     *  обратно на ту кнопку (её нет — главная кнопка или первая в ряду). Модуль ядра onController, как lastDown. */
+    function homeKeys(item) {
+        if (item.__bsHome || !fn(item, 'use')) return;
+        item.__bsHome = 1;
+        item.use({
+            onController: function (ctrl) {
+                if (!ctrl || !fn(ctrl, 'up') || !fn(ctrl, 'down') || ctrl.__bsHome) return;
+                var up = ctrl.up, down = ctrl.down;
+                ctrl.__bsHome = 1;
+                ctrl.up = function () {
+                    var h = S.on ? homeAt(item) : null;
+                    if (h && h.on) return;
+                    if (h && h.row) {
+                        h.root.bsHomeFrom = h.f;
+                        try { Lampa.Controller.collectionFocus(h.el, h.root); return; } catch (x) {}
+                    }
+                    return up.apply(this, arguments);
+                };
+                ctrl.down = function () {
+                    var h = S.on ? homeAt(item) : null;
+                    if (h && h.on) {
+                        var back = h.root.bsHomeFrom, $r = $(h.root);
+                        if (!back || !shown(back) || !h.root.contains(back)) back = $r.find('.bs-sf-play')[0];
+                        if (!back || !shown(back)) back = $r.find('.full-start-new__buttons .selector').filter(function () { return shown(this); })[0];
+                        if (back) { try { Lampa.Controller.collectionFocus(back, h.root); return; } catch (x) {} }
+                    }
+                    return down.apply(this, arguments);
+                };
+            }
+        });
+    }
     /** «Стрим» выключили — открытые карточки (и те, что в истории экранов) снова как в Lampa: без нашей строки,
      *  кнопок и своей строки названия. */
     function unFull() {
@@ -239,9 +340,9 @@
                 r.find('.full--poster').each(function () { if (this.bsSrc !== undefined) { if (!this.getAttribute('src')) this.setAttribute('src', this.bsSrc); this.bsSrc = undefined; } });
                 r.find('.bs-sf__tname, .bs-sf__bg').remove();
                 r.find('.bs-book').removeClass('bs-book bs-book-on bs-book--own');
-                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__play').remove();
-                r.find('.bs-sf').removeClass('bs-sf bs-sf--tv bs-sf--play');
-                if (r.hasClass('bs-sf')) r.removeClass('bs-sf bs-sf--tv bs-sf--play');
+                r.find('.bs-sf__info, .bs-sf__tags, .bs-sf-btn, .bs-sf__sim, .bs-sf__play, .bs-sf-home').remove();
+                r.find('.bs-sf').removeClass('bs-sf bs-sf--tv bs-sf--play bs-sf--home');
+                if (r.hasClass('bs-sf')) r.removeClass('bs-sf bs-sf--tv bs-sf--play bs-sf--home');
             } catch (e) {}
         });
     }
