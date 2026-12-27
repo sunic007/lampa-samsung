@@ -172,6 +172,8 @@ def write_manifest(version):
         data['next'] = {'version': version, 'files': update_modules(), 'pct': keep}
         if notes:
             data['next']['notes'] = notes
+    if old.get('vender_ok'):     # ядра Skaz со сверенными hls/dash/qrcode (tools/vender_check.py --record, bsfeatures.js)
+        data['vender_ok'] = old['vender_ok']
     if old.get('hold'):
         data['hold'] = old['hold']
         if not data.get('next') and data['version'] in old['hold']:

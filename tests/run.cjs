@@ -1056,7 +1056,8 @@ t('мультики: поиск — мультфильмы и детские, н
 function featuresWith(o) {
     if (typeof o === 'string') o = { src: o };
     const store = o.ls || {}, added = [], env = { added, xhr: [], ran: [], timers: [] };
-    const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem() {} } };
+    const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem(k, v) { if (o.lsWrite) store[k] = String(v); } } };
+    if (o.upd) w.BSUpdate = o.upd;
     function XHR() {}
     XHR.prototype = {
         open(m, u, async) { this.u = u; this.sync = async === false; },
@@ -1093,6 +1094,37 @@ t('библиотеки: ядро новее сверенного (вышла н
     featuresWith({ src: 'server', rel: '3.5.4', core: '3.5.5' }).M._localVender(HLS) === '' && featuresWith({ src: 'cache', rel: '3.5.4', core: '3.6.0' }).M._localVender(HLS) === '');
 t('библиотеки: старый loader.js (нет BS_RELEASE_CORE) или версия ядра непонятна -> с сервера',
     featuresWith({ src: 'cache', core: '3.5.4' }).M._localVender(HLS) === '' && featuresWith({ src: 'cache', rel: '3.5.4', core: 'x' }).M._localVender(HLS) === '');
+/* Сервер Skaz отдаёт ядро новее BS_RELEASE_CORE, но его hls/dash/qrcode побайтно те же (lampa-watch, vender_check.py
+ * --record → version.json "vender_ok" → bs_vender_ok на ТВ): тогда библиотеки из пакета. Номер не сверен — с сервера. */
+t('библиотеки: ядро новее выпуска, но сверено по md5 (bs_vender_ok) -> из пакета',
+    featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.7', ls: { bs_vender_ok: '3.5.6,3.5.7' } }).M._localVender(HLS) === 'vender/hls/hls.js'
+    && featuresWith({ src: 'cache', rel: '3.5.5', core: '3.5.7', ls: { bs_vender_ok: '3.5.7' } }).M._localVender(VSRV + 'dash/dash.js') === 'vender/dash/dash.js');
+t('библиотеки: ядро новее выпуска и не сверено -> с сервера (и мусор в bs_vender_ok не помогает)',
+    featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.8', ls: { bs_vender_ok: '3.5.6,3.5.7' } }).M._localVender(HLS) === ''
+    && featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.8', ls: { bs_vender_ok: '3.5.8x,13.5.8,3.5' } }).M._localVender(HLS) === ''
+    && featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.8', ls: { bs_vender_ok: '' } }).M._localVender(HLS) === '');
+t('библиотеки: сверено, но выключатель bs_vender_local=false -> с сервера',
+    featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.7', ls: { bs_vender_ok: '3.5.7', bs_vender_local: 'false' } }).M._localVender(HLS) === '');
+t('библиотеки: список сверенных ядер берём из version.json (BSUpdate._manifest), не чаще раза в 6 ч', (() => {
+    let calls = 0, answer = { version: '2.4.92', files: ['a.js'], vender_ok: ['3.5.6', '3.5.7', 'x', 5, '<b>'] };
+    const upd = { _manifest(cb) { calls++; cb(answer, 0); } }, ls = {};
+    const e = featuresWith({ src: 'server', rel: '3.5.5', core: '3.5.7', ls, lsWrite: true, upd });
+    e.M._venderRefresh();
+    if (ls.bs_vender_ok !== '3.5.6,3.5.7' || !(+ls.bs_vender_ok_at > 0) || calls !== 1) return false;
+    if (e.M._localVender(HLS) !== 'vender/hls/hls.js') return false;
+    e.M._venderRefresh();                                    // только что спрашивали — не идём снова
+    if (calls !== 1) return false;
+    ls.bs_vender_ok_at = String(Date.now() - 7 * 3600e3);    // прошло 7 ч, в ответе поля нет — список пуст
+    answer = { version: '2.4.92', files: ['a.js'] };
+    e.M._venderRefresh();
+    return calls === 2 && ls.bs_vender_ok === '' && e.M._localVender(HLS) === '';
+})());
+t('библиотеки: version.json не пришёл или нет update.js -> список не трогаем', (() => {
+    const ls = { bs_vender_ok: '3.5.7' };
+    featuresWith({ src: 'server', ls, lsWrite: true, upd: { _manifest(cb) { cb(null); } } }).M._venderRefresh();
+    featuresWith({ src: 'server', ls, lsWrite: true }).M._venderRefresh();
+    return ls.bs_vender_ok === '3.5.7';
+})());
 t('библиотеки: выключатель bs_vender_local=false -> с сервера (кроме Lampa из пакета)',
     featuresWith({ src: 'cache', rel: '3.5.4', core: '3.5.4', ls: { bs_vender_local: 'false' } }).M._localVender(HLS) === ''
     && featuresWith({ src: 'local', ls: { bs_vender_local: 'false' } }).M._localVender(HLS) === 'vender/hls/hls.js');
