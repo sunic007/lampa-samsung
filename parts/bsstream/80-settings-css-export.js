@@ -1471,6 +1471,6 @@
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _trailerNames: trailerNames, _logoImg: logoImg,
         _ghostReady: ghostReady, _ssYear: ssYear, _titleText: titleText, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, home: goHome, _homePlan: homePlan, _homeRow: homeRow, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
-        _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, _lite: lite, _light: lightVer, RAIL: RAIL,
+        _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, _lite: lite, _light: lightVer, _topTitle: topTitle, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };
 })();

@@ -8396,6 +8396,20 @@ async function serviceTests() {
         lv = false; if (sf) sf({ name: 'light_version', value: false });
         const off2 = !has(x.body, 'bs-stream-lite');
         t('облегчённая версия: выкл — без bs-stream-lite; включили — класс сразу; выключили — снят', !!sf && off0 && on1 && off2);
+        // «Топ 10» на телефоне (topTitle, 31-home-window.js): с настройкой — название текстом, ни очереди логотипов, ни картинки
+        // (даже из памяти); без неё — логотип в очереди
+        const tt = on => {
+            lv = on; x.M._state.ttlQ = null; x.M._state.ttlRun = false; x.M._state.ttlLogo = { 'm77': 'https://img/w500/l77.png' };
+            const v1 = x.document.createElement('div'), v2 = x.document.createElement('div');
+            x.M._topTitle(v1, { id: 76, title: 'Фильм 76' }); x.M._topTitle(v2, { id: 77, title: 'Фильм 77' });
+            const q = (x.M._state.ttlQ || []).length, im = v1.querySelectorAll('.bs-st-t__img').length + v2.querySelectorAll('.bs-st-t__img').length;
+            const txt = (v1.querySelector('.bs-st-t__x') || {}).textContent;
+            return { q, im, txt };
+        };
+        const ttOn = tt(true), ttOff = tt(false);
+        lv = false;
+        t('облегчённая версия: «Топ 10» на телефоне — название текстом, без очереди логотипов и картинки (' + JSON.stringify(ttOn) + ' / ' + JSON.stringify(ttOff) + ')',
+            ttOn.q === 0 && ttOn.im === 0 && ttOn.txt === 'Фильм 76' && ttOff.q === 1 && ttOff.im === 1);
         const lcss = x.M._css(), rules = lcss.split('}').filter(r => /light--version/.test(r));
         t('облегчённая версия: кадр афиши и тени над ним спрятаны, текст без тени; правила — только body.light--version (классический вид не трогаем)',
             /body\.light--version \.bs-sh__img,body\.light--version \.bs-sh__shade\{display:none\}/.test(lcss) && /body\.light--version \.bs-sh__info\{text-shadow:none\}/.test(lcss) && /body\.light--version \.bs-sh--bill \.bs-sh__name\{font-size:2\.6em/.test(lcss) &&
@@ -12195,6 +12209,19 @@ async function serviceTests() {
             const heroImgs = a.imgs.filter(i => /\/w(780|1280)\//.test(i.src || i.bsUrl || '')).length, logoReq = a.reqs.filter(r => /\/images/.test(r.u)).length;
             t('облегчённая версия ' + (light ? 'вкл' : 'выкл') + ': кадр афиши ' + heroImgs + ', запросов логотипа ' + logoReq,
                 !!bill && (light ? heroImgs === 0 && logoReq === 0 : heroImgs >= 1 && logoReq >= 1) && a.x.M._light() === light && a.x.M._lite() === light);
+        }
+        // запрос логотипа ушёл до включения настройки — ответ пришёл после: логотип в афишу не ставим (и соседей не грузим)
+        for (const flip of [false, true]) {
+            const a = home();
+            const bill = a.bill.find(r => /with_networks/.test(r.u)) || a.bill[0];
+            if (bill) answer(bill);
+            a.ck.go(3000);
+            const lr = a.reqs.filter(r => /\/images/.test(r.u));
+            if (flip) a.x.ctx.Lampa.Storage.field = k => (k === 'light_version' ? true : null);
+            lr.forEach(r => r.ok({ logos: [{ iso_639_1: 'ru', file_path: '/ru.png' }] }));
+            a.ck.go(3000);
+            const logos = a.imgs.filter(i => /\/ru\.png/.test(i.src || i.bsUrl || '')).length;
+            t('облегчённая версия включена во время запроса логотипа (' + flip + '): картинок логотипа ' + logos, lr.length >= 1 && (flip ? logos === 0 : logos >= 1));
         }
         {
             const a = home();

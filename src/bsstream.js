@@ -5070,8 +5070,8 @@ var BSStream = (function () {
         function settle(a) {
             if (lightVer()) return picture('');                       // «Облегчённая версия»: без кадра и логотипов (lightVer, 00-core.js)
             picture(a.img);
-            if (logoKnown(a.card) === null) logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
-            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead && h.data === a && !document.hidden) logoImg(url); }, true); });
+            if (logoKnown(a.card) === null) logo(a.card, function (url) { if (!h.dead && h.data === a && url && !lightVer()) setTitle(a, url); });   // настройку включили, пока шёл запрос — логотип не ставим
+            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead && h.data === a && !document.hidden && !lightVer()) logoImg(url); }, true); });
         }
         /** Название: текст — сразу; логотип — поверх текста, когда картинка готова (из памяти — в том же кадре, иначе
          *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
@@ -5088,7 +5088,7 @@ var BSStream = (function () {
             }
             if (!url || (cur && cur.bsUrl === url)) return;
             var im = logoImg(url), put = function (now) {
-                if (h.dead || h.data !== a || lg.getAttribute('data-title') !== a.title) return;
+                if (h.dead || h.data !== a || lg.getAttribute('data-title') !== a.title || lightVer()) return;
                 if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
                 h.logoImg = im;
                 lg.appendChild(im);
@@ -5943,7 +5943,7 @@ var BSStream = (function () {
         $(view).addClass('bs-st-tv');
         div('bs-st-t__x', t, el.title || el.name || '');
         var put = function (url) {
-            if (!url || !t.parentNode) return;
+            if (!url || !t.parentNode || lightVer()) return;          // «Облегчённая версия» включили, пока шёл запрос
             var im = document.createElement('img');
             im.className = 'bs-st-t__img';
             im.setAttribute('alt', '');
@@ -5952,6 +5952,7 @@ var BSStream = (function () {
             im.src = url;
             t.appendChild(im);
         };
+        if (lightVer()) return;                                        // «Облегчённая версия»: название текстом, без запроса логотипа
         var k = kid(el), have = S.ttlLogo && S.ttlLogo[k];
         if (typeof have === 'string') return put(have);
         // свой запрос по одному: очередь логотипов афиши (LOGO_QMAX) не трогаем
@@ -13547,6 +13548,6 @@ var BSStream = (function () {
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _trailerNames: trailerNames, _logoImg: logoImg,
         _ghostReady: ghostReady, _ssYear: ssYear, _titleText: titleText, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, home: goHome, _homePlan: homePlan, _homeRow: homeRow, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
-        _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, _lite: lite, _light: lightVer, RAIL: RAIL,
+        _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, _lite: lite, _light: lightVer, _topTitle: topTitle, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };
 })();
