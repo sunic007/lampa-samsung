@@ -1308,7 +1308,7 @@ var BSTurk = (function () {
             X + '.bs-tk__gsub{margin-top:.2em;color:' + FOG + ';font-size:1.3em;min-height:1.25em}',
             G + '.bs-tk__fbar{top:9.4em;left:1.6em;padding:.7em 0 .7em .8em}',
             X + '.bs-tk__fsep{background:' + EVE + ';height:1.9em;margin:0 1.4em 0 .1em}',
-            G + '.bs-tk__gwrap{top:13.4em;padding-left:3.6em}',      // рамка первого постера (рост 1.1) — в безопасном поле 5%
+            G + '.bs-tk__gwrap{top:13.4em;padding-left:5.7em}',      // рамка первого постера (рост 1.1) — в безопасном поле 5%
             X + '.bs-tk__pth{overflow:visible;border-radius:' + R + ';' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
             X + '.bs-tk__pth .bs-tk__img{border-radius:inherit}',
             X + '.bs-tk__pcard.focus{' + tr('transform', 'none') + '}',
