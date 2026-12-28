@@ -48,7 +48,7 @@ function t(name, cond) { if (cond) pass++; else { fail++; console.log('FAIL', na
         t('назад: выключатель bs_back_guard — строка «false»', /lsGet\(BACK_GUARD_KEY\) !== 'false'/.test(code) && /BACK_GUARD_KEY = 'bs_back_guard'/.test(code));
     }
     const core = fs.readFileSync(path.join(__dirname, '../parts/bsstream/00-core.js'), 'utf8');
-    t('назад: S.keyDown глушит до ядра и только при включённом выключателе', /backGuardOn\(\) && BACK_DROP_KEYS\.indexOf\(code\) >= 0[^]*?backKeyDrop\(code, e\.repeat[^]*?stopImmediatePropagation[^]*?S\.backAt = t;/.test(core));
+    t('назад: S.keyDown глушит до ядра и только при включённом выключателе', /BACK_DROP_KEYS\.indexOf\(code\) >= 0 && backGuardOn\(\)[^]*?backKeyDrop\(code, e\.repeat[^]*?stopImmediatePropagation[^]*?S\.backAt = t;/.test(core));
     t('назад: время старта экрана — из события activity start', /e\.type === 'start'\) S\.actAt = Date\.now\(\)/.test(core));
 }
 // Bot API шлётся POST (параметры в теле): для проверок склеиваем адрес и тело, как раньше было в адресе GET
