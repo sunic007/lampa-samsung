@@ -5,6 +5,8 @@
 //     [--watch — настоящая «Смотреть» с источником] [--fast <мс> — быстрые «Назад»] [--cpu 6] [--pages 1..5 — «Сохранение
 //     страниц» ядра] [--tab ny — начать с вкладки сервиса «Новый год»] [--rowcard [--row-title Ёлки] — карточка из ряда
 //     вкладки пультом] [--home-backs N — дальше «Назад» на главной до «Выйти?»] [--shot <папка>] [--verbose]  (BS_UA=tv — как на ТВ)
+//     [--mode refresh|held [--gaps 500,300] [--slow-net]] — см. backMode; воспроизводит ошибку владельца:
+//     BS_UA=tv node tests/chrono-back.mjs --style stream --tab ny --card 57809 --mode held --cpu 6
 // Варианты: film — ОК на фильме схемы; next — «Следующий»; again — с карточки фильма снова «Хронология» (стек > 5, ядро
 // архивирует нижние экраны и пересоздаёт их на «Назад»). 2026-12-28: в Chromium все варианты проходят — ошибка владельца
 // здесь не воспроизвелась (см. отчёт в fix/chrono-back); так же с вкладки «Новый год» и карточки из её ряда (Ёлки 57809):
@@ -34,6 +36,91 @@ const TV_UA = 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTM
 const problems = [], log = [];
 const fail = t => problems.push(t);
 const say = (...a) => { if (VERBOSE) console.error(...a); };
+
+// --mode refresh|held (владелец 2026-12-28, ТВ: вкладка «Новый год» → карточка из ряда → «Хронология», одно «Назад» —
+// сразу «Выйти?»). Стек [главная, карточка, «Хронология»], потом синхронизация истории/закладок (state:changed favorite
+// read — ядро помечает все экраны waite_refresh: экран стартует с голым контроллером 'content', back = Activity.backward,
+// наш «Назад» главной не работает) и «Назад» пульта Samsung (keydown/keyup 10009):
+//   refresh — нажатия через --gaps мс (по умолчанию 500,300,300,300: второе «Назад» на главной
+//             попадает в 400 мс обновления ядра), экранов − 1 + 2 нажатия;
+//   held    — зажатое «Назад»: keydown, повторы repeat:true каждые 110 мс ~1 с, keyup.
+// Нужно: «Выйти?» (backward ядра при одном экране) не появляется — на главной «Стрима» с меню сверху «Назад» ведёт в
+// меню; одно нажатие (с его повторами) — не больше одного экрана назад. --slow-net — сеть 400 мс / 1,5 Мбит (CDP).
+const MODE = arg('--mode', '');
+async function backMode(page, ctx, name, st, steps, backs) {
+    if (process.argv.includes('--slow-net')) {
+        const cdp = await ctx.newCDPSession(page);
+        await cdp.send('Network.enable');
+        await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 400, downloadThroughput: 190000, uploadThroughput: 190000 });
+    }
+    // запись каждого вызова Lampa.Activity.backward: сколько экранов, чей пульт, верхний экран, ждёт ли обновления
+    await page.evaluate(() => {
+        const A = Lampa.Activity, orig = A.backward;
+        window.__cb.calls = [];
+        A.backward = function () {
+            const all = A.all() || [], top = all[all.length - 1] || {};
+            window.__cb.calls.push({ n: all.length, ctrl: (Lampa.Controller.enabled() || {}).name, top: top.component, waite: !!(top.activity && top.activity.waite_refresh) });
+            return orig.apply(this, arguments);
+        };
+        window.__key = (type, code, rep) => {
+            const e = new KeyboardEvent(type, { bubbles: true, cancelable: true, repeat: !!rep });
+            Object.defineProperty(e, 'keyCode', { get: () => code });
+            Object.defineProperty(e, 'which', { get: () => code });
+            (document.activeElement || document.body).dispatchEvent(e);
+        };
+    });
+    const s0 = await st();
+    steps.push('start ' + s0.stack.join(' > ') + ' ctrl=' + s0.ctrl);
+    // синхронизация после просмотра: ядро через 1 с помечает все экраны (активный обновляется сразу)
+    await page.evaluate(() => Lampa.Listener.send('state:changed', { target: 'favorite', reason: 'read' }));
+    await page.waitForTimeout(+arg('--settle', 2500));
+    const s1 = await st();
+    const marks = await page.evaluate(() => (Lampa.Activity.all() || []).map(a => a.component + ':' + !!(a.activity && a.activity.waite_refresh)));
+    steps.push('after sync ' + s1.stack.join(' > ') + ' waite=' + marks.join(',') + ' ctrl=' + s1.ctrl);
+    const press = async (hold) => {
+        if (!hold) {
+            await page.evaluate(() => { window.__key('keydown', 10009); setTimeout(() => window.__key('keyup', 10009), 80); });
+            return;
+        }
+        await page.evaluate(() => new Promise(done => {
+            window.__key('keydown', 10009);
+            let i = 0;
+            const t = setInterval(() => {
+                if (++i > 9) { clearInterval(t); window.__key('keyup', 10009); return done(); }
+                window.__key('keydown', 10009, true);
+            }, 110);
+        }));
+    };
+    let prev = s1, bad = 0;
+    if (MODE === 'held') {
+        await press(true);
+        await page.waitForTimeout(2500);
+        const o = await st();
+        backs.push('held ' + prev.stack.length + ' -> ' + o.stack.length + ' ' + o.stack.join(' > ') + ' ctrl=' + o.ctrl + ' out=' + o.out);
+        if (prev.stack.length - o.stack.length > 1) fail(name + ': зажатое «Назад» — ' + (prev.stack.length - o.stack.length) + ' экранов назад за одно нажатие (' + o.stack.join(' > ') + ')');
+        if (o.stack.length === prev.stack.length) fail(name + ': зажатое «Назад» не сделало ничего (' + o.stack.join(' > ') + ')');
+        if (o.out) fail(name + ': зажатое «Назад» — «Выйти?» (' + o.out + ')');
+    } else {
+        const gaps = String(arg('--gaps', '500,300,300,300')).split(',').map(Number);
+        const total = s1.stack.length - 1 + 2;
+        for (let i = 0; i < total; i++) {
+            await press(false);
+            await page.waitForTimeout(gaps[i % gaps.length]);
+            const o = await st();
+            backs.push('press ' + (i + 1) + ' +' + gaps[i % gaps.length] + 'ms: ' + o.stack.join(' > ') + ' ctrl=' + o.ctrl + ' out=' + o.out);
+            if (prev.stack.length - o.stack.length > 1) { bad++; fail(name + ': одно «Назад» — ' + (prev.stack.length - o.stack.length) + ' экранов назад (' + o.stack.join(' > ') + ')'); }
+            prev = o;
+        }
+        await page.waitForTimeout(2500);
+    }
+    const end = await st();
+    const calls = await page.evaluate(() => window.__cb.calls);
+    backs.push('backward calls ' + JSON.stringify(calls));
+    backs.push('final ' + end.stack.join(' > ') + ' ctrl=' + end.ctrl + ' out=' + end.out);
+    if (end.out) fail(name + ': «Назад» — вопрос «Выйти?» ' + end.out + ' раз (backward ядра при одном экране; главная «Стрима» с меню сверху должна вести в меню)');
+    if (!end.stack.length) fail(name + ': экранов не осталось');
+    return 'ok';
+}
 
 async function run(style, width, variant) {
     const height = width === 1920 ? 1080 : 720, name = (style || 'lampa') + ' ' + width + ' ' + variant;
@@ -131,6 +218,7 @@ async function run(style, width, variant) {
         };
         if (!await pressChrono()) return 'net';
         await page.waitForTimeout(1500);
+        if (MODE) return await backMode(page, ctx, name, st, steps, backs);
         const ids = await page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-chr__node:not(.bs-chr__node--soon):not(.bs-chr__node--here)')].map(e => e.getAttribute('data-id')).slice(0, 3));
         say(name, 'films', ids.join(','));
         for (let i = 0; i < 3; i++) {
@@ -213,7 +301,7 @@ async function run(style, width, variant) {
 
 const styles = arg('--style', '') ? [arg('--style') === 'lampa' ? '' : arg('--style')] : ['stream', ''];
 const widths = [+arg('--width', 1280)];
-const variants = arg('--variant', '') ? [arg('--variant')] : ['film', 'next', 'again'];
+const variants = MODE ? [MODE] : arg('--variant', '') ? [arg('--variant')] : ['film', 'next', 'again'];
 // с вкладки сервиса: в конце главная — та же вкладка или «Всё» (она — тоже главная)
 let net = 0;
 for (const s of styles) for (const w of widths) for (const v of variants) {
