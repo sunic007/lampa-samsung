@@ -288,7 +288,7 @@ var BSStream = (function () {
         var miss = missing();
         if (miss) return fallback('нет ' + miss);
         try {
-            S.follow = function (e) { try { onActivity(e); } catch (x) { log('экран:', x && x.message); } };
+            S.follow = function (e) { if (e && e.type === 'start') S.actAt = Date.now(); try { onActivity(e); } catch (x) { log('экран:', x && x.message); } };
             S.fullFollow = function (e) { onFull(e); };
             Lampa.Listener.follow('activity', S.follow);
             Lampa.Listener.follow('full', S.fullFollow);
@@ -323,6 +323,15 @@ var BSStream = (function () {
                 S.keyAt = t;
                 if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
                 var code = e ? e.keyCode || e.which || 0 : 0;
+                // «Назад»: повтор зажатой кнопки и дребезг сразу после смены экрана не уводят дальше одного экрана (15-topnav.js)
+                if (e && backGuardOn() && BACK_DROP_KEYS.indexOf(code) >= 0) {
+                    if (backKeyDrop(code, e.repeat, t - (S.backAt || 0), (S.actAt || 0) >= (S.backAt || 0) && !!S.backAt)) {
+                        try { e.preventDefault(); } catch (x) {}
+                        if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
+                        return;
+                    }
+                    S.backAt = t;
+                }
                 // зажатое «влево» доезжает до первой карточки ряда и останавливается; левая полоса — отдельным нажатием
                 if (rep && (code === 37 || code === 4)) { try { if (firstInRow() && e) { e.preventDefault(); if (fn(e, 'stopImmediatePropagation')) { e.stopImmediatePropagation(); return; } } } catch (x) {} }
                 // Общее нажатие для вида и верхнего меню: один capture-слушатель пульта.

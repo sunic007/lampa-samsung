@@ -5,7 +5,7 @@
 //     [--watch — настоящая «Смотреть» с источником] [--fast <мс> — быстрые «Назад»] [--cpu 6] [--pages 1..5 — «Сохранение
 //     страниц» ядра] [--tab ny — начать с вкладки сервиса «Новый год»] [--rowcard [--row-title Ёлки] — карточка из ряда
 //     вкладки пультом] [--home-backs N — дальше «Назад» на главной до «Выйти?»] [--shot <папка>] [--verbose]  (BS_UA=tv — как на ТВ)
-//     [--mode refresh|held [--gaps 500,300] [--slow-net]] — см. backMode; воспроизводит ошибку владельца:
+//     [--mode refresh|held [--gaps 500,300] [--slow-net] [--no-guard — выключатель bs_back_guard=false]] — см. backMode; ошибка владельца:
 //     BS_UA=tv node tests/chrono-back.mjs --style stream --tab ny --card 57809 --mode held --cpu 6
 // Варианты: film — ОК на фильме схемы; next — «Следующий»; again — с карточки фильма снова «Хронология» (стек > 5, ядро
 // архивирует нижние экраны и пересоздаёт их на «Назад»). 2026-12-28: в Chromium все варианты проходят — ошибка владельца
@@ -67,6 +67,7 @@ async function backMode(page, ctx, name, st, steps, backs) {
             Object.defineProperty(e, 'keyCode', { get: () => code });
             Object.defineProperty(e, 'which', { get: () => code });
             (document.activeElement || document.body).dispatchEvent(e);
+            (window.__cb.keys = window.__cb.keys || []).push(type + ' ' + code + (rep ? ' rep' : '') + (e.defaultPrevented ? ' prevented' : '') + ' since=' + (Date.now() - ((window.BSStream && BSStream._state.actAt) || 0)));
         };
     });
     const s0 = await st();
@@ -116,6 +117,7 @@ async function backMode(page, ctx, name, st, steps, backs) {
     const end = await st();
     const calls = await page.evaluate(() => window.__cb.calls);
     backs.push('backward calls ' + JSON.stringify(calls));
+    backs.push('keys ' + JSON.stringify(await page.evaluate(() => window.__cb.keys)));
     backs.push('final ' + end.stack.join(' > ') + ' ctrl=' + end.ctrl + ' out=' + end.out);
     if (end.out) fail(name + ': «Назад» — вопрос «Выйти?» ' + end.out + ' раз (backward ядра при одном экране; главная «Стрима» с меню сверху должна вести в меню)');
     if (!end.stack.length) fail(name + ': экранов не осталось');
@@ -129,7 +131,7 @@ async function run(style, width, variant) {
     const errs = [], steps = [], backs = [];
     page.on('pageerror', e => errs.push(String(e.message)));
     try {
-        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('cb_init')) { sessionStorage.setItem('cb_init', '1'); if (s.style) localStorage.setItem('bs_home_style', s.style); else localStorage.removeItem('bs_home_style'); if (s.pages) localStorage.setItem('pages_save_total', s.pages); } } catch (e) {} }, { style, pages: arg('--pages', '') });
+        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('cb_init')) { sessionStorage.setItem('cb_init', '1'); if (s.style) localStorage.setItem('bs_home_style', s.style); else localStorage.removeItem('bs_home_style'); if (s.pages) localStorage.setItem('pages_save_total', s.pages); } if (s.noGuard) localStorage.setItem('bs_back_guard', 'false'); } catch (e) {} }, { style, pages: arg('--pages', ''), noGuard: process.argv.includes('--no-guard') });
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => window.Lampa && Lampa.Activity && Lampa.Activity.active && window.BSChrono && document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return 'net';

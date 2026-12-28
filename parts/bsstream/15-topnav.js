@@ -586,6 +586,7 @@
     function topStart() {
         if (Lampa.Api && Lampa.Api.sources && !Lampa.Api.sources[MINE]) Lampa.Api.sources[MINE] = mineSource();
         topGuard(true);
+        backHook();
         if (!fn(document, 'addEventListener') || TN.focF) return;
         TN.focF = function (e) { TN.foc = e && e.target; };
         document.addEventListener('hover:focus', TN.focF, true);
@@ -671,6 +672,38 @@
     }
     /** Главная («Для вас», «Моё», «Новое и популярное»): «Назад» ведёт наверх и в меню (onlyBack). false — меню нет (как раньше). */
     function topHomeBack() { return TN.on && TN.shown && !!TN.el; }
+    /* «Назад» с одним экраном (владелец 2026-12-28, ТВ: вкладка «Новый год» → карточка → «Хронология», одно «Назад» —
+     * сразу «Выйти?»; tests/chrono-back.mjs --mode refresh|held). После синхронизации истории/закладок ядро помечает экраны
+     * waite_refresh: такой экран стартует с голым пультом 'content' (back = Activity.backward) и ~0,5 с ждёт пересоздания —
+     * onlyBack главной (меню сверху) в это время не работает, и backward ядра при одном экране задаёт «Выйти?». Здесь тот
+     * же путь, что у onlyBack, — в меню сверху; «Выйти?» — как задумано: «Назад» из всего меню Lampa (пульт 'menu').
+     * Выключатель bs_back_guard=false — и это, и проглатывание повторов «Назад» (S.keyDown, 00-core.js). */
+    var BACK_GUARD_KEY = 'bs_back_guard', BACK_AFTER_START_MS = 350, BACK_DROP_KEYS = [10009, 461, 27, 88];
+    function backGuardOn() { return lsGet(BACK_GUARD_KEY) !== 'false'; }
+    /** true — backward ядра не звать: один экран, это главная, меню сверху есть, пульт не в меню (ни Lampa, ни сверху). */
+    function backHomeGuard(n, comp, ctrl, top) { return n === 1 && comp === 'main' && !!top && ctrl !== 'menu' && ctrl !== TOP; }
+    /** true — нажатие «Назад» проглотить: повтор зажатой кнопки или первые 350 мс после прошлого «Назад», которое сменило
+     *  экран (дребезг пульта на медленном ТВ: ядро отсекает только 100 мс, и одно нажатие уходило на 2–3 экрана). Экран,
+     *  пересозданный ядром сам (обновление), «Назад» не глушит. sinceBack — мс от прошлого «Назад», moved — после него
+     *  стартовал экран. Backspace (8) не трогаем — поле ввода. */
+    function backKeyDrop(code, rep, sinceBack, moved) {
+        return BACK_DROP_KEYS.indexOf(code) >= 0 && (!!rep || (!!moved && sinceBack >= 0 && sinceBack < BACK_AFTER_START_MS));
+    }
+    /** Обёртка Lampa.Activity.backward — одна на запуск (выключение «Стрима» её не снимает: она смотрит S.on и меню сверху). */
+    function backHook() {
+        var A = Lampa.Activity, orig = A && A.backward;
+        if (TN.backHooked || !fn(A, 'backward')) return;
+        TN.backHooked = true;
+        A.backward = function () {
+            try {
+                if (S.on && backGuardOn()) {
+                    var all = A.all() || [], a = all[all.length - 1], ctrl = (Lampa.Controller.enabled() || {}).name;
+                    if (backHomeGuard(all.length, a && a.component, ctrl, topHomeBack()) && topFocus()) return;
+                }
+            } catch (e) { log('назад:', e && e.message); }
+            return orig.apply(this, arguments);
+        };
+    }
     /** Вкладки сервисов на «Всё» спрятаны (сервисы — рядом «Ваши сервисы»); у вкладки сервиса они видны под меню. */
     function topNoTabs(kind) { return false; }   // вкладки сервисов есть и на «Для вас» (владелец 2026-12-04: «нет вкладки Netflix»)
     /** Возврат на пункт полосы (railFocus) — при меню сверху это пункт S (всё меню открывали оттуда). */
