@@ -1303,12 +1303,12 @@ var BSTurk = (function () {
             X + '.bs-tk__line--chips .bs-tk__chip:first-child,' + X + '.bs-tk__fbar .bs-tk__chip:first-child{' + tr('transform-origin', '0 50%') + '}',
             /* сетка: заголовок — как у экранов «Стрима» («Фильмы»), в безопасной зоне сверху (G — сильнее прежних правил «Стрима»
              * body.bs-stream .bs-tk--grid …) */
-            G + '.bs-tk__ghead{top:2.5em}',
+            G + '.bs-tk__ghead{top:2.5em;left:4.4em}',
             X + '.bs-tk__gtitle{font-size:2.05em;color:' + SCR + '}',
             X + '.bs-tk__gsub{margin-top:.2em;color:' + FOG + ';font-size:1.3em;min-height:1.25em}',
-            G + '.bs-tk__fbar{top:9.4em;left:1.6em;padding:.7em 0 .7em .8em}',
+            G + '.bs-tk__fbar{top:9.4em;left:3.6em;padding:.7em 0 .7em .8em}',
             X + '.bs-tk__fsep{background:' + EVE + ';height:1.9em;margin:0 1.4em 0 .1em}',
-            G + '.bs-tk__gwrap{top:13.4em;padding-left:5.7em}',      // рамка первого постера (рост 1.1) — в безопасном поле 5%
+            G + '.bs-tk__gwrap{top:13.4em;padding-left:5.3em}',      // общая левая линия «Стрима» 4.4em (меню, заголовок, фильтры); рамка первого постера (рост 1.1) — на ней, в безопасном поле 5%
             X + '.bs-tk__pth{overflow:visible;border-radius:' + R + ';' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
             X + '.bs-tk__pth .bs-tk__img{border-radius:inherit}',
             X + '.bs-tk__pcard.focus{' + tr('transform', 'none') + '}',
