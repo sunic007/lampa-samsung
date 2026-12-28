@@ -2888,8 +2888,8 @@
   var object$2 = {
     author: 'Yumata',
     github: 'https://github.com/yumata/lampa-source',
-    css_version: '3.5.5',
-    app_version: '3.5.5',
+    css_version: '3.5.7',
+    app_version: '3.5.7',
     cub_site: 'cub.best',
     apk_link_download: 'https://github.com/lampa-app/LAMPA/releases/download/v1.12.3/app-lite-release.apk'
   };
@@ -3194,7 +3194,7 @@
     return JSON.parse(JSON.stringify(a));
   }
 
-  function insert(where, index, item) {
+  function insert$1(where, index, item) {
     where.splice(index, 0, item);
   }
 
@@ -3292,7 +3292,7 @@
     extend: extend,
     getKeys: getKeys,
     getValues: getValues,
-    insert: insert,
+    insert: insert$1,
     clone: clone$2,
     remove: remove$8,
     destroy: destroy$s,
@@ -3384,11 +3384,11 @@
 
   // Карточка фильма в событии две: на ТВ — справа колонкой (__target--side), на телефоне — в строке под линией рядом с иконкой (__row), как на сайте CUB.
   // Видна одна из них (friend.scss, $media_sm)
-  var target = function target(mod) {
+  var target$1 = function target(mod) {
     return "<div class=\"friend-feed__target friend-feed__target--".concat(mod, "\">\n        <div class=\"friend-feed__about\">\n            <div class=\"friend-feed__title\"></div>\n            <div class=\"friend-feed__meta\"></div>\n        </div>\n        <div class=\"friend-feed__poster\"><img /></div>\n    </div>");
   };
 
-  var html$20 = "<div class=\"friend-feed selector\">\n    <div class=\"friend-feed__avatar\"><img src=\"./img/img_load.svg\" /></div>\n    <div class=\"friend-feed__body\">\n        <div class=\"friend-feed__head\"><span class=\"friend-feed__name\"></span> <span class=\"friend-feed__action\"></span></div>\n        <div class=\"friend-feed__time\"></div>\n        <div class=\"friend-feed__row\">\n            <div class=\"friend-feed__detail\"><svg><use xlink:href=\"\"></use></svg><span></span></div>\n            ".concat(target('row'), "\n        </div>\n    </div>\n    ").concat(target('side'), "\n</div>");
+  var html$20 = "<div class=\"friend-feed selector\">\n    <div class=\"friend-feed__avatar\"><img src=\"./img/img_load.svg\" /></div>\n    <div class=\"friend-feed__body\">\n        <div class=\"friend-feed__head\"><span class=\"friend-feed__name\"></span> <span class=\"friend-feed__action\"></span></div>\n        <div class=\"friend-feed__time\"></div>\n        <div class=\"friend-feed__row\">\n            <div class=\"friend-feed__detail\"><svg><use xlink:href=\"\"></use></svg><span></span></div>\n            ".concat(target$1('row'), "\n        </div>\n    </div>\n    ").concat(target$1('side'), "\n</div>");
 
   var html$1$ = "<div class=\"friend-recommend\">\n    <div class=\"friend-recommend__all selector\">\n        <div class=\"friend-recommend__all-icon\"><svg><use xlink:href=\"#sprite-friends\"></use></svg></div>\n        <div class=\"friend-recommend__all-title\">#{friends_recommend_all}</div>\n        <div class=\"friend-recommend__total\"></div>\n        <div class=\"friend-recommend__check\"></div>\n    </div>\n    <div class=\"friend-recommend__label\">\n        <span>#{friends_recommend_choose}</span>\n        <span class=\"friend-recommend__selected\"></span>\n    </div>\n    <div class=\"friend-recommend__list\"></div>\n</div>";
 
@@ -3430,7 +3430,7 @@
 
   var html$1I = "<div class=\"files\">\n    <div class=\"files__left\">\n        <div class=\"full-start__poster selector\">\n            <img src=\"{img}\" class=\"full-start__img\" />\n        </div>\n\n        <div class=\"files__info\">\n            <div class=\"files__title\">{title}</div>\n            <div class=\"files__title-original\">{original_title}</div>\n        </div>\n    </div>\n    <div class=\"files__body\">\n        \n    </div>\n</div>";
 
-  var html$1H = "<div class=\"about\">\n    <div>#{about_text}</div>\n\n\n    <div class=\"overhide\">\n        <div class=\"about__contacts\">\n            <div>\n                <small>#{about_channel}</small><br>\n                \@lampabyskaz\n            </div>\n\n            <div>\n                <small>#{about_group}</small><br>\n                @lampa_group\n            </div>\n\n            <div>\n                <small>#{about_version}</small><br>\n                <span class=\"version_app\"></span>\n            </div>\n\n            <div class=\"hide platform_android\">\n                <small>#{about_version} Android APK</small><br>\n                <span class=\"version_android\"></span>\n            </div>\n\n            <div>\n                <small>Hash</small><br>\n                <span>892c98419de504f8ada919befc362863</span>\n            </div>\n\n            <div>\n                <small>Builded</small><br>\n                <span>2026-12-25 12:37</span>\n            </div>\n        </div>\n    </div>\n\n    <div class=\"about__rules\">\n        <h3>#{termsofuse_t_01}</h3>\n\n        <p>#{termsofuse_t_02}</p>\n\n        <ol>\n            <li>\n                <h6>#{termsofuse_t_03}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_04}</p></li>\n\n                    <li><p>#{termsofuse_t_05}</p></li>\n\n                    <li><p>#{termsofuse_t_06}</p></li>\n\n                    <li><p>#{termsofuse_t_07}</p></li>\n                </ol>\n                \n            </li>\n\n            <li>\n                <h6>#{termsofuse_t_08}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_09}</p></li>\n                    <li><p>#{termsofuse_t_10}</p></li>\n                </ol>\n            </li>\n\n            <li>\n                <h6>#{termsofuse_t_11}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_12}</p></li>\n                    <li><p>#{termsofuse_t_13}</p></li>\n                </ol>\n            </li>\n        </ol>\n    </div>\n</div>";
+  var html$1H = "<div class=\"about\">\n    <div>#{about_text}</div>\n\n\n    <div class=\"overhide\">\n        <div class=\"about__contacts\">\n            <div>\n                <small>#{about_channel}</small><br>\n                \@lampabyskaz\n            </div>\n\n            <div>\n                <small>#{about_group}</small><br>\n                @lampa_group\n            </div>\n\n            <div>\n                <small>#{about_version}</small><br>\n                <span class=\"version_app\"></span>\n            </div>\n\n            <div class=\"hide platform_android\">\n                <small>#{about_version} Android APK</small><br>\n                <span class=\"version_android\"></span>\n            </div>\n\n            <div>\n                <small>Hash</small><br>\n                <span>f502b8f8c8d3ec14a7c198dcb6cadb3c</span>\n            </div>\n\n            <div>\n                <small>Builded</small><br>\n                <span>2026-12-28 09:56</span>\n            </div>\n        </div>\n    </div>\n\n    <div class=\"about__rules\">\n        <h3>#{termsofuse_t_01}</h3>\n\n        <p>#{termsofuse_t_02}</p>\n\n        <ol>\n            <li>\n                <h6>#{termsofuse_t_03}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_04}</p></li>\n\n                    <li><p>#{termsofuse_t_05}</p></li>\n\n                    <li><p>#{termsofuse_t_06}</p></li>\n\n                    <li><p>#{termsofuse_t_07}</p></li>\n                </ol>\n                \n            </li>\n\n            <li>\n                <h6>#{termsofuse_t_08}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_09}</p></li>\n                    <li><p>#{termsofuse_t_10}</p></li>\n                </ol>\n            </li>\n\n            <li>\n                <h6>#{termsofuse_t_11}</h6>\n\n                <ol>\n                    <li><p>#{termsofuse_t_12}</p></li>\n                    <li><p>#{termsofuse_t_13}</p></li>\n                </ol>\n            </li>\n        </ol>\n    </div>\n</div>";
 
   var html$1G = "<div class=\"error\">\n    <div class=\"error__ico\"></div>\n    <div class=\"error__body\">\n        <div class=\"error__title\">{title}</div>\n        <div class=\"error__text\">{text}</div>\n    </div>\n</div>";
 
@@ -6658,7 +6658,9 @@
   };
 
   var canvas = document.createElement('canvas'),
-      ctx = canvas.getContext('2d');
+      ctx = canvas.getContext('2d', {
+    willReadFrequently: true
+  });
   canvas.width = 30;
   canvas.height = 17;
   var canvas_poster = document.createElement('canvas'),
@@ -6827,6 +6829,35 @@
     canvas.width = width;
     canvas.height = height;
   }
+  /**
+   * Уменьшенная копия картинки в обычной памяти. Большая картинка декодируется один раз,
+   * а палитра и размытие берутся из копии без чтения из видеопамяти (willReadFrequently, старые браузеры его не замечают)
+   * @returns {HTMLCanvasElement|null}
+   */
+
+
+  function thumb(img) {
+    var width = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : 200;
+    var height = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : 130;
+    var small = document.createElement('canvas'),
+        small_ctx = small.getContext('2d', {
+      willReadFrequently: true
+    });
+    if (!small_ctx || !img.width || !img.height) return null;
+    small.width = width;
+    small.height = height;
+    var ratio = Math.max(width / img.width, height / img.height);
+    var nw = img.width * ratio,
+        nh = img.height * ratio;
+
+    try {
+      small_ctx.drawImage(img, -(nw - width) / 2, -(nh - height) / 2, nw, nh);
+    } catch (e) {
+      return null;
+    }
+
+    return small;
+  }
 
   function get$i(img) {
     reset$4(30, 17);
@@ -6894,7 +6925,9 @@
     // Свой canvas на каждый вызов: размытие идёт в воркере асинхронно,
     // а общий canvas за это время может переразмерить get() следующей картинки
     var blur_canvas = document.createElement('canvas'),
-        blur_ctx = blur_canvas.getContext('2d');
+        blur_ctx = blur_canvas.getContext('2d', {
+      willReadFrequently: true
+    });
     if (!blur_ctx || !img.width || !img.height) return setTimeout(function () {
       return callback(null);
     }, 100);
@@ -7002,6 +7035,7 @@
 
   var Color = {
     get: get$i,
+    thumb: thumb,
     extract: extract$4,
     palette: palette,
     rgba: rgba$1,
@@ -14043,7 +14077,7 @@
   function init$1l() {
     html$n = $("<div style=\"position: fixed; left: 0; top: 50%; right: 0; z-index: 101; text-align: center; padding-top: 6em; padding-top: 13vh;\">\n        <div style=\"font-size: 1.5em; line-height: 1.6\" class=\"lp-step\"></div>\n        <div style=\"font-size: 0.9em; opacity: 0.5\" class=\"lp-status\"></div>\n    </div>");
     $('body').append(html$n);
-    step(0);
+    step$2(0);
   }
   /**
    * Обновляет шаг загрузки
@@ -14051,7 +14085,7 @@
    */
 
 
-  function step(position) {
+  function step$2(position) {
     if (destroyed) return;
     html$n.find('.lp-step').text(Lang.translate('loading_progress_step_' + position));
     console.log('LoadingProgress', 'step:', position, Lang.translate('loading_progress_step_' + position));
@@ -14080,7 +14114,7 @@
 
   var LoadingProgress = {
     init: init$1l,
-    step: step,
+    step: step$2,
     status: status$4,
     destroy: destroy$p
   };
@@ -17970,7 +18004,29 @@
     onCreate: function onCreate() {
       this.scroll.body(true).addClass('mapping--' + this.params.items.mapping);
       this.scroll.onScroll = this.emit.bind(this, 'scroll');
-      this.data.results.slice(0, this.view).forEach(this.emit.bind(this, 'createAndAppend'));
+      var portion = Math.min(this.view, this.params.items.portion || this.view);
+      this.data.results.slice(0, portion).forEach(this.emit.bind(this, 'createAndAppend'));
+      if (portion < this.view) this.emit('portion');
+    },
+
+    /**
+     * Дособрать первые карточки строки, по две за кадр
+     */
+    onPortion: function onPortion() {
+      var _this2 = this;
+
+      this.portion_frame = requestAnimationFrame(function () {
+        var start = _this2.items.length - (_this2.has(MoreFirst) ? 1 : 0);
+
+        var add = _this2.data.results.slice(start, Math.min(start + 2, _this2.view)); // Всё собрано, или остальное уже добавила прокрутка строки
+
+
+        if (!add.length) return;
+        add.forEach(_this2.emit.bind(_this2, 'createAndAppend'));
+        Layer.visible(_this2.scroll.render(true));
+
+        _this2.emit('portion');
+      });
     },
     onScroll: function onScroll() {
       var size = this.tv ? (Math.round(this.active / this.view) + 1) * this.view + 1 : this.data.results.length;
@@ -17980,6 +18036,7 @@
       Layer.visible(this.scroll.render(true));
     },
     onDestroy: function onDestroy() {
+      cancelAnimationFrame(this.portion_frame);
       Arrays.destroy(this.items);
     }
   };
@@ -18906,8 +18963,11 @@
         });
       }
     }]; // Дух Рождества
-    //Arrays.insert(parts_data, 1, Api.partKeyword({id: 207317, title: '#{filter_keyword_christmas}'}, params.url, params))
 
+    Arrays.insert(parts_data, 1, Api.partKeyword({
+      id: 207317,
+      title: '#{filter_keyword_christmas}'
+    }, params.url, params));
     ContentRows.call('category', params, parts_data);
     var start_shuffle = parts_data.length + 2;
     Arrays.insert(parts_data, 0, Api.partKeywords(parts_data, params.url, start_shuffle, [], params));
@@ -20031,7 +20091,7 @@
    */
 
 
-  function draw$a(row, friend) {
+  function draw$b(row, friend) {
     var item = row.item;
     var watching = watchingOf(friend);
     var status = statusText(friend);
@@ -20083,7 +20143,7 @@
           img.src = './img/img_load.svg';
         });
         rows[friend.friend_id] = row;
-        draw$a(row, prev ? prev.friend : friend);
+        draw$b(row, prev ? prev.friend : friend);
       }
     };
   }
@@ -20230,7 +20290,7 @@
       var incoming = result.incoming || [];
       (result.friends || []).forEach(function (friend) {
         var row = rows[friend.friend_id];
-        if (row && row.item[0].parentNode) draw$a(row, friend);else if (row) row.friend = friend;
+        if (row && row.item[0].parentNode) draw$b(row, friend);else if (row) row.friend = friend;
       });
       if (requests$1) requests$1.text(incoming.length);
       icon$4.toggleClass('active', incoming.length > 0);
@@ -25445,11 +25505,11 @@
    */
 
   function init$10() {
-    PlayerVideo.listener.follow('loadeddata', draw$9);
-    Segments$1.listener.follow('set', draw$9);
+    PlayerVideo.listener.follow('loadeddata', draw$a);
+    Segments$1.listener.follow('set', draw$a);
   }
 
-  function draw$9() {
+  function draw$a() {
     var segments = Segments$1.all();
     var timeline = Html.elem('segments').empty();
     var video = PlayerVideo.video();
@@ -25516,6 +25576,11 @@
       });
       var preset = Storage.get('player_normalization_preset', 'normal');
       items.push({
+        title: Lang.translate('player_normalization_level_title'),
+        subtitle: levelName$1(Storage.get('player_normalization_level', 'auto'), true),
+        method: 'normalization_level'
+      });
+      items.push({
         title: Lang.translate('player_normalization_preset_title'),
         subtitle: Lang.translate('player_normalization_preset_' + preset),
         method: 'normalization_preset'
@@ -25565,6 +25630,7 @@
         if (a.method == 'normalization_power') selectNormalizationStep('power', 'hight');
         if (a.method == 'normalization_smooth') selectNormalizationStep('smooth', 'medium');
         if (a.method == 'normalization_type') selectNormalizationType();
+        if (a.method == 'normalization_level') selectNormalizationLevel();
         if (a.method == 'normalization_preset') selectNormalizationPreset();
         if (a.method == 'normalization_strength') selectNormalizationStrength();
         if (a.method == 'segments') selectSegments();
@@ -25733,6 +25799,51 @@
         Storage.set('player_normalization_type', a.value);
         listener$l.send('normalization', {
           type: 'type',
+          value: a.value
+        });
+        Select.close();
+      }
+    });
+  }
+  /**
+   * Название уровня общей громкости
+   * @param {string|number} value - none | auto | 3 | 6 | 9 | 12
+   * @param {boolean} now - для «Авто» дописать, сколько добавлено сейчас
+   */
+
+
+  function levelName$1(value, now) {
+    var db = function db(num) {
+      return '+' + num + ' ' + Lang.translate('player_normalization_level_db');
+    };
+
+    if (value == 'none') return Lang.translate('player_normalization_level_none');
+    if (value != 'auto') return db(value);
+    var name = Lang.translate('player_normalization_level_auto');
+    var norm = now && PlayerVideo.normalization();
+    var boost = norm ? Math.round(norm.boost()) : 0;
+    return boost > 0 ? name + ' (' + db(boost) + ')' : name;
+  }
+
+  function selectNormalizationLevel() {
+    var select = Storage.get('player_normalization_level', 'auto');
+    var items = ['none', 'auto', '3', '6', '9', '12'].map(function (value) {
+      return {
+        title: levelName$1(value),
+        subtitle: value == 'auto' ? Lang.translate('player_normalization_level_auto_descr') : '',
+        value: value,
+        selected: select == value
+      };
+    });
+    Select.show({
+      title: Lang.translate('player_normalization_level_title'),
+      items: items,
+      nohide: true,
+      onBack: show$d,
+      onSelect: function onSelect(a) {
+        Storage.set('player_normalization_level', a.value);
+        listener$l.send('normalization', {
+          type: 'level',
           value: a.value
         });
         Select.close();
@@ -26167,7 +26278,7 @@
     progressSet(length > 0 ? ((seg.end || 0) - current) / length : 0, instant);
   }
 
-  function draw$8(e) {
+  function draw$9(e) {
     var v = PlayerVideo.video();
     var dur = v ? v.duration || 0 : 0;
     var end = dur && e.type == 'skip' && (e.segment.start >= dur * 0.7 || e.segment.end >= dur - 15);
@@ -26187,7 +26298,7 @@
     clearInterval(skip_timer);
     skip_current = e;
     skip_phase = 'preview';
-    draw$8(e);
+    draw$9(e);
     previewUpdate(e.starts_in);
     progressSet(0, true);
     skip_button.removeClass('hide focus').addClass('player-skip--preview');
@@ -26203,7 +26314,7 @@
     clearInterval(skip_timer);
     skip_current = e;
     skip_phase = 'active';
-    draw$8(e);
+    draw$9(e);
     skip_button.removeClass('player-skip--preview');
     show$c();
     progressUpdate(typeof current == 'number' ? current : e.segment.start, true);
@@ -26316,7 +26427,7 @@
     PlayerPlaylist.listener.follow('set', function (e) {
       clear$9();
       var next = e.playlist[e.position + 1];
-      if (next && isEpisode(next)) draw$7(next);
+      if (next && isEpisode(next)) draw$8(next);
     });
   }
   /**
@@ -26342,7 +26453,7 @@
    */
 
 
-  function draw$7(item) {
+  function draw$8(item) {
     var content = [];
 
     if (item.thumbnail) {
@@ -27217,7 +27328,7 @@
    * @param {String} style - Стиль субтитров (например, 'bold', 'italic', 'underline')
    */
 
-  function draw$6(text, style) {
+  function draw$7(text, style) {
     var cues = render$b();
     var inner = $('> div', cues);
     inner.removeClass('bold italic underline');
@@ -27238,7 +27349,7 @@
   }
 
   var Cue = {
-    draw: draw$6,
+    draw: draw$7,
     render: render$b
   };
 
@@ -28865,6 +28976,372 @@
     destroy: destroy$c
   };
 
+  var target = -18; // к какой громкости вести: среднее по блокам, для речи это около -16 LUFS
+
+  var max_boost = 12; // дБ, больше не поднимаем: ограничитель начнёт сильно давить громкие сцены
+
+  var speed_up = 1.5; // дБ в секунду
+
+  var speed_down = 4;
+  var gate_abs = -50; // тише — тишина и фон, в замер не идёт
+
+  var gate_rel = 10; // и всё, что тише среднего на столько дБ
+
+  var block_time = 0.4; // секунд, как в BS.1770
+
+  var need_first = 5; // секунд звука до первой оценки
+
+  var need_full = 20; // секунд звука, после которых разрешён весь max_boost
+
+  var history$1 = 900; // секунд: старое постепенно забывается
+
+  var peak_over = 10; // дБ: всё, что громче среднего сильнее, в расчёте порога считаем как среднее + 10
+  // Долгая громкая сцена при большом подъёме упрётся в ограничитель — на это время подъём убавляем
+
+  var recent_time = 10; // секунд
+
+  var recent_over = 6; // дБ над целью
+
+  var memory_name = 'player_loudness';
+  var memory_max = 300;
+  var memory_seed = 30; // запомненный уровень весит как столько секунд звука
+
+  var memory_need = 30; // меньше прослушали — не запоминаем
+
+  /**
+   * Накопленная громкость: гистограмма блоков с шагом 0.5 дБ, память не растёт с длиной фильма
+   */
+
+  function Loudness() {
+    var step = 0.5;
+    var bins = [];
+    var total = 0;
+    var recent = null; // громкость последних секунд
+
+    this.reset = function () {
+      for (var i = 0; i <= -gate_abs / step; i++) {
+        bins[i] = 0;
+      }
+
+      total = 0;
+      recent = null;
+    };
+    /**
+     * @param {number} db - громкость блока, LUFS
+     * @param {number} seconds - длительность
+     */
+
+
+    this.add = function (db, seconds) {
+      if (!(db > gate_abs)) return false;
+
+      if (total + seconds > history$1) {
+        var k = Math.max(0, history$1 - seconds) / total;
+
+        for (var i = 0; i < bins.length; i++) {
+          bins[i] *= k;
+        }
+
+        total *= k;
+      }
+
+      bins[Math.round((Math.min(0, db) - gate_abs) / step)] += seconds;
+      total += seconds;
+      recent = recent === null ? db : recent + (db - recent) * (1 - Math.exp(-seconds / recent_time));
+      return true;
+    };
+
+    this.recent = function () {
+      return recent;
+    };
+
+    this.seconds = function () {
+      return total;
+    };
+    /**
+     * Порог считаем по мощности (как BS.1770), но взрывы урезаем: иначе один взрыв в начале фильма поднимет порог
+     * выше речи. Итог — среднее в дБ, оно остаётся около громкости речи
+     */
+
+
+    this.value = function () {
+      if (!total) return null;
+      var mean = 0;
+      var power = 0;
+
+      for (var i = 0; i < bins.length; i++) {
+        mean += (gate_abs + i * step) * bins[i] / total;
+      }
+
+      for (var _i = 0; _i < bins.length; _i++) {
+        power += bins[_i] * Math.pow(10, Math.min(gate_abs + _i * step, mean + peak_over) / 10);
+      }
+
+      var gate = 10 * Math.log(power / total) / Math.LN10 - gate_rel;
+      var sum = 0;
+      var time = 0;
+
+      for (var _i2 = 0; _i2 < bins.length; _i2++) {
+        var db = gate_abs + _i2 * step;
+        if (db < gate) continue;
+        sum += db * bins[_i2];
+        time += bins[_i2];
+      }
+
+      return sum / time;
+    };
+
+    this.reset();
+  }
+  /**
+   * Нужное усиление (дБ) по накопленной громкости; null — данных ещё мало
+   */
+
+
+  function boostFor(loudness) {
+    var seconds = loudness.seconds();
+    if (seconds < need_first) return null; // Пока звука мало, оценка грубая (тихое вступление) — полный подъём сразу не даём
+
+    var limit = max_boost * Math.min(1, seconds / need_full);
+    return Math.max(0, Math.min(limit, target - loudness.value(), target + recent_over - loudness.recent()));
+  }
+  /**
+   * Общая громкость: стоит последней, после обычной нормализации и присетов, и мерит уже их результат.
+   * input → [усиление → ограничитель] → выход. Выключено — input сразу на выход.
+   * @param {AudioContext} context
+   * @param {string} id - фильм / сериал, для которого запоминаем громкость; пусто — не запоминаем
+   */
+
+
+  function Level(context, id) {
+    if (typeof context.createDynamicsCompressor !== 'function') throw new Error('compressor not supported');
+    var nodes = [];
+
+    function add(node) {
+      nodes.push(node);
+      return node;
+    }
+
+    function filterNode(type, freq) {
+      var filter = add(context.createBiquadFilter());
+
+      try {
+        filter.type = type;
+      } catch (e) {} // Старый webkitAudioContext: тип фильтра — числовая константа
+
+
+      if (filter.type !== type) {
+        var old = filter[type.toUpperCase()];
+        if (typeof old == 'number') filter.type = old;else throw new Error(type + ' filter not supported');
+      }
+
+      filter.frequency.value = freq;
+      return filter;
+    }
+
+    var input = add(context.createGain());
+    var boost = add(context.createGain());
+    var limiter = add(context.createDynamicsCompressor());
+    var trim = add(context.createGain()); // Те же параметры и trim, что у ограничителя в VoiceChain: trim снимает встроенный makeup gain (+1.2 дБ)
+
+    limiter.threshold.value = -3;
+    limiter.knee.value = 3;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.25;
+    trim.gain.value = 0.871;
+    boost.connect(limiter);
+    limiter.connect(trim);
+    trim.connect(context.destination); // Замер: сводим в стерео, как на выходе, K-взвешивание (BS.1770) двумя фильтрами, дальше только форма волны — без БПФ
+
+    var meter = add(context.createGain());
+
+    try {
+      meter.channelCount = 2;
+      meter.channelCountMode = 'explicit';
+      meter.channelInterpretation = 'speakers';
+    } catch (e) {}
+
+    var shelf = filterNode('highshelf', 1500);
+    var highpass = filterNode('highpass', 38);
+    var splitter = add(context.createChannelSplitter(2));
+    shelf.gain.value = 4;
+    highpass.Q.value = -6; // у highpass добротность в дБ: 0.5
+
+    meter.connect(shelf);
+    shelf.connect(highpass);
+    highpass.connect(splitter);
+    var analysers = [0, 1].map(function (channel) {
+      var analyser = add(context.createAnalyser()); // Старые движки не принимают больше 2048
+
+      try {
+        analyser.fftSize = 8192;
+      } catch (e) {
+        analyser.fftSize = 2048;
+      }
+
+      splitter.connect(analyser, channel);
+      return analyser;
+    });
+    var size = analysers[0].fftSize;
+    var window_time = size / context.sampleRate;
+    var floats = typeof analysers[0].getFloatTimeDomainData == 'function';
+    var data = floats ? new Float32Array(size) : new Uint8Array(size);
+    var loudness = new Loudness();
+    var mode = 'none';
+    var preset = '';
+    var current = 0; // усиление сейчас, дБ
+
+    var applied = 0;
+    var heard = 0; // секунд звука в этом просмотре, без запомненного
+
+    var saved = 0;
+    var read_time = 0; // прошло с последнего чтения
+
+    var block_power = 0;
+    var block_reads = 0;
+    var block_sum = 0; // прошло с начала блока
+    // Почему не всегда setTargetAtTime — см. gain_ramp в normalization.js
+
+    var ramp = typeof boost.gain.setTargetAtTime == 'function' && typeof context.baseLatency == 'number';
+
+    function setBoost(db) {
+      current = db;
+      if (db === applied || Math.abs(db - applied) < 0.05 && db !== 0) return;
+      applied = db;
+      var value = Math.pow(10, db / 20);
+      if (ramp) boost.gain.setTargetAtTime(value, context.currentTime, 0.1);else boost.gain.value = value;
+    }
+    /**
+     * Мощность последнего окна, сумма каналов
+     */
+
+
+    function readPower() {
+      var power = 0;
+      analysers.forEach(function (analyser) {
+        var sum = 0;
+
+        if (floats) {
+          analyser.getFloatTimeDomainData(data);
+
+          for (var i = 0; i < size; i++) {
+            sum += data[i] * data[i];
+          }
+        } else {
+          analyser.getByteTimeDomainData(data);
+
+          for (var _i3 = 0; _i3 < size; _i3++) {
+            var value = (data[_i3] - 127.5) / 128;
+            sum += value * value;
+          }
+        }
+
+        power += sum / size;
+      });
+      return power;
+    }
+
+    function measure(seconds) {
+      read_time += seconds;
+      block_sum += seconds;
+      if (read_time < window_time) return;
+      read_time = 0;
+      block_power += readPower();
+      block_reads++;
+      if (block_sum < block_time) return;
+      var db = -0.691 + 10 * Math.log(block_power / block_reads + 1e-10) / Math.LN10;
+      if (loudness.add(db, block_sum)) heard += block_sum;
+      block_power = 0;
+      block_reads = 0;
+      block_sum = 0; // Телевизор могут выключить без закрытия плеера — запоминаем и по ходу
+
+      if (heard - saved > (saved ? 300 : 60)) save();
+    }
+
+    function save() {
+      if (!id || heard < memory_need || heard === saved) return;
+      saved = heard;
+      var list = Storage.cache(memory_name, memory_max, {}); // Свежие в конец: Storage.cache удаляет с начала
+
+      delete list[id];
+      list[id] = {
+        db: Math.round(loudness.value() * 10) / 10,
+        preset: preset
+      };
+      Storage.set(memory_name, list, true);
+    }
+
+    this.input = input;
+    /**
+     * Сменился режим нормализации — прежний замер к новому звуку не относится
+     */
+
+    this.preset = function (name) {
+      if (name === preset) return;
+      save();
+      preset = name;
+      heard = 0;
+      saved = 0;
+      loudness.reset();
+      var memory = id ? Storage.cache(memory_name, memory_max, {})[id] : null;
+      if (memory && memory.preset === preset && typeof memory.db == 'number') loudness.add(memory.db, memory_seed);
+    };
+    /**
+     * @param {string|number} value - none | auto | 3 | 6 | 9 | 12
+     */
+
+
+    this.mode = function (value) {
+      if (value === mode) return;
+      var enabled = value !== 'none'; // Маршрут меняем только при включении / выключении
+
+      if (enabled !== (mode !== 'none')) {
+        input.disconnect();
+
+        if (enabled) {
+          input.connect(boost);
+          input.connect(meter);
+        } else input.connect(context.destination);
+      } // Включили авто с уже известной громкостью (следующая серия) — сразу нужный уровень, без разгона
+
+
+      if (value == 'auto' && mode == 'none') setBoost(boostFor(loudness) || 0);else if (value != 'auto') setBoost(enabled ? Math.max(0, Math.min(max_boost, parseFloat(value) || 0)) : 0);
+      mode = value;
+    };
+    /**
+     * @param {number} dt - прошло миллисекунд
+     */
+
+
+    this.update = function (dt) {
+      if (mode === 'none') return;
+      var seconds = dt / 1000;
+      measure(seconds);
+      if (mode !== 'auto') return;
+      var need = boostFor(loudness);
+      if (need === null) return;
+      setBoost(need > current ? Math.min(need, current + speed_up * seconds) : Math.max(need, current - speed_down * seconds));
+    };
+    /**
+     * Усиление сейчас, дБ
+     */
+
+
+    this.boost = function () {
+      return current;
+    };
+
+    this.destroy = function () {
+      save();
+      nodes.forEach(function (node) {
+        node.disconnect();
+      });
+    };
+
+    input.connect(context.destination);
+  }
+
   var context;
   var frame_ms = 1000 / 60; // кадр, под который подобраны коэффициенты сглаживания
 
@@ -28933,7 +29410,7 @@
    */
 
 
-  function VoiceChain() {
+  function VoiceChain(destination) {
     var nodes = [];
 
     function add(node) {
@@ -29018,7 +29495,7 @@
       output = trim;
     }
 
-    output.connect(context.destination); // Измеритель для полоски: M до фильтров и S после усиления. Сколько убрали из M — считаем по АЧХ фильтров,
+    output.connect(destination); // Измеритель для полоски: M до фильтров и S после усиления. Сколько убрали из M — считаем по АЧХ фильтров,
     // чтобы не держать третий анализатор. Анализатор без выхода всё равно обрабатывает звук (automatic pull)
 
     var meter_mid = add(context.createAnalyser());
@@ -29152,7 +29629,7 @@
    * Подавление громких звуков (ночной режим): компрессор + trim
    */
 
-  function LoudChain() {
+  function LoudChain(destination) {
     if (typeof context.createDynamicsCompressor !== 'function') throw new Error('compressor not supported');
     var compressor = context.createDynamicsCompressor();
     var trim = gainNode(1);
@@ -29160,7 +29637,7 @@
     compressor.attack.value = 0.005;
     compressor.release.value = 0.4;
     compressor.connect(trim);
-    trim.connect(context.destination);
+    trim.connect(destination);
     var boost = 0;
     var meter = {
       down: 0,
@@ -29200,20 +29677,20 @@
 
   var presets = {
     voice: {
-      create: function create() {
-        return new VoiceChain();
+      create: function create(destination) {
+        return new VoiceChain(destination);
       },
       storage: 'player_normalization_voice'
     },
     loud: {
-      create: function create() {
-        return new LoudChain();
+      create: function create(destination) {
+        return new LoudChain(destination);
       },
       storage: 'player_normalization_loud'
     }
   };
 
-  function Source(video) {
+  function Source(video, id) {
     var source = context.createMediaElementSource(video);
     var analyser = context.createAnalyser();
     var volume = context.createGain();
@@ -29272,10 +29749,21 @@
 
     source.connect(analyser); //подключаем регулятор звука
 
-    analyser.connect(volume); //подключаем к выходу
-
-    volume.connect(context.destination);
+    analyser.connect(volume);
     var preset = 'normal';
+    var level = null; // общая громкость, null — не поддерживается
+
+    try {
+      level = new Level(context, id);
+      level.preset(Storage.get('player_normalization_preset', 'normal'));
+    } catch (e) {
+      console.log('Player', 'normalization level error:', e.message);
+    } // Куда отдают звук обычная нормализация и присеты
+
+
+    var destination = level ? level.input : context.destination; //подключаем к выходу
+
+    volume.connect(destination);
     var chains = {}; // созданные цепочки присетов; null — не поддерживается
 
     var chain = null; // активная цепочка, null — обычная нормализация
@@ -29335,7 +29823,7 @@
 
       if (config && typeof chains[name] == 'undefined') {
         try {
-          chains[name] = config.create();
+          chains[name] = config.create(destination);
         } catch (e) {
           chains[name] = null;
           console.log('Player', 'normalization ' + name + ' preset error:', e.message);
@@ -29351,7 +29839,7 @@
       // (с голосами — вместе с окружением, с компрессором — сжимала бы дважды)
 
       if (chain) setGain(1, true);
-      volume.connect(chain ? chain.input : context.destination);
+      volume.connect(chain ? chain.input : destination);
     }
 
     $('body').append(draw_html);
@@ -29361,11 +29849,19 @@
       var time = now();
       var dt = time - last_time;
       if (dt < analyse_ms) return;
-      last_time = time; // После паузы вкладки / долгого кадра не прыгаем на весь путь сразу
+      last_time = time; // Общая громкость меняется медленно, ей нужно настоящее время: при редких кадрах замер отставал бы
+
+      var level_dt = Math.min(dt, 1000); // После паузы вкладки / долгого кадра не прыгаем на весь путь сразу
 
       dt = Math.min(dt, 250);
       var preset_st = Storage.get('player_normalization_preset', 'normal');
       if (preset_st !== preset) applyPreset(preset_st);
+
+      if (level) {
+        level.preset(preset_st);
+        level.mode(Storage.get('player_normalization_level', 'auto'));
+        level.update(level_dt);
+      }
 
       if (chain) {
         var st_st = Storage.get(presets[preset].storage, 'medium');
@@ -29408,6 +29904,14 @@
       display = status;
       draw_html.toggleClass('normalization--visible', status);
     };
+    /**
+     * Сколько добавляет общая громкость, дБ
+     */
+
+
+    this.boost = function () {
+      return level ? level.boost() : 0;
+    };
 
     this.destroy = function () {
       volume.disconnect();
@@ -29418,6 +29922,7 @@
         if (chains[name]) chains[name].destroy();
       }
 
+      if (level) level.destroy();
       chains = {};
       chain = null;
       destroy = true;
@@ -29443,9 +29948,17 @@
     }
 
     var source;
+    /**
+     * @param {HTMLVideoElement} video
+     * @param {string} id - фильм / сериал, для которого запоминается громкость
+     */
 
-    this.attach = function (video) {
-      if (!source) source = new Source(video);
+    this.attach = function (video, id) {
+      if (!source) source = new Source(video, id);
+    };
+
+    this.boost = function () {
+      return source ? source.boost() : 0;
     };
 
     this.visible = function (status) {
@@ -30917,6 +31430,19 @@
     html$g.find('.player-video__subtitles').toggleClass('hide', !Boolean(status));
   }
   /**
+   * Для какого фильма / сериала запоминать громкость. У серий одна карточка — следующая сразу идёт с нужным уровнем
+   * @returns {string}
+   */
+
+
+  function loudnessId() {
+    var data = Player.playdata();
+    var active = Activity.active() || {};
+    if (!data || data.iptv || PlayerIPTV.playning()) return '';
+    var card = data.card && _typeof(data.card) == 'object' ? data.card : active.movie || active.card;
+    return card && card.id ? (card.original_name ? 'tv_' : 'movie_') + card.id : '';
+  }
+  /**
    * Создать контейнер для видео
    */
 
@@ -30949,7 +31475,7 @@
           console.log('Player', 'normalization enabled');
           _normalization = new Normalization();
 
-          _normalization.attach(_video);
+          _normalization.attach(_video, loudnessId());
 
           Achievements.event('normalization');
         } catch (e) {
@@ -31801,7 +32327,7 @@
     var done = function done() {
       if (mine !== session$2) return;
       wait--;
-      if (wait <= 0) draw$5(state);
+      if (wait <= 0) draw$6(state);
     }; // 1. файлы торрента
 
 
@@ -32328,7 +32854,7 @@
     return $('<div class="playback-info__col"></div>');
   }
 
-  function draw$5(state) {
+  function draw$6(state) {
     body$1.empty();
     var probe = state.probe;
     var file = state.files.find(function (f) {
@@ -41070,14 +41596,14 @@
     message.push(data);
     if (message.length > limit$3) message.shift();
     clearTimeout(timer$4);
-    timer$4 = setTimeout(draw$4, 200);
+    timer$4 = setTimeout(draw$5, 200);
   }
   /**
    * Отрисовка сообщений в чате
    */
 
 
-  function draw$4() {
+  function draw$5() {
     clear$8();
     html$e.toggleClass('hide', false);
     timer_hide = setTimeout(function () {
@@ -41252,7 +41778,7 @@
   function push$5(data) {
     clear$7(data.name);
     graphs.push(data);
-    draw$3();
+    draw$4();
 
     if (!row) {
       row = PlayerFooter.appendRow(html$d);
@@ -41281,7 +41807,7 @@
    */
 
 
-  function draw$3() {
+  function draw$4() {
     graphs.filter(function (g) {
       return !g.html;
     }).forEach(function (data) {
@@ -41690,7 +42216,7 @@
         });
 
         if (data.status == 'completed') {
-          draw$2(item, data);
+          draw$3(item, data);
         }
 
         working = false;
@@ -41706,7 +42232,7 @@
     });
   }
 
-  function draw$2(item, data) {
+  function draw$3(item, data) {
     if (item.need == 'analysis') {
       chat_history = [];
       chat_history.push({
@@ -44104,6 +44630,7 @@
   var immed_time = Date.now();
   var theme_color = '#000000';
   var timer_change;
+  var key_time = 0;
   /**
    * Запуск
    */
@@ -44111,6 +44638,9 @@
   function init$G() {
     Storage.listener.follow('change', function (event) {
       if (event.name == 'background' || event.name == 'background_type') resize$1();
+    });
+    Keypad.listener.follow('keydown', function () {
+      key_time = Date.now();
     });
     var u = Platform.any() ? object$2.github_lampa : './';
 
@@ -44164,7 +44694,7 @@
    */
 
 
-  function draw$1(data, item, noimage) {
+  function draw$2(data, item, noimage) {
     if (noimage) return; // Для мобильных устройств делаем полный сброс canvas
 
     if (Platform.screen('mobile')) {
@@ -44322,7 +44852,7 @@
     background.fade.canvas.width(window.screen_width);
     background.fade.canvas.height(window.screen_height);
     html$b[0].toggleClass('hide', !Storage.field('background'));
-    if (loaded$3[src]) draw$1(loaded$3[src], background[view]);
+    if (loaded$3[src]) draw$2(loaded$3[src], background[view]);
   }
   /**
    * Максимум картинок в памяти
@@ -44338,36 +44868,62 @@
     }
   }
   /**
-   * Загрузить картинку в память
+   * Дождаться паузы в нажатиях, чтобы обработка картинки не попала на прокрутку
+   * @param {function} call
    */
 
 
-  function load$1() {
+  function waitPause(call) {
+    var left = key_time + 400 - Date.now();
+    if (left > 0) setTimeout(waitPause.bind(null, call), left);else call();
+  }
+  /**
+   * Загрузить картинку в память
+   * @param {boolean} [now] - не ждать паузы в нажатиях
+   */
+
+
+  function load$1(now) {
     if (loaded$3[src]) {
-      draw$1(loaded$3[src], bg());
+      draw$2(loaded$3[src], bg());
     } else if (src) {
       limit$1();
       var cache_src = src;
+      var retried = false;
       var colors;
       var img = new Image();
       img.crossOrigin = "Anonymous";
 
-      img.onload = function () {
+      var ready = function ready() {
+        // Пока ждали, фокус ушёл на другую карточку — её фон загрузится сам
+        if (src !== cache_src) return; // Большую картинку рисуем как есть, маленькую всё равно размываем — хватит уменьшенной копии
+
+        var source = (img.width > 1000 ? null : Color.thumb(img)) || img;
+
         try {
-          colors = Color.get(img);
+          colors = Color.get(source);
         } catch (e) {
           colors = [[200, 200, 200], [100, 100, 100], [10, 10, 10]];
         }
 
         loaded$3[cache_src] = {
-          img: img,
+          img: source,
           palette: Color.palette(colors)
         };
-        draw$1(loaded$3[cache_src], bg());
+        draw$2(loaded$3[cache_src], bg());
+      };
+
+      img.onload = function () {
+        if (now) ready();else waitPause(ready);
       };
 
       img.onerror = function () {
-        draw$1(false, false, true);
+        // Постер, уже показанный на карточке, лежит в кеше без заголовков CORS, и браузер блокирует его для canvas.
+        // Повторяем один раз с другим адресом — ответ придёт с сервера, уже с заголовками
+        if (!retried && src === cache_src && /^https?:/.test(cache_src)) {
+          retried = true;
+          img.src = cache_src + (cache_src.indexOf('?') >= 0 ? '&' : '?') + 'cors=1';
+        } else draw$2(false, false, true);
       };
 
       img.src = src;
@@ -44386,7 +44942,7 @@
     if (url) src = url;
     clearTimeout(timer$2);
     timer$2 = setTimeout(function () {
-      if (url) load$1();else draw$1(false, false, true);
+      if (url) load$1();else draw$2(false, false, true);
     }, 1000);
   }
   /**
@@ -44402,7 +44958,7 @@
     clearTimeout(timer$2);
     bokeh.d = false;
     immed_time = Date.now();
-    if (url) load$1();else draw$1(false, false, true);
+    if (url) load$1(true);else draw$2(false, false, true);
   }
 
   function theme(color) {
@@ -47451,9 +48007,13 @@
         life: day * 7
       });
     }]; // Дух Рождества
-    // if(params.url !== 'anime'){
-    //     Arrays.insert(parts_data, 1, Api.partKeyword({id: 207317, title: '#{filter_keyword_christmas}'}, params.url, params))
-    // }
+
+    if (params.url !== 'anime') {
+      Arrays.insert(parts_data, 1, Api.partKeyword({
+        id: 207317,
+        title: '#{filter_keyword_christmas}'
+      }, params.url, params));
+    }
 
     ContentRows.call('category', params, parts_data);
     var start_shuffle = parts_data.length + 2;
@@ -48517,7 +49077,17 @@
       var add = this.loaded.shift();
 
       if (add && add.length) {
-        this.frament = document.createDocumentFragment();
+        this.fragment = document.createDocumentFragment(); // Строка собирается сразу после прокрутки: сначала несколько карточек, остальные по кадрам
+
+        if (Platform.screen('tv')) add.forEach(function (line) {
+          return Arrays.extend(line, {
+            params: {
+              items: {
+                portion: 3
+              }
+            }
+          });
+        });
         add.forEach(this.emit.bind(this, 'createAndAppend'));
         this.scroll.append(this.fragment);
         Layer.visible(this.scroll.render(true));
@@ -53909,7 +54479,98 @@
   }
 
   /**
-   * Строка ввода над клавиатурой: голос слева и набранный текст.
+   * Навигация по рядам виртуальной клавиатуры.
+   *
+   * Общий Navigator (straightOnly) при движении вверх/вниз берёт только элементы,
+   * которые перекрывают текущий хотя бы на половину его ширины. Ряды клавиатуры
+   * сдвинуты друг относительно друга и содержат разное число клавиш, поэтому над
+   * или под частью клавиш такого элемента нет: фокус перескакивает через ряд
+   * или вообще уходит с клавиатуры.
+   *
+   * Здесь шаг всегда идёт в соседний ряд, к клавише, ближайшей по горизонтали.
+   * Горизонталь запоминается, пока пользователь двигается только вверх/вниз,
+   * поэтому фокус не «сползает» вбок, а вниз-вверх возвращает на ту же клавишу.
+   *
+   * Влево/вправо фокус ходит по кругу внутри ряда: с края — на противоположный край.
+   *
+   * Модуль не знает о DOM: клавиша — любой объект с getBoundingClientRect().
+   */
+
+  /**
+   * Индекс прямоугольника, ближайшего по горизонтали к точке x.
+   * Расстояние считается до края и равно 0, если x внутри, поэтому широкая
+   * клавиша ({SPACE}) выбирается, когда x приходится на неё.
+   * Скрытые клавиши (нулевой ширины) пропускаются.
+   * @param {Array<{left:number, right:number, width:number}>} rects
+   * @param {number} x
+   * @return {number} индекс или -1
+   */
+  function nearest(rects, x) {
+    var best = -1;
+    var distance = Infinity;
+    rects.forEach(function (rect, index) {
+      var gap = Math.max(rect.left - x, x - rect.right, 0);
+
+      if (rect.width > 0 && gap < distance) {
+        best = index;
+        distance = gap;
+      }
+    });
+    return best;
+  }
+
+  function Navigation() {
+    var anchor = null;
+    /**
+     * Клавиша в соседнем ряду
+     * @param {Array<Array<HTMLElement>>} rows - клавиши по рядам сверху вниз
+     * @param {HTMLElement} key - текущая клавиша
+     * @param {string} direction - up или down
+     * @return {HTMLElement|null} null, если идти некуда
+     */
+
+    this.move = function (rows, key, direction) {
+      var from = rows.findIndex(function (row) {
+        return row.indexOf(key) >= 0;
+      });
+      if (from < 0) return null;
+      var row = rows[from + (direction == 'up' ? -1 : 1)] || [];
+      var rect = key.getBoundingClientRect();
+      var x = anchor && anchor.element === key ? anchor.x : rect.left + rect.width / 2;
+      var target = row[nearest(row.map(function (elem) {
+        return elem.getBoundingClientRect();
+      }), x)] || null;
+      if (target) anchor = {
+        element: target,
+        x: x
+      };
+      return target;
+    };
+    /**
+     * Соседняя клавиша в том же ряду, с края — на другой край ряда
+     * @param {Array<Array<HTMLElement>>} rows - клавиши по рядам сверху вниз
+     * @param {HTMLElement} key - текущая клавиша
+     * @param {string} direction - left или right
+     * @return {HTMLElement|null} null, если идти некуда
+     */
+
+
+    this.side = function (rows, key, direction) {
+      var row = rows.find(function (keys) {
+        return keys.indexOf(key) >= 0;
+      });
+      if (!row) return null;
+      var visible = row.filter(function (elem) {
+        return elem === key || elem.getBoundingClientRect().width > 0;
+      });
+      if (visible.length < 2) return null;
+      var step = direction == 'left' ? -1 : 1;
+      return visible[(visible.indexOf(key) + step + visible.length) % visible.length];
+    };
+  }
+
+  /**
+   * Строка ввода над клавиатурой: голос слева и набранный текст с курсором.
    * Общая для поиска, уточнения и ввода в настройках. Разметка окна:
    * .search__bar > .search__voice + .search__input и отдельно .search__keypad > .simple-keyboard
    */
@@ -53933,7 +54594,12 @@
 
       html.find('.search__bar').after(html.find('.simple-keyboard-buttons'));
       voice.replaceWith(html.find('.search__keypad'));
-    } else if (params.voice !== false && keyboard.hasVoice()) {
+      return;
+    }
+
+    createField(html, keyboard);
+
+    if (params.voice !== false && keyboard.hasVoice()) {
       var button = $('<div class="search__mic selector">' + Display.icons.mic + '</div>');
       button.on('hover:enter', function () {
         return keyboard.voice();
@@ -53945,35 +54611,137 @@
     } else if (params.find !== false) voice.append('<div class="search__mic">' + Display.icons.find + '</div>');
   }
   /**
-   * Показать набранный текст или подсказку. При системном вводе текст показывает само поле
-   * @param {jQuery} html - окно
-   * @param {string} [value]
+   * Поле с курсором: текст до него, сам курсор и текст после
    */
 
 
-  function text$2(html, value) {
+  function createField(html, keyboard) {
     var field = html.find('.search__input');
-    if (!field.length) return;
-    field.toggleClass('filled', Boolean(value)).text(value ? value.replace(/\s/g, "\xA0") : Lang.translate('search_input') + '...'); // Длинный текст: виден конец строки, где идёт набор
+    field.empty().append(document.createTextNode(''), '<span class="search__caret"></span>', document.createTextNode(''));
+    field.on('hover:enter', function () {
+      return keyboard.toggle();
+    }); // Клик мышью или касание ставит курсор на это место
 
-    field[0].scrollLeft = value ? field[0].scrollWidth : 0;
+    field.on('click', function (e) {
+      if (!field.hasClass('filled')) return;
+      keyboard.moveCaret(locate(field[0], e.clientX));
+      keyboard.toggle();
+    });
+    keyboard.listener.follow('caret', function (event) {
+      draw$1(field[0], field[0].firstChild.data + field[0].lastChild.data, event.position);
+    });
+    text$2(html, '');
   }
   /**
-   * Перевести фокус с клавиатуры на кнопку голоса. «Вниз» возвращает на клавиатуру
+   * Разложить текст вокруг курсора и держать курсор на виду
+   */
+
+
+  function draw$1(field, value, position) {
+    field.firstChild.data = value.slice(0, position);
+    field.lastChild.data = value.slice(position);
+    var box = field.getBoundingClientRect();
+    var caret = field.querySelector('.search__caret').getBoundingClientRect();
+    var space = Math.min(box.width / 4, caret.height * 2); // Запас с обеих сторон, чтобы было видно соседние символы
+
+    if (caret.left < box.left + space) field.scrollLeft -= box.left + space - caret.left;else if (caret.left > box.right - space) field.scrollLeft += caret.left - box.right + space;
+  }
+  /**
+   * Позиция в тексте, ближайшая по горизонтали к точке x
+   */
+
+
+  function locate(field, x) {
+    var range = document.createRange();
+    var best = 0;
+    var distance = Infinity;
+    var passed = 0;
+    [field.firstChild, field.lastChild].forEach(function (node) {
+      var _loop = function _loop(i) {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        var rect = range.getBoundingClientRect(); // нулевая ширина — вторая половина эмодзи
+
+        if (!rect.width) return "continue";
+        [rect.left, rect.right].forEach(function (edge, side) {
+          if (Math.abs(edge - x) < distance) {
+            distance = Math.abs(edge - x);
+            best = passed + i + side;
+          }
+        });
+      };
+
+      for (var i = 0; i < node.length; i++) {
+        var _ret = _loop(i);
+
+        if (_ret === "continue") continue;
+      }
+
+      passed += node.length;
+    });
+    return best;
+  }
+  /**
+   * Показать набранный текст или подсказку. При системном вводе текст показывает само поле
+   * @param {jQuery} html - окно
+   * @param {string} [value]
+   * @param {Keyboard} [keyboard] - откуда взять позицию курсора
+   */
+
+
+  function text$2(html, value, keyboard) {
+    var field = html.find('.search__input');
+    if (!field.length) return; // В пустом поле двигать нечего, фокус на него не встаёт
+
+    field.toggleClass('filled selector', Boolean(value));
+    if (value) draw$1(field[0], value.replace(/\s/g, "\xA0"), keyboard.caret());else draw$1(field[0], Lang.translate('search_input') + '...', 0);
+  }
+  /**
+   * Сдвинуть курсор, если фокус на тексте
+   * @param {Keyboard} keyboard
+   * @param {number} direction - -1 влево, 1 вправо
+   * @return {boolean} false — фокус не на тексте или курсор уже на краю
+   */
+
+
+  function step$1(keyboard, direction) {
+    var focused = Navigator.getFocusedElement();
+    return Boolean(focused && focused.classList.contains('search__input') && keyboard.stepCaret(direction));
+  }
+  /**
+   * Перевести фокус с клавиатуры в строку: на текст или кнопку голоса, что ближе.
+   * На тексте «Влево» и «Вправо» двигают курсор, с края ведут на соседнюю кнопку. «Вниз» и OK возвращают на клавиатуру
    * @param {jQuery} html - окно
    * @param {Keyboard} keyboard
    */
 
 
   function toggle$4(html, keyboard) {
-    var voice = html.find('.search__voice');
-    if (!voice.find('.selector').length) return;
-    Controller.add('keyboard_voice', {
+    if (keyboard.system()) return;
+    var bar = html.find('.search__bar');
+    var items = bar.find('.selector').toArray();
+    if (!items.length) return;
+    var key = Navigator.getFocusedElement().getBoundingClientRect();
+    var target = items[nearest(items.map(function (elem) {
+      return elem.getBoundingClientRect();
+    }), key.left + key.width / 2)];
+
+    var side = function side(direction, name) {
+      if (!step$1(keyboard, direction) && Navigator.canmove(name)) Navigator.move(name);
+    };
+
+    Controller.add('keyboard_bar', {
       toggle: function toggle() {
-        Controller.collectionSet(voice);
-        Controller.collectionFocus(false, voice);
+        Controller.collectionSet(bar);
+        Controller.collectionFocus(target, bar);
       },
       update: function update() {},
+      left: function left() {
+        side(-1, 'left');
+      },
+      right: function right() {
+        side(1, 'right');
+      },
       down: function down() {
         keyboard.toggle();
       },
@@ -53981,12 +54749,13 @@
         keyboard.listener.send('back');
       }
     });
-    Controller.toggle('keyboard_voice');
+    Controller.toggle('keyboard_bar');
   }
 
   var Bar = {
     create: create$7,
     text: text$2,
+    step: step$1,
     toggle: toggle$4
   };
 
@@ -54023,7 +54792,7 @@
 
     function change(text) {
       input = text;
-      Bar.text(search, input);
+      Bar.text(search, input, keyboard);
     }
 
     $('body').append(search);
@@ -55449,110 +56218,20 @@ else if (element.url) {
     };
   }
 
-  /**
-   * Навигация по рядам виртуальной клавиатуры.
-   *
-   * Общий Navigator (straightOnly) при движении вверх/вниз берёт только элементы,
-   * которые перекрывают текущий хотя бы на половину его ширины. Ряды клавиатуры
-   * сдвинуты друг относительно друга и содержат разное число клавиш, поэтому над
-   * или под частью клавиш такого элемента нет: фокус перескакивает через ряд
-   * или вообще уходит с клавиатуры.
-   *
-   * Здесь шаг всегда идёт в соседний ряд, к клавише, ближайшей по горизонтали.
-   * Горизонталь запоминается, пока пользователь двигается только вверх/вниз,
-   * поэтому фокус не «сползает» вбок, а вниз-вверх возвращает на ту же клавишу.
-   *
-   * Влево/вправо фокус ходит по кругу внутри ряда: с края — на противоположный край.
-   *
-   * Модуль не знает о DOM: клавиша — любой объект с getBoundingClientRect().
-   */
-
-  /**
-   * Индекс прямоугольника, ближайшего по горизонтали к точке x.
-   * Расстояние считается до края и равно 0, если x внутри, поэтому широкая
-   * клавиша ({SPACE}) выбирается, когда x приходится на неё.
-   * Скрытые клавиши (нулевой ширины) пропускаются.
-   * @param {Array<{left:number, right:number, width:number}>} rects
-   * @param {number} x
-   * @return {number} индекс или -1
-   */
-  function nearest(rects, x) {
-    var best = -1;
-    var distance = Infinity;
-    rects.forEach(function (rect, index) {
-      var gap = Math.max(rect.left - x, x - rect.right, 0);
-
-      if (rect.width > 0 && gap < distance) {
-        best = index;
-        distance = gap;
-      }
-    });
-    return best;
-  }
-
-  function Navigation() {
-    var anchor = null;
-    /**
-     * Клавиша в соседнем ряду
-     * @param {Array<Array<HTMLElement>>} rows - клавиши по рядам сверху вниз
-     * @param {HTMLElement} key - текущая клавиша
-     * @param {string} direction - up или down
-     * @return {HTMLElement|null} null, если идти некуда
-     */
-
-    this.move = function (rows, key, direction) {
-      var from = rows.findIndex(function (row) {
-        return row.indexOf(key) >= 0;
-      });
-      if (from < 0) return null;
-      var row = rows[from + (direction == 'up' ? -1 : 1)] || [];
-      var rect = key.getBoundingClientRect();
-      var x = anchor && anchor.element === key ? anchor.x : rect.left + rect.width / 2;
-      var target = row[nearest(row.map(function (elem) {
-        return elem.getBoundingClientRect();
-      }), x)] || null;
-      if (target) anchor = {
-        element: target,
-        x: x
-      };
-      return target;
-    };
-    /**
-     * Соседняя клавиша в том же ряду, с края — на другой край ряда
-     * @param {Array<Array<HTMLElement>>} rows - клавиши по рядам сверху вниз
-     * @param {HTMLElement} key - текущая клавиша
-     * @param {string} direction - left или right
-     * @return {HTMLElement|null} null, если идти некуда
-     */
-
-
-    this.side = function (rows, key, direction) {
-      var row = rows.find(function (keys) {
-        return keys.indexOf(key) >= 0;
-      });
-      if (!row) return null;
-      var visible = row.filter(function (elem) {
-        return elem === key || elem.getBoundingClientRect().width > 0;
-      });
-      if (visible.length < 2) return null;
-      var step = direction == 'left' ? -1 : 1;
-      return visible[(visible.indexOf(key) + step + visible.length) % visible.length];
-    };
-  }
-
   var IN_LINE = 2;
   var IN_LIST = 50;
   /**
    * История поиска в строке ввода: пара последних запросов и кнопка полного списка
-   * @param {object} [params]
-   * @param {jQuery} [params.append] - блок, кнопки которого участвуют в навигации по строке
+   * @param {object} params
+   * @param {jQuery} [params.bar] - вся строка ввода, если её кнопки участвуют в навигации вместе с запросами
+   * @param {function} params.step - сдвинуть курсор в тексте, возвращает false, если двигать нечего
    */
 
-  function History() {
+  function History(params) {
     var _this = this;
 
-    var params = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : {};
     var html = $('<div class="search-history"></div>'),
+        line = params.bar || html,
         last,
         stale = false; // список изменился, а кнопки ещё старые
 
@@ -55662,7 +56341,7 @@ else if (element.url) {
       Controller.add('search_history', {
         toggle: function toggle() {
           // Запросы на узком экране скрыты, поэтому берём только видимое
-          var buttons = html.find('.selector').add(params.append ? params.append.find('.selector') : []).toArray().filter(function (elem) {
+          var buttons = line.find('.selector').toArray().filter(function (elem) {
             return elem.offsetParent !== null;
           });
           if (typeof x == 'number') last = buttons[nearest(buttons.map(function (elem) {
@@ -55671,8 +56350,8 @@ else if (element.url) {
             return elem.offsetParent !== null;
           })[0] || buttons[0];
           x = false;
-          Controller.collectionSet(html, params.append || false, true);
-          Controller.collectionFocus(last, html);
+          Controller.collectionSet(line, false, true);
+          Controller.collectionFocus(last, line);
         },
         update: function update() {},
         up: function up() {
@@ -55682,9 +56361,10 @@ else if (element.url) {
           _this4.listener.send('down');
         },
         right: function right() {
-          Navigator.move('right');
+          if (!params.step(1)) Navigator.move('right');
         },
         left: function left() {
+          if (params.step(-1)) return;
           if (Navigator.canmove('left')) Navigator.move('left');else _this4.listener.send('left');
         },
         back: function back() {
@@ -55709,7 +56389,7 @@ else if (element.url) {
 
 
     this.available = function () {
-      return this.any() || Boolean(params.append && params.append.find('.selector').length);
+      return line.find('.selector').length > 0;
     };
 
     this.render = function () {
@@ -55819,8 +56499,11 @@ else if (element.url) {
 
   function createHistory() {
     history = new History({
-      // Кнопка голоса в той же строке, стрелками на неё переходят вместе с запросами
-      append: search$1.find('.search__voice')
+      // В той же строке голос и текст, по ним ходят вместе с запросами. У системного поля свой фокус
+      bar: keyboard$1.system() ? false : search$1.find('.search__bar'),
+      step: function step(direction) {
+        return Bar.step(keyboard$1, direction);
+      }
     });
     history.create();
     history.listener.follow('down', function () {
@@ -55844,7 +56527,7 @@ else if (element.url) {
     keyboard$1.create();
     keyboard$1.listener.follow('change', function (event) {
       input = event.value;
-      Bar.text(search$1, input);
+      Bar.text(search$1, input, keyboard$1);
       sources.search(input);
     });
     keyboard$1.listener.follow('down', function () {
@@ -63207,6 +63890,58 @@ else if (element.url) {
   };
 
   /**
+   * Позиция курсора в тексте — число символов слева от него.
+   * Эмодзи занимают в строке два символа, встать между ними нельзя
+   */
+  function pair(text, position) {
+    return /[\uD800-\uDBFF]/.test(text.charAt(position)) && /[\uDC00-\uDFFF]/.test(text.charAt(position + 1));
+  }
+  /**
+   * Соседняя позиция
+   * @param {string} text
+   * @param {number} position
+   * @param {number} direction - -1 влево, 1 вправо
+   * @return {number} та же позиция, если идти некуда
+   */
+
+
+  function step(text, position, direction) {
+    if (direction < 0) return Math.max(0, position - (pair(text, position - 2) ? 2 : 1));
+    return Math.min(text.length, position + (pair(text, position) ? 2 : 1));
+  }
+  /**
+   * Стереть символ слева от курсора
+   * @return {{value:string, position:number}}
+   */
+
+
+  function erase$1(text, position) {
+    var from = step(text, position, -1);
+    return {
+      value: text.slice(0, from) + text.slice(position),
+      position: from
+    };
+  }
+  /**
+   * Вставить текст на место курсора
+   * @return {{value:string, position:number}}
+   */
+
+
+  function insert(text, position, add) {
+    return {
+      value: text.slice(0, position) + add + text.slice(position),
+      position: position + add.length
+    };
+  }
+
+  var Caret = {
+    step: step,
+    erase: erase$1,
+    insert: insert
+  };
+
+  /**
    * Виртуальная клавиатура
    * @param {object} [params] - параметры клавиатуры
    * @param {string} [params.layout] - имя слоя клавиатуры из Layers (default, extended, full, ru, en и т.д.) или сам слой
@@ -63242,6 +63977,9 @@ else if (element.url) {
     var mobile = Platform.screen('mobile') && params.textarea;
     var is_electron = Platform.is('electron');
     var navigation = new Navigation();
+    var caret = null; // позиция курсора; null — в конце текста, следует за набором
+
+    var typed = 0; // длина текста до нажатия клавиши
 
     if (params.keyboard) {
       simple = params.keyboard !== 'lampa';
@@ -63427,11 +64165,18 @@ else if (element.url) {
           layoutName: start,
           onRender: this._grid,
           onChange: function onChange(value) {
+            if (caret !== null) caret += value.length - typed;
+
             _this.listener.send('change', {
               value: value
             });
           },
           onKeyPress: function onKeyPress(button) {
+            // Библиотека вставляет букву в свою позицию, но сбрасывает её при каждом нажатии на пульте
+            typed = _keyboard.getInput().length;
+
+            _keyboard.setCaretPosition(caret);
+
             if (Date.now() - press < 100) return;
             press = Date.now();
             if (button === "{SHIFT}" || button === "{SIM}" || button === "{ABC}" || button === "{ORDER}") _this._handle(button);else if (button === '{MIC}') _this.voice();else if (button === '{LANG}') {
@@ -63475,9 +64220,9 @@ else if (element.url) {
                 });
               }, 300);
             } else if (button === '{SPACE}') {
-              _this.value(_keyboard.getInput() + ' ');
+              _this._edit(Caret.insert(_keyboard.getInput(), _this.caret(), ' '));
             } else if (button === '{BKSP}') {
-              _this.value(_keyboard.getInput().slice(0, -1));
+              _this._edit(Caret.erase(_keyboard.getInput(), _this.caret()));
             } else if (button === '{ENTER}' || button === '{SEARCH}') {
               _this.listener.send('enter');
             }
@@ -63588,8 +64333,67 @@ else if (element.url) {
         if (!Platform.is('android')) $('.simple-keyboard').attr('nomic', true);
       }
     };
+    /**
+     * Позиция курсора в тексте. Только для клавиш lampa, системное поле ведёт курсор само
+     * @return {number}
+     */
+
+
+    this.caret = function () {
+      return caret === null ? _keyboard.getInput().length : caret;
+    };
+    /**
+     * Поставить курсор
+     * @param {number} position
+     */
+
+
+    this.moveCaret = function (position) {
+      var length = _keyboard.getInput().length;
+
+      caret = position >= length ? null : Math.max(0, position);
+      this.listener.send('caret', {
+        position: this.caret()
+      });
+    };
+    /**
+     * Сдвинуть курсор на символ
+     * @param {number} direction - -1 влево, 1 вправо
+     * @return {boolean} false, если курсор уже на краю
+     */
+
+
+    this.stepCaret = function (direction) {
+      var from = this.caret();
+      var to = Caret.step(_keyboard.getInput(), from, direction);
+      if (to === from) return false;
+      this.moveCaret(to);
+      return true;
+    };
+    /**
+     * Правка на месте курсора
+     * @param {{value:string, position:number}} result
+     */
+
+
+    this._edit = function (result) {
+      _keyboard.setInput(result.value);
+
+      last_value = result.value;
+      caret = result.position >= result.value.length ? null : result.position;
+      this.listener.send('change', {
+        value: result.value
+      });
+    };
+    /**
+     * Задать весь текст. Курсор встаёт в конец
+     * @param {string} value
+     */
+
 
     this.value = function (value) {
+      caret = null;
+
       if (simple) {
         input.val(value);
 
@@ -63799,7 +64603,7 @@ else if (element.url) {
     keyboard = new Keyboard(params);
     keyboard.listener.follow('change', function (event) {
       input_value = event.value.trim();
-      Bar.text(html$6, pass(event.value));
+      Bar.text(html$6, pass(event.value), keyboard);
     });
     keyboard.listener.follow('enter', function (event) {
       back();
@@ -64937,7 +65741,7 @@ else if (element.url) {
           console.log('StorageWorker', 'save:', _this3.field, id, value);
           var str = JSON.stringify(value);
 
-          if (str.length < 10000) {
+          if (str && str.length < 10000) {
             Socket.send('storage', {
               params: {
                 id: id,
@@ -64975,7 +65779,7 @@ else if (element.url) {
         var str = JSON.stringify(value);
         console.log('StorageWorker', 'remove:', this.field, id, value);
 
-        if (str.length < 10000) {
+        if (str && str.length < 10000) {
           Socket.send('storage', {
             params: {
               id: id,
@@ -66844,6 +67648,11 @@ else if (element.url) {
     player_normalization_preset_loud: 'Заглушить громкие звуки',
     player_normalization_preset_loud_descr: 'Взрывы и громкая музыка тише, диалоги на прежнем уровне — для просмотра ночью',
     player_normalization_loud_title: 'Сила подавления громких звуков',
+    player_normalization_level_title: 'Общая громкость',
+    player_normalization_level_none: 'Выключено',
+    player_normalization_level_auto: 'Авто',
+    player_normalization_level_auto_descr: 'Тихие фильмы громче, громкие без изменений',
+    player_normalization_level_db: 'дБ',
     player_youtube_no_played: 'К сожалению, это видео не доступно в вашем регионе, возможно, оно было заблокировано или удалено.',
     player_youtube_start_play: 'Для начала проигрывания видео, нажмите кнопку "Плей"',
     player_youtube_no_support: 'Ваше устройство не поддерживает воспроизведение YouTube видео, проверьте интернет соединение.',
@@ -68548,6 +69357,11 @@ else if (element.url) {
     player_normalization_preset_loud: 'Mute loud sounds',
     player_normalization_preset_loud_descr: 'Explosions and loud music are quieter, dialogue stays the same — for watching at night',
     player_normalization_loud_title: 'Loud sound suppression strength',
+    player_normalization_level_title: 'Overall volume',
+    player_normalization_level_none: 'Off',
+    player_normalization_level_auto: 'Auto',
+    player_normalization_level_auto_descr: 'Quiet movies are louder, loud ones stay the same',
+    player_normalization_level_db: 'dB',
     storage_quota_exceeded: 'Storage quota exceeded. Clear cache and try again.',
     storage_key: 'Key',
     storage_value: 'Value',
@@ -73580,8 +74394,8 @@ else if (element.url) {
     console.log('App', 'is PWA:', Utils$1.isPWA());
     console.log('App', 'platform:', Storage.get('platform', 'noname'));
     console.log('App', 'version:', object$2.app_version);
-    console.log('App', 'build date:', '2026-12-25 12:37');
-    console.log('App', 'hash', '892c98419de504f8ada919befc362863');
+    console.log('App', 'build date:', '2026-12-28 09:56');
+    console.log('App', 'hash', 'f502b8f8c8d3ec14a7c198dcb6cadb3c');
     console.log('App', 'location:', location.href); // Записываем uid
 
     if (!Storage.get('lampa_uid', '')) Storage.set('lampa_uid', Utils$1.uid()); // Ренедрим лампу
