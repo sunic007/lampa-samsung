@@ -45,10 +45,21 @@ function t(name, cond) { if (cond) pass++; else { fail++; console.log('FAIL', na
         t('назад: через 350 мс и больше — проходит', B.d(10009, false, 350, true) === false && B.d(10009, false, 900, true) === false);
         t('назад: прошлое «Назад» экран не сменило (меню, окно) или экран пересоздан ядром до него — не глушим',
             B.d(10009, false, 100, false) === false);
-        t('назад: выключатель bs_back_guard — строка «false»', /lsGet\(BACK_GUARD_KEY\) !== 'false'/.test(code) && /BACK_GUARD_KEY = 'bs_back_guard'/.test(code));
+        t('назад: ключ выключателя bs_back_guard', /BACK_GUARD_KEY = 'bs_back_guard'/.test(code));
+    }
+    const on = code.match(/    function backGuardOn\([^\n]*/), ty = code.match(/    function backTyping\([^]*?\n    }/);
+    t('назад: выключатель и поле ввода есть', !!(on && ty) && /backGuardOn\('hook'\)/.test(code));
+    if (on && ty && v) {
+        let val = null;
+        const G = vm.runInNewContext(v[0] + on[0] + ty[0] + ';({ on: backGuardOn, ty: backTyping })', { lsGet: () => val });
+        const st = x => { val = x; return [G.on(), G.on('hook'), G.on('drop')].join(); };
+        t('назад: выключатель — «false» выключает обе половины, nohook / nodrop — по одной, прочее не выключает',
+            st(null) === 'true,true,true' && st('false') === 'false,false,false' && st('nohook') === 'true,false,true' && st('nodrop') === 'true,true,false' && st('0') === 'true,true,true' && st('False') === 'true,true,true');
+        t('назад: в INPUT / TEXTAREA / contentEditable не глушим (88 — буква X/«ч» на ПК)',
+            G.ty({ tagName: 'INPUT' }) && G.ty({ tagName: 'textarea' }) && G.ty({ tagName: 'DIV', isContentEditable: true }) && !G.ty({ tagName: 'DIV' }) && !G.ty(null) && !G.ty(undefined));
     }
     const core = fs.readFileSync(path.join(__dirname, '../parts/bsstream/00-core.js'), 'utf8');
-    t('назад: S.keyDown глушит до ядра и только при включённом выключателе', /BACK_DROP_KEYS\.indexOf\(code\) >= 0 && backGuardOn\(\)[^]*?backKeyDrop\(code, e\.repeat[^]*?stopImmediatePropagation[^]*?S\.backAt = t;/.test(core));
+    t('назад: S.keyDown глушит до ядра и только при включённом выключателе', /BACK_DROP_KEYS\.indexOf\(code\) >= 0 && !backTyping\(e\.target\) && backGuardOn\('drop'\)[^]*?backKeyDrop\(code, e\.repeat[^]*?stopImmediatePropagation[^]*?S\.backAt = t;/.test(core));
     t('назад: время старта экрана — из события activity start', /e\.type === 'start'\) S\.actAt = Date\.now\(\)/.test(core));
 }
 // Bot API шлётся POST (параметры в теле): для проверок склеиваем адрес и тело, как раньше было в адресе GET

@@ -2,10 +2,11 @@
 // возвращается, сразу вопрос «Выйти?»). Главная → карточка → «Хронология» → фильм → (плеер) → Назад → фильм … три раза,
 // потом «Назад» по одному: каждое — на шаг назад, до главной; вопрос «Выйти?» — только с главной.
 //   node tests/chrono-back.mjs [--style stream|lampa] [--width 1280] [--variant film|next|again] [--card 57809 (Ёлки)]
-//     [--watch — настоящая «Смотреть» с источником] [--fast <мс> — быстрые «Назад»] [--cpu 6] [--pages 1..5 — «Сохранение
+//     [--watch — настоящая «Смотреть» с источником] [--fast <мс> — быстрые «Назад»; чаще 350 мс часть глушится] [--cpu 6] [--pages 1..5 — «Сохранение
 //     страниц» ядра] [--tab ny — начать с вкладки сервиса «Новый год»] [--rowcard [--row-title Ёлки] — карточка из ряда
 //     вкладки пультом] [--home-backs N — дальше «Назад» на главной до «Выйти?»] [--shot <папка>] [--verbose]  (BS_UA=tv — как на ТВ)
-//     [--mode refresh|held [--gaps 500,300] [--slow-net] [--no-guard — выключатель bs_back_guard=false]] — см. backMode; ошибка владельца:
+//     [--mode refresh|held [--gaps 500,300] [--slow-net] [--no-guard — bs_back_guard=false, обе половины | --no-hook — без обёртки backward | --no-drop — без проглатывания
+//     «Назад»]] — см. backMode; ошибка владельца:
 //     BS_UA=tv node tests/chrono-back.mjs --style stream --tab ny --card 57809 --mode held --cpu 6
 // Варианты: film — ОК на фильме схемы; next — «Следующий»; again — с карточки фильма снова «Хронология» (стек > 5, ядро
 // архивирует нижние экраны и пересоздаёт их на «Назад»). 2026-12-28: в Chromium все варианты проходят — ошибка владельца
@@ -41,8 +42,10 @@ const say = (...a) => { if (VERBOSE) console.error(...a); };
 // сразу «Выйти?»). Стек [главная, карточка, «Хронология»], потом синхронизация истории/закладок (state:changed favorite
 // read — ядро помечает все экраны waite_refresh: экран стартует с голым контроллером 'content', back = Activity.backward,
 // наш «Назад» главной не работает) и «Назад» пульта Samsung (keydown/keyup 10009):
-//   refresh — нажатия через --gaps мс (по умолчанию 500,300,300,300: второе «Назад» на главной
-//             попадает в 400 мс обновления ядра), экранов − 1 + 2 нажатия;
+//   refresh — нажатия через --gaps мс (по умолчанию 500,0,400,400: после второго — сразу ждать окно); нажатие на главную, ждущую
+//             обновления, — ровно через 360 мс после её старта (после 350 мс проглатывания, до replace ядра через 400 мс): так
+//             проверяется обёртка backward; нужно: был вызов backward ядра {n:1, main, waite:true} с пультом экрана
+//             (голый 'content' или ещё прошлого экрана — ядро не всегда успевает сменить имя), пульт в конце — в меню сверху, экранов − 1 + 2 нажатия;
 //   held    — зажатое «Назад»: keydown, повторы repeat:true каждые 110 мс ~1 с, keyup.
 // Нужно: «Выйти?» (backward ядра при одном экране) не появляется — на главной «Стрима» с меню сверху «Назад» ведёт в
 // меню; одно нажатие (с его повторами) — не больше одного экрана назад. --slow-net — сеть 400 мс / 1,5 Мбит (CDP).
@@ -62,12 +65,14 @@ async function backMode(page, ctx, name, st, steps, backs) {
             window.__cb.calls.push({ n: all.length, ctrl: (Lampa.Controller.enabled() || {}).name, top: top.component, waite: !!(top.activity && top.activity.waite_refresh) });
             return orig.apply(this, arguments);
         };
+        window.__cb.startAt = 0;
+        Lampa.Listener.follow('activity', e => { if (e && e.type === 'start') window.__cb.startAt = Date.now(); });
         window.__key = (type, code, rep) => {
             const e = new KeyboardEvent(type, { bubbles: true, cancelable: true, repeat: !!rep });
             Object.defineProperty(e, 'keyCode', { get: () => code });
             Object.defineProperty(e, 'which', { get: () => code });
             (document.activeElement || document.body).dispatchEvent(e);
-            (window.__cb.keys = window.__cb.keys || []).push(type + ' ' + code + (rep ? ' rep' : '') + (e.defaultPrevented ? ' prevented' : '') + ' since=' + (Date.now() - ((window.BSStream && BSStream._state.actAt) || 0)));
+            (window.__cb.keys = window.__cb.keys || []).push(type + ' ' + code + (rep ? ' rep' : '') + (e.defaultPrevented ? ' prevented' : '') + ' since=' + (Date.now() - window.__cb.startAt) + ' ctrl=' + (Lampa.Controller.enabled() || {}).name + ' n=' + (Lampa.Activity.all() || []).length);
         };
     });
     const s0 = await st();
@@ -102,15 +107,31 @@ async function backMode(page, ctx, name, st, steps, backs) {
         if (o.stack.length === prev.stack.length) fail(name + ': зажатое «Назад» не сделало ничего (' + o.stack.join(' > ') + ')');
         if (o.out) fail(name + ': зажатое «Назад» — «Выйти?» (' + o.out + ')');
     } else {
-        const gaps = String(arg('--gaps', '500,300,300,300')).split(',').map(Number);
+        const gaps = String(arg('--gaps', '500,0,400,400')).split(',').map(Number);
         const total = s1.stack.length - 1 + 2;
-        for (let i = 0; i < total; i++) {
-            await press(false);
-            await page.waitForTimeout(gaps[i % gaps.length]);
-            const o = await st();
-            backs.push('press ' + (i + 1) + ' +' + gaps[i % gaps.length] + 'ms: ' + o.stack.join(' > ') + ' ctrl=' + o.ctrl + ' out=' + o.out);
-            if (prev.stack.length - o.stack.length > 1) { bad++; fail(name + ': одно «Назад» — ' + (prev.stack.length - o.stack.length) + ' экранов назад (' + o.stack.join(' > ') + ')'); }
-            prev = o;
+        // вся очередь нажатий — в странице (вызовы page.evaluate при CPU ×6 сами по 100+ мс и проскакивали окно обновления):
+        // нажатие, пока главная одна и ждёт обновления (waite_refresh), — ровно через 360 мс после её старта; иначе — сразу
+        const seq = await page.evaluate(({ gaps, total }) => new Promise(done => {
+            const A = Lampa.Activity, out = [];
+            const fire = () => { window.__key('keydown', 10009); setTimeout(() => window.__key('keyup', 10009), 80); };
+            const step = i => {
+                if (i >= total) return done(out);
+                const all = A.all() || [], a = all[all.length - 1];
+                if (all.length === 1 && a && a.activity && a.activity.waite_refresh && Date.now() - window.__cb.startAt < 360) return setTimeout(() => step(i), 5);
+                const at = Date.now() - window.__cb.startAt, waite = !!(all.length === 1 && a && a.activity && a.activity.waite_refresh);
+                fire();
+                setTimeout(() => {
+                    const now = A.all() || [];
+                    out.push({ i: i + 1, at, waite, gap: gaps[i % gaps.length], stack: now.map(x => x.component + (x.bs_svc ? '[' + x.bs_svc + ']' : '')), n: now.length, ctrl: (Lampa.Controller.enabled() || {}).name, out: window.__cb.out });
+                    step(i + 1);
+                }, gaps[i % gaps.length]);
+            };
+            step(0);
+        }), { gaps, total });
+        for (const o of seq) {
+            backs.push('press ' + o.i + ' (через ' + o.at + ' мс после старта экрана' + (o.waite ? ', главная ждёт обновления' : '') + ') +' + o.gap + 'ms: ' + o.stack.join(' > ') + ' ctrl=' + o.ctrl + ' out=' + o.out);
+            if (prev.stack.length - o.n > 1) { bad++; fail(name + ': одно «Назад» — ' + (prev.stack.length - o.n) + ' экранов назад (' + o.stack.join(' > ') + ')'); }
+            prev = { stack: o.stack };
         }
         await page.waitForTimeout(2500);
     }
@@ -120,6 +141,11 @@ async function backMode(page, ctx, name, st, steps, backs) {
     backs.push('keys ' + JSON.stringify(await page.evaluate(() => window.__cb.keys)));
     backs.push('final ' + end.stack.join(' > ') + ' ctrl=' + end.ctrl + ' out=' + end.out);
     if (end.out) fail(name + ': «Назад» — вопрос «Выйти?» ' + end.out + ' раз (backward ядра при одном экране; главная «Стрима» с меню сверху должна вести в меню)');
+    if (MODE === 'refresh') {
+        // проверка именно обёртки backward: нажатие пришло в ядро на главной, ждущей обновления, с голым пультом
+        if (!calls.some(c => c.n === 1 && c.top === 'main' && c.waite && c.ctrl !== 'menu' && c.ctrl !== 'bs_stream_top')) fail(name + ': «Назад» не попало на главную во время обновления (нет backward {n:1, main, waite} с пультом экрана) — обёртка не проверена, подберите --gaps');
+        if (end.ctrl !== 'bs_stream_top') fail(name + ': после «Назад» на главной пульт не в меню сверху (' + end.ctrl + ')');
+    }
     if (!end.stack.length) fail(name + ': экранов не осталось');
     return 'ok';
 }
@@ -131,7 +157,7 @@ async function run(style, width, variant) {
     const errs = [], steps = [], backs = [];
     page.on('pageerror', e => errs.push(String(e.message)));
     try {
-        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('cb_init')) { sessionStorage.setItem('cb_init', '1'); if (s.style) localStorage.setItem('bs_home_style', s.style); else localStorage.removeItem('bs_home_style'); if (s.pages) localStorage.setItem('pages_save_total', s.pages); } if (s.noGuard) localStorage.setItem('bs_back_guard', 'false'); } catch (e) {} }, { style, pages: arg('--pages', ''), noGuard: process.argv.includes('--no-guard') });
+        await page.addInitScript(s => { try { localStorage.setItem('bs_gh_update', 'false'); localStorage.setItem('bs_look_asked', '1'); if (!sessionStorage.getItem('cb_init')) { sessionStorage.setItem('cb_init', '1'); if (s.style) localStorage.setItem('bs_home_style', s.style); else localStorage.removeItem('bs_home_style'); if (s.pages) localStorage.setItem('pages_save_total', s.pages); } if (s.guard) localStorage.setItem('bs_back_guard', s.guard); } catch (e) {} }, { style, pages: arg('--pages', ''), guard: process.argv.includes('--no-guard') ? 'false' : process.argv.includes('--no-hook') ? 'nohook' : process.argv.includes('--no-drop') ? 'nodrop' : '' });
         await page.goto(base + 'index.html');
         const up = await page.waitForFunction(() => window.Lampa && Lampa.Activity && Lampa.Activity.active && window.BSChrono && document.querySelectorAll('.activity--active .card').length > 3, null, { timeout: 90000 }).then(() => true, () => false);
         if (!up) return 'net';
@@ -260,9 +286,16 @@ async function run(style, width, variant) {
         }
         // теперь «Назад» по одному
         if (arg('--fast', '')) {
-            // быстро, как пультом: каждое нажатие — ровно один шаг назад
+            // быстро, как пультом: каждое нажатие — не больше одного шага назад. Чаще 350 мс «Назад» сразу после «Назад»,
+            // сменившего экран, глушится (дребезг пульта, bs_back_guard) — тогда нажимаем, пока не главная (до 2× экранов)
             const ms = +arg('--fast'), s1 = await st(), seen = [];
-            for (let i = 0; i < s1.stack.length - 1; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(ms); seen.push((await st()).stack.length); }
+            for (let i = 0, was = s1.stack.length; i < 2 * (s1.stack.length - 1) && was > 1; i++) {
+                await page.keyboard.press('Escape'); await page.waitForTimeout(ms);
+                const n = (await st()).stack.length;
+                seen.push(n);
+                if (was - n > 1) fail(name + ': одно быстрое «Назад» — ' + (was - n) + ' экранов назад');
+                was = n;
+            }
             await page.waitForTimeout(2500);
             const s2 = await st();
             backs.push('fast ' + s1.stack.length + ' -> ' + seen.join(',') + ' final ' + s2.stack.join(' > ') + ' ctrl=' + s2.ctrl + ' out=' + s2.out);
@@ -307,8 +340,17 @@ const variants = MODE ? [MODE] : arg('--variant', '') ? [arg('--variant')] : ['f
 // с вкладки сервиса: в конце главная — та же вкладка или «Всё» (она — тоже главная)
 let net = 0;
 for (const s of styles) for (const w of widths) for (const v of variants) {
-    try { if (await run(s, w, v) === 'net') { net++; console.error('сеть: ' + s + ' ' + w + ' ' + v + ' — не проверено'); } }
-    catch (e) { fail((s || 'lampa') + ' ' + w + ' ' + v + ': проверка упала: ' + e.message); }
+    // refresh: окно обновления главной на ТВ ~400 мс, а в Chromium ядро порой пересоздаёт главную раньше 350 мс — тогда
+    // нажатие на главную, ждущую обновления, не случилось (обёртка не проверена) — сцена заново, до 4 раз
+    for (let k = 1; k <= (MODE === 'refresh' ? 4 : 1); k++) {
+        const was = problems.length;
+        try { if (await run(s, w, v) === 'net') { net++; console.error('сеть: ' + s + ' ' + w + ' ' + v + ' — не проверено'); } }
+        catch (e) { fail((s || 'lampa') + ' ' + w + ' ' + v + ': проверка упала: ' + e.message); }
+        const mine = problems.slice(was);
+        if (!(mine.length === 1 && /не попало на главную во время обновления/.test(mine[0])) || k === 4) { if (k > 1) log.push({ attempts: k }); break; }
+        problems.length = was;
+        console.error('refresh: окно обновления главной не поймано, попытка ' + (k + 1));
+    }
 }
 await browser.close(); server.close();
 console.log(JSON.stringify({ ok: !problems.length, problems, log }, null, 1));

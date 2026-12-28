@@ -324,7 +324,7 @@ var BSStream = (function () {
                 if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
                 var code = e ? e.keyCode || e.which || 0 : 0;
                 // «Назад»: повтор зажатой кнопки и дребезг сразу после смены экрана не уводят дальше одного экрана (15-topnav.js)
-                if (e && BACK_DROP_KEYS.indexOf(code) >= 0 && backGuardOn()) {
+                if (e && BACK_DROP_KEYS.indexOf(code) >= 0 && !backTyping(e.target) && backGuardOn('drop')) {
                     if (backKeyDrop(code, e.repeat, t - (S.backAt || 0), (S.actAt || 0) >= (S.backAt || 0) && !!S.backAt)) {
                         try { e.preventDefault(); } catch (x) {}
                         if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();

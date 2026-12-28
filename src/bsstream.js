@@ -321,7 +321,7 @@ var BSStream = (function () {
                 if (rep !== !!S.keyRep) { S.keyRep = rep; bodyClass('bs-keyrep', rep); }
                 var code = e ? e.keyCode || e.which || 0 : 0;
                 // «Назад»: повтор зажатой кнопки и дребезг сразу после смены экрана не уводят дальше одного экрана (15-topnav.js)
-                if (e && BACK_DROP_KEYS.indexOf(code) >= 0 && backGuardOn()) {
+                if (e && BACK_DROP_KEYS.indexOf(code) >= 0 && !backTyping(e.target) && backGuardOn('drop')) {
                     if (backKeyDrop(code, e.repeat, t - (S.backAt || 0), (S.actAt || 0) >= (S.backAt || 0) && !!S.backAt)) {
                         try { e.preventDefault(); } catch (x) {}
                         if (fn(e, 'stopImmediatePropagation')) e.stopImmediatePropagation(); else if (fn(e, 'stopPropagation')) e.stopPropagation();
@@ -1568,9 +1568,16 @@ var BSStream = (function () {
      * waite_refresh: такой экран стартует с голым пультом 'content' (back = Activity.backward) и ~0,5 с ждёт пересоздания —
      * onlyBack главной (меню сверху) в это время не работает, и backward ядра при одном экране задаёт «Выйти?». Здесь тот
      * же путь, что у onlyBack, — в меню сверху; «Выйти?» — как задумано: «Назад» из всего меню Lampa (пульт 'menu').
-     * Выключатель bs_back_guard=false — и это, и проглатывание повторов «Назад» (S.keyDown, 00-core.js). */
+     * Выключатель bs_back_guard=false — и это, и проглатывание повторов «Назад» (S.keyDown, 00-core.js); для проверок по
+     * половинам: 'nohook' — без обёртки backward, 'nodrop' — без проглатывания. Проглатывание работает и с полосой слева
+     * (bs_stream_topnav=false): дребезг «Назад» там тот же; обёртке нужно меню сверху. */
     var BACK_GUARD_KEY = 'bs_back_guard', BACK_AFTER_START_MS = 350, BACK_DROP_KEYS = [10009, 461, 27, 88];
-    function backGuardOn() { return lsGet(BACK_GUARD_KEY) !== 'false'; }
+    function backGuardOn(part) { var v = lsGet(BACK_GUARD_KEY); return v !== 'false' && !(part && v === 'no' + part); }
+    /** Поле ввода (ядро, плагины): 88 — это и буква X/«ч» на клавиатуре ПК, зажатую букву не глушим. */
+    function backTyping(el) {
+        var tag = el && el.tagName ? String(el.tagName).toUpperCase() : '';
+        return tag === 'INPUT' || tag === 'TEXTAREA' || !!(el && el.isContentEditable);
+    }
     /** true — backward ядра не звать: один экран, это главная, меню сверху есть, пульт не в меню (ни Lampa, ни сверху). */
     function backHomeGuard(n, comp, ctrl, top) { return n === 1 && comp === 'main' && !!top && ctrl !== 'menu' && ctrl !== TOP; }
     /** true — нажатие «Назад» проглотить: повтор зажатой кнопки или первые 350 мс после прошлого «Назад», которое сменило
@@ -1587,7 +1594,7 @@ var BSStream = (function () {
         TN.backHooked = true;
         A.backward = function () {
             try {
-                if (S.on && backGuardOn()) {
+                if (S.on && backGuardOn('hook')) {
                     var all = A.all() || [], a = all[all.length - 1], ctrl = (Lampa.Controller.enabled() || {}).name;
                     if (backHomeGuard(all.length, a && a.component, ctrl, topHomeBack()) && topFocus()) return;
                 }
