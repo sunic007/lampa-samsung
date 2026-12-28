@@ -180,6 +180,13 @@
             '.bs-gh .bs-gh__card .card__view{background:rgba(243,245,250,.09)}',
             '.bs-gh .bs-gh__card .card__view:after,.bs-gh .bs-gh__card .card__view:before{display:none}',
             'body.bs-stream-lite .bs-sh__img.bs-on{' + tr('transition', 'opacity .16s') + '}',
+            // «Облегчённая версия» ядра (light--version, lightVer() в 00-core.js): кадра афиши нет — нет и его слоёв и теней над ним
+            // (большие слои с градиентами — память и отрисовка слабого ТВ); фон — сплошная «ночь», текст на ней читается
+            'body.light--version .bs-sh__img,body.light--version .bs-sh__shade{display:none}',
+            'body.light--version .bs-sh__info{text-shadow:none}',
+            // логотипа нет — название текстом в две строки: в афише с кнопками при 3.3em оно доставало до вкладок сервисов и
+            // садилось на строку «№ 1» (снимки C:/tztmp/light-shots); 2.6em — две строки в блоке 7.2em с запасом (≥ 28 px при 1920)
+            'body.light--version .bs-sh--bill .bs-sh__name{font-size:2.6em;line-height:1.08}',
             // тень слева под текстом — плотная (владелец 2026-12-04: «логотип сливается с фоном» — серый логотип «Кольца власти»
             // лежал на лицах кадра): «ночь» не слабее .9 до трети кадра (колонка текста), дальше — быстро в прозрачность
             // строка сведений шире колонки описания (до ~55 % экрана, тестер 2.4.22) — и за её концом тень плотная (.88 до 45 % кадра):
@@ -1464,6 +1471,6 @@
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _trailerNames: trailerNames, _logoImg: logoImg,
         _ghostReady: ghostReady, _ssYear: ssYear, _titleText: titleText, _bookMark: bookMark, _seBottomPad: seBottomPad, _onFull: onFull, _fullPage: fullPage, home: goHome, _homePlan: homePlan, _homeRow: homeRow, _railItems: railItems, _rail: rail, _runtime: runtime, _npSource: npSource,
-        _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, RAIL: RAIL,
+        _Search: SearchScreen, _Episodes: EpisodesScreen, _css: function () { return css(accent()); }, _lite: lite, _light: lightVer, RAIL: RAIL,
         _top: { state: TN, items: TOP_ITEMS, take: topTake, go: topGo, focus: topFocus, section: topSection, obj: topObj, key: topKey, look: topLook, mine: mineSource, css: topCss } };
 })();

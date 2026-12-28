@@ -93,6 +93,13 @@ if (process.env.BS_UA === 'tv') {
     browser.newContext = o => makeUa(Object.assign({ userAgent: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36' }, o || {}));
     process.stderr.write('[smoke] BS_UA=tv: userAgent телевизора Tizen 6.5\n');
 }
+// BS_LIGHT=1 — с настройкой ядра «Облегчённая версия» (Интерфейс, Storage light_version): замер «Стрима» для слабого ТВ
+// с ней и без неё (node tests/browser-smoke.mjs --budget-only при BS_LIGHT=1 и без)
+if (process.env.BS_LIGHT === '1') {
+    const makeLight = browser.newContext.bind(browser);
+    browser.newContext = async o => { const c = await makeLight(o); await c.addInitScript(() => { try { localStorage.setItem('light_version', 'true'); } catch (e) {} }); return c; };
+    process.stderr.write('[smoke] BS_LIGHT=1: «Облегчённая версия» включена\n');
+}
 
 async function newPage(vw, vh) {
     const page = await (await browser.newContext({ viewport: { width: vw || 1280, height: vh || 720 }, locale: 'ru-RU' })).newPage();
@@ -4773,10 +4780,14 @@ async function streamBudget(width) {
         const prof = async (rate, n, deep) => {
             await toStart();
             await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+            const pm0 = (await cdp.send('Performance.getMetrics')).metrics;
             await cdp.send('Profiler.start');
             const presses = deep ? await deepSeries(n, 450) : await series(n, 450);
             await page.waitForTimeout(800);
             const { profile } = await cdp.send('Profiler.stop');
+            // главный поток целиком на нажатие (задачи, раскладка, стили) — сюда входит и отрисовка кадров афиши, не только JS
+            const pm1 = (await cdp.send('Performance.getMetrics')).metrics, pmv = (ms, k) => { const x = ms.find(m => m.name === k); return x ? x.value : 0; };
+            const per = k => +((pmv(pm1, k) - pmv(pm0, k)) * 1000 / n).toFixed(1);
             if (process.env.BUDGET_PROF) fs.writeFileSync(path.join(process.env.BUDGET_PROF, 'budget-' + width + '-x' + rate + (deep ? '-deep' : '') + '.cpuprofile'), JSON.stringify(profile));
             await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
             // по каждому сэмплу: файл верхней функции; наше — ближайшая JS-функция (минуя встроенные и jQuery) из bsstream.js
@@ -4797,7 +4808,7 @@ async function streamBudget(width) {
                 }
             });
             const top = Object.keys(self).filter(k => !/^\((idle|program|root)\)$/.test(k)).sort((a, b) => self[b] - self[a]).slice(0, 5).map(k => k + ' ' + Math.round(self[k] / 1000));
-            return { presses, ourMs: +(ours / 1000 / presses).toFixed(1), allJsMs: Math.round(js / 1000 / presses), top };
+            return { presses, ourMs: +(ours / 1000 / presses).toFixed(1), allJsMs: Math.round(js / 1000 / presses), taskMs: per('TaskDuration'), layoutMs: per('LayoutDuration'), styleMs: per('RecalcStyleDuration'), top };
         };
         fly.on = true;
         B.x6 = await prof(6, 15);
@@ -4826,9 +4837,23 @@ async function streamBudget(width) {
             return { dupRows: seen.filter(x => dup.indexOf(x) >= 0), seenRows: seen.length,
                 dom: document.getElementsByTagName('*').length, domHome: act.getElementsByTagName('*').length, rows: lines.length,
                 cardsRow: Math.max(0, ...lines.map(l => l.querySelectorAll('.card').length)), posters: imgs.length,
-                posterPx: Math.max(0, ...imgs.map(i => i.naturalWidth)), backdrops: bd.length, backdropSize: bdUrl.map(u => (/\/t\/p\/(\w+)\//.exec(u) || [])[1] || u.slice(-20)) };
+                posterPx: Math.max(0, ...imgs.map(i => i.naturalWidth)), imgMpx: +(imgs.reduce((a, i) => a + i.naturalWidth * i.naturalHeight, 0) / 1e6).toFixed(2),
+                // фильтры и тени на экране (дороги в отрисовке на слабом ТВ) — только для сравнения, без предела
+                fx: (() => { let f = 0, sh = 0; [...document.body.getElementsByTagName('*')].forEach(e => { const c = getComputedStyle(e); if ((c.filter && c.filter !== 'none') || (c.backdropFilter && c.backdropFilter !== 'none') || (c.webkitBackdropFilter && c.webkitBackdropFilter !== 'none')) f++; if (c.boxShadow && c.boxShadow !== 'none') sh++; }); return { filters: f, shadows: sh }; })(),
+                backdrops: bd.length, backdropSize: bdUrl.map(u => (/\/t\/p\/(\w+)\//.exec(u) || [])[1] || u.slice(-20)) };
         }));
         B.maxImg = fly.maxImg; B.maxApi = fly.maxApi;
+        // слои видеокарты на главной (с содержимым) и их память (ширина × высота × 4) — для сравнения, без предела
+        try {
+            await cdp.send('LayerTree.enable');
+            const L = await new Promise(res => {
+                const to = setTimeout(() => res(null), 4000);
+                cdp.on('LayerTree.layerTreeDidChange', d => { if (d.layers) { clearTimeout(to); res(d.layers.filter(l => l.drawsContent)); } });
+                page.evaluate(() => { document.body.style.outlineColor = document.body.style.outlineColor ? '' : 'transparent'; }).catch(() => {});
+            });
+            if (L) { B.layers = L.length; B.layerMb = Math.round(L.reduce((a, l) => a + l.width * l.height * 4, 0) / 1048576); }
+            await cdp.send('LayerTree.disable');
+        } catch (e) {}
         // свои пределы — поломка; пределы ядра Lampa — предупреждение с числом
         // владелец 2026-12-02: на главной «Стрима» нет рядов ядра, которые повторяют наши («Огонь!», «Топ 100», «В высоком качестве», «Трейлеры — Новинки»)
         if (B.dupRows.length) fail(name + ': на главной ряды ядра-повторы: ' + B.dupRows.join(', '));
