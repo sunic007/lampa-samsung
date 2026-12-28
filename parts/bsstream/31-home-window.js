@@ -566,7 +566,7 @@
         $(view).addClass('bs-st-tv');
         div('bs-st-t__x', t, el.title || el.name || '');
         var put = function (url) {
-            if (!url || !t.parentNode) return;
+            if (!url || !t.parentNode || lightVer()) return;          // «Облегчённая версия» включили, пока шёл запрос
             var im = document.createElement('img');
             im.className = 'bs-st-t__img';
             im.setAttribute('alt', '');
@@ -575,6 +575,7 @@
             im.src = url;
             t.appendChild(im);
         };
+        if (lightVer()) return;                                        // «Облегчённая версия»: название текстом, без запроса логотипа
         var k = kid(el), have = S.ttlLogo && S.ttlLogo[k];
         if (typeof have === 'string') return put(have);
         // свой запрос по одному: очередь логотипов афиши (LOGO_QMAX) не трогаем

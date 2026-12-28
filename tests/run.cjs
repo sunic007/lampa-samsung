@@ -8385,6 +8385,36 @@ async function serviceTests() {
         !s.M.on() && !/bs-stream/.test(s.body.className) && !/menu--always/.test(s.body.className) && s.calls.remove.indexOf('activity') >= 0 &&
         s.calls.remove.indexOf('full') >= 0 && s.calls.ctrlRemove >= 1 && !s.M._state.toggleFollow && s.calls.rowsRemoved.length === 6 && cssEl(s).length === 0 &&
         !s.list.children.some(x => /^bs_stream_/.test(x.getAttribute('data-action') || '') || has(x, 'bs-sn')));
+    {   // «Облегчённая версия» ядра (Интерфейс, light_version): «Стрим» как на слабом ТВ (bs-stream-lite) — сразу и при смене
+        // настройки без перезапуска; свои правила — только при классе ядра light--version и только для афиши «Стрима»
+        let lv = false, sf = null;
+        const x = mkStream({ net, store: { bs_home_style: 'stream' }, lampa: { Storage: { listener: { follow: (n, f) => { if (n === 'change') sf = f; }, remove() {} }, field: k => (k === 'light_version' ? lv : null) } } });
+        x.tick(); x.Y.start(); x.M.start(); x.Y.apply('stream');
+        const off0 = !has(x.body, 'bs-stream-lite') && x.M._light() === false;
+        lv = true; if (sf) sf({ name: 'light_version', value: true });
+        const on1 = has(x.body, 'bs-stream-lite') && x.M._light() === true && x.M._lite() === true;
+        lv = false; if (sf) sf({ name: 'light_version', value: false });
+        const off2 = !has(x.body, 'bs-stream-lite');
+        t('облегчённая версия: выкл — без bs-stream-lite; включили — класс сразу; выключили — снят', !!sf && off0 && on1 && off2);
+        // «Топ 10» на телефоне (topTitle, 31-home-window.js): с настройкой — название текстом, ни очереди логотипов, ни картинки
+        // (даже из памяти); без неё — логотип в очереди
+        const tt = on => {
+            lv = on; x.M._state.ttlQ = null; x.M._state.ttlRun = false; x.M._state.ttlLogo = { 'm77': 'https://img/w500/l77.png' };
+            const v1 = x.document.createElement('div'), v2 = x.document.createElement('div');
+            x.M._topTitle(v1, { id: 76, title: 'Фильм 76' }); x.M._topTitle(v2, { id: 77, title: 'Фильм 77' });
+            const q = (x.M._state.ttlQ || []).length, im = v1.querySelectorAll('.bs-st-t__img').length + v2.querySelectorAll('.bs-st-t__img').length;
+            const txt = (v1.querySelector('.bs-st-t__x') || {}).textContent;
+            return { q, im, txt };
+        };
+        const ttOn = tt(true), ttOff = tt(false);
+        lv = false;
+        t('облегчённая версия: «Топ 10» на телефоне — название текстом, без очереди логотипов и картинки (' + JSON.stringify(ttOn) + ' / ' + JSON.stringify(ttOff) + ')',
+            ttOn.q === 0 && ttOn.im === 0 && ttOn.txt === 'Фильм 76' && ttOff.q === 1 && ttOff.im === 1);
+        const lcss = x.M._css(), rules = lcss.split('}').filter(r => /light--version/.test(r));
+        t('облегчённая версия: кадр афиши и тени над ним спрятаны, текст без тени; правила — только body.light--version (классический вид не трогаем)',
+            /body\.light--version \.bs-sh__img,body\.light--version \.bs-sh__shade\{display:none\}/.test(lcss) && /body\.light--version \.bs-sh__info\{text-shadow:none\}/.test(lcss) && /body\.light--version \.bs-sh--bill \.bs-sh__name\{font-size:2\.6em/.test(lcss) &&
+            rules.filter(r => !/:not\(\.light--version\)/.test(r)).every(r => r.split('{')[0].split(',').every(sel => /^\s*body\.light--version \.bs-/.test(sel))));
+    }
     let a2 = mkStream({ net, store: { bs_home_style: 'stream' }, always: true }); a2.tick(); a2.Y.start(); a2.Y.apply('lampa');
     t('стрим: у человека «Всегда показывать левое меню» — menu--always остаётся', has(a2.body, 'menu--always'));
     // 2026-12-03 (владелец): «Турецкие сериалы» на полосе «Стрима» больше нет — это подборка в «Мои сервисы»; пункт меню
@@ -12149,8 +12179,9 @@ async function serviceTests() {
             t('кадр афиши: загрузку оборвали (src = "") — картинка отпущена', im5.src === '' && im5.onload === null && !im5.bsReady);
         }
         // главная вкладки Prime Video: фокус на «Netflix»
-        const home = (lite) => {
+        const home = (lite, light) => {
             const a = mk(null, lite), x = a.x, R = { adds: {}, toggles: [] };
+            if (light) x.ctx.Lampa.Storage.field = k => (k === 'light_version' ? true : null);   // «Облегчённая версия» ядра
             x.ctx.Lampa.Controller.add = (n, c) => { R.adds[n] = c; };
             x.ctx.Lampa.Controller.toggle = n => R.toggles.push(n);
             const html = x.document.createElement('div'), sc = x.document.createElement('div'); sc.className = 'scroll'; html.appendChild(sc);
@@ -12161,12 +12192,37 @@ async function serviceTests() {
             x.ctx.Lampa.Activity.replace = o => a.rep.push(o);
             x.M._onActivity({ type: 'init', component: 'main', object: obj });
             const md = cp.mods[0]; md.onCreate.call(cp);
+            a.bill = a.reqs.slice();
             a.reqs.length = 0;                                   // запрос афиши самой вкладки Prime Video — не про загрузку заранее
             const ctrl = { toggle() {} }; md.onController.call(cp, ctrl);
             x.M._state.tabsFocus = 'tab:amazon'; ctrl.toggle();     // пульт на вкладках
             const tabEl = k => html.querySelectorAll('.bs-tab').find(e => e.getAttribute('data-tab') === k);
             return Object.assign(a, { md, cp, R, focus: k => x.$(tabEl(k)).trigger('hover:focus'), ok: k => x.$(tabEl(k)).trigger('hover:enter'), S: x.M._state });
         };
+        // «Облегчённая версия» ядра (light_version): афиша без кадра и без логотипа — ни картинки кадра, ни запроса /images;
+        // слабый ТВ (bs-stream-lite) тоже; выключена — кадр и логотип как прежде
+        for (const light of [false, true]) {
+            const a = home(false, light);
+            const bill = a.bill.find(r => /with_networks/.test(r.u)) || a.bill[0];
+            if (bill) answer(bill);
+            a.ck.go(3000);
+            const heroImgs = a.imgs.filter(i => /\/w(780|1280)\//.test(i.src || i.bsUrl || '')).length, logoReq = a.reqs.filter(r => /\/images/.test(r.u)).length;
+            t('облегчённая версия ' + (light ? 'вкл' : 'выкл') + ': кадр афиши ' + heroImgs + ', запросов логотипа ' + logoReq,
+                !!bill && (light ? heroImgs === 0 && logoReq === 0 : heroImgs >= 1 && logoReq >= 1) && a.x.M._light() === light && a.x.M._lite() === light);
+        }
+        // запрос логотипа ушёл до включения настройки — ответ пришёл после: логотип в афишу не ставим (и соседей не грузим)
+        for (const flip of [false, true]) {
+            const a = home();
+            const bill = a.bill.find(r => /with_networks/.test(r.u)) || a.bill[0];
+            if (bill) answer(bill);
+            a.ck.go(3000);
+            const lr = a.reqs.filter(r => /\/images/.test(r.u));
+            if (flip) a.x.ctx.Lampa.Storage.field = k => (k === 'light_version' ? true : null);
+            lr.forEach(r => r.ok({ logos: [{ iso_639_1: 'ru', file_path: '/ru.png' }] }));
+            a.ck.go(3000);
+            const logos = a.imgs.filter(i => /\/ru\.png/.test(i.src || i.bsUrl || '')).length;
+            t('облегчённая версия включена во время запроса логотипа (' + flip + '): картинок логотипа ' + logos, lr.length >= 1 && (flip ? logos === 0 : logos >= 1));
+        }
         {
             const a = home();
             t('вкладки: пульт на вкладках (свой контроллер)', a.R.toggles.slice(-1)[0] === 'bs_stream_tabs' && !!a.R.adds.bs_stream_tabs);

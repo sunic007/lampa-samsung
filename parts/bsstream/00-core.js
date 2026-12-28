@@ -251,8 +251,16 @@ var BSStream = (function () {
     /** Слабое устройство (BSDevice.weak: старые Tizen / webOS / MSX на старом движке, «Плавный режим») — короче переходы,
      *  реже смена кадра афиши, карточка в фокусе без анимации роста (класс bs-stream-lite). */
     function lite() {
+        if (lightVer()) return true;
         try { if (window.BSDevice && fn(window.BSDevice, 'weak')) return !!window.BSDevice.weak(); } catch (e) {}
         return lsGet('bs_smooth') === 'true';
+    }
+    /** «Облегчённая версия» ядра (Настройки → Интерфейс, Storage light_version; у body класс light--version). «Стрим» с ней —
+     *  как на слабом ТВ (bs-stream-lite) и ещё легче: афиша без кадра и без логотипа (название текстом), без теней кадра —
+     *  ни загрузки и декодирования кадра 780 px, ни смены слоёв с переходом, ни запроса логотипа на каждую карточку
+     *  (замер browser-smoke --budget-only при BS_LIGHT=1). Выключена — всё как прежде. */
+    function lightVer() {
+        try { return !!(Lampa.Storage && fn(Lampa.Storage, 'field') && Lampa.Storage.field('light_version')); } catch (e) { return false; }
     }
     /** Анимации Lampa выключены (настройка «Анимация» / «Плавный режим») — переходы без ожидания. */
     /* Двойной ОК. Карточка фильма открылась по ОК, и в первые OK_GUARD_MS мс после её создания (событие 'activity' init:
@@ -302,7 +310,10 @@ var BSStream = (function () {
             S.toggleFollow = function (e) { step('пульт', function () { onToggle(e); }); };
             Lampa.Controller.listener.follow('toggle', S.toggleFollow);
             if (Lampa.Storage && Lampa.Storage.listener && fn(Lampa.Storage.listener, 'follow')) {
-                S.storeFollow = function (e) { if (e && /^(menu_always|animation|mask|light_version|interface_size|glass_style|black_style|advanced_animation|keyboard_type|card_interfice_poster|card_interfice_cover|glass_opacity)$/.test(e.name)) setTimeout(function () { step('полоса', rail); }, 0); };
+                S.storeFollow = function (e) {
+                    if (e && e.name === 'light_version') bodyClass('bs-stream-lite', lite());   // экраны ядро перестроит само (refresh)
+                    if (e && /^(menu_always|animation|mask|light_version|interface_size|glass_style|black_style|advanced_animation|keyboard_type|card_interfice_poster|card_interfice_cover|glass_opacity)$/.test(e.name)) setTimeout(function () { step('полоса', rail); }, 0);
+                };
                 Lampa.Storage.listener.follow('change', S.storeFollow);
             }
             S.imgFollow = function (e) { try { onImg(e); } catch (x) {} };

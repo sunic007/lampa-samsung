@@ -721,7 +721,7 @@
             h.data = a;
             if (desktop || a === h.bill) bookSync();             // desktop actions follow the displayed title
             if (h.empty) { flip(h.info, 'bs-sh__info--empty', false); h.empty = false; }
-            setTitle(a, logoKnown(a.card));
+            setTitle(a, lightVer() ? null : logoKnown(a.card));        // «Облегчённая версия» — название только текстом
             // Название и логотип должны совпадать с фокусом уже в первом кадре.
             // Остальные сведения обновляем один раз для оставшейся в фокусе карточки.
             if (deferDetails) frame(function () {
@@ -772,9 +772,10 @@
         }
         /** Фокус остановился: кадр, логотип (не знаем — запрос TMDB), логотипы соседей — заранее. */
         function settle(a) {
+            if (lightVer()) return picture('');                       // «Облегчённая версия»: без кадра и логотипов (lightVer, 00-core.js)
             picture(a.img);
-            if (logoKnown(a.card) === null) logo(a.card, function (url) { if (!h.dead && h.data === a && url) setTitle(a, url); });
-            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead && h.data === a && !document.hidden) logoImg(url); }, true); });
+            if (logoKnown(a.card) === null) logo(a.card, function (url) { if (!h.dead && h.data === a && url && !lightVer()) setTitle(a, url); });   // настройку включили, пока шёл запрос — логотип не ставим
+            (a.near || []).forEach(function (c) { logo(c, function (url) { if (url && !h.dead && h.data === a && !document.hidden && !lightVer()) logoImg(url); }, true); });
         }
         /** Название: текст — сразу; логотип — поверх текста, когда картинка готова (из памяти — в том же кадре, иначе
          *  проявляется). Высота блока постоянная (7,2em) — ничего не прыгает. Логотип другой карточки не остаётся ни на кадр. */
@@ -791,7 +792,7 @@
             }
             if (!url || (cur && cur.bsUrl === url)) return;
             var im = logoImg(url), put = function (now) {
-                if (h.dead || h.data !== a || lg.getAttribute('data-title') !== a.title) return;
+                if (h.dead || h.data !== a || lg.getAttribute('data-title') !== a.title || lightVer()) return;
                 if (h.logoImg && h.logoImg.parentNode) h.logoImg.parentNode.removeChild(h.logoImg);
                 h.logoImg = im;
                 lg.appendChild(im);
