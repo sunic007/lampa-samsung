@@ -25,6 +25,43 @@ function t(name, cond) { if (cond) pass++; else { fail++; console.log('FAIL', na
         }
     }
 }
+// «Назад» с одним экраном и повторы «Назад» (владелец 2026-12-28: «Хронология» → одно «Назад» → «Выйти?»;
+// в браузере — tests/chrono-back.mjs --mode refresh|held). Решения — чистые функции 15-topnav.js.
+{
+    const code = fs.readFileSync(path.join(__dirname, '../parts/bsstream/15-topnav.js'), 'utf8');
+    const v = code.match(/    var BACK_GUARD_KEY = [^\n]*/), g = code.match(/    function backHomeGuard\([^\n]*/), d = code.match(/    function backKeyDrop\([^]*?\n    }/);
+    t('назад: решения есть в 15-topnav.js', !!(v && g && d) && /backHook\(\);/.test(code));
+    if (v && g && d) {
+        const B = vm.runInNewContext("var TOP = 'bs_stream_top';" + v[0] + g[0] + d[0] + ';({ g: backHomeGuard, d: backKeyDrop })');
+        t('назад: главная, один экран, меню сверху, голый пульт content — ядро не зовём (иначе «Выйти?»)', B.g(1, 'main', 'content', true) === true);
+        t('назад: то же с пультом главной (ряды, афиша) — в меню сверху', B.g(1, 'main', 'bs_stream_bill', true) && B.g(1, 'main', 'items', true));
+        t('назад: из всего меню Lampa (menu) и из меню сверху — ядру: «Выйти?» по-прежнему доступен',
+            B.g(1, 'main', 'menu', true) === false && B.g(1, 'main', 'bs_stream_top', true) === false);
+        t('назад: экранов больше одного, не главная, меню сверху нет (классика, bs_stream_topnav=false) — как в ядре',
+            B.g(2, 'main', 'content', true) === false && B.g(1, 'bs_chrono', 'content', true) === false && B.g(1, 'category', 'content', true) === false && B.g(1, 'main', 'content', false) === false);
+        t('назад: повтор зажатой кнопки (10009, 461, 27, 88) — глушим', [10009, 461, 27, 88].every(k => B.d(k, true, 5000, false) === true));
+        t('назад: Backspace (8) и другие клавиши — никогда (поле ввода, стрелки)', B.d(8, true, 10, true) === false && B.d(37, true, 10, true) === false && B.d(13, false, 10, true) === false);
+        t('назад: второе нажатие в 350 мс после «Назад», сменившего экран — глушим (дребезг)', B.d(10009, false, 0, true) && B.d(10009, false, 349, true));
+        t('назад: через 350 мс и больше — проходит', B.d(10009, false, 350, true) === false && B.d(10009, false, 900, true) === false);
+        t('назад: прошлое «Назад» экран не сменило (меню, окно) или экран пересоздан ядром до него — не глушим',
+            B.d(10009, false, 100, false) === false);
+        t('назад: ключ выключателя bs_back_guard', /BACK_GUARD_KEY = 'bs_back_guard'/.test(code));
+    }
+    const on = code.match(/    function backGuardOn\([^\n]*/), ty = code.match(/    function backTyping\([^]*?\n    }/);
+    t('назад: выключатель и поле ввода есть', !!(on && ty) && /backGuardOn\('hook'\)/.test(code));
+    if (on && ty && v) {
+        let val = null;
+        const G = vm.runInNewContext(v[0] + on[0] + ty[0] + ';({ on: backGuardOn, ty: backTyping })', { lsGet: () => val });
+        const st = x => { val = x; return [G.on(), G.on('hook'), G.on('drop')].join(); };
+        t('назад: выключатель — «false» выключает обе половины, nohook / nodrop — по одной, прочее не выключает',
+            st(null) === 'true,true,true' && st('false') === 'false,false,false' && st('nohook') === 'true,false,true' && st('nodrop') === 'true,true,false' && st('0') === 'true,true,true' && st('False') === 'true,true,true');
+        t('назад: в INPUT / TEXTAREA / contentEditable не глушим (88 — буква X/«ч» на ПК)',
+            G.ty({ tagName: 'INPUT' }) && G.ty({ tagName: 'textarea' }) && G.ty({ tagName: 'DIV', isContentEditable: true }) && !G.ty({ tagName: 'DIV' }) && !G.ty(null) && !G.ty(undefined));
+    }
+    const core = fs.readFileSync(path.join(__dirname, '../parts/bsstream/00-core.js'), 'utf8');
+    t('назад: S.keyDown глушит до ядра и только при включённом выключателе', /BACK_DROP_KEYS\.indexOf\(code\) >= 0 && !backTyping\(e\.target\) && backGuardOn\('drop'\)[^]*?backKeyDrop\(code, e\.repeat[^]*?stopImmediatePropagation[^]*?S\.backAt = t;/.test(core));
+    t('назад: время старта экрана — из события activity start', /e\.type === 'start'\) S\.actAt = Date\.now\(\)/.test(core));
+}
 // Bot API шлётся POST (параметры в теле): для проверок склеиваем адрес и тело, как раньше было в адресе GET
 const tgReq = (u, b) => String(u) + (b ? '?' + b : '');
 const dec = s => { try { return decodeURIComponent(s); } catch (e) { return s; } };
