@@ -14446,7 +14446,7 @@ async function serviceTests() {
     // фокус — белая заливка / светлая рамка; шаг рядов и сетки: карточка ×1.1 с рамкой (.22em) и ободком (.14em) не касается соседей
     const scss = css.slice(css.indexOf('.bs-tk.bs-tk--s{')).split('\n');
     t('турецкие: вид «Стрима» — только внутри .bs-tk--s, фон ночь, без чёрного, текст ≥ 1.3em', scss.length > 40 &&
-        scss.every(r => /^(\.bs-tk\.bs-tk--s|\.bs-tk--s |body \.bs-tk--s\.bs-tk--grid |body\.bs-stream-lite \.bs-tk--s )/.test(r)) && /\.bs-tk\.bs-tk--s\{background:#0B1326/.test(css) &&
+        scss.every(r => /^(\.bs-tk\.bs-tk--s|\.bs-tk--s |body \.bs-tk--s\.bs-tk--grid |body:not\(\.bs-tn-web\) \.bs-tk--s\.bs-tk--grid |body\.bs-stream-lite \.bs-tk--s )/.test(r)) && /\.bs-tk\.bs-tk--s\{background:#0B1326/.test(css) &&
         !scss.some(r => /#000\b|rgba\(0,0,0/.test(r)) && scss.join('').match(/font-size:[\d.]+em/g).every(x => parseFloat(x.slice(10)) >= 1.3));
     t('турецкие: вид «Стрима» — фокус: белая заливка у кнопок и полосок, светлая рамка у карточек, без кольца; выбранная полоска — вечер',
         /\.bs-tk--s \.bs-tk__btn\.focus:before\{opacity:1\}/.test(css) && /\.bs-tk--s \.bs-tk__chip\.focus:before\{opacity:1\}/.test(css) &&
