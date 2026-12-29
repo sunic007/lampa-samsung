@@ -2877,7 +2877,7 @@ async function quizSmoke(width) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lampa-quiz-smoke-'));
     const SVP = 21000 + Math.floor(Math.random() * 3000), QP = SVP + 7;
     // все три телефона — с одного адреса (127.0.0.1): опрос /st до 50 в секунду, а вход — как на ТВ (3 в минуту с адреса)
-    SV._test.config({ port: SVP, dir, log: false, lanIp: '127.0.0.1', quiz: { ports: [QP, QP + 1], host: '127.0.0.1', stRate: 50 } });
+    SV._test.config({ port: SVP, dir, log: false, lanIp: '127.0.0.1', quiz: { ports: [QP, QP + 1], host: '127.0.0.1', stRate: 50, allRate: 500, ipConns: 50 } });
     await new Promise(r => SV._test.start(r));
     const KEY = SV._test.key(), FAKE = 'AIzaSmokeFakeKey0123456789abcdefghijk';
     const rep = report['quiz_' + width] = { steps: [] }, cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
@@ -2983,12 +2983,12 @@ async function quizSmoke(width) {
         if (!/4px/.test(bl.ring)) fail(name + ': лобби — кольцо фокуса не 4 px (' + bl.ring + ')');
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-lobby-' + width + '.png') });
         // телефоны: длинный опрос /st (как quiz.html), отвечают сами
-        const pollPhone = async ph => { while (!stop) { const r = await lanReq('GET', Q + '/st?v=' + ph.v + '&pid=' + ph.pid); if (r.st === 200 && r.j) { ph.v = r.j.v; ph.st = r.j.st; ph.now = r.j.now; ph.at = Date.now(); ph.me = r.j.me; } else await new Promise(z => setTimeout(z, 300)); } };
+        const pollPhone = async ph => { while (!stop) { const r = await lanReq('GET', Q + '/st?v=' + ph.v + '&pid=' + ph.pid + '&tok=' + ph.tok); if (r.st === 200 && r.j) { ph.v = r.j.v; ph.st = r.j.st; ph.now = r.j.now; ph.at = Date.now(); ph.me = r.j.me; } else await new Promise(z => setTimeout(z, 300)); } };
         phones.forEach(ph => pollPhone(ph));
         // ОК на «Начать игру»
         for (let i = 0; i < 6 && (await scr()).area !== 'start'; i++) await key('down');
         await key('ok');
-        let qDone = 0, revN = -1, checks = { early: false, dup: false, token: false, late: false, clamp: false }, bud = false;
+        let qDone = 0, revN = -1, checks = { early: false, dup: false, token: false, late: false, clamp: false, hidden: false }, bud = false;
         const t0 = Date.now();
         while (Date.now() - t0 < 240000) {
             const s = await scr();
@@ -3016,9 +3016,13 @@ async function quizSmoke(width) {
                 if (!ph0.st || ph0.st.n !== n || !ph0.st.open) { await page.waitForTimeout(100); continue; }
                 if (!checks.early && !s.cur.opened) { const e = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 10 }); checks.early = e.st === 400 && e.j && e.j.error === 'early'; if (!checks.early) fail(name + ': ответ до открытия кнопок — не 400 early (' + e.st + ')'); }
                 if (ph0.answered[n]) { await page.waitForTimeout(100); continue; }
-                const wait = (ph0.st.open - ph0.now) - (Date.now() - ph0.at) + 150;   // кнопки открываются по часам службы
-                if (wait > 0) await new Promise(z => setTimeout(z, wait));
-                if (ph0.st.a[c] !== s.cur.a[c]) fail(name + ': у телефона другие ответы, чем на ТВ');
+                const wait = (ph0.st.open - ph0.now) - (Date.now() - ph0.at) - 250;   // кнопки открываются по часам службы
+                if (wait > 0) { if (!checks.hidden) { checks.hidden = ph0.st.a === undefined && ph0.st.q === undefined; if (!checks.hidden) fail(name + ': вопрос и ответы у телефона раньше открытия кнопок'); } await new Promise(z => setTimeout(z, wait)); }
+                for (let k = 0; k < 30 && !(ph0.st && ph0.st.n === n && ph0.st.a); k++) await new Promise(z => setTimeout(z, 50));   // приходят в момент открытия
+                if (!ph0.st || !ph0.st.a) { fail(name + ': вопрос ' + n + ' — ответы не пришли телефону к открытию'); ph0.answered[n] = 1; continue; }
+                await new Promise(z => setTimeout(z, 150));
+                if (ph0.st.a[c] !== s.cur.a[c] || ph0.st.q !== s.cur.q) fail(name + ': у телефона другие ответы, чем на ТВ');
+                if (SHOTS && qDone === 0) { await page.waitForTimeout(500); await page.screenshot({ path: path.join(SHOTS, 'quiz-question-' + width + '.png') }); }
                 const a0 = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 200 });
                 ph0.answered[n] = 1;
                 if (a0.st !== 200) fail(name + ': ответ первого телефона — ' + a0.st);
@@ -3047,7 +3051,7 @@ async function quizSmoke(width) {
         const fph = phones[0].st || {};
         if (fph.ph !== 'final' || !fph.res || fph.res[phones[0].pid].pl !== 1) fail(name + ': телефон победителя не видит «1 место» в итогах (' + JSON.stringify(fph.res) + ')');
         await budget('итоги');
-        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-final-' + width + '.png') });
+        if (SHOTS) { await page.waitForTimeout(1900); await page.screenshot({ path: path.join(SHOTS, 'quiz-final-' + width + '.png') }); }   // пьедестал растёт ~1,8 с
         // голос: озвучка вопроса и ответа заказаны, падежи имён спрошены; ключа нет в журнале страницы
         if (!gem.tts.some(t => /Проверочный вопрос номер/.test(t))) fail(name + ': вопрос не озвучен (запросов озвучки ' + gem.tts.length + ')');
         if (!gem.tts.some(t => /Быстрее всех ответила Мадина/.test(t))) fail(name + ': фраза «Быстрее всех ответила Мадина» не озвучена (падежи не взяты)');

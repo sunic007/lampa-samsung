@@ -6232,7 +6232,7 @@ async function serviceTests() {
     const PP = 20400 + Math.floor(Math.random() * 3000);
     const pairCfg = { ports: [PP, PP + 1], host: '127.0.0.1', ttl: 60000, tries: 10, after: 200, wait: 5000 };
     const KP = PP + 10, karCfg = { ports: [KP, KP + 1], host: '127.0.0.1', ttl: 60000, badMin: 10, max: 200, ipMin: 20, allMin: 60, body: 512, bodyT: 10000, conns: 32, sockT: 15000 };
-    const QP = PP + 20, quizCfg = { ports: [QP, QP + 1], host: '127.0.0.1', ttl: 60000, badMin: 10, body: 256, bodyT: 10000, conns: 32, sockT: 15000, max: 8, joinIp: 3, joinAll: 20, stRate: 5, wait: 10000, slack: 400, late: 1000 };
+    const QP = PP + 20, quizCfg = { ports: [QP, QP + 1], host: '127.0.0.1', ttl: 60000, badMin: 10, body: 256, bodyT: 10000, conns: 32, sockT: 15000, max: 8, joinIp: 3, joinAll: 20, stRate: 5, allRate: 200, ipConns: 50, wait: 10000, slack: 400, late: 1000 };
     const lanCfg = { port: SVP, dir: dir3, log: false, lanIp: '127.0.0.1', pair: pairCfg, kar: karCfg, quiz: quizCfg,
         up: { tg: UPB + '/', ntfy: RB + '/r0/', relays: [RB + '/r0/', RB + '/r1/'], groq: UPB + '/groq/', gemini: UPB + '/gemini/', openrouter: UPB + '/or/' } };
     await new Promise(r2 => SV._test.stop(r2)); SV._test.config(lanCfg); await new Promise(r2 => SV._test.start(r2));
@@ -6774,8 +6774,8 @@ async function serviceTests() {
         // ТВ убрал игрока — его токен больше не годится, телефон видит me: false
         await sleep(1100);
         await ask('POST', '/quiz/state', { secret: QSEC, st: { ph: 'q', i: 3 }, ask: { n: 5, go: 0, T: 15000 }, kick: [pC.j.pid] });
-        t('викторина: убранный игрок — ответ 403, в /st me: false; место освободилось', (await ans({ pid: pC.j.pid, tok: pC.j.tok, q: 5, a: 0, ms: 300 })).st === 403 &&
-            (await st('?v=0&pid=' + pC.j.pid)).j.me === false && SV._test.quiz().players === 7 && (await join({ n: 'Новый' })).st === 200);
+        t('викторина: убранный игрок — ответ 403, в /st me: false; место освободилось, но с его адреса не входят (F7)', (await ans({ pid: pC.j.pid, tok: pC.j.tok, q: 5, a: 0, ms: 300 })).st === 403 &&
+            (await st('?v=0&pid=' + pC.j.pid)).j.me === false && SV._test.quiz().players === 7 && (await join({ n: 'Новый' })).st === 403);
         // лимиты
         quizCfg.joinIp = 3;
         r = await ask('POST', '/quiz/start', { secret: QSEC2 });
@@ -6787,6 +6787,77 @@ async function serviceTests() {
         const ja = []; for (let i = 0; i < 3; i++) ja.push((await join({ n: 'В' + i })).st);
         t('викторина: вход — не больше 20 в минуту на всех (тут предел 2: третий 429)', ja.join() === '200,200,429');
         quizCfg.joinAll = 20;
+        // ревью службы (Fable, F1–F14): отдельная комната, чтобы не мешать лимитам выше
+        {
+            await sleep(1100);
+            await ask('POST', '/quiz/start', { secret: QSEC2 });
+            const L = (m, p, b, h) => qlan(m, '/q/' + QSEC2 + p, b === undefined ? undefined : b, h).then(x => Object.assign(x, { j: qj(x) }));
+            const J = b => L('POST', '/join', b), A = b => L('POST', '/ans', b), S = q => L('GET', '/st' + q);
+            const tv = b => ask('POST', '/quiz/state', Object.assign({ secret: QSEC2 }, b));
+            const n16 = 'Ааааааааааааааа1', f1 = await J({ n: n16 }), f2 = await J({ n: n16 });
+            t('F8: одинаковое имя в 16 знаков — второе обрезано до 14 и « 2» (16 знаков)', f1.j.n === n16 && f2.j.n === n16.slice(0, 14) + ' 2' && f2.j.n.length === 16);
+            const c1 = await J({ n: 'constructor' }), c2 = await J({ n: 'hasOwnProperty' }), c3 = await J({ n: 'hasOwnProperty' });
+            t('F9: имена «constructor», «hasOwnProperty» — обычные имена, повтор — «2»', c1.st === 200 && c1.j.n === 'constructor' && c2.j.n === 'hasOwnProperty' && c3.j.n === 'hasOwnProperty 2');
+            const z1 = await J({ n: '\u200b\u202e\u2066' }), z2 = await J({ n: 'Ан\u200bя\u202e' });
+            t('F10: невидимые знаки и знаки направления убраны; ничего видимого не осталось — 400', z1.st === 400 && z2.st === 200 && z2.j.n === 'Аня');
+            t('F11: состояние ТВ — массив — 400', (await tv({ st: [1, 2] })).st === 400);
+            await tv({ st: { ph: 'lobby' }, seq: 100 });
+            const old = await tv({ st: { ph: 'board' }, seq: 99 });
+            t('F4: состояние с меньшим номером (пришло позже) — не применено', old.st === 200 && (await S('?v=0')).j.st.ph === 'lobby');
+            // F2: вопрос и ответы — телефонам только в момент открытия
+            await sleep(1100);
+            const k1 = await tv({ st: { ph: 'q', i: 0 }, seq: 101, ask: { n: 1, go: 700, T: 15000, q: 'Сколько?', a: ['1', '2', '3', '4'] } });
+            const h0 = await S('?v=0');
+            const t0 = Date.now(), wk = await S('?v=' + h0.j.v);
+            t('F2: до открытия у телефонов нет вопроса и ответов; в момент открытия — версия +1, ожидающий проснулся, вопрос и ответы на месте',
+                k1.st === 200 && h0.j.st.ph === 'q' && h0.j.st.q === undefined && h0.j.st.a === undefined && wk.j.v === h0.j.v + 1 && wk.j.st.q === 'Сколько?' &&
+                wk.j.st.a.join() === '1,2,3,4' && Date.now() - t0 >= 400 && Date.now() - t0 < 1500);
+            // F14: вошёл после вопроса — отвечает со следующего
+            const late = await J({ n: 'Опоздал' });
+            const lr = await A({ pid: late.j.pid, tok: late.j.tok, q: 1, a: 0, ms: 100 }), er = await A({ pid: f1.j.pid, tok: f1.j.tok, q: 1, a: 1, ms: 100 });
+            t('F14: вошёл после вопроса — 410; вошедший до — принят', lr.st === 410 && er.st === 200);
+            // F5: ТВ повторил тот же вопрос — ничего не сброшено
+            const k2 = await tv({ st: { ph: 'q', i: 0 }, seq: 102, ask: { n: 1, go: 3000, T: 15000, q: 'Сколько?', a: ['1', '2', '3', '4'] } });
+            t('F5: тот же вопрос ещё раз — часы те же, ответ игрока не забыт (409)', k2.j.open === k1.j.open && (await A({ pid: f1.j.pid, tok: f1.j.tok, q: 1, a: 2, ms: 100 })).st === 409);
+            // F12: неверный токен — в счётчик неверных; лимит всех запросов с адреса
+            const b0 = SV._test.quiz().bad;
+            await A({ pid: f1.j.pid, tok: '0'.repeat(16), q: 1, a: 0, ms: 1 });
+            t('F12: неверный токен считается в неверные запросы адреса', SV._test.quiz().bad === b0 + 1);
+            await sleep(1100);
+            quizCfg.allRate = 3;
+            const ar = []; for (let i = 0; i < 5; i++) ar.push((await L('GET', '')).st);
+            quizCfg.allRate = 200;
+            t('F12: все запросы /q/<секрет>/* с адреса — не больше allRate в секунду (лишние 429)', ar.join() === '200,200,200,429,429');
+            // F1: своё место ожидания — только с токеном; второй с тем же токеном — первый получает dup
+            await sleep(1100);
+            const v1 = (await S('?v=0')).j.v, me = '&pid=' + f1.j.pid + '&tok=' + f1.j.tok;
+            const d1 = S('?v=' + v1 + me);
+            await sleep(80);
+            const d3 = S('?v=' + v1 + '&pid=' + f1.j.pid);                // чужой телефон с номером игрока, без токена — место по адресу
+            const d1early = await Promise.race([d1, sleep(250).then(() => null)]);
+            const d2 = S('?v=' + v1 + me);
+            const d1r = await Promise.race([d1, sleep(1500).then(() => null)]);
+            await tv({ st: { ph: 'rev', i: 0 }, seq: 103 });
+            const d2r = await d2, d3r = await d3;
+            t('F1: номер игрока без токена не выбивает его ожидание; второй запрос с токеном — прежний сразу, с dup: true',
+                d1early === null && !!d1r && d1r.j.dup === true && d2r.j.dup !== true && d2r.j.st.ph === 'rev' && d3r.st === 200);
+            // F7: убранный — с того же адреса до конца комнаты не входит
+            await tv({ st: { ph: 'lobby' }, seq: 104, kick: [c1.j.pid] });
+            const kj = await J({ n: 'Снова' });
+            t('F7: убранный ведущим — вход с того же адреса 403 kicked', kj.st === 403 && kj.j.error === 'kicked');
+            // F6: не больше ipConns соединений с одного адреса
+            quizCfg.ipConns = 2;
+            const net = require('net'), socks = [];
+            for (let i = 0; i < 4; i++) { const s = net.connect(quizCfg.ports[0], '127.0.0.1'); s.closed = false; s.on('close', () => { s.closed = true; }); s.on('error', () => {}); socks.push(s); await sleep(60); }
+            await sleep(300);
+            const closedN = socks.filter(s => s.closed).length;
+            socks.forEach(s => s.destroy());
+            quizCfg.ipConns = 50;
+            t('F6: соединений с одного адреса не больше ipConns — лишние закрываются сразу (живых из 4 — не больше 2); после — запросы идут', closedN >= 2 && (await L('GET', '')).st === 200);
+            await sleep(200);
+            await ask('POST', '/quiz/start', { secret: QSEC });
+        }
+        await sleep(1100);
         const burst = await Promise.all([0, 1, 2, 3, 4, 5, 6].map(() => st('?v=0')));
         t('викторина: /st — не чаще 5 запросов в секунду с адреса (лишние 429)', burst.filter(x => x.st === 200).length === 5 && burst.filter(x => x.st === 429).length === 2);
         await sleep(1100);
