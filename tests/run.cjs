@@ -4724,14 +4724,23 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
     const core = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
     const cut = (from, to) => { const a = core.indexOf(from), b = a < 0 ? -1 : core.indexOf(to, a); return a < 0 || b < 0 ? '' : core.slice(a, b); };
     const ima = cut('  var sdk2_try = 0;', '  var IMA = {'), mgr = cut('  var VastManager = ', '  var _DEFAULT_PLAYER_CONFI');
+    // С 3.5.8 список рекламы ядро грузит через NativeRequest: при старте app.js запоминает open/send прототипа XHR
+    // (bind) и зовёт только их. Вырезаем модуль целиком; в ядрах до 3.5.8 его нет — там VastManager сам делает new XMLHttpRequest.
+    const native = (() => { const a = core.indexOf('  var XHR = window.XMLHttpRequest;'), b = a < 0 ? -1 : core.indexOf('  var NativeRequest = {', a), e = b < 0 ? -1 : core.indexOf('};', b);
+        return e < 0 ? '' : core.slice(a, e + 2); })();
     t('реклама: код преролла найден в app.js (IMA, VastManager, Preroll)', /function getMediaType/.test(ima) && /var Preroll = \{/.test(mgr) && /vast\?/.test(mgr));
+    t('реклама: NativeRequest вырезан из app.js, если ядро им пользуется', !/NativeRequest\./.test(mgr) || /var NativeRequest = \{/.test(native));
     const ADS = JSON.stringify({ secuses: true, ad: [{ url: 'https://ad.example/tag?p=1', active: 1, name: 'skaz', whitout_genre: '', platforms: [], impressions: 70, screen: 'all', region: 'ru' }] });
     // fix: true — с нашим bsfix.js; false — ядро как есть (проверка, что тест ловит рекламу)
     const adEnv = fix => {
         const timers = [], net = [], sdk = [], body = [], vast = [], store = {};
-        const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } }, lampa_settings: { developer: {} }, innerWidth: 1280, innerHeight: 720 };
+        const w = { localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } }, lampa_settings: { developer: {} }, innerWidth: 1280, innerHeight: 720, location: { protocol: 'http:' } };
         function XHR() {}
-        XHR.prototype = { open(m, u) { this.url = String(u); }, send() { net.push(this); }, setRequestHeader() {}, addEventListener() {} };
+        // addEventListener хранит слушателей: NativeRequest ядра (3.5.8+) ждёт load/error/timeout только через них
+        XHR.prototype = { open(m, u) { this.url = String(u); }, send() { net.push(this); }, setRequestHeader() {},
+            addEventListener(type, fn) { (this._l || (this._l = {}))[type] = (this._l[type] || []).concat(fn); } };
+        XHR.fire = (x, type) => { if (typeof x['on' + type] === 'function') x['on' + type](); ((x._l && x._l[type]) || []).forEach(fn => fn.call(x, { type })); };
+        w.XMLHttpRequest = XHR;
         const jq = () => ({ last: () => jq(), text: () => '', find: () => jq(), addClass: () => jq(), append(h) { body.push(h); return jq(); }, remove() { body.pop(); }, length: 0 });
         const ctx = { window: w, XMLHttpRequest: XHR, console: { log() {}, error() {}, warn() {} }, Date, JSON, Math, Object, String, Array, Boolean, Number, Promise, parseInt, encodeURIComponent,
             setTimeout: (fn, ms) => { timers.push({ fn, ms: ms || 0 }); return timers.length; }, clearTimeout() {}, $: jq,
@@ -4748,10 +4757,11 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
             Controller: { enabled: () => ({ name: 'content' }), add() {}, toggle() {}, clear() {} }, Background: { theme() {} }, Lang: { translate: s => s },
             // показ рекламы: ролик «идёт» и сам не кончается — как у человека на экране
             Vast: function (p) { vast.push(p.url); this.listener = { follow() {} }; }, Vast3: function (p) { vast.push(p.url); this.listener = { follow() {} }; } });
-        vm.runInContext(ima + ';var IMA = { loadSDK: loadSDK, buildUrl: buildUrl, getMediaType: getMediaType, canShow: canShow, metric: metric };' + mgr + ';this.Preroll = Preroll;', ctx);
+        // ядро грузится после bsfix.js (.wgt и сайт: update.js пишет bsfix.js раньше loader.js, тот — app.js)
+        vm.runInContext(native + ';' + ima + ';var IMA = { loadSDK: loadSDK, buildUrl: buildUrl, getMediaType: getMediaType, canShow: canShow, metric: metric };' + mgr + ';this.Preroll = Preroll;', ctx);
         const tick = () => { let n = 0; while (timers.length && n++ < 200) timers.shift().fn(); };
         // сервер рекламы отвечает всем, кто до него дошёл
-        const answer = () => { net.splice(0).forEach(x => { if (/vast\?preroll/.test(x.url)) { x.status = 200; x.responseText = ADS; if (x.onload) x.onload(); } }); };
+        const answer = () => { net.splice(0).forEach(x => { if (/vast\?preroll/.test(x.url)) { x.status = 200; x.responseText = ADS; XHR.fire(x, 'load'); } }); };
         ctx.Preroll.init(); tick(); const asked = net.filter(x => /vast\?preroll/.test(x.url)).length; answer(); tick();
         // как Player.play ядра: кино стартует в колбэке Preroll.show
         ctx.Lampa.Player = { play(d) { ctx.Preroll.show(d, () => ctx.started.push(d)); }, iptv(d) { d.iptv = true; if (d.vast_url) ctx.Preroll.show(d, () => ctx.started.push(d)); else ctx.started.push(d); }, close() {} };
@@ -4792,6 +4802,13 @@ t('буфер: «надёжно» 8/15', bufferFor('reliable') === 'PLAYER_BUFFE
         // остальные запросы идут как шли (баннеры — отдельное решение, источники Skaz, всё прочее)
         const X = e.ctx.XMLHttpRequest, sent = u => { const x = new X(); x.open('GET', u, true); x.send(); return e.net.indexOf(x) >= 0; };
         t('реклама: прочие запросы не тронуты', sent('http://skaz.tv/vast?banner') && sent('http://online3.skaz.tv/lite/rezka/movie?id=1') && sent('http://skaz.tv/vastness?preroll=1') && sent('https://tmdb.example/3/movie/1'));
+        if (native) {
+            // прочие запросы через NativeRequest ядра (Personal: ./personal1.lampa) идут и получают ответ как раньше
+            const got = []; e.net.length = 0;
+            e.ctx.NativeRequest.get('./personal1.lampa', 10000, txt => got.push('ok:' + txt), why => got.push('err:' + why));
+            const px = e.net[0]; if (px) { px.status = 200; px.responseText = 'yes'; X.fire(px, 'load'); }
+            t('реклама: NativeRequest ядра для других адресов (personal1.lampa) работает как раньше', !!px && px.url === './personal1.lampa' && got.join() === 'ok:yes');
+        }
         // ядро, которое на ошибку отвечает немедленным повтором без конца, не должно крутить процессор ТВ
         const x = new X();
         x.onerror = () => { x.open('GET', 'http://skaz.tv/vast?preroll', true); x.send(); };
