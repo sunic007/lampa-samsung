@@ -5,6 +5,7 @@
 # (старые данные лучше пустых).
 # Там же karaoke.json — каталог вкладки «Караоке» (tools/karaoke_build.py: песни с проверенных караоке-каналов YouTube,
 # только те, что можно показывать в приложении). Каталог не собрался — остаётся вчерашний.
+# И quiz.json — вопросы викторины (tools/quiz_build.py проверяет tools/quiz/ru.json); не прошёл проверку — остаётся вчерашний.
 name: ny-build
 
 on:
@@ -29,6 +30,7 @@ jobs:
         run: |
           python3 tools/ny_build.py --self-test
           python3 tools/karaoke_build.py --self-test
+          python3 tools/quiz_build.py --self-test
       - name: yt-dlp
         run: python3 -m pip install -q --upgrade yt-dlp || true
       - name: Build
@@ -37,6 +39,29 @@ jobs:
         timeout-minutes: 40
         continue-on-error: true       # не успел или упал — ниже оставим вчерашний каталог
         run: python3 tools/karaoke_build.py out
+      - name: Build quiz
+        continue-on-error: true       # ошибка в вопросах — ниже оставим вчерашний каталог
+        run: python3 tools/quiz_build.py out
+      - name: Check quiz
+        run: |
+          python3 - <<'EOF'
+          import json, sys, urllib.request
+          n = 0
+          try:
+              n = len(json.load(open('out/quiz.json', encoding='utf-8'))['q'])
+          except Exception as e:
+              print('викторина не собралась:', e)
+          print('вопросов викторины', n)
+          if n < 100:
+              try:
+                  old = urllib.request.urlopen('https://raw.githubusercontent.com/${{ github.repository }}/ny-data/quiz.json', timeout=30).read()
+                  json.loads(old)['q']
+                  open('out/quiz.json', 'wb').write(old)
+                  print('оставили вчерашние вопросы')
+              except Exception as e:
+                  # вчерашних нет (первый запуск) — ветку публикуем без викторины, ТВ возьмёт запасной набор из пакета
+                  print('вчерашних нет:', e)
+          EOF
       - name: Check karaoke
         run: |
           python3 - <<'EOF'
@@ -83,3 +108,4 @@ jobs:
         run: |
           curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@ny-data/ny.json" > /dev/null || true
           curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@ny-data/karaoke.json" > /dev/null || true
+          curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@ny-data/quiz.json" > /dev/null || true
