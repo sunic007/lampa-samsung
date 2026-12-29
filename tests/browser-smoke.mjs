@@ -3008,7 +3008,7 @@ async function quizSmoke(width) {
             const s = await scr();
             if (!s) { fail(name + ': экран пропал во время игры'); break; }
             if (s.ph === 'final') break;
-            if (s.ph === 'board') { rep.steps.push({ board: s.i }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-board-' + width + '.png') }); await page.waitForTimeout(400); continue; }
+            if (s.ph === 'board') { const bh = await page.evaluate(() => document.querySelector('.bs-qz__hint').textContent); if (!/следующий вопрос через \d+ с/.test(bh)) fail(name + ': таблица без подсказки «через N с» (' + bh + ')'); rep.steps.push({ board: s.i }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-board-' + width + '.png') }); await page.waitForTimeout(400); continue; }
             if (s.ph === 'rev') {
                 if (s.cur && s.cur.n !== revN) {
                     revN = s.cur.n;
@@ -3079,7 +3079,7 @@ async function quizSmoke(width) {
         if (qDone !== 10) fail(name + ': вопросов сыграно ' + qDone + ' из 10');
         if (checks.slowClock < 10) fail(name + ': телефон с отстающими часами ответил на ' + checks.slowClock + ' вопросов из 10');
         const pod = await page.evaluate(() => [...document.querySelectorAll('.bs-qz__pd .bs-qz__pn')].map(e => e.textContent));
-        if (pod.filter(Boolean).length !== 3 || pod.indexOf('Мадина') < 0) fail(name + ': на пьедестале не трое (' + pod.join() + ')');
+        if (pod.indexOf('Мадина') < 0 || pod.indexOf('Аня') < 0 || pod.join().indexOf('Тимур') >= 0 || pod.join().indexOf('Ёлка') >= 0) fail(name + ': на пьедестале не те — с очками Мадина и Аня, без нулевых (' + pod.join() + ')');
         const top = SF.scores.slice().sort((a, b) => b.s - a.s);
         if (top[0].n !== 'Мадина' || SF.scores.find(x => x.n === 'Тимур').s !== 0) fail(name + ': итоги не те (' + JSON.stringify(SF.scores) + ')');
         const fph = phones[0].st || {};

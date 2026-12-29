@@ -16,10 +16,10 @@ body{margin:0;min-height:100vh;color:var(--tx);font:17px/1.4 system-ui,-apple-sy
 button,input{font:inherit;color:inherit}
 .wrap{max-width:560px;margin:0 auto;padding:calc(10px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px}
-h1{margin:0;font-size:26px;line-height:1.2;font-weight:900;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
+h1{margin:0;font-size:24px;line-height:1.2;font-weight:900;letter-spacing:-.01em;display:flex;align-items:center;gap:8px;white-space:nowrap;min-width:0}
 h1 svg{width:30px;height:30px;flex-shrink:0}
 .langs{display:flex;gap:2px;flex-shrink:0}
-.langs button{min-width:44px;min-height:44px;border:0;background:none;color:var(--mu);font-size:15px;font-weight:700;border-radius:12px;cursor:pointer}
+.langs button{min-width:42px;min-height:44px;border:0;background:none;color:var(--mu);font-size:15px;font-weight:700;border-radius:12px;cursor:pointer}
 .langs button.on{color:var(--tx);background:var(--card)}
 .card{background:var(--card);border-radius:22px;padding:18px;margin:16px 0}
 label.lbl{display:block;color:var(--mu);font-size:15px;margin:4px 0 8px}
@@ -29,7 +29,7 @@ input.f:focus{border-color:var(--sun)}
 .col{width:46px;height:46px;border-radius:50%;border:3px solid transparent;cursor:pointer;transition:transform .15s}
 .col:active{transform:scale(.9)}
 .col.on{border-color:#fff;box-shadow:0 0 0 4px rgba(255,255,255,.18)}
-.kid{display:flex;align-items:center;gap:12px;margin:14px 0 2px;font-size:17px;cursor:pointer}
+.kid{display:flex;align-items:center;gap:12px;min-height:48px;margin:10px 0 2px;font-size:17px;cursor:pointer}
 .kid input{width:26px;height:26px;accent-color:var(--sun)}
 .btn{display:block;width:100%;min-height:58px;margin-top:18px;border:0;border-radius:16px;background:linear-gradient(180deg,#F05058,#C92A36);color:#fff;font-size:19px;font-weight:900;cursor:pointer;transition:transform .12s}
 .btn:active{transform:scale(.97)}
@@ -207,14 +207,14 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         if (gone || !me) return;
         req('GET', '/st?v=' + v + who(), null, function (code, j) {
             if (code === 200 && j && j.ok) {
-                if (fails > 6) draw();
+                if (fails > 2) draw();
                 fails = 0;
                 if (j.me === false) { me = null; saveMe(); return kicked(); }
                 if (j.v !== v) { v = j.v; st = j.st || {}; st.next = j.next === true; draw(); }
                 return setTimeout(poll, j.dup ? 1500 : 30);   // dup — тот же игрок открыт ещё где-то: не спорим
             }
             if (code === 404) { gone = true; return msg(T('gone')); }
-            if (++fails > 6) msg(fails > 30 ? T('gone') : T('net'));
+            if (++fails > 2) msg(fails > 30 ? T('gone') : T('net'));     // ~3 с без ответа — «нет связи» (тестер: было 9–13 с)
             setTimeout(poll, code === 429 ? 1500 : fails > 6 ? 5000 : 1000);
         }, 13000);
     }
@@ -233,6 +233,8 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         var pl = st && st.pl || [], ul = el('ul', 'pl', null, box), i, li;
         for (i = 0; i < pl.length; i++) { li = el('li', '', null, ul); av(pl[i], li); el('span', '', pl[i].n, li); if (st.ph !== 'lobby') el('b', '', (pl[i].s | 0), li); }
     }
+    /** Игроков в игре — и я, даже если ТВ ещё не прислал меня в списке (сразу после входа). */
+    function inGame() { var pl = st && st.pl || [], i; for (i = 0; i < pl.length; i++) if (me && pl[i].id === me.pid) return pl.length; return pl.length + (me ? 1 : 0); }
     function pulse(box, t) { var p = el('div', 'pulse', null, box); el('i', '', null, p); el('span', '', t, p); }
     function draw() {
         var view = $('view'), ph = st && st.ph || 'lobby', box, r, s;
@@ -242,6 +244,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         view.innerHTML = '';
         if (ph === 'q') return drawQ();
         if (ph === 'pause') { el('div', 'card msg', T('pause'), view); return; }
+        if (ph === 'closed') { gone = true; return msg(T('gone')); }   // ТВ закрыл игру
         if (ph === 'hold') { box = el('div', 'card msg', null, view); el('div', 'res', T('hold'), box); return; }
         if (ph === 'rev') {
             r = mine(); box = el('div', 'card msg', null, view);
@@ -264,7 +267,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         }
         box = el('div', 'card msg', null, view);
         el('div', 'res', T('wait'), box);
-        el('div', 'mu', T('inGame') + ': ' + (st && st.pl ? st.pl.length : 1), box);
+        el('div', 'mu', T('inGame') + ': ' + inGame(), box);
         pulse(box, T('waitStart'));
         players(box);
     }
@@ -327,6 +330,8 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             });
         })();
     }
+    window.addEventListener('offline', function () { if (me && !gone) { fails = Math.max(fails, 3); msg(T('net')); } });
+    window.addEventListener('online', function () { if (me && !gone) { fails = 0; v = -1; draw(); } });
     $('langs').onclick = function (e) { var l = e.target && e.target.getAttribute && e.target.getAttribute('data-l'); if (TX[l]) { lang = l; try { localStorage.setItem('qz_lang', l); } catch (x) {} texts(); } };
     $('joinBtn').onclick = join;
     $('name').onkeydown = function (e) { if (e.keyCode === 13) join(); };

@@ -1076,9 +1076,11 @@ function quizStSend(Q, res, pid, dup) {
     var o = { ok: true, v: Q.v, now: mono(), st: Q.st };
     if (dup) o.dup = true;
     if (pid) o.me = Q.pl.hasOwnProperty(pid);
-    if (pid && o.me && Q.cur && Q.pl[pid].at > Q.cur.askAt) o.next = true;   // вошёл после вопроса — отвечает со следующего: кнопок не рисовать
+    if (pid && o.me && quizLate(Q.cur, Q.pl[pid])) o.next = true;   // вошёл после вопроса — отвечает со следующего: кнопок не рисовать
     karJson(res, 200, o);
 }
+/** Игрок не в этом вопросе: вошёл после него, или ТВ, задавая вопрос, ещё не прочёл его вход (after — ревью P2-1). */
+function quizLate(C, P) { return !!C && (P.at > C.askAt || (typeof C.after === 'number' && P.ev > C.after)); }
 /** Состояние сменилось — ответить всем ожидающим. */
 function quizWake(Q) {
     var h = Q.hold, k;
@@ -1119,6 +1121,7 @@ function quizJoin(Q, j, ip, res) {
     do { pid = crypto.randomBytes(4).toString('hex'); } while (Q.pl.hasOwnProperty(pid));
     Q.pl[pid] = { pid: pid, tok: crypto.randomBytes(8).toString('hex'), n: n, c: c, kid: j.kid === true, at: now, ip: ip };
     quizEv(Q, { e: 'join', pid: pid, n: n, c: c, kid: j.kid === true });
+    Q.pl[pid].ev = Q.seq;                                         // номер события входа: ТВ, задавая вопрос, говорит, до какого прочёл
     karJson(res, 200, { ok: true, pid: pid, tok: Q.pl[pid].tok, n: n, c: c, kid: j.kid === true });
 }
 function quizAns(Q, j, res, ip) {
@@ -1128,7 +1131,7 @@ function quizAns(Q, j, res, ip) {
     P = QUIZ_PID.test(j.pid) && Q.pl.hasOwnProperty(j.pid) ? Q.pl[j.pid] : null;
     // неверный токен — в общий счётчик неверных с неверными секретами (N5): 10 в минуту — адрес ждёт до минуты; страница после первого 403 сама не шлёт
     if (!P || !QUIZ_TOK.test(j.tok) || !same(j.tok, P.tok)) { karFresh(Q.bad, ip, now).push(now); return karJson(res, 403, { ok: false, error: 'token' }); }
-    if (!C || j.q !== C.n || P.at > C.askAt) return karJson(res, 410, { ok: false, error: 'late' });   // вошёл после вопроса — отвечает со следующего
+    if (!C || j.q !== C.n || quizLate(C, P)) return karJson(res, 410, { ok: false, error: 'late' });   // вошёл после вопроса — отвечает со следующего
     if (now < C.open - QZ('early')) return karJson(res, 400, { ok: false, error: 'early' });
     end = P.kid ? C.endK : C.end;
     if (now > end + QZ('late')) return karJson(res, 410, { ok: false, error: 'late' });
@@ -1173,19 +1176,20 @@ function quizState(Q, j, res) {
     var reply = function () { var c = Q.cur; json(res, 200, { ok: true, v: Q.v, now: mono(), open: c ? c.open : 0, end: c ? c.end : 0, endK: c ? c.endK : 0 }); };
     if (!st || typeof st !== 'object' || Object.prototype.toString.call(st) === '[object Array]') return json(res, 400, { ok: false, error: 'st' });
     // убрать игроков — до проверки номера: ТВ уже забыл их, состояние может быть и прежним (N2)
+    var kicked = false;
     if (Object.prototype.toString.call(j.kick) === '[object Array]') j.kick.forEach(function (p) {
-        if (typeof p === 'string' && own.call(Q.pl, p)) { Q.kicked[Q.pl[p].ip] = mono() + QZ('kickMs'); delete Q.pl[p]; }
+        if (typeof p === 'string' && own.call(Q.pl, p)) { Q.kicked[Q.pl[p].ip] = mono() + QZ('kickMs'); delete Q.pl[p]; kicked = true; }
     });
-    // порядок: у ТВ растущий номер; прежний (пришёл позже нового по другому соединению) — не применяем
-    if (typeof j.seq === 'number') { if (j.seq <= Q.tvSeq) return reply(); Q.tvSeq = j.seq; }
+    // порядок: у ТВ растущий номер; прежний (пришёл позже нового по другому соединению) — не применяем (но убранным — сказать сразу, P3-7)
+    if (typeof j.seq === 'number') { if (j.seq <= Q.tvSeq) { if (kicked) { Q.v++; quizWake(Q); } return reply(); } Q.tvSeq = j.seq; }
     if (a && typeof a === 'object') {
         if (typeof a.n !== 'number' || typeof a.go !== 'number' || a.go < 0 || a.go > 10000 || typeof a.T !== 'number' || a.T < 100 || a.T > 120000 ||
             (a.Tk !== undefined && (typeof a.Tk !== 'number' || a.Tk < a.T || a.Tk > 120000)) ||
-            (a.q !== undefined && typeof a.q !== 'string') || (a.a !== undefined && Object.prototype.toString.call(a.a) !== '[object Array]')) return json(res, 400, { ok: false, error: 'ask' });
+            (a.q !== undefined && typeof a.q !== 'string') || (a.a !== undefined && Object.prototype.toString.call(a.a) !== '[object Array]') || (a.after !== undefined && typeof a.after !== 'number')) return json(res, 400, { ok: false, error: 'ask' });
         if (!Q.cur || Q.cur.n !== a.n) {                        // тот же вопрос ещё раз (ТВ повторил) — ничего не сбрасываем
             if (Q.cur) clearTimeout(Q.cur.tm);
             k = mono() + Math.round(a.go);
-            C = Q.cur = { n: a.n, askAt: mono(), open: k, end: k + Math.round(a.T), endK: k + Math.round(a.Tk || a.T), pub: { q: a.q || '', a: a.a || [] }, tm: 0, shown: false };
+            C = Q.cur = { n: a.n, askAt: mono(), open: k, end: k + Math.round(a.T), endK: k + Math.round(a.Tk || a.T), pub: { q: a.q || '', a: a.a || [] }, tm: 0, shown: false, after: a.after };
             Q.ans = {};
             // вопрос и ответы — телефонам только в момент открытия кнопок (во время «3‑2‑1» их нет: иначе читают заранее)
             C.tm = setTimeout(function () { if (quizSrv !== Q || Q.cur !== C) return; C.shown = true; if (Q.st.n === C.n) { Q.st.q = C.pub.q; Q.st.a = C.pub.a; } Q.v++; quizWake(Q); }, Math.max(0, k - mono()));

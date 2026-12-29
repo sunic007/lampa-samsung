@@ -6823,6 +6823,18 @@ async function serviceTests() {
             // F5: ТВ повторил тот же вопрос — ничего не сброшено
             const k2 = await tv({ st: { ph: 'q', i: 0 }, seq: 102, ask: { n: 1, go: 3000, T: 15000, q: 'Сколько?', a: ['1', '2', '3', '4'] } });
             t('F5: тот же вопрос ещё раз — часы те же, ответ игрока не забыт (409)', k2.j.open === k1.j.open && (await A({ pid: f1.j.pid, tok: f1.j.tok, q: 1, a: 2, ms: 100 })).st === 409);
+            // P2-1: ТВ задаёт вопрос, ещё не прочитав вход игрока (вошёл за ≤2 с до вопроса) — для службы он тоже «со следующего»
+            {
+                await sleep(1100);
+                quizCfg.max = 20;                                       // комната уже полна (8) — на этот случай место есть
+                const s0 = SV._test.quiz().seq, xj = await J({ n: 'Только что' });
+                quizCfg.max = 8;
+                await tv({ st: { ph: 'q', i: 1 }, seq: 102.5, ask: { n: 2, go: 0, T: 15000, q: 'Ещё?', a: ['1', '2', '3', '4'], after: s0 } });
+                const xs = await S('?v=0&pid=' + xj.j.pid + '&tok=' + xj.j.tok);
+                const xa = await A({ pid: xj.j.pid, tok: xj.j.tok, q: 2, a: 0, ms: 100 }), fa = await A({ pid: f1.j.pid, tok: f1.j.tok, q: 2, a: 0, ms: 100 });
+                t('ревью P2-1: вход новее after из ask — next: true и ответ 410; прочитанный ТВ игрок — принят ', xs.j.next === true && xa.st === 410 && fa.st === 200 &&
+                    (await tv({ st: { ph: 'q' }, seq: 102.6, ask: { n: 3, go: 0, T: 100, after: 'x' } })).st === 400);
+            }
             // F12: неверный токен — в счётчик неверных; лимит всех запросов с адреса
             const b0 = SV._test.quiz().bad;
             await A({ pid: f1.j.pid, tok: '0'.repeat(16), q: 1, a: 0, ms: 1 });
@@ -6851,12 +6863,16 @@ async function serviceTests() {
             t('F7: убранный ведущим — вход с того же адреса 403 kicked', kj.st === 403 && kj.j.error === 'kicked');
             // N2: убрать игрока можно и в состоянии с прежним номером (обогнал более новый); N4: адрес закрыт на kickMs, не навсегда
             quizCfg.kickMs = 300;
+            await sleep(1100);
+            const vk = (await S('?v=0')).j.v, wkk = S('?v=' + vk + '&pid=' + c2.j.pid + '&tok=' + c2.j.tok);
+            await sleep(100);
             await tv({ st: { ph: 'lobby' }, seq: 50, kick: [c2.j.pid] });
-            const meK = await S('?v=0&pid=' + c2.j.pid + '&tok=' + c2.j.tok);
+            const meK = await Promise.race([wkk, sleep(1500).then(() => null)]);
+            t('ревью P3-7: kick в прежнем по номеру состоянии будит ожидающих — убранный узнаёт сразу', !!meK && meK.j.me === false);
             await sleep(400);
             const kj2 = await J({ n: 'Вернулся' });
             quizCfg.kickMs = 600000;
-            t('N2: kick в прежнем (по номеру) состоянии — всё равно применён (me: false); N4: после kickMs с того же адреса снова входят', meK.j.me === false && kj2.st === 200);
+            t('N2: kick в прежнем (по номеру) состоянии — всё равно применён (me: false); N4: после kickMs с того же адреса снова входят', !!meK && meK.j.me === false && kj2.st === 200);
             // F6: не больше ipConns соединений с одного адреса
             quizCfg.ipConns = 2;
             const net = require('net'), socks = [];
@@ -18368,6 +18384,13 @@ async function serviceTests() {
 /* ---- «Викторина» (78-quiz.js, владелец 2026-12-30): очки, перемешивание, выбор вопросов, запасной набор, имена ---- */
 {
     const store = {}, X = load('bsstream.js', 'BSStream', store), Q = X.M._quiz || {};
+    if (typeof Q.podium === 'function') {
+        const P = (pid, s) => ({ pid, s, n: pid, c: 0 });
+        const pl = Q.places([P('a', 10), P('b', 10), P('c', 5), P('d', 0)]), g = Q.podium([P('a', 10), P('b', 10), P('c', 5), P('d', 0)]);
+        t('тестер: равные очки — одно место (1, 1, 3, 4); на пьедестале ничья вместе, с нулём не встают', pl.a.pl === 1 && pl.b.pl === 1 && pl.c.pl === 3 && pl.d.pl === 4 &&
+            g.length === 2 && g[0].pl === 1 && g[0].ps.length === 2 && g[1].pl === 3 && g[1].ps[0].pid === 'c' && Q.podium([P('a', 0), P('b', 0)]).length === 0 &&
+            Q.podium([P('a', 9), P('b', 8), P('c', 7), P('d', 6)]).length === 3);
+    }
     t('викторина: помощники есть (BSStream._quiz)', typeof Q.points === 'function' && typeof Q.shuffle === 'function' && typeof Q.pick === 'function' && typeof Q.phrase === 'function');
     if (typeof Q.points === 'function') {
         const T = 15000;
@@ -18412,7 +18435,7 @@ async function serviceTests() {
     t('викторина: localStorage не чистим — пишем только свои ключи bs_quiz_*', !/localStorage\.clear|removeItem\(/.test(src78) && (src78.match(/lsSet\(([A-Z_]+|'[^']*')/g) || []).every(x => /QZ_|'bs_quiz_/.test(x)));
     {
         const qh = fs.readFileSync(path.join(SRC, 'service', 'quiz.html'), 'utf8'), emo = /[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{25C0}\u{25B6}]/u;
-        t('ревью: в «Викторине» нет эмодзи (старый Tizen рисует квадратики) — ни на ТВ, ни на телефоне', !emo.test(src78) && !emo.test(qh));
+        t('ревью: в «Викторине» нет эмодзи (старый Tizen рисует квадратики) — ни на ТВ, ни на телефоне, и в CSS-escape (content:"\\2744")', !emo.test(src78) && !emo.test(qh) && !/content:\s*\\?"\\+2[5-7b][0-9a-f]{2}/i.test(src78 + qh));
         t('ревью ТВ: от ключа Gemini в localStorage ничего (список моделей — только в памяти)', !/lsSet\(QZ_TTS, JSON/.test(src78) && !/quizHash/.test(src78));
         t('ревью: свои цвета ответов (коралл, мята, золото, небо) на ТВ и телефоне, не красный/синий/жёлтый/зелёный',
             ['#FF8A7A', '#7FD1AE', '#F6C86B', '#8FB8FF'].every(c => src78.indexOf(c) >= 0 && qh.indexOf(c) >= 0) && !/#C93A50|#3572D6|#AE7A0E|#25905F/.test(src78 + qh));
