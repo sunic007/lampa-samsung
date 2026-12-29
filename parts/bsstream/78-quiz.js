@@ -823,7 +823,7 @@
                 e = E.pod[i]; x = g[i]; p = x ? x.ps[0] : null;
                 flip(e, 'bs-qz__pd--empty', !x);
                 e.bsD.style.background = p ? QZ_COLORS[p.c] : 'transparent';
-                txt(e.bsD, p ? (x.ps.length > 1 ? String(x.ps.length) : (p.n.charAt(0) || '?').toUpperCase()) : '');   // ничья на месте — сколько их
+                txt(e.bsD, p ? (x.ps.length > 1 ? String(x.pl) : (p.n.charAt(0) || '?').toUpperCase()) : '');   // ничья на месте — номер места (тестер)
                 txt(e.bsN, x ? x.ps.map(function (q) { return q.n; }).join(', ') : '');
                 txt(e.bsS, x ? quizWord(x.s, 'очко', 'очка', 'очков') : '');
                 txt(e.bsB, x ? String(x.pl) : '');
