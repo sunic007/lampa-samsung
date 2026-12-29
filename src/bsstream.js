@@ -12108,10 +12108,10 @@ var BSStream = (function () {
     var QZ_DAY = 86400000, QZ_KEEP = 30 * QZ_DAY, QZ_MAX = 8, QZ_GO = 3000, QZ_T = 15000, QZ_T_KIDS = 20000, QZ_KID = 5000, QZ_REV = 8000, QZ_BOARD = 6000, QZ_GRACE = 1300;
     var QZ_COLORS = ['#FF5A5F', '#FF9F43', '#FFD43B', '#3DDC97', '#4FC3F7', '#4D7CFE', '#A66CFF', '#FF6FB1'];
     /* значки ответов (те же на телефоне, quiz.html): снежинка, звезда, ёлка, колокольчик — свои SVG, без картинок */
-    var QZ_ICONS = ['<path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>',
-        '<path d="M12 2.5l2.9 6.2 6.6.6-5 4.5 1.5 6.7L12 17l-6 3.5 1.5-6.7-5-4.5 6.6-.6z" fill="#fff"/>',
-        '<path d="M12 2l-5 7h3l-4.5 6H10l-4 5h12l-4-5h4.5L14 9h3zM10.8 20h2.4v2.5h-2.4z" fill="#fff"/>',
-        '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l2 2H4zM9.8 20.5a2.2 2.2 0 0 0 4.4 0" fill="#fff"/>'];
+    var QZ_ICONS = ['<path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5" fill="none" stroke="#0B1326" stroke-width="2" stroke-linecap="round"/>',
+        '<path d="M12 2.5l2.9 6.2 6.6.6-5 4.5 1.5 6.7L12 17l-6 3.5 1.5-6.7-5-4.5 6.6-.6z" fill="#0B1326"/>',
+        '<path d="M12 2l-5 7h3l-4.5 6H10l-4 5h12l-4-5h4.5L14 9h3zM10.8 20h2.4v2.5h-2.4z" fill="#0B1326"/>',
+        '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l2 2H4zM9.8 20.5a2.2 2.2 0 0 0 4.4 0" fill="#0B1326"/>'];
     var QZ_CNAME = ['красный', 'оранжевый', 'жёлтый', 'зелёный', 'голубой', 'синий', 'фиолетовый', 'розовый'];
     var QZ_SETS = [{ id: 'ny', name: 'Новый год и зима' }, { id: 'kino', name: 'Кино и мультфильмы' }, { id: 'world', name: 'Традиции мира' }, { id: 'kids', name: 'Детская' }, { id: 'all', name: 'Обо всём' }];
     var QZ_NUMS = [10, 15, 20], QZ_VOLS = [40, 60, 80, 100];
@@ -12166,9 +12166,9 @@ var BSStream = (function () {
     function quizStr(s, max) { return typeof s === 'string' && s.replace(/\s+/g, '').length > 0 && s.length <= max; }
     function quizOkQ(x) {
         var i, seen = {};
-        if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !/^[\w.-]{1,40}$/.test(x.id) || !quizStr(x.q, 300) || !isArr(x.a) || x.a.length !== 4) return false;
-        if (typeof x.c !== 'number' || x.c !== Math.floor(x.c) || x.c < 0 || x.c > 3 || (x.x !== undefined && typeof x.x !== 'string')) return false;
-        for (i = 0; i < 4; i++) { if (!quizStr(x.a[i], 120) || seen['_' + x.a[i].toLowerCase()]) return false; seen['_' + x.a[i].toLowerCase()] = 1; }
+        if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !/^[\w.-]{1,40}$/.test(x.id) || !quizStr(x.q, 120) || !isArr(x.a) || x.a.length !== 4) return false;
+        if (typeof x.c !== 'number' || x.c !== Math.floor(x.c) || x.c < 0 || x.c > 3 || (x.x !== undefined && (typeof x.x !== 'string' || x.x.length > 160))) return false;   // длины — по экрану ТВ (каталог: вопрос ≤120, ответ ≤28, пояснение ≤160)
+        for (i = 0; i < 4; i++) { if (!quizStr(x.a[i], 28) || seen['_' + x.a[i].toLowerCase()]) return false; seen['_' + x.a[i].toLowerCase()] = 1; }
         return true;
     }
     function quizOkData(d) { if (!d || typeof d !== 'object' || !isArr(d.q)) return false; for (var i = 0; i < d.q.length; i++) if (quizOkQ(d.q[i])) return true; return false; }
@@ -12232,7 +12232,6 @@ var BSStream = (function () {
     /** «Бой курантов»: 31 декабря после 23:55 по часам ТВ. */
     function quizChimes(d) { return d.getMonth() === 11 && d.getDate() === 31 && d.getHours() === 23 && d.getMinutes() >= 55; }
     function quizWord(n, one, few, many) { var m = n % 10, h = n % 100; return n + ' ' + (m === 1 && h !== 11 ? one : m >= 2 && m <= 4 && (h < 12 || h > 14) ? few : many); }
-    function quizHash(s) { var h = 5381, i; for (i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h >>> 0); }
 
     /* --- вопросы: quiz.json ветки ny-data (как ny.json), память — сутки, нет ничего — запасной набор --- */
     function quizUrls() { var o = []; for (var i = 0; i < NY_URLS.length; i++) o.push(NY_URLS[i].replace(/ny\.json$/, 'quiz.json')); return o; }
@@ -12268,9 +12267,11 @@ var BSStream = (function () {
     }
 
     /* --- голос ведущего (Gemini по ключу человека) --- */
-    function qz() { return S.qz || (S.qz = { tts: {}, ttsOut: {}, models: null, audio: null, playing: '', cases: {}, sayN: 0 }); }
+    function qz() { return S.qz || (S.qz = { tts: {}, ttsOut: {}, models: null, audio: null, playing: null, queue: [], cut: false, cases: {}, sayN: 0, fails: 0, offUntil: 0 }); }
     function quizKey() { var k = ''; try { k = ytKeyGet(); } catch (e) { k = ''; } return k; }
-    function quizVoiceOn() { return lsGet(QZ_VOICE) !== '0' && !!quizKey(); }
+    /** Голос выключен на 10 минут после 3 неудач подряд (ключ не принят, нет сети) — ревью ТВ. */
+    function quizVoiceDown() { return qz().offUntil > Date.now(); }
+    function quizVoiceOn() { return lsGet(QZ_VOICE) !== '0' && !!quizKey() && !quizVoiceDown(); }
     /** «Простой» запрос к Gemini (ключ в адресе, тело text/plain — без CORS-предзапроса). cb(код, JSON или null). */
     function quizGem(method, path, body, ms, cb) {
         var key = quizKey(), x, done = false, t = 0;
@@ -12286,12 +12287,12 @@ var BSStream = (function () {
             x.send(body ? JSON.stringify(body) : null);
         } catch (e) { fin(0, null); }
     }
-    /** «…tts» модели, которые этому ключу можно (из GET models), быстрые первыми; память — сутки (по отпечатку ключа, не ключу). */
+    /** «…tts» модели, которые этому ключу можно (из GET models), быстрые первыми. Только в памяти на запуск: в localStorage
+     *  ничего от ключа (даже отпечатка) не пишем — ревью ТВ; прежний bs_quiz_tts (с отпечатком) затираем. */
     function quizTtsModels(cb) {
-        var Z = qz(), h = quizHash(quizKey()), c = null;
-        if (Z.models && Z.models.h === h) return cb(Z.models.m);
-        try { c = JSON.parse(lsGet(QZ_TTS) || 'null'); } catch (e) { c = null; }
-        if (c && c.h === h && Date.now() - (+c.at || 0) < QZ_DAY && isArr(c.m) && c.m.length) { Z.models = c; return cb(c.m); }
+        var Z = qz(), k = quizKey();
+        if (Z.models && Z.models.k === k) return cb(Z.models.m);
+        if (lsGet(QZ_TTS)) lsSet(QZ_TTS, '');
         quizGem('GET', 'models?pageSize=1000', null, 15000, function (st, j) {
             var m = [], i, x, rank = function (s) { return /lite/.test(s) ? 0 : /flash/.test(s) ? 1 : 2; };
             for (i = 0; st === 200 && j && isArr(j.models) && i < j.models.length; i++) {
@@ -12301,7 +12302,7 @@ var BSStream = (function () {
             m.sort(function (a, b) { return (rank(a) - rank(b)) || (a < b ? 1 : a > b ? -1 : 0); });
             log('викторина: голос — моделей ' + m.length + (st === 200 ? '' : ' (список не получен: ' + st + ')'));
             if (!m.length) m = YL_TTS_MODELS.slice(0);
-            else { Z.models = { h: h, at: Date.now(), m: m }; lsSet(QZ_TTS, JSON.stringify(Z.models)); }
+            else Z.models = { k: k, m: m };
             cb(m);
         });
     }
@@ -12319,28 +12320,52 @@ var BSStream = (function () {
         }
         try { return URL.createObjectURL(new Blob([u], { type: 'audio/wav' })); } catch (e) { return ''; }
     }
+    /** Адрес blob: больше не нужен — отпустить; играет сейчас — отпустит конец звука. */
+    function quizFree(e) {
+        var Z = qz();
+        e.dropped = true;
+        if (e.url && Z.playing !== e) { try { URL.revokeObjectURL(e.url); } catch (x) {} e.url = ''; }
+    }
+    /** Неудача фразы: 3 подряд (или ключ не принят) — голос выключен на 10 минут, на экране — «голос недоступен». */
+    function quizFail(hard) {
+        var Z = qz();
+        if (++Z.fails < 3 && !hard) return;
+        Z.fails = 0; Z.offUntil = Date.now() + 600000;
+        log('викторина: голос недоступен — 10 минут молча');
+        quizVoiceOff();
+        try { Lampa.Noty.show('Голос ведущего недоступен — играем без него'); } catch (e) {}
+        if (Z.screen && Z.screen.bs && Z.screen.bs.voiceDown) Z.screen.bs.voiceDown();
+    }
     /** Озвучить заранее: text → {st: 'load'|'ok'|'bad', url}. Модель упёрлась в лимит — следующая (и час её не трогаем). */
     function quizTtsPre(text) {
-        var Z = qz(), e = Z.tts[text], keys, i;
+        var Z = qz(), e = Z.tts[text], keys, i, o;
         if (!text || !quizVoiceOn()) return null;
         if (e) return e;
         keys = Object.keys(Z.tts);
-        if (keys.length >= 8) for (i = 0; i < keys.length - 4; i++) { if (Z.tts[keys[i]].url && Z.playing !== keys[i]) { try { URL.revokeObjectURL(Z.tts[keys[i]].url); } catch (x) {} } delete Z.tts[keys[i]]; }
-        e = Z.tts[text] = { st: 'load', url: '', wait: [] };
+        if (keys.length >= 8) for (i = 0; i < keys.length - 4; i++) {           // старые — вон, кроме звучащего и стоящих в очереди
+            o = Z.tts[keys[i]];
+            if (Z.playing === o || Z.queue.indexOf(o) >= 0) continue;
+            quizFree(o); delete Z.tts[keys[i]];
+        }
+        e = Z.tts[text] = { st: 'load', url: '', wait: [], dropped: false };
         quizTtsModels(function (all) {
             var now = Date.now(), list = [], q;
             for (q = 0; q < all.length; q++) if (!(Z.ttsOut[all[q]] > now)) list.push(all[q]);
             if (!list.length) list = all;
             (function next(k) {
-                if (k >= list.length) { e.st = 'bad'; log('викторина: голос недоступен — молча'); return quizTtsDone(e); }
+                if (e.dropped) { e.st = 'bad'; return quizTtsDone(e); }
+                if (k >= list.length) { e.st = 'bad'; log('викторина: фраза не озвучена'); quizFail(false); return quizTtsDone(e); }
                 quizGem('POST', 'models/' + list[k] + ':generateContent', { contents: [{ parts: [{ text: text }] }],
                     generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } } } } }, 30000, function (st, j) {
-                    var parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || [], p;
+                    var parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || [], p, bad;
                     if (st === 429) Z.ttsOut[list[k]] = Date.now() + 3600000;
-                    if (st === 401 || st === 403) { e.st = 'bad'; log('викторина: голос — ключ не принят (' + st + ')'); return quizTtsDone(e); }
+                    bad = st === 401 || st === 403 || (st === 400 && /API_KEY_INVALID|API key not valid/.test(JSON.stringify(j || '')));
+                    if (bad) { e.st = 'bad'; log('викторина: голос — ключ не принят (' + st + ')'); quizFail(true); return quizTtsDone(e); }
+                    if (st === 0) { e.st = 'bad'; quizFail(false); return quizTtsDone(e); }   // нет сети — другие модели не помогут
                     for (p = 0; st === 200 && p < parts.length; p++) if (parts[p] && parts[p].inlineData && parts[p].inlineData.data) {
                         e.url = quizWav(parts[p].inlineData.data, parts[p].inlineData.mimeType);
-                        if (e.url) { e.st = 'ok'; return quizTtsDone(e); }
+                        if (e.url && e.dropped) { quizFree(e); e.st = 'bad'; return quizTtsDone(e); }   // пока озвучивалась, её уже выбросили
+                        if (e.url) { e.st = 'ok'; Z.fails = 0; return quizTtsDone(e); }
                     }
                     next(k + 1);
                 });
@@ -12349,28 +12374,38 @@ var BSStream = (function () {
         return e;
     }
     function quizTtsDone(e) { var w = e.wait; e.wait = []; for (var i = 0; i < w.length; i++) w[i](); }
-    /** Сказать: готово — сразу; ещё озвучивается — когда будет готово, если за это время не попросили сказать другое. */
-    function quizSay(text) {
-        var Z = qz(), e = quizTtsPre(text), my;
+    /** Сказать. after = false — вместо всего, что ждёт (звучащее обрывается, когда новая фраза готова); after = true — в очередь
+     *  за звучащим и ждущими (вступление договорится до вопроса — ревью ТВ). Запросов, которые потом выбросят, нет. */
+    function quizSay(text, after) {
+        var Z = qz(), e = quizTtsPre(text);
         if (!e) return;
-        my = ++Z.sayN;
-        var play = function () {
-            var a, vol, pr;
-            if (Z.sayN !== my || e.st !== 'ok') return;
-            quizHush();
-            try {
-                a = Z.audio = new Audio(e.url); vol = parseInt(lsGet(QZ_VOL), 10);
-                a.volume = (QZ_VOLS.indexOf(vol) >= 0 ? vol : 100) / 100;
-                Z.playing = text;
-                a.onended = a.onerror = function () { if (Z.audio === a) { Z.audio = null; Z.playing = ''; } };
-                pr = a.play();
-                if (pr && pr.then) pr.then(null, function () {});
-            } catch (x) { Z.audio = null; }
-        };
-        if (e.st === 'load') e.wait.push(play); else play();
+        if (!after) { Z.queue = []; Z.cut = true; }
+        if (Z.queue.indexOf(e) < 0) Z.queue.push(e);
+        Z.sayN++;
+        quizPump();
     }
-    function quizHush() { var Z = qz(), a = Z.audio; Z.audio = null; Z.playing = ''; if (a) { try { a.pause(); a.onended = a.onerror = null; a.removeAttribute('src'); } catch (e) {} } }
-    function quizVoiceOff() { var Z = qz(), k; quizHush(); Z.sayN++; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].url) { try { URL.revokeObjectURL(Z.tts[k].url); } catch (e) {} } Z.tts = {}; }
+    function quizPump() {
+        var Z = qz(), e = Z.queue[0], a, vol, pr;
+        while (e && (e.st === 'bad' || e.dropped)) { Z.queue.shift(); e = Z.queue[0]; }
+        if (!e) return;
+        if (e.st === 'load') { if (!e.pw) { e.pw = 1; e.wait.push(function () { e.pw = 0; quizPump(); }); } return; }
+        if (Z.audio && !Z.cut) return;                                // играет — следующая после конца
+        Z.cut = false; Z.queue.shift();
+        quizStop();
+        try {
+            a = Z.audio = new Audio(e.url); vol = parseInt(lsGet(QZ_VOL), 10);
+            a.volume = (QZ_VOLS.indexOf(vol) >= 0 ? vol : 100) / 100;
+            Z.playing = e;
+            a.onended = a.onerror = function () { if (Z.audio !== a) return; Z.audio = null; Z.playing = null; if (e.dropped) quizFree(e); quizPump(); };
+            pr = a.play();
+            if (pr && pr.then) pr.then(null, function () {});
+        } catch (x) { Z.audio = null; Z.playing = null; }
+    }
+    /** Оборвать звучащее (очередь не трогает). */
+    function quizStop() { var Z = qz(), a = Z.audio, e = Z.playing; Z.audio = null; Z.playing = null; if (a) { try { a.pause(); a.onended = a.onerror = null; a.removeAttribute('src'); } catch (x) {} } if (e && e.dropped) quizFree(e); }
+    /** Замолчать: звучащее и очередь. */
+    function quizHush() { var Z = qz(); Z.queue = []; Z.cut = false; Z.sayN++; quizStop(); }
+    function quizVoiceOff() { var Z = qz(), k; quizHush(); for (k in Z.tts) if (Z.tts.hasOwnProperty(k)) quizFree(Z.tts[k]); Z.tts = {}; }
     /** Падежи имени игрока — один запрос к текстовой модели при входе; cb(падежи или null). Память — на запуск. */
     function quizCases(name, cb) {
         var Z = qz(), k = name.toLowerCase(), plain = function (s) { return s.toLowerCase().replace(/ё/g, 'е'); };
@@ -12393,6 +12428,11 @@ var BSStream = (function () {
         })(0);
     }
 
+    /** Игра с телефонов есть только в приложении .wgt на ТВ Samsung (служба Tizen): на Android, в браузере и MSX — так и сказать (правило 17). */
+    function quizSamsung() {
+        if (S.qzForce !== undefined) return !!S.qzForce;           // для проверок (browser-smoke)
+        try { return window.BSDevice && fn(window.BSDevice, 'samsungApp') ? !!window.BSDevice.samsungApp() : typeof tizen !== 'undefined' && !!tizen.application; } catch (e) { return false; }
+    }
     function quizOpen() {
         var a = null;
         try { a = Lampa.Activity.active(); } catch (e) {}
@@ -12406,7 +12446,7 @@ var BSStream = (function () {
     function QuizScreen(object) {
         var self = this, html = div('bs-qz'), dead = false;
         var E = {}, G = { ph: 'boot', pl: [], seq: 0, gen: '', secret: karRnd(24), port: 0, ip: '', lan: false, off: 0, rtt: 1e9, qs: [], i: 0, n: 0, cur: null, kick: [], pushN: 0, chimed: false, set: 'ny', N: 10, plAt: 0, fb: 0 };
-        var timers = { poll: 0, step: 0, next: 0, cnt: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false;
+        var timers = { poll: 0, step: 0, next: 0, cnt: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null;
         this.create = function () { try { build(); } catch (e) { log('викторина:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function flip(el, c, on) { if (!el) return; var has = (' ' + el.className + ' ').indexOf(' ' + c + ' ') >= 0; if (has === !!on) return; el.className = on ? el.className + ' ' + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
@@ -12419,7 +12459,7 @@ var BSStream = (function () {
             html.style.fontSize = ytEm() + 'px';                     // размер — от экрана (1em = ширина / 120), как у «YouTube»
             for (i = 0; i < 3; i++) div('bs-qz__sn bs-qz__sn' + i, html);   // три снежинки (::before), во время вопроса их нет
             top = div('bs-qz__top', html);
-            div('bs-qz__name', top, '🎄 Викторина');
+            div('bs-qz__name', top, 'Викторина');
             E.sub = div('bs-qz__sub', top);
             /* сбор игроков */
             lob = E.lobby = div('bs-qz__lobby', html);
@@ -12446,8 +12486,9 @@ var BSStream = (function () {
             E.a = [];
             for (i = 0; i < 4; i++) { a = div('bs-qz__a bs-qz__a' + i, E.ans); a.bsL = div('bs-qz__al bs-qz__al' + i, a); a.bsT = div('bs-qz__at', a); a.bsC = div('bs-qz__ac', a); E.a.push(a); }
             E.x = div('bs-qz__x', play);
-            E.got = div('bs-qz__got', play);
-            E.pc = []; b = div('bs-qz__pcs', play); for (i = 0; i < QZ_MAX; i++) E.pc.push(chip(b));
+            b = div('bs-qz__foot', play);                         // кто ответил — внизу экрана, не сразу под ответами
+            E.got = div('bs-qz__got', b);
+            E.pc = []; b = div('bs-qz__pcs', b); for (i = 0; i < QZ_MAX; i++) E.pc.push(chip(b));
             /* таблица */
             E.board = div('bs-qz__board', html);
             E.bT = div('bs-qz__h', E.board, 'Таблица');
@@ -12469,7 +12510,7 @@ var BSStream = (function () {
             G.N = quizGet(QZ_NUM, QZ_NUMS, 10);
             setPh('lobby');
             paintLobby();
-            quizData(function (d) { if (dead) return; dataD = d; paintLobby(); });
+            quizData(function (d) { if (dead) return; dataD = d; setsC = null; paintLobby(); });
             room();
         }
         function setPh(ph) {
@@ -12477,8 +12518,15 @@ var BSStream = (function () {
             html.className = 'bs-qz bs-qz--' + (ph === 'q' || ph === 'rev' ? 'play' : ph) + (ph === 'rev' ? ' bs-qz--rev' : '');
         }
         function setName(id) { var d = dataD && dataD.sets, i; if (d && typeof d[id] === 'string' && d[id] && d[id].length < 40) return d[id]; for (i = 0; i < QZ_SETS.length; i++) if (QZ_SETS[i].id === id) return QZ_SETS[i].name; return id; }
-        function setCount(id) { var n = 0, i, q = dataD ? dataD.q : []; for (i = 0; i < q.length; i++) if ((q[i].set === id || id === 'all') && quizOkQ(q[i]) && (!q[i].l || q[i].l === 'ru')) n++; return n; }
-        function sets() { var o = [], i; for (i = 0; i < QZ_SETS.length; i++) if (!dataD || setCount(QZ_SETS[i].id) > 0) o.push(QZ_SETS[i].id); return o.length ? o : ['all']; }
+        /** Наборы, в которых есть вопросы: считаются один раз, когда пришёл каталог (не на каждую кнопку пульта — правило 25). */
+        function sets() {
+            var o = [], i, n = {}, q, all = 0;
+            if (!dataD) { for (i = 0; i < QZ_SETS.length; i++) o.push(QZ_SETS[i].id); return o; }
+            if (setsC) return setsC;
+            for (i = 0; i < dataD.q.length; i++) { q = dataD.q[i]; if (quizOkQ(q) && (!q.l || q.l === 'ru')) { n['_' + q.set] = (n['_' + q.set] || 0) + 1; all++; } }
+            for (i = 0; i < QZ_SETS.length; i++) if (QZ_SETS[i].id === 'all' ? all > 0 : n['_' + QZ_SETS[i].id] > 0) o.push(QZ_SETS[i].id);
+            return (setsC = o.length ? o : ['all']);
+        }
 
         /* --- связь со службой --- */
         function svc(method, p, body, cb) {
@@ -12494,7 +12542,7 @@ var BSStream = (function () {
         function local(sv) { return sv - G.off; }               // часы службы → часы ТВ
         function room() {
             var B = quizApi();
-            if (!B) return noRoom('Игра с телефонов работает на телевизоре Samsung с приложением Sunic Apps: на этом устройстве её пока нет.');
+            if (!B || !quizSamsung()) return noRoom('Викторина пока работает только в приложении Sunic Apps для телевизора Samsung.');
             txt(E.url, 'Готовим QR-код…');
             B.quizReady(function (ok) {
                 if (dead) return;
@@ -12524,7 +12572,7 @@ var BSStream = (function () {
         function pollSoon(ms) { clearTimeout(timers.poll); if (!dead && G.lan) timers.poll = setTimeout(poll, ms); }
         function eat(j) {
             var items = isArr(j.items) ? j.items.slice() : [], i, x, g = String(j.gen || '');
-            if (g !== G.gen) { G.gen = g; G.seq = 0; }
+            if (g !== G.gen) { G.gen = g; G.seq = 0; G.rtt = 1e9; }   // служба перезапустилась — её часы с нуля
             items.sort(function (a, b) { return (a && +a.s || 0) - (b && +b.s || 0); });
             for (i = 0; i < items.length; i++) {
                 x = items[i];
@@ -12539,7 +12587,7 @@ var BSStream = (function () {
                 if (st !== 200 || !j || j.ok !== true) return;
                 if (!j.open) {                                       // служба перезапустилась или закрыла комнату — открыть снова тем же кодом
                     svc('POST', '/quiz/start', { secret: G.secret }, function (s2, j2) {
-                        if (s2 === 200 && j2 && j2.ok && (j2.port | 0) > 0) { G.port = j2.port | 0; G.ip = j2.ip || G.ip; G.gen = String(j2.gen || ''); G.seq = 0; G.pl = []; paintQr(); toLobby(); }
+                        if (s2 === 200 && j2 && j2.ok && (j2.port | 0) > 0) { G.rtt = 1e9; G.port = j2.port | 0; G.ip = j2.ip || G.ip; G.gen = String(j2.gen || ''); G.seq = 0; G.pl = []; paintQr(); toLobby(); }
                     });
                     return;
                 }
@@ -12558,19 +12606,24 @@ var BSStream = (function () {
         }
         /** Состояние телефонам; ask — открыть вопрос; cb(ответ службы или null). */
         function push(ask, cb) {
-            var body = { secret: G.secret, seq: ++G.pushN, st: stOut() };
+            var body = { secret: G.secret, seq: ++G.pushN, st: stOut() }, k = G.kick.slice();
             if (ask) body.ask = ask;
-            if (G.kick.length) { body.kick = G.kick; G.kick = []; }
+            if (k.length) body.kick = k;
             if (!G.lan) { if (cb) cb(null); return; }
-            svc('POST', '/quiz/state', body, function (st, j) { if (cb) cb(st === 200 && j && j.ok ? j : null); });
+            svc('POST', '/quiz/state', body, function (st, j) {
+                var ok = st === 200 && j && j.ok;
+                if (ok && k.length) G.kick = G.kick.filter(function (x) { return k.indexOf(x) < 0; });   // забываем, только когда служба приняла
+                if (cb) cb(ok ? j : null);
+            });
         }
         function byPid(pid) { for (var i = 0; i < G.pl.length; i++) if (G.pl[i].pid === pid) return G.pl[i]; return null; }
         function onJoin(m) {
-            var n = typeof m.n === 'string' ? m.n.replace(/[\u0000-\u001f<>&"'`]/g, '').slice(0, 20) : '', p;
+            var n = typeof m.n === 'string' ? m.n.replace(/[\u0000-\u001f<>&"`]/g, '').slice(0, 20) : '', p, c = m.c | 0;   // апостроф остаётся (O'tkir)
             if (typeof m.pid !== 'string' || !n || byPid(m.pid) || G.pl.length >= QZ_MAX) return;
-            p = { pid: m.pid, n: n, c: (m.c | 0) % QZ_COLORS.length, kid: m.kid === true, s: 0, cs: null };
+            if (c < 0 || c >= QZ_COLORS.length) c = 0;
+            p = { pid: m.pid, n: n, c: c, kid: m.kid === true, s: 0, cs: null };
             G.pl.push(p);
-            try { Lampa.Noty.show(karEsc('📱 ' + n + ' — в игре')); } catch (e) {}
+            try { Lampa.Noty.show(karEsc(n + ' — в игре')); } catch (e) {}
             if (quizVoiceOn()) quizCases(n, function (cs) { p.cs = cs; });
             if (G.ph === 'lobby') paintLobby();
             if (G.ph !== 'q') push();
@@ -12594,7 +12647,7 @@ var BSStream = (function () {
             for (i = 0; i < G.pl.length; i++) G.pl[i].s = 0;
             G.i = 0; G.chimed = false;
             quizSay(again ? 'Ещё одна игра! Поехали.' : 'Начинаем игру! Слушайте внимательно.');
-            quizTtsPre(G.qs[0].q);
+            G.sayAfter = true;                                     // вопрос — после вступления, не вместо него
             ask();
         }
         function ask() {
@@ -12606,10 +12659,13 @@ var BSStream = (function () {
             setPh('q');
             area = 'play';
             paintQ();
-            quizSay(q.q);
+            quizSay(q.q, !!G.sayAfter); G.sayAfter = false;
+            G.cur.revT = 'Правильный ответ — ' + s.a[s.c] + '.';
+            quizTtsPre(G.cur.revT);                                // ответ озвучиваем заранее, пока идёт вопрос
+            var c0 = G.cur;
             push({ n: G.cur.n, go: QZ_GO, T: T, Tk: T + QZ_KID, q: q.q, a: s.a }, function (j) {
                 var c = G.cur, kids = false, i;
-                if (dead || !c || c.q !== q || G.ph !== 'q') return;
+                if (dead || !c || c !== c0 || G.ph !== 'q') return;
                 if (!j) {                                           // служба не ответила — без неё вопрос не открыть
                     try { Lampa.Noty.show('Нет связи со службой Sunic Apps — игра остановлена'); } catch (e) {}
                     return toLobby();
@@ -12637,7 +12693,7 @@ var BSStream = (function () {
             left = Math.max(0, Math.ceil((c.endL - now) / 1000));
             txt(E.sec, left + ' с');
             if (now >= c.endMax + QZ_GRACE) return lastPoll();
-            if (now >= c.endL && !c.timeSaid) { c.timeSaid = true; quizSay('Время вышло!'); }
+            if (now >= c.endMax && !c.timeSaid) { c.timeSaid = true; quizSay('Время вышло!'); }   // когда вышло время у всех, и у «Ребёнка»
             timers.step = setTimeout(step, now < c.endL ? Math.min(1000, (c.endL - now) % 1000 + 10) : Math.min(500, c.endMax + QZ_GRACE - now + 5));
         }
         /** Конец времени + запас: последний опрос (ответы, пришедшие в последнюю секунду) — и показать ответ. */
@@ -12670,7 +12726,8 @@ var BSStream = (function () {
             paintRev();
             push();
             quizSeenAdd([c.q.id], Date.now());
-            quizSay('Правильный ответ — ' + c.a[c.c] + '. ' + (best ? quizPhrase('fast', best) : 'Никто не ответил верно.'));
+            quizSay(c.revT);                                       // готова заранее (ask)
+            quizSay(best ? quizPhrase('fast', best) : 'Никто не ответил верно.', true);   // своей фразой следом
             if (G.qs[G.i + 1]) quizTtsPre(G.qs[G.i + 1].q);       // голос следующего вопроса — заранее, пока виден ответ
             timers.next = setTimeout(next, QZ_REV);
         }
@@ -12679,7 +12736,7 @@ var BSStream = (function () {
             if (dead) return;
             if (G.i + 1 >= G.qs.length) return final();
             G.i++;
-            if (G.i % 5 === 0) { setPh('board'); paintBoard(); push(); quizSay('Промежуточные итоги. Смотрим, кто впереди!'); timers.next = setTimeout(ask, QZ_BOARD); paint(); return; }
+            if (G.i % 5 === 0) { setPh('board'); paintBoard(); push(); quizSay('Промежуточные итоги. Смотрим, кто впереди!'); G.sayAfter = true; timers.next = setTimeout(ask, QZ_BOARD); paint(); return; }
             ask();
         }
         function final() {
@@ -12702,7 +12759,7 @@ var BSStream = (function () {
             var tick = function () {
                 var d = new Date(), mid = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0).getTime(), left = mid - d.getTime(), m, s;
                 if (dead || G.ph !== 'pause') return;
-                if (d.getMonth() === 0 && d.getDate() === 1) { txt(E.pauseT, 'С Новым годом! 🎆'); quizSay('С Новым годом! Счастья, здоровья и чудес! А теперь продолжаем игру.'); timers.next = setTimeout(ask, 12000); return; }
+                if (d.getMonth() === 0 && d.getDate() === 1) { txt(E.pauseT, 'С Новым годом!'); quizSay('С Новым годом! Счастья, здоровья и чудес! А теперь продолжаем игру.'); G.sayAfter = true; timers.next = setTimeout(ask, 12000); return; }
                 m = Math.floor(left / 60000); s = Math.floor(left / 1000) % 60;
                 txt(E.pauseT, 'До Нового года ' + m + ':' + (s < 10 ? '0' : '') + s);
                 timers.next = setTimeout(tick, 1000 - (d.getTime() % 1000) + 5);
@@ -12726,7 +12783,8 @@ var BSStream = (function () {
             if (!p) return;
             c.bsD.style.background = c.style.borderColor = QZ_COLORS[p.c] || QZ_COLORS[0];
             txt(c.bsD, (p.n.charAt(0) || '?').toUpperCase());
-            txt(c.bsN, p.n + (p.kid ? ' 🧒' : ''));
+            txt(c.bsN, p.n);
+            flip(c, 'bs-qz__pc--kid', !!p.kid);                  // «Ребёнок» — значок «+5 с» (CSS), без эмодзи
             txt(c.bsS, sub || '');
         }
         function paintLobby() {
@@ -12737,7 +12795,7 @@ var BSStream = (function () {
             txt(E.plT, G.pl.length ? 'Игроки · ' + G.pl.length + ' из ' + QZ_MAX : 'Игроки — ждём первого');
             txt(E.rows.set.bsK, 'Набор'); txt(E.rows.set.bsV, '‹ ' + setName(G.set) + ' ›');
             txt(E.rows.num.bsK, 'Вопросов'); txt(E.rows.num.bsV, '‹ ' + G.N + ' ›');
-            txt(E.rows.voice.bsK, 'Голос ведущего'); txt(E.rows.voice.bsV, !v ? 'Включить голос ведущего (QR)' : on ? '‹ Вкл ›' : '‹ Выкл ›');
+            txt(E.rows.voice.bsK, 'Голос ведущего'); txt(E.rows.voice.bsV, !v ? 'Включить голос ведущего (QR)' : quizVoiceDown() ? 'Голос недоступен — попробую через 10 минут' : on ? '‹ Вкл ›' : '‹ Выкл ›');
             txt(E.rows.vol.bsK, 'Громкость голоса'); txt(E.rows.vol.bsV, '‹ ' + vol + '% ›');
             flip(E.rows.vol, 'hide', !v || !on);
             flip(E.start, 'bs-qz__btn--off', !G.pl.length || !G.lan);
@@ -12829,8 +12887,8 @@ var BSStream = (function () {
             fEl = el;
             if (el) flip(el, 'focus', true);
             h = G.ph === 'lobby' ? (area === 'pl' ? 'ОК на игроке — убрать его из игры' : area === 'start' ? (G.pl.length ? 'ОК — начать игру' : 'Ждём игроков: отсканируйте QR-код телефоном') :
-                area === 'voice' && !quizKey() ? 'ОК — подключить свой ключ Gemini с телефона' : '◀ ▶ — изменить')
-                : G.ph === 'q' ? '«Назад» — пауза' : G.ph === 'rev' ? 'ОК — следующий вопрос' : G.ph === 'final' ? '◀ ▶ и ОК — что дальше' : G.ph === 'pause' ? '«Назад» — пауза' : '';
+                area === 'voice' && !quizKey() ? 'ОК — подключить свой ключ Gemini с телефона' : 'Влево и вправо — изменить')
+                : G.ph === 'q' ? '«Назад» — пауза' : G.ph === 'rev' ? 'ОК — следующий вопрос' : G.ph === 'final' ? 'Влево, вправо и ОК — что дальше' : G.ph === 'pause' ? '«Назад» — пауза' : '';
             txt(E.hint, h);
         }
         function move(dir) {
@@ -12905,15 +12963,37 @@ var BSStream = (function () {
             if (menuOpen) return;
             if (G.ph === 'lobby') return Lampa.Activity.backward();
             if (G.ph === 'final') return toLobby();
+            hold();
             menuOpen = true;
+            menuAct = function (v) {
+                menuOpen = false; menuAct = null;
+                Lampa.Controller.toggle('content');
+                if (v === 'lobby') return toLobby();
+                if (v === 'exit') return Lampa.Activity.backward();
+                resume();
+            };
             Lampa.Select.show({ title: 'Пауза', items: [{ title: 'Продолжить игру', v: 'go' }, { title: 'Закончить и вернуться к игрокам', v: 'lobby' }, { title: 'Выйти из викторины', v: 'exit' }],
-                onBack: function () { menuOpen = false; Lampa.Controller.toggle('content'); },
-                onSelect: function (it) {
-                    menuOpen = false;
-                    Lampa.Controller.toggle('content');
-                    if (it.v === 'lobby') return toLobby();
-                    if (it.v === 'exit') return Lampa.Activity.backward();
-                } });
+                onBack: function () { if (menuAct) menuAct('go'); },
+                onSelect: function (it) { if (menuAct) menuAct(it.v); } });
+        }
+        /** Настоящая пауза (ревью ТВ): таймеры стоят, голос молчит, телефоны видят «Пауза», служба не принимает ответы
+         *  (состояние не «q» — вопрос закрыт). Вопрос, на котором встали, после паузы задаётся заново со свежими «3‑2‑1». */
+        function hold() {
+            if (G.ph === 'hold') return;
+            G.held = G.ph;
+            clearAll(); quizHush();
+            if (G.ph === 'q') G.cur = null;
+            setPh('hold');
+            txt(E.pauseT, 'Пауза');
+            push(); paint();
+        }
+        function resume() {
+            var h = G.held;
+            G.held = '';
+            if (dead || G.ph !== 'hold') return;
+            if (h === 'rev') return next();
+            if (h === 'pause') return chimes();
+            ask();                                                 // q — тот же вопрос заново; board — следующий
         }
         this.start = function () {
             if (dead) return;
@@ -12928,7 +13008,7 @@ var BSStream = (function () {
             C.toggle('content');
             quizUnder(true);
         };
-        this.pause = function () { quizUnder(false); };
+        this.pause = function () { quizUnder(false); quizHush(); };   // экран закрыла другая активность — голос молчит
         this.stop = function () {};
         this.destroy = function () {
             var B = quizApi();
@@ -12941,7 +13021,8 @@ var BSStream = (function () {
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         // для проверок (tests/browser-smoke.mjs --quiz-only)
-        this.bs = { move: move, enter: enter, back: back, state: function () { var c = G.cur; return { ph: G.ph, area: area, pl: G.pl.length, i: G.i, n: G.qs.length, lan: G.lan, url: G.lan ? lanUrl() : '', fb: G.fb,
+        this.bs = { move: move, enter: enter, back: back, voiceDown: function () { if (G.ph === 'lobby') paintLobby(); },
+            pick: function (v) { var f = menuAct; if (!menuOpen || !f) return false; menuAct = null; try { Lampa.Select.close(); } catch (e) {} f(v); return true; }, state: function () { var c = G.cur; return { ph: G.ph, area: area, pl: G.pl.length, i: G.i, n: G.qs.length, lan: G.lan, url: G.lan ? lanUrl() : '', fb: G.fb,
             cur: c ? { n: c.n, c: c.c, q: c.q.q, a: c.a.slice(), opened: !!c.opened, res: c.res, fast: c.fast } : null, scores: G.pl.map(function (p) { return { n: p.n, s: p.s, pid: p.pid }; }) }; } };
     }
     function quizUnder(on) { try { document.body.classList[on ? 'add' : 'remove']('bs-qz-on'); } catch (e) {} }
@@ -12971,9 +13052,11 @@ var BSStream = (function () {
             'body.bs-qz-on .activity:not(.activity--active),body.bs-qz-on .bs-tn{visibility:hidden}' +
             '.bs-qz .hide{display:none!important}' +
             '.bs-qz__top{' + flex + ';' + mid + ';margin-bottom:1em}' +
+            '.bs-qz__name:before{content:"";display:inline-block;width:1em;height:1em;margin-right:.3em;vertical-align:-.12em;background:url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2l-5 7h3l-4.5 6H10l-4 5h12l-4-5h4.5L14 9h3zM10.8 20h2.4v2.5h-2.4z" fill="#7FD1AE"/></svg>') + '") no-repeat 50% 50%;background-size:100% 100%}' +
             '.bs-qz__name{font-size:2.8em;font-weight:900;margin-right:.6em;white-space:nowrap}' +
             '.bs-qz__sub{font-size:1.8em;color:' + FOG + ';' + ell + '}' +
             '.bs-qz__lobby,.bs-qz__play,.bs-qz__board,.bs-qz__final,.bs-qz__pause{display:none}' +
+            '.bs-qz--hold .bs-qz__pause{display:block}' +
             '.bs-qz--lobby .bs-qz__lobby{' + flex + '}.bs-qz--play .bs-qz__play,.bs-qz--board .bs-qz__board,.bs-qz--final .bs-qz__final,.bs-qz--pause .bs-qz__pause{display:block}' +
             '.bs-qz__left{width:22em;margin-right:3em;text-align:center;-webkit-flex-shrink:0;flex-shrink:0}' +
             '.bs-qz__qr{width:20em;height:20em;margin:0 auto;background:#fff;border-radius:1em;overflow:hidden}' +
@@ -12985,6 +13068,7 @@ var BSStream = (function () {
             '.bs-qz__pls{' + flex + ';' + wrap + ';min-height:3.4em;margin-bottom:.4em}' +
             '.bs-qz__pc{' + flex + ';' + mid + ';background:' + DUSK + ';border:.15em solid transparent;border-radius:2em;padding:.2em .9em .2em .2em;margin:0 .6em .6em 0;max-width:22em;-webkit-transition:opacity .3s;transition:opacity .3s}' +
             '.bs-qz__pc.focus{' + RING + '}' +
+            '.bs-qz__pc--kid:after{content:"+5\\00a0с";font-size:1.8em;font-weight:800;color:' + SUN + ';margin-left:.4em;white-space:nowrap}' +
             '.bs-qz__dot{width:1.5em;height:1.5em;border-radius:50%;' + flex + ';' + mid + ';' + center + ';font-size:1.8em;font-weight:800;color:#0B1326;-webkit-flex-shrink:0;flex-shrink:0}' +
             '.bs-qz__pn{font-size:1.8em;margin-left:.4em;' + ell + '}' +
             '.bs-qz__ps{font-size:1.8em;margin-left:.6em;color:' + SUN + ';font-weight:700;white-space:nowrap}' +
@@ -13002,17 +13086,19 @@ var BSStream = (function () {
             '.bs-qz__count{position:absolute;right:6%;top:24%;font-size:6em;font-weight:800;color:' + SUN + '}' +
             '.bs-qz__q{font-size:2.8em;font-weight:900;line-height:1.25;min-height:2.5em;max-height:3.75em;overflow:hidden;margin-bottom:.6em;padding-right:3em}' +
             '.bs-qz__ans{' + flex + ';' + wrap + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}' +
-            '.bs-qz__a{width:49%;box-sizing:border-box;' + flex + ';' + mid + ';height:4.4em;border-radius:1.2em;margin-bottom:.8em;padding:0 1em;color:#fff;-webkit-transition:opacity .3s;transition:opacity .3s}' +
-            '.bs-qz__a0{background:#B32F43;background:-webkit-linear-gradient(135deg,#C93A50,#9E2639);background:linear-gradient(135deg,#C93A50,#9E2639)}.bs-qz__a1{background:#2A62C0;background:-webkit-linear-gradient(135deg,#3572D6,#2253A6);background:linear-gradient(135deg,#3572D6,#2253A6)}' +
-            '.bs-qz__a2{background:#9A6A08;background:-webkit-linear-gradient(135deg,#AE7A0E,#865B05);background:linear-gradient(135deg,#AE7A0E,#865B05)}.bs-qz__a3{background:#1E7A51;background:-webkit-linear-gradient(135deg,#25905F,#186643);background:linear-gradient(135deg,#25905F,#186643)}' +
+            '.bs-qz__a{width:49%;box-sizing:border-box;' + flex + ';' + mid + ';height:8em;border-radius:1.2em;margin-bottom:1em;padding:0 1.4em;color:#0B1326;-webkit-transition:opacity .3s;transition:opacity .3s}' +
+            // свои цвета (не красный/синий/жёлтый/зелёный — это узнаваемый вид чужой игры): коралл, мята, золото, небо; тёмный текст #0B1326 — контраст 8–11:1
+            '.bs-qz__a0{background:#FF8A7A;background:-webkit-linear-gradient(135deg,#FF9A8C,#FF8A7A);background:linear-gradient(135deg,#FF9A8C,#FF8A7A)}.bs-qz__a1{background:#7FD1AE;background:-webkit-linear-gradient(135deg,#8FDDBB,#7FD1AE);background:linear-gradient(135deg,#8FDDBB,#7FD1AE)}' +
+            '.bs-qz__a2{background:#F6C86B;background:-webkit-linear-gradient(135deg,#F8D27E,#F6C86B);background:linear-gradient(135deg,#F8D27E,#F6C86B)}.bs-qz__a3{background:#8FB8FF;background:-webkit-linear-gradient(135deg,#A0C3FF,#8FB8FF);background:linear-gradient(135deg,#A0C3FF,#8FB8FF)}' +
             '.bs-qz__ans--off .bs-qz__a>div{opacity:.3}' +
-            '.bs-qz__a--no{opacity:.35}.bs-qz__a--ok{box-shadow:inset 0 0 0 6px #fff}' +
-            '.bs-qz__al{width:3em;height:3em;border-radius:50%;background:rgba(0,0,0,.25) no-repeat 50% 50%;background-size:1.8em 1.8em;margin-right:1em;-webkit-flex-shrink:0;flex-shrink:0}' +
+            '.bs-qz__a--no{opacity:.35}.bs-qz__a--ok{box-shadow:0 0 0 .35em #fff}' +
+            '.bs-qz__al{width:4em;height:4em;border-radius:50%;background:rgba(11,19,38,.14) no-repeat 50% 50%;background-size:2.4em 2.4em;margin-right:1.2em;-webkit-flex-shrink:0;flex-shrink:0}' +
             QZ_ICONS.map(function (d, i) { return '.bs-qz__al' + i + '{background-image:url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' + d + '</svg>') + '")}'; }).join('') +
-            '.bs-qz__at{font-size:2.1em;font-weight:800;' + grow + ';' + ell + '}' +
+            '.bs-qz__at{font-size:2.4em;font-weight:800;' + grow + ';' + ell + '}' +
             '.bs-qz__ac{font-size:1.9em;font-weight:800;white-space:nowrap;margin-left:.4em}' +
             '.bs-qz__x{font-size:1.8em;color:' + FOG + ';min-height:1.3em;margin:.1em 0 .4em;' + ell + '}' +
             '.bs-qz__got{font-size:1.9em;font-weight:700;margin-bottom:.4em}' +
+            '.bs-qz__foot{position:absolute;left:6.4em;right:6.4em;bottom:-webkit-calc(5vh + 3.4em);bottom:calc(5vh + 3.4em)}' +
             '.bs-qz__pcs{' + flex + ';' + wrap + '}' +
             '.bs-qz--play .bs-qz__pc{opacity:.4}.bs-qz--play .bs-qz__pc--on{opacity:1}' +
             '.bs-qz__br{' + flex + ';' + mid + ';height:3.1em;padding:0 1em;margin-bottom:.35em;border-radius:1em;background:' + DUSK + ';max-width:44em}' +
@@ -14501,7 +14587,7 @@ var BSStream = (function () {
             mode: ytMode, net: ytNet, use: ytUse, menu: ytMenu, link: { blocks: ylBlocks, lateOk: ylLateOk, retryMs: ylRetryMs, front: ylFront, prompt: ylPrompt, json: ylJson, num: ylNum, norm: ylNorm, err: ylErr, text: ylText, audio: ylAudio, pcm: ylPcm, trim: ylTrim,
                 TR: YL_TR_MODELS, TTS: YL_TTS_MODELS, API: YL_API, KEEP: YL_KEEP } },
         _quiz: { points: quizPoints, shuffle: quizShuffle, pick: quizPick, okQ: quizOkQ, okData: quizOkData, fallback: QZ_FALLBACK, seen: quizSeen, seenAdd: quizSeenAdd,
-            casesOk: quizCasesOk, phrase: quizPhrase, chimes: quizChimes, urls: quizUrls, data: quizData, open: quizOpen, cur: function () { return qz().screen || null; }, Screen: QuizScreen, COMP: C_QZ, COLORS: QZ_COLORS },
+            casesOk: quizCasesOk, phrase: quizPhrase, chimes: quizChimes, urls: quizUrls, data: quizData, open: quizOpen, force: function (v) { S.qzForce = v; }, cur: function () { return qz().screen || null; }, Screen: QuizScreen, COMP: C_QZ, COLORS: QZ_COLORS },
         _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, billRow: svcBillRow, chart: { data: chartData, row: chartRow, fresh: chartFresh, ok: chartOk, URLS: CHART_URLS, KEY: CHART_KEY, TTL: CHART_TTL, OLD: CHART_OLD }, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },

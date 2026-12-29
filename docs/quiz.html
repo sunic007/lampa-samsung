@@ -16,7 +16,8 @@ body{margin:0;min-height:100vh;color:var(--tx);font:17px/1.4 system-ui,-apple-sy
 button,input{font:inherit;color:inherit}
 .wrap{max-width:560px;margin:0 auto;padding:calc(10px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px}
-h1{margin:0;font-size:26px;line-height:1.2;font-weight:900;letter-spacing:-.01em}
+h1{margin:0;font-size:26px;line-height:1.2;font-weight:900;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
+h1 svg{width:30px;height:30px;flex-shrink:0}
 .langs{display:flex;gap:2px;flex-shrink:0}
 .langs button{min-width:44px;min-height:44px;border:0;background:none;color:var(--mu);font-size:15px;font-weight:700;border-radius:12px;cursor:pointer}
 .langs button.on{color:var(--tx);background:var(--card)}
@@ -46,15 +47,17 @@ input.f:focus{border-color:var(--sun)}
 .mu{color:var(--mu);font-size:16px}
 .q{font-size:20px;font-weight:800;line-height:1.3;margin:12px 2px}
 .ans{display:grid;grid-template-columns:1fr;gap:12px}
-.a{display:flex;align-items:center;gap:14px;min-height:78px;padding:10px 16px;border:0;border-radius:20px;color:#fff;font-size:19px;font-weight:800;text-align:left;cursor:pointer;touch-action:manipulation;transition:transform .1s,opacity .2s;animation:qin .35s cubic-bezier(.2,.8,.2,1) both}
+.a{display:flex;align-items:center;gap:14px;min-height:78px;padding:10px 16px;border:0;border-radius:20px;color:#0B1326;font-size:19px;font-weight:800;text-align:left;cursor:pointer;touch-action:manipulation;transition:transform .1s,opacity .2s;animation:qin .35s cubic-bezier(.2,.8,.2,1) both}
 .a:nth-child(2){animation-delay:.06s}.a:nth-child(3){animation-delay:.12s}.a:nth-child(4){animation-delay:.18s}
 @keyframes qin{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 .a:active{transform:scale(.95)}
-.a .ic{width:46px;height:46px;border-radius:50%;background:rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.a .ic{width:46px;height:46px;border-radius:50%;background:rgba(11,19,38,.14);display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .a svg{width:28px;height:28px;display:block}
 .a:disabled{opacity:.35}
-.a.pick{opacity:1;box-shadow:inset 0 0 0 4px #fff}
-.a0{background:linear-gradient(135deg,#C93A50,#9E2639)}.a1{background:linear-gradient(135deg,#3572D6,#2253A6)}.a2{background:linear-gradient(135deg,#AE7A0E,#865B05)}.a3{background:linear-gradient(135deg,#25905F,#186643)}
+.a.pick{opacity:1;box-shadow:0 0 0 4px #fff}
+/* свои цвета (не красный/синий/жёлтый/зелёный): коралл, мята, золото, небо — те же на ТВ; тёмный текст, контраст больше 4,5:1 */
+.a0{background:linear-gradient(135deg,#FF9A8C,#FF8A7A)}.a1{background:linear-gradient(135deg,#8FDDBB,#7FD1AE)}.a2{background:linear-gradient(135deg,#F8D27E,#F6C86B)}.a3{background:linear-gradient(135deg,#A0C3FF,#8FB8FF)}
+.sent .ic.a0{background:#FF8A7A}.sent .ic.a1{background:#7FD1AE}.sent .ic.a2{background:#F6C86B}.sent .ic.a3{background:#8FB8FF}
 .res{font-size:30px;font-weight:900;margin:4px 0}
 .res.ok{color:var(--ok)}.res.no{color:#FF8A8F}
 ul.pl{list-style:none;margin:12px 0 0;padding:0;text-align:left}
@@ -69,7 +72,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
 <body>
 <div class="wrap">
   <header>
-    <h1 id="h1">🎄 Викторина</h1>
+    <h1><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l-5 7h3l-4.5 6H10l-4 5h12l-4-5h4.5L14 9h3zM10.8 20h2.4v2.5h-2.4z" fill="#7FD1AE"/></svg><span id="h1">Викторина</span></h1>
     <div class="langs" id="langs">
       <button type="button" data-l="ru">RU</button>
       <button type="button" data-l="en">EN</button>
@@ -100,39 +103,39 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
     var LAN_RE = /^\/q\/([a-z0-9]{16,64})$/;
     var COLORS = ['#FF5A5F', '#FF9F43', '#FFD43B', '#3DDC97', '#4FC3F7', '#4D7CFE', '#A66CFF', '#FF6FB1'];   // как QZ_COLORS на ТВ
     /* значки ответов — те же, что на ТВ (QZ_ICONS): снежинка, звезда, ёлка, колокольчик */
-    var ICONS = ['<path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>',
-        '<path d="M12 2.5l2.9 6.2 6.6.6-5 4.5 1.5 6.7L12 17l-6 3.5 1.5-6.7-5-4.5 6.6-.6z" fill="#fff"/>',
-        '<path d="M12 2l-5 7h3l-4.5 6H10l-4 5h12l-4-5h4.5L14 9h3zM10.8 20h2.4v2.5h-2.4z" fill="#fff"/>',
-        '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l2 2H4zM9.8 20.5a2.2 2.2 0 0 0 4.4 0" fill="#fff"/>'];
+    var ICONS = ['<path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5" fill="none" stroke="#0B1326" stroke-width="2" stroke-linecap="round"/>',
+        '<path d="M12 2.5l2.9 6.2 6.6.6-5 4.5 1.5 6.7L12 17l-6 3.5 1.5-6.7-5-4.5 6.6-.6z" fill="#0B1326"/>',
+        '<path d="M12 2l-5 7h3l-4.5 6H10l-4 5h12l-4-5h4.5L14 9h3zM10.8 20h2.4v2.5h-2.4z" fill="#0B1326"/>',
+        '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l2 2H4zM9.8 20.5a2.2 2.2 0 0 0 4.4 0" fill="#0B1326"/>'];
     var TX = {
-        ru: { h1: '🎄 Викторина', name: 'Ваше имя', col: 'Ваш цвет', kid: 'Ребёнок (+5 секунд на ответ)', join: 'Играть', joining: 'Входим…',
+        ru: { h1: 'Викторина', name: 'Ваше имя', col: 'Ваш цвет', kid: 'Ребёнок (+5 секунд на ответ)', join: 'Играть', joining: 'Входим…',
             noRoom: 'Откройте эту страницу по QR-коду с экрана телевизора: «Новый год» → «Викторина».',
-            gone: 'Игра закончилась или телевизор закрыл комнату. Отсканируйте новый QR-код.', kicked: 'Ведущий убрал вас из игры.', again: 'Войти снова',
+            gone: 'Игра закончилась или телевизор закрыл комнату. Отсканируйте новый QR-код.', kicked: 'Ведущий убрал вас из игры.',
             full: 'В игре уже 8 игроков.', rate: 'Слишком часто. Подождите минуту.', badName: 'Имя — от 1 до 16 знаков.', net: 'Нет связи с телевизором. Телефон в той же Wi‑Fi?',
-            noIn: 'Ведущий убрал этот телефон из игры.',
+            noIn: 'Ведущий убрал вас из игры.', nextQ: 'Вы в игре со следующего вопроса',
             wait: 'Вы в игре!', waitStart: 'Ждём начала игры', waitQ: 'Ждём вопрос', waitOthers: 'Ждём остальных', inGame: 'Игроков в игре', get: 'Приготовьтесь!', sent: 'Ответ принят!', late: 'Время вышло', noAns: 'Вы не успели ответить',
             ok: 'Верно!', no: 'Неверно', right: 'Правильный ответ:', pts: 'очков', place: 'место', board: 'Таблица', fin: 'Игра окончена!', thanks: 'Спасибо за игру!',
-            pause: 'Бой курантов! С Новым годом!', q: 'Вопрос' },
-        en: { h1: '🎄 Quiz', name: 'Your name', col: 'Your colour', kid: 'Child (+5 seconds to answer)', join: 'Play', joining: 'Joining…',
+            pause: 'Бой курантов! С Новым годом!', hold: 'Пауза — ждём ведущего', q: 'Вопрос' },
+        en: { h1: 'Quiz', name: 'Your name', col: 'Your colour', kid: 'Child (+5 seconds to answer)', join: 'Play', joining: 'Joining…',
             noRoom: 'Open this page from the QR code on the TV screen: «Новый год» → «Викторина».',
-            gone: 'The game is over or the TV closed the room. Scan the new QR code.', kicked: 'The host removed you from the game.', again: 'Join again',
+            gone: 'The game is over or the TV closed the room. Scan the new QR code.', kicked: 'The host removed you from the game.',
             full: 'The game already has 8 players.', rate: 'Too often. Please wait a minute.', badName: 'Name: 1 to 16 characters.', net: 'No connection to the TV. Is the phone on the same Wi‑Fi?',
-            noIn: 'The host removed this phone from the game.',
+            noIn: 'The host removed you from the game.', nextQ: 'You play from the next question',
             wait: 'You are in!', waitStart: 'Waiting for the start', waitQ: 'Waiting for the question', waitOthers: 'Waiting for the others', inGame: 'Players in the game', get: 'Get ready!', sent: 'Answer sent!', late: 'Time is up', noAns: 'You did not answer in time',
             ok: 'Correct!', no: 'Wrong', right: 'Correct answer:', pts: 'points', place: 'place', board: 'Leaderboard', fin: 'Game over!', thanks: 'Thanks for playing!',
-            pause: 'The clock strikes twelve! Happy New Year!', q: 'Question' },
-        uz: { h1: '🎄 Viktorina', name: 'Ismingiz', col: 'Rangingiz', kid: 'Bola (javobga +5 soniya)', join: "O'ynash", joining: 'Kirilmoqda…',
+            pause: 'The clock strikes twelve! Happy New Year!', hold: 'Paused — waiting for the host', q: 'Question' },
+        uz: { h1: 'Viktorina', name: 'Ismingiz', col: 'Rangingiz', kid: 'Bola (javobga +5 soniya)', join: "O'ynash", joining: 'Kirilmoqda…',
             noRoom: "Bu sahifani televizor ekranidagi QR-koddan oching: «Новый год» → «Викторина».",
-            gone: "O'yin tugadi yoki televizor xonani yopdi. Yangi QR-kodni skanerlang.", kicked: "Boshlovchi sizni o'yindan chiqardi.", again: 'Qayta kirish',
+            gone: "O'yin tugadi yoki televizor xonani yopdi. Yangi QR-kodni skanerlang.", kicked: "Boshlovchi sizni o'yindan chiqardi.",
             full: "O'yinda allaqachon 8 o'yinchi bor.", rate: 'Juda tez-tez. Bir daqiqa kuting.', badName: 'Ism — 1 dan 16 belgigacha.', net: "Televizor bilan aloqa yo'q. Telefon o'sha Wi‑Fi tarmog'idami?",
-            noIn: "Boshlovchi bu telefonni o'yindan chiqardi.",
+            noIn: "Boshlovchi sizni o'yindan chiqardi.", nextQ: "Keyingi savoldan o'ynaysiz",
             wait: "Siz o'yindasiz!", waitStart: "O'yin boshlanishini kutamiz", waitQ: 'Savolni kutamiz', waitOthers: 'Boshqalarni kutamiz', inGame: "O'yindagi o'yinchilar", get: 'Tayyorlaning!', sent: 'Javob qabul qilindi!', late: 'Vaqt tugadi', noAns: "Javob berishga ulgurmadingiz",
             ok: "To'g'ri!", no: "Noto'g'ri", right: "To'g'ri javob:", pts: 'ball', place: "o'rin", board: 'Jadval', fin: "O'yin tugadi!", thanks: "O'yin uchun rahmat!",
-            pause: "Qo'ng'iroq chalinmoqda! Yangi yil muborak!", q: 'Savol' }
+            pause: "Qo'ng'iroq chalinmoqda! Yangi yil muborak!", hold: 'Pauza — boshlovchini kutamiz', q: 'Savol' }
     };
     var $ = function (id) { return document.getElementById(id); };
     var m = LAN_RE.exec(location.pathname), base = m ? location.pathname : '', secret = m ? m[1] : '';
-    var lang = 'ru', me = null, colour = 0, v = -1, st = null, off = 0, rtt = 1e9, picked = -1, sentN = -1, openT = 0, tick = 0, gone = false, fails = 0, tries = 0;
+    var lang = 'ru', me = null, colour = 0, v = -1, st = null, off = 0, rtt = 1e9, picked = -1, sentN = -1, lateN = -1, openT = 0, tick = 0, gone = false, fails = 0, tries = 0;
     try { var sl = localStorage.getItem('qz_lang'); if (TX[sl]) lang = sl; else if (/^uz/i.test(navigator.language || '')) lang = 'uz'; else if (/^en/i.test(navigator.language || '')) lang = 'en'; } catch (e) {}
     function T(k) { return (TX[lang] || TX.ru)[k] || TX.ru[k] || ''; }
     function el(tag, cls, text, parent) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = String(text); if (parent) parent.appendChild(e); return e; }
@@ -188,6 +191,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         req('POST', '/join', { n: n, c: colour, kid: !!$('kid').checked }, function (code, j) {
             btn.disabled = false; btn.textContent = T('join');
             if (code === 200 && j && j.ok) { me = { pid: j.pid, tok: j.tok, n: j.n, c: j.c, kid: j.kid }; saveMe(); start(); return; }
+            if (code === 403 && j && j.error === 'kicked') return kicked();
             $('joinErr').textContent = code === 409 ? T('full') : code === 429 ? T('rate') : code === 403 ? T('noIn') : code === 400 ? T('badName') : T('net');
         });
     }
@@ -206,7 +210,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
                 if (fails > 6) draw();
                 fails = 0;
                 if (j.me === false) { me = null; saveMe(); return kicked(); }
-                if (j.v !== v) { v = j.v; st = j.st || {}; draw(); }
+                if (j.v !== v) { v = j.v; st = j.st || {}; st.next = j.next === true; draw(); }
                 return setTimeout(poll, j.dup ? 1500 : 30);   // dup — тот же игрок открыт ещё где-то: не спорим
             }
             if (code === 404) { gone = true; return msg(T('gone')); }
@@ -222,7 +226,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         box = el('div', 'card msg', t, view);
         if (btn) { b = el('button', 'btn', btn.t, box); b.type = 'button'; b.onclick = btn.f; }
     }
-    function kicked() { $('meRow').hidden = true; msg(T('kicked'), { t: T('again'), f: function () { showJoin(); } }); }
+    function kicked() { $('meRow').hidden = true; gone = true; msg(T('kicked')); }   // адрес закрыт на 10 минут: кнопки «Войти снова» нет (N4)
     function mine() { return st && st.res && me && Object.prototype.hasOwnProperty.call(st.res, me.pid) ? st.res[me.pid] : null; }
     function myScore() { var pl = st && st.pl || [], i; for (i = 0; i < pl.length; i++) if (me && pl[i].id === me.pid) return pl[i]; return null; }
     function players(box) {
@@ -238,6 +242,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         view.innerHTML = '';
         if (ph === 'q') return drawQ();
         if (ph === 'pause') { el('div', 'card msg', T('pause'), view); return; }
+        if (ph === 'hold') { box = el('div', 'card msg', null, view); el('div', 'res', T('hold'), box); return; }
         if (ph === 'rev') {
             r = mine(); box = el('div', 'card msg', null, view);
             if (r && r.a === undefined) el('div', 'res no', T('noAns'), box);
@@ -265,6 +270,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
     }
     function drawQ() {
         var view = $('view'), box, big, ansBox, btns = [], i, n = st.n, my = me && me.kid ? st.endK : st.end;
+        if (lateN === n) { box = el('div', 'card msg', null, view); el('div', 'res no', T('late'), box); pulse(box, T('waitOthers')); return; }
         if (sentN === n) {
             box = el('div', 'card msg sent', null, view);
             el('div', 'res ok', T('sent'), box);
@@ -273,11 +279,14 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             return;
         }
         el('div', 'mu', T('q') + ' ' + ((st.i | 0) + 1) + (st.N ? ' / ' + st.N : ''), view);
-        // вопрос и ответы служба присылает только в момент открытия кнопок: до него — отсчёт
-        if (!st.a || st.a.length !== 4 || now() < st.open) {
+        // вошёл после вопроса — служба не примет ответ (410): кнопок не рисуем (N3)
+        if (st.next === true) { box = el('div', 'card msg', T('nextQ'), view); pulse(box, T('waitQ')); return; }
+        // вопрос и ответы служба присылает только в момент открытия кнопок: пришли — кнопки сразу, по своим часам телефон
+        // не ждёт (они могут отставать — тогда кнопки не появились бы вовсе, ревью N1); до них — отсчёт
+        if (!st.a || st.a.length !== 4) {
             box = el('div', 'card msg', T('get'), view);
             big = el('div', 'big', '', box);
-            var cd = function () { var t = st.open - now(); big.textContent = t > 0 ? String(Math.ceil(t / 1000)) : '…'; };
+            var cd = function () { var t = st.open - now(); big.textContent = t > 0 ? String(Math.ceil(t / 1000)) : '…'; if (t <= 0 && st.a && st.a.length === 4) draw(); };
             cd(); tick = setInterval(cd, 100);
             return;
         }
@@ -312,7 +321,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
                 if (code === 200 || code === 409) return draw();
                 if (code === 403) { me = null; saveMe(); return kicked(); }
                 if (code === 400 && j && j.error === 'early' && ++tries < 6) return setTimeout(go, 250);   // часы телефона чуть спешат — ещё раз
-                if (code === 410) return draw();
+                if (code === 410) { lateN = n; sentN = -1; picked = -1; return draw(); }   // поздно — «Время вышло», а не «Ответ принят» (N3)
                 if (st && st.ph === 'q' && st.n === n) { sentN = -1; picked = -1; } // не дошёл или не принят — можно ещё раз
                 draw();
             });

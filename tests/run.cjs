@@ -6679,7 +6679,7 @@ async function serviceTests() {
         t('викторина: по умолчанию — 0.0.0.0, те же порты 8902..8905, что у караоке, 15 минут, 10 неверных в минуту, тело 256 байт за 10 с, 32 соединения, 15 с тишины',
             Q0.host === '0.0.0.0' && Q0.ports.join() === '8902,8903,8904,8905' && Q0.ttl === 15 * 60000 && Q0.badMin === 10 && Q0.body === 256 && Q0.bodyT === 10000 && Q0.conns === 32 && Q0.sockT === 15000);
         t('викторина: по умолчанию — 8 игроков, вход 3 в минуту с адреса и 20 на всех, опрос 5 в секунду с адреса, ждать до 10 с, запас 0,4 с, поздно — после конца + 1 с',
-            Q0.max === 8 && Q0.joinIp === 3 && Q0.joinAll === 20 && Q0.stRate === 5 && Q0.wait === 10000 && Q0.slack === 400 && Q0.late === 1000);
+            Q0.max === 8 && Q0.joinIp === 3 && Q0.joinAll === 20 && Q0.stRate === 5 && Q0.wait === 10000 && Q0.slack === 400 && Q0.late === 1000 && Q0.kickMs === 600000);
         t('викторина: /health — версия 7', (await ask('GET', '/health')).j.v === 7);
         t('викторина: /quiz/start без ключа — 401; секрет короткий или не [a-z0-9] — 400; /quiz/poll без ключа — 401',
             (await ask('POST', '/quiz/start', { secret: QSEC }, { 'X-Lampa-Key': '' })).st === 401 && (await ask('POST', '/quiz/start', { secret: 'abc' })).st === 400 &&
@@ -6800,6 +6800,8 @@ async function serviceTests() {
             t('F9: имена «constructor», «hasOwnProperty» — обычные имена, повтор — «2»', c1.st === 200 && c1.j.n === 'constructor' && c2.j.n === 'hasOwnProperty' && c3.j.n === 'hasOwnProperty 2');
             const z1 = await J({ n: '\u200b\u202e\u2066' }), z2 = await J({ n: 'Ан\u200bя\u202e' });
             t('F10: невидимые знаки и знаки направления убраны; ничего видимого не осталось — 400', z1.st === 400 && z2.st === 200 && z2.j.n === 'Аня');
+            const ap = await J({ n: "O'tkir" });
+            t('ревью ТВ: апостроф в имени остаётся (O\'tkir, узбекская латиница)', ap.st === 200 && ap.j.n === "O'tkir");
             t('F11: состояние ТВ — массив — 400', (await tv({ st: [1, 2] })).st === 400);
             await tv({ st: { ph: 'lobby' }, seq: 100 });
             const old = await tv({ st: { ph: 'board' }, seq: 99 });
@@ -6816,6 +6818,8 @@ async function serviceTests() {
             const late = await J({ n: 'Опоздал' });
             const lr = await A({ pid: late.j.pid, tok: late.j.tok, q: 1, a: 0, ms: 100 }), er = await A({ pid: f1.j.pid, tok: f1.j.tok, q: 1, a: 1, ms: 100 });
             t('F14: вошёл после вопроса — 410; вошедший до — принят', lr.st === 410 && er.st === 200);
+            const nx1 = await S('?v=0&pid=' + late.j.pid + '&tok=' + late.j.tok), nx2 = await S('?v=0&pid=' + f1.j.pid + '&tok=' + f1.j.tok);
+            t('N3: /st вошедшему после вопроса — next: true (кнопок не рисовать), вошедшему до — нет', nx1.j.next === true && nx2.j.next === undefined);
             // F5: ТВ повторил тот же вопрос — ничего не сброшено
             const k2 = await tv({ st: { ph: 'q', i: 0 }, seq: 102, ask: { n: 1, go: 3000, T: 15000, q: 'Сколько?', a: ['1', '2', '3', '4'] } });
             t('F5: тот же вопрос ещё раз — часы те же, ответ игрока не забыт (409)', k2.j.open === k1.j.open && (await A({ pid: f1.j.pid, tok: f1.j.tok, q: 1, a: 2, ms: 100 })).st === 409);
@@ -6845,6 +6849,14 @@ async function serviceTests() {
             await tv({ st: { ph: 'lobby' }, seq: 104, kick: [c1.j.pid] });
             const kj = await J({ n: 'Снова' });
             t('F7: убранный ведущим — вход с того же адреса 403 kicked', kj.st === 403 && kj.j.error === 'kicked');
+            // N2: убрать игрока можно и в состоянии с прежним номером (обогнал более новый); N4: адрес закрыт на kickMs, не навсегда
+            quizCfg.kickMs = 300;
+            await tv({ st: { ph: 'lobby' }, seq: 50, kick: [c2.j.pid] });
+            const meK = await S('?v=0&pid=' + c2.j.pid + '&tok=' + c2.j.tok);
+            await sleep(400);
+            const kj2 = await J({ n: 'Вернулся' });
+            quizCfg.kickMs = 600000;
+            t('N2: kick в прежнем (по номеру) состоянии — всё равно применён (me: false); N4: после kickMs с того же адреса снова входят', meK.j.me === false && kj2.st === 200);
             // F6: не больше ipConns соединений с одного адреса
             quizCfg.ipConns = 2;
             const net = require('net'), socks = [];
@@ -18379,6 +18391,9 @@ async function serviceTests() {
         t('викторина: каталог — проверка формата (4 разных ответа, c 0..3, текст вопроса)', Q.okData(D) && !Q.okData({ q: [] }) && !Q.okData(null) &&
             Q.okQ(mk('z', 'ny')) && !Q.okQ(Object.assign(mk('z', 'ny'), { c: 4 })) && !Q.okQ(Object.assign(mk('z', 'ny'), { a: ['А', 'А', 'В', 'Г'] })) && !Q.okQ(Object.assign(mk('z', 'ny'), { a: ['А', 'Б', 'В'] })) &&
             !Q.okQ(Object.assign(mk('z', 'ny'), { q: '' })) && !Q.okQ(Object.assign(mk('z', 'ny'), { a: ['А', 'Б', 'В', 5] })));
+        t('ревью ТВ: длины по экрану — вопрос ≤ 120, ответ ≤ 28, пояснение ≤ 160 знаков',
+            Q.okQ(Object.assign(mk('z', 'ny'), { q: 'в'.repeat(120), a: ['а'.repeat(28), 'Б', 'В', 'Г'], x: 'п'.repeat(160) })) && !Q.okQ(Object.assign(mk('z', 'ny'), { q: 'в'.repeat(121) })) &&
+            !Q.okQ(Object.assign(mk('z', 'ny'), { a: ['а'.repeat(29), 'Б', 'В', 'Г'] })) && !Q.okQ(Object.assign(mk('z', 'ny'), { x: 'п'.repeat(161) })));
         const F = Q.fallback;
         t('викторина: запасной набор в пакете — 40 вопросов RU (каталог, ru-…), каждый проходит проверку, номера разные', !!F && F.q.length === 40 && F.q.every(x => /^ru-/.test(x.id)) && F.q.every(x => Q.okQ(x) && x.l === 'ru') && new Set(F.q.map(x => x.id)).size === F.q.length && Q.okData(F));
         t('викторина: запасной набор — без CAPS, с «ё» где нужно, вопрос кончается «?»', F.q.every(x => !/[А-ЯЁ]{4,}/.test(x.q + x.a.join(' ') + x.x) && /\?$/.test(x.q)) && /ё/.test(JSON.stringify(F)));
@@ -18395,6 +18410,13 @@ async function serviceTests() {
     }
     const src78 = fs.readFileSync(path.join(__dirname, '../parts/bsstream/78-quiz.js'), 'utf8');
     t('викторина: localStorage не чистим — пишем только свои ключи bs_quiz_*', !/localStorage\.clear|removeItem\(/.test(src78) && (src78.match(/lsSet\(([A-Z_]+|'[^']*')/g) || []).every(x => /QZ_|'bs_quiz_/.test(x)));
+    {
+        const qh = fs.readFileSync(path.join(SRC, 'service', 'quiz.html'), 'utf8'), emo = /[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{25C0}\u{25B6}]/u;
+        t('ревью: в «Викторине» нет эмодзи (старый Tizen рисует квадратики) — ни на ТВ, ни на телефоне', !emo.test(src78) && !emo.test(qh));
+        t('ревью ТВ: от ключа Gemini в localStorage ничего (список моделей — только в памяти)', !/lsSet\(QZ_TTS, JSON/.test(src78) && !/quizHash/.test(src78));
+        t('ревью: свои цвета ответов (коралл, мята, золото, небо) на ТВ и телефоне, не красный/синий/жёлтый/зелёный',
+            ['#FF8A7A', '#7FD1AE', '#F6C86B', '#8FB8FF'].every(c => src78.indexOf(c) >= 0 && qh.indexOf(c) >= 0) && !/#C93A50|#3572D6|#AE7A0E|#25905F/.test(src78 + qh));
+    }
     t('викторина: ключ Gemini не пишем в журнал', !/log\([^)]*ytKeyGet\(\)/.test(src78) && !/log\([^)]*\bkey\b/.test(src78));
     const ds = fs.readFileSync(path.join(__dirname, '../parts/bsstream/20-data-services.js'), 'utf8');
     t('викторина: «Викторина» — в «Мои сервисы» (sec_quiz) и в капсуле видов «Нового года»', /id: 'sec_quiz', name: 'Викторина'/.test(ds) && /'sub:quiz'/.test(ds));
