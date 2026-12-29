@@ -2860,6 +2860,220 @@ async function voicePlayer(width) {
         await bctx.close();
     }
 }
+/* «Викторина» (78-quiz.js + служба v7, владелец 2026-12-30): целая игра с 3 имитированными телефонами. Служба — настоящая
+ * (src/service/service.js в этом же процессе Node, свои порты на 127.0.0.1), телефоны — запросы Node к её серверу игроков,
+ * как у страницы quiz.html. ТВ-страница ходит к службе через BSTelegram.quizSvc (на ПК службы Tizen нет — подменяем адрес
+ * на наш, с ключом). quiz.json и Gemini подменены (ключ — ненастоящий): реальной сети у игры нет, кроме ядра Lampa.
+ * Проверки: вход трёх игроков (и четвёртый с того же адреса — 429), вопрос «3‑2‑1» → кнопки по часам службы, честное время,
+ * повторный ответ — 409, чужой токен — 403, поздний — 410; очки по формуле; «Быстрее всех»; таблица после 5-го; пьедестал;
+ * «Назад»; голос ведущего (озвучка и падежи заказаны, ключа нет в журнале); бюджет: ≤ 200 узлов, текст ≥ 28/19 px,
+ * безопасная зона 5 %, кольцо фокуса 4 px. --quiz-only [--shots <папка>] */
+async function quizSmoke(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Викторина» ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const { createRequire } = await import('node:module');
+    const req = createRequire(import.meta.url);
+    globalThis.tizen = globalThis.tizen || { application: { getCurrentApplication: () => ({ appInfo: { packageId: 'SmokeQuiz0', id: 'SmokeQuiz0.Lampa' } }) } };
+    const SV = req(path.join(ROOT, 'service', 'service.js'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lampa-quiz-smoke-'));
+    const SVP = 21000 + Math.floor(Math.random() * 3000), QP = SVP + 7;
+    // все три телефона — с одного адреса (127.0.0.1): опрос /st до 50 в секунду, а вход — как на ТВ (3 в минуту с адреса)
+    SV._test.config({ port: SVP, dir, log: false, lanIp: '127.0.0.1', quiz: { ports: [QP, QP + 1], host: '127.0.0.1', stRate: 50 } });
+    await new Promise(r => SV._test.start(r));
+    const KEY = SV._test.key(), FAKE = 'AIzaSmokeFakeKey0123456789abcdefghijk';
+    const rep = report['quiz_' + width] = { steps: [] }, cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+    const mk = (id, set, q, a) => ({ id, l: 'ru', set, d: 1, q, a, c: 0, x: 'Пояснение к вопросу ' + id + '.' });
+    const CAT = { b: 'smoke', sets: { ny: 'Новый год и зима', kids: 'Детская', all: 'Обо всём' }, q: [] };
+    for (let i = 1; i <= 12; i++) CAT.q.push(mk('sm-ny-' + i, 'ny', 'Проверочный вопрос номер ' + i + ' про зиму и праздник?', ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i]));
+    const gem = { models: 0, tts: [], text: [] };
+    const pcm = Buffer.alloc(4800).toString('base64');            // 0,1 с тишины, PCM 24 кГц
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    const logs = [];
+    page.on('console', m => logs.push(m.text()));
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    const http2 = req('http');
+    const lanReq = (method, p, body) => new Promise(res => {
+        const b = body === undefined ? null : Buffer.from(JSON.stringify(body));
+        const r = http2.request({ host: '127.0.0.1', port: QP, agent: false, method, path: p, headers: b ? { 'Content-Type': 'application/json', 'Content-Length': b.length } : {} }, x => {
+            const parts = []; x.on('data', d => parts.push(d)); x.on('end', () => { let j = null; try { j = JSON.parse(Buffer.concat(parts).toString()); } catch (e) {} res({ st: x.statusCode, j }); });
+        });
+        r.on('error', () => res({ st: 0, j: null })); r.end(b || undefined);
+    });
+    const phones = [];
+    let stop = false;
+    try {
+        await page.addInitScript(([fake]) => { try {
+            const ls = { bs_gh_update: 'false', bs_look_asked: '1', bs_home_style: 'stream', bs_yt_key: fake, bs_quiz_set: 'ny', bs_quiz_n: '10' };
+            for (const k in ls) localStorage.setItem(k, ls[k]);
+        } catch (e) {} }, [FAKE]);
+        await bctx.route(/\/quiz\.json(\?|$)/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(CAT) }));
+        await bctx.route(/^https:\/\/generativelanguage\.googleapis\.com\//, r => {
+            const u = r.request().url(), b = r.request().postData() || '';
+            if (/\/models\?/.test(u)) { gem.models++; return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ models: [{ name: 'models/gemini-smoke-flash-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash', supportedGenerationMethods: ['generateContent'] }] }) }); }
+            if (/tts:generateContent/.test(u)) { gem.tts.push(((/"text":"([^"]*)"/.exec(b) || [])[1]) || ''); return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: pcm } }] } }] }) }); }
+            if (/:generateContent/.test(u)) {
+                gem.text.push(u.replace(/key=[^&]+/, 'key=…'));
+                const nm = (/Имя игрока: «([^»]+)»/.exec(b) || [])[1] || '';
+                const cs = nm === 'Мадина' ? { им: 'Мадина', род: 'Мадины', дат: 'Мадине', вин: 'Мадину', тв: 'Мадиной', пол: 'ж' } : nm === 'Тимур' ? { им: 'Тимур', род: 'Тимура', дат: 'Тимуру', вин: 'Тимура', тв: 'Тимуром', пол: 'м' } : { пол: '?' };
+                return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(cs) }] } }] }) });
+            }
+            r.fulfill({ status: 404, headers: cors, body: '{}' });
+        });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => !!window.Lampa && !!window.BSStream && !!window.BSStream._quiz && !!window.BSTelegram && !!window.appready, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': Lampa не загрузилась за 90 с');
+        await page.waitForTimeout(1500);
+        // служба Tizen на ПК — наша, в этом процессе: тот же договор quizReady/quizSvc, что в bstg.js
+        await page.evaluate(([port, key]) => {
+            const B = window.BSTelegram;
+            B.quizReady = cb => cb(true);
+            B.quizSvc = (method, p, body, cb) => {
+                if (typeof method !== 'string' || typeof p !== 'string' || !/^\/quiz\/(start|state|stop|poll)(\?[\w=&.%-]{0,200})?$/.test(p)) return cb(0, null);
+                const x = new XMLHttpRequest();
+                x.open(method, 'http://127.0.0.1:' + port + p, true); x.setRequestHeader('X-Lampa-Key', key); x.timeout = 5000;
+                x.onload = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) {} cb(x.status, j); };
+                x.onerror = x.ontimeout = () => cb(0, null);
+                x.send(body === undefined ? null : JSON.stringify(body));
+            };
+            window.BSStream._quiz.open();
+        }, [SVP, KEY]);
+        const scr = () => page.evaluate(() => { const s = window.BSStream._quiz.cur(); return s && s.bs ? s.bs.state() : null; });
+        const key = k => page.evaluate(k => { const s = window.BSStream._quiz.cur(); if (s && s.bs) { if (k === 'ok') s.bs.enter(); else if (k === 'back') s.bs.back(); else s.bs.move(k); } }, k);
+        let S0 = null;
+        for (let i = 0; i < 40 && !(S0 && S0.lan); i++) { await page.waitForTimeout(250); S0 = await scr(); }
+        rep.steps.push({ lobby: S0 });
+        if (!S0 || !S0.lan) return fail(name + ': экран «Викторина» не открыл комнату по Wi-Fi (' + JSON.stringify(S0) + ')');
+        const secret = /\/q\/([a-z0-9]+)$/.exec(S0.url)[1], Q = '/q/' + secret;
+        const qrOk = await page.evaluate(() => !!document.querySelector('.bs-qz__qr svg') && /\/q\/[a-z0-9]{24}$/.test(document.querySelector('.bs-qz__url').textContent));
+        if (!qrOk) fail(name + ': в лобби нет QR-кода с адресом комнаты');
+        const pg = await lanReq('GET', Q);
+        if (pg.st !== 200) fail(name + ': страница телефона по QR не открылась (' + pg.st + ')');
+        // три телефона входят; четвёртый с того же адреса — 429 (3 входа в минуту с адреса)
+        const who = [{ n: 'Мадина', c: 0 }, { n: 'Тимур', c: 4 }, { n: 'Аня', c: 6, kid: true }];
+        for (const w of who) { const r = await lanReq('POST', Q + '/join', w); if (r.st !== 200) fail(name + ': вход ' + w.n + ' — ' + r.st); else phones.push(Object.assign({ v: -1, st: null, answered: {} }, w, r.j)); }
+        const j4 = await lanReq('POST', Q + '/join', { n: 'Лишний' });
+        if (j4.st !== 429) fail(name + ': четвёртый вход с того же адреса за минуту — не 429 (' + j4.st + ')');
+        let S1 = null;
+        for (let i = 0; i < 20 && !(S1 && S1.pl === 3); i++) { await page.waitForTimeout(250); S1 = await scr(); }
+        if (!S1 || S1.pl !== 3) return fail(name + ': ТВ не увидел трёх игроков за 5 с (' + (S1 && S1.pl) + ')');
+        // бюджет лобби: узлы, текст, безопасная зона, кольцо фокуса
+        const budget = async (what) => {
+            const b = await page.evaluate(([minPx]) => {
+                const root = document.querySelector('.bs-qz'), W = innerWidth, H = innerHeight, small = [], out = [];
+                const nodes = root ? root.querySelectorAll('*').length : -1;
+                root.querySelectorAll('*').forEach(e => {
+                    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+                    if (!r.width || !r.height || cs.visibility === 'hidden' || +cs.opacity === 0) return;
+                    const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+                    if (!own) return;
+                    if (parseFloat(cs.fontSize) < minPx - 0.01) small.push(e.className + ' ' + cs.fontSize + ' «' + e.textContent.trim().slice(0, 20) + '»');
+                    if (r.left < W * 0.045 || r.right > W * 0.955 || r.bottom > H * 0.955 || r.top < H * 0.04) out.push(e.className + ' ' + Math.round(r.left) + ',' + Math.round(r.top) + '–' + Math.round(r.right) + ',' + Math.round(r.bottom));
+                });
+                const f = root.querySelector('.focus'), ring = f ? getComputedStyle(f).boxShadow : '';
+                return { nodes, small: small.slice(0, 6), out: out.slice(0, 6), ring };
+            }, [minPx]);
+            rep.steps.push({ budget: what, b });
+            if (b.nodes > 200) fail(name + ': ' + what + ' — узлов ' + b.nodes + ' (> 200)');
+            if (b.small.length) fail(name + ': ' + what + ' — текст меньше ' + minPx + ' px: ' + b.small.join('; '));
+            if (b.out.length) fail(name + ': ' + what + ' — вне безопасной зоны 5 %: ' + b.out.join('; '));
+            return b;
+        };
+        await key('down'); await key('up');
+        const bl = await budget('лобби');
+        if (!/4px/.test(bl.ring)) fail(name + ': лобби — кольцо фокуса не 4 px (' + bl.ring + ')');
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-lobby-' + width + '.png') });
+        // телефоны: длинный опрос /st (как quiz.html), отвечают сами
+        const pollPhone = async ph => { while (!stop) { const r = await lanReq('GET', Q + '/st?v=' + ph.v + '&pid=' + ph.pid); if (r.st === 200 && r.j) { ph.v = r.j.v; ph.st = r.j.st; ph.now = r.j.now; ph.at = Date.now(); ph.me = r.j.me; } else await new Promise(z => setTimeout(z, 300)); } };
+        phones.forEach(ph => pollPhone(ph));
+        // ОК на «Начать игру»
+        for (let i = 0; i < 6 && (await scr()).area !== 'start'; i++) await key('down');
+        await key('ok');
+        let qDone = 0, revN = -1, checks = { early: false, dup: false, token: false, late: false, clamp: false }, bud = false;
+        const t0 = Date.now();
+        while (Date.now() - t0 < 240000) {
+            const s = await scr();
+            if (!s) { fail(name + ': экран пропал во время игры'); break; }
+            if (s.ph === 'final') break;
+            if (s.ph === 'board') { rep.steps.push({ board: s.i }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-board-' + width + '.png') }); await page.waitForTimeout(400); continue; }
+            if (s.ph === 'rev') {
+                if (s.cur && s.cur.n !== revN) {
+                    revN = s.cur.n;
+                    const r0 = s.cur.res[phones[0].pid], r1 = s.cur.res[phones[1].pid];
+                    if (!r0 || !r0.ok || r0.p < 500 || r0.p > 1000) fail(name + ': вопрос ' + s.cur.n + ' — быстрый верный ответ без очков 500..1000 (' + JSON.stringify(r0) + ')');
+                    if (!r1 || r1.ok || r1.p !== 0) fail(name + ': вопрос ' + s.cur.n + ' — неверный ответ с очками (' + JSON.stringify(r1) + ')');
+                    if (s.cur.fast !== phones[0].pid) fail(name + ': вопрос ' + s.cur.n + ' — «Быстрее всех» не первый телефон');
+                    if (!checks.late) { const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
+                    if (!bud) { bud = true; await budget('ответ'); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-reveal-' + width + '.png') }); }
+                    qDone++;
+                    await key('ok');                              // ОК — следующий вопрос, не ждать 8 с
+                }
+                await page.waitForTimeout(200);
+                continue;
+            }
+            if (s.ph === 'q' && s.cur) {
+                const n = s.cur.n, c = s.cur.c;
+                const ph0 = phones[0];
+                if (!ph0.st || ph0.st.n !== n || !ph0.st.open) { await page.waitForTimeout(100); continue; }
+                if (!checks.early && !s.cur.opened) { const e = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 10 }); checks.early = e.st === 400 && e.j && e.j.error === 'early'; if (!checks.early) fail(name + ': ответ до открытия кнопок — не 400 early (' + e.st + ')'); }
+                if (ph0.answered[n]) { await page.waitForTimeout(100); continue; }
+                const wait = (ph0.st.open - ph0.now) - (Date.now() - ph0.at) + 150;   // кнопки открываются по часам службы
+                if (wait > 0) await new Promise(z => setTimeout(z, wait));
+                if (ph0.st.a[c] !== s.cur.a[c]) fail(name + ': у телефона другие ответы, чем на ТВ');
+                const a0 = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 200 });
+                ph0.answered[n] = 1;
+                if (a0.st !== 200) fail(name + ': ответ первого телефона — ' + a0.st);
+                if (!checks.dup) { const d = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: (c + 1) % 4, ms: 950 }); checks.dup = d.st === 409; if (!checks.dup) fail(name + ': повторный ответ — не 409 (' + d.st + ')'); }
+                if (!checks.token) { const tk = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: ph0.tok, q: n, a: c, ms: 100 }); checks.token = tk.st === 403; if (!checks.token) fail(name + ': ответ с чужим токеном — не 403 (' + tk.st + ')'); }
+                await new Promise(z => setTimeout(z, 300));
+                const a1 = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: n, a: (c + 1) % 4, ms: 1300 });
+                if (a1.st !== 200) fail(name + ': ответ второго телефона — ' + a1.st);
+                // третий («Ребёнок») говорит, что ответил за 5 мс, а пришёл позже — засчитано не меньше прихода − 0,4 с
+                await new Promise(z => setTimeout(z, 400));
+                const a2 = await lanReq('POST', Q + '/ans', { pid: phones[2].pid, tok: phones[2].tok, q: n, a: c, ms: 5 });
+                if (!checks.clamp) { checks.clamp = a2.st === 200 && a2.j.t >= 400; if (!checks.clamp) fail(name + ': подделанное время телефона не ограничено (' + JSON.stringify(a2.j) + ')'); }
+                if (!bud && qDone === 0) { const g = await page.evaluate(() => document.querySelector('.bs-qz__got').textContent); if (!/Ответили [0-3] из 3/.test(g)) fail(name + ': на ТВ нет «Ответили N из 3» (' + g + ')'); }
+                continue;
+            }
+            await page.waitForTimeout(150);
+        }
+        const SF = await scr();
+        rep.steps.push({ final: SF, qDone, checks, gem: { models: gem.models, tts: gem.tts.length, text: gem.text.length } });
+        if (!SF || SF.ph !== 'final') return fail(name + ': игра не дошла до итогов за 4 минуты (' + JSON.stringify(SF && { ph: SF.ph, i: SF.i }) + ')');
+        if (qDone !== 10) fail(name + ': вопросов сыграно ' + qDone + ' из 10');
+        const pod = await page.evaluate(() => [...document.querySelectorAll('.bs-qz__pd .bs-qz__pn')].map(e => e.textContent));
+        if (pod.filter(Boolean).length !== 3 || pod.indexOf('Мадина') < 0) fail(name + ': на пьедестале не трое (' + pod.join() + ')');
+        const top = SF.scores.slice().sort((a, b) => b.s - a.s);
+        if (top[0].n !== 'Мадина' || SF.scores.find(x => x.n === 'Тимур').s !== 0) fail(name + ': итоги не те (' + JSON.stringify(SF.scores) + ')');
+        const fph = phones[0].st || {};
+        if (fph.ph !== 'final' || !fph.res || fph.res[phones[0].pid].pl !== 1) fail(name + ': телефон победителя не видит «1 место» в итогах (' + JSON.stringify(fph.res) + ')');
+        await budget('итоги');
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-final-' + width + '.png') });
+        // голос: озвучка вопроса и ответа заказаны, падежи имён спрошены; ключа нет в журнале страницы
+        if (!gem.tts.some(t => /Проверочный вопрос номер/.test(t))) fail(name + ': вопрос не озвучен (запросов озвучки ' + gem.tts.length + ')');
+        if (!gem.tts.some(t => /Быстрее всех ответила Мадина/.test(t))) fail(name + ': фраза «Быстрее всех ответила Мадина» не озвучена (падежи не взяты)');
+        if (logs.some(l => l.indexOf(FAKE) >= 0)) fail(name + ': ключ Gemini попал в журнал страницы');
+        // «Назад» с итогов — к игрокам (лобби), ещё «Назад» — экран закрыт, комната закрыта
+        await key('back'); await page.waitForTimeout(300);
+        const SL = await scr();
+        if (!SL || SL.ph !== 'lobby' || SL.pl !== 3) fail(name + ': «Назад» с итогов — не лобби с теми же игроками (' + JSON.stringify(SL && { ph: SL.ph, pl: SL.pl }) + ')');
+        await key('back'); await page.waitForTimeout(800);
+        const comp = await page.evaluate(() => Lampa.Activity.active().component);
+        if (comp === 'bs_quiz') fail(name + ': «Назад» из лобби не закрыл экран');
+        if (SV._test.quiz().open) fail(name + ': экран закрыт, а комната службы ещё открыта');
+        stop = true;
+    } finally {
+        stop = true;
+        await bctx.close();
+        await new Promise(r => SV._test.stop(r));
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+    }
+}
+if (process.argv.includes('--quiz-only')) {
+    for (const w of [1920, 1280]) { try { await quizSmoke(w); } catch (e) { fail('«Викторина» ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 if (process.argv.includes('--voice-only')) {
     for (const w of [1280, 1920]) { try { await voicePlayer(w); } catch (e) { fail('«Озвучка» в плеере ' + w + ': проверка упала: ' + e.message); } }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));

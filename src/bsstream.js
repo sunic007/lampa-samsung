@@ -12111,22 +12111,49 @@ var BSStream = (function () {
     var QZ_SETS = [{ id: 'ny', name: 'Новый год и зима' }, { id: 'kino', name: 'Кино и мультфильмы' }, { id: 'world', name: 'Традиции мира' }, { id: 'kids', name: 'Детская' }, { id: 'all', name: 'Обо всём' }];
     var QZ_NUMS = [10, 15, 20], QZ_VOLS = [40, 60, 80, 100];
     var QZ_TEXT = ['gemini-flash-lite-latest', 'gemini-flash-latest'], QZ_GEM = 'https://generativelanguage.googleapis.com/v1beta/';
-    function qzQ(id, set, q, a, x) { return { id: id, l: 'ru', set: set, d: 1, q: q, a: a, c: 0, x: x }; }
-    /* Запасной набор в пакете (нет сети и памяти): простые вопросы с проверенными ответами; верный — первый (ТВ перемешивает). */
-    var QZ_FALLBACK = { b: 'pkg', sets: { ny: 'Новый год и зима', kino: 'Кино и мультфильмы', world: 'Традиции мира', kids: 'Детская', all: 'Обо всём' }, q: [
-        qzQ('pkg-ny-01', 'ny', 'Как зовут внучку Деда Мороза?', ['Снегурочка', 'Алёнушка', 'Василиса', 'Золушка'], 'Снегурочка — внучка и помощница Деда Мороза.'),
-        qzQ('pkg-ny-02', 'ny', 'Какое дерево обычно наряжают на Новый год?', ['Ель', 'Берёза', 'Дуб', 'Клён'], 'Ёлку украшают игрушками и гирляндами, а наверх ставят звезду.'),
-        qzQ('pkg-ny-03', 'ny', 'Сколько ударов делают куранты в новогоднюю полночь?', ['12', '10', '24', '6'], 'Под двенадцать ударов курантов загадывают желание.'),
-        qzQ('pkg-ny-04', 'ny', 'Какой праздник в России отмечают 7 января?', ['Рождество', 'Старый Новый год', 'Крещение', 'Масленицу'], 'Православное Рождество — 7 января, Старый Новый год — 14 января, Крещение — 19 января.'),
-        qzQ('pkg-ny-05', 'ny', 'Как называют самый короткий день в году?', ['День зимнего солнцестояния', 'День весеннего равноденствия', 'День летнего солнцестояния', 'День осеннего равноденствия'], 'В Северном полушарии это 21 или 22 декабря.'),
-        qzQ('pkg-kids-01', 'kids', 'Из чего обычно лепят снеговика?', ['Из снега', 'Из песка', 'Из глины', 'Из пластилина'], 'Снеговика складывают из снежных комов: внизу самый большой, наверху — голова.'),
-        qzQ('pkg-kids-02', 'kids', 'Что зимой падает с неба мягкими хлопьями?', ['Снег', 'Град', 'Роса', 'Листья'], 'У снежинки обычно шесть лучей.'),
-        qzQ('pkg-world-01', 'world', 'В какой стране под бой часов съедают 12 виноградин?', ['Испания', 'Япония', 'Норвегия', 'Канада'], 'В Испании съедают по виноградине на каждый удар часов — на удачу в каждом месяце.'),
-        qzQ('pkg-world-02', 'world', 'В какой стране в новогоднюю ночь колокол в храмах бьёт 108 раз?', ['Япония', 'Бразилия', 'Германия', 'Италия'], 'В буддийских храмах Японии колокол бьёт 108 раз, провожая старый год.'),
-        qzQ('pkg-world-03', 'world', 'Кто везёт сани Санта-Клауса?', ['Северные олени', 'Лошади', 'Собаки', 'Медведи'], 'По легенде, сани Санта-Клауса везут северные олени.'),
-        qzQ('pkg-kino-01', 'kino', 'Как зовут снеговика из мультфильма «Холодное сердце»?', ['Олаф', 'Свен', 'Кристофф', 'Ханс'], 'Олафа слепила Эльза, а мечтает он о лете.'),
-        qzQ('pkg-all-01', 'all', 'Сколько дней в високосном году?', ['366', '365', '364', '360'], 'Почти каждые четыре года в феврале появляется 29-е число.'),
-        qzQ('pkg-all-02', 'all', 'Какая планета ближе всех к Солнцу?', ['Меркурий', 'Венера', 'Марс', 'Земля'], 'Меркурий — самая близкая к Солнцу и самая маленькая планета Солнечной системы.')
+    /* Запасной набор в пакете (нет сети и памяти): 40 вопросов из tools/quiz/fallback.json ветки каталога (feat/ny-quiz-data,
+     * 019788d3b1) — простые, с проверенными ответами; ТВ перемешивает ответы. */
+    var QZ_FALLBACK = { b: 'pkg', sets: {"ny": "Новый год и зима", "kino": "Кино и мультфильмы", "world": "Традиции мира", "kids": "Детская", "all": "Обо всём"}, q: [
+        {"id": "ru-ny-001", "l": "ru", "set": "ny", "d": 1, "q": "Сколько раз бьют куранты в полночь?", "a": ["Двенадцать", "Десять", "Двадцать четыре", "Семь"], "c": 0, "x": "Двенадцать ударов, и под них принято загадывать желание."},
+        {"id": "ru-ny-002", "l": "ru", "set": "ny", "d": 1, "q": "Как зовут внучку Деда Мороза?", "a": ["Метелица", "Вьюжка", "Льдинка", "Снегурочка"], "c": 3, "x": "Помощница Деда Мороза — его внучка Снегурочка."},
+        {"id": "ru-ny-003", "l": "ru", "set": "ny", "d": 1, "q": "Какое дерево наряжают к Новому году в России?", "a": ["Ёлку", "Берёзу", "Липу", "Яблоню"], "c": 0, "x": "Нарядная ёлка — главный символ праздника."},
+        {"id": "ru-ny-004", "l": "ru", "set": "ny", "d": 2, "q": "В каком городе находится резиденция российского Деда Мороза?", "a": ["Великий Устюг", "Кострома", "Мурманск", "Новгород"], "c": 0, "x": "Дед Мороз живёт в Великом Устюге, а Снегурочка родом из Костромы."},
+        {"id": "ru-ny-020", "l": "ru", "set": "ny", "d": 2, "q": "Что такое иней?", "a": ["Замёрзший дождь", "Очень густой туман", "Холодный ветер", "Ледяные кристаллики"], "c": 3, "x": "Иней появляется, когда водяной пар из воздуха превращается в лёд."},
+        {"id": "ru-ny-032", "l": "ru", "set": "ny", "d": 1, "q": "При какой температуре обычно замерзает вода?", "a": ["При плюс десяти", "При минус пятидесяти", "При нуле градусов", "При плюс тридцати"], "c": 2, "x": "Вода превращается в лёд при нуле градусов Цельсия."},
+        {"id": "ru-ny-005", "l": "ru", "set": "ny", "d": 1, "q": "Какой салат с горошком и колбасой ставят на новогодний стол?", "a": ["Цезарь", "Греческий", "Оливье", "Капрезе"], "c": 2, "x": "Салат оливье давно стал главным блюдом новогоднего стола."},
+        {"id": "ru-ny-006", "l": "ru", "set": "ny", "d": 1, "q": "Запах каких оранжевых фруктов многие связывают с Новым годом?", "a": ["Арбузов", "Дынь", "Абрикосов", "Мандаринов"], "c": 3, "x": "Мандарины появляются на столах зимой и пахнут праздником."},
+        {"id": "ru-kino-001", "l": "ru", "set": "kino", "d": 2, "q": "Какой режиссёр снял фильм «Ирония судьбы, или С лёгким паром!»?", "a": ["Леонид Гайдай", "Эльдар Рязанов", "Георгий Данелия", "Марк Захаров"], "c": 1, "x": "Любимый новогодний фильм снял Эльдар Рязанов."},
+        {"id": "ru-kino-002", "l": "ru", "set": "kino", "d": 2, "q": "В каком городе очутился Женя Лукашин после новогодней бани?", "a": ["В Киеве", "В Ленинграде", "В Минске", "В Риге"], "c": 1, "x": "Женя жил в Москве, а проснулся в Ленинграде."},
+        {"id": "ru-kino-007", "l": "ru", "set": "kino", "d": 1, "q": "Как зовут добрую девушку из сказки «Морозко»?", "a": ["Настенька", "Марфушка", "Алёнушка", "Василиса"], "c": 0, "x": "Настенька добрая, а Марфушка — её капризная сводная сестра."},
+        {"id": "ru-kino-008", "l": "ru", "set": "kino", "d": 1, "q": "Как зовут мальчика из фильма «Один дома»?", "a": ["Кевин", "Гарри", "Макс", "Том"], "c": 0, "x": "Кевин остался один дома на Рождество."},
+        {"id": "ru-kino-010", "l": "ru", "set": "kino", "d": 1, "q": "Как зовут кота из Простоквашино?", "a": ["Бегемот", "Барсик", "Матроскин", "Леопольд"], "c": 2, "x": "Кот Матроскин — хозяйственный житель деревни."},
+        {"id": "ru-kino-013", "l": "ru", "set": "kino", "d": 1, "q": "Кто в Простоквашино разносит письма?", "a": ["Матроскин", "Печкин", "Шарик", "Фёдор"], "c": 1, "x": "Почтальон Печкин знает всё про всех."},
+        {"id": "ru-kino-014", "l": "ru", "set": "kino", "d": 1, "q": "Как зовут крокодила, друга Чебурашки?", "a": ["Гена", "Вася", "Миша", "Паша"], "c": 0, "x": "Крокодил Гена играет на гармошке."},
+        {"id": "ru-kino-016", "l": "ru", "set": "kino", "d": 1, "q": "Кто гоняется за зайцем в мультфильме «Ну, погоди!»?", "a": ["Лиса", "Медведь", "Волк", "Пёс"], "c": 2, "x": "Волк никак не может поймать зайца."},
+        {"id": "ru-world-001", "l": "ru", "set": "world", "d": 1, "q": "Что едят в Испании под бой часов, по одной штуке на каждый удар?", "a": ["Яблоки", "Виноград", "Мандарины", "Вишню"], "c": 1, "x": "Двенадцать виноградин — к счастью в двенадцати месяцах года."},
+        {"id": "ru-world-002", "l": "ru", "set": "world", "d": 2, "q": "Сколько раз звонят в колокола в японских храмах в новогоднюю ночь?", "a": ["12", "100", "108", "365"], "c": 2, "x": "Сто восемь ударов прогоняют плохое из прошлого года."},
+        {"id": "ru-world-003", "l": "ru", "set": "world", "d": 2, "q": "По какому календарю в Китае определяют дату традиционного Нового года?", "a": ["По юлианскому", "По римскому", "По египетскому", "По лунному"], "c": 3, "x": "Поэтому китайский Новый год каждый год попадает на разные даты, в январе или феврале."},
+        {"id": "ru-world-004", "l": "ru", "set": "world", "d": 1, "q": "Какой цвет считают счастливым в китайский Новый год?", "a": ["Чёрный", "Красный", "Серый", "Белый"], "c": 1, "x": "Красный цвет приносит удачу и радость."},
+        {"id": "ru-world-007", "l": "ru", "set": "world", "d": 1, "q": "Когда отмечают Навруз в Узбекистане?", "a": ["1 января", "1 сентября", "21 марта", "9 мая"], "c": 2, "x": "Навруз отмечают в дни весеннего равноденствия, в Узбекистане — двадцать первого марта."},
+        {"id": "ru-world-011", "l": "ru", "set": "world", "d": 2, "q": "Как по-узбекски называется снег?", "a": ["Кор", "Ёмгир", "Шамол", "Куёш"], "c": 0, "x": "Кор значит снег, а Деда Мороза в Узбекистане зовут Корбобо."},
+        {"id": "ru-world-016", "l": "ru", "set": "world", "d": 1, "q": "Какое время года в Австралии в новогодний вечер?", "a": ["Зима", "Лето", "Осень", "Весна"], "c": 1, "x": "В Южном полушарии декабрь, январь и февраль — это лето."},
+        {"id": "ru-world-029", "l": "ru", "set": "world", "d": 1, "q": "Как называется столица Узбекистана?", "a": ["Ташкент", "Самарканд", "Бухара", "Хива"], "c": 0, "x": "Ташкент — самый большой город Узбекистана."},
+        {"id": "ru-kids-001", "l": "ru", "set": "kids", "d": 1, "q": "Какого цвета снег?", "a": ["Красного", "Белого", "Зелёного", "Чёрного"], "c": 1, "x": "Снег белый и холодный."},
+        {"id": "ru-kids-002", "l": "ru", "set": "kids", "d": 1, "q": "Что надевают на руки в мороз?", "a": ["Босоножки", "Очки", "Варежки", "Шорты"], "c": 2, "x": "В варежках тепло рукам."},
+        {"id": "ru-kids-003", "l": "ru", "set": "kids", "d": 1, "q": "Из чего лепят снеговика?", "a": ["Из песка", "Из травы", "Из воды", "Из снега"], "c": 3, "x": "Из мокрого снега лепят снеговика."},
+        {"id": "ru-kids-005", "l": "ru", "set": "kids", "d": 1, "q": "Где спит зимой медведь?", "a": ["В берлоге", "В гнезде", "В аквариуме", "На дереве"], "c": 0, "x": "Зимой медведь спит в берлоге."},
+        {"id": "ru-kids-007", "l": "ru", "set": "kids", "d": 1, "q": "Кто приносит подарки на Новый год?", "a": ["Дед Мороз", "Лягушка", "Бегемот", "Крокодил"], "c": 0, "x": "Подарки приносит Дед Мороз."},
+        {"id": "ru-kids-014", "l": "ru", "set": "kids", "d": 1, "q": "Сколько лап у собаки?", "a": ["Две", "Шесть", "Восемь", "Четыре"], "c": 3, "x": "У собаки четыре лапы."},
+        {"id": "ru-kids-015", "l": "ru", "set": "kids", "d": 1, "q": "У какого большого животного есть хобот?", "a": ["Слон", "Заяц", "Мышь", "Курица"], "c": 0, "x": "У слона длинный хобот."},
+        {"id": "ru-kids-023", "l": "ru", "set": "kids", "d": 1, "q": "Кто съел Колобка в сказке?", "a": ["Заяц", "Лиса", "Медведь", "Волк"], "c": 1, "x": "Хитрая лиса съела Колобка."},
+        {"id": "ru-all-005", "l": "ru", "set": "all", "d": 2, "q": "Кто первым полетел в космос?", "a": ["Герман Титов", "Алексей Леонов", "Юрий Гагарин", "Нил Армстронг"], "c": 2, "x": "Юрий Гагарин полетел в космос двенадцатого апреля тысяча девятьсот шестьдесят первого года."},
+        {"id": "ru-all-008", "l": "ru", "set": "all", "d": 1, "q": "Какой океан самый большой?", "a": ["Атлантический", "Тихий", "Индийский", "Северный Ледовитый"], "c": 1, "x": "Тихий океан занимает почти треть поверхности Земли."},
+        {"id": "ru-all-009", "l": "ru", "set": "all", "d": 1, "q": "Как называется самая высокая гора мира?", "a": ["Эльбрус", "Монблан", "Казбек", "Эверест"], "c": 3, "x": "Эверест, или Джомолунгма, находится в Гималаях."},
+        {"id": "ru-all-011", "l": "ru", "set": "all", "d": 1, "q": "Какая страна самая большая по площади?", "a": ["Китай", "Россия", "Канада", "Бразилия"], "c": 1, "x": "Россия — самая большая страна мира."},
+        {"id": "ru-all-016", "l": "ru", "set": "all", "d": 2, "q": "Какое наземное животное бегает быстрее всех?", "a": ["Гепард", "Лев", "Лошадь", "Волк"], "c": 0, "x": "Гепард разгоняется быстрее любого другого зверя на суше."},
+        {"id": "ru-all-019", "l": "ru", "set": "all", "d": 2, "q": "Сколько ног у паука?", "a": ["Шесть", "Восемь", "Десять", "Четыре"], "c": 1, "x": "У паука восемь ног."},
+        {"id": "ru-all-033", "l": "ru", "set": "all", "d": 1, "q": "Какое животное Австралии прыгает и носит малыша в сумке?", "a": ["Слон", "Тигр", "Кенгуру", "Зебра"], "c": 2, "x": "Кенгуру носят детёнышей в сумке на животе."},
+        {"id": "ru-all-039", "l": "ru", "set": "all", "d": 2, "q": "Какой материк самый холодный?", "a": ["Африка", "Антарктида", "Австралия", "Южная Америка"], "c": 1, "x": "В Антарктиде самые сильные морозы на Земле."}
     ] };
 
     /* --- чистые помощники (проверки — tests/run.cjs, BSStream._quiz) --- */
@@ -12383,6 +12410,7 @@ var BSStream = (function () {
         function build() {
             var top, lob, left, right, play, i, a, b, row, fin;
             quizCss();
+            qz().screen = self;
             html.style.fontSize = ytEm() + 'px';                     // размер — от экрана (1em = ширина / 120), как у «YouTube»
             top = div('bs-qz__top', html);
             div('bs-qz__name', top, '🎄 Викторина');
@@ -12889,6 +12917,7 @@ var BSStream = (function () {
             quizVoiceOff(); ytPairStop();
             if (G.lan && B) B.quizSvc('POST', '/quiz/stop', { secret: G.secret }, function () {});   // комната закрыта: новая игра — новый код
             quizUnder(false);
+            if (qz().screen === self) qz().screen = null;
             if (html.parentNode) html.parentNode.removeChild(html);
         };
         // для проверок (tests/browser-smoke.mjs --quiz-only)
@@ -12922,7 +12951,7 @@ var BSStream = (function () {
             '.bs-qz__pls{' + flex + ';' + wrap + ';min-height:3.4em;margin-bottom:.4em}' +
             '.bs-qz__pc{' + flex + ';' + mid + ';background:' + DUSK + ';border-radius:2em;padding:.3em 1em .3em .3em;margin:0 .6em .6em 0;max-width:22em;-webkit-transition:opacity .3s;transition:opacity .3s}' +
             '.bs-qz__pc.focus{' + RING + '}' +
-            '.bs-qz__dot{width:2.6em;height:2.6em;border-radius:50%;' + flex + ';' + mid + ';' + center + ';font-size:1.1em;font-weight:800;color:#0B1326;-webkit-flex-shrink:0;flex-shrink:0}' +
+            '.bs-qz__dot{width:1.5em;height:1.5em;border-radius:50%;' + flex + ';' + mid + ';' + center + ';font-size:1.8em;font-weight:800;color:#0B1326;-webkit-flex-shrink:0;flex-shrink:0}' +
             '.bs-qz__pn{font-size:1.8em;margin-left:.4em;' + ell + '}' +
             '.bs-qz__ps{font-size:1.8em;margin-left:.6em;color:' + SUN + ';font-weight:700;white-space:nowrap}' +
             '.bs-qz__row{' + flex + ';' + mid + ';height:3em;padding:0 1em;border-radius:.6em;margin-bottom:.3em;background:' + DUSK + '}' +
@@ -12936,7 +12965,7 @@ var BSStream = (function () {
             '.bs-qz__prog,.bs-qz__secs{font-size:1.8em;color:' + FOG + '}.bs-qz__secs{font-weight:800;color:' + SCR + '}' +
             '.bs-qz__bar{height:.6em;border-radius:.3em;background:' + EVE + ';overflow:hidden;margin:.5em 0 1em}' +
             '.bs-qz__fill{height:100%;background:' + SUN + ';-webkit-transform-origin:0 50%;transform-origin:0 50%}' +
-            '.bs-qz__count{position:absolute;right:6.4em;top:8.4em;font-size:6em;font-weight:800;color:' + SUN + '}' +
+            '.bs-qz__count{position:absolute;right:6%;top:24%;font-size:6em;font-weight:800;color:' + SUN + '}' +
             '.bs-qz__q{font-size:2.6em;font-weight:800;line-height:1.25;min-height:2.5em;max-height:3.75em;overflow:hidden;margin-bottom:.6em;padding-right:3em}' +
             '.bs-qz__ans{' + flex + ';' + wrap + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}' +
             '.bs-qz__a{width:49%;box-sizing:border-box;' + flex + ';' + mid + ';height:4.4em;border-radius:1em;margin-bottom:.8em;padding:0 1em;color:#fff;-webkit-transition:opacity .3s;transition:opacity .3s}' +
@@ -12956,7 +12985,7 @@ var BSStream = (function () {
             '.bs-qz__bs{font-size:1.9em;font-weight:800}' +
             '.bs-qz__pod{' + flex + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;height:22em;margin:.5em 0 1em}' +
             '.bs-qz__pd{width:14em;margin-right:1.5em;text-align:center}' +
-            '.bs-qz__pd .bs-qz__dot{margin:0 auto .3em;width:3.4em;height:3.4em;font-size:1.4em}' +
+            '.bs-qz__pd .bs-qz__dot{margin:0 auto .2em;font-size:2.6em}' +
             '.bs-qz__pd .bs-qz__pn{display:block;margin:0;' + ell + '}.bs-qz__pd .bs-qz__ps{display:block;margin:0 0 .3em}' +
             '.bs-qz__pb{background:' + EVE + ';border-radius:.4em .4em 0 0;font-size:2.6em;font-weight:800;color:' + SUN + ';padding-top:.2em}' +
             '.bs-qz__pd0 .bs-qz__pb{height:3em}.bs-qz__pd1 .bs-qz__pb{height:2.2em}.bs-qz__pd2 .bs-qz__pb{height:1.5em}' +
@@ -14436,7 +14465,7 @@ var BSStream = (function () {
             mode: ytMode, net: ytNet, use: ytUse, menu: ytMenu, link: { blocks: ylBlocks, lateOk: ylLateOk, retryMs: ylRetryMs, front: ylFront, prompt: ylPrompt, json: ylJson, num: ylNum, norm: ylNorm, err: ylErr, text: ylText, audio: ylAudio, pcm: ylPcm, trim: ylTrim,
                 TR: YL_TR_MODELS, TTS: YL_TTS_MODELS, API: YL_API, KEEP: YL_KEEP } },
         _quiz: { points: quizPoints, shuffle: quizShuffle, pick: quizPick, okQ: quizOkQ, okData: quizOkData, fallback: QZ_FALLBACK, seen: quizSeen, seenAdd: quizSeenAdd,
-            casesOk: quizCasesOk, phrase: quizPhrase, chimes: quizChimes, urls: quizUrls, data: quizData, open: quizOpen, Screen: QuizScreen, COMP: C_QZ, COLORS: QZ_COLORS },
+            casesOk: quizCasesOk, phrase: quizPhrase, chimes: quizChimes, urls: quizUrls, data: quizData, open: quizOpen, cur: function () { return qz().screen || null; }, Screen: QuizScreen, COMP: C_QZ, COLORS: QZ_COLORS },
         _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, billRow: svcBillRow, chart: { data: chartData, row: chartRow, fresh: chartFresh, ok: chartOk, URLS: CHART_URLS, KEY: CHART_KEY, TTL: CHART_TTL, OLD: CHART_OLD }, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },

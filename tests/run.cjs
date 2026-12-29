@@ -18309,7 +18309,7 @@ async function serviceTests() {
             Q.okQ(mk('z', 'ny')) && !Q.okQ(Object.assign(mk('z', 'ny'), { c: 4 })) && !Q.okQ(Object.assign(mk('z', 'ny'), { a: ['А', 'А', 'В', 'Г'] })) && !Q.okQ(Object.assign(mk('z', 'ny'), { a: ['А', 'Б', 'В'] })) &&
             !Q.okQ(Object.assign(mk('z', 'ny'), { q: '' })) && !Q.okQ(Object.assign(mk('z', 'ny'), { a: ['А', 'Б', 'В', 5] })));
         const F = Q.fallback;
-        t('викторина: запасной набор в пакете — 10+ вопросов RU, каждый проходит проверку, номера разные', !!F && F.q.length >= 10 && F.q.every(x => Q.okQ(x) && x.l === 'ru') && new Set(F.q.map(x => x.id)).size === F.q.length && Q.okData(F));
+        t('викторина: запасной набор в пакете — 40 вопросов RU (каталог, ru-…), каждый проходит проверку, номера разные', !!F && F.q.length === 40 && F.q.every(x => /^ru-/.test(x.id)) && F.q.every(x => Q.okQ(x) && x.l === 'ru') && new Set(F.q.map(x => x.id)).size === F.q.length && Q.okData(F));
         t('викторина: запасной набор — без CAPS, с «ё» где нужно, вопрос кончается «?»', F.q.every(x => !/[А-ЯЁ]{4,}/.test(x.q + x.a.join(' ') + x.x) && /\?$/.test(x.q)) && /ё/.test(JSON.stringify(F)));
         Q.seenAdd(['b1', 'b2'], now); Q.seenAdd(['b3'], now - 40 * 86400000);
         const sv = Q.seen(now);
