@@ -5599,7 +5599,7 @@ async function turkCheck(style, width) {
         return held('api', 150, () => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(tkFake(route.request().url())) }).catch(() => {}));
     });
     const tile = {};
-    await bctx.route(/\/t\/p\/w\d+\/tk[pb]\d+\.jpg/, route => {
+    await bctx.route(/\/t\/p\/w\d+\/+tk[pb]\d+\.jpg/, route => {
         const u = route.request().url(), id = +(/tk[pb](\d+)/.exec(u) || [0, 0])[1], b = /tkb/.test(u);
         const k = (b ? 'b' : 'p') + (id % 6);
         if (!tile[k]) tile[k] = tkPng(b ? 64 : 40, b ? 36 : 60, [[120, 40, 50], [40, 80, 120], [90, 110, 60], [130, 90, 40], [70, 50, 110], [40, 110, 100]][id % 6]);
@@ -5903,7 +5903,7 @@ async function streamSearchTabs(width) {
     const cors = { 'Access-Control-Allow-Origin': '*' };
     await bctx.route(/\/search\/(movie|tv|person|anime)\?/, route => setTimeout(() => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(sstFake(route.request().url())) }).catch(() => {}), 150));
     const pics = {};
-    await bctx.route(/\/t\/p\/w\d+\/sst[pb]\d+\.jpg/, route => {
+    await bctx.route(/\/t\/p\/w\d+\/+sst[pb]\d+\.jpg/, route => {
         const id = +(/sst[pb](\d+)/.exec(route.request().url()) || [0, 0])[1], k = id % 5;
         if (!pics[k]) pics[k] = tkPng(64, 36, [[120, 40, 50], [40, 80, 120], [90, 110, 60], [130, 90, 40], [70, 50, 110]][k]);
         return route.fulfill({ status: 200, contentType: 'image/png', headers: cors, body: pics[k] }).catch(() => {});
@@ -6805,7 +6805,7 @@ async function streamTabSwap(width, lite) {
             return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(tsFake(route.request().url())) }).catch(() => {});
         });
         const pngs = {};
-        await bctx.route(/\/t\/p\/\w+\/sw[pb][\wx]+\.jpg/, async route => {
+        await bctx.route(/\/t\/p\/\w+\/+sw[pb][\wx]+\.jpg/, async route => {
             const u = route.request().url(), b = /swb/.test(u), k = (b ? 'b' : 'p') + ([...u].reduce((a, c) => a + c.charCodeAt(0), 0) % 6);
             if (b) net.img.push(u);
             if (!pngs[k]) pngs[k] = tkPng(b ? 1280 : 100, b ? 720 : 150, [[120, 40, 50], [40, 80, 120], [90, 110, 60], [130, 90, 40], [70, 50, 110], [40, 110, 100]][+k.slice(1)]);
@@ -7366,7 +7366,7 @@ async function streamRings(width) {
         await ctx.route(/\/discover\/tv\?[^#]*with_original_language=tr/, json(tkFake));
         await ctx.route(/\/search\/(movie|tv|person|anime)\?/, json(sstFake));
         const poster = tkPng(40, 60, [145,160,175]);
-        await ctx.route(/\/t\/p\/\w+\/(sw|tk|sst)[pb][\wx]+\.jpg/, r => r.fulfill({contentType:'image/png', body:poster}));
+        await ctx.route(/\/t\/p\/\w+\/+(sw|tk|sst)[pb][\wx]+\.jpg/, r => r.fulfill({contentType:'image/png', body:poster}));
         const results = report['streamRings_' + width] = {};
         await checkStreamRings(await ctx.newPage(), base, results, decodePng, luminance);
         for (const [screen, r] of Object.entries(results)) {

@@ -1241,7 +1241,7 @@ var BSTurk = (function () {
     function streamCss(tr, grad) {
         var NIGHT = '#0B1326', DUSK = '#17213D', EVE = '#26345A', SCR = '#F3F5FA', FOG = '#A9B3CB', SUN = '#FFB547';
         var BTN = 'rgba(38,52,90,.8)', BTX = 'rgba(243,245,250,.8)', NA = function (a) { return 'rgba(11,19,38,' + a + ')'; };
-        var EASE = 'cubic-bezier(.2,.8,.2,1)', R = '.7em', PILL = '999px', X = '.bs-tk--s ', G = 'body .bs-tk--s.bs-tk--grid ', LITE = 'body.bs-stream-lite .bs-tk--s ';
+        var EASE = 'cubic-bezier(.2,.8,.2,1)', R = '.7em', PILL = '999px', X = '.bs-tk--s ', G = 'body .bs-tk--s.bs-tk--grid ', GT = 'body:not(.bs-tn-web) .bs-tk--s.bs-tk--grid ', LITE = 'body.bs-stream-lite .bs-tk--s ';
         var move = tr('transition', 'transform .16s ' + EASE), fade = tr('transition', 'opacity .16s ' + EASE);
         var all = function (sel, sfx) { return sel.split(',').map(function (x) { return X + x + (sfx || ''); }).join(','); };
         var lite = function (sel, sfx) { return sel.split(',').map(function (x) { return LITE + x + (sfx || ''); }).join(','); };
@@ -1309,6 +1309,10 @@ var BSTurk = (function () {
             G + '.bs-tk__fbar{top:9.4em;left:1.6em;padding:.7em 0 .7em .8em}',
             X + '.bs-tk__fsep{background:' + EVE + ';height:1.9em;margin:0 1.4em 0 .1em}',
             G + '.bs-tk__gwrap{top:13.4em;padding-left:3.6em}',      // рамка первого постера (рост 1.1) — в безопасном поле 5%
+            // ТВ (не телефон/ПК, bs-tn-web): общая левая линия «Стрима» 4.4em — меню, заголовок, фильтры и рамка первого постера
+            GT + '.bs-tk__ghead{left:4.4em}',
+            GT + '.bs-tk__fbar{left:3.6em}',
+            GT + '.bs-tk__gwrap{padding-left:5.3em}',
             X + '.bs-tk__pth{overflow:visible;border-radius:' + R + ';' + grad('135deg', '315deg', EVE + ' 0%,' + DUSK + ' 100%') + '}',
             X + '.bs-tk__pth .bs-tk__img{border-radius:inherit}',
             X + '.bs-tk__pcard.focus{' + tr('transform', 'none') + '}',
