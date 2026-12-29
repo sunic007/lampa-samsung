@@ -537,6 +537,8 @@
         { id: 'sec_mytorrents', name: 'Торренты', ico: 'torrent', color: '#C7A2FF', act: ['mytorrents'] },
         // «Караоке» (владелец 2026-12-11) — вкладкой сразу после «Нового года»; с 2.4.48 отмечается в «Мои сервисы», как всё
         { id: 'sec_karaoke', name: 'Караоке', ico: 'mic', color: '#FF5A5F', tile: '#8C1D2B', own: true, has: function () { return true; }, go: karOpen },
+        // «Викторина» (владелец 2026-12-30, 78-quiz.js): игроки с телефонов по Wi-Fi — тоже в капсуле видов «Нового года» (sub:quiz)
+        { id: 'sec_quiz', name: 'Викторина', ico: 'tree', color: '#FFD43B', tile: '#0F5C3C', own: true, has: function () { return true; }, go: quizOpen },
         // «YouTube» с переводом (владелец 2026-12-16, 76-youtube.js) — только на ТВ Samsung (ytAvail); без него
         // раздела нет ни во вкладках, ни в «Мои сервисы»
         { id: 'sec_youtube', name: 'YouTube', ico: 'play', color: '#7AA7FF', tile: '#1F3A6E', own: true, has: function () { return ytAvail(); }, go: function () { ytOpen(); } }
@@ -1391,6 +1393,8 @@
                 var t = mk(sub, 'sub:' + k, KIND_NAME[k] || k, k === svcKind, 'bs-tab--sub');
                 if (k === svcKind) t.style.borderColor = svc.color;
             });
+            // «Новый год»: последний вид — «Викторина»; это не ряды, а свой экран (78-quiz.js): ОК открывает его (tab() в 30-home.js)
+            if (svc === NY) mk(sub, 'sub:quiz', 'Викторина', false, 'bs-tab--sub');
         }
         if (phoneLook()) tabsTouch(bar);                            // телефон / планшет: ленту тянут пальцем (на ТВ — ничего)
         return bar;

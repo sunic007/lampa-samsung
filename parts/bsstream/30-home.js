@@ -10,6 +10,7 @@
             L.Component.add(C_EPS, EpisodesScreen);
             L.Component.add(C_SRC, SourceScreen);
             L.Component.add(C_KAR, KaraokeScreen);
+            L.Component.add(C_QZ, QuizScreen);                       // «Викторина» (78-quiz.js): без службы ТВ экран сам скажет, что игры нет
             if (ytAvail()) L.Component.add(C_YT, YoutubeScreen);     // «YouTube» с переводом — только на ТВ Samsung
         }
         if (L.Api && L.Api.sources && !L.Api.sources[NP]) L.Api.sources[NP] = npSource();
@@ -435,7 +436,7 @@
                 clearTimeout(h.preT);
                 var to = tabTo(key);
                 if (key === 'tab:mine' || on || P.key !== preKey(to[0], to[1])) svcPreDrop(false);   // фокус ушёл — загруженное заранее для другой вкладки не нужно
-                if (key === 'tab:mine' || on || svcIsSection(to[0])) return;   // раздел Lampa открывается только по ОК
+                if (key === 'tab:mine' || on || svcIsSection(to[0]) || key === 'sub:quiz') return;   // раздел Lampa и «Викторина» открываются только по ОК
                 // экран меняет только ОК (владелец 2026-12-05: «не переключать, пока не нажал ОК»); фокус, простоявший
                 // SVC_PRE мс, только загружает её ряды и кадр заранее — по ОК смена быстрее
                 h.preT = setTimeout(pre, SVC_PRE);
@@ -445,6 +446,7 @@
                 var f = h.dead ? S.tabsFocus || '' : '';
                 if (f && f !== key && f.indexOf('tab:') === 0 && f !== 'tab:mine') return svcGo(f.slice(4), '', f);
                 if (key === 'tab:mine') return svcPick();
+                if (key === 'sub:quiz') return quizOpen();
                 if (!on) tabGo(key);
             });
             return t;
