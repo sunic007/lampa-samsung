@@ -50,13 +50,23 @@
  *  POST /kar/stop {secret}      закрыть его (только с тем же секретом)
  *  На сервере для гостей: GET /k/<секрет> — страница гостя (service/kar.html), POST /k/<секрет>/add {k:'kar1', id, n}.
  *
+ *  «Викторина» по Wi-Fi (v7; подробно — «викторина с телефонов по Wi-Fi» ниже):
+ *  POST /quiz/start {secret}    открыть сервер для телефонов игроков — тот же пул портов 8902..8905, что у караоке
+ *                               (порт караоке занят — следующий) -> {ok, port, ip, gen, now}; страницы телефона нет — 503
+ *  POST /quiz/state {secret, st, ask?, kick?}  состояние игры для телефонов; ask {n, go, T, Tk} — вопрос n открывается
+ *                               через go мс по часам службы -> {ok, v, now, open, end, endK}; kick — убрать игроков
+ *  GET  /quiz/poll?after=&gen=  -> {ok, open, gen, seq, now, items: [{s, m: {e:'join', pid, n, c, kid} | {e:'ans', pid, q, a, t, x2}}]}
+ *  POST /quiz/stop {secret}     закрыть (только с тем же секретом)
+ *  На сервере телефонов: GET /q/<секрет> — страница (service/quiz.html), GET /q/<секрет>/st?v=&pid= — состояние и часы службы,
+ *  POST /q/<секрет>/join {n, c, kid} -> {pid, tok}, POST /q/<секрет>/ans {pid, tok, q, a, ms, x2}.
+ *
  * ES5 и ничего новее Node 4: на старых ТВ Samsung в службе Node 4. Код службы доходит до ТВ только с новым .wgt
  * (обновления модулей с jsDelivr его не меняют) — поэтому здесь только общий прокси, вся логика — в bstg.js.
  */
 'use strict';
 var http = require('http'), https = require('https'), fs = require('fs'), urlm = require('url'), crypto = require('crypto'), os = require('os');
 
-var VERSION = 6, PORT = 8897, HOST = '127.0.0.1';
+var VERSION = 7, PORT = 8897, HOST = '127.0.0.1';
 var AI = ['groq', 'gemini', 'openrouter'];
 // адреса внешних служб; тесты подменяют их своими (cfg.up)
 var UP = {
@@ -847,33 +857,44 @@ function karOpen(secret, cb) {
     var K0 = karSrv;
     if (K0 && same(secret, K0.secret)) { K0.at = mono(); if (K0.server) return cb(K0); K0.wait.push(cb); return; }
     karClose();
-    var ports = KR('ports').slice(0), K = { server: null, port: 0, secret: secret, gen: crypto.randomBytes(6).toString('hex'), wait: [cb], bad: {}, at: mono(), timer: null,
+    var K = { server: null, port: 0, secret: secret, gen: crypto.randomBytes(6).toString('hex'), wait: [cb], bad: {}, at: mono(), timer: null,
         socks: [], items: [], seq: 0, rate: {}, all: [] };
     var fin = function (ok) { var w = K.wait; K.wait = []; for (var i = 0; i < w.length; i++) w[i](ok ? K : null); };
     karSrv = K;
+    lanListen(K, KR, function () { return karSrv === K; }, function (req, res) { karHandle(K, req, res); }, 'караоке по Wi-Fi', function (ok, busy) {
+        if (busy && karSrv === K) karSrv = null;
+        if (!ok) return fin(false);
+        K.timer = setInterval(function () { if (karSrv === K && mono() - K.at > KR('ttl')) { log('караоке по Wi-Fi: давно не спрашивали — закрываю', ''); karClose(); } }, Math.min(60000, KR('ttl')));
+        log('жду песни гостей', KR('host') + ':' + K.port);
+        fin(true);
+    });
+}
+/** Свой сервер в домашней сети (караоке, викторина): первый свободный порт из R('ports') на R('host'), не больше R('conns')
+ *  соединений, молчащее R('sockT') — закрываем; соединения — в X.socks (закрыть разом). cur() — этот сервер ещё нужен
+ *  (не сменили секретом). done(true) — слушает (X.server, X.port); done(false, busy) — сменили или (busy) все порты заняты. */
+function lanListen(X, R, cur, handle, what, done) {
+    var ports = R('ports').slice(0);
     (function next() {
         var port = ports.shift(), up = false;
-        if (karSrv !== K) return fin(false);
-        if (port === undefined) { karSrv = null; log('караоке по Wi-Fi: порты заняты', ''); return fin(false); }
-        var s = http.createServer(function (req, res) { try { karHandle(K, req, res); } catch (e) { log('сбой', e.message); karText(res, 500, 'error'); } });
-        s.maxConnections = KR('conns');
-        try { s.setTimeout(KR('sockT'), function (sock) { try { sock.destroy(); } catch (e) {} }); } catch (e) {}
+        if (!cur()) return done(false);
+        if (port === undefined) { log(what + ': порты заняты', ''); return done(false, true); }
+        var s = http.createServer(function (req, res) { try { handle(req, res); } catch (e) { log('сбой', e.message); karText(res, 500, 'error'); } });
+        s.maxConnections = R('conns');
+        try { s.setTimeout(R('sockT'), function (sock) { try { sock.destroy(); } catch (e) {} }); } catch (e) {}
         s.on('connection', function (sock) {
-            K.socks.push(sock);
-            sock.on('close', function () { var i = K.socks.indexOf(sock); if (i >= 0) K.socks.splice(i, 1); });
+            X.socks.push(sock);
+            sock.on('close', function () { var i = X.socks.indexOf(sock); if (i >= 0) X.socks.splice(i, 1); });
         });
         s.on('error', function (e) {
-            if (up) return log('караоке по Wi-Fi', e.code);
-            log('порт для гостей занят', port + ' ' + e.code);
+            if (up) return log(what, e.code);
+            log(what + ': порт занят', port + ' ' + e.code);
             next();
         });
-        s.listen(port, KR('host'), function () {
+        s.listen(port, R('host'), function () {
             up = true;
-            if (karSrv !== K) { try { s.close(); } catch (e) {} return fin(false); }
-            K.server = s; K.port = port;
-            K.timer = setInterval(function () { if (karSrv === K && mono() - K.at > KR('ttl')) { log('караоке по Wi-Fi: давно не спрашивали — закрываю', ''); karClose(); } }, Math.min(60000, KR('ttl')));
-            log('жду песни гостей', KR('host') + ':' + port);
-            fin(true);
+            if (!cur()) { try { s.close(); } catch (e) {} return done(false); }
+            X.server = s; X.port = port;
+            done(true);
         });
     })();
 }
@@ -908,33 +929,36 @@ function karDrop(req, res, code, obj) {
     karJson(res, code, obj, { 'Connection': 'close' });
 }
 /** Тело песни: не больше limit и не дольше bodyT. Больше или дольше — cb(413 | 408), соединение рвём (дочитывать не будем). */
-function karBody(req, cb) {
-    var parts = [], n = 0, done = false, lim = KR('body'), tm;
+function karBody(req, cb, R) {
+    R = R || KR;
+    var parts = [], n = 0, done = false, lim = R('body'), tm;
     var end = function (e, b) { if (done) return; done = true; clearTimeout(tm); cb(e, b); };
     if (parseInt(req.headers['content-length'], 10) > lim) return end(413, null);
-    tm = setTimeout(function () { end(408, null); }, KR('bodyT'));
+    tm = setTimeout(function () { end(408, null); }, R('bodyT'));
     req.on('data', function (d) { if (done) return; n += d.length; if (n > lim) end(413, null); else parts.push(d); });
     req.on('end', function () { end(0, Buffer.concat(parts, n)); });
     req.on('error', function () { end(400, null); });
 }
 /** Страница гостя из пакета (service/kar.html) и её CSP: встроенные скрипты — по хешу sha256, запросы — к себе и к адресам
  *  каталога (CATALOG в самой странице). Читаем один раз. Файла нет — null. */
-function karPage() {
-    if (karPageC) return karPageC;
-    var f = cfg.karPage || (typeof __dirname === 'string' ? __dirname : '.') + '/kar.html', s, hs = [], org = [], m, re = /<script>([\s\S]*?)<\/script>/g;
-    try { s = fs.readFileSync(f, 'utf8'); } catch (e) { log('караоке: нет страницы гостя', e.code || e.message); return null; }
+function karPage() { return karPageC || (karPageC = lanPage(cfg.karPage || (typeof __dirname === 'string' ? __dirname : '.') + '/kar.html', 'караоке', 'https://i.ytimg.com')); }
+/** Страница из пакета и её CSP: встроенные скрипты — по хешу sha256, картинки — img, запросы — к себе и к адресам CATALOG из
+ *  самой страницы (если есть). Файла нет — null. */
+function lanPage(f, what, img) {
+    var s, hs = [], org = [], m, re = /<script>([\s\S]*?)<\/script>/g;
+    try { s = fs.readFileSync(f, 'utf8'); } catch (e) { log(what + ': нет страницы телефона', e.code || e.message); return null; }
     while ((m = re.exec(s))) hs.push("'sha256-" + crypto.createHash('sha256').update(m[1], 'utf8').digest('base64') + "'");
     m = /var CATALOG = \[([\s\S]*?)\]/.exec(s);
     (m ? m[1].match(/https:\/\/[a-z0-9.-]+/g) || [] : []).forEach(function (o) { if (org.indexOf(o) < 0) org.push(o); });
-    karPageC = { body: s,
-        csp: "default-src 'none'; script-src " + (hs.join(' ') || "'none'") + "; style-src 'unsafe-inline'; img-src https://i.ytimg.com; connect-src 'self'" +
+    return { body: s,
+        csp: "default-src 'none'; script-src " + (hs.join(' ') || "'none'") + "; style-src 'unsafe-inline'; img-src " + (img || "'none'") + "; connect-src 'self'" +
             (org.length ? ' ' + org.join(' ') : '') + "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
-    return karPageC;
 }
 /** Отметки за последнюю минуту: o[k] — список времён (mono); адресов не больше 256. */
-function karFresh(o, k, now) {
+function karFresh(o, k, now, win) {
+    win = win || 60000;
     if (!o[k] && Object.keys(o).length > 256) for (var x in o) if (o.hasOwnProperty(x)) delete o[x];
-    return (o[k] = (o[k] || []).filter(function (t) { return now - t < 60000; }));
+    return (o[k] = (o[k] || []).filter(function (t) { return now - t < win; }));
 }
 /** Лимит песен: с одного адреса и на всех за минуту. true — можно. */
 function karRate(K, ip) {
@@ -973,6 +997,181 @@ function karHandle(K, req, res) {
         if (K.items.length > KR('max')) K.items.splice(0, K.items.length - KR('max'));
         karJson(res, 200, { ok: true });
     });
+}
+
+/* ---------- викторина с телефонов по Wi-Fi (v7) ----------
+ * Владелец 2026-12-30: «викторина типо джекбокс: все через телефон, имя на ТВ, вопрос, отвечают по телефону, кто быстро»
+ * (_docs/quiz-design-2026-12-30.md, «Спецификация v1»). Игроки сканируют QR и играют с телефона в той же Wi-Fi; часы одни —
+ * эта служба. Караоке шлёт только телефон → ТВ; викторине нужно и обратно (вопрос, открытие кнопок, итог), поэтому:
+ *  • Страница ТВ (78-quiz.js через BSTelegram.quizSvc) просит /quiz/start {secret} (16..64 знака [a-z0-9]). Служба открывает
+ *    свой сервер из того же пула портов 8902..8905, что и караоке (общий lanListen: порт занят караоке — следующий).
+ *    Тот же секрет — тот же сервер; другой — прежний закрывается вместе с игроками. Страницы телефона нет — 503.
+ *  • /quiz/state {secret, st, ask?, kick?} — состояние для телефонов (st — от ТВ, как есть, это наша страница); каждая смена —
+ *    новая версия v. ask {n, go, T, Tk} — вопрос n: кнопки на всех телефонах открываются через go мс по часам службы
+ *    (open), конец — open + T (у игрока «Ребёнок» — open + Tk); open/end/endK кладём в st, телефоны открывают кнопки по ним.
+ *    st.ph не 'q' — вопрос закрыт, ответы больше не принимаются. kick — убрать игроков (их токены больше не годятся).
+ *  • /quiz/poll?after=&gen= — входы и ответы с номерами (как /kar/poll); опрос продлевает жизнь сервера.
+ *  • На сервере телефонов только /q/<секрет>: GET — страница (service/quiz.html из пакета, CSP по хешу, запросы — только к
+ *    себе); GET /st?v=&pid= — состояние и часы службы (now): версия та же — ждём до wait (10 с) изменения; на игрока (pid,
+ *    без него — на адрес) один ожидающий запрос — новый отпускает прежний; не чаще stRate (5) в секунду с адреса.
+ *    POST /join {n, c, kid} -> {pid, tok, n, c, kid}: имя 1..16 знаков (без <>&"'` и управляющих), одинаковое — «2», цвет
+ *    0..7 (занят — первый свободный); не больше max (8) игроков, joinIp (3) в минуту с адреса и joinAll (20) на всех.
+ *    POST /ans {pid, tok, q, a, ms, x2} — токен (16 hex) сверяем за постоянное время; один ответ на вопрос — первый.
+ *    Время прихода ставит служба. Честное «кто быстрее»: ms меряет телефон (от открытия кнопок до нажатия), но засчитываем
+ *    не меньше (приход − open − slack 0,4 с): подделкой не выиграть больше 0,4 с, а медленная Wi-Fi одного телефона не
+ *    наказывает игрока. Раньше open − 0,2 с — 400 early; позже конца + late (1 с) — 410.
+ *    Тело до 256 байт за 10 с, Origin — только сам сервер, Host — только IP:порт, 10 неверных секретов с адреса в минуту — 429
+ *    и обрыв; соединений до 32, молчащее 15 с — закрываем; без CORS, nosniff, no-store.
+ *  • Комната — до конца игры (st.ph 'final') + ttl (15 мин) или ttl без опросов ТВ; потом сервер закрывается сам.
+ *    Ничего не пишем на диск. */
+var QUIZS = { ports: [8902, 8903, 8904, 8905], host: '0.0.0.0', ttl: 15 * 60000, badMin: 10, body: 256, bodyT: 10000, conns: 32, sockT: 15000,
+    max: 8, joinIp: 3, joinAll: 20, stRate: 5, wait: 10000, slack: 400, late: 1000, early: 200, evMax: 500 };
+function QZ(k) { return cfg.quiz && cfg.quiz[k] !== undefined ? cfg.quiz[k] : QUIZS[k]; }
+var quizSrv = null, quizPageC = null;
+var QUIZ_PID = /^[0-9a-f]{8}$/, QUIZ_TOK = /^[0-9a-f]{16}$/;
+function quizPage() { return quizPageC || (quizPageC = lanPage(cfg.quizPage || (typeof __dirname === 'string' ? __dirname : '.') + '/quiz.html', 'викторина', '')); }
+/** Открыть сервер для игроков. Тот же секрет — он же (ещё открывается — дождаться). cb(quizSrv) или cb(null). */
+function quizOpen(secret, cb) {
+    var Q0 = quizSrv;
+    if (Q0 && same(secret, Q0.secret)) { Q0.at = mono(); if (Q0.server) return cb(Q0); Q0.wait.push(cb); return; }
+    quizClose();
+    var Q = { server: null, port: 0, secret: secret, gen: crypto.randomBytes(6).toString('hex'), wait: [cb], bad: {}, at: mono(), fin: 0, timer: null, socks: [],
+        items: [], seq: 0, v: 1, st: {}, cur: null, ans: {}, pl: {}, n: 0, joinIp: {}, joinAll: [], stIp: {}, hold: {} };
+    var fin = function (ok) { var w = Q.wait; Q.wait = []; for (var i = 0; i < w.length; i++) w[i](ok ? Q : null); };
+    quizSrv = Q;
+    lanListen(Q, QZ, function () { return quizSrv === Q; }, function (req, res) { quizHandle(Q, req, res); }, 'викторина по Wi-Fi', function (ok, busy) {
+        if (busy && quizSrv === Q) quizSrv = null;
+        if (!ok) return fin(false);
+        Q.timer = setInterval(function () {
+            if (quizSrv !== Q) return;
+            if (mono() - Q.at > QZ('ttl') || (Q.fin && mono() - Q.fin > QZ('ttl'))) { log('викторина по Wi-Fi: игра кончилась или ТВ давно не спрашивал — закрываю', ''); quizClose(); }
+        }, Math.min(60000, QZ('ttl')));
+        log('жду игроков викторины', QZ('host') + ':' + Q.port);
+        fin(true);
+    });
+}
+function quizClose() {
+    var Q = quizSrv, k;
+    quizSrv = null;
+    if (!Q) return;
+    clearInterval(Q.timer);
+    for (k in Q.hold) if (Q.hold.hasOwnProperty(k)) { clearTimeout(Q.hold[k].t); try { Q.hold[k].res.end(); } catch (e) {} }
+    Q.hold = {};
+    if (Q.server) try { Q.server.close(); } catch (e) {}
+    Q.socks.forEach(function (s) { try { s.destroy(); } catch (e) {} });
+    Q.socks = [];
+}
+function quizEv(Q, m) {
+    Q.items.push({ s: ++Q.seq, m: m });
+    if (Q.items.length > QZ('evMax')) Q.items.splice(0, Q.items.length - QZ('evMax'));
+}
+/** Ответ телефону о состоянии: версия, часы службы, состояние ТВ; me — этот игрок ещё в игре (ТВ не убрал). */
+function quizStSend(Q, res, pid) {
+    var o = { ok: true, v: Q.v, now: mono(), st: Q.st };
+    if (pid) o.me = Q.pl.hasOwnProperty(pid);
+    karJson(res, 200, o);
+}
+/** Состояние сменилось — ответить всем ожидающим. */
+function quizWake(Q) {
+    var h = Q.hold, k;
+    Q.hold = {};
+    for (k in h) if (h.hasOwnProperty(k)) { clearTimeout(h[k].t); quizStSend(Q, h[k].res, h[k].pid); }
+}
+function quizSt(Q, req, res, q, ip) {
+    var v = parseInt(q.v, 10), pid = typeof q.pid === 'string' && QUIZ_PID.test(q.pid) ? q.pid : '', key = pid && Q.pl.hasOwnProperty(pid) ? 'p' + pid : 'i' + ip, h;
+    if (karFresh(Q.stIp, ip, mono(), 1000).length >= QZ('stRate')) return karJson(res, 429, { ok: false, error: 'rate' });
+    Q.stIp[ip].push(mono());
+    if (v !== Q.v) return quizStSend(Q, res, pid);
+    if (Q.hold[key]) { clearTimeout(Q.hold[key].t); quizStSend(Q, Q.hold[key].res, Q.hold[key].pid); }   // один ожидающий на игрока: прежний — сразу
+    h = Q.hold[key] = { res: res, pid: pid, t: 0 };
+    h.t = setTimeout(function () { if (Q.hold[key] === h) { delete Q.hold[key]; quizStSend(Q, res, pid); } }, QZ('wait'));
+    res.on('close', function () { if (Q.hold[key] === h) { clearTimeout(h.t); delete Q.hold[key]; } });
+}
+/** Имя игрока: строка, без управляющих и <>&"'`, пробелы по краям убраны, 1..16 знаков; иначе ''. */
+function quizName(n) {
+    if (typeof n !== 'string' || n.length > 64) return '';
+    n = n.replace(/[\u0000-\u001f\u007f-\u009f<>&"'`\u2028\u2029]/g, '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    return n.length >= 1 && n.length <= 16 ? n : '';
+}
+function quizJoin(Q, j, ip, res) {
+    var n = quizName(j.n), c = j.c, used = {}, k, base, i, pid, now = mono(), lst;
+    if (!n || (c !== undefined && (typeof c !== 'number' || c !== Math.floor(c) || c < 0 || c > 7)) || (j.kid !== undefined && typeof j.kid !== 'boolean')) return karJson(res, 400, { ok: false, error: 'bad' });
+    lst = karFresh(Q.joinIp, ip, now);
+    Q.joinAll = Q.joinAll.filter(function (t) { return now - t < 60000; });
+    if (lst.length >= QZ('joinIp') || Q.joinAll.length >= QZ('joinAll')) return karJson(res, 429, { ok: false, error: 'rate' });
+    if (Object.keys(Q.pl).length >= QZ('max')) return karJson(res, 409, { ok: false, error: 'full' });
+    lst.push(now); Q.joinAll.push(now);
+    var names = {};
+    for (k in Q.pl) if (Q.pl.hasOwnProperty(k)) { used[Q.pl[k].c] = 1; names[Q.pl[k].n.toLowerCase()] = 1; }
+    for (base = n, i = 2; names[n.toLowerCase()]; i++) n = base + ' ' + i;
+    if (c === undefined || used[c]) for (c = 0; c < 8 && used[c]; c++) {}
+    do { pid = crypto.randomBytes(4).toString('hex'); } while (Q.pl.hasOwnProperty(pid));
+    Q.pl[pid] = { pid: pid, tok: crypto.randomBytes(8).toString('hex'), n: n, c: c, kid: j.kid === true, at: now };
+    quizEv(Q, { e: 'join', pid: pid, n: n, c: c, kid: j.kid === true });
+    karJson(res, 200, { ok: true, pid: pid, tok: Q.pl[pid].tok, n: n, c: c, kid: j.kid === true });
+}
+function quizAns(Q, j, res) {
+    var now = mono(), P, C = Q.cur, end, t;
+    if (typeof j.pid !== 'string' || typeof j.tok !== 'string' || typeof j.q !== 'number' || typeof j.a !== 'number' || j.a !== Math.floor(j.a) || j.a < 0 || j.a > 3 ||
+        typeof j.ms !== 'number' || !(j.ms >= 0) || j.ms > 600000 || (j.x2 !== undefined && typeof j.x2 !== 'boolean')) return karJson(res, 400, { ok: false, error: 'bad' });
+    P = QUIZ_PID.test(j.pid) && Q.pl.hasOwnProperty(j.pid) ? Q.pl[j.pid] : null;
+    if (!P || !QUIZ_TOK.test(j.tok) || !same(j.tok, P.tok)) return karJson(res, 403, { ok: false, error: 'token' });
+    if (!C || j.q !== C.n) return karJson(res, 410, { ok: false, error: 'late' });
+    if (now < C.open - QZ('early')) return karJson(res, 400, { ok: false, error: 'early' });
+    end = P.kid ? C.endK : C.end;
+    if (now > end + QZ('late')) return karJson(res, 410, { ok: false, error: 'late' });
+    if (Q.ans[P.pid]) return karJson(res, 409, { ok: false, error: 'dup' });
+    t = Math.round(Math.min(Math.max(j.ms, now - C.open - QZ('slack'), 0), end - C.open));
+    Q.ans[P.pid] = 1;
+    quizEv(Q, { e: 'ans', pid: P.pid, q: C.n, a: j.a, t: t, x2: j.x2 === true });
+    karJson(res, 200, { ok: true, t: t });
+}
+/** Запрос телефона: /q/<секрет> (GET — страница), /st (GET), /join и /ans (POST). */
+function quizHandle(Q, req, res) {
+    var u = parseUrl(req.url), m = /^\/q\/([^\/]{1,128})(\/(st|join|ans))?$/.exec(u.pathname || ''), ip = String(req.socket && req.socket.remoteAddress || ''), bad, pg0;
+    if (quizSrv !== Q || !m || !KAR_HOST.test(String(req.headers.host || ''))) return karText(res, 404, 'not found');
+    bad = karFresh(Q.bad, ip, mono());
+    if (bad.length >= QZ('badMin')) return karDrop(req, res, 429, { ok: false, error: 'slow down' });
+    if (!same(m[1], Q.secret)) { bad.push(mono()); return karText(res, 404, 'not found'); }
+    if (!m[3]) {
+        if (req.method !== 'GET') return karText(res, 404, 'not found');
+        pg0 = quizPage();
+        if (!pg0) return karText(res, 503, 'page missing');
+        return karSend(res, 200, 'text/html; charset=utf-8', pg0.body, { 'Content-Security-Policy': pg0.csp, 'X-Frame-Options': 'DENY' });
+    }
+    if (m[3] === 'st') return req.method === 'GET' ? quizSt(Q, req, res, u.query || {}, ip) : karText(res, 404, 'not found');
+    if (req.method !== 'POST') return karText(res, 404, 'not found');
+    var o = req.headers.origin;
+    if (o && o !== 'http://' + String(req.headers.host || '')) return karJson(res, 403, { ok: false, error: 'origin' });
+    karBody(req, function (err, b) {
+        if (quizSrv !== Q) return karText(res, 404, 'not found');
+        if (err) return karDrop(req, res, err, { ok: false });
+        var j = null;
+        try { j = JSON.parse(b.toString('utf8')); } catch (e) { j = null; }
+        if (!j || typeof j !== 'object' || Object.prototype.toString.call(j) === '[object Array]') return karJson(res, 400, { ok: false, error: 'bad' });
+        if (m[3] === 'join') return quizJoin(Q, j, ip, res);
+        quizAns(Q, j, res);
+    }, QZ);
+}
+/** /quiz/state от ТВ: новое состояние, вопрос (ask), убрать игроков (kick). */
+function quizState(Q, j, res) {
+    var a = j.ask, st = j.st, k, o;
+    if (!st || typeof st !== 'object') return json(res, 400, { ok: false, error: 'st' });
+    if (Object.prototype.toString.call(j.kick) === '[object Array]') j.kick.forEach(function (p) { if (typeof p === 'string' && Q.pl.hasOwnProperty(p)) delete Q.pl[p]; });
+    if (a && typeof a === 'object') {
+        if (typeof a.n !== 'number' || typeof a.go !== 'number' || a.go < 0 || a.go > 10000 || typeof a.T !== 'number' || a.T < 100 || a.T > 120000 ||
+            (a.Tk !== undefined && (typeof a.Tk !== 'number' || a.Tk < a.T || a.Tk > 120000))) return json(res, 400, { ok: false, error: 'ask' });
+        k = mono() + Math.round(a.go);
+        Q.cur = { n: a.n, open: k, end: k + Math.round(a.T), endK: k + Math.round(a.Tk || a.T) };
+        Q.ans = {};
+    } else if (st.ph !== 'q') Q.cur = null;
+    o = {};
+    for (k in st) if (st.hasOwnProperty(k)) o[k] = st[k];
+    if (Q.cur) { o.open = Q.cur.open; o.end = Q.cur.end; o.endK = Q.cur.endK; o.n = Q.cur.n; }
+    Q.st = o; Q.v++; Q.at = mono();
+    Q.fin = st.ph === 'final' ? Q.fin || mono() : 0;
+    quizWake(Q);
+    json(res, 200, { ok: true, v: Q.v, now: mono(), open: Q.cur ? Q.cur.open : 0, end: Q.cur ? Q.cur.end : 0, endK: Q.cur ? Q.cur.endK : 0 });
 }
 
 /* ---------- бот, пока Lampa закрыта ----------
@@ -1717,8 +1916,37 @@ function handle(req, res) {
         if (String(kq.gen || '') !== KQ.gen) ka = 0;
         return json(res, 200, { ok: true, open: true, gen: KQ.gen, seq: KQ.seq, items: KQ.items.filter(function (x) { return x.s > ka; }) });
     }
+    // викторина по Wi-Fi (v7): входы и ответы после after; gen не тот — с начала
+    if (p === '/quiz/poll' && req.method === 'GET') {
+        var QQ = quizSrv && quizSrv.server ? quizSrv : null, qq = u.query || {}, qa = parseInt(qq.after, 10) || 0;
+        if (!QQ) return json(res, 200, { ok: true, open: false, items: [] });
+        QQ.at = mono();
+        if (String(qq.gen || '') !== QQ.gen) qa = 0;
+        return json(res, 200, { ok: true, open: true, gen: QQ.gen, seq: QQ.seq, now: mono(), items: QQ.items.filter(function (x) { return x.s > qa; }) });
+    }
     if (req.method !== 'POST') return json(res, 404, { ok: false });
     if (p === '/alive') return alive(req, res);
+    if (p === '/quiz/start') return readJson(req, function (err, j) {
+        if (err) return json(res, err, { ok: false });
+        var secret = String(j.secret || '');
+        if (!/^[a-z0-9]{16,64}$/.test(secret)) return json(res, 400, { ok: false, error: 'secret' });
+        if (!quizPage()) return json(res, 503, { ok: false, error: 'page' });
+        quizOpen(secret, function (Q) {
+            if (!Q) return json(res, 503, { ok: false, error: 'port' });
+            json(res, 200, { ok: true, port: Q.port, ip: lanIp(), gen: Q.gen, now: mono() });
+        });
+    });
+    if (p === '/quiz/state') return readJson(req, function (err, j) {
+        if (err) return json(res, err, { ok: false });
+        if (!quizSrv || !quizSrv.server || !same(String(j.secret || ''), quizSrv.secret)) return json(res, 403, { ok: false, error: 'secret' });
+        quizState(quizSrv, j, res);
+    });
+    if (p === '/quiz/stop') return readJson(req, function (err, j) {
+        if (err) return json(res, err, { ok: false });
+        var match = !!quizSrv && same(String(j.secret || ''), quizSrv.secret);
+        if (match) quizClose();
+        json(res, 200, { ok: true, closed: match });
+    });
     if (p === '/pair/start') return readJson(req, function (err, j) {
         if (err) return json(res, err, { ok: false });
         var secret = String(j.secret || '');
@@ -1812,6 +2040,7 @@ function stop(cb) {
     if (bot) botFlush();
     pairClose();
     karClose();
+    quizClose();
     if (!s) { if (cb) cb(); return; }
     try { s.close(function () { if (cb) cb(); }); } catch (e) { if (cb) cb(); }
 }
@@ -1831,7 +2060,7 @@ module.exports._test = {
     config: function (o) {
         for (var k in o) if (o.hasOwnProperty(k)) cfg[k] = o[k];
         secrets = null; secretsBad = false; dirCache = ''; dirKind = ''; dirAt = 0; joinCodes = {}; accessKey = ''; tgBase = null;
-        botHalt(); clearInterval(loop.timer); pairClose(); pairGot = false; karClose(); karPageC = null;
+        botHalt(); clearInterval(loop.timer); pairClose(); pairGot = false; karClose(); karPageC = null; quizClose(); quizPageC = null;
         bot = null; typing = {}; pg = { at: 0, busy: 0, away: false, max: -1, off: 0, seen: false, okGen: 0 }; tgGen = 0;
         clearTimeout(saveTimer); saveTimer = null;
         loop = { on: false, onAt: 0, gen: 0, req: null, wait: 0, backoff: 0, yielded: false, timer: null, okM: 0, lost: false, more: false, c409: 0,
@@ -1848,6 +2077,8 @@ module.exports._test = {
     fnv: fnv, derive: derive, joinTopic: joinTopic, codes: function () { return joinCodes; }, PORT: PORT, VERSION: VERSION,
     pair: function () { return { open: !!(pairing && pairing.server), port: pairing ? pairing.port : 0, bad: pairing ? pairing.bad : 0, got: pairGot }; },
     karPage: function (f) { cfg.karPage = f; karPageC = null; },
+    quizPage: function (f) { cfg.quizPage = f; quizPageC = null; },
+    quiz: function () { var Q = quizSrv; return { open: !!(Q && Q.server), port: Q ? Q.port : 0, bad: Q ? Object.keys(Q.bad).reduce(function (a, k) { return a + Q.bad[k].length; }, 0) : 0, players: Q ? Object.keys(Q.pl).length : 0, seq: Q ? Q.seq : 0 }; }, QUIZS: QUIZS,
     kar: function () { var K = karSrv; return { open: !!(K && K.server), port: K ? K.port : 0, bad: K ? Object.keys(K.bad).reduce(function (a, k) { return a + K.bad[k].length; }, 0) : 0, n: K ? K.items.length : 0, seq: K ? K.seq : 0 }; }, KARS: KARS,
     PAIR: PAIR, RELAYS: RELAYS, lanIp: lanIp, pairLang: pairLang, joinFrom: joinFrom, joinKeys: joinKeys, x25519: x25519, join4Topic: join4Topic, join4Hellos: join4Hellos, join4Box: join4Box, TG_METHODS: TG_METHODS, cut: cut, flush: botFlush
 };

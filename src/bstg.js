@@ -315,6 +315,16 @@ var BSTelegram = (function () {
         var path = '' + p, how = '' + method;
         karReady(function (ok) { if (!ok) { if (typeof cb === 'function') cb(0, null); return; } svcAsk(how, path, body, cb, wait || 5000); });
     }
+    /* «Викторина» (bsstream, 78-quiz.js): игроки с телефонов по Wi-Fi — через службу v7 (/quiz/start, /quiz/state, /quiz/poll,
+     * /quiz/stop). Как у караоке: ключ доступа наружу не отдаём, модулю — только эти четыре адреса. */
+    var QUIZ_LAN_V = 7, QUIZ_PATH = /^\/quiz\/(start|state|stop|poll)(\?[\w=&.%-]{0,200})?$/;
+    /** cb(true) — служба есть и умеет /quiz/* (v7+); false — нет. */
+    function quizReady(cb) { karReady(function () { cb(!!(svc.up && (svc.v | 0) >= QUIZ_LAN_V)); }); }
+    function quizSvc(method, p, body, cb, wait) {
+        if (typeof method !== 'string' || typeof p !== 'string' || (method !== 'GET' && method !== 'POST') || !QUIZ_PATH.test(p)) { if (typeof cb === 'function') cb(0, null); return; }
+        var path = '' + p, how = '' + method;
+        quizReady(function (ok) { if (!ok) { if (typeof cb === 'function') cb(0, null); return; } svcAsk(how, path, body, cb, wait || 5000); });
+    }
     /** /health с ключом: cb(ответ — служба наша и ключ подошёл, или null). Ключа нет или он старый — читаем заново. */
     function svcHealth(cb, wait) {
         var ask = function () {
@@ -4888,6 +4898,8 @@ var BSTelegram = (function () {
         homeNews: homeNews,
         /** «Караоке»: служба умеет песни гостей по Wi-Fi? cb(true|false). И запрос к ней — только /kar/start|stop|poll. */
         karReady: karReady, karSvc: karSvc,
+        /** «Викторина»: служба умеет игроков по Wi-Fi (v7)? cb(true|false). И запрос к ней — только /quiz/start|state|poll|stop. */
+        quizReady: quizReady, quizSvc: quizSvc,
         /** «YouTube» с переводом (bsstream, 76-youtube.js): ключ Gemini с телефона по QR — только чистые функции шифра
          *  (ключ из секрета, открыть сообщение, случайные байты и секрет); токены и ключи бота через них не видны. */
         crypt: { key: Crypt.key, seal: Crypt.seal, open: Crypt.open, secret: Crypt.secret, rnd: Crypt.rnd },
