@@ -472,17 +472,20 @@
         }
         function local(sv) { return sv - G.off; }               // часы службы → часы ТВ
         function room() {
-            var B = quizApi();
+            var B = quizApi(), again = G.again;
+            G.again = false;
+            // «Начать заново», а служба всё ещё молчит: честно сказать и оставить кнопку (не «обновите приложение»)
+            var fail = function (t) { if (again) { G.lost = true; area = 'start'; return noRoom('Связь со службой ТВ не восстановилась — попробуйте ещё раз через минуту.'); } noRoom(t); };
             if (!B || !quizSamsung()) return noRoom('Викторина пока работает только в приложении Sunic Apps для телевизора Samsung.');
             txt(E.url, 'Готовим QR-код…');
             B.quizReady(function (ok) {
                 if (dead) return;
-                if (!ok) return noRoom('Нужно обновить приложение Sunic Apps на телевизоре (новый пакет): старая версия не умеет игру с телефонов.');
+                if (!ok) return fail('Нужно обновить приложение Sunic Apps на телевизоре (новый пакет): старая версия не умеет игру с телефонов.');
                 svc('POST', '/quiz/start', { secret: G.secret }, function (st, j) {
                     var ok2 = st === 200 && j && j.ok && (j.port | 0) > 0 && /^\d{1,3}(\.\d{1,3}){3}$/.test(typeof j.ip === 'string' ? j.ip : '');
                     if (!ok2) {
                         if (st === 200 && j && j.ok) svc('POST', '/quiz/stop', { secret: G.secret }, function () {});
-                        return noRoom(st === 200 ? 'Телевизор не подключён к домашней сети: телефонам некуда подключиться.' : 'Служба Sunic Apps не ответила. Закройте и откройте «Викторину» ещё раз.');
+                        return fail(st === 200 ? 'Телевизор не подключён к домашней сети: телефонам некуда подключиться.' : 'Служба Sunic Apps не ответила. Закройте и откройте «Викторину» ещё раз.');
                     }
                     G.port = j.port | 0; G.ip = j.ip; G.gen = String(j.gen || ''); G.seq = 0; G.lan = true;
                     paintQr(); paintLobby();
@@ -494,14 +497,16 @@
         /** Служба пропала посреди игры (тестер): игроков и QR больше нет — честно сказать и предложить начать заново. */
         function lost() {
             if (dead) return;
+            var B = quizApi();
             clearAll(); clearTimeout(timers.poll); quizHush();
+            if (G.lan && B) B.quizSvc('POST', '/quiz/stop', { secret: G.secret }, function () {});   // служба жива (медленная) — старую комнату закрыть
             G.cur = null; G.qs = []; G.pl = []; G.lost = true; G.pollBad = 0;
             setPh('lobby'); area = 'start';
             noRoom('Связь с игроками потеряна: служба Sunic Apps на телевизоре не отвечает. «Начать заново» — новый QR-код, игроки входят снова.');
             try { Lampa.Noty.show('Связь с игроками потеряна'); } catch (e) {}
         }
         function restart() {
-            G.lost = false; G.pl = []; G.secret = karRnd(24); G.gen = ''; G.seq = 0; G.rtt = 1e9; area = 'set';
+            G.lost = false; G.again = true; G.pl = []; G.secret = karRnd(24); G.gen = ''; G.seq = 0; G.rtt = 1e9; area = 'set';
             paintLobby();
             room();
         }
@@ -532,7 +537,9 @@
                 G.pollBad = 0;
                 pollSoon(G.ph === 'q' ? 500 : 2000);
                 if (!j.open) {                                       // служба перезапустилась или закрыла комнату — открыть снова тем же кодом
+                    if (G.lost) return;
                     svc('POST', '/quiz/start', { secret: G.secret }, function (s2, j2) {
+                        if (G.lost) return;                            // пока ждали, связь объявлена потерянной
                         if (s2 === 200 && j2 && j2.ok && (j2.port | 0) > 0) { G.rtt = 1e9; G.port = j2.port | 0; G.ip = j2.ip || G.ip; G.gen = String(j2.gen || ''); G.seq = 0; G.pl = []; paintQr(); toLobby(); }
                     });
                     return;
@@ -610,10 +617,12 @@
             quizTtsPre(G.cur.revT);                                // ответ озвучиваем заранее, пока идёт вопрос
             var c0 = G.cur;
             // after — последнее событие, которое ТВ уже прочёл: вошедшие позже (ТВ их ещё не знает) — со следующего вопроса (ревью P2-1)
-            push({ n: G.cur.n, go: QZ_GO, T: T, Tk: T + QZ_KID, q: q.q, a: s.a, after: G.seq }, function (j) {
+            var askB = { n: G.cur.n, go: QZ_GO, T: T, Tk: T + QZ_KID, q: q.q, a: s.a, after: G.seq }, tries = 0;
+            push(askB, function onAsk(j) {
                 var c = G.cur, kids = false, i;
                 if (dead || !c || c !== c0 || G.ph !== 'q') return;
-                if (!j) return lost();                             // служба не ответила — без неё вопрос не открыть
+                if (!j && ++tries < 2) return push(askB, onAsk);    // ещё раз (тот же n — служба не сбросит); снова нет — без службы вопрос не открыть
+                if (!j) return lost();
                 for (i = 0; i < G.pl.length; i++) if (G.pl[i].kid) kids = true;
                 c.openL = local(j.open); c.endL = local(j.end); c.endKL = local(j.endK || j.end); c.endMax = kids ? c.endKL : c.endL;
                 step();
@@ -971,7 +980,8 @@
             clearAll(); clearTimeout(timers.poll);
             quizVoiceOff(); ytPairStop();
             // телефонам — «игра закончилась» (иначе они ждут до «нет связи»), потом комната закрыта: новая игра — новый код
-            if (G.lan && B) { var sec = G.secret; B.quizSvc('POST', '/quiz/state', { secret: sec, seq: ++G.pushN, st: { ph: 'closed', pl: [] } }, function () { B.quizSvc('POST', '/quiz/stop', { secret: sec }, function () {}); }); }
+            if (G.lan && B) { var sec = G.secret; B.quizSvc('POST', '/quiz/state', { secret: sec, seq: ++G.pushN, st: { ph: 'closed', pl: [] } }, function () { setTimeout(function () { B.quizSvc('POST', '/quiz/stop', { secret: sec }, function () {}); }, 400); }); }   // 0,4 с — телефоны между запросами успеют получить «closed»
+            else if (G.lost && B) B.quizSvc('POST', '/quiz/stop', { secret: G.secret }, function () {});
             quizUnder(false);
             if (qz().screen === self) qz().screen = null;
             if (html.parentNode) html.parentNode.removeChild(html);

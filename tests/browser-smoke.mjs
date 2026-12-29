@@ -2883,7 +2883,9 @@ async function quizSmoke(width) {
     const rep = report['quiz_' + width] = { steps: [] }, cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
     const mk = (id, set, q, a) => ({ id, l: 'ru', set, d: 1, q, a, c: 0, x: 'Пояснение к вопросу ' + id + '.' });
     const CAT = { b: 'smoke', sets: { ny: 'Новый год и зима', kids: 'Детская', all: 'Обо всём' }, q: [] };
-    for (let i = 1; i <= 12; i++) CAT.q.push(mk('sm-ny-' + i, 'ny', 'Проверочный вопрос номер ' + i + ' про зиму и праздник?', ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i]));
+    // вопросы по 120 знаков — предел каталога: на ТВ (2 строки) должны помещаться целиком (ревью пакета 3, P3-4)
+    const q120 = i => { let q = 'Проверочный вопрос номер ' + i + ' про зиму и праздник: какое самое длинное название у традиционного новогоднего угощения в семье'; return q.slice(0, 119).replace(/\s+$/, '') + '?'; };
+    for (let i = 1; i <= 12; i++) CAT.q.push(mk('sm-ny-' + i, 'ny', q120(i), ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i]));
     const gem = { models: 0, tts: [], text: [] };
     const pcm = Buffer.alloc(4800).toString('base64');            // 0,1 с тишины, PCM 24 кГц
     const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
@@ -3041,6 +3043,7 @@ async function quizSmoke(width) {
             }
             if (s.ph === 'q' && s.cur) {
                 const n = s.cur.n, c = s.cur.c;
+                if (!checks.qfit) { const qf = await page.evaluate(() => { const e = document.querySelector('.bs-qz__q'); return { len: e.textContent.length, over: e.scrollHeight - e.clientHeight, lines: Math.round(e.scrollHeight / parseFloat(getComputedStyle(e).lineHeight)) }; }); checks.qfit = qf; if (qf.over > 2) fail(name + ': вопрос ' + qf.len + ' знаков не помещается в 2 строки (' + JSON.stringify(qf) + ')'); }
                 const ph0 = phones[0];
                 if (!ph0.st || ph0.st.n !== n || !ph0.st.open) { await page.waitForTimeout(100); continue; }
                 if (!checks.early && !s.cur.opened) { const e = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 10 }); checks.early = e.st === 400 && e.j && e.j.error === 'early'; if (!checks.early) fail(name + ': ответ до открытия кнопок — не 400 early (' + e.st + ')'); }

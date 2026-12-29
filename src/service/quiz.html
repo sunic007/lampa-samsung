@@ -114,7 +114,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             full: 'В игре уже 8 игроков.', rate: 'Слишком часто. Подождите минуту.', badName: 'Имя — от 1 до 16 знаков.', net: 'Нет связи с телевизором. Телефон в той же Wi‑Fi?',
             noIn: 'Ведущий убрал вас из игры.', nextQ: 'Вы в игре со следующего вопроса',
             wait: 'Вы в игре!', waitStart: 'Ждём начала игры', waitQ: 'Ждём вопрос', waitOthers: 'Ждём остальных', inGame: 'Игроков в игре', get: 'Приготовьтесь!', sent: 'Ответ принят!', late: 'Время вышло', noAns: 'Вы не успели ответить',
-            ok: 'Верно!', no: 'Неверно', right: 'Правильный ответ:', pts: 'очков', place: 'место', board: 'Таблица', fin: 'Игра окончена!', thanks: 'Спасибо за игру!',
+            ok: 'Верно!', no: 'Неверно', right: 'Правильный ответ:', pts: 'очков', place: 'место', board: 'Таблица', fin: 'Игра окончена!', thanks: 'Спасибо за игру!', draw: 'Ничья',
             pause: 'Бой курантов! С Новым годом!', hold: 'Пауза — ждём ведущего', q: 'Вопрос' },
         en: { h1: 'Quiz', name: 'Your name', col: 'Your colour', kid: 'Child (+5 seconds to answer)', join: 'Play', joining: 'Joining…',
             noRoom: 'Open this page from the QR code on the TV screen: «Новый год» → «Викторина».',
@@ -122,7 +122,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             full: 'The game already has 8 players.', rate: 'Too often. Please wait a minute.', badName: 'Name: 1 to 16 characters.', net: 'No connection to the TV. Is the phone on the same Wi‑Fi?',
             noIn: 'The host removed you from the game.', nextQ: 'You play from the next question',
             wait: 'You are in!', waitStart: 'Waiting for the start', waitQ: 'Waiting for the question', waitOthers: 'Waiting for the others', inGame: 'Players in the game', get: 'Get ready!', sent: 'Answer sent!', late: 'Time is up', noAns: 'You did not answer in time',
-            ok: 'Correct!', no: 'Wrong', right: 'Correct answer:', pts: 'points', place: 'place', board: 'Leaderboard', fin: 'Game over!', thanks: 'Thanks for playing!',
+            ok: 'Correct!', no: 'Wrong', right: 'Correct answer:', pts: 'points', place: 'place', board: 'Leaderboard', fin: 'Game over!', thanks: 'Thanks for playing!', draw: 'Draw',
             pause: 'The clock strikes twelve! Happy New Year!', hold: 'Paused — waiting for the host', q: 'Question' },
         uz: { h1: 'Viktorina', name: 'Ismingiz', col: 'Rangingiz', kid: 'Bola (javobga +5 soniya)', join: "O'ynash", joining: 'Kirilmoqda…',
             noRoom: "Bu sahifani televizor ekranidagi QR-koddan oching: «Новый год» → «Викторина».",
@@ -130,7 +130,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             full: "O'yinda allaqachon 8 o'yinchi bor.", rate: 'Juda tez-tez. Bir daqiqa kuting.', badName: 'Ism — 1 dan 16 belgigacha.', net: "Televizor bilan aloqa yo'q. Telefon o'sha Wi‑Fi tarmog'idami?",
             noIn: "Boshlovchi sizni o'yindan chiqardi.", nextQ: "Keyingi savoldan o'ynaysiz",
             wait: "Siz o'yindasiz!", waitStart: "O'yin boshlanishini kutamiz", waitQ: 'Savolni kutamiz', waitOthers: 'Boshqalarni kutamiz', inGame: "O'yindagi o'yinchilar", get: 'Tayyorlaning!', sent: 'Javob qabul qilindi!', late: 'Vaqt tugadi', noAns: "Javob berishga ulgurmadingiz",
-            ok: "To'g'ri!", no: "Noto'g'ri", right: "To'g'ri javob:", pts: 'ball', place: "o'rin", board: 'Jadval', fin: "O'yin tugadi!", thanks: "O'yin uchun rahmat!",
+            ok: "To'g'ri!", no: "Noto'g'ri", right: "To'g'ri javob:", pts: 'ball', place: "o'rin", board: 'Jadval', fin: "O'yin tugadi!", thanks: "O'yin uchun rahmat!", draw: 'Durang',
             pause: "Qo'ng'iroq chalinmoqda! Yangi yil muborak!", hold: 'Pauza — boshlovchini kutamiz', q: 'Savol' }
     };
     var $ = function (id) { return document.getElementById(id); };
@@ -235,6 +235,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
     }
     /** Игроков в игре — и я, даже если ТВ ещё не прислал меня в списке (сразу после входа). */
     function inGame() { var pl = st && st.pl || [], i; for (i = 0; i < pl.length; i++) if (me && pl[i].id === me.pid) return pl.length; return pl.length + (me ? 1 : 0); }
+    function noScore() { var pl = st && st.pl || [], i; for (i = 0; i < pl.length; i++) if ((pl[i].s | 0) > 0) return false; return true; }
     function pulse(box, t) { var p = el('div', 'pulse', null, box); el('i', '', null, p); el('span', '', t, p); }
     function draw() {
         var view = $('view'), ph = st && st.ph || 'lobby', box, r, s;
@@ -252,7 +253,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             else if (r) el('div', 'res ' + (r.ok ? 'ok' : 'no'), r.ok ? T('ok') : T('no'), box);
             if (r && r.ok) el('div', 'big', '+' + (r.p | 0), box);
             if (st.a && typeof st.c === 'number') el('div', 'mu', T('right') + ' ' + st.a[st.c], box);
-            if (r) el('div', 'mu', (r.s | 0) + ' ' + T('pts') + ' · ' + r.pl + ' ' + T('place'), box);
+            if (r) el('div', 'mu', (r.s | 0) + ' ' + T('pts') + (noScore() ? '' : ' · ' + r.pl + ' ' + T('place')), box);
             pulse(box, T('waitQ'));
             return;
         }
@@ -260,7 +261,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             box = el('div', 'card msg', null, view);
             el('div', 'res', ph === 'final' ? T('fin') : T('board'), box);
             r = mine();
-            if (r) el('div', 'big', r.pl + ' ' + T('place'), box);
+            if (r) el('div', 'big', noScore() ? T('draw') : r.pl + ' ' + T('place'), box);   // очков нет ни у кого — «Ничья», не «1 место»
             if (ph === 'final') el('div', 'mu', T('thanks'), box); else pulse(box, T('waitQ'));
             players(box);
             return;
