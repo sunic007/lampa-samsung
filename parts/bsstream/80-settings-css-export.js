@@ -1468,7 +1468,7 @@
                 TR: YL_TR_MODELS, TTS: YL_TTS_MODELS, API: YL_API, KEEP: YL_KEEP } },
         _quiz: { points: quizPoints, places: quizPlaces, podium: quizPodium, shuffle: quizShuffle, pick: quizPick, okQ: quizOkQ, okData: quizOkData, fallback: QZ_FALLBACK, seen: quizSeen, seenAdd: quizSeenAdd,
             casesOk: quizCasesOk, phrase: quizPhrase, chimes: quizChimes, urls: quizUrls, data: quizData, open: quizOpen, force: function (v) { S.qzForce = v; }, cur: function () { return qz().screen || null; },
-            keyNew: quizKeyNew, keyFresh: quizKeyFresh, keyOld: function () { qz().keyAt = 0; }, ttsPre: quizTtsPre,
+            retryMs: quizRetryMs, keyNew: quizKeyNew, keyFresh: quizKeyFresh, keyOld: function () { qz().keyAt = 0; }, ttsPre: quizTtsPre,
             voice: { say: quizSay, hush: quizHush, busy: quizBusy, GAP: QZ_GAP, AFTER: QZ_AFTER, WAIT: QZ_WAIT,
                 fake: function (t) { qz().tts[t] = { st: 'ok', url: 'blob:test-' + t, wait: [], dropped: false, pin: true, text: t, low: false }; },
                 info: function () { var Z = qz(); return { busy: quizBusy(), queue: Z.queue.length, gapUntil: Z.gapUntil || 0, quietAt: Z.quietAt || 0, playing: Z.playing ? Z.playing.text : '' }; },

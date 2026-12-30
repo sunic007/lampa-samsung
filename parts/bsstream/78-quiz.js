@@ -288,7 +288,7 @@
     /** Голос выключен на 10 минут после 3 неудач подряд (ключ не принят, нет сети) — ревью ТВ. */
     function quizVoiceDown() { return qz().offUntil > Date.now(); }
     /** Новый ключ: голос сразу, без 10 минут простоя; неудачные фразы и модели прежнего ключа забыты. */
-    function quizKeyNew() { var Z = qz(), k; Z.keyAt = Date.now(); Z.offUntil = 0; Z.fails = 0; Z.models = null; Z.ttsOut = {}; Z.win = ''; Z.winOld = false; Z.noInt = false; Z.txtBad = {}; Z.txtPlain = {}; clearTimeout(Z.tqT); Z.tqT = 0; for (k in Z.cases) if (Z.cases.hasOwnProperty(k) && !Z.cases[k]) delete Z.cases[k]; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].st === 'bad' && Z.playing !== Z.tts[k] && Z.queue.indexOf(Z.tts[k]) < 0) delete Z.tts[k]; }
+    function quizKeyNew() { var Z = qz(), k; Z.keyAt = Date.now(); Z.offUntil = 0; Z.fails = 0; Z.models = null; Z.ttsOut = {}; Z.win = ''; Z.winOld = false; Z.noInt = false; Z.txtBad = {}; Z.txtPlain = {}; clearTimeout(Z.tqT); Z.tqT = 0; quizTqKick(); for (k in Z.cases) if (Z.cases.hasOwnProperty(k) && !Z.cases[k]) delete Z.cases[k]; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].st === 'bad' && Z.playing !== Z.tts[k] && Z.queue.indexOf(Z.tts[k]) < 0) delete Z.tts[k]; }
     /** Ключ только что пришёл по QR. Новый ключ AI Studio включается до минуты и сперва отвечает 401 (документация Gemini
      *  «Using Gemini API keys», aistudio.google.com/docs/api-key). 2 минуты после QR отказ ключа — не приговор: голос не
      *  выключаем, фразу и падежи повторим. Позже отказ — как прежде: «Голос недоступен — ОК: новый ключ». */
@@ -393,7 +393,7 @@
     function quizRetryMs(j) {
         var s = '', m;
         try { s = JSON.stringify(j || ''); } catch (e) {}
-        if (/PerDay/i.test(s)) return 3600000;
+        if (/PerDay|quota_exceeded|daily quota/i.test(s)) return 3600000;   // Interactions пишет квоту строкой: quota_exceeded, «daily quota» (документация api-errors)
         m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(s);
         return m ? Math.min(120000, Math.max(5000, Math.round(+m[1] * 1000) + 500)) : 60000;
     }
@@ -463,7 +463,6 @@
                     var js = '', keyBad;
                     try { js = st === 200 ? '' : JSON.stringify(j || ''); } catch (x) {}
                     keyBad = (st === 400 || st === 401 || st === 403) && /API_KEY_INVALID|API key not valid/.test(js);
-                    if (!viaInt && ist === 0 && st !== 0 && !keyBad && st !== 401 && st !== 403) Z.noInt = true;   // новый молчал, прежний ответил — Interactions недоступен с устройства (CORS), не сеть; отказ ключа — не довод
                     // ключ не принят: прежний запрос — любой 401/403; новый — только явное «ключ неверный», иначе пробуем прежний (ревью: 403 на Interactions не глушит голос)
                     if (keyBad || (!viaInt && (st === 401 || st === 403))) {
                         e.st = 'bad';
@@ -480,8 +479,9 @@
                         if (e.url && e.dropped) { quizFree(e); e.st = 'bad'; return quizTtsDone(e); }   // пока озвучивалась, её уже выбросили
                         if (e.url) {
                             e.st = 'ok'; Z.fails = 0; Z.win = m;
+                            if (!viaInt && ist === 0) Z.noInt = true;           // новый молчал, прежний озвучил — Interactions недоступен с устройства (CORS); ошибка прежнего — не довод
                             // новый путь у модели отвергнут (4xx) — дальше сразу прежним; разовый сбой (5xx, без звука, тайм-аут) — в следующий раз снова новым
-                            Z.winOld = !viaInt && typeof ist === 'number' && ist >= 400 && ist < 500;
+                            Z.winOld = !viaInt && (ist === 400 || ist === 404);   // отказ ключа (401/403) и квота (429) — не про форму запроса
                             return quizTtsDone(e);
                         }
                     }

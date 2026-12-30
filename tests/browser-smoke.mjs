@@ -2959,7 +2959,7 @@ async function quizSmoke(width) {
     // вопросы по 120 знаков — предел каталога: на ТВ (2 строки) должны помещаться целиком (ревью пакета 3, P3-4)
     const q120 = i => { let q = 'Проверочный вопрос номер ' + i + ' про зиму и праздник: какое самое длинное название у традиционного новогоднего угощения в семье'; return q.slice(0, 119).replace(/\s+$/, '') + '?'; };
     for (let i = 1; i <= 12; i++) CAT.q.push(mk('sm-ny-' + i, 'ny', q120(i), ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i]));
-    const gem = { models: 0, tts: [], text: [], int: 0, intBad: [], int503: 0, old: 0, text400: 0, textPlain: 0, rej: {}, k401: 0, n401: 0 };
+    const gem = { models: 0, tts: [], text: [], int: 0, intBad: [], int503: 0, old: 0, text400: 0, textPlain: 0, rej: {}, k401: 0, n401: 0, k400: 0, q429: false };
     const pcm = Buffer.alloc(4800).toString('base64');            // 0,1 с тишины, PCM 24 кГц
     // ответ Interactions — WAV с заголовком (документация Gemini TTS: unary — audio/wav, 24 кГц, моно, 16 бит)
     const wav = (() => { const d = Buffer.from(pcm, 'base64'), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]).toString('base64'); })();
@@ -2990,6 +2990,14 @@ async function quizSmoke(width) {
         await bctx.route(/^https:\/\/generativelanguage\.googleapis\.com\//, r => {
             const u = r.request().url(), b = r.request().postData() || '';
             if (/\/models\?/.test(u)) { gem.models++; return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ models: [{ name: 'models/gemini-3.8-smoke-lite-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash', supportedGenerationMethods: ['generateContent'] }] }) }); }
+            if (gem.q429 && (/\/v1beta\/interactions(\?|$)/.test(u) || /tts:generateContent/.test(u))) {   // дневная квота ключа кончилась: Interactions — строкой, generateContent — quotaId
+                const ib = /interactions/.test(u);
+                return r.fulfill({ status: 429, contentType: 'application/json', headers: cors, body: JSON.stringify(ib ? [{ error: { code: 'quota_exceeded', message: 'You have exceeded your daily quota.' } }] : { error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } }) });
+            }
+            if (gem.k400 > 0 && /\/v1beta\/interactions(\?|$)/.test(u)) {   // ключ неверный: Interactions отвечает 400 API_KEY_INVALID (массивом)
+                gem.k400--;
+                return r.fulfill({ status: 400, contentType: 'application/json', headers: cors, body: JSON.stringify([{ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }]) });
+            }
             if (gem.k401 > 0 && (/\/v1beta\/interactions(\?|$)/.test(u) || /tts:generateContent/.test(u))) {   // ключ ещё не включился: новый ключ — до минуты 401 (документация «API keys»)
                 gem.k401--; gem.n401++;
                 const eb = { error: { code: 401, message: 'Request had invalid authentication credentials.', status: 'UNAUTHENTICATED' } };
@@ -3116,7 +3124,8 @@ async function quizSmoke(width) {
                     if (!r0 || !r0.ok || r0.p < 500 * mul || r0.p > 1000 * mul) fail(name + ': вопрос ' + s.cur.n + ' — быстрый верный ответ без очков ' + 500 * mul + '..' + 1000 * mul + ' (' + JSON.stringify(r0) + ')');
                     if (!r1 || r1.ok || r1.p !== 0) fail(name + ': вопрос ' + s.cur.n + ' — неверный ответ с очками (' + JSON.stringify(r1) + ')');
                     if (s.cur.fast !== phones[0].pid) fail(name + ': вопрос ' + s.cur.n + ' — «Быстрее всех» не первый телефон');
-                    if (!checks.late) { const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
+                    if (!checks.late) { for (let w = 0; w < 30 && !(phones[1].st && phones[1].st.ph === 'rev'); w++) await page.waitForTimeout(100);   // служба уже знает об ответе (ТВ шлёт ему «rev» сам) — иначе гонка: 409 «уже отвечал»
+                        const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
                     if (!bud) { bud = true; await budget('ответ'); await fit('ответ', ['.bs-qz__play'], { h: 0.9, gap: 0.1, w: 0.9 }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-reveal-' + width + '.png') }); }
                     qDone++;
                     if (width !== 1920 || qDone < 2 || qDone > 4) await key('ok');   // ОК — следующий вопрос, не ждать 8 с; на 1920 вопросы 2–4 — сам (ведущий договаривает, пауза)
@@ -3258,6 +3267,21 @@ async function quizSmoke(width) {
             const v3 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QO);
             if (!v3.off) fail(name + ': отказ давнего ключа не выключил голос (' + JSON.stringify(v3) + ')');
             gem.k401 = 0;
+            // 400 API_KEY_INVALID у Interactions, ключ давний — голос выключен сразу (без прежнего пути)
+            await page.evaluate(() => window.BSStream._quiz.keyNew()); gem.k400 = 1;
+            await page.evaluate(() => { const Q = window.BSStream._quiz; Q.keyOld(); Q.ttsPre('Проверка неверного ключа'); });
+            await page.waitForTimeout(1500);
+            const v4 = await page.evaluate(() => window.BSStream._quiz.voiceSt('Проверка неверного ключа'));
+            if (!v4.off || gem.k400 !== 0) fail(name + ': 400 API_KEY_INVALID у Interactions (давний ключ) не выключил голос (' + JSON.stringify({ v4, k400: gem.k400 }) + ')');
+            // дневная квота кончилась у обеих моделей — голос выключен с «ОК: новый ключ», а не молча раз в минуту
+            await page.evaluate(() => window.BSStream._quiz.keyNew()); gem.q429 = true;
+            await page.evaluate(() => { const Q = window.BSStream._quiz; Q.keyOld(); Q.ttsPre('Проверка квоты раз'); });
+            await page.waitForTimeout(1500);
+            await page.evaluate(() => window.BSStream._quiz.ttsPre('Проверка квоты два'));
+            await page.waitForTimeout(800);
+            const v5 = await page.evaluate(() => window.BSStream._quiz.voiceSt('Проверка квоты два'));
+            gem.q429 = false;
+            if (!v5.off) fail(name + ': дневная квота ключа кончилась, а голос не выключен (будет молчать без подсказки) (' + JSON.stringify(v5) + ')');
             await page.evaluate(() => window.BSStream._quiz.keyNew());   // голос обратно — дальше «Назад» в лобби
         }
         // «Назад» с итогов — к игрокам (лобби), ещё «Назад» — экран закрыт, комната закрыта

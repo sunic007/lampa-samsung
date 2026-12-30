@@ -18433,6 +18433,14 @@ async function serviceTests() {
         t('викторина: «Бой курантов» — только 31 декабря после 23:55 по часам ТВ', Q.chimes(new Date(2026, 11, 31, 23, 56)) === true && Q.chimes(new Date(2026, 11, 31, 23, 54)) === false && Q.chimes(new Date(2026, 11, 30, 23, 58)) === false && Q.chimes(new Date(2027, 0, 1, 0, 1)) === false);
     }
     const src78 = fs.readFileSync(path.join(__dirname, '../parts/bsstream/78-quiz.js'), 'utf8');
+    if (typeof Q.retryMs === 'function') {   // 429 у голоса: дневная квота — час; минутная — сколько сказал сервер; иначе минута
+        const R = Q.retryMs, day = { error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } };
+        const intDay = [{ error: { code: 'quota_exceeded', message: 'You have exceeded your daily quota.' } }], intMin = { error: { code: 'rate_limit_exceeded', message: 'Rate limit exceeded.' } };
+        const delay = { error: { code: 429, details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '34s' }] } };
+        t('викторина, голос: 429 — дневная квота (quotaId …PerDay…, и Interactions: quota_exceeded / «daily quota», объектом и массивом) — модель на час',
+            R(day) === 3600000 && R(intDay) === 3600000 && R(intDay[0]) === 3600000 && R({ error: { code: 'quota_exceeded', message: 'You have exceeded your daily quota.' } }) === 3600000);
+        t('викторина, голос: 429 — минутная квота: retryDelay «34s» → 34,5 с; без него — минута', R(delay) === 34500 && R(intMin) === 60000 && R(null) === 60000);
+    }
     {   // ведущий не обрывает себя и делает паузу (владелец 2026-12-30: «сразу не заканчивая перебивает — нужна пауза 1–2 секунды»)
         const V = load('bsstream.js', 'BSStream', { bs_yt_key: 'AIzaUnitFakeKey0123456789abcdefghijk' }), QV = (V.M._quiz || {}).voice, c = V.ctx, RD = Date;
         t('викторина, ведущий: крючки для проверки очереди есть', !!QV && typeof QV.say === 'function' && QV.GAP >= 1000 && QV.GAP <= 2000 && QV.AFTER >= 1000 && QV.AFTER <= 2000);
@@ -18483,7 +18491,7 @@ async function serviceTests() {
     }
     t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',
         /function quizKeyFresh\(\) \{ var d = Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\); return d >= 0 && d < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
-        && /if \(qz\(\)\.keyAt === ka && quizVoiceOn\(\)\) next\(i, plainCfg\)/.test(src78) && /!keyBad && st !== 401 && st !== 403\) Z\.noInt = true/.test(src78)
+        && /if \(qz\(\)\.keyAt === ka && quizVoiceOn\(\)\) next\(i, plainCfg\)/.test(src78) && /if \(!viaInt && ist === 0\) Z\.noInt = true;/.test(src78) && !/st !== 0 && !keyBad/.test(src78)
         && /if \(quizKeyFresh\(\)\) \{[^\n]*\n\s*e\.retryAt = Date\.now\(\) \+ 15000/.test(src78) && /\(st === 401 \|\| \(keyErr && st === 400\)\) && quizKeyFresh\(\)\) return setTimeout/.test(src78)
         && /if \(st === 400 && !plainCfg && !keyErr\)/.test(src78) && /\(st === 404 \|\| st === 400\) && !keyErr\) Z\.txtBad/.test(src78));
     t('викторина: localStorage не чистим — пишем только свои ключи bs_quiz_*', !/localStorage\.clear|removeItem\(/.test(src78) && (src78.match(/lsSet\(([A-Z_]+|'[^']*')/g) || []).every(x => /QZ_|'bs_quiz_/.test(x)));
