@@ -3,6 +3,7 @@
 const fs = require('fs'), vm = require('vm'), path = require('path');
 require('./bug031.cjs');
 require('./svc-update.cjs');
+require('./quiz-net.cjs');
 const SRC = path.join(__dirname, '..', 'src');
 let pass = 0, fail = 0;
 const layoutChecks = [];

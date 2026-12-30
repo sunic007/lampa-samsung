@@ -368,6 +368,8 @@ async function homeStyle(style, vw, vh) {
 // у нового человека нет; вверх / Назад — на афишу; влево — полоса раскрывается; карточка фильма — родная «Смотреть» на месте.
 // --shots <папка> — ещё и снимки экранов.
 const SHOTS = (() => { const i = process.argv.indexOf('--shots'); return i > 0 ? process.argv[i + 1] : ''; })();
+// --quiz-only --quiz-net <nosvc|nobstg|kill|all>: только «Викторина» через интернет (один случай или все)
+const QUIZ_NET = (() => { const i = process.argv.indexOf('--quiz-net'); return i > 0 ? (process.argv[i + 1] === 'all' ? '' : process.argv[i + 1]) : null; })();
 // --kbd-shots <папка> — снимки экранной клавиатуры поиска «Стрима» (RU и EN, оба размера)
 const SHOTS_KBD = (() => { const i = process.argv.indexOf('--kbd-shots'); return i > 0 ? process.argv[i + 1] : ''; })();
 if (process.argv.includes('--collection-ring-only') || process.argv.includes('--home-keys-only')) {
@@ -3009,14 +3011,15 @@ async function quizSmoke(width) {
                 x.send(body === undefined ? null : JSON.stringify(body));
             };
         }, [SVP, KEY]);
-        // правило 17: не приложение Samsung (здесь браузер) — честная надпись, комнаты нет
-        await page.evaluate(() => window.BSStream._quiz.open());
+        // правило 17: не приложение Samsung (здесь браузер) и игра через интернет выключена (bs_quiz_net=false) — честная надпись,
+        // комнаты нет (без выключателя здесь была бы комната через интернет — её проверяет quizNetSmoke)
+        await page.evaluate(() => { localStorage.setItem('bs_quiz_net', 'false'); window.BSStream._quiz.open(); });
         let plat = '';
         for (let i = 0; i < 20 && !/только в приложении/.test(plat); i++) { await page.waitForTimeout(150); plat = await page.evaluate(() => { const e = document.querySelector('.bs-qz__how'); return e ? e.textContent : ''; }); }
         if (plat !== 'Викторина пока работает только в приложении Sunic Apps для телевизора Samsung.') fail(name + ': не ТВ Samsung — нет надписи «только в приложении для телевизора Samsung» («' + plat + '»)');
         if (SV._test.quiz().open) fail(name + ': не ТВ Samsung — комната всё равно открыта');
         await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(600);
-        await page.evaluate(() => { window.BSStream._quiz.force(true); window.BSStream._quiz.open(); });
+        await page.evaluate(() => { localStorage.removeItem('bs_quiz_net'); window.BSStream._quiz.force(true); window.BSStream._quiz.open(); });
         const scr = () => page.evaluate(() => { const s = window.BSStream._quiz.cur(); return s && s.bs ? s.bs.state() : null; });
         const key = k => page.evaluate(k => { const s = window.BSStream._quiz.cur(); if (s && s.bs) { if (k === 'ok') s.bs.enter(); else if (k === 'back') s.bs.back(); else s.bs.move(k); } }, k);
         let S0 = null;
@@ -3066,7 +3069,7 @@ async function quizSmoke(width) {
         const pollPhone = async ph => { while (!stop) { const r = await lanReq('GET', Q + '/st?v=' + ph.v + '&pid=' + ph.pid + '&tok=' + ph.tok); if (r.st === 200 && r.j) { ph.v = r.j.v; ph.st = r.j.st; ph.now = r.j.now; ph.at = Date.now(); ph.me = r.j.me; } else await new Promise(z => setTimeout(z, 300)); } };
         phones.forEach(ph => pollPhone(ph));
         // ОК на «Начать игру»
-        for (let i = 0; i < 6 && (await scr()).area !== 'start'; i++) await key('down');
+        for (let i = 0; i < 10 && (await scr()).area !== 'start'; i++) await key('down');
         await key('ok');
         let pauseTried = false, qDone = 0, revN = -1, checks = { early: false, dup: false, token: false, late: false, clamp: false, hidden: false, pause: false, slowClock: 0 }, bud = false;
         const t0 = Date.now();
@@ -3276,9 +3279,247 @@ async function quizLayout(width, height) {
         await ctx.close();
     }
 }
+/* «Викторина» через интернет (координатор 2026-12-30: «должно работать на всех ТВ после обычного обновления»): службы нет
+ * (quizSvc отвечает ошибкой — старый пакет) или нет даже BSTelegram (MSX, Android, браузер) — комната через ntfy.
+ * Серверы ntfy подменены своим в памяти (маршруты Playwright: публикация, поток SSE с retry, опрос) — настоящей сети нет.
+ * Телефоны: настоящая страница quiz.html (как с sunic.stream/quiz/#тема) и три «телефона» Node, публикующих прямо в подменный
+ * сервер. Проверки: QR → sunic.stream/quiz/#lampa-qz-…, «Не открывается?» → GitHub Pages и обратно, подсказки без Wi‑Fi,
+ * вход, честное время (ms телефона, не больше T), чужой ключ / повтор / поздний — мимо, очки, таблица, пьедестал, «closed»
+ * телефонам, число публикаций ТВ за игру (≤ 45). Плюс выключатель bs_quiz_net=false — как раньше «некуда подключиться». */
+const NTFY = /^https:\/\/(ntfy\.sh|ntfy\.envs\.net|ntfy\.adminforge\.de|ntfy\.hostux\.net)\//;
+function fakeNtfy(opt) {
+    const st = { box: {}, n: 0, req: 0, pubs: {}, rejected: 0, blocked: 0 }, H = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Cache-Control': 'no-store' };
+    const list = (host, topic) => (st.box[host + topic] = st.box[host + topic] || []);
+    const after = (l, since) => {
+        if (!since || since === 'all') return l.slice();
+        if (/^\d+$/.test(since)) return l.filter(e => e.time >= +since);
+        const i = l.findIndex(e => e.id === since);
+        return i < 0 ? l.slice() : l.slice(i + 1);
+    };
+    st.pub = (host, topic, message) => { const ev = { id: 'm' + (++st.n) + 'x', time: Math.floor(Date.now() / 1000), event: 'message', topic, message }; list(host, topic).push(ev); st.pubs[topic] = (st.pubs[topic] || 0) + 1; return ev; };
+    st.all = topic => { let o = []; for (const k in st.box) if (k.endsWith('/' + topic)) o = o.concat(st.box[k]); return o; };
+    st.route = async route => {
+        const rq = route.request(), u = new URL(rq.url()), host = u.origin + '/', segs = u.pathname.split('/').filter(Boolean), topic = segs[0] || '';
+        st.req++;
+        if (rq.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: H });
+        if (rq.method() === 'POST' && segs.length === 1) {
+            // настоящий ntfy.sh: публикация с Origin (браузер шлёт всегда) — 403 «blocked» (замер ревью 2026-12-30)
+            if (host === 'https://ntfy.sh/' && rq.headers()['origin']) { st.blocked++; return route.fulfill({ status: 403, headers: H, contentType: 'application/json', body: '{"code":40301,"http":403,"error":"blocked"}' }); }
+            if (opt.reject && opt.reject(host, topic)) { st.rejected++; return route.fulfill({ status: 429, headers: H, contentType: 'application/json', body: '{"code":42901,"error":"limit reached: too many topics"}' }); }
+            const ev = st.pub(host, topic, rq.postData() || '');
+            return route.fulfill({ status: 200, headers: H, contentType: 'application/json', body: JSON.stringify(ev) });
+        }
+        const since = (rq.headers()['last-event-id']) || u.searchParams.get('since') || 'all';
+        let l = after(list(host, topic), since);
+        if (segs[1] === 'sse') {
+            for (let k = 0; k < 30 && !l.length; k++) { await new Promise(z => setTimeout(z, 50)); l = after(list(host, topic), since); }   // ~1,5 с ждём новое, как поток
+            const body = 'retry: 200\n\n' + l.map(e => 'id: ' + e.id + '\ndata: ' + JSON.stringify(e) + '\n\n').join('');
+            return route.fulfill({ status: 200, headers: H, contentType: 'text/event-stream', body }).catch(() => {});
+        }
+        if (segs[1] === 'json') return route.fulfill({ status: 200, headers: H, contentType: 'application/x-ndjson', body: l.map(e => JSON.stringify(e)).join('\n') + (l.length ? '\n' : '') });
+        return route.fulfill({ status: 404, headers: H, body: '{}' });
+    };
+    return st;
+}
+async function quizNetSmoke(variant, width) {
+    const height = Math.round(width * 9 / 16), name = '«Викторина» через интернет (' + variant + ') ' + width + '×' + height;
+    const rep = report['quizNet_' + variant] = { steps: [] }, cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+    const CAT = { b: 'smoke', sets: { ny: 'Новый год и зима' }, q: [] };
+    for (let i = 1; i <= 22; i++) CAT.q.push({ id: 'net-ny-' + i, l: 'ru', set: 'ny', d: 1, q: 'Вопрос через интернет номер ' + i + '?', a: ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i], c: 0, x: 'Пояснение ' + i + '.' });
+    // ntfy.sh не берёт публикацию из браузера (403) — всегда; nosvc ещё: envs — 429 через раз, adminforge после 4 публикаций ТВ —
+    // 429 (лимит) — ТВ и телефон переходят на следующий сервер, остальные его слышат
+    // (envs — 429 всегда, adminforge — после 4 публикаций ТВ, hostux — 2-я и 3-я публикации ТВ: одна публикация обходит все
+    // серверы, получает 403 от ntfy.sh и уходит после паузы 1,5 / 4 с)
+    let tvPub = 0, hxN = 0;
+    const F = fakeNtfy({ reject: variant === 'nosvc' ? (host, topic) => host === 'https://ntfy.envs.net/' || (/-tv$/.test(topic) && ((host === 'https://ntfy.adminforge.de/' && ++tvPub > 4) || (host === 'https://ntfy.hostux.net/' && (++hxN === 2 || hxN === 3)))) : null });
+    const NQ = variant === 'nobstg' ? 20 : 10;            // 20 вопросов — бюджет публикаций большой игры (≤ 60)
+    const pageSrc = fs.readFileSync(path.join(ROOT, 'service', 'quiz.html'), 'utf8');
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const s = String(e.stack || e.message); if (OURS.test(s)) report.ourErrors.push(s.split('\n').slice(0, 3).join(' | ')); });
+    let pctx = null, stop = false;
+    try {
+        await page.addInitScript(([kill, nq]) => { try {
+            const ls = { bs_gh_update: 'false', bs_look_asked: '1', bs_home_style: 'stream', bs_quiz_set: 'ny', bs_quiz_n: String(nq) };
+            if (kill) ls.bs_quiz_net = 'false';
+            for (const k in ls) localStorage.setItem(k, ls[k]);
+        } catch (e) {} }, [variant === 'kill', NQ]);
+        await bctx.route(/\/quiz\.json(\?|$)/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(CAT) }));
+        await bctx.route(/^https:\/\/generativelanguage\.googleapis\.com\//, r => r.fulfill({ status: 404, headers: cors, body: '{}' }));
+        await bctx.route(NTFY, F.route);
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => !!window.Lampa && !!window.BSStream && !!window.BSStream._quiz && !!window.appready, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': Lampa не загрузилась за 90 с');
+        await page.waitForTimeout(1500);
+        await page.evaluate(v => {
+            const B = window.BSTelegram;
+            if (v === 'nobstg') { try { delete window.BSTelegram; } catch (e) {} window.BSTelegram = undefined; window.BSStream._quiz.force(false); return; }   // MSX / Android / браузер: службы нет вовсе
+            window.BSStream._quiz.force(true);                       // ТВ Samsung со старым пакетом
+            B.quizReady = cb => cb(true);
+            B.quizSvc = (m, p, body, cb) => setTimeout(() => {
+                if (v === 'kill' && /^\/quiz\/start/.test(p)) return cb(200, { ok: true, port: 0 });   // адреса в сети нет — «некуда подключиться»
+                if (v === 'kill') return cb(200, { ok: true });
+                cb(0, null);                                         // служба не отвечает
+            }, 30);
+        }, variant);
+        const req0 = F.req;
+        await page.evaluate(() => window.BSStream._quiz.open());
+        const scr = () => page.evaluate(() => { const s = window.BSStream._quiz.cur(); return s && s.bs ? s.bs.state() : null; });
+        const key = k => page.evaluate(k => { const s = window.BSStream._quiz.cur(); if (s && s.bs) { if (k === 'ok') s.bs.enter(); else if (k === 'back') s.bs.back(); else s.bs.move(k); } }, k);
+        const txtOf = sel => page.evaluate(sel => { const e = document.querySelector(sel); return e ? e.textContent : ''; }, sel);
+        if (variant === 'kill') {
+            let how = '';
+            for (let i = 0; i < 30 && !/некуда подключиться/.test(how); i++) { await page.waitForTimeout(150); how = await txtOf('.bs-qz__how'); }
+            const S = await scr(), qr = await page.evaluate(() => !!document.querySelector('.bs-qz__qr svg'));
+            for (let i = 0; i < 8; i++) await key('down');
+            const hint = await txtOf('.bs-qz__hint');
+            rep.steps.push({ how, hint, S, relayReq: F.req - req0 });
+            if (how !== 'Телевизор не подключён к домашней сети: телефонам некуда подключиться.') fail(name + ': выключатель — нет прежней надписи «некуда подключиться» («' + how + '»)');
+            if (!/Телефонам некуда подключиться/.test(hint)) fail(name + ': выключатель — подсказка у «Начать игру» не «некуда подключиться» («' + hint + '»)');
+            if (!S || S.net || S.mode === 'net' || qr) fail(name + ': выключатель — всё равно комната через интернет (' + JSON.stringify(S && { net: S.net, mode: S.mode, qr }) + ')');
+            if (S && S.area === 'way') fail(name + ': выключатель — строка «Не открывается?» есть');
+            if (F.req - req0) fail(name + ': выключатель — запросы к ntfy (' + (F.req - req0) + ')');
+            return;
+        }
+        let S0 = null;
+        const t0w = Date.now();
+        for (let i = 0; i < 40 && !(S0 && S0.net && S0.url); i++) { await page.waitForTimeout(100); S0 = await scr(); }
+        rep.steps.push({ lobby: S0, ms: Date.now() - t0w });
+        if (!S0 || !S0.net || !/^https:\/\/sunic\.stream\/quiz\/#lampa-qz-[a-z2-9]{24}$/.test(S0.url)) return fail(name + ': не открылась комната через интернет с QR на sunic.stream/quiz/#… (' + JSON.stringify(S0) + ')');
+        if (variant === 'nobstg' && Date.now() - t0w > 2500) fail(name + ': без службы комната через интернет открылась не сразу (' + (Date.now() - t0w) + ' мс)');
+        const topic = S0.url.split('#')[1];
+        const shown = await txtOf('.bs-qz__url'), how = await txtOf('.bs-qz__how'), qrOk = await page.evaluate(() => !!document.querySelector('.bs-qz__qr svg'));
+        if (!qrOk || shown !== 'sunic.stream/quiz/') fail(name + ': под QR не «sunic.stream/quiz/» или QR нет («' + shown + '»)');
+        if (/Wi.?Fi/i.test(how)) fail(name + ': Wi‑Fi нет, а подсказка про Wi‑Fi (правило 17): «' + how + '»');
+        // «Не открывается?» → другая ссылка (GitHub Pages) → снова sunic.stream; про Wi‑Fi ни слова
+        await key('up');
+        let S1 = await scr();
+        const wayV = await txtOf('.bs-qz__row.focus .bs-qz__rv'), wayH = await txtOf('.bs-qz__hint');
+        if (!S1 || S1.area !== 'way' || wayV !== 'Другая ссылка' || /Wi.?Fi/i.test(wayH)) fail(name + ': строка «Не открывается?» — ' + JSON.stringify({ area: S1 && S1.area, wayV, wayH }));
+        await key('ok'); S1 = await scr();
+        if (S1.url !== 'https://sunic007.github.io/lampa-samsung/quiz.html#' + topic) fail(name + ': «Другая ссылка» — не GitHub Pages (' + S1.url + ')');
+        await key('ok'); S1 = await scr();
+        if (S1.url !== S0.url) fail(name + ': второе «Другая ссылка» — не обратно на sunic.stream (' + S1.url + ')');
+        await key('down');
+        // три «телефона» Node: публикуют в подменный ntfy.sh, читают состояние ТВ из темы <тема>-tv (любого сервера)
+        const tvSt = () => { let b = null; for (const e of F.all(topic + '-tv')) { try { const o = JSON.parse(e.message); if (o.k === 'qz1t' && o.v < 1e6 && (!b || o.v > b.v)) b = o; } catch (x) {} } return b; };
+        const send = o => F.pub('https://ntfy.hostux.net/', topic, JSON.stringify(Object.assign({ k: 'qz1' }, o)));
+        const P = [{ p: 'nodeaaaa01', s: 'a'.repeat(20), n: 'Мадина', c: 0, ok: true, ms: 1800 }, { p: 'nodebbbb02', s: 'b'.repeat(20), n: 'Тимур', c: 4, ok: false, ms: 500 }, { p: 'nodecccc03', s: 'c'.repeat(20), n: 'Аня', c: 6, kid: true, ok: true, ms: 99999 }];
+        for (const x of P) send({ e: 'join', p: x.p, s: x.s, n: x.n, c: x.c, kid: !!x.kid });
+        send({ e: 'join', p: 'BAD!', s: 'x', n: 'Плохой' });   // неверный — мимо
+        // настоящая страница телефона по QR (sunic.stream/quiz/ подменён файлом из пакета)
+        pctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'ru-RU' });
+        await pctx.route(/^https:\/\/sunic\.stream\/quiz\//, r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: pageSrc }));
+        await pctx.route(NTFY, F.route);
+        const pp = await pctx.newPage();
+        pp.on('pageerror', e => report.ourErrors.push('quiz.html (интернет): ' + String(e.message).slice(0, 200)));
+        await pp.goto(S0.url);
+        await pp.fill('#name', 'Ёлка'); await pp.click('#joinBtn');
+        let SJ = null;
+        for (let i = 0; i < 40 && !(SJ && SJ.pl === 4); i++) { await page.waitForTimeout(250); SJ = await scr(); }
+        if (!SJ || SJ.pl !== 4) return fail(name + ': ТВ не увидел 4 игроков через интернет (' + (SJ && SJ.pl) + ')');
+        let pageIn = false;
+        for (let i = 0; i < 30 && !pageIn; i++) { await pp.waitForTimeout(200); pageIn = await pp.evaluate(() => /Игроков в игре: 4/.test(document.body.textContent)); }
+        if (!pageIn) fail(name + ': страница телефона не видит «Игроков в игре: 4»');
+        // правило 24: лобби через интернет — бюджет, текст, безопасная зона, заполнение поля
+        {
+            const minPx = width >= 1920 ? Math.round(28 * width / 1920) : 19;
+            await quizBudget(page, rep, name, 'лобби через интернет', minPx);
+            await quizFit(page, rep, name, 'лобби через интернет', ['.bs-qz__left', '.bs-qz__right'], { h: 0.85, gap: 0.12 });
+            if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-net-lobby-' + width + '.png') });
+        }
+        // поддельное состояние с огромным номером (ревью P3-2) — телефон его не берёт и играет дальше
+        F.pub('https://ntfy.hostux.net/', topic + '-tv', JSON.stringify({ k: 'qz1t', v: 1e300, st: { ph: 'closed', pl: [] } })); F.pubs[topic + '-tv']--;
+        // ответы «телефонов» Node: по приходу вопроса ждут go, отвечают; чужой ключ, повтор и поздний — мимо
+        const seen = {}, forged = { tried: 0 };
+        const nodePhones = (async () => {
+            while (!stop) {
+                const o = tvSt();
+                if (o && o.st.ph === 'q' && typeof o.st.n === 'number' && !seen[o.st.n]) {
+                    const n = o.st.n, go = o.st.go || 0, okA = (o.st.a || []).findIndex(a => /^Верный/.test(a));
+                    seen[n] = 1;
+                    await new Promise(z => setTimeout(z, go + 150));
+                    send({ e: 'ans', p: P[0].p, s: 'z'.repeat(20), q: n, a: (okA + 1) % 4, ms: 10 }); forged.tried++;   // чужой ключ — мимо
+                    for (const x of P) send({ e: 'ans', p: x.p, s: x.s, q: n, a: x.ok ? okA : (okA + 1) % 4, ms: x.ms });
+                    send({ e: 'ans', p: P[0].p, s: P[0].s, q: n, a: (okA + 2) % 4, ms: 5 });   // повтор — мимо
+                    continue;
+                }
+                if (o && o.st.ph === 'rev' && typeof o.st.c === 'number' && !seen['late' + o.v]) { seen['late' + o.v] = 1; const lastN = Math.max(0, ...Object.keys(seen).filter(k => /^\d+$/.test(k)).map(Number)); send({ e: 'ans', p: P[1].p, s: P[1].s, q: lastN, a: o.st.c, ms: 100 }); }   // после ответа — поздно
+                await new Promise(z => setTimeout(z, 60));
+            }
+        })();
+        for (let i = 0; i < 12 && (await scr()).area !== 'start'; i++) await key('down');
+        await key('ok');
+        let qDone = 0, revN = -1, pageAns = 0, boards = 0;
+        const t0 = Date.now();
+        while (Date.now() - t0 < 200000) {
+            const s = await scr();
+            if (!s) { fail(name + ': экран пропал во время игры'); break; }
+            if (s.ph === 'final') break;
+            if (s.ph === 'board') { boards++; await key('ok'); await page.waitForTimeout(200); continue; }
+            if (s.ph === 'rev' && s.cur && s.cur.n !== revN) {
+                revN = s.cur.n; qDone++;
+                const r0 = s.cur.res[P[0].p], r1 = s.cur.res[P[1].p], r2 = s.cur.res[P[2].p];
+                if (!r0 || !r0.ok || r0.p !== 940) fail(name + ': вопрос ' + revN + ' — ms 1800 из 15 с должно дать 940 (' + JSON.stringify(r0) + ')');
+                if (!r1 || r1.ok || r1.p !== 0) fail(name + ': вопрос ' + revN + ' — неверный ответ с очками (' + JSON.stringify(r1) + ')');
+                if (!r2 || !r2.ok || r2.p !== 500) fail(name + ': вопрос ' + revN + ' — ms больше времени не ограничено (' + JSON.stringify(r2) + ')');
+                await page.waitForTimeout(700);                      // поздний ответ «телефона» успевает прийти — и не засчитан
+                await key('ok');
+                continue;
+            }
+            if (s.ph === 'q' && s.cur && s.cur.opened) {
+                const c = s.cur.c;
+                const can = await pp.evaluate(() => [...document.querySelectorAll('.a')].filter(b => !b.disabled).length);
+                if (can === 4 && pageAns < revN + 2) { pageAns = revN + 2; await pp.click('.a' + c); }
+            }
+            await page.waitForTimeout(120);
+        }
+        const SF = await scr();
+        rep.steps.push({ final: SF && { ph: SF.ph, scores: SF.scores, pubN: SF.pubN }, qDone, boards, pubs: F.pubs[topic + '-tv'] || 0, rejected: F.rejected, forged: forged.tried, relayReq: F.req });
+        if (!SF || SF.ph !== 'final') return fail(name + ': игра не дошла до итогов (' + JSON.stringify(SF && { ph: SF.ph, i: SF.i }) + ')');
+        if (qDone !== NQ) fail(name + ': вопросов сыграно ' + qDone + ' из ' + NQ);
+        const sc = {}; SF.scores.forEach(x => { sc[x.n] = x.s; });
+        if (sc['Мадина'] !== 940 * NQ || sc['Тимур'] !== 0 || sc['Аня'] !== 500 * NQ) fail(name + ': итоги не те (' + JSON.stringify(sc) + ')');
+        if (!(sc['Ёлка'] >= 500 * NQ && sc['Ёлка'] <= 1000 * NQ)) fail(name + ': страница телефона: очки за 10 верных ответов не 5000..10000 (' + sc['Ёлка'] + ')');
+        const pod = await page.evaluate(() => [...document.querySelectorAll('.bs-qz__pd .bs-qz__pn')].map(e => e.textContent).join(','));
+        if (!/Мадина/.test(pod) || !/Аня/.test(pod) || !/Ёлка/.test(pod) || /Тимур/.test(pod)) fail(name + ': пьедестал не тот (' + pod + ')');
+        const pubs = F.pubs[topic + '-tv'] || 0;
+        rep.pubsPerGame = pubs; rep.questions = NQ; rep.blocked = F.blocked; rep.rejected = F.rejected;
+        const lim = NQ > 10 ? 60 : 45;
+        if (pubs > lim) fail(name + ': ТВ опубликовал ' + pubs + ' сообщений за игру из ' + NQ + ' вопросов (нужно ≤ ' + lim + ')');
+        if (variant === 'nosvc' && (!F.rejected || !F.blocked)) fail(name + ': проверка перехода на другой сервер не сработала (429: ' + F.rejected + ', 403 ntfy.sh: ' + F.blocked + ')');
+        let pFin = false;
+        for (let i = 0; i < 30 && !pFin; i++) { await pp.waitForTimeout(200); pFin = await pp.evaluate(() => /Игра окончена/.test(document.body.textContent)); }
+        if (!pFin) fail(name + ': страница телефона не показала «Игра окончена» (сервер ntfy.sh отказывал — слушает ли она остальные?)');
+        // закрыли экран — телефонам «игра закончилась», поток ТВ закрыт
+        await key('back'); await page.waitForTimeout(300); await key('back'); await page.waitForTimeout(800);
+        let pGone = false;
+        for (let i = 0; i < 30 && !pGone; i++) { await pp.waitForTimeout(200); pGone = await pp.evaluate(() => /Игра закончилась/.test(document.body.textContent)); }
+        if (!pGone) fail(name + ': после закрытия экрана телефон не увидел «Игра закончилась»');
+        const reqA = F.req; await page.waitForTimeout(2500);
+        rep.afterClose = F.req - reqA;
+        // ревью P2-3: старый QR (комнаты нет, ТВ молчит) — после двух повторов входа телефон честно говорит «Нет связи с телевизором»
+        if (variant === 'nobstg') {
+            const dp = await pctx.newPage();
+            await dp.goto('https://sunic.stream/quiz/#lampa-qz-' + 'deadroom'.repeat(3));
+            await dp.fill('#name', 'Опоздал'); await dp.click('#joinBtn');
+            let dead = false;
+            for (let i = 0; i < 70 && !dead; i++) { await dp.waitForTimeout(500); dead = await dp.evaluate(() => /Нет связи с телевизором/.test(document.body.textContent)); }
+            rep.deadRoom = dead;
+            if (!dead) fail(name + ': старый QR — телефон не сказал «Нет связи с телевизором» за 35 с');
+            await dp.close();
+        }
+        stop = true; await nodePhones;
+    } finally {
+        stop = true;
+        if (pctx) await pctx.close().catch(() => {});
+        await bctx.close().catch(() => {});
+    }
+}
 if (process.argv.includes('--quiz-only')) {
-    if (!process.argv.includes('--layout')) for (const w of [1920, 1280, 3840]) { try { await quizSmoke(w); } catch (e) { fail('«Викторина» ' + w + ': проверка упала: ' + e.message); } }   // --layout: только раскладка
-    for (const [w, h] of [[1920, 1080], [1280, 720], [2560, 1080], [1024, 768]]) { try { await quizLayout(w, h); } catch (e) { fail('«Викторина» раскладка ' + w + '×' + h + ': проверка упала: ' + e.message); } }
+    if (!process.argv.includes('--layout') && QUIZ_NET === null) for (const w of [1920, 1280, 3840]) { try { await quizSmoke(w); } catch (e) { fail('«Викторина» ' + w + ': проверка упала: ' + e.message); } }   // --layout: только раскладка
+    if (!process.argv.includes('--layout')) for (const [v, w] of [['nosvc', 1920], ['nobstg', 1280], ['kill', 1920]]) { if (QUIZ_NET && QUIZ_NET !== v) continue; try { await quizNetSmoke(v, w); } catch (e) { fail('«Викторина» через интернет (' + v + '): проверка упала: ' + e.message); } }
+    if (QUIZ_NET === null) for (const [w, h] of [[1920, 1080], [1280, 720], [2560, 1080], [1024, 768]]) { try { await quizLayout(w, h); } catch (e) { fail('«Викторина» раскладка ' + w + '×' + h + ': проверка упала: ' + e.message); } }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
