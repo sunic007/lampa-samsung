@@ -2959,8 +2959,10 @@ async function quizSmoke(width) {
     // вопросы по 120 знаков — предел каталога: на ТВ (2 строки) должны помещаться целиком (ревью пакета 3, P3-4)
     const q120 = i => { let q = 'Проверочный вопрос номер ' + i + ' про зиму и праздник: какое самое длинное название у традиционного новогоднего угощения в семье'; return q.slice(0, 119).replace(/\s+$/, '') + '?'; };
     for (let i = 1; i <= 12; i++) CAT.q.push(mk('sm-ny-' + i, 'ny', q120(i), ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i]));
-    const gem = { models: 0, tts: [], text: [] };
+    const gem = { models: 0, tts: [], text: [], int: 0, intBad: [] };
     const pcm = Buffer.alloc(4800).toString('base64');            // 0,1 с тишины, PCM 24 кГц
+    // ответ Interactions — WAV с заголовком (документация Gemini TTS: unary — audio/wav, 24 кГц, моно, 16 бит)
+    const wav = (() => { const d = Buffer.from(pcm, 'base64'), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]).toString('base64'); })();
     const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
     const page = await bctx.newPage();
     const logs = [];
@@ -2984,7 +2986,16 @@ async function quizSmoke(width) {
         await bctx.route(/\/quiz\.json(\?|$)/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(CAT) }));
         await bctx.route(/^https:\/\/generativelanguage\.googleapis\.com\//, r => {
             const u = r.request().url(), b = r.request().postData() || '';
-            if (/\/models\?/.test(u)) { gem.models++; return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ models: [{ name: 'models/gemini-smoke-flash-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash', supportedGenerationMethods: ['generateContent'] }] }) }); }
+            if (/\/models\?/.test(u)) { gem.models++; return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ models: [{ name: 'models/gemini-3.8-smoke-lite-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash', supportedGenerationMethods: ['generateContent'] }] }) }); }
+            if (/\/v1beta\/interactions(\?|$)/.test(u)) {           // TTS 3.8+: запрос как в документации Gemini — иначе 400
+                let q = null; try { q = JSON.parse(b); } catch (e) {}
+                const it = q && q.input && q.input[0], tx = it && it.content && it.content[0], an = tx && tx.annotations && tx.annotations[0], sc = q && q.generation_config && q.generation_config.speech_config;
+                const ok = q && q.model === 'gemini-3.8-smoke-lite-tts' && it.type === 'user_input' && tx && tx.type === 'text' && typeof tx.text === 'string' && an && an.type === 'speech_metadata' && typeof an.style === 'string' && an.style.length > 0 && an.style.length < 80
+                    && Array.isArray(sc) && sc[0] && sc[0].voice === 'Algenib' && q.response_format && q.response_format.type === 'audio';
+                if (!ok) { gem.intBad.push(b.slice(0, 300)); return r.fulfill({ status: 400, contentType: 'application/json', headers: cors, body: JSON.stringify({ error: { code: 400, message: 'Invalid JSON payload received. Unknown name', status: 'INVALID_ARGUMENT' } }) }); }
+                gem.int++; gem.tts.push(tx.text);
+                return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ steps: [{ type: 'user_input' }, { type: 'model_output', content: [{ type: 'audio', data: wav }] }] }) });
+            }
             if (/tts:generateContent/.test(u)) { gem.tts.push(((/"text":"([^"]*)"/.exec(b) || [])[1]) || ''); return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: pcm } }] } }] }) }); }
             if (/:generateContent/.test(u)) {
                 gem.text.push(u.replace(/key=[^&]+/, 'key=…'));
@@ -3184,6 +3195,8 @@ async function quizSmoke(width) {
         if (SHOTS) { await page.screenshot({ path: path.join(SHOTS, 'quiz-final-' + width + '.png') }); }   // пьедестал растёт ~1,8 с
         // голос: озвучка вопроса и ответа заказаны, падежи имён спрошены; ключа нет в журнале страницы
         if (!gem.tts.some(t => /Проверочный вопрос номер/.test(t))) fail(name + ': вопрос не озвучен (запросов озвучки ' + gem.tts.length + ')');
+        if (!gem.int || gem.intBad.length) fail(name + ': озвучка не через Interactions (новые модели TTS): удачных ' + gem.int + ', отказов ' + gem.intBad.length + (gem.intBad[0] ? ' — ' + gem.intBad[0] : ''));
+        if (gem.tts.some(t => /Скажи|Say |по-русски|Деда Мороза:/i.test(t))) fail(name + ': в тексте озвучки — указание для модели (оно звучит вслух)');
         if (!gem.tts.some(t => /Быстрее всех ответила Мадина/.test(t))) fail(name + ': фраза «Быстрее всех ответила Мадина» не озвучена (падежи не взяты)');
         if (logs.some(l => l.indexOf(FAKE) >= 0)) fail(name + ': ключ Gemini попал в журнал страницы');
         // «Назад» с итогов — к игрокам (лобби), ещё «Назад» — экран закрыт, комната закрыта
