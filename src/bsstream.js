@@ -12503,6 +12503,8 @@ var BSStream = (function () {
     /** Звук из ответа Interactions: steps[] → type model_output → content[] → type audio (последний) → data (WAV, base64); или output_audio. */
     function quizIntAudio(j) {
         var s = j && j.steps, i, k, c, a = null;
+        // ответ может прийти массивом: так Interactions отдаёт ошибки ([{error}] — проверено живым запросом 2026-12-30) — ищем в каждом элементе
+        if (isArr(j)) { for (i = 0; i < j.length; i++) a = quizIntAudio(j[i]) || a; return a; }
         if (j && j.output_audio && j.output_audio.data) return { b64: j.output_audio.data, mime: j.output_audio.mime_type || j.output_audio.mimeType || '' };
         for (i = 0; isArr(s) && i < s.length; i++) if (s[i] && s[i].type === 'model_output' && isArr(s[i].content))
             for (k = 0; k < s[i].content.length; k++) { c = s[i].content[k]; if (c && c.type === 'audio' && c.data) a = { b64: c.data, mime: c.mime_type || c.mimeType || '' }; }

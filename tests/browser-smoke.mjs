@@ -2959,7 +2959,7 @@ async function quizSmoke(width) {
     // вопросы по 120 знаков — предел каталога: на ТВ (2 строки) должны помещаться целиком (ревью пакета 3, P3-4)
     const q120 = i => { let q = 'Проверочный вопрос номер ' + i + ' про зиму и праздник: какое самое длинное название у традиционного новогоднего угощения в семье'; return q.slice(0, 119).replace(/\s+$/, '') + '?'; };
     for (let i = 1; i <= 12; i++) CAT.q.push(mk('sm-ny-' + i, 'ny', q120(i), ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i]));
-    const gem = { models: 0, tts: [], text: [], int: 0, intBad: [], int503: 0, old: 0, text400: 0, textPlain: 0 };
+    const gem = { models: 0, tts: [], text: [], int: 0, intBad: [], int503: 0, old: 0, text400: 0, textPlain: 0, rej: {} };
     const pcm = Buffer.alloc(4800).toString('base64');            // 0,1 с тишины, PCM 24 кГц
     // ответ Interactions — WAV с заголовком (документация Gemini TTS: unary — audio/wav, 24 кГц, моно, 16 бит)
     const wav = (() => { const d = Buffer.from(pcm, 'base64'), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]).toString('base64'); })();
@@ -2993,10 +2993,11 @@ async function quizSmoke(width) {
                 const rq = r.request(), ct = (rq.headers()['content-type'] || '');
                 const ok = q && rq.method() === 'POST' && /^text\/plain/.test(ct) && /[?&]key=/.test(u) && q.model === 'gemini-3.8-smoke-lite-tts' && it && it.type === 'user_input' && tx && tx.type === 'text' && typeof tx.text === 'string' && an && an.type === 'speech_metadata' && typeof an.style === 'string' && an.style.length > 0 && an.style.length < 80
                     && Array.isArray(sc) && sc[0] && sc[0].voice === 'Algenib' && q.response_format && q.response_format.type === 'audio' && q.store === false;
-                if (!ok) { gem.intBad.push(b.slice(0, 300)); return r.fulfill({ status: 400, contentType: 'application/json', headers: cors, body: JSON.stringify({ error: { code: 400, message: 'Invalid JSON payload received. Unknown name', status: 'INVALID_ARGUMENT' } }) }); }
-                if (!gem.int503) { gem.int503 = 1; return r.fulfill({ status: 503, contentType: 'application/json', headers: cors, body: JSON.stringify({ error: { code: 503, message: 'The model is overloaded', status: 'UNAVAILABLE' } }) }); }   // разовый сбой — прежний путь, потом снова новый
+                if (!ok) { gem.intBad.push(b.slice(0, 300)); return r.fulfill({ status: 400, contentType: 'application/json', headers: cors, body: JSON.stringify([{ error: { code: 400, message: 'Invalid JSON payload received. Unknown name', status: 'INVALID_ARGUMENT' } }]) }); }
+                if (!gem.int503) { gem.int503 = 1; return r.fulfill({ status: 503, contentType: 'application/json', headers: cors, body: JSON.stringify([{ error: { code: 503, message: 'The model is overloaded', status: 'UNAVAILABLE' } }]) }); }   // разовый сбой (ошибки Interactions приходят массивом, как у живого API) — прежний путь, потом снова новый
                 gem.int++; gem.tts.push(tx.text);
-                return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ steps: [{ type: 'user_input' }, { type: 'model_output', content: [{ type: 'audio', data: wav }] }] }) });
+                const okBody = { steps: [{ type: 'user_input' }, { type: 'model_output', content: [{ type: 'audio', data: wav }] }] };
+                return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(gem.int % 2 ? [okBody] : okBody) });   // и объектом, и массивом
             }
             if (/3\.8-smoke-lite-tts:generateContent/.test(u)) {        // 3.8 прежним запросом — форма со страницы «(generateContent)»: voiceConfig.voice, стиль в части
                 let q = null; try { q = JSON.parse(b); } catch (e) {}
@@ -3005,8 +3006,8 @@ async function quizSmoke(width) {
             }
             if (/tts:generateContent/.test(u)) { gem.old++; gem.tts.push(((/"text":"([^"]*)"/.exec(b) || [])[1]) || ''); return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: pcm } }] } }] }) }); }
             if (/:generateContent/.test(u)) {
-                if (/thinkingConfig/.test(b) && !gem.text400) { gem.text400 = 1; return r.fulfill({ status: 400, contentType: 'application/json', headers: cors, body: JSON.stringify({ error: { code: 400, message: 'Invalid JSON payload received. Unknown name "thinkingConfig"', status: 'INVALID_ARGUMENT' } }) }); }   // поле не принято — тот же запрос без него, и модель это помнит
-                if (/thinkingConfig/.test(b)) gem.text400++; else gem.textPlain++;
+                if (/thinkingConfig/.test(b)) { gem.text400++; const rn = (/Имя игрока: «([^»]+)»/.exec(b) || [])[1] || '?'; gem.rej[rn] = (gem.rej[rn] || 0) + 1; return r.fulfill({ status: 400, contentType: 'application/json', headers: cors, body: JSON.stringify({ error: { code: 400, message: 'Invalid JSON payload received. Unknown name "thinkingConfig"', status: 'INVALID_ARGUMENT' } }) }); }   // модель не принимает поле — тот же запрос без него (имена входят разом: отказов — не больше, чем имён)
+                gem.textPlain++;
                 gem.text.push(u.replace(/key=[^&]+/, 'key=…'));
                 const nm = (/Имя игрока: «([^»]+)»/.exec(b) || [])[1] || '';
                 const cs = nm === 'Мадина' ? { им: 'Мадина', род: 'Мадины', дат: 'Мадине', вин: 'Мадину', тв: 'Мадиной', пол: 'ж' } : nm === 'Тимур' ? { им: 'Тимур', род: 'Тимура', дат: 'Тимуру', вин: 'Тимура', тв: 'Тимуром', пол: 'м' } : { пол: '?' };
@@ -3206,7 +3207,7 @@ async function quizSmoke(width) {
         if (!gem.tts.some(t => /Проверочный вопрос номер/.test(t))) fail(name + ': вопрос не озвучен (запросов озвучки ' + gem.tts.length + ')');
         if (gem.int < gem.tts.length - 2 || gem.intBad.length) fail(name + ': озвучка не через Interactions (новые модели TTS): удачных ' + gem.int + ' из ' + gem.tts.length + ', отказов ' + gem.intBad.length + (gem.intBad[0] ? ' — ' + gem.intBad[0] : ''));
         if (gem.int503 !== 1 || gem.old !== 1) fail(name + ': разовый сбой Interactions: прежним путём фраз ' + gem.old + ' (ждём 1), дальше — снова новым');
-        if (gem.text400 !== 1 || gem.textPlain < 2) fail(name + ': склонение: поле thinkingConfig не принято ' + gem.text400 + ' раз (ждём 1 — модель помнит), без него ' + gem.textPlain);
+        if (gem.text400 < 1 || Object.keys(gem.rej).some(k => gem.rej[k] > 1) || gem.textPlain < 1) fail(name + ': склонение: отказы на thinkingConfig ' + JSON.stringify(gem.rej) + ' (ждём не больше одного на имя — без петель), запросов без него ' + gem.textPlain);
         if (gem.tts.some(t => /Скажи|Say |по-русски|Деда Мороза:/i.test(t))) fail(name + ': в тексте озвучки — указание для модели (оно звучит вслух)');
         if (!gem.tts.some(t => /Быстрее всех ответила Мадина/.test(t))) fail(name + ': фраза «Быстрее всех ответила Мадина» не озвучена (падежи не взяты)');
         if (logs.some(l => l.indexOf(FAKE) >= 0)) fail(name + ': ключ Gemini попал в журнал страницы');
