@@ -10324,6 +10324,49 @@ async function serviceTests() {
                             try { if (KS.backEl && KS.backEl.parentNode) KS.backEl.parentNode.removeChild(KS.backEl); } catch (e) {}
                             z.ctx.Lampa.Player = P0; KS.hooked = false; KS.prev = null;
                         }
+                        {   // ревью каталога 2026-12-31: каталог стал больше и другим (tools/karaoke_build.py: «Калинка» целиком) — (13) после
+                            // обновления приложения каталог в памяти ТВ один раз обновляется в фоне (метка bs_kar_v), хоть и не просрочен;
+                            // (12) свежий не поместился в localStorage (~0,7 МБ в UTF-16) — старая копия не должна остаться и побеждать
+                            const KS = V.kar.st(), X0 = z.ctx.XMLHttpRequest, LS = z.ctx.localStorage, set0 = LS.setItem, opened = [], SC0 = KS.screen;
+                            const NEW = { b: '2026-12-31', s: [['aaaaaaaaaaa', 'Конь', 'ЛЮБЭ', 241], ['bbbbbbbbbbb', 'Комбат', 'ЛЮБЭ', 310]], c: { ru: [0, 1] } };
+                            const OLD = { b: '2026-12-01', s: [['ccccccccccc', 'Сон', 'Другой', 100]], c: { ru: [0] } };
+                            z.ctx.XMLHttpRequest = function () {
+                                const x = this; x.readyState = 0; x.abort = () => {};
+                                x.open = (m, u) => opened.push(u);
+                                x.send = () => { x.readyState = 4; x.status = 200; x.responseText = JSON.stringify(NEW); x.onreadystatechange(); };
+                            };
+                            KS.screen = null; KS.d = null; KS.wait = []; KS.load = false; delete z.store.bs_kar_v;
+                            z.store.bs_kar_data = JSON.stringify({ t: Date.now(), d: OLD });
+                            const got = []; V.kar.data(x => got.push(x));
+                            const o1 = opened.length, u1 = opened[0]; z.flush();   // считаем до flush: там таймеры прежних проверок (ny.json «Нового года») тоже ходят в сеть
+                            let saved = null; try { saved = JSON.parse(z.store.bs_kar_data).d.b; } catch (e) { saved = null; }
+                            t('караоке (ревью каталога): после обновления приложения — сразу каталог из памяти ТВ, а свежий один раз загружается в фоне',
+                                got.length === 1 && got[0].s[0].id === 'ccccccccccc' && o1 === 1 && /\/karaoke\.json$/.test(u1) && !!KS.d && KS.d.d.b === '2026-12-31' && z.store.bs_kar_v === '2' && saved === '2026-12-31');
+                            KS.d = null; opened.length = 0;                                                  // новый запуск: каталог свежий, метка есть
+                            const got2 = []; V.kar.data(x => got2.push(x));
+                            const o2 = opened.length; z.flush();
+                            t('караоке (ревью каталога): разовое обновление — один раз (метка bs_kar_v), дальше каталог из памяти ТВ без сети',
+                                got2.length === 1 && got2[0].b === '2026-12-31' && o2 === 0);
+                            KS.d = null; opened.length = 0; z.store.bs_kar_data = JSON.stringify({ t: Date.now() - 2 * 86400000, d: OLD });   // вчерашний
+                            LS.setItem = (k, v) => { if (k === 'bs_kar_data') throw new Error('QuotaExceededError'); return set0(k, v); };
+                            const got3 = []; V.kar.data(x => got3.push(x));
+                            const o3 = opened.length, kept3 = 'bs_kar_data' in z.store, b3 = KS.d && KS.d.d.b; z.flush();
+                            t('караоке (ревью каталога): свежий каталог не поместился в localStorage — старая копия убрана (не побеждает при запуске), в памяти — свежий',
+                                got3.length === 1 && o3 === 1 && !kept3 && b3 === '2026-12-31');
+                            LS.setItem = set0; KS.d = null; KS.load = false; KS.wait = []; opened.length = 0; delete z.store.bs_kar_v;
+                            z.store.bs_kar_data = JSON.stringify({ t: Date.now(), d: OLD });                 // после обновления, а сеть не отвечает
+                            z.ctx.XMLHttpRequest = function () {
+                                const x = this; x.readyState = 0; x.abort = () => {};
+                                x.open = (m, u) => opened.push(u);
+                                x.send = () => { x.readyState = 4; x.status = 503; x.responseText = ''; x.onreadystatechange(); };
+                            };
+                            const got4 = []; V.kar.data(x => got4.push(x));
+                            const o4 = opened.length, v4 = z.store.bs_kar_v, got5 = []; V.kar.data(x => got5.push(x));
+                            const o5 = opened.length; z.flush();
+                            t('караоке (ревью каталога): сеть не ответила — на экране каталог из памяти ТВ, метки нет (свежий — при следующем запуске), сразу снова в сеть не ходим',
+                                got4.length === 1 && got4[0].s[0].id === 'ccccccccccc' && o4 === 4 && v4 === undefined && !('bs_kar_v' in z.store) && got5.length === 1 && o5 === 4);
+                            z.ctx.XMLHttpRequest = X0; KS.d = null; KS.load = false; KS.wait = []; KS.screen = SC0; delete z.store.bs_kar_data; delete z.store.bs_kar_v;
+                        }
                         {   // ревью 2026-12-31 (races-1): после перезапуска песню с YouTube убрали из очереди и снова добавили из «С YouTube» —
                             // в память ТВ она не попадала (karYtAdd выходил раньше), и после следующего перезапуска в очереди была пустая строка
                             const KS = V.kar.st();

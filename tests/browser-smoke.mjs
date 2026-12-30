@@ -3157,7 +3157,11 @@ async function karSmoke(width) {
             localStorage.setItem('bs_kar_data', JSON.stringify({ t: Date.now(), d: cat }));
             ['bs_kar_yt', 'bs_yt_ctx', 'bs_yt'].forEach(k => localStorage.removeItem(k));
         } catch (e) {} }, [CAT]);
-        await bctx.route(/\/karaoke\.json(\?|$)/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(CAT) }));
+        let slowCat = 0;                                               // шаг 0: свежий каталог приходит через slowCat мс
+        await bctx.route(/\/karaoke\.json(\?|$)/, r => {
+            const go = () => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(CAT) }).catch(() => {});
+            return slowCat ? new Promise(res => setTimeout(res, slowCat)).then(go) : go();
+        });
         // весь YouTube — подменён; неизвестный адрес — 404 и в отчёт (в настоящий YouTube не ходим)
         await bctx.route(/^https?:\/\/([\w-]+\.)*(youtube\.com|ytimg\.com|googlevideo\.com|youtube-nocookie\.com)\//, r => {
             const u = r.request().url(), m = r.request().method();
@@ -3219,6 +3223,34 @@ async function karSmoke(width) {
         const head = () => page.evaluate(() => (document.querySelector('.activity--active .bs-kar__hh') || {}).textContent || '');
         // поиск по каталогу прошёл (в шапке — запрос): от этой точки и меряем, а не через N мс после буквы
         const waitFind = async q => { for (let i = 0; i < 60; i++) { if (await page.evaluate(() => (document.querySelector('.activity--active .bs-kar__ht') || {}).textContent || '') === '«' + q + '»') return true; await page.waitForTimeout(50); } return false; };
+
+        // 0. в памяти ТВ — каталог прежнего вида (до bs_kar_v; ревью каталога 2026-12-31): на экране сразу он, свежий приходит в фоне
+        //    и встаёт на открытый экран (раздел тот же); пульт в списке — под ним не меняем, свежий — при следующей смене раздела
+        const OLD = { b: 'old', s: [1, 2, 3].map(n => [kid(n - 1), 'Старая песня ' + n, 'Старый', 200]), c: { ny: [0, 1, 2], pop: [0, 1, 2], ru: [0, 1, 2] } };
+        const setOld = () => page.evaluate(old => { localStorage.setItem('bs_kar_data', JSON.stringify({ t: Date.now(), d: old })); localStorage.removeItem('bs_kar_v'); BSStream._svc.kar.st().d = null; }, OLD);
+        const saved = () => page.evaluate(() => { let b = null; try { b = JSON.parse(localStorage.getItem('bs_kar_data')).d.b; } catch (e) { b = null; } return { v: localStorage.getItem('bs_kar_v'), b }; });
+        slowCat = 1500;
+        await setOld(); await open();
+        const s0a = await st();
+        await page.waitForTimeout(2600);
+        const s0b = await st(), m0 = await saved();
+        rep.steps.push({ swap: { before: s0a && [s0a.cat, s0a.n], after: s0b && [s0b.cat, s0b.n], saved: m0 } });
+        if (!s0a || s0a.n !== 3) fail(name + ': каталог из памяти ТВ не показан сразу (' + JSON.stringify(s0a) + ')');
+        if (!s0b || s0b.cat !== s0a.cat || s0b.n !== (CAT.c[s0b.cat] || []).length) fail(name + ': свежий каталог не встал на открытый экран (было ' + JSON.stringify(s0a && [s0a.cat, s0a.n]) + ', стало ' + JSON.stringify(s0b && [s0b.cat, s0b.n]) + ')');
+        if (m0.v !== '2' || m0.b !== 'smoke') fail(name + ': свежий каталог не сохранён или нет метки bs_kar_v (' + JSON.stringify(m0) + ')');
+        await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(700);
+        await setOld(); await open();
+        await key('ArrowRight');                                      // пульт — в списке песен
+        const s0c = await st();
+        await page.waitForTimeout(2600);
+        const s0d = await st();
+        await key('ArrowLeft'); await key('ArrowDown'); await page.waitForTimeout(400); await key('ArrowUp'); await page.waitForTimeout(400);
+        const s0e = await st();
+        rep.steps.push({ swapLater: { inList: s0c && [s0c.area, s0c.cat, s0c.n], after: s0d && [s0d.area, s0d.n], next: s0e && [s0e.cat, s0e.n] } });
+        if (!s0c || s0c.area !== 'rows' || !s0d || s0d.n !== 3) fail(name + ': свежий каталог сменил список под пультом (' + JSON.stringify({ s0c, s0d }) + ')');
+        if (!s0e || s0e.cat !== s0c.cat || s0e.n !== (CAT.c[s0e.cat] || []).length) fail(name + ': после смены раздела свежий каталог не встал (' + JSON.stringify(s0e) + ')');
+        slowCat = 0;
+        await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(700);
 
         // 1. не ТВ Samsung (браузер): «С YouTube» нет, в YouTube ни одного запроса (правило 17)
         const avail0 = await page.evaluate(() => BSStream._yt && BSStream._yt.avail ? BSStream._yt.avail() : null);

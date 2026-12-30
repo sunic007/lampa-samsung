@@ -8519,14 +8519,18 @@ var BSStream = (function () {
     function kar() { return S.kar || (S.kar = { d: null, wait: [], playing: null, now: '', hooked: false }); }
     function karUrls() { var o = []; for (var i = 0; i < NY_URLS.length; i++) o.push(NY_URLS[i].replace(/ny\.json$/, 'karaoke.json')); return o; }
     function karOk(d) { return !!d && isArr(d.s) && !!d.c && typeof d.c === 'object'; }
+    /* Вид каталога (ревью каталога 2026-12-31): с этой версии каталог больше и другой («Калинка» целиком). Метки bs_kar_v нет —
+     * каталог из памяти ТВ, даже несегодняшний, считаем вчерашним: сразу на экран, свежий — в фоне; пришёл — метка. Сеть не
+     * ответила — метки нет: попробуем при следующем запуске (в этом — не раньше чем через 10 мин, как с вчерашним каталогом). */
+    var KAR_VER_KEY = 'bs_kar_v', KAR_VER = '2';
     /** Каталог: из памяти (сутки) или по адресам по очереди; cb(каталог или null) — ровно один раз. Сеть не ответила —
-     *  вчерашний каталог лучше пустого. */
+     *  вчерашний каталог лучше пустого. Свежий пришёл в фоне, а экран открыт со вчерашним, — экран берёт свежий (swap). */
     function karData(cb) {
-        var K = kar(), c = null;
+        var K = kar(), c = null, ver = lsGet(KAR_VER_KEY) === KAR_VER;
         if (K.d && Date.now() - K.d.t < NY_TTL) return cb(K.d.d);
         try { c = JSON.parse(lsGet(KAR_KEY) || 'null'); } catch (e) { c = null; }
         if (c && !karOk(c.d)) c = null;
-        if (c && Date.now() - (+c.t || 0) < NY_TTL && Date.now() >= (+c.t || 0)) { K.d = { t: +c.t, d: karPrep(c.d) }; return cb(K.d.d); }
+        if (c && ver && Date.now() - (+c.t || 0) < NY_TTL && Date.now() >= (+c.t || 0)) { K.d = { t: +c.t, d: karPrep(c.d) }; return cb(K.d.d); }
         if (c) {                                               // вчерашний каталог — сразу на экран, свежий — тихо в фоне (ревью 2.4.47:
             K.d = { t: Date.now() - NY_TTL + 600000, d: karPrep(c.d) };   // без этого при плохой сети 4 адреса × 12 с пустого экрана)
             cb(K.d.d); cb = null;
@@ -8537,9 +8541,10 @@ var BSStream = (function () {
         var urls = karUrls();
         var fin = function (d) {
             var l = K.wait, i; K.wait = []; K.load = false;
-            if (d) { lsSet(KAR_KEY, JSON.stringify({ t: Date.now(), d: d })); K.d = { t: Date.now(), d: karPrep(d) }; }
+            if (d) { lsSet(KAR_VER_KEY, KAR_VER); karStore(d); K.d = { t: Date.now(), d: karPrep(d) }; }   // метка: разовое обновление сделано
             else if (c) K.d = { t: Date.now() - NY_TTL + 600000, d: karPrep(c.d) };   // через 10 мин попробуем снова
             for (i = 0; i < l.length; i++) { try { l[i](K.d ? K.d.d : null); } catch (e) { log('караоке', e && e.message); } }
+            if (d && K.screen && K.screen.swap) { try { K.screen.swap(K.d.d); } catch (e) { log('караоке', e && e.message); } }
         };
         var go = function (i) {
             if (i >= urls.length) return fin(null);
@@ -8558,6 +8563,15 @@ var BSStream = (function () {
         };
         go(0);
     }
+    /** Каталог в localStorage. Не поместился (≈0,7 МБ в UTF-16; ревью каталога tv-4) — старую копию убираем: иначе при каждом
+     *  запуске побеждала бы она, а свежий скачивался бы заново. */
+    function karStore(d) {
+        var v = JSON.stringify({ t: Date.now(), d: d }), ok = false, back;
+        try { window.localStorage.setItem(KAR_KEY, v); ok = true; } catch (e) { ok = false; }
+        if (ok) { back = lsGet(KAR_KEY); ok = typeof back === 'string' && back.length === v.length; }
+        if (!ok) { try { window.localStorage.removeItem(KAR_KEY); } catch (e) {} log('караоке: каталог не поместился в память ТВ', String(v.length)); }
+        return ok;
+    }
     /** Каталог для экрана: только верные песни; номер песни по id; исполнители по алфавиту. */
     function karPrep(d) {
         var s = [], by = {}, arts = {}, has = Object.prototype.hasOwnProperty, i, x, a, c, k, list, out = { s: s, by: by, c: {}, arts: [] };
@@ -8570,6 +8584,7 @@ var BSStream = (function () {
             if (a && a.charAt(0) !== '@' && !/караоке|karaoke/i.test(a)) { if (!has.call(arts, a)) arts[a] = []; arts[a].push(i); }
         }
         out.n = s.length;                                      // песен каталога (поиск — только по ним)
+        out.b = typeof d.b === 'string' ? d.b.slice(0, 20) : '';   // дата сборки: тот же каталог или свежий (swap)
         for (k in d.c) {
             if (!has.call(d.c, k) || !isArr(d.c[k])) continue;
             list = [];
@@ -9388,6 +9403,7 @@ var BSStream = (function () {
         /* список: номера песен (или исполнители в «Исполнители А–Я») */
         function setCat(id, keepPos) {
             cat = K.cat = id; artist = ''; query = id === 'find' ? query : '';
+            if (nextD && d) { d = nextD; nextD = null; }           // свежий каталог ждал, пока пульт уйдёт из списка
             if (!d) return;
             if (id === 'fav' || id === 'rec') list = idsToList(karIds(id === 'fav' ? KAR_FAV : KAR_REC));
             else if (id === 'art') list = flt === 'all' ? d.arts : artsOf(flt);
@@ -9402,6 +9418,20 @@ var BSStream = (function () {
             paintHead(); paintFlt(); paintAbc(); paintRows(); paint();
             if (id === 'find') ySoon();
         }
+        /* Свежий каталог пришёл в фоне, а экран открыт со вчерашним (ревью каталога tv-1: раньше он доходил только до памяти, экран
+         * оставался со старым до следующего открытия). Пульт не в списке — меняем сразу: раздел тот же, песня в фокусе — та же, если
+         * есть; в списке (песни, буквы, песни исполнителя) — под пультом не меняем, свежий встанет при следующей смене списка. */
+        var nextD = null;
+        this.swap = function (nd) {
+            if (dead || !d || !nd || nd === d || (nd.b === d.b && nd.n === d.n)) return;
+            nextD = nd;
+            if (area === 'rows' || area === 'abc' || artist) return;
+            var v = list[at], id = typeof v === 'number' && d.s[v] ? d.s[v].id : '', i;
+            setCat(cat, true);
+            if (id && d.by.hasOwnProperty(id)) for (i = 0; i < list.length; i++) if (list[i] === d.by[id]) { at = i; break; }
+            if (at < off || at >= off + vis()) off = Math.max(0, Math.min(at, list.length - vis()));
+            paintRows(); self.paintQueue(); paint();
+        };
         function artsOf(g) { var o = [], i; for (i = 0; i < d.arts.length; i++) if (d.arts[i].g[g]) o.push(d.arts[i]); return o; }
         function artN(v) { return flt === 'all' ? v.n.length : v.g[flt] || 0; }
         function fltOn() { return (cat === 'art' && !artist) || cat === 'find'; }
