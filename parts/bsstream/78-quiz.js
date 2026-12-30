@@ -454,22 +454,23 @@
          *  QR в лобби — квадрат по свободной высоте (CSS без aspect-ratio на Chromium 47 этого не умеет). Только при открытии,
          *  смене размера окна и входе в лобби после такой смены — не на кнопках пульта (правило 25). */
         function fit() {
-            var em = ytEm(), h, w, side, txtH, i;
+            var em = ytEm(), h, w, side, next, txtH, i;
             html.style.fontSize = em + 'px';
             fitQr = true;
             if (dead || G.ph !== 'lobby' || !html.parentNode) return;
             h = E.lobby.clientHeight; w = E.lobby.clientWidth;
             if (!h || !w) return;
             fitQr = false;
-            side = Math.min(w * 0.3, h * 0.7);
-            for (i = 0; i < 2; i++) {
-                E.qr.style.width = E.qr.style.height = Math.round(side) + 'px';
+            side = Math.round(Math.min(w * 0.3, h * 0.7));
+            // запись — замер — новый размер; последний записанный размер всегда замерен: меньше (влезает) — стоп, больше — ещё круг
+            for (i = 0; i < 4; i++) {
+                E.qr.style.width = E.qr.style.height = side + 'px';
                 E.left.style.width = Math.round(Math.max(side, 22 * em)) + 'px';
                 txtH = E.how.offsetTop + E.how.offsetHeight - (E.qr.offsetTop + E.qr.offsetHeight);   // адрес и подсказка под QR
-                side = Math.max(14 * em, Math.min(w * 0.3, h - txtH - em));
+                next = Math.round(Math.max(14 * em, Math.min(w * 0.3, h - txtH - em)));
+                if (next >= side && next - side < 8) break;           // влезает, почти впритык — оставить замеренный
+                side = next;
             }
-            E.qr.style.width = E.qr.style.height = Math.round(side) + 'px';
-            E.left.style.width = Math.round(Math.max(side, 22 * em)) + 'px';
         }
         function onResize() { clearTimeout(timers.fit); timers.fit = setTimeout(fit, 150); }
         function setName(id) { var d = dataD && dataD.sets, i; if (d && typeof d[id] === 'string' && d[id] && d[id].length < 40) return d[id]; for (i = 0; i < QZ_SETS.length; i++) if (QZ_SETS[i].id === id) return QZ_SETS[i].name; return id; }
@@ -781,6 +782,7 @@
             flip(E.rows.vol, 'hide', !v || !on);
             txt(E.start, G.lost ? 'Начать заново' : 'Начать игру');
             flip(E.start, 'bs-qz__btn--off', !G.lost && (!G.pl.length || !G.lan));
+            flip(E.plBox, 'bs-qz__pls--many', G.pl.length > 4);   // 5–8 игроков с длинными именами — плашки мельче, «Начать игру» остаётся на экране (ревью)
             if (rowsList().indexOf(area) < 0) area = G.pl.length ? 'start' : 'set';
             if (G.plAt >= G.pl.length) G.plAt = Math.max(0, G.pl.length - 1);
             paint();
@@ -1016,6 +1018,7 @@
         };
         // для проверок (tests/browser-smoke.mjs --quiz-only)
         this.bs = { move: move, enter: enter, back: back, voiceDown: function () { if (G.ph === 'lobby') paintLobby(); },
+            final: function (sc) { G.pl.forEach(function (p) { p.s = sc[p.pid] || 0; }); final(); },   // итоги с заданными очками (раскладка пьедестала)
             pick: function (v) { var f = menuAct; if (!menuOpen || !f) return false; menuAct = null; try { Lampa.Select.close(); } catch (e) {} f(v); return true; }, state: function () { var c = G.cur; return { ph: G.ph, area: area, pl: G.pl.length, i: G.i, n: G.qs.length, lan: G.lan, url: G.lan ? lanUrl() : '', fb: G.fb,
             cur: c ? { n: c.n, c: c.c, q: c.q.q, a: c.a.slice(), opened: !!c.opened, res: c.res, fast: c.fast } : null, scores: G.pl.map(function (p) { return { n: p.n, s: p.s, pid: p.pid }; }) }; } };
     }
@@ -1038,7 +1041,7 @@
         var keep = '-webkit-flex-shrink:0;flex-shrink:0';
         // кольцо фокуса внутри (предки с overflow его не срежут): 4 px жёлтое на тёмном — контраст больше 10:1 (правило 25)
         var RING = 'box-shadow:inset 0 0 0 4px ' + SUN;
-        var c = '.bs-qz{position:relative;height:100%;box-sizing:border-box;' + col + ';padding:3.4em 6.4em;padding-bottom:-webkit-calc(5vh + 3.4em);padding-bottom:calc(5vh + 3.4em);' +
+        var c = '.bs-qz{position:relative;height:100%;box-sizing:border-box;' + col + ';padding:3.4em 6.4em;padding-top:-webkit-calc(5vh + .4em);padding-top:calc(5vh + .4em);padding-bottom:-webkit-calc(5vh + 3.4em);padding-bottom:calc(5vh + 3.4em);' +
             // по бокам — не меньше 5 % ширины и на широком (21:9) экране, где 1em взят от высоты (на 16:9 — те же 6,4em)
             'padding-left:-webkit-calc(5vw + .4em);padding-left:calc(5vw + .4em);padding-right:-webkit-calc(5vw + .4em);padding-right:calc(5vw + .4em);color:' + SCR + ';background:' + NIGHT + ' radial-gradient(ellipse at 18% 0,#14513A 0,#0C2233 42%,#081020 78%) no-repeat;overflow:hidden;line-height:1.25}' +
             // появление: вопрос и ответы по очереди, пьедестал растёт — только transform/opacity (правило 25)
@@ -1074,7 +1077,7 @@
             '.bs-qz__how{font-size:1.8em;color:' + FOG + ';margin-top:.4em;line-height:1.3}' +
             '.bs-qz__right{' + grow + ';' + col + '}' +
             '.bs-qz__h{font-size:2.6em;font-weight:800;margin-bottom:.4em;' + keep + '}' +
-            '.bs-qz__pls{' + flex + ';' + wrap + ';min-height:3.4em;margin-bottom:.4em;font-size:1.4em;' + keep + '}' +   // игроки в лобби крупнее
+            '.bs-qz__pls{' + flex + ';' + wrap + ';min-height:3.4em;margin-bottom:.4em;font-size:1.4em;' + keep + '}.bs-qz__pls--many{font-size:1em}' +   // игроки в лобби крупнее (до 4)
             '.bs-qz__rows{' + col + ';' + fill + ';' + center + ';margin:.6em 0;font-size:1.2em}' +
             '.bs-qz__pc{' + flex + ';' + mid + ';background:' + DUSK + ';border:.15em solid transparent;border-radius:2em;padding:.2em .9em .2em .2em;margin:0 .6em .6em 0;max-width:26em;-webkit-transition:opacity .3s;transition:opacity .3s}' +
             '.bs-qz__pc.focus{' + RING + '}' +
@@ -1082,9 +1085,9 @@
             '.bs-qz__dot{width:1.5em;height:1.5em;border-radius:50%;' + flex + ';' + mid + ';' + center + ';font-size:1.8em;font-weight:800;color:#0B1326;-webkit-flex-shrink:0;flex-shrink:0}' +
             '.bs-qz__pn{font-size:1.8em;margin-left:.4em;' + ell + '}' +
             '.bs-qz__ps{font-size:1.8em;margin-left:.6em;color:' + SUN + ';font-weight:700;white-space:nowrap}' +
-            '.bs-qz__row{' + flex + ';' + mid + ';' + fill + ';min-height:3.4em;max-height:5.5em;padding:0 1em;border-radius:1em;margin-bottom:.3em;background:' + DUSK + '}' +
+            '.bs-qz__row{' + flex + ';' + mid + ';' + fill + ';min-height:3em;max-height:5.5em;padding:0 1em;border-radius:1em;margin-bottom:.3em;background:' + DUSK + '}' +
             '.bs-qz__row.focus{' + RING + '}' +
-            '.bs-qz__rk{font-size:1.8em;color:' + FOG + ';width:8.8em;-webkit-flex-shrink:0;flex-shrink:0}' +
+            '.bs-qz__rk{font-size:1.8em;color:' + FOG + ';width:9.5em;white-space:nowrap;overflow:hidden;-webkit-flex-shrink:0;flex-shrink:0}' +
             '.bs-qz__rv{font-size:1.8em;font-weight:700;' + ell + '}' +
             '.bs-qz__btn{display:inline-block;height:2.2em;line-height:2.2em;padding:0 1.2em;border-radius:1.1em;font-size:1.9em;font-weight:900;background:#D83A44;color:#fff;margin-top:.5em;margin-right:.5em}' +
             '.bs-qz__btn.focus{' + RING + '}' +
@@ -1125,7 +1128,7 @@
             // пьедестал — вся свободная высота: колонки тянутся (stretch), тумба растёт за счёт свободного места (flex-grow),
             // 1 место — выше всех (сверху над ним меньше пустоты: ::before)
             '.bs-qz__pod{' + flex + ';' + center + ';' + fill + ';margin:.5em 0 1.5em}' +
-            '.bs-qz__pd{width:26em;margin:0 1.5em;text-align:center;' + col + '}' +
+            '.bs-qz__pd{width:32em;margin:0 1.5em;text-align:center;' + col + '}' +
             '.bs-qz__pd:before{content:"";display:block;-webkit-box-flex:.6;-webkit-flex:.6 1 0px;flex:.6 1 0px}.bs-qz__pd1:before{-webkit-box-flex:.4;-webkit-flex:.4 1 0px;flex:.4 1 0px}.bs-qz__pd0:before{-webkit-box-flex:.12;-webkit-flex:.12 1 0px;flex:.12 1 0px}' +
             '.bs-qz__pd>div{' + keep + '}.bs-qz__pd>.bs-qz__pb{-webkit-box-flex:.4;-webkit-flex:.4 0 auto;flex:.4 0 auto}.bs-qz__pd1>.bs-qz__pb{-webkit-box-flex:.6;-webkit-flex:.6 0 auto;flex:.6 0 auto}.bs-qz__pd0>.bs-qz__pb{-webkit-box-flex:.88;-webkit-flex:.88 0 auto;flex:.88 0 auto}' +
             '.bs-qz__pd .bs-qz__dot{margin:0 auto .2em;font-size:3em}' +
@@ -1133,7 +1136,7 @@
             '.bs-qz__pd .bs-qz__pn{display:block;margin:0;' + ell + '}.bs-qz__pd .bs-qz__ps{display:block;margin:0 0 .3em}' +
             '.bs-qz__pb{background:' + EVE + ';background:-webkit-linear-gradient(top,#3A4C80,#26345A);background:linear-gradient(to bottom,#3A4C80,#26345A);border-radius:.4em .4em 0 0;font-size:2.6em;font-weight:800;color:' + SUN + ';padding-top:.2em}' +
             '.bs-qz__pd0 .bs-qz__pb{height:4.4em}.bs-qz__pd1 .bs-qz__pb{height:3.2em}.bs-qz__pd2 .bs-qz__pb{height:2.2em}' +
-            '.bs-qz__pd--empty{visibility:hidden}' +
+            '.bs-qz__pd--empty{display:none}' +   // пустое место не занимает ширину — пьедестал из 1–2 игроков по центру (ревью)
             '.bs-qz__pause{padding-top:6em;text-align:center}.bs-qz__pt{font-size:4em;font-weight:800;color:' + SUN + '}' +
             '.bs-qz__hint{position:absolute;left:-webkit-calc(5vw + .22em);left:calc(5vw + .22em);right:-webkit-calc(5vw + .22em);right:calc(5vw + .22em);bottom:5vh;font-size:1.8em;color:' + FOG + ';' + ell + '}' +
             '.bs-qz-pair{text-align:center}.bs-qz-pair__qr{width:16em;height:16em;margin:0 auto 1em;background:#fff;border-radius:1em;overflow:hidden}.bs-qz-pair__qr svg{width:100%;height:100%;display:block}' +
