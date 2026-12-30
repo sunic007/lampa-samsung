@@ -12372,7 +12372,7 @@ var BSStream = (function () {
     /** Ключ только что пришёл по QR. Новый ключ AI Studio включается до минуты и сперва отвечает 401 (документация Gemini
      *  «Using Gemini API keys», aistudio.google.com/docs/api-key). 2 минуты после QR отказ ключа — не приговор: голос не
      *  выключаем, фразу и падежи повторим. Позже отказ — как прежде: «Голос недоступен — ОК: новый ключ». */
-    function quizKeyFresh() { return Date.now() - (qz().keyAt || 0) < 120000; }
+    function quizKeyFresh() { var d = Date.now() - (qz().keyAt || 0); return d >= 0 && d < 120000; }   // часы ТВ отвели назад — окно не тянется
     function quizVoiceOn() { return lsGet(QZ_VOICE) !== '0' && !!quizKey() && !quizVoiceDown(); }
     /** «Простой» запрос к Gemini (ключ в адресе, тело text/plain — без CORS-предзапроса). cb(код, JSON или null). */
     function quizGem(method, path, body, ms, cb) {
@@ -12542,8 +12542,8 @@ var BSStream = (function () {
                 quizTtsCall(m, text, viaInt, function (st, j, a) {
                     var js = '', keyBad;
                     try { js = st === 200 ? '' : JSON.stringify(j || ''); } catch (x) {}
-                    if (!viaInt && ist === 0 && st !== 0) Z.noInt = true;           // новый молчал, прежний ответил — Interactions недоступен с устройства (CORS), не сеть
                     keyBad = (st === 400 || st === 401 || st === 403) && /API_KEY_INVALID|API key not valid/.test(js);
+                    if (!viaInt && ist === 0 && st !== 0 && !keyBad && st !== 401 && st !== 403) Z.noInt = true;   // новый молчал, прежний ответил — Interactions недоступен с устройства (CORS), не сеть; отказ ключа — не довод
                     // ключ не принят: прежний запрос — любой 401/403; новый — только явное «ключ неверный», иначе пробуем прежний (ревью: 403 на Interactions не глушит голос)
                     if (keyBad || (!viaInt && (st === 401 || st === 403))) {
                         e.st = 'bad';
@@ -12743,6 +12743,7 @@ var BSStream = (function () {
         var prompt = 'Имя игрока: «' + base + '». Это имя человека (русское, узбекское или другое). Просклоняй его по-русски и определи род. ' +
             'Верни только JSON без пояснений: {"им": "именительный", "род": "родительный", "дат": "дательный", "вин": "винительный", "тв": "творительный", "пол": "м" или "ж"}. ' +
             'Если это не имя или род не понять — верни {"пол": "?"}.';
+        var ka = Z.keyAt;                                          // ключ сменился (новый QR) — старая цепочка молча кончается, новую начал QR
         (function next(i, plainCfg) {
             while (i < QZ_TEXT.length && Z.txtBad[QZ_TEXT[i]]) i++;
             if (i >= QZ_TEXT.length) { Z.cases[k] = null; return cb(null); }
@@ -12754,7 +12755,7 @@ var BSStream = (function () {
                 var o = null, t = '', ps, q, js = '', keyErr;
                 try { js = st === 200 ? '' : JSON.stringify(j || ''); } catch (x) {}
                 keyErr = st === 401 || st === 403 || (st === 400 && /API_KEY_INVALID|API key not valid/.test(js));   // дело в ключе, а не в модели — их не помечаем
-                if (keyErr && quizKeyFresh()) return setTimeout(function () { next(i, plainCfg); }, 20000);   // новый ключ ещё включается (до минуты) — та же модель позже
+                if ((st === 401 || (keyErr && st === 400)) && quizKeyFresh()) return setTimeout(function () { if (qz().keyAt === ka && quizVoiceOn()) next(i, plainCfg); }, 20000);   // новый ключ ещё включается (до минуты) — та же модель позже
                 if (st === 400 && !plainCfg && !keyErr) { Z.txtPlain[QZ_TEXT[i]] = 1; return next(i, true); }
                 if ((st === 404 || st === 400) && !keyErr) Z.txtBad[QZ_TEXT[i]] = 1;     // нет такой модели у ключа — дальше её не спрашиваем
                 if (st !== 200) return next(i + 1);

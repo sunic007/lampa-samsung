@@ -3225,10 +3225,13 @@ async function quizSmoke(width) {
             await page.waitForTimeout(1500);
             const v1 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QT);
             if (gem.n401 !== 2 || v1.off || v1.st !== 'bad') fail(name + ': новый ключ с 401 — голос выключен или прежний путь не спрошен (' + JSON.stringify({ n401: gem.n401, v1 }) + ')');
-            await page.waitForTimeout(14500);
-            await page.evaluate(t => window.BSStream._quiz.ttsPre(t), QT);
-            await page.waitForTimeout(2000);
-            const v2 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QT);
+            let v2 = v1, early = 0;
+            for (let w = 0; w < 26 && v2.st !== 'ok'; w++) {          // фразу просят снова каждую секунду (как следующая реплика); до 15 с — без запроса
+                const n0 = gem.int; await page.evaluate(t => window.BSStream._quiz.ttsPre(t), QT); await page.waitForTimeout(1000);
+                v2 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QT);
+                if (w < 10 && gem.int > n0) early++;
+            }
+            if (early) fail(name + ': после отказа нового ключа фразу спросили раньше 15 с (' + early + ')');
             if (v2.st !== 'ok' || v2.off) fail(name + ': новый ключ включился, а фраза повтором не озвучена (' + JSON.stringify(v2) + ')');
             gem.k401 = 2;
             await page.evaluate(t => { const Q = window.BSStream._quiz; Q.keyOld(); Q.ttsPre(t); }, QO);

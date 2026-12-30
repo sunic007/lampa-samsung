@@ -18434,8 +18434,9 @@ async function serviceTests() {
     }
     const src78 = fs.readFileSync(path.join(__dirname, '../parts/bsstream/78-quiz.js'), 'utf8');
     t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',
-        /function quizKeyFresh\(\) \{ return Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\) < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
-        && /if \(quizKeyFresh\(\)\) \{[^\n]*\n\s*e\.retryAt = Date\.now\(\) \+ 15000/.test(src78) && /keyErr && quizKeyFresh\(\)\) return setTimeout/.test(src78)
+        /function quizKeyFresh\(\) \{ var d = Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\); return d >= 0 && d < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
+        && /if \(qz\(\)\.keyAt === ka && quizVoiceOn\(\)\) next\(i, plainCfg\)/.test(src78) && /!keyBad && st !== 401 && st !== 403\) Z\.noInt = true/.test(src78)
+        && /if \(quizKeyFresh\(\)\) \{[^\n]*\n\s*e\.retryAt = Date\.now\(\) \+ 15000/.test(src78) && /\(st === 401 \|\| \(keyErr && st === 400\)\) && quizKeyFresh\(\)\) return setTimeout/.test(src78)
         && /if \(st === 400 && !plainCfg && !keyErr\)/.test(src78) && /\(st === 404 \|\| st === 400\) && !keyErr\) Z\.txtBad/.test(src78));
     t('викторина: localStorage не чистим — пишем только свои ключи bs_quiz_*', !/localStorage\.clear|removeItem\(/.test(src78) && (src78.match(/lsSet\(([A-Z_]+|'[^']*')/g) || []).every(x => /QZ_|'bs_quiz_/.test(x)));
     {
