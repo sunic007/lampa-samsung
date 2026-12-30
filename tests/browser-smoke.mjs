@@ -3082,7 +3082,9 @@ async function quizSmoke(width) {
                 if (s.cur && s.cur.n !== revN) {
                     revN = s.cur.n;
                     const r0 = s.cur.res[phones[0].pid], r1 = s.cur.res[phones[1].pid];
-                    if (!r0 || !r0.ok || r0.p < 500 || r0.p > 1000) fail(name + ': вопрос ' + s.cur.n + ' — быстрый верный ответ без очков 500..1000 (' + JSON.stringify(r0) + ')');
+                    const mul = s.cur.x2 ? 2 : 1;                      // последний вопрос — очки ×2 (владелец 2026-12-30: «сделай интереснее»)
+                    if (s.cur.x2 !== (qDone === 9)) fail(name + ': вопрос ' + s.cur.n + ' — «очки ×2» не на последнем вопросе (' + qDone + ')');
+                    if (!r0 || !r0.ok || r0.p < 500 * mul || r0.p > 1000 * mul) fail(name + ': вопрос ' + s.cur.n + ' — быстрый верный ответ без очков ' + 500 * mul + '..' + 1000 * mul + ' (' + JSON.stringify(r0) + ')');
                     if (!r1 || r1.ok || r1.p !== 0) fail(name + ': вопрос ' + s.cur.n + ' — неверный ответ с очками (' + JSON.stringify(r1) + ')');
                     if (s.cur.fast !== phones[0].pid) fail(name + ': вопрос ' + s.cur.n + ' — «Быстрее всех» не первый телефон');
                     if (!checks.late) { const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
@@ -3460,9 +3462,11 @@ async function quizNetSmoke(variant, width) {
             if (s.ph === 'rev' && s.cur && s.cur.n !== revN) {
                 revN = s.cur.n; qDone++;
                 const r0 = s.cur.res[P[0].p], r1 = s.cur.res[P[1].p], r2 = s.cur.res[P[2].p];
-                if (!r0 || !r0.ok || r0.p !== 940) fail(name + ': вопрос ' + revN + ' — ms 1800 из 15 с должно дать 940 (' + JSON.stringify(r0) + ')');
+                const mul = s.cur.x2 ? 2 : 1;                          // последний вопрос — очки ×2
+                if (s.cur.x2 !== (qDone === NQ)) fail(name + ': вопрос ' + revN + ' — «очки ×2» не на последнем вопросе (' + qDone + ' из ' + NQ + ')');
+                if (!r0 || !r0.ok || r0.p !== 940 * mul) fail(name + ': вопрос ' + revN + ' — ms 1800 из 15 с должно дать ' + 940 * mul + ' (' + JSON.stringify(r0) + ')');
                 if (!r1 || r1.ok || r1.p !== 0) fail(name + ': вопрос ' + revN + ' — неверный ответ с очками (' + JSON.stringify(r1) + ')');
-                if (!r2 || !r2.ok || r2.p !== 500) fail(name + ': вопрос ' + revN + ' — ms больше времени не ограничено (' + JSON.stringify(r2) + ')');
+                if (!r2 || !r2.ok || r2.p !== 500 * mul) fail(name + ': вопрос ' + revN + ' — ms больше времени не ограничено (' + JSON.stringify(r2) + ')');
                 await page.waitForTimeout(700);                      // поздний ответ «телефона» успевает прийти — и не засчитан
                 await key('ok');
                 continue;
@@ -3479,8 +3483,9 @@ async function quizNetSmoke(variant, width) {
         if (!SF || SF.ph !== 'final') return fail(name + ': игра не дошла до итогов (' + JSON.stringify(SF && { ph: SF.ph, i: SF.i }) + ')');
         if (qDone !== NQ) fail(name + ': вопросов сыграно ' + qDone + ' из ' + NQ);
         const sc = {}; SF.scores.forEach(x => { sc[x.n] = x.s; });
-        if (sc['Мадина'] !== 940 * NQ || sc['Тимур'] !== 0 || sc['Аня'] !== 500 * NQ) fail(name + ': итоги не те (' + JSON.stringify(sc) + ')');
-        if (!(sc['Ёлка'] >= 500 * NQ && sc['Ёлка'] <= 1000 * NQ)) fail(name + ': страница телефона: очки за 10 верных ответов не 5000..10000 (' + sc['Ёлка'] + ')');
+        const NQ2 = NQ + 1;                                          // последний вопрос — за два
+        if (sc['Мадина'] !== 940 * NQ2 || sc['Тимур'] !== 0 || sc['Аня'] !== 500 * NQ2) fail(name + ': итоги не те (' + JSON.stringify(sc) + ')');
+        if (!(sc['Ёлка'] >= 500 * NQ2 && sc['Ёлка'] <= 1000 * NQ2)) fail(name + ': страница телефона: очки за ' + NQ + ' верных ответов (последний ×2) не ' + 500 * NQ2 + '..' + 1000 * NQ2 + ' (' + sc['Ёлка'] + ')');
         const pod = await page.evaluate(() => [...document.querySelectorAll('.bs-qz__pd .bs-qz__pn')].map(e => e.textContent).join(','));
         if (!/Мадина/.test(pod) || !/Аня/.test(pod) || !/Ёлка/.test(pod) || /Тимур/.test(pod)) fail(name + ': пьедестал не тот (' + pod + ')');
         const pubs = F.pubs[topic + '-tv'] || 0;
