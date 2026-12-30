@@ -11,6 +11,11 @@
 последних и брали 900 «наших». Теперь «Калинка» и MnogoNotka — целиком, «наших» — 3000 самых просматриваемых; одна и та же
 песня с разных каналов — одна запись; одно имя исполнителя — одно написание («ЛЮБЭ» и «Любэ» — нет).
 
+Ревью 2026-12-31: со всего канала шло и не караоке (у MnogoNotka — пианино-каверы, «ПОЮ … кавер», мемы; у «Калинки» —
+стримы и реклама) — теперь в названии должно быть «караоке». «Новогодние» — только по названию песни и по началу слова
+(«Ёлка — Хочу», «Малиновый закат», «Фиксипелка» — не новогодние). ТВ хранит «Мои песни», «Пели недавно» и очередь по id видео,
+поэтому из копий одной песни остаётся та, что уже в каталоге на ТВ; её нельзя показывать — следующая копия.
+
 Запуск: python tools/karaoke_build.py OUT  → OUT/karaoke.json
         python tools/karaoke_build.py --self-test
 
@@ -29,17 +34,23 @@ import urllib.error
 import urllib.request
 
 UA = 'Mozilla/5.0 (SunicApps karaoke-build)'
+# каталог, который уже на ТВ: из копий одной песни оставляем ту, что там (ТВ хранит «Мои песни» и очередь по id видео)
+PUB_URL = 'https://raw.githubusercontent.com/sunic007/lampa-samsung/ny-data/karaoke.json'
 # только «… (Караоке)» в конце названия: на канале есть и каверы, и клипы с текстом («(Текст Lyrics)»)
 KARAOKE_ONLY = re.compile(r'[(\[](караоке|karaoke)[)\]]\s*$', re.I)
+# «(Караоке)» в скобках («Калинка» так подписывает все песни; без скобок там стримы, конкурсы, реклама, трейлер канала)
+KARAOKE_BR = re.compile(r'[(\[][^)\]]*(караоке|karaoke)', re.I)
+# слово «караоке» где угодно («● караоке | MnogoNotka»; без него у MnogoNotka — пианино-каверы, «ПОЮ … кавер», мемы)
+KARAOKE_WORD = re.compile(r'караоке|karaoke', re.I)
 # (id канала, название, раздел, сколько последних видео смотреть[, каким должно быть название])
 CHANNELS = [
     # весь канал (~3700 песен, 2026-12-30): старые хиты — среди первых видео
-    ('UC2XLrPeYgf0n1W2HG4XgXpA', 'Калинка Караоке', 'ru', 6000),
+    ('UC2XLrPeYgf0n1W2HG4XgXpA', 'Калинка Караоке', 'ru', 6000, KARAOKE_BR),
     # тот же автор: «ЛЮБЭ — Конь» (19 млн просмотров), «Кукушка» Гагариной; остальное там — каверы
     ('UCCmFDKAKbiTJg9NWsGk5nEA', 'Калинка Live', 'ru', 300, KARAOKE_ONLY),
-    ('UCfHPrVIc0QavHNRvCwugWbQ', 'MnogoNotka', 'ru', 3000),
+    ('UCfHPrVIc0QavHNRvCwugWbQ', 'MnogoNotka', 'ru', 3000, KARAOKE_WORD),
     # «Фактор-2 — Красавица», «Танцы Минус — Город сказка», «Комбинация — American Boy» — их нет на «Калинке»
-    ('UCl6Y8rlQPwq64QFlTkJQaoA', 'KAS Karaoke All Stars', 'ru', 1500),
+    ('UCl6Y8rlQPwq64QFlTkJQaoA', 'KAS Karaoke All Stars', 'ru', 1500, KARAOKE_WORD),
     ('UCJPG0yyVK5n447UncibX1ew', 'Караоке Stepnoy', 'ru', 1200, KARAOKE_ONLY),
     ('UCOZPhZevLZfdFRfQynflx8g', 'Караоке для детей', 'kids', 600),
     # Sing King (15 млн) запрещает показ в чужих приложениях (oEmbed 401) — в Lampa не играет; зарубежные — с тех, кто разрешает
@@ -52,8 +63,11 @@ CHANNELS = [
 PER_CAT = {'ru': 3000, 'world': 700, 'kids': 300, 'uz': 2000}
 POP = 150
 DMIN, DMAX = 50, 900
-NY_WORD = re.compile(r'(нов(ый|ого|огод|огодн)|рождеств|ёлк|елк|ёлоч|елоч|дед мороз|снегурочк|зимн|снег|christmas|xmas|santa|'
-                     r'jingle|snowman|new year|navidad|yangi yil|qor)', re.I)
+DSAME = 20      # песни без исполнителя с одним названием — одна песня, если длина отличается не больше чем на столько секунд
+# новогодняя — по названию песни (не исполнителя), слово — с начала: «Ёлка — Хочу», «Малиновый закат», «Фиксипелка»,
+# «Новый Мерин» — нет; «qora» (узб. «чёрный»), «qorong'u» («тёмный») — не «qor» («снег»), «Santana» — не «Santa»
+NY_WORD = re.compile(r'(?<!\w)(нов(ый|ого|ом|ым)\s+год|новогод|рождеств|ёлк|елк|ёлоч|елоч|дед мороз|снегурочк|зимн|снег|'
+                     r'christmas|xmas|santa(?!na)|jingle|snowman|new year|navidad|yangi yil|qor(?![ao]))', re.I)
 KIDS_WORD = re.compile(r'(детск|для детей|мультфильм|м/ф|из мультика|kids)', re.I)
 BAD = re.compile(r'(#shorts|reaction|реакция|урок|tutorial|trailer|трейлер|live stream|трансляц|24/7|топ ?\d+|top ?\d+|'
                  r'сборник|подборк|(?<!little )\bmix\b|medley|non ?stop|нон ?стоп|\d+ ?час|\d+ ?hour|угадай|guess the|викторин|quiz|челлендж|challenge|\bdars\b|darslari|fle[sc]h ?mob|flash ?mob)', re.I)
@@ -64,6 +78,12 @@ TAIL = re.compile(r'\s*([(\[][^)\]]*(караоке|karaoke|минус|instrumen
 POPBY = re.compile(r'\s*[(\[](?:made )?popular(?:ized)? by ([^)\]]+)[)\]]', re.I)
 EXTRA = re.compile(r'\s*[(\[][^)\]]*(edit|remaster|from |ost|radio|official)[^)\]]*[)\]]', re.I)
 SPLIT = re.compile(r'\s+[-–—]\s+')
+# метка перед песней у MnogoNotka: «🔥 Хит TikTok | Мышка-Сосиска ● караоке» — иначе десятки песен назывались «Хит TikTok»
+TIKTOK = re.compile(r'^хит\s+(tik\s*tok|тик\s*ток)\w*\s*\|\s*', re.I)
+# военные песни без исполнителя: «Катюша / Военные песни (Караоке)» («Калинка») и «Катюша (военная песня)» (MnogoNotka) —
+# исполнитель «Военные песни»: одна песня с двух каналов — одна запись
+SLASH = re.compile(r'^([^/]+?) / ([^/]+)$')
+WAR = re.compile(r'^(.+?)\s*\(военная песня\)$', re.I)
 # песни, которые ищут по припеву, а не по названию: к названию — припев в скобках
 ALSO = {('муслим магомаев', 'синяя вечность'): 'О море, море'}
 # кого ищут под другим именем: песни группы «Кино» «Калинка» подписывает «Виктор Цой» — найдутся и «кино», и «цой»
@@ -76,12 +96,22 @@ def tidy(t):
     return re.sub(r'\s+', ' ', t).strip(' -|•·,.:;')
 
 
+def split_top(t):
+    """«Исполнитель - Песня» → [исполнитель, песня]; тире в скобках не делит: «Jingle Bells (Рождественская песня - колядка)»."""
+    for m in SPLIT.finditer(t):
+        h = t[:m.start()]
+        if h.count('(') <= h.count(')') and h.count('[') <= h.count(']'):
+            return [h, t[m.end():]]
+    return [t]
+
+
 def parse(title, kind):
     """Название видео → (песня, исполнитель) или None. Исполнитель может быть пустым (детские, народные)."""
     t = tidy(title)
     if not t or BAD.search(t):
         return None
     t = re.sub(r'^party tyme karaoke\s*[-–—]\s*', '', t, flags=re.I)
+    t = TIKTOK.sub('', t)
     by = POPBY.search(t)                              # «Jingle Bell Rock (Made Popular By Bobby Helms)»
     if by:
         t = POPBY.sub('', t)
@@ -98,12 +128,18 @@ def parse(title, kind):
     if m:
         return m.group(1).strip(), SPLIT.split(m.group(2), 1)[0].strip()
     t = EXTRA.sub('', t).strip()
-    parts = SPLIT.split(t, 1)
+    parts = split_top(t)
     if len(parts) == 2 and parts[0] and parts[1]:
         a, s = parts
         if kind == 'world' and re.match(r'(christmas carols|traditional)$', a, re.I):
             a = ''
         return s.strip(' "«»')[:80], a.strip()[:60]
+    m = WAR.match(t)
+    if m:
+        return m.group(1).strip(' "«»')[:80], 'Военные песни'
+    m = SLASH.match(t) if kind == 'ru' and KARAOKE_BR.search(title or '') else None
+    if m:                                             # «Катюша / Военные песни (Караоке)»: после « / » — исполнитель
+        return m.group(1).strip(' "«»')[:80], m.group(2).strip()[:60]
     return t.strip(' "«»')[:80], ''
 
 
@@ -122,34 +158,62 @@ def rename(s, a):
 
 def canon_artists(songs):
     """Одно имя — одно написание: «ЛЮБЭ» и «Любэ», «Пугачева» и «Пугачёва» — иначе в «Исполнители А–Я» их два.
-    Берём то, что чаще; поровну — не заглавными буквами."""
+    Берём то, что чаще; поровну — не заглавными буквами. С «@» (так MnogoNotka пишет ютуберов: «@FixEye») — только если
+    другого написания нет: имена с «@» ТВ в «Исполнители А–Я» не показывает."""
     seen = collections.defaultdict(collections.Counter)
     for x in songs:
         if x['a']:
             seen[key(x['a'])][x['a']] += 1
-    best = {k: max(c.items(), key=lambda kv: (kv[1], not kv[0].isupper(), kv[0]))[0] for k, c in seen.items()}
+    best = {k: max(c.items(), key=lambda kv: (not kv[0].startswith('@'), kv[1], not kv[0].isupper(), kv[0]))[0]
+            for k, c in seen.items()}
     for x in songs:
         if x['a']:
             x['a'] = best[key(x['a'])]
 
 
-def dedupe(songs):
-    """Одна песня с нескольких каналов одного раздела («Калинка» и MnogoNotka поют одни хиты) — одна запись, где больше
-    просмотров; новогодняя или детская — если так у любой. Без исполнителя не сравниваем: «Кукутики» — разные песни."""
-    best, out = {}, []
+def dkey(x):
+    """Ключ песни для повторов: раздел, исполнитель, название. Без исполнителя — только название из двух слов и больше
+    («Кукутики» у разных песен одно и то же)."""
+    s = key(x['s'])
+    if x['a']:
+        return x['k'], key(x['a']), s
+    return (x['k'], '', s) if len(s.split()) >= 2 else None
+
+
+def dedupe(songs, pub=frozenset()):
+    """Одна песня с нескольких каналов одного раздела («Калинка» и MnogoNotka поют одни хиты) — одна запись. Копии по порядку:
+    сперва та, что уже в каталоге на ТВ (pub — id: ТВ хранит «Мои песни», «Пели недавно» и очередь по id, другая копия их
+    потеряет), потом по просмотрам. Первая идёт в каталог, вторая — запасная (x['alt']), если первую нельзя показывать.
+    Популярность песни — по самой просматриваемой копии; новогодняя или детская — если так у любой. Без исполнителя одна
+    песня — если и длина почти та же (DSAME)."""
+    groups, out = collections.OrderedDict(), []
     for x in songs:
-        if not x['a']:
+        k = dkey(x)
+        if k is None:
+            x['alt'] = None
             out.append(x)
-            continue
-        k = (x['k'], key(x['a']), key(x['s']))
-        y = best.get(k)
-        if y is None or x['v'] > y['v']:
-            if y is not None:
-                x['c'] = x['c'] | y['c']
-            best[k] = x
         else:
-            y['c'] = y['c'] | x['c']
-    return out + list(best.values())
+            groups.setdefault(k, []).append(x)
+    for k, xs in groups.items():
+        xs.sort(key=lambda x: (x['id'] not in pub, -x['v']))
+        same = []                                     # [[копии одной песни], ...]
+        for x in xs:
+            for g in same:
+                if k[1] or abs(g[0]['d'] - x['d']) <= DSAME:
+                    g.append(x)
+                    break
+            else:
+                same.append([x])
+        for g in same:
+            c, v = set(), 0
+            for y in g:
+                c |= y['c']
+                v = max(v, y['v'])
+            for y in g[:2]:
+                y['c'], y['v'] = set(c), v
+            g[0]['alt'] = g[1] if len(g) > 1 else None
+            out.append(g[0])
+    return out
 
 
 def yt_dlp(cid, n):
@@ -181,7 +245,55 @@ def embeddable(vid):
     return True                               # так и не ответил — не знаем; лучше оставить, чем потерять песню
 
 
+def song(e, kind, need=None):
+    """Видео канала (id, title, duration, views) → песня каталога или None: длина DMIN–DMAX, название нужного каналу вида
+    (need), разбирается. Новогодняя — по названию песни, не по исполнителю и не по хвостам названия видео."""
+    vid, d, title = e.get('id') or '', e.get('duration'), e.get('title') or ''
+    if not re.fullmatch(r'[\w-]{11}', vid) or d is None or not (DMIN <= d <= DMAX):
+        return None
+    if need and not need.search(title):
+        return None
+    p = parse(title, kind)
+    if not p:
+        return None
+    cats = {kind}
+    if NY_WORD.search(p[0]):
+        cats.add('ny')
+    if kind != 'world' and kind != 'uz' and KIDS_WORD.search(title):
+        cats.add('kids')
+    s, a = rename(*p)
+    return {'id': vid, 's': s, 'a': a, 'd': int(d), 'v': int(e.get('views') or 0), 'c': cats, 'k': kind}
+
+
+def published():
+    """id песен каталога, который сейчас на ТВ (ветка ny-data). Не скачался — пустое множество: соберём и без него."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(PUB_URL, headers={'User-Agent': UA}), timeout=30) as r:
+            j = json.loads(r.read().decode('utf-8'))
+        return {x[0] for x in j['s'] if isinstance(x, list) and x and isinstance(x[0], str)}
+    except Exception as e:
+        print('каталог с ТВ не скачался:', str(e)[:80])
+        return set()
+
+
+def check(songs, emb=embeddable):
+    """Песни, которые можно показывать (oEmbed). Нельзя — проверяем запасную копию той же песни (x['alt']) и ставим её.
+    → (песни, сколько нельзя было показывать, сколько из них заменено другой копией)."""
+    with concurrent.futures.ThreadPoolExecutor(16) as ex:
+        ok = list(ex.map(lambda x: emb(x['id']), songs))
+    bad = ok.count(False)
+    alt = [i for i, o in enumerate(ok) if not o and songs[i].get('alt')]
+    with concurrent.futures.ThreadPoolExecutor(16) as ex:
+        ok2 = list(ex.map(lambda i: emb(songs[i]['alt']['id']), alt))
+    for i, o in zip(alt, ok2):
+        if o:
+            songs[i], ok[i] = songs[i]['alt'], True
+    return [x for x, o in zip(songs, ok) if o], bad, ok2.count(True)
+
+
 def build():
+    pub = published()
+    print('песен в каталоге на ТВ:', len(pub))
     songs, seen = [], set()
     for ch in CHANNELS:
         cid, name, kind, n = ch[:4]
@@ -189,28 +301,16 @@ def build():
         raw = yt_dlp(cid, n)
         got = 0
         for e in raw:
-            vid, d = e.get('id') or '', e.get('duration')
-            if not re.fullmatch(r'[\w-]{11}', vid) or vid in seen or d is None or not (DMIN <= d <= DMAX):
+            x = song(e, kind, need)
+            if not x or x['id'] in seen:
                 continue
-            title = e.get('title') or ''
-            if need and not need.search(title):
-                continue
-            p = parse(title, kind)
-            if not p:
-                continue
-            p = rename(*p)
-            cats = {kind}
-            if NY_WORD.search(title):
-                cats.add('ny')
-            if kind != 'world' and kind != 'uz' and KIDS_WORD.search(title):
-                cats.add('kids')
-            seen.add(vid)
-            songs.append({'id': vid, 's': p[0], 'a': p[1], 'd': int(d), 'v': int(e.get('views') or 0), 'c': cats, 'k': kind})
+            seen.add(x['id'])
+            songs.append(x)
             got += 1
         print('канал', name, 'видео', len(raw), 'песен', got)
     canon_artists(songs)
     before = len(songs)
-    songs = dedupe(songs)
+    songs = dedupe(songs, pub)
     print('одна песня с нескольких каналов:', before - len(songs))
     # по разделу — самые популярные; новогодние и популярное — из всех
     keep = set()
@@ -218,12 +318,10 @@ def build():
         part = sorted((x for x in songs if x['k'] == kind), key=lambda x: -x['v'])[:lim]
         keep.update(x['id'] for x in part)
     keep.update(x['id'] for x in songs if 'ny' in x['c'])
-    songs = [x for x in songs if x['id'] in keep]
-    with concurrent.futures.ThreadPoolExecutor(16) as ex:
-        ok = list(ex.map(lambda x: embeddable(x['id']), songs))
-    bad = sum(1 for o in ok if not o)
-    songs = [x for x, o in zip(songs, ok) if o]
-    print('нельзя показывать в приложении или удалены:', bad)
+    songs, bad, alt = check([x for x in songs if x['id'] in keep])
+    print('нельзя показывать в приложении или удалены:', bad, '— вместо них другая копия той же песни:', alt)
+    if pub:
+        print('песен с ТВ нет в новом каталоге:', len(pub - set(x['id'] for x in songs)))
     songs.sort(key=lambda x: -x['v'])
     for x in songs[:POP]:
         if x['k'] != 'kids':
@@ -259,20 +357,76 @@ def self_test():
     assert rename(*parse('ЛЮБЭ - Комбат (Караоке)', 'ru')) == ('Комбат', 'ЛЮБЭ')
     assert KARAOKE_ONLY.search('ЛЮБЭ - Конь (Караоке)') and not KARAOKE_ONLY.search('Burito — Береги (Текст Lyrics)')
     assert not KARAOKE_ONLY.search('В ЛЕСУ РОДИЛАСЬ ЁЛОЧКА - КАЛИНКА ЛАЙФ КАВЕР / НОВЫЙ ГОД 2022')
-    t = [{'id': 'a', 's': 'Комбат', 'a': 'ЛЮБЭ', 'v': 9, 'c': {'ru'}, 'k': 'ru'},
-         {'id': 'b', 's': 'комбат', 'a': 'Любэ', 'v': 5, 'c': {'ru', 'ny'}, 'k': 'ru'},
-         {'id': 'c', 's': 'Конь', 'a': 'ЛЮБЭ', 'v': 7, 'c': {'ru'}, 'k': 'ru'},
-         {'id': 'd', 's': 'Кукутики', 'a': '', 'v': 3, 'c': {'kids'}, 'k': 'kids'},
-         {'id': 'e', 's': 'Кукутики', 'a': '', 'v': 2, 'c': {'kids'}, 'k': 'kids'},
-         {'id': 'f', 's': 'Zombie', 'a': 'The Cranberries', 'v': 4, 'c': {'ru'}, 'k': 'ru'},
-         {'id': 'g', 's': 'Zombie', 'a': 'The Cranberries', 'v': 8, 'c': {'world'}, 'k': 'world'},
-         {'id': 'h', 's': 'Арлекино', 'a': 'Алла Пугачева', 'v': 1, 'c': {'ru'}, 'k': 'ru'},
-         {'id': 'i', 's': 'Айсберг', 'a': 'Алла Пугачёва', 'v': 1, 'c': {'ru'}, 'k': 'ru'},
-         {'id': 'j', 's': 'Миллион алых роз', 'a': 'Алла Пугачёва', 'v': 1, 'c': {'ru'}, 'k': 'ru'}]
+    t = [{'id': 'a', 's': 'Комбат', 'a': 'ЛЮБЭ', 'd': 200, 'v': 9, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'b', 's': 'комбат', 'a': 'Любэ', 'd': 200, 'v': 5, 'c': {'ru', 'ny'}, 'k': 'ru'},
+         {'id': 'c', 's': 'Конь', 'a': 'ЛЮБЭ', 'd': 200, 'v': 7, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'd', 's': 'Кукутики', 'a': '', 'd': 200, 'v': 3, 'c': {'kids'}, 'k': 'kids'},
+         {'id': 'e', 's': 'Кукутики', 'a': '', 'd': 200, 'v': 2, 'c': {'kids'}, 'k': 'kids'},
+         {'id': 'f', 's': 'Zombie', 'a': 'The Cranberries', 'd': 200, 'v': 4, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'g', 's': 'Zombie', 'a': 'The Cranberries', 'd': 200, 'v': 8, 'c': {'world'}, 'k': 'world'},
+         {'id': 'h', 's': 'Арлекино', 'a': 'Алла Пугачева', 'd': 200, 'v': 1, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'i', 's': 'Айсберг', 'a': 'Алла Пугачёва', 'd': 200, 'v': 1, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'j', 's': 'Миллион алых роз', 'a': 'Алла Пугачёва', 'd': 200, 'v': 1, 'c': {'ru'}, 'k': 'ru'}]
     canon_artists(t)
     assert [x['a'] for x in t][:3] == ['ЛЮБЭ', 'ЛЮБЭ', 'ЛЮБЭ'] and t[7]['a'] == 'Алла Пугачёва'
     u = {x['id']: x for x in dedupe(t)}
-    assert sorted(u) == ['a', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] and u['a']['c'] == {'ru', 'ny'}
+    assert sorted(u) == ['a', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] and u['a']['c'] == {'ru', 'ny'} and u['a']['alt']['id'] == 'b'
+
+    # ревью 2026-12-31. Каналы «наших»: только видео со словом «караоке» (на MnogoNotka — пианино-каверы и «кавер» без него)
+    def e(title, d=200):
+        return {'id': 'abcdefghijk', 'title': title, 'duration': d, 'views': 5}
+    assert all(len(ch) > 4 for ch in CHANNELS if ch[2] == 'ru')
+    assert song(e('ESTRADARADA - Вите Надо Выйти ● на пианино | Piano Cover ● ᴴᴰ'), 'ru', KARAOKE_WORD) is None
+    assert song(e('ПОЮ "ГРЕННИ" ● кавер | cover ● ᴴᴰ + НОТЫ | Granny\'s song "Get away from me"'), 'ru', KARAOKE_WORD) is None
+    assert song(e('Directed by Robert B. Weide theme meme on piano'), 'ru', KARAOKE_WORD) is None
+    assert song(e('SHUMEI - Біля Тополі (Cover Гурт Enej) ● караоке на пианино | PIANO_KARAOKE ● ᴴᴰ + НОТЫ & MIDI'), 'ru',
+                KARAOKE_WORD)['s'] == 'Біля Тополі (Cover Гурт Enej)'
+    assert song(e('TOP CREATOR / STREAMING AWARDS 2020 / DONATIONALERTS / КОНКУРС / ЛУЧШИЙ СТРИМЕР'), 'ru', KARAOKE_BR) is None
+    assert song(e('СДЕЛАТЬ КАРАОКЕ ЗА 5 МИНУТ / НЕЙРОСЕТЬ ДЛЯ КАРАОКЕ / YOUKA'), 'ru', KARAOKE_BR) is None
+    assert song(e('Калинка Караоке - Что будет дальше? #калинкакараоке #калинка #караоке'), 'ru', KARAOKE_BR) is None
+    assert song(e('Noize МC feat Atlantida Project - Иордан (Иордан Караоке'), 'ru', KARAOKE_BR)
+    # «Новогодние» — по названию песни и словам с начала: исполнитель «Ёлка» и «малиНОВЫЙ», «фиксипЕЛКа» — не новый год
+    for x in ('Ёлка - Хочу (Караоке)', 'Макс Корж - Малиновый закат (Караоке)', 'Morgenshtern - Новый Мерин (Караоке)',
+              'Flёur – Шелкопряд ● караоке', 'Кис-Кис - Мелочь (Караоке)', 'GONE.Fludd - БАНАНОВЫЙ СОК (Караоке)'):
+        assert song(e(x), 'ru', KARAOKE_WORD)['c'] == {'ru'}, x
+    assert song(e('Фиксики - Фиксипелка (Караоке)'), 'kids')['c'] == {'kids'}
+    assert song(e("Xamdam Sobirov & Ziyoda - Qora atirgul | Milliy Karaoke"), 'uz')['c'] == {'uz'}
+    assert song(e("Botir Qodirov - Oyning o'n beshi qorong'u | Milliy Karaoke"), 'uz')['c'] == {'uz'}
+    assert song(e('Carlos Santana - Maria Maria (Karaoke Version)'), 'world')['c'] == {'world'}
+    for x, k in (('Дискотека Авария - Новый год к нам мчится (Караоке)', 'ru'), ('Верка Сердючка - Новогодняя (Караоке)', 'ru'),
+                 ('В лесу родилась ёлочка (Караоке)', 'ru'), ('Нюша - Это Новый Год (Караоке)', 'ru'),
+                 ('🔔 🎄 Jingle Bells (Рождественская песня - колядка) ● караоке | PIANO_KARAOKE', 'ru'),
+                 ('Wham! - Last Christmas (Karaoke Version)', 'world'), ('Ariana Grande - Santa Tell Me (Karaoke Version)', 'world'),
+                 ("Asrorbek Abduhamidov - Osmondan yog'gan qor | Milliy Karaoke", 'uz')):
+        assert 'ny' in song(e(x), k, KARAOKE_WORD)['c'], x
+    assert parse('🔔 🎄 Jingle Bells (Рождественская песня - колядка) ● караоке', 'ru') == ('Jingle Bells (Рождественская песня - колядка)', '')
+    # военные песни «Калинки» и MnogoNotka — одна запись; «Хит TikTok» — метка, а не название
+    assert parse('Катюша / Военные песни (Караоке)', 'ru') == ('Катюша', 'Военные песни')
+    assert parse('🎖️ Катюша (военная песня) ● караоке на пианино | PIANO_KARAOKE ● ᴴᴰ + НОТЫ & MIDI', 'ru') == ('Катюша', 'Военные песни')
+    assert parse('🇷🇺 Wellerman / Валерман (НА РУССКОМ) ● караоке | PIANO_KARAOKE', 'ru') == ('Wellerman / Валерман (НА РУССКОМ)', '')
+    assert parse('🔥 Хит TIkTok | Мышка-Сосиска 🐭🌭 ● караоке | PIANO_KARAOKE ● ᴴᴰ + НОТЫ & MIDI', 'ru') == ('Мышка-Сосиска', '')
+    t = [{'id': 'k', 's': 'В лесу родилась ёлочка', 'a': '', 'd': 152, 'v': 9, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'l', 's': 'В лесу родилась елочка', 'a': '', 'd': 154, 'v': 3, 'c': {'ru', 'ny'}, 'k': 'ru'},
+         {'id': 'm', 's': 'Песня про кота', 'a': '', 'd': 100, 'v': 5, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'n', 's': 'Песня про кота', 'a': '', 'd': 200, 'v': 4, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'o', 's': 'Синий василек', 'a': '@FixEye', 'd': 200, 'v': 1, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'p', 's': 'Соловей', 'a': '@FixEye', 'd': 200, 'v': 1, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'q', 's': 'ИИИУУУ', 'a': 'FixEye', 'd': 200, 'v': 1, 'c': {'ru'}, 'k': 'ru'}]
+    canon_artists(t)
+    assert [x['a'] for x in t[4:]] == ['FixEye'] * 3                  # ТВ не показывает имена с «@» в «Исполнители А–Я»
+    u = {x['id']: x for x in dedupe(t)}
+    assert sorted(u) == ['k', 'm', 'n', 'o', 'p', 'q'] and u['k']['c'] == {'ru', 'ny'}
+    # копия, которая уже на ТВ, остаётся, хоть у другой больше просмотров; популярность — по самой просматриваемой копии
+    t = [{'id': 'r', 's': 'Конь', 'a': 'ЛЮБЭ', 'd': 200, 'v': 900, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 's', 's': 'Конь', 'a': 'ЛЮБЭ', 'd': 210, 'v': 100, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 't', 's': 'Комбат', 'a': 'ЛЮБЭ', 'd': 200, 'v': 50, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'u', 's': 'Комбат', 'a': 'ЛЮБЭ', 'd': 200, 'v': 40, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'w', 's': 'Скоро', 'a': 'ЛЮБЭ', 'd': 200, 'v': 30, 'c': {'ru'}, 'k': 'ru'}]
+    u = dedupe(t, {'s'})
+    assert [(x['id'], x['v']) for x in u] == [('s', 900), ('t', 50), ('w', 30)] and u[0]['alt']['id'] == 'r'
+    # первую копию показывать нельзя — в каталог идёт запасная; нет запасной — песни нет
+    u, bad, alt = check(u, lambda vid: vid not in ('s', 'w'))
+    assert [(x['id'], x['v']) for x in u] == [('r', 900), ('t', 50)] and (bad, alt) == (2, 1)
     print('self-test OK')
 
 
