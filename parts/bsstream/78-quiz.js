@@ -140,10 +140,11 @@
         return true;
     }
     /** Фраза ведущего про игрока p {n, c, cs}: с падежами — по имени, без них — по цвету. */
+    function quizAny(a) { return a[Math.floor(Math.random() * a.length)]; }
     function quizPhrase(kind, p) {
         var cs = p && quizCasesOk(p.cs) ? p.cs : null, w = !!cs && cs.пол === 'ж', col = QZ_CNAME[p && p.c] || 'новый';
         if (kind === 'fast') return cs ? 'Быстрее всех ответил' + (w ? 'а ' : ' ') + cs.им + '!' : 'Быстрее всех — ' + col + ' игрок!';
-        if (kind === 'win') return cs ? 'Побеждает ' + cs.им + '! Поздравляем ' + cs.вин + '!' : 'Побеждает ' + col + ' игрок! Поздравляем!';
+        if (kind === 'win') return cs ? 'Побеждает ' + cs.им + '! Поздравляю ' + cs.вин + ' с победой и с Новым годом!' : 'Побеждает ' + col + ' игрок! Поздравляю с победой и с Новым годом!';
         if (kind === 'join') return cs ? 'К игре присоединил' + (w ? 'ась ' : 'ся ') + cs.им + '.' : 'К игре присоединился ' + col + ' игрок.';
         return '';
     }
@@ -388,11 +389,45 @@
         });
         return e;
     }
-    /** Голос Деда Мороза (владелец 2026-12-30: «как дед мороз с эффектами»): бас, неторопливо, «Хо-хо-хо!»; звук чуть ниже.
+    /** Голос Деда Мороза (владелец 2026-12-30: «как дед мороз с эффектами»): бас, «Хо-хо-хо!». Указание стиля — короткое и по-русски:
+     *  английское давало английскую речь и длинные фразы (владелец: «на английском говорит и отстаёт»); звук не замедляем.
      *  Выключатель: localStorage bs_quiz_frost = 'false' — прежний ровный голос. */
-    var QZ_FROST_SAY = 'Read aloud in Russian as Ded Moroz, the kind Russian Grandfather Frost: a deep booming warm bass, slow, festive and jolly, smiling, a hearty laugh on "Хо-хо-хо". Say only this text: ';
+    var QZ_FROST_SAY = 'Скажи по-русски, бодро, басом доброго Деда Мороза: ';
     function quizFrost() { return lsGet('bs_quiz_frost') !== 'false'; }
     function quizHo(t) { return quizFrost() ? 'Хо-хо-хо! ' + t : t; }
+    /** Фоновая музыка (владелец 2026-12-30: «чуть-чуть фоновой музыки»): «Jingle Bells» (1857, общественное достояние),
+     *  синтез Web Audio на самом ТВ — без файлов и сети; тихо, при голосе ведущего ещё тише. Выключатель bs_quiz_music = 'false'. */
+    var QM = null, QM_VOL = 0.05, QM_DUCK = 0.015, QM_BEAT = 0.3;
+    var QM_SONG = [64,1,64,1,64,2,64,1,64,1,64,2,64,1,67,1,60,1.5,62,.5,64,4,65,1,65,1,65,1.5,65,.5,65,1,64,1,64,1,64,.5,64,.5,64,1,62,1,62,1,64,1,62,2,67,2,
+        64,1,64,1,64,2,64,1,64,1,64,2,64,1,67,1,60,1.5,62,.5,64,4,65,1,65,1,65,1.5,65,.5,65,1,64,1,64,1,64,.5,64,.5,67,1,67,1,65,1,62,1,60,4,0,4];
+    function quizMusicOn() {
+        var AC = window.AudioContext || window.webkitAudioContext, ctx, g;
+        if (QM || !AC || lsGet('bs_quiz_music') === 'false') return;
+        try { ctx = new AC(); g = ctx.createGain(); g.gain.value = qz().audio ? QM_DUCK : QM_VOL; g.connect(ctx.destination); } catch (e) { return; }
+        QM = { ctx: ctx, g: g, t: ctx.currentTime + 0.3, i: 0, tm: 0 };
+        quizMusicTick();
+    }
+    function quizMusicTick() {
+        var M = QM, m, d, o, e, f;
+        if (!M) return;
+        try {
+            if (M.ctx.state === 'suspended' && M.ctx.resume) M.ctx.resume();
+            if (M.t < M.ctx.currentTime) M.t = M.ctx.currentTime + 0.05;
+            while (M.t < M.ctx.currentTime + 1.5) {
+                m = QM_SONG[M.i]; d = QM_SONG[M.i + 1] * QM_BEAT; M.i = (M.i + 2) % QM_SONG.length;
+                if (m) {
+                    f = 440 * Math.pow(2, (m - 69) / 12);
+                    o = M.ctx.createOscillator(); e = M.ctx.createGain(); o.type = 'triangle'; o.frequency.value = f;
+                    e.gain.setValueAtTime(0.0001, M.t); e.gain.linearRampToValueAtTime(1, M.t + 0.015); e.gain.exponentialRampToValueAtTime(0.001, M.t + Math.max(0.2, d * 0.95));
+                    o.connect(e); e.connect(M.g); o.start(M.t); o.stop(M.t + d);
+                }
+                M.t += d;
+            }
+        } catch (x) { return quizMusicOff(); }
+        M.tm = setTimeout(quizMusicTick, 500);
+    }
+    function quizMusicDuck(on) { if (!QM) return; try { QM.g.gain.setTargetAtTime(on ? QM_DUCK : QM_VOL, QM.ctx.currentTime, 0.15); } catch (e) {} }
+    function quizMusicOff() { var M = QM; QM = null; if (!M) return; clearTimeout(M.tm); try { if (M.ctx.close) M.ctx.close(); } catch (e) {} }
     function quizTtsDone(e) { if (e.st === 'bad') e.badAt = Date.now(); var w = e.wait; e.wait = []; for (var i = 0; i < w.length; i++) w[i](); }
     /** Сказать. after = false — вместо всего, что ждёт (звучащее обрывается, когда новая фраза готова); after = true — в очередь
      *  за звучащим и ждущими (вступление договорится до вопроса — ревью ТВ). Запросов, которые потом выбросят, нет. */
@@ -415,9 +450,9 @@
         try {
             a = Z.audio = new Audio(e.url); vol = parseInt(lsGet(QZ_VOL), 10);
             a.volume = (QZ_VOLS.indexOf(vol) >= 0 ? vol : 100) / 100;
-            if (quizFrost()) { a.preservesPitch = a.webkitPreservesPitch = a.mozPreservesPitch = false; a.defaultPlaybackRate = a.playbackRate = 0.93; }   // ниже и басистей
             Z.playing = e;
-            a.onended = a.onerror = function () { if (Z.audio !== a) return; Z.audio = null; Z.playing = null; if (e.dropped) quizFree(e); quizPump(); };
+            quizMusicDuck(true);
+            a.onended = a.onerror = function () { if (Z.audio !== a) return; Z.audio = null; Z.playing = null; if (!Z.queue.length) quizMusicDuck(false); if (e.dropped) quizFree(e); quizPump(); };
             pr = a.play();
             if (pr && pr.then) pr.then(null, function () {});
         } catch (x) { Z.audio = null; Z.playing = null; }
@@ -425,7 +460,7 @@
     /** Оборвать звучащее (очередь не трогает). */
     function quizStop() { var Z = qz(), a = Z.audio, e = Z.playing; Z.audio = null; Z.playing = null; if (a) { try { a.pause(); a.onended = a.onerror = null; a.removeAttribute('src'); } catch (x) {} } if (e && e.dropped) quizFree(e); }
     /** Замолчать: звучащее и очередь. */
-    function quizHush() { var Z = qz(); Z.queue = []; Z.cut = false; Z.sayN++; quizStop(); }
+    function quizHush() { var Z = qz(); Z.queue = []; Z.cut = false; Z.sayN++; quizStop(); quizMusicDuck(false); }
     function quizVoiceOff() { var Z = qz(), k; quizHush(); for (k in Z.tts) if (Z.tts.hasOwnProperty(k)) quizFree(Z.tts[k]); Z.tts = {}; }
     /** Падежи имени игрока — один запрос к текстовой модели при входе; cb(падежи или null). Память — на запуск. */
     function quizCases(name, cb) {
@@ -478,6 +513,10 @@
             var top, lob, left, right, play, i, a, b, row, fin;
             quizCss();
             qz().screen = self;
+            (function () {   // гирлянда сверху (владелец 2026-12-30: «сделай праздничнее»)
+                var g = div('bs-qz-gar', html), ga = div('bs-qz-gar__a', g), gb = div('bs-qz-gar__b', g), k, cl = ['r', 'y', 'g', 'b'];
+                for (k = 0; k < 18; k++) div('bs-qz-gar__l bs-qz-gar__l--' + cl[k % 4], k % 2 ? gb : ga).style.left = (2.5 + k * 5.5) + '%';
+            })();
             html.style.fontSize = ytEm() + 'px';                     // размер — от экрана (1em = ширина / 120), как у «YouTube»; fit() — при смене размера
             for (i = 0; i < 3; i++) div('bs-qz__sn bs-qz__sn' + i, html);   // три снежинки (::before), во время вопроса их нет
             top = div('bs-qz__top', html);
@@ -888,7 +927,8 @@
             if (!G.qs.length) { try { Lampa.Noty.show('В этом наборе пока нет вопросов'); } catch (e) {} return; }
             for (i = 0; i < G.pl.length; i++) G.pl[i].s = 0;
             G.i = 0; G.chimed = false;
-            quizSay(quizHo(again ? 'Ещё одна игра! Поехали.' : 'Начинаем игру! Слушайте внимательно.'));
+            quizMusicOn();
+            quizSay(quizHo(again ? 'Ещё одна игра! Поехали!' : 'Здравствуйте, ребята! Начинаем новогоднюю викторину!'));
             G.sayAfter = true;                                     // вопрос — после вступления, не вместо него
             ask();
         }
@@ -976,7 +1016,7 @@
             push();
             quizSeenAdd([c.q.id], Date.now());
             quizSay(c.revT, !!c.timeSaid);                         // готова заранее (ask); «Время вышло!» не обрываем — следом
-            quizSay(best ? quizPhrase('fast', best) : 'Никто не ответил верно.', true);   // своей фразой следом
+            quizSay(best ? quizPhrase('fast', best) : quizAny(['Никто не угадал!', 'Ой, никто не угадал!']), true);   // своей фразой следом
             if (G.qs[G.i + 1]) quizTtsPre(G.qs[G.i + 1].q);       // голос следующего вопроса — заранее, пока виден ответ
             timers.next = setTimeout(next, QZ_REV);
         }
@@ -985,7 +1025,7 @@
             if (dead) return;
             if (G.i + 1 >= G.qs.length) return final();
             G.i++;
-            if (G.i % 5 === 0) { setPh('board'); paintBoard(); push(); quizSay(quizHo('Промежуточные итоги. Смотрим, кто впереди!')); G.sayAfter = true; G.boardEnd = Date.now() + QZ_BOARD; timers.next = setTimeout(ask, QZ_BOARD); boardTick(); return; }
+            if (G.i % 5 === 0) { setPh('board'); paintBoard(); push(); quizSay('Промежуточные итоги! Кто же впереди?'); G.sayAfter = true; G.boardEnd = Date.now() + QZ_BOARD; timers.next = setTimeout(ask, QZ_BOARD); boardTick(); return; }
             ask();
         }
         /** Таблица: подсказка «через N с» обновляется раз в секунду. */
@@ -999,7 +1039,7 @@
             paintFinal();
             appear(E.final);
             push();
-            quizSay(quizHo('Игра окончена! ') + (l[0] && l[0].s > 0 ? quizPhrase('win', l[0]) : 'Спасибо всем за игру!'));
+            quizSay(quizHo('Вот и конец игры! ') + (l[0] && l[0].s > 0 ? quizPhrase('win', l[0]) : 'Спасибо всем за игру!'));
             paint();
         }
         /* «Бой курантов»: 31 декабря после 23:55 игра встаёт, на экране отсчёт до полуночи по часам ТВ, в полночь — «С Новым годом!» */
@@ -1281,6 +1321,7 @@
         this.destroy = function () {
             var B = quizApi();
             dead = true;
+            quizMusicOff();
             clearAll(); clearTimeout(timers.poll); clearTimeout(timers.fit); clearTimeout(timers.lob);
             window.removeEventListener('resize', onResize);
             quizVoiceOff(); ytPairStop();
@@ -1319,8 +1360,16 @@
         var RING = 'box-shadow:inset 0 0 0 4px ' + SUN;
         var c = '.bs-qz{position:relative;height:100%;box-sizing:border-box;' + col + ';padding:3.4em 6.4em;padding-top:-webkit-calc(5vh + .4em);padding-top:calc(5vh + .4em);padding-bottom:-webkit-calc(5vh + 3.4em);padding-bottom:calc(5vh + 3.4em);' +
             // по бокам — не меньше 5 % ширины и на широком (21:9) экране, где 1em взят от высоты (на 16:9 — те же 6,4em)
-            'padding-left:-webkit-calc(5vw + .4em);padding-left:calc(5vw + .4em);padding-right:-webkit-calc(5vw + .4em);padding-right:calc(5vw + .4em);color:' + SCR + ';background:' + NIGHT + ' radial-gradient(ellipse at 18% 0,#14513A 0,#0C2233 42%,#081020 78%) no-repeat;overflow:hidden;line-height:1.25}' +
+            'padding-left:-webkit-calc(5vw + .4em);padding-left:calc(5vw + .4em);padding-right:-webkit-calc(5vw + .4em);padding-right:calc(5vw + .4em);color:' + SCR + ';background:' + NIGHT + ' radial-gradient(ellipse at 88% 100%,rgba(140,24,40,.45) 0,rgba(140,24,40,0) 45%) no-repeat,radial-gradient(ellipse at 18% 0,#14513A 0,#0C2233 42%,#081020 78%) no-repeat;overflow:hidden;line-height:1.25}' +
             // появление: вопрос и ответы по очереди, пьедестал растёт — только transform/opacity (правило 25)
+            '.bs-qz-gar{position:absolute;left:0;right:0;top:0;height:2.6em;pointer-events:none;z-index:0;border-top:.18em solid rgba(20,60,40,.9)}' +
+            '.bs-qz-gar__a,.bs-qz-gar__b{position:absolute;left:0;right:0;top:0;bottom:0}' +
+            '.bs-qz-gar__b{-webkit-animation:qzTw 1.6s steps(2,end) infinite;animation:qzTw 1.6s steps(2,end) infinite}' +
+            '.bs-qz-gar__a{-webkit-animation:qzTw 1.6s steps(2,end) .8s infinite;animation:qzTw 1.6s steps(2,end) .8s infinite}' +
+            '.bs-qz-gar__l{position:absolute;top:.5em;width:.7em;height:1em;margin-left:-.35em;border-radius:50% 50% 45% 45%}' +
+            '.bs-qz-gar__l--r{background:#FF4D5E;box-shadow:0 0 .6em #FF4D5E}.bs-qz-gar__l--y{background:#FFD24A;box-shadow:0 0 .6em #FFD24A}' +
+            '.bs-qz-gar__l--g{background:#4DE38A;box-shadow:0 0 .6em #4DE38A}.bs-qz-gar__l--b{background:#5AB8FF;box-shadow:0 0 .6em #5AB8FF}' +
+            '@-webkit-keyframes qzTw{from{opacity:1}to{opacity:.35}}@keyframes qzTw{from{opacity:1}to{opacity:.35}}' +
             '@-webkit-keyframes qzIn{from{opacity:0;-webkit-transform:translateY(.8em)}to{opacity:1;-webkit-transform:none}}@keyframes qzIn{from{opacity:0;transform:translateY(.8em)}to{opacity:1;transform:none}}' +
             '@-webkit-keyframes qzUp{from{-webkit-transform:scaleY(0)}to{-webkit-transform:none}}@keyframes qzUp{from{transform:scaleY(0)}to{transform:none}}' +
             '@-webkit-keyframes qzSn{from{-webkit-transform:translateY(-12vh)}to{-webkit-transform:translateY(112vh)}}@keyframes qzSn{from{transform:translateY(-12vh)}to{transform:translateY(112vh)}}' +
