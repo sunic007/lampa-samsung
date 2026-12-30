@@ -2963,6 +2963,9 @@ async function quizSmoke(width) {
     const pcm = Buffer.alloc(4800).toString('base64');            // 0,1 с тишины, PCM 24 кГц
     // ответ Interactions — WAV с заголовком (документация Gemini TTS: unary — audio/wav, 24 кГц, моно, 16 бит)
     const wav = (() => { const d = Buffer.from(pcm, 'base64'), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]).toString('base64'); })();
+    // на 1920 фразы ведущего длинные, как на ТВ (вопрос 4,5 с, прочие 1,2 с): видно, обрывает ли он себя и есть ли пауза (владелец 2026-12-30)
+    const mkWav = sec => { const d = Buffer.alloc(Math.round(48000 * sec)), h = Buffer.from(wav, 'base64').subarray(0, 44); const hh = Buffer.from(h); hh.writeUInt32LE(36 + d.length, 4); hh.writeUInt32LE(d.length, 40); return Buffer.concat([hh, d]).toString('base64'); };
+    const wavQ = width === 1920 ? mkWav(4.5) : wav, wavP = width === 1920 ? mkWav(1.2) : wav;
     const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
     const page = await bctx.newPage();
     const logs = [];
@@ -3001,7 +3004,7 @@ async function quizSmoke(width) {
                 if (!ok) { gem.intBad.push(b.slice(0, 300)); return r.fulfill({ status: 400, contentType: 'application/json', headers: cors, body: JSON.stringify([{ error: { code: 400, message: 'Invalid JSON payload received. Unknown name', status: 'INVALID_ARGUMENT' } }]) }); }
                 if (!gem.int503) { gem.int503 = 1; return r.fulfill({ status: 503, contentType: 'application/json', headers: cors, body: JSON.stringify([{ error: { code: 503, message: 'The model is overloaded', status: 'UNAVAILABLE' } }]) }); }   // разовый сбой (ошибки Interactions приходят массивом, как у живого API) — прежний путь, потом снова новый
                 gem.int++; gem.tts.push(tx.text);
-                const okBody = { steps: [{ type: 'user_input' }, { type: 'model_output', content: [{ type: 'audio', data: wav }] }] };
+                const okBody = { steps: [{ type: 'user_input' }, { type: 'model_output', content: [{ type: 'audio', data: /Проверочный вопрос/.test(tx.text) ? wavQ : wavP }] }] };
                 return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(gem.int % 2 ? [okBody] : okBody) });   // и объектом, и массивом
             }
             if (/3\.8-smoke-lite-tts:generateContent/.test(u)) {        // 3.8 прежним запросом — форма со страницы «(generateContent)»: voiceConfig.voice, стиль в части
@@ -3045,7 +3048,7 @@ async function quizSmoke(width) {
         if (plat !== 'Викторина пока работает только в приложении Sunic Apps для телевизора Samsung.') fail(name + ': не ТВ Samsung — нет надписи «только в приложении для телевизора Samsung» («' + plat + '»)');
         if (SV._test.quiz().open) fail(name + ': не ТВ Samsung — комната всё равно открыта');
         await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(600);
-        await page.evaluate(() => { localStorage.removeItem('bs_quiz_net'); window.BSStream._quiz.force(true); window.BSStream._quiz.open(); });
+        await page.evaluate(() => { localStorage.removeItem('bs_quiz_net'); window.BSStream._quiz.force(true); if (window.BSStream._quiz.voice) window.BSStream._quiz.voice.trace(true); window.BSStream._quiz.open(); });
         const scr = () => page.evaluate(() => { const s = window.BSStream._quiz.cur(); return s && s.bs ? s.bs.state() : null; });
         const key = k => page.evaluate(k => { const s = window.BSStream._quiz.cur(); if (s && s.bs) { if (k === 'ok') s.bs.enter(); else if (k === 'back') s.bs.back(); else s.bs.move(k); } }, k);
         let S0 = null;
@@ -3216,6 +3219,19 @@ async function quizSmoke(width) {
         if (gem.tts.some(t => /Скажи|Say |по-русски|Деда Мороза:/i.test(t))) fail(name + ': в тексте озвучки — указание для модели (оно звучит вслух)');
         if (!gem.tts.some(t => /Быстрее всех ответила Мадина/.test(t))) fail(name + ': фраза «Быстрее всех ответила Мадина» не озвучена (падежи не взяты)');
         if (logs.some(l => l.indexOf(FAKE) >= 0)) fail(name + ': ключ Gemini попал в журнал страницы');
+        // ведущий (владелец 2026-12-30: «сразу, не заканчивая, перебивает — нужна пауза 1–2 секунды»): на 1920 фразы длинные, как на ТВ
+        if (width === 1920) {
+            const tr = await page.evaluate(() => window.BSStream._quiz.voice ? window.BSStream._quiz.voice.trace() : []);
+            const plays = tr.filter(x => x.ev === 'play'), cuts = tr.filter(x => x.ev === 'cut'), stuck = tr.filter(x => x.ev === 'stuck');
+            const qP = plays.filter(x => /Проверочный вопрос/.test(x.x)).length, qE = tr.filter(x => x.ev === 'end' && /Проверочный вопрос/.test(x.x)).length, short = [];
+            for (let i = 1; i < tr.length; i++) if (tr[i].ev === 'play') { let k = i - 1; while (k >= 0 && tr[k].ev !== 'end' && tr[k].ev !== 'stuck') k--; if (k >= 0 && tr[i].t - tr[k].t < 900) short.push(Math.round(tr[i].t - tr[k].t) + ' мс перед «' + tr[i].x.slice(0, 24) + '»'); }
+            rep.steps.push({ voice: { plays: plays.length, cuts: cuts.length, stuck: stuck.length, qP, qE, short: short.length } });
+            if (plays.length < 25) fail(name + ': ведущий почти не звучал в проверке (фраз ' + plays.length + ', остановок без конца ' + stuck.length + ') — проверять нечего');
+            if (cuts.length) fail(name + ': ведущий оборван на полуслове ' + cuts.length + ' раз: ' + cuts.slice(0, 3).map(x => '«' + x.x.slice(0, 30) + '»').join(', '));
+            if (stuck.length) fail(name + ': фраза ведущего не дошла до конца (зависла или не дали играть) ' + stuck.length + ' раз');
+            if (short.length) fail(name + ': между фразами ведущего нет паузы: ' + short.slice(0, 4).join('; '));
+            if (qP < 9 || qE !== qP) fail(name + ': вопросы прочитаны не до конца: начато ' + qP + ', дочитано ' + qE);
+        }
         // новый ключ (документация «API keys»: включается до минуты, сперва 401): 2 минуты после QR голос не выключается, фраза — повтором;
         // давний ключ с отказом — голос выключается, как прежде
         if (width === 1920) {
