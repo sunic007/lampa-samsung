@@ -18433,6 +18433,10 @@ async function serviceTests() {
         t('викторина: «Бой курантов» — только 31 декабря после 23:55 по часам ТВ', Q.chimes(new Date(2026, 11, 31, 23, 56)) === true && Q.chimes(new Date(2026, 11, 31, 23, 54)) === false && Q.chimes(new Date(2026, 11, 30, 23, 58)) === false && Q.chimes(new Date(2027, 0, 1, 0, 1)) === false);
     }
     const src78 = fs.readFileSync(path.join(__dirname, '../parts/bsstream/78-quiz.js'), 'utf8');
+    t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',
+        /function quizKeyFresh\(\) \{ return Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\) < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
+        && /if \(quizKeyFresh\(\)\) \{[^\n]*\n\s*e\.retryAt = Date\.now\(\) \+ 15000/.test(src78) && /keyErr && quizKeyFresh\(\)\) return setTimeout/.test(src78)
+        && /if \(st === 400 && !plainCfg && !keyErr\)/.test(src78) && /\(st === 404 \|\| st === 400\) && !keyErr\) Z\.txtBad/.test(src78));
     t('викторина: localStorage не чистим — пишем только свои ключи bs_quiz_*', !/localStorage\.clear|removeItem\(/.test(src78) && (src78.match(/lsSet\(([A-Z_]+|'[^']*')/g) || []).every(x => /QZ_|'bs_quiz_/.test(x)));
     {
         const qh = fs.readFileSync(path.join(SRC, 'service', 'quiz.html'), 'utf8'), emo = /[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{25C0}\u{25B6}]/u;

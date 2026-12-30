@@ -280,12 +280,16 @@
     }
 
     /* --- голос ведущего (Gemini по ключу человека) --- */
-    function qz() { return S.qz || (S.qz = { tq: [], tqT: 0, fly: 0, win: '', winOld: false, noInt: false, txtBad: {}, txtPlain: {}, paused: false, tts: {}, ttsOut: {}, models: null, audio: null, playing: null, queue: [], cut: false, cases: {}, sayN: 0, fails: 0, offUntil: 0 }); }
+    function qz() { return S.qz || (S.qz = { tq: [], tqT: 0, fly: 0, win: '', winOld: false, noInt: false, txtBad: {}, txtPlain: {}, paused: false, tts: {}, ttsOut: {}, models: null, audio: null, playing: null, queue: [], cut: false, cases: {}, sayN: 0, fails: 0, offUntil: 0, keyAt: 0 }); }
     function quizKey() { var k = ''; try { k = ytKeyGet(); } catch (e) { k = ''; } return k; }
     /** Голос выключен на 10 минут после 3 неудач подряд (ключ не принят, нет сети) — ревью ТВ. */
     function quizVoiceDown() { return qz().offUntil > Date.now(); }
     /** Новый ключ: голос сразу, без 10 минут простоя; неудачные фразы и модели прежнего ключа забыты. */
-    function quizKeyNew() { var Z = qz(), k; Z.offUntil = 0; Z.fails = 0; Z.models = null; Z.ttsOut = {}; Z.win = ''; Z.winOld = false; Z.noInt = false; Z.txtBad = {}; Z.txtPlain = {}; clearTimeout(Z.tqT); Z.tqT = 0; for (k in Z.cases) if (Z.cases.hasOwnProperty(k) && !Z.cases[k]) delete Z.cases[k]; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].st === 'bad' && Z.playing !== Z.tts[k] && Z.queue.indexOf(Z.tts[k]) < 0) delete Z.tts[k]; }
+    function quizKeyNew() { var Z = qz(), k; Z.keyAt = Date.now(); Z.offUntil = 0; Z.fails = 0; Z.models = null; Z.ttsOut = {}; Z.win = ''; Z.winOld = false; Z.noInt = false; Z.txtBad = {}; Z.txtPlain = {}; clearTimeout(Z.tqT); Z.tqT = 0; for (k in Z.cases) if (Z.cases.hasOwnProperty(k) && !Z.cases[k]) delete Z.cases[k]; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].st === 'bad' && Z.playing !== Z.tts[k] && Z.queue.indexOf(Z.tts[k]) < 0) delete Z.tts[k]; }
+    /** Ключ только что пришёл по QR. Новый ключ AI Studio включается до минуты и сперва отвечает 401 (документация Gemini
+     *  «Using Gemini API keys», aistudio.google.com/docs/api-key). 2 минуты после QR отказ ключа — не приговор: голос не
+     *  выключаем, фразу и падежи повторим. Позже отказ — как прежде: «Голос недоступен — ОК: новый ключ». */
+    function quizKeyFresh() { return Date.now() - (qz().keyAt || 0) < 120000; }
     function quizVoiceOn() { return lsGet(QZ_VOICE) !== '0' && !!quizKey() && !quizVoiceDown(); }
     /** «Простой» запрос к Gemini (ключ в адресе, тело text/plain — без CORS-предзапроса). cb(код, JSON или null). */
     function quizGem(method, path, body, ms, cb) {
@@ -458,7 +462,15 @@
                     if (!viaInt && ist === 0 && st !== 0) Z.noInt = true;           // новый молчал, прежний ответил — Interactions недоступен с устройства (CORS), не сеть
                     keyBad = (st === 400 || st === 401 || st === 403) && /API_KEY_INVALID|API key not valid/.test(js);
                     // ключ не принят: прежний запрос — любой 401/403; новый — только явное «ключ неверный», иначе пробуем прежний (ревью: 403 на Interactions не глушит голос)
-                    if (keyBad || (!viaInt && (st === 401 || st === 403))) { e.st = 'bad'; log('викторина: голос — ключ не принят (' + st + ')'); if (!e.dropped) quizFail(true); return quizTtsDone(e); }
+                    if (keyBad || (!viaInt && (st === 401 || st === 403))) {
+                        e.st = 'bad';
+                        if (quizKeyFresh()) {                                   // новый ключ ещё включается — голос не глушим, повтор через 15 с
+                            e.retryAt = Date.now() + 15000; log('викторина: голос — ключ ещё не включился (' + st + '), повтор через 15 с');
+                            if (e.low && !e.dropped) setTimeout(function () { if (qz().tts[text] === e && !e.dropped) quizTtsPre(text, { pin: e.pin, low: true }); }, 15500);   // «впрок» — сама
+                            return quizTtsDone(e);
+                        }
+                        log('викторина: голос — ключ не принят (' + st + ')'); if (!e.dropped) quizFail(true); return quizTtsDone(e);
+                    }
                     if (st === 429) { Z.ttsOut[m] = Date.now() + quizRetryMs(j); return next(k + 1); }
                     if (a) {
                         e.url = quizWav(a.b64, a.mime);
@@ -656,9 +668,12 @@
             // иначе при 200 ответ обрывался и игрок звучал «красным игроком». Поле не принято (400) — та же модель без temperature/thinkingConfig.
             var cfg = plainCfg ? { maxOutputTokens: 1024, responseMimeType: 'application/json' } : { temperature: 0, maxOutputTokens: 1024, responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: 'minimal' } };
             quizGem('POST', 'models/' + QZ_TEXT[i] + ':generateContent', { contents: [{ parts: [{ text: prompt }] }], generationConfig: cfg }, 12000, function (st, j) {
-                var o = null, t = '', ps, q;
-                if (st === 400 && !plainCfg) { Z.txtPlain[QZ_TEXT[i]] = 1; return next(i, true); }
-                if (st === 404 || st === 400) Z.txtBad[QZ_TEXT[i]] = 1;     // нет такой модели у ключа — дальше её не спрашиваем
+                var o = null, t = '', ps, q, js = '', keyErr;
+                try { js = st === 200 ? '' : JSON.stringify(j || ''); } catch (x) {}
+                keyErr = st === 401 || st === 403 || (st === 400 && /API_KEY_INVALID|API key not valid/.test(js));   // дело в ключе, а не в модели — их не помечаем
+                if (keyErr && quizKeyFresh()) return setTimeout(function () { next(i, plainCfg); }, 20000);   // новый ключ ещё включается (до минуты) — та же модель позже
+                if (st === 400 && !plainCfg && !keyErr) { Z.txtPlain[QZ_TEXT[i]] = 1; return next(i, true); }
+                if ((st === 404 || st === 400) && !keyErr) Z.txtBad[QZ_TEXT[i]] = 1;     // нет такой модели у ключа — дальше её не спрашиваем
                 if (st !== 200) return next(i + 1);
                 ps = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || [];
                 for (q = 0; q < ps.length; q++) if (ps[q] && typeof ps[q].text === 'string' && !ps[q].thought) t += ps[q].text;   // мысли модели (thought) — не ответ
