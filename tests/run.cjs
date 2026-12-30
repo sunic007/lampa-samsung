@@ -2,6 +2,7 @@
 // Запускаются из pack.py перед каждой сборкой.
 const fs = require('fs'), vm = require('vm'), path = require('path');
 require('./bug031.cjs');
+require('./svc-update.cjs');
 const SRC = path.join(__dirname, '..', 'src');
 let pass = 0, fail = 0;
 const layoutChecks = [];
@@ -5145,7 +5146,7 @@ async function serviceTests() {
         r.on('error', e => res({ st: 0, e })); r.end(b || undefined);
     });
     let r = await ask('GET', '/health');
-    t('служба /health: ok, версия, Node, секретов нет, файл секретов в порядке', r.st === 200 && r.j.ok && r.j.v === 7 && r.j.auth === true && r.j.store === 'ok' && /^v\d+/.test(r.j.node) && r.j.has.tg === false && r.j.has.ai.length === 0 && r.h['access-control-allow-origin'] === '*');
+    t('служба /health: ok, версия, Node, секретов нет, файл секретов в порядке', r.st === 200 && r.j.ok && r.j.v === 8 && r.j.auth === true && r.j.store === 'ok' && /^v\d+/.test(r.j.node) && r.j.has.tg === false && r.j.has.ai.length === 0 && r.h['access-control-allow-origin'] === '*');
     // ключ доступа: в svc.key папки данных (страница читает его как wgt-private/svc.key), без ключа — только /health
     const KEY = SV._test.key();
     t('ключ доступа: 32 байта hex, в svc.key папки данных', /^[0-9a-f]{64}$/.test(KEY) && fs.readFileSync(path.join(dir, 'svc.key'), 'utf8') === KEY);
@@ -6247,7 +6248,7 @@ async function serviceTests() {
     });
     const SEC = 'abcdefghjkmnpqrstuvw23';
     t('по Wi-Fi: по умолчанию — 0.0.0.0, порты 8898..8901, 15 минут, 10 неверных', SV._test.PAIR.host === '0.0.0.0' && SV._test.PAIR.ports.join() === '8898,8899,8900,8901' && SV._test.PAIR.ttl === 15 * 60000 && SV._test.PAIR.tries === 10);
-    t('по Wi-Fi: /health — версия 7', (await ask('GET', '/health')).j.v === 7);
+    t('по Wi-Fi: /health — версия 8 (ядро v8: модуль службы)', (await ask('GET', '/health')).j.v === 8);
     t('по Wi-Fi: /pair/start без ключа — 401', (await ask('POST', '/pair/start', { secret: SEC }, { 'X-Lampa-Key': '' })).st === 401);
     t('по Wi-Fi: /pair/start — секрет короткий или не [a-z0-9] — 400', (await ask('POST', '/pair/start', { secret: 'abc' })).st === 400 && (await ask('POST', '/pair/start', { secret: 'ABCDEFGHIJKLMNOPQRS' })).st === 400);
     t('по Wi-Fi: до /pair/start сервера для телефона нет', (await lan('GET', '/p/' + SEC)).st === 0 && (await ask('GET', '/pair/status')).j.open === false);
@@ -6526,7 +6527,7 @@ async function serviceTests() {
         t('караоке по Wi-Fi: по умолчанию — 0.0.0.0, порты 8902..8905 (не порты бота), 15 минут без опроса, 10 неверных в минуту с адреса, 200 песен, 20 в минуту с адреса и 10 на всех (как на ТВ)',
             KS0.host === '0.0.0.0' && KS0.ports.join() === '8902,8903,8904,8905' && KS0.ttl === 15 * 60000 && KS0.badMin === 10 && KS0.max === 200 && KS0.ipMin === 20 && KS0.allMin === 10 && KS0.body === 512 && !('tries' in KS0) &&
             KS0.ports.every(x => SV._test.PAIR.ports.indexOf(x) < 0));
-        t('караоке по Wi-Fi: /health — версия 7 (караоке с v6)', (await ask('GET', '/health')).j.v === 7);
+        t('караоке по Wi-Fi: /health — версия 8 (караоке с v6)', (await ask('GET', '/health')).j.v === 8);
         t('караоке по Wi-Fi: /kar/start без ключа — 401; секрет короткий или не [a-z0-9] — 400', (await ask('POST', '/kar/start', { secret: KSEC }, { 'X-Lampa-Key': '' })).st === 401 &&
             (await ask('POST', '/kar/start', { secret: 'abc' })).st === 400 && (await ask('POST', '/kar/start', { secret: 'ABCDEFGHIJKLMNOPQRSTU' })).st === 400 &&
             (await ask('GET', '/kar/poll?after=0', undefined, { 'X-Lampa-Key': '' })).st === 401);
@@ -6680,7 +6681,7 @@ async function serviceTests() {
             Q0.host === '0.0.0.0' && Q0.ports.join() === '8902,8903,8904,8905' && Q0.ttl === 15 * 60000 && Q0.badMin === 10 && Q0.body === 256 && Q0.bodyT === 10000 && Q0.conns === 32 && Q0.sockT === 15000);
         t('викторина: по умолчанию — 8 игроков, вход 3 в минуту с адреса и 20 на всех, опрос 5 в секунду с адреса, ждать до 10 с, запас 0,4 с, поздно — после конца + 1 с',
             Q0.max === 8 && Q0.joinIp === 3 && Q0.joinAll === 20 && Q0.stRate === 5 && Q0.wait === 10000 && Q0.slack === 400 && Q0.late === 1000 && Q0.kickMs === 600000);
-        t('викторина: /health — версия 7', (await ask('GET', '/health')).j.v === 7);
+        t('викторина: /health — версия 8 (викторина с v7)', (await ask('GET', '/health')).j.v === 8);
         t('викторина: /quiz/start без ключа — 401; секрет короткий или не [a-z0-9] — 400; /quiz/poll без ключа — 401',
             (await ask('POST', '/quiz/start', { secret: QSEC }, { 'X-Lampa-Key': '' })).st === 401 && (await ask('POST', '/quiz/start', { secret: 'abc' })).st === 400 &&
             (await ask('POST', '/quiz/start', { secret: 'ABCDEFGHIJKLMNOPQRSTU' })).st === 400 && (await ask('GET', '/quiz/poll?after=0', undefined, { 'X-Lampa-Key': '' })).st === 401);

@@ -7,6 +7,7 @@
 #   python tools/pack.py --debug <IP>       отладочная сборка: журнал уходит на ПК с этим IP (tools/debug/logserver.py)
 #   python tools/pack.py --force            пересобрать уже выпущенную версию (перезаписать dist/)
 #   python tools/pack.py --selftest         проверить саму проверку CHANGELOG (ничего не собирает)
+#   python tools/pack.py --bump --svc-required   не выпускать, если модуль службы не удалось подписать (см. svc_entry)
 #
 # Перед сборкой версии в .github/CHANGELOG.md должен быть раздел «## X.Y.Z» этой версии (для --bump — НОВОЙ):
 # сначала пишем, что изменилось, потом собираем. Без раздела сборка останавливается, config.xml не трогается.
@@ -99,7 +100,13 @@ def check_sources():
     if not mods or gone:
         die('update.js: нет модулей %s' % (gone or 'LOCAL'))
     # служба Tizen (tizen:service в config.xml): её файл должен лежать в пакете (os.walk ниже берёт всю src/, и
-    # service/ тоже). В update.js его нет и быть не должно: код службы приходит на ТВ только с новым .wgt
+    # service/ тоже). В update.js его нет и быть не должно: ядро службы приходит на ТВ только с новым .wgt, а её
+    # модуль (svcmod.js и страницы телефонов) служба качает сама по записи "svc" в version.json — с подписью
+    for f in ('svcmod.js', 'ed25519.js'):
+        if not os.path.exists(os.path.join(SRC, 'service', f)):
+            die('нет файла службы src/service/%s' % f)
+    if any(f.startswith('service/') or f in ('svcmod.js', 'ed25519.js') for f in mods):
+        die('update.js: файлы службы не грузятся страницей — их место в "svc" version.json, не в LOCAL')
     cfg = open(CONFIG, encoding='utf-8').read()
     for svc in re.findall(r'<tizen:content\s+src="([^"]+)"', cfg):
         if not os.path.exists(os.path.join(SRC, svc)):
@@ -141,6 +148,60 @@ def update_modules():
     return re.findall(r"'([^']+)'", m.group(1)) if m else []
 
 
+SVC_SIGN = os.path.join(ROOT, 'tools', 'svc_sign.mjs')
+
+
+def svc_pubkey():
+    js = open(os.path.join(SRC, 'service', 'service.js'), encoding='utf-8').read()
+    m = re.search(r"^var MOD_PUBKEY = '([^']*)';$", js, re.M)
+    if not m:
+        die("service.js: нет строки var MOD_PUBKEY = '…';")
+    return m.group(1)
+
+
+def svc_tool(*args):
+    try:
+        return subprocess.run(['node', SVC_SIGN] + list(args), capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+
+
+def svc_entry(version, old):
+    """Запись "svc" для выпуска version: подписанное описание модуля службы {ver, api, files, sig} — по ней ТВ с ядром
+    службы v8+ обновляют модуль без переустановки пакета (src/service/service.js, «модуль службы»). None — записи нет.
+      • пересборка уже выпущенной версии (без --force) — запись как была: CI сверяет version.json, ключа у него нет;
+      • MOD_PUBKEY в ядре пуст (ключ ещё не создан) — записи нет: ТВ работают на модуле из пакета;
+      • файлы службы с прошлой записи не менялись — прежняя запись (её "ver" — тег, где эти файлы лежат);
+      • иначе подписываем (tools/svc_sign.mjs, ключ — в Диспетчере учётных данных Windows). Подписать нечем (CI,
+        автоматический выпуск lampa-watch) — предупреждение и прежняя запись: модуль службы у людей останется прежним.
+        С --svc-required — остановка."""
+    import json
+    nx = old.get('next') if isinstance(old.get('next'), dict) else {}
+    if '--force' not in sys.argv:
+        if nx.get('version') == version:
+            return nx.get('svc')
+        if old.get('version') == version:
+            return old.get('svc')
+    prev = nx.get('svc') or old.get('svc')
+    if not svc_pubkey():
+        return prev
+    r = svc_tool('--desc', version)
+    if r is None or r.returncode != 0:
+        die('tools/svc_sign.mjs --desc не сработал: %s' % (r.stderr.strip() if r else 'нет Node.js'))
+    cur = json.loads(r.stdout)
+    if prev and prev.get('api') == cur['api'] and prev.get('files') == cur['files']:
+        return prev
+    r = svc_tool('--sign', version)
+    if r is None or r.returncode != 0:
+        why = (r.stderr.strip() if r else 'нет Node.js')
+        if '--svc-required' in sys.argv:
+            die('модуль службы не подписан: %s' % why)
+        print('ВНИМАНИЕ: модуль службы не подписан — в этом выпуске он у людей не обновится (останется прежний).', why)
+        return prev
+    print('Модуль службы подписан: набор', version)
+    return json.loads(r.stdout)
+
+
 def write_manifest(version):
     """version.json в корне репозитория: ТВ сверяют с ним свою версию (update.js), модули берут с jsDelivr по тегу v<версия>."""
     import json
@@ -158,6 +219,9 @@ def write_manifest(version):
     notes = changelog_notes(version)
     if notes:
         data['notes'] = notes
+    svc = svc_entry(version, old)
+    if svc:
+        data['svc'] = svc
     # поэтапная выкатка (src/update.js): "version" — проверенная (её берут и ТВ со старым update.js, Android, сайт),
     # новая — в "next" с долей pct. --rollout N (N < 100) кладёт выпуск в next, не трогая version; без флага — всем
     # сразу, как раньше. Пересборка той же версии поля не меняет (CI сверяет version.json).
@@ -167,11 +231,13 @@ def write_manifest(version):
     # иначе её код ушёл бы всем; всем сразу — только --rollout 100 или tools/rollout.py 100
     staged = (pct is not None and pct < 100) or (pct is None and bool(nx))
     if staged and old.get('version') and old.get('files') and old.get('version') != version:
-        data = {k: old[k] for k in ('version', 'files', 'notes', 'site') if k in old}
+        data = {k: old[k] for k in ('version', 'files', 'notes', 'svc', 'site') if k in old}
         keep = nx.get('pct', 0) if nx and nx.get('version') == version else (pct or 0)
         data['next'] = {'version': version, 'files': update_modules(), 'pct': keep}
         if notes:
             data['next']['notes'] = notes
+        if svc:
+            data['next']['svc'] = svc
     if old.get('hold'):
         data['hold'] = old['hold']
         if not data.get('next') and data['version'] in old['hold']:
@@ -278,6 +344,13 @@ def build(out, version, debug_host=None):
                     v = re.search(r"var BS_BUNDLED_VERSION = '([^']+)'", lj).group(1)
                     js = js.replace(mark, "var BS_PKG_APP = { hash: '%s', version: '%s' };" % (h, v), 1)
                     z.writestr(name, js)
+                elif name == 'service/service.js':
+                    # версия ЭТОГО пакета — в ядро службы: набор модуля с GitHub берётся, только если он новее пакета
+                    js = open(full, encoding='utf-8').read()
+                    mark = "var PKG_VERSION = 'dev';"
+                    if js.count(mark) != 1:
+                        die('service.js: нет строки %s — версия пакета в службу не подставится' % mark)
+                    z.writestr(name, js.replace(mark, "var PKG_VERSION = '%s';" % version, 1))
                 elif debug_host and name == 'index.html':
                     html = open(full, encoding='utf-8').read()
                     z.writestr(name, html.replace('<head>', '<head>\n    <script src="debug.js"></script>', 1))

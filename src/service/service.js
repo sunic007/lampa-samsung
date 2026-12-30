@@ -43,14 +43,14 @@
  *  POST /pair/stop {secret}     закрыть его (только с тем же секретом, что в /pair/start)
  *  GET  /pair/status            -> {ok, open, got}: открыт ли, пришёл ли токен (он уже сохранён как секрет tg)
  *
- *  Песни гостей «Караоке» по Wi-Fi (v6; подробно — «песни с телефона гостей» ниже):
+ *  Песни гостей «Караоке» по Wi-Fi (v6; с v8 код — в модуле службы svcmod.js, подробно — там):
  *  POST /kar/start {secret}     открыть сервер для телефонов гостей — на 0.0.0.0:8902 (занят — 8903..8905) -> {ok, port, ip, gen};
  *                               тот же секрет — тот же сервер, новый — прежний закрывается; страницы гостя нет — 503
  *  GET  /kar/poll?after=&gen=   -> {ok, open, gen, seq, items: [{s: номер, m: {id, n}}]} — песни с номером больше after
  *  POST /kar/stop {secret}      закрыть его (только с тем же секретом)
  *  На сервере для гостей: GET /k/<секрет> — страница гостя (service/kar.html), POST /k/<секрет>/add {k:'kar1', id, n}.
  *
- *  «Викторина» по Wi-Fi (v7; подробно — «викторина с телефонов по Wi-Fi» ниже):
+ *  «Викторина» по Wi-Fi (v7; с v8 код — в модуле службы svcmod.js, подробно — там):
  *  POST /quiz/start {secret}    открыть сервер для телефонов игроков — тот же пул портов 8902..8905, что у караоке
  *                               (порт караоке занят — следующий) -> {ok, port, ip, gen, now}; страницы телефона нет — 503
  *  POST /quiz/state {secret, seq, st, ask?, kick?}  состояние игры для телефонов (seq растёт: прежнее не применяем); ask {n, go, T,
@@ -61,13 +61,22 @@
  *  На сервере телефонов: GET /q/<секрет> — страница (service/quiz.html), GET /q/<секрет>/st?v=&pid= — состояние и часы службы,
  *  POST /q/<секрет>/join {n, c, kid} -> {pid, tok}, POST /q/<секрет>/ans {pid, tok, q, a, ms, x2}.
  *
- * ES5 и ничего новее Node 4: на старых ТВ Samsung в службе Node 4. Код службы доходит до ТВ только с новым .wgt
- * (обновления модулей с jsDelivr его не меняют) — поэтому здесь только общий прокси, вся логика — в bstg.js.
+ *  Модуль службы (v8; подробно — «модуль службы» ниже): ядро — этот файл, приходит только с .wgt; возможности
+ *  (караоке, викторина и будущие) — в svcmod.js, он обновляется с GitHub без переустановки, если подписан нашим ключом.
+ *  GET  /mod                    -> {ok, v, core, mod: {v, ver, src: 'pkg' | 'upd' | 'none', off, key, wait, last}}
+ *  POST /mod/check {v, pkg, off} страница сообщает версию своих модулей (pkg — работает из пакета, off — выключатель
+ *                               bs_svc_mod = 'false'); служба сама берёт version.json и подписанный набор этой версии.
+ *                               Ответ — как /mod, когда проверка кончилась или через 8 с (pending: true — ещё идёт)
+ *  /health: v — уровень возможностей (не меньше 8; растёт с модулем), с ключом ещё core (версия ядра) и mod.
+ *
+ * ES5 и ничего новее Node 4: на старых ТВ Samsung в службе Node 4. Ядро службы доходит до ТВ только с новым .wgt
+ * (обновления модулей с jsDelivr его не меняют) — поэтому здесь только общий прокси и загрузчик модуля; логика бота —
+ * в bstg.js, караоке и викторины — в svcmod.js.
  */
 'use strict';
 var http = require('http'), https = require('https'), fs = require('fs'), urlm = require('url'), crypto = require('crypto'), os = require('os');
 
-var VERSION = 7, PORT = 8897, HOST = '127.0.0.1';
+var VERSION = 8, PORT = 8897, HOST = '127.0.0.1';
 var AI = ['groq', 'gemini', 'openrouter'];
 // адреса внешних служб; тесты подменяют их своими (cfg.up)
 var UP = {
@@ -187,7 +196,7 @@ function storeState() { S(); return dataDir() ? (secretsBad ? 'unreadable' : 'ok
 /** Запись атомарно и надёжно: временный файл, fsync (данные на диске, а не в кэше), rename. Оборвалось на середине
  *  (выключили ТВ из розетки) — старый файл цел. */
 function writeAtomic(f, str) {
-    var tmp = f + '.tmp', b = buf(String(str), 'utf8'), fd = fs.openSync(tmp, 'w', 384), off = 0;           // 0600
+    var tmp = f + '.tmp', b = Buffer.isBuffer(str) ? str : buf(String(str), 'utf8'), fd = fs.openSync(tmp, 'w', 384), off = 0;           // 0600
     try {
         while (off < b.length) off += fs.writeSync(fd, b, off, b.length - off, null);
         fs.fsyncSync(fd);
@@ -828,58 +837,57 @@ function pairHandle(P, req, res) {
     });
 }
 
-/* ---------- песни с телефона гостей «Караоке» по Wi-Fi (v6) ----------
- * Владелец 2026-12-11: «Wi-Fi + запасной». Гости добавляют песни в очередь караоке с телефона в той же Wi-Fi: песни идут
- * прямо в ТВ, не через интернет (список песен и картинки страница гостя всё равно берёт из интернета — с CDN и YouTube).
- * Запасной путь через ntfy остаётся на странице, кнопкой «Не открывается? Другой способ»:
- *  • Страница (75-karaoke.js через BSTelegram.karSvc) просит /kar/start {secret} (16..64 знака [a-z0-9]). Служба
- *    открывает свой сервер на 0.0.0.0:8902 (занят — 8903..8905; порты подключения бота — отдельно) -> {port, ip, gen}.
- *    Тот же секрет — тот же сервер (ещё открывается — ждём его же); другой секрет («Новый код») — прежний закрывается.
- *    Страницы гостя в пакете нет — 503: ТВ покажет QR через интернет.
- *  • На этом сервере только /k/<секрет>: GET — страница гостя (копия kar.html из пакета: service/kar.html, та же, что
- *    sunic.stream/kar/ и docs/kar.html), POST /k/<секрет>/add — {"k":"kar1","id":"<11 знаков YouTube>","n":"<имя до 40>"}
- *    (тело до 512 байт и за 10 с). Остальное — 404. Host — только IP:порт (сайт с чужим именем через DNS rebinding — 404).
- *    Секрет сравниваем за постоянное время; с одного адреса больше 10 неверных за минуту — 429 и соединение рвём
- *    (сервер не закрываем: иначе любой в сети или старая страница гостя после «Новый код» выключали бы гостей).
- *    Лимит песен: 10 в минуту на всех (как на ТВ — лишние ТВ не взял бы, а телефон сказал бы «добавлено»), 20 с адреса.
- *    Соединений не больше 32, молчащее 15 с — закрываем. CORS нет, nosniff, no-store; CSP страницы: только её встроенный
- *    скрипт (по хешу), картинки i.ytimg.com, запросы — к себе и к адресам каталога.
- *  • Принятые песни — в памяти (последние 200, у каждой номер s). Страница забирает их /kar/poll?after=<s>&gen=<gen>
- *    (gen — номер этого открытия сервера: служба перезапустилась или новый код — страница читает с начала).
- *  • Страница опрашивает раз в 2 с, пока открыт «Караоке» или идёт песня, а перестав — шлёт /kar/stop. 15 минут без
- *    /kar/start и /kar/poll (Lampa закрыли) — сервер закрывается сам; вернулись — страница откроет его тем же секретом. */
-var KARS = { ports: [8902, 8903, 8904, 8905], host: '0.0.0.0', ttl: 15 * 60000, badMin: 10, max: 200, ipMin: 20, allMin: 10, body: 512, bodyT: 10000, conns: 32, sockT: 15000 };
-function KR(k) { return cfg.kar && cfg.kar[k] !== undefined ? cfg.kar[k] : KARS[k]; }
-var karSrv = null, karPageC = null;   // karSrv: {server, port, secret, gen, wait, bad, at, timer, socks, items, seq, rate, all}
-var KAR_SONG = /^[\w-]{11}$/, KAR_HOST = /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/;
-/** Открыть сервер для гостей. Тот же секрет — он же (ещё открывается — дождаться). cb(karSrv) или cb(null) — ни один порт
- *  не открылся или пока открывался, его сменил другой секрет. */
-function karOpen(secret, cb) {
-    var K0 = karSrv;
-    if (K0 && same(secret, K0.secret)) { K0.at = mono(); if (K0.server) return cb(K0); K0.wait.push(cb); return; }
-    karClose();
-    var K = { server: null, port: 0, secret: secret, gen: crypto.randomBytes(6).toString('hex'), wait: [cb], bad: {}, at: mono(), timer: null,
-        socks: [], items: [], seq: 0, rate: {}, all: [] };
-    var fin = function (ok) { var w = K.wait; K.wait = []; for (var i = 0; i < w.length; i++) w[i](ok ? K : null); };
-    karSrv = K;
-    lanListen(K, KR, function () { return karSrv === K; }, function (req, res) { karHandle(K, req, res); }, 'караоке по Wi-Fi', function (ok, busy) {
-        if (busy && karSrv === K) karSrv = null;
-        if (!ok) return fin(false);
-        K.timer = setInterval(function () { if (karSrv === K && mono() - K.at > KR('ttl')) { log('караоке по Wi-Fi: давно не спрашивали — закрываю', ''); karClose(); } }, Math.min(60000, KR('ttl')));
-        log('жду песни гостей', KR('host') + ':' + K.port);
-        fin(true);
-    });
+/* ---------- свой сервер в домашней сети для телефонов (караоке, викторина — код в модуле службы, svcmod.js) ----------
+ * Здесь, в ядре, — всё, что модуль менять не должен: какие порты и адрес слушать, сколько соединений, проверка адреса
+ * запроса, Host и секрета (за постоянное время), счёт неверных секретов, Origin, размер и время тела, заголовки ответов.
+ * Модуль получает уже проверенный запрос. Пределы для значений, пришедших от модуля (LAN_CAP), — жёсткие; cfg.<имя> —
+ * только тесты (_test.config). */
+var LAN_PORTS = [8902, 8903, 8904, 8905], LAN_HOST = '0.0.0.0', LAN_HOSTHDR = /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/;
+var LAN_CAP = { conns: 64, body: 4096, bodyT: 30000, sockT: 60000 }, LAN_BAD_MAX = 30;
+/** Пределы сервера телефонов: R(k). Значения модуля D — в рамках ядра: порты — только из LAN_PORTS, адрес — LAN_HOST,
+ *  соединения, тело и тишина — не больше LAN_CAP, неверных секретов в минуту — не больше LAN_BAD_MAX. */
+function lanLimits(name, D) {
+    name = /^[a-z]{1,12}$/.test(String(name)) ? String(name) : '';
+    D = D || {};
+    return function (k) {
+        var o = name ? cfg[name] : null, v;
+        if (o && typeof o === 'object' && o[k] !== undefined) return o[k];
+        if (k === 'host') return LAN_HOST;
+        if (k === 'ports') return Object.prototype.toString.call(D.ports) === '[object Array]' ? D.ports.filter(function (p) { return LAN_PORTS.indexOf(p) >= 0; }) : [];
+        v = D[k];
+        if (LAN_CAP.hasOwnProperty(k)) return typeof v === 'number' && v > 0 ? Math.min(v, LAN_CAP[k]) : LAN_CAP[k];
+        if (k === 'badMin') return typeof v === 'number' && v > 0 ? Math.min(v, LAN_BAD_MAX) : 10;
+        return v;
+    };
 }
-/** Свой сервер в домашней сети (караоке, викторина): первый свободный порт из R('ports') на R('host'), не больше R('conns')
- *  соединений, молчащее R('sockT') — закрываем; соединения — в X.socks (закрыть разом). cur() — этот сервер ещё нужен
- *  (не сменили секретом). done(true) — слушает (X.server, X.port); done(false, busy) — сменили или (busy) все порты заняты. */
-function lanListen(X, R, cur, handle, what, done) {
-    var ports = R('ports').slice(0);
+/** Свой сервер в домашней сети: первый свободный порт из R('ports') на R('host'), не больше R('conns') соединений
+ *  (R('ipConns') с одного адреса), молчащее R('sockT') — закрываем; соединения — в X.socks (закрыть разом).
+ *  spec: {prefix, subs, what} — на сервере есть только /<prefix>/<секрет>[/<sub>]; секрет — X.secret; неверные — в X.bad.
+ *  cur() — этот сервер ещё нужен (не сменили секретом). handle(req, res, {sub, ip, u}) — запрос с верным секретом.
+ *  done(true) — слушает (X.server, X.port); done(false, busy) — сменили или (busy) все порты заняты.
+ *  inst — модуль, чей это сервер: его сбои считаем (modErr), а после замены модуля сервер не отвечает. */
+function lanListen(inst, X, R, spec, cur, handle, done) {
+    var prefix = String(spec && spec.prefix || ''), subs = spec && spec.subs || [], what = String(spec && spec.what || 'сервер телефонов'), ports, re;
+    if (!/^[a-z]{1,8}$/.test(prefix) || Object.prototype.toString.call(subs) !== '[object Array]' || !subs.every(function (s) { return /^[a-z]{1,16}$/.test(s); }) ||
+        !X || typeof X.secret !== 'string' || X.secret.length < 16) { log(what + ': неверное описание сервера', ''); return done(false); }
+    re = new RegExp('^\\/' + prefix + '\\/([^\\/]{1,128})' + (subs.length ? '(?:\\/(' + subs.join('|') + '))?' : '') + '$');
+    ports = R('ports').slice(0);
+    X.socks = []; X.bad = X.bad || {};
+    var live = function () { return !inst.dead && !!cur(); };
     (function next() {
         var port = ports.shift(), up = false;
-        if (!cur()) return done(false);
+        if (!live()) return done(false);
         if (port === undefined) { log(what + ': порты заняты', ''); return done(false, true); }
-        var s = http.createServer(function (req, res) { try { handle(req, res); } catch (e) { log('сбой', e.message); karText(res, 500, 'error'); } });
+        var s = http.createServer(function (req, res) {
+            try {
+                var u = parseUrl(req.url), m = re.exec(u.pathname || ''), ip = String(req.socket && req.socket.remoteAddress || ''), bad;
+                if (!live() || !m || !LAN_HOSTHDR.test(String(req.headers.host || ''))) return lanText(res, 404, 'not found');
+                bad = lanFresh(X.bad, ip, mono());
+                if (bad.length >= R('badMin')) return lanDrop(req, res, 429, { ok: false, error: 'slow down' });   // подбирают адрес — не сравниваем вовсе
+                if (!same(m[1], X.secret)) { bad.push(mono()); return lanText(res, 404, 'not found'); }
+                handle(req, res, { sub: m[2] || '', ip: ip, u: u });
+            } catch (e) { modErr(inst, e); lanText(res, 500, 'error'); }
+        });
         s.maxConnections = R('conns');
         try { s.setTimeout(R('sockT'), function (sock) { try { sock.destroy(); } catch (e) {} }); } catch (e) {}
         s.on('connection', function (sock) {
@@ -895,45 +903,45 @@ function lanListen(X, R, cur, handle, what, done) {
         });
         s.listen(port, R('host'), function () {
             up = true;
-            if (!cur()) { try { s.close(); } catch (e) {} return done(false); }
+            if (!live()) { try { s.close(); } catch (e) {} return done(false); }
             X.server = s; X.port = port;
+            inst.lans.push(X);
             done(true);
         });
     })();
 }
-/** Закрыть сервер для гостей и все его соединения. */
-function karClose() {
-    var K = karSrv;
-    karSrv = null;
-    if (!K) return;
-    clearInterval(K.timer);
-    if (K.server) try { K.server.close(); } catch (e) {}
-    K.socks.forEach(function (s) { try { s.destroy(); } catch (e) {} });
-    K.socks = [];
+/** Закрыть сервер телефонов и все его соединения. */
+function lanClose(X) {
+    if (!X) return;
+    if (X.server) try { X.server.close(); } catch (e) {}
+    (X.socks || []).forEach(function (s) { try { s.destroy(); } catch (e) {} });
+    X.socks = [];
 }
-/** Общие заголовки ответов в Wi-Fi: без CORS, без кэша, без угадывания типа. */
-function karHead(type, len, extra) {
-    var h = { 'Content-Type': type, 'Content-Length': len, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
-    for (var k in extra) if (extra.hasOwnProperty(k)) h[k] = extra[k];
+/** Общие заголовки ответов в Wi-Fi: без CORS, без кэша, без угадывания типа. Сверх них — только CSP, X-Frame-Options, Connection. */
+function lanHead(type, len, extra) {
+    var h = { 'Content-Type': type, 'Content-Length': len, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }, k;
+    for (k in extra) if (Object.prototype.hasOwnProperty.call(extra, k) && /^(Content-Security-Policy|X-Frame-Options|Connection)$/.test(k)) h[k] = String(extra[k]);
     return h;
 }
-function karSend(res, code, type, body, extra) {
+function lanSend(res, code, type, body, extra) {
     if (res.headersSent) { try { res.end(); } catch (e) {} return; }
-    var b = buf(body, 'utf8');
+    var b = buf(String(body), 'utf8');
     res.sendDate = false;
-    res.writeHead(code, karHead(type, b.length, extra));
+    res.writeHead(code, lanHead(String(type), b.length, extra));
     res.end(b);
 }
-function karText(res, code, text, extra) { karSend(res, code, 'text/plain; charset=utf-8', String(text), extra); }
-function karJson(res, code, obj, extra) { karSend(res, code, 'application/json; charset=utf-8', JSON.stringify(obj), extra); }
+function lanText(res, code, text, extra) { lanSend(res, code, 'text/plain; charset=utf-8', String(text), extra); }
+function lanJson(res, code, obj, extra) { lanSend(res, code, 'application/json; charset=utf-8', JSON.stringify(obj), extra); }
 /** Ответить и порвать соединение (тело не дочитано, адрес подбирают). */
-function karDrop(req, res, code, obj) {
+function lanDrop(req, res, code, obj) {
     res.on('finish', function () { try { req.socket.destroy(); } catch (e) {} });
-    karJson(res, code, obj, { 'Connection': 'close' });
+    lanJson(res, code, obj, { 'Connection': 'close' });
 }
-/** Тело песни: не больше limit и не дольше bodyT. Больше или дольше — cb(413 | 408), соединение рвём (дочитывать не будем). */
-function karBody(req, cb, R) {
-    R = R || KR;
+/** Тело запроса телефона: не больше R('body') и не дольше R('bodyT'). Больше или дольше — cb(413 | 408), соединение рвёт
+ *  вызвавший (дочитывать не будем). Запрос с чужой страницы (Origin не этот же сервер) — 403 сразу, cb не зовём. */
+function lanBody(req, res, R, cb) {
+    var o = req.headers.origin;
+    if (o && o !== 'http://' + String(req.headers.host || '')) return lanJson(res, 403, { ok: false, error: 'origin' });
     var parts = [], n = 0, done = false, lim = R('body'), tm;
     var end = function (e, b) { if (done) return; done = true; clearTimeout(tm); cb(e, b); };
     if (parseInt(req.headers['content-length'], 10) > lim) return end(413, null);
@@ -942,14 +950,10 @@ function karBody(req, cb, R) {
     req.on('end', function () { end(0, Buffer.concat(parts, n)); });
     req.on('error', function () { end(400, null); });
 }
-/** Страница гостя из пакета (service/kar.html) и её CSP: встроенные скрипты — по хешу sha256, запросы — к себе и к адресам
- *  каталога (CATALOG в самой странице). Читаем один раз. Файла нет — null. */
-function karPage() { return karPageC || (karPageC = lanPage(cfg.karPage || (typeof __dirname === 'string' ? __dirname : '.') + '/kar.html', 'караоке', 'https://i.ytimg.com')); }
-/** Страница из пакета и её CSP: встроенные скрипты — по хешу sha256, картинки — img, запросы — к себе и к адресам CATALOG из
- *  самой страницы (если есть). Файла нет — null. */
-function lanPage(f, what, img) {
-    var s, hs = [], org = [], m, re = /<script>([\s\S]*?)<\/script>/g;
-    try { s = fs.readFileSync(f, 'utf8'); } catch (e) { log(what + ': нет страницы телефона', e.code || e.message); return null; }
+/** Страница телефона и её CSP: встроенные скрипты — по хешу sha256, картинки — img, запросы — к себе и к адресам CATALOG из
+ *  самой страницы (если есть). */
+function lanPage(s, img) {
+    var hs = [], org = [], m, re = /<script>([\s\S]*?)<\/script>/g;
     while ((m = re.exec(s))) hs.push("'sha256-" + crypto.createHash('sha256').update(m[1], 'utf8').digest('base64') + "'");
     m = /var CATALOG = \[([\s\S]*?)\]/.exec(s);
     (m ? m[1].match(/https:\/\/[a-z0-9.-]+/g) || [] : []).forEach(function (o) { if (org.indexOf(o) < 0) org.push(o); });
@@ -958,251 +962,471 @@ function lanPage(f, what, img) {
             (org.length ? ' ' + org.join(' ') : '') + "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 }
 /** Отметки за последнюю минуту: o[k] — список времён (mono); адресов не больше 256. */
-function karFresh(o, k, now, win) {
+function lanFresh(o, k, now, win) {
     win = win || 60000;
     if (!o[k] && Object.keys(o).length > 256) for (var x in o) if (o.hasOwnProperty(x)) delete o[x];
     return (o[k] = (o[k] || []).filter(function (t) { return now - t < win; }));
 }
-/** Лимит песен: с одного адреса и на всех за минуту. true — можно. */
-function karRate(K, ip) {
-    var now = mono(), l = karFresh(K.rate, ip, now);
-    K.all = K.all.filter(function (t) { return now - t < 60000; });
-    if (l.length >= KR('ipMin') || K.all.length >= KR('allMin')) return false;
-    l.push(now); K.all.push(now);
-    return true;
+
+/* ---------- модуль службы: обновление без переустановки .wgt (v8) ----------
+ * Владелец 2026-12-30: «я не могу всем пользователям сказать так делать» (переустанавливать пакет ради новой службы).
+ * Служба — это ядро (этот файл, только с .wgt) и модуль возможностей (svcmod.js и страницы телефонов kar.html,
+ * quiz.html). Модуль из пакета — запасной; новый приходит с GitHub, как модули страницы (update.js), но с подписью.
+ *
+ *  • Подпись. В version.json у версии — "svc": {ver, api, files: {имя: sha256}, sig}. sig — подпись Ed25519 текста
+ *    descMsg (версия набора, уровень api, имена и sha256 файлов) ключом владельца; открытый ключ — MOD_PUBKEY здесь, в
+ *    пакете (его папка на ТВ только для чтения). Проверяет ed25519.js (часть TweetNaCl; в Node 4 своей Ed25519 нет).
+ *    Хеш без подписи ничего не значил бы: кто может подменить код на GitHub или зеркале, подменит и хеш. Без подписи,
+ *    с неверной подписью, с другим sha256 файла — набор не берём: работает прежний (в памяти), последний рабочий
+ *    или модуль из пакета. MOD_PUBKEY пуст (ключ ещё не создан) — обновления выключены совсем, в сеть не ходим.
+ *  • Доставка. Качает сама служба (страница байты модуля не передаёт): version.json — с GitHub, зеркал jsDelivr,
+ *    sunic.stream; файлы — оттуда же по тегу версии набора. Что именно брать, говорит страница: POST /mod/check
+ *    {v: версия работающих модулей страницы, pkg: страница работает из пакета, off: выключатель}. Так модуль службы
+ *    идёт той же поэтапной выкаткой, что и страница (next / pct / hold решает update.js), а солгавший плагин на
+ *    странице может выбрать только между подписанными наборами из version.json и пакетом.
+ *  • Не старее. Набор принимаем, только если его версия новее пакета (PKG_VERSION — в пакете, подделать нельзя) и не
+ *    старее самой новой из принятых (high в svcmod.json). Оговорка: svcmod.json лежит в папке данных, а её видит и
+ *    страница (wgt-private) — плагин на странице может стереть high; от него защищают только порог пакета и подпись.
+ *    От подмены на зеркале (старый подписанный набор вместо нового) high защищает полностью.
+ *  • Хранение. <папка данных>/svcmod/<версия>/: файлы и desc.json; пишем через временный файл и rename, desc.json —
+ *    последним. При запуске службы (и без страницы — on-boot) набор с диска проверяется заново: подпись и sha256
+ *    каждого файла — диску не верим. Работают байты из памяти, с диска больше не читаем.
+ *  • Сбои. Перед запуском набора счётчик tries[версия] растёт и пишется на диск; через okAfter (60 с) работы —
+ *    обнуляется, версия становится «последней рабочей» (good). Служба падает и перезапускается (auto-restart) —
+ *    на третий раз версия помечается плохой (bad) навсегда. Ошибки в обработчиках модуля ядро ловит: errMax (5) за
+ *    errWin (10 мин) — тоже плохая. С плохой уходим на good, нет её — на пакет. Модуль не загрузился (ошибка в коде,
+ *    не тот уровень api) — плохая, работает прежний.
+ *  • Остановка (hold в version.json) — версию не берём; уже работает — уходим на пакет. Выключатель: localStorage
+ *    страницы bs_svc_mod = 'false' → off: модуль из пакета, в сеть не ходим.
+ *  • Посреди игры модуль не меняем: новый ждёт, пока прежний занят (busy), проверка раз в swapEvery. Выключатель,
+ *    остановка и откат — сразу.
+ *  • Песочница. Модуль выполняется в отдельном контексте vm и видит только api (нет require, process, fs). Это
+ *    ограждение от ошибок и узкий интерфейс, а НЕ защита от злого кода: vm в Node — не граница безопасности (через
+ *    любой объект ядра, например req, код доберётся до всего процесса). Граница — подпись: модуль так же доверен,
+ *    как ядро. Секреты бота модулю не передаются. */
+var API = 1, CORE_LEVEL = 5;            // CORE_LEVEL — что умеет ядро без модуля (/health.v, если модуль не загрузился)
+// pack.py вписывает сюда версию пакета; 'dev' (тесты, запуск из исходников) — порога нет
+var PKG_VERSION = 'dev';
+/* Открытый ключ подписи модуля службы (Ed25519, 32 байта в base64).
+ * TODO(владелец): ключ создаёт владелец сам — см. tools/svc_sign.mjs («Как создать ключ»); закрытая половина живёт только
+ * в Диспетчере учётных данных Windows («SunicApps/svc-sign»), сюда — открытая (node tools/svc_sign.mjs --pub).
+ * Пока строка пустая, обновления модуля не принимаются вовсе: работает модуль из пакета. */
+var MOD_PUBKEY = '';
+var MOD_REPO = 'sunic007/lampa-samsung';
+var MOD_CDN = ['https://cdn.jsdelivr.net/gh/', 'https://fastly.jsdelivr.net/gh/', 'https://gcore.jsdelivr.net/gh/'], MOD_RAW = 'https://raw.githubusercontent.com/', MOD_OWN = 'https://sunic.stream/gh/';
+var MODS = { errMax: 5, errWin: 10 * 60000, okAfter: 60000, tries: 3, fileMax: 1024 * 1024, manMax: 256 * 1024, files: 8, wait: 15000, deadline: 60000,
+    swapEvery: 15000, reply: 8000, gap: 60000, holdKeep: 3 * 86400000, loadMs: 5000 };
+function MD(k) { return cfg.mod && cfg.mod[k] !== undefined ? cfg.mod[k] : MODS[k]; }
+// что ядро держит за собой: модуль эти адреса не получает
+var CORE_PATH = /^\/(health|debug|tg|tgfile|ai|pending|bus|power|pair|alive|secret|forget|derive|join|mod)(\/|$)/;
+var MOD_FILE = /^[a-z0-9_-]{1,32}\.(js|html)$/;
+var mod = null, modTried = false, ms = null, modPend = null, modPendT = null, modBusy = false, modWaits = [], modLast = '', modAt = 0, modAtV = '', edV, vmLib = null;
+try { vmLib = require('vm'); } catch (e) {}
+var pkgDir = typeof __dirname === 'string' ? __dirname : '.';
+
+function okVer(v) { return typeof v === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v); }
+function vnum(v) { var m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v || '')); return m ? +m[1] * 1e8 + +m[2] * 1e4 + +m[3] : 0; }
+function pkgVer() { return cfg.pkgVer !== undefined ? cfg.pkgVer : PKG_VERSION; }
+function sha256hex(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
+/** Открытый ключ (32 байта) или null — обновления выключены. */
+function pubKey() {
+    var k = String(cfg.modKey !== undefined ? cfg.modKey : MOD_PUBKEY), b;
+    if (!/^[A-Za-z0-9+\/]{43}=$/.test(k)) return null;
+    try { b = buf(k, 'base64'); } catch (e) { return null; }
+    return b.length === 32 ? b : null;
 }
-/** Запрос гостя: есть только /k/<секрет> (GET — страница) и /k/<секрет>/add (POST — песня). */
-function karHandle(K, req, res) {
-    var u = parseUrl(req.url), m = /^\/k\/([^\/]{1,128})(\/add)?$/.exec(u.pathname || ''), pg0, ip = String(req.socket && req.socket.remoteAddress || ''), bad;
-    if (karSrv !== K || !m || !KAR_HOST.test(String(req.headers.host || ''))) return karText(res, 404, 'not found');
-    bad = karFresh(K.bad, ip, mono());
-    if (bad.length >= KR('badMin')) return karDrop(req, res, 429, { ok: false, error: 'slow down' });   // подбирают адрес — не сравниваем вовсе
-    if (!same(m[1], K.secret)) { bad.push(mono()); return karText(res, 404, 'not found'); }
-    if (!m[2]) {
-        if (req.method !== 'GET') return karText(res, 404, 'not found');
-        pg0 = karPage();
-        if (!pg0) return karText(res, 503, 'page missing');
-        return karSend(res, 200, 'text/html; charset=utf-8', pg0.body, { 'Content-Security-Policy': pg0.csp, 'X-Frame-Options': 'DENY' });
+/** Проверка Ed25519 из ed25519.js — в пустом контексте vm. Нет файла или vm — null (обновления не принимаются). */
+function edVerify() {
+    if (edV !== undefined) return edV;
+    edV = null;
+    try {
+        var f = vmLib.runInNewContext(fs.readFileSync(pkgDir + '/ed25519.js', 'utf8'), {}, { filename: 'ed25519.js', timeout: MD('loadMs') });
+        if (typeof f === 'function') edV = f;
+    } catch (e) { log('проверка подписи недоступна — обновления модуля не принимаю', e && e.message); }
+    return edV;
+}
+/** Описание набора из version.json или desc.json -> своё, проверенное по форме: {ver, api, files: {имя: sha256}, sig} | null. */
+function descOk(d) {
+    var o, names, i, n;
+    if (!d || typeof d !== 'object' || !okVer(d.ver) || typeof d.api !== 'number' || d.api !== Math.floor(d.api) || d.api < 1 || d.api > 999 ||
+        typeof d.sig !== 'string' || !/^[A-Za-z0-9+\/]{86}==$/.test(d.sig) || !d.files || typeof d.files !== 'object') return null;
+    names = Object.keys(d.files).sort();
+    if (!names.length || names.length > MD('files') || names.indexOf('svcmod.js') < 0) return null;
+    o = { ver: d.ver, api: d.api, files: {}, sig: d.sig };
+    for (i = 0; i < names.length; i++) {
+        n = names[i];
+        if (!MOD_FILE.test(n) || typeof d.files[n] !== 'string' || !/^[0-9a-f]{64}$/.test(d.files[n])) return null;
+        o.files[n] = d.files[n];
     }
-    if (req.method !== 'POST') return karText(res, 404, 'not found');
-    // запрос с чужой страницы (браузер гостя) — нет: Origin, если есть, — только этот же сервер
-    var o = req.headers.origin;
-    if (o && o !== 'http://' + String(req.headers.host || '')) return karJson(res, 403, { ok: false, error: 'origin' });
-    karBody(req, function (err, b) {
-        if (karSrv !== K) return karText(res, 404, 'not found');
-        if (err) return karDrop(req, res, err, { ok: false });
-        var j = null;
-        try { j = JSON.parse(b.toString('utf8')); } catch (e) { j = null; }
-        if (!j || typeof j !== 'object' || j.k !== 'kar1' || typeof j.id !== 'string' || !KAR_SONG.test(j.id) ||
-            (j.n !== undefined && (typeof j.n !== 'string' || j.n.length > 40))) return karJson(res, 400, { ok: false, error: 'bad' });
-        if (!karRate(K, ip)) return karJson(res, 429, { ok: false, error: 'rate' });
-        K.items.push({ s: ++K.seq, m: { id: j.id, n: typeof j.n === 'string' ? j.n : '' } });
-        if (K.items.length > KR('max')) K.items.splice(0, K.items.length - KR('max'));
-        karJson(res, 200, { ok: true });
-    });
+    return o;
+}
+/** Что подписано: версия набора, уровень api, имена (по алфавиту) и sha256 файлов. Тот же текст — в tools/svc_sign.mjs. */
+function descMsg(d) {
+    var s = 'sunic-svc-mod 1\nver ' + d.ver + '\napi ' + d.api + '\n';
+    Object.keys(d.files).sort().forEach(function (n) { s += n + ' ' + d.files[n] + '\n'; });
+    return s;
+}
+function sigOk(d) {
+    var k = pubKey(), v = k && edVerify();
+    if (!v) return false;
+    try { return v(buf(descMsg(d), 'utf8'), buf(d.sig, 'base64'), k) === true; } catch (e) { return false; }
 }
 
-/* ---------- викторина с телефонов по Wi-Fi (v7) ----------
- * Владелец 2026-12-30: «викторина типо джекбокс: все через телефон, имя на ТВ, вопрос, отвечают по телефону, кто быстро»
- * (_docs/quiz-design-2026-12-30.md, «Спецификация v1»). Игроки сканируют QR и играют с телефона в той же Wi-Fi; часы одни —
- * эта служба. Караоке шлёт только телефон → ТВ; викторине нужно и обратно (вопрос, открытие кнопок, итог), поэтому:
- *  • Страница ТВ (78-quiz.js через BSTelegram.quizSvc) просит /quiz/start {secret} (16..64 знака [a-z0-9]). Служба открывает
- *    свой сервер из того же пула портов 8902..8905, что и караоке (общий lanListen: порт занят караоке — следующий).
- *    Тот же секрет — тот же сервер; другой — прежний закрывается вместе с игроками. Страницы телефона нет — 503.
- *  • /quiz/state {secret, st, ask?, kick?} — состояние для телефонов (st — от ТВ, как есть, это наша страница); каждая смена —
- *    новая версия v. ask {n, go, T, Tk} — вопрос n: кнопки на всех телефонах открываются через go мс по часам службы
- *    (open), конец — open + T (у игрока «Ребёнок» — open + Tk); open/end/endK кладём в st, телефоны открывают кнопки по ним.
- *    st.ph не 'q' — вопрос закрыт, ответы больше не принимаются. kick — убрать игроков (их токены больше не годятся).
- *  • /quiz/poll?after=&gen= — входы и ответы с номерами (как /kar/poll); опрос продлевает жизнь сервера.
- *  • На сервере телефонов только /q/<секрет>: GET — страница (service/quiz.html из пакета, CSP по хешу, запросы — только к
- *    себе); GET /st?v=&pid= — состояние и часы службы (now): версия та же — ждём до wait (10 с) изменения; на игрока (pid,
- *    без него — на адрес) один ожидающий запрос — новый отпускает прежний; не чаще stRate (5) в секунду с адреса.
- *    POST /join {n, c, kid} -> {pid, tok, n, c, kid}: имя 1..16 знаков (без <>&"'` и управляющих), одинаковое — «2», цвет
- *    0..7 (занят — первый свободный); не больше max (8) игроков, joinIp (3) в минуту с адреса и joinAll (20) на всех.
- *    POST /ans {pid, tok, q, a, ms, x2} — токен (16 hex) сверяем за постоянное время; один ответ на вопрос — первый.
- *    Время прихода ставит служба. Честное «кто быстрее»: ms меряет телефон (от открытия кнопок до нажатия), но засчитываем
- *    не меньше (приход − open − slack 0,4 с): подделкой не выиграть больше 0,4 с, а медленная Wi-Fi одного телефона не
- *    наказывает игрока. Раньше open − 0,2 с — 400 early; позже конца + late (1 с) — 410.
- *    Тело до 256 байт за 10 с, Origin — только сам сервер, Host — только IP:порт, 10 неверных секретов с адреса в минуту — 429
- *    и обрыв; соединений до 32, молчащее 15 с — закрываем; без CORS, nosniff, no-store.
- *  • Комната — до конца игры (st.ph 'final') + ttl (15 мин) или ttl без опросов ТВ; потом сервер закрывается сам.
- *    Ничего не пишем на диск. */
-var QUIZS = { ports: [8902, 8903, 8904, 8905], host: '0.0.0.0', ttl: 15 * 60000, badMin: 10, body: 256, bodyT: 10000, conns: 32, sockT: 15000,
-    max: 8, joinIp: 3, joinAll: 20, stRate: 5, allRate: 20, ipConns: 6, wait: 10000, slack: 400, late: 1000, early: 200, evMax: 500, kickMs: 600000 };
-/* Ревью (N6): 6 соединений с адреса — как предел самого браузера на один сервер: телефону с несколькими вкладками хватает;
- * телефоны за одним адресом (повторитель в режиме NAT) делят эти 6 — для домашней сети достаточно, иначе поднять до ~12. */
-function QZ(k) { return cfg.quiz && cfg.quiz[k] !== undefined ? cfg.quiz[k] : QUIZS[k]; }
-var quizSrv = null, quizPageC = null;
-var QUIZ_PID = /^[0-9a-f]{8}$/, QUIZ_TOK = /^[0-9a-f]{16}$/;
-function quizPage() { return quizPageC || (quizPageC = lanPage(cfg.quizPage || (typeof __dirname === 'string' ? __dirname : '.') + '/quiz.html', 'викторина', '')); }
-/** Открыть сервер для игроков. Тот же секрет — он же (ещё открывается — дождаться). cb(quizSrv) или cb(null). */
-function quizOpen(secret, cb) {
-    var Q0 = quizSrv;
-    if (Q0 && same(secret, Q0.secret)) { Q0.at = mono(); if (Q0.server) return cb(Q0); Q0.wait.push(cb); return; }
-    quizClose();
-    var Q = { server: null, port: 0, secret: secret, gen: crypto.randomBytes(6).toString('hex'), wait: [cb], bad: {}, at: mono(), fin: 0, timer: null, socks: [],
-        items: [], seq: 0, v: 1, st: {}, cur: null, ans: {}, pl: {}, n: 0, joinIp: {}, joinAll: [], stIp: {}, allIp: {}, hold: {}, kicked: {}, tvSeq: -1 };
-    var fin = function (ok) { var w = Q.wait; Q.wait = []; for (var i = 0; i < w.length; i++) w[i](ok ? Q : null); };
-    quizSrv = Q;
-    lanListen(Q, QZ, function () { return quizSrv === Q; }, function (req, res) { quizHandle(Q, req, res); }, 'викторина по Wi-Fi', function (ok, busy) {
-        if (busy && quizSrv === Q) quizSrv = null;
-        if (!ok) return fin(false);
-        Q.timer = setInterval(function () {
-            if (quizSrv !== Q) return;
-            if (mono() - Q.at > QZ('ttl') || (Q.fin && mono() - Q.fin > QZ('ttl'))) { log('викторина по Wi-Fi: игра кончилась или ТВ давно не спрашивал — закрываю', ''); quizClose(); }
-        }, Math.min(60000, QZ('ttl')));
-        log('жду игроков викторины', QZ('host') + ':' + Q.port);
-        fin(true);
-    });
+/* состояние: svcmod.json в папке данных (секретов нет) */
+function msBlank() { return { off: false, cur: '', good: '', high: '', bad: {}, tries: {}, hold: {} }; }
+function msFile() { var d = dataDir(); return d ? d + '/svcmod.json' : ''; }
+function msLoad() {
+    var f = msFile(), r = f ? readFileJ(f) : {}, j = r.j || {}, k;
+    ms = msBlank();
+    ms.off = j.off === true;
+    if (okVer(j.cur)) ms.cur = j.cur;
+    if (okVer(j.good)) ms.good = j.good;
+    if (okVer(j.high)) ms.high = j.high;
+    for (k in j.bad) if (Object.prototype.hasOwnProperty.call(j.bad, k) && okVer(k)) ms.bad[k] = +j.bad[k] || 1;
+    for (k in j.tries) if (Object.prototype.hasOwnProperty.call(j.tries, k) && okVer(k) && j.tries[k] > 0) ms.tries[k] = Math.min(99, Math.floor(j.tries[k]));
+    for (k in j.hold) if (Object.prototype.hasOwnProperty.call(j.hold, k) && okVer(k)) ms.hold[k] = +j.hold[k] || 1;
 }
-function quizClose() {
-    var Q = quizSrv, k;
-    quizSrv = null;
-    if (!Q) return;
-    clearInterval(Q.timer);
-    if (Q.cur) clearTimeout(Q.cur.tm);
-    for (k in Q.hold) if (Q.hold.hasOwnProperty(k)) { clearTimeout(Q.hold[k].t); try { Q.hold[k].res.end(); } catch (e) {} }
-    Q.hold = {};
-    if (Q.server) try { Q.server.close(); } catch (e) {}
-    Q.socks.forEach(function (s) { try { s.destroy(); } catch (e) {} });
-    Q.socks = [];
+function MS() { if (!ms) msLoad(); return ms; }
+function msSave() { var f = msFile(); if (!f) return; try { writeAtomic(f, JSON.stringify(MS())); } catch (e) { log('svcmod.json не записался', e && e.message); } }
+function modRoot() { var d = dataDir(); return d ? d + '/svcmod' : ''; }
+function held(ver) { return Object.prototype.hasOwnProperty.call(MS().hold, ver); }
+/** Почему версию набора не берём ('' — можно). isNew — пришла сейчас (не «последняя рабочая»): не старее самой новой принятой. */
+function refused(ver, isNew) {
+    var s = MS();
+    if (vnum(ver) <= vnum(pkgVer())) return 'не новее пакета';
+    if (Object.prototype.hasOwnProperty.call(s.bad, ver)) return 'плохая';
+    if (held(ver)) return 'остановлена';
+    if (isNew && ver !== s.good && vnum(ver) < vnum(s.high)) return 'старее принятой ' + s.high;   // «последнюю рабочую» можно и после неудачной более новой
+    return '';
 }
-function quizEv(Q, m) {
-    Q.items.push({ s: ++Q.seq, m: m });
-    if (Q.items.length > QZ('evMax')) Q.items.splice(0, Q.items.length - QZ('evMax'));
+function markBad(ver, why) {
+    var s = MS();
+    log('модуль службы ' + ver + ' — плохой', why);
+    s.bad[ver] = Date.now();
+    delete s.tries[ver];
+    if (s.cur === ver) s.cur = '';
+    if (s.good === ver) s.good = '';
+    msSave();
 }
-/** Ответ телефону о состоянии: версия, часы службы, состояние ТВ; me — этот игрок ещё в игре (ТВ не убрал). */
-function quizStSend(Q, res, pid, dup) {
-    var o = { ok: true, v: Q.v, now: mono(), st: Q.st };
-    if (dup) o.dup = true;
-    if (pid) o.me = Q.pl.hasOwnProperty(pid);
-    if (pid && o.me && quizLate(Q.cur, Q.pl[pid])) o.next = true;   // вошёл после вопроса — отвечает со следующего: кнопок не рисовать
-    karJson(res, 200, o);
+/** Список остановленных версий по version.json: GitHub (fresh) — как есть; зеркала бывают старее — только добавляют,
+ *  а их «нет в списке» верим через holdKeep (как holdMerge в update.js). */
+function holdMerge(list, isFresh) {
+    var s = MS(), now = Date.now(), next = {}, k, i, was = Object.keys(s.hold).sort().join();
+    list = Object.prototype.toString.call(list) === '[object Array]' ? list : [];
+    for (i = 0; i < list.length && i < 200; i++) if (okVer(list[i])) next[list[i]] = now;
+    if (!isFresh) for (k in s.hold) if (s.hold.hasOwnProperty(k) && !next.hasOwnProperty(k) && now >= s.hold[k] && now - s.hold[k] < MD('holdKeep')) next[k] = s.hold[k];
+    s.hold = next;
+    if (Object.keys(next).sort().join() !== was) msSave();
 }
-/** Игрок не в этом вопросе: вошёл после него, или ТВ, задавая вопрос, ещё не прочёл его вход (after — ревью P2-1). */
-function quizLate(C, P) { return !!C && (P.at > C.askAt || (typeof C.after === 'number' && P.ev > C.after)); }
-/** Состояние сменилось — ответить всем ожидающим. */
-function quizWake(Q) {
-    var h = Q.hold, k;
-    Q.hold = {};
-    for (k in h) if (h.hasOwnProperty(k)) { clearTimeout(h[k].t); quizStSend(Q, h[k].res, h[k].pid); }
+
+/* запуск модуля */
+/** Сбой в коде модуля. У обновлённого набора errMax за errWin — плохой: откат. */
+function modErr(inst, e) {
+    log('сбой модуля службы ' + (inst ? inst.ver : ''), e && e.message);
+    if (!inst || inst.dead || inst.src !== 'upd' || inst !== mod) return;
+    var now = mono();
+    inst.errs = inst.errs.filter(function (t) { return now - t < MD('errWin'); });
+    inst.errs.push(now);
+    if (inst.errs.length >= MD('errMax')) modRollback(inst.ver, 'ошибок ' + inst.errs.length);
 }
-function quizSt(Q, req, res, q, ip) {
-    var v = parseInt(q.v, 10), pid = typeof q.pid === 'string' && QUIZ_PID.test(q.pid) ? q.pid : '', h, key;
-    // своё место ожидания у игрока — только с его токеном (номер игрока виден всем телефонам); без токена — по адресу
-    key = pid && Q.pl.hasOwnProperty(pid) && typeof q.tok === 'string' && QUIZ_TOK.test(q.tok) && same(q.tok, Q.pl[pid].tok) ? 'p' + pid : 'i' + ip;
-    if (karFresh(Q.stIp, ip, mono(), 1000).length >= QZ('stRate')) return karJson(res, 429, { ok: false, error: 'rate' });
-    Q.stIp[ip].push(mono());
-    if (v !== Q.v) return quizStSend(Q, res, pid);
-    if (Q.hold[key]) { clearTimeout(Q.hold[key].t); quizStSend(Q, Q.hold[key].res, Q.hold[key].pid, true); }   // один ожидающий на игрока: прежний — сразу, с dup (страница подождёт)
-    h = Q.hold[key] = { res: res, pid: pid, t: 0 };
-    h.t = setTimeout(function () { if (Q.hold[key] === h) { delete Q.hold[key]; quizStSend(Q, res, pid); } }, QZ('wait'));
-    res.on('close', function () { if (Q.hold[key] === h) { clearTimeout(h.t); delete Q.hold[key]; } });
+/** Обернуть функцию модуля: её исключение не роняет запрос ядра и идёт в счёт сбоев; остановленный модуль не зовём. */
+function guard(inst, fn) {
+    return function () {
+        if (inst.dead) return;
+        try { return fn.apply(null, arguments); } catch (e) { modErr(inst, e); }
+    };
 }
-/** Имя игрока: строка, без управляющих и <>&"` (апостроф остаётся: O'tkir — вывод везде текстом), пробелы по краям убраны, 1..16 знаков; иначе ''. */
-function quizName(n) {
-    if (typeof n !== 'string' || n.length > 64) return '';
-    n = n.replace(/[\u0000-\u001f\u007f-\u009f<>&"`\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad]/g, '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
-    return n.length >= 1 && n.length <= 16 ? n : '';
-}
-function quizJoin(Q, j, ip, res) {
-    var n = quizName(j.n), c = j.c, used = {}, k, base, i, pid, now = mono(), lst;
-    if (Q.kicked.hasOwnProperty(ip) && Q.kicked[ip] > mono()) return karJson(res, 403, { ok: false, error: 'kicked' });   // ведущий убрал — с этого адреса 10 минут не входят (решение координатора, N4)
-    if (!n || (c !== undefined && (typeof c !== 'number' || c !== Math.floor(c) || c < 0 || c > 7)) || (j.kid !== undefined && typeof j.kid !== 'boolean')) return karJson(res, 400, { ok: false, error: 'bad' });
-    lst = karFresh(Q.joinIp, ip, now);
-    Q.joinAll = Q.joinAll.filter(function (t) { return now - t < 60000; });
-    if (lst.length >= QZ('joinIp') || Q.joinAll.length >= QZ('joinAll')) return karJson(res, 429, { ok: false, error: 'rate' });
-    if (Object.keys(Q.pl).length >= QZ('max')) return karJson(res, 409, { ok: false, error: 'full' });
-    lst.push(now); Q.joinAll.push(now);
-    var names = {};
-    for (k in Q.pl) if (Q.pl.hasOwnProperty(k)) { used[Q.pl[k].c] = 1; names['_' + Q.pl[k].n.toLowerCase()] = 1; }
-    for (base = n.slice(0, 14).replace(/\s+$/, ''), i = 2; names.hasOwnProperty('_' + n.toLowerCase()); i++) n = base + ' ' + i;   // «2» — и всё равно не длиннее 16
-    if (c === undefined || used[c]) for (c = 0; c < 8 && used[c]; c++) {}
-    do { pid = crypto.randomBytes(4).toString('hex'); } while (Q.pl.hasOwnProperty(pid));
-    Q.pl[pid] = { pid: pid, tok: crypto.randomBytes(8).toString('hex'), n: n, c: c, kid: j.kid === true, at: now, ip: ip };
-    quizEv(Q, { e: 'join', pid: pid, n: n, c: c, kid: j.kid === true });
-    Q.pl[pid].ev = Q.seq;                                         // номер события входа: ТВ, задавая вопрос, говорит, до какого прочёл
-    karJson(res, 200, { ok: true, pid: pid, tok: Q.pl[pid].tok, n: n, c: c, kid: j.kid === true });
-}
-function quizAns(Q, j, res, ip) {
-    var now = mono(), P, C = Q.cur, end, t;
-    if (typeof j.pid !== 'string' || typeof j.tok !== 'string' || typeof j.q !== 'number' || typeof j.a !== 'number' || j.a !== Math.floor(j.a) || j.a < 0 || j.a > 3 ||
-        typeof j.ms !== 'number' || !(j.ms >= 0) || j.ms > 600000 || (j.x2 !== undefined && typeof j.x2 !== 'boolean')) return karJson(res, 400, { ok: false, error: 'bad' });
-    P = QUIZ_PID.test(j.pid) && Q.pl.hasOwnProperty(j.pid) ? Q.pl[j.pid] : null;
-    // неверный токен — в общий счётчик неверных с неверными секретами (N5): 10 в минуту — адрес ждёт до минуты; страница после первого 403 сама не шлёт
-    if (!P || !QUIZ_TOK.test(j.tok) || !same(j.tok, P.tok)) { karFresh(Q.bad, ip, now).push(now); return karJson(res, 403, { ok: false, error: 'token' }); }
-    if (!C || j.q !== C.n || quizLate(C, P)) return karJson(res, 410, { ok: false, error: 'late' });   // вошёл после вопроса — отвечает со следующего
-    if (now < C.open - QZ('early')) return karJson(res, 400, { ok: false, error: 'early' });
-    end = P.kid ? C.endK : C.end;
-    if (now > end + QZ('late')) return karJson(res, 410, { ok: false, error: 'late' });
-    if (Q.ans[P.pid]) return karJson(res, 409, { ok: false, error: 'dup' });
-    t = Math.round(Math.min(Math.max(j.ms, now - C.open - QZ('slack'), 0), end - C.open));
-    Q.ans[P.pid] = 1;
-    quizEv(Q, { e: 'ans', pid: P.pid, q: C.n, a: j.a, t: t, x2: j.x2 === true });
-    karJson(res, 200, { ok: true, t: t });
-}
-/** Запрос телефона: /q/<секрет> (GET — страница), /st (GET), /join и /ans (POST). */
-function quizHandle(Q, req, res) {
-    var u = parseUrl(req.url), m = /^\/q\/([^\/]{1,128})(\/(st|join|ans))?$/.exec(u.pathname || ''), ip = String(req.socket && req.socket.remoteAddress || ''), bad, pg0;
-    if (quizSrv !== Q || !m || !KAR_HOST.test(String(req.headers.host || ''))) return karText(res, 404, 'not found');
-    bad = karFresh(Q.bad, ip, mono());
-    if (bad.length >= QZ('badMin')) return karDrop(req, res, 429, { ok: false, error: 'slow down' });
-    if (!same(m[1], Q.secret)) { bad.push(mono()); return karText(res, 404, 'not found'); }
-    if (karFresh(Q.allIp, ip, mono(), 1000).length >= QZ('allRate')) return karJson(res, 429, { ok: false, error: 'rate' });
-    Q.allIp[ip].push(mono());
-    if (!m[3]) {
-        if (req.method !== 'GET') return karText(res, 404, 'not found');
-        pg0 = quizPage();
-        if (!pg0) return karText(res, 503, 'page missing');
-        return karSend(res, 200, 'text/html; charset=utf-8', pg0.body, { 'Content-Security-Policy': pg0.csp, 'X-Frame-Options': 'DENY' });
-    }
-    if (m[3] === 'st') return req.method === 'GET' ? quizSt(Q, req, res, u.query || {}, ip) : karText(res, 404, 'not found');
-    if (req.method !== 'POST') return karText(res, 404, 'not found');
-    var o = req.headers.origin;
-    if (o && o !== 'http://' + String(req.headers.host || '')) return karJson(res, 403, { ok: false, error: 'origin' });
-    karBody(req, function (err, b) {
-        if (quizSrv !== Q) return karText(res, 404, 'not found');
-        if (err) return karDrop(req, res, err, { ok: false });
-        var j = null;
-        try { j = JSON.parse(b.toString('utf8')); } catch (e) { j = null; }
-        if (!j || typeof j !== 'object' || Object.prototype.toString.call(j) === '[object Array]') return karJson(res, 400, { ok: false, error: 'bad' });
-        if (m[3] === 'join') return quizJoin(Q, j, ip, res);
-        quizAns(Q, j, res, ip);
-    }, QZ);
-}
-/** /quiz/state от ТВ: новое состояние, вопрос (ask), убрать игроков (kick). */
-function quizState(Q, j, res) {
-    var a = j.ask, st = j.st, k, o, own = Object.prototype.hasOwnProperty, C;
-    var reply = function () { var c = Q.cur; json(res, 200, { ok: true, v: Q.v, now: mono(), open: c ? c.open : 0, end: c ? c.end : 0, endK: c ? c.endK : 0 }); };
-    if (!st || typeof st !== 'object' || Object.prototype.toString.call(st) === '[object Array]') return json(res, 400, { ok: false, error: 'st' });
-    // убрать игроков — до проверки номера: ТВ уже забыл их, состояние может быть и прежним (N2)
-    var kicked = false;
-    if (Object.prototype.toString.call(j.kick) === '[object Array]') j.kick.forEach(function (p) {
-        if (typeof p === 'string' && own.call(Q.pl, p)) { Q.kicked[Q.pl[p].ip] = mono() + QZ('kickMs'); delete Q.pl[p]; kicked = true; }
-    });
-    // порядок: у ТВ растущий номер; прежний (пришёл позже нового по другому соединению) — не применяем (но убранным — сказать сразу, P3-7)
-    if (typeof j.seq === 'number') { if (j.seq <= Q.tvSeq) { if (kicked) { Q.v++; quizWake(Q); } return reply(); } Q.tvSeq = j.seq; }
-    if (a && typeof a === 'object') {
-        if (typeof a.n !== 'number' || typeof a.go !== 'number' || a.go < 0 || a.go > 10000 || typeof a.T !== 'number' || a.T < 100 || a.T > 120000 ||
-            (a.Tk !== undefined && (typeof a.Tk !== 'number' || a.Tk < a.T || a.Tk > 120000)) ||
-            (a.q !== undefined && typeof a.q !== 'string') || (a.a !== undefined && Object.prototype.toString.call(a.a) !== '[object Array]') || (a.after !== undefined && typeof a.after !== 'number')) return json(res, 400, { ok: false, error: 'ask' });
-        if (!Q.cur || Q.cur.n !== a.n) {                        // тот же вопрос ещё раз (ТВ повторил) — ничего не сбрасываем
-            if (Q.cur) clearTimeout(Q.cur.tm);
-            k = mono() + Math.round(a.go);
-            C = Q.cur = { n: a.n, askAt: mono(), open: k, end: k + Math.round(a.T), endK: k + Math.round(a.Tk || a.T), pub: { q: a.q || '', a: a.a || [] }, tm: 0, shown: false, after: a.after };
-            Q.ans = {};
-            // вопрос и ответы — телефонам только в момент открытия кнопок (во время «3‑2‑1» их нет: иначе читают заранее)
-            C.tm = setTimeout(function () { if (quizSrv !== Q || Q.cur !== C) return; C.shown = true; if (Q.st.n === C.n) { Q.st.q = C.pub.q; Q.st.a = C.pub.a; } Q.v++; quizWake(Q); }, Math.max(0, k - mono()));
+function unT(inst, h) { var i = inst.timers.indexOf(h); if (i >= 0) inst.timers.splice(i, 1); }
+/** То, что видит модуль (и больше ничего) — см. начало svcmod.js. */
+function makeApi(inst) {
+    return {
+        level: API,
+        mono: mono,
+        log: function (a, b) { log(String(a), b === undefined ? '' : String(b)); },
+        same: function (a, b) { return same(a, b); },
+        rand: function (n) { n = Math.floor(+n) || 0; return n > 0 && n <= 64 ? crypto.randomBytes(n).toString('hex') : ''; },
+        fresh: lanFresh,
+        lanIp: function () { return lanIp(); },
+        json: function (res, code, obj) { json(res, code, obj); },
+        readJson: function (req, cb) { readJson(req, guard(inst, cb)); },
+        page: function (name, what, img) { return modPage(inst, String(name), String(what || name), String(img || '')); },
+        setTimeout: function (fn, t) { var h = setTimeout(function () { unT(inst, h); guard(inst, fn)(); }, t); inst.timers.push(h); return h; },
+        clearTimeout: function (h) { if (h) { clearTimeout(h); unT(inst, h); } },
+        setInterval: function (fn, t) { var h = setInterval(guard(inst, fn), Math.max(10, +t || 0)); inst.timers.push(h); return h; },
+        clearInterval: function (h) { if (h) { clearInterval(h); unT(inst, h); } },
+        lan: {
+            limits: lanLimits,
+            listen: function (X, R, spec, cur, handle, done) { lanListen(inst, X, R, spec, guard(inst, cur), handle, guard(inst, done)); },
+            close: function (X) { lanClose(X); var i = inst.lans.indexOf(X); if (i >= 0) inst.lans.splice(i, 1); },
+            body: function (req, res, R, cb) { lanBody(req, res, R, guard(inst, cb)); },
+            send: lanSend, text: lanText, json: lanJson, drop: lanDrop
         }
-    } else if (st.ph !== 'q') { if (Q.cur) clearTimeout(Q.cur.tm); Q.cur = null; }
-    o = {};
-    for (k in st) if (own.call(st, k) && k !== 'q' && k !== 'a') o[k] = st[k];
-    if (st.ph !== 'q') { if (own.call(st, 'q')) o.q = st.q; if (own.call(st, 'a')) o.a = st.a; }
-    if (Q.cur) { o.open = Q.cur.open; o.end = Q.cur.end; o.endK = Q.cur.endK; o.n = Q.cur.n; if (Q.cur.shown) { o.q = Q.cur.pub.q; o.a = Q.cur.pub.a; } }
-    Q.st = o; Q.v++; Q.at = mono();
-    Q.fin = st.ph === 'final' ? Q.fin || mono() : 0;
-    quizWake(Q);
-    reply();
+    };
+}
+/** Страница телефона из набора модуля: у модуля из пакета — файл пакета, у обновлённого — проверенные байты из памяти.
+ *  cfg.<имя>Page — только тесты. Нет страницы — null (и не запоминаем: вдруг появится). */
+function modPage(inst, name, what, img) {
+    if (!/^[a-z0-9_-]{1,32}\.html$/.test(name) || !/^(https:\/\/[a-z0-9.-]+)?$/.test(img)) return null;
+    if (inst.pages[name]) return inst.pages[name];
+    var ov = cfg[name.replace(/\.html$/, '') + 'Page'], s = null;
+    if (!ov && inst.files) s = inst.files.hasOwnProperty(name) ? inst.files[name].toString('utf8') : null;
+    else try { s = fs.readFileSync(ov || pkgDir + '/' + name, 'utf8'); } catch (e) { log(what + ': нет страницы телефона', e.code || e.message); }
+    if (s === null) return null;
+    return (inst.pages[name] = lanPage(s, img));
+}
+/** Выполнить код модуля в своём контексте. -> inst | исключение. files — байты набора (у пакета — null). */
+function modLoad(code, ver, src, files) {
+    if (!vmLib) throw new Error('нет vm');
+    var inst = { x: {}, ver: ver, src: src, v: 0, timers: [], lans: [], errs: [], files: files || null, pages: {}, dead: false, okT: null }, x = inst.x, fn;
+    try {
+        fn = vmLib.runInNewContext('(function (api, exports) {' + code + '\n})', {}, { filename: 'svcmod-' + ver + '.js', timeout: MD('loadMs') });
+        fn(makeApi(inst), x);
+        if (typeof x.route !== 'function' || typeof x.stop !== 'function' || typeof x.busy !== 'function' || typeof x.debug !== 'function') throw new Error('нет route/stop/busy/debug');
+        if (x.api !== API) throw new Error('уровень api ' + x.api + ', у ядра ' + API);
+        if (typeof x.v !== 'number' || x.v !== Math.floor(x.v) || x.v < VERSION || x.v > 9999) throw new Error('уровень возможностей ' + x.v);
+    } catch (e) { modKill(inst); throw e; }
+    inst.v = x.v;
+    return inst;
+}
+/** Остановить модуль: его серверы, таймеры; дальше его функции не зовём. */
+function modKill(inst) {
+    if (!inst || inst.dead) return;
+    try { if (typeof inst.x.stop === 'function') inst.x.stop(); } catch (e) { log('модуль не остановился сам', e && e.message); }
+    inst.dead = true;
+    clearTimeout(inst.okT);
+    inst.timers.forEach(function (h) { clearTimeout(h); clearInterval(h); });
+    inst.timers = [];
+    inst.lans.forEach(lanClose);
+    inst.lans = [];
+}
+/** Сменить работающий модуль. Прежний набор ушёл без падения службы — его запуск в счёт «падений» не идёт. */
+function modUse(inst) {
+    var old = mod, s;
+    mod = inst;
+    if (!old || old === inst) return;
+    modKill(old);
+    if (old.src === 'upd' && (!inst || inst.ver !== old.ver) && (s = MS()).tries[old.ver]) { delete s.tries[old.ver]; msSave(); }
+}
+function modBusyNow() { try { return !!(mod && mod.x.busy()); } catch (e) { return false; } }
+/** Модуль из пакета (запасной). Не загрузился — модуля нет: /kar и /quiz ответят 404, /health.v = CORE_LEVEL. */
+function modPkg(why) {
+    modPendDrop();
+    if (mod && mod.src === 'pkg') return;
+    var inst = null;
+    try { inst = modLoad(fs.readFileSync(cfg.modFile || pkgDir + '/svcmod.js', 'utf8'), 'pkg', 'pkg', null); }
+    catch (e) { log('модуль службы из пакета не загрузился', e && e.message); }
+    if (why) log('модуль службы — из пакета', why);
+    modUse(inst);
+}
+/** Набор с диска, проверенный заново: подпись и sha256 каждого файла. -> {desc, files: {имя: Buffer}} | null. */
+function cacheRead(ver) {
+    var root = modRoot(), dir, d, files = {}, names, i, b;
+    if (!root || !okVer(ver)) return null;
+    dir = root + '/' + ver;
+    d = descOk(readFileJ(dir + '/desc.json').j);
+    if (!d || d.ver !== ver || d.api !== API || !sigOk(d)) return null;
+    names = Object.keys(d.files);
+    for (i = 0; i < names.length; i++) {
+        try { if (fs.statSync(dir + '/' + names[i]).size > MD('fileMax')) return null; b = fs.readFileSync(dir + '/' + names[i]); } catch (e) { return null; }
+        if (sha256hex(b) !== d.files[names[i]]) return null;
+        files[names[i]] = b;
+    }
+    return { desc: d, files: files };
+}
+function cacheWrite(set) {
+    var root = modRoot(), dir, names = Object.keys(set.files), i;
+    if (!root) return false;
+    dir = root + '/' + set.desc.ver;
+    try {
+        try { fs.mkdirSync(root, 448); } catch (e) { if (!e || e.code !== 'EEXIST') throw e; }      // 0700
+        try { fs.mkdirSync(dir, 448); } catch (e) { if (!e || e.code !== 'EEXIST') throw e; }
+        try { fs.unlinkSync(dir + '/desc.json'); } catch (e) {}
+        for (i = 0; i < names.length; i++) writeAtomic(dir + '/' + names[i], set.files[names[i]]);
+        writeAtomic(dir + '/desc.json', JSON.stringify(set.desc));
+        return true;
+    } catch (e) { log('набор модуля не записался на диск — работает из памяти до перезапуска службы', e && (e.code || e.message)); return false; }
+}
+/** Убрать с диска наборы, кроме нужных (текущий, последний рабочий, ожидающий). */
+function cacheClean() {
+    var root = modRoot(), s = MS(), keep = [s.cur, s.good, modPend ? modPend.desc.ver : ''], list;
+    if (!root) return;
+    try { list = fs.readdirSync(root); } catch (e) { return; }
+    list.forEach(function (n) {
+        if (keep.indexOf(n) >= 0) return;
+        var dir = root + '/' + n;
+        try { fs.readdirSync(dir).forEach(function (f) { try { fs.unlinkSync(dir + '/' + f); } catch (e) {} }); fs.rmdirSync(dir); } catch (e) { try { fs.unlinkSync(dir); } catch (x) {} }
+    });
+}
+/** Запустить проверенный набор. -> true — работает он. Счётчик запусков — на диск ДО запуска (упадёт служба — счёт цел). */
+function modActivate(set, isNew) {
+    var s = MS(), ver = set.desc.ver, why = refused(ver, isNew), inst;
+    if (why) { log('модуль службы ' + ver + ' не беру', why); return false; }
+    if ((s.tries[ver] | 0) >= MD('tries')) { markBad(ver, 'служба падала с ним ' + s.tries[ver] + ' раз'); return false; }
+    s.tries[ver] = (s.tries[ver] | 0) + 1;
+    msSave();
+    try { inst = modLoad(set.files['svcmod.js'].toString('utf8'), ver, 'upd', set.files); }
+    catch (e) { markBad(ver, 'не загрузился: ' + (e && e.message)); return false; }
+    modUse(inst);
+    s.cur = ver;
+    if (vnum(ver) > vnum(s.high)) s.high = ver;
+    msSave();
+    log('модуль службы', ver + ' (уровень ' + inst.v + ')');
+    inst.okT = setTimeout(function () {
+        if (mod !== inst || inst.dead) return;
+        var t = MS();
+        delete t.tries[ver]; t.good = ver;
+        msSave(); cacheClean();
+    }, MD('okAfter'));
+    return true;
+}
+function modPendDrop() { modPend = null; clearInterval(modPendT); modPendT = null; }
+/** Сменить модуль на набор: сразу, а если прежний занят (идёт игра) — когда освободится. -> 'on' | 'wait' | 'fail'. */
+function modSwap(set) {
+    modPendDrop();
+    if (!modBusyNow()) return modActivate(set, true) ? 'on' : 'fail';
+    modPend = set;
+    modPendT = setInterval(function () {
+        var p = modPend;
+        if (!p) return modPendDrop();
+        if (modBusyNow()) return;
+        modPendDrop();
+        if (!MS().off) modActivate(p, true);
+    }, MD('swapEvery'));
+    return 'wait';
+}
+/** Версия плохая — уйти с неё: на последнюю рабочую (подпись и файлы проверяем заново), нет — на пакет. */
+function modRollback(ver, why) {
+    var s = MS(), g, set;
+    markBad(ver, why);
+    if (!mod || mod.ver !== ver) return;
+    g = s.good;
+    if (g && g !== ver && !refused(g, false) && (set = cacheRead(g)) && modActivate(set, false)) return;
+    modPkg('откат с ' + ver);
+}
+/** Запуск службы: модуль из пакета, а поверх — набор с диска, если он подписан, цел и новее пакета. Сети не нужно. */
+function modStart() {
+    var s, set;
+    modTried = true;
+    msLoad(); s = MS();
+    modPkg('');
+    if (!pubKey() || s.off) return;
+    if (s.cur && !refused(s.cur, true) && (set = cacheRead(s.cur)) && modActivate(set, true)) return cacheClean();
+    if (s.cur && !Object.prototype.hasOwnProperty.call(s.bad, s.cur)) { s.cur = ''; msSave(); }      // набора на диске нет, он испорчен или уже не годится
+    if (s.good && vnum(s.good) <= vnum(pkgVer())) { s.good = ''; msSave(); }                 // поставили пакет не старее — набор больше не нужен
+    if (s.good && !refused(s.good, false) && (set = cacheRead(s.good))) modActivate(set, false);
+    cacheClean();
+}
+function modStop() { modPendDrop(); var m = mod; mod = null; modTried = false; modKill(m); }
+function M() { if (!mod && !modTried) modStart(); return mod; }
+function modInfo() {
+    var m = M(), s = MS();
+    return { v: m ? m.v : 0, ver: m ? m.ver : '', src: m ? m.src : 'none', off: !!s.off, key: !!pubKey(), wait: modPend ? modPend.desc.ver : '', last: modLast };
+}
+function level() { var m = M(); return m ? Math.max(VERSION, m.v) : CORE_LEVEL; }
+
+/* загрузка с GitHub и зеркал */
+function modManifests() {
+    if (cfg.up.modManifests) return cfg.up.modManifests;
+    if (cfg.up !== UP) return [];                                                     // тесты: в настоящую сеть не ходим
+    var p = MOD_REPO + '@main/version.json', t = '?t=' + Date.now();
+    return [MOD_RAW + MOD_REPO + '/main/version.json' + t].concat(MOD_CDN.map(function (m) { return m + p + t; }), [MOD_OWN + p + t]);
+}
+function modSources(ver, name) {
+    if (cfg.up.modFiles) return cfg.up.modFiles.map(function (x) { return x.replace('{v}', ver).replace('{f}', name); });
+    if (cfg.up !== UP) return [];
+    var p = MOD_REPO + '@v' + ver + '/src/service/' + name;
+    return MOD_CDN.map(function (m) { return m + p; }).concat([MOD_RAW + MOD_REPO + '/v' + ver + '/src/service/' + name, MOD_OWN + p]);
+}
+/** GET -> cb(ошибка, Buffer): только 200, не больше max, без переадресаций. */
+function fetchBuf(url, max, cb) {
+    var done = false, fin = function (e, b) { if (!done) { done = true; cb(e, b); } };
+    upstream('GET', url, { 'User-Agent': 'LampaService', 'Accept-Encoding': 'identity' }, null, MD('wait'), function (e, x) {
+        if (e) return fin(e);
+        var parts = [], n = 0;
+        if (x.statusCode !== 200) { try { x.resume(); } catch (err) {} return fin(new Error('http ' + x.statusCode)); }
+        x.on('data', function (d) { if (done) return; n += d.length; if (n > max) { fin(new Error('big')); try { x.destroy(); } catch (err) {} } else parts.push(d); });
+        x.on('end', function () { fin(null, Buffer.concat(parts, n)); });
+        x.on('aborted', function () { fin(new Error('aborted')); });
+        x.on('error', function (err) { fin(err); });
+    }, null, MD('deadline'));
+}
+/** version.json: первый источник, который ответил верным JSON. cb(manifest | null, fresh — это сам GitHub). */
+function modManifest(cb) {
+    var list = modManifests();
+    (function next(i) {
+        if (i >= list.length) return cb(null, false);
+        fetchBuf(list[i], MD('manMax'), function (e, b) {
+            var m = null;
+            if (!e) try { m = JSON.parse(b.toString('utf8')); } catch (err) { m = null; }
+            if (m && typeof m === 'object' && okVer(m.version)) return cb(m, i === 0);
+            next(i + 1);
+        });
+    })(0);
+}
+/** Описание набора для версии страницы v: запись этой версии (next или version); её нет — запись version, если она не
+ *  новее v (её берут все). Версия записи остановлена — ничего. -> описание по форме | null. */
+function modEntry(m, v) {
+    var e = null;
+    if (m.next && typeof m.next === 'object' && m.next.version === v) e = m.next;
+    else if (vnum(m.version) <= vnum(v)) e = m;
+    if (!e || held(e.version)) return null;
+    return descOk(e.svc);
+}
+/** Скачать файлы набора: каждый — с первого источника, где sha256 сошёлся. cb({desc, files} | null). */
+function modDownload(d, cb) {
+    var names = Object.keys(d.files), files = {};
+    (function nextFile(i) {
+        if (i >= names.length) return cb({ desc: d, files: files });
+        var name = names[i], src = modSources(d.ver, name);
+        (function nextSrc(k) {
+            if (k >= src.length) { log('модуль службы ' + d.ver + ': файл не скачался', name); return cb(null); }
+            fetchBuf(src[k], MD('fileMax'), function (e, b) {
+                if (e || sha256hex(b) !== d.files[name]) return nextSrc(k + 1);
+                files[name] = b;
+                nextFile(i + 1);
+            });
+        })(0);
+    })(0);
+}
+/** Проверка по просьбе страницы (POST /mod/check). cb(итог словом) — когда закончили. */
+function modCheck(j, cb) {
+    var s = MS(), off = j.off === true, v = okVer(j.v) ? j.v : '', fin = function (why) { modLast = why; cb(why); };
+    M();
+    if (s.off !== off) { s.off = off; msSave(); }
+    if (!pubKey()) return fin('nokey');
+    if (off) { modPkg(mod && mod.src !== 'pkg' ? 'выключатель' : ''); return fin('off'); }
+    if (j.pkg === true || !v) {                                                       // страница работает из пакета — и модуль из пакета
+        if (s.cur) { s.cur = ''; msSave(); }
+        modPkg(mod && mod.src !== 'pkg' ? 'страница работает из пакета' : '');
+        return fin('pkg');
+    }
+    if (modBusy) { modWaits.push(cb); return; }
+    if (modAtV === v && mono() - modAt < MD('gap')) return fin(modLast || 'recent');   // не чаще раза в минуту на версию
+    modBusy = true; modAt = mono(); modAtV = v;
+    var end = function (why) { var w = modWaits; modWaits = []; modBusy = false; fin(why); w.forEach(function (f) { try { f(why); } catch (e) {} }); };
+    modManifest(function (m, isFresh) {
+        var d, why, set;
+        if (!m) return end('nomanifest');
+        holdMerge(m.hold, isFresh);
+        if (mod && mod.src === 'upd' && held(mod.ver)) { if (s.cur === mod.ver) { s.cur = ''; msSave(); } modPkg('версия ' + mod.ver + ' остановлена'); }
+        if (modPend && held(modPend.desc.ver)) modPendDrop();
+        d = modEntry(m, v);
+        if (!d) return end('noentry');
+        if (d.api !== API) return end('api');
+        if (mod && mod.src === 'upd' && mod.ver === d.ver) return end('same');
+        if (modPend && modPend.desc.ver === d.ver) return end('wait');
+        why = refused(d.ver, true);
+        if (why) { log('модуль службы ' + d.ver + ' не беру', why); return end('refused'); }
+        if (!sigOk(d)) { log('модуль службы ' + d.ver + ': подпись не сошлась — не беру', ''); return end('sig'); }
+        set = cacheRead(d.ver);
+        if (set && JSON.stringify(set.desc) === JSON.stringify(d)) return end(modSwap(set));
+        modDownload(d, function (got) {
+            if (!got) return end('download');
+            if (MS().off) return end('off');
+            cacheWrite(got);
+            end(modSwap(got));
+        });
+    });
 }
 
 /* ---------- бот, пока Lampa закрыта ----------
@@ -1905,8 +2129,8 @@ function handle(req, res) {
     if (req.method === 'OPTIONS') { res.sendDate = false; res.writeHead(204, { 'Content-Length': 0 }); return res.end(); }
     var u = parseUrl(req.url), p = u.pathname || '/', m;
     if (p === '/health') {
-        var h = { ok: true, v: VERSION, store: storeState(), auth: authed };
-        if (authed) { h.node = process.version; h.has = has(); h.launched = launchedWall; }
+        var h = { ok: true, v: level(), store: storeState(), auth: authed };
+        if (authed) { h.node = process.version; h.has = has(); h.launched = launchedWall; h.core = VERSION; h.mod = modInfo(); }
         return json(res, 200, h);
     }
     // диагностика «почему служба не опрашивает бота»: только состояние, без секретов
@@ -1921,6 +2145,13 @@ function handle(req, res) {
         return json(res, 200, dj);
     }
     if (!authed) return json(res, 401, { ok: false, error_code: 401, error: 'key', description: 'no access key' });
+    // возможности из модуля службы (караоке, викторина, …): всё, что ядро не держит за собой
+    if (!CORE_PATH.test(p) && M()) {
+        var mi = mod, took = false;
+        try { took = mi.x.route(req, res, p, u) === true; } catch (e) { modErr(mi, e); return json(res, 500, { ok: false }); }
+        if (took) return;
+    }
+    if (p === '/mod' && req.method === 'GET') return json(res, 200, { ok: true, v: level(), core: VERSION, mod: modInfo() });
     if ((m = /^\/tg\/([A-Za-z]{1,40})$/.exec(p))) return tg(req, res, m[1]);
     if ((m = /^\/tgfile\/([\w\-.\/]{1,300})$/.exec(p)) && p.indexOf('..') < 0) return tgFile(req, res, m[1]);
     if ((m = /^\/ai\/(groq|gemini|openrouter)\/([\w\-.:\/]{0,300})$/.exec(p)) && p.indexOf('..') < 0) return ai(req, res, m[1], m[2], u.query || {});
@@ -1939,44 +2170,14 @@ function handle(req, res) {
     // экран ТВ: on / standby (выключен пультом) / '' — не узнали; странице, чтобы бот не писал «включаю» в тёмный экран
     if (p === '/power' && req.method === 'GET') return power(function (st) { json(res, 200, { ok: true, state: st }); });
     if (p === '/pair/status' && req.method === 'GET') return json(res, 200, { ok: true, open: !!(pairing && pairing.server), got: pairGot });
-    // песни гостей караоке по Wi-Fi (v6): новые после after; gen не тот (служба перезапустилась, новый код) — с начала
-    if (p === '/kar/poll' && req.method === 'GET') {
-        var KQ = karSrv && karSrv.server ? karSrv : null, kq = u.query || {}, ka = parseInt(kq.after, 10) || 0;
-        if (!KQ) return json(res, 200, { ok: true, open: false, items: [] });
-        KQ.at = mono();
-        if (String(kq.gen || '') !== KQ.gen) ka = 0;
-        return json(res, 200, { ok: true, open: true, gen: KQ.gen, seq: KQ.seq, items: KQ.items.filter(function (x) { return x.s > ka; }) });
-    }
-    // викторина по Wi-Fi (v7): входы и ответы после after; gen не тот — с начала
-    if (p === '/quiz/poll' && req.method === 'GET') {
-        var QQ = quizSrv && quizSrv.server ? quizSrv : null, qq = u.query || {}, qa = parseInt(qq.after, 10) || 0;
-        if (!QQ) return json(res, 200, { ok: true, open: false, items: [] });
-        QQ.at = mono();
-        if (String(qq.gen || '') !== QQ.gen) qa = 0;
-        return json(res, 200, { ok: true, open: true, gen: QQ.gen, seq: QQ.seq, now: mono(), items: QQ.items.filter(function (x) { return x.s > qa; }) });
-    }
     if (req.method !== 'POST') return json(res, 404, { ok: false });
     if (p === '/alive') return alive(req, res);
-    if (p === '/quiz/start') return readJson(req, function (err, j) {
+    if (p === '/mod/check') return readJson(req, function (err, j) {
         if (err) return json(res, err, { ok: false });
-        var secret = String(j.secret || '');
-        if (!/^[a-z0-9]{16,64}$/.test(secret)) return json(res, 400, { ok: false, error: 'secret' });
-        if (!quizPage()) return json(res, 503, { ok: false, error: 'page' });
-        quizOpen(secret, function (Q) {
-            if (!Q) return json(res, 503, { ok: false, error: 'port' });
-            json(res, 200, { ok: true, port: Q.port, ip: lanIp(), gen: Q.gen, now: mono() });
-        });
-    });
-    if (p === '/quiz/state') return readJson(req, function (err, j) {
-        if (err) return json(res, err, { ok: false });
-        if (!quizSrv || !quizSrv.server || !same(String(j.secret || ''), quizSrv.secret)) return json(res, 403, { ok: false, error: 'secret' });
-        quizState(quizSrv, j, res);
-    });
-    if (p === '/quiz/stop') return readJson(req, function (err, j) {
-        if (err) return json(res, err, { ok: false });
-        var match = !!quizSrv && same(String(j.secret || ''), quizSrv.secret);
-        if (match) quizClose();
-        json(res, 200, { ok: true, closed: match });
+        var sent = false, tm = null;
+        var reply = function (pending) { if (sent) return; sent = true; clearTimeout(tm); json(res, 200, { ok: true, v: level(), core: VERSION, mod: modInfo(), pending: !!pending }); };
+        tm = setTimeout(function () { reply(true); }, MD('reply'));
+        modCheck(j, function () { reply(false); });
     });
     if (p === '/pair/start') return readJson(req, function (err, j) {
         if (err) return json(res, err, { ok: false });
@@ -1995,23 +2196,6 @@ function handle(req, res) {
         var match = !!pairing && same(String(j.secret || ''), pairing.secret);
         if (match) pairClose();
         json(res, 200, { ok: true, closed: match, got: pairGot });
-    });
-    if (p === '/kar/start') return readJson(req, function (err, j) {
-        if (err) return json(res, err, { ok: false });
-        var secret = String(j.secret || '');
-        if (!/^[a-z0-9]{16,64}$/.test(secret)) return json(res, 400, { ok: false, error: 'secret' });
-        if (!karPage()) return json(res, 503, { ok: false, error: 'page' });   // страницы гостя в пакете нет — ТВ покажет QR через интернет
-        karOpen(secret, function (K) {
-            if (!K) return json(res, 503, { ok: false, error: 'port' });
-            json(res, 200, { ok: true, port: K.port, ip: lanIp(), gen: K.gen });
-        });
-    });
-    // закрыть — только с тем же секретом (старый запрос не закроет новый код)
-    if (p === '/kar/stop') return readJson(req, function (err, j) {
-        if (err) return json(res, err, { ok: false });
-        var match = !!karSrv && same(String(j.secret || ''), karSrv.secret);
-        if (match) karClose();
-        json(res, 200, { ok: true, closed: match });
     });
     if (p === '/pending/ack') return readJson(req, function (err, j) {
         if (err) return json(res, err, { ok: false });
@@ -2070,18 +2254,19 @@ function stop(cb) {
     busStop();
     if (bot) botFlush();
     pairClose();
-    karClose();
-    quizClose();
+    modStop();
     if (!s) { if (cb) cb(); return; }
     try { s.close(function () { if (cb) cb(); }); } catch (e) { if (cb) cb(); }
 }
 
 module.exports.onStart = function () {
     // служба одна на всё время работы ТВ: случайная ошибка в обработчике не должна её ронять
-    try { process.on('uncaughtException', function (e) { log('сбой', e && e.message); }); } catch (e) {}
+    // сбой в коде модуля службы (по имени его файла в стеке) — в счёт сбоев модуля: много — откат
+    try { process.on('uncaughtException', function (e) { log('сбой', e && e.message); try { if (mod && e && String(e.stack || '').indexOf('svcmod-' + mod.ver + '.js') >= 0) modErr(mod, e); } catch (x) {} }); } catch (e) {}
     try { load(); } catch (e) { secrets = blank(); secretsBad = true; }
     try { keyInit(); } catch (e) { log('ключ доступа', e.message); }
     try { botLoad(); } catch (e) { bot = botBlank(); }
+    try { modStart(); } catch (e) { log('модуль службы', e && e.message); }
     listen();
 };
 module.exports.onRequest = function () { listen(); };                        // уже запущена — сервер тот же
@@ -2091,7 +2276,8 @@ module.exports._test = {
     config: function (o) {
         for (var k in o) if (o.hasOwnProperty(k)) cfg[k] = o[k];
         secrets = null; secretsBad = false; dirCache = ''; dirKind = ''; dirAt = 0; joinCodes = {}; accessKey = ''; tgBase = null;
-        botHalt(); clearInterval(loop.timer); pairClose(); pairGot = false; karClose(); karPageC = null; quizClose(); quizPageC = null;
+        botHalt(); clearInterval(loop.timer); pairClose(); pairGot = false;
+        modStop(); ms = null; modBusy = false; modWaits = []; modLast = ''; modAt = 0; modAtV = ''; edV = undefined;
         bot = null; typing = {}; pg = { at: 0, busy: 0, away: false, max: -1, off: 0, seen: false, okGen: 0 }; tgGen = 0;
         clearTimeout(saveTimer); saveTimer = null;
         loop = { on: false, onAt: 0, gen: 0, req: null, wait: 0, backoff: 0, yielded: false, timer: null, okM: 0, lost: false, more: false, c409: 0,
@@ -2099,7 +2285,7 @@ module.exports._test = {
         launchAt = 0; launchedWall = 0; closedMsg = {}; closedAt = {}; offWaitAt = {}; offAt = {}; okSaved = 0;
         busStop(); bus = { on: false, gen: 0, reqs: [], since: {}, seen: {}, seenN: 0, helloAt: 0, firstAt: 0, heard: false, cmds: [], topic: '', k: null };
     },
-    start: function (cb) { load(); keyInit(); botLoad(); listen(cb); },
+    start: function (cb) { load(); keyInit(); botLoad(); modStart(); listen(cb); },
     stop: stop, key: function () { return accessKey; },
     tick: botTick, state: function () { return { bot: BT(), pg: pg, loop: loop, typing: typing, bus: bus }; },
     unseal: unseal, seal: seal, busOn: busOn, BUS: BUS, busHeard: busHeard, hideKey: hideKey,
@@ -2107,9 +2293,12 @@ module.exports._test = {
     looksKey: looksKey, mono: mono, upstream: upstream, pollDeadline: pollDeadline,
     fnv: fnv, derive: derive, joinTopic: joinTopic, codes: function () { return joinCodes; }, PORT: PORT, VERSION: VERSION,
     pair: function () { return { open: !!(pairing && pairing.server), port: pairing ? pairing.port : 0, bad: pairing ? pairing.bad : 0, got: pairGot }; },
-    karPage: function (f) { cfg.karPage = f; karPageC = null; },
-    quizPage: function (f) { cfg.quizPage = f; quizPageC = null; },
-    quiz: function () { var Q = quizSrv; return { open: !!(Q && Q.server), port: Q ? Q.port : 0, bad: Q ? Object.keys(Q.bad).reduce(function (a, k) { return a + Q.bad[k].length; }, 0) : 0, players: Q ? Object.keys(Q.pl).length : 0, seq: Q ? Q.seq : 0 }; }, QUIZS: QUIZS,
-    kar: function () { var K = karSrv; return { open: !!(K && K.server), port: K ? K.port : 0, bad: K ? Object.keys(K.bad).reduce(function (a, k) { return a + K.bad[k].length; }, 0) : 0, n: K ? K.items.length : 0, seq: K ? K.seq : 0 }; }, KARS: KARS,
+    karPage: function (f) { cfg.karPage = f; if (M()) delete mod.pages['kar.html']; },
+    quizPage: function (f) { cfg.quizPage = f; if (M()) delete mod.pages['quiz.html']; },
+    quiz: function () { return M().x.debug().quiz; }, kar: function () { return M().x.debug().kar; },
+    mod: function () { return modInfo(); }, modState: function () { return MS(); }, modCheck: modCheck, modErr: function (e) { modErr(mod, e); }, modStart: modStart, modStop: modStop,
+    descMsg: descMsg, descOk: descOk, lanLimits: lanLimits, API: API, MODS: MODS, CORE_PATH: CORE_PATH,
     PAIR: PAIR, RELAYS: RELAYS, lanIp: lanIp, pairLang: pairLang, joinFrom: joinFrom, joinKeys: joinKeys, x25519: x25519, join4Topic: join4Topic, join4Hellos: join4Hellos, join4Box: join4Box, TG_METHODS: TG_METHODS, cut: cut, flush: botFlush
 };
+Object.defineProperty(module.exports._test, 'KARS', { enumerable: true, get: function () { return M().x.debug().KARS; } });
+Object.defineProperty(module.exports._test, 'QUIZS', { enumerable: true, get: function () { return M().x.debug().QUIZS; } });

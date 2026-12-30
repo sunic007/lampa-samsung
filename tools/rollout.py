@@ -28,6 +28,15 @@ def load():
 
 
 def save(m):
+    if 'svc' in m:                       # "svc" — сразу после notes (нет их — после files): так пишет pack.py
+        svc, out = m.pop('svc'), {}
+        after = 'notes' if 'notes' in m else 'files'
+        for k in list(m):
+            out[k] = m[k]
+            if k == after:
+                out['svc'] = svc
+        m.clear()
+        m.update(out)
     if 'vender_ok' in m:                 # всегда последним ключом — как vender_check.py и pack.py (check.yml сверяет)
         m['vender_ok'] = m.pop('vender_ok')
     with open(PATH, 'w', encoding='utf-8', newline='\n') as f:
@@ -76,6 +85,11 @@ def main(argv):
                 m['notes'] = nx['notes']
             else:
                 m.pop('notes', None)
+            # подписанное описание модуля службы (pack.py svc_entry) переезжает вместе с версией
+            if nx.get('svc'):
+                m['svc'] = nx['svc']
+            else:
+                m.pop('svc', None)
             m.pop('next')
         else:
             nx['pct'] = pct

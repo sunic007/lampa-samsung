@@ -304,7 +304,8 @@ var BSTelegram = (function () {
     var KAR_LAN_V = 6, KAR_PATH = /^\/kar\/(start|stop|poll)(\?[\w=&.%-]{0,200})?$/;
     /** cb(true) — служба есть и умеет /kar/* (v6+); false — нет (не Tizen, старый пакет, не ответила за 20 с). */
     function karReady(cb) {
-        var t0 = Date.now(), fin = function () { cb(!!(svc.up && (svc.v | 0) >= KAR_LAN_V)); };
+        // служба v8+ сверяет свой модуль (svcModSync) — дождаться ответа: уровень svc.v может вырасти
+        var t0 = Date.now(), fin = function () { if (svc.up && svc.modBusy && Date.now() - t0 < 30000) return setTimeout(fin, 300); cb(!!(svc.up && (svc.v | 0) >= KAR_LAN_V)); };
         if (svc.up || svc.absent || !onTizen()) return fin();
         if (!svc.probing) svcStart();
         (function wait() { if (!svc.probing || svc.up || Date.now() - t0 > 20000) return fin(); setTimeout(wait, 300); })();
@@ -324,6 +325,26 @@ var BSTelegram = (function () {
         if (typeof method !== 'string' || typeof p !== 'string' || (method !== 'GET' && method !== 'POST') || !QUIZ_PATH.test(p)) { if (typeof cb === 'function') cb(0, null); return; }
         var path = '' + p, how = '' + method;
         quizReady(function (ok) { if (!ok) { if (typeof cb === 'function') cb(0, null); return; } svcAsk(how, path, body, cb, wait || 5000); });
+    }
+    /* Модуль службы (ядро v8+, service.js «модуль службы»): возможности службы — караоке, викторина и будущие — обновляются
+     * без переустановки пакета. Служба сама берёт с GitHub подписанный набор; страница только говорит, какой версии её
+     * собственные модули (та же поэтапная выкатка, что у update.js), и передаёт выключатель: localStorage
+     * bs_svc_mod = 'false' — модуль из пакета. Старая служба (v1–v7) этого адреса не знает — её не спрашиваем. */
+    var MOD_CORE_V = 8;
+    function svcModSync() {
+        if (svc.modBusy || svc.modSynced || (svc.core | 0) < MOD_CORE_V) return;
+        svc.modBusy = true;
+        var rv = '';
+        try { rv = String(window.BS_REMOTE_VERSION || ''); } catch (e) {}
+        svcAsk('POST', '/mod/check', { v: rv, pkg: !rv, off: lsGet('bs_svc_mod') === 'false' }, function (st, j) {
+            svc.modBusy = false;
+            if (st !== 200 || !j || !j.ok) return;
+            svc.modSynced = true;
+            if (j.v) svc.v = j.v;
+            svc.mod = j.mod || null;
+            if (j.mod && j.mod.src === 'upd') logOnce('mod' + j.mod.ver, 'модуль службы', j.mod.ver);
+            if (j.pending || (j.mod && j.mod.wait)) setTimeout(svcCheck, 20000);     // ещё качает или ждёт конца игры — уровень узнаем позже
+        }, 12000);
     }
     /** /health с ключом: cb(ответ — служба наша и ключ подошёл, или null). Ключа нет или он старый — читаем заново. */
     function svcHealth(cb, wait) {
@@ -393,6 +414,9 @@ var BSTelegram = (function () {
     function svcOn(h) {
         var was = svc.up;
         svc.up = true; svc.v = h.v; svc.store = String(h.store || '');
+        svc.core = h.core | 0; svc.mod = h.mod || null;
+        if (!was) svc.modSynced = false;                        // служба запустилась заново — сказать ей версию ещё раз
+        svcModSync();
         if (svc.store !== 'ok') logOnce('store' + svc.store, 'служба: файл секретов — ' + (svc.store || '?') + ', ничего не стираю и не переношу', '');
         var go = function () {
             if (svc.store === 'ok') { svcSync(h.has || {}); svcMove(); }
