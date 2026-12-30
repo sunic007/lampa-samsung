@@ -93,4 +93,16 @@ const src78 = fs.readFileSync(path.join(__dirname, '../parts/bsstream/78-quiz.js
 assert(/QZ_NET = 'bs_quiz_net'/.test(src78) && /lsGet\(QZ_NET\) !== 'false'/.test(src78), 'выключатель bs_quiz_net');
 assert(/N\.t \+ '-tv'/.test(src78) && /topic \+ '-tv\/sse/.test(pages[0]), 'ТВ → телефоны — отдельная тема <тема>-tv');
 
+// ревью P2-2: публикация — сначала серверы, что берут POST из браузера (ntfy.sh отвечает 403 «blocked» на запрос с Origin), ntfy.sh — последним;
+// повтор с паузами 1,5 / 4 / 8 с; на странице телефона — тот же порядок
+assert.deepStrictEqual(Array.from(N.POST), [2, 3, 1, 0], 'порядок публикации: adminforge, hostux, envs, ntfy.sh');
+assert.deepStrictEqual(Array.from(N.BACKOFF), [1500, 4000, 8000]);
+assert(pages[0].indexOf('var POST = [2, 3, 1, 0]') >= 0, 'страница телефона публикует в том же порядке');
+assert(/code === 403 \|\| code === 429/.test(pages[0]) && /st === 403 \|\| st === 429/.test(src78), '403/429 — сервер отдыхает минуту (ТВ и телефон)');
+// ревью P3-2: номер состояния, прыгнувший больше чем на 1000, — мимо
+assert(/o\.v > Math\.max\(v, 0\) \+ 1000/.test(pages[0]), 'страница: v с прыжком > 1000 — мимо');
+// ревью P2-1: «старый вопрос из истории» — по часам сервера из ответа на нашу публикацию, не по часам телефона
+assert(/hist && time && srvOff !== null && now0 \+ srvOff - time \* 1000/.test(pages[0]) && !/now0 - time \* 1000/.test(pages[0]), 'страница: старый вопрос — без часов телефона');
+// ревью P3-5: ТВ читает тему с начала (since=all), без своих часов
+assert(/N\.since\[i\] \|\| 'all'/.test(src78) && !/N\.from/.test(src78), 'ТВ: since=all');
 console.log('quiz-net: OK');

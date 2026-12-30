@@ -171,15 +171,22 @@
      *    через сервер), ms — время от показа кнопок на телефоне до нажатия, не больше времени вопроса. Игра семейная: время
      *    меряет телефон и мы ему верим (подделать можно, но только себе в плюс и только в своей семье).
      *  • ТВ → телефоны: {k:'qz1t', v: номер, st: то же состояние, что у службы в /st} — только при смене фазы (вход,
-     *    вопрос, ответ, таблица, итоги, пауза, конец), без «пульса»: ~30 публикаций за игру из 10 вопросов (лимит ntfy.sh —
+     *    вопрос, ответ, таблица, итоги, пауза, конец), без «пульса»; входы подряд в лобби — одной публикацией через 1,2 с.
+     *    За игру: 10 вопросов — ~25, 20 вопросов — ~47 (2 на вопрос + таблицы + итоги + «closed» + лобби; лимит ntfy —
      *    250 сообщений в сутки и 60 запросов разом с адреса, потом 1 в 5 с). Вопрос уходит сразу с go — через сколько мс
-     *    открыть кнопки; на ТВ он и так виден во время «3‑2‑1».
+     *    открыть кнопки (считается в момент каждой попытки); на ТВ он и так виден во время «3‑2‑1».
+     *  • Публикуем сначала на adminforge, hostux, envs, ntfy.sh последним (QZ_POST: ntfy.sh не берёт публикацию из браузера);
+     *    403/429 — сервер отдыхает минуту; все отказали — ещё круг через 1,5, 4 и 8 с, только потом «связь потеряна».
      *  • Слушаем потоком (EventSource) все 4 сервера: один запрос на сервер, а не опрос раз в секунду (опросы четырёх
      *    телефонов из одной домашней сети быстро упёрлись бы в лимит адреса). Нет EventSource — опрос по очереди раз в 3 с.
      *    Слушаем, только пока открыт экран и только если комната через интернет (иначе в сеть ни слова).
      *  • Выключатель: localStorage bs_quiz_net = 'false' — интернета нет, как раньше. */
     var QZ_NET = 'bs_quiz_net', QZ_NET_GRACE = 2500, QZ_NET_LOST = 20000, QZ_PAGES = ['https://sunic.stream/quiz/#', 'https://sunic007.github.io/lampa-samsung/quiz.html#'];
-    var QZ_PID_RE = /^[a-z0-9]{8,16}$/, QZ_TOK_RE = /^[a-z0-9]{16,32}$/, QZ_MSG_MAX = 3800, QZ_NET_RATE = 30;   // 30 сообщений в минуту на игрока: ответ раз в 4–5 с с запасом на повторы
+    var QZ_PID_RE = /^[a-z0-9]{8,16}$/, QZ_TOK_RE = /^[a-z0-9]{16,32}$/, QZ_MSG_MAX = 3800, QZ_NET_RATE = 30, QZ_BACKOFF = [1500, 4000, 8000];
+    /* порядок серверов для публикации (номера в KAR_RELAYS): adminforge, hostux, envs, ntfy.sh — ntfy.sh отвечает 403 «blocked»
+     * на публикацию с заголовком Origin (браузер шлёт его всегда), envs иногда 429 «topics limit» (замер ревью 2026-12-30).
+     * Читаем (поток) — со всех четырёх, ntfy.sh тоже. */
+    var QZ_POST = [2, 3, 1, 0];   // 30 сообщений в минуту на игрока: ответ раз в 4–5 с с запасом на повторы
     function quizNetOn() { return lsGet(QZ_NET) !== 'false'; }
     /** Имя игрока через интернет: строка без управляющих и <>&"`, пробелы схлопнуты и убраны по краям, 1..20 знаков; иначе ''. */
     function quizNetName(n) {
@@ -446,7 +453,7 @@
         var self = this, html = div('bs-qz'), dead = false;
         var E = {}, G = { ph: 'boot', pl: [], seq: 0, gen: '', secret: karRnd(24), port: 0, ip: '', lan: false, off: 0, rtt: 1e9, qs: [], i: 0, n: 0, cur: null, kick: [], pushN: 0, pollBad: 0, lost: false, chimed: false, set: 'ny', N: 10, plAt: 0, fb: 0,
             topic: 'lampa-qz-' + karRnd(24), net: null, mode: '', page: 0, wait: false, lanOk: false, netV: 0, pubN: 0, netKick: {}, netRate: {}, why: '' };
-        var timers = { poll: 0, step: 0, next: 0, cnt: 0, fit: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null, fitQr = true;
+        var timers = { poll: 0, step: 0, next: 0, cnt: 0, fit: 0, lob: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null, fitQr = true;
         this.create = function () { try { build(); } catch (e) { log('викторина:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function flip(el, c, on) { if (!el) return; var has = (' ' + el.className + ' ').indexOf(' ' + c + ' ') >= 0; if (has === !!on) return; el.className = on ? el.className + ' ' + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
@@ -602,7 +609,7 @@
         function toNet(pg) { G.mode = 'net'; G.page = pg; netOn(); paintQr(); paintLobby(); }
         /** «Не открывается?»: Wi‑Fi → интернет (sunic.stream) → интернет (GitHub Pages) → снова Wi‑Fi, если он есть (как у «Караоке»). */
         function wayNext() {
-            if (G.wait || G.mode !== 'net') return toNet(0);
+            if (G.mode !== 'net') return toNet(0);              // ждём службу или по Wi‑Fi — в интернет; дальше — по ссылкам (ревью P3-1)
             if (G.page === 0) return toNet(1);
             if (G.lan) { G.mode = 'lan'; paintQr(); return paintLobby(); }
             toNet(0);
@@ -618,7 +625,7 @@
             var B = quizApi();
             clearAll(); clearTimeout(timers.poll); quizHush();
             if (G.lan && B) B.quizSvc('POST', '/quiz/stop', { secret: G.secret }, function () {});   // служба жива (медленная) — старую комнату закрыть
-            netOff();
+            netClose();                                           // телефонам через интернет — «игра закончилась» (ревью P2-3)
             G.cur = null; G.qs = []; G.pl = []; G.lost = true; G.pollBad = 0; G.mode = '';
             setPh('lobby'); area = 'start';
             noRoom(why === 'net' ? 'Связь с игроками потеряна: у телевизора нет связи с интернетом. «Начать заново» — новый QR-код, игроки входят снова.' :
@@ -627,7 +634,7 @@
         }
         function restart() {
             G.lost = false; G.again = true; G.pl = []; G.secret = karRnd(24); G.gen = ''; G.seq = 0; G.rtt = 1e9; area = 'set';
-            netOff(); G.topic = 'lampa-qz-' + karRnd(24); G.mode = ''; G.page = 0; G.lanOk = false; G.netKick = {}; G.netRate = {}; G.netV = 0;
+            netClose(); G.topic = 'lampa-qz-' + karRnd(24); G.mode = ''; G.page = 0; G.lanOk = false; G.netKick = {}; G.netRate = {}; G.netV = 0;
             paintLobby();
             room();
         }
@@ -643,21 +650,22 @@
             txt(E.url, u.replace(/^https?:\/\//, '').replace(/#.*$/, ''));   // тема комнаты — только в QR
             // подсказка правдива для устройства (правило 17): про Wi‑Fi — только когда он и правда есть
             txt(E.how, G.mode === 'lan' ? 'Наведите камеру телефона на QR-код. Телефон — в той же Wi‑Fi, что и телевизор.' :
-                G.lanOk ? 'Наведите камеру телефона на QR-код. Подойдёт любой интернет на телефоне: Wi‑Fi или мобильный.' : 'Наведите камеру телефона на QR-код. На телефоне нужен интернет.');
+                G.lanOk ? 'Наведите камеру телефона на QR-код, впишите имя и нажмите «Играть». Подойдёт любой интернет на телефоне: Wi‑Fi или мобильный.' :
+                'Наведите камеру телефона на QR-код, впишите имя и нажмите «Играть». На телефоне нужен интернет.');
             fit();                                                // подпись под QR сменилась — QR по свободной высоте
         }
 
         /* --- через интернет (ntfy, как у «Караоке») --- */
         function netOn() {
             if (G.net || dead) return;
-            var N = G.net = { t: G.topic, es: [], esAt: [], since: {}, seen: {}, seenN: 0, okAt: Date.now(), ri: 0, pi: 0, timer: 0, from: Math.floor(Date.now() / 1000) - 10 };
+            var N = G.net = { t: G.topic, es: [], esAt: [], since: {}, seen: {}, seenN: 0, okAt: Date.now(), ri: 0, pi: 0, timer: 0, cool: {} };   // тема новая и случайная — читаем с начала (since=all), без часов ТВ (ревью P3-5)
             if (window.EventSource) for (var i = 0; i < KAR_RELAYS.length; i++) netEs(N, i);
             N.timer = setInterval(function () { netTick(N); }, 3000);
         }
         function netEs(N, i) {
             var es;
             N.esAt[i] = Date.now();
-            try { es = new EventSource(KAR_RELAYS[i] + N.t + '/sse?since=' + encodeURIComponent(N.since[i] || String(N.from))); } catch (e) { return; }
+            try { es = new EventSource(KAR_RELAYS[i] + N.t + '/sse?since=' + encodeURIComponent(N.since[i] || 'all')); } catch (e) { return; }
             N.es[i] = es;
             es.onopen = function () { if (G.net === N) N.okAt = Date.now(); };
             es.onmessage = function (e) { if (G.net !== N || dead) return; N.okAt = Date.now(); netEv(N, i, e.data); };
@@ -680,7 +688,7 @@
             var x;
             try {
                 x = new XMLHttpRequest();
-                x.open('GET', KAR_RELAYS[i] + N.t + '/json?poll=1&since=' + encodeURIComponent(N.since[i] || String(N.from)), true);
+                x.open('GET', KAR_RELAYS[i] + N.t + '/json?poll=1&since=' + encodeURIComponent(N.since[i] || 'all'), true);
                 x.timeout = 8000;
                 x.onload = function () {
                     if (G.net !== N || dead || x.status !== 200) return;
@@ -724,26 +732,36 @@
             t = quizNetTime(c, p.kid, m, now);
             if (t >= 0) onAns({ pid: m.pid, q: m.q, a: m.a, t: t });
         }
-        /** Состояние телефонам через интернет: сервер, который ответил последним, первым; не вышло ни с одним — ещё круг через 1,5 с. */
-        function netPub(st, cb) {
-            var N = G.net, body;
+        /** Состояние телефонам через интернет. Порядок серверов для публикации — QZ_POST (ntfy.sh последним: публикацию из
+         *  браузера он не берёт — 403 «blocked», ревью P2-2); первым — тот, что сработал в прошлый раз. 403/429 — «позже»: этот
+         *  сервер минуту не трогаем. Не вышло ни с одним — ещё круг через 1,5, 4 и 8 с, потом cb(false). mk() — состояние на
+         *  момент попытки (go — сколько осталось до открытия кнопок именно сейчас, ревью P3-4). */
+        function netPub(mk, cb) {
+            var N = G.net, v;
             if (!N) { if (cb) cb(false); return; }
-            body = quizNetMsg(++G.netV, st);
+            v = ++G.netV;
             (function go(k, round) {
-                var i, x, done = false;
-                if (k >= KAR_RELAYS.length) { if (round < 1) { setTimeout(function () { go(0, round + 1); }, 1500); return; } if (cb) cb(false); return; }
-                i = (N.pi + k) % KAR_RELAYS.length;
-                var next = function () { if (done) return; done = true; go(k + 1, round); };
+                var i, x, done = false, now = Date.now(), j, all = true;
+                if (k >= QZ_POST.length) {
+                    if (round < QZ_BACKOFF.length) { setTimeout(function () { go(0, round + 1); }, QZ_BACKOFF[round]); return; }
+                    if (cb) cb(false); return;
+                }
+                for (j = 0; j < QZ_POST.length; j++) if (!(N.cool[QZ_POST[j]] > now)) all = false;
+                i = QZ_POST[(N.pi + k) % QZ_POST.length];
+                if (N.cool[i] > now && !all) return go(k + 1, round);   // отдыхает — следующий (все отдыхают — пробуем всё равно)
+                var next = function (st) { if (done) return; done = true; if (st === 403 || st === 429) N.cool[i] = Date.now() + 60000; go(k + 1, round); };
                 try {
                     x = new XMLHttpRequest();
                     x.open('POST', KAR_RELAYS[i] + N.t + '-tv', true);
                     x.timeout = 6000;
-                    x.onload = function () { if (done) return; if (x.status !== 200) return next(); done = true; N.pi = i; G.pubN++; if (cb) cb(true); };
-                    x.onerror = x.ontimeout = next;
-                    x.send(body);
-                } catch (e) { next(); }
+                    x.onload = function () { if (done) return; if (x.status !== 200) return next(x.status); done = true; N.pi = QZ_POST.indexOf(i); G.pubN++; if (cb) cb(true); };
+                    x.onerror = x.ontimeout = function () { next(0); };
+                    x.send(quizNetMsg(v, mk()));
+                } catch (e) { next(0); }
             })(0, 0);
         }
+        /** Закрыть комнату через интернет: телефонам — «игра закончилась», потом перестать слушать. */
+        function netClose() { if (G.net) netPub(function () { return { ph: 'closed', pl: [] }; }); netOff(); }
         function netOff() {
             var N = G.net, i;
             if (!N) return;
@@ -805,7 +823,13 @@
             var body = { secret: G.secret, seq: ++G.pushN, st: stOut() }, k = G.kick.slice();
             if (ask) body.ask = ask;
             if (k.length) body.kick = k;
-            if (G.net && !lanOnly) netPub(netSt(body.st), function (ok) { if (!ok && !dead && G.net && G.ph !== 'lobby' && G.ph !== 'final' && !lanPlayers()) lost('net'); });
+            var N0 = G.net, st0 = body.st;
+            // ответ про прежнюю комнату (её уже закрыли или начали заново) — не наш (ревью P3-3)
+            var bad = function (ok) { if (!ok && !dead && G.net === N0 && G.ph !== 'lobby' && G.ph !== 'final' && !lanPlayers()) lost('net'); };
+            clearTimeout(timers.lob);
+            // сбор игроков: входы подряд — одна публикация через 1,2 с (свежее состояние на момент отправки), бюджет ntfy
+            if (N0 && !lanOnly && !ask && G.ph === 'lobby') timers.lob = setTimeout(function () { if (!dead && G.net === N0 && G.ph === 'lobby') netPub(function () { return netSt(stOut()); }, bad); }, 1200);
+            else if (N0 && !lanOnly) netPub(function () { return netSt(st0); }, bad);
             if (!G.lan) { if (cb) cb(G.net ? { local: true } : null); return; }
             svc('POST', '/quiz/state', body, function (st, j) {
                 var ok = st === 200 && j && j.ok;
@@ -1236,14 +1260,13 @@
         this.destroy = function () {
             var B = quizApi();
             dead = true;
-            clearAll(); clearTimeout(timers.poll); clearTimeout(timers.fit);
+            clearAll(); clearTimeout(timers.poll); clearTimeout(timers.fit); clearTimeout(timers.lob);
             window.removeEventListener('resize', onResize);
             quizVoiceOff(); ytPairStop();
             // телефонам — «игра закончилась» (иначе они ждут до «нет связи»), потом комната закрыта: новая игра — новый код
             if (G.lan && B) { var sec = G.secret; B.quizSvc('POST', '/quiz/state', { secret: sec, seq: ++G.pushN, st: { ph: 'closed', pl: [] } }, function () { setTimeout(function () { B.quizSvc('POST', '/quiz/stop', { secret: sec }, function () {}); }, 400); }); }   // 0,4 с — телефоны между запросами успеют получить «closed»
             else if (G.lost && B) B.quizSvc('POST', '/quiz/stop', { secret: G.secret }, function () {});
-            if (G.net) netPub({ ph: 'closed', pl: [] });          // телефонам через интернет — тоже «игра закончилась»
-            netOff();
+            netClose();                                           // телефонам через интернет — тоже «игра закончилась»
             quizUnder(false);
             if (qz().screen === self) qz().screen = null;
             if (html.parentNode) html.parentNode.removeChild(html);
