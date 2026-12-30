@@ -8582,6 +8582,7 @@ var BSStream = (function () {
         for (a in arts) if (has.call(arts, a)) { k = karLetter(a); out.arts.push({ a: a, n: arts[a], g: karLangs(arts[a], out.lg), l: k, o: (/[А-Я]/.test(k) ? '1' : /[A-Z]/.test(k) ? '2' : '3') + k + karLow(a) }); }
         // по алфавиту: сначала А–Я, потом A–Z, потом цифры и знаки — буква в строке букв одна (Ё = Е)
         out.arts.sort(function (p, q) { return p.o < q.o ? -1 : p.o > q.o ? 1 : 0; });
+        karYtMerge(out);                                       // песни с YouTube из очереди и списков — за песнями каталога
         return out;
     }
     var KAR_LANGS = ['ru', 'world', 'uz', 'kids'];
@@ -8661,8 +8662,93 @@ var BSStream = (function () {
         for (k = b.length - 1; k > 0 && o.l.length < KAR_FIND_MAX; k--) if (b[k]) for (j = 0; j < b[k].length && o.l.length < KAR_FIND_MAX; j++) o.l.push(b[k][j]);
         return o;
     }
+    /* --- песни с YouTube (владелец 2026-12-30: песни нет в каталоге — найти на YouTube). Только где есть раздел «YouTube» (ytAvail,
+     * 76-youtube.js: ТВ Samsung и Lampa на Android; правило 17). Песня с YouTube играет тем же мостом YouTube ядра и встаёт в
+     * очередь, в «Мои песни», в «Пели недавно» — как песня каталога: на время она в каталоге экрана (d.s, d.by; поиск по
+     * каталогу её не видит — d.n), а те, что в очереди, «Моих песнях» и «Пели недавно», — в localStorage bs_kar_yt
+     * ([id, название, канал, секунды]): после перезапуска ТВ очередь на месте. --- */
+    var KAR_YT = 'bs_kar_yt', KAR_YT_N = 12, KAR_YT_MAX = 100, KAR_YT_FEW = 5, KAR_YT_MS = 550, KAR_SKIP_MS = 1500;
+    /** Текст от YouTube — без тегов, угловых скобок и управляющих символов (в плейлисте плеера ядро может вставить его как HTML). */
+    function karYtClean(t, n) { return String(t || '').replace(/<[^>]*>/g, ' ').replace(/[<>\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '').slice(0, n); }
+    /** Карточки поиска YouTube (ytCards) → песни: ролики от 50 с до 15 мин (не эфиры, не сборники, не короткие), верный id, без
+     *  повторов и без тех, что в этот запуск уже не показались (мост прислал error), не больше KAR_YT_N. */
+    function karYtSongs(cards) {
+        var K = kar(), o = [], seen = {}, i, c;
+        for (i = 0; isArr(cards) && i < cards.length && o.length < KAR_YT_N; i++) {
+            c = cards[i];
+            if (!c || typeof c.id !== 'string' || !KAR_ID.test(c.id) || c.l || !(c.d >= 50 && c.d <= 900) || seen.hasOwnProperty(c.id) || (K.ybad && K.ybad.hasOwnProperty(c.id))) continue;
+            seen[c.id] = 1;
+            o.push({ id: c.id, s: karYtClean(c.t, 90) || c.id, a: karYtClean(c.c, 70), d: Math.round(c.d), yt: 1 });
+        }
+        return o;
+    }
+    /** Песня с YouTube — в каталог экрана d (и в каталог в памяти, если он уже другой); есть такой id — та запись. */
+    function karYtAdd(d, x) {
+        var K = kar(), y, D = K.d && K.d.d;
+        if (!d || !x || typeof x.id !== 'string' || !KAR_ID.test(x.id)) return null;
+        if (d.by.hasOwnProperty(x.id)) return d.s[d.by[x.id]];
+        y = { id: x.id, s: String(x.s || x.id).slice(0, 90), a: String(x.a || '').slice(0, 70), d: +x.d || 0, yt: 1 };
+        d.by[x.id] = d.s.length; d.s.push(y);
+        if (D && D !== d && !D.by.hasOwnProperty(x.id)) { D.by[x.id] = D.s.length; D.s.push(y); }
+        if (!K.yx) K.yx = {};
+        K.yx[x.id] = y;
+        return y;
+    }
+    /** Песни с YouTube из localStorage: {id: песня}. */
+    function karYtStored() {
+        var v = null, o = {}, i, x;
+        try { v = JSON.parse(lsGet(KAR_YT) || '[]'); } catch (e) { v = null; }
+        for (i = 0; isArr(v) && i < v.length && i < KAR_YT_MAX; i++) {
+            x = v[i];
+            if (isArr(x) && typeof x[0] === 'string' && KAR_ID.test(x[0]) && x[1]) o[x[0]] = { id: x[0], s: karYtClean(x[1], 90), a: karYtClean(x[2], 70), d: +x[3] || 0, yt: 1 };
+        }
+        return o;
+    }
+    function karYtAll() { var K = kar(), o = karYtStored(), k; if (K.yx) for (k in K.yx) if (K.yx.hasOwnProperty(k)) o[k] = K.yx[k]; return o; }
+    /** Каталог только что разобран (karPrep): песни с YouTube из очереди и прочих списков — следом за песнями каталога. */
+    function karYtMerge(d) { var o = karYtAll(), k; for (k in o) if (o.hasOwnProperty(k) && !d.by.hasOwnProperty(k)) { d.by[k] = d.s.length; d.s.push(o[k]); } }
+    /** В localStorage — только песни с YouTube из очереди, «Моих песен», «Пели недавно» и та, что поётся (после каждой их смены, karSave). */
+    function karYtKeep() {
+        var K = kar(), o = karYtAll(), ref = {}, out = [], n = 0, k, l, i, j;
+        for (k in o) if (o.hasOwnProperty(k)) n++;
+        if (!n) return;
+        l = [karIds(KAR_Q), karIds(KAR_FAV), karIds(KAR_REC), K.now ? [K.now] : []];
+        for (i = 0; i < l.length; i++) for (j = 0; j < l[i].length; j++) ref[l[i][j]] = 1;
+        for (k in o) if (o.hasOwnProperty(k) && ref.hasOwnProperty(k) && out.length < KAR_YT_MAX) out.push([k, o[k].s, o[k].a, o[k].d]);
+        k = JSON.stringify(out);
+        if (lsGet(KAR_YT) !== k) lsSet(KAR_YT, k);
+    }
+    /** Мост YouTube ядра прислал error (101/150/153 — владелец ролика запретил показ в приложениях, 100 — удалён, 2/5 — не играет):
+     *  ядро только пишет «не воспроизводится» и стоит. Пока поётся караоке — короткое сообщение и через KAR_SKIP_MS (успеть
+     *  прочитать) следующая песня; последняя — плеер закрываем, снова список песен. Песня не спета — из «Пели недавно» её
+     *  убираем, с YouTube в этот запуск больше не предлагаем. Прогрев (bs_warm) и сообщения чужих рамок — не наши. */
+    function karYtErr(e) {
+        var K = kar(), m = e && e.data, f = null, id, i, nx, r;
+        if (!m || typeof m !== 'object' || m.type !== 'error' || m.bridgeId === 'bs_warm' || !K.playing || !K.now) return;
+        try { if (!Lampa.Player.opened()) return; } catch (x) { return; }
+        try { f = document.querySelector ? document.querySelector('.player-video__youtube-bridge-frame') : null; } catch (x) { f = null; }
+        if (f && e.source && f.contentWindow !== e.source) return;
+        id = K.now;
+        if (K.skipId === id) return;                               // эта песня уже пропускается
+        K.skipId = id;
+        if (!K.ybad) K.ybad = {};
+        K.ybad[id] = 1;
+        r = karIds(KAR_REC); if (r.indexOf(id) >= 0) { r.splice(r.indexOf(id), 1); karSave(KAR_REC, r); }
+        for (i = 0; i < K.playing.length; i++) if (K.playing[i].bs_kar === id) break;
+        nx = K.playing[i + 1];
+        log('караоке: видео нельзя показать', id + ' ' + String(m.data && m.data.error).slice(0, 8));
+        try { Lampa.Noty.show(nx ? 'Это видео нельзя показать — следующее' : 'Это видео нельзя показать'); } catch (x) {}
+        clearTimeout(K.skipT);
+        K.skipT = setTimeout(function () {
+            var P = Lampa.PlayerPlaylist;
+            K.skipT = 0;
+            if (!K.playing || K.now !== id) return;               // песню уже сменили или плеер закрыли
+            try { if (nx && P && fn(P, 'canNext') && fn(P, 'next') && P.canNext()) P.next(); else Lampa.Player.close(); }
+            catch (x) { try { Lampa.Player.close(); } catch (y) {} }
+        }, KAR_SKIP_MS);
+    }
     function karIds(k) { var v = null; try { v = JSON.parse(lsGet(k) || '[]'); } catch (e) { v = null; } if (!isArr(v)) return []; var o = []; for (var i = 0; i < v.length; i++) if (typeof v[i] === 'string' && KAR_ID.test(v[i]) && o.indexOf(v[i]) < 0) o.push(v[i]); return o; }
-    function karSave(k, v) { lsSet(k, JSON.stringify(v.slice(0, 200))); }
+    function karSave(k, v) { lsSet(k, JSON.stringify(v.slice(0, 200))); karYtKeep(); }
     function karDur(sec) { sec = Math.round(+sec || 0); var m = Math.floor(sec / 60), s = sec % 60; return sec ? m + ':' + (s < 10 ? '0' : '') + s : ''; }
     /* Размер интерфейса Lampa: 0 «Меньше» (по умолчанию на ТВ), 1 «Обычный», 2 «Больше». Текст экрана растёт вместе с ним, а
      * строк видно меньше (аудит дизайна №06/10: раньше «Обычный»/«Больше» сжимали обратно до пикселей «Меньше», а 8 строк
@@ -8739,7 +8825,7 @@ var BSStream = (function () {
     function karStarted(id) {
         var K = kar(), q, r;
         if (!id || K.now === id) return;
-        K.now = id;
+        K.now = id; K.skipId = '';
         q = karIds(KAR_Q); if (q.indexOf(id) >= 0) { q.splice(q.indexOf(id), 1); karSave(KAR_Q, q); }
         r = karIds(KAR_REC); if (r.indexOf(id) >= 0) r.splice(r.indexOf(id), 1); r.unshift(id); karSave(KAR_REC, r.slice(0, 50));
         karNextHide();
@@ -8768,10 +8854,12 @@ var BSStream = (function () {
             if (Lampa.PlayerVideo && Lampa.PlayerVideo.listener) Lampa.PlayerVideo.listener.follow('timeupdate', karTime);
             // любая кнопка пульта во время песни — снова показать «Назад» (сама «Назад» закроет плеер, karEnd плашку уберёт)
             document.addEventListener('keydown', function () { try { if (K.playing && Lampa.Player.opened()) karBackShow(); } catch (e) {} }, true);
+            // видео нельзя показать (мост YouTube ядра: error) — следующая песня, а не стоять (karYtErr)
+            if (window.addEventListener) window.addEventListener('message', karYtErr, false);
         } catch (e) { log('караоке', e && e.message); }
     }
     function karInList(l, id) { for (var i = 0; i < l.length; i++) if (l[i].bs_kar === id) return true; return false; }
-    function karEnd() { var K = kar(); K.playing = null; K.now = ''; karNextHide(); karBackHide(); if (K.screen) K.screen.paintQueue(); }
+    function karEnd() { var K = kar(); K.playing = null; K.now = ''; K.skipId = ''; clearTimeout(K.skipT); K.skipT = 0; karYtKeep(); karNextHide(); karBackHide(); if (K.screen) K.screen.paintQueue(); }
     /** «Дальше через 0:19»: за KAR_NEXT_S секунд до конца песни, если в плейлисте есть следующая. */
     function karTime(e) {
         var K = kar(), v = null, cur, dur, i, nx;
@@ -9273,6 +9361,7 @@ var BSStream = (function () {
             letters = [];
             if (id === 'art') { for (var i = 0; i < list.length; i++) if (!i || list[i].l !== list[i - 1].l) letters.push({ l: list[i].l, i: i }); }
             paintHead(); paintFlt(); paintAbc(); paintRows(); paint();
+            if (id === 'find') ySoon();
         }
         function artsOf(g) { var o = [], i; for (i = 0; i < d.arts.length; i++) if (d.arts[i].g[g]) o.push(d.arts[i]); return o; }
         function artN(v) { return flt === 'all' ? v.n.length : v.g[flt] || 0; }
@@ -9292,17 +9381,91 @@ var BSStream = (function () {
         }
         function fltSoon() { clearTimeout(fltT); var id = KAR_FLT[fltAt].id; fltT = setTimeout(function () { fltT = 0; if (!dead) fltSet(id); }, 180); }
         function idsToList(ids) { var o = []; for (var i = 0; i < ids.length; i++) if (d.by.hasOwnProperty(ids[i])) o.push(d.by[ids[i]]); return o; }
-        /** fAll — песен со всеми словами в списке, fPart — с частью слов (karFind). */
-        var fAll = 0, fPart = 0;
+        /** fAll — песен со всеми словами в списке, fPart — с частью слов, fEx — со всеми словами как набраны, fL — номера (karFind). */
+        var fAll = 0, fPart = 0, fEx = 0, fL = [];
         function find(q) {
             var r = karFind(d, q, flt);
-            fAll = Math.min(r.all, r.l.length); fPart = r.l.length - fAll;
-            return r.l;
+            fAll = Math.min(r.all, r.l.length); fPart = r.l.length - fAll; fEx = r.ex; fL = r.l;
+            return findCompose(fL);
         }
+        /** Найденное. Без YouTube: песни со всеми словами, потом «Похожие» ({hp: 1}) — где совпали не все слова. С YouTube: песни со
+         *  всеми словами как набраны, «С YouTube» (заголовок {hy} и песни {ys}), потом «Похожие» ({hp: 2}) — по основе слова и с
+         *  частью слов: в каталоге нужной песни, скорее всего, нет («о море моря» — 12 песен о море, а «Море» Антонова нет), и
+         *  YouTube не должен быть за ними внизу. Номера песен — с 1 в каждом разделе. */
+        function findCompose(l) {
+            var y = yBlock(l), cut = y.length ? Math.min(fEx, fAll) : fAll, o = l.slice(0, cut), i;
+            if (y.length) o = o.concat(y);
+            if (l.length > cut) { if (o.length) o.push({ hp: y.length ? 2 : 1 }); for (i = cut; i < l.length; i++) o.push(l[i]); }
+            return o;
+        }
+        /* Песни с YouTube в поиске (владелец 2026-12-30): в каталоге меньше KAR_YT_FEW песен со всеми словами как набраны («о море
+         * моря» — 12 песен по основе слова, а нужной нет), в запросе от 3 букв — через ~0,8 с после последней буквы (KAR_YT_MS
+         * после поиска по каталогу) один запрос «<запрос> караоке» (ytSearch: очередь, ответ помнится 15 мин). Запрос сменился или
+         * экран закрыт — ответ не нужен (ytDrop). Только где есть раздел «YouTube» (ytAvail; правило 17). yq — запрос, для
+         * которого ищем или нашли; yst: '' · 'wait' · 'ok' · 'none' · 'err'; yl — песни (karYtSongs); yown — владелец запроса. */
+        var ytOn = false, yq = '', yst = '', yl = [], yown = null, ytT = 0, yN = 0;
+        try { ytOn = ytAvail(); } catch (e) { ytOn = false; }
+        function yKey() { return query.replace(/\s+/g, ' ').replace(/^\s|\s$/g, '').toLowerCase(); }
+        function yWant() { return ytOn && srch && !dead && cat === 'find' && !artist && (yKey().match(KAR_LET) || []).length >= 3 && fEx < KAR_YT_FEW && scrActive(); }
+        /** Экран — тот, что сейчас открыт: «Назад» (Activity.backward) уничтожает экран только через 0,2 с, а поверх может открыться другой. */
+        function scrActive() {
+            var a = null;
+            try { a = Lampa.Activity.active(); } catch (e) { return true; }
+            if (!a || a.component !== C_KAR) return false;
+            return !a.activity || !('component' in a.activity) || a.activity.component === self;
+        }
+        function yBlock(l) {
+            var o = [], has = {}, i;
+            yN = 0;
+            if (!ytOn || !yst || yq !== yKey()) return o;
+            for (i = 0; i < l.length; i++) if (d.s[l[i]]) has[d.s[l[i]].id] = 1;     // уже найдена в каталоге — не повторяем
+            o.push({ hy: 1 });
+            for (i = 0; i < yl.length; i++) if (!has.hasOwnProperty(yl[i].id)) o.push({ ys: yl[i] });
+            yN = o.length - 1;
+            return o;
+        }
+        function yHead() {
+            return ['С YouTube', yst === 'wait' ? 'ищем…' : yst === 'err' ? 'YouTube не ответил · ОК — ещё раз' : yst === 'none' ? 'ничего не нашли' : yN ? karSongs(yN) : 'все уже есть выше'];
+        }
+        /** Поиск по каталогу закончился — нужен ли YouTube; для этого запроса уже ищем или нашли — ничего. */
+        function ySoon() {
+            clearTimeout(ytT); ytT = 0;
+            if ((yst && yq === yKey()) || !yWant()) return;
+            ytT = setTimeout(yGo, KAR_YT_MS);
+        }
+        function yStop() { clearTimeout(ytT); ytT = 0; if (yown) { try { ytDrop(yown); } catch (e) {} } yown = null; yq = ''; yst = ''; yl = []; }
+        function yGo() {
+            ytT = 0;
+            if (!yWant()) return;
+            var key = yKey(), own = yown = { dead: false }, text = query.replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
+            yq = key; yst = 'wait'; yl = [];
+            relist();
+            ytSearch(/караоке|karaoke/i.test(text) ? text : text + ' караоке', own, function (err, cards) {
+                if (dead || own.dead || yown !== own || yq !== key) return;
+                yown = null;
+                yl = err ? [] : karYtSongs(cards);
+                yst = err ? 'err' : yl.length ? 'ok' : 'none';
+                relist();
+            });
+        }
+        function sameItem(a, b) { return a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && ((!!a.ys && !!b.ys && a.ys.id === b.ys.id) || (!!a.hy && !!b.hy) || (!!a.hp && !!b.hp))); }
+        /** Пришли песни с YouTube (или «ищем…»): список поиска заново, фокус — на той же строке, где был. */
+        function relist() {
+            if (dead || !srch || cat !== 'find' || artist || query.replace(/\s/g, '').length < 2) return;
+            var cur = list[at], i, n = vis();
+            list = findCompose(fL);
+            for (i = 0; i < list.length; i++) if (sameItem(list[i], cur)) { at = i; break; }
+            if (at > list.length - 1) at = Math.max(0, list.length - 1);
+            if (at < off) off = at; else if (at >= off + n) off = at - n + 1;
+            if (!list.length && area === 'rows') area = 'kb';
+            paintHead(); paintRows(); paint();
+        }
+        /** Номер песни в её разделе: после строки-заголовка — снова с 1 (заголовки — только в поиске; в разделах до 900 песен не ищем). */
+        function numAt(L, rq) { if (cat === 'find') for (var i = L - 1; i >= 0; i--) if (list[i] && (list[i].hy || list[i].hp)) return L - i; return L + 1 - rq; }
         /** Набрано меньше 2 букв (как поиск «Стрима») — недавние запросы ({rq}) и «Популярное»; иначе — найденные песни. */
         function findList() {
             if (query.replace(/\s/g, '').length >= 2) return find(query);
-            fAll = fPart = 0;
+            fAll = fPart = fEx = 0; fL = [];
             var o = [], r = karQs(), i, p = d.c.pop || [];
             for (i = 0; i < r.length; i++) o.push({ rq: r[i] });
             for (i = 0; i < p.length && o.length < 60; i++) if (flt === 'all' || d.lg[p[i]] === flt) o.push(p[i]);
@@ -9352,6 +9515,8 @@ var BSStream = (function () {
             abcIn.style.webkitTransform = v; abcIn.style.transform = v;
         }
         function vis() { return KAR_ROWS[karSz()] - (cat === 'art' && !artist && letters.length > 1 ? 1 : 0) - (fltOn() ? 1 : 0); }
+        /** Вид строки: '' — песня, 'art' — исполнитель или недавний запрос (без картинки), 'h' / 'hy' — заголовок раздела (hy — «С YouTube»). */
+        function rowKind(r, k) { flipCls(r, 'bs-kar__row--art', k === 'art'); flipCls(r, 'bs-kar__row--h', k === 'h' || k === 'hy'); flipCls(r, 'bs-kar__row--y', k === 'hy'); }
         /** Строки: у каждой — ключ того, что в ней написано; совпал — строку не трогаем (после сдвига списка на одну песню
          *  меняется одна строка, а не восемь: замер 2.4.48 при CPU ×6 — 20–30 мс пересчёта на шаг). */
         function paintRows() {
@@ -9366,7 +9531,7 @@ var BSStream = (function () {
                     key = 'a' + v.a + '|' + artN(v);
                     if (r.bsKey === key) continue;
                     r.bsKey = key;
-                    flipCls(r, 'bs-kar__row--art', true);
+                    rowKind(r, 'art');
                     r.bsN.textContent = v.l; r.bsS.textContent = v.a; r.bsA.textContent = karSongs(artN(v)); r.bsD.textContent = ''; r.bsQ.textContent = '›';
                     flipCls(r.bsQ, 'bs-kar__qm--in', false);
                     continue;
@@ -9375,19 +9540,29 @@ var BSStream = (function () {
                     key = 'r' + v.rq;
                     if (r.bsKey === key) continue;
                     r.bsKey = key;
-                    flipCls(r, 'bs-kar__row--art', true);
+                    rowKind(r, 'art');
                     r.bsN.textContent = '↺'; r.bsS.textContent = v.rq; r.bsA.textContent = 'Недавний запрос'; r.bsD.textContent = ''; r.bsQ.textContent = '›';
                     flipCls(r.bsQ, 'bs-kar__qm--in', false);
                     continue;
                 }
-                x = typeof v === 'number' ? d.s[v] : null;
+                if (v && (v.hy || v.hp)) {                           // заголовок раздела поиска: «С YouTube», «Похожие»
+                    var ht = v.hy ? yHead() : ['Похожие', v.hp === 2 ? 'ещё из каталога' : 'совпали не все слова'];
+                    key = 'h' + ht[0] + '|' + ht[1];
+                    if (r.bsKey === key) continue;
+                    r.bsKey = key;
+                    rowKind(r, v.hy ? 'hy' : 'h');
+                    r.bsN.textContent = ''; r.bsS.textContent = ht[0]; r.bsA.textContent = ht[1]; r.bsD.textContent = ''; r.bsQ.textContent = '';
+                    flipCls(r.bsQ, 'bs-kar__qm--in', false);
+                    continue;
+                }
+                x = typeof v === 'number' ? d.s[v] : v && v.ys ? v.ys : null;
                 if (!x) { flipCls(r, 'hide', true); r.bsKey = ''; continue; }
-                var inq = q.indexOf(x.id) >= 0;
-                key = 's' + v + '|' + (off + i - rq) + '|' + inq;
+                var inq = q.indexOf(x.id) >= 0, num = numAt(off + i, rq);
+                key = 's' + (typeof v === 'number' ? v : 'y' + x.id) + '|' + num + '|' + inq;
                 if (r.bsKey === key) continue;
                 r.bsKey = key;
-                flipCls(r, 'bs-kar__row--art', false);
-                r.bsN.textContent = String(off + i + 1 - rq);
+                rowKind(r, '');
+                r.bsN.textContent = String(num);
                 var src = 'https://i.ytimg.com/vi/' + x.id + '/mqdefault.jpg';
                 if (r.bsImg.getAttribute('src') !== src) r.bsImg.setAttribute('src', src);
                 r.bsS.textContent = x.s; r.bsA.textContent = x.a || ' '; r.bsD.textContent = karDur(x.d);
@@ -9459,7 +9634,9 @@ var BSStream = (function () {
             fEl = el;
             if (el) flipCls(el, 'focus', true);
             for (var i = 0; i < catEls.length; i++) flipCls(catEls[i], 'bs-kar__cat--on', cats[i].id === cat);
-            var h = srch && area === 'kb' ? 'Песни ищутся сразу, пока набираете · «Назад» — к разделам' : area === 'q' ? 'ОК на песне очереди — петь следующей, выше, ниже, убрать' : area === 'btns' && btnAt === 0 ? 'Гости добавляют песни со своих телефонов по QR-коду' : hint.bsText;
+            var lv = area === 'rows' ? list[at] : null;
+            var h = srch && area === 'kb' ? 'Песни ищутся сразу, пока набираете · «Назад» — к разделам' : area === 'q' ? 'ОК на песне очереди — петь следующей, выше, ниже, убрать' : area === 'btns' && btnAt === 0 ? 'Гости добавляют песни со своих телефонов по QR-коду' :
+                lv && lv.hy ? (yst === 'err' ? 'ОК — искать на YouTube ещё раз' : 'Ниже — песни с YouTube: ОК на песне — в очередь, как из каталога') : lv && lv.hp ? (lv.hp === 2 ? 'Ниже — ещё песни из каталога, похожие на запрос' : 'Ниже — песни, где совпали не все слова') : hint.bsText;
             if (h && hint.textContent !== h) hint.textContent = h;
         }
         function rowsAt(n) {                                   // фокус на песню n: список едет так, чтобы она была видна
@@ -9547,6 +9724,8 @@ var BSStream = (function () {
         function kChanged() {
             KB.show(query);
             clearTimeout(findT);
+            clearTimeout(ytT); ytT = 0;                             // песни с YouTube — только после паузы набора, не на каждую букву
+            if (yq && yq !== yKey()) yStop();                       // запрос другой — прежний ответ YouTube не нужен
             findT = setTimeout(function () { findT = 0; if (!dead && srch && d) { var t0 = Date.now(); setCat('find'); paint(); findMs = Date.now() - t0; } }, KAR_FIND_MS);
         }
         /** Войти в поиск: клавиатура вместо разделов, очередь скрыта; запрос — пустой, недавние и «Популярное». */
@@ -9566,6 +9745,7 @@ var BSStream = (function () {
         function kClose() {
             var b = srchBack;
             clearTimeout(findT); findT = 0;
+            yStop();                                                // ушли из поиска — YouTube не ждём
             srch = false; srchBack = null;
             flipCls(html, 'bs-kar--find', false);
             searchEl.textContent = voiceOk() ? 'Песня или исполнитель · можно голосом 🎤' : 'Песня или исполнитель';   // поиск снова — с пустого, как в «Стриме»
@@ -9612,7 +9792,8 @@ var BSStream = (function () {
                 }
             });
         }
-        function curSong() { var v = list[at]; return d && typeof v === 'number' && d.s[v] ? d.s[v] : null; }
+        /** Песня в фокусе; с YouTube — сначала в каталог экрана (karYtAdd), дальше — как песня каталога. */
+        function curSong() { var v = list[at]; if (!d || v === undefined || v === null) return null; if (typeof v === 'number') return d.s[v] || null; return v.ys ? karYtAdd(d, v.ys) : null; }
         function toggleQueue(x) {
             var q = karIds(KAR_Q), i = q.indexOf(x.id);
             if (i >= 0) q.splice(i, 1); else q.push(x.id);
@@ -9632,7 +9813,9 @@ var BSStream = (function () {
         function enter() {
             if (area === 'search') return kOpen();
             if (area === 'kb') { var kk = alive(kEl) || KB.first(); if (kk && kk.bsAct) kk.bsAct(kk); return paint(); }
-            if (srch && area === 'rows' && list[at] && list[at].rq) { query = String(list[at].rq).slice(0, Q_MAX); KB.show(query); clearTimeout(findT); setCat('find'); rowsAt(0); return paint(); }
+            if (srch && area === 'rows' && list[at] && list[at].rq) { query = String(list[at].rq).slice(0, Q_MAX); KB.show(query); clearTimeout(findT); if (yq && yq !== yKey()) yStop(); setCat('find'); rowsAt(0); return paint(); }
+            // строка-заголовок раздела: «С YouTube» после ошибки — искать ещё раз; иначе ничего (песни — строками ниже)
+            if (srch && area === 'rows' && list[at] && (list[at].hy || list[at].hp)) { if (list[at].hy && yst === 'err') { yStop(); yGo(); } return paint(); }
             if (area === 'flt') { fltSet(KAR_FLT[fltAt].id); return paint(); }
             if (area === 'cats') { catNow(); area = list.length ? (cat === 'art' && letters.length > 1 ? 'abc' : 'rows') : area; if (area === 'rows') rowsAt(at); return paint(); }
             if (area === 'abc') { var L = letters[abcAt]; if (L) { area = 'rows'; off = Math.min(L.i, Math.max(0, list.length - vis())); rowsAt(L.i); } return paint(); }
@@ -9720,9 +9903,9 @@ var BSStream = (function () {
         };
         this.pause = function () { karUnder(false); };
         this.stop = function () {};
-        this.destroy = function () { dead = true; clearTimeout(findT); clearTimeout(idxT); if (KB) KB.stop(); clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
+        this.destroy = function () { dead = true; clearTimeout(findT); clearTimeout(idxT); yStop(); if (KB) KB.stop(); clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
         // для проверок (tests/run.cjs, браузер)
-        this.bs = { move: move, enter: enter, long: long, back: back, next: karNextShow, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist, srch: srch, query: query, findMs: findMs }; } };
+        this.bs = { move: move, enter: enter, long: long, back: back, next: karNextShow, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist, srch: srch, query: query, findMs: findMs, btn: btnAt, yt: yst, ytOn: ytOn }; } };
     }
     /** Пока открыт «Караоке», экраны Lampa под ним (главная «Стрима» — сотни элементов) не рисуются: экран непрозрачный, а
      *  браузер ТВ всё равно перерисовывал и пересчитывал их на каждое нажатие (замер 2.4.48 при CPU ×6: до 110 мс). */
@@ -9777,6 +9960,9 @@ var BSStream = (function () {
             '.bs-kar__n{width:1.7em;text-align:right;font-size:1.28em;color:' + DIM + ';margin-right:.6em}' +
             '.bs-kar__img{width:4.1em;height:2.3em;object-fit:cover;border-radius:.35em;margin-right:.75em;background:#1A2340}' +
             '.bs-kar__row--art .bs-kar__img{display:none}' +
+            // заголовок раздела в поиске («С YouTube», «Похожие»): без картинки, номера и кружка, фон экрана; «С YouTube» — красным
+            '.bs-kar__row--h{background:transparent;padding-left:.9em}.bs-kar__row--h .bs-kar__img,.bs-kar__row--h .bs-kar__n,.bs-kar__row--h .bs-kar__qm{display:none}' +
+            '.bs-kar__row--y .bs-kar__s{color:' + RED + '}.bs-kar__row--y.focus .bs-kar__s{color:' + NIGHT + '}' +
             '.bs-kar__t{' + grow + '}' +
             '.bs-kar__s{font-size:1.35em;font-weight:700;' + ell + ';line-height:1.2}' +
             '.bs-kar__a{font-size:1.28em;color:' + FOG + ';' + ell + ';line-height:1.2}' +
@@ -14709,7 +14895,7 @@ var BSStream = (function () {
                 TR: YL_TR_MODELS, TTS: YL_TTS_MODELS, API: YL_API, KEEP: YL_KEEP } },
         _quiz: { points: quizPoints, places: quizPlaces, podium: quizPodium, shuffle: quizShuffle, pick: quizPick, okQ: quizOkQ, okData: quizOkData, fallback: QZ_FALLBACK, seen: quizSeen, seenAdd: quizSeenAdd,
             casesOk: quizCasesOk, phrase: quizPhrase, chimes: quizChimes, urls: quizUrls, data: quizData, open: quizOpen, force: function (v) { S.qzForce = v; }, cur: function () { return qz().screen || null; }, Screen: QuizScreen, COMP: C_QZ, COLORS: QZ_COLORS },
-        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll, findIn: karFind }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, billRow: svcBillRow, chart: { data: chartData, row: chartRow, fresh: chartFresh, ok: chartOk, URLS: CHART_URLS, KEY: CHART_KEY, TTL: CHART_TTL, OLD: CHART_OLD }, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
+        _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll, findIn: karFind, ytSongs: karYtSongs, ytAdd: karYtAdd, ytKeep: karYtKeep, ytErr: karYtErr }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, billRow: svcBillRow, chart: { data: chartData, row: chartRow, fresh: chartFresh, ok: chartOk, URLS: CHART_URLS, KEY: CHART_KEY, TTL: CHART_TTL, OLD: CHART_OLD }, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },
         wantsEpisode: wantsEpisode, playFailed: playFailed, watchCancelled: watchCancelled, watchVeil: watchVeil, watchDone: watchDone, episodeDrop: episodeDrop, playEpisode: seriesGo, _seriesGo: seriesGo, _sourceRows: sourceRows, _Source: SourceScreen, _playFrom: playFrom, _svcPill: svcPill, _planOf: planOf, _filmPlan: filmPlan, _chipText: chipText, _leftText: leftText, _srcMap: srcMap, _srcRemember: srcRemember, _titleSrc: titleSrc, _seriesPlay: seriesPlay, _trailerPick: trailerPick, _trailerNames: trailerNames, _logoImg: logoImg,

@@ -3116,6 +3116,247 @@ if (process.argv.includes('--quiz-only')) {
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
 
+/* «Караоке»: поиск и песни с YouTube (владелец 2026-12-30: «искал «Любэ» — ни одна песня не вышла, «О море, море» тоже не ищет»).
+ * Каталог — свой, размером с настоящий (3600 песен), из localStorage; YouTube подменён целиком: страница youtube.com/tv,
+ * youtubei/v1/search, картинки i.ytimg.com и мост ядра youtube.html — в настоящий YouTube ни одного запроса. Сверяем: не ТВ
+ * Samsung — «С YouTube» нет и запросов нет (правило 17); на «ТВ Samsung» (BSDevice.samsungApp) «любэ» — «С YouTube» после
+ * паузы набора, ровно один запрос «любэ караоке», эфиры и сборники отброшены, текст не мельче 28/19 px; в очередь — как
+ * песни каталога; песню, которую нельзя показать (мост: error 150), пропускаем — играет следующая, последняя — плеер закрыт;
+ * в каталоге ≥ 5 песен — запроса нет; поиск закрыли до паузы — запроса нет; поиск по каталогу ≤ 16 мс при CPU ×6 (медиана);
+ * «Назад» закрывает экран чисто; ни одной ошибки наших файлов.
+ *   node tests/browser-smoke.mjs --kar-only */
+async function karSmoke(width) {
+    const height = width === 1920 ? 1080 : 720, name = '«Караоке» ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const rep = report['kar_' + width] = { steps: [] }, cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+    const kid = n => ('k' + String(n).padStart(10, '0')).slice(0, 11);
+    const words = ['Туман', 'Рассвет', 'Дорога', 'Ветер', 'Город', 'Звезда', 'Rain', 'Night', 'Summer', 'Yo\'llar', 'Bahor', 'Sevgi'];
+    const s = [], c = { ny: [], kids: [], pop: [], ru: [], world: [], uz: [] };
+    for (let i = 0; i < 3600; i++) { s.push([kid(i), words[i % words.length] + ' ' + (i + 1), 'Исполнитель ' + (i % 90), 150 + i % 200]); c[['ru', 'world', 'uz', 'kids'][i % 4]].push(i); if (i < 100) c.pop.push(i); if (i < 12) c.ny.push(i); }
+    [['Море', 'Кукутики'], ['За четыре моря', 'Блестящие'], ['Ой мороз', 'Хабиб']].concat([1, 2, 3, 4, 5, 6, 7, 8].map(n => ['Песня Алсу ' + n, 'Алсу']))
+        .forEach((x, i) => { s.push(['real' + String(i).padStart(7, '0'), x[0], x[1], 200]); c.ru.push(s.length - 1); });
+    const CAT = { b: 'smoke', s, c };
+    const BAD = ['badvideo001', 'badvideo002'];
+    const lock = (id, title, ch, len, live) => ({ lockupViewModel: { contentId: id, contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+        contentImage: { thumbnailViewModel: { image: { sources: [{ url: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg', width: 480 }] },
+            overlays: [{ thumbnailOverlayBadgeViewModel: { thumbnailBadges: [{ thumbnailBadgeViewModel: live ? { text: 'LIVE', badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE' } : { text: len, badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT' } }] } }] } },
+        metadata: { lockupMetadataViewModel: { title: { content: title }, metadata: { contentMetadataViewModel: { metadataRows: [{ metadataParts: [{ text: { content: ch } }] }, { metadataParts: [{ text: { content: '1 млн просмотров' } }] }] } } } } } });
+    const answer = q => /любэ/i.test(q) ? [lock('goodvideo01', 'Любэ — Конь (караоке)', 'Караоке Тест', '4:05'), lock('badvideo001', 'Любэ — Комбат (караоке)', 'Караоке Тест', '5:00'),
+        lock('livevideo01', 'Любэ — эфир', 'Канал', '', true), lock('longvideo01', 'Любэ — все песни (сборник)', 'Канал', '1:05:00'), lock('goodvideo02', 'Любэ — Позови меня тихо по имени', 'Минусовки', '4:30'),
+        lock('badvideo002', 'Любэ — Атас (караоке)', 'Караоке Тест', '3:30')] : /море/i.test(q) ? [lock('antonovmore', 'Юрий Антонов — Море (караоке)', 'Караоке Ру', '3:50')] : [];
+    const yt = { tv: 0, search: [], other: [], bridge: [] };
+    const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
+    const page = await bctx.newPage();
+    page.on('pageerror', e => { const st = String(e.stack || e.message); if (OURS.test(st)) report.ourErrors.push(st.split('\n').slice(0, 3).join(' | ')); });
+    try {
+        await page.addInitScript(([cat]) => { try {
+            const ls = { bs_gh_update: 'false', bs_look_asked: '1', bs_home_style: 'stream', bs_kar_q: '[]', bs_kar_recent: '[]', bs_kar_fav: '[]', bs_kar_qs: '[]', bs_stream_kb: 'ru' };
+            for (const k in ls) localStorage.setItem(k, ls[k]);
+            localStorage.setItem('bs_kar_data', JSON.stringify({ t: Date.now(), d: cat }));
+            ['bs_kar_yt', 'bs_yt_ctx', 'bs_yt'].forEach(k => localStorage.removeItem(k));
+        } catch (e) {} }, [CAT]);
+        await bctx.route(/\/karaoke\.json(\?|$)/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(CAT) }));
+        // весь YouTube — подменён; неизвестный адрес — 404 и в отчёт (в настоящий YouTube не ходим)
+        await bctx.route(/^https?:\/\/([\w-]+\.)*(youtube\.com|ytimg\.com|googlevideo\.com|youtube-nocookie\.com)\//, r => {
+            const u = r.request().url(), m = r.request().method();
+            if (m === 'OPTIONS') return r.fulfill({ status: 204, headers: cors, body: '' });
+            if (/^https:\/\/(i\.ytimg\.com|img\.youtube\.com)\//.test(u)) return r.fulfill({ status: 200, contentType: 'image/png', headers: cors, body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+            if (/^https:\/\/www\.youtube\.com\/tv(\?|$)/.test(u)) { yt.tv++; return r.fulfill({ status: 200, contentType: 'text/html', headers: cors, body: '<html><script>var ytcfg={"INNERTUBE_CONTEXT":{"client":{"clientName":"TVHTML5","clientVersion":"7.20261230.00.00","hl":"ru"}},"INNERTUBE_CONTEXT_CLIENT_NAME":7};</script></html>' }); }
+            if (/^https:\/\/www\.youtube\.com\/youtubei\/v1\/search/.test(u) && m === 'POST') {
+                let q = ''; try { q = JSON.parse(r.request().postData() || '{}').query || ''; } catch (e) {}
+                yt.search.push({ q, at: Date.now() });
+                return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ contents: { sectionListRenderer: { contents: [{ itemSectionRenderer: { contents: answer(q) } }] } } }) });
+            }
+            yt.other.push(m + ' ' + u.slice(0, 120));
+            return r.fulfill({ status: 404, headers: cors, body: '' });
+        });
+        // мост ядра youtube.html (тот же договор postMessage, что у настоящего): хорошее видео — ready и «играет», плохое — error 150
+        await bctx.route(/\/youtube\.html\?/, r => {
+            const u = new URL(r.request().url());
+            yt.bridge.push({ id: u.searchParams.get('videoId'), b: u.searchParams.get('bridgeId'), at: Date.now() });
+            r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body><script>' +
+                'var q={};location.search.slice(1).split("&").forEach(function(p){var a=p.split("=");q[a[0]]=decodeURIComponent(a[1]||"")});' +
+                'var bid=q.bridgeId||"",vid=q.videoId||"",bad=' + JSON.stringify(BAD) + '.indexOf(vid)>=0,t=0;' +
+                'function send(type,data){parent.postMessage({bridgeId:bid,type:type,data:data||{}},"*")}' +
+                'setTimeout(function(){if(q.autoplay==="0")return;if(bad)return send("error",{error:150});send("ready");send("stateChange",{state:1});' +
+                'setInterval(function(){t+=0.25;send("time",{currentTime:t,duration:240,playerState:1,playbackQuality:"hd720"})},250)},400);' +
+                'send("bridgeReady");</script></body></html>' });
+        });
+        await page.goto(base + 'index.html');
+        const up = await page.waitForFunction(() => !!window.Lampa && !!Lampa.Activity && !!window.BSStream && !!BSStream._svc && !!BSStream._svc.kar && !!window.BSDevice && !!window.appready, null, { timeout: 90000 }).then(() => true, () => false);
+        if (!up) return fail(name + ': Lampa не загрузилась за 90 с');
+        await page.waitForTimeout(1500);
+        await page.evaluate(() => { window.__kn = []; const N = Lampa.Noty.show; Lampa.Noty.show = function (x) { window.__kn.push(String(x)); return N.apply(this, arguments); }; });
+        const st = () => page.evaluate(() => { const a = Lampa.Activity.active(), cmp = a && a.activity && a.activity.component; return cmp && cmp.bs && a.component === 'bs_karaoke' ? cmp.bs.state() : null; });
+        const open = async () => {
+            await page.evaluate(() => Lampa.Activity.push({ url: '', title: 'Караоке', component: 'bs_karaoke', page: 1 }));
+            await page.waitForSelector('.activity--active .bs-kar__row:not(.hide)', { timeout: 20000 });
+            await page.waitForTimeout(600);
+        };
+        const search = async () => {   // нажатие на поле поиска (касание: tap → ОК), как пальцем; Playwright click ждал конца анимации экрана
+            await page.evaluate(() => { const e = document.querySelector('.activity--active .bs-kar__search'); if (e) e.click(); });
+            await page.waitForTimeout(400); const x = await st(); if (!x || !x.srch) fail(name + ': поиск не открылся (' + JSON.stringify(x) + ')');
+        };
+        const type = async (txt, gap) => {
+            for (const ch of txt) {
+                const okk = await page.evaluate(ch => { const k = [...document.querySelectorAll('.activity--active .bs-kar .bs-ss__key')].find(e => e.textContent === ch); if (k) k.click(); return !!k; }, ch === ' ' ? 'Пробел' : ch);
+                if (!okk) fail(name + ': нет клавиши «' + ch + '»');
+                await page.waitForTimeout(gap || 150);
+            }
+        };
+        const clear = () => page.evaluate(() => { const k = document.querySelector('.activity--active .bs-kar .bs-ss__key[data-act="clear"]'); if (k) k.click(); });
+        const rows = () => page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-kar__row:not(.hide)')].map(r => ({ h: /bs-kar__row--h/.test(r.className),
+            s: r.querySelector('.bs-kar__s').textContent, a: r.querySelector('.bs-kar__a').textContent, d: r.querySelector('.bs-kar__d').textContent, n: r.querySelector('.bs-kar__n').textContent,
+            fs: Math.min(...['.bs-kar__s', '.bs-kar__a'].map(q => parseFloat(getComputedStyle(r.querySelector(q)).fontSize))), f: /(^| )focus( |$)/.test(r.className) })));
+        const K = () => page.evaluate(() => { const k = BSStream._svc.kar.st(); return { now: k.now, playing: !!k.playing, screen: !!k.screen, q: JSON.parse(localStorage.getItem('bs_kar_q') || '[]'), rec: JSON.parse(localStorage.getItem('bs_kar_recent') || '[]'),
+            yt: JSON.parse(localStorage.getItem('bs_kar_yt') || '[]').map(x => x[0]), opened: !!(Lampa.Player.opened && Lampa.Player.opened()), comp: Lampa.Activity.active().component }; });
+        const key = async (k, n) => { for (let i = 0; i < (n || 1); i++) { await page.keyboard.press(k); await page.waitForTimeout(120); } await page.waitForTimeout(200); };
+
+        // 1. не ТВ Samsung (браузер): «С YouTube» нет, в YouTube ни одного запроса (правило 17)
+        const avail0 = await page.evaluate(() => BSStream._yt && BSStream._yt.avail ? BSStream._yt.avail() : null);
+        await open(); await search(); await type('любэ'); await page.waitForTimeout(2500);
+        const r0 = await rows();
+        rep.steps.push({ browser: { avail: avail0, rows: r0.length, yt: yt.search.length, tv: yt.tv } });
+        if (avail0 !== false) fail(name + ': в браузере раздел YouTube считается доступным (' + avail0 + ')');
+        if (yt.search.length || yt.tv) fail(name + ': не ТВ Samsung — запрос в YouTube всё равно ушёл (' + yt.search.length + ' поиск, ' + yt.tv + ' /tv)');
+        if (r0.some(x => x.h && /YouTube/.test(x.s))) fail(name + ': не ТВ Samsung — на экране «С YouTube»');
+        await key('Escape'); await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(700);
+
+        // 2. «ТВ Samsung»: «любэ» — в каталоге нет; после паузы набора — один запрос и «С YouTube»
+        await page.evaluate(() => { window.BSDevice.samsungApp = function () { return true; }; });
+        await open(); await search();
+        await type('любэ', 150);
+        await page.waitForTimeout(400);
+        const early = yt.search.length;
+        let r1 = [];
+        for (let i = 0; i < 30 && !(r1.some(x => x.h) && r1.filter(x => !x.h).length >= 3); i++) { await page.waitForTimeout(150); r1 = await rows(); }
+        await page.waitForTimeout(1200);
+        r1 = await rows();
+        rep.steps.push({ lube: { early, search: yt.search.map(x => x.q), tv: yt.tv, rows: r1 } });
+        if (early) fail(name + ': запрос в YouTube ушёл раньше паузы набора (через 0,4 с после последней буквы)');
+        if (yt.search.length !== 1 || yt.search[0].q !== 'любэ караоке') fail(name + ': «любэ» — ждали ровно один запрос «любэ караоке», а было: ' + JSON.stringify(yt.search.map(x => x.q)));
+        const hd = r1.find(x => x.h), songs = r1.filter(x => !x.h);
+        if (!hd || hd.s !== 'С YouTube') fail(name + ': нет строки «С YouTube» (' + JSON.stringify(r1) + ')');
+        // видно 4–5 строк (размер интерфейса): песни по порядку ответа без эфира и сборника; всего — заголовок и 4 песни
+        const want = ['Любэ — Конь (караоке)', 'Любэ — Комбат (караоке)', 'Любэ — Позови меня тихо по имени', 'Любэ — Атас (караоке)'], n1 = ((await st()) || {}).n;
+        if (songs.length < 3 || songs.map(x => x.s).join('|') !== want.slice(0, songs.length).join('|') || n1 !== 5)
+            fail(name + ': песни с YouTube не те (эфир и сборник должны быть отброшены): ' + JSON.stringify(songs.map(x => x.s)) + ', всего строк ' + n1);
+        if (songs[0] && (songs[0].a !== 'Караоке Тест' || songs[0].d !== '4:05')) fail(name + ': у песни с YouTube нет канала или длины (' + JSON.stringify(songs[0]) + ')');
+        const small = r1.filter(x => x.fs < minPx - 0.05);
+        if (small.length) fail(name + ': текст строк «С YouTube» мельче ' + minPx + ' px: ' + JSON.stringify(small.map(x => x.s + '=' + x.fs)));
+        if (yt.other.length) fail(name + ': запросы к YouTube мимо подмены: ' + yt.other.slice(0, 3).join(' | '));
+
+        // 3. в очередь — как песни каталога: ОК на «Комбат» (нельзя показать) и «Позови меня»
+        await key('ArrowRight', 12);
+        let s3 = await st();
+        for (let i = 0; i < 8 && s3 && s3.area === 'rows' && s3.at < 2; i++) { await key('ArrowDown'); s3 = await st(); }
+        await key('Enter');
+        await key('ArrowDown'); await key('Enter');
+        const k3 = await K();
+        rep.steps.push({ queued: k3, at: s3 });
+        if (k3.q.join() !== 'badvideo001,goodvideo02') fail(name + ': ОК на песнях с YouTube — очередь не та: ' + JSON.stringify(k3.q));
+        if (k3.yt.indexOf('badvideo001') < 0 || k3.yt.indexOf('goodvideo02') < 0) fail(name + ': песни с YouTube из очереди не запомнены (bs_kar_yt: ' + JSON.stringify(k3.yt) + ')');
+
+        // 4. «Назад» — к разделам; «▶ Петь»: первая не показывается — сообщение и следующая песня
+        await key('Escape');
+        await page.evaluate(() => { const c = Lampa.Activity.active().activity.component; c.bs.move('right'); });
+        await page.waitForTimeout(200);
+        for (let i = 0; i < 6; i++) { const x = await st(); if (x && x.area === 'btns' && x.btn === 1) break; await key('ArrowDown'); }
+        const s4 = await st();
+        if (!s4 || s4.area !== 'btns' || s4.btn !== 1) fail(name + ': не дошли до «▶ Петь» (' + JSON.stringify(s4) + ')');
+        await page.evaluate(() => { window.__kn = []; });
+        await key('Enter');
+        let k4 = await K();
+        for (let i = 0; i < 40 && k4.now !== 'goodvideo02'; i++) { await page.waitForTimeout(200); k4 = await K(); }
+        const kn4 = await page.evaluate(() => window.__kn.slice());
+        rep.steps.push({ skip: { k: k4, noty: kn4, bridge: yt.bridge.map(x => x.id + '/' + x.b) } });
+        if (!kn4.some(x => x === 'Это видео нельзя показать — следующее')) fail(name + ': песня, которую нельзя показать, — нет сообщения «Это видео нельзя показать — следующее» (' + JSON.stringify(kn4) + ')');
+        if (k4.now !== 'goodvideo02' || !k4.opened) fail(name + ': после «нельзя показать» не заиграла следующая песня (' + JSON.stringify(k4) + ')');
+        if (k4.rec.indexOf('badvideo001') >= 0) fail(name + ': песня, которую нельзя показать, — в «Пели недавно»');
+        await key('Escape'); await page.waitForTimeout(800);
+        const k4b = await K();
+        if (k4b.opened || k4b.comp !== 'bs_karaoke' || k4b.playing) fail(name + ': «Назад» из песни — не к экрану «Караоке» (' + JSON.stringify(k4b) + ')');
+
+        // 5. тот же запрос ещё раз — из памяти (запроса нет), «Комбат» (уже не показался) — не предлагаем; последняя песня в
+        //    очереди не показывается — плеер закрыт сам, снова «Караоке» (не застревать)
+        const n5 = yt.search.length;
+        await search(); await type('любэ'); await page.waitForTimeout(1800);
+        const r5 = await rows();
+        if (yt.search.length !== n5) fail(name + ': «любэ» второй раз — снова запрос в YouTube (ждали ответ из памяти)');
+        if (!r5.some(x => x.s === 'Любэ — Атас (караоке)') || r5.some(x => x.s === 'Любэ — Комбат (караоке)')) fail(name + ': «любэ» второй раз — песни не те (Комбат уже не показался): ' + JSON.stringify(r5.map(x => x.s)));
+        await key('ArrowRight', 12);
+        for (let i = 0; i < 8; i++) { const f = (await rows()).find(x => x.f); if (f && f.s === 'Любэ — Атас (караоке)') break; await key('ArrowDown'); }
+        await key('Enter');
+        await key('Escape');
+        await page.evaluate(() => { const c = Lampa.Activity.active().activity.component; c.bs.move('right'); });
+        await page.waitForTimeout(200);
+        for (let i = 0; i < 6; i++) { const x = await st(); if (x && x.area === 'btns' && x.btn === 1) break; await key('ArrowDown'); }
+        const s5 = await st(), q5 = (await K()).q;
+        if (!s5 || s5.area !== 'btns' || s5.btn !== 1 || q5.join() !== 'badvideo002') fail(name + ': вторая очередь не та или не дошли до «▶ Петь» (' + JSON.stringify({ s5, q5 }) + ')');
+        await page.evaluate(() => { window.__kn = []; });
+        await key('Enter');
+        let k5 = await K();
+        for (let i = 0; i < 40 && (k5.opened || !yt.bridge.some(x => x.id === 'badvideo002')); i++) { await page.waitForTimeout(200); k5 = await K(); }
+        await page.waitForTimeout(400); k5 = await K();
+        const kn5 = await page.evaluate(() => window.__kn.slice());
+        rep.steps.push({ last: { k: k5, noty: kn5 } });
+        if (!yt.bridge.some(x => x.id === 'badvideo002')) fail(name + ': «▶ Петь» с одной песней — плеер не открылся');
+        if (k5.opened || k5.comp !== 'bs_karaoke' || !kn5.some(x => x === 'Это видео нельзя показать')) fail(name + ': последняя песня не показывается — плеер не закрылся сам или нет сообщения (' + JSON.stringify({ k5, kn5 }) + ')');
+
+        // 6. в каталоге ≥ 5 песен («алсу» — 8) — в YouTube не ищем; поиск закрыли до паузы — тоже не ищем
+        const n6 = yt.search.length;
+        await search(); await type('алсу'); await page.waitForTimeout(2500);
+        const r6 = await rows();
+        if (yt.search.length !== n6) fail(name + ': «алсу» (в каталоге 8 песен) — всё равно запрос в YouTube: ' + JSON.stringify(yt.search.slice(n6).map(x => x.q)));
+        if (r6.some(x => x.h)) fail(name + ': «алсу» — строка «С YouTube» при 8 песнях каталога');
+        const n6s = ((await st()) || {}).n;
+        if (r6.length < 3 || !r6.every(x => x.a === 'Алсу') || n6s !== 8) fail(name + ': «алсу» — не 8 песен Алсу: ' + JSON.stringify(r6.map(x => x.s + '/' + x.a)) + ', всего ' + n6s);
+        // «о море моря»: в каталоге — только по основе слова («Море», «За четыре моря»), как набрано — ни одной: сначала «С YouTube»
+        // (там «Море» Антонова), потом «Похожие» — песни каталога (владелец: «О море, море» не находилось)
+        await clear(); await page.waitForTimeout(300);
+        await type('о море моря'); await page.waitForTimeout(2200);
+        const r6b = await rows(), q6b = yt.search.slice(n6).map(x => x.q);
+        rep.steps.push({ sea: { q: q6b, rows: r6b.map(x => (x.h ? '# ' : '') + x.s + ' / ' + x.a) } });
+        if (q6b.join() !== 'о море моря караоке') fail(name + ': «о море моря» — ждали один запрос «о море моря караоке»: ' + JSON.stringify(q6b));
+        if (!(r6b[0] && r6b[0].h && r6b[0].s === 'С YouTube' && r6b[1] && r6b[1].s === 'Юрий Антонов — Море (караоке)' && r6b[2] && r6b[2].h && r6b[2].s === 'Похожие' && r6b[3] && r6b[3].s === 'Море'))
+            fail(name + ': «о море моря» — ждали «С YouTube» (Антонов), потом «Похожие» («Море»…): ' + JSON.stringify(r6b.map(x => x.s)));
+        const n6b = yt.search.length;
+        await clear(); await page.waitForTimeout(300);
+        await type('кино'); await page.waitForTimeout(500);          // поиск по каталогу прошёл, YouTube ещё ждёт паузы
+        await key('Escape'); await page.waitForTimeout(2000);
+        if (yt.search.length !== n6b) fail(name + ': поиск закрыли до паузы — запрос в YouTube всё равно ушёл: ' + JSON.stringify(yt.search.slice(n6b).map(x => x.q)));
+        await search(); await type('кино'); await page.waitForTimeout(500);
+        await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(2000);
+        if (yt.search.length !== n6b) fail(name + ': экран закрыли до паузы — запрос в YouTube всё равно ушёл: ' + JSON.stringify(yt.search.slice(n6b).map(x => x.q)));
+
+        // 7. поиск по каталогу (3600 песен) при CPU ×6 — медиана ≤ 16 мс (правило 25)
+        await open(); await search();
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+        const fms = [];
+        for (const q of ['ту', 'море моря', 'любэ', 'песня алсу', 'ветер']) { await clear(); await page.waitForTimeout(350); await type(q, 60); await page.waitForTimeout(900); fms.push((await st()).findMs); }
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        const med = fms.slice().sort((a, b) => a - b)[Math.floor(fms.length / 2)];
+        rep.steps.push({ findMsCpu6: fms });
+        if (!(med <= 16)) fail(name + ': поиск по каталогу из 3600 песен при CPU ×6 — ' + med + ' мс (медиана, > 16): ' + fms.join(', '));
+
+        // 8. «Назад» до конца — экран закрыт чисто (класс снят, экран ушёл, ни таймеров, ни запросов)
+        const n8 = yt.search.length;
+        await key('Escape'); await key('Escape'); await key('Escape'); await page.waitForTimeout(1500);
+        const k8 = await K(), cls8 = await page.evaluate(() => ({ on: document.body.classList.contains('bs-kar-on'), kar: !!document.querySelector('.activity--active .bs-kar') }));
+        rep.steps.push({ closed: { k: k8, cls: cls8, yt: yt.search.length - n8 } });
+        if (k8.comp === 'bs_karaoke' || k8.screen || cls8.on || cls8.kar) fail(name + ': «Назад» не закрыл «Караоке» чисто (' + JSON.stringify({ k8, cls8 }) + ')');
+        if (yt.search.length !== n8) fail(name + ': после закрытия — запросы в YouTube (' + (yt.search.length - n8) + ')');
+        if (yt.other.length) fail(name + ': запросы к YouTube мимо подмены: ' + yt.other.slice(0, 3).join(' | '));
+    } finally {
+        await bctx.close();
+    }
+}
+if (process.argv.includes('--kar-only')) {
+    for (const w of [1920, 1280]) { try { await karSmoke(w); } catch (e) { fail('«Караоке» ' + w + ': проверка упала: ' + e.message); } }
+    if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
+    await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
+}
+
 if (process.argv.includes('--voice-only')) {
     for (const w of [1280, 1920]) { try { await voicePlayer(w); } catch (e) { fail('«Озвучка» в плеере ' + w + ': проверка упала: ' + e.message); } }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
