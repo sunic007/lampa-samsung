@@ -251,17 +251,23 @@
 
     /* --- вопросы: quiz.json ветки ny-data (как ny.json), свежая копия — час (новые вопросы к празднику выходят вечером), сети нет — старая копия, нет и её — запасной набор --- */
     function quizUrls() { var o = []; for (var i = 0; i < NY_URLS.length; i++) o.push(NY_URLS[i].replace(/ny\.json$/, 'quiz.json')); return o; }
+    /** Каталог вопросов в cb. Копия старше часа — в cb сразу (лобби не ждёт сети: зависший адрес — до 4 × 12 с), свежая — вторым
+     *  вызовом cb, когда придёт (и в память); копии нет — cb один раз: свежая, сети нет — набор из пакета. */
     function quizData(cb) {
-        var c = null, wait = S.qzWait || (S.qzWait = []);
+        var c = null, old = null, now = Date.now(), wait = S.qzWait || (S.qzWait = []);
         try { c = JSON.parse(lsGet(QZ_DATA) || 'null'); } catch (e) { c = null; }
-        if (c && quizOkData(c.d) && Date.now() - (+c.t || 0) < QZ_DATA_TTL && Date.now() >= (+c.t || 0)) return cb(c.d);
-        wait.push(cb);
+        if (c && quizOkData(c.d)) old = c.d;
+        if (old && now - (+c.t || 0) < QZ_DATA_TTL && now >= (+c.t || 0)) return cb(old);
+        if (old) { try { cb(old); } catch (e) { log('викторина', e && e.message); } }
+        wait.push({ f: cb, got: !!old });
         if (wait.length > 1) return;
         var fin = function (d) {
-            var l = S.qzWait || []; S.qzWait = [];
+            var l = S.qzWait || [], i; S.qzWait = [];
             if (d) lsSet(QZ_DATA, JSON.stringify({ t: Date.now(), d: d }));
-            else d = c && quizOkData(c.d) ? c.d : QZ_FALLBACK;              // сети нет — вчерашний каталог, нет и его — набор из пакета
-            for (var i = 0; i < l.length; i++) { try { l[i](d); } catch (e) { log('викторина', e && e.message); } }
+            for (i = 0; i < l.length; i++) {
+                if (!d && l[i].got) continue;                          // сети нет — старая копия уже у него
+                try { l[i].f(d || old || QZ_FALLBACK); } catch (e) { log('викторина', e && e.message); }   // сети нет — старая копия, нет и её — набор из пакета
+            }
         };
         var urls = quizUrls();
         var go = function (i) {
@@ -670,8 +676,10 @@
             now = c.currentTime;
             if (T.k++ && c.state && c.state !== 'running') return quizMelEnd(A, T, true);
             if (T.ni >= m.n.length && (!m.b || T.bi >= m.b.length) && now >= T.end + 0.25) return quizMelEnd(A, T, false);
-            t = T.t0 + Math.min(T.nb, T.bb) * T.sp;
-            if (T.ni < m.n.length && t < now - 0.05) { sh = now + 0.05 - t; T.t0 += sh; T.end += sh; }   // ТВ не успевал — дальше в такт, без пачки нот разом
+            t = Infinity;                                          // ближняя незаказанная нота — только у голосов, где ноты ещё есть (без баса — по мелодии)
+            if (T.ni < m.n.length) t = T.t0 + T.nb * T.sp;
+            if (m.b && T.bi < m.b.length) t = Math.min(t, T.t0 + T.bb * T.sp);
+            if (t < now - 0.05) { sh = now + 0.05 - t; T.t0 += sh; T.end += sh; }   // ТВ не успевал — дальше в такт, без пачки нот разом
             end = now + 2.5;
             for (; T.ni < m.n.length && (t = T.t0 + T.nb * T.sp) < end; T.ni += 2) {
                 d = m.n[T.ni + 1] * T.sp;
@@ -703,17 +711,20 @@
     }
     /** Мотив — стоп сразу (пауза, «Назад», выход, ОК «дальше»); фоновая музыка возвращается. */
     function quizMelStop() { var A = QA; if (A && A.tg) quizMelEnd(A, A.tg, true); }
+    /** Мотив m звучит сейчас: шина его, не доиграл, не оборван (звук уснул, сбой — quizMelTick его уже снял). */
+    function quizMelOn(m) { var A = QA; return !!(m && A && A.tg && A.tg.m === m); }
     /** Все ответили — сколько ещё ждать с показом ответа, мс (0 — не ждать: как раньше, через 0,4 с). Вопрос-мелодия (владелец
      *  2026-12-30: «На 8.8 нет мелодии» — быстрые ответы показывали ответ и обрывали мотив): мотив ещё не начался (ведущий
-     *  договаривает) — проверить через 0,25 с; звучит — до конца + 0,4 с. Не дольше ожидания ведущего + длины мотива + 1 с и не
-     *  позже конца времени; звука нет (melNo) — не ждать. c — вопрос {mel, openL, endMax, melAt, melEnd, melNo} по часам ТВ. */
+     *  договаривает) — проверить через 0,25 с, не дольше ожидания ведущего + длины мотива + 1 с от открытия; начался — пока он
+     *  правда звучит (quizMelOn, раз в 0,25 с: доиграл, оборван, звук уснул — сразу). Всё — не позже конца времени (endMax);
+     *  звука нет (melNo: quizMelPlay вернул 0, пауза активности) — не ждать. c — вопрос {mel, openL, endMax, melAt, melNo}. */
     function quizMelHold(c, now) {
-        var cap;
+        var lim;
         if (!c || !c.mel || c.melNo) return 0;
-        cap = Math.min((c.openL || now) + QZ_MEL_WAIT + Math.round(quizMelDur(c.mel) * 1000) + 1000, c.endMax || Infinity);
-        if (now >= cap) return 0;
-        if (!c.melAt) return Math.min(250, cap - now);
-        return Math.max(0, Math.min(c.melEnd + 400, cap) - now);
+        lim = c.endMax || Infinity;
+        if (!c.melAt) lim = Math.min(lim, (c.openL || now) + QZ_MEL_WAIT + Math.round(quizMelDur(c.mel) * 1000) + 1000);
+        else if (!quizMelOn(c.mel)) return 0;
+        return now < lim ? Math.min(250, lim - now) : 0;
     }
     function quizTickMode(on) { if (QA && QA.tick !== !!on) { QA.tick = !!on; quizMusicLevel(); } }
     /** Звук игры: new — новый вопрос, tick — секунда (hi — последние три), end — время вышло, ok — правильный ответ,
@@ -811,10 +822,12 @@
     /** Для проверок (browser-smoke, run.cjs): что ведущий начал, договорил, что оборвано. Пишет, только если проверка включила S.qzTrace. */
     function quizTrace(ev, x) { var T = S.qzTrace; if (T && T.length < 400) T.push({ t: Date.now(), ev: ev, x: String(x || '').slice(0, 60) }); }
     /** Замолчать: звучащее и очередь. */
-    function quizHush() { var Z = qz(); quizTrace('hush'); Z.queue = []; clearTimeout(Z.gapT); Z.gapT = 0; Z.gapUntil = 0; Z.sayN++; quizStop(); quizMusicLevel(); quizMelStop(); }   // и мотив вопроса-мелодии (пауза, «Назад», выход)
+    /** Ведущий — замолчать сразу (очередь, паузы, фраза). Мотив вопроса-мелодии не трогает: сбой голоса (квота, сеть) мелодию не обрывает. */
+    function quizHushVoice() { var Z = qz(); quizTrace('hush'); Z.queue = []; clearTimeout(Z.gapT); Z.gapT = 0; Z.gapUntil = 0; Z.sayN++; quizStop(); quizMusicLevel(); }
+    function quizHush() { quizHushVoice(); quizMelStop(); }   // и мотив вопроса-мелодии (пауза, «Назад», выход)
     /** Фразы, что ещё не начались, — не нужны (звучащая договаривает): начинается мотив вопроса-мелодии. */
     function quizDrop() { qz().queue = []; quizMusicLevel(); }
-    function quizVoiceOff() { var Z = qz(), k; Z.tq = []; clearTimeout(Z.tqT); Z.tqT = 0; quizHush(); for (k in Z.tts) if (Z.tts.hasOwnProperty(k)) quizFree(Z.tts[k]); Z.tts = {}; }
+    function quizVoiceOff() { var Z = qz(), k; Z.tq = []; clearTimeout(Z.tqT); Z.tqT = 0; quizHushVoice(); for (k in Z.tts) if (Z.tts.hasOwnProperty(k)) quizFree(Z.tts[k]); Z.tts = {}; }
     /** Падежи имени игрока — один запрос к текстовой модели при входе; cb(падежи или null). Память — на запуск. */
     function quizCases(name, cb) {
         var Z = qz(), k = name.toLowerCase(), plain = function (s) { return s.toLowerCase().replace(/ё/g, 'е'); };
@@ -937,7 +950,7 @@
             G.N = quizGet(QZ_NUM, QZ_NUMS, 10);
             setPh('lobby');
             paintLobby();
-            quizData(function (d) { if (dead) return; dataD = d; setsC = null; paintLobby(); });
+            quizData(function (d) { if (dead) return; dataD = d; setsC = null; if (G.ph === 'lobby') paintLobby(); });   // свежая копия может прийти посреди игры — следующей игре
             room();
         }
         function setPh(ph) {
@@ -1280,7 +1293,7 @@
             if (!c || G.ph !== 'q' || !p || c.who.indexOf(m.pid) < 0 || m.q !== c.n || c.ans.hasOwnProperty(m.pid) || typeof m.a !== 'number' || m.a < 0 || m.a > 3) return;
             c.ans[m.pid] = { a: m.a, t: Math.max(0, +m.t || 0) };
             paintGot();
-            if (allIn()) revealSoon();                             // все ответили — сразу дальше (мелодию — дослушать)
+            if (allIn()) { quizTrace('all', c.mel ? c.mel.id : String(c.n)); revealSoon(); }   // все ответили — сразу дальше (мелодию — дослушать)
         }
         /** Все ответили — ответ через 0,4 с; вопрос-мелодия — когда доиграет мотив (quizMelHold: быстрые ответы его не обрывают). */
         function revealSoon() {
@@ -1372,9 +1385,16 @@
             if (quizBusy() && Date.now() < until) { timers.mel = setTimeout(function () { melGo(c, until); }, 100); return; }
             quizDrop();
             d = quizMelPlay(c.mel);
-            c.melAt = Date.now(); c.melEnd = d > 0 ? c.melAt + Math.round(d * 1000) : 0; c.melNo = !(d > 0);   // для quizMelHold: все ответили — ждём конца мотива
+            c.melAt = Date.now(); c.melEnd = d > 0 ? c.melAt + Math.round(d * 1000) : 0; c.melNo = !(d > 0);   // для quizMelHold: начат (дальше — звучит ли), конец по плану, звука нет
             flip(E.count, 'bs-qz__eq--on', d > 0);
-            if (d > 0) timers.mel = setTimeout(function () { if (G.cur === c) flip(E.count, 'bs-qz__eq--on', false); }, Math.round(d * 1000) + 200);
+            if (d > 0) melEq(c);
+        }
+        /** Эквалайзер — пока мотив правда звучит: кончился сам (доиграл, звук уснул, сбой) — стоп, не пляшет в тишине. */
+        function melEq(c) {
+            clearTimeout(timers.mel);
+            if (dead || G.cur !== c) return;
+            if (!quizMelOn(c.mel)) return flip(E.count, 'bs-qz__eq--on', false);
+            timers.mel = setTimeout(function () { melEq(c); }, 250);
         }
         function eqOff() { flip(E.count, 'bs-qz__eq', false); flip(E.count, 'bs-qz__eq--on', false); }
         /** Конец времени + запас: последний опрос (ответы, пришедшие в последнюю секунду) — и показать ответ. */
@@ -1744,7 +1764,7 @@
             // меню закрыли снаружи (поверх открыли другой экран): пульт не должен остаться мёртвым (ревью P3-6)
             if (menuOpen) { menuOpen = false; menuAct = null; if (G.ph === 'hold') back(); }
         };
-        this.pause = function () { var c = G.cur; qz().paused = true; quizUnder(false); quizHush(); quizMusicOff(); clearTimeout(timers.mel); flip(E.count, 'bs-qz__eq--on', false); if (c && c.mel && !c.melAt) c.melNo = true; };   // экран закрыла другая активность — голос, музыка и мотив молчат, эквалайзер стоит (мотив не повторяем)
+        this.pause = function () { var c = G.cur; qz().paused = true; quizUnder(false); quizHush(); quizMusicOff(); clearTimeout(timers.mel); flip(E.count, 'bs-qz__eq--on', false); if (c && c.mel) c.melNo = true; };   // экран закрыла другая активность — голос, музыка и мотив молчат, эквалайзер стоит (мотив не повторяем)
         this.stop = function () {};
         this.destroy = function () {
             var B = quizApi();

@@ -18581,24 +18581,30 @@ async function serviceTests() {
         Object.keys(called).forEach(n => { if (!new RegExp('function ' + n + '\\s*\\(|\\b' + n + '\\s*=\\s*function\\b').test(s78)) miss.push(n); });
         t('викторина: все вызванные quiz…() определены (' + Object.keys(called).length + ' имён' + (miss.length ? '; нет: ' + miss.join(', ') : '') + ')', Object.keys(called).length > 40 && !miss.length);
     }
-    {   // quiz.json свежий час, не сутки (2026-12-30: новые вопросы к Новому году выходят вечером — ТВ берёт их через ≤ 1 ч); сети нет — старая копия
-        const qd = (age, ok) => {
-            const now = Date.now(), OLD = { q: [{ id: 'old1', q: 'Старый вопрос?', a: ['А', 'Б', 'В', 'Г'], c: 0 }] }, NEW = { q: [{ id: 'new1', q: 'Новый вопрос?', a: ['А', 'Б', 'В', 'Г'], c: 1 }] };
-            const D = load('bsstream.js', 'BSStream', { bs_quiz_data: JSON.stringify({ t: now - age, d: OLD }) }), calls = [];
+    {   // quiz.json: свежая копия — час (2026-12-30: новые вопросы к Новому году выходят вечером); старше часа — сразу её (лобби не ждёт
+        // сеть: зависший адрес — до 4 × 12 с, ревью 55ec605 timing-1), свежая — вторым вызовом, когда придёт; сети нет — старая копия
+        const OLD = { q: [{ id: 'old1', q: 'Старый вопрос?', a: ['А', 'Б', 'В', 'Г'], c: 0 }] }, NEW = { q: [{ id: 'new1', q: 'Новый вопрос?', a: ['А', 'Б', 'В', 'Г'], c: 1 }] };
+        const qd = (age, mode) => {                               // mode: ok — отвечает, fail — 503, hang — молчит
+            const now = Date.now(), D = load('bsstream.js', 'BSStream', age === null ? {} : { bs_quiz_data: JSON.stringify({ t: now - age, d: OLD }) }), calls = [], got = [], Q = D.M._quiz || {};
             function X() {}
             X.prototype.open = function (m, u) { calls.push(u); };
-            X.prototype.send = function () { this.readyState = 4; this.status = ok ? 200 : 503; this.responseText = ok ? JSON.stringify(NEW) : ''; this.onreadystatechange(); };
+            X.prototype.send = function () { if (mode === 'hang') return; this.readyState = 4; this.status = mode === 'ok' ? 200 : 503; this.responseText = mode === 'ok' ? JSON.stringify(NEW) : ''; this.onreadystatechange(); };
             X.prototype.abort = function () {};
             D.ctx.XMLHttpRequest = X;
-            let got = null; (D.M._quiz || {}).data(d => { got = d; });
+            Q.data(d => { got.push(d === Q.fallback ? 'fallback' : d && d.q && d.q[0] ? d.q[0].id : '?'); });
             const st = JSON.parse(D.store.bs_quiz_data || 'null');
-            return { calls: calls.length, id: got && got.q && got.q[0] && got.q[0].id, saved: st && st.d && st.d.q[0].id, fresh: !!st && st.t > now - 60000 };
+            return { calls: calls.length, got: got.join(), saved: st && st.d && st.d.q[0].id, fresh: !!st && st.t > now - 60000 };
         };
-        const a = qd(2 * 3600000, true), b = qd(30 * 60000, true), c = qd(2 * 3600000, false), e = qd(3 * 86400000, false);
-        t('викторина, quiz.json: копии 2 ч — берём заново (новые вопросы, сохранены) (' + JSON.stringify(a) + ')', a.calls >= 1 && a.id === 'new1' && a.saved === 'new1' && a.fresh);
-        t('викторина, quiz.json: копии 30 мин — сеть не трогаем, старая копия (' + JSON.stringify(b) + ')', b.calls === 0 && b.id === 'old1');
-        t('викторина, quiz.json: копии 2 ч, сети нет — старая копия, не запасной набор (' + JSON.stringify(c) + ')', c.calls >= 1 && c.id === 'old1' && c.saved === 'old1' && !c.fresh);
-        t('викторина, quiz.json: копии 3 дня, сети нет — всё равно старая копия (' + JSON.stringify(e) + ')', e.calls >= 1 && e.id === 'old1');
+        const a = qd(2 * 3600000, 'ok'), b = qd(30 * 60000, 'ok'), c = qd(2 * 3600000, 'fail'), e = qd(3 * 86400000, 'fail'), h = qd(2 * 3600000, 'hang'), n = qd(null, 'ok'), f = qd(null, 'fail');
+        t('викторина, quiz.json: копии 2 ч — сразу она, потом новая (сохранена) (' + JSON.stringify(a) + ')', a.calls >= 1 && a.got === 'old1,new1' && a.saved === 'new1' && a.fresh);
+        t('викторина, quiz.json: копии 30 мин — сеть не трогаем, старая копия (' + JSON.stringify(b) + ')', b.calls === 0 && b.got === 'old1');
+        t('викторина, quiz.json: копии 2 ч, сети нет — старая копия (один раз), не запасной набор (' + JSON.stringify(c) + ')', c.calls >= 1 && c.got === 'old1' && c.saved === 'old1' && !c.fresh);
+        t('викторина, quiz.json: копии 3 дня, сети нет — всё равно старая копия (' + JSON.stringify(e) + ')', e.calls >= 1 && e.got === 'old1');
+        t('викторина, quiz.json: копии 2 ч, адрес завис — лобби получает её сразу, сети не ждёт (' + JSON.stringify(h) + ')', h.calls === 1 && h.got === 'old1');
+        t('викторина, quiz.json: копии нет — ждём сети: пришло — новые, нет — набор из пакета (' + JSON.stringify([n, f]) + ')', n.got === 'new1' && n.saved === 'new1' && f.got === 'fallback' && f.saved === null);
+        const s78q = fs.readFileSync(path.join(__dirname, '..', 'parts', 'bsstream', '78-quiz.js'), 'utf8');
+        t('викторина, quiz.json: второй вызов (свежая копия посреди игры) лобби не рисует — только в лобби',
+            /quizData\(function \(d\) \{ if \(dead\) return; dataD = d; setsC = null; if \(G\.ph === 'lobby'\) paintLobby\(\); \}\)/.test(s78q));
     }
     {   // «Что это за мелодия?» (владелец 2026-12-30: «добавь самую интересную [игру]») — мотивы, вопросы-мелодии, звук
         const MX = load('bsstream.js', 'BSStream', {}), MQ = MX.M._quiz || {}, ML = MQ.mel;
@@ -18680,28 +18686,57 @@ async function serviceTests() {
             // доиграл сам — шина отключена, фон возвращается
             const n3 = F1.st.osc.length; M1.play(tune); const T3 = M1.audio().tg; run1(Math.round(d1 * 1000) + 1500); const osc3 = F1.st.osc.slice(n3);
             t('викторина, мелодия: доиграл — все ноты сыграны, шина и источники отключены, фон 1', !!T3 && osc3.length === nTone && T3.g.off === true && osc3.every(o => o.off) && M1.st().on === false && M1.st().mu === 1);
-            // P1 владельца «На 8.8 нет мелодии»: все ответили сразу (через 0,3 с после открытия) — показ ответа (и стоп мотива) ждёт конца мотива
+            // P1 владельца «На 8.8 нет мелодии» + ревью 55ec605 (timing-3): все ответили — ответ ждёт, пока мотив правда звучит (проверка
+            // раз в 0,25 с; доиграл, оборван, звук уснул — сразу), до начала — не дольше ожидания ведущего + мотива + 1 с, всё — не позже конца времени
             {
-                const H = M1.hold, tn = M1.list[1], dms = Math.round(dur(tn) * 1000), hw = [];
+                const H = M1.hold, tn = M1.list[1], t2 = M1.list[2], dms = Math.round(dur(tn) * 1000), hw = [];
                 if (typeof H !== 'function') hw.push('нет BSStream._quiz.mel.hold');
                 else {
-                    // как экран: все ответили в 1300; мотив начинается в goAt (melGo: melAt, melEnd или melNo — звука нет); ждём, пока hold > 0
-                    const reveal = c => { let t = 1300; for (let k = 0; k < 500; k++) { if (t >= c.goAt && !c.melAt) { c.melAt = c.goAt; c.melEnd = c.melNo ? 0 : c.melAt + dms; } const w = H(c, t); if (!(w > 0)) break; t += w; } return t; };
-                    const r1 = reveal({ mel: tn, openL: 1000, endMax: 16000, goAt: 2500 });          // мотив начался через 1,5 с (ведущий договаривал)
-                    if (r1 < 2500 + dms) hw.push('ответ раньше конца мотива: ' + r1 + ' < ' + (2500 + dms));
-                    if (r1 > 2500 + dms + 1000) hw.push('ответ ждёт дольше мотива + 1 с: ' + r1);
-                    const r2 = reveal({ mel: tn, openL: 1000, endMax: 16000, goAt: 1000, melNo: true });   // звука нет — как раньше
-                    if (r2 !== 1300) hw.push('без звука ждёт: ' + r2);
+                    // как экран: все ответили (t = 0); через go мс melGo — melAt и мотив; at(c, t) — что случилось к t мс; ждём, пока hold > 0 (часы — часы звука)
+                    const sim = (c, go, at) => { const t0 = F1.st.now; for (let k = 0; k < 400; k++) { const t = F1.st.now - t0; if (t >= go && !c.melAt) { c.melAt = F1.st.now; M1.play(c.mel); } if (at) at(c, t); const w = H(c, F1.st.now); if (!(w > 0)) break; run1(w); } const r = F1.st.now - t0; M1.stop(); run1(300); return r; };
+                    const C = o => Object.assign({ mel: tn, openL: F1.st.now - 300, endMax: F1.st.now + 15700 }, o || {});
+                    const r1 = sim(C(), 1200);                                                   // мотив начался через 1,2 с после ответов (ведущий договаривал)
+                    if (r1 < 1200 + dms) hw.push('ответ раньше конца мотива: ' + r1 + ' < ' + (1200 + dms));
+                    if (r1 > 1200 + dms + 1200) hw.push('ответ ждёт дольше мотива + 1,2 с: ' + r1);
+                    const r2 = sim(C({ melNo: true }), 0);                                       // звука нет — как раньше
+                    if (r2 !== 0) hw.push('без звука ждёт: ' + r2);
                     if (H({ openL: 1000, endMax: 16000 }, 1300) !== 0) hw.push('обычный вопрос ждёт');
-                    const r3 = reveal({ mel: tn, openL: 1000, endMax: 4000, goAt: 1000 });            // конец времени раньше конца мотива — не позже него
-                    if (r3 > 4000) hw.push('ждёт дольше конца времени: ' + r3);
+                    const r3 = sim(C(), 0, (c, t) => { if (t >= 1000) F1.st.state = 'suspended'; }); F1.st.state = 'running';   // звук уснул посреди мотива — тишину не ждём
+                    if (r3 > 1000 + 900) hw.push('звук уснул — ждёт тишину: ' + r3);
+                    const r4 = sim(C(), 0, (c, t) => { if (t >= 1000 && M1.st().on) M1.stop(); });   // оборван — не ждём
+                    if (r4 > 1000 + 300) hw.push('оборван — ждёт: ' + r4);
+                    const r5 = sim(C({ endMax: F1.st.now + 3700 }), 0);                          // конец времени раньше конца мотива — не позже него
+                    if (r5 > 3700) hw.push('ждёт дольше конца времени: ' + r5);
+                    const r6 = sim(C(), Infinity);                                               // мотив так и не начался — не дольше 1,5 с + мотив + 1 с от открытия
+                    if (r6 <= 0 || r6 > 1500 + dms + 1000 - 300) hw.push('мотив не начался — ждёт ' + r6);
+                    const r7 = sim(C({ mel: t2 }), 0, (c, t) => { if (!t) M1.play(tn); });       // звучит другой мотив — не ждём
+                    if (r7 !== 0) hw.push('звучит чужой мотив — ждёт: ' + r7);
                 }
-                t('викторина, мелодия (P1 «На 8.8 нет мелодии»): все ответили сразу — ответ (и стоп мотива) после конца мотива +0,4 с, не дольше мотива + 1 с и конца времени; без звука — как раньше' + (hw.length ? ' — ' + hw.join('; ') : ''), !hw.length);
-                t('викторина, мелодия (P1): «все ответили» идёт через revealSoon (quizMelHold), не прямо в reveal через 0,4 с',
-                    /if \(allIn\(\)\) revealSoon\(\);/.test(src78) && !/if \(allIn\(\)\) \{ clearTimeout\(timers\.next\); timers\.next = setTimeout\(reveal, 400\)/.test(src78) && /function revealSoon\(\)[\s\S]{0,300}quizMelHold\(/.test(src78));
-                // пауза активности до начала мотива: мотива не будет (повтора нет) — melNo, иначе «все ответили» ждёт до предела (мотив + 2,5 с)
-                t('викторина, мелодия: пауза активности до начала мотива — melNo (ответ через 0,4 с, без ожидания несыгранного мотива)',
-                    /this\.pause = function \(\) \{ var c = G\.cur;[^\n]*quizHush\(\);[^\n]*clearTimeout\(timers\.mel\);[^\n]*if \(c && c\.mel && !c\.melAt\) c\.melNo = true;/.test(src78));
+                t('викторина, мелодия (P1 «На 8.8 нет мелодии», ревью 55ec605): все ответили — ответ, пока мотив правда звучит (доиграл, оборван, звук уснул — сразу), до начала — не дольше ожидания + мотив + 1 с, не позже конца времени; без звука — как раньше' + (hw.length ? ' — ' + hw.join('; ') : ''), !hw.length);
+                t('викторина, мелодия (P1): «все ответили» идёт через revealSoon (quizMelHold), таймер перепроверяет (не прямо в reveal)',
+                    /if \(allIn\(\)\) \{ quizTrace\('all', [^;]*\); revealSoon\(\); \}/.test(src78) && !/if \(allIn\(\)\) \{ clearTimeout\(timers\.next\); timers\.next = setTimeout\(reveal, 400\)/.test(src78) && /function revealSoon\(\)[\s\S]{0,300}quizMelHold\(/.test(src78)
+                    && /timers\.next = setTimeout\(function \(\) \{ if \(dead \|\| G\.cur !== c \|\| G\.ph !== 'q'\) return; if \(quizMelHold\(c, Date\.now\(\)\) > 0\) return revealSoon\(\); reveal\(\); \}/.test(src78));
+                t('викторина, мелодия: melGo пишет melAt, melEnd и melNo (звука нет — melNo)', /d = quizMelPlay\(c\.mel\);\s*c\.melAt = Date\.now\(\); c\.melEnd = d > 0 \? c\.melAt \+ Math\.round\(d \* 1000\) : 0; c\.melNo = !\(d > 0\);/.test(src78));
+                // пауза активности: мотива дальше не будет (повтора нет) — melNo на любом вопросе-мелодии (ревью 55ec605 timing-2: мотив уже звучал — ждали бы тишину)
+                t('викторина, мелодия: пауза активности — melNo на вопросе-мелодии (начался мотив или нет)',
+                    /this\.pause = function \(\) \{ var c = G\.cur;[^\n]*quizHush\(\);[^\n]*clearTimeout\(timers\.mel\);[^\n]*if \(c && c\.mel\) c\.melNo = true;/.test(src78));
+                t('викторина, мелодия: эквалайзер гаснет, когда мотив кончился сам (melEq смотрит quizMelOn)',
+                    /if \(d > 0\) melEq\(c\);/.test(src78) && /function melEq\(c\) \{[\s\S]{0,200}if \(!quizMelOn\(c\.mel\)\) return flip\(E\.count, 'bs-qz__eq--on', false\);/.test(src78));
+            }
+            // ревью 55ec605 (audio-1): сбой голоса (квота, сеть: quizFail → quizVoiceOff) мотив не обрывает; «замолчать» (пауза, «Назад», выход) — обрывает
+            {
+                const V1 = W1.M._quiz.voice;
+                M1.play(tune); const on1 = M1.st().on; if (typeof V1.off === 'function') V1.off(); const on2 = M1.st().on; V1.hush(); const on3 = M1.st().on; run1(300);
+                t('викторина, мелодия: голос выключен сбоем — мотив звучит дальше; «замолчать» — стоп (' + [on1, on2, on3] + ')', typeof V1.off === 'function' && on1 === true && on2 === true && on3 === false && /function quizVoiceOff\(\) \{[^\n]*quizHushVoice\(\);/.test(src78));
+            }
+            // ревью 55ec605 (audio-2): мотив без баса или с коротким басом доигрывает до конца (догонялка — по голосам, где ещё есть ноты)
+            {
+                const nb0 = F1.st.osc.length, tB = { id: 'nb', t: 'Без баса', bpm: 120, bar: 4, up: 0, n: [60, 1, 62, 1, 64, 1, 65, 1, 67, 2, 67, 2] };
+                M1.play(tB); const TB = M1.audio().tg; run1(Math.round(dur(tB) * 1000) + 1500); const oB = F1.st.osc.length - nb0, onB = M1.st().on;
+                const tS = Object.assign({}, tB, { id: 'sb', t: 'Короткий бас', b: [48, 2] }), nb1 = F1.st.osc.length;
+                M1.play(tS); const TS = M1.audio().tg; run1(Math.round(dur(tS) * 1000) + 1500); const oS = F1.st.osc.length - nb1;
+                t('викторина, мелодия: мотив без баса и с коротким басом доигрывает до конца (нот ' + oB + ' и ' + oS + ', звучит: ' + onB + '/' + M1.st().on + ')', !!TB && oB === 12 && TB.g.off === true && !onB && !!TS && oS === 13 && TS.g.off === true && M1.st().on === false);
+                M1.stop(); run1(300);
             }
             // звук приостановлен (ТВ усыпил его) — мотив стоп: позже поверх фоновой музыки не заиграет
             M1.play(tune); const T4 = M1.audio().tg; F1.st.state = 'suspended'; run1(900); F1.st.state = 'running';
