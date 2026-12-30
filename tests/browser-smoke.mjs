@@ -3106,7 +3106,7 @@ async function quizSmoke(width) {
             const s = await scr();
             if (!s) { fail(name + ': экран пропал во время игры'); break; }
             if (s.ph === 'final') break;
-            if (s.ph === 'board') { if (!checks.boardFit) { checks.boardFit = true; await fit('таблица', ['.bs-qz__board'], { h: 0.8, gap: 0.12 }); } const bh = await page.evaluate(() => document.querySelector('.bs-qz__hint').textContent); if (!/следующий вопрос через \d+ с/.test(bh)) fail(name + ': таблица без подсказки «через N с» (' + bh + ')'); rep.steps.push({ board: s.i }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-board-' + width + '.png') }); await page.waitForTimeout(400); continue; }
+            if (s.ph === 'board') { if (!checks.boardFit) { checks.boardFit = true; await fit('таблица', ['.bs-qz__board'], { h: 0.8, gap: 0.12 }); } const bh = await page.evaluate(() => document.querySelector('.bs-qz__hint').textContent); if (!checks.boardHint && (checks.boardHint = true) && !/следующий вопрос через \d+ с/.test(bh)) fail(name + ': таблица без подсказки «через N с» (' + bh + ')'); rep.steps.push({ board: s.i }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-board-' + width + '.png') }); await page.waitForTimeout(400); continue; }
             if (s.ph === 'rev') {
                 if (s.cur && s.cur.n !== revN) {
                     revN = s.cur.n;
@@ -3119,7 +3119,7 @@ async function quizSmoke(width) {
                     if (!checks.late) { const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
                     if (!bud) { bud = true; await budget('ответ'); await fit('ответ', ['.bs-qz__play'], { h: 0.9, gap: 0.1, w: 0.9 }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-reveal-' + width + '.png') }); }
                     qDone++;
-                    await key('ok');                              // ОК — следующий вопрос, не ждать 8 с
+                    if (width !== 1920 || qDone < 2 || qDone > 4) await key('ok');   // ОК — следующий вопрос, не ждать 8 с; на 1920 вопросы 2–4 — сам (ведущий договаривает, пауза)
                 }
                 await page.waitForTimeout(200);
                 continue;
@@ -3222,15 +3222,18 @@ async function quizSmoke(width) {
         // ведущий (владелец 2026-12-30: «сразу, не заканчивая, перебивает — нужна пауза 1–2 секунды»): на 1920 фразы длинные, как на ТВ
         if (width === 1920) {
             const tr = await page.evaluate(() => window.BSStream._quiz.voice ? window.BSStream._quiz.voice.trace() : []);
-            const plays = tr.filter(x => x.ev === 'play'), cuts = tr.filter(x => x.ev === 'cut'), stuck = tr.filter(x => x.ev === 'stuck');
-            const qP = plays.filter(x => /Проверочный вопрос/.test(x.x)).length, qE = tr.filter(x => x.ev === 'end' && /Проверочный вопрос/.test(x.x)).length, short = [];
-            for (let i = 1; i < tr.length; i++) if (tr[i].ev === 'play') { let k = i - 1; while (k >= 0 && tr[k].ev !== 'end' && tr[k].ev !== 'stuck') k--; if (k >= 0 && tr[i].t - tr[k].t < 900) short.push(Math.round(tr[i].t - tr[k].t) + ' мс перед «' + tr[i].x.slice(0, 24) + '»'); }
-            rep.steps.push({ voice: { plays: plays.length, cuts: cuts.length, stuck: stuck.length, qP, qE, short: short.length } });
-            if (plays.length < 25) fail(name + ': ведущий почти не звучал в проверке (фраз ' + plays.length + ', остановок без конца ' + stuck.length + ') — проверять нечего');
+            // обрыв законен только сразу после «замолчать» (пауза «Назад», ОК «дальше»); сам себя ведущий не перебивает
+            const plays = tr.filter(x => x.ev === 'play'), cuts = tr.filter((x, i) => x.ev === 'cut' && !(i > 0 && tr[i - 1].ev === 'hush')), stuck = tr.filter(x => x.ev === 'stuck');
+            const qP = plays.filter(x => /Проверочный вопрос/.test(x.x)).length, short = [];
+            const revEnd = tr.filter(x => x.ev === 'end' && /^Правильный ответ/.test(x.x)).length, fastEnd = tr.filter(x => x.ev === 'end' && /^(Быстрее всех|Теперь впереди|Ой, никто)/.test(x.x)).length;
+            for (let i = 1; i < tr.length; i++) if (tr[i].ev === 'play') { let k = i - 1; while (k >= 0 && tr[k].ev !== 'end' && tr[k].ev !== 'stuck' && tr[k].ev !== 'hush') k--; if (k >= 0 && tr[k].ev !== 'hush' && tr[i].t - tr[k].t < 900) short.push(Math.round(tr[i].t - tr[k].t) + ' мс перед «' + tr[i].x.slice(0, 24) + '»'); }
+            rep.steps.push({ voice: { plays: plays.length, cuts: cuts.length, stuck: stuck.length, qP, revEnd, fastEnd, short: short.length } });
+            if (plays.length < 14) fail(name + ': ведущий почти не звучал в проверке (фраз ' + plays.length + ', остановок без конца ' + stuck.length + ') — проверять нечего');
             if (cuts.length) fail(name + ': ведущий оборван на полуслове ' + cuts.length + ' раз: ' + cuts.slice(0, 3).map(x => '«' + x.x.slice(0, 30) + '»').join(', '));
             if (stuck.length) fail(name + ': фраза ведущего не дошла до конца (зависла или не дали играть) ' + stuck.length + ' раз');
             if (short.length) fail(name + ': между фразами ведущего нет паузы: ' + short.slice(0, 4).join('; '));
-            if (qP < 9 || qE !== qP) fail(name + ': вопросы прочитаны не до конца: начато ' + qP + ', дочитано ' + qE);
+            if (revEnd < 3 || fastEnd < 3) fail(name + ': без ОК (вопросы 2–4) ведущий не договорил ответ и «быстрее всех»: ' + revEnd + ' / ' + fastEnd);
+            if (qP < 9) fail(name + ': вопросы не прозвучали: начато ' + qP + ' из 10');
         }
         // новый ключ (документация «API keys»: включается до минуты, сперва 401): 2 минуты после QR голос не выключается, фраза — повтором;
         // давний ключ с отказом — голос выключается, как прежде

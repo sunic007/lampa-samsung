@@ -18446,7 +18446,7 @@ async function serviceTests() {
             c.Audio.prototype = { play() { this.paused = false; this.at = now; const no = c.Audio.no; c.Audio.no = false; return { then: (ok, bad) => { if (no && bad) bad(new Error('NotAllowedError')); } }; },
                 pause() { this.paused = true; this.cut = now; }, removeAttribute() {} };
             const end = a => { a.paused = true; a.done = now; if (a.onended) a.onended(); };
-            ['Вопрос', 'Ответ', 'Быстрее', 'Дальше', 'Зависла', 'Нельзя', 'После'].forEach(x => QV.fake(x));
+            ['Вопрос', 'Ответ', 'Быстрее', 'Дальше', 'Зависла', 'Нельзя', 'После', 'Поздно'].forEach(x => QV.fake(x));
             QV.trace(true);
             QV.say('Вопрос'); const a1 = au[0];
             QV.say('Ответ');                                          // after = false — раньше обрывало «Вопрос» на полуслове
@@ -18467,10 +18467,18 @@ async function serviceTests() {
             t('викторина, ведущий: фраза без «ended» не держит очередь дольше 30 с', !!a4 && a4.src === 'blob:test-Зависла' && !!a5 && a5.src === 'blob:test-После');
             if (a5) end(a5); run(QV.GAP + 10); c.Audio.no = true; QV.say('Нельзя'); QV.say('Дальше', true); run(QV.GAP + 50); const a7 = au[6];
             t('викторина, ведущий: play() отклонён (автозапуск запрещён) — следующая фраза, не тишина навсегда', !!a7 && a7.src === 'blob:test-Дальше');
-            const nAu = au.length; QV.hush(); const hushed = !!a7 && a7.paused && !!a7.cut; run(5000);
-            t('викторина, ведущий: «замолчать» (пауза, выход) — обрывает сразу, после — ни звука', hushed && au.length === nAu && QV.info().busy === false);
-            const tr = QV.trace(), cuts = tr.filter(x => x.ev === 'cut');
-            t('викторина, ведущий: журнал проверки — обрыв только по «замолчать» (' + JSON.stringify(cuts.map(x => x.x)) + ')', tr.length > 0 && cuts.length === 1 && cuts[0].x === 'Дальше');
+            if (a7) end(a7); run(QV.GAP + 10);
+            // поздно началась (слабый ТВ): по длине + 3 с звук ещё идёт — сторож ждёт, а не обрывает
+            QV.say('Поздно'); run(10); const a8 = au[au.length - 1];
+            if (a8) { a8.duration = 2; a8.currentTime = 0; if (a8.onloadedmetadata) a8.onloadedmetadata(); }
+            run(4900); if (a8) a8.currentTime = 1.0; run(200); if (a8) a8.currentTime = 1.8; run(1900);
+            const alive = !!a8 && a8.src === 'blob:test-Поздно' && QV.info().playing === 'Поздно' && !a8.paused;
+            t('викторина, ведущий: сторож не обрывает фразу, которая ещё звучит (поздно началась на слабом ТВ)', alive);
+            const nAu = au.length; QV.hush(); const hushed = !!a8 && a8.paused && !!a8.cut; run(5000);
+            t('викторина, ведущий: «замолчать» (пауза, выход, ОК «дальше») — обрывает сразу, после — ни звука', hushed && au.length === nAu && QV.info().busy === false);
+            const tr = QV.trace(), cuts = tr.filter(x => x.ev === 'cut'), ci = tr.findIndex(x => x.ev === 'cut');
+            t('викторина, ведущий: журнал — обрыв только сразу после «замолчать» (' + JSON.stringify(cuts.map(x => x.x)) + ')', tr.length > 0 && cuts.length === 1 && cuts[0].x === 'Поздно' && ci > 0 && tr[ci - 1].ev === 'hush'
+                && !tr.some(x => x.ev === 'stuck' && x.x === 'Поздно'));
         }
     }
     t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',

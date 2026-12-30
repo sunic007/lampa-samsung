@@ -578,7 +578,7 @@
     function quizMusicLevel() {
         var A = QA, v, mel, bed, t, Z = qz();
         if (!A) return;
-        v = !!Z.audio || (Z.queue.length > 0 && Date.now() < (Z.gapUntil || 0));   // пауза между фразами — музыка не подскакивает
+        v = !!Z.audio || quizBusy() || Date.now() < (Z.gapUntil || 0);   // ведущий говорит, скоро скажет или пауза между фразами — музыка не подскакивает
         mel = A.on && !v && !A.tick ? QM_VOL : 0;
         bed = !A.on ? 0 : A.tick ? QM_VOL * 0.2 : v ? QM_VOL * 0.35 : QM_VOL;
         try { t = A.c.currentTime; A.mel.gain.setTargetAtTime(mel, t, mel ? 0.4 : 0.05); A.bed.gain.setTargetAtTime(bed, t, 0.15); } catch (e) {}
@@ -633,10 +633,11 @@
         quizPump();
     }
     function quizPump() {
-        var Z = qz(), e = Z.queue[0], a, vol, pr, fin, now = Date.now();
+        var Z = qz(), e = Z.queue[0], a, vol, pr, fin, wd, now = Date.now();
         while (e && (e.st === 'bad' || e.dropped)) { Z.queue.shift(); e = Z.queue[0]; }
         if (!e) { quizMusicLevel(); return; }
         if (Z.audio) return;                                          // звучит — следующая после конца: на полуслове не обрываем
+        if ((Z.gapUntil || 0) - now > QZ_GAP) Z.gapUntil = now;          // часы ТВ отвели назад — пауза не растягивается
         if (now < (Z.gapUntil || 0)) { if (!Z.gapT) Z.gapT = setTimeout(function () { Z.gapT = 0; quizPump(); }, Z.gapUntil - now); return; }   // пауза между фразами
         if (e.st === 'load') { if (!e.pw) { e.pw = 1; e.wait.push(function () { e.pw = 0; quizPump(); }); } return; }
         Z.queue.shift();
@@ -654,16 +655,24 @@
                 Z.audio = null; Z.playing = null; Z.quietAt = Date.now(); Z.gapUntil = Z.quietAt + QZ_GAP;
                 if (stuck) { try { a.onended = a.onerror = a.onloadedmetadata = null; a.pause(); a.removeAttribute('src'); } catch (x) {} }
                 quizTrace(stuck ? 'stuck' : 'end', e.text);
-                if (!Z.queue.length) quizMusicLevel();
+                if (!Z.queue.length) setTimeout(quizMusicLevel, QZ_GAP + 20);   // музыка поднимется после паузы, если ведущий молчит
                 if (e.dropped) quizFree(e);
                 quizPump();
             };
             a.onended = a.onerror = function () { fin(false); };
-            a.onloadedmetadata = function () { if (Z.audio === a && a.duration > 0 && a.duration < 120) { clearTimeout(Z.wdT); Z.wdT = setTimeout(function () { fin(true); }, a.duration * 1000 + 3000); } };
-            Z.wdT = setTimeout(function () { fin(true); }, 30000);         // длина ещё не известна — 30 с хватит любой фразе
+            // сторож: «ended» не пришёл. Звук ещё идёт (на слабом ТВ фраза началась поздно) — ждём ещё 2 с, обрываем только застрявшую
+            wd = function () {
+                var ct;
+                if (Z.audio !== a) return;
+                ct = +a.currentTime || 0;
+                if (!a.paused && !a.ended && ct > (a.bsCt || 0) + 0.05 && (a.bsN = (a.bsN || 0) + 1) < 30) { a.bsCt = ct; Z.wdT = setTimeout(wd, 2000); return; }
+                fin(true);
+            };
+            a.onloadedmetadata = function () { if (Z.audio === a && a.duration > 0 && a.duration < 120) { clearTimeout(Z.wdT); Z.wdT = setTimeout(wd, a.duration * 1000 + 3000); } };
+            Z.wdT = setTimeout(wd, 30000);                                // длина ещё не известна — 30 с хватит любой фразе
             pr = a.play();
             if (pr && pr.then) pr.then(null, function () { fin(true); });   // автозапуск запрещён (браузер) — дальше, а не тишина навсегда
-        } catch (x) { Z.audio = null; Z.playing = null; quizMusicLevel(); }
+        } catch (x) { Z.audio = null; Z.playing = null; Z.gapUntil = Date.now() + QZ_GAP; quizMusicLevel(); if (Z.queue.length) quizPump(); }   // не вышло — следующая после паузы, очередь не стоит
     }
     /** Оборвать звучащее (очередь не трогает). */
     function quizStop() { var Z = qz(), a = Z.audio, e = Z.playing; Z.audio = null; Z.playing = null; clearTimeout(Z.wdT); Z.wdT = 0; if (a) { quizTrace('cut', e && e.text); try { a.pause(); a.onended = a.onerror = null; a.removeAttribute('src'); } catch (x) {} } if (e && e.dropped) quizFree(e); }
@@ -672,7 +681,7 @@
     /** Для проверок (browser-smoke, run.cjs): что ведущий начал, договорил, что оборвано. Пишет, только если проверка включила S.qzTrace. */
     function quizTrace(ev, x) { var T = S.qzTrace; if (T && T.length < 400) T.push({ t: Date.now(), ev: ev, x: String(x || '').slice(0, 60) }); }
     /** Замолчать: звучащее и очередь. */
-    function quizHush() { var Z = qz(); Z.queue = []; clearTimeout(Z.gapT); Z.gapT = 0; Z.gapUntil = 0; Z.sayN++; quizStop(); quizMusicLevel(); }
+    function quizHush() { var Z = qz(); quizTrace('hush'); Z.queue = []; clearTimeout(Z.gapT); Z.gapT = 0; Z.gapUntil = 0; Z.sayN++; quizStop(); quizMusicLevel(); }
     function quizVoiceOff() { var Z = qz(), k; Z.tq = []; clearTimeout(Z.tqT); Z.tqT = 0; quizHush(); for (k in Z.tts) if (Z.tts.hasOwnProperty(k)) quizFree(Z.tts[k]); Z.tts = {}; }
     /** Падежи имени игрока — один запрос к текстовой модели при входе; cb(падежи или null). Память — на запуск. */
     function quizCases(name, cb) {
@@ -1301,7 +1310,7 @@
             paint();
         }
         function toLobby() {
-            clearAll(); quizMusicStop();
+            clearAll(); quizHush(); quizMusicStop();
             G.cur = null; G.qs = [];
             for (var i = 0; i < G.pl.length; i++) G.pl[i].s = 0;
             setPh('lobby'); area = G.pl.length ? 'start' : 'set';
@@ -1316,6 +1325,7 @@
             (function chk() {
                 var d = Date.now() - t0, rest;
                 if (dead) return;
+                if (d < 0) { t0 = Date.now(); d = 0; }                      // часы ТВ отвели назад — ждём заново, а не на размер скачка
                 if (d < min) { timers.next = setTimeout(chk, min - d); return; }
                 if (d < min + QZ_WAIT) {
                     if (quizBusy()) { timers.next = setTimeout(chk, 250); return; }
@@ -1445,7 +1455,7 @@
             if (el) flip(el, 'focus', true);
             h = G.ph === 'lobby' ? (area === 'pl' ? 'ОК на игроке — убрать его из игры' : area === 'start' ? (G.lost ? 'ОК — начать заново: появится новый QR-код' : !hasRoom() ? (G.wait ? 'Готовим QR-код для телефонов…' : 'Телефонам некуда подключиться — игру не начать') : G.pl.length ? 'ОК — начать игру' : 'Ждём игроков: отсканируйте QR-код телефоном') :
                 area === 'voice' ? (!quizKey() ? 'ОК — подключить свой ключ Gemini с телефона' : 'ОК — сменить ключ Gemini · влево и вправо — вкл/выкл') : area === 'way' ? (G.lanOk || G.wait ? 'ОК — другой способ: через интернет или по Wi‑Fi' : 'ОК — другая ссылка на ту же игру') : 'Влево и вправо — изменить')
-                : G.ph === 'board' ? 'ОК — дальше · следующий вопрос через ' + Math.max(1, Math.ceil(((G.boardEnd || 0) - Date.now()) / 1000)) + ' с' : G.ph === 'q' ? '«Назад» — пауза' : G.ph === 'rev' ? 'ОК — следующий вопрос' : G.ph === 'final' ? 'Влево, вправо и ОК — что дальше' : G.ph === 'pause' ? '«Назад» — пауза' : '';
+                : G.ph === 'board' ? ((G.boardEnd || 0) > Date.now() ? 'ОК — дальше · следующий вопрос через ' + Math.ceil(((G.boardEnd || 0) - Date.now()) / 1000) + ' с' : 'ОК — дальше') : G.ph === 'q' ? '«Назад» — пауза' : G.ph === 'rev' ? 'ОК — следующий вопрос' : G.ph === 'final' ? 'Влево, вправо и ОК — что дальше' : G.ph === 'pause' ? '«Назад» — пауза' : '';
             txt(E.hint, h);
         }
         function move(dir) {
@@ -1466,7 +1476,7 @@
             if (area === 'set') { i = (ss.indexOf(G.set) + d + ss.length) % ss.length; G.set = ss[i]; lsSet(QZ_SET, G.set); }
             else if (area === 'num') { i = (QZ_NUMS.indexOf(G.N) + d + QZ_NUMS.length) % QZ_NUMS.length; G.N = QZ_NUMS[i]; lsSet(QZ_NUM, String(G.N)); }
             else if (area === 'voice' && quizKey() && !quizVoiceDown()) { lsSet(QZ_VOICE, lsGet(QZ_VOICE) === '0' ? '1' : '0'); if (lsGet(QZ_VOICE) === '0') quizVoiceOff(); }
-            else if (area === 'vol') { v = quizGet(QZ_VOL, QZ_VOLS, 100); i = Math.max(0, Math.min(QZ_VOLS.length - 1, QZ_VOLS.indexOf(v) + d)); lsSet(QZ_VOL, String(QZ_VOLS[i])); quizSay('Так звучит голос ведущего.'); }
+            else if (area === 'vol') { v = quizGet(QZ_VOL, QZ_VOLS, 100); i = Math.max(0, Math.min(QZ_VOLS.length - 1, QZ_VOLS.indexOf(v) + d)); lsSet(QZ_VOL, String(QZ_VOLS[i])); quizHush(); quizSay('Так звучит голос ведущего.'); }
             else if (area === 'start') return;
             paintLobby();
         }
@@ -1479,10 +1489,11 @@
                 if (area === 'way') return wayNext();
                 return change(1);
             }
-            if (G.ph === 'rev') { clearTimeout(timers.next); return next(); }
-            if (G.ph === 'board') { clearAll(); return ask(); }
+            // ОК — «дальше»: человек сам пропускает — ведущий замолкает сразу (ревью: иначе отстаёт от экрана и теряет вопрос)
+            if (G.ph === 'rev') { clearTimeout(timers.next); quizHush(); return next(); }
+            if (G.ph === 'board') { clearAll(); quizHush(); return ask(); }
             if (G.ph === 'final') {
-                if (G.fb === 0) { area = 'start'; return startGame(true); }
+                if (G.fb === 0) { area = 'start'; quizHush(); return startGame(true); }   // «Ещё одна игра» — итог не дочитываем
                 if (G.fb === 1) { toLobby(); area = 'set'; return paint(); }   // «Другой набор» — фокус на «Набор»
                 return quizLeave();
             }
