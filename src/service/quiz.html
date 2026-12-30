@@ -107,6 +107,9 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
 (function () {
     'use strict';
     var LAN_RE = /^\/q\/([a-z0-9]{16,64})$/;
+    /* через интернет (ТВ без службы v7, MSX, Android, браузер): страница на sunic.stream/quiz/#<тема> или GitHub Pages;
+       телефон → ТВ — тема ntfy <тема>, ТВ → телефоны — <тема>-tv (78-quiz.js); серверы — как у «Караоке» */
+    var TOPIC_RE = /^lampa-qz-[a-z2-9]{20,40}$/, RELAYS = ['https://ntfy.sh/', 'https://ntfy.envs.net/', 'https://ntfy.adminforge.de/', 'https://ntfy.hostux.net/'];
     var COLORS = ['#FF5A5F', '#FF9F43', '#FFD43B', '#3DDC97', '#4FC3F7', '#4D7CFE', '#A66CFF', '#FF6FB1'];   // как QZ_COLORS на ТВ
     /* значки ответов — те же, что на ТВ (QZ_ICONS): снежинка, звезда, ёлка, колокольчик */
     var ICONS = ['<path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5" fill="none" stroke="#0B1326" stroke-width="2" stroke-linecap="round"/>',
@@ -117,7 +120,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         ru: { h1: 'Викторина', name: 'Ваше имя', col: 'Ваш цвет', kid: 'Ребёнок (+5 секунд на ответ)', join: 'Играть', joining: 'Входим…',
             noRoom: 'Откройте эту страницу по QR-коду с экрана телевизора: «Новый год» → «Викторина».',
             gone: 'Игра закончилась или телевизор закрыл комнату. Отсканируйте новый QR-код.', kicked: 'Ведущий убрал вас из игры.',
-            full: 'В игре уже 8 игроков.', rate: 'Слишком часто. Подождите минуту.', badName: 'Имя — от 1 до 16 знаков.', net: 'Нет связи с телевизором. Телефон в той же Wi‑Fi?',
+            full: 'В игре уже 8 игроков.', rate: 'Слишком часто. Подождите минуту.', badName: 'Имя — от 1 до 16 знаков.', net: 'Нет связи с телевизором. Телефон в той же Wi‑Fi?', netI: 'Нет связи. Проверьте интернет на телефоне.',
             noIn: 'Ведущий убрал вас из игры.', nextQ: 'Вы в игре со следующего вопроса',
             wait: 'Вы в игре!', waitStart: 'Ждём начала игры', waitQ: 'Ждём вопрос', waitOthers: 'Ждём остальных', inGame: 'Игроков в игре', get: 'Приготовьтесь!', sent: 'Ответ принят!', late: 'Время вышло', noAns: 'Вы не успели ответить',
             ok: 'Верно!', no: 'Неверно', right: 'Правильный ответ:', pts: 'очков', place: 'место', board: 'Таблица', fin: 'Игра окончена!', thanks: 'Спасибо за игру!', draw: 'Ничья',
@@ -125,7 +128,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         en: { h1: 'Quiz', name: 'Your name', col: 'Your colour', kid: 'Child (+5 seconds to answer)', join: 'Play', joining: 'Joining…',
             noRoom: 'Open this page from the QR code on the TV screen: «Новый год» → «Викторина».',
             gone: 'The game is over or the TV closed the room. Scan the new QR code.', kicked: 'The host removed you from the game.',
-            full: 'The game already has 8 players.', rate: 'Too often. Please wait a minute.', badName: 'Name: 1 to 16 characters.', net: 'No connection to the TV. Is the phone on the same Wi‑Fi?',
+            full: 'The game already has 8 players.', rate: 'Too often. Please wait a minute.', badName: 'Name: 1 to 16 characters.', net: 'No connection to the TV. Is the phone on the same Wi‑Fi?', netI: 'No connection. Check the internet on your phone.',
             noIn: 'The host removed you from the game.', nextQ: 'You play from the next question',
             wait: 'You are in!', waitStart: 'Waiting for the start', waitQ: 'Waiting for the question', waitOthers: 'Waiting for the others', inGame: 'Players in the game', get: 'Get ready!', sent: 'Answer sent!', late: 'Time is up', noAns: 'You did not answer in time',
             ok: 'Correct!', no: 'Wrong', right: 'Correct answer:', pts: 'points', place: 'place', board: 'Leaderboard', fin: 'Game over!', thanks: 'Thanks for playing!', draw: 'Draw',
@@ -133,7 +136,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         uz: { h1: 'Viktorina', name: 'Ismingiz', col: 'Rangingiz', kid: 'Bola (javobga +5 soniya)', join: "O'ynash", joining: 'Kirilmoqda…',
             noRoom: "Bu sahifani televizor ekranidagi QR-koddan oching: «Новый год» → «Викторина».",
             gone: "O'yin tugadi yoki televizor xonani yopdi. Yangi QR-kodni skanerlang.", kicked: "Boshlovchi sizni o'yindan chiqardi.",
-            full: "O'yinda allaqachon 8 o'yinchi bor.", rate: 'Juda tez-tez. Bir daqiqa kuting.', badName: 'Ism — 1 dan 16 belgigacha.', net: "Televizor bilan aloqa yo'q. Telefon o'sha Wi‑Fi tarmog'idami?",
+            full: "O'yinda allaqachon 8 o'yinchi bor.", rate: 'Juda tez-tez. Bir daqiqa kuting.', badName: 'Ism — 1 dan 16 belgigacha.', net: "Televizor bilan aloqa yo'q. Telefon o'sha Wi‑Fi tarmog'idami?", netI: "Aloqa yo'q. Telefonda internetni tekshiring.",
             noIn: "Boshlovchi sizni o'yindan chiqardi.", nextQ: "Keyingi savoldan o'ynaysiz",
             wait: "Siz o'yindasiz!", waitStart: "O'yin boshlanishini kutamiz", waitQ: 'Savolni kutamiz', waitOthers: 'Boshqalarni kutamiz', inGame: "O'yindagi o'yinchilar", get: 'Tayyorlaning!', sent: 'Javob qabul qilindi!', late: 'Vaqt tugadi', noAns: "Javob berishga ulgurmadingiz",
             ok: "To'g'ri!", no: "Noto'g'ri", right: "To'g'ri javob:", pts: 'ball', place: "o'rin", board: 'Jadval', fin: "O'yin tugadi!", thanks: "O'yin uchun rahmat!", draw: 'Durang',
@@ -141,7 +144,9 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
     };
     var $ = function (id) { return document.getElementById(id); };
     var m = LAN_RE.exec(location.pathname), base = m ? location.pathname : '', secret = m ? m[1] : '';
+    var hs = String(location.hash || '').replace(/^#/, ''), topic = !secret && TOPIC_RE.test(hs) ? hs : '', room = secret || topic;
     var lang = 'ru', me = null, colour = 0, v = -1, st = null, off = 0, rtt = 1e9, picked = -1, sentN = -1, lateN = -1, openT = 0, tick = 0, gone = false, fails = 0, tries = 0;
+    var ES = [], esAt = [], since = {}, ri = 0, pubI = 0, netOk = 0, netT = 0, qi = null, openTm = 0, joinTm = 0, joinN = 0, seenMe = false;
     try { var sl = localStorage.getItem('qz_lang'); if (TX[sl]) lang = sl; else if (/^uz/i.test(navigator.language || '')) lang = 'uz'; else if (/^en/i.test(navigator.language || '')) lang = 'en'; } catch (e) {}
     function T(k) { return (TX[lang] || TX.ru)[k] || TX.ru[k] || ''; }
     function el(tag, cls, text, parent) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = String(text); if (parent) parent.appendChild(e); return e; }
@@ -167,8 +172,124 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             if (code === 200 && j && typeof j.now === 'number' && t1 - t0 < rtt + 20 && t1 - t0 < 1500) { rtt = Math.min(rtt, t1 - t0); off = j.now - (t0 + t1) / 2; }
         }, 4000);
     }
-    function saveMe() { try { localStorage.setItem('qz_me', JSON.stringify({ s: secret, me: me })); } catch (e) {} }
-    function loadMe() { var o = null; try { o = JSON.parse(localStorage.getItem('qz_me') || 'null'); } catch (e) {} return o && o.s === secret && o.me && /^[0-9a-f]{8}$/.test(o.me.pid) && /^[0-9a-f]{16}$/.test(o.me.tok) ? o.me : null; }
+    function saveMe() { try { localStorage.setItem('qz_me', JSON.stringify({ s: room, me: me })); } catch (e) {} }
+    function loadMe() { var o = null; try { o = JSON.parse(localStorage.getItem('qz_me') || 'null'); } catch (e) {} return o && o.s === room && o.me && /^[a-z0-9]{8,16}$/.test(o.me.pid) && /^[a-z0-9]{16,32}$/.test(o.me.tok) ? o.me : null; }
+    function rnd(n) {
+        var a = 'abcdefghijkmnpqrstuvwxyz23456789', s = '', b = null, i;
+        try { b = new Uint8Array(n); crypto.getRandomValues(b); } catch (e) { b = null; }
+        for (i = 0; i < n; i++) s += a.charAt((b ? b[i] : Math.floor(Math.random() * 256)) % a.length);
+        return s;
+    }
+    /* --- через интернет --- */
+    /** Сообщение ТВ: сервер, через который получилось в прошлый раз, первым; не вышло ни с одним — cb(false). */
+    function pub(o, cb) {
+        var body = JSON.stringify(o);
+        (function go(k) {
+            if (k >= RELAYS.length) return cb(false);
+            var i = (pubI + k) % RELAYS.length, x = new XMLHttpRequest(), done = false, tm;
+            var fin = function (ok) { if (done) return; done = true; clearTimeout(tm); if (ok) { pubI = i; cb(true); } else go(k + 1); };
+            tm = setTimeout(function () { try { x.abort(); } catch (e) {} fin(false); }, 8000);
+            try {
+                x.open('POST', RELAYS[i] + topic, true);
+                x.onload = function () { fin(x.status === 200); };
+                x.onerror = function () { fin(false); };
+                x.send(body);
+            } catch (e) { fin(false); }
+        })(0);
+    }
+    /** Слушаем ТВ потоком со всех серверов (один запрос на сервер; опрос раз в секунду упёрся бы в лимит адреса). */
+    function listen() {
+        var i;
+        netOk = Date.now();
+        if (window.EventSource) for (i = 0; i < RELAYS.length; i++) esOpen(i);
+        clearInterval(netT); netT = setInterval(netTick, 2000);
+    }
+    function esOpen(i) {
+        var e;
+        esAt[i] = Date.now();
+        try { e = new EventSource(RELAYS[i] + topic + '-tv/sse?since=' + encodeURIComponent(since[i] || 'all')); } catch (x) { return; }
+        ES[i] = e;
+        e.onopen = function () { netOk = Date.now(); };
+        e.onmessage = function (ev) { netOk = Date.now(); onEv(i, ev.data); };
+    }
+    function netTick() {
+        var i, open = false, now0 = Date.now();
+        if (gone || !me) { netClose(); return; }
+        for (i = 0; i < RELAYS.length; i++) {
+            if (ES[i] && ES[i].readyState === 1) open = true;
+            if (window.EventSource && (!ES[i] || ES[i].readyState === 2) && now0 - (esAt[i] || 0) > 15000) { try { if (ES[i]) ES[i].close(); } catch (e) {} esOpen(i); }
+        }
+        if (!window.EventSource) { netPoll(ri); ri = (ri + 1) % RELAYS.length; }
+        if (open) netOk = now0;
+        if (now0 - netOk > 6000) { if (fails <= 2) { fails = 3; msg(T('netI')); } }   // ни одного сервера 6 с — честно сказать
+        else if (fails > 2) { fails = 0; draw(); }
+    }
+    function netPoll(i) {
+        var x = new XMLHttpRequest();
+        try {
+            x.open('GET', RELAYS[i] + topic + '-tv/json?poll=1&since=' + encodeURIComponent(since[i] || 'all'), true);
+            x.timeout = 8000;
+            x.onload = function () { if (x.status !== 200) return; netOk = Date.now(); String(x.responseText || '').split('\n').forEach(function (l) { if (l) onEv(i, l); }); };
+            x.send();
+        } catch (e) {}
+    }
+    function netClose() { clearInterval(netT); netT = 0; for (var i = 0; i < ES.length; i++) { try { if (ES[i]) ES[i].close(); } catch (e) {} } ES = []; }
+    /** Строка ntfy от ТВ: {k:'qz1t', v, st}; старее того, что уже есть, — мимо (одно и то же приходит со всех серверов). */
+    function onEv(i, line) {
+        var ev = null, o = null;
+        try { ev = JSON.parse(line); } catch (e) { return; }
+        if (!ev || ev.event !== 'message' || typeof ev.message !== 'string') return;
+        if (typeof ev.id === 'string') since[i] = ev.id;
+        try { o = JSON.parse(ev.message); } catch (e) { return; }
+        if (!o || o.k !== 'qz1t' || typeof o.v !== 'number' || o.v <= v || !o.st || typeof o.st !== 'object') return;
+        v = o.v;
+        apply(o.st, typeof ev.time === 'number' ? ev.time : 0);
+    }
+    /** Состояние ТВ через интернет. Вопрос приходит сразу с go: кнопки — через go мс после прихода (по своим часам),
+     *  текст и ответы до этого спрятаны, как у службы. */
+    function apply(s, time) {
+        var i, inPl = false, now0 = Date.now(), pl = s.pl || [];
+        st = s; st.next = false;
+        if (me && Object.prototype.toString.call(st.ko) === '[object Array]' && st.ko.indexOf(me.pid) >= 0) { me = null; saveMe(); try { localStorage.setItem('qz_ko', room); } catch (e) {} return kicked(); }
+        for (i = 0; me && i < pl.length; i++) if (pl[i].id === me.pid) { inPl = true; seenMe = true; if (pl[i].n !== me.n || pl[i].c !== me.c) { me.n = pl[i].n; me.c = pl[i].c; saveMe(); meRow(); } }
+        if (me && !inPl && !seenMe && pl.length >= 8) { me = null; saveMe(); netClose(); showJoin(); $('joinErr').textContent = T('full'); return; }   // мест нет — ТВ меня не взял
+        if (st.ph === 'q' && typeof st.n === 'number') {
+            if (me && !inPl) st.next = true;                  // вошёл после вопроса — отвечает со следующего
+            if (!qi || qi.n !== st.n) {
+                qi = { n: st.n, open: now0 + Math.max(0, +st.go || 0), q: st.q, a: st.a };
+                qi.end = qi.open + (+st.T || 15000); qi.endK = qi.open + (+st.Tk || +st.T || 15000);
+                // сообщение пролежало на сервере дольше вопроса (страницу открыли поздно) — этот вопрос уже прошёл
+                if (time && now0 - time * 1000 > (+st.go || 0) + (+st.Tk || +st.T || 15000) + 3000) lateN = st.n;
+            }
+            st.open = qi.open; st.end = qi.end; st.endK = qi.endK;
+            delete st.q; delete st.a;
+            clearTimeout(openTm);
+            if (now0 >= qi.open) { st.q = qi.q; st.a = qi.a; }
+            else openTm = setTimeout(function () { if (st && st.ph === 'q' && qi && st.n === qi.n) { st.q = qi.q; st.a = qi.a; draw(); } }, qi.open - now0);
+        }
+        if (fails > 2) fails = 0;
+        draw();
+    }
+    function meRow() { var a = $('meAv'); a.textContent = (me.n.charAt(0) || '?').toUpperCase(); a.style.background = COLORS[me.c] || COLORS[0]; $('meName').textContent = me.n; }
+    function netJoin(n) {
+        var btn = $('joinBtn'), nm = { pid: rnd(12), tok: rnd(20), n: n, c: colour, kid: !!$('kid').checked };
+        btn.disabled = true; btn.textContent = T('joining');
+        pub({ k: 'qz1', e: 'join', p: nm.pid, s: nm.tok, n: n, c: colour, kid: nm.kid }, function (ok) {
+            btn.disabled = false; btn.textContent = T('join');
+            if (!ok) { $('joinErr').textContent = T('netI'); return; }
+            me = nm; seenMe = false; joinN = 0; saveMe(); start();
+            joinLater();
+        });
+    }
+    /** ТВ не прислал список со мной за 8 с — войти ещё раз (тот же номер: ТВ второй раз не добавит, пришлёт состояние). */
+    function joinLater() {
+        clearTimeout(joinTm);
+        joinTm = setTimeout(function () {
+            if (!me || seenMe || gone || ++joinN > 2) return;
+            pub({ k: 'qz1', e: 'join', p: me.pid, s: me.tok, n: me.n, c: me.c, kid: !!me.kid }, function () {});
+            joinLater();
+        }, 8000);
+    }
     function texts() {
         document.documentElement.lang = lang;
         $('h1').textContent = T('h1');
@@ -192,8 +313,9 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         var n = $('name').value.replace(/^\s+|\s+$/g, ''), btn = $('joinBtn');
         $('joinErr').textContent = '';
         if (!n || n.length > 16) { $('joinErr').textContent = T('badName'); return; }
-        btn.disabled = true; btn.textContent = T('joining');
         try { localStorage.setItem('qz_name', n); } catch (e) {}
+        if (topic) return netJoin(n);
+        btn.disabled = true; btn.textContent = T('joining');
         req('POST', '/join', { n: n, c: colour, kid: !!$('kid').checked }, function (code, j) {
             btn.disabled = false; btn.textContent = T('join');
             if (code === 200 && j && j.ok) { me = { pid: j.pid, tok: j.tok, n: j.n, c: j.c, kid: j.kid }; saveMe(); start(); return; }
@@ -203,8 +325,8 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
     }
     function start() {
         $('joinBox').hidden = true; $('game').hidden = false; $('meRow').hidden = false;
-        var a = $('meAv'); a.textContent = (me.n.charAt(0) || '?').toUpperCase(); a.style.background = COLORS[me.c] || COLORS[0];
-        $('meName').textContent = me.n;
+        meRow();
+        if (topic) { off = 0; listen(); draw(); return; }      // через интернет часы — свои: кнопки по приходу вопроса
         sync(); setTimeout(sync, 600);
         poll();
         draw();
@@ -251,7 +373,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         view.innerHTML = '';
         if (ph === 'q') return drawQ();
         if (ph === 'pause') { el('div', 'card msg', T('pause'), view); return; }
-        if (ph === 'closed') { gone = true; return msg(T('gone')); }   // ТВ закрыл игру
+        if (ph === 'closed') { gone = true; netClose(); return msg(T('gone')); }   // ТВ закрыл игру
         if (ph === 'hold') { box = el('div', 'card msg', null, view); el('div', 'res', T('hold'), box); return; }
         if (ph === 'rev') {
             r = mine(); box = el('div', 'card msg', null, view);
@@ -312,9 +434,10 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             btns.push(b);
         })(i);
         openT = Date.now();
+        // через интернет кнопки гаснут ровно в конце: ответу нужен запас на дорогу до ТВ (ТВ ждёт ещё 2,5 с)
         var step = function () {
             if (sentN === n) return;
-            if (now() > my + 1000) { clearInterval(tick); tick = 0; for (var q = 0; q < 4; q++) btns[q].disabled = true; box.hidden = false; box.textContent = T('late'); }
+            if (now() > my + (topic ? 0 : 1000)) { clearInterval(tick); tick = 0; for (var q = 0; q < 4; q++) btns[q].disabled = true; box.hidden = false; box.textContent = T('late'); }
         };
         step();
         tick = setInterval(step, 200);
@@ -326,6 +449,13 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         for (i = 0; i < btns.length; i++) btns[i].disabled = true;
         btns[k].className += ' pick';
         sentN = n; picked = k; tries = 0;
+        if (topic) {
+            pub({ k: 'qz1', e: 'ans', p: me.pid, s: me.tok, q: n, a: k, ms: Math.round(ms) }, function (ok) {
+                if (!ok && st && st.ph === 'q' && st.n === n) { sentN = -1; picked = -1; }   // не ушло ни через один сервер — можно ещё раз
+                draw();
+            });
+            return;
+        }
         (function go() {
             req('POST', '/ans', { pid: me.pid, tok: me.tok, q: n, a: k, ms: Math.round(ms) }, function (code, j) {
                 if (code === 200 || code === 409) return draw();
@@ -337,17 +467,18 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             });
         })();
     }
-    window.addEventListener('offline', function () { if (me && !gone) { fails = Math.max(fails, 3); msg(T('net')); } });
-    window.addEventListener('online', function () { if (me && !gone) { fails = 0; v = -1; draw(); } });
+    window.addEventListener('offline', function () { if (me && !gone) { fails = Math.max(fails, 3); msg(T(topic ? 'netI' : 'net')); } });
+    window.addEventListener('online', function () { if (me && !gone) { fails = 0; if (!topic) v = -1; draw(); } });
     $('langs').onclick = function (e) { var l = e.target && e.target.getAttribute && e.target.getAttribute('data-l'); if (TX[l]) { lang = l; try { localStorage.setItem('qz_lang', l); } catch (x) {} texts(); } };
     $('joinBtn').onclick = join;
     $('name').onkeydown = function (e) { if (e.keyCode === 13) join(); };
     try { $('name').value = localStorage.getItem('qz_name') || ''; } catch (e) {}
     texts();
-    if (!secret) { $('noRoom').hidden = false; return; }
+    if (!room) { $('noRoom').hidden = false; return; }
+    try { if (topic && localStorage.getItem('qz_ko') === room) { gone = true; $('meRow').hidden = true; return msg(T('kicked')); } } catch (e) {}
     me = loadMe();
     if (me) start(); else showJoin();
-    setInterval(function () { if (me && !gone) sync(); }, 15000);
+    if (!topic) setInterval(function () { if (me && !gone) sync(); }, 15000);
 })();
 </script>
 </body>
