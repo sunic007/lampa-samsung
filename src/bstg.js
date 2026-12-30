@@ -331,8 +331,13 @@ var BSTelegram = (function () {
      * собственные модули (та же поэтапная выкатка, что у update.js), и передаёт выключатель: localStorage
      * bs_svc_mod = 'false' — модуль из пакета. Старая служба (v1–v7) этого адреса не знает — её не спрашиваем. */
     var MOD_CORE_V = 8, MOD_RETRY = [1, 5, 15, 60];
+    /** Спросить службу ещё раз через ms. Пока этот таймер стоит, другие поводы (каждый /health) сверку не запускают. */
+    function modLater(ms) {
+        clearTimeout(svc.modT);
+        svc.modT = setTimeout(function () { svc.modT = null; if (svc.up) svcModSync(); }, ms);
+    }
     function svcModSync() {
-        if (svc.modBusy || svc.modSynced || (svc.core | 0) < MOD_CORE_V || Date.now() < (svc.modNext || 0)) return;
+        if (svc.modBusy || svc.modSynced || svc.modT || (svc.core | 0) < MOD_CORE_V) return;
         svc.modBusy = true;
         var rv = '';
         try { rv = String(window.BS_REMOTE_VERSION || ''); } catch (e) {}
@@ -341,16 +346,17 @@ var BSTelegram = (function () {
             if (st !== 200 || !j || !j.ok) return;
             if (j.v) svc.v = j.v;
             svc.mod = j.mod || null;
+            // служба ещё качает набор — это не ответ: спросить снова через 20 с и решать по тому ответу (не дольше 5 минут)
+            if (j.pending && (svc.modPendN | 0) < 15) { svc.modPendN = (svc.modPendN | 0) + 1; return modLater(20000); }
+            svc.modPendN = 0;
             // GitHub не ответил или набор не скачался — спросить позже (через 1, 5, 15, 60 минут), а не считать сверенным
             if (j.mod && /^(download|nomanifest)$/.test(String(j.mod.last)) && (svc.modTry | 0) < MOD_RETRY.length) {
-                svc.modNext = Date.now() + MOD_RETRY[svc.modTry | 0] * 60000;
-                setTimeout(function () { if (svc.up) svcModSync(); }, MOD_RETRY[svc.modTry | 0] * 60000 + 1000);
                 svc.modTry = (svc.modTry | 0) + 1;
-                return;
+                return modLater(MOD_RETRY[svc.modTry - 1] * 60000);
             }
             svc.modSynced = true; svc.modTry = 0;
             if (j.mod && j.mod.src === 'upd') logOnce('mod' + j.mod.ver, 'модуль службы', j.mod.ver);
-            if (j.pending || (j.mod && j.mod.wait)) setTimeout(svcCheck, 20000);     // ещё качает или ждёт конца игры — уровень узнаем позже
+            if (j.mod && j.mod.wait) setTimeout(svcCheck, 20000);     // набор ждёт конца игры — уровень узнаем позже
         }, 12000);
     }
     /** /health с ключом: cb(ответ — служба наша и ключ подошёл, или null). Ключа нет или он старый — читаем заново. */
@@ -422,7 +428,7 @@ var BSTelegram = (function () {
         var was = svc.up;
         svc.up = true; svc.v = h.v; svc.store = String(h.store || '');
         svc.core = h.core | 0; svc.mod = h.mod || null;
-        if (!was) { svc.modSynced = false; svc.modTry = 0; svc.modNext = 0; }                      // служба запустилась заново — сказать ей версию ещё раз
+        if (!was) { svc.modSynced = false; svc.modTry = 0; svc.modPendN = 0; clearTimeout(svc.modT); svc.modT = null; }                      // служба запустилась заново — сказать ей версию ещё раз
         svcModSync();
         if (svc.store !== 'ok') logOnce('store' + svc.store, 'служба: файл секретов — ' + (svc.store || '?') + ', ничего не стираю и не переношу', '');
         var go = function () {

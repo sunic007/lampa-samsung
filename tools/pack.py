@@ -167,12 +167,22 @@ def svc_tool(*args):
 
 
 def svc_tagged(ver):
-    """Тег v<ver> уже есть (локально): эту версию набора ТВ могли принять."""
+    """Тег v<ver> уже есть — локально или у origin: эту версию набора ТВ могли принять. origin не ответил (нет сети) —
+    предупреждение и ответ по локальным тегам."""
+    tag = 'v%s' % ver
     try:
-        r = subprocess.run(['git', 'rev-parse', '-q', '--verify', 'refs/tags/v%s' % ver], cwd=ROOT, capture_output=True, text=True, timeout=30)
-        return r.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+        r = subprocess.run(['git', 'rev-parse', '-q', '--verify', 'refs/tags/' + tag], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        if r.returncode == 0:
+            return True
+        r = subprocess.run(['git', 'ls-remote', '--tags', 'origin', tag], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    except FileNotFoundError:
         return False
+    except subprocess.TimeoutExpired:
+        r = None
+    if r is None or r.returncode != 0:
+        print('ВНИМАНИЕ: origin не ответил — есть ли там тег %s, не знаю; сужу по локальным тегам (его нет).' % tag)
+        return False
+    return bool(r.stdout.strip())
 
 
 def svc_check_key():
@@ -186,11 +196,19 @@ def svc_check_key():
         die('service.js: MOD_PUBKEY не годится — %s' % r.stderr.strip())
 
 
-def svc_verify():
-    """Записи "svc" в только что записанном version.json: подпись ключом ядра и sha256 файлов (tools/svc_sign.mjs --verify)."""
+def svc_verify(before=None):
+    """Записи "svc" в только что записанном version.json: подпись ключом ядра и sha256 файлов (tools/svc_sign.mjs
+    --verify). Не прошли — version.json возвращаем прежним (before — его байты до записи; None — файла не было)."""
     r = svc_tool('--verify')
     if r is not None and r.returncode != 0:
-        die('version.json: запись "svc" не прошла проверку (node tools/svc_sign.mjs --verify):\n%s%s' % (r.stdout, r.stderr))
+        path = os.path.join(ROOT, 'version.json')
+        if before is None:
+            if os.path.exists(path):
+                os.remove(path)
+        else:
+            with open(path, 'wb') as f:
+                f.write(before)
+        die('version.json: запись "svc" не прошла проверку (node tools/svc_sign.mjs --verify), version.json возвращён прежним:\n%s%s' % (r.stdout, r.stderr))
 
 
 def svc_entry(version, old):
@@ -447,6 +465,8 @@ if __name__ == '__main__':
         os.replace(fresh, release)
         print('Выпуск', os.path.relpath(release, ROOT), n, 'файлов', round(os.path.getsize(release) / 1e6, 2), 'МБ')
     shutil.copyfile(release, os.path.join(ROOT, 'samsung.wgt'))
+    vj = os.path.join(ROOT, 'version.json')
+    before = open(vj, 'rb').read() if os.path.exists(vj) else None
     write_manifest(version)
-    svc_verify()
+    svc_verify(before)
     print('samsung.wgt = версия', version, '· version.json для GitHub')

@@ -334,6 +334,7 @@ async function main() {
         const t0 = Date.now();
         r = await check('2.5.8');
         t('подписанный модуль с вечным циклом при загрузке — прерван по времени: плохой, служба жива, работает прежний', r.st === 200 && r.j.mod.last === 'fail' && Date.now() - t0 < 3500 && !!T.modState().bad['2.5.8'] && await still('2.5.3', 'c'));
+        t('не уложился во время загрузки (ТВ мог быть просто занят) — плохой на 6 часов, не на 3 дня', (x => x > 5 * 3600000 && x <= 6 * 3600000 + 5000)(T.modState().bad['2.5.8'] - Date.now()));
     }
     await parity('после отката');
 
@@ -381,6 +382,7 @@ async function main() {
         r = await check('2.5.3');
         t('на модуле из пакета уже идёт караоке — набор с диска посреди него не включаем', r.j.mod.src === 'pkg' && T.kar().open === true && !T.modState().tries['2.5.3']);
         await ask('POST', '/kar/stop', { secret: KS });
+        t('караоке кончилось — набор с диска включился сам (без новой сверки)', await until(() => T.mod().ver === '2.5.3', 3000));
     }
     r = await check('2.5.3');
     t('страница сверилась, GitHub недоступен — работает подписанный набор с диска (без сети)', r.j.mod.ver === '2.5.3' && r.j.mod.src === 'upd' && r.j.mod.last === 'nomanifest' && gh.hits.length === 0 && (await ask('GET', '/hello')).j.hello === 'c');
@@ -508,9 +510,11 @@ async function main() {
     /* ---- страница (bstg.js): старая служба и выключатель ---- */
     const tg = fs.readFileSync(path.join(SRC, 'bstg.js'), 'utf8');
     t('страница: /mod/check — только службе с ядром v8+ (старые v1–v7 не спрашиваем), версия — BS_REMOTE_VERSION, выключатель — bs_svc_mod',
-        /if \(svc\.modBusy \|\| svc\.modSynced \|\| \(svc\.core \| 0\) < MOD_CORE_V \|\| Date\.now\(\) < \(svc\.modNext \|\| 0\)\) return;/.test(tg) && /var MOD_CORE_V = 8[,;]/.test(tg) && /window\.BS_REMOTE_VERSION/.test(tg) && /off: lsGet\('bs_svc_mod'\) === 'false'/.test(tg));
+        /if \(svc\.modBusy \|\| svc\.modSynced \|\| svc\.modT \|\| \(svc\.core \| 0\) < MOD_CORE_V\) return;/.test(tg) && !/modNext/.test(tg) && /var MOD_CORE_V = 8[,;]/.test(tg) && /window\.BS_REMOTE_VERSION/.test(tg) && /off: lsGet\('bs_svc_mod'\) === 'false'/.test(tg));
     t('страница: набор не скачался или GitHub не ответил — спросить службу позже (не «сверено»), не больше нескольких раз',
         /MOD_RETRY = \[[\d, ]+\]/.test(tg) && /\/\^\(download\|nomanifest\)\$\/\.test/.test(tg) && /svc\.modTry/.test(tg));
+    t('страница: служба ещё качает набор (pending) — не «сверено»: спросить снова через 20 с и решать по тому ответу',
+        /if \(j\.pending && \(svc\.modPendN \| 0\) < 15\) \{ svc\.modPendN = \(svc\.modPendN \| 0\) \+ 1; return modLater\(20000\); \}/.test(tg) && /function modLater\(ms\)/.test(tg));
     t('страница: модуль службы не в списке модулей страницы (update.js LOCAL, version.json files)', !/svcmod|ed25519|service\//.test(fs.readFileSync(path.join(SRC, 'update.js'), 'utf8').match(/var LOCAL = \[[^\]]*\]/)[0]) &&
         (m => !JSON.stringify([m.files, m.next && m.next.files]).match(/svcmod|ed25519|service\//))(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8'))));
 
@@ -533,6 +537,49 @@ async function main() {
             /svc_tool\('--verify'/.test(fs.readFileSync(path.join(ROOT, 'tools/pack.py'), 'utf8')) && /node tools\/svc_sign\.mjs --verify/.test(fs.readFileSync(path.join(ROOT, '.github/workflows/check.yml'), 'utf8')));
         const v = run(process.execPath, ['tools/svc_sign.mjs', '--verify']);
         t('tools/svc_sign.mjs --verify: version.json сейчас без "svc" (или записи верны) — код 0', v.status === 0);
+        // tools/svc_sign.mjs --verify в чужом клоне: тег версии набора берём у origin, полный клон мелким не делаем
+        {
+            const git = (cwd, ...a) => cp.spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=always'].concat(a), { cwd, encoding: 'utf8' });
+            const base = fs.mkdtempSync(path.join(os.tmpdir(), 'lampa-svcrepo-')), org = path.join(base, 'origin');
+            fs.mkdirSync(path.join(org, 'tools'), { recursive: true }); fs.mkdirSync(path.join(org, 'src', 'service'), { recursive: true });
+            fs.copyFileSync(path.join(ROOT, 'tools/svc_sign.mjs'), path.join(org, 'tools/svc_sign.mjs'));
+            ['ed25519.js', 'kar.html', 'quiz.html'].forEach(n => fs.copyFileSync(path.join(SRC, 'service', n), path.join(org, 'src/service', n)));
+            fs.writeFileSync(path.join(org, 'src/service/service.js'), "var MOD_PUBKEY = '" + pubB64(KEY) + "';\n");
+            fs.writeFileSync(path.join(org, 'src/service/svcmod.js'), 'exports.v = 8;\nexports.api = 1;\n');
+            const d = { ver: '1.0.0', api: 1, files: {} };
+            ['kar.html', 'quiz.html', 'svcmod.js'].forEach(n => { d.files[n] = sha(fs.readFileSync(path.join(org, 'src/service', n))); });
+            d.sig = crypto.sign(null, Buffer.from(descMsg(d), 'utf8'), KEY.privateKey).toString('base64');
+            fs.writeFileSync(path.join(org, 'version.json'), JSON.stringify({ version: '1.0.0', files: [], svc: d }));
+            git(org, 'init', '-q'); git(org, 'add', '-A'); git(org, 'commit', '-q', '-m', 'v1'); git(org, 'tag', 'v1.0.0');
+            fs.writeFileSync(path.join(org, 'src/service/svcmod.js'), 'exports.v = 8;\nexports.api = 1;\n// правка после тега\n');
+            fs.writeFileSync(path.join(org, 'version.json'), JSON.stringify({ version: '1.0.1', files: [], svc: d }));
+            git(org, 'add', '-A'); git(org, 'commit', '-q', '-m', 'v1.0.1 без новой подписи'); git(org, 'commit', '-q', '--allow-empty', '-m', 'ещё');
+            const url = 'file:///' + org.replace(/\\/g, '/');
+            const full = path.join(base, 'full'), shal = path.join(base, 'shallow');
+            const c1 = git(base, 'clone', '-q', '--no-tags', url, 'full'), c2 = git(base, 'clone', '-q', '--no-tags', '--depth', '1', url, 'shallow');
+            const isShallow = dir2 => git(dir2, 'rev-parse', '--is-shallow-repository').stdout.trim();
+            if (c1.status !== 0 || c2.status !== 0 || isShallow(full) !== 'false' || isShallow(shal) !== 'true') console.log('ПРОПУСК: git не смог сделать пробные клоны — проверка --verify по тегу origin не выполнена');
+            else {
+                const v1 = cp.spawnSync(process.execPath, [path.join(full, 'tools/svc_sign.mjs'), '--verify'], { cwd: full, encoding: 'utf8' });
+                t('--verify в полном клоне без тега: тег взят у origin, запись сошлась, клон остался ПОЛНЫМ (не мелким)', v1.status === 0 && /тег v1\.0\.0/.test(v1.stdout) && isShallow(full) === 'false' &&
+                    git(full, 'rev-list', '--count', 'HEAD').stdout.trim() === '3');
+                const v2 = cp.spawnSync(process.execPath, [path.join(shal, 'tools/svc_sign.mjs'), '--verify'], { cwd: shal, encoding: 'utf8' });
+                t('--verify в мелком клоне (CI): тег взят у origin, запись сошлась', v2.status === 0 && /тег v1\.0\.0/.test(v2.stdout) && isShallow(shal) === 'true');
+                const py2 = ['python', 'python3'].find(c => { try { return cp.spawnSync(c, ['--version']).status === 0; } catch (e) { return false; } });
+                if (py2) {
+                    const code = ['import sys, json, os', "sys.path.insert(0, 'tools')", 'import pack', 'out = {}', 'pack.ROOT = sys.argv[1]',
+                        "out['remote'] = pack.svc_tagged('1.0.0')", "out['none'] = pack.svc_tagged('9.9.9')",
+                        "vj = os.path.join(pack.ROOT, 'version.json'); old = open(vj, 'rb').read()", "open(vj, 'w').write('NEW')",
+                        "class R:\n    returncode = 1\n    stdout = 'НЕТ'\n    stderr = ''", 'pack.svc_tool = lambda *a: R()',
+                        "try:\n    pack.svc_verify(old); out['verify'] = 'ok'\nexcept SystemExit:\n    out['verify'] = 'die'",
+                        "out['restored'] = open(vj, 'rb').read() == old", 'sys.stderr.write(json.dumps(out))'].join('\n');
+                    const pr = run(py2, ['-c', code, full]);
+                    let o = null; try { o = JSON.parse(pr.stderr.slice(pr.stderr.lastIndexOf('{"remote"'))); } catch (e) {}
+                    t('pack.py svc_tagged: тег есть только у origin — считается; нет нигде — нет', !!o && o.remote === true && o.none === false);
+                    t('pack.py: запись "svc" не прошла проверку — остановка, version.json возвращён прежним', !!o && o.verify === 'die' && o.restored === true);
+                }
+            }
+        }
         // pack.py: запись "svc" для выпуска
         const py = ['python', 'python3'].find(c => { try { return cp.spawnSync(c, ['--version']).status === 0; } catch (e) { return false; } });
         if (!py) console.log('ПРОПУСК: Python не найден — проверки pack.py / rollout.py (svc) не выполнены');

@@ -138,6 +138,11 @@ function gitShow(ref, file) {
     try { return execFileSync('git', ['show', ref + ':' + file], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 }); } catch (e) { return null; }
 }
 
+/** Клон уже мелкий (CI)? Только тогда тег берём с --depth 1: полный клон (у владельца .git общий на все worktree)
+ *  от --depth стал бы мелким. */
+function shallowRepo() {
+    try { return execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() === 'true'; } catch (e) { return false; }
+}
 const args = process.argv.slice(2), cmd = args[0], ver = args[1];
 const fromTree = n => fs.readFileSync(path.join(SVC, n));
 
@@ -168,7 +173,7 @@ if (cmd === '--desc' || cmd === '--sign') {
         const tag = 'v' + d.ver, mism = t => Object.keys(d.files || {}).filter(n => { const b = t ? gitShow(tag, 'src/service/' + n) : (fs.existsSync(path.join(SVC, n)) ? fromTree(n) : null); return !b || sha(b) !== d.files[n]; });
         let tagged = !!gitShow(tag, 'version.json');
         // тега локально нет (CI берёт репозиторий без тегов), а рабочая папка уже другая — спросить тег у origin
-        if (!tagged && okVer(d.ver) && mism(false).length) { try { execFileSync('git', ['fetch', '-q', '--depth', '1', 'origin', 'tag', tag], { cwd: ROOT, stdio: 'ignore', timeout: 60000 }); } catch (e) {} tagged = !!gitShow(tag, 'version.json'); }
+        if (!tagged && okVer(d.ver) && mism(false).length) { try { execFileSync('git', ['fetch', '-q'].concat(shallowRepo() ? ['--depth', '1'] : [], ['origin', 'tag', tag]), { cwd: ROOT, stdio: 'ignore', timeout: 60000 }); } catch (e) {} tagged = !!gitShow(tag, 'version.json'); }
         const diff = mism(tagged);
         const ok = sigOk && !diff.length;
         if (!ok) bad++;

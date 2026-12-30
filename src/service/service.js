@@ -1034,7 +1034,7 @@ function MD(k) { return cfg.mod && cfg.mod[k] !== undefined ? cfg.mod[k] : MODS[
 // что ядро держит за собой: модуль эти адреса не получает
 var CORE_PATH = /^\/(health|debug|tg|tgfile|ai|pending|bus|power|pair|alive|secret|forget|derive|join|mod)(\/|$)/;
 var MOD_FILE = /^[a-z0-9_-]{1,32}\.(js|html)$/;
-var mod = null, modTried = false, ms = null, modPend = null, modPendT = null, modBusy = false, modWaits = [], modLast = '', modAt = 0, modAtV = '', modWant = null, edV, pkC = null, vmLib = null;
+var mod = null, modTried = false, ms = null, modPend = null, modPendT = null, modBusy = false, modWaits = [], modLast = '', modAt = 0, modAtV = '', modWant = null, modResT = null, edV, pkC = null, vmLib = null;
 try { vmLib = require('vm'); } catch (e) {}
 var pkgDir = typeof __dirname === 'string' ? __dirname : '.';
 /** vm этой прошивки (cfg.noVm — только тесты) или null: тогда модуль из пакета работает, а обновления — нет. */
@@ -1111,6 +1111,7 @@ function MS() { if (!ms) msLoad(); return ms; }
 /** -> true — состояние на диске. */
 function msSave() { var f = msFile(); if (!f) return false; try { writeAtomic(f, JSON.stringify(MS())); return true; } catch (e) { log('svcmod.json не записался', e && e.message); return false; } }
 /** Версия помечена плохой и срок ещё не вышел. */
+// срок — по часам ТВ (Date.now): монотонных часов между запусками службы нет; часы ушли назад — срок не длиннее badKeep (msLoad)
 function isBad(ver) { var b = MS().bad; return Object.prototype.hasOwnProperty.call(b, ver) && Date.now() < b[ver]; }
 function modRoot() { var d = dataDir(); return d ? d + '/svcmod' : ''; }
 function held(ver) { return Object.prototype.hasOwnProperty.call(MS().hold, ver); }
@@ -1302,7 +1303,8 @@ function modActivate(set, isNew) {
     // счёт не записался (папка данных недоступна) — не запускаем: упадёт служба — считать будет некому
     if (!msSave()) { s.tries[ver]--; if (!s.tries[ver]) delete s.tries[ver]; log('модуль службы ' + ver + ' не запускаю', 'состояние не записывается'); return false; }
     try { inst = modLoad(set.files['svcmod.js'].toString('utf8'), ver, 'upd', set.files); }
-    catch (e) { markBad(ver, 'не загрузился: ' + (e && e.message)); return false; }
+    // не уложился в loadMs — может, ТВ был занят (включение, слабый процессор): плохой ненадолго (badSoft), остальное — badKeep
+    catch (e) { markBad(ver, 'не загрузился: ' + (e && e.message), !!e && (e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' || /timed out/i.test(String(e.message)))); return false; }
     modUse(inst);
     s.cur = ver;
     if (vnum(ver) > vnum(s.high)) s.high = ver;
@@ -1316,7 +1318,7 @@ function modActivate(set, isNew) {
     }, MD('okAfter'));
     return true;
 }
-function modPendDrop() { modPend = null; clearInterval(modPendT); modPendT = null; }
+function modPendDrop() { modPend = null; clearInterval(modPendT); modPendT = null; clearInterval(modResT); modResT = null; }
 /** Сменить модуль на набор: сразу, а если прежний занят (идёт игра) — когда освободится. -> 'on' | 'wait' | 'fail'. */
 function modSwap(set) {
     modPendDrop();
@@ -1359,7 +1361,16 @@ function modStart() {
  *  работал до перезапуска (cur), иначе последний рабочий (good). Подпись и sha256 файлов проверяются заново. */
 function modResume() {
     var s = MS(), set;
-    if (!mod || mod.src !== 'pkg' || s.off || !pubKey() || modBusyNow()) return;         // идёт игра на модуле из пакета — не трогаем: следующая сверка
+    if (!mod || mod.src !== 'pkg' || s.off || !pubKey()) return;
+    if (modBusyNow()) {                                                               // идёт игра на модуле из пакета — подождём её конца, как modSwap
+        if (!modResT && (s.cur || s.good)) modResT = setInterval(function () {
+            if (!mod || mod.src !== 'pkg' || MS().off || (modWant && modWant.pkg)) { clearInterval(modResT); modResT = null; return; }
+            if (modBusyNow()) return;
+            clearInterval(modResT); modResT = null;
+            modResume();
+        }, MD('swapEvery'));
+        return;
+    }
     if (s.cur) {
         if (!refused(s.cur, true) && (set = cacheRead(s.cur))) { if (modActivate(set, true)) return; }
         else if (!isBad(s.cur) && !held(s.cur)) { s.cur = ''; msSave(); }                             // набора на диске нет или он испорчен
