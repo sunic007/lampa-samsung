@@ -12310,6 +12310,13 @@ var BSStream = (function () {
         l.push(now);
         return true;
     }
+    /** Снимок состояния → то, что уходит телефонам сейчас: goAt (часы ТВ) заменён на go — сколько мс осталось до кнопок. */
+    function quizNetGo(snap, now) {
+        var o = {}, k;
+        for (k in snap) if (snap.hasOwnProperty(k) && k !== 'goAt') o[k] = snap[k];
+        if (typeof snap.goAt === 'number') o.go = Math.max(0, Math.round(snap.goAt - now));
+        return o;
+    }
     function quizBytes(s) { try { return unescape(encodeURIComponent(s)).length; } catch (e) { return s.length * 3; } }
     /** Сообщение телефонам: не больше QZ_MSG_MAX байт (ntfy делает из больших — вложение): сначала без пояснения. */
     function quizNetMsg(v, st) {
@@ -12741,7 +12748,7 @@ var BSStream = (function () {
         /* --- через интернет (ntfy, как у «Караоке») --- */
         function netOn() {
             if (G.net || dead) return;
-            var N = G.net = { t: G.topic, es: [], esAt: [], since: {}, seen: {}, seenN: 0, okAt: Date.now(), ri: 0, pi: 0, timer: 0, cool: {} };   // тема новая и случайная — читаем с начала (since=all), без часов ТВ (ревью P3-5)
+            var N = G.net = { t: G.topic, es: [], esAt: [], since: {}, seen: {}, seenN: 0, okAt: Date.now(), ri: 0, pi: 0, timer: 0, cool: {}, bt: {} };   // тема новая и случайная — читаем с начала (since=all), без часов ТВ (ревью P3-5)
             if (window.EventSource) for (var i = 0; i < KAR_RELAYS.length; i++) netEs(N, i);
             N.timer = setInterval(function () { netTick(N); }, 3000);
         }
@@ -12819,14 +12826,17 @@ var BSStream = (function () {
          *  браузера он не берёт — 403 «blocked», ревью P2-2); первым — тот, что сработал в прошлый раз. 403/429 — «позже»: этот
          *  сервер минуту не трогаем. Не вышло ни с одним — ещё круг через 1,5, 4 и 8 с, потом cb(false). mk() — состояние на
          *  момент попытки (go — сколько осталось до открытия кнопок именно сейчас, ревью P3-4). */
-        function netPub(mk, cb) {
+        function netPub(snap, cb, keep) {
             var N = G.net, v;
             if (!N) { if (cb) cb(false); return; }
             v = ++G.netV;
             (function go(k, round) {
                 var i, x, done = false, now = Date.now(), j, all = true;
+                // уже есть состояние новее (или комнату закрыли) — эта цепочка не нужна: старое телефоны всё равно не возьмут
+                // (ревью P3-1); «closed» (keep) дойдёт и после закрытия — одна цепочка, с теми же тремя повторами
+                if (!keep && (G.net !== N || v !== G.netV)) return;
                 if (k >= QZ_POST.length) {
-                    if (round < QZ_BACKOFF.length) { setTimeout(function () { go(0, round + 1); }, QZ_BACKOFF[round]); return; }
+                    if (round < QZ_BACKOFF.length) { var t = setTimeout(function () { delete N.bt[v]; go(0, round + 1); }, QZ_BACKOFF[round]); if (!keep) N.bt[v] = t; return; }
                     if (cb) cb(false); return;
                 }
                 for (j = 0; j < QZ_POST.length; j++) if (!(N.cool[QZ_POST[j]] > now)) all = false;
@@ -12839,26 +12849,29 @@ var BSStream = (function () {
                     x.timeout = 6000;
                     x.onload = function () { if (done) return; if (x.status !== 200) return next(x.status); done = true; N.pi = QZ_POST.indexOf(i); G.pubN++; if (cb) cb(true); };
                     x.onerror = x.ontimeout = function () { next(0); };
-                    x.send(quizNetMsg(v, mk()));
+                    x.send(quizNetMsg(v, quizNetGo(snap, Date.now())));
                 } catch (e) { next(0); }
             })(0, 0);
         }
         /** Закрыть комнату через интернет: телефонам — «игра закончилась», потом перестать слушать. */
-        function netClose() { if (G.net) netPub(function () { return { ph: 'closed', pl: [] }; }); netOff(); }
+        function netClose() { if (G.net) netPub({ ph: 'closed', pl: [] }, null, true); netOff(); }
         function netOff() {
             var N = G.net, i;
             if (!N) return;
             G.net = null;
             clearInterval(N.timer);
+            for (i in N.bt) if (N.bt.hasOwnProperty(i)) clearTimeout(N.bt[i]);   // повторы публикаций — отменить (кроме «closed», ревью P3-2)
+            N.bt = {};
             for (i = 0; i < N.es.length; i++) { try { if (N.es[i]) N.es[i].close(); } catch (e) {} }
         }
-        /** Что публиковать: состояние, как у службы; во время вопроса — сразу вопрос, ответы и go (через сколько мс открыть кнопки). */
+        /** Что публиковать — снимок на момент смены фазы: состояние, как у службы; во время вопроса — сразу вопрос, ответы и
+         *  goAt (когда открыть кнопки по часам ТВ; go из него считает quizNetGo при каждой попытке). */
         function netSt(st) {
             var o = {}, k, c = G.cur, ko = [];
             for (k in st) if (st.hasOwnProperty(k)) o[k] = st[k];
             for (k in G.netKick) if (G.netKick.hasOwnProperty(k)) ko.push(k);
             if (ko.length) o.ko = ko;
-            if (c && G.ph === 'q') { o.n = c.n; o.go = Math.max(0, (c.openL || c.goAt) - Date.now()); o.T = c.T; o.Tk = c.Tk; o.q = c.q.q; o.a = c.a; }
+            if (c && G.ph === 'q') { o.n = c.n; o.goAt = c.openL || c.goAt; o.T = c.T; o.Tk = c.Tk; o.q = c.q.q; o.a = c.a.slice(); }
             return o;
         }
         function pollSoon(ms) { clearTimeout(timers.poll); if (!dead && G.lan) timers.poll = setTimeout(poll, ms); }
@@ -12911,8 +12924,8 @@ var BSStream = (function () {
             var bad = function (ok) { if (!ok && !dead && G.net === N0 && G.ph !== 'lobby' && G.ph !== 'final' && !lanPlayers()) lost('net'); };
             clearTimeout(timers.lob);
             // сбор игроков: входы подряд — одна публикация через 1,2 с (свежее состояние на момент отправки), бюджет ntfy
-            if (N0 && !lanOnly && !ask && G.ph === 'lobby') timers.lob = setTimeout(function () { if (!dead && G.net === N0 && G.ph === 'lobby') netPub(function () { return netSt(stOut()); }, bad); }, 1200);
-            else if (N0 && !lanOnly) netPub(function () { return netSt(st0); }, bad);
+            if (N0 && !lanOnly && !ask && G.ph === 'lobby') timers.lob = setTimeout(function () { if (!dead && G.net === N0 && G.ph === 'lobby') netPub(netSt(stOut()), bad); }, 1200);
+            else if (N0 && !lanOnly) netPub(netSt(st0), bad);   // снимок на момент смены фазы: повтор не возьмёт следующий вопрос
             if (!G.lan) { if (cb) cb(G.net ? { local: true } : null); return; }
             svc('POST', '/quiz/state', body, function (st, j) {
                 var ok = st === 200 && j && j.ok;
@@ -14951,7 +14964,7 @@ var BSStream = (function () {
                 TR: YL_TR_MODELS, TTS: YL_TTS_MODELS, API: YL_API, KEEP: YL_KEEP } },
         _quiz: { points: quizPoints, places: quizPlaces, podium: quizPodium, shuffle: quizShuffle, pick: quizPick, okQ: quizOkQ, okData: quizOkData, fallback: QZ_FALLBACK, seen: quizSeen, seenAdd: quizSeenAdd,
             casesOk: quizCasesOk, phrase: quizPhrase, chimes: quizChimes, urls: quizUrls, data: quizData, open: quizOpen, force: function (v) { S.qzForce = v; }, cur: function () { return qz().screen || null; }, Screen: QuizScreen, COMP: C_QZ, COLORS: QZ_COLORS,
-            net: { on: quizNetOn, parse: quizNetParse, time: quizNetTime, rate: quizNetRate, msg: quizNetMsg, name: quizNetName, bytes: quizBytes, PAGES: QZ_PAGES, GRACE: QZ_NET_GRACE, MAX: QZ_MSG_MAX, POST: QZ_POST, BACKOFF: QZ_BACKOFF } },
+            net: { on: quizNetOn, parse: quizNetParse, time: quizNetTime, rate: quizNetRate, msg: quizNetMsg, name: quizNetName, bytes: quizBytes, PAGES: QZ_PAGES, GRACE: QZ_NET_GRACE, MAX: QZ_MSG_MAX, POST: QZ_POST, BACKOFF: QZ_BACKOFF, go: quizNetGo } },
         _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, billRow: svcBillRow, chart: { data: chartData, row: chartRow, fresh: chartFresh, ok: chartOk, URLS: CHART_URLS, KEY: CHART_KEY, TTL: CHART_TTL, OLD: CHART_OLD }, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
             secs: SECS, secList: secList, secOpen: secOpen, isSection: svcIsSection, logoUrl: svcLogoUrl },

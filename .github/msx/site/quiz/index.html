@@ -150,7 +150,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
     var hs = String(location.hash || '').replace(/^#/, ''), topic = !secret && TOPIC_RE.test(hs) ? hs : '', room = secret || topic;
     var lang = 'ru', me = null, colour = 0, v = -1, st = null, off = 0, rtt = 1e9, picked = -1, sentN = -1, lateN = -1, openT = 0, tick = 0, gone = false, fails = 0, tries = 0;
     var ES = [], esAt = [], since = {}, ri = 0, pubI = 0, netOk = 0, netT = 0, qi = null, openTm = 0, joinTm = 0, joinN = 0, seenMe = false;
-    var cool = {}, histTo = [], srvOff = null, vAt = 0, wd = false;
+    var cool = {}, histTo = [], srvOff = null, vAt = 0, wd = false, joinAt = 0, joinSrv = 0, srvT = 0, liveAt = 0;
     try { var sl = localStorage.getItem('qz_lang'); if (TX[sl]) lang = sl; else if (/^uz/i.test(navigator.language || '')) lang = 'uz'; else if (/^en/i.test(navigator.language || '')) lang = 'en'; } catch (e) {}
     function T(k) { return (TX[lang] || TX.ru)[k] || TX.ru[k] || ''; }
     function el(tag, cls, text, parent) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = String(text); if (parent) parent.appendChild(e); return e; }
@@ -198,7 +198,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
             if (cool[i] > now0 && !all) return go(k + 1, round);
             var fin = function (code) {
                 if (done) return; done = true; clearTimeout(tm);
-                if (code === 200) { pubI = POST.indexOf(i); var r = null; try { r = JSON.parse(x.responseText); } catch (e) {} if (r && typeof r.time === 'number' && Date.now() - t0 < 3000) srvOff = r.time * 1000 + 500 - (t0 + Date.now()) / 2; return cb(true); }
+                if (code === 200) { pubI = POST.indexOf(i); var r = null; try { r = JSON.parse(x.responseText); } catch (e) {} if (r && typeof r.time === 'number') { srvT = r.time; if (Date.now() - t0 < 3000) srvOff = r.time * 1000 + 500 - (t0 + Date.now()) / 2; } return cb(true); }
                 if (code === 403 || code === 429) cool[i] = Date.now() + 60000;
                 go(k + 1, round);
             };
@@ -259,8 +259,12 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         if (!ev || ev.event !== 'message' || typeof ev.message !== 'string') return;
         if (typeof ev.id === 'string') since[i] = ev.id;
         try { o = JSON.parse(ev.message); } catch (e) { return; }
-        if (!o || o.k !== 'qz1t' || typeof o.v !== 'number' || o.v !== Math.floor(o.v) || o.v <= v || o.v > Math.max(v, 0) + 1000 || !o.st || typeof o.st !== 'object') return;
+        // первое сообщение — любой разумный номер (страницу открыли посреди игры, ревью P3-4); дальше — прыжок не больше 1000
+        if (!o || o.k !== 'qz1t' || typeof o.v !== 'number' || o.v !== Math.floor(o.v) || o.v <= v || (v < 0 ? o.v > 1e9 : o.v > v + 1000) || !o.st || typeof o.st !== 'object') return;
         v = o.v; vAt = Date.now(); wd = false;
+        // опубликовано не раньше нашего входа — это уже ответ ТВ на него, а не история (ревью P3-4)
+        if (hist && joinSrv && typeof ev.time === 'number' && ev.time >= joinSrv) hist = false;
+        if (!hist) liveAt = Date.now();
         apply(o.st, typeof ev.time === 'number' ? ev.time : 0, !!hist);
     }
     /** Состояние ТВ через интернет. Вопрос приходит сразу с go: кнопки — через go мс после прихода (по своим часам),
@@ -297,7 +301,7 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         pub({ k: 'qz1', e: 'join', p: nm.pid, s: nm.tok, n: n, c: colour, kid: nm.kid }, function (ok) {
             btn.disabled = false; btn.textContent = T('join');
             if (!ok) { $('joinErr').textContent = T('netI'); return; }
-            me = nm; seenMe = false; joinN = 0; saveMe(); start();
+            me = nm; seenMe = false; joinN = 0; joinAt = Date.now(); joinSrv = srvT; saveMe(); start();
             joinLater();
         });
     }
@@ -306,7 +310,11 @@ ul.pl li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-sp
         clearTimeout(joinTm);
         joinTm = setTimeout(function () {
             if (!me || seenMe || gone) return;
-            if (++joinN > 2) { msg(T('netTv')); return; }   // ТВ так и не ответил — комнаты нет (старый QR) или ТВ без интернета
+            // идёт вопрос: на вход во время вопроса ТВ не отвечает (до ~30 с) — ждём дальше, повтор не тратим (ревью P3-3);
+            // ТВ так и молчит — через минуту скажет сторож netTick
+            if (st && st.ph === 'q') return joinLater();
+            // ТВ так и не ответил — комнаты нет (старый QR) или ТВ без интернета; живые сообщения после входа были — ТВ жив, молчим
+            if (++joinN > 2) { if (liveAt <= joinAt) msg(T('netTv')); return; }
             pub({ k: 'qz1', e: 'join', p: me.pid, s: me.tok, n: me.n, c: me.c, kid: !!me.kid }, function () {});
             joinLater();
         }, 8000);
