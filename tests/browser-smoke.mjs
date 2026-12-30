@@ -3110,7 +3110,7 @@ async function quizSmoke(width) {
         await key('ok');
         let pauseTried = false, qDone = 0, revN = -1, checks = { early: false, dup: false, token: false, late: false, clamp: false, hidden: false, pause: false, slowClock: 0 }, bud = false;
         // «Что это за мелодия?» (владелец 2026-12-30): номер вопроса → мотив; названия мотивов — из самой таблицы
-        const melQ = {}, melTitles = await page.evaluate(() => window.BSStream._quiz.mel ? window.BSStream._quiz.mel.list.map(m => m.t) : []);
+        const melQ = {}, melChk = {}, melRev = {}, melPause = [], melTitles = await page.evaluate(() => window.BSStream._quiz.mel ? window.BSStream._quiz.mel.list.map(m => m.t) : []);
         let melBud = false;
         if (!melTitles.length) fail(name + ': нет таблицы мелодий (BSStream._quiz.mel)');
         const t0 = Date.now();
@@ -3128,6 +3128,16 @@ async function quizSmoke(width) {
                     if (!r0 || !r0.ok || r0.p < 500 * mul || r0.p > 1000 * mul) fail(name + ': вопрос ' + s.cur.n + ' — быстрый верный ответ без очков ' + 500 * mul + '..' + 1000 * mul + ' (' + JSON.stringify(r0) + ')');
                     if (!r1 || r1.ok || r1.p !== 0) fail(name + ': вопрос ' + s.cur.n + ' — неверный ответ с очками (' + JSON.stringify(r1) + ')');
                     if (s.cur.fast !== phones[0].pid) fail(name + ': вопрос ' + s.cur.n + ' — «Быстрее всех» не первый телефон');
+                    // P1 «На 8.8 нет мелодии»: все ответили сразу — ответ показан только после конца мотива, мотив до конца не оборван (melStop)
+                    if (s.cur.mel && melPause.indexOf(s.cur.n) < 0) {
+                        const mc = await page.evaluate(id => { const Q = window.BSStream._quiz, tr = Q.voice.trace(), m = Q.mel.list.filter(x => x.id === id)[0], d = Math.round(Q.mel.dur(m) * 1000);
+                            let mi = -1; for (let i = tr.length - 1; i >= 0; i--) if (tr[i].ev === 'mel' && tr[i].x === id) { mi = i; break; }
+                            const ri = tr.findIndex((x, i) => i > mi && x.ev === 'rev'), t0 = mi >= 0 ? tr[mi].t : 0;
+                            return { d, mel: t0, rev: ri >= 0 ? tr[ri].t - t0 : -1, cut: tr.filter((x, i) => i > mi && x.ev === 'melStop' && x.t - t0 < d - 50).map(x => x.t - t0) }; }, s.cur.mel);
+                        rep.steps.push({ melRev: s.cur.mel, mc });
+                        melRev[s.cur.n] = true;
+                        if (!mc.mel || mc.rev < mc.d - 50 || mc.cut.length) fail(name + ': вопрос-мелодия «' + s.cur.mel + '» — ответ показан до конца мотива или мотив оборван (' + JSON.stringify(mc) + ')');
+                    }
                     if (!checks.late) { for (let w = 0; w < 30 && !(phones[1].st && phones[1].st.ph === 'rev'); w++) await page.waitForTimeout(100);   // служба уже знает об ответе (ТВ шлёт ему «rev» сам) — иначе гонка: 409 «уже отвечал»
                         const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
                     if (!bud) { bud = true; await budget('ответ'); await fit('ответ', ['.bs-qz__play'], { h: 0.9, gap: 0.1, w: 0.9 }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-reveal-' + width + '.png') }); }
@@ -3155,29 +3165,41 @@ async function quizSmoke(width) {
             if (s.ph === 'q' && s.cur) {
                 const n = s.cur.n, c = s.cur.c;
                 if (!checks.qfit) { const qf = await page.evaluate(() => { const e = document.querySelector('.bs-qz__q'); return { len: e.textContent.length, over: e.scrollHeight - e.clientHeight, lines: Math.round(e.scrollHeight / parseFloat(getComputedStyle(e).lineHeight)) }; }); checks.qfit = qf; if (qf.over > 2 * Math.max(1, width / 1920)) fail(name + ': вопрос ' + qf.len + ' знаков не помещается в 2 строки (' + JSON.stringify(qf) + ')'); }
-                // вопрос-мелодия: на ТВ «Что это за мелодия?» и эквалайзер, мотив звучит (журнал), фоновая музыка — 0, узлов ≤ 200;
-                // ждём мотив до ответов телефонов (иначе все ответят и он оборвётся на показе ответа — так и задумано)
-                if (s.cur.mel && !melQ[n]) {
-                    melQ[n] = s.cur.mel;
-                    let m = null;
-                    for (let k = 0; k < 80 && !(m && m.on); k++) {
-                        await page.waitForTimeout(100);
-                        m = await page.evaluate(() => { const st = window.BSStream._quiz.mel.st(), e = document.querySelector('.bs-qz__count'), q = document.querySelector('.bs-qz__q'), r = e.getBoundingClientRect();
-                            return { on: st.on, mu: st.mu, ac: st.ac, q: q.textContent, eqOn: /bs-qz__eq--on/.test(e.className), shown: getComputedStyle(e).display !== 'none', anim: getComputedStyle(e, '::before').animationName, w: Math.round(r.width), h: Math.round(r.height), text: e.textContent }; });
-                    }
-                    rep.steps.push({ mel: s.cur.mel, m });
-                    if (!m || !m.on) fail(name + ': вопрос-мелодия «' + s.cur.mel + '» — мотив не зазвучал (' + JSON.stringify(m) + ')');
-                    else {
-                        if (m.q !== 'Что это за мелодия?') fail(name + ': вопрос-мелодия — на ТВ не «Что это за мелодия?» («' + m.q + '»)');
-                        if (!m.eqOn || !m.shown || m.anim !== 'qzEq' || m.w < 20 || m.h < 20 || m.text) fail(name + ': вопрос-мелодия — нет эквалайзера, пока звучит мотив (' + JSON.stringify(m) + ')');
-                        if (m.mu !== 0) fail(name + ': пока звучит мотив, фоновая музыка не молчит (громкость ' + m.mu + ', звук ' + m.ac + ')');
-                    }
-                    if (!melBud) { melBud = true; await budget('мелодия'); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-melody-' + width + '.png') }); }
-                }
+                if (s.cur.mel && !melQ[n]) melQ[n] = s.cur.mel;      // вопрос-мелодия: телефоны отвечают сразу, как откроются ответы (P1 «На 8.8 нет мелодии»)
                 const ph0 = phones[0];
                 if (!ph0.st || ph0.st.n !== n || !ph0.st.open) { await page.waitForTimeout(100); continue; }
                 if (!checks.early && !s.cur.opened) { const e = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 10 }); checks.early = e.st === 400 && e.j && e.j.error === 'early'; if (!checks.early) fail(name + ': ответ до открытия кнопок — не 400 early (' + e.st + ')'); }
-                if (ph0.answered[n]) { await page.waitForTimeout(100); continue; }
+                if (ph0.answered[n]) {
+                    // вопрос-мелодия, все уже ответили: мотив всё равно звучит (ответ ждёт его конца) — на ТВ «Что это за мелодия?» и эквалайзер,
+                    // звук «running», фоновая музыка 0, узлов ≤ 200; на 1280 — пауза активности: эквалайзер стоит, мотива нет (повтора не нужно)
+                    if (s.cur.mel && !melChk[n]) {
+                        melChk[n] = true;
+                        let m = null;
+                        for (let k = 0; k < 80 && !(m && m.on); k++) {
+                            m = await page.evaluate(() => { const st = window.BSStream._quiz.mel.st(), e = document.querySelector('.bs-qz__count'), q = document.querySelector('.bs-qz__q'), r = e.getBoundingClientRect();
+                                return { on: st.on, mu: st.mu, ac: st.ac, q: q.textContent, eqOn: /bs-qz__eq--on/.test(e.className), shown: getComputedStyle(e).display !== 'none', anim: getComputedStyle(e, '::before').animationName, w: Math.round(r.width), h: Math.round(r.height), text: e.textContent }; });
+                            if (!m.on) await page.waitForTimeout(100);
+                        }
+                        const sNow = await scr();
+                        rep.steps.push({ mel: s.cur.mel, m, ph: sNow && sNow.ph });
+                        if (!m || !m.on) fail(name + ': вопрос-мелодия «' + s.cur.mel + '» — все ответили, а мотив не звучит (' + JSON.stringify(m) + ', фаза ' + (sNow && sNow.ph) + ')');
+                        else {
+                            if (m.ac !== 'running') fail(name + ': вопрос-мелодия — звук не «running», пока звучит мотив (' + m.ac + ')');
+                            if (m.q !== 'Что это за мелодия?') fail(name + ': вопрос-мелодия — на ТВ не «Что это за мелодия?» («' + m.q + '»)');
+                            if (!m.eqOn || !m.shown || m.anim !== 'qzEq' || m.w < 20 || m.h < 20 || m.text) fail(name + ': вопрос-мелодия — нет эквалайзера, пока звучит мотив (' + JSON.stringify(m) + ')');
+                            if (m.mu !== 0) fail(name + ': пока звучит мотив, фоновая музыка не молчит (громкость ' + m.mu + ', звук ' + m.ac + ')');
+                        }
+                        if (!melBud) { melBud = true; await budget('мелодия'); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-melody-' + width + '.png') }); }
+                        else if (width === 1280 && !melPause.length) {
+                            melPause.push(n);
+                            const pz = await page.evaluate(() => { const x = window.BSStream._quiz.cur(); x.pause(); const e = document.querySelector('.bs-qz__count'), st = window.BSStream._quiz.mel.st();
+                                const o = { on: st.on, eqOn: /bs-qz__eq--on/.test(e.className), anim: getComputedStyle(e, '::before').animationName }; x.start(); return o; });
+                            rep.steps.push({ melPause: pz });
+                            if (pz.on || pz.eqOn || pz.anim !== 'none') fail(name + ': пауза активности на вопросе-мелодии — мотив или эквалайзер не стоят (' + JSON.stringify(pz) + ')');
+                        }
+                    }
+                    await page.waitForTimeout(100); continue;
+                }
                 const wait = (ph0.st.open - ph0.now) - (Date.now() - ph0.at) - 250;   // кнопки открываются по часам службы
                 if (wait > 0) { if (!checks.hidden) { checks.hidden = ph0.st.a === undefined && ph0.st.q === undefined; if (!checks.hidden) fail(name + ': вопрос и ответы у телефона раньше открытия кнопок'); } await new Promise(z => setTimeout(z, wait)); }
                 for (let k = 0; k < 30 && !(ph0.st && ph0.st.n === n && ph0.st.a); k++) await new Promise(z => setTimeout(z, 50));   // приходят в момент открытия
@@ -3241,6 +3263,10 @@ async function quizSmoke(width) {
         rep.steps.push({ melody: { n: nMel, ids: melIds, played: trMel } });
         if (nMel !== 2 || new Set(melIds).size !== 2) fail(name + ': вопросов-мелодий в игре из 10 — ' + nMel + ' (ждём 2 разных: ' + melIds.join() + ')');
         if (!melIds.every(id => trMel.indexOf(id) >= 0)) fail(name + ': мотив вопроса-мелодии не сыгран (журнал: ' + trMel.join() + ', вопросы: ' + melIds.join() + ')');
+        // каждый вопрос-мелодия проверен: мотив звучал после ответов всех (melChk) и ответ показан после его конца (melRev; кроме вопроса с паузой активности)
+        const melMiss = Object.keys(melQ).filter(k => !melChk[k] || (!melRev[k] && melPause.indexOf(+k) < 0));
+        if (melMiss.length) fail(name + ': вопрос-мелодия не проверен — ' + melMiss.map(k => k + ' (' + melQ[k] + (melChk[k] ? '' : ', мотив') + (melRev[k] ? '' : ', ответ') + ')').join('; '));
+        if (width === 1280 && nMel > 1 && !melPause.length) fail(name + ': пауза активности на вопросе-мелодии не проверена');
         const pod = await page.evaluate(() => [...document.querySelectorAll('.bs-qz__pd .bs-qz__pn')].map(e => e.textContent));
         if (pod.indexOf('Мадина') < 0 || pod.indexOf('Аня') < 0 || pod.join().indexOf('Тимур') >= 0 || pod.join().indexOf('Ёлка') >= 0) fail(name + ': на пьедестале не те — с очками Мадина и Аня, без нулевых (' + pod.join() + ')');
         const top = SF.scores.slice().sort((a, b) => b.s - a.s);

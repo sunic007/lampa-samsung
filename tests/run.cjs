@@ -18489,6 +18489,31 @@ async function serviceTests() {
                 && !tr.some(x => x.ev === 'stuck' && x.x === 'Поздно'));
         }
     }
+    {   // каждая вызванная quiz…() определена в части (правка мотива однажды стёрла quizSfx и quizTickMode: синтаксис цел, игра падает на входе игрока)
+        const s78 = fs.readFileSync(path.join(__dirname, '..', 'parts', 'bsstream', '78-quiz.js'), 'utf8'), called = {}, miss = [];
+        s78.replace(/(^|[^\w.])(quiz[A-Z]\w*)\s*\(/g, (m, a, n) => { called[n] = 1; return m; });
+        Object.keys(called).forEach(n => { if (!new RegExp('function ' + n + '\\s*\\(|\\b' + n + '\\s*=\\s*function\\b').test(s78)) miss.push(n); });
+        t('викторина: все вызванные quiz…() определены (' + Object.keys(called).length + ' имён' + (miss.length ? '; нет: ' + miss.join(', ') : '') + ')', Object.keys(called).length > 40 && !miss.length);
+    }
+    {   // quiz.json свежий час, не сутки (2026-12-30: новые вопросы к Новому году выходят вечером — ТВ берёт их через ≤ 1 ч); сети нет — старая копия
+        const qd = (age, ok) => {
+            const now = Date.now(), OLD = { q: [{ id: 'old1', q: 'Старый вопрос?', a: ['А', 'Б', 'В', 'Г'], c: 0 }] }, NEW = { q: [{ id: 'new1', q: 'Новый вопрос?', a: ['А', 'Б', 'В', 'Г'], c: 1 }] };
+            const D = load('bsstream.js', 'BSStream', { bs_quiz_data: JSON.stringify({ t: now - age, d: OLD }) }), calls = [];
+            function X() {}
+            X.prototype.open = function (m, u) { calls.push(u); };
+            X.prototype.send = function () { this.readyState = 4; this.status = ok ? 200 : 503; this.responseText = ok ? JSON.stringify(NEW) : ''; this.onreadystatechange(); };
+            X.prototype.abort = function () {};
+            D.ctx.XMLHttpRequest = X;
+            let got = null; (D.M._quiz || {}).data(d => { got = d; });
+            const st = JSON.parse(D.store.bs_quiz_data || 'null');
+            return { calls: calls.length, id: got && got.q && got.q[0] && got.q[0].id, saved: st && st.d && st.d.q[0].id, fresh: !!st && st.t > now - 60000 };
+        };
+        const a = qd(2 * 3600000, true), b = qd(30 * 60000, true), c = qd(2 * 3600000, false), e = qd(3 * 86400000, false);
+        t('викторина, quiz.json: копии 2 ч — берём заново (новые вопросы, сохранены) (' + JSON.stringify(a) + ')', a.calls >= 1 && a.id === 'new1' && a.saved === 'new1' && a.fresh);
+        t('викторина, quiz.json: копии 30 мин — сеть не трогаем, старая копия (' + JSON.stringify(b) + ')', b.calls === 0 && b.id === 'old1');
+        t('викторина, quiz.json: копии 2 ч, сети нет — старая копия, не запасной набор (' + JSON.stringify(c) + ')', c.calls >= 1 && c.id === 'old1' && c.saved === 'old1' && !c.fresh);
+        t('викторина, quiz.json: копии 3 дня, сети нет — всё равно старая копия (' + JSON.stringify(e) + ')', e.calls >= 1 && e.id === 'old1');
+    }
     {   // «Что это за мелодия?» (владелец 2026-12-30: «добавь самую интересную [игру]») — мотивы, вопросы-мелодии, звук
         const MX = load('bsstream.js', 'BSStream', {}), MQ = MX.M._quiz || {}, ML = MQ.mel;
         t('викторина, мелодия: таблица мотивов и сборщик есть (BSStream._quiz.mel)', !!ML && Array.isArray(ML.list) && typeof ML.qs === 'function' && typeof ML.mix === 'function' && typeof ML.play === 'function');
@@ -18500,6 +18525,19 @@ async function serviceTests() {
             t('викторина, мелодия: 6+ мотивов; в каждом ≥ 8 нот MIDI 48–96, доли > 0, 5–10 с при своём темпе, бас — по длине мелодии, название ≤ 28 знаков' + (bad.length ? ' (не так: ' + bad.map(m => m.id).join() + ')' : ''), L.length >= 6 && !bad.length);
             t('викторина, мелодия: номера и названия разные; «Jingle Bells» нет (это фоновая музыка — была бы подсказкой)',
                 new Set(L.map(m => m.id)).size === L.length && new Set(L.map(m => m.t)).size === L.length && !L.some(m => /jingle|бубенц|колокольч/i.test(m.id + ' ' + m.t)));
+            // ревью 6183c41: такт (bar долей) и затакт (up): целые такты, ни одна нота мелодии не через тактовую черту (у «Ёлочки» был такт в 3 доли)
+            const across = m => { const o = []; let p = -m.up; for (let i = 1; i < m.n.length; i += 2) { const a = p, b = p + m.n[i]; if (Math.floor((a + 1e-9) / m.bar) !== Math.floor((b - 1e-9) / m.bar)) o.push(i >> 1); p = b; } return o; };
+            const meter = L.filter(m => !(m.bar > 0 && m.up >= 0 && m.up < m.bar && Math.abs(((sum(m.n) - m.up) / m.bar) % 1) < 1e-9 && !across(m).length));
+            t('викторина, мелодия: у каждого мотива такт и затакт; целые такты, ноты не через тактовую черту' + (meter.length ? ' (не так: ' + meter.map(m => m.id + (m.bar ? ' нота ' + across(m)[0] : '')).join(', ') + ')' : ''), !meter.length);
+            // места мелодий: ±1 к «поровну», не первая, не последняя, не рядом; от игры к игре разные (семья не выучит «всегда 4-й и 7-й»)
+            const P = ML.pos, jw = [];
+            if (P(10, 2, () => 0).join() !== '2,5' || P(10, 2, () => 2).join() !== '4,7' || P(20, 3, () => 0).join() !== '4,9,13' || P(20, 3, () => 2).join() !== '6,11,15') jw.push('сдвиг −1/+1: ' + [P(10, 2, () => 0), P(10, 2, () => 2), P(20, 3, () => 0), P(20, 3, () => 2)].join(' | '));
+            for (let n = 6; n <= 20; n++) { const k = ML.n(n), b = P(n, k, () => 1), sets = new Set();
+                for (let r = 0; r < 120; r++) { const p = P(n, k); sets.add(p.join());
+                    if (p.length !== k || p.some((x, i) => x < 1 || x > n - 2 || (i && p[i] - p[i - 1] < 2) || (n > 6 && Math.abs(x - b[i]) > 1))) { jw.push(n + ': ' + p); break; } }
+                if (n === 10 && sets.size < 3) jw.push('10: мест мало разных (' + [...sets].join(' | ') + ')');
+                const z = P(n, k, () => 0); if (z.some((x, i) => x < 1 || x > n - 2 || (i && z[i] - z[i - 1] < 2))) jw.push(n + ' (все −1): ' + z); }
+            t('викторина, мелодия: места — ±1 к «поровну», не первая и не последняя, не рядом, от игры к игре разные' + (jw.length ? ' — ' + jw.slice(0, 3).join('; ') : ''), !jw.length);
             const mk = i => ({ id: 'q' + i, l: 'ru', set: 'ny', d: 1, q: 'Вопрос ' + i + '?', a: ['А' + i, 'Б' + i, 'В' + i, 'Г' + i], c: 0 });
             const qs = n => Array.from({ length: n }, (_, i) => mk(i)), titles = L.map(m => m.t);
             const why = [];
@@ -18509,29 +18547,79 @@ async function serviceTests() {
                 if (out.length !== n) why.push(n + ': вопросов ' + out.length);
                 if (pos.length !== want) why.push(n + ': мелодий ' + pos.length + ' вместо ' + want);
                 if (pos.indexOf(0) >= 0 || pos.indexOf(n - 1) >= 0) why.push(n + ': мелодия первой или последней (' + pos + ')');
-                for (let k = 1; k < pos.length; k++) if (pos[k] - pos[k - 1] < Math.floor((n - 1) / (want + 1)) - 1) why.push(n + ': мелодии не поровну (' + pos + ')');
+                const base = ML.pos(n, want, () => 1);                // rnd = 1 — без сдвига: поровну по игре
+                for (let k = 0; k < pos.length; k++) if (Math.abs(pos[k] - base[k]) > 1 || (k && pos[k] - pos[k - 1] < 2)) why.push(n + ': мелодии не поровну ±1 или рядом (' + pos + ' при ' + base + ')');
                 pos.forEach(i => { const q = out[i]; used.add(q.mel.id);
                     if (q.q !== 'Что это за мелодия?' || q.a.length !== 4 || new Set(q.a).size !== 4 || q.a[q.c] !== q.mel.t || !q.a.every(x => titles.indexOf(x) >= 0) || !MQ.okQ(q) || q.id !== 'mel-' + q.mel.id) why.push(n + ': вопрос-мелодия не так: ' + JSON.stringify({ q: q.q, a: q.a, c: q.c, id: q.id })); });
                 if (used.size !== pos.length) why.push(n + ': мотив дважды за игру');
             }
             t('викторина, мелодия: 10 вопросов — 2 мелодии, 15 и 20 — 3; поровну, не первой и не последней (×2); 4 разных названия, верное среди них; мотив не повторяется' + (why.length ? ' — ' + why.slice(0, 3).join('; ') : ''), !why.length);
             t('викторина, мелодия: без звука (выключено) и в маленькой игре (меньше 6 вопросов) мелодий нет', !ML.qs(qs(10), false).some(q => q.mel) && !ML.qs(qs(5), true).some(q => q.mel) && ML.qs(qs(6), true).filter(q => q.mel).length === 2);
-            // звук: Web Audio нет — мелодий нет; есть — есть; bs_quiz_music=false — нет. Мотив звучит, фон молчит совсем; «замолчать» — мотив стоп
-            const node = () => ({ connect() {}, disconnect() { this.off = true; }, frequency: { value: 0 }, type: '',
-                gain: { value: 1, setValueAtTime(v) { this.value = v; }, linearRampToValueAtTime(v) { this.value = v; }, exponentialRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} } });
-            const fakeAC = () => { const st = { osc: 0 }; function AC() { this.state = 'running'; this.currentTime = 1; this.sampleRate = 48000; this.destination = {}; }
-                AC.prototype = { createGain: node, createBiquadFilter: node, createOscillator() { st.osc++; return Object.assign(node(), { start() {}, stop() {} }); }, createBufferSource: () => Object.assign(node(), { start() {}, stop() {} }),
-                    createBuffer: (c, n) => ({ getChannelData: () => new Float32Array(n) }), close() {}, resume() {} };
-                return { AC, st }; };
+            // звук: Web Audio нет — мелодий нет; есть — есть; bs_quiz_music=false — нет. Заглушка Web Audio пишет, куда подключено,
+            // что остановлено и отключено; часы (setTimeout и currentTime) — свои
+            const fakeAC = () => {
+                const st = { osc: [], now: 0, state: 'running' };
+                const node = () => ({ to: [], connect(d) { this.to.push(d); }, disconnect() { this.off = true; this.to = []; }, frequency: { value: 0 }, type: '',
+                    gain: { value: 1, setValueAtTime(v) { this.value = v; }, linearRampToValueAtTime(v) { this.value = v; }, exponentialRampToValueAtTime() {}, setTargetAtTime(v) { this.target = v; }, cancelScheduledValues() {} } });
+                function AC() { this.sampleRate = 48000; this.destination = { dest: true }; }
+                Object.defineProperty(AC.prototype, 'currentTime', { get: () => st.now / 1000 });
+                Object.defineProperty(AC.prototype, 'state', { get: () => st.state });
+                Object.assign(AC.prototype, { createGain: node, createBiquadFilter: node, createBufferSource: () => Object.assign(node(), { start() {}, stop() {} }),
+                    createOscillator() { const o = Object.assign(node(), { start(t) { this.at = t; }, stop(t) { this.stopAt = Math.min(this.stopAt === undefined ? Infinity : this.stopAt, t); this.stops = (this.stops || 0) + 1; } }); st.osc.push(o); return o; },
+                    createBuffer: (c, n) => ({ getChannelData: () => new Float32Array(n) }), close() {}, resume() {} });
+                return { AC, st };
+            };
+            const clock = (W, F) => { let tid = 0; const tm = []; W.ctx.setTimeout = (fn, ms) => { tm.push({ id: ++tid, at: F.st.now + (ms > 0 ? ms : 0), fn }); return tid; };
+                W.ctx.clearTimeout = id => { const i = tm.findIndex(x => x.id === id); if (i >= 0) tm.splice(i, 1); };
+                return ms => { const stop = F.st.now + ms; for (;;) { tm.sort((a, b) => a.at - b.at); const x = tm[0]; if (!x || x.at > stop) break; tm.shift(); F.st.now = x.at; x.fn(); } F.st.now = stop; }; };
             t('викторина, мелодия: нет Web Audio — в игре мелодий нет', !ML.mix(qs(10)).some(q => q.mel));
-            const W1 = load('bsstream.js', 'BSStream', {}), F1 = fakeAC(); W1.w.AudioContext = F1.AC; const M1 = W1.M._quiz.mel;
+            const W1 = load('bsstream.js', 'BSStream', {}), F1 = fakeAC(); W1.w.AudioContext = F1.AC; const M1 = W1.M._quiz.mel, run1 = clock(W1, F1);
             const W2 = load('bsstream.js', 'BSStream', { bs_quiz_music: 'false' }), F2 = fakeAC(); W2.w.AudioContext = F2.AC;
             t('викторина, мелодия: Web Audio есть — 2 мелодии из 10; выключатель музыки bs_quiz_music=false — ни одной', M1.mix(qs(10)).filter(q => q.mel).length === 2 && !W2.M._quiz.mel.mix(qs(10)).some(q => q.mel));
-            const tune = M1.list[0], d1 = M1.play(tune), s1 = M1.st(), o1 = F1.st.osc;
-            t('викторина, мелодия: мотив сыгран (ноты заказаны, длина = по темпу), фоновая музыка в это время молчит совсем (0)', Math.abs(d1 - dur(tune)) < 1e-6 && s1.on === true && s1.mu === 0 && o1 >= tune.n.length / 2);
-            W1.M._quiz.voice.hush();
+            F1.st.now = 1000;
+            const tune = M1.list.filter(m => dur(m) > 6)[0], nTone = tune.n.length + tune.b.length / 2;   // мелодия: тон + обертон на ноту, бас — тон
+            const d1 = M1.play(tune), s1 = M1.st(), A1 = M1.audio(), T1 = A1.tg, bus = T1 && T1.g, o0 = F1.st.osc.length;
+            t('викторина, мелодия: шина мотива — в слышимый выход (out), не в шину фоновой музыки (mu, она в это время 0)', !!bus && bus.to.length === 1 && bus.to[0] === A1.out && bus.to[0] !== A1.mu && A1.mu.to[0] === A1.out);
+            t('викторина, мелодия: мотив играет (длина — по темпу), фон молчит совсем (0)', Math.abs(d1 - dur(tune)) < 1e-6 && s1.on === true && s1.mu === 0);
+            run1(1200); const o1 = F1.st.osc.length;
+            t('викторина, мелодия: ноты — по мере игры (на 2,5 с вперёд раз в 0,4 с), не все разом в момент открытия ответов (' + o0 + ' → ' + o1 + ' из ' + nTone + ')', o0 > 0 && o0 < nTone && o1 > o0 && F1.st.osc.every(o => o.at <= F1.st.now / 1000 + 2.5 + 0.4));
+            const osc1 = F1.st.osc.slice();
+            W1.M._quiz.voice.hush(); const fade = bus.gain.target; run1(300);
             const s2 = M1.st();
-            t('викторина, мелодия: «замолчать» (пауза, «Назад», выход) обрывает мотив, фон возвращается', s2.on === false && s2.mu > 0);
+            t('викторина, мелодия: «замолчать» (пауза, «Назад», выход): шина гаснет (setTarget 0), источники остановлены и отключены, шина отключена, фон возвращается, новых нот нет',
+                fade === 0 && osc1.every(o => o.stops >= 1 && o.off) && bus.off === true && s2.on === false && s2.mu === 1 && F1.st.osc.length === osc1.length && (run1(3000), F1.st.osc.length === osc1.length));
+            // ответ на экране (reveal) — тот же стоп
+            M1.play(tune); const T2 = M1.audio().tg, osc2 = F1.st.osc.slice(osc1.length); M1.stop(); run1(300);
+            t('викторина, мелодия: стоп на ответе — источники остановлены и отключены, шина отключена, фон 1', !!T2 && osc2.length > 0 && osc2.every(o => o.stops >= 1 && o.off) && T2.g.off === true && M1.st().on === false && M1.st().mu === 1);
+            // доиграл сам — шина отключена, фон возвращается
+            const n3 = F1.st.osc.length; M1.play(tune); const T3 = M1.audio().tg; run1(Math.round(d1 * 1000) + 1500); const osc3 = F1.st.osc.slice(n3);
+            t('викторина, мелодия: доиграл — все ноты сыграны, шина и источники отключены, фон 1', !!T3 && osc3.length === nTone && T3.g.off === true && osc3.every(o => o.off) && M1.st().on === false && M1.st().mu === 1);
+            // P1 владельца «На 8.8 нет мелодии»: все ответили сразу (через 0,3 с после открытия) — показ ответа (и стоп мотива) ждёт конца мотива
+            {
+                const H = M1.hold, tn = M1.list[1], dms = Math.round(dur(tn) * 1000), hw = [];
+                if (typeof H !== 'function') hw.push('нет BSStream._quiz.mel.hold');
+                else {
+                    // как экран: все ответили в 1300; мотив начинается в goAt (melGo: melAt, melEnd или melNo — звука нет); ждём, пока hold > 0
+                    const reveal = c => { let t = 1300; for (let k = 0; k < 500; k++) { if (t >= c.goAt && !c.melAt) { c.melAt = c.goAt; c.melEnd = c.melNo ? 0 : c.melAt + dms; } const w = H(c, t); if (!(w > 0)) break; t += w; } return t; };
+                    const r1 = reveal({ mel: tn, openL: 1000, endMax: 16000, goAt: 2500 });          // мотив начался через 1,5 с (ведущий договаривал)
+                    if (r1 < 2500 + dms) hw.push('ответ раньше конца мотива: ' + r1 + ' < ' + (2500 + dms));
+                    if (r1 > 2500 + dms + 1000) hw.push('ответ ждёт дольше мотива + 1 с: ' + r1);
+                    const r2 = reveal({ mel: tn, openL: 1000, endMax: 16000, goAt: 1000, melNo: true });   // звука нет — как раньше
+                    if (r2 !== 1300) hw.push('без звука ждёт: ' + r2);
+                    if (H({ openL: 1000, endMax: 16000 }, 1300) !== 0) hw.push('обычный вопрос ждёт');
+                    const r3 = reveal({ mel: tn, openL: 1000, endMax: 4000, goAt: 1000 });            // конец времени раньше конца мотива — не позже него
+                    if (r3 > 4000) hw.push('ждёт дольше конца времени: ' + r3);
+                }
+                t('викторина, мелодия (P1 «На 8.8 нет мелодии»): все ответили сразу — ответ (и стоп мотива) после конца мотива +0,4 с, не дольше мотива + 1 с и конца времени; без звука — как раньше' + (hw.length ? ' — ' + hw.join('; ') : ''), !hw.length);
+                t('викторина, мелодия (P1): «все ответили» идёт через revealSoon (quizMelHold), не прямо в reveal через 0,4 с',
+                    /if \(allIn\(\)\) revealSoon\(\);/.test(src78) && !/if \(allIn\(\)\) \{ clearTimeout\(timers\.next\); timers\.next = setTimeout\(reveal, 400\)/.test(src78) && /function revealSoon\(\)[\s\S]{0,300}quizMelHold\(/.test(src78));
+                // пауза активности до начала мотива: мотива не будет (повтора нет) — melNo, иначе «все ответили» ждёт до предела (мотив + 2,5 с)
+                t('викторина, мелодия: пауза активности до начала мотива — melNo (ответ через 0,4 с, без ожидания несыгранного мотива)',
+                    /this\.pause = function \(\) \{ var c = G\.cur;[^\n]*quizHush\(\);[^\n]*clearTimeout\(timers\.mel\);[^\n]*if \(c && c\.mel && !c\.melAt\) c\.melNo = true;/.test(src78));
+            }
+            // звук приостановлен (ТВ усыпил его) — мотив стоп: позже поверх фоновой музыки не заиграет
+            M1.play(tune); const T4 = M1.audio().tg; F1.st.state = 'suspended'; run1(900); F1.st.state = 'running';
+            t('викторина, мелодия: звук приостановлен — мотив остановлен и отключён, фон 1', !!T4 && T4.g.off === true && M1.st().on === false && M1.st().mu === 1);
         }
         t('викторина, мелодия: ход — ведущий говорит «Слушайте мелодию!» вместо текста, ответ — «Правильный ответ — «…».», мелодию не пишем в заданные, на ответе мотив стоп',
             /quizSay\(q\.mel \? QZ_SAY_MEL : q\.q, !!G\.sayAfter\)/.test(src78) && /'Правильный ответ — ' \+ \(q\.mel \? '«' \+ s\.a\[s\.c\] \+ '»' : s\.a\[s\.c\]\) \+ '\.'/.test(src78)
