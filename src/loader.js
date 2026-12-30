@@ -12,7 +12,7 @@ var BS_SERVER = 'http://lampa.byskaz.ru/lampa-main/';
 var BS_PACKAGE_VERSION = 'dev';   // версия пакета .wgt — pack.py подставляет её из config.xml
 if (window.BS_REMOTE_VERSION) BS_PACKAGE_VERSION = window.BS_REMOTE_VERSION;   // модули пришли с GitHub (update.js)
 var BS_BUNDLED_VERSION = '3.5.8'; // версия встроенной копии app.js — update_bundled.py
-var BS_BUNDLED_HASH = 'ebadd1ee6bead8cf7b8c976f2d40bc6d'; // hash из assembly.json этой копии — update_bundled.py
+var BS_BUNDLED_HASH = '73c1c4090725b89ccae5b9d453bc0414'; // hash из assembly.json этой копии — update_bundled.py
 // версия ядра этого выпуска (как в строке выше, до подмены на версию пакета): с ней сверены hls/dash/qrcode в пакете — bsfeatures.js
 var BS_RELEASE_CORE = BS_BUNDLED_VERSION;
 // loader.js пришёл с GitHub, а пакет на ТВ старее: app.js в пакете — та сборка, что записана в update.js пакета
