@@ -18434,9 +18434,58 @@ async function serviceTests() {
         t('викторина: «Бой курантов» — только 31 декабря после 23:55 по часам ТВ', Q.chimes(new Date(2026, 11, 31, 23, 56)) === true && Q.chimes(new Date(2026, 11, 31, 23, 54)) === false && Q.chimes(new Date(2026, 11, 30, 23, 58)) === false && Q.chimes(new Date(2027, 0, 1, 0, 1)) === false);
     }
     const src78 = fs.readFileSync(path.join(__dirname, '../parts/bsstream/78-quiz.js'), 'utf8');
+    {   // ведущий не обрывает себя и делает паузу (владелец 2026-12-30: «сразу не заканчивая перебивает — нужна пауза 1–2 секунды»)
+        const V = load('bsstream.js', 'BSStream', { bs_yt_key: 'AIzaUnitFakeKey0123456789abcdefghijk' }), QV = (V.M._quiz || {}).voice, c = V.ctx, RD = Date;
+        t('викторина, ведущий: крючки для проверки очереди есть', !!QV && typeof QV.say === 'function' && QV.GAP >= 1000 && QV.GAP <= 2000 && QV.AFTER >= 1000 && QV.AFTER <= 2000);
+        if (QV) {
+            let now = 5e6, tid = 0; const tm = [], au = [];
+            c.Date = function (...a) { return a.length ? new RD(...a) : new RD(now); }; c.Date.now = () => now;
+            c.setTimeout = (fn, ms) => { tm.push({ id: ++tid, at: now + (ms > 0 ? ms : 0), fn }); return tid; };
+            c.clearTimeout = id => { const i = tm.findIndex(x => x.id === id); if (i >= 0) tm.splice(i, 1); };
+            const run = ms => { const stop = now + ms; for (;;) { tm.sort((a, b) => a.at - b.at); const x = tm[0]; if (!x || x.at > stop) break; tm.shift(); now = x.at; x.fn(); } now = stop; };
+            c.Audio = function (u) { this.src = u; this.paused = true; this.duration = NaN; au.push(this); };
+            c.Audio.prototype = { play() { this.paused = false; this.at = now; const no = c.Audio.no; c.Audio.no = false; return { then: (ok, bad) => { if (no && bad) bad(new Error('NotAllowedError')); } }; },
+                pause() { this.paused = true; this.cut = now; }, removeAttribute() {} };
+            const end = a => { a.paused = true; a.done = now; if (a.onended) a.onended(); };
+            ['Вопрос', 'Ответ', 'Быстрее', 'Дальше', 'Зависла', 'Нельзя', 'После', 'Поздно'].forEach(x => QV.fake(x));
+            QV.trace(true);
+            QV.say('Вопрос'); const a1 = au[0];
+            QV.say('Ответ');                                          // after = false — раньше обрывало «Вопрос» на полуслове
+            const noCut = !!a1 && !a1.paused && !a1.cut && au.length === 1;
+            QV.say('Быстрее', true);
+            run(2500); end(a1);
+            const noRush = au.length === 1;                         // сразу следом — нет: пауза
+            run(QV.GAP - 50); const inGap = au.length === 1 && QV.info().busy === true;
+            run(60); const a2 = au[1], second = !!a2 && a2.src === 'blob:test-Ответ' && !a2.paused;
+            run(1800); end(a2); run(QV.GAP + 10); const a3 = au[2], third = !!a3 && a3.src === 'blob:test-Быстрее';
+            run(1500); end(a3); const q = QV.info(), quiet = q.busy === false && q.quietAt === now && q.queue === 0;
+            t('викторина, ведущий: новая фраза не обрывает звучащую — договаривает, потом следующая', noCut && second && third);
+            t('викторина, ведущий: между фразами пауза ' + QV.GAP + ' мс (не сразу, но и не дольше)', noRush && inGap && second);
+            t('викторина, ведущий: договорил всё — «не занят», время тишины записано (по нему игра ждёт ' + QV.AFTER + ' мс)', quiet);
+            // фраза зависла без «ended» — очередь не стоит вечно; играть не дали (автозапуск) — тоже дальше
+            run(QV.GAP); QV.say('Зависла'); run(10); const a4 = au[3];
+            QV.say('После', true); run(30000 + QV.GAP + 50); const a5 = au[4];
+            t('викторина, ведущий: фраза без «ended» не держит очередь дольше 30 с', !!a4 && a4.src === 'blob:test-Зависла' && !!a5 && a5.src === 'blob:test-После');
+            if (a5) end(a5); run(QV.GAP + 10); c.Audio.no = true; QV.say('Нельзя'); QV.say('Дальше', true); run(QV.GAP + 50); const a7 = au[6];
+            t('викторина, ведущий: play() отклонён (автозапуск запрещён) — следующая фраза, не тишина навсегда', !!a7 && a7.src === 'blob:test-Дальше');
+            if (a7) end(a7); run(QV.GAP + 10);
+            // поздно началась (слабый ТВ): по длине + 3 с звук ещё идёт — сторож ждёт, а не обрывает
+            QV.say('Поздно'); run(10); const a8 = au[au.length - 1];
+            if (a8) { a8.duration = 2; a8.currentTime = 0; if (a8.onloadedmetadata) a8.onloadedmetadata(); }
+            run(4900); if (a8) a8.currentTime = 1.0; run(200); if (a8) a8.currentTime = 1.8; run(1900);
+            const alive = !!a8 && a8.src === 'blob:test-Поздно' && QV.info().playing === 'Поздно' && !a8.paused;
+            t('викторина, ведущий: сторож не обрывает фразу, которая ещё звучит (поздно началась на слабом ТВ)', alive);
+            const nAu = au.length; QV.hush(); const hushed = !!a8 && a8.paused && !!a8.cut; run(5000);
+            t('викторина, ведущий: «замолчать» (пауза, выход, ОК «дальше») — обрывает сразу, после — ни звука', hushed && au.length === nAu && QV.info().busy === false);
+            const tr = QV.trace(), cuts = tr.filter(x => x.ev === 'cut'), ci = tr.findIndex(x => x.ev === 'cut');
+            t('викторина, ведущий: журнал — обрыв только сразу после «замолчать» (' + JSON.stringify(cuts.map(x => x.x)) + ')', tr.length > 0 && cuts.length === 1 && cuts[0].x === 'Поздно' && ci > 0 && tr[ci - 1].ev === 'hush'
+                && !tr.some(x => x.ev === 'stuck' && x.x === 'Поздно'));
+        }
+    }
     t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',
-        /function quizKeyFresh\(\) \{ return Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\) < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
-        && /if \(quizKeyFresh\(\)\) \{[^\n]*\n\s*e\.retryAt = Date\.now\(\) \+ 15000/.test(src78) && /keyErr && quizKeyFresh\(\)\) return setTimeout/.test(src78)
+        /function quizKeyFresh\(\) \{ var d = Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\); return d >= 0 && d < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
+        && /if \(qz\(\)\.keyAt === ka && quizVoiceOn\(\)\) next\(i, plainCfg\)/.test(src78) && /!keyBad && st !== 401 && st !== 403\) Z\.noInt = true/.test(src78)
+        && /if \(quizKeyFresh\(\)\) \{[^\n]*\n\s*e\.retryAt = Date\.now\(\) \+ 15000/.test(src78) && /\(st === 401 \|\| \(keyErr && st === 400\)\) && quizKeyFresh\(\)\) return setTimeout/.test(src78)
         && /if \(st === 400 && !plainCfg && !keyErr\)/.test(src78) && /\(st === 404 \|\| st === 400\) && !keyErr\) Z\.txtBad/.test(src78));
     t('викторина: localStorage не чистим — пишем только свои ключи bs_quiz_*', !/localStorage\.clear|removeItem\(/.test(src78) && (src78.match(/lsSet\(([A-Z_]+|'[^']*')/g) || []).every(x => /QZ_|'bs_quiz_/.test(x)));
     {

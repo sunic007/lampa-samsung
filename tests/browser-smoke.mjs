@@ -2963,6 +2963,9 @@ async function quizSmoke(width) {
     const pcm = Buffer.alloc(4800).toString('base64');            // 0,1 с тишины, PCM 24 кГц
     // ответ Interactions — WAV с заголовком (документация Gemini TTS: unary — audio/wav, 24 кГц, моно, 16 бит)
     const wav = (() => { const d = Buffer.from(pcm, 'base64'), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]).toString('base64'); })();
+    // на 1920 фразы ведущего длинные, как на ТВ (вопрос 4,5 с, прочие 1,2 с): видно, обрывает ли он себя и есть ли пауза (владелец 2026-12-30)
+    const mkWav = sec => { const d = Buffer.alloc(Math.round(48000 * sec)), h = Buffer.from(wav, 'base64').subarray(0, 44); const hh = Buffer.from(h); hh.writeUInt32LE(36 + d.length, 4); hh.writeUInt32LE(d.length, 40); return Buffer.concat([hh, d]).toString('base64'); };
+    const wavQ = width === 1920 ? mkWav(4.5) : wav, wavP = width === 1920 ? mkWav(1.2) : wav;
     const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
     const page = await bctx.newPage();
     const logs = [];
@@ -3001,7 +3004,7 @@ async function quizSmoke(width) {
                 if (!ok) { gem.intBad.push(b.slice(0, 300)); return r.fulfill({ status: 400, contentType: 'application/json', headers: cors, body: JSON.stringify([{ error: { code: 400, message: 'Invalid JSON payload received. Unknown name', status: 'INVALID_ARGUMENT' } }]) }); }
                 if (!gem.int503) { gem.int503 = 1; return r.fulfill({ status: 503, contentType: 'application/json', headers: cors, body: JSON.stringify([{ error: { code: 503, message: 'The model is overloaded', status: 'UNAVAILABLE' } }]) }); }   // разовый сбой (ошибки Interactions приходят массивом, как у живого API) — прежний путь, потом снова новый
                 gem.int++; gem.tts.push(tx.text);
-                const okBody = { steps: [{ type: 'user_input' }, { type: 'model_output', content: [{ type: 'audio', data: wav }] }] };
+                const okBody = { steps: [{ type: 'user_input' }, { type: 'model_output', content: [{ type: 'audio', data: /Проверочный вопрос/.test(tx.text) ? wavQ : wavP }] }] };
                 return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(gem.int % 2 ? [okBody] : okBody) });   // и объектом, и массивом
             }
             if (/3\.8-smoke-lite-tts:generateContent/.test(u)) {        // 3.8 прежним запросом — форма со страницы «(generateContent)»: voiceConfig.voice, стиль в части
@@ -3045,7 +3048,7 @@ async function quizSmoke(width) {
         if (plat !== 'Викторина пока работает только в приложении Sunic Apps для телевизора Samsung.') fail(name + ': не ТВ Samsung — нет надписи «только в приложении для телевизора Samsung» («' + plat + '»)');
         if (SV._test.quiz().open) fail(name + ': не ТВ Samsung — комната всё равно открыта');
         await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(600);
-        await page.evaluate(() => { localStorage.removeItem('bs_quiz_net'); window.BSStream._quiz.force(true); window.BSStream._quiz.open(); });
+        await page.evaluate(() => { localStorage.removeItem('bs_quiz_net'); window.BSStream._quiz.force(true); if (window.BSStream._quiz.voice) window.BSStream._quiz.voice.trace(true); window.BSStream._quiz.open(); });
         const scr = () => page.evaluate(() => { const s = window.BSStream._quiz.cur(); return s && s.bs ? s.bs.state() : null; });
         const key = k => page.evaluate(k => { const s = window.BSStream._quiz.cur(); if (s && s.bs) { if (k === 'ok') s.bs.enter(); else if (k === 'back') s.bs.back(); else s.bs.move(k); } }, k);
         let S0 = null;
@@ -3103,7 +3106,7 @@ async function quizSmoke(width) {
             const s = await scr();
             if (!s) { fail(name + ': экран пропал во время игры'); break; }
             if (s.ph === 'final') break;
-            if (s.ph === 'board') { if (!checks.boardFit) { checks.boardFit = true; await fit('таблица', ['.bs-qz__board'], { h: 0.8, gap: 0.12 }); } const bh = await page.evaluate(() => document.querySelector('.bs-qz__hint').textContent); if (!/следующий вопрос через \d+ с/.test(bh)) fail(name + ': таблица без подсказки «через N с» (' + bh + ')'); rep.steps.push({ board: s.i }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-board-' + width + '.png') }); await page.waitForTimeout(400); continue; }
+            if (s.ph === 'board') { if (!checks.boardFit) { checks.boardFit = true; await fit('таблица', ['.bs-qz__board'], { h: 0.8, gap: 0.12 }); } const bh = await page.evaluate(() => document.querySelector('.bs-qz__hint').textContent); if (!checks.boardHint && (checks.boardHint = true) && !/следующий вопрос через \d+ с/.test(bh)) fail(name + ': таблица без подсказки «через N с» (' + bh + ')'); rep.steps.push({ board: s.i }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-board-' + width + '.png') }); await page.waitForTimeout(400); continue; }
             if (s.ph === 'rev') {
                 if (s.cur && s.cur.n !== revN) {
                     revN = s.cur.n;
@@ -3116,7 +3119,7 @@ async function quizSmoke(width) {
                     if (!checks.late) { const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
                     if (!bud) { bud = true; await budget('ответ'); await fit('ответ', ['.bs-qz__play'], { h: 0.9, gap: 0.1, w: 0.9 }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-reveal-' + width + '.png') }); }
                     qDone++;
-                    await key('ok');                              // ОК — следующий вопрос, не ждать 8 с
+                    if (width !== 1920 || qDone < 2 || qDone > 4) await key('ok');   // ОК — следующий вопрос, не ждать 8 с; на 1920 вопросы 2–4 — сам (ведущий договаривает, пауза)
                 }
                 await page.waitForTimeout(200);
                 continue;
@@ -3216,6 +3219,22 @@ async function quizSmoke(width) {
         if (gem.tts.some(t => /Скажи|Say |по-русски|Деда Мороза:/i.test(t))) fail(name + ': в тексте озвучки — указание для модели (оно звучит вслух)');
         if (!gem.tts.some(t => /Быстрее всех ответила Мадина/.test(t))) fail(name + ': фраза «Быстрее всех ответила Мадина» не озвучена (падежи не взяты)');
         if (logs.some(l => l.indexOf(FAKE) >= 0)) fail(name + ': ключ Gemini попал в журнал страницы');
+        // ведущий (владелец 2026-12-30: «сразу, не заканчивая, перебивает — нужна пауза 1–2 секунды»): на 1920 фразы длинные, как на ТВ
+        if (width === 1920) {
+            const tr = await page.evaluate(() => window.BSStream._quiz.voice ? window.BSStream._quiz.voice.trace() : []);
+            // обрыв законен только сразу после «замолчать» (пауза «Назад», ОК «дальше»); сам себя ведущий не перебивает
+            const plays = tr.filter(x => x.ev === 'play'), cuts = tr.filter((x, i) => x.ev === 'cut' && !(i > 0 && tr[i - 1].ev === 'hush')), stuck = tr.filter(x => x.ev === 'stuck');
+            const qP = plays.filter(x => /Проверочный вопрос/.test(x.x)).length, short = [];
+            const revEnd = tr.filter(x => x.ev === 'end' && /^Правильный ответ/.test(x.x)).length, fastEnd = tr.filter(x => x.ev === 'end' && /^(Быстрее всех|Теперь впереди|Ой, никто)/.test(x.x)).length;
+            for (let i = 1; i < tr.length; i++) if (tr[i].ev === 'play') { let k = i - 1; while (k >= 0 && tr[k].ev !== 'end' && tr[k].ev !== 'stuck' && tr[k].ev !== 'hush') k--; if (k >= 0 && tr[k].ev !== 'hush' && tr[i].t - tr[k].t < 900) short.push(Math.round(tr[i].t - tr[k].t) + ' мс перед «' + tr[i].x.slice(0, 24) + '»'); }
+            rep.steps.push({ voice: { plays: plays.length, cuts: cuts.length, stuck: stuck.length, qP, revEnd, fastEnd, short: short.length } });
+            if (plays.length < 14) fail(name + ': ведущий почти не звучал в проверке (фраз ' + plays.length + ', остановок без конца ' + stuck.length + ') — проверять нечего');
+            if (cuts.length) fail(name + ': ведущий оборван на полуслове ' + cuts.length + ' раз: ' + cuts.slice(0, 3).map(x => '«' + x.x.slice(0, 30) + '»').join(', '));
+            if (stuck.length) fail(name + ': фраза ведущего не дошла до конца (зависла или не дали играть) ' + stuck.length + ' раз');
+            if (short.length) fail(name + ': между фразами ведущего нет паузы: ' + short.slice(0, 4).join('; '));
+            if (revEnd < 3 || fastEnd < 3) fail(name + ': без ОК (вопросы 2–4) ведущий не договорил ответ и «быстрее всех»: ' + revEnd + ' / ' + fastEnd);
+            if (qP < 9) fail(name + ': вопросы не прозвучали: начато ' + qP + ' из 10');
+        }
         // новый ключ (документация «API keys»: включается до минуты, сперва 401): 2 минуты после QR голос не выключается, фраза — повтором;
         // давний ключ с отказом — голос выключается, как прежде
         if (width === 1920) {
@@ -3225,10 +3244,13 @@ async function quizSmoke(width) {
             await page.waitForTimeout(1500);
             const v1 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QT);
             if (gem.n401 !== 2 || v1.off || v1.st !== 'bad') fail(name + ': новый ключ с 401 — голос выключен или прежний путь не спрошен (' + JSON.stringify({ n401: gem.n401, v1 }) + ')');
-            await page.waitForTimeout(14500);
-            await page.evaluate(t => window.BSStream._quiz.ttsPre(t), QT);
-            await page.waitForTimeout(2000);
-            const v2 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QT);
+            let v2 = v1, early = 0;
+            for (let w = 0; w < 26 && v2.st !== 'ok'; w++) {          // фразу просят снова каждую секунду (как следующая реплика); до 15 с — без запроса
+                const n0 = gem.int; await page.evaluate(t => window.BSStream._quiz.ttsPre(t), QT); await page.waitForTimeout(1000);
+                v2 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QT);
+                if (w < 10 && gem.int > n0) early++;
+            }
+            if (early) fail(name + ': после отказа нового ключа фразу спросили раньше 15 с (' + early + ')');
             if (v2.st !== 'ok' || v2.off) fail(name + ': новый ключ включился, а фраза повтором не озвучена (' + JSON.stringify(v2) + ')');
             gem.k401 = 2;
             await page.evaluate(t => { const Q = window.BSStream._quiz; Q.keyOld(); Q.ttsPre(t); }, QO);
