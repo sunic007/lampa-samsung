@@ -2959,7 +2959,7 @@ async function quizSmoke(width) {
     // вопросы по 120 знаков — предел каталога: на ТВ (2 строки) должны помещаться целиком (ревью пакета 3, P3-4)
     const q120 = i => { let q = 'Проверочный вопрос номер ' + i + ' про зиму и праздник: какое самое длинное название у традиционного новогоднего угощения в семье'; return q.slice(0, 119).replace(/\s+$/, '') + '?'; };
     for (let i = 1; i <= 12; i++) CAT.q.push(mk('sm-ny-' + i, 'ny', q120(i), ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i]));
-    const gem = { models: 0, tts: [], text: [], int: 0, intBad: [], int503: 0, old: 0, text400: 0, textPlain: 0, rej: {}, k401: 0, n401: 0 };
+    const gem = { models: 0, tts: [], text: [], int: 0, intBad: [], int503: 0, old: 0, text400: 0, textPlain: 0, rej: {}, k401: 0, n401: 0, k400: 0, q429: false };
     const pcm = Buffer.alloc(4800).toString('base64');            // 0,1 с тишины, PCM 24 кГц
     // ответ Interactions — WAV с заголовком (документация Gemini TTS: unary — audio/wav, 24 кГц, моно, 16 бит)
     const wav = (() => { const d = Buffer.from(pcm, 'base64'), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]).toString('base64'); })();
@@ -2990,6 +2990,14 @@ async function quizSmoke(width) {
         await bctx.route(/^https:\/\/generativelanguage\.googleapis\.com\//, r => {
             const u = r.request().url(), b = r.request().postData() || '';
             if (/\/models\?/.test(u)) { gem.models++; return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ models: [{ name: 'models/gemini-3.8-smoke-lite-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash', supportedGenerationMethods: ['generateContent'] }] }) }); }
+            if (gem.q429 && (/\/v1beta\/interactions(\?|$)/.test(u) || /tts:generateContent/.test(u))) {   // дневная квота ключа кончилась: Interactions — строкой, generateContent — quotaId
+                const ib = /interactions/.test(u);
+                return r.fulfill({ status: 429, contentType: 'application/json', headers: cors, body: JSON.stringify(ib ? [{ error: { code: 'quota_exceeded', message: 'You have exceeded your daily quota.' } }] : { error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } }) });
+            }
+            if (gem.k400 > 0 && /\/v1beta\/interactions(\?|$)/.test(u)) {   // ключ неверный: Interactions отвечает 400 API_KEY_INVALID (массивом)
+                gem.k400--;
+                return r.fulfill({ status: 400, contentType: 'application/json', headers: cors, body: JSON.stringify([{ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }]) });
+            }
             if (gem.k401 > 0 && (/\/v1beta\/interactions(\?|$)/.test(u) || /tts:generateContent/.test(u))) {   // ключ ещё не включился: новый ключ — до минуты 401 (документация «API keys»)
                 gem.k401--; gem.n401++;
                 const eb = { error: { code: 401, message: 'Request had invalid authentication credentials.', status: 'UNAUTHENTICATED' } };
@@ -3101,6 +3109,10 @@ async function quizSmoke(width) {
         for (let i = 0; i < 10 && (await scr()).area !== 'start'; i++) await key('down');
         await key('ok');
         let pauseTried = false, qDone = 0, revN = -1, checks = { early: false, dup: false, token: false, late: false, clamp: false, hidden: false, pause: false, slowClock: 0 }, bud = false;
+        // «Что это за мелодия?» (владелец 2026-12-30): номер вопроса → мотив; названия мотивов — из самой таблицы
+        const melQ = {}, melTitles = await page.evaluate(() => window.BSStream._quiz.mel ? window.BSStream._quiz.mel.list.map(m => m.t) : []);
+        let melBud = false;
+        if (!melTitles.length) fail(name + ': нет таблицы мелодий (BSStream._quiz.mel)');
         const t0 = Date.now();
         while (Date.now() - t0 < 240000) {
             const s = await scr();
@@ -3116,7 +3128,8 @@ async function quizSmoke(width) {
                     if (!r0 || !r0.ok || r0.p < 500 * mul || r0.p > 1000 * mul) fail(name + ': вопрос ' + s.cur.n + ' — быстрый верный ответ без очков ' + 500 * mul + '..' + 1000 * mul + ' (' + JSON.stringify(r0) + ')');
                     if (!r1 || r1.ok || r1.p !== 0) fail(name + ': вопрос ' + s.cur.n + ' — неверный ответ с очками (' + JSON.stringify(r1) + ')');
                     if (s.cur.fast !== phones[0].pid) fail(name + ': вопрос ' + s.cur.n + ' — «Быстрее всех» не первый телефон');
-                    if (!checks.late) { const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
+                    if (!checks.late) { for (let w = 0; w < 30 && !(phones[1].st && phones[1].st.ph === 'rev'); w++) await page.waitForTimeout(100);   // служба уже знает об ответе (ТВ шлёт ему «rev» сам) — иначе гонка: 409 «уже отвечал»
+                        const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
                     if (!bud) { bud = true; await budget('ответ'); await fit('ответ', ['.bs-qz__play'], { h: 0.9, gap: 0.1, w: 0.9 }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-reveal-' + width + '.png') }); }
                     qDone++;
                     if (width !== 1920 || qDone < 2 || qDone > 4) await key('ok');   // ОК — следующий вопрос, не ждать 8 с; на 1920 вопросы 2–4 — сам (ведущий договаривает, пауза)
@@ -3142,6 +3155,25 @@ async function quizSmoke(width) {
             if (s.ph === 'q' && s.cur) {
                 const n = s.cur.n, c = s.cur.c;
                 if (!checks.qfit) { const qf = await page.evaluate(() => { const e = document.querySelector('.bs-qz__q'); return { len: e.textContent.length, over: e.scrollHeight - e.clientHeight, lines: Math.round(e.scrollHeight / parseFloat(getComputedStyle(e).lineHeight)) }; }); checks.qfit = qf; if (qf.over > 2 * Math.max(1, width / 1920)) fail(name + ': вопрос ' + qf.len + ' знаков не помещается в 2 строки (' + JSON.stringify(qf) + ')'); }
+                // вопрос-мелодия: на ТВ «Что это за мелодия?» и эквалайзер, мотив звучит (журнал), фоновая музыка — 0, узлов ≤ 200;
+                // ждём мотив до ответов телефонов (иначе все ответят и он оборвётся на показе ответа — так и задумано)
+                if (s.cur.mel && !melQ[n]) {
+                    melQ[n] = s.cur.mel;
+                    let m = null;
+                    for (let k = 0; k < 80 && !(m && m.on); k++) {
+                        await page.waitForTimeout(100);
+                        m = await page.evaluate(() => { const st = window.BSStream._quiz.mel.st(), e = document.querySelector('.bs-qz__count'), q = document.querySelector('.bs-qz__q'), r = e.getBoundingClientRect();
+                            return { on: st.on, mu: st.mu, ac: st.ac, q: q.textContent, eqOn: /bs-qz__eq--on/.test(e.className), shown: getComputedStyle(e).display !== 'none', anim: getComputedStyle(e, '::before').animationName, w: Math.round(r.width), h: Math.round(r.height), text: e.textContent }; });
+                    }
+                    rep.steps.push({ mel: s.cur.mel, m });
+                    if (!m || !m.on) fail(name + ': вопрос-мелодия «' + s.cur.mel + '» — мотив не зазвучал (' + JSON.stringify(m) + ')');
+                    else {
+                        if (m.q !== 'Что это за мелодия?') fail(name + ': вопрос-мелодия — на ТВ не «Что это за мелодия?» («' + m.q + '»)');
+                        if (!m.eqOn || !m.shown || m.anim !== 'qzEq' || m.w < 20 || m.h < 20 || m.text) fail(name + ': вопрос-мелодия — нет эквалайзера, пока звучит мотив (' + JSON.stringify(m) + ')');
+                        if (m.mu !== 0) fail(name + ': пока звучит мотив, фоновая музыка не молчит (громкость ' + m.mu + ', звук ' + m.ac + ')');
+                    }
+                    if (!melBud) { melBud = true; await budget('мелодия'); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-melody-' + width + '.png') }); }
+                }
                 const ph0 = phones[0];
                 if (!ph0.st || ph0.st.n !== n || !ph0.st.open) { await page.waitForTimeout(100); continue; }
                 if (!checks.early && !s.cur.opened) { const e = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 10 }); checks.early = e.st === 400 && e.j && e.j.error === 'early'; if (!checks.early) fail(name + ': ответ до открытия кнопок — не 400 early (' + e.st + ')'); }
@@ -3152,6 +3184,8 @@ async function quizSmoke(width) {
                 if (!ph0.st || !ph0.st.a) { fail(name + ': вопрос ' + n + ' — ответы не пришли телефону к открытию'); ph0.answered[n] = 1; continue; }
                 await new Promise(z => setTimeout(z, 150));
                 if (ph0.st.a[c] !== s.cur.a[c] || ph0.st.q !== s.cur.q) fail(name + ': у телефона другие ответы, чем на ТВ');
+                if (s.cur.mel && (ph0.st.q !== 'Что это за мелодия?' || ph0.st.a.length !== 4 || new Set(ph0.st.a).size !== 4 || !ph0.st.a.every(x => melTitles.indexOf(x) >= 0)))
+                    fail(name + ': вопрос-мелодия — у телефона не «Что это за мелодия?» и 4 названия мелодий (' + JSON.stringify({ q: ph0.st.q, a: ph0.st.a }) + ')');
                 if (qDone === 0) { await page.waitForTimeout(500); await fit('вопрос', ['.bs-qz__play'], { h: 0.9, gap: 0.1, w: 0.9 }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-question-' + width + '.png') }); }
                 const a0 = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 200 });
                 ph0.answered[n] = 1;
@@ -3201,6 +3235,12 @@ async function quizSmoke(width) {
         if (!SF || SF.ph !== 'final') return fail(name + ': игра не дошла до итогов за 4 минуты (' + JSON.stringify(SF && { ph: SF.ph, i: SF.i }) + ')');
         if (qDone !== 10) fail(name + ': вопросов сыграно ' + qDone + ' из 10');
         if (checks.slowClock < 10) fail(name + ': телефон с отстающими часами ответил на ' + checks.slowClock + ' вопросов из 10');
+        // мелодий в игре из 10 вопросов — 2, разные; каждый мотив заказан (журнал: «mel», номер мотива)
+        const nMel = Object.keys(melQ).length, melIds = Object.keys(melQ).map(k => melQ[k]);
+        const trMel = await page.evaluate(() => window.BSStream._quiz.voice ? window.BSStream._quiz.voice.trace().filter(x => x.ev === 'mel').map(x => x.x) : []);
+        rep.steps.push({ melody: { n: nMel, ids: melIds, played: trMel } });
+        if (nMel !== 2 || new Set(melIds).size !== 2) fail(name + ': вопросов-мелодий в игре из 10 — ' + nMel + ' (ждём 2 разных: ' + melIds.join() + ')');
+        if (!melIds.every(id => trMel.indexOf(id) >= 0)) fail(name + ': мотив вопроса-мелодии не сыгран (журнал: ' + trMel.join() + ', вопросы: ' + melIds.join() + ')');
         const pod = await page.evaluate(() => [...document.querySelectorAll('.bs-qz__pd .bs-qz__pn')].map(e => e.textContent));
         if (pod.indexOf('Мадина') < 0 || pod.indexOf('Аня') < 0 || pod.join().indexOf('Тимур') >= 0 || pod.join().indexOf('Ёлка') >= 0) fail(name + ': на пьедестале не те — с очками Мадина и Аня, без нулевых (' + pod.join() + ')');
         const top = SF.scores.slice().sort((a, b) => b.s - a.s);
@@ -3224,16 +3264,17 @@ async function quizSmoke(width) {
             const tr = await page.evaluate(() => window.BSStream._quiz.voice ? window.BSStream._quiz.voice.trace() : []);
             // обрыв законен только сразу после «замолчать» (пауза «Назад», ОК «дальше»); сам себя ведущий не перебивает
             const plays = tr.filter(x => x.ev === 'play'), cuts = tr.filter((x, i) => x.ev === 'cut' && !(i > 0 && tr[i - 1].ev === 'hush')), stuck = tr.filter(x => x.ev === 'stuck');
-            const qP = plays.filter(x => /Проверочный вопрос/.test(x.x)).length, short = [];
+            const qP = plays.filter(x => /Проверочный вопрос/.test(x.x)).length, melSay = plays.filter(x => /^Слушайте мелодию!/.test(x.x)).length, nText = 10 - nMel, short = [];
             const revEnd = tr.filter(x => x.ev === 'end' && /^Правильный ответ/.test(x.x)).length, fastEnd = tr.filter(x => x.ev === 'end' && /^(Быстрее всех|Теперь впереди|Ой, никто)/.test(x.x)).length;
             for (let i = 1; i < tr.length; i++) if (tr[i].ev === 'play') { let k = i - 1; while (k >= 0 && tr[k].ev !== 'end' && tr[k].ev !== 'stuck' && tr[k].ev !== 'hush') k--; if (k >= 0 && tr[k].ev !== 'hush' && tr[i].t - tr[k].t < 900) short.push(Math.round(tr[i].t - tr[k].t) + ' мс перед «' + tr[i].x.slice(0, 24) + '»'); }
-            rep.steps.push({ voice: { plays: plays.length, cuts: cuts.length, stuck: stuck.length, qP, revEnd, fastEnd, short: short.length } });
+            rep.steps.push({ voice: { plays: plays.length, cuts: cuts.length, stuck: stuck.length, qP, melSay, revEnd, fastEnd, short: short.length } });
             if (plays.length < 14) fail(name + ': ведущий почти не звучал в проверке (фраз ' + plays.length + ', остановок без конца ' + stuck.length + ') — проверять нечего');
             if (cuts.length) fail(name + ': ведущий оборван на полуслове ' + cuts.length + ' раз: ' + cuts.slice(0, 3).map(x => '«' + x.x.slice(0, 30) + '»').join(', '));
             if (stuck.length) fail(name + ': фраза ведущего не дошла до конца (зависла или не дали играть) ' + stuck.length + ' раз');
             if (short.length) fail(name + ': между фразами ведущего нет паузы: ' + short.slice(0, 4).join('; '));
             if (revEnd < 3 || fastEnd < 3) fail(name + ': без ОК (вопросы 2–4) ведущий не договорил ответ и «быстрее всех»: ' + revEnd + ' / ' + fastEnd);
-            if (qP < 9) fail(name + ': вопросы не прозвучали: начато ' + qP + ' из 10');
+            // вопрос-мелодию ведущий не читает — «Слушайте мелодию!»: из 10 начато (текст + мелодия) не меньше 9, как раньше, и каждого вида — не больше одного пропуска
+            if (qP + melSay < 9 || qP < nText - 1 || melSay < Math.max(1, nMel - 1)) fail(name + ': вопросы не прозвучали: начато ' + qP + ' из ' + nText + ' текстом и «Слушайте мелодию!» ' + melSay + ' из ' + nMel);
         }
         // новый ключ (документация «API keys»: включается до минуты, сперва 401): 2 минуты после QR голос не выключается, фраза — повтором;
         // давний ключ с отказом — голос выключается, как прежде
@@ -3258,6 +3299,21 @@ async function quizSmoke(width) {
             const v3 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QO);
             if (!v3.off) fail(name + ': отказ давнего ключа не выключил голос (' + JSON.stringify(v3) + ')');
             gem.k401 = 0;
+            // 400 API_KEY_INVALID у Interactions, ключ давний — голос выключен сразу (без прежнего пути)
+            await page.evaluate(() => window.BSStream._quiz.keyNew()); gem.k400 = 1;
+            await page.evaluate(() => { const Q = window.BSStream._quiz; Q.keyOld(); Q.ttsPre('Проверка неверного ключа'); });
+            await page.waitForTimeout(1500);
+            const v4 = await page.evaluate(() => window.BSStream._quiz.voiceSt('Проверка неверного ключа'));
+            if (!v4.off || gem.k400 !== 0) fail(name + ': 400 API_KEY_INVALID у Interactions (давний ключ) не выключил голос (' + JSON.stringify({ v4, k400: gem.k400 }) + ')');
+            // дневная квота кончилась у обеих моделей — голос выключен с «ОК: новый ключ», а не молча раз в минуту
+            await page.evaluate(() => window.BSStream._quiz.keyNew()); gem.q429 = true;
+            await page.evaluate(() => { const Q = window.BSStream._quiz; Q.keyOld(); Q.ttsPre('Проверка квоты раз'); });
+            await page.waitForTimeout(1500);
+            await page.evaluate(() => window.BSStream._quiz.ttsPre('Проверка квоты два'));
+            await page.waitForTimeout(800);
+            const v5 = await page.evaluate(() => window.BSStream._quiz.voiceSt('Проверка квоты два'));
+            gem.q429 = false;
+            if (!v5.off) fail(name + ': дневная квота ключа кончилась, а голос не выключен (будет молчать без подсказки) (' + JSON.stringify(v5) + ')');
             await page.evaluate(() => window.BSStream._quiz.keyNew());   // голос обратно — дальше «Назад» в лобби
         }
         // «Назад» с итогов — к игрокам (лобби), ещё «Назад» — экран закрыт, комната закрыта
@@ -3507,14 +3563,17 @@ async function quizNetSmoke(variant, width) {
         // поддельное состояние с огромным номером (ревью P3-2) — телефон его не берёт и играет дальше
         F.pub('https://ntfy.hostux.net/', topic + '-tv', JSON.stringify({ k: 'qz1t', v: 1e300, st: { ph: 'closed', pl: [] } })); F.pubs[topic + '-tv']--;
         // ответы «телефонов» Node: по приходу вопроса ждут go, отвечают; чужой ключ, повтор и поздний — мимо
-        const seen = {}, forged = { tried: 0 };
+        // KEY — верный ответ по ТВ (номер вопроса → индекс): у вопроса-мелодии ответы — названия, «Верный …» среди них нет
+        const seen = {}, forged = { tried: 0 }, KEY = {}, melN = {};
         const nodePhones = (async () => {
             while (!stop) {
                 const o = tvSt();
                 if (o && o.st.ph === 'q' && typeof o.st.n === 'number' && !seen[o.st.n]) {
-                    const n = o.st.n, go = o.st.go || 0, okA = (o.st.a || []).findIndex(a => /^Верный/.test(a));
+                    const n = o.st.n, go = o.st.go || 0;
+                    let okA = (o.st.a || []).findIndex(a => /^Верный/.test(a));
                     seen[n] = 1;
                     await new Promise(z => setTimeout(z, go + 150));
+                    for (let k = 0; k < 40 && okA < 0; k++) { if (KEY[n] !== undefined) okA = KEY[n]; else await new Promise(z => setTimeout(z, 50)); }
                     send({ e: 'ans', p: P[0].p, s: 'z'.repeat(20), q: n, a: (okA + 1) % 4, ms: 10 }); forged.tried++;   // чужой ключ — мимо
                     for (const x of P) send({ e: 'ans', p: x.p, s: x.s, q: n, a: x.ok ? okA : (okA + 1) % 4, ms: x.ms });
                     send({ e: 'ans', p: P[0].p, s: P[0].s, q: n, a: (okA + 2) % 4, ms: 5 });   // повтор — мимо
@@ -3532,6 +3591,7 @@ async function quizNetSmoke(variant, width) {
             const s = await scr();
             if (!s) { fail(name + ': экран пропал во время игры'); break; }
             if (s.ph === 'final') break;
+            if (s.ph === 'q' && s.cur) { KEY[s.cur.n] = s.cur.c; if (s.cur.mel) melN[s.cur.n] = s.cur.mel; }
             if (s.ph === 'board') { boards++; await key('ok'); await page.waitForTimeout(200); continue; }
             if (s.ph === 'rev' && s.cur && s.cur.n !== revN) {
                 revN = s.cur.n; qDone++;
@@ -3556,6 +3616,10 @@ async function quizNetSmoke(variant, width) {
         rep.steps.push({ final: SF && { ph: SF.ph, scores: SF.scores, pubN: SF.pubN }, qDone, boards, pubs: F.pubs[topic + '-tv'] || 0, rejected: F.rejected, forged: forged.tried, relayReq: F.req });
         if (!SF || SF.ph !== 'final') return fail(name + ': игра не дошла до итогов (' + JSON.stringify(SF && { ph: SF.ph, i: SF.i }) + ')');
         if (qDone !== NQ) fail(name + ': вопросов сыграно ' + qDone + ' из ' + NQ);
+        // «Что это за мелодия?» и через интернет: 10 вопросов — 2 мелодии, 20 — 3 (обычный вопрос для телефонов)
+        const melIds = Object.keys(melN).map(k => melN[k]);
+        rep.melody = melIds;
+        if (melIds.length !== (NQ >= 15 ? 3 : 2) || new Set(melIds).size !== melIds.length) fail(name + ': вопросов-мелодий ' + melIds.length + ' из ' + NQ + ' (ждём ' + (NQ >= 15 ? 3 : 2) + ' разных: ' + melIds.join() + ')');
         const sc = {}; SF.scores.forEach(x => { sc[x.n] = x.s; });
         const NQ2 = NQ + 1;                                          // последний вопрос — за два
         if (sc['Мадина'] !== 940 * NQ2 || sc['Тимур'] !== 0 || sc['Аня'] !== 500 * NQ2) fail(name + ': итоги не те (' + JSON.stringify(sc) + ')');
