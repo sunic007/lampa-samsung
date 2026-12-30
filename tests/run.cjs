@@ -10263,8 +10263,9 @@ async function serviceTests() {
                                 ok && ids('моря') === 'bd' && ids('море') === 'db' && ids('мороз') === 'c');
                             t('караоке, поиск: «Любэ», «Любе», «Lube», «LYUBE» — одно и то же (обе песни, и кириллицей, и латиницей)',
                                 ok && ids('Любэ') === 'eg' && ids('Любе') === 'eg' && ids('Lube') === 'eg' && ids('LYUBE') === 'eg');
+                            // «ой» — с начала слова: «Другой» (ой внутри слова) — не «ой» (ревью 2026-12-31: «Голубев» шёл первым на «любэ»)
                             t('караоке, поиск: слова из одной буквы («в», «я») не ищем; только такие — ищем как есть, без ошибки',
-                                ok && run('ой в мороз').all === 1 && ids('ой в мороз') === 'ca' && run('я ой мороз').all === 1 && typeof ids('о м') === 'string');
+                                ok && run('ой в мороз').all === 1 && ids('ой в мороз') === 'c' && run('я ой мороз').all === 1 && typeof ids('о м') === 'string');
                             t('караоке, поиск: сначала песни со всеми словами, потом — где совпало больше слов (порядок каталога — только внутри)',
                                 ok && ids('зимний сон алсу') === 'fa' && ids('алсу сон') === 'fa');
                             const r1 = run('о море моря'), r2 = run('зимний сон алсу'), r3 = run('Любэ');
@@ -10272,6 +10273,22 @@ async function serviceTests() {
                                 r1.all === 2 && r1.ex === 0 && r1.part === 0 && r2.all === 1 && r2.ex === 1 && r2.part === 1 && r3.all === 2 && r3.ex === 2);
                             t('караоке, поиск: язык («Узбекские») — только его песни; «Юлдуз» = «Yulduz» по-прежнему',
                                 ok && ids('море', 'uz') === '' && ids('юлдуз', 'uz') === 'i' && ids('yulduz') === 'i');
+                        }
+                        {   // ревью 2026-12-31 (tests-1, tests-2): «на-на» искало «na» где угодно (707 «точных» в настоящем каталоге — YouTube не
+                            // спрашивали), «a-ha» — «a» и «ha», «би 2» — без «2», «t.a.t.u.» — буквы по одной; «любэ» — «Голубев» (lube внутри слова) первым
+                            const KW = V.kar.prep({ s: [['aaaaaaaaaaa', 'Take On Me', 'a-ha', 230], ['bbbbbbbbbbb', 'Фаина', 'На-На', 240], ['ccccccccccc', 'Полковнику никто не пишет', 'Би-2', 250],
+                                ['ddddddddddd', 'Нас не догонят', 't.A.T.u.', 220], ['eeeeeeeeeee', 'Belle', 'Петкун, Голубев и Макарский', 300], ['fffffffffff', 'Люби меня, люби', 'Отпетые Мошенники', 210],
+                                ['ggggggggggg', 'Комбат', 'Любэ', 300], ['hhhhhhhhhhh', 'Majnun tol', 'Farrux Zokirov', 260], ['iiiiiiiiiii', 'Учкудук', 'Ялла', 200], ['jjjjjjjjjjj', 'Хаханьки', 'Наташа', 180],
+                                ['kkkkkkkkkkk', 'Снова 2', 'Ната', 190]], c: { ru: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] } });
+                            const FW = V.kar.findIn, run = q => FW(KW, q, 'all'), ids = q => run(q).l.map(i => KW.s[i].id.charAt(0)).join(''), ex = q => run(q).ex;
+                            t('караоке, поиск (ревью): «a-ha», «на-на», «t.a.t.u.» — слово со знаками целиком: как набрано — только эти исполнители и первыми',
+                                ex('a-ha') === 1 && ids('a-ha').charAt(0) === 'a' && ex('на-на') === 1 && ids('на-на').charAt(0) === 'b' && ex('t.a.t.u.') === 1 && ids('t.a.t.u.') === 'd');
+                            t('караоке, поиск (ревью): «би 2» и «би-2» — цифра тоже слово: «Би-2» первой, как набрано — одна',
+                                ex('би 2') === 1 && ids('би 2').charAt(0) === 'c' && ex('би-2') === 1 && ids('би-2').charAt(0) === 'c');
+                            t('караоке, поиск (ревью): «любэ» — «Любэ» как набрано, «Люби меня» — ниже (по основе слова), «Голубев» (lube внутри слова) — нет',
+                                ids('любэ') === 'gf' && ex('любэ') === 1);
+                            t('караоке, поиск (ревью): «фаррух зокиров» и «ялла» по-прежнему находят и «Farrux Zokirov», и «Ялла»',
+                                ids('фаррух зокиров').split('').sort().join('') === 'hi' && ex('фаррух зокиров') === 2 && ids('ялла').charAt(0) === 'i');
                         }
                         {   // владелец 2026-12-30: песни нет в каталоге — «С YouTube» (ТВ Samsung): песня с YouTube играет, встаёт в очередь,
                             // в «Мои песни» и «Пели недавно» как песня каталога и остаётся в очереди после перезапуска
@@ -10307,6 +10324,35 @@ async function serviceTests() {
                             try { if (KS.backEl && KS.backEl.parentNode) KS.backEl.parentNode.removeChild(KS.backEl); } catch (e) {}
                             z.ctx.Lampa.Player = P0; KS.hooked = false; KS.prev = null;
                         }
+                        {   // ревью 2026-12-31 (races-1): после перезапуска песню с YouTube убрали из очереди и снова добавили из «С YouTube» —
+                            // в память ТВ она не попадала (karYtAdd выходил раньше), и после следующего перезапуска в очереди была пустая строка
+                            const KS = V.kar.st();
+                            z.store.bs_kar_q = JSON.stringify(['yyyyyyyyyy7']); z.store.bs_kar_fav = '[]'; z.store.bs_kar_recent = '[]';
+                            z.store.bs_kar_yt = JSON.stringify([['yyyyyyyyyy7', 'Любэ — Атас', 'Канал', 210]]); KS.yx = {}; KS.now = ''; KS.playing = null;
+                            const DR = V.kar.prep({ s: [['aaaaaaaaaaa', 'Море', 'Кукутики', 300]], c: { ru: [0] } });      // «перезапуск»: песня из очереди — в каталоге экрана
+                            z.store.bs_kar_q = '[]'; V.kar.ytKeep();                                                           // убрали из очереди
+                            const kept0 = z.store.bs_kar_yt;
+                            const yr = V.kar.ytAdd(DR, { id: 'yyyyyyyyyy7', s: 'Любэ — Атас', a: 'Канал', d: 210, yt: 1 });     // снова ОК на ней в «С YouTube»
+                            z.store.bs_kar_q = JSON.stringify(['yyyyyyyyyy7']); V.kar.ytKeep();                               // в очередь (karSave → karYtKeep)
+                            const kept1 = JSON.parse(z.store.bs_kar_yt || '[]');
+                            t('караоке, YouTube (ревью races-1): после перезапуска убрали из очереди и добавили снова — песня с YouTube снова в памяти ТВ',
+                                kept0 === '[]' && !!yr && yr.yt === 1 && kept1.length === 1 && kept1[0][0] === 'yyyyyyyyyy7');
+                            z.store.bs_kar_q = '[]'; delete z.store.bs_kar_yt; KS.yx = {};
+                        }
+                        {   // ревью (races-2): в памяти ТВ — не больше KAR_YT_MAX песен с YouTube, по важности: поётся, очередь, «Мои песни»,
+                            // «Пели недавно» (новые первыми); раньше брались первые 100 по порядку записи — новые песни очереди терялись
+                            const KS = V.kar.st(), DW = V.kar.prep({ s: [], c: {} }), wid = n => 'w' + String(n).padStart(10, '0');
+                            KS.yx = {}; delete z.store.bs_kar_yt;
+                            for (let i = 0; i < 300; i++) V.kar.ytAdd(DW, { id: wid(i), s: 'Песня ' + i, a: 'Канал', d: 200, yt: 1 });
+                            z.store.bs_kar_recent = JSON.stringify(Array.from({ length: 50 }, (_, i) => wid(i)));          // wid(0) — спета последней
+                            z.store.bs_kar_fav = JSON.stringify(Array.from({ length: 200 }, (_, i) => wid(50 + i)));
+                            z.store.bs_kar_q = JSON.stringify(Array.from({ length: 40 }, (_, i) => wid(250 + i)));
+                            KS.now = wid(299); V.kar.ytKeep();
+                            const kk = JSON.parse(z.store.bs_kar_yt || '[]').map(x => x[0]);
+                            t('караоке, YouTube (ревью races-2): лишние — самые старые из «Пели недавно»; поётся, вся очередь и «Мои песни» — в памяти ТВ',
+                                kk.length === 250 && kk[0] === wid(299) && kk.indexOf(wid(289)) >= 0 && kk.indexOf(wid(250)) >= 0 && kk.indexOf(wid(249)) >= 0 && kk.indexOf(wid(0)) >= 0 && kk.indexOf(wid(49)) < 0);
+                            KS.now = ''; z.store.bs_kar_q = '[]'; z.store.bs_kar_fav = '[]'; z.store.bs_kar_recent = '[]'; delete z.store.bs_kar_yt; KS.yx = {};
+                        }
                         {   // видео нельзя показать в приложении (мост YouTube ядра присылает error 101/150/153, ядро только пишет «не воспроизводится»
                             // и стоит): короткое сообщение и следующая песня; последняя — плеер закрыт, снова список песен
                             const KS = V.kar.st(), P0 = z.ctx.Lampa.Player, PP0 = z.ctx.Lampa.PlayerPlaylist, N0 = z.ctx.Lampa.Noty, nn = [], acts = [], ok = typeof V.kar.ytErr === 'function';
@@ -10318,8 +10364,14 @@ async function serviceTests() {
                             z.store.bs_kar_q = JSON.stringify(['aaaaaaaaaaa', 'bbbbbbbbbbb']); z.store.bs_kar_recent = '[]';
                             V.kar.play(D, ['aaaaaaaaaaa', 'bbbbbbbbbbb']);
                             z.flush();
-                            const E = (c, b) => ({ data: { bridgeId: b || 'yt_core_1', type: 'error', data: { error: c } }, source: null });
-                            if (ok) { V.kar.ytErr(E(150, 'bs_warm')); V.kar.ytErr({ data: { bridgeId: 'yt_core_1', type: 'time', data: {} } }); V.kar.ytErr({ data: 'error' }); }
+                            // мост — рамка плеера ядра; сообщение — только от неё и с её bridgeId «yt_…» (ревью security-1: чужое окно не листает песни)
+                            const FR = { contentWindow: { w: 1 } }, QS0 = z.ctx.document.querySelector;
+                            let frameOn = true;
+                            z.ctx.document.querySelector = q => (q === '.player-video__youtube-bridge-frame' && frameOn ? FR : null);
+                            const E = (c, b, src) => ({ data: { bridgeId: b || 'yt_core_1', type: 'error', data: { error: c } }, source: src === undefined ? FR.contentWindow : src });
+                            if (ok) { V.kar.ytErr(E(150, 'bs_warm')); V.kar.ytErr({ data: { bridgeId: 'yt_core_1', type: 'time', data: {} }, source: FR.contentWindow }); V.kar.ytErr({ data: 'error' }); }
+                            if (ok) { V.kar.ytErr(E(150, 'yt_core_1', { w: 2 })); V.kar.ytErr(E(150, 'yt_core_1', null)); V.kar.ytErr(E(150, 'other_1')); frameOn = false; V.kar.ytErr(E(150)); frameOn = true; }
+                            z.flush();
                             const quiet = nn.length === 0 && acts.length === 0;
                             if (ok) { V.kar.ytErr(E(150)); V.kar.ytErr(E(150)); }
                             z.flush();
@@ -10332,6 +10384,17 @@ async function serviceTests() {
                             z.flush();
                             t('караоке: последняя песня не показывается — «Это видео нельзя показать» и плеер закрыт (снова список песен), не застревать',
                                 ok && nn[nn.length - 1] === 'Это видео нельзя показать' && acts.join() === 'next,close');
+                            // ревью races-3: песня последняя, но за 1,5 с гость добавил новую (karSync) — не закрывать плеер, а петь её
+                            acts.length = 0; KS.playing = null; KS.now = ''; KS.ybad = {}; KS.hooked = false;
+                            z.ctx.Lampa.PlayerPlaylist = { canNext: () => KS.playing && KS.playing.length > 1, next: () => acts.push('next') };
+                            V.kar.play(D, ['aaaaaaaaaaa']);
+                            z.flush();
+                            if (ok) V.kar.ytErr(E(153));
+                            KS.playing = KS.playing.concat([{ bs_kar: 'bbbbbbbbbbb', url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb' }]);   // гость добавил (karSync)
+                            z.flush();
+                            t('караоке (ревью races-3): последняя не показывается, но гость успел добавить песню — плеер не закрыт, следующая',
+                                ok && acts.join() === 'next');
+                            z.ctx.document.querySelector = QS0;
                             KS.playing = null; KS.now = ''; z.store.bs_kar_q = '[]'; z.store.bs_kar_recent = '[]'; KS.ybad = {};
                             try { if (KS.backEl && KS.backEl.parentNode) KS.backEl.parentNode.removeChild(KS.backEl); } catch (e) {}
                             z.ctx.Lampa.Player = P0; z.ctx.Lampa.PlayerPlaylist = PP0; z.ctx.Lampa.Noty = N0; KS.hooked = false; KS.prev = null;

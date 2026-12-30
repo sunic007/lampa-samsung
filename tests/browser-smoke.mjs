@@ -3123,7 +3123,9 @@ if (process.argv.includes('--quiz-only')) {
  * паузы набора, ровно один запрос «любэ караоке», эфиры и сборники отброшены, текст не мельче 28/19 px; в очередь — как
  * песни каталога; песню, которую нельзя показать (мост: error 150), пропускаем — играет следующая, последняя — плеер закрыт;
  * в каталоге ≥ 5 песен — запроса нет; поиск закрыли до паузы — запроса нет; поиск по каталогу ≤ 16 мс при CPU ×6 (медиана);
- * «Назад» закрывает экран чисто; ни одной ошибки наших файлов.
+ * «Назад» закрывает экран чисто; ни одной ошибки наших файлов. Ревью 2026-12-31: на ТВ буквы набирают стрелками (буква за 1,2 с) —
+ * запрос один, после паузы пульта; шапка сходится со списком («ничего не нашли» над «С YouTube» — нет); ответ YouTube задержался,
+ * а запрос сменили или нажали «Назад» — старые песни не появляются; bs_yt = 'false' — ни одного запроса.
  *   node tests/browser-smoke.mjs --kar-only */
 async function karSmoke(width) {
     const height = width === 1920 ? 1080 : 720, name = '«Караоке» ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
@@ -3142,7 +3144,8 @@ async function karSmoke(width) {
         metadata: { lockupMetadataViewModel: { title: { content: title }, metadata: { contentMetadataViewModel: { metadataRows: [{ metadataParts: [{ text: { content: ch } }] }, { metadataParts: [{ text: { content: '1 млн просмотров' } }] }] } } } } } });
     const answer = q => /любэ/i.test(q) ? [lock('goodvideo01', 'Любэ — Конь (караоке)', 'Караоке Тест', '4:05'), lock('badvideo001', 'Любэ — Комбат (караоке)', 'Караоке Тест', '5:00'),
         lock('livevideo01', 'Любэ — эфир', 'Канал', '', true), lock('longvideo01', 'Любэ — все песни (сборник)', 'Канал', '1:05:00'), lock('goodvideo02', 'Любэ — Позови меня тихо по имени', 'Минусовки', '4:30'),
-        lock('badvideo002', 'Любэ — Атас (караоке)', 'Караоке Тест', '3:30')] : /море/i.test(q) ? [lock('antonovmore', 'Юрий Антонов — Море (караоке)', 'Караоке Ру', '3:50')] : [];
+        lock('badvideo002', 'Любэ — Атас (караоке)', 'Караоке Тест', '3:30')] : /море/i.test(q) ? [lock('antonovmore', 'Юрий Антонов — Море (караоке)', 'Караоке Ру', '3:50')] :
+        /медлен/i.test(q) ? [lock(q === 'медленно караоке' ? 'slowvideo01' : 'slowvideo02', 'Медленная песня — ' + q, 'Караоке Тест', '3:10')] : /дискотека/i.test(q) ? [lock('discovideo1', 'Дискотека Авария — Новогодняя', 'Караоке Тест', '3:40')] : [];
     const yt = { tv: 0, search: [], other: [], bridge: [] };
     const bctx = await browser.newContext({ viewport: { width, height }, locale: 'ru-RU' });
     const page = await bctx.newPage();
@@ -3164,7 +3167,10 @@ async function karSmoke(width) {
             if (/^https:\/\/www\.youtube\.com\/youtubei\/v1\/search/.test(u) && m === 'POST') {
                 let q = ''; try { q = JSON.parse(r.request().postData() || '{}').query || ''; } catch (e) {}
                 yt.search.push({ q, at: Date.now() });
-                return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ contents: { sectionListRenderer: { contents: [{ itemSectionRenderer: { contents: answer(q) } }] } } }) });
+                const body = JSON.stringify({ contents: { sectionListRenderer: { contents: [{ itemSectionRenderer: { contents: answer(q) } }] } } });
+                // «медлен…» — YouTube отвечает через 1,5 с: за это время меняют запрос или нажимают «Назад»
+                if (/медлен/i.test(q)) return new Promise(res => setTimeout(res, 1500)).then(() => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body })).catch(() => {});
+                return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body });
             }
             yt.other.push(m + ' ' + u.slice(0, 120));
             return r.fulfill({ status: 404, headers: cors, body: '' });
@@ -3210,6 +3216,9 @@ async function karSmoke(width) {
         const K = () => page.evaluate(() => { const k = BSStream._svc.kar.st(); return { now: k.now, playing: !!k.playing, screen: !!k.screen, q: JSON.parse(localStorage.getItem('bs_kar_q') || '[]'), rec: JSON.parse(localStorage.getItem('bs_kar_recent') || '[]'),
             yt: JSON.parse(localStorage.getItem('bs_kar_yt') || '[]').map(x => x[0]), opened: !!(Lampa.Player.opened && Lampa.Player.opened()), comp: Lampa.Activity.active().component }; });
         const key = async (k, n) => { for (let i = 0; i < (n || 1); i++) { await page.keyboard.press(k); await page.waitForTimeout(120); } await page.waitForTimeout(200); };
+        const head = () => page.evaluate(() => (document.querySelector('.activity--active .bs-kar__hh') || {}).textContent || '');
+        // поиск по каталогу прошёл (в шапке — запрос): от этой точки и меряем, а не через N мс после буквы
+        const waitFind = async q => { for (let i = 0; i < 60; i++) { if (await page.evaluate(() => (document.querySelector('.activity--active .bs-kar__ht') || {}).textContent || '') === '«' + q + '»') return true; await page.waitForTimeout(50); } return false; };
 
         // 1. не ТВ Samsung (браузер): «С YouTube» нет, в YouTube ни одного запроса (правило 17)
         const avail0 = await page.evaluate(() => BSStream._yt && BSStream._yt.avail ? BSStream._yt.avail() : null);
@@ -3221,19 +3230,28 @@ async function karSmoke(width) {
         if (r0.some(x => x.h && /YouTube/.test(x.s))) fail(name + ': не ТВ Samsung — на экране «С YouTube»');
         await key('Escape'); await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(700);
 
-        // 2. «ТВ Samsung»: «любэ» — в каталоге нет; после паузы набора — один запрос и «С YouTube»
+        // 2. «ТВ Samsung»: «любэ» — в каталоге нет; после паузы набора — один запрос и «С YouTube». Набор — как пультом на ТВ: буква
+        //    за 1,2 с, между буквами стрелки (ревью tv-1: таймер YouTube ждал 0,8 с после буквы — запрос уходил почти на каждую)
         await page.evaluate(() => { window.BSDevice.samsungApp = function () { return true; }; });
         await open(); await search();
-        await type('любэ', 150);
-        await page.waitForTimeout(400);
+        let lastKey = 0;
+        for (const ch of 'любэ') {
+            await type(ch, 1);
+            for (const k of ['ArrowLeft', 'ArrowRight']) { await page.waitForTimeout(400); await page.keyboard.press(k); }
+            lastKey = Date.now();
+            await page.waitForTimeout(400);
+        }
         const early = yt.search.length;
         let r1 = [];
-        for (let i = 0; i < 30 && !(r1.some(x => x.h) && r1.filter(x => !x.h).length >= 3); i++) { await page.waitForTimeout(150); r1 = await rows(); }
+        for (let i = 0; i < 40 && !(r1.some(x => x.h) && r1.filter(x => !x.h).length >= 3); i++) { await page.waitForTimeout(150); r1 = await rows(); }
         await page.waitForTimeout(1200);
         r1 = await rows();
-        rep.steps.push({ lube: { early, search: yt.search.map(x => x.q), tv: yt.tv, rows: r1 } });
-        if (early) fail(name + ': запрос в YouTube ушёл раньше паузы набора (через 0,4 с после последней буквы)');
-        if (yt.search.length !== 1 || yt.search[0].q !== 'любэ караоке') fail(name + ': «любэ» — ждали ровно один запрос «любэ караоке», а было: ' + JSON.stringify(yt.search.map(x => x.q)));
+        const h1 = await head(), gap1 = yt.search.length ? yt.search[0].at - lastKey : -1;
+        rep.steps.push({ lube: { early, search: yt.search.map(x => x.q), gap: gap1, tv: yt.tv, head: h1, rows: r1 } });
+        if (early) fail(name + ': запрос в YouTube ушёл раньше паузы пульта (через 0,4 с после последней клавиши)');
+        if (yt.search.length !== 1 || yt.search[0].q !== 'любэ караоке') fail(name + ': «любэ» пультом (буква за 1,2 с, между ними стрелки) — ждали ровно один запрос «любэ караоке», а было: ' + JSON.stringify(yt.search.map(x => x.q)));
+        if (gap1 >= 0 && gap1 < 1500) fail(name + ': запрос в YouTube ушёл через ' + gap1 + ' мс после последней клавиши пульта (ждали паузу ~1,8 с)');
+        if (/ничего не нашли/.test(h1) || !/с YouTube: 4 песни/.test(h1)) fail(name + ': шапка «любэ» не сходится со списком (4 песни с YouTube): «' + h1 + '»');
         const hd = r1.find(x => x.h), songs = r1.filter(x => !x.h);
         if (!hd || hd.s !== 'С YouTube') fail(name + ': нет строки «С YouTube» (' + JSON.stringify(r1) + ')');
         // видно 4–5 строк (размер интерфейса): песни по порядку ответа без эфира и сборника; всего — заголовок и 4 песни
@@ -3279,7 +3297,7 @@ async function karSmoke(width) {
         // 5. тот же запрос ещё раз — из памяти (запроса нет), «Комбат» (уже не показался) — не предлагаем; последняя песня в
         //    очереди не показывается — плеер закрыт сам, снова «Караоке» (не застревать)
         const n5 = yt.search.length;
-        await search(); await type('любэ'); await page.waitForTimeout(1800);
+        await search(); await type('любэ'); await page.waitForTimeout(3000);
         const r5 = await rows();
         if (yt.search.length !== n5) fail(name + ': «любэ» второй раз — снова запрос в YouTube (ждали ответ из памяти)');
         if (!r5.some(x => x.s === 'Любэ — Атас (караоке)') || r5.some(x => x.s === 'Любэ — Комбат (караоке)')) fail(name + ': «любэ» второй раз — песни не те (Комбат уже не показался): ' + JSON.stringify(r5.map(x => x.s)));
@@ -3308,25 +3326,62 @@ async function karSmoke(width) {
         const r6 = await rows();
         if (yt.search.length !== n6) fail(name + ': «алсу» (в каталоге 8 песен) — всё равно запрос в YouTube: ' + JSON.stringify(yt.search.slice(n6).map(x => x.q)));
         if (r6.some(x => x.h)) fail(name + ': «алсу» — строка «С YouTube» при 8 песнях каталога');
-        const n6s = ((await st()) || {}).n;
+        const n6s = ((await st()) || {}).n, h6 = await head();
         if (r6.length < 3 || !r6.every(x => x.a === 'Алсу') || n6s !== 8) fail(name + ': «алсу» — не 8 песен Алсу: ' + JSON.stringify(r6.map(x => x.s + '/' + x.a)) + ', всего ' + n6s);
+        if (h6 !== '· найдено: 8 песен') fail(name + ': шапка «алсу» — «' + h6 + '» (ждали «· найдено: 8 песен»)');
         // «о море моря»: в каталоге — только по основе слова («Море», «За четыре моря»), как набрано — ни одной: сначала «С YouTube»
         // (там «Море» Антонова), потом «Похожие» — песни каталога (владелец: «О море, море» не находилось)
         await clear(); await page.waitForTimeout(300);
-        await type('о море моря'); await page.waitForTimeout(2200);
-        const r6b = await rows(), q6b = yt.search.slice(n6).map(x => x.q);
-        rep.steps.push({ sea: { q: q6b, rows: r6b.map(x => (x.h ? '# ' : '') + x.s + ' / ' + x.a) } });
+        await type('о море моря'); await page.waitForTimeout(3000);
+        const r6b = await rows(), q6b = yt.search.slice(n6).map(x => x.q), h6b = await head();
+        rep.steps.push({ sea: { q: q6b, head: h6b, rows: r6b.map(x => (x.h ? '# ' : '') + x.s + ' / ' + x.a) } });
+        // шапка — по списку: как набрано — ни одной, с YouTube — одна, похожих — 2 (ревью tv-2: было «найдено: 2» над одной песней)
+        if (h6b !== '· с YouTube: 1 песня · похожих: 2') fail(name + ': шапка «о море моря» не сходится со списком: «' + h6b + '»');
         if (q6b.join() !== 'о море моря караоке') fail(name + ': «о море моря» — ждали один запрос «о море моря караоке»: ' + JSON.stringify(q6b));
         if (!(r6b[0] && r6b[0].h && r6b[0].s === 'С YouTube' && r6b[1] && r6b[1].s === 'Юрий Антонов — Море (караоке)' && r6b[2] && r6b[2].h && r6b[2].s === 'Похожие' && r6b[3] && r6b[3].s === 'Море'))
             fail(name + ': «о море моря» — ждали «С YouTube» (Антонов), потом «Похожие» («Море»…): ' + JSON.stringify(r6b.map(x => x.s)));
         const n6b = yt.search.length;
         await clear(); await page.waitForTimeout(300);
-        await type('кино'); await page.waitForTimeout(500);          // поиск по каталогу прошёл, YouTube ещё ждёт паузы
-        await key('Escape'); await page.waitForTimeout(2000);
+        await type('кино');                                          // поиск по каталогу прошёл, YouTube ещё ждёт паузы пульта
+        if (!(await waitFind('кино'))) fail(name + ': «кино» — поиск по каталогу не прошёл');
+        await key('Escape'); await page.waitForTimeout(2600);
         if (yt.search.length !== n6b) fail(name + ': поиск закрыли до паузы — запрос в YouTube всё равно ушёл: ' + JSON.stringify(yt.search.slice(n6b).map(x => x.q)));
-        await search(); await type('кино'); await page.waitForTimeout(500);
-        await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(2000);
+        await search(); await type('кино');
+        if (!(await waitFind('кино'))) fail(name + ': «кино» (второй раз) — поиск по каталогу не прошёл');
+        await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(2600);
         if (yt.search.length !== n6b) fail(name + ': экран закрыли до паузы — запрос в YouTube всё равно ушёл: ' + JSON.stringify(yt.search.slice(n6b).map(x => x.q)));
+
+        // 6c. ответ YouTube задержался (1,5 с): «Назад» или другой запрос, пока ждём, — песни старого запроса не появляются (ревью tests-4)
+        await open(); await search();
+        const n6c = yt.search.length;
+        await type('медленно');
+        for (let i = 0; i < 60 && yt.search.length === n6c; i++) await page.waitForTimeout(100);   // запрос ушёл, ответа ещё нет
+        if (yt.search.length === n6c) fail(name + ': «медленно» — запрос в YouTube не ушёл');
+        await key('Escape'); await page.waitForTimeout(2200);
+        const r6c = await rows(), s6c = await st();
+        rep.steps.push({ slowBack: { rows: r6c.map(x => x.s), yt: s6c && s6c.yt } });
+        if (r6c.some(x => /Медленная песня/.test(x.s)) || (s6c && s6c.yt)) fail(name + ': «Назад», пока YouTube отвечал, — песни старого запроса всё равно появились (' + JSON.stringify({ rows: r6c.map(x => x.s), yt: s6c && s6c.yt }) + ')');
+        await search();
+        const n6d = yt.search.length;
+        await type('медленная');
+        for (let i = 0; i < 60 && yt.search.length === n6d; i++) await page.waitForTimeout(100);
+        if (yt.search.length === n6d) fail(name + ': «медленная» — запрос в YouTube не ушёл');
+        await page.evaluate(() => { const k = document.querySelector('.activity--active .bs-kar .bs-ss__key[data-act="del"]'); if (k) k.click(); });   // запрос сменился, пока ждём
+        await page.waitForTimeout(1700);
+        const r6d = await rows();
+        rep.steps.push({ slowChange: { q: yt.search.slice(n6d).map(x => x.q), rows: r6d.map(x => x.s) } });
+        if (r6d.some(x => /медленная караоке/.test(x.s))) fail(name + ': запрос сменился, пока YouTube отвечал, — песни старого запроса всё равно появились: ' + JSON.stringify(r6d.map(x => x.s)));
+        await key('Escape'); await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(800);
+
+        // 6d. ТВ Samsung, YouTube выключен (bs_yt = 'false'): ни запросов, ни «С YouTube»
+        await page.evaluate(() => localStorage.setItem('bs_yt', 'false'));
+        await open(); await search();
+        const n6e = yt.search.length;
+        await type('дискотека'); await page.waitForTimeout(3000);
+        const r6e = await rows();
+        if (yt.search.length !== n6e || r6e.some(x => x.h)) fail(name + ': bs_yt = false — всё равно YouTube (' + (yt.search.length - n6e) + ' запросов, строки: ' + JSON.stringify(r6e.map(x => x.s)) + ')');
+        await page.evaluate(() => localStorage.removeItem('bs_yt'));
+        await key('Escape'); await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(800);
 
         // 7. поиск по каталогу (3600 песен) при CPU ×6 — медиана ≤ 16 мс (правило 25)
         await open(); await search();
