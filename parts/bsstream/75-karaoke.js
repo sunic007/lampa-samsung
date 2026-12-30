@@ -65,6 +65,7 @@
             a = String(x[2] || '').slice(0, 70);                 // исполнитель «constructor», «toString» — тоже просто имя
             if (a && a.charAt(0) !== '@' && !/караоке|karaoke/i.test(a)) { if (!has.call(arts, a)) arts[a] = []; arts[a].push(i); }
         }
+        out.n = s.length;                                      // песен каталога (поиск — только по ним)
         for (k in d.c) {
             if (!has.call(d.c, k) || !isArr(d.c[k])) continue;
             list = [];
@@ -93,11 +94,69 @@
         'ъ': '', 'ы': 'i', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya', 'ў': 'o', 'қ': 'k', 'ғ': 'g', 'ҳ': 'h' };
     // кто под каким именем ещё известен (имя исполнителя в каталоге → что ещё ищут)
     var KAR_AKA = { 'yala': 'faruh zokirov' };
+    /* «ю» после согласной — «u», как пишут латиницей (владелец 2026-12-30: «Любэ» = «Любе» = «Lube»; «Lyube» — тоже). */
     function karFold(t) {
         t = karLow(t).replace(/[а-яўқғҳ]/g, function (c) { return KAR_TR[c]; });
-        return t.replace(/['`\u2018\u2019\u02bb\u02bc]/g, '').replace(/kh|x/g, 'h').replace(/q/g, 'k').replace(/dj/g, 'j').replace(/([a-z])\1+/g, '$1');
+        return t.replace(/['`\u2018\u2019\u02bb\u02bc]/g, '').replace(/kh|x/g, 'h').replace(/q/g, 'k').replace(/dj/g, 'j')
+            .replace(/([bcdfghjklmnprstvwz])yu/g, '$1u').replace(/([a-z])\1+/g, '$1');
     }
     function karFindText(x) { var a = karFold(x.a); return karFold(x.s) + ' ' + a + (KAR_AKA.hasOwnProperty(a) ? ' ' + KAR_AKA[a] : ''); }
+    /* Поиск по каталогу (владелец 2026-12-30: «искал «Любэ» — ни одна песня не вышла, «О море, море» тоже не ищет»). Раньше
+     * каждое слово запроса, даже «о», должно было стоять в песне как набрано, иначе песни не было вовсе. Теперь: слово из одной
+     * буквы не ищем; у слов от 4 букв русские окончания не мешают — основа без гласных и «й» на конце («моря» = «море» = «mor»,
+     * «белый» = «белая»), сравнивается со словами песни целиком («мороз» — не «море»); песни, где совпали не все слова, — ниже. */
+    var KAR_SEP = /[^0-9a-z\u00c0-\u024f\u0400-\u04ff]+/, KAR_LET = /[0-9a-z\u00c0-\u024f\u0400-\u04ff]/g, KAR_FIND_MAX = 300;
+    function karStem(w) { var s = w.length >= 4 ? w.replace(/[aeiouy]+$/, '') : w; return s.length >= 3 ? s : w; }
+    /** Тексты поиска — один раз на каталог: d.f — название, исполнитель и другое имя (свёрнутые), d.w — основы их слов
+     *  « mor bel ». Только песни каталога (d.n), без добавленных с YouTube. */
+    function karIdx(d) {
+        if (!d || d.f) return;
+        var f = [], w = [], n = d.n >= 0 ? d.n : d.s.length, i, j, p, o;
+        for (i = 0; i < n; i++) {
+            if (!d.s[i]) { f.push(''); w.push(' '); continue; }
+            f.push(karFindText(d.s[i]));
+            p = f[i].split(KAR_SEP); o = [];
+            for (j = 0; j < p.length; j++) if (p[j]) o.push(karStem(p[j]));
+            w.push(' ' + o.join(' ') + ' ');
+        }
+        d.f = f; d.w = w;
+    }
+    /** Слова запроса: свёрнутые, без повторов, не больше 8; из одной буквы («о», «в», «я») — нет (запрос только из таких — как есть). */
+    function karWords(q) {
+        var t = karLow(q).split(/\s+/), l = [], s = [], o = [], i, j, p, to;
+        for (i = 0; i < t.length; i++) {
+            if (!t[i]) continue;
+            p = karFold(t[i]).split(KAR_SEP);
+            to = (t[i].match(KAR_LET) || []).length < 2 ? s : l;
+            for (j = 0; j < p.length; j++) if (p[j]) to.push(p[j]);
+        }
+        to = l.length ? l : s;
+        for (i = 0; i < to.length && o.length < 8; i++) if (o.indexOf(to[i]) < 0) o.push(to[i]);
+        return o;
+    }
+    /** Песни каталога d по запросу q (flt — язык или 'all'). Порядок: сначала со всеми словами (где все как набраны — выше), потом —
+     *  где совпало больше слов; внутри — как в каталоге (популярные выше). {l: номера песен (до KAR_FIND_MAX), all: песен со
+     *  всеми словами, ex: из них — со всеми словами как набраны, part: с частью слов}. */
+    function karFind(d, q, flt) {
+        var W = karWords(q), n = W.length, S = [], b = [], o = { l: [], all: 0, ex: 0, part: 0 }, i, j, k, t, m, f;
+        if (!n || !d) return o;
+        karIdx(d);
+        for (j = 0; j < n; j++) { k = karStem(W[j]); S.push(k !== W[j] ? ' ' + k + ' ' : ''); }
+        for (i = 0; i < d.f.length; i++) {
+            if (!d.s[i] || (flt && flt !== 'all' && d.lg[i] !== flt)) continue;
+            t = d.f[i]; m = 0; f = 0;
+            for (j = 0; j < n; j++) {
+                if (t.indexOf(W[j]) >= 0) { m++; f++; }
+                else if (S[j] && d.w[i].indexOf(S[j]) >= 0) m++;
+            }
+            if (!m) continue;
+            if (m === n) { o.all++; if (f === n) o.ex++; } else o.part++;
+            k = m * (n + 1) + f;                                   // ключ места: больше слов, потом — больше как набраны
+            (b[k] || (b[k] = [])).push(i);
+        }
+        for (k = b.length - 1; k > 0 && o.l.length < KAR_FIND_MAX; k--) if (b[k]) for (j = 0; j < b[k].length && o.l.length < KAR_FIND_MAX; j++) o.l.push(b[k][j]);
+        return o;
+    }
     function karIds(k) { var v = null; try { v = JSON.parse(lsGet(k) || '[]'); } catch (e) { v = null; } if (!isArr(v)) return []; var o = []; for (var i = 0; i < v.length; i++) if (typeof v[i] === 'string' && KAR_ID.test(v[i]) && o.indexOf(v[i]) < 0) o.push(v[i]); return o; }
     function karSave(k, v) { lsSet(k, JSON.stringify(v.slice(0, 200))); }
     function karDur(sec) { sec = Math.round(+sec || 0); var m = Math.floor(sec / 60), s = sec % 60; return sec ? m + ':' + (s < 10 ? '0' : '') + s : ''; }
@@ -588,7 +647,7 @@
          * поле — слева вместо разделов та же экранная клавиатура (ssKeyboard, 70-search-screen.js), справа найденные песни
          * сразу по мере набора (KAR_FIND_MS после клавиши); до набора — недавние запросы и «Популярное». Очередь на это время
          * скрыта (место клавиатуре); «Назад» — к разделам. srch — режим поиска, kbBox/KB — клавиатура, kEl — клавиша в фокусе. */
-        var srch = false, kbBox = null, KB = null, kEl = null, findT = 0, srchBack = null, KAR_FIND_MS = 250, findMs = 0;
+        var srch = false, kbBox = null, KB = null, kEl = null, findT = 0, srchBack = null, KAR_FIND_MS = 250, findMs = 0, idxT = 0;
         this.create = function () { try { build(); } catch (e) { log('караоке:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function build() {
@@ -729,20 +788,17 @@
         }
         function fltSoon() { clearTimeout(fltT); var id = KAR_FLT[fltAt].id; fltT = setTimeout(function () { fltT = 0; if (!dead) fltSet(id); }, 180); }
         function idsToList(ids) { var o = []; for (var i = 0; i < ids.length; i++) if (d.by.hasOwnProperty(ids[i])) o.push(d.by[ids[i]]); return o; }
+        /** fAll — песен со всеми словами в списке, fPart — с частью слов (karFind). */
+        var fAll = 0, fPart = 0;
         function find(q) {
-            var w = karFold(q).split(/\s+/), o = [], i, x, t, j, ok;
-            if (!d.f) { d.f = []; for (i = 0; i < d.s.length; i++) d.f.push(d.s[i] ? karFindText(d.s[i]) : ''); }   // один раз на каталог
-            for (i = 0; i < d.s.length && o.length < 300; i++) {
-                x = d.s[i]; if (!x || (flt !== 'all' && d.lg[i] !== flt)) continue;
-                t = d.f[i]; ok = true;
-                for (j = 0; j < w.length && ok; j++) if (w[j] && t.indexOf(w[j]) < 0) ok = false;
-                if (ok) o.push(i);
-            }
-            return o;
+            var r = karFind(d, q, flt);
+            fAll = Math.min(r.all, r.l.length); fPart = r.l.length - fAll;
+            return r.l;
         }
         /** Набрано меньше 2 букв (как поиск «Стрима») — недавние запросы ({rq}) и «Популярное»; иначе — найденные песни. */
         function findList() {
             if (query.replace(/\s/g, '').length >= 2) return find(query);
+            fAll = fPart = 0;
             var o = [], r = karQs(), i, p = d.c.pop || [];
             for (i = 0; i < r.length; i++) o.push({ rq: r[i] });
             for (i = 0; i < p.length && o.length < 60; i++) if (flt === 'all' || d.lg[p[i]] === flt) o.push(p[i]);
@@ -761,7 +817,10 @@
         function paintHead() {
             if (artist) { headT.textContent = artist; headH.textContent = '· ' + karSongs(list.length) + ' · «Назад» — к исполнителям'; }
             else if (cat === 'find' && query.replace(/\s/g, '').length < 2) { headT.textContent = list.length && list[0] && list[0].rq ? 'Недавние запросы и популярное' : 'Популярное'; headH.textContent = query ? '· наберите ещё букву' : '· наберите песню или исполнителя'; }
-            else if (cat === 'find') { headT.textContent = '«' + query + '»'; headH.textContent = list.length ? '· найдено: ' + karSongs(list.length) : '· ничего не нашли'; }
+            else if (cat === 'find') {
+                headT.textContent = '«' + query + '»';
+                headH.textContent = fAll ? '· найдено: ' + karSongs(fAll) + (fPart ? ' · похожих: ' + fPart : '') : fPart ? '· точно не нашли · похожих: ' + fPart : '· ничего не нашли';
+            }
             else if (cat === 'art') { headT.textContent = 'Исполнители'; headH.textContent = '· ' + list.length + ' · ОК — песни исполнителя'; }
             else {
                 headT.textContent = catName(cat);
@@ -997,6 +1056,8 @@
             area = 'kb'; kEl = KB.first();
             setCat('find');
             paint();
+            // тексты поиска каталога — сейчас, пока человек тянется к буквам, а не на первой паузе набора (один раз на каталог)
+            if (!d.f) { clearTimeout(idxT); idxT = setTimeout(function () { idxT = 0; if (!dead && d) karIdx(d); }, 60); }
         }
         function kClose() {
             var b = srchBack;
@@ -1155,7 +1216,7 @@
         };
         this.pause = function () { karUnder(false); };
         this.stop = function () {};
-        this.destroy = function () { dead = true; clearTimeout(findT); if (KB) KB.stop(); clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
+        this.destroy = function () { dead = true; clearTimeout(findT); clearTimeout(idxT); if (KB) KB.stop(); clearTimeout(catT); clearTimeout(fltT); clearTimeout(warmT); karWarmOff(); karUnder(false); if (K.screen === self) K.screen = null; if (html.parentNode) html.parentNode.removeChild(html); };
         // для проверок (tests/run.cjs, браузер)
         this.bs = { move: move, enter: enter, long: long, back: back, next: karNextShow, state: function () { return { area: area, cat: cat, at: at, off: off, n: list.length, artist: artist, srch: srch, query: query, findMs: findMs }; } };
     }
