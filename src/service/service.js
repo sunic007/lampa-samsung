@@ -979,6 +979,8 @@ function lanFresh(o, k, now, win) {
  *    Хеш без подписи ничего не значил бы: кто может подменить код на GitHub или зеркале, подменит и хеш. Без подписи,
  *    с неверной подписью, с другим sha256 файла — набор не берём: работает прежний (в памяти), последний рабочий
  *    или модуль из пакета. MOD_PUBKEY пуст (ключ ещё не создан) — обновления выключены совсем, в сеть не ходим.
+ *    Так же — если ключ слабый (точка малого порядка: под такой подпись составит любой; ed25519.js keyOk), если на
+ *    прошивке нет vm, если версия пакета в ядро не вписана ('dev').
  *  • Доставка. Качает сама служба (страница байты модуля не передаёт): version.json — с GitHub, зеркал jsDelivr,
  *    sunic.stream; файлы — оттуда же по тегу версии набора. Что именно брать, говорит страница: POST /mod/check
  *    {v: версия работающих модулей страницы, pkg: страница работает из пакета, off: выключатель}. Так модуль службы
@@ -989,23 +991,35 @@ function lanFresh(o, k, now, win) {
  *    страница (wgt-private) — плагин на странице может стереть high; от него защищают только порог пакета и подпись.
  *    От подмены на зеркале (старый подписанный набор вместо нового) high защищает полностью.
  *  • Хранение. <папка данных>/svcmod/<версия>/: файлы и desc.json; пишем через временный файл и rename, desc.json —
- *    последним. При запуске службы (и без страницы — on-boot) набор с диска проверяется заново: подпись и sha256
- *    каждого файла — диску не верим. Работают байты из памяти, с диска больше не читаем.
+ *    последним. Набор с диска перед запуском проверяется заново: подпись и sha256 каждого файла — диску не верим.
+ *    Работают байты из памяти, с диска больше не читаем.
+ *  • Запуск службы (on-boot, auto-restart) — всегда модуль из пакета. Набор с диска включает только первая сверка со
+ *    страницей (/mod/check): сначала выключатель и hold, потом набор; GitHub не ответил — набор с диска (cur, иначе
+ *    good). Иначе зависший при загрузке набор вешал бы службу вместе с ботом при каждом включении ТВ, и выключить
+ *    его было бы нечем. Пока Lampa не открывали, караоке и викторина всё равно никому не нужны.
  *  • Сбои. Перед запуском набора счётчик tries[версия] растёт и пишется на диск; через okAfter (60 с) работы —
  *    обнуляется, версия становится «последней рабочей» (good). Служба падает и перезапускается (auto-restart) —
- *    на третий раз версия помечается плохой (bad) навсегда. Ошибки в обработчиках модуля ядро ловит: errMax (5) за
- *    errWin (10 мин) — тоже плохая. С плохой уходим на good, нет её — на пакет. Модуль не загрузился (ошибка в коде,
- *    не тот уровень api) — плохая, работает прежний.
+ *    на третий раз версия помечается плохой (bad) на badSoft (6 часов: службу гасит и сам ТВ, без вины модуля).
+ *    Ошибки в обработчиках модуля ядро ловит: errMax (5) за errWin (10 мин) — плохая на badKeep (3 дня). С плохой
+ *    уходим на good, нет её — на пакет. Модуль не загрузился (ошибка в коде, не тот уровень api, не уложился в loadMs
+ *    — разбор и тело идут в vm с пределом времени) — плохая, работает прежний. Счётчик не записался на диск — набор
+ *    не запускаем. Запрос, ждавший остановленный модуль, получает 503.
  *  • Остановка (hold в version.json) — версию не берём; уже работает — уходим на пакет. Выключатель: localStorage
  *    страницы bs_svc_mod = 'false' → off: модуль из пакета, в сеть не ходим.
  *  • Посреди игры модуль не меняем: новый ждёт, пока прежний занят (busy), проверка раз в swapEvery. Выключатель,
  *    остановка и откат — сразу.
- *  • Песочница. Модуль выполняется в отдельном контексте vm и видит только api (нет require, process, fs). Это
+ *  • Чего подпись не покрывает (подробно — начало tools/svc_sign.mjs, «Для выпуска»): список hold не подписан
+ *    (подменивший version.json может остановить набор — ТВ уйдут на пакет — или снять остановку); старый подписанный
+ *    набор верен навсегда (ТВ, не принимавший новее, его возьмёт; дыру в наборе закрывает только новый .wgt или
+ *    смена ключа); запись "svc" одна на версию и одного уровня api.
+ *  • Песочница. Модуль выполняется в отдельном контексте vm и видит только api (нет require, process, fs). Нет vm на
+ *    прошивке — модуль из пакета выполняется прямо (new Function): он доверен так же, как ядро. Это
  *    ограждение от ошибок и узкий интерфейс, а НЕ защита от злого кода: vm в Node — не граница безопасности (через
  *    любой объект ядра, например req, код доберётся до всего процесса). Граница — подпись: модуль так же доверен,
  *    как ядро. Секреты бота модулю не передаются. */
 var API = 1, CORE_LEVEL = 5;            // CORE_LEVEL — что умеет ядро без модуля (/health.v, если модуль не загрузился)
-// pack.py вписывает сюда версию пакета; 'dev' (тесты, запуск из исходников) — порога нет
+// pack.py вписывает сюда версию пакета; 'dev' (запуск из исходников) — порога «не старее пакета» нет, поэтому
+// обновления модуля не принимаются вовсе (nopkgver)
 var PKG_VERSION = 'dev';
 /* Открытый ключ подписи модуля службы (Ed25519, 32 байта в base64).
  * TODO(владелец): ключ создаёт владелец сам — см. tools/svc_sign.mjs («Как создать ключ»); закрытая половина живёт только
@@ -1015,14 +1029,16 @@ var MOD_PUBKEY = '';
 var MOD_REPO = 'sunic007/lampa-samsung';
 var MOD_CDN = ['https://cdn.jsdelivr.net/gh/', 'https://fastly.jsdelivr.net/gh/', 'https://gcore.jsdelivr.net/gh/'], MOD_RAW = 'https://raw.githubusercontent.com/', MOD_OWN = 'https://sunic.stream/gh/';
 var MODS = { errMax: 5, errWin: 10 * 60000, okAfter: 60000, tries: 3, fileMax: 1024 * 1024, manMax: 256 * 1024, files: 8, wait: 15000, deadline: 60000,
-    swapEvery: 15000, reply: 8000, gap: 60000, holdKeep: 3 * 86400000, loadMs: 5000 };
+    swapEvery: 15000, reply: 8000, gap: 60000, holdKeep: 3 * 86400000, loadMs: 5000, badKeep: 3 * 86400000, badSoft: 6 * 3600000 };
 function MD(k) { return cfg.mod && cfg.mod[k] !== undefined ? cfg.mod[k] : MODS[k]; }
 // что ядро держит за собой: модуль эти адреса не получает
 var CORE_PATH = /^\/(health|debug|tg|tgfile|ai|pending|bus|power|pair|alive|secret|forget|derive|join|mod)(\/|$)/;
 var MOD_FILE = /^[a-z0-9_-]{1,32}\.(js|html)$/;
-var mod = null, modTried = false, ms = null, modPend = null, modPendT = null, modBusy = false, modWaits = [], modLast = '', modAt = 0, modAtV = '', edV, vmLib = null;
+var mod = null, modTried = false, ms = null, modPend = null, modPendT = null, modBusy = false, modWaits = [], modLast = '', modAt = 0, modAtV = '', modWant = null, edV, pkC = null, vmLib = null;
 try { vmLib = require('vm'); } catch (e) {}
 var pkgDir = typeof __dirname === 'string' ? __dirname : '.';
+/** vm этой прошивки (cfg.noVm — только тесты) или null: тогда модуль из пакета работает, а обновления — нет. */
+function vmOk() { return cfg.noVm ? null : vmLib; }
 
 function okVer(v) { return typeof v === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v); }
 function vnum(v) { var m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v || '')); return m ? +m[1] * 1e8 + +m[2] * 1e4 + +m[3] : 0; }
@@ -1030,17 +1046,22 @@ function pkgVer() { return cfg.pkgVer !== undefined ? cfg.pkgVer : PKG_VERSION; 
 function sha256hex(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
 /** Открытый ключ (32 байта) или null — обновления выключены. */
 function pubKey() {
-    var k = String(cfg.modKey !== undefined ? cfg.modKey : MOD_PUBKEY), b;
-    if (!/^[A-Za-z0-9+\/]{43}=$/.test(k)) return null;
-    try { b = buf(k, 'base64'); } catch (e) { return null; }
-    return b.length === 32 ? b : null;
+    var k = String(cfg.modKey !== undefined ? cfg.modKey : MOD_PUBKEY), b = null, v;
+    if (pkC && pkC.k === k) return pkC.b;
+    if (/^[A-Za-z0-9+\/]{43}=$/.test(k)) {
+        try { b = buf(k, 'base64'); } catch (e) { b = null; }
+        // слабый ключ (точка малого порядка: нули, единица, …) — под него «подпись» составит любой: как будто ключа нет
+        if (b && (b.length !== 32 || !(v = edVerify()) || typeof v.keyOk !== 'function' || v.keyOk(b) !== true)) b = null;
+    }
+    pkC = { k: k, b: b };
+    return b;
 }
 /** Проверка Ed25519 из ed25519.js — в пустом контексте vm. Нет файла или vm — null (обновления не принимаются). */
 function edVerify() {
     if (edV !== undefined) return edV;
     edV = null;
     try {
-        var f = vmLib.runInNewContext(fs.readFileSync(pkgDir + '/ed25519.js', 'utf8'), {}, { filename: 'ed25519.js', timeout: MD('loadMs') });
+        var f = vmOk().runInNewContext(fs.readFileSync(pkgDir + '/ed25519.js', 'utf8'), {}, { filename: 'ed25519.js', timeout: MD('loadMs') });
         if (typeof f === 'function') edV = f;
     } catch (e) { log('проверка подписи недоступна — обновления модуля не принимаю', e && e.message); }
     return edV;
@@ -1082,27 +1103,33 @@ function msLoad() {
     if (okVer(j.cur)) ms.cur = j.cur;
     if (okVer(j.good)) ms.good = j.good;
     if (okVer(j.high)) ms.high = j.high;
-    for (k in j.bad) if (Object.prototype.hasOwnProperty.call(j.bad, k) && okVer(k)) ms.bad[k] = +j.bad[k] || 1;
+    for (k in j.bad) if (Object.prototype.hasOwnProperty.call(j.bad, k) && okVer(k) && +j.bad[k] > Date.now()) ms.bad[k] = Math.min(+j.bad[k], Date.now() + MD('badKeep'));   // до какого времени плохая
     for (k in j.tries) if (Object.prototype.hasOwnProperty.call(j.tries, k) && okVer(k) && j.tries[k] > 0) ms.tries[k] = Math.min(99, Math.floor(j.tries[k]));
     for (k in j.hold) if (Object.prototype.hasOwnProperty.call(j.hold, k) && okVer(k)) ms.hold[k] = +j.hold[k] || 1;
 }
 function MS() { if (!ms) msLoad(); return ms; }
-function msSave() { var f = msFile(); if (!f) return; try { writeAtomic(f, JSON.stringify(MS())); } catch (e) { log('svcmod.json не записался', e && e.message); } }
+/** -> true — состояние на диске. */
+function msSave() { var f = msFile(); if (!f) return false; try { writeAtomic(f, JSON.stringify(MS())); return true; } catch (e) { log('svcmod.json не записался', e && e.message); return false; } }
+/** Версия помечена плохой и срок ещё не вышел. */
+function isBad(ver) { var b = MS().bad; return Object.prototype.hasOwnProperty.call(b, ver) && Date.now() < b[ver]; }
 function modRoot() { var d = dataDir(); return d ? d + '/svcmod' : ''; }
 function held(ver) { return Object.prototype.hasOwnProperty.call(MS().hold, ver); }
 /** Почему версию набора не берём ('' — можно). isNew — пришла сейчас (не «последняя рабочая»): не старее самой новой принятой. */
 function refused(ver, isNew) {
     var s = MS();
+    if (!okVer(pkgVer())) return 'версия пакета неизвестна';
     if (vnum(ver) <= vnum(pkgVer())) return 'не новее пакета';
-    if (Object.prototype.hasOwnProperty.call(s.bad, ver)) return 'плохая';
+    if (isBad(ver)) return 'плохая';
     if (held(ver)) return 'остановлена';
     if (isNew && ver !== s.good && vnum(ver) < vnum(s.high)) return 'старее принятой ' + s.high;   // «последнюю рабочую» можно и после неудачной более новой
     return '';
 }
-function markBad(ver, why) {
+/** Плохая версия — не навсегда: badKeep (3 дня), а soft — из-за перезапусков службы (ТВ гасит службу и без вины модуля) —
+ *  badSoft (6 часов). Потом её можно попробовать снова. */
+function markBad(ver, why, soft) {
     var s = MS();
     log('модуль службы ' + ver + ' — плохой', why);
-    s.bad[ver] = Date.now();
+    s.bad[ver] = Date.now() + MD(soft ? 'badSoft' : 'badKeep');
     delete s.tries[ver];
     if (s.cur === ver) s.cur = '';
     if (s.good === ver) s.good = '';
@@ -1130,12 +1157,14 @@ function modErr(inst, e) {
     if (inst.errs.length >= MD('errMax')) modRollback(inst.ver, 'ошибок ' + inst.errs.length);
 }
 /** Обернуть функцию модуля: её исключение не роняет запрос ядра и идёт в счёт сбоев; остановленный модуль не зовём. */
-function guard(inst, fn) {
+/** fail(код) — ответить на запрос, который ждал эту функцию: модуль уже остановлен (503) или упал (500) — не молчать. */
+function guard(inst, fn, fail) {
     return function () {
-        if (inst.dead) return;
-        try { return fn.apply(null, arguments); } catch (e) { modErr(inst, e); }
+        if (inst.dead) { if (fail) try { fail(503); } catch (e) {} return; }
+        try { return fn.apply(null, arguments); } catch (e) { modErr(inst, e); if (fail) try { fail(500); } catch (x) {} }
     };
 }
+function resOpen(res) { return !!res && !res.headersSent && !res.finished; }
 function unT(inst, h) { var i = inst.timers.indexOf(h); if (i >= 0) inst.timers.splice(i, 1); }
 /** То, что видит модуль (и больше ничего) — см. начало svcmod.js. */
 function makeApi(inst) {
@@ -1148,7 +1177,7 @@ function makeApi(inst) {
         fresh: lanFresh,
         lanIp: function () { return lanIp(); },
         json: function (res, code, obj) { json(res, code, obj); },
-        readJson: function (req, cb) { readJson(req, guard(inst, cb)); },
+        readJson: function (req, cb) { readJson(req, guard(inst, cb, function (c) { var r = req && req._svcRes; if (resOpen(r)) json(r, c, { ok: false, error: 'module' }); })); },
         page: function (name, what, img) { return modPage(inst, String(name), String(what || name), String(img || '')); },
         setTimeout: function (fn, t) { var h = setTimeout(function () { unT(inst, h); guard(inst, fn)(); }, t); inst.timers.push(h); return h; },
         clearTimeout: function (h) { if (h) { clearTimeout(h); unT(inst, h); } },
@@ -1158,7 +1187,7 @@ function makeApi(inst) {
             limits: lanLimits,
             listen: function (X, R, spec, cur, handle, done) { lanListen(inst, X, R, spec, guard(inst, cur), handle, guard(inst, done)); },
             close: function (X) { lanClose(X); var i = inst.lans.indexOf(X); if (i >= 0) inst.lans.splice(i, 1); },
-            body: function (req, res, R, cb) { lanBody(req, res, R, guard(inst, cb)); },
+            body: function (req, res, R, cb) { lanBody(req, res, R, guard(inst, cb, function (c) { if (resOpen(res)) lanText(res, c, 'error'); })); },
             send: lanSend, text: lanText, json: lanJson, drop: lanDrop
         }
     };
@@ -1176,11 +1205,18 @@ function modPage(inst, name, what, img) {
 }
 /** Выполнить код модуля в своём контексте. -> inst | исключение. files — байты набора (у пакета — null). */
 function modLoad(code, ver, src, files) {
-    if (!vmLib) throw new Error('нет vm');
-    var inst = { x: {}, ver: ver, src: src, v: 0, timers: [], lans: [], errs: [], files: files || null, pages: {}, dead: false, okT: null }, x = inst.x, fn;
+    var inst = { x: {}, ver: ver, src: src, v: 0, timers: [], lans: [], errs: [], files: files || null, pages: {}, dead: false, okT: null }, x = inst.x, V = vmOk(), sb;
     try {
-        fn = vmLib.runInNewContext('(function (api, exports) {' + code + '\n})', {}, { filename: 'svcmod-' + ver + '.js', timeout: MD('loadMs') });
-        fn(makeApi(inst), x);
+        if (V) {
+            // и разбор, и само тело модуля — под одним пределом времени: вечный цикл при загрузке не вешает службу
+            // (дальше, в своих обработчиках, подписанный модуль так же доверен, как ядро)
+            sb = { __api: makeApi(inst), __exports: x };
+            V.createContext(sb);
+            V.runInContext('(function (api, exports) {' + code + '\n})(__api, __exports)', sb, { filename: 'svcmod-' + ver + '.js', timeout: MD('loadMs') });
+        } else if (src === 'pkg') {
+            // на этой прошивке нет vm: модуль из пакета доверен так же, как ядро, — выполняем прямо; обновлений без vm нет
+            (new Function('api', 'exports', code))(makeApi(inst), x);
+        } else throw new Error('нет vm');
         if (typeof x.route !== 'function' || typeof x.stop !== 'function' || typeof x.busy !== 'function' || typeof x.debug !== 'function') throw new Error('нет route/stop/busy/debug');
         if (x.api !== API) throw new Error('уровень api ' + x.api + ', у ядра ' + API);
         if (typeof x.v !== 'number' || x.v !== Math.floor(x.v) || x.v < VERSION || x.v > 9999) throw new Error('уровень возможностей ' + x.v);
@@ -1261,9 +1297,10 @@ function cacheClean() {
 function modActivate(set, isNew) {
     var s = MS(), ver = set.desc.ver, why = refused(ver, isNew), inst;
     if (why) { log('модуль службы ' + ver + ' не беру', why); return false; }
-    if ((s.tries[ver] | 0) >= MD('tries')) { markBad(ver, 'служба падала с ним ' + s.tries[ver] + ' раз'); return false; }
+    if ((s.tries[ver] | 0) >= MD('tries')) { markBad(ver, 'служба перезапускалась с ним ' + s.tries[ver] + ' раз', true); return false; }
     s.tries[ver] = (s.tries[ver] | 0) + 1;
-    msSave();
+    // счёт не записался (папка данных недоступна) — не запускаем: упадёт служба — считать будет некому
+    if (!msSave()) { s.tries[ver]--; if (!s.tries[ver]) delete s.tries[ver]; log('модуль службы ' + ver + ' не запускаю', 'состояние не записывается'); return false; }
     try { inst = modLoad(set.files['svcmod.js'].toString('utf8'), ver, 'upd', set.files); }
     catch (e) { markBad(ver, 'не загрузился: ' + (e && e.message)); return false; }
     modUse(inst);
@@ -1303,18 +1340,31 @@ function modRollback(ver, why) {
     if (g && g !== ver && !refused(g, false) && (set = cacheRead(g)) && modActivate(set, false)) return;
     modPkg('откат с ' + ver);
 }
-/** Запуск службы: модуль из пакета, а поверх — набор с диска, если он подписан, цел и новее пакета. Сети не нужно. */
+/** Запуск службы: всегда модуль из пакета. Набор с диска сам не запускается: выключатель и hold приходят со страницей,
+ *  а зависший при загрузке набор иначе вешал бы службу (и бота) при каждом включении ТВ. Его включает первая сверка
+ *  со страницей (modCheck -> modResume). */
 function modStart() {
-    var s, set;
+    var s, pv;
     modTried = true;
-    msLoad(); s = MS();
+    msLoad(); s = MS(); pv = vnum(pkgVer());
     modPkg('');
-    if (!pubKey() || s.off) return;
-    if (s.cur && !refused(s.cur, true) && (set = cacheRead(s.cur)) && modActivate(set, true)) return cacheClean();
-    if (s.cur && !Object.prototype.hasOwnProperty.call(s.bad, s.cur)) { s.cur = ''; msSave(); }      // набора на диске нет, он испорчен или уже не годится
-    if (s.good && vnum(s.good) <= vnum(pkgVer())) { s.good = ''; msSave(); }                 // поставили пакет не старее — набор больше не нужен
-    if (s.good && !refused(s.good, false) && (set = cacheRead(s.good))) modActivate(set, false);
+    if (okVer(pkgVer()) && ((s.cur && vnum(s.cur) <= pv) || (s.good && vnum(s.good) <= pv))) {       // поставили пакет не старее — набор больше не нужен
+        if (s.cur && vnum(s.cur) <= pv) s.cur = '';
+        if (s.good && vnum(s.good) <= pv) s.good = '';
+        msSave();
+    }
     cacheClean();
+}
+/** Работает модуль из пакета, а новый набор взять не вышло (нет сети, нет записи, не скачался) — набор с диска: тот, что
+ *  работал до перезапуска (cur), иначе последний рабочий (good). Подпись и sha256 файлов проверяются заново. */
+function modResume() {
+    var s = MS(), set;
+    if (!mod || mod.src !== 'pkg' || s.off || !pubKey() || modBusyNow()) return;         // идёт игра на модуле из пакета — не трогаем: следующая сверка
+    if (s.cur) {
+        if (!refused(s.cur, true) && (set = cacheRead(s.cur))) { if (modActivate(set, true)) return; }
+        else if (!isBad(s.cur) && !held(s.cur)) { s.cur = ''; msSave(); }                             // набора на диске нет или он испорчен
+    }
+    if (s.good && s.good !== s.cur && !refused(s.good, false) && (set = cacheRead(s.good))) modActivate(set, false);
 }
 function modStop() { modPendDrop(); var m = mod; mod = null; modTried = false; modKill(m); }
 function M() { if (!mod && !modTried) modStart(); return mod; }
@@ -1390,12 +1440,14 @@ function modDownload(d, cb) {
 }
 /** Проверка по просьбе страницы (POST /mod/check). cb(итог словом) — когда закончили. */
 function modCheck(j, cb) {
-    var s = MS(), off = j.off === true, v = okVer(j.v) ? j.v : '', fin = function (why) { modLast = why; cb(why); };
+    var s = MS(), off = j.off === true, v = okVer(j.v) ? j.v : '', pkg = j.pkg === true || !v, fin = function (why) { modLast = why; cb(why); };
+    var want = (modWant = { v: v, pkg: pkg, off: off });                                // последняя просьба страницы: по ней решаем и в конце загрузки
     M();
     if (s.off !== off) { s.off = off; msSave(); }
     if (!pubKey()) return fin('nokey');
+    if (!okVer(pkgVer())) return fin('nopkgver');
     if (off) { modPkg(mod && mod.src !== 'pkg' ? 'выключатель' : ''); return fin('off'); }
-    if (j.pkg === true || !v) {                                                       // страница работает из пакета — и модуль из пакета
+    if (pkg) {                                                                        // страница работает из пакета — и модуль из пакета
         if (s.cur) { s.cur = ''; msSave(); }
         modPkg(mod && mod.src !== 'pkg' ? 'страница работает из пакета' : '');
         return fin('pkg');
@@ -1403,9 +1455,19 @@ function modCheck(j, cb) {
     if (modBusy) { modWaits.push(cb); return; }
     if (modAtV === v && mono() - modAt < MD('gap')) return fin(modLast || 'recent');   // не чаще раза в минуту на версию
     modBusy = true; modAt = mono(); modAtV = v;
-    var end = function (why) { var w = modWaits; modWaits = []; modBusy = false; fin(why); w.forEach(function (f) { try { f(why); } catch (e) {} }); };
+    var stale = function () { var w = modWant; return !w || w.v !== want.v || w.pkg !== want.pkg || w.off !== want.off; };                             // пока качали, страница попросила другое
+    var end = function (why) {
+        var w = modWaits, again = stale() ? modWant : null;
+        modWaits = []; modBusy = false;
+        if (why !== 'on' && why !== 'wait' && why !== 'off' && why !== 'stale') modResume();
+        fin(why);
+        if (!w.length) return;
+        var tell = function (x) { w.forEach(function (f) { try { f(x); } catch (e) {} }); };
+        if (again) { modAt = 0; modCheck(again, tell); } else tell(why);                  // ждавшим — ответ на их (последнюю) просьбу
+    };
     modManifest(function (m, isFresh) {
         var d, why, set;
+        if (stale()) return end('stale');
         if (!m) return end('nomanifest');
         holdMerge(m.hold, isFresh);
         if (mod && mod.src === 'upd' && held(mod.ver)) { if (s.cur === mod.ver) { s.cur = ''; msSave(); } modPkg('версия ' + mod.ver + ' остановлена'); }
@@ -1421,8 +1483,8 @@ function modCheck(j, cb) {
         set = cacheRead(d.ver);
         if (set && JSON.stringify(set.desc) === JSON.stringify(d)) return end(modSwap(set));
         modDownload(d, function (got) {
+            if (stale() || MS().off) return end(MS().off ? 'off' : 'stale');
             if (!got) return end('download');
-            if (MS().off) return end('off');
             cacheWrite(got);
             end(modSwap(got));
         });
@@ -2148,6 +2210,7 @@ function handle(req, res) {
     // возможности из модуля службы (караоке, викторина, …): всё, что ядро не держит за собой
     if (!CORE_PATH.test(p) && M()) {
         var mi = mod, took = false;
+        req._svcRes = res;
         try { took = mi.x.route(req, res, p, u) === true; } catch (e) { modErr(mi, e); return json(res, 500, { ok: false }); }
         if (took) return;
     }
@@ -2277,7 +2340,7 @@ module.exports._test = {
         for (var k in o) if (o.hasOwnProperty(k)) cfg[k] = o[k];
         secrets = null; secretsBad = false; dirCache = ''; dirKind = ''; dirAt = 0; joinCodes = {}; accessKey = ''; tgBase = null;
         botHalt(); clearInterval(loop.timer); pairClose(); pairGot = false;
-        modStop(); ms = null; modBusy = false; modWaits = []; modLast = ''; modAt = 0; modAtV = ''; edV = undefined;
+        modStop(); ms = null; modBusy = false; modWaits = []; modLast = ''; modAt = 0; modAtV = ''; modWant = null; edV = undefined; pkC = null;
         bot = null; typing = {}; pg = { at: 0, busy: 0, away: false, max: -1, off: 0, seen: false, okGen: 0 }; tgGen = 0;
         clearTimeout(saveTimer); saveTimer = null;
         loop = { on: false, onAt: 0, gen: 0, req: null, wait: 0, backoff: 0, yielded: false, timer: null, okM: 0, lost: false, more: false, c409: 0,

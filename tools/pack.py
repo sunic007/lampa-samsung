@@ -166,12 +166,40 @@ def svc_tool(*args):
         return None
 
 
+def svc_tagged(ver):
+    """Тег v<ver> уже есть (локально): эту версию набора ТВ могли принять."""
+    try:
+        r = subprocess.run(['git', 'rev-parse', '-q', '--verify', 'refs/tags/v%s' % ver], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        return r.returncode == 0
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
+
+
+def svc_check_key():
+    """MOD_PUBKEY в ядре — пустой (обновления выключены) или годный ключ Ed25519: слабый ключ = подпись подделает любой."""
+    r = svc_tool('--keycheck', svc_pubkey())
+    if r is None:
+        if svc_pubkey():
+            die('MOD_PUBKEY задан, а проверить его нечем: нет Node.js (tools/svc_sign.mjs --keycheck)')
+        return
+    if r.returncode != 0:
+        die('service.js: MOD_PUBKEY не годится — %s' % r.stderr.strip())
+
+
+def svc_verify():
+    """Записи "svc" в только что записанном version.json: подпись ключом ядра и sha256 файлов (tools/svc_sign.mjs --verify)."""
+    r = svc_tool('--verify')
+    if r is not None and r.returncode != 0:
+        die('version.json: запись "svc" не прошла проверку (node tools/svc_sign.mjs --verify):\n%s%s' % (r.stdout, r.stderr))
+
+
 def svc_entry(version, old):
     """Запись "svc" для выпуска version: подписанное описание модуля службы {ver, api, files, sig} — по ней ТВ с ядром
     службы v8+ обновляют модуль без переустановки пакета (src/service/service.js, «модуль службы»). None — записи нет.
       • пересборка уже выпущенной версии (без --force) — запись как была: CI сверяет version.json, ключа у него нет;
       • MOD_PUBKEY в ядре пуст (ключ ещё не создан) — записи нет: ТВ работают на модуле из пакета;
       • файлы службы с прошлой записи не менялись — прежняя запись (её "ver" — тег, где эти файлы лежат);
+      • файлы изменились, а тег v<version> уже есть (--force) — остановка: набор с тем же "ver" дважды не подписываем;
       • иначе подписываем (tools/svc_sign.mjs, ключ — в Диспетчере учётных данных Windows). Подписать нечем (CI,
         автоматический выпуск lampa-watch) — предупреждение и прежняя запись: модуль службы у людей останется прежним.
         С --svc-required — остановка."""
@@ -191,6 +219,9 @@ def svc_entry(version, old):
     cur = json.loads(r.stdout)
     if prev and prev.get('api') == cur['api'] and prev.get('files') == cur['files']:
         return prev
+    # --force для версии, у которой уже есть тег: ТВ могли принять её подписанный набор — второй набор с тем же "ver" не делаем
+    if svc_tagged(version):
+        die('файлы службы изменились, а тег v%s уже есть: набор этой версии заново не подписываю — выпустите новую версию (--bump)' % version)
     r = svc_tool('--sign', version)
     if r is None or r.returncode != 0:
         why = (r.stderr.strip() if r else 'нет Node.js')
@@ -391,6 +422,7 @@ if __name__ == '__main__':
     elif not debug_host:
         require_changelog('.'.join(map(str, read_version()[1])))
     check_sources()
+    svc_check_key()
     if '--bump' in sys.argv:
         bump(arg('--bump', 'patch'))
     _, v = read_version()
@@ -416,4 +448,5 @@ if __name__ == '__main__':
         print('Выпуск', os.path.relpath(release, ROOT), n, 'файлов', round(os.path.getsize(release) / 1e6, 2), 'МБ')
     shutil.copyfile(release, os.path.join(ROOT, 'samsung.wgt'))
     write_manifest(version)
+    svc_verify()
     print('samsung.wgt = версия', version, '· version.json для GitHub')

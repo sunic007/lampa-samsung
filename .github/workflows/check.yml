@@ -47,6 +47,11 @@ jobs:
       - name: Package builds
         run: python tools/pack.py && git diff --exit-code version.json
 
+      # Модуль службы (обновляется на ТВ без переустановки пакета): ключ в ядре — пустой или годный, записи "svc" в
+      # version.json подписаны этим ключом, sha256 файлов сходятся с тегом версии набора
+      - name: Service module signature (version.json "svc")
+        run: node tools/svc_sign.mjs --verify
+
       - name: Support bot tests
         run: python -m unittest discover -s .github/support -p "test_*.py"
 

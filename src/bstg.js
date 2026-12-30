@@ -330,18 +330,25 @@ var BSTelegram = (function () {
      * без переустановки пакета. Служба сама берёт с GitHub подписанный набор; страница только говорит, какой версии её
      * собственные модули (та же поэтапная выкатка, что у update.js), и передаёт выключатель: localStorage
      * bs_svc_mod = 'false' — модуль из пакета. Старая служба (v1–v7) этого адреса не знает — её не спрашиваем. */
-    var MOD_CORE_V = 8;
+    var MOD_CORE_V = 8, MOD_RETRY = [1, 5, 15, 60];
     function svcModSync() {
-        if (svc.modBusy || svc.modSynced || (svc.core | 0) < MOD_CORE_V) return;
+        if (svc.modBusy || svc.modSynced || (svc.core | 0) < MOD_CORE_V || Date.now() < (svc.modNext || 0)) return;
         svc.modBusy = true;
         var rv = '';
         try { rv = String(window.BS_REMOTE_VERSION || ''); } catch (e) {}
         svcAsk('POST', '/mod/check', { v: rv, pkg: !rv, off: lsGet('bs_svc_mod') === 'false' }, function (st, j) {
             svc.modBusy = false;
             if (st !== 200 || !j || !j.ok) return;
-            svc.modSynced = true;
             if (j.v) svc.v = j.v;
             svc.mod = j.mod || null;
+            // GitHub не ответил или набор не скачался — спросить позже (через 1, 5, 15, 60 минут), а не считать сверенным
+            if (j.mod && /^(download|nomanifest)$/.test(String(j.mod.last)) && (svc.modTry | 0) < MOD_RETRY.length) {
+                svc.modNext = Date.now() + MOD_RETRY[svc.modTry | 0] * 60000;
+                setTimeout(function () { if (svc.up) svcModSync(); }, MOD_RETRY[svc.modTry | 0] * 60000 + 1000);
+                svc.modTry = (svc.modTry | 0) + 1;
+                return;
+            }
+            svc.modSynced = true; svc.modTry = 0;
             if (j.mod && j.mod.src === 'upd') logOnce('mod' + j.mod.ver, 'модуль службы', j.mod.ver);
             if (j.pending || (j.mod && j.mod.wait)) setTimeout(svcCheck, 20000);     // ещё качает или ждёт конца игры — уровень узнаем позже
         }, 12000);
@@ -415,7 +422,7 @@ var BSTelegram = (function () {
         var was = svc.up;
         svc.up = true; svc.v = h.v; svc.store = String(h.store || '');
         svc.core = h.core | 0; svc.mod = h.mod || null;
-        if (!was) svc.modSynced = false;                        // служба запустилась заново — сказать ей версию ещё раз
+        if (!was) { svc.modSynced = false; svc.modTry = 0; svc.modNext = 0; }                      // служба запустилась заново — сказать ей версию ещё раз
         svcModSync();
         if (svc.store !== 'ok') logOnce('store' + svc.store, 'служба: файл секретов — ' + (svc.store || '?') + ', ничего не стираю и не переношу', '');
         var go = function () {

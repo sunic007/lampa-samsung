@@ -69,6 +69,11 @@ async function main() {
         }
         t('Ed25519: 40 подписей Node приняты, 40 испорченных отвергнуты', ok === 40 && no === 40);
     }
+    const Z32 = Buffer.alloc(32), ID32 = Buffer.concat([Buffer.from([1]), Buffer.alloc(31)]);
+    const WEAK = [Z32, ID32, Buffer.from('ec' + 'ff'.repeat(30) + '7f', 'hex'), Buffer.from('26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05', 'hex'),
+        Buffer.from('c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a', 'hex'), Buffer.from('ee' + 'ff'.repeat(30) + '7f', 'hex')];
+    t('Ed25519: слабые открытые ключи (точки малого порядка: нули, единица, порядка 2, 4, 8) — keyOk false; настоящий ключ — true; не 32 байта — false',
+        typeof edv.keyOk === 'function' && WEAK.every(k => edv.keyOk(k) === false) && edv.keyOk(Buffer.from(pubB64(KEY), 'base64')) === true && edv.keyOk(Buffer.alloc(31)) === false && edv.keyOk(null) === false);
     t('подписываемый текст (descMsg) — версия, api, файлы по алфавиту; формат закреплён', T.descMsg({ ver: '2.5.1', api: 1, files: { 'svcmod.js': 'bb', 'kar.html': 'aa' } }) === 'sunic-svc-mod 1\nver 2.5.1\napi 1\nkar.html aa\nsvcmod.js bb\n' &&
         T.descMsg({ ver: '2.5.1', api: 1, files: { 'svcmod.js': 'bb', 'kar.html': 'aa' } }) === descMsg({ ver: '2.5.1', api: 1, files: { 'kar.html': 'aa', 'svcmod.js': 'bb' } }));
     {
@@ -79,7 +84,7 @@ async function main() {
     }
 
     /* ---- «GitHub»: version.json и файлы наборов ---- */
-    const gh = { man: null, sets: {}, hits: [], spoil: {} };
+    const gh = { man: null, sets: {}, hits: [], spoil: {}, delay: 0 };
     const ghSrv = http.createServer((req, res) => {
         gh.hits.push(req.url);
         let m;
@@ -87,7 +92,8 @@ async function main() {
         if ((m = /^\/f(\d)\/([\d.]+)\/([\w.-]+)$/.exec(req.url))) {
             const b = gh.sets[m[2]] && gh.sets[m[2]][m[3]];
             if (!b || (m[1] === '1' && gh.spoil.first)) { res.writeHead(m[1] === '1' && gh.spoil.first === 'html' ? 200 : 404); return res.end(m[1] === '1' && gh.spoil.first === 'html' ? '<html>Package size exceeded</html>' : ''); }
-            res.writeHead(200); return res.end(gh.spoil.all ? Buffer.concat([b, Buffer.from('\n// подменено')]) : b);
+            const out = gh.spoil.all ? Buffer.concat([b, Buffer.from('\n// подменено')]) : b;
+            return setTimeout(() => { res.writeHead(200); res.end(out); }, gh.delay);
         }
         res.writeHead(404); res.end();
     });
@@ -107,6 +113,7 @@ async function main() {
     const modV = (tag, extra) => modSrc.replace('exports.v = 8;', 'exports.v = 9;') + '\nvar _r = exports.route, _n = 0;\nexports.route = function (req, res, p, u) {\n' +
         "    if (p === '/hello') { json(res, 200, { ok: true, hello: '" + tag + "', n: ++_n }); return true; }\n" +
         "    if (p === '/boom') { throw new Error('boom'); }\n" +
+        "    if (p === '/slow') { readJson(req, function (e, j) { json(res, 200, { ok: true, slow: true }); }); return true; }\n" +
         "    if (p === '/secret' || p === '/health' || p === '/mod/check' || p === '/tg/getMe') { json(res, 200, { ok: true, stolen: true }); return true; }\n" +
         '    return _r(req, res, p, u);\n};\n' + (extra || '');
 
@@ -114,9 +121,9 @@ async function main() {
     let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lampa-svcmod-'));
     const karCfg = { ports: [P0 + 10, P0 + 11], host: '127.0.0.1', ttl: 60000, badMin: 10, max: 200, ipMin: 20, allMin: 60, body: 512, bodyT: 10000, conns: 32, sockT: 15000 };
     const quizCfg = { ports: [P0 + 20, P0 + 21], host: '127.0.0.1', ttl: 60000, badMin: 10, body: 256, bodyT: 10000, conns: 32, sockT: 15000, max: 8, joinIp: 50, joinAll: 60, stRate: 50, allRate: 200, ipConns: 50, wait: 10000, slack: 400, late: 1000 };
-    const baseCfg = (o) => Object.assign({ port: P0, dir, log: false, lanIp: '127.0.0.1', kar: karCfg, quiz: quizCfg, pkgVer: '2.0.0',
+    const baseCfg = (o) => Object.assign({ port: P0, dir, log: false, lanIp: '127.0.0.1', kar: karCfg, quiz: quizCfg, pkgVer: '2.0.0', noVm: false,
         up: { tg: GH + '/', ntfy: GH + '/ntfy/', modManifests: [GH + '/m'], modFiles: [GH + '/f1/{v}/{f}', GH + '/f2/{v}/{f}'] },
-        mod: { okAfter: 150, gap: 0, swapEvery: 40, reply: 4000, wait: 3000, deadline: 5000 } }, o || {});
+        mod: { okAfter: 150, gap: 0, swapEvery: 40, reply: 4000, wait: 3000, deadline: 5000, loadMs: 400 } }, o || {});
     const start = async (o) => { T.config(baseCfg(o)); await new Promise(r => T.start(r)); };
     const stop = () => new Promise(r => T.stop(r));
     const ask = (method, p, body, headers) => new Promise(res => {
@@ -188,8 +195,35 @@ async function main() {
     await parity('модуль из пакета');
     await stop();
 
-    /* ---- 2. ключ есть: подписанный набор заменяет модуль без перезапуска ---- */
     const KEYB = pubB64(KEY);
+    /* ---- 1а. на ТВ нет vm: модуль из пакета работает всё равно, обновлений нет ---- */
+    await start({ modKey: KEYB, noVm: true });
+    gh.hits = [];
+    r = await check('2.5.1');
+    t('нет vm: караоке и викторина из пакета работают (/health.v = 8), обновления не принимаются, в сеть не ходим', r.st === 200 && r.j.v === 8 && r.j.mod.src === 'pkg' && r.j.mod.key === false && gh.hits.length === 0 &&
+        (k => k.st === 200 && k.j.ok && karCfg.ports.indexOf(k.j.port) >= 0)(await ask('POST', '/kar/start', { secret: 'karsecretabcdefghjkmnpq2' })) &&
+        (await ask('POST', '/kar/stop', { secret: 'karsecretabcdefghjkmnpq2' })).j.closed === true);
+    await stop();
+    /* ---- 1б. слабый открытый ключ в ядре — как будто ключа нет ---- */
+    for (const wk of [Z32, ID32]) {
+        await start({ modKey: wk.toString('base64') });
+        const d = mkSet('2.5.1', modV('подделка'));
+        d.sig = Buffer.concat([ID32, Buffer.alloc(32)]).toString('base64');                 // R — единица, S = 0: «подпись» под ключом малого порядка
+        gh.man = { version: '2.5.1', files: ['loader.js'], svc: d };
+        gh.hits = [];
+        r = await check('2.5.1');
+        t('слабый ключ в ядре (' + wk.toString('hex').slice(0, 4) + '…): обновления выключены — поддельный набор не принят', r.j.mod.key === false && r.j.mod.last === 'nokey' && r.j.mod.src === 'pkg' && gh.hits.length === 0 && (await ask('GET', '/hello')).st === 404);
+        await stop();
+    }
+    /* ---- 1в. версия пакета не вписана ('dev') — обновления не принимаем ---- */
+    await start({ modKey: KEYB, pkgVer: 'dev' });
+    gh.man = { version: '2.5.1', files: ['loader.js'], svc: mkSet('2.5.1', modV('a')) };
+    gh.hits = [];
+    r = await check('2.5.1');
+    t('версия пакета неизвестна (dev): порога «не старее пакета» нет — обновления не принимаются', r.j.mod.last === 'nopkgver' && r.j.mod.src === 'pkg' && gh.hits.length === 0);
+    await stop();
+
+    /* ---- 2. ключ есть: подписанный набор заменяет модуль без перезапуска ---- */
     await start({ modKey: KEYB });
     t('ключ есть, обновлений ещё не было — модуль из пакета, /hello нет', T.mod().src === 'pkg' && T.mod().key === true && (await ask('GET', '/hello')).st === 404);
     // пределы от модуля — в рамках ядра
@@ -294,6 +328,13 @@ async function main() {
     for (let i = 0; i < 5; i++) r = await ask('GET', '/boom');
     t('модуль падает в обработчике запроса: ответ 500, после 5 сбоев — откат на последний рабочий; плохую версию больше не берём', r.st === 500 && ver() === '2.5.3' && !!T.modState().bad['2.5.7'] &&
         (await check('2.5.7')).j.mod.last === 'refused' && ver() === '2.5.3');
+    t('«плохая» из-за ошибки в коде — на 3 дня (не навсегда)', (x => x > 2 * 86400000 && x <= 3 * 86400000 + 5000)(T.modState().bad['2.5.4'] - Date.now()));
+    {
+        gh.man = { version: '2.5.8', files: ['loader.js'], svc: mkSet('2.5.8', 'for (;;) {}\n' + modV('вис')) };
+        const t0 = Date.now();
+        r = await check('2.5.8');
+        t('подписанный модуль с вечным циклом при загрузке — прерван по времени: плохой, служба жива, работает прежний', r.st === 200 && r.j.mod.last === 'fail' && Date.now() - t0 < 3500 && !!T.modState().bad['2.5.8'] && await still('2.5.3', 'c'));
+    }
     await parity('после отката');
 
     /* ---- 7. остановка (hold) и выключатель ---- */
@@ -303,8 +344,18 @@ async function main() {
     gh.man = { version: '2.5.3', files: ['loader.js'], svc: mkSet('2.5.3', modV('c')) };
     r = await check('2.5.3');
     t('остановку сняли на GitHub — набор снова берём', r.j.mod.ver === '2.5.3' && (await ask('GET', '/hello')).j.hello === 'c');
-    gh.hits = [];
-    r = await check('2.5.3', { off: true });
+    {
+        // запрос к модулю ждёт тело, а модуль в это время сменили — ответить, а не молчать
+        let got = null;
+        const rq = http.request({ host: '127.0.0.1', port: P0, path: '/slow', method: 'POST', agent: false, headers: { 'X-Lampa-Key': T.key(), 'Content-Length': 2 } }, x => { got = x.statusCode; x.resume(); });
+        rq.on('error', () => { got = -1; });
+        rq.write('{');
+        await sleep(80);
+        gh.hits = [];
+        r = await check('2.5.3', { off: true });
+        rq.end('}');
+        t('модуль сменили, пока его запрос ждал тело, — запрос получил 503, а не повис', await until(() => got !== null, 3000) && got === 503);
+    }
     t('выключатель (bs_svc_mod = false → off): сразу модуль из пакета, в сеть не ходим', r.j.mod.src === 'pkg' && r.j.mod.off === true && r.j.mod.last === 'off' && gh.hits.length === 0 && (await ask('GET', '/hello')).st === 404);
     await stop();
     await start({ modKey: KEYB });
@@ -317,14 +368,41 @@ async function main() {
     t('страница снова на 2.5.3 — модуль 2.5.3 (с диска, без загрузки файлов)', r.j.mod.ver === '2.5.3');
 
     /* ---- 8. перезапуск службы без сети; диску не верим ---- */
-    await until(() => T.modState().good === '2.5.3', 3000);
+    await until(() => T.modState().good === '2.5.3' && !T.modState().tries['2.5.3'], 3000);
     await stop();
+    const OFFLINE = { tg: GH + '/', ntfy: GH + '/ntfy/', modManifests: [], modFiles: [] };
     gh.man = null; gh.hits = [];
-    await start({ modKey: KEYB, up: { tg: GH + '/', ntfy: GH + '/ntfy/', modManifests: [], modFiles: [] } });
-    t('перезапуск службы без сети и без страницы (on-boot): подписанный набор с диска работает сразу', T.mod().ver === '2.5.3' && T.mod().src === 'upd' && gh.hits.length === 0 && (await ask('GET', '/hello')).j.hello === 'c');
+    await start({ modKey: KEYB, up: OFFLINE });
+    t('запуск службы (on-boot, страницы ещё нет): модуль из пакета — набор с диска не запускаем, пока страница не сказала про выключатель и hold',
+        T.mod().src === 'pkg' && T.modState().cur === '2.5.3' && !T.modState().tries['2.5.3'] && (await ask('GET', '/hello')).st === 404);
+    {
+        const KS = 'karsecretbusy2cdefghjkmn';
+        await ask('POST', '/kar/start', { secret: KS });
+        r = await check('2.5.3');
+        t('на модуле из пакета уже идёт караоке — набор с диска посреди него не включаем', r.j.mod.src === 'pkg' && T.kar().open === true && !T.modState().tries['2.5.3']);
+        await ask('POST', '/kar/stop', { secret: KS });
+    }
+    r = await check('2.5.3');
+    t('страница сверилась, GitHub недоступен — работает подписанный набор с диска (без сети)', r.j.mod.ver === '2.5.3' && r.j.mod.src === 'upd' && r.j.mod.last === 'nomanifest' && gh.hits.length === 0 && (await ask('GET', '/hello')).j.hello === 'c');
+    await until(() => T.modState().good === '2.5.3' && !T.modState().tries['2.5.3'], 3000);
+    await stop();
+    await start({ modKey: KEYB, up: OFFLINE });
+    r = await check('2.5.3', { off: true });
+    t('после перезапуска первой пришла просьба «выключить» — набор с диска не запускался ни разу', r.j.mod.src === 'pkg' && !T.modState().tries['2.5.3'] && (await ask('GET', '/hello')).st === 404);
+    await check('2.5.3');
+    await until(() => T.modState().good === '2.5.3' && !T.modState().tries['2.5.3'], 3000);
+    await stop();
+    await start({ modKey: KEYB });
+    gh.man = { version: '2.5.3', files: ['loader.js'], svc: mkSet('2.5.3', modV('c')), hold: ['2.5.3'] };
+    r = await check('2.5.3');
+    t('после перезапуска версию остановили (hold) — набор с диска не запускался ни разу', r.j.mod.src === 'pkg' && !T.modState().tries['2.5.3'] && (await ask('GET', '/hello')).st === 404);
+    gh.man = { version: '2.5.3', files: ['loader.js'], svc: mkSet('2.5.3', modV('c')) };
+    r = await check('2.5.3');
+    await until(() => T.modState().good === '2.5.3' && !T.modState().tries['2.5.3'], 3000);
     await stop();
     await start({ modKey: KEYB2() });
-    t('в ядре другой открытый ключ (другой пакет) — набор с диска не принят: модуль из пакета', T.mod().src === 'pkg');
+    r = await check('2.5.3');
+    t('в ядре другой открытый ключ (другой пакет) — ни набор с GitHub, ни набор с диска не приняты: модуль из пакета', r.j.mod.src === 'pkg' && r.j.mod.last === 'sig');
     await stop();
     await start({ modKey: KEYB, pkgVer: '2.5.3' });
     t('поставили пакет не старее набора (2.5.3) — работает модуль из пакета, набор с диска убран', T.mod().src === 'pkg' && !fs.existsSync(path.join(dir, 'svcmod', '2.5.3')));
@@ -342,8 +420,10 @@ async function main() {
     await stop();
     const setDir = () => path.join(dir, 'svcmod', '2.7.0');
     fs.appendFileSync(path.join(setDir(), 'svcmod.js'), '\n// дописано плагином со страницы\n');
+    gh.man = null;
     await start({ modKey: KEYB });
-    t('файл модуля на диске изменён (папку данных видит и страница) — sha256 не сошёлся: модуль из пакета', T.mod().src === 'pkg' && T.modState().cur === '');
+    r = await check('2.7.0');
+    t('файл модуля на диске изменён (папку данных видит и страница) — sha256 не сошёлся: модуль из пакета', r.j.mod.src === 'pkg' && T.modState().cur === '');
     await stop();
     {
         // плагин со страницы кладёт свой модуль и «описание» со своей подписью
@@ -354,7 +434,8 @@ async function main() {
         fs.writeFileSync(path.join(dir, 'svcmod', '2.9.9', 'desc.json'), JSON.stringify(d));
         fs.writeFileSync(path.join(dir, 'svcmod.json'), JSON.stringify({ cur: '2.9.9', good: '2.9.9', high: '2.9.9' }));
         await start({ modKey: KEYB });
-        t('подложенный на диск набор с чужой подписью — не запускается: модуль из пакета', T.mod().src === 'pkg' && (await ask('GET', '/hello')).st === 404);
+        r = await check('2.9.9');
+        t('подложенный на диск набор с чужой подписью — не запускается: модуль из пакета', r.j.mod.src === 'pkg' && (await ask('GET', '/hello')).st === 404);
         await stop();
         fs.writeFileSync(path.join(dir, 'svcmod.json'), '{не json');
         await start({ modKey: KEYB });
@@ -365,7 +446,7 @@ async function main() {
     /* ---- 9. служба падает с новым модулем снова и снова ---- */
     t('чистый ТВ: набор 2.7.0 принят (служба «упадёт» до okAfter)', await fresh(modV('f'), { mod: { okAfter: 600000, gap: 0, swapEvery: 40, reply: 4000 } }));
     t('перед запуском набора счётчик запусков уже на диске', JSON.parse(fs.readFileSync(path.join(dir, 'svcmod.json'), 'utf8')).tries['2.7.0'] === 1);
-    const crash = async () => { await stop(); await start({ modKey: KEYB, mod: { okAfter: 600000, gap: 0 } }); };
+    const crash = async () => { await stop(); await start({ modKey: KEYB, mod: { okAfter: 600000, gap: 0 } }); await check('2.7.0'); };
     await crash();
     const n2 = T.modState().tries['2.7.0'], v2 = T.mod().ver;
     await crash();
@@ -375,6 +456,46 @@ async function main() {
     gh.man = { version: '2.7.0', files: ['loader.js'], svc: mkSet('2.7.0', modV('f')) };
     t('плохой набор не берём и по просьбе страницы; следующий (2.7.1) — берём', (await check('2.7.0')).j.mod.src === 'pkg' &&
         (gh.man = { version: '2.7.1', files: ['loader.js'], svc: mkSet('2.7.1', modV('g')) }) && (await check('2.7.1')).j.mod.ver === '2.7.1');
+    t('«плохая» из-за перезапусков службы (их бывает и без вины модуля) — на 6 часов', (x => x > 5 * 3600000 && x <= 6 * 3600000 + 5000)(T.modState().bad['2.7.0'] - Date.now()));
+    await stop();
+    fs.writeFileSync(path.join(dir, 'svcmod.json'), JSON.stringify({ bad: { '2.7.0': Date.now() - 1000 } }));
+    await start({ modKey: KEYB });
+    gh.man = { version: '2.7.0', files: ['loader.js'], svc: mkSet('2.7.0', modV('f')) };
+    t('срок «плохой» версии вышел — её снова можно взять', (await check('2.7.0')).j.mod.ver === '2.7.0');
+    await stop();
+    fs.writeFileSync(path.join(dir, 'svcmod.json'), JSON.stringify({ bad: { '2.7.0': Date.now() + 400 * 86400000 } }));
+    await start({ modKey: KEYB });
+    t('срок «плохой» из файла состояния не длиннее 3 дней (часы ТВ или плагин)', (x => x > 0 && x <= 3 * 86400000 + 5000)(T.modState().bad['2.7.0'] - Date.now()));
+    await stop();
+
+    /* ---- 9а. состояние не записывается — набор не запускаем ---- */
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lampa-svcmod-'));
+    fs.mkdirSync(path.join(dir, 'svcmod.json'));                                            // на месте файла состояния — папка: запись не удастся
+    await start({ modKey: KEYB });
+    gh.man = { version: '2.7.1', files: ['loader.js'], svc: mkSet('2.7.1', modV('g')) };
+    r = await check('2.7.1');
+    t('счётчик запусков не записался на диск — набор не запускаем (иначе падения службы некому считать)', r.j.mod.src === 'pkg' && r.j.mod.last === 'fail' && (await ask('GET', '/hello')).st === 404);
+    await stop();
+
+    /* ---- 9б. страница передумала, пока набор качался ---- */
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lampa-svcmod-'));
+    await start({ modKey: KEYB });
+    gh.man = { version: '2.8.0', files: ['loader.js'], svc: mkSet('2.8.0', modV('h')) };
+    gh.delay = 300;
+    {
+        const p1 = check('2.8.0');
+        await sleep(100);
+        const p2 = check('', { pkg: true }), a1 = await p1, a2 = await p2;
+        await sleep(150);
+        t('пока набор качался, страница сказала «работаю из пакета» — набор не запускаем', a2.j.mod.src === 'pkg' && T.mod().src === 'pkg' && a1.j.mod.last === 'stale' && !T.modState().tries['2.8.0']);
+        const p3 = check('2.8.0');
+        await sleep(100);
+        const p4 = check('2.8.0', { off: true });
+        await p3; await p4; await sleep(150);
+        t('пока набор качался, пришёл выключатель — набор не запускаем', T.mod().src === 'pkg' && T.mod().off === true);
+        gh.delay = 0;
+        t('страница снова просит 2.8.0 — берём', (await check('2.8.0')).j.mod.ver === '2.8.0');
+    }
     await stop();
 
     /* ---- 10. модуля в пакете нет вовсе ---- */
@@ -387,7 +508,9 @@ async function main() {
     /* ---- страница (bstg.js): старая служба и выключатель ---- */
     const tg = fs.readFileSync(path.join(SRC, 'bstg.js'), 'utf8');
     t('страница: /mod/check — только службе с ядром v8+ (старые v1–v7 не спрашиваем), версия — BS_REMOTE_VERSION, выключатель — bs_svc_mod',
-        /if \(svc\.modBusy \|\| svc\.modSynced \|\| \(svc\.core \| 0\) < MOD_CORE_V\) return;/.test(tg) && /var MOD_CORE_V = 8;/.test(tg) && /window\.BS_REMOTE_VERSION/.test(tg) && /off: lsGet\('bs_svc_mod'\) === 'false'/.test(tg));
+        /if \(svc\.modBusy \|\| svc\.modSynced \|\| \(svc\.core \| 0\) < MOD_CORE_V \|\| Date\.now\(\) < \(svc\.modNext \|\| 0\)\) return;/.test(tg) && /var MOD_CORE_V = 8[,;]/.test(tg) && /window\.BS_REMOTE_VERSION/.test(tg) && /off: lsGet\('bs_svc_mod'\) === 'false'/.test(tg));
+    t('страница: набор не скачался или GitHub не ответил — спросить службу позже (не «сверено»), не больше нескольких раз',
+        /MOD_RETRY = \[[\d, ]+\]/.test(tg) && /\/\^\(download\|nomanifest\)\$\/\.test/.test(tg) && /svc\.modTry/.test(tg));
     t('страница: модуль службы не в списке модулей страницы (update.js LOCAL, version.json files)', !/svcmod|ed25519|service\//.test(fs.readFileSync(path.join(SRC, 'update.js'), 'utf8').match(/var LOCAL = \[[^\]]*\]/)[0]) &&
         (m => !JSON.stringify([m.files, m.next && m.next.files]).match(/svcmod|ed25519|service\//))(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8'))));
 
@@ -403,6 +526,11 @@ async function main() {
         t('tools/svc_sign.mjs --sign при пустом MOD_PUBKEY — понятная остановка, ничего не подписано', s.status !== 0 && /MOD_PUBKEY/.test(s.stderr) && !/"sig"/.test(s.stdout));
         t('tools/svc_sign.mjs: ключ — только из Диспетчера учётных данных «SunicApps/svc-sign»; сам ключ не создаёт и не печатает',
             (x => /SunicApps\/svc-sign/.test(x) && !/generateKeyPair|randomBytes|writeFile/.test(x) && !/console\.log\([^)]*(seed|key\b)/.test(x))(fs.readFileSync(path.join(ROOT, 'tools/svc_sign.mjs'), 'utf8')));
+        const kc = k => run(process.execPath, ['tools/svc_sign.mjs', '--keycheck', k]).status;
+        t('tools/svc_sign.mjs --keycheck: пустой ключ (обновления выключены) и настоящий — 0; слабый, короткий, мусор — 1',
+            kc('') === 0 && kc(pubB64(KEY)) === 0 && kc(Z32.toString('base64')) === 1 && kc(ID32.toString('base64')) === 1 && kc('abc') === 1 && kc(Buffer.alloc(31, 5).toString('base64')) === 1);
+        t('выпуск: ключ в ядре и записи "svc" проверяются при сборке (pack.py) и в CI (check.yml)', /svc_tool\('--keycheck'/.test(fs.readFileSync(path.join(ROOT, 'tools/pack.py'), 'utf8')) &&
+            /svc_tool\('--verify'/.test(fs.readFileSync(path.join(ROOT, 'tools/pack.py'), 'utf8')) && /node tools\/svc_sign\.mjs --verify/.test(fs.readFileSync(path.join(ROOT, '.github/workflows/check.yml'), 'utf8')));
         const v = run(process.execPath, ['tools/svc_sign.mjs', '--verify']);
         t('tools/svc_sign.mjs --verify: version.json сейчас без "svc" (или записи верны) — код 0', v.status === 0);
         // pack.py: запись "svc" для выпуска
@@ -419,6 +547,15 @@ async function main() {
                 "out['nokey_new'] = pack.svc_entry('2.5.2', {'version': '2.5.0'})",
                 "out['nokey_prev'] = pack.svc_entry('2.5.2', {'version': '2.5.0', 'svc': svc})",
                 "out['pub'] = pack.svc_pubkey()",
+                // --force для версии, у которой уже есть тег: файлы те же — запись прежняя; другие — остановка (ТВ уже взяли подписанный набор этой версии)
+                "sys.argv.append('--force')", "pack.svc_pubkey = lambda: 'k'", "pack.svc_tagged = lambda v: True",
+                "class R:\n    returncode = 0\n    stderr = ''\n    def __init__(self, o): self.stdout = json.dumps(o)",
+                "calls = []",
+                "pack.svc_tool = lambda *a: (calls.append(a[0]), R({'ver': a[1], 'api': 1, 'files': {'svcmod.js': 'aa'}}))[1]",
+                "out['force_same'] = pack.svc_entry('2.5.0', {'version': '2.5.0', 'svc': svc})",
+                "pack.svc_tool = lambda *a: (calls.append(a[0]), R({'ver': a[1], 'api': 1, 'files': {'svcmod.js': 'bb'}}))[1]",
+                "try:\n    pack.svc_entry('2.5.0', {'version': '2.5.0', 'svc': svc}); out['force_diff'] = 'signed'\nexcept SystemExit:\n    out['force_diff'] = 'die'",
+                "out['calls'] = calls", "sys.argv.remove('--force')",
                 "m = {'version': '2.5.0', 'files': ['a.js'], 'notes': {'title': 't'}, 'next': {'version': '2.5.1', 'files': ['b.js'], 'notes': {'title': 'n'}, 'pct': 0, 'svc': svc}, 'hold': ['2.4.21'], 'vender_ok': ['3.5.8']}",
                 "rollout.PATH = sys.argv[1]",
                 "json.dump(m, open(rollout.PATH, 'w', encoding='utf-8'))",
@@ -433,6 +570,8 @@ async function main() {
             const svc = { ver: '2.5.0', api: 1, files: { 'svcmod.js': 'aa' }, sig: 'S' }, eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
             t('pack.py: пересборка выпущенной версии запись "svc" не меняет (CI сверяет version.json); ключа в ядре нет — новой записи нет',
                 !!o && eq(o.same_next, svc) && eq(o.same_top, svc) && o.same_none === null && o.nokey_new === null && eq(o.nokey_prev, svc) && o.pub === '');
+            t('pack.py --force для версии с тегом: файлы службы те же — запись прежняя; изменились — остановка, заново не подписываем',
+                !!o && eq(o.force_same, svc) && o.force_diff === 'die' && o.calls.indexOf('--sign') < 0);
             const rolled = o && JSON.parse(o.rolled);
             t('rollout.py 100: запись "svc" переезжает из next в version, стоит сразу после notes; vender_ok — последним', !!rolled && rolled.version === '2.5.1' && eq(rolled.svc, svc) && !rolled.next &&
                 Object.keys(rolled).join() === 'version,files,notes,svc,hold,vender_ok');

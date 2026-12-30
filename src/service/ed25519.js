@@ -5,7 +5,7 @@
  * только то, что нужно crypto_sign_open — поле 25519, SHA-512, точки кривой, приведение по модулю L. Функции взяты
  * дословно, строки nacl.js без правок; убрано всё остальное: создание ключей, подпись, box, secretbox, PRNG.
  * В службе ключи НЕ создаются и ничего НЕ подписывается — только проверка. Обёртка в конце файла — наша
- * (по nacl.sign.detached.verify). ES5; из типизированных массивов — только Uint8Array, Float64Array и subarray
+ * (по nacl.sign.detached.verify) и проверка открытого ключа keyOk (не малого порядка). ES5; из типизированных массивов — только Uint8Array, Float64Array и subarray
  * (есть в Node 4). Файл выполняется службой в отдельном пустом контексте vm; значение файла — функция проверки.
  *
  * Лицензия TweetNaCl.js — общественное достояние (The Unlicense):
@@ -544,7 +544,7 @@ function crypto_sign_open(m, sm, n, pk) {
 
 /** Подпись sig (64 байта) сообщения msg ключом pk (32 байта) верна? Массивы байтов (Buffer, Uint8Array, обычный
  *  массив чисел 0..255) — копируем в свои Uint8Array. Что-то не так с размерами — false, без исключений. */
-return function (msg, sig, pk) {
+var verify = function (msg, sig, pk) {
   var i;
   if (!msg || !sig || !pk || sig.length !== 64 || pk.length !== 32 || typeof msg.length !== 'number') return false;
   var sm = new Uint8Array(64 + msg.length), m = new Uint8Array(64 + msg.length), k = new Uint8Array(32);
@@ -553,4 +553,21 @@ return function (msg, sig, pk) {
   for (i = 0; i < 32; i++) k[i] = pk[i] & 255;
   return crypto_sign_open(m, sm, sm.length, k) >= 0;
 };
+/** Открытый ключ pk годится: 32 байта, точка кривой и не малого порядка (8·A — не единица). Под ключ малого порядка
+ *  (нули, единица, …) верную «подпись» составит кто угодно без закрытого ключа — такой ключ в ядре равен отсутствию
+ *  ключа. Наша функция (не из TweetNaCl), на его unpackneg, scalarmult и pack. */
+verify.keyOk = function (pk) {
+  var i, k = new Uint8Array(32), s = new Uint8Array(32), out = new Uint8Array(32);
+  var q = [gf(), gf(), gf(), gf()], p = [gf(), gf(), gf(), gf()];
+  if (!pk || pk.length !== 32) return false;
+  for (i = 0; i < 32; i++) k[i] = pk[i] & 255;
+  if (unpackneg(q, k)) return false;
+  s[0] = 8;
+  scalarmult(p, q, s);
+  pack(out, p);
+  if (out[0] !== 1) return true;
+  for (i = 1; i < 32; i++) if (out[i]) return true;
+  return false;
+};
+return verify;
 })();
