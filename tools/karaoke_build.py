@@ -6,12 +6,18 @@
 у которых название всегда одного вида. Каждую песню проверяем через oEmbed: видео, которое нельзя показывать в чужом
 приложении (401) или удалённое (404), в каталог не идёт.
 
+Владелец 2026-12-30: «искал «Любэ» — ни одна песня не вышла, «О море, море» тоже не ищет». Песни были на «Калинке»,
+но среди старых видео канала (Любэ, Пугачёва, Антонов, Цой, Магомаев — 1500–3300-е от новых), а мы смотрели 1500
+последних и брали 900 «наших». Теперь «Калинка» и MnogoNotka — целиком, «наших» — 3000 самых просматриваемых; одна и та же
+песня с разных каналов — одна запись; одно имя исполнителя — одно написание («ЛЮБЭ» и «Любэ» — нет).
+
 Запуск: python tools/karaoke_build.py OUT  → OUT/karaoke.json
         python tools/karaoke_build.py --self-test
 
 karaoke.json: {"b": дата, "s": [[id, песня, исполнитель, секунды], ...], "c": {раздел: [номера в s], ...}}
 Разделы: ny (новогодние), kids (детские), pop (популярное), ru (наши), world (зарубежные), uz (узбекские).
 """
+import collections
 import concurrent.futures
 import json
 import os
@@ -23,10 +29,18 @@ import urllib.error
 import urllib.request
 
 UA = 'Mozilla/5.0 (SunicApps karaoke-build)'
-# (id канала, название, раздел, сколько последних видео смотреть)
+# только «… (Караоке)» в конце названия: на канале есть и каверы, и клипы с текстом («(Текст Lyrics)»)
+KARAOKE_ONLY = re.compile(r'[(\[](караоке|karaoke)[)\]]\s*$', re.I)
+# (id канала, название, раздел, сколько последних видео смотреть[, каким должно быть название])
 CHANNELS = [
-    ('UC2XLrPeYgf0n1W2HG4XgXpA', 'Калинка Караоке', 'ru', 1500),
-    ('UCfHPrVIc0QavHNRvCwugWbQ', 'MnogoNotka', 'ru', 1000),
+    # весь канал (~3700 песен, 2026-12-30): старые хиты — среди первых видео
+    ('UC2XLrPeYgf0n1W2HG4XgXpA', 'Калинка Караоке', 'ru', 6000),
+    # тот же автор: «ЛЮБЭ — Конь» (19 млн просмотров), «Кукушка» Гагариной; остальное там — каверы
+    ('UCCmFDKAKbiTJg9NWsGk5nEA', 'Калинка Live', 'ru', 300, KARAOKE_ONLY),
+    ('UCfHPrVIc0QavHNRvCwugWbQ', 'MnogoNotka', 'ru', 3000),
+    # «Фактор-2 — Красавица», «Танцы Минус — Город сказка», «Комбинация — American Boy» — их нет на «Калинке»
+    ('UCl6Y8rlQPwq64QFlTkJQaoA', 'KAS Karaoke All Stars', 'ru', 1500),
+    ('UCJPG0yyVK5n447UncibX1ew', 'Караоке Stepnoy', 'ru', 1200, KARAOKE_ONLY),
     ('UCOZPhZevLZfdFRfQynflx8g', 'Караоке для детей', 'kids', 600),
     # Sing King (15 млн) запрещает показ в чужих приложениях (oEmbed 401) — в Lampa не играет; зарубежные — с тех, кто разрешает
     ('UCYi9TC1HC_U2kaRAK6I4FSQ', 'Stingray Karaoke', 'world', 1200),
@@ -35,7 +49,7 @@ CHANNELS = [
     # узбекские — весь канал (~1750 песен; владелец 2026-12-11: «добавь песни узбекских исполнителей» — Фаррух Зокиров и др.)
     ('UCRR37yX_y353K_05tIQfp9g', 'Milliy Karaoke', 'uz', 2500),
 ]
-PER_CAT = {'ru': 900, 'world': 700, 'kids': 300, 'uz': 2000}
+PER_CAT = {'ru': 3000, 'world': 700, 'kids': 300, 'uz': 2000}
 POP = 150
 DMIN, DMAX = 50, 900
 NY_WORD = re.compile(r'(нов(ый|ого|огод|огодн)|рождеств|ёлк|елк|ёлоч|елоч|дед мороз|снегурочк|зимн|снег|christmas|xmas|santa|'
@@ -50,6 +64,10 @@ TAIL = re.compile(r'\s*([(\[][^)\]]*(караоке|karaoke|минус|instrumen
 POPBY = re.compile(r'\s*[(\[](?:made )?popular(?:ized)? by ([^)\]]+)[)\]]', re.I)
 EXTRA = re.compile(r'\s*[(\[][^)\]]*(edit|remaster|from |ost|radio|official)[^)\]]*[)\]]', re.I)
 SPLIT = re.compile(r'\s+[-–—]\s+')
+# песни, которые ищут по припеву, а не по названию: к названию — припев в скобках
+ALSO = {('муслим магомаев', 'синяя вечность'): 'О море, море'}
+# кого ищут под другим именем: песни группы «Кино» «Калинка» подписывает «Виктор Цой» — найдутся и «кино», и «цой»
+AKA = {'виктор цой': 'Кино (Виктор Цой)', 'кино': 'Кино (Виктор Цой)'}
 
 
 def tidy(t):
@@ -89,6 +107,51 @@ def parse(title, kind):
     return t.strip(' "«»')[:80], ''
 
 
+def key(t):
+    """Имя или название для сравнения: без регистра и знаков, ё = е."""
+    return re.sub(r'\W+', ' ', (t or '').lower().replace('ё', 'е')).strip()
+
+
+def rename(s, a):
+    """(песня, исполнитель) → с припевом в названии (ALSO) и под именем, под которым ищут (AKA)."""
+    also = ALSO.get((key(a), key(s)))
+    if also:
+        s = s + ' (' + also + ')'
+    return s, AKA.get(key(a), a)
+
+
+def canon_artists(songs):
+    """Одно имя — одно написание: «ЛЮБЭ» и «Любэ», «Пугачева» и «Пугачёва» — иначе в «Исполнители А–Я» их два.
+    Берём то, что чаще; поровну — не заглавными буквами."""
+    seen = collections.defaultdict(collections.Counter)
+    for x in songs:
+        if x['a']:
+            seen[key(x['a'])][x['a']] += 1
+    best = {k: max(c.items(), key=lambda kv: (kv[1], not kv[0].isupper(), kv[0]))[0] for k, c in seen.items()}
+    for x in songs:
+        if x['a']:
+            x['a'] = best[key(x['a'])]
+
+
+def dedupe(songs):
+    """Одна песня с нескольких каналов одного раздела («Калинка» и MnogoNotka поют одни хиты) — одна запись, где больше
+    просмотров; новогодняя или детская — если так у любой. Без исполнителя не сравниваем: «Кукутики» — разные песни."""
+    best, out = {}, []
+    for x in songs:
+        if not x['a']:
+            out.append(x)
+            continue
+        k = (x['k'], key(x['a']), key(x['s']))
+        y = best.get(k)
+        if y is None or x['v'] > y['v']:
+            if y is not None:
+                x['c'] = x['c'] | y['c']
+            best[k] = x
+        else:
+            y['c'] = y['c'] | x['c']
+    return out + list(best.values())
+
+
 def yt_dlp(cid, n):
     url = 'https://www.youtube.com/channel/' + cid + '/videos'
     try:
@@ -120,17 +183,22 @@ def embeddable(vid):
 
 def build():
     songs, seen = [], set()
-    for cid, name, kind, n in CHANNELS:
+    for ch in CHANNELS:
+        cid, name, kind, n = ch[:4]
+        need = ch[4] if len(ch) > 4 else None
         raw = yt_dlp(cid, n)
         got = 0
         for e in raw:
             vid, d = e.get('id') or '', e.get('duration')
             if not re.fullmatch(r'[\w-]{11}', vid) or vid in seen or d is None or not (DMIN <= d <= DMAX):
                 continue
-            p = parse(e.get('title') or '', kind)
+            title = e.get('title') or ''
+            if need and not need.search(title):
+                continue
+            p = parse(title, kind)
             if not p:
                 continue
-            title = e.get('title') or ''
+            p = rename(*p)
             cats = {kind}
             if NY_WORD.search(title):
                 cats.add('ny')
@@ -140,6 +208,10 @@ def build():
             songs.append({'id': vid, 's': p[0], 'a': p[1], 'd': int(d), 'v': int(e.get('views') or 0), 'c': cats, 'k': kind})
             got += 1
         print('канал', name, 'видео', len(raw), 'песен', got)
+    canon_artists(songs)
+    before = len(songs)
+    songs = dedupe(songs)
+    print('одна песня с нескольких каналов:', before - len(songs))
     # по разделу — самые популярные; новогодние и популярное — из всех
     keep = set()
     for kind, lim in PER_CAT.items():
@@ -181,6 +253,26 @@ def self_test():
     assert parse('Umidaxon & Farrux Zokirov - Ota shukronasi | Milliy Karaoke', 'uz') == ('Ota shukronasi', 'Umidaxon & Farrux Zokirov')
     assert parse('17-dars | “FALSH” KUYLAYSIZMI? | Vokal darslari', 'uz') is None
     assert parse('Milliy Fleshmob yuzlab yuraklarga quvonch ulashdi', 'uz') is None
+    # 2026-12-30: «О море, море» — припев «Синей вечности»; «кино» — песни Цоя; одна песня с двух каналов — одна
+    assert rename(*parse('Муслим Магомаев - Синяя вечность (Караоке)', 'ru')) == ('Синяя вечность (О море, море)', 'Муслим Магомаев')
+    assert rename(*parse('Виктор Цой - Группа крови (Караоке)', 'ru')) == ('Группа крови', 'Кино (Виктор Цой)')
+    assert rename(*parse('ЛЮБЭ - Комбат (Караоке)', 'ru')) == ('Комбат', 'ЛЮБЭ')
+    assert KARAOKE_ONLY.search('ЛЮБЭ - Конь (Караоке)') and not KARAOKE_ONLY.search('Burito — Береги (Текст Lyrics)')
+    assert not KARAOKE_ONLY.search('В ЛЕСУ РОДИЛАСЬ ЁЛОЧКА - КАЛИНКА ЛАЙФ КАВЕР / НОВЫЙ ГОД 2022')
+    t = [{'id': 'a', 's': 'Комбат', 'a': 'ЛЮБЭ', 'v': 9, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'b', 's': 'комбат', 'a': 'Любэ', 'v': 5, 'c': {'ru', 'ny'}, 'k': 'ru'},
+         {'id': 'c', 's': 'Конь', 'a': 'ЛЮБЭ', 'v': 7, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'd', 's': 'Кукутики', 'a': '', 'v': 3, 'c': {'kids'}, 'k': 'kids'},
+         {'id': 'e', 's': 'Кукутики', 'a': '', 'v': 2, 'c': {'kids'}, 'k': 'kids'},
+         {'id': 'f', 's': 'Zombie', 'a': 'The Cranberries', 'v': 4, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'g', 's': 'Zombie', 'a': 'The Cranberries', 'v': 8, 'c': {'world'}, 'k': 'world'},
+         {'id': 'h', 's': 'Арлекино', 'a': 'Алла Пугачева', 'v': 1, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'i', 's': 'Айсберг', 'a': 'Алла Пугачёва', 'v': 1, 'c': {'ru'}, 'k': 'ru'},
+         {'id': 'j', 's': 'Миллион алых роз', 'a': 'Алла Пугачёва', 'v': 1, 'c': {'ru'}, 'k': 'ru'}]
+    canon_artists(t)
+    assert [x['a'] for x in t][:3] == ['ЛЮБЭ', 'ЛЮБЭ', 'ЛЮБЭ'] and t[7]['a'] == 'Алла Пугачёва'
+    u = {x['id']: x for x in dedupe(t)}
+    assert sorted(u) == ['a', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] and u['a']['c'] == {'ru', 'ny'}
     print('self-test OK')
 
 
