@@ -2959,7 +2959,7 @@ async function quizSmoke(width) {
     // вопросы по 120 знаков — предел каталога: на ТВ (2 строки) должны помещаться целиком (ревью пакета 3, P3-4)
     const q120 = i => { let q = 'Проверочный вопрос номер ' + i + ' про зиму и праздник: какое самое длинное название у традиционного новогоднего угощения в семье'; return q.slice(0, 119).replace(/\s+$/, '') + '?'; };
     for (let i = 1; i <= 12; i++) CAT.q.push(mk('sm-ny-' + i, 'ny', q120(i), ['Верный ' + i, 'Второй ' + i, 'Третий ' + i, 'Четвёртый ' + i]));
-    const gem = { models: 0, tts: [], text: [], int: 0, intBad: [], int503: 0, old: 0, text400: 0, textPlain: 0, rej: {} };
+    const gem = { models: 0, tts: [], text: [], int: 0, intBad: [], int503: 0, old: 0, text400: 0, textPlain: 0, rej: {}, k401: 0, n401: 0 };
     const pcm = Buffer.alloc(4800).toString('base64');            // 0,1 с тишины, PCM 24 кГц
     // ответ Interactions — WAV с заголовком (документация Gemini TTS: unary — audio/wav, 24 кГц, моно, 16 бит)
     const wav = (() => { const d = Buffer.from(pcm, 'base64'), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]).toString('base64'); })();
@@ -2987,6 +2987,11 @@ async function quizSmoke(width) {
         await bctx.route(/^https:\/\/generativelanguage\.googleapis\.com\//, r => {
             const u = r.request().url(), b = r.request().postData() || '';
             if (/\/models\?/.test(u)) { gem.models++; return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ models: [{ name: 'models/gemini-3.8-smoke-lite-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash-tts', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-smoke-flash', supportedGenerationMethods: ['generateContent'] }] }) }); }
+            if (gem.k401 > 0 && (/\/v1beta\/interactions(\?|$)/.test(u) || /tts:generateContent/.test(u))) {   // ключ ещё не включился: новый ключ — до минуты 401 (документация «API keys»)
+                gem.k401--; gem.n401++;
+                const eb = { error: { code: 401, message: 'Request had invalid authentication credentials.', status: 'UNAUTHENTICATED' } };
+                return r.fulfill({ status: 401, contentType: 'application/json', headers: cors, body: JSON.stringify(/interactions/.test(u) ? [eb] : eb) });
+            }
             if (/\/v1beta\/interactions(\?|$)/.test(u)) {           // TTS 3.8+: запрос как в документации Gemini — иначе 400
                 let q = null; try { q = JSON.parse(b); } catch (e) {}
                 const it = q && q.input && q.input[0], tx = it && it.content && it.content[0], an = tx && tx.annotations && tx.annotations[0], sc = q && q.generation_config && q.generation_config.speech_config;
@@ -3211,6 +3216,28 @@ async function quizSmoke(width) {
         if (gem.tts.some(t => /Скажи|Say |по-русски|Деда Мороза:/i.test(t))) fail(name + ': в тексте озвучки — указание для модели (оно звучит вслух)');
         if (!gem.tts.some(t => /Быстрее всех ответила Мадина/.test(t))) fail(name + ': фраза «Быстрее всех ответила Мадина» не озвучена (падежи не взяты)');
         if (logs.some(l => l.indexOf(FAKE) >= 0)) fail(name + ': ключ Gemini попал в журнал страницы');
+        // новый ключ (документация «API keys»: включается до минуты, сперва 401): 2 минуты после QR голос не выключается, фраза — повтором;
+        // давний ключ с отказом — голос выключается, как прежде
+        if (width === 1920) {
+            const QT = 'Проверка нового ключа', QO = 'Проверка давнего ключа';
+            gem.k401 = 2; gem.n401 = 0;
+            await page.evaluate(t => { const Q = window.BSStream._quiz; Q.keyNew(); Q.ttsPre(t); }, QT);
+            await page.waitForTimeout(1500);
+            const v1 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QT);
+            if (gem.n401 !== 2 || v1.off || v1.st !== 'bad') fail(name + ': новый ключ с 401 — голос выключен или прежний путь не спрошен (' + JSON.stringify({ n401: gem.n401, v1 }) + ')');
+            await page.waitForTimeout(14500);
+            await page.evaluate(t => window.BSStream._quiz.ttsPre(t), QT);
+            await page.waitForTimeout(2000);
+            const v2 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QT);
+            if (v2.st !== 'ok' || v2.off) fail(name + ': новый ключ включился, а фраза повтором не озвучена (' + JSON.stringify(v2) + ')');
+            gem.k401 = 2;
+            await page.evaluate(t => { const Q = window.BSStream._quiz; Q.keyOld(); Q.ttsPre(t); }, QO);
+            await page.waitForTimeout(1500);
+            const v3 = await page.evaluate(t => window.BSStream._quiz.voiceSt(t), QO);
+            if (!v3.off) fail(name + ': отказ давнего ключа не выключил голос (' + JSON.stringify(v3) + ')');
+            gem.k401 = 0;
+            await page.evaluate(() => window.BSStream._quiz.keyNew());   // голос обратно — дальше «Назад» в лобби
+        }
         // «Назад» с итогов — к игрокам (лобби), ещё «Назад» — экран закрыт, комната закрыта
         await key('back'); await page.waitForTimeout(300);
         const SL = await scr();
