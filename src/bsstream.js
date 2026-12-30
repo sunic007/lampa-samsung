@@ -12458,7 +12458,7 @@ var BSStream = (function () {
     function QuizScreen(object) {
         var self = this, html = div('bs-qz'), dead = false;
         var E = {}, G = { ph: 'boot', pl: [], seq: 0, gen: '', secret: karRnd(24), port: 0, ip: '', lan: false, off: 0, rtt: 1e9, qs: [], i: 0, n: 0, cur: null, kick: [], pushN: 0, pollBad: 0, lost: false, chimed: false, set: 'ny', N: 10, plAt: 0, fb: 0 };
-        var timers = { poll: 0, step: 0, next: 0, cnt: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null;
+        var timers = { poll: 0, step: 0, next: 0, cnt: 0, fit: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null, fitQr = true;
         this.create = function () { try { build(); } catch (e) { log('викторина:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function flip(el, c, on) { if (!el) return; var has = (' ' + el.className + ' ').indexOf(' ' + c + ' ') >= 0; if (has === !!on) return; el.className = on ? el.className + ' ' + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
@@ -12468,14 +12468,14 @@ var BSStream = (function () {
             var top, lob, left, right, play, i, a, b, row, fin;
             quizCss();
             qz().screen = self;
-            html.style.fontSize = ytEm() + 'px';                     // размер — от экрана (1em = ширина / 120), как у «YouTube»
+            html.style.fontSize = ytEm() + 'px';                     // размер — от экрана (1em = ширина / 120), как у «YouTube»; fit() — при смене размера
             for (i = 0; i < 3; i++) div('bs-qz__sn bs-qz__sn' + i, html);   // три снежинки (::before), во время вопроса их нет
             top = div('bs-qz__top', html);
             div('bs-qz__name', top, 'Викторина');
             E.sub = div('bs-qz__sub', top);
             /* сбор игроков */
             lob = E.lobby = div('bs-qz__lobby', html);
-            left = div('bs-qz__left', lob);
+            left = E.left = div('bs-qz__left', lob);
             E.qr = div('bs-qz__qr', left);
             E.url = div('bs-qz__url', left);
             E.how = div('bs-qz__how', left);
@@ -12484,7 +12484,8 @@ var BSStream = (function () {
             E.plBox = div('bs-qz__pls', right);
             E.lc = []; for (i = 0; i < QZ_MAX; i++) E.lc.push(chip(E.plBox));
             E.rows = {};
-            ['set', 'num', 'voice', 'vol'].forEach(function (k) { row = E.rows[k] = div('bs-qz__row', right); row.bsK = div('bs-qz__rk', row); row.bsV = div('bs-qz__rv', row); });
+            b = div('bs-qz__rows', right);                        // строки настроек — растут по высоте экрана
+            ['set', 'num', 'voice', 'vol'].forEach(function (k) { row = E.rows[k] = div('bs-qz__row', b); row.bsK = div('bs-qz__rk', row); row.bsV = div('bs-qz__rv', row); });
             E.start = div('bs-qz__btn bs-qz__start', right, 'Начать игру');
             /* вопрос и ответ */
             play = E.play = div('bs-qz__play', html);
@@ -12530,7 +12531,30 @@ var BSStream = (function () {
         function setPh(ph) {
             G.ph = ph;
             html.className = 'bs-qz bs-qz--' + (ph === 'q' || ph === 'rev' ? 'play' : ph) + (ph === 'rev' ? ' bs-qz--rev' : '');
+            if (ph === 'lobby' && fitQr) fit();                   // экран меняли во время игры — QR по новому размеру
         }
+        /** Размеры от экрана (владелец 2026-12-30): 1em — от ширины и высоты окна, всё остальное растягивают flex-колонки;
+         *  QR в лобби — квадрат по свободной высоте (CSS без aspect-ratio на Chromium 47 этого не умеет). Только при открытии,
+         *  смене размера окна и входе в лобби после такой смены — не на кнопках пульта (правило 25). */
+        function fit() {
+            var em = ytEm(), h, w, side, txtH, i;
+            html.style.fontSize = em + 'px';
+            fitQr = true;
+            if (dead || G.ph !== 'lobby' || !html.parentNode) return;
+            h = E.lobby.clientHeight; w = E.lobby.clientWidth;
+            if (!h || !w) return;
+            fitQr = false;
+            side = Math.min(w * 0.3, h * 0.7);
+            for (i = 0; i < 2; i++) {
+                E.qr.style.width = E.qr.style.height = Math.round(side) + 'px';
+                E.left.style.width = Math.round(Math.max(side, 22 * em)) + 'px';
+                txtH = E.how.offsetTop + E.how.offsetHeight - (E.qr.offsetTop + E.qr.offsetHeight);   // адрес и подсказка под QR
+                side = Math.max(14 * em, Math.min(w * 0.3, h - txtH - em));
+            }
+            E.qr.style.width = E.qr.style.height = Math.round(side) + 'px';
+            E.left.style.width = Math.round(Math.max(side, 22 * em)) + 'px';
+        }
+        function onResize() { clearTimeout(timers.fit); timers.fit = setTimeout(fit, 150); }
         function setName(id) { var d = dataD && dataD.sets, i; if (d && typeof d[id] === 'string' && d[id] && d[id].length < 40) return d[id]; for (i = 0; i < QZ_SETS.length; i++) if (QZ_SETS[i].id === id) return QZ_SETS[i].name; return id; }
         /** Наборы, в которых есть вопросы: считаются один раз, когда пришёл каталог (не на каждую кнопку пульта — правило 25). */
         function sets() {
@@ -12593,7 +12617,7 @@ var BSStream = (function () {
             paintLobby();
             room();
         }
-        function noRoom(t) { G.lan = false; txt(E.url, ''); while (E.qr.firstChild) E.qr.removeChild(E.qr.firstChild); flip(E.qr, 'hide', true); txt(E.how, t); paintLobby(); }
+        function noRoom(t) { G.lan = false; txt(E.url, ''); while (E.qr.firstChild) E.qr.removeChild(E.qr.firstChild); flip(E.qr, 'hide', true); txt(E.how, t); paintLobby(); fit(); }
         function lanUrl() { return 'http://' + G.ip + ':' + G.port + '/q/' + G.secret; }
         function paintQr() {
             while (E.qr.firstChild) E.qr.removeChild(E.qr.firstChild);
@@ -12601,6 +12625,7 @@ var BSStream = (function () {
             try { Lampa.Utils.qrcode(lanUrl(), E.qr); } catch (e) { log('викторина qr', e && e.message); }
             txt(E.url, lanUrl().replace(/^http:\/\//, ''));
             txt(E.how, 'Наведите камеру телефона на QR-код. Телефон — в той же Wi‑Fi, что и телевизор.');
+            fit();                                                // подпись под QR сменилась — QR по свободной высоте
         }
         function pollSoon(ms) { clearTimeout(timers.poll); if (!dead && G.lan) timers.poll = setTimeout(poll, ms); }
         function eat(j) {
@@ -13052,6 +13077,8 @@ var BSStream = (function () {
             });
             C.toggle('content');
             quizUnder(true);
+            window.removeEventListener('resize', onResize); window.addEventListener('resize', onResize);
+            fit();
             // меню закрыли снаружи (поверх открыли другой экран): пульт не должен остаться мёртвым (ревью P3-6)
             if (menuOpen) { menuOpen = false; menuAct = null; if (G.ph === 'hold') back(); }
         };
@@ -13060,7 +13087,8 @@ var BSStream = (function () {
         this.destroy = function () {
             var B = quizApi();
             dead = true;
-            clearAll(); clearTimeout(timers.poll);
+            clearAll(); clearTimeout(timers.poll); clearTimeout(timers.fit);
+            window.removeEventListener('resize', onResize);
             quizVoiceOff(); ytPairStop();
             // телефонам — «игра закончилась» (иначе они ждут до «нет связи»), потом комната закрыта: новая игра — новый код
             if (G.lan && B) { var sec = G.secret; B.quizSvc('POST', '/quiz/state', { secret: sec, seq: ++G.pushN, st: { ph: 'closed', pl: [] } }, function () { setTimeout(function () { B.quizSvc('POST', '/quiz/stop', { secret: sec }, function () {}); }, 400); }); }   // 0,4 с — телефоны между запросами успеют получить «closed»
@@ -13088,9 +13116,14 @@ var BSStream = (function () {
         var flex = 'display:-webkit-box;display:-webkit-flex;display:flex', mid = '-webkit-box-align:center;-webkit-align-items:center;align-items:center';
         var grow = '-webkit-box-flex:1;-webkit-flex:1;flex:1;min-width:0', ell = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
         var wrap = '-webkit-flex-wrap:wrap;flex-wrap:wrap', center = '-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center';
+        // колонка, которая растягивает детей по высоте экрана (владелец 2026-12-30: «размеры должны быть динамичные исходя от экрана»)
+        var col = flex + ';-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column', fill = '-webkit-box-flex:1;-webkit-flex:1 1 auto;flex:1 1 auto;min-height:0';
+        var keep = '-webkit-flex-shrink:0;flex-shrink:0';
         // кольцо фокуса внутри (предки с overflow его не срежут): 4 px жёлтое на тёмном — контраст больше 10:1 (правило 25)
         var RING = 'box-shadow:inset 0 0 0 4px ' + SUN;
-        var c = '.bs-qz{position:relative;height:100%;box-sizing:border-box;padding:3.4em 6.4em 0;color:' + SCR + ';background:' + NIGHT + ' radial-gradient(ellipse at 18% 0,#14513A 0,#0C2233 42%,#081020 78%) no-repeat;overflow:hidden;line-height:1.25}' +
+        var c = '.bs-qz{position:relative;height:100%;box-sizing:border-box;' + col + ';padding:3.4em 6.4em;padding-bottom:-webkit-calc(5vh + 3.4em);padding-bottom:calc(5vh + 3.4em);' +
+            // по бокам — не меньше 5 % ширины и на широком (21:9) экране, где 1em взят от высоты (на 16:9 — те же 6,4em)
+            'padding-left:-webkit-calc(5vw + .4em);padding-left:calc(5vw + .4em);padding-right:-webkit-calc(5vw + .4em);padding-right:calc(5vw + .4em);color:' + SCR + ';background:' + NIGHT + ' radial-gradient(ellipse at 18% 0,#14513A 0,#0C2233 42%,#081020 78%) no-repeat;overflow:hidden;line-height:1.25}' +
             // появление: вопрос и ответы по очереди, пьедестал растёт — только transform/opacity (правило 25)
             '@-webkit-keyframes qzIn{from{opacity:0;-webkit-transform:translateY(.8em)}to{opacity:1;-webkit-transform:none}}@keyframes qzIn{from{opacity:0;transform:translateY(.8em)}to{opacity:1;transform:none}}' +
             '@-webkit-keyframes qzUp{from{-webkit-transform:scaleY(0)}to{-webkit-transform:none}}@keyframes qzUp{from{transform:scaleY(0)}to{transform:none}}' +
@@ -13110,70 +13143,82 @@ var BSStream = (function () {
             'body.bs-stream.bs-qz-on:not(.bs-tn-web) .head__body{padding:5vh 5vw 0}body.bs-stream.bs-qz-on:not(.bs-tn-web) .head__time{margin-top:0}' +
             'body.bs-qz-on .head__title{visibility:hidden}' +
             '.bs-qz .hide{display:none!important}' +
-            '.bs-qz__top{' + flex + ';' + mid + ';margin-bottom:1em}' +
+            '.bs-qz__top{' + flex + ';' + mid + ';' + keep + ';margin-bottom:1em}' +
             '.bs-qz__name:before{content:"";display:inline-block;width:1em;height:1em;margin-right:.3em;vertical-align:-.12em;background:url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2l-5 7h3l-4.5 6H10l-4 5h12l-4-5h4.5L14 9h3zM10.8 20h2.4v2.5h-2.4z" fill="#7FD1AE"/></svg>') + '") no-repeat 50% 50%;background-size:100% 100%}' +
             '.bs-qz__name{font-size:2.8em;font-weight:900;margin-right:.6em;white-space:nowrap}' +
             '.bs-qz__sub{font-size:1.8em;color:' + FOG + ';' + ell + '}' +
-            '.bs-qz__lobby,.bs-qz__play,.bs-qz__board,.bs-qz__final,.bs-qz__pause{display:none}' +
+            '.bs-qz__lobby,.bs-qz__play,.bs-qz__board,.bs-qz__final,.bs-qz__pause{display:none;' + fill + '}' +
             '.bs-qz--hold .bs-qz__pause{display:block}' +
-            '.bs-qz--lobby .bs-qz__lobby{' + flex + '}.bs-qz--play .bs-qz__play,.bs-qz--board .bs-qz__board,.bs-qz--final .bs-qz__final,.bs-qz--pause .bs-qz__pause{display:block}' +
-            '.bs-qz__left{width:22em;margin-right:3em;text-align:center;-webkit-flex-shrink:0;flex-shrink:0}' +
-            '.bs-qz__qr{width:20em;height:20em;margin:0 auto;background:#fff;border-radius:1em;overflow:hidden}' +
+            '.bs-qz--lobby .bs-qz__lobby{' + flex + '}.bs-qz--play .bs-qz__play,.bs-qz--board .bs-qz__board,.bs-qz--final .bs-qz__final{' + col + '}.bs-qz--pause .bs-qz__pause{display:block}' +
+            '.bs-qz__left{width:22em;margin-right:3em;text-align:center;' + keep + ';' + col + ';' + center + '}' +   // ширина и QR — fit()
+            '.bs-qz__qr{width:20em;height:20em;margin:0 auto;background:#fff;border-radius:1em;overflow:hidden;' + keep + '}' +
             '.bs-qz__qr svg{width:100%;height:100%;display:block}' +
             '.bs-qz__url{font-size:1.8em;margin-top:.5em;word-break:break-all}' +
             '.bs-qz__how{font-size:1.8em;color:' + FOG + ';margin-top:.4em;line-height:1.3}' +
-            '.bs-qz__right{' + grow + '}' +
-            '.bs-qz__h{font-size:2em;font-weight:800;margin-bottom:.4em}' +
-            '.bs-qz__pls{' + flex + ';' + wrap + ';min-height:3.4em;margin-bottom:.4em}' +
+            '.bs-qz__right{' + grow + ';' + col + '}' +
+            '.bs-qz__h{font-size:2.6em;font-weight:800;margin-bottom:.4em;' + keep + '}' +
+            '.bs-qz__pls{' + flex + ';' + wrap + ';min-height:3.4em;margin-bottom:.4em;font-size:1.4em;' + keep + '}' +   // игроки в лобби крупнее
+            '.bs-qz__rows{' + col + ';' + fill + ';' + center + ';margin:.6em 0;font-size:1.2em}' +
             '.bs-qz__pc{' + flex + ';' + mid + ';background:' + DUSK + ';border:.15em solid transparent;border-radius:2em;padding:.2em .9em .2em .2em;margin:0 .6em .6em 0;max-width:26em;-webkit-transition:opacity .3s;transition:opacity .3s}' +
             '.bs-qz__pc.focus{' + RING + '}' +
             '.bs-qz--lobby .bs-qz__pc--kid:after{content:"+5\\00a0с";font-size:1.8em;font-weight:800;color:' + SUN + ';margin-left:.4em;white-space:nowrap}' +
             '.bs-qz__dot{width:1.5em;height:1.5em;border-radius:50%;' + flex + ';' + mid + ';' + center + ';font-size:1.8em;font-weight:800;color:#0B1326;-webkit-flex-shrink:0;flex-shrink:0}' +
             '.bs-qz__pn{font-size:1.8em;margin-left:.4em;' + ell + '}' +
             '.bs-qz__ps{font-size:1.8em;margin-left:.6em;color:' + SUN + ';font-weight:700;white-space:nowrap}' +
-            '.bs-qz__row{' + flex + ';' + mid + ';height:3em;padding:0 1em;border-radius:1em;margin-bottom:.3em;background:' + DUSK + '}' +
+            '.bs-qz__row{' + flex + ';' + mid + ';' + fill + ';min-height:3.4em;max-height:5.5em;padding:0 1em;border-radius:1em;margin-bottom:.3em;background:' + DUSK + '}' +
             '.bs-qz__row.focus{' + RING + '}' +
-            '.bs-qz__rk{font-size:1.8em;color:' + FOG + ';width:9.5em;-webkit-flex-shrink:0;flex-shrink:0}' +
+            '.bs-qz__rk{font-size:1.8em;color:' + FOG + ';width:8.8em;-webkit-flex-shrink:0;flex-shrink:0}' +
             '.bs-qz__rv{font-size:1.8em;font-weight:700;' + ell + '}' +
             '.bs-qz__btn{display:inline-block;height:2.2em;line-height:2.2em;padding:0 1.2em;border-radius:1.1em;font-size:1.9em;font-weight:900;background:#D83A44;color:#fff;margin-top:.5em;margin-right:.5em}' +
             '.bs-qz__btn.focus{' + RING + '}' +
+            '.bs-qz__lobby .bs-qz__btn{font-size:2.6em;-webkit-align-self:flex-start;align-self:flex-start;' + keep + '}.bs-qz__final .bs-qz__btn{font-size:2.4em}' +
             '.bs-qz__btn--off{background:' + EVE + ';color:' + FOG + '}' +
+            '.bs-qz__ph,.bs-qz__bar,.bs-qz__q,.bs-qz__x,.bs-qz__foot{' + keep + '}' +
             '.bs-qz__ph{' + flex + ';' + mid + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}' +
             '.bs-qz__prog,.bs-qz__secs{font-size:1.8em;color:' + FOG + '}.bs-qz__secs{font-weight:800;color:' + SCR + '}' +
             '.bs-qz__bar{height:.6em;border-radius:.3em;background:' + EVE + ';overflow:hidden;margin:.5em 0 1em}' +
             '.bs-qz__fill{height:100%;background:' + SUN + ';-webkit-transform-origin:0 50%;transform-origin:0 50%}' +
-            '.bs-qz__count{position:absolute;right:1.28em;top:2.5em;font-size:5em;line-height:1;font-weight:900;color:' + SUN + '}' +   // справа от вопроса, выше ответов
+            '.bs-qz__count{position:absolute;right:-webkit-calc(5vw + .08em);right:calc(5vw + .08em);top:2.5em;font-size:5em;line-height:1;font-weight:900;color:' + SUN + '}' +   // справа от вопроса, выше ответов
             '.bs-qz__q{font-size:2.8em;font-weight:900;line-height:1.25;min-height:2.5em;max-height:2.5em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-bottom:.6em;padding-right:2.4em}' +
-            '.bs-qz__ans{' + flex + ';' + wrap + ';-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}' +
-            '.bs-qz__a{width:49%;box-sizing:border-box;' + flex + ';' + mid + ';height:8em;border-radius:1.2em;margin-bottom:1em;padding:0 1.4em;color:#0B1326;-webkit-transition:opacity .3s;transition:opacity .3s}' +
+            // ответы занимают всё место между вопросом и игроками внизу: две строки карточек растягиваются (align-content: stretch)
+            '.bs-qz__ans{' + flex + ';' + wrap + ';' + fill + ';-webkit-align-content:stretch;align-content:stretch;-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between}' +
+            '.bs-qz__a{width:49%;box-sizing:border-box;' + flex + ';' + mid + ';min-height:6em;border-radius:1.2em;margin-bottom:1em;padding:0 1.4em;color:#0B1326;-webkit-transition:opacity .3s;transition:opacity .3s}' +
             // свои цвета (не красный/синий/жёлтый/зелёный — это узнаваемый вид чужой игры): коралл, мята, золото, небо; тёмный текст #0B1326 — контраст 8–11:1
             '.bs-qz__a0{background:#FF8A7A;background:-webkit-linear-gradient(135deg,#FF9A8C,#FF8A7A);background:linear-gradient(135deg,#FF9A8C,#FF8A7A)}.bs-qz__a1{background:#7FD1AE;background:-webkit-linear-gradient(135deg,#8FDDBB,#7FD1AE);background:linear-gradient(135deg,#8FDDBB,#7FD1AE)}' +
             '.bs-qz__a2{background:#F6C86B;background:-webkit-linear-gradient(135deg,#F8D27E,#F6C86B);background:linear-gradient(135deg,#F8D27E,#F6C86B)}.bs-qz__a3{background:#8FB8FF;background:-webkit-linear-gradient(135deg,#A0C3FF,#8FB8FF);background:linear-gradient(135deg,#A0C3FF,#8FB8FF)}' +
             '.bs-qz__ans--off .bs-qz__a>div{opacity:.3}' +
             '.bs-qz__a--no{opacity:.35}.bs-qz__a--ok{box-shadow:0 0 0 .35em #fff}' +
-            '.bs-qz__al{width:4em;height:4em;border-radius:50%;background:rgba(11,19,38,.14) no-repeat 50% 50%;background-size:2.4em 2.4em;margin-right:1.2em;-webkit-flex-shrink:0;flex-shrink:0}' +
+            '.bs-qz__al{width:5em;height:5em;border-radius:50%;background:rgba(11,19,38,.14) no-repeat 50% 50%;background-size:3em 3em;margin-right:1.2em;-webkit-flex-shrink:0;flex-shrink:0}' +
             QZ_ICONS.map(function (d, i) { return '.bs-qz__al' + i + '{background-image:url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' + d + '</svg>') + '")}'; }).join('') +
-            '.bs-qz__at{font-size:2.4em;font-weight:800;line-height:1.2;max-height:2.4em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;' + grow + '}' +   // ответ — до 2 строк, верный читается целиком
-            '.bs-qz__ac{font-size:1.9em;font-weight:800;white-space:nowrap;margin-left:.4em}' +
+            '.bs-qz__at{font-size:2.8em;font-weight:800;line-height:1.2;max-height:2.4em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;' + grow + '}' +   // ответ — до 2 строк, верный читается целиком
+            '.bs-qz__ac{font-size:2.2em;font-weight:800;white-space:nowrap;margin-left:.4em}' +
             '.bs-qz__x{font-size:1.8em;color:' + FOG + ';line-height:1.3;max-height:2.6em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin:.1em 0 .4em}' +
             '.bs-qz__got{font-size:1.9em;font-weight:700;margin-bottom:.4em}' +
-            '.bs-qz__foot{position:absolute;left:6.4em;right:6.4em;bottom:-webkit-calc(5vh + 3.4em);bottom:calc(5vh + 3.4em)}' +
+            '.bs-qz__foot{padding-top:.4em}' +
             '.bs-qz__pcs{' + flex + ';' + wrap + '}' +
             '.bs-qz--play .bs-qz__pc{opacity:.4}.bs-qz--play .bs-qz__pc--on{opacity:1}' +
-            '.bs-qz__board .bs-qz__h{text-align:center}.bs-qz__br{' + flex + ';' + mid + ';height:4em;padding:0 1.4em;margin:0 auto .5em;border-radius:1em;background:' + DUSK + ';max-width:60em}' +
+            '.bs-qz--board .bs-qz__board{' + center + '}.bs-qz__board .bs-qz__h{text-align:center}' +
+            // строки таблицы растут по свободной высоте (мало игроков — крупнее), 8 игроков помещаются
+            '.bs-qz__br{' + flex + ';' + mid + ';' + fill + ';box-sizing:border-box;width:100%;min-height:3.2em;max-height:7em;padding:0 1.4em;margin:0 auto .5em;border-radius:1em;background:' + DUSK + ';max-width:56em;font-size:1.25em}' +
             '.bs-qz__bp{font-size:2em;font-weight:800;width:2em;color:' + SUN + '}' +
             '.bs-qz__bn{font-size:1.9em;margin-left:.5em;' + grow + ';' + ell + '}' +
             '.bs-qz__bs{font-size:1.9em;font-weight:800}' +
-            '.bs-qz__final .bs-qz__h,.bs-qz__fb,.bs-qz__draw{text-align:center}.bs-qz__draw{font-size:3em;font-weight:900;color:' + SUN + ';padding:3em 0 1.5em}' +
-            '.bs-qz__pod{' + flex + ';' + center + ';-webkit-box-align:end;-webkit-align-items:flex-end;align-items:flex-end;height:30em;margin:.5em 0 1.5em}' +
-            '.bs-qz__pd{width:20em;margin:0 1em;text-align:center}' +
-            '.bs-qz__pd .bs-qz__dot{margin:0 auto .2em;font-size:2.6em}' +
+            '.bs-qz__final .bs-qz__h,.bs-qz__fb,.bs-qz__draw{text-align:center}.bs-qz__fb{' + keep + '}' +
+            '.bs-qz__draw{font-size:3em;font-weight:900;color:' + SUN + ';' + fill + ';' + flex + ';' + mid + ';' + center + '}' +
+            // пьедестал — вся свободная высота: колонки тянутся (stretch), тумба растёт за счёт свободного места (flex-grow),
+            // 1 место — выше всех (сверху над ним меньше пустоты: ::before)
+            '.bs-qz__pod{' + flex + ';' + center + ';' + fill + ';margin:.5em 0 1.5em}' +
+            '.bs-qz__pd{width:26em;margin:0 1.5em;text-align:center;' + col + '}' +
+            '.bs-qz__pd:before{content:"";display:block;-webkit-box-flex:.6;-webkit-flex:.6 1 0px;flex:.6 1 0px}.bs-qz__pd1:before{-webkit-box-flex:.4;-webkit-flex:.4 1 0px;flex:.4 1 0px}.bs-qz__pd0:before{-webkit-box-flex:.12;-webkit-flex:.12 1 0px;flex:.12 1 0px}' +
+            '.bs-qz__pd>div{' + keep + '}.bs-qz__pd>.bs-qz__pb{-webkit-box-flex:.4;-webkit-flex:.4 0 auto;flex:.4 0 auto}.bs-qz__pd1>.bs-qz__pb{-webkit-box-flex:.6;-webkit-flex:.6 0 auto;flex:.6 0 auto}.bs-qz__pd0>.bs-qz__pb{-webkit-box-flex:.88;-webkit-flex:.88 0 auto;flex:.88 0 auto}' +
+            '.bs-qz__pd .bs-qz__dot{margin:0 auto .2em;font-size:3em}' +
+            '.bs-qz__pd .bs-qz__pn,.bs-qz__pd .bs-qz__ps{font-size:2.2em}' +
             '.bs-qz__pd .bs-qz__pn{display:block;margin:0;' + ell + '}.bs-qz__pd .bs-qz__ps{display:block;margin:0 0 .3em}' +
             '.bs-qz__pb{background:' + EVE + ';background:-webkit-linear-gradient(top,#3A4C80,#26345A);background:linear-gradient(to bottom,#3A4C80,#26345A);border-radius:.4em .4em 0 0;font-size:2.6em;font-weight:800;color:' + SUN + ';padding-top:.2em}' +
             '.bs-qz__pd0 .bs-qz__pb{height:4.4em}.bs-qz__pd1 .bs-qz__pb{height:3.2em}.bs-qz__pd2 .bs-qz__pb{height:2.2em}' +
             '.bs-qz__pd--empty{visibility:hidden}' +
             '.bs-qz__pause{padding-top:6em;text-align:center}.bs-qz__pt{font-size:4em;font-weight:800;color:' + SUN + '}' +
-            '.bs-qz__hint{position:absolute;left:3.56em;right:3.56em;bottom:5vh;font-size:1.8em;color:' + FOG + ';' + ell + '}' +
+            '.bs-qz__hint{position:absolute;left:-webkit-calc(5vw + .22em);left:calc(5vw + .22em);right:-webkit-calc(5vw + .22em);right:calc(5vw + .22em);bottom:5vh;font-size:1.8em;color:' + FOG + ';' + ell + '}' +
             '.bs-qz-pair{text-align:center}.bs-qz-pair__qr{width:16em;height:16em;margin:0 auto 1em;background:#fff;border-radius:1em;overflow:hidden}.bs-qz-pair__qr svg{width:100%;height:100%;display:block}' +
             '.bs-qz-pair__t{font-size:1.2em;line-height:1.35}';
         var st = document.createElement('style');

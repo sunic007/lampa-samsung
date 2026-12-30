@@ -2869,7 +2869,7 @@ async function voicePlayer(width) {
  * «Назад»; голос ведущего (озвучка и падежи заказаны, ключа нет в журнале); бюджет: ≤ 200 узлов, текст ≥ 28/19 px,
  * безопасная зона 5 %, кольцо фокуса 4 px. --quiz-only [--shots <папка>] */
 async function quizSmoke(width) {
-    const height = width === 1920 ? 1080 : 720, name = '«Викторина» ' + width + '×' + height, minPx = width === 1920 ? 28 : 19;
+    const height = Math.round(width * 9 / 16), name = '«Викторина» ' + width + '×' + height, minPx = width >= 1920 ? Math.round(28 * width / 1920) : 19;
     const { createRequire } = await import('node:module');
     const req = createRequire(import.meta.url);
     globalThis.tizen = globalThis.tizen || { application: { getCurrentApplication: () => ({ appInfo: { packageId: 'SmokeQuiz0', id: 'SmokeQuiz0.Lampa' } }) } };
@@ -2994,8 +2994,63 @@ async function quizSmoke(width) {
             if (b.out.length) fail(name + ': ' + what + ' — вне безопасной зоны 5 %: ' + b.out.join('; '));
             return b;
         };
+        // заполнение экрана (владелец 2026-12-30: «размеры должны быть динамичные исходя от экрана»): поле — безопасная зона
+        // между шапкой «Викторина» и подсказкой внизу; у каждой колонки содержимое занимает ≥ h высоты поля и самая большая
+        // пустая полоса (сверху, между блоками, снизу) ≤ gap; на итогах пьедестал ≥ 50 % высоты и ≥ 60 % ширины поля
+        const fit = async (what, cols, need) => {
+            const f = await page.evaluate(([cols]) => {
+                const root = document.querySelector('.bs-qz'), W = innerWidth;
+                const tb = root.querySelector('.bs-qz__top').getBoundingClientRect(), hb = root.querySelector('.bs-qz__hint').getBoundingClientRect();
+                const box = { t: tb.bottom, b: hb.top, l: W * 0.05, r: W * 0.95 }, BH = box.b - box.t, BW = box.r - box.l;
+                const vis = e => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' ? r : null; };
+                const shown = e => { const cs = getComputedStyle(e); return [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) || e.tagName.toLowerCase() === 'svg' ||
+                    cs.backgroundImage !== 'none' || !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(cs.backgroundColor); };
+                const one = sel => {
+                    const el = root.querySelector(sel), rs = [];
+                    if (!el) return null;
+                    el.querySelectorAll('*').forEach(e => { if (e.closest('svg') && e.tagName.toLowerCase() !== 'svg') return; const r = vis(e); if (r && shown(e)) rs.push([Math.max(box.t, r.top), Math.min(box.b, r.bottom), r.left, r.right]); });
+                    if (!rs.length) return { h: 0, gap: 1, w: 0 };
+                    rs.sort((a, b) => a[0] - b[0]);
+                    let end = rs[0][1], gap = rs[0][0] - box.t, l = rs[0][2], r = rs[0][3];
+                    for (const x of rs) { if (x[0] > end) gap = Math.max(gap, x[0] - end); end = Math.max(end, x[1]); l = Math.min(l, x[2]); r = Math.max(r, x[3]); }
+                    gap = Math.max(gap, box.b - end);
+                    return { h: +((end - rs[0][0]) / BH).toFixed(3), gap: +(gap / BH).toFixed(3), w: +((r - l) / BW).toFixed(3) };
+                };
+                const o = { box: [Math.round(box.t), Math.round(box.b)], cols: {} };
+                cols.forEach(c => { o.cols[c] = one(c); });
+                const pd = [...root.querySelectorAll('.bs-qz__final .bs-qz__pd')];
+                if (pd.length && getComputedStyle(root.querySelector('.bs-qz__final')).display !== 'none') {
+                    let t = 1e9, b = 0, l = 1e9, r = 0;
+                    pd.forEach(e => { const x = e.getBoundingClientRect(); l = Math.min(l, x.left); r = Math.max(r, x.right); if (getComputedStyle(e).visibility !== 'hidden') [...e.children].forEach(c => { const y = c.getBoundingClientRect(); if (y.height) { t = Math.min(t, y.top); b = Math.max(b, y.bottom); } }); });   // видимое: кружок, имя, очки, тумба
+                    o.pod = { h: +((b - t) / BH).toFixed(3), w: +((r - l) / BW).toFixed(3) };
+                }
+                return o;
+            }, [cols]);
+            rep.steps.push({ fit: what, f });
+            for (const c of cols) {
+                const x = f.cols[c];
+                if (!x) { fail(name + ': ' + what + ' — нет блока ' + c); continue; }
+                if (x.h < need.h) fail(name + ': ' + what + ' — ' + c + ' занимает ' + Math.round(x.h * 100) + ' % высоты поля (нужно ≥ ' + Math.round(need.h * 100) + ' %)');
+                if (x.gap > need.gap) fail(name + ': ' + what + ' — ' + c + ': пустая полоса ' + Math.round(x.gap * 100) + ' % высоты поля (нужно ≤ ' + Math.round(need.gap * 100) + ' %)');
+                if (need.w && x.w < need.w) fail(name + ': ' + what + ' — ' + c + ' занимает ' + Math.round(x.w * 100) + ' % ширины поля (нужно ≥ ' + Math.round(need.w * 100) + ' %)');
+            }
+            if (need.pod) { if (!f.pod || f.pod.h < 0.5 || f.pod.w < 0.6) fail(name + ': ' + what + ' — пьедестал мал (' + JSON.stringify(f.pod) + ', нужно ≥ 50 % высоты и ≥ 60 % ширины поля)'); }
+            return f;
+        };
         await key('down'); await key('up');
         const bl = await budget('лобби');
+        await fit('лобби', ['.bs-qz__left', '.bs-qz__right'], { h: 0.85, gap: 0.12 });
+        await fit('лобби (целиком)', ['.bs-qz__lobby'], { h: 0.85, gap: 0.12, w: 0.9 });
+        // пульт: одно нажатие (перерисовка + стиль + раскладка) ≤ 16 мс при процессоре ×6 (стандарт ТВ §C2)
+        {
+            const cdp = await bctx.newCDPSession(page);
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+            const tm = await page.evaluate(() => { const s = window.BSStream._quiz.cur().bs, l = []; for (let i = 0; i < 24; i++) { const a = performance.now(); s.move(i % 8 < 4 ? 'down' : 'up'); void document.body.offsetHeight; getComputedStyle(document.querySelector('.bs-qz .focus') || document.body).boxShadow; l.push(performance.now() - a); } l.sort((x, y) => x - y); return { med: +l[12].toFixed(2), max: +l[23].toFixed(2) }; });
+            await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+            await cdp.detach();
+            rep.keyX6 = tm;
+            if (tm.med > 16) fail(name + ': лобби — нажатие пульта ' + tm.med + ' мс при CPU ×6 (нужно ≤ 16)');
+        }
         if (!/4px/.test(bl.ring)) fail(name + ': лобби — кольцо фокуса не 4 px (' + bl.ring + ')');
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-lobby-' + width + '.png') });
         // телефоны: длинный опрос /st (как quiz.html), отвечают сами
@@ -3010,7 +3065,7 @@ async function quizSmoke(width) {
             const s = await scr();
             if (!s) { fail(name + ': экран пропал во время игры'); break; }
             if (s.ph === 'final') break;
-            if (s.ph === 'board') { const bh = await page.evaluate(() => document.querySelector('.bs-qz__hint').textContent); if (!/следующий вопрос через \d+ с/.test(bh)) fail(name + ': таблица без подсказки «через N с» (' + bh + ')'); rep.steps.push({ board: s.i }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-board-' + width + '.png') }); await page.waitForTimeout(400); continue; }
+            if (s.ph === 'board') { if (!checks.boardFit) { checks.boardFit = true; await fit('таблица', ['.bs-qz__board'], { h: 0.8, gap: 0.12 }); } const bh = await page.evaluate(() => document.querySelector('.bs-qz__hint').textContent); if (!/следующий вопрос через \d+ с/.test(bh)) fail(name + ': таблица без подсказки «через N с» (' + bh + ')'); rep.steps.push({ board: s.i }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-board-' + width + '.png') }); await page.waitForTimeout(400); continue; }
             if (s.ph === 'rev') {
                 if (s.cur && s.cur.n !== revN) {
                     revN = s.cur.n;
@@ -3019,7 +3074,7 @@ async function quizSmoke(width) {
                     if (!r1 || r1.ok || r1.p !== 0) fail(name + ': вопрос ' + s.cur.n + ' — неверный ответ с очками (' + JSON.stringify(r1) + ')');
                     if (s.cur.fast !== phones[0].pid) fail(name + ': вопрос ' + s.cur.n + ' — «Быстрее всех» не первый телефон');
                     if (!checks.late) { const lt = await lanReq('POST', Q + '/ans', { pid: phones[1].pid, tok: phones[1].tok, q: s.cur.n, a: 0, ms: 100 }); checks.late = lt.st === 410; if (lt.st !== 410) fail(name + ': ответ после показа ответа — не 410 (' + lt.st + ')'); }
-                    if (!bud) { bud = true; await budget('ответ'); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-reveal-' + width + '.png') }); }
+                    if (!bud) { bud = true; await budget('ответ'); await fit('ответ', ['.bs-qz__play'], { h: 0.9, gap: 0.1, w: 0.9 }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-reveal-' + width + '.png') }); }
                     qDone++;
                     await key('ok');                              // ОК — следующий вопрос, не ждать 8 с
                 }
@@ -3043,7 +3098,7 @@ async function quizSmoke(width) {
             }
             if (s.ph === 'q' && s.cur) {
                 const n = s.cur.n, c = s.cur.c;
-                if (!checks.qfit) { const qf = await page.evaluate(() => { const e = document.querySelector('.bs-qz__q'); return { len: e.textContent.length, over: e.scrollHeight - e.clientHeight, lines: Math.round(e.scrollHeight / parseFloat(getComputedStyle(e).lineHeight)) }; }); checks.qfit = qf; if (qf.over > 2) fail(name + ': вопрос ' + qf.len + ' знаков не помещается в 2 строки (' + JSON.stringify(qf) + ')'); }
+                if (!checks.qfit) { const qf = await page.evaluate(() => { const e = document.querySelector('.bs-qz__q'); return { len: e.textContent.length, over: e.scrollHeight - e.clientHeight, lines: Math.round(e.scrollHeight / parseFloat(getComputedStyle(e).lineHeight)) }; }); checks.qfit = qf; if (qf.over > 2 * Math.max(1, width / 1920)) fail(name + ': вопрос ' + qf.len + ' знаков не помещается в 2 строки (' + JSON.stringify(qf) + ')'); }
                 const ph0 = phones[0];
                 if (!ph0.st || ph0.st.n !== n || !ph0.st.open) { await page.waitForTimeout(100); continue; }
                 if (!checks.early && !s.cur.opened) { const e = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 10 }); checks.early = e.st === 400 && e.j && e.j.error === 'early'; if (!checks.early) fail(name + ': ответ до открытия кнопок — не 400 early (' + e.st + ')'); }
@@ -3054,7 +3109,7 @@ async function quizSmoke(width) {
                 if (!ph0.st || !ph0.st.a) { fail(name + ': вопрос ' + n + ' — ответы не пришли телефону к открытию'); ph0.answered[n] = 1; continue; }
                 await new Promise(z => setTimeout(z, 150));
                 if (ph0.st.a[c] !== s.cur.a[c] || ph0.st.q !== s.cur.q) fail(name + ': у телефона другие ответы, чем на ТВ');
-                if (SHOTS && qDone === 0) { await page.waitForTimeout(500); await page.screenshot({ path: path.join(SHOTS, 'quiz-question-' + width + '.png') }); }
+                if (qDone === 0) { await page.waitForTimeout(500); await fit('вопрос', ['.bs-qz__play'], { h: 0.9, gap: 0.1, w: 0.9 }); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'quiz-question-' + width + '.png') }); }
                 const a0 = await lanReq('POST', Q + '/ans', { pid: ph0.pid, tok: ph0.tok, q: n, a: c, ms: 200 });
                 ph0.answered[n] = 1;
                 if (a0.st !== 200) fail(name + ': ответ первого телефона — ' + a0.st);
@@ -3068,6 +3123,26 @@ async function quizSmoke(width) {
                 const a2 = await lanReq('POST', Q + '/ans', { pid: phones[2].pid, tok: phones[2].tok, q: n, a: c, ms: 5 });
                 if (!checks.clamp) { checks.clamp = a2.st === 200 && a2.j.t >= 400; if (!checks.clamp) fail(name + ': подделанное время телефона не ограничено (' + JSON.stringify(a2.j) + ')'); }
                 // браузерный телефон с отстающими часами: кнопки есть (ответы пришли — рисует, по своим часам не ждёт), отвечает неверно
+                // телефон 360×640 и 430×932: кнопки ответа заполняют место под вопросом (без большой пустой полосы), каждая ≥ 44 px
+                if (qDone === 0 && !checks.phoneFit) {
+                    checks.phoneFit = [];
+                    for (const vp of [{ width: 360, height: 640 }, { width: 430, height: 932 }]) {
+                        await pp.setViewportSize(vp); await pp.waitForTimeout(450);
+                        const m = await pp.evaluate(() => {
+                            const q = document.querySelector('.q'), bs = [...document.querySelectorAll('.a')], H = innerHeight;
+                            if (!q || bs.length !== 4) return null;
+                            const qb = q.getBoundingClientRect().bottom, rs = bs.map(b => b.getBoundingClientRect()), top = Math.min(...rs.map(r => r.top)), bot = Math.max(...rs.map(r => r.bottom));
+                            return { below: Math.round(H - qb), fill: +((bot - top) / (H - qb)).toFixed(3), band: Math.round(H - bot), minH: Math.round(Math.min(...rs.map(r => r.height))), over: bot > H + 1 };
+                        });
+                        checks.phoneFit.push(Object.assign({ vp: vp.width + '×' + vp.height }, m));
+                        if (!m) { fail(name + ': телефон ' + vp.width + '×' + vp.height + ' — нет вопроса и 4 кнопок'); continue; }
+                        if (m.fill < 0.8 || m.band > 0.08 * vp.height) fail(name + ': телефон ' + vp.width + '×' + vp.height + ' — кнопки занимают ' + Math.round(m.fill * 100) + ' % места под вопросом, снизу пусто ' + m.band + ' px (нужно ≥ 80 % и ≤ ' + Math.round(0.08 * vp.height) + ' px)');
+                        if (m.minH < 44) fail(name + ': телефон ' + vp.width + '×' + vp.height + ' — кнопка ответа ' + m.minH + ' px (нужно ≥ 44)');
+                        if (m.over) fail(name + ': телефон ' + vp.width + '×' + vp.height + ' — кнопки уходят за экран');
+                        if (SHOTS && width === 1920) await pp.screenshot({ path: path.join(SHOTS, 'quiz-phone-' + vp.width + 'x' + vp.height + '.png') });
+                    }
+                    await pp.setViewportSize({ width: 390, height: 844 });
+                }
                 const pb = await pp.evaluate(() => [...document.querySelectorAll('.a')].filter(b => !b.disabled).length);
                 if (pb === 4) { checks.slowClock++; await pp.click('.a' + ((c + 2) % 4)); }
                 else if (qDone === 0) fail(name + ': телефон с отстающими часами — кнопок ответа нет (' + pb + ')');
@@ -3088,7 +3163,9 @@ async function quizSmoke(width) {
         const fph = phones[0].st || {};
         if (fph.ph !== 'final' || !fph.res || fph.res[phones[0].pid].pl !== 1) fail(name + ': телефон победителя не видит «1 место» в итогах (' + JSON.stringify(fph.res) + ')');
         await budget('итоги');
-        if (SHOTS) { await page.waitForTimeout(1900); await page.screenshot({ path: path.join(SHOTS, 'quiz-final-' + width + '.png') }); }   // пьедестал растёт ~1,8 с
+        await page.waitForTimeout(1900);                          // пьедестал растёт ~1,8 с
+        await fit('итоги', ['.bs-qz__final'], { h: 0.85, gap: 0.12, pod: true });
+        if (SHOTS) { await page.screenshot({ path: path.join(SHOTS, 'quiz-final-' + width + '.png') }); }   // пьедестал растёт ~1,8 с
         // голос: озвучка вопроса и ответа заказаны, падежи имён спрошены; ключа нет в журнале страницы
         if (!gem.tts.some(t => /Проверочный вопрос номер/.test(t))) fail(name + ': вопрос не озвучен (запросов озвучки ' + gem.tts.length + ')');
         if (!gem.tts.some(t => /Быстрее всех ответила Мадина/.test(t))) fail(name + ': фраза «Быстрее всех ответила Мадина» не озвучена (падежи не взяты)');
@@ -3111,7 +3188,7 @@ async function quizSmoke(width) {
     }
 }
 if (process.argv.includes('--quiz-only')) {
-    for (const w of [1920, 1280]) { try { await quizSmoke(w); } catch (e) { fail('«Викторина» ' + w + ': проверка упала: ' + e.message); } }
+    for (const w of [1920, 1280, 3840]) { try { await quizSmoke(w); } catch (e) { fail('«Викторина» ' + w + ': проверка упала: ' + e.message); } }
     if (report.ourErrors.length) fail('ошибки из наших файлов: ' + report.ourErrors.length + ' — ' + report.ourErrors.slice(0, 3).join(' || '));
     await browser.close(); server.close(); report.ok = !report.problems.length; console.log(JSON.stringify(report, null, 1)); process.exit(report.ok ? 0 : 1);
 }
