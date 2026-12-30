@@ -12547,7 +12547,7 @@ var BSStream = (function () {
             A.hp.type = A.hps.type = 'highpass'; A.hp.frequency.value = A.hps.frequency.value = 7000;   // бубенцы: шум выше 7 кГц
             A.hp.connect(A.bed); A.hps.connect(A.sfx);
             d = A.nz.getChannelData(0); for (i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-        } catch (e) { return null; }
+        } catch (e) { try { if (c && c.close) c.close(); } catch (x) {} return null; }
         return (QA = A);
     }
     function quizTone(A, t, f, type, peak, dur, bus) {
@@ -12621,7 +12621,7 @@ var BSStream = (function () {
                 for (i = 0; i < 4; i++) { quizTone(A, t + i * 0.16, quizHz(n[i]), 'triangle', 0.5, i === 3 ? 1.2 : 0.2, s); quizTone(A, t + i * 0.16, quizHz(n[i] + 12), 'sine', 0.3, i === 3 ? 1.2 : 0.2, s); }
                 for (i = 0; i < 10; i++) quizJingle(A, t + 0.64 + i * 0.06, 0.6, A.hps);
             }
-            else if (kind === 'join') quizTone(A, t, quizHz(88), 'sine', 0.45, 0.5, s);
+            else if (kind === 'join') { t = Math.max(t, (A.jt || 0) + 0.12); A.jt = t; quizTone(A, t, quizHz(88), 'sine', 0.45, 0.5, s); }   // несколько входов разом — по очереди, не в одну громкую ноту
         } catch (e) {}
     }
     function quizMusicOff() { var A = QA; QA = null; if (!A) return; A.on = false; clearTimeout(A.tm); try { if (A.c.close) A.c.close(); } catch (e) {} }
@@ -13235,7 +13235,7 @@ var BSStream = (function () {
             paintRev();
             push();
             quizSeenAdd([c.q.id], Date.now());
-            quizTickMode(false); quizSfx('ok');
+            quizTickMode(false); if (best) quizSfx('ok');                   // звон — только когда кто-то угадал
             lead = quizLeader();
             quizSay(c.revT, !!c.timeSaid);                         // готова заранее (ask); «Время вышло!» не обрываем — следом
             // своей фразой следом: сменился лидер — «Теперь впереди …», иначе — кто быстрее всех (обе — заранее, со входа игрока)
@@ -13264,7 +13264,7 @@ var BSStream = (function () {
             paintFinal();
             appear(E.final);
             push();
-            quizTickMode(false); quizSfx('win');
+            quizTickMode(false); if (l[0] && l[0].s > 0) quizSfx('win');      // фанфары — когда есть победитель
             quizSay(finalText());
             quizTtsPre(quizHello(true), { low: true });   // «Ещё одна игра!» — заранее
             paint();
@@ -13568,7 +13568,7 @@ var BSStream = (function () {
         this.bs = { move: move, enter: enter, back: back, voiceDown: function () { if (G.ph === 'lobby') paintLobby(); },
             final: function (sc) { G.pl.forEach(function (p) { p.s = sc[p.pid] || 0; }); final(); },   // итоги с заданными очками (раскладка пьедестала)
             pick: function (v) { var f = menuAct; if (!menuOpen || !f) return false; menuAct = null; try { Lampa.Select.close(); } catch (e) {} f(v); return true; }, state: function () { var c = G.cur; return { ph: G.ph, area: area, pl: G.pl.length, i: G.i, n: G.qs.length, lan: G.lan, net: !!G.net, mode: G.mode, wait: G.wait, url: qrUrl(), pubN: G.pubN, fb: G.fb,
-            cur: c ? { n: c.n, c: c.c, q: c.q.q, a: c.a.slice(), opened: !!c.opened, res: c.res, fast: c.fast } : null, scores: G.pl.map(function (p) { return { n: p.n, s: p.s, pid: p.pid }; }) }; } };
+            cur: c ? { n: c.n, c: c.c, q: c.q.q, a: c.a.slice(), opened: !!c.opened, res: c.res, fast: c.fast, x2: !!c.x2 } : null, scores: G.pl.map(function (p) { return { n: p.n, s: p.s, pid: p.pid }; }) }; } };
     }
     /** Уйти с экрана: Lampa восстановила «Викторину» одну (перезапуск) — «Назад» на главную «Стрима», а не «Выход» (тестер). */
     function quizLeave() {
