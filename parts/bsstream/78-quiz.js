@@ -278,12 +278,12 @@
     }
 
     /* --- голос ведущего (Gemini по ключу человека) --- */
-    function qz() { return S.qz || (S.qz = { tq: [], fly: 0, win: '', tts: {}, ttsOut: {}, models: null, audio: null, playing: null, queue: [], cut: false, cases: {}, sayN: 0, fails: 0, offUntil: 0 }); }
+    function qz() { return S.qz || (S.qz = { tq: [], tqT: 0, fly: 0, win: '', paused: false, tts: {}, ttsOut: {}, models: null, audio: null, playing: null, queue: [], cut: false, cases: {}, sayN: 0, fails: 0, offUntil: 0 }); }
     function quizKey() { var k = ''; try { k = ytKeyGet(); } catch (e) { k = ''; } return k; }
     /** Голос выключен на 10 минут после 3 неудач подряд (ключ не принят, нет сети) — ревью ТВ. */
     function quizVoiceDown() { return qz().offUntil > Date.now(); }
     /** Новый ключ: голос сразу, без 10 минут простоя; неудачные фразы и модели прежнего ключа забыты. */
-    function quizKeyNew() { var Z = qz(), k; Z.offUntil = 0; Z.fails = 0; Z.models = null; Z.ttsOut = {}; Z.win = ''; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].st === 'bad' && Z.playing !== Z.tts[k] && Z.queue.indexOf(Z.tts[k]) < 0) delete Z.tts[k]; }
+    function quizKeyNew() { var Z = qz(), k; Z.offUntil = 0; Z.fails = 0; Z.models = null; Z.ttsOut = {}; Z.win = ''; clearTimeout(Z.tqT); Z.tqT = 0; for (k in Z.cases) if (Z.cases.hasOwnProperty(k) && !Z.cases[k]) delete Z.cases[k]; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].st === 'bad' && Z.playing !== Z.tts[k] && Z.queue.indexOf(Z.tts[k]) < 0) delete Z.tts[k]; }
     function quizVoiceOn() { return lsGet(QZ_VOICE) !== '0' && !!quizKey() && !quizVoiceDown(); }
     /** «Простой» запрос к Gemini (ключ в адресе, тело text/plain — без CORS-предзапроса). cb(код, JSON или null). */
     function quizGem(method, path, body, ms, cb) {
@@ -360,8 +360,10 @@
         var Z = qz(), e = Z.tts[text], keys, i, x;
         o = o || {};
         if (!text || !quizVoiceOn()) return null;
-        if (e && !(e.st === 'bad' && Date.now() - (e.badAt || 0) > 60000)) {   // неудачную — заново через минуту
+        if (e && !(e.st === 'bad' && Date.now() >= (e.retryAt || (e.badAt || 0) + 60000))) {   // неудачную — заново через минуту, после лимита — когда модель вернётся
             if (o.pin) e.pin = true;
+            if (!o.low) e.low = false;
+            if (o.first && e.lowQ) { Z.tq.splice(Z.tq.indexOf(e), 1); Z.tq.unshift(e); }
             if (!o.low && e.lowQ) quizTtsGo(e);                                // нужна сейчас — без очереди
             return e;
         }
@@ -371,8 +373,9 @@
             if (Z.playing === x || Z.queue.indexOf(x) >= 0 || x.pin || x.lowQ) continue;
             quizFree(x); delete Z.tts[keys[i]];
         }
-        e = Z.tts[text] = { st: 'load', url: '', wait: [], dropped: false, pin: !!o.pin, text: text };
-        if (o.low && Z.fly > 0) { e.lowQ = true; Z.tq.push(e); return e; }
+        e = Z.tts[text] = { st: 'load', url: '', wait: [], dropped: false, pin: !!o.pin, text: text, low: !!o.low };
+        // «впрок» — по одному и только когда нет других запросов; o.first — срочное «впрок» (ответ, следующий вопрос) — в начало очереди
+        if (o.low && (Z.fly > 0 || Z.tqT)) { e.lowQ = true; if (o.first) Z.tq.unshift(e); else Z.tq.push(e); return e; }
         quizTtsGo(e);
         return e;
     }
@@ -394,9 +397,14 @@
         quizTtsModels(function (all) {
             var now = Date.now(), list = [], q, soon = 0;
             for (q = 0; q < all.length; q++) if (!(Z.ttsOut[all[q]] > now)) list.push(all[q]); else if (!soon || Z.ttsOut[all[q]] < soon) soon = Z.ttsOut[all[q]];
-            if (!list.length) {                                                  // все модели ключа на паузе (лимит) — фразу пропускаем, без запросов
-                e.st = 'bad'; log('викторина: голос — лимит запросов ключа, фраза пропущена');
-                if (soon - now > 600000 && !e.dropped) quizFail(true);          // дневной лимит — голос выключен, в лобби — «ОК: новый ключ»
+            if (!list.length) {                                                  // все модели ключа на паузе (лимит) — без запросов
+                if (soon - now > 600000) { e.st = 'bad'; log('викторина: голос — дневной лимит ключа'); if (!e.dropped) quizFail(true); return quizTtsDone(e); }   // голос выключен, в лобби — «ОК: новый ключ»
+                if (e.low && !e.dropped) {                                       // «впрок» — ждём модель, а не сжигаем очередь (ревью P2)
+                    e.fly = false; Z.fly = Math.max(0, Z.fly - 1); e.lowQ = true; Z.tq.unshift(e);
+                    clearTimeout(Z.tqT); Z.tqT = setTimeout(quizTqKick, soon - now + 100);
+                    return;
+                }
+                e.st = 'bad'; e.retryAt = soon; log('викторина: голос — лимит запросов ключа, фраза пропущена');   // нужна сейчас — молча; снова, когда модель вернётся
                 return quizTtsDone(e);
             }
             if (Z.win && list.indexOf(Z.win) > 0) { list.splice(list.indexOf(Z.win), 1); list.unshift(Z.win); }   // сперва модель, что уже озвучивала
@@ -444,6 +452,7 @@
     /** Звук экрана: один AudioContext на открытый экран — создаётся по надобности, закрывается с экраном (quizMusicOff). */
     function quizAc() {
         var AC = window.AudioContext || window.webkitAudioContext, c, d, i, A;
+        if (qz().paused) return null;                                          // экран закрыт другой активностью — тишина (ревью P3)
         if (QA) { try { if (QA.c.state === 'suspended' && QA.c.resume) QA.c.resume(); } catch (e) {} return QA; }
         if (!AC || lsGet('bs_quiz_music') === 'false') return null;
         try {
@@ -510,6 +519,8 @@
         bed = !A.on ? 0 : A.tick ? QM_VOL * 0.2 : v ? QM_VOL * 0.35 : QM_VOL;
         try { t = A.c.currentTime; A.mel.gain.setTargetAtTime(mel, t, mel ? 0.4 : 0.05); A.bed.gain.setTargetAtTime(bed, t, 0.15); } catch (e) {}
     }
+    /** Музыку — стоп (звуки игры остаются): игра кончилась, вернулись к игрокам. */
+    function quizMusicStop() { var A = QA; if (!A || !A.on) return; A.on = false; A.tick = false; clearTimeout(A.tm); quizMusicLevel(); }
     function quizTickMode(on) { if (QA && QA.tick !== !!on) { QA.tick = !!on; quizMusicLevel(); } }
     /** Звук игры: new — новый вопрос, tick — секунда (hi — последние три), end — время вышло, ok — правильный ответ,
      *  win — фанфары, join — вход игрока. Короткие и тише голоса. */
@@ -536,12 +547,20 @@
         if (e.fly) { e.fly = false; Z.fly = Math.max(0, Z.fly - 1); }
         if (e.st === 'bad') e.badAt = Date.now();
         e.wait = []; for (i = 0; i < w.length; i++) w[i]();
+        if (!Z.tqT) quizTqKick();                                          // модели на паузе — очередь «впрок» ждёт свой таймер
+    }
+    /** Следующая фраза «впрок» — когда нет других запросов. */
+    function quizTqKick() {
+        var Z = qz(), n;
+        Z.tqT = 0;
         while (!Z.fly && Z.tq.length) { n = Z.tq.shift(); n.lowQ = false; if (!n.dropped && n.st === 'load' && Z.tts[n.text] === n) { quizTtsGo(n); break; } }
     }
     /** Сказать. after = false — вместо всего, что ждёт (звучащее обрывается, когда новая фраза готова); after = true — в очередь
      *  за звучащим и ждущими (вступление договорится до вопроса — ревью ТВ). Запросов, которые потом выбросят, нет. */
     function quizSay(text, after) {
-        var Z = qz(), e = quizTtsPre(text);
+        var Z = qz(), e;
+        if (Z.paused) return;                                      // экран закрыт другой активностью — ведущий молчит
+        e = quizTtsPre(text);
         if (!e) return;
         if (!after) { Z.queue = []; Z.cut = true; }
         if (Z.queue.indexOf(e) < 0) Z.queue.push(e);
@@ -570,7 +589,7 @@
     function quizStop() { var Z = qz(), a = Z.audio, e = Z.playing; Z.audio = null; Z.playing = null; if (a) { try { a.pause(); a.onended = a.onerror = null; a.removeAttribute('src'); } catch (x) {} } if (e && e.dropped) quizFree(e); }
     /** Замолчать: звучащее и очередь. */
     function quizHush() { var Z = qz(); Z.queue = []; Z.cut = false; Z.sayN++; quizStop(); quizMusicLevel(); }
-    function quizVoiceOff() { var Z = qz(), k; Z.tq = []; quizHush(); for (k in Z.tts) if (Z.tts.hasOwnProperty(k)) quizFree(Z.tts[k]); Z.tts = {}; }
+    function quizVoiceOff() { var Z = qz(), k; Z.tq = []; clearTimeout(Z.tqT); Z.tqT = 0; quizHush(); for (k in Z.tts) if (Z.tts.hasOwnProperty(k)) quizFree(Z.tts[k]); Z.tts = {}; }
     /** Падежи имени игрока — один запрос к текстовой модели при входе; cb(падежи или null). Память — на запуск. */
     function quizCases(name, cb) {
         var Z = qz(), k = name.toLowerCase(), plain = function (s) { return s.toLowerCase().replace(/ё/g, 'е'); };
@@ -622,10 +641,7 @@
             var top, lob, left, right, play, i, a, b, row, fin;
             quizCss();
             qz().screen = self;
-            (function () {   // гирлянда сверху (владелец 2026-12-30: «сделай праздничнее»)
-                var g = div('bs-qz-gar', html), ga = div('bs-qz-gar__a', g), gb = div('bs-qz-gar__b', g), k, cl = ['r', 'y', 'g', 'b'];
-                for (k = 0; k < 18; k++) div('bs-qz-gar__l bs-qz-gar__l--' + cl[k % 4], k % 2 ? gb : ga).style.left = (2.5 + k * 5.5) + '%';
-            })();
+            div('bs-qz-gar', html);   // гирлянда сверху (владелец 2026-12-30: «сделай праздничнее»): один узел, огоньки — фоном ::before/::after (бюджет DOM ≤200, правило 25)
             html.style.fontSize = ytEm() + 'px';                     // размер — от экрана (1em = ширина / 120), как у «YouTube»; fit() — при смене размера
             for (i = 0; i < 3; i++) div('bs-qz__sn bs-qz__sn' + i, html);   // три снежинки (::before), во время вопроса их нет
             top = div('bs-qz__top', html);
@@ -786,7 +802,7 @@
         function lost(why) {
             if (dead) return;
             var B = quizApi();
-            clearAll(); clearTimeout(timers.poll); quizHush();
+            clearAll(); clearTimeout(timers.poll); quizHush(); quizMusicStop();
             if (G.lan && B) B.quizSvc('POST', '/quiz/stop', { secret: G.secret }, function () {});   // служба жива (медленная) — старую комнату закрыть
             netClose();                                           // телефонам через интернет — «игра закончилась» (ревью P2-3)
             G.cur = null; G.qs = []; G.pl = []; G.lost = true; G.pollBad = 0; G.mode = '';
@@ -1006,8 +1022,8 @@
                 if (cb) cb(ok ? j : null);
             });
         }
-        /** Фразы про игрока — заранее (имя известно со входа): «быстрее всех» и «теперь впереди» звучат без задержки. */
-        function quizWarm(p) { if (dead || !p) return; quizTtsPre(quizPhrase('fast', p), { pin: true, low: true }); quizTtsPre(quizPhrase('lead', p), { pin: true, low: true }); }
+        /** «Быстрее всех …» — заранее, со входа игрока (имя уже известно). «Теперь впереди …» — во время вопроса, двоим, кто может обойти лидера. */
+        function quizWarm(p) { if (!dead && p) quizTtsPre(quizPhrase('fast', p), { pin: true, low: true }); }
         function byPid(pid) { for (var i = 0; i < G.pl.length; i++) if (G.pl[i].pid === pid) return G.pl[i]; return null; }
         function onJoin(m) {
             var n = typeof m.n === 'string' ? m.n.replace(/[\u0000-\u001f<>&"`]/g, '').slice(0, 20) : '', p, c = m.c | 0;   // апостроф остаётся (O'tkir)
@@ -1058,7 +1074,8 @@
             if (G.cur.x2) { quizSay(QZ_SAY_X2, !!G.sayAfter); G.sayAfter = true; }   // последний вопрос — очки ×2 (владелец: «сделай интереснее»)
             quizSay(q.q, !!G.sayAfter); G.sayAfter = false;
             G.cur.revT = 'Правильный ответ — ' + s.a[s.c] + '.';
-            quizTtsPre(G.cur.revT, { low: true });                              // ответ озвучиваем заранее, пока идёт вопрос
+            quizTtsPre(G.cur.revT, { low: true, first: true });
+            if (G.i > 0) G.pl.slice().sort(function (a, b) { return b.s - a.s; }).filter(function (p) { return p.pid !== G.lead; }).slice(0, 2).forEach(function (p) { quizTtsPre(quizPhrase('lead', p), { low: true }); });                              // ответ озвучиваем заранее, пока идёт вопрос
             var c0 = G.cur;
             // after — последнее событие, которое ТВ уже прочёл: вошедшие позже (ТВ их ещё не знает) — со следующего вопроса (ревью P2-1)
             var askB = { n: G.cur.n, go: QZ_GO, T: T, Tk: T + QZ_KID, q: q.q, a: s.a, after: G.seq }, tries = 0;
@@ -1095,6 +1112,7 @@
             left = Math.max(0, Math.ceil((c.endL - now) / 1000));
             txt(E.sec, left + ' с');
             if (left >= 1 && left <= 5 && c.tk !== left) { c.tk = left; quizTickMode(true); quizSfx('tick', left <= 3); }   // последние 5 секунд — тиканье
+            if (!left) quizTickMode(false);                              // время на табло вышло (у «Ребёнка» ещё 5 с) — тиканье кончилось
             if (now >= c.endMax + (G.net ? QZ_NET_GRACE : QZ_GRACE)) return lastPoll();
             if (now >= c.endMax && !c.timeSaid) { c.timeSaid = true; quizSfx('end'); quizSay(QZ_SAY_END); }   // когда вышло время у всех, и у «Ребёнка»
             timers.step = setTimeout(step, now < c.endL ? Math.min(1000, (c.endL - now) % 1000 + 10) : Math.min(500, c.endMax + (G.net ? QZ_NET_GRACE : QZ_GRACE) - now + 5));
@@ -1140,8 +1158,8 @@
             // своей фразой следом: сменился лидер — «Теперь впереди …», иначе — кто быстрее всех (обе — заранее, со входа игрока)
             quizSay(lead && G.lead && lead !== G.lead ? quizPhrase('lead', byPid(lead)) : best ? quizPhrase('fast', best) : QZ_SAY_NONE, true);
             if (lead) G.lead = lead;
-            if (G.i + 1 >= G.qs.length) quizTtsPre(finalText(), { low: true });   // последний — итог игры заранее
-            else { if ((G.i + 1) % 5 === 0) quizTtsPre(QZ_SAY_BOARD, { low: true }); quizTtsPre(G.qs[G.i + 1].q, { low: true }); }   // таблица и следующий вопрос — заранее
+            if (G.i + 1 >= G.qs.length) quizTtsPre(finalText(), { low: true, first: true });   // последний — итог игры заранее
+            else { quizTtsPre(G.qs[G.i + 1].q, { low: true, first: true }); if ((G.i + 1) % 5 === 0) quizTtsPre(QZ_SAY_BOARD, { low: true, first: true }); }   // таблица (нужна раньше — встаёт первой) и следующий вопрос — заранее
             timers.next = setTimeout(next, QZ_REV);
         }
         function next() {
@@ -1186,7 +1204,7 @@
             paint();
         }
         function toLobby() {
-            clearAll();
+            clearAll(); quizMusicStop();
             G.cur = null; G.qs = [];
             for (var i = 0; i < G.pl.length; i++) G.pl[i].s = 0;
             setPh('lobby'); area = G.pl.length ? 'start' : 'set';
@@ -1412,7 +1430,7 @@
         function hold() {
             if (G.ph === 'hold') return;
             G.held = G.ph;
-            clearAll(); quizHush();
+            clearAll(); quizHush(); quizTickMode(false);
             if (G.ph === 'q') G.cur = null;
             setPh('hold');
             txt(E.pauseT, 'Пауза');
@@ -1428,6 +1446,7 @@
         }
         this.start = function () {
             if (dead) return;
+            qz().paused = false;
             var C = Lampa.Controller;
             C.add('content', {
                 link: self,
@@ -1444,13 +1463,13 @@
             // меню закрыли снаружи (поверх открыли другой экран): пульт не должен остаться мёртвым (ревью P3-6)
             if (menuOpen) { menuOpen = false; menuAct = null; if (G.ph === 'hold') back(); }
         };
-        this.pause = function () { quizUnder(false); quizHush(); quizMusicOff(); };   // экран закрыла другая активность — голос и музыка молчат
+        this.pause = function () { qz().paused = true; quizUnder(false); quizHush(); quizMusicOff(); };   // экран закрыла другая активность — голос и музыка молчат
         this.stop = function () {};
         this.destroy = function () {
             var B = quizApi();
             dead = true;
             quizMusicOff();
-            (function () { var Z = qz(), k; Z.tq = []; for (k in Z.tts) if (Z.tts.hasOwnProperty(k)) Z.tts[k].pin = false; })();   // закреплённые фразы — до следующей игры не держим
+            (function () { var Z = qz(), k; Z.tq = []; clearTimeout(Z.tqT); Z.tqT = 0; for (k in Z.tts) if (Z.tts.hasOwnProperty(k)) Z.tts[k].pin = false; })();   // закреплённые фразы — до следующей игры не держим
             clearAll(); clearTimeout(timers.poll); clearTimeout(timers.fit); clearTimeout(timers.lob);
             window.removeEventListener('resize', onResize);
             quizVoiceOff(); ytPairStop();
@@ -1487,17 +1506,16 @@
         var keep = '-webkit-flex-shrink:0;flex-shrink:0';
         // кольцо фокуса внутри (предки с overflow его не срежут): 4 px жёлтое на тёмном — контраст больше 10:1 (правило 25)
         var RING = 'box-shadow:inset 0 0 0 4px ' + SUN;
+        // огонёк гирлянды: лампочка и мягкое свечение того же цвета (прозрачный край — тем же цветом: без серой каймы в старом Chromium)
+        var bulb = function (rgb, x) { var at = ' at ' + x + 'em 1.15em,'; return 'radial-gradient(.38em .52em' + at + 'rgba(' + rgb + ',1) 0,rgba(' + rgb + ',1) 75%,rgba(' + rgb + ',0) 100%),radial-gradient(1.1em 1.1em' + at + 'rgba(' + rgb + ',.45) 0,rgba(' + rgb + ',0) 100%)'; };
         var c = '.bs-qz{position:relative;height:100%;box-sizing:border-box;' + col + ';padding:3.4em 6.4em;padding-top:-webkit-calc(5vh + .4em);padding-top:calc(5vh + .4em);padding-bottom:-webkit-calc(5vh + 3.4em);padding-bottom:calc(5vh + 3.4em);' +
             // по бокам — не меньше 5 % ширины и на широком (21:9) экране, где 1em взят от высоты (на 16:9 — те же 6,4em)
             'padding-left:-webkit-calc(5vw + .4em);padding-left:calc(5vw + .4em);padding-right:-webkit-calc(5vw + .4em);padding-right:calc(5vw + .4em);color:' + SCR + ';background:' + NIGHT + ' radial-gradient(ellipse at 88% 100%,rgba(140,24,40,.45) 0,rgba(140,24,40,0) 45%) no-repeat,radial-gradient(ellipse at 18% 0,#14513A 0,#0C2233 42%,#081020 78%) no-repeat;overflow:hidden;line-height:1.25}' +
             // появление: вопрос и ответы по очереди, пьедестал растёт — только transform/opacity (правило 25)
             '.bs-qz-gar{position:absolute;left:0;right:0;top:0;height:2.6em;pointer-events:none;z-index:0;border-top:.18em solid rgba(20,60,40,.9)}' +
-            '.bs-qz-gar__a,.bs-qz-gar__b{position:absolute;left:0;right:0;top:0;bottom:0}' +
-            '.bs-qz-gar__b{-webkit-animation:qzTw 1.6s steps(2,end) infinite;animation:qzTw 1.6s steps(2,end) infinite}' +
-            '.bs-qz-gar__a{-webkit-animation:qzTw 1.6s steps(2,end) .8s infinite;animation:qzTw 1.6s steps(2,end) .8s infinite}' +
-            '.bs-qz-gar__l{position:absolute;top:.5em;width:.7em;height:1em;margin-left:-.35em;border-radius:50% 50% 45% 45%}' +
-            '.bs-qz-gar__l--r{background:#FF4D5E;box-shadow:0 0 .6em #FF4D5E}.bs-qz-gar__l--y{background:#FFD24A;box-shadow:0 0 .6em #FFD24A}' +
-            '.bs-qz-gar__l--g{background:#4DE38A;box-shadow:0 0 .6em #4DE38A}.bs-qz-gar__l--b{background:#5AB8FF;box-shadow:0 0 .6em #5AB8FF}' +
+            '.bs-qz-gar:before,.bs-qz-gar:after{content:"";position:absolute;left:0;right:0;top:0;bottom:0;background-repeat:repeat-x;background-size:16em 2.6em;-webkit-animation:qzTw 1.6s steps(2,end) infinite;animation:qzTw 1.6s steps(2,end) infinite}' +
+            '.bs-qz-gar:before{background-image:' + bulb('255,77,94', 2) + ',' + bulb('77,227,138', 10) + '}' +
+            '.bs-qz-gar:after{background-image:' + bulb('255,210,74', 6) + ',' + bulb('90,184,255', 14) + ';-webkit-animation-delay:.8s;animation-delay:.8s}' +
             '@-webkit-keyframes qzTw{from{opacity:1}to{opacity:.35}}@keyframes qzTw{from{opacity:1}to{opacity:.35}}' +
             '@-webkit-keyframes qzIn{from{opacity:0;-webkit-transform:translateY(.8em)}to{opacity:1;-webkit-transform:none}}@keyframes qzIn{from{opacity:0;transform:translateY(.8em)}to{opacity:1;transform:none}}' +
             '@-webkit-keyframes qzUp{from{-webkit-transform:scaleY(0)}to{-webkit-transform:none}}@keyframes qzUp{from{transform:scaleY(0)}to{transform:none}}' +
