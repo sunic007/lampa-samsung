@@ -12364,6 +12364,8 @@ var BSStream = (function () {
     function quizKey() { var k = ''; try { k = ytKeyGet(); } catch (e) { k = ''; } return k; }
     /** Голос выключен на 10 минут после 3 неудач подряд (ключ не принят, нет сети) — ревью ТВ. */
     function quizVoiceDown() { return qz().offUntil > Date.now(); }
+    /** Новый ключ: голос сразу, без 10 минут простоя; неудачные фразы и модели прежнего ключа забыты. */
+    function quizKeyNew() { var Z = qz(), k; Z.offUntil = 0; Z.fails = 0; Z.models = null; Z.ttsOut = {}; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].st === 'bad' && Z.playing !== Z.tts[k] && Z.queue.indexOf(Z.tts[k]) < 0) delete Z.tts[k]; }
     function quizVoiceOn() { return lsGet(QZ_VOICE) !== '0' && !!quizKey() && !quizVoiceDown(); }
     /** «Простой» запрос к Gemini (ключ в адресе, тело text/plain — без CORS-предзапроса). cb(код, JSON или null). */
     function quizGem(method, path, body, ms, cb) {
@@ -12451,8 +12453,8 @@ var BSStream = (function () {
             (function next(k) {
                 if (e.dropped) { e.st = 'bad'; return quizTtsDone(e); }
                 if (k >= list.length) { e.st = 'bad'; log('викторина: фраза не озвучена'); if (!e.dropped) quizFail(false); return quizTtsDone(e); }
-                quizGem('POST', 'models/' + list[k] + ':generateContent', { contents: [{ parts: [{ text: text }] }],
-                    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } } } } }, 30000, function (st, j) {
+                quizGem('POST', 'models/' + list[k] + ':generateContent', { contents: [{ parts: [{ text: quizFrost() ? QZ_FROST_SAY + text : text }] }],
+                    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: quizFrost() ? 'Algenib' : 'Charon' } } } } }, 30000, function (st, j) {
                     var parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || [], p, bad;
                     if (st === 429) Z.ttsOut[list[k]] = Date.now() + 3600000;
                     bad = st === 401 || st === 403 || (st === 400 && /API_KEY_INVALID|API key not valid/.test(JSON.stringify(j || '')));
@@ -12469,6 +12471,11 @@ var BSStream = (function () {
         });
         return e;
     }
+    /** Голос Деда Мороза (владелец 2026-12-30: «как дед мороз с эффектами»): бас, неторопливо, «Хо-хо-хо!»; звук чуть ниже.
+     *  Выключатель: localStorage bs_quiz_frost = 'false' — прежний ровный голос. */
+    var QZ_FROST_SAY = 'Read aloud in Russian as Ded Moroz, the kind Russian Grandfather Frost: a deep booming warm bass, slow, festive and jolly, smiling, a hearty laugh on "Хо-хо-хо". Say only this text: ';
+    function quizFrost() { return lsGet('bs_quiz_frost') !== 'false'; }
+    function quizHo(t) { return quizFrost() ? 'Хо-хо-хо! ' + t : t; }
     function quizTtsDone(e) { if (e.st === 'bad') e.badAt = Date.now(); var w = e.wait; e.wait = []; for (var i = 0; i < w.length; i++) w[i](); }
     /** Сказать. after = false — вместо всего, что ждёт (звучащее обрывается, когда новая фраза готова); after = true — в очередь
      *  за звучащим и ждущими (вступление договорится до вопроса — ревью ТВ). Запросов, которые потом выбросят, нет. */
@@ -12491,6 +12498,7 @@ var BSStream = (function () {
         try {
             a = Z.audio = new Audio(e.url); vol = parseInt(lsGet(QZ_VOL), 10);
             a.volume = (QZ_VOLS.indexOf(vol) >= 0 ? vol : 100) / 100;
+            if (quizFrost()) { a.preservesPitch = a.webkitPreservesPitch = a.mozPreservesPitch = false; a.defaultPlaybackRate = a.playbackRate = 0.93; }   // ниже и басистей
             Z.playing = e;
             a.onended = a.onerror = function () { if (Z.audio !== a) return; Z.audio = null; Z.playing = null; if (e.dropped) quizFree(e); quizPump(); };
             pr = a.play();
@@ -12963,7 +12971,7 @@ var BSStream = (function () {
             if (!G.qs.length) { try { Lampa.Noty.show('В этом наборе пока нет вопросов'); } catch (e) {} return; }
             for (i = 0; i < G.pl.length; i++) G.pl[i].s = 0;
             G.i = 0; G.chimed = false;
-            quizSay(again ? 'Ещё одна игра! Поехали.' : 'Начинаем игру! Слушайте внимательно.');
+            quizSay(quizHo(again ? 'Ещё одна игра! Поехали.' : 'Начинаем игру! Слушайте внимательно.'));
             G.sayAfter = true;                                     // вопрос — после вступления, не вместо него
             ask();
         }
@@ -13060,7 +13068,7 @@ var BSStream = (function () {
             if (dead) return;
             if (G.i + 1 >= G.qs.length) return final();
             G.i++;
-            if (G.i % 5 === 0) { setPh('board'); paintBoard(); push(); quizSay('Промежуточные итоги. Смотрим, кто впереди!'); G.sayAfter = true; G.boardEnd = Date.now() + QZ_BOARD; timers.next = setTimeout(ask, QZ_BOARD); boardTick(); return; }
+            if (G.i % 5 === 0) { setPh('board'); paintBoard(); push(); quizSay(quizHo('Промежуточные итоги. Смотрим, кто впереди!')); G.sayAfter = true; G.boardEnd = Date.now() + QZ_BOARD; timers.next = setTimeout(ask, QZ_BOARD); boardTick(); return; }
             ask();
         }
         /** Таблица: подсказка «через N с» обновляется раз в секунду. */
@@ -13074,7 +13082,7 @@ var BSStream = (function () {
             paintFinal();
             appear(E.final);
             push();
-            quizSay('Игра окончена! ' + (l[0] && l[0].s > 0 ? quizPhrase('win', l[0]) : 'Спасибо всем за игру!'));
+            quizSay(quizHo('Игра окончена! ') + (l[0] && l[0].s > 0 ? quizPhrase('win', l[0]) : 'Спасибо всем за игру!'));
             paint();
         }
         /* «Бой курантов»: 31 декабря после 23:55 игра встаёт, на экране отсчёт до полуночи по часам ТВ, в полночь — «С Новым годом!» */
@@ -13085,7 +13093,7 @@ var BSStream = (function () {
             var tick = function () {
                 var d = new Date(), mid = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0).getTime(), left = mid - d.getTime(), m, s;
                 if (dead || G.ph !== 'pause') return;
-                if (d.getMonth() === 0 && d.getDate() === 1) { txt(E.pauseT, 'С Новым годом!'); quizSay('С Новым годом! Счастья, здоровья и чудес! А теперь продолжаем игру.'); G.sayAfter = true; timers.next = setTimeout(ask, 12000); return; }
+                if (d.getMonth() === 0 && d.getDate() === 1) { txt(E.pauseT, 'С Новым годом!'); quizSay(quizHo('С Новым годом! Счастья, здоровья и чудес! А теперь продолжаем игру.')); G.sayAfter = true; timers.next = setTimeout(ask, 12000); return; }
                 m = Math.floor(left / 60000); s = Math.floor(left / 1000) % 60;
                 txt(E.pauseT, 'До Нового года ' + m + ':' + (s < 10 ? '0' : '') + s);
                 timers.next = setTimeout(tick, 1000 - (d.getTime() % 1000) + 5);
@@ -13121,7 +13129,7 @@ var BSStream = (function () {
             txt(E.plT, G.pl.length ? 'Игроки · ' + G.pl.length + ' из ' + QZ_MAX : 'Игроки — ждём первого');
             txt(E.rows.set.bsK, 'Набор'); txt(E.rows.set.bsV, '‹ ' + setName(G.set) + ' ›');
             txt(E.rows.num.bsK, 'Вопросов'); txt(E.rows.num.bsV, '‹ ' + G.N + ' ›');
-            txt(E.rows.voice.bsK, 'Голос ведущего'); txt(E.rows.voice.bsV, !v ? 'Включить голос ведущего (QR)' : quizVoiceDown() ? 'Голос недоступен — попробую через 10 минут' : on ? '‹ Вкл ›' : '‹ Выкл ›');
+            txt(E.rows.voice.bsK, 'Голос ведущего'); txt(E.rows.voice.bsV, !v ? 'Включить голос ведущего (QR)' : quizVoiceDown() ? 'Голос недоступен — ОК: новый ключ' : on ? '‹ Вкл ›' : '‹ Выкл ›');
             txt(E.rows.vol.bsK, 'Громкость голоса'); txt(E.rows.vol.bsV, '‹ ' + vol + '% ›');
             flip(E.rows.vol, 'hide', !v || !on);
             // «Не открывается?» — другой способ (Wi‑Fi ↔ интернет) или другая ссылка, где Wi‑Fi нет (правило 17)
@@ -13221,7 +13229,7 @@ var BSStream = (function () {
             fEl = el;
             if (el) flip(el, 'focus', true);
             h = G.ph === 'lobby' ? (area === 'pl' ? 'ОК на игроке — убрать его из игры' : area === 'start' ? (G.lost ? 'ОК — начать заново: появится новый QR-код' : !hasRoom() ? (G.wait ? 'Готовим QR-код для телефонов…' : 'Телефонам некуда подключиться — игру не начать') : G.pl.length ? 'ОК — начать игру' : 'Ждём игроков: отсканируйте QR-код телефоном') :
-                area === 'voice' && !quizKey() ? 'ОК — подключить свой ключ Gemini с телефона' : area === 'way' ? (G.lanOk || G.wait ? 'ОК — другой способ: через интернет или по Wi‑Fi' : 'ОК — другая ссылка на ту же игру') : 'Влево и вправо — изменить')
+                area === 'voice' ? (!quizKey() ? 'ОК — подключить свой ключ Gemini с телефона' : 'ОК — сменить ключ Gemini · влево и вправо — вкл/выкл') : area === 'way' ? (G.lanOk || G.wait ? 'ОК — другой способ: через интернет или по Wi‑Fi' : 'ОК — другая ссылка на ту же игру') : 'Влево и вправо — изменить')
                 : G.ph === 'board' ? 'ОК — дальше · следующий вопрос через ' + Math.max(1, Math.ceil(((G.boardEnd || 0) - Date.now()) / 1000)) + ' с' : G.ph === 'q' ? '«Назад» — пауза' : G.ph === 'rev' ? 'ОК — следующий вопрос' : G.ph === 'final' ? 'Влево, вправо и ОК — что дальше' : G.ph === 'pause' ? '«Назад» — пауза' : '';
             txt(E.hint, h);
         }
@@ -13252,7 +13260,7 @@ var BSStream = (function () {
             if (G.ph === 'lobby') {
                 if (area === 'start') return G.lost ? restart() : startGame(false);
                 if (area === 'pl') return kickAsk(G.pl[G.plAt]);
-                if (area === 'voice' && !quizKey()) return pairShow();
+                if (area === 'voice') return pairShow();   // ОК — подключить или сменить ключ (владелец 2026-12-30: ключ было не сменить)
                 if (area === 'way') return wayNext();
                 return change(1);
             }
@@ -13284,7 +13292,7 @@ var BSStream = (function () {
             var close = function () { ytPairStop(); menuOpen = false; try { Lampa.Modal.close(); } catch (e) {} try { Lampa.Controller.toggle('content'); } catch (e) {} };
             url = ytPairStart({ note: function (t) { txt(note, t); },
                 done: function () {
-                    close(); lsSet(QZ_VOICE, '1'); qz().offUntil = 0; qz().fails = 0;   // новый ключ — пробуем голос сразу
+                    close(); lsSet(QZ_VOICE, '1'); quizKeyNew();   // новый ключ — пробуем голос сразу
                     try { Lampa.Noty.show('Голос ведущего включён'); } catch (e) {}
                     G.pl.forEach(function (p) { quizCases(p.n, function (cs) { p.cs = cs; }); });
                     paintLobby();
