@@ -12363,12 +12363,12 @@ var BSStream = (function () {
     }
 
     /* --- голос ведущего (Gemini по ключу человека) --- */
-    function qz() { return S.qz || (S.qz = { tq: [], tqT: 0, fly: 0, win: '', winOld: false, noInt: false, txtBad: {}, paused: false, tts: {}, ttsOut: {}, models: null, audio: null, playing: null, queue: [], cut: false, cases: {}, sayN: 0, fails: 0, offUntil: 0 }); }
+    function qz() { return S.qz || (S.qz = { tq: [], tqT: 0, fly: 0, win: '', winOld: false, noInt: false, txtBad: {}, txtPlain: {}, paused: false, tts: {}, ttsOut: {}, models: null, audio: null, playing: null, queue: [], cut: false, cases: {}, sayN: 0, fails: 0, offUntil: 0 }); }
     function quizKey() { var k = ''; try { k = ytKeyGet(); } catch (e) { k = ''; } return k; }
     /** Голос выключен на 10 минут после 3 неудач подряд (ключ не принят, нет сети) — ревью ТВ. */
     function quizVoiceDown() { return qz().offUntil > Date.now(); }
     /** Новый ключ: голос сразу, без 10 минут простоя; неудачные фразы и модели прежнего ключа забыты. */
-    function quizKeyNew() { var Z = qz(), k; Z.offUntil = 0; Z.fails = 0; Z.models = null; Z.ttsOut = {}; Z.win = ''; Z.winOld = false; Z.noInt = false; Z.txtBad = {}; clearTimeout(Z.tqT); Z.tqT = 0; for (k in Z.cases) if (Z.cases.hasOwnProperty(k) && !Z.cases[k]) delete Z.cases[k]; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].st === 'bad' && Z.playing !== Z.tts[k] && Z.queue.indexOf(Z.tts[k]) < 0) delete Z.tts[k]; }
+    function quizKeyNew() { var Z = qz(), k; Z.offUntil = 0; Z.fails = 0; Z.models = null; Z.ttsOut = {}; Z.win = ''; Z.winOld = false; Z.noInt = false; Z.txtBad = {}; Z.txtPlain = {}; clearTimeout(Z.tqT); Z.tqT = 0; for (k in Z.cases) if (Z.cases.hasOwnProperty(k) && !Z.cases[k]) delete Z.cases[k]; for (k in Z.tts) if (Z.tts.hasOwnProperty(k) && Z.tts[k].st === 'bad' && Z.playing !== Z.tts[k] && Z.queue.indexOf(Z.tts[k]) < 0) delete Z.tts[k]; }
     function quizVoiceOn() { return lsGet(QZ_VOICE) !== '0' && !!quizKey() && !quizVoiceDown(); }
     /** «Простой» запрос к Gemini (ключ в адресе, тело text/plain — без CORS-предзапроса). cb(код, JSON или null). */
     function quizGem(method, path, body, ms, cb) {
@@ -12395,7 +12395,7 @@ var BSStream = (function () {
             var m = [], i, x, rank = function (s) { return /lite/.test(s) ? 0 : /flash/.test(s) ? 1 : 2; };
             for (i = 0; st === 200 && j && isArr(j.models) && i < j.models.length; i++) {
                 x = j.models[i];
-                if (x && typeof x.name === 'string' && /tts/i.test(x.name) && isArr(x.supportedGenerationMethods) && x.supportedGenerationMethods.join(',').indexOf('generateContent') >= 0) m.push(x.name.replace(/^models\//, ''));
+                if (x && typeof x.name === 'string' && /tts/i.test(x.name) && (!isArr(x.supportedGenerationMethods) || /generateContent|nteraction/i.test(x.supportedGenerationMethods.join(',')))) m.push(x.name.replace(/^models\//, ''));
             }
             m.sort(function (a, b) { return (rank(a) - rank(b)) || (a < b ? 1 : a > b ? -1 : 0); });
             log('викторина: голос — моделей ' + m.length + (st === 200 ? '' : ' (список не получен: ' + st + ')'));
@@ -12477,19 +12477,24 @@ var BSStream = (function () {
      *  дословно, стиль — отдельным полем speech_metadata.style (вслух не звучит), голос — generation_config.speech_config.
      *  Старые модели — generateContent со speechConfig. Модель, что уже ответила по-старому, сразу спрашиваем по-старому. */
     var QZ_STYLE = 'warm, jolly and festive';   // коротко и только подача (документация: без возраста и пола, лишний текст — дрейф голоса)
-    function quizTtsInt(m) { var Z = qz(), v = /gemini-(\d+)\.(\d+)/.exec(m); if (Z.noInt || (m === Z.win && Z.winOld)) return false; return !!v && (+v[1] > 3 || (+v[1] === 3 && +v[2] >= 8)); }
+    function quizTtsV38(m) { var v = /gemini-(\d+)(?:\.(\d+))?-/.exec(m); return !!v && (+v[1] > 3 || (+v[1] === 3 && +(v[2] || 0) >= 8)); }
+    function quizTtsInt(m) { var Z = qz(); return quizTtsV38(m) && !Z.noInt && !(m === Z.win && Z.winOld); }
     /** cb(код, JSON, {b64, mime} | null). */
     function quizTtsCall(m, text, viaInt, cb) {
         var voice = quizFrost() ? 'Algenib' : 'Charon', t;
         if (viaInt) {
             t = { type: 'text', text: text };
             if (quizFrost()) t.annotations = [{ type: 'speech_metadata', style: QZ_STYLE }];
-            return quizGem('POST', 'interactions', { model: m, input: [{ type: 'user_input', content: [t] }], response_format: { type: 'audio' }, generation_config: { speech_config: [{ voice: voice }] } }, 30000, function (st, j) {
+            return quizGem('POST', 'interactions', { model: m, input: [{ type: 'user_input', content: [t] }], response_format: { type: 'audio' }, generation_config: { speech_config: [{ voice: voice }] }, store: false }, 20000, function (st, j) {   // store:false — фразы с именами игроков Google не хранит
                 cb(st, j, st === 200 ? quizIntAudio(j) : null);
             });
         }
-        quizGem('POST', 'models/' + m + ':generateContent', { contents: [{ parts: [{ text: text }] }],
-            generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } }, 30000, function (st, j) {
+        // 3.8 через generateContent (запасной путь, страница документации «(generateContent)»): голос — voiceConfig.voice, стиль — полем части;
+        // старые модели (2.5, 3.1-preview; Google отключает их 30.01.2027) — prebuiltVoiceConfig.voiceName, без стиля
+        var v38 = quizTtsV38(m), part = { text: text };
+        if (v38 && quizFrost()) part.speechMetadata = { style: QZ_STYLE };
+        quizGem('POST', 'models/' + m + ':generateContent', { contents: [{ role: 'user', parts: [part] }],
+            generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: v38 ? { voice: voice } : { prebuiltVoiceConfig: { voiceName: voice } } } } }, 30000, function (st, j) {
             var parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || [], p;
             for (p = 0; st === 200 && p < parts.length; p++) if (parts[p] && parts[p].inlineData && parts[p].inlineData.data) return cb(st, j, { b64: parts[p].inlineData.data, mime: parts[p].inlineData.mimeType });
             cb(st, j, null);
@@ -12498,6 +12503,8 @@ var BSStream = (function () {
     /** Звук из ответа Interactions: steps[] → type model_output → content[] → type audio (последний) → data (WAV, base64); или output_audio. */
     function quizIntAudio(j) {
         var s = j && j.steps, i, k, c, a = null;
+        // ответ может прийти массивом: так Interactions отдаёт ошибки ([{error}] — проверено живым запросом 2026-12-30) — ищем в каждом элементе
+        if (isArr(j)) { for (i = 0; i < j.length; i++) a = quizIntAudio(j[i]) || a; return a; }
         if (j && j.output_audio && j.output_audio.data) return { b64: j.output_audio.data, mime: j.output_audio.mime_type || j.output_audio.mimeType || '' };
         for (i = 0; isArr(s) && i < s.length; i++) if (s[i] && s[i].type === 'model_output' && isArr(s[i].content))
             for (k = 0; k < s[i].content.length; k++) { c = s[i].content[k]; if (c && c.type === 'audio' && c.data) a = { b64: c.data, mime: c.mime_type || c.mimeType || '' }; }
@@ -12523,29 +12530,37 @@ var BSStream = (function () {
                 return quizTtsDone(e);
             }
             if (Z.win && list.indexOf(Z.win) > 0) { list.splice(list.indexOf(Z.win), 1); list.unshift(Z.win); }   // сперва модель, что уже озвучивала
-            (function next(k, old) {
+            // ist — чем кончился запрос Interactions этой фразы к этой модели (число): тогда это повтор прежним запросом
+            (function next(k, ist) {
                 if (e.dropped) { e.st = 'bad'; return quizTtsDone(e); }
                 if (k >= list.length) { e.st = 'bad'; log('викторина: фраза не озвучена'); if (!e.dropped) quizFail(false); return quizTtsDone(e); }
-                var m = list[k], viaInt = !old && quizTtsInt(m);
+                var m = list[k], viaInt = ist === undefined && quizTtsInt(m), trans = typeof ist === 'number' && (ist >= 500 || ist === 200);
                 quizTtsCall(m, text, viaInt, function (st, j, a) {
-                    var bad, js = '';
+                    var js = '', keyBad;
                     try { js = st === 200 ? '' : JSON.stringify(j || ''); } catch (x) {}
-                    bad = st === 401 || st === 403 || (st === 400 && /API_KEY_INVALID|API key not valid/.test(js));
-                    if (bad) { e.st = 'bad'; log('викторина: голос — ключ не принят (' + st + ')'); if (!e.dropped) quizFail(true); return quizTtsDone(e); }
+                    if (!viaInt && ist === 0 && st !== 0) Z.noInt = true;           // новый молчал, прежний ответил — Interactions недоступен с устройства (CORS), не сеть
+                    keyBad = (st === 400 || st === 401 || st === 403) && /API_KEY_INVALID|API key not valid/.test(js);
+                    // ключ не принят: прежний запрос — любой 401/403; новый — только явное «ключ неверный», иначе пробуем прежний (ревью: 403 на Interactions не глушит голос)
+                    if (keyBad || (!viaInt && (st === 401 || st === 403))) { e.st = 'bad'; log('викторина: голос — ключ не принят (' + st + ')'); if (!e.dropped) quizFail(true); return quizTtsDone(e); }
                     if (st === 429) { Z.ttsOut[m] = Date.now() + quizRetryMs(j); return next(k + 1); }
                     if (a) {
                         e.url = quizWav(a.b64, a.mime);
                         if (e.url && e.dropped) { quizFree(e); e.st = 'bad'; return quizTtsDone(e); }   // пока озвучивалась, её уже выбросили
-                        if (e.url) { e.st = 'ok'; Z.fails = 0; Z.win = m; Z.winOld = !viaInt; return quizTtsDone(e); }
+                        if (e.url) {
+                            e.st = 'ok'; Z.fails = 0; Z.win = m;
+                            // новый путь у модели отвергнут (4xx) — дальше сразу прежним; разовый сбой (5xx, без звука, тайм-аут) — в следующий раз снова новым
+                            Z.winOld = !viaInt && typeof ist === 'number' && ist >= 400 && ist < 500;
+                            return quizTtsDone(e);
+                        }
                     }
-                    // новый способ не прошёл (нет ответа — значит, недоступен с этого устройства) — та же модель по-старому
-                    if (viaInt) { if (st === 0) Z.noInt = true; log('викторина: голос — Interactions не принят (' + st + '), прежний запрос'); return next(k, true); }
+                    if (viaInt) { log('викторина: голос — Interactions не принят (' + st + '), прежний запрос'); return next(k, st); }
                     if (st === 0) { e.st = 'bad'; if (!e.dropped) quizFail(false); return quizTtsDone(e); }   // нет сети — другие модели не помогут
-                    // модель не принимает такой запрос (нет модели, чужие поля) — 6 часов её не пробуем: иначе каждая фраза платила лишний круг
-                    if (st === 404 || (st === 400 && /Unknown name|not supported|response_?modalit|speech_?config/i.test(js))) Z.ttsOut[m] = Date.now() + 21600000;
+                    // модель не принимает такой запрос — 6 часов её не пробуем (иначе каждая фраза платила лишний круг);
+                    // а если новый путь у неё сбоил разово — только минуту: через Interactions она, может быть, работает (ревью)
+                    if (st === 404 || (st === 400 && /Unknown name|not supported|response_?modalit|speech_?config/i.test(js))) Z.ttsOut[m] = Date.now() + (trans ? 60000 : 21600000);
                     next(k + 1);
                 });
-            })(0, false);
+            })(0);
         });
     }
     /** Голос Деда Мороза (владелец 2026-12-30: «как дед мороз с эффектами ого-го»): низкий хрипловатый голос Algenib и «Ого-го!»
@@ -12719,18 +12734,19 @@ var BSStream = (function () {
         (function next(i, plainCfg) {
             while (i < QZ_TEXT.length && Z.txtBad[QZ_TEXT[i]]) i++;
             if (i >= QZ_TEXT.length) { Z.cases[k] = null; return cb(null); }
+            plainCfg = plainCfg || !!Z.txtPlain[QZ_TEXT[i]];             // модель уже не приняла поля — сразу без них (не два запроса на имя)
             // модели 3.x думают по умолчанию, а мысли входят в maxOutputTokens (документация Gemini: thinking): думать минимально, токенов с запасом —
             // иначе при 200 ответ обрывался и игрок звучал «красным игроком». Поле не принято (400) — та же модель без temperature/thinkingConfig.
             var cfg = plainCfg ? { maxOutputTokens: 1024, responseMimeType: 'application/json' } : { temperature: 0, maxOutputTokens: 1024, responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: 'minimal' } };
             quizGem('POST', 'models/' + QZ_TEXT[i] + ':generateContent', { contents: [{ parts: [{ text: prompt }] }], generationConfig: cfg }, 12000, function (st, j) {
                 var o = null, t = '', ps, q;
-                if (st === 400 && !plainCfg) return next(i, true);
+                if (st === 400 && !plainCfg) { Z.txtPlain[QZ_TEXT[i]] = 1; return next(i, true); }
                 if (st === 404 || st === 400) Z.txtBad[QZ_TEXT[i]] = 1;     // нет такой модели у ключа — дальше её не спрашиваем
                 if (st !== 200) return next(i + 1);
                 ps = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || [];
                 for (q = 0; q < ps.length; q++) if (ps[q] && typeof ps[q].text === 'string' && !ps[q].thought) t += ps[q].text;   // мысли модели (thought) — не ответ
-                try { o = JSON.parse(t); } catch (e) { o = null; }
-                if (!quizCasesOk(o) || plain(o.им) !== plain(base)) o = null;
+                try { o = JSON.parse(t); } catch (e) { return next(i + 1); }   // ответ оборван или не JSON — следующая модель
+                if (!quizCasesOk(o) || plain(o.им) !== plain(base)) o = null;      // модель сказала «не имя» — так и запомним
                 Z.cases[k] = o;
                 cb(o);
             });
