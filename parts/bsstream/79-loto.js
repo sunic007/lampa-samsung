@@ -23,6 +23,7 @@
      *    касанием у лото нет (ревью 1, L1; правило 17). Гейта «Викторины» нет (телефоны не нужны). Выключатель — bs_loto = 'false'.
      *  • Итоги не пропускаются ритмичным ОК: пока на экране приз, кончивший партию, ОК ничего не делает (итоги — сами через
      *    LT_FIN_MS), на итогах ОК — не раньше LT_FIN_GUARD (ревью 1, L2).
+     *  • Цветные кнопки пульта на экране лото ничего не открывают: ядро показало бы «Закладки» поверх игры (ревью 1, L9).
      *  • Бюджет ТВ (правило 25): все узлы строятся один раз, ≤ 200 со скрытыми (6 карточек × 15 чисел — по узлу на число, без
      *    обёрток; подписи строк игроков — ::before), анимация только transform/opacity, CSS на flex (Chromium 47 без grid). */
     var C_LT = 'bs_loto', LT_OFF = 'bs_loto', LT_CFG = 'bs_loto_cfg', LT_GUARD = 700, LT_NICK_MS = 3000, LT_SAY_MAX = 15, LT_FIN_MS = 2600, LT_FIN_GUARD = 2000, LT_MIN = 2, LT_MAX = 6;
@@ -259,6 +260,17 @@
         function finSoon() { clearTimeout(timers.fin); timers.fin = setTimeout(function () { timers.fin = 0; finalGo(); }, LT_FIN_MS); }
         /** Уйти с экрана: голос и музыка — сразу (экран уберут через 200 мс, а новый может начаться раньше — ревью 1, L3). */
         function leave() { quizHush(); quizMusicOff(); quizLeave(); }
+        /** Цветные кнопки пульта (403–406): ядро открыло бы поверх игры «Закладки», «Нравится», «Позже», «Историю» (ревью 1, L9).
+         *  Глотаем их, пока лото на экране и пульт у него — как экран «YouTube» (76-youtube.js onKey): capture на window раньше
+         *  слушателя ядра (Keypad — window без capture). Окно ядра поверх (Select) и плеер — без изменений. */
+        function onColor(e) {
+            var c = e && e.keyCode, en = '';
+            if (dead || !e || c < 403 || c > 406) return;
+            try { en = Lampa.Controller.enabled().name; if (fn(Lampa.Player, 'opened') && Lampa.Player.opened()) return; } catch (x) { return; }
+            if (en !== 'content') return;
+            try { e.preventDefault(); e.stopImmediatePropagation(); } catch (x2) {}
+        }
+        function colorKeys(on) { try { window.removeEventListener('keydown', onColor, true); if (on) window.addEventListener('keydown', onColor, true); } catch (e) {} }
         /* --- лобби --- */
         function areas() { var l = ['n'], i; for (i = 0; i < G.n; i++) l.push('p' + i); l.push('mode', 'start'); return l; }
         function paintLobby() {
@@ -523,6 +535,7 @@
             C.toggle('content');
             try { document.body.classList.add('bs-lt-on'); } catch (e) {}
             window.removeEventListener('resize', onResize); window.addEventListener('resize', onResize);
+            colorKeys(true);                                       // цветные кнопки не открывают «Закладки» поверх игры (L9)
             fit();
             clearInterval(timers.sv); timers.sv = setInterval(saverKeep, QZ_SAVER_MS);   // заставка Lampa не закрывает идущую партию
             if (menuOpen) { menuOpen = false; menuAct = null; }   // меню закрыли снаружи — пульт не должен остаться мёртвым
@@ -539,6 +552,7 @@
             if (G.riddle) reveal();                                // число открыто (молча: пауза) с обычной надписью, не «Загадка!»
             quizHush(); quizMusicOff();
             clearInterval(timers.sv);
+            colorKeys(false);
             try { document.body.classList.remove('bs-lt-on'); } catch (e) {}
         };
         this.stop = function () {};
@@ -547,6 +561,7 @@
             clearTimeout(timers.nick); clearTimeout(timers.fin); clearInterval(timers.ch); clearInterval(timers.sv); clearTimeout(timers.ac);
             try { var sv = saver(); if (sv && sv.listener) { sv.listener.remove('start', saverStart); sv.listener.remove('stop', saverStop); } } catch (e) {}
             window.removeEventListener('resize', onResize);
+            colorKeys(false);
             try { document.body.classList.remove('bs-lt-on'); } catch (e) {}
             // ядро убирает экран через 200 мс после того, как начался предыдущий: за это время мог открыться новый экран со звуком
             // («Лото» снова, «Викторина») — общий звук, голос и паузу трогаем, только если они ещё наши (ревью 1, L3)

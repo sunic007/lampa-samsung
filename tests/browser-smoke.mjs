@@ -4196,8 +4196,8 @@ async function quizNetSmoke(variant, width) {
  * «Лото!» — итоги (пьедестал), «Ещё партию» с теми же именами; «Назад» — меню «Продолжить / Новая партия / Выйти».
  * Ревью 1: ОК во время надписи «Лото!» и сразу на итогах — итоги не пропускаются (L2); ▲ с призом и первое ←/→ после открытия —
  * тоже ≤ 16 мс при CPU ×6, раздача — замер с предупреждением (переход экрана раз в партию) (L3); «Лото» снова сразу после
- * выхода — звук не на паузе (L3); самые длинные надписи слева без обрезки (L7); без --loto-w — ещё телефон («Лото» нет) и
- * компьютер (подсказки клавиатуры) — lotoDevices (L1).
+ * выхода — звук не на паузе (L3); самые длинные надписи слева без обрезки (L7); цветные кнопки пульта (403–406) не открывают
+ * «Закладки» ядра поверх игры (L9); без --loto-w — ещё телефон («Лото» нет) и компьютер (подсказки клавиатуры) — lotoDevices (L1).
  * Снимки (--shots <папка>): лобби, игра с 6 карточками, «Квартира», приз, пьедестал — на каждой ширине.
  *   node tests/browser-smoke.mjs --loto-only [--loto-w 1920|1280] [--shots <папка>] */
 async function lotoSmoke(width) {
@@ -4283,6 +4283,24 @@ async function lotoSmoke(width) {
         if (cr < 3) fail(name + ': кольцо фокуса — контраст ' + cr.toFixed(2) + ' (нужно ≥ 3:1)');
         await x6('лобби', () => { const s = window.BSStream._loto.cur().bs, l = []; for (let i = 0; i < 24; i++) { const a = performance.now(); s.key(i % 8 < 4 ? 'up' : 'down'); void document.body.offsetHeight; getComputedStyle(document.querySelector('.bs-lt .focus') || document.body).boxShadow; l.push(performance.now() - a); } l.sort((x, y) => x - y); return { med: +l[12].toFixed(2), max: +l[23].toFixed(2) }; });
         await page.evaluate(() => window.BSStream._loto.cur().bs.cfg({ n: 6, mode: 'normal' }));
+        // ---- цветные кнопки пульта (403–406): ядро открыло бы «Закладки», «Нравится», «Позже», «Историю» поверх игры (ревью 1, L9) ----
+        const colr = await page.evaluate(async () => {
+            const out = [], wait = ms => new Promise(r => setTimeout(r, ms));
+            for (const c of [403, 404, 405, 406]) {
+                const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true });
+                Object.defineProperty(e, 'keyCode', { get: () => c }); Object.defineProperty(e, 'which', { get: () => c });
+                (document.activeElement || document.body).dispatchEvent(e);
+                await wait(400);
+                const comp = (Lampa.Activity.active() || {}).component;
+                out.push(c + ':' + comp);
+                if (comp !== 'bs_loto') { Lampa.Activity.backward(); await wait(900); }   // открылось чужое — назад, к лобби
+            }
+            return out;
+        });
+        rep.steps.push({ colorKeys: colr });
+        if (colr.some(x => !/:bs_loto$/.test(x))) fail(name + ': цветная кнопка пульта открыла экран ядра поверх «Лото» (' + colr.join(' ') + ')');
+        S = await scr();
+        if (!S || S.ph !== 'lobby' || S.n !== 6) fail(name + ': после цветных кнопок лобби не то (' + JSON.stringify(S && { ph: S.ph, n: S.n }) + ')');
         await shot('1-lobby');
         // ---- партия с 6 карточками пультом: раздать, загадка, двойной ОК, ▲ рано, «Квартира», «Строка!» с криком ----
         await page.keyboard.press('Enter');                      // «Раздать карточки»

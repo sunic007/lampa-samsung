@@ -459,6 +459,30 @@ function run(t) {
             before.paused === false && before.mine && after.paused === false && after.mine && z().paused === true && z().screen === null);
     }
     {
+        // цветные кнопки пульта: ядро (ServiceRemoteFavorites) на keydown 403–406 открывает «Закладки», «Нравится», «Позже»,
+        // «Историю» поверх любого экрана, кроме плеера; слушает window без capture — наш capture на window успевает раньше
+        const y = mk(DEV.tv), Ctor = y.calls.comp.bs_loto, W = [];
+        y.ctx.addEventListener = (tp, f, c) => { W.push({ tp, f, c: !!c }); };
+        y.ctx.removeEventListener = (tp, f, c) => { for (let i = W.length - 1; i >= 0; i--) if (W[i].tp === tp && W[i].f === f && W[i].c === !!c) W.splice(i, 1); };
+        const kd = () => W.filter(o => o.tp === 'keydown' && o.c);
+        const press = c => { const e = { keyCode: c, which: c, p: 0, s: 0, preventDefault() { this.p++; }, stopImmediatePropagation() { this.s++; }, stopPropagation() { this.s++; } };
+            kd().forEach(o => o.f(e)); return e; };
+        const o = { url: '', title: 'Лото', component: 'bs_loto', page: 1 }, A = new Ctor(o);
+        A.create(); y.stack.push(o); A.start(); y.flush();
+        const n1 = kd().length, col = [403, 404, 405, 406].map(press), ok13 = press(13), up = press(38);
+        const C = y.ctx.Lampa.Controller, en0 = C.enabled;
+        C.enabled = () => ({ name: 'select' }); const sel = press(404); C.enabled = en0;
+        y.ctx.Lampa.Player = { opened: () => true }; const pl = press(404); delete y.ctx.Lampa.Player;
+        A.pause(); const offPause = kd().length, ps = press(404);
+        A.start(); y.flush(); const back = kd().length, again = press(405);
+        A.destroy(); const offEnd = kd().length;
+        const R = { n1, col: col.map(e => e.s + '/' + e.p), ok13: ok13.s + ok13.p, up: up.s + up.p, sel: sel.s, pl: pl.s, offPause, ps: ps.s, back, again: again.s, offEnd };
+        t('лото (ревью 1, L9): цветные кнопки (403–406) на экране лото не уходят в ядро («Закладки», «Нравится», «Позже», «История» поверх игры); ОК, стрелки, ' +
+            'окно ядра поверх (Select), плеер — как были; на паузе и после выхода перехвата нет, вернулись — снова один (' + JSON.stringify(R) + ')',
+            n1 === 1 && col.every(e => e.s >= 1 && e.p >= 1) && R.ok13 === 0 && R.up === 0 && R.sel === 0 && R.pl === 0 &&
+            offPause === 0 && R.ps === 0 && back === 1 && R.again >= 1 && offEnd === 0);
+    }
+    {
         const c = clock();
         try {
             const r = screen(DEV.tv), s = r.c.bs;
