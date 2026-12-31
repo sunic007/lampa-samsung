@@ -636,10 +636,11 @@ def build(get_pub=published, get_list=yt_dlp, emb=embeddable, day=None, channels
     new, no, unk2, alt, forb, ans = check([x for x in new if x['id'] in keep], emb)
     log('новых нельзя показывать в приложении или удалены:', no, '— oEmbed не ответил:', unk2,
         '— вместо них другая копия той же песни:', alt)
-    # 403 — «нельзя», только если таких ответов мало среди всех ответов сборки (о песнях с ТВ и о новых): много — значит,
-    # YouTube не пускает нас, а не видео закрыто
+    # 403 — «нельзя», только если таких ответов мало и среди всех ответов сборки (о песнях с ТВ и о новых), и среди ответов о
+    # песнях с ТВ: много — значит, YouTube не пускает нас, а не видео закрыто (первая сборка спрашивает ~574 песни с ТВ и
+    # ~2175 новых — по одному общему правилу короткий всплеск 403 убрал бы ~27 песен с ТВ)
     fp, n403, answered = info['forb'], len(info['forb']) + len(forb), info['answered'] + ans
-    rare = 0 < n403 < FORBID_PART * answered
+    rare = 0 < n403 < FORBID_PART * answered and len(fp) < FORBID_PART * info['answered']
     if n403:
         log('oEmbed 403 (видео закрыто или YouTube не пускает нас):', n403, 'из', answered, 'ответов —',
             'меньше %d%%: песни с ТВ с 403 убираем' % round(FORBID_PART * 100) if rare else 'это много: «не знаем», песни с ТВ остаются',
@@ -1028,6 +1029,28 @@ def self_test():
     j4, gone, logs = b403(('m0000000000', 'm0000000001'))                     # 3 из 200 (2 — о новых) — «не знаем»: остаётся
     assert not gone and 'q0000000000' in set(x[0] for x in j4['s'])
     assert any(x.startswith('oEmbed 403') and 'q0000000000' in x and 'm0000000001' in x for x in logs)
+    # и мало среди ответов о песнях с ТВ: первая сборка спрашивает ~574 песни с ТВ и ~2175 новых — по одному общему правилу
+    # короткий всплеск 403 убрал бы ~27 песен с ТВ. 3000 песен с ТВ (спрошена седьмая часть), 20 из них — 403, 2500 новых —
+    # «да»: все 20 остаются; 1 из 150 и новых нет — уходит
+    uz = [('u%010d' % i, "Qo'shiq %d" % i, 'Ijrochi %d' % i) for i in range(3000)]
+    P7 = read_pub({'s': [[x[0], x[1], x[2], 200] for x in uz], 'c': {'uz': list(range(3000))}})[0]
+    f20 = set([x[0] for x in uz if zlib.crc32(x[0].encode()) % RECHECK == 0][:20])
+    lst7 = {'UCu': [v(x[0], '%s - %s | Milliy Karaoke' % (x[2], x[1]), 200, 100) for x in uz],
+            'UCn': [v('n%010d' % i, 'Новый - Новая песня %d (Караоке)' % i, 200, 5) for i in range(2500)]}
+    asked7 = []
+
+    def emb7(vid):
+        asked7.append(vid)
+        return FORBID if vid in f20 else True
+    j7, gone = build(get_pub=lambda: (P7, []), get_list=lambda cid, n: lst7[cid], emb=emb7, day=0, log=quiet,
+                     channels=[('UCu', 'Milliy Karaoke', 'uz', 100), ('UCn', 'Калинка Караоке', 'ru', 100, KARAOKE_BR)])
+    pa = len(set(asked7) & set(P7))
+    assert len(f20) == 20 and 20 < FORBID_PART * len(asked7) and 20 >= FORBID_PART * pa and len(asked7) - pa == 2500
+    assert not gone and f20 <= set(x[0] for x in j7['s']) and len(j7['s']) == 5500
+    P8 = read_pub({'s': [['p%010d' % i, 'Песня %d' % i, 'Кто', 200] for i in range(150)], 'c': {'ru': list(range(150))}})[0]
+    j8, gone = build(get_pub=lambda: (P8, []), get_list=lambda cid, n: [v('zzzzzzzzzzz', 'Не песня, стрим')], day=0, log=quiet,
+                     emb=lambda vid: FORBID if vid == 'p0000000000' else True, channels=[('UCq', 'Калинка Караоке', 'ru', 100, KARAOKE_BR)])
+    assert [g[0] for g in gone] == ['p0000000000'] and len(j8['s']) == 149
 
     # в списке канала у песни с ТВ нет названия — как песня не из списка: остаётся строка с ТВ, oEmbed её спрашивает
     asked5 = []
@@ -1160,10 +1183,13 @@ def self_test():
         assert got == {'max': 40, 'pub': PUB_MIN} and os.path.exists(res) and not os.path.exists(env['KAR_MARK'])
         with open(res, 'rb') as fh:
             assert fh.read() == dumps(j)
-        for raw in (None, '', 'abc', '-5'):
-            with contextlib.redirect_stdout(io.StringIO()):
+        # KAR_DROP_MAX — только цифры ASCII, не больше 6; иначе ::warning:: и обычный предел, без падения
+        for raw, want, warn in ((None, 0, False), ('', 0, False), (' 12 ', 12, False), ('123456', 123456, False), ('-5', 0, True),
+                                ('abc', 0, True), ('116²', 0, True), ('9' * 5000, 0, True), ('1234567', 0, True)):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
                 main([out], dict(env, KAR_DROP_MAX=raw) if raw is not None else env, yes)
-            assert got['max'] == 0, raw
+            assert got['max'] == want and ('::warning::' in buf.getvalue()) == warn, raw[:10] if raw else raw
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print('self-test OK')
@@ -1192,10 +1218,12 @@ def main(argv=None, env=None, make=None):
     mark = env.get('KAR_MARK')
     if mark and os.path.exists(mark):
         os.remove(mark)
+    # только цифры ASCII, не больше 6 («116²» и 5000 девяток — не число: int() упал бы), иначе — обычный предел
     raw = (env.get('KAR_DROP_MAX') or '').strip()
-    drop_max = int(raw) if raw.isdigit() else 0
-    if raw and not raw.isdigit():
-        print('::warning::Караоке: kar_drop_max «%s» — не число, предел убранных обычный' % raw[:20])
+    num = re.fullmatch(r'[0-9]{1,6}', raw)
+    drop_max = int(raw) if num else 0
+    if raw and not num:
+        print('::warning::Караоке: kar_drop_max «%s» — не число до 6 цифр, предел убранных обычный' % raw[:20])
     try:
         j, gone = (make or build)(get_pub=lambda: published(env.get('KAR_PUB') or None), drop_max=drop_max)
         data = finish(j)
