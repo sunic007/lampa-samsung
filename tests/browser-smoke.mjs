@@ -4331,12 +4331,12 @@ async function lotoSmoke(width) {
         await x6('бочонок, 6 карточек', () => { const s = window.BSStream._loto.cur().bs, l = []; for (let i = 0; i < 12; i++) { s.unguard(); const a = performance.now(); s.key('ok'); void document.body.offsetHeight; getComputedStyle(document.querySelector('.bs-lt__keg')).transform; l.push(performance.now() - a); } l.sort((x, y) => x - y); return { med: +l[6].toFixed(2), max: +l[11].toFixed(2) }; });
         // «Квартира»: у карточки без закрытых строк — строка, где не хватает двух и больше: тянем все, кроме последнего
         S = await scr();
-        if (S.line) {                                             // к 28-му бочонку кто-то уже закрыл строку (≈ 4 % партий с 6 карточками) — новая партия
-            await page.evaluate(() => { const s = window.BSStream._loto.cur().bs; s.key('back'); s.pick('new'); s.cfg({ n: 6, mode: 'normal' }); s.unguard(); s.key('ok'); });
-            await page.waitForTimeout(800);
-            S = await scr();
-            rep.steps.push({ kvNewGame: { ph: S.ph, line: S.line, drawn: S.drawn } });
-        }
+        // — в новой партии: к 28-му бочонку с 6 карточками строка бывает уже закрыта, а числа «Квартиры» закрывали чужую строку
+        // («Строка! Дедушка — засчитал Дед Мороз» посреди проверки — прогоны ревью 1); в новой партии чужих отметок нет
+        await page.evaluate(() => { const s = window.BSStream._loto.cur().bs; s.key('back'); s.pick('new'); s.cfg({ n: 6, mode: 'normal' }); s.unguard(); s.key('ok'); });
+        await page.waitForTimeout(800);
+        S = await scr();
+        rep.steps.push({ kvNewGame: { ph: S.ph, line: S.line, drawn: S.drawn } });
         let who = -1, row = -1;
         for (let i = 0; i < S.pl.length && who < 0; i++) for (let r = 0; r < 3; r++) { const miss = S.pl[i].card[r].filter(n => S.left.indexOf(n) >= 0); if (miss.length >= 2) { who = i; row = r; break; } }
         if (S.line || who < 0) fail(name + ': нет строки для «Квартиры» (' + JSON.stringify({ line: S.line, who }) + ')');
