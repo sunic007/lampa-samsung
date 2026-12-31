@@ -184,7 +184,8 @@ function home(x, svc, kind) {
 const secQuiz = x => (x.M._svc.secs || []).filter(c => c.id === 'sec_quiz')[0];
 const secIds = x => x.M._svc.secList().map(c => c.id);
 const NY_SUBS = 'sub:movie,sub:tv,sub:music,sub:clip';
-const subs = k => k.filter(s => /^sub:/.test(s)).join();
+// «Лото» (tests/loto.cjs) — своя вкладка в капсуле «Нового года» рядом, без гейта: здесь сверяем только «Викторину»
+const subs = k => k.filter(s => /^sub:/.test(s) && s !== 'sub:loto').join();
 const QUIZ_NET = /quiz|ntfy|:89\d\d\//i;
 
 /** Видна ли «Викторина» на этом запуске — по всем местам сразу: капсула «Нового года», список разделов, раздел из
@@ -416,6 +417,7 @@ function run(t) {
     }
 }
 module.exports = run;
+run.mk = mk; run.home = home;   // песочница «Стрима» — и для tests/loto.cjs
 
 if (require.main === module) {
     let pass = 0, fail = 0;

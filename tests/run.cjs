@@ -19115,6 +19115,7 @@ async function serviceTests() {
     // перерыва на своих часах — tests/quiz-mand.cjs
     require('./quiz-mand.cjs')(t);
     require('./quiz-gate.cjs')(t);
+    require('./loto.cjs')(t);                                   // «Лото Деда Мороза» (79-loto.js)
     t('викторина: новый ключ — 2 минуты после QR отказ ключа не выключает голос и не помечает модели (документация: новый ключ включается до минуты, сперва 401)',
         /function quizKeyFresh\(\) \{ var d = Date\.now\(\) - \(qz\(\)\.keyAt \|\| 0\); return d >= 0 && d < 120000; \}/.test(src78) && /Z\.keyAt = Date\.now\(\)/.test(src78)
         && /if \(qz\(\)\.keyAt === ka && quizVoiceOn\(\)\) next\(i, plainCfg\)/.test(src78) && /if \(!viaInt && ist === 0\) Z\.noInt = true;/.test(src78) && !/st !== 0 && !keyBad/.test(src78)
