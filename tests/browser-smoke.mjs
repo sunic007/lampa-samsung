@@ -3831,7 +3831,7 @@ async function karSmoke(width) {
         const mkOld = (b, ks) => ({ b, s: ks.map((k, i) => [kid(k), 'Старая песня ' + (i + 1), 'Старый ' + (k % 3), 200]), c: { ny: ks.map((k, i) => i), pop: ks.map((k, i) => i), ru: ks.map((k, i) => i) } });
         const setCache = (cat, mark) => page.evaluate(([c, m]) => { localStorage.setItem('bs_kar_data', JSON.stringify({ t: Date.now(), d: c })); if (m) localStorage.setItem('bs_kar_v', '2'); else localStorage.removeItem('bs_kar_v'); BSStream._svc.kar.st().d = null; }, [cat, !!mark]);
         const saved = () => page.evaluate(() => { let b = null; try { b = JSON.parse(localStorage.getItem('bs_kar_data')).d.b; } catch (e) { b = null; } return { v: localStorage.getItem('bs_kar_v'), b }; });
-        const fetched = () => until(async () => (await saved()).v === '2');   // метка ставится в том же шаге, что и смена каталога на экране
+        const fetched = async (w) => { const ok = await until(async () => (await saved()).v === '2'); if (!ok) fail(name + ': ' + w + ' — свежий каталог не пришёл (нет метки bs_kar_v за 6 с)'); return !!ok; };   // метка — в том же шаге, что и смена каталога на экране
         const qTitles = () => page.evaluate(() => [...document.querySelectorAll('.activity--active .bs-kar__qi:not(.hide):not(.bs-kar__qi--now) .bs-kar__qs')].map(e => e.textContent));
         const close0 = async () => { await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(700); };
         const NY = CAT.c.ny.length;
@@ -3852,7 +3852,7 @@ async function karSmoke(width) {
         await setCache(CAT); await open();
         await key('ArrowRight'); await key('ArrowDown', 2); await key('ArrowLeft');
         const s0c = await st();
-        h0.release(); await fetched(); await page.waitForTimeout(150);
+        h0.release(); await fetched('0б'); await page.waitForTimeout(150);
         const s0d = await st();
         rep.steps.push({ same: { before: s0c && [s0c.n, s0c.at, s0c.sw], after: s0d && [s0d.n, s0d.at, s0d.sw] } });
         if (!s0c || !s0d || s0c.at !== 2 || s0d.sw !== 0 || s0d.at !== 2 || s0d.n !== s0c.n) fail(name + ': пришёл тот же каталог — экран всё равно пересобран или фокус сдвинулся (' + JSON.stringify({ s0c, s0d }) + ')');
@@ -3868,23 +3868,39 @@ async function karSmoke(width) {
         if (!s0e || s0e.area !== 'cats' || s0e.key !== 's' + kid(3)) fail(name + ': не встали на 2-ю песню раздела (' + JSON.stringify(s0e) + ')');
         else if (!s0f || s0f.at !== 3 || s0f.key !== 's' + kid(3) || s0f.n !== NY) fail(name + ': свежий каталог — фокус ушёл с песни (' + JSON.stringify(s0f || (await st())) + ')');
         await close0();
-        // 0г. пульт в списке — под ним не меняем; свежий встаёт при следующей смене раздела, и очередь — по нему (песня гостя, которой
-        //     нет в старом каталоге, в очереди не появлялась до следующей перерисовки очереди — повторное ревью logic-4)
-        await page.evaluate(id => localStorage.setItem('bs_kar_q', JSON.stringify([id])), kid(20));
+        // 0г. пульт в списке — список под ним не меняем, а очередь — уже по свежему (повторное ревью new-1): песня, которой нет в прежнем
+        //     каталоге (в очереди с прошлого раза и от гостя только что), видна, её меню открывается, «▶ Петь сейчас» включает её; свежий
+        //     список — при следующей смене раздела (повторное ревью logic-4)
+        await page.evaluate(id => { localStorage.setItem('bs_kar_q', JSON.stringify([id])); localStorage.setItem('bs_kar_who', '{}'); }, kid(20));
         h0 = hold();
         await setCache(mkOld('old', [0, 1, 2])); await open();
         await key('ArrowRight');
         const s0g = await st(), q0a = await qTitles();
-        h0.release(); await fetched(); await page.waitForTimeout(150);
-        const s0h = await st();
-        await key('ArrowLeft'); await key('ArrowDown'); await page.waitForTimeout(400); await key('ArrowUp');
+        h0.release(); await fetched('0г'); await page.waitForTimeout(150);
+        const s0h = await st(), q0b = await qTitles();
+        const gm = await page.evaluate(id => { const k = BSStream._svc.kar, ok = k.guestMsg(JSON.stringify({ k: 'kar1', id, n: 'Гость' })), S = k.st().screen; if (S) S.paintQueue(); return ok; }, kid(21));
+        const q0c = await qTitles();
+        await key('ArrowRight');                                      // к очереди, на первую песню
+        const s0q = await st();
+        // ОК — меню песни очереди; «▶ Петь сейчас» — плеер получает её (play перехвачен и бросает: плеер не включаем, очередь не трогаем)
+        const pm = await page.evaluate(() => new Promise(res => {
+            const S = Lampa.Select.show, P = Lampa.Player.play, out = { title: '', play: '' };
+            const done = () => { Lampa.Select.show = S; Lampa.Player.play = P; res(out); };
+            Lampa.Select.show = function (o) { out.title = o.title; const it = (o.items || []).filter(x => x.v === 'now')[0]; if (it) o.onSelect(it); };
+            Lampa.Player.play = function (o) { out.play = o && o.bs_kar; setTimeout(done, 0); throw new Error('smoke: плеер не включаем'); };
+            Lampa.Activity.active().activity.component.bs.enter();
+            setTimeout(done, 1500);
+        }));
+        await page.waitForTimeout(200);
+        await key('ArrowLeft'); await key('ArrowLeft'); await key('ArrowDown'); await page.waitForTimeout(400); await key('ArrowUp');
         const s0i = await until(async () => { const x = await st(); return x && s0g && x.cat === s0g.cat && x.n === NY ? x : null; }, 3000);
-        const q0b = await qTitles();
-        rep.steps.push({ swapLater: { inList: s0g && [s0g.area, s0g.cat, s0g.n], after: s0h && [s0h.area, s0h.n, s0h.sw], next: s0i && [s0i.cat, s0i.n, s0i.sw], queue: [q0a, q0b] } });
+        rep.steps.push({ swapLater: { inList: s0g && [s0g.area, s0g.cat, s0g.n], after: s0h && [s0h.area, s0h.n, s0h.sw], next: s0i && [s0i.cat, s0i.n, s0i.sw], queue: [q0a, q0b, q0c], guest: gm, q: s0q && s0q.area, menu: pm } });
         if (!s0g || s0g.area !== 'rows' || !s0h || s0h.n !== 3 || s0h.sw !== 0) fail(name + ': свежий каталог сменил список под пультом (' + JSON.stringify({ s0g, s0h }) + ')');
+        if (q0a.length || q0b.join() !== 'Summer 21') fail(name + ': пока свежий каталог ждёт ухода пульта из списка, очередь не по нему (до: ' + JSON.stringify(q0a) + ', после: ' + JSON.stringify(q0b) + ')');
+        if (gm !== true || q0c.join('|') !== "Summer 21|Yo'llar 22") fail(name + ': песня гостя из свежего каталога — не в очереди или не видна (' + JSON.stringify({ gm, q0c }) + ')');
+        if (!s0q || s0q.area !== 'q' || pm.title !== 'Summer 21 — Исполнитель 20' || pm.play !== kid(20)) fail(name + ': песня из свежего каталога в очереди — меню не открылось или не играет (' + JSON.stringify({ area: s0q && s0q.area, pm }) + ')');
         if (!s0i) fail(name + ': после смены раздела свежий каталог не встал (' + JSON.stringify(await st()) + ')');
-        if (q0a.length || q0b.join() !== 'Summer 21') fail(name + ': очередь не по свежему каталогу после смены раздела (до: ' + JSON.stringify(q0a) + ', после: ' + JSON.stringify(q0b) + ')');
-        await page.evaluate(() => localStorage.setItem('bs_kar_q', '[]'));
+        await page.evaluate(() => { localStorage.setItem('bs_kar_q', '[]'); localStorage.setItem('bs_kar_who', '{}'); });
         await close0();
         // 0д. «Назад» из поиска после смены каталога (повторное ревью logic-1): фокус — на той же песне (в свежем у неё другой номер), а не на
         //     16-й строке списка из 12, где ОК ничего не делал, а «вверх» застревал
@@ -3893,7 +3909,7 @@ async function karSmoke(width) {
         await key('ArrowRight'); await key('ArrowDown', 15);
         const s0j = await st();
         await search();
-        h0.release(); await fetched(); await page.waitForTimeout(150);
+        h0.release(); await fetched('0д'); await page.waitForTimeout(150);
         await key('Escape');
         const s0k = await st();
         await key('ArrowDown'); await key('ArrowUp');
@@ -3910,7 +3926,7 @@ async function karSmoke(width) {
         await page.evaluate(() => { const S = Lampa.Select.show; Lampa.Select.show = function (o) { Lampa.Select.show = S; const it = (o.items || []).filter(x => x.v === 'art')[0]; if (it) o.onSelect(it); else S.call(this, o); }; Lampa.Activity.active().activity.component.bs.long(); });
         await page.waitForTimeout(300);
         const s0m = await st();
-        h0.release(); await fetched(); await page.waitForTimeout(150);
+        h0.release(); await fetched('0е'); await page.waitForTimeout(150);
         const s0n = await st();
         await key('Escape');
         const s0o = await st();
@@ -3922,6 +3938,7 @@ async function karSmoke(width) {
         else if (!s0o || s0o.artist || s0o.n !== NY || s0o.at !== NY - 1 || s0o.area !== 'rows') fail(name + ': «Назад» от исполнителя после смены каталога — фокус не на последней строке свежего списка (' + JSON.stringify(s0o) + ')');
         else if (!s0p || s0p.at !== NY - 2) fail(name + ': после «Назад» от исполнителя «вверх» не двигает фокус (' + JSON.stringify(s0p) + ')');
         await close0();
+        await setCache(CAT, true);                                    // дальше — обычный каталог с меткой, что бы ни случилось выше (повторное ревью tests-4)
 
         // 1. не ТВ Samsung (браузер): «С YouTube» нет, в YouTube ни одного запроса (правило 17)
         const avail0 = await page.evaluate(() => BSStream._yt && BSStream._yt.avail ? BSStream._yt.avail() : null);
@@ -4072,13 +4089,13 @@ async function karSmoke(width) {
         for (let i = 0; i < 60 && yt.search.length === n6d; i++) await page.waitForTimeout(100);
         if (yt.search.length === n6d) fail(name + ': «медленная» — запрос в YouTube не ушёл');
         await page.evaluate(() => { const k = document.querySelector('.activity--active .bs-kar .bs-ss__key[data-act="del"]'); if (k) k.click(); });   // запрос сменился, пока ждём
-        let r6d = [];
-        for (let i = 0; i < 100 && !r6d.some(x => /медленна караоке/.test(x.s)); i++) { await page.waitForTimeout(100); r6d = await rows(); }
+        let r6d = [], stale6d = false;                                 // песни старого запроса — хоть в одном замере (повторное ревью fix-4)
+        for (let i = 0; i < 100 && !r6d.some(x => /медленна караоке/.test(x.s)); i++) { await page.waitForTimeout(100); r6d = await rows(); if (r6d.some(x => /медленная караоке/.test(x.s))) stale6d = true; }
         const q6d = yt.search.slice(n6d), dt6d = q6d.length > 1 ? q6d[1].at - q6d[0].at : -1;
-        rep.steps.push({ slowChange: { q: q6d.map(x => x.q), dt: dt6d, rows: r6d.map(x => x.s) } });
+        rep.steps.push({ slowChange: { q: q6d.map(x => x.q), dt: dt6d, stale: stale6d, rows: r6d.map(x => x.s) } });
         if (q6d.map(x => x.q).join() !== 'медленная караоке,медленна караоке') fail(name + ': запрос сменился, пока YouTube отвечал, — ждали запросы «медленная караоке», потом «медленна караоке»: ' + JSON.stringify(q6d.map(x => x.q)));
         else if (!(dt6d >= 0 && dt6d < SLOW)) fail(name + ': новый запрос ушёл через ' + dt6d + ' мс — после ответа на старый (проверка не застала гонку)');
-        if (r6d.some(x => /медленная караоке/.test(x.s)) || !r6d.some(x => /медленна караоке/.test(x.s))) fail(name + ': запрос сменился, пока YouTube отвечал, — ждали песни только нового запроса: ' + JSON.stringify(r6d.map(x => x.s)));
+        if (stale6d || !r6d.some(x => /медленна караоке/.test(x.s))) fail(name + ': запрос сменился, пока YouTube отвечал, — ждали песни только нового запроса: ' + JSON.stringify(r6d.map(x => x.s)));
         await key('Escape'); await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(800);
 
         // 6d. ТВ Samsung, YouTube выключен (bs_yt = 'false'): ни запросов, ни «С YouTube»
@@ -4105,6 +4122,7 @@ async function karSmoke(width) {
         else if (q6f.map(x => x.q).join() !== 'дискотека караоке' || gap6f < 0 || gap6f > 700) fail(name + ': ушли к песням — ждали сразу один запрос «дискотека караоке», а было: ' + JSON.stringify(q6f.map(x => x.q)) + ' через ' + gap6f + ' мс');
         await key('Escape'); await page.evaluate(() => Lampa.Activity.backward()); await page.waitForTimeout(800);
         await open(); await search();
+        await key('ArrowDown');                                       // на ТВ микрофон нажимают ОК на клавиатуре: клавиша пульта перед голосом (повторное ревью fix-5)
         const n6g = yt.search.length, tVoice = Date.now();
         const hv = await page.evaluate(() => { const b = Lampa.Activity.active().activity.component.bs; if (!b.heard) return false; b.heard('снежинка'); return true; });
         for (let i = 0; i < 40 && yt.search.length === n6g; i++) await page.waitForTimeout(50);
