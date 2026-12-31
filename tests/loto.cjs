@@ -76,7 +76,7 @@ function run(t) {
         t('лото: вся карточка — full только когда отмечены все 15', !L.full(C1, M([1, 12, 23, 34, 45, 5, 16, 27, 38, 49, 8, 19, 60, 71])) && L.full(C1, M([1, 12, 23, 34, 45, 5, 16, 27, 38, 49, 8, 19, 60, 71, 90])));
         const w = L.wait(C1, M([1, 12, 23, 34, 5, 16, 27]), false);
         t('лото: «Квартира» — строке не хватает одного числа: строка 0 ждёт 45 (' + JSON.stringify(w) + ')', w.length === 1 && w[0].r === 0 && w[0].n === 45);
-        const w2 = L.wait(C1, M([1, 12, 23, 34, 5, 16, 27, 38, 8, 19, 60, 71]), false);
+        const w2 = L.wait(C1, M([1, 12, 23, 34, 5, 16, 27, 38, 8, 19, 60]), false);
         t('лото: «Квартира» в двух строках сразу — обе (ждут 45 и 49; третьей не хватает двух)', w2.length === 2 && w2.map(z => z.n).join() === '45,49');
         const w3 = L.wait(C1, M([1, 12, 23, 34, 45, 5, 16, 27, 38, 8, 19, 60, 71]), true);
         t('лото: после «Строки» «Квартира» — только когда всей карточке не хватает одного (не хватает двух — нет)', w3.length === 0);
@@ -194,6 +194,12 @@ function run(t) {
     for (const v of ['true', '1', '', 'FALSE']) {
         const r = seen({ store: { bs_loto: v } });
         t('лото, выключатель: другое значение («' + v + '») — как без него, «Лото» есть', r.sub && r.sec && r.tab);
+    }
+    {
+        const coll = o => { const y = mk(o || {}); let err = null; try { y.M._svc.pick(); } catch (e) { err = e; } return { err, ids: y.body.querySelectorAll('.bs-svp__t--coll').map(e => e.getAttribute('data-svc')) }; };
+        const a = coll(), b = coll({ store: { bs_loto: 'false' } });
+        t('лото: в окне «Мои сервисы» «Лото» — плиткой в «Подборках» (можно отметить), последней (' + a.ids.join() + (a.err ? ', ' + a.err.message : '') + ')', !a.err && a.ids[a.ids.length - 1] === 'sec_loto');
+        t('лото, выключатель: в окне «Мои сервисы» плитки «Лото» нет (' + b.ids.join() + ')', !b.err && b.ids.length > 0 && b.ids.indexOf('sec_loto') < 0);
     }
     t('лото: L.on() — выключатель', (() => { const a = mk({ store: { bs_loto: 'false' } }), b = mk({}); return a.M._loto.on() === false && b.M._loto.on() === true; })());
 

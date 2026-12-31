@@ -28,4 +28,5 @@
 | `75-karaoke.js` | экран «Караоке» (каталог, очередь, песни гостей с телефона) |
 | `76-youtube.js` | экран «YouTube» с переводом голосом (ТВ Samsung и Lampa на Android; `bs_yt = 'false'` выключает): гостевой поиск YouTube, поток HLS в плеер Lampa, Gemini Live Translate, ключ Gemini по QR |
 | `77-youtube-link.js` | перевод «по ссылке» для «YouTube» (Android; на ТВ Samsung — `bs_yt_mode = 'link'`): Gemini смотрит ролик кусками от места плеера (первый 20 с, дальше по 60 с), фразы → блоки до ~18 с, один запрос голоса Gemini TTS на блок, по одному разом; журнал `yt: …` |
+| `79-loto.js` | «Лото Деда Мороза» (`bs_loto`, корень `.bs-lt`): только ТВ и пульт, 2–6 карточек, «Квартира», «Строка!» / «Лото!», ▲ «Крикнули!»; звук, голос и куранты — из `78-quiz.js`; выключатель `bs_loto = false`; проверки `tests/loto.cjs`, `browser-smoke.mjs --loto-only` |
 | `80-settings-css-export.js` | настройки, `start`, `css`, `pagesCss`, `hookSearch()`, `return {…}`, конец IIFE |

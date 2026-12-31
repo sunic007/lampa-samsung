@@ -517,6 +517,8 @@
         fan: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 40L6 20a26 26 0 0 1 36 0z"/><path d="M24 40L15 13M24 40V10M24 40l9-27"/></svg>',
         sakura: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 22c-6-5-6-13 0-16 6 3 6 11 0 16zM26 24c5-6 13-6 16 0-3 6-11 6-16 0zM24 26c6 5 6 13 0 16-6-3-6-11 0-16zM22 24c-5 6-13 6-16 0 3-6 11-6 16 0z"/><circle cx="24" cy="24" r="2" fill="currentColor"/></svg>',
         tree: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 5l8 11h-5l9 12h-6l9 11H9l9-11h-6l9-12h-5z"/><path d="M24 39v5"/></svg>',
+        // «Лото»: бочонок с номером
+        keg: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8h20c3 5 4 11 4 16s-1 11-4 16H14c-3-5-4-11-4-16s1-11 4-16z"/><path d="M11 16h26M11 32h26"/><path d="M21 21l3-2v10"/></svg>',
         mic: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="18" y="6" width="12" height="22" rx="6"/><path d="M10 22a14 14 0 0 0 28 0M24 36v6"/></svg>',
         // «YouTube» с переводом: экран с «речью» — свой значок, не знак YouTube
         play: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="8" width="38" height="26" rx="5"/><path d="M21 15v12l10-6z"/><path d="M14 42h20"/></svg>',
@@ -595,6 +597,8 @@
         // «Викторина» (владелец 2026-12-30, 78-quiz.js): игроки с телефонов по Wi-Fi — тоже в капсуле видов «Нового года» (sub:quiz);
         // только где телефоны могут войти (quizGate): иначе раздела нет и там, где его сохранили в «Моих сервисах»
         { id: 'sec_quiz', name: 'Викторина', ico: 'tree', color: '#FFD43B', tile: '#0F5C3C', own: true, has: function () { return quizGate(); }, go: quizOpen },
+        // «Лото Деда Мороза» (владелец 2026-12-31, 79-loto.js): только ТВ и пульт — видно везде, где «Стрим»; выключатель bs_loto = 'false'
+        { id: 'sec_loto', name: 'Лото', ico: 'keg', color: '#FF8A7A', tile: '#7A1F3D', own: true, has: function () { return lotoOn(); }, go: lotoOpen },
         // «YouTube» с переводом (владелец 2026-12-16, 76-youtube.js) — только на ТВ Samsung (ytAvail); без него
         // раздела нет ни во вкладках, ни в «Мои сервисы»
         { id: 'sec_youtube', name: 'YouTube', ico: 'play', color: '#7AA7FF', tile: '#1F3A6E', own: true, has: function () { return ytAvail(); }, go: function () { ytOpen(); } }
@@ -1452,6 +1456,8 @@
             // «Новый год»: последний вид — «Викторина»; это не ряды, а свой экран (78-quiz.js): ОК открывает его (tab() в 30-home.js).
             // Только где телефоны могут войти в игру (quizGate): иначе капсула кончается «Клипами»
             if (svc === NY && quizGate()) mk(sub, 'sub:quiz', 'Викторина', false, 'bs-tab--sub');
+            // и «Лото» (79-loto.js) — тоже свой экран по ОК; телефоны не нужны — без гейта, только выключатель bs_loto
+            if (svc === NY && lotoOn()) mk(sub, 'sub:loto', 'Лото', false, 'bs-tab--sub');
         }
         if (phoneLook()) tabsTouch(bar);                            // телефон / планшет: ленту тянут пальцем (на ТВ — ничего)
         return bar;
@@ -2089,8 +2095,8 @@
         head('Подборки');
         grid.className += ' bs-svp__grid--coll';                    // телефон: подборки и длинные разделы — по 2 в ряд (CSS .bs-svp--phone)
         // 2.4.48: и «Новый год», и наш экран «Караоке» — тоже здесь; пять плиток в строку (окно без прокрутки), подпись — короткая
-        // «YouTube» — шестой плиткой, только когда раздел есть на этом ТВ (ytAvail)
-        COLLS.concat([NY, secById('sec_karaoke')], secAvail(secById('sec_youtube')) ? [secById('sec_youtube')] : []).forEach(function (c) {
+        // «YouTube» — шестой плиткой, только когда раздел есть на этом ТВ (ytAvail); «Лото» (79-loto.js) — последней, если не выключено (bs_loto)
+        COLLS.concat([NY, secById('sec_karaoke')], secAvail(secById('sec_youtube')) ? [secById('sec_youtube')] : [], secAvail(secById('sec_loto')) ? [secById('sec_loto')] : []).forEach(function (c) {
             var t = put(c.id, 'bs-svp__t--coll');
             t.bsBg = svcGrad(svcShade(c.tile, -0.2), svcShade(c.tile, -0.38), svcShade(c.tile, -0.62));   // темнее плитки: белый текст читается
             ico(t, COLL_ICO[c.id] || c.ico, c.color);
