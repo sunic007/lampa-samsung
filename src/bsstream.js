@@ -13104,7 +13104,8 @@ var BSStream = (function () {
      * само кончается через 90 с. Телефоны в это время видят таблицу (фаза board: quiz.html и служба не меняются). Тексты свои:
      * повелительное наклонение, без рода, сидя или на месте за 30–60 с, без реквизита и «взрослого»; в каждом списке треть —
      * пожелания и комплименты для стеснительных; «изобрази» — загаданное в уме, слово на ТВ не показываем.
-     * Выключатель: строка лобби «Задания гостям» (localStorage bs_quiz_task = 'false'). */
+     * Строка лобби «Задания гостям» (localStorage bs_quiz_task): «Выкл» — 'false', «Рулетка» — '1' или пусто (по умолчанию, как было),
+     * «Мандарин» — 'mand' («Горячий мандарин» вместо рулетки, ниже: QZ_MAND). */
     var QZ_TASK = 'bs_quiz_task', QZ_TASK_AT = [3, 7, 12, 17], QZ_TASK_PTS = 500, QZ_TASK_ALL = 200, QZ_TASK_MAX = 90000, QZ_TASK_GUARD = 1500, QZ_TASK_BEAT = 30000;
     // ревью 2026-12-31: голос нового задания — через 0,6 с после последнего «вправо/влево» (бесплатный ключ Gemini даёт мало запросов
     // в минуту); «+500 очков за смелость!» — не меньше 3,5 с и без голоса; после конца задания ОК 1,2 с не принимается (дребезг пульта)
@@ -13161,6 +13162,10 @@ var BSStream = (function () {
             'Нарисуйте пальцем в воздухе цифры нового года!']
     };
     function quizTaskOn() { return lsGet(QZ_TASK) !== 'false'; }
+    /** Вид перерыва гостям: 'off' — выкл, 'mand' — «Горячий мандарин», иначе 'roul' — рулетка (пусто и '1' — как было всегда). */
+    function quizTaskMode() { var v = lsGet(QZ_TASK); return v === 'false' ? 'off' : v === QZ_MAND ? 'mand' : 'roul'; }
+    /** Строка лобби: следующее значение по кругу Выкл → Рулетка → Мандарин (d > 0) или обратно (d < 0); прочее — как рулетка. */
+    function quizTaskNext(v, d) { var l = ['false', '1', QZ_MAND], i = v === 'false' ? 0 : v === QZ_MAND ? 2 : 1; return l[(i + (d < 0 ? 2 : 1)) % 3]; }
     /** Задание — перед вопросом номер i (с 0) игры из n: в игре из 10 — перед 4-м и 8-м; не на таблице (i % 5 = 0) и не перед последним (×2). */
     function quizTaskAt(i, n) { return QZ_TASK_AT.indexOf(i) >= 0 && i % 5 !== 0 && i < n - 1; }
     /** k-е задание игры (с 0) при n игроках — для всех: 2-е при 1–4 телефонах; при 5–8 — каждому своё (выйдет больше людей). */
@@ -13214,6 +13219,44 @@ var BSStream = (function () {
     /** Аплодисменты: «Аплодисменты Тимуру! Дед Мороз дарит пятьсот очков!»; без падежей — без имени; p = null — всем, по двести. */
     function quizTaskDoneSay(p) { return p ? 'Аплодисменты' + (quizCasesOk(p.cs) ? ' ' + p.cs.дат : '') + '! Дед Мороз дарит пятьсот очков!' : QZ_SAY_DONE_ALL; }
     function quizTaskHi() { return quizHo('Задание от Деда Мороза!'); }
+    /* --- «Горячий мандарин» (владелец 2026-12-31: «Нужно больше идей для игр кроме викторины — что ещё для гостей») ---
+     * Второй вид перерыва гостям, вместо рулетки (строка лобби «Задания гостям» → «Мандарин», bs_quiz_task = 'mand'); те же места
+     * в игре (QZ_TASK_AT). Вступление → гости передают по кругу мандарин (или что угодно), пока играет весёлый мотив из QZ_MEL (по
+     * кругу, 6–20 с наугад, без отсчёта) → мотив обрывается — «Стоп! У кого мандарин?» → задание тому, у кого он в руках: влево —
+     * малышу, вправо — взрослому, ОК — для всех (20 с без нажатий — для всех). Кто держит мандарин, ТВ не знает: ОК — всем по +200.
+     * Тексты — те же списки и та же память вечера, что у рулетки (стишок — раз за вечер). Фоновая музыка весь перерыв молчит; без
+     * звука — тот же ход: «Передавайте мандарин!» с анимацией и «Стоп!» по часам ТВ крупно, со вспышкой. Телефоны видят таблицу. */
+    var QZ_MAND = 'mand', QZ_MAND_MIN = 6000, QZ_MAND_MAX = 20000, QZ_MAND_STOP = 20000, QZ_MAND_GUARD = 1000;
+    // вступление: прочитать — не меньше 3 с; голос держит музыку не дольше 4 с от начала (вступление игру не держит)
+    var QZ_MAND_READ = 3000, QZ_MAND_INTRO = 4000;
+    var QZ_MAND_TUNES = ['merry', 'elka', 'oda'];   // весёлые и бодрые («Щедрик» и «Берёза» — минор, «Танненбаум» — медленный)
+    var QZ_SAY_MSTOP = 'Стоп! У кого мандарин?', QZ_MAND_WHO = 'У кого мандарин —';
+    /** Сколько играет мотив, мс: 6–20 с наугад (rnd(n) — 0..n−1, по умолчанию quizRnd). */
+    function quizMandMs(rnd) { return QZ_MAND_MIN + ((rnd || quizRnd)(QZ_MAND_MAX - QZ_MAND_MIN + 1) | 0); }
+    /** Фраза задания: малышу и взрослому — «У кого мандарин — прочитай…» (кто держит, ТВ не знает), для всех — «Дорогие гости! …». */
+    function quizMandSay(kind, text) { return kind === 'all' ? QZ_TASK_WHO_ALL + ' ' + text : QZ_MAND_WHO + ' ' + text.charAt(0).toLowerCase() + text.slice(1); }
+    function quizMandHi() { return quizHo('Горячий мандарин! Передавайте мандарин по кругу!'); }
+    /** Мотив перерыва: весёлый из QZ_MAND_TUNES, кроме мелодий-вопросов этой игры (был бы подсказкой или повтором); заняты все —
+     *  любой свободный; свободных нет — любой. qs — вопросы игры (у вопросов-мелодий — mel). */
+    function quizMandTune(qs, rnd) {
+        var used = {}, a = [], b = [], i, m;
+        rnd = rnd || quizRnd;
+        for (i = 0; qs && i < qs.length; i++) if (qs[i] && qs[i].mel) used[qs[i].mel.id] = 1;
+        for (i = 0; i < QZ_MEL.length; i++) { m = QZ_MEL[i]; if (!used[m.id]) (QZ_MAND_TUNES.indexOf(m.id) >= 0 ? a : b).push(m); }
+        if (!a.length) a = b.length ? b : QZ_MEL;
+        return a[rnd(a.length) | 0] || a[0];
+    }
+    /** Мотив m по кругу не короче sec секунд: мелодия и бас повторены целиком; своё имя «mand-…» (журнал не путает его с вопросом). */
+    function quizMelLoop(m, sec) {
+        var k = Math.max(1, Math.ceil(sec / quizMelDur(m))), o = { id: 'mand-' + m.id, t: m.t, bpm: m.bpm, bar: m.bar, up: m.up, n: [] }, i;
+        if (m.b) o.b = [];
+        for (i = 0; i < k; i++) { o.n = o.n.concat(m.n); if (m.b) o.b = o.b.concat(m.b); }
+        return o;
+    }
+    /** Мотив перерыва на ms миллисекунд (с запасом в секунду — обрывает его quizMelStop по часам игры). 0 — звука нет. */
+    function quizMandPlay(m, ms) { return m ? quizMelPlay(quizMelLoop(m, ms / 1000 + 1)) : 0; }
+    /** Фоновая музыка — в тишину на весь «Горячий мандарин» (мотив и «Стоп!» — без неё) или обратно (снимает clearAll). */
+    function quizQuiet(on) { var Z = qz(); if (!!Z.quiet === !!on) return; Z.quiet = !!on; quizMusicLevel(); }
     /** Звук экрана: один AudioContext на открытый экран — создаётся по надобности, закрывается с экраном (quizMusicOff). */
     function quizAc() {
         var AC = window.AudioContext || window.webkitAudioContext, c, d, i, A;
@@ -13277,13 +13320,14 @@ var BSStream = (function () {
         } catch (x) { A.on = false; return; }
         A.tm = setTimeout(quizMusicTick, 400);
     }
-    /** Громкость музыки: говорит ведущий — мелодия молчит, бас и бубенцы тише; тиканье (последние 5 с) — почти тишина. */
+    /** Громкость музыки: говорит ведущий — мелодия молчит, бас и бубенцы тише; тиканье (последние 5 с) — почти тишина;
+     *  «Горячий мандарин» (Z.quiet) — тишина. */
     function quizMusicLevel() {
         var A = QA, v, mel, bed, t, Z = qz();
         if (!A) return;
         v = !!Z.audio || quizBusy() || Date.now() < (Z.gapUntil || 0);   // ведущий говорит, скоро скажет или пауза между фразами — музыка не подскакивает
-        mel = A.on && !v && !A.tick ? QM_VOL : 0;
-        bed = !A.on ? 0 : A.tick ? QM_VOL * 0.2 : v ? QM_VOL * 0.35 : QM_VOL;
+        mel = A.on && !v && !A.tick && !Z.quiet ? QM_VOL : 0;
+        bed = !A.on || Z.quiet ? 0 : A.tick ? QM_VOL * 0.2 : v ? QM_VOL * 0.35 : QM_VOL;
         try { t = A.c.currentTime; A.mel.gain.setTargetAtTime(mel, t, mel ? 0.4 : 0.05); A.bed.gain.setTargetAtTime(bed, t, 0.15); } catch (e) {}
     }
     /** Музыку — стоп (звуки игры остаются): игра кончилась, вернулись к игрокам. */
@@ -13524,7 +13568,7 @@ var BSStream = (function () {
         var E = {}, G = { ph: 'boot', pl: [], seq: 0, gen: '', secret: karRnd(24), port: 0, ip: '', lan: false, off: 0, rtt: 1e9, qs: [], i: 0, n: 0, cur: null, kick: [], pushN: 0, pollBad: 0, lost: false, chimed: false, set: 'ny', N: 10, plAt: 0, fb: 0,
             topic: 'lampa-qz-' + karRnd(24), net: null, mode: '', page: 0, wait: false, lanOk: false, netV: 0, pubN: 0, netKick: {}, netRate: {}, why: '',
             task: null, taskN: 0, taskNext: null, taskUsed: { kid: {}, adult: {}, all: {} }, taskBeat: 0, poem: false };   // «Задание Деда Мороза»: текущее, номер в игре, выбранное заранее, показанные тексты за вечер, стишок уже был
-        var timers = { poll: 0, step: 0, next: 0, cnt: 0, fit: 0, lob: 0, mel: 0, tk: 0, tv: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null, fitQr = true;
+        var timers = { poll: 0, step: 0, next: 0, cnt: 0, fit: 0, lob: 0, mel: 0, tk: 0, tv: 0, md: 0 }, area = 'set', fEl = null, dataD = null, menuOpen = false, menuAct = null, setsC = null, fitQr = true;
         this.create = function () { try { build(); } catch (e) { log('викторина:', e && e.message); } return this.render(); };
         this.render = function (js) { return js ? html : $(html); };
         function flip(el, c, on) { if (!el) return; var has = (' ' + el.className + ' ').indexOf(' ' + c + ' ') >= 0; if (has === !!on) return; el.className = on ? el.className + ' ' + c : (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
@@ -13962,7 +14006,7 @@ var BSStream = (function () {
             G.qs = quizMelMix(G.qs);                               // «Что это за мелодия?» — 2–3 вопроса, только со звуком
             quizSay(quizHello(again));
             [QZ_SAY_END, QZ_SAY_NONE].concat(G.qs.length > 1 ? [QZ_SAY_X2] : [], G.qs.some(function (q) { return !!q.mel; }) ? [QZ_SAY_MEL] : [],
-                quizTaskOn() && quizTaskAt(3, G.qs.length) ? [quizTaskHi(), QZ_SAY_DONE_ALL] : []).forEach(function (t) { quizTtsPre(t, { pin: true, low: true }); });
+                quizTaskOn() && quizTaskAt(3, G.qs.length) ? (quizTaskMode() === 'mand' ? [quizMandHi(), QZ_SAY_MSTOP] : [quizTaskHi()]).concat(QZ_SAY_DONE_ALL) : []).forEach(function (t) { quizTtsPre(t, { pin: true, low: true }); });
             G.sayAfter = true;                                     // вопрос — после вступления, не вместо него
             ask();
         }
@@ -14129,6 +14173,7 @@ var BSStream = (function () {
         /** Перед следующим вопросом задание — выбрать и озвучить заранее (очки за ответ уже посчитаны; показом это не считается). */
         function taskPrep() {
             if (!quizTaskOn() || !quizTaskAt(G.i + 1, G.qs.length)) return;
+            if (quizTaskMode() === 'mand') { [quizMandHi(), QZ_SAY_MSTOP].forEach(function (s) { quizTtsPre(s, { pin: true, low: true, first: true }); }); return; }   // «Горячий мандарин»: кто — решит мандарин
             G.taskNext = taskPick(G.taskN);
             quizTtsPre(G.taskNext.say, { low: true, first: true });
         }
@@ -14139,6 +14184,7 @@ var BSStream = (function () {
             if (dead) return;
             if (!G.chimed && quizChimes(new Date())) return ask();
             k = G.taskN++;
+            if (quizTaskMode() === 'mand') return mandGo();       // «Горячий мандарин» вместо рулетки
             t = G.taskNext && (G.taskNext.pid === '*' || byPid(G.taskNext.pid)) ? G.taskNext : taskPick(k);
             G.taskNext = null; G.task = t;
             setPh('task');
@@ -14228,6 +14274,7 @@ var BSStream = (function () {
             var t = G.task, now = Date.now();
             if (!t) return ask();
             if (t.done) { if (now >= t.doneAt && now - t.doneAt < QZ_TASK_DONE_GUARD) return; clearAll(); quizHush(); return ask(); }
+            if (t.mand) return mandEnter(t);
             if (!t.landed) return taskLand(t);
             if (now >= t.at && now - t.at < QZ_TASK_GUARD) return;
             taskDone(t);
@@ -14278,6 +14325,7 @@ var BSStream = (function () {
         function taskShow() {
             var t = G.task;
             if (!t || t.done) return ask();
+            if (t.mand) return mandShow(t, t.st === 'intro' ? 'music' : t.st);   // вступление и музыка — музыка заново (новые 6–20 с)
             setPh('task');
             txt(E.sub, 'Задание Деда Мороза');
             push(); G.taskBeat = Date.now();                       // телефоны: из «Пауза» — снова таблица
@@ -14288,9 +14336,180 @@ var BSStream = (function () {
         function taskHint() {
             var t = G.task, h, left;
             if (!t) return '';
+            if (t.mand) return mandHint(t);
             if (t.done) return 'ОК — следующий вопрос';
             if (!t.landed) return 'ОК — сразу к заданию';
             h = t.pid === '*' ? 'ОК — молодцы, всем +' + QZ_TASK_ALL + ' · вправо — другое задание' : 'ОК — молодец, +' + QZ_TASK_PTS + (G.pl.length > 1 ? ' · влево — другой игрок' : '') + ' · вправо — другое задание';
+            left = Math.ceil((QZ_TASK_MAX - (Date.now() - t.at)) / 1000);
+            return left <= 30 ? h + ' · дальше через ' + Math.max(0, left) + ' с' : h;
+        }
+
+        /* --- «Горячий мандарин» (вместо рулетки, bs_quiz_task = 'mand') ---
+         * Фаза та же — task: телефоны видят таблицу; пауза, куранты, «Закончить» и выход — как у рулетки. Шаг перерыва — t.st:
+         * intro → music → stop → task. Таймеры: timers.md — шаг (ожидание вступления, конец музыки, 20 с «Стоп!»), timers.tk — раз в
+         * секунду (куранты, 90 с задания, пульс телефонам, подсказка), timers.tv — голос задания после нажатий; все снимает clearAll.
+         * Новых узлов нет: заголовок — E.pauseT, текст — E.tk, мандарин и вспышка — ::before/::after (бюджет DOM ≤200). */
+        function mandGo() {
+            var t = G.task = { mand: true, st: 'intro', kind: '', text: '', say: '', landed: false, done: false, at: 0, t0: 0, ms: 0, snd: false, tune: null };
+            G.taskNext = null;
+            mandShow(t, 'intro');
+        }
+        /** Шаг st на экран: с вопроса — вступление; после паузы — музыка заново, «Стоп!» и задание — те же, их часы — заново. */
+        function mandShow(t, st) {
+            clearTimeout(timers.md); clearTimeout(timers.tv);
+            if (dead || G.task !== t || t.done) return;
+            setPh('task');
+            txt(E.sub, 'Горячий мандарин');
+            push(); G.taskBeat = Date.now();                       // телефоны: таблица (и из «Паузы»)
+            quizTickMode(false); quizQuiet(true);                  // фоновая музыка молчит весь перерыв (снимает clearAll)
+            if (st === 'intro') mandIntro(t);
+            else if (st === 'music') mandMusic(t);
+            else if (st === 'stop') mandStop(t, true);
+            else mandTask(t, t.kind || 'all', true);
+            mandTick(t);
+        }
+        /** Вступление: «Горячий мандарин!» и голос; музыка — когда ведущий договорит, но не раньше 3 с и не позже 4 с от начала. */
+        function mandIntro(t) {
+            t.st = 'intro'; t.t0 = Date.now();
+            mandPaint(t);
+            appear(E.pause);
+            quizSfx('new');
+            quizSay(quizMandHi());
+            timers.md = setTimeout(function () { mandWait(t); }, QZ_MAND_READ);
+            paint();
+        }
+        function mandWait(t) {
+            var d = Date.now() - t.t0;
+            clearTimeout(timers.md);
+            if (dead || G.task !== t || G.ph !== 'task' || t.st !== 'intro' || t.done) return;
+            if (d < 0) { t.t0 = Date.now(); d = 0; }                    // часы ТВ отвели назад — ждём заново, а не на размер скачка
+            if (d >= QZ_MAND_INTRO || (d >= QZ_MAND_READ && !quizBusy())) return mandMusic(t);
+            timers.md = setTimeout(function () { mandWait(t); }, Math.max(50, Math.min(200, QZ_MAND_INTRO - d)));
+        }
+        /** Музыка: весёлый мотив по кругу 6–20 с наугад (без отсчёта), потом — резкий «Стоп!». Звука нет — то же по часам ТВ. */
+        function mandMusic(t) {
+            clearTimeout(timers.md);
+            if (dead || G.task !== t || G.ph !== 'task' || t.done) return;
+            quizDrop();                                            // вступление ещё не зазвучало — уже не нужно (звучащее договорит)
+            t.st = 'music'; t.t0 = Date.now(); t.ms = quizMandMs();
+            if (!t.tune) t.tune = quizMandTune(G.qs);
+            t.snd = quizMandPlay(t.tune, t.ms) > 0;
+            mandPaint(t);
+            timers.md = setTimeout(function () { mandStop(t); }, t.ms);
+            paint();
+        }
+        /** «Стоп! У кого мандарин?»: мотив оборван, короткий звук, крупно и со вспышкой; 20 с без нажатий — задание для всех.
+         *  again — снова после паузы: без звука «стоп», 20 с — заново. */
+        function mandStop(t, again) {
+            clearTimeout(timers.md);
+            if (dead || G.task !== t || G.ph !== 'task' || t.done) return;
+            quizMelStop();
+            t.st = 'stop'; t.t0 = Date.now();
+            quizHushVoice();
+            if (!again) quizSfx('end');
+            mandPaint(t);
+            quizSay(QZ_SAY_MSTOP);
+            timers.md = setTimeout(function () { mandTask(t, 'all'); }, QZ_MAND_STOP);
+            paint();
+        }
+        /** Задание тому, у кого мандарин: kind — kid (малышу), adult (взрослому), all (для всех); keep — то же снова (после паузы).
+         *  Текст — те же списки и память вечера, что у рулетки (стишок — первому детскому заданию вечера); 90 с и защита ОК — заново;
+         *  голос — через QZ_TASK_SAY_MS одному заданию, на котором остановились (бесплатный ключ Gemini — ревью logic-1). */
+        function mandTask(t, kind, keep) {
+            var was = t.say, list, i;
+            clearTimeout(timers.md); clearTimeout(timers.tv);
+            if (dead || G.task !== t || G.ph !== 'task' || t.done) return;
+            if (!keep || !t.text) {
+                list = QZ_TASKS[kind];
+                i = kind === 'kid' && !G.poem && quizPoemDue(Date.now()) && t.text !== list[0] ? 0 : quizTaskText(list, G.taskUsed[kind], quizRnd, kind === 'kid', t.kind === kind ? list.indexOf(t.text) : -1);
+                t.kind = kind; t.text = list[i]; t.say = quizMandSay(kind, t.text);
+                taskSeen(t);
+            }
+            t.st = 'task'; t.at = Date.now();
+            mandPaint(t);
+            appear(E.pause);
+            quizHushVoice();
+            if (was && was !== t.say) quizTtsForget(was);
+            timers.tv = setTimeout(function () { mandVoice(t); }, keep ? 0 : QZ_TASK_SAY_MS);
+            paint();
+        }
+        function mandVoice(t) { if (!dead && !qz().paused && G.task === t && G.ph === 'task' && t.st === 'task' && !t.done) quizSay(t.say); }
+        /** ОК — молодцы: каждому по +200 (кто держал мандарин, ТВ не знает), аплодисменты; «Всем по +200 очков!» — не меньше 3,5 с. */
+        function mandDone(t) {
+            var i;
+            clearTimeout(timers.md); clearTimeout(timers.tv); clearTimeout(timers.tk);
+            if (dead || G.task !== t || G.ph !== 'task' || t.done) return;
+            t.done = true; t.doneAt = Date.now();
+            for (i = 0; i < G.pl.length; i++) G.pl[i].s += QZ_TASK_ALL;
+            mandPaint(t);
+            quizHush(); quizTtsForget(t.say); quizSfx('win');
+            quizSay(QZ_SAY_DONE_ALL);
+            push();
+            G.taskBeat = Date.now(); G.sayAfter = true;
+            afterVoice(ask, QZ_TASK_SHOW);
+            paint();
+        }
+        /** 90 с задание без ОК (гости заняты или ушли) — дальше вопрос, без очков. */
+        function mandEnd(t) {
+            clearTimeout(timers.md); clearTimeout(timers.tv); clearTimeout(timers.tk);
+            if (dead || G.task !== t || G.ph !== 'task' || t.done) return;
+            t.done = true; t.doneAt = Date.now();
+            quizHush(); quizTtsForget(t.say);
+            ask();
+        }
+        /** Раз в секунду: 31 декабря после 23:55 — куранты (мотив и часы перерыва — стоп); 90 с задания; через интернет — то же
+         *  состояние телефонам не реже раза в 30 с (без вестей 60 с quiz.html пишет «Нет связи с телевизором»); подсказка. */
+        function mandTick(t) {
+            var now = Date.now();
+            clearTimeout(timers.tk);
+            if (dead || G.task !== t || G.ph !== 'task' || t.done) return;
+            if (!G.chimed && quizChimes(new Date())) { t.done = true; quizHush(); return ask(); }   // куранты покажет ask
+            if (now < t.t0) t.t0 = now;                                        // часы ТВ отвели назад — шаги не растягиваются
+            if (now < t.at) t.at = now;
+            if (now < G.taskBeat) G.taskBeat = now;
+            if (t.st === 'task' && now - t.at >= QZ_TASK_MAX) return mandEnd(t);
+            if (G.net && now - G.taskBeat >= QZ_TASK_BEAT - 1000) { G.taskBeat = now; netPub(netSt(stOut())); }
+            paint();
+            timers.tk = setTimeout(function () { mandTick(t); }, 1000);
+        }
+        /** ОК: вступление — музыка сразу; музыка — «Стоп!» сразу; «Стоп!» — задание для всех; задание — молодцы (+200 всем). Первую
+         *  секунду музыки и «Стоп!» и 1,5 с после показа задания ОК не берём: двойное нажатие не съедает шаг. */
+        function mandEnter(t) {
+            var now = Date.now();
+            if (t.st === 'intro') return mandMusic(t);
+            if (t.st === 'music' || t.st === 'stop') {
+                if (now >= t.t0 && now - t.t0 < QZ_MAND_GUARD) return;
+                return t.st === 'music' ? mandStop(t) : mandTask(t, 'all');
+            }
+            if (now >= t.at && now - t.at < QZ_TASK_GUARD) return;
+            mandDone(t);
+        }
+        /** «Стоп!»: влево — задание малышу, вправо — взрослому (первую секунду — нет: «Стоп!» ещё читают). Задание: вправо — другое
+         *  того же вида, влево — другого вида (малыш ↔ взрослый; от «для всех» — малышу). */
+        function mandMove(t, dir) {
+            var now = Date.now();
+            if (t.done || (dir !== 'left' && dir !== 'right')) return;
+            if (t.st === 'stop') { if (now >= t.t0 && now - t.t0 < QZ_MAND_GUARD) return; return mandTask(t, dir === 'left' ? 'kid' : 'adult'); }
+            if (t.st !== 'task') return;
+            mandTask(t, dir === 'right' ? t.kind : t.kind === 'kid' ? 'adult' : 'kid');
+        }
+        /** Экран шага: заголовок (E.pauseT, золотом) и текст (E.tk); классы корня — мандарин (::before блока), он ходит под музыку,
+         *  «Стоп!» — крупно со вспышкой (::after корня). Задание малышу и взрослому — «У кого мандарин —» / «прочитай…». */
+        function mandPaint(t) {
+            var st = t.done ? 'done' : t.st;
+            txt(E.pauseT, st === 'stop' ? 'Стоп!' : st === 'done' ? 'Молодцы!' : st === 'task' ? (t.kind === 'all' ? QZ_TASK_WHO_ALL : QZ_MAND_WHO) : 'Горячий мандарин!');
+            E.pauseT.style.color = '';
+            txt(E.tk, st === 'intro' ? 'Передавайте мандарин по кругу!' : st === 'music' ? 'Передавайте мандарин!' : st === 'stop' ? 'У кого мандарин?' : st === 'done' ? 'Всем по +' + QZ_TASK_ALL + ' очков!' :
+                t.kind === 'all' ? t.text : t.text.charAt(0).toLowerCase() + t.text.slice(1));
+            flip(html, 'bs-qz--mand', true); flip(html, 'bs-qz--mpass', st === 'music'); flip(html, 'bs-qz--mstop', st === 'stop');
+        }
+        function mandHint(t) {
+            var h, left;
+            if (t.done) return 'ОК — следующий вопрос';
+            if (t.st === 'intro') return QA ? 'ОК — включить музыку сразу' : 'ОК — начать сразу';
+            if (t.st === 'music') return t.snd ? 'ОК — остановить музыку' : 'ОК — «Стоп!» сразу';
+            if (t.st === 'stop') return 'Влево — задание малышу · вправо — задание взрослому · ОК — задание для всех';
+            h = 'ОК — молодцы, всем +' + QZ_TASK_ALL + ' · вправо — другое задание · влево — задание ' + (t.kind === 'kid' ? 'взрослому' : 'малышу');
             left = Math.ceil((QZ_TASK_MAX - (Date.now() - t.at)) / 1000);
             return left <= 30 ? h + ' · дальше через ' + Math.max(0, left) + ' с' : h;
         }
@@ -14332,7 +14551,7 @@ var BSStream = (function () {
             setPh('lobby'); area = G.pl.length ? 'start' : 'set';
             paintLobby(); push();
         }
-        function clearAll() { clearTimeout(timers.step); clearTimeout(timers.next); clearTimeout(timers.cnt); clearTimeout(timers.mel); clearTimeout(timers.tk); clearTimeout(timers.tv); }
+        function clearAll() { clearTimeout(timers.step); clearTimeout(timers.next); clearTimeout(timers.cnt); clearTimeout(timers.mel); clearTimeout(timers.tk); clearTimeout(timers.tv); clearTimeout(timers.md); quizQuiet(false); }   // и «Горячий мандарин»: его часы, тишина фона
         /** Дальше по игре — не раньше min; ведущий ещё говорит — когда договорит (+ QZ_AFTER), но не позже min + QZ_WAIT
          *  (владелец 2026-12-30: «перебивает, не заканчивая — нужна пауза»). Голоса нет — как раньше, через min. */
         function afterVoice(fn, min) {
@@ -14370,7 +14589,7 @@ var BSStream = (function () {
             txt(E.plT, G.pl.length ? 'Игроки · ' + G.pl.length + ' из ' + QZ_MAX : 'Игроки — ждём первого');
             txt(E.rows.set.bsK, 'Набор'); txt(E.rows.set.bsV, '‹ ' + setName(G.set) + ' ›');
             txt(E.rows.num.bsK, 'Вопросов'); txt(E.rows.num.bsV, '‹ ' + G.N + ' ›');
-            txt(E.rows.task.bsK, 'Задания гостям'); txt(E.rows.task.bsV, quizTaskOn() ? '‹ Вкл ›' : '‹ Выкл ›');   // 14 знаков: «Задания для гостей» не влезло бы в 9,5em
+            txt(E.rows.task.bsK, 'Задания гостям'); txt(E.rows.task.bsV, { off: '‹ Выкл ›', roul: '‹ Рулетка ›', mand: '‹ Мандарин ›' }[quizTaskMode()]);   // 14 знаков: «Задания для гостей» не влезло бы в 9,5em
             txt(E.rows.voice.bsK, 'Голос ведущего'); txt(E.rows.voice.bsV, !v ? 'Включить голос ведущего (QR)' : quizVoiceDown() ? 'Голос недоступен — ОК: новый ключ' : on ? '‹ Вкл ›' : '‹ Выкл ›');
             txt(E.rows.vol.bsK, 'Громкость голоса'); txt(E.rows.vol.bsV, '‹ ' + vol + '% ›');
             flip(E.rows.vol, 'hide', !v || !on);
@@ -14471,7 +14690,7 @@ var BSStream = (function () {
             fEl = el;
             if (el) flip(el, 'focus', true);
             h = G.ph === 'lobby' ? (area === 'pl' ? 'ОК на игроке — убрать его из игры' : area === 'start' ? (G.lost ? 'ОК — начать заново: появится новый QR-код' : !hasRoom() ? (G.wait ? 'Готовим QR-код для телефонов…' : 'Телефонам некуда подключиться — игру не начать') : G.pl.length ? 'ОК — начать игру' : 'Ждём игроков: отсканируйте QR-код телефоном') :
-                area === 'task' ? 'Между вопросами Дед Мороз даёт задания гостям · влево и вправо — вкл/выкл' :
+                area === 'task' ? { off: 'Между вопросами Дед Мороз даёт задания гостям', roul: 'Рулетка выбирает гостя, Дед Мороз даёт ему задание', mand: 'Мандарин по кругу под музыку, на «Стоп!» — задание' }[quizTaskMode()] + ' · влево и вправо — выбрать' :
                 area === 'voice' ? (!quizKey() ? 'ОК — подключить свой ключ Gemini с телефона' : 'ОК — сменить ключ Gemini · влево и вправо — вкл/выкл') : area === 'way' ? (G.lanOk || G.wait ? 'ОК — другой способ: через интернет или по Wi‑Fi' : 'ОК — другая ссылка на ту же игру') : 'Влево и вправо — изменить')
                 : G.ph === 'task' ? taskHint() : G.ph === 'board' ? ((G.boardEnd || 0) > Date.now() ? 'ОК — дальше · следующий вопрос через ' + Math.ceil(((G.boardEnd || 0) - Date.now()) / 1000) + ' с' : 'ОК — дальше') : G.ph === 'q' ? '«Назад» — пауза' : G.ph === 'rev' ? 'ОК — следующий вопрос' : G.ph === 'final' ? 'Влево, вправо и ОК — что дальше' : G.ph === 'pause' ? '«Назад» — пауза' : '';
             txt(E.hint, h);
@@ -14479,7 +14698,7 @@ var BSStream = (function () {
         function move(dir) {
             var l, i;
             if (menuOpen) return;
-            if (G.ph === 'task') { if (dir === 'right') taskSwap(); else if (dir === 'left') taskOther(); return; }   // вправо — другое задание, влево — другой игрок
+            if (G.ph === 'task') { if (G.task && G.task.mand) return mandMove(G.task, dir); if (dir === 'right') taskSwap(); else if (dir === 'left') taskOther(); return; }   // вправо — другое задание, влево — другой игрок (мандарин: малышу / взрослому)
             if (G.ph === 'final') { if (dir === 'left') G.fb = Math.max(0, G.fb - 1); if (dir === 'right') G.fb = Math.min(2, G.fb + 1); return paint(); }
             if (G.ph !== 'lobby') return;
             l = rowsList(); i = l.indexOf(area); if (i < 0) i = l.length - 1;
@@ -14494,7 +14713,7 @@ var BSStream = (function () {
             if (area === 'way') return wayNext();
             if (area === 'set') { i = (ss.indexOf(G.set) + d + ss.length) % ss.length; G.set = ss[i]; lsSet(QZ_SET, G.set); }
             else if (area === 'num') { i = (QZ_NUMS.indexOf(G.N) + d + QZ_NUMS.length) % QZ_NUMS.length; G.N = QZ_NUMS[i]; lsSet(QZ_NUM, String(G.N)); }
-            else if (area === 'task') lsSet(QZ_TASK, quizTaskOn() ? 'false' : '1');
+            else if (area === 'task') lsSet(QZ_TASK, quizTaskNext(lsGet(QZ_TASK), d));   // Выкл → Рулетка → Мандарин по кругу
             else if (area === 'voice' && quizKey() && !quizVoiceDown()) { lsSet(QZ_VOICE, lsGet(QZ_VOICE) === '0' ? '1' : '0'); if (lsGet(QZ_VOICE) === '0') quizVoiceOff(); }
             else if (area === 'vol') { v = quizGet(QZ_VOL, QZ_VOLS, 100); i = Math.max(0, Math.min(QZ_VOLS.length - 1, QZ_VOLS.indexOf(v) + d)); lsSet(QZ_VOL, String(QZ_VOLS[i])); quizHush(); quizSay('Так звучит голос ведущего.'); }
             else if (area === 'start') return;
@@ -14608,10 +14827,11 @@ var BSStream = (function () {
             fit();
             if (/^(q|rev|board|hold|pause|final|task)$/.test(G.ph)) quizMusicOn();   // вернулись в идущую игру — музыка снова
             if (G.ph === 'task' && G.task && G.task.landed && !G.task.done) quizTickMode(true);   // гость выступает — музыка тише
+            if (G.ph === 'task' && G.task && G.task.mand && !G.task.done && (G.task.st === 'intro' || G.task.st === 'music')) mandShow(G.task, 'music');   // мандарин: музыка заново (новые 6–20 с)
             // меню закрыли снаружи (поверх открыли другой экран): пульт не должен остаться мёртвым (ревью P3-6)
             if (menuOpen) { menuOpen = false; menuAct = null; if (G.ph === 'hold') back(); }
         };
-        this.pause = function () { var c = G.cur; qz().paused = true; quizUnder(false); quizHush(); quizMusicOff(); clearTimeout(timers.mel); flip(E.count, 'bs-qz__eq--on', false); if (c && c.mel) c.melNo = true; };   // экран закрыла другая активность — голос, музыка и мотив молчат, эквалайзер стоит (мотив не повторяем)
+        this.pause = function () { var c = G.cur; qz().paused = true; quizUnder(false); quizHush(); quizMusicOff(); clearTimeout(timers.mel); flip(E.count, 'bs-qz__eq--on', false); if (c && c.mel) c.melNo = true; if (G.task && G.task.mand && (G.task.st === 'intro' || G.task.st === 'music')) clearTimeout(timers.md); };   // экран закрыла другая активность — голос, музыка и мотив молчат, эквалайзер стоит (мотив не повторяем); «Горячий мандарин» — «Стоп!» без музыки не наступит, вернулись — музыка заново
         this.stop = function () {};
         this.destroy = function () {
             var B = quizApi();
@@ -14637,7 +14857,7 @@ var BSStream = (function () {
             join: function (m) { onJoin(m || {}); return !!(m && byPid(m.pid)); },   // вход телефона в любой момент (например, во время рулетки)
             pick: function (v) { var f = menuAct; if (!menuOpen || !f) return false; menuAct = null; try { Lampa.Select.close(); } catch (e) {} f(v); return true; }, state: function () { var c = G.cur; return { ph: G.ph, area: area, pl: G.pl.length, i: G.i, n: G.qs.length, lan: G.lan, net: !!G.net, mode: G.mode, wait: G.wait, url: qrUrl(), pubN: G.pubN, fb: G.fb,
             cur: c ? { n: c.n, c: c.c, q: c.q.q, a: c.a.slice(), opened: !!c.opened, res: c.res, fast: c.fast, x2: !!c.x2, mel: c.mel ? c.mel.id : '' } : null, scores: G.pl.map(function (p) { return { n: p.n, s: p.s, pid: p.pid, tk: p.tk || 0, sk: p.sk || 0 }; }),
-            task: G.task ? { pid: G.task.pid, kind: G.task.kind, text: G.task.text, landed: !!G.task.landed, done: !!G.task.done } : null }; } };
+            task: G.task ? { pid: G.task.pid, kind: G.task.kind, text: G.task.text, landed: !!G.task.landed, done: !!G.task.done, mand: !!G.task.mand, st: G.task.st || '', ms: G.task.ms || 0 } : null }; } };
     }
     /** Уйти с экрана: Lampa восстановила «Викторину» одну (перезапуск) — «Назад» на главную «Стрима», а не «Выход» (тестер). */
     function quizLeave() {
@@ -14662,6 +14882,9 @@ var BSStream = (function () {
         // столбики эквалайзера одним фоном: [цвет, где (0–100 %), высота %] — ширина 12 %, стоят на нижнем крае
         var eqBars = function (l) { return 'background-image:' + l.map(function (b) { return 'linear-gradient(' + b[0] + ',' + b[0] + ')'; }).join(',') + ';background-size:' + l.map(function (b) { return '12% ' + b[2] + '%'; }).join(',') + ';background-position:' + l.map(function (b) { return b[1] + '% 100%'; }).join(','); };
         var bulb = function (rgb, x) { var at = ' at ' + x + 'em 1.15em,'; return 'radial-gradient(.38em .52em' + at + 'rgba(' + rgb + ',1) 0,rgba(' + rgb + ',1) 75%,rgba(' + rgb + ',0) 100%),radial-gradient(1.1em 1.1em' + at + 'rgba(' + rgb + ',.45) 0,rgba(' + rgb + ',0) 100%)'; };
+        // «Горячий мандарин»: мандарин одним фоном (::before — без картинок и узлов): блик, хвостик, листик, плод; прозрачный край — тем же цветом
+        var MAND = 'radial-gradient(.9em .55em at 37% 34%,rgba(255,236,190,.9) 0,rgba(255,236,190,0) 100%),radial-gradient(.32em .32em at 50% 8%,#6D4C2F 0,#6D4C2F 70%,rgba(109,76,47,0) 100%),' +
+            'radial-gradient(1.25em .5em at 66% 9%,#3FA34D 0,#3FA34D 72%,rgba(63,163,77,0) 100%),radial-gradient(2.75em 2.6em at 50% 56%,#FFB13B 0,#FF9A1F 45%,#F07C12 94%,rgba(240,124,18,0) 100%)';
         var c = '.bs-qz{position:relative;height:100%;box-sizing:border-box;' + col + ';padding:3.4em 6.4em;padding-top:-webkit-calc(5vh + .4em);padding-top:calc(5vh + .4em);padding-bottom:-webkit-calc(5vh + 3.4em);padding-bottom:calc(5vh + 3.4em);' +
             // по бокам — не меньше 5 % ширины и на широком (21:9) экране, где 1em взят от высоты (на 16:9 — те же 6,4em)
             'padding-left:-webkit-calc(5vw + .4em);padding-left:calc(5vw + .4em);padding-right:-webkit-calc(5vw + .4em);padding-right:calc(5vw + .4em);color:' + SCR + ';background:' + NIGHT + ' radial-gradient(ellipse at 88% 100%,rgba(140,24,40,.45) 0,rgba(140,24,40,0) 45%) no-repeat,radial-gradient(ellipse at 18% 0,#14513A 0,#0C2233 42%,#081020 78%) no-repeat;overflow:hidden;line-height:1.25}' +
@@ -14777,6 +15000,18 @@ var BSStream = (function () {
             '.bs-qz__tk{display:none}.bs-qz--task .bs-qz__pause{' + col + ';' + center + ';padding-top:0}' +
             '.bs-qz--task .bs-qz__pt{font-size:5em;line-height:1.2;' + ell + '}' +
             '.bs-qz--task .bs-qz__tk{display:block;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:4em;font-weight:800;line-height:1.25;max-height:3.75em;margin-top:.35em;color:' + SCR + '}' +
+            // «Горячий мандарин»: мандарин над текстом (::before того же блока — бюджет DOM ≤200); под музыку он ходит из стороны в сторону,
+            // текст пульсирует; «Стоп!» — крупно (112/75 px при 1920/1280) со вспышкой во весь экран (::after корня) — заметно и без звука.
+            // Только transform/opacity (правило 25); текст в анимации — по ширине букв (align-self), за безопасную зону не выходит
+            '.bs-qz--mand .bs-qz__pause:before{content:"";display:block;width:6em;height:6em;margin:0 auto .5em;' + keep + ';background-image:' + MAND + ';background-repeat:no-repeat}' +
+            '.bs-qz--mpass .bs-qz__pause:before{-webkit-animation:qzMandGo .5s ease-in-out infinite alternate;animation:qzMandGo .5s ease-in-out infinite alternate}' +
+            '.bs-qz--mpass .bs-qz__tk{-webkit-align-self:center;align-self:center;-webkit-animation:qzPass .5s ease-in-out infinite alternate;animation:qzPass .5s ease-in-out infinite alternate}' +
+            '.bs-qz--mstop .bs-qz__pt{font-size:7em;-webkit-align-self:center;align-self:center;-webkit-animation:qzStop .6s cubic-bezier(.2,.8,.2,1) backwards;animation:qzStop .6s cubic-bezier(.2,.8,.2,1) backwards}' +
+            '.bs-qz--mstop:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;background:' + SUN + ';opacity:0;pointer-events:none;-webkit-animation:qzFlash .8s ease-out;animation:qzFlash .8s ease-out}' +
+            '@-webkit-keyframes qzMandGo{from{-webkit-transform:translateX(-2.2em) rotate(-14deg)}to{-webkit-transform:translateX(2.2em) rotate(14deg)}}@keyframes qzMandGo{from{transform:translateX(-2.2em) rotate(-14deg)}to{transform:translateX(2.2em) rotate(14deg)}}' +
+            '@-webkit-keyframes qzPass{from{-webkit-transform:scale(1)}to{-webkit-transform:scale(1.06)}}@keyframes qzPass{from{transform:scale(1)}to{transform:scale(1.06)}}' +
+            '@-webkit-keyframes qzStop{0%{opacity:0;-webkit-transform:scale(.6)}60%{opacity:1;-webkit-transform:scale(1.08)}to{opacity:1;-webkit-transform:none}}@keyframes qzStop{0%{opacity:0;transform:scale(.6)}60%{opacity:1;transform:scale(1.08)}to{opacity:1;transform:none}}' +
+            '@-webkit-keyframes qzFlash{from{opacity:.55}to{opacity:0}}@keyframes qzFlash{from{opacity:.55}to{opacity:0}}' +
             '.bs-qz__hint{position:absolute;left:-webkit-calc(5vw + .22em);left:calc(5vw + .22em);right:-webkit-calc(5vw + .22em);right:calc(5vw + .22em);bottom:5vh;font-size:1.8em;color:' + FOG + ';' + ell + '}' +
             '.bs-qz-pair{text-align:center}.bs-qz-pair__qr{width:16em;height:16em;margin:0 auto 1em;background:#fff;border-radius:1em;overflow:hidden}.bs-qz-pair__qr svg{width:100%;height:100%;display:block}' +
             '.bs-qz-pair__t{font-size:1.2em;line-height:1.35}';
@@ -16260,8 +16495,10 @@ var BSStream = (function () {
             voiceSt: function (t) { var Z = qz(), e = Z.tts[t]; return { off: Z.offUntil > Date.now(), st: e ? e.st : '' }; }, Screen: QuizScreen, COMP: C_QZ, COLORS: QZ_COLORS,
             net: { on: quizNetOn, parse: quizNetParse, time: quizNetTime, rate: quizNetRate, msg: quizNetMsg, name: quizNetName, bytes: quizBytes, PAGES: QZ_PAGES, GRACE: QZ_NET_GRACE, MAX: QZ_MSG_MAX, POST: QZ_POST, BACKOFF: QZ_BACKOFF, go: quizNetGo },
             mel: { list: QZ_MEL, qs: quizMelQs, mix: quizMelMix, play: quizMelPlay, stop: quizMelStop, n: quizMelN, pos: quizMelPos, dur: quizMelDur, hold: quizMelHold, Q: QZ_MEL_Q, SAY: QZ_SAY_MEL, audio: function () { return QA; },
-                st: function () { var A = QA; return { on: !!(A && A.tg), mu: A ? A.mu.gain.value : -1, ac: A ? String(A.c.state) : '' }; } },
-            task: { at: quizTaskAt, group: quizTaskGroup, who: quizTaskWho, text: quizTaskText, say: quizTaskSay, done: quizTaskDoneSay, hi: quizTaskHi, on: quizTaskOn, list: QZ_TASKS, AT: QZ_TASK_AT, PTS: QZ_TASK_PTS, ALL: QZ_TASK_ALL, MAX: QZ_TASK_MAX, GUARD: QZ_TASK_GUARD, DONE_ALL: QZ_SAY_DONE_ALL,
+                st: function () { var A = QA; return { on: !!(A && A.tg), mu: A ? A.mu.gain.value : -1, ac: A ? String(A.c.state) : '', id: A && A.tg ? A.tg.m.id : '', quiet: !!qz().quiet, mel: A ? A.mel.gain.value : -1, bed: A ? A.bed.gain.value : -1 }; } },
+            mand: { ms: quizMandMs, say: quizMandSay, hi: quizMandHi, tune: quizMandTune, loop: quizMelLoop, play: quizMandPlay, quiet: quizQuiet, MIN: QZ_MAND_MIN, MAX: QZ_MAND_MAX, READ: QZ_MAND_READ, INTRO: QZ_MAND_INTRO,
+                STOP: QZ_MAND_STOP, GUARD: QZ_MAND_GUARD, STOP_SAY: QZ_SAY_MSTOP, WHO: QZ_MAND_WHO, TUNES: QZ_MAND_TUNES },
+            task: { at: quizTaskAt, group: quizTaskGroup, who: quizTaskWho, text: quizTaskText, say: quizTaskSay, done: quizTaskDoneSay, hi: quizTaskHi, on: quizTaskOn, mode: quizTaskMode, next: quizTaskNext, list: QZ_TASKS, AT: QZ_TASK_AT, PTS: QZ_TASK_PTS, ALL: QZ_TASK_ALL, MAX: QZ_TASK_MAX, GUARD: QZ_TASK_GUARD, DONE_ALL: QZ_SAY_DONE_ALL,
                 evening: quizEvening, poemDue: quizPoemDue, poemSeen: quizPoemSeen, POEM: QZ_POEM, SAY_MS: QZ_TASK_SAY_MS, SHOW: QZ_TASK_SHOW, DONE_GUARD: QZ_TASK_DONE_GUARD, WHO_ALL: QZ_TASK_WHO_ALL } },
         _svc: { list: SERVICES, colls: COLLS, ny: NY, nyPath: nyPath, nyData: nyData, nyDataRow: nyDataRow, nyPlay: nyPlay, NY_URLS: NY_URLS, kar: { st: kar, open: karOpen, data: karData, prep: karPrep, play: karPlay, warm: karWarm, warmOff: karWarmOff, started: karStarted, time: karTime, urls: karUrls, Screen: KaraokeScreen, COMP: C_KAR, fold: karFold, findText: karFindText, guestMsg: karGuestMsg, room: karRoom, sync: karSync, guestOff: karGuestOff, guestShow: karGuestShow, resume: karGuestResume, roomRec: karRoomRec, lanOn: karLanOn, lanOff: karLanOff, lanPoll: karLanPoll, findIn: karFind, ytSongs: karYtSongs, ytAdd: karYtAdd, ytKeep: karYtKeep, ytErr: karYtErr }, kindName: KIND_NAME, migrate: svcMigrate, rowsOf: svcRowsOf, turkTools: turkTools, mine: svcMine, save: svcSave, toggle: svcToggle, tab: svcTab, path: svcPath, title: svcTitle, row: svcRow, billRow: svcBillRow, chart: { data: chartData, row: chartRow, fresh: chartFresh, ok: chartOk, URLS: CHART_URLS, KEY: CHART_KEY, TTL: CHART_TTL, OLD: CHART_OLD }, store: { get: svcStoreGet, put: svcStorePut, pack: svcStorePack, save: svcStoreSave, slim: svcSlim, TTL: SVC_TTL, SOFT: SVC_SOFT, KEEP: SVC_KEEP, BYTES: SVC_BYTES },
             pre: svcPre, preDrop: svcPreDrop, prePlan: prePlan, preKey: preKey, preTake: preTake, preState: P, flyDrop: svcFlyDrop, heroLoad: heroLoad, heroFree: heroFree, go: svcGo, goStep: svcGoStep, ghost: G, ghostWatch: tabGhostWatch, ghostTick: tabGhostTick, ghostDrop: tabGhostDrop, source: svcSource, tiles: svcTilesRow, start: svcStart, stop: svcStop, forget: svcForget, kindOf: svcKindOf, pick: svcPick, gridStep: gridStep,
